@@ -1,0 +1,243 @@
+import prisma from '../../config/prisma.js';
+import asyncHandler from '../../utils/asyncHandler.js';
+import ApiError from '../../utils/ApiError.js';
+import { hashPassword } from '../../utils/password.js';
+import { logActivity } from '../../utils/activity.js';
+import { canAccessFleetCompany, fleetScopeWhere } from '../../utils/fleetAccess.js';
+import { canCoordinatorOperateVehicle } from '../../services/fleet/responsibility.service.js';
+import { generateFleetTemporaryPassword, syncDriverUsernameFromVehicle } from '../../services/fleet/driverIdentity.service.js';
+import { notify } from '../../services/notification.service.js';
+import { assertCoordinatorCapacity } from '../../services/fleet/capacity.service.js';
+
+async function ownEmployee(userId) {
+  return prisma.employee.findFirst({
+    where: { userId, deletedAt: null },
+    select: { id: true, companyId: true, firstName: true, lastName: true, employeeNo: true, profilePhotoUrl: true },
+  });
+}
+
+async function requireCoordinatorScope(req, driver, requestedCoordinatorId = null) {
+  if (req.user.role !== 'TRANSPORT_COORDINATOR') return requestedCoordinatorId;
+  const employee = await ownEmployee(req.user.id);
+  if (!employee) throw ApiError.forbidden('Your employee profile is not linked to this coordinator account');
+
+  // During an accepted handover, operational control belongs to the receiving
+  // TC even though DriverProfile.assignedCoordinatorId remains permanently tied
+  // to the original TC. Password reset / on-desk driver operations follow the
+  // operational responsibility, not the permanent ownership field.
+  if (driver.assignedVehicleId) {
+    const allowed = await canCoordinatorOperateVehicle({
+      companyId: driver.companyId,
+      vehicleId: driver.assignedVehicleId,
+      coordinatorId: employee.id,
+    });
+    if (!allowed) throw ApiError.forbidden('You can only manage drivers on trucks currently under your operational responsibility');
+  } else if (driver.assignedCoordinatorId && driver.assignedCoordinatorId !== employee.id) {
+    throw ApiError.forbidden('You can only manage drivers assigned to you');
+  }
+
+  if (requestedCoordinatorId && requestedCoordinatorId !== employee.id) {
+    throw ApiError.forbidden('A transport coordinator can only assign a driver to themselves');
+  }
+  return employee.id;
+}
+export const myDriverWorkspace = asyncHandler(async (req, res) => {
+  const employee = await ownEmployee(req.user.id);
+  if (!employee) throw ApiError.notFound('Your employee profile is not linked to this login');
+  
+  const driver = await prisma.driverProfile.findFirst({ 
+    where: { employeeId: employee.id, deletedAt: null, isActive: true } 
+  });
+  if (!driver) throw ApiError.notFound('Your driver profile has not been created by HR');
+  if (!(await canAccessFleetCompany(req.user, driver.companyId))) throw ApiError.forbidden('No fleet access');
+
+  const vehicle = driver.assignedVehicleId
+    ? await prisma.vehicle.findFirst({ where: { id: driver.assignedVehicleId, deletedAt: null } })
+    : null;
+  
+  const coordinator = driver.assignedCoordinatorId
+    ? await prisma.employee.findFirst({
+      where: { id: driver.assignedCoordinatorId, deletedAt: null },
+      select: { id: true, firstName: true, lastName: true, employeeNo: true, personalPhone: true, companyEmail: true },
+    })
+    : null;
+
+  const activeStatuses = ['OFFERED_TO_DRIVER', 'ACCEPTED', 'PRE_TRIP_INSPECTION', 'READY_FOR_LOADING', 'LOADING', 'LOADED', 'DEPARTED', 'IN_TRANSIT', 'DELAYED', 'AT_BORDER', 'ARRIVED', 'OFFLOADING', 'DELIVERED', 'RETURN_JOURNEY'];
+  
+  const trip = await prisma.trip.findFirst({
+    where: { driverId: driver.id, deletedAt: null, status: { in: activeStatuses } },
+    orderBy: [{ expectedDeparture: 'desc' }, { createdAt: 'desc' }],
+  }) || await prisma.trip.findFirst({ where: { driverId: driver.id, deletedAt: null }, orderBy: { createdAt: 'desc' } });
+
+  let route = null;
+  let updates = [];
+  let offloading = null;
+  let fuelRequests = [];
+  let fuelTransactions = [];
+  
+  if (trip) {
+    [route, updates, offloading, fuelRequests, fuelTransactions] = await Promise.all([
+      trip.routeId ? prisma.route.findUnique({ where: { id: trip.routeId }, include: { refuelPoints: { where: { isActive: true }, orderBy: { sequence: 'asc' } } } }) : null,
+      prisma.tripDailyUpdate.findMany({ where: { tripId: trip.id }, orderBy: { updateDate: 'desc' }, take: 30 }),
+      prisma.offloadingRecord.findFirst({ where: { tripId: trip.id }, orderBy: { createdAt: 'desc' } }),
+      prisma.fuelRequest.findMany({ where: { tripId: trip.id }, orderBy: { createdAt: 'desc' }, take: 50 }),
+      prisma.fuelTransaction.findMany({ where: { tripId: trip.id }, orderBy: { filledAt: 'desc' }, take: 100 }),
+    ]);
+  }
+
+  const [tripHistory, workshopRequests, statusHistory] = await Promise.all([
+    prisma.trip.findMany({
+      where: { driverId: driver.id, deletedAt: null },
+      select: { 
+        id: true, 
+        number: true, 
+        origin: true, 
+        destination: true, 
+        cargoDescription: true, 
+        status: true, 
+        expectedDeparture: true, 
+        actualArrival: true,  // ✅ Fixed: Replaced completedAt with actualArrival
+        createdAt: true 
+      },
+      orderBy: { createdAt: 'desc' }, 
+      take: 20,
+    }),
+    prisma.workshopStockRequest.findMany({ 
+      where: { driverId: driver.id }, 
+      include: { item: true }, 
+      orderBy: { requestedAt: 'desc' }, 
+      take: 30 
+    }).catch(() => []),
+    prisma.driverStatusHistory.findMany({ 
+      where: { driverId: driver.id }, 
+      orderBy: { createdAt: 'desc' }, 
+      take: 20 
+    }).catch(() => []),
+  ]);
+  
+  const allocated = Number(trip?.fuelAllocationLitres || 0);
+  const issued = fuelTransactions.reduce((sum, item) => sum + Number(item.litres || 0), 0);
+  const approved = fuelRequests.reduce((sum, item) => sum + Number(item.approvedLitres || 0), 0);
+  const percentage = allocated > 0 ? Math.min(100, Math.round((issued / allocated) * 1000) / 10) : 0;
+
+  res.json({ 
+    success: true, 
+    data: {
+      employee, 
+      driver, 
+      vehicle, 
+      coordinator, 
+      trip, 
+      route, 
+      updates, 
+      offloading, 
+      tripHistory, 
+      workshopRequests, 
+      statusHistory,
+      activeRestriction: statusHistory.find((x) => !x.resolvedAt && ['SUSPENDED', 'MEDICAL_RESTRICTION', 'LICENCE_EXPIRED', 'INACTIVE'].includes(x.newStatus)) || null,
+      issuedWorkshopItems: workshopRequests.filter((x) => ['PARTIALLY_FULFILLED', 'FULFILLED'].includes(x.status)),
+      fuel: { 
+        allocatedLitres: allocated, 
+        approvedLitres: approved, 
+        issuedLitres: issued, 
+        remainingLitres: Math.max(0, allocated - issued), 
+        percentage, 
+        requests: fuelRequests, 
+        transactions: fuelTransactions 
+      },
+    } 
+  });
+});
+export const listCoordinators = asyncHandler(async (req, res) => {
+  if (req.user.role === 'TRANSPORT_COORDINATOR') {
+    const own = await ownEmployee(req.user.id);
+    if (!own) return res.json({ success: true, data: [] });
+    const row = await prisma.employee.findUnique({ where: { id: own.id }, select: { id: true, employeeNo: true, firstName: true, lastName: true, companyId: true, personalPhone: true, user: { select: { id: true, username: true, email: true, role: true } } } });
+    return res.json({ success: true, data: row ? [row] : [] });
+  }
+  const scope = await fleetScopeWhere(req.user, req.actingCompanyId);
+  const companyIds = scope.companyId?.in || (typeof scope.companyId === 'string' ? [scope.companyId] : null);
+  const rows = await prisma.employee.findMany({
+    where: {
+      deletedAt: null, isActive: true,
+      ...(companyIds ? { companyId: { in: companyIds } } : {}),
+      user: { role: 'TRANSPORT_COORDINATOR', isActive: true },
+    },
+    select: { id: true, employeeNo: true, firstName: true, lastName: true, companyId: true, personalPhone: true, user: { select: { id: true, username: true, email: true, role: true } } },
+    orderBy: [{ firstName: 'asc' }, { lastName: 'asc' }],
+  });
+  res.json({ success: true, data: rows });
+});
+
+export const assignCoordinator = asyncHandler(async (req, res) => {
+  if (req.user.role === 'TRANSPORT_COORDINATOR') throw ApiError.forbidden('Transport Coordinators cannot reassign driver/truck ownership to another coordinator. Transport/Operations management controls this assignment.');
+  const driver = await prisma.driverProfile.findUnique({ where: { id: req.params.id } });
+  if (!driver) throw ApiError.notFound('Driver not found');
+  if (!(await canAccessFleetCompany(req.user, driver.companyId))) throw ApiError.forbidden('No fleet access');
+  let coordinatorId = req.body.coordinatorId || null;
+  coordinatorId = await requireCoordinatorScope(req, driver, coordinatorId);
+  if (coordinatorId) {
+    const coordinator = await prisma.employee.findFirst({
+      where: {
+        id: coordinatorId,
+        companyId: driver.companyId,
+        deletedAt: null,
+        isActive: true,
+        user: { is: { isActive: true, role: 'TRANSPORT_COORDINATOR' } },
+      },
+      select: { id: true },
+    });
+    if (!coordinator) throw ApiError.badRequest('Coordinator not found in this company');
+    if (driver.assignedVehicleId) {
+      const vehicle = await prisma.vehicle.findUnique({ where: { id: driver.assignedVehicleId }, select: { assignedCoordinatorId: true } });
+      if (vehicle?.assignedCoordinatorId !== coordinatorId) {
+        await assertCoordinatorCapacity({ companyId: driver.companyId, coordinatorId, additional: 1, excludeVehicleId: driver.assignedVehicleId });
+      }
+    }
+  }
+  const previousCoordinatorId = driver.assignedCoordinatorId;
+  const updated = await prisma.$transaction(async (tx) => {
+    const profile = await tx.driverProfile.update({ where: { id: driver.id }, data: { assignedCoordinatorId: coordinatorId, updatedById: req.user.id } });
+    if (driver.assignedVehicleId) {
+      await tx.vehicle.update({ where: { id: driver.assignedVehicleId }, data: { assignedCoordinatorId: coordinatorId, updatedById: req.user.id } });
+      await tx.trip.updateMany({
+        where: { vehicleId: driver.assignedVehicleId, deletedAt: null, status: { notIn: ['COMPLETED', 'CANCELLED'] } },
+        data: { coordinatorId, updatedById: req.user.id },
+      });
+    }
+    return profile;
+  });
+  if (coordinatorId && coordinatorId !== previousCoordinatorId) {
+    const coordinator = await prisma.employee.findUnique({ where: { id: coordinatorId }, select: { userId: true } });
+    if (coordinator?.userId) await notify({ userId: coordinator.userId, type: 'FLEET', title: 'New driver assigned to you', message: 'A driver has been added to your Fleet responsibility.', link: '/fleet/drivers' });
+  }
+  if (driver.employeeId && coordinatorId !== previousCoordinatorId) {
+    const driverEmployee = await prisma.employee.findUnique({ where: { id: driver.employeeId }, select: { userId: true } });
+    if (driverEmployee?.userId) await notify({ userId: driverEmployee.userId, type: 'FLEET', title: 'Transport Coordinator assigned', message: 'Your Transport Coordinator has been updated.', link: '/fleet/driver' });
+  }
+  await logActivity({ userId: req.user.id, action: 'ASSIGN_COORDINATOR', entity: 'DriverProfile', entityId: driver.id, metadata: { previousCoordinatorId, coordinatorId }, ipAddress: req.ip });
+  res.json({ success: true, data: updated });
+});
+
+export const resetDriverPassword = asyncHandler(async (req, res) => {
+  const driver = await prisma.driverProfile.findUnique({ where: { id: req.params.id } });
+  if (!driver?.employeeId) throw ApiError.notFound('Linked driver employee not found');
+  if (!(await canAccessFleetCompany(req.user, driver.companyId))) throw ApiError.forbidden('No fleet access');
+  await requireCoordinatorScope(req, driver);
+  const employee = await prisma.employee.findUnique({ where: { id: driver.employeeId }, select: { userId: true, firstName: true, lastName: true } });
+  if (!employee?.userId) throw ApiError.badRequest('This driver does not yet have a login account');
+  const temporaryPassword = req.body.password || generateFleetTemporaryPassword();
+  if (temporaryPassword.length < 8) throw ApiError.badRequest('Password must contain at least 8 characters');
+  const username = await syncDriverUsernameFromVehicle(driver.id, req.user.id).catch((error) => {
+    if (error.statusCode === 409) throw error;
+    return null;
+  });
+  const user = await prisma.user.update({
+    where: { id: employee.userId },
+    data: { passwordHash: await hashPassword(temporaryPassword), mustChangePassword: true, passwordChangedAt: null, failedLoginAttempts: 0, lockedUntil: null, isActive: true },
+    select: { id: true, username: true, email: true },
+  });
+  await prisma.refreshToken.updateMany({ where: { userId: user.id, revoked: false }, data: { revoked: true } });
+  await logActivity({ userId: req.user.id, action: 'RESET_PASSWORD', entity: 'User', entityId: user.id, metadata: { driverId: driver.id }, ipAddress: req.ip });
+  res.json({ success: true, data: { username: username || user.username || user.email, temporaryPassword, mustChangePassword: true }, message: 'Driver password reset successfully' });
+});

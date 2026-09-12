@@ -1,0 +1,18 @@
+import { useState } from 'react';
+import { Alert, Box, Button, Card, CardContent, Grid, MenuItem, Stack, TextField, Typography } from '@mui/material';
+import VisibilityIcon from '@mui/icons-material/VisibilityOutlined';
+import { api } from '../../api/client.js';
+import { PageHeader } from '../../components/common/ui.jsx';
+import { useToast } from '../../context/ToastContext.jsx';
+import { pretty } from '../fleet/_shared.js';
+import { useI18n } from '../../context/I18nContext.jsx';
+import { fleetDriverCode, fleetDriverText } from '../../i18n/fleetDriverCopy.js';
+
+const TYPES=['SAFE_ACT','POSITIVE_PRACTICE','UNSAFE_ACT','UNSAFE_CONDITION','NEAR_MISS'];
+const SEV=['MINOR','MODERATE','SERIOUS','CRITICAL'];
+export default function SheqQuickObservation(){
+ const {toast}=useToast(); const {lang}=useI18n(); const L=(text)=>fleetDriverText(lang,text); const C=(code)=>fleetDriverCode(lang,code,pretty(code)); const [busy,setBusy]=useState(false); const [f,setF]=useState({type:'UNSAFE_CONDITION',severity:'MINOR',title:'',description:'',location:'',immediateAction:'',actionRequired:false});
+ const submit=async()=>{if(!f.title.trim()||!f.description.trim()){toast.error(L('Title and description are required'));return}setBusy(true);try{const r=await api.post('/sheq/observations',f,{_silent:true});toast.success(`${L('Observation')} ${r.data.data.observationNumber} ${L('submitted')}`);setF({type:'UNSAFE_CONDITION',severity:'MINOR',title:'',description:'',location:'',immediateAction:'',actionRequired:false})}catch(e){toast.error(e.response?.data?.message||L('Could not submit observation'))}finally{setBusy(false)}};
+ return <Box><PageHeader title={L('Quick Safety Observation')} subtitle={L('Report a safe act, positive practice, unsafe act/condition or near miss. Drivers are automatically linked to their own active Fleet context.')}/>
+ <Grid container spacing={2}><Grid item xs={12} lg={8}><Card><CardContent><Stack spacing={2}><Grid container spacing={1}><Grid item xs={12} sm={7}><TextField fullWidth select label={L('Observation type')} value={f.type} onChange={e=>setF({...f,type:e.target.value})}>{TYPES.map(x=><MenuItem key={x} value={x}>{C(x)}</MenuItem>)}</TextField></Grid><Grid item xs={12} sm={5}><TextField fullWidth select label={L('Severity')} value={f.severity} onChange={e=>setF({...f,severity:e.target.value})}>{SEV.map(x=><MenuItem key={x} value={x}>{C(x)}</MenuItem>)}</TextField></Grid></Grid><TextField label={L('Short title')} value={f.title} onChange={e=>setF({...f,title:e.target.value})}/><TextField multiline minRows={4} label={L('What did you observe?')} value={f.description} onChange={e=>setF({...f,description:e.target.value})}/><TextField label={L('Location')} value={f.location} onChange={e=>setF({...f,location:e.target.value})}/><TextField multiline minRows={2} label={L('Immediate action taken (if any)')} value={f.immediateAction} onChange={e=>setF({...f,immediateAction:e.target.value})}/><Button disabled={busy} variant="contained" startIcon={<VisibilityIcon/>} onClick={submit}>{busy ? L('Submitting…') : L('Submit observation')}</Button></Stack></CardContent></Card></Grid><Grid item xs={12} lg={4}><Alert severity="info" sx={{mb:2}}>{L('A safety observation is a leading indicator. Serious or critical unsafe observations can be escalated by SHEQ into a formal case without creating a duplicate record.')}</Alert><Card><CardContent><Typography fontWeight={800}>{L('Use this for')}</Typography><Typography variant="body2" color="text.secondary" sx={{mt:1}}>{L('Safe behaviour worth recognising, unsafe acts, unsafe conditions, near misses, housekeeping, PPE use, traffic behaviour, workshop hazards and similar observations.')}</Typography></CardContent></Card></Grid></Grid></Box>;
+}

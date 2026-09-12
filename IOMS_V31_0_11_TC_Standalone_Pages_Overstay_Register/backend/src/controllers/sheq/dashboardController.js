@@ -1,0 +1,93 @@
+import prisma from '../../config/prisma.js';
+import asyncHandler from '../../utils/asyncHandler.js';
+import { accessibleCompanyIds } from '../../utils/companyScope.js';
+import { closureRate } from '../../services/sheq/metrics.service.js';
+
+// Each metric is isolated so one model quirk can't blank the whole dashboard.
+async function safe(fn, fallback = null) { try { return await fn(); } catch { return fallback; } }
+
+const OPEN_STATUSES = ['SUBMITTED', 'ACKNOWLEDGED', 'ASSIGNED', 'IN_PROGRESS', 'WAITING_REPORTER', 'WAITING_EXTERNAL', 'CONTAINED', 'UNDER_INVESTIGATION', 'CORRECTIVE_ACTION_REQUIRED', 'PENDING_VERIFICATION', 'REOPENED'];
+const CA_OPEN = ['PROPOSED', 'APPROVED', 'ASSIGNED', 'IN_PROGRESS', 'AWAITING_EVIDENCE', 'PENDING_VERIFICATION', 'OVERDUE'];
+const CA_CLOSED = ['VERIFIED', 'CLOSED'];
+const SHEQ_AREAS = ['SAFETY', 'HEALTH', 'ENVIRONMENT', 'QUALITY', 'SECURITY'];
+
+// GET /sheq/dashboard — role-aware, company-scoped aggregate (spec §8 + §36).
+export const dashboard = asyncHandler(async (req, res) => {
+  const ids = await accessibleCompanyIds(req.user);
+  const scope = ids === 'ALL' ? {} : { companyId: { in: ids.length ? ids : ['__none__'] } };
+  const sheqScope = { ...scope, OR: [{ serviceArea: { in: SHEQ_AREAS } }, { sheqLinked: true }] };
+  const now = new Date();
+  const sixMonthsAgo = new Date(now.getFullYear(), now.getMonth() - 5, 1);
+
+  const [
+    total, open, critical, nearMiss, injuries, environmental, quality,
+    unassigned, slaOverdue, highRiskTrips, criticalRoadPatrol,
+    caOpen, caOverdue, caClosed, caTotal,
+    investigationsOpen, inspectionsCompleted, inspectionsFailed, inspectionsDue, toolboxPlanned,
+    environmentalOpen, qualityNcrOpen, ppeStockRows, trainingExpired, emergencyEquipmentAttention,
+    byArea, bySeverity, recent, reportsForTrend,
+  ] = await Promise.all([
+    safe(() => prisma.serviceReport.count({ where: sheqScope }), 0),
+    safe(() => prisma.serviceReport.count({ where: { ...sheqScope, status: { in: OPEN_STATUSES } } }), 0),
+    safe(() => prisma.serviceReport.count({ where: { ...sheqScope, severity: 'CRITICAL', status: { in: OPEN_STATUSES } } }), 0),
+    safe(() => prisma.serviceReport.count({ where: { ...sheqScope, categoryCode: { contains: 'NEAR_MISS' } } }), 0),
+    safe(() => prisma.serviceReport.count({ where: { ...sheqScope, anyoneInjured: true } }), 0),
+    safe(() => prisma.serviceReport.count({ where: { ...scope, serviceArea: 'ENVIRONMENT' } }), 0),
+    safe(() => prisma.serviceReport.count({ where: { ...scope, serviceArea: 'QUALITY' } }), 0),
+    safe(() => prisma.serviceReport.count({ where: { ...sheqScope, status: { in: OPEN_STATUSES }, assignedToId: null } }), 0),
+    safe(() => prisma.serviceReport.count({ where: { ...sheqScope, status: { in: OPEN_STATUSES }, slaResolveBy: { lt: now } } }), 0),
+    safe(() => prisma.serviceReport.count({ where: { ...sheqScope, categoryCode: 'TRIP_HIGH_RISK', status: { in: OPEN_STATUSES } } }), 0),
+    safe(() => prisma.roadPatrolInspection.count({ where: { ...scope, escalated: true } }), 0),
+    safe(() => prisma.correctiveAction.count({ where: { ...scope, status: { in: CA_OPEN } } }), 0),
+    safe(() => prisma.correctiveAction.count({ where: { ...scope, status: { in: CA_OPEN }, dueDate: { lt: now } } }), 0),
+    safe(() => prisma.correctiveAction.count({ where: { ...scope, status: { in: CA_CLOSED } } }), 0),
+    safe(() => prisma.correctiveAction.count({ where: scope }), 0),
+    safe(() => prisma.sheqInvestigation.count({ where: { ...scope, status: { in: ['DRAFT', 'IN_PROGRESS', 'PENDING_APPROVAL'] } } }), 0),
+    safe(() => prisma.inspection.count({ where: { ...scope, status: 'COMPLETED' } }), 0),
+    safe(() => prisma.inspection.count({ where: { ...scope, failCount: { gt: 0 } } }), 0),
+    safe(() => prisma.inspection.count({ where: { ...scope, status: { in: ['SCHEDULED', 'IN_PROGRESS'] }, scheduledFor: { lte: now } } }), 0),
+    safe(() => prisma.sheqToolboxTalk.count({ where: { ...scope, status: 'PLANNED' } }), 0),
+    safe(() => prisma.sheqEnvironmentalEvent.count({ where: { ...scope, status: { in: ['REPORTED','CONTAINED','CLEANUP_IN_PROGRESS','REMEDIATION_REQUIRED','AWAITING_VERIFICATION'] } } }), 0),
+    safe(() => prisma.sheqQualityNcr.count({ where: { ...scope, status: { in: ['OPEN','CONTAINED','INVESTIGATING','ACTION_REQUIRED','AWAITING_VERIFICATION'] } } }), 0),
+    safe(() => prisma.sheqPpeStockItem.findMany({ where: { ...scope, isActive: true }, select: { quantityOnHand: true, reorderLevel: true } }), []),
+    safe(() => prisma.sheqTrainingRequirement.count({ where: { ...scope, expiryDate: { lt: now } } }), 0),
+    safe(() => prisma.sheqEmergencyEquipment.findMany({ where: scope, select: { status: true, nextInspectionAt: true, expiryDate: true } }), []),
+    safe(() => prisma.serviceReport.groupBy({ by: ['serviceArea'], where: sheqScope, _count: true }), []),
+    safe(() => prisma.serviceReport.groupBy({ by: ['severity'], where: sheqScope, _count: true }), []),
+    safe(() => prisma.serviceReport.findMany({ where: sheqScope, orderBy: { createdAt: 'desc' }, take: 8, select: { id: true, reportNumber: true, serviceArea: true, severity: true, status: true, categoryLabel: true, createdAt: true } }), []),
+    safe(() => prisma.serviceReport.findMany({ where: { ...sheqScope, createdAt: { gte: sixMonthsAgo } }, select: { createdAt: true, categoryCode: true } }), []),
+  ]);
+
+  // Incidents-by-month trend (last 6 months).
+  const months = [];
+  for (let i = 5; i >= 0; i--) { const d = new Date(now.getFullYear(), now.getMonth() - i, 1); months.push({ key: `${d.getFullYear()}-${d.getMonth()}`, label: d.toLocaleString('en', { month: 'short' }), incidents: 0, nearMisses: 0 }); }
+  const mIndex = Object.fromEntries(months.map((m, i) => [m.key, i]));
+  for (const r of reportsForTrend) {
+    const d = new Date(r.createdAt); const k = `${d.getFullYear()}-${d.getMonth()}`;
+    if (k in mIndex) { const m = months[mIndex[k]]; m.incidents++; if ((r.categoryCode || '').includes('NEAR_MISS')) m.nearMisses++; }
+  }
+
+  res.json({ success: true, data: {
+    generatedAt: now.toISOString(),
+    kpis: {
+      total, open, critical, nearMiss, injuries, environmental, quality,
+      unassigned, slaOverdue, highRiskTrips, criticalRoadPatrol,
+      correctiveOpen: caOpen, correctiveOverdue: caOverdue,
+      investigationsOpen, inspectionsCompleted, inspectionsFailed, inspectionsDue, toolboxPlanned,
+      environmentalOpen, qualityNcrOpen,
+      ppeLowStock: ppeStockRows.filter((r) => r.quantityOnHand <= r.reorderLevel).length,
+      trainingExpired,
+      emergencyEquipmentAttention: emergencyEquipmentAttention.filter((r) => ['DEFECTIVE','OUT_OF_SERVICE','EXPIRED'].includes(r.status) || (r.nextInspectionAt && new Date(r.nextInspectionAt) < now) || (r.expiryDate && new Date(r.expiryDate) < now)).length,
+      closureRate: closureRate(caClosed, caTotal), // null → "n/a" when no actions
+    },
+    byArea: byArea.map((x) => ({ area: x.serviceArea, count: x._count })),
+    bySeverity: bySeverity.map((x) => ({ severity: x.severity, count: x._count })),
+    trend: months.map((m) => ({ month: m.label, incidents: m.incidents, nearMisses: m.nearMisses })),
+    recent,
+    // Rate metrics (TRIR/LTIFR/severity) intentionally omitted until reliable
+    // exposure-hours data is wired in — see metrics.service.js.
+    rates: { available: false, note: 'Exposure-hours denominator not configured' },
+  } });
+});
+
+export default { dashboard };

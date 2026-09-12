@@ -1,0 +1,69 @@
+import { useEffect, useState } from 'react';
+import { Box, Card, CardContent, Table, TableHead, TableRow, TableCell, TableBody, Button, Dialog, DialogTitle, DialogContent, DialogActions, TextField, MenuItem, Chip } from '@mui/material';
+import AddIcon from '@mui/icons-material/Add';
+import { api } from '../../api/client.js';
+import { PageHeader, EmptyState } from '../../components/common/ui.jsx';
+import { useToast } from '../../context/ToastContext.jsx';
+import { usePayrollPermissions } from '../../utils/payrollPermissions.js';
+
+const money = (n) => Number(n || 0).toLocaleString();
+const name = (e, id) => (e ? `${e.firstName} ${e.lastName}` : id);
+
+export default function DriverTrips() {
+  const { toast } = useToast();
+  const { can } = usePayrollPermissions();
+  const [trips, setTrips] = useState([]);
+  const [open, setOpen] = useState(false);
+  const [form, setForm] = useState({ employeeId: '', period: '', tripNumber: '', route: '', rateType: 'TRIP', rate: '', quantity: 1 });
+
+  const load = () => api.get('/payroll/trip-inputs').then((r) => setTrips(r.data?.data || [])).catch(() => setTrips([]));
+  useEffect(load, []);
+
+  const create = async () => {
+    try { await api.post('/payroll/trip-inputs', form); toast('Trip input added', 'success'); setOpen(false); setForm({ employeeId: '', period: '', tripNumber: '', route: '', rateType: 'TRIP', rate: '', quantity: 1 }); load(); }
+    catch (e) { toast(e.response?.data?.message || 'Failed', 'error'); }
+  };
+  const approve = async (tripId, decision) => { try { await api.post(`/payroll/trip-inputs/${tripId}/approve`, { decision }); toast('Updated', 'success'); load(); } catch (e) { toast(e.response?.data?.message || 'Failed', 'error'); } };
+
+  return (
+    <Box>
+      <PageHeader title="Driver Trips" subtitle="Trip-based earnings for driver payroll"
+        action={can('payroll.driverinput.manage') && <Button variant="contained" startIcon={<AddIcon />} onClick={() => setOpen(true)}>Add trip</Button>} />
+      <Card variant="outlined"><CardContent>
+        {trips.length === 0 ? <EmptyState title="No trip inputs" subtitle="Add driver trips so they are picked up in the next payroll run." />
+          : (
+            <Table size="small">
+              <TableHead><TableRow><TableCell>Period</TableCell><TableCell>Driver</TableCell><TableCell>Trip</TableCell><TableCell>Route</TableCell><TableCell align="right">Gross</TableCell><TableCell>Status</TableCell><TableCell /></TableRow></TableHead>
+              <TableBody>
+                {trips.map((t) => (
+                  <TableRow key={t.id}>
+                    <TableCell>{t.period}</TableCell>
+                    <TableCell>{name(t.employee, t.employeeId)}</TableCell>
+                    <TableCell>{t.tripNumber}</TableCell>
+                    <TableCell>{t.route || `${t.origin || ''}${t.destination ? `–${t.destination}` : ''}`}</TableCell>
+                    <TableCell align="right">{money(t.grossAmount)}</TableCell>
+                    <TableCell><Chip size="small" color={t.consumed ? 'primary' : t.approved ? 'success' : 'default'} label={t.consumed ? 'Paid' : t.approved ? 'Approved' : 'Pending'} /></TableCell>
+                    <TableCell align="right">{!t.approved && !t.consumed && can('payroll.tripinput.approve') && <Button size="small" onClick={() => approve(t.id, 'APPROVE')}>Approve</Button>}</TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          )}
+      </CardContent></Card>
+
+      <Dialog open={open} onClose={() => setOpen(false)} fullWidth maxWidth="xs">
+        <DialogTitle>Add driver trip</DialogTitle>
+        <DialogContent>
+          <TextField fullWidth margin="normal" label="Employee ID" value={form.employeeId} onChange={(e) => setForm({ ...form, employeeId: e.target.value })} />
+          <TextField fullWidth margin="normal" label="Period code (e.g. 2026-01)" value={form.period} onChange={(e) => setForm({ ...form, period: e.target.value })} />
+          <TextField fullWidth margin="normal" label="Trip number" value={form.tripNumber} onChange={(e) => setForm({ ...form, tripNumber: e.target.value })} />
+          <TextField fullWidth margin="normal" label="Route" value={form.route} onChange={(e) => setForm({ ...form, route: e.target.value })} />
+          <TextField select fullWidth margin="normal" label="Rate type" value={form.rateType} onChange={(e) => setForm({ ...form, rateType: e.target.value })}>{['TRIP', 'DISTANCE', 'DAY', 'NIGHT', 'FIXED'].map((r) => <MenuItem key={r} value={r}>{r}</MenuItem>)}</TextField>
+          <TextField fullWidth margin="normal" type="number" label="Rate" value={form.rate} onChange={(e) => setForm({ ...form, rate: e.target.value })} />
+          <TextField fullWidth margin="normal" type="number" label="Quantity" value={form.quantity} onChange={(e) => setForm({ ...form, quantity: e.target.value })} />
+        </DialogContent>
+        <DialogActions><Button onClick={() => setOpen(false)}>Cancel</Button><Button variant="contained" disabled={!form.employeeId || !form.period} onClick={create}>Add</Button></DialogActions>
+      </Dialog>
+    </Box>
+  );
+}

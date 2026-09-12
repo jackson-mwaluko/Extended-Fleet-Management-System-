@@ -1,0 +1,64 @@
+import { useState } from 'react';
+import { Navigate, Outlet, useLocation } from 'react-router-dom';
+import { Box, Toolbar, useTheme } from '@mui/material';
+import Sidebar, { DRAWER_WIDTH, COLLAPSED_WIDTH } from './Sidebar.jsx';
+import Topbar from './Topbar.jsx';
+import { useNavigationExperience } from '../../utils/navigationExperience.js';
+import { useAuth } from '../../context/AuthContext.jsx';
+import { pathBlockedByModulePolicy } from '../../utils/moduleAccess.js';
+
+export default function DashboardLayout() {
+  const theme = useTheme();
+  const location = useLocation();
+  const { user, moduleVisibility } = useAuth();
+  const { moduleCount } = useNavigationExperience();
+  const [mobileOpen, setMobileOpen] = useState(false);
+  const [collapsed, setCollapsed] = useState(() => {
+    try { return localStorage.getItem('ioms.sidebarCollapsed') === '1'; } catch { return false; }
+  });
+
+  const toggleCollapse = () => {
+    setCollapsed((c) => {
+      const next = !c;
+      try { localStorage.setItem('ioms.sidebarCollapsed', next ? '1' : '0'); } catch { /* ignore */ }
+      return next;
+    });
+  };
+
+  const drawerWidth = collapsed ? COLLAPSED_WIDTH : DRAWER_WIDTH;
+
+  const hiddenByModuleVisibility = pathBlockedByModulePolicy({ path: location.pathname, user, moduleVisibility });
+
+  return (
+    <Box sx={{ display: 'flex', minHeight: '100vh', bgcolor: 'background.default' }}>
+      <Sidebar
+        mobileOpen={mobileOpen}
+        onClose={() => setMobileOpen(false)}
+        onExpand={toggleCollapse}
+        collapsed={collapsed}
+        collapsible
+      />
+      <Topbar
+        onMenuClick={() => setMobileOpen((o) => !o)}
+        onToggleCollapse={toggleCollapse}
+        collapsed={collapsed}
+        drawerWidth={drawerWidth}
+        allowSidebarCollapse
+        moduleCount={moduleCount}
+      />
+      <Box
+        component="main"
+        sx={{
+          flexGrow: 1, minWidth: 0,
+          width: { md: `calc(100% - ${drawerWidth}px)` },
+          transition: theme.transitions.create('width'),
+        }}
+      >
+        <Toolbar />
+        <Box sx={{ p: { xs: 2, md: 3 }, width: '100%', maxWidth: (t) => t.ioms?.layout?.contentMaxWidth || 1760, mx: 'auto' }}>
+          {hiddenByModuleVisibility ? <Navigate to="/" replace /> : <Outlet />}
+        </Box>
+      </Box>
+    </Box>
+  );
+}

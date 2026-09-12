@@ -1,0 +1,286 @@
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
+import {
+  Alert, Box, Button, Card, Chip, Dialog, DialogActions, DialogContent, DialogTitle,
+  Divider, Grid, IconButton, MenuItem, Stack, TextField, Tooltip, Typography,
+} from '@mui/material';
+import { DataGrid } from '@mui/x-data-grid';
+import AddIcon from '@mui/icons-material/Add';
+import ManageAccountsIcon from '@mui/icons-material/ManageAccountsOutlined';
+import LockResetIcon from '@mui/icons-material/LockResetOutlined';
+import LocalShippingIcon from '@mui/icons-material/LocalShippingOutlined';
+import ContentCopyIcon from '@mui/icons-material/ContentCopyOutlined';
+import VisibilityIcon from '@mui/icons-material/VisibilityOutlined';
+import OpenInNewIcon from '@mui/icons-material/OpenInNewOutlined';
+import BlockIcon from '@mui/icons-material/BlockOutlined';
+import UpdateIcon from '@mui/icons-material/UpdateOutlined';
+import CheckCircleIcon from '@mui/icons-material/CheckCircleOutline';
+import InventoryIcon from '@mui/icons-material/Inventory2Outlined';
+import PeopleIcon from '@mui/icons-material/PeopleAltOutlined';
+import DirectionsCarIcon from '@mui/icons-material/DirectionsCarFilledOutlined';
+import { api } from '../../api/client.js';
+import { StatCard } from '../../components/common/ui.jsx';
+import { SearchableTruckSelect } from '../../components/fleet/SearchableTruckSelect.jsx';
+import { useToast } from '../../context/ToastContext.jsx';
+import { useAuth } from '../../context/AuthContext.jsx';
+import { useFleetPermissions } from '../../utils/fleetPermissions.js';
+import { pretty, driverStatusColor } from './_shared.js';
+import { pageSx, PageHero } from './_ui.jsx';
+
+const CATEGORIES = ['GENERAL', 'LOCAL', 'LONG_HAUL', 'CROSS_BORDER', 'DANGEROUS_GOODS', 'HEAVY_MACHINERY', 'RESERVE'];
+const RESTRICTED_STATUSES = ['SUSPENDED', 'MEDICAL_RESTRICTION', 'LICENCE_EXPIRED', 'INACTIVE', 'TERMINATED'];
+const STATUS_MANAGERS = ['SUPER_ADMIN', 'HR_MANAGER', 'TRANSPORT_MANAGER', 'OPERATIONS_MANAGER'];
+const emptyCreate = { employeeId: '', externalName: '', licenceNumber: '', licenceClass: '', licenceExpiry: '', category: 'GENERAL', coordinatorId: '', vehicleId: '' };
+
+export default function Drivers() {
+  const { toast } = useToast();
+  const navigate = useNavigate();
+  const { user } = useAuth();
+  const { can } = useFleetPermissions();
+  const [rows, setRows] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [dialog, setDialog] = useState(null);
+  const [selected, setSelected] = useState(null);
+  const [employees, setEmployees] = useState([]);
+  const [coordinators, setCoordinators] = useState([]);
+  const [vehicles, setVehicles] = useState([]);
+  const [form, setForm] = useState(emptyCreate);
+  const [statusForm, setStatusForm] = useState({ status: 'SUSPENDED', reason: '', progressNote: '', effectiveFrom: '', effectiveTo: '' });
+  const [credentials, setCredentials] = useState(null);
+  const [saving, setSaving] = useState(false);
+  const [assignmentCheck, setAssignmentCheck] = useState(null);
+  const canManageStatus = STATUS_MANAGERS.includes(user?.role);
+
+  const summary = useMemo(() => {
+    const available = rows.filter((r) => r.opStatus === 'AVAILABLE').length;
+    const onTrip = rows.filter((r) => ['ON_TRIP', 'ASSIGNED'].includes(r.opStatus)).length;
+    const restricted = rows.filter((r) => RESTRICTED_STATUSES.includes(r.opStatus)).length;
+    return { total: rows.length, available, onTrip, restricted };
+  }, [rows]);
+
+  const load = useCallback(async () => {
+    setLoading(true);
+    try { const { data } = await api.get('/fleet/drivers'); setRows(data.data || []); }
+    catch (e) { setRows([]); toast.error(e.response?.data?.message || 'Could not load drivers'); }
+    finally { setLoading(false); }
+  }, [toast]);
+  useEffect(() => { load(); }, [load]);
+
+  const loadLookups = async (withEmployees = false) => {
+    const safe = (url) => api.get(url).then((r) => r.data.data || []).catch(() => []);
+    const calls = [safe('/fleet/staff/coordinators'), safe('/fleet/vehicles')];
+    if (withEmployees) calls.push(safe('/hr/employees?limit=500'));
+    const [coordinatorRows, vehicleRows, employeeRows = []] = await Promise.all(calls);
+    setCoordinators(coordinatorRows);
+    setVehicles(vehicleRows);
+    if (withEmployees) setEmployees(employeeRows);
+    return { coordinatorRows, vehicleRows };
+  };
+
+  const openCreate = async () => {
+    setForm(emptyCreate);
+    setDialog('create');
+    await loadLookups(true);
+  };
+
+  const openManage = async (row) => {
+    setSelected(row);
+    setAssignmentCheck(null);
+    const lookups = await loadLookups(false);
+    setForm((f) => ({
+      ...f,
+      coordinatorId: lookups.coordinatorRows.some((c) => c.id === row.assignedCoordinatorId) ? row.assignedCoordinatorId : '',
+      vehicleId: lookups.vehicleRows.some((v) => v.id === row.assignedVehicleId) ? row.assignedVehicleId : '',
+    }));
+    setDialog('manage');
+    api.get(`/operations/prechecks/driver/${row.id}`, { _silent: true }).then(r => setAssignmentCheck(r.data?.data || null)).catch(() => setAssignmentCheck(null));
+  };
+
+  const openDetails = (row) => { setSelected(row); setDialog('details'); };
+  const openStatus = (row, status = 'SUSPENDED') => {
+    setSelected(row);
+    setStatusForm({ status, reason: '', progressNote: '', effectiveFrom: new Date().toISOString().slice(0, 10), effectiveTo: '' });
+    setDialog('status');
+  };
+  const openProgress = (row) => { setSelected(row); setStatusForm((f) => ({ ...f, progressNote: '' })); setDialog('progress'); };
+
+  const createDriver = async () => {
+    setSaving(true);
+    try {
+      const payload = { ...form };
+      if (!payload.employeeId) delete payload.employeeId;
+      if (!payload.externalName) delete payload.externalName;
+      await api.post('/fleet/drivers', payload, { _silent: true });
+      toast.success('Driver profile created'); setDialog(null); await load();
+    } catch (e) { toast.error(e.response?.data?.message || 'Could not create driver'); }
+    finally { setSaving(false); }
+  };
+
+  const saveAssignments = async () => {
+    setSaving(true);
+    try {
+      const { data: pre } = await api.get(`/operations/prechecks/driver/${selected.id}`, { _silent: true });
+      setAssignmentCheck(pre.data);
+      if (!pre.data?.eligible) throw new Error(`Driver eligibility ${pre.data?.blockingPassed || pre.data?.score || ''}: resolve the blocking checks before assignment.`);
+      if (selected.activeRestriction || RESTRICTED_STATUSES.includes(selected.opStatus)) {
+        throw new Error(`Driver cannot be assigned while ${pretty(selected.opStatus)}${selected.activeRestriction?.reason ? `: ${selected.activeRestriction.reason}` : ''}`);
+      }
+      const previousCoordinatorId = selected.assignedCoordinatorId || '';
+      const previousVehicleId = selected.assignedVehicleId || '';
+      const nextCoordinatorId = form.coordinatorId || '';
+      const nextVehicleId = form.vehicleId || '';
+      const coordinatorChanged = nextCoordinatorId !== previousCoordinatorId;
+      const vehicleChanged = nextVehicleId !== previousVehicleId;
+
+      // A coordinator may change while the driver is ON_TRIP. The truck/driver
+      // pairing may not. Validate before the first API write so we never create
+      // the old partial-success case where the TC changed and the truck save then
+      // failed with "Driver cannot be assigned while ON_TRIP".
+      if (vehicleChanged && selected.opStatus === 'ON_TRIP') {
+        throw new Error('Driver is on an active trip. You may change the Transport Coordinator, but end or cancel the trip before changing the assigned truck.');
+      }
+
+      if (coordinatorChanged) {
+        await api.post(`/fleet/drivers/${selected.id}/assign-coordinator`, { coordinatorId: nextCoordinatorId || null }, { _silent: true });
+      }
+      if (vehicleChanged) {
+        if (previousVehicleId) await api.post(`/fleet/vehicles/${previousVehicleId}/assign-driver`, { driverId: null }, { _silent: true });
+        if (nextVehicleId) await api.post(`/fleet/vehicles/${nextVehicleId}/assign-driver`, { driverId: selected.id }, { _silent: true });
+      }
+      toast.success(coordinatorChanged || vehicleChanged ? 'Driver assignment updated' : 'No assignment changes were required');
+      setDialog(null); await load();
+    } catch (e) { toast.error(e.response?.data?.message || e.message || 'Could not update assignment'); }
+    finally { setSaving(false); }
+  };
+
+  const saveStatus = async () => {
+    if (String(statusForm.reason || '').trim().length < 5) return toast.error('Enter a clear reason for this status');
+    setSaving(true);
+    try {
+      await api.post(`/fleet/drivers/${selected.id}/status`, {
+        status: statusForm.status,
+        reason: statusForm.reason,
+        progressNote: statusForm.progressNote || undefined,
+        effectiveFrom: statusForm.effectiveFrom || undefined,
+        effectiveTo: statusForm.effectiveTo || undefined,
+      }, { _silent: true });
+      toast.success(statusForm.status === 'AVAILABLE' ? 'Driver reinstated' : 'Driver status updated');
+      setDialog(null); await load();
+    } catch (e) { toast.error(e.response?.data?.message || 'Could not update driver status'); }
+    finally { setSaving(false); }
+  };
+
+  const saveProgress = async () => {
+    if (String(statusForm.progressNote || '').trim().length < 3) return toast.error('Enter a progress update');
+    setSaving(true);
+    try {
+      await api.post(`/fleet/drivers/${selected.id}/status-progress`, { progressNote: statusForm.progressNote }, { _silent: true });
+      toast.success('Restriction progress updated'); setDialog(null); await load();
+    } catch (e) { toast.error(e.response?.data?.message || 'Could not add progress update'); }
+    finally { setSaving(false); }
+  };
+
+  const resetPassword = async (row) => {
+    if (!window.confirm(`Reset login password for ${row.displayName}?`)) return;
+    try {
+      const { data } = await api.post(`/fleet/drivers/${row.id}/reset-password`, {}, { _silent: true });
+      setCredentials(data.data); setSelected(row); setDialog('credentials');
+    } catch (e) { toast.error(e.response?.data?.message || 'Could not reset driver password'); }
+  };
+  const copy = async (value) => { await navigator.clipboard.writeText(value || ''); toast.success('Copied'); };
+
+  const columns = useMemo(() => [
+    { field: 'displayName', headerName: 'Driver', minWidth: 190, flex: 1, valueGetter: (_v, r) => r.displayName || r.externalName || '—' },
+    { field: 'username', headerName: 'Login username', width: 150, valueGetter: (_v, r) => r.employee?.user?.username || 'Not created' },
+    { field: 'truck', headerName: 'Assigned truck', width: 145, valueGetter: (_v, r) => r.assignedVehicle?.registrationNumber || '—' },
+    { field: 'coordinator', headerName: 'Coordinator', width: 180, valueGetter: (_v, r) => r.coordinator ? `${r.coordinator.firstName} ${r.coordinator.lastName}` : '—' },
+    {
+      field: 'opStatus', headerName: 'Status', width: 145,
+      renderCell: (p) => <Tooltip title={p.row.activeRestriction?.reason || pretty(p.value)}><Chip size="small" color={driverStatusColor(p.value)} label={pretty(p.value)} /></Tooltip>,
+    },
+    { field: 'issuedItems', headerName: 'Workshop items', width: 130, valueGetter: (_v, r) => r.workshopAssignments?.reduce((sum, x) => sum + Number(x.quantityIssued || 0), 0) || 0 },
+    {
+      field: '__actions', headerName: '', width: 205, sortable: false, filterable: false,
+      renderCell: (p) => <Stack direction="row">
+        <Tooltip title="Open full driver profile"><IconButton size="small" color="primary" onClick={() => navigate(`/fleet/drivers/${p.row.id}`)}><OpenInNewIcon fontSize="small" /></IconButton></Tooltip>
+        <Tooltip title="Quick view"><IconButton size="small" onClick={() => openDetails(p.row)}><VisibilityIcon fontSize="small" /></IconButton></Tooltip>
+        {(can('fleet.coordinator.assign') || can('fleet.driver.assign')) && <Tooltip title={p.row.activeRestriction ? `Assignment blocked: ${p.row.activeRestriction.reason}` : 'Assign coordinator/truck'}><span><IconButton size="small" disabled={!!p.row.activeRestriction || RESTRICTED_STATUSES.includes(p.row.opStatus)} onClick={() => openManage(p.row)}><ManageAccountsIcon fontSize="small" /></IconButton></span></Tooltip>}
+        {canManageStatus && <Tooltip title={p.row.activeRestriction ? 'Update restriction progress' : 'Suspend or restrict driver'}><IconButton size="small" color={p.row.activeRestriction ? 'warning' : 'default'} onClick={() => p.row.activeRestriction ? openProgress(p.row) : openStatus(p.row)}>{p.row.activeRestriction ? <UpdateIcon fontSize="small" /> : <BlockIcon fontSize="small" />}</IconButton></Tooltip>}
+        {can('fleet.driver.password.reset') && <Tooltip title="Reset driver password"><span><IconButton size="small" disabled={!p.row.employee?.user} onClick={() => resetPassword(p.row)}><LockResetIcon fontSize="small" /></IconButton></span></Tooltip>}
+      </Stack>,
+    },
+  ], [can, canManageStatus]);
+
+  return <Box sx={pageSx}>
+    <PageHero
+      title="Drivers & Coordinators"
+      subtitle="Assign trucks and coordinators, review Workshop items, and keep a reasoned audit trail for every suspension, restriction and reinstatement."
+      action={can('fleet.driver.manage') && <Button variant="contained" startIcon={<AddIcon />} onClick={openCreate}>Add External/Existing Driver</Button>}
+    />
+    <Grid container spacing={2} sx={{ mb: 2.5 }}>
+      <Grid item xs={6} md={3}><StatCard label="Total drivers" value={summary.total} icon={PeopleIcon} color="primary" /></Grid>
+      <Grid item xs={6} md={3}><StatCard label="Available" value={summary.available} icon={CheckCircleIcon} color="success" /></Grid>
+      <Grid item xs={6} md={3}><StatCard label="On a trip" value={summary.onTrip} icon={DirectionsCarIcon} color="info" /></Grid>
+      <Grid item xs={6} md={3}><StatCard label="Restricted" value={summary.restricted} icon={BlockIcon} color={summary.restricted ? 'warning' : 'success'} /></Grid>
+    </Grid>
+
+    <Card sx={{ height: 650 }}><DataGrid rows={rows} columns={columns} loading={loading} getRowId={(r) => r.id} disableRowSelectionOnClick pageSizeOptions={[25, 50]} initialState={{ pagination: { paginationModel: { pageSize: 25 } } }} sx={{ border: 0, '& .MuiDataGrid-columnHeaders': { bgcolor: 'action.hover' } }} /></Card>
+
+    <Dialog open={dialog === 'create'} onClose={() => setDialog(null)} maxWidth="sm" fullWidth>
+      <DialogTitle>Add Driver Profile</DialogTitle><DialogContent dividers><Alert severity="info" sx={{ mb: 2 }}>For new employees, create them in HR with Staff Type = Driver. This form is for existing or authorised external drivers.</Alert><Grid container spacing={2}>
+        <Grid item xs={12}><TextField select fullWidth size="small" label="Link to employee" value={employees.some((e) => e.id === form.employeeId) ? form.employeeId : ''} onChange={(e) => setForm((f) => ({ ...f, employeeId: e.target.value }))}><MenuItem value="">— external driver —</MenuItem>{employees.map((e) => <MenuItem key={e.id} value={e.id}>{e.firstName} {e.lastName} ({e.employeeNo})</MenuItem>)}</TextField></Grid>
+        {!form.employeeId && <Grid item xs={12}><TextField fullWidth size="small" label="External driver name" value={form.externalName} onChange={(e) => setForm((f) => ({ ...f, externalName: e.target.value }))} /></Grid>}
+        <Grid item xs={6}><TextField fullWidth size="small" label="Licence number" value={form.licenceNumber} onChange={(e) => setForm((f) => ({ ...f, licenceNumber: e.target.value }))} /></Grid>
+        <Grid item xs={6}><TextField fullWidth size="small" label="Licence class" value={form.licenceClass} onChange={(e) => setForm((f) => ({ ...f, licenceClass: e.target.value }))} /></Grid>
+        <Grid item xs={6}><TextField fullWidth size="small" type="date" label="Licence expiry" InputLabelProps={{ shrink: true }} value={form.licenceExpiry} onChange={(e) => setForm((f) => ({ ...f, licenceExpiry: e.target.value }))} /></Grid>
+        <Grid item xs={6}><TextField select fullWidth size="small" label="Category" value={form.category} onChange={(e) => setForm((f) => ({ ...f, category: e.target.value }))}>{CATEGORIES.map((c) => <MenuItem key={c} value={c}>{pretty(c)}</MenuItem>)}</TextField></Grid>
+      </Grid></DialogContent><DialogActions><Button onClick={() => setDialog(null)}>Cancel</Button><Button variant="contained" disabled={saving} onClick={createDriver}>{saving ? 'Saving…' : 'Save'}</Button></DialogActions>
+    </Dialog>
+
+    <Dialog open={dialog === 'manage'} onClose={() => { setDialog(null); setAssignmentCheck(null); }} maxWidth="sm" fullWidth>
+      <DialogTitle>Manage {selected?.displayName}</DialogTitle><DialogContent dividers>
+        {selected?.activeRestriction && <Alert severity="error" sx={{ mb: 2 }}>Assignment blocked: {selected.activeRestriction.reason}</Alert>}
+        {assignmentCheck && <Alert severity={assignmentCheck.eligible ? 'success' : 'warning'} sx={{ mb: 2 }}>
+          <Typography variant="body2" fontWeight={800}>Driver Eligibility · {assignmentCheck.blockingPassed || assignmentCheck.score}</Typography>
+          {(assignmentCheck.checks || []).map(c => <Typography key={c.label} variant="caption" display="block">{c.passed ? '✓' : (c.blocking ? '✕' : '⚠')} {c.label} — {c.reason}</Typography>)}
+        </Alert>}
+        <Grid container spacing={2}>
+          <Grid item xs={12}><TextField select fullWidth label="Transport coordinator" value={coordinators.some((c) => c.id === form.coordinatorId) ? form.coordinatorId : ''} onChange={(e) => setForm((f) => ({ ...f, coordinatorId: e.target.value }))}><MenuItem value="">Unassigned</MenuItem>{coordinators.map((c) => <MenuItem key={c.id} value={c.id}>{c.firstName} {c.lastName} · {pretty(c.user?.role)}</MenuItem>)}</TextField></Grid>
+          <Grid item xs={12}><SearchableTruckSelect vehicles={vehicles} value={vehicles.some((v) => v.id === form.vehicleId) ? form.vehicleId : ''} onChange={(id) => setForm((f) => ({ ...f, vehicleId: id }))} allowAll allLabel="Assign later" label="Assigned truck" getSecondaryText={(v) => pretty(v.status)} /></Grid>
+          <Grid item xs={12}><Alert severity="info" icon={<LocalShippingIcon />}>The driver and new TC receive assignment notifications. The truck registration becomes the driver login username.</Alert></Grid>
+        </Grid>
+      </DialogContent><DialogActions><Button onClick={() => setDialog(null)}>Cancel</Button><Button variant="contained" disabled={saving || !!selected?.activeRestriction} onClick={saveAssignments}>Save assignment</Button></DialogActions>
+    </Dialog>
+
+    <Dialog open={dialog === 'details'} onClose={() => setDialog(null)} maxWidth="md" fullWidth>
+      <DialogTitle>{selected?.displayName} · Driver information</DialogTitle><DialogContent dividers>
+        <Grid container spacing={2}>
+          <Grid item xs={12} md={4}><Card variant="outlined" sx={{ p: 2 }}><Typography variant="caption" color="text.secondary">Operational status</Typography><Stack direction="row" spacing={1} alignItems="center" sx={{ mt: 0.5 }}><Chip color={driverStatusColor(selected?.opStatus)} label={pretty(selected?.opStatus)} />{selected?.licenceClass && <Chip variant="outlined" label={`Licence ${selected.licenceClass}`} />}</Stack></Card></Grid>
+          <Grid item xs={12} md={4}><Card variant="outlined" sx={{ p: 2 }}><Typography variant="caption" color="text.secondary">Current truck</Typography><Typography variant="h6" fontWeight={800}>{selected?.assignedVehicle?.registrationNumber || 'Not assigned'}</Typography></Card></Grid>
+          <Grid item xs={12} md={4}><Card variant="outlined" sx={{ p: 2 }}><Typography variant="caption" color="text.secondary">Transport Coordinator</Typography><Typography variant="h6" fontWeight={800}>{selected?.coordinator ? `${selected.coordinator.firstName} ${selected.coordinator.lastName}` : 'Not assigned'}</Typography></Card></Grid>
+          {selected?.activeRestriction && <Grid item xs={12}><Alert severity="error"><strong>{pretty(selected.activeRestriction.newStatus)}:</strong> {selected.activeRestriction.reason}{selected.activeRestriction.progressNote ? ` — ${selected.activeRestriction.progressNote}` : ''}</Alert></Grid>}
+          <Grid item xs={12} md={6}><Typography variant="subtitle1" fontWeight={800}>Status and suspension history</Typography><Stack spacing={1.1} sx={{ mt: 1 }}>{(selected?.statusHistory || []).map((h) => <Box key={h.id} sx={{ p: 1.2, borderRadius: 2, bgcolor: 'action.hover' }}><Stack direction="row" justifyContent="space-between"><Typography fontWeight={700}>{pretty(h.actionType)} · {pretty(h.newStatus)}</Typography><Typography variant="caption" color="text.secondary">{new Date(h.createdAt).toLocaleString()}</Typography></Stack><Typography variant="body2">{h.progressNote || h.reason}</Typography>{h.resolvedAt && <Typography variant="caption" color="success.main">Resolved {new Date(h.resolvedAt).toLocaleDateString()}</Typography>}</Box>)}{!selected?.statusHistory?.length && <Typography color="text.secondary">No status history.</Typography>}</Stack></Grid>
+          <Grid item xs={12} md={6}><Stack direction="row" spacing={1} alignItems="center"><InventoryIcon color="primary" /><Typography variant="subtitle1" fontWeight={800}>Workshop items assigned</Typography></Stack><Stack spacing={1.1} sx={{ mt: 1 }}>{(selected?.workshopAssignments || []).map((r) => <Box key={r.id} sx={{ p: 1.2, border: '1px solid', borderColor: 'divider', borderRadius: 2 }}><Stack direction="row" justifyContent="space-between"><Typography fontWeight={700}>{r.item?.name}</Typography><Chip size="small" label={pretty(r.status)} /></Stack><Typography variant="body2" color="text.secondary">{r.quantityIssued} {r.item?.unit || 'pcs'} issued{r.returnRequired ? ' · Return required' : ''}</Typography>{r.workshopNote && <Typography variant="caption">{r.workshopNote}</Typography>}</Box>)}{!selected?.workshopAssignments?.length && <Typography color="text.secondary">No Workshop item assigned.</Typography>}</Stack></Grid>
+        </Grid>
+      </DialogContent><DialogActions><Button startIcon={<OpenInNewIcon />} onClick={() => { const sid = selected?.id; setDialog(null); if (sid) navigate(`/fleet/drivers/${sid}`); }}>Open full profile</Button><Box sx={{ flex: 1 }} />{canManageStatus && selected?.activeRestriction && <Button startIcon={<CheckCircleIcon />} onClick={() => openStatus(selected, 'AVAILABLE')}>Reinstate</Button>}<Button variant="contained" onClick={() => setDialog(null)}>Close</Button></DialogActions>
+    </Dialog>
+
+    <Dialog open={dialog === 'status'} onClose={() => setDialog(null)} maxWidth="sm" fullWidth>
+      <DialogTitle>Change driver operational status</DialogTitle><DialogContent dividers><Stack spacing={2}>
+        <Alert severity={statusForm.status === 'AVAILABLE' ? 'success' : 'warning'}>{statusForm.status === 'AVAILABLE' ? 'Reinstating resolves open restrictions and allows assignment again.' : 'The reason will be visible to HR, TM, OM and authorised Fleet users before assignment.'}</Alert>
+        <TextField select fullWidth label="New status" value={statusForm.status} onChange={(e) => setStatusForm((f) => ({ ...f, status: e.target.value }))}>{['SUSPENDED', 'MEDICAL_RESTRICTION', 'ON_LEAVE', 'LICENCE_EXPIRED', 'INACTIVE', 'TERMINATED', 'AVAILABLE'].map((s) => <MenuItem key={s} value={s}>{pretty(s)}</MenuItem>)}</TextField>
+        <TextField multiline minRows={3} fullWidth label={statusForm.status === 'AVAILABLE' ? 'Reinstatement reason / resolution' : 'Reason'} value={statusForm.reason} onChange={(e) => setStatusForm((f) => ({ ...f, reason: e.target.value }))} />
+        <TextField fullWidth label="Initial progress note (optional)" value={statusForm.progressNote} onChange={(e) => setStatusForm((f) => ({ ...f, progressNote: e.target.value }))} />
+        <Grid container spacing={2}><Grid item xs={6}><TextField fullWidth type="date" label="Effective from" InputLabelProps={{ shrink: true }} value={statusForm.effectiveFrom} onChange={(e) => setStatusForm((f) => ({ ...f, effectiveFrom: e.target.value }))} /></Grid><Grid item xs={6}><TextField fullWidth type="date" label="Expected end (optional)" InputLabelProps={{ shrink: true }} value={statusForm.effectiveTo} onChange={(e) => setStatusForm((f) => ({ ...f, effectiveTo: e.target.value }))} /></Grid></Grid>
+      </Stack></DialogContent><DialogActions><Button onClick={() => setDialog(null)}>Cancel</Button><Button variant="contained" color={statusForm.status === 'AVAILABLE' ? 'success' : 'warning'} disabled={saving} onClick={saveStatus}>{saving ? 'Saving…' : 'Save status'}</Button></DialogActions>
+    </Dialog>
+
+    <Dialog open={dialog === 'progress'} onClose={() => setDialog(null)} maxWidth="sm" fullWidth>
+      <DialogTitle>Update restriction progress</DialogTitle><DialogContent dividers><Alert severity="info" sx={{ mb: 2 }}>Current reason: {selected?.activeRestriction?.reason}</Alert><TextField autoFocus multiline minRows={4} fullWidth label="Progress / action taken so far" value={statusForm.progressNote} onChange={(e) => setStatusForm((f) => ({ ...f, progressNote: e.target.value }))} /></DialogContent><DialogActions><Button onClick={() => setDialog(null)}>Cancel</Button><Button variant="contained" disabled={saving} onClick={saveProgress}>Save progress</Button></DialogActions>
+    </Dialog>
+
+    <Dialog open={dialog === 'credentials'} onClose={() => setDialog(null)} maxWidth="xs" fullWidth>
+      <DialogTitle>Temporary driver login</DialogTitle><DialogContent dividers><Alert severity="warning" sx={{ mb: 2 }}>Show this once to the driver. They must change the password after signing in.</Alert><Typography variant="caption" color="text.secondary">Username</Typography><Stack direction="row" alignItems="center" justifyContent="space-between"><Typography variant="h6">{credentials?.username}</Typography><IconButton onClick={() => copy(credentials?.username)}><ContentCopyIcon /></IconButton></Stack><Divider sx={{ my: 1.5 }} /><Typography variant="caption" color="text.secondary">Temporary password</Typography><Stack direction="row" alignItems="center" justifyContent="space-between"><Typography variant="h6">{credentials?.temporaryPassword}</Typography><IconButton onClick={() => copy(credentials?.temporaryPassword)}><ContentCopyIcon /></IconButton></Stack></DialogContent><DialogActions><Button variant="contained" onClick={() => setDialog(null)}>Done</Button></DialogActions>
+    </Dialog>
+  </Box>;
+}

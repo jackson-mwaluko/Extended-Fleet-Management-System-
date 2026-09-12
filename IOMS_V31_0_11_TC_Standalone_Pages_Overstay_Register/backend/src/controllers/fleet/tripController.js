@@ -1,0 +1,483 @@
+import prisma from '../../config/prisma.js';
+import asyncHandler from '../../utils/asyncHandler.js';
+import ApiError from '../../utils/ApiError.js';
+import { logActivity } from '../../utils/activity.js';
+import { notify } from '../../services/notification.service.js';
+import { fleetScopeWhere, canAccessFleetCompany, hasFleetPermission } from '../../utils/fleetAccess.js';
+import tripSvc from '../../services/fleet/trip.service.js';
+import safetySvc from '../../services/fleet/safety.service.js';
+import { resolveDriverProfileId } from '../../services/fleet/dailyUpdate.service.js';
+import { activeTemporaryAssignmentForVehicle, activeTemporaryAssignmentsForCoordinator, activeOutgoingAssignmentsForCoordinator, canCoordinatorOperateVehicle, canCoordinatorViewVehicle } from '../../services/fleet/responsibility.service.js';
+import { evaluateTripCompliance } from '../../services/fleet/compliance.service.js';
+
+
+async function transportCoordinatorEmployee(req) {
+  return prisma.employee.findFirst({
+    where: { userId: req.user.id, deletedAt: null, isActive: true },
+    select: { id: true, companyId: true, firstName: true, lastName: true },
+  });
+}
+
+async function tripRoleScope(req) {
+  if (req.user.role === 'DRIVER') {
+    const driverId = await resolveDriverProfileId(req.user.id);
+    return { driverId: driverId || '__none__' };
+  }
+  if (req.user.role === 'TRANSPORT_COORDINATOR') {
+    const employee = await transportCoordinatorEmployee(req);
+    if (!employee) return { id: '__none__' };
+
+    const [permanentVehicles, incoming] = await Promise.all([
+      prisma.vehicle.findMany({
+        where: { companyId: employee.companyId, assignedCoordinatorId: employee.id, deletedAt: null },
+        select: { id: true },
+      }),
+      activeTemporaryAssignmentsForCoordinator({ companyId: employee.companyId, coordinatorId: employee.id }),
+    ]);
+    const visibleVehicleIds = [...new Set([
+      ...permanentVehicles.map((v) => v.id),
+      ...incoming.map((x) => x.vehicleId),
+    ])];
+
+    // The permanent TC keeps read visibility even while a truck is temporarily
+    // handed over; the receiving TC gains read visibility only for active cover.
+    return {
+      OR: [
+        { coordinatorId: employee.id },
+        ...(visibleVehicleIds.length ? [{ vehicleId: { in: visibleVehicleIds } }] : []),
+      ],
+    };
+  }
+  return {};
+}
+
+async function ensureTripRowAccess(req, trip, { write = false } = {}) {
+  if (req.user.role === 'DRIVER') {
+    const driverId = await resolveDriverProfileId(req.user.id);
+    if (!driverId || trip.driverId !== driverId) throw ApiError.forbidden('You can only access your own trips');
+  }
+  if (req.user.role === 'TRANSPORT_COORDINATOR') {
+    const employee = await transportCoordinatorEmployee(req);
+    if (!employee) throw ApiError.forbidden('Your employee profile is not linked to a transport coordinator account');
+
+    if (!trip.vehicleId) {
+      if (trip.coordinatorId !== employee.id) throw ApiError.forbidden('You can only access trips assigned to you');
+      return;
+    }
+
+    const allowed = write
+      ? await canCoordinatorOperateVehicle({ companyId: trip.companyId, vehicleId: trip.vehicleId, coordinatorId: employee.id })
+      : await canCoordinatorViewVehicle({ companyId: trip.companyId, vehicleId: trip.vehicleId, coordinatorId: employee.id });
+    if (!allowed) {
+      throw ApiError.forbidden(write
+        ? 'This truck is not currently under your operational responsibility'
+        : 'You can only view your permanent trucks and active handover trucks');
+    }
+  }
+}
+
+async function guard(req, companyId) {
+  if (!companyId) throw ApiError.badRequest('companyId is required');
+  if (!(await canAccessFleetCompany(req.user, companyId))) throw ApiError.forbidden('No fleet access to this company');
+}
+
+
+
+const ACTIVE_ROUTE_STATUSES = [
+  'DRAFT', 'AWAITING_APPROVAL', 'OFFERED_TO_DRIVER', 'ACCEPTED', 'PRE_TRIP_INSPECTION', 'READY_FOR_LOADING',
+  'LOADING', 'LOADED', 'DEPARTED', 'IN_TRANSIT', 'DELAYED', 'AT_BORDER',
+  'ARRIVED', 'OFFLOADING', 'SUSPENDED',
+];
+
+// Dispatch lookup: returns only trucks that are not already on an unfinished
+// trip. Each option carries the permanent driver, hooked trailer and TC so the
+// New Trip form can populate them automatically and show precise blockers.
+export const tripAssignmentOptions = asyncHandler(async (req, res) => {
+  const scope = await fleetScopeWhere(req.user, req.actingCompanyId);
+  let vehicleWhere = { ...scope, deletedAt: null, isActive: true };
+  let incomingMap = new Map();
+  let sourceNameMap = new Map();
+
+  if (req.user.role === 'TRANSPORT_COORDINATOR') {
+    const employee = await transportCoordinatorEmployee(req);
+    if (!employee) return res.json({ success: true, data: { options: [], excludedActiveCount: 0, excludedActiveTrips: [] } });
+
+    const [incoming, outgoing] = await Promise.all([
+      activeTemporaryAssignmentsForCoordinator({ companyId: employee.companyId, coordinatorId: employee.id }),
+      activeOutgoingAssignmentsForCoordinator({ companyId: employee.companyId, coordinatorId: employee.id }),
+    ]);
+    incomingMap = new Map(incoming.map((x) => [x.vehicleId, x]));
+    const outgoingIds = new Set(outgoing.map((x) => x.vehicleId));
+    const incomingIds = [...incomingMap.keys()];
+
+    const sourceIds = [...new Set(incoming.map((x) => x.originalCoordinatorId).filter(Boolean))];
+    if (sourceIds.length) {
+      const sourceEmployees = await prisma.employee.findMany({
+        where: { id: { in: sourceIds }, deletedAt: null },
+        select: { id: true, firstName: true, lastName: true },
+      });
+      sourceNameMap = new Map(sourceEmployees.map((x) => [x.id, [x.firstName, x.lastName].filter(Boolean).join(' ')]));
+    }
+
+    // Dispatch is based on OPERATIONAL responsibility: permanent trucks that
+    // have not been handed out + active trucks temporarily handed to this TC.
+    vehicleWhere = {
+      ...scope,
+      deletedAt: null,
+      isActive: true,
+      OR: [
+        { assignedCoordinatorId: employee.id, ...(outgoingIds.size ? { id: { notIn: [...outgoingIds] } } : {}) },
+        ...(incomingIds.length ? [{ id: { in: incomingIds } }] : []),
+      ],
+    };
+  }
+
+  const vehicles = await prisma.vehicle.findMany({
+    where: vehicleWhere,
+    orderBy: { registrationNumber: 'asc' },
+    select: {
+      id: true, companyId: true, registrationNumber: true, make: true, model: true, status: true,
+      assignedDriverId: true, assignedCoordinatorId: true,
+    },
+    take: 600,
+  });
+  const vehicleIds = vehicles.map((v) => v.id);
+  if (!vehicleIds.length) return res.json({ success: true, data: { options: [], excludedActiveCount: 0, excludedActiveTrips: [] } });
+
+  const activeTrips = await prisma.trip.findMany({
+    where: { vehicleId: { in: vehicleIds }, status: { in: ACTIVE_ROUTE_STATUSES }, deletedAt: null },
+    select: { id: true, number: true, status: true, vehicleId: true, destination: true },
+  });
+  const activeByVehicle = new Map(activeTrips.map((t) => [t.vehicleId, t]));
+  const dispatchable = vehicles.filter((v) => !activeByVehicle.has(v.id));
+  const dispatchableIds = dispatchable.map((v) => v.id);
+
+  const assignments = dispatchableIds.length ? await prisma.vehicleTrailerAssignment.findMany({
+    where: { vehicleId: { in: dispatchableIds }, unassignedAt: null },
+    orderBy: { assignedAt: 'desc' },
+  }) : [];
+  const latestTrailerByVehicle = new Map();
+  for (const a of assignments) if (!latestTrailerByVehicle.has(a.vehicleId)) latestTrailerByVehicle.set(a.vehicleId, a.trailerId);
+
+  const trailerIds = [...new Set(latestTrailerByVehicle.values())];
+  const driverIds = [...new Set(dispatchable.map((v) => v.assignedDriverId).filter(Boolean))];
+  const operationalCoordinatorIds = [...new Set(dispatchable.map((v) => incomingMap.get(v.id)?.temporaryCoordinatorId || v.assignedCoordinatorId).filter(Boolean))];
+  const [trailers, drivers, coordinators] = await Promise.all([
+    trailerIds.length ? prisma.trailer.findMany({ where: { id: { in: trailerIds }, deletedAt: null }, select: { id: true, registrationNumber: true, trailerType: true, status: true } }) : [],
+    driverIds.length ? prisma.driverProfile.findMany({ where: { id: { in: driverIds }, deletedAt: null }, select: { id: true, employeeId: true, externalName: true, externalPhone: true, operationalName: true, operationalPhone: true, opStatus: true, isActive: true, licenceExpiry: true } }) : [],
+    operationalCoordinatorIds.length ? prisma.employee.findMany({ where: { id: { in: operationalCoordinatorIds }, deletedAt: null }, select: { id: true, firstName: true, lastName: true, userId: true } }) : [],
+  ]);
+  const employeeIds = drivers.map((d) => d.employeeId).filter(Boolean);
+  const driverEmployees = employeeIds.length ? await prisma.employee.findMany({ where: { id: { in: employeeIds }, deletedAt: null }, select: { id: true, firstName: true, middleName: true, lastName: true, personalPhone: true } }) : [];
+
+  const trailerMap = new Map(trailers.map((x) => [x.id, x]));
+  const driverEmployeeMap = new Map(driverEmployees.map((x) => [x.id, x]));
+  const driverMap = new Map(drivers.map((x) => {
+    const e = x.employeeId ? driverEmployeeMap.get(x.employeeId) : null;
+    return [x.id, { ...x, displayName: x.operationalName || (e ? [e.firstName, e.middleName, e.lastName].filter(Boolean).join(' ') : x.externalName || 'Unnamed driver'), phone: x.operationalPhone || e?.personalPhone || x.externalPhone || null }];
+  }));
+  const coordinatorMap = new Map(coordinators.map((x) => [x.id, { ...x, displayName: [x.firstName, x.lastName].filter(Boolean).join(' ') }]));
+
+  const options = dispatchable.map((vehicle) => {
+    const trailerId = latestTrailerByVehicle.get(vehicle.id) || null;
+    const trailer = trailerId ? trailerMap.get(trailerId) || null : null;
+    const driver = vehicle.assignedDriverId ? driverMap.get(vehicle.assignedDriverId) || null : null;
+    const incoming = incomingMap.get(vehicle.id) || null;
+    const coordinatorId = incoming?.temporaryCoordinatorId || vehicle.assignedCoordinatorId;
+    const coordinator = coordinatorId ? coordinatorMap.get(coordinatorId) || null : null;
+    const blockers = [
+      !driver ? 'No driver assigned' : null,
+      !trailer ? 'No trailer hooked' : null,
+      !coordinator ? 'No Transport Coordinator assigned' : null,
+      driver && (!driver.isActive || !['AVAILABLE', 'ASSIGNED'].includes(driver.opStatus)) ? `Driver is ${driver.opStatus}` : null,
+      trailer && ['UNDER_MAINTENANCE', 'OUT_OF_SERVICE', 'RETIRED'].includes(trailer.status) ? `Trailer is ${trailer.status}` : null,
+      ['UNDER_MAINTENANCE', 'BREAKDOWN', 'ACCIDENT', 'SUSPENDED', 'OUT_OF_SERVICE', 'RETIRED'].includes(vehicle.status) ? `Truck is ${vehicle.status}` : null,
+    ].filter(Boolean);
+    return {
+      ...vehicle, driver, trailer, coordinator, ready: blockers.length === 0, blockers,
+      responsibility: incoming ? {
+        type: 'TEMPORARY_HANDOVER',
+        sourceCoordinatorId: incoming.originalCoordinatorId,
+        sourceCoordinatorName: sourceNameMap.get(incoming.originalCoordinatorId) || 'Transport Coordinator',
+        handoverId: incoming.invite?.handover?.id || null,
+        startDate: incoming.invite?.handover?.startDate || null,
+        endDate: incoming.invite?.handover?.endDate || null,
+      } : { type: 'PERMANENT' },
+    };
+  });
+
+  res.json({
+    success: true,
+    data: {
+      options,
+      excludedActiveCount: activeTrips.length,
+      excludedActiveTrips: activeTrips.map((t) => ({ id: t.id, number: t.number, status: t.status, destination: t.destination, vehicleId: t.vehicleId })),
+    },
+  });
+});
+
+export const listTrips = asyncHandler(async (req, res) => {
+  const scope = await fleetScopeWhere(req.user, req.actingCompanyId);
+  const roleScope = await tripRoleScope(req);
+  // Keep company/access scope and role responsibility scope independent so an
+  // OR in either scope can never overwrite the other.
+  const where = { AND: [scope, roleScope, { deletedAt: null }] };
+  if (req.query.status) where.status = req.query.status;
+  if (req.query.driverId && req.user.role !== 'DRIVER') where.driverId = req.query.driverId;
+  const rows = await prisma.trip.findMany({ where, orderBy: { createdAt: 'desc' }, take: 300 });
+  res.json({ success: true, data: rows });
+});
+
+export const getTrip = asyncHandler(async (req, res) => {
+  const trip = await prisma.trip.findUnique({ where: { id: req.params.id }, include: { offers: { orderBy: { offeredAt: 'desc' } }, statusHistory: { orderBy: { createdAt: 'desc' }, take: 50 }, loadingRecords: true, offloadingRecords: true, inspections: { include: { results: true } } } });
+  if (!trip || trip.deletedAt) throw ApiError.notFound('Trip not found');
+  await guard(req, trip.companyId);
+  await ensureTripRowAccess(req, trip);
+  const activeCover = trip.vehicleId ? await activeTemporaryAssignmentForVehicle({ companyId: trip.companyId, vehicleId: trip.vehicleId }) : null;
+  const operationalCoordinatorId = activeCover?.temporaryCoordinatorId || trip.coordinatorId || null;
+  const [route, vehicle, driverProfile, trailer, coordinator, recordedCoordinator] = await Promise.all([
+    trip.routeId ? prisma.route.findUnique({ where: { id: trip.routeId }, include: { refuelPoints: { where: { isActive: true }, orderBy: { sequence: 'asc' } } } }) : null,
+    trip.vehicleId ? prisma.vehicle.findUnique({ where: { id: trip.vehicleId }, select: { id: true, registrationNumber: true, make: true, model: true, assignedCoordinatorId: true } }) : null,
+    trip.driverId ? prisma.driverProfile.findUnique({ where: { id: trip.driverId } }) : null,
+    trip.trailerId ? prisma.trailer.findUnique({ where: { id: trip.trailerId }, select: { id: true, registrationNumber: true, trailerType: true } }) : null,
+    operationalCoordinatorId ? prisma.employee.findUnique({ where: { id: operationalCoordinatorId }, select: { id: true, firstName: true, lastName: true, personalPhone: true } }) : null,
+    trip.coordinatorId && trip.coordinatorId !== operationalCoordinatorId ? prisma.employee.findUnique({ where: { id: trip.coordinatorId }, select: { id: true, firstName: true, lastName: true, personalPhone: true } }) : null,
+  ]);
+  let driver = driverProfile;
+  if (driverProfile?.employeeId) {
+    const employee = await prisma.employee.findUnique({ where: { id: driverProfile.employeeId }, select: { firstName: true, middleName: true, lastName: true, personalPhone: true } });
+    driver = { ...driverProfile, employee, displayName: driverProfile.operationalName || (employee ? [employee.firstName, employee.middleName, employee.lastName].filter(Boolean).join(' ') : driverProfile.externalName), phone: driverProfile.operationalPhone || employee?.personalPhone || driverProfile.externalPhone || null };
+  } else if (driverProfile) driver = { ...driverProfile, displayName: driverProfile.operationalName || driverProfile.externalName || null, phone: driverProfile.operationalPhone || driverProfile.externalPhone || null };
+  res.json({
+    success: true,
+    data: {
+      ...trip, route, vehicle, trailer, driver, coordinator,
+      recordedCoordinator,
+      responsibility: activeCover ? {
+        type: 'TEMPORARY_HANDOVER',
+        sourceCoordinatorId: activeCover.originalCoordinatorId,
+        temporaryCoordinatorId: activeCover.temporaryCoordinatorId,
+        handoverId: activeCover.invite?.handover?.id || null,
+        startDate: activeCover.invite?.handover?.startDate || null,
+        endDate: activeCover.invite?.handover?.endDate || null,
+      } : { type: 'PERMANENT' },
+    },
+  });
+});
+
+export const listClients = asyncHandler(async (req, res) => {
+  const scope = await fleetScopeWhere(req.user, req.actingCompanyId);
+  const rows = await prisma.client.findMany({ where: { ...scope, deletedAt: null, isActive: true }, orderBy: { name: 'asc' }, select: { id: true, name: true, code: true, phone: true } });
+  res.json({ success: true, data: rows });
+});
+
+export const createTrip = asyncHandler(async (req, res) => {
+  const companyId = req.body.companyId || req.actingCompanyId;
+  await guard(req, companyId);
+  let payload = { ...req.body, companyId };
+  if (req.user.role === 'TRANSPORT_COORDINATOR') {
+    const employee = await prisma.employee.findFirst({ where: { userId: req.user.id, deletedAt: null, isActive: true }, select: { id: true, companyId: true } });
+    if (!employee) throw ApiError.forbidden('Your employee profile is not linked to a transport coordinator account');
+    if (payload.vehicleId) {
+      const allowed = await canCoordinatorOperateVehicle({ companyId, vehicleId: payload.vehicleId, coordinatorId: employee.id });
+      if (!allowed) throw ApiError.forbidden('You can only create trips for trucks currently under your operational responsibility');
+    }
+    payload = { ...payload, coordinatorId: employee.id };
+  }
+  const trip = await tripSvc.createTrip(payload, req.user);
+  await logActivity({ userId: req.user.id, action: 'CREATE', entity: 'Trip', entityId: trip.id, metadata: { number: trip.number }, ipAddress: req.ip });
+  res.status(201).json({ success: true, data: trip });
+});
+
+export const updateTrip = asyncHandler(async (req, res) => {
+  const trip = await prisma.trip.findUnique({ where: { id: req.params.id } });
+  if (!trip || trip.deletedAt) throw ApiError.notFound('Trip not found');
+  await guard(req, trip.companyId);
+  if (req.user.role === 'DRIVER') throw ApiError.forbidden('Use Daily Journey Update to update your trip');
+  await ensureTripRowAccess(req, trip, { write: true });
+  const b = { ...req.body };
+  if (req.user.role === 'TRANSPORT_COORDINATOR') {
+    delete b.coordinatorId;
+    if (b.vehicleId && b.vehicleId !== trip.vehicleId) {
+      const employee = await transportCoordinatorEmployee(req);
+      const allowed = employee && await canCoordinatorOperateVehicle({ companyId: trip.companyId, vehicleId: b.vehicleId, coordinatorId: employee.id });
+      if (!allowed) throw ApiError.forbidden('You can only move a trip to a truck currently under your operational responsibility');
+    }
+  }
+  const data = { updatedById: req.user.id };
+  for (const k of ['clientId', 'routeId', 'complianceOperation', 'origin', 'destination', 'loadingPoint', 'offloadingPoint', 'vehicleId', 'trailerId', 'driverId', 'coordinatorId', 'cargoDescription', 'cargoCategory', 'cargoQuantity', 'cargoWeight', 'containerNumber', 'sealNumber', 'referenceNumber', 'standardDistanceKm', 'fuelAllocationLitres', 'mileageAllowance', 'returnMileageAllowance', 'specialInstructions', 'priority']) if (k in b) data[k] = b[k];
+  if (data.clientId) {
+    const client = await prisma.client.findFirst({ where: { id: data.clientId, companyId: trip.companyId, deletedAt: null, isActive: true }, select: { id: true } });
+    if (!client) throw ApiError.badRequest('Selected client does not belong to this company or is inactive');
+  }
+  let routeTemplate = null;
+  if (data.routeId) {
+    routeTemplate = await prisma.route.findFirst({ where: { id: data.routeId, companyId: trip.companyId, isActive: true }, include: { refuelPoints: { where: { isActive: true }, orderBy: { sequence: 'asc' } } } });
+    if (!routeTemplate) throw ApiError.badRequest('Selected route does not belong to this company or is inactive');
+    if (!('standardDistanceKm' in b) && routeTemplate.distanceKm != null) data.standardDistanceKm = routeTemplate.distanceKm;
+    if (!('fuelAllocationLitres' in b) && routeTemplate.refuelPoints?.length) {
+      const plannedFuel = routeTemplate.refuelPoints.reduce((sum, point) => sum + Number(point.expectedLitres || 0), 0);
+      if (plannedFuel > 0) data.fuelAllocationLitres = plannedFuel;
+    }
+    if (!('complianceOperation' in b)) data.complianceOperation = routeTemplate.complianceOperation || (routeTemplate.isCrossBorder ? 'CROSS_BORDER' : 'LOCAL');
+  }
+  for (const k of ['expectedDeparture', 'expectedLoadingAt', 'expectedBorderArrival', 'expectedBorderExit', 'expectedOffloadingAt', 'expectedArrival']) {
+    if (k in b) data[k] = b[k] ? new Date(b[k]) : null;
+  }
+  await tripSvc.assertAssignmentAvailability({
+    companyId: trip.companyId,
+    driverId: 'driverId' in data ? data.driverId : trip.driverId,
+    vehicleId: 'vehicleId' in data ? data.vehicleId : trip.vehicleId,
+    trailerId: 'trailerId' in data ? data.trailerId : trip.trailerId,
+    excludeTripId: trip.id,
+  });
+  const gate = await evaluateTripCompliance({
+    companyId: trip.companyId, tripId: trip.id,
+    routeId: 'routeId' in data ? data.routeId : trip.routeId,
+    operation: 'complianceOperation' in data ? data.complianceOperation : trip.complianceOperation,
+    driverId: 'driverId' in data ? data.driverId : trip.driverId,
+    vehicleId: 'vehicleId' in data ? data.vehicleId : trip.vehicleId,
+    trailerId: 'trailerId' in data ? data.trailerId : trip.trailerId,
+    expectedArrival: 'expectedArrival' in data ? data.expectedArrival : trip.expectedArrival,
+    gate: 'ASSIGNMENT', actorId: req.user.id, note: 'Trip resource / route update', writeAudit: true,
+  });
+  if (!gate.eligible) throw ApiError.badRequest(`Trip update blocked: compliance hold — ${gate.blockers.map((x) => x.message).join('; ')}`);
+  const routeChanged = 'routeId' in b && (b.routeId || null) !== (trip.routeId || null);
+  const updated = await prisma.$transaction(async (tx) => {
+    const row = await tx.trip.update({ where: { id: trip.id }, data });
+    if (routeChanged) {
+      await tx.tripFuelPoint.deleteMany({ where: { tripId: trip.id } });
+      if (routeTemplate?.refuelPoints?.length) {
+        await tx.tripFuelPoint.createMany({ data: routeTemplate.refuelPoints.map((point, index) => ({
+          companyId: trip.companyId, tripId: trip.id, sequence: index + 1, locationName: point.locationName,
+          region: point.region || null, country: point.country || null, stationName: point.stationName || null,
+          expectedLitres: point.expectedLitres ?? null, notes: point.notes || null, createdById: req.user.id,
+        })) });
+      }
+    }
+    return row;
+  });
+  res.json({ success: true, data: updated });
+});
+
+export const offerTrip = asyncHandler(async (req, res) => {
+  const trip = await prisma.trip.findUnique({ where: { id: req.params.id } });
+  if (!trip) throw ApiError.notFound('Trip not found');
+  await guard(req, trip.companyId);
+  await ensureTripRowAccess(req, trip, { write: true });
+  const offer = await tripSvc.offerTrip(trip.id, req.user, req.body.driverId);
+  // Notify the driver's linked user if available.
+  const driver = await prisma.driverProfile.findUnique({ where: { id: offer.driverId }, select: { employeeId: true } });
+  if (driver?.employeeId) {
+    const emp = await prisma.employee.findUnique({ where: { id: driver.employeeId }, select: { userId: true } });
+    if (emp?.userId) await notify({ userId: emp.userId, type: 'FLEET', title: 'New trip offer', message: `You have a new trip offer: ${trip.number}`, link: '/fleet/trips', email: false }).catch(() => {});
+  }
+  await logActivity({ userId: req.user.id, action: 'UPDATE', entity: 'Trip', entityId: trip.id, metadata: { offered: offer.driverId }, ipAddress: req.ip });
+  res.status(201).json({ success: true, data: offer });
+});
+
+export const respondOffer = asyncHandler(async (req, res) => {
+  const offer = await prisma.tripOffer.findUnique({ where: { id: req.params.offerId } });
+  if (!offer) throw ApiError.notFound('Offer not found');
+  await guard(req, offer.companyId);
+  if (req.user.role === 'DRIVER') {
+    const driverId = await resolveDriverProfileId(req.user.id);
+    if (!driverId || offer.driverId !== driverId) throw ApiError.forbidden('You can only respond to your own trip offer');
+  }
+  const result = await tripSvc.respondOffer(offer.id, !!req.body.accept, req.user, { reason: req.body.reason, comment: req.body.comment });
+  await logActivity({ userId: req.user.id, action: 'UPDATE', entity: 'TripOffer', entityId: offer.id, metadata: { accept: !!req.body.accept }, ipAddress: req.ip });
+  res.json({ success: true, data: result });
+});
+
+export const transitionTrip = asyncHandler(async (req, res) => {
+  const trip = await prisma.trip.findUnique({ where: { id: req.params.id } });
+  if (!trip) throw ApiError.notFound('Trip not found');
+  await guard(req, trip.companyId);
+  await ensureTripRowAccess(req, trip, { write: true });
+
+  const target = req.body.toStatus;
+  if (target === 'CANCELLED') {
+    if (!(await hasFleetPermission(req.user, 'fleet.trip.cancel', trip.companyId))) throw ApiError.forbidden('You do not have permission to cancel trips');
+    if (!String(req.body.reason || '').trim()) throw ApiError.badRequest('A cancellation reason is required');
+  }
+  if (target === 'COMPLETED' && !(await hasFleetPermission(req.user, 'fleet.trip.complete', trip.companyId))) {
+    throw ApiError.forbidden('You do not have permission to end/complete trips');
+  }
+
+  const updated = await tripSvc.transition(trip.id, target, req.user, {
+    reason: req.body.reason, gpsLat: req.body.gpsLat, gpsLng: req.body.gpsLng, loadedTonnes: req.body.loadedTonnes,
+  });
+  await logActivity({ userId: req.user.id, action: 'UPDATE', entity: 'Trip', entityId: trip.id, metadata: { toStatus: req.body.toStatus }, ipAddress: req.ip });
+  res.json({ success: true, data: updated });
+});
+
+// Loading / offloading evidence capture.
+export const recordLoading = asyncHandler(async (req, res) => {
+  const trip = await prisma.trip.findUnique({ where: { id: req.params.id } });
+  if (!trip) throw ApiError.notFound('Trip not found');
+  await guard(req, trip.companyId);
+  await ensureTripRowAccess(req, trip, { write: true });
+  const b = req.body;
+  const rec = await prisma.loadingRecord.create({ data: {
+    companyId: trip.companyId, tripId: trip.id, loadedAt: b.loadedAt ? new Date(b.loadedAt) : new Date(), location: b.location || null,
+    gpsLat: b.gpsLat ?? null, gpsLng: b.gpsLng ?? null, odometer: b.odometer ?? null, odometerPhotoKey: b.odometerPhotoKey || null,
+    cargoQuantity: b.cargoQuantity ?? null, cargoWeight: b.cargoWeight ?? null, cargoCondition: b.cargoCondition || null,
+    containerNumber: b.containerNumber || null, sealNumber: b.sealNumber || null, photos: b.photos || null, deliveryNoteKey: b.deliveryNoteKey || null,
+    driverComment: b.driverComment || null, verifiedById: b.verified ? req.user.id : null,
+  } });
+  if (b.gpsLat != null) await prisma.locationPing.create({ data: { companyId: trip.companyId, tripId: trip.id, vehicleId: trip.vehicleId, driverId: trip.driverId, source: 'LOADING', gpsLat: b.gpsLat, gpsLng: b.gpsLng } }).catch(() => {});
+  res.status(201).json({ success: true, data: rec });
+});
+
+export const recordOffloading = asyncHandler(async (req, res) => {
+  const trip = await prisma.trip.findUnique({ where: { id: req.params.id } });
+  if (!trip) throw ApiError.notFound('Trip not found');
+  await guard(req, trip.companyId);
+  await ensureTripRowAccess(req, trip, { write: true });
+  const b = req.body;
+  if (!b.podKey) throw ApiError.badRequest('Proof of delivery is required before offloading can be submitted');
+  const offloadedTonnes = Number(b.offloadedTonnes);
+  if (!Number.isFinite(offloadedTonnes) || offloadedTonnes <= 0) throw ApiError.badRequest('Offloaded tonnes is required before offloading can be submitted');
+  if (offloadedTonnes > 200) throw ApiError.badRequest('Offloaded tonnes looks too high. Enter tonnes, not kilograms.');
+  const rec = await prisma.offloadingRecord.create({ data: {
+    companyId: trip.companyId, tripId: trip.id, arrivedAt: b.arrivedAt ? new Date(b.arrivedAt) : null, offloadStart: b.offloadStart ? new Date(b.offloadStart) : null,
+    offloadEnd: b.offloadEnd ? new Date(b.offloadEnd) : new Date(), gpsLat: b.gpsLat ?? null, gpsLng: b.gpsLng ?? null, finalOdometer: b.finalOdometer ?? null,
+    odometerPhotoKey: b.odometerPhotoKey || null, quantityDelivered: b.quantityDelivered ?? null, offloadedTonnes, cargoCondition: b.cargoCondition || null, shortage: b.shortage ?? null,
+    damageNotes: b.damageNotes || null, customerName: b.customerName || null, customerSignatureKey: b.customerSignatureKey || null, podKey: b.podKey || null,
+    photos: b.photos || null, driverComment: b.driverComment || null, verifiedById: b.verified ? req.user.id : null,
+  } });
+  // POD captured → move the trip to its final delivery step (OFFLOADING).
+  await prisma.trip.update({ where: { id: trip.id }, data: {
+    status: 'OFFLOADING', actualArrival: b.arrivedAt ? new Date(b.arrivedAt) : new Date(),
+    offloadedTonnes, offloadedTonnesEnteredAt: new Date(), offloadedTonnesEnteredById: req.user.id, offloadedTonnesEnteredByRole: req.user.role || 'FLEET',
+    updatedById: req.user.id,
+  } }).catch(() => {});
+  await prisma.tripStatusHistory.create({ data: { tripId: trip.id, fromStatus: trip.status, toStatus: 'OFFLOADING', changedById: req.user.id, reason: 'Offloading recorded with Proof of Delivery' } }).catch(() => {});
+  res.status(201).json({ success: true, data: rec });
+});
+
+// ── Safety inspections ───────────────────────────────────────────────────────
+export const startInspection = asyncHandler(async (req, res) => {
+  const companyId = req.body.companyId || req.actingCompanyId;
+  await guard(req, companyId);
+  const inspection = await safetySvc.startInspection({ ...req.body, companyId }, req.user);
+  res.status(201).json({ success: true, data: inspection });
+});
+
+export const submitInspection = asyncHandler(async (req, res) => {
+  const inspection = await prisma.safetyInspection.findUnique({ where: { id: req.params.id } });
+  if (!inspection) throw ApiError.notFound('Inspection not found');
+  await guard(req, inspection.companyId);
+  const result = await safetySvc.submitResults(inspection.id, req.body.results || [], req.user);
+  await logActivity({ userId: req.user.id, action: 'UPDATE', entity: 'SafetyInspection', entityId: inspection.id, metadata: result, ipAddress: req.ip });
+  res.json({ success: true, data: result });
+});
+
+export const overrideInspection = asyncHandler(async (req, res) => {
+  const inspection = await prisma.safetyInspection.findUnique({ where: { id: req.params.id } });
+  if (!inspection) throw ApiError.notFound('Inspection not found');
+  await guard(req, inspection.companyId);
+  const result = await safetySvc.overrideBlock(inspection.id, req.user, { reason: req.body.reason, attachmentKey: req.body.attachmentKey });
+  await logActivity({ userId: req.user.id, action: 'UPDATE', entity: 'SafetyInspection', entityId: inspection.id, metadata: { override: true, reason: req.body.reason }, ipAddress: req.ip });
+  res.json({ success: true, data: result });
+});

@@ -1,0 +1,122 @@
+export const MODULE_KEYS = ['fleet', 'compliance', 'workshop', 'sheq', 'ict', 'peoplePayroll', 'treasury', 'governance'];
+
+export const MODULE_META = {
+  fleet: { label: 'Fleet & Transport', description: 'Vehicles, trailers, trips, drivers, fuel, handovers and Fleet operations.' },
+  compliance: { label: 'Compliance', description: 'Truck, trailer and driver compliance, documents and dispatch readiness.' },
+  workshop: { label: 'Workshop', description: 'Workshop queue, maintenance plans, job cards, assets and analytics.' },
+  sheq: { label: 'SHEQ', description: 'Safety, health, environment, quality, incidents, actions and inspections.' },
+  ict: { label: 'ICT Operations', description: 'ICT issues, assets, assignments, inventory, printers, subscriptions and projects.' },
+  peoplePayroll: { label: 'People & Payroll', description: 'HR, leave, attendance, payroll, advances and employee loans.' },
+  treasury: { label: 'Treasury', description: 'Payments, approvals, bank accounts, cash flow and reconciliation.' },
+  governance: { label: 'Governance & Audit', description: 'Audit, activity logging and governance workspaces.' },
+};
+
+const ICT_PATHS = ['/ict', '/assets', '/assignments', '/requests', '/asset-categories', '/inventory', '/printers', '/maintenance', '/subscriptions', '/vendors', '/projects', '/knowledge', '/portal', '/reports'];
+const PEOPLE_PATHS = ['/hr', '/leave', '/payroll', '/advances', '/loans', '/attendance', '/management/dashboard'];
+
+const matchPrefix = (path, prefix) => path === prefix || path.startsWith(`${prefix}/`);
+
+export function moduleForPath(rawPath = '') {
+  const path = String(rawPath || '').split('?')[0];
+  if (matchPrefix(path, '/compliance')) return 'compliance';
+  if (matchPrefix(path, '/workshop')) return 'workshop';
+  if (matchPrefix(path, '/sheq')) return 'sheq';
+  if (matchPrefix(path, '/treasury')) return 'treasury';
+  if (PEOPLE_PATHS.some((prefix) => matchPrefix(path, prefix))) return 'peoplePayroll';
+  if (matchPrefix(path, '/audits') || matchPrefix(path, '/activity')) return 'governance';
+  if (matchPrefix(path, '/fleet')) return 'fleet';
+  if (ICT_PATHS.some((prefix) => matchPrefix(path, prefix))) return 'ict';
+  return null;
+}
+
+
+
+const REPORTING_AREAS_BY_MODULE = {
+  ict: ['ICT', 'FACILITIES'],
+  fleet: ['FLEET'],
+  workshop: ['WORKSHOP'],
+  sheq: ['SAFETY', 'HEALTH', 'ENVIRONMENT', 'QUALITY', 'SECURITY'],
+};
+
+export function reportingAreasForModules(moduleVisibility = {}) {
+  return Object.entries(REPORTING_AREAS_BY_MODULE)
+    .filter(([moduleKey]) => isModuleEnabled(moduleVisibility, moduleKey))
+    .flatMap(([, areas]) => areas);
+}
+
+export function moduleForServiceArea(area = '') {
+  const code = String(area || '').toUpperCase();
+  if (code === 'ICT' || code === 'FACILITIES') return 'ict';
+  if (code === 'FLEET') return 'fleet';
+  if (code === 'WORKSHOP') return 'workshop';
+  if (['SAFETY', 'HEALTH', 'ENVIRONMENT', 'QUALITY', 'SECURITY'].includes(code)) return 'sheq';
+  return null;
+}
+
+export function moduleForNavEntry(entry = {}) {
+  if (entry.group === 'Fleet and Transport') return 'fleet';
+  if (entry.group === 'Compliance') return 'compliance';
+  if (entry.group === 'Workshop and Maintenance') return 'workshop';
+  if (entry.group === 'SHEQ') return 'sheq';
+  if (entry.group === 'ICT Operations') return 'ict';
+  if (entry.group === 'People and Payroll') return 'peoplePayroll';
+  if (entry.group === 'Treasury') return 'treasury';
+  return null;
+}
+
+export function isModuleEnabled(moduleVisibility, moduleKey) {
+  return !moduleKey || moduleVisibility?.[moduleKey] !== false;
+}
+
+/**
+ * Role-focused navigation. This is intentionally narrower than permissions:
+ * permissions remain the security model; focus controls what a person sees in
+ * everyday navigation so Workshop does not become a Fleet/SHEQ/Compliance app.
+ */
+export function roleFocusModules(user) {
+  const role = user?.role;
+  if (!user || ['SUPER_ADMIN', 'GCEO', 'GCFO', 'GENERAL_MANAGER'].includes(role)) return null;
+  if (['TRANSPORT_MANAGER', 'OPERATIONS_MANAGER'].includes(role)) return new Set(['fleet', 'compliance', 'workshop', 'sheq']);
+  if (['TRANSPORT_COORDINATOR', 'DRIVER'].includes(role)) return new Set(['fleet']);
+  if (['SHEQ_MANAGER', 'SHEQ_OFFICER'].includes(role)) return new Set(['sheq']);
+  if (['ICT_ADMIN', 'ICT_TECHNICIAN'].includes(role)) return new Set(['ict']);
+  if (role === 'HR_MANAGER') return new Set(['peoplePayroll']);
+  if (['FINANCE_MANAGER', 'FINANCE_ASSISTANT'].includes(role)) return new Set(['treasury', 'peoplePayroll']);
+  if (role === 'TREASURY') return new Set(['treasury']);
+
+  const text = `${user?.jobTitle || ''} ${user?.department?.name || ''} ${user?.department?.code || ''}`.toLowerCase();
+  if (/workshop|maintenance|mechanic/.test(text)) return new Set(['workshop']);
+  if (/compliance/.test(text)) return new Set(['compliance']);
+  if (/fleet|transport|fuel|road patrol/.test(text)) return new Set(['fleet']);
+  if (/sheq|safety|quality|environment/.test(text)) return new Set(['sheq']);
+  if (/ict|information technology|it support/.test(text)) return new Set(['ict']);
+  if (/human resource|\bhr\b|payroll/.test(text)) return new Set(['peoplePayroll']);
+  if (/finance|treasury|account/.test(text)) return new Set(['treasury', 'peoplePayroll']);
+  return null;
+}
+
+export function isModuleInRoleFocus(user, moduleKey) {
+  if (!moduleKey) return true;
+  const focus = roleFocusModules(user);
+  return !focus || focus.has(moduleKey);
+}
+
+// Universal self-service routes remain available when their parent module is
+// subscribed, even if the user's normal navigation focus is another function.
+export const ROLE_FOCUS_SELF_SERVICE_PATHS = new Set([
+  '/report', '/issues/my', '/profile', '/notes', '/notifications', '/assets', '/requests',
+  '/sheq/observe', '/attendance', '/leave/my', '/advances', '/loans',
+]);
+
+export function pathBlockedByModulePolicy({ path, user, moduleVisibility }) {
+  const moduleKey = moduleForPath(path);
+  if (!moduleKey) return false;
+  // A switched-off module is unreachable for EVERY role, including Super Admin,
+  // so hiding a module in Settings also blocks direct navigation to its pages.
+  // Settings/Users/Companies are not module-mapped, so re-enabling stays possible.
+  if (!isModuleEnabled(moduleVisibility, moduleKey)) return true;
+  // Super Admin oversees all functions and is never narrowed by role focus.
+  if (user?.role === 'SUPER_ADMIN') return false;
+  if (ROLE_FOCUS_SELF_SERVICE_PATHS.has(path)) return false;
+  return !isModuleInRoleFocus(user, moduleKey);
+}

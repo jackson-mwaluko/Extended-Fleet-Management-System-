@@ -1,0 +1,812 @@
+import { useEffect, useState, useCallback, useMemo } from 'react';
+import { useSearchParams } from 'react-router-dom';
+import {
+  Box, Card, Button, Stack, TextField, InputAdornment, Dialog, DialogTitle,
+  DialogContent, DialogActions, MenuItem, Chip, IconButton, Switch, FormControlLabel,
+  Typography, Alert, Grid, Divider, Tooltip, Table, TableHead, TableBody, TableRow,
+  TableCell, Paper, useTheme, Select, OutlinedInput, Checkbox, ListItemText, InputLabel, FormControl,
+  Avatar, CardActionArea, ToggleButton, ToggleButtonGroup, Tabs, Tab,
+} from '@mui/material';
+import LocalShippingIcon from '@mui/icons-material/LocalShippingOutlined';
+import EmergencyIcon from '@mui/icons-material/EmergencyOutlined';
+import PeopleIcon from '@mui/icons-material/PeopleAltOutlined';
+import DirectionsCarIcon from '@mui/icons-material/DirectionsCarFilledOutlined';
+import { DataGrid } from '@mui/x-data-grid';
+import AddIcon from '@mui/icons-material/PersonAddAlt1';
+import ViewModuleIcon from '@mui/icons-material/ViewModuleOutlined';
+import ViewListIcon from '@mui/icons-material/ViewListOutlined';
+import SearchIcon from '@mui/icons-material/Search';
+import EditIcon from '@mui/icons-material/EditOutlined';
+import ShieldIcon from '@mui/icons-material/AdminPanelSettingsOutlined';
+import CheckIcon from '@mui/icons-material/Check';
+import CloseIcon from '@mui/icons-material/Close';
+import { api } from '../api/client.js';
+import { PageHeader } from '../components/common/ui.jsx';
+import ImportExportBar from '../components/common/ImportExportBar.jsx';
+import { useAuth } from '../context/AuthContext.jsx';
+import { useToast } from '../context/ToastContext.jsx';
+import { SearchableTruckSelect } from '../components/fleet/SearchableTruckSelect.jsx';
+
+const ROLES = [
+  { value: 'EMPLOYEE', label: 'Employee', color: 'default' },
+  { value: 'DRIVER', label: 'Driver', color: 'warning' },
+  { value: 'TRANSPORT_COORDINATOR', label: 'Transport Coordinator', color: 'info' },
+  { value: 'TRANSPORT_MANAGER', label: 'Transport Manager', color: 'primary' },
+  { value: 'OPERATIONS_MANAGER', label: 'Operations Manager', color: 'secondary' },
+  { value: 'SHEQ_OFFICER', label: 'SHEQ Officer', color: 'success' },
+  { value: 'SHEQ_MANAGER', label: 'SHEQ Manager', color: 'success' },
+  { value: 'DEPARTMENT_MANAGER', label: 'Department Manager', color: 'info' },
+  { value: 'ICT_TECHNICIAN', label: 'ICT Technician', color: 'primary' },
+  { value: 'ICT_ADMIN', label: 'ICT Administrator', color: 'secondary' },
+  { value: 'HR_MANAGER', label: 'HR Manager', color: 'success' },
+  { value: 'FINANCE_MANAGER', label: 'Finance Manager', color: 'warning' },
+  { value: 'FINANCE_ASSISTANT', label: 'Finance Assistant', color: 'info' },
+  { value: 'GENERAL_MANAGER', label: 'General Manager', color: 'info' },
+  { value: 'TREASURY', label: 'Treasury', color: 'primary' },
+  { value: 'GCFO', label: 'Group CFO', color: 'warning' },
+  { value: 'GCEO', label: 'Group CEO', color: 'error' },
+  { value: 'SUPER_ADMIN', label: 'Super Admin', color: 'error' },
+];
+const roleMeta = (v) => ROLES.find((r) => r.value === v) || { label: v, color: 'default' };
+
+// What each role can see / do — shown live in the dialog and in the reference.
+const ROLE_INFO = {
+  EMPLOYEE: {
+    sees: 'Dashboard, Report an Issue, My Reports, Knowledge Base, and read-only views of Assets, Printers, Inventory, Subscriptions, Maintenance, Vendors, Projects, and Notifications.',
+    adds: 'Submit issues via the consolidated report form and comment on their own reports. No edits to operational records.',
+  },
+  DRIVER: {
+    sees: 'Driver Workspace, assigned truck, current trip, route and refuelling plan, fuel allocation, daily truck checks, reported issues and personal HR information.',
+    adds: 'Accept or decline assigned trips, submit daily journey and vehicle-condition updates, request fuel, upload Proof of Delivery and report truck issues.',
+  },
+  TRANSPORT_COORDINATOR: {
+    sees: 'Fleet Dashboard, assigned drivers, trucks, routes, trips, fuel, daily updates and linked Workshop/SHEQ issues.',
+    adds: 'Assign trucks and drivers, coordinate trips and routes, submit updates on behalf of drivers and reset driver passwords.',
+  },
+  TRANSPORT_MANAGER: {
+    sees: 'Company Fleet operations, drivers, routes, trip progress, fuel controls, Workshop/SHEQ links and Fleet reporting.',
+    adds: 'Approve and manage trip operations, assign coordinators and resources, manage refuelling plans and reset driver access.',
+  },
+  OPERATIONS_MANAGER: {
+    sees: 'Cross-functional Fleet and Transport operations, performance, active trips, drivers, fuel, Workshop and SHEQ operational information.',
+    adds: 'Oversee and manage the full transport operation according to explicit Fleet permissions.',
+  },
+  SHEQ_OFFICER: {
+    sees: 'SHEQ Dashboard, My SHEQ Desk, incident and near-miss cases, Fleet Safety, hazards, risk assessments, inspections, CAPA, toolbox talks and SHEQ registers.',
+    adds: 'Take and respond to assigned SHEQ cases, investigate incidents, manage corrective actions, conduct inspections and review linked Fleet/driver safety records.',
+  },
+  SHEQ_MANAGER: {
+    sees: 'Full company SHEQ Operational Control Centre including team queues, escalations, Fleet Safety profiles, risk, inspections, CAPA, training/toolbox talks and settings.',
+    adds: 'Assign and escalate cases, verify CAPA, manage SHEQ workflows and Fleet-to-SHEQ escalation rules, and oversee company SHEQ performance.',
+  },
+  DEPARTMENT_MANAGER: {
+    sees: 'Everything an Employee sees, plus Risk & Safety, SHEQ dashboards/registers, Workshop, Audit & Compliance, the Activity Log, and team-level Leave / Payroll / Attendance views.',
+    adds: 'Approve leave and advances for their team, manage SHEQ reports and investigations, and provide read-only oversight of audit + activity.',
+  },
+  ICT_TECHNICIAN: {
+    sees: 'All operational ICT modules including Device Assignment, plus SHEQ reports routed to ICT.',
+    adds: 'Create and manage ICT issues, assets, assignments, printers/toner, inventory, maintenance, knowledge, and projects; run alert checks. Cannot delete records or manage users.',
+  },
+  ICT_ADMIN: {
+    sees: 'Full visibility across every module.',
+    adds: 'Everything a Technician can, plus delete records, manage the Organization structure, and full user management (create users, assign roles).',
+  },
+  HR_MANAGER: {
+    sees: 'The full HR suite — Employees, HR Dashboard, Onboarding/Offboarding, Organization — plus Leave and Attendance oversight.',
+    adds: 'Create and manage employee records and organization structure (branches, sites, positions), provision login accounts, and run onboarding/offboarding workflows.',
+  },
+  FINANCE_ASSISTANT: { label: 'Finance Assistant', summary: 'Finance preparation and support without approval authority.', color: 'info' },
+  FINANCE_MANAGER: {
+    sees: 'Payroll and finance dashboards, salary structures, loans & advances, statutory reports, and company-wide financial reporting.',
+    adds: 'Manage payroll runs, salary structures, loans/advances, and approve finance-related requests.',
+  },
+  GENERAL_MANAGER: {
+    sees: 'Company-wide visibility across operations, HR, SHEQ, Fleet and Governance for the companies they oversee.',
+    adds: 'Approve escalations, manage SHEQ reports and workshop work, and oversee cross-department activity. No user administration.',
+  },
+  TREASURY: {
+    sees: 'The Treasury workspace — payment queue, payment requests, batches, cash flow, reconciliation, petty cash, beneficiaries and bank accounts (subject to the specific treasury grants held).',
+    adds: 'Process and reconcile payments and payroll disbursements according to the treasury permissions assigned to them.',
+  },
+  GCFO: {
+    sees: 'The Executive Dashboard and group-wide financial visibility across every company.',
+    adds: 'Group-level financial oversight and approvals. Read-only across most operational modules.',
+  },
+  GCEO: {
+    sees: 'The Executive Dashboard and full group-wide visibility across every company and module.',
+    adds: 'Top-level oversight and approvals across the whole group. Read-only across most operational modules.',
+  },
+  SUPER_ADMIN: {
+    sees: 'Full, unrestricted access to every module and setting.',
+    adds: 'All capabilities, including managing other administrators.',
+  },
+};
+// Never let an unlisted role crash the page — fall back to a neutral description.
+const roleInfo = (v) => ROLE_INFO[v] || { sees: '—', adds: '—' };
+
+// Permissions matrix rows (capability × min role required).
+const CAPABILITIES = [
+  { label: 'View dashboard & operational data', min: 'EMPLOYEE' },
+  { label: 'Report an issue & comment on own reports', min: 'EMPLOYEE' },
+  { label: 'Approve team leave & advances', min: 'DEPARTMENT_MANAGER' },
+  { label: 'Manage SHEQ reports & investigations', min: 'DEPARTMENT_MANAGER' },
+  { label: 'Audit & Compliance, Activity Log', min: 'DEPARTMENT_MANAGER' },
+  { label: 'Device assignment (assign/return/transfer)', min: 'ICT_TECHNICIAN' },
+  { label: 'Create / edit operational records', min: 'ICT_TECHNICIAN' },
+  { label: 'Run alert checks (toner, stock, maintenance)', min: 'ICT_TECHNICIAN' },
+  { label: 'Delete records', min: 'ICT_ADMIN' },
+  { label: 'Manage organization structure', min: 'ICT_ADMIN' },
+  { label: 'User management (create, assign roles)', min: 'ICT_ADMIN' },
+];
+const RANK = { EMPLOYEE: 1, DRIVER: 1, DEPARTMENT_MANAGER: 2, SHEQ_OFFICER: 2, ICT_TECHNICIAN: 3, TREASURY: 3, TRANSPORT_COORDINATOR: 1, HR_MANAGER: 4, FINANCE_MANAGER: 4, FINANCE_ASSISTANT: 3, GENERAL_MANAGER: 4, SHEQ_MANAGER: 4, ICT_ADMIN: 4, TRANSPORT_MANAGER: 1, OPERATIONS_MANAGER: 1, GCFO: 5, GCEO: 5, SUPER_ADMIN: 6 };
+
+const USER_TABS = [
+  { value: 'staff', label: 'Staff', icon: PeopleIcon },
+  { value: 'drivers', label: 'Drivers', icon: DirectionsCarIcon },
+  { value: 'reserve', label: 'Reserve drivers', icon: EmergencyIcon },
+];
+
+const isReserveDriver = (u) => u.role === 'DRIVER' && u.driverProfile?.category === 'RESERVE';
+const isRegularDriver = (u) => u.role === 'DRIVER' && u.driverProfile?.category !== 'RESERVE';
+const filterByTab = (rows, tab) => {
+  if (tab === 'staff') return rows.filter((u) => u.role !== 'DRIVER');
+  if (tab === 'drivers') return rows.filter((u) => isRegularDriver(u));
+  return rows.filter((u) => isReserveDriver(u));
+};
+
+export default function Users() {
+  const theme = useTheme();
+  const { hasRole, user: me } = useAuth();
+  const { toast } = useToast();
+  const canManage = hasRole('ICT_ADMIN');
+
+  const [rows, setRows] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [params, setParams] = useSearchParams();
+  const [search, setSearch] = useState(params.get('q') || '');
+  const [roleFilter, setRoleFilter] = useState('');
+  const [tab, setTab] = useState(params.get('tab') || 'staff');
+  const [departments, setDepartments] = useState([]);
+  const [companies, setCompanies] = useState([]);
+  const [vehicles, setVehicles] = useState([]);
+  const [view, setView] = useState(() => localStorage.getItem('ioms.userView') || 'cards');
+  useEffect(() => { localStorage.setItem('ioms.userView', view); }, [view]);
+  useEffect(() => {
+    const next = new URLSearchParams(params);
+    if (tab === 'staff') next.delete('tab'); else next.set('tab', tab);
+    if (search) next.set('q', search); else next.delete('q');
+    setParams(next, { replace: true });
+  }, [tab, search]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const [dialog, setDialog] = useState(null); // 'create' | 'edit'
+  const [assignDialog, setAssignDialog] = useState(null);
+  const [assignForm, setAssignForm] = useState({ vehicleId: '', reason: '' });
+  const [form, setForm] = useState({});
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState('');
+  const [permsOpen, setPermsOpen] = useState(false);
+
+  const load = useCallback(async () => {
+    setLoading(true);
+    try {
+      const { data } = await api.get('/users', { params: { search: search || undefined } });
+      setRows(data.data);
+    } finally {
+      setLoading(false);
+    }
+  }, [search]);
+  useEffect(() => { load(); }, [load]);
+
+  const tabCounts = useMemo(() => ({
+    staff: filterByTab(rows, 'staff').length,
+    drivers: filterByTab(rows, 'drivers').length,
+    reserve: filterByTab(rows, 'reserve').length,
+  }), [rows]);
+  const visibleRows = useMemo(() => {
+    let list = filterByTab(rows, tab);
+    if (tab === 'staff' && roleFilter) list = list.filter((u) => u.role === roleFilter);
+    return list;
+  }, [rows, tab, roleFilter]);
+
+  const fleetOperationsDept = useMemo(
+    () => departments.find((d) => d.name === 'Fleet Operations' || d.code === 'FLT') || null,
+    [departments],
+  );
+
+  const loadDepartments = async () => {
+    let deptList = departments;
+    let companyList = companies;
+    if (!deptList.length) {
+      try {
+        const { data } = await api.get('/departments');
+        deptList = data.data || [];
+        setDepartments(deptList);
+      } catch { deptList = []; }
+    }
+    if (!companyList.length) {
+      try {
+        const { data } = await api.get('/companies');
+        companyList = data.data || [];
+        setCompanies(companyList);
+      } catch { companyList = []; }
+    }
+    return { departments: deptList, companies: companyList };
+  };
+
+  const fleetDeptId = (deptList = departments) => (
+    deptList.find((d) => d.name === 'Fleet Operations' || d.code === 'FLT')?.id || ''
+  );
+
+  const loadVehicles = async () => {
+    if (vehicles.length) return vehicles;
+    try {
+      const { data } = await api.get('/fleet/vehicles', { _silent: true });
+      const list = data.data || [];
+      setVehicles(list);
+      return list;
+    } catch {
+      return [];
+    }
+  };
+
+  const openCreate = async () => {
+    const { departments: deptList } = await loadDepartments();
+    setError('');
+    const defaultRole = tab === 'reserve' || tab === 'drivers' ? 'DRIVER' : 'EMPLOYEE';
+    const defaultPool = tab === 'reserve' ? 'reserve' : 'regular';
+    setForm({
+      firstName: '', lastName: '', email: '', password: '', role: defaultRole, driverPool: defaultPool,
+      departmentId: defaultRole === 'DRIVER' ? fleetDeptId(deptList) : '',
+      companyId: '', companyIds: [], allCompanies: false, jobTitle: '', phone: '',
+    });
+    setDialog('create');
+  };
+
+  const openEdit = async (row) => {
+    await loadDepartments();
+    setError('');
+    const pool = row.driverProfile?.category === 'RESERVE' ? 'reserve' : 'regular';
+    setForm({
+      id: row.id, firstName: row.firstName, lastName: row.lastName, email: row.email, role: row.role,
+      driverPool: row.role === 'DRIVER' ? pool : 'regular',
+      departmentId: row.departmentId || '', companyId: row.companyId || row.company?.id || '',
+      companyIds: (row.companies || []).map((c) => c.id), allCompanies: !!row.allCompanies,
+      jobTitle: row.jobTitle || '', phone: row.phone || '', isActive: row.isActive, password: '',
+    });
+    setDialog('edit');
+  };
+
+  const openAssignTruck = async (row) => {
+    await loadVehicles();
+    setAssignForm({
+      vehicleId: row.driverProfile?.assignedVehicleId || '',
+      reason: tab === 'reserve' ? 'Emergency / reserve assignment' : '',
+    });
+    setAssignDialog(row);
+  };
+
+  const submit = async () => {
+    setSaving(true); setError('');
+    try {
+      if (dialog === 'create') {
+        await api.post('/auth/register', {
+          firstName: form.firstName, lastName: form.lastName, email: form.email, password: form.password,
+          role: form.role, departmentId: form.departmentId || undefined, companyId: form.companyId || undefined,
+          companyIds: form.allCompanies ? [] : (form.companyIds || []), allCompanies: !!form.allCompanies,
+          jobTitle: form.jobTitle || undefined, phone: form.phone || undefined,
+          ...(form.role === 'DRIVER' ? { driverPool: form.driverPool || 'regular' } : {}),
+        }, { _silent: true });
+      } else {
+        const payload = {
+          firstName: form.firstName, lastName: form.lastName, email: form.email, role: form.role,
+          departmentId: form.departmentId || null, companyId: form.companyId || null,
+          companyIds: form.allCompanies ? [] : (form.companyIds || []), allCompanies: !!form.allCompanies,
+          jobTitle: form.jobTitle, phone: form.phone, isActive: form.isActive,
+          ...(form.role === 'DRIVER' ? { driverPool: form.driverPool || 'regular' } : {}),
+        };
+        if (form.password) payload.password = form.password;
+        await api.patch(`/users/${form.id}`, payload, { _silent: true });
+      }
+      setDialog(null); load();
+      toast.success(dialog === 'create' ? 'User created' : 'Changes saved');
+    } catch (e) {
+      setError(e.response?.data?.message || 'Something went wrong');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const submitAssignTruck = async () => {
+    if (!assignDialog?.id || !assignForm.vehicleId) return;
+    setSaving(true);
+    try {
+      await api.post(`/users/${assignDialog.id}/assign-truck`, {
+        vehicleId: assignForm.vehicleId,
+        reason: assignForm.reason || undefined,
+        driverPool: tab === 'reserve' ? 'reserve' : undefined,
+      }, { _silent: true });
+      toast.success('Truck assigned');
+      setAssignDialog(null);
+      load();
+    } catch (e) {
+      toast.error(e.response?.data?.message || 'Could not assign truck');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const baseColumns = [
+    {
+      field: 'name', headerName: 'Name', flex: 1, minWidth: 200,
+      valueGetter: (_v, row) => `${row.firstName} ${row.lastName}`,
+      renderCell: (p) => (
+        <Stack>
+          <Typography variant="body2" fontWeight={600}>{p.value}{p.row.id === me?.id && ' (you)'}</Typography>
+          <Typography variant="caption" color="text.secondary">{p.row.email}</Typography>
+        </Stack>
+      ),
+    },
+    { field: 'role', headerName: 'Role', width: 180, renderCell: (p) => <Chip size="small" color={roleMeta(p.value).color} label={roleMeta(p.value).label} /> },
+    { field: 'department', headerName: 'Department', width: 150, valueGetter: (v) => v?.name || '—' },
+    { field: 'company', headerName: 'Company', width: 130, valueGetter: (v) => v?.shortName || v?.name || '—' },
+    { field: 'access', headerName: 'Access', width: 130, sortable: false,
+      renderCell: (p) => {
+        if (p.row.allCompanies || p.row.role === 'SUPER_ADMIN') return <Chip size="small" color="primary" label="All companies" />;
+        const n = (p.row.companies || []).length;
+        return <Chip size="small" variant="outlined" label={n > 0 ? `${n} compan${n === 1 ? 'y' : 'ies'}` : 'Primary only'} />;
+      },
+    },
+    {
+      field: 'isActive', headerName: 'Status', width: 110,
+      renderCell: (p) => <Chip size="small" variant="outlined" color={p.value ? 'success' : 'default'} label={p.value ? 'Active' : 'Inactive'} />,
+    },
+    { field: 'lastLoginAt', headerName: 'Last login', width: 160, valueFormatter: (v) => (v ? new Date(v).toLocaleString() : 'Never') },
+    ...(canManage ? [{
+      field: 'actions', headerName: '', width: 70, sortable: false,
+      renderCell: (p) => <Tooltip title="Edit"><IconButton size="small" onClick={() => openEdit(p.row)}><EditIcon fontSize="small" /></IconButton></Tooltip>,
+    }] : []),
+  ];
+
+  const columns = tab === 'staff' ? baseColumns : [
+    baseColumns[0],
+    {
+      field: 'truck', headerName: 'Assigned truck', width: 150, sortable: false,
+      renderCell: (p) => {
+        const truck = p.row.driverProfile?.assignedVehicle?.registrationNumber;
+        return truck
+          ? <Chip size="small" icon={<LocalShippingIcon />} label={truck} color="info" variant="outlined" />
+          : <Typography variant="caption" color="text.secondary">Unassigned</Typography>;
+      },
+    },
+    {
+      field: 'pool', headerName: 'Pool', width: 110,
+      renderCell: (p) => (
+        <Chip
+          size="small"
+          color={p.row.driverProfile?.category === 'RESERVE' ? 'warning' : 'default'}
+          label={p.row.driverProfile?.category === 'RESERVE' ? 'Reserve' : 'Regular'}
+          variant={p.row.driverProfile?.category === 'RESERVE' ? 'filled' : 'outlined'}
+        />
+      ),
+    },
+    {
+      field: 'isActive', headerName: 'Status', width: 110,
+      renderCell: (p) => <Chip size="small" variant="outlined" color={p.row.isActive ? 'success' : 'default'} label={p.row.isActive ? 'Active' : 'Inactive'} />,
+    },
+    ...(canManage ? [
+      {
+        field: 'assign', headerName: '', width: 56, sortable: false,
+        renderCell: (p) => (
+          <Tooltip title="Assign truck">
+            <IconButton size="small" onClick={(e) => { e.stopPropagation(); openAssignTruck(p.row); }}>
+              <LocalShippingIcon fontSize="small" />
+            </IconButton>
+          </Tooltip>
+        ),
+      },
+      baseColumns[baseColumns.length - 1],
+    ] : []),
+  ];
+
+  const importExportConfig = useMemo(() => {
+    if (tab === 'reserve') {
+      return {
+        entity: 'reserve drivers',
+        sampleColumns: ['firstName', 'lastName', 'phone'],
+        exportUrl: '/users/export.xlsx?kind=reserve',
+        templateUrl: '/users/import-template.xlsx?kind=reserve',
+        importExtra: { kind: 'reserve' },
+      };
+    }
+    if (tab === 'drivers') {
+      return {
+        entity: 'drivers',
+        sampleColumns: ['truck', 'trailer', 'firstName', 'lastName', 'phone'],
+        exportUrl: '/users/export.xlsx?kind=drivers',
+        templateUrl: '/users/import-template.xlsx?kind=drivers',
+        importExtra: { kind: 'drivers' },
+      };
+    }
+    return {
+      entity: 'staff',
+      sampleColumns: ['firstName', 'lastName', 'email', 'role', 'jobTitle', 'phone', 'department'],
+      exportUrl: '/users/export.xlsx?kind=staff',
+      templateUrl: '/users/import-template.xlsx?kind=staff',
+      importExtra: { kind: 'staff' },
+    };
+  }, [tab]);
+
+  const info = roleInfo(form.role);
+
+  return (
+    <Box>
+      <PageHeader
+        title="Users & Roles"
+        subtitle="Create accounts and assign a role that defines exactly what each person can see and do."
+        action={
+          <Stack direction="row" spacing={1}>
+            <Button variant="outlined" startIcon={<ShieldIcon />} onClick={() => setPermsOpen(true)}>Roles & permissions</Button>
+            <ImportExportBar
+              exportUrl={importExportConfig.exportUrl}
+              templateUrl={importExportConfig.templateUrl}
+              importUrl={canManage ? '/users/import' : undefined}
+              entity={importExportConfig.entity}
+              sampleColumns={importExportConfig.sampleColumns}
+              importExtra={importExportConfig.importExtra}
+              onImported={load}
+            />
+            {canManage && (
+              <Button variant="contained" startIcon={<AddIcon />} onClick={openCreate}>
+                {tab === 'reserve' ? 'Add reserve driver' : tab === 'drivers' ? 'Add driver' : 'Add user'}
+              </Button>
+            )}
+          </Stack>
+        }
+      />
+
+      {!canManage && (
+        <Alert severity="info" sx={{ mb: 2 }}>
+          You can view the directory, but only ICT Administrators and Super Admins can create users or change roles.
+        </Alert>
+      )}
+
+      <Card sx={{ p: 0, mb: 2, overflow: 'hidden' }}>
+        <Tabs
+          value={tab}
+          onChange={(_e, v) => { setTab(v); if (v !== 'staff') setRoleFilter(''); }}
+          variant="scrollable"
+          scrollButtons="auto"
+          sx={{ px: 1, borderBottom: 1, borderColor: 'divider', minHeight: 48 }}
+        >
+          {USER_TABS.map((t) => {
+            const Icon = t.icon;
+            return (
+              <Tab
+                key={t.value}
+                value={t.value}
+                label={(
+                  <Stack direction="row" spacing={1} alignItems="center">
+                    <Icon sx={{ fontSize: 18 }} />
+                    <span>{t.label}</span>
+                    <Chip size="small" label={tabCounts[t.value]} sx={{ height: 20, minWidth: 28 }} />
+                  </Stack>
+                )}
+              />
+            );
+          })}
+        </Tabs>
+        <Stack direction={{ xs: 'column', md: 'row' }} spacing={2} sx={{ p: 2 }}>
+          <TextField size="small" placeholder="Search by name or email…" value={search} onChange={(e) => setSearch(e.target.value)} sx={{ flex: 1 }}
+            InputProps={{ startAdornment: <InputAdornment position="start"><SearchIcon fontSize="small" /></InputAdornment> }} />
+          {tab === 'staff' && (
+            <TextField select size="small" label="Role" value={roleFilter} onChange={(e) => setRoleFilter(e.target.value)} sx={{ minWidth: 200 }}>
+              <MenuItem value="">All staff roles</MenuItem>
+              {ROLES.filter((r) => r.value !== 'DRIVER').map((r) => <MenuItem key={r.value} value={r.value}>{r.label}</MenuItem>)}
+            </TextField>
+          )}
+          <ToggleButtonGroup size="small" exclusive value={view} onChange={(_e, v) => v && setView(v)}>
+            <ToggleButton value="cards"><ViewModuleIcon fontSize="small" /></ToggleButton>
+            <ToggleButton value="table"><ViewListIcon fontSize="small" /></ToggleButton>
+          </ToggleButtonGroup>
+        </Stack>
+      </Card>
+
+      {tab === 'reserve' && (
+        <Alert severity="info" sx={{ mb: 2, borderRadius: 2 }}>
+          Reserve drivers stay on standby — import or add them with <b>name and phone only</b>. Assign a truck later when they are deployed.
+        </Alert>
+      )}
+
+      {view === 'cards' ? (
+        <UserCardGrid
+          rows={visibleRows}
+          loading={loading}
+          tab={tab}
+          canManage={canManage}
+          onOpen={(u) => (canManage ? openEdit(u) : null)}
+          onAssign={canManage ? openAssignTruck : null}
+        />
+      ) : (
+        <Card sx={{ height: 560 }}>
+          <DataGrid rows={visibleRows} columns={columns} loading={loading} disableRowSelectionOnClick getRowHeight={() => 56}
+            pageSizeOptions={[10, 25, 50]} initialState={{ pagination: { paginationModel: { pageSize: 25 } } }} sx={{ border: 0 }} />
+        </Card>
+      )}
+
+      {/* Create / Edit dialog */}
+      <Dialog open={!!dialog} onClose={() => setDialog(null)} maxWidth="sm" fullWidth>
+        <DialogTitle>{dialog === 'create' ? 'Add User' : `Edit — ${form.firstName} ${form.lastName}`}</DialogTitle>
+        <DialogContent>
+          {error && <Alert severity="error" sx={{ mb: 2 }}>{error}</Alert>}
+          <Grid container spacing={2} sx={{ mt: 0 }}>
+            <Grid item xs={6}><TextField label="First name" fullWidth value={form.firstName || ''} onChange={(e) => setForm({ ...form, firstName: e.target.value })} required /></Grid>
+            <Grid item xs={6}><TextField label="Last name" fullWidth value={form.lastName || ''} onChange={(e) => setForm({ ...form, lastName: e.target.value })} required /></Grid>
+            <Grid item xs={12}>
+              <TextField label="Email" type="email" fullWidth value={form.email || ''}
+                onChange={(e) => setForm({ ...form, email: e.target.value })} required
+                helperText={dialog === 'edit' ? 'Changing this updates their sign-in email — they will be notified.' : ''} />
+            </Grid>
+            <Grid item xs={12}>
+              <TextField label={dialog === 'create' ? 'Temporary password' : 'Reset password (optional)'} type="password" fullWidth
+                value={form.password || ''} onChange={(e) => setForm({ ...form, password: e.target.value })}
+                required={dialog === 'create'} helperText="At least 8 characters" />
+            </Grid>
+            <Grid item xs={6}>
+              <TextField select label="Role" fullWidth value={form.role || 'EMPLOYEE'}
+                onChange={(e) => {
+                  const role = e.target.value;
+                  setForm({
+                    ...form,
+                    role,
+                    driverPool: role === 'DRIVER' ? (form.driverPool || (tab === 'reserve' ? 'reserve' : 'regular')) : form.driverPool,
+                    departmentId: role === 'DRIVER' ? fleetDeptId() : form.departmentId,
+                  });
+                }}
+                disabled={dialog === 'edit' && form.id === me?.id}>
+                {ROLES.map((r) => <MenuItem key={r.value} value={r.value}>{r.label}</MenuItem>)}
+              </TextField>
+            </Grid>
+            {form.role === 'DRIVER' && (
+              <Grid item xs={6}>
+                <TextField select label="Driver pool" fullWidth value={form.driverPool || 'regular'}
+                  onChange={(e) => setForm({ ...form, driverPool: e.target.value })}
+                  helperText={form.driverPool === 'reserve' ? 'Standby — assign trucks when needed' : 'Regular assigned driver'}>
+                  <MenuItem value="regular">Regular driver</MenuItem>
+                  <MenuItem value="reserve">Reserve driver</MenuItem>
+                </TextField>
+              </Grid>
+            )}
+            <Grid item xs={form.role === 'DRIVER' ? 12 : 6}>
+              {form.role === 'DRIVER' ? (
+                <TextField
+                  label="Department"
+                  fullWidth
+                  value={fleetOperationsDept?.name || 'Fleet Operations'}
+                  disabled
+                  helperText="All drivers are registered under Fleet Operations"
+                />
+              ) : (
+                <TextField select label="Department" fullWidth value={form.departmentId || ''} onChange={(e) => setForm({ ...form, departmentId: e.target.value })}>
+                  <MenuItem value="">None</MenuItem>
+                  {departments.map((d) => <MenuItem key={d.id} value={d.id}>{d.name}</MenuItem>)}
+                </TextField>
+              )}
+            </Grid>
+            <Grid item xs={6}>
+              <TextField select label="Primary company" fullWidth value={form.companyId || ''} onChange={(e) => setForm({ ...form, companyId: e.target.value })}
+                helperText="Their home company">
+                <MenuItem value="">None</MenuItem>
+                {companies.map((c) => <MenuItem key={c.id} value={c.id}>{c.name}{c.shortName ? ` (${c.shortName})` : ''}</MenuItem>)}
+              </TextField>
+            </Grid>
+            <Grid item xs={12}>
+              <Divider sx={{ mb: 1 }}><Chip size="small" label="Company access" /></Divider>
+              <FormControlLabel
+                control={<Switch checked={!!form.allCompanies} onChange={(e) => setForm({ ...form, allCompanies: e.target.checked })} />}
+                label={<Box><Typography variant="body2" fontWeight={600}>Access all companies (group-wide)</Typography><Typography variant="caption" color="text.secondary">Sees assets & users across the entire group. Recommended for a group Super Admin.</Typography></Box>}
+              />
+            </Grid>
+            {!form.allCompanies && (
+              <Grid item xs={12}>
+                <FormControl fullWidth>
+                  <InputLabel id="co-access-label">Companies this user can access</InputLabel>
+                  <Select
+                    labelId="co-access-label" multiple
+                    value={form.companyIds || []}
+                    onChange={(e) => setForm({ ...form, companyIds: typeof e.target.value === 'string' ? e.target.value.split(',') : e.target.value })}
+                    input={<OutlinedInput label="Companies this user can access" />}
+                    renderValue={(selected) => (
+                      <Stack direction="row" spacing={0.5} flexWrap="wrap" useFlexGap>
+                        {selected.length === 0 ? <Typography variant="body2" color="text.secondary">Primary company only</Typography>
+                          : selected.map((id) => { const c = companies.find((x) => x.id === id); return <Chip key={id} size="small" label={c?.shortName || c?.name || id} />; })}
+                      </Stack>
+                    )}
+                  >
+                    {companies.map((c) => (
+                      <MenuItem key={c.id} value={c.id}>
+                        <Checkbox checked={(form.companyIds || []).indexOf(c.id) > -1} />
+                        <ListItemText primary={c.name} secondary={c.shortName} />
+                      </MenuItem>
+                    ))}
+                  </Select>
+                  <Typography variant="caption" color="text.secondary" sx={{ mt: 0.5 }}>
+                    They'll see assets & users only for these companies (plus their primary company). Managers can span several.
+                  </Typography>
+                </FormControl>
+              </Grid>
+            )}
+            <Grid item xs={6}><TextField label="Job title" fullWidth value={form.jobTitle || ''} onChange={(e) => setForm({ ...form, jobTitle: e.target.value })} /></Grid>
+            <Grid item xs={6}><TextField label="Phone" fullWidth value={form.phone || ''} onChange={(e) => setForm({ ...form, phone: e.target.value })} /></Grid>
+            {dialog === 'edit' && (
+              <Grid item xs={12}>
+                <FormControlLabel
+                  control={<Switch checked={!!form.isActive} disabled={form.id === me?.id} onChange={(e) => setForm({ ...form, isActive: e.target.checked })} />}
+                  label={form.isActive ? 'Active account' : 'Inactive (cannot log in)'} />
+              </Grid>
+            )}
+          </Grid>
+
+          {/* Live permission preview for the selected role */}
+          <Paper variant="outlined" sx={{ mt: 2, p: 2, bgcolor: 'action.hover' }}>
+            <Stack direction="row" spacing={1} alignItems="center" sx={{ mb: 1 }}>
+              <ShieldIcon fontSize="small" color="primary" />
+              <Typography variant="subtitle2">{roleMeta(form.role).label} can…</Typography>
+            </Stack>
+            <Typography variant="body2" sx={{ mb: 0.5 }}><strong>See:</strong> {info.sees}</Typography>
+            <Typography variant="body2"><strong>Add / edit:</strong> {info.adds}</Typography>
+          </Paper>
+        </DialogContent>
+        <DialogActions sx={{ px: 3, pb: 2 }}>
+          <Button onClick={() => setDialog(null)}>Cancel</Button>
+          <Button variant="contained" onClick={submit}
+            disabled={saving || !form.firstName || !form.lastName || (dialog === 'create' && (!form.email || !form.password))}>
+            {saving ? 'Saving…' : dialog === 'create' ? 'Create user' : 'Save changes'}
+          </Button>
+        </DialogActions>
+      </Dialog>
+
+      <Dialog open={!!assignDialog} onClose={() => setAssignDialog(null)} maxWidth="xs" fullWidth>
+        <DialogTitle sx={{ bgcolor: 'grey.100' }}>Assign truck</DialogTitle>
+        <DialogContent sx={{ pt: 2 }}>
+          <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
+            {assignDialog ? `${assignDialog.firstName} ${assignDialog.lastName}` : ''}
+            {tab === 'reserve' ? ' — reserve / emergency assignment' : ''}
+          </Typography>
+          <Stack spacing={2}>
+            <SearchableTruckSelect
+              vehicles={vehicles}
+              value={assignForm.vehicleId}
+              onChange={(vehicleId) => setAssignForm({ ...assignForm, vehicleId })}
+              label="Truck"
+              helperText="Search by registration, make, or model"
+            />
+            <TextField
+              label="Reason (optional)"
+              fullWidth
+              multiline
+              minRows={2}
+              value={assignForm.reason}
+              onChange={(e) => setAssignForm({ ...assignForm, reason: e.target.value })}
+              placeholder={tab === 'reserve' ? 'e.g. Emergency cover, breakdown replacement' : 'e.g. New route assignment'}
+            />
+          </Stack>
+        </DialogContent>
+        <DialogActions sx={{ px: 3, pb: 2 }}>
+          <Button onClick={() => setAssignDialog(null)}>Cancel</Button>
+          <Button variant="contained" onClick={submitAssignTruck} disabled={saving || !assignForm.vehicleId}>
+            {saving ? 'Assigning…' : 'Assign truck'}
+          </Button>
+        </DialogActions>
+      </Dialog>
+
+      {/* Roles & permissions reference */}
+      <Dialog open={permsOpen} onClose={() => setPermsOpen(false)} maxWidth="md" fullWidth>
+        <DialogTitle>Roles & Permissions</DialogTitle>
+        <DialogContent dividers>
+          <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
+            Access is role-based: each capability requires a minimum role. A higher role inherits everything below it.
+          </Typography>
+          <Table size="small">
+            <TableHead>
+              <TableRow>
+                <TableCell>Capability</TableCell>
+                {ROLES.map((r) => <TableCell key={r.value} align="center">{r.label}</TableCell>)}
+              </TableRow>
+            </TableHead>
+            <TableBody>
+              {CAPABILITIES.map((cap) => (
+                <TableRow key={cap.label}>
+                  <TableCell>{cap.label}</TableCell>
+                  {ROLES.map((r) => (
+                    <TableCell key={r.value} align="center">
+                      {RANK[r.value] >= RANK[cap.min]
+                        ? <CheckIcon fontSize="small" sx={{ color: theme.palette.success.main }} />
+                        : <CloseIcon fontSize="small" sx={{ color: theme.palette.text.disabled }} />}
+                    </TableCell>
+                  ))}
+                </TableRow>
+              ))}
+            </TableBody>
+          </Table>
+          <Divider sx={{ my: 2 }} />
+          {ROLES.map((r) => (
+            <Box key={r.value} sx={{ mb: 1.5 }}>
+              <Chip size="small" color={r.color} label={r.label} sx={{ mb: 0.5 }} />
+              <Typography variant="body2"><strong>Sees:</strong> {roleInfo(r.value).sees}</Typography>
+              <Typography variant="body2"><strong>Adds:</strong> {roleInfo(r.value).adds}</Typography>
+            </Box>
+          ))}
+        </DialogContent>
+        <DialogActions><Button onClick={() => setPermsOpen(false)}>Close</Button></DialogActions>
+      </Dialog>
+    </Box>
+  );
+}
+
+// Split user card: avatar band on top, name/role/company on the bottom. Click to edit.
+function UserCardGrid({ rows, loading, tab, canManage, onOpen, onAssign }) {
+  if (loading) {
+    return <Grid container spacing={2}>{[...Array(8)].map((_, i) => <Grid item xs={12} sm={6} md={4} lg={3} key={i}><Card sx={{ height: 210 }} /></Grid>)}</Grid>;
+  }
+  if (!rows.length) {
+    const emptyLabel = tab === 'staff' ? 'No staff match your filters.' : tab === 'reserve' ? 'No reserve drivers yet. Add one with the Reserve driver pool.' : 'No drivers match your filters.';
+    return <Card sx={{ p: 6, textAlign: 'center' }}><Typography color="text.secondary">{emptyLabel}</Typography></Card>;
+  }
+  return (
+    <Grid container spacing={2}>
+      {rows.map((u) => {
+        const meta = roleMeta(u.role);
+        const initials = `${u.firstName?.[0] || ''}${u.lastName?.[0] || ''}`.toUpperCase();
+        const access = u.allCompanies || u.role === 'SUPER_ADMIN' ? 'All companies' : (u.companies?.length ? `${u.companies.length} companies` : (u.company?.shortName || u.company?.name || 'Primary only'));
+        const truck = u.driverProfile?.assignedVehicle?.registrationNumber;
+        const isDriverTab = tab === 'drivers' || tab === 'reserve';
+        return (
+          <Grid item xs={12} sm={6} md={4} lg={3} key={u.id}>
+            <Card sx={{ height: '100%', opacity: u.isActive === false ? 0.6 : 1, '&:hover': { transform: 'translateY(-4px)', boxShadow: 6 }, transition: 'transform .18s ease, box-shadow .18s ease' }}>
+              <CardActionArea onClick={() => onOpen(u)} sx={{ height: '100%', display: 'flex', flexDirection: 'column', alignItems: 'stretch' }}>
+                <Box sx={{
+                  pt: 3, pb: 2, display: 'grid', placeItems: 'center',
+                  background: (t) => tab === 'reserve'
+                    ? `linear-gradient(135deg, ${t.palette.warning.light}22, ${t.palette.warning.dark}18)`
+                    : `linear-gradient(135deg, ${t.palette.primary.light}1f, ${t.palette.primary.dark}1f)`,
+                }}>
+                  <Avatar src={u.avatarUrl || undefined} sx={{ width: 64, height: 64, fontSize: 22, fontWeight: 700, bgcolor: tab === 'reserve' ? 'warning.main' : 'primary.main' }}>
+                    {initials || '?'}
+                  </Avatar>
+                </Box>
+                <Divider />
+                <Box sx={{ p: 2, width: '100%', textAlign: 'center', flex: 1 }}>
+                  <Typography fontWeight={700} noWrap>{u.firstName} {u.lastName}</Typography>
+                  <Typography variant="caption" color="text.secondary" noWrap display="block">{u.jobTitle || u.email}</Typography>
+                  <Stack direction="row" spacing={0.5} justifyContent="center" sx={{ mt: 1 }} flexWrap="wrap" useFlexGap>
+                    {isDriverTab ? (
+                      <>
+                        <Chip size="small" color={u.driverProfile?.category === 'RESERVE' ? 'warning' : meta.color} label={u.driverProfile?.category === 'RESERVE' ? 'Reserve' : meta.label} />
+                        {truck && <Chip size="small" icon={<LocalShippingIcon />} label={truck} color="info" variant="outlined" />}
+                        {!truck && isDriverTab && <Chip size="small" variant="outlined" label="No truck" />}
+                      </>
+                    ) : (
+                      <Chip size="small" color={meta.color} label={meta.label} />
+                    )}
+                  </Stack>
+                  <Typography variant="caption" color="text.secondary" display="block" sx={{ mt: 0.75 }}>{access}</Typography>
+                  {isDriverTab && onAssign && (
+                    <Button
+                      size="small"
+                      variant="outlined"
+                      startIcon={<LocalShippingIcon />}
+                      sx={{ mt: 1.25 }}
+                      onClick={(e) => { e.stopPropagation(); onAssign(u); }}
+                    >
+                      Assign truck
+                    </Button>
+                  )}
+                </Box>
+              </CardActionArea>
+            </Card>
+          </Grid>
+        );
+      })}
+    </Grid>
+  );
+}

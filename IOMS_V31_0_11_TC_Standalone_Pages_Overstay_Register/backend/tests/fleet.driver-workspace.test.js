@@ -1,0 +1,77 @@
+import { describe, it, expect, vi } from 'vitest';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+vi.mock('../src/config/prisma.js', () => ({
+  default: {
+    user: { findFirst: vi.fn(), findUnique: vi.fn(), update: vi.fn() },
+    refreshToken: { updateMany: vi.fn() },
+    employee: { findUnique: vi.fn() },
+    driverProfile: { findUnique: vi.fn() },
+    vehicle: { findFirst: vi.fn(), findUnique: vi.fn() },
+    fleetAccessGrant: { findFirst: vi.fn(), create: vi.fn(), update: vi.fn() },
+  },
+}));
+
+import { normalizeDriverUsername, generateFleetTemporaryPassword } from '../src/services/fleet/driverIdentity.service.js';
+import { FLEET_ROLE_BUNDLES } from '../src/config/fleetPermissions.js';
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+const schema = fs.readFileSync(path.resolve(here, '../prisma/schema.prisma'), 'utf8');
+const migration = fs.readFileSync(path.resolve(here, '../prisma/migrations/20260819000000_driver_fleet_workspace/migration.sql'), 'utf8');
+
+describe('driver authentication and operational role bundles', () => {
+  it('normalizes a Tanzania truck registration into a login username', () => {
+    expect(normalizeDriverUsername(' t 123 abc ')).toBe('T123ABC');
+    expect(normalizeDriverUsername('T-456 XYZ')).toBe('T-456XYZ');
+  });
+
+  it('creates a temporary password that meets the forced-change minimum', () => {
+    const password = generateFleetTemporaryPassword();
+    expect(password.length).toBeGreaterThanOrEqual(8);
+    expect(password).toMatch(/[A-Z]/);
+    expect(password).toMatch(/[0-9]/);
+    expect(password).toMatch(/!/);
+  });
+
+  it('grants the correct minimum workflow to each transport role', () => {
+    expect(FLEET_ROLE_BUNDLES.DRIVER).toEqual(expect.arrayContaining([
+      'fleet.driver.trip.update', 'fleet.fuel.request', 'fleet.workshop.issue.create', 'fleet.trip.accept',
+    ]));
+    expect(FLEET_ROLE_BUNDLES.TRANSPORT_COORDINATOR).toEqual(expect.arrayContaining([
+      'fleet.driver.assign', 'fleet.coordinator.assign', 'fleet.driver.password.reset', 'fleet.tc.trip.update_on_behalf',
+    ]));
+    // Transport & Operations Managers manage the fleet register (add trucks &
+    // trailers, hook, bulk-import) and assign drivers/coordinators/routes…
+    expect(FLEET_ROLE_BUNDLES.TRANSPORT_MANAGER).toEqual(expect.arrayContaining([
+      'fleet.trip.approve', 'fleet.route.manage', 'fleet.fuel.approve',
+      'fleet.vehicle.create', 'fleet.trailer.create', 'fleet.trailer.assign', 'fleet.driver.assign', 'fleet.coordinator.assign', 'fleet.data.import',
+    ]));
+    expect(FLEET_ROLE_BUNDLES.OPERATIONS_MANAGER).toEqual(expect.arrayContaining([
+      'fleet.trip.complete', 'fleet.analytics.view',
+      'fleet.vehicle.create', 'fleet.trailer.create', 'fleet.trailer.assign', 'fleet.driver.assign', 'fleet.coordinator.assign', 'fleet.data.import',
+    ]));
+    // …but NEITHER may create driver profiles — that stays with HR.
+    expect(FLEET_ROLE_BUNDLES.TRANSPORT_MANAGER).not.toContain('fleet.driver.manage');
+    expect(FLEET_ROLE_BUNDLES.OPERATIONS_MANAGER).not.toContain('fleet.driver.manage');
+  });
+});
+
+describe('driver fleet database extension', () => {
+  it('contains the new roles and route refuelling model', () => {
+    for (const role of ['DRIVER', 'TRANSPORT_COORDINATOR', 'TRANSPORT_MANAGER', 'OPERATIONS_MANAGER']) {
+      expect(schema).toContain(`  ${role}`);
+      expect(migration).toContain(`'${role}'`);
+    }
+    expect(schema).toContain('model RouteRefuelPoint');
+    expect(schema).toContain('refuelPoints RouteRefuelPoint[]');
+  });
+
+  it('requires proof-of-delivery support and daily truck checks', () => {
+    for (const field of ['tyreCondition', 'engineOilLevel', 'brakeCondition', 'checkPassed', 'proofOfDeliveryKey']) {
+      expect(schema).toContain(field);
+      expect(migration).toContain(`"${field}"`);
+    }
+  });
+});

@@ -1,0 +1,32 @@
+# ── Environment & secrets ───────────────────────────────
+.env
+.env.*
+!.env.example
+!*/.env.example
+
+# ── Dependencies ────────────────────────────────────────
+node_modules/
+**/node_modules/
+
+# ── Build output ────────────────────────────────────────
+dist/
+build/
+frontend/dist/
+
+# ── Uploads / generated files ───────────────────────────
+uploads/
+backend/uploads/
+*.log
+npm-debug.log*
+
+# ── Prisma ──────────────────────────────────────────────
+backend/prisma/*.db
+
+# ── Editor / OS ─────────────────────────────────────────
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
+# ── Test / coverage ─────────────────────────────────────
+coverage/

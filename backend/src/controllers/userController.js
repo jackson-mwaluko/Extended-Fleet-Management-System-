@@ -1,0 +1,578 @@
+import prisma from '../config/prisma.js';
+import multer from 'multer';
+import asyncHandler from '../utils/asyncHandler.js';
+import ApiError from '../utils/ApiError.js';
+import { logActivity } from '../utils/activity.js';
+import { companyScopeWhere } from '../utils/companyScope.js';
+import { buildListWorkbook, firstCompanyName, sendWorkbook } from '../utils/exporter.js';
+import { hashPassword } from '../utils/password.js';
+import { notify } from '../services/notification.service.js';
+import { ALL_ROLES } from '../middleware/rbac.js';
+import { assignDriverToVehicle, ensureDriverProfileForUser, departmentIdForRole, normalizeDriverUsername, generateFleetTemporaryPassword } from '../services/fleet/driverIdentity.service.js';
+import { buildUserImportTemplate, parseUserImportFile } from '../services/userImport.service.js';
+import { loadBrand } from '../utils/companyBrand.js';
+
+const ROLES = ALL_ROLES;
+
+export const uploadImport = multer({ storage: multer.memoryStorage(), limits: { fileSize: 8 * 1024 * 1024 } });
+
+// GET /api/users/import-template.xlsx?kind=drivers|reserve|staff
+export const importTemplate = asyncHandler(async (req, res) => {
+  const kind = String(req.query.kind || 'staff').toLowerCase();
+  const { company, brand } = await loadBrand(req.actingCompanyId);
+  const wb = await buildUserImportTemplate({ kind, companyName: company?.name, brand });
+  const slug = exportFileSlug(company);
+  res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+  res.setHeader('Content-Disposition', `attachment; filename="${slug}-${kind}-import-template.xlsx"`);
+  await wb.xlsx.write(res);
+  res.end();
+});
+
+// Fields safe to return to the client — never exposes passwordHash.
+const SAFE_SELECT = {
+  id: true, email: true, firstName: true, lastName: true, role: true, avatarUrl: true,
+  jobTitle: true, phone: true, isActive: true, lastLoginAt: true, createdAt: true,
+  departmentId: true, department: { select: { id: true, name: true } },
+  companyId: true, company: { select: { id: true, name: true, shortName: true } },
+  allCompanies: true, companies: { select: { id: true, name: true, shortName: true } },
+};
+
+async function attachDriverSummaries(users) {
+  const driverUserIds = users.filter((u) => u.role === 'DRIVER').map((u) => u.id);
+  if (!driverUserIds.length) return users.map((u) => ({ ...u, driverProfile: null }));
+
+  const employees = await prisma.employee.findMany({
+    where: { userId: { in: driverUserIds }, deletedAt: null },
+    select: { id: true, userId: true, employeeNo: true },
+  });
+  const byUserId = new Map(employees.map((e) => [e.userId, e]));
+  const profiles = employees.length
+    ? await prisma.driverProfile.findMany({
+      where: { employeeId: { in: employees.map((e) => e.id) }, deletedAt: null },
+      select: {
+        id: true, employeeId: true, category: true, opStatus: true, assignedVehicleId: true,
+        licenceNumber: true, licenceClass: true, assignedCoordinatorId: true,
+      },
+    })
+    : [];
+  const byEmployeeId = new Map(profiles.map((p) => [p.employeeId, p]));
+  const vehicleIds = [...new Set(profiles.map((p) => p.assignedVehicleId).filter(Boolean))];
+  const vehicles = vehicleIds.length
+    ? await prisma.vehicle.findMany({ where: { id: { in: vehicleIds } }, select: { id: true, registrationNumber: true, status: true } })
+    : [];
+  const vehicleById = new Map(vehicles.map((v) => [v.id, v]));
+
+  return users.map((u) => {
+    if (u.role !== 'DRIVER') return { ...u, driverProfile: null };
+    const emp = byUserId.get(u.id);
+    const profile = emp ? byEmployeeId.get(emp.id) : null;
+    if (!profile) return { ...u, driverProfile: null, employeeNo: emp?.employeeNo || null };
+    return {
+      ...u,
+      employeeNo: emp?.employeeNo || null,
+      driverProfile: {
+        ...profile,
+        assignedVehicle: profile.assignedVehicleId ? vehicleById.get(profile.assignedVehicleId) || null : null,
+      },
+    };
+  });
+}
+
+// GET /api/users — list with optional search + role filter (no secrets)
+export const listUsers = asyncHandler(async (req, res) => {
+  const { search, role } = req.query;
+  // Scope: an admin sees users whose primary company is one they can access.
+  // All-companies / super admin see everyone (including users with no company).
+  const scope = await companyScopeWhere(req.user, 'companyId', req.actingCompanyId);
+  // `role` is a Prisma enum column — it has no `contains`/`mode` string filter,
+  // so a role-name search has to be matched against the known enum values in JS
+  // first, then passed to Prisma as an `in` list (e.g. "sheq" -> SHEQ_OFFICER, SHEQ_MANAGER).
+  const matchingRoles = search ? ROLES.filter((r) => r.includes(search.trim().toUpperCase().replace(/\s+/g, '_'))) : [];
+  const users = await prisma.user.findMany({
+    where: {
+      ...scope,
+      ...(role && { role }),
+      ...(search && {
+        OR: [
+          { firstName: { contains: search, mode: 'insensitive' } },
+          { lastName: { contains: search, mode: 'insensitive' } },
+          { email: { contains: search, mode: 'insensitive' } },
+          { jobTitle: { contains: search, mode: 'insensitive' } },
+          { phone: { contains: search, mode: 'insensitive' } },
+          ...(matchingRoles.length ? [{ role: { in: matchingRoles } }] : []),
+          { department: { is: { name: { contains: search, mode: 'insensitive' } } } },
+          { company: { is: { name: { contains: search, mode: 'insensitive' } } } },
+          { company: { is: { shortName: { contains: search, mode: 'insensitive' } } } },
+        ],
+      }),
+    },
+    select: SAFE_SELECT,
+    orderBy: { createdAt: 'desc' },
+  });
+  res.json({ success: true, data: await attachDriverSummaries(users) });
+});
+
+function pickRowField(row, ...keys) {
+  for (const key of keys) {
+    const val = row[key];
+    if (val !== undefined && val !== null && String(val).trim() !== '') return String(val).trim();
+  }
+  return '';
+}
+
+function exportFileSlug(company) {
+  return (company?.shortName || company?.name || 'company')
+    .replace(/[^\w\s-]/g, '')
+    .trim()
+    .replace(/\s+/g, '-');
+}
+
+async function resolveExportCompany(req) {
+  const companyId = req.actingCompanyId || req.user.companyId || null;
+  if (companyId) {
+    return prisma.company.findUnique({ where: { id: companyId }, select: { id: true, name: true, shortName: true } });
+  }
+  return prisma.company.findFirst({ orderBy: { createdAt: 'asc' }, select: { id: true, name: true, shortName: true } });
+}
+
+function companyEmailDomain(company) {
+  const slug = (company?.shortName || company?.name || 'fleet').replace(/[^a-zA-Z0-9]/g, '').toLowerCase().slice(0, 16) || 'fleet';
+  return `${slug}.local`;
+}
+
+async function driverTrailerByVehicle(vehicleIds) {
+  if (!vehicleIds.length) return new Map();
+  const assignments = await prisma.vehicleTrailerAssignment.findMany({
+    where: { vehicleId: { in: vehicleIds }, unassignedAt: null },
+    orderBy: { assignedAt: 'desc' },
+    select: { vehicleId: true, trailerId: true },
+  });
+  const trailerIds = [...new Set(assignments.map((a) => a.trailerId))];
+  const trailers = trailerIds.length
+    ? await prisma.trailer.findMany({ where: { id: { in: trailerIds } }, select: { id: true, registrationNumber: true } })
+    : [];
+  const trailerById = new Map(trailers.map((t) => [t.id, t.registrationNumber]));
+  const map = new Map();
+  for (const a of assignments) {
+    if (!map.has(a.vehicleId)) map.set(a.vehicleId, trailerById.get(a.trailerId) || '');
+  }
+  return map;
+}
+
+async function assignTrailerToVehicle({ companyId, vehicleId, trailerRegistration, actorId }) {
+  const trailerReg = normalizeDriverUsername(trailerRegistration);
+  if (!trailerReg) return;
+  const trailer = await prisma.trailer.findFirst({
+    where: { companyId, deletedAt: null, registrationNumber: { equals: trailerReg, mode: 'insensitive' } },
+    select: { id: true },
+  });
+  if (!trailer) throw ApiError.badRequest(`Trailer ${trailerReg} was not found in this company`);
+  await prisma.$transaction(async (tx) => {
+    await tx.vehicleTrailerAssignment.updateMany({
+      where: { companyId, unassignedAt: null, OR: [{ vehicleId }, { trailerId: trailer.id }] },
+      data: { unassignedAt: new Date() },
+    });
+    await tx.trailer.updateMany({ where: { companyId, assignedVehicleId: vehicleId, id: { not: trailer.id } }, data: { assignedVehicleId: null } });
+    await tx.trailer.update({ where: { id: trailer.id }, data: { assignedVehicleId: vehicleId, updatedById: actorId || null } });
+    await tx.vehicleTrailerAssignment.create({ data: { companyId, vehicleId, trailerId: trailer.id, assignedById: actorId || null } });
+  });
+}
+
+async function filterUsersForExport(users, kind) {
+  const enriched = await attachDriverSummaries(users);
+  if (kind === 'staff') return enriched.filter((u) => u.role !== 'DRIVER');
+  const drivers = enriched.filter((u) => u.role === 'DRIVER');
+  if (kind === 'reserve') return drivers.filter((u) => u.driverProfile?.category === 'RESERVE');
+  return drivers.filter((u) => u.driverProfile?.category !== 'RESERVE');
+}
+
+// GET /api/users/export.xlsx — branded Excel of (scoped) users
+export const exportUsers = asyncHandler(async (req, res) => {
+  const kind = String(req.query.kind || 'staff').toLowerCase();
+  const company = await resolveExportCompany(req);
+  const scope = await companyScopeWhere(req.user, 'companyId', req.actingCompanyId);
+  const users = await prisma.user.findMany({ where: scope, select: SAFE_SELECT, orderBy: { createdAt: 'desc' } });
+  const filtered = await filterUsersForExport(users, kind);
+
+  let columns;
+  let rows;
+  let title;
+  if (kind === 'drivers' || kind === 'reserve') {
+    title = kind === 'reserve' ? 'Reserve Drivers' : 'Drivers';
+    if (kind === 'reserve') {
+      rows = filtered.map((u) => ({
+        firstName: u.firstName,
+        lastName: u.lastName,
+        phone: u.phone || '',
+      }));
+      columns = [
+        { header: 'First Name', key: 'firstName', width: 16 },
+        { header: 'Last Name', key: 'lastName', width: 16 },
+        { header: 'Phone', key: 'phone', width: 18 },
+      ];
+    } else {
+      const vehicleIds = filtered.map((u) => u.driverProfile?.assignedVehicleId).filter(Boolean);
+      const trailerByVehicle = await driverTrailerByVehicle(vehicleIds);
+      rows = filtered.map((u) => ({
+        truck: u.username || u.driverProfile?.assignedVehicle?.registrationNumber || '',
+        trailer: trailerByVehicle.get(u.driverProfile?.assignedVehicleId) || '',
+        firstName: u.firstName,
+        lastName: u.lastName,
+        phone: u.phone || '',
+      }));
+      columns = [
+        { header: 'Truck', key: 'truck', width: 14 },
+        { header: 'Trailer', key: 'trailer', width: 14 },
+        { header: 'First Name', key: 'firstName', width: 16 },
+        { header: 'Last Name', key: 'lastName', width: 16 },
+        { header: 'Phone', key: 'phone', width: 18 },
+      ];
+    }
+  } else {
+    title = 'Staff';
+    rows = filtered.map((u) => ({
+      firstName: u.firstName,
+      lastName: u.lastName,
+      email: u.email,
+      role: u.role,
+      jobTitle: u.jobTitle || '',
+      phone: u.phone || '',
+      department: u.department?.name || '',
+      status: u.isActive ? 'Active' : 'Disabled',
+    }));
+    columns = [
+      { header: 'First Name', key: 'firstName', width: 16 },
+      { header: 'Last Name', key: 'lastName', width: 16 },
+      { header: 'Email', key: 'email', width: 30 },
+      { header: 'Role', key: 'role', width: 18 },
+      { header: 'Job Title', key: 'jobTitle', width: 20 },
+      { header: 'Phone', key: 'phone', width: 16 },
+      { header: 'Department', key: 'department', width: 18 },
+      { header: 'Status', key: 'status', width: 12 },
+    ];
+  }
+
+  const slug = exportFileSlug(company);
+  const wb = await buildListWorkbook({ title, columns, rows, companyName: company?.name || await firstCompanyName() });
+  await sendWorkbook(res, wb, `${slug}-${kind === 'staff' ? 'staff' : kind}.xlsx`);
+});
+
+// POST /api/users/import — bulk-create users from uploaded .xlsx/.csv or JSON rows.
+export const importUsers = asyncHandler(async (req, res) => {
+  const kind = String(req.body?.kind || req.query?.kind || 'staff').toLowerCase();
+
+  let rows = [];
+  const skipped = [];
+  if (req.file?.buffer) {
+    const parsed = await parseUserImportFile(req.file.buffer, kind, req.file.originalname);
+    rows = parsed.rows;
+    for (const err of parsed.errors) {
+      const match = err.match(/^Row (\d+):/);
+      skipped.push({ row: match ? Number(match[1]) : 0, reason: err.replace(/^Row \d+:\s*/, '') });
+    }
+  } else if (Array.isArray(req.body?.rows)) {
+    rows = req.body.rows.map((r, i) => ({ __row: i + 2, ...r }));
+  }
+
+  if (!rows.length && !skipped.length) throw ApiError.badRequest('No rows to import — upload an .xlsx or .csv file, or use Download template first.');
+  if (rows.length > 500) throw ApiError.badRequest('Import is limited to 500 rows at a time');
+
+  const company = await resolveExportCompany(req);
+  if (!company?.id) throw ApiError.badRequest('Select a company before importing users');
+
+  if (kind === 'drivers' || kind === 'reserve') {
+    let inserted = 0;
+    const isReserve = kind === 'reserve';
+    const fleetDeptId = await departmentIdForRole('DRIVER');
+    const emailDomain = companyEmailDomain(company);
+    const existingEmails = new Set((await prisma.user.findMany({ select: { email: true } })).map((u) => u.email.toLowerCase()));
+    const existingUsernames = new Set((await prisma.user.findMany({ where: { username: { not: null } }, select: { username: true } })).map((u) => u.username.toUpperCase()));
+
+    for (let i = 0; i < rows.length; i += 1) {
+      const r = rows[i];
+      const rowNo = r.__row || i + 2;
+      const firstName = pickRowField(r, 'firstName', 'firstname', 'First Name');
+      const lastName = pickRowField(r, 'lastName', 'lastname', 'Last Name');
+      const phone = pickRowField(r, 'phone', 'Phone');
+      const truck = isReserve ? '' : normalizeDriverUsername(pickRowField(r, 'truck', 'Truck', 'registrationNumber', 'Registration'));
+      const trailer = isReserve ? '' : pickRowField(r, 'trailer', 'Trailer');
+
+      if (!firstName || !lastName) { skipped.push({ row: rowNo, reason: 'Missing first name or last name' }); continue; }
+      if (isReserve && !phone) { skipped.push({ row: rowNo, reason: 'Missing phone (required for reserve drivers)' }); continue; }
+      if (!isReserve && !truck) { skipped.push({ row: rowNo, reason: 'Missing truck registration (required for regular drivers)' }); continue; }
+      if (truck && existingUsernames.has(truck)) { skipped.push({ row: rowNo, reason: `Truck login ${truck} is already assigned to another driver` }); continue; }
+
+      const emailBase = truck
+        ? `driver.${truck.toLowerCase()}`
+        : `reserve.${firstName}.${lastName}`.replace(/\s+/g, '.').toLowerCase();
+      let email = `${emailBase}@${emailDomain}`.replace(/[^a-z0-9@._-]/g, '');
+      if (existingEmails.has(email)) {
+        let suffix = 2;
+        while (existingEmails.has(`${emailBase}${suffix}@${emailDomain}`)) suffix += 1;
+        email = `${emailBase}${suffix}@${emailDomain}`;
+      }
+
+      let vehicle = null;
+      if (truck) {
+        vehicle = await prisma.vehicle.findFirst({
+          where: { companyId: company.id, deletedAt: null, registrationNumber: { equals: truck, mode: 'insensitive' } },
+          select: { id: true, registrationNumber: true, assignedDriverId: true },
+        });
+        if (!vehicle) { skipped.push({ row: rowNo, reason: `Truck ${truck} not found — register it in Fleet first` }); continue; }
+      }
+
+      try {
+        const user = await prisma.user.create({
+          data: {
+            email,
+            username: truck || null,
+            passwordHash: await hashPassword(generateFleetTemporaryPassword()),
+            firstName,
+            lastName,
+            role: 'DRIVER',
+            departmentId: fleetDeptId,
+            companyId: company.id,
+            companies: { connect: [{ id: company.id }] },
+            jobTitle: isReserve ? 'Reserve Driver' : 'Heavy Truck Driver',
+            phone: phone || null,
+            mustChangePassword: true,
+          },
+          select: SAFE_SELECT,
+        });
+        existingEmails.add(email.toLowerCase());
+        if (truck) existingUsernames.add(truck);
+
+        const profile = await ensureDriverProfileForUser(user, {
+          driverPool: isReserve ? 'reserve' : 'regular',
+          companyId: company.id,
+        }, req.user);
+
+        if (vehicle && profile?.id && !isReserve) {
+          await assignDriverToVehicle({
+            vehicleId: vehicle.id,
+            driverId: profile.id,
+            actorId: req.user.id,
+            reason: 'Imported from Users & Roles',
+            skipCoordinatorCheck: true,
+          });
+          if (trailer) await assignTrailerToVehicle({ companyId: company.id, vehicleId: vehicle.id, trailerRegistration: trailer, actorId: req.user.id });
+        }
+
+        inserted += 1;
+      } catch (e) {
+        skipped.push({ row: rowNo, reason: e.message || 'Could not create driver' });
+      }
+    }
+
+    await logActivity({ userId: req.user.id, action: 'IMPORT', entity: 'User', metadata: { inserted, skipped: skipped.length, kind } });
+    return res.status(201).json({
+      success: true,
+      data: { inserted, skippedCount: skipped.length, skipped },
+      message: `${inserted} driver(s) imported under ${company.name}. Temporary passwords were set — drivers can reset via Forgot password or ICT can assign truck login credentials.`,
+    });
+  }
+
+  let inserted = 0;
+  const existing = new Set((await prisma.user.findMany({ select: { email: true } })).map((u) => u.email.toLowerCase()));
+  const fleetDeptId = await departmentIdForRole('DRIVER');
+
+  for (let i = 0; i < rows.length; i += 1) {
+    const r = rows[i];
+    const rowNo = r.__row || i + 2;
+    const email = pickRowField(r, 'email', 'Email').toLowerCase();
+    const firstName = pickRowField(r, 'firstName', 'firstname', 'First Name');
+    const lastName = pickRowField(r, 'lastName', 'lastname', 'Last Name');
+    if (!email || !firstName || !lastName) { skipped.push({ row: rowNo, reason: 'Missing email, first name, or last name' }); continue; }
+    if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) { skipped.push({ row: rowNo, reason: `Invalid email "${email}"` }); continue; }
+    if (existing.has(email)) { skipped.push({ row: rowNo, reason: `Duplicate email "${email}"` }); continue; }
+
+    let role = pickRowField(r, 'role', 'Role', 'EMPLOYEE').toUpperCase().replace(/\s+/g, '_') || 'EMPLOYEE';
+    if (!ROLES.includes(role)) role = 'EMPLOYEE';
+
+    let departmentId = null;
+    const departmentName = pickRowField(r, 'department', 'Department');
+    if (role === 'DRIVER') {
+      departmentId = fleetDeptId;
+    } else if (departmentName) {
+      const dept = await prisma.department.findFirst({
+        where: { OR: [{ name: { equals: departmentName, mode: 'insensitive' } }, { code: { equals: departmentName, mode: 'insensitive' } }] },
+        select: { id: true },
+      });
+      departmentId = dept?.id || null;
+    }
+
+    existing.add(email);
+    try {
+      const user = await prisma.user.create({
+        data: {
+          email,
+          passwordHash: await hashPassword(generateFleetTemporaryPassword()),
+          firstName,
+          lastName,
+          role,
+          departmentId,
+          companyId: company.id,
+          companies: { connect: [{ id: company.id }] },
+          jobTitle: pickRowField(r, 'jobTitle', 'job title', 'Job Title') || null,
+          phone: pickRowField(r, 'phone', 'Phone') || null,
+          mustChangePassword: true,
+        },
+      });
+      if (role === 'DRIVER') {
+        await ensureDriverProfileForUser(user, { driverPool: 'regular', companyId: company.id }, req.user);
+      }
+      inserted += 1;
+    } catch (e) {
+      skipped.push({ row: rowNo, reason: e.message || 'Could not create user' });
+    }
+  }
+
+  await logActivity({ userId: req.user.id, action: 'IMPORT', entity: 'User', metadata: { inserted, skipped: skipped.length, kind: 'staff' } });
+  res.status(201).json({
+    success: true,
+    data: { inserted, skippedCount: skipped.length, skipped },
+    message: `${inserted} staff member(s) imported under ${company.name}. They can set a password via "Forgot password".`,
+  });
+});
+
+// GET /api/users/:id
+export const getUser = asyncHandler(async (req, res) => {
+  const user = await prisma.user.findUnique({ where: { id: req.params.id }, select: SAFE_SELECT });
+  if (!user) throw ApiError.notFound('User not found');
+  res.json({ success: true, data: user });
+});
+
+// PATCH /api/users/:id — update profile, role, department, status, or password
+export const updateUser = asyncHandler(async (req, res) => {
+  const target = await prisma.user.findUnique({ where: { id: req.params.id } });
+  if (!target) throw ApiError.notFound('User not found');
+
+  const isSelf = req.user.id === target.id;
+  const data = {};
+
+  // Editable profile fields.
+  for (const k of ['firstName', 'lastName', 'jobTitle', 'phone']) {
+    if (req.body[k] !== undefined) data[k] = req.body[k];
+  }
+  if (req.body.departmentId !== undefined) {
+    const pendingRole = req.body.role ?? target.role;
+    if (pendingRole !== 'DRIVER') data.departmentId = req.body.departmentId || null;
+  }
+  if (req.body.companyId !== undefined) data.companyId = req.body.companyId || null;
+  if (req.body.allCompanies !== undefined) data.allCompanies = !!req.body.allCompanies;
+  // Company access set (M2M) — `set` replaces the whole list.
+  if (req.body.companyIds !== undefined) {
+    data.companies = { set: (req.body.companyIds || []).map((id) => ({ id })) };
+  }
+
+  // Email — admins can change their own or anyone else's. Must stay unique.
+  let emailChanged = false;
+  if (req.body.email !== undefined && req.body.email !== target.email) {
+    const newEmail = String(req.body.email).trim().toLowerCase();
+    const clash = await prisma.user.findFirst({ where: { email: newEmail, NOT: { id: target.id } } });
+    if (clash) throw ApiError.conflict('That email is already in use by another account');
+    data.email = newEmail;
+    emailChanged = true;
+  }
+
+  // Role change — validate and guard against self-demotion / lockout.
+  if (req.body.role !== undefined && req.body.role !== target.role) {
+    if (!ROLES.includes(req.body.role)) throw ApiError.badRequest('Invalid role');
+    if (isSelf) throw ApiError.badRequest('You cannot change your own role');
+    if (target.role === 'SUPER_ADMIN') {
+      const admins = await prisma.user.count({ where: { role: 'SUPER_ADMIN', isActive: true } });
+      if (admins <= 1) throw ApiError.badRequest('Cannot demote the last active Super Admin');
+    }
+    data.role = req.body.role;
+  }
+
+  // Active/inactive — guard against self-deactivation / removing last admin.
+  if (req.body.isActive !== undefined && req.body.isActive !== target.isActive) {
+    if (isSelf && req.body.isActive === false) throw ApiError.badRequest('You cannot deactivate your own account');
+    if (target.role === 'SUPER_ADMIN' && req.body.isActive === false) {
+      const admins = await prisma.user.count({ where: { role: 'SUPER_ADMIN', isActive: true } });
+      if (admins <= 1) throw ApiError.badRequest('Cannot deactivate the last active Super Admin');
+    }
+    data.isActive = req.body.isActive;
+  }
+
+  // Optional password reset.
+  if (req.body.password) {
+    if (String(req.body.password).length < 8) throw ApiError.badRequest('Password must be at least 8 characters');
+    data.passwordHash = await hashPassword(req.body.password);
+  }
+
+  const effectiveRole = data.role ?? target.role;
+  if (effectiveRole === 'DRIVER') {
+    data.departmentId = await departmentIdForRole('DRIVER');
+  }
+
+  const user = await prisma.user.update({ where: { id: req.params.id }, data, select: SAFE_SELECT });
+
+  const driverPool = req.body.driverPool;
+  const becameDriver = req.body.role === 'DRIVER' && target.role !== 'DRIVER';
+  if (effectiveRole === 'DRIVER' && (driverPool !== undefined || becameDriver || target.role === 'DRIVER')) {
+    await ensureDriverProfileForUser(user, { driverPool, companyId: user.companyId }, req.user);
+  }
+
+  const enriched = (await attachDriverSummaries([user]))[0];
+  await logActivity({
+    userId: req.user.id, action: 'UPDATE', entity: 'User', entityId: user.id,
+    metadata: emailChanged ? { emailChanged: true, from: target.email, to: user.email } : undefined,
+  });
+
+  if (emailChanged) {
+    await notify({
+      userId: user.id, type: 'SYSTEM',
+      title: 'Your account email was updated',
+      message: `Your sign-in email is now ${user.email}. If you didn't expect this, contact ICT immediately.`,
+      email: true,
+    });
+  }
+
+  res.json({ success: true, data: enriched });
+});
+
+// POST /api/users/:id/assign-truck — assign a linked driver profile to a truck (reserve/emergency use).
+export const assignUserTruck = asyncHandler(async (req, res) => {
+  const target = await prisma.user.findUnique({ where: { id: req.params.id }, select: { ...SAFE_SELECT, id: true } });
+  if (!target) throw ApiError.notFound('User not found');
+  if (target.role !== 'DRIVER') throw ApiError.badRequest('Only driver accounts can be assigned a truck');
+
+  const { vehicleId, reason } = req.body;
+  if (!vehicleId) throw ApiError.badRequest('vehicleId is required');
+
+  let profile = null;
+  const employee = await prisma.employee.findFirst({ where: { userId: target.id, deletedAt: null }, select: { id: true } });
+  if (employee) profile = await prisma.driverProfile.findFirst({ where: { employeeId: employee.id, deletedAt: null } });
+  if (!profile) {
+    profile = await ensureDriverProfileForUser(target, { driverPool: req.body.driverPool || 'regular', companyId: target.companyId }, req.user);
+  }
+  if (!profile?.id) throw ApiError.badRequest('Could not link a fleet driver profile to this user');
+
+  const result = await assignDriverToVehicle({
+    vehicleId,
+    driverId: profile.id,
+    actorId: req.user.id,
+    reason: reason || 'Assigned from Users & Roles',
+    skipCoordinatorCheck: ['SUPER_ADMIN', 'ICT_ADMIN', 'HR_MANAGER', 'TRANSPORT_MANAGER', 'OPERATIONS_MANAGER'].includes(req.user.role),
+  });
+
+  if (target.id) {
+    await notify({
+      userId: target.id, type: 'FLEET', title: 'Truck assigned to you',
+      message: `You have been assigned to a truck${result.vehicle?.registrationNumber ? ` (${result.vehicle.registrationNumber})` : ''}.`,
+      link: '/fleet/driver',
+    });
+  }
+
+  await logActivity({
+    userId: req.user.id, action: 'UPDATE', entity: 'User', entityId: target.id,
+    metadata: { assignedVehicleId: vehicleId, driverProfileId: profile.id, reason: reason || null },
+  });
+
+  const enriched = (await attachDriverSummaries([target]))[0];
+  res.json({ success: true, data: { ...result, user: enriched } });
+});
+
+export { ROLES };

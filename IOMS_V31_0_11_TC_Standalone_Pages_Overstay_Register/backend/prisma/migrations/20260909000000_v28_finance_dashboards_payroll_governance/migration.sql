@@ -1,0 +1,6 @@
+-- V28: Finance Assistant role + explicit GM payroll review stage.
+ALTER TYPE "Role" ADD VALUE IF NOT EXISTS 'FINANCE_ASSISTANT';
+ALTER TYPE "PayrollStatus" ADD VALUE IF NOT EXISTS 'PENDING_GENERAL_MANAGER_REVIEW';
+ALTER TYPE "PayrollApprovalStage" ADD VALUE IF NOT EXISTS 'GENERAL_MANAGER_REVIEW';
+ALTER TABLE "PayrollConfiguration"
+  ADD COLUMN IF NOT EXISTS "requireGeneralManagerReview" BOOLEAN NOT NULL DEFAULT true;

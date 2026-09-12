@@ -1,0 +1,349 @@
+import { Router } from 'express';
+import { authenticate } from '../middleware/auth.js';
+import { requireFleetPermission as P, requireAnyFleetPermission as ANY } from '../middleware/fleetPermission.js';
+import { requireSubscribedModule, fleetApiModule } from '../middleware/moduleSubscription.js';
+
+import * as access from '../controllers/fleet/accessController.js';
+import * as reg from '../controllers/fleet/registryController.js';
+import * as trip from '../controllers/fleet/tripController.js';
+import * as pub from '../controllers/fleet/publicController.js';
+import * as dash from '../controllers/fleet/dashboardController.js';
+import * as finance from '../controllers/fleet/financeController.js';
+import * as fuel from '../controllers/fleet/fuelController.js';
+import * as compliance from '../controllers/fleet/complianceController.js';
+import * as workshop from '../controllers/fleet/workshopController.js';
+import * as analytics from '../controllers/fleet/analyticsController.js';
+import * as geofence from '../controllers/fleet/geofenceController.js';
+import * as messaging from '../controllers/fleet/messagingController.js';
+import * as portio from '../controllers/fleet/importExportController.js';
+import { openapiSpec } from '../controllers/fleet/openapiController.js';
+import * as daily from '../controllers/fleet/dailyUpdateController.js';
+import * as workspace from '../controllers/fleet/driverWorkspaceController.js';
+import * as postTrip from '../controllers/fleet/postTripInspectionController.js';
+import * as routes from '../controllers/fleet/routeController.js';
+import * as uploads from '../controllers/fleet/uploadController.js';
+import * as operations from '../controllers/fleet/operationsController.js';
+import * as handover from '../controllers/fleet/handoverController.js';
+import * as maintenanceHistory from '../controllers/fleet/maintenanceHistoryController.js';
+import * as myFleet from '../controllers/fleet/myFleetController.js';
+import * as tcOverstay from '../controllers/fleet/tcOverstayController.js';
+import * as fleetReports from '../controllers/fleet/reportController.js';
+import * as closeout from '../controllers/fleet/tripCloseoutController.js';
+import * as roadPatrol from '../controllers/fleet/roadPatrolController.js';
+import * as logbook from '../controllers/fleet/logbookController.js';
+import * as connected from '../controllers/connectedOperationsController.js';
+import { docUpload } from '../controllers/filesController.js';
+
+// ── PUBLIC (no auth) — mounted under /api/public/fleet ───────────────────────
+export const fleetPublicRouter = Router();
+fleetPublicRouter.get('/qr/:token', pub.publicResolve);
+fleetPublicRouter.post('/qr/:token/emergency', pub.publicEmergency);
+
+// ── AUTHENTICATED — grant-gated. Mounted under /api/fleet ────────────────────
+const router = Router();
+router.use(authenticate);
+router.use(requireSubscribedModule(fleetApiModule));
+
+// My permissions + catalog + configuration
+router.get('/permissions/catalog', access.permissionCatalog);
+router.get('/permissions/me', access.myPermissions);
+router.get('/grants', P('fleet.configuration.manage'), access.listGrants);
+router.post('/grants', P('fleet.configuration.manage'), access.createGrant);
+router.delete('/grants/:id', P('fleet.configuration.manage'), access.revokeGrant);
+router.get('/configuration', P('fleet.configuration.manage'), access.getConfiguration);
+router.put('/configuration', P('fleet.configuration.manage'), access.updateConfiguration);
+router.get('/configuration/global', P('fleet.configuration.manage'), access.getGlobalConfiguration);
+router.put('/configuration/global', P('fleet.configuration.manage'), access.updateGlobalConfiguration);
+
+// Dashboard and driver workspace
+router.get('/dashboard', P('fleet.dashboard.view'), dash.dashboard);
+router.get('/connected/control-tower', P('fleet.controltower.view'), connected.controlTower);
+router.get('/connected/intelligence', P('fleet.analytics.view'), connected.operationsIntelligence);
+router.get('/connected/data-quality', P('fleet.dataquality.view'), connected.dataQuality);
+router.post('/connected/journey-readiness', ANY('fleet.readiness.view', 'fleet.trip.view', 'fleet.trip.create', 'fleet.trip.assign'), connected.journeyReadinessPreview);
+router.get('/vehicles/:id/readiness', ANY('fleet.readiness.view', 'fleet.vehicle.view', 'fleet.myfleet.view', 'fleet.driver.trip.update'), connected.vehicleReadiness);
+router.get('/vehicles/:id/360', ANY('fleet.vehicle.view', 'fleet.myfleet.view', 'fleet.readiness.view', 'fleet.driver.trip.update'), connected.vehicle360);
+router.get('/drivers/:id/360', ANY('fleet.driver.view', 'fleet.myfleet.view', 'fleet.driver.trip.update'), connected.driver360);
+router.get('/vehicles/:id/technology', ANY('fleet.technology.view', 'fleet.technology.manage'), connected.listTechnology);
+router.get('/vehicles/:id/technology-catalog', connected.technologyCatalog);
+router.post('/vehicles/:id/technology/:assetId/link', connected.linkTechnology);
+router.patch('/vehicles/:id/technology/:assetId', connected.updateTechnology);
+router.delete('/vehicles/:id/technology/:assetId/link', connected.unlinkTechnology);
+router.post('/vehicles/:id/holds', P('fleet.readiness.manage'), connected.createHold);
+router.post('/holds/:holdId/release', P('fleet.readiness.manage'), connected.releaseHold);
+router.get('/operations/control-centre', P('fleet.dashboard.view'), operations.controlCentre);
+router.get('/my-fleet', P('fleet.myfleet.view'), myFleet.myFleet);
+router.get('/my-fleet/vehicles-lite', P('fleet.myfleet.view'), myFleet.myFleetVehiclesLite);
+router.get('/my-fleet/safari-report', P('fleet.myfleet.view'), myFleet.mySafariReport);
+router.get('/my-fleet/insights', P('fleet.myfleet.view'), myFleet.myFleetInsights);
+router.get('/my-fleet/vehicles/:id', P('fleet.myfleet.view'), myFleet.vehicleDetail);
+router.post('/my-fleet/drivers/:driverId/message-thread', P('fleet.myfleet.view'), myFleet.driverMessageThread);
+router.get('/my-fleet/overstay-records', P('fleet.myfleet.view'), tcOverstay.list);
+router.post('/my-fleet/overstay-records', P('fleet.myfleet.view'), tcOverstay.create);
+router.patch('/my-fleet/overstay-records/:id', P('fleet.myfleet.view'), tcOverstay.update);
+router.post('/my-fleet/overstay-records/:id/resolve', P('fleet.myfleet.view'), tcOverstay.resolve);
+router.get('/me/driver-workspace', ANY('fleet.driver.trip.update', 'fleet.trip.view'), workspace.myDriverWorkspace);
+router.get('/me/my-truck', ANY('fleet.driver.trip.update', 'fleet.trip.view'), myFleet.myTruck);
+router.get('/me/post-trip-inspection', ANY('fleet.driver.trip.update', 'fleet.trip.view'), postTrip.pending);
+router.post('/me/post-trip-inspection', P('fleet.driver.trip.update'), postTrip.submit);
+router.patch('/me/driver-operational-profile', P('fleet.driver.trip.update'), myFleet.updateMyDriverProfile);
+router.patch('/me/truck-profile', P('fleet.driver.trip.update'), myFleet.updateMyTruckProfile);
+router.get('/staff/coordinators', ANY('fleet.driver.manage', 'fleet.coordinator.assign', 'fleet.trip.assign', 'fleet.handover.view'), workspace.listCoordinators);
+router.get('/coordinators/capacity', ANY('fleet.dashboard.view', 'fleet.coordinator.assign', 'fleet.handover.view'), handover.capacity);
+router.put('/coordinators/:coordinatorId/capacity', P('fleet.configuration.manage'), handover.updateCoordinatorCapacity);
+router.get('/handovers/recipients', ANY('fleet.handover.view', 'fleet.handover.create'), handover.recipientCoordinators);
+router.get('/handovers/source-vehicles', ANY('fleet.handover.view', 'fleet.handover.create'), handover.sourceVehicles);
+router.get('/handovers', P('fleet.handover.view'), handover.listHandovers);
+router.post('/handovers', P('fleet.handover.create'), handover.create);
+router.post('/handovers/invites/:inviteId/respond', P('fleet.handover.respond'), handover.respond);
+router.post('/handovers/:id/restore', ANY('fleet.handover.create', 'fleet.handover.manage'), handover.restore);
+router.post('/handovers/from-leave/:leaveRequestId', P('fleet.handover.manage'), handover.fromLeave);
+router.post('/drivers/:id/assign-coordinator', P('fleet.coordinator.assign'), workspace.assignCoordinator);
+router.post('/drivers/:id/reset-password', P('fleet.driver.password.reset'), workspace.resetDriverPassword);
+router.post('/uploads', ANY('fleet.driver.trip.update', 'fleet.tc.trip.update', 'fleet.offloading.record', 'fleet.workshop.issue.create', 'fleet.vehicle.create', 'fleet.vehicle.update', 'fleet.trailer.create', 'fleet.trailer.update', 'fleet.compliance.manage', 'fleet.roadpatrol.inspect'), docUpload.single('file'), uploads.uploadFleetDocument);
+router.post('/uploads/vehicle-photo', ANY('fleet.vehicle.create', 'fleet.vehicle.update', 'fleet.vehicle.operational.manage', 'fleet.driver.trip.update', 'fleet.trailer.create', 'fleet.trailer.update'), docUpload.single('file'), uploads.uploadVehiclePhoto);
+router.post('/uploads/driver-photo', ANY('fleet.driver.operational.manage', 'fleet.driver.trip.update'), docUpload.single('file'), uploads.uploadDriverPhoto);
+router.post('/uploads/fine-evidence', ANY('fleet.fine.create', 'fleet.fine.manage', 'fleet.fine.review'), docUpload.single('file'), uploads.uploadFineEvidence);
+
+// Vehicles
+router.get('/vehicles', P('fleet.vehicle.view'), reg.listVehicles);
+router.get('/vehicles/:id/maintenance-history', P('fleet.vehicle.view'), maintenanceHistory.getMaintenanceHistory);
+router.get('/vehicles/:id/operational-report.pdf', ANY('fleet.myfleet.view', 'fleet.driver.trip.update', 'fleet.report.view'), myFleet.vehicleOperationalReport);
+router.get('/vehicles/:id/trip-history-report.pdf', ANY('fleet.myfleet.view', 'fleet.driver.trip.update', 'fleet.report.view'), myFleet.vehicleTripHistoryReport);
+router.post('/vehicles/:id/odometer', P('fleet.vehicle.odometer.update'), myFleet.recordOdometer);
+router.patch('/vehicles/:id/operational-profile', P('fleet.vehicle.operational.manage'), myFleet.updateVehicleOperationalProfile);
+router.get('/vehicles/:id', P('fleet.vehicle.view'), reg.getVehicle);
+router.post('/vehicles', P('fleet.vehicle.create'), reg.createVehicle);
+router.patch('/vehicles/:id', P('fleet.vehicle.update'), reg.updateVehicle);
+router.post('/vehicles/:id/retire', P('fleet.vehicle.retire'), reg.retireVehicle);
+router.post('/vehicles/:id/assign-driver', P('fleet.driver.assign'), reg.assignDriver);
+router.post('/vehicles/:id/assign-coordinator', P('fleet.coordinator.assign'), reg.assignCoordinator);
+router.post('/vehicles/:id/assign-trailer', P('fleet.trailer.assign'), reg.assignTrailer);
+
+// Trailers
+router.get('/trailers', P('fleet.trailer.view'), reg.listTrailers);
+router.post('/trailers', P('fleet.trailer.create'), reg.createTrailer);
+router.patch('/trailers/:id', P('fleet.trailer.update'), reg.updateTrailer);
+
+// Drivers
+router.get('/drivers', P('fleet.driver.view'), reg.listDrivers);
+router.get('/drivers/:id', P('fleet.driver.view'), reg.getDriver);
+router.patch('/drivers/:id/operational-profile', P('fleet.driver.operational.manage'), myFleet.updateDriverOperationalProfile);
+router.post('/drivers', P('fleet.driver.manage'), reg.createDriver);
+router.patch('/drivers/:id', P('fleet.driver.manage'), reg.updateDriver);
+router.post('/drivers/:id/status', ANY('fleet.driver.manage', 'fleet.driver.assign'), reg.changeDriverStatus);
+router.post('/drivers/:id/status-progress', ANY('fleet.driver.manage', 'fleet.driver.assign'), reg.addDriverStatusProgress);
+
+// QR management and secure scan detail. The fixed /qr/scan route must be
+// declared before the dynamic entity route.
+router.get('/qr/scan/:token', ANY('fleet.vehicle.view', 'fleet.trailer.view', 'fleet.trip.view', 'fleet.qr.manage'), pub.privateResolve);
+router.get('/qr/:entityType/:id', P('fleet.qr.manage'), reg.qrForEntity);
+
+// Routes and refuelling plan
+router.get('/clients', ANY('fleet.trip.view', 'fleet.trip.create', 'fleet.trip.update'), trip.listClients);
+router.get('/routes', P('fleet.route.view'), routes.listRoutes);
+router.post('/routes', P('fleet.route.manage'), routes.createRoute);
+router.patch('/routes/:id', P('fleet.route.manage'), routes.updateRoute);
+// V33 — per-route overstay policy (admin/TC/TM/OM) and the live overstay board.
+router.patch('/routes/:id/overstay', ANY('fleet.route.manage', 'fleet.route.overstay.manage'), routes.setRouteOverstay);
+router.get('/overstay/active', ANY('fleet.trip.view', 'fleet.dashboard.view', 'fleet.route.view'), routes.listActiveOverstay);
+router.get('/overstay/analytics', ANY('fleet.trip.view', 'fleet.dashboard.view', 'fleet.report.view'), routes.overstayAnalytics);
+// V34 — delay-explanation (driver) and review (TC/TM/OM) workflow.
+router.post('/trips/:id/overstay-explanation', ANY('fleet.trip.update', 'fleet.driver.trip.update', 'fleet.trip.assign', 'fleet.trip.manage'), routes.submitOverstayExplanation);
+router.post('/trips/:id/overstay-review', ANY('fleet.trip.assign', 'fleet.trip.manage', 'fleet.route.overstay.manage'), routes.reviewOverstayExplanation);
+
+// Trips
+router.get('/trips', P('fleet.trip.view'), trip.listTrips);
+router.get('/trips/assignment-options', ANY('fleet.trip.create', 'fleet.trip.assign'), trip.tripAssignmentOptions);
+router.get('/trips/:id', P('fleet.trip.view'), trip.getTrip);
+router.post('/trips', P('fleet.trip.create'), trip.createTrip);
+router.patch('/trips/:id', P('fleet.trip.update'), trip.updateTrip);
+router.post('/trips/:id/offer', P('fleet.trip.offer'), trip.offerTrip);
+router.post('/trips/offers/:offerId/respond', ANY('fleet.trip.accept', 'fleet.trip.decline'), trip.respondOffer);
+router.post('/trips/:id/transition', ANY('fleet.trip.update', 'fleet.trip.complete', 'fleet.trip.cancel'), trip.transitionTrip);
+router.post('/trips/:id/loading', P('fleet.loading.record'), trip.recordLoading);
+router.post('/trips/:id/offloading', P('fleet.offloading.record'), trip.recordOffloading);
+router.get('/trips/:id/fuel-points', ANY('fleet.trip.view', 'fleet.driver.trip.update', 'fleet.fuel.allocate'), myFleet.getTripFuelPoints);
+router.put('/trips/:id/fuel-points', ANY('fleet.fuel.allocate', 'fleet.trip.update'), myFleet.saveTripFuelPoints);
+
+// Safety
+router.post('/safety/inspections', P('fleet.safety.inspect'), trip.startInspection);
+router.post('/safety/inspections/:id/submit', P('fleet.safety.inspect'), trip.submitInspection);
+router.post('/safety/inspections/:id/override', P('fleet.safety.override'), trip.overrideInspection);
+
+// Road patrol (authenticated officers)
+// V24 Road Patrol Command: full company-scoped roadside workspace. Road Patrol
+// can search every current truck regardless of trip/idle/maintenance status, then
+// inspect or assist without receiving Fleet admin authority.
+router.get('/roadpatrol/dashboard', P('fleet.roadpatrol.inspect'), roadPatrol.dashboard);
+router.get('/roadpatrol/shift/current', P('fleet.roadpatrol.inspect'), roadPatrol.currentShift);
+router.post('/roadpatrol/shift/start', P('fleet.roadpatrol.inspect'), roadPatrol.startShift);
+router.post('/roadpatrol/shift/end', P('fleet.roadpatrol.inspect'), roadPatrol.endShift);
+router.get('/roadpatrol/trucks', P('fleet.roadpatrol.inspect'), roadPatrol.listTrucks);
+router.get('/roadpatrol/trucks/:vehicleId', P('fleet.roadpatrol.inspect'), roadPatrol.truckDetail);
+router.post('/roadpatrol/trucks/:vehicleId/inspect', P('fleet.roadpatrol.inspect'), roadPatrol.createInspection);
+router.get('/roadpatrol/inspections', P('fleet.roadpatrol.inspect'), roadPatrol.listInspections);
+router.post('/roadpatrol/inspections/:id/follow-up', P('fleet.roadpatrol.inspect'), roadPatrol.verifyFollowUp);
+router.get('/roadpatrol/assistance', P('fleet.roadpatrol.inspect'), roadPatrol.listAssistance);
+router.post('/roadpatrol/assistance', ANY('fleet.roadpatrol.inspect', 'fleet.driver.trip.update'), roadPatrol.createAssistance);
+router.patch('/roadpatrol/assistance/:id', P('fleet.roadpatrol.inspect'), roadPatrol.updateAssistance);
+router.post('/roadpatrol/assistance/:id/cost-request', P('fleet.roadpatrol.inspect'), roadPatrol.requestEmergencyCost);
+router.get('/roadpatrol/emergencies', P('fleet.roadpatrol.inspect'), roadPatrol.listEmergencies);
+router.get('/roadpatrol/reports/export', P('fleet.roadpatrol.inspect'), (req, res, next) => { req.roadPatrolOnly = true; return fleetReports.exportReport(req, res, next); });
+router.patch('/roadpatrol/emergencies/:id', P('fleet.roadpatrol.inspect'), roadPatrol.acknowledgeEmergency);
+router.get('/roadpatrol/map', P('fleet.roadpatrol.inspect'), roadPatrol.patrolMap);
+router.get('/roadpatrol/assignments', ANY('fleet.roadpatrol.inspect', 'fleet.roadpatrol.manage'), roadPatrol.assignments);
+router.get('/roadpatrol/officers', P('fleet.roadpatrol.manage'), roadPatrol.officers);
+router.post('/roadpatrol/assignments', P('fleet.roadpatrol.manage'), roadPatrol.createAssignment);
+router.patch('/roadpatrol/assignments/:id', P('fleet.roadpatrol.manage'), roadPatrol.updateAssignment);
+
+// Backwards-compatible token endpoints used by older QR bookmarks/scanner links.
+router.get('/roadpatrol/:token', P('fleet.roadpatrol.inspect'), pub.roadPatrolResolve);
+router.post('/roadpatrol/:token/inspect', P('fleet.roadpatrol.inspect'), pub.roadPatrolInspect);
+
+// Emergency management
+router.get('/emergencies', P('fleet.emergency.manage'), pub.listEmergencies);
+router.get('/emergencies/:id', P('fleet.emergency.manage'), pub.getEmergency);
+router.patch('/emergencies/:id', P('fleet.emergency.manage'), pub.updateEmergency);
+
+// ── Phase 2 ──────────────────────────────────────────────────────────────────
+// Fuel
+router.get('/fuel/requests', ANY('fleet.fuel.request', 'fleet.fuel.allocate', 'fleet.dashboard.view'), fuel.listFuelRequests);
+router.post('/fuel/requests', P('fleet.fuel.request'), fuel.createFuelRequest);
+router.post('/fuel/requests/:id/decide', ANY('fleet.fuel.allocate', 'fleet.fuel.approve', 'fleet.fuel.issue'), fuel.decideFuelRequest);
+router.post('/fuel/transactions', ANY('fleet.fuel.issue', 'fleet.fuel.reconcile'), fuel.createFuelTransaction);
+router.get('/fuel/variance', ANY('fleet.fuel.reconcile', 'fleet.report.view'), fuel.varianceReport);
+
+// Driver earnings (mileage + allowances)
+router.get('/earnings', ANY('fleet.mileage.review', 'fleet.mileage.approve', 'fleet.mileage.request', 'fleet.dashboard.view'), finance.listEarnings);
+router.post('/earnings', P('fleet.mileage.request'), finance.createEarning);
+router.post('/earnings/:id/transition', ANY('fleet.mileage.review', 'fleet.mileage.approve'), finance.transitionEarning);
+router.post('/earnings/:id/pay', P('fleet.mileage.approve'), finance.payEarning);
+
+// Trip expenses
+router.get('/expenses', ANY('fleet.expense.review', 'fleet.expense.approve', 'fleet.expense.submit', 'fleet.dashboard.view'), finance.listExpenses);
+router.post('/expenses', P('fleet.expense.submit'), finance.createExpense);
+router.post('/expenses/:id/transition', ANY('fleet.expense.review', 'fleet.expense.approve'), finance.transitionExpense);
+router.post('/expenses/:id/pay', P('fleet.expense.approve'), finance.payExpense);
+
+// Trip Closeout & Compliance
+router.get('/closeout', ANY('fleet.compliance.view', 'fleet.compliance.review', 'fleet.tracking.verify', 'fleet.trip.view'), closeout.listCloseouts);
+router.get('/closeout/dashboard', ANY('fleet.compliance.view', 'fleet.compliance.review', 'fleet.dashboard.view'), closeout.closeoutDashboard);
+router.get('/closeout/:id', ANY('fleet.compliance.view', 'fleet.compliance.review', 'fleet.tracking.verify', 'fleet.trip.view'), closeout.getCloseout);
+router.post('/trips/:id/closeout', ANY('fleet.compliance.review', 'fleet.compliance.close', 'fleet.trip.update'), closeout.openCloseout);
+router.post('/closeout/:id/signoff', ANY('fleet.trip.view', 'fleet.compliance.view', 'fleet.tracking.verify', 'fleet.compliance.review', 'fleet.compliance.close'), closeout.signOff);
+router.post('/closeout/:id/reopen', ANY('fleet.compliance.reopen', 'fleet.compliance.close'), closeout.reopenCloseout);
+router.get('/closeout/:id/report.pdf', ANY('fleet.compliance.view', 'fleet.compliance.review', 'fleet.report.view'), closeout.tripSafetyReport);
+router.get('/closeout/:id/report.docx', ANY('fleet.compliance.view', 'fleet.compliance.review', 'fleet.report.view'), closeout.tripSafetyWordReport);
+router.post('/closeout/:id/violations', P('fleet.tracking.verify'), closeout.addViolation);
+router.patch('/closeout/violations/:id', ANY('fleet.trip.view', 'fleet.tracking.verify', 'fleet.compliance.review', 'fleet.compliance.close'), closeout.updateViolation);
+// Safety rules
+router.get('/safety-rules', ANY('fleet.safetyrules.manage', 'fleet.compliance.view'), closeout.getRules);
+router.put('/safety-rules', P('fleet.safetyrules.manage'), closeout.saveRules);
+// Vehicle logbook
+router.get('/logbook', ANY('fleet.logbook.view', 'fleet.logbook.submit', 'fleet.vehicle.view'), logbook.listLogbook);
+router.post('/logbook', ANY('fleet.logbook.submit', 'fleet.logbook.verify', 'fleet.logbook.authorize'), logbook.createLogbook);
+router.patch('/logbook/:id', ANY('fleet.logbook.verify', 'fleet.logbook.authorize'), logbook.updateLogbook);
+
+// Fines
+router.get('/fines', ANY('fleet.fine.manage', 'fleet.fine.create', 'fleet.fine.review', 'fleet.fine.approve', 'fleet.dashboard.view', 'fleet.trip.view'), finance.listFines);
+router.post('/fines', ANY('fleet.fine.create', 'fleet.fine.manage'), finance.createFine);
+router.patch('/fines/:id', ANY('fleet.fine.manage', 'fleet.fine.review'), finance.updateFine);
+// Approval ladder: authenticated + role checks in the handler so the GM (who may
+// not hold fleet grants) can give final approval.
+router.post('/fines/:id/transition', finance.transitionFine);
+
+// Fleet Compliance Control Centre — truck/trailer statutory registers, expiry
+// tracking, optional document evidence, configurable requirements and renewals.
+router.get('/compliance/awareness', ANY('fleet.compliance.awareness.view', 'fleet.compliance.view'), compliance.awareness);
+router.post('/compliance/trip-gate/preview', ANY('fleet.trip.view', 'fleet.trip.create', 'fleet.trip.assign', 'fleet.compliance.awareness.view', 'fleet.compliance.view'), compliance.tripGatePreview);
+router.get('/compliance/gate-events', P('fleet.compliance.view'), compliance.gateEvents);
+router.get('/compliance/dashboard', P('fleet.compliance.view'), compliance.dashboard);
+router.get('/compliance/renewal-desk', P('fleet.compliance.view'), compliance.renewalDesk);
+router.get('/compliance/settings', P('fleet.compliance.view'), compliance.getComplianceSettings);
+router.put('/compliance/settings', P('fleet.compliance.manage'), compliance.saveComplianceSettings);
+router.get('/compliance/assets', P('fleet.compliance.view'), compliance.listAssets);
+router.get('/compliance/assets/:ownerType/:id', P('fleet.compliance.view'), compliance.getAssetCompliance);
+router.patch('/compliance/assets/:ownerType/:id/profile', P('fleet.compliance.manage'), compliance.updateAssetProfile);
+router.get('/compliance/types', P('fleet.compliance.view'), compliance.listComplianceTypes);
+router.post('/compliance/types', P('fleet.compliance.manage'), compliance.saveComplianceType);
+router.delete('/compliance/types/:id', P('fleet.compliance.manage'), compliance.deactivateComplianceType);
+router.get('/compliance/requirements', P('fleet.compliance.view'), compliance.listRequirements);
+router.put('/compliance/requirements', P('fleet.compliance.manage'), compliance.saveRequirements);
+router.get('/compliance/import/template.xlsx', P('fleet.compliance.manage'), compliance.importTemplate);
+router.post('/compliance/import', P('fleet.compliance.manage'), portio.importUpload.single('file'), compliance.importRegister);
+router.get('/compliance/documents', P('fleet.compliance.view'), compliance.listDocuments);
+router.get('/compliance/documents/history', P('fleet.compliance.view'), compliance.documentHistory);
+router.get('/compliance/summary', P('fleet.compliance.view'), compliance.expirySummary);
+router.post('/compliance/documents', P('fleet.compliance.manage'), compliance.createDocument);
+router.patch('/compliance/documents/:id', P('fleet.compliance.manage'), compliance.updateDocument);
+router.post('/compliance/documents/:id/renew', P('fleet.compliance.manage'), compliance.renewDocument);
+router.post('/compliance/documents/:id/verify', P('fleet.compliance.manage'), compliance.verifyDocument);
+router.post('/compliance/documents/:id/archive', P('fleet.compliance.manage'), compliance.archiveDocument);
+router.get('/compliance/export.xlsx', ANY('fleet.compliance.view', 'fleet.report.export'), compliance.exportExcel);
+router.get('/compliance/export.docx', ANY('fleet.compliance.view', 'fleet.report.export'), compliance.exportWord);
+router.get('/compliance/export.pdf', ANY('fleet.compliance.view', 'fleet.report.export'), compliance.exportPdf);
+
+// Workshop
+router.get('/workshop/issues', ANY('fleet.workshop.job.manage', 'fleet.workshop.issue.create', 'fleet.dashboard.view'), workshop.listIssues);
+router.post('/workshop/issues', P('fleet.workshop.issue.create'), workshop.createIssue);
+router.post('/workshop/issues/:id/convert', P('fleet.workshop.job.manage'), workshop.convertIssue);
+router.get('/workshop/jobs', ANY('fleet.workshop.job.manage', 'fleet.dashboard.view'), workshop.listJobs);
+router.post('/workshop/jobs', P('fleet.workshop.job.manage'), workshop.createJob);
+router.patch('/workshop/jobs/:id', P('fleet.workshop.job.manage'), workshop.updateJob);
+router.post('/workshop/jobs/:id/parts', P('fleet.workshop.job.manage'), workshop.addPart);
+router.post('/workshop/jobs/:id/release', P('fleet.workshop.release'), workshop.releaseJob);
+router.get('/workshop/catalog', ANY('fleet.workshop.issue.create', 'fleet.workshop.job.manage', 'fleet.driver.trip.update'), workshop.listWorkshopCatalog);
+router.post('/workshop/catalog', P('fleet.workshop.job.manage'), workshop.createWorkshopCatalogItem);
+router.patch('/workshop/catalog/:id', P('fleet.workshop.job.manage'), workshop.adjustWorkshopCatalogItem);
+router.get('/workshop/stock-requests', ANY('fleet.workshop.issue.create', 'fleet.workshop.job.manage', 'fleet.driver.trip.update'), workshop.listWorkshopStockRequests);
+router.post('/workshop/stock-requests', ANY('fleet.workshop.issue.create', 'fleet.driver.trip.update'), workshop.createWorkshopStockRequest);
+router.post('/workshop/stock-requests/:id/decide', P('fleet.workshop.job.manage'), workshop.decideWorkshopStockRequest);
+
+// ── Phase 3 ──────────────────────────────────────────────────────────────────
+// Analytics, profitability & predictive maintenance
+router.get('/reports/export', P('fleet.report.export'), fleetReports.exportReport);
+router.get('/analytics/dashboard', ANY('fleet.analytics.view', 'fleet.dashboard.view'), analytics.analyticsDashboard);
+router.get('/analytics/profitability', P('fleet.analytics.view'), analytics.profitabilitySummary);
+router.get('/analytics/maintenance', ANY('fleet.analytics.view', 'fleet.maintenance.manage'), analytics.maintenanceForecast);
+router.get('/trips/:tripId/profitability', P('fleet.analytics.view'), analytics.tripProfit);
+router.put('/trips/:tripId/billing', ANY('fleet.analytics.view', 'fleet.trip.update'), analytics.setTripBilling);
+router.put('/vehicles/:vehicleId/service-schedule', P('fleet.maintenance.manage'), analytics.upsertServiceSchedule);
+
+// Geofencing + tracking ingest
+router.get('/geofences', ANY('fleet.geofence.manage', 'fleet.tracker.view'), geofence.listGeofences);
+router.post('/geofences', P('fleet.geofence.manage'), geofence.createGeofence);
+router.patch('/geofences/:id', P('fleet.geofence.manage'), geofence.updateGeofence);
+router.get('/geofences/events', ANY('fleet.geofence.manage', 'fleet.tracker.view'), geofence.listEvents);
+router.post('/tracking/ping', P('fleet.tracking.ingest'), geofence.ingest);
+
+// Messaging
+router.get('/messages/threads', P('fleet.message.view'), messaging.listThreads);
+router.post('/messages/threads', P('fleet.message.send'), messaging.createThread);
+router.get('/messages/threads/:id/messages', P('fleet.message.view'), messaging.listMessages);
+router.post('/messages/threads/:id/messages', P('fleet.message.send'), messaging.postMessage);
+
+// Import / export
+router.get('/export/:entity', P('fleet.data.export'), portio.exportEntity);
+router.get('/import/sample.xlsx', P('fleet.data.import'), portio.sampleWorkbook);
+router.get('/import/:entity/template', ANY('fleet.data.import', 'fleet.driver.operational.manage', 'fleet.coordinator.assign'), portio.importTemplate);
+// Each importer accepts EITHER a multipart spreadsheet (field name "file") or a JSON rows[] body.
+router.post('/import/vehicles', P('fleet.data.import'), portio.importUpload.single('file'), portio.importVehicles);
+router.post('/import/trailers', P('fleet.data.import'), portio.importUpload.single('file'), portio.importTrailers);
+router.post('/import/trips', P('fleet.data.import'), portio.importUpload.single('file'), portio.importTrips);
+router.post('/import/sets', P('fleet.data.import'), portio.importUpload.single('file'), portio.importSets);
+// Bulk add drivers (name/phone/licence/passport + docs). Requires driver management.
+router.post('/import/drivers', ANY('fleet.data.import', 'fleet.driver.operational.manage'), portio.importUpload.single('file'), portio.importDrivers);
+// Bulk assign trucks to their Transport Coordinators.
+router.post('/import/tc-assignments', ANY('fleet.data.import', 'fleet.coordinator.assign'), portio.importUpload.single('file'), portio.importTruckCoordinators);
+
+// API docs (OpenAPI spec)
+router.get('/openapi.json', ANY('fleet.dashboard.view', 'fleet.analytics.view'), openapiSpec);
+
+// Driver daily trip updates (§3) + coordinator on-behalf (§11)
+router.get('/trips/:tripId/updates', ANY('fleet.driver.trip.update', 'fleet.trip.view', 'fleet.tc.trip.update'), daily.listUpdates);
+router.post('/trips/:tripId/updates', ANY('fleet.driver.trip.update', 'fleet.trip.update'), daily.createUpdate);
+router.post('/trips/:tripId/updates/on-behalf', ANY('fleet.tc.trip.update_on_behalf', 'fleet.trip.update'), daily.createOnBehalf);
+router.patch('/trips/updates/:id', ANY('fleet.driver.trip.update', 'fleet.trip.update'), daily.editUpdate);
+
+export default router;

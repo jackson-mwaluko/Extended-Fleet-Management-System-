@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 280 72" aria-hidden="true">
+  <g>
+    <rect x="88" y="18" width="170" height="34" rx="6" fill="#e2e8f0" stroke="#94a3b8" stroke-width="2"/>
+    <text x="173" y="40" text-anchor="middle" fill="#334155" font-family="Arial,sans-serif" font-size="13" font-weight="800">HOWO</text>
+    <path d="M8 28 Q18 8 42 8 H78 Q92 8 98 28 V52 H8 Z" fill="#ea580c"/>
+    <rect x="18" y="18" width="28" height="18" rx="3" fill="#bfdbfe"/>
+    <rect x="50" y="18" width="34" height="18" rx="3" fill="#bfdbfe"/>
+    <rect x="52" y="52" width="190" height="6" rx="3" fill="#334155"/>
+    <circle cx="52" cy="58" r="12" fill="#1e293b"/><circle cx="52" cy="58" r="5" fill="#94a3b8"/>
+    <circle cx="210" cy="58" r="12" fill="#1e293b"/><circle cx="210" cy="58" r="5" fill="#94a3b8"/>
+  </g>
+</svg>
