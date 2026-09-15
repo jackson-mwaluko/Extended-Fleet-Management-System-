@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
-  Alert, Box, Button, Card, Chip, CircularProgress, Grid, IconButton, InputAdornment,
+  Alert, Box, Button, Card, CircularProgress, Grid, IconButton, InputAdornment,
   Stack, Table, TableBody, TableCell, TableContainer, TableHead, TableRow, TextField, Tooltip, Typography,
 } from '@mui/material';
 import { alpha } from '@mui/material/styles';
@@ -21,17 +21,20 @@ const entityLabel = (e) => ({ TRUCK: 'Truck', TRAILER: 'Trailer', DRIVER: 'Drive
 
 const detailPanelGrey = (t) => (t.palette.mode === 'light' ? t.palette.grey[50] : alpha(t.palette.common.white, 0.04));
 const detailBorderGrey = (t) => alpha(t.palette.grey[500], t.palette.mode === 'light' ? 0.2 : 0.32);
+// The header background MUST be fully opaque, not an alpha() tint — with a
+// sticky header, a translucent background lets whatever scrolls underneath
+// (the first body row) show through and visually "ghost" into the header.
 const registerHeadSx = {
   '& th': {
     fontWeight: 800,
     fontSize: '0.68rem',
-    letterSpacing: '0.055em',
+    letterSpacing: '0.06em',
     textTransform: 'uppercase',
-    color: (t) => t.palette.info.dark,
-    bgcolor: (t) => alpha(t.palette.info.main, t.palette.mode === 'light' ? 0.15 : 0.24),
-    borderBottom: '2px solid',
-    borderColor: (t) => alpha(t.palette.info.main, 0.32),
-    py: 0.85,
+    color: 'text.secondary',
+    bgcolor: (t) => (t.palette.mode === 'light' ? '#fff' : t.palette.background.paper),
+    borderBottom: '1px solid',
+    borderColor: 'divider',
+    py: 1,
     px: 1.15,
     whiteSpace: 'nowrap',
     lineHeight: 1.25,
@@ -43,16 +46,47 @@ const registerTableSx = {
     position: 'sticky',
     top: 0,
     zIndex: 3,
-    bgcolor: (t) => alpha(t.palette.info.main, t.palette.mode === 'light' ? 0.15 : 0.24),
-    boxShadow: (t) => `0 1px 0 ${alpha(t.palette.info.main, 0.2)}`,
+    bgcolor: (t) => (t.palette.mode === 'light' ? '#fff' : t.palette.background.paper),
+    boxShadow: (t) => `0 1px 0 ${t.palette.divider}`,
   },
   '& .MuiTableBody-root .MuiTableCell-root': {
-    py: 0.7,
+    py: 0.85,
     px: 1.15,
-    borderColor: (t) => alpha(t.palette.divider, 0.55),
+    borderColor: (t) => alpha(t.palette.divider, 0.6),
     verticalAlign: 'middle',
   },
+  '& .MuiTableBody-root .MuiTableRow-root:hover .MuiTableCell-root': {
+    bgcolor: (t) => alpha(t.palette.primary.main, t.palette.mode === 'light' ? 0.035 : 0.07),
+  },
 };
+// Rounded, tinted pill — replaces the flat outlined/filled MUI chip look for
+// entity and priority badges.
+function PillTag({ label, color = 'default', variant = 'soft' }) {
+  if (color === 'default') {
+    return (
+      <Box component="span" sx={{
+        display: 'inline-flex', alignItems: 'center', height: 22, px: 1.05, borderRadius: 999,
+        fontSize: 10.5, fontWeight: 800, letterSpacing: '0.02em', color: 'text.secondary',
+        border: '1px solid', borderColor: 'divider', bgcolor: 'transparent', whiteSpace: 'nowrap',
+      }}>
+        {label}
+      </Box>
+    );
+  }
+  const soft = variant === 'soft';
+  return (
+    <Box component="span" sx={{
+      display: 'inline-flex', alignItems: 'center', height: 22, px: 1.05, borderRadius: 999,
+      fontSize: 10.5, fontWeight: 800, letterSpacing: '0.02em', whiteSpace: 'nowrap',
+      color: soft ? `${color}.main` : '#fff',
+      bgcolor: (t) => (soft ? alpha(t.palette[color].main, t.palette.mode === 'light' ? 0.12 : 0.2) : t.palette[color].main),
+      border: soft ? '1px solid' : 'none',
+      borderColor: (t) => alpha(t.palette[color]?.main || t.palette.grey[500], 0.28),
+    }}>
+      {label}
+    </Box>
+  );
+}
 
 export default function DataQualityCentre() {
   const navigate = useNavigate();
@@ -128,18 +162,28 @@ export default function DataQualityCentre() {
               sx={{ flex: 1 }}
             />
             <Stack direction="row" spacing={0.55} flexWrap="wrap" useFlexGap alignItems="center" sx={{ flexShrink: 0 }}>
-              {['HIGH', 'MEDIUM', 'LOW'].map((s) => (
-                <Chip
-                  key={s} size="small" clickable
-                  variant={severity === s ? 'filled' : 'outlined'}
-                  color={severityColor(s)}
-                  label={s}
-                  onClick={() => setSeverity((cur) => (cur === s ? '' : s))}
-                  sx={{ height: 24, fontWeight: 700, fontSize: 11 }}
-                />
-              ))}
+              {['HIGH', 'MEDIUM', 'LOW'].map((s) => {
+                const active = severity === s;
+                const tone = severityColor(s);
+                return (
+                  <Box
+                    key={s} component="button" type="button" onClick={() => setSeverity((cur) => (cur === s ? '' : s))}
+                    sx={{
+                      display: 'inline-flex', alignItems: 'center', gap: 0.5, height: 26, px: 1.15, borderRadius: 999,
+                      fontSize: 11, fontWeight: 800, letterSpacing: '0.02em', fontFamily: 'inherit', cursor: 'pointer',
+                      border: '1px solid', borderColor: (t) => alpha(t.palette[tone].main, active ? 0.5 : 0.24),
+                      color: active ? '#fff' : `${tone}.main`,
+                      bgcolor: (t) => (active ? t.palette[tone].main : alpha(t.palette[tone].main, t.palette.mode === 'light' ? 0.08 : 0.16)),
+                      transition: 'background-color .15s ease, border-color .15s ease',
+                    }}
+                  >
+                    {s}
+                    <Box component="span" sx={{ opacity: active ? 0.9 : 0.7, fontVariantNumeric: 'tabular-nums' }}>{summary[s] || 0}</Box>
+                  </Box>
+                );
+              })}
               {(search || severity) && <Button size="small" color="inherit" onClick={() => { setSearch(''); setSeverity(''); }}>Clear</Button>}
-              <Chip size="small" variant="outlined" color="primary" label={`${findings.length} shown`} sx={{ height: 24, fontWeight: 700 }} />
+              <PillTag color="primary" label={`${findings.length} shown`} />
             </Stack>
           </Stack>
         </Box>
@@ -157,21 +201,21 @@ export default function DataQualityCentre() {
             <TableBody>
               {findings.map((f) => (
                 <TableRow key={`${f.entity}:${f.id}:${f.issue}`} hover sx={{ '&:last-child td': { borderBottom: 0 } }}>
-                  <TableCell>
-                    <Typography fontWeight={900} sx={{ fontSize: 13.5, lineHeight: 1.2 }}>{f.label}</Typography>
+                  <TableCell sx={{ borderLeft: '3px solid', borderLeftColor: (t) => alpha(t.palette[severityColor(f.severity)].main, f.severity === 'HIGH' ? 0.85 : 0.4) }}>
+                    <Typography fontWeight={800} sx={{ fontSize: 13, lineHeight: 1.2 }}>{f.label}</Typography>
                   </TableCell>
                   <TableCell>
-                    <Chip size="small" variant="outlined" label={entityLabel(f.entity)} sx={{ height: 20, fontSize: 10.5, fontWeight: 700, borderColor: detailBorderGrey }} />
+                    <PillTag label={entityLabel(f.entity)} color="default" />
                   </TableCell>
                   <TableCell>
-                    <Chip size="small" color={severityColor(f.severity)} label={f.severity} sx={{ height: 20, fontSize: 10.5, fontWeight: 700 }} />
+                    <PillTag label={f.severity} color={severityColor(f.severity)} />
                   </TableCell>
                   <TableCell>
                     <Typography variant="body2" color="text.secondary" sx={{ fontSize: 12.5, lineHeight: 1.35 }}>{f.issue}</Typography>
                   </TableCell>
                   <TableCell align="right">
                     {f.link
-                      ? <Button size="small" variant="outlined" onClick={() => navigate(f.link)} sx={{ minWidth: 0, px: 1.1, py: 0.2, fontSize: 11.5 }}>Fix</Button>
+                      ? <Button size="small" variant="outlined" onClick={() => navigate(f.link)} sx={{ minWidth: 0, px: 1.1, py: 0.2, fontSize: 11.5, borderRadius: 999 }}>Fix</Button>
                       : '—'}
                   </TableCell>
                 </TableRow>
@@ -206,7 +250,7 @@ export default function DataQualityCentre() {
                   </Typography>
                 </Box>
               </Stack>
-              <Chip size="small" variant="outlined" label={`${ownership.length} modules`} sx={{ height: 22, fontWeight: 700 }} />
+              <PillTag label={`${ownership.length} modules`} color="default" />
             </Stack>
           </Box>
           <TableContainer>
@@ -223,16 +267,7 @@ export default function DataQualityCentre() {
                 {ownership.map((o) => (
                   <TableRow key={o.module} hover sx={{ '&:last-child td': { borderBottom: 0 }, verticalAlign: 'top' }}>
                     <TableCell>
-                      <Chip
-                        size="small" label={o.module}
-                        sx={{
-                          height: 22, fontWeight: 800, fontSize: 10.5, letterSpacing: '0.04em',
-                          bgcolor: (t) => alpha(t.palette.primary.main, t.palette.mode === 'light' ? 0.1 : 0.18),
-                          color: 'primary.main',
-                          border: '1px solid',
-                          borderColor: (t) => alpha(t.palette.primary.main, 0.22),
-                        }}
-                      />
+                      <PillTag label={o.module} color="primary" />
                     </TableCell>
                     <TableCell>
                       <Typography fontWeight={800} sx={{ fontSize: 12.5, lineHeight: 1.3 }}>{o.owner}</Typography>

@@ -1,20 +1,47 @@
-# ---- IOMS API ----
-FROM node:20-alpine AS base
+# ---- Fleet Management System API ----
+
+FROM node:20-bookworm-slim AS deps
+
 WORKDIR /app
 
-# Install dependencies (cached layer).
-COPY package*.json ./
-RUN npm ci --omit=dev || npm install --omit=dev
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends openssl ca-certificates \
+    && rm -rf /var/lib/apt/lists/*
 
-# Generate Prisma client.
-COPY prisma ./prisma
+COPY package*.json ./
+COPY prisma ./prisma/
+
+RUN npm ci --omit=dev
 RUN npx prisma generate
 
-# App source.
-COPY . .
+
+FROM node:20-bookworm-slim AS runtime
+
+WORKDIR /app
 
 ENV NODE_ENV=production
+ENV PORT=4000
+
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends openssl ca-certificates tini \
+    && rm -rf /var/lib/apt/lists/*
+
+COPY --from=deps /app/node_modules ./node_modules
+COPY . .
+
+RUN mkdir -p uploads \
+    && chown -R node:node /app
+
+USER node
+
 EXPOSE 4000
 
-# Apply migrations then start. (Uses prisma migrate deploy for prod.)
-CMD ["sh", "-c", "npx prisma migrate deploy && node src/index.js"]
+HEALTHCHECK --interval=30s \
+  --timeout=5s \
+  --start-period=20s \
+  --retries=3 \
+  CMD node -e "require('http').get('http://127.0.0.1:'+(process.env.PORT||4000)+'/api/health',r=>process.exit(r.statusCode===200?0:1)).on('error',()=>process.exit(1))"
+
+ENTRYPOINT ["/usr/bin/tini", "--"]
+
+CMD ["node", "src/index.js"]

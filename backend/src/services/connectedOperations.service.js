@@ -551,7 +551,7 @@ export async function getDataQuality({ user, actingCompanyId = null }) {
   }
   for (const t of trailers) if (!t.chassisNumber) findings.push({ severity: 'HIGH', entity: 'TRAILER', id: t.id, label: t.registrationNumber, issue: 'Missing chassis number', link: '/fleet/trailers' });
   for (const d of drivers) {
-    const name = d.operationalName || d.id;
+    const name = d.operationalName || `Driver #${d.id.slice(-6).toUpperCase()}`;
     if (!d.operationalPhone) findings.push({ severity: 'MEDIUM', entity: 'DRIVER', id: d.id, label: name, issue: 'Fleet phone number missing', link: `/fleet/drivers/${d.id}/360` });
     if (!d.licenceNumber) findings.push({ severity: 'HIGH', entity: 'DRIVER', id: d.id, label: name, issue: 'Driver licence number missing', link: `/fleet/drivers/${d.id}/360` });
     if (!d.assignedCoordinatorId) findings.push({ severity: 'HIGH', entity: 'DRIVER', id: d.id, label: name, issue: 'No TC assigned', link: `/fleet/drivers/${d.id}/360` });

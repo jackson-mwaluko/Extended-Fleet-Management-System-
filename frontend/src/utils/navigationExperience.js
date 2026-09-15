@@ -11,6 +11,14 @@ import { isModuleEnabled, isModuleInRoleFocus, moduleForNavEntry, moduleForPath 
 // Super Admin keep the collapsible navigation rail.
 export const COMPLEX_NAV_MODULE_THRESHOLD = 3;
 
+// Some roles work inside one or two modules all day and shouldn't have to
+// scroll past unrelated ones to reach them. This reorders the sidebar's
+// module groups for just those roles — everyone else keeps the default order.
+const GROUP_PRIORITY = {
+  OPERATIONS_MANAGER: ['Fleet and Transport', 'Compliance'],
+  TRANSPORT_MANAGER: ['Fleet and Transport', 'Compliance'],
+};
+
 const MODULE_DASHBOARD_PATHS = new Set([
   '/ict', '/sheq', '/hr/dashboard', '/payroll', '/management/dashboard',
   '/attendance/dashboard', '/treasury', '/fleet', '/workshop', '/compliance',
@@ -87,6 +95,16 @@ export function useNavigationExperience() {
         && (isSuperAdmin || item.path === '/' || !isModuleDashboardItem(item) || item.focusedDashboard === true));
       return items.length ? { ...entry, items } : null;
     }).filter(Boolean);
+
+    const groupPriority = GROUP_PRIORITY[user?.role];
+    if (groupPriority) {
+      const rank = (entry) => {
+        if (entry.group === 'My Workspace') return -1;
+        const idx = groupPriority.indexOf(entry.group);
+        return idx === -1 ? groupPriority.length : idx;
+      };
+      filteredNav.sort((a, b) => rank(a) - rank(b));
+    }
 
     const moduleGroups = filteredNav.filter((entry) => entry.group && entry.group !== 'My Workspace');
     const moduleCount = moduleGroups.length;

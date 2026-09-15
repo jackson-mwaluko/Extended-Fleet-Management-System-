@@ -58,7 +58,7 @@ describe('consolidated navigation', () => {
   it('organizes large departments into scannable route categories', () => {
     const sections = (group) => NAV.find((entry) => entry.group === group).children.map((section) => section.section);
     expect(sections('Fleet and Transport')).toEqual([
-      'Overview & Control', 'Fleet Assets & People', 'Trips & Routes', 'Fuel & Costs',
+      'Overview', 'Dispatch & Assignments', 'Fleet Assets', 'Routes & Trip Tracking', 'Fuel & Costs',
       'Operations & Safety', 'Road Patrol', 'Intelligence & Reports',
     ]);
     expect(sections('ICT Operations')).toEqual(['Overview & Support', 'Assets & Inventory', 'Services & Knowledge', 'Reporting']);

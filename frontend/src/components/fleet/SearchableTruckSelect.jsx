@@ -29,6 +29,7 @@ export function SearchableTruckSelect({
   allLabel = 'All trucks',
   placeholder = 'Type to search…',
   disabled = false,
+  required = false,
   helperText,
   sx,
   getSecondaryText,
@@ -68,6 +69,7 @@ export function SearchableTruckSelect({
           {...params}
           size={size}
           label={label}
+          required={required}
           placeholder={placeholder}
           helperText={helperText}
           InputProps={{

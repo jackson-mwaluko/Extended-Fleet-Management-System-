@@ -1,15 +1,36 @@
 import pino from 'pino';
 
-const isDev = process.env.NODE_ENV !== 'production';
+const isDev = process.env.NODE_ENV === 'development';
 
-// Pretty logs in dev, JSON in production. Redacts sensitive fields.
-const logger = pino({
+const options = {
   level: process.env.LOG_LEVEL || (isDev ? 'debug' : 'info'),
+
   redact: {
-    paths: ['req.headers.authorization', 'req.headers.cookie', '*.password', '*.passwordHash', '*.token'],
+    paths: [
+      'req.headers.authorization',
+      'req.headers.cookie',
+      '*.password',
+      '*.passwordHash',
+      '*.token',
+      '*.accessToken',
+      '*.refreshToken',
+      '*.secret',
+    ],
     censor: '[redacted]',
   },
-  ...(isDev ? { transport: { target: 'pino-pretty', options: { colorize: true, translateTime: 'SYS:HH:MM:ss', ignore: 'pid,hostname' } } } : {}),
-});
+};
+
+if (isDev) {
+  options.transport = {
+    target: 'pino-pretty',
+    options: {
+      colorize: true,
+      translateTime: 'SYS:HH:MM:ss',
+      ignore: 'pid,hostname',
+    },
+  };
+}
+
+const logger = pino(options);
 
 export default logger;

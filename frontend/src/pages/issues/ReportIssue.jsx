@@ -24,6 +24,7 @@ import { api } from '../../api/client.js';
 import { useToast } from '../../context/ToastContext.jsx';
 import { useI18n } from '../../context/I18nContext.jsx';
 import { useAuth } from '../../context/AuthContext.jsx';
+import { SearchableTruckSelect } from '../../components/fleet/SearchableTruckSelect.jsx';
 import { isModuleEnabled, moduleForServiceArea } from '../../utils/moduleAccess.js';
 import { fleetDriverCode, fleetDriverText } from '../../i18n/fleetDriverCopy.js';
 
@@ -283,18 +284,16 @@ export default function ReportIssue() {
             {needsVehiclePicker && (
               <FormSection icon={LocalShippingIcon} title={L('Vehicle')} color="secondary">
                 {vehicles.length > 0 ? (
-                  <TextField
-                    select fullWidth required sx={fieldSx}
-                    label={L('Truck')}
+                  <SearchableTruckSelect
+                    vehicles={vehicles}
                     value={vehicleId}
-                    onChange={(e) => setVehicleId(e.target.value)}
+                    onChange={setVehicleId}
+                    label={L('Truck')}
+                    required
+                    sx={fieldSx}
+                    placeholder={L('Type to search…')}
                     helperText={selectedVehicle ? (selectedVehicle.trailerRegistrationNumber ? `${L('Trailer')}: ${selectedVehicle.trailerRegistrationNumber}` : L('No trailer currently attached')) : L('Select the truck this issue is about')}
-                  >
-                    <MenuItem value="">{L('Select truck')}</MenuItem>
-                    {vehicles.map((v) => (
-                      <MenuItem key={v.id} value={v.id}>{v.registrationNumber}{[v.make, v.model].filter(Boolean).length ? ` · ${[v.make, v.model].filter(Boolean).join(' ')}` : ''}</MenuItem>
-                    ))}
-                  </TextField>
+                  />
                 ) : (
                   <Alert severity="warning" sx={{ borderRadius: 3 }}>{L('No trucks are currently assigned to you. Contact Fleet if this issue concerns a specific truck.')}</Alert>
                 )}

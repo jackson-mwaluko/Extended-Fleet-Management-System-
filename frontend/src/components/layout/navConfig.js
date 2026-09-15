@@ -238,22 +238,28 @@ export const NAV = [
   ]},
 
   { group: 'Fleet and Transport', icon: LocalShippingFleetIcon, defaultOpen: false, children: [
-    { section: 'Overview & Control', items: [
+    { section: 'Overview', items: [
       { label: 'Fleet Dashboard', path: '/fleet', icon: InsightsIcon, fleetPerm: 'fleet.dashboard.view', exact: true, moduleDashboard: true },
       { label: 'Operations Control Centre', path: '/fleet/control-centre', icon: ViewKanbanIcon, fleetPerm: 'fleet.dashboard.view' },
       { label: 'Operations Control Tower', path: '/fleet/operations-control-tower', icon: InsightsIcon, fleetPerm: 'fleet.controltower.view' },
     ]},
-    { section: 'Fleet Assets & People', items: [
-      { label: 'Fleet QR Scanner', path: '/fleet/qr-scanner', icon: QrCodeScannerIcon, fleetAnyPerm: ['fleet.vehicle.view', 'fleet.trailer.view', 'fleet.trip.view', 'fleet.qr.manage'], hideForRoles: ['DRIVER'] },
-      { label: 'Vehicles', path: '/fleet/vehicles', icon: DirectionsBusIcon, fleetPerm: 'fleet.vehicle.view' },
-      { label: 'Trailers', path: '/fleet/trailers', icon: RvHookupIcon, fleetPerm: 'fleet.trailer.view' },
+    // The four things done daily — create a trip, assign a driver, assign a
+    // TC, hook a truck to a trailer — grouped together and promoted right
+    // after the dashboards, instead of split across "Fleet Assets & People"
+    // and "Trips & Routes" further down the sidebar.
+    { section: 'Dispatch & Assignments', items: [
+      { label: 'Trips', path: '/fleet/trips', icon: RouteIcon, fleetPerm: 'fleet.trip.view' },
       { label: 'Drivers and Coordinators', path: '/fleet/drivers', icon: BadgeIcon, fleetPerm: 'fleet.driver.view' },
       { label: 'TC Capacity and Handovers', path: '/fleet/handovers', icon: SwapHorizIcon, fleetPerm: 'fleet.handover.view' },
       { label: 'Bulk Import and Hooking', path: '/fleet/import', icon: DriveFolderUploadIcon, fleetPerm: 'fleet.data.import' },
     ]},
-    { section: 'Trips & Routes', items: [
+    { section: 'Fleet Assets', items: [
+      { label: 'Vehicles', path: '/fleet/vehicles', icon: DirectionsBusIcon, fleetPerm: 'fleet.vehicle.view' },
+      { label: 'Trailers', path: '/fleet/trailers', icon: RvHookupIcon, fleetPerm: 'fleet.trailer.view' },
+      { label: 'Fleet QR Scanner', path: '/fleet/qr-scanner', icon: QrCodeScannerIcon, fleetAnyPerm: ['fleet.vehicle.view', 'fleet.trailer.view', 'fleet.trip.view', 'fleet.qr.manage'], hideForRoles: ['DRIVER'] },
+    ]},
+    { section: 'Routes & Trip Tracking', items: [
       { label: 'Routes and Refuelling Points', path: '/fleet/routes', icon: RouteIcon, fleetPerm: 'fleet.route.view' },
-      { label: 'Trips', path: '/fleet/trips', icon: RouteIcon, fleetPerm: 'fleet.trip.view' },
       { label: 'Trip Overstay', path: '/fleet/overstay', icon: HourglassTopIcon, fleetAnyPerm: ['fleet.trip.view', 'fleet.dashboard.view', 'fleet.route.view'] },
     ]},
     { section: 'Fuel & Costs', items: [
