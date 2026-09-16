@@ -2,7 +2,7 @@ import multer from 'multer';
 import prisma from '../config/prisma.js';
 import asyncHandler from '../utils/asyncHandler.js';
 import ApiError from '../utils/ApiError.js';
-import { accessibleCompanyIds } from '../utils/companyScope.js';
+import { accessibleCompanyIds, invalidateCompanyCache } from '../utils/companyScope.js';
 import { logActivity } from '../utils/activity.js';
 import { storeFile, deleteFile, keyFromUrl } from '../services/storage.service.js';
 import {
@@ -99,6 +99,7 @@ export const createCompany = asyncHandler(async (req, res) => {
   const company = await prisma.company.create({
     data: { name: name.trim(), shortName: shortName?.trim() || null, code: code?.trim() || null, ...optional },
   });
+  invalidateCompanyCache();
   await logActivity({ userId: req.user.id, action: 'CREATE', entity: 'Company', entityId: company.id, metadata: { name: company.name } });
   res.status(201).json({ success: true, data: company });
 });
@@ -122,6 +123,7 @@ export const updateCompany = asyncHandler(async (req, res) => {
   if (req.body.code !== undefined) data.code = req.body.code?.trim() || null;
 
   const updated = await prisma.company.update({ where: { id: company.id }, data });
+  invalidateCompanyCache();
   await logActivity({ userId: req.user.id, action: 'UPDATE', entity: 'Company', entityId: company.id });
   res.json({ success: true, data: updated });
 });
@@ -186,6 +188,8 @@ export const deleteCompany = asyncHandler(async (req, res) => {
     return row;
   });
 
+  invalidateCompanyCache();
+
   await logActivity({
     userId: req.user.id,
     action: 'DELETE',
@@ -242,6 +246,8 @@ export const restoreCompany = asyncHandler(async (req, res) => {
 
     return company;
   });
+
+  invalidateCompanyCache();
 
   await logActivity({
     userId: req.user.id,

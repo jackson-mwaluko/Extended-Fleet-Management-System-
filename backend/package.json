@@ -4,37 +4,27 @@
   "description": "ICT Operations Management System — REST API",
   "type": "module",
   "main": "src/index.js",
+
   "scripts": {
     "dev": "nodemon src/index.js",
     "start": "node src/index.js",
+
     "prisma:generate": "prisma generate",
     "prisma:migrate": "prisma migrate dev",
     "prisma:deploy": "prisma migrate deploy",
     "prisma:studio": "prisma studio",
-    "seed": "node prisma/seed-all.js",
-    "test": "vitest run",
-    "test:watch": "vitest",
-    "seed:payroll": "node prisma/seed-payroll.js",
-    "test:supabase": "node test-supabase.js",
-    "seed:advance": "node prisma/seed-advance.js",
-    "seed:attendance": "node prisma/seed-attendance.js",
-    "seed:fleet": "node prisma/seed-fleet.js",
-    "seed:treasury": "node prisma/seed-treasury.js",
-    "seed:rbac": "node prisma/rbac-seed.js",
-    "seed:sheq": "node prisma/sheq-seed.js",
-    "seed:base": "node prisma/seed.js",
-    "seed:fleet-demo": "node prisma/seed-fleet-demo.js",
-    "seed:sheq-v15": "node prisma/seed-sheq-v15.js",
-    "seed:sheq-v16": "node prisma/seed-sheq-v16.js",
-    "seed:sheq-v17": "node prisma/seed-sheq-v17.js",
-    "seed:all": "node prisma/seed-all.js",
+
     "preseed": "prisma generate",
-    "preseed:rbac": "prisma generate",
-    "fix:v31-capacity": "node prisma/fix-v31-capacity-overrides.js"
+    "seed": "node prisma/seed.js",
+
+    "test": "vitest run",
+    "test:watch": "vitest"
   },
+
   "prisma": {
-    "seed": "node prisma/seed-all.js"
+    "seed": "node prisma/seed.js"
   },
+
   "dependencies": {
     "@prisma/client": "^5.22.0",
     "@sentry/node": "^8.26.0",
@@ -64,6 +54,7 @@
     "prisma": "^5.22.0",
     "zod": "^3.25.76"
   },
+
   "devDependencies": {
     "nodemon": "^3.1.7",
     "pino-pretty": "^13.1.3",

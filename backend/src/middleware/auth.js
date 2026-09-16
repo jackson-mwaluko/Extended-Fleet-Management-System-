@@ -2,6 +2,21 @@ import { verifyAccessToken } from '../utils/jwt.js';
 import ApiError from '../utils/ApiError.js';
 import prisma from '../config/prisma.js';
 import asyncHandler from '../utils/asyncHandler.js';
+import { cached, invalidate } from '../utils/ttlCache.js';
+
+// Every authenticated request re-fetches the same user row. On a remote database
+// that is a full round trip before any real work starts, and a single page load
+// makes a dozen such requests. A short TTL removes that fixed cost.
+//
+// Security note: deactivating or re-roling a user through the API calls
+// invalidateAuthUser() below, so the cache is bypassed immediately in the normal
+// path. The window only applies to changes made directly in the database.
+const AUTH_TTL_MS = 15_000;
+
+/** Drop the cached identity for a user (or all users). */
+export function invalidateAuthUser(userId = null) {
+  invalidate(userId ? `auth:user:${userId}` : 'auth:user:');
+}
 
 // Verifies the Bearer access token and attaches the user to req.user.
 export const authenticate = asyncHandler(async (req, _res, next) => {
@@ -16,16 +31,16 @@ export const authenticate = asyncHandler(async (req, _res, next) => {
     throw ApiError.unauthorized('Invalid or expired token');
   }
 
-  const user = await prisma.user.findUnique({
+  const user = await cached(`auth:user:${payload.sub}`, AUTH_TTL_MS, () => prisma.user.findUnique({
     where: { id: payload.sub },
     select: {
       id: true, email: true, firstName: true, lastName: true,
       role: true, isActive: true, departmentId: true, companyId: true,
     },
-  });
+  }));
   if (!user || !user.isActive) throw ApiError.unauthorized('Account not found or inactive');
 
-  req.user = user;
+  req.user = { ...user };
   next();
 });
 

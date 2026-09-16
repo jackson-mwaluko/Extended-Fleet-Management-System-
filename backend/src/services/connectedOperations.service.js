@@ -4,6 +4,7 @@ import { activeTemporaryAssignmentForVehicle, coordinatorEmployeeForUser } from 
 import { accessibleFleetCompanyIds, fleetPermissionsForUser } from '../utils/fleetAccess.js';
 import { accessibleCompanyIds, activeCompanyIds } from '../utils/companyScope.js';
 import { maintenanceRisk } from './fleet/maintenance.service.js';
+import { mapLimit, DASHBOARD_CONCURRENCY } from '../utils/concurrency.js';
 
 const ACTIVE_TRIP_STATUSES = [
   'DRAFT', 'AWAITING_APPROVAL', 'OFFERED_TO_DRIVER', 'ACCEPTED', 'PRE_TRIP_INSPECTION',
@@ -386,22 +387,30 @@ export async function getControlTower({ user, actingCompanyId = null }) {
   const companyIds = await scopeCompanyIds(user, actingCompanyId);
   const scope = { companyId: { in: companyIds.length ? companyIds : ['__none__'] } };
   const vehicles = await prisma.vehicle.findMany({ where: { ...scope, deletedAt: null, isActive: true }, select: { id: true, companyId: true, registrationNumber: true, status: true, assignedDriverId: true } }).catch(() => []);
-  const readinessRows = [];
-  for (const v of vehicles.slice(0, 300)) readinessRows.push(await getOperationalReadiness({ companyId: v.companyId, vehicleId: v.id, driverId: v.assignedDriverId }).catch(() => null));
+  // Readiness is ~8 queries per vehicle. Sequentially that is 300 x 8 round
+  // trips; bounded fan-out keeps the same result at a fraction of the wall clock.
+  const readinessRows = await mapLimit(vehicles.slice(0, 300), DASHBOARD_CONCURRENCY,
+    (v) => getOperationalReadiness({ companyId: v.companyId, vehicleId: v.id, driverId: v.assignedDriverId }).catch(() => null));
   const valid = readinessRows.filter(Boolean);
   const countStatus = (status) => valid.filter((x) => x.status === status).length;
   const ready = valid.filter((x) => x.eligible).length;
   const warning = valid.filter((x) => x.status === 'WARNING').length;
-  const onTrip = await prisma.vehicle.count({ where: { ...scope, status: { in: ['IN_TRANSIT', 'LOADING', 'LOADED', 'OFFLOADING'] }, deletedAt: null } }).catch(() => 0);
-  const delayedTrips = await prisma.trip.count({ where: { ...scope, status: 'DELAYED', deletedAt: null } }).catch(() => 0);
-  const openWorkshop = await prisma.workshopJob.count({ where: { ...scope, status: { notIn: CLOSED_JOB_STATUSES } } }).catch(() => 0);
-  const criticalSheq = await prisma.serviceReport.count({ where: { ...scope, status: { notIn: CLOSED_REPORT_STATUSES }, severity: 'CRITICAL' } }).catch(() => 0);
-  const criticalIct = await prisma.ticket.count({ where: { status: { notIn: ['RESOLVED', 'CLOSED'] }, priority: 'CRITICAL', OR: [{ requester: { companyId: { in: companyIds.length ? companyIds : ['__none__'] } } }, { asset: { companyId: { in: companyIds.length ? companyIds : ['__none__'] } } }] } }).catch(() => 0);
-  const allCompliance = [];
-  for (const companyId of companyIds) {
-    allCompliance.push(...await buildComplianceAssetRows({ companyId, ownerType: 'VEHICLE' }).catch(() => []));
-    allCompliance.push(...await buildComplianceAssetRows({ companyId, ownerType: 'TRAILER' }).catch(() => []));
-  }
+  // These five counts are independent of each other — one wave, not five.
+  const [onTrip, delayedTrips, openWorkshop, criticalSheq, criticalIct, complianceByCompany] = await Promise.all([
+    prisma.vehicle.count({ where: { ...scope, status: { in: ['IN_TRANSIT', 'LOADING', 'LOADED', 'OFFLOADING'] }, deletedAt: null } }).catch(() => 0),
+    prisma.trip.count({ where: { ...scope, status: 'DELAYED', deletedAt: null } }).catch(() => 0),
+    prisma.workshopJob.count({ where: { ...scope, status: { notIn: CLOSED_JOB_STATUSES } } }).catch(() => 0),
+    prisma.serviceReport.count({ where: { ...scope, status: { notIn: CLOSED_REPORT_STATUSES }, severity: 'CRITICAL' } }).catch(() => 0),
+    prisma.ticket.count({ where: { status: { notIn: ['RESOLVED', 'CLOSED'] }, priority: 'CRITICAL', OR: [{ requester: { companyId: { in: companyIds.length ? companyIds : ['__none__'] } } }, { asset: { companyId: { in: companyIds.length ? companyIds : ['__none__'] } } }] } }).catch(() => 0),
+    mapLimit(companyIds, DASHBOARD_CONCURRENCY, async (companyId) => {
+      const [veh, trl] = await Promise.all([
+        buildComplianceAssetRows({ companyId, ownerType: 'VEHICLE' }).catch(() => []),
+        buildComplianceAssetRows({ companyId, ownerType: 'TRAILER' }).catch(() => []),
+      ]);
+      return [...veh, ...trl];
+    }),
+  ]);
+  const allCompliance = complianceByCompany.flat();
   const compliant = allCompliance.filter((x) => x.overallStatus === 'COMPLIANT').length;
   const compliancePercent = allCompliance.length ? Math.round(compliant / allCompliance.length * 100) : 100;
   return {

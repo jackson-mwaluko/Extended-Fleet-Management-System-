@@ -14,75 +14,184 @@ import { notFound, errorHandler } from './middleware/errorHandler.js';
 
 const app = express();
 
-// Behind nginx/other proxies this makes req.secure reflect the real client
-// protocol, so the refresh cookie gets the right 'secure' flag.
+// Behind AWS load balancer / proxy.
+// Makes req.secure reflect the original HTTPS request.
 app.set('trust proxy', 1);
+
+// ─────────────────────────────────────────────
+// Security / compression
+// ─────────────────────────────────────────────
 
 app.use(helmet());
 app.use(compression());
 
-app.use(cors({
-  origin: env.clientUrl,
-  credentials: true,
-  allowedHeaders: [
-    'Content-Type',
-    'Authorization',
-    'X-Acting-Company'
-  ]
-}));
+// ─────────────────────────────────────────────
+// CORS
+// Supports multiple frontend URLs:
+// - fleetops.africa
+// - Amplify URL
+// - localhost during development
+// ─────────────────────────────────────────────
+
+const allowedOrigins = String(
+  process.env.CLIENT_URLS ||
+  process.env.CLIENT_URL ||
+  env.clientUrl ||
+  'http://localhost:5173'
+)
+  .split(',')
+  .map((origin) => origin.trim().replace(/\/$/, ''))
+  .filter(Boolean);
+
+app.use(
+  cors({
+    origin: (origin, callback) => {
+      // Allow requests without Origin header:
+      // health checks, Postman, server-to-server, etc.
+      if (!origin) {
+        return callback(null, true);
+      }
+
+      const normalizedOrigin = origin.replace(/\/$/, '');
+
+      if (allowedOrigins.includes(normalizedOrigin)) {
+        return callback(null, true);
+      }
+
+      logger.warn(
+        {
+          origin,
+          allowedOrigins,
+        },
+        'CORS blocked origin'
+      );
+
+      return callback(new Error('Origin not allowed by CORS'));
+    },
+
+    credentials: true,
+
+    allowedHeaders: [
+      'Content-Type',
+      'Authorization',
+      'X-Acting-Company',
+    ],
+
+    methods: [
+      'GET',
+      'POST',
+      'PUT',
+      'PATCH',
+      'DELETE',
+      'OPTIONS',
+    ],
+  })
+);
+
+// ─────────────────────────────────────────────
+// Request parsers
+// ─────────────────────────────────────────────
 
 app.use(express.json({ limit: '2mb' }));
 app.use(express.urlencoded({ extended: true }));
 app.use(cookieParser());
 
-app.use(actingCompany);
+// ─────────────────────────────────────────────
+// Health check
+//
+// Keep this BEFORE actingCompany and other
+// middleware that may depend on Prisma/database.
+// ─────────────────────────────────────────────
 
-// Structured request logging (skips the SSE stream + health to avoid noise).
-app.use(pinoHttp({
-  logger,
-  autoLogging: {
-    ignore: (req) =>
-      req.url.startsWith('/api/notifications/stream') || req.url === '/api/health'
-  },
-  customLogLevel: (_req, res, err) =>
-    err || res.statusCode >= 500 ? 'error'
-      : res.statusCode >= 400 ? 'warn'
-      : 'info',
-}));
-
-// Rate-limit auth endpoints against brute force.
-const authLimiter = rateLimit({
-  windowMs: 15 * 60 * 1000,
-  max: 50,
-  standardHeaders: true,
-  legacyHeaders: false
-});
-app.use('/api/auth/login', authLimiter);
-app.use('/api/auth/forgot-password', authLimiter);
-app.use('/api/auth/reset-password', authLimiter);
-
-// IMPORTANT:
-// Health check must not depend on auth, company middleware,
-// Prisma, Supabase, cookies, etc.
 app.get('/api/health', (_req, res) => {
   res.status(200).json({
     success: true,
     status: 'ok',
-    ts: new Date().toISOString()
+    service: 'fleet-management-api',
+    ts: new Date().toISOString(),
   });
 });
 
-// Fleet QR codes are frontend pages. Keep this compatibility redirect so an
-// old QR or a manually typed backend URL (port 4000) still opens the public UI
-// instead of returning the JSON 404 handler.
-app.get('/fleet/qr/:token', (req, res) => {
-  const base = String(
-    process.env.PUBLIC_APP_URL || env.clientUrl || 'http://localhost:5173'
-  ).replace(/\/$/, '');
-  res.redirect(302, `${base}/fleet/qr/${encodeURIComponent(req.params.token)}`);
+// Optional root route so opening the ECS URL directly
+// shows something useful instead of a 404.
+app.get('/', (_req, res) => {
+  res.status(200).json({
+    success: true,
+    service: 'Fleet Management System API',
+    status: 'running',
+  });
 });
 
+// ─────────────────────────────────────────────
+// Request logging
+// ─────────────────────────────────────────────
+
+app.use(
+  pinoHttp({
+    logger,
+
+    autoLogging: {
+      ignore: (req) =>
+        req.url.startsWith('/api/notifications/stream') ||
+        req.url === '/api/health',
+    },
+
+    customLogLevel: (_req, res, err) =>
+      err || res.statusCode >= 500
+        ? 'error'
+        : res.statusCode >= 400
+          ? 'warn'
+          : 'info',
+  })
+);
+
+// ─────────────────────────────────────────────
+// Acting company middleware
+// ─────────────────────────────────────────────
+
+app.use(actingCompany);
+
+// ─────────────────────────────────────────────
+// Authentication rate limiting
+// ─────────────────────────────────────────────
+
+const authLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 50,
+  standardHeaders: true,
+  legacyHeaders: false,
+});
+
+app.use('/api/auth/login', authLimiter);
+app.use('/api/auth/forgot-password', authLimiter);
+app.use('/api/auth/reset-password', authLimiter);
+
+// ─────────────────────────────────────────────
+// Fleet QR compatibility redirect
+// ─────────────────────────────────────────────
+
+app.get('/fleet/qr/:token', (req, res) => {
+  const base = String(
+    process.env.PUBLIC_APP_URL ||
+    env.clientUrl ||
+    'http://localhost:5173'
+  ).replace(/\/$/, '');
+
+  res.redirect(
+    302,
+    `${base}/fleet/qr/${encodeURIComponent(req.params.token)}`
+  );
+});
+
+// ─────────────────────────────────────────────
+// API routes
+// ─────────────────────────────────────────────
+
 app.use('/api', routes);
+
+// ─────────────────────────────────────────────
+// 404 + global error handler
+// ─────────────────────────────────────────────
 
 app.use(notFound);
 app.use(errorHandler);

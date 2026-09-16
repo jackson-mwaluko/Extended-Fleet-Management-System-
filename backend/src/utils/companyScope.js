@@ -1,6 +1,7 @@
 import prisma from '../config/prisma.js';
 import { ROLE_RANK } from '../middleware/rbac.js';
 import ApiError from './ApiError.js';
+import { cached, invalidate, TTL } from './ttlCache.js';
 
 /*
  * Company access model
@@ -37,10 +38,23 @@ export async function accessibleCompanyIds(user) {
 
 export const activeCompanyWhere = { deletedAt: null, isActive: true };
 
-/** Active company ids — excludes archived/deleted companies. */
+/**
+ * Active company ids — excludes archived/deleted companies.
+ *
+ * Every group-wide scope build needs this list, and a single dashboard builds
+ * dozens of scopes. The company list changes rarely, so it is cached briefly;
+ * call invalidateCompanyCache() after creating/archiving a company.
+ */
 export async function activeCompanyIds() {
-  const rows = await prisma.company.findMany({ where: activeCompanyWhere, select: { id: true }, orderBy: { name: 'asc' } });
-  return rows.map((r) => r.id);
+  return cached('companies:active', TTL.COMPANY_LIST, async () => {
+    const rows = await prisma.company.findMany({ where: activeCompanyWhere, select: { id: true }, orderBy: { name: 'asc' } });
+    return rows.map((r) => r.id);
+  });
+}
+
+/** Drop the cached active-company list (call after create/archive/restore). */
+export function invalidateCompanyCache() {
+  invalidate('companies:');
 }
 
 /**

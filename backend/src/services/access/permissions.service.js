@@ -1,5 +1,6 @@
 import prisma from '../../config/prisma.js';
 import { LEGACY_ROLE_MAP, ROLES, PERMISSIONS } from '../../config/accessModel.js';
+import { cached, invalidate, TTL } from '../../utils/ttlCache.js';
 
 // A department/module manager must be able to reach EVERYTHING inside their own
 // module — never blocked from part of it. Each manager role listed here is
@@ -37,7 +38,20 @@ function applyModuleManagerGrants(granted, roleCodes) {
 // Legacy bridge: a user whose dynamic roles are not yet seeded still receives
 // the matching static role permissions. SUPER_ADMIN resolves to the navigation
 // wildcard only; approval authority is handled separately and never bypassed.
+// Permission resolution costs up to 6 queries and runs on EVERY permission-gated
+// route — several times per page. Behind a short TTL it collapses to one query
+// set per user per company context; role changes take effect within the TTL, and
+// anything that must be immediate can call invalidateUserPermissions().
 export async function resolveUserPermissions(userId, companyId = null) {
+  return cached(`perm:${userId}:${companyId || 'GLOBAL'}`, TTL.PERMISSIONS, () => computeUserPermissions(userId, companyId));
+}
+
+/** Drop cached permissions for one user (all company contexts), or for everyone. */
+export function invalidateUserPermissions(userId = null) {
+  invalidate(userId ? `perm:${userId}:` : 'perm:');
+}
+
+async function computeUserPermissions(userId, companyId = null) {
   const now = new Date();
   const inWindow = (r) => (!r.effectiveFrom || r.effectiveFrom <= now) && (!r.effectiveTo || r.effectiveTo >= now);
   const scopeOk = (r) => r.companyId == null || companyId == null || r.companyId === companyId;
@@ -120,4 +134,4 @@ export async function resolveCompanyAccess(userId) {
   return { companyIds: legacy, primaryCompanyId: u.companyId || legacy[0] || null, group: !!u.allCompanies, showSwitcher: !!u.allCompanies || legacy.length > 1 };
 }
 
-export default { resolveUserPermissions, hasPermission, permHas, resolveCompanyAccess };
+export default { resolveUserPermissions, invalidateUserPermissions, hasPermission, permHas, resolveCompanyAccess };

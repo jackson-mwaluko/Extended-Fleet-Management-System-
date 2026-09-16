@@ -7,6 +7,7 @@ import { coordinatorEmployeeForUser, activeTemporaryAssignmentsForCoordinator, a
 import { getMyDesk, getControlTower, getOperationsIntelligence, getOperationalReadiness } from './connectedOperations.service.js';
 import { buildComplianceAssetRows } from './fleet/compliance.service.js';
 import { logActivity } from '../utils/activity.js';
+import { cached, TTL } from '../utils/ttlCache.js';
 
 const DAY = 864e5;
 const OPEN_ACTION_STATUSES = ['OPEN', 'ACKNOWLEDGED', 'IN_PROGRESS', 'WAITING_SOURCE', 'RETURNED', 'COMPLETED'];
@@ -498,7 +499,22 @@ export async function getExceptionDesk({ user, actingCompanyId = null, touch = t
 
 function isToday(d) { if(!d)return false; const x=new Date(d), n=new Date(); return x.getFullYear()===n.getFullYear()&&x.getMonth()===n.getMonth()&&x.getDate()===n.getDate(); }
 
+/**
+ * The morning brief is expensive (it evaluates readiness for the whole fleet) and
+ * is requested both by the Executive dashboard and by the standalone snapshot
+ * card. Its inputs change on the order of minutes, not seconds, so the computed
+ * brief is cached briefly per viewer+company; concurrent callers share one
+ * computation rather than each running their own.
+ */
 export async function getMorningControlTower({ user, actingCompanyId = null, touch = true }) {
+  const brief = await cached(`brief:${user.id}:${actingCompanyId || 'ALL'}`, TTL.MORNING_BRIEF,
+    () => buildMorningControlTower({ user, actingCompanyId }));
+  // The "last opened" stamp is a side effect of the request, never of the cache.
+  if (touch) await prisma.operationalUserState.upsert({ where: { userId: user.id }, create: { userId: user.id, lastBriefOpenedAt: new Date() }, update: { lastBriefOpenedAt: new Date() } }).catch(() => null);
+  return brief;
+}
+
+async function buildMorningControlTower({ user, actingCompanyId = null }) {
   const companyIds = await companyIdsFor(user, actingCompanyId, true);
   const scope = { companyId:{ in:companyIds.length?companyIds:['__none__'] } };
   const [tower, intel, trips, jobs, docs, sheqCritical, ictTickets, trackers, changes] = await Promise.all([
@@ -529,7 +545,6 @@ export async function getMorningControlTower({ user, actingCompanyId = null, tou
     pulse:{ deliveriesToday:deliveriesToday.length, borderDelays:borderDelays.length, criticalExceptions:criticalExceptions.length, fuelExceptions:intel.summary?.fuelAnomalies||0, workshopReleases:workshopReleases.length, documents30:docs.length, changed24h:changes.length, ictTrackingHealthy:Math.max(0,trackers.length-trackerOffline.length), ictTrackingTotal:trackers.length },
     deliveriesToday, borderDelays, criticalExceptions, fuelExceptions:(intel.fuelAnomalies||[]), workshopReleases, documents30:docs.map(d=>({...d,daysRemaining:daysLeft(d.expiryDate)})), ictTracking:{ total:trackers.length, healthy:Math.max(0,trackers.length-trackerOffline.length), offline:trackerOffline.length, offlineItems:trackerOffline.slice(0,20) }, changedSinceYesterday:changes, readiness:(tower.readiness||[]).slice(0,50),
   };
-  if (touch) await prisma.operationalUserState.upsert({where:{userId:user.id},create:{userId:user.id,lastBriefOpenedAt:new Date()},update:{lastBriefOpenedAt:new Date()}}).catch(()=>null);
   return brief;
 }
 

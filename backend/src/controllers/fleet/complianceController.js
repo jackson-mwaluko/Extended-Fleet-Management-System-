@@ -14,7 +14,7 @@ import { normalizeFleetIdentifier, syncFleetAssetIdentity } from '../../services
 import {
   docStatus, verificationStatusOf, ensureDefaultRequirements, ensureDefaultComplianceTypes, buildComplianceAssetRows, buildComplianceDriverRows,
   summarizeAssetCompliance, summarizeOperationReadiness, COMPLIANCE_LABELS, kindAliases, evaluateTripCompliance,
-  complianceTypeCode, complianceTypeLabel, legacyComplianceKind,
+  complianceTypeCode, complianceTypeLabel, legacyComplianceKind, invalidateComplianceRequirements,
 } from '../../services/fleet/compliance.service.js';
 import { resolveDriverProfileId } from '../../services/fleet/dailyUpdate.service.js';
 import { activeTemporaryAssignmentsForCoordinator, activeOutgoingAssignmentsForCoordinator } from '../../services/fleet/responsibility.service.js';
@@ -505,6 +505,7 @@ export const saveComplianceType = asyncHandler(async (req, res) => {
     update: { isActive: owners.includes(ownerType) && data.isActive, label: data.label, required: data.requiredByDefault, blocksTrip: data.blocksTripByDefault, operationScopes: data.operationScopes, minimumValidityDays: data.minimumValidityDays, alertDays: data.alertDays, sortOrder: data.sortOrder + index, updatedById: req.user.id },
     create: { companyId, ownerType, kind: legacyComplianceKind(code), typeCode: code, label: data.label, required: data.requiredByDefault, blocksTrip: data.blocksTripByDefault, operationScopes: data.operationScopes, minimumValidityDays: data.minimumValidityDays, alertDays: data.alertDays, sortOrder: data.sortOrder + index, isActive: owners.includes(ownerType) && data.isActive, createdById: req.user.id, updatedById: req.user.id },
   })));
+  invalidateComplianceRequirements(companyId);
   await logActivity({ userId: req.user.id, action: 'UPSERT', entity: 'FleetComplianceType', entityId: row.id, metadata: { code, owners }, ipAddress: req.ip });
   res.json({ success: true, data: row });
 });
@@ -515,6 +516,7 @@ export const deactivateComplianceType = asyncHandler(async (req, res) => {
   if (!row) throw ApiError.notFound('Compliance type not found');
   const updated = await prisma.fleetComplianceType.update({ where: { id: row.id }, data: { isActive: false, updatedById: req.user.id } });
   await prisma.fleetComplianceRequirement.updateMany({ where: { companyId, typeCode: row.code }, data: { isActive: false, updatedById: req.user.id } });
+  invalidateComplianceRequirements(companyId);
   await logActivity({ userId: req.user.id, action: 'DEACTIVATE', entity: 'FleetComplianceType', entityId: row.id, metadata: { code: row.code }, ipAddress: req.ip });
   res.json({ success: true, data: updated });
 });
@@ -543,6 +545,7 @@ export const saveRequirements = asyncHandler(async (req, res) => {
       },
     });
   }));
+  invalidateComplianceRequirements(companyId);
   await logActivity({ userId: req.user.id, action: 'UPDATE', entity: 'FleetComplianceRequirement', entityId: companyId, metadata: { count: rows.length }, ipAddress: req.ip });
   const updated = await ensureDefaultRequirements(companyId, req.user.id);
   res.json({ success: true, data: updated.map((r) => ({ ...r, typeCode: complianceTypeCode(r), displayLabel: r.label || complianceTypeLabel(r) })) });

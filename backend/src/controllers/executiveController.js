@@ -6,6 +6,7 @@ import { getOperationalReadiness } from '../services/connectedOperations.service
 import { getMorningControlTower } from '../services/operationalFlow.service.js';
 import { accessibleTreasuryCompanyIds, hasTreasuryPermission } from '../utils/treasuryAccess.js';
 import { accessiblePayrollCompanyIds, hasPayrollPermission } from '../utils/payrollAccess.js';
+import { mapLimit, DASHBOARD_CONCURRENCY } from '../utils/concurrency.js';
 
 async function safe(fn, fallback = null) {
   try { return await fn(); } catch { return fallback; }
@@ -142,16 +143,22 @@ async function resolveExecutiveScope(user, actingCompanyId) {
   return { companyIds: accessible, focusedCompanyId: accessible.length === 1 ? accessible[0] : null, groupWide: accessible.length > 1 };
 }
 
-async function executiveFleetCompliance(companyIds) {
-  const assets = [];
-  for (const companyId of (companyIds || [])) {
+// Build the compliance rows for each company once, in parallel. Returned as a
+// Map so a group-wide caller can summarise the whole group AND each company
+// without paying for the same rows twice.
+async function complianceRowsByCompany(companyIds) {
+  const entries = await mapLimit(companyIds || [], DASHBOARD_CONCURRENCY, async (companyId) => {
     const [trucks, trailers, drivers] = await Promise.all([
       buildComplianceAssetRows({ companyId, ownerType: 'VEHICLE' }).catch(() => []),
       buildComplianceAssetRows({ companyId, ownerType: 'TRAILER' }).catch(() => []),
       buildComplianceDriverRows({ companyId }).catch(() => []),
     ]);
-    assets.push(...trucks, ...trailers, ...drivers);
-  }
+    return [companyId, [...trucks, ...trailers, ...drivers]];
+  });
+  return new Map(entries);
+}
+
+function summariseCompliance(assets) {
   const total = assets.length;
   const compliant = assets.filter((x) => x.overallStatus === 'COMPLIANT').length;
   const expiring = assets.filter((x) => x.overallStatus === 'EXPIRING').length;
@@ -168,14 +175,27 @@ async function executiveFleetCompliance(companyIds) {
   };
 }
 
-async function executiveFleetReadiness(companyIds) {
+// Evaluate readiness for every in-scope vehicle once, keyed by company. Readiness
+// is ~8 queries per vehicle, so this is the most expensive thing on the page —
+// it must run exactly once per request and be shared by every consumer.
+async function readinessRowsByCompany(companyIds) {
   const vehicles = await prisma.vehicle.findMany({
     where: { companyId: { in: companyIds?.length ? companyIds : ['__none__'] }, deletedAt: null, isActive: true },
     select: { id: true, companyId: true, assignedDriverId: true }, take: 500,
   }).catch(() => []);
-  const rows = [];
-  for (const v of vehicles) rows.push(await getOperationalReadiness({ companyId: v.companyId, vehicleId: v.id, driverId: v.assignedDriverId }).catch(() => null));
-  const valid = rows.filter(Boolean);
+  const rows = await mapLimit(vehicles, DASHBOARD_CONCURRENCY,
+    (v) => getOperationalReadiness({ companyId: v.companyId, vehicleId: v.id, driverId: v.assignedDriverId })
+      .then((r) => (r ? { ...r, companyId: v.companyId } : null)).catch(() => null));
+  const byCompany = new Map((companyIds || []).map((id) => [id, []]));
+  for (const row of rows) {
+    if (!row) continue;
+    if (!byCompany.has(row.companyId)) byCompany.set(row.companyId, []);
+    byCompany.get(row.companyId).push(row);
+  }
+  return byCompany;
+}
+
+function summariseReadiness(valid) {
   const ready = valid.filter((x) => x.eligible).length;
   const warnings = valid.filter((x) => x.status === 'WARNING').length;
   const byStatus = {};
@@ -183,11 +203,16 @@ async function executiveFleetReadiness(companyIds) {
   return { total: valid.length, ready, warnings, unavailable: Math.max(0, valid.length - ready), percent: valid.length ? pct(ready, valid.length) : 100, byStatus };
 }
 
-async function companyPulse(company) {
+// `compliance` and `readiness` are passed in: the group-level pass has already
+// evaluated every company's documents and every vehicle's readiness, so pulling
+// them apart per company here is free. Recomputing them was the single biggest
+// cost on this endpoint.
+async function companyPulse(company, compliance, readiness) {
   const companyId = company.id;
   const scope = { companyId };
   const ticketWhere = ticketCompanyWhere([companyId]);
-  const [employees, activeTrips, delayedTrips, workshopOpen, workshopCritical, sheqOpen, sheqCritical, ictOpen, ictCritical, treasuryAgg, compliance, readiness] = await Promise.all([
+  const [employees, activeTrips, delayedTrips, workshopOpen, workshopCritical, sheqOpen, sheqCritical, ictOpen, ictCritical, treasuryAgg,
+    companyBank, companyPayroll, companyFinanceReview, companyGmPayments] = await Promise.all([
     safe(() => prisma.employee.count({ where: { ...scope, status: 'ACTIVE' } }), 0),
     safe(() => prisma.trip.count({ where: { ...scope, deletedAt: null, status: { in: ACTIVE_TRIPS } } }), 0),
     safe(() => prisma.trip.count({ where: { ...scope, deletedAt: null, status: 'DELAYED' } }), 0),
@@ -198,10 +223,6 @@ async function companyPulse(company) {
     safe(() => prisma.ticket.count({ where: { ...ticketWhere, status: { in: TICKET_OPEN } } }), 0),
     safe(() => prisma.ticket.count({ where: { ...ticketWhere, status: { in: TICKET_OPEN }, priority: 'CRITICAL' } }), 0),
     safe(() => prisma.paymentRequest.aggregate({ where: { ...scope, status: { in: [...PAY_APPROVAL, ...PAY_TREASURY] } }, _sum: { outstandingAmount: true }, _count: { _all: true } }), null),
-    safe(() => executiveFleetCompliance([companyId]), { compliantPercent: 100, dispatchHold30: 0, expired: 0, missing: 0, rejected: 0 }),
-    safe(() => executiveFleetReadiness([companyId]), { percent: 100, total: 0, ready: 0, unavailable: 0 }),
-  ]);
-  const [companyBank, companyPayroll, companyFinanceReview, companyGmPayments] = await Promise.all([
     safe(() => prisma.bankAccount.aggregate({ where: { companyId, isActive: true, deletedAt: null }, _sum: { availableBalance: true, currentBalance: true } }), null),
     safe(() => prisma.payrollRun.aggregate({ where: { companyId, createdAt: { gte: new Date(new Date().getFullYear(), new Date().getMonth(), 1) } }, _sum: { totalNet: true, totalEmployerCost: true }, _count: { _all: true } }), null),
     safe(() => prisma.paymentRequest.count({ where: { companyId, isActive: true, deletedAt: null, status: 'PENDING_FINANCE_MANAGER' } }), 0),
@@ -291,10 +312,14 @@ export const executiveDashboard = asyncHandler(async (req, res) => {
     safe(() => prisma.driverProfile.count({ where: { ...scope, deletedAt: null, isActive: true, opStatus: 'ON_TRIP' } }), 0),
   ]);
 
-  const [fleetCompliance, fleetReadiness] = await Promise.all([
-    safe(() => executiveFleetCompliance(companyIds), { assets: 0, compliant: 0, expiring: 0, expired: 0, missing: 0, unverified: 0, rejected: 0, dispatchHold30: 0, compliantPercent: 100 }),
-    safe(() => executiveFleetReadiness(companyIds), { total: 0, ready: 0, warnings: 0, unavailable: 0, percent: 100, byStatus: {} }),
+  // Evaluate compliance + readiness ONCE for the whole scope, keep the per-company
+  // breakdown, and derive both the group totals and the company comparison from it.
+  const [complianceByCompany, readinessByCompany] = await Promise.all([
+    safe(() => complianceRowsByCompany(companyIds), new Map()),
+    safe(() => readinessRowsByCompany(companyIds), new Map()),
   ]);
+  const fleetCompliance = summariseCompliance([...complianceByCompany.values()].flat());
+  const fleetReadiness = summariseReadiness([...readinessByCompany.values()].flat());
 
   const [fuelAll, fuelMtd, earnAll, earnMtd, expAll, expMtd, fineAll, fineMtd, workshopCostMtd] = await Promise.all([
     safe(() => prisma.fuelTransaction.aggregate({ where: scope, _sum: { totalAmount: true } }), null),
@@ -366,19 +391,20 @@ export const executiveDashboard = asyncHandler(async (req, res) => {
     balanceVisibility: showExecutiveBalances ? 'FULL' : 'RESTRICTED',
   };
 
-  const financeTrend = [];
-  for (const bucket of monthBuckets(6)) {
+  // The six month buckets are independent of one another, so they run as one
+  // fan-out instead of six chained round trips.
+  const financeTrend = await mapLimit(monthBuckets(6), DASHBOARD_CONCURRENCY, async (bucket) => {
     const [pay, payroll, operating] = await Promise.all([
       safe(() => prisma.paymentRequest.aggregate({ where: { ...scope, createdAt: { gte: bucket.start, lt: bucket.end }, isActive: true, deletedAt: null }, _sum: { totalAmount: true, paidAmount: true } }), null),
       safe(() => prisma.payrollRun.aggregate({ where: { ...scope, createdAt: { gte: bucket.start, lt: bucket.end } }, _sum: { totalNet: true, totalEmployerCost: true } }), null),
       operatingFinanceSnapshot(companyIds, bucket.start, bucket.end),
     ]);
-    financeTrend.push({
+    return {
       month: bucket.name, requested: num(pay?._sum?.totalAmount), paid: num(pay?._sum?.paidAmount),
       payrollNet: num(payroll?._sum?.totalNet), employerCost: num(payroll?._sum?.totalEmployerCost),
       revenue: operating.revenue, operatingExpenses: operating.directOperatingExpenses, operatingResult: operating.operatingResult,
-    });
-  }
+    };
+  });
   const assetAttention = assetsInRepair + assetsWarrantyExpiring;
   const assetHealth = totalAssets > 0 ? Math.max(0, Math.round((1 - assetAttention / totalAssets) * 100)) : 100;
   const ictScore = Math.max(0, 100 - (criticalTickets * 8) - (Math.max(0, openTickets - criticalTickets) * 1) - (expiringLicenses * 3) - (assetsInRepair * 2));
@@ -388,7 +414,11 @@ export const executiveDashboard = asyncHandler(async (req, res) => {
 
   let companyComparison = [];
   if (isGroupExec && companies.length) {
-    const rows = await Promise.all(companies.slice(0, 12).map((company) => companyPulse(company)));
+    const rows = await mapLimit(companies.slice(0, 12), DASHBOARD_CONCURRENCY, (company) => companyPulse(
+      company,
+      summariseCompliance(complianceByCompany.get(company.id) || []),
+      summariseReadiness(readinessByCompany.get(company.id) || []),
+    ));
     companyComparison = rows.sort((a, b) => a.healthScore - b.healthScore);
   }
 
@@ -539,8 +569,7 @@ export const financeDashboard = asyncHandler(async (req, res) => {
     }), null) : null,
   ]);
 
-  const trend = [];
-  for (const bucket of monthBuckets(6)) {
+  const trend = await mapLimit(monthBuckets(6), DASHBOARD_CONCURRENCY, async (bucket) => {
     const [payments, payroll, fleet] = await Promise.all([
       safe(() => prisma.paymentRequest.aggregate({
         where: { ...scope, createdAt: { gte: bucket.start, lt: bucket.end }, isActive: true, deletedAt: null },
@@ -555,18 +584,17 @@ export const financeDashboard = asyncHandler(async (req, res) => {
         _sum: { amount: true },
       }), null),
     ]);
-    trend.push({
+    return {
       month: bucket.name,
       requested: num(payments?._sum?.totalAmount),
       paid: num(payments?._sum?.paidAmount),
       payrollNet: num(payroll?._sum?.totalNet),
       employerCost: num(payroll?._sum?.totalEmployerCost),
       tripExpenses: num(fleet?._sum?.amount),
-    });
-  }
+    };
+  });
 
-  const companyWise = [];
-  for (const company of companies) {
+  const companyWise = await mapLimit(companies, DASHBOARD_CONCURRENCY, async (company) => {
     const cs = { companyId: company.id };
     const [payments, payroll, bank, pendingReview] = await Promise.all([
       safe(() => prisma.paymentRequest.aggregate({
@@ -583,7 +611,7 @@ export const financeDashboard = asyncHandler(async (req, res) => {
       }), null) : null,
       safe(() => prisma.paymentRequest.count({ where: { ...cs, isActive: true, deletedAt: null, status: 'PENDING_FINANCE_MANAGER' } }), 0),
     ]);
-    companyWise.push({
+    return {
       company,
       paymentCount: payments?._count?._all || 0,
       requested: num(payments?._sum?.totalAmount),
@@ -594,8 +622,8 @@ export const financeDashboard = asyncHandler(async (req, res) => {
       bankBalance: canBalances ? num(bank?._sum?.currentBalance) : null,
       availableCash: canCash ? num(bank?._sum?.availableBalance) : null,
       pendingFinanceReview: pendingReview,
-    });
-  }
+    };
+  });
 
   const actions = [];
   if (canFinanceReview && financeReviewCount) actions.push({ key: 'payment-review', label: 'Payments awaiting Finance review', value: financeReviewCount, severity: 'warning', to: '/treasury/queue' });

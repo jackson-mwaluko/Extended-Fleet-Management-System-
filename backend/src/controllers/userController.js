@@ -11,6 +11,8 @@ import { ALL_ROLES } from '../middleware/rbac.js';
 import { assignDriverToVehicle, ensureDriverProfileForUser, departmentIdForRole, normalizeDriverUsername, generateFleetTemporaryPassword } from '../services/fleet/driverIdentity.service.js';
 import { buildUserImportTemplate, parseUserImportFile } from '../services/userImport.service.js';
 import { loadBrand } from '../utils/companyBrand.js';
+import { invalidateUserPermissions } from '../services/access/permissions.service.js';
+import { invalidateAuthUser } from '../middleware/auth.js';
 
 const ROLES = ALL_ROLES;
 
@@ -508,6 +510,10 @@ export const updateUser = asyncHandler(async (req, res) => {
   }
 
   const user = await prisma.user.update({ where: { id: req.params.id }, data, select: SAFE_SELECT });
+  // Role / activation / company changes must take effect on the next request,
+  // not when the caches happen to expire.
+  invalidateUserPermissions(user.id);
+  invalidateAuthUser(user.id);
 
   const driverPool = req.body.driverPool;
   const becameDriver = req.body.role === 'DRIVER' && target.role !== 'DRIVER';

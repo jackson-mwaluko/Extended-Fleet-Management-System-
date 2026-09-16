@@ -1,4 +1,5 @@
 import prisma from '../../config/prisma.js';
+import { cached, invalidate, TTL } from '../../utils/ttlCache.js';
 
 const DAY = 24 * 60 * 60 * 1000;
 
@@ -142,7 +143,22 @@ export function verificationStatusOf(doc) {
   return 'PENDING';
 }
 
+/**
+ * Requirement rows are seeded once per company and then effectively static, but
+ * this ran (writes included) three times per company on every compliance read.
+ * Cached so a dashboard pays for it at most once per company per TTL; any
+ * requirement edit calls invalidateComplianceRequirements().
+ */
 export async function ensureDefaultRequirements(companyId, actorId = null) {
+  return cached(`fleet:reqs:${companyId}`, TTL.COMPLIANCE_REQS, () => seedAndLoadRequirements(companyId, actorId));
+}
+
+/** Drop cached requirement rows for a company (or all companies). */
+export function invalidateComplianceRequirements(companyId = null) {
+  invalidate(companyId ? `fleet:reqs:${companyId}` : 'fleet:reqs:');
+}
+
+async function seedAndLoadRequirements(companyId, actorId = null) {
   await ensureDefaultComplianceTypes(companyId, actorId);
   const ownerTypes = ['VEHICLE', 'TRAILER', 'DRIVER'];
   const existing = await prisma.fleetComplianceRequirement.findMany({
