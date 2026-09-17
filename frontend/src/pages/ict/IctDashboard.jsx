@@ -1,4 +1,3 @@
-import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   Grid, Card, CardContent, Typography, Box, Stack, Avatar, Skeleton, Chip, Button,
@@ -20,7 +19,7 @@ import {
   ResponsiveContainer, BarChart, Bar, XAxis, YAxis, Tooltip, CartesianGrid,
   PieChart, Pie, Cell,
 } from 'recharts';
-import { api } from '../../api/client.js';
+import { useApiData } from '../../api/useApiData.js';
 import { SlaBadge } from '../../components/common/SlaBadge.jsx';
 import { useAuth } from '../../context/AuthContext.jsx';
 import { IctShell, IctMiniCard, IctSectionLabel, IctChartPanel, useIctCharts, ictActionBtnSx, ictPanelSx } from './_ui.jsx';
@@ -32,24 +31,13 @@ export default function IctDashboard() {
   const charts = useIctCharts();
   const navigate = useNavigate();
   const { user } = useAuth();
-  const [data, setData] = useState(null);
-  const [recent, setRecent] = useState([]);
-  const [loading, setLoading] = useState(true);
-
-  useEffect(() => {
-    (async () => {
-      try {
-        const [stats, rec] = await Promise.all([
-          api.get('/dashboard/stats'),
-          api.get('/dashboard/recent'),
-        ]);
-        setData(stats.data.data);
-        setRecent(rec.data.data);
-      } finally {
-        setLoading(false);
-      }
-    })();
-  }, []);
+  // Read-through cache: revisiting the ICT dashboard paints the last known
+  // figures immediately while they are refreshed behind the page.
+  const statsQuery = useApiData('/dashboard/stats');
+  const recentQuery = useApiData('/dashboard/recent');
+  const data = statsQuery.data || null;
+  const recent = recentQuery.data || [];
+  const loading = statsQuery.loading || recentQuery.loading;
 
   const c = data?.cards || {};
   const chartData = data?.charts || {};

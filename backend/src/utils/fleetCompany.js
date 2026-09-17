@@ -1,5 +1,6 @@
 import prisma from '../config/prisma.js';
 import ApiError from './ApiError.js';
+import { cached, TTL } from './ttlCache.js';
 import { accessibleFleetCompanyIds, canAccessFleetCompany } from './fleetAccess.js';
 
 /**
@@ -7,8 +8,25 @@ import { accessibleFleetCompanyIds, canAccessFleetCompany } from './fleetAccess.
  * every direct link. Explicit query/body/header selection wins; vehicle/driver
  * context comes next; then the user's primary/employee company; finally a
  * single accessible company. The resolved company is still access-checked.
+ *
+ * Resolution takes up to four queries — an employee lookup, the accessible
+ * company set, a company lookup and the access check — and runs before every
+ * Fleet endpoint, which against a remote database was costing more than the
+ * handler behind it. The answer only changes when someone's company access
+ * changes, so it sits behind the same short TTL as permission resolution: a
+ * revoked access takes effect within that window, exactly as it does for
+ * permissions. A refusal throws and is therefore never cached.
  */
-export async function resolveFleetCompanyId(req, { vehicleId = null, driverId = null, required = true } = {}) {
+export async function resolveFleetCompanyId(req, options = {}) {
+  const { vehicleId = null, driverId = null, required = true } = options;
+  // Entity-scoped resolution depends on the specific row being asked about.
+  if (vehicleId || driverId) return computeFleetCompanyId(req, options);
+  const explicit = req.query?.companyId || req.body?.companyId || '';
+  const key = `fleetco:${req.user?.id || 'anon'}:${req.actingCompanyId || 'ALL'}:${explicit}:${required ? 1 : 0}`;
+  return cached(key, TTL.PERMISSIONS, () => computeFleetCompanyId(req, options));
+}
+
+async function computeFleetCompanyId(req, { vehicleId = null, driverId = null, required = true } = {}) {
   let companyId = req.query?.companyId || req.body?.companyId || req.actingCompanyId || null;
 
   if (!companyId && vehicleId) {

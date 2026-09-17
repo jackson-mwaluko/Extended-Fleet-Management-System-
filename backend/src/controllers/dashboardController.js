@@ -4,17 +4,28 @@ import { runPayrollCutoffReminder, runTreasuryPaymentReminder } from '../service
 import {
   companyScopeWhere, ticketScopeWhere, requestScopeWhere, viaAssetScopeWhere,
 } from '../utils/companyScope.js';
+import { cached, TTL, DASHBOARD_CACHE } from '../utils/ttlCache.js';
 
 // GET /api/dashboard/stats — aggregate metrics for the home dashboard.
 // Every figure respects the viewer's company access and the top-bar company
 // switcher, so "focus on one company" genuinely re-scopes the whole dashboard.
+// Read-only aggregate: cached per viewer + acting company so only the first
+// caller pays for the fan-out. `?fresh=1` (Refresh) recomputes.
 export const dashboardStats = asyncHandler(async (req, res) => {
-  const acting = req.actingCompanyId;
+  const fresh = req.query?.fresh === '1' || req.query?.fresh === 'true';
+  const build = () => buildDashboardStats(req.user, req.actingCompanyId);
+  const data = fresh
+    ? await build()
+    : await cached(`dashstats:${req.user.id}:${req.actingCompanyId || 'ALL'}`, TTL.DASHBOARD, build, DASHBOARD_CACHE);
+  res.json({ success: true, data });
+});
+
+async function buildDashboardStats(user, acting) {
   const [assetScope, ticketScope, requestScope, maintScope] = await Promise.all([
-    companyScopeWhere(req.user, 'companyId', acting),
-    ticketScopeWhere(req.user, acting),
-    requestScopeWhere(req.user, acting),
-    viaAssetScopeWhere(req.user, acting),
+    companyScopeWhere(user, 'companyId', acting),
+    ticketScopeWhere(user, acting),
+    requestScopeWhere(user, acting),
+    viaAssetScopeWhere(user, acting),
   ]);
   // Combine a scope filter with a query's own conditions.
   const S = (scope, extra) => (Object.keys(scope).length ? (extra ? { AND: [scope, extra] } : scope) : (extra || {}));
@@ -64,25 +75,22 @@ export const dashboardStats = asyncHandler(async (req, res) => {
     }),
   ]);
 
-  res.json({
-    success: true,
-    data: {
-      cards: {
-        openTickets, inProgressTickets, resolvedToday, slaBreached,
-        totalAssets, assignedAssets, inRepair,
-        expiringSubs, overdueMaintenance, lowStock, pendingRequests,
-      },
-      charts: {
-        ticketsByPriority: mapGroup(ticketsByPriority, 'priority'),
-        ticketsByCategory: mapGroup(ticketsByCategory, 'category'),
-        ticketsByStatus: mapGroup(ticketsByStatus, 'status'),
-        assetsByType: mapGroup(assetsByType, 'type'),
-      },
-      recentRequests,
-      atRiskTickets,
+  return {
+    cards: {
+      openTickets, inProgressTickets, resolvedToday, slaBreached,
+      totalAssets, assignedAssets, inRepair,
+      expiringSubs, overdueMaintenance, lowStock, pendingRequests,
     },
-  });
-});
+    charts: {
+      ticketsByPriority: mapGroup(ticketsByPriority, 'priority'),
+      ticketsByCategory: mapGroup(ticketsByCategory, 'category'),
+      ticketsByStatus: mapGroup(ticketsByStatus, 'status'),
+      assetsByType: mapGroup(assetsByType, 'type'),
+    },
+    recentRequests,
+    atRiskTickets,
+  };
+}
 
 // GET /api/dashboard/me — personal view for non-staff users
 export const myDashboard = asyncHandler(async (req, res) => {

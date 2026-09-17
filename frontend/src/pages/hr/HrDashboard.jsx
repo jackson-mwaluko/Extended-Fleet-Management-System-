@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useState } from 'react';
-import { Box, Button, Card, CardContent, Grid, Typography, CircularProgress, Stack, Chip, Paper, LinearProgress, useTheme } from '@mui/material';
+import { useEffect } from 'react';
+import { Box, Button, Card, CardContent, Grid, Typography, Skeleton, Stack, Chip, Paper, LinearProgress, useTheme } from '@mui/material';
 import PeopleAltIcon from '@mui/icons-material/PeopleAltOutlined';
 import CheckCircleIcon from '@mui/icons-material/CheckCircleOutline';
 import PersonAddIcon from '@mui/icons-material/PersonAddAlt1Outlined';
@@ -10,7 +10,7 @@ import PaymentsIcon from '@mui/icons-material/PaymentsOutlined';
 import CalendarMonthIcon from '@mui/icons-material/CalendarMonthOutlined';
 import ArrowForwardIcon from '@mui/icons-material/ArrowForward';
 import { BarChart, Bar, XAxis, YAxis, Tooltip as RTooltip, ResponsiveContainer, CartesianGrid, PieChart, Pie, Cell, Legend } from 'recharts';
-import { api } from '../../api/client.js';
+import { useApiData } from '../../api/useApiData.js';
 import { PageHeader, StatCard } from '../../components/common/ui.jsx';
 import { useToast } from '../../context/ToastContext.jsx';
 import { useNavigate } from 'react-router-dom';
@@ -24,11 +24,23 @@ export default function HrDashboard() {
   const navigate = useNavigate();
   const { toast } = useToast();
   const { can } = usePayrollPermissions();
-  const [data, setData] = useState(null);
-  const [loading, setLoading] = useState(true);
+  // Read-through cache: a revisit paints the previous snapshot at once and
+  // refreshes quietly behind it, so the skeleton is only for a genuine cold load.
+  const { data, loading, error } = useApiData('/hr/dashboard');
+  useEffect(() => { if (error) toast.error('Could not load HR dashboard'); }, [error]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  useEffect(() => { (async () => { try { const res = await api.get('/hr/dashboard'); setData(res.data.data); } catch { toast.error('Could not load HR dashboard'); } finally { setLoading(false); } })(); }, [toast]);
-  if (loading) return <Box sx={{ display: 'grid', placeItems: 'center', height: 360 }}><CircularProgress /></Box>;
+  if (loading) return <Box>
+    <Skeleton variant="text" width={220} height={38} />
+    <Skeleton variant="text" width={360} height={22} sx={{ mb: 2 }} />
+    <Grid container spacing={2} sx={{ mb: 2 }}>
+      {Array.from({ length: 8 }).map((_, i) => <Grid item xs={6} md={3} key={i}><Skeleton variant="rounded" height={100} /></Grid>)}
+    </Grid>
+    <Skeleton variant="rounded" height={64} sx={{ mb: 2 }} />
+    <Grid container spacing={2}>
+      <Grid item xs={12} lg={7}><Skeleton variant="rounded" height={380} /></Grid>
+      <Grid item xs={12} lg={5}><Skeleton variant="rounded" height={380} /></Grid>
+    </Grid>
+  </Box>;
   if (!data) return null;
 
   const chart = (data.byStatus || []).map((s) => ({ status: s.status.replace(/_/g, ' '), count: s.count })).sort((a, b) => b.count - a.count);
@@ -67,8 +79,8 @@ export default function HrDashboard() {
 }
 
 function AdvanceLoanStrip() {
-  const [s, setS] = useState(null);
-  useEffect(() => { api.get('/advances/summary').then((r) => setS(r.data?.data || null)).catch(() => setS(null)); }, []);
+  const { data } = useApiData('/advances/summary');
+  const s = data || null;
   if (!s) return null;
   const money = (n) => Number(n || 0).toLocaleString(undefined, { maximumFractionDigits: 0 });
   return <Grid container spacing={2} sx={{ mt: .5 }}><Grid item xs={6} md={3}><StatCard label="Advance outstanding" value={money(s.advances?.outstanding)} color="warning" /></Grid><Grid item xs={6} md={3}><StatCard label="Advances pending" value={s.advances?.pending || 0} color="info" /></Grid><Grid item xs={6} md={3}><StatCard label="Loan outstanding" value={money(s.loans?.outstanding)} color="warning" /></Grid><Grid item xs={6} md={3}><StatCard label="Overdue installments" value={s.loans?.overdue || 0} color="error" /></Grid></Grid>;

@@ -1,7 +1,7 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
-  Alert, Box, Button, Card, CardContent, Chip, CircularProgress, Dialog, DialogContent, DialogTitle, Divider, Grid,
+  Alert, Box, Button, Card, CardContent, Chip, Skeleton, Dialog, DialogContent, DialogTitle, Divider, Grid,
   IconButton, InputAdornment, Stack, TextField, Typography,
 } from '@mui/material';
 import { alpha } from '@mui/material/styles';
@@ -22,7 +22,7 @@ import Inventory2OutlinedIcon from '@mui/icons-material/Inventory2Outlined';
 import AssignmentOutlinedIcon from '@mui/icons-material/AssignmentOutlined';
 import AssignmentReturnOutlinedIcon from '@mui/icons-material/AssignmentReturnOutlined';
 import ArrowForwardIcon from '@mui/icons-material/ArrowForward';
-import { api } from '../../api/client.js';
+import { useApiData } from '../../api/useApiData.js';
 import { StatCard } from '../../components/common/ui.jsx';
 import { pretty, tripStatusColor, vehicleStatusColor } from './_shared.js';
 import { pageSx, PageHero } from './_ui.jsx';
@@ -71,21 +71,14 @@ function cardGroup(card) {
 
 export default function FleetControlCentre() {
   const navigate = useNavigate();
-  const [data, setData] = useState(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState('');
   const [search, setSearch] = useState('');
   const [openGroup, setOpenGroup] = useState(null);
   const [groupQuery, setGroupQuery] = useState('');
   const [unassignedQuery, setUnassignedQuery] = useState('');
 
-  const load = useCallback(async () => {
-    setLoading(true); setError('');
-    try { const { data: response } = await api.get('/fleet/operations/control-centre'); setData(response.data); }
-    catch (e) { setError(e.response?.data?.message || 'Could not load Fleet Control Centre.'); }
-    finally { setLoading(false); }
-  }, []);
-  useEffect(() => { load(); }, [load]);
+  // Read-through cache: the board is painted from the last known snapshot on a
+  // revisit and refreshed quietly behind it.
+  const { data, loading, refreshing, error, refresh } = useApiData('/fleet/operations/control-centre');
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -126,7 +119,13 @@ export default function FleetControlCentre() {
   const closeGroup = () => setOpenGroup(null);
   const goToVehicle = (path) => { closeGroup(); navigate(path); };
 
-  if (loading && !data) return <Box sx={{ minHeight: 420, display: 'grid', placeItems: 'center' }}><CircularProgress /></Box>;
+  if (loading && !data) return <Box sx={pageSx}>
+    <Skeleton variant="rounded" height={64} sx={{ mb: 2 }} />
+    <Grid container spacing={2} sx={{ mb: 2 }}>
+      {GROUPS.map((g) => <Grid item xs={6} md={12 / GROUPS.length} key={g.key}><Skeleton variant="rounded" height={110} /></Grid>)}
+    </Grid>
+    <Skeleton variant="rounded" height={320} />
+  </Box>;
   const summary = data?.summary || {};
 
   return (
@@ -138,7 +137,7 @@ export default function FleetControlCentre() {
         action={(
           <Stack direction="row" spacing={1} flexShrink={0}>
             <Button startIcon={<QrCodeScannerIcon />} onClick={() => navigate('/fleet/qr-scanner')}>Scan QR</Button>
-            <Button startIcon={<RefreshIcon />} onClick={load} disabled={loading}>Refresh</Button>
+            <Button startIcon={<RefreshIcon />} onClick={() => refresh({ fresh: 1 })} disabled={loading || refreshing}>Refresh</Button>
           </Stack>
         )}
       />

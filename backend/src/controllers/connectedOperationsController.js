@@ -48,13 +48,17 @@ async function vehicleAccess(req, vehicleId, { write = false } = {}) {
   return vehicle;
 }
 
+// `?fresh=1` is what the UI's Refresh button sends: skip the cached payload and
+// recompute, so a refresh always returns genuinely new numbers.
+const wantsFresh = (req) => req.query?.fresh === '1' || req.query?.fresh === 'true';
+
 export const myDesk = asyncHandler(async (req, res) => {
-  const data = await getMyDesk({ user: req.user, actingCompanyId: req.actingCompanyId });
+  const data = await getMyDesk({ user: req.user, actingCompanyId: req.actingCompanyId, fresh: wantsFresh(req) });
   res.json({ success: true, data });
 });
 
 export const controlTower = asyncHandler(async (req, res) => {
-  const data = await getControlTower({ user: req.user, actingCompanyId: req.actingCompanyId });
+  const data = await getControlTower({ user: req.user, actingCompanyId: req.actingCompanyId, fresh: wantsFresh(req) });
   res.json({ success: true, data });
 });
 

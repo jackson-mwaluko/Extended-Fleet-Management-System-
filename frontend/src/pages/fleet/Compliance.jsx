@@ -501,11 +501,16 @@ export default function Compliance({ view = 'dashboard' }) {
   const [typeDialog,setTypeDialog]=useState(false); const [typeForm,setTypeForm]=useState({code:'',label:'',description:'',appliesTo:'ALL',requiresExpiry:true,requiredByDefault:false,blocksTripByDefault:false,operationScopes:'ALL',minimumValidityDays:30,alertDays:'90,60,30,14,7,1',isActive:true});
   const [actionDialog,setActionDialog]=useState(null); const [actionText,setActionText]=useState(''); const [actionBusy,setActionBusy]=useState(false);
 
+  // /fleet/compliance/dashboard already runs the full trucks/trailers/drivers
+  // compliance scan to build its summary, and returns those same rows — so the
+  // register tabs no longer re-request them via /fleet/compliance/assets,
+  // which used to run that identical full-fleet scan a second time on every load.
   const load = useCallback(async()=>{ setLoading(true); try {
-    const [dash,t,tr,dr,docs,hist,reqs,typeRows,gates,desk,settings,routeRows]=await Promise.all([
-      api.get('/fleet/compliance/dashboard'), api.get('/fleet/compliance/assets',{params:{ownerType:'VEHICLE'}}), api.get('/fleet/compliance/assets',{params:{ownerType:'TRAILER'}}), api.get('/fleet/compliance/assets',{params:{ownerType:'DRIVER'}}), api.get('/fleet/compliance/documents'), api.get('/fleet/compliance/documents/history').catch(()=>({data:{data:[]}})), api.get('/fleet/compliance/requirements'), api.get('/fleet/compliance/types').catch(()=>({data:{data:[]}})), api.get('/fleet/compliance/gate-events',{params:{decision:'BLOCKED',take:20}}).catch(()=>({data:{data:[]}})), api.get('/fleet/compliance/renewal-desk').catch(()=>({data:{data:[]}})), api.get('/fleet/compliance/settings').catch(()=>({data:{data:null}})), api.get('/fleet/routes').catch(()=>({data:{data:[]}})),
+    const [dash,docs,hist,reqs,typeRows,gates,desk,settings,routeRows]=await Promise.all([
+      api.get('/fleet/compliance/dashboard'), api.get('/fleet/compliance/documents'), api.get('/fleet/compliance/documents/history').catch(()=>({data:{data:[]}})), api.get('/fleet/compliance/requirements'), api.get('/fleet/compliance/types').catch(()=>({data:{data:[]}})), api.get('/fleet/compliance/gate-events',{params:{decision:'BLOCKED',take:20}}).catch(()=>({data:{data:[]}})), api.get('/fleet/compliance/renewal-desk').catch(()=>({data:{data:[]}})), api.get('/fleet/compliance/settings').catch(()=>({data:{data:null}})), api.get('/fleet/routes').catch(()=>({data:{data:[]}})),
     ]);
-    setDashboard(dash.data?.data||null); setTrucks(t.data?.data||[]); setTrailers(tr.data?.data||[]); setDrivers(dr.data?.data||[]); setDocuments(docs.data?.data||[]); setDocHistory(hist.data?.data||[]); setRequirements(reqs.data?.data||[]); setTypes(typeRows.data?.data||[]); setGateEvents(gates.data?.data||[]); setRenewalDesk(desk.data?.data||[]); setRoutes(routeRows.data?.data||[]); if(settings.data?.data)setPolicy(settings.data.data);
+    const d = dash.data?.data || null;
+    setDashboard(d); setTrucks(d?.trucks||[]); setTrailers(d?.trailers||[]); setDrivers(d?.drivers||[]); setDocuments(docs.data?.data||[]); setDocHistory(hist.data?.data||[]); setRequirements(reqs.data?.data||[]); setTypes(typeRows.data?.data||[]); setGateEvents(gates.data?.data||[]); setRenewalDesk(desk.data?.data||[]); setRoutes(routeRows.data?.data||[]); if(settings.data?.data)setPolicy(settings.data.data);
   } catch(e){toast.error(e.response?.data?.message||'Could not load Compliance data');} finally{setLoading(false);} },[toast]);
   useEffect(()=>{load();},[load]);
 

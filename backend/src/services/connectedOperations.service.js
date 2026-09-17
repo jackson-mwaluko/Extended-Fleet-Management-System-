@@ -5,6 +5,7 @@ import { accessibleFleetCompanyIds, fleetPermissionsForUser } from '../utils/fle
 import { accessibleCompanyIds, activeCompanyIds } from '../utils/companyScope.js';
 import { maintenanceRisk } from './fleet/maintenance.service.js';
 import { mapLimit, DASHBOARD_CONCURRENCY } from '../utils/concurrency.js';
+import { cached, TTL, DASHBOARD_CACHE } from '../utils/ttlCache.js';
 
 const ACTIVE_TRIP_STATUSES = [
   'DRAFT', 'AWAITING_APPROVAL', 'OFFERED_TO_DRIVER', 'ACCEPTED', 'PRE_TRIP_INSPECTION',
@@ -324,7 +325,21 @@ async function generalCompanyIds(user, actingCompanyId = null) {
   return ids;
 }
 
-export async function getMyDesk({ user, actingCompanyId = null }) {
+/*
+ * My Desk and the Control Tower are pure read-only summaries, and both are
+ * requested by more than one caller (the endpoints themselves, the exception
+ * desk, the morning brief). Caching inside the service means every caller
+ * benefits from one computation. The key carries the viewer and the acting
+ * company because the payload is scoped to both; `fresh` is how the UI's
+ * Refresh button asks for genuinely new numbers.
+ */
+export async function getMyDesk({ user, actingCompanyId = null, fresh = false }) {
+  if (fresh) return buildMyDesk({ user, actingCompanyId });
+  return cached(`mydesk:${user.id}:${actingCompanyId || 'ALL'}`, TTL.DASHBOARD,
+    () => buildMyDesk({ user, actingCompanyId }), DASHBOARD_CACHE);
+}
+
+async function buildMyDesk({ user, actingCompanyId = null }) {
   const companyIds = await generalCompanyIds(user, actingCompanyId);
   const scope = { companyId: { in: companyIds.length ? companyIds : ['__none__'] } };
   const items = [];
@@ -383,7 +398,13 @@ export async function getMyDesk({ user, actingCompanyId = null }) {
   return { generatedAt: new Date().toISOString(), counts, items: items.sort((a, b) => new Date(b.at || 0) - new Date(a.at || 0)).slice(0, 50) };
 }
 
-export async function getControlTower({ user, actingCompanyId = null }) {
+export async function getControlTower({ user, actingCompanyId = null, fresh = false }) {
+  if (fresh) return buildControlTower({ user, actingCompanyId });
+  return cached(`controltower:${user.id}:${actingCompanyId || 'ALL'}`, TTL.DASHBOARD,
+    () => buildControlTower({ user, actingCompanyId }), DASHBOARD_CACHE);
+}
+
+async function buildControlTower({ user, actingCompanyId = null }) {
   const companyIds = await scopeCompanyIds(user, actingCompanyId);
   const scope = { companyId: { in: companyIds.length ? companyIds : ['__none__'] } };
   const vehicles = await prisma.vehicle.findMany({ where: { ...scope, deletedAt: null, isActive: true }, select: { id: true, companyId: true, registrationNumber: true, status: true, assignedDriverId: true } }).catch(() => []);

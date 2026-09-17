@@ -2,6 +2,7 @@ import prisma from '../../config/prisma.js';
 import asyncHandler from '../../utils/asyncHandler.js';
 import { accessibleCompanyIds } from '../../utils/companyScope.js';
 import { closureRate } from '../../services/sheq/metrics.service.js';
+import { cached, TTL, DASHBOARD_CACHE } from '../../utils/ttlCache.js';
 
 // Each metric is isolated so one model quirk can't blank the whole dashboard.
 async function safe(fn, fallback = null) { try { return await fn(); } catch { return fallback; } }
@@ -12,8 +13,19 @@ const CA_CLOSED = ['VERIFIED', 'CLOSED'];
 const SHEQ_AREAS = ['SAFETY', 'HEALTH', 'ENVIRONMENT', 'QUALITY', 'SECURITY'];
 
 // GET /sheq/dashboard — role-aware, company-scoped aggregate (spec §8 + §36).
+// Read-only, so it is cached per viewer + acting company; the route's role guard
+// still runs on every request. `?fresh=1` (Refresh) recomputes.
 export const dashboard = asyncHandler(async (req, res) => {
-  const ids = await accessibleCompanyIds(req.user);
+  const fresh = req.query?.fresh === '1' || req.query?.fresh === 'true';
+  const build = () => buildSheqDashboard(req.user);
+  const data = fresh
+    ? await build()
+    : await cached(`sheq:dash:${req.user.id}:${req.actingCompanyId || 'ALL'}`, TTL.DASHBOARD, build, DASHBOARD_CACHE);
+  res.json({ success: true, data });
+});
+
+async function buildSheqDashboard(user) {
+  const ids = await accessibleCompanyIds(user);
   const scope = ids === 'ALL' ? {} : { companyId: { in: ids.length ? ids : ['__none__'] } };
   const sheqScope = { ...scope, OR: [{ serviceArea: { in: SHEQ_AREAS } }, { sheqLinked: true }] };
   const now = new Date();
@@ -67,7 +79,7 @@ export const dashboard = asyncHandler(async (req, res) => {
     if (k in mIndex) { const m = months[mIndex[k]]; m.incidents++; if ((r.categoryCode || '').includes('NEAR_MISS')) m.nearMisses++; }
   }
 
-  res.json({ success: true, data: {
+  return {
     generatedAt: now.toISOString(),
     kpis: {
       total, open, critical, nearMiss, injuries, environmental, quality,
@@ -87,7 +99,7 @@ export const dashboard = asyncHandler(async (req, res) => {
     // Rate metrics (TRIR/LTIFR/severity) intentionally omitted until reliable
     // exposure-hours data is wired in — see metrics.service.js.
     rates: { available: false, note: 'Exposure-hours denominator not configured' },
-  } });
-});
+  };
+}
 
 export default { dashboard };

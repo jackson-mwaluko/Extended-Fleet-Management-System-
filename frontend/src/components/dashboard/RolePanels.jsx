@@ -14,7 +14,7 @@ import ArrowForwardIcon from '@mui/icons-material/ArrowForward';
 import InsightsIcon from '@mui/icons-material/InsightsOutlined';
 import VerifiedUserIcon from '@mui/icons-material/VerifiedUserOutlined';
 import AssignmentTurnedInIcon from '@mui/icons-material/AssignmentTurnedInOutlined';
-import { api } from '../../api/client.js';
+import { api, getActingCompany } from '../../api/client.js';
 import { useAuth } from '../../context/AuthContext.jsx';
 import { useNavigationExperience } from '../../utils/navigationExperience.js';
 import { moduleForPath } from '../../utils/moduleAccess.js';
@@ -125,6 +125,25 @@ const safeGet = async (url, params) => {
   }
 };
 
+/*
+ * This panel fans ~10 module snapshots out in one go, and it sits on the landing
+ * page for nearly every user. Starting from an empty object on each mount meant
+ * every return to the dashboard redrew skeleton metrics and waited on the
+ * network again, so the assembled snapshot is kept here between mounts and used
+ * as the initial state — the cards render their last known figures immediately
+ * while the same fan-out runs quietly behind them.
+ *
+ * Memory-only, never persisted, and keyed by the user, the acting company and
+ * the exact module set the effect depends on, so one user's (or company's)
+ * figures can never surface under another.
+ */
+const snapshotCache = new Map();
+const MAX_SNAPSHOTS = 8;
+const rememberSnapshot = (key, value) => {
+  snapshotCache.set(key, value);
+  if (snapshotCache.size > MAX_SNAPSHOTS) snapshotCache.delete(snapshotCache.keys().next().value);
+};
+
 // V18 single-dashboard module snapshots. This component deliberately summarizes
 // every operational module the caller can actually see in the sidebar. Module
 // dashboards are no longer required for managers to know what needs attention.
@@ -136,8 +155,15 @@ export default function RolePanels() {
   const showManagementPulse = ['GCEO', 'GCFO', 'GENERAL_MANAGER'].includes(user?.role);
   const fleetSelfRole = ['TRANSPORT_COORDINATOR', 'DRIVER'].includes(user?.role);
   const effectiveModuleCount = moduleCount + (fleetSelfRole && !moduleNames.has('Fleet and Transport') ? 1 : 0);
-  const [state, setState] = useState({});
-  const [loading, setLoading] = useState(true);
+  // A plain string, so it can never restart the effect the way a fresh object
+  // or array literal would.
+  const cacheKey = [
+    user?.id || 'anon', getActingCompany() || 'ALL', user?.role || '-',
+    moduleCount, showManagementPulse ? 'mp' : '-', fleetSelfRole ? 'self' : '-',
+    [...moduleNames].join('|'),
+  ].join('~');
+  const [state, setState] = useState(() => snapshotCache.get(cacheKey) || {});
+  const [loading, setLoading] = useState(() => !snapshotCache.has(cacheKey));
 
   const has = (name) => moduleNames.has(name);
   const focusedDeskModules = new Set([
@@ -155,7 +181,8 @@ export default function RolePanels() {
   useEffect(() => {
     let alive = true;
     (async () => {
-      setLoading(true);
+      const cached = snapshotCache.get(cacheKey);
+      if (cached) { setState(cached); setLoading(false); } else { setLoading(true); }
       const jobs = [safeGet('/dashboard/my-desk').then((v) => ['desk', v])];
       if (showManagementPulse) jobs.push(safeGet('/dashboard/executive').then((v) => ['executive', v]));
       if (has('ICT Operations')) jobs.push(safeGet('/dashboard/stats').then((v) => ['ict', v]));
@@ -175,15 +202,17 @@ export default function RolePanels() {
         ]).then(([issues, workshopJobs]) => ['workshop', { issues: issues || [], jobs: workshopJobs || [] }]));
       }
       const entries = await Promise.all(jobs);
+      const next = Object.fromEntries(entries);
+      rememberSnapshot(cacheKey, next);
       if (alive) {
-        setState(Object.fromEntries(entries));
+        setState(next);
         setLoading(false);
       }
     })();
     return () => { alive = false; };
-  // moduleNames is intentionally represented by moduleCount/group names so a
+  // cacheKey already folds in the role, module set and acting company, so a
   // company/permission change refreshes the snapshots without request loops.
-  }, [moduleCount, user?.role, showManagementPulse, fleetSelfRole, [...moduleNames].join('|')]);
+  }, [cacheKey]); // eslint-disable-line react-hooks/exhaustive-deps
 
   if (effectiveModuleCount === 0 && !showManagementPulse) return null;
 

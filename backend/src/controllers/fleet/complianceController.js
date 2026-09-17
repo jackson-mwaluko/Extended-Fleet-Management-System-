@@ -5,6 +5,7 @@ import ApiError from '../../utils/ApiError.js';
 import { logActivity } from '../../utils/activity.js';
 import { fleetScopeWhere, canAccessFleetCompany } from '../../utils/fleetAccess.js';
 import { resolveFleetCompanyId } from '../../utils/fleetCompany.js';
+import { cached, TTL, DASHBOARD_CACHE } from '../../utils/ttlCache.js';
 import { buildListWorkbook, sendWorkbook } from '../../utils/exporter.js';
 import { buildWordReport } from '../../utils/wordReport.js';
 import { loadBrand, fetchLogo } from '../../utils/companyBrand.js';
@@ -196,8 +197,20 @@ export const expirySummary = asyncHandler(async (req, res) => {
 });
 
 // ── Compliance Control Centre ────────────────────────────────────────────────
+// The company access check (resolveFleetCompanyId) runs on every request; only
+// the full-fleet compliance scan below is cached, keyed on the viewer and the
+// resolved company. `?fresh=1` (the Refresh button) bypasses the cache.
 export const dashboard = asyncHandler(async (req, res) => {
   const companyId = await resolveFleetCompanyId(req);
+  const fresh = req.query?.fresh === '1' || req.query?.fresh === 'true';
+  const data = fresh
+    ? await buildComplianceDashboard(companyId)
+    : await cached(`compliance:dash:${req.user.id}:${companyId}`, TTL.DASHBOARD,
+      () => buildComplianceDashboard(companyId), DASHBOARD_CACHE);
+  res.json({ success: true, data });
+});
+
+async function buildComplianceDashboard(companyId) {
   const [trucks, trailers, drivers, setting] = await Promise.all([
     buildComplianceAssetRows({ companyId, ownerType: 'VEHICLE' }),
     buildComplianceAssetRows({ companyId, ownerType: 'TRAILER' }),
@@ -240,7 +253,13 @@ export const dashboard = asyncHandler(async (req, res) => {
   }));
   const topRiskKinds = {};
   for (const a of assets) for (const item of (a.items || [])) if (['MISSING','EXPIRED','EXPIRING','UNVERIFIED','REJECTED'].includes(item.status)) topRiskKinds[complianceTypeCode(item)] = (topRiskKinds[complianceTypeCode(item)] || 0) + 1;
-  res.json({ success: true, data: {
+  return {
+    // The register views (trucks/trailers/drivers tabs) used to re-request these
+    // via /fleet/compliance/assets on every load, which re-ran the exact same
+    // full-fleet compliance scan this handler had just done — doubling the
+    // heaviest query on the page. They are the same builder output, so hand
+    // them back here instead of making the caller pay for the scan twice.
+    trucks, trailers, drivers,
     policy: { minimumValidityDays: setting?.complianceDispatchMinValidityDays ?? 30, requireVerifiedDocuments: !!setting?.complianceRequireVerifiedDocuments, alertDays: setting?.complianceAlertDays || '90,60,30,14,7,1' },
     summary: {
       trucks: trucks.length, trailers: trailers.length, drivers: drivers.length, assets: assets.length,
@@ -262,8 +281,8 @@ export const dashboard = asyncHandler(async (req, res) => {
     rejected: rejectedItems.slice(0, 50),
     operationReadiness,
     topRiskKinds: Object.entries(topRiskKinds).sort((a,b) => b[1]-a[1]).slice(0,10).map(([kind,count]) => ({ kind, typeCode: kind, label: complianceTypeLabel(kind), count })),
-  } });
-});
+  };
+}
 
 // ── Role-scoped Fleet compliance awareness ──────────────────────────────────
 // Drivers see only their current truck + hooked trailer. TCs see their permanent

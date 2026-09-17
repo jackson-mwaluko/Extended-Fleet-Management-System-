@@ -1,6 +1,6 @@
-import { useEffect, useState, useCallback } from 'react';
+import { useState } from 'react';
 import {
-  Box, Card, CardContent, Grid, Typography, CircularProgress, Button, Stack, TextField, Table, TableHead, TableRow, TableCell, TableBody,
+  Box, Card, CardContent, Grid, Typography, Skeleton, Button, Stack, TextField, Table, TableHead, TableRow, TableCell, TableBody,
 } from '@mui/material';
 import CheckCircleIcon from '@mui/icons-material/CheckCircleOutline';
 import CancelIcon from '@mui/icons-material/CancelOutlined';
@@ -8,6 +8,7 @@ import ScheduleIcon from '@mui/icons-material/ScheduleOutlined';
 import ReportProblemIcon from '@mui/icons-material/ReportProblemOutlined';
 import { BarChart, Bar, XAxis, YAxis, Tooltip as RTooltip, ResponsiveContainer, CartesianGrid, Cell } from 'recharts';
 import { api, downloadFile } from '../../api/client.js';
+import { useApiData } from '../../api/useApiData.js';
 import { PageHeader, StatCard, EmptyState } from '../../components/common/ui.jsx';
 import { useToast } from '../../context/ToastContext.jsx';
 import { useAuth } from '../../context/AuthContext.jsx';
@@ -20,20 +21,17 @@ export default function AttendanceDashboard() {
   const { user } = useAuth();
   const isHr = can(user, 'attendance.hr.manage');
   const [date, setDate] = useState(new Date().toISOString().slice(0, 10));
-  const [summary, setSummary] = useState(null);
-  const [exceptions, setExceptions] = useState([]);
-  const [loading, setLoading] = useState(true);
   const [period, setPeriod] = useState(new Date().toISOString().slice(0, 7));
   const [busy, setBusy] = useState(false);
 
-  const load = useCallback(() => {
-    setLoading(true);
-    Promise.all([
-      api.get(`/attendance/reports/summary?date=${date}`).then((r) => r.data?.data).catch(() => null),
-      api.get('/attendance/exceptions?resolved=false').then((r) => r.data?.data || []).catch(() => []),
-    ]).then(([s, ex]) => { setSummary(s); setExceptions(ex); }).finally(() => setLoading(false));
-  }, [date]);
-  useEffect(load, [load]);
+  // Read-through cache. The date goes through `params` so every day caches
+  // separately and switching back to a day already looked at is instant.
+  const summaryQuery = useApiData('/attendance/reports/summary', { params: { date } });
+  const exceptionsQuery = useApiData('/attendance/exceptions', { params: { resolved: false } });
+  const summary = summaryQuery.data || null;
+  const exceptions = exceptionsQuery.data || [];
+  const loading = summaryQuery.loading || exceptionsQuery.loading;
+  const load = () => { summaryQuery.refresh({ fresh: 1 }); exceptionsQuery.refresh({ fresh: 1 }); };
 
   const byStatusMap = Object.fromEntries((summary?.byStatus || []).map((s) => [s.status, s.count]));
   const chart = (summary?.byStatus || []).map((s) => ({ name: s.status.replace(/_/g, ' '), value: s.count, key: s.status })).sort((a, b) => b.value - a.value);
@@ -51,7 +49,17 @@ export default function AttendanceDashboard() {
     catch (err) { toast.error(err.response?.data?.message || 'Sync failed'); } finally { setBusy(false); }
   };
 
-  if (loading) return <Box sx={{ display: 'grid', placeItems: 'center', height: 360 }}><CircularProgress /></Box>;
+  if (loading) return <Box>
+    <Skeleton variant="text" width={240} height={38} />
+    <Skeleton variant="text" width={340} height={22} sx={{ mb: 2 }} />
+    <Grid container spacing={2} sx={{ mb: 1 }}>
+      {Array.from({ length: 4 }).map((_, i) => <Grid item xs={6} md={3} key={i}><Skeleton variant="rounded" height={100} /></Grid>)}
+    </Grid>
+    <Grid container spacing={2}>
+      <Grid item xs={12} md={7}><Skeleton variant="rounded" height={330} /></Grid>
+      <Grid item xs={12} md={5}><Skeleton variant="rounded" height={330} /></Grid>
+    </Grid>
+  </Box>;
 
   return (
     <Box>

@@ -3,6 +3,7 @@ import { api, setAccessToken, requestRefresh, saveRefreshToken, clearRefreshToke
 import { clearFleetPermissionCache } from '../utils/fleetPermissions.js';
 import { clearTreasuryPermissionCache } from '../utils/treasuryPermissions.js';
 import { clearPayrollPermissionCache } from '../utils/payrollPermissions.js';
+import { clearApiCache } from '../api/useApiData.js';
 
 const AuthContext = createContext(null);
 const DEFAULT_MODULE_VISIBILITY = { fleet: true, compliance: true, workshop: true, sheq: true, ict: true, peoplePayroll: true, treasury: true, governance: true };
@@ -38,9 +39,10 @@ export function AuthProvider({ children }) {
         setAccessToken(token);
         const me = await api.get('/auth/me', { _silent: true });
         applyDefaultActingCompany(me.data.data);
-        await syncActingCompanyFocus();
         setUser(me.data.data);
-        await refreshModuleVisibility();
+        // Restore the usable session as soon as its identity is known. Company
+        // validation and module visibility can settle in the background.
+        void Promise.allSettled([syncActingCompanyFocus(), refreshModuleVisibility()]);
       } catch {
         setUser(null);
       } finally {
@@ -53,6 +55,8 @@ export function AuthProvider({ children }) {
     clearFleetPermissionCache();
     clearTreasuryPermissionCache();
     clearPayrollPermissionCache();
+    // Nothing the previous session cached may survive into this one.
+    clearApiCache();
     const { data } = await api.post('/auth/login', { email, password }, { _silent: true });
     setAccessToken(data.data.accessToken);
     if (data.data.refreshToken) saveRefreshToken(data.data.refreshToken);
@@ -61,15 +65,28 @@ export function AuthProvider({ children }) {
     // permission/company-access fields used by the consolidated sidebar. Load
     // the same complete profile used during session restore before navigating.
     let signedInUser = data.data.user;
-    try {
-      const me = await api.get('/auth/me', { _silent: true });
-      signedInUser = me.data.data;
-    } catch { /* keep the successful login; protected APIs still enforce access */ }
-
+    // Set the safe default before the company check so a previous user's
+    // stored focus cannot be sent along with this new session.
     applyDefaultActingCompany(signedInUser);
-    await syncActingCompanyFocus();
+    // Enter immediately using the safe profile returned by /login. The rich
+    // permission profile is only needed to refine navigation and can hydrate
+    // after the route transition; holding navigation for it made a correct
+    // password feel slow on high-latency database connections.
+    const focusRequest = syncActingCompanyFocus();
+    const moduleRequest = refreshModuleVisibility();
     setUser(signedInUser);
-    await refreshModuleVisibility();
+    void api.get('/auth/me', { _silent: true })
+      .then((me) => {
+        const completeUser = me.data?.data;
+        if (!completeUser) return;
+        applyDefaultActingCompany(completeUser);
+        setUser(completeUser);
+      })
+      .catch(() => {}); // protected APIs remain the source of enforcement
+    // These refine navigation/company selection but must never delay entry to
+    // the dashboard. Single-company users are already focused synchronously
+    // by applyDefaultActingCompany above.
+    void Promise.allSettled([focusRequest, moduleRequest]);
     return signedInUser;
   }, [refreshModuleVisibility]);
 
@@ -81,6 +98,7 @@ export function AuthProvider({ children }) {
     clearFleetPermissionCache();
     clearTreasuryPermissionCache();
     clearPayrollPermissionCache();
+    clearApiCache();
     setUser(null);
     setModuleVisibility(DEFAULT_MODULE_VISIBILITY);
   }, []);

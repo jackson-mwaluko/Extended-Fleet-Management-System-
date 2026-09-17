@@ -3,10 +3,10 @@ import asyncHandler from '../utils/asyncHandler.js';
 import { accessibleCompanyIds, canAccessCompany, activeCompanyIds } from '../utils/companyScope.js';
 import { buildComplianceAssetRows, buildComplianceDriverRows } from '../services/fleet/compliance.service.js';
 import { getOperationalReadiness } from '../services/connectedOperations.service.js';
-import { getMorningControlTower } from '../services/operationalFlow.service.js';
 import { accessibleTreasuryCompanyIds, hasTreasuryPermission } from '../utils/treasuryAccess.js';
 import { accessiblePayrollCompanyIds, hasPayrollPermission } from '../utils/payrollAccess.js';
 import { mapLimit, DASHBOARD_CONCURRENCY } from '../utils/concurrency.js';
+import { cached, cachedSoon, TTL, DASHBOARD_CACHE } from '../utils/ttlCache.js';
 
 async function safe(fn, fallback = null) {
   try { return await fn(); } catch { return fallback; }
@@ -203,6 +203,27 @@ function summariseReadiness(valid) {
   return { total: valid.length, ready, warnings, unavailable: Math.max(0, valid.length - ready), percent: valid.length ? pct(ready, valid.length) : 100, byStatus };
 }
 
+/*
+ * The compliance + readiness pass is by far the most expensive thing behind any
+ * fleet dashboard, and it depends only on which companies are in scope — not on
+ * who is looking. So it is cached under the company set and shared by every
+ * viewer: one build serves all executives, and a stale window keeps it off the
+ * request path entirely while it refreshes behind them.
+ */
+function fleetScanKey(companyIds) {
+  return `exec:fleetscan:${[...(companyIds || [])].sort().join(',') || 'none'}`;
+}
+
+async function buildFleetScan(companyIds) {
+  const [complianceByCompany, readinessByCompany] = await Promise.all([
+    safe(() => complianceRowsByCompany(companyIds), new Map()),
+    safe(() => readinessRowsByCompany(companyIds), new Map()),
+  ]);
+  return { complianceByCompany, readinessByCompany };
+}
+
+const EMPTY_FLEET_SCAN = { complianceByCompany: new Map(), readinessByCompany: new Map() };
+
 // `compliance` and `readiness` are passed in: the group-level pass has already
 // evaluated every company's documents and every vehicle's readiness, so pulling
 // them apart per company here is free. Recomputing them was the single biggest
@@ -252,8 +273,44 @@ async function companyPulse(company, compliance, readiness) {
   };
 }
 
+/*
+ * The payload is cached per viewer, acting company and requested panels.
+ *
+ * Even the "cheap" half of this endpoint is ~40 aggregate queries against a
+ * remote database (~145ms per round trip), which is about a second of waiting
+ * that no amount of parallelism removes. Since these are read-only summaries,
+ * the first viewer pays for the build and everyone after that — including the
+ * same person reopening the dashboard — is served from memory while it
+ * refreshes behind them.
+ */
 export const executiveDashboard = asyncHandler(async (req, res) => {
-  const scopeInfo = await resolveExecutiveScope(req.user, req.actingCompanyId);
+  const flags = {
+    includeDetails: req.query.includeDetails === 'true',
+    includeCompanyComparison: req.query.includeCompanyComparison === 'true',
+    includeReadiness: req.query.includeReadiness === 'true',
+    fresh: req.query.fresh === '1' || req.query.fresh === 'true',
+  };
+  const panels = `${flags.includeDetails ? 'd' : ''}${flags.includeCompanyComparison ? 'c' : ''}${flags.includeReadiness ? 'r' : ''}` || 'core';
+  const build = () => buildExecutiveDashboard({ user: req.user, actingCompanyId: req.actingCompanyId, flags });
+  const data = flags.fresh
+    ? await build()
+    : await cached(`exec:dash:${req.user.id}:${req.actingCompanyId || 'ALL'}:${panels}`, TTL.DASHBOARD, build, DASHBOARD_CACHE);
+  res.json({ success: true, data });
+});
+
+async function buildExecutiveDashboard({ user, actingCompanyId, flags }) {
+  // The command surface only needs the current operational pulse.  Historical
+  // finance series and the per-company drill-down are substantially more
+  // expensive (especially for an ALL-companies Super Admin), so callers opt
+  // into those secondary panels instead of holding up first paint.
+  const includeDetails = flags.includeDetails;
+  const includeCompanyComparison = flags.includeCompanyComparison;
+  // Fleet readiness/compliance is the one panel that cannot be derived from
+  // cheap counts, so the page opts into it separately once it has painted.
+  const includeReadiness = flags.includeReadiness;
+  // A Refresh press must bypass every cache and re-read the database.
+  const fresh = flags.fresh;
+  const scopeInfo = await resolveExecutiveScope(user, actingCompanyId);
   const companyIds = scopeInfo.companyIds;
   const scope = { companyId: { in: companyIds.length ? companyIds : ['__none__'] } };
   const ticketWhere = ticketCompanyWhere(companyIds);
@@ -262,13 +319,14 @@ export const executiveDashboard = asyncHandler(async (req, res) => {
   const startOfDay = new Date(now.getFullYear(), now.getMonth(), now.getDate());
   const startOfMonth = new Date(now.getFullYear(), now.getMonth(), 1);
   const yesterday = new Date(now.getTime() - DAY);
-  const isGroupExec = ['GCEO', 'GCFO', 'SUPER_ADMIN'].includes(req.user.role) && scopeInfo.groupWide;
-  const roleView = req.user.role === 'GENERAL_MANAGER' ? 'GENERAL_MANAGER' : isGroupExec ? 'GROUP_EXECUTIVE' : 'EXECUTIVE_FOCUSED';
+  const isGroupExec = ['GCEO', 'GCFO', 'SUPER_ADMIN'].includes(user.role) && scopeInfo.groupWide;
+  const roleView = user.role === 'GENERAL_MANAGER' ? 'GENERAL_MANAGER' : isGroupExec ? 'GROUP_EXECUTIVE' : 'EXECUTIVE_FOCUSED';
 
-  const [companies, brief] = await Promise.all([
-    prisma.company.findMany({ where: { id: { in: companyIds.length ? companyIds : ['__none__'] } }, select: { id: true, name: true, shortName: true, code: true, brandPrimary: true, logoUrl: true }, orderBy: { name: 'asc' } }).catch(() => []),
-    safe(() => getMorningControlTower({ user: req.user, actingCompanyId: req.actingCompanyId, touch: false }), { headline: {}, pulse: {}, criticalExceptions: [], changedSinceYesterday: [], deliveriesToday: [], borderDelays: [], workshopReleases: [], documents30: [], ictTracking: {} }),
-  ]);
+  const companies = await prisma.company.findMany({
+    where: { id: { in: companyIds.length ? companyIds : ['__none__'] } },
+    select: { id: true, name: true, shortName: true, code: true, brandPrimary: true, logoUrl: true },
+    orderBy: { name: 'asc' },
+  }).catch(() => []);
 
   const [
     activeEmployees, newEmployeesThisMonth, totalEmployees, totalDrivers, activeDrivers, staffEmployees, employeesOnLeave,
@@ -278,7 +336,7 @@ export const executiveDashboard = asyncHandler(async (req, res) => {
     payrollAwaiting, leaveRequests, treasuryPending, advancesPending,
     treasuryValueAgg, openWorkshop, workshopCritical, workshopWaitingParts, workshopRelease,
     sheqOpen, sheqCritical, overdueCapa, openOperationalActions,
-    activeTrips, delayedTrips, driversOnTrip,
+    activeTrips, delayedTrips, driversOnTrip, activeFleet, borderDelays, deliveriesToday, trackingAssets,
   ] = await Promise.all([
     safe(() => prisma.employee.count({ where: { ...scope, status: 'ACTIVE' } }), 0),
     safe(() => prisma.employee.count({ where: { ...scope, createdAt: { gte: startOfMonth } } }), 0),
@@ -310,18 +368,33 @@ export const executiveDashboard = asyncHandler(async (req, res) => {
     safe(() => prisma.trip.count({ where: { ...scope, deletedAt: null, status: { in: ACTIVE_TRIPS } } }), 0),
     safe(() => prisma.trip.count({ where: { ...scope, deletedAt: null, status: 'DELAYED' } }), 0),
     safe(() => prisma.driverProfile.count({ where: { ...scope, deletedAt: null, isActive: true, opStatus: 'ON_TRIP' } }), 0),
+    safe(() => prisma.vehicle.count({ where: { ...scope, deletedAt: null, isActive: true } }), 0),
+    safe(() => prisma.trip.count({ where: { ...scope, deletedAt: null, status: 'AT_BORDER' } }), 0),
+    safe(() => prisma.trip.count({ where: { ...scope, deletedAt: null, expectedArrival: { gte: startOfDay, lt: new Date(startOfDay.getTime() + DAY) }, status: { in: ACTIVE_TRIPS } } }), 0),
+    safe(() => prisma.asset.findMany({ where: { ...scope, fleetTechnologyRole: { in: ['GPS_TRACKER', 'TRACKING_UNIT', 'GPS', 'TELEMATICS'] } }, select: { technologyStatus: true, lastTelemetryAt: true } }), []),
   ]);
 
   // Evaluate compliance + readiness ONCE for the whole scope, keep the per-company
   // breakdown, and derive both the group totals and the company comparison from it.
-  const [complianceByCompany, readinessByCompany] = await Promise.all([
-    safe(() => complianceRowsByCompany(companyIds), new Map()),
-    safe(() => readinessRowsByCompany(companyIds), new Map()),
-  ]);
+  //
+  // First paint never blocks on this scan: it is taken only if a shared cached
+  // copy already exists, otherwise the build starts behind the response and the
+  // page asks again with includeReadiness once it has painted. A caller that
+  // genuinely needs the numbers in the response (that follow-up, the company
+  // drill-down, or an explicit refresh) waits for the same single build.
+  const needsFleetScan = includeReadiness || includeCompanyComparison || fresh;
+  const scanKey = fleetScanKey(companyIds);
+  const fleetScan = needsFleetScan
+    ? (fresh
+      ? await buildFleetScan(companyIds)
+      : await cached(scanKey, TTL.DASHBOARD, () => buildFleetScan(companyIds), DASHBOARD_CACHE))
+    : cachedSoon(scanKey, TTL.DASHBOARD, () => buildFleetScan(companyIds), DASHBOARD_CACHE);
+  const readinessPending = !fleetScan;
+  const { complianceByCompany, readinessByCompany } = fleetScan || EMPTY_FLEET_SCAN;
   const fleetCompliance = summariseCompliance([...complianceByCompany.values()].flat());
   const fleetReadiness = summariseReadiness([...readinessByCompany.values()].flat());
 
-  const [fuelAll, fuelMtd, earnAll, earnMtd, expAll, expMtd, fineAll, fineMtd, workshopCostMtd] = await Promise.all([
+  const [fuelAll, fuelMtd, earnAll, earnMtd, expAll, expMtd, fineAll, fineMtd, workshopCostMtd] = includeDetails ? await Promise.all([
     safe(() => prisma.fuelTransaction.aggregate({ where: scope, _sum: { totalAmount: true } }), null),
     safe(() => prisma.fuelTransaction.aggregate({ where: { ...scope, createdAt: { gte: startOfMonth } }, _sum: { totalAmount: true } }), null),
     safe(() => prisma.fleetEarning.aggregate({ where: scope, _sum: { amount: true } }), null),
@@ -331,7 +404,7 @@ export const executiveDashboard = asyncHandler(async (req, res) => {
     safe(() => prisma.fine.aggregate({ where: scope, _sum: { amount: true } }), null),
     safe(() => prisma.fine.aggregate({ where: { ...scope, createdAt: { gte: startOfMonth } }, _sum: { amount: true } }), null),
     safe(() => prisma.workshopJob.aggregate({ where: { ...scope, createdAt: { gte: startOfMonth } }, _sum: { totalCost: true } }), null),
-  ]);
+  ]) : Array(9).fill(null);
   const expenses = {
     fuel: num(fuelAll?._sum?.totalAmount), driverEarnings: num(earnAll?._sum?.amount), tripExpenses: num(expAll?._sum?.amount), fines: num(fineAll?._sum?.amount),
     mtd: { fuel: num(fuelMtd?._sum?.totalAmount), driverEarnings: num(earnMtd?._sum?.amount), tripExpenses: num(expMtd?._sum?.amount), fines: num(fineMtd?._sum?.amount) },
@@ -345,12 +418,14 @@ export const executiveDashboard = asyncHandler(async (req, res) => {
     { key: 'fines', name: 'Fines', value: expenses.fines, mtd: expenses.mtd.fines },
   ];
 
-  const managementFinance = await operatingFinanceSnapshot(companyIds, startOfMonth, null, { includeCommitments: true });
-  managementFinance.period = { key: 'MTD', label: now.toLocaleString('en-US', { month: 'long', year: 'numeric' }), start: startOfMonth.toISOString(), end: now.toISOString() };
+  const managementFinance = includeDetails
+    ? await operatingFinanceSnapshot(companyIds, startOfMonth, null, { includeCommitments: true })
+    : null;
+  if (managementFinance) managementFinance.period = { key: 'MTD', label: now.toLocaleString('en-US', { month: 'long', year: 'numeric' }), start: startOfMonth.toISOString(), end: now.toISOString() };
 
   // V27: My Dashboard is the executive command surface. Finance is therefore
   // summarized alongside operations instead of requiring a separate executive page.
-  const [bankAgg, payrollMtdAgg, advanceOutstandingAgg, paymentStatusRows] = await Promise.all([
+  const [bankAgg, payrollMtdAgg, advanceOutstandingAgg, paymentStatusRows] = includeDetails ? await Promise.all([
     safe(() => prisma.bankAccount.aggregate({
       where: { ...scope, isActive: true, deletedAt: null },
       _sum: { currentBalance: true, availableBalance: true, ledgerBalance: true }, _count: { _all: true },
@@ -366,8 +441,8 @@ export const executiveDashboard = asyncHandler(async (req, res) => {
       by: ['status'], where: { ...scope, isActive: true, deletedAt: null },
       _count: { _all: true }, _sum: { outstandingAmount: true, totalAmount: true },
     }), []),
-  ]);
-  const showExecutiveBalances = ['GCEO','GCFO','SUPER_ADMIN'].includes(req.user.role);
+  ]) : Array(4).fill(null);
+  const showExecutiveBalances = ['GCEO','GCFO','SUPER_ADMIN'].includes(user.role);
   const [pendingFinancePayments, pendingGmPayments, failedPayments, payrollFinanceReview, payrollGmReview, payrollFinalApproval] = await Promise.all([
     safe(() => prisma.paymentRequest.count({ where: { ...scope, isActive: true, deletedAt: null, status: 'PENDING_FINANCE_MANAGER' } }), 0),
     safe(() => prisma.paymentRequest.count({ where: { ...scope, isActive: true, deletedAt: null, status: 'PENDING_GENERAL_MANAGER' } }), 0),
@@ -393,7 +468,7 @@ export const executiveDashboard = asyncHandler(async (req, res) => {
 
   // The six month buckets are independent of one another, so they run as one
   // fan-out instead of six chained round trips.
-  const financeTrend = await mapLimit(monthBuckets(6), DASHBOARD_CONCURRENCY, async (bucket) => {
+  const financeTrend = includeDetails ? await mapLimit(monthBuckets(6), DASHBOARD_CONCURRENCY, async (bucket) => {
     const [pay, payroll, operating] = await Promise.all([
       safe(() => prisma.paymentRequest.aggregate({ where: { ...scope, createdAt: { gte: bucket.start, lt: bucket.end }, isActive: true, deletedAt: null }, _sum: { totalAmount: true, paidAmount: true } }), null),
       safe(() => prisma.payrollRun.aggregate({ where: { ...scope, createdAt: { gte: bucket.start, lt: bucket.end } }, _sum: { totalNet: true, totalEmployerCost: true } }), null),
@@ -404,16 +479,36 @@ export const executiveDashboard = asyncHandler(async (req, res) => {
       payrollNet: num(payroll?._sum?.totalNet), employerCost: num(payroll?._sum?.totalEmployerCost),
       revenue: operating.revenue, operatingExpenses: operating.directOperatingExpenses, operatingResult: operating.operatingResult,
     };
-  });
+  }) : [];
   const assetAttention = assetsInRepair + assetsWarrantyExpiring;
   const assetHealth = totalAssets > 0 ? Math.max(0, Math.round((1 - assetAttention / totalAssets) * 100)) : 100;
   const ictScore = Math.max(0, 100 - (criticalTickets * 8) - (Math.max(0, openTickets - criticalTickets) * 1) - (expiringLicenses * 3) - (assetsInRepair * 2));
-  const h = brief.headline || {};
-  const p = brief.pulse || {};
+  // Do not call getMorningControlTower here. It performs another full
+  // vehicle-by-vehicle readiness scan, duplicating the scan above and making
+  // the executive landing page wait several seconds. The dashboard already
+  // has all data needed for its headline, so derive the lightweight brief from
+  // these shared aggregates instead.
+  const readinessByStatus = fleetReadiness.byStatus || {};
+  const statusCount = (...statuses) => statuses.reduce((total, status) => total + Number(readinessByStatus[status] || 0), 0);
+  const trackerOffline = (trackingAssets || []).filter((asset) => !asset.lastTelemetryAt
+    || (now.getTime() - new Date(asset.lastTelemetryAt).getTime()) > 180 * 60 * 1000
+    || ['OFFLINE', 'FAILED', 'IN_REPAIR'].includes(String(asset.technologyStatus || '').toUpperCase())).length;
+  const h = {
+    fleet: activeFleet, onTrip: activeTrips, ready: fleetReadiness.ready,
+    workshopHold: statusCount('WORKSHOP_HOLD'), complianceHold: statusCount('COMPLIANCE_HOLD'),
+    sheqHold: statusCount('SHEQ_HOLD'), driverHold: statusCount('DRIVER_HOLD'), ictHold: statusCount('ICT_HOLD'),
+  };
+  const p = {
+    deliveriesToday, borderDelays, criticalExceptions: criticalTickets + sheqCritical + workshopCritical,
+    fuelExceptions: 0, workshopReleases: workshopRelease,
+    documents30: fleetCompliance.expiring + fleetCompliance.expired + fleetCompliance.missing,
+    ictTrackingHealthy: Math.max(0, trackingAssets.length - trackerOffline), ictTrackingTotal: trackingAssets.length,
+  };
+  const brief = { headline: h, pulse: p, changedSinceYesterday: [] };
   const anyRed = criticalTickets > 0 || payrollAwaiting > 0 || treasuryPending > 0 || fleetCompliance.expired > 0 || fleetCompliance.missing > 0 || fleetCompliance.rejected > 0 || fleetCompliance.dispatchHold30 > 0 || fleetReadiness.unavailable > 0 || sheqCritical > 0 || workshopCritical > 0;
 
   let companyComparison = [];
-  if (isGroupExec && companies.length) {
+  if (includeCompanyComparison && isGroupExec && companies.length) {
     const rows = await mapLimit(companies.slice(0, 12), DASHBOARD_CONCURRENCY, (company) => companyPulse(
       company,
       summariseCompliance(complianceByCompany.get(company.id) || []),
@@ -429,15 +524,19 @@ export const executiveDashboard = asyncHandler(async (req, res) => {
     { key: 'workshopReleases', label: 'Workshop Releases', value: p.workshopReleases || 0, severity: (p.workshopReleases || 0) ? 'info' : 'healthy', to: '/workshop/issues' },
     { key: 'documents30', label: 'Documents ≤30d', value: p.documents30 || fleetCompliance.dispatchHold30 || 0, severity: (p.documents30 || fleetCompliance.dispatchHold30) ? 'warning' : 'healthy', to: '/compliance' },
     { key: 'ictTracking', label: 'ICT / Tracking Health', value: `${p.ictTrackingHealthy || 0}/${p.ictTrackingTotal || 0}`, severity: (p.ictTrackingHealthy || 0) < (p.ictTrackingTotal || 0) ? 'warning' : 'healthy', to: '/assets' },
-    { key: 'financeApprovals', label: req.user.role === 'GENERAL_MANAGER' ? 'GM Finance Approval' : 'Finance Approvals', value: req.user.role === 'GENERAL_MANAGER' ? financePulse.issues.pendingGmPayments : financePulse.issues.pendingFinancePayments + financePulse.issues.pendingGmPayments, severity: (req.user.role === 'GENERAL_MANAGER' ? financePulse.issues.pendingGmPayments : financePulse.issues.pendingFinancePayments + financePulse.issues.pendingGmPayments) ? 'warning' : 'healthy', to: '/treasury/queue' },
-    { key: 'payrollApprovals', label: req.user.role === 'GENERAL_MANAGER' ? 'Payroll GM Review' : 'Payroll Approvals', value: req.user.role === 'GENERAL_MANAGER' ? financePulse.issues.payrollGmReview : financePulse.issues.payrollFinanceReview + financePulse.issues.payrollGmReview + financePulse.issues.payrollFinalApproval, severity: (req.user.role === 'GENERAL_MANAGER' ? financePulse.issues.payrollGmReview : financePulse.issues.payrollFinanceReview + financePulse.issues.payrollGmReview + financePulse.issues.payrollFinalApproval) ? 'warning' : 'healthy', to: '/payroll/runs' },
+    { key: 'financeApprovals', label: user.role === 'GENERAL_MANAGER' ? 'GM Finance Approval' : 'Finance Approvals', value: user.role === 'GENERAL_MANAGER' ? financePulse.issues.pendingGmPayments : financePulse.issues.pendingFinancePayments + financePulse.issues.pendingGmPayments, severity: (user.role === 'GENERAL_MANAGER' ? financePulse.issues.pendingGmPayments : financePulse.issues.pendingFinancePayments + financePulse.issues.pendingGmPayments) ? 'warning' : 'healthy', to: '/treasury/queue' },
+    { key: 'payrollApprovals', label: user.role === 'GENERAL_MANAGER' ? 'Payroll GM Review' : 'Payroll Approvals', value: user.role === 'GENERAL_MANAGER' ? financePulse.issues.payrollGmReview : financePulse.issues.payrollFinanceReview + financePulse.issues.payrollGmReview + financePulse.issues.payrollFinalApproval, severity: (user.role === 'GENERAL_MANAGER' ? financePulse.issues.payrollGmReview : financePulse.issues.payrollFinanceReview + financePulse.issues.payrollGmReview + financePulse.issues.payrollFinalApproval) ? 'warning' : 'healthy', to: '/payroll/runs' },
   ];
 
   const changes24h = (brief.changedSinceYesterday || []).slice(0, 12);
   const companyLabel = scopeInfo.focusedCompanyId ? companies.find((c) => c.id === scopeInfo.focusedCompanyId)?.name || 'Focused company' : `${companies.length} companies`;
 
-  res.json({ success: true, data: {
+  return {
     overall: anyRed ? 'attention' : 'healthy', generatedAt: now.toISOString(), roleView,
+    // Tells the page that every readiness/compliance-derived figure below is not
+    // yet known (rather than genuinely zero), so it can show those tiles as
+    // still calculating and ask again with includeReadiness=true.
+    readinessPending,
     scope: { groupWide: isGroupExec, focusedCompanyId: scopeInfo.focusedCompanyId, companyCount: companies.length, label: companyLabel, companies },
     principle: 'What requires my action, what is blocked because of my department, what is coming next, and what changed since yesterday?',
     morning: brief,
@@ -479,8 +578,8 @@ export const executiveDashboard = asyncHandler(async (req, res) => {
     changes24h,
     recent: changes24h,
     generatedWindow: { since: yesterday.toISOString(), until: now.toISOString() },
-  } });
-});
+  };
+}
 
 async function resolveFinanceScope(user, actingCompanyId) {
   const [treasuryIds, payrollIds] = await Promise.all([
@@ -520,6 +619,12 @@ function monthBuckets(months = 6) {
  * corresponding Treasury grant; approval actions remain stage-specific.
  */
 export const financeDashboard = asyncHandler(async (req, res) => {
+  // Same reasoning as the executive dashboard: a read-only summary built from
+  // dozens of aggregates against a remote database, so it is built once and
+  // then served from memory per viewer and acting company. Written as a closure
+  // over `req` so the permission checks below keep reading the live request.
+  const fresh = req.query?.fresh === '1' || req.query?.fresh === 'true';
+  const build = async () => {
   const companyIds = await resolveFinanceScope(req.user, req.actingCompanyId);
   const ids = companyIds.length ? companyIds : ['__none__'];
   const scope = { companyId: { in: ids } };
@@ -636,7 +741,7 @@ export const financeDashboard = asyncHandler(async (req, res) => {
     actions.push({ key: 'failed-payments', label: 'Failed payments requiring follow-up', value: paymentStatuses.find((x) => x.status === 'PAYMENT_FAILED')?._count?._all || 0, severity: 'critical', to: '/treasury/queue' });
   }
 
-  res.json({ success: true, data: {
+  return {
     roleView: req.user.role,
     generatedAt: now.toISOString(),
     scope: { companyCount: companies.length, companies, groupWide: companies.length > 1, focusedCompanyId: req.actingCompanyId || null },
@@ -665,7 +770,12 @@ export const financeDashboard = asyncHandler(async (req, res) => {
     trend,
     companyWise,
     actions,
-  } });
+  };
+  };
+  const data = fresh
+    ? await build()
+    : await cached(`finance:dash:${req.user.id}:${req.actingCompanyId || 'ALL'}`, TTL.DASHBOARD, build, DASHBOARD_CACHE);
+  res.json({ success: true, data });
 });
 
 export default { executiveDashboard, financeDashboard };

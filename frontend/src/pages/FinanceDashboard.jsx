@@ -1,4 +1,3 @@
-import { useEffect, useState } from 'react';
 import {
   Alert, Box, Button, Card, CardContent, Chip, Grid, LinearProgress, Paper, Skeleton,
   Stack, Typography, useTheme,
@@ -15,7 +14,8 @@ import {
   PieChart, Pie, Cell, Legend, BarChart, Bar,
 } from 'recharts';
 import { useNavigate } from 'react-router-dom';
-import { api, setActingCompany } from '../api/client.js';
+import { setActingCompany } from '../api/client.js';
+import { useApiData } from '../api/useApiData.js';
 import { useAuth } from '../context/AuthContext.jsx';
 import { moduleForPath } from '../utils/moduleAccess.js';
 
@@ -48,10 +48,9 @@ export default function FinanceDashboard() {
   const { user, moduleVisibility } = useAuth();
   const treasuryEnabled = moduleVisibility?.treasury !== false;
   const peopleEnabled = moduleVisibility?.peoplePayroll !== false;
-  const [data, setData] = useState(null);
-  const [loading, setLoading] = useState(true);
-  const load = () => { setLoading(true); api.get('/dashboard/finance').then((r) => setData(r.data.data)).finally(() => setLoading(false)); };
-  useEffect(load, []);
+  // Read-through cache: a revisit renders the previous finance snapshot at once
+  // and refreshes behind it; the skeleton is only for a genuine cold load.
+  const { data, loading, refresh } = useApiData('/dashboard/finance');
   if (loading || !data) return <Box><Skeleton height={100} /><Grid container spacing={2}>{Array.from({ length: 8 }).map((_, i) => <Grid item xs={6} md={3} key={i}><Skeleton variant="rounded" height={118} /></Grid>)}</Grid></Box>;
 
   const k = data.kpis || {};
@@ -72,7 +71,7 @@ export default function FinanceDashboard() {
       <CardContent sx={{ p: { xs: 2.2, md: 3 } }}>
         <Stack direction={{ xs: 'column', md: 'row' }} justifyContent="space-between" spacing={2} alignItems={{ md: 'center' }}>
           <Box><Chip size="small" label={manager ? 'FINANCE MANAGER' : 'FINANCE ASSISTANT'} sx={{ bgcolor: 'rgba(255,255,255,.17)', color: '#fff', fontWeight: 900, mb: 1 }} /><Typography variant="h4" fontWeight={950}>My Finance Dashboard</Typography><Typography sx={{ opacity: .9, maxWidth: 720 }}>{treasuryEnabled && peopleEnabled ? 'Treasury, payments and payroll actions only — no unrelated operational noise.' : treasuryEnabled ? 'Treasury and payment operations for this company.' : 'Payroll and people-finance actions for this company.'}</Typography></Box>
-          <Button variant="contained" onClick={load} sx={{ bgcolor: '#fff', color: 'primary.main', '&:hover': { bgcolor: 'rgba(255,255,255,.9)' } }}>Refresh</Button>
+          <Button variant="contained" onClick={() => refresh({ fresh: 1 })} sx={{ bgcolor: '#fff', color: 'primary.main', '&:hover': { bgcolor: 'rgba(255,255,255,.9)' } }}>Refresh</Button>
         </Stack>
       </CardContent>
     </Card>

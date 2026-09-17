@@ -7,7 +7,7 @@ import { coordinatorEmployeeForUser, activeTemporaryAssignmentsForCoordinator, a
 import { getMyDesk, getControlTower, getOperationsIntelligence, getOperationalReadiness } from './connectedOperations.service.js';
 import { buildComplianceAssetRows } from './fleet/compliance.service.js';
 import { logActivity } from '../utils/activity.js';
-import { cached, TTL } from '../utils/ttlCache.js';
+import { cached, TTL, DASHBOARD_CACHE } from '../utils/ttlCache.js';
 
 const DAY = 864e5;
 const OPEN_ACTION_STATUSES = ['OPEN', 'ACKNOWLEDGED', 'IN_PROGRESS', 'WAITING_SOURCE', 'RETURNED', 'COMPLETED'];
@@ -460,7 +460,29 @@ async function changedSince(user, actingCompanyId, since) {
     .map(l => ({ id:`change:${l.id}`, title:`${titleCase(l.action)} · ${l.entity}`, detail:l.user ? `${l.user.firstName || ''} ${l.user.lastName || ''}`.trim() : 'System', at:l.createdAt, entity:l.entity, entityId:l.entityId, metadata:l.metadata }));
 }
 
-export async function getExceptionDesk({ user, actingCompanyId = null, touch = true }) {
+/*
+ * My Desk assembles six independent queries plus the whole My Desk payload, so
+ * against a remote database it costs a couple of seconds to build. The build is
+ * a read-only summary and is cached; the "I opened my desk" timestamp is a
+ * per-request side effect, so it deliberately stays outside the cache — and it
+ * is not awaited, because no part of the response depends on it.
+ */
+export async function getExceptionDesk({ user, actingCompanyId = null, touch = true, fresh = false }) {
+  const build = () => buildExceptionDesk({ user, actingCompanyId });
+  const data = fresh
+    ? await build()
+    : await cached(`desk:${user.id}:${actingCompanyId || 'ALL'}`, TTL.DASHBOARD, build, DASHBOARD_CACHE);
+  if (touch) {
+    void prisma.operationalUserState.upsert({
+      where: { userId: user.id },
+      create: { userId: user.id, lastDeskOpenedAt: new Date() },
+      update: { lastDeskOpenedAt: new Date() },
+    }).catch(() => null);
+  }
+  return data;
+}
+
+async function buildExceptionDesk({ user, actingCompanyId = null }) {
   const state = await prisma.operationalUserState.findUnique({ where:{ userId:user.id } }).catch(()=>null);
   const lastVisit = state?.lastDeskOpenedAt || new Date(Date.now()-DAY);
   const yesterday = new Date(Date.now()-DAY);
@@ -481,7 +503,6 @@ export async function getExceptionDesk({ user, actingCompanyId = null, touch = t
   },[]).slice(0,80);
   const { modules } = await moduleAccess(user);
   const blockedByMyDepartment = needsAction.filter(x => modules.has(String(x.module||'').toUpperCase()) && ['CRITICAL','ACTION_REQUIRED'].includes(x.severity)).slice(0,40);
-  if (touch) await prisma.operationalUserState.upsert({ where:{userId:user.id}, create:{userId:user.id,lastDeskOpenedAt:new Date()}, update:{lastDeskOpenedAt:new Date()} }).catch(()=>null);
   return {
     generatedAt:new Date().toISOString(),
     principle:'What requires my action, what is blocked because of me/my department, what is coming next, and what changed since yesterday?',

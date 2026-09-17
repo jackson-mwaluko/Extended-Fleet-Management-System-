@@ -5,6 +5,7 @@ import { logActivity } from '../utils/activity.js';
 import { hrCompanyScopeWhere } from '../utils/hrScope.js';
 import { canAccessCompany, resolveWriteCompanyId } from '../utils/companyScope.js';
 import { employeeScopeWhere } from '../utils/hrScope.js';
+import { cached, TTL, DASHBOARD_CACHE } from '../utils/ttlCache.js';
 
 /**
  * CRUD factory for HR organizational-config models (Branch, Site, CostCentre,
@@ -74,11 +75,23 @@ export function hrCrud(model, { searchFields = [], include = undefined, entity }
 }
 
 // GET /api/hr/dashboard — headcount + status/department/onboarding breakdowns.
+// Read-only aggregate, so the payload is cached per viewer + acting company.
+// `?fresh=1` (Refresh) recomputes. Scope resolution stays inside the build so
+// the figures always reflect the viewer's own access.
 export const hrDashboard = asyncHandler(async (req, res) => {
-  const scope = await employeeScopeWhere(req.user, req.actingCompanyId);
+  const fresh = req.query?.fresh === '1' || req.query?.fresh === 'true';
+  const build = () => buildHrDashboard(req.user, req.actingCompanyId);
+  const data = fresh
+    ? await build()
+    : await cached(`hr:dash:${req.user.id}:${req.actingCompanyId || 'ALL'}`, TTL.DASHBOARD, build, DASHBOARD_CACHE);
+  res.json({ success: true, data });
+});
+
+async function buildHrDashboard(user, actingCompanyId) {
+  const scope = await employeeScopeWhere(user, actingCompanyId);
   const base = { AND: [scope, { deletedAt: null }] };
 
-  const companyScope = await hrCompanyScopeWhere(req.user, req.actingCompanyId);
+  const companyScope = await hrCompanyScopeWhere(user, actingCompanyId);
   const today = new Date(); today.setHours(0, 0, 0, 0);
   const [total, active, onboardingCount, byStatusRaw, openOnboarding, openOffboarding, totalDrivers, activeDrivers, pendingLeave, attendanceToday, payrollAwaiting, latestPayroll] = await Promise.all([
     prisma.employee.count({ where: base }),
@@ -97,12 +110,9 @@ export const hrDashboard = asyncHandler(async (req, res) => {
 
   const byStatus = byStatusRaw.map((r) => ({ status: r.status, count: r._count._all }));
   const activeDriverPercent = totalDrivers ? Math.round((activeDrivers / totalDrivers) * 100) : 0;
-  res.json({
-    success: true,
-    data: {
-      total, active, onboarding: onboardingCount, byStatus, openOnboarding, openOffboarding,
-      drivers: { total: totalDrivers, active: activeDrivers, activePercent: activeDriverPercent },
-      pendingLeave, attendanceToday, payroll: { awaiting: payrollAwaiting, latest: latestPayroll },
-    },
-  });
-});
+  return {
+    total, active, onboarding: onboardingCount, byStatus, openOnboarding, openOffboarding,
+    drivers: { total: totalDrivers, active: activeDrivers, activePercent: activeDriverPercent },
+    pendingLeave, attendanceToday, payroll: { awaiting: payrollAwaiting, latest: latestPayroll },
+  };
+}

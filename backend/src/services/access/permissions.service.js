@@ -49,6 +49,7 @@ export async function resolveUserPermissions(userId, companyId = null) {
 /** Drop cached permissions for one user (all company contexts), or for everyone. */
 export function invalidateUserPermissions(userId = null) {
   invalidate(userId ? `perm:${userId}:` : 'perm:');
+  invalidate(userId ? `companyaccess:${userId}` : 'companyaccess:');
 }
 
 async function computeUserPermissions(userId, companyId = null) {
@@ -115,7 +116,16 @@ export async function hasPermission(userId, code, companyId = null) {
 
 // Resolve the companies a user can act in, and whether the switcher should show.
 // Prefers UserCompanyAccess; falls back to legacy companies/allCompanies/company.
+// Company access is read on every /auth/me and changes only when an
+// administrator edits it, so it sits behind the same short TTL as permission
+// resolution — its two-to-three round trips to a remote database were being
+// paid again on every sign-in and profile load. invalidateUserPermissions()
+// clears this alongside the permission set.
 export async function resolveCompanyAccess(userId) {
+  return cached(`companyaccess:${userId}`, TTL.PERMISSIONS, () => computeCompanyAccess(userId));
+}
+
+async function computeCompanyAccess(userId) {
   const now = new Date();
   const rows = (await prisma.userCompanyAccess.findMany({ where: { userId, isActive: true } }))
     .filter((r) => (!r.effectiveFrom || r.effectiveFrom <= now) && (!r.effectiveTo || r.effectiveTo >= now));

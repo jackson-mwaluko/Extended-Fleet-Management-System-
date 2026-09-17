@@ -1,7 +1,7 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
-  Alert, Box, Button, Card, CardContent, Chip, CircularProgress, Dialog,
+  Alert, Box, Button, Card, CardContent, Chip, Dialog,
   DialogActions, DialogContent, DialogTitle, Grid, MenuItem, Stack,
   Tab, Tabs, TextField, Typography,
 } from '@mui/material';
@@ -17,6 +17,7 @@ import PlayArrowIcon from '@mui/icons-material/PlayArrowOutlined';
 import DoneAllIcon from '@mui/icons-material/DoneAllOutlined';
 import DashboardIcon from '@mui/icons-material/DashboardCustomizeOutlined';
 import { api } from '../api/client.js';
+import { useApiData } from '../api/useApiData.js';
 import { useToast } from '../context/ToastContext.jsx';
 import { useI18n } from '../context/I18nContext.jsx';
 import { fleetDriverCode, fleetDriverText } from '../i18n/fleetDriverCopy.js';
@@ -93,13 +94,46 @@ function ListSection({ title, subtitle, items, empty, navigate, onTransition, L,
   );
 }
 
+// Mirrors the final desk rather than showing a detached spinner. This keeps
+// the page stable and gives users an immediate sense of the information that
+// is loading: the desk header, summary, time filters, tabs, and action queue.
+function MyDeskShimmer() {
+  const pulse = {
+    '@keyframes myDeskShimmer': { '0%': { backgroundPosition: '200% 0' }, '100%': { backgroundPosition: '-200% 0' } },
+    background: (t) => `linear-gradient(90deg, ${alpha(t.palette.text.primary, 0.06)} 25%, ${alpha(t.palette.text.primary, 0.13)} 45%, ${alpha(t.palette.text.primary, 0.06)} 65%)`,
+    backgroundSize: '200% 100%', animation: 'myDeskShimmer 1.4s ease-in-out infinite',
+  };
+  const Bar = ({ width = '100%', height = 12 }) => <Box sx={{ ...pulse, width, height, borderRadius: 1.5 }} />;
+  return <Box aria-label="Loading My Desk" aria-busy="true">
+    <Card sx={{ mb: 2.5, position: 'relative', overflow: 'hidden', borderRadius: 5, background: (t) => `linear-gradient(125deg, ${t.palette.primary.main}, ${t.palette.primary.dark} 55%, ${t.palette.secondary.main})` }}>
+      <CardContent sx={{ px: { xs: 2, md: 2.75 }, py: { xs: 2, md: 2.25 } }}><Stack direction={{ xs: 'column', sm: 'row' }} justifyContent="space-between" alignItems={{ sm: 'center' }} spacing={1.5}><Stack direction="row" spacing={1.75} alignItems="center"><Box sx={{ width: 48, height: 48, borderRadius: 3, bgcolor: 'rgba(255,255,255,.18)' }} /><Stack spacing={0.8}><Box sx={{ width: 145, height: 22, borderRadius: 1, bgcolor: 'rgba(255,255,255,.26)' }} /><Box sx={{ width: 280, maxWidth: '70vw', height: 12, borderRadius: 1, bgcolor: 'rgba(255,255,255,.17)' }} /></Stack></Stack><Box sx={{ width: 138, height: 34, borderRadius: 2.75, bgcolor: 'rgba(255,255,255,.9)' }} /></Stack></CardContent>
+    </Card>
+    <Grid container spacing={2} sx={{ mb: 2.5 }}>{[0, 1, 2, 3].map((key) => <Grid key={key} item xs={6} md={3}><Card sx={{ ...softCard, minHeight: 106 }}><CardContent sx={{ p: 2.25 }}><Stack direction="row" justifyContent="space-between"><Stack spacing={1}><Bar width={92} height={10} /><Bar width={42} height={30} /></Stack><Box sx={{ ...pulse, width: 44, height: 44, borderRadius: 2.75 }} /></Stack></CardContent></Card></Grid>)}</Grid>
+    <Stack direction="row" spacing={0.8} sx={{ mb: 2, overflow: 'hidden' }}><Bar width={80} height={25} /><Bar width={100} height={25} /><Bar width={110} height={25} /><Bar width={210} height={12} /></Stack>
+    <Card sx={{ ...softCard, mb: 2 }}><Stack direction="row" spacing={2} sx={{ px: 2, py: 1.5, overflow: 'hidden' }}>{[130, 175, 120, 195].map((width, key) => <Bar key={key} width={width} height={22} />)}</Stack></Card>
+    <Card sx={softCard}><CardContent sx={{ p: 2.75 }}><Bar width={180} height={22} /><Box sx={{ mt: 1 }}><Bar width="55%" height={12} /></Box><Stack spacing={1} sx={{ mt: 2 }}>{[0, 1, 2].map((key) => <Box key={key} sx={{ p: 1.75, borderRadius: 3, border: '1px solid', borderColor: (t) => alpha(t.palette.divider, .7) }}><Stack direction={{ xs: 'column', md: 'row' }} justifyContent="space-between" spacing={1.5}><Stack spacing={1} sx={{ flex: 1 }}><Stack direction="row" spacing={0.75}><Bar width={180} height={15} /><Bar width={55} height={20} /><Bar width={60} height={20} /></Stack><Bar width="78%" height={12} /><Bar width={125} height={10} /></Stack><Stack direction="row" spacing={0.75}><Bar width={82} height={30} /><Bar width={64} height={30} /></Stack></Stack></Box>)}</Stack></CardContent></Card>
+  </Box>;
+}
+
 export default function ConnectedMyDesk() {
   const navigate = useNavigate(); const { toast } = useToast(); const { lang } = useI18n();
   const L = (text, fallback) => fleetDriverText(lang, text, fallback); const C = (code, fallback) => fleetDriverCode(lang, code, fallback);
-  const [data, setData] = useState(null), [error, setError] = useState(''), [tab, setTab] = useState(0), [requestOpen, setRequestOpen] = useState(false);
+  const [tab, setTab] = useState(0), [requestOpen, setRequestOpen] = useState(false);
   const [form, setForm] = useState({ targetModule: 'FLEET', priority: 'MEDIUM', title: '', description: '', dueAt: '' });
-  const load = () => api.get('/operations/desk').then(r => setData(r.data?.data || {})).catch(() => api.get('/dashboard/my-desk').then(r => setData(r.data?.data || {}))).catch(e => setError(e.response?.data?.message || L('Could not load My Desk.')));
-  useEffect(() => { load() }, [lang]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Read-through cache, so coming back to My Desk paints the last known queue
+  // immediately and re-fetches behind it. The legacy /dashboard/my-desk payload
+  // remains the fallback, held in a second hook that stays disabled until the
+  // primary call actually fails — so the hook order never changes per render.
+  const primary = useApiData('/operations/desk');
+  const legacy = useApiData('/dashboard/my-desk', { enabled: !!primary.error });
+  const payload = primary.error ? legacy.data : primary.data;
+  // `undefined` means nothing has come back yet (shimmer); an empty payload is
+  // a real, quiet desk and must render as one.
+  const data = payload === undefined ? null : (payload || {});
+  // Both routes have to fail before this is an error worth showing, and it is
+  // shown in the reader's own language rather than the fetch layer's default.
+  const error = primary.error && legacy.error ? L('Could not load My Desk.') : '';
+  const load = () => { primary.refresh({ fresh: 1 }); if (primary.error) legacy.refresh({ fresh: 1 }); };
   const transition = async (id, action, needsNote = false) => { let note = ''; if (needsNote) { note = window.prompt(action === 'RETURN' ? L('Reason for return / what must be corrected') : L('Completion note / evidence summary')); if (!note) return; } try { await api.patch(`/operations/actions/${id}`, { action, note }, { _silent: true }); toast.success(action === 'COMPLETE' ? L('Action completed') : L('Action updated')); load() } catch (e) { toast.error(e.response?.data?.message || L('Could not update action')) } };
   const create = async () => { try { await api.post('/operations/actions', { ...form, sourceModule: 'USER', dueAt: form.dueAt || null }, { _silent: true }); toast.success(L('Action request sent')); setRequestOpen(false); setForm({ targetModule: 'FLEET', priority: 'MEDIUM', title: '', description: '', dueAt: '' }); load() } catch (e) { toast.error(e.response?.data?.message || L('Could not request action')) } };
   const tabs = useMemo(() => [
@@ -108,7 +142,7 @@ export default function ConnectedMyDesk() {
     { label: L('Coming Next'), icon: ScheduleIcon, items: data?.comingNext || [], empty: L('No important deadlines or milestones are coming up in the current 30-day horizon.') },
     { label: L('Changed Since Yesterday'), icon: HistoryIcon, items: (data?.changedSinceYesterday || []).map(x => ({ ...x, module: 'MS', severity: 'INFO', detail: x.detail, at: x.at })), empty: L('No material operational changes were recorded in the last 24 hours.') },
   ], [data, lang]); // eslint-disable-line react-hooks/exhaustive-deps
-  if (!data && !error) return <Box sx={{ py: 8, textAlign: 'center' }}><CircularProgress /></Box>;
+  if (!data && !error) return <MyDeskShimmer />;
   const s = data?.summary || {};
 
   return (

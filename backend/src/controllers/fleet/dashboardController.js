@@ -1,10 +1,21 @@
 import prisma from '../../config/prisma.js';
 import asyncHandler from '../../utils/asyncHandler.js';
 import { fleetScopeWhere } from '../../utils/fleetAccess.js';
+import { cached, TTL, DASHBOARD_CACHE } from '../../utils/ttlCache.js';
 
 // Role-aware fleet dashboard counts, scoped to the user's accessible companies.
+// Read-only counts, cached per viewer + acting company; `?fresh=1` recomputes.
 export const dashboard = asyncHandler(async (req, res) => {
-  const scope = await fleetScopeWhere(req.user, req.actingCompanyId);
+  const fresh = req.query?.fresh === '1' || req.query?.fresh === 'true';
+  const build = () => buildFleetDashboard(req.user, req.actingCompanyId);
+  const data = fresh
+    ? await build()
+    : await cached(`fleet:dash:${req.user.id}:${req.actingCompanyId || 'ALL'}`, TTL.DASHBOARD, build, DASHBOARD_CACHE);
+  res.json({ success: true, data });
+});
+
+async function buildFleetDashboard(user, actingCompanyId) {
+  const scope = await fleetScopeWhere(user, actingCompanyId);
   const vWhere = { ...scope, deletedAt: null };
   const tWhere = { ...scope, deletedAt: null };
 
@@ -34,10 +45,10 @@ export const dashboard = asyncHandler(async (req, res) => {
   const soon = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000);
   const expiringDocs = await prisma.driverProfile.count({ where: { ...scope, deletedAt: null, licenceExpiry: { not: null, lte: soon } } });
 
-  res.json({ success: true, data: {
+  return {
     vehicles: { total: totalVehicles, available, underMaintenance, inTransit, retired },
     trips: { active: activeTrips, delayed: delayedTrips, completed: completedTrips, offered },
     drivers: { available: driversAvailable, onTrip: driversOnTrip },
     alerts: { safetyBlocked, emergenciesNew, expiringDocs },
-  } });
-});
+  };
+}

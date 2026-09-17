@@ -15,6 +15,7 @@ import { buildMaintenanceHistory } from './maintenanceHistoryController.js';
 import { loadBrand, fetchLogo } from '../../utils/companyBrand.js';
 import { drawPdfLetterhead, stampPdfFooters } from '../../utils/pdfLetterhead.js';
 import { getOperationalReadiness } from '../../services/connectedOperations.service.js';
+import { mapLimit, DASHBOARD_CONCURRENCY } from '../../utils/concurrency.js';
 
 const ACTIVE_TRIP_STATUSES = [
   'DRAFT', 'AWAITING_APPROVAL', 'OFFERED_TO_DRIVER', 'ACCEPTED', 'PRE_TRIP_INSPECTION',
@@ -316,19 +317,18 @@ export const myFleet = asyncHandler(async (req, res) => {
     };
   });
   // V22: surface the same cross-module readiness engine directly in My Fleet.
-  // Run in small batches so a TC with many trucks does not overwhelm PostgreSQL.
-  for (let i = 0; i < rows.length; i += 8) {
-    const batch = rows.slice(i, i + 8);
-    const values = await Promise.all(batch.map((row) => {
-      const sourceTrip = tripByVehicle.get(row.vehicle.id) || null;
-      return getOperationalReadiness({
-        companyId: tc?.employee?.companyId || sourceTrip?.companyId || vehicles.find((v) => v.id === row.vehicle.id)?.companyId,
-        vehicleId: row.vehicle.id, trailerId: row.trailer?.id || null, driverId: row.driver?.id || null,
-        routeId: row.trip?.routeId || null, operation: sourceTrip?.complianceOperation || null, expectedArrival: row.trip?.expectedArrival || null,
-      }).catch(() => null);
-    }));
-    values.forEach((value, idx) => { batch[idx].readiness = value; });
-  }
+  // A fixed number stay in flight at once so a TC with many trucks does not
+  // overwhelm PostgreSQL, but — unlike sequential batches of 8 — a fast truck
+  // never waits on the slowest one in its batch before the next one starts.
+  const vehicleCompanyId = new Map(vehicles.map((v) => [v.id, v.companyId]));
+  await mapLimit(rows, DASHBOARD_CONCURRENCY, async (row) => {
+    const sourceTrip = tripByVehicle.get(row.vehicle.id) || null;
+    row.readiness = await getOperationalReadiness({
+      companyId: tc?.employee?.companyId || sourceTrip?.companyId || vehicleCompanyId.get(row.vehicle.id),
+      vehicleId: row.vehicle.id, trailerId: row.trailer?.id || null, driverId: row.driver?.id || null,
+      routeId: row.trip?.routeId || null, operation: sourceTrip?.complianceOperation || null, expectedArrival: row.trip?.expectedArrival || null,
+    }).catch(() => null);
+  });
   // A TC workspace contains only trucks they can operate right now. Permanent
   // trucks handed to another coordinator are intentionally excluded until the
   // management-controlled cover ends. Incoming management cover is treated as

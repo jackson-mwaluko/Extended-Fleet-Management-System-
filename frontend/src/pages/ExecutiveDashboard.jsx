@@ -1,6 +1,6 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  Avatar, Box, Button, ButtonBase, Chip, IconButton, Skeleton, Stack, Tooltip, Typography, alpha, useTheme,
+  Avatar, Box, Button, ButtonBase, Chip, IconButton, Stack, Tooltip, Typography, alpha, useTheme,
 } from '@mui/material';
 import { useNavigate } from 'react-router-dom';
 import {
@@ -15,6 +15,7 @@ import HealthAndSafetyRoundedIcon from '@mui/icons-material/HealthAndSafetyRound
 import DnsRoundedIcon from '@mui/icons-material/DnsRounded';
 import ChevronRightRoundedIcon from '@mui/icons-material/ChevronRightRounded';
 import { api, setActingCompany } from '../api/client.js';
+import { useApiData } from '../api/useApiData.js';
 import { useAuth } from '../context/AuthContext.jsx';
 import { useColorMode } from '../context/ColorModeContext.jsx';
 import { moduleForPath } from '../utils/moduleAccess.js';
@@ -336,6 +337,27 @@ function ChartTooltip({ active, payload, label, P, fontScale }) {
   );
 }
 
+// Mirrors the final layout, preventing visual jumps while the dashboard's
+// operational aggregates are being prepared.
+function DashboardShimmer({ P, fontScale }) {
+  const shimmer = {
+    '@keyframes dashboardShimmer': { '0%': { backgroundPosition: '200% 0' }, '100%': { backgroundPosition: '-200% 0' } },
+    background: `linear-gradient(90deg, ${alpha(P.t.palette.text.primary, 0.035)} 25%, ${alpha(P.t.palette.text.primary, 0.09)} 45%, ${alpha(P.t.palette.text.primary, 0.035)} 65%)`,
+    backgroundSize: '200% 100%', animation: 'dashboardShimmer 1.45s ease-in-out infinite',
+  };
+  const Line = ({ width = '100%', height = 12 }) => <Box sx={{ ...shimmer, width, height, borderRadius: 1 }} />;
+  const Surface = ({ children, sx = {} }) => <Box sx={{ ...P.softCard, ...sx }}>{children}</Box>;
+  return <Box aria-label="Loading executive dashboard" aria-busy="true">
+    <Surface sx={{ px: { xs: 1.5, md: 2 }, py: 1.1, mb: 1.5, display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}><Line width={150} height={18} /><Stack direction="row" spacing={0.75}><Line width={70} height={20} /><Line width={30} height={30} /></Stack></Surface>
+    <Surface sx={{ p: 1, mb: 1.5, display: 'flex', gap: 1, alignItems: 'center' }}><Line width={70} height={18} /><Line width={180} height={28} /><Line width={140} height={28} /></Surface>
+    <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr 1fr', lg: 'repeat(4, minmax(0, 1fr))' }, gap: 1, mb: 1.5 }}>{[0, 1, 2, 3].map((key) => <Surface key={key} sx={{ p: 1.5, minHeight: 88 }}><Line width="40%" height={10} /><Box sx={{ mt: 1 }}><Line width="62%" height={26} /></Box><Box sx={{ mt: 1 }}><Line width="78%" height={10} /></Box></Surface>)}</Box>
+    <Line width={68} height={10} />
+    <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', sm: 'repeat(2, 1fr)', lg: 'repeat(3, 1fr)' }, gap: 1, mt: 0.75, mb: 1.5 }}>{[0, 1, 2, 3, 4, 5].map((key) => <Surface key={key} sx={{ p: 1.6, minHeight: 152 }}><Stack direction="row" justifyContent="space-between" alignItems="center"><Stack direction="row" spacing={1}><Box sx={{ ...shimmer, width: 34, height: 34, borderRadius: '50%' }} /><Box><Line width={110} height={12} /><Box sx={{ mt: 0.6 }}><Line width={150} height={9} /></Box></Box></Stack><Line width={36} height={22} /></Stack><Box sx={{ mt: 1.4 }}><Line height={5} /></Box><Box sx={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 1, mt: 1.25 }}><Line height={26} /><Line height={26} /><Line height={26} /><Line height={26} /></Box></Surface>)}</Box>
+    <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', lg: '1.3fr 1fr' }, gap: 1 }}><Surface sx={{ p: 1.6, height: 220 }}><Line width={120} height={13} /><Box sx={{ display: 'flex', alignItems: 'end', gap: 1, height: 155, mt: 1 }}>{[38, 74, 52, 94, 66, 84].map((height, key) => <Box key={key} sx={{ ...shimmer, flex: 1, height: `${height}%`, borderRadius: '5px 5px 0 0' }} />)}</Box></Surface><Surface sx={{ p: 1.6, height: 220 }}><Line width={100} height={13} /><Stack spacing={1.2} sx={{ mt: 2 }}>{[0, 1, 2, 3].map((key) => <Line key={key} height={22} />)}</Stack></Surface></Box>
+    <Typography sx={{ mt: 1.2, color: 'text.secondary', fontSize: 11 * fontScale, fontWeight: 650 }}>Preparing your operational overview...</Typography>
+  </Box>;
+}
+
 /* ------------------------------------ page ------------------------------------- */
 
 export default function ExecutiveDashboard() {
@@ -344,23 +366,51 @@ export default function ExecutiveDashboard() {
   const { user, moduleVisibility } = useAuth();
   const { prefs } = useColorMode();
   const fontScale = prefs?.fontScale ?? 1;
-  const [data, setData] = useState(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState('');
+  // Reads through the shared GET cache, so returning to the dashboard paints
+  // the last known figures immediately and refreshes them behind the page
+  // instead of starting from an empty screen every time.
+  const { data, loading, refreshing, error, refresh, merge } = useApiData('/dashboard/executive');
+  // The server answers first paint without the fleet readiness/compliance scan
+  // (~8 queries per vehicle) and starts it behind the response. Until it lands,
+  // every figure derived from it is unknown rather than zero.
+  const readinessPending = !!data?.readinessPending;
+  const load = () => refresh({ fresh: 1, includeReadiness: 'true', ...(data?.roleView === 'GROUP_EXECUTIVE' ? { includeCompanyComparison: 'true' } : {}) });
 
-  const load = async () => {
-    setLoading(true); setError('');
-    try { const r = await api.get('/dashboard/executive'); setData(r.data?.data || null); }
-    catch (e) { setData(null); setError(e.response?.data?.message || 'My Dashboard is temporarily unavailable.'); }
-    finally { setLoading(false); }
-  };
-  useEffect(() => { load(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  // One follow-up carries everything first paint deliberately skipped: the
+  // fleet scan and, for group executives, the per-company drill-down. The ref
+  // guard is what stops the merged result from triggering another round.
+  //
+  // It depends on the decision inputs rather than on `data` itself: the routine
+  // background refresh replaces `data` with an equivalent object, and depending
+  // on that identity would abort this request and then decline to retry it.
+  const roleView = data?.roleView || '';
+  const wantsComparison = roleView === 'GROUP_EXECUTIVE' && !data?.companyComparison?.length;
+  const hydratedRef = useRef(null);
+  useEffect(() => {
+    if (!roleView || (!readinessPending && !wantsComparison)) return undefined;
+    const requestKey = `${roleView}|${readinessPending}|${wantsComparison}`;
+    if (hydratedRef.current === requestKey) return undefined;
+    hydratedRef.current = requestKey;
+    const controller = new AbortController();
+    const params = { includeReadiness: 'true', ...(wantsComparison ? { includeCompanyComparison: 'true' } : {}) };
+    api.get('/dashboard/executive', { params, signal: controller.signal, _silent: true })
+      .then((r) => { if (r.data?.data) merge(r.data.data); })
+      .catch(() => {});
+    return () => controller.abort();
+  }, [roleView, readinessPending, wantsComparison, merge]);
+
+  // Keeps a still-unknown figure visually distinct from a real zero.
+  const pending = (value) => (readinessPending ? '…' : value);
 
   const group = data?.roleView === 'GROUP_EXECUTIVE';
   const h = data?.headline || {};
   const m = data?.modules || {};
   const attention = data?.attention || [];
-  const operationalAttention = attention.filter((item) => ['criticalExceptions', 'borderDelays', 'fuelExceptions', 'workshopReleases', 'documents30', 'ictTracking'].includes(item.key) && moduleVisibility?.[moduleForPath(item.to)] !== false);
+  // documents30 is derived from the fleet compliance scan, so it is withheld
+  // rather than reported as "healthy" before that scan has produced a figure.
+  const operationalAttention = attention.filter((item) => ['criticalExceptions', 'borderDelays', 'fuelExceptions', 'workshopReleases', 'documents30', 'ictTracking'].includes(item.key)
+    && !(readinessPending && item.key === 'documents30')
+    && moduleVisibility?.[moduleForPath(item.to)] !== false);
   const holdMix = useMemo(() => [
     moduleVisibility?.workshop !== false && { name: 'Workshop', value: Number(h.workshopHold || 0), color: P.tone('warning') },
     moduleVisibility?.compliance !== false && { name: 'Compliance', value: Number(h.complianceHold || 0), color: P.tone('error') },
@@ -392,22 +442,13 @@ export default function ExecutiveDashboard() {
       p: { xs: 2, md: 3 },
       '@keyframes iomsPulse': { '0%': { transform: 'scale(1)', opacity: .6 }, '100%': { transform: 'scale(2.6)', opacity: 0 } },
       '@keyframes iomsFadeUp': { from: { opacity: 0, transform: 'translateY(6px)' }, to: { opacity: 1, transform: 'translateY(0)' } },
+      '@keyframes iomsSpin': { to: { transform: 'rotate(360deg)' } },
     }}>
       {children}
     </Box>
   );
 
-  if (loading) return shell(
-    <Box sx={{ ...P.softCard, p: 4, textAlign: 'center' }}>
-      <Stack spacing={1.2} sx={{ mb: 2 }}>
-        <Skeleton variant="rounded" height={52} />
-        <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', sm: 'repeat(2, 1fr)', lg: 'repeat(4, 1fr)' }, gap: 1.4 }}>
-          {[0, 1, 2, 3].map((item) => <Skeleton key={item} variant="rounded" height={88} />)}
-        </Box>
-      </Stack>
-      <Typography sx={{ color: 'text.secondary', fontWeight: 600, fontSize: 14 * fontScale }}>Loading your dashboard…</Typography>
-    </Box>
-  );
+  if (loading) return shell(<DashboardShimmer P={P} fontScale={fontScale} />);
 
   if (error || !data) return shell(
     <Box sx={{ ...P.softCard, p: 2.5, borderLeft: `4px solid ${P.tone('error')}` }}>
@@ -420,11 +461,11 @@ export default function ExecutiveDashboard() {
 
   const moduleConfigs = [
     moduleVisibility?.fleet !== false && {
-      key: 'fleet', title: 'Fleet & Transport', health: m.fleet?.readinessPercent ?? 100,
+      key: 'fleet', title: 'Fleet & Transport', health: readinessPending ? null : (m.fleet?.readinessPercent ?? 100),
       subtitle: `${m.fleet?.onTrip || 0} on trip · ${m.fleet?.delayed || 0} delayed`, to: m.fleet?.to || '/fleet/operations-control-tower',
       metrics: [
         { label: 'Total', value: m.fleet?.total || h.fleet || 0 },
-        { label: 'Ready', value: m.fleet?.ready || h.ready || 0 },
+        { label: 'Ready', value: pending(m.fleet?.ready || h.ready || 0) },
         { label: 'Border', value: m.fleet?.borderDelays || 0, tone: (m.fleet?.borderDelays || 0) > 0 ? 'danger' : undefined },
         { label: 'Fuel', value: m.fleet?.fuelExceptions || 0, tone: (m.fleet?.fuelExceptions || 0) > 0 ? 'warn' : undefined },
       ],
@@ -433,27 +474,27 @@ export default function ExecutiveDashboard() {
       key: 'workshop', title: 'Workshop & Maintenance', health: Math.max(0, 100 - (m.workshop?.openJobs || 0) * 3 - (m.workshop?.safetyCritical || 0) * 12),
       subtitle: `${m.workshop?.openJobs || 0} open job(s) · ${m.workshop?.awaitingRelease || 0} awaiting release`, to: m.workshop?.to || '/workshop/issues',
       metrics: [
-        { label: 'Holds', value: h.workshopHold || 0, tone: (h.workshopHold || 0) > 0 ? 'warn' : undefined },
+        { label: 'Holds', value: pending(h.workshopHold || 0), tone: (h.workshopHold || 0) > 0 ? 'warn' : undefined },
         { label: 'Safety', value: m.workshop?.safetyCritical || 0, tone: (m.workshop?.safetyCritical || 0) > 0 ? 'danger' : undefined },
         { label: 'Parts', value: m.workshop?.waitingParts || 0, tone: (m.workshop?.waitingParts || 0) > 0 ? 'warn' : undefined },
         { label: 'Release', value: m.workshop?.awaitingRelease || 0 },
       ],
     },
     moduleVisibility?.compliance !== false && {
-      key: 'compliance', title: 'Fleet Compliance', health: m.compliance?.compliantPercent ?? 100,
-      subtitle: `${m.compliance?.documents30 || 0} document(s) ≤30 days · ${m.compliance?.unverified || 0} awaiting verification`, to: m.compliance?.to || '/compliance',
+      key: 'compliance', title: 'Fleet Compliance', health: readinessPending ? null : (m.compliance?.compliantPercent ?? 100),
+      subtitle: readinessPending ? 'Checking documents across the fleet…' : `${m.compliance?.documents30 || 0} document(s) ≤30 days · ${m.compliance?.unverified || 0} awaiting verification`, to: m.compliance?.to || '/compliance',
       metrics: [
-        { label: 'Holds', value: h.complianceHold || 0, tone: (h.complianceHold || 0) > 0 ? 'danger' : undefined },
-        { label: 'Compliant', value: `${m.compliance?.compliantPercent ?? 100}%` },
-        { label: 'Exp ≤30d', value: m.compliance?.documents30 || 0, tone: (m.compliance?.documents30 || 0) > 0 ? 'warn' : undefined },
-        { label: 'Unverif', value: m.compliance?.unverified || 0, tone: (m.compliance?.unverified || 0) > 0 ? 'warn' : undefined },
+        { label: 'Holds', value: pending(h.complianceHold || 0), tone: (h.complianceHold || 0) > 0 ? 'danger' : undefined },
+        { label: 'Compliant', value: pending(`${m.compliance?.compliantPercent ?? 100}%`) },
+        { label: 'Exp ≤30d', value: pending(m.compliance?.documents30 || 0), tone: (m.compliance?.documents30 || 0) > 0 ? 'warn' : undefined },
+        { label: 'Unverif', value: pending(m.compliance?.unverified || 0), tone: (m.compliance?.unverified || 0) > 0 ? 'warn' : undefined },
       ],
     },
     moduleVisibility?.sheq !== false && {
       key: 'sheq', title: 'SHEQ', health: Math.max(0, 100 - (m.sheq?.criticalOpen || 0) * 18 - (m.sheq?.overdueCapa || 0) * 5),
       subtitle: `${m.sheq?.openCases || 0} open case(s) · ${m.sheq?.overdueCapa || 0} overdue CAPA`, to: m.sheq?.to || '/sheq/desk',
       metrics: [
-        { label: 'Holds', value: h.sheqHold || 0, tone: (h.sheqHold || 0) > 0 ? 'danger' : undefined },
+        { label: 'Holds', value: pending(h.sheqHold || 0), tone: (h.sheqHold || 0) > 0 ? 'danger' : undefined },
         { label: 'Open', value: m.sheq?.openCases || 0 },
         { label: 'Critical', value: m.sheq?.criticalOpen || 0, tone: (m.sheq?.criticalOpen || 0) > 0 ? 'danger' : undefined },
         { label: 'CAPA', value: m.sheq?.overdueCapa || 0, tone: (m.sheq?.overdueCapa || 0) > 0 ? 'warn' : undefined },
@@ -463,7 +504,7 @@ export default function ExecutiveDashboard() {
       key: 'ict', title: 'ICT & Tracking', health: m.ict?.score ?? 100,
       subtitle: `${m.ict?.openIssues || 0} open issue(s) · tracking ${m.ict?.trackingHealthy || 0}/${m.ict?.trackingTotal || 0}`, to: m.ict?.to || '/ict/issues',
       metrics: [
-        { label: 'Holds', value: h.ictHold || 0, tone: (h.ictHold || 0) > 0 ? 'warn' : undefined },
+        { label: 'Holds', value: pending(h.ictHold || 0), tone: (h.ictHold || 0) > 0 ? 'warn' : undefined },
         { label: 'Critical', value: m.ict?.criticalIssues || 0, tone: (m.ict?.criticalIssues || 0) > 0 ? 'danger' : undefined },
         { label: 'Assets', value: m.ict?.assetsAttention || 0, tone: (m.ict?.assetsAttention || 0) > 0 ? 'warn' : undefined },
         { label: 'Licence', value: m.ict?.expiringLicenses || 0, tone: (m.ict?.expiringLicenses || 0) > 0 ? 'warn' : undefined },
@@ -504,18 +545,20 @@ export default function ExecutiveDashboard() {
             Synced {safeDate(data.generatedAt)}
           </Typography>
           <LiveClock fontScale={fontScale * 0.92} />
+          {/* "Nominal" would be a claim about holds we cannot make until the
+              fleet scan has reported, so it stays neutral until then. */}
           <Chip
             size="small"
-            icon={<StatusDot color={operationalNeedsAttention ? P.tone('warning') : P.tone('success')} pulse={operationalNeedsAttention} sx={{ ml: 0.5 }} />}
-            label={operationalNeedsAttention ? 'Attention' : 'Nominal'}
-            sx={chipSx(P, operationalNeedsAttention ? P.tone('warning') : P.tone('success'), false)}
+            icon={<StatusDot color={readinessPending ? P.tone('info') : operationalNeedsAttention ? P.tone('warning') : P.tone('success')} pulse={readinessPending || operationalNeedsAttention} sx={{ ml: 0.5 }} />}
+            label={readinessPending ? 'Checking' : operationalNeedsAttention ? 'Attention' : 'Nominal'}
+            sx={chipSx(P, readinessPending ? P.tone('info') : operationalNeedsAttention ? P.tone('warning') : P.tone('success'), false)}
           />
           {group && data?.scope?.label && data.scope.label !== 'All companies' && (
             <Chip size="small" label={data.scope.label} variant="outlined" sx={{ height: 26, fontWeight: 700, fontSize: 11 * fontScale }} />
           )}
           <Tooltip title="Refresh">
-            <IconButton size="small" aria-label="Refresh executive dashboard" onClick={load} sx={{ border: `1px solid ${P.border}`, width: 30, height: 30 }}>
-              <RefreshRoundedIcon sx={{ fontSize: 16 }} />
+            <IconButton size="small" aria-label="Refresh executive dashboard" onClick={load} disabled={refreshing} sx={{ border: `1px solid ${P.border}`, width: 30, height: 30 }}>
+              <RefreshRoundedIcon sx={{ fontSize: 16, animation: refreshing ? 'iomsSpin 0.9s linear infinite' : 'none' }} />
             </IconButton>
           </Tooltip>
         </Stack>
@@ -536,8 +579,8 @@ export default function ExecutiveDashboard() {
           {/* Headline KPIs — each opens the relevant workspace */}
           <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr 1fr', lg: 'repeat(4, minmax(0, 1fr))' }, gap: 1, mb: 1.5 }}>
             <StatTile P={P} icon={LocalShippingRoundedIcon} label="Fleet in service" value={h.fleet ?? '—'} tone="info" to="/fleet/operations-control-tower" onGo={nav} delay={0} fontScale={fontScale} />
-            <StatTile P={P} icon={VerifiedUserRoundedIcon} label="Overall readiness" value={m.fleet?.readinessPercent != null ? `${m.fleet.readinessPercent}%` : '—'} tone={Number(m.fleet?.readinessPercent) >= 75 ? 'success' : 'warning'} to="/fleet/operations-control-tower" onGo={nav} delay={40} fontScale={fontScale} />
-            <StatTile P={P} icon={HealthAndSafetyRoundedIcon} label="Active holds" value={holdTotal} tone={holdTotal ? 'error' : 'success'} to={holdWorkspace.to} onGo={nav} delay={80} fontScale={fontScale} />
+            <StatTile P={P} icon={VerifiedUserRoundedIcon} label={readinessPending ? 'Overall readiness · calculating' : 'Overall readiness'} value={readinessPending ? '…' : (m.fleet?.readinessPercent != null ? `${m.fleet.readinessPercent}%` : '—')} tone={readinessPending ? 'info' : Number(m.fleet?.readinessPercent) >= 75 ? 'success' : 'warning'} to="/fleet/operations-control-tower" onGo={nav} delay={40} fontScale={fontScale} />
+            <StatTile P={P} icon={HealthAndSafetyRoundedIcon} label={readinessPending ? 'Active holds · calculating' : 'Active holds'} value={pending(holdTotal)} tone={readinessPending ? 'info' : holdTotal ? 'error' : 'success'} to={holdWorkspace.to} onGo={nav} delay={80} fontScale={fontScale} />
             <StatTile P={P} icon={BuildRoundedIcon} label="Priority exceptions" value={operationalAttention.length} tone={operationalAttention.length ? 'warning' : 'success'} to={firstExceptionTo} onGo={nav} delay={120} fontScale={fontScale} />
           </Box>
 
@@ -608,8 +651,10 @@ export default function ExecutiveDashboard() {
                 </Stack>
               ) : (
                 <Stack alignItems="center" justifyContent="center" sx={{ py: 2.5 }}>
-                  <StatusDot color={P.tone('success')} />
-                  <Typography sx={{ fontSize: 11.5 * fontScale, color: 'text.secondary', mt: 0.8, fontWeight: 600 }}>No active holds</Typography>
+                  <StatusDot color={readinessPending ? P.tone('info') : P.tone('success')} pulse={readinessPending} />
+                  <Typography sx={{ fontSize: 11.5 * fontScale, color: 'text.secondary', mt: 0.8, fontWeight: 600 }}>
+                    {readinessPending ? 'Checking every truck for holds…' : 'No active holds'}
+                  </Typography>
                 </Stack>
               )}
             </Box>

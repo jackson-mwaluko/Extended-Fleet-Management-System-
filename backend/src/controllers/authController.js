@@ -126,16 +126,20 @@ export const login = asyncHandler(async (req, res) => {
     throw new ApiError(429, `Account temporarily locked. Try again in ${mins} minute(s).`);
   }
 
-  const user = await prisma.user.findFirst({
+  // Only what is needed to judge the credentials. Prisma issues an extra query
+  // per included relation, and against a remote database those were three
+  // round trips spent before the password had even been checked — they shape
+  // the response, not the decision, so they are fetched later and in parallel.
+  const account = await prisma.user.findFirst({
     where: isEmail
       ? { email: { equals: identifier, mode: 'insensitive' } }
       : { username: { equals: identifier, mode: 'insensitive' } },
-    include: { department: true, company: true, companies: true },
+    select: { id: true, isActive: true, accountExpiresAt: true, passwordHash: true, role: true },
   });
-  if (!user || !user.isActive) { recordFailure(identifier); throw ApiError.unauthorized('Invalid credentials'); }
-  if (user.accountExpiresAt && user.accountExpiresAt < new Date()) throw ApiError.unauthorized('This account has expired. Contact your administrator.');
+  if (!account || !account.isActive) { recordFailure(identifier); throw ApiError.unauthorized('Invalid credentials'); }
+  if (account.accountExpiresAt && account.accountExpiresAt < new Date()) throw ApiError.unauthorized('This account has expired. Contact your administrator.');
 
-  const ok = await comparePassword(password, user.passwordHash);
+  const ok = await comparePassword(password, account.passwordHash);
   if (!ok) {
     const rec = recordFailure(identifier);
     if (rec.lockedUntil) logger.warn({ identifier }, 'Account locked after repeated failures');
@@ -143,15 +147,30 @@ export const login = asyncHandler(async (req, res) => {
   }
 
   clearAttempts(identifier);
-  const { accessToken, refreshToken } = await issueTokens(user);
-  await prisma.user.update({ where: { id: user.id }, data: { lastLoginAt: new Date() } });
+  // The profile relations and the refresh-token row have nothing to do with
+  // each other, so they share one wait rather than taking one each.
+  const [profile, tokens] = await Promise.all([
+    prisma.user.findUnique({ where: { id: account.id }, include: { department: true, company: true, companies: true } }),
+    issueTokens(account),
+  ]);
+  const user = profile || account;
+  const { accessToken, refreshToken } = tokens;
+  // Neither audit write changes the credentials response. Run them together so
+  // the login request does not pay two sequential database write round trips.
+  const loginWrites = Promise.all([
+    prisma.user.update({ where: { id: account.id }, data: { lastLoginAt: new Date() } }),
+    logActivity({ userId: account.id, action: 'LOGIN', entity: 'Auth', ipAddress: req.ip }),
+  ]).catch((error) => logger.warn({ err: error, userId: account.id }, 'Could not persist all login audit updates'));
 
   res.cookie('refreshToken', refreshToken, {
     ...refreshCookieOptions(req),
     maxAge: 7 * 24 * 60 * 60 * 1000,
   });
 
-  await logActivity({ userId: user.id, action: 'LOGIN', entity: 'Auth', ipAddress: req.ip });
+  // Audit metadata is eventual and never authorises the session. Do not hold
+  // the sign-in response open for it; the promise already handles its own
+  // failure so this cannot create an unhandled rejection.
+  void loginWrites;
   res.json({ success: true, data: { user: publicUser(user), accessToken, refreshToken } });
 });
 
@@ -211,10 +230,13 @@ export const me = asyncHandler(async (req, res) => {
     });
     if (!user || !user.isActive) throw ApiError.unauthorized('User account is unavailable');
 
-    const treasuryPermissions = await treasuryPermissionsForUser(user);
-    const fleetPermissions = await fleetPermissionsForUser(user);
+    // Every one of these five is an independent read of this user's access, and
+    // the database is remote (~145ms per round trip), so running any of them in
+    // sequence is directly felt at sign-in. One wave, not three.
     // Dynamic RBAC (Phase 1): unified permission set, company access, authorities.
-    const [permsSet, companyAccess, authorities] = await Promise.all([
+    const [treasuryPermissions, fleetPermissions, permsSet, companyAccess, authorities] = await Promise.all([
+      treasuryPermissionsForUser(user),
+      fleetPermissionsForUser(user),
       resolveUserPermissions(user.id, req.actingCompanyId || user.companyId),
       resolveCompanyAccess(user.id),
       listAuthorities({ userId: user.id }),

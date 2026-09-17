@@ -15,7 +15,10 @@ async function ensureCompany(req, companyId) {
   if (!allowed) throw ApiError.forbidden('No access to this company');
 }
 
-export const desk = asyncHandler(async (req,res)=>res.json({success:true,data:await getExceptionDesk({user:req.user,actingCompanyId:req.actingCompanyId,touch:req.query.touch !== '0'})}));
+// `?fresh=1` is what a Refresh press sends: skip the cached payload and rebuild.
+const wantsFresh = (req) => req.query?.fresh === '1' || req.query?.fresh === 'true';
+
+export const desk = asyncHandler(async (req,res)=>res.json({success:true,data:await getExceptionDesk({user:req.user,actingCompanyId:req.actingCompanyId,touch:req.query.touch !== '0',fresh:wantsFresh(req)})}));
 export const morningBrief = asyncHandler(async (req,res)=>res.json({success:true,data:await getMorningControlTower({user:req.user,actingCompanyId:req.actingCompanyId,touch:req.query.touch !== '0'})}));
 export const actions = asyncHandler(async (req,res)=>res.json({success:true,data:await listActionRequests({user:req.user,actingCompanyId:req.actingCompanyId,status:req.query.status||null,limit:req.query.limit||100})}));
 

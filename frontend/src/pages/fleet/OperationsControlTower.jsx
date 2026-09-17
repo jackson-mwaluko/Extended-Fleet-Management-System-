@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Navigate, useNavigate, useParams } from 'react-router-dom';
-import { Alert, Box, Button, Card, CardContent, Chip, CircularProgress, Grid, InputAdornment, LinearProgress, Stack, TextField, Typography } from '@mui/material';
+import { Alert, Box, Button, Card, CardContent, Chip, Skeleton, Grid, InputAdornment, LinearProgress, Stack, TextField, Typography } from '@mui/material';
 import { alpha } from '@mui/material/styles';
 import LocalShippingIcon from '@mui/icons-material/LocalShippingOutlined';
 import CheckCircleIcon from '@mui/icons-material/CheckCircleOutline';
@@ -14,7 +14,7 @@ import ArrowForwardIcon from '@mui/icons-material/ArrowForward';
 import ArrowBackIcon from '@mui/icons-material/ArrowBack';
 import InsightsIcon from '@mui/icons-material/InsightsOutlined';
 import SearchIcon from '@mui/icons-material/Search';
-import { api } from '../../api/client.js';
+import { useApiData } from '../../api/useApiData.js';
 import { PageHero } from './_ui.jsx';
 
 const prettyStatus = (s) => String(s || 'UNKNOWN').replace(/_/g, ' ');
@@ -278,16 +278,21 @@ function ControlTowerList({ section, data, error, navigate }) {
 export default function OperationsControlTower() {
   const navigate = useNavigate();
   const { section } = useParams();
-  const [data, setData] = useState(null);
-  const [error, setError] = useState('');
-  useEffect(() => { api.get('/operations/morning-brief').then((r) => setData(r.data?.data)).catch((e) => setError(e.response?.data?.message || 'Unable to load Operations Control Tower.')); }, []);
+  // Read-through cache: the morning brief is shown from the last known payload
+  // on a revisit (and when drilling into a section and back), then refreshed.
+  const { data, loading, error } = useApiData('/operations/morning-brief');
   const metrics = useMemo(() => SECTIONS.map((s) => {
     const value = s.items(data).length;
     const color = typeof s.color === 'function' ? s.color(value) : s.color;
     return { ...s, color, value };
   }), [data]);
 
-  if (!data && !error) return <Box sx={{ py: 8, textAlign: 'center' }}><CircularProgress /></Box>;
+  if (loading && !data) return <Box>
+    <Skeleton variant="rounded" height={128} sx={{ mb: 2.5, borderRadius: 5 }} />
+    <Grid container spacing={2}>
+      {SECTIONS.map((s) => <Grid item xs={12} sm={6} lg={4} key={s.slug}><Skeleton variant="rounded" height={140} /></Grid>)}
+    </Grid>
+  </Box>;
   if (section) return <ControlTowerList section={section} data={data} error={error} navigate={navigate} />;
 
   const h = data?.headline || {};
