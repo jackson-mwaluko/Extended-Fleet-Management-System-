@@ -1,7 +1,7 @@
 import { useEffect } from 'react';
 import { useAuth } from '../../context/AuthContext.jsx';
 import { useColorMode } from '../../context/ColorModeContext.jsx';
-import { ACTING_COMPANY_KEY } from '../../api/client.js';
+import { api, ACTING_COMPANY_KEY } from '../../api/client.js';
 
 /*
  * Keeps the app theme in sync with whichever company is "in focus":
@@ -17,7 +17,26 @@ import { ACTING_COMPANY_KEY } from '../../api/client.js';
  */
 export default function BrandSync() {
   const { user } = useAuth();
-  const { setCompanyBrand } = useColorMode();
+  const { setCompanyBrand, setAppBrand } = useColorMode();
+
+  // The app-wide default colour (Super Admin controlled, GET /settings) is
+  // company-agnostic, so it is fetched once per session rather than on every
+  // acting-company switch. A company's own branding (below) still overrides it.
+  useEffect(() => {
+    if (!user) { setAppBrand(null); return undefined; }
+    let alive = true;
+    api.get('/settings', { params: { companyId: 'GLOBAL' }, _silent: true })
+      .then(({ data }) => {
+        if (!alive) return;
+        const b = data?.data?.appBrand;
+        setAppBrand(b && (b.primary || b.secondary) ? { primary: b.primary || undefined, secondary: b.secondary || undefined } : null);
+      })
+      .catch(() => { /* keep whatever was cached from the previous session */ });
+    return () => { alive = false; };
+  // Depends on the identity, not the whole user object — the object is
+  // replaced on unrelated profile refreshes, and this fetch has nothing to
+  // gain by re-running for those.
+  }, [user?.id, setAppBrand]);
 
   useEffect(() => {
     if (!user) { setCompanyBrand(null); return undefined; }

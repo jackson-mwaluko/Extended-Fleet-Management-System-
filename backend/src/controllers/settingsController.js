@@ -12,6 +12,9 @@ const DEFAULTS = {
 };
 
 export const EMERGENCY_LIMIT_KEY = 'treasury.emergencyApprovalLimit';
+const APP_BRAND_PRIMARY_KEY = 'app.brandPrimary';
+const APP_BRAND_SECONDARY_KEY = 'app.brandSecondary';
+const HEX_COLOR = /^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/;
 
 // Read a scalar setting safely and fall back to the controller defaults.
 // V31 referenced getSetting() below but the helper was accidentally omitted,
@@ -28,6 +31,20 @@ export async function getMaxAssignments() {
 export async function getEmergencyApprovalLimit() {
   const v = Number(await getSetting(EMERGENCY_LIMIT_KEY));
   return Number.isFinite(v) && v > 0 ? v : 0;
+}
+
+// The app-wide default brand — distinct from a Company's own brandPrimary/
+// brandSecondary. This is the colour every user sees when no company (or a
+// company with no branding of its own) is in focus; a company's own colours
+// still take precedence over it while that company is focused. Stored as a
+// key/value Setting (not a Company column) because it is genuinely global —
+// one value shared by the whole install, not scoped to any tenant.
+export async function getAppBrand() {
+  const [primary, secondary] = await Promise.all([
+    getSetting(APP_BRAND_PRIMARY_KEY),
+    getSetting(APP_BRAND_SECONDARY_KEY),
+  ]);
+  return { primary: primary || null, secondary: secondary || null };
 }
 
 function requestedCompanyId(req) {
@@ -52,11 +69,13 @@ async function assertCompany(companyId) {
 // GET /api/settings — expose the settings the UI needs (any authenticated user)
 export const listSettings = asyncHandler(async (req, res) => {
   const companyId = requestedCompanyId(req);
-  const [maxPerUser, emergencyApprovalLimit, modules, company] = await Promise.all([
+  const [maxPerUser, emergencyApprovalLimit, modules, company, appBrand] = await Promise.all([
     getMaxAssignments(),
     getEmergencyApprovalLimit(),
     getModuleVisibility(companyId),
     companyId ? assertCompany(companyId) : Promise.resolve(null),
+    // Not scoped by companyId — the app brand is the same for every viewer.
+    getAppBrand(),
   ]);
   res.json({
     success: true,
@@ -65,6 +84,7 @@ export const listSettings = asyncHandler(async (req, res) => {
       treasury: { emergencyApprovalLimit },
       modules,
       moduleScope: company ? { type: 'COMPANY', company } : { type: 'GLOBAL', company: null },
+      appBrand,
     },
   });
 });
@@ -117,4 +137,24 @@ export const updateModuleVisibility = asyncHandler(async (req, res) => {
     metadata: { companyId, companyName: company?.name || null, modules },
   });
   res.json({ success: true, data: { modules, moduleScope: company ? { type: 'COMPANY', company } : { type: 'GLOBAL', company: null } } });
+});
+
+// PATCH /api/settings/app-brand — super admin only. Everyone else can only
+// read the effective colour (via GET /settings); a company's own branding
+// (Company.brandPrimary/brandSecondary, managed separately per company) still
+// wins over this while that company is focused.
+export const updateAppBrand = asyncHandler(async (req, res) => {
+  const { primary = null, secondary = null } = req.body;
+  for (const [label, value] of [['primary', primary], ['secondary', secondary]]) {
+    if (value !== null && value !== undefined && value !== '' && !HEX_COLOR.test(value)) {
+      throw ApiError.badRequest(`${label} must be a hex colour like #6366f1, or empty/null to clear it`);
+    }
+  }
+  await prisma.$transaction([
+    prisma.setting.upsert({ where: { key: APP_BRAND_PRIMARY_KEY }, update: { value: primary || '' }, create: { key: APP_BRAND_PRIMARY_KEY, value: primary || '' } }),
+    prisma.setting.upsert({ where: { key: APP_BRAND_SECONDARY_KEY }, update: { value: secondary || '' }, create: { key: APP_BRAND_SECONDARY_KEY, value: secondary || '' } }),
+  ]);
+  const appBrand = { primary: primary || null, secondary: secondary || null };
+  await logActivity({ userId: req.user.id, action: 'UPDATE', entity: 'Setting', entityId: 'app.brand', metadata: appBrand });
+  res.json({ success: true, data: { appBrand } });
 });

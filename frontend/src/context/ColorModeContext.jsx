@@ -6,24 +6,28 @@ import { buildTheme } from '../theme/theme.js';
  * Owns everything visual that the user (or the focused company) can influence:
  *   - light / dark mode
  *   - brand colours   — a company's own colours when you focus on it, otherwise
- *                       the user's personal preference, otherwise the defaults
- *   - text size       — a single scale applied to headings and body text
+ *                       the app-wide default colour set by Super Admin, otherwise
+ *                       the hardcoded design defaults
+ *   - text size       — a single scale applied to headings and body text (a
+ *                       personal, per-browser preference — unrelated to colour)
  *
- * Company branding wins over personal preference, because when you're focused on
- * a company the whole app should look like that company.
+ * Colour is no longer a free-for-all personal preference: only Super Admin can
+ * set the app-wide default (PATCH /settings/app-brand, fetched by BrandSync and
+ * pushed in via setAppBrand), and a company's own branding still wins over it
+ * while that company is focused — the same precedence as before, just with a
+ * real admin-controlled default in place of a local-only one.
  */
 
 const KEYS = {
   mode: 'ioms.mode',
-  primary: 'ioms.theme.primary',
-  secondary: 'ioms.theme.secondary',
   fontScale: 'ioms.theme.fontScale',
   companyBrand: 'ioms.theme.companyBrand', // JSON {primary, secondary} set by the switcher
+  appBrand: 'ioms.theme.appBrand', // JSON {primary, secondary} — cached copy of the server-side app-wide default, for instant paint before BrandSync's fetch lands
 };
 
 const ColorModeContext = createContext({
   mode: 'light', toggle: () => {},
-  prefs: {}, setPrefs: () => {}, setCompanyBrand: () => {},
+  prefs: {}, setPrefs: () => {}, companyBrand: null, setCompanyBrand: () => {}, appBrand: null, setAppBrand: () => {},
 });
 export const useColorMode = () => useContext(ColorModeContext);
 
@@ -39,12 +43,13 @@ const clampFontScale = (value) => {
 export function ColorModeProvider({ children }) {
   const [mode, setMode] = useState(() => read(KEYS.mode, 'light'));
   const [prefs, setPrefsState] = useState(() => ({
-    primary: read(KEYS.primary, ''),
-    secondary: read(KEYS.secondary, ''),
     fontScale: clampFontScale(read(KEYS.fontScale, '1')),
   }));
   const [companyBrand, setCompanyBrandState] = useState(() => {
     try { return JSON.parse(read(KEYS.companyBrand, 'null')) || null; } catch { return null; }
+  });
+  const [appBrand, setAppBrandState] = useState(() => {
+    try { return JSON.parse(read(KEYS.appBrand, 'null')) || null; } catch { return null; }
   });
 
   useEffect(() => {
@@ -56,8 +61,6 @@ export function ColorModeProvider({ children }) {
     setPrefsState((prev) => {
       const next = { ...prev, ...patch, ...(Object.prototype.hasOwnProperty.call(patch, 'fontScale') ? { fontScale: clampFontScale(patch.fontScale) } : {}) };
       try {
-        localStorage.setItem(KEYS.primary, next.primary || '');
-        localStorage.setItem(KEYS.secondary, next.secondary || '');
         localStorage.setItem(KEYS.fontScale, String(clampFontScale(next.fontScale)));
       } catch { /* ignore */ }
       return next;
@@ -73,18 +76,30 @@ export function ColorModeProvider({ children }) {
     } catch { /* ignore */ }
   }, []);
 
+  // Called by BrandSync (on load) and by the Settings page (right after a
+  // Super Admin saves) so every open tab reflects the app-wide colour without
+  // a reload.
+  const setAppBrand = useCallback((brand) => {
+    setAppBrandState(brand);
+    try {
+      if (brand) localStorage.setItem(KEYS.appBrand, JSON.stringify(brand));
+      else localStorage.removeItem(KEYS.appBrand);
+    } catch { /* ignore */ }
+  }, []);
+
   const value = useMemo(() => ({
     mode,
     toggle: () => setMode((m) => (m === 'light' ? 'dark' : 'light')),
-    prefs, setPrefs, companyBrand, setCompanyBrand,
-  }), [mode, prefs, setPrefs, companyBrand, setCompanyBrand]);
+    prefs, setPrefs, companyBrand, setCompanyBrand, appBrand, setAppBrand,
+  }), [mode, prefs, setPrefs, companyBrand, setCompanyBrand, appBrand, setAppBrand]);
 
   const theme = useMemo(() => buildTheme(mode, {
-    // Focused company's brand takes precedence over the personal preference.
-    primary: companyBrand?.primary || prefs.primary,
-    secondary: companyBrand?.secondary || prefs.secondary,
+    // Focused company's own brand wins; otherwise the Super-Admin-set app
+    // default; otherwise buildTheme's hardcoded design colours.
+    primary: companyBrand?.primary || appBrand?.primary,
+    secondary: companyBrand?.secondary || appBrand?.secondary,
     fontScale: prefs.fontScale,
-  }), [mode, prefs, companyBrand]);
+  }), [mode, prefs, companyBrand, appBrand]);
 
   return (
     <ColorModeContext.Provider value={value}>

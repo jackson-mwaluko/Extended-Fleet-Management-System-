@@ -434,6 +434,7 @@ settingsRouter.get('/', settings.listSettings);
 settingsRouter.patch('/assignment', authorize('SUPER_ADMIN'), settings.updateAssignmentSettings);
 settingsRouter.patch('/treasury-emergency', authorize('SUPER_ADMIN'), settings.updateEmergencyLimit);
 settingsRouter.patch('/module-visibility', authorize('SUPER_ADMIN'), settings.updateModuleVisibility);
+settingsRouter.patch('/app-brand', authorize('SUPER_ADMIN'), settings.updateAppBrand);
 router.use('/settings', settingsRouter);
 
 /* Printers & Toner */

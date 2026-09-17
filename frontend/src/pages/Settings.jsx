@@ -52,7 +52,7 @@ const PRESETS = [
 
 export default function Settings() {
   const { toast } = useToast();
-  const { prefs, setPrefs, companyBrand } = useColorMode();
+  const { prefs, setPrefs, companyBrand, setAppBrand } = useColorMode();
   const { user, hasRole, moduleVisibility, refreshModuleVisibility } = useAuth();
   const { can: canFleet, loading: fleetPermsLoading } = useFleetPermissions();
   const [params, setParams] = useSearchParams();
@@ -81,9 +81,11 @@ export default function Settings() {
 
   const [maxPerUser, setMaxPerUser] = useState('');
   const [emergencyLimit, setEmergencyLimit] = useState('');
+  const [appBrandForm, setAppBrandForm] = useState({ primary: '', secondary: '' });
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [savingEmergency, setSavingEmergency] = useState(false);
+  const [savingAppBrand, setSavingAppBrand] = useState(false);
   const [savingModules, setSavingModules] = useState(false);
   const [companies, setCompanies] = useState([]);
   const [moduleCompanyId, setModuleCompanyId] = useState('GLOBAL');
@@ -99,6 +101,7 @@ export default function Settings() {
       const data = settingsRes.data?.data || {};
       setMaxPerUser(String(data.assignment?.maxPerUser ?? 5));
       setEmergencyLimit(String(data.treasury?.emergencyApprovalLimit ?? 0));
+      setAppBrandForm({ primary: data.appBrand?.primary || '', secondary: data.appBrand?.secondary || '' });
       setModuleFlags(Object.fromEntries(MODULE_KEYS.map((key) => [key, data.modules?.[key] !== false])));
       setCompanies(companiesRes.data?.data || []);
     }).catch(() => {}).finally(() => setLoading(false));
@@ -161,6 +164,33 @@ export default function Settings() {
     } catch (e) {
       toast.error(e.response?.data?.message || 'Could not save.');
     } finally { setSavingEmergency(false); }
+  };
+
+  // The app-wide default colour. Only Super Admin can change it (enforced
+  // server-side too — this button is a UI convenience, not the real gate);
+  // everyone else just sees the effect of whatever is saved here, unless the
+  // company they're focused on has its own branding, which still wins.
+  const saveAppBrand = async () => {
+    setSavingAppBrand(true);
+    try {
+      const payload = { primary: appBrandForm.primary || null, secondary: appBrandForm.secondary || null };
+      await api.patch('/settings/app-brand', payload);
+      setAppBrand(payload.primary || payload.secondary ? { primary: payload.primary || undefined, secondary: payload.secondary || undefined } : null);
+      toast.success('App colour updated for everyone.');
+    } catch (e) {
+      toast.error(e.response?.data?.message || 'Could not update the app colour.');
+    } finally { setSavingAppBrand(false); }
+  };
+  const resetAppBrand = async () => {
+    setSavingAppBrand(true);
+    try {
+      await api.patch('/settings/app-brand', { primary: null, secondary: null });
+      setAppBrandForm({ primary: '', secondary: '' });
+      setAppBrand(null);
+      toast.success('App colour reset to system defaults.');
+    } catch (e) {
+      toast.error(e.response?.data?.message || 'Could not reset the app colour.');
+    } finally { setSavingAppBrand(false); }
   };
 
   const enabledModuleCount = MODULE_KEYS.filter((k) => moduleFlags[k] !== false).length;
@@ -304,17 +334,30 @@ export default function Settings() {
 
             {isSuperAdmin && (
               <Grid item xs={12} md={6}>
-                <SettingsSection title="Theme colours" subtitle="Colours when viewing all companies." icon={PaletteIcon}>
+                <SettingsSection
+                  title="App colour"
+                  subtitle="The default colour every user sees, app-wide."
+                  icon={PaletteIcon}
+                  action={<Chip size="small" color="primary" label="Super Admin" />}
+                >
+                  <Alert severity="info" sx={{ mb: 2, borderRadius: 2.5 }}>
+                    This is the whole app's default colour. Only Super Admin can change it — everyone else just sees it, unless the company they're focused on has its own branding (set under Company Branding below), which still overrides it for that company.
+                  </Alert>
                   {companyBrand && (
-                    <Alert severity="info" sx={{ mb: 2, borderRadius: 2.5 }}>
-                      A company is in focus — switch to <Chip size="small" label="All companies" sx={{ mx: 0.5 }} /> to preview these.
+                    <Alert severity="warning" sx={{ mb: 2, borderRadius: 2.5 }}>
+                      A company is in focus — switch to <Chip size="small" label="All companies" sx={{ mx: 0.5 }} /> to preview this.
                     </Alert>
                   )}
                   <Grid container spacing={2}>
-                    <Grid item xs={6}><ColorPick label="Primary" value={prefs.primary || '#6366f1'} onChange={(v) => setPrefs({ primary: v })} /></Grid>
-                    <Grid item xs={6}><ColorPick label="Secondary" value={prefs.secondary || '#f472b6'} onChange={(v) => setPrefs({ secondary: v })} /></Grid>
+                    <Grid item xs={6}><ColorPick label="Primary" value={appBrandForm.primary || '#6366f1'} onChange={(v) => setAppBrandForm((s) => ({ ...s, primary: v }))} /></Grid>
+                    <Grid item xs={6}><ColorPick label="Secondary" value={appBrandForm.secondary || '#f472b6'} onChange={(v) => setAppBrandForm((s) => ({ ...s, secondary: v }))} /></Grid>
                   </Grid>
-                  <Button size="small" variant="outlined" sx={{ mt: 2 }} onClick={() => setPrefs({ primary: '', secondary: '' })}>Reset to system defaults</Button>
+                  <Stack direction="row" spacing={1.5} sx={{ mt: 2 }}>
+                    <Button variant="contained" onClick={saveAppBrand} disabled={savingAppBrand}>
+                      {savingAppBrand ? 'Saving…' : 'Save for everyone'}
+                    </Button>
+                    <Button size="small" variant="outlined" onClick={resetAppBrand} disabled={savingAppBrand}>Reset to system defaults</Button>
+                  </Stack>
                 </SettingsSection>
               </Grid>
             )}
