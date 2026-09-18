@@ -21,6 +21,7 @@ export function ToastProvider({ children }) {
     error: (m) => push(m, 'error'),
     info: (m) => push(m, 'info'),
     warning: (m) => push(m, 'warning'),
+    dismissAll: () => { setQueue([]); setCurrent(null); setOpen(false); },
   }), [push]);
 
   // Pump the queue one toast at a time.
@@ -34,9 +35,18 @@ export function ToastProvider({ children }) {
 
   // Auto-toast on any global API error.
   useEffect(() => {
-    setApiErrorHandler((msg) => push(msg, 'error'));
+    setApiErrorHandler((msg) => {
+      if (typeof window !== 'undefined' && window.location.pathname.includes('/login')) return;
+      push(msg, 'error');
+    });
     return () => setApiErrorHandler(null);
   }, [push]);
+
+  useEffect(() => {
+    const clear = () => { setQueue([]); setCurrent(null); setOpen(false); };
+    window.addEventListener('ioms:clear-toasts', clear);
+    return () => window.removeEventListener('ioms:clear-toasts', clear);
+  }, []);
 
   const handleClose = (_e, reason) => { if (reason !== 'clickaway') setOpen(false); };
 

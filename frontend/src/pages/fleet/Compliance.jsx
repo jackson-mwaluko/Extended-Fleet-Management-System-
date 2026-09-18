@@ -506,12 +506,23 @@ export default function Compliance({ view = 'dashboard' }) {
   // register tabs no longer re-request them via /fleet/compliance/assets,
   // which used to run that identical full-fleet scan a second time on every load.
   const load = useCallback(async()=>{ setLoading(true); try {
+    const silent = { _silent: true };
     const [dash,docs,hist,reqs,typeRows,gates,desk,settings,routeRows]=await Promise.all([
-      api.get('/fleet/compliance/dashboard'), api.get('/fleet/compliance/documents'), api.get('/fleet/compliance/documents/history').catch(()=>({data:{data:[]}})), api.get('/fleet/compliance/requirements'), api.get('/fleet/compliance/types').catch(()=>({data:{data:[]}})), api.get('/fleet/compliance/gate-events',{params:{decision:'BLOCKED',take:20}}).catch(()=>({data:{data:[]}})), api.get('/fleet/compliance/renewal-desk').catch(()=>({data:{data:[]}})), api.get('/fleet/compliance/settings').catch(()=>({data:{data:null}})), api.get('/fleet/routes').catch(()=>({data:{data:[]}})),
+      api.get('/fleet/compliance/dashboard', silent), api.get('/fleet/compliance/documents', silent), api.get('/fleet/compliance/documents/history', silent).catch(()=>({data:{data:[]}})), api.get('/fleet/compliance/requirements', silent), api.get('/fleet/compliance/types', silent).catch(()=>({data:{data:[]}})), api.get('/fleet/compliance/gate-events',{params:{decision:'BLOCKED',take:20}, ...silent}).catch(()=>({data:{data:[]}})), api.get('/fleet/compliance/renewal-desk', silent).catch(()=>({data:{data:[]}})), api.get('/fleet/compliance/settings', silent).catch(()=>({data:{data:null}})), api.get('/fleet/routes', silent).catch(()=>({data:{data:[]}})),
     ]);
     const d = dash.data?.data || null;
     setDashboard(d); setTrucks(d?.trucks||[]); setTrailers(d?.trailers||[]); setDrivers(d?.drivers||[]); setDocuments(docs.data?.data||[]); setDocHistory(hist.data?.data||[]); setRequirements(reqs.data?.data||[]); setTypes(typeRows.data?.data||[]); setGateEvents(gates.data?.data||[]); setRenewalDesk(desk.data?.data||[]); setRoutes(routeRows.data?.data||[]); if(settings.data?.data)setPolicy(settings.data.data);
-  } catch(e){toast.error(e.response?.data?.message||'Could not load Compliance data');} finally{setLoading(false);} },[toast]);
+  } catch(e){
+    const msg = e.response?.data?.message || 'Could not load Compliance data';
+    const code = e.response?.data?.details?.code;
+    if (code === 'NO_COMPANY_REGISTERED' || code === 'FLEET_COMPANY_UNRESOLVED' || /No company is registered|No Fleet company could be resolved/i.test(msg)) {
+      setDashboard((prev) => prev || {
+        needsCompany: true, trucks: [], trailers: [], drivers: [], upcoming: [], topRiskKinds: [], operationReadiness: [],
+        policy: { minimumValidityDays: 30, requireVerifiedDocuments: false },
+        summary: { trucks: 0, trailers: 0, drivers: 0, compliant: 0, expiring: 0, expired: 0, missing: 0, unverified: 0, rejected: 0, compliantPercent: 0, renewalHold30: 0, unverifiedDocuments: 0, overdueDocuments: 0, missingDocuments: 0, due7: 0, due14: 0, due30: 0, due60: 0, due90: 0 },
+      });
+    } else toast.error(msg);
+  } finally{setLoading(false);} },[toast]);
   useEffect(()=>{load();},[load]);
 
   const filtered=useCallback(rows=>rows.filter(row=>{const q=search.trim().toLowerCase(); const match=!q||[row.registrationNumber,row.name,row.make,row.model,row.chassisNumber,row.companyName,row.phone,row.licenceNumber,row.passportNumber,row.coordinatorName].some(v=>String(v||'').toLowerCase().includes(q)); return match&&(!status||row.overallStatus===status);}),[search,status]);
@@ -711,6 +722,11 @@ export default function Compliance({ view = 'dashboard' }) {
   return <Box sx={{ ...pageSx, animation:'iomsFadeUp .28s ease'}}>
     <PageHero title={title[0]} subtitle={COMPACT_HERO_VIEWS.has(activeView)?undefined:title[1]} compact={COMPACT_HERO_VIEWS.has(activeView)} icon={ShieldMoonIcon} action={<Stack direction="row" spacing={1}>{canManage&&ADD_RECORD_VIEWS.has(activeView)&&<Button variant="contained" startIcon={<AddIcon/>} onClick={()=>beginDocument()}>Add record</Button>}<Tooltip title="Refresh"><IconButton aria-label="Refresh compliance command" onClick={load}><RefreshIcon/></IconButton></Tooltip></Stack>}/>
     {loading&&<LinearProgress sx={{mb:1.5,borderRadius:99}}/>}
+    {dashboard?.needsCompany && (
+      <Alert severity="info" sx={{ mb: 1.5 }} action={<Button color="inherit" size="small" onClick={() => nav('/companies')}>Open Companies</Button>}>
+        No company is registered yet. Add a company under Administration → Companies before using Fleet. This message stays inside the system — it is not a login error.
+      </Alert>
+    )}
 
     {activeView==='dashboard'&&dashboard&&<Stack spacing={2}>
       <Card className="ioms-hero" sx={{
@@ -728,8 +744,8 @@ export default function Compliance({ view = 'dashboard' }) {
             <Box sx={{minWidth:0}}>
               <Typography variant="subtitle1" fontWeight={950} lineHeight={1.2}>Fleet compliance status</Typography>
               <Stack direction="row" spacing={0.75} flexWrap="wrap" useFlexGap sx={{mt:0.85}}>
-                <Chip size="small" sx={{bgcolor:t=>alpha(t.palette.common.white,.14),color:'#fff',border:'1px solid',borderColor:t=>alpha(t.palette.common.white,.22),fontWeight:700}} label={`${dashboard.policy.minimumValidityDays}d min dispatch`}/>
-                <Chip size="small" sx={{bgcolor:t=>alpha(t.palette.common.white,.14),color:'#fff',border:'1px solid',borderColor:t=>alpha(t.palette.common.white,.22),fontWeight:700}} label={dashboard.policy.requireVerifiedDocuments?'Verification ON':'Verification monitored'}/>
+                <Chip size="small" sx={{bgcolor:t=>alpha(t.palette.common.white,.14),color:'#fff',border:'1px solid',borderColor:t=>alpha(t.palette.common.white,.22),fontWeight:700}} label={`${dashboard.policy?.minimumValidityDays ?? 30}d min dispatch`}/>
+                <Chip size="small" sx={{bgcolor:t=>alpha(t.palette.common.white,.14),color:'#fff',border:'1px solid',borderColor:t=>alpha(t.palette.common.white,.22),fontWeight:700}} label={dashboard.policy?.requireVerifiedDocuments?'Verification ON':'Verification monitored'}/>
               </Stack>
             </Box>
             <RadialGauge value={dashboard.summary.compliantPercent} size={72} thickness={7} tone="contrast">

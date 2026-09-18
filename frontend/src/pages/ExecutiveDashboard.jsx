@@ -19,6 +19,7 @@ import { useApiData } from '../api/useApiData.js';
 import { useAuth } from '../context/AuthContext.jsx';
 import { useColorMode } from '../context/ColorModeContext.jsx';
 import { moduleForPath } from '../utils/moduleAccess.js';
+import { prefetchRoute } from '../utils/prefetchRoute.js';
 
 /* ============================================================================
    MS · Executive Dashboard — compact neutral surfaces, data-linked actions.
@@ -115,7 +116,8 @@ function StatTile({ icon: Icon, label, value, tone, to, onGo, P, delay = 0, font
     <Box
       component={clickable ? 'button' : 'div'}
       type={clickable ? 'button' : undefined}
-      onClick={clickable ? () => onGo(to) : undefined}
+      onClick={clickable ? () => { prefetchRoute(to); onGo(to); } : undefined}
+      onPointerEnter={clickable ? () => prefetchRoute(to) : undefined}
       sx={{
         ...P.softCard,
         ...(clickable ? P.interactive(color) : {}),
@@ -176,7 +178,8 @@ function ModuleCard({ cfgKey, title, subtitle, health, metrics, to, nav, P, dela
     <Box
       component="button"
       type="button"
-      onClick={() => nav(to)}
+      onClick={() => { prefetchRoute(to); nav(to); }}
+      onPointerEnter={() => prefetchRoute(to)}
       sx={{
         ...P.softCard,
         ...P.interactive(color),
@@ -218,7 +221,7 @@ function ModuleCard({ cfgKey, title, subtitle, health, metrics, to, nav, P, dela
             {...mtr}
             P={P}
             fontScale={fontScale}
-            onClick={(e) => { e.stopPropagation(); nav(to); }}
+            onClick={(e) => { e.stopPropagation(); prefetchRoute(to); nav(to); }}
           />
         ))}
       </Box>

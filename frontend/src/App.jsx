@@ -163,6 +163,8 @@ const FleetQrDetails = lazy(() => import('./pages/fleet/FleetQrDetails.jsx'));
  * single huge bundle that route splitting removed.
  */
 const PREFETCH_ON_IDLE = [
+  () => import('./pages/Dashboard.jsx'),
+  () => import('./pages/ExecutiveDashboard.jsx'),
   () => import('./pages/ConnectedMyDesk.jsx'),
   () => import('./pages/fleet/OperationsControlTower.jsx'),
   () => import('./pages/fleet/Compliance.jsx'),

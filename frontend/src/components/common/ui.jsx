@@ -1,7 +1,9 @@
 import { Box, Card, CardContent, Typography, Chip, Stack, alpha, useTheme, LinearProgress, Dialog, useMediaQuery } from '@mui/material';
+import { useNavigate } from 'react-router-dom';
 import TrendingUpIcon from '@mui/icons-material/TrendingUp';
 import TrendingDownIcon from '@mui/icons-material/TrendingDown';
 import InboxIcon from '@mui/icons-material/Inbox';
+import { prefetchRoute } from '../../utils/prefetchRoute.js';
 
 export function PageHeader({ title, subtitle, action }) {
   return (
@@ -56,18 +58,23 @@ function splitMetricValue(value) {
   return m ? { prefix: m[1], amount: m[2] } : { prefix: null, amount: value };
 }
 
-export function StatCard({ label, value, icon: Icon, color = 'primary', hint, trend, trendLabel, onClick }) {
+export function StatCard({ label, value, icon: Icon, color = 'primary', hint, trend, trendLabel, onClick, to }) {
   const theme = useTheme();
+  const navigate = useNavigate();
   const light = theme.palette.mode === 'light';
   const c = theme.palette[color]?.main || theme.palette.primary.main;
-  const clickable = typeof onClick === 'function';
+  const handleClick = onClick || (to ? () => { prefetchRoute(to); navigate(to); } : undefined);
+  const clickable = typeof handleClick === 'function';
+  const warm = () => { if (to) prefetchRoute(to); };
   const up = typeof trend === 'number' && trend > 0;
   const down = typeof trend === 'number' && trend < 0;
   const { prefix, amount } = splitMetricValue(value);
   return (
     <Card
-      onClick={onClick}
-      onKeyDown={clickable ? (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onClick(); } } : undefined}
+      onClick={handleClick}
+      onPointerEnter={clickable ? warm : undefined}
+      onFocus={clickable ? warm : undefined}
+      onKeyDown={clickable ? (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); handleClick(); } } : undefined}
       tabIndex={clickable ? 0 : undefined}
       role={clickable ? 'button' : undefined}
       aria-label={clickable && typeof label === 'string' ? `${label}: ${value ?? '—'}` : undefined}

@@ -162,6 +162,17 @@ api.interceptors.response.use(
       && /permission|not authoris|not authoriz|forbidden|access to this/i.test(String(msg || ''));
     const isAuthCall = /\/auth\//.test(String(original?.url || ''));
     const isGateway = [502, 503, 504].includes(status);
+    const onLoginPage = typeof window !== 'undefined' && window.location.pathname.includes('/login');
+    const companyCode = error.response?.data?.details?.code;
+    const isUnresolvedCompany = companyCode === 'NO_COMPANY_REGISTERED'
+      || companyCode === 'FLEET_COMPANY_UNRESOLVED'
+      || /No Fleet company could be resolved|No company is registered yet/i.test(String(msg || ''));
+    // Company-resolution is an in-app empty state (especially with zero
+    // companies). Never toast it — fleet pages render an in-page message —
+    // and never leak it onto the public login screen after logout.
+    if (onLoginPage || isUnresolvedCompany) {
+      return Promise.reject(error);
+    }
     if (onApiError && status && status !== 401 && !isPermissionNoise && !isGateway && !isAuthCall && !error.config?._silent) {
       onApiError(msg || 'Something went wrong. Please try again.');
     }

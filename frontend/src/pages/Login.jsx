@@ -1,17 +1,18 @@
 import { useEffect, useState } from 'react';
-import { useNavigate, useLocation } from 'react-router-dom';
-import PersonOutlinedIcon from '@mui/icons-material/PersonOutlined';
+import { Navigate, useNavigate, useLocation } from 'react-router-dom';
+import MailOutlineIcon from '@mui/icons-material/MailOutline';
+import LocalShippingOutlinedIcon from '@mui/icons-material/LocalShippingOutlined';
 import LockOutlinedIcon from '@mui/icons-material/LockOutlined';
 import VisibilityOutlinedIcon from '@mui/icons-material/VisibilityOutlined';
 import VisibilityOffOutlinedIcon from '@mui/icons-material/VisibilityOffOutlined';
 import ErrorOutlineOutlinedIcon from '@mui/icons-material/ErrorOutlineOutlined';
-import ArrowForwardIcon from '@mui/icons-material/ArrowForward';
+import LoginRoundedIcon from '@mui/icons-material/LoginRounded';
 import { useAuth } from '../context/AuthContext.jsx';
 import { api } from '../api/client.js';
 import { useToast } from '../context/ToastContext.jsx';
+import { prefetchHome } from '../utils/prefetchRoute.js';
 import './login.css';
 
-const DEMO_PASSWORD = 'Password123!';
 const REMEMBER_KEY = 'ioms.login.remember';
 
 function loginErrorMessage(err, identifier) {
@@ -21,15 +22,18 @@ function loginErrorMessage(err, identifier) {
     return 'Cannot reach the server. Ensure the backend is running on port 4000.';
   }
   if (status === 429) return apiMessage || 'Too many attempts. Please wait and try again.';
+  if (/prisma\.|Can't reach database|ENOTFOUND|tenant\/user|database server/i.test(String(apiMessage || err.message || ''))) {
+    return 'Cannot reach the database. Sign-in will work once PostgreSQL is connected.';
+  }
   const id = String(identifier || '').trim().toLowerCase();
   if (id === 'admin@ioms.local' || id === 'admin') {
     return 'Use superadmin@ioms.local or your assigned fleet credentials.';
   }
-  return apiMessage || 'Invalid username or password.';
+  return apiMessage || 'Invalid email, truck number, or password.';
 }
 
 export default function Login() {
-  const { login } = useAuth();
+  const { login, user, loading } = useAuth();
   const { toast } = useToast();
   const navigate = useNavigate();
   const location = useLocation();
@@ -39,7 +43,6 @@ export default function Login() {
   const [identifier, setIdentifier] = useState(() => localStorage.getItem(REMEMBER_KEY) || '');
   const [password, setPassword] = useState('');
   const [showPass, setShowPass] = useState(false);
-  const [remember, setRemember] = useState(() => !!localStorage.getItem(REMEMBER_KEY));
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const [forgotOpen, setForgotOpen] = useState(false);
@@ -49,9 +52,16 @@ export default function Login() {
   useEffect(() => {
     document.documentElement.style.overflow = 'hidden';
     document.body.style.overflow = 'hidden';
+    prefetchHome();
+    const link = document.createElement('link');
+    link.rel = 'preload';
+    link.as = 'image';
+    link.href = '/login-sky.jpg';
+    document.head.appendChild(link);
     return () => {
       document.documentElement.style.overflow = '';
       document.body.style.overflow = '';
+      link.remove();
     };
   }, []);
 
@@ -63,24 +73,18 @@ export default function Login() {
 
   const submit = async (e) => {
     e.preventDefault();
+    if (busy) return;
     setError('');
     setBusy(true);
+    prefetchHome();
     try {
-      if (remember) localStorage.setItem(REMEMBER_KEY, identifier);
-      else localStorage.removeItem(REMEMBER_KEY);
+      if (identifier) localStorage.setItem(REMEMBER_KEY, identifier);
       await login(identifier, password);
       navigate(from, { replace: true });
     } catch (err) {
       setError(loginErrorMessage(err, identifier));
-    } finally {
       setBusy(false);
     }
-  };
-
-  const quickDemo = (user) => {
-    setIdentifier(user);
-    setPassword(DEMO_PASSWORD);
-    setRemember(false);
   };
 
   const sendReset = async () => {
@@ -96,34 +100,41 @@ export default function Login() {
     }
   };
 
+  if (!loading && user) return <Navigate to={from} replace />;
+
   return (
     <div className="fleet-login">
+      <div className="fleet-login__sky" aria-hidden="true" />
+      <div className="fleet-login__veil" aria-hidden="true" />
+
       <main className="fleet-login__center">
-        <div className="fleet-login__shell">
-          <div className="fleet-login__brand">
-            <div className="fleet-login__logo" aria-hidden="true">SSN</div>
-            <div className="fleet-login__brand-text">
-              <strong>SSN (T) LIMITED</strong>
-              <span>Intelligent Fleet Operations</span>
-            </div>
+        <p className="fleet-login__product">
+          <span>Fleet Management</span>
+          <span>System</span>
+        </p>
+        <div className="fleet-login__stack">
+          <div className="fleet-login__badge" aria-hidden="true">
+            <LoginRoundedIcon sx={{ fontSize: 30 }} />
           </div>
 
-          <div className="fleet-login__welcome">
-            <h1>Welcome back.</h1>
-          </div>
-
-          {error && (
-            <div className="fleet-login__error" role="alert">
-              <ErrorOutlineOutlinedIcon sx={{ fontSize: 18, flexShrink: 0, mt: 0.1 }} />
-              <span>{error}</span>
+          <div className="fleet-login__shell">
+            <div className="fleet-login__welcome">
+              <h1>Sign in</h1>
+              <p className="fleet-login__sub">
+                Staff use email. Drivers sign in with their truck registration.
+              </p>
             </div>
-          )}
 
-          <form className="fleet-login__form" onSubmit={submit} noValidate>
-            <div className="fleet-login__field">
-              <label htmlFor="fleet-username">Email or username</label>
+            {error && (
+              <div className="fleet-login__error" role="alert">
+                <ErrorOutlineOutlinedIcon sx={{ fontSize: 18, flexShrink: 0, mt: 0.1 }} />
+                <span>{error}</span>
+              </div>
+            )}
+
+            <form className="fleet-login__form" onSubmit={submit} noValidate>
               <div className="fleet-login__input-wrap">
-                <PersonOutlinedIcon />
+                {identifier && !identifier.includes('@') ? <LocalShippingOutlinedIcon /> : <MailOutlineIcon />}
                 <input
                   id="fleet-username"
                   type="text"
@@ -133,13 +144,11 @@ export default function Login() {
                   autoFocus
                   value={identifier}
                   onChange={(e) => setIdentifier(e.target.value)}
-                  placeholder="Enter your email or username"
+                  placeholder="Email or truck number"
+                  aria-label="Email or truck number"
                 />
               </div>
-            </div>
 
-            <div className="fleet-login__field">
-              <label htmlFor="fleet-password">Password</label>
               <div className="fleet-login__input-wrap">
                 <LockOutlinedIcon />
                 <input
@@ -150,7 +159,8 @@ export default function Login() {
                   required
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
-                  placeholder="Enter your password"
+                  placeholder="Password"
+                  aria-label="Password"
                 />
                 <button
                   type="button"
@@ -161,46 +171,23 @@ export default function Login() {
                   {showPass ? <VisibilityOffOutlinedIcon sx={{ fontSize: 20 }} /> : <VisibilityOutlinedIcon sx={{ fontSize: 20 }} />}
                 </button>
               </div>
-            </div>
 
-            <div className="fleet-login__row">
-              <label className="fleet-login__remember">
-                <input type="checkbox" checked={remember} onChange={(e) => setRemember(e.target.checked)} />
-                Remember me
-              </label>
-              <button
-                type="button"
-                className="fleet-login__link"
-                onClick={() => { setForgotEmail(identifier.includes('@') ? identifier : ''); setForgotOpen(true); }}
-              >
-                Forgot password?
+              <div className="fleet-login__row">
+                <button
+                  type="button"
+                  className="fleet-login__link"
+                  onClick={() => { setForgotEmail(identifier.includes('@') ? identifier : ''); setForgotOpen(true); }}
+                >
+                  Forgot password?
+                </button>
+              </div>
+
+              <button type="submit" className="fleet-login__submit" disabled={busy}>
+                {busy ? <span className="fleet-login__spinner" aria-hidden="true" /> : null}
+                {busy ? 'Signing in…' : 'Get Started'}
               </button>
-            </div>
-
-            <button type="submit" className="fleet-login__submit" disabled={busy}>
-              {busy ? 'Signing in…' : (
-                <>
-                  Sign in
-                  <ArrowForwardIcon sx={{ fontSize: 18 }} />
-                </>
-              )}
-            </button>
-          </form>
-
-          <p className="fleet-login__secure">256-bit encrypted · Secure access</p>
-
-          <div className="fleet-login__demo">
-            Demo:&nbsp;
-            <button type="button" onClick={() => quickDemo('superadmin@ioms.local')}>superadmin@ioms.local</button>
-            &nbsp;·&nbsp;
-            <button type="button" onClick={() => quickDemo('T123ABC')}>Driver T123ABC</button>
-            &nbsp;·&nbsp;{DEMO_PASSWORD}
+            </form>
           </div>
-
-          <footer className="fleet-login__footer">
-            <span className="fleet-login__footer-label">Need assistance?</span>
-            <button type="button" className="fleet-login__support">Contact support</button>
-          </footer>
         </div>
       </main>
 
@@ -210,12 +197,12 @@ export default function Login() {
             <h3 id="forgot-title">Reset password</h3>
             <p>Enter your email address and we will send you a reset link.</p>
             <div className="fleet-login__input-wrap">
-              <PersonOutlinedIcon />
+              <MailOutlineIcon />
               <input
                 type="email"
                 value={forgotEmail}
                 onChange={(e) => setForgotEmail(e.target.value)}
-                placeholder="Email address"
+                placeholder="Email"
                 autoFocus
               />
             </div>

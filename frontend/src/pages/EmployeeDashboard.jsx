@@ -15,6 +15,7 @@ import AttachFileIcon from '@mui/icons-material/AttachFile';
 import DownloadIcon from '@mui/icons-material/Download';
 import InsertDriveFileIcon from '@mui/icons-material/InsertDriveFileOutlined';
 import { api, downloadFile } from '../api/client.js';
+import { useApiData } from '../api/useApiData.js';
 import { StatCard, StatusChip, EmptyState } from '../components/common/ui.jsx';
 import { AttachmentThumb, AttachmentLightbox, isPreviewable } from '../components/common/AttachmentPreview.jsx';
 import { useAuth } from '../context/AuthContext.jsx';
@@ -35,44 +36,41 @@ export default function EmployeeDashboard() {
   const hasOperationalReporting = ['ict', 'fleet', 'workshop', 'sheq'].some((key) => moduleVisibility?.[key] !== false);
   const controlRole = ['TRANSPORT_MANAGER', 'OPERATIONS_MANAGER'].includes(user?.role);
   const reportAreas = reportingAreasForModules(moduleVisibility);
-  const [data, setData] = useState(null);
-  const [loading, setLoading] = useState(true);
+  const { data, loading, merge } = useApiData('/dashboard/me');
   const [docsFor, setDocsFor] = useState(null);
   const [preview, setPreview] = useState(null);
 
   useEffect(() => {
+    if (!hasOperationalReporting && !ictEnabled) return undefined;
+    let cancelled = false;
+    const safe = (promise, fallback) => promise.then((value) => value).catch(() => fallback);
     (async () => {
-      try {
-        const safe = (promise, fallback) => promise.then((value) => value).catch(() => fallback);
-        const [dashboard, reports, legacy] = await Promise.all([
-          safe(api.get('/dashboard/me'), { data: { data: { cards: {}, assignments: [], requests: [] } } }),
-          hasOperationalReporting ? safe(api.get('/sheq/reports', { params: { scope: 'mine', areas: reportAreas.join(',') } }), { data: { data: [] } }) : Promise.resolve({ data: { data: [] } }),
-          ictEnabled ? safe(api.get('/tickets', { params: { scope: 'mine', limit: 100 } }), { data: { data: [] } }) : Promise.resolve({ data: { data: [] } }),
-        ]);
-        const serviceIssues = (reports.data.data || []).map((r) => ({
-          id: r.id, number: r.reportNumber, title: r.categoryLabel || r.description,
-          status: r.status, createdAt: r.createdAt, serviceArea: r.serviceArea, source: 'REPORT',
-        }));
-        const legacyIssues = (legacy.data.data || []).map((t) => ({
-          id: t.id, number: t.ticketNo, title: t.subject, status: t.status,
-          createdAt: t.createdAt, serviceArea: 'ICT', source: 'LEGACY_ICT',
-        }));
-        const reportedIssues = [...serviceIssues, ...legacyIssues]
-          .sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
-        const closed = new Set(['RESOLVED', 'CLOSED', 'REJECTED', 'CANCELLED']);
-        setData({
-          ...dashboard.data.data,
-          reportedIssues,
-          issueSummary: {
-            open: reportedIssues.filter((r) => !closed.has(r.status)).length,
-            resolved: reportedIssues.filter((r) => ['RESOLVED', 'CLOSED'].includes(r.status)).length,
-          },
-        });
-      } finally {
-        setLoading(false);
-      }
+      const [reports, legacy] = await Promise.all([
+        hasOperationalReporting ? safe(api.get('/sheq/reports', { params: { scope: 'mine', areas: reportAreas.join(',') } }), { data: { data: [] } }) : Promise.resolve({ data: { data: [] } }),
+        ictEnabled ? safe(api.get('/tickets', { params: { scope: 'mine', limit: 100 } }), { data: { data: [] } }) : Promise.resolve({ data: { data: [] } }),
+      ]);
+      if (cancelled) return;
+      const serviceIssues = (reports.data.data || []).map((r) => ({
+        id: r.id, number: r.reportNumber, title: r.categoryLabel || r.description,
+        status: r.status, createdAt: r.createdAt, serviceArea: r.serviceArea, source: 'REPORT',
+      }));
+      const legacyIssues = (legacy.data.data || []).map((t) => ({
+        id: t.id, number: t.ticketNo, title: t.subject, status: t.status,
+        createdAt: t.createdAt, serviceArea: 'ICT', source: 'LEGACY_ICT',
+      }));
+      const reportedIssues = [...serviceIssues, ...legacyIssues]
+        .sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
+      const closed = new Set(['RESOLVED', 'CLOSED', 'REJECTED', 'CANCELLED']);
+      merge({
+        reportedIssues,
+        issueSummary: {
+          open: reportedIssues.filter((r) => !closed.has(r.status)).length,
+          resolved: reportedIssues.filter((r) => ['RESOLVED', 'CLOSED'].includes(r.status)).length,
+        },
+      });
     })();
-  }, [ictEnabled, hasOperationalReporting, reportAreas.join(',')]);
+    return () => { cancelled = true; };
+  }, [ictEnabled, hasOperationalReporting, reportAreas.join(','), merge]);
 
   const hour = new Date().getHours();
   const greeting = hour < 12 ? 'Good morning' : hour < 18 ? 'Good afternoon' : 'Good evening';

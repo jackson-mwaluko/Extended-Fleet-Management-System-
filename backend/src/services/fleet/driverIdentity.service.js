@@ -38,6 +38,46 @@ export function normalizeDriverUsername(value = '') {
     .slice(0, 40);
 }
 
+function compactTruckToken(value = '') {
+  return String(value).toUpperCase().replace(/[^A-Z0-9]/g, '');
+}
+
+/**
+ * Resolve a driver login when the typed value is a truck registration rather
+ * than the synced username. Spaces and hyphens are ignored so "T 123 ABC"
+ * matches a vehicle stored as "T-123-ABC".
+ */
+export async function findDriverAccountByTruckNumber(identifier) {
+  const compact = compactTruckToken(identifier);
+  if (compact.length < 3) return null;
+  const prefix = compact.slice(0, 3);
+  const vehicles = await prisma.vehicle.findMany({
+    where: {
+      deletedAt: null,
+      assignedDriverId: { not: null },
+      registrationNumber: { contains: prefix, mode: 'insensitive' },
+    },
+    select: { registrationNumber: true, assignedDriverId: true },
+    take: 80,
+  });
+  const match = vehicles.find((row) => compactTruckToken(row.registrationNumber) === compact);
+  if (!match?.assignedDriverId) return null;
+  const driver = await prisma.driverProfile.findUnique({
+    where: { id: match.assignedDriverId },
+    select: { employeeId: true, deletedAt: true },
+  });
+  if (!driver || driver.deletedAt || !driver.employeeId) return null;
+  const employee = await prisma.employee.findFirst({
+    where: { id: driver.employeeId, deletedAt: null },
+    select: { userId: true },
+  });
+  if (!employee?.userId) return null;
+  return prisma.user.findUnique({
+    where: { id: employee.userId },
+    select: { id: true, isActive: true, accountExpiresAt: true, passwordHash: true, role: true },
+  });
+}
+
 export function generateFleetTemporaryPassword() {
   const body = crypto.randomBytes(8).toString('base64url').slice(0, 10);
   return `${body}A1!`;

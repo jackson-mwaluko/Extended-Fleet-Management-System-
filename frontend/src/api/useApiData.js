@@ -22,6 +22,25 @@ const MAX_ENTRIES = 200;
 
 export function clearApiCache() { store.clear(); }
 
+/** Drop a payload into the GET cache so the next mount paints immediately. */
+export function primeApiCache(url, value, params = null) {
+  writeCache(keyFor(url, params ? JSON.stringify(params) : ''), value);
+}
+
+/** Fetch in the background and cache. Safe to fire-and-forget after login. */
+export function prefetchApi(url, params = null) {
+  const paramKey = params ? JSON.stringify(params) : '';
+  const key = keyFor(url, paramKey);
+  if (store.has(key)) return Promise.resolve(store.get(key).value);
+  return api.get(url, { params: params || undefined, _silent: true })
+    .then((res) => {
+      const value = res.data?.data ?? null;
+      writeCache(key, value);
+      return value;
+    })
+    .catch(() => undefined);
+}
+
 const keyFor = (url, paramKey) => `${getActingCompany() || 'ALL'}|${url}|${paramKey}`;
 
 function writeCache(key, value) {

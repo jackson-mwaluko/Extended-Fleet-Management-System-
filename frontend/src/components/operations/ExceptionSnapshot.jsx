@@ -14,7 +14,7 @@ import { MiniStatTile } from '../common/ui.jsx';
 
 export default function ExceptionSnapshot({ compact = false }) {
   const navigate = useNavigate(); const theme = useTheme(); const [data, setData] = useState(null); const { lang } = useI18n();
-  useEffect(() => { api.get('/operations/desk', { params: { touch: 0 } }).then(r => setData(r.data?.data || {})).catch(() => setData({ summary: {} })); }, []);
+  useEffect(() => { api.get('/operations/desk', { params: { touch: 0 }, _silent: true }).then(r => setData(r.data?.data || {})).catch(() => setData({ summary: {} })); }, []);
   if (!data) return <Skeleton variant="rounded" height={compact ? 62 : 150} sx={{ mb: 2.5, borderRadius: 4 }} />;
   const s = data.summary || {};
   const openDesk = () => navigate('/my-desk');

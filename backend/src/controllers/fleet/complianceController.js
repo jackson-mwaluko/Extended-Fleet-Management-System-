@@ -20,6 +20,10 @@ import {
 import { resolveDriverProfileId } from '../../services/fleet/dailyUpdate.service.js';
 import { activeTemporaryAssignmentsForCoordinator, activeOutgoingAssignmentsForCoordinator } from '../../services/fleet/responsibility.service.js';
 
+async function optionalCompanyId(req) {
+  return resolveFleetCompanyId(req, { required: false });
+}
+
 const pretty = (value) => String(value || '').replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
 const formatDate = (value) => value ? new Date(value).toLocaleDateString('en-GB') : '—';
 const userLabel = (u) => u ? [u.firstName, u.lastName].filter(Boolean).join(' ').trim() || u.username || u.email || 'User' : '—';
@@ -179,7 +183,13 @@ export const documentHistory = asyncHandler(async (req, res) => {
 });
 
 export const expirySummary = asyncHandler(async (req, res) => {
-  const companyId = await resolveFleetCompanyId(req);
+  const companyId = await resolveFleetCompanyId(req, { required: false });
+  if (!companyId) {
+    return res.json({
+      success: true,
+      data: { totalAssets: 0, compliant: 0, expiring: 0, expired: 0, missing: 0, blocking: 0, needsCompany: true },
+    });
+  }
   const [trucks, trailers, drivers] = await Promise.all([
     buildComplianceAssetRows({ companyId, ownerType: 'VEHICLE' }),
     buildComplianceAssetRows({ companyId, ownerType: 'TRAILER' }),
@@ -201,7 +211,24 @@ export const expirySummary = asyncHandler(async (req, res) => {
 // the full-fleet compliance scan below is cached, keyed on the viewer and the
 // resolved company. `?fresh=1` (the Refresh button) bypasses the cache.
 export const dashboard = asyncHandler(async (req, res) => {
-  const companyId = await resolveFleetCompanyId(req);
+  const companyId = await resolveFleetCompanyId(req, { required: false });
+  if (!companyId) {
+    return res.json({
+      success: true,
+      data: {
+        trucks: [], trailers: [], drivers: [],
+        policy: { minimumValidityDays: 30, requireVerifiedDocuments: false, alertDays: '90,60,30,14,7,1' },
+        summary: {
+          trucks: 0, trailers: 0, drivers: 0, assets: 0,
+          compliant: 0, expiring: 0, expired: 0, missing: 0, unverified: 0, rejected: 0, blocked: 0, renewalHold30: 0,
+          compliantPercent: 100, expiringPercent: 0, expiredPercent: 0, missingPercent: 0, unverifiedPercent: 0, blockedPercent: 0, renewalHold30Percent: 0,
+          due7: 0, due14: 0, due30: 0, due60: 0, due90: 0, overdueDocuments: 0, missingDocuments: 0, unverifiedDocuments: 0, rejectedDocuments: 0,
+        },
+        upcoming: [], missing: [], unverified: [], rejected: [], operationReadiness: [], topRiskKinds: [],
+        needsCompany: true,
+      },
+    });
+  }
   const fresh = req.query?.fresh === '1' || req.query?.fresh === 'true';
   const data = fresh
     ? await buildComplianceDashboard(companyId)
@@ -384,7 +411,8 @@ export const tripGatePreview = asyncHandler(async (req, res) => {
 });
 
 export const gateEvents = asyncHandler(async (req, res) => {
-  const companyId = await resolveFleetCompanyId(req);
+  const companyId = await optionalCompanyId(req);
+  if (!companyId) return res.json({ success: true, data: [] });
   const rows = await prisma.fleetComplianceGateEvent.findMany({
     where: { companyId, ...(req.query.decision ? { decision: String(req.query.decision).toUpperCase() } : {}) },
     orderBy: { createdAt: 'desc' }, take: Math.min(500, Math.max(1, Number(req.query.take || 100))),
@@ -393,7 +421,8 @@ export const gateEvents = asyncHandler(async (req, res) => {
 });
 
 export const listAssets = asyncHandler(async (req, res) => {
-  const companyId = await resolveFleetCompanyId(req);
+  const companyId = await optionalCompanyId(req);
+  if (!companyId) return res.json({ success: true, data: [] });
   const ownerType = String(req.query.ownerType || 'VEHICLE').toUpperCase();
   if (!['VEHICLE', 'TRAILER', 'DRIVER'].includes(ownerType)) throw ApiError.badRequest('ownerType must be VEHICLE, TRAILER or DRIVER');
   const rows = ownerType === 'DRIVER'
@@ -452,7 +481,16 @@ export const updateAssetProfile = asyncHandler(async (req, res) => {
 });
 
 export const getComplianceSettings = asyncHandler(async (req, res) => {
-  const companyId = await resolveFleetCompanyId(req);
+  const companyId = await optionalCompanyId(req);
+  if (!companyId) {
+    return res.json({
+      success: true,
+      data: {
+        companyId: null, alertDays: '90,60,30,14,7,1',
+        dispatchMinValidityDays: 30, requireVerifiedDocuments: false, needsCompany: true,
+      },
+    });
+  }
   const setting = await prisma.fleetSetting.findUnique({ where: { companyId } }).catch(() => null);
   res.json({ success: true, data: {
     companyId, alertDays: setting?.complianceAlertDays || '90,60,30,14,7,1',
@@ -474,7 +512,8 @@ export const saveComplianceSettings = asyncHandler(async (req, res) => {
 });
 
 export const renewalDesk = asyncHandler(async (req, res) => {
-  const companyId = await resolveFleetCompanyId(req);
+  const companyId = await optionalCompanyId(req);
+  if (!companyId) return res.json({ success: true, data: [] });
   const rows = await prisma.operationalActionRequest.findMany({
     where: { companyId, targetModule: 'COMPLIANCE', actionCode: { in: ['COMPLIANCE_RENEWAL', 'COMPLIANCE_VERIFICATION'] }, status: { notIn: ['VERIFIED','CANCELLED'] } },
     orderBy: [{ dueAt: 'asc' }, { createdAt: 'desc' }], take: 500,
@@ -485,13 +524,15 @@ export const renewalDesk = asyncHandler(async (req, res) => {
 });
 
 export const listRequirements = asyncHandler(async (req, res) => {
-  const companyId = await resolveFleetCompanyId(req);
+  const companyId = await optionalCompanyId(req);
+  if (!companyId) return res.json({ success: true, data: [] });
   const rows = await ensureDefaultRequirements(companyId, req.user.id);
   res.json({ success: true, data: rows.map((r) => ({ ...r, typeCode: complianceTypeCode(r), displayLabel: r.label || COMPLIANCE_LABELS[complianceTypeCode(r)] || complianceTypeLabel(r) })) });
 });
 
 export const listComplianceTypes = asyncHandler(async (req, res) => {
-  const companyId = await resolveFleetCompanyId(req);
+  const companyId = await optionalCompanyId(req);
+  if (!companyId) return res.json({ success: true, data: [] });
   await ensureDefaultComplianceTypes(companyId, req.user.id);
   const rows = await prisma.fleetComplianceType.findMany({ where: { companyId }, orderBy: [{ isActive: 'desc' }, { sortOrder: 'asc' }, { label: 'asc' }] });
   res.json({ success: true, data: rows.map((r) => ({ ...r, owners: ownerScopes(r.appliesTo) })) });

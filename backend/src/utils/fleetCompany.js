@@ -52,8 +52,21 @@ async function computeFleetCompanyId(req, { vehicleId = null, driverId = null, r
   }
 
   if (!companyId) {
-    if (required) throw ApiError.badRequest('No Fleet company could be resolved. Select a company and try again.');
-    return null;
+    if (!required) return null;
+    const registered = await prisma.company.findFirst({
+      where: { isActive: true, deletedAt: null },
+      select: { id: true },
+    });
+    // With zero companies there is nothing to select. Callers that need a
+    // company for a write still get a 400; GET dashboards should pass
+    // required:false and render an empty register instead of this toast.
+    if (!registered) {
+      throw ApiError.badRequest(
+        'No company is registered yet. Add a company in Settings before using Fleet.',
+        { code: 'NO_COMPANY_REGISTERED' },
+      );
+    }
+    throw ApiError.badRequest('No Fleet company could be resolved. Select a company and try again.', { code: 'FLEET_COMPANY_UNRESOLVED' });
   }
   if (!(await canAccessFleetCompany(req.user, companyId))) throw ApiError.forbidden('No fleet access to this company');
   return companyId;

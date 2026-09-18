@@ -3,7 +3,7 @@ import { api, setAccessToken, requestRefresh, saveRefreshToken, clearRefreshToke
 import { clearFleetPermissionCache } from '../utils/fleetPermissions.js';
 import { clearTreasuryPermissionCache } from '../utils/treasuryPermissions.js';
 import { clearPayrollPermissionCache } from '../utils/payrollPermissions.js';
-import { clearApiCache } from '../api/useApiData.js';
+import { clearApiCache, prefetchApi } from '../api/useApiData.js';
 
 const AuthContext = createContext(null);
 const DEFAULT_MODULE_VISIBILITY = { fleet: true, compliance: true, workshop: true, sheq: true, ict: true, peoplePayroll: true, treasury: true, governance: true };
@@ -57,7 +57,7 @@ export function AuthProvider({ children }) {
     clearPayrollPermissionCache();
     // Nothing the previous session cached may survive into this one.
     clearApiCache();
-    const { data } = await api.post('/auth/login', { email, password }, { _silent: true });
+    const { data } = await api.post('/auth/login', { email, identifier: email, password }, { _silent: true });
     setAccessToken(data.data.accessToken);
     if (data.data.refreshToken) saveRefreshToken(data.data.refreshToken);
 
@@ -75,6 +75,14 @@ export function AuthProvider({ children }) {
     const focusRequest = syncActingCompanyFocus();
     const moduleRequest = refreshModuleVisibility();
     setUser(signedInUser);
+    const role = signedInUser?.role;
+    if (['SUPER_ADMIN', 'GCEO', 'GCFO', 'GENERAL_MANAGER'].includes(role)) {
+      void prefetchApi('/dashboard/executive');
+    } else if (role === 'TRANSPORT_COORDINATOR') {
+      void prefetchApi('/fleet/my-fleet');
+    } else if (role !== 'DRIVER') {
+      void prefetchApi('/dashboard/me');
+    }
     void api.get('/auth/me', { _silent: true })
       .then((me) => {
         const completeUser = me.data?.data;
@@ -101,6 +109,7 @@ export function AuthProvider({ children }) {
     clearApiCache();
     setUser(null);
     setModuleVisibility(DEFAULT_MODULE_VISIBILITY);
+    try { window.dispatchEvent(new Event('ioms:clear-toasts')); } catch { /* ignore */ }
   }, []);
 
   // Merge in fresh fields after a profile edit / avatar change, without a full reload.

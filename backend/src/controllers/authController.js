@@ -15,7 +15,7 @@ import { resolveUserPermissions, resolveCompanyAccess } from '../services/access
 import { listAuthorities } from '../services/access/authority.service.js';
 import { effectiveLanguage } from '../config/i18n.js';
 import { withDatabaseReadRetry } from '../utils/databaseRetry.js';
-import { ensureDriverProfileForUser, departmentIdForRole } from '../services/fleet/driverIdentity.service.js';
+import { ensureDriverProfileForUser, departmentIdForRole, findDriverAccountByTruckNumber } from '../services/fleet/driverIdentity.service.js';
 
 // One source of truth for the refresh cookie, so set and clear always match.
 // (A mismatched clearCookie silently leaves a stale cookie behind.)
@@ -130,12 +130,17 @@ export const login = asyncHandler(async (req, res) => {
   // per included relation, and against a remote database those were three
   // round trips spent before the password had even been checked — they shape
   // the response, not the decision, so they are fetched later and in parallel.
-  const account = await prisma.user.findFirst({
+  let account = await prisma.user.findFirst({
     where: isEmail
       ? { email: { equals: identifier, mode: 'insensitive' } }
       : { username: { equals: identifier, mode: 'insensitive' } },
     select: { id: true, isActive: true, accountExpiresAt: true, passwordHash: true, role: true },
   });
+  // Drivers sign in with the truck registration. If the username was not
+  // synced, fall back to the vehicle assigned to their driver profile.
+  if (!account && !isEmail) {
+    account = await findDriverAccountByTruckNumber(identifier);
+  }
   if (!account || !account.isActive) { recordFailure(identifier); throw ApiError.unauthorized('Invalid credentials'); }
   if (account.accountExpiresAt && account.accountExpiresAt < new Date()) throw ApiError.unauthorized('This account has expired. Contact your administrator.');
 

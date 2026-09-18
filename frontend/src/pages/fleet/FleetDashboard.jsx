@@ -13,26 +13,25 @@ import BuildIcon from '@mui/icons-material/BuildOutlined';
 import AssessmentIcon from '@mui/icons-material/AssessmentOutlined';
 import ArrowForwardIcon from '@mui/icons-material/ArrowForward';
 import { api } from '../../api/client.js';
+import { useApiData } from '../../api/useApiData.js';
 import { StatCard } from '../../components/common/ui.jsx';
 import { pageSx, PageHero, softCard } from './_ui.jsx';
+import { prefetchRoute } from '../../utils/prefetchRoute.js';
 
 const COLORS = ['#6366f1', '#34d399', '#fbbf24', '#fb7185', '#a78bfa', '#22d3ee'];
 
 export default function FleetDashboard() {
   const navigate = useNavigate();
-  const [data, setData] = useState(null);
-  const [loading, setLoading] = useState(true);
+  const { data, loading } = useApiData('/fleet/dashboard');
   const [tcCapacity, setTcCapacity] = useState([]);
 
   useEffect(() => {
-    Promise.all([
-      api.get('/fleet/dashboard'),
-      api.get('/fleet/coordinators/capacity', { _silent: true }).catch(() => ({ data: { data: [] } })),
-    ]).then(([dashboard, capacity]) => {
-      setData(dashboard.data?.data || null);
-      setTcCapacity(capacity.data?.data || []);
-    }).catch(() => setData(null)).finally(() => setLoading(false));
+    api.get('/fleet/coordinators/capacity', { _silent: true })
+      .then((capacity) => setTcCapacity(capacity.data?.data || []))
+      .catch(() => setTcCapacity([]));
   }, []);
+
+  const go = (path) => () => navigate(path);
 
   if (loading) {
     return (
@@ -64,9 +63,9 @@ export default function FleetDashboard() {
 
   const quickLinks = (
     <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
-      <Button size="small" startIcon={<DashboardIcon fontSize="small" />} endIcon={<ArrowForwardIcon fontSize="small" />} onClick={() => navigate('/fleet/control-centre')}>Control centre</Button>
-      <Button size="small" startIcon={<QrCodeScannerIcon fontSize="small" />} endIcon={<ArrowForwardIcon fontSize="small" />} onClick={() => navigate('/fleet/qr-scanner')}>Scan QR</Button>
-      <Button size="small" startIcon={<AssessmentIcon fontSize="small" />} endIcon={<ArrowForwardIcon fontSize="small" />} onClick={() => navigate('/fleet/reports')}>Reports</Button>
+      <Button size="small" startIcon={<DashboardIcon fontSize="small" />} endIcon={<ArrowForwardIcon fontSize="small" />} onPointerEnter={() => prefetchRoute('/fleet/control-centre')} onClick={() => navigate('/fleet/control-centre')}>Control centre</Button>
+      <Button size="small" startIcon={<QrCodeScannerIcon fontSize="small" />} endIcon={<ArrowForwardIcon fontSize="small" />} onPointerEnter={() => prefetchRoute('/fleet/qr-scanner')} onClick={() => navigate('/fleet/qr-scanner')}>Scan QR</Button>
+      <Button size="small" startIcon={<AssessmentIcon fontSize="small" />} endIcon={<ArrowForwardIcon fontSize="small" />} onPointerEnter={() => prefetchRoute('/fleet/reports')} onClick={() => navigate('/fleet/reports')}>Reports</Button>
     </Stack>
   );
 
@@ -75,10 +74,10 @@ export default function FleetDashboard() {
       <PageHero title="Fleet Dashboard" icon={DashboardIcon} action={quickLinks} />
 
       <Grid container spacing={2}>
-        <Grid item xs={6} md={3}><StatCard icon={LocalShippingIcon} color="primary" label="Total trucks" value={v.total ?? 0} hint={`${v.available ?? 0} available`} onClick={() => navigate('/fleet/vehicles')} /></Grid>
-        <Grid item xs={6} md={3}><StatCard icon={RouteIcon} color="info" label="Active trips" value={t.active ?? 0} hint={`${t.offered ?? 0} offered`} onClick={() => navigate('/fleet/trips')} /></Grid>
-        <Grid item xs={6} md={3}><StatCard icon={PersonIcon} color="secondary" label="Drivers on trip" value={d.onTrip ?? 0} hint={`${d.available ?? 0} available`} onClick={() => navigate('/fleet/drivers')} /></Grid>
-        <Grid item xs={6} md={3}><StatCard icon={TaskAltIcon} color="success" label="Completed trips" value={t.completed ?? 0} hint={`${t.delayed ?? 0} delayed`} onClick={() => navigate('/fleet/trips')} /></Grid>
+        <Grid item xs={6} md={3}><StatCard icon={LocalShippingIcon} color="primary" label="Total trucks" value={v.total ?? 0} hint={`${v.available ?? 0} available`} to="/fleet/vehicles" onClick={go('/fleet/vehicles')} /></Grid>
+        <Grid item xs={6} md={3}><StatCard icon={RouteIcon} color="info" label="Active trips" value={t.active ?? 0} hint={`${t.offered ?? 0} offered`} to="/fleet/trips" onClick={go('/fleet/trips')} /></Grid>
+        <Grid item xs={6} md={3}><StatCard icon={PersonIcon} color="secondary" label="Drivers on trip" value={d.onTrip ?? 0} hint={`${d.available ?? 0} available`} to="/fleet/drivers" onClick={go('/fleet/drivers')} /></Grid>
+        <Grid item xs={6} md={3}><StatCard icon={TaskAltIcon} color="success" label="Completed trips" value={t.completed ?? 0} hint={`${t.delayed ?? 0} delayed`} to="/fleet/trips" onClick={go('/fleet/trips')} /></Grid>
       </Grid>
 
       <Card sx={{ ...softCard, mt: 2.5 }}>

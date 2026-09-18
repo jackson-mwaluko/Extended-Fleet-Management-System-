@@ -7,9 +7,9 @@ vi.mock('../src/config/prisma.js', () => ({
   default: {
     user: { findFirst: vi.fn(), findUnique: vi.fn(), update: vi.fn() },
     refreshToken: { updateMany: vi.fn() },
-    employee: { findUnique: vi.fn() },
+    employee: { findUnique: vi.fn(), findFirst: vi.fn() },
     driverProfile: { findUnique: vi.fn() },
-    vehicle: { findFirst: vi.fn(), findUnique: vi.fn() },
+    vehicle: { findFirst: vi.fn(), findUnique: vi.fn(), findMany: vi.fn() },
     fleetAccessGrant: { findFirst: vi.fn(), create: vi.fn(), update: vi.fn() },
   },
 }));
@@ -25,6 +25,12 @@ describe('driver authentication and operational role bundles', () => {
   it('normalizes a Tanzania truck registration into a login username', () => {
     expect(normalizeDriverUsername(' t 123 abc ')).toBe('T123ABC');
     expect(normalizeDriverUsername('T-456 XYZ')).toBe('T-456XYZ');
+  });
+
+  it('exports a truck-number fallback for driver login', async () => {
+    const { findDriverAccountByTruckNumber } = await import('../src/services/fleet/driverIdentity.service.js');
+    expect(typeof findDriverAccountByTruckNumber).toBe('function');
+    await expect(findDriverAccountByTruckNumber('ab')).resolves.toBeNull();
   });
 
   it('creates a temporary password that meets the forced-change minimum', () => {
