@@ -49,7 +49,7 @@ const ownerIdField = (ownerType) => ({ VEHICLE: 'vehicleId', TRAILER: 'trailerId
 // clearer headings below.
 const TRUCK_COMPLIANCE_IMPORT_SPEC = [
   { key: 'sn', header: 'S/N', example: 1, note: 'Optional serial number; ignored by IOMS.' },
-  { key: 'registrationNumber', header: 'TRUCKS NO', required: true, example: 'T123ABC', aliases: ['TRUCK NO', 'TRUCK NUMBER', 'REGISTRATION', 'REGISTRATION NUMBER'], note: 'Must already exist in the Fleet Register. Registration is normalized before matching.' },
+  { key: 'registrationNumber', header: 'TRUCKS NO', required: true, example: 'T123ABC', aliases: ['TRUCK NO', 'TRUCK NUMBER', 'REGISTRATION', 'REGISTRATION NUMBER'], note: 'Matched to the selected operating company. If the truck is not yet in the Fleet Register, it is created there.' },
   { key: 'insuranceExpiry', header: 'INSURANCE EXP', example: '2027-08-31', aliases: ['INSURANCE', 'INSURANCE EXPIRY'], note: 'Expiry date. Blank leaves the existing compliance record unchanged.' },
   { key: 'latraExpiry', header: 'LATRA EXP', example: '2027-04-30', aliases: ['LATRA', 'LATRA EXPIRY'], note: 'LATRA expiry date.' },
   { key: 'comesaExpiry', header: 'COMESA', example: '2027-02-28', aliases: ['COMESA EXP', 'COMESA EXPIRY'], note: 'COMESA expiry date.' },
@@ -57,13 +57,13 @@ const TRUCK_COMPLIANCE_IMPORT_SPEC = [
   { key: 'safetyStickerExpiry', header: 'SAFETY STICKER', example: '2027-05-31', aliases: ['SEFTY STICKER', 'SAFETY STICKER EXP', 'SEFTY STICKER EXP'], note: 'Safety inspection/sticker expiry date.' },
   { key: 'remarks', header: 'REMARKS', example: 'All documents verified', note: 'Compliance remarks stored on the truck profile.' },
   { key: 'status', header: 'STATUS', example: 'COMPLIANT', note: 'Ignored on import. IOMS calculates status automatically from required records and expiry dates.' },
-  { key: 'companyName', header: 'COMPANY NAME', example: 'SSN Group', aliases: ['COMPANY'], note: 'Optional validation field. If supplied it must match the selected company.' },
+  { key: 'companyName', header: 'COMPANY NAME', example: 'SIX CONTINENTAL TRADING LTD', aliases: ['COMPANY'], note: 'Purchasing or legal owner. Optional. Does not have to match the selected operating company — trucks still import into the company currently selected in IOMS.' },
   { key: 'chassisNumber', header: 'CHASSIS NO', example: 'LZZ1CLSD0MA123456', aliases: ['CHASSIS NUMBER', 'VIN'], note: 'Optional. If supplied, duplicate chassis protection across trucks and trailers is enforced.' },
 ];
 
 const TRAILER_COMPLIANCE_IMPORT_SPEC = [
   { key: 'sn', header: 'S/N', example: 1, note: 'Optional serial number; ignored by IOMS.' },
-  { key: 'registrationNumber', header: 'TRAILER NO', required: true, example: 'TRL101AA', aliases: ['TRAILER NUMBER', 'REGISTRATION', 'REGISTRATION NUMBER'], note: 'Must already exist in the Fleet Register. Registration is normalized before matching.' },
+  { key: 'registrationNumber', header: 'TRAILER NO', required: true, example: 'TRL101AA', aliases: ['TRAILER NUMBER', 'REGISTRATION', 'REGISTRATION NUMBER'], note: 'Matched to the selected operating company. If the trailer is not yet in the Fleet Register, it is created there.' },
   { key: 'insuranceExpiry', header: 'INSURANCE EXP', example: '2027-08-31', aliases: ['INSURANCE', 'INSURANCE EXPIRY'], note: 'Insurance expiry date.' },
   { key: 'make', header: 'MAKE', example: 'Afrit', note: 'Optional trailer make. Updates the Fleet trailer record when supplied.' },
   { key: 'firstRegistrationDate', header: 'FIRST REGISTRATION', example: '2021-04-10', aliases: ['FIRST REGISTRATION DATE'], note: 'Optional first registration date.' },
@@ -76,7 +76,7 @@ const TRAILER_COMPLIANCE_IMPORT_SPEC = [
   { key: 'chassisNumber', header: 'CHASSIS NO', example: 'TRLCHASSIS123456', aliases: ['CHASSIS NUMBER', 'VIN'], note: 'Optional. Duplicate chassis protection across trucks and trailers is enforced.' },
   { key: 'remarks', header: 'REMARKS', example: 'Cross-border trailer', note: 'Compliance remarks stored on the trailer profile.' },
   { key: 'status', header: 'STATUS', example: 'COMPLIANT', note: 'Ignored on import. IOMS calculates status automatically.' },
-  { key: 'companyName', header: 'COMPANY NAME', example: 'SSN Group', aliases: ['COMPANY'], note: 'Optional validation field. If supplied it must match the selected company.' },
+  { key: 'companyName', header: 'COMPANY NAME', example: 'SIX FREIGHT COMPANY LTD', aliases: ['COMPANY'], note: 'Purchasing or legal owner. Optional. Does not have to match the selected operating company — trailers still import into the company currently selected in IOMS.' },
 ];
 
 const IMPORT_KIND_FIELDS = {
@@ -89,11 +89,54 @@ const IMPORT_KIND_FIELDS = {
   safetyStickerExpiry: 'SAFETY_STICKER',
 };
 
+function isPlaceholderDate(value) {
+  const token = String(value || '').trim().toLowerCase();
+  if (!token) return true;
+  return /^(n\/?a|n\.a\.|nil|none|null|empty|-|—|–|not\s*paid|unpaid|pending|tbd|due|awaiting|not\s*available)$/i.test(token);
+}
+
 function dateValue(value, label = 'date') {
-  if (!value) return null;
-  const d = value instanceof Date ? value : new Date(String(value).trim());
-  if (Number.isNaN(d.getTime())) throw ApiError.badRequest(`Invalid ${label}: ${value}. Use YYYY-MM-DD.`);
-  return d;
+  if (value == null || value === '') return null;
+  if (value instanceof Date) return Number.isNaN(value.getTime()) ? null : value;
+  const raw = String(value).trim();
+  if (isPlaceholderDate(raw)) return null;
+  if (/^\d+(\.\d+)?$/.test(raw)) {
+    const serial = Number(raw);
+    if (serial > 20000 && serial < 80000) {
+      const excel = new Date(Math.round((serial - 25569) * 86400 * 1000));
+      if (!Number.isNaN(excel.getTime())) return excel;
+    }
+  }
+  const parsed = new Date(raw);
+  if (!Number.isNaN(parsed.getTime())) return parsed;
+  const dmy = raw.match(/^(\d{1,2})[/-](\d{1,2})[/-](\d{2,4})$/);
+  if (dmy) {
+    const day = Number(dmy[1]);
+    const month = Number(dmy[2]);
+    const year = Number(dmy[3].length === 2 ? `20${dmy[3]}` : dmy[3]);
+    const local = new Date(year, month - 1, day);
+    if (!Number.isNaN(local.getTime())) return local;
+  }
+  return null;
+}
+
+async function chassisKeyIfAvailable({ companyId, chassisNumber, assetType, assetId = null, tx = prisma }) {
+  const chassisKey = normalizeFleetIdentifier(chassisNumber);
+  if (!chassisKey) return { chassisKey: null, conflictLabel: null };
+  const conflict = await tx.fleetAssetIdentity.findFirst({
+    where: {
+      companyId,
+      identifierKind: 'CHASSIS',
+      identifierKey: chassisKey,
+      ...(assetId ? { NOT: { assetType, assetId } } : {}),
+    },
+  });
+  if (!conflict) return { chassisKey, conflictLabel: null };
+  const existing = conflict.assetType === 'TRAILER'
+    ? await tx.trailer.findUnique({ where: { id: conflict.assetId }, select: { registrationNumber: true } }).catch(() => null)
+    : await tx.vehicle.findUnique({ where: { id: conflict.assetId }, select: { registrationNumber: true } }).catch(() => null);
+  const kind = conflict.assetType === 'TRAILER' ? 'trailer' : 'truck';
+  return { chassisKey: null, conflictLabel: existing?.registrationNumber ? `${kind} ${existing.registrationNumber}` : `another ${kind}` };
 }
 
 const sameCalendarDate = (a, b) => {
@@ -447,7 +490,7 @@ export const getAssetCompliance = asyncHandler(async (req, res) => {
     }),
   ]);
   let current = history.filter((d) => d.isCurrent);
-  let publicAsset = { ...asset, ownerType, companyName: company?.name || '' };
+  let publicAsset = { ...asset, ownerType, companyName: asset.ownerName || company?.name || '' };
   if (ownerType === 'DRIVER') {
     // Reuse the same driver-compliance builder used by dispatch eligibility so
     // the detail page and the journey gate always agree.
@@ -633,17 +676,26 @@ function importExpiryAliases(requirement) {
 async function complianceAssetByRegistration(companyId, ownerType, registrationNumber) {
   const identifierKey = normalizeFleetIdentifier(registrationNumber);
   if (!identifierKey) return null;
+  const expectedType = ownerType === 'TRAILER' ? 'TRAILER' : 'VEHICLE';
   const identity = await prisma.fleetAssetIdentity.findUnique({
     where: { companyId_identifierKind_identifierKey: { companyId, identifierKind: 'REGISTRATION', identifierKey } },
   }).catch(() => null);
-  if (!identity) return null;
-  const expectedType = ownerType === 'TRAILER' ? 'TRAILER' : 'VEHICLE';
-  if (identity.assetType !== expectedType) {
-    throw ApiError.conflict(`${registrationNumber} is registered as a ${identity.assetType === 'TRAILER' ? 'trailer' : 'truck'}, not a ${ownerType === 'TRAILER' ? 'trailer' : 'truck'}.`);
+  if (identity) {
+    if (identity.assetType !== expectedType) {
+      throw ApiError.conflict(`${registrationNumber} is registered as a ${identity.assetType === 'TRAILER' ? 'trailer' : 'truck'}, not a ${ownerType === 'TRAILER' ? 'trailer' : 'truck'}.`);
+    }
+    const indexed = ownerType === 'TRAILER'
+      ? await prisma.trailer.findFirst({ where: { id: identity.assetId, companyId, deletedAt: null } })
+      : await prisma.vehicle.findFirst({ where: { id: identity.assetId, companyId, deletedAt: null } });
+    if (indexed) return indexed;
   }
-  return ownerType === 'TRAILER'
-    ? prisma.trailer.findFirst({ where: { id: identity.assetId, companyId, deletedAt: null } })
-    : prisma.vehicle.findFirst({ where: { id: identity.assetId, companyId, deletedAt: null } });
+  const model = ownerType === 'TRAILER' ? prisma.trailer : prisma.vehicle;
+  const candidates = await model.findMany({
+    where: { companyId, deletedAt: null },
+    select: { id: true, registrationNumber: true },
+  });
+  const match = candidates.find((row) => normalizeFleetIdentifier(row.registrationNumber) === identifierKey);
+  return match ? model.findFirst({ where: { id: match.id, deletedAt: null } }) : null;
 }
 
 async function complianceImportSpec(companyId, ownerType, actorId = null) {
@@ -669,12 +721,12 @@ async function complianceImportSpec(companyId, ownerType, actorId = null) {
   }));
   const tail = ownerType === 'DRIVER' ? [
     { key: 'remarks', header: 'Remarks', width: 14, example: 'Checked' },
-    { key: 'companyName', header: 'Company', width: 12, example: 'SSN Group', aliases: ['COMPANY NAME', 'COMPANY'] },
+    { key: 'companyName', header: 'Company', width: 18, example: 'SIX CONTINENTAL TRADING LTD', aliases: ['COMPANY NAME', 'COMPANY'], note: 'Purchasing or legal owner. Does not have to match the selected operating company.' },
   ] : [
     { key: 'chassisNumber', header: 'Chassis', width: 14, example: 'LZZ1CLSD0MA123456', aliases: ['CHASSIS NO', 'CHASSIS NUMBER', 'VIN'] },
     { key: 'remarks', header: 'Remarks', width: 14, example: 'Checked' },
     { key: 'status', header: 'Status', width: 10, example: 'COMPLIANT', aliases: ['STATUS'] },
-    { key: 'companyName', header: 'Company', width: 12, example: 'SSN Group', aliases: ['COMPANY NAME', 'COMPANY'] },
+    { key: 'companyName', header: 'Company', width: 18, example: 'SIX CONTINENTAL TRADING LTD', aliases: ['COMPANY NAME', 'COMPANY'], note: 'Purchasing or legal owner. Does not have to match the selected operating company.' },
   ];
   return { spec: [...base, ...dynamic, ...tail], requirements };
 }
@@ -704,19 +756,14 @@ export const importRegister = asyncHandler(async (req, res) => {
   const { spec, requirements } = await complianceImportSpec(companyId, ownerType, req.user.id);
   const { rows, errors } = await parseSheetRows(req.file.buffer, spec);
   if (!rows.length && !errors.length) throw ApiError.badRequest('The compliance spreadsheet has no data rows');
-  const company = await prisma.company.findUnique({ where: { id: companyId }, select: { name: true } });
   const requirementByKind = new Map(requirements.map((r) => [complianceTypeCode(r), r]));
-  const results = { updated: 0, documents: 0, unchanged: 0, skipped: 0, errors: [...errors] };
+  const results = { updated: 0, documents: 0, unchanged: 0, skipped: 0, errors: [...errors], warnings: [] };
 
   for (const row of rows) {
     const registrationNumber = ownerType === 'DRIVER' ? '' : normalizeFleetIdentifier(row.registrationNumber);
     if (ownerType !== 'DRIVER' && !registrationNumber) { results.skipped += 1; results.errors.push(`Row ${row.__row}: missing registration number`); continue; }
     if (ownerType === 'DRIVER' && !String(row.driverRef || '').trim()) { results.skipped += 1; results.errors.push(`Row ${row.__row}: missing driver reference`); continue; }
-    if (row.companyName && company?.name && String(row.companyName).trim().toLowerCase() !== String(company.name).trim().toLowerCase()) {
-      results.skipped += 1;
-      results.errors.push(`Row ${row.__row}: company "${row.companyName}" does not match selected company "${company.name}"`);
-      continue;
-    }
+    const buyingCompany = String(row.companyName || '').trim();
 
     try {
       let asset;
@@ -728,7 +775,38 @@ export const importRegister = asyncHandler(async (req, res) => {
         asset = await prisma.driverProfile.findUnique({ where: { id: hit.id } });
       } else {
         asset = await complianceAssetByRegistration(companyId, ownerType, registrationNumber);
-        if (!asset) throw ApiError.notFound(`${ownerType === 'TRAILER' ? 'Trailer' : 'Truck'} ${registrationNumber} is not in the Fleet Register`);
+        if (!asset) {
+          const assetType = ownerType === 'TRAILER' ? 'TRAILER' : 'VEHICLE';
+          const { chassisKey, conflictLabel } = await chassisKeyIfAvailable({
+            companyId, chassisNumber: row.chassisNumber, assetType,
+          });
+          if (conflictLabel) {
+            results.warnings.push(`Row ${row.__row}: chassis ${row.chassisNumber} already belongs to ${conflictLabel} — imported without changing chassis`);
+          }
+          const createdData = {
+            companyId,
+            registrationNumber,
+            ownerName: buyingCompany || null,
+            chassisNumber: chassisKey,
+            createdById: req.user.id,
+            updatedById: req.user.id,
+          };
+          if (ownerType === 'TRAILER') {
+            asset = await prisma.trailer.create({
+              data: {
+                ...createdData,
+                make: String(row.make || '').trim() || null,
+                firstRegistrationDate: dateValue(row.firstRegistrationDate, 'first registration date'),
+              },
+            });
+          } else {
+            asset = await prisma.vehicle.create({ data: createdData });
+          }
+          await syncFleetAssetIdentity({
+            companyId, assetType, assetId: asset.id,
+            registrationNumber: asset.registrationNumber, chassisNumber: chassisKey,
+          });
+        }
       }
 
       const outcome = await prisma.$transaction(async (tx) => {
@@ -737,12 +815,26 @@ export const importRegister = asyncHandler(async (req, res) => {
         if (ownerType !== 'DRIVER' && row.remarks) { profileData.complianceRemarks = String(row.remarks).trim(); profileChanged = profileData.complianceRemarks !== (asset.complianceRemarks || ''); }
         if (ownerType === 'TRAILER' && row.make) { profileData.make = String(row.make).trim(); profileChanged = profileChanged || profileData.make !== (asset.make || ''); }
         if (ownerType === 'TRAILER' && row.firstRegistrationDate) {
-          profileData.firstRegistrationDate = dateValue(row.firstRegistrationDate, 'first registration date');
-          profileChanged = profileChanged || !sameCalendarDate(profileData.firstRegistrationDate, asset.firstRegistrationDate);
+          const firstReg = dateValue(row.firstRegistrationDate, 'first registration date');
+          if (firstReg) {
+            profileData.firstRegistrationDate = firstReg;
+            profileChanged = profileChanged || !sameCalendarDate(firstReg, asset.firstRegistrationDate);
+          }
+        }
+        if (ownerType !== 'DRIVER' && buyingCompany) {
+          profileData.ownerName = buyingCompany;
+          profileChanged = profileChanged || buyingCompany !== (asset.ownerName || '');
         }
         if (ownerType !== 'DRIVER' && row.chassisNumber) {
-          profileData.chassisNumber = normalizeFleetIdentifier(row.chassisNumber);
-          profileChanged = profileChanged || profileData.chassisNumber !== normalizeFleetIdentifier(asset.chassisNumber);
+          const { chassisKey, conflictLabel } = await chassisKeyIfAvailable({
+            companyId, chassisNumber: row.chassisNumber, assetType: ownerType === 'TRAILER' ? 'TRAILER' : 'VEHICLE', assetId: asset.id, tx,
+          });
+          if (conflictLabel) {
+            results.warnings.push(`Row ${row.__row}: chassis ${row.chassisNumber} already belongs to ${conflictLabel} — compliance imported without changing chassis`);
+          } else if (chassisKey) {
+            profileData.chassisNumber = chassisKey;
+            profileChanged = profileChanged || chassisKey !== normalizeFleetIdentifier(asset.chassisNumber);
+          }
         }
 
         let updatedAsset = asset;
@@ -750,7 +842,7 @@ export const importRegister = asyncHandler(async (req, res) => {
           updatedAsset = ownerType === 'TRAILER'
             ? await tx.trailer.update({ where: { id: asset.id }, data: profileData })
             : await tx.vehicle.update({ where: { id: asset.id }, data: profileData });
-          if (row.chassisNumber) {
+          if (row.chassisNumber && profileData.chassisNumber) {
             await syncFleetAssetIdentity({
               companyId, assetType: ownerType, assetId: asset.id,
               registrationNumber: updatedAsset.registrationNumber, chassisNumber: updatedAsset.chassisNumber, tx,
@@ -765,6 +857,12 @@ export const importRegister = asyncHandler(async (req, res) => {
           const raw = row[`doc_${typeCode}`];
           if (!raw) continue;
           const expiryDate = dateValue(raw, `${requirement.label || complianceTypeLabel(requirement)} expiry`);
+          if (!expiryDate) {
+            if (!isPlaceholderDate(raw)) {
+              results.warnings.push(`Row ${row.__row}: ignored ${requirement.label || typeCode} value "${raw}" — use YYYY-MM-DD`);
+            }
+            continue;
+          }
           const aliases = kindAliases(typeCode);
           const current = await tx.complianceDocument.findFirst({
             where: { companyId, ownerType, [ownerIdField(ownerType)]: asset.id, typeCode: { in: aliases }, isCurrent: true },

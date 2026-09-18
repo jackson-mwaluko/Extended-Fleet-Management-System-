@@ -172,7 +172,7 @@ function ComplianceImportCard({ ownerType, icon: Icon, tone, reqCount, onDone, t
           </Box>
         </Stack>
         <Stack spacing={0.3}>
-          {['Dates: YYYY-MM-DD', 'Blank cells leave data unchanged', 'Re-download template after type changes'].map((tip) => (
+          {['Dates: YYYY-MM-DD', 'Blank or “not paid” leaves that expiry unchanged', 'Company is the buying owner, not the operating company', 'Re-download template after type changes'].map((tip) => (
             <Typography key={tip} variant="caption" color="text.secondary" sx={{ fontSize: 10.5, lineHeight: 1.35 }}>{tip}</Typography>
           ))}
         </Stack>

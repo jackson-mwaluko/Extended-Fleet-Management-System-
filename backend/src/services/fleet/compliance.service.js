@@ -341,7 +341,7 @@ export async function buildComplianceAssetRows({ companyId, ownerType, search = 
     ownerName: asset.ownerName,
     assignedVehicleId: asset.assignedVehicleId || null,
     companyId,
-    companyName: company?.name || '',
+    companyName: asset.ownerName || company?.name || '',
     ...summarizeAssetCompliance({ requirements: reqs, docs: docsBy.get(asset.id) || [], defaultAlertDays: setting?.complianceAlertDays, requireVerifiedDocuments: !!setting?.complianceRequireVerifiedDocuments }),
   }));
   return status ? rows.filter((r) => r.overallStatus === status) : rows;
