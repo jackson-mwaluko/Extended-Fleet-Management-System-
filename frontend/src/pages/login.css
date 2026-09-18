@@ -68,10 +68,6 @@
   text-shadow: 0 1px 0 rgba(255, 255, 255, 0.7), 0 10px 24px rgba(15, 39, 68, 0.18);
 }
 
-.fleet-login__product span {
-  display: block;
-}
-
 @keyframes fleetCardIn {
   from { opacity: 0; transform: translateY(18px) scale(0.985); }
   to { opacity: 1; transform: none; }

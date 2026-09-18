@@ -108,10 +108,7 @@ export default function Login() {
       <div className="fleet-login__veil" aria-hidden="true" />
 
       <main className="fleet-login__center">
-        <p className="fleet-login__product">
-          <span>Fleet Management</span>
-          <span>System</span>
-        </p>
+        <p className="fleet-login__product">Management System</p>
         <div className="fleet-login__stack">
           <div className="fleet-login__badge" aria-hidden="true">
             <LoginRoundedIcon sx={{ fontSize: 30 }} />
