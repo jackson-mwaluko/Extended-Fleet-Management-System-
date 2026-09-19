@@ -373,6 +373,20 @@ export const importSets = asyncHandler(async (req, res) => {
   const { rows, errors } = await resolveRows(req, SET_SPEC);
   if (!rows.length && !errors.length) throw ApiError.badRequest('The sheet has no data rows to import');
 
+  // A large Complete Set import can take minutes (each row is several
+  // sequential DB round trips: match/create truck, trailer, driver, hook,
+  // documents). Rather than hold one silent request open the whole time —
+  // which some intermediary proxy or the browser can drop as "idle", losing
+  // all feedback while the backend keeps writing in the background — stream
+  // newline-delimited JSON progress events as rows complete. The browser
+  // (FleetBulkImport.jsx) reads this incrementally and shows a live counter.
+  res.setHeader('Content-Type', 'application/x-ndjson');
+  res.setHeader('Cache-Control', 'no-cache');
+  res.setHeader('X-Accel-Buffering', 'no');
+  res.flushHeaders?.();
+  const send = (event) => { try { res.write(`${JSON.stringify(event)}\n`); } catch { /* client gone — keep processing so data is still saved */ } };
+  send({ type: 'start', total: rows.length });
+
   const results = {
     rowsProcessed: 0,
     trucksCreated: 0, trucksMatched: 0, trucksUpdated: 0, truckFieldsUpdated: 0,
@@ -396,6 +410,7 @@ export const importSets = asyncHandler(async (req, res) => {
   };
   const warn = (r, message) => results.warnings.push(`Row ${r.__row}: ${message}`);
 
+  try {
   for (const r of rows) {
     results.rowsProcessed++;
     if (!r.truckRegistration) {
@@ -637,10 +652,16 @@ export const importSets = asyncHandler(async (req, res) => {
       results.skipped++;
       results.errors.push(`Row ${r.__row} (${truckRegistration || r.truckRegistration}): ${e.message || 'could not update Complete Set'}`);
     }
+    send({ type: 'progress', processed: results.rowsProcessed, total: rows.length });
   }
 
   await logActivity({ userId: req.user.id, action: 'IMPORT', entity: 'FleetSet', metadata: results, ipAddress: req.ip });
-  res.json({ success: true, data: results });
+  send({ type: 'done', data: results });
+  } catch (e) {
+    send({ type: 'error', message: e.message || 'Import failed unexpectedly', data: results });
+  } finally {
+    res.end();
+  }
 });
 
 // ── Bulk drivers ─────────────────────────────────────────────────────────────

@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   Button, Dialog, DialogTitle, DialogContent, DialogActions, Stack, Typography, Alert,
   List, ListItem, ListItemText, Box, LinearProgress, Chip, Card, alpha,
@@ -7,8 +7,77 @@ import UploadFileIcon from '@mui/icons-material/UploadFileOutlined';
 import DescriptionIcon from '@mui/icons-material/DescriptionOutlined';
 import CloudUploadIcon from '@mui/icons-material/CloudUploadOutlined';
 import CheckCircleIcon from '@mui/icons-material/CheckCircleOutline';
-import { api } from '../../api/client.js';
+import { api, baseURL, getAccessToken, getActingCompany, requestRefresh, setAccessToken } from '../../api/client.js';
 import { useToast } from '../../context/ToastContext.jsx';
+
+// Builds the auth/company headers a plain `fetch` needs, since it bypasses the
+// axios instance's request interceptor.
+function authHeaders() {
+  const headers = {};
+  const token = getAccessToken();
+  if (token) headers.Authorization = `Bearer ${token}`;
+  const acting = getActingCompany();
+  if (acting && acting !== 'ALL') headers['X-Acting-Company'] = acting;
+  return headers;
+}
+
+// Uploads via `fetch` (not axios) so the response body can be read as a stream:
+// large imports (backend\src\controllers\fleet\importExportController.js
+// `importSets`) emit newline-delimited progress events instead of staying
+// silent for minutes, which is what was making the dialog look like it had
+// "lost" the upload while it kept running server-side. Endpoints that still
+// reply with one plain JSON body (`{ success, data }`) work too — the single
+// line is parsed the same way, just without intermediate progress events.
+async function streamImport(importUrl, file, onProgress, retried = false) {
+  const fd = new FormData();
+  fd.append('file', file);
+  const res = await fetch(`${baseURL}${importUrl}`, { method: 'POST', body: fd, headers: authHeaders(), credentials: 'include' });
+
+  if (res.status === 401 && !retried) {
+    const newToken = await requestRefresh();
+    setAccessToken(newToken);
+    return streamImport(importUrl, file, onProgress, true);
+  }
+  if (!res.ok) {
+    let message = `Import failed (${res.status})`;
+    try { const body = await res.json(); message = body?.message || message; } catch { /* not JSON */ }
+    throw new Error(message);
+  }
+
+  let finalData = null;
+  let finalError = null;
+  const applyLine = (line) => {
+    if (!line.trim()) return;
+    let msg;
+    try { msg = JSON.parse(line); } catch { return; }
+    if (msg.type === 'start' || msg.type === 'progress') onProgress({ processed: msg.processed || 0, total: msg.total });
+    else if (msg.type === 'done') finalData = msg.data;
+    else if (msg.type === 'error') { finalData = msg.data || null; finalError = msg.message; }
+    else if (msg.success !== undefined) finalData = msg.data; // non-streaming endpoints
+  };
+
+  if (res.body?.getReader) {
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = '';
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      let idx;
+      while ((idx = buffer.indexOf('\n')) >= 0) {
+        applyLine(buffer.slice(0, idx));
+        buffer = buffer.slice(idx + 1);
+      }
+    }
+    applyLine(buffer);
+  } else {
+    applyLine(await res.text());
+  }
+
+  if (finalError) throw Object.assign(new Error(finalError), { data: finalData });
+  return finalData;
+}
 
 async function downloadBlob(url, fallbackName) {
   const res = await api.get(url, { responseType: 'blob' });
@@ -52,26 +121,32 @@ export default function FleetBulkImport({
   const fileRef = useRef(null);
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [progress, setProgress] = useState(null);
   const [result, setResult] = useState(null);
+
+  // Large imports can run for minutes — warn before an accidental tab close.
+  useEffect(() => {
+    if (!busy) return;
+    const onBeforeUnload = (e) => { e.preventDefault(); e.returnValue = ''; };
+    window.addEventListener('beforeunload', onBeforeUnload);
+    return () => window.removeEventListener('beforeunload', onBeforeUnload);
+  }, [busy]);
 
   const grab = async (url, name) => { try { await downloadBlob(url, name); } catch { toast.error('Download failed'); } };
 
   const doImport = async (file) => {
     if (!file) return;
-    setBusy(true); setResult(null);
+    setBusy(true); setResult(null); setProgress(null);
     try {
-      const fd = new FormData();
-      fd.append('file', file);
-      const { data } = await api.post(importUrl, fd, { headers: { 'Content-Type': 'multipart/form-data' }, _silent: true });
-      setResult(data.data);
-      const total = Object.entries(data.data || {}).filter(([k]) => !['errors', 'warnings', 'skipped'].includes(k)).reduce((s, [, v]) => s + (Number(v) || 0), 0);
+      const data = await streamImport(importUrl, file, setProgress);
+      setResult(data || {});
+      const total = Object.entries(data || {}).filter(([k]) => !['errors', 'warnings', 'skipped'].includes(k)).reduce((s, [, v]) => s + (Number(v) || 0), 0);
       if (total > 0) toast.success('Import complete'); else toast.warning('Nothing was imported — check the errors below');
       onDone?.();
     } catch (e) {
-      const d = e.response?.data;
-      setResult(d?.data || { skipped: 0, errors: [d?.message || 'Import failed'] });
-      toast.error(d?.message || 'Import failed');
-    } finally { setBusy(false); if (fileRef.current) fileRef.current.value = ''; }
+      setResult(e.data || { skipped: 0, errors: [e.message || 'Import failed'] });
+      toast.error(e.message || 'Import failed');
+    } finally { setBusy(false); setProgress(null); if (fileRef.current) fileRef.current.value = ''; }
   };
 
   const openDialog = () => { setResult(null); setOpen(true); };
@@ -129,9 +204,19 @@ export default function FleetBulkImport({
 
           <input ref={fileRef} type="file" accept=".xlsx,.xls,.csv" hidden onChange={(e) => doImport(e.target.files?.[0])} />
           <Button variant="contained" color={color} startIcon={<UploadFileIcon />} disabled={busy} onClick={() => fileRef.current?.click()} fullWidth size="large">
-            {busy ? 'Uploading…' : 'Choose spreadsheet & import'}
+            {busy ? (progress?.total ? `Processing ${progress.processed} of ${progress.total}…` : 'Uploading…') : 'Choose spreadsheet & import'}
           </Button>
-          {busy && <LinearProgress sx={{ mt: 2 }} />}
+          {busy && (
+            <Box sx={{ mt: 2 }}>
+              <LinearProgress
+                variant={progress?.total ? 'determinate' : 'indeterminate'}
+                value={progress?.total ? Math.min(100, Math.round((progress.processed / progress.total) * 100)) : undefined}
+              />
+              <Typography variant="caption" color="text.secondary" display="block" sx={{ mt: 0.75 }}>
+                {progress?.total ? `${progress.processed} of ${progress.total} rows processed. ` : ''}Large files can take a few minutes — please keep this window open.
+              </Typography>
+            </Box>
+          )}
 
           {result && (
             <Box sx={{ mt: 2.5 }}>
