@@ -71,7 +71,7 @@ export const globalSearch = asyncHandler(async (req, res) => {
     let driverWhere = { ...fs.companyWhere, deletedAt: null };
     if (req.user.role === 'DRIVER') driverWhere.id = fs.driverId || '__none__';
     else if (scopedVehicleIds) driverWhere.assignedVehicleId = { in: scopedVehicleIds.length ? scopedVehicleIds : ['__none__'] };
-    tasks.push(prisma.driverProfile.findMany({ where: { ...driverWhere, OR: [like('operationalName'), like('operationalPhone'), like('licenceNumber'), like('passportNumber')] }, select: { id: true, operationalName: true, operationalPhone: true, licenceNumber: true, opStatus: true, assignedVehicleId: true }, take: LIMIT }).then((rows) => ({ key: 'drivers', rows })).catch(() => ({ key: 'drivers', rows: [] })));
+    tasks.push(prisma.driverProfile.findMany({ where: { ...driverWhere, OR: [like('operationalName'), like('externalName'), like('operationalPhone'), like('externalPhone'), like('licenceNumber'), like('passportNumber')] }, select: { id: true, operationalName: true, externalName: true, operationalPhone: true, externalPhone: true, licenceNumber: true, opStatus: true, assignedVehicleId: true }, take: LIMIT }).then((rows) => ({ key: 'drivers', rows })).catch(() => ({ key: 'drivers', rows: [] })));
 
     // Trailer search is constrained through the currently scoped truck set for TC/driver.
     if (scopedVehicleIds) {

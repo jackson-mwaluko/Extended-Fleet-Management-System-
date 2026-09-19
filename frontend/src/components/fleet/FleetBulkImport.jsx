@@ -46,7 +46,7 @@ const RESULT_COLORS = {
  */
 export default function FleetBulkImport({
   title, description, icon: Icon = CloudUploadIcon, color = 'primary',
-  templateUrl, sampleUrl, importUrl, helpLines = [], variant = 'button', buttonLabel = 'Bulk import', buttonVariant = 'outlined', onDone,
+  templateUrl, importUrl, helpLines = [], variant = 'button', buttonLabel = 'Bulk import', buttonVariant = 'outlined', onDone,
 }) {
   const { toast } = useToast();
   const fileRef = useRef(null);
@@ -119,7 +119,6 @@ export default function FleetBulkImport({
         <DialogContent dividers>
           <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1} sx={{ mb: 2 }}>
             {templateUrl && <Button variant="text" startIcon={<DescriptionIcon />} onClick={() => grab(templateUrl, 'template.xlsx')}>Download template</Button>}
-            {sampleUrl && <Button variant="text" startIcon={<DescriptionIcon />} onClick={() => grab(sampleUrl, 'fleet-bulk-import-sample.xlsx')}>All-in-one sample workbook</Button>}
           </Stack>
 
           {helpLines.length > 0 && (

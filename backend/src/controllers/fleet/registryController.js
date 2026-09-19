@@ -61,10 +61,20 @@ export const listVehicles = asyncHandler(async (req, res) => {
   }
 
   const where = { AND: [scope, { deletedAt: null }, ...filters] };
-  const rows = await prisma.vehicle.findMany({
+  const vehicles = await prisma.vehicle.findMany({
     where, orderBy: { registrationNumber: 'asc' }, take: 500,
     include: { qr: { select: { token: true } } },
   });
+
+  // Attach current hook status so the registry can flag trucks with no
+  // trailer without a second round trip from the frontend.
+  const vehicleIds = vehicles.map((v) => v.id);
+  const hookedTrailers = vehicleIds.length ? await prisma.trailer.findMany({
+    where: { deletedAt: null, assignedVehicleId: { in: vehicleIds } },
+    select: { id: true, registrationNumber: true, assignedVehicleId: true },
+  }) : [];
+  const trailerByVehicleId = new Map(hookedTrailers.map((t) => [t.assignedVehicleId, t]));
+  const rows = vehicles.map((v) => ({ ...v, hookedTrailer: trailerByVehicleId.get(v.id) || null }));
 
   if (!coordinator) return res.json({ success: true, data: rows, meta: { isTransportCoordinator: false } });
 

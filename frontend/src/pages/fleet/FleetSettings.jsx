@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useState } from 'react';
 import {
-  Alert, Box, Button, Chip, Grid, MenuItem, Stack, TextField, Typography,
+  Alert, Box, Button, Chip, FormControlLabel, Grid, MenuItem, Stack, Switch, TextField, Typography,
   Table, TableHead, TableBody, TableRow, TableCell, TableContainer,
 } from '@mui/material';
 import TuneIcon from '@mui/icons-material/TuneOutlined';
 import LocalShippingIcon from '@mui/icons-material/LocalShippingOutlined';
 import SwapHorizIcon from '@mui/icons-material/SwapHorizOutlined';
+import PersonAddIcon from '@mui/icons-material/PersonAddAlt1Outlined';
 import { api } from '../../api/client.js';
 import { useAuth } from '../../context/AuthContext.jsx';
 import { useToast } from '../../context/ToastContext.jsx';
@@ -22,6 +23,7 @@ export default function FleetSettings({ embedded = false } = {}) {
   const [companyId, setCompanyId] = useState('');
   const [global, setGlobal] = useState({ maxTrucksPerCoordinator: 50, maxHandoverTrucksPerCoordinator: 40 });
   const [company, setCompany] = useState({ maxTrucksPerCoordinator: '', maxHandoverTrucksPerCoordinator: '' });
+  const [allowExternalDrivers, setAllowExternalDrivers] = useState(false);
   const [effective, setEffective] = useState({ trucks: 50, handovers: 10 });
   const [coordinators, setCoordinators] = useState([]);
   const [drafts, setDrafts] = useState({});
@@ -55,6 +57,7 @@ export default function FleetSettings({ embedded = false } = {}) {
         maxTrucksPerCoordinator: config.maxTrucksPerCoordinator ?? '',
         maxHandoverTrucksPerCoordinator: config.maxHandoverTrucksPerCoordinator ?? '',
       });
+      setAllowExternalDrivers(!!config.allowExternalDrivers);
       setEffective({
         trucks: config.tcCapacity?.effectiveMax || global.maxTrucksPerCoordinator,
         handovers: config.tcCapacity?.effectiveHandoverMax || global.maxHandoverTrucksPerCoordinator,
@@ -98,6 +101,18 @@ export default function FleetSettings({ embedded = false } = {}) {
       await loadCompany();
     } catch (e) { toast.error(e.response?.data?.message || 'Could not update company limits'); }
     finally { setSaving(''); }
+  };
+
+  const saveDriverImportSetting = async (next) => {
+    setAllowExternalDrivers(next);
+    setSaving('drivers');
+    try {
+      await api.put('/fleet/configuration', { companyId, allowExternalDrivers: next });
+      toast.success(next ? 'External driver imports enabled' : 'External driver imports disabled');
+    } catch (e) {
+      setAllowExternalDrivers(!next);
+      toast.error(e.response?.data?.message || 'Could not update driver import setting');
+    } finally { setSaving(''); }
   };
 
   const saveCoordinator = async (row) => {
@@ -170,6 +185,18 @@ export default function FleetSettings({ embedded = false } = {}) {
                 {saving === 'company' ? 'Saving…' : 'Save company limits'}
               </Button>
             </Stack>
+          </SettingsSection>
+        </Grid>
+
+        <Grid item xs={12} lg={6}>
+          <SettingsSection title="Driver imports" subtitle={`For ${companies.find((c) => c.id === companyId)?.name || 'the selected company'} — applies to bulk import and manual driver entry.`} icon={PersonAddIcon} dense>
+            <FormControlLabel
+              control={<Switch checked={allowExternalDrivers} disabled={!companyId || saving === 'drivers'} onChange={(e) => saveDriverImportSetting(e.target.checked)} />}
+              label="Allow external drivers"
+            />
+            <Typography variant="caption" color="text.secondary" display="block" sx={{ mt: 0.5 }}>
+              When off, a driver (typed manually or in a Complete Set / bulk-driver spreadsheet) is only linked if they match an existing employee by name or phone — unmatched drivers are skipped with a note. Turn this on to also create a driver record for people who are not employees in this company.
+            </Typography>
           </SettingsSection>
         </Grid>
 

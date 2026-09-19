@@ -301,7 +301,8 @@ export async function getDriver360({ companyId, driverId }) {
   ]);
   const trailer = vehicle ? await currentTrailer(vehicle.id) : null;
   const readiness = vehicle ? await getOperationalReadiness({ companyId, vehicleId: vehicle.id, trailerId: trailer?.id, driverId, routeId: activeTrip?.routeId, operation: activeTrip?.complianceOperation, expectedArrival: activeTrip?.expectedArrival }) : null;
-  return { driver, employee, vehicle, trailer, activeTrip, readiness, history: { trips, sheq, training, documents: docs, restrictions } };
+  const displayName = driver.operationalName || [employee?.firstName, employee?.middleName, employee?.lastName].filter(Boolean).join(' ') || driver.externalName || null;
+  return { driver: { ...driver, employee, displayName }, employee, vehicle, trailer, activeTrip, readiness, history: { trips, sheq, training, documents: docs, restrictions } };
 }
 
 async function scopeCompanyIds(user, actingCompanyId = null) {

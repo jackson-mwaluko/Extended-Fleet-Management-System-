@@ -50,21 +50,37 @@ export async function buildTemplateWorkbook({ title, spec, brand, companyName, i
 export async function parseSheetRows(buffer, spec) {
   const wb = new ExcelJS.Workbook();
   await wb.xlsx.load(buffer);
-  const ws = wb.worksheets[0];
-  if (!ws) return { rows: [], errors: ['The file has no worksheets'] };
+  if (!wb.worksheets.length) return { rows: [], errors: ['The file has no worksheets'] };
 
   const norm = (s) => String(s || '').trim().toLowerCase().replace(/\*/g, '').replace(/[^a-z0-9]/g, '');
-  const headerRow = ws.getRow(1);
-  const colByKey = {};
-  headerRow.eachCell((cell, col) => {
-    const h = norm(cell.value);
-    const match = spec.find((c) => norm(c.header) === h || norm(c.key) === h || (c.aliases || []).some((alias) => norm(alias) === h));
-    if (match) colByKey[match.key] = col;
-  });
+  const matchSheet = (ws) => {
+    const colByKey = {};
+    ws.getRow(1).eachCell((cell, col) => {
+      const h = norm(cell.value);
+      const match = spec.find((c) => norm(c.header) === h || norm(c.key) === h || (c.aliases || []).some((alias) => norm(alias) === h));
+      if (match) colByKey[match.key] = col;
+    });
+    return { colByKey, missing: spec.filter((c) => c.required && !(c.key in colByKey)), matched: Object.keys(colByKey).length };
+  };
 
-  const missing = spec.filter((c) => c.required && !(c.key in colByKey));
-  if (missing.length) return { rows: [], errors: [`Missing required column(s): ${missing.map((m) => m.header).join(', ')}`] };
+  // A workbook can carry several tabs (e.g. the fleet "all-in-one" sample:
+  // Read Me, Trucks, Trailers, Complete Sets, Trips). Pick the sheet that
+  // actually fits THIS import — every required column present, and the most
+  // columns matched overall — instead of always reading the first tab. Every
+  // other sheet in the workbook is simply ignored.
+  let best = null;
+  for (const ws of wb.worksheets) {
+    const candidate = matchSheet(ws);
+    if (candidate.missing.length) continue;
+    if (!best || candidate.matched > best.matched) best = { ws, ...candidate };
+  }
 
+  if (!best) {
+    const { missing } = matchSheet(wb.worksheets[0]);
+    return { rows: [], errors: [`Missing required column(s): ${missing.map((m) => m.header).join(', ')}`] };
+  }
+
+  const { ws, colByKey } = best;
   const rows = [];
   const errors = [];
   for (let r = 2; r <= ws.rowCount; r++) {

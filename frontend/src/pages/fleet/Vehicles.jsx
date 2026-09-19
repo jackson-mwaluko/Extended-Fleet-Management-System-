@@ -16,7 +16,7 @@ import EditIcon from '@mui/icons-material/EditOutlined';
 import LocalShippingIcon from '@mui/icons-material/LocalShippingOutlined';
 import CheckCircleIcon from '@mui/icons-material/CheckCircleOutline';
 import BuildIcon from '@mui/icons-material/BuildOutlined';
-import BusinessIcon from '@mui/icons-material/BusinessOutlined';
+import LinkOffIcon from '@mui/icons-material/LinkOffOutlined';
 import UploadFileIcon from '@mui/icons-material/UploadFileOutlined';
 import { api } from '../../api/client.js';
 import { useToast } from '../../context/ToastContext.jsx';
@@ -89,6 +89,7 @@ export default function Vehicles() {
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
   const [status, setStatus] = useState('');
+  const [hookFilter, setHookFilter] = useState('');
   const [dialog, setDialog] = useState(false);
   const [editingId, setEditingId] = useState(null);
   const [form, setForm] = useState(emptyForm);
@@ -117,13 +118,18 @@ export default function Vehicles() {
     total: rows.length,
     available: rows.filter((r) => r.status === 'AVAILABLE').length,
     attention: rows.filter((r) => ['UNDER_MAINTENANCE', 'BREAKDOWN', 'ACCIDENT', 'OUT_OF_SERVICE'].includes(r.status)).length,
-    owners: new Set(rows.map((r) => r.ownerName).filter(Boolean)).size,
+    notHooked: rows.filter((r) => !r.hookedTrailer).length,
   }), [rows]);
 
-  const myTrucks = useMemo(() => rows.filter((r) => r.responsibility?.type !== 'TEMPORARY_HANDOVER'), [rows]);
+  const filteredRows = useMemo(() => {
+    if (!hookFilter) return rows;
+    return rows.filter((r) => (hookFilter === 'NOT_HOOKED' ? !r.hookedTrailer : !!r.hookedTrailer));
+  }, [rows, hookFilter]);
+
+  const myTrucks = useMemo(() => filteredRows.filter((r) => r.responsibility?.type !== 'TEMPORARY_HANDOVER'), [filteredRows]);
   const handoverGroups = useMemo(() => {
     const groups = new Map();
-    rows.filter((r) => r.responsibility?.type === 'TEMPORARY_HANDOVER').forEach((row) => {
+    filteredRows.filter((r) => r.responsibility?.type === 'TEMPORARY_HANDOVER').forEach((row) => {
       const key = row.responsibility.sourceCoordinatorId || 'unknown';
       if (!groups.has(key)) groups.set(key, {
         sourceCoordinatorId: key,
@@ -229,7 +235,12 @@ export default function Vehicles() {
         </Stack>;
       },
     },
-    { field: 'chassisNumber', headerName: 'Chassis number', minWidth: 190, flex: 1, valueGetter: (v) => v || '—' },
+    {
+      field: 'hookedTrailer', headerName: 'Trailer', minWidth: 170, flex: 1,
+      renderCell: ({ row }) => (row.hookedTrailer
+        ? <Chip size="small" color="secondary" variant="outlined" icon={<RvHookupIcon fontSize="small" />} label={row.hookedTrailer.registrationNumber} sx={{ borderRadius: 1.5, fontWeight: 700 }} />
+        : <Chip size="small" color="error" variant="outlined" label="Not hooked" sx={{ borderRadius: 1.5, fontWeight: 700 }} />),
+    },
     {
       field: 'ownerName', headerName: 'Owner', minWidth: 190, flex: 1,
       renderCell: ({ row }) => <Box><Typography variant="body2" fontWeight={700} lineHeight={1.3} noWrap>{row.ownerName || 'Not recorded'}</Typography><Typography variant="caption" color="text.secondary" lineHeight={1.3} display="block">{pretty(row.ownershipType)}</Typography></Box>,
@@ -268,21 +279,22 @@ export default function Vehicles() {
   return <Box sx={pageSx}>
     <PageHero title={registryMeta.isTransportCoordinator ? 'My Fleet Trucks' : 'Truck Registry'} subtitle={registryMeta.isTransportCoordinator ? 'Your permanent trucks stay under My Trucks. Accepted temporary handovers are grouped separately by the original Transport Coordinator.' : 'Registration and chassis numbers are unique Fleet identifiers. Open any truck for its full operational, maintenance, compliance and ownership record.'}
       action={<Stack direction={{ xs: 'column', sm: 'row' }} spacing={1}>
-        {can('fleet.data.import') && <FleetBulkImport buttonLabel="Bulk add trucks" title="Bulk add trucks" description="Import trucks with duplicate protection across truck/trailer registration and chassis numbers." templateUrl="/fleet/import/vehicles/template" sampleUrl="/fleet/import/sample.xlsx" importUrl="/fleet/import/vehicles" helpLines={['Registration and chassis numbers are normalized before duplicate checks.', 'A truck identifier cannot duplicate any existing truck or trailer.']} onDone={load} />}
+        {can('fleet.data.import') && <FleetBulkImport buttonLabel="Bulk add trucks" title="Bulk add trucks" description="Import trucks with duplicate protection across truck/trailer registration and chassis numbers." templateUrl="/fleet/import/vehicles/template" importUrl="/fleet/import/vehicles" helpLines={['Registration and chassis numbers are normalized before duplicate checks.', 'A truck identifier cannot duplicate any existing truck or trailer.']} onDone={load} />}
         {can('fleet.vehicle.create') && <Button variant="contained" startIcon={<AddIcon />} onClick={openCreate}>Add Truck</Button>}
       </Stack>} />
 
     <Grid container spacing={2} sx={{ mb: 2.5 }}>
-      <Grid item xs={6} md={3}><StatTile label="Registered trucks" value={summary.total} icon={LocalShippingIcon} onClick={() => setStatus('')} /></Grid>
+      <Grid item xs={6} md={3}><StatTile label="Registered trucks" value={summary.total} icon={LocalShippingIcon} onClick={() => { setStatus(''); setHookFilter(''); }} /></Grid>
       <Grid item xs={6} md={3}><StatTile label="Available" value={summary.available} icon={CheckCircleIcon} color="success" onClick={() => setStatus('AVAILABLE')} /></Grid>
       <Grid item xs={6} md={3}><StatTile label="Need attention" value={summary.attention} icon={BuildIcon} color={summary.attention ? 'warning' : 'success'} onClick={() => setStatus('UNDER_MAINTENANCE')} /></Grid>
-      <Grid item xs={6} md={3}><StatTile label="Recorded owners" value={summary.owners} icon={BusinessIcon} color="info" /></Grid>
+      <Grid item xs={6} md={3}><StatTile label="Not hooked" value={summary.notHooked} icon={LinkOffIcon} color={summary.notHooked ? 'error' : 'success'} onClick={() => setHookFilter('NOT_HOOKED')} /></Grid>
     </Grid>
 
     {registryMeta.isTransportCoordinator ? <Stack spacing={2}>
-      <FilterBar title="Find a truck" subtitle="Search the live registry" actions={<Chip size="small" variant="outlined" label={`${rows.length} visible`} sx={{ fontWeight: 700 }} />}>
+      <FilterBar title="Find a truck" subtitle="Search the live registry" actions={<Chip size="small" variant="outlined" label={`${filteredRows.length} visible`} sx={{ fontWeight: 700 }} />}>
         <TextField fullWidth size="small" placeholder="Registration, chassis, owner, make or model…" value={search} onChange={(e) => setSearch(e.target.value)} InputProps={{ startAdornment: <InputAdornment position="start"><SearchIcon fontSize="small" /></InputAdornment>, sx: { borderRadius: 2.5 } }} />
         <TextField select size="small" label="Status" value={status} onChange={(e) => setStatus(e.target.value)} sx={{ minWidth: 210 }} InputProps={{ sx: { borderRadius: 2.5 } }}><MenuItem value="">All statuses</MenuItem>{VEHICLE_STATUSES.map((s) => <MenuItem key={s} value={s}>{pretty(s)}</MenuItem>)}</TextField>
+        <TextField select size="small" label="Trailer" value={hookFilter} onChange={(e) => setHookFilter(e.target.value)} sx={{ minWidth: 170 }} InputProps={{ sx: { borderRadius: 2.5 } }}><MenuItem value="">All trucks</MenuItem><MenuItem value="NOT_HOOKED">Not hooked</MenuItem><MenuItem value="HOOKED">Hooked</MenuItem></TextField>
       </FilterBar>
       <Stack direction="row" spacing={1.25} alignItems="flex-start" sx={{ p: 1.75, borderRadius: 3, border: '1px solid', borderColor: (t) => alpha(t.palette.info.main, 0.3), bgcolor: (t) => alpha(t.palette.info.main, 0.07) }}>
         <Typography variant="body2" color="text.secondary"><strong>Permanent ownership stays unchanged during handover.</strong> A handed-out truck remains visible under My Trucks with its temporary recipient, while trucks you accept are grouped below by source TC.</Typography>
@@ -295,19 +307,20 @@ export default function Vehicles() {
         <Stack direction="row" justifyContent="space-between" alignItems="center" sx={{ mb: 1.75 }}>
           <Box>
             <Typography fontWeight={950}>Fleet asset list</Typography>
-            <Typography variant="caption" color="text.secondary">{rows.length} truck{rows.length === 1 ? '' : 's'}</Typography>
+            <Typography variant="caption" color="text.secondary">{filteredRows.length} truck{filteredRows.length === 1 ? '' : 's'}</Typography>
           </Box>
-          <Chip size="small" label={`${rows.length} visible`} sx={{ borderRadius: 2, fontWeight: 700, bgcolor: (t) => alpha(t.palette.primary.main, 0.15), color: 'primary.main' }} />
+          <Chip size="small" label={`${filteredRows.length} visible`} sx={{ borderRadius: 2, fontWeight: 700, bgcolor: (t) => alpha(t.palette.primary.main, 0.15), color: 'primary.main' }} />
         </Stack>
         <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1} alignItems={{ sm: 'center' }}>
           <TextField fullWidth size="small" placeholder="Registration, chassis, owner, make or model…" value={search} onChange={(e) => setSearch(e.target.value)} InputProps={{ startAdornment: <InputAdornment position="start"><SearchIcon fontSize="small" /></InputAdornment>, sx: { borderRadius: 2.5 } }} />
           <TextField select size="small" label="Status" value={status} onChange={(e) => setStatus(e.target.value)} sx={{ minWidth: 210 }} InputProps={{ sx: { borderRadius: 2.5 } }}><MenuItem value="">All statuses</MenuItem>{VEHICLE_STATUSES.map((s) => <MenuItem key={s} value={s}>{pretty(s)}</MenuItem>)}</TextField>
+          <TextField select size="small" label="Trailer" value={hookFilter} onChange={(e) => setHookFilter(e.target.value)} sx={{ minWidth: 170 }} InputProps={{ sx: { borderRadius: 2.5 } }}><MenuItem value="">All trucks</MenuItem><MenuItem value="NOT_HOOKED">Not hooked</MenuItem><MenuItem value="HOOKED">Hooked</MenuItem></TextField>
         </Stack>
       </CardContent>
       <Divider />
       <DataGrid
         autoHeight
-        rows={rows}
+        rows={filteredRows}
         columns={columns}
         loading={loading}
         getRowId={(r) => r.id}
@@ -316,7 +329,7 @@ export default function Vehicles() {
         getEstimatedRowHeight={() => 76}
         onRowClick={(p) => navigate(`/fleet/vehicles/${p.row.id}`)}
         columnHeaderHeight={50}
-        hideFooter={rows.length <= 25}
+        hideFooter={filteredRows.length <= 25}
         pageSizeOptions={[25, 50, 100]}
         initialState={{ pagination: { paginationModel: { pageSize: 25 } } }}
         sx={{ ...gridSx, px: 0.5, pb: 0.5 }}

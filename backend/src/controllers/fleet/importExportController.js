@@ -65,7 +65,7 @@ const SET_SPEC = [
   { key: 'trailerType', header: 'Trailer Type', example: 'FLATBED', note: 'FLATBED, TANKER, CURTAIN_SIDE…' },
   { key: 'trailerChassisNumber', header: 'Trailer Chassis Number', example: 'TRL-556677', note: 'Trailer chassis number.' },
   { key: 'trailerOwnerName', header: 'Trailer Owner', example: 'SSN Group', note: 'Registered trailer owner.' },
-  { key: 'driverName', header: 'Driver Name', example: 'John Mushi', note: 'Driver full name. Matched to an existing employee by name/phone, else added as an external driver.' },
+  { key: 'driverName', header: 'Driver Name', aliases: ['Name', 'Full Name', 'Driver', "Driver's Name", 'Driver Full Name'], example: 'John Mushi', note: 'Driver full name. Matched to an existing employee by name/phone, else added as an external driver.' },
   { key: 'driverPhone', header: 'Driver Phone', example: '0712345678', note: 'Driver mobile number.' },
   { key: 'licenceNumber', header: 'Licence Number', example: 'DL-4455667', note: 'Driving licence number.' },
   { key: 'licenceClass', header: 'Licence Class', example: 'C+E', note: 'Licence class/category.' },
@@ -95,7 +95,7 @@ const TRIP_SPEC = [
 // Bulk-add drivers on their own (no truck/trailer). Matches an existing employee
 // by phone or name; otherwise creates an external driver (if the company allows).
 const DRIVER_SPEC = [
-  { key: 'driverName', header: 'Driver Name', required: true, example: 'John Mushi', note: 'Full name. Matched to an existing employee by phone or name; otherwise added as an external driver.' },
+  { key: 'driverName', header: 'Driver Name', required: true, aliases: ['Name', 'Full Name', 'Driver', "Driver's Name", 'Driver Full Name'], example: 'John Mushi', note: 'Full name. Matched to an existing employee by phone or name; otherwise added as an external driver.' },
   { key: 'driverPhone', header: 'Phone', example: '0712345678', note: 'Driver mobile number.' },
   { key: 'licenceNumber', header: 'Licence Number', example: 'DL-4455667', note: 'Driving licence number.' },
   { key: 'licenceClass', header: 'Licence Class', example: 'C+E', note: 'Licence class / category.' },
@@ -219,64 +219,6 @@ export const importTemplate = asyncHandler(async (req, res) => {
   });
   res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
   res.setHeader('Content-Disposition', `attachment; filename="fleet-${entity}-template.xlsx"`);
-  await wb.xlsx.write(res); res.end();
-});
-
-// The all-in-one sample workbook: one styled sheet per flow + an instructions
-// sheet, so a user can download a single file and choose how to import.
-export const sampleWorkbook = asyncHandler(async (req, res) => {
-  const { company, brand } = await loadBrand(req.actingCompanyId);
-  const primaryArgb = `FF${(brand?.primary || '4F46E5').replace('#', '').toUpperCase()}`;
-  const wb = new ExcelJS.Workbook();
-  wb.creator = company?.name || 'IOMS Fleet';
-
-  // Cover / instructions sheet.
-  const cover = wb.addWorksheet('Read Me', { views: [{ showGridLines: false }] });
-  cover.columns = [{ width: 3 }, { width: 100 }];
-  const line = (text, opts = {}) => { const row = cover.addRow(['', text]); const cell = row.getCell(2); cell.font = { size: opts.size || 11, bold: !!opts.bold, color: { argb: opts.color || 'FF334155' } }; cell.alignment = { wrapText: true, vertical: 'middle' }; if (opts.height) row.height = opts.height; return row; };
-  line(`${company?.name || 'IOMS'} — Fleet Bulk Import Workbook`, { bold: true, size: 16, color: primaryArgb, height: 26 });
-  line('Use the tabs below to add trucks, trailers, or complete rigs in bulk.', { size: 11 });
-  line('');
-  line('Trucks tab', { bold: true, color: primaryArgb });
-  line('Add trucks and other vehicles. Registration is the required primary identifier.');
-  line('Trailers tab', { bold: true, color: primaryArgb });
-  line('Add trailers. Registration is the required primary identifier.');
-  line('Complete Sets tab', { bold: true, color: primaryArgb });
-  line('Add a whole rig on one row: truck + trailer (hooked automatically) + driver with phone, licence and documents.');
-  line('The driver is matched to an existing employee by name or phone; otherwise an external driver is created.');
-  line('Trips tab', { bold: true, color: primaryArgb });
-  line('Create draft trips by truck registration. The assigned driver, hooked trailer and TC are inherited automatically.');
-  line('Trucks already reserved by an unfinished trip, or missing an assignment, are skipped and reported by row.');
-  line('Documents column: separate multiple documents with " | " and write each as TYPE:number:expiry, e.g.');
-  line('   DRIVING_LICENCE:DL-4455667:2027-06-30 | MEDICAL_CERTIFICATE::2026-12-31', { color: 'FF64748B' });
-  line('');
-  line('General notes', { bold: true, color: primaryArgb });
-  line('• Columns marked * are required.  • Dates use YYYY-MM-DD.  • Registration and chassis numbers are normalized and cannot duplicate a truck OR trailer.');
-  line('• Delete the grey example row on each tab before importing, or just overwrite it.');
-
-  const addSheet = (name, spec) => {
-    const ws = wb.addWorksheet(name, { views: [{ state: 'frozen', ySplit: 1 }] });
-    ws.columns = spec.map((c) => ({ key: c.key, width: Math.max(16, (c.header || '').length + 4) }));
-    const header = ws.getRow(1);
-    spec.forEach((c, i) => {
-      const cell = header.getCell(i + 1);
-      cell.value = c.header + (c.required ? ' *' : '');
-      cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: primaryArgb } };
-      cell.font = { bold: true, color: { argb: 'FFFFFFFF' } };
-      cell.alignment = { vertical: 'middle', wrapText: true };
-    });
-    header.height = 24;
-    const example = ws.addRow(Object.fromEntries(spec.map((c) => [c.key, c.example ?? ''])));
-    example.eachCell((cell) => { cell.font = { italic: true, color: { argb: 'FF94A3B8' } }; });
-    return ws;
-  };
-  addSheet('Trucks', VEHICLE_SPEC);
-  addSheet('Trailers', TRAILER_SPEC);
-  addSheet('Complete Sets', SET_SPEC);
-  addSheet('Trips', TRIP_SPEC);
-
-  res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
-  res.setHeader('Content-Disposition', `attachment; filename="fleet-bulk-import-sample.xlsx"`);
   await wb.xlsx.write(res); res.end();
 });
 
@@ -616,6 +558,15 @@ export const importSets = asyncHandler(async (req, res) => {
         if (driver) {
           results.driversMatched++;
           const { patch, fields } = fillMissing(driver, incomingDriver, ['licenceNumber', 'licenceClass', 'licenceName', 'licenceExpiry', 'nationality', 'passportNumber', 'passportExpiry']);
+          // A driver created by an earlier import with no recognizable Driver
+          // Name column falls back to the placeholder "External driver" (or a
+          // blank name). fillMissing() would never replace it since the field
+          // isn't "empty" — heal it explicitly once a real name is uploaded.
+          if (!driver.employeeId && driverName && (!driver.externalName || driver.externalName === 'External driver')) {
+            patch.externalName = driverName; fields.push('externalName');
+          } else if (!driver.employeeId && !driverName && (!driver.externalName || driver.externalName === 'External driver')) {
+            warn(r, `driver ${driverPhone || licenceNumber || 'record'} still has no name — the "Driver Name" column was not recognized in your file (or was left blank).`);
+          }
           if (fields.length) {
             driver = await prisma.driverProfile.update({ where: { id: driver.id }, data: { ...patch, updatedById: req.user.id } });
             results.driversUpdated++; results.driverFieldsUpdated += fields.length;
@@ -628,7 +579,8 @@ export const importSets = asyncHandler(async (req, res) => {
           if (!setting?.allowExternalDrivers) {
             warn(r, `driver "${driverName || licenceNumber || driverPhone}" was not matched; truck/trailer set was still updated. Enable external drivers or create the employee/driver first to assign the driver.`);
           } else {
-            driver = await prisma.driverProfile.create({ data: { companyId, externalName: driverName || 'External driver', externalPhone: driverPhone || null, createdById: req.user.id, updatedById: req.user.id, ...incomingDriver } });
+            if (!driverName) warn(r, `driver phone/licence was provided but no name — the "Driver Name" column was not recognized in your file (or was left blank). The driver was still created; open it and add a name, or fix the column header and re-upload.`);
+            driver = await prisma.driverProfile.create({ data: { companyId, externalName: driverName || null, externalPhone: driverPhone || null, createdById: req.user.id, updatedById: req.user.id, ...incomingDriver } });
             results.driversCreated++;
           }
         }
@@ -722,7 +674,7 @@ export const importDrivers = asyncHandler(async (req, res) => {
         else driver = await prisma.driverProfile.create({ data: { companyId, employeeId: employee.id, createdById: req.user.id, ...driverData } });
       } else {
         if (!setting?.allowExternalDrivers) { results.skipped++; results.errors.push(`Row ${r.__row}: "${r.driverName || 'driver'}" has no matching employee; enable "external drivers" in Fleet configuration to import external drivers`); continue; }
-        driver = await prisma.driverProfile.create({ data: { companyId, externalName: r.driverName || 'External driver', externalPhone: r.driverPhone || null, createdById: req.user.id, ...driverData } });
+        driver = await prisma.driverProfile.create({ data: { companyId, externalName: r.driverName || null, externalPhone: r.driverPhone || null, createdById: req.user.id, ...driverData } });
       }
       if (wasUpdate) results.updated++; else results.created++;
 

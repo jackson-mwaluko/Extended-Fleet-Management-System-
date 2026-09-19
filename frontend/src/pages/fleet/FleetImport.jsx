@@ -1,27 +1,15 @@
-import { Box, Grid, Button, Alert } from '@mui/material';
+import { Box, Grid, Alert } from '@mui/material';
 import LocalShippingIcon from '@mui/icons-material/LocalShippingOutlined';
 import RvHookupIcon from '@mui/icons-material/RvHookupOutlined';
 import LinkIcon from '@mui/icons-material/LinkOutlined';
-import DownloadIcon from '@mui/icons-material/FileDownloadOutlined';
 import RouteIcon from '@mui/icons-material/RouteOutlined';
 import PersonAddIcon from '@mui/icons-material/PersonAddAlt1Outlined';
 import AssignmentIndIcon from '@mui/icons-material/AssignmentIndOutlined';
 
 import FleetBulkImport from '../../components/fleet/FleetBulkImport.jsx';
 import { useFleetPermissions } from '../../utils/fleetPermissions.js';
-import { api } from '../../api/client.js';
 import { useToast } from '../../context/ToastContext.jsx';
 import { pageSx, PageHero } from './_ui.jsx';
-
-async function downloadSample(toast) {
-  try {
-    const res = await api.get('/fleet/import/sample.xlsx', { responseType: 'blob' });
-    const href = URL.createObjectURL(res.data);
-    const a = document.createElement('a');
-    a.href = href; a.download = 'fleet-bulk-import-sample.xlsx'; document.body.appendChild(a); a.click(); a.remove();
-    URL.revokeObjectURL(href);
-  } catch { toast.error('Could not download the sample workbook'); }
-}
 
 export default function FleetImport() {
   const { can, loading } = useFleetPermissions();
@@ -42,10 +30,7 @@ export default function FleetImport() {
 
   return (
     <Box sx={pageSx}>
-      <PageHero
-        title="Bulk Import & Hooking"
-        action={<Button variant="contained" startIcon={<DownloadIcon />} onClick={() => downloadSample(toast)}>Sample workbook</Button>}
-      />
+      <PageHero title="Bulk Import & Hooking" />
 
       <Grid container spacing={2}>
         <Grid item xs={12} sm={6} md={4}>
@@ -81,7 +66,6 @@ export default function FleetImport() {
             icon={LinkIcon}
             title="Complete sets"
             templateUrl="/fleet/import/sets/template"
-            sampleUrl="/fleet/import/sample.xlsx"
             importUrl="/fleet/import/sets"
             helpLines={[
               'One row: truck, trailer and driver.',
@@ -99,7 +83,6 @@ export default function FleetImport() {
             icon={RouteIcon}
             title="Trips"
             templateUrl="/fleet/import/trips/template"
-            sampleUrl="/fleet/import/sample.xlsx"
             importUrl="/fleet/import/trips"
             helpLines={[
               'Truck registration is required.',

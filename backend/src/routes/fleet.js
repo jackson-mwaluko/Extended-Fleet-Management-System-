@@ -325,7 +325,6 @@ router.post('/messages/threads/:id/messages', P('fleet.message.send'), messaging
 
 // Import / export
 router.get('/export/:entity', P('fleet.data.export'), portio.exportEntity);
-router.get('/import/sample.xlsx', P('fleet.data.import'), portio.sampleWorkbook);
 router.get('/import/:entity/template', ANY('fleet.data.import', 'fleet.driver.operational.manage', 'fleet.coordinator.assign'), portio.importTemplate);
 // Each importer accepts EITHER a multipart spreadsheet (field name "file") or a JSON rows[] body.
 router.post('/import/vehicles', P('fleet.data.import'), portio.importUpload.single('file'), portio.importVehicles);

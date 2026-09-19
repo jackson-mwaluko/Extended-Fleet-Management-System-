@@ -141,7 +141,7 @@ export default function Trailers() {
   return <Box sx={pageSx}>
     <PageHero title="Trailer Registry" subtitle="Registration number is the main identifier. Track ownership, chassis details, specifications and live operational status."
       action={<Stack direction={{ xs: 'column', sm: 'row' }} spacing={1}>
-        {can('fleet.data.import') && <FleetBulkImport buttonLabel="Bulk add trailers" title="Bulk add trailers" description="Import trailers using registration number as the primary key." templateUrl="/fleet/import/trailers/template" sampleUrl="/fleet/import/sample.xlsx" importUrl="/fleet/import/trailers" helpLines={['Re-importing the same registration updates it.', 'Include owner and chassis number for complete records.']} onDone={load} />}
+        {can('fleet.data.import') && <FleetBulkImport buttonLabel="Bulk add trailers" title="Bulk add trailers" description="Import trailers using registration number as the primary key." templateUrl="/fleet/import/trailers/template" importUrl="/fleet/import/trailers" helpLines={['Re-importing the same registration updates it.', 'Include owner and chassis number for complete records.']} onDone={load} />}
         {can('fleet.trailer.create') && <Button variant="contained" startIcon={<AddIcon />} onClick={openCreate}>Add Trailer</Button>}
       </Stack>} />
 
