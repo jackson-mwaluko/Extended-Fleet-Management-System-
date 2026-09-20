@@ -64,7 +64,7 @@ import QrCodeScannerIcon from '@mui/icons-material/QrCodeScannerOutlined';
 import ViewKanbanIcon from '@mui/icons-material/ViewKanbanOutlined';
 import GroupsIcon from '@mui/icons-material/GroupOutlined';
 
-// One navigation definition for the consolidated IOMS. General employees use
+// One navigation definition for the consolidated Fleetops app. General employees use
 // My Workspace and one Report an Issue flow. Departmental tools live inside
 // collapsible module groups, matching the Treasury navigation behaviour.
 export const NAV = [

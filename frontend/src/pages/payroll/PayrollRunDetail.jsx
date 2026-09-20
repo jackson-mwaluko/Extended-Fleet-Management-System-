@@ -158,7 +158,7 @@ export default function PayrollRunDetail() {
         <DialogTitle>Record approval decision</DialogTitle>
         <DialogContent>
           <Alert severity="info" sx={{ mt: 1, mb: 1 }}>
-            Current approval stage: <strong>{currentStage ? currentStage.replaceAll('_', ' ') : 'NOT AVAILABLE'}</strong>. IOMS does not allow users to choose or skip approval stages.
+            Current approval stage: <strong>{currentStage ? currentStage.replaceAll('_', ' ') : 'NOT AVAILABLE'}</strong>. Fleetops does not allow users to choose or skip approval stages.
           </Alert>
           <TextField select fullWidth margin="normal" label="Decision" value={decision.decision} onChange={(e) => setDecision({ ...decision, decision: e.target.value })}>
             {['APPROVED', 'RETURNED', 'REJECTED'].map((d) => <MenuItem key={d} value={d}>{d}</MenuItem>)}

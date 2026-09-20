@@ -767,7 +767,7 @@ export default function DriverWorkspace() {
       <DialogTitle sx={{ fontWeight: 900 }}>{L('Record Offloading')}</DialogTitle>
       <DialogContent dividers>
         <Stack spacing={2}>
-          <Alert severity="info" sx={{ borderRadius: 3 }}>{L('Enter the actual tonnes offloaded at the destination. IOMS will compare this with the loaded tonnes from journey start and calculate the difference automatically.')}</Alert>
+          <Alert severity="info" sx={{ borderRadius: 3 }}>{L('Enter the actual tonnes offloaded at the destination. Fleetops will compare this with the loaded tonnes from journey start and calculate the difference automatically.')}</Alert>
           <Box sx={{ p: 1.3, borderRadius: 3, bgcolor: 'action.hover' }}><Typography variant="caption" color="text.secondary">{L('Loaded at journey start')}</Typography><Typography variant="h6" fontWeight={900}>{trip?.loadedTonnes ? `${n(trip.loadedTonnes, 2)} t` : '—'}</Typography></Box>
           <TextField autoFocus fullWidth required type="number" label={L('Offloaded tonnes')} value={offloadedTonnes} onChange={(e) => setOffloadedTonnes(e.target.value)} inputProps={{ min: 0.01, max: 200, step: 0.01 }} helperText={offloadedTonnes && trip?.loadedTonnes ? `${L('Calculated difference')}: ${(Number(trip.loadedTonnes) - Number(offloadedTonnes || 0)).toFixed(2)} t` : L('Enter the weighbridge / delivery tonnage')} />
         </Stack>

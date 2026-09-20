@@ -1,4 +1,4 @@
-// Shared visual constants for the whole IOMS interface. Keep structural values
+// Shared visual constants for the whole Fleetops interface. Keep structural values
 // here so Fleet, Workshop, Compliance, SHEQ and administration screens do not
 // slowly develop their own competing card, radius and motion systems.
 export const designTokens = {

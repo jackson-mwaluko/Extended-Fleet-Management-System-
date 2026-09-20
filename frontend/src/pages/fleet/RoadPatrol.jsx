@@ -304,7 +304,7 @@ export default function RoadPatrol({ view='dashboard' }) {
       <DialogTitle>Structured Roadside Inspection · {detail?.vehicle?.registrationNumber}</DialogTitle>
       <DialogContent dividers>
         <Stack spacing={2}>
-          <Alert severity="info">Inspect what is actually on the road. IOMS calculates the outcome and routes findings automatically — the officer does not manually choose CLEAR, Workshop, SHEQ or Compliance.</Alert>
+          <Alert severity="info">Inspect what is actually on the road. Fleetops calculates the outcome and routes findings automatically — the officer does not manually choose CLEAR, Workshop, SHEQ or Compliance.</Alert>
           <Card variant="outlined" sx={{borderRadius:2.5}}><CardContent><Grid container spacing={1.5}>
             <Grid item xs={6} md={3}><Info label="Truck" value={detail?.vehicle?.registrationNumber}/></Grid>
             <Grid item xs={6} md={3}><Info label="Trailer" value={detail?.trailer?.registrationNumber||'No trailer'}/></Grid>
@@ -325,7 +325,7 @@ export default function RoadPatrol({ view='dashboard' }) {
 
           <Alert severity={inspectionDecision.unsafe.length?'error':inspectionDecision.attention.length?'warning':inspectionDecision.missing.length?'info':'success'} icon={inspectionDecision.unsafe.length?<StopCircleIcon/>:inspectionDecision.attention.length?<WarningAmberIcon/>:<CheckCircleIcon/>}>
             <Typography fontWeight={950}>{inspectionDecision.missing.length?`${inspectionDecision.missing.length} checklist item(s) still need a rating`:inspectionDecision.unsafe.length?'STOP / HOLD — critical roadside finding':inspectionDecision.attention.length?'CONTINUE WITH ATTENTION':'CLEAR — safe to continue'}</Typography>
-            {!inspectionDecision.missing.length&&<Typography variant="body2">{inspectionDecision.unsafe.length?`${inspectionDecision.unsafe.length} unsafe item(s).`:inspectionDecision.attention.length?`${inspectionDecision.attention.length} item(s) need attention.`:'All applicable checks passed.'} {inspectionDecision.routes.length?`IOMS will route action to ${inspectionDecision.routes.join(', ')}.`:'No department escalation is required.'}</Typography>}
+            {!inspectionDecision.missing.length&&<Typography variant="body2">{inspectionDecision.unsafe.length?`${inspectionDecision.unsafe.length} unsafe item(s).`:inspectionDecision.attention.length?`${inspectionDecision.attention.length} item(s) need attention.`:'All applicable checks passed.'} {inspectionDecision.routes.length?`Fleetops will route action to ${inspectionDecision.routes.join(', ')}.`:'No department escalation is required.'}</Typography>}
           </Alert>
 
           {!!inspectionDecision.issues.length&&<Card variant="outlined"><CardContent><Typography fontWeight={900} mb={1}>Findings detected by checklist</Typography><Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>{inspectionDecision.issues.map(x=><Chip key={x.path} size="small" color={x.value==='UNSAFE'?'error':'warning'} label={`${x.label}: ${x.value==='UNSAFE'?'Unsafe':'Attention'}`}/>)}</Stack></CardContent></Card>}
