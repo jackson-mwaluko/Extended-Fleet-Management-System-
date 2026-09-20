@@ -62,7 +62,10 @@ export const listVehicles = asyncHandler(async (req, res) => {
 
   const where = { AND: [scope, { deletedAt: null }, ...filters] };
   const vehicles = await prisma.vehicle.findMany({
-    where, orderBy: { registrationNumber: 'asc' }, take: 500,
+    // The dashboard's truck count is a plain DB count (no cap), so a fleet
+    // past 500 trucks would otherwise silently disagree with this list —
+    // matches the take:5000 convention already used for other large lists.
+    where, orderBy: { registrationNumber: 'asc' }, take: 5000,
     include: { qr: { select: { token: true } } },
   });
 
@@ -363,7 +366,7 @@ export const assignCoordinator = asyncHandler(async (req, res) => {
 // ── Trailers ─────────────────────────────────────────────────────────────────
 export const listTrailers = asyncHandler(async (req, res) => {
   const scope = await fleetScopeWhere(req.user, req.actingCompanyId);
-  const rows = await prisma.trailer.findMany({ where: { ...scope, deletedAt: null }, orderBy: { registrationNumber: 'asc' }, take: 500, include: { qr: { select: { token: true } } } });
+  const rows = await prisma.trailer.findMany({ where: { ...scope, deletedAt: null }, orderBy: { registrationNumber: 'asc' }, take: 5000, include: { qr: { select: { token: true } } } });
   res.json({ success: true, data: rows });
 });
 
@@ -503,7 +506,7 @@ export const listDrivers = asyncHandler(async (req, res) => {
   }
   if (req.query.status) where.opStatus = req.query.status;
   if (req.query.category) where.category = req.query.category;
-  const rows = await prisma.driverProfile.findMany({ where, orderBy: { createdAt: 'desc' }, take: 500 });
+  const rows = await prisma.driverProfile.findMany({ where, orderBy: { createdAt: 'desc' }, take: 5000 });
   const visibleRows = req.user.role === 'TRANSPORT_COORDINATOR'
     ? rows.filter((driver) => !driver.assignedVehicleId || !coordinatorOutgoingVehicleIds.has(driver.assignedVehicleId))
     : rows;

@@ -3,8 +3,10 @@ import prisma from '../../config/prisma.js';
 import ApiError from '../../utils/ApiError.js';
 import { hashPassword } from '../../utils/password.js';
 import { logActivity } from '../../utils/activity.js';
+import { nextEmployeeNo } from '../hr.service.js';
 import {
   FLEET_LOGIN_ROLES,
+  fleetOperationsDepartmentId,
   generateFleetTemporaryPassword,
   grantFleetRoleBundle,
   normalizeDriverUsername,
@@ -92,4 +94,55 @@ export async function provisionEmployeeUser(employee, opts = {}, actor = {}) {
   };
 }
 
-export default { provisionEmployeeUser, HR_ASSIGNABLE_ROLES };
+/**
+ * Give an "external" driver (a DriverProfile with no Employee/User — created by
+ * bulk import or the "Add External/Existing Driver" flow when a name wasn't
+ * matched to an employee) a real Employee record and login account, without
+ * losing the driver profile's history (licence, vehicle hookup, category…).
+ * Creating a brand-new Employee + calling ensureDriverProfile() would instead
+ * spawn a SECOND, disconnected DriverProfile — this links the existing row.
+ */
+export async function attachEmployeeUserToExternalDriver(driverProfile, opts = {}, actor = {}) {
+  if (driverProfile.employeeId) throw ApiError.conflict('This driver already has an employee and login linked');
+  if (!driverProfile.companyId) throw ApiError.badRequest('This driver has no company to create the account under');
+
+  const sourceName = String(opts.fullName || driverProfile.externalName || driverProfile.licenceName || '').trim();
+  const nameParts = sourceName.split(/\s+/).filter(Boolean);
+  const firstName = opts.firstName || nameParts[0] || 'External';
+  const lastName = opts.lastName || nameParts.slice(1).join(' ') || 'Driver';
+
+  const fleetDeptId = await fleetOperationsDepartmentId();
+  const employee = await prisma.employee.create({
+    data: {
+      employeeNo: await nextEmployeeNo(),
+      firstName, lastName,
+      companyId: driverProfile.companyId,
+      departmentId: fleetDeptId,
+      staffType: 'DRIVER',
+      personalPhone: opts.phone || driverProfile.externalPhone || driverProfile.operationalPhone || null,
+      createdById: actor.id || null,
+      updatedById: actor.id || null,
+    },
+  });
+
+  let account;
+  try {
+    account = await provisionEmployeeUser(employee, {
+      role: 'DRIVER', username: opts.username, email: opts.email,
+      assignedVehicleId: opts.assignedVehicleId || driverProfile.assignedVehicleId,
+    }, actor);
+  } catch (e) {
+    // Roll back the just-created employee rather than leaving an orphan.
+    await prisma.employee.delete({ where: { id: employee.id } }).catch(() => {});
+    throw e;
+  }
+
+  const profile = await prisma.driverProfile.update({
+    where: { id: driverProfile.id },
+    data: { employeeId: employee.id, updatedById: actor.id || null },
+  });
+
+  return { employee, profile, ...account };
+}
+
+export default { provisionEmployeeUser, attachEmployeeUserToExternalDriver, HR_ASSIGNABLE_ROLES };

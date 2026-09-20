@@ -9,6 +9,7 @@ import { alpha } from '@mui/material/styles';
 import AddIcon from '@mui/icons-material/Add';
 import ManageAccountsIcon from '@mui/icons-material/ManageAccountsOutlined';
 import LockResetIcon from '@mui/icons-material/LockResetOutlined';
+import PersonAddIcon from '@mui/icons-material/PersonAddAlt1Outlined';
 import LocalShippingIcon from '@mui/icons-material/LocalShippingOutlined';
 import ContentCopyIcon from '@mui/icons-material/ContentCopyOutlined';
 import VisibilityIcon from '@mui/icons-material/VisibilityOutlined';
@@ -189,6 +190,19 @@ export default function Drivers() {
       setCredentials(data.data); setSelected(row); setDialog('credentials');
     } catch (e) { toast.error(e.response?.data?.message || 'Could not reset driver password'); }
   };
+
+  // "External" drivers (bulk-imported or added with no matching employee) have
+  // no login and so don't appear under Users & Roles. This gives them one —
+  // it creates the employee + account behind the scenes and links it back to
+  // this same driver profile.
+  const createLogin = async (row) => {
+    if (!window.confirm(`Create a login account for ${row.displayName || row.externalName || 'this driver'}? This also adds them under Users & Roles.`)) return;
+    try {
+      const { data } = await api.post(`/fleet/drivers/${row.id}/create-login`, {}, { _silent: true });
+      setCredentials({ username: data.data.loginIdentifier, temporaryPassword: data.data.temporaryPassword });
+      setSelected(row); setDialog('credentials'); await load();
+    } catch (e) { toast.error(e.response?.data?.message || 'Could not create a login for this driver'); }
+  };
   const copy = async (value) => { await navigator.clipboard.writeText(value || ''); toast.success('Copied'); };
 
   const columns = useMemo(() => [
@@ -222,7 +236,9 @@ export default function Drivers() {
         <Stack direction="row">
           {(can('fleet.coordinator.assign') || can('fleet.driver.assign')) && <Tooltip title={p.row.activeRestriction ? `Assignment blocked: ${p.row.activeRestriction.reason}` : 'Assign coordinator/truck'}><span><IconButton size="small" disabled={!!p.row.activeRestriction || RESTRICTED_STATUSES.includes(p.row.opStatus)} onClick={() => openManage(p.row)}><ManageAccountsIcon fontSize="small" /></IconButton></span></Tooltip>}
           {canManageStatus && <Tooltip title={p.row.activeRestriction ? 'Update restriction progress' : 'Suspend or restrict driver'}><IconButton size="small" color={p.row.activeRestriction ? 'warning' : 'default'} onClick={() => p.row.activeRestriction ? openProgress(p.row) : openStatus(p.row)}>{p.row.activeRestriction ? <UpdateIcon fontSize="small" /> : <BlockIcon fontSize="small" />}</IconButton></Tooltip>}
-          {can('fleet.driver.password.reset') && <Tooltip title="Reset driver password"><span><IconButton size="small" disabled={!p.row.employee?.user} onClick={() => resetPassword(p.row)}><LockResetIcon fontSize="small" /></IconButton></span></Tooltip>}
+          {!p.row.employee?.user
+            ? (can('fleet.driver.manage') && <Tooltip title="Create a login account for this driver (adds them to Users & Roles)"><IconButton size="small" color="primary" onClick={() => createLogin(p.row)}><PersonAddIcon fontSize="small" /></IconButton></Tooltip>)
+            : (can('fleet.driver.password.reset') && <Tooltip title="Reset driver password"><IconButton size="small" onClick={() => resetPassword(p.row)}><LockResetIcon fontSize="small" /></IconButton></Tooltip>)}
         </Stack>
       </Stack>,
     },

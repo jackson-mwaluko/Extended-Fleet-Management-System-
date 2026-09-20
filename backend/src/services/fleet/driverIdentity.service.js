@@ -11,15 +11,27 @@ export const FLEET_OPERATIONS_DEPARTMENT_NAME = 'Fleet Operations';
 
 let fleetOpsDepartmentIdCache = null;
 
-/** All driver accounts and employee records must sit under Fleet Operations. */
+/**
+ * All driver accounts and employee records must sit under Fleet Operations.
+ * There is no admin screen to create this department by hand (the generic
+ * departments CRUD has no dedicated UI), so a company that never happened to
+ * have one seeded would otherwise be permanently unable to add drivers via
+ * HR or Fleet — auto-provision it instead of hard-blocking.
+ */
 export async function fleetOperationsDepartmentId() {
   if (fleetOpsDepartmentIdCache) return fleetOpsDepartmentIdCache;
-  const dept = await prisma.department.findFirst({
+  let dept = await prisma.department.findFirst({
     where: { OR: [{ name: FLEET_OPERATIONS_DEPARTMENT_NAME }, { code: 'FLT' }] },
     select: { id: true },
     orderBy: { name: 'asc' },
   });
-  if (!dept) throw ApiError.badRequest('Fleet Operations department is not configured. Contact ICT to set up departments.');
+  if (!dept) {
+    dept = await prisma.department.create({ data: { name: FLEET_OPERATIONS_DEPARTMENT_NAME, code: 'FLT' } }).catch(async (e) => {
+      if (e.code !== 'P2002') throw e; // another request created it first — just re-fetch.
+      return prisma.department.findFirst({ where: { OR: [{ name: FLEET_OPERATIONS_DEPARTMENT_NAME }, { code: 'FLT' }] }, select: { id: true } });
+    });
+  }
+  if (!dept) throw ApiError.badRequest('Fleet Operations department could not be found or created. Contact ICT.');
   fleetOpsDepartmentIdCache = dept.id;
   return fleetOpsDepartmentIdCache;
 }

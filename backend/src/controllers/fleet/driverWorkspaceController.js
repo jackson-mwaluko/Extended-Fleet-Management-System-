@@ -8,6 +8,7 @@ import { canCoordinatorOperateVehicle } from '../../services/fleet/responsibilit
 import { generateFleetTemporaryPassword, syncDriverUsernameFromVehicle } from '../../services/fleet/driverIdentity.service.js';
 import { notify } from '../../services/notification.service.js';
 import { assertCoordinatorCapacity } from '../../services/fleet/capacity.service.js';
+import { attachEmployeeUserToExternalDriver } from '../../services/hr/userProvisioning.service.js';
 
 async function ownEmployee(userId) {
   return prisma.employee.findFirst({
@@ -240,4 +241,25 @@ export const resetDriverPassword = asyncHandler(async (req, res) => {
   await prisma.refreshToken.updateMany({ where: { userId: user.id, revoked: false }, data: { revoked: true } });
   await logActivity({ userId: req.user.id, action: 'RESET_PASSWORD', entity: 'User', entityId: user.id, metadata: { driverId: driver.id }, ipAddress: req.ip });
   res.json({ success: true, data: { username: username || user.username || user.email, temporaryPassword, mustChangePassword: true }, message: 'Driver password reset successfully' });
+});
+
+// Give an "external" driver (added by bulk import or manually with no linked
+// employee) a real Employee record + login, so they show up under both the
+// Fleet driver roster (already true) and Users & Roles (which only lists
+// login accounts). Keeps the existing DriverProfile — see
+// attachEmployeeUserToExternalDriver() for why a fresh one isn't created.
+export const createDriverLogin = asyncHandler(async (req, res) => {
+  const driver = await prisma.driverProfile.findUnique({ where: { id: req.params.id } });
+  if (!driver || driver.deletedAt) throw ApiError.notFound('Driver not found');
+  if (!(await canAccessFleetCompany(req.user, driver.companyId))) throw ApiError.forbidden('No fleet access');
+  await requireCoordinatorScope(req, driver);
+  if (driver.employeeId) throw ApiError.conflict('This driver already has an employee and login linked');
+
+  const { employee, profile, user, loginIdentifier, tempPassword } = await attachEmployeeUserToExternalDriver(driver, {
+    firstName: req.body.firstName, lastName: req.body.lastName, phone: req.body.phone,
+    username: req.body.username, email: req.body.email,
+  }, req.user);
+
+  await logActivity({ userId: req.user.id, action: 'CREATE', entity: 'DriverProfile', entityId: profile.id, metadata: { createdLoginForEmployeeId: employee.id, userId: user.id }, ipAddress: req.ip });
+  res.status(201).json({ success: true, data: { employeeId: employee.id, user, loginIdentifier, temporaryPassword: tempPassword, mustChangePassword: true }, message: 'Login account created' });
 });
