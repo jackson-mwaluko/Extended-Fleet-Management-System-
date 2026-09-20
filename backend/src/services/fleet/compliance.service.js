@@ -40,7 +40,7 @@ export const COMPLIANCE_OPERATION_LABELS = {
   CUSTOMS_CONTROL: 'Customs control (non-transit)',
 };
 
-// Existing IOMS document kinds remain aliases so older records remain useful.
+// Existing FleetOps document kinds remain aliases so older records remain useful.
 export const COMPLIANCE_KIND_ALIASES = {
   LATRA: ['LATRA', 'ROAD_LICENCE'],
   COMESA: ['COMESA', 'COMESA_YELLOW_CARD'],

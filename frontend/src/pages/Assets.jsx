@@ -58,10 +58,10 @@ function StaffAssets() {
   const [qrAsset, setQrAsset] = useState(null);
   const [bulkQr, setBulkQr] = useState(false);
   const [view, setView] = useState(() => {
-    const saved = localStorage.getItem('ioms.assetView') || 'table';
+    const saved = localStorage.getItem('fleetops.assetView') || 'table';
     return saved === 'cards' ? 'list' : saved;
   });
-  useEffect(() => { localStorage.setItem('ioms.assetView', view === 'list' ? 'list' : 'table'); }, [view]);
+  useEffect(() => { localStorage.setItem('fleetops.assetView', view === 'list' ? 'list' : 'table'); }, [view]);
   const [loading, setLoading] = useState(true);
   const [filters, setFilters] = useState({ search: params.get('q') || '', categoryId: '', status: '' });
   const [dialog, setDialog] = useState(null); // 'create' | 'edit'

@@ -80,13 +80,13 @@ export function StatCard({ label, value, icon: Icon, color = 'primary', hint, tr
       aria-label={clickable && typeof label === 'string' ? `${label}: ${value ?? '—'}` : undefined}
       sx={{
         height: '100%', position: 'relative', overflow: 'hidden',
-        animation: 'iomsFadeUp .4s ease both',
+        animation: 'fleetopsFadeUp .4s ease both',
         cursor: clickable ? 'pointer' : 'default',
         backgroundImage: `radial-gradient(130% 150% at 105% -10%, ${alpha(c, light ? 0.09 : 0.18)}, transparent 62%)`,
         transition: 'transform .22s cubic-bezier(.2,.8,.2,1), box-shadow .22s ease, border-color .22s ease',
         ...(clickable && {
-          '&:hover': { transform: 'translateY(-3px)', borderColor: alpha(c, 0.4), boxShadow: theme.ioms?.shadow?.medium || `0 16px 32px -16px ${alpha(c, 0.4)}` },
-          '&:hover .ioms-pulse-bar': { opacity: 1 },
+          '&:hover': { transform: 'translateY(-3px)', borderColor: alpha(c, 0.4), boxShadow: theme.fleetops?.shadow?.medium || `0 16px 32px -16px ${alpha(c, 0.4)}` },
+          '&:hover .fleetops-pulse-bar': { opacity: 1 },
           '&:active': { transform: 'translateY(-1px) scale(.99)' },
           '&:focus-visible': { outline: '3px solid', outlineColor: alpha(c, 0.35), outlineOffset: 2 },
         }),
@@ -132,7 +132,7 @@ export function StatCard({ label, value, icon: Icon, color = 'primary', hint, tr
         </Stack>
         {hint && <Typography variant="caption" color="text.secondary" title={hint} sx={{ display: 'block', mt: 0.6, lineHeight: 1.35, whiteSpace: 'normal' }}>{hint}</Typography>}
       </CardContent>
-      <Box className="ioms-pulse-bar" sx={{ position: 'absolute', left: 0, right: 0, bottom: 0, height: 3, bgcolor: c, opacity: clickable ? 0.4 : 0.6, transition: 'opacity .22s ease' }} />
+      <Box className="fleetops-pulse-bar" sx={{ position: 'absolute', left: 0, right: 0, bottom: 0, height: 3, bgcolor: c, opacity: clickable ? 0.4 : 0.6, transition: 'opacity .22s ease' }} />
     </Card>
   );
 }
@@ -238,7 +238,7 @@ export function MetricCard({ label, value, icon: Icon, color = 'primary', status
   const down = typeof delta === 'number' && delta < 0;
   return (
     <Card onClick={onClick} sx={{
-      height: '100%', position: 'relative', overflow: 'hidden', animation: 'iomsFadeUp .4s ease both',
+      height: '100%', position: 'relative', overflow: 'hidden', animation: 'fleetopsFadeUp .4s ease both',
       cursor: clickable ? 'pointer' : 'default',
       transition: 'transform .22s ease, box-shadow .22s ease, border-color .22s ease',
       '&::before': {

@@ -403,7 +403,7 @@ function CompanyBrandingCard() {
 
   useEffect(() => {
     let acting = null;
-    try { acting = localStorage.getItem('ioms.actingCompany'); } catch { /* ignore */ }
+    try { acting = localStorage.getItem('fleetops.actingCompany'); } catch { /* ignore */ }
     api.get('/companies', { _silent: true })
       .then(({ data }) => {
         const list = data.data || [];
@@ -421,7 +421,7 @@ function CompanyBrandingCard() {
   }, [selId, companies]);
 
   const selected = companies.find((c) => c.id === selId);
-  const actingId = (() => { try { return localStorage.getItem('ioms.actingCompany'); } catch { return null; } })();
+  const actingId = (() => { try { return localStorage.getItem('fleetops.actingCompany'); } catch { return null; } })();
   const isFocused = actingId && actingId === selId;
 
   const save = async () => {
@@ -440,7 +440,7 @@ function CompanyBrandingCard() {
           ? { primary: brand.brandPrimary || undefined, secondary: brand.brandSecondary || undefined }
           : null);
       }
-      try { await refreshUser(); window.dispatchEvent(new Event('ioms:acting-company-changed')); } catch { /* ignore */ }
+      try { await refreshUser(); window.dispatchEvent(new Event('fleetops:acting-company-changed')); } catch { /* ignore */ }
     } catch (e) {
       toast.error(e.response?.data?.message || 'Could not save branding.');
     } finally { setSaving(false); }

@@ -165,7 +165,7 @@ const SmallMetric = ({ label, value, icon: Icon, color = 'primary', onClick }) =
     tabIndex={onClick ? 0 : undefined}
     sx={{
       ...softCard, height: '100%', cursor: onClick ? 'pointer' : 'default', position: 'relative', overflow: 'hidden',
-      animation: 'iomsFadeUp .5s ease both', transition: '.22s ease',
+      animation: 'fleetopsFadeUp .5s ease both', transition: '.22s ease',
       ...(onClick && { '&:hover': { transform: 'translateY(-4px)', boxShadow: (t) => `0 22px 40px -22px ${alpha(t.palette[color].main, 0.6)}`, borderColor: (t) => alpha(t.palette[color].main, 0.4) } }),
     }}
   >
@@ -250,7 +250,7 @@ function ControlTowerList({ section, data, error, navigate }) {
     ? `${filtered.length} of ${items.length} record${items.length === 1 ? '' : 's'}`
     : `${items.length} record${items.length === 1 ? '' : 's'}`;
   return (
-    <Box sx={{ '@keyframes iomsFadeUp': { from: { opacity: 0, transform: 'translateY(10px)' }, to: { opacity: 1, transform: 'none' } }, animation: 'iomsFadeUp .42s ease both' }}>
+    <Box sx={{ '@keyframes fleetopsFadeUp': { from: { opacity: 0, transform: 'translateY(10px)' }, to: { opacity: 1, transform: 'none' } }, animation: 'fleetopsFadeUp .42s ease both' }}>
       <PageHero
         title={def.label}
         subtitle={subtitle}
@@ -299,7 +299,7 @@ export default function OperationsControlTower() {
   const headline = [['Fleet', h.fleet], ['On Trip', h.onTrip], ['Ready', h.ready], ['Workshop Hold', h.workshopHold], ['Compliance Hold', h.complianceHold], ['SHEQ Hold', h.sheqHold], ['Driver Hold', h.driverHold]];
 
   return (
-    <Box sx={{ '@keyframes iomsFadeUp': { from: { opacity: 0, transform: 'translateY(10px)' }, to: { opacity: 1, transform: 'none' } }, animation: 'iomsFadeUp .42s ease both' }}>
+    <Box sx={{ '@keyframes fleetopsFadeUp': { from: { opacity: 0, transform: 'translateY(10px)' }, to: { opacity: 1, transform: 'none' } }, animation: 'fleetopsFadeUp .42s ease both' }}>
       <Card sx={{
         mb: 2.5, position: 'relative', overflow: 'hidden', borderRadius: 5, color: 'primary.contrastText',
         background: (t) => `linear-gradient(125deg, ${t.palette.primary.main}, ${t.palette.primary.dark} 55%, ${t.palette.secondary.main})`,

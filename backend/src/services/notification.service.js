@@ -48,7 +48,7 @@ export async function notify({ userId, type, title, message, link, email = false
       notificationId: notification?.id,
       to: user.email,
       subject: title,
-      html: `<p>${message}</p>${link ? `<p><a href="${link}">View in IOMS</a></p>` : ''}`,
+      html: `<p>${message}</p>${link ? `<p><a href="${link}">View in FleetOps</a></p>` : ''}`,
       text: message,
     });
   }

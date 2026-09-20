@@ -55,11 +55,11 @@ const usePalette = () => {
     border: alpha(t.palette.text.primary, 0.08),
     track: alpha(t.palette.text.primary, 0.07),
     tone: (name) => t.palette[name]?.main || t.palette.info.main,
-    radius: t.ioms?.radius?.md || 12,
+    radius: t.fleetops?.radius?.md || 12,
     softCard: {
       bgcolor: t.palette.background.paper,
       border: `1px solid ${alpha(t.palette.text.primary, 0.08)}`,
-      borderRadius: `${t.ioms?.radius?.md || 12}px`,
+      borderRadius: `${t.fleetops?.radius?.md || 12}px`,
       boxShadow: `0 1px 2px ${alpha(navyDark, 0.04)}`,
     },
     interactive: (accent) => ({
@@ -94,7 +94,7 @@ function StatusDot({ color, pulse, sx }) {
   return (
     <Box sx={{ position: 'relative', width: 8, height: 8, flexShrink: 0, ...sx }}>
       <Box sx={{ width: 8, height: 8, borderRadius: '50%', bgcolor: color }} />
-      {pulse && <Box sx={{ position: 'absolute', inset: 0, borderRadius: '50%', bgcolor: color, animation: 'iomsPulse 1.8s ease-out infinite' }} />}
+      {pulse && <Box sx={{ position: 'absolute', inset: 0, borderRadius: '50%', bgcolor: color, animation: 'fleetopsPulse 1.8s ease-out infinite' }} />}
     </Box>
   );
 }
@@ -128,7 +128,7 @@ function StatTile({ icon: Icon, label, value, tone, to, onGo, P, delay = 0, font
         color: 'inherit',
         font: 'inherit',
         borderLeft: `3px solid ${color}`,
-        animation: 'iomsFadeUp .35s ease both',
+        animation: 'fleetopsFadeUp .35s ease both',
         animationDelay: `${delay}ms`,
       }}
     >
@@ -191,7 +191,7 @@ function ModuleCard({ cfgKey, title, subtitle, health, metrics, to, nav, P, dela
         textAlign: 'left',
         color: 'inherit',
         font: 'inherit',
-        animation: 'iomsFadeUp .35s ease both',
+        animation: 'fleetopsFadeUp .35s ease both',
         animationDelay: `${delay}ms`,
       }}
     >
@@ -443,9 +443,9 @@ export default function ExecutiveDashboard() {
       mx: { xs: -2, md: -3 },
       mt: { xs: -2, md: -3 },
       p: { xs: 2, md: 3 },
-      '@keyframes iomsPulse': { '0%': { transform: 'scale(1)', opacity: .6 }, '100%': { transform: 'scale(2.6)', opacity: 0 } },
-      '@keyframes iomsFadeUp': { from: { opacity: 0, transform: 'translateY(6px)' }, to: { opacity: 1, transform: 'translateY(0)' } },
-      '@keyframes iomsSpin': { to: { transform: 'rotate(360deg)' } },
+      '@keyframes fleetopsPulse': { '0%': { transform: 'scale(1)', opacity: .6 }, '100%': { transform: 'scale(2.6)', opacity: 0 } },
+      '@keyframes fleetopsFadeUp': { from: { opacity: 0, transform: 'translateY(6px)' }, to: { opacity: 1, transform: 'translateY(0)' } },
+      '@keyframes fleetopsSpin': { to: { transform: 'rotate(360deg)' } },
     }}>
       {children}
     </Box>
@@ -561,7 +561,7 @@ export default function ExecutiveDashboard() {
           )}
           <Tooltip title="Refresh">
             <IconButton size="small" aria-label="Refresh executive dashboard" onClick={load} disabled={refreshing} sx={{ border: `1px solid ${P.border}`, width: 30, height: 30 }}>
-              <RefreshRoundedIcon sx={{ fontSize: 16, animation: refreshing ? 'iomsSpin 0.9s linear infinite' : 'none' }} />
+              <RefreshRoundedIcon sx={{ fontSize: 16, animation: refreshing ? 'fleetopsSpin 0.9s linear infinite' : 'none' }} />
             </IconButton>
           </Tooltip>
         </Stack>

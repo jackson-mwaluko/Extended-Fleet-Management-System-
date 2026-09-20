@@ -98,7 +98,7 @@ export default function CompanySwitcher() {
     setCompanyBrand(hasBrand
       ? { primary: co.brandPrimary || undefined, secondary: co.brandSecondary || undefined }
       : null);
-    try { window.dispatchEvent(new Event('ioms:acting-company-changed')); } catch { /* ignore */ }
+    try { window.dispatchEvent(new Event('fleetops:acting-company-changed')); } catch { /* ignore */ }
     setAnchor(null);
     window.location.reload();
   };

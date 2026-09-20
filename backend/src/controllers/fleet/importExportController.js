@@ -186,7 +186,7 @@ export const exportEntity = asyncHandler(async (req, res) => {
   const rows = await prisma[cfg.model].findMany({ where: { ...scope, deletedAt: null }, take: 5000 });
 
   const wb = new ExcelJS.Workbook();
-  wb.creator = 'IOMS Fleet';
+  wb.creator = 'FleetOps Fleet';
   const ws = wb.addWorksheet(req.params.entity[0].toUpperCase() + req.params.entity.slice(1));
   ws.columns = cfg.columns.map(([header, key]) => ({ header, key, width: Math.max(14, header.length + 4) }));
   ws.getRow(1).font = { bold: true };

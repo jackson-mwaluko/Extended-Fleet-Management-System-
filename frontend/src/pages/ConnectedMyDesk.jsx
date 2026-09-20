@@ -36,7 +36,7 @@ const softCard = {
 
 function SummaryCard({ label, value, icon: Icon, color = 'primary' }) {
   return (
-    <Card sx={{ ...softCard, height: '100%', position: 'relative', overflow: 'hidden', animation: 'iomsFadeUp .5s ease both' }}>
+    <Card sx={{ ...softCard, height: '100%', position: 'relative', overflow: 'hidden', animation: 'fleetopsFadeUp .5s ease both' }}>
       <Box sx={{ position: 'absolute', top: -30, right: -30, width: 92, height: 92, borderRadius: '50%', bgcolor: (t) => alpha(t.palette[color].main, 0.1) }} />
       <CardContent sx={{ position: 'relative', p: 2.25 }}>
         <Stack direction="row" justifyContent="space-between" alignItems="flex-start">
@@ -146,7 +146,7 @@ export default function ConnectedMyDesk() {
   const s = data?.summary || {};
 
   return (
-    <Box sx={{ '@keyframes iomsFadeUp': { from: { opacity: 0, transform: 'translateY(10px)' }, to: { opacity: 1, transform: 'none' } }, animation: 'iomsFadeUp .42s ease both' }}>
+    <Box sx={{ '@keyframes fleetopsFadeUp': { from: { opacity: 0, transform: 'translateY(10px)' }, to: { opacity: 1, transform: 'none' } }, animation: 'fleetopsFadeUp .42s ease both' }}>
       {/* Hero */}
       <Card sx={{
         mb: 2.5, position: 'relative', overflow: 'hidden', borderRadius: 5, color: 'primary.contrastText',

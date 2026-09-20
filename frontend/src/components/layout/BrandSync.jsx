@@ -76,10 +76,10 @@ export default function BrandSync() {
 
     // React to switcher changes (same tab via custom event, other tabs via storage).
     const onChange = () => apply();
-    window.addEventListener('ioms:acting-company-changed', onChange);
+    window.addEventListener('fleetops:acting-company-changed', onChange);
     window.addEventListener('storage', onChange);
     return () => {
-      window.removeEventListener('ioms:acting-company-changed', onChange);
+      window.removeEventListener('fleetops:acting-company-changed', onChange);
       window.removeEventListener('storage', onChange);
     };
   }, [user, setCompanyBrand]);

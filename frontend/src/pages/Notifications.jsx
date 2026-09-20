@@ -77,7 +77,7 @@ export default function Notifications() {
 
   const miniChip = { height: 20, fontSize: 10, borderRadius: 1.25, fontWeight: 700 };
 
-  return <Box sx={{ '@keyframes iomsFadeUp': { from: { opacity: 0, transform: 'translateY(10px)' }, to: { opacity: 1, transform: 'none' } }, animation: 'iomsFadeUp .42s ease both' }}>
+  return <Box sx={{ '@keyframes fleetopsFadeUp': { from: { opacity: 0, transform: 'translateY(10px)' }, to: { opacity: 1, transform: 'none' } }, animation: 'fleetopsFadeUp .42s ease both' }}>
     {/* Hero */}
     <Card sx={{
       mb: 2.5, position: 'relative', overflow: 'hidden', borderRadius: 5, color: 'primary.contrastText',

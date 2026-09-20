@@ -44,8 +44,8 @@ export function ToastProvider({ children }) {
 
   useEffect(() => {
     const clear = () => { setQueue([]); setCurrent(null); setOpen(false); };
-    window.addEventListener('ioms:clear-toasts', clear);
-    return () => window.removeEventListener('ioms:clear-toasts', clear);
+    window.addEventListener('fleetops:clear-toasts', clear);
+    return () => window.removeEventListener('fleetops:clear-toasts', clear);
   }, []);
 
   const handleClose = (_e, reason) => { if (reason !== 'clickaway') setOpen(false); };

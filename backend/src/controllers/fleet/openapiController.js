@@ -10,7 +10,7 @@ const post = (tag, summary) => ({ post: { tags: [tag], summary, responses: { 201
 
 const SPEC = {
   openapi: '3.0.3',
-  info: { title: 'IOMS Fleet & Transport API', version: '3.0.0', description: 'Fleet module endpoints (Phase 1–3). All authenticated routes are grant-gated; public routes are unauthenticated.' },
+  info: { title: 'FleetOps Fleet & Transport API', version: '3.0.0', description: 'Fleet module endpoints (Phase 1–3). All authenticated routes are grant-gated; public routes are unauthenticated.' },
   servers: [{ url: '/api' }],
   tags: [
     { name: 'Registry' }, { name: 'Trips' }, { name: 'Fuel' }, { name: 'Finance' }, { name: 'Compliance' },

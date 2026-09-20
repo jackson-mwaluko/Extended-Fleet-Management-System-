@@ -25,10 +25,10 @@ function randomPassword() {
 
 async function uniqueInternalEmail(username, employeeNo) {
   const base = String(username || employeeNo || 'driver').toLowerCase().replace(/[^a-z0-9._-]/g, '') || 'driver';
-  let email = `${base}@driver.ioms.local`;
+  let email = `${base}@driver.fleetops.local`;
   let index = 1;
   while (await prisma.user.findUnique({ where: { email }, select: { id: true } })) {
-    email = `${base}.${index}@driver.ioms.local`;
+    email = `${base}.${index}@driver.fleetops.local`;
     index += 1;
   }
   return email;

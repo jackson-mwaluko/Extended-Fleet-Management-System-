@@ -9,7 +9,7 @@ await initSentry(app);
 
 const server = app.listen(env.port, '0.0.0.0', () => {
   logger.info(
-    `IOMS API running → http://0.0.0.0:${env.port} (${env.nodeEnv})`
+    `FleetOps API running → http://0.0.0.0:${env.port} (${env.nodeEnv})`
   );
 
   startScheduler();

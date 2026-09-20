@@ -61,7 +61,7 @@ export const buildTheme = (mode, opts = {}) => {
   };
   const shadows = light ? designTokens.shadow.light : designTokens.shadow.dark;
   return createTheme({
-    ioms: { ...designTokens, shadow: shadows },
+    fleetops: { ...designTokens, shadow: shadows },
     palette: {
       mode,
       primary: { main: primary, light: shade(primary, 0.16), dark: shade(primary, -0.14), contrastText: onColor(primary) },
@@ -107,7 +107,7 @@ export const buildTheme = (mode, opts = {}) => {
           '*::-webkit-scrollbar-thumb:hover': { backgroundColor: alpha(theme.palette.text.secondary, 0.45) },
           body: { WebkitFontSmoothing: 'antialiased' },
           ':focus-visible': { outline: `3px solid ${alpha(primary, 0.32)}`, outlineOffset: 2 },
-          '@keyframes iomsFadeUp': { from: { opacity: 0, transform: 'translateY(8px)' }, to: { opacity: 1, transform: 'none' } },
+          '@keyframes fleetopsFadeUp': { from: { opacity: 0, transform: 'translateY(8px)' }, to: { opacity: 1, transform: 'none' } },
           '@media (prefers-reduced-motion: reduce)': {
             '*, *::before, *::after': {
               animationDuration: '0.01ms !important',

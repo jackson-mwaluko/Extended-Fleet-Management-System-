@@ -261,7 +261,7 @@ export const exportEmployees = asyncHandler(async (req, res) => {
   const { company, brand, addressLines } = await loadBrand(req.actingCompanyId);
   const logoBuffer = await fetchLogo(company?.logoUrl);
   const wb = await buildListWorkbook({ title: 'Employees', columns, rows: data, companyName: company?.name || await firstCompanyName(), brand, addressLines, logoBuffer });
-  await sendWorkbook(res, wb, `ioms-employees-${Date.now()}.xlsx`);
+  await sendWorkbook(res, wb, `fleetops-employees-${Date.now()}.xlsx`);
 });
 
 export const canViewSalary = (user) => roleHasPermission(user.role, 'hr.employee.salary.view');

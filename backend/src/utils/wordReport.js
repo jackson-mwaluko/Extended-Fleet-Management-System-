@@ -71,11 +71,11 @@ export async function createWordLetterhead({ companyId, reportTitle = null }) {
   if (!left.length) {
     left.push(new Paragraph({
       alignment: AlignmentType.LEFT,
-      children: [new TextRun({ text: company?.name || 'IOMS', bold: true, size: 30, color: brand.primary })],
+      children: [new TextRun({ text: company?.name || 'FleetOps', bold: true, size: 30, color: brand.primary })],
     }));
   }
 
-  const rightLines = addressLines.length ? addressLines : [company?.name || 'IOMS'];
+  const rightLines = addressLines.length ? addressLines : [company?.name || 'FleetOps'];
   const right = rightLines.map((line, index) => new Paragraph({
     alignment: AlignmentType.RIGHT,
     spacing: { after: 0 },
@@ -116,7 +116,7 @@ export async function createWordLetterhead({ companyId, reportTitle = null }) {
     new Paragraph({
       alignment: AlignmentType.CENTER,
       spacing: { after: 20 },
-      children: [new TextRun({ text: footerAddress || company?.name || 'IOMS', size: 15, color: MUTED })],
+      children: [new TextRun({ text: footerAddress || company?.name || 'FleetOps', size: 15, color: MUTED })],
     }),
     ...(footerContact ? [new Paragraph({
       alignment: AlignmentType.CENTER,
@@ -241,7 +241,7 @@ export async function buildWordReport({
   }
 
   const doc = new Document({
-    creator: company?.name || 'IOMS',
+    creator: company?.name || 'FleetOps',
     title,
     sections: [{
       // Leave enough room for the dynamic multi-line company address in the

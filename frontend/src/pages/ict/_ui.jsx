@@ -23,8 +23,8 @@ export const ictPanelSx = {
 };
 
 export const ictPageSx = {
-  '@keyframes iomsFadeUp': { from: { opacity: 0, transform: 'translateY(10px)' }, to: { opacity: 1, transform: 'none' } },
-  animation: 'iomsFadeUp .42s ease both',
+  '@keyframes fleetopsFadeUp': { from: { opacity: 0, transform: 'translateY(10px)' }, to: { opacity: 1, transform: 'none' } },
+  animation: 'fleetopsFadeUp .42s ease both',
   '& .MuiCard-root': {
     borderRadius: '6px !important',
     border: '1px solid',

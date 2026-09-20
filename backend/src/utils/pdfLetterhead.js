@@ -17,12 +17,12 @@ export function drawPdfLetterhead(doc, context, options = {}) {
   }
   if (!logo) {
     doc.fillColor(primary).font('Helvetica-Bold').fontSize(20)
-      .text(company?.name || 'IOMS', margin, 32, { width: 210 });
+      .text(company?.name || 'FleetOps', margin, 32, { width: 210 });
     leftEnd = margin + 220;
   }
 
   const rightWidth = Math.max(200, pageWidth - margin - leftEnd);
-  const lines = addressLines.length ? addressLines : [company?.name || 'IOMS'];
+  const lines = addressLines.length ? addressLines : [company?.name || 'FleetOps'];
   let y = 25;
   lines.slice(0, 5).forEach((line) => {
     const isPoBox = /P\.O\.?\s*Box/i.test(line);
@@ -73,7 +73,7 @@ export function drawPdfFooter(doc, context, options = {}) {
   doc.rect(margin, y, width, 1).fill(primary);
   doc.rect(margin, y + 7, width, 1).fill(secondary);
   doc.fillColor('#64748B').font('Helvetica').fontSize(7.2)
-    .text(address || company?.name || 'IOMS', margin, y + 14, { width, align: 'center' });
+    .text(address || company?.name || 'FleetOps', margin, y + 14, { width, align: 'center' });
   if (contacts) doc.text(contacts, margin, y + 25, { width, align: 'center' });
   const pageLabel = options.pageNumber && options.totalPages
     ? `${options.reportTitle || 'Company Report'}  ·  Page ${options.pageNumber} of ${options.totalPages}`

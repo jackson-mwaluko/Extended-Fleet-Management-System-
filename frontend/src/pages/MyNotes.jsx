@@ -241,7 +241,7 @@ export default function MyNotes() {
                   opacity: n.isDone ? 0.65 : 1,
                   borderTop: '3px solid', borderTopColor: n.isPinned ? 'warning.main' : (t) => alpha(t.palette[meta.color].main, 0.55),
                   transition: 'transform .2s cubic-bezier(.2,.8,.2,1), box-shadow .2s ease',
-                  '&:hover': { transform: 'translateY(-3px)', boxShadow: (t) => t.ioms?.shadow?.medium || `0 16px 32px -16px ${alpha(t.palette[meta.color].main, 0.45)}` },
+                  '&:hover': { transform: 'translateY(-3px)', boxShadow: (t) => t.fleetops?.shadow?.medium || `0 16px 32px -16px ${alpha(t.palette[meta.color].main, 0.45)}` },
                 }}>
                   <CardContent sx={{ flex: 1 }}>
                     <Stack direction="row" justifyContent="space-between" alignItems="flex-start" spacing={1}>

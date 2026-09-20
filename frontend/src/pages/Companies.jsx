@@ -44,7 +44,7 @@ export default function Companies() {
   const [rows, setRows] = useState([]);
   const [loading, setLoading] = useState(true);
   const [tab, setTab] = useState('active'); // 'active' | 'history'
-  const [view, setView] = useState(() => localStorage.getItem('ioms.companyView') || 'cards');
+  const [view, setView] = useState(() => localStorage.getItem('fleetops.companyView') || 'cards');
   const [detail, setDetail] = useState(null);
   const [dialog, setDialog] = useState(null); // 'create' | 'edit'
   const [form, setForm] = useState(emptyForm);
@@ -52,7 +52,7 @@ export default function Companies() {
   const [saving, setSaving] = useState(false);
   const [confirmDel, setConfirmDel] = useState(null);
 
-  useEffect(() => { localStorage.setItem('ioms.companyView', view); }, [view]);
+  useEffect(() => { localStorage.setItem('fleetops.companyView', view); }, [view]);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -105,7 +105,7 @@ export default function Companies() {
       // updates, then nudge BrandSync to re-apply the theme live.
       try {
         await refreshUser();
-        window.dispatchEvent(new Event('ioms:acting-company-changed'));
+        window.dispatchEvent(new Event('fleetops:acting-company-changed'));
       } catch { /* ignore */ }
     } catch (e) {
       toast.error(e.response?.data?.message || 'Could not save.');

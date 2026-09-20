@@ -17,7 +17,7 @@ import { useNavigate } from 'react-router-dom';
 import { usePayrollPermissions } from '../../utils/payrollPermissions.js';
 
 const PIE = ['#6366f1', '#22c55e', '#f59e0b', '#0ea5e9', '#8b5cf6', '#ef4444'];
-const motion = { animation: 'iomsFadeUp .35s ease both', transition: 'transform .2s ease, box-shadow .2s ease', '&:hover': { transform: 'translateY(-3px)', boxShadow: 6 } };
+const motion = { animation: 'fleetopsFadeUp .35s ease both', transition: 'transform .2s ease, box-shadow .2s ease', '&:hover': { transform: 'translateY(-3px)', boxShadow: 6 } };
 
 export default function HrDashboard() {
   const theme = useTheme();

@@ -15,7 +15,7 @@ export const setApiErrorHandler = (fn) => { onApiError = fn; };
 // Attach the bearer token to every request.
 // Key used by the top-bar company switcher. Kept in localStorage so the choice
 // survives reloads; the backend only ever uses it to NARROW what you can see.
-export const ACTING_COMPANY_KEY = 'ioms.actingCompany';
+export const ACTING_COMPANY_KEY = 'fleetops.actingCompany';
 
 // Read/write the acting company, plus a helper that pins single-company users
 // to their own company by default so they only ever see their company's data.
@@ -81,7 +81,7 @@ export async function syncActingCompanyFocus() {
  * fallback copy of the refresh token and send it in the request body when the
  * cookie route fails. Cookie-first, fallback-second.
  */
-const REFRESH_KEY = 'ioms.rt';
+const REFRESH_KEY = 'fleetops.rt';
 export const saveRefreshToken = (t) => { try { if (t) localStorage.setItem(REFRESH_KEY, t); } catch { /* ignore */ } };
 export const getRefreshToken = () => { try { return localStorage.getItem(REFRESH_KEY); } catch { return null; } };
 export const clearRefreshToken = () => { try { localStorage.removeItem(REFRESH_KEY); } catch { /* ignore */ } };

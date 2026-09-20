@@ -46,10 +46,10 @@ export default function Inventory() {
   const [form, setForm] = useState({});
   const [move, setMove] = useState({ type: 'IN', quantity: '', reason: '' });
   const [saving, setSaving] = useState(false);
-  const [view, setView] = useState(() => localStorage.getItem('ioms.inventoryView') || 'cards');
+  const [view, setView] = useState(() => localStorage.getItem('fleetops.inventoryView') || 'cards');
   const [expandedId, setExpandedId] = useState(null);
 
-  useEffect(() => { localStorage.setItem('ioms.inventoryView', view); }, [view]);
+  useEffect(() => { localStorage.setItem('fleetops.inventoryView', view); }, [view]);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -290,7 +290,7 @@ export default function Inventory() {
   };
 
   return (
-    <Box sx={{ '@keyframes iomsFadeUp': { from: { opacity: 0, transform: 'translateY(10px)' }, to: { opacity: 1, transform: 'none' } }, animation: 'iomsFadeUp .42s ease both' }}>
+    <Box sx={{ '@keyframes fleetopsFadeUp': { from: { opacity: 0, transform: 'translateY(10px)' }, to: { opacity: 1, transform: 'none' } }, animation: 'fleetopsFadeUp .42s ease both' }}>
       {/* Hero */}
       <Card sx={{
         mb: 2.5, position: 'relative', overflow: 'hidden', borderRadius: 5, color: 'primary.contrastText',

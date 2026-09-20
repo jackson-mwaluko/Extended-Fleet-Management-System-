@@ -43,9 +43,9 @@ export const sendTestEmail = asyncHandler(async (req, res) => {
   const { sendEmail } = await import('../services/email.service.js');
   const result = await sendEmail({
     to: user.email,
-    subject: 'IOMS test email',
-    html: `<p>Hi ${user.firstName},</p><p>This is a test message from your IOMS notification settings — if you're reading this, email delivery is working correctly.</p>`,
-    text: 'This is a test message from your IOMS notification settings — email delivery is working correctly.',
+    subject: 'FleetOps test email',
+    html: `<p>Hi ${user.firstName},</p><p>This is a test message from your FleetOps notification settings — if you're reading this, email delivery is working correctly.</p>`,
+    text: 'This is a test message from your FleetOps notification settings — email delivery is working correctly.',
   });
   if (result?.skipped) {
     return res.json({ success: true, message: 'SMTP is not configured on the server yet, so no email was actually sent (check the backend .env).' });

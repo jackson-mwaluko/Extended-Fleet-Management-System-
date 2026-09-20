@@ -24,7 +24,7 @@ export const env = {
     port: Number(process.env.SMTP_PORT) || 587,
     user: process.env.SMTP_USER,
     pass: process.env.SMTP_PASS,
-    from: process.env.SMTP_FROM || 'IOMS <no-reply@ioms.local>',
+    from: process.env.SMTP_FROM || 'FleetOps <no-reply@fleetops.local>',
   },
   uploadDir: process.env.UPLOAD_DIR || 'uploads',
   // Refresh-cookie behaviour. `secure` cookies are ONLY sent over HTTPS — if you

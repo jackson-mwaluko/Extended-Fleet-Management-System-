@@ -54,7 +54,7 @@ function StatTile({ label, value, icon: Icon, color = 'primary', onClick }) {
   return (
     <Card onClick={onClick} sx={{
       ...softCard, height: '100%', cursor: onClick ? 'pointer' : 'default', position: 'relative', overflow: 'hidden',
-      animation: 'iomsFadeUp .5s ease both', transition: '.22s ease',
+      animation: 'fleetopsFadeUp .5s ease both', transition: '.22s ease',
       ...(onClick && { '&:hover': { transform: 'translateY(-4px)', boxShadow: (t) => `0 22px 40px -22px ${alpha(t.palette[color].main, 0.6)}`, borderColor: (t) => alpha(t.palette[color].main, 0.4) } }),
     }}>
       <Box sx={{ position: 'absolute', top: -28, right: -28, width: 80, height: 80, borderRadius: '50%', bgcolor: (t) => alpha(t.palette[color].main, 0.1) }} />

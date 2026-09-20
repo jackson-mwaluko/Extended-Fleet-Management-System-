@@ -644,7 +644,7 @@ export const changeDriverStatus = asyncHandler(async (req, res) => {
   if (!valid.includes(newStatus)) throw ApiError.badRequest('Invalid driver status');
   if (newStatus === 'AVAILABLE') {
     const activeTrip = await prisma.trip.findFirst({ where: { driverId: driver.id, deletedAt: null, status: { in: ACTIVE_TRIP_STATUSES } }, select: { number: true, status: true } });
-    if (activeTrip) throw ApiError.conflict(`Driver is still on active trip ${activeTrip.number} (${activeTrip.status}). End or cancel the trip first; IOMS will then return the driver to AVAILABLE automatically.`);
+    if (activeTrip) throw ApiError.conflict(`Driver is still on active trip ${activeTrip.number} (${activeTrip.status}). End or cancel the trip first; FleetOps will then return the driver to AVAILABLE automatically.`);
   }
   const reason = String(req.body.reason || '').trim();
   if (newStatus === 'SUSPENDED' && reason.length < 5) throw ApiError.badRequest('A clear suspension reason is required');

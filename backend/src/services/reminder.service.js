@@ -486,7 +486,7 @@ export async function runFleetComplianceCheck(withinDays = null) {
           title: `${d.registrationNumber}: ${d.label} ${d.status === 'EXPIRED' ? 'expired' : 'dispatch hold soon'}`,
           message: d.status === 'EXPIRED'
             ? `${d.label} has expired. This Fleet record cannot pass an applicable compliance gate until renewed.`
-            : `${d.label} has ${d.daysLeft} day(s) remaining. IOMS requires more than 30 days validity before a new trip can be assigned/departed.`,
+            : `${d.label} has ${d.daysLeft} day(s) remaining. FleetOps requires more than 30 days validity before a new trip can be assigned/departed.`,
           link: `${u.role === 'DRIVER' ? '/fleet/driver' : '/fleet/my-fleet'}?compliance=${encodeURIComponent(`${d.ownerType}-${d.assetId}-${d.id}`)}`, email: false,
         });
         if (r) awarenessSent += 1;

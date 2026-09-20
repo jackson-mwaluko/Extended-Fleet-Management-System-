@@ -19,10 +19,10 @@ import { buildTheme } from '../theme/theme.js';
  */
 
 const KEYS = {
-  mode: 'ioms.mode',
-  fontScale: 'ioms.theme.fontScale',
-  companyBrand: 'ioms.theme.companyBrand', // JSON {primary, secondary} set by the switcher
-  appBrand: 'ioms.theme.appBrand', // JSON {primary, secondary} — cached copy of the server-side app-wide default, for instant paint before BrandSync's fetch lands
+  mode: 'fleetops.mode',
+  fontScale: 'fleetops.theme.fontScale',
+  companyBrand: 'fleetops.theme.companyBrand', // JSON {primary, secondary} set by the switcher
+  appBrand: 'fleetops.theme.appBrand', // JSON {primary, secondary} — cached copy of the server-side app-wide default, for instant paint before BrandSync's fetch lands
 };
 
 const ColorModeContext = createContext({

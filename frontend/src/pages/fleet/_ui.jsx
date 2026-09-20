@@ -10,10 +10,10 @@ import DashboardCustomizeOutlinedIcon from '@mui/icons-material/DashboardCustomi
 
 // Soft card look (rounded, hairline border, diffused shadow).
 export const softCard = {
-  borderRadius: (t) => `${t.ioms?.radius?.lg || 20}px`,
+  borderRadius: (t) => `${t.fleetops?.radius?.lg || 20}px`,
   border: '1px solid',
   borderColor: (t) => alpha(t.palette.text.primary, t.palette.mode === 'light' ? 0.085 : 0.12),
-  boxShadow: (t) => t.ioms?.shadow?.low,
+  boxShadow: (t) => t.fleetops?.shadow?.low,
   backgroundImage: 'none',
 };
 
@@ -24,13 +24,13 @@ export const tooltipStyle = { borderRadius: 14, border: 'none', boxShadow: '0 8p
 // and softens every descendant card / input / chip / button so the whole
 // screen picks up the new format without touching each element.
 export const pageSx = {
-  '@keyframes iomsFadeUp': { from: { opacity: 0, transform: 'translateY(10px)' }, to: { opacity: 1, transform: 'none' } },
-  animation: 'iomsFadeUp .42s ease both',
-  '& .MuiCard-root:not(.ioms-hero)': {
-    borderRadius: (t) => `${t.ioms?.radius?.lg || 20}px`,
+  '@keyframes fleetopsFadeUp': { from: { opacity: 0, transform: 'translateY(10px)' }, to: { opacity: 1, transform: 'none' } },
+  animation: 'fleetopsFadeUp .42s ease both',
+  '& .MuiCard-root:not(.fleetops-hero)': {
+    borderRadius: (t) => `${t.fleetops?.radius?.lg || 20}px`,
     border: '1px solid',
     borderColor: (t) => alpha(t.palette.text.primary, t.palette.mode === 'light' ? 0.085 : 0.12),
-    boxShadow: (t) => t.ioms?.shadow?.low,
+    boxShadow: (t) => t.fleetops?.shadow?.low,
     backgroundImage: 'none',
   },
   '& .MuiOutlinedInput-root': { borderRadius: '12px' },
@@ -52,11 +52,11 @@ export function IconBadge({ icon: Icon, color = 'primary', size = 42 }) {
 // component name is all that's needed.
 export function PageHero({ title, subtitle, action, icon: Icon = DashboardCustomizeOutlinedIcon, compact = false }) {
   return (
-    <Card className="ioms-hero" sx={{
+    <Card className="fleetops-hero" sx={{
       mb: compact ? 1.5 : 2.5, position: 'relative', overflow: 'hidden', color: 'primary.contrastText',
       borderRadius: '20px !important', border: '0 !important',
       background: (t) => `linear-gradient(125deg, ${t.palette.primary.dark}, ${t.palette.primary.main} 72%, ${alpha(t.palette.primary.light, 0.92)})`,
-      boxShadow: (t) => `${t.ioms?.shadow?.medium || `0 20px 45px -22px ${alpha(t.palette.primary.main, 0.55)}`} !important`,
+      boxShadow: (t) => `${t.fleetops?.shadow?.medium || `0 20px 45px -22px ${alpha(t.palette.primary.main, 0.55)}`} !important`,
       '& .MuiButton-root': {
         color: '#fff', fontWeight: 700, backdropFilter: 'blur(6px)',
         border: '1px solid', borderColor: (t) => alpha(t.palette.common.white, 0.4),

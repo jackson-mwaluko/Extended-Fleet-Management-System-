@@ -205,7 +205,7 @@ export default function ReportIssue() {
   const isSheq = area && (SHEQ_AREAS.includes(area.code) || supportingAreas.some((a) => SHEQ_AREAS.includes(a)));
 
   return (
-    <Box sx={{ maxWidth: 820, mx: 'auto', '@keyframes iomsFadeUp': { from: { opacity: 0, transform: 'translateY(10px)' }, to: { opacity: 1, transform: 'none' } }, animation: 'iomsFadeUp .42s ease both' }}>
+    <Box sx={{ maxWidth: 820, mx: 'auto', '@keyframes fleetopsFadeUp': { from: { opacity: 0, transform: 'translateY(10px)' }, to: { opacity: 1, transform: 'none' } }, animation: 'fleetopsFadeUp .42s ease both' }}>
       {/* Hero */}
       <Card sx={{
         mb: 2.5, position: 'relative', overflow: 'hidden', borderRadius: 5, color: 'primary.contrastText',

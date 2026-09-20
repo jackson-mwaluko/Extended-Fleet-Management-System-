@@ -33,7 +33,7 @@ export async function withDatabaseReadRetry(operation, { label = 'database read'
 
   if (isTransientDatabaseError(lastError)) {
     logger.error({ code: lastError?.code, label }, 'Database connection remained unavailable after read retries');
-    throw new ApiError(503, 'The database connection was interrupted. IOMS retried automatically; please try again in a moment.');
+    throw new ApiError(503, 'The database connection was interrupted. FleetOps retried automatically; please try again in a moment.');
   }
   throw lastError;
 }

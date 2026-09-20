@@ -271,7 +271,7 @@ export const forgotPassword = asyncHandler(async (req, res) => {
     const link = `${env.clientUrl || 'http://localhost:5173'}/reset-password?token=${token}`;
     await sendEmail({
       to: user.email,
-      subject: 'IOMS password reset',
+      subject: 'FleetOps password reset',
       html: `<p>We received a request to reset your password.</p><p><a href="${link}">Reset your password</a> (valid for 30 minutes).</p><p>If you didn't request this, you can ignore this email.</p>`,
       text: `Reset your password (valid 30 min): ${link}`,
     });

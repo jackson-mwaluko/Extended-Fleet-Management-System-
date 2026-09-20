@@ -10,7 +10,7 @@
  * the real, working pipeline; a production PWA still needs an HTTPS deployment
  * and, for live GPS, a device/telematics feed calling POST /api/fleet/tracking/ping.
  */
-const CACHE = 'ioms-fleet-v28';
+const CACHE = 'fleetops-fleet-v28';
 const APP_SHELL = ['/', '/index.html', '/favicon.svg', '/manifest.webmanifest'];
 
 self.addEventListener('install', (event) => {
@@ -26,7 +26,7 @@ self.addEventListener('activate', (event) => {
 // ── IndexedDB helpers for the queue ──────────────────────────────────────────
 function idb() {
   return new Promise((resolve, reject) => {
-    const req = indexedDB.open('ioms-fleet-queue', 1);
+    const req = indexedDB.open('fleetops-fleet-queue', 1);
     req.onupgradeneeded = () => req.result.createObjectStore('requests', { keyPath: 'id', autoIncrement: true });
     req.onsuccess = () => resolve(req.result);
     req.onerror = () => reject(req.error);

@@ -13,7 +13,7 @@ import { useToast } from '../context/ToastContext.jsx';
 import { prefetchHome } from '../utils/prefetchRoute.js';
 import './login.css';
 
-const REMEMBER_KEY = 'ioms.login.remember';
+const REMEMBER_KEY = 'fleetops.login.remember';
 
 function loginErrorMessage(err, identifier) {
   const status = err.response?.status;
@@ -26,8 +26,8 @@ function loginErrorMessage(err, identifier) {
     return 'Cannot reach the database. Sign-in will work once PostgreSQL is connected.';
   }
   const id = String(identifier || '').trim().toLowerCase();
-  if (id === 'admin@ioms.local' || id === 'admin') {
-    return 'Use superadmin@ioms.local or your assigned fleet credentials.';
+  if (id === 'admin@fleetops.local' || id === 'admin') {
+    return 'Use superadmin@fleetops.local or your assigned fleet credentials.';
   }
   return apiMessage || 'Invalid email, truck number, or password.';
 }

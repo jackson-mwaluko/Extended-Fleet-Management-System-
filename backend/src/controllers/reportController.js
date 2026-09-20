@@ -113,7 +113,7 @@ export const exportPdf = asyncHandler(async (req, res) => {
 
   const doc = new PDFDocument({ margin: 0, size: 'A4', bufferPages: true });
   res.setHeader('Content-Type', 'application/pdf');
-  res.setHeader('Content-Disposition', `attachment; filename="ioms-report-${Date.now()}.pdf"`);
+  res.setHeader('Content-Disposition', `attachment; filename="fleetops-report-${Date.now()}.pdf"`);
   doc.pipe(res);
 
   const M = 42;
@@ -229,7 +229,7 @@ export const exportExcel = asyncHandler(async (req, res) => {
   const company = await getBrandCompany(req.query.companyId);
   const chartImages = await buildIctReportChartImages(report.breakdowns, { width: 520, height: 280 });
   const wb = new ExcelJS.Workbook();
-  wb.creator = company?.name || 'IOMS';
+  wb.creator = company?.name || 'FleetOps';
   wb.created = new Date();
 
   const HEADER_FILL = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF4F46E5' } };
@@ -248,7 +248,7 @@ export const exportExcel = asyncHandler(async (req, res) => {
   const summary = wb.addWorksheet('Summary', { properties: { defaultRowHeight: 18 } });
   summary.mergeCells('A1:B1');
   const titleCell = summary.getCell('A1');
-  titleCell.value = `${company?.name || 'IOMS'} — ICT Operations Report`;
+  titleCell.value = `${company?.name || 'FleetOps'} — ICT Operations Report`;
   titleCell.font = { bold: true, size: 16, color: { argb: 'FF4F46E5' } };
   summary.getRow(1).height = 26;
   summary.mergeCells('A2:B2');
@@ -319,7 +319,7 @@ export const exportExcel = asyncHandler(async (req, res) => {
   }
 
   res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
-  res.setHeader('Content-Disposition', `attachment; filename="ioms-report-${Date.now()}.xlsx"`);
+  res.setHeader('Content-Disposition', `attachment; filename="fleetops-report-${Date.now()}.xlsx"`);
   await wb.xlsx.write(res);
   res.end();
 });
@@ -370,7 +370,7 @@ export const exportWord = asyncHandler(async (req, res) => {
     chartImages,
   });
   res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document');
-  res.setHeader('Content-Disposition', `attachment; filename="ioms-report-${Date.now()}.docx"`);
+  res.setHeader('Content-Disposition', `attachment; filename="fleetops-report-${Date.now()}.docx"`);
   res.end(buffer);
 });
 

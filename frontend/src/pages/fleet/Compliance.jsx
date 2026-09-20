@@ -151,7 +151,7 @@ function ComplianceImportCard({ ownerType, icon: Icon, tone, reqCount, onDone, t
       '&:hover': {
         transform: 'translateY(-2px)',
         borderColor: (t) => alpha(t.palette[tone]?.main || t.palette.primary.main, 0.35),
-        boxShadow: (t) => t.ioms?.shadow?.soft || '0 12px 28px -16px rgba(15,23,42,.22)',
+        boxShadow: (t) => t.fleetops?.shadow?.soft || '0 12px 28px -16px rgba(15,23,42,.22)',
       },
     }}>
       <Stack spacing={1.6} sx={{ p: 1.75, height: '100%' }}>
@@ -209,7 +209,7 @@ function ComplianceTypeCard({ row, policy, onEdit, onDeactivate, onReactivate })
       '&:hover': {
         transform: 'translateY(-2px)',
         borderColor: (t) => alpha(t.palette.primary.main, 0.32),
-        boxShadow: (t) => t.ioms?.shadow?.soft || '0 12px 28px -16px rgba(15,23,42,.22)',
+        boxShadow: (t) => t.fleetops?.shadow?.soft || '0 12px 28px -16px rgba(15,23,42,.22)',
       },
     }}>
       <Stack spacing={1.2} sx={{ p: 1.65, height: '100%' }}>
@@ -457,7 +457,7 @@ function PulseCard({ label, value, hint, tone = 'primary', icon: Icon, onClick }
     height:'100%', cursor:onClick?'pointer':'default', position:'relative', overflow:'hidden',
     transition:'transform .22s cubic-bezier(.2,.8,.2,1), box-shadow .22s ease, border-color .22s ease',
     backgroundImage:(t)=>`radial-gradient(130% 150% at 105% -10%, ${alpha(t.palette[tone]?.main || t.palette.primary.main, t.palette.mode==='light'?0.09:0.18)}, transparent 62%)`,
-    ...(onClick ? { '&:hover':{ transform:'translateY(-3px)', borderColor:`${tone}.main`, boxShadow:(t)=>`0 16px 30px -18px ${alpha(t.palette[tone]?.main || t.palette.primary.main,.5)}` }, '&:hover .ioms-pulse-bar':{ opacity:1 }, '&:active':{ transform:'translateY(-1px) scale(.99)' } } : {}),
+    ...(onClick ? { '&:hover':{ transform:'translateY(-3px)', borderColor:`${tone}.main`, boxShadow:(t)=>`0 16px 30px -18px ${alpha(t.palette[tone]?.main || t.palette.primary.main,.5)}` }, '&:hover .fleetops-pulse-bar':{ opacity:1 }, '&:active':{ transform:'translateY(-1px) scale(.99)' } } : {}),
   }}>
     <CardContent sx={{ p:1.7, '&:last-child':{pb:1.7} }}>
       <Stack direction="row" justifyContent="space-between" spacing={1} alignItems="flex-start">
@@ -465,7 +465,7 @@ function PulseCard({ label, value, hint, tone = 'primary', icon: Icon, onClick }
         {Icon&&<Box sx={{ width:40,height:40,borderRadius:2.5,display:'grid',placeItems:'center',flexShrink:0,bgcolor:(t)=>alpha(t.palette[tone]?.main || t.palette.primary.main,t.palette.mode==='light'?.13:.2),color:`${tone}.main`,border:'1px solid',borderColor:(t)=>alpha(t.palette[tone]?.main || t.palette.primary.main,.22),boxShadow:(t)=>`0 0 0 4px ${alpha(t.palette[tone]?.main || t.palette.primary.main,t.palette.mode==='light'?.055:.09)}` }}><Icon fontSize="small"/></Box>}
       </Stack>
     </CardContent>
-    <Box className="ioms-pulse-bar" sx={{position:'absolute',left:0,right:0,bottom:0,height:3,bgcolor:`${tone}.main`,opacity:onClick?0.4:0.65,transition:'opacity .22s ease'}}/>
+    <Box className="fleetops-pulse-bar" sx={{position:'absolute',left:0,right:0,bottom:0,height:3,bgcolor:`${tone}.main`,opacity:onClick?0.4:0.65,transition:'opacity .22s ease'}}/>
   </Card>;
 }
 
@@ -474,7 +474,7 @@ function ReadinessCard({ row }) {
   const ready = parts.reduce((n,x)=>n+(x.ready||0),0); const total=parts.reduce((n,x)=>n+(x.total||0),0); const held=parts.reduce((n,x)=>n+(x.held||0),0);
   const pct = total ? Math.round(ready/total*100) : 100;
   const tone = held ? 'warning' : 'success';
-  return <Paper variant="outlined" sx={{p:1.5,height:'100%',borderRadius:3,transition:'border-color .2s ease, box-shadow .2s ease, transform .2s ease','&:hover':{borderColor:`${tone}.main`,boxShadow:(t)=>t.ioms?.shadow?.soft||2,transform:'translateY(-2px)'}}}>
+  return <Paper variant="outlined" sx={{p:1.5,height:'100%',borderRadius:3,transition:'border-color .2s ease, box-shadow .2s ease, transform .2s ease','&:hover':{borderColor:`${tone}.main`,boxShadow:(t)=>t.fleetops?.shadow?.soft||2,transform:'translateY(-2px)'}}}>
     <Stack direction="row" spacing={1.3} alignItems="center">
       <RadialGauge value={pct} size={56} thickness={6} tone={tone}><Typography variant="body2" fontWeight={950} lineHeight={1}>{pct}%</Typography></RadialGauge>
       <Box sx={{minWidth:0,flex:1}}>
@@ -719,7 +719,7 @@ export default function Compliance({ view = 'dashboard' }) {
   const statusPie=dashboard?[{name:'Compliant',value:dashboard.summary.compliant},{name:'Expiring',value:dashboard.summary.expiring},{name:'Expired',value:dashboard.summary.expired},{name:'Missing',value:dashboard.summary.missing},{name:'Unverified',value:dashboard.summary.unverified},{name:'Rejected',value:dashboard.summary.rejected}].filter(x=>x.value>0):[];
   const expiryBars=dashboard?[{name:'0–7d',value:dashboard.summary.due7},{name:'8–14d',value:dashboard.summary.due14},{name:'15–30d',value:dashboard.summary.due30},{name:'31–60d',value:dashboard.summary.due60},{name:'61–90d',value:dashboard.summary.due90},{name:'Overdue',value:dashboard.summary.overdueDocuments}]:[];
 
-  return <Box sx={{ ...pageSx, animation:'iomsFadeUp .28s ease'}}>
+  return <Box sx={{ ...pageSx, animation:'fleetopsFadeUp .28s ease'}}>
     <PageHero title={title[0]} subtitle={COMPACT_HERO_VIEWS.has(activeView)?undefined:title[1]} compact={COMPACT_HERO_VIEWS.has(activeView)} icon={ShieldMoonIcon} action={<Stack direction="row" spacing={1}>{canManage&&ADD_RECORD_VIEWS.has(activeView)&&<Button variant="contained" startIcon={<AddIcon/>} onClick={()=>beginDocument()}>Add record</Button>}<Tooltip title="Refresh"><IconButton aria-label="Refresh compliance command" onClick={load}><RefreshIcon/></IconButton></Tooltip></Stack>}/>
     {loading&&<LinearProgress sx={{mb:1.5,borderRadius:99}}/>}
     {dashboard?.needsCompany && (
@@ -729,13 +729,13 @@ export default function Compliance({ view = 'dashboard' }) {
     )}
 
     {activeView==='dashboard'&&dashboard&&<Stack spacing={2}>
-      <Card className="ioms-hero" sx={{
+      <Card className="fleetops-hero" sx={{
         borderRadius: '20px !important',
         border: '0 !important',
         overflow: 'hidden',
         color: 'primary.contrastText',
         position: 'relative',
-        boxShadow: (t) => `${t.ioms?.shadow?.medium || `0 20px 45px -22px ${alpha(t.palette.primary.main, 0.55)}`} !important`,
+        boxShadow: (t) => `${t.fleetops?.shadow?.medium || `0 20px 45px -22px ${alpha(t.palette.primary.main, 0.55)}`} !important`,
         background: (t) => `linear-gradient(125deg, ${t.palette.primary.dark}, ${t.palette.primary.main} 72%, ${alpha(t.palette.primary.light, 0.9)}) !important`,
       }}>
         <Box aria-hidden sx={{position:'absolute',top:-50,right:-30,width:180,height:180,borderRadius:'50%',bgcolor:t=>alpha(t.palette.common.white,.1),filter:'blur(6px)'}}/>
@@ -773,7 +773,7 @@ export default function Compliance({ view = 'dashboard' }) {
         {['CRITICAL','HIGH','MEDIUM','LOW'].map(p=>{const count=renewalDesk.filter(a=>a.priority===p).length;return count?<Chip key={p} size="small" color={actionColor(p)} variant={['CRITICAL','HIGH'].includes(p)?'filled':'outlined'} label={`${count} ${pretty(p)}`}/>:null;})}
         <Chip size="small" variant="outlined" label={`${renewalDesk.length} open in total`}/>
       </Stack>}
-      {renewalDesk.length?<Stack spacing={1.1}>{renewalDesk.map(a=>{const tone=actionColor(a.priority);return <Paper key={a.id} variant="outlined" sx={{p:1.6,borderRadius:3,position:'relative',overflow:'hidden',borderLeft:'4px solid',borderLeftColor:`${tone}.main`,transition:'box-shadow .2s ease, transform .2s ease','&:hover':{boxShadow:t=>t.ioms?.shadow?.soft||2,transform:'translateY(-2px)'}}}>
+      {renewalDesk.length?<Stack spacing={1.1}>{renewalDesk.map(a=>{const tone=actionColor(a.priority);return <Paper key={a.id} variant="outlined" sx={{p:1.6,borderRadius:3,position:'relative',overflow:'hidden',borderLeft:'4px solid',borderLeftColor:`${tone}.main`,transition:'box-shadow .2s ease, transform .2s ease','&:hover':{boxShadow:t=>t.fleetops?.shadow?.soft||2,transform:'translateY(-2px)'}}}>
         <Stack direction={{xs:'column',md:'row'}} spacing={1.4} alignItems={{md:'center'}}>
           <Box sx={{width:42,height:42,borderRadius:2.5,display:'grid',placeItems:'center',flexShrink:0,bgcolor:t=>alpha(t.palette[tone]?.main||t.palette.grey[500],t.palette.mode==='light'?.13:.2),color:`${tone}.main`}}><WarningAmberIcon fontSize="small"/></Box>
           <Box sx={{flex:1,minWidth:0}}>

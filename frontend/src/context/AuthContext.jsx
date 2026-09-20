@@ -109,7 +109,7 @@ export function AuthProvider({ children }) {
     clearApiCache();
     setUser(null);
     setModuleVisibility(DEFAULT_MODULE_VISIBILITY);
-    try { window.dispatchEvent(new Event('ioms:clear-toasts')); } catch { /* ignore */ }
+    try { window.dispatchEvent(new Event('fleetops:clear-toasts')); } catch { /* ignore */ }
   }, []);
 
   // Merge in fresh fields after a profile edit / avatar change, without a full reload.

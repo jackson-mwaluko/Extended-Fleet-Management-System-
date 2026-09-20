@@ -89,7 +89,7 @@ function operationalAlerts(row) {
 }
 
 const KPI = ({ icon, label, value, sub, color = 'primary', onClick }) => (
-  <Card onClick={onClick} role={onClick ? 'button' : undefined} tabIndex={onClick ? 0 : undefined} onKeyDown={onClick ? (e) => { if (e.key === 'Enter' || e.key === ' ') onClick(); } : undefined} sx={{ ...softCard, height: '100%', position: 'relative', overflow: 'hidden', animation: 'iomsFadeUp .5s ease both', ...(onClick ? { cursor:'pointer', transition:'.18s ease', '&:hover':{ transform:'translateY(-2px)', borderColor:`${color}.main`, boxShadow:(t)=>`0 18px 34px -22px ${alpha(t.palette[color].main,.55)}` }, '&:focus-visible':{ outline:'3px solid', outlineColor:`${color}.main`, outlineOffset:2 } } : {}) }}>
+  <Card onClick={onClick} role={onClick ? 'button' : undefined} tabIndex={onClick ? 0 : undefined} onKeyDown={onClick ? (e) => { if (e.key === 'Enter' || e.key === ' ') onClick(); } : undefined} sx={{ ...softCard, height: '100%', position: 'relative', overflow: 'hidden', animation: 'fleetopsFadeUp .5s ease both', ...(onClick ? { cursor:'pointer', transition:'.18s ease', '&:hover':{ transform:'translateY(-2px)', borderColor:`${color}.main`, boxShadow:(t)=>`0 18px 34px -22px ${alpha(t.palette[color].main,.55)}` }, '&:focus-visible':{ outline:'3px solid', outlineColor:`${color}.main`, outlineOffset:2 } } : {}) }}>
     <Box sx={{ position: 'absolute', top: -26, right: -26, width: 74, height: 74, borderRadius: '50%', bgcolor: (t) => alpha(t.palette[color].main, 0.1) }} />
     <CardContent sx={{ p: 2, '&:last-child': { pb: 2 }, position: 'relative' }}>
       <Stack direction="row" spacing={1.2} alignItems="center">

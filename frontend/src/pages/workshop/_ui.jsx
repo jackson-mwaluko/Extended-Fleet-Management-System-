@@ -4,11 +4,11 @@ import { PageHero } from '../fleet/_ui.jsx';
 import { settingsPanelGrey, settingsHeaderGrey } from '../settings/_ui.jsx';
 
 export const workshopPageSx = {
-  '& .MuiCard-root:not(.ioms-hero)': {
+  '& .MuiCard-root:not(.fleetops-hero)': {
     borderRadius: 3,
     border: '1px solid',
     borderColor: (t) => alpha(t.palette.text.primary, t.palette.mode === 'light' ? 0.08 : 0.12),
-    boxShadow: (t) => t.ioms?.shadow?.low || 'none',
+    boxShadow: (t) => t.fleetops?.shadow?.low || 'none',
     backgroundImage: 'none',
   },
   '& .MuiOutlinedInput-root': { borderRadius: '12px' },

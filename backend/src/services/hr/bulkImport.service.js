@@ -7,7 +7,7 @@ import ExcelJS from 'exceljs';
 export async function buildTemplateWorkbook({ title, spec, brand, companyName, instructions = [], includeNotesSheet = true }) {
   const primaryArgb = `FF${(brand?.primary || '4F46E5').replace('#', '').toUpperCase()}`;
   const wb = new ExcelJS.Workbook();
-  wb.creator = companyName || 'IOMS';
+  wb.creator = companyName || 'FleetOps';
 
   const ws = wb.addWorksheet('Template', { views: [{ state: 'frozen', ySplit: 1 }] });
   ws.columns = spec.map((c) => ({

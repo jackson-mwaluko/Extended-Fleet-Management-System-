@@ -1,5 +1,5 @@
 // ============================================================================
-//  IOMS — ICT Operations Management System
+//  FleetOps — ICT Operations Management System
 //  Prisma schema (PostgreSQL)
 //  Covers all 14 modules. This is the single source of truth for the data model.
 // ============================================================================
@@ -305,7 +305,7 @@ model RefreshToken {
 
 model Ticket {
   id          String         @id @default(cuid())
-  ticketNo    String         @unique // e.g. IOMS-000123
+  ticketNo    String         @unique // e.g. FleetOps-000123
   subject     String
   description String
   category    TicketCategory
@@ -1061,7 +1061,7 @@ model Setting {
 
 // ============================================================================
 //  MODULE 15 — Human Resources (multi-tenant)
-//  Extends the existing IOMS data model. Every HR entity is company-scoped the
+//  Extends the existing FleetOps data model. Every HR entity is company-scoped the
 //  same way the rest of the app is: a nullable `companyId` + `company` relation
 //  that the companyScope helpers filter on. Actor columns (createdById /
 //  updatedById) are plain strings — matching AssetHistory.performedBy — so the
@@ -4200,7 +4200,7 @@ model AttendanceException {
 
 // ============================================================================
 //  MODULE 20 — Treasury Management (multi-tenant)
-//  Extends the existing IOMS data model. Treasury is highly sensitive: access is
+//  Extends the existing FleetOps data model. Treasury is highly sensitive: access is
 //  NOT conferred by admin roles — it is grant-based (TreasuryAccessGrant), exactly
 //  like Payroll (see config/treasuryPermissions.js + utils/treasuryAccess.js).
 //  Every entity is company-scoped. Actor columns are plain strings (createdById /

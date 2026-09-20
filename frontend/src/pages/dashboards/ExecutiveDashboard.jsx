@@ -33,7 +33,7 @@ function StatTile({ label, value, sub, hint, icon: Icon, color = 'primary', onCl
   return (
     <Card onClick={onClick} sx={{
       ...softCard, height: '100%', cursor: onClick ? 'pointer' : 'default', position: 'relative', overflow: 'hidden',
-      animation: 'iomsFadeUp .5s ease both', transition: '.22s ease',
+      animation: 'fleetopsFadeUp .5s ease both', transition: '.22s ease',
       ...(onClick && { '&:hover': { transform: 'translateY(-5px)', boxShadow: (t) => `0 24px 45px -22px ${alpha(t.palette[color].main, 0.6)}`, borderColor: (t) => alpha(t.palette[color].main, 0.4) } }),
     }}>
       <Box sx={{ position: 'absolute', top: -30, right: -30, width: 92, height: 92, borderRadius: '50%', bgcolor: (t) => alpha(t.palette[color].main, 0.1) }} />
@@ -92,8 +92,8 @@ export default function ExecutiveDashboard() {
 
   return (
     <Box sx={{
-      '@keyframes iomsFadeUp': { from: { opacity: 0, transform: 'translateY(10px)' }, to: { opacity: 1, transform: 'none' } },
-      animation: 'iomsFadeUp .42s ease both',
+      '@keyframes fleetopsFadeUp': { from: { opacity: 0, transform: 'translateY(10px)' }, to: { opacity: 1, transform: 'none' } },
+      animation: 'fleetopsFadeUp .42s ease both',
     }}>
       {/* Hero */}
       <Card sx={{

@@ -63,7 +63,7 @@ function ModuleCard({ icon: Icon, title, subtitle, metrics, alertText, onOpen, l
     <Grid item xs={12} md={6} xl={4}>
       <Card sx={{
         height: '100%', position: 'relative', overflow: 'hidden',
-        '&:hover': { transform: 'translateY(-3px)', boxShadow: theme.ioms?.shadow?.medium },
+        '&:hover': { transform: 'translateY(-3px)', boxShadow: theme.fleetops?.shadow?.medium },
       }}>
         <CardActionArea onClick={onOpen} aria-label={`Open ${title}`} sx={{ height: '100%' }}>
         <CardContent sx={{ p: 2.75, display: 'flex', flexDirection: 'column', minHeight: 188, height: '100%' }}>

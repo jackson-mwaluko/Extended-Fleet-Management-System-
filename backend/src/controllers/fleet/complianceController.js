@@ -48,7 +48,7 @@ const ownerIdField = (ownerType) => ({ VEHICLE: 'vehicleId', TRAILER: 'trailerId
 // spellings (including "SEFTY STICKER") while the generated template uses the
 // clearer headings below.
 const TRUCK_COMPLIANCE_IMPORT_SPEC = [
-  { key: 'sn', header: 'S/N', example: 1, note: 'Optional serial number; ignored by IOMS.' },
+  { key: 'sn', header: 'S/N', example: 1, note: 'Optional serial number; ignored by FleetOps.' },
   { key: 'registrationNumber', header: 'TRUCKS NO', required: true, example: 'T123ABC', aliases: ['TRUCK NO', 'TRUCK NUMBER', 'REGISTRATION', 'REGISTRATION NUMBER'], note: 'Matched to the selected operating company. If the truck is not yet in the Fleet Register, it is created there.' },
   { key: 'insuranceExpiry', header: 'INSURANCE EXP', example: '2027-08-31', aliases: ['INSURANCE', 'INSURANCE EXPIRY'], note: 'Expiry date. Blank leaves the existing compliance record unchanged.' },
   { key: 'latraExpiry', header: 'LATRA EXP', example: '2027-04-30', aliases: ['LATRA', 'LATRA EXPIRY'], note: 'LATRA expiry date.' },
@@ -56,13 +56,13 @@ const TRUCK_COMPLIANCE_IMPORT_SPEC = [
   { key: 'carbonTaxExpiry', header: 'CARBON TAX', example: '2027-01-31', aliases: ['CARBON TAX EXP', 'CARBON TAX EXPIRY'], note: 'Carbon tax expiry date.' },
   { key: 'safetyStickerExpiry', header: 'SAFETY STICKER', example: '2027-05-31', aliases: ['SEFTY STICKER', 'SAFETY STICKER EXP', 'SEFTY STICKER EXP'], note: 'Safety inspection/sticker expiry date.' },
   { key: 'remarks', header: 'REMARKS', example: 'All documents verified', note: 'Compliance remarks stored on the truck profile.' },
-  { key: 'status', header: 'STATUS', example: 'COMPLIANT', note: 'Ignored on import. IOMS calculates status automatically from required records and expiry dates.' },
-  { key: 'companyName', header: 'COMPANY NAME', example: 'SIX CONTINENTAL TRADING LTD', aliases: ['COMPANY'], note: 'Purchasing or legal owner. Optional. Does not have to match the selected operating company — trucks still import into the company currently selected in IOMS.' },
+  { key: 'status', header: 'STATUS', example: 'COMPLIANT', note: 'Ignored on import. FleetOps calculates status automatically from required records and expiry dates.' },
+  { key: 'companyName', header: 'COMPANY NAME', example: 'SIX CONTINENTAL TRADING LTD', aliases: ['COMPANY'], note: 'Purchasing or legal owner. Optional. Does not have to match the selected operating company — trucks still import into the company currently selected in FleetOps.' },
   { key: 'chassisNumber', header: 'CHASSIS NO', example: 'LZZ1CLSD0MA123456', aliases: ['CHASSIS NUMBER', 'VIN'], note: 'Optional. If supplied, duplicate chassis protection across trucks and trailers is enforced.' },
 ];
 
 const TRAILER_COMPLIANCE_IMPORT_SPEC = [
-  { key: 'sn', header: 'S/N', example: 1, note: 'Optional serial number; ignored by IOMS.' },
+  { key: 'sn', header: 'S/N', example: 1, note: 'Optional serial number; ignored by FleetOps.' },
   { key: 'registrationNumber', header: 'TRAILER NO', required: true, example: 'TRL101AA', aliases: ['TRAILER NUMBER', 'REGISTRATION', 'REGISTRATION NUMBER'], note: 'Matched to the selected operating company. If the trailer is not yet in the Fleet Register, it is created there.' },
   { key: 'insuranceExpiry', header: 'INSURANCE EXP', example: '2027-08-31', aliases: ['INSURANCE', 'INSURANCE EXPIRY'], note: 'Insurance expiry date.' },
   { key: 'make', header: 'MAKE', example: 'Afrit', note: 'Optional trailer make. Updates the Fleet trailer record when supplied.' },
@@ -75,8 +75,8 @@ const TRAILER_COMPLIANCE_IMPORT_SPEC = [
   { key: 'safetyStickerExpiry', header: 'SAFETY STICKER', example: '2027-05-31', aliases: ['SEFTY STICKER', 'SAFETY STICKER EXP', 'SEFTY STICKER EXP'], note: 'Safety inspection/sticker expiry date.' },
   { key: 'chassisNumber', header: 'CHASSIS NO', example: 'TRLCHASSIS123456', aliases: ['CHASSIS NUMBER', 'VIN'], note: 'Optional. Duplicate chassis protection across trucks and trailers is enforced.' },
   { key: 'remarks', header: 'REMARKS', example: 'Cross-border trailer', note: 'Compliance remarks stored on the trailer profile.' },
-  { key: 'status', header: 'STATUS', example: 'COMPLIANT', note: 'Ignored on import. IOMS calculates status automatically.' },
-  { key: 'companyName', header: 'COMPANY NAME', example: 'SIX FREIGHT COMPANY LTD', aliases: ['COMPANY'], note: 'Purchasing or legal owner. Optional. Does not have to match the selected operating company — trailers still import into the company currently selected in IOMS.' },
+  { key: 'status', header: 'STATUS', example: 'COMPLIANT', note: 'Ignored on import. FleetOps calculates status automatically.' },
+  { key: 'companyName', header: 'COMPANY NAME', example: 'SIX FREIGHT COMPANY LTD', aliases: ['COMPANY'], note: 'Purchasing or legal owner. Optional. Does not have to match the selected operating company — trailers still import into the company currently selected in FleetOps.' },
 ];
 
 const IMPORT_KIND_FIELDS = {

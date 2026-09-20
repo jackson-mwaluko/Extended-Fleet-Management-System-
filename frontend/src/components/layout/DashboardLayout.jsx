@@ -14,13 +14,13 @@ export default function DashboardLayout() {
   const { moduleCount } = useNavigationExperience();
   const [mobileOpen, setMobileOpen] = useState(false);
   const [collapsed, setCollapsed] = useState(() => {
-    try { return localStorage.getItem('ioms.sidebarCollapsed') === '1'; } catch { return false; }
+    try { return localStorage.getItem('fleetops.sidebarCollapsed') === '1'; } catch { return false; }
   });
 
   const toggleCollapse = () => {
     setCollapsed((c) => {
       const next = !c;
-      try { localStorage.setItem('ioms.sidebarCollapsed', next ? '1' : '0'); } catch { /* ignore */ }
+      try { localStorage.setItem('fleetops.sidebarCollapsed', next ? '1' : '0'); } catch { /* ignore */ }
       return next;
     });
   };
@@ -55,7 +55,7 @@ export default function DashboardLayout() {
         }}
       >
         <Toolbar />
-        <Box sx={{ p: { xs: 2, md: 3 }, width: '100%', maxWidth: (t) => t.ioms?.layout?.contentMaxWidth || 1760, mx: 'auto' }}>
+        <Box sx={{ p: { xs: 2, md: 3 }, width: '100%', maxWidth: (t) => t.fleetops?.layout?.contentMaxWidth || 1760, mx: 'auto' }}>
           {hiddenByModuleVisibility ? <Navigate to="/" replace /> : <Outlet />}
         </Box>
       </Box>

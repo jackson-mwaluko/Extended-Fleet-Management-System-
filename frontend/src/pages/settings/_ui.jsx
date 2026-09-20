@@ -2,11 +2,11 @@ import { Box, Card, CardContent, Stack, Typography, Paper } from '@mui/material'
 import { alpha } from '@mui/material/styles';
 
 export const settingsPageSx = {
-  '& .MuiCard-root:not(.settings-hero):not(.ioms-hero)': {
+  '& .MuiCard-root:not(.settings-hero):not(.fleetops-hero)': {
     borderRadius: 3,
     border: '1px solid',
     borderColor: (t) => alpha(t.palette.text.primary, t.palette.mode === 'light' ? 0.08 : 0.12),
-    boxShadow: (t) => t.ioms?.shadow?.low || 'none',
+    boxShadow: (t) => t.fleetops?.shadow?.low || 'none',
     backgroundImage: 'none',
   },
   '& .MuiOutlinedInput-root': { borderRadius: '12px' },

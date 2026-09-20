@@ -9,7 +9,7 @@ import prisma from '../config/prisma.js';
 export async function buildListWorkbook({ title, columns, rows, companyName, brand, addressLines = [], logoBuffer = null }) {
   const primaryArgb = `FF${(brand?.primary || '4F46E5').replace('#', '').toUpperCase()}`;
   const wb = new ExcelJS.Workbook();
-  wb.creator = companyName || 'IOMS';
+  wb.creator = companyName || 'FleetOps';
   wb.created = new Date();
 
   const ws = wb.addWorksheet(title.slice(0, 28) || 'Export', {
@@ -30,7 +30,7 @@ export async function buildListWorkbook({ title, columns, rows, companyName, bra
   // Title band
   ws.mergeCells(`A1:${lastCol}1`);
   const t = ws.getCell('A1');
-  t.value = `${companyName || 'IOMS'} — ${title}`;
+  t.value = `${companyName || 'FleetOps'} — ${title}`;
   t.font = { bold: true, size: 15, color: { argb: primaryArgb } };
   ws.getRow(1).height = 24;
 
@@ -66,7 +66,7 @@ export async function buildListWorkbook({ title, columns, rows, companyName, bra
 
 export async function firstCompanyName() {
   const c = await prisma.company.findFirst({ orderBy: { createdAt: 'asc' }, select: { name: true } });
-  return c?.name || 'IOMS';
+  return c?.name || 'FleetOps';
 }
 
 // Small helper for controllers to stream a workbook as a download.

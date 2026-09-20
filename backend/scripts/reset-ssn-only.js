@@ -5,7 +5,7 @@
 import prisma from '../src/config/prisma.js';
 
 const SSN_NAME = 'SSN T LIMITED';
-const ADMIN_EMAIL = 'superadmin@ioms.local';
+const ADMIN_EMAIL = 'superadmin@fleetops.local';
 
 async function purgeUserReferences(userIds, adminId) {
   if (!userIds.length) return;

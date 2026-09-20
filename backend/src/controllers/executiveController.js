@@ -43,7 +43,7 @@ function dateWindow(start, end, field = 'createdAt') {
 /**
  * Cross-module management finance view.
  * This is deliberately labelled a management view, not a statutory P&L: it
- * combines operational revenue/cost records already captured by IOMS modules.
+ * combines operational revenue/cost records already captured by FleetOps modules.
  */
 async function operatingFinanceSnapshot(companyIds, start = null, end = null, { includeCommitments = false } = {}) {
   const ids = companyIds?.length ? companyIds : ['__none__'];
@@ -115,7 +115,7 @@ async function operatingFinanceSnapshot(companyIds, start = null, end = null, { 
       { key: 'ictSubscriptions', name: 'ICT subscriptions', module: 'ICT · configured commitment', value: includeCommitments ? num(ictSubscriptionAgg?._sum?.cost) : 0, to: '/subscriptions' },
       { key: 'ictCapex', name: 'ICT asset purchases', module: 'ICT · MTD capex context', value: includeCommitments ? num(ictCapexAgg?._sum?.purchaseCost) : 0, to: '/assets' },
     ],
-    note: 'Management operating view from IOMS module records; it is not a statutory/general-ledger P&L.',
+    note: 'Management operating view from FleetOps module records; it is not a statutory/general-ledger P&L.',
   };
 }
 

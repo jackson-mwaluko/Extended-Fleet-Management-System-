@@ -79,7 +79,7 @@ function PatrolCheckSection({section,checklist,onChange}){
 const ASSISTANCE_TYPES=['BREAKDOWN','TYRE','ACCIDENT','FUEL','POLICE_AUTHORITY','BORDER','COMPLIANCE','DRIVER_ILLNESS','CARGO','SECURITY','ROAD_CLOSURE','MECHANICAL','OTHER'];
 const SEVERITIES=['MINOR','MODERATE','SERIOUS','CRITICAL'];
 const OUTCOMES=['CLEAR','OBSERVATION','HELD','ESCALATED'];
-const QUEUE_KEY='ioms-road-patrol-offline-queue-v24';
+const QUEUE_KEY='fleetops-road-patrol-offline-queue-v24';
 const dt=(v)=>v?new Date(v).toLocaleString():'—';
 const d=(v)=>v?new Date(v).toLocaleDateString():'—';
 const num=(v)=>v==null?'—':Number(v).toLocaleString(undefined,{maximumFractionDigits:1});

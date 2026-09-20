@@ -267,7 +267,7 @@ export const exportAssets = asyncHandler(async (req, res) => {
     companyName: company?.name || await firstCompanyName(),
     brand, addressLines,
   });
-  await sendWorkbook(res, wb, `ioms-assets-${Date.now()}.xlsx`);
+  await sendWorkbook(res, wb, `fleetops-assets-${Date.now()}.xlsx`);
 });
 
 // GET /api/assets/export.docx — branded Word asset register.

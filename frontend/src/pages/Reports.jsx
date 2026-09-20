@@ -155,7 +155,7 @@ export default function Reports() {
   const exportFile = async (kind) => {
     setBusy(kind);
     try {
-      await downloadFile(`/reports/export.${kind}`, `ioms-report.${kind}`);
+      await downloadFile(`/reports/export.${kind}`, `fleetops-report.${kind}`);
     } finally {
       setBusy('');
     }

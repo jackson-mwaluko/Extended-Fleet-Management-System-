@@ -28,7 +28,7 @@ const compact = (n) => {
   if (Math.abs(v) >= 1e3) return `TZS ${(v / 1e3).toFixed(0)}K`;
   return `TZS ${v.toLocaleString()}`;
 };
-const motion = { animation: 'iomsFadeUp .35s ease both', transition: 'transform .2s ease, box-shadow .2s ease', '&:hover': { transform: 'translateY(-4px)', boxShadow: 7 } };
+const motion = { animation: 'fleetopsFadeUp .35s ease both', transition: 'transform .2s ease, box-shadow .2s ease', '&:hover': { transform: 'translateY(-4px)', boxShadow: 7 } };
 
 function Kpi({ label, value, sub, icon: Icon, onClick, tone = 'primary', delay = 0 }) {
   return <Card onClick={onClick} sx={{ height: '100%', cursor: onClick ? 'pointer' : 'default', ...motion, animationDelay: `${delay}ms`, borderRadius: 3.5, overflow: 'hidden', position: 'relative' }}>

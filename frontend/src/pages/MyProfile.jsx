@@ -229,7 +229,7 @@ export default function MyProfile() {
 
   if (loading) {
     return (
-      <Box sx={{ '@keyframes iomsFadeUp': { from: { opacity: 0, transform: 'translateY(10px)' }, to: { opacity: 1, transform: 'none' } }, animation: 'iomsFadeUp .42s ease both' }}>
+      <Box sx={{ '@keyframes fleetopsFadeUp': { from: { opacity: 0, transform: 'translateY(10px)' }, to: { opacity: 1, transform: 'none' } }, animation: 'fleetopsFadeUp .42s ease both' }}>
         <Hero />
         <Skeleton variant="rounded" height={180} sx={{ mb: 2.5, borderRadius: 4 }} />
         <Skeleton variant="rounded" height={220} sx={{ borderRadius: 4 }} />
@@ -239,7 +239,7 @@ export default function MyProfile() {
 
   if (!profile) {
     return (
-      <Box sx={{ '@keyframes iomsFadeUp': { from: { opacity: 0, transform: 'translateY(10px)' }, to: { opacity: 1, transform: 'none' } }, animation: 'iomsFadeUp .42s ease both' }}>
+      <Box sx={{ '@keyframes fleetopsFadeUp': { from: { opacity: 0, transform: 'translateY(10px)' }, to: { opacity: 1, transform: 'none' } }, animation: 'fleetopsFadeUp .42s ease both' }}>
         <Hero />
         <Alert severity="warning" sx={{ borderRadius: 3 }} action={<Button color="inherit" size="small" startIcon={<RefreshIcon />} onClick={load} sx={btnSx}>{L('Retry')}</Button>}>
           {profileError || L('Could not load your profile.')}
@@ -249,7 +249,7 @@ export default function MyProfile() {
   }
 
   return (
-    <Box sx={{ '@keyframes iomsFadeUp': { from: { opacity: 0, transform: 'translateY(10px)' }, to: { opacity: 1, transform: 'none' } }, animation: 'iomsFadeUp .42s ease both' }}>
+    <Box sx={{ '@keyframes fleetopsFadeUp': { from: { opacity: 0, transform: 'translateY(10px)' }, to: { opacity: 1, transform: 'none' } }, animation: 'fleetopsFadeUp .42s ease both' }}>
       <Hero />
 
       <Grid container spacing={2.5}>

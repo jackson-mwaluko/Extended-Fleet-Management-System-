@@ -169,8 +169,8 @@ export default function Users() {
   const [departments, setDepartments] = useState([]);
   const [companies, setCompanies] = useState([]);
   const [vehicles, setVehicles] = useState([]);
-  const [view, setView] = useState(() => localStorage.getItem('ioms.userView') || 'cards');
-  useEffect(() => { localStorage.setItem('ioms.userView', view); }, [view]);
+  const [view, setView] = useState(() => localStorage.getItem('fleetops.userView') || 'cards');
+  useEffect(() => { localStorage.setItem('fleetops.userView', view); }, [view]);
   useEffect(() => {
     const next = new URLSearchParams(params);
     if (tab === 'staff') next.delete('tab'); else next.set('tab', tab);

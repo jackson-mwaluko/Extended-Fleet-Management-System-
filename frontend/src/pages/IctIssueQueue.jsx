@@ -37,10 +37,10 @@ export default function IctIssueQueue() {
   const [searchParams] = useSearchParams();
   const [filters, setFilters] = useState({ search: '', status: searchParams.get('status') || '', priority: '', category: '' });
   const [view, setView] = useState(() => {
-    const saved = localStorage.getItem('ioms.ictIssueView') || 'table';
+    const saved = localStorage.getItem('fleetops.ictIssueView') || 'table';
     return saved === 'cards' ? 'list' : saved;
   });
-  useEffect(() => { localStorage.setItem('ioms.ictIssueView', view); }, [view]);
+  useEffect(() => { localStorage.setItem('fleetops.ictIssueView', view); }, [view]);
 
   const load = useCallback(async () => {
     setLoading(true);

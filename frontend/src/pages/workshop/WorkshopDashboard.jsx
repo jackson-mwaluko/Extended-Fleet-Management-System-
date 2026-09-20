@@ -24,7 +24,7 @@ function Tile({ label, value, sub, icon: Icon, tone = 'primary', to, delay = 0 }
   return (
     <Card onClick={() => to && nav(to)} sx={{
       ...softCard, height: '100%', cursor: to ? 'pointer' : 'default', position: 'relative', overflow: 'hidden',
-      animation: 'iomsFadeUp .5s ease both', animationDelay: `${delay}ms`, transition: '.22s ease',
+      animation: 'fleetopsFadeUp .5s ease both', animationDelay: `${delay}ms`, transition: '.22s ease',
       ...(to && { '&:hover': { transform: 'translateY(-5px)', boxShadow: (t) => `0 24px 45px -22px ${alpha(t.palette[tone].main, 0.6)}`, borderColor: (t) => alpha(t.palette[tone].main, 0.4) } }),
     }}>
       <Box sx={{ position: 'absolute', top: -30, right: -30, width: 92, height: 92, borderRadius: '50%', bgcolor: (t) => alpha(t.palette[tone].main, 0.1) }} />

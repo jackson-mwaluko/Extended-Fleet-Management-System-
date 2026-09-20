@@ -139,7 +139,7 @@ export default function FleetQrScanner() {
             <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
               Useful on desktop browsers or when camera scanning is unavailable.
             </Typography>
-            <TextField fullWidth label="QR URL or token" value={value} onChange={(e) => setValue(e.target.value)} placeholder="https://your-ioms.com/fleet/qr/..." />
+            <TextField fullWidth label="QR URL or token" value={value} onChange={(e) => setValue(e.target.value)} placeholder="https://your-fleetops.com/fleet/qr/..." />
             <Divider sx={{ my: 2 }} />
             <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1}>
               <Button variant="contained" startIcon={<OpenInNewIcon />} onClick={() => openToken(value, 'private')}>{roadPatrolMode ? 'Continue to inspection' : 'Open operational details'}</Button>

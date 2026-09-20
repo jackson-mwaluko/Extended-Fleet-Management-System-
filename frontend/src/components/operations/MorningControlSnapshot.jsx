@@ -119,7 +119,7 @@ export default function MorningControlSnapshot({ compact = false }) {
   const openTower = () => nav('/fleet/operations-control-tower');
 
   return (
-    <Card sx={{ mb: 2.5, overflow: 'hidden', borderRadius: 4, border: '1px solid', borderColor: 'divider', boxShadow: (t) => t.ioms?.shadow?.medium }}>
+    <Card sx={{ mb: 2.5, overflow: 'hidden', borderRadius: 4, border: '1px solid', borderColor: 'divider', boxShadow: (t) => t.fleetops?.shadow?.medium }}>
       <Box sx={{
         px: 2.4, py: 1.75, position: 'relative', overflow: 'hidden', color: 'primary.contrastText',
         background: (t) => `linear-gradient(120deg, ${t.palette.primary.dark}, ${t.palette.primary.main} 65%, ${t.palette.secondary.main})`,

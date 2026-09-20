@@ -38,7 +38,7 @@ export default function Projects() {
 
   const [projects, setProjects] = useState([]);
   const [loading, setLoading] = useState(true);
-  const [view, setView] = useState(() => localStorage.getItem('ioms.projectView') || 'board');
+  const [view, setView] = useState(() => localStorage.getItem('fleetops.projectView') || 'board');
   const [open, setOpen] = useState(false);
   const [form, setForm] = useState({ name: '', code: '', status: 'PLANNING', startDate: '', endDate: '' });
   const [saving, setSaving] = useState(false);
@@ -52,7 +52,7 @@ export default function Projects() {
   }, []);
   useEffect(() => { load(); }, [load]);
 
-  const setViewPref = (v) => { if (v) { setView(v); localStorage.setItem('ioms.projectView', v); } };
+  const setViewPref = (v) => { if (v) { setView(v); localStorage.setItem('fleetops.projectView', v); } };
 
   const create = async () => {
     setSaving(true);

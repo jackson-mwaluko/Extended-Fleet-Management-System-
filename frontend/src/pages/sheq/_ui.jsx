@@ -4,13 +4,13 @@ import { softCard, tooltipStyle as fleetTooltipStyle } from '../fleet/_ui.jsx';
 import { settingsPanelGrey, settingsHeaderGrey } from '../settings/_ui.jsx';
 
 export const sheqPageSx = {
-  '@keyframes iomsFadeUp': { from: { opacity: 0, transform: 'translateY(10px)' }, to: { opacity: 1, transform: 'none' } },
-  animation: 'iomsFadeUp .42s ease both',
-  '& .MuiCard-root:not(.ioms-hero)': {
+  '@keyframes fleetopsFadeUp': { from: { opacity: 0, transform: 'translateY(10px)' }, to: { opacity: 1, transform: 'none' } },
+  animation: 'fleetopsFadeUp .42s ease both',
+  '& .MuiCard-root:not(.fleetops-hero)': {
     borderRadius: 3,
     border: '1px solid',
     borderColor: (t) => alpha(t.palette.text.primary, t.palette.mode === 'light' ? 0.08 : 0.12),
-    boxShadow: (t) => t.ioms?.shadow?.low || 'none',
+    boxShadow: (t) => t.fleetops?.shadow?.low || 'none',
     backgroundImage: 'none',
   },
   '& .MuiOutlinedInput-root': { borderRadius: '10px' },
