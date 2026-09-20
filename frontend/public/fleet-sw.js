@@ -1,4 +1,4 @@
-/* Fleetops service worker.
+/* FleetOps service worker.
  *
  * Two jobs:
  *  1) App-shell caching so the driver UI still loads with no signal.

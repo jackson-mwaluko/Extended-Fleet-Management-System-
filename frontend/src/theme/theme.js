@@ -2,7 +2,7 @@ import { createTheme, alpha } from '@mui/material/styles';
 import { designTokens, semanticStatusColors } from './tokens.js';
 
 /*
- * Fleetops design language — "calm control room".
+ * FleetOps design language — "calm control room".
  * A sleek, lightly playful enterprise skin: a violet→blue primary, warm accent,
  * generously rounded cards, soft layered shadows, and airy spacing. Dark mode is
  * a deep slate, not pure black, so it feels premium rather than harsh.
