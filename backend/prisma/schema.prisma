@@ -5386,7 +5386,11 @@ model FleetAccessGrant {
 // Role Permission Matrix, its bundle is driven entirely by these rows.
 model FleetRolePermissionOverride {
   id          String   @id @default(cuid())
-  role        Role
+  // Not the Role enum: FLEET_ROLE_BUNDLES has admin-assignable "bundle
+  // template" names (e.g. WORKSHOP_MANAGER, FLEET_ADMINISTRATOR) that are not
+  // real values of the Role enum — they're picked by name in Fleet Access,
+  // not by a user's actual account role.
+  role        String
   permission  String
   enabled     Boolean  @default(true)
   updatedById String
