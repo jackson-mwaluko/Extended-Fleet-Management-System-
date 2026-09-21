@@ -48,6 +48,9 @@ router.use(requireSubscribedModule(fleetApiModule));
 // My permissions + catalog + configuration
 router.get('/permissions/catalog', access.permissionCatalog);
 router.get('/permissions/me', access.myPermissions);
+router.get('/permissions/role-matrix', P('fleet.configuration.manage'), access.getRoleMatrix);
+router.put('/permissions/role-matrix', P('fleet.configuration.manage'), access.updateRoleMatrix);
+router.post('/permissions/role-matrix/:role/sync', P('fleet.configuration.manage'), access.syncRoleMatrix);
 router.get('/grants', P('fleet.configuration.manage'), access.listGrants);
 router.post('/grants', P('fleet.configuration.manage'), access.createGrant);
 router.delete('/grants/:id', P('fleet.configuration.manage'), access.revokeGrant);

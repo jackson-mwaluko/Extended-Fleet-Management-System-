@@ -14,7 +14,7 @@ import { resolveUserPermissions, resolveCompanyAccess } from '../services/access
 import { listAuthorities } from '../services/access/authority.service.js';
 import { effectiveLanguage } from '../config/i18n.js';
 import { withDatabaseReadRetry } from '../utils/databaseRetry.js';
-import { ensureDriverProfileForUser, departmentIdForRole, findDriverAccountByTruckNumber } from '../services/fleet/driverIdentity.service.js';
+import { ensureDriverProfileForUser, departmentIdForRole, findDriverAccountByTruckNumber, assertFleetCompanyScope, grantFleetRoleBundleForCompanies } from '../services/fleet/driverIdentity.service.js';
 
 // One source of truth for the refresh cookie, so set and clear always match.
 // (A mismatched clearCookie silently leaves a stale cookie behind.)
@@ -77,6 +77,7 @@ export const register = asyncHandler(async (req, res) => {
   if (existing) throw ApiError.conflict('A user with that email already exists');
 
   const effectiveRole = role || 'EMPLOYEE';
+  assertFleetCompanyScope(effectiveRole, { companyId, companyIds, allCompanies });
   const resolvedDepartmentId = await departmentIdForRole(effectiveRole, departmentId || null);
 
   const user = await prisma.user.create({
@@ -102,8 +103,10 @@ export const register = asyncHandler(async (req, res) => {
     },
   });
 
-  if ((role || 'EMPLOYEE') === 'DRIVER') {
+  if (effectiveRole === 'DRIVER') {
     await ensureDriverProfileForUser(user, { driverPool, companyId: user.companyId }, req.user);
+  } else {
+    await grantFleetRoleBundleForCompanies(user.id, effectiveRole, { companyId: user.companyId, companyIds, allCompanies }, req.user?.id);
   }
 
   await logActivity({ userId: req.user?.id, action: 'CREATE', entity: 'User', entityId: user.id });

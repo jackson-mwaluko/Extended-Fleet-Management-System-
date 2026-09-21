@@ -1,7 +1,9 @@
 import crypto from 'crypto';
 import prisma from '../../config/prisma.js';
 import ApiError from '../../utils/ApiError.js';
-import { FLEET_ROLE_BUNDLES } from '../../config/fleetPermissions.js';
+import { hasFleetRoleBundle } from '../../config/fleetPermissions.js';
+import { upsertFleetGrant } from '../../utils/fleetGrant.js';
+import { effectiveRoleBundle } from './roleBundle.service.js';
 import { assertCoordinatorCapacity } from './capacity.service.js';
 import { nextEmployeeNo } from './employeeReference.service.js';
 
@@ -106,24 +108,43 @@ export async function vehicleLoginName(vehicleId, companyId) {
 }
 
 export async function grantFleetRoleBundle(userId, role, companyId, actorId) {
-  const bundle = FLEET_ROLE_BUNDLES[role] || [];
+  const bundle = await effectiveRoleBundle(role);
   if (!bundle.length) return 0;
   let changed = 0;
   for (const permission of bundle) {
-    const existing = await prisma.fleetAccessGrant.findFirst({ where: { userId, companyId, permission } });
-    if (existing) {
-      await prisma.fleetAccessGrant.update({
-        where: { id: existing.id },
-        data: { isActive: true, effectiveTo: null, grantedById: actorId || userId, reason: `HR ${role} access bundle` },
-      });
-    } else {
-      await prisma.fleetAccessGrant.create({
-        data: { userId, companyId, permission, grantedById: actorId || userId, reason: `HR ${role} access bundle` },
-      });
-    }
+    // eslint-disable-next-line no-await-in-loop
+    await upsertFleetGrant(userId, companyId, permission, actorId, `HR ${role} access bundle`);
     changed += 1;
   }
   return changed;
+}
+
+// Roles that get a Fleet bundle (any role in FLEET_ROLE_BUNDLES, DRIVER handled
+// separately via ensureDriverProfileForUser) must have an explicit company scope
+// before they're created/edited — otherwise there's no safe default: a blank
+// scope could either mean "not provisioned yet" or "every company", and the two
+// must never be confused.
+export function assertFleetCompanyScope(role, { companyId, companyIds, allCompanies } = {}) {
+  if (role === 'DRIVER' || !hasFleetRoleBundle(role)) return;
+  const hasScope = !!allCompanies || !!companyId || (Array.isArray(companyIds) && companyIds.length > 0);
+  if (!hasScope) throw ApiError.badRequest('Select a company (or All companies) for this role before it can be granted Fleet access');
+}
+
+// Grants a role's Fleet bundle across whichever company scope was chosen for the
+// user (single company, an explicit list, or group-wide via allCompanies).
+export async function grantFleetRoleBundleForCompanies(userId, role, { companyId, companyIds, allCompanies } = {}, actorId) {
+  if (role === 'DRIVER' || !hasFleetRoleBundle(role)) return 0;
+  if (allCompanies) return grantFleetRoleBundle(userId, role, null, actorId);
+  if (companyId) return grantFleetRoleBundle(userId, role, companyId, actorId);
+  if (Array.isArray(companyIds) && companyIds.length) {
+    let total = 0;
+    for (const id of companyIds) {
+      // eslint-disable-next-line no-await-in-loop
+      total += await grantFleetRoleBundle(userId, role, id, actorId);
+    }
+    return total;
+  }
+  return 0;
 }
 
 export async function ensureDriverProfile(employee, setup = {}, actor = {}) {

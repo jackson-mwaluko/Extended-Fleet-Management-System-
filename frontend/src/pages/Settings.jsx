@@ -21,6 +21,7 @@ import { useColorMode } from '../context/ColorModeContext.jsx';
 import { useAuth } from '../context/AuthContext.jsx';
 import FleetSettings from './fleet/FleetSettings.jsx';
 import FleetAccess from './fleet/FleetAccess.jsx';
+import RolePermissionMatrix from './fleet/RolePermissionMatrix.jsx';
 import { useFleetPermissions } from '../utils/fleetPermissions.js';
 import { MODULE_KEYS, MODULE_META } from '../utils/moduleAccess.js';
 import { PageHero } from './fleet/_ui.jsx';
@@ -61,6 +62,7 @@ export default function Settings() {
     ...(fleetAdmin || fleetPermsLoading ? [
       { key: 'fleet-settings', label: 'Fleet Settings', icon: LocalShippingIcon },
       { key: 'fleet-access', label: 'Fleet Access', icon: AdminPanelSettingsIcon },
+      { key: 'role-matrix', label: 'Role Permission Matrix', icon: GavelIcon },
     ] : []),
   ], [fleetAdmin, fleetPermsLoading]);
   const requestedTab = params.get('tab') || 'general';
@@ -345,6 +347,11 @@ export default function Settings() {
         fleetPermsLoading && !fleetAdmin
           ? <Alert severity="info" sx={{ borderRadius: 2.5 }}>Loading fleet access…</Alert>
           : fleetAdmin ? <FleetAccess embedded /> : null
+      )}
+      {activeTab === 'role-matrix' && (fleetAdmin || fleetPermsLoading) && (
+        fleetPermsLoading && !fleetAdmin
+          ? <Alert severity="info" sx={{ borderRadius: 2.5 }}>Loading role permission matrix…</Alert>
+          : fleetAdmin ? <RolePermissionMatrix embedded /> : null
       )}
     </Box>
   );

@@ -8,7 +8,8 @@ import { buildListWorkbook, firstCompanyName, sendWorkbook } from '../utils/expo
 import { hashPassword } from '../utils/password.js';
 import { notify } from '../services/notification.service.js';
 import { ALL_ROLES } from '../middleware/rbac.js';
-import { assignDriverToVehicle, ensureDriverProfileForUser, departmentIdForRole, normalizeDriverUsername, generateFleetTemporaryPassword } from '../services/fleet/driverIdentity.service.js';
+import { assignDriverToVehicle, ensureDriverProfileForUser, departmentIdForRole, normalizeDriverUsername, generateFleetTemporaryPassword, assertFleetCompanyScope, grantFleetRoleBundleForCompanies } from '../services/fleet/driverIdentity.service.js';
+import { hasFleetRoleBundle } from '../config/fleetPermissions.js';
 import { buildUserImportTemplate, parseUserImportFile } from '../services/userImport.service.js';
 import { loadBrand } from '../utils/companyBrand.js';
 import { invalidateUserPermissions } from '../services/access/permissions.service.js';
@@ -496,7 +497,7 @@ export const getUser = asyncHandler(async (req, res) => {
 
 // PATCH /api/users/:id — update profile, role, department, status, or password
 export const updateUser = asyncHandler(async (req, res) => {
-  const target = await prisma.user.findUnique({ where: { id: req.params.id } });
+  const target = await prisma.user.findUnique({ where: { id: req.params.id }, include: { companies: { select: { id: true } } } });
   if (!target) throw ApiError.notFound('User not found');
 
   const isSelf = req.user.id === target.id;
@@ -559,6 +560,13 @@ export const updateUser = asyncHandler(async (req, res) => {
     data.departmentId = await departmentIdForRole('DRIVER');
   }
 
+  // Resolve the company scope this update leaves the user with — whatever this
+  // request changed, falling back to what they already had.
+  const effectiveAllCompanies = req.body.allCompanies !== undefined ? !!req.body.allCompanies : target.allCompanies;
+  const effectiveCompanyId = req.body.companyId !== undefined ? (req.body.companyId || null) : target.companyId;
+  const effectiveCompanyIds = req.body.companyIds !== undefined ? (req.body.companyIds || []) : (target.companies || []).map((c) => c.id);
+  assertFleetCompanyScope(effectiveRole, { companyId: effectiveCompanyId, companyIds: effectiveCompanyIds, allCompanies: effectiveAllCompanies });
+
   const user = await prisma.user.update({ where: { id: req.params.id }, data, select: SAFE_SELECT });
   // Role / activation / company changes must take effect on the next request,
   // not when the caches happen to expire.
@@ -569,6 +577,19 @@ export const updateUser = asyncHandler(async (req, res) => {
   const becameDriver = req.body.role === 'DRIVER' && target.role !== 'DRIVER';
   if (effectiveRole === 'DRIVER' && (driverPool !== undefined || becameDriver || target.role === 'DRIVER')) {
     await ensureDriverProfileForUser(user, { driverPool, companyId: user.companyId }, req.user);
+  } else if (hasFleetRoleBundle(effectiveRole)) {
+    // Re-grant whenever the role changed or the company scope changed — cheap
+    // and idempotent, and it self-heals accounts left without a scope before
+    // this validation existed.
+    const roleChanged = data.role !== undefined;
+    const scopeTouched = req.body.companyId !== undefined || req.body.companyIds !== undefined || req.body.allCompanies !== undefined;
+    if (roleChanged || scopeTouched) {
+      await grantFleetRoleBundleForCompanies(
+        user.id, effectiveRole,
+        { companyId: effectiveCompanyId, companyIds: effectiveCompanyIds, allCompanies: effectiveAllCompanies },
+        req.user.id,
+      );
+    }
   }
 
   const enriched = (await attachDriverSummaries([user]))[0];

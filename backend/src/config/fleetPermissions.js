@@ -235,7 +235,11 @@ export const mandatoryFleetPermissionsForRole = (role) => (
   FLEET_MANDATORY_ROLE_BUNDLES.has(role) ? (FLEET_ROLE_BUNDLES[role] || []) : []
 );
 
+// Whether this role has a Fleet access bundle at all (i.e. Fleet grants should
+// be provisioned for it on user create / role change, mandatory or not).
+export const hasFleetRoleBundle = (role) => Object.prototype.hasOwnProperty.call(FLEET_ROLE_BUNDLES, role);
+
 export default {
   FLEET_PERMISSIONS, FLEET_PERMISSION_KEYS, isFleetPermission, FLEET_SENSITIVE_KEYS,
-  FLEET_ROLE_BUNDLES, FLEET_MANDATORY_ROLE_BUNDLES, mandatoryFleetPermissionsForRole,
+  FLEET_ROLE_BUNDLES, FLEET_MANDATORY_ROLE_BUNDLES, mandatoryFleetPermissionsForRole, hasFleetRoleBundle,
 };

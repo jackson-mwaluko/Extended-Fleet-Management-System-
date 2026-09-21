@@ -5380,6 +5380,23 @@ model FleetAccessGrant {
   @@index([permission])
 }
 
+// Admin-editable override of a role's default Fleet permission bundle
+// (FLEET_ROLE_BUNDLES in config/fleetPermissions.js). A role with no rows here
+// still uses its hardcoded default bundle; once an admin edits a role in the
+// Role Permission Matrix, its bundle is driven entirely by these rows.
+model FleetRolePermissionOverride {
+  id          String   @id @default(cuid())
+  role        Role
+  permission  String
+  enabled     Boolean  @default(true)
+  updatedById String
+  updatedAt   DateTime @updatedAt
+  createdAt   DateTime @default(now())
+
+  @@unique([role, permission])
+  @@index([role])
+}
+
 model FleetSetting {
   id                           String   @id @default(cuid())
   companyId                    String   @unique

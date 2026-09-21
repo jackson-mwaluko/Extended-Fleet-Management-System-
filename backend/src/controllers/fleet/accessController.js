@@ -7,6 +7,7 @@ import { fleetPermissionsForUser } from '../../utils/fleetAccess.js';
 import {
   getGlobalTcCapacities, setGlobalTcCapacities, getCompanyTcCapacity,
 } from '../../services/fleet/capacity.service.js';
+import { roleMatrixSnapshot, setRolePermission, syncRoleToExistingUsers } from '../../services/fleet/roleBundle.service.js';
 
 export const permissionCatalog = asyncHandler(async (_req, res) => {
   res.json({ success: true, data: { permissions: FLEET_PERMISSIONS, bundles: FLEET_ROLE_BUNDLES } });
@@ -86,6 +87,35 @@ export const updateConfiguration = asyncHandler(async (req, res) => {
   const capacity = await getCompanyTcCapacity(companyId);
   await logActivity({ userId: req.user.id, action: 'UPDATE', entity: 'FleetSetting', entityId: setting.id, metadata: { maxTrucksPerCoordinator: data.maxTrucksPerCoordinator, maxHandoverTrucksPerCoordinator: data.maxHandoverTrucksPerCoordinator }, ipAddress: req.ip });
   res.json({ success: true, data: { ...setting, tcCapacity: capacity } });
+});
+
+// GET /fleet/permissions/role-matrix — current effective bundle per role
+// (admin overrides merged with the hardcoded defaults), for the Role
+// Permission Matrix admin screen.
+export const getRoleMatrix = asyncHandler(async (req, res) => {
+  const roles = Object.keys(FLEET_ROLE_BUNDLES);
+  const matrix = await roleMatrixSnapshot(roles);
+  res.json({ success: true, data: { permissions: FLEET_PERMISSIONS, roles, matrix } });
+});
+
+// PUT /fleet/permissions/role-matrix — toggle one permission for one role.
+export const updateRoleMatrix = asyncHandler(async (req, res) => {
+  const { role, permission, enabled } = req.body;
+  if (!role || !(role in FLEET_ROLE_BUNDLES)) throw ApiError.badRequest('Unknown role');
+  if (!permission) throw ApiError.badRequest('permission is required');
+  const row = await setRolePermission(role, permission, !!enabled, req.user.id);
+  await logActivity({ userId: req.user.id, action: 'UPDATE', entity: 'FleetRolePermissionOverride', entityId: row.id, metadata: { role, permission, enabled: !!enabled }, ipAddress: req.ip });
+  res.json({ success: true, data: row });
+});
+
+// POST /fleet/permissions/role-matrix/:role/sync — apply the role's current
+// bundle to every existing active user holding that role.
+export const syncRoleMatrix = asyncHandler(async (req, res) => {
+  const { role } = req.params;
+  if (!role || !(role in FLEET_ROLE_BUNDLES)) throw ApiError.badRequest('Unknown role');
+  const usersUpdated = await syncRoleToExistingUsers(role, req.user.id);
+  await logActivity({ userId: req.user.id, action: 'UPDATE', entity: 'FleetRolePermissionOverride', entityId: role, metadata: { role, sync: true, usersUpdated }, ipAddress: req.ip });
+  res.json({ success: true, data: { role, usersUpdated } });
 });
 
 export const getGlobalConfiguration = asyncHandler(async (req, res) => {
