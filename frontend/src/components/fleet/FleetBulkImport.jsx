@@ -94,7 +94,7 @@ async function downloadBlob(url, fallbackName) {
 const RESULT_LABELS = {
   created: 'created', updated: 'updated', trips: 'trips created', trucks: 'trucks added', trailers: 'trailers added',
   drivers: 'drivers linked', hooked: 'trailers hooked', documents: 'compliance records updated', unchanged: 'rows unchanged', skipped: 'skipped',
-  assigned: 'trucks assigned', rowsProcessed: 'rows processed',
+  assigned: 'trucks assigned', coordinatorsCreated: 'TC accounts created', rowsProcessed: 'rows processed',
   trucksCreated: 'trucks created', trucksMatched: 'trucks matched', trucksUpdated: 'trucks updated', truckFieldsUpdated: 'truck fields filled',
   trailersCreated: 'trailers created', trailersMatched: 'trailers matched', trailersUpdated: 'trailers updated', trailerFieldsUpdated: 'trailer fields filled',
   driversCreated: 'drivers created', driversMatched: 'drivers matched', driversUpdated: 'drivers updated', driverFieldsUpdated: 'driver fields filled',
@@ -102,7 +102,7 @@ const RESULT_LABELS = {
   driverAssignments: 'driver assignments updated', driversReassigned: 'drivers reassigned', documentsCreated: 'documents added', documentsUpdated: 'documents updated',
 };
 const RESULT_COLORS = {
-  created: 'success', updated: 'info', trucks: 'success', trailers: 'success', drivers: 'primary', hooked: 'secondary', documents: 'info', unchanged: 'default', skipped: 'warning', assigned: 'success',
+  created: 'success', updated: 'info', trucks: 'success', trailers: 'success', drivers: 'primary', hooked: 'secondary', documents: 'info', unchanged: 'default', skipped: 'warning', assigned: 'success', coordinatorsCreated: 'primary',
   rowsProcessed: 'default', trucksCreated: 'success', trucksMatched: 'info', trucksUpdated: 'info', truckFieldsUpdated: 'info', trailersCreated: 'success', trailersMatched: 'info', trailersUpdated: 'info', trailerFieldsUpdated: 'info',
   driversCreated: 'success', driversMatched: 'info', driversUpdated: 'info', driverFieldsUpdated: 'info', setsCreated: 'success', setsUpdated: 'primary', trailersHooked: 'secondary', trailersReassigned: 'warning', driverAssignments: 'primary', driversReassigned: 'warning', documentsCreated: 'success', documentsUpdated: 'info',
 };

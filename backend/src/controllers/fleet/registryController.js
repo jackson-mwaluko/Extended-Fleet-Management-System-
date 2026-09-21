@@ -32,13 +32,38 @@ export const listVehicles = asyncHandler(async (req, res) => {
   const scope = await fleetScopeWhere(req.user, req.actingCompanyId);
   const filters = [];
   if (req.query.status) filters.push({ status: req.query.status });
-  if (req.query.search) filters.push({ OR: [
-    { registrationNumber: { contains: req.query.search, mode: 'insensitive' } },
-    { chassisNumber: { contains: req.query.search, mode: 'insensitive' } },
-    { ownerName: { contains: req.query.search, mode: 'insensitive' } },
-    { make: { contains: req.query.search, mode: 'insensitive' } },
-    { model: { contains: req.query.search, mode: 'insensitive' } },
-  ] });
+  if (req.query.coordinatorId === 'UNASSIGNED') filters.push({ assignedCoordinatorId: null });
+  else if (req.query.coordinatorId) filters.push({ assignedCoordinatorId: req.query.coordinatorId });
+  if (req.query.search) {
+    const search = String(req.query.search).trim();
+    const searchOr = [
+      { registrationNumber: { contains: search, mode: 'insensitive' } },
+      { chassisNumber: { contains: search, mode: 'insensitive' } },
+      { ownerName: { contains: search, mode: 'insensitive' } },
+      { make: { contains: search, mode: 'insensitive' } },
+      { model: { contains: search, mode: 'insensitive' } },
+    ];
+    if (req.user.role !== 'TRANSPORT_COORDINATOR') {
+      const matchingCoordinators = await prisma.employee.findMany({
+        where: {
+          deletedAt: null,
+          user: { is: { role: 'TRANSPORT_COORDINATOR', isActive: true } },
+          OR: [
+            { firstName: { contains: search, mode: 'insensitive' } },
+            { lastName: { contains: search, mode: 'insensitive' } },
+            { employeeNo: { contains: search, mode: 'insensitive' } },
+            { personalPhone: { contains: search, mode: 'insensitive' } },
+          ],
+        },
+        select: { id: true },
+        take: 200,
+      });
+      if (matchingCoordinators.length) {
+        searchOr.push({ assignedCoordinatorId: { in: matchingCoordinators.map((c) => c.id) } });
+      }
+    }
+    filters.push({ OR: searchOr });
+  }
 
   let coordinator = null;
   let incoming = [];
@@ -79,7 +104,22 @@ export const listVehicles = asyncHandler(async (req, res) => {
   const trailerByVehicleId = new Map(hookedTrailers.map((t) => [t.assignedVehicleId, t]));
   const rows = vehicles.map((v) => ({ ...v, hookedTrailer: trailerByVehicleId.get(v.id) || null }));
 
-  if (!coordinator) return res.json({ success: true, data: rows, meta: { isTransportCoordinator: false } });
+  if (!coordinator) {
+    const coordIds = [...new Set(rows.map((v) => v.assignedCoordinatorId).filter(Boolean))];
+    const coordinators = coordIds.length ? await prisma.employee.findMany({
+      where: { id: { in: coordIds } },
+      select: { id: true, firstName: true, middleName: true, lastName: true, employeeNo: true, personalPhone: true },
+    }) : [];
+    const coordMap = new Map(coordinators.map((c) => [c.id, {
+      ...c,
+      name: [c.firstName, c.middleName, c.lastName].filter(Boolean).join(' '),
+    }]));
+    const enriched = rows.map((v) => ({
+      ...v,
+      coordinator: v.assignedCoordinatorId ? coordMap.get(v.assignedCoordinatorId) || null : null,
+    }));
+    return res.json({ success: true, data: enriched, meta: { isTransportCoordinator: false } });
+  }
 
   const relevantEmployeeIds = [...new Set([
     ...incoming.flatMap((x) => [x.originalCoordinatorId, x.temporaryCoordinatorId]),

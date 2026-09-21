@@ -43,6 +43,16 @@ const allowedOrigins = String(
   .map((origin) => origin.trim().replace(/\/$/, ''))
   .filter(Boolean);
 
+const LOCAL_DEV_ORIGIN = /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/;
+
+function isAllowedOrigin(origin) {
+  const normalizedOrigin = origin.replace(/\/$/, '');
+  if (allowedOrigins.includes(normalizedOrigin)) return true;
+  // Vite may pick 5174+ when 5173 is busy — allow any localhost port in dev.
+  if (env.nodeEnv !== 'production' && LOCAL_DEV_ORIGIN.test(normalizedOrigin)) return true;
+  return false;
+}
+
 app.use(
   cors({
     origin: (origin, callback) => {
@@ -52,9 +62,7 @@ app.use(
         return callback(null, true);
       }
 
-      const normalizedOrigin = origin.replace(/\/$/, '');
-
-      if (allowedOrigins.includes(normalizedOrigin)) {
+      if (isAllowedOrigin(origin)) {
         return callback(null, true);
       }
 

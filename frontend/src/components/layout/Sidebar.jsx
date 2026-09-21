@@ -10,6 +10,25 @@ import HubIcon from '@mui/icons-material/Hub';
 import SearchIcon from '@mui/icons-material/Search';
 import CloseIcon from '@mui/icons-material/Close';
 import QueryStatsIcon from '@mui/icons-material/QueryStatsOutlined';
+import DashboardIcon from '@mui/icons-material/SpaceDashboardOutlined';
+import DevicesIcon from '@mui/icons-material/DevicesOutlined';
+import StickyNote2Icon from '@mui/icons-material/StickyNote2Outlined';
+import InsightsIcon from '@mui/icons-material/InsightsOutlined';
+import MenuBookIcon from '@mui/icons-material/MenuBookOutlined';
+import BarChartIcon from '@mui/icons-material/BarChartOutlined';
+import HealthAndSafetyIcon from '@mui/icons-material/HealthAndSafetyOutlined';
+import LocalShippingIcon from '@mui/icons-material/LocalShippingOutlined';
+import FactCheckIcon from '@mui/icons-material/FactCheckOutlined';
+import ShieldMoonIcon from '@mui/icons-material/ShieldOutlined';
+import SummarizeIcon from '@mui/icons-material/SummarizeOutlined';
+import BuildIcon from '@mui/icons-material/BuildOutlined';
+import RouteIcon from '@mui/icons-material/RouteOutlined';
+import DirectionsBusIcon from '@mui/icons-material/DirectionsBusOutlined';
+import LocalGasStationIcon from '@mui/icons-material/LocalGasStationOutlined';
+import VerifiedUserIcon from '@mui/icons-material/VerifiedUserOutlined';
+import AdminPanelSettingsIcon from '@mui/icons-material/AdminPanelSettingsOutlined';
+import ReceiptLongIcon from '@mui/icons-material/ReceiptLongOutlined';
+import TuneIcon from '@mui/icons-material/TuneOutlined';
 import { dynamicLabel } from './navConfig.js';
 import { useNavigationExperience } from '../../utils/navigationExperience.js';
 import { useI18n } from '../../context/I18nContext.jsx';
@@ -25,9 +44,60 @@ const GROUP_LABELS = {
   'Fleet and Transport': 'Fleet & Transport',
 };
 
-const FEATURED_SECTIONS = new Set(['Intelligence & Reports']);
+const SECTION_ICONS = {
+  'Daily Work': DashboardIcon,
+  'Self Service': DevicesIcon,
+  Personal: StickyNote2Icon,
+  'Overview & Support': InsightsIcon,
+  'Assets & Inventory': DevicesIcon,
+  'Services & Knowledge': MenuBookIcon,
+  Reporting: BarChartIcon,
+  Overview: InsightsIcon,
+  Safety: HealthAndSafetyIcon,
+  'Fleet Safety': LocalShippingIcon,
+  'Risk & Inspections': FactCheckIcon,
+  Assurance: ShieldMoonIcon,
+  'Reports & Admin': SummarizeIcon,
+  'Overview & Control': DashboardIcon,
+  'Maintenance & Insights': BuildIcon,
+  'Dispatch & Assignments': RouteIcon,
+  'Fleet Assets': DirectionsBusIcon,
+  'Routes & Trip Tracking': RouteIcon,
+  'Fuel & Costs': LocalGasStationIcon,
+  'Operations & Safety': MenuBookIcon,
+  'Road Patrol': ShieldMoonIcon,
+  'Intelligence & Reports': QueryStatsIcon,
+  'Compliance Command': VerifiedUserIcon,
+  'Compliance Registers': ReceiptLongIcon,
+  'Compliance Configuration': TuneIcon,
+  Oversight: VerifiedUserIcon,
+  Administration: AdminPanelSettingsIcon,
+};
 
 const groupLabel = (name) => GROUP_LABELS[name] || name;
+
+function sectionIcon(section, items = []) {
+  return SECTION_ICONS[section] || items[0]?.icon || QueryStatsIcon;
+}
+
+function DepartmentIconBadge({ Icon, active, size = 30 }) {
+  return (
+    <Box sx={{
+      width: size,
+      height: size,
+      borderRadius: 2,
+      display: 'grid',
+      placeItems: 'center',
+      flexShrink: 0,
+      color: active ? 'primary.contrastText' : 'primary.main',
+      bgcolor: (t) => (active ? t.palette.primary.main : alpha(t.palette.primary.main, 0.1)),
+      boxShadow: active ? (t) => `0 6px 14px ${alpha(t.palette.primary.main, 0.32)}` : 'none',
+      transition: `background-color ${MOTION} ease, color ${MOTION} ease, box-shadow ${MOTION} ease`,
+    }}>
+      <Icon sx={{ fontSize: size === 30 ? 17 : 16 }} />
+    </Box>
+  );
+}
 
 function itemIsActive(pathname, it, search = '') {
   const [rawPath, rawQuery = ''] = String(it.path || '').split('?');
@@ -120,7 +190,7 @@ function ItemButton({ it, collapsed, onNavigate, isStaff, nested, badges }) {
   const Icon = it.icon;
   const label = fleetDriverText(lang, dynamicLabel(it.path, isStaff) || it.label);
   const count = it.badge && badges ? Number(badges[it.badge] || 0) : 0;
-  const quietChild = nested && !collapsed;
+  const subItem = nested && !collapsed;
   const button = (
     <ListItemButton
       component={NavLink}
@@ -133,25 +203,28 @@ function ItemButton({ it, collapsed, onNavigate, isStaff, nested, badges }) {
       sx={{
         position: 'relative',
         overflow: 'hidden',
-        borderRadius: 1.6,
-        mb: 0.05,
-        py: quietChild ? 0.45 : 0.55,
-        minHeight: quietChild ? 32 : 36,
+        borderRadius: 1.75,
+        mb: subItem ? 0.15 : 0.05,
+        py: subItem ? 0.5 : 0.55,
+        minHeight: subItem ? 34 : 36,
         justifyContent: collapsed ? 'center' : 'flex-start',
-        px: collapsed ? 1 : (quietChild ? 1.35 : 1.35),
+        px: collapsed ? 1 : (subItem ? 0.85 : 1.35),
         color: active ? 'text.primary' : 'text.secondary',
         backgroundImage: 'none !important',
-        transition: `background-color ${MOTION} ease, color ${MOTION} ease`,
-        '&:hover': { bgcolor: (t) => alpha(t.palette.primary.main, 0.05), color: 'text.primary', backgroundImage: 'none' },
+        transition: `background-color ${MOTION} ease, color ${MOTION} ease, transform ${MOTION} ease`,
+        '&:hover': {
+          bgcolor: (t) => alpha(t.palette.primary.main, subItem ? 0.07 : 0.05),
+          color: 'text.primary',
+          backgroundImage: 'none',
+          transform: subItem ? 'translateX(1px)' : 'none',
+        },
         '&.Mui-selected': {
-          bgcolor: (t) => alpha(t.palette.primary.main, 0.08),
+          bgcolor: (t) => alpha(t.palette.primary.main, subItem ? 0.11 : 0.08),
           color: 'text.primary',
           backgroundImage: 'none !important',
-          '&:hover': { bgcolor: (t) => alpha(t.palette.primary.main, 0.12), backgroundImage: 'none' },
-          '&::before': quietChild ? {
-            content: '""', position: 'absolute', insetInlineStart: 6, top: 9, bottom: 9, width: 2.5, borderRadius: 999, bgcolor: 'primary.main',
-          } : {
-            content: '""', position: 'absolute', insetInlineStart: 0, top: 8, bottom: 8, width: 3, borderRadius: 999, bgcolor: 'primary.main',
+          '&:hover': { bgcolor: (t) => alpha(t.palette.primary.main, 0.14), backgroundImage: 'none' },
+          '&::before': {
+            content: '""', position: 'absolute', insetInlineStart: subItem ? 4 : 0, top: 8, bottom: 8, width: 3, borderRadius: 999, bgcolor: 'primary.main',
           },
         },
         '&.Mui-focusVisible': { outline: (t) => `2px solid ${alpha(t.palette.primary.main, 0.45)}`, outlineOffset: 1 },
@@ -162,16 +235,25 @@ function ItemButton({ it, collapsed, onNavigate, isStaff, nested, badges }) {
           <Icon sx={{ fontSize: 19 }} />
         </ListItemIcon>
       )}
-      {quietChild && (
-        <Box sx={{
-          width: 5, height: 5, borderRadius: '50%', flexShrink: 0, mr: 1.15, ml: 0.35,
-          bgcolor: active ? 'primary.main' : 'transparent',
-          border: (t) => `1.5px solid ${active ? t.palette.primary.main : alpha(t.palette.text.secondary, 0.35)}`,
-        }} />
-      )}
-      {!collapsed && !quietChild && (
-        <ListItemIcon sx={{ minWidth: 32, justifyContent: 'center', color: active ? 'primary.main' : 'text.secondary' }}>
-          <Icon sx={{ fontSize: 18 }} />
+      {!collapsed && (
+        <ListItemIcon sx={{
+          minWidth: subItem ? 30 : 32,
+          justifyContent: 'center',
+          color: active ? 'primary.main' : 'text.secondary',
+        }}>
+          <Box sx={{
+            width: subItem ? 24 : 28,
+            height: subItem ? 24 : 28,
+            borderRadius: 1.5,
+            display: 'grid',
+            placeItems: 'center',
+            flexShrink: 0,
+            color: active ? 'primary.main' : 'inherit',
+            bgcolor: (t) => alpha(active ? t.palette.primary.main : t.palette.text.primary, active ? 0.12 : (subItem ? 0.04 : 0.05)),
+            transition: `background-color ${MOTION} ease, color ${MOTION} ease`,
+          }}>
+            <Icon sx={{ fontSize: subItem ? 15 : 18 }} />
+          </Box>
         </ListItemIcon>
       )}
       {!collapsed && (
@@ -180,10 +262,10 @@ function ItemButton({ it, collapsed, onNavigate, isStaff, nested, badges }) {
           primaryTypographyProps={{
             noWrap: true,
             sx: {
-              fontSize: (t) => t.typography.pxToRem(quietChild ? 12.25 : 12.75),
+              fontSize: (t) => t.typography.pxToRem(subItem ? 12.35 : 12.75),
               lineHeight: 1.25,
-              fontWeight: active ? 720 : (quietChild ? 500 : 600),
-              letterSpacing: quietChild ? 0 : '-0.01em',
+              fontWeight: active ? 720 : (subItem ? 560 : 600),
+              letterSpacing: '-0.01em',
             },
           }}
         />
@@ -206,34 +288,24 @@ function ItemButton({ it, collapsed, onNavigate, isStaff, nested, badges }) {
 function SectionBlock({ section, items, collapsed, onNavigate, isStaff, nested, badges, hideLabel = false }) {
   const { lang } = useI18n();
   if (!items.length) return null;
-  const featured = FEATURED_SECTIONS.has(section);
   const sectionLabel = fleetDriverText(lang, section);
+  const SecIcon = sectionIcon(section, items);
+  const nestedSection = nested && !collapsed && section && !hideLabel;
   return (
-    <Box sx={{
-      mt: nested && !hideLabel ? 0.85 : (nested ? 0.15 : 1.1),
-      ...(featured && !collapsed && {
-        mx: nested ? 0.35 : 0.25,
-        px: nested ? 0.65 : 0.55,
-        py: nested ? 0.55 : 0.65,
-        borderRadius: 2.5,
-        bgcolor: (t) => alpha(t.palette.primary.main, t.palette.mode === 'light' ? 0.05 : 0.08),
-        border: '1px solid',
-        borderColor: (t) => alpha(t.palette.primary.main, 0.14),
-        boxShadow: (t) => `0 10px 24px -20px ${alpha(t.palette.primary.main, 0.55)}`,
-      }),
-    }}>
-      {!collapsed && !hideLabel && (
-        featured ? (
-          <Stack direction="row" spacing={0.75} alignItems="center" sx={{ px: nested ? 0.85 : 0.65, mb: 0.45 }}>
+    <Box sx={{ mt: nestedSection ? 0.85 : (nested ? 0.15 : 1.1) }}>
+      {!collapsed && !hideLabel && section && (
+        nestedSection ? (
+          <Stack direction="row" spacing={0.85} alignItems="center" sx={{ px: 0.5, mb: 0.35 }}>
             <Box sx={{
               width: 22, height: 22, borderRadius: 1.5, display: 'grid', placeItems: 'center', flexShrink: 0,
-              color: 'primary.main', bgcolor: (t) => alpha(t.palette.primary.main, 0.12),
+              color: 'primary.contrastText',
+              bgcolor: 'primary.main',
             }}>
-              <QueryStatsIcon sx={{ fontSize: 14 }} />
+              <SecIcon sx={{ fontSize: 13 }} />
             </Box>
             <Typography sx={{
               fontSize: (t) => t.typography.pxToRem(10.5),
-              color: 'primary.main', fontWeight: 850, letterSpacing: '0.1em', textTransform: 'uppercase',
+              color: 'primary.main', fontWeight: 850, letterSpacing: '0.09em', textTransform: 'uppercase', lineHeight: 1.2,
             }}>
               {sectionLabel}
             </Typography>
@@ -289,15 +361,15 @@ function CollapsedDepartment({ entry, active, displayGroup, onNavigate, isStaff,
           aria-haspopup="menu"
           aria-expanded={open}
           onClick={(event) => setAnchor(open ? null : event.currentTarget)}
-          selected={active}
+          selected={active || open}
           sx={{
             minHeight: 44, mb: 0.45, px: 0, justifyContent: 'center', borderRadius: 2.2,
             backgroundImage: 'none !important',
-            '&.Mui-selected': { bgcolor: (t) => alpha(t.palette.primary.main, 0.12), backgroundImage: 'none !important' },
+            '&.Mui-selected': { bgcolor: (t) => alpha(t.palette.primary.main, 0.1), backgroundImage: 'none !important' },
           }}
         >
-          <ListItemIcon sx={{ minWidth: 0, justifyContent: 'center', color: active ? 'primary.main' : 'text.secondary' }}>
-            <GIcon sx={{ fontSize: 20 }} />
+          <ListItemIcon sx={{ minWidth: 0, justifyContent: 'center' }}>
+            <DepartmentIconBadge Icon={GIcon} active={active || open} size={34} />
           </ListItemIcon>
         </ListItemButton>
       </Tooltip>
@@ -307,11 +379,29 @@ function CollapsedDepartment({ entry, active, displayGroup, onNavigate, isStaff,
         onClose={close}
         anchorOrigin={{ vertical: 'top', horizontal: 'right' }}
         transformOrigin={{ vertical: 'top', horizontal: 'left' }}
-        slotProps={{ paper: { sx: { ml: 1, width: 248, maxHeight: '78vh', borderRadius: 2.5, py: 1, px: 0.75, overflowY: 'auto' } } }}
+        slotProps={{
+          paper: {
+            sx: {
+              ml: 1.25,
+              width: 272,
+              maxHeight: '78vh',
+              borderRadius: 3,
+              py: 1.15,
+              px: 0.85,
+              overflowY: 'auto',
+              border: '1px solid',
+              borderColor: (t) => alpha(t.palette.primary.main, 0.12),
+              boxShadow: (t) => `0 18px 40px -16px ${alpha(t.palette.common.black, 0.28)}`,
+            },
+          },
+        }}
       >
-        <Typography sx={{ px: 1.5, py: 0.75, fontSize: (t) => t.typography.pxToRem(11), fontWeight: 800, letterSpacing: '0.08em', textTransform: 'uppercase', color: 'text.secondary' }}>
-          {displayGroup}
-        </Typography>
+        <Stack direction="row" spacing={1} alignItems="center" sx={{ px: 1, py: 0.35, mb: 0.35 }}>
+          <DepartmentIconBadge Icon={GIcon} active={active} size={28} />
+          <Typography sx={{ fontSize: (t) => t.typography.pxToRem(11.5), fontWeight: 800, letterSpacing: '-0.01em', color: 'text.primary' }}>
+            {displayGroup}
+          </Typography>
+        </Stack>
         <DepartmentChildren children={entry.children} onNavigate={() => { close(); onNavigate?.(); }} isStaff={isStaff} badges={badges} />
       </Popover>
     </>
@@ -343,14 +433,12 @@ function DepartmentMenu({ entry, collapsed, opened, searching, groupsCollapsible
   if (!groupsCollapsible) {
     return (
       <Box sx={{ mt: 0.6 }}>
-        <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, px: 1.25, py: 0.55 }}>
-          <Box sx={{ width: 26, height: 26, borderRadius: 1.5, display: 'grid', placeItems: 'center', bgcolor: (t) => alpha(t.palette.text.primary, 0.05), color: 'text.secondary' }}>
-            <GIcon sx={{ fontSize: 16 }} />
-          </Box>
-          <Typography sx={{ fontSize: (t) => t.typography.pxToRem(10.5), fontWeight: 800, letterSpacing: '0.08em', textTransform: 'uppercase', color: 'text.secondary' }}>
+        <Stack direction="row" spacing={1} alignItems="center" sx={{ px: 1.1, py: 0.55, mb: 0.15 }}>
+          <DepartmentIconBadge Icon={GIcon} active={activeGroup} size={28} />
+          <Typography sx={{ fontSize: (t) => t.typography.pxToRem(11), fontWeight: 800, letterSpacing: '0.06em', textTransform: 'uppercase', color: activeGroup ? 'primary.main' : 'text.secondary' }}>
             {displayGroup}
           </Typography>
-        </Box>
+        </Stack>
         <DepartmentChildren children={children} onNavigate={onNavigate} isStaff={isStaff} badges={badges} searching={searching} />
       </Box>
     );
@@ -382,15 +470,8 @@ function DepartmentMenu({ entry, collapsed, opened, searching, groupsCollapsible
           '&.Mui-selected': { backgroundImage: 'none' },
         }}
       >
-        <ListItemIcon sx={{ minWidth: 36 }}>
-          <Box sx={{
-            width: 28, height: 28, borderRadius: 1.6, display: 'grid', placeItems: 'center',
-            color: activeGroup || opened ? 'primary.main' : 'text.secondary',
-            bgcolor: (t) => alpha(activeGroup || opened ? t.palette.primary.main : t.palette.text.primary, activeGroup || opened ? 0.12 : 0.05),
-            transition: `background-color ${MOTION} ease, color ${MOTION} ease`,
-          }}>
-            <GIcon sx={{ fontSize: 17 }} />
-          </Box>
+        <ListItemIcon sx={{ minWidth: 38 }}>
+          <DepartmentIconBadge Icon={GIcon} active={activeGroup || opened} size={30} />
         </ListItemIcon>
         <ListItemText
           primary={displayGroup}
@@ -412,7 +493,14 @@ function DepartmentMenu({ entry, collapsed, opened, searching, groupsCollapsible
         }} />
       </ListItemButton>
       <Collapse in={opened} timeout={180} unmountOnExit>
-        <Box sx={{ ml: 2.35, pl: 0.9, borderLeft: (t) => `1px solid ${alpha(t.palette.primary.main, 0.16)}`, mt: 0.15, mb: 0.7 }}>
+        <Box sx={{
+          ml: 1.15,
+          pl: 0.65,
+          pr: 0.15,
+          borderLeft: (t) => `2px solid ${alpha(t.palette.primary.main, 0.14)}`,
+          mt: 0.2,
+          mb: 0.75,
+        }}>
           <DepartmentChildren children={children} onNavigate={onNavigate} isStaff={isStaff} badges={badges} searching={searching} />
         </Box>
       </Collapse>

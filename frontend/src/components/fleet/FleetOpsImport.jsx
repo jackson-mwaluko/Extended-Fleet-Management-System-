@@ -1,0 +1,346 @@
+import { useEffect, useRef, useState } from 'react';
+import {
+  Alert, Box, Button, Card, Checkbox, Chip, Dialog, DialogActions, DialogContent, DialogTitle,
+  LinearProgress, Stack, Table, TableBody, TableCell, TableContainer, TableHead, TableRow,
+  Typography, alpha,
+} from '@mui/material';
+import UploadFileIcon from '@mui/icons-material/UploadFileOutlined';
+import DescriptionIcon from '@mui/icons-material/DescriptionOutlined';
+import CloudUploadIcon from '@mui/icons-material/CloudUploadOutlined';
+import PreviewIcon from '@mui/icons-material/PreviewOutlined';
+import CheckCircleIcon from '@mui/icons-material/CheckCircleOutline';
+import { api, baseURL, getAccessToken, getActingCompany, requestRefresh, setAccessToken } from '../../api/client.js';
+import { useToast } from '../../context/ToastContext.jsx';
+
+function authHeaders(extra = {}) {
+  const headers = { ...extra };
+  const token = getAccessToken();
+  if (token) headers.Authorization = `Bearer ${token}`;
+  const acting = getActingCompany();
+  if (acting && acting !== 'ALL') headers['X-Acting-Company'] = acting;
+  return headers;
+}
+
+async function downloadBlob(url, fallbackName) {
+  const res = await api.get(url, { responseType: 'blob' });
+  const cd = res.headers?.['content-disposition'] || '';
+  const m = /filename="?([^"]+)"?/.exec(cd);
+  const name = m ? m[1] : fallbackName;
+  const href = URL.createObjectURL(res.data);
+  const a = document.createElement('a');
+  a.href = href; a.download = name; document.body.appendChild(a); a.click(); a.remove();
+  URL.revokeObjectURL(href);
+}
+
+const STATUS_META = {
+  ready: { label: 'Ready', color: 'success' },
+  truck_not_found: { label: 'Truck not found', color: 'error' },
+  trailer_not_found: { label: 'Trailer not found', color: 'error' },
+  duplicate: { label: 'Duplicate in file', color: 'warning' },
+  invalid: { label: 'Invalid row', color: 'error' },
+};
+
+const RESULT_LABELS = {
+  rowsProcessed: 'rows processed',
+  trucksUpdated: 'trucks updated',
+  trailersHooked: 'trailers hooked',
+  trailersUnhooked: 'trailers unhooked',
+  driversCreated: 'drivers created',
+  driversMatched: 'drivers matched',
+  driverAssignments: 'driver assignments',
+  coordinatorsAssigned: 'TC assignments',
+  coordinatorsCreated: 'TC accounts created',
+  unchanged: 'unchanged',
+  skipped: 'skipped',
+};
+
+/**
+ * OPS import — update existing trucks only. Truck registration is required;
+ * trailer hook/unhook, driver and TC are optional. Preview before confirm.
+ */
+export default function FleetOpsImport({
+  title = 'OPS import',
+  icon: Icon = CloudUploadIcon,
+  color = 'warning',
+  templateUrl = '/fleet/import/ops/template',
+  previewUrl = '/fleet/import/ops/preview',
+  importUrl = '/fleet/import/ops',
+  helpLines = [],
+  variant = 'card',
+  buttonLabel = 'OPS import',
+  buttonVariant = 'outlined',
+  onDone,
+}) {
+  const { toast } = useToast();
+  const fileRef = useRef(null);
+  const [open, setOpen] = useState(false);
+  const [step, setStep] = useState('upload');
+  const [busy, setBusy] = useState(false);
+  const [file, setFile] = useState(null);
+  const [preview, setPreview] = useState([]);
+  const [parseErrors, setParseErrors] = useState([]);
+  const [summary, setSummary] = useState(null);
+  const [included, setIncluded] = useState({});
+  const [result, setResult] = useState(null);
+
+  useEffect(() => {
+    if (!busy) return;
+    const onBeforeUnload = (e) => { e.preventDefault(); e.returnValue = ''; };
+    window.addEventListener('beforeunload', onBeforeUnload);
+    return () => window.removeEventListener('beforeunload', onBeforeUnload);
+  }, [busy]);
+
+  const reset = () => {
+    setStep('upload');
+    setFile(null);
+    setPreview([]);
+    setParseErrors([]);
+    setSummary(null);
+    setIncluded({});
+    setResult(null);
+    if (fileRef.current) fileRef.current.value = '';
+  };
+
+  const openDialog = () => { reset(); setOpen(true); };
+
+  const grab = async (url, name) => { try { await downloadBlob(url, name); } catch { toast.error('Download failed'); } };
+
+  const postMultipart = async (url, uploadFile, excludeRows, retried = false) => {
+    const fd = new FormData();
+    fd.append('file', uploadFile);
+    if (excludeRows?.length) fd.append('excludeRows', JSON.stringify(excludeRows));
+    const res = await fetch(`${baseURL}${url}`, { method: 'POST', body: fd, headers: authHeaders(), credentials: 'include' });
+    if (res.status === 401 && !retried) {
+      const newToken = await requestRefresh();
+      setAccessToken(newToken);
+      return postMultipart(url, uploadFile, excludeRows, true);
+    }
+    const body = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(body?.message || `Request failed (${res.status})`);
+    return body;
+  };
+
+  const runPreview = async (uploadFile) => {
+    if (!uploadFile) return;
+    setBusy(true);
+    setResult(null);
+    try {
+      const body = await postMultipart(previewUrl, uploadFile);
+      const rows = body.data?.preview || [];
+      const inc = {};
+      rows.forEach((p) => { inc[p.row] = p.include; });
+      setFile(uploadFile);
+      setPreview(rows);
+      setParseErrors(body.data?.parseErrors || []);
+      setSummary(body.data?.summary || null);
+      setIncluded(inc);
+      setStep('preview');
+      if (!rows.length) toast.warning('No rows found in the spreadsheet');
+      else toast.success(`${body.data?.summary?.ready || 0} row(s) ready to import`);
+    } catch (e) {
+      toast.error(e.message || 'Preview failed');
+    } finally {
+      setBusy(false);
+      if (fileRef.current) fileRef.current.value = '';
+    }
+  };
+
+  const runImport = async () => {
+    if (!file) return;
+    const excludeRows = preview.filter((p) => !included[p.row]).map((p) => p.row);
+    const toImport = preview.filter((p) => included[p.row]).length;
+    if (!toImport) {
+      toast.warning('Select at least one row to import');
+      return;
+    }
+    setBusy(true);
+    try {
+      const body = await postMultipart(importUrl, file, excludeRows);
+      setResult(body.data || {});
+      setStep('done');
+      toast.success('OPS import complete');
+      onDone?.();
+    } catch (e) {
+      toast.error(e.message || 'Import failed');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const toggleRow = (row) => setIncluded((prev) => ({ ...prev, [row]: !prev[row] }));
+  const toggleAllReady = (checked) => {
+    const next = { ...included };
+    preview.forEach((p) => { if (p.status === 'ready') next[p.row] = checked; });
+    setIncluded(next);
+  };
+
+  const selectedCount = preview.filter((p) => included[p.row]).length;
+
+  const trigger = variant === 'card'
+    ? (
+      <Card
+        onClick={openDialog}
+        sx={{
+          p: 2.5, cursor: 'pointer', height: '100%',
+          border: '1px solid', borderColor: (t) => alpha(t.palette.divider, 0.7),
+          boxShadow: (t) => `0 12px 30px -18px ${alpha(t.palette.common.black, 0.35)}`,
+          transition: 'transform .22s ease, box-shadow .22s ease, border-color .22s ease',
+          '&:hover': {
+            transform: 'translateY(-4px)',
+            borderColor: (t) => alpha(t.palette[color]?.main || t.palette.primary.main, 0.4),
+            boxShadow: (t) => `0 22px 40px -22px ${alpha(t.palette[color]?.main || t.palette.primary.main, 0.55)}`,
+          },
+        }}
+      >
+        <Stack spacing={2} sx={{ height: '100%' }}>
+          <Box sx={{
+            width: 48, height: 48, borderRadius: 2.75, display: 'grid', placeItems: 'center',
+            color: `${color}.main`, bgcolor: (t) => alpha(t.palette[color]?.main || t.palette.primary.main, 0.14),
+          }}>
+            <Icon />
+          </Box>
+          <Typography fontWeight={850} letterSpacing="-0.02em" sx={{ flex: 1 }}>{title}</Typography>
+          <Button size="small" variant="contained" color={color} startIcon={<PreviewIcon />} sx={{ alignSelf: 'flex-start', textTransform: 'none', fontWeight: 700, borderRadius: 2 }}>
+            Preview & import
+          </Button>
+        </Stack>
+      </Card>
+    )
+    : (
+      <Button variant={buttonVariant} color={color} startIcon={<PreviewIcon />} onClick={openDialog}>{buttonLabel}</Button>
+    );
+
+  return (
+    <>
+      {trigger}
+
+      <Dialog
+        open={open}
+        onClose={() => !busy && setOpen(false)}
+        maxWidth={step === 'preview' ? 'md' : 'sm'}
+        fullWidth
+        PaperProps={{ sx: { borderRadius: 3, border: '1px solid', borderColor: (t) => alpha(t.palette.grey[500], t.palette.mode === 'light' ? 0.2 : 0.32) } }}
+      >
+        <DialogTitle sx={{ fontWeight: 800, py: 1.5, px: 2.5, fontSize: '1.05rem' }}>{title}</DialogTitle>
+        <DialogContent dividers sx={{ px: 2.5, py: 2 }}>
+          {step === 'upload' && (
+            <Stack spacing={1.5}>
+              {templateUrl && (
+                <Button variant="text" size="small" startIcon={<DescriptionIcon />} onClick={() => grab(templateUrl, 'ops-import-template.xlsx')} sx={{ alignSelf: 'flex-start', px: 0 }}>
+                  Download template
+                </Button>
+              )}
+              {helpLines.length > 0 && (
+                <Box sx={{ p: 1, borderRadius: 1.5, bgcolor: (t) => alpha(t.palette.info.main, 0.08) }}>
+                  {helpLines.map((line, i) => (
+                    <Typography key={i} variant="caption" color="text.secondary" display="block" lineHeight={1.45}>• {line}</Typography>
+                  ))}
+                </Box>
+              )}
+              <input ref={fileRef} type="file" accept=".xlsx,.xls,.csv" hidden onChange={(e) => runPreview(e.target.files?.[0])} />
+              <Button variant="contained" color={color} startIcon={<UploadFileIcon />} disabled={busy} onClick={() => fileRef.current?.click()} size="medium" sx={{ alignSelf: 'stretch' }}>
+                {busy ? 'Reading…' : 'Choose file & preview'}
+              </Button>
+            </Stack>
+          )}
+
+          {step === 'preview' && (
+            <>
+              <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap sx={{ mb: 2 }}>
+                {summary && (
+                  <>
+                    <Chip size="small" label={`${summary.total} rows`} />
+                    <Chip size="small" color="success" label={`${summary.ready} ready`} />
+                    <Chip size="small" color="warning" label={`${summary.excluded} excluded`} />
+                    <Chip size="small" color="primary" label={`${selectedCount} selected`} />
+                  </>
+                )}
+                <Button size="small" onClick={() => toggleAllReady(true)}>Select all ready</Button>
+                <Button size="small" onClick={() => toggleAllReady(false)}>Clear selection</Button>
+              </Stack>
+
+              {parseErrors.length > 0 && (
+                <Alert severity="warning" sx={{ mb: 2 }}>{parseErrors.length} parse warning(s) — check column headers match the template.</Alert>
+              )}
+
+              <TableContainer sx={{ maxHeight: 320, border: '1px solid', borderColor: 'divider', borderRadius: 1.5 }}>
+                <Table size="small" stickyHeader>
+                  <TableHead>
+                    <TableRow>
+                      <TableCell padding="checkbox" />
+                      <TableCell>Row</TableCell>
+                      <TableCell>Truck</TableCell>
+                      <TableCell>Trailer</TableCell>
+                      <TableCell>Driver</TableCell>
+                      <TableCell>TC</TableCell>
+                      <TableCell>Status</TableCell>
+                      <TableCell>Message</TableCell>
+                    </TableRow>
+                  </TableHead>
+                  <TableBody>
+                    {preview.map((p) => {
+                      const meta = STATUS_META[p.status] || { label: p.status, color: 'default' };
+                      const canSelect = p.status === 'ready';
+                      return (
+                        <TableRow key={p.row} selected={!!included[p.row]} hover>
+                          <TableCell padding="checkbox">
+                            <Checkbox
+                              checked={!!included[p.row]}
+                              disabled={!canSelect}
+                              onChange={() => toggleRow(p.row)}
+                            />
+                          </TableCell>
+                          <TableCell>{p.row}</TableCell>
+                          <TableCell sx={{ fontWeight: 700 }}>{p.truckRegistration}</TableCell>
+                          <TableCell>{p.trailerRegistration || <Typography variant="caption" color="text.secondary">Unhook</Typography>}</TableCell>
+                          <TableCell>{p.driverName || '—'}</TableCell>
+                          <TableCell>{p.coordinatorName || '—'}</TableCell>
+                          <TableCell><Chip size="small" color={meta.color} label={meta.label} /></TableCell>
+                          <TableCell><Typography variant="caption">{p.message}</Typography></TableCell>
+                        </TableRow>
+                      );
+                    })}
+                  </TableBody>
+                </Table>
+              </TableContainer>
+
+              <Typography variant="caption" color="text.secondary" display="block" sx={{ mt: 1.5 }}>
+                Trucks must already exist in the registry. Duplicates and unknown trucks are excluded automatically — uncheck any row you do not want imported.
+              </Typography>
+            </>
+          )}
+
+          {step === 'done' && result && (
+            <Box>
+              <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap sx={{ mb: 1.5 }}>
+                {Object.entries(result)
+                  .filter(([k, v]) => !['errors', 'warnings'].includes(k) && Number(v) > 0)
+                  .map(([k, v]) => <Chip key={k} size="small" color="success" icon={<CheckCircleIcon />} label={`${v} ${RESULT_LABELS[k] || k}`} />)}
+              </Stack>
+              {result.warnings?.length > 0 && (
+                <Alert severity="info" sx={{ mb: 1 }}>{result.warnings.length} note(s) during import.</Alert>
+              )}
+              {result.errors?.length > 0 && (
+                <Alert severity="warning">{result.errors.length} row(s) need attention.</Alert>
+              )}
+              {!result.errors?.length && <Alert severity="success">OPS import completed.</Alert>}
+            </Box>
+          )}
+
+          {busy && <LinearProgress sx={{ mt: 2 }} />}
+        </DialogContent>
+        <DialogActions sx={{ px: 2.5, py: 1.25 }}>
+          {step === 'preview' && (
+            <>
+              <Button size="small" onClick={() => { reset(); setStep('upload'); }} disabled={busy}>Back</Button>
+              <Button size="small" variant="contained" color={color} disabled={busy || !selectedCount} onClick={runImport}>
+                Import {selectedCount} row{selectedCount === 1 ? '' : 's'}
+              </Button>
+            </>
+          )}
+          {step !== 'preview' && <Button size="small" onClick={() => setOpen(false)} disabled={busy}>Close</Button>}
+        </DialogActions>
+      </Dialog>
+    </>
+  );
+}

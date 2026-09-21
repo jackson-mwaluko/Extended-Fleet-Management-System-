@@ -740,7 +740,6 @@ export const importTemplate = asyncHandler(async (req, res) => {
   const wb = await buildTemplateWorkbook({
     title: `${ownerType === 'TRAILER' ? 'Trailer' : ownerType === 'DRIVER' ? 'Driver' : 'Truck'} Compliance Register`,
     spec, brand, companyName: company?.name,
-    includeNotesSheet: false,
   });
   res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
   res.setHeader('Content-Disposition', `attachment; filename="${ownerType.toLowerCase()}-compliance-live-template.xlsx"`);

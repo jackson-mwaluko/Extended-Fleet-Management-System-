@@ -1,6 +1,8 @@
 import crypto from 'crypto';
 import prisma from '../../config/prisma.js';
 import ApiError from '../../utils/ApiError.js';
+import { hashPassword } from '../../utils/password.js';
+import { logActivity } from '../../utils/activity.js';
 import { hasFleetRoleBundle } from '../../config/fleetPermissions.js';
 import { upsertFleetGrant } from '../../utils/fleetGrant.js';
 import { effectiveRoleBundle } from './roleBundle.service.js';
@@ -39,7 +41,7 @@ export async function fleetOperationsDepartmentId() {
 }
 
 export async function departmentIdForRole(role, requestedDepartmentId = null) {
-  if (role === 'DRIVER') return fleetOperationsDepartmentId();
+  if (role === 'DRIVER' || role === 'TRANSPORT_COORDINATOR') return fleetOperationsDepartmentId();
   return requestedDepartmentId || null;
 }
 
@@ -252,6 +254,144 @@ export async function ensureDriverProfile(employee, setup = {}, actor = {}) {
   }
 
   return prisma.driverProfile.findUnique({ where: { id: profile.id } });
+}
+
+/** Link a TRANSPORT_COORDINATOR login to an employee record so truck assignment works. */
+export async function ensureCoordinatorEmployeeForUser(user, opts = {}, actor = {}) {
+  if (!user?.id || user.role !== 'TRANSPORT_COORDINATOR') return null;
+  const companyId = user.companyId || opts.companyId;
+  if (!companyId) throw ApiError.badRequest('A Transport Coordinator account must have a primary company');
+
+  const fleetDeptId = await fleetOperationsDepartmentId();
+  let employee = await prisma.employee.findFirst({ where: { userId: user.id, deletedAt: null } });
+  if (!employee) {
+    employee = await prisma.employee.create({
+      data: {
+        employeeNo: await nextEmployeeNo(),
+        firstName: user.firstName,
+        lastName: user.lastName,
+        companyId,
+        departmentId: fleetDeptId,
+        staffType: 'STAFF',
+        userId: user.id,
+        personalPhone: user.phone || null,
+        companyEmail: user.email,
+        createdById: actor.id || null,
+        updatedById: actor.id || null,
+      },
+    });
+  } else if (!employee.isActive) {
+    employee = await prisma.employee.update({
+      where: { id: employee.id },
+      data: { isActive: true, departmentId: employee.departmentId || fleetDeptId, updatedById: actor.id || null },
+    });
+  }
+
+  if (user.departmentId !== fleetDeptId) {
+    await prisma.user.update({ where: { id: user.id }, data: { departmentId: fleetDeptId } }).catch(() => {});
+  }
+  await grantFleetRoleBundle(user.id, 'TRANSPORT_COORDINATOR', companyId, actor.id).catch(() => {});
+  return employee;
+}
+
+function splitCoordinatorName(name) {
+  const parts = String(name || '').trim().split(/\s+/).filter(Boolean);
+  if (!parts.length) throw ApiError.badRequest('TC Name is required');
+  if (parts.length === 1) return { firstName: parts[0], lastName: parts[0] };
+  return { firstName: parts[0], lastName: parts.slice(1).join(' ') };
+}
+
+async function uniqueCoordinatorEmail(baseSlug) {
+  const base = String(baseSlug || 'tc').toLowerCase().replace(/[^a-z0-9._-]/g, '') || 'tc';
+  let email = `${base}@tc.fleetops.local`;
+  let index = 1;
+  while (await prisma.user.findUnique({ where: { email }, select: { id: true } })) {
+    email = `${base}.${index}@tc.fleetops.local`;
+    index += 1;
+  }
+  return email;
+}
+
+/** Match an existing TC employee or create a login + employee record during bulk import. */
+export async function resolveOrCreateCoordinatorFromImport({ companyId, name, phone, email, employeeNo }, actor = {}) {
+  const { firstName, lastName } = splitCoordinatorName(name);
+  const phoneNorm = phone ? String(phone).trim() : null;
+  const emailNorm = email ? String(email).trim().toLowerCase() : null;
+  const employeeNoNorm = employeeNo ? String(employeeNo).trim() : null;
+
+  const tcEmployeeWhere = (extra = {}) => ({
+    companyId,
+    deletedAt: null,
+    isActive: true,
+    ...extra,
+    user: { is: { isActive: true, role: 'TRANSPORT_COORDINATOR' } },
+  });
+
+  if (employeeNoNorm) {
+    const hit = await prisma.employee.findFirst({ where: tcEmployeeWhere({ employeeNo: employeeNoNorm }), select: { id: true } });
+    if (hit) return { employeeId: hit.id, created: false };
+  }
+  if (phoneNorm) {
+    const hit = await prisma.employee.findFirst({ where: tcEmployeeWhere({ personalPhone: phoneNorm }), select: { id: true } });
+    if (hit) return { employeeId: hit.id, created: false };
+  }
+  if (emailNorm) {
+    const user = await prisma.user.findFirst({
+      where: { email: emailNorm, isActive: true, role: 'TRANSPORT_COORDINATOR' },
+      select: { id: true },
+    });
+    if (user) {
+      const hit = await prisma.employee.findFirst({ where: { userId: user.id, companyId, deletedAt: null }, select: { id: true } });
+      if (hit) return { employeeId: hit.id, created: false };
+    }
+  }
+  const nameHit = await prisma.employee.findFirst({
+    where: tcEmployeeWhere({
+      firstName: { equals: firstName, mode: 'insensitive' },
+      lastName: { equals: lastName, mode: 'insensitive' },
+    }),
+    select: { id: true },
+  });
+  if (nameHit) return { employeeId: nameHit.id, created: false };
+
+  const fleetDeptId = await fleetOperationsDepartmentId();
+  let resolvedEmail = emailNorm;
+  if (resolvedEmail) {
+    const clash = await prisma.user.findFirst({ where: { email: resolvedEmail }, select: { id: true } });
+    if (clash) throw ApiError.conflict(`Email ${resolvedEmail} is already in use`);
+  } else {
+    resolvedEmail = await uniqueCoordinatorEmail(`${firstName}.${lastName}`);
+  }
+
+  const tempPassword = generateFleetTemporaryPassword();
+  const user = await prisma.user.create({
+    data: {
+      email: resolvedEmail,
+      passwordHash: await hashPassword(tempPassword),
+      firstName,
+      lastName,
+      role: 'TRANSPORT_COORDINATOR',
+      departmentId: fleetDeptId,
+      companyId,
+      companies: { connect: [{ id: companyId }] },
+      phone: phoneNorm,
+      jobTitle: 'Transport Coordinator',
+      mustChangePassword: true,
+      accountType: 'EMPLOYEE',
+    },
+  });
+
+  const employee = await ensureCoordinatorEmployeeForUser(user, { companyId }, actor);
+  await grantFleetRoleBundleForCompanies(user.id, 'TRANSPORT_COORDINATOR', { companyId }, actor.id).catch(() => {});
+  await logActivity({
+    userId: actor.id,
+    action: 'CREATE',
+    entity: 'User',
+    entityId: user.id,
+    metadata: { fromImport: true, role: 'TRANSPORT_COORDINATOR', employeeId: employee.id },
+  });
+
+  return { employeeId: employee.id, created: true, userId: user.id, email: resolvedEmail, tempPassword };
 }
 
 /** Link a DRIVER login to HR employee + fleet driver profile (regular or reserve pool). */

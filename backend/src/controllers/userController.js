@@ -8,7 +8,7 @@ import { buildListWorkbook, firstCompanyName, sendWorkbook } from '../utils/expo
 import { hashPassword } from '../utils/password.js';
 import { notify } from '../services/notification.service.js';
 import { ALL_ROLES } from '../middleware/rbac.js';
-import { assignDriverToVehicle, ensureDriverProfileForUser, departmentIdForRole, normalizeDriverUsername, generateFleetTemporaryPassword, assertFleetCompanyScope, grantFleetRoleBundleForCompanies } from '../services/fleet/driverIdentity.service.js';
+import { assignDriverToVehicle, ensureCoordinatorEmployeeForUser, ensureDriverProfileForUser, departmentIdForRole, normalizeDriverUsername, generateFleetTemporaryPassword, assertFleetCompanyScope, grantFleetRoleBundleForCompanies } from '../services/fleet/driverIdentity.service.js';
 import { hasFleetRoleBundle } from '../config/fleetPermissions.js';
 import { buildUserImportTemplate, parseUserImportFile } from '../services/userImport.service.js';
 import { loadBrand } from '../utils/companyBrand.js';
@@ -556,8 +556,8 @@ export const updateUser = asyncHandler(async (req, res) => {
   }
 
   const effectiveRole = data.role ?? target.role;
-  if (effectiveRole === 'DRIVER') {
-    data.departmentId = await departmentIdForRole('DRIVER');
+  if (effectiveRole === 'DRIVER' || effectiveRole === 'TRANSPORT_COORDINATOR') {
+    data.departmentId = await departmentIdForRole(effectiveRole);
   }
 
   // Resolve the company scope this update leaves the user with — whatever this
@@ -577,6 +577,8 @@ export const updateUser = asyncHandler(async (req, res) => {
   const becameDriver = req.body.role === 'DRIVER' && target.role !== 'DRIVER';
   if (effectiveRole === 'DRIVER' && (driverPool !== undefined || becameDriver || target.role === 'DRIVER')) {
     await ensureDriverProfileForUser(user, { driverPool, companyId: user.companyId }, req.user);
+  } else if (effectiveRole === 'TRANSPORT_COORDINATOR' && (data.role !== undefined || target.role === 'TRANSPORT_COORDINATOR')) {
+    await ensureCoordinatorEmployeeForUser(user, { companyId: user.companyId }, req.user);
   } else if (hasFleetRoleBundle(effectiveRole)) {
     // Re-grant whenever the role changed or the company scope changed — cheap
     // and idempotent, and it self-heals accounts left without a scope before

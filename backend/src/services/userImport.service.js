@@ -158,14 +158,5 @@ export async function buildUserImportTemplate({ kind, companyName, brand }) {
     spec,
     brand,
     companyName,
-    instructions: [
-      kind === 'reserve'
-        ? 'Reserve drivers are imported with name and phone only — assign trucks later.'
-        : kind === 'drivers'
-          ? 'Truck registration becomes the driver login ID. The truck must already exist in Fleet.'
-          : 'Staff are imported under your selected company. Email must be unique.',
-      'Delete the grey example row before importing, or overwrite it.',
-      'You can upload this .xlsx file directly — no need to convert to CSV.',
-    ],
   });
 }

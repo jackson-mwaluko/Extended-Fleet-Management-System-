@@ -191,7 +191,7 @@ export const NAV = [
       { label: 'Bulk Import and Hooking', path: '/fleet/import', icon: DriveFolderUploadIcon, fleetPerm: 'fleet.data.import' },
     ]},
     { section: 'Fleet Assets', items: [
-      { label: 'Vehicles', path: '/fleet/vehicles', icon: DirectionsBusIcon, fleetPerm: 'fleet.vehicle.view' },
+      { label: 'Trucks', path: '/fleet/vehicles', icon: DirectionsBusIcon, fleetPerm: 'fleet.vehicle.view' },
       { label: 'Trailers', path: '/fleet/trailers', icon: RvHookupIcon, fleetPerm: 'fleet.trailer.view' },
       { label: 'Fleet QR Scanner', path: '/fleet/qr-scanner', icon: QrCodeScannerIcon, fleetAnyPerm: ['fleet.vehicle.view', 'fleet.trailer.view', 'fleet.trip.view', 'fleet.qr.manage'], hideForRoles: ['DRIVER'] },
     ]},

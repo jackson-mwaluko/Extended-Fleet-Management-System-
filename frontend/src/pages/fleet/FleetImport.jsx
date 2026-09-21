@@ -5,8 +5,10 @@ import LinkIcon from '@mui/icons-material/LinkOutlined';
 import RouteIcon from '@mui/icons-material/RouteOutlined';
 import PersonAddIcon from '@mui/icons-material/PersonAddAlt1Outlined';
 import AssignmentIndIcon from '@mui/icons-material/AssignmentIndOutlined';
+import PreviewIcon from '@mui/icons-material/PreviewOutlined';
 
 import FleetBulkImport from '../../components/fleet/FleetBulkImport.jsx';
+import FleetOpsImport from '../../components/fleet/FleetOpsImport.jsx';
 import { useFleetPermissions } from '../../utils/fleetPermissions.js';
 import { useToast } from '../../context/ToastContext.jsx';
 import { pageSx, PageHero } from './_ui.jsx';
@@ -56,6 +58,20 @@ export default function FleetImport() {
             importUrl="/fleet/import/trailers"
             helpLines={['Required: Registration Number.', 'Existing registrations are updated, not duplicated.']}
             onDone={() => toast.success('Trailers imported')}
+          />
+        </Grid>
+
+        <Grid item xs={12} sm={6} md={4}>
+          <FleetOpsImport
+            variant="card"
+            color="warning"
+            icon={PreviewIcon}
+            title="OPS import"
+            helpLines={[
+              'Truck registration required (must exist). Trailer, driver & TC optional.',
+              'Blank trailer = unhook. Preview excludes duplicates and unknown trucks.',
+            ]}
+            onDone={() => toast.success('OPS import applied')}
           />
         </Grid>
 
@@ -116,7 +132,12 @@ export default function FleetImport() {
               title="TC assignments"
               templateUrl="/fleet/import/tc-assignments/template"
               importUrl="/fleet/import/tc-assignments"
-              helpLines={['Required: Truck Registration.', 'Identify the TC by employee number, phone or name.']}
+              helpLines={[
+                'Required columns: Truck ID (Registration) + TC Name.',
+                'Trucks must already exist — use the registration number as the Truck ID.',
+                'New TC accounts are created automatically so coordinators can log in and see their trucks.',
+                'Optional: TC Phone, TC Email, TC Employee No.',
+              ]}
               onDone={() => toast.success('Trucks assigned to coordinators')}
             />
           </Grid>

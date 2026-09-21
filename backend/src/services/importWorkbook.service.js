@@ -4,7 +4,7 @@ import ExcelJS from 'exceljs';
 // template: { key, header, required, example, note }. The same spec drives both
 // the downloadable template and the parser, so they never drift apart.
 
-export async function buildTemplateWorkbook({ title, spec, brand, companyName, instructions = [], includeNotesSheet = true }) {
+export async function buildTemplateWorkbook({ title, spec, brand, companyName, instructions = [], includeNotesSheet = false }) {
   const primaryArgb = `FF${(brand?.primary || '4F46E5').replace('#', '').toUpperCase()}`;
   const wb = new ExcelJS.Workbook();
   wb.creator = companyName || 'FleetOps';

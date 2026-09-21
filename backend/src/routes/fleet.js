@@ -341,6 +341,8 @@ router.post('/import/sets', P('fleet.data.import'), portio.importUpload.single('
 router.post('/import/drivers', ANY('fleet.data.import', 'fleet.driver.operational.manage'), portio.importUpload.single('file'), portio.importDrivers);
 // Bulk assign trucks to their Transport Coordinators.
 router.post('/import/tc-assignments', ANY('fleet.data.import', 'fleet.coordinator.assign'), portio.importUpload.single('file'), portio.importTruckCoordinators);
+router.post('/import/ops/preview', P('fleet.data.import'), portio.importUpload.single('file'), portio.previewOpsImport);
+router.post('/import/ops', P('fleet.data.import'), portio.importUpload.single('file'), portio.importOps);
 
 // API docs (OpenAPI spec)
 router.get('/openapi.json', ANY('fleet.dashboard.view', 'fleet.analytics.view'), openapiSpec);

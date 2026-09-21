@@ -569,9 +569,29 @@ export default function Users() {
 
       {/* Create / Edit dialog */}
       <Dialog open={!!dialog} onClose={() => setDialog(null)} maxWidth="sm" fullWidth>
-        <DialogTitle>{dialog === 'create' ? 'Add User' : `Edit — ${form.firstName} ${form.lastName}`}</DialogTitle>
+        <DialogTitle>
+          <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap" useFlexGap>
+            <Typography component="span" fontWeight={800}>{dialog === 'create' ? 'Add User' : `Edit — ${form.firstName} ${form.lastName}`}</Typography>
+            {form.role && <Chip size="small" color={roleMeta(form.role).color} label={roleMeta(form.role).label} sx={{ fontWeight: 800 }} />}
+          </Stack>
+        </DialogTitle>
         <DialogContent>
           {error && <Alert severity="error" sx={{ mb: 2 }}>{error}</Alert>}
+          {form.role && (
+            <Paper variant="outlined" sx={{ mb: 2, p: 1.5, bgcolor: 'action.hover', borderRadius: 2.5 }}>
+              <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap" useFlexGap>
+                <ShieldIcon fontSize="small" color="primary" />
+                <Typography variant="body2" fontWeight={700}>Selected role:</Typography>
+                <Chip size="small" color={roleMeta(form.role).color} label={roleMeta(form.role).label} sx={{ fontWeight: 800 }} />
+                {form.role === 'TRANSPORT_COORDINATOR' && (
+                  <Typography variant="caption" color="text.secondary">An employee profile is created automatically so trucks can be assigned.</Typography>
+                )}
+                {form.role === 'DRIVER' && (
+                  <Typography variant="caption" color="text.secondary">Driver profile and Fleet Operations department are applied automatically.</Typography>
+                )}
+              </Stack>
+            </Paper>
+          )}
           <Grid container spacing={2} sx={{ mt: 0 }}>
             <Grid item xs={6}><TextField label="First name" fullWidth value={form.firstName || ''} onChange={(e) => setForm({ ...form, firstName: e.target.value })} required /></Grid>
             <Grid item xs={6}><TextField label="Last name" fullWidth value={form.lastName || ''} onChange={(e) => setForm({ ...form, lastName: e.target.value })} required /></Grid>
@@ -593,11 +613,11 @@ export default function Users() {
                     ...form,
                     role,
                     driverPool: role === 'DRIVER' ? (form.driverPool || (tab === 'reserve' ? 'reserve' : 'regular')) : form.driverPool,
-                    departmentId: role === 'DRIVER' ? fleetDeptId() : form.departmentId,
+                    departmentId: (role === 'DRIVER' || role === 'TRANSPORT_COORDINATOR') ? fleetDeptId() : form.departmentId,
                   });
                 }}
                 disabled={dialog === 'edit' && form.id === me?.id}>
-                {ROLES.map((r) => <MenuItem key={r.value} value={r.value}>{r.label}</MenuItem>)}
+                {ROLES.map((r) => <MenuItem key={r.value} value={r.value}><Stack direction="row" spacing={1} alignItems="center"><Chip size="small" color={r.color} label={r.label} sx={{ height: 22, fontWeight: 700 }} /></Stack></MenuItem>)}
               </TextField>
             </Grid>
             {form.role === 'DRIVER' && (

@@ -22,7 +22,9 @@ import { api } from '../../api/client.js';
 import { useToast } from '../../context/ToastContext.jsx';
 import { useFleetPermissions } from '../../utils/fleetPermissions.js';
 import FleetBulkImport from '../../components/fleet/FleetBulkImport.jsx';
+import FleetOpsImport from '../../components/fleet/FleetOpsImport.jsx';
 import FleetQrLabelDialog from '../../components/fleet/FleetQrLabelDialog.jsx';
+import { SearchableCoordinatorSelect } from '../../components/fleet/SearchableCoordinatorSelect.jsx';
 import { FilterBar, ResponsiveDialog } from '../../components/common/ui.jsx';
 import { pretty, vehicleStatusColor } from './_shared.js';
 import { pageSx, PageHero } from './_ui.jsx';
@@ -90,6 +92,7 @@ export default function Vehicles() {
   const [search, setSearch] = useState('');
   const [status, setStatus] = useState('');
   const [hookFilter, setHookFilter] = useState('');
+  const [tcFilter, setTcFilter] = useState('');
   const [dialog, setDialog] = useState(false);
   const [editingId, setEditingId] = useState(null);
   const [form, setForm] = useState(emptyForm);
@@ -107,12 +110,20 @@ export default function Vehicles() {
       const params = {};
       if (status) params.status = status;
       if (search) params.search = search;
+      if (tcFilter) params.coordinatorId = tcFilter;
       const { data } = await api.get('/fleet/vehicles', { params });
       setRows(data.data || []);
       setRegistryMeta(data.meta || { isTransportCoordinator: false, groups: [] });
     } catch { setRows([]); setRegistryMeta({ isTransportCoordinator: false, groups: [] }); } finally { setLoading(false); }
-  }, [status, search]);
+  }, [status, search, tcFilter]);
   useEffect(() => { load(); }, [load]);
+
+  useEffect(() => {
+    if (!can('fleet.coordinator.assign')) return;
+    api.get('/fleet/coordinators/capacity')
+      .then(({ data }) => setCapacities(data.data || []))
+      .catch(() => setCapacities([]));
+  }, [can]);
 
   const summary = useMemo(() => ({
     total: rows.length,
@@ -245,6 +256,15 @@ export default function Vehicles() {
       field: 'ownerName', headerName: 'Owner', minWidth: 190, flex: 1,
       renderCell: ({ row }) => <Box><Typography variant="body2" fontWeight={700} lineHeight={1.3} noWrap>{row.ownerName || 'Not recorded'}</Typography><Typography variant="caption" color="text.secondary" lineHeight={1.3} display="block">{pretty(row.ownershipType)}</Typography></Box>,
     },
+    ...(!registryMeta.isTransportCoordinator ? [{
+      field: 'coordinator', headerName: 'Transport Coordinator', minWidth: 190, flex: 1,
+      renderCell: ({ row }) => (row.coordinator?.name
+        ? <Box sx={{ minWidth: 0 }}>
+            <Typography variant="body2" fontWeight={700} lineHeight={1.3} noWrap>{row.coordinator.name}</Typography>
+            <Typography variant="caption" color="text.secondary" lineHeight={1.3} display="block" noWrap>{row.coordinator.employeeNo || row.coordinator.personalPhone || 'Linked employee'}</Typography>
+          </Box>
+        : <Chip size="small" variant="outlined" color="warning" label="Unassigned" sx={{ borderRadius: 1.5, fontWeight: 700 }} />),
+    }] : []),
     { field: 'currentOdometer', headerName: 'Odometer', width: 130, valueFormatter: (v) => (v == null ? '—' : `${Number(v).toLocaleString()} km`) },
     { field: 'status', headerName: 'Status', width: 165, renderCell: (p) => <Chip size="small" color={vehicleStatusColor(p.value)} label={pretty(p.value)} sx={{ borderRadius: 1.5, fontWeight: 700 }} /> },
     { field: 'actions', headerName: '', width: 205, sortable: false, filterable: false, align: 'right', renderCell: (p) => (
@@ -280,6 +300,8 @@ export default function Vehicles() {
     <PageHero title={registryMeta.isTransportCoordinator ? 'My Fleet Trucks' : 'Truck Registry'} subtitle={registryMeta.isTransportCoordinator ? 'Your permanent trucks stay under My Trucks. Accepted temporary handovers are grouped separately by the original Transport Coordinator.' : 'Registration and chassis numbers are unique Fleet identifiers. Open any truck for its full operational, maintenance, compliance and ownership record.'}
       action={<Stack direction={{ xs: 'column', sm: 'row' }} spacing={1}>
         {can('fleet.data.import') && <FleetBulkImport buttonLabel="Bulk add trucks" title="Bulk add trucks" description="Import trucks with duplicate protection across truck/trailer registration and chassis numbers." templateUrl="/fleet/import/vehicles/template" importUrl="/fleet/import/vehicles" helpLines={['Registration and chassis numbers are normalized before duplicate checks.', 'A truck identifier cannot duplicate any existing truck or trailer.']} onDone={load} />}
+        {can('fleet.data.import') && <FleetOpsImport variant="button" buttonLabel="OPS import" helpLines={['Truck must exist. Preview before import.']} onDone={load} />}
+        {can('fleet.coordinator.assign') && <FleetBulkImport buttonLabel="Bulk assign TCs" title="Bulk assign trucks to Transport Coordinators" description="Import hundreds of truck → TC pairings. Trucks must already exist — match by registration (Truck ID)." templateUrl="/fleet/import/tc-assignments/template" importUrl="/fleet/import/tc-assignments" helpLines={['Required: Truck ID (Registration) + TC Name.', 'Creates TC login accounts automatically when the coordinator is new.', 'Optional: TC Phone, TC Email. Import trucks first, then run this sheet.']} onDone={load} />}
         {can('fleet.vehicle.create') && <Button variant="contained" startIcon={<AddIcon />} onClick={openCreate}>Add Truck</Button>}
       </Stack>} />
 
@@ -312,9 +334,16 @@ export default function Vehicles() {
           <Chip size="small" label={`${filteredRows.length} visible`} sx={{ borderRadius: 2, fontWeight: 700, bgcolor: (t) => alpha(t.palette.primary.main, 0.15), color: 'primary.main' }} />
         </Stack>
         <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1} alignItems={{ sm: 'center' }}>
-          <TextField fullWidth size="small" placeholder="Registration, chassis, owner, make or model…" value={search} onChange={(e) => setSearch(e.target.value)} InputProps={{ startAdornment: <InputAdornment position="start"><SearchIcon fontSize="small" /></InputAdornment>, sx: { borderRadius: 2.5 } }} />
+          <TextField fullWidth size="small" placeholder="Registration, chassis, owner, make, model or TC name…" value={search} onChange={(e) => setSearch(e.target.value)} InputProps={{ startAdornment: <InputAdornment position="start"><SearchIcon fontSize="small" /></InputAdornment>, sx: { borderRadius: 2.5 } }} />
           <TextField select size="small" label="Status" value={status} onChange={(e) => setStatus(e.target.value)} sx={{ minWidth: 210 }} InputProps={{ sx: { borderRadius: 2.5 } }}><MenuItem value="">All statuses</MenuItem>{VEHICLE_STATUSES.map((s) => <MenuItem key={s} value={s}>{pretty(s)}</MenuItem>)}</TextField>
           <TextField select size="small" label="Trailer" value={hookFilter} onChange={(e) => setHookFilter(e.target.value)} sx={{ minWidth: 170 }} InputProps={{ sx: { borderRadius: 2.5 } }}><MenuItem value="">All trucks</MenuItem><MenuItem value="NOT_HOOKED">Not hooked</MenuItem><MenuItem value="HOOKED">Hooked</MenuItem></TextField>
+          {can('fleet.coordinator.assign') && (
+            <TextField select size="small" label="Transport Coordinator" value={tcFilter} onChange={(e) => setTcFilter(e.target.value)} sx={{ minWidth: 220 }} InputProps={{ sx: { borderRadius: 2.5 } }}>
+              <MenuItem value="">All TCs</MenuItem>
+              <MenuItem value="UNASSIGNED">Unassigned trucks</MenuItem>
+              {capacities.map((c) => <MenuItem key={c.id} value={c.id}>{c.name}</MenuItem>)}
+            </TextField>
+          )}
         </Stack>
       </CardContent>
       <Divider />
@@ -375,14 +404,18 @@ export default function Vehicles() {
     </ResponsiveDialog>
 
     <ResponsiveDialog open={!!tcDialog} onClose={() => setTcDialog(null)} maxWidth="md" fullWidth PaperProps={{ sx: { borderRadius: 4 } }}>
-      <DialogTitle><Stack direction="row" spacing={1.2} alignItems="center"><Box sx={{ width: 40, height: 40, borderRadius: 2.5, display: 'grid', placeItems: 'center', color: 'primary.main', bgcolor: (t) => alpha(t.palette.primary.main, 0.14) }}><ManageAccountsIcon fontSize="small" /></Box><Box><Typography fontWeight={900}>Assign Transport Coordinator</Typography><Typography variant="caption" color="text.secondary">Truck {tcDialog?.vehicle?.registrationNumber}</Typography></Box></Stack></DialogTitle>
+      <DialogTitle><Stack direction="row" spacing={1.2} alignItems="center"><Box sx={{ width: 40, height: 40, borderRadius: 2.5, display: 'grid', placeItems: 'center', color: 'primary.main', bgcolor: (t) => alpha(t.palette.primary.main, 0.14) }}><ManageAccountsIcon fontSize="small" /></Box><Box><Typography fontWeight={900}>Assign Transport Coordinator</Typography><Typography variant="caption" color="text.secondary">Truck {tcDialog?.vehicle?.registrationNumber}{tcDialog?.vehicle?.coordinator?.name ? ` · current TC: ${tcDialog.vehicle.coordinator.name}` : ' · currently unassigned'}</Typography></Box></Stack></DialogTitle>
       <DialogContent dividers>
-        <Alert severity="info" sx={{ mb: 2, borderRadius: 2.5 }}>Capacity below comes directly from <strong>Super Admin Fleet settings</strong>. Individual overrides take priority, then company limits, then the global TC limit. Full coordinators cannot receive another truck.</Alert>
+        <Alert severity="info" sx={{ mb: 2, borderRadius: 2.5 }}>Search and pick the TC below, or use <strong>Bulk assign TCs</strong> on this page to import 500+ truck assignments from Excel. Capacity comes from Super Admin Fleet settings — full coordinators cannot receive another truck.</Alert>
         <Stack direction={{ xs: 'column', md: 'row' }} spacing={1.5} alignItems={{ md: 'center' }} sx={{ mb: 1.5 }}>
-          <TextField select fullWidth size="small" label="Selected Transport Coordinator" value={tcDialog?.coordinatorId || ''} onChange={(e) => setTcDialog((d) => ({ ...d, coordinatorId: e.target.value }))} InputProps={{ sx: { borderRadius: 2.5 } }}>
-            <MenuItem value="">Unassigned</MenuItem>
-            {capacities.map((c) => <MenuItem key={c.id} value={c.id} disabled={c.remaining <= 0 && tcDialog?.vehicle?.assignedCoordinatorId !== c.id}>{c.name} · {c.remaining} remaining</MenuItem>)}
-          </TextField>
+          <SearchableCoordinatorSelect
+            coordinators={capacities}
+            value={tcDialog?.coordinatorId || ''}
+            onChange={(coordinatorId) => setTcDialog((d) => ({ ...d, coordinatorId }))}
+            currentCoordinatorId={tcDialog?.vehicle?.assignedCoordinatorId || null}
+            label="Transport Coordinator"
+            helperText="Search by name, employee number, or phone"
+          />
           <Chip variant="outlined" label={`${capacities.length} TC${capacities.length === 1 ? '' : 's'} in scope`} sx={{ borderRadius: 1.5, fontWeight: 700 }} />
         </Stack>
         <Typography variant="subtitle2" fontWeight={900} sx={{ mb: 1 }}>TC capacity snapshot</Typography>
