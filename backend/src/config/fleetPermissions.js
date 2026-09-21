@@ -94,6 +94,8 @@ export const FLEET_PERMISSIONS = [
   { key: 'fleet.compliance.awareness.view', category: 'Compliance', description: "View important truck, trailer and driver compliance only within the user's Fleet responsibility" },
   { key: 'fleet.compliance.manage', category: 'Compliance', description: 'Manage truck, trailer and driver compliance requirements, verification, renewals and evidence' },
   { key: 'fleet.compliance.override', category: 'Compliance', description: 'Override a compliance block' },
+  { key: 'fleet.compliance.insurance.review', category: 'Compliance', description: 'View the Compliance insurance/cost-responsibility review queue' },
+  { key: 'fleet.compliance.insurance.decide', category: 'Compliance', description: 'Decide whether a workshop repair is covered by insurance or the company' },
   // Trip Closeout & Compliance
   { key: 'fleet.compliance.review', category: 'Trip Closeout', description: 'Review trip closeouts (TC/SHEQ)' },
   { key: 'fleet.compliance.close', category: 'Trip Closeout', description: 'Approve & close trip compliance (TM/OM)' },
@@ -200,14 +202,18 @@ export const FLEET_ROLE_BUNDLES = {
   SHEQ_OFFICER: ['fleet.dashboard.view', 'fleet.trip.view', 'fleet.vehicle.view', 'fleet.safety.inspect', 'fleet.safety.override', 'fleet.compliance.view', 'fleet.compliance.review', 'fleet.report.view', 'fleet.report.export', 'fleet.readiness.view', 'fleet.readiness.manage', 'fleet.technology.view'],
   SHEQ_MANAGER: ['fleet.dashboard.view', 'fleet.trip.view', 'fleet.vehicle.view', 'fleet.driver.view', 'fleet.safety.inspect', 'fleet.safety.override', 'fleet.compliance.view', 'fleet.compliance.review', 'fleet.compliance.close', 'fleet.compliance.reopen', 'fleet.report.view', 'fleet.report.export', 'fleet.analytics.view', 'fleet.readiness.view', 'fleet.readiness.manage', 'fleet.controltower.view', 'fleet.technology.view'],
   COMPLIANCE_OFFICER: ['fleet.dashboard.view', 'fleet.compliance.view', 'fleet.compliance.manage', 'fleet.compliance.override', 'fleet.compliance.review', 'fleet.vehicle.view', 'fleet.trailer.view', 'fleet.driver.view', 'fleet.driver.documents.view', 'fleet.route.view', 'fleet.report.view', 'fleet.report.export', 'fleet.readiness.view', 'fleet.readiness.manage', 'fleet.controltower.view', 'fleet.technology.view'],
+  // Compliance Manager: owns the insurance-vs-company cost decision for
+  // workshop repairs escalated through SHEQ, plus the same document/expiry
+  // compliance visibility as the Compliance Officer bundle above.
+  COMPLIANCE_MANAGER: ['fleet.dashboard.view', 'fleet.compliance.view', 'fleet.compliance.manage', 'fleet.compliance.override', 'fleet.compliance.review', 'fleet.compliance.insurance.review', 'fleet.compliance.insurance.decide', 'fleet.vehicle.view', 'fleet.trailer.view', 'fleet.driver.view', 'fleet.route.view', 'fleet.report.view', 'fleet.report.export', 'fleet.readiness.view', 'fleet.controltower.view', 'fleet.technology.view'],
   ROAD_PATROL: ['fleet.roadpatrol.inspect'],
   // General Manager tier owns final sign-off, not day-to-day fleet operations.
   // They receive a deliberately narrow, non-sensitive baseline so that anything
   // routed to them for approval (e.g. traffic fines) is always visible and
   // actionable — without exposing driver bank details, live GPS or documents.
-  GENERAL_MANAGER: ['fleet.dashboard.view', 'fleet.report.view', 'fleet.fine.approve'],
-  GCEO: ['fleet.dashboard.view', 'fleet.report.view', 'fleet.fine.approve'],
-  GCFO: ['fleet.dashboard.view', 'fleet.report.view', 'fleet.fine.approve'],
+  GENERAL_MANAGER: ['fleet.dashboard.view', 'fleet.report.view', 'fleet.fine.approve', 'fleet.readiness.view'],
+  GCEO: ['fleet.dashboard.view', 'fleet.report.view', 'fleet.fine.approve', 'fleet.readiness.view'],
+  GCFO: ['fleet.dashboard.view', 'fleet.report.view', 'fleet.fine.approve', 'fleet.readiness.view'],
   FLEET_ADMINISTRATOR: [
     'fleet.dashboard.view', 'fleet.myfleet.view', 'fleet.vehicle.view', 'fleet.vehicle.create', 'fleet.vehicle.update', 'fleet.vehicle.retire', 'fleet.vehicle.operational.manage', 'fleet.vehicle.odometer.update',
     'fleet.trailer.view', 'fleet.trailer.create', 'fleet.trailer.update', 'fleet.trailer.assign', 'fleet.driver.view', 'fleet.driver.manage', 'fleet.driver.assign', 'fleet.driver.operational.manage', 'fleet.coordinator.assign', 'fleet.driver.password.reset',

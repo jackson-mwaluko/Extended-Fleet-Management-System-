@@ -7,6 +7,7 @@ import TuneIcon from '@mui/icons-material/TuneOutlined';
 import LocalShippingIcon from '@mui/icons-material/LocalShippingOutlined';
 import SwapHorizIcon from '@mui/icons-material/SwapHorizOutlined';
 import PersonAddIcon from '@mui/icons-material/PersonAddAlt1Outlined';
+import GavelIcon from '@mui/icons-material/GavelOutlined';
 import { api } from '../../api/client.js';
 import { useAuth } from '../../context/AuthContext.jsx';
 import { useToast } from '../../context/ToastContext.jsx';
@@ -22,6 +23,8 @@ export default function FleetSettings({ embedded = false } = {}) {
   const [companies, setCompanies] = useState([]);
   const [companyId, setCompanyId] = useState('');
   const [global, setGlobal] = useState({ maxTrucksPerCoordinator: 50, maxHandoverTrucksPerCoordinator: 40 });
+  const [complianceReviewEnabled, setComplianceReviewEnabled] = useState(false);
+  const [savingCompliance, setSavingCompliance] = useState(false);
   const [company, setCompany] = useState({ maxTrucksPerCoordinator: '', maxHandoverTrucksPerCoordinator: '' });
   const [allowExternalDrivers, setAllowExternalDrivers] = useState(false);
   const [effective, setEffective] = useState({ trucks: 50, handovers: 10 });
@@ -40,6 +43,7 @@ export default function FleetSettings({ embedded = false } = {}) {
           maxTrucksPerCoordinator: values.maxTrucksPerCoordinator || 50,
           maxHandoverTrucksPerCoordinator: values.maxHandoverTrucksPerCoordinator || 40,
         });
+        setComplianceReviewEnabled(!!values.complianceReviewEnabled);
       })
       .catch(() => toast.error('Could not load Fleet capacity settings'));
   }, [toast]);
@@ -101,6 +105,18 @@ export default function FleetSettings({ embedded = false } = {}) {
       await loadCompany();
     } catch (e) { toast.error(e.response?.data?.message || 'Could not update company limits'); }
     finally { setSaving(''); }
+  };
+
+  const saveComplianceReviewEnabled = async (next) => {
+    setComplianceReviewEnabled(next);
+    setSavingCompliance(true);
+    try {
+      await api.put('/fleet/configuration/global', { complianceReviewEnabled: next });
+      toast.success(next ? 'Compliance insurance/cost review stage enabled' : 'Compliance insurance/cost review stage disabled');
+    } catch (e) {
+      setComplianceReviewEnabled(!next);
+      toast.error(e.response?.data?.message || 'Could not update the Compliance review setting');
+    } finally { setSavingCompliance(false); }
   };
 
   const saveDriverImportSetting = async (next) => {
@@ -199,6 +215,25 @@ export default function FleetSettings({ embedded = false } = {}) {
             </Typography>
           </SettingsSection>
         </Grid>
+
+        {isSuperAdmin && (
+          <Grid item xs={12} lg={6}>
+            <SettingsSection
+              title="Compliance insurance review"
+              subtitle="Whether SHEQ can route a workshop referral through Compliance for an insurance-vs-company cost decision before Workshop receives the job card."
+              icon={GavelIcon}
+              dense
+            >
+              <FormControlLabel
+                control={<Switch checked={complianceReviewEnabled} disabled={savingCompliance} onChange={(e) => saveComplianceReviewEnabled(e.target.checked)} />}
+                label="Enable Compliance review stage"
+              />
+              <Typography variant="caption" color="text.secondary" display="block" sx={{ mt: 0.5 }}>
+                When on, SHEQ chooses per case whether a report needs a Compliance decision — turning this off does not remove the option retroactively from cases already awaiting Compliance.
+              </Typography>
+            </SettingsSection>
+          </Grid>
+        )}
 
         <Grid item xs={12}>
           <SettingsSection

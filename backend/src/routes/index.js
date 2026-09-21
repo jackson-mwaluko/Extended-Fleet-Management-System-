@@ -175,6 +175,8 @@ sheqRouter.post('/from-fleet/vehicle-issue/:id', sheqManage, sheqFleet.fromVehic
 sheqRouter.get('/workshop-pending', sheqFleet.listWorkshopPending);
 sheqRouter.post('/reports/:id/workshop-link', sheqManage, sheqFleet.attachWorkshopJob);
 sheqRouter.post('/reports/:id/workshop-decision', authorize('SUPER_ADMIN', 'SHEQ_MANAGER', 'SHEQ_OFFICER', 'DEPARTMENT_MANAGER', 'GENERAL_MANAGER', 'GCEO'), sheqFleet.decideWorkshopReferral);
+sheqRouter.get('/compliance-review-queue', authorize('SUPER_ADMIN', 'COMPLIANCE_MANAGER'), sheqFleet.listComplianceReviewQueue);
+sheqRouter.post('/reports/:id/compliance-decision', authorize('SUPER_ADMIN', 'COMPLIANCE_MANAGER'), sheqFleet.decideComplianceReview);
 // Registers (§24–28), audit (§20), SHEQ-360 (§35).
 sheqRouter.get('/ppe', sheqReg.ppe.list);
 sheqRouter.post('/ppe', sheqManage, sheqReg.ppe.create);

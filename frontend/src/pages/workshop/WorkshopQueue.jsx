@@ -1,4 +1,5 @@
 import { useEffect, useState, useCallback } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { Box, Card, CardContent, Chip, Button, Typography, Stack, Paper, Dialog, DialogTitle, DialogContent, DialogActions, TextField, FormControlLabel, Switch, FormControl, InputLabel, Select, MenuItem, Alert, Divider } from '@mui/material';
 import { alpha } from '@mui/material/styles';
 import BuildIcon from '@mui/icons-material/BuildOutlined';
@@ -12,6 +13,7 @@ import EngineeringIcon from '@mui/icons-material/EngineeringOutlined';
 import HealthAndSafetyIcon from '@mui/icons-material/HealthAndSafetyOutlined';
 import TuneIcon from '@mui/icons-material/TuneOutlined';
 import TaskAltIcon from '@mui/icons-material/TaskAltOutlined';
+import TimelineIcon from '@mui/icons-material/TimelineOutlined';
 import { api } from '../../api/client.js';
 import { EmptyState } from '../../components/common/ui.jsx';
 import { useToast } from '../../context/ToastContext.jsx';
@@ -41,6 +43,7 @@ function SectionLabel({ icon: Icon, children }) {
 export default function WorkshopQueue() {
   const { toast } = useToast();
   const { user } = useAuth();
+  const navigate = useNavigate();
   const canSheqRelease = ['SUPER_ADMIN', 'SHEQ_MANAGER', 'SHEQ_OFFICER', 'GENERAL_MANAGER', 'GCEO'].includes(user?.role);
   const [data, setData] = useState({ pending: [], jobs: [] });
   const [loading, setLoading] = useState(true);
@@ -230,6 +233,8 @@ export default function WorkshopQueue() {
                 <Chip size="small" color={jobColor(job.status)} label={pretty(job.status)} />
                 {job.requiresSecondApprover && <Chip size="small" color="warning" label="Controlled release" />}
                 {job.safetyCritical && <Chip size="small" color="error" variant="outlined" label="Safety-critical" />}
+                {job.costResponsibility && <Chip size="small" variant="outlined" color={job.costResponsibility === 'INSURANCE' ? 'info' : 'default'} label={`Cost: ${pretty(job.costResponsibility)}${job.insuranceClaimRef ? ` · ${job.insuranceClaimRef}` : ''}`} />}
+                {job.sourceReport && <Chip size="small" variant="outlined" clickable onClick={() => navigate(`/sheq/cases/${job.sourceReport.id}`)} label={`SHEQ case ${job.sourceReport.reportNumber}`} />}
               </Stack>
             </Stack>
           </DialogTitle>
@@ -325,6 +330,24 @@ export default function WorkshopQueue() {
                 {job.requiresSecondApprover && <Typography variant="caption" color="text.secondary" display="block" sx={{ mt: 0.5 }}>Requires an independent approver (not the assigned mechanic){job.safetyCritical ? ', and testing must have passed' : ''}.</Typography>}
                 {job.sheqReleaseRequired && !job.sheqReleasedAt && <Typography variant="caption" color="warning.main" display="block" sx={{ mt: 0.5 }}>Waiting for SHEQ safety release.</Typography>}
               </Box>
+            )}
+
+            {!!(job.history || []).length && (
+              <>
+                <Divider sx={{ my: 2 }} />
+                <SectionLabel icon={TimelineIcon}>Status history</SectionLabel>
+                <Stack spacing={1}>
+                  {job.history.map((h) => (
+                    <Stack key={h.id} direction="row" spacing={1.2} alignItems="flex-start">
+                      <Chip size="small" color={jobColor(h.toStatus)} label={pretty(h.toStatus)} sx={{ mt: 0.2 }} />
+                      <Box sx={{ minWidth: 0 }}>
+                        {h.reason && <Typography variant="body2">{h.reason}</Typography>}
+                        <Typography variant="caption" color="text.secondary">{new Date(h.createdAt).toLocaleString()}</Typography>
+                      </Box>
+                    </Stack>
+                  ))}
+                </Stack>
+              </>
             )}
 
             <Divider sx={{ my: 2 }} />

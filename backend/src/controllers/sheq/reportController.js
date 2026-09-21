@@ -10,6 +10,7 @@ import { CATEGORY_CATALOGUE, resolveRouting, responsibleRolesFor } from '../../c
 import { nextReportNumber, slaTargets, canTransition } from '../../services/sheq/report.service.js';
 import { sheqClosurePrecheck } from '../../services/operationalFlow.service.js';
 import { enrichReportsWithFleetContext } from '../../services/sheq/reportFleetContext.service.js';
+import { getComplianceReviewEnabled } from '../../services/fleet/capacity.service.js';
 
 
 const REPORT_MANAGER_ROLES = new Set([
@@ -299,7 +300,8 @@ export const getReport = asyncHandler(async (req, res) => {
   if (!isReporter && !canManage) throw ApiError.forbidden('You do not have access to this report');
   const comments = await prisma.serviceReportComment.findMany({ where: { reportId: report.id, ...(isReporter && !canManage ? { isInternal: false } : {}) }, orderBy: { createdAt: 'asc' } });
   const [enriched] = await enrichReportsWithFleetContext([report]);
-  res.json({ success: true, data: { ...enriched, comments, canManage } });
+  const complianceReviewEnabled = await getComplianceReviewEnabled();
+  res.json({ success: true, data: { ...enriched, comments, canManage, complianceReviewEnabled } });
 });
 
 // PATCH /sheq/reports/:id/assign

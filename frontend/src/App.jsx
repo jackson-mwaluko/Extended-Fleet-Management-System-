@@ -97,6 +97,7 @@ const Fuel = lazyWithRetry(() => import('./pages/fleet/Fuel.jsx'));
 const FleetFinance = lazyWithRetry(() => import('./pages/fleet/Finance.jsx'));
 const Fines = lazyWithRetry(() => import('./pages/fleet/Fines.jsx'));
 const Compliance = lazyWithRetry(() => import('./pages/fleet/Compliance.jsx'));
+const ComplianceInsuranceReview = lazyWithRetry(() => import('./pages/fleet/ComplianceInsuranceReview.jsx'));
 const TripCloseout = lazyWithRetry(() => import('./pages/fleet/TripCloseout.jsx'));
 const TripCloseoutDetail = lazyWithRetry(() => import('./pages/fleet/TripCloseoutDetail.jsx'));
 const VehicleLogbook = lazyWithRetry(() => import('./pages/fleet/VehicleLogbook.jsx'));
@@ -339,6 +340,7 @@ export default function App() {
         <Route path="compliance" element={<Compliance view="dashboard" />} />
         <Route path="compliance/actions" element={<Compliance view="actions" />} />
         <Route path="compliance/dispatch" element={<Compliance view="dispatch" />} />
+        <Route path="compliance/insurance-review" element={<ComplianceInsuranceReview />} />
         <Route path="compliance/trucks" element={<Compliance view="trucks" />} />
         <Route path="compliance/trailers" element={<Compliance view="trailers" />} />
         <Route path="compliance/drivers" element={<Compliance view="drivers" />} />

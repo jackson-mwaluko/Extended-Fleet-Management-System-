@@ -6,6 +6,7 @@ import { FLEET_PERMISSIONS, FLEET_ROLE_BUNDLES, isFleetPermission } from '../../
 import { fleetPermissionsForUser } from '../../utils/fleetAccess.js';
 import {
   getGlobalTcCapacities, setGlobalTcCapacities, getCompanyTcCapacity,
+  getComplianceReviewEnabled, setComplianceReviewEnabled,
 } from '../../services/fleet/capacity.service.js';
 import { roleMatrixSnapshot, setRolePermission, syncRoleToExistingUsers } from '../../services/fleet/roleBundle.service.js';
 
@@ -119,12 +120,18 @@ export const syncRoleMatrix = asyncHandler(async (req, res) => {
 });
 
 export const getGlobalConfiguration = asyncHandler(async (req, res) => {
-  res.json({ success: true, data: await getGlobalTcCapacities() });
+  const [capacities, complianceReviewEnabled] = await Promise.all([getGlobalTcCapacities(), getComplianceReviewEnabled()]);
+  res.json({ success: true, data: { ...capacities, complianceReviewEnabled } });
 });
 
 export const updateGlobalConfiguration = asyncHandler(async (req, res) => {
-  if (req.user.role !== 'SUPER_ADMIN') throw ApiError.forbidden('Only the Super Administrator can change global Fleet capacity defaults');
+  if (req.user.role !== 'SUPER_ADMIN') throw ApiError.forbidden('Only the Super Administrator can change global Fleet defaults');
   const data = await setGlobalTcCapacities(req.body || {});
+  if ('complianceReviewEnabled' in req.body) {
+    data.complianceReviewEnabled = await setComplianceReviewEnabled(!!req.body.complianceReviewEnabled);
+  } else {
+    data.complianceReviewEnabled = await getComplianceReviewEnabled();
+  }
   await logActivity({ userId: req.user.id, action: 'UPDATE', entity: 'Setting', entityId: 'fleet.capacity.defaults', metadata: data, ipAddress: req.ip });
   res.json({ success: true, data });
 });

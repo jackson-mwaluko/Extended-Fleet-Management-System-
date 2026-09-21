@@ -233,6 +233,7 @@ export const NAV = [
       { label: 'Fleet Compliance Dashboard', path: '/compliance', icon: InsightsIcon, fleetPerm: 'fleet.compliance.view', exact: true, moduleDashboard: true, focusedDashboard: true },
       { label: 'Compliance Action Desk', path: '/compliance/actions', icon: PlaylistAddCheckIcon, fleetPerm: 'fleet.compliance.view' },
       { label: 'Dispatch Readiness', path: '/compliance/dispatch', icon: RouteIcon, fleetPerm: 'fleet.compliance.view' },
+      { label: 'Insurance Review', path: '/compliance/insurance-review', icon: PlaylistAddCheckIcon, fleetAnyPerm: ['fleet.compliance.insurance.review', 'fleet.compliance.insurance.decide'] },
     ]},
     { section: 'Compliance Registers', items: [
       { label: 'Truck Compliance', path: '/compliance/trucks', icon: DirectionsBusIcon, fleetPerm: 'fleet.compliance.view' },

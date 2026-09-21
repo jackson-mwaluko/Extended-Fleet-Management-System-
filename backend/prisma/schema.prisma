@@ -40,6 +40,7 @@ enum Role {
   FINANCE_ASSISTANT
   HR_MANAGER
   TREASURY
+  COMPLIANCE_MANAGER
 }
 
 enum TicketCategory {
@@ -6853,11 +6854,34 @@ model WorkshopJob {
   createdById       String?
   createdAt         DateTime            @default(now())
   updatedAt         DateTime            @updatedAt
+  // Copied from the source ServiceReport's Compliance decision (if any) at
+  // job-creation time, so Workshop/Fleet screens can show who's paying
+  // without joining back to the SHEQ case.
+  costResponsibility String? // COMPANY | INSURANCE
+  insuranceClaimRef  String?
 
-  parts WorkshopPart[]
+  parts   WorkshopPart[]
+  history WorkshopJobStatusHistory[]
 
   @@index([companyId, status])
   @@index([vehicleId])
+}
+
+// Queryable audit trail of WorkshopJob status transitions, mirroring
+// ServiceReportStatusHistory — advanceJob/releaseJob/sheqReleaseJob each
+// write a row here so "who moved this to waiting-for-parts, and when" is
+// answerable without digging through the generic ActivityLog.
+model WorkshopJobStatusHistory {
+  id         String             @id @default(cuid())
+  jobId      String
+  job        WorkshopJob        @relation(fields: [jobId], references: [id], onDelete: Cascade)
+  fromStatus WorkshopJobStatus?
+  toStatus   WorkshopJobStatus
+  byUserId   String?
+  reason     String?
+  createdAt  DateTime           @default(now())
+
+  @@index([jobId])
 }
 
 model WorkshopPart {
@@ -7523,7 +7547,17 @@ model ServiceReport {
   relatedIncidentType  String? // e.g. EMERGENCY_REPORT | VEHICLE_ISSUE
   workshopPending      Boolean             @default(false)
   // Driver maintenance reports are reviewed by SHEQ before Workshop receives a job card.
-  workshopReviewStatus String? // SHEQ_REVIEW | APPROVED | REJECTED
+  // SHEQ_REVIEW | PENDING_COMPLIANCE | APPROVED | REJECTED
+  workshopReviewStatus String?
+  // Set when the Compliance review stage is enabled and SHEQ routed this case
+  // there instead of straight to Workshop (see Setting key
+  // fleet.compliance.review.enabled).
+  complianceDecision    String? // COMPANY | INSURANCE
+  complianceDecidedById String?
+  complianceDecidedAt   DateTime?
+  insurancePolicyRef    String?
+  insuranceClaimRef     String?
+  complianceNotes       String?
   gpsLat               Decimal?            @db.Decimal(10, 6)
   gpsLng               Decimal?            @db.Decimal(10, 6)
   slaAckBy             DateTime?

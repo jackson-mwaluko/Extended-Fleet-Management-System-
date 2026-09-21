@@ -57,6 +57,8 @@ export async function createWorkshopJob({
   createdById = null,
   createdByRole = null,
   issueId = null,
+  costResponsibility = null,
+  insuranceClaimRef = null,
 } = {}) {
   if (!companyId || !vehicleId) throw ApiError.badRequest('companyId and vehicleId are required');
   const vehicle = await prisma.vehicle.findFirst({ where: { id: vehicleId, companyId, deletedAt: null, isActive: true } });
@@ -100,7 +102,13 @@ export async function createWorkshopJob({
     safetyCritical: !!safetyCritical,
     operationalImpact: impact,
     sheqReleaseRequired: mustSheqRelease,
+    costResponsibility: costResponsibility || null,
+    insuranceClaimRef: insuranceClaimRef || null,
   } });
+  await prisma.workshopJobStatusHistory.create({ data: {
+    jobId: job.id, fromStatus: null, toStatus: 'REPORTED', byUserId: createdById || null,
+    reason: `Job opened from ${normalizedSource}${sourceRef ? ` (${sourceRef})` : ''}`,
+  } }).catch(() => {});
 
   // Any actual job card places the truck under Workshop control. Trip-blocking
   // impacts also get a formal operational hold so assignment checks fail safely.

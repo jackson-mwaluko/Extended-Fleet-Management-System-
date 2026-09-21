@@ -51,16 +51,20 @@ async function recompute(job) {
 // so the job card is self-contained without a second trip to Fleet or Analytics.
 export const getJob = asyncHandler(async (req, res) => {
   const job = await loadJob(req.params.id, req.user);
-  const [vehicle, vehicleAgg, vehicleOpenCount] = await Promise.all([
+  const [vehicle, vehicleAgg, vehicleOpenCount, history, sourceReport] = await Promise.all([
     prisma.vehicle.findUnique({ where: { id: job.vehicleId }, select: { id: true, registrationNumber: true, make: true, model: true, status: true } }).catch(() => null),
     prisma.workshopJob.aggregate({ where: { vehicleId: job.vehicleId }, _sum: { totalCost: true }, _count: true }).catch(() => null),
     prisma.workshopJob.count({ where: { vehicleId: job.vehicleId, status: { not: 'RELEASED' } } }).catch(() => 0),
+    prisma.workshopJobStatusHistory.findMany({ where: { jobId: job.id }, orderBy: { createdAt: 'asc' } }).catch(() => []),
+    job.sourceReportId ? prisma.serviceReport.findUnique({ where: { id: job.sourceReportId }, select: { id: true, reportNumber: true } }).catch(() => null) : null,
   ]);
   res.json({ success: true, data: {
     ...job,
     requiresSecondApprover: requiresSecondApprover(job),
     vehicle,
     vehicleExpense: { totalJobs: vehicleAgg?._count || 0, openJobs: vehicleOpenCount, totalCost: Number(vehicleAgg?._sum?.totalCost || 0), currency: job.currency },
+    history,
+    sourceReport,
   } });
 });
 
@@ -89,6 +93,12 @@ export const advanceJob = asyncHandler(async (req, res) => {
   }
 
   await prisma.workshopJob.update({ where: { id: job.id }, data });
+  if (b.toStatus) {
+    await prisma.workshopJobStatusHistory.create({ data: {
+      jobId: job.id, fromStatus: job.status, toStatus: b.toStatus, byUserId: req.user.id,
+      reason: b.reason || b.diagnosis || null,
+    } }).catch(() => {});
+  }
   const refreshed = await recompute(await prisma.workshopJob.findUnique({ where: { id: job.id }, include: { parts: true } }));
   const impact = String(refreshed.operationalImpact || 'MONITOR').toUpperCase();
   const mustHold = ['TRIP_BLOCKER', 'GROUNDED'].includes(impact) || (refreshed.safetyCritical && !refreshed.testPassed);
@@ -131,6 +141,9 @@ export const releaseJob = asyncHandler(async (req, res) => {
   }
   if (job.sheqReleaseRequired && !job.sheqReleasedAt) throw ApiError.forbidden('SHEQ verification is required before this safety-critical vehicle can be released');
   const updated = await prisma.workshopJob.update({ where: { id: job.id }, data: { status: 'RELEASED', releasedById: req.user.id, releasedAt: new Date(), releaseNotes: req.body.releaseNotes || job.releaseNotes || null } });
+  await prisma.workshopJobStatusHistory.create({ data: {
+    jobId: job.id, fromStatus: job.status, toStatus: 'RELEASED', byUserId: req.user.id, reason: req.body.releaseNotes || null,
+  } }).catch(() => {});
   await prisma.operationalHold.updateMany({ where: { sourceModule: 'WORKSHOP', sourceId: job.id, status: 'ACTIVE' }, data: { status: 'RELEASED', closedById: req.user.id, closedAt: new Date(), closureNote: req.body.releaseNotes || 'Workshop job released' } }).catch(() => {});
   // Return the vehicle only when no mandatory post-trip inspection or other
   // Workshop job still owns it. A completed route checklist always wins over
@@ -158,6 +171,10 @@ export const sheqReleaseJob = asyncHandler(async (req, res) => {
     sheqReleaseRequired: true, sheqReleasedById: req.user.id, sheqReleasedAt: new Date(),
     releaseNotes: req.body.comment || job.releaseNotes || null,
   } });
+  await prisma.workshopJobStatusHistory.create({ data: {
+    jobId: job.id, fromStatus: job.status, toStatus: job.status, byUserId: req.user.id,
+    reason: `SHEQ safety verification passed${req.body.comment ? `: ${req.body.comment}` : ''}`,
+  } }).catch(() => {});
   await logActivity({ userId: req.user.id, action: 'SHEQ_WORKSHOP_RELEASE_VERIFY', entity: 'WorkshopJob', entityId: job.id, metadata: { jobNumber: job.jobNumber }, ipAddress: req.ip });
   await notifyWorkshopOperationalChange(updated, { title: `SHEQ safety verification complete · ${updated.jobNumber}`, message: `${updated.jobNumber} passed SHEQ safety verification and can now proceed to Workshop release.`, includeWorkshop: true });
   res.json({ success: true, data: updated });

@@ -35,6 +35,7 @@ const ROLES = [
   { value: 'OPERATIONS_MANAGER', label: 'Operations Manager', color: 'secondary' },
   { value: 'SHEQ_OFFICER', label: 'SHEQ Officer', color: 'success' },
   { value: 'SHEQ_MANAGER', label: 'SHEQ Manager', color: 'success' },
+  { value: 'COMPLIANCE_MANAGER', label: 'Compliance Manager', color: 'warning' },
   { value: 'DEPARTMENT_MANAGER', label: 'Department Manager', color: 'info' },
   { value: 'ICT_TECHNICIAN', label: 'ICT Technician', color: 'primary' },
   { value: 'ICT_ADMIN', label: 'ICT Administrator', color: 'secondary' },
@@ -78,6 +79,10 @@ const ROLE_INFO = {
   SHEQ_MANAGER: {
     sees: 'Full company SHEQ Operational Control Centre including team queues, escalations, Fleet Safety profiles, risk, inspections, CAPA, training/toolbox talks and settings.',
     adds: 'Assign and escalate cases, verify CAPA, manage SHEQ workflows and Fleet-to-SHEQ escalation rules, and oversee company SHEQ performance.',
+  },
+  COMPLIANCE_MANAGER: {
+    sees: 'The Compliance control centre — truck/trailer/driver document expiries — plus the Compliance insurance review queue for workshop repairs SHEQ has referred for a cost decision.',
+    adds: 'Decide whether a workshop repair is covered by insurance or the company, record the policy/claim reference, and manage compliance documents and renewals.',
   },
   DEPARTMENT_MANAGER: {
     sees: 'Everything an Employee sees, plus Risk & Safety, SHEQ dashboards/registers, Workshop, Audit & Compliance, the Activity Log, and team-level Leave / Payroll / Attendance views.',
@@ -138,7 +143,7 @@ const CAPABILITIES = [
   { label: 'Manage organization structure', min: 'ICT_ADMIN' },
   { label: 'User management (create, assign roles)', min: 'ICT_ADMIN' },
 ];
-const RANK = { EMPLOYEE: 1, DRIVER: 1, DEPARTMENT_MANAGER: 2, SHEQ_OFFICER: 2, ICT_TECHNICIAN: 3, TREASURY: 3, TRANSPORT_COORDINATOR: 1, HR_MANAGER: 4, FINANCE_MANAGER: 4, FINANCE_ASSISTANT: 3, GENERAL_MANAGER: 4, SHEQ_MANAGER: 4, ICT_ADMIN: 4, TRANSPORT_MANAGER: 1, OPERATIONS_MANAGER: 1, GCFO: 5, GCEO: 5, SUPER_ADMIN: 6 };
+const RANK = { EMPLOYEE: 1, DRIVER: 1, DEPARTMENT_MANAGER: 2, SHEQ_OFFICER: 2, ICT_TECHNICIAN: 3, TREASURY: 3, TRANSPORT_COORDINATOR: 1, HR_MANAGER: 4, FINANCE_MANAGER: 4, FINANCE_ASSISTANT: 3, GENERAL_MANAGER: 4, SHEQ_MANAGER: 4, COMPLIANCE_MANAGER: 4, ICT_ADMIN: 4, TRANSPORT_MANAGER: 1, OPERATIONS_MANAGER: 1, GCFO: 5, GCEO: 5, SUPER_ADMIN: 6 };
 
 const USER_TABS = [
   { value: 'staff', label: 'Staff', icon: PeopleIcon },

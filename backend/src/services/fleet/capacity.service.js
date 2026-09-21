@@ -44,6 +44,27 @@ export async function getGlobalTcHandoverCapacity() {
   return getGlobalValue(GLOBAL_TC_HANDOVER_CAPACITY_KEY, FALLBACK_TC_HANDOVER_CAPACITY);
 }
 
+export const COMPLIANCE_REVIEW_ENABLED_KEY = 'fleet.compliance.review.enabled';
+
+// Super-Admin-only switch: whether SHEQ can route a workshop referral through
+// a Compliance insurance/cost-responsibility decision before Workshop
+// receives the job card. Off by default so existing companies see no change
+// until a Super Admin opts in.
+export async function getComplianceReviewEnabled() {
+  const row = await prisma.setting.findUnique({ where: { key: COMPLIANCE_REVIEW_ENABLED_KEY } });
+  return row?.value === 'true';
+}
+
+export async function setComplianceReviewEnabled(enabled) {
+  const value = enabled ? 'true' : 'false';
+  await prisma.setting.upsert({
+    where: { key: COMPLIANCE_REVIEW_ENABLED_KEY },
+    update: { value },
+    create: { key: COMPLIANCE_REVIEW_ENABLED_KEY, value },
+  });
+  return enabled;
+}
+
 export async function getGlobalTcCapacities() {
   const [maxTrucksPerCoordinator, maxHandoverTrucksPerCoordinator] = await Promise.all([
     getGlobalTcCapacity(),
@@ -371,6 +392,7 @@ export async function coordinatorCapacityRows(companyId) {
 export default {
   getGlobalTcCapacity, getGlobalTcHandoverCapacity, getGlobalTcCapacities,
   setGlobalTcCapacity, setGlobalTcHandoverCapacity, setGlobalTcCapacities,
+  getComplianceReviewEnabled, setComplianceReviewEnabled,
   getCompanyTcCapacity, getCoordinatorCapacity, setCoordinatorCapacity,
   coordinatorTruckCount, coordinatorHandoverCount,
   assertCoordinatorCapacity, assertCoordinatorHandoverCapacity, coordinatorCapacityRows,
