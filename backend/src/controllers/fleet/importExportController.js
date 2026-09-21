@@ -6,7 +6,7 @@ import ApiError from '../../utils/ApiError.js';
 import { logActivity } from '../../utils/activity.js';
 import { fleetScopeWhere, canAccessFleetCompany } from '../../utils/fleetAccess.js';
 import { ensureQr } from '../../services/fleet/qr.service.js';
-import { buildTemplateWorkbook, parseSheetRows } from '../../services/hr/bulkImport.service.js';
+import { buildTemplateWorkbook, parseSheetRows } from '../../services/importWorkbook.service.js';
 import { loadBrand } from '../../utils/companyBrand.js';
 import tripSvc from '../../services/fleet/trip.service.js';
 import { normalizeFleetIdentifier, syncFleetAssetIdentity } from '../../services/fleet/assetIdentity.service.js';

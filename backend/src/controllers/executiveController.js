@@ -3,8 +3,6 @@ import asyncHandler from '../utils/asyncHandler.js';
 import { accessibleCompanyIds, canAccessCompany, activeCompanyIds } from '../utils/companyScope.js';
 import { buildComplianceAssetRows, buildComplianceDriverRows } from '../services/fleet/compliance.service.js';
 import { getOperationalReadiness } from '../services/connectedOperations.service.js';
-import { accessibleTreasuryCompanyIds, hasTreasuryPermission } from '../utils/treasuryAccess.js';
-import { accessiblePayrollCompanyIds, hasPayrollPermission } from '../utils/payrollAccess.js';
 import { mapLimit, DASHBOARD_CONCURRENCY } from '../utils/concurrency.js';
 import { cached, cachedSoon, TTL, DASHBOARD_CACHE } from '../utils/ttlCache.js';
 
@@ -58,7 +56,7 @@ async function operatingFinanceSnapshot(companyIds, start = null, end = null, { 
     safe(() => prisma.tripExpense.aggregate({ where: { ...scope, ...created, category: { not: 'FUEL' } }, _sum: { amount: true } }), null),
     safe(() => prisma.fine.aggregate({ where: { ...scope, ...created, responsibleParty: 'COMPANY', status: { not: 'CANCELLED' } }, _sum: { amount: true } }), null),
     safe(() => prisma.workshopJob.aggregate({ where: { ...scope, ...created }, _sum: { totalCost: true } }), null),
-    safe(() => prisma.payrollRun.aggregate({ where: { ...scope, ...created, status: { notIn: ['DRAFT','IMPORTING_INPUTS','CALCULATING','CANCELLED','REVERSED'] } }, _sum: { totalEmployerCost: true } }), null),
+    Promise.resolve(null),
     safe(() => prisma.sheqQualityNcr.aggregate({ where: { ...scope, ...created, status: { not: 'CLOSED' } }, _sum: { estimatedCost: true } }), null),
     includeCommitments ? safe(() => prisma.subscription.aggregate({
       where: { OR: [{ companyId: { in: ids } }, { allCompanies: true }], status: { in: ['ACTIVE', 'EXPIRING_SOON'] } },
@@ -90,12 +88,11 @@ async function operatingFinanceSnapshot(companyIds, start = null, end = null, { 
     resultType: operatingResult >= 0 ? 'PROFIT' : 'LOSS',
     expenseBreakdown: [
       { key: 'fuel', name: 'Fleet fuel', module: 'Fleet', value: fuel, to: '/fleet/analytics' },
-      { key: 'driverMileage', name: 'Driver mileage', module: 'Fleet / Payroll', value: driverMileage, to: '/fleet/finance' },
-      { key: 'driverAllowances', name: 'Driver allowances & bonuses', module: 'Fleet / Payroll', value: driverAllowances, to: '/fleet/finance' },
+      { key: 'driverMileage', name: 'Driver mileage', module: 'Fleet', value: driverMileage, to: '/fleet/finance' },
+      { key: 'driverAllowances', name: 'Driver allowances & bonuses', module: 'Fleet', value: driverAllowances, to: '/fleet/finance' },
       { key: 'tripExpenses', name: 'Other trip expenses', module: 'Fleet', value: tripExpenses, to: '/fleet/finance' },
       { key: 'companyFines', name: 'Company fines', module: 'Fleet / Compliance', value: companyFines, to: '/fleet/fines' },
       { key: 'workshop', name: 'Workshop & maintenance', module: 'Workshop', value: workshopMaintenance, to: '/workshop/analytics' },
-      { key: 'payroll', name: 'Payroll employer cost', module: 'Payroll', value: payrollEmployerCost, to: '/payroll/runs' },
     ],
     exposures: {
       sheqEstimatedLoss: num(sheqAgg?._sum?.estimatedCost),
@@ -105,12 +102,11 @@ async function operatingFinanceSnapshot(companyIds, start = null, end = null, { 
     },
     costContext: [
       { key: 'fuel', name: 'Fleet fuel', module: 'Fleet · P&L view', value: fuel, to: '/fleet/analytics' },
-      { key: 'driverMileage', name: 'Driver mileage', module: 'Fleet / Payroll · P&L view', value: driverMileage, to: '/fleet/finance' },
-      { key: 'driverAllowances', name: 'Driver allowances', module: 'Fleet / Payroll · P&L view', value: driverAllowances, to: '/fleet/finance' },
+      { key: 'driverMileage', name: 'Driver mileage', module: 'Fleet · P&L view', value: driverMileage, to: '/fleet/finance' },
+      { key: 'driverAllowances', name: 'Driver allowances', module: 'Fleet · P&L view', value: driverAllowances, to: '/fleet/finance' },
       { key: 'tripExpenses', name: 'Trip expenses', module: 'Fleet · P&L view', value: tripExpenses, to: '/fleet/finance' },
       { key: 'companyFines', name: 'Company fines', module: 'Compliance · P&L view', value: companyFines, to: '/fleet/fines' },
       { key: 'workshop', name: 'Maintenance cost', module: 'Workshop · P&L view', value: workshopMaintenance, to: '/workshop/analytics' },
-      { key: 'payroll', name: 'Employer payroll cost', module: 'Payroll · P&L view', value: payrollEmployerCost, to: '/payroll/runs' },
       { key: 'sheqExposure', name: 'SHEQ cost exposure', module: 'SHEQ · estimated exposure', value: num(sheqAgg?._sum?.estimatedCost), to: '/sheq/quality' },
       { key: 'ictSubscriptions', name: 'ICT subscriptions', module: 'ICT · configured commitment', value: includeCommitments ? num(ictSubscriptionAgg?._sum?.cost) : 0, to: '/subscriptions' },
       { key: 'ictCapex', name: 'ICT asset purchases', module: 'ICT · MTD capex context', value: includeCommitments ? num(ictCapexAgg?._sum?.purchaseCost) : 0, to: '/assets' },
@@ -243,11 +239,11 @@ async function companyPulse(company, compliance, readiness) {
     safe(() => prisma.serviceReport.count({ where: { ...scope, status: { notIn: CLOSED_SHEQ }, severity: 'CRITICAL' } }), 0),
     safe(() => prisma.ticket.count({ where: { ...ticketWhere, status: { in: TICKET_OPEN } } }), 0),
     safe(() => prisma.ticket.count({ where: { ...ticketWhere, status: { in: TICKET_OPEN }, priority: 'CRITICAL' } }), 0),
-    safe(() => prisma.paymentRequest.aggregate({ where: { ...scope, status: { in: [...PAY_APPROVAL, ...PAY_TREASURY] } }, _sum: { outstandingAmount: true }, _count: { _all: true } }), null),
-    safe(() => prisma.bankAccount.aggregate({ where: { companyId, isActive: true, deletedAt: null }, _sum: { availableBalance: true, currentBalance: true } }), null),
-    safe(() => prisma.payrollRun.aggregate({ where: { companyId, createdAt: { gte: new Date(new Date().getFullYear(), new Date().getMonth(), 1) } }, _sum: { totalNet: true, totalEmployerCost: true }, _count: { _all: true } }), null),
-    safe(() => prisma.paymentRequest.count({ where: { companyId, isActive: true, deletedAt: null, status: 'PENDING_FINANCE_MANAGER' } }), 0),
-    safe(() => prisma.paymentRequest.count({ where: { companyId, isActive: true, deletedAt: null, status: 'PENDING_GENERAL_MANAGER' } }), 0),
+    Promise.resolve(null),
+    Promise.resolve(null),
+    Promise.resolve(null),
+    Promise.resolve(0),
+    Promise.resolve(0),
   ]);
   const workshopHealth = Math.max(0, 100 - workshopOpen * 4 - workshopCritical * 12);
   const incidentHealth = Math.max(0, 100 - sheqCritical * 18 - ictCritical * 12 - delayedTrips * 4);
@@ -351,12 +347,12 @@ async function buildExecutiveDashboard({ user, actingCompanyId, flags }) {
     safe(() => prisma.asset.count({ where: { ...scope, status: { in: ASSET_ATTENTION } } }), 0),
     safe(() => prisma.asset.count({ where: { ...scope, warrantyEnd: { not: null, lte: soon } } }), 0),
     safe(() => prisma.subscription.count({ where: { ...scope, OR: [{ expiryDate: { not: null, lte: soon } }, { renewalDate: { not: null, lte: soon } }] } }), 0),
-    safe(() => prisma.attendanceRecord.count({ where: { ...scope, createdAt: { gte: startOfDay } } }), null),
-    safe(() => prisma.payrollRun.count({ where: { ...scope, status: { in: ['PENDING_FINANCE_REVIEW','PENDING_FINAL_APPROVAL'] } } }), 0),
-    safe(() => prisma.leaveRequest.count({ where: { ...scope, status: { in: LEAVE_PENDING } } }), 0),
-    safe(() => prisma.paymentRequest.count({ where: { ...scope, status: { in: [...PAY_APPROVAL, ...PAY_TREASURY] } } }), 0),
-    safe(() => prisma.salaryAdvanceRequest.count({ where: { ...scope, status: { in: ['SUBMITTED','PENDING_MANAGER','PENDING_HR','PENDING_FINANCE','PENDING_FINAL_APPROVAL'] } } }), 0),
-    safe(() => prisma.paymentRequest.aggregate({ where: { ...scope, status: { in: [...PAY_APPROVAL, ...PAY_TREASURY] } }, _sum: { outstandingAmount: true } }), null),
+    Promise.resolve(null),
+    Promise.resolve(0),
+    Promise.resolve(0),
+    Promise.resolve(0),
+    Promise.resolve(0),
+    Promise.resolve(null),
     safe(() => prisma.workshopJob.count({ where: { ...scope, status: { in: OPEN_WORKSHOP } } }), 0),
     safe(() => prisma.workshopJob.count({ where: { ...scope, status: { in: OPEN_WORKSHOP }, safetyCritical: true } }), 0),
     safe(() => prisma.workshopJob.count({ where: { ...scope, status: 'WAITING_FOR_PARTS' } }), 0),
@@ -426,30 +422,14 @@ async function buildExecutiveDashboard({ user, actingCompanyId, flags }) {
   // V27: My Dashboard is the executive command surface. Finance is therefore
   // summarized alongside operations instead of requiring a separate executive page.
   const [bankAgg, payrollMtdAgg, advanceOutstandingAgg, paymentStatusRows] = includeDetails ? await Promise.all([
-    safe(() => prisma.bankAccount.aggregate({
-      where: { ...scope, isActive: true, deletedAt: null },
-      _sum: { currentBalance: true, availableBalance: true, ledgerBalance: true }, _count: { _all: true },
-    }), null),
-    safe(() => prisma.payrollRun.aggregate({
-      where: { ...scope, createdAt: { gte: startOfMonth } },
-      _sum: { totalGross: true, totalNet: true, totalEmployerCost: true }, _count: { _all: true },
-    }), null),
-    safe(() => prisma.salaryAdvanceRequest.aggregate({
-      where: { ...scope, status: { notIn: ['REJECTED','CANCELLED','CLOSED'] } }, _sum: { outstanding: true },
-    }), null),
-    safe(() => prisma.paymentRequest.groupBy({
-      by: ['status'], where: { ...scope, isActive: true, deletedAt: null },
-      _count: { _all: true }, _sum: { outstandingAmount: true, totalAmount: true },
-    }), []),
+    Promise.resolve(null),
+    Promise.resolve(null),
+    Promise.resolve(null),
+    Promise.resolve([]),
   ]) : Array(4).fill(null);
   const showExecutiveBalances = ['GCEO','GCFO','SUPER_ADMIN'].includes(user.role);
   const [pendingFinancePayments, pendingGmPayments, failedPayments, payrollFinanceReview, payrollGmReview, payrollFinalApproval] = await Promise.all([
-    safe(() => prisma.paymentRequest.count({ where: { ...scope, isActive: true, deletedAt: null, status: 'PENDING_FINANCE_MANAGER' } }), 0),
-    safe(() => prisma.paymentRequest.count({ where: { ...scope, isActive: true, deletedAt: null, status: 'PENDING_GENERAL_MANAGER' } }), 0),
-    safe(() => prisma.paymentRequest.count({ where: { ...scope, isActive: true, deletedAt: null, status: 'PAYMENT_FAILED' } }), 0),
-    safe(() => prisma.payrollRun.count({ where: { ...scope, status: 'PENDING_FINANCE_REVIEW' } }), 0),
-    safe(() => prisma.payrollRun.count({ where: { ...scope, status: 'PENDING_GENERAL_MANAGER_REVIEW' } }), 0),
-    safe(() => prisma.payrollRun.count({ where: { ...scope, status: 'PENDING_FINAL_APPROVAL' } }), 0),
+    Promise.resolve(0), Promise.resolve(0), Promise.resolve(0), Promise.resolve(0), Promise.resolve(0), Promise.resolve(0),
   ]);
   const financePulse = {
     bankAccounts: bankAgg?._count?._all || 0,
@@ -470,8 +450,8 @@ async function buildExecutiveDashboard({ user, actingCompanyId, flags }) {
   // fan-out instead of six chained round trips.
   const financeTrend = includeDetails ? await mapLimit(monthBuckets(6), DASHBOARD_CONCURRENCY, async (bucket) => {
     const [pay, payroll, operating] = await Promise.all([
-      safe(() => prisma.paymentRequest.aggregate({ where: { ...scope, createdAt: { gte: bucket.start, lt: bucket.end }, isActive: true, deletedAt: null }, _sum: { totalAmount: true, paidAmount: true } }), null),
-      safe(() => prisma.payrollRun.aggregate({ where: { ...scope, createdAt: { gte: bucket.start, lt: bucket.end } }, _sum: { totalNet: true, totalEmployerCost: true } }), null),
+      Promise.resolve(null),
+      Promise.resolve(null),
       operatingFinanceSnapshot(companyIds, bucket.start, bucket.end),
     ]);
     return {
@@ -505,7 +485,7 @@ async function buildExecutiveDashboard({ user, actingCompanyId, flags }) {
     ictTrackingHealthy: Math.max(0, trackingAssets.length - trackerOffline), ictTrackingTotal: trackingAssets.length,
   };
   const brief = { headline: h, pulse: p, changedSinceYesterday: [] };
-  const anyRed = criticalTickets > 0 || payrollAwaiting > 0 || treasuryPending > 0 || fleetCompliance.expired > 0 || fleetCompliance.missing > 0 || fleetCompliance.rejected > 0 || fleetCompliance.dispatchHold30 > 0 || fleetReadiness.unavailable > 0 || sheqCritical > 0 || workshopCritical > 0;
+  const anyRed = criticalTickets > 0 || fleetCompliance.expired > 0 || fleetCompliance.missing > 0 || fleetCompliance.rejected > 0 || fleetCompliance.dispatchHold30 > 0 || fleetReadiness.unavailable > 0 || sheqCritical > 0 || workshopCritical > 0;
 
   let companyComparison = [];
   if (includeCompanyComparison && isGroupExec && companies.length) {
@@ -524,8 +504,7 @@ async function buildExecutiveDashboard({ user, actingCompanyId, flags }) {
     { key: 'workshopReleases', label: 'Workshop Releases', value: p.workshopReleases || 0, severity: (p.workshopReleases || 0) ? 'info' : 'healthy', to: '/workshop/issues' },
     { key: 'documents30', label: 'Documents ≤30d', value: p.documents30 || fleetCompliance.dispatchHold30 || 0, severity: (p.documents30 || fleetCompliance.dispatchHold30) ? 'warning' : 'healthy', to: '/compliance' },
     { key: 'ictTracking', label: 'ICT / Tracking Health', value: `${p.ictTrackingHealthy || 0}/${p.ictTrackingTotal || 0}`, severity: (p.ictTrackingHealthy || 0) < (p.ictTrackingTotal || 0) ? 'warning' : 'healthy', to: '/assets' },
-    { key: 'financeApprovals', label: user.role === 'GENERAL_MANAGER' ? 'GM Finance Approval' : 'Finance Approvals', value: user.role === 'GENERAL_MANAGER' ? financePulse.issues.pendingGmPayments : financePulse.issues.pendingFinancePayments + financePulse.issues.pendingGmPayments, severity: (user.role === 'GENERAL_MANAGER' ? financePulse.issues.pendingGmPayments : financePulse.issues.pendingFinancePayments + financePulse.issues.pendingGmPayments) ? 'warning' : 'healthy', to: '/treasury/queue' },
-    { key: 'payrollApprovals', label: user.role === 'GENERAL_MANAGER' ? 'Payroll GM Review' : 'Payroll Approvals', value: user.role === 'GENERAL_MANAGER' ? financePulse.issues.payrollGmReview : financePulse.issues.payrollFinanceReview + financePulse.issues.payrollGmReview + financePulse.issues.payrollFinalApproval, severity: (user.role === 'GENERAL_MANAGER' ? financePulse.issues.payrollGmReview : financePulse.issues.payrollFinanceReview + financePulse.issues.payrollGmReview + financePulse.issues.payrollFinalApproval) ? 'warning' : 'healthy', to: '/payroll/runs' },
+    { key: 'financeApprovals', label: user.role === 'GENERAL_MANAGER' ? 'GM Finance Approval' : 'Fleet Finance Approvals', value: user.role === 'GENERAL_MANAGER' ? financePulse.issues.pendingGmPayments : financePulse.issues.pendingFinancePayments + financePulse.issues.pendingGmPayments, severity: (user.role === 'GENERAL_MANAGER' ? financePulse.issues.pendingGmPayments : financePulse.issues.pendingFinancePayments + financePulse.issues.pendingGmPayments) ? 'warning' : 'healthy', to: '/fleet/finance' },
   ];
 
   const changes24h = (brief.changedSinceYesterday || []).slice(0, 12);
@@ -546,9 +525,6 @@ async function buildExecutiveDashboard({ user, actingCompanyId, flags }) {
       criticalAssets: { value: assetAttention, sub: `${assetsInRepair} in repair`, status: assetAttention > 0 ? 'warning' : 'healthy' },
       expiringLicenses: { value: expiringLicenses, sub: 'within 30 days', status: expiringLicenses > 0 ? 'warning' : 'healthy' },
       attendanceToday: { value: attendanceToday, sub: attendanceToday == null ? 'n/a' : 'records today', status: 'info' },
-      payrollAwaiting: { value: payrollAwaiting, status: payrollAwaiting > 0 ? 'approval' : 'healthy' },
-      leaveRequests: { value: leaveRequests, status: leaveRequests > 0 ? 'approval' : 'healthy' },
-      treasuryPending: { value: treasuryPending, status: treasuryPending > 0 ? 'approval' : 'healthy' },
       fleetCompliance: { value: fleetCompliance.compliantPercent, unit: '%', sub: `${fleetCompliance.dispatchHold30} dispatch hold`, status: fleetCompliance.expired || fleetCompliance.missing || fleetCompliance.rejected ? 'critical' : fleetCompliance.dispatchHold30 || fleetCompliance.expiring ? 'warning' : 'healthy' },
       fleetReadiness: { value: fleetReadiness.percent, unit: '%', sub: `${fleetReadiness.ready}/${fleetReadiness.total} ready`, status: fleetReadiness.unavailable > 0 ? 'warning' : 'healthy' },
     },
@@ -563,14 +539,14 @@ async function buildExecutiveDashboard({ user, actingCompanyId, flags }) {
       compliance: { ...fleetCompliance, documents30: p.documents30 || 0, to: '/compliance' },
       sheq: { openCases: sheqOpen, criticalOpen: sheqCritical, overdueCapa, to: '/sheq/desk' },
       ict: { openIssues: openTickets, criticalIssues: criticalTickets, assetHealth, assetsAttention: assetAttention, expiringLicenses, trackingHealthy: p.ictTrackingHealthy || 0, trackingTotal: p.ictTrackingTotal || 0, score: ictScore, to: '/ict/issues' },
-      people: { active: activeEmployees, total: totalEmployees, staff: staffEmployees, totalDrivers, activeDrivers, driversOnTrip, driverActivePercent: pct(activeDrivers, totalDrivers), driverUtilizationPercent: pct(driversOnTrip, activeDrivers), onLeave: employeesOnLeave, newThisMonth: newEmployeesThisMonth, attendanceToday, leavePending: leaveRequests, to: '/hr/employees' },
-      finance: { payrollAwaiting, treasuryPending, treasuryOutstanding: num(treasuryValueAgg?._sum?.outstandingAmount), advancesPending, fleetExpenseMtd: expenses.mtd.total, fleetExpenseTotal: expenses.total, ...financePulse, to: '/treasury/queue' },
+      people: { active: activeEmployees, total: totalEmployees, staff: staffEmployees, totalDrivers, activeDrivers, driversOnTrip, driverActivePercent: pct(activeDrivers, totalDrivers), driverUtilizationPercent: pct(driversOnTrip, activeDrivers), onLeave: employeesOnLeave, newThisMonth: newEmployeesThisMonth, to: '/fleet/drivers' },
+      finance: { fleetExpenseMtd: expenses.mtd.total, fleetExpenseTotal: expenses.total, ...financePulse, to: '/fleet/finance' },
       governance: { openActions: openOperationalActions, changed24h: changes24h.length, to: '/my-desk' },
     },
     performance: {
       assetHealth, ictScore, fleetCompliance, fleetReadiness,
-      hr: { active: activeEmployees, total: totalEmployees, staff: staffEmployees, totalDrivers, activeDrivers, driversOnTrip, driverActivePercent: pct(activeDrivers, totalDrivers), driverUtilizationPercent: pct(driversOnTrip, activeDrivers), employeesOnLeave, newThisMonth: newEmployeesThisMonth, onLeavePending: leaveRequests },
-      finance: { payrollAwaiting, treasuryPending, treasuryOutstanding: num(treasuryValueAgg?._sum?.outstandingAmount), advancesPending, ...financePulse },
+      fleetPeople: { active: activeEmployees, total: totalEmployees, totalDrivers, activeDrivers, driversOnTrip, driverActivePercent: pct(activeDrivers, totalDrivers), driverUtilizationPercent: pct(driversOnTrip, activeDrivers), newThisMonth: newEmployeesThisMonth },
+      finance: { ...financePulse },
     },
     expenses,
     finance: { ...financePulse, trend: financeTrend, management: managementFinance },
@@ -579,21 +555,6 @@ async function buildExecutiveDashboard({ user, actingCompanyId, flags }) {
     recent: changes24h,
     generatedWindow: { since: yesterday.toISOString(), until: now.toISOString() },
   };
-}
-
-async function resolveFinanceScope(user, actingCompanyId) {
-  const [treasuryIds, payrollIds] = await Promise.all([
-    accessibleTreasuryCompanyIds(user).catch(() => []),
-    accessiblePayrollCompanyIds(user).catch(() => []),
-  ]);
-  let ids;
-  if (treasuryIds === 'ALL' || payrollIds === 'ALL') {
-    ids = (await prisma.company.findMany({ select: { id: true }, orderBy: { name: 'asc' } })).map((x) => x.id);
-  } else {
-    ids = Array.from(new Set([...(treasuryIds || []), ...(payrollIds || [])]));
-  }
-  if (actingCompanyId && ids.includes(actingCompanyId)) ids = [actingCompanyId];
-  return ids;
 }
 
 function monthBuckets(months = 6) {
@@ -618,164 +579,8 @@ function monthBuckets(months = 6) {
  * Confidential balance values are only populated when the caller has the
  * corresponding Treasury grant; approval actions remain stage-specific.
  */
-export const financeDashboard = asyncHandler(async (req, res) => {
-  // Same reasoning as the executive dashboard: a read-only summary built from
-  // dozens of aggregates against a remote database, so it is built once and
-  // then served from memory per viewer and acting company. Written as a closure
-  // over `req` so the permission checks below keep reading the live request.
-  const fresh = req.query?.fresh === '1' || req.query?.fresh === 'true';
-  const build = async () => {
-  const companyIds = await resolveFinanceScope(req.user, req.actingCompanyId);
-  const ids = companyIds.length ? companyIds : ['__none__'];
-  const scope = { companyId: { in: ids } };
-  const companies = await safe(() => prisma.company.findMany({
-    where: { id: { in: ids } },
-    select: { id: true, name: true, shortName: true, code: true, brandPrimary: true, logoUrl: true },
-    orderBy: { name: 'asc' },
-  }), []);
-
-  const canBalances = await hasTreasuryPermission(req.user, 'treasury.bankbalance.view');
-  const canCash = await hasTreasuryPermission(req.user, 'treasury.cashposition.view');
-  const canFinanceReview = await hasTreasuryPermission(req.user, 'treasury.payment.finance.review');
-  const canCreatePayment = await hasTreasuryPermission(req.user, 'treasury.payment.create');
-  const canPayrollReview = await hasPayrollPermission(req.user, 'payroll.run.review');
-  const canPayrollApprove = await hasPayrollPermission(req.user, 'payroll.finance.approve');
-
-  const now = new Date();
-  const startOfMonth = new Date(now.getFullYear(), now.getMonth(), 1);
-  const paymentOpen = ['SUBMITTED','PENDING_FINANCE_MANAGER','PENDING_GENERAL_MANAGER','PENDING_FINAL_APPROVAL','APPROVED','SENT_TO_TREASURY','IN_TREASURY_REVIEW','PAYMENT_PREPARED','PENDING_TREASURY_VERIFICATION','READY_FOR_PAYMENT','PROCESSING_PAYMENT','PARTIALLY_PAID','PAYMENT_FAILED'];
-
-  const [
-    paymentAgg, financeReviewCount, overduePayments, paymentStatuses, payrollAwaiting,
-    payrollMtd, advancesAgg, bankAgg,
-  ] = await Promise.all([
-    safe(() => prisma.paymentRequest.aggregate({
-      where: { ...scope, isActive: true, deletedAt: null, status: { in: paymentOpen } },
-      _sum: { totalAmount: true, outstandingAmount: true, paidAmount: true }, _count: { _all: true },
-    }), null),
-    safe(() => prisma.paymentRequest.count({ where: { ...scope, isActive: true, deletedAt: null, status: 'PENDING_FINANCE_MANAGER' } }), 0),
-    safe(() => prisma.paymentRequest.count({ where: { ...scope, isActive: true, deletedAt: null, dueDate: { lt: now }, status: { in: paymentOpen } } }), 0),
-    safe(() => prisma.paymentRequest.groupBy({
-      by: ['status'], where: { ...scope, isActive: true, deletedAt: null },
-      _count: { _all: true }, _sum: { totalAmount: true, outstandingAmount: true },
-    }), []),
-    safe(() => prisma.payrollRun.count({ where: { ...scope, status: { in: ['PENDING_HR_REVIEW','PENDING_FINANCE_REVIEW','PENDING_GENERAL_MANAGER_REVIEW','PENDING_FINAL_APPROVAL'] } } }), 0),
-    safe(() => prisma.payrollRun.aggregate({
-      where: { ...scope, createdAt: { gte: startOfMonth } },
-      _sum: { totalGross: true, totalNet: true, totalEmployerCost: true }, _count: { _all: true },
-    }), null),
-    safe(() => prisma.salaryAdvanceRequest.aggregate({
-      where: { ...scope, status: { notIn: ['REJECTED','CANCELLED','CLOSED'] } },
-      _sum: { outstanding: true }, _count: { _all: true },
-    }), null),
-    (canBalances || canCash) ? safe(() => prisma.bankAccount.aggregate({
-      where: { ...scope, isActive: true, deletedAt: null },
-      _sum: { currentBalance: true, availableBalance: true, ledgerBalance: true }, _count: { _all: true },
-    }), null) : null,
-  ]);
-
-  const trend = await mapLimit(monthBuckets(6), DASHBOARD_CONCURRENCY, async (bucket) => {
-    const [payments, payroll, fleet] = await Promise.all([
-      safe(() => prisma.paymentRequest.aggregate({
-        where: { ...scope, createdAt: { gte: bucket.start, lt: bucket.end }, isActive: true, deletedAt: null },
-        _sum: { totalAmount: true, paidAmount: true },
-      }), null),
-      safe(() => prisma.payrollRun.aggregate({
-        where: { ...scope, createdAt: { gte: bucket.start, lt: bucket.end } },
-        _sum: { totalNet: true, totalEmployerCost: true },
-      }), null),
-      safe(() => prisma.tripExpense.aggregate({
-        where: { ...scope, createdAt: { gte: bucket.start, lt: bucket.end } },
-        _sum: { amount: true },
-      }), null),
-    ]);
-    return {
-      month: bucket.name,
-      requested: num(payments?._sum?.totalAmount),
-      paid: num(payments?._sum?.paidAmount),
-      payrollNet: num(payroll?._sum?.totalNet),
-      employerCost: num(payroll?._sum?.totalEmployerCost),
-      tripExpenses: num(fleet?._sum?.amount),
-    };
-  });
-
-  const companyWise = await mapLimit(companies, DASHBOARD_CONCURRENCY, async (company) => {
-    const cs = { companyId: company.id };
-    const [payments, payroll, bank, pendingReview] = await Promise.all([
-      safe(() => prisma.paymentRequest.aggregate({
-        where: { ...cs, isActive: true, deletedAt: null },
-        _sum: { totalAmount: true, outstandingAmount: true, paidAmount: true }, _count: { _all: true },
-      }), null),
-      safe(() => prisma.payrollRun.aggregate({
-        where: { ...cs, createdAt: { gte: startOfMonth } },
-        _sum: { totalNet: true, totalEmployerCost: true }, _count: { _all: true },
-      }), null),
-      canBalances ? safe(() => prisma.bankAccount.aggregate({
-        where: { ...cs, isActive: true, deletedAt: null },
-        _sum: { currentBalance: true, availableBalance: true }, _count: { _all: true },
-      }), null) : null,
-      safe(() => prisma.paymentRequest.count({ where: { ...cs, isActive: true, deletedAt: null, status: 'PENDING_FINANCE_MANAGER' } }), 0),
-    ]);
-    return {
-      company,
-      paymentCount: payments?._count?._all || 0,
-      requested: num(payments?._sum?.totalAmount),
-      paid: num(payments?._sum?.paidAmount),
-      outstanding: num(payments?._sum?.outstandingAmount),
-      payrollNetMtd: num(payroll?._sum?.totalNet),
-      employerCostMtd: num(payroll?._sum?.totalEmployerCost),
-      bankBalance: canBalances ? num(bank?._sum?.currentBalance) : null,
-      availableCash: canCash ? num(bank?._sum?.availableBalance) : null,
-      pendingFinanceReview: pendingReview,
-    };
-  });
-
-  const actions = [];
-  if (canFinanceReview && financeReviewCount) actions.push({ key: 'payment-review', label: 'Payments awaiting Finance review', value: financeReviewCount, severity: 'warning', to: '/treasury/queue' });
-  if (canPayrollApprove) {
-    const count = await safe(() => prisma.payrollRun.count({ where: { ...scope, status: 'PENDING_FINANCE_REVIEW' } }), 0);
-    if (count) actions.push({ key: 'payroll-review', label: 'Payroll runs awaiting Finance review', value: count, severity: 'warning', to: '/payroll/runs' });
-  }
-  if (overduePayments) actions.push({ key: 'overdue-payments', label: 'Overdue payment obligations', value: overduePayments, severity: 'critical', to: '/treasury/queue' });
-  if (paymentStatuses.some((x) => x.status === 'PAYMENT_FAILED')) {
-    actions.push({ key: 'failed-payments', label: 'Failed payments requiring follow-up', value: paymentStatuses.find((x) => x.status === 'PAYMENT_FAILED')?._count?._all || 0, severity: 'critical', to: '/treasury/queue' });
-  }
-
-  return {
-    roleView: req.user.role,
-    generatedAt: now.toISOString(),
-    scope: { companyCount: companies.length, companies, groupWide: companies.length > 1, focusedCompanyId: req.actingCompanyId || null },
-    permissions: { canBalances, canCash, canFinanceReview, canCreatePayment, canPayrollReview, canPayrollApprove },
-    kpis: {
-      openPayments: paymentAgg?._count?._all || 0,
-      totalRequested: num(paymentAgg?._sum?.totalAmount),
-      outstanding: num(paymentAgg?._sum?.outstandingAmount),
-      paid: num(paymentAgg?._sum?.paidAmount),
-      financeReviewCount,
-      overduePayments,
-      payrollAwaiting,
-      payrollRunsMtd: payrollMtd?._count?._all || 0,
-      payrollNetMtd: num(payrollMtd?._sum?.totalNet),
-      employerCostMtd: num(payrollMtd?._sum?.totalEmployerCost),
-      advancesOutstanding: num(advancesAgg?._sum?.outstanding),
-      advancesOpen: advancesAgg?._count?._all || 0,
-      bankAccounts: bankAgg?._count?._all || 0,
-      currentBankBalance: canBalances ? num(bankAgg?._sum?.currentBalance) : null,
-      availableCash: canCash ? num(bankAgg?._sum?.availableBalance) : null,
-      ledgerBalance: canBalances ? num(bankAgg?._sum?.ledgerBalance) : null,
-    },
-    paymentStatus: (paymentStatuses || []).map((x) => ({
-      status: x.status, count: x._count?._all || 0, total: num(x._sum?.totalAmount), outstanding: num(x._sum?.outstandingAmount),
-    })),
-    trend,
-    companyWise,
-    actions,
-  };
-  };
-  const data = fresh
-    ? await build()
-    : await cached(`finance:dash:${req.user.id}:${req.actingCompanyId || 'ALL'}`, TTL.DASHBOARD, build, DASHBOARD_CACHE);
-  res.json({ success: true, data });
+export const financeDashboard = asyncHandler(async (_req, res) => {
+  res.json({ success: true, data: { removed: true, message: 'Finance dashboard removed with Payroll and Treasury modules.' } });
 });
 
 export default { executiveDashboard, financeDashboard };

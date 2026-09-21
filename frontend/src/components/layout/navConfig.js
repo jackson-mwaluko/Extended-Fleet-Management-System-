@@ -94,11 +94,6 @@ export const NAV = [
     { section: 'Self Service', items: [
       { label: 'My Assets', path: '/assets', icon: DevicesIcon, hideForStaff: true },
       { label: 'My Requests', path: '/requests', icon: InboxIcon, hideForStaff: true },
-      { label: 'My Attendance', path: '/attendance', icon: HistoryIcon, hrPerm: 'attendance.self.view', hideForRoles: ['DRIVER'] },
-      { label: 'My Leave', path: '/leave/my', icon: BeachAccessIcon, hrPerm: 'leave.self.view' },
-      { label: 'My Payslips', path: '/payroll/payslips', icon: ReceiptLongIcon },
-      { label: 'Salary Advance', path: '/advances', icon: PaymentsIcon, hrPerm: 'advance.self.view' },
-      { label: 'Employee Loans', path: '/loans', icon: AccountBalanceIcon, hrPerm: 'advance.self.view' },
     ]},
     { section: 'Personal', items: [
       { label: 'My Notes', path: '/notes', icon: StickyNote2Icon },
@@ -176,64 +171,6 @@ export const NAV = [
       { label: 'Maintenance Plans', path: '/workshop/maintenance-plans', icon: CalendarMonthIcon, roles: ['DEPARTMENT_MANAGER', 'TRANSPORT_MANAGER', 'OPERATIONS_MANAGER', 'GENERAL_MANAGER', 'GCEO', 'SUPER_ADMIN'] },
       { label: 'Workshop Assets', path: '/workshop/assets', icon: Inventory2Icon, roles: ['DEPARTMENT_MANAGER', 'TRANSPORT_MANAGER', 'OPERATIONS_MANAGER', 'GENERAL_MANAGER', 'GCEO', 'SUPER_ADMIN'] },
       { label: 'Workshop Analytics', path: '/workshop/analytics', icon: QueryStatsIcon, roles: ['DEPARTMENT_MANAGER', 'TRANSPORT_MANAGER', 'OPERATIONS_MANAGER', 'GENERAL_MANAGER', 'GCEO', 'SUPER_ADMIN'] },
-    ]},
-  ]},
-
-  { group: 'People and Payroll', icon: DiversityIcon, defaultOpen: false, children: [
-    { section: 'Human Resources', items: [
-      { label: 'HR Dashboard', path: '/hr/dashboard', icon: InsightsIcon, roles: ['HR_MANAGER', 'GENERAL_MANAGER', 'GCEO', 'SUPER_ADMIN'] },
-      { label: 'Employees', path: '/hr/employees', icon: PeopleAltIcon, hrAnyPerm: ['hr.employee.create', 'hr.employee.edit', 'hr.employee.export'] },
-      { label: 'Onboarding', path: '/hr/onboarding', icon: PersonAddIcon, hrPerm: 'hr.onboarding.manage' },
-      { label: 'Offboarding', path: '/hr/offboarding', icon: PersonRemoveIcon, hrPerm: 'hr.offboarding.manage' },
-      { label: 'Organization', path: '/hr/organization', icon: ApartmentIcon, hrPerm: 'hr.organization.manage' },
-    ]},
-    { section: 'Leave', items: [
-      { label: 'Leave Approvals', path: '/leave/approvals', icon: FactCheckIcon, hrAnyPerm: ['leave.team.approve', 'leave.hr.manage'] },
-      { label: 'Team Calendar', path: '/leave/calendar', icon: CalendarMonthIcon, hrPerm: 'leave.team.view' },
-      { label: 'Leave Reports', path: '/leave/reports', icon: SummarizeIcon, hrPerm: 'leave.report.view' },
-      { label: 'Leave Configuration', path: '/leave/config', icon: EventNoteIcon, hrPerm: 'leave.policy.manage' },
-    ]},
-    { section: 'Payroll', items: [
-      { label: 'Payroll Dashboard', path: '/payroll', icon: PaymentsIcon, moduleDashboard: true, roles: ['HR_MANAGER', 'FINANCE_MANAGER', 'GENERAL_MANAGER', 'TREASURY', 'GCFO', 'GCEO', 'SUPER_ADMIN'] },
-      { label: 'Payroll Runs', path: '/payroll/runs', icon: FactCheckIcon, roles: ['HR_MANAGER', 'FINANCE_MANAGER', 'FINANCE_ASSISTANT', 'GENERAL_MANAGER', 'TREASURY', 'GCFO', 'GCEO', 'SUPER_ADMIN'], payrollAnyPerm: ['payroll.run.review','payroll.run.create'] },
-      { label: 'Salary Structures', path: '/payroll/salary', icon: RequestQuoteIcon, roles: ['HR_MANAGER', 'FINANCE_MANAGER', 'GENERAL_MANAGER', 'TREASURY', 'GCFO', 'GCEO', 'SUPER_ADMIN'], payrollAnyPerm: ['payroll.salary.view','payroll.salary.manage'] },
-      { label: 'Loans and Advances', path: '/payroll/loans', icon: DifferenceIcon, roles: ['HR_MANAGER', 'FINANCE_MANAGER', 'GENERAL_MANAGER', 'TREASURY', 'GCFO', 'GCEO', 'SUPER_ADMIN'], payrollAnyPerm: ['payroll.salary.view','payroll.salary.manage'] },
-      { label: 'Driver Trips', path: '/payroll/driver-trips', icon: LocalShippingIcon, roles: ['HR_MANAGER', 'FINANCE_MANAGER', 'GENERAL_MANAGER', 'TREASURY', 'GCFO', 'GCEO', 'SUPER_ADMIN'], payrollAnyPerm: ['payroll.driverinput.manage','payroll.tripinput.approve'] },
-      { label: 'Statutory and Bank', path: '/payroll/statutory', icon: AccountBalanceIcon, roles: ['HR_MANAGER', 'FINANCE_MANAGER', 'FINANCE_ASSISTANT', 'GENERAL_MANAGER', 'TREASURY', 'GCFO', 'GCEO', 'SUPER_ADMIN'], payrollAnyPerm: ['payroll.statutorystatement.generate','payroll.bank.view','payroll.statutory.configure'] },
-      { label: 'Payroll Configuration', path: '/payroll/config', icon: TuneIcon, roles: ['HR_MANAGER', 'FINANCE_MANAGER', 'SUPER_ADMIN'], payrollPerm: 'payroll.configure' },
-      { label: 'Payroll Access', path: '/payroll/access', icon: LockPersonIcon, roles: ['ICT_ADMIN', 'SUPER_ADMIN'] },
-    ]},
-    { section: 'Advances and Loans', items: [
-      { label: 'Advance Approvals', path: '/advances/approvals', icon: FactCheckIcon, hrAnyPerm: ['advance.team.review', 'advance.hr.review', 'advance.finance.review', 'advance.final.approve', 'advance.disburse'] },
-      { label: 'Advance Policy', path: '/advances/policy', icon: TuneIcon, hrPerm: 'advance.configure' },
-      { label: 'Management Dashboard', path: '/management/dashboard', icon: InsightsIcon, moduleDashboard: true, roles: ['HR_MANAGER', 'FINANCE_MANAGER', 'GENERAL_MANAGER', 'GCFO', 'GCEO', 'SUPER_ADMIN'] },
-    ]},
-    { section: 'Attendance', items: [
-      { label: 'Team Attendance', path: '/attendance/team', icon: FactCheckIcon, hrPerm: 'attendance.team.view' },
-      { label: 'Attendance Dashboard', path: '/attendance/dashboard', icon: InsightsIcon, moduleDashboard: true, hrPerm: 'attendance.report.view' },
-      { label: 'Shift Configuration', path: '/attendance/config', icon: TuneIcon, hrPerm: 'attendance.shift.manage' },
-    ]},
-  ]},
-
-  { group: 'Treasury', icon: AccountBalanceWalletIcon, defaultOpen: false, children: [
-    { section: 'Overview & Queues', items: [
-      { label: 'Treasury Dashboard', path: '/treasury', icon: InsightsIcon, perm: 'treasury.dashboard.view', exact: true, moduleDashboard: true },
-      { label: 'Payment Queue', path: '/treasury/queue', icon: PlaylistAddCheckIcon, perm: 'treasury.dashboard.view', badge: 'pendingTreasury' },
-      { label: 'Payroll Queue', path: '/treasury/payroll-queue', icon: PaymentsIcon, perm: 'treasury.payroll.receive', badge: 'payrollAwaiting' },
-    ]},
-    { section: 'Payments & Banking', items: [
-      { label: 'Payment Requests', path: '/treasury/payments', icon: ReceiptLongIcon, perm: 'treasury.payment.create' },
-      { label: 'Payment Batches', path: '/treasury/batches', icon: LayersIcon, perm: 'treasury.paymentbatch.create' },
-      { label: 'Petty Cash', path: '/treasury/petty-cash', icon: SavingsIcon, perm: 'treasury.pettycash.manage' },
-      { label: 'Beneficiaries', path: '/treasury/beneficiaries', icon: DiversityIcon, perm: 'treasury.beneficiary.view' },
-      { label: 'Bank Accounts', path: '/treasury/bank-accounts', icon: AccountBalanceIcon, perm: 'treasury.bankaccount.view' },
-    ]},
-    { section: 'Planning & Control', items: [
-      { label: 'Cash Flow', path: '/treasury/cash-flow', icon: TimelineIcon, perm: 'treasury.cashflow.view' },
-      { label: 'Reconciliation', path: '/treasury/reconciliation', icon: RuleIcon, perm: 'treasury.reconciliation.manage' },
-    ]},
-    { section: 'Administration', items: [
-      { label: 'Treasury Access', path: '/treasury/access', icon: LockPersonIcon, perm: 'treasury.configuration.manage' },
     ]},
   ]},
 

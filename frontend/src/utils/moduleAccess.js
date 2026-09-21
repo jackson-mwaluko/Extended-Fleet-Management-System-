@@ -1,4 +1,6 @@
-export const MODULE_KEYS = ['fleet', 'compliance', 'workshop', 'sheq', 'ict', 'peoplePayroll', 'treasury', 'governance'];
+export const RETIRED_MODULES = new Set(['treasury', 'hr']);
+
+export const MODULE_KEYS = ['fleet', 'compliance', 'workshop', 'sheq', 'ict', 'governance'];
 
 export const MODULE_META = {
   fleet: { label: 'Fleet & Transport', description: 'Vehicles, trailers, trips, drivers, fuel, handovers and Fleet operations.' },
@@ -6,14 +8,10 @@ export const MODULE_META = {
   workshop: { label: 'Workshop', description: 'Workshop queue, maintenance plans, job cards, assets and analytics.' },
   sheq: { label: 'SHEQ', description: 'Safety, health, environment, quality, incidents, actions and inspections.' },
   ict: { label: 'ICT Operations', description: 'ICT issues, assets, assignments, inventory, printers, subscriptions and projects.' },
-  peoplePayroll: { label: 'People & Payroll', description: 'HR, leave, attendance, payroll, advances and employee loans.' },
-  treasury: { label: 'Treasury', description: 'Payments, approvals, bank accounts, cash flow and reconciliation.' },
   governance: { label: 'Governance & Audit', description: 'Audit, activity logging and governance workspaces.' },
 };
 
 const ICT_PATHS = ['/ict', '/assets', '/assignments', '/requests', '/asset-categories', '/inventory', '/printers', '/maintenance', '/subscriptions', '/vendors', '/projects', '/knowledge', '/portal', '/reports'];
-const PEOPLE_PATHS = ['/hr', '/leave', '/payroll', '/advances', '/loans', '/attendance', '/management/dashboard'];
-
 const matchPrefix = (path, prefix) => path === prefix || path.startsWith(`${prefix}/`);
 
 export function moduleForPath(rawPath = '') {
@@ -21,9 +19,8 @@ export function moduleForPath(rawPath = '') {
   if (matchPrefix(path, '/compliance')) return 'compliance';
   if (matchPrefix(path, '/workshop')) return 'workshop';
   if (matchPrefix(path, '/sheq')) return 'sheq';
-  if (matchPrefix(path, '/treasury')) return 'treasury';
-  if (PEOPLE_PATHS.some((prefix) => matchPrefix(path, prefix))) return 'peoplePayroll';
   if (matchPrefix(path, '/audits') || matchPrefix(path, '/activity')) return 'governance';
+  if (matchPrefix(path, '/settings') || matchPrefix(path, '/users') || matchPrefix(path, '/companies')) return 'governance';
   if (matchPrefix(path, '/fleet')) return 'fleet';
   if (ICT_PATHS.some((prefix) => matchPrefix(path, prefix))) return 'ict';
   return null;
@@ -59,13 +56,14 @@ export function moduleForNavEntry(entry = {}) {
   if (entry.group === 'Workshop and Maintenance') return 'workshop';
   if (entry.group === 'SHEQ') return 'sheq';
   if (entry.group === 'ICT Operations') return 'ict';
-  if (entry.group === 'People and Payroll') return 'peoplePayroll';
-  if (entry.group === 'Treasury') return 'treasury';
+  if (entry.group === 'Governance') return 'governance';
   return null;
 }
 
 export function isModuleEnabled(moduleVisibility, moduleKey) {
-  return !moduleKey || moduleVisibility?.[moduleKey] !== false;
+  if (!moduleKey) return true;
+  if (RETIRED_MODULES.has(moduleKey)) return false;
+  return moduleVisibility?.[moduleKey] !== false;
 }
 
 /**
@@ -79,10 +77,7 @@ export function roleFocusModules(user) {
   if (['TRANSPORT_MANAGER', 'OPERATIONS_MANAGER'].includes(role)) return new Set(['fleet', 'compliance', 'workshop', 'sheq']);
   if (['TRANSPORT_COORDINATOR', 'DRIVER'].includes(role)) return new Set(['fleet']);
   if (['SHEQ_MANAGER', 'SHEQ_OFFICER'].includes(role)) return new Set(['sheq']);
-  if (['ICT_ADMIN', 'ICT_TECHNICIAN'].includes(role)) return new Set(['ict']);
-  if (role === 'HR_MANAGER') return new Set(['peoplePayroll']);
-  if (['FINANCE_MANAGER', 'FINANCE_ASSISTANT'].includes(role)) return new Set(['treasury', 'peoplePayroll']);
-  if (role === 'TREASURY') return new Set(['treasury']);
+  if (['ICT_ADMIN', 'ICT_TECHNICIAN'].includes(role)) return new Set(['ict', 'governance']);
 
   const text = `${user?.jobTitle || ''} ${user?.department?.name || ''} ${user?.department?.code || ''}`.toLowerCase();
   if (/workshop|maintenance|mechanic/.test(text)) return new Set(['workshop']);
@@ -90,8 +85,6 @@ export function roleFocusModules(user) {
   if (/fleet|transport|fuel|road patrol/.test(text)) return new Set(['fleet']);
   if (/sheq|safety|quality|environment/.test(text)) return new Set(['sheq']);
   if (/ict|information technology|it support/.test(text)) return new Set(['ict']);
-  if (/human resource|\bhr\b|payroll/.test(text)) return new Set(['peoplePayroll']);
-  if (/finance|treasury|account/.test(text)) return new Set(['treasury', 'peoplePayroll']);
   return null;
 }
 
@@ -105,7 +98,7 @@ export function isModuleInRoleFocus(user, moduleKey) {
 // subscribed, even if the user's normal navigation focus is another function.
 export const ROLE_FOCUS_SELF_SERVICE_PATHS = new Set([
   '/report', '/issues/my', '/profile', '/notes', '/notifications', '/assets', '/requests',
-  '/sheq/observe', '/attendance', '/leave/my', '/advances', '/loans',
+  '/sheq/observe',
 ]);
 
 export function pathBlockedByModulePolicy({ path, user, moduleVisibility }) {

@@ -1,9 +1,9 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import {
   Box, Card, CardContent, Typography, Chip, Stack, Button, Dialog, DialogTitle,
   DialogContent, DialogActions, TextField, MenuItem, Alert, CircularProgress, Divider,
-  Grid, Avatar, Paper, IconButton, Tooltip,
+  Grid, Avatar, Paper, IconButton, Tooltip, InputAdornment,
 } from '@mui/material';
 import VerifiedIcon from '@mui/icons-material/VerifiedOutlined';
 import PhoneIcon from '@mui/icons-material/PhoneOutlined';
@@ -25,6 +25,8 @@ import FacebookIcon from '@mui/icons-material/Facebook';
 import InstagramIcon from '@mui/icons-material/Instagram';
 import LinkedInIcon from '@mui/icons-material/LinkedIn';
 import ImageIcon from '@mui/icons-material/ImageOutlined';
+import DeleteOutlineIcon from '@mui/icons-material/DeleteOutlineOutlined';
+import PhotoCameraIcon from '@mui/icons-material/PhotoCameraOutlined';
 import LockIcon from '@mui/icons-material/LockOutlined';
 import Inventory2Icon from '@mui/icons-material/Inventory2Outlined';
 import PlaceIcon from '@mui/icons-material/PlaceOutlined';
@@ -45,12 +47,17 @@ const BRAND_FALLBACK = {
   website: 'https://www.ssngroup.africa',
   facebookUrl: 'https://www.facebook.com/ssngroupltd/',
   instagramUrl: 'https://www.instagram.com/ssngroupltd/',
+  // Shown when company telephone is not configured — operators should set telephone in Company settings.
+  emergencyPhone: '+255 754 000 000',
 };
+
+const phoneDigits = (value) => String(value || '').replace(/\D/g, '');
+const phoneValid = (value) => phoneDigits(value).length >= 7;
 
 export default function FleetQrPage() {
   const { token } = useParams();
   const navigate = useNavigate();
-  const { user, logout } = useAuth();
+  const { user, logout } = useAuth() ?? {};
   const [data, setData] = useState(null);
   const [priv, setPriv] = useState(null);        // authenticated-only detail
   const [privLocked, setPrivLocked] = useState(false); // signed in but no fleet access
@@ -58,9 +65,13 @@ export default function FleetQrPage() {
   const [loading, setLoading] = useState(true);
   const [report, setReport] = useState(false);
   const [form, setForm] = useState({ category: 'BREAKDOWN', description: '', reporterName: '', reporterPhone: '', gpsLat: null, gpsLng: null });
+  const [photos, setPhotos] = useState([]);
+  const [formError, setFormError] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [locating, setLocating] = useState(false);
+  const [uploadingPhoto, setUploadingPhoto] = useState(false);
   const [reference, setReference] = useState(null);
+  const cameraInputRef = useRef(null);
 
   useEffect(() => {
     api.get(`/public/fleet/qr/${token}`)
@@ -83,27 +94,107 @@ export default function FleetQrPage() {
 
   const doLogout = async () => { try { await logout(); } catch { /* ignore */ } setPriv(null); setPrivLocked(false); };
 
-  const submit = async () => {
-    if (!form.description || form.description.trim().length < 5) return;
-    setSubmitting(true);
-    try {
-      const { data: r } = await api.post(`/public/fleet/qr/${token}/emergency`, form);
-      setReference(r.data?.reference); setReport(false);
-    } catch (e) { setError(e.response?.data?.message || 'Could not submit report'); }
-    finally { setSubmitting(false); }
+  const openReport = () => {
+    setFormError('');
+    setPhotos([]);
+    setForm({
+      category: 'BREAKDOWN',
+      description: '',
+      reporterName: user ? [user.firstName, user.lastName].filter(Boolean).join(' ') : '',
+      reporterPhone: user?.phone || user?.employee?.personalPhone || '',
+      gpsLat: null,
+      gpsLng: null,
+    });
+    setReport(true);
   };
 
-  const shareLocation = () => {
-    if (!navigator.geolocation) return;
+  const uploadPhoto = async (file) => {
+    if (!file || !/^image\//i.test(file.type || '')) throw new Error('Please choose a photo (PNG or JPG)');
+    const body = new FormData();
+    body.append('file', file);
+    const { data: r } = await api.post(`/public/fleet/qr/${token}/emergency-photo`, body);
+    return r.data;
+  };
+
+  const handlePhotoPick = async (event) => {
+    const file = event.target.files?.[0];
+    event.target.value = '';
+    if (!file) return;
+    setUploadingPhoto(true);
+    setFormError('');
+    try {
+      const uploaded = await uploadPhoto(file);
+      setPhotos((current) => [...current, { url: uploaded.url, name: uploaded.fileName || file.name }]);
+    } catch (e) {
+      setFormError(e.response?.data?.message || e.message || 'Could not upload photo');
+    } finally {
+      setUploadingPhoto(false);
+    }
+  };
+
+  const hasLocation = form.gpsLat != null && form.gpsLng != null;
+
+  const shareLocation = useCallback(() => {
+    if (!navigator.geolocation) {
+      setFormError('GPS is not available on this device.');
+      return;
+    }
     setLocating(true);
+    setFormError('');
     navigator.geolocation.getCurrentPosition(
       (position) => {
-        setForm((current) => ({ ...current, gpsLat: position.coords.latitude, gpsLng: position.coords.longitude }));
+        setForm((current) => ({
+          ...current,
+          gpsLat: position.coords.latitude,
+          gpsLng: position.coords.longitude,
+        }));
         setLocating(false);
       },
-      () => setLocating(false),
-      { enableHighAccuracy: true, timeout: 10000 },
+      () => {
+        setLocating(false);
+        setFormError('Could not get location. Enable GPS and tap Share location again.');
+      },
+      { enableHighAccuracy: true, timeout: 12000, maximumAge: 0 },
     );
+  }, []);
+
+  useEffect(() => {
+    if (!report || hasLocation) return;
+    shareLocation();
+  }, [report, hasLocation, shareLocation]);
+
+  const submit = async () => {
+    setFormError('');
+    if (!form.description || form.description.trim().length < 5) {
+      setFormError('Briefly describe what happened.');
+      return;
+    }
+    if (!phoneValid(form.reporterPhone)) {
+      setFormError('Enter your phone number.');
+      return;
+    }
+    if (!hasLocation) {
+      setFormError('Share your location before submitting.');
+      return;
+    }
+    setSubmitting(true);
+    try {
+      const payload = {
+        category: form.category,
+        description: form.description.trim(),
+        reporterPhone: form.reporterPhone.trim(),
+        reporterName: user ? undefined : (form.reporterName.trim() || undefined),
+        reporterUserId: user?.id || undefined,
+        gpsLat: form.gpsLat,
+        gpsLng: form.gpsLng,
+        photoKeys: photos.map((p) => p.url),
+      };
+      const { data: r } = await api.post(`/public/fleet/qr/${token}/emergency`, payload);
+      setReference(r.data?.reference);
+      setReport(false);
+      setPhotos([]);
+    } catch (e) { setFormError(e.response?.data?.message || 'Could not submit report'); }
+    finally { setSubmitting(false); }
   };
 
   const openPrivate = () => {
@@ -131,7 +222,11 @@ export default function FleetQrPage() {
   const facebookUrl = brand.facebookUrl || BRAND_FALLBACK.facebookUrl;
   const instagramUrl = brand.instagramUrl || BRAND_FALLBACK.instagramUrl;
   const linkedinUrl = brand.linkedinUrl || null;
-  const emergencyPhone = brand.phone || null;
+  const emergencyPhone = brand.phone || BRAND_FALLBACK.emergencyPhone;
+  const canSubmit = form.description.trim().length >= 5 && phoneValid(form.reporterPhone) && hasLocation && !submitting && !uploadingPhoto;
+  const satelliteMapSrc = form.gpsLat != null && form.gpsLng != null
+    ? `https://maps.google.com/maps?q=${form.gpsLat},${form.gpsLng}&t=k&z=18&output=embed`
+    : null;
 
   // Authenticated detail, flattened for display. Present only when signed in AND
   // the user has Fleet access to this vehicle's company.
@@ -222,7 +317,7 @@ export default function FleetQrPage() {
                 <Grid item xs={12} sm="auto">
                   <Stack direction={{ xs: 'row', sm: 'column' }} spacing={1} sx={{ width: { xs: '100%', sm: 'auto' } }}>
                     {emergencyPhone && <Button fullWidth size="large" variant="contained" startIcon={<PhoneIcon />} href={`tel:${emergencyPhone}`} sx={{ bgcolor: '#dc2626', fontWeight: 900, '&:hover': { bgcolor: '#b91c1c' } }}>Call for help</Button>}
-                    <Button fullWidth size="large" variant="outlined" color="error" startIcon={<ReportProblemIcon />} onClick={() => setReport(true)}>Report issue</Button>
+                    <Button fullWidth size="large" variant="outlined" color="error" startIcon={<ReportProblemIcon />} onClick={openReport}>Report issue</Button>
                   </Stack>
                 </Grid>
               </Grid>
@@ -384,25 +479,107 @@ export default function FleetQrPage() {
       {/* Mobile-only sticky action bar: call + report always within thumb reach. */}
       <Box sx={{ display: { xs: 'flex', sm: 'none' }, gap: 1, position: 'fixed', bottom: 0, left: 0, right: 0, zIndex: 30, p: 1.2, bgcolor: 'rgba(255,255,255,.92)', backdropFilter: 'blur(10px)', borderTop: '1px solid rgba(15,23,42,.08)' }}>
         {emergencyPhone && <Button fullWidth variant="contained" startIcon={<PhoneInTalkIcon />} href={`tel:${emergencyPhone}`} sx={{ bgcolor: '#dc2626', fontWeight: 900, '&:hover': { bgcolor: '#b91c1c' } }}>Call for help</Button>}
-        <Button fullWidth variant="outlined" color="error" startIcon={<ReportProblemIcon />} onClick={() => setReport(true)}>Report</Button>
+        <Button fullWidth variant="outlined" color="error" startIcon={<ReportProblemIcon />} onClick={openReport}>Report</Button>
       </Box>
 
-      <Dialog open={report} onClose={() => setReport(false)} maxWidth="sm" fullWidth>
-        <DialogTitle sx={{ fontWeight: 900 }}>Report an issue — {data.registrationNumber}</DialogTitle>
-        <DialogContent dividers>
-          <Stack spacing={2} sx={{ mt: 1 }}>
-            <Alert severity="info">This report will automatically include the truck number and its current assigned driver, trailer and trip for the response team.</Alert>
-            <TextField select size="small" label="Category" value={form.category} onChange={(e) => setForm((f) => ({ ...f, category: e.target.value }))}>{CATEGORIES.map((c) => <MenuItem key={c} value={c}>{pretty(c)}</MenuItem>)}</TextField>
-            <TextField size="small" label="What did you see?" multiline minRows={4} value={form.description} onChange={(e) => setForm((f) => ({ ...f, description: e.target.value }))} />
-            <Grid container spacing={1.5}>
-              <Grid item xs={12} sm={6}><TextField fullWidth size="small" label="Your name (optional)" value={form.reporterName} onChange={(e) => setForm((f) => ({ ...f, reporterName: e.target.value }))} /></Grid>
-              <Grid item xs={12} sm={6}><TextField fullWidth size="small" label="Your phone (optional)" value={form.reporterPhone} onChange={(e) => setForm((f) => ({ ...f, reporterPhone: e.target.value }))} /></Grid>
-            </Grid>
-            <Button variant="outlined" startIcon={<MyLocationIcon />} onClick={shareLocation} disabled={locating}>{locating ? 'Getting location…' : form.gpsLat ? 'Location added' : 'Add my current location'}</Button>
-            {form.gpsLat && <Typography variant="caption" color="success.main"><LocationOnIcon sx={{ fontSize: 14, verticalAlign: 'middle' }} /> GPS location attached</Typography>}
+      <Dialog open={report} onClose={() => !submitting && setReport(false)} maxWidth="xs" fullWidth PaperProps={{ sx: { borderRadius: 3 } }}>
+        <DialogTitle sx={{ fontWeight: 900, pb: 0.5, lineHeight: 1.2 }}>
+          Report — {data.registrationNumber}
+          <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 0.75, fontWeight: 600 }}>
+            Urgent? Call <Box component="a" href={`tel:${emergencyPhone}`} sx={{ color: '#b91c1c', fontWeight: 800, textDecoration: 'none' }}>{emergencyPhone}</Box>
+          </Typography>
+        </DialogTitle>
+        <DialogContent dividers sx={{ px: 2.25, py: 2 }}>
+          <Stack spacing={2}>
+            {formError && <Alert severity="error" sx={{ py: 0.25 }}>{formError}</Alert>}
+
+            <TextField select fullWidth label="Category" value={form.category} onChange={(e) => setForm((f) => ({ ...f, category: e.target.value }))}>
+              {CATEGORIES.map((c) => <MenuItem key={c} value={c}>{pretty(c)}</MenuItem>)}
+            </TextField>
+
+            <TextField
+              fullWidth
+              label="What happened?"
+              placeholder="Short description of the issue"
+              multiline
+              minRows={3}
+              required
+              value={form.description}
+              onChange={(e) => setForm((f) => ({ ...f, description: e.target.value }))}
+            />
+
+            <Paper variant="outlined" sx={{ p: 2, borderRadius: 2.5, borderWidth: 2, borderColor: phoneValid(form.reporterPhone) ? 'success.light' : 'divider' }}>
+              <Typography variant="overline" sx={{ letterSpacing: '.12em', fontWeight: 800, color: 'text.secondary' }}>Your details</Typography>
+              <TextField
+                fullWidth
+                sx={{ mt: 1 }}
+                label="Phone number"
+                required
+                type="tel"
+                inputMode="tel"
+                placeholder="e.g. 0672225284"
+                value={form.reporterPhone}
+                onChange={(e) => setForm((f) => ({ ...f, reporterPhone: e.target.value }))}
+                error={!!form.reporterPhone && !phoneValid(form.reporterPhone)}
+                InputProps={{ startAdornment: <InputAdornment position="start"><PhoneIcon fontSize="small" /></InputAdornment> }}
+              />
+              {!user ? (
+                <TextField
+                  fullWidth
+                  sx={{ mt: 1.5 }}
+                  label="Your name"
+                  placeholder="Optional"
+                  value={form.reporterName}
+                  onChange={(e) => setForm((f) => ({ ...f, reporterName: e.target.value }))}
+                />
+              ) : (
+                <Typography variant="body2" sx={{ mt: 1.25, fontWeight: 700 }}>{form.reporterName || 'Staff user'}</Typography>
+              )}
+            </Paper>
+
+            <Paper variant="outlined" sx={{ p: 2, borderRadius: 2.5, borderWidth: 2, borderColor: hasLocation ? 'success.light' : 'warning.light' }}>
+              <Stack direction="row" justifyContent="space-between" alignItems="center" sx={{ mb: hasLocation ? 1 : 0 }}>
+                <Typography variant="overline" sx={{ letterSpacing: '.12em', fontWeight: 800, color: 'text.secondary' }}>Location</Typography>
+                <Chip size="small" color={hasLocation ? 'success' : 'warning'} label={hasLocation ? 'Ready' : 'Required'} />
+              </Stack>
+              {!hasLocation ? (
+                <Button fullWidth variant="contained" color="warning" startIcon={<MyLocationIcon />} onClick={shareLocation} disabled={locating} sx={{ mt: 1, fontWeight: 800 }}>
+                  {locating ? 'Getting GPS…' : 'Share my location'}
+                </Button>
+              ) : (
+                <>
+                  <Box sx={{ mt: 0.5, borderRadius: 2, overflow: 'hidden', border: '1px solid', borderColor: 'divider' }}>
+                    <Box component="iframe" title="Your location" src={satelliteMapSrc} sx={{ display: 'block', width: '100%', height: 160, border: 0 }} loading="lazy" />
+                  </Box>
+                  <Button size="small" sx={{ mt: 1 }} startIcon={<MyLocationIcon />} onClick={shareLocation} disabled={locating}>
+                    {locating ? 'Updating…' : 'Update location'}
+                  </Button>
+                </>
+              )}
+            </Paper>
+
+            <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap" useFlexGap>
+              <Button size="small" variant="outlined" startIcon={<PhotoCameraIcon />} disabled={uploadingPhoto || photos.length >= 3} onClick={() => cameraInputRef.current?.click()}>
+                {uploadingPhoto ? 'Uploading…' : 'Add photo'}
+              </Button>
+              {photos.map((photo) => (
+                <Box key={photo.url} sx={{ position: 'relative', width: 52, height: 52, borderRadius: 1.5, overflow: 'hidden', border: '1px solid', borderColor: 'divider' }}>
+                  <Box component="img" src={photo.url} alt="" sx={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+                  <IconButton size="small" onClick={() => setPhotos((current) => current.filter((p) => p.url !== photo.url))} sx={{ position: 'absolute', inset: 0, borderRadius: 0, bgcolor: 'rgba(0,0,0,.35)', color: '#fff', opacity: 0, '&:hover': { opacity: 1 } }}>
+                    <DeleteOutlineIcon sx={{ fontSize: 18 }} />
+                  </IconButton>
+                </Box>
+              ))}
+            </Stack>
+            <input ref={cameraInputRef} type="file" accept="image/*" capture="environment" hidden onChange={handlePhotoPick} />
           </Stack>
         </DialogContent>
-        <DialogActions sx={{ px: 3, py: 2 }}><Button onClick={() => setReport(false)}>Cancel</Button><Button color="error" variant="contained" disabled={submitting || form.description.trim().length < 5} onClick={submit}>{submitting ? 'Sending…' : 'Submit emergency report'}</Button></DialogActions>
+        <DialogActions sx={{ px: 2.25, py: 1.75 }}>
+          <Button onClick={() => setReport(false)} disabled={submitting}>Cancel</Button>
+          <Button color="error" variant="contained" fullWidth disabled={!canSubmit} onClick={submit} sx={{ maxWidth: 220, fontWeight: 800 }}>
+            {submitting ? 'Sending…' : 'Submit report'}
+          </Button>
+        </DialogActions>
       </Dialog>
     </Box>
   );

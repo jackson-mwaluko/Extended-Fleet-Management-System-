@@ -1,8 +1,22 @@
 import { useState } from 'react';
 import { Avatar, IconButton, Tooltip, Box } from '@mui/material';
 import AddPhotoIcon from '@mui/icons-material/AddPhotoAlternateOutlined';
-import { chipCol, dateCol, moneyCol } from './ResourcePage.jsx';
 import { api } from '../api/client.js';
+import { StatusChip } from '../components/common/ui.jsx';
+
+// Keep these light column definitions beside the configs. Importing them from
+// ResourcePage pulled the entire DataGrid CRUD screen into the startup bundle
+// and defeated that page's lazy route boundary.
+const chipCol = (field, headerName, opts = {}) => ({
+  field, headerName, width: opts.width || 140,
+  renderCell: (p) => <StatusChip value={p.value} type={opts.type} />,
+});
+const dateCol = (field, headerName, width = 130) => ({
+  field, headerName, width, valueFormatter: (v) => (v ? new Date(v).toLocaleDateString() : '—'),
+});
+const moneyCol = (field, headerName, width = 120) => ({
+  field, headerName, width, valueFormatter: (v) => (v != null ? `$${Number(v).toLocaleString()}` : '—'),
+});
 
 const nameCol = (field = 'name', headerName = 'Name', flex = 1) => ({ field, headerName, flex, minWidth: 180 });
 

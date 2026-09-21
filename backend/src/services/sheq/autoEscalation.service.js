@@ -45,24 +45,67 @@ export async function autoEscalateEmergencyReport(emergency) {
   const severity = criticalCategories.has(category) ? 'CRITICAL' : 'SERIOUS';
   const mechanical = category === 'BREAKDOWN';
   const [vehicle, trip] = emergency.vehicleId ? await Promise.all([
-    prisma.vehicle.findUnique({ where: { id: emergency.vehicleId }, select: { assignedDriverId: true } }).catch(() => null),
+    prisma.vehicle.findUnique({ where: { id: emergency.vehicleId }, select: { registrationNumber: true, assignedDriverId: true } }).catch(() => null),
     prisma.trip.findFirst({
       where: { vehicleId: emergency.vehicleId, deletedAt: null, status: { in: ['ACCEPTED', 'PRE_TRIP_INSPECTION', 'READY_FOR_LOADING', 'LOADING', 'LOADED', 'DEPARTED', 'IN_TRANSIT', 'DELAYED', 'AT_BORDER', 'ARRIVED', 'OFFLOADING', 'RETURN_JOURNEY', 'SUSPENDED'] } },
-      orderBy: { updatedAt: 'desc' }, select: { id: true, driverId: true },
+      orderBy: { updatedAt: 'desc' }, select: { id: true, driverId: true, number: true, origin: true, destination: true },
     }).catch(() => null),
   ]) : [null, null];
+  let driverLine = '';
+  const driverId = trip?.driverId || vehicle?.assignedDriverId || null;
+  if (driverId) {
+    const driverProfile = await prisma.driverProfile.findUnique({ where: { id: driverId } }).catch(() => null);
+    if (driverProfile) {
+      const employee = driverProfile.employeeId
+        ? await prisma.employee.findUnique({ where: { id: driverProfile.employeeId }, select: { firstName: true, middleName: true, lastName: true, employeeNo: true, personalPhone: true } }).catch(() => null)
+        : null;
+      const name = employee ? [employee.firstName, employee.middleName, employee.lastName].filter(Boolean).join(' ') : driverProfile.externalName;
+      driverLine = [
+        name ? `Driver: ${name}` : null,
+        employee?.employeeNo ? `Employee no: ${employee.employeeNo}` : null,
+        employee?.personalPhone || driverProfile.externalPhone ? `Driver phone: ${employee?.personalPhone || driverProfile.externalPhone}` : null,
+        driverProfile.licenceNumber ? `Licence: ${driverProfile.licenceNumber}` : null,
+      ].filter(Boolean).join(' · ');
+    }
+  }
+  const reporterLine = [
+    emergency.reporterName ? `Reporter: ${emergency.reporterName}` : null,
+    emergency.reporterPhone ? `Reporter phone: ${emergency.reporterPhone}` : null,
+  ].filter(Boolean).join(' · ');
+  const tripLine = trip ? `Trip ${trip.number || trip.id}: ${trip.origin || '—'} → ${trip.destination || '—'}` : '';
+  const vehicleLine = vehicle?.registrationNumber ? `Vehicle ${vehicle.registrationNumber}` : '';
+  const sheqDescription = [
+    `Fleet emergency ${emergency.reference || ''}: ${emergency.description}`,
+    [vehicleLine, tripLine, driverLine, reporterLine].filter(Boolean).join('\n'),
+  ].filter(Boolean).join('\n\n');
+  const gpsLat = emergency.gpsLat ?? null;
+  const gpsLng = emergency.gpsLng ?? null;
   const result = await createOnce({
     sourceType: 'EMERGENCY_REPORT', sourceId: emergency.id, rules,
     data: {
       companyId: emergency.companyId, serviceArea: category === 'ENVIRONMENTAL' ? 'ENVIRONMENT' : 'SAFETY',
       responsibleArea: category === 'ENVIRONMENTAL' ? 'ENVIRONMENT' : 'SAFETY',
       categoryCode: `FLEET_EMERGENCY_${category}`, categoryLabel: `Fleet emergency: ${category.replaceAll('_', ' ').toLowerCase()}`,
-      severity, description: `Fleet emergency ${emergency.reference || ''}: ${emergency.description}`,
+      severity, description: sheqDescription.slice(0, 4000),
       relatedVehicleId: emergency.vehicleId || null, relatedDriverId: trip?.driverId || vehicle?.assignedDriverId || null, relatedTripId: trip?.id || null,
-      gpsLat: emergency.gpsLat ?? null, gpsLng: emergency.gpsLng ?? null,
-      vehicleInvolved: !!emergency.vehicleId, workshopPending: mechanical, createdById: null, reporterId: null, eventAt: emergency.createdAt || new Date(),
+      gpsLat, gpsLng,
+      location: gpsLat != null && gpsLng != null ? `${Number(gpsLat)}, ${Number(gpsLng)}` : null,
+      vehicleInvolved: !!emergency.vehicleId, workshopPending: mechanical, createdById: null, reporterId: null,
+      isAnonymous: !emergency.reporterName, eventAt: emergency.createdAt || new Date(),
+      witnessDetails: reporterLine || null,
     },
   });
+  if (result?.created && result?.report) {
+    const photoList = Array.isArray(emergency.photoKeys) ? emergency.photoKeys : (emergency.photoKeys ? [emergency.photoKeys] : []);
+    await Promise.all(photoList.filter(Boolean).slice(0, 6).map((url, index) => prisma.serviceReportAttachment.create({
+      data: {
+        reportId: result.report.id,
+        fileKey: String(url),
+        fileName: `QR evidence ${index + 1}`,
+        kind: /^https?:\/\/.+\.(mp4|webm|mov)/i.test(String(url)) ? 'VIDEO' : 'IMAGE',
+      },
+    }).catch(() => null)));
+  }
   if (mechanical && result?.report) await prisma.workshopLink.upsert({ where: { reportId: result.report.id }, update: {}, create: { companyId: emergency.companyId, reportId: result.report.id, vehicleId: emergency.vehicleId || null, status: 'PENDING', createdById: null } }).catch(() => {});
   return result;
 }

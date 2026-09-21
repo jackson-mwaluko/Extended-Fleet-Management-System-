@@ -575,7 +575,6 @@ export default function ExecutiveDashboard() {
           <Typography sx={{ color: 'text.secondary', fontWeight: 600, fontSize: 14 * fontScale }}>
             No operational modules subscribed — this dashboard is intentionally left clear rather than showing irrelevant Fleet / Workshop / SHEQ data.
           </Typography>
-          {moduleVisibility?.treasury !== false && <Button onClick={() => nav('/treasury')} variant="outlined" sx={{ mt: 1.4, textTransform: 'none', fontWeight: 700, borderRadius: 2.5, fontSize: 13 * fontScale }}>Open Treasury</Button>}
         </Box>
       ) : (
         <>

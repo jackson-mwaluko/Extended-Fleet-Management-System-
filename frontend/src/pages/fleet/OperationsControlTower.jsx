@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { memo, useEffect, useMemo, useState } from 'react';
 import { Navigate, useNavigate, useParams } from 'react-router-dom';
 import { Alert, Box, Button, Card, CardContent, Chip, Skeleton, Grid, InputAdornment, LinearProgress, Stack, TextField, Typography } from '@mui/material';
 import { alpha } from '@mui/material/styles';
@@ -15,6 +15,8 @@ import ArrowBackIcon from '@mui/icons-material/ArrowBack';
 import InsightsIcon from '@mui/icons-material/InsightsOutlined';
 import SearchIcon from '@mui/icons-material/Search';
 import { useApiData } from '../../api/useApiData.js';
+import { MORNING_BRIEF_PARAMS, prefetchRoute } from '../../utils/prefetchRoute.js';
+import { InlineRowsSkeleton, useDelayedLoading } from '../../components/common/pageLoad.jsx';
 import { PageHero } from './_ui.jsx';
 
 const prettyStatus = (s) => String(s || 'UNKNOWN').replace(/_/g, ' ');
@@ -111,11 +113,11 @@ const SECTIONS = [
 
 const sectionBySlug = Object.fromEntries(SECTIONS.map((s) => [s.slug, s]));
 
-function ReadinessRow({ row, onOpen }) {
+const ReadinessRow = memo(function ReadinessRow({ row, onOpen, onWarm }) {
   const tone = statusColor(row.status);
   const issues = operationalIssues(row).slice(0, 3);
   return (
-    <Stack direction={{ xs: 'column', md: 'row' }} spacing={2} alignItems={{ md: 'center' }} sx={{
+    <Stack direction={{ xs: 'column', md: 'row' }} spacing={2} alignItems={{ md: 'center' }} onPointerEnter={onWarm} onFocus={onWarm} sx={{
       p: 2, borderRadius: 3, border: '1px solid', borderColor: (t) => alpha(t.palette[tone].main, 0.18),
       bgcolor: (t) => alpha(t.palette[tone].main, tone === 'success' ? 0.04 : 0.06),
     }}>
@@ -147,7 +149,7 @@ function ReadinessRow({ row, onOpen }) {
       </Button>
     </Stack>
   );
-}
+});
 
 const softCard = {
   borderRadius: 4,
@@ -250,7 +252,7 @@ function ControlTowerList({ section, data, error, navigate }) {
     ? `${filtered.length} of ${items.length} record${items.length === 1 ? '' : 's'}`
     : `${items.length} record${items.length === 1 ? '' : 's'}`;
   return (
-    <Box sx={{ '@keyframes fleetopsFadeUp': { from: { opacity: 0, transform: 'translateY(10px)' }, to: { opacity: 1, transform: 'none' } }, animation: 'fleetopsFadeUp .42s ease both' }}>
+    <Box sx={{ '@keyframes fleetopsFadeUp': { from: { opacity: 0, transform: 'translateY(4px)' }, to: { opacity: 1, transform: 'none' } }, animation: 'fleetopsFadeUp .14s ease both' }}>
       <PageHero
         title={def.label}
         subtitle={subtitle}
@@ -278,28 +280,46 @@ function ControlTowerList({ section, data, error, navigate }) {
 export default function OperationsControlTower() {
   const navigate = useNavigate();
   const { section } = useParams();
-  // Read-through cache: the morning brief is shown from the last known payload
-  // on a revisit (and when drilling into a section and back), then refreshed.
-  const { data, loading, error } = useApiData('/operations/morning-brief');
+  const [showReadiness, setShowReadiness] = useState(false);
+  const [readinessQuery, setReadinessQuery] = useState('');
+  // Shared cache with dashboard snapshot + route prefetch (touch: 0).
+  const { data, loading, error } = useApiData('/operations/morning-brief', { params: MORNING_BRIEF_PARAMS });
+  useEffect(() => {
+    if (!data) { setShowReadiness(false); return undefined; }
+    const rows = data.readiness?.length || 0;
+    if (rows <= 12) { setShowReadiness(true); return undefined; }
+    if (window.requestIdleCallback) {
+      const id = window.requestIdleCallback(() => setShowReadiness(true), { timeout: 180 });
+      return () => window.cancelIdleCallback(id);
+    }
+    const id = window.setTimeout(() => setShowReadiness(true), 0);
+    return () => window.clearTimeout(id);
+  }, [data]);
+  const showSkeleton = useDelayedLoading(loading && !data);
   const metrics = useMemo(() => SECTIONS.map((s) => {
     const value = s.items(data).length;
     const color = typeof s.color === 'function' ? s.color(value) : s.color;
     return { ...s, color, value };
   }), [data]);
+  const filteredReadiness = useMemo(() => {
+    const rows = data?.readiness || [];
+    const q = readinessQuery.trim().toLowerCase();
+    if (!q) return rows;
+    return rows.filter((row) => {
+      const reg = String(row.vehicle?.registrationNumber || '').toLowerCase();
+      const status = String(row.status || '').replace(/_/g, ' ').toLowerCase();
+      const issueText = operationalIssues(row).map((x) => `${x.owner || ''} ${x.reason || ''}`).join(' ').toLowerCase();
+      return reg.includes(q) || status.includes(q) || issueText.includes(q);
+    });
+  }, [data, readinessQuery]);
 
-  if (loading && !data) return <Box>
-    <Skeleton variant="rounded" height={128} sx={{ mb: 2.5, borderRadius: 5 }} />
-    <Grid container spacing={2}>
-      {SECTIONS.map((s) => <Grid item xs={12} sm={6} lg={4} key={s.slug}><Skeleton variant="rounded" height={140} /></Grid>)}
-    </Grid>
-  </Box>;
   if (section) return <ControlTowerList section={section} data={data} error={error} navigate={navigate} />;
 
   const h = data?.headline || {};
   const headline = [['Fleet', h.fleet], ['On Trip', h.onTrip], ['Ready', h.ready], ['Workshop Hold', h.workshopHold], ['Compliance Hold', h.complianceHold], ['SHEQ Hold', h.sheqHold], ['Driver Hold', h.driverHold]];
 
   return (
-    <Box sx={{ '@keyframes fleetopsFadeUp': { from: { opacity: 0, transform: 'translateY(10px)' }, to: { opacity: 1, transform: 'none' } }, animation: 'fleetopsFadeUp .42s ease both' }}>
+    <Box sx={{ '@keyframes fleetopsFadeUp': { from: { opacity: 0, transform: 'translateY(4px)' }, to: { opacity: 1, transform: 'none' } }, animation: 'fleetopsFadeUp .14s ease both' }}>
       <Card sx={{
         mb: 2.5, position: 'relative', overflow: 'hidden', borderRadius: 5, color: 'primary.contrastText',
         background: (t) => `linear-gradient(125deg, ${t.palette.primary.main}, ${t.palette.primary.dark} 55%, ${t.palette.secondary.main})`,
@@ -320,6 +340,14 @@ export default function OperationsControlTower() {
 
       {error && <Alert severity="error" sx={{ mb: 2, borderRadius: 3 }}>{error}</Alert>}
 
+      {showSkeleton ? (
+        <Grid container spacing={2} sx={{ mb: 2.5 }}>
+          {SECTIONS.slice(0, 4).map((s) => (
+            <Grid item xs={6} md={3} key={s.slug}><Skeleton variant="rounded" height={100} sx={{ borderRadius: 3 }} animation="wave" /></Grid>
+          ))}
+        </Grid>
+      ) : (
+      <>
       <Card sx={{ ...softCard, mb: 2.5, background: (t) => `linear-gradient(135deg, ${alpha(t.palette.primary.main, 0.08)}, ${alpha(t.palette.secondary.main, 0.06)})` }}><CardContent sx={{ p: 2.5 }}>
         <Typography variant="overline" color="text.secondary" fontWeight={800} letterSpacing="0.1em">LIVE OPERATING POSITION</Typography>
         <Stack direction="row" spacing={0.9} flexWrap="wrap" useFlexGap sx={{ mt: 1 }}>
@@ -341,15 +369,46 @@ export default function OperationsControlTower() {
       </Grid>
 
       <Card sx={{ ...softCard }}><CardContent sx={{ p: 2.5 }}>
-        <Typography variant="h6" fontWeight={850} letterSpacing="-0.02em" sx={{ mb: 2 }}>Vehicle dispatch readiness</Typography>
-        <Stack spacing={1.25}>
-          {(data?.readiness || []).length
-            ? (data.readiness).map((row, i) => (
-              <ReadinessRow key={row.vehicle?.id || i} row={row} onOpen={() => navigate(`/fleet/vehicles/${row.vehicle?.id}/360`)} />
-            ))
-            : <Typography variant="body2" color="text.secondary">No active vehicles in this company.</Typography>}
+        <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.25} alignItems={{ sm: 'center' }} justifyContent="space-between" sx={{ mb: 1.75 }}>
+          <Box>
+            <Typography variant="h6" fontWeight={850} letterSpacing="-0.02em">Vehicle dispatch readiness</Typography>
+            <Typography variant="caption" color="text.secondary">
+              {(data?.readiness || []).length} vehicle{(data?.readiness || []).length === 1 ? '' : 's'}
+              {readinessQuery.trim() ? ` · ${filteredReadiness.length} match${filteredReadiness.length === 1 ? '' : 'es'}` : ''}
+            </Typography>
+          </Box>
+          <TextField
+            size="small"
+            value={readinessQuery}
+            onChange={(e) => setReadinessQuery(e.target.value)}
+            placeholder="Search truck, status or issue…"
+            sx={{ width: { xs: '100%', sm: 280 }, '& .MuiOutlinedInput-root': { borderRadius: 2.5 } }}
+            InputProps={{ startAdornment: <InputAdornment position="start"><SearchIcon fontSize="small" /></InputAdornment> }}
+          />
         </Stack>
+        {!showReadiness ? (
+          <InlineRowsSkeleton rows={2} />
+        ) : (
+          <Stack spacing={1.25}>
+            {filteredReadiness.length
+              ? filteredReadiness.map((row, i) => (
+                <ReadinessRow
+                  key={row.vehicle?.id || i}
+                  row={row}
+                  onWarm={() => prefetchRoute(`/fleet/vehicles/${row.vehicle?.id}/360`)}
+                  onOpen={() => navigate(`/fleet/vehicles/${row.vehicle?.id}/360`)}
+                />
+              ))
+              : (
+                <Typography variant="body2" color="text.secondary">
+                  {readinessQuery.trim() ? 'No trucks match your search.' : 'No active vehicles in this company.'}
+                </Typography>
+              )}
+          </Stack>
+        )}
       </CardContent></Card>
+      </>
+      )}
     </Box>
   );
 }

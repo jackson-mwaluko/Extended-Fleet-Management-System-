@@ -116,7 +116,7 @@ export default function EmployeeDashboard() {
       <Grid container spacing={2.5} sx={{ mb: 0.5 }}>
         {cards.map((card) => (
           <Grid item xs={6} md={3} key={card.label}>
-            {loading ? <Skeleton variant="rounded" height={108} /> : <StatCard {...card} onClick={card.to ? () => navigate(card.to) : undefined} />}
+            {loading ? <Skeleton variant="rounded" height={108} /> : <StatCard {...card} />}
           </Grid>
         ))}
       </Grid>

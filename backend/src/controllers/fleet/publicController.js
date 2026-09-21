@@ -5,6 +5,7 @@ import ApiError from '../../utils/ApiError.js';
 import { logActivity } from '../../utils/activity.js';
 import { canAccessFleetCompany } from '../../utils/fleetAccess.js';
 import qrSvc from '../../services/fleet/qr.service.js';
+import { storeFile } from '../../services/storage.service.js';
 
 const ipHashOf = (req) => {
   const ip = (req.headers['x-forwarded-for'] || req.ip || '').toString().split(',')[0].trim();
@@ -22,6 +23,16 @@ export const publicEmergency = asyncHandler(async (req, res) => {
   const { token } = req.params;
   const result = await qrSvc.createEmergencyReport({ token, ...req.body }, ipHashOf(req));
   res.status(201).json({ success: true, data: result });
+});
+
+// PUBLIC — attach photo evidence to a QR emergency report before submission.
+export const publicEmergencyPhoto = asyncHandler(async (req, res) => {
+  const qr = await prisma.qRCodeRecord.findUnique({ where: { token: req.params.token }, select: { id: true, isActive: true } });
+  if (!qr?.isActive) throw ApiError.notFound('QR code not recognised');
+  if (!req.file) throw ApiError.badRequest('Select a photo to upload');
+  if (!/^image\//i.test(req.file.mimetype || '')) throw ApiError.badRequest('Photo must be an image (PNG, JPG or WEBP)');
+  const { url, key } = await storeFile({ mediaType: 'fine-evidence', buffer: req.file.buffer, originalName: req.file.originalname, mimeType: req.file.mimetype });
+  res.status(201).json({ success: true, data: { key, url, fileName: req.file.originalname, mimeType: req.file.mimetype, size: req.file.size } });
 });
 
 // AUTHENTICATED — full QR operational view after login.

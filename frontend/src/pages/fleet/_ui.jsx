@@ -24,8 +24,8 @@ export const tooltipStyle = { borderRadius: 14, border: 'none', boxShadow: '0 8p
 // and softens every descendant card / input / chip / button so the whole
 // screen picks up the new format without touching each element.
 export const pageSx = {
-  '@keyframes fleetopsFadeUp': { from: { opacity: 0, transform: 'translateY(10px)' }, to: { opacity: 1, transform: 'none' } },
-  animation: 'fleetopsFadeUp .42s ease both',
+  '@keyframes fleetopsFadeUp': { from: { opacity: 0, transform: 'translateY(4px)' }, to: { opacity: 1, transform: 'none' } },
+  animation: 'fleetopsFadeUp .14s ease both',
   '& .MuiCard-root:not(.fleetops-hero)': {
     borderRadius: (t) => `${t.fleetops?.radius?.lg || 20}px`,
     border: '1px solid',

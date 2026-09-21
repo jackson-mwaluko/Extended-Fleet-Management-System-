@@ -14,10 +14,7 @@ import VerifiedIcon from '@mui/icons-material/VerifiedOutlined';
 import BuildIcon from '@mui/icons-material/BuildOutlined';
 import HealthAndSafetyIcon from '@mui/icons-material/HealthAndSafetyOutlined';
 import ComputerIcon from '@mui/icons-material/ComputerOutlined';
-import GroupsIcon from '@mui/icons-material/GroupsOutlined';
-import AccountBalanceIcon from '@mui/icons-material/AccountBalanceOutlined';
 import GavelIcon from '@mui/icons-material/GavelOutlined';
-import WarningAmberIcon from '@mui/icons-material/WarningAmberOutlined';
 import { api } from '../api/client.js';
 import { useToast } from '../context/ToastContext.jsx';
 import { useColorMode } from '../context/ColorModeContext.jsx';
@@ -37,16 +34,12 @@ const MODULE_ICONS = {
   workshop: BuildIcon,
   sheq: HealthAndSafetyIcon,
   ict: ComputerIcon,
-  peoplePayroll: GroupsIcon,
-  treasury: AccountBalanceIcon,
   governance: GavelIcon,
 };
 
 const PRESETS = [
   { key: 'transport', label: 'Transport suite' },
-  { key: 'treasury', label: 'Treasury only' },
   { key: 'ict', label: 'ICT only' },
-  { key: 'people', label: 'People only' },
   { key: 'full', label: 'Full enterprise' },
 ];
 
@@ -80,11 +73,9 @@ export default function Settings() {
   };
 
   const [maxPerUser, setMaxPerUser] = useState('');
-  const [emergencyLimit, setEmergencyLimit] = useState('');
   const [appBrandForm, setAppBrandForm] = useState({ primary: '', secondary: '' });
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
-  const [savingEmergency, setSavingEmergency] = useState(false);
   const [savingAppBrand, setSavingAppBrand] = useState(false);
   const [savingModules, setSavingModules] = useState(false);
   const [companies, setCompanies] = useState([]);
@@ -100,7 +91,6 @@ export default function Settings() {
     ]).then(([settingsRes, companiesRes]) => {
       const data = settingsRes.data?.data || {};
       setMaxPerUser(String(data.assignment?.maxPerUser ?? 5));
-      setEmergencyLimit(String(data.treasury?.emergencyApprovalLimit ?? 0));
       setAppBrandForm({ primary: data.appBrand?.primary || '', secondary: data.appBrand?.secondary || '' });
       setModuleFlags(Object.fromEntries(MODULE_KEYS.map((key) => [key, data.modules?.[key] !== false])));
       setCompanies(companiesRes.data?.data || []);
@@ -124,9 +114,7 @@ export default function Settings() {
     const presets = {
       full: Object.fromEntries(MODULE_KEYS.map((key) => [key, true])),
       transport: { ...allOff, fleet: true, compliance: true, workshop: true, sheq: true, ict: true },
-      treasury: { ...allOff, treasury: true, governance: true },
       ict: { ...allOff, ict: true, governance: true },
-      people: { ...allOff, peoplePayroll: true, governance: true },
     };
     setModuleFlags(presets[preset] || moduleFlags);
   };
@@ -152,18 +140,6 @@ export default function Settings() {
     } catch (e) {
       toast.error(e.response?.data?.message || 'Could not save.');
     } finally { setSaving(false); }
-  };
-
-  const saveEmergency = async () => {
-    const n = Number(emergencyLimit);
-    if (!Number.isFinite(n) || n < 0) { toast.error('Enter a valid amount (0 disables it).'); return; }
-    setSavingEmergency(true);
-    try {
-      await api.patch('/settings/treasury-emergency', { emergencyApprovalLimit: n });
-      toast.success('Emergency approval limit updated.');
-    } catch (e) {
-      toast.error(e.response?.data?.message || 'Could not save.');
-    } finally { setSavingEmergency(false); }
   };
 
   // The app-wide default colour. Only Super Admin can change it (enforced
@@ -288,23 +264,6 @@ export default function Settings() {
                     <TextField type="number" size="small" label="Max assets per person" value={loading ? '' : maxPerUser}
                       onChange={(e) => setMaxPerUser(e.target.value)} inputProps={{ min: 1, max: 999 }} sx={{ width: 200 }} disabled={loading} />
                     <Button variant="contained" onClick={save} disabled={saving || loading}>{saving ? 'Saving…' : 'Save'}</Button>
-                  </Stack>
-                </SettingsSection>
-              </Grid>
-            )}
-
-            {isSuperAdmin && (
-              <Grid item xs={12} md={6}>
-                <SettingsSection title="Emergency payment limit" subtitle="Fast-track ceiling for emergency approvers." icon={WarningAmberIcon} accent="warning">
-                  <Alert severity="warning" sx={{ mb: 2, borderRadius: 2.5 }}>
-                    Set <b>0</b> to disable. Larger payments use the full Finance → GM → Final chain.
-                  </Alert>
-                  <Stack direction="row" spacing={1.5} alignItems="flex-start">
-                    <TextField type="number" size="small" label="Limit (TZS)" value={loading ? '' : emergencyLimit}
-                      onChange={(e) => setEmergencyLimit(e.target.value)} inputProps={{ min: 0 }} sx={{ width: 200 }} disabled={loading} />
-                    <Button variant="contained" color="warning" onClick={saveEmergency} disabled={savingEmergency || loading}>
-                      {savingEmergency ? 'Saving…' : 'Save'}
-                    </Button>
                   </Stack>
                 </SettingsSection>
               </Grid>

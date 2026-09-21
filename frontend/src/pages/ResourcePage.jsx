@@ -210,15 +210,3 @@ export default function ResourcePage({ config }) {
     </Box>
   );
 }
-
-// Helper renderers reused across module configs.
-export const chipCol = (field, headerName, opts = {}) => ({
-  field, headerName, width: opts.width || 140,
-  renderCell: (p) => <StatusChip value={p.value} type={opts.type} />,
-});
-export const dateCol = (field, headerName, width = 130) => ({
-  field, headerName, width, valueFormatter: (v) => (v ? new Date(v).toLocaleDateString() : '—'),
-});
-export const moneyCol = (field, headerName, width = 120) => ({
-  field, headerName, width, valueFormatter: (v) => (v != null ? `$${Number(v).toLocaleString()}` : '—'),
-});

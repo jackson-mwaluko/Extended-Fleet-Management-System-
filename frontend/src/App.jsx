@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect } from 'react';
+import { Suspense, useEffect } from 'react';
 import { Routes, Route, Navigate, useParams } from 'react-router-dom';
 import DashboardLayout from './components/layout/DashboardLayout.jsx';
 import ProtectedRoute from './routes/ProtectedRoute.jsx';
@@ -7,8 +7,13 @@ import BrandSync from './components/layout/BrandSync.jsx';
 import { MODULE_CONFIGS } from './pages/moduleConfigs.jsx';
 import { useAuth } from './context/AuthContext.jsx';
 import { usePermissions } from './utils/permissions.js';
-import { usePayrollPermissions } from './utils/payrollPermissions.js';
 import IdleSessionGuard from './components/auth/IdleSessionGuard.jsx';
+import { lazyWithRetry } from './navigation/lazyWithRetry.js';
+import { NavigationProvider } from './navigation/navigationController.jsx';
+import PageErrorBoundary from './navigation/PageErrorBoundary.jsx';
+import RouteFallback from './navigation/RouteFallback.jsx';
+import AccessDenied from './navigation/AccessDenied.jsx';
+import { prefetchControlTowerData, prefetchRoute } from './utils/prefetchRoute.js';
 
 // Every page below is fetched on demand instead of bundled into the app's
 // first download. Login is the only screen most visits ever need, so it stays
@@ -17,140 +22,98 @@ import IdleSessionGuard from './components/auth/IdleSessionGuard.jsx';
 // whether or not the signed-in user could even reach it. Vite turns each of
 // these dynamic imports into its own chunk, so a route's code only downloads
 // the first time someone actually navigates to it.
-const ResetPassword = lazy(() => import('./pages/ResetPassword.jsx'));
-const PublicAsset = lazy(() => import('./pages/PublicAsset.jsx'));
-const Dashboard = lazy(() => import('./pages/Dashboard.jsx'));
-const IctIssueQueue = lazy(() => import('./pages/IctIssueQueue.jsx'));
-const IctIssueDetail = lazy(() => import('./pages/IctIssueDetail.jsx'));
-const MyIctQueue = lazy(() => import('./pages/MyIctQueue.jsx'));
-const Settings = lazy(() => import('./pages/Settings.jsx'));
-const Companies = lazy(() => import('./pages/Companies.jsx'));
-const AssetCategories = lazy(() => import('./pages/AssetCategories.jsx'));
-const ActivityLog = lazy(() => import('./pages/ActivityLog.jsx'));
-const Assets = lazy(() => import('./pages/Assets.jsx'));
-const Requests = lazy(() => import('./pages/Requests.jsx'));
-const Assignments = lazy(() => import('./pages/Assignments.jsx'));
-const Printers = lazy(() => import('./pages/Printers.jsx'));
-const Inventory = lazy(() => import('./pages/Inventory.jsx'));
-const Maintenance = lazy(() => import('./pages/Maintenance.jsx'));
-const Knowledge = lazy(() => import('./pages/Knowledge.jsx'));
-const Projects = lazy(() => import('./pages/Projects.jsx'));
-const ProjectDetail = lazy(() => import('./pages/ProjectDetail.jsx'));
-const Reports = lazy(() => import('./pages/Reports.jsx'));
-const Portal = lazy(() => import('./pages/Portal.jsx'));
-const MyNotes = lazy(() => import('./pages/MyNotes.jsx'));
-const MyProfile = lazy(() => import('./pages/MyProfile.jsx'));
-const Notifications = lazy(() => import('./pages/Notifications.jsx'));
-const ConnectedMyDesk = lazy(() => import('./pages/ConnectedMyDesk.jsx'));
-const Users = lazy(() => import('./pages/Users.jsx'));
-const ResourcePage = lazy(() => import('./pages/ResourcePage.jsx'));
-const Employees = lazy(() => import('./pages/hr/Employees.jsx'));
-const EmployeeDetail = lazy(() => import('./pages/hr/EmployeeDetail.jsx'));
-const HrDashboard = lazy(() => import('./pages/hr/HrDashboard.jsx'));
-const Onboarding = lazy(() => import('./pages/hr/Onboarding.jsx'));
-const Offboarding = lazy(() => import('./pages/hr/Offboarding.jsx'));
-const Organization = lazy(() => import('./pages/hr/Organization.jsx'));
-const MyLeave = lazy(() => import('./pages/leave/MyLeave.jsx'));
-const LeaveApprovals = lazy(() => import('./pages/leave/LeaveApprovals.jsx'));
-const TeamCalendar = lazy(() => import('./pages/leave/TeamCalendar.jsx'));
-const LeaveReports = lazy(() => import('./pages/leave/LeaveReports.jsx'));
-const LeaveConfig = lazy(() => import('./pages/leave/LeaveConfig.jsx'));
-const PayrollDashboard = lazy(() => import('./pages/payroll/PayrollDashboard.jsx'));
-const PayrollRuns = lazy(() => import('./pages/payroll/PayrollRuns.jsx'));
-const PayrollRunDetail = lazy(() => import('./pages/payroll/PayrollRunDetail.jsx'));
-const MyPayslips = lazy(() => import('./pages/payroll/MyPayslips.jsx'));
-const SalaryStructures = lazy(() => import('./pages/payroll/SalaryStructures.jsx'));
-const LoansAdvances = lazy(() => import('./pages/payroll/LoansAdvances.jsx'));
-const DriverTrips = lazy(() => import('./pages/payroll/DriverTrips.jsx'));
-const StatutoryBank = lazy(() => import('./pages/payroll/StatutoryBank.jsx'));
-const PayrollConfig = lazy(() => import('./pages/payroll/PayrollConfig.jsx'));
-const PayrollAccess = lazy(() => import('./pages/payroll/PayrollAccess.jsx'));
-const TreasuryDashboard = lazy(() => import('./pages/treasury/TreasuryDashboard.jsx'));
-const PaymentQueue = lazy(() => import('./pages/treasury/PaymentQueue.jsx'));
-const PaymentRequests = lazy(() => import('./pages/treasury/PaymentRequests.jsx'));
-const PaymentDetail = lazy(() => import('./pages/treasury/PaymentDetail.jsx'));
-const PayrollQueue = lazy(() => import('./pages/treasury/PayrollQueue.jsx'));
-const Beneficiaries = lazy(() => import('./pages/treasury/Beneficiaries.jsx'));
-const BankAccounts = lazy(() => import('./pages/treasury/BankAccounts.jsx'));
-const TreasuryAccess = lazy(() => import('./pages/treasury/TreasuryAccess.jsx'));
-const PaymentBatches = lazy(() => import('./pages/treasury/PaymentBatches.jsx'));
-const CashFlow = lazy(() => import('./pages/treasury/CashFlow.jsx'));
-const Reconciliation = lazy(() => import('./pages/treasury/Reconciliation.jsx'));
-const PettyCash = lazy(() => import('./pages/treasury/PettyCash.jsx'));
-const MyAdvances = lazy(() => import('./pages/advance/MyAdvances.jsx'));
-const AdvanceApprovals = lazy(() => import('./pages/advance/AdvanceApprovals.jsx'));
-const AdvancePolicy = lazy(() => import('./pages/advance/AdvancePolicy.jsx'));
-const MyLoans = lazy(() => import('./pages/advance/MyLoans.jsx'));
-const ExecutiveDashboard = lazy(() => import('./pages/dashboards/ExecutiveDashboard.jsx'));
-const MyAttendance = lazy(() => import('./pages/attendance/MyAttendance.jsx'));
-const TeamAttendance = lazy(() => import('./pages/attendance/TeamAttendance.jsx'));
-const AttendanceDashboard = lazy(() => import('./pages/attendance/AttendanceDashboard.jsx'));
-const ShiftConfig = lazy(() => import('./pages/attendance/ShiftConfig.jsx'));
-const FleetDashboard = lazy(() => import('./pages/fleet/FleetDashboard.jsx'));
-const FleetControlCentre = lazy(() => import('./pages/fleet/FleetControlCentre.jsx'));
-const Vehicles = lazy(() => import('./pages/fleet/Vehicles.jsx'));
-const Trailers = lazy(() => import('./pages/fleet/Trailers.jsx'));
-const Drivers = lazy(() => import('./pages/fleet/Drivers.jsx'));
-const FleetImport = lazy(() => import('./pages/fleet/FleetImport.jsx'));
-const Trips = lazy(() => import('./pages/fleet/Trips.jsx'));
-const TripOverstay = lazy(() => import('./pages/fleet/TripOverstay.jsx'));
-const TripUpdates = lazy(() => import('./pages/fleet/TripUpdates.jsx'));
-const DriverWorkspace = lazy(() => import('./pages/fleet/DriverWorkspace.jsx'));
-const DriverTripHistory = lazy(() => import('./pages/fleet/DriverTripHistory.jsx'));
-const MyFleet = lazy(() => import('./pages/fleet/MyFleet.jsx'));
-const MyFleetReports = lazy(() => import('./pages/fleet/MyFleetReports.jsx'));
-const TcMyTrucks = lazy(() => import('./pages/fleet/TcMyTrucks.jsx'));
-const TcOverstay = lazy(() => import('./pages/fleet/TcOverstay.jsx'));
-const FleetRoutes = lazy(() => import('./pages/fleet/Routes.jsx'));
-const ReportIssue = lazy(() => import('./pages/issues/ReportIssue.jsx'));
-const IssueManagement = lazy(() => import('./pages/issues/IssueManagement.jsx'));
-const RiskRegister = lazy(() => import('./pages/sheq/RiskRegister.jsx'));
-const SheqDashboard = lazy(() => import('./pages/sheq/SheqDashboard.jsx'));
-const SheqRegisters = lazy(() => import('./pages/sheq/SheqRegisters.jsx'));
-const SheqDesk = lazy(() => import('./pages/sheq/SheqDesk.jsx'));
-const SheqCaseDetail = lazy(() => import('./pages/sheq/SheqCaseDetail.jsx'));
-const SheqFleetSafety = lazy(() => import('./pages/sheq/SheqFleetSafety.jsx'));
-const SheqActions = lazy(() => import('./pages/sheq/SheqActions.jsx'));
-const SheqInspections = lazy(() => import('./pages/sheq/SheqInspections.jsx'));
-const ToolboxTalks = lazy(() => import('./pages/sheq/ToolboxTalks.jsx'));
-const SheqSettings = lazy(() => import('./pages/sheq/SheqSettings.jsx'));
-const SheqEnvironment = lazy(() => import('./pages/sheq/SheqEnvironment.jsx'));
-const SheqQuality = lazy(() => import('./pages/sheq/SheqQuality.jsx'));
-const SheqAssurance = lazy(() => import('./pages/sheq/SheqAssurance.jsx'));
-const SheqReports = lazy(() => import('./pages/sheq/SheqReports.jsx'));
-const SheqQuickObservation = lazy(() => import('./pages/sheq/SheqQuickObservation.jsx'));
-const SheqObservations = lazy(() => import('./pages/sheq/SheqObservations.jsx'));
-const SheqPermitToWork = lazy(() => import('./pages/sheq/SheqPermitToWork.jsx'));
-const SheqDriverCoaching = lazy(() => import('./pages/sheq/SheqDriverCoaching.jsx'));
-const SheqGovernance = lazy(() => import('./pages/sheq/SheqGovernance.jsx'));
-const WorkshopQueue = lazy(() => import('./pages/workshop/WorkshopQueue.jsx'));
-const MaintenancePlans = lazy(() => import('./pages/workshop/MaintenancePlans.jsx'));
-const WorkshopAnalytics = lazy(() => import('./pages/workshop/WorkshopAnalytics.jsx'));
-const WorkshopDashboard = lazy(() => import('./pages/workshop/WorkshopDashboard.jsx'));
-const WorkshopAssets = lazy(() => import('./pages/workshop/WorkshopAssets.jsx'));
-const RoadPatrol = lazy(() => import('./pages/fleet/RoadPatrol.jsx'));
-const Emergencies = lazy(() => import('./pages/fleet/Emergencies.jsx'));
-const Fuel = lazy(() => import('./pages/fleet/Fuel.jsx'));
-const FleetFinance = lazy(() => import('./pages/fleet/Finance.jsx'));
-const Fines = lazy(() => import('./pages/fleet/Fines.jsx'));
-const Compliance = lazy(() => import('./pages/fleet/Compliance.jsx'));
-const TripCloseout = lazy(() => import('./pages/fleet/TripCloseout.jsx'));
-const TripCloseoutDetail = lazy(() => import('./pages/fleet/TripCloseoutDetail.jsx'));
-const VehicleLogbook = lazy(() => import('./pages/fleet/VehicleLogbook.jsx'));
-const FleetSafetyRules = lazy(() => import('./pages/fleet/FleetSafetyRules.jsx'));
-const FleetAnalytics = lazy(() => import('./pages/fleet/FleetAnalytics.jsx'));
-const FleetMessages = lazy(() => import('./pages/fleet/FleetMessages.jsx'));
-const FleetQrPage = lazy(() => import('./pages/public/FleetQrPage.jsx'));
-const FleetQrScanner = lazy(() => import('./pages/fleet/FleetQrScanner.jsx'));
-const FleetHandovers = lazy(() => import('./pages/fleet/FleetHandovers.jsx'));
-const VehicleDetail = lazy(() => import('./pages/fleet/VehicleDetail.jsx'));
-const FleetReports = lazy(() => import('./pages/fleet/FleetReports.jsx'));
-const OperationsControlTower = lazy(() => import('./pages/fleet/OperationsControlTower.jsx'));
-const DataQualityCentre = lazy(() => import('./pages/fleet/DataQualityCentre.jsx'));
-const Vehicle360 = lazy(() => import('./pages/fleet/Vehicle360.jsx'));
-const Driver360 = lazy(() => import('./pages/fleet/Driver360.jsx'));
-const DriverProfile = lazy(() => import('./pages/fleet/DriverProfile.jsx'));
-const FleetQrDetails = lazy(() => import('./pages/fleet/FleetQrDetails.jsx'));
+const ResetPassword = lazyWithRetry(() => import('./pages/ResetPassword.jsx'));
+const PublicAsset = lazyWithRetry(() => import('./pages/PublicAsset.jsx'));
+const Dashboard = lazyWithRetry(() => import('./pages/Dashboard.jsx'));
+const IctIssueQueue = lazyWithRetry(() => import('./pages/IctIssueQueue.jsx'));
+const IctIssueDetail = lazyWithRetry(() => import('./pages/IctIssueDetail.jsx'));
+const MyIctQueue = lazyWithRetry(() => import('./pages/MyIctQueue.jsx'));
+const Settings = lazyWithRetry(() => import('./pages/Settings.jsx'));
+const Companies = lazyWithRetry(() => import('./pages/Companies.jsx'));
+const AssetCategories = lazyWithRetry(() => import('./pages/AssetCategories.jsx'));
+const ActivityLog = lazyWithRetry(() => import('./pages/ActivityLog.jsx'));
+const Assets = lazyWithRetry(() => import('./pages/Assets.jsx'));
+const Requests = lazyWithRetry(() => import('./pages/Requests.jsx'));
+const Assignments = lazyWithRetry(() => import('./pages/Assignments.jsx'));
+const Printers = lazyWithRetry(() => import('./pages/Printers.jsx'));
+const Inventory = lazyWithRetry(() => import('./pages/Inventory.jsx'));
+const Maintenance = lazyWithRetry(() => import('./pages/Maintenance.jsx'));
+const Knowledge = lazyWithRetry(() => import('./pages/Knowledge.jsx'));
+const Projects = lazyWithRetry(() => import('./pages/Projects.jsx'));
+const ProjectDetail = lazyWithRetry(() => import('./pages/ProjectDetail.jsx'));
+const Reports = lazyWithRetry(() => import('./pages/Reports.jsx'));
+const Portal = lazyWithRetry(() => import('./pages/Portal.jsx'));
+const MyNotes = lazyWithRetry(() => import('./pages/MyNotes.jsx'));
+const MyProfile = lazyWithRetry(() => import('./pages/MyProfile.jsx'));
+const Notifications = lazyWithRetry(() => import('./pages/Notifications.jsx'));
+const ConnectedMyDesk = lazyWithRetry(() => import('./pages/ConnectedMyDesk.jsx'));
+const Users = lazyWithRetry(() => import('./pages/Users.jsx'));
+const ResourcePage = lazyWithRetry(() => import('./pages/ResourcePage.jsx'));
+const FleetDashboard = lazyWithRetry(() => import('./pages/fleet/FleetDashboard.jsx'));
+const FleetControlCentre = lazyWithRetry(() => import('./pages/fleet/FleetControlCentre.jsx'));
+const Vehicles = lazyWithRetry(() => import('./pages/fleet/Vehicles.jsx'));
+const Trailers = lazyWithRetry(() => import('./pages/fleet/Trailers.jsx'));
+const Drivers = lazyWithRetry(() => import('./pages/fleet/Drivers.jsx'));
+const FleetImport = lazyWithRetry(() => import('./pages/fleet/FleetImport.jsx'));
+const Trips = lazyWithRetry(() => import('./pages/fleet/Trips.jsx'));
+const TripOverstay = lazyWithRetry(() => import('./pages/fleet/TripOverstay.jsx'));
+const TripUpdates = lazyWithRetry(() => import('./pages/fleet/TripUpdates.jsx'));
+const DriverWorkspace = lazyWithRetry(() => import('./pages/fleet/DriverWorkspace.jsx'));
+const DriverTripHistory = lazyWithRetry(() => import('./pages/fleet/DriverTripHistory.jsx'));
+const MyFleet = lazyWithRetry(() => import('./pages/fleet/MyFleet.jsx'));
+const MyFleetReports = lazyWithRetry(() => import('./pages/fleet/MyFleetReports.jsx'));
+const TcMyTrucks = lazyWithRetry(() => import('./pages/fleet/TcMyTrucks.jsx'));
+const TcOverstay = lazyWithRetry(() => import('./pages/fleet/TcOverstay.jsx'));
+const FleetRoutes = lazyWithRetry(() => import('./pages/fleet/Routes.jsx'));
+const ReportIssue = lazyWithRetry(() => import('./pages/issues/ReportIssue.jsx'));
+const IssueManagement = lazyWithRetry(() => import('./pages/issues/IssueManagement.jsx'));
+const RiskRegister = lazyWithRetry(() => import('./pages/sheq/RiskRegister.jsx'));
+const SheqDashboard = lazyWithRetry(() => import('./pages/sheq/SheqDashboard.jsx'));
+const SheqRegisters = lazyWithRetry(() => import('./pages/sheq/SheqRegisters.jsx'));
+const SheqDesk = lazyWithRetry(() => import('./pages/sheq/SheqDesk.jsx'));
+const SheqCaseDetail = lazyWithRetry(() => import('./pages/sheq/SheqCaseDetail.jsx'));
+const SheqFleetSafety = lazyWithRetry(() => import('./pages/sheq/SheqFleetSafety.jsx'));
+const SheqActions = lazyWithRetry(() => import('./pages/sheq/SheqActions.jsx'));
+const SheqInspections = lazyWithRetry(() => import('./pages/sheq/SheqInspections.jsx'));
+const ToolboxTalks = lazyWithRetry(() => import('./pages/sheq/ToolboxTalks.jsx'));
+const SheqSettings = lazyWithRetry(() => import('./pages/sheq/SheqSettings.jsx'));
+const SheqEnvironment = lazyWithRetry(() => import('./pages/sheq/SheqEnvironment.jsx'));
+const SheqQuality = lazyWithRetry(() => import('./pages/sheq/SheqQuality.jsx'));
+const SheqAssurance = lazyWithRetry(() => import('./pages/sheq/SheqAssurance.jsx'));
+const SheqReports = lazyWithRetry(() => import('./pages/sheq/SheqReports.jsx'));
+const SheqQuickObservation = lazyWithRetry(() => import('./pages/sheq/SheqQuickObservation.jsx'));
+const SheqObservations = lazyWithRetry(() => import('./pages/sheq/SheqObservations.jsx'));
+const SheqPermitToWork = lazyWithRetry(() => import('./pages/sheq/SheqPermitToWork.jsx'));
+const SheqDriverCoaching = lazyWithRetry(() => import('./pages/sheq/SheqDriverCoaching.jsx'));
+const SheqGovernance = lazyWithRetry(() => import('./pages/sheq/SheqGovernance.jsx'));
+const WorkshopQueue = lazyWithRetry(() => import('./pages/workshop/WorkshopQueue.jsx'));
+const MaintenancePlans = lazyWithRetry(() => import('./pages/workshop/MaintenancePlans.jsx'));
+const WorkshopAnalytics = lazyWithRetry(() => import('./pages/workshop/WorkshopAnalytics.jsx'));
+const WorkshopDashboard = lazyWithRetry(() => import('./pages/workshop/WorkshopDashboard.jsx'));
+const WorkshopAssets = lazyWithRetry(() => import('./pages/workshop/WorkshopAssets.jsx'));
+const RoadPatrol = lazyWithRetry(() => import('./pages/fleet/RoadPatrol.jsx'));
+const Emergencies = lazyWithRetry(() => import('./pages/fleet/Emergencies.jsx'));
+const Fuel = lazyWithRetry(() => import('./pages/fleet/Fuel.jsx'));
+const FleetFinance = lazyWithRetry(() => import('./pages/fleet/Finance.jsx'));
+const Fines = lazyWithRetry(() => import('./pages/fleet/Fines.jsx'));
+const Compliance = lazyWithRetry(() => import('./pages/fleet/Compliance.jsx'));
+const TripCloseout = lazyWithRetry(() => import('./pages/fleet/TripCloseout.jsx'));
+const TripCloseoutDetail = lazyWithRetry(() => import('./pages/fleet/TripCloseoutDetail.jsx'));
+const VehicleLogbook = lazyWithRetry(() => import('./pages/fleet/VehicleLogbook.jsx'));
+const FleetSafetyRules = lazyWithRetry(() => import('./pages/fleet/FleetSafetyRules.jsx'));
+const FleetAnalytics = lazyWithRetry(() => import('./pages/fleet/FleetAnalytics.jsx'));
+const FleetMessages = lazyWithRetry(() => import('./pages/fleet/FleetMessages.jsx'));
+const FleetQrPage = lazyWithRetry(() => import('./pages/public/FleetQrPage.jsx'));
+const FleetQrScanner = lazyWithRetry(() => import('./pages/fleet/FleetQrScanner.jsx'));
+const FleetHandovers = lazyWithRetry(() => import('./pages/fleet/FleetHandovers.jsx'));
+const VehicleDetail = lazyWithRetry(() => import('./pages/fleet/VehicleDetail.jsx'));
+const FleetReports = lazyWithRetry(() => import('./pages/fleet/FleetReports.jsx'));
+const OperationsControlTower = lazyWithRetry(() => import('./pages/fleet/OperationsControlTower.jsx'));
+const DataQualityCentre = lazyWithRetry(() => import('./pages/fleet/DataQualityCentre.jsx'));
+const Vehicle360 = lazyWithRetry(() => import('./pages/fleet/Vehicle360.jsx'));
+const Driver360 = lazyWithRetry(() => import('./pages/fleet/Driver360.jsx'));
+const DriverProfile = lazyWithRetry(() => import('./pages/fleet/DriverProfile.jsx'));
+const FleetQrDetails = lazyWithRetry(() => import('./pages/fleet/FleetQrDetails.jsx'));
 
 /*
  * Route code is split per page, which means the first click on a nav item pays
@@ -162,11 +125,18 @@ const FleetQrDetails = lazy(() => import('./pages/fleet/FleetQrDetails.jsx'));
  * Deliberately a short list. Prefetching everything would just recreate the
  * single huge bundle that route splitting removed.
  */
-const PREFETCH_ON_IDLE = [
+const PREFETCH_PRIORITY = [
   () => import('./pages/Dashboard.jsx'),
-  () => import('./pages/ExecutiveDashboard.jsx'),
-  () => import('./pages/ConnectedMyDesk.jsx'),
   () => import('./pages/fleet/OperationsControlTower.jsx'),
+  () => import('./pages/fleet/FleetDashboard.jsx'),
+];
+
+const PREFETCH_ON_IDLE = [
+  () => import('./pages/ConnectedMyDesk.jsx'),
+  () => import('./pages/Users.jsx'),
+  () => import('./pages/fleet/Vehicles.jsx'),
+  () => import('./pages/fleet/Drivers.jsx'),
+  () => import('./pages/fleet/Trips.jsx'),
   () => import('./pages/fleet/Compliance.jsx'),
   () => import('./pages/workshop/WorkshopQueue.jsx'),
   () => import('./pages/sheq/SheqDesk.jsx'),
@@ -177,11 +147,19 @@ const PREFETCH_ON_IDLE = [
 ];
 
 function usePrefetchRoutes() {
+  const { user } = useAuth();
   useEffect(() => {
+    if (!user) return undefined;
     let cancelled = false;
-    // One chunk at a time, so prefetching never competes with a page the user
-    // is actually waiting for.
     const run = async () => {
+      // Warm the heaviest fleet pages first, in parallel with their APIs.
+      await Promise.allSettled([
+        ...PREFETCH_PRIORITY.map((load) => load()),
+        Promise.resolve().then(() => {
+          prefetchControlTowerData();
+          prefetchRoute('/fleet');
+        }),
+      ]);
       for (const load of PREFETCH_ON_IDLE) {
         if (cancelled) return;
         try { await load(); } catch { /* a prefetch failure must never surface */ }
@@ -193,7 +171,7 @@ function usePrefetchRoutes() {
       cancelled = true;
       if (window.cancelIdleCallback && typeof handle === 'number') window.cancelIdleCallback(handle);
     };
-  }, []);
+  }, [user]);
 }
 
 const staff = 'ICT_TECHNICIAN';
@@ -209,20 +187,7 @@ const guard = (minRole, el) => (minRole ? <ProtectedRoute minRole={minRole}>{el}
 const guardPermission = (permission, el) => <ProtectedRoute permission={permission}>{el}</ProtectedRoute>;
 const guardAnyPermission = (permissions, el) => <ProtectedRoute anyPermission={permissions}>{el}</ProtectedRoute>;
 
-// Kept intentionally tiny and dependency-free — it renders while a route
-// chunk is still downloading, so it must not wait on anything else itself.
-function RouteFallback() {
-  return (
-    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', minHeight: '60vh' }}>
-      <div style={{
-        width: 34, height: 34, borderRadius: '50%',
-        border: '3px solid rgba(0,0,0,0.08)', borderTopColor: 'rgba(0,0,0,0.35)',
-        animation: 'app-route-spin .7s linear infinite',
-      }} />
-      <style>{'@keyframes app-route-spin { to { transform: rotate(360deg); } }'}</style>
-    </div>
-  );
-}
+const publicPage = (el) => <Suspense fallback={<RouteFallback fullPage />}>{el}</Suspense>;
 
 function LegacyIssueListRedirect() {
   const { hasRole } = useAuth();
@@ -248,30 +213,20 @@ function SuperAdminDashboardOnly({ children }) {
 
 const adminDashboard = (el) => <SuperAdminDashboardOnly>{el}</SuperAdminDashboardOnly>;
 
-function PayrollPermissionGate({ any = [], children }) {
-  const { perms, loading } = usePayrollPermissions();
-  if (loading) return null;
-  return any.some((p) => perms.includes(p)) ? children : <Navigate to="/" replace />;
-}
-const payrollGate = (permissions, el) => <PayrollPermissionGate any={permissions}>{el}</PayrollPermissionGate>;
-
-
-
-
 export default function App() {
   usePrefetchRoutes();
   return (
-    <>
+    <NavigationProvider>
     <BrandSync />
     <IdleSessionGuard />
-    <Suspense fallback={<RouteFallback />}>
+    <PageErrorBoundary resetKey="app">
     <Routes>
       <Route path="/login" element={<Login />} />
-      <Route path="/reset-password" element={<ResetPassword />} />
+      <Route path="/reset-password" element={publicPage(<ResetPassword />)} />
       {/* Public — QR-scannable asset details, viewable without login */}
-      <Route path="/a/:code" element={<PublicAsset />} />
+      <Route path="/a/:code" element={publicPage(<PublicAsset />)} />
       {/* Public — Fleet vehicle/trailer QR page (opaque token, masked info) */}
-      <Route path="/fleet/qr/:token" element={<FleetQrPage />} />
+      <Route path="/fleet/qr/:token" element={publicPage(<FleetQrPage />)} />
 
       <Route element={<ProtectedRoute><DashboardLayout /></ProtectedRoute>}>
         <Route index element={<Dashboard />} />
@@ -311,61 +266,6 @@ export default function App() {
         <Route path="companies" element={guardPermission('access.company.manage', <Companies />)} />
         <Route path="asset-categories" element={guardPermission('ict.asset.manage', <AssetCategories />)} />
         <Route path="activity" element={guardPermission('system.audit.view', <ActivityLog />)} />
-
-        {/* Human Resources (Module 15) */}
-        <Route path="hr/employees" element={<Employees />} />
-        <Route path="hr/employees/:id" element={<EmployeeDetail />} />
-        <Route path="hr/dashboard" element={guard('DEPARTMENT_MANAGER', <HrDashboard />)} />
-        <Route path="hr/onboarding" element={guard('ICT_TECHNICIAN', <Onboarding />)} />
-        <Route path="hr/offboarding" element={guard('ICT_TECHNICIAN', <Offboarding />)} />
-        <Route path="hr/organization" element={guard('ICT_ADMIN', <Organization />)} />
-
-        {/* Leave (Module 16) */}
-        <Route path="leave/my" element={<MyLeave />} />
-        <Route path="leave/approvals" element={guard('DEPARTMENT_MANAGER', <LeaveApprovals />)} />
-        <Route path="leave/calendar" element={<TeamCalendar />} />
-        <Route path="leave/reports" element={guard('DEPARTMENT_MANAGER', <LeaveReports />)} />
-        <Route path="leave/config" element={guard('ICT_ADMIN', <LeaveConfig />)} />
-
-        {/* Payroll (Module 17). Real access is enforced server-side via grants;
-            the role guard here is only a visibility proxy for the sidebar. */}
-        <Route path="payroll/payslips" element={<MyPayslips />} />
-        <Route path="payroll" element={adminDashboard(guard('DEPARTMENT_MANAGER', <PayrollDashboard />))} />
-        <Route path="payroll/runs" element={payrollGate(['payroll.run.review','payroll.run.create'], <PayrollRuns />)} />
-        <Route path="payroll/runs/:id" element={payrollGate(['payroll.run.review'], <PayrollRunDetail />)} />
-        <Route path="payroll/salary" element={payrollGate(['payroll.salary.view','payroll.salary.manage'], <SalaryStructures />)} />
-        <Route path="payroll/loans" element={payrollGate(['payroll.salary.view','payroll.salary.manage'], <LoansAdvances />)} />
-        <Route path="payroll/driver-trips" element={payrollGate(['payroll.driverinput.manage','payroll.tripinput.approve'], <DriverTrips />)} />
-        <Route path="payroll/statutory" element={payrollGate(['payroll.statutorystatement.generate','payroll.bank.view','payroll.statutory.configure'], <StatutoryBank />)} />
-        {/* Salary Advance & Employee Loan (Module 18). Self-service is open to all
-            staff; approval/config/management screens are gated server-side by permission. */}
-        <Route path="advances" element={<MyAdvances />} />
-        <Route path="advances/approvals" element={<AdvanceApprovals />} />
-        <Route path="advances/policy" element={guard('DEPARTMENT_MANAGER', <AdvancePolicy />)} />
-        <Route path="loans" element={<MyLoans />} />
-        <Route path="management/dashboard" element={adminDashboard(guard('DEPARTMENT_MANAGER', <ExecutiveDashboard />))} />
-        {/* Attendance, Shift, Timesheet & Overtime (Module 19). Self-service open to
-            all staff; team/HR/config screens gated server-side by permission. */}
-        <Route path="attendance" element={<MyAttendance />} />
-        <Route path="attendance/team" element={guard('DEPARTMENT_MANAGER', <TeamAttendance />)} />
-        <Route path="attendance/dashboard" element={adminDashboard(guard('DEPARTMENT_MANAGER', <AttendanceDashboard />))} />
-        <Route path="attendance/config" element={guard('ICT_ADMIN', <ShiftConfig />)} />
-        <Route path="payroll/config" element={payrollGate(['payroll.configure'], <PayrollConfig />)} />
-        <Route path="payroll/access" element={guard('ICT_ADMIN', <PayrollAccess />)} />
-
-        {/* Treasury — grant-based; pages + server enforce real permissions. */}
-        <Route path="treasury" element={adminDashboard(<TreasuryDashboard />)} />
-        <Route path="treasury/queue" element={<PaymentQueue />} />
-        <Route path="treasury/payments" element={<PaymentRequests />} />
-        <Route path="treasury/payments/:id" element={<PaymentDetail />} />
-        <Route path="treasury/payroll-queue" element={<PayrollQueue />} />
-        <Route path="treasury/batches" element={<PaymentBatches />} />
-        <Route path="treasury/cash-flow" element={<CashFlow />} />
-        <Route path="treasury/reconciliation" element={<Reconciliation />} />
-        <Route path="treasury/petty-cash" element={<PettyCash />} />
-        <Route path="treasury/beneficiaries" element={<Beneficiaries />} />
-        <Route path="treasury/bank-accounts" element={<BankAccounts />} />
-        <Route path="treasury/access" element={<TreasuryAccess />} />
 
         {/* Fleet & Transport — pages self-gate by fleet permission; API enforces */}
         <Route path="fleet" element={adminDashboard(<FleetDashboard />)} />
@@ -468,7 +368,7 @@ export default function App() {
 
       <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>
-    </Suspense>
-    </>
+    </PageErrorBoundary>
+    </NavigationProvider>
   );
 }

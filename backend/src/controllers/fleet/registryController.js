@@ -476,6 +476,80 @@ async function decorateDriver(d) {
   };
 }
 
+async function decorateDriverList(rows) {
+  if (!rows.length) return [];
+  const employeeIds = [...new Set(rows.map((d) => d.employeeId).filter(Boolean))];
+  const vehicleIds = [...new Set(rows.map((d) => d.assignedVehicleId).filter(Boolean))];
+  const coordinatorIds = [...new Set(rows.map((d) => d.assignedCoordinatorId).filter(Boolean))];
+  const driverIds = rows.map((d) => d.id);
+  const [employees, vehicles, coordinators, restrictions, issued] = await Promise.all([
+    employeeIds.length ? prisma.employee.findMany({
+      where: { id: { in: employeeIds } },
+      select: { id: true, firstName: true, lastName: true, employeeNo: true, personalPhone: true, departmentId: true, profilePhotoUrl: true, user: { select: { id: true, username: true, email: true, role: true, isActive: true, mustChangePassword: true } } },
+    }) : [],
+    vehicleIds.length ? prisma.vehicle.findMany({ where: { id: { in: vehicleIds } }, select: { id: true, registrationNumber: true, status: true } }) : [],
+    coordinatorIds.length ? prisma.employee.findMany({
+      where: { id: { in: coordinatorIds } },
+      select: { id: true, firstName: true, lastName: true, employeeNo: true, personalPhone: true, userId: true },
+    }) : [],
+    prisma.driverStatusHistory.findMany({
+      where: { driverId: { in: driverIds }, resolvedAt: null, newStatus: { in: ['SUSPENDED', 'MEDICAL_RESTRICTION', 'LICENCE_EXPIRED', 'INACTIVE'] } },
+      orderBy: { createdAt: 'desc' },
+    }).catch(() => []),
+    prisma.workshopStockRequest.groupBy({
+      by: ['driverId'],
+      where: { driverId: { in: driverIds }, status: { in: ['PARTIALLY_FULFILLED', 'FULFILLED'] } },
+      _sum: { quantityIssued: true },
+    }).catch(() => []),
+  ]);
+  const empById = new Map(employees.map((e) => [e.id, e]));
+  const vehicleById = new Map(vehicles.map((v) => [v.id, v]));
+  const coordById = new Map(coordinators.map((c) => [c.id, c]));
+  const restrictionByDriver = new Map();
+  for (const row of restrictions) {
+    if (!restrictionByDriver.has(row.driverId)) restrictionByDriver.set(row.driverId, row);
+  }
+  const issuedByDriver = new Map((issued || []).map((row) => [row.driverId, Number(row._sum?.quantityIssued || 0)]));
+  return rows.map((d) => {
+    const emp = d.employeeId ? empById.get(d.employeeId) || null : null;
+    const issuedCount = issuedByDriver.get(d.id) || 0;
+    return {
+      ...d,
+      employee: emp,
+      assignedVehicle: d.assignedVehicleId ? vehicleById.get(d.assignedVehicleId) || null : null,
+      coordinator: d.assignedCoordinatorId ? coordById.get(d.assignedCoordinatorId) || null : null,
+      statusHistory: [],
+      workshopAssignments: issuedCount ? [{ quantityIssued: issuedCount }] : [],
+      activeRestriction: restrictionByDriver.get(d.id) || null,
+      displayName: d.operationalName || (emp ? `${emp.firstName} ${emp.lastName}` : d.externalName),
+      displayPhone: d.operationalPhone || emp?.personalPhone || d.externalPhone || null,
+      profilePhotoUrl: d.profilePhotoUrl || emp?.profilePhotoUrl || null,
+    };
+  });
+}
+
+export const listDriverEmployeeCandidates = asyncHandler(async (req, res) => {
+  const scope = await fleetScopeWhere(req.user, req.actingCompanyId);
+  const linked = await prisma.driverProfile.findMany({
+    where: { ...scope, deletedAt: null, employeeId: { not: null } },
+    select: { employeeId: true },
+  });
+  const linkedIds = linked.map((d) => d.employeeId).filter(Boolean);
+  const rows = await prisma.employee.findMany({
+    where: {
+      ...scope,
+      deletedAt: null,
+      status: 'ACTIVE',
+      staffType: 'DRIVER',
+      ...(linkedIds.length ? { id: { notIn: linkedIds } } : {}),
+    },
+    select: { id: true, firstName: true, lastName: true, employeeNo: true },
+    orderBy: [{ firstName: 'asc' }, { lastName: 'asc' }],
+    take: 500,
+  });
+  res.json({ success: true, data: rows });
+});
+
 export const listDrivers = asyncHandler(async (req, res) => {
   const scope = await fleetScopeWhere(req.user, req.actingCompanyId);
   const where = { ...scope, deletedAt: null };
@@ -510,7 +584,7 @@ export const listDrivers = asyncHandler(async (req, res) => {
   const visibleRows = req.user.role === 'TRANSPORT_COORDINATOR'
     ? rows.filter((driver) => !driver.assignedVehicleId || !coordinatorOutgoingVehicleIds.has(driver.assignedVehicleId))
     : rows;
-  res.json({ success: true, data: await Promise.all(visibleRows.map(decorateDriver)) });
+  res.json({ success: true, data: await decorateDriverList(visibleRows) });
 });
 
 export const getDriver = asyncHandler(async (req, res) => {

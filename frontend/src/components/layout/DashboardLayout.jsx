@@ -1,11 +1,14 @@
-import { useState } from 'react';
-import { Navigate, Outlet, useLocation } from 'react-router-dom';
+import { Suspense, useState } from 'react';
+import { Outlet, useLocation } from 'react-router-dom';
 import { Box, Toolbar, useTheme } from '@mui/material';
 import Sidebar, { DRAWER_WIDTH, COLLAPSED_WIDTH } from './Sidebar.jsx';
 import Topbar from './Topbar.jsx';
 import { useNavigationExperience } from '../../utils/navigationExperience.js';
 import { useAuth } from '../../context/AuthContext.jsx';
 import { pathBlockedByModulePolicy } from '../../utils/moduleAccess.js';
+import PageErrorBoundary from '../../navigation/PageErrorBoundary.jsx';
+import RouteFallback from '../../navigation/RouteFallback.jsx';
+import AccessDenied from '../../navigation/AccessDenied.jsx';
 
 export default function DashboardLayout() {
   const theme = useTheme();
@@ -56,7 +59,15 @@ export default function DashboardLayout() {
       >
         <Toolbar />
         <Box sx={{ p: { xs: 2, md: 3 }, width: '100%', maxWidth: (t) => t.fleetops?.layout?.contentMaxWidth || 1760, mx: 'auto' }}>
-          {hiddenByModuleVisibility ? <Navigate to="/" replace /> : <Outlet />}
+          {hiddenByModuleVisibility ? (
+            <AccessDenied title="This module is switched off for your company." />
+          ) : (
+            <PageErrorBoundary resetKey={location.key}>
+              <Suspense fallback={<RouteFallback />}>
+                <Outlet />
+              </Suspense>
+            </PageErrorBoundary>
+          )}
         </Box>
       </Box>
     </Box>

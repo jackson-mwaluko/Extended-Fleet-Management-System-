@@ -40,7 +40,7 @@ export default function Finance() {
   const transition = async (kind, id, to) => {
     try { await api.post(`/fleet/${kind}/${id}/transition`, { to }); toast.success(pretty(to)); load(); } catch (e) { toast.error(e.response?.data?.message || 'Not allowed'); }
   };
-  const pay = async (kind, id) => { try { const { data } = await api.post(`/fleet/${kind}/${id}/pay`, {}); toast.success(data.data?.via === 'PAYROLL' ? 'Exported to payroll' : 'Sent to Treasury'); load(); } catch (e) { toast.error(e.response?.data?.message || 'Failed'); } };
+  const pay = async (kind, id) => { try { await api.post(`/fleet/${kind}/${id}/pay`, {}); toast.success('Marked as paid'); load(); } catch (e) { toast.error(e.response?.data?.message || 'Failed'); } };
 
   const ApprovalActions = ({ kind, row }) => (
     <Stack direction="row" spacing={0.5} justifyContent="flex-end" flexWrap="wrap">

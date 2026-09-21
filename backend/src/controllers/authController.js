@@ -9,7 +9,6 @@ import { sendEmail } from '../services/email.service.js';
 import logger from '../config/logger.js';
 import { env } from '../config/env.js';
 import { permissionsForRole } from '../config/permissions.js';
-import { treasuryPermissionsForUser } from '../utils/treasuryAccess.js';
 import { fleetPermissionsForUser } from '../utils/fleetAccess.js';
 import { resolveUserPermissions, resolveCompanyAccess } from '../services/access/permissions.service.js';
 import { listAuthorities } from '../services/access/authority.service.js';
@@ -239,8 +238,7 @@ export const me = asyncHandler(async (req, res) => {
     // the database is remote (~145ms per round trip), so running any of them in
     // sequence is directly felt at sign-in. One wave, not three.
     // Dynamic RBAC (Phase 1): unified permission set, company access, authorities.
-    const [treasuryPermissions, fleetPermissions, permsSet, companyAccess, authorities] = await Promise.all([
-      treasuryPermissionsForUser(user),
+    const [fleetPermissions, permsSet, companyAccess, authorities] = await Promise.all([
       fleetPermissionsForUser(user),
       resolveUserPermissions(user.id, req.actingCompanyId || user.companyId),
       resolveCompanyAccess(user.id),
@@ -248,7 +246,7 @@ export const me = asyncHandler(async (req, res) => {
     ]);
     return {
       ...publicUser(user),
-      hrPermissions: permissionsForRole(user.role), treasuryPermissions, fleetPermissions,
+      hrPermissions: permissionsForRole(user.role), fleetPermissions,
       permissions: [...permsSet],
       companyAccess,
       authorities: authorities.map((a) => ({ companyId: a.companyId, authorityType: a.authorityType, status: a.assignmentStatus, effectiveFrom: a.effectiveFrom, effectiveTo: a.effectiveTo })),

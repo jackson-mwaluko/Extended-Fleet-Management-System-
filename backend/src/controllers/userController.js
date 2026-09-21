@@ -80,9 +80,27 @@ async function attachDriverSummaries(users) {
   });
 }
 
-// GET /api/users — list with optional search + role filter (no secrets)
+async function reserveDriverUserIds() {
+  const profiles = await prisma.driverProfile.findMany({
+    where: { deletedAt: null, category: 'RESERVE', employeeId: { not: null } },
+    select: { employeeId: true },
+  });
+  const employeeIds = profiles.map((p) => p.employeeId).filter(Boolean);
+  if (!employeeIds.length) return [];
+  const employees = await prisma.employee.findMany({
+    where: { id: { in: employeeIds }, userId: { not: null }, deletedAt: null },
+    select: { userId: true },
+  });
+  return employees.map((e) => e.userId).filter(Boolean);
+}
+
+// GET /api/users — list with optional search + role/kind filter (no secrets)
 export const listUsers = asyncHandler(async (req, res) => {
   const { search, role } = req.query;
+  const kind = String(req.query.kind || '').toLowerCase();
+  const paginated = req.query.page != null && req.query.page !== '';
+  const page = Math.max(1, parseInt(req.query.page, 10) || 1);
+  const limit = Math.min(paginated ? 100 : 5000, Math.max(1, parseInt(req.query.limit, 10) || (paginated ? 50 : 2000)));
   // Scope: an admin sees users whose primary company is one they can access.
   // All-companies / super admin see everyone (including users with no company).
   const scope = await companyScopeWhere(req.user, 'companyId', req.actingCompanyId);
@@ -90,28 +108,60 @@ export const listUsers = asyncHandler(async (req, res) => {
   // so a role-name search has to be matched against the known enum values in JS
   // first, then passed to Prisma as an `in` list (e.g. "sheq" -> SHEQ_OFFICER, SHEQ_MANAGER).
   const matchingRoles = search ? ROLES.filter((r) => r.includes(search.trim().toUpperCase().replace(/\s+/g, '_'))) : [];
-  const users = await prisma.user.findMany({
-    where: {
-      ...scope,
-      ...(role && { role }),
-      ...(search && {
-        OR: [
-          { firstName: { contains: search, mode: 'insensitive' } },
-          { lastName: { contains: search, mode: 'insensitive' } },
-          { email: { contains: search, mode: 'insensitive' } },
-          { jobTitle: { contains: search, mode: 'insensitive' } },
-          { phone: { contains: search, mode: 'insensitive' } },
-          ...(matchingRoles.length ? [{ role: { in: matchingRoles } }] : []),
-          { department: { is: { name: { contains: search, mode: 'insensitive' } } } },
-          { company: { is: { name: { contains: search, mode: 'insensitive' } } } },
-          { company: { is: { shortName: { contains: search, mode: 'insensitive' } } } },
-        ],
-      }),
+  const searchWhere = search ? {
+    OR: [
+      { firstName: { contains: search, mode: 'insensitive' } },
+      { lastName: { contains: search, mode: 'insensitive' } },
+      { email: { contains: search, mode: 'insensitive' } },
+      { jobTitle: { contains: search, mode: 'insensitive' } },
+      { phone: { contains: search, mode: 'insensitive' } },
+      ...(matchingRoles.length ? [{ role: { in: matchingRoles } }] : []),
+      { department: { is: { name: { contains: search, mode: 'insensitive' } } } },
+      { company: { is: { name: { contains: search, mode: 'insensitive' } } } },
+      { company: { is: { shortName: { contains: search, mode: 'insensitive' } } } },
+    ],
+  } : {};
+
+  const reserveIds = (kind === 'drivers' || kind === 'reserve' || req.query.counts) ? await reserveDriverUserIds() : [];
+  const kindWhere = kind === 'staff'
+    ? { role: { not: 'DRIVER' } }
+    : kind === 'drivers'
+      ? { role: 'DRIVER', ...(reserveIds.length ? { id: { notIn: reserveIds } } : {}) }
+      : kind === 'reserve'
+        ? { role: 'DRIVER', id: { in: reserveIds.length ? reserveIds : ['__none__'] } }
+        : {};
+
+  const where = {
+    ...scope,
+    ...(role && { role }),
+    ...kindWhere,
+    ...searchWhere,
+  };
+
+  const [total, users, staffCount, driverCount, reserveCount] = await Promise.all([
+    prisma.user.count({ where }),
+    prisma.user.findMany({
+      where,
+      select: SAFE_SELECT,
+      orderBy: { createdAt: 'desc' },
+      skip: (page - 1) * limit,
+      take: limit,
+    }),
+    req.query.counts ? prisma.user.count({ where: { ...scope, role: { not: 'DRIVER' } } }) : Promise.resolve(null),
+    req.query.counts ? prisma.user.count({ where: { ...scope, role: 'DRIVER', ...(reserveIds.length ? { id: { notIn: reserveIds } } : {}) } }) : Promise.resolve(null),
+    req.query.counts ? prisma.user.count({ where: { ...scope, role: 'DRIVER', id: { in: reserveIds.length ? reserveIds : ['__none__'] } } }) : Promise.resolve(null),
+  ]);
+
+  res.json({
+    success: true,
+    data: await attachDriverSummaries(users),
+    meta: {
+      total,
+      page,
+      limit,
+      ...(req.query.counts ? { counts: { staff: staffCount, drivers: driverCount, reserve: reserveCount } } : {}),
     },
-    select: SAFE_SELECT,
-    orderBy: { createdAt: 'desc' },
   });
-  res.json({ success: true, data: await attachDriverSummaries(users) });
 });
 
 function pickRowField(row, ...keys) {

@@ -3,7 +3,7 @@ import prisma from '../../config/prisma.js';
 import ApiError from '../../utils/ApiError.js';
 import { FLEET_ROLE_BUNDLES } from '../../config/fleetPermissions.js';
 import { assertCoordinatorCapacity } from './capacity.service.js';
-import { nextEmployeeNo } from '../hr.service.js';
+import { nextEmployeeNo } from './employeeReference.service.js';
 
 export const FLEET_LOGIN_ROLES = new Set(['DRIVER', 'TRANSPORT_COORDINATOR', 'TRANSPORT_MANAGER', 'OPERATIONS_MANAGER']);
 

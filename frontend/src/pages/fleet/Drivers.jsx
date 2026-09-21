@@ -72,7 +72,7 @@ export default function Drivers() {
   const loadLookups = async (withEmployees = false) => {
     const safe = (url) => api.get(url).then((r) => r.data.data || []).catch(() => []);
     const calls = [safe('/fleet/staff/coordinators'), safe('/fleet/vehicles')];
-    if (withEmployees) calls.push(safe('/hr/employees?limit=500'));
+    if (withEmployees) calls.push(safe('/fleet/staff/driver-candidates'));
     const [coordinatorRows, vehicleRows, employeeRows = []] = await Promise.all(calls);
     setCoordinators(coordinatorRows);
     setVehicles(vehicleRows);
@@ -99,7 +99,14 @@ export default function Drivers() {
     api.get(`/operations/prechecks/driver/${row.id}`, { _silent: true }).then(r => setAssignmentCheck(r.data?.data || null)).catch(() => setAssignmentCheck(null));
   };
 
-  const openDetails = (row) => { setSelected(row); setDialog('details'); };
+  const openDetails = async (row) => {
+    setSelected(row);
+    setDialog('details');
+    try {
+      const { data } = await api.get(`/fleet/drivers/${row.id}`, { _silent: true });
+      if (data?.data) setSelected(data.data);
+    } catch { /* keep the list row until the detail payload arrives */ }
+  };
   const openStatus = (row, status = 'SUSPENDED') => {
     setSelected(row);
     setStatusForm({ status, reason: '', progressNote: '', effectiveFrom: new Date().toISOString().slice(0, 10), effectiveTo: '' });
@@ -265,7 +272,7 @@ export default function Drivers() {
     /></Card>
 
     <Dialog open={dialog === 'create'} onClose={() => setDialog(null)} maxWidth="sm" fullWidth>
-      <DialogTitle>Add Driver Profile</DialogTitle><DialogContent dividers><Alert severity="info" sx={{ mb: 2 }}>For new employees, create them in HR with Staff Type = Driver. This form is for existing or authorised external drivers.</Alert><Grid container spacing={2}>
+      <DialogTitle>Add Driver Profile</DialogTitle><DialogContent dividers><Alert severity="info" sx={{ mb: 2 }}>Link an existing driver employee record or register an authorised external driver.</Alert><Grid container spacing={2}>
         <Grid item xs={12}><TextField select fullWidth size="small" label="Link to employee" value={employees.some((e) => e.id === form.employeeId) ? form.employeeId : ''} onChange={(e) => setForm((f) => ({ ...f, employeeId: e.target.value }))}><MenuItem value="">— external driver —</MenuItem>{employees.map((e) => <MenuItem key={e.id} value={e.id}>{e.firstName} {e.lastName} ({e.employeeNo})</MenuItem>)}</TextField></Grid>
         {!form.employeeId && <Grid item xs={12}><TextField fullWidth size="small" label="External driver name" value={form.externalName} onChange={(e) => setForm((f) => ({ ...f, externalName: e.target.value }))} /></Grid>}
         <Grid item xs={6}><TextField fullWidth size="small" label="Licence number" value={form.licenceNumber} onChange={(e) => setForm((f) => ({ ...f, licenceNumber: e.target.value }))} /></Grid>

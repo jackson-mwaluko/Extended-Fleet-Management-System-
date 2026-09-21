@@ -1,6 +1,6 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
-import { Alert, Avatar, Box, Button, Card, CardContent, Chip, CircularProgress, Divider, Grid, LinearProgress, Stack, Tab, Tabs, Typography, Dialog, DialogTitle, DialogContent, DialogActions, FormControl, InputLabel, Select, MenuItem, TextField, IconButton, Tooltip } from '@mui/material';
+import { Alert, Avatar, Box, Button, Card, CardContent, Chip, CircularProgress, Divider, Grid, LinearProgress, Skeleton, Stack, Tab, Tabs, Typography, Dialog, DialogTitle, DialogContent, DialogActions, FormControl, InputLabel, Select, MenuItem, TextField, IconButton, Tooltip } from '@mui/material';
 import LocalShippingIcon from '@mui/icons-material/LocalShippingOutlined';
 import BuildIcon from '@mui/icons-material/BuildOutlined';
 import HealthAndSafetyIcon from '@mui/icons-material/HealthAndSafetyOutlined';
@@ -11,6 +11,7 @@ import PersonIcon from '@mui/icons-material/PersonOutline';
 import AddLinkIcon from '@mui/icons-material/AddLinkOutlined';
 import LinkOffIcon from '@mui/icons-material/LinkOffOutlined';
 import { api } from '../../api/client.js';
+import { useApiData } from '../../api/useApiData.js';
 
 import { useAuth } from '../../context/AuthContext.jsx';
 import { useFleetPermissions } from '../../utils/fleetPermissions.js';
@@ -18,7 +19,10 @@ import { useToast } from '../../context/ToastContext.jsx';
 import OperationalThread from '../../components/operations/OperationalThread.jsx';
 import { useI18n } from '../../context/I18nContext.jsx';
 import { fleetDriverCode, fleetDriverText } from '../../i18n/fleetDriverCopy.js';
-import { pageSx, PageHero } from './_ui.jsx';
+import { pageSx, softCard } from './_ui.jsx';
+import { useDelayedLoading } from '../../components/common/pageLoad.jsx';
+import { alpha } from '@mui/material/styles';
+import OpenInNewIcon from '@mui/icons-material/OpenInNewOutlined';
 
 const statusColor = (s) => s === 'READY' ? 'success' : s === 'WARNING' ? 'warning' : 'error';
 const money = (v) => `TZS ${Number(v || 0).toLocaleString()}`;
@@ -26,12 +30,12 @@ const dt = (v, lang='en') => v ? new Date(v).toLocaleString(lang === 'sw' ? 'sw-
 const name = (x) => x ? [x.firstName, x.middleName, x.lastName].filter(Boolean).join(' ') : '—';
 
 export default function Vehicle360() {
-  const { id } = useParams(); const navigate = useNavigate(); const { user } = useAuth(); const { can } = useFleetPermissions(); const { toast } = useToast(); const { lang, tStatus } = useI18n(); const L=(text)=>fleetDriverText(lang,text); const C=(code)=>fleetDriverCode(lang,code,String(code||'').replace(/_/g,' '));
-  const [data, setData] = useState(null); const [error, setError] = useState(''); const [tab, setTab] = useState(0);
+  const { id } = useParams(); const navigate = useNavigate(); const auth = useAuth(); const user = auth?.user; const { can } = useFleetPermissions(user); const { toast } = useToast(); const { lang, tStatus } = useI18n(); const L=(text)=>fleetDriverText(lang,text); const C=(code)=>fleetDriverCode(lang,code,String(code||'').replace(/_/g,' '));
+  const { data, loading, error, refresh } = useApiData(`/fleet/vehicles/${id}/360`);
+  const [tab, setTab] = useState(0);
   const [techDialog, setTechDialog] = useState(false); const [catalog, setCatalog] = useState([]); const [techForm, setTechForm] = useState({ assetId: '', role: 'GPS_TRACKER', status: 'ONLINE', lastTelemetryAt: '' }); const [techBusy, setTechBusy] = useState(false);
+  const showSkeleton = useDelayedLoading(loading && !data, 280);
   const canManageTechnology = ['SUPER_ADMIN', 'ICT_ADMIN'].includes(user?.role) || can('fleet.technology.manage');
-  const load = () => api.get(`/fleet/vehicles/${id}/360`).then(r => { setData(r.data?.data); setError(''); }).catch(e => setError(e.response?.data?.message || L('Unable to load Truck 360.')));
-  useEffect(() => { load(); }, [id]);
   const openTech = async () => {
     setTechBusy(true);
     try { const { data: r } = await api.get(`/fleet/vehicles/${id}/technology-catalog`, { _silent: true }); setCatalog(r.data || []); setTechDialog(true); }
@@ -39,26 +43,87 @@ export default function Vehicle360() {
   };
   const linkTech = async () => {
     if (!techForm.assetId) return; setTechBusy(true);
-    try { await api.post(`/fleet/vehicles/${id}/technology/${techForm.assetId}/link`, { fleetTechnologyRole: techForm.role, technologyStatus: techForm.status, lastTelemetryAt: techForm.lastTelemetryAt || null }, { _silent: true }); toast.success(L('ICT asset linked to truck')); setTechDialog(false); setTechForm({ assetId: '', role: 'GPS_TRACKER', status: 'ONLINE', lastTelemetryAt: '' }); await load(); }
+    try { await api.post(`/fleet/vehicles/${id}/technology/${techForm.assetId}/link`, { fleetTechnologyRole: techForm.role, technologyStatus: techForm.status, lastTelemetryAt: techForm.lastTelemetryAt || null }, { _silent: true }); toast.success(L('ICT asset linked to truck')); setTechDialog(false); setTechForm({ assetId: '', role: 'GPS_TRACKER', status: 'ONLINE', lastTelemetryAt: '' }); await refresh(); }
     catch (e) { toast.error(e.response?.data?.message || L('Could not link ICT asset')); } finally { setTechBusy(false); }
   };
-  const updateTech = async (assetId, patch) => { try { await api.patch(`/fleet/vehicles/${id}/technology/${assetId}`, patch, { _silent: true }); await load(); } catch (e) { toast.error(e.response?.data?.message || L('Could not update device')); } };
-  const unlinkTech = async (assetId) => { if (!window.confirm(L('Unlink this ICT asset from the truck?'))) return; try { await api.delete(`/fleet/vehicles/${id}/technology/${assetId}/link`, { _silent: true }); toast.success(L('ICT asset unlinked')); await load(); } catch (e) { toast.error(e.response?.data?.message || L('Could not unlink device')); } };
+  const updateTech = async (assetId, patch) => { try { await api.patch(`/fleet/vehicles/${id}/technology/${assetId}`, patch, { _silent: true }); await refresh(); } catch (e) { toast.error(e.response?.data?.message || L('Could not update device')); } };
+  const unlinkTech = async (assetId) => { if (!window.confirm(L('Unlink this ICT asset from the truck?'))) return; try { await api.delete(`/fleet/vehicles/${id}/technology/${assetId}/link`, { _silent: true }); toast.success(L('ICT asset unlinked')); await refresh(); } catch (e) { toast.error(e.response?.data?.message || L('Could not unlink device')); } };
   const sections = ['Overview', 'Readiness', 'Trip & Driver', 'Compliance', 'Workshop & Fuel', 'ICT Technology', 'Timeline'];
   const truckComplianceItems = useMemo(() => data?.compliance?.vehicle?.items || [], [data]);
   const trailerComplianceItems = useMemo(() => data?.compliance?.trailer?.items || [], [data]);
-  if (!data && !error) return <Box sx={{ py: 8, textAlign: 'center' }}><CircularProgress /></Box>;
-  if (error) return <Alert severity="error">{error}</Alert>;
+  if (loading && !data && !error) {
+    return showSkeleton ? (
+      <Box sx={pageSx}>
+        <Card sx={{ ...softCard, mb: 2 }}><CardContent><Skeleton variant="rounded" height={72} sx={{ borderRadius: 2 }} /></CardContent></Card>
+        <Stack spacing={1.5}>{Array.from({ length: 4 }).map((_, i) => <Skeleton key={i} variant="rounded" height={120} sx={{ borderRadius: 3 }} animation="wave" />)}</Stack>
+      </Box>
+    ) : null;
+  }
+  if (error && !data) {
+    return (
+      <Box sx={{ py: 6, textAlign: 'center' }}>
+        <Typography variant="h6" fontWeight={800} gutterBottom>Unable to load this page.</Typography>
+        <Typography color="text.secondary" sx={{ mb: 2 }}>{error}</Typography>
+        <Stack direction="row" spacing={1} justifyContent="center">
+          <Button variant="contained" onClick={() => refresh()}>Try again</Button>
+          <Button variant="outlined" onClick={() => window.location.reload()}>Reload page</Button>
+        </Stack>
+      </Box>
+    );
+  }
   const r = data.readiness || {}; const v = data.vehicle || {}; const driver = data.driver; const trip = data.activeTrip;
   return <Box sx={pageSx}>
-    <PageHero title={`${L('Truck 360')} — ${v.registrationNumber || ''}`} subtitle={L('One view of Fleet, Driver, Compliance, Workshop and SHEQ for this vehicle.')} action={<Button variant="outlined" onClick={()=>navigate(`/fleet/vehicles/${id}`)}>{L('Fleet record')}</Button>} />
-    <Card sx={{ mb: 2, overflow: 'hidden' }}><CardContent>
-      <Stack direction={{xs:'column',md:'row'}} spacing={2} alignItems={{md:'center'}}>
-        <Avatar src={v.primaryPhotoUrl || undefined} variant="rounded" sx={{width:72,height:72,bgcolor:'primary.main'}}><LocalShippingIcon/></Avatar>
-        <Box sx={{flex:1}}><Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap"><Typography variant="h5" fontWeight={900}>{v.registrationNumber}</Typography><Chip color={statusColor(r.status)} label={C(r.status || 'UNKNOWN')}/><Chip variant="outlined" label={`${L('Fleet')}: ${C(v.status)}`}/></Stack><Typography variant="body2" color="text.secondary">{v.make || ''} {v.model || ''} · {L('Odometer')} {Number(v.currentOdometer || 0).toLocaleString()} km</Typography></Box>
-        <Box sx={{minWidth:180}}><Stack direction="row" justifyContent="space-between"><Typography variant="caption">{L('Readiness')}</Typography><Typography variant="caption" fontWeight={800}>{r.score ?? 0}/100</Typography></Stack><LinearProgress variant="determinate" value={r.score || 0} sx={{height:8,borderRadius:5,mt:.5}}/></Box>
-      </Stack>
-    </CardContent></Card>
+    <Card sx={{ ...softCard, mb: 2 }}>
+      <CardContent sx={{ py: 1.35, px: { xs: 1.5, md: 2 }, '&:last-child': { pb: 1.35 } }}>
+        <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.25} alignItems={{ sm: 'center' }}>
+          <Stack direction="row" spacing={1.15} alignItems="center" sx={{ flex: 1, minWidth: 0 }}>
+            <Avatar
+              src={v.primaryPhotoUrl || undefined}
+              variant="rounded"
+              sx={{ width: 44, height: 44, bgcolor: 'primary.main', borderRadius: 2 }}
+            >
+              <LocalShippingIcon sx={{ fontSize: 22 }} />
+            </Avatar>
+            <Box sx={{ minWidth: 0 }}>
+              <Stack direction="row" spacing={0.65} alignItems="center" flexWrap="wrap" useFlexGap>
+                <Typography variant="subtitle1" fontWeight={900} letterSpacing="-0.02em" lineHeight={1.2}>
+                  {v.registrationNumber}
+                </Typography>
+                <Chip size="small" color={statusColor(r.status)} label={C(r.status || 'UNKNOWN')} sx={{ height: 22, fontWeight: 700 }} />
+                <Chip size="small" variant="outlined" label={`${L('Fleet')}: ${C(v.status)}`} sx={{ height: 22, fontWeight: 600 }} />
+              </Stack>
+              <Typography variant="caption" color="text.secondary" noWrap sx={{ display: 'block', mt: 0.15 }}>
+                {[v.make, v.model].filter(Boolean).join(' ') || L('Truck 360')}
+                {' · '}{L('Odometer')} {Number(v.currentOdometer || 0).toLocaleString()} km
+              </Typography>
+            </Box>
+          </Stack>
+          <Stack direction="row" spacing={1.25} alignItems="center" sx={{ width: { xs: '100%', sm: 'auto' } }}>
+            <Box sx={{ flex: 1, minWidth: { sm: 128 }, maxWidth: 160 }}>
+              <Stack direction="row" justifyContent="space-between" alignItems="baseline">
+                <Typography variant="caption" color="text.secondary" fontWeight={700}>{L('Readiness')}</Typography>
+                <Typography variant="caption" fontWeight={800}>{r.score ?? 0}/100</Typography>
+              </Stack>
+              <LinearProgress
+                variant="determinate"
+                value={r.score || 0}
+                color={statusColor(r.status)}
+                sx={{ height: 6, borderRadius: 4, mt: 0.35, bgcolor: (t) => alpha(t.palette.text.primary, 0.08) }}
+              />
+            </Box>
+            <Button
+              size="small"
+              variant="outlined"
+              endIcon={<OpenInNewIcon sx={{ fontSize: 16 }} />}
+              onClick={() => navigate(`/fleet/vehicles/${id}`)}
+              sx={{ borderRadius: 2, fontWeight: 700, whiteSpace: 'nowrap', flexShrink: 0 }}
+            >
+              {L('Fleet record')}
+            </Button>
+          </Stack>
+        </Stack>
+      </CardContent>
+    </Card>
     <Tabs value={tab} onChange={(_e,vv)=>setTab(vv)} variant="scrollable" scrollButtons="auto" sx={{ mb: 2 }}>{sections.map((x,i)=><Tab key={x} label={L(x)} value={i}/>)}</Tabs>
 
     {tab===0 && <Grid container spacing={2}>

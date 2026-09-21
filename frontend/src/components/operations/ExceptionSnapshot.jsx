@@ -1,4 +1,3 @@
-import { useEffect, useState } from 'react';
 import { Alert, Box, Button, Card, CardContent, Skeleton, Stack, Typography, alpha, useTheme } from '@mui/material';
 import { Bar, BarChart, Cell, ResponsiveContainer, Tooltip as ReTooltip, XAxis, YAxis } from 'recharts';
 import ArrowForwardIcon from '@mui/icons-material/ArrowForward';
@@ -7,15 +6,15 @@ import WarningIcon from '@mui/icons-material/WarningAmberOutlined';
 import ScheduleIcon from '@mui/icons-material/ScheduleOutlined';
 import HistoryIcon from '@mui/icons-material/HistoryOutlined';
 import { useNavigate } from 'react-router-dom';
-import { api } from '../../api/client.js';
+import { useApiData } from '../../api/useApiData.js';
 import { useI18n } from '../../context/I18nContext.jsx';
 import { fleetDriverText } from '../../i18n/fleetDriverCopy.js';
 import { MiniStatTile } from '../common/ui.jsx';
 
 export default function ExceptionSnapshot({ compact = false }) {
-  const navigate = useNavigate(); const theme = useTheme(); const [data, setData] = useState(null); const { lang } = useI18n();
-  useEffect(() => { api.get('/operations/desk', { params: { touch: 0 }, _silent: true }).then(r => setData(r.data?.data || {})).catch(() => setData({ summary: {} })); }, []);
-  if (!data) return <Skeleton variant="rounded" height={compact ? 62 : 150} sx={{ mb: 2.5, borderRadius: 4 }} />;
+  const navigate = useNavigate(); const theme = useTheme(); const { data, loading } = useApiData('/operations/desk'); const { lang } = useI18n();
+  if (loading && !data) return <Skeleton variant="rounded" height={compact ? 62 : 150} sx={{ mb: 2.5, borderRadius: 4 }} />;
+  if (!data) return null;
   const s = data.summary || {};
   const openDesk = () => navigate('/my-desk');
   const items = [

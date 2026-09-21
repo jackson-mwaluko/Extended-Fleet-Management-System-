@@ -4,7 +4,7 @@ import ApiError from '../../utils/ApiError.js';
 import { logActivity } from '../../utils/activity.js';
 import { fleetScopeWhere, canAccessFleetCompany } from '../../utils/fleetAccess.js';
 import { nextJobNumber, issuePart } from '../../services/fleet/workshop.service.js';
-import { pushToTreasury } from '../../services/fleet/payables.service.js';
+import { markPayablePaid } from '../../services/fleet/payables.service.js';
 import { resolveDriverProfileId } from '../../services/fleet/dailyUpdate.service.js';
 
 async function guard(req, companyId) {
@@ -111,7 +111,7 @@ export const addPart = asyncHandler(async (req, res) => {
   res.status(201).json({ success: true, data: part });
 });
 
-// Release a completed job back to service; optionally push supplier payment to Treasury.
+// Release a completed job back to service; optionally mark supplier payment paid in Fleet Finance.
 export const releaseJob = asyncHandler(async (req, res) => {
   const job = await prisma.workshopJob.findUnique({ where: { id: req.params.id } });
   if (!job) throw ApiError.notFound('Job not found');
@@ -122,7 +122,7 @@ export const releaseJob = asyncHandler(async (req, res) => {
   await prisma.vehicle.update({ where: { id: job.vehicleId }, data: { status: 'AVAILABLE' } }).catch(() => {});
   let payment = null;
   if (req.body.payVendor && job.vendorId && Number(job.totalCost) > 0 && job.approvalStatus === 'APPROVED' && !job.paymentRequestId) {
-    payment = await pushToTreasury({ model: 'workshopJob', record: job, sourceRecordType: 'WorkshopJob', description: `Workshop repair ${job.jobNumber}`, amount: job.totalCost, currency: job.currency }, req.user);
+    payment = await markPayablePaid({ model: 'workshopJob', record: { ...job, approvalStatus: 'APPROVED' } }, req.user);
   }
   await logActivity({ userId: req.user.id, action: 'UPDATE', entity: 'WorkshopJob', entityId: job.id, metadata: { released: true, payment: payment?.paymentRequestId }, ipAddress: req.ip });
   res.json({ success: true, data: { job: updated, payment } });

@@ -21,9 +21,10 @@ async function fetchFleetPermissions() {
   return inflight;
 }
 
-export function useFleetPermissions() {
-  const [perms, setPerms] = useState(cache || []);
-  const [loading, setLoading] = useState(!cache);
+export function useFleetPermissions(user = null) {
+  const bootstrap = Array.isArray(user?.fleetPermissions) ? user.fleetPermissions : [];
+  const [perms, setPerms] = useState(cache || bootstrap);
+  const [loading, setLoading] = useState(!cache && !bootstrap.length);
   const [error, setError] = useState(null);
 
   const reload = useCallback(async () => {
@@ -45,18 +46,27 @@ export function useFleetPermissions() {
   }, []);
 
   useEffect(() => {
+    if (bootstrap.length && !cache) {
+      setPerms(bootstrap);
+      setLoading(false);
+    }
+  }, [bootstrap]);
+
+  useEffect(() => {
     let alive = true;
     if (cache) { setPerms(cache); setLoading(false); return () => {}; }
+    if (bootstrap.length) { setLoading(false); return () => {}; }
     setLoading(true);
     fetchFleetPermissions()
       .then((list) => { if (alive) { setPerms(list); setError(null); } })
       .catch((e) => { if (alive) setError(e); })
       .finally(() => { if (alive) setLoading(false); });
     return () => { alive = false; };
-  }, []);
+  }, [bootstrap.length]);
 
-  const can = (key) => perms.includes(key);
-  const canAny = (...keys) => keys.some((k) => perms.includes(k));
+  const superFleet = user?.role === 'SUPER_ADMIN';
+  const can = (key) => superFleet || perms.includes(key);
+  const canAny = (...keys) => superFleet || keys.some((k) => perms.includes(k));
   return { perms, can, canAny, loading, error, reload };
 }
 

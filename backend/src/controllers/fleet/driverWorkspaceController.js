@@ -8,7 +8,7 @@ import { canCoordinatorOperateVehicle } from '../../services/fleet/responsibilit
 import { generateFleetTemporaryPassword, syncDriverUsernameFromVehicle } from '../../services/fleet/driverIdentity.service.js';
 import { notify } from '../../services/notification.service.js';
 import { assertCoordinatorCapacity } from '../../services/fleet/capacity.service.js';
-import { attachEmployeeUserToExternalDriver } from '../../services/hr/userProvisioning.service.js';
+import { attachEmployeeUserToExternalDriver } from '../../services/fleet/userProvisioning.service.js';
 
 async function ownEmployee(userId) {
   return prisma.employee.findFirst({

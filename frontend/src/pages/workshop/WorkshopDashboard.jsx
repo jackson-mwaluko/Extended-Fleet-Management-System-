@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Box, Button, Card, CardContent, Chip, Grid, Skeleton, Stack, Typography, useTheme } from '@mui/material';
+import { Box, Button, Card, CardContent, Chip, Grid, Stack, Typography, useTheme } from '@mui/material';
 import { alpha } from '@mui/material/styles';
 import BuildIcon from '@mui/icons-material/BuildOutlined';
 import PendingActionsIcon from '@mui/icons-material/PendingActionsOutlined';
@@ -14,6 +14,7 @@ import { useNavigate } from 'react-router-dom';
 import { api } from '../../api/client.js';
 import { pretty } from '../fleet/_shared.js';
 import { softCard, tooltipStyle } from '../fleet/_ui.jsx';
+import { StatTilesSkeleton, useDelayedLoading } from '../../components/common/pageLoad.jsx';
 import { WorkshopShell } from './_ui.jsx';
 
 const PIE = ['#6366f1', '#0ea5e9', '#22c55e', '#f59e0b', '#ef4444', '#8b5cf6', '#14b8a6'];
@@ -24,7 +25,7 @@ function Tile({ label, value, sub, icon: Icon, tone = 'primary', to, delay = 0 }
   return (
     <Card onClick={() => to && nav(to)} sx={{
       ...softCard, height: '100%', cursor: to ? 'pointer' : 'default', position: 'relative', overflow: 'hidden',
-      animation: 'fleetopsFadeUp .5s ease both', animationDelay: `${delay}ms`, transition: '.22s ease',
+      animation: 'fleetopsFadeUp .14s ease both', animationDelay: `${Math.min(delay, 80)}ms`, transition: '.18s ease',
       ...(to && { '&:hover': { transform: 'translateY(-5px)', boxShadow: (t) => `0 24px 45px -22px ${alpha(t.palette[tone].main, 0.6)}`, borderColor: (t) => alpha(t.palette[tone].main, 0.4) } }),
     }}>
       <Box sx={{ position: 'absolute', top: -30, right: -30, width: 92, height: 92, borderRadius: '50%', bgcolor: (t) => alpha(t.palette[tone].main, 0.1) }} />
@@ -51,16 +52,10 @@ export default function WorkshopDashboard() {
   const [loading, setLoading] = useState(true);
 
   useEffect(() => { api.get('/workshop/analytics').then(r => setD(r.data.data)).finally(() => setLoading(false)); }, []);
+  const showSkeleton = useDelayedLoading(loading && !d);
 
-  if (loading || !d) return (
-    <Box>
-      <Stack spacing={0.5} sx={{ mb: 2.5 }}><Skeleton variant="text" width={280} height={38} /><Skeleton variant="text" width={420} height={20} /></Stack>
-      <Grid container spacing={2}>{Array.from({ length: 8 }).map((_, i) => <Grid item xs={6} md={3} key={i}><Skeleton variant="rounded" height={124} sx={{ borderRadius: 4 }} /></Grid>)}</Grid>
-    </Box>
-  );
-
-  const k = d.kpis || {}, a = d.alerts || {}, m = d.maintenance || {};
-  const status = (d.byStatus || []).map(x => ({ name: pretty(x.status), value: x.count }));
+  const k = d?.kpis || {}, a = d?.alerts || {}, m = d?.maintenance || {};
+  const status = (d?.byStatus || []).map(x => ({ name: pretty(x.status), value: x.count }));
 
   return (
     <WorkshopShell
@@ -69,6 +64,10 @@ export default function WorkshopDashboard() {
       subtitle="Maintenance health and job flow."
       action={<Button onClick={() => nav('/workshop/issues')} endIcon={<ArrowForwardIcon />}>Open Workshop Queue</Button>}
     >
+      {showSkeleton ? (
+        <StatTilesSkeleton count={8} height={124} />
+      ) : (
+      <>
       {/* KPI tiles */}
       <Grid container spacing={2} sx={{ mb: 2.5 }}>
         <Grid item xs={6} md={3}><Tile label="Open Jobs" value={k.openJobs || 0} sub={`${k.totalJobs || 0} total`} icon={PendingActionsIcon} tone="warning" to="/workshop/issues" /></Grid>
@@ -165,6 +164,8 @@ export default function WorkshopDashboard() {
           </CardContent></Card>
         </Grid>
       </Grid>
+      </>
+      )}
     </WorkshopShell>
   );
 }

@@ -10,7 +10,7 @@ import { buildListWorkbook, sendWorkbook } from '../../utils/exporter.js';
 import { buildWordReport } from '../../utils/wordReport.js';
 import { loadBrand, fetchLogo } from '../../utils/companyBrand.js';
 import { drawPdfLetterhead, stampPdfFooters } from '../../utils/pdfLetterhead.js';
-import { buildTemplateWorkbook, parseSheetRows } from '../../services/hr/bulkImport.service.js';
+import { buildTemplateWorkbook, parseSheetRows } from '../../services/importWorkbook.service.js';
 import { normalizeFleetIdentifier, syncFleetAssetIdentity } from '../../services/fleet/assetIdentity.service.js';
 import {
   docStatus, verificationStatusOf, ensureDefaultRequirements, ensureDefaultComplianceTypes, buildComplianceAssetRows, buildComplianceDriverRows,

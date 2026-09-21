@@ -214,7 +214,7 @@ export default function Emergencies() {
 
               <Grid container spacing={1.5}>
                 <Grid item xs={12} sm={6} md={3}><InfoCard icon={LocalShippingIcon} label="Truck" value={detail.vehicle?.registrationNumber || '—'} hint={pretty(detail.vehicle?.status)} /></Grid>
-                <Grid item xs={12} sm={6} md={3}><InfoCard icon={PersonIcon} label="Driver" value={detail.driver?.displayName || '—'} hint={detail.driver?.phone} /></Grid>
+                <Grid item xs={12} sm={6} md={3}><InfoCard icon={PersonIcon} label="Driver" value={detail.driver?.displayName || '—'} hint={[detail.driver?.phone, detail.driver?.licenceNumber].filter(Boolean).join(' · ') || null} /></Grid>
                 <Grid item xs={12} sm={6} md={3}><InfoCard icon={RvHookupIcon} label="Trailer" value={detail.trailer?.registrationNumber || '—'} hint={pretty(detail.trailer?.trailerType)} /></Grid>
                 <Grid item xs={12} sm={6} md={3}><InfoCard icon={RouteIcon} label="Active trip" value={detail.activeTrip?.number || '—'} hint={detail.activeTrip ? `${detail.activeTrip.origin || '—'} → ${detail.activeTrip.destination || '—'}` : null} /></Grid>
               </Grid>
@@ -232,14 +232,27 @@ export default function Emergencies() {
                 </Grid>
                 <Grid item xs={12} md={6}>
                   <Card variant="outlined"><CardContent>
-                    <Typography variant="subtitle2" fontWeight={850} gutterBottom>Location</Typography>
-                    <DetailRow label="Reported GPS" value={detail.gpsLat != null ? `${detail.gpsLat}, ${detail.gpsLng}` : '—'} />
-                    <DetailRow label="Truck GPS" value={detail.lastLocation ? `${detail.lastLocation.gpsLat}, ${detail.lastLocation.gpsLng}` : '—'} />
+                    <Typography variant="subtitle2" fontWeight={850} gutterBottom>Assigned driver credentials</Typography>
+                    <DetailRow label="Driver" value={detail.driver?.displayName || '—'} />
+                    <DetailRow label="Employee no" value={detail.driver?.employee?.employeeNo || '—'} />
+                    <DetailRow label="Phone" value={detail.driver?.phone || '—'} />
+                    <DetailRow label="Licence" value={detail.driver?.licenceNumber ? `${detail.driver.licenceNumber}${detail.driver.licenceClass ? ` (${detail.driver.licenceClass})` : ''}` : '—'} />
+                    <DetailRow label="Email" value={detail.driver?.employee?.companyEmail || '—'} />
                     <DetailRow label="TC" value={detail.coordinator ? `${detail.coordinator.firstName} ${detail.coordinator.lastName}` : '—'} />
                     <DetailRow label="TC phone" value={detail.coordinator?.personalPhone || '—'} />
                   </CardContent></Card>
                 </Grid>
               </Grid>
+
+              {detail.gpsLat != null && detail.gpsLng != null && (
+                <Box sx={{ borderRadius: 2.5, overflow: 'hidden', border: '1px solid', borderColor: 'divider' }}>
+                  <Box sx={{ px: 1.5, py: 0.75, bgcolor: 'action.hover' }}>
+                    <Typography variant="subtitle2" fontWeight={850}>Reporter location (satellite)</Typography>
+                    <Typography variant="caption" color="text.secondary">{detail.gpsLat}, {detail.gpsLng}</Typography>
+                  </Box>
+                  <Box component="iframe" title="Reporter satellite map" src={`https://maps.google.com/maps?q=${detail.gpsLat},${detail.gpsLng}&t=k&z=18&output=embed`} sx={{ display: 'block', width: '100%', height: 220, border: 0 }} loading="lazy" />
+                </Box>
+              )}
 
               {Array.isArray(detail.photoKeys) && detail.photoKeys.length > 0 && (
                 <Box><Typography variant="subtitle2" fontWeight={850} gutterBottom>Evidence</Typography><Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>{detail.photoKeys.map((photo, index) => String(photo).startsWith('http') ? <Box key={photo} component="img" src={photo} alt={`Evidence ${index + 1}`} sx={{ width: 150, height: 110, objectFit: 'cover', borderRadius: 2, border: '1px solid', borderColor: 'divider' }} /> : <Chip key={`${photo}-${index}`} label={`Photo ${index + 1}`} />)}</Stack></Box>

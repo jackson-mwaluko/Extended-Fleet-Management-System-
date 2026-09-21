@@ -1,13 +1,23 @@
 import { createContext, useContext, useEffect, useState, useCallback } from 'react';
 import { api, setAccessToken, requestRefresh, saveRefreshToken, clearRefreshToken, applyDefaultActingCompany, setActingCompany, syncActingCompanyFocus } from '../api/client.js';
 import { clearFleetPermissionCache } from '../utils/fleetPermissions.js';
-import { clearTreasuryPermissionCache } from '../utils/treasuryPermissions.js';
-import { clearPayrollPermissionCache } from '../utils/payrollPermissions.js';
-import { clearApiCache, prefetchApi } from '../api/useApiData.js';
+import { clearApiCache } from '../api/useApiData.js';
+import { prefetchPriorityRoutes } from '../utils/prefetchRoute.js';
 
-const AuthContext = createContext(null);
-const DEFAULT_MODULE_VISIBILITY = { fleet: true, compliance: true, workshop: true, sheq: true, ict: true, peoplePayroll: true, treasury: true, governance: true };
-export const useAuth = () => useContext(AuthContext);
+const DEFAULT_MODULE_VISIBILITY = { fleet: true, compliance: true, workshop: true, sheq: true, ict: true, hr: false, treasury: false, governance: true };
+const EMPTY_AUTH = {
+  user: null,
+  loading: true,
+  login: async () => null,
+  logout: async () => {},
+  hasRole: () => false,
+  updateUser: () => {},
+  refreshUser: async () => null,
+  moduleVisibility: DEFAULT_MODULE_VISIBILITY,
+  refreshModuleVisibility: async () => DEFAULT_MODULE_VISIBILITY,
+};
+const AuthContext = createContext(EMPTY_AUTH);
+export const useAuth = () => useContext(AuthContext) ?? EMPTY_AUTH;
 
 const ROLE_RANK = {
   EMPLOYEE: 1, DRIVER: 1, DEPARTMENT_MANAGER: 2, SHEQ_OFFICER: 2, ICT_TECHNICIAN: 3, TREASURY: 3, TRANSPORT_COORDINATOR: 1, HR_MANAGER: 4, FINANCE_MANAGER: 4, FINANCE_ASSISTANT: 3, GENERAL_MANAGER: 4, SHEQ_MANAGER: 4, ICT_ADMIN: 4, TRANSPORT_MANAGER: 1, OPERATIONS_MANAGER: 1, GCFO: 5, GCEO: 5, SUPER_ADMIN: 6,
@@ -40,6 +50,7 @@ export function AuthProvider({ children }) {
         const me = await api.get('/auth/me', { _silent: true });
         applyDefaultActingCompany(me.data.data);
         setUser(me.data.data);
+        prefetchPriorityRoutes(me.data.data?.role);
         // Restore the usable session as soon as its identity is known. Company
         // validation and module visibility can settle in the background.
         void Promise.allSettled([syncActingCompanyFocus(), refreshModuleVisibility()]);
@@ -53,8 +64,6 @@ export function AuthProvider({ children }) {
 
   const login = useCallback(async (email, password) => {
     clearFleetPermissionCache();
-    clearTreasuryPermissionCache();
-    clearPayrollPermissionCache();
     // Nothing the previous session cached may survive into this one.
     clearApiCache();
     const { data } = await api.post('/auth/login', { email, identifier: email, password }, { _silent: true });
@@ -75,14 +84,7 @@ export function AuthProvider({ children }) {
     const focusRequest = syncActingCompanyFocus();
     const moduleRequest = refreshModuleVisibility();
     setUser(signedInUser);
-    const role = signedInUser?.role;
-    if (['SUPER_ADMIN', 'GCEO', 'GCFO', 'GENERAL_MANAGER'].includes(role)) {
-      void prefetchApi('/dashboard/executive');
-    } else if (role === 'TRANSPORT_COORDINATOR') {
-      void prefetchApi('/fleet/my-fleet');
-    } else if (role !== 'DRIVER') {
-      void prefetchApi('/dashboard/me');
-    }
+    prefetchPriorityRoutes(signedInUser?.role);
     void api.get('/auth/me', { _silent: true })
       .then((me) => {
         const completeUser = me.data?.data;
@@ -104,8 +106,6 @@ export function AuthProvider({ children }) {
     clearRefreshToken();
     setActingCompany(null);
     clearFleetPermissionCache();
-    clearTreasuryPermissionCache();
-    clearPayrollPermissionCache();
     clearApiCache();
     setUser(null);
     setModuleVisibility(DEFAULT_MODULE_VISIBILITY);

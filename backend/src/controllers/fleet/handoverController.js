@@ -203,9 +203,6 @@ export const restore = asyncHandler(async (req, res) => {
   res.json({ success: true, data });
 });
 
-export const fromLeave = asyncHandler(async (req, res) => {
-  if (!isManager(req.user) && req.user.role !== 'HR_MANAGER') throw ApiError.forbidden('Only Fleet management or HR can create leave-linked cover');
-  const handover = await createLeaveHandoverDraft(req.params.leaveRequestId, req.user.id);
-  if (!handover) throw ApiError.badRequest('The leave is not approved, does not belong to a TC, or there are no assigned trucks');
-  res.status(201).json({ success: true, data: handover });
+export const fromLeave = asyncHandler(async (_req, res) => {
+  res.status(410).json({ success: false, message: 'Leave-linked handovers removed with the HR module.' });
 });

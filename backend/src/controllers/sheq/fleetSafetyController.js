@@ -53,30 +53,67 @@ export const caseContext = asyncHandler(async (req, res) => {
   if (!report) throw ApiError.notFound('SHEQ case not found');
   if (!(await canAccessCompany(req.user, report.companyId))) throw ApiError.forbidden('No access to this company');
 
-  const [vehicle, driver, trip] = await Promise.all([
+  const [vehicle, driver, trip, emergencySource] = await Promise.all([
     report.relatedVehicleId ? prisma.vehicle.findUnique({ where: { id: report.relatedVehicleId } }).catch(() => null) : null,
     report.relatedDriverId ? prisma.driverProfile.findUnique({ where: { id: report.relatedDriverId } }).catch(() => null) : null,
     report.relatedTripId ? prisma.trip.findUnique({ where: { id: report.relatedTripId } }).catch(() => null) : null,
+    report.relatedIncidentType === 'EMERGENCY_REPORT' && report.relatedIncidentId
+      ? prisma.emergencyReport.findUnique({ where: { id: report.relatedIncidentId } }).catch(() => null)
+      : null,
   ]);
-  const actualDriver = driver || (trip?.driverId ? await prisma.driverProfile.findUnique({ where: { id: trip.driverId } }).catch(() => null) : null);
   const actualVehicle = vehicle || (trip?.vehicleId ? await prisma.vehicle.findUnique({ where: { id: trip.vehicleId } }).catch(() => null) : null);
-  const currentTrailerAssignment = !trip?.trailerId && actualVehicle?.id ? await prisma.vehicleTrailerAssignment.findFirst({ where: { vehicleId: actualVehicle.id, unassignedAt: null }, orderBy: { assignedAt: 'desc' }, select: { trailerId: true } }).catch(() => null) : null;
-  const contextTrailerId = trip?.trailerId || currentTrailerAssignment?.trailerId || null;
+  let actualDriver = driver || (trip?.driverId ? await prisma.driverProfile.findUnique({ where: { id: trip.driverId } }).catch(() => null) : null);
+  if (!actualDriver && actualVehicle?.assignedDriverId) {
+    actualDriver = await prisma.driverProfile.findUnique({ where: { id: actualVehicle.assignedDriverId } }).catch(() => null);
+  }
+  let actualTrip = trip;
+  if (!actualTrip && actualVehicle?.id) {
+    actualTrip = await prisma.trip.findFirst({
+      where: { vehicleId: actualVehicle.id, deletedAt: null, status: { notIn: ['COMPLETED', 'CANCELLED'] } },
+      orderBy: { updatedAt: 'desc' },
+    }).catch(() => null);
+  }
+  const currentTrailerAssignment = !actualTrip?.trailerId && actualVehicle?.id ? await prisma.vehicleTrailerAssignment.findFirst({ where: { vehicleId: actualVehicle.id, unassignedAt: null }, orderBy: { assignedAt: 'desc' }, select: { trailerId: true } }).catch(() => null) : null;
+  const contextTrailerId = actualTrip?.trailerId || currentTrailerAssignment?.trailerId || null;
   const [employee, trailer, coordinator, compliance, patrol, workshopJobs, priorCases] = await Promise.all([
-    actualDriver?.employeeId ? prisma.employee.findUnique({ where: { id: actualDriver.employeeId }, select: { id: true, firstName: true, middleName: true, lastName: true, personalPhone: true, companyEmail: true } }).catch(() => null) : null,
+    actualDriver?.employeeId ? prisma.employee.findUnique({ where: { id: actualDriver.employeeId }, select: { id: true, employeeNo: true, firstName: true, middleName: true, lastName: true, personalPhone: true, companyEmail: true } }).catch(() => null) : null,
     contextTrailerId ? prisma.trailer.findUnique({ where: { id: contextTrailerId } }).catch(() => null) : null,
-    trip?.coordinatorId ? prisma.employee.findUnique({ where: { id: trip.coordinatorId }, select: { id: true, firstName: true, middleName: true, lastName: true, personalPhone: true } }).catch(() => null) : null,
-    trip?.id ? prisma.tripCompliance.findUnique({ where: { tripId: trip.id }, include: { violations: { orderBy: { recordedAt: 'desc' } }, signOffs: { orderBy: { createdAt: 'asc' } } } }).catch(() => null) : null,
+    actualTrip?.coordinatorId ? prisma.employee.findUnique({ where: { id: actualTrip.coordinatorId }, select: { id: true, firstName: true, middleName: true, lastName: true, personalPhone: true } }).catch(() => null) : null,
+    actualTrip?.id ? prisma.tripCompliance.findUnique({ where: { tripId: actualTrip.id }, include: { violations: { orderBy: { recordedAt: 'desc' } }, signOffs: { orderBy: { createdAt: 'asc' } } } }).catch(() => null) : null,
     actualVehicle?.id ? prisma.roadPatrolInspection.findMany({ where: { vehicleId: actualVehicle.id }, orderBy: { createdAt: 'desc' }, take: 10 }).catch(() => []) : [],
     actualVehicle?.id ? prisma.workshopJob.findMany({ where: { vehicleId: actualVehicle.id }, orderBy: { createdAt: 'desc' }, take: 10 }).catch(() => []) : [],
     (actualVehicle?.id || actualDriver?.id) ? prisma.serviceReport.findMany({ where: { companyId: report.companyId, id: { not: report.id }, AND: [{ OR: [{ relatedVehicleId: actualVehicle?.id || '__none__' }, { relatedDriverId: actualDriver?.id || '__none__' }] }, { OR: [{ serviceArea: { in: ['SAFETY', 'HEALTH', 'ENVIRONMENT', 'QUALITY', 'SECURITY'] } }, { sheqLinked: true }] }] }, orderBy: { createdAt: 'desc' }, take: 10, select: { id: true, reportNumber: true, categoryLabel: true, severity: true, status: true, createdAt: true } }).catch(() => []) : [],
   ]);
 
+  const emergencyPhotos = emergencySource?.photoKeys
+    ? (Array.isArray(emergencySource.photoKeys) ? emergencySource.photoKeys : [emergencySource.photoKeys]).filter(Boolean)
+    : [];
+
   res.json({ success: true, data: {
     vehicle: actualVehicle,
-    driver: actualDriver ? { ...actualDriver, displayName: fullName(employee) || actualDriver.externalName, phone: employee?.personalPhone || actualDriver.externalPhone, employee } : null,
-    trip, trailer, coordinator: coordinator ? { ...coordinator, displayName: fullName(coordinator) } : null,
+    driver: actualDriver ? {
+      ...actualDriver,
+      displayName: fullName(employee) || actualDriver.externalName,
+      phone: employee?.personalPhone || actualDriver.externalPhone,
+      employee,
+    } : null,
+    trip: actualTrip,
+    trailer,
+    coordinator: coordinator ? { ...coordinator, displayName: fullName(coordinator) } : null,
     compliance, patrol, workshopJobs, priorCases,
+    emergencySource: emergencySource ? {
+      id: emergencySource.id,
+      reference: emergencySource.reference,
+      category: emergencySource.category,
+      description: emergencySource.description,
+      reporterName: emergencySource.reporterName,
+      reporterPhone: emergencySource.reporterPhone,
+      gpsLat: emergencySource.gpsLat,
+      gpsLng: emergencySource.gpsLng,
+      photoKeys: emergencyPhotos,
+      createdAt: emergencySource.createdAt,
+      qrToken: emergencySource.qrToken,
+    } : null,
   } });
 });
 

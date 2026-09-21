@@ -66,4 +66,22 @@ export const acknowledgeNotification = asyncHandler(async (req, res) => {
   res.json({ success: true, data: updated });
 });
 
-export default { streamNotifications, listNotifications, updateNotification, acknowledgeNotification };
+// POST /api/notifications/clear { mode?: 'read' | 'all' }
+// Removes dismissed alerts. Unacknowledged critical alerts are kept until acknowledged.
+export const clearNotifications = asyncHandler(async (req, res) => {
+  const mode = req.body?.mode === 'all' ? 'all' : 'read';
+  if (mode === 'read') {
+    await prisma.notification.deleteMany({ where: { userId: req.user.id, isRead: true } });
+  } else {
+    await prisma.notification.deleteMany({
+      where: {
+        userId: req.user.id,
+        NOT: { AND: [{ requiresAcknowledgement: true }, { acknowledgedAt: null }] },
+      },
+    });
+  }
+  const rows = await listVisibleNotifications(req.user, { limit: 100 });
+  res.json({ success: true, data: rows, meta: { cleared: true, remaining: rows.length } });
+});
+
+export default { streamNotifications, listNotifications, updateNotification, acknowledgeNotification, clearNotifications };

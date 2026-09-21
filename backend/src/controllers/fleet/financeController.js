@@ -3,7 +3,7 @@ import asyncHandler from '../../utils/asyncHandler.js';
 import ApiError from '../../utils/ApiError.js';
 import { logActivity } from '../../utils/activity.js';
 import { fleetScopeWhere, canAccessFleetCompany } from '../../utils/fleetAccess.js';
-import { assertTransition, pushToTreasury } from '../../services/fleet/payables.service.js';
+import { assertTransition, markPayablePaid } from '../../services/fleet/payables.service.js';
 import { resolveDriverProfileId } from '../../services/fleet/dailyUpdate.service.js';
 import { activeTemporaryAssignmentsForCoordinator, activeOutgoingAssignmentsForCoordinator, canCoordinatorOperateVehicle } from '../../services/fleet/responsibility.service.js';
 
@@ -105,18 +105,14 @@ export const transitionEarning = asyncHandler(async (req, res) => {
   res.json({ success: true, data: updated });
 });
 
-// Send an APPROVED earning to Treasury (idempotent; prevents duplicate payment).
+// Mark an APPROVED earning as paid locally.
 export const payEarning = asyncHandler(async (req, res) => {
   const row = await prisma.fleetEarning.findUnique({ where: { id: req.params.id } });
   if (!row) throw ApiError.notFound('Earning not found');
   await guard(req, row.companyId);
-  if (row.payVia === 'PAYROLL' || row.payVia === 'OFFCYCLE_PAYROLL') {
-    if (row.status !== 'APPROVED') throw ApiError.badRequest('Only an approved earning can be exported');
-    const updated = await prisma.fleetEarning.update({ where: { id: row.id }, data: { payrollExported: true, status: 'PAID' } });
-    return res.json({ success: true, data: { via: 'PAYROLL', earning: updated } });
-  }
-  const result = await pushToTreasury({ model: 'fleetEarning', record: row, sourceRecordType: 'FleetEarning', description: `Driver earning (${row.kind})`, amount: row.amount, driverId: row.driverId, currency: row.currency }, req.user);
-  await logActivity({ userId: req.user.id, action: 'UPDATE', entity: 'FleetEarning', entityId: row.id, metadata: { sentToTreasury: result.paymentRequestId }, ipAddress: req.ip });
+  if (row.status !== 'APPROVED' && row.status !== 'SENT_TO_TREASURY') throw ApiError.badRequest('Only an approved earning can be marked paid');
+  const result = await markPayablePaid({ model: 'fleetEarning', record: row }, req.user);
+  await logActivity({ userId: req.user.id, action: 'UPDATE', entity: 'FleetEarning', entityId: row.id, metadata: { paid: true }, ipAddress: req.ip });
   res.json({ success: true, data: result });
 });
 
@@ -182,8 +178,9 @@ export const payExpense = asyncHandler(async (req, res) => {
   const row = await prisma.tripExpense.findUnique({ where: { id: req.params.id } });
   if (!row) throw ApiError.notFound('Expense not found');
   await guard(req, row.companyId);
-  const result = await pushToTreasury({ model: 'tripExpense', record: row, sourceRecordType: 'TripExpense', description: `Trip expense (${row.category})`, amount: row.amount, currency: row.currency }, req.user);
-  await logActivity({ userId: req.user.id, action: 'UPDATE', entity: 'TripExpense', entityId: row.id, metadata: { sentToTreasury: result.paymentRequestId }, ipAddress: req.ip });
+  if (row.status !== 'APPROVED' && row.status !== 'SENT_TO_TREASURY') throw ApiError.badRequest('Only an approved expense can be marked paid');
+  const result = await markPayablePaid({ model: 'tripExpense', record: row }, req.user);
+  await logActivity({ userId: req.user.id, action: 'UPDATE', entity: 'TripExpense', entityId: row.id, metadata: { paid: true }, ipAddress: req.ip });
   res.json({ success: true, data: result });
 });
 
@@ -267,15 +264,7 @@ export const transitionFine = asyncHandler(async (req, res) => {
     } else if (stage === 'MANAGER_APPROVED') {
       if (!isFinalApprover) throw ApiError.forbidden('Final approval is done by the General Manager');
       data.approvalStatus = 'SENT_TO_TREASURY'; data.gmApprovedById = req.user.id; data.status = 'CONFIRMED';
-      if (!row.paymentRequestId) {
-        const { createFromSource } = await import('../../services/treasury/integration.service.js');
-        const { request } = await createFromSource({
-          companyId: row.companyId, sourceModule: 'FLEET', sourceRecordType: 'Fine', sourceRecordId: row.id,
-          idempotencyKey: `FLEET-Fine-${row.id}`, amount: row.amount, currency: row.currency,
-          description: `Traffic fine ${row.controlNumber || row.reference || ''}`.trim(), beneficiaryType: 'GOVERNMENT_AUTHORITY',
-        }, req.user, { skipApproval: true });
-        data.paymentRequestId = request.id;
-      }
+      data.paymentRequestId = null;
     } else {
       throw ApiError.badRequest(`A fine at stage ${stage} cannot be approved`);
     }

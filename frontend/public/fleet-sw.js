@@ -10,7 +10,7 @@
  * the real, working pipeline; a production PWA still needs an HTTPS deployment
  * and, for live GPS, a device/telematics feed calling POST /api/fleet/tracking/ping.
  */
-const CACHE = 'fleetops-fleet-v28';
+const CACHE = 'fleetops-fleet-v30';
 const APP_SHELL = ['/', '/index.html', '/favicon.svg', '/manifest.webmanifest'];
 
 self.addEventListener('install', (event) => {
@@ -82,14 +82,60 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // GET: network-first for API, cache-first for the app shell / static assets.
+  // GET: network-first for API. Hashed JS/CSS must NEVER fall back to
+  // index.html — that used to execute HTML as a module and white-screen the app
+  // until a manual refresh. Document navigations keep an offline HTML shell.
   if (request.method === 'GET') {
     if (url.pathname.startsWith('/api/')) {
       event.respondWith(fetch(request).catch(() => caches.match(request)));
-    } else {
-      event.respondWith(caches.match(request).then((cached) => cached || fetch(request).then((resp) => {
-        const copy = resp.clone(); caches.open(CACHE).then((c) => c.put(request, copy)); return resp;
-      }).catch(() => caches.match('/index.html'))));
+      return;
     }
+
+    const dest = request.destination;
+    const isCode = dest === 'script' || dest === 'style' || dest === 'worker'
+      || url.pathname.startsWith('/assets/')
+      || /\.(js|mjs|css|map)$/i.test(url.pathname);
+
+    if (isCode) {
+      // Vite filenames contain a content hash, so a cached asset is immutable.
+      // Serve it immediately and revalidate in the background. This removes a
+      // full network round-trip whenever a page/tab reuses a route chunk.
+      const network = fetch(request).then((resp) => {
+        if (resp.ok) {
+          const copy = resp.clone();
+          caches.open(CACHE).then((c) => c.put(request, copy));
+        }
+        return resp;
+      });
+      event.waitUntil(network.catch(() => undefined));
+      event.respondWith(
+        caches.match(request).then((cached) => {
+          if (cached) return cached;
+          return network.catch(() => Response.error());
+        })
+      );
+      return;
+    }
+
+    if (request.mode === 'navigate' || dest === 'document') {
+      event.respondWith(
+        fetch(request).then((resp) => {
+          if (resp.ok) {
+            const copy = resp.clone();
+            caches.open(CACHE).then((c) => c.put('/index.html', copy));
+          }
+          return resp;
+        }).catch(() => caches.match('/index.html'))
+      );
+      return;
+    }
+
+    event.respondWith(caches.match(request).then((cached) => cached || fetch(request).then((resp) => {
+      if (resp.ok) {
+        const copy = resp.clone();
+        caches.open(CACHE).then((c) => c.put(request, copy));
+      }
+      return resp;
+    })));
   }
 });

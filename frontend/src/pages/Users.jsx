@@ -5,7 +5,7 @@ import {
   DialogContent, DialogActions, MenuItem, Chip, IconButton, Switch, FormControlLabel,
   Typography, Alert, Grid, Divider, Tooltip, Table, TableHead, TableBody, TableRow,
   TableCell, Paper, useTheme, Select, OutlinedInput, Checkbox, ListItemText, InputLabel, FormControl,
-  Avatar, CardActionArea, ToggleButton, ToggleButtonGroup, Tabs, Tab,
+  Avatar, CardActionArea, ToggleButton, ToggleButtonGroup, Tabs, Tab, Pagination,
 } from '@mui/material';
 import LocalShippingIcon from '@mui/icons-material/LocalShippingOutlined';
 import EmergencyIcon from '@mui/icons-material/EmergencyOutlined';
@@ -146,14 +146,6 @@ const USER_TABS = [
   { value: 'reserve', label: 'Reserve drivers', icon: EmergencyIcon },
 ];
 
-const isReserveDriver = (u) => u.role === 'DRIVER' && u.driverProfile?.category === 'RESERVE';
-const isRegularDriver = (u) => u.role === 'DRIVER' && u.driverProfile?.category !== 'RESERVE';
-const filterByTab = (rows, tab) => {
-  if (tab === 'staff') return rows.filter((u) => u.role !== 'DRIVER');
-  if (tab === 'drivers') return rows.filter((u) => isRegularDriver(u));
-  return rows.filter((u) => isReserveDriver(u));
-};
-
 export default function Users() {
   const theme = useTheme();
   const { hasRole, user: me } = useAuth();
@@ -161,11 +153,16 @@ export default function Users() {
   const canManage = hasRole('ICT_ADMIN');
 
   const [rows, setRows] = useState([]);
+  const [total, setTotal] = useState(0);
+  const [tabCounts, setTabCounts] = useState({ staff: 0, drivers: 0, reserve: 0 });
   const [loading, setLoading] = useState(true);
   const [params, setParams] = useSearchParams();
+  const [searchInput, setSearchInput] = useState(params.get('q') || '');
   const [search, setSearch] = useState(params.get('q') || '');
   const [roleFilter, setRoleFilter] = useState('');
   const [tab, setTab] = useState(params.get('tab') || 'staff');
+  const [page, setPage] = useState(0);
+  const [pageSize, setPageSize] = useState(25);
   const [departments, setDepartments] = useState([]);
   const [companies, setCompanies] = useState([]);
   const [vehicles, setVehicles] = useState([]);
@@ -178,6 +175,12 @@ export default function Users() {
     setParams(next, { replace: true });
   }, [tab, search]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  useEffect(() => {
+    const handle = window.setTimeout(() => setSearch(searchInput), 280);
+    return () => window.clearTimeout(handle);
+  }, [searchInput]);
+  useEffect(() => { setPage(0); }, [tab, search, roleFilter]);
+
   const [dialog, setDialog] = useState(null); // 'create' | 'edit'
   const [assignDialog, setAssignDialog] = useState(null);
   const [assignForm, setAssignForm] = useState({ vehicleId: '', reason: '' });
@@ -189,24 +192,29 @@ export default function Users() {
   const load = useCallback(async () => {
     setLoading(true);
     try {
-      const { data } = await api.get('/users', { params: { search: search || undefined } });
-      setRows(data.data);
+      const { data } = await api.get('/users', {
+        params: {
+          search: search || undefined,
+          kind: tab,
+          role: tab === 'staff' && roleFilter ? roleFilter : undefined,
+          page: page + 1,
+          limit: pageSize,
+          counts: 1,
+        },
+      });
+      setRows(Array.isArray(data.data) ? data.data : []);
+      setTotal(Number(data.meta?.total) || (Array.isArray(data.data) ? data.data.length : 0));
+      if (data.meta?.counts) setTabCounts((current) => ({ ...current, ...data.meta.counts }));
+    } catch {
+      setRows([]);
+      setTotal(0);
     } finally {
       setLoading(false);
     }
-  }, [search]);
+  }, [search, tab, roleFilter, page, pageSize]);
   useEffect(() => { load(); }, [load]);
 
-  const tabCounts = useMemo(() => ({
-    staff: filterByTab(rows, 'staff').length,
-    drivers: filterByTab(rows, 'drivers').length,
-    reserve: filterByTab(rows, 'reserve').length,
-  }), [rows]);
-  const visibleRows = useMemo(() => {
-    let list = filterByTab(rows, tab);
-    if (tab === 'staff' && roleFilter) list = list.filter((u) => u.role === roleFilter);
-    return list;
-  }, [rows, tab, roleFilter]);
+  const visibleRows = rows;
 
   const fleetOperationsDept = useMemo(
     () => departments.find((d) => d.name === 'Fleet Operations' || d.code === 'FLT') || null,
@@ -496,7 +504,7 @@ export default function Users() {
           })}
         </Tabs>
         <Stack direction={{ xs: 'column', md: 'row' }} spacing={2} sx={{ p: 2 }}>
-          <TextField size="small" placeholder="Search by name or email…" value={search} onChange={(e) => setSearch(e.target.value)} sx={{ flex: 1 }}
+          <TextField size="small" placeholder="Search by name or email…" value={searchInput} onChange={(e) => setSearchInput(e.target.value)} sx={{ flex: 1 }}
             InputProps={{ startAdornment: <InputAdornment position="start"><SearchIcon fontSize="small" /></InputAdornment> }} />
           {tab === 'staff' && (
             <TextField select size="small" label="Role" value={roleFilter} onChange={(e) => setRoleFilter(e.target.value)} sx={{ minWidth: 200 }}>
@@ -518,18 +526,44 @@ export default function Users() {
       )}
 
       {view === 'cards' ? (
-        <UserCardGrid
-          rows={visibleRows}
-          loading={loading}
-          tab={tab}
-          canManage={canManage}
-          onOpen={(u) => (canManage ? openEdit(u) : null)}
-          onAssign={canManage ? openAssignTruck : null}
-        />
+        <>
+          <UserCardGrid
+            rows={visibleRows}
+            loading={loading}
+            tab={tab}
+            canManage={canManage}
+            onOpen={(u) => (canManage ? openEdit(u) : null)}
+            onAssign={canManage ? openAssignTruck : null}
+          />
+          {total > pageSize && (
+            <Stack alignItems="center" sx={{ mt: 2 }}>
+              <Pagination
+                count={Math.max(1, Math.ceil(total / pageSize))}
+                page={page + 1}
+                onChange={(_e, next) => setPage(next - 1)}
+                color="primary"
+              />
+            </Stack>
+          )}
+        </>
       ) : (
         <Card sx={{ height: 560 }}>
-          <DataGrid rows={visibleRows} columns={columns} loading={loading} disableRowSelectionOnClick getRowHeight={() => 56}
-            pageSizeOptions={[10, 25, 50]} initialState={{ pagination: { paginationModel: { pageSize: 25 } } }} sx={{ border: 0 }} />
+          <DataGrid
+            rows={visibleRows}
+            columns={columns}
+            loading={loading}
+            disableRowSelectionOnClick
+            getRowHeight={() => 56}
+            paginationMode="server"
+            rowCount={total}
+            paginationModel={{ page, pageSize }}
+            onPaginationModelChange={(model) => {
+              setPage(model.page);
+              setPageSize(model.pageSize);
+            }}
+            pageSizeOptions={[10, 25, 50]}
+            sx={{ border: 0 }}
+          />
         </Card>
       )}
 

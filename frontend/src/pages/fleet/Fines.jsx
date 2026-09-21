@@ -36,7 +36,7 @@ const approvalMeta = (s) => ({
   SUBMITTED: { color: 'warning', label: 'Awaiting TM/OM approval' },
   MANAGER_APPROVED: { color: 'info', label: 'Awaiting GM approval' },
   GM_APPROVED: { color: 'primary', label: 'GM approved' },
-  SENT_TO_TREASURY: { color: 'secondary', label: 'In Treasury for payment' },
+  SENT_TO_TREASURY: { color: 'secondary', label: 'Awaiting payment' },
   PAID: { color: 'success', label: 'Paid' },
   REJECTED: { color: 'error', label: 'Rejected' },
 }[s] || { color: 'default', label: pretty(s) });
@@ -210,7 +210,7 @@ export default function Fines() {
       <Grid container spacing={2} sx={{ mb: 2.5 }}>
         <Grid item xs={6} md={3}><StatCard label="Total fines" value={stats.total} icon={GavelIcon} color="primary" /></Grid>
         <Grid item xs={6} md={3}><StatCard label="Awaiting approval" value={stats.awaiting} icon={HourglassTopIcon} color="warning" /></Grid>
-        <Grid item xs={6} md={3}><StatCard label="In Treasury" value={stats.treasury} icon={AccountBalanceIcon} color="info" /></Grid>
+        <Grid item xs={6} md={3}><StatCard label="Awaiting payment" value={stats.treasury} icon={AccountBalanceIcon} color="info" /></Grid>
         <Grid item xs={6} md={3}><StatCard label="Paid" value={stats.paid} icon={PaidIcon} color="success" /></Grid>
       </Grid>
 
@@ -294,7 +294,7 @@ export default function Fines() {
                         {truckNo && <Row label="Truck" value={truckNo} mono />}
                         <Row label="Driver" value={driverLabel(driver) !== 'Driver' ? driverLabel(driver) : (r.driverId ? '—' : 'Company')} />
                         <Row label="Responsible" value={pretty(r.responsibleParty)} />
-                        {r.paymentRequestId && <Row label="Treasury" value="Payment raised" />}
+                        {r.approvalStatus === 'PAID' && <Row label="Payment" value="Marked paid" />}
                       </Stack>
                       {attachments.length > 0 && (
                         <Stack direction="row" spacing={0.75} flexWrap="wrap" useFlexGap sx={{ mt: 1.25 }}>
@@ -342,7 +342,7 @@ export default function Fines() {
           {isDriver ? (
             <Alert severity="info" sx={{ mb: 2 }}>Recording a fine against yourself. Your name and assigned truck are filled in automatically — just add the control number, amount and evidence.</Alert>
           ) : (
-            <Alert severity="info" sx={{ mb: 2 }}>Pick the truck or the driver — the other is filled in automatically from the current assignment. Enter the control number so Treasury can pay the correct reference.</Alert>
+            <Alert severity="info" sx={{ mb: 2 }}>Pick the truck or the driver — the other is filled in automatically from the current assignment. Enter the control number for payment reference.</Alert>
           )}
           <Grid container spacing={2}>
             <Grid item xs={12} sm={6}><TextField select fullWidth size="small" label="Category" value={form.category} onChange={(e) => setForm((f) => ({ ...f, category: e.target.value }))}>{CATEGORIES.map((c) => <MenuItem key={c} value={c}>{pretty(c)}</MenuItem>)}</TextField></Grid>

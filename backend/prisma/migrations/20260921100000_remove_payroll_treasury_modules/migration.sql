@@ -1,0 +1,111 @@
+-- Remove Payroll (Module 17) and Treasury (Module 20) tables.
+-- Employee loan tables (Module 18) are intentionally kept.
+
+-- Treasury (children first)
+DROP TABLE IF EXISTS "PaymentBatchItem" CASCADE;
+DROP TABLE IF EXISTS "PaymentBatch" CASCADE;
+DROP TABLE IF EXISTS "PettyCashTransaction" CASCADE;
+DROP TABLE IF EXISTS "PettyCashFund" CASCADE;
+DROP TABLE IF EXISTS "CashFlowEntry" CASCADE;
+DROP TABLE IF EXISTS "CashFlowForecast" CASCADE;
+DROP TABLE IF EXISTS "BankStatementLine" CASCADE;
+DROP TABLE IF EXISTS "BankStatement" CASCADE;
+DROP TABLE IF EXISTS "PayrollPaymentRequest" CASCADE;
+DROP TABLE IF EXISTS "PaymentReversal" CASCADE;
+DROP TABLE IF EXISTS "PaymentExecution" CASCADE;
+DROP TABLE IF EXISTS "PaymentSupportingDocument" CASCADE;
+DROP TABLE IF EXISTS "PaymentComment" CASCADE;
+DROP TABLE IF EXISTS "PaymentStatusHistory" CASCADE;
+DROP TABLE IF EXISTS "PaymentApproval" CASCADE;
+DROP TABLE IF EXISTS "PaymentRequestItem" CASCADE;
+DROP TABLE IF EXISTS "PaymentRequest" CASCADE;
+DROP TABLE IF EXISTS "PaymentCategory" CASCADE;
+DROP TABLE IF EXISTS "BeneficiaryBankAccount" CASCADE;
+DROP TABLE IF EXISTS "Beneficiary" CASCADE;
+DROP TABLE IF EXISTS "BankAccountBalance" CASCADE;
+DROP TABLE IF EXISTS "BankAccount" CASCADE;
+DROP TABLE IF EXISTS "BankBranch" CASCADE;
+DROP TABLE IF EXISTS "Bank" CASCADE;
+DROP TABLE IF EXISTS "TreasuryApprovalRule" CASCADE;
+DROP TABLE IF EXISTS "TreasuryConfiguration" CASCADE;
+DROP TABLE IF EXISTS "TreasuryAccessGrant" CASCADE;
+
+-- Payroll processing (keep EmployeeLoan* for advances module)
+DROP TABLE IF EXISTS "PayrollJournalLine" CASCADE;
+DROP TABLE IF EXISTS "PayrollJournal" CASCADE;
+DROP TABLE IF EXISTS "PayrollRemittance" CASCADE;
+DROP TABLE IF EXISTS "PayrollLiability" CASCADE;
+DROP TABLE IF EXISTS "PayrollPaymentInstruction" CASCADE;
+DROP TABLE IF EXISTS "PayrollPaymentBatch" CASCADE;
+DROP TABLE IF EXISTS "Payslip" CASCADE;
+DROP TABLE IF EXISTS "PayrollLock" CASCADE;
+DROP TABLE IF EXISTS "PayrollApproval" CASCADE;
+DROP TABLE IF EXISTS "PayrollException" CASCADE;
+DROP TABLE IF EXISTS "PayrollEmployerContribution" CASCADE;
+DROP TABLE IF EXISTS "PayrollDeduction" CASCADE;
+DROP TABLE IF EXISTS "PayrollEarning" CASCADE;
+DROP TABLE IF EXISTS "PayrollRunEmployee" CASCADE;
+DROP TABLE IF EXISTS "PayrollRun" CASCADE;
+DROP TABLE IF EXISTS "PayrollPeriod" CASCADE;
+DROP TABLE IF EXISTS "PayrollOvertimeInput" CASCADE;
+DROP TABLE IF EXISTS "PayrollAttendanceInput" CASCADE;
+DROP TABLE IF EXISTS "DriverTripPayrollInput" CASCADE;
+DROP TABLE IF EXISTS "DriverRate" CASCADE;
+DROP TABLE IF EXISTS "SalaryAdvance" CASCADE;
+DROP TABLE IF EXISTS "EmployeeNameVariation" CASCADE;
+DROP TABLE IF EXISTS "EmployeeIdentityRecord" CASCADE;
+DROP TABLE IF EXISTS "EmployeeSalaryComponent" CASCADE;
+DROP TABLE IF EXISTS "EmployeeSalaryStructure" CASCADE;
+DROP TABLE IF EXISTS "EmployeePayrollCategory" CASCADE;
+DROP TABLE IF EXISTS "EmployeePayrollProfile" CASCADE;
+DROP TABLE IF EXISTS "PayrollComponent" CASCADE;
+DROP TABLE IF EXISTS "PayrollTaxBand" CASCADE;
+DROP TABLE IF EXISTS "PayrollTaxRule" CASCADE;
+DROP TABLE IF EXISTS "PayrollStatutoryRule" CASCADE;
+DROP TABLE IF EXISTS "PayrollStatutoryAuthority" CASCADE;
+DROP TABLE IF EXISTS "PayrollConfiguration" CASCADE;
+DROP TABLE IF EXISTS "PayrollAccessGrant" CASCADE;
+
+-- Treasury enums
+DROP TYPE IF EXISTS "PaymentBatchStatus" CASCADE;
+DROP TYPE IF EXISTS "PettyCashTxnStatus" CASCADE;
+DROP TYPE IF EXISTS "PettyCashTxnType" CASCADE;
+DROP TYPE IF EXISTS "CashFlowEntrySource" CASCADE;
+DROP TYPE IF EXISTS "CashFlowCertainty" CASCADE;
+DROP TYPE IF EXISTS "CashFlowDirection" CASCADE;
+DROP TYPE IF EXISTS "ReconciliationStatus" CASCADE;
+DROP TYPE IF EXISTS "BankStatementStatus" CASCADE;
+DROP TYPE IF EXISTS "BankStatementSource" CASCADE;
+DROP TYPE IF EXISTS "TreasuryReversalStatus" CASCADE;
+DROP TYPE IF EXISTS "SupportingDocStatus" CASCADE;
+DROP TYPE IF EXISTS "BankAccountType" CASCADE;
+DROP TYPE IF EXISTS "BeneficiaryVerificationStatus" CASCADE;
+DROP TYPE IF EXISTS "BeneficiaryType" CASCADE;
+DROP TYPE IF EXISTS "PaymentApprovalDecision" CASCADE;
+DROP TYPE IF EXISTS "PaymentApprovalStage" CASCADE;
+DROP TYPE IF EXISTS "PaymentRequestStatus" CASCADE;
+DROP TYPE IF EXISTS "PaymentPriority" CASCADE;
+DROP TYPE IF EXISTS "PaymentMethodType" CASCADE;
+DROP TYPE IF EXISTS "PaymentSourceModule" CASCADE;
+DROP TYPE IF EXISTS "BankFileFormat" CASCADE;
+
+-- Payroll-only enums (keep LoanType, LoanStatus, etc. for employee loans)
+DROP TYPE IF EXISTS "PayrollEmployeeCategory" CASCADE;
+DROP TYPE IF EXISTS "PayrollFrequency" CASCADE;
+DROP TYPE IF EXISTS "ProrationMethod" CASCADE;
+DROP TYPE IF EXISTS "PayrollStatus" CASCADE;
+DROP TYPE IF EXISTS "PayrollComponentType" CASCADE;
+DROP TYPE IF EXISTS "PayrollCalcBasis" CASCADE;
+DROP TYPE IF EXISTS "StatutoryRuleType" CASCADE;
+DROP TYPE IF EXISTS "StatutoryAuthorityType" CASCADE;
+DROP TYPE IF EXISTS "PayrollApprovalStage" CASCADE;
+DROP TYPE IF EXISTS "PayrollApprovalMode" CASCADE;
+DROP TYPE IF EXISTS "PayrollApprovalDecision" CASCADE;
+DROP TYPE IF EXISTS "PayrollExceptionSeverity" CASCADE;
+DROP TYPE IF EXISTS "PayrollExceptionStatus" CASCADE;
+DROP TYPE IF EXISTS "BankVerificationStatus" CASCADE;
+DROP TYPE IF EXISTS "PayrollPaymentMethod" CASCADE;
+DROP TYPE IF EXISTS "AdvanceStatus" CASCADE;
+DROP TYPE IF EXISTS "RemittanceStatus" CASCADE;
+DROP TYPE IF EXISTS "NameMatchStatus" CASCADE;
+DROP TYPE IF EXISTS "DriverRateType" CASCADE;

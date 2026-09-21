@@ -54,13 +54,6 @@ import * as publicAsset from '../controllers/publicController.js';
 import * as companies from '../controllers/companyController.js';
 import * as assetCategories from '../controllers/assetCategoryController.js';
 import * as files from '../controllers/filesController.js';
-import hrRoutes from './hr.js';
-import leaveRoutes from './leave.js';
-import payrollRoutes from './payroll.js';
-import advanceRoutes from './advance.js';
-import loanRoutes from './loan.js';
-import attendanceRoutes from './attendance.js';
-import treasuryRoutes from './treasury.js';
 import fleetRoutes, { fleetPublicRouter } from './fleet.js';
 
 const router = Router();
@@ -93,7 +86,6 @@ const dashRouter = Router();
 dashRouter.use(authenticate);
 dashRouter.get('/stats', requireSubscribedModule('ict'), dashboard.dashboardStats);
 dashRouter.get('/executive', authorize('SUPER_ADMIN','GCEO','GCFO','GENERAL_MANAGER'), executive.executiveDashboard);
-dashRouter.get('/finance', authorize('SUPER_ADMIN','GCEO','GCFO','FINANCE_MANAGER','FINANCE_ASSISTANT'), requireSubscribedModule(['treasury','peoplePayroll']), executive.financeDashboard);
 dashRouter.get('/me', dashboard.myDashboard);
 dashRouter.get('/my-desk', connectedOps.myDesk);
 dashRouter.get('/recent', dashboard.recentActivity);
@@ -432,7 +424,6 @@ const settingsRouter = Router();
 settingsRouter.use(authenticate);
 settingsRouter.get('/', settings.listSettings);
 settingsRouter.patch('/assignment', authorize('SUPER_ADMIN'), settings.updateAssignmentSettings);
-settingsRouter.patch('/treasury-emergency', authorize('SUPER_ADMIN'), settings.updateEmergencyLimit);
 settingsRouter.patch('/module-visibility', authorize('SUPER_ADMIN'), settings.updateModuleVisibility);
 settingsRouter.patch('/app-brand', authorize('SUPER_ADMIN'), settings.updateAppBrand);
 router.use('/settings', settingsRouter);
@@ -573,6 +564,7 @@ const notifRouter = Router();
 notifRouter.get('/stream', notifications.streamNotifications);
 notifRouter.use(authenticate);
 notifRouter.get('/', notifications.listNotifications);
+notifRouter.post('/clear', notifications.clearNotifications);
 notifRouter.patch('/:id', notifications.updateNotification);
 notifRouter.post('/:id/acknowledge', notifications.acknowledgeNotification);
 router.use('/notifications', notifRouter);
@@ -584,14 +576,6 @@ activityRouter.use(authenticate, requireSubscribedModule('governance'), minRole(
 activityRouter.get('/', activityCrud.list);
 router.use('/activity', activityRouter);
 
-/* Human Resources (Module 15) */
-router.use('/hr', authenticate, requireSubscribedModule('peoplePayroll'), hrRoutes);
-router.use('/leave', authenticate, requireSubscribedModule('peoplePayroll'), leaveRoutes);
-router.use('/payroll', authenticate, requireSubscribedModule('peoplePayroll'), payrollRoutes);
-router.use('/advances', authenticate, requireSubscribedModule('peoplePayroll'), advanceRoutes);
-router.use('/loans', authenticate, requireSubscribedModule('peoplePayroll'), loanRoutes);
-  router.use('/attendance', authenticate, requireSubscribedModule('peoplePayroll'), attendanceRoutes);
-router.use('/treasury', authenticate, requireSubscribedModule('treasury'), treasuryRoutes);
 router.use('/fleet', fleetRoutes);
 
 export default router;

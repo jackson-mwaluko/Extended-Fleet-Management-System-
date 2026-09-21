@@ -35,3 +35,11 @@ export const uploadDriverPhoto = asyncHandler(async (req, res) => {
   const { url, key } = await storeFile({ mediaType: 'driver-image', buffer: req.file.buffer, originalName: req.file.originalname, mimeType: req.file.mimetype });
   res.status(201).json({ success: true, data: { key, url, fileName: req.file.originalname, mimeType: req.file.mimetype, size: req.file.size } });
 });
+
+// Public QR emergency evidence — no auth; token must match an active QR record.
+export const uploadPublicEmergencyPhoto = asyncHandler(async (req, res) => {
+  if (!req.file) throw ApiError.badRequest('Select a photo to upload');
+  if (!/^image\//i.test(req.file.mimetype || '')) throw ApiError.badRequest('Photo must be an image (PNG, JPG or WEBP)');
+  const { url, key } = await storeFile({ mediaType: 'fine-evidence', buffer: req.file.buffer, originalName: req.file.originalname, mimeType: req.file.mimetype });
+  res.status(201).json({ success: true, data: { key, url, fileName: req.file.originalname, mimeType: req.file.mimetype, size: req.file.size } });
+});

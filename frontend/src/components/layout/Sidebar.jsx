@@ -11,10 +11,10 @@ import SearchIcon from '@mui/icons-material/Search';
 import CloseIcon from '@mui/icons-material/Close';
 import QueryStatsIcon from '@mui/icons-material/QueryStatsOutlined';
 import { dynamicLabel } from './navConfig.js';
-import { useTreasuryBadges } from '../../utils/treasuryBadges.js';
 import { useNavigationExperience } from '../../utils/navigationExperience.js';
 import { useI18n } from '../../context/I18nContext.jsx';
 import { fleetDriverText } from '../../i18n/fleetDriverCopy.js';
+import { prefetchModuleGroup, prefetchRoute } from '../../utils/prefetchRoute.js';
 
 export const DRAWER_WIDTH = 272;
 export const COLLAPSED_WIDTH = 76;
@@ -22,7 +22,6 @@ const MOTION = '180ms';
 
 const GROUP_LABELS = {
   'Workshop and Maintenance': 'Workshop',
-  'People and Payroll': 'People & Payroll',
   'Fleet and Transport': 'Fleet & Transport',
 };
 
@@ -127,6 +126,8 @@ function ItemButton({ it, collapsed, onNavigate, isStaff, nested, badges }) {
       component={NavLink}
       to={it.path}
       onClick={onNavigate}
+      onPointerEnter={() => prefetchRoute(it.path)}
+      onFocus={() => prefetchRoute(it.path)}
       selected={active}
       aria-current={active ? 'page' : undefined}
       sx={{
@@ -317,6 +318,11 @@ function CollapsedDepartment({ entry, active, displayGroup, onNavigate, isStaff,
   );
 }
 
+function prefetchDepartmentRoutes(entry) {
+  const paths = entry.children?.flatMap((section) => section.items.map((item) => item.path)) || [];
+  paths.slice(0, 6).forEach((path) => prefetchRoute(path));
+}
+
 function DepartmentMenu({ entry, collapsed, opened, searching, groupsCollapsible, activeGroup, displayGroup, onToggle, onNavigate, isStaff, badges }) {
   const GIcon = entry.icon;
   const children = entry.children;
@@ -353,7 +359,19 @@ function DepartmentMenu({ entry, collapsed, opened, searching, groupsCollapsible
   return (
     <Box sx={{ mt: 0.35 }}>
       <ListItemButton
-        onClick={() => onToggle(entry.group, opened)}
+        onClick={() => {
+          if (!opened) {
+            prefetchDepartmentRoutes(entry);
+            prefetchModuleGroup(entry);
+          }
+          onToggle(entry.group, opened);
+        }}
+        onPointerEnter={() => {
+          if (!opened) {
+            prefetchDepartmentRoutes(entry);
+            prefetchModuleGroup(entry);
+          }
+        }}
         aria-expanded={opened}
         sx={{
           borderRadius: 2.2, py: 0.7, px: 0.9, minHeight: 44,
@@ -406,7 +424,7 @@ function NavList({ onNavigate, collapsed, groupsCollapsible = true, query = '' }
   const { pathname, search } = useLocation();
   const { lang } = useI18n();
   const { filteredNav, isStaff } = useNavigationExperience();
-  const badges = useTreasuryBadges();
+  const badges = null;
   const needle = query.trim().toLocaleLowerCase();
   const searching = Boolean(needle);
   const visibleNav = searching ? filteredNav.map((entry) => {
@@ -433,27 +451,41 @@ function NavList({ onNavigate, collapsed, groupsCollapsible = true, query = '' }
     return next;
   });
 
+  let modulesDividerShown = false;
+
   return (
     <Box sx={{ flex: 1, minHeight: 0, overflowY: 'auto', overflowX: 'hidden', px: collapsed ? 1 : 1.15, pt: 0.15, pb: 3, overscrollBehavior: 'contain' }}>
       {visibleNav.map((entry) => {
+        const showModulesDivider = !collapsed && !searching && !modulesDividerShown && entry.group && entry.group !== 'My Workspace';
+        if (showModulesDivider) modulesDividerShown = true;
         if (entry.group) {
           const storedOpen = entry.group in open ? open[entry.group] : (entry.defaultOpen || groupHasActive(entry));
           const opened = searching ? true : (groupsCollapsible ? storedOpen : true);
           return (
-            <DepartmentMenu
-              key={entry.group}
-              entry={entry}
-              collapsed={collapsed}
-              opened={opened}
-              searching={searching}
-              groupsCollapsible={groupsCollapsible}
-              activeGroup={groupHasActive(entry)}
-              displayGroup={fleetDriverText(lang, groupLabel(entry.group))}
-              onToggle={toggle}
-              onNavigate={onNavigate}
-              isStaff={isStaff}
-              badges={badges}
-            />
+            <Box key={entry.group}>
+              {showModulesDivider && (
+                <Typography sx={{
+                  px: 1.25, pt: 1.1, pb: 0.35,
+                  fontSize: (t) => t.typography.pxToRem(10),
+                  color: 'text.disabled', fontWeight: 800, letterSpacing: '0.12em', textTransform: 'uppercase',
+                }}>
+                  {fleetDriverText(lang, 'Modules')}
+                </Typography>
+              )}
+              <DepartmentMenu
+                entry={entry}
+                collapsed={collapsed}
+                opened={opened}
+                searching={searching}
+                groupsCollapsible={groupsCollapsible}
+                activeGroup={groupHasActive(entry)}
+                displayGroup={fleetDriverText(lang, groupLabel(entry.group))}
+                onToggle={toggle}
+                onNavigate={onNavigate}
+                isStaff={isStaff}
+                badges={badges}
+              />
+            </Box>
           );
         }
         return <SectionBlock key={entry.section} section={entry.section} items={entry.items} collapsed={collapsed} onNavigate={onNavigate} isStaff={isStaff} badges={badges} />;

@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Box, Button, Grid, Card, CardContent, Typography, Skeleton, Stack, Chip, LinearProgress } from '@mui/material';
+import { Box, Button, Grid, Card, CardContent, Typography, Stack, Chip, LinearProgress } from '@mui/material';
 import { alpha } from '@mui/material/styles';
 import { PieChart, Pie, Cell, ResponsiveContainer, Tooltip } from 'recharts';
 import LocalShippingIcon from '@mui/icons-material/LocalShippingOutlined';
@@ -15,6 +15,7 @@ import ArrowForwardIcon from '@mui/icons-material/ArrowForward';
 import { api } from '../../api/client.js';
 import { useApiData } from '../../api/useApiData.js';
 import { StatCard } from '../../components/common/ui.jsx';
+import { StatTilesSkeleton, useDelayedLoading } from '../../components/common/pageLoad.jsx';
 import { pageSx, PageHero, softCard } from './_ui.jsx';
 import { prefetchRoute } from '../../utils/prefetchRoute.js';
 
@@ -24,6 +25,7 @@ export default function FleetDashboard() {
   const navigate = useNavigate();
   const { data, loading } = useApiData('/fleet/dashboard');
   const [tcCapacity, setTcCapacity] = useState([]);
+  const showSkeleton = useDelayedLoading(loading && !data);
 
   useEffect(() => {
     api.get('/fleet/coordinators/capacity', { _silent: true })
@@ -32,15 +34,6 @@ export default function FleetDashboard() {
   }, []);
 
   const go = (path) => () => navigate(path);
-
-  if (loading) {
-    return (
-      <Box sx={pageSx}>
-        <PageHero title="Fleet Dashboard" icon={DashboardIcon} />
-        <Grid container spacing={2}>{[0, 1, 2, 3].map((i) => <Grid item xs={6} md={3} key={i}><Skeleton variant="rounded" height={116} sx={{ borderRadius: 4 }} /></Grid>)}</Grid>
-      </Box>
-    );
-  }
 
   const v = data?.vehicles || {};
   const t = data?.trips || {};
@@ -73,13 +66,18 @@ export default function FleetDashboard() {
     <Box sx={pageSx}>
       <PageHero title="Fleet Dashboard" icon={DashboardIcon} action={quickLinks} />
 
+      {showSkeleton ? (
+        <StatTilesSkeleton count={4} />
+      ) : (
       <Grid container spacing={2}>
         <Grid item xs={6} md={3}><StatCard icon={LocalShippingIcon} color="primary" label="Total trucks" value={v.total ?? 0} hint={`${v.available ?? 0} available`} to="/fleet/vehicles" onClick={go('/fleet/vehicles')} /></Grid>
         <Grid item xs={6} md={3}><StatCard icon={RouteIcon} color="info" label="Active trips" value={t.active ?? 0} hint={`${t.offered ?? 0} offered`} to="/fleet/trips" onClick={go('/fleet/trips')} /></Grid>
         <Grid item xs={6} md={3}><StatCard icon={PersonIcon} color="secondary" label="Drivers on trip" value={d.onTrip ?? 0} hint={`${d.available ?? 0} available`} to="/fleet/drivers" onClick={go('/fleet/drivers')} /></Grid>
         <Grid item xs={6} md={3}><StatCard icon={TaskAltIcon} color="success" label="Completed trips" value={t.completed ?? 0} hint={`${t.delayed ?? 0} delayed`} to="/fleet/trips" onClick={go('/fleet/trips')} /></Grid>
       </Grid>
+      )}
 
+      {!showSkeleton && (<>
       <Card sx={{ ...softCard, mt: 2.5 }}>
         <CardContent sx={{ p: 2.75 }}>
           <Stack direction={{ xs: 'column', md: 'row' }} justifyContent="space-between" alignItems={{ md: 'center' }} spacing={1} sx={{ mb: 2 }}>
@@ -214,6 +212,7 @@ export default function FleetDashboard() {
           ) : <Typography variant="body2" color="text.secondary" sx={{ mt: 2 }}>No TC capacity data yet.</Typography>}
         </CardContent>
       </Card>
+      </>)}
     </Box>
   );
 }

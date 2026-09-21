@@ -8,11 +8,12 @@ import { useAuth } from '../context/AuthContext.jsx';
 // Frontend checks are for USABILITY only — every API independently enforces
 // permission, company scope and approval authority on the backend.
 export function usePermissions() {
-  const { user } = useAuth();
+  const { user } = useAuth() ?? {};
 
   return useMemo(() => {
     const perms = new Set(user?.permissions || []);
-    const wildcard = perms.has('*');
+    const wildcard = perms.has('*')
+      || ['SUPER_ADMIN', 'GCEO', 'GCFO', 'GENERAL_MANAGER'].includes(user?.role);
     const authorities = user?.authorities || [];
     const access = user?.companyAccess || { companyIds: [], showSwitcher: false, group: false, primaryCompanyId: null };
 

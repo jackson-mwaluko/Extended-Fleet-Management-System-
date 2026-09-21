@@ -8,6 +8,9 @@ import ArrowBackIcon from '@mui/icons-material/ArrowBack';
 import LocalShippingIcon from '@mui/icons-material/LocalShippingOutlined';
 import PersonIcon from '@mui/icons-material/PersonOutline';
 import TimelineIcon from '@mui/icons-material/TimelineOutlined';
+import PhoneIcon from '@mui/icons-material/PhoneOutlined';
+import LocationOnIcon from '@mui/icons-material/LocationOnOutlined';
+import ReportProblemIcon from '@mui/icons-material/ReportProblemOutlined';
 import { api } from '../../api/client.js';
 import { PageHeader, SummaryRow } from '../../components/common/ui.jsx';
 import OperationalThread from '../../components/operations/OperationalThread.jsx';
@@ -119,6 +122,13 @@ export default function SheqCaseDetail() {
 
   const responses = report?.responses || [];
   const vehicle = context?.vehicle; const trailer = context?.trailer; const driver = context?.driver; const trip = context?.trip; const compliance = context?.compliance;
+  const emergencySource = context?.emergencySource;
+  const mapLat = report?.gpsLat ?? emergencySource?.gpsLat;
+  const mapLng = report?.gpsLng ?? emergencySource?.gpsLng;
+  const emergencyPhotos = [
+    ...(Array.isArray(emergencySource?.photoKeys) ? emergencySource.photoKeys : []),
+    ...(report?.attachments || []).filter((a) => a.kind === 'IMAGE').map((a) => a.fileKey),
+  ].filter((v, i, arr) => v && arr.indexOf(v) === i);
   const assigneeName = useMemo(() => assignees.find((a) => a.id === report?.assignedToId)?.displayName || null, [assignees, report]);
   const memberName = (userId) => { const u=(caseData?.memberDirectory||[]).find(x=>x.id===userId); return u ? `${u.firstName} ${u.lastName}` : userId; };
   if (loading || !report) return <Box><PageHeader title="SHEQ Case" subtitle="Loading operational case…" /></Box>;
@@ -136,13 +146,89 @@ export default function SheqCaseDetail() {
     <Card><Tabs value={tab} onChange={(_e, v) => setTab(v)} variant="scrollable" scrollButtons="auto"><Tab label="Overview" /><Tab label="Fleet & Driver" /><Tab label={`Responses (${responses.length})`} /><Tab label="Investigation" /><Tab label={`CAPA (${caseData?.actions?.length || 0})`} /><Tab label={`Evidence (${report.attachments?.length || 0})`} /><Tab label="Timeline" /></Tabs></Card>
 
     <Box sx={{ mt: 2 }}>
-      {tab === 0 && <Grid container spacing={2}><Grid item xs={12} md={7}><Card><CardContent><Typography variant="subtitle1" fontWeight={800} gutterBottom>Incident / issue details</Typography><Grid container spacing={2}>{[
-        ['Area', pretty(report.serviceArea)], ['Category', report.categoryLabel || pretty(report.categoryCode)], ['Location', report.location], ['Event date/time', report.eventAt ? new Date(report.eventAt).toLocaleString() : null], ['Immediate action', report.immediateAction], ['Immediate risk controlled', report.immediateRiskControlled == null ? null : report.immediateRiskControlled ? 'Yes' : 'No'], ['Anyone injured', report.anyoneInjured == null ? null : report.anyoneInjured ? 'Yes' : 'No'], ['Medical treatment', report.medicalTreatment == null ? null : report.medicalTreatment ? 'Yes' : 'No'], ['Lost-time case', report.lostTimeCase == null ? null : report.lostTimeCase ? `Yes${report.lostDays != null ? ` · ${report.lostDays} day(s)` : ''}` : 'No'], ['Fatalities', report.fatalityCount || 0], ['Third party involved', report.thirdPartyInvolved == null ? null : report.thirdPartyInvolved ? 'Yes' : 'No'], ['Regulator notified', report.regulatorNotified == null ? null : report.regulatorNotified ? 'Yes' : 'No'], ['Police / authority ref', report.policeRef || report.regulatorReference], ['Witness details', report.witnessDetails],
-      ].map(([l,v]) => <Grid item xs={12} sm={6} key={l}><Info label={l} value={v} /></Grid>)}</Grid></CardContent></Card></Grid><Grid item xs={12} md={5}><Card><CardContent><Typography variant="subtitle1" fontWeight={800} gutterBottom>Connected records</Typography><SummaryRow label="Truck" value={vehicle?.registrationNumber || 'Not linked'} /><SummaryRow label="Trailer" value={trailer?.registrationNumber || 'Not linked'} /><SummaryRow label="Driver" value={driver?.displayName || 'Not linked'} /><SummaryRow label="Trip" value={trip?.number || 'Not linked'} /><SummaryRow label="Fleet source" value={report.relatedIncidentType ? pretty(report.relatedIncidentType) : 'Manual report'} /><SummaryRow label="Workshop pending" value={report.workshopPending ? 'Yes' : 'No'} /><SummaryRow label="Workshop review" value={report.workshopReviewStatus ? pretty(report.workshopReviewStatus) : 'Not requested'} />{(vehicle?.id || report.relatedVehicleId) && report.workshopReviewStatus !== 'APPROVED' && <Stack spacing={1} sx={{ mt: 1.5 }}><Button fullWidth variant="contained" color={report.workshopReviewStatus === 'SHEQ_REVIEW' ? 'warning' : 'primary'} onClick={openWorkshopReferral}>{report.workshopReviewStatus === 'SHEQ_REVIEW' ? 'Approve & Create Job Card' : 'Create Workshop Job Card'}</Button>{report.workshopReviewStatus === 'SHEQ_REVIEW' && <Button fullWidth variant="outlined" color="error" onClick={() => setWorkshopRejectOpen(true)}>Reject Workshop Referral</Button>}</Stack>}{report.workshopReviewStatus === 'APPROVED' && <Alert severity="success" sx={{ mt: 1.5 }}>Workshop referral approved and linked to a Job Card.</Alert>}</CardContent></Card></Grid></Grid>}
+      {tab === 0 && <Grid container spacing={2}>
+        <Grid item xs={12} md={7}>
+          <Card sx={{ height: '100%' }}><CardContent><Typography variant="subtitle1" fontWeight={800} gutterBottom>Incident / issue details</Typography><Grid container spacing={2}>{[
+            ['Area', pretty(report.serviceArea)], ['Category', report.categoryLabel || pretty(report.categoryCode)], ['Location', report.location || (mapLat != null ? `${mapLat}, ${mapLng}` : null)], ['Event date/time', report.eventAt ? new Date(report.eventAt).toLocaleString() : null], ['Immediate action', report.immediateAction], ['Immediate risk controlled', report.immediateRiskControlled == null ? null : report.immediateRiskControlled ? 'Yes' : 'No'], ['Anyone injured', report.anyoneInjured == null ? null : report.anyoneInjured ? 'Yes' : 'No'], ['Medical treatment', report.medicalTreatment == null ? null : report.medicalTreatment ? 'Yes' : 'No'], ['Lost-time case', report.lostTimeCase == null ? null : report.lostTimeCase ? `Yes${report.lostDays != null ? ` · ${report.lostDays} day(s)` : ''}` : 'No'], ['Fatalities', report.fatalityCount || 0], ['Third party involved', report.thirdPartyInvolved == null ? null : report.thirdPartyInvolved ? 'Yes' : 'No'], ['Regulator notified', report.regulatorNotified == null ? null : report.regulatorNotified ? 'Yes' : 'No'], ['Police / authority ref', report.policeRef || report.regulatorReference], ['Witness details', report.witnessDetails],
+          ].map(([l,v]) => <Grid item xs={12} sm={6} key={l}><Info label={l} value={v} /></Grid>)}</Grid></CardContent></Card>
+        </Grid>
+        <Grid item xs={12} md={5}>
+          <Card sx={{ height: '100%' }}><CardContent><Typography variant="subtitle1" fontWeight={800} gutterBottom>Connected records</Typography><SummaryRow label="Truck" value={vehicle?.registrationNumber || 'Not linked'} /><SummaryRow label="Trailer" value={trailer?.registrationNumber || 'Not linked'} /><SummaryRow label="Driver" value={driver?.displayName || 'Not linked'} /><SummaryRow label="Driver phone" value={driver?.phone || '—'} /><SummaryRow label="Driver licence" value={driver?.licenceNumber || '—'} /><SummaryRow label="Trip" value={trip?.number || 'Not linked'} /><SummaryRow label="Fleet source" value={report.relatedIncidentType ? pretty(report.relatedIncidentType) : 'Manual report'} /><SummaryRow label="Workshop pending" value={report.workshopPending ? 'Yes' : 'No'} /><SummaryRow label="Workshop review" value={report.workshopReviewStatus ? pretty(report.workshopReviewStatus) : 'Not requested'} />{(vehicle?.id || report.relatedVehicleId) && report.workshopReviewStatus !== 'APPROVED' && <Stack spacing={1} sx={{ mt: 1.5 }}><Button fullWidth variant="contained" color={report.workshopReviewStatus === 'SHEQ_REVIEW' ? 'warning' : 'primary'} onClick={openWorkshopReferral}>{report.workshopReviewStatus === 'SHEQ_REVIEW' ? 'Approve & Create Job Card' : 'Create Workshop Job Card'}</Button>{report.workshopReviewStatus === 'SHEQ_REVIEW' && <Button fullWidth variant="outlined" color="error" onClick={() => setWorkshopRejectOpen(true)}>Reject Workshop Referral</Button>}</Stack>}{report.workshopReviewStatus === 'APPROVED' && <Alert severity="success" sx={{ mt: 1.5 }}>Workshop referral approved and linked to a Job Card.</Alert>}</CardContent></Card>
+        </Grid>
+
+        {(emergencySource || (mapLat != null && mapLng != null)) && (
+          <>
+            {emergencySource && (
+              <Grid item xs={12} md={5}>
+                <Card sx={{ height: '100%', borderColor: 'error.light', borderWidth: 1, borderStyle: 'solid' }}>
+                  <CardContent sx={{ display: 'flex', flexDirection: 'column', height: '100%' }}>
+                    <Stack direction="row" spacing={1} alignItems="center" sx={{ mb: 1.5 }}>
+                      <Box sx={{ width: 36, height: 36, borderRadius: 2, display: 'grid', placeItems: 'center', bgcolor: 'error.main', color: '#fff', flexShrink: 0 }}>
+                        <ReportProblemIcon fontSize="small" />
+                      </Box>
+                      <Box>
+                        <Typography variant="subtitle1" fontWeight={800} lineHeight={1.2}>QR emergency reporter</Typography>
+                        <Typography variant="caption" color="text.secondary">Roadside report submitted via fleet QR</Typography>
+                      </Box>
+                    </Stack>
+                    <Grid container spacing={1.5} sx={{ flex: 1 }}>
+                      <Grid item xs={12} sm={6}><Info label="Reference" value={emergencySource.reference} /></Grid>
+                      <Grid item xs={12} sm={6}><Info label="Reported" value={new Date(emergencySource.createdAt).toLocaleString()} /></Grid>
+                      <Grid item xs={12}><Info label="Reporter name" value={emergencySource.reporterName || 'Anonymous'} /></Grid>
+                      <Grid item xs={12}><Info label="Reporter phone" value={emergencySource.reporterPhone || '—'} /></Grid>
+                    </Grid>
+                    <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1} sx={{ mt: 2 }}>
+                      {emergencySource.reporterPhone && (
+                        <Button variant="contained" color="error" startIcon={<PhoneIcon />} href={`tel:${emergencySource.reporterPhone}`}>Call reporter</Button>
+                      )}
+                      {emergencySource.reporterPhone && (
+                        <Button variant="outlined" startIcon={<PhoneIcon />} href={`https://wa.me/${String(emergencySource.reporterPhone).replace(/\D/g, '')}`} target="_blank" rel="noopener">WhatsApp</Button>
+                      )}
+                    </Stack>
+                  </CardContent>
+                </Card>
+              </Grid>
+            )}
+            {mapLat != null && mapLng != null && (
+              <Grid item xs={12} md={emergencySource ? 7 : 12}>
+                <Card sx={{ height: '100%', overflow: 'hidden' }}>
+                  <CardContent sx={{ p: { xs: 2, sm: 2.25 }, '&:last-child': { pb: { xs: 2, sm: 2.25 } } }}>
+                    <Stack direction="row" justifyContent="space-between" alignItems="flex-start" spacing={1} sx={{ mb: 1 }}>
+                      <Box>
+                        <Typography variant="subtitle1" fontWeight={800}>Reporter location</Typography>
+                        <Typography variant="caption" color="text.secondary">Satellite view · {Number(mapLat).toFixed(6)}, {Number(mapLng).toFixed(6)}</Typography>
+                      </Box>
+                      <Button size="small" startIcon={<LocationOnIcon />} href={`https://www.google.com/maps?q=${mapLat},${mapLng}`} target="_blank" rel="noopener">Open map</Button>
+                    </Stack>
+                    <Box sx={{ borderRadius: 2.5, overflow: 'hidden', border: '1px solid', borderColor: 'divider', bgcolor: 'action.hover' }}>
+                      <Box component="iframe" title="Reporter satellite map" src={`https://maps.google.com/maps?q=${mapLat},${mapLng}&t=k&z=18&output=embed`} sx={{ display: 'block', width: '100%', height: { xs: 220, md: 280 }, border: 0 }} loading="lazy" />
+                    </Box>
+                  </CardContent>
+                </Card>
+              </Grid>
+            )}
+          </>
+        )}
+
+        {emergencyPhotos.length > 0 && (
+          <Grid item xs={12}>
+            <Card><CardContent>
+              <Typography variant="subtitle1" fontWeight={800} gutterBottom>QR evidence photos</Typography>
+              <Stack direction="row" spacing={1.25} flexWrap="wrap" useFlexGap>
+                {emergencyPhotos.map((photo, index) => (
+                  <Box key={`${photo}-${index}`} component="a" href={photo} target="_blank" rel="noreferrer" sx={{ display: 'block', borderRadius: 2.5, overflow: 'hidden', border: '1px solid', borderColor: 'divider', transition: 'transform .15s ease', '&:hover': { transform: 'scale(1.02)' } }}>
+                    <Box component="img" src={photo} alt={`Evidence ${index + 1}`} sx={{ width: { xs: '100%', sm: 160 }, maxWidth: 220, height: 120, objectFit: 'cover', display: 'block' }} />
+                  </Box>
+                ))}
+              </Stack>
+            </CardContent></Card>
+          </Grid>
+        )}
+      </Grid>}
 
       {tab === 1 && <Grid container spacing={2}>
         <Grid item xs={12} md={4}><Card><CardContent><Stack direction="row" spacing={1} alignItems="center"><LocalShippingIcon color="primary"/><Typography fontWeight={800}>Vehicle</Typography></Stack><Divider sx={{ my: 1.5 }} /><SummaryRow label="Registration" value={vehicle?.registrationNumber} /><SummaryRow label="Make / model" value={[vehicle?.make, vehicle?.model].filter(Boolean).join(' ') || '—'} /><SummaryRow label="Status" value={vehicle?.status} /><SummaryRow label="Odometer" value={vehicle?.currentOdometer ? `${Number(vehicle.currentOdometer).toLocaleString()} km` : '—'} />{vehicle?.id && <Button fullWidth sx={{ mt: 1.5 }} variant="outlined" onClick={() => navigate(`/fleet/vehicles/${vehicle.id}`)}>Open Fleet Profile</Button>}</CardContent></Card></Grid>
-        <Grid item xs={12} md={4}><Card><CardContent><Stack direction="row" spacing={1} alignItems="center"><PersonIcon color="primary"/><Typography fontWeight={800}>Driver</Typography></Stack><Divider sx={{ my: 1.5 }} /><SummaryRow label="Name" value={driver?.displayName} /><SummaryRow label="Licence" value={driver?.licenceNumber} /><SummaryRow label="Safety score" value={driver?.safetyScore != null ? `${driver.safetyScore}/100` : '—'} /><SummaryRow label="Risk rating" value={driver?.riskRating ?? '—'} /></CardContent></Card></Grid>
+        <Grid item xs={12} md={4}><Card><CardContent><Stack direction="row" spacing={1} alignItems="center"><PersonIcon color="primary"/><Typography fontWeight={800}>Driver</Typography></Stack><Divider sx={{ my: 1.5 }} /><SummaryRow label="Name" value={driver?.displayName || 'Not linked'} /><SummaryRow label="Employee no" value={driver?.employee?.employeeNo || '—'} /><SummaryRow label="Phone" value={driver?.phone || '—'} /><SummaryRow label="Email" value={driver?.employee?.companyEmail || '—'} /><SummaryRow label="Licence" value={driver?.licenceNumber ? `${driver.licenceNumber}${driver.licenceClass ? ` (${driver.licenceClass})` : ''}` : '—'} /><SummaryRow label="Licence expiry" value={driver?.licenceExpiry ? new Date(driver.licenceExpiry).toLocaleDateString() : '—'} /><SummaryRow label="Safety score" value={driver?.safetyScore != null ? `${driver.safetyScore}/100` : '—'} /><SummaryRow label="Risk rating" value={driver?.riskRating ?? '—'} />{driver?.phone && <Button fullWidth sx={{ mt: 1.5 }} startIcon={<PhoneIcon />} href={`tel:${driver.phone}`}>Call driver</Button>}</CardContent></Card></Grid>
         <Grid item xs={12} md={4}><Card><CardContent><Stack direction="row" spacing={1} alignItems="center"><TimelineIcon color="primary"/><Typography fontWeight={800}>Trip safety</Typography></Stack><Divider sx={{ my: 1.5 }} /><SummaryRow label="Trip" value={trip?.number} /><SummaryRow label="Route" value={trip ? `${trip.origin || '—'} → ${trip.destination || '—'}` : '—'} /><SummaryRow label="Safety score" value={compliance?.safetyScore != null ? `${compliance.safetyScore}/100` : '—'} /><SummaryRow label="Violations" value={compliance?.totalViolations ?? 0} />{compliance?.id && <Button fullWidth sx={{ mt: 1.5 }} variant="outlined" onClick={() => navigate(`/fleet/closeout/${compliance.id}`)}>Open Trip Closeout</Button>}</CardContent></Card></Grid>
         <Grid item xs={12}><Card><CardContent><Typography variant="subtitle1" fontWeight={800} gutterBottom>Linked safety events</Typography>{(compliance?.violations || []).slice(0,10).map((v) => <Alert key={v.id} severity={v.status === 'DISMISSED' ? 'info' : v.type === 'NO_GO_ZONE' ? 'error' : 'warning'} sx={{ mb: 1 }}><b>{pretty(v.type)}</b> · {v.location || 'Location not recorded'} · {v.recordedValue ?? '—'} / limit {v.allowedLimit ?? '—'} · {pretty(v.status)}</Alert>)}{!(compliance?.violations || []).length && <Typography color="text.secondary">No linked trip violations.</Typography>}</CardContent></Card></Grid>
       </Grid>}
@@ -161,7 +247,7 @@ export default function SheqCaseDetail() {
 
       {tab === 4 && <Card><CardContent><Stack direction="row" justifyContent="space-between"><Typography variant="subtitle1" fontWeight={800}>Corrective & Preventive Actions</Typography><Button variant="contained" onClick={() => setCapaOpen(true)}>Add CAPA</Button></Stack>{(caseData?.actions || []).map((a) => <Box key={a.id} sx={{ py: 1.5, borderBottom: '1px solid', borderColor: 'divider' }}><Stack direction={{ xs:'column', md:'row' }} justifyContent="space-between" gap={1}><Box><Typography fontWeight={800}>{a.actionNumber} · {pretty(a.type)}</Typography><Typography variant="body2">{a.description}</Typography><Typography variant="caption" color="text.secondary">Due {a.dueDate ? new Date(a.dueDate).toLocaleDateString() : 'not set'} · {a.completionPct}% complete</Typography></Box><Stack direction="row" spacing={0.5} alignItems="center" flexWrap="wrap"><Chip size="small" label={pretty(a.status)} color={a.status === 'CLOSED' || a.status === 'VERIFIED' ? 'success' : a.status === 'REJECTED' ? 'error' : 'default'} />{(CA_NEXT[a.status] || []).map((s) => <Button size="small" key={s} onClick={() => advanceAction(a,s)}>{pretty(s)}</Button>)}</Stack></Stack></Box>)}{!(caseData?.actions || []).length && <Typography color="text.secondary" sx={{ mt: 2 }}>No corrective actions yet.</Typography>}</CardContent></Card>}
 
-      {tab === 5 && <Card><CardContent><Typography variant="subtitle1" fontWeight={800} gutterBottom>Evidence & attachments</Typography><Stack direction="row" flexWrap="wrap" sx={{ gap: 1 }}>{(report.attachments || []).map((a) => a.kind === 'IMAGE' ? <Box component="a" href={a.fileKey} target="_blank" rel="noreferrer" key={a.id}><Box component="img" src={a.fileKey} alt={a.fileName || 'evidence'} sx={{ width: 150, height: 120, objectFit: 'cover', borderRadius: 2, border: '1px solid', borderColor:'divider' }} /></Box> : <Button key={a.id} component="a" href={a.fileKey} target="_blank" rel="noreferrer" variant="outlined">{a.fileName || 'Document'}</Button>)}</Stack>{!(report.attachments || []).length && <Typography color="text.secondary">No evidence files attached.</Typography>}</CardContent></Card>}
+      {tab === 5 && <Card><CardContent><Typography variant="subtitle1" fontWeight={800} gutterBottom>Evidence & attachments</Typography><Stack direction="row" flexWrap="wrap" sx={{ gap: 1 }}>{(report.attachments || []).map((a) => a.kind === 'IMAGE' ? <Box component="a" href={a.fileKey} target="_blank" rel="noreferrer" key={a.id}><Box component="img" src={a.fileKey} alt={a.fileName || 'evidence'} sx={{ width: 150, height: 120, objectFit: 'cover', borderRadius: 2, border: '1px solid', borderColor:'divider' }} /></Box> : <Button key={a.id} component="a" href={a.fileKey} target="_blank" rel="noreferrer" variant="outlined">{a.fileName || 'Document'}</Button>)}{!(report.attachments || []).length && emergencyPhotos.map((photo, index) => <Box component="a" href={photo} target="_blank" rel="noreferrer" key={photo}><Box component="img" src={photo} alt={`QR evidence ${index + 1}`} sx={{ width: 150, height: 120, objectFit: 'cover', borderRadius: 2, border: '1px solid', borderColor:'divider' }} /></Box>)}</Stack>{!(report.attachments || []).length && !emergencyPhotos.length && <Typography color="text.secondary">No evidence files attached.</Typography>}</CardContent></Card>}
 
       {tab === 6 && <Card><CardContent><Typography variant="subtitle1" fontWeight={800} gutterBottom>Case timeline</Typography>{(report.history || []).map((h) => <Box key={h.id} sx={{ py: 1, borderBottom:'1px solid', borderColor:'divider' }}><Typography variant="body2" fontWeight={700}>{pretty(h.toStatus)}</Typography><Typography variant="caption" color="text.secondary">{new Date(h.createdAt).toLocaleString()}{h.reason ? ` · ${h.reason}` : ''}</Typography></Box>)}<Divider sx={{ my: 2 }} /><Typography fontWeight={800}>Conversation</Typography>{(report.comments || []).map((c) => <Box key={c.id} sx={{ py: 1 }}><Typography variant="body2">{c.body} {c.isInternal && <Chip size="small" label="Internal" color="secondary" />}</Typography><Typography variant="caption" color="text.disabled">{new Date(c.createdAt).toLocaleString()}</Typography></Box>)}</CardContent></Card>}
     </Box>

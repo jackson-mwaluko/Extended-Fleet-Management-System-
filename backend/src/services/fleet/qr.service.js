@@ -267,21 +267,100 @@ export async function resolveRoadPatrol(token) {
   };
 }
 
+function normalisePhone(value) {
+  const digits = String(value || '').replace(/\D/g, '');
+  return digits.length >= 7 ? String(value).trim().slice(0, 40) : null;
+}
+
+async function driverSnapshotForVehicle(vehicleId) {
+  if (!vehicleId) return null;
+  const vehicle = await prisma.vehicle.findUnique({
+    where: { id: vehicleId },
+    select: { registrationNumber: true, assignedDriverId: true },
+  }).catch(() => null);
+  if (!vehicle?.assignedDriverId) return { vehicleReg: vehicle?.registrationNumber || null, driver: null };
+  const driverProfile = await prisma.driverProfile.findUnique({ where: { id: vehicle.assignedDriverId } }).catch(() => null);
+  if (!driverProfile) return { vehicleReg: vehicle.registrationNumber, driver: null };
+  const employee = driverProfile.employeeId
+    ? await prisma.employee.findUnique({
+      where: { id: driverProfile.employeeId },
+      select: {
+        employeeNo: true, firstName: true, middleName: true, lastName: true,
+        personalPhone: true, companyEmail: true,
+      },
+    }).catch(() => null)
+    : null;
+  const displayName = employee
+    ? [employee.firstName, employee.middleName, employee.lastName].filter(Boolean).join(' ')
+    : driverProfile.externalName || 'Unnamed driver';
+  return {
+    vehicleReg: vehicle.registrationNumber,
+    driver: {
+      displayName,
+      employeeNo: employee?.employeeNo || null,
+      phone: employee?.personalPhone || driverProfile.externalPhone || null,
+      licenceNumber: driverProfile.licenceNumber || null,
+      licenceClass: driverProfile.licenceClass || null,
+      licenceExpiry: driverProfile.licenceExpiry || null,
+      email: employee?.companyEmail || null,
+    },
+  };
+}
+
 // Public emergency report with basic abuse controls (hashed IP + light rate cap).
-export async function createEmergencyReport({ token, category, description, reporterName, reporterPhone, gpsLat, gpsLng, photoKeys }, ipHash) {
+export async function createEmergencyReport({ token, category, description, reporterName, reporterPhone, gpsLat, gpsLng, photoKeys, reporterUserId }, ipHash) {
   const qr = await prisma.qRCodeRecord.findUnique({ where: { token } });
   if (!qr || !qr.isActive) throw ApiError.notFound('QR code not recognised');
   if (!description || String(description).trim().length < 5) throw ApiError.badRequest('Please describe the issue');
+  const phone = normalisePhone(reporterPhone);
+  if (!phone) throw ApiError.badRequest('Reporter phone number is required');
+  const lat = gpsLat != null ? Number(gpsLat) : null;
+  const lng = gpsLng != null ? Number(gpsLng) : null;
+  if (lat == null || lng == null || Number.isNaN(lat) || Number.isNaN(lng)) {
+    throw ApiError.badRequest('Location is required — enable GPS and share your position');
+  }
+
+  let reporterLabel = reporterName?.slice(0, 120) || null;
+  if (reporterUserId) {
+    const staff = await prisma.user.findUnique({
+      where: { id: reporterUserId },
+      select: { firstName: true, lastName: true, email: true, role: true, employee: { select: { employeeNo: true, personalPhone: true } } },
+    }).catch(() => null);
+    if (staff) {
+      const staffName = [staff.firstName, staff.lastName].filter(Boolean).join(' ') || staff.email;
+      const badge = staff.employee?.employeeNo ? `Staff · ${staff.employee.employeeNo}` : `Staff · ${staff.role || 'employee'}`;
+      reporterLabel = `${staffName} (${badge})`.slice(0, 120);
+    }
+  }
   if (ipHash) {
     const recent = await prisma.emergencyReport.count({ where: { ipHash, createdAt: { gte: new Date(Date.now() - 10 * 60 * 1000) } } });
     if (recent >= 5) throw ApiError.tooMany ? ApiError.tooMany('Too many reports, please try later') : ApiError.badRequest('Too many reports, please try later');
   }
   const reference = await nextEmergencyRef();
+  const driverSnapshot = await driverSnapshotForVehicle(qr.vehicleId);
+  const contextLines = [];
+  if (driverSnapshot?.driver) {
+    const d = driverSnapshot.driver;
+    contextLines.push(
+      `Assigned driver: ${d.displayName}`,
+      d.employeeNo ? `Employee no: ${d.employeeNo}` : null,
+      d.phone ? `Driver phone: ${d.phone}` : null,
+      d.licenceNumber ? `Licence: ${d.licenceNumber}${d.licenceClass ? ` (${d.licenceClass})` : ''}` : null,
+      d.email ? `Driver email: ${d.email}` : null,
+    );
+  }
+  if (reporterLabel) contextLines.push(`Reporter: ${reporterLabel}`);
+  contextLines.push(`Reporter phone: ${phone}`);
+  const enrichedDescription = [
+    String(description).slice(0, 1800),
+    contextLines.filter(Boolean).length ? `\n\n--- Response contacts ---\n${contextLines.filter(Boolean).join('\n')}` : '',
+  ].join('');
+
   const report = await prisma.emergencyReport.create({
     data: {
       reference, companyId: qr.companyId, qrToken: token, vehicleId: qr.vehicleId || null,
-      category, description: String(description).slice(0, 2000), reporterName: reporterName?.slice(0, 120) || null,
-      reporterPhone: reporterPhone?.slice(0, 40) || null, gpsLat: gpsLat ?? null, gpsLng: gpsLng ?? null,
+      category, description: enrichedDescription.slice(0, 4000), reporterName: reporterLabel,
+      reporterPhone: phone, gpsLat: lat, gpsLng: lng,
       photoKeys: photoKeys || null, ipHash: ipHash || null,
     },
   });

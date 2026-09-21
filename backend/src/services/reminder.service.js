@@ -273,67 +273,23 @@ async function hrRecipients() {
   return prisma.user.findMany({ where: { isActive: true, role: { in: ['SUPER_ADMIN', 'HR_MANAGER'] } }, select: { id: true } });
 }
 
-// Recipients for treasury reminders — grant-based, so we notify anyone holding a
-// verify/execute grant (plus super admins), rather than a fixed role list.
-async function treasuryRecipients() {
-  const [supers, grantees] = await Promise.all([
-    prisma.user.findMany({ where: { isActive: true, role: 'SUPER_ADMIN' }, select: { id: true } }),
-    prisma.treasuryAccessGrant.findMany({
-      where: { isActive: true, permission: { in: ['treasury.payment.verify', 'treasury.payment.execute', 'treasury.payment.prepare'] } },
-      select: { userId: true }, distinct: ['userId'],
-    }).catch(() => []),
-  ]);
-  const ids = new Set(supers.map((u) => u.id));
-  for (const g of grantees) if (g.userId) ids.add(g.userId);
-  return [...ids].map((id) => ({ id }));
+async function fleetFinanceRecipients() {
+  return prisma.user.findMany({
+    where: { isActive: true, role: { in: ['SUPER_ADMIN', 'FINANCE_MANAGER', 'FINANCE_ASSISTANT', 'GCFO', 'GENERAL_MANAGER'] } },
+    select: { id: true },
+  });
 }
 
 // ── Payroll cutoff: remind HR as the month-end approaches ────────────────────
 // Fires in the last few days of the month so HR prepares/submits payroll in time
 // for the FM→GM→GCFO/GCEO chain to clear before pay day.
-export async function runPayrollCutoffReminder(now = new Date()) {
-  const y = now.getFullYear(); const m = now.getMonth();
-  const lastDay = new Date(y, m + 1, 0).getDate();
-  const daysToMonthEnd = lastDay - now.getDate();
-  if (daysToMonthEnd > 5) return { skipped: true, daysToMonthEnd };
-
-  const recipients = await hrRecipients();
-  const monthName = now.toLocaleString('default', { month: 'long' });
-  let sent = 0;
-  for (const u of recipients) {
-    const r = await notifyOnce({
-      userId: u.id, type: 'REMINDER',
-      title: 'Payroll cutoff approaching',
-      message: `${daysToMonthEnd === 0 ? 'Today is the last day of' : `${daysToMonthEnd} day(s) left in`} ${monthName}. Prepare and submit payroll so approvals clear before pay day.`,
-      link: '/payroll', email: true,
-    });
-    if (r) sent++;
-  }
-  return { recipients: recipients.length, sent, daysToMonthEnd };
+export async function runPayrollCutoffReminder() {
+  return { skipped: true, reason: 'Payroll module removed' };
 }
 
 // ── Treasury: remind of payments awaiting action / overdue ───────────────────
 export async function runTreasuryPaymentReminder() {
-  const awaiting = await prisma.paymentRequest.count({
-    where: { deletedAt: null, status: { in: ['SENT_TO_TREASURY', 'IN_TREASURY_REVIEW', 'PAYMENT_PREPARED', 'PENDING_TREASURY_VERIFICATION', 'READY_FOR_PAYMENT'] } },
-  });
-  const overdue = await prisma.paymentRequest.count({
-    where: { deletedAt: null, dueDate: { lt: new Date() }, status: { notIn: ['PAID', 'CANCELLED', 'REJECTED', 'REVERSED', 'CLOSED'] } },
-  });
-  if (!awaiting && !overdue) return { skipped: true };
-
-  const recipients = await treasuryRecipients();
-  let sent = 0;
-  for (const u of recipients) {
-    const r = await notifyOnce({
-      userId: u.id, type: 'TREASURY',
-      title: 'Payments awaiting treasury',
-      message: `${awaiting} payment(s) are in the treasury queue${overdue ? `, and ${overdue} are past their due date` : ''}. Review and process them.`,
-      link: '/treasury/queue', email: false,
-    });
-    if (r) sent++;
-  }
-  return { recipients: recipients.length, sent, awaiting, overdue };
+  return { skipped: true, reason: 'Treasury module removed' };
 }
 
 async function fleetComplianceRecipients(companyId = null) {
@@ -734,10 +690,10 @@ export async function runFinePaymentReminder() {
     }
   }
   if (awaitingTreasury) {
-    const treasury = await treasuryRecipients();
-    for (const u of treasury) {
-      const r = await notifyOnce({ userId: u.id, type: 'TREASURY', severity: 'INFO',
-        title: 'Approved fines awaiting payment', message: `${awaitingTreasury} approved traffic fine(s) are with treasury for payment.`, link: '/treasury/queue', email: false });
+    const finance = await fleetFinanceRecipients();
+    for (const u of finance) {
+      const r = await notifyOnce({ userId: u.id, type: 'FLEET', severity: 'INFO',
+        title: 'Approved fines awaiting payment', message: `${awaitingTreasury} approved traffic fine(s) are ready for payment in Fleet Finance.`, link: '/fleet/finance', email: false });
       if (r) sent++;
     }
   }

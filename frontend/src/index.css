@@ -7,6 +7,127 @@
 html, body, #root { height: 100%; margin: 0; }
 body { font-family: 'Inter', system-ui, -apple-system, sans-serif; }
 
+.fleet-nav-progress {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 3px;
+  z-index: 4000;
+  pointer-events: none;
+  overflow: hidden;
+  background: rgba(99, 102, 241, 0.16);
+}
+.fleet-nav-progress__bar {
+  height: 100%;
+  width: 40%;
+  background: #6366f1;
+  animation: fleet-nav-indet 1.05s ease-in-out infinite;
+}
+@keyframes fleet-nav-indet {
+  0% { transform: translateX(-120%); }
+  100% { transform: translateX(280%); }
+}
+
+/* Route loader: translucent glass with a truck following a circular road. */
+.fleet-route-loader {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  isolation: isolate;
+  padding: 30px 38px 24px;
+  border: 1px solid rgba(148, 163, 184, .22);
+  border-radius: 28px;
+  background: rgba(255, 255, 255, .44);
+  box-shadow: 0 22px 65px rgba(15, 23, 42, .12), inset 0 1px 0 rgba(255, 255, 255, .55);
+  backdrop-filter: blur(18px) saturate(145%);
+  -webkit-backdrop-filter: blur(18px) saturate(145%);
+  animation: fleet-loader-enter .28s ease-out both;
+}
+[data-mui-color-scheme="dark"] .fleet-route-loader,
+.MuiCssBaseline-root[data-mui-color-scheme="dark"] .fleet-route-loader {
+  background: rgba(15, 23, 42, .48);
+  box-shadow: 0 22px 65px rgba(0, 0, 0, .28), inset 0 1px 0 rgba(255, 255, 255, .08);
+}
+.fleet-route-loader__halo {
+  position: absolute;
+  z-index: -1;
+  top: 26px;
+  width: 150px;
+  height: 150px;
+  border-radius: 50%;
+  background: radial-gradient(circle, rgba(99, 102, 241, .22), rgba(56, 189, 248, .08) 48%, transparent 72%);
+  filter: blur(13px);
+  animation: fleet-loader-breathe 1.8s ease-in-out infinite;
+}
+.fleet-route-loader__road {
+  position: relative;
+  width: 136px;
+  height: 136px;
+  margin-bottom: 15px;
+  border: 2px solid rgba(99, 102, 241, .20);
+  border-radius: 50%;
+  box-shadow: inset 0 0 0 9px rgba(99, 102, 241, .045), 0 0 0 1px rgba(99, 102, 241, .05);
+}
+.fleet-route-loader__road::after {
+  content: "";
+  position: absolute;
+  inset: 13px;
+  border: 2px dashed rgba(99, 102, 241, .40);
+  border-radius: inherit;
+  animation: fleet-road-turn 7s linear infinite;
+}
+.fleet-route-loader__orbit {
+  position: absolute;
+  z-index: 2;
+  inset: -1px;
+  animation: fleet-truck-orbit 1.35s linear infinite;
+}
+.fleet-route-loader__truck {
+  position: absolute;
+  top: -8px;
+  left: 46px;
+  width: 45px;
+  height: 30px;
+  filter: drop-shadow(0 5px 5px rgba(30, 41, 59, .24));
+  transform: rotate(8deg);
+}
+.fleet-route-loader__truck svg { width: 100%; height: 100%; overflow: visible; }
+.fleet-route-loader__truck .truck-body,
+.fleet-route-loader__truck .truck-cab { fill: #6366f1; }
+.fleet-route-loader__truck .truck-cab { fill: #4f46e5; }
+.fleet-route-loader__truck .truck-window { fill: #dbeafe; }
+.fleet-route-loader__truck .truck-line { fill: none; stroke: rgba(255,255,255,.72); stroke-width: 2; stroke-linecap: round; }
+.fleet-route-loader__truck .truck-wheel { fill: #1e293b; stroke: #cbd5e1; stroke-width: 2; }
+.fleet-route-loader__mark {
+  position: absolute;
+  z-index: 3;
+  width: 7px;
+  height: 7px;
+  border: 2px solid #818cf8;
+  border-radius: 50%;
+  background: #eef2ff;
+  box-shadow: 0 0 0 4px rgba(99, 102, 241, .12);
+}
+.fleet-route-loader__mark--one { right: 5px; top: 38px; }
+.fleet-route-loader__mark--two { bottom: 7px; left: 35px; animation-delay: .3s; }
+.fleet-route-loader__mark--three { left: 4px; top: 42px; animation-delay: .6s; }
+.fleet-route-loader__label { margin-top: 2px !important; letter-spacing: -.01em; }
+@keyframes fleet-truck-orbit { to { transform: rotate(360deg); } }
+@keyframes fleet-road-turn { to { transform: rotate(-360deg); } }
+@keyframes fleet-loader-breathe { 50% { transform: scale(1.12); opacity: .72; } }
+@keyframes fleet-loader-enter {
+  from { opacity: 0; transform: translateY(5px) scale(.98); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .fleet-route-loader,
+  .fleet-route-loader__halo,
+  .fleet-route-loader__road::after,
+  .fleet-route-loader__orbit { animation-duration: 4s; animation-iteration-count: 1; }
+}
+
 /* Thin, theme-aware scrollbars */
 *::-webkit-scrollbar { width: 8px; height: 8px; }
 *::-webkit-scrollbar-thumb { background: rgba(120,120,120,.35); border-radius: 8px; }

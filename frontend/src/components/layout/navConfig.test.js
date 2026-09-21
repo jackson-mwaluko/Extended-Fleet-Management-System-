@@ -34,7 +34,8 @@ describe('consolidated navigation', () => {
   it('keeps self-service in My Workspace and Fleet in one collapsible group', () => {
     const workspace = NAV.find((entry) => entry.group === 'My Workspace');
     const workspaceLabels = workspace.children.flatMap((section) => section.items).map((item) => item.label);
-    expect(workspaceLabels).toEqual(expect.arrayContaining(['My Dashboard', 'My Truck', 'Report an Issue', 'My Reported Issues', 'My Attendance', 'My Leave', 'My Payslips']));
+    expect(workspaceLabels).toEqual(expect.arrayContaining(['My Dashboard', 'Report an Issue', 'My Reported Issues']));
+    expect(workspaceLabels.some((label) => /attendance|leave|payslip|payroll|advance|loan/i.test(label))).toBe(false);
 
     const fleet = NAV.find((entry) => entry.group === 'Fleet and Transport');
     const fleetLabels = fleet.children.flatMap((section) => section.items).map((item) => item.label);
@@ -42,9 +43,10 @@ describe('consolidated navigation', () => {
     expect(fleetLabels).toEqual(expect.arrayContaining(['Fleet Dashboard', 'Drivers and Coordinators', 'Routes and Refuelling Points', 'Trips', 'Fuel']));
   });
 
-  it('does not expose HR employee administration as an ungated menu item', () => {
-    const employees = allItems.find((item) => item.path === '/hr/employees');
-    expect(employees.hrAnyPerm || employees.hrPerm || employees.roles).toBeTruthy();
+  it('does not expose People & Payroll or Treasury navigation groups', () => {
+    expect(NAV.some((entry) => entry.group === 'People and Payroll')).toBe(false);
+    expect(NAV.some((entry) => entry.group === 'Treasury')).toBe(false);
+    expect(allItems.some((item) => item.path?.startsWith('/hr/') || item.path?.startsWith('/leave/') || item.path?.startsWith('/attendance') || item.path?.startsWith('/advances') || item.path?.startsWith('/loans') || item.path?.startsWith('/payroll/') || item.path?.startsWith('/treasury/'))).toBe(false);
   });
 
   it('keeps governance tools inside one collapsible department group', () => {
@@ -62,14 +64,12 @@ describe('consolidated navigation', () => {
       'Operations & Safety', 'Road Patrol', 'Intelligence & Reports',
     ]);
     expect(sections('ICT Operations')).toEqual(['Overview & Support', 'Assets & Inventory', 'Services & Knowledge', 'Reporting']);
-    expect(sections('Treasury')).toEqual(['Overview & Queues', 'Payments & Banking', 'Planning & Control', 'Administration']);
     expect(sections('SHEQ')).toEqual(['Overview', 'Safety', 'Fleet Safety', 'Risk & Inspections', 'Assurance', 'Reports & Admin']);
   });
 
   it('keeps a dashboard or overview page first in large departments', () => {
     const first = (group) => NAV.find((entry) => entry.group === group).children[0].items[0].label;
     expect(first('SHEQ')).toBe('SHEQ Dashboard');
-    expect(first('People and Payroll')).toBe('HR Dashboard');
     expect(first('Fleet and Transport')).toBe('Fleet Dashboard');
   });
 

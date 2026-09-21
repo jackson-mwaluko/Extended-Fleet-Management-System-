@@ -258,10 +258,7 @@ export async function coordinatorCapacityRows(companyId) {
       select: { id: true, registrationNumber: true, make: true, model: true, status: true, assignedCoordinatorId: true, assignedDriverId: true },
       orderBy: { registrationNumber: 'asc' },
     }),
-    prisma.leaveRequest.findMany({
-      where: { employeeId: { in: ids }, status: 'APPROVED', endDate: { gte: now }, deletedAt: null },
-      select: { id: true, employeeId: true, number: true, startDate: true, endDate: true },
-    }),
+    Promise.resolve([]),
     prisma.fleetHandoverVehicle.findMany({
       where: {
         temporaryCoordinatorId: { in: ids },

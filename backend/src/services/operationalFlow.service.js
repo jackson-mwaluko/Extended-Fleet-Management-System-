@@ -338,30 +338,6 @@ async function crossModuleActionItems(user, actingCompanyId = null) {
     for (const t of tickets) items.push({ id:`ict-task:${t.id}`, module:'ICT', severity:['CRITICAL','HIGH'].includes(t.priority)?'CRITICAL':'ACTION_REQUIRED', title:`${t.ticketNo} · ${t.subject}`, detail:t.assigneeId?'Assigned ICT issue':'Unassigned ICT issue — take ownership', link:`/ict/issues/${t.id}`, at:t.updatedAt, suggestedAction:{label:t.assigneeId?'Diagnose / update requester':'Take ownership',owner:'ICT'} });
   }
 
-  // HR/line-management approval work. Department managers only see requests from
-  // people who report to them, while HR/final approvers see their own stage.
-  let leaveWhere = null;
-  if (user.role === 'DEPARTMENT_MANAGER') {
-    const managerEmployee = await prisma.employee.findFirst({where:{userId:user.id,deletedAt:null},select:{id:true}}).catch(()=>null);
-    if (managerEmployee) leaveWhere = { status:'PENDING_MANAGER', employee:{ managerId:managerEmployee.id } };
-  } else if (user.role === 'HR_MANAGER') leaveWhere = { status:'PENDING_HR' };
-  else if (['GENERAL_MANAGER','GCEO'].includes(user.role)) leaveWhere = { status:'PENDING_FINAL_APPROVAL' };
-  if (leaveWhere) {
-    const rows = await prisma.leaveRequest.findMany({ where:{...leaveWhere,companyId:{in:allowed},deletedAt:null}, include:{employee:{select:{firstName:true,lastName:true}},leaveType:{select:{name:true}}}, orderBy:{createdAt:'asc'}, take:40 }).catch(()=>[]);
-    for (const r of rows) items.push({ id:`leave-task:${r.id}`, module:'HR', severity:'ACTION_REQUIRED', title:`Leave approval · ${r.employee?.firstName||''} ${r.employee?.lastName||''}`.trim(), detail:`${r.leaveType?.name||'Leave'} · ${r.totalDays} day(s) · ${titleCase(r.status)}`, link:'/hr/leave', at:r.updatedAt, suggestedAction:{label:'Review leave request',owner:user.role==='HR_MANAGER'?'HR':'Approver'} });
-  }
-
-  // Treasury/Finance items are stage-aware. The action wrapper never changes the
-  // payment record; it only surfaces the authoritative Treasury queue.
-  const treasuryStatuses = user.role === 'FINANCE_MANAGER' ? ['PENDING_FINANCE_MANAGER']
-    : user.role === 'GENERAL_MANAGER' ? ['PENDING_GENERAL_MANAGER']
-    : ['GCFO','GCEO'].includes(user.role) ? ['PENDING_FINAL_APPROVAL']
-    : user.role === 'TREASURY' ? ['SENT_TO_TREASURY','IN_TREASURY_REVIEW','PAYMENT_PREPARED','PENDING_TREASURY_VERIFICATION','READY_FOR_PAYMENT','PAYMENT_FAILED']
-    : [];
-  if (treasuryStatuses.length) {
-    const rows = await prisma.paymentRequest.findMany({ where:{companyId:{in:allowed},isActive:true,deletedAt:null,status:{in:treasuryStatuses}}, orderBy:[{priority:'desc'},{dueDate:'asc'},{createdAt:'asc'}], take:50 }).catch(()=>[]);
-    for (const r of rows) items.push({ id:`treasury-task:${r.id}`, module:'TREASURY', severity:r.status==='PAYMENT_FAILED'?'CRITICAL':'ACTION_REQUIRED', title:`${r.number} · ${titleCase(r.status)}`, detail:`${r.currency} ${Number(r.totalAmount||0).toLocaleString()} · ${r.description}`, link:'/treasury/queue', dueAt:r.dueDate, at:r.updatedAt, suggestedAction:{label:r.status==='PAYMENT_FAILED'?'Resolve failed payment':'Review current Treasury stage',owner:user.role==='TREASURY'?'Treasury':'Approver'} });
-  }
   return items;
 }
 
@@ -399,18 +375,6 @@ async function comingNextForUser(user, actingCompanyId = null) {
     for (const x of maintenance) items.push({id:`next:ict-maint:${x.id}`,module:'ICT',title:`ICT maintenance · ${x.asset?.assetCode||x.asset?.name||x.title}`,detail:x.title,dueAt:x.scheduledDate,link:'/maintenance',suggestedAction:{label:x.status==='OVERDUE'?'Complete overdue maintenance':'Prepare preventive maintenance',owner:'ICT'}});
   }
 
-  // Personal leave is a useful "coming next" signal for every employee; HR and
-  // line managers still work approvals from Requires My Action above.
-  const employee = await prisma.employee.findFirst({where:{userId:user.id,deletedAt:null},select:{id:true,companyId:true}}).catch(()=>null);
-  if (employee) {
-    const leaves = await prisma.leaveRequest.findMany({where:{employeeId:employee.id,deletedAt:null,status:'APPROVED',startDate:{gte:now,lte:month}},include:{leaveType:{select:{name:true}}},orderBy:{startDate:'asc'},take:10}).catch(()=>[]);
-    for(const l of leaves) items.push({id:`next:my-leave:${l.id}`,module:'HR',title:`Approved leave starts ${new Date(l.startDate).toLocaleDateString()}`,detail:`${l.leaveType?.name||'Leave'} · ${l.totalDays} day(s)`,dueAt:l.startDate,link:'/hr/leave',suggestedAction:{label:'Review handover / availability',owner:'Employee / Manager'}});
-  }
-
-  if (['TREASURY','FINANCE_MANAGER','FINANCE_ASSISTANT','GCFO','GCEO','GENERAL_MANAGER'].includes(user.role) && companyIds.length) {
-    const pending = await prisma.paymentRequest.findMany({where:{companyId:{in:companyIds},isActive:true,deletedAt:null,dueDate:{gte:now,lte:soon},status:{notIn:['PAID','REJECTED','CANCELLED','REVERSED','CLOSED']}},orderBy:{dueDate:'asc'},take:30}).catch(()=>[]);
-    for(const r of pending) items.push({id:`next:payment:${r.id}`,module:'TREASURY',title:`${r.number} due soon`,detail:`${r.currency} ${Number(r.totalAmount||0).toLocaleString()} · ${titleCase(r.status)}`,dueAt:r.dueDate,link:'/treasury/queue',suggestedAction:{label:'Review current payment stage',owner:'Finance / Treasury'}});
-  }
   const dayEnd = new Date(); dayEnd.setHours(23, 59, 59, 999);
   const weekEnd = new Date(Date.now() + 7 * DAY);
   return items
@@ -529,7 +493,7 @@ function isToday(d) { if(!d)return false; const x=new Date(d), n=new Date(); ret
  */
 export async function getMorningControlTower({ user, actingCompanyId = null, touch = true }) {
   const brief = await cached(`brief:${user.id}:${actingCompanyId || 'ALL'}`, TTL.MORNING_BRIEF,
-    () => buildMorningControlTower({ user, actingCompanyId }));
+    () => buildMorningControlTower({ user, actingCompanyId }), DASHBOARD_CACHE);
   // The "last opened" stamp is a side effect of the request, never of the cache.
   if (touch) await prisma.operationalUserState.upsert({ where: { userId: user.id }, create: { userId: user.id, lastBriefOpenedAt: new Date() }, update: { lastBriefOpenedAt: new Date() } }).catch(() => null);
   return brief;

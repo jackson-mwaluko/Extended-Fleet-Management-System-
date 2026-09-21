@@ -1,4 +1,3 @@
-import { useEffect, useState } from 'react';
 import {
   Alert, Box, Button, Card, CardContent, Chip, Grid, Skeleton, Stack, Typography, alpha, useTheme,
 } from '@mui/material';
@@ -12,7 +11,9 @@ import FactCheckIcon from '@mui/icons-material/FactCheckOutlined';
 import HealthAndSafetyIcon from '@mui/icons-material/HealthAndSafetyOutlined';
 import PersonOffIcon from '@mui/icons-material/PersonOffOutlined';
 import { useNavigate } from 'react-router-dom';
-import { api } from '../../api/client.js';
+import { useApiData } from '../../api/useApiData.js';
+import { useDelayedLoading } from '../common/pageLoad.jsx';
+import { MORNING_BRIEF_PARAMS } from '../../utils/prefetchRoute.js';
 import { MiniStatTile } from '../common/ui.jsx';
 
 const HEADLINE_STATS = [
@@ -102,14 +103,19 @@ function FleetDonut({ headline, onSliceClick }) {
 export default function MorningControlSnapshot({ compact = false }) {
   const nav = useNavigate();
   const theme = useTheme();
-  const [data, setData] = useState(null); const [error, setError] = useState('');
-  useEffect(() => { api.get('/operations/morning-brief', { params: { touch: 0 }, _silent: true }).then(r => setData(r.data?.data || null)).catch(e => { if (e.response?.status === 403) setData({ _denied: true }); else setError('Operating position is temporarily unavailable.'); }); }, []);
-  if (data?._denied) return null;
-  if (!data && !error) {
+  const { data, loading, error: apiError } = useApiData('/operations/morning-brief', { params: MORNING_BRIEF_PARAMS });
+  const showSkeleton = useDelayedLoading(loading && !data);
+  const denied = apiError && /forbidden|not authorized|permission/i.test(apiError);
+  const error = denied ? '' : apiError;
+  if (denied) return null;
+  if (!data && !showSkeleton) return error ? <Alert severity="info" sx={{ mb: 2.5, borderRadius: 3 }}>{error}</Alert> : null;
+  if (showSkeleton) {
     return (
-      <Card sx={{ mb: 2.5, borderRadius: 4, overflow: 'hidden' }}>
-        <Skeleton variant="rectangular" height={64} />
-        <CardContent><Skeleton variant="rounded" height={140} /></CardContent>
+      <Card sx={{ mb: 2.5, borderRadius: 4, overflow: 'hidden', border: '1px solid', borderColor: 'divider' }}>
+        <Box sx={{ px: 2.4, py: 1.75, bgcolor: (t) => alpha(t.palette.primary.main, 0.08) }}>
+          <Typography variant="h6" fontWeight={900}>Operations Control Tower</Typography>
+        </Box>
+        <CardContent><Skeleton variant="rounded" height={96} animation="wave" /></CardContent>
       </Card>
     );
   }

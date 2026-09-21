@@ -42,8 +42,6 @@ export async function detachCompanyReferences(tx, companyId) {
   await tx.vendor.updateMany({ where: { companyId }, data: { companyId: null } }).catch(() => {});
   await tx.project.updateMany({ where: { companyId }, data: { companyId: null } }).catch(() => {});
 
-  await tx.payrollConfiguration.deleteMany({ where: { companyId } }).catch(() => {});
-  await tx.treasuryConfiguration.deleteMany({ where: { companyId } }).catch(() => {});
   await tx.fleetSetting.deleteMany({ where: { companyId } }).catch(() => {});
 }
 

@@ -1,6 +1,9 @@
 import prisma from '../config/prisma.js';
 
-export const MODULE_KEYS = ['fleet', 'compliance', 'workshop', 'sheq', 'ict', 'peoplePayroll', 'treasury', 'governance'];
+// Retired product modules — kept for route/API guards but never enabled in UI.
+export const RETIRED_MODULE_KEYS = ['treasury', 'hr'];
+
+export const MODULE_KEYS = ['fleet', 'compliance', 'workshop', 'sheq', 'ict', 'governance'];
 
 export const moduleSettingKey = (moduleKey, companyId = null) => companyId
   ? `company.${companyId}.module.${moduleKey}.enabled`
@@ -36,6 +39,7 @@ export async function getModuleVisibility(companyId = null) {
     const companyValue = companyId ? map.get(moduleSettingKey(key, companyId)) : null;
     return [key, settingBoolean(companyValue ?? globalValue, true)];
   }));
+  for (const key of RETIRED_MODULE_KEYS) value[key] = false;
   cache.set(cacheKey, { at: Date.now(), value });
   return value;
 }

@@ -4,6 +4,7 @@ import TrendingUpIcon from '@mui/icons-material/TrendingUp';
 import TrendingDownIcon from '@mui/icons-material/TrendingDown';
 import InboxIcon from '@mui/icons-material/Inbox';
 import { prefetchRoute } from '../../utils/prefetchRoute.js';
+import { useNavigationLoading } from '../../navigation/navigationController.jsx';
 
 export function PageHeader({ title, subtitle, action }) {
   return (
@@ -61,9 +62,10 @@ function splitMetricValue(value) {
 export function StatCard({ label, value, icon: Icon, color = 'primary', hint, trend, trendLabel, onClick, to }) {
   const theme = useTheme();
   const navigate = useNavigate();
+  const navLoad = useNavigationLoading();
   const light = theme.palette.mode === 'light';
   const c = theme.palette[color]?.main || theme.palette.primary.main;
-  const handleClick = onClick || (to ? () => { prefetchRoute(to); navigate(to); } : undefined);
+  const handleClick = onClick || (to ? () => { navLoad?.start?.(); prefetchRoute(to); navigate(to); } : undefined);
   const clickable = typeof handleClick === 'function';
   const warm = () => { if (to) prefetchRoute(to); };
   const up = typeof trend === 'number' && trend > 0;
@@ -80,7 +82,7 @@ export function StatCard({ label, value, icon: Icon, color = 'primary', hint, tr
       aria-label={clickable && typeof label === 'string' ? `${label}: ${value ?? '—'}` : undefined}
       sx={{
         height: '100%', position: 'relative', overflow: 'hidden',
-        animation: 'fleetopsFadeUp .4s ease both',
+        animation: 'fleetopsFadeUp .14s ease both',
         cursor: clickable ? 'pointer' : 'default',
         backgroundImage: `radial-gradient(130% 150% at 105% -10%, ${alpha(c, light ? 0.09 : 0.18)}, transparent 62%)`,
         transition: 'transform .22s cubic-bezier(.2,.8,.2,1), box-shadow .22s ease, border-color .22s ease',

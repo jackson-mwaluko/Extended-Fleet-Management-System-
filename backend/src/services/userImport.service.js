@@ -1,5 +1,5 @@
 import ExcelJS from 'exceljs';
-import { buildTemplateWorkbook } from './hr/bulkImport.service.js';
+import { buildTemplateWorkbook } from './importWorkbook.service.js';
 
 const norm = (s) => String(s || '').trim().toLowerCase().replace(/\*/g, '').replace(/[^a-z0-9]/g, '');
 

@@ -292,41 +292,8 @@ export async function processExpiredHandovers() {
   return due.length;
 }
 
-export async function createLeaveHandoverDraft(leaveRequestId, actorId = null) {
-  const leave = await prisma.leaveRequest.findUnique({
-    where: { id: leaveRequestId },
-    include: { employee: { include: { user: { select: { role: true, isActive: true } } } }, actingEmployee: { include: { user: { select: { role: true, isActive: true } } } } },
-  });
-  if (!leave || leave.status !== 'APPROVED' || leave.employee?.user?.role !== 'TRANSPORT_COORDINATOR') return null;
-  const existing = await prisma.fleetCoordinatorHandover.findFirst({ where: { leaveRequestId } });
-  if (existing) return existing;
-  const vehicles = await prisma.vehicle.findMany({
-    where: { companyId: leave.companyId, assignedCoordinatorId: leave.employeeId, deletedAt: null, isActive: true },
-    select: { id: true },
-  });
-  if (!vehicles.length) return null;
-  const validActing = leave.actingEmployee?.user?.isActive && leave.actingEmployee.user.role === 'TRANSPORT_COORDINATOR';
-  const invites = validActing ? [{ recipientCoordinatorId: leave.actingEmployeeId, vehicleIds: vehicles.map((v) => v.id), message: `Approved leave cover for ${leave.number || leave.id}` }] : [];
-  const handover = await createHandover({
-    companyId: leave.companyId,
-    sourceCoordinatorId: leave.employeeId,
-    reasonType: 'LEAVE',
-    reason: `Automatically created from approved leave ${leave.number || leave.id}`,
-    startDate: leave.startDate,
-    endDate: leave.endDate,
-    leaveRequestId: leave.id,
-    invites,
-    actorId,
-    managerInitiated: true,
-  });
-  if (!validActing && leave.employee.userId) {
-    await notify({
-      userId: leave.employee.userId, type: 'FLEET', title: 'Truck handover required before leave',
-      message: `Your leave is approved. Please distribute your ${vehicles.length} assigned truck(s) to other Transport Coordinators before ${new Date(leave.startDate).toLocaleDateString()}.`,
-      link: '/fleet/my-fleet?handover=1', email: true,
-    });
-  }
-  return handover;
+export async function createLeaveHandoverDraft(_leaveRequestId, _actorId = null) {
+  return null;
 }
 
 export default {

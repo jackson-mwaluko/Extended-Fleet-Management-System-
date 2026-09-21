@@ -38,6 +38,7 @@ import { docUpload } from '../controllers/filesController.js';
 export const fleetPublicRouter = Router();
 fleetPublicRouter.get('/qr/:token', pub.publicResolve);
 fleetPublicRouter.post('/qr/:token/emergency', pub.publicEmergency);
+fleetPublicRouter.post('/qr/:token/emergency-photo', docUpload.single('file'), pub.publicEmergencyPhoto);
 
 // ── AUTHENTICATED — grant-gated. Mounted under /api/fleet ────────────────────
 const router = Router();
@@ -89,6 +90,7 @@ router.post('/me/post-trip-inspection', P('fleet.driver.trip.update'), postTrip.
 router.patch('/me/driver-operational-profile', P('fleet.driver.trip.update'), myFleet.updateMyDriverProfile);
 router.patch('/me/truck-profile', P('fleet.driver.trip.update'), myFleet.updateMyTruckProfile);
 router.get('/staff/coordinators', ANY('fleet.driver.manage', 'fleet.coordinator.assign', 'fleet.trip.assign', 'fleet.handover.view'), workspace.listCoordinators);
+router.get('/staff/driver-candidates', P('fleet.driver.manage'), reg.listDriverEmployeeCandidates);
 router.get('/coordinators/capacity', ANY('fleet.dashboard.view', 'fleet.coordinator.assign', 'fleet.handover.view'), handover.capacity);
 router.put('/coordinators/:coordinatorId/capacity', P('fleet.configuration.manage'), handover.updateCoordinatorCapacity);
 router.get('/handovers/recipients', ANY('fleet.handover.view', 'fleet.handover.create'), handover.recipientCoordinators);

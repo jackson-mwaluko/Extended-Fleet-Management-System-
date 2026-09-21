@@ -33,12 +33,12 @@ export default function Workshop() {
   const createIssue = async () => { try { await api.post('/fleet/workshop/issues', form, { _silent: true }); toast.success('Issue reported'); setDialog(null); load(); } catch (e) { toast.error(e.response?.data?.message || 'Failed'); } };
   const convert = async (id) => { try { await api.post(`/fleet/workshop/issues/${id}/convert`, {}); toast.success('Converted to job'); load(); } catch (e) { toast.error(e.response?.data?.message || 'Failed'); } };
   const updateJob = async (id, body) => { try { await api.patch(`/fleet/workshop/jobs/${id}`, body); toast.success('Updated'); load(); } catch (e) { toast.error(e.response?.data?.message || 'Failed'); } };
-  const release = async (id, payVendor) => { try { const { data } = await api.post(`/fleet/workshop/jobs/${id}/release`, { payVendor }); toast.success(data.data?.payment?.paymentRequestId ? 'Released + supplier payment sent to Treasury' : 'Released'); load(); } catch (e) { toast.error(e.response?.data?.message || 'Failed'); } };
+  const release = async (id, payVendor) => { try { const { data } = await api.post(`/fleet/workshop/jobs/${id}/release`, { payVendor }); toast.success(data.data?.payment?.status === 'PAID' ? 'Released + supplier marked paid' : 'Released'); load(); } catch (e) { toast.error(e.response?.data?.message || 'Failed'); } };
   const addPart = async () => { try { await api.post(`/fleet/workshop/jobs/${partJob.id}/parts`, { ...form, quantity: Number(form.quantity), unitCost: Number(form.unitCost || 0) }, { _silent: true }); toast.success('Part added'); setDialog(null); setPartJob(null); load(); } catch (e) { toast.error(e.response?.data?.message || 'Failed'); } };
 
   return (
     <Box sx={pageSx}>
-      <PageHero title="Workshop" subtitle="Defect reports become jobs; parts issued from stock decrement Inventory; approved supplier repairs push to Treasury."
+      <PageHero title="Workshop" subtitle="Defect reports become jobs; parts issued from stock decrement Inventory; approved supplier repairs are marked paid in Fleet Finance."
         action={tab === 0 && can('fleet.workshop.issue.create') && <Button variant="contained" startIcon={<AddIcon />} onClick={() => { setForm({ vehicleId: '', title: '', description: '', severity: 'MEDIUM' }); setDialog('issue'); }}>Report issue</Button>} />
 
       <Card sx={{ mb: 2 }}><Tabs value={tab} onChange={(_e, v) => setTab(v)}><Tab label={`Issues (${issues.length})`} /><Tab label={`Jobs (${jobs.length})`} /></Tabs></Card>
@@ -69,7 +69,7 @@ export default function Workshop() {
                 <TableRow key={r.id}>
                   <TableCell>{r.jobNumber}</TableCell>
                   <TableCell>{vehicles.find((v) => v.id === r.vehicleId)?.registrationNumber || '—'}</TableCell>
-                  <TableCell><Chip size="small" label={pretty(r.status)} />{r.paymentRequestId && <Chip size="small" color="success" label="Treasury" sx={{ ml: 0.5 }} />}</TableCell>
+                  <TableCell><Chip size="small" label={pretty(r.status)} />{r.approvalStatus === 'PAID' && <Chip size="small" color="success" label="Paid" sx={{ ml: 0.5 }} />}</TableCell>
                   <TableCell>{money(r.totalCost, r.currency)}</TableCell>
                   <TableCell align="right">
                     <Stack direction="row" spacing={0.5} justifyContent="flex-end" flexWrap="wrap">

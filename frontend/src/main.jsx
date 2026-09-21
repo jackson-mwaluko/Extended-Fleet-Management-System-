@@ -8,7 +8,10 @@ import { AuthProvider } from './context/AuthContext.jsx';
 import { ColorModeProvider } from './context/ColorModeContext.jsx';
 import { ToastProvider } from './context/ToastContext.jsx';
 import { I18nProvider } from './context/I18nContext.jsx';
+import { installChunkRecovery } from './navigation/chunkRecovery.js';
 import './index.css';
+
+installChunkRecovery();
 
 // Register the Fleet PWA service worker (offline app-shell + write queue).
 // Production only. Development must never serve stale cached JS while Fleet is being changed.

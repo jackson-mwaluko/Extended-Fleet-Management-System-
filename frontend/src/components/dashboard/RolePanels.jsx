@@ -7,8 +7,6 @@ import {
 import DevicesIcon from '@mui/icons-material/DevicesOutlined';
 import HealthAndSafetyIcon from '@mui/icons-material/HealthAndSafetyOutlined';
 import BuildIcon from '@mui/icons-material/BuildOutlined';
-import GroupsIcon from '@mui/icons-material/GroupsOutlined';
-import AccountBalanceWalletIcon from '@mui/icons-material/AccountBalanceWalletOutlined';
 import LocalShippingIcon from '@mui/icons-material/LocalShippingOutlined';
 import ArrowForwardIcon from '@mui/icons-material/ArrowForward';
 import InsightsIcon from '@mui/icons-material/InsightsOutlined';
@@ -18,6 +16,8 @@ import { api, getActingCompany } from '../../api/client.js';
 import { useAuth } from '../../context/AuthContext.jsx';
 import { useNavigationExperience } from '../../utils/navigationExperience.js';
 import { moduleForPath } from '../../utils/moduleAccess.js';
+import { prefetchRoute } from '../../utils/prefetchRoute.js';
+import { useNavigationLoading } from '../../navigation/navigationController.jsx';
 
 function Metric({ label, value, alert = false }) {
   return (
@@ -55,7 +55,7 @@ function MiniRing({ value, color, size = 52, strokeWidth = 5 }) {
   );
 }
 
-function ModuleCard({ icon: Icon, title, subtitle, metrics, alertText, onOpen, loading, accent = 'primary', progress }) {
+function ModuleCard({ icon: Icon, title, subtitle, metrics, alertText, onOpen, onWarm, loading, accent = 'primary', progress }) {
   const theme = useTheme();
   const color = theme.palette[accent]?.main || theme.palette.primary.main;
   const progressColor = progress ? (theme.palette[progress.color]?.main || color) : color;
@@ -65,7 +65,7 @@ function ModuleCard({ icon: Icon, title, subtitle, metrics, alertText, onOpen, l
         height: '100%', position: 'relative', overflow: 'hidden',
         '&:hover': { transform: 'translateY(-3px)', boxShadow: theme.fleetops?.shadow?.medium },
       }}>
-        <CardActionArea onClick={onOpen} aria-label={`Open ${title}`} sx={{ height: '100%' }}>
+        <CardActionArea onClick={onOpen} onPointerEnter={onWarm} onFocus={onWarm} aria-label={`Open ${title}`} sx={{ height: '100%' }}>
         <CardContent sx={{ p: 2.75, display: 'flex', flexDirection: 'column', minHeight: 188, height: '100%' }}>
           <Stack direction="row" justifyContent="space-between" alignItems="flex-start" spacing={2}>
             <Stack direction="row" spacing={1.5} alignItems="center" sx={{ minWidth: 0 }}>
@@ -149,6 +149,7 @@ const rememberSnapshot = (key, value) => {
 // dashboards are no longer required for managers to know what needs attention.
 export default function RolePanels() {
   const nav = useNavigate();
+  const navLoad = useNavigationLoading();
   const { user } = useAuth();
   const { moduleGroups, moduleCount } = useNavigationExperience();
   const moduleNames = useMemo(() => new Set(moduleGroups.map((g) => g.group)), [moduleGroups]);
@@ -163,16 +164,13 @@ export default function RolePanels() {
     [...moduleNames].join('|'),
   ].join('~');
   const [state, setState] = useState(() => snapshotCache.get(cacheKey) || {});
-  const [loading, setLoading] = useState(() => !snapshotCache.has(cacheKey));
+  const [pending, setPending] = useState(() => new Set());
 
   const has = (name) => moduleNames.has(name);
   const focusedDeskModules = new Set([
     has('ICT Operations') && 'ict', has('SHEQ') && 'sheq', has('Fleet and Transport') && 'fleet',
     has('Compliance') && 'compliance', has('Workshop and Maintenance') && 'workshop',
-    has('People and Payroll') && 'peoplePayroll', has('Treasury') && 'treasury',
   ].filter(Boolean));
-  const peopleGroup = moduleGroups.find((g) => g.group === 'People and Payroll');
-  const hasPayrollNav = !!peopleGroup?.children?.some((section) => (section.items || []).some((item) => item.path?.startsWith('/payroll/')));
   const firstPath = (name, fallback) => {
     const group = moduleGroups.find((g) => g.group === name);
     return group?.children?.flatMap((s) => s.items || [])?.find((x) => x.path && x.path !== '/')?.path || fallback;
@@ -182,7 +180,8 @@ export default function RolePanels() {
     let alive = true;
     (async () => {
       const cached = snapshotCache.get(cacheKey);
-      if (cached) { setState(cached); setLoading(false); } else { setLoading(true); }
+      if (cached) setState(cached);
+      else setState({}); // never retain another user/company snapshot
       const jobs = [safeGet('/dashboard/my-desk').then((v) => ['desk', v])];
       if (showManagementPulse) jobs.push(safeGet('/dashboard/executive').then((v) => ['executive', v]));
       if (has('ICT Operations')) jobs.push(safeGet('/dashboard/stats').then((v) => ['ict', v]));
@@ -190,29 +189,41 @@ export default function RolePanels() {
       if (has('Fleet and Transport') || fleetSelfRole) jobs.push(safeGet(user?.role === 'DRIVER' ? '/fleet/me/my-truck' : user?.role === 'TRANSPORT_COORDINATOR' ? '/fleet/my-fleet' : '/fleet/dashboard').then((v) => ['fleet', v]));
       if (has('Fleet and Transport') && !fleetSelfRole) jobs.push(safeGet('/fleet/connected/control-tower').then((v) => ['tower', v]));
       if (has('Compliance')) jobs.push(safeGet('/fleet/compliance/dashboard').then((v) => ['compliance', v]));
-      if (has('Treasury')) jobs.push(safeGet('/treasury/sidebar-badges').then((v) => ['treasury', v]));
-      if (has('People and Payroll')) {
-        jobs.push(safeGet('/hr/dashboard').then((v) => ['hr', v]));
-        jobs.push(safeGet('/attendance/reports/summary').then((v) => ['attendance', v]));
-      }
       if (has('Workshop and Maintenance')) {
         jobs.push(Promise.all([
           safeGet('/fleet/workshop/issues'),
           safeGet('/fleet/workshop/jobs'),
         ]).then(([issues, workshopJobs]) => ['workshop', { issues: issues || [], jobs: workshopJobs || [] }]));
       }
-      const entries = await Promise.all(jobs);
-      const next = Object.fromEntries(entries);
-      rememberSnapshot(cacheKey, next);
-      if (alive) {
-        setState(next);
-        setLoading(false);
-      }
+      if (!cached) setPending(new Set(['desk', ...(showManagementPulse ? ['executive'] : []), ...(has('ICT Operations') ? ['ict'] : []), ...(has('SHEQ') ? ['sheq'] : []), ...((has('Fleet and Transport') || fleetSelfRole) ? ['fleet'] : []), ...((has('Fleet and Transport') && !fleetSelfRole) ? ['tower'] : []), ...(has('Compliance') ? ['compliance'] : []), ...(has('Workshop and Maintenance') ? ['workshop'] : [])]));
+      else setPending(new Set());
+
+      await Promise.all(jobs.map(async (job) => {
+        const [key, value] = await job;
+        if (!alive) return;
+        setState((current) => {
+          const next = { ...current, [key]: value };
+          rememberSnapshot(cacheKey, next);
+          return next;
+        });
+        setPending((current) => {
+          const next = new Set(current);
+          next.delete(key);
+          return next;
+        });
+      }));
     })();
     return () => { alive = false; };
   // cacheKey already folds in the role, module set and acting company, so a
   // company/permission change refreshes the snapshots without request loops.
   }, [cacheKey]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const cardLoading = (key) => {
+    if (key === 'my-desk') return pending.has('desk');
+    if (key === 'management') return pending.has('executive');
+    if (key === 'fleet') return pending.has('fleet') || pending.has('tower');
+    return pending.has(key);
+  };
 
   if (effectiveModuleCount === 0 && !showManagementPulse) return null;
 
@@ -247,11 +258,11 @@ export default function RolePanels() {
       key: 'management', icon: InsightsIcon, title: 'Management Pulse', subtitle: 'Cross-functional items requiring executive attention', accent: 'secondary',
       metrics: [
         { label: 'Open ICT issues', value: k.openTickets?.value },
-        { label: 'Payroll awaiting', value: k.payrollAwaiting?.value, alert: Number(k.payrollAwaiting?.value || 0) > 0 },
-        { label: 'Treasury pending', value: k.treasuryPending?.value, alert: Number(k.treasuryPending?.value || 0) > 0 },
+        { label: 'Fleet readiness', value: k.fleetReadiness?.value != null ? `${k.fleetReadiness.value}%` : '—' },
+        { label: 'Compliance', value: k.fleetCompliance?.value != null ? `${k.fleetCompliance.value}%` : '—' },
       ],
       alertText: e.overall === 'attention' ? 'Attention' : null,
-      to: Number(k.treasuryPending?.value || 0) > 0 ? '/treasury/queue' : Number(k.payrollAwaiting?.value || 0) > 0 ? '/payroll/runs' : '/hr/employees',
+      to: '/fleet/operations-control-tower',
     });
   }
   if (has('ICT Operations')) {
@@ -343,34 +354,6 @@ export default function RolePanels() {
       to: '/workshop/issues',
     });
   }
-  if (has('People and Payroll')) {
-    const h = state.hr || {};
-    const a = state.attendance || {};
-    const attendanceExceptions = a.openExceptions ?? a.exceptions ?? a.exceptionCount ?? a.missingPunches ?? '—';
-    cards.push({
-      key: 'people', icon: GroupsIcon, title: hasPayrollNav ? 'People & Payroll' : 'People & HR', subtitle: hasPayrollNav ? 'HR, leave, attendance and payroll' : 'HR, leave and attendance', accent: 'info',
-      metrics: [
-        { label: 'Employees', value: h.total },
-        { label: 'Onboarding', value: h.openOnboarding ?? h.onboarding },
-        { label: 'Attendance alerts', value: attendanceExceptions, alert: Number(attendanceExceptions || 0) > 0 },
-      ],
-      to: firstPath('People and Payroll', '/hr/employees'),
-    });
-  }
-  if (has('Treasury')) {
-    const t = state.treasury || {};
-    cards.push({
-      key: 'treasury', icon: AccountBalanceWalletIcon, title: 'Treasury', subtitle: 'Payments, verification and cash operations', accent: 'primary',
-      metrics: [
-        { label: 'Awaiting treasury', value: t.pendingTreasury },
-        { label: 'To verify', value: t.pendingVerification },
-        { label: 'Failed', value: t.failed, alert: Number(t.failed || 0) > 0 },
-      ],
-      alertText: Number(t.failed || 0) > 0 ? `${t.failed} failed` : null,
-      to: '/treasury/queue',
-    });
-  }
-
   return (
     <Box sx={{ mb: 3 }}>
       <Stack direction={{ xs: 'column', sm: 'row' }} justifyContent="space-between" alignItems={{ sm: 'center' }} spacing={1} sx={{ mb: 1.25 }}>
@@ -382,7 +365,13 @@ export default function RolePanels() {
       </Stack>
       <Grid container spacing={2}>
         {cards.map(({ key, ...card }) => (
-          <ModuleCard key={key} {...card} loading={loading} onOpen={() => nav(card.to)} />
+          <ModuleCard
+            key={key}
+            {...card}
+            loading={cardLoading(key)}
+            onWarm={() => prefetchRoute(card.to)}
+            onOpen={() => { navLoad?.start?.(); prefetchRoute(card.to); nav(card.to); }}
+          />
         ))}
       </Grid>
     </Box>
