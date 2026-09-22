@@ -67,6 +67,18 @@ import GroupsIcon from '@mui/icons-material/GroupOutlined';
 // One navigation definition for the consolidated FleetOps app. General employees use
 // My Workspace and one Report an Issue flow. Departmental tools live inside
 // collapsible module groups, matching the Treasury navigation behaviour.
+
+// Workshop's own GET endpoints (queue, job detail, analytics) impose no
+// role/permission gate beyond being authenticated in a company with the
+// Workshop module enabled — every role below can already reach them, this
+// list only decides who sees the nav link. Kept broad and in sync with who
+// can act on a job server-side (workshopCreate/workshopManage in
+// backend/src/routes/index.js) plus every role that can legitimately end up
+// with a workshop referral routed to or through them (SHEQ, Compliance).
+const WORKSHOP_VIEW_ROLES = [
+  'SUPER_ADMIN', 'ICT_ADMIN', 'DEPARTMENT_MANAGER', 'TRANSPORT_MANAGER', 'OPERATIONS_MANAGER',
+  'TRANSPORT_COORDINATOR', 'GENERAL_MANAGER', 'GCEO', 'GCFO', 'SHEQ_MANAGER', 'SHEQ_OFFICER', 'COMPLIANCE_MANAGER',
+];
 export const NAV = [
   { group: 'My Workspace', icon: DashboardIcon, defaultOpen: true, children: [
     { section: 'Daily Work', items: [
@@ -164,13 +176,13 @@ export const NAV = [
 
   { group: 'Workshop and Maintenance', icon: BuildIcon, defaultOpen: false, children: [
     { section: 'Overview & Control', items: [
-      { label: 'Workshop Dashboard', path: '/workshop', icon: DashboardIcon, roles: ['DEPARTMENT_MANAGER', 'TRANSPORT_MANAGER', 'OPERATIONS_MANAGER', 'GENERAL_MANAGER', 'GCEO', 'SUPER_ADMIN'] },
-      { label: 'Workshop Issue Queue', path: '/workshop/issues', icon: PlaylistAddCheckIcon, roles: ['DEPARTMENT_MANAGER', 'TRANSPORT_MANAGER', 'OPERATIONS_MANAGER', 'TRANSPORT_COORDINATOR', 'GENERAL_MANAGER', 'GCEO', 'SUPER_ADMIN'] },
+      { label: 'Workshop Dashboard', path: '/workshop', icon: DashboardIcon, roles: WORKSHOP_VIEW_ROLES },
+      { label: 'Workshop Issue Queue', path: '/workshop/issues', icon: PlaylistAddCheckIcon, roles: WORKSHOP_VIEW_ROLES },
     ]},
     { section: 'Maintenance & Insights', items: [
-      { label: 'Maintenance Plans', path: '/workshop/maintenance-plans', icon: CalendarMonthIcon, roles: ['DEPARTMENT_MANAGER', 'TRANSPORT_MANAGER', 'OPERATIONS_MANAGER', 'GENERAL_MANAGER', 'GCEO', 'SUPER_ADMIN'] },
-      { label: 'Workshop Assets', path: '/workshop/assets', icon: Inventory2Icon, roles: ['DEPARTMENT_MANAGER', 'TRANSPORT_MANAGER', 'OPERATIONS_MANAGER', 'GENERAL_MANAGER', 'GCEO', 'SUPER_ADMIN'] },
-      { label: 'Workshop Analytics', path: '/workshop/analytics', icon: QueryStatsIcon, roles: ['DEPARTMENT_MANAGER', 'TRANSPORT_MANAGER', 'OPERATIONS_MANAGER', 'GENERAL_MANAGER', 'GCEO', 'SUPER_ADMIN'] },
+      { label: 'Maintenance Plans', path: '/workshop/maintenance-plans', icon: CalendarMonthIcon, roles: WORKSHOP_VIEW_ROLES },
+      { label: 'Workshop Assets', path: '/workshop/assets', icon: Inventory2Icon, roles: WORKSHOP_VIEW_ROLES },
+      { label: 'Workshop Analytics', path: '/workshop/analytics', icon: QueryStatsIcon, roles: WORKSHOP_VIEW_ROLES },
     ]},
   ]},
 

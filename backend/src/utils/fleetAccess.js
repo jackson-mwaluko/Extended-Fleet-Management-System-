@@ -1,5 +1,6 @@
 import prisma from '../config/prisma.js';
-import { isFleetPermission, FLEET_PERMISSION_KEYS, mandatoryFleetPermissionsForRole } from '../config/fleetPermissions.js';
+import { isFleetPermission, FLEET_PERMISSION_KEYS } from '../config/fleetPermissions.js';
+import { mandatoryEffectivePermissionsForRole } from '../services/fleet/roleBundle.service.js';
 import { activeCompanyIds } from './companyScope.js';
 
 const now = () => new Date();
@@ -9,7 +10,7 @@ const now = () => new Date();
 // This keeps technical administration separate from sensitive fleet data
 // (driver bank details, live GPS, disciplinary/investigation records).
 const isSuper = (user) => user?.role === 'SUPER_ADMIN';
-const mandatoryFor = (user) => new Set(mandatoryFleetPermissionsForRole(user?.role));
+const mandatoryFor = async (user) => new Set(await mandatoryEffectivePermissionsForRole(user?.role));
 
 const activeGrantWhere = (userId, permission) => ({
   userId, permission, isActive: true,
@@ -24,7 +25,7 @@ export async function hasFleetPermission(user, permission, companyId = null) {
   // Transport Coordinators and Drivers have a non-optional operational baseline.
   // This prevents legacy accounts from losing My Fleet / My Truck simply because
   // a newer permission key was added after the account was provisioned.
-  if (mandatoryFor(user).has(permission)) {
+  if ((await mandatoryFor(user)).has(permission)) {
     if (companyId == null) return true;
     const ids = await accessibleFleetCompanyIds(user);
     return ids === 'ALL' || ids.includes(companyId);
@@ -43,7 +44,7 @@ export async function fleetPermissionsForUser(user, companyId = null) {
     where: { userId: user.id, isActive: true, effectiveFrom: { lte: now() }, OR: [{ effectiveTo: null }, { effectiveTo: { gte: now() } }] },
     select: { permission: true, companyId: true },
   });
-  const keys = new Set(mandatoryFleetPermissionsForRole(user.role));
+  const keys = new Set(await mandatoryEffectivePermissionsForRole(user.role));
   for (const g of grants) if (companyId == null || g.companyId == null || g.companyId === companyId) keys.add(g.permission);
   return Array.from(keys);
 }
@@ -60,7 +61,7 @@ export async function accessibleFleetCompanyIds(user) {
 
   // Mandatory self-service Fleet roles must at least be able to reach their own
   // company even if the account was created before FleetAccessGrant existed.
-  if (mandatoryFleetPermissionsForRole(user.role).length) {
+  if ((await mandatoryEffectivePermissionsForRole(user.role)).length) {
     let ownCompanyId = user.companyId || null;
     if (!ownCompanyId) {
       const employee = await prisma.employee.findFirst({

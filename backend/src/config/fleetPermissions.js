@@ -224,6 +224,12 @@ export const FLEET_ROLE_BUNDLES = {
   ],
   FLEET_AUDITOR: ['fleet.dashboard.view', 'fleet.report.view', 'fleet.report.export', 'fleet.audit.view', 'fleet.vehicle.view', 'fleet.trip.view', 'fleet.analytics.view', 'fleet.readiness.view', 'fleet.controltower.view', 'fleet.dataquality.view', 'fleet.technology.view'],
   READ_ONLY_MANAGEMENT: ['fleet.dashboard.view', 'fleet.report.view', 'fleet.vehicle.view', 'fleet.trip.view', 'fleet.compliance.view', 'fleet.analytics.view', 'fleet.readiness.view', 'fleet.controltower.view', 'fleet.technology.view'],
+  // A single, fully admin-defined bundle for any one-off responsibility that
+  // doesn't deserve its own real role — e.g. "can see loading/offloading only".
+  // Starts empty on purpose: build it entirely from the Role Permission
+  // Matrix, then assign it to whoever needs exactly that set of permissions
+  // via Settings > Fleet Access, regardless of their actual system role.
+  CUSTOM_ASSIGNABLE: [],
 };
 
 // Some Fleet workspaces are part of the job itself, not optional add-on access.

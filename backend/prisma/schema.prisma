@@ -5381,6 +5381,26 @@ model FleetAccessGrant {
   @@index([permission])
 }
 
+// Remembers which named FLEET_ROLE_BUNDLES bundle a user was assigned via
+// Fleet Access (Settings > Fleet Access), separately from the individual
+// FleetAccessGrant rows that assignment expanded into. Without this, editing
+// a bundle's permissions later (e.g. in the Role Permission Matrix) has no
+// way to find and re-sync the specific people it was given to — especially
+// for bundles like WORKSHOP_MANAGER or a custom one that aren't anyone's
+// actual Role, so there is no `User.role` to match on.
+model FleetBundleAssignment {
+  id           String   @id @default(cuid())
+  userId       String
+  companyId    String? // null = group-wide, matches FleetAccessGrant semantics
+  bundle       String
+  assignedById String
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  @@unique([userId, bundle, companyId])
+  @@index([bundle])
+}
+
 // Admin-editable override of a role's default Fleet permission bundle
 // (FLEET_ROLE_BUNDLES in config/fleetPermissions.js). A role with no rows here
 // still uses its hardcoded default bundle; once an admin edits a role in the

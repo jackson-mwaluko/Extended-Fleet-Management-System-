@@ -14,7 +14,7 @@ import { SettingsSection, settingsPageSx, settingsTableSx, settingsPanelGrey } f
 // The roles you actually asked about, shown by default; every other role that
 // has a Fleet bundle (workshop/fuel/tracking/compliance/exec tiers, etc.) is
 // available behind "Show all roles" so this stays scannable day to day.
-const CORE_ROLES = ['DRIVER', 'TRANSPORT_COORDINATOR', 'TRANSPORT_MANAGER', 'OPERATIONS_MANAGER', 'SHEQ_OFFICER', 'SHEQ_MANAGER'];
+const CORE_ROLES = ['DRIVER', 'TRANSPORT_COORDINATOR', 'TRANSPORT_MANAGER', 'OPERATIONS_MANAGER', 'SHEQ_OFFICER', 'SHEQ_MANAGER', 'COMPLIANCE_MANAGER', 'CUSTOM_ASSIGNABLE'];
 
 export default function RolePermissionMatrix({ embedded = false } = {}) {
   const { toast } = useToast();

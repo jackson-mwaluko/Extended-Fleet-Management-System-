@@ -2,16 +2,20 @@ import prisma from '../../config/prisma.js';
 import asyncHandler from '../../utils/asyncHandler.js';
 import ApiError from '../../utils/ApiError.js';
 import { logActivity } from '../../utils/activity.js';
-import { FLEET_PERMISSIONS, FLEET_ROLE_BUNDLES, isFleetPermission } from '../../config/fleetPermissions.js';
+import { FLEET_PERMISSIONS, FLEET_ROLE_BUNDLES, isFleetPermission, hasFleetRoleBundle } from '../../config/fleetPermissions.js';
 import { fleetPermissionsForUser } from '../../utils/fleetAccess.js';
 import {
   getGlobalTcCapacities, setGlobalTcCapacities, getCompanyTcCapacity,
   getComplianceReviewEnabled, setComplianceReviewEnabled,
 } from '../../services/fleet/capacity.service.js';
-import { roleMatrixSnapshot, setRolePermission, syncRoleToExistingUsers } from '../../services/fleet/roleBundle.service.js';
+import { roleMatrixSnapshot, setRolePermission, syncRoleToExistingUsers, effectiveRoleBundle } from '../../services/fleet/roleBundle.service.js';
 
+// Bundles reflect current Role Permission Matrix overrides, not just the
+// hardcoded defaults — otherwise assigning "Custom Assignable" (or any
+// edited bundle) here would show stale contents from before the edit.
 export const permissionCatalog = asyncHandler(async (_req, res) => {
-  res.json({ success: true, data: { permissions: FLEET_PERMISSIONS, bundles: FLEET_ROLE_BUNDLES } });
+  const bundles = await roleMatrixSnapshot(Object.keys(FLEET_ROLE_BUNDLES));
+  res.json({ success: true, data: { permissions: FLEET_PERMISSIONS, bundles } });
 });
 
 export const myPermissions = asyncHandler(async (req, res) => {
@@ -28,11 +32,15 @@ export const listGrants = asyncHandler(async (req, res) => {
 });
 
 // Assign a bundle or a single permission to a user (optionally company-scoped).
+// Assigning a bundle also remembers the assignment (FleetBundleAssignment) so
+// that editing the bundle's permissions later — in the Role Permission Matrix
+// — can find this person again and re-sync them, even though a bundle like
+// WORKSHOP_MANAGER or a custom one is not their actual User.role.
 export const createGrant = asyncHandler(async (req, res) => {
   const { userId, companyId = null, permission, bundle, reason } = req.body;
   if (!userId) throw ApiError.badRequest('userId is required');
   let keys = [];
-  if (bundle) { keys = FLEET_ROLE_BUNDLES[bundle] || []; if (!keys.length) throw ApiError.badRequest('Unknown bundle'); }
+  if (bundle) { if (!hasFleetRoleBundle(bundle)) throw ApiError.badRequest('Unknown bundle'); keys = await effectiveRoleBundle(bundle); }
   else if (permission) { if (!isFleetPermission(permission)) throw ApiError.badRequest('Unknown permission'); keys = [permission]; }
   else throw ApiError.badRequest('Provide a permission or a bundle');
 
@@ -45,6 +53,13 @@ export const createGrant = asyncHandler(async (req, res) => {
       create: { userId, companyId, permission: key, grantedById: req.user.id, reason: reason || null },
     });
     created.push(g);
+  }
+  if (bundle) {
+    await prisma.fleetBundleAssignment.upsert({
+      where: { userId_bundle_companyId: { userId, bundle, companyId } },
+      update: { assignedById: req.user.id },
+      create: { userId, companyId, bundle, assignedById: req.user.id },
+    });
   }
   await logActivity({ userId: req.user.id, action: 'CREATE', entity: 'FleetAccessGrant', entityId: userId, metadata: { count: created.length, bundle: bundle || null }, ipAddress: req.ip });
   res.status(201).json({ success: true, data: created });
