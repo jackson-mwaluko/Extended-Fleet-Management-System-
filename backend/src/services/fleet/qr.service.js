@@ -337,29 +337,12 @@ export async function createEmergencyReport({ token, category, description, repo
     if (recent >= 5) throw ApiError.tooMany ? ApiError.tooMany('Too many reports, please try later') : ApiError.badRequest('Too many reports, please try later');
   }
   const reference = await nextEmergencyRef();
-  const driverSnapshot = await driverSnapshotForVehicle(qr.vehicleId);
-  const contextLines = [];
-  if (driverSnapshot?.driver) {
-    const d = driverSnapshot.driver;
-    contextLines.push(
-      `Assigned driver: ${d.displayName}`,
-      d.employeeNo ? `Employee no: ${d.employeeNo}` : null,
-      d.phone ? `Driver phone: ${d.phone}` : null,
-      d.licenceNumber ? `Licence: ${d.licenceNumber}${d.licenceClass ? ` (${d.licenceClass})` : ''}` : null,
-      d.email ? `Driver email: ${d.email}` : null,
-    );
-  }
-  if (reporterLabel) contextLines.push(`Reporter: ${reporterLabel}`);
-  contextLines.push(`Reporter phone: ${phone}`);
-  const enrichedDescription = [
-    String(description).slice(0, 1800),
-    contextLines.filter(Boolean).length ? `\n\n--- Response contacts ---\n${contextLines.filter(Boolean).join('\n')}` : '',
-  ].join('');
+  const userDescription = String(description).trim().slice(0, 1800);
 
   const report = await prisma.emergencyReport.create({
     data: {
       reference, companyId: qr.companyId, qrToken: token, vehicleId: qr.vehicleId || null,
-      category, description: enrichedDescription.slice(0, 4000), reporterName: reporterLabel,
+      category, description: userDescription, reporterName: reporterLabel,
       reporterPhone: phone, gpsLat: lat, gpsLng: lng,
       photoKeys: photoKeys || null, ipHash: ipHash || null,
     },

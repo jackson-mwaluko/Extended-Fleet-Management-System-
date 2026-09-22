@@ -1,6 +1,7 @@
 import prisma from '../../config/prisma.js';
 import { nextReportNumber, slaTargets } from './report.service.js';
 import { notify } from '../notification.service.js';
+import { buildSheqFleetAlertText } from './alertText.service.js';
 
 const DEFAULT_RULES = {
   autoRoadPatrol: true,
@@ -23,7 +24,8 @@ async function notifySheq(report, rules = DEFAULT_RULES) {
   const roles = rules.notifyManagementCritical === false ? ['SHEQ_OFFICER', 'SHEQ_MANAGER'] : ['SHEQ_OFFICER', 'SHEQ_MANAGER', 'GENERAL_MANAGER', 'GCEO', 'SUPER_ADMIN'];
   const users = await prisma.user.findMany({ where: { isActive: true, role: { in: roles }, OR: [{ companyId: report.companyId }, { allCompanies: true }, { role: 'SUPER_ADMIN' }] }, select: { id: true, role: true } }).catch(() => []);
   const critical = report.severity === 'CRITICAL';
-  await Promise.all(users.map((u) => notify({ userId: u.id, type: 'SHEQ', title: `${critical ? 'Critical ' : ''}SHEQ alert ${report.reportNumber}`, message: report.description.slice(0, 180), link: `/sheq/cases/${report.id}`, email: critical && ['SHEQ_MANAGER', 'GENERAL_MANAGER', 'SUPER_ADMIN'].includes(u.role) }).catch(() => {})));
+  const { title, message } = await buildSheqFleetAlertText(report);
+  await Promise.all(users.map((u) => notify({ userId: u.id, type: 'SHEQ', title, message, link: `/sheq/cases/${report.id}`, email: critical && ['SHEQ_MANAGER', 'GENERAL_MANAGER', 'SUPER_ADMIN'].includes(u.role) }).catch(() => {})));
 }
 
 async function createOnce({ sourceType, sourceId, data, rules = DEFAULT_RULES }) {
@@ -51,33 +53,13 @@ export async function autoEscalateEmergencyReport(emergency) {
       orderBy: { updatedAt: 'desc' }, select: { id: true, driverId: true, number: true, origin: true, destination: true },
     }).catch(() => null),
   ]) : [null, null];
-  let driverLine = '';
   const driverId = trip?.driverId || vehicle?.assignedDriverId || null;
-  if (driverId) {
-    const driverProfile = await prisma.driverProfile.findUnique({ where: { id: driverId } }).catch(() => null);
-    if (driverProfile) {
-      const employee = driverProfile.employeeId
-        ? await prisma.employee.findUnique({ where: { id: driverProfile.employeeId }, select: { firstName: true, middleName: true, lastName: true, employeeNo: true, personalPhone: true } }).catch(() => null)
-        : null;
-      const name = employee ? [employee.firstName, employee.middleName, employee.lastName].filter(Boolean).join(' ') : driverProfile.externalName;
-      driverLine = [
-        name ? `Driver: ${name}` : null,
-        employee?.employeeNo ? `Employee no: ${employee.employeeNo}` : null,
-        employee?.personalPhone || driverProfile.externalPhone ? `Driver phone: ${employee?.personalPhone || driverProfile.externalPhone}` : null,
-        driverProfile.licenceNumber ? `Licence: ${driverProfile.licenceNumber}` : null,
-      ].filter(Boolean).join(' · ');
-    }
-  }
   const reporterLine = [
     emergency.reporterName ? `Reporter: ${emergency.reporterName}` : null,
     emergency.reporterPhone ? `Reporter phone: ${emergency.reporterPhone}` : null,
   ].filter(Boolean).join(' · ');
-  const tripLine = trip ? `Trip ${trip.number || trip.id}: ${trip.origin || '—'} → ${trip.destination || '—'}` : '';
-  const vehicleLine = vehicle?.registrationNumber ? `Vehicle ${vehicle.registrationNumber}` : '';
-  const sheqDescription = [
-    `Fleet emergency ${emergency.reference || ''}: ${emergency.description}`,
-    [vehicleLine, tripLine, driverLine, reporterLine].filter(Boolean).join('\n'),
-  ].filter(Boolean).join('\n\n');
+  const stripContactsBlock = (text) => String(text || '').replace(/\n\n--- Response contacts ---[\s\S]*$/i, '').trim();
+  const userMessage = stripContactsBlock(emergency.description).slice(0, 4000);
   const gpsLat = emergency.gpsLat ?? null;
   const gpsLng = emergency.gpsLng ?? null;
   const result = await createOnce({
@@ -86,7 +68,7 @@ export async function autoEscalateEmergencyReport(emergency) {
       companyId: emergency.companyId, serviceArea: category === 'ENVIRONMENTAL' ? 'ENVIRONMENT' : 'SAFETY',
       responsibleArea: category === 'ENVIRONMENTAL' ? 'ENVIRONMENT' : 'SAFETY',
       categoryCode: `FLEET_EMERGENCY_${category}`, categoryLabel: `Fleet emergency: ${category.replaceAll('_', ' ').toLowerCase()}`,
-      severity, description: sheqDescription.slice(0, 4000),
+      severity, description: userMessage,
       relatedVehicleId: emergency.vehicleId || null, relatedDriverId: trip?.driverId || vehicle?.assignedDriverId || null, relatedTripId: trip?.id || null,
       gpsLat, gpsLng,
       location: gpsLat != null && gpsLng != null ? `${Number(gpsLat)}, ${Number(gpsLng)}` : null,

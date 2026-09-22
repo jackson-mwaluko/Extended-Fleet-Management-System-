@@ -29,17 +29,20 @@ export function canActionTransition(from, to) {
   return (CA_NEXT[from] || []).includes(to);
 }
 
-// Investigation workflow.
-const INV_NEXT = {
-  DRAFT: ['IN_PROGRESS', 'CLOSED'],
-  IN_PROGRESS: ['PENDING_APPROVAL', 'CLOSED'],
-  PENDING_APPROVAL: ['APPROVED', 'REJECTED'],
-  APPROVED: ['CLOSED'],
-  REJECTED: ['IN_PROGRESS'],
-  CLOSED: [],
-};
+// Investigation workflow — three operational steps (no mandatory approval gate).
+// Users pick the step from a dropdown; legacy approval statuses can move to
+// IN_PROGRESS or CLOSED only.
+export const INVESTIGATION_STEPS = ['DRAFT', 'IN_PROGRESS', 'CLOSED'];
+
 export function canInvestigationTransition(from, to) {
-  return (INV_NEXT[from] || []).includes(to);
+  if (from === to) return false;
+  if (to === 'CLOSED') return from !== 'CLOSED';
+  if (from === 'CLOSED') return to === 'IN_PROGRESS';
+  if (INVESTIGATION_STEPS.includes(from) && INVESTIGATION_STEPS.includes(to)) return true;
+  if (['PENDING_APPROVAL', 'APPROVED', 'REJECTED'].includes(from)) {
+    return to === 'IN_PROGRESS' || to === 'CLOSED';
+  }
+  return false;
 }
 
 // Separation of duties (spec §16): whoever created or completed an action may

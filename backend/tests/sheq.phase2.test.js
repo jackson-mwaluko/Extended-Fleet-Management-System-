@@ -33,12 +33,14 @@ describe('CAPA state machine (§16)', () => {
 });
 
 describe('investigation state machine (§14)', () => {
-  it('flows draft → in-progress → pending-approval → approved → closed', () => {
+  it('allows direct step selection without an approval gate', () => {
     expect(canInvestigationTransition('DRAFT', 'IN_PROGRESS')).toBe(true);
-    expect(canInvestigationTransition('IN_PROGRESS', 'PENDING_APPROVAL')).toBe(true);
-    expect(canInvestigationTransition('PENDING_APPROVAL', 'APPROVED')).toBe(true);
-    expect(canInvestigationTransition('APPROVED', 'CLOSED')).toBe(true);
-    expect(canInvestigationTransition('DRAFT', 'APPROVED')).toBe(false);
+    expect(canInvestigationTransition('DRAFT', 'CLOSED')).toBe(true);
+    expect(canInvestigationTransition('IN_PROGRESS', 'CLOSED')).toBe(true);
+    expect(canInvestigationTransition('IN_PROGRESS', 'DRAFT')).toBe(true);
+    expect(canInvestigationTransition('CLOSED', 'IN_PROGRESS')).toBe(true);
+    expect(canInvestigationTransition('PENDING_APPROVAL', 'IN_PROGRESS')).toBe(true);
+    expect(canInvestigationTransition('PENDING_APPROVAL', 'APPROVED')).toBe(false);
   });
 });
 

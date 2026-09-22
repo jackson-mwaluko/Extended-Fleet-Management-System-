@@ -52,30 +52,38 @@ export function IconBadge({ icon: Icon, color = 'primary', size = 42 }) {
 // component name is all that's needed.
 export function PageHero({ title, subtitle, action, icon: Icon = DashboardCustomizeOutlinedIcon, compact = false }) {
   return (
-    <Card className="fleetops-hero" sx={{
-      mb: compact ? 1.5 : 2.5, position: 'relative', overflow: 'hidden', color: 'primary.contrastText',
-      borderRadius: '20px !important', border: '0 !important',
-      background: (t) => `linear-gradient(125deg, ${t.palette.primary.dark}, ${t.palette.primary.main} 72%, ${alpha(t.palette.primary.light, 0.92)})`,
-      boxShadow: (t) => `${t.fleetops?.shadow?.medium || `0 20px 45px -22px ${alpha(t.palette.primary.main, 0.55)}`} !important`,
+    <Card className="fleetops-hero" aria-label={subtitle ? `${title}. ${subtitle}` : title} sx={{
+      mb: compact ? 1.25 : 1.75, position: 'relative', overflow: 'hidden', color: 'primary.contrastText',
+      borderRadius: '16px !important', border: '1px solid !important',
+      borderColor: (t) => `${alpha(t.palette.common.white, 0.16)} !important`,
+      background: (t) => `linear-gradient(118deg, ${t.palette.primary.dark}, ${t.palette.primary.main} 68%, ${alpha(t.palette.primary.light, 0.88)})`,
+      boxShadow: (t) => `0 12px 28px -18px ${alpha(t.palette.primary.main, 0.8)} !important`,
+      transition: 'box-shadow .22s ease',
+      '&:hover': {
+        boxShadow: (t) => `0 16px 34px -18px ${alpha(t.palette.primary.main, 0.95)} !important`,
+        '& .fleetops-hero__icon': { transform: 'translateY(-1px) rotate(-3deg)', bgcolor: (t) => alpha(t.palette.common.white, 0.24) },
+        '& .fleetops-hero__shine': { transform: 'translateX(35%) rotate(12deg)' },
+      },
       '& .MuiButton-root': {
-        color: '#fff', fontWeight: 700, backdropFilter: 'blur(6px)',
+        minHeight: 38, px: 1.75, color: '#fff', fontWeight: 750, backdropFilter: 'blur(8px)',
         border: '1px solid', borderColor: (t) => alpha(t.palette.common.white, 0.4),
-        bgcolor: (t) => alpha(t.palette.common.white, 0.16),
-        '&:hover': { bgcolor: (t) => alpha(t.palette.common.white, 0.28) },
+        bgcolor: (t) => alpha(t.palette.common.white, 0.13), boxShadow: 'none',
+        transition: 'background-color .18s ease, transform .18s ease',
+        '&:hover': { bgcolor: (t) => alpha(t.palette.common.white, 0.24), transform: 'translateY(-1px)' },
+        '&:active': { transform: 'translateY(0) scale(.98)' },
       },
     }}>
-      <Box aria-hidden sx={{ position: 'absolute', top: -60, right: -30, width: 220, height: 220, borderRadius: '50%', bgcolor: (t) => alpha(t.palette.common.white, 0.1), filter: 'blur(8px)' }} />
-      <Box aria-hidden sx={{ position: 'absolute', bottom: -80, left: '40%', width: 180, height: 180, borderRadius: '50%', bgcolor: (t) => alpha(t.palette.common.white, 0.08) }} />
-      <CardContent sx={{ position: 'relative', px: { xs: compact ? 1.6 : 2, md: compact ? 2 : 2.75 }, py: { xs: compact ? 1.35 : 1.9, md: compact ? 1.55 : 2.2 } }}>
-        <Stack direction={{ xs: 'column', md: 'row' }} justifyContent="space-between" alignItems={{ md: 'center' }} spacing={compact ? 1 : 1.5}>
-          <Stack direction="row" spacing={compact ? 1.25 : 1.75} alignItems="center" sx={{ minWidth: 0 }}>
-            <Box sx={{ width: compact ? 40 : 48, height: compact ? 40 : 48, borderRadius: 3, display: 'grid', placeItems: 'center', bgcolor: (t) => alpha(t.palette.common.white, 0.2), backdropFilter: 'blur(6px)', flexShrink: 0 }}><Icon /></Box>
+      <Box aria-hidden sx={{ position: 'absolute', top: -70, right: -20, width: 190, height: 190, borderRadius: '50%', bgcolor: (t) => alpha(t.palette.common.white, 0.1), filter: 'blur(10px)' }} />
+      <Box className="fleetops-hero__shine" aria-hidden sx={{ position: 'absolute', inset: '-90% auto -90% 42%', width: 90, bgcolor: (t) => alpha(t.palette.common.white, 0.055), transform: 'translateX(0) rotate(12deg)', transition: 'transform .65s ease', pointerEvents: 'none' }} />
+      <CardContent sx={{ position: 'relative', px: { xs: 1.5, md: 2 }, py: { xs: 1.2, md: 1.35 }, '&:last-child': { pb: { xs: 1.2, md: 1.35 } } }}>
+        <Stack direction={{ xs: 'column', sm: 'row' }} justifyContent="space-between" alignItems={{ sm: 'center' }} spacing={1}>
+          <Stack direction="row" spacing={1.15} alignItems="center" sx={{ minWidth: 0 }}>
+            <Box className="fleetops-hero__icon" sx={{ width: compact ? 36 : 40, height: compact ? 36 : 40, borderRadius: 2.5, display: 'grid', placeItems: 'center', bgcolor: (t) => alpha(t.palette.common.white, 0.17), backdropFilter: 'blur(8px)', flexShrink: 0, transition: 'transform .2s ease, background-color .2s ease', '& svg': { fontSize: compact ? 20 : 22 } }}><Icon /></Box>
             <Box sx={{ minWidth: 0 }}>
-              <Typography variant={compact ? 'h6' : 'h5'} fontWeight={950} lineHeight={1.12} letterSpacing="-0.02em">{title}</Typography>
-              {subtitle && <Typography variant="body2" sx={{ opacity: 0.88, mt: 0.25 }}>{subtitle}</Typography>}
+              <Typography variant="h6" fontWeight={900} lineHeight={1.15} letterSpacing="-0.025em" noWrap>{title}</Typography>
             </Box>
           </Stack>
-          {action && <Box sx={{ flexShrink: 0 }}>{action}</Box>}
+          {action && <Box sx={{ flexShrink: 0, maxWidth: '100%', '& > .MuiStack-root': { flexDirection: 'row !important', flexWrap: 'wrap', justifyContent: { xs: 'flex-start', sm: 'flex-end' }, gap: 0.75 }, '& .MuiIconButton-root': { color: '#fff' } }}>{action}</Box>}
         </Stack>
       </CardContent>
     </Card>

@@ -2,26 +2,32 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import {
   Alert, Box, Button, Card, CardContent, Checkbox, Chip, Dialog, DialogActions, DialogContent, DialogTitle, Divider,
-  FormControlLabel, Grid, MenuItem, Stack, Tab, Tabs, TextField, Typography,
+  FormControlLabel, Grid, MenuItem, Stack, TextField, Typography,
 } from '@mui/material';
+import { alpha } from '@mui/material/styles';
 import ArrowBackIcon from '@mui/icons-material/ArrowBack';
 import LocalShippingIcon from '@mui/icons-material/LocalShippingOutlined';
 import PersonIcon from '@mui/icons-material/PersonOutline';
 import TimelineIcon from '@mui/icons-material/TimelineOutlined';
 import PhoneIcon from '@mui/icons-material/PhoneOutlined';
 import LocationOnIcon from '@mui/icons-material/LocationOnOutlined';
-import ReportProblemIcon from '@mui/icons-material/ReportProblemOutlined';
+import DashboardIcon from '@mui/icons-material/DashboardOutlined';
+import ReplyIcon from '@mui/icons-material/ReplyOutlined';
+import SearchIcon from '@mui/icons-material/SearchOutlined';
+import TaskIcon from '@mui/icons-material/TaskAltOutlined';
+import PhotoLibraryIcon from '@mui/icons-material/PhotoLibraryOutlined';
+import HistoryIcon from '@mui/icons-material/HistoryOutlined';
 import { api } from '../../api/client.js';
 import { PageHeader, SummaryRow } from '../../components/common/ui.jsx';
 import OperationalThread from '../../components/operations/OperationalThread.jsx';
 import { useToast } from '../../context/ToastContext.jsx';
 import { pretty } from '../fleet/_shared.js';
-import { SheqFormDialog, ROOT_CAUSE_CATEGORIES } from './_ui.jsx';
+import { SheqCaseActionMenu, SheqCaseTabs, SheqFormDialog, SheqInvestigationStatusSelect, SheqWorkflowStepSelect, ROOT_CAUSE_CATEGORIES } from './_ui.jsx';
+import { cleanSheqIssueDescription, sheqCaseHeadline, sheqCategoryShort } from '../../utils/sheqCaseDisplay.js';
 
 const SEV = { MINOR: 'default', MODERATE: 'info', SERIOUS: 'warning', CRITICAL: 'error' };
 const STATUS = { SUBMITTED: 'info', ACKNOWLEDGED: 'info', ASSIGNED: 'primary', IN_PROGRESS: 'primary', WAITING_REPORTER: 'warning', WAITING_EXTERNAL: 'warning', CONTAINED: 'info', UNDER_INVESTIGATION: 'secondary', CORRECTIVE_ACTION_REQUIRED: 'warning', PENDING_VERIFICATION: 'secondary', RESOLVED: 'success', CLOSED: 'default', REOPENED: 'warning' };
 const CA_NEXT = { PROPOSED: ['APPROVED', 'REJECTED'], APPROVED: ['ASSIGNED', 'IN_PROGRESS'], ASSIGNED: ['IN_PROGRESS'], IN_PROGRESS: ['AWAITING_EVIDENCE', 'PENDING_VERIFICATION', 'COMPLETED'], AWAITING_EVIDENCE: ['PENDING_VERIFICATION', 'COMPLETED'], COMPLETED: ['PENDING_VERIFICATION', 'CLOSED'], PENDING_VERIFICATION: ['VERIFIED', 'REJECTED'], VERIFIED: ['CLOSED'], REJECTED: ['IN_PROGRESS', 'CLOSED'] };
-const INV_NEXT = { DRAFT: ['IN_PROGRESS'], IN_PROGRESS: ['PENDING_APPROVAL'], PENDING_APPROVAL: ['APPROVED', 'REJECTED'], APPROVED: ['CLOSED'], REJECTED: ['IN_PROGRESS'] };
 
 const Info = ({ label, value }) => <Box><Typography variant="caption" color="text.secondary">{label}</Typography><Typography variant="body2" fontWeight={700}>{value ?? '—'}</Typography></Box>;
 
@@ -94,7 +100,7 @@ export default function SheqCaseDetail() {
     const critical = report?.severity === 'CRITICAL';
     setWorkshopForm({
       defect: report?.categoryLabel || pretty(report?.categoryCode || 'Maintenance defect'),
-      description: report?.description || '',
+      description: issueSummary || report?.description || '',
       category: report?.categoryCode || report?.categoryLabel || 'MAINTENANCE',
       severity: critical ? 'CRITICAL' : report?.severity === 'SERIOUS' ? 'HIGH' : report?.severity === 'MODERATE' ? 'MEDIUM' : 'LOW',
       operationalImpact: critical ? 'GROUNDED' : report?.severity === 'SERIOUS' ? 'TRIP_BLOCKER' : 'MONITOR',
@@ -131,67 +137,102 @@ export default function SheqCaseDetail() {
     ...(report?.attachments || []).filter((a) => a.kind === 'IMAGE').map((a) => a.fileKey),
   ].filter((v, i, arr) => v && arr.indexOf(v) === i);
   const assigneeName = useMemo(() => assignees.find((a) => a.id === report?.assignedToId)?.displayName || null, [assignees, report]);
+  const issueSummary = useMemo(
+    () => cleanSheqIssueDescription(report?.description, { emergencySource }),
+    [report?.description, emergencySource],
+  );
+  const caseTitle = useMemo(
+    () => sheqCaseHeadline(report, { vehicle, trailer }),
+    [report, vehicle, trailer],
+  );
+  const caseTabs = useMemo(() => [
+    { key: 0, label: 'Overview', icon: DashboardIcon },
+    { key: 1, label: 'Fleet & Driver', icon: LocalShippingIcon },
+    { key: 2, label: 'Responses', icon: ReplyIcon, count: responses.length },
+    { key: 3, label: 'Investigation', icon: SearchIcon },
+    { key: 4, label: 'CAPA', icon: TaskIcon, count: caseData?.actions?.length || 0 },
+    { key: 5, label: 'Evidence', icon: PhotoLibraryIcon, count: (report?.attachments?.length || 0) + emergencyPhotos.length },
+    { key: 6, label: 'Timeline', icon: HistoryIcon },
+  ], [responses.length, caseData?.actions?.length, report?.attachments?.length, emergencyPhotos.length]);
   const memberName = (userId) => { const u=(caseData?.memberDirectory||[]).find(x=>x.id===userId); return u ? `${u.firstName} ${u.lastName}` : userId; };
   if (loading || !report) return <Box><PageHeader title="SHEQ Case" subtitle="Loading operational case…" /></Box>;
 
   return <Box>
     <Button size="small" startIcon={<ArrowBackIcon />} onClick={() => navigate('/sheq/desk')} sx={{ mb: 1 }}>Back to SHEQ Desk</Button>
-    <PageHeader title={`${report.reportNumber} · ${report.categoryLabel || pretty(report.categoryCode || report.serviceArea)}`} subtitle="One case record for reporting, response, Fleet/driver context, investigation, corrective actions, evidence and the complete audit trail." action={<Stack direction="row" spacing={1} flexWrap="wrap" sx={{ gap: 0.5 }}>
-      {!report.assignedToId && <Button variant="outlined" onClick={doTake}>Take Case</Button>}<Button variant="outlined" onClick={() => setAssignOpen(true)}>Assign</Button><Button variant="outlined" color="warning" onClick={() => setEscalateOpen(true)}>Escalate</Button><Button variant="contained" onClick={() => setRespondOpen(true)}>Respond</Button>
-    </Stack>} />
-    <Card sx={{ mb: 2 }}><CardContent><Grid container spacing={2} alignItems="center">
-      <Grid item xs={12} md={7}><Stack direction="row" spacing={1} flexWrap="wrap" sx={{ gap: 0.5, mb: 1 }}><Chip color={SEV[report.severity] || 'default'} label={report.severity} /><Chip color={STATUS[report.status] || 'default'} label={pretty(report.status)} /><Chip variant="outlined" label={pretty(report.serviceArea)} />{report.escalationLevel > 0 && <Chip color="warning" label={`Escalation L${report.escalationLevel}`} />}</Stack><Typography variant="body2">{report.description}</Typography></Grid>
-      <Grid item xs={12} md={5}><SummaryRow label="Case owner" value={assigneeName || 'Unassigned'} /><SummaryRow label="Reported" value={new Date(report.createdAt).toLocaleString()} /><SummaryRow label="SLA resolve by" value={report.slaResolveBy ? new Date(report.slaResolveBy).toLocaleString() : '—'} /></Grid>
+    <PageHeader title={caseTitle} action={
+      <SheqCaseActionMenu
+        label="Case actions"
+        size="medium"
+        status={report.status}
+        severity={report.severity}
+        showTake={!report.assignedToId}
+        showAssign
+        showEscalate
+        onTake={doTake}
+        onAssign={() => setAssignOpen(true)}
+        onEscalate={() => setEscalateOpen(true)}
+        onRespond={() => setRespondOpen(true)}
+        showOpen={false}
+      />
+    } />
+    <Card sx={{ mb: 2 }}><CardContent><Grid container spacing={2}>
+      <Grid item xs={12} md={8}>
+        <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap sx={{ mb: 1.25 }}>
+          <Chip color={SEV[report.severity] || 'default'} label={report.severity} />
+          <Chip color={STATUS[report.status] || 'default'} label={pretty(report.status)} />
+          {vehicle?.registrationNumber && <Chip icon={<LocalShippingIcon />} variant="outlined" label={`Truck ${vehicle.registrationNumber}`} />}
+          {trailer?.registrationNumber && <Chip variant="outlined" label={`Trailer ${trailer.registrationNumber}`} />}
+          {sheqCategoryShort(report) && <Chip variant="outlined" color="warning" label={sheqCategoryShort(report)} />}
+          {report.escalationLevel > 0 && <Chip color="warning" label={`Escalation L${report.escalationLevel}`} />}
+        </Stack>
+        {issueSummary ? (
+          <Typography variant="body1" fontWeight={600} sx={{ lineHeight: 1.55 }}>{issueSummary}</Typography>
+        ) : (
+          <Typography variant="body2" color="text.secondary">No description recorded.</Typography>
+        )}
+        {(emergencySource?.reporterName || emergencySource?.reporterPhone) && (
+          <Box sx={{ mt: 2, p: 1.5, borderRadius: 2, bgcolor: (t) => alpha(t.palette.error.main, 0.06), border: '1px solid', borderColor: (t) => alpha(t.palette.error.main, 0.2) }}>
+            <Typography variant="overline" color="error.main" fontWeight={800} sx={{ letterSpacing: '0.08em' }}>Reporter</Typography>
+            <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.5} alignItems={{ sm: 'center' }} justifyContent="space-between" sx={{ mt: 0.5 }}>
+              <Box>
+                <Typography variant="body2" fontWeight={800}>{emergencySource.reporterName || 'Anonymous'}</Typography>
+                <Typography variant="body2" color="text.secondary">{emergencySource.reporterPhone || 'No phone'}</Typography>
+                {emergencySource.reference && <Typography variant="caption" color="text.disabled">Ref {emergencySource.reference}</Typography>}
+              </Box>
+              <Stack direction="row" spacing={1}>
+                {emergencySource.reporterPhone && <Button size="small" variant="contained" color="error" startIcon={<PhoneIcon />} href={`tel:${emergencySource.reporterPhone}`}>Call</Button>}
+                {emergencySource.reporterPhone && <Button size="small" variant="outlined" href={`https://wa.me/${String(emergencySource.reporterPhone).replace(/\D/g, '')}`} target="_blank" rel="noopener">WhatsApp</Button>}
+              </Stack>
+            </Stack>
+          </Box>
+        )}
+      </Grid>
+      <Grid item xs={12} md={4}>
+        <SummaryRow label="Case owner" value={assigneeName || 'Unassigned'} />
+        <SummaryRow label="Reported" value={new Date(report.createdAt).toLocaleString()} />
+        <SummaryRow label="SLA resolve by" value={report.slaResolveBy ? new Date(report.slaResolveBy).toLocaleString() : '—'} />
+      </Grid>
     </Grid></CardContent></Card>
 
-    <Card><Tabs value={tab} onChange={(_e, v) => setTab(v)} variant="scrollable" scrollButtons="auto"><Tab label="Overview" /><Tab label="Fleet & Driver" /><Tab label={`Responses (${responses.length})`} /><Tab label="Investigation" /><Tab label={`CAPA (${caseData?.actions?.length || 0})`} /><Tab label={`Evidence (${report.attachments?.length || 0})`} /><Tab label="Timeline" /></Tabs></Card>
+    <SheqCaseTabs tabs={caseTabs} value={tab} onChange={setTab} />
 
     <Box sx={{ mt: 2 }}>
       {tab === 0 && <Grid container spacing={2}>
         <Grid item xs={12} md={7}>
-          <Card sx={{ height: '100%' }}><CardContent><Typography variant="subtitle1" fontWeight={800} gutterBottom>Incident / issue details</Typography><Grid container spacing={2}>{[
-            ['Area', pretty(report.serviceArea)], ['Category', report.categoryLabel || pretty(report.categoryCode)], ['Location', report.location || (mapLat != null ? `${mapLat}, ${mapLng}` : null)], ['Event date/time', report.eventAt ? new Date(report.eventAt).toLocaleString() : null], ['Immediate action', report.immediateAction], ['Immediate risk controlled', report.immediateRiskControlled == null ? null : report.immediateRiskControlled ? 'Yes' : 'No'], ['Anyone injured', report.anyoneInjured == null ? null : report.anyoneInjured ? 'Yes' : 'No'], ['Medical treatment', report.medicalTreatment == null ? null : report.medicalTreatment ? 'Yes' : 'No'], ['Lost-time case', report.lostTimeCase == null ? null : report.lostTimeCase ? `Yes${report.lostDays != null ? ` · ${report.lostDays} day(s)` : ''}` : 'No'], ['Fatalities', report.fatalityCount || 0], ['Third party involved', report.thirdPartyInvolved == null ? null : report.thirdPartyInvolved ? 'Yes' : 'No'], ['Regulator notified', report.regulatorNotified == null ? null : report.regulatorNotified ? 'Yes' : 'No'], ['Police / authority ref', report.policeRef || report.regulatorReference], ['Witness details', report.witnessDetails],
+          <Card sx={{ height: '100%' }}><CardContent><Typography variant="subtitle1" fontWeight={800} gutterBottom>Incident details</Typography><Grid container spacing={2}>{[
+            ['Area', pretty(report.serviceArea)],
+            ['Category', sheqCategoryShort(report) || report.categoryLabel || pretty(report.categoryCode)],
+            ['Location', report.location || (mapLat != null ? `${mapLat}, ${mapLng}` : null)],
+            ['Event date/time', report.eventAt ? new Date(report.eventAt).toLocaleString() : null],
+            ...(!emergencySource && report.witnessDetails ? [['Witness details', report.witnessDetails]] : []),
           ].map(([l,v]) => <Grid item xs={12} sm={6} key={l}><Info label={l} value={v} /></Grid>)}</Grid></CardContent></Card>
         </Grid>
         <Grid item xs={12} md={5}>
           <Card sx={{ height: '100%' }}><CardContent><Typography variant="subtitle1" fontWeight={800} gutterBottom>Connected records</Typography><SummaryRow label="Truck" value={vehicle?.registrationNumber || 'Not linked'} /><SummaryRow label="Trailer" value={trailer?.registrationNumber || 'Not linked'} /><SummaryRow label="Driver" value={driver?.displayName || 'Not linked'} /><SummaryRow label="Driver phone" value={driver?.phone || '—'} /><SummaryRow label="Driver licence" value={driver?.licenceNumber || '—'} /><SummaryRow label="Trip" value={trip?.number || 'Not linked'} /><SummaryRow label="Fleet source" value={report.relatedIncidentType ? pretty(report.relatedIncidentType) : 'Manual report'} /><SummaryRow label="Workshop pending" value={report.workshopPending ? 'Yes' : 'No'} /><SummaryRow label="Workshop review" value={report.workshopReviewStatus ? pretty(report.workshopReviewStatus) : 'Not requested'} />{report.complianceDecision && <SummaryRow label="Repair cost" value={`${pretty(report.complianceDecision)}${report.insuranceClaimRef ? ` · ${report.insuranceClaimRef}` : ''}`} />}{(vehicle?.id || report.relatedVehicleId) && !['APPROVED', 'PENDING_COMPLIANCE'].includes(report.workshopReviewStatus) && <Stack spacing={1} sx={{ mt: 1.5 }}><Button fullWidth variant="contained" color={report.workshopReviewStatus === 'SHEQ_REVIEW' ? 'warning' : 'primary'} onClick={openWorkshopReferral}>{report.workshopReviewStatus === 'SHEQ_REVIEW' ? 'Approve & Create Job Card' : 'Create Workshop Job Card'}</Button>{report.workshopReviewStatus === 'SHEQ_REVIEW' && <Button fullWidth variant="outlined" color="error" onClick={() => setWorkshopRejectOpen(true)}>Reject Workshop Referral</Button>}</Stack>}{report.workshopReviewStatus === 'PENDING_COMPLIANCE' && <Alert severity="info" sx={{ mt: 1.5 }}>Approved — waiting for Compliance to decide whether the repair is covered by insurance or the company.</Alert>}{report.workshopReviewStatus === 'APPROVED' && <Alert severity="success" sx={{ mt: 1.5 }}>Workshop referral approved and linked to a Job Card.</Alert>}</CardContent></Card>
         </Grid>
 
-        {(emergencySource || (mapLat != null && mapLng != null)) && (
-          <>
-            {emergencySource && (
-              <Grid item xs={12} md={5}>
-                <Card sx={{ height: '100%', borderColor: 'error.light', borderWidth: 1, borderStyle: 'solid' }}>
-                  <CardContent sx={{ display: 'flex', flexDirection: 'column', height: '100%' }}>
-                    <Stack direction="row" spacing={1} alignItems="center" sx={{ mb: 1.5 }}>
-                      <Box sx={{ width: 36, height: 36, borderRadius: 2, display: 'grid', placeItems: 'center', bgcolor: 'error.main', color: '#fff', flexShrink: 0 }}>
-                        <ReportProblemIcon fontSize="small" />
-                      </Box>
-                      <Box>
-                        <Typography variant="subtitle1" fontWeight={800} lineHeight={1.2}>QR emergency reporter</Typography>
-                        <Typography variant="caption" color="text.secondary">Roadside report submitted via fleet QR</Typography>
-                      </Box>
-                    </Stack>
-                    <Grid container spacing={1.5} sx={{ flex: 1 }}>
-                      <Grid item xs={12} sm={6}><Info label="Reference" value={emergencySource.reference} /></Grid>
-                      <Grid item xs={12} sm={6}><Info label="Reported" value={new Date(emergencySource.createdAt).toLocaleString()} /></Grid>
-                      <Grid item xs={12}><Info label="Reporter name" value={emergencySource.reporterName || 'Anonymous'} /></Grid>
-                      <Grid item xs={12}><Info label="Reporter phone" value={emergencySource.reporterPhone || '—'} /></Grid>
-                    </Grid>
-                    <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1} sx={{ mt: 2 }}>
-                      {emergencySource.reporterPhone && (
-                        <Button variant="contained" color="error" startIcon={<PhoneIcon />} href={`tel:${emergencySource.reporterPhone}`}>Call reporter</Button>
-                      )}
-                      {emergencySource.reporterPhone && (
-                        <Button variant="outlined" startIcon={<PhoneIcon />} href={`https://wa.me/${String(emergencySource.reporterPhone).replace(/\D/g, '')}`} target="_blank" rel="noopener">WhatsApp</Button>
-                      )}
-                    </Stack>
-                  </CardContent>
-                </Card>
-              </Grid>
-            )}
-            {mapLat != null && mapLng != null && (
-              <Grid item xs={12} md={emergencySource ? 7 : 12}>
+        {mapLat != null && mapLng != null && (
+              <Grid item xs={12}>
                 <Card sx={{ height: '100%', overflow: 'hidden' }}>
                   <CardContent sx={{ p: { xs: 2, sm: 2.25 }, '&:last-child': { pb: { xs: 2, sm: 2.25 } } }}>
                     <Stack direction="row" justifyContent="space-between" alignItems="flex-start" spacing={1} sx={{ mb: 1 }}>
@@ -207,8 +248,6 @@ export default function SheqCaseDetail() {
                   </CardContent>
                 </Card>
               </Grid>
-            )}
-          </>
         )}
 
         {emergencyPhotos.length > 0 && (
@@ -238,7 +277,8 @@ export default function SheqCaseDetail() {
 
       {tab === 3 && <Grid container spacing={2}>
         <Grid item xs={12} lg={8}><Card><CardContent><Stack direction="row" justifyContent="space-between" alignItems="center"><Typography variant="subtitle1" fontWeight={800}>Investigation workspace</Typography>{!caseData?.investigation && <Button variant="contained" onClick={startInvestigation}>Open Investigation</Button>}</Stack>
-        {caseData?.investigation ? <Box sx={{mt:2}}><Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap"><Chip label={caseData.investigation.investigationNumber}/><Chip color="secondary" label={pretty(caseData.investigation.status)}/><Chip variant="outlined" label={pretty(caseData.investigation.method||'METHOD_NOT_SET')}/>{(INV_NEXT[caseData.investigation.status]||[]).map(st=><Button key={st} size="small" variant="outlined" onClick={()=>advanceInvestigation(caseData.investigation,st)}>{pretty(st)}</Button>)}</Stack>
+        {caseData?.investigation ? <Box sx={{mt:2}}><Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap" useFlexGap><Chip label={caseData.investigation.investigationNumber}/><Chip variant="outlined" label={pretty(caseData.investigation.method||'METHOD_NOT_SET')}/></Stack>
+        <SheqInvestigationStatusSelect status={caseData.investigation.status} onApply={(st) => advanceInvestigation(caseData.investigation, st)} />
         <Grid container spacing={2} sx={{mt:.5}}><Grid item xs={12}><Info label="Scope" value={caseData.investigation.scope}/><Button size="small" onClick={()=>openEditInvestigation('scope','Investigation scope', caseData.investigation.scope)}>Edit scope</Button></Grid><Grid item xs={12} md={6}><Info label="Investigation summary" value={caseData.investigation.summary}/><Button size="small" onClick={()=>openEditInvestigation('summary','Investigation summary', caseData.investigation.summary)}>Update summary</Button></Grid><Grid item xs={12} md={6}><Info label="Timeline / sequence" value={caseData.investigation.timeline}/><Button size="small" onClick={()=>openEditInvestigation('timeline','Incident sequence / timeline', caseData.investigation.timeline)}>Update timeline</Button></Grid><Grid item xs={12}><Info label="Conclusion" value={caseData.investigation.conclusion}/><Button size="small" onClick={()=>openEditInvestigation('conclusion','Investigation conclusion', caseData.investigation.conclusion)}>Update conclusion</Button></Grid></Grid>
         <Divider sx={{my:2}}/><Stack direction="row" justifyContent="space-between"><Typography fontWeight={800}>Investigation team</Typography><Button size="small" onClick={()=>setMemberOpen(true)}>Add Team Member</Button></Stack>{(caseData.investigation.members||[]).length?(caseData.investigation.members||[]).map(m=><Box key={m.id} sx={{py:1,borderBottom:'1px solid',borderColor:'divider'}}><Typography variant="body2" fontWeight={800}>{memberName(m.userId)} · {pretty(m.role)}</Typography><Typography variant="caption" color="text.secondary">{m.responsibility||'No specific responsibility recorded'}</Typography></Box>):<Typography variant="body2" color="text.secondary" sx={{mt:1}}>No investigation team members yet.</Typography>}
         <Divider sx={{my:2}}/><Stack direction="row" justifyContent="space-between"><Typography fontWeight={800}>Witness statements</Typography><Button size="small" onClick={()=>setWitnessOpen(true)}>Add Statement</Button></Stack>{(caseData.investigation.witnesses||[]).length?(caseData.investigation.witnesses||[]).map(w=><Alert key={w.id} severity="info" sx={{mt:1}}><b>{w.witnessName}</b>{w.signedAt?' · Signed':''}<br/>{w.statement}</Alert>):<Typography variant="body2" color="text.secondary" sx={{mt:1}}>No witness statements recorded.</Typography>}
@@ -246,7 +286,7 @@ export default function SheqCaseDetail() {
         <Grid item xs={12} lg={4}><Card><CardContent><Stack direction="row" justifyContent="space-between"><Typography fontWeight={800}>Root causes</Typography><Button size="small" onClick={() => setRootCauseOpen(true)} disabled={!caseData?.investigation}>Add</Button></Stack>{(caseData?.rootCauses||[]).map(rc=><Alert key={rc.id} severity={rc.isPrimary?'warning':'info'} sx={{mt:1}}><b>{pretty(rc.category)}</b>{rc.isPrimary?' · Primary':''}: {rc.description}</Alert>)}{!(caseData?.rootCauses||[]).length&&<Typography variant="body2" color="text.secondary" sx={{mt:1}}>No root causes recorded.</Typography>}</CardContent></Card></Grid>
       </Grid>}
 
-      {tab === 4 && <Card><CardContent><Stack direction="row" justifyContent="space-between"><Typography variant="subtitle1" fontWeight={800}>Corrective & Preventive Actions</Typography><Button variant="contained" onClick={() => setCapaOpen(true)}>Add CAPA</Button></Stack>{(caseData?.actions || []).map((a) => <Box key={a.id} sx={{ py: 1.5, borderBottom: '1px solid', borderColor: 'divider' }}><Stack direction={{ xs:'column', md:'row' }} justifyContent="space-between" gap={1}><Box><Typography fontWeight={800}>{a.actionNumber} · {pretty(a.type)}</Typography><Typography variant="body2">{a.description}</Typography><Typography variant="caption" color="text.secondary">Due {a.dueDate ? new Date(a.dueDate).toLocaleDateString() : 'not set'} · {a.completionPct}% complete</Typography></Box><Stack direction="row" spacing={0.5} alignItems="center" flexWrap="wrap"><Chip size="small" label={pretty(a.status)} color={a.status === 'CLOSED' || a.status === 'VERIFIED' ? 'success' : a.status === 'REJECTED' ? 'error' : 'default'} />{(CA_NEXT[a.status] || []).map((s) => <Button size="small" key={s} onClick={() => advanceAction(a,s)}>{pretty(s)}</Button>)}</Stack></Stack></Box>)}{!(caseData?.actions || []).length && <Typography color="text.secondary" sx={{ mt: 2 }}>No corrective actions yet.</Typography>}</CardContent></Card>}
+      {tab === 4 && <Card><CardContent><Stack direction="row" justifyContent="space-between"><Typography variant="subtitle1" fontWeight={800}>Corrective & Preventive Actions</Typography><Button variant="contained" onClick={() => setCapaOpen(true)}>Add CAPA</Button></Stack>{(caseData?.actions || []).map((a) => <Box key={a.id} sx={{ py: 1.5, borderBottom: '1px solid', borderColor: 'divider' }}><Stack direction={{ xs:'column', md:'row' }} justifyContent="space-between" gap={1}><Box sx={{ flex: 1 }}><Typography fontWeight={800}>{a.actionNumber} · {pretty(a.type)}</Typography><Typography variant="body2">{a.description}</Typography><Typography variant="caption" color="text.secondary">Due {a.dueDate ? new Date(a.dueDate).toLocaleDateString() : 'not set'} · {a.completionPct}% complete</Typography></Box><Box sx={{ minWidth: { md: 320 } }}><SheqWorkflowStepSelect currentStatus={a.status} nextSteps={CA_NEXT[a.status] || []} onAdvance={(s) => advanceAction(a, s)} label="CAPA step" confirmLabel="Update CAPA" /></Box></Stack></Box>)}{!(caseData?.actions || []).length && <Typography color="text.secondary" sx={{ mt: 2 }}>No corrective actions yet.</Typography>}</CardContent></Card>}
 
       {tab === 5 && <Card><CardContent><Typography variant="subtitle1" fontWeight={800} gutterBottom>Evidence & attachments</Typography><Stack direction="row" flexWrap="wrap" sx={{ gap: 1 }}>{(report.attachments || []).map((a) => a.kind === 'IMAGE' ? <Box component="a" href={a.fileKey} target="_blank" rel="noreferrer" key={a.id}><Box component="img" src={a.fileKey} alt={a.fileName || 'evidence'} sx={{ width: 150, height: 120, objectFit: 'cover', borderRadius: 2, border: '1px solid', borderColor:'divider' }} /></Box> : <Button key={a.id} component="a" href={a.fileKey} target="_blank" rel="noreferrer" variant="outlined">{a.fileName || 'Document'}</Button>)}{!(report.attachments || []).length && emergencyPhotos.map((photo, index) => <Box component="a" href={photo} target="_blank" rel="noreferrer" key={photo}><Box component="img" src={photo} alt={`QR evidence ${index + 1}`} sx={{ width: 150, height: 120, objectFit: 'cover', borderRadius: 2, border: '1px solid', borderColor:'divider' }} /></Box>)}</Stack>{!(report.attachments || []).length && !emergencyPhotos.length && <Typography color="text.secondary">No evidence files attached.</Typography>}</CardContent></Card>}
 
