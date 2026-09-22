@@ -50,6 +50,7 @@ router.get('/permissions/catalog', access.permissionCatalog);
 router.get('/permissions/me', access.myPermissions);
 router.get('/permissions/role-matrix', P('fleet.configuration.manage'), access.getRoleMatrix);
 router.put('/permissions/role-matrix', P('fleet.configuration.manage'), access.updateRoleMatrix);
+router.get('/permissions/role-matrix/:role/sync-preview', P('fleet.configuration.manage'), access.previewSyncRoleMatrix);
 router.post('/permissions/role-matrix/:role/sync', P('fleet.configuration.manage'), access.syncRoleMatrix);
 router.get('/grants', P('fleet.configuration.manage'), access.listGrants);
 router.post('/grants', P('fleet.configuration.manage'), access.createGrant);
@@ -333,13 +334,19 @@ router.post('/messages/threads/:id/messages', P('fleet.message.send'), messaging
 router.get('/export/:entity', P('fleet.data.export'), portio.exportEntity);
 router.get('/import/:entity/template', ANY('fleet.data.import', 'fleet.driver.operational.manage', 'fleet.coordinator.assign'), portio.importTemplate);
 // Each importer accepts EITHER a multipart spreadsheet (field name "file") or a JSON rows[] body.
+router.post('/import/vehicles/preview', P('fleet.data.import'), portio.importUpload.single('file'), portio.previewVehicles);
 router.post('/import/vehicles', P('fleet.data.import'), portio.importUpload.single('file'), portio.importVehicles);
+router.post('/import/trailers/preview', P('fleet.data.import'), portio.importUpload.single('file'), portio.previewTrailers);
 router.post('/import/trailers', P('fleet.data.import'), portio.importUpload.single('file'), portio.importTrailers);
+router.post('/import/trips/preview', P('fleet.data.import'), portio.importUpload.single('file'), portio.previewTrips);
 router.post('/import/trips', P('fleet.data.import'), portio.importUpload.single('file'), portio.importTrips);
+router.post('/import/sets/preview', P('fleet.data.import'), portio.importUpload.single('file'), portio.previewImportSets);
 router.post('/import/sets', P('fleet.data.import'), portio.importUpload.single('file'), portio.importSets);
 // Bulk add drivers (name/phone/licence/passport + docs). Requires driver management.
+router.post('/import/drivers/preview', ANY('fleet.data.import', 'fleet.driver.operational.manage'), portio.importUpload.single('file'), portio.previewDrivers);
 router.post('/import/drivers', ANY('fleet.data.import', 'fleet.driver.operational.manage'), portio.importUpload.single('file'), portio.importDrivers);
 // Bulk assign trucks to their Transport Coordinators.
+router.post('/import/tc-assignments/preview', ANY('fleet.data.import', 'fleet.coordinator.assign'), portio.importUpload.single('file'), portio.previewTruckCoordinators);
 router.post('/import/tc-assignments', ANY('fleet.data.import', 'fleet.coordinator.assign'), portio.importUpload.single('file'), portio.importTruckCoordinators);
 router.post('/import/ops/preview', P('fleet.data.import'), portio.importUpload.single('file'), portio.previewOpsImport);
 router.post('/import/ops', P('fleet.data.import'), portio.importUpload.single('file'), portio.importOps);

@@ -8,7 +8,7 @@ import {
   getGlobalTcCapacities, setGlobalTcCapacities, getCompanyTcCapacity,
   getComplianceReviewEnabled, setComplianceReviewEnabled,
 } from '../../services/fleet/capacity.service.js';
-import { roleMatrixSnapshot, setRolePermission, syncRoleToExistingUsers, effectiveRoleBundle } from '../../services/fleet/roleBundle.service.js';
+import { roleMatrixSnapshot, setRolePermission, syncRoleToExistingUsers, previewRoleSync, effectiveRoleBundle } from '../../services/fleet/roleBundle.service.js';
 
 // Bundles reflect current Role Permission Matrix overrides, not just the
 // hardcoded defaults — otherwise assigning "Custom Assignable" (or any
@@ -115,23 +115,47 @@ export const getRoleMatrix = asyncHandler(async (req, res) => {
 });
 
 // PUT /fleet/permissions/role-matrix — toggle one permission for one role.
+// Logged as GRANT or REVOKE (not a generic UPDATE) with the before/after value,
+// so the audit trail actually says what changed instead of just the new state.
 export const updateRoleMatrix = asyncHandler(async (req, res) => {
   const { role, permission, enabled } = req.body;
   if (!role || !(role in FLEET_ROLE_BUNDLES)) throw ApiError.badRequest('Unknown role');
   if (!permission) throw ApiError.badRequest('permission is required');
-  const row = await setRolePermission(role, permission, !!enabled, req.user.id);
-  await logActivity({ userId: req.user.id, action: 'UPDATE', entity: 'FleetRolePermissionOverride', entityId: row.id, metadata: { role, permission, enabled: !!enabled }, ipAddress: req.ip });
+  const { row, previousEnabled } = await setRolePermission(role, permission, !!enabled, req.user.id);
+  await logActivity({
+    userId: req.user.id, action: enabled ? 'GRANT' : 'REVOKE', entity: 'FleetRolePermissionOverride', entityId: row.id,
+    metadata: { role, permission, from: previousEnabled, to: !!enabled }, ipAddress: req.ip,
+  });
   res.json({ success: true, data: row });
 });
 
+// GET /fleet/permissions/role-matrix/:role/sync-preview — read-only: what
+// Sync would change right now (who it would touch, what it would revoke and
+// grant), for the confirmation dialog shown before Sync is actually run.
+export const previewSyncRoleMatrix = asyncHandler(async (req, res) => {
+  const { role } = req.params;
+  if (!role || !(role in FLEET_ROLE_BUNDLES)) throw ApiError.badRequest('Unknown role');
+  const plan = await previewRoleSync(role);
+  res.json({ success: true, data: { role, ...plan } });
+});
+
 // POST /fleet/permissions/role-matrix/:role/sync — apply the role's current
-// bundle to every existing active user holding that role.
+// bundle to every existing active user holding that role. Logs exactly which
+// permissions were revoked/granted and which users were touched, not just a
+// count, so a sync's audit trail is actually reviewable after the fact.
 export const syncRoleMatrix = asyncHandler(async (req, res) => {
   const { role } = req.params;
   if (!role || !(role in FLEET_ROLE_BUNDLES)) throw ApiError.badRequest('Unknown role');
-  const usersUpdated = await syncRoleToExistingUsers(role, req.user.id);
-  await logActivity({ userId: req.user.id, action: 'UPDATE', entity: 'FleetRolePermissionOverride', entityId: role, metadata: { role, sync: true, usersUpdated }, ipAddress: req.ip });
-  res.json({ success: true, data: { role, usersUpdated } });
+  const result = await syncRoleToExistingUsers(role, req.user.id);
+  await logActivity({
+    userId: req.user.id, action: 'SYNC', entity: 'FleetRolePermissionOverride', entityId: role,
+    metadata: {
+      role, usersUpdated: result.usersUpdated, revokedPermissions: result.revokedPermissions,
+      grantedPermissions: result.grantedPermissions, affectedUsers: result.affectedUsers.map((u) => u.email),
+    },
+    ipAddress: req.ip,
+  });
+  res.json({ success: true, data: { role, ...result } });
 });
 
 export const getGlobalConfiguration = asyncHandler(async (req, res) => {

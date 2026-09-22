@@ -1,13 +1,18 @@
 import { useState } from 'react';
 import {
   Button, Stack, Dialog, DialogTitle, DialogContent, DialogActions, Typography,
-  Box, Alert, LinearProgress, Chip,
+  Box, Alert, LinearProgress, Chip, Checkbox, Table, TableBody, TableCell, TableContainer, TableHead, TableRow,
 } from '@mui/material';
 import DownloadIcon from '@mui/icons-material/FileDownloadOutlined';
 import UploadIcon from '@mui/icons-material/FileUploadOutlined';
 import CheckCircleIcon from '@mui/icons-material/CheckCircleOutline';
 import { api, downloadFile } from '../../api/client.js';
 import { useToast } from '../../context/ToastContext.jsx';
+
+const DEFAULT_STATUS_META = {
+  ready: { label: 'Ready', color: 'success' },
+  invalid: { label: 'Invalid row', color: 'error' },
+};
 
 /**
  * @param {string} exportUrl  e.g. "/assets/export.xlsx"
@@ -17,15 +22,27 @@ import { useToast } from '../../context/ToastContext.jsx';
  * @param {string[]} sampleColumns  header names shown in the import hint
  * @param {object} importExtra  extra fields sent with upload (e.g. { kind: 'drivers' })
  * @param {function} onImported callback after a successful import (to refresh)
+ * @param {string} [previewUrl]  when set, upload goes here first for a zero-write
+ *   review step before commit — omit to keep the old upload-immediately behavior
+ * @param {Array<{key:string,label:string,bold?:boolean}>} [columns]  preview
+ *   table columns, only used when previewUrl is set
+ * @param {object} [statusMeta]  per-row status -> {label,color}, only used when
+ *   previewUrl is set
  */
 export default function ImportExportBar({
   exportUrl, templateUrl, importUrl, entity = 'records', sampleColumns = [], importExtra = {}, onImported,
+  previewUrl, columns = [], statusMeta = DEFAULT_STATUS_META,
 }) {
   const { toast } = useToast();
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState(null);
   const [fileName, setFileName] = useState('');
+  const [step, setStep] = useState('upload');
+  const [file, setFile] = useState(null);
+  const [preview, setPreview] = useState([]);
+  const [summary, setSummary] = useState(null);
+  const [included, setIncluded] = useState({});
 
   const doExport = async () => {
     try {
@@ -44,24 +61,28 @@ export default function ImportExportBar({
     }
   };
 
-  const handleFile = async (e) => {
-    const file = e.target.files?.[0];
-    e.target.value = '';
-    if (!file) return;
-    setFileName(file.name);
-    setResult(null);
+  const buildForm = (uploadFile, extraFields = {}) => {
+    const form = new FormData();
+    form.append('file', uploadFile);
+    Object.entries(importExtra).forEach(([key, val]) => {
+      if (val != null) form.append(key, String(val));
+    });
+    Object.entries(extraFields).forEach(([key, val]) => {
+      if (val != null) form.append(key, String(val));
+    });
+    return form;
+  };
+
+  const doCommit = async (uploadFile, excludeRows) => {
     setBusy(true);
     try {
-      const form = new FormData();
-      form.append('file', file);
-      Object.entries(importExtra).forEach(([key, val]) => {
-        if (val != null) form.append(key, String(val));
-      });
+      const form = buildForm(uploadFile, excludeRows?.length ? { excludeRows: JSON.stringify(excludeRows) } : {});
       const { data } = await api.post(importUrl, form, {
         _silent: true,
         headers: { 'Content-Type': 'multipart/form-data' },
       });
       setResult(data.data);
+      setStep('result');
       if (data.data.inserted > 0) {
         toast.success(`${data.data.inserted} ${entity} imported.`);
         onImported?.();
@@ -73,43 +94,160 @@ export default function ImportExportBar({
     } finally { setBusy(false); }
   };
 
+  const handleFile = async (e) => {
+    const uploadFile = e.target.files?.[0];
+    e.target.value = '';
+    if (!uploadFile) return;
+    setFileName(uploadFile.name);
+    setResult(null);
+
+    if (!previewUrl) {
+      await doCommit(uploadFile, []);
+      return;
+    }
+
+    setBusy(true);
+    try {
+      const form = buildForm(uploadFile);
+      const { data } = await api.post(previewUrl, form, {
+        _silent: true,
+        headers: { 'Content-Type': 'multipart/form-data' },
+      });
+      const rows = data.data?.preview || [];
+      const inc = {};
+      rows.forEach((p) => { inc[p.row] = p.include; });
+      setFile(uploadFile);
+      setPreview(rows);
+      setSummary(data.data?.summary || null);
+      setIncluded(inc);
+      setStep('preview');
+      if (!rows.length) toast.warning('No rows found in the spreadsheet');
+      else toast.success(`${data.data?.summary?.ready || 0} row(s) ready to import`);
+    } catch (err) {
+      toast.error(err.response?.data?.message || 'Preview failed. Check the file format.');
+    } finally { setBusy(false); }
+  };
+
+  const toggleRow = (row) => setIncluded((prev) => ({ ...prev, [row]: !prev[row] }));
+  const toggleAllReady = (checked) => {
+    const next = { ...included };
+    preview.forEach((p) => { if (p.status === 'ready') next[p.row] = checked; });
+    setIncluded(next);
+  };
+  const selectedCount = preview.filter((p) => included[p.row]).length;
+
+  const runImport = () => {
+    if (!file) return;
+    const excludeRows = preview.filter((p) => !included[p.row]).map((p) => p.row);
+    doCommit(file, excludeRows);
+  };
+
+  const closeDialog = () => {
+    setOpen(false);
+    setStep('upload');
+    setFile(null);
+    setPreview([]);
+    setSummary(null);
+    setIncluded({});
+  };
+
   return (
     <>
       <Stack direction="row" spacing={1}>
         <Button variant="outlined" startIcon={<DownloadIcon />} onClick={doExport} size="small">Export</Button>
-        {importUrl && <Button variant="outlined" startIcon={<UploadIcon />} onClick={() => { setResult(null); setFileName(''); setOpen(true); }} size="small">Import</Button>}
+        {importUrl && <Button variant="outlined" startIcon={<UploadIcon />} onClick={() => { setResult(null); setFileName(''); setStep('upload'); setOpen(true); }} size="small">Import</Button>}
       </Stack>
 
-      <Dialog open={open} onClose={() => !busy && setOpen(false)} maxWidth="sm" fullWidth>
+      <Dialog open={open} onClose={() => !busy && closeDialog()} maxWidth={step === 'preview' ? 'md' : 'sm'} fullWidth>
         <DialogTitle>Import {entity}</DialogTitle>
         <DialogContent>
-          <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
-            Upload an <b>.xlsx</b> or <b>.csv</b> file. Use <b>Download template</b> for the correct column layout — you can upload that file directly after filling it in.
-          </Typography>
-          {sampleColumns.length > 0 && (
-            <Box sx={{ mb: 2 }}>
-              <Typography variant="caption" color="text.secondary" fontWeight={700}>Expected columns</Typography>
-              <Stack direction="row" spacing={0.5} flexWrap="wrap" useFlexGap sx={{ mt: 0.5 }}>
-                {sampleColumns.map((c) => <Chip key={c} label={c} size="small" variant="outlined" />)}
+          {step === 'upload' && (
+            <>
+              <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
+                Upload an <b>.xlsx</b> or <b>.csv</b> file. Use <b>Download template</b> for the correct column layout — you can upload that file directly after filling it in.
+              </Typography>
+              {sampleColumns.length > 0 && (
+                <Box sx={{ mb: 2 }}>
+                  <Typography variant="caption" color="text.secondary" fontWeight={700}>Expected columns</Typography>
+                  <Stack direction="row" spacing={0.5} flexWrap="wrap" useFlexGap sx={{ mt: 0.5 }}>
+                    {sampleColumns.map((c) => <Chip key={c} label={c} size="small" variant="outlined" />)}
+                  </Stack>
+                </Box>
+              )}
+
+              {templateUrl && (
+                <Button variant="outlined" startIcon={<DownloadIcon />} onClick={doTemplate} fullWidth sx={{ mb: 1.5 }}>
+                  Download template
+                </Button>
+              )}
+
+              <Button component="label" variant="contained" startIcon={<UploadIcon />} disabled={busy} fullWidth sx={{ py: 1.5 }}>
+                {busy ? 'Reading…' : (fileName || 'Choose .xlsx or .csv file')}
+                <input type="file" hidden accept=".xlsx,.xls,.csv,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" onChange={handleFile} />
+              </Button>
+
+              {busy && <LinearProgress sx={{ mt: 2 }} />}
+            </>
+          )}
+
+          {step === 'preview' && (
+            <>
+              <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap sx={{ mb: 2 }}>
+                {summary && (
+                  <>
+                    <Chip size="small" label={`${summary.total} rows`} />
+                    <Chip size="small" color="success" label={`${summary.ready} ready`} />
+                    <Chip size="small" color="warning" label={`${summary.excluded} excluded`} />
+                    <Chip size="small" color="primary" label={`${selectedCount} selected`} />
+                  </>
+                )}
+                <Button size="small" onClick={() => toggleAllReady(true)}>Select all ready</Button>
+                <Button size="small" onClick={() => toggleAllReady(false)}>Clear selection</Button>
               </Stack>
-            </Box>
+
+              <TableContainer sx={{ maxHeight: 320, border: '1px solid', borderColor: 'divider', borderRadius: 1.5 }}>
+                <Table size="small" stickyHeader>
+                  <TableHead>
+                    <TableRow>
+                      <TableCell padding="checkbox" />
+                      <TableCell>Row</TableCell>
+                      {columns.map((c) => <TableCell key={c.key}>{c.label}</TableCell>)}
+                      <TableCell>Status</TableCell>
+                      <TableCell>Message</TableCell>
+                    </TableRow>
+                  </TableHead>
+                  <TableBody>
+                    {preview.map((p) => {
+                      const meta = statusMeta[p.status] || { label: p.status, color: 'default' };
+                      const canSelect = p.status === 'ready';
+                      return (
+                        <TableRow key={p.row} selected={!!included[p.row]} hover>
+                          <TableCell padding="checkbox">
+                            <Checkbox checked={!!included[p.row]} disabled={!canSelect} onChange={() => toggleRow(p.row)} />
+                          </TableCell>
+                          <TableCell>{p.row}</TableCell>
+                          {columns.map((c) => (
+                            <TableCell key={c.key} sx={c.bold ? { fontWeight: 700 } : undefined}>{p[c.key] ?? '—'}</TableCell>
+                          ))}
+                          <TableCell><Chip size="small" color={meta.color} label={meta.label} /></TableCell>
+                          <TableCell><Typography variant="caption">{p.message}</Typography></TableCell>
+                        </TableRow>
+                      );
+                    })}
+                  </TableBody>
+                </Table>
+              </TableContainer>
+
+              <Typography variant="caption" color="text.secondary" display="block" sx={{ mt: 1.5 }}>
+                Rows that can't be imported are excluded automatically — uncheck any other row you do not want imported.
+              </Typography>
+
+              {busy && <LinearProgress sx={{ mt: 2 }} />}
+            </>
           )}
 
-          {templateUrl && (
-            <Button variant="outlined" startIcon={<DownloadIcon />} onClick={doTemplate} fullWidth sx={{ mb: 1.5 }}>
-              Download template
-            </Button>
-          )}
-
-          <Button component="label" variant="contained" startIcon={<UploadIcon />} disabled={busy} fullWidth sx={{ py: 1.5 }}>
-            {fileName || 'Choose .xlsx or .csv file'}
-            <input type="file" hidden accept=".xlsx,.xls,.csv,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" onChange={handleFile} />
-          </Button>
-
-          {busy && <LinearProgress sx={{ mt: 2 }} />}
-
-          {result && (
-            <Alert severity={result.inserted > 0 ? 'success' : 'info'} icon={<CheckCircleIcon />} sx={{ mt: 2 }}>
+          {step === 'result' && result && (
+            <Alert severity={result.inserted > 0 ? 'success' : 'info'} icon={<CheckCircleIcon />}>
               <Typography variant="body2" fontWeight={700}>{result.inserted} imported · {result.skippedCount} skipped</Typography>
               {result.skipped?.length > 0 && (
                 <Box sx={{ mt: 1, maxHeight: 140, overflow: 'auto' }}>
@@ -125,7 +263,15 @@ export default function ImportExportBar({
           )}
         </DialogContent>
         <DialogActions sx={{ px: 3, pb: 2 }}>
-          <Button onClick={() => setOpen(false)} disabled={busy}>Close</Button>
+          {step === 'preview' && (
+            <>
+              <Button onClick={() => setStep('upload')} disabled={busy}>Back</Button>
+              <Button variant="contained" disabled={busy || !selectedCount} onClick={runImport}>
+                Import {selectedCount} row{selectedCount === 1 ? '' : 's'}
+              </Button>
+            </>
+          )}
+          {step !== 'preview' && <Button onClick={closeDialog} disabled={busy}>Close</Button>}
         </DialogActions>
       </Dialog>
     </>

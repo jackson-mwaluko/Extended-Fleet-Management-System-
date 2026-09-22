@@ -32,16 +32,22 @@ async function downloadBlob(url, fallbackName) {
   URL.revokeObjectURL(href);
 }
 
-const STATUS_META = {
+const DEFAULT_STATUS_META = {
   ready: { label: 'Ready', color: 'success' },
+  unchanged: { label: 'Unchanged', color: 'default' },
+  not_found: { label: 'Not found', color: 'error' },
   truck_not_found: { label: 'Truck not found', color: 'error' },
   trailer_not_found: { label: 'Trailer not found', color: 'error' },
   duplicate: { label: 'Duplicate in file', color: 'warning' },
   invalid: { label: 'Invalid row', color: 'error' },
 };
 
-const RESULT_LABELS = {
+const DEFAULT_RESULT_LABELS = {
   rowsProcessed: 'rows processed',
+  created: 'created',
+  updated: 'updated',
+  assigned: 'assigned',
+  documents: 'documents',
   trucksUpdated: 'trucks updated',
   trailersHooked: 'trailers hooked',
   trailersUnhooked: 'trailers unhooked',
@@ -54,9 +60,21 @@ const RESULT_LABELS = {
   skipped: 'skipped',
 };
 
+// Default preview-table columns: works for OPS import (truck/trailer/driver/TC).
+// Pass `columns` for a different shape (e.g. Trips shows origin/destination).
+const DEFAULT_COLUMNS = [
+  { key: 'truckRegistration', label: 'Truck', bold: true },
+  { key: 'trailerRegistration', label: 'Trailer', emptyLabel: 'Unhook' },
+  { key: 'driverName', label: 'Driver' },
+  { key: 'coordinatorName', label: 'TC' },
+];
+
 /**
- * OPS import — update existing trucks only. Truck registration is required;
- * trailer hook/unhook, driver and TC are optional. Preview before confirm.
+ * Generic bulk-import dialog: choose a file, preview what it would do (zero
+ * writes), untick anything you don't want, then commit. Originally built for
+ * OPS import (truck/trailer/driver/TC updates) and generalized via `columns`/
+ * `statusMeta`/`resultLabels` so other importers can reuse the same dialog —
+ * OPS import itself passes no overrides, so its behavior is unchanged.
  */
 export default function FleetOpsImport({
   title = 'OPS import',
@@ -69,6 +87,9 @@ export default function FleetOpsImport({
   variant = 'card',
   buttonLabel = 'OPS import',
   buttonVariant = 'outlined',
+  columns = DEFAULT_COLUMNS,
+  statusMeta = DEFAULT_STATUS_META,
+  resultLabels = DEFAULT_RESULT_LABELS,
   onDone,
 }) {
   const { toast } = useToast();
@@ -269,17 +290,14 @@ export default function FleetOpsImport({
                     <TableRow>
                       <TableCell padding="checkbox" />
                       <TableCell>Row</TableCell>
-                      <TableCell>Truck</TableCell>
-                      <TableCell>Trailer</TableCell>
-                      <TableCell>Driver</TableCell>
-                      <TableCell>TC</TableCell>
+                      {columns.map((c) => <TableCell key={c.key}>{c.label}</TableCell>)}
                       <TableCell>Status</TableCell>
                       <TableCell>Message</TableCell>
                     </TableRow>
                   </TableHead>
                   <TableBody>
                     {preview.map((p) => {
-                      const meta = STATUS_META[p.status] || { label: p.status, color: 'default' };
+                      const meta = statusMeta[p.status] || { label: p.status, color: 'default' };
                       const canSelect = p.status === 'ready';
                       return (
                         <TableRow key={p.row} selected={!!included[p.row]} hover>
@@ -291,10 +309,11 @@ export default function FleetOpsImport({
                             />
                           </TableCell>
                           <TableCell>{p.row}</TableCell>
-                          <TableCell sx={{ fontWeight: 700 }}>{p.truckRegistration}</TableCell>
-                          <TableCell>{p.trailerRegistration || <Typography variant="caption" color="text.secondary">Unhook</Typography>}</TableCell>
-                          <TableCell>{p.driverName || '—'}</TableCell>
-                          <TableCell>{p.coordinatorName || '—'}</TableCell>
+                          {columns.map((c) => (
+                            <TableCell key={c.key} sx={c.bold ? { fontWeight: 700 } : undefined}>
+                              {p[c.key] || (c.emptyLabel ? <Typography variant="caption" color="text.secondary">{c.emptyLabel}</Typography> : '—')}
+                            </TableCell>
+                          ))}
                           <TableCell><Chip size="small" color={meta.color} label={meta.label} /></TableCell>
                           <TableCell><Typography variant="caption">{p.message}</Typography></TableCell>
                         </TableRow>
@@ -305,7 +324,7 @@ export default function FleetOpsImport({
               </TableContainer>
 
               <Typography variant="caption" color="text.secondary" display="block" sx={{ mt: 1.5 }}>
-                Trucks must already exist in the registry. Duplicates and unknown trucks are excluded automatically — uncheck any row you do not want imported.
+                Rows that can't be imported are excluded automatically — uncheck any other row you do not want imported.
               </Typography>
             </>
           )}
@@ -315,7 +334,7 @@ export default function FleetOpsImport({
               <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap sx={{ mb: 1.5 }}>
                 {Object.entries(result)
                   .filter(([k, v]) => !['errors', 'warnings'].includes(k) && Number(v) > 0)
-                  .map(([k, v]) => <Chip key={k} size="small" color="success" icon={<CheckCircleIcon />} label={`${v} ${RESULT_LABELS[k] || k}`} />)}
+                  .map(([k, v]) => <Chip key={k} size="small" color="success" icon={<CheckCircleIcon />} label={`${v} ${resultLabels[k] || k}`} />)}
               </Stack>
               {result.warnings?.length > 0 && (
                 <Alert severity="info" sx={{ mb: 1 }}>{result.warnings.length} note(s) during import.</Alert>

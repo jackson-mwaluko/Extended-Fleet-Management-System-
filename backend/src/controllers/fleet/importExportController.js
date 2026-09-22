@@ -238,21 +238,43 @@ export const importTemplate = asyncHandler(async (req, res) => {
 });
 
 // ── Importers ────────────────────────────────────────────────────────────────
-export const importVehicles = asyncHandler(async (req, res) => {
+// Each importer below is a single dry-run-aware function rather than two
+// separately-written ones (preview vs commit), so the two paths can never
+// silently drift apart: preview always exercises the exact same lookups the
+// commit will use, it just skips the write.
+async function runVehicleImport(req, dryRun) {
   const companyId = await requireCompany(req);
   const { rows, errors } = await resolveRows(req, VEHICLE_SPEC);
   if (!rows.length && !errors.length) throw ApiError.badRequest('The sheet has no data rows to import');
+  const excludeRows = dryRun ? new Set() : parseExcludeRows(req);
 
+  const preview = [];
   const results = { created: 0, updated: 0, skipped: 0, errors: [...errors] };
   for (const r of rows) {
     const registrationNumber = normalizeFleetIdentifier(r.registrationNumber || r.Registration);
-    if (!registrationNumber) { results.skipped++; results.errors.push(`Row ${r.__row}: missing registration number`); continue; }
+    if (!registrationNumber) {
+      if (dryRun) preview.push({ row: r.__row, registrationNumber: r.registrationNumber || r.Registration || '', make: r.make || null, status: 'invalid', message: 'Missing registration number', include: false });
+      else { results.skipped++; results.errors.push(`Row ${r.__row}: missing registration number`); }
+      continue; // eslint-disable-line no-continue
+    }
     const data = {
       registrationNumber, make: r.make || null, model: r.model || null, year: int(r.year),
       fuelType: upper(r.fuelType, 'DIESEL'), tankCapacity: num(r.tankCapacity), kmPerLitre: num(r.kmPerLitre),
       payloadCapacity: num(r.payloadCapacity), chassisNumber: normalizeFleetIdentifier(r.chassisNumber), engineNumber: normalizeFleetIdentifier(r.engineNumber),
       ownershipType: upper(r.ownershipType, 'OWNED'), ownerName: r.ownerName || null, updatedById: req.user.id,
     };
+
+    if (dryRun) {
+      try {
+        const existing = await assetByRegistration(companyId, registrationNumber, 'VEHICLE');
+        preview.push({ row: r.__row, registrationNumber, make: data.make, model: data.model, action: existing ? 'update' : 'create', status: 'ready', message: existing ? 'Will update the existing truck' : 'Will create a new truck', include: true });
+      } catch (e) {
+        preview.push({ row: r.__row, registrationNumber, make: data.make, model: data.model, status: 'invalid', message: e.message, include: false });
+      }
+      continue; // eslint-disable-line no-continue
+    }
+
+    if (excludeRows.has(r.__row)) { results.skipped++; continue; } // eslint-disable-line no-continue
     try {
       const existing = await assetByRegistration(companyId, registrationNumber, 'VEHICLE');
       let vehicle;
@@ -277,24 +299,57 @@ export const importVehicles = asyncHandler(async (req, res) => {
       results.errors.push(`Row ${r.__row}: ${e.message || (e.code === 'P2002' ? 'duplicate registration/chassis' : 'could not save')}`);
     }
   }
+
+  if (dryRun) {
+    return { preview, summary: { total: rows.length, ready: preview.filter((p) => p.status === 'ready').length, excluded: preview.filter((p) => p.status !== 'ready').length }, parseErrors: errors };
+  }
+  return results;
+}
+
+export const importVehicles = asyncHandler(async (req, res) => {
+  const results = await runVehicleImport(req, false);
   await logActivity({ userId: req.user.id, action: 'IMPORT', entity: 'Vehicle', metadata: results, ipAddress: req.ip });
   res.json({ success: true, data: results });
 });
 
-export const importTrailers = asyncHandler(async (req, res) => {
+// POST /fleet/import/vehicles/preview — same validation, zero writes.
+export const previewVehicles = asyncHandler(async (req, res) => {
+  const data = await runVehicleImport(req, true);
+  res.json({ success: true, data });
+});
+
+async function runTrailerImport(req, dryRun) {
   const companyId = await requireCompany(req);
   const { rows, errors } = await resolveRows(req, TRAILER_SPEC);
   if (!rows.length && !errors.length) throw ApiError.badRequest('The sheet has no data rows to import');
+  const excludeRows = dryRun ? new Set() : parseExcludeRows(req);
 
+  const preview = [];
   const results = { created: 0, updated: 0, skipped: 0, errors: [...errors] };
   for (const r of rows) {
     const registrationNumber = normalizeFleetIdentifier(r.registrationNumber || r.Registration);
-    if (!registrationNumber) { results.skipped++; results.errors.push(`Row ${r.__row}: missing registration number`); continue; }
+    if (!registrationNumber) {
+      if (dryRun) preview.push({ row: r.__row, registrationNumber: r.registrationNumber || r.Registration || '', status: 'invalid', message: 'Missing registration number', include: false });
+      else { results.skipped++; results.errors.push(`Row ${r.__row}: missing registration number`); }
+      continue; // eslint-disable-line no-continue
+    }
     const data = {
       registrationNumber, trailerType: upper(r.trailerType), make: r.make || null, model: r.model || null, year: int(r.year),
       axles: int(r.axles), payloadCapacity: num(r.payloadCapacity), chassisNumber: normalizeFleetIdentifier(r.chassisNumber),
       ownershipType: upper(r.ownershipType, 'OWNED'), ownerName: r.ownerName || null, updatedById: req.user.id,
     };
+
+    if (dryRun) {
+      try {
+        const existing = await assetByRegistration(companyId, registrationNumber, 'TRAILER');
+        preview.push({ row: r.__row, registrationNumber, trailerType: data.trailerType, make: data.make, action: existing ? 'update' : 'create', status: 'ready', message: existing ? 'Will update the existing trailer' : 'Will create a new trailer', include: true });
+      } catch (e) {
+        preview.push({ row: r.__row, registrationNumber, status: 'invalid', message: e.message, include: false });
+      }
+      continue; // eslint-disable-line no-continue
+    }
+
+    if (excludeRows.has(r.__row)) { results.skipped++; continue; } // eslint-disable-line no-continue
     try {
       const existing = await assetByRegistration(companyId, registrationNumber, 'TRAILER');
       let trailer;
@@ -319,8 +374,23 @@ export const importTrailers = asyncHandler(async (req, res) => {
       results.errors.push(`Row ${r.__row}: ${e.message || (e.code === 'P2002' ? 'duplicate registration/chassis' : 'could not save')}`);
     }
   }
+
+  if (dryRun) {
+    return { preview, summary: { total: rows.length, ready: preview.filter((p) => p.status === 'ready').length, excluded: preview.filter((p) => p.status !== 'ready').length }, parseErrors: errors };
+  }
+  return results;
+}
+
+export const importTrailers = asyncHandler(async (req, res) => {
+  const results = await runTrailerImport(req, false);
   await logActivity({ userId: req.user.id, action: 'IMPORT', entity: 'Trailer', metadata: results, ipAddress: req.ip });
   res.json({ success: true, data: results });
+});
+
+// POST /fleet/import/trailers/preview — same validation, zero writes.
+export const previewTrailers = asyncHandler(async (req, res) => {
+  const data = await runTrailerImport(req, true);
+  res.json({ success: true, data });
 });
 
 
@@ -328,15 +398,21 @@ export const importTrailers = asyncHandler(async (req, res) => {
 // Create draft trips in bulk using the truck registration as the key. The
 // permanent truck assignment supplies the driver, hooked trailer and TC. Rows
 // are skipped when the truck is still on an unfinished route or is incomplete.
-export const importTrips = asyncHandler(async (req, res) => {
+async function runTripImport(req, dryRun) {
   const companyId = await requireCompany(req);
   const { rows, errors } = await resolveRows(req, TRIP_SPEC);
   if (!rows.length && !errors.length) throw ApiError.badRequest('The sheet has no data rows to import');
+  const excludeRows = dryRun ? new Set() : parseExcludeRows(req);
 
+  const preview = [];
   const results = { created: 0, skipped: 0, errors: [...errors] };
   for (const r of rows) {
     const registrationNumber = normalizeFleetIdentifier(r.truckRegistration);
-    if (!registrationNumber) { results.skipped++; results.errors.push(`Row ${r.__row}: missing truck registration`); continue; }
+    if (!registrationNumber) {
+      if (dryRun) preview.push({ row: r.__row, registrationNumber: r.truckRegistration || '', status: 'invalid', message: 'Missing truck registration', include: false });
+      else { results.skipped++; results.errors.push(`Row ${r.__row}: missing truck registration`); }
+      continue; // eslint-disable-line no-continue
+    }
     try {
       const vehicle = await assetByRegistration(companyId, registrationNumber, 'VEHICLE');
       if (!vehicle) throw new Error(`truck ${registrationNumber} was not found`);
@@ -354,6 +430,12 @@ export const importTrips = asyncHandler(async (req, res) => {
       const destination = route?.destination || r.destination || null;
       if (!origin || !destination) throw new Error('origin and destination are required when no configured route is matched');
 
+      if (dryRun) {
+        preview.push({ row: r.__row, registrationNumber, origin, destination, driver: bundle.driver?.displayName || null, status: 'ready', message: 'Will create trip', include: true });
+        continue; // eslint-disable-line no-continue
+      }
+      if (excludeRows.has(r.__row)) { results.skipped++; continue; } // eslint-disable-line no-continue
+
       await tripSvc.createTrip({
         companyId,
         vehicleId: vehicle.id,
@@ -370,12 +452,30 @@ export const importTrips = asyncHandler(async (req, res) => {
       }, req.user);
       results.created++;
     } catch (e) {
-      results.skipped++;
-      results.errors.push(`Row ${r.__row} (${registrationNumber}): ${e.message || 'could not create trip'}`);
+      if (dryRun) preview.push({ row: r.__row, registrationNumber, status: 'invalid', message: e.message || 'could not create trip', include: false });
+      else {
+        results.skipped++;
+        results.errors.push(`Row ${r.__row} (${registrationNumber}): ${e.message || 'could not create trip'}`);
+      }
     }
   }
+
+  if (dryRun) {
+    return { preview, summary: { total: rows.length, ready: preview.filter((p) => p.status === 'ready').length, excluded: preview.filter((p) => p.status !== 'ready').length }, parseErrors: errors };
+  }
+  return results;
+}
+
+export const importTrips = asyncHandler(async (req, res) => {
+  const results = await runTripImport(req, false);
   await logActivity({ userId: req.user.id, action: 'IMPORT', entity: 'Trip', metadata: results, ipAddress: req.ip });
   res.json({ success: true, data: results });
+});
+
+// POST /fleet/import/trips/preview — same validation, zero writes.
+export const previewTrips = asyncHandler(async (req, res) => {
+  const data = await runTripImport(req, true);
+  res.json({ success: true, data });
 });
 
 // Provision/update a whole rig (truck + trailer + driver + documents) per row.
@@ -383,18 +483,33 @@ export const importTrips = asyncHandler(async (req, res) => {
 // information is filled in. Existing values are never silently overwritten.
 // Hooking/driver assignments are updated to the uploaded Complete Set instead
 // of rejecting the row because the truck/trailer already exists.
-export const importSets = asyncHandler(async (req, res) => {
+export const importSets = asyncHandler(async (req, res) => runSetsImport(req, res, false));
+
+// POST /fleet/import/sets/preview — same matching logic, but every create/
+// update/hook is simulated in memory instead of written, so a later row in
+// the same file that references an earlier row's "new" truck/trailer/driver
+// still resolves to it (see simulatedTrucks/simulatedTrailers/simulatedDrivers
+// below). Streams progress the same way commit does, ending with a `preview`
+// array instead of final counts.
+export const previewImportSets = asyncHandler(async (req, res) => runSetsImport(req, res, true));
+
+async function runSetsImport(req, res, dryRun) {
   const companyId = await requireCompany(req);
   const { rows, errors } = await resolveRows(req, SET_SPEC);
   if (!rows.length && !errors.length) throw ApiError.badRequest('The sheet has no data rows to import');
+
+  let excludeRows = new Set();
+  if (!dryRun) {
+    try { excludeRows = new Set((JSON.parse(req.body?.excludeRows || '[]')).map(Number)); } catch { /* ignore malformed */ }
+  }
 
   // A large Complete Set import can take minutes (each row is several
   // sequential DB round trips: match/create truck, trailer, driver, hook,
   // documents). Rather than hold one silent request open the whole time —
   // which some intermediary proxy or the browser can drop as "idle", losing
   // all feedback while the backend keeps writing in the background — stream
-  // newline-delimited JSON progress events as rows complete. The browser
-  // (FleetBulkImport.jsx) reads this incrementally and shows a live counter.
+  // newline-delimited JSON progress events as rows complete, for both the
+  // preview pass and the real commit pass.
   res.setHeader('Content-Type', 'application/x-ndjson');
   res.setHeader('Cache-Control', 'no-cache');
   res.setHeader('X-Accel-Buffering', 'no');
@@ -412,6 +527,7 @@ export const importSets = asyncHandler(async (req, res) => {
     documentsCreated: 0, documentsUpdated: 0,
     skipped: 0, warnings: [], errors: [...errors],
   };
+  const preview = [];
 
   const missing = (value) => value == null || String(value).trim() === '';
   const fillMissing = (existing, incoming, keys) => {
@@ -425,19 +541,40 @@ export const importSets = asyncHandler(async (req, res) => {
   };
   const warn = (r, message) => results.warnings.push(`Row ${r.__row}: ${message}`);
 
+  // Preview never persists a create — these hold "would create" rows in
+  // memory so a later row in the SAME file that references one resolves to
+  // it instead of preview showing a duplicate second create.
+  const simulatedTrucks = new Map();
+  const simulatedTrailers = new Map();
+  const simulatedDrivers = [];
+
   try {
   for (const r of rows) {
     results.rowsProcessed++;
+    const rowNo = r.__row;
+
     if (!r.truckRegistration) {
-      results.skipped++; results.errors.push(`Row ${r.__row}: missing truck registration`); continue;
+      results.skipped++; results.errors.push(`Row ${rowNo}: missing truck registration`);
+      if (dryRun) preview.push({ row: rowNo, truck: null, trailer: null, driver: null, status: 'invalid', message: 'Missing truck registration', include: false });
+      send({ type: 'progress', processed: results.rowsProcessed, total: rows.length });
+      continue;
+    }
+    if (!dryRun && excludeRows.has(rowNo)) {
+      results.skipped++;
+      send({ type: 'progress', processed: results.rowsProcessed, total: rows.length });
+      continue;
     }
 
     const truckRegistration = normalizeFleetIdentifier(r.truckRegistration);
     const trailerRegistration = normalizeFleetIdentifier(r.trailerRegistration);
+    let truckChanged = false;
+    let relationshipChanged = false;
+    let driverChanged = false;
+    let docsChanged = 0;
+    let driverLabel = null;
     try {
       // ── 1) Truck: match first, create only when genuinely new. ─────────────
-      let truck = await assetByRegistration(companyId, truckRegistration, 'VEHICLE');
-      let truckChanged = false;
+      let truck = simulatedTrucks.get(truckRegistration) || await assetByRegistration(companyId, truckRegistration, 'VEHICLE');
       if (!truck) {
         const data = {
           companyId, registrationNumber: truckRegistration,
@@ -446,12 +583,17 @@ export const importSets = asyncHandler(async (req, res) => {
           ownerName: r.truckOwnerName || null,
           createdById: req.user.id, updatedById: req.user.id,
         };
-        truck = await prisma.$transaction(async (tx) => {
-          const row = await tx.vehicle.create({ data });
-          await syncFleetAssetIdentity({ companyId, assetType: 'VEHICLE', assetId: row.id, registrationNumber: row.registrationNumber, chassisNumber: row.chassisNumber, tx });
-          return row;
-        });
-        await ensureQr('VEHICLE', truck.id, companyId);
+        if (dryRun) {
+          truck = { id: `preview-truck-${rowNo}`, ...data };
+        } else {
+          truck = await prisma.$transaction(async (tx) => {
+            const row = await tx.vehicle.create({ data });
+            await syncFleetAssetIdentity({ companyId, assetType: 'VEHICLE', assetId: row.id, registrationNumber: row.registrationNumber, chassisNumber: row.chassisNumber, tx });
+            return row;
+          });
+          await ensureQr('VEHICLE', truck.id, companyId);
+        }
+        simulatedTrucks.set(truckRegistration, truck);
         results.trucksCreated++; truckChanged = true;
       } else {
         results.trucksMatched++;
@@ -463,29 +605,36 @@ export const importSets = asyncHandler(async (req, res) => {
         };
         let { patch, fields } = fillMissing(truck, incoming, ['make', 'model', 'chassisNumber', 'ownerName']);
         if (fields.length) {
-          // Chassis can legitimately conflict with a bad spreadsheet value. Do
-          // not reject an otherwise valid existing Complete Set: keep the
-          // existing asset, skip only that unsafe field, and continue.
-          try {
-            truck = await prisma.$transaction(async (tx) => {
-              const row = await tx.vehicle.update({ where: { id: truck.id }, data: { ...patch, updatedById: req.user.id } });
-              await syncFleetAssetIdentity({ companyId, assetType: 'VEHICLE', assetId: row.id, registrationNumber: row.registrationNumber, chassisNumber: row.chassisNumber, tx });
-              return row;
-            });
-          } catch (e) {
-            if (patch.chassisNumber) {
-              warn(r, `truck ${truck.registrationNumber}: uploaded chassis was not applied (${e.message}); other missing details were still updated`);
-              ({ patch, fields } = fillMissing(truck, { ...incoming, chassisNumber: null }, ['make', 'model', 'ownerName']));
-              if (fields.length) truck = await prisma.vehicle.update({ where: { id: truck.id }, data: { ...patch, updatedById: req.user.id } });
-            } else throw e;
+          if (dryRun) {
+            truck = { ...truck, ...patch };
+          } else {
+            // Chassis can legitimately conflict with a bad spreadsheet value. Do
+            // not reject an otherwise valid existing Complete Set: keep the
+            // existing asset, skip only that unsafe field, and continue.
+            try {
+              truck = await prisma.$transaction(async (tx) => {
+                const row = await tx.vehicle.update({ where: { id: truck.id }, data: { ...patch, updatedById: req.user.id } });
+                await syncFleetAssetIdentity({ companyId, assetType: 'VEHICLE', assetId: row.id, registrationNumber: row.registrationNumber, chassisNumber: row.chassisNumber, tx });
+                return row;
+              });
+            } catch (e) {
+              if (patch.chassisNumber) {
+                warn(r, `truck ${truck.registrationNumber}: uploaded chassis was not applied (${e.message}); other missing details were still updated`);
+                ({ patch, fields } = fillMissing(truck, { ...incoming, chassisNumber: null }, ['make', 'model', 'ownerName']));
+                if (fields.length) truck = await prisma.vehicle.update({ where: { id: truck.id }, data: { ...patch, updatedById: req.user.id } });
+              } else throw e;
+            }
           }
           if (fields.length) {
             results.trucksUpdated++; results.truckFieldsUpdated += fields.length; truckChanged = true;
           }
+          simulatedTrucks.set(truckRegistration, truck);
         }
         // Best-effort identity backfill for old records; a stale/conflicting
         // chassis identity must not reject the Complete Set row.
-        await syncFleetAssetIdentity({ companyId, assetType: 'VEHICLE', assetId: truck.id, registrationNumber: truck.registrationNumber, chassisNumber: truck.chassisNumber }).catch((e) => warn(r, `truck identity index could not be fully refreshed: ${e.message}`));
+        if (!dryRun) {
+          await syncFleetAssetIdentity({ companyId, assetType: 'VEHICLE', assetId: truck.id, registrationNumber: truck.registrationNumber, chassisNumber: truck.chassisNumber }).catch((e) => warn(r, `truck identity index could not be fully refreshed: ${e.message}`));
+        }
       }
 
       // Capture current relationships before changing them so the summary can
@@ -495,12 +644,11 @@ export const importSets = asyncHandler(async (req, res) => {
         prisma.vehicleDriverAssignment.findFirst({ where: { companyId, vehicleId: truck.id, unassignedAt: null }, orderBy: { assignedAt: 'desc' } }),
       ]);
       const hadSet = !!(previousTrailerLink || previousDriverLink);
-      let relationshipChanged = false;
 
       // ── 2) Trailer: same update-not-reject behaviour. ──────────────────────
       let trailer = null;
       if (trailerRegistration) {
-        trailer = await assetByRegistration(companyId, trailerRegistration, 'TRAILER');
+        trailer = simulatedTrailers.get(trailerRegistration) || await assetByRegistration(companyId, trailerRegistration, 'TRAILER');
         if (!trailer) {
           const data = {
             companyId, registrationNumber: trailerRegistration,
@@ -509,12 +657,17 @@ export const importSets = asyncHandler(async (req, res) => {
             ownerName: r.trailerOwnerName || null,
             createdById: req.user.id, updatedById: req.user.id,
           };
-          trailer = await prisma.$transaction(async (tx) => {
-            const row = await tx.trailer.create({ data });
-            await syncFleetAssetIdentity({ companyId, assetType: 'TRAILER', assetId: row.id, registrationNumber: row.registrationNumber, chassisNumber: row.chassisNumber, tx });
-            return row;
-          });
-          await ensureQr('TRAILER', trailer.id, companyId);
+          if (dryRun) {
+            trailer = { id: `preview-trailer-${rowNo}`, ...data };
+          } else {
+            trailer = await prisma.$transaction(async (tx) => {
+              const row = await tx.trailer.create({ data });
+              await syncFleetAssetIdentity({ companyId, assetType: 'TRAILER', assetId: row.id, registrationNumber: row.registrationNumber, chassisNumber: row.chassisNumber, tx });
+              return row;
+            });
+            await ensureQr('TRAILER', trailer.id, companyId);
+          }
+          simulatedTrailers.set(trailerRegistration, trailer);
           results.trailersCreated++;
         } else {
           results.trailersMatched++;
@@ -525,37 +678,46 @@ export const importSets = asyncHandler(async (req, res) => {
           };
           let { patch, fields } = fillMissing(trailer, incoming, ['trailerType', 'chassisNumber', 'ownerName']);
           if (fields.length) {
-            try {
-              trailer = await prisma.$transaction(async (tx) => {
-                const row = await tx.trailer.update({ where: { id: trailer.id }, data: { ...patch, updatedById: req.user.id } });
-                await syncFleetAssetIdentity({ companyId, assetType: 'TRAILER', assetId: row.id, registrationNumber: row.registrationNumber, chassisNumber: row.chassisNumber, tx });
-                return row;
-              });
-            } catch (e) {
-              if (patch.chassisNumber) {
-                warn(r, `trailer ${trailer.registrationNumber}: uploaded chassis was not applied (${e.message}); other missing details were still updated`);
-                ({ patch, fields } = fillMissing(trailer, { ...incoming, chassisNumber: null }, ['trailerType', 'ownerName']));
-                if (fields.length) trailer = await prisma.trailer.update({ where: { id: trailer.id }, data: { ...patch, updatedById: req.user.id } });
-              } else throw e;
+            if (dryRun) {
+              trailer = { ...trailer, ...patch };
+            } else {
+              try {
+                trailer = await prisma.$transaction(async (tx) => {
+                  const row = await tx.trailer.update({ where: { id: trailer.id }, data: { ...patch, updatedById: req.user.id } });
+                  await syncFleetAssetIdentity({ companyId, assetType: 'TRAILER', assetId: row.id, registrationNumber: row.registrationNumber, chassisNumber: row.chassisNumber, tx });
+                  return row;
+                });
+              } catch (e) {
+                if (patch.chassisNumber) {
+                  warn(r, `trailer ${trailer.registrationNumber}: uploaded chassis was not applied (${e.message}); other missing details were still updated`);
+                  ({ patch, fields } = fillMissing(trailer, { ...incoming, chassisNumber: null }, ['trailerType', 'ownerName']));
+                  if (fields.length) trailer = await prisma.trailer.update({ where: { id: trailer.id }, data: { ...patch, updatedById: req.user.id } });
+                } else throw e;
+              }
             }
             if (fields.length) { results.trailersUpdated++; results.trailerFieldsUpdated += fields.length; }
+            simulatedTrailers.set(trailerRegistration, trailer);
           }
-          await syncFleetAssetIdentity({ companyId, assetType: 'TRAILER', assetId: trailer.id, registrationNumber: trailer.registrationNumber, chassisNumber: trailer.chassisNumber }).catch((e) => warn(r, `trailer identity index could not be fully refreshed: ${e.message}`));
+          if (!dryRun) {
+            await syncFleetAssetIdentity({ companyId, assetType: 'TRAILER', assetId: trailer.id, registrationNumber: trailer.registrationNumber, chassisNumber: trailer.chassisNumber }).catch((e) => warn(r, `trailer identity index could not be fully refreshed: ${e.message}`));
+          }
         }
 
         const sameHook = previousTrailerLink?.trailerId === trailer.id;
         if (!sameHook) {
           const trailerOldLink = await prisma.vehicleTrailerAssignment.findFirst({ where: { companyId, trailerId: trailer.id, unassignedAt: null }, orderBy: { assignedAt: 'desc' } });
-          await prisma.$transaction(async (tx) => {
-            await tx.vehicleTrailerAssignment.updateMany({ where: { companyId, unassignedAt: null, OR: [{ vehicleId: truck.id }, { trailerId: trailer.id }] }, data: { unassignedAt: new Date() } });
-            await tx.trailer.updateMany({ where: { companyId, assignedVehicleId: truck.id, NOT: { id: trailer.id } }, data: { assignedVehicleId: null } });
-            await tx.trailer.update({ where: { id: trailer.id }, data: { assignedVehicleId: truck.id, updatedById: req.user.id } });
-            await tx.vehicleTrailerAssignment.create({ data: { companyId, vehicleId: truck.id, trailerId: trailer.id, assignedById: req.user.id } });
-          });
+          if (!dryRun) {
+            await prisma.$transaction(async (tx) => {
+              await tx.vehicleTrailerAssignment.updateMany({ where: { companyId, unassignedAt: null, OR: [{ vehicleId: truck.id }, { trailerId: trailer.id }] }, data: { unassignedAt: new Date() } });
+              await tx.trailer.updateMany({ where: { companyId, assignedVehicleId: truck.id, NOT: { id: trailer.id } }, data: { assignedVehicleId: null } });
+              await tx.trailer.update({ where: { id: trailer.id }, data: { assignedVehicleId: truck.id, updatedById: req.user.id } });
+              await tx.vehicleTrailerAssignment.create({ data: { companyId, vehicleId: truck.id, trailerId: trailer.id, assignedById: req.user.id } });
+            });
+          }
           results.trailersHooked++; relationshipChanged = true;
           if (trailerOldLink && trailerOldLink.vehicleId !== truck.id) results.trailersReassigned++;
         } else if (trailer.assignedVehicleId !== truck.id) {
-          await prisma.trailer.update({ where: { id: trailer.id }, data: { assignedVehicleId: truck.id, updatedById: req.user.id } });
+          if (!dryRun) await prisma.trailer.update({ where: { id: trailer.id }, data: { assignedVehicleId: truck.id, updatedById: req.user.id } });
           relationshipChanged = true;
         }
       }
@@ -566,6 +728,7 @@ export const importSets = asyncHandler(async (req, res) => {
         const driverName = String(r.driverName || '').trim();
         const driverPhone = String(r.driverPhone || '').trim();
         const licenceNumber = String(r.licenceNumber || '').trim();
+        driverLabel = driverName || driverPhone || licenceNumber || null;
         const nameParts = driverName.split(/\s+/).filter(Boolean);
         const first = nameParts[0]; const last = nameParts.slice(1).join(' ');
         let employee = null;
@@ -576,6 +739,11 @@ export const importSets = asyncHandler(async (req, res) => {
         if (!driver && licenceNumber) driver = await prisma.driverProfile.findFirst({ where: { companyId, deletedAt: null, licenceNumber: { equals: licenceNumber, mode: 'insensitive' } } });
         if (!driver && driverPhone) driver = await prisma.driverProfile.findFirst({ where: { companyId, deletedAt: null, externalPhone: driverPhone } });
         if (!driver && driverName) driver = await prisma.driverProfile.findFirst({ where: { companyId, deletedAt: null, externalName: { equals: driverName, mode: 'insensitive' } } });
+        if (!driver) {
+          driver = simulatedDrivers.find((d) => (licenceNumber && d.licenceNumber?.toLowerCase() === licenceNumber.toLowerCase())
+            || (driverPhone && d.externalPhone === driverPhone)
+            || (driverName && d.externalName?.toLowerCase() === driverName.toLowerCase())) || null;
+        }
 
         const incomingDriver = {
           licenceNumber: licenceNumber || null,
@@ -598,20 +766,36 @@ export const importSets = asyncHandler(async (req, res) => {
             warn(r, `driver ${driverPhone || licenceNumber || 'record'} still has no name — the "Driver Name" column was not recognized in your file (or was left blank).`);
           }
           if (fields.length) {
-            driver = await prisma.driverProfile.update({ where: { id: driver.id }, data: { ...patch, updatedById: req.user.id } });
-            results.driversUpdated++; results.driverFieldsUpdated += fields.length;
+            if (dryRun) {
+              driver = { ...driver, ...patch };
+              const idx = simulatedDrivers.findIndex((d) => d.id === driver.id);
+              if (idx >= 0) simulatedDrivers[idx] = driver;
+            } else {
+              driver = await prisma.driverProfile.update({ where: { id: driver.id }, data: { ...patch, updatedById: req.user.id } });
+            }
+            results.driversUpdated++; results.driverFieldsUpdated += fields.length; driverChanged = true;
           }
         } else if (employee) {
-          driver = await prisma.driverProfile.create({ data: { companyId, employeeId: employee.id, createdById: req.user.id, updatedById: req.user.id, ...incomingDriver } });
-          results.driversCreated++;
+          if (dryRun) {
+            driver = { id: `preview-driver-${rowNo}`, companyId, employeeId: employee.id, ...incomingDriver };
+            simulatedDrivers.push(driver);
+          } else {
+            driver = await prisma.driverProfile.create({ data: { companyId, employeeId: employee.id, createdById: req.user.id, updatedById: req.user.id, ...incomingDriver } });
+          }
+          results.driversCreated++; driverChanged = true;
         } else {
           const setting = await prisma.fleetSetting.findUnique({ where: { companyId } }).catch(() => null);
           if (!setting?.allowExternalDrivers) {
             warn(r, `driver "${driverName || licenceNumber || driverPhone}" was not matched; truck/trailer set was still updated. Enable external drivers or create the employee/driver first to assign the driver.`);
           } else {
             if (!driverName) warn(r, `driver phone/licence was provided but no name — the "Driver Name" column was not recognized in your file (or was left blank). The driver was still created; open it and add a name, or fix the column header and re-upload.`);
-            driver = await prisma.driverProfile.create({ data: { companyId, externalName: driverName || null, externalPhone: driverPhone || null, createdById: req.user.id, updatedById: req.user.id, ...incomingDriver } });
-            results.driversCreated++;
+            if (dryRun) {
+              driver = { id: `preview-driver-${rowNo}`, companyId, externalName: driverName || null, externalPhone: driverPhone || null, ...incomingDriver };
+              simulatedDrivers.push(driver);
+            } else {
+              driver = await prisma.driverProfile.create({ data: { companyId, externalName: driverName || null, externalPhone: driverPhone || null, createdById: req.user.id, updatedById: req.user.id, ...incomingDriver } });
+            }
+            results.driversCreated++; driverChanged = true;
           }
         }
       }
@@ -621,17 +805,19 @@ export const importSets = asyncHandler(async (req, res) => {
         const sameDriver = previousDriverLink?.driverId === driver.id;
         if (!sameDriver) {
           const priorDriverVehicle = await prisma.vehicleDriverAssignment.findFirst({ where: { companyId, driverId: driver.id, unassignedAt: null }, orderBy: { assignedAt: 'desc' } });
-          await prisma.$transaction(async (tx) => {
-            await tx.vehicleDriverAssignment.updateMany({ where: { companyId, unassignedAt: null, OR: [{ vehicleId: truck.id }, { driverId: driver.id }] }, data: { unassignedAt: new Date(), reason: 'Complete Set bulk update' } });
-            await tx.vehicle.updateMany({ where: { companyId, assignedDriverId: driver.id, NOT: { id: truck.id } }, data: { assignedDriverId: null } });
-            await tx.driverProfile.updateMany({ where: { companyId, assignedVehicleId: truck.id, NOT: { id: driver.id } }, data: { assignedVehicleId: null } });
-            await tx.vehicleDriverAssignment.create({ data: { companyId, vehicleId: truck.id, driverId: driver.id, assignedById: req.user.id, reason: 'Complete Set bulk update' } });
-            await tx.vehicle.update({ where: { id: truck.id }, data: { assignedDriverId: driver.id, updatedById: req.user.id } });
-            await tx.driverProfile.update({ where: { id: driver.id }, data: { assignedVehicleId: truck.id, updatedById: req.user.id } });
-          });
+          if (!dryRun) {
+            await prisma.$transaction(async (tx) => {
+              await tx.vehicleDriverAssignment.updateMany({ where: { companyId, unassignedAt: null, OR: [{ vehicleId: truck.id }, { driverId: driver.id }] }, data: { unassignedAt: new Date(), reason: 'Complete Set bulk update' } });
+              await tx.vehicle.updateMany({ where: { companyId, assignedDriverId: driver.id, NOT: { id: truck.id } }, data: { assignedDriverId: null } });
+              await tx.driverProfile.updateMany({ where: { companyId, assignedVehicleId: truck.id, NOT: { id: driver.id } }, data: { assignedVehicleId: null } });
+              await tx.vehicleDriverAssignment.create({ data: { companyId, vehicleId: truck.id, driverId: driver.id, assignedById: req.user.id, reason: 'Complete Set bulk update' } });
+              await tx.vehicle.update({ where: { id: truck.id }, data: { assignedDriverId: driver.id, updatedById: req.user.id } });
+              await tx.driverProfile.update({ where: { id: driver.id }, data: { assignedVehicleId: truck.id, updatedById: req.user.id } });
+            });
+          }
           results.driverAssignments++; relationshipChanged = true;
           if (priorDriverVehicle && priorDriverVehicle.vehicleId !== truck.id) results.driversReassigned++;
-        } else {
+        } else if (!dryRun) {
           // Repair denormalised pointers on older data without creating a new
           // assignment-history row.
           await Promise.all([
@@ -646,15 +832,18 @@ export const importSets = asyncHandler(async (req, res) => {
             const [rawType, rawNumber, rawExpiry] = chunk.split(':').map((x) => (x || '').trim());
             const type = upper(rawType); const number = rawNumber || null; const expiryDate = date(rawExpiry);
             if (!type || !DOC_TYPES.has(type)) { warn(r, `ignored unknown driver document type "${rawType}"`); continue; }
-            const existingDoc = await prisma.driverDocument.findFirst({ where: { companyId, driverId: driver.id, type, ...(number ? { number } : {}) }, orderBy: { createdAt: 'desc' } });
+            const existingDoc = String(driver.id).startsWith('preview-driver-') ? null : await prisma.driverDocument.findFirst({ where: { companyId, driverId: driver.id, type, ...(number ? { number } : {}) }, orderBy: { createdAt: 'desc' } });
             if (!existingDoc) {
-              await prisma.driverDocument.create({ data: { companyId, driverId: driver.id, type, number, expiryDate } });
-              results.documentsCreated++;
+              if (!dryRun) await prisma.driverDocument.create({ data: { companyId, driverId: driver.id, type, number, expiryDate } });
+              results.documentsCreated++; docsChanged++;
             } else {
               const patch = {};
               if (missing(existingDoc.number) && number) patch.number = number;
               if (!existingDoc.expiryDate && expiryDate) patch.expiryDate = expiryDate;
-              if (Object.keys(patch).length) { await prisma.driverDocument.update({ where: { id: existingDoc.id }, data: patch }); results.documentsUpdated++; }
+              if (Object.keys(patch).length) {
+                if (!dryRun) await prisma.driverDocument.update({ where: { id: existingDoc.id }, data: patch });
+                results.documentsUpdated++; docsChanged++;
+              }
             }
           }
         }
@@ -663,32 +852,68 @@ export const importSets = asyncHandler(async (req, res) => {
       if (!hadSet && (trailer || driver)) results.setsCreated++;
       else if (relationshipChanged) results.setsUpdated++;
       else if (!truckChanged && !relationshipChanged) results.unchanged++;
+
+      if (dryRun) {
+        const rowReady = truckChanged || relationshipChanged || driverChanged || docsChanged > 0;
+        const parts = [];
+        if (truckChanged) parts.push('truck details');
+        if (relationshipChanged) parts.push('truck/trailer/driver link');
+        if (driverChanged) parts.push('driver details');
+        if (docsChanged) parts.push(`${docsChanged} document(s)`);
+        preview.push({
+          row: rowNo,
+          truck: truckRegistration,
+          trailer: trailerRegistration || null,
+          driver: driverLabel,
+          status: rowReady ? 'ready' : 'unchanged',
+          message: rowReady ? `Will update: ${parts.join(', ')}` : 'No changes — already matches',
+          include: rowReady,
+        });
+      }
     } catch (e) {
       results.skipped++;
-      results.errors.push(`Row ${r.__row} (${truckRegistration || r.truckRegistration}): ${e.message || 'could not update Complete Set'}`);
+      results.errors.push(`Row ${rowNo} (${truckRegistration || r.truckRegistration}): ${e.message || 'could not update Complete Set'}`);
+      if (dryRun) preview.push({ row: rowNo, truck: truckRegistration || r.truckRegistration || null, trailer: trailerRegistration || null, driver: driverLabel, status: 'invalid', message: e.message || 'Could not process this row', include: false });
     }
     send({ type: 'progress', processed: results.rowsProcessed, total: rows.length });
   }
 
-  await logActivity({ userId: req.user.id, action: 'IMPORT', entity: 'FleetSet', metadata: results, ipAddress: req.ip });
-  send({ type: 'done', data: results });
+  if (dryRun) {
+    send({
+      type: 'done',
+      data: {
+        preview,
+        summary: { total: rows.length, ready: preview.filter((p) => p.status === 'ready').length, excluded: preview.filter((p) => p.status !== 'ready').length },
+        parseErrors: errors,
+      },
+    });
+  } else {
+    await logActivity({ userId: req.user.id, action: 'IMPORT', entity: 'FleetSet', metadata: results, ipAddress: req.ip });
+    send({ type: 'done', data: results });
+  }
   } catch (e) {
     send({ type: 'error', message: e.message || 'Import failed unexpectedly', data: results });
   } finally {
     res.end();
   }
-});
+}
 
 // ── Bulk drivers ─────────────────────────────────────────────────────────────
-export const importDrivers = asyncHandler(async (req, res) => {
+async function runDriverImport(req, dryRun) {
   const companyId = await requireCompany(req);
   const { rows, errors } = await resolveRows(req, DRIVER_SPEC);
   if (!rows.length && !errors.length) throw ApiError.badRequest('The sheet has no data rows to import');
+  const excludeRows = dryRun ? new Set() : parseExcludeRows(req);
 
   const setting = await prisma.fleetSetting.findUnique({ where: { companyId } }).catch(() => null);
+  const preview = [];
   const results = { created: 0, updated: 0, documents: 0, skipped: 0, errors: [...errors] };
   for (const r of rows) {
-    if (!r.driverName && !r.driverPhone && !r.licenceNumber) { results.skipped++; results.errors.push(`Row ${r.__row}: needs at least a name, phone or licence number`); continue; }
+    if (!r.driverName && !r.driverPhone && !r.licenceNumber) {
+      if (dryRun) preview.push({ row: r.__row, driverName: r.driverName || '', status: 'invalid', message: 'Needs at least a name, phone or licence number', include: false });
+      else { results.skipped++; results.errors.push(`Row ${r.__row}: needs at least a name, phone or licence number`); }
+      continue; // eslint-disable-line no-continue
+    }
     try {
       const nameParts = String(r.driverName || '').trim().split(/\s+/);
       const first = nameParts[0]; const last = nameParts.slice(1).join(' ');
@@ -703,13 +928,33 @@ export const importDrivers = asyncHandler(async (req, res) => {
         ...(r.category ? { category: upper(r.category) } : {}), updatedById: req.user.id,
       };
 
+      if (!employee && !setting?.allowExternalDrivers) {
+        const msg = `"${r.driverName || 'driver'}" has no matching employee; enable "external drivers" in Fleet configuration to import external drivers`;
+        if (dryRun) preview.push({ row: r.__row, driverName: r.driverName || null, status: 'invalid', message: msg, include: false });
+        else { results.skipped++; results.errors.push(`Row ${r.__row}: ${msg}`); }
+        continue; // eslint-disable-line no-continue
+      }
+
+      const docCount = r.documents ? String(r.documents).split('|').filter((chunk) => { const type = upper((chunk.split(':')[0] || '').trim()); return type && DOC_TYPES.has(type); }).length : 0;
+
+      if (dryRun) {
+        const existing = employee ? await prisma.driverProfile.findUnique({ where: { employeeId: employee.id } }) : null;
+        preview.push({
+          row: r.__row, driverName: r.driverName || null, matchedEmployee: !!employee,
+          action: existing ? 'update' : 'create', status: 'ready',
+          message: `Will ${existing ? 'update' : 'create'} ${employee ? 'matched employee driver' : 'external driver'}${docCount ? ` + ${docCount} document(s)` : ''}`,
+          include: true,
+        });
+        continue; // eslint-disable-line no-continue
+      }
+      if (excludeRows.has(r.__row)) { results.skipped++; continue; } // eslint-disable-line no-continue
+
       let driver = null; let wasUpdate = false;
       if (employee) {
         const existing = await prisma.driverProfile.findUnique({ where: { employeeId: employee.id } });
         if (existing) { driver = await prisma.driverProfile.update({ where: { id: existing.id }, data: driverData }); wasUpdate = true; }
         else driver = await prisma.driverProfile.create({ data: { companyId, employeeId: employee.id, createdById: req.user.id, ...driverData } });
       } else {
-        if (!setting?.allowExternalDrivers) { results.skipped++; results.errors.push(`Row ${r.__row}: "${r.driverName || 'driver'}" has no matching employee; enable "external drivers" in Fleet configuration to import external drivers`); continue; }
         driver = await prisma.driverProfile.create({ data: { companyId, externalName: r.driverName || null, externalPhone: r.driverPhone || null, createdById: req.user.id, ...driverData } });
       }
       if (wasUpdate) results.updated++; else results.created++;
@@ -718,53 +963,97 @@ export const importDrivers = asyncHandler(async (req, res) => {
         for (const chunk of String(r.documents).split('|')) {
           const [rawType, number, expiry] = chunk.split(':').map((s) => (s || '').trim());
           const type = upper(rawType);
-          if (!type || !DOC_TYPES.has(type)) continue;
+          if (!type || !DOC_TYPES.has(type)) continue; // eslint-disable-line no-continue
           await prisma.driverDocument.create({ data: { companyId, driverId: driver.id, type, number: number || null, expiryDate: date(expiry) } });
           results.documents++;
         }
       }
-    } catch (e) { results.skipped++; results.errors.push(`Row ${r.__row}: ${e.message || 'could not import'}`); }
+    } catch (e) {
+      if (dryRun) preview.push({ row: r.__row, driverName: r.driverName || null, status: 'invalid', message: e.message || 'could not import', include: false });
+      else { results.skipped++; results.errors.push(`Row ${r.__row}: ${e.message || 'could not import'}`); }
+    }
   }
+
+  if (dryRun) {
+    return { preview, summary: { total: rows.length, ready: preview.filter((p) => p.status === 'ready').length, excluded: preview.filter((p) => p.status !== 'ready').length }, parseErrors: errors };
+  }
+  return results;
+}
+
+export const importDrivers = asyncHandler(async (req, res) => {
+  const results = await runDriverImport(req, false);
   await logActivity({ userId: req.user.id, action: 'IMPORT', entity: 'FleetDriver', metadata: results, ipAddress: req.ip });
   res.json({ success: true, data: results });
 });
 
+// POST /fleet/import/drivers/preview — same validation, zero writes.
+export const previewDrivers = asyncHandler(async (req, res) => {
+  const data = await runDriverImport(req, true);
+  res.json({ success: true, data });
+});
+
 // ── Bulk truck → Transport Coordinator assignment ────────────────────────────
-export const importTruckCoordinators = asyncHandler(async (req, res) => {
+async function runTruckCoordinatorImport(req, dryRun) {
   if (req.user.role === 'TRANSPORT_COORDINATOR') throw ApiError.forbidden('Transport Coordinators cannot bulk reassign trucks between coordinators. Transport/Operations management controls this assignment.');
   const companyId = await requireCompany(req);
   const { rows, errors } = await resolveRows(req, TC_ASSIGN_SPEC);
   if (!rows.length && !errors.length) throw ApiError.badRequest('The sheet has no data rows to import');
+  const excludeRows = dryRun ? new Set() : parseExcludeRows(req);
 
+  const preview = [];
   const results = { assigned: 0, unchanged: 0, skipped: 0, coordinatorsCreated: 0, errors: [...errors] };
   const createdCoordinatorIds = new Set();
   for (const r of rows) {
-    if (!r.truckRegistration) { results.skipped++; results.errors.push(`Row ${r.__row}: missing Truck ID (registration)`); continue; }
-    if (!r.coordinatorName) { results.skipped++; results.errors.push(`Row ${r.__row}: missing TC Name`); continue; }
+    if (!r.truckRegistration || !r.coordinatorName) {
+      const message = !r.truckRegistration ? 'Missing Truck ID (registration)' : 'Missing TC Name';
+      if (dryRun) preview.push({ row: r.__row, truckRegistration: r.truckRegistration || '', coordinatorName: r.coordinatorName || '', status: 'invalid', message, include: false });
+      else { results.skipped++; results.errors.push(`Row ${r.__row}: ${message.toLowerCase()}`); }
+      continue; // eslint-disable-line no-continue
+    }
     try {
       const truck = await assetByRegistration(companyId, normalizeFleetIdentifier(r.truckRegistration), 'VEHICLE');
-      if (!truck) { results.skipped++; results.errors.push(`Row ${r.__row}: truck ${r.truckRegistration} not found — import trucks first, then use the registration as Truck ID`); continue; }
+      if (!truck) {
+        const message = `Truck ${r.truckRegistration} not found — import trucks first, then use the registration as Truck ID`;
+        if (dryRun) preview.push({ row: r.__row, truckRegistration: r.truckRegistration, coordinatorName: r.coordinatorName, status: 'not_found', message, include: false });
+        else { results.skipped++; results.errors.push(`Row ${r.__row}: ${message}`); }
+        continue; // eslint-disable-line no-continue
+      }
 
-      const { employeeId, created } = await resolveOrCreateCoordinatorFromImport({
+      const resolved = await resolveOrCreateCoordinatorFromImport({
         companyId,
         name: r.coordinatorName,
         phone: r.coordinatorPhone,
         email: r.coordinatorEmail,
         employeeNo: r.coordinatorEmployeeNo,
+        dryRun,
       }, req.user);
+
+      if (dryRun) {
+        const unchanged = !resolved.wouldCreate && truck.assignedCoordinatorId === resolved.employeeId;
+        preview.push({
+          row: r.__row, truckRegistration: r.truckRegistration, coordinatorName: r.coordinatorName,
+          status: unchanged ? 'unchanged' : 'ready',
+          message: unchanged ? 'Already assigned to this coordinator' : (resolved.wouldCreate ? `Will create TC account (${resolved.email}) and assign` : 'Will assign to existing coordinator'),
+          include: !unchanged,
+        });
+        continue; // eslint-disable-line no-continue
+      }
+      if (excludeRows.has(r.__row)) { results.skipped++; continue; } // eslint-disable-line no-continue
+
+      const { employeeId, created } = resolved;
       if (created && !createdCoordinatorIds.has(employeeId)) {
         createdCoordinatorIds.add(employeeId);
         results.coordinatorsCreated += 1;
       }
 
-      if (truck.assignedCoordinatorId === employeeId) { results.unchanged++; continue; }
+      if (truck.assignedCoordinatorId === employeeId) { results.unchanged++; continue; } // eslint-disable-line no-continue
 
       try {
         await assertCoordinatorCapacity({ companyId, coordinatorId: employeeId, additional: 1, excludeVehicleId: truck.id });
       } catch (e) {
         results.skipped++;
         results.errors.push(`Row ${r.__row}: ${e.message || 'TC capacity exceeded'}`);
-        continue;
+        continue; // eslint-disable-line no-continue
       }
 
       await prisma.$transaction(async (tx) => {
@@ -773,10 +1062,28 @@ export const importTruckCoordinators = asyncHandler(async (req, res) => {
         await tx.trip.updateMany({ where: { vehicleId: truck.id, deletedAt: null, status: { notIn: ['COMPLETED', 'CANCELLED'] } }, data: { coordinatorId: employeeId, updatedById: req.user.id } });
       });
       results.assigned++;
-    } catch (e) { results.skipped++; results.errors.push(`Row ${r.__row}: ${e.message || 'could not assign'}`); }
+    } catch (e) {
+      if (dryRun) preview.push({ row: r.__row, truckRegistration: r.truckRegistration, coordinatorName: r.coordinatorName, status: 'invalid', message: e.message || 'could not assign', include: false });
+      else { results.skipped++; results.errors.push(`Row ${r.__row}: ${e.message || 'could not assign'}`); }
+    }
   }
+
+  if (dryRun) {
+    return { preview, summary: { total: rows.length, ready: preview.filter((p) => p.status === 'ready').length, excluded: preview.filter((p) => p.status !== 'ready').length }, parseErrors: errors };
+  }
+  return results;
+}
+
+export const importTruckCoordinators = asyncHandler(async (req, res) => {
+  const results = await runTruckCoordinatorImport(req, false);
   await logActivity({ userId: req.user.id, action: 'IMPORT', entity: 'FleetTruckCoordinator', metadata: results, ipAddress: req.ip });
   res.json({ success: true, data: results });
+});
+
+// POST /fleet/import/tc-assignments/preview — same validation, zero writes.
+export const previewTruckCoordinators = asyncHandler(async (req, res) => {
+  const data = await runTruckCoordinatorImport(req, true);
+  res.json({ success: true, data });
 });
 
 function parseExcludeRows(req) {

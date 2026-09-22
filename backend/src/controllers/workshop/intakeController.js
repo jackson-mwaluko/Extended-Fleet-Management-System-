@@ -141,41 +141,88 @@ async function rowsFromUpload(file) {
   return rows;
 }
 
-export const bulkCreate = asyncHandler(async (req, res) => {
+// Shared by the real import and the preview: validates every row identically
+// (truck exists, accessible, and — for a TC — under their operational
+// responsibility) and only skips the actual `createWorkshopJob` write when
+// `dryRun` is true, so the two paths can never silently disagree.
+async function runBulkJobImport(req, dryRun) {
   const rows = await rowsFromUpload(req.file);
   if (!rows.length) throw ApiError.badRequest('No job card rows found in the uploaded file');
   if (rows.length > 500) throw ApiError.badRequest('A single upload can contain at most 500 job cards');
   const tcEmployee = req.user.role === 'TRANSPORT_COORDINATOR' ? await coordinatorEmployeeForUser(req.user.id) : null;
   if (req.user.role === 'TRANSPORT_COORDINATOR' && !tcEmployee) throw ApiError.forbidden('Your employee profile is not linked to this Transport Coordinator login');
+  const excludeRows = dryRun ? new Set() : (() => {
+    try { return new Set((JSON.parse(req.body?.excludeRows || '[]')).map(Number)); } catch { return new Set(); }
+  })();
+
   const batchRef = `WJB-${new Date().toISOString().replace(/[-:TZ.]/g, '').slice(0, 14)}-${Math.random().toString(36).slice(2, 7).toUpperCase()}`;
   const results = [];
+  const preview = [];
   for (let i = 0; i < rows.length; i += 1) {
+    const rowNo = i + 2;
     const row = rows[i];
     const registration = normalizeBulkCell(row['Truck Registration'] || row.registration || row.Registration).toUpperCase();
-    if (!registration) { results.push({ row: i + 2, ok: false, error: 'Truck Registration is required' }); continue; }
+    const defect = normalizeBulkCell(row.Defect || row.defect);
+    if (!registration) {
+      if (dryRun) preview.push({ row: rowNo, registration: '', defect, status: 'invalid', message: 'Truck Registration is required', include: false });
+      else results.push({ row: rowNo, ok: false, error: 'Truck Registration is required' });
+      continue; // eslint-disable-line no-continue
+    }
     const vehicle = await prisma.vehicle.findFirst({ where: { registrationNumber: { equals: registration, mode: 'insensitive' }, deletedAt: null, isActive: true } });
-    if (!vehicle || !(await canAccessCompany(req.user, vehicle.companyId))) { results.push({ row: i + 2, ok: false, registration, error: 'Truck not found or outside your company access' }); continue; }
+    if (!vehicle || !(await canAccessCompany(req.user, vehicle.companyId))) {
+      const message = 'Truck not found or outside your company access';
+      if (dryRun) preview.push({ row: rowNo, registration, defect, status: 'not_found', message, include: false });
+      else results.push({ row: rowNo, ok: false, registration, error: message });
+      continue; // eslint-disable-line no-continue
+    }
     if (tcEmployee) {
       const allowed = await canCoordinatorOperateVehicle({ companyId: vehicle.companyId, vehicleId: vehicle.id, coordinatorId: tcEmployee.id });
-      if (!allowed) { results.push({ row: i + 2, ok: false, registration, error: 'Truck is not currently under your operational responsibility' }); continue; }
+      if (!allowed) {
+        const message = 'Truck is not currently under your operational responsibility';
+        if (dryRun) preview.push({ row: rowNo, registration, defect, status: 'invalid', message, include: false });
+        else results.push({ row: rowNo, ok: false, registration, error: message });
+        continue; // eslint-disable-line no-continue
+      }
     }
     const severity = normalizeBulkCell(row.Severity || row.severity || 'MEDIUM').toUpperCase() || 'MEDIUM';
     const safetyCritical = bool(row['Safety Critical'] ?? row.safetyCritical);
     const impact = normalizeBulkCell(row['Operational Impact'] || row.operationalImpact).toUpperCase() || impactForSeverity(severity, safetyCritical);
+
+    if (dryRun) {
+      preview.push({ row: rowNo, registration, defect, severity, status: 'ready', message: `Will create a ${severity.toLowerCase()} job card`, include: true });
+      continue; // eslint-disable-line no-continue
+    }
+    if (excludeRows.has(rowNo)) continue; // eslint-disable-line no-continue
+
     try {
       const created = await createWorkshopJob({
         companyId: vehicle.companyId, vehicleId: vehicle.id,
         category: normalizeBulkCell(row.Category || row.category) || null,
-        defect: normalizeBulkCell(row.Defect || row.defect) || null,
-        description: normalizeBulkCell(row.Description || row.description) || normalizeBulkCell(row.Defect || row.defect),
+        defect: defect || null,
+        description: normalizeBulkCell(row.Description || row.description) || defect,
         severity, operationalImpact: impact, safetyCritical,
-        source: 'BULK_IMPORT', sourceRef: `${batchRef}:${i + 2}`, bulkImportRef: batchRef,
+        source: 'BULK_IMPORT', sourceRef: `${batchRef}:${rowNo}`, bulkImportRef: batchRef,
         createdById: req.user.id, createdByRole: req.user.role,
       });
-      results.push({ row: i + 2, ok: true, registration, jobNumber: created.job.jobNumber });
-    } catch (e) { results.push({ row: i + 2, ok: false, registration, error: e.message || 'Could not create job card' }); }
+      results.push({ row: rowNo, ok: true, registration, jobNumber: created.job.jobNumber });
+    } catch (e) { results.push({ row: rowNo, ok: false, registration, error: e.message || 'Could not create job card' }); }
   }
+
+  if (dryRun) {
+    return { preview, summary: { total: rows.length, ready: preview.filter((p) => p.status === 'ready').length, excluded: preview.filter((p) => p.status !== 'ready').length }, parseErrors: [] };
+  }
+  return { batchRef, total: rows.length, results };
+}
+
+export const bulkCreate = asyncHandler(async (req, res) => {
+  const { batchRef, total, results } = await runBulkJobImport(req, false);
   const createdCount = results.filter((x) => x.ok).length;
-  await logActivity({ userId: req.user.id, action: 'BULK_CREATE_JOB_CARDS', entity: 'WorkshopJob', entityId: batchRef, metadata: { rows: rows.length, created: createdCount }, ipAddress: req.ip });
-  res.status(createdCount ? 201 : 400).json({ success: createdCount > 0, data: { batchRef, total: rows.length, created: createdCount, failed: rows.length - createdCount, results } });
+  await logActivity({ userId: req.user.id, action: 'BULK_CREATE_JOB_CARDS', entity: 'WorkshopJob', entityId: batchRef, metadata: { rows: total, created: createdCount }, ipAddress: req.ip });
+  res.status(createdCount ? 201 : 400).json({ success: createdCount > 0, data: { batchRef, total, created: createdCount, failed: total - createdCount, results } });
+});
+
+// POST /workshop/jobs/bulk/preview — same validation, zero writes.
+export const previewBulkCreate = asyncHandler(async (req, res) => {
+  const data = await runBulkJobImport(req, true);
+  res.json({ success: true, data });
 });

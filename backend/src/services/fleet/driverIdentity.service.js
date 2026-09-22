@@ -313,7 +313,7 @@ async function uniqueCoordinatorEmail(baseSlug) {
 }
 
 /** Match an existing TC employee or create a login + employee record during bulk import. */
-export async function resolveOrCreateCoordinatorFromImport({ companyId, name, phone, email, employeeNo }, actor = {}) {
+export async function resolveOrCreateCoordinatorFromImport({ companyId, name, phone, email, employeeNo, dryRun = false }, actor = {}) {
   const { firstName, lastName } = splitCoordinatorName(name);
   const phoneNorm = phone ? String(phone).trim() : null;
   const emailNorm = email ? String(email).trim().toLowerCase() : null;
@@ -362,6 +362,8 @@ export async function resolveOrCreateCoordinatorFromImport({ companyId, name, ph
   } else {
     resolvedEmail = await uniqueCoordinatorEmail(`${firstName}.${lastName}`);
   }
+
+  if (dryRun) return { employeeId: null, created: false, wouldCreate: true, email: resolvedEmail };
 
   const tempPassword = generateFleetTemporaryPassword();
   const user = await prisma.user.create({

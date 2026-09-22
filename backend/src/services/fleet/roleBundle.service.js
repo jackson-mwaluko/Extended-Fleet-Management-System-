@@ -36,6 +36,8 @@ export async function roleMatrixSnapshot(roles) {
 // Toggle one permission for a role. On a role's first-ever edit, its current
 // default bundle is copied into override rows so the table becomes the full
 // source of truth for that role from then on (not just a diff against code).
+// Returns the previous enabled state alongside the row so callers can log a
+// GRANT vs REVOKE distinctly instead of a generic "updated".
 export async function setRolePermission(role, permission, enabled, actorId) {
   if (!hasFleetRoleBundle(role)) throw ApiError.badRequest('This role has no Fleet permission bundle');
   if (!isFleetPermission(permission)) throw ApiError.badRequest('Unknown permission');
@@ -51,30 +53,29 @@ export async function setRolePermission(role, permission, enabled, actorId) {
     }
   }
 
-  return prisma.fleetRolePermissionOverride.upsert({
+  const existingRow = await prisma.fleetRolePermissionOverride.findUnique({ where: { role_permission: { role, permission } } });
+  const previousEnabled = existingRow ? existingRow.enabled : (FLEET_ROLE_BUNDLES[role] || []).includes(permission);
+
+  const row = await prisma.fleetRolePermissionOverride.upsert({
     where: { role_permission: { role, permission } },
     update: { enabled, updatedById: actorId },
     create: { role, permission, enabled, updatedById: actorId },
   });
+  return { row, previousEnabled };
 }
 
-// Applies the role/bundle's current permissions to everyone who currently
-// holds it — grants everything now in the bundle, and revokes anything that
-// used to be part of it (default or override) but isn't anymore. "Holds it"
-// means either of two things, checked together: their actual User.role
-// matches (the normal case for TRANSPORT_MANAGER etc.), or they were given
-// this bundle by name via Fleet Access (FleetBundleAssignment) — the only way
-// a bundle that isn't anyone's real role (WORKSHOP_MANAGER, a fully custom
-// one) can ever be found and re-synced after an edit.
-export async function syncRoleToExistingUsers(role, actorId) {
-  if (!hasFleetRoleBundle(role)) throw ApiError.badRequest('This role has no Fleet permission bundle');
-
+// What a sync would change right now, without changing anything — the bundle
+// diff plus who it would actually touch. Shared by the preview (shown in the
+// confirmation dialog before Sync is accepted) and the real sync below, so
+// they can never disagree.
+async function computeSyncPlan(role) {
   const bundle = await effectiveRoleBundle(role);
   const bundleSet = new Set(bundle);
 
   const overrideRows = await prisma.fleetRolePermissionOverride.findMany({ where: { role }, select: { permission: true } });
   const everKnown = new Set([...(FLEET_ROLE_BUNDLES[role] || []), ...overrideRows.map((r) => r.permission)]);
   const toRevoke = Array.from(everKnown).filter((p) => !bundleSet.has(p));
+  const toGrant = Array.from(bundleSet);
 
   // `role` may be a bundle name that isn't an actual Role enum value at all
   // (WORKSHOP_MANAGER, CUSTOM_ASSIGNABLE, ...) — querying User.role with one
@@ -82,15 +83,14 @@ export async function syncRoleToExistingUsers(role, actorId) {
   const [roleUsers, bundleAssignments] = await Promise.all([
     ALL_ROLES.includes(role) ? prisma.user.findMany({
       where: { role, isActive: true },
-      select: { id: true, companyId: true, allCompanies: true, companies: { select: { id: true } } },
+      select: { id: true, email: true, companyId: true, allCompanies: true, companies: { select: { id: true } } },
     }) : [],
     prisma.fleetBundleAssignment.findMany({ where: { bundle: role }, select: { userId: true, companyId: true } }),
   ]);
 
-  // Per user, the set of company scopes to sync (null = group-wide), merged
-  // from both sources so a user found by both isn't processed twice.
   const NULL_SCOPE = Symbol('group-wide');
   const scopeByUser = new Map();
+  const emailByUser = new Map(roleUsers.map((u) => [u.id, u.email]));
   const addScope = (userId, companyIds) => {
     if (!scopeByUser.has(userId)) scopeByUser.set(userId, new Set());
     const set = scopeByUser.get(userId);
@@ -105,7 +105,41 @@ export async function syncRoleToExistingUsers(role, actorId) {
   }
   for (const a of bundleAssignments) addScope(a.userId, [a.companyId]);
 
-  let usersUpdated = 0;
+  const affectedUsers = [];
+  for (const userId of scopeByUser.keys()) {
+    let email = emailByUser.get(userId);
+    if (!email) {
+      // eslint-disable-next-line no-await-in-loop
+      const u = await prisma.user.findUnique({ where: { id: userId }, select: { email: true } });
+      email = u?.email || userId;
+    }
+    affectedUsers.push({ id: userId, email });
+  }
+
+  return { toRevoke, toGrant, scopeByUser, affectedUsers, NULL_SCOPE };
+}
+
+// Read-only: what Sync would do right now, for the confirmation dialog.
+export async function previewRoleSync(role) {
+  if (!hasFleetRoleBundle(role)) throw ApiError.badRequest('This role has no Fleet permission bundle');
+  const { toRevoke, toGrant, affectedUsers } = await computeSyncPlan(role);
+  return { toRevoke, toGrant, affectedUsers, usersAffected: affectedUsers.length };
+}
+
+// Applies the role/bundle's current permissions to everyone who currently
+// holds it — grants everything now in the bundle, and revokes anything that
+// used to be part of it (default or override) but isn't anymore. "Holds it"
+// means either of two things, checked together: their actual User.role
+// matches (the normal case for TRANSPORT_MANAGER etc.), or they were given
+// this bundle by name via Fleet Access (FleetBundleAssignment) — the only way
+// a bundle that isn't anyone's real role (WORKSHOP_MANAGER, a fully custom
+// one) can ever be found and re-synced after an edit.
+export async function syncRoleToExistingUsers(role, actorId) {
+  if (!hasFleetRoleBundle(role)) throw ApiError.badRequest('This role has no Fleet permission bundle');
+
+  const { toRevoke, toGrant, scopeByUser, affectedUsers, NULL_SCOPE } = await computeSyncPlan(role);
+  const bundleSet = new Set(toGrant);
+
   for (const [userId, scopeSet] of scopeByUser) {
     for (const scoped of scopeSet) {
       const companyId = scoped === NULL_SCOPE ? null : scoped;
@@ -118,9 +152,8 @@ export async function syncRoleToExistingUsers(role, actorId) {
         await deactivateFleetGrant(userId, companyId, permission);
       }
     }
-    usersUpdated += 1;
   }
-  return usersUpdated;
+  return { usersUpdated: affectedUsers.length, revokedPermissions: toRevoke, grantedPermissions: toGrant, affectedUsers };
 }
 
-export default { effectiveRoleBundle, mandatoryEffectivePermissionsForRole, roleMatrixSnapshot, setRolePermission, syncRoleToExistingUsers };
+export default { effectiveRoleBundle, mandatoryEffectivePermissionsForRole, roleMatrixSnapshot, setRolePermission, previewRoleSync, syncRoleToExistingUsers };

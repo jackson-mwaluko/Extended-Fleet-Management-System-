@@ -9,6 +9,36 @@ import PreviewIcon from '@mui/icons-material/PreviewOutlined';
 
 import FleetBulkImport from '../../components/fleet/FleetBulkImport.jsx';
 import FleetOpsImport from '../../components/fleet/FleetOpsImport.jsx';
+
+const VEHICLE_COLUMNS = [
+  { key: 'registrationNumber', label: 'Registration', bold: true },
+  { key: 'make', label: 'Make' },
+  { key: 'model', label: 'Model' },
+];
+const TRAILER_COLUMNS = [
+  { key: 'registrationNumber', label: 'Registration', bold: true },
+  { key: 'trailerType', label: 'Type' },
+  { key: 'make', label: 'Make' },
+];
+const TRIP_COLUMNS = [
+  { key: 'registrationNumber', label: 'Truck', bold: true },
+  { key: 'origin', label: 'Origin' },
+  { key: 'destination', label: 'Destination' },
+  { key: 'driver', label: 'Driver' },
+];
+const DRIVER_COLUMNS = [
+  { key: 'driverName', label: 'Driver', bold: true },
+  { key: 'action', label: 'Action' },
+];
+const TC_COLUMNS = [
+  { key: 'truckRegistration', label: 'Truck', bold: true },
+  { key: 'coordinatorName', label: 'TC Name' },
+];
+const SET_COLUMNS = [
+  { key: 'truck', label: 'Truck', bold: true },
+  { key: 'trailer', label: 'Trailer' },
+  { key: 'driver', label: 'Driver' },
+];
 import { useFleetPermissions } from '../../utils/fleetPermissions.js';
 import { useToast } from '../../context/ToastContext.jsx';
 import { pageSx, PageHero } from './_ui.jsx';
@@ -36,26 +66,30 @@ export default function FleetImport() {
 
       <Grid container spacing={2}>
         <Grid item xs={12} sm={6} md={4}>
-          <FleetBulkImport
+          <FleetOpsImport
             variant="card"
             color="primary"
             icon={LocalShippingIcon}
             title="Trucks"
             templateUrl="/fleet/import/vehicles/template"
+            previewUrl="/fleet/import/vehicles/preview"
             importUrl="/fleet/import/vehicles"
+            columns={VEHICLE_COLUMNS}
             helpLines={['Required: Registration Number.', 'Existing registrations are updated, not duplicated.']}
             onDone={() => toast.success('Trucks imported')}
           />
         </Grid>
 
         <Grid item xs={12} sm={6} md={4}>
-          <FleetBulkImport
+          <FleetOpsImport
             variant="card"
             color="secondary"
             icon={RvHookupIcon}
             title="Trailers"
             templateUrl="/fleet/import/trailers/template"
+            previewUrl="/fleet/import/trailers/preview"
             importUrl="/fleet/import/trailers"
+            columns={TRAILER_COLUMNS}
             helpLines={['Required: Registration Number.', 'Existing registrations are updated, not duplicated.']}
             onDone={() => toast.success('Trailers imported')}
           />
@@ -82,7 +116,9 @@ export default function FleetImport() {
             icon={LinkIcon}
             title="Complete sets"
             templateUrl="/fleet/import/sets/template"
+            previewUrl="/fleet/import/sets/preview"
             importUrl="/fleet/import/sets"
+            columns={SET_COLUMNS}
             helpLines={[
               'One row: truck, trailer and driver.',
               'Existing truck/trailer registrations are matched and missing information is filled — they are not rejected as duplicates.',
@@ -93,13 +129,15 @@ export default function FleetImport() {
         </Grid>
 
         <Grid item xs={12} sm={6} md={4}>
-          <FleetBulkImport
+          <FleetOpsImport
             variant="card"
             color="info"
             icon={RouteIcon}
             title="Trips"
             templateUrl="/fleet/import/trips/template"
+            previewUrl="/fleet/import/trips/preview"
             importUrl="/fleet/import/trips"
+            columns={TRIP_COLUMNS}
             helpLines={[
               'Truck registration is required.',
               'Driver, trailer and TC come from the current truck assignment.',
@@ -110,13 +148,15 @@ export default function FleetImport() {
 
         {canBulkDrivers && (
           <Grid item xs={12} sm={6} md={4}>
-            <FleetBulkImport
+            <FleetOpsImport
               variant="card"
               color="primary"
               icon={PersonAddIcon}
               title="Drivers"
               templateUrl="/fleet/import/drivers/template"
+              previewUrl="/fleet/import/drivers/preview"
               importUrl="/fleet/import/drivers"
+              columns={DRIVER_COLUMNS}
               helpLines={['Required: Driver Name.', 'Matched by phone or name; otherwise an external driver is created if allowed.']}
               onDone={() => toast.success('Drivers imported')}
             />
@@ -125,13 +165,15 @@ export default function FleetImport() {
 
         {canBulkTc && (
           <Grid item xs={12} sm={6} md={4}>
-            <FleetBulkImport
+            <FleetOpsImport
               variant="card"
               color="secondary"
               icon={AssignmentIndIcon}
               title="TC assignments"
               templateUrl="/fleet/import/tc-assignments/template"
+              previewUrl="/fleet/import/tc-assignments/preview"
               importUrl="/fleet/import/tc-assignments"
+              columns={TC_COLUMNS}
               helpLines={[
                 'Required columns: Truck ID (Registration) + TC Name.',
                 'Trucks must already exist — use the registration number as the Truck ID.',

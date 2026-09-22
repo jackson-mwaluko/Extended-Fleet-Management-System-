@@ -1,10 +1,12 @@
 import { Fragment, useEffect, useMemo, useState } from 'react';
 import {
-  Box, Typography, Stack, Button, Checkbox, Tooltip, Alert, Switch, FormControlLabel,
+  Box, Typography, Stack, Button, Checkbox, Tooltip, Alert, Switch, FormControlLabel, Chip,
   Table, TableHead, TableRow, TableCell, TableBody, TableContainer,
+  Dialog, DialogTitle, DialogContent, DialogActions,
 } from '@mui/material';
 import GavelIcon from '@mui/icons-material/GavelOutlined';
 import SyncIcon from '@mui/icons-material/SyncOutlined';
+import WarningAmberIcon from '@mui/icons-material/WarningAmberOutlined';
 import { api } from '../../api/client.js';
 import { useToast } from '../../context/ToastContext.jsx';
 import { pretty } from './_shared.js';
@@ -24,6 +26,9 @@ export default function RolePermissionMatrix({ embedded = false } = {}) {
   const [loading, setLoading] = useState(true);
   const [showAll, setShowAll] = useState(false);
   const [syncing, setSyncing] = useState('');
+  const [previewingRole, setPreviewingRole] = useState('');
+  const [confirmRevoke, setConfirmRevoke] = useState(null); // { role, key, description }
+  const [syncPreview, setSyncPreview] = useState(null); // { role, toRevoke, toGrant, affectedUsers }
 
   const load = () => {
     setLoading(true);
@@ -56,8 +61,7 @@ export default function RolePermissionMatrix({ embedded = false } = {}) {
 
   const isChecked = (role, key) => (matrix[role] || []).includes(key);
 
-  const toggle = async (role, key) => {
-    const wasChecked = isChecked(role, key);
+  const applyToggle = async (role, key, wasChecked) => {
     setMatrix((m) => ({
       ...m,
       [role]: wasChecked ? (m[role] || []).filter((k) => k !== key) : [...(m[role] || []), key],
@@ -74,8 +78,38 @@ export default function RolePermissionMatrix({ embedded = false } = {}) {
     }
   };
 
-  const syncRole = async (role) => {
-    if (!window.confirm(`Apply ${pretty(role)}'s current permissions to every existing ${pretty(role)}? This also removes anything unchecked here from their access.`)) return;
+  // Granting fires immediately (no risk); revoking asks first, since it can
+  // take something away from people who already hold this role/bundle.
+  const toggle = (role, key) => {
+    const wasChecked = isChecked(role, key);
+    if (!wasChecked) { applyToggle(role, key, false); return; }
+    const perm = permissions.find((p) => p.key === key);
+    setConfirmRevoke({ role, key, description: perm?.description || key });
+  };
+
+  const confirmRevokeNow = async () => {
+    if (!confirmRevoke) return;
+    const { role, key } = confirmRevoke;
+    setConfirmRevoke(null);
+    await applyToggle(role, key, true);
+  };
+
+  const openSyncPreview = async (role) => {
+    setPreviewingRole(role);
+    try {
+      const { data } = await api.get(`/fleet/permissions/role-matrix/${role}/sync-preview`);
+      setSyncPreview({ role, ...data.data });
+    } catch (e) {
+      toast.error(e.response?.data?.message || 'Could not preview this sync');
+    } finally {
+      setPreviewingRole('');
+    }
+  };
+
+  const confirmSyncNow = async () => {
+    if (!syncPreview) return;
+    const { role } = syncPreview;
+    setSyncPreview(null);
     setSyncing(role);
     try {
       const { data } = await api.post(`/fleet/permissions/role-matrix/${role}/sync`);
@@ -86,6 +120,8 @@ export default function RolePermissionMatrix({ embedded = false } = {}) {
       setSyncing('');
     }
   };
+
+  const permLabel = (key) => permissions.find((p) => p.key === key)?.description || key;
 
   return (
     <Box sx={embedded ? settingsPageSx : { ...pageSx, ...settingsPageSx }}>
@@ -118,15 +154,15 @@ export default function RolePermissionMatrix({ embedded = false } = {}) {
                     <TableCell key={role} align="center" sx={{ minWidth: 96 }}>
                       <Stack alignItems="center" spacing={0.25}>
                         <Typography variant="caption" fontWeight={800}>{pretty(role)}</Typography>
-                        <Tooltip title={`Apply to existing ${pretty(role)} users`}>
+                        <Tooltip title={`Review & apply to existing ${pretty(role)} users`}>
                           <span>
                             <Button
-                              size="small" variant="text" onClick={() => syncRole(role)}
-                              disabled={syncing === role}
+                              size="small" variant="text" onClick={() => openSyncPreview(role)}
+                              disabled={syncing === role || previewingRole === role}
                               startIcon={<SyncIcon sx={{ fontSize: 14 }} />}
                               sx={{ minWidth: 0, px: 0.75, fontSize: 11 }}
                             >
-                              Sync
+                              {previewingRole === role ? '…' : 'Sync'}
                             </Button>
                           </span>
                         </Tooltip>
@@ -171,6 +207,66 @@ export default function RolePermissionMatrix({ embedded = false } = {}) {
           </TableContainer>
         )}
       </SettingsSection>
+
+      <Dialog open={!!confirmRevoke} onClose={() => setConfirmRevoke(null)} maxWidth="xs" fullWidth>
+        <DialogTitle sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
+          <WarningAmberIcon color="warning" fontSize="small" /> Remove this permission?
+        </DialogTitle>
+        <DialogContent>
+          <Typography variant="body2">
+            Remove <b>{confirmRevoke?.description}</b> from <b>{pretty(confirmRevoke?.role || '')}</b>?
+          </Typography>
+          <Typography variant="body2" color="text.secondary" sx={{ mt: 1 }}>
+            This changes what new users of this role get immediately. Anyone who already holds it keeps it until you press Sync for this role.
+          </Typography>
+        </DialogContent>
+        <DialogActions>
+          <Button onClick={() => setConfirmRevoke(null)}>Cancel</Button>
+          <Button color="error" variant="contained" onClick={confirmRevokeNow}>Remove</Button>
+        </DialogActions>
+      </Dialog>
+
+      <Dialog open={!!syncPreview} onClose={() => setSyncPreview(null)} maxWidth="sm" fullWidth>
+        <DialogTitle sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
+          <WarningAmberIcon color="warning" fontSize="small" /> Apply {pretty(syncPreview?.role || '')} to existing users?
+        </DialogTitle>
+        <DialogContent>
+          {syncPreview && (
+            <Stack spacing={1.5}>
+              <Typography variant="body2">
+                This will update <b>{syncPreview.affectedUsers?.length || 0}</b> existing {pretty(syncPreview.role)} user(s):
+              </Typography>
+              {!!syncPreview.affectedUsers?.length && (
+                <Stack direction="row" spacing={0.5} flexWrap="wrap" useFlexGap>
+                  {syncPreview.affectedUsers.map((u) => <Chip key={u.id} size="small" label={u.email} />)}
+                </Stack>
+              )}
+              {!!syncPreview.revokedPermissions?.length && (
+                <Box>
+                  <Typography variant="body2" fontWeight={800} color="error.main">Will be removed:</Typography>
+                  <Stack spacing={0.25} sx={{ mt: 0.5 }}>
+                    {syncPreview.revokedPermissions.map((k) => <Typography key={k} variant="caption" color="text.secondary">• {permLabel(k)}</Typography>)}
+                  </Stack>
+                </Box>
+              )}
+              {!syncPreview.affectedUsers?.length && (
+                <Alert severity="info" sx={{ borderRadius: 2 }}>No existing users currently hold this role/bundle — nothing to change.</Alert>
+              )}
+            </Stack>
+          )}
+        </DialogContent>
+        <DialogActions>
+          <Button onClick={() => setSyncPreview(null)}>Cancel</Button>
+          <Button
+            color={syncPreview?.revokedPermissions?.length ? 'error' : 'primary'}
+            variant="contained"
+            disabled={!syncPreview?.affectedUsers?.length}
+            onClick={confirmSyncNow}
+          >
+            Apply
+          </Button>
+        </DialogActions>
+      </Dialog>
     </Box>
   );
 }

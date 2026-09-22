@@ -1,6 +1,6 @@
 import { useEffect, useState, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Box, Card, CardContent, Chip, Button, Typography, Stack, Paper, Dialog, DialogTitle, DialogContent, DialogActions, TextField, FormControlLabel, Switch, FormControl, InputLabel, Select, MenuItem, Alert, Divider, Autocomplete, IconButton, Table, TableHead, TableRow, TableCell, TableBody } from '@mui/material';
+import { Box, Card, CardContent, Chip, Button, Typography, Stack, Paper, Dialog, DialogTitle, DialogContent, DialogActions, TextField, FormControlLabel, Switch, FormControl, InputLabel, Select, MenuItem, Alert, Divider, Autocomplete, IconButton, Table, TableHead, TableRow, TableCell, TableBody, TableContainer, Checkbox } from '@mui/material';
 import { alpha } from '@mui/material/styles';
 import BuildIcon from '@mui/icons-material/BuildOutlined';
 import PlaylistAddCheckIcon from '@mui/icons-material/PlaylistAddCheckOutlined';
@@ -57,8 +57,12 @@ export default function WorkshopQueue() {
   const [vehicles, setVehicles] = useState([]);
   const [createForm, setCreateForm] = useState({ vehicleId: '', category: 'GENERAL', defect: '', description: '', severity: 'MEDIUM', operationalImpact: 'MONITOR', safetyCritical: false });
   const [bulkOpen, setBulkOpen] = useState(false);
+  const [bulkStep, setBulkStep] = useState('upload'); // upload | preview | done
   const [bulkFile, setBulkFile] = useState(null);
   const [bulkResult, setBulkResult] = useState(null);
+  const [bulkPreview, setBulkPreview] = useState([]);
+  const [bulkIncluded, setBulkIncluded] = useState({});
+  const [bulkSummary, setBulkSummary] = useState(null);
   const [partsCatalog, setPartsCatalog] = useState([]);
   const [partForm, setPartForm] = useState({ inventoryItemId: '', name: '', quantity: 1, unitCost: '', issuedFromStock: false });
   const canCreateJob = ['SUPER_ADMIN', 'SHEQ_MANAGER', 'SHEQ_OFFICER', 'TRANSPORT_MANAGER', 'OPERATIONS_MANAGER', 'TRANSPORT_COORDINATOR', 'DEPARTMENT_MANAGER', 'GENERAL_MANAGER', 'GCEO'].includes(user?.role);
@@ -161,15 +165,41 @@ export default function WorkshopQueue() {
       const url = URL.createObjectURL(r.data); const a = document.createElement('a'); a.href = url; a.download = 'workshop-job-card-import-template.xlsx'; a.click(); URL.revokeObjectURL(url);
     } catch (e) { toast.error(e.response?.data?.message || 'Could not download template'); }
   };
-  const submitBulk = async () => {
+  const previewBulk = async () => {
     if (!bulkFile) return toast.error('Choose an Excel or CSV file');
-    setBusy('bulk-create');
+    setBusy('bulk-preview');
     try {
       const form = new FormData(); form.append('file', bulkFile);
+      const { data: r } = await api.post('/workshop/jobs/bulk/preview', form, { headers: { 'Content-Type': 'multipart/form-data' }, _silent: true });
+      const rows = r.data?.preview || [];
+      const inc = {}; rows.forEach((p) => { inc[p.row] = p.include; });
+      setBulkPreview(rows);
+      setBulkIncluded(inc);
+      setBulkSummary(r.data?.summary || null);
+      setBulkStep('preview');
+      if (!rows.length) toast.warning('No rows found in the uploaded file');
+    } catch (e) { toast.error(e.response?.data?.message || 'Preview failed'); }
+    finally { setBusy(null); }
+  };
+  const toggleBulkRow = (row) => setBulkIncluded((prev) => ({ ...prev, [row]: !prev[row] }));
+  const bulkSelectedCount = bulkPreview.filter((p) => bulkIncluded[p.row]).length;
+
+  const submitBulk = async () => {
+    if (!bulkFile) return toast.error('Choose an Excel or CSV file');
+    const excludeRows = bulkPreview.filter((p) => !bulkIncluded[p.row]).map((p) => p.row);
+    if (!bulkSelectedCount) return toast.error('Select at least one row to create');
+    setBusy('bulk-create');
+    try {
+      const form = new FormData();
+      form.append('file', bulkFile);
+      if (excludeRows.length) form.append('excludeRows', JSON.stringify(excludeRows));
       const { data: r } = await api.post('/workshop/jobs/bulk', form, { headers: { 'Content-Type': 'multipart/form-data' }, _silent: true });
-      setBulkResult(r.data); toast.success(`${r.data.created} job card(s) created`); load();
+      setBulkResult(r.data); setBulkStep('done'); toast.success(`${r.data.created} job card(s) created`); load();
     } catch (e) { setBulkResult(e.response?.data?.data || null); toast.error(e.response?.data?.message || 'Bulk upload failed'); }
     finally { setBusy(null); }
+  };
+  const resetBulk = () => {
+    setBulkStep('upload'); setBulkFile(null); setBulkResult(null); setBulkPreview([]); setBulkIncluded({}); setBulkSummary(null);
   };
 
   return (
@@ -179,7 +209,7 @@ export default function WorkshopQueue() {
       subtitle="Pending reports and open job cards."
     >
       {canCreateJob && <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1} justifyContent="flex-end" sx={{ mb: 1.5 }}>
-        <Button variant="outlined" onClick={() => { setBulkOpen(true); setBulkResult(null); setBulkFile(null); }}>Bulk upload job cards</Button>
+        <Button variant="outlined" onClick={() => { resetBulk(); setBulkOpen(true); }}>Bulk upload job cards</Button>
         <Button variant="contained" startIcon={<BuildIcon />} onClick={openCreate}>Create job card</Button>
       </Stack>}
       <WorkshopSection title={`Awaiting job card (${data.pending.length})`} dense>
@@ -244,14 +274,74 @@ export default function WorkshopQueue() {
         <DialogActions><Button onClick={() => setCreateOpen(false)}>Cancel</Button><Button variant="contained" disabled={busy === 'direct-create' || !createForm.vehicleId || !createForm.defect.trim()} onClick={submitDirectJob}>Create & send to Workshop</Button></DialogActions>
       </Dialog>
 
-      <Dialog open={bulkOpen} onClose={() => setBulkOpen(false)} maxWidth="md" fullWidth PaperProps={{ sx: { borderRadius: 3 } }}>
+      <Dialog open={bulkOpen} onClose={() => setBulkOpen(false)} maxWidth={bulkStep === 'preview' ? 'lg' : 'md'} fullWidth PaperProps={{ sx: { borderRadius: 3 } }}>
         <DialogTitle sx={workshopDialogTitleSx}>Bulk Job Card Upload</DialogTitle>
-        <DialogContent dividers><Stack spacing={2}>
-          <Alert severity="info">Upload up to 500 job cards from Excel (.xlsx) or CSV. Invalid rows are reported without blocking valid rows.</Alert>
-          <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap><Button variant="outlined" onClick={downloadTemplate}>Download Excel template</Button><Button component="label" variant="contained">Choose file<input hidden type="file" accept=".xlsx,.csv" onChange={(e) => { setBulkFile(e.target.files?.[0] || null); setBulkResult(null); }} /></Button>{bulkFile && <Chip label={bulkFile.name} />}</Stack>
-          {bulkResult && <Box><Alert severity={bulkResult.failed ? 'warning' : 'success'} sx={{ mb: 1 }}>{bulkResult.created} created · {bulkResult.failed} failed · batch {bulkResult.batchRef}</Alert>{(bulkResult.results || []).filter((r) => !r.ok).slice(0, 20).map((r) => <Typography key={r.row} variant="body2" color="error.main">Row {r.row}{r.registration ? ` · ${r.registration}` : ''}: {r.error}</Typography>)}</Box>}
-        </Stack></DialogContent>
-        <DialogActions><Button onClick={() => setBulkOpen(false)}>Close</Button><Button variant="contained" disabled={!bulkFile || busy === 'bulk-create'} onClick={submitBulk}>{busy === 'bulk-create' ? 'Uploading…' : 'Create job cards'}</Button></DialogActions>
+        <DialogContent dividers>
+          {bulkStep === 'upload' && (
+            <Stack spacing={2}>
+              <Alert severity="info">Upload up to 500 job cards from Excel (.xlsx) or CSV. Nothing is created yet — you'll review and confirm on the next step.</Alert>
+              <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
+                <Button variant="outlined" onClick={downloadTemplate}>Download Excel template</Button>
+                <Button component="label" variant="contained">Choose file<input hidden type="file" accept=".xlsx,.csv" onChange={(e) => setBulkFile(e.target.files?.[0] || null)} /></Button>
+                {bulkFile && <Chip label={bulkFile.name} />}
+              </Stack>
+            </Stack>
+          )}
+
+          {bulkStep === 'preview' && (
+            <Stack spacing={1.5}>
+              <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap alignItems="center">
+                {bulkSummary && (
+                  <>
+                    <Chip size="small" label={`${bulkSummary.total} rows`} />
+                    <Chip size="small" color="success" label={`${bulkSummary.ready} ready`} />
+                    <Chip size="small" color="warning" label={`${bulkSummary.excluded} excluded`} />
+                    <Chip size="small" color="primary" label={`${bulkSelectedCount} selected`} />
+                  </>
+                )}
+              </Stack>
+              <TableContainer sx={{ maxHeight: 340, border: '1px solid', borderColor: 'divider', borderRadius: 1.5 }}>
+                <Table size="small" stickyHeader>
+                  <TableHead>
+                    <TableRow>
+                      <TableCell padding="checkbox" />
+                      <TableCell>Row</TableCell>
+                      <TableCell>Truck</TableCell>
+                      <TableCell>Defect</TableCell>
+                      <TableCell>Status</TableCell>
+                      <TableCell>Message</TableCell>
+                    </TableRow>
+                  </TableHead>
+                  <TableBody>
+                    {bulkPreview.map((p) => (
+                      <TableRow key={p.row} selected={!!bulkIncluded[p.row]} hover>
+                        <TableCell padding="checkbox"><Checkbox size="small" checked={!!bulkIncluded[p.row]} disabled={p.status !== 'ready'} onChange={() => toggleBulkRow(p.row)} /></TableCell>
+                        <TableCell>{p.row}</TableCell>
+                        <TableCell sx={{ fontWeight: 700 }}>{p.registration || '—'}</TableCell>
+                        <TableCell>{p.defect || '—'}</TableCell>
+                        <TableCell><Chip size="small" color={p.status === 'ready' ? 'success' : 'error'} label={pretty(p.status)} /></TableCell>
+                        <TableCell><Typography variant="caption">{p.message}</Typography></TableCell>
+                      </TableRow>
+                    ))}
+                  </TableBody>
+                </Table>
+              </TableContainer>
+            </Stack>
+          )}
+
+          {bulkStep === 'done' && bulkResult && (
+            <Box>
+              <Alert severity={bulkResult.failed ? 'warning' : 'success'} sx={{ mb: 1 }}>{bulkResult.created} created · {bulkResult.failed} failed · batch {bulkResult.batchRef}</Alert>
+              {(bulkResult.results || []).filter((r) => !r.ok).slice(0, 20).map((r) => <Typography key={r.row} variant="body2" color="error.main">Row {r.row}{r.registration ? ` · ${r.registration}` : ''}: {r.error}</Typography>)}
+            </Box>
+          )}
+        </DialogContent>
+        <DialogActions>
+          {bulkStep === 'preview' && <Button onClick={resetBulk} disabled={busy === 'bulk-create'}>Back</Button>}
+          <Button onClick={() => setBulkOpen(false)} disabled={busy === 'bulk-preview' || busy === 'bulk-create'}>Close</Button>
+          {bulkStep === 'upload' && <Button variant="contained" disabled={!bulkFile || busy === 'bulk-preview'} onClick={previewBulk}>{busy === 'bulk-preview' ? 'Reading…' : 'Preview'}</Button>}
+          {bulkStep === 'preview' && <Button variant="contained" disabled={!bulkSelectedCount || busy === 'bulk-create'} onClick={submitBulk}>{busy === 'bulk-create' ? 'Creating…' : `Create ${bulkSelectedCount} job card${bulkSelectedCount === 1 ? '' : 's'}`}</Button>}
+        </DialogActions>
       </Dialog>
 
       <Dialog open={!!job} onClose={() => { setJob(null); setReleaseCheck(null); }} maxWidth="md" fullWidth PaperProps={{ sx: { borderRadius: 3 } }}>

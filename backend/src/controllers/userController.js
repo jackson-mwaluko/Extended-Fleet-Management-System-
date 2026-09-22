@@ -311,7 +311,12 @@ export const exportUsers = asyncHandler(async (req, res) => {
 });
 
 // POST /api/users/import — bulk-create users from uploaded .xlsx/.csv or JSON rows.
-export const importUsers = asyncHandler(async (req, res) => {
+// Shared by the real import and the preview: same validation, same intra-file
+// email/username reservation (so two rows in one file can never collide, and
+// preview never predicts an email commit would then assign differently) —
+// dryRun just skips the prisma.user.create/ensureDriverProfileForUser/
+// assignDriverToVehicle calls.
+async function runUserImport(req, dryRun) {
   const kind = String(req.body?.kind || req.query?.kind || 'staff').toLowerCase();
 
   let rows = [];
@@ -333,6 +338,12 @@ export const importUsers = asyncHandler(async (req, res) => {
   const company = await resolveExportCompany(req);
   if (!company?.id) throw ApiError.badRequest('Select a company before importing users');
 
+  let excludeRows = new Set();
+  if (!dryRun) {
+    try { excludeRows = new Set((JSON.parse(req.body?.excludeRows || '[]')).map(Number)); } catch { /* ignore malformed */ }
+  }
+  const preview = [];
+
   if (kind === 'drivers' || kind === 'reserve') {
     let inserted = 0;
     const isReserve = kind === 'reserve';
@@ -350,10 +361,15 @@ export const importUsers = asyncHandler(async (req, res) => {
       const truck = isReserve ? '' : normalizeDriverUsername(pickRowField(r, 'truck', 'Truck', 'registrationNumber', 'Registration'));
       const trailer = isReserve ? '' : pickRowField(r, 'trailer', 'Trailer');
 
-      if (!firstName || !lastName) { skipped.push({ row: rowNo, reason: 'Missing first name or last name' }); continue; }
-      if (isReserve && !phone) { skipped.push({ row: rowNo, reason: 'Missing phone (required for reserve drivers)' }); continue; }
-      if (!isReserve && !truck) { skipped.push({ row: rowNo, reason: 'Missing truck registration (required for regular drivers)' }); continue; }
-      if (truck && existingUsernames.has(truck)) { skipped.push({ row: rowNo, reason: `Truck login ${truck} is already assigned to another driver` }); continue; }
+      const fail = (reason) => {
+        if (dryRun) preview.push({ row: rowNo, firstName: firstName || null, lastName: lastName || null, truck: truck || null, status: 'invalid', message: reason, include: false });
+        else skipped.push({ row: rowNo, reason });
+      };
+
+      if (!firstName || !lastName) { fail('Missing first name or last name'); continue; } // eslint-disable-line no-continue
+      if (isReserve && !phone) { fail('Missing phone (required for reserve drivers)'); continue; } // eslint-disable-line no-continue
+      if (!isReserve && !truck) { fail('Missing truck registration (required for regular drivers)'); continue; } // eslint-disable-line no-continue
+      if (truck && existingUsernames.has(truck)) { fail(`Truck login ${truck} is already assigned to another driver`); continue; } // eslint-disable-line no-continue
 
       const emailBase = truck
         ? `driver.${truck.toLowerCase()}`
@@ -371,8 +387,20 @@ export const importUsers = asyncHandler(async (req, res) => {
           where: { companyId: company.id, deletedAt: null, registrationNumber: { equals: truck, mode: 'insensitive' } },
           select: { id: true, registrationNumber: true, assignedDriverId: true },
         });
-        if (!vehicle) { skipped.push({ row: rowNo, reason: `Truck ${truck} not found — register it in Fleet first` }); continue; }
+        if (!vehicle) { fail(`Truck ${truck} not found — register it in Fleet first`); continue; } // eslint-disable-line no-continue
       }
+
+      // Reserve the email/username for the rest of THIS file regardless of
+      // mode, so a later row sees this one as taken the same way in both
+      // preview and commit.
+      existingEmails.add(email.toLowerCase());
+      if (truck) existingUsernames.add(truck);
+
+      if (dryRun) {
+        preview.push({ row: rowNo, firstName, lastName, truck: truck || null, email, status: 'ready', message: `Will create login ${email}${truck ? ` (truck ${truck})` : ' (reserve)'}`, include: true });
+        continue; // eslint-disable-line no-continue
+      }
+      if (excludeRows.has(rowNo)) continue; // eslint-disable-line no-continue
 
       try {
         const user = await prisma.user.create({
@@ -392,8 +420,6 @@ export const importUsers = asyncHandler(async (req, res) => {
           },
           select: SAFE_SELECT,
         });
-        existingEmails.add(email.toLowerCase());
-        if (truck) existingUsernames.add(truck);
 
         const profile = await ensureDriverProfileForUser(user, {
           driverPool: isReserve ? 'reserve' : 'regular',
@@ -417,12 +443,13 @@ export const importUsers = asyncHandler(async (req, res) => {
       }
     }
 
-    await logActivity({ userId: req.user.id, action: 'IMPORT', entity: 'User', metadata: { inserted, skipped: skipped.length, kind } });
-    return res.status(201).json({
-      success: true,
-      data: { inserted, skippedCount: skipped.length, skipped },
+    if (dryRun) {
+      return { preview, summary: { total: rows.length, ready: preview.filter((p) => p.status === 'ready').length, excluded: preview.filter((p) => p.status !== 'ready').length }, parseErrors: [] };
+    }
+    return {
+      inserted, skippedCount: skipped.length, skipped, kind,
       message: `${inserted} driver(s) imported under ${company.name}. Temporary passwords were set — drivers can reset via Forgot password or ICT can assign truck login credentials.`,
-    });
+    };
   }
 
   let inserted = 0;
@@ -435,9 +462,15 @@ export const importUsers = asyncHandler(async (req, res) => {
     const email = pickRowField(r, 'email', 'Email').toLowerCase();
     const firstName = pickRowField(r, 'firstName', 'firstname', 'First Name');
     const lastName = pickRowField(r, 'lastName', 'lastname', 'Last Name');
-    if (!email || !firstName || !lastName) { skipped.push({ row: rowNo, reason: 'Missing email, first name, or last name' }); continue; }
-    if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) { skipped.push({ row: rowNo, reason: `Invalid email "${email}"` }); continue; }
-    if (existing.has(email)) { skipped.push({ row: rowNo, reason: `Duplicate email "${email}"` }); continue; }
+
+    const fail = (reason) => {
+      if (dryRun) preview.push({ row: rowNo, email: email || null, firstName: firstName || null, lastName: lastName || null, status: 'invalid', message: reason, include: false });
+      else skipped.push({ row: rowNo, reason });
+    };
+
+    if (!email || !firstName || !lastName) { fail('Missing email, first name, or last name'); continue; } // eslint-disable-line no-continue
+    if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) { fail(`Invalid email "${email}"`); continue; } // eslint-disable-line no-continue
+    if (existing.has(email)) { fail(`Duplicate email "${email}"`); continue; } // eslint-disable-line no-continue
 
     let role = pickRowField(r, 'role', 'Role', 'EMPLOYEE').toUpperCase().replace(/\s+/g, '_') || 'EMPLOYEE';
     if (!ROLES.includes(role)) role = 'EMPLOYEE';
@@ -455,6 +488,13 @@ export const importUsers = asyncHandler(async (req, res) => {
     }
 
     existing.add(email);
+
+    if (dryRun) {
+      preview.push({ row: rowNo, email, firstName, lastName, role, status: 'ready', message: `Will create as ${role}`, include: true });
+      continue; // eslint-disable-line no-continue
+    }
+    if (excludeRows.has(rowNo)) continue; // eslint-disable-line no-continue
+
     try {
       const user = await prisma.user.create({
         data: {
@@ -480,12 +520,25 @@ export const importUsers = asyncHandler(async (req, res) => {
     }
   }
 
-  await logActivity({ userId: req.user.id, action: 'IMPORT', entity: 'User', metadata: { inserted, skipped: skipped.length, kind: 'staff' } });
-  res.status(201).json({
-    success: true,
-    data: { inserted, skippedCount: skipped.length, skipped },
+  if (dryRun) {
+    return { preview, summary: { total: rows.length, ready: preview.filter((p) => p.status === 'ready').length, excluded: preview.filter((p) => p.status !== 'ready').length }, parseErrors: [] };
+  }
+  return {
+    inserted, skippedCount: skipped.length, skipped, kind: 'staff',
     message: `${inserted} staff member(s) imported under ${company.name}. They can set a password via "Forgot password".`,
-  });
+  };
+}
+
+export const importUsers = asyncHandler(async (req, res) => {
+  const result = await runUserImport(req, false);
+  await logActivity({ userId: req.user.id, action: 'IMPORT', entity: 'User', metadata: { inserted: result.inserted, skipped: result.skippedCount, kind: result.kind } });
+  res.status(201).json({ success: true, data: { inserted: result.inserted, skippedCount: result.skippedCount, skipped: result.skipped }, message: result.message });
+});
+
+// POST /users/import/preview — same validation, zero writes.
+export const previewImportUsers = asyncHandler(async (req, res) => {
+  const data = await runUserImport(req, true);
+  res.json({ success: true, data });
 });
 
 // GET /api/users/:id

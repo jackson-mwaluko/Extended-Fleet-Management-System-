@@ -429,6 +429,12 @@ export default function Users() {
         exportUrl: '/users/export.xlsx?kind=reserve',
         templateUrl: '/users/import-template.xlsx?kind=reserve',
         importExtra: { kind: 'reserve' },
+        previewUrl: '/users/import/preview',
+        columns: [
+          { key: 'firstName', label: 'First name', bold: true },
+          { key: 'lastName', label: 'Last name' },
+          { key: 'email', label: 'Login email' },
+        ],
       };
     }
     if (tab === 'drivers') {
@@ -438,6 +444,13 @@ export default function Users() {
         exportUrl: '/users/export.xlsx?kind=drivers',
         templateUrl: '/users/import-template.xlsx?kind=drivers',
         importExtra: { kind: 'drivers' },
+        previewUrl: '/users/import/preview',
+        columns: [
+          { key: 'firstName', label: 'First name', bold: true },
+          { key: 'lastName', label: 'Last name' },
+          { key: 'truck', label: 'Truck' },
+          { key: 'email', label: 'Login email' },
+        ],
       };
     }
     return {
@@ -446,6 +459,13 @@ export default function Users() {
       exportUrl: '/users/export.xlsx?kind=staff',
       templateUrl: '/users/import-template.xlsx?kind=staff',
       importExtra: { kind: 'staff' },
+      previewUrl: '/users/import/preview',
+      columns: [
+        { key: 'email', label: 'Email', bold: true },
+        { key: 'firstName', label: 'First name' },
+        { key: 'lastName', label: 'Last name' },
+        { key: 'role', label: 'Role' },
+      ],
     };
   }, [tab]);
 
@@ -463,6 +483,8 @@ export default function Users() {
               exportUrl={importExportConfig.exportUrl}
               templateUrl={importExportConfig.templateUrl}
               importUrl={canManage ? '/users/import' : undefined}
+              previewUrl={canManage ? importExportConfig.previewUrl : undefined}
+              columns={importExportConfig.columns}
               entity={importExportConfig.entity}
               sampleColumns={importExportConfig.sampleColumns}
               importExtra={importExportConfig.importExtra}
