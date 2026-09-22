@@ -1,0 +1,184 @@
+import { useCallback, useEffect, useState } from 'react';
+import {
+  Box, Button, Dialog, DialogActions, DialogContent, DialogTitle, Grid, MenuItem, Stack, TextField,
+} from '@mui/material';
+import AddIcon from '@mui/icons-material/Add';
+import { DataGrid } from '@mui/x-data-grid';
+import { api } from '../../../../api/client.js';
+import { useToast } from '../../../../context/ToastContext.jsx';
+import { useFleetPermissions } from '../../../../utils/fleetPermissions.js';
+import { btnSx, CONTAINER_SIZES, fmtDateInput, money, requireCompanyId, softCard } from '../_shared.js';
+import { useCargoMasters } from '../useCargoMasters.js';
+import CargoDeleteDialog from '../CargoDeleteDialog.jsx';
+import CargoMasterSelect from '../CargoMasterSelect.jsx';
+import CargoMasterRowActions from '../CargoMasterRowActions.jsx';
+
+const empty = {
+  clientId: '', cargoTypeId: '', loadingLocationId: '', destinationLocationId: '',
+  containerSize: 'LOOSE', rate: '', rateBasis: 'PER_TON', currency: 'USD', effectiveFrom: '', priority: '0',
+};
+
+function rowToForm(row) {
+  const d = row.effectiveFrom ? fmtDateInput(row.effectiveFrom).slice(0, 10) : '';
+  return {
+    clientId: row.clientId || row.client?.id || '',
+    cargoTypeId: row.cargoTypeId || row.cargoType?.id || '',
+    loadingLocationId: row.loadingLocationId || row.loadingLocation?.id || '',
+    destinationLocationId: row.destinationLocationId || row.destinationLocation?.id || '',
+    containerSize: row.containerSize || 'LOOSE',
+    rate: row.rate != null ? String(row.rate) : '',
+    rateBasis: row.rateBasis || 'PER_TON',
+    currency: row.currency || 'USD',
+    effectiveFrom: d,
+    priority: row.priority != null ? String(row.priority) : '0',
+  };
+}
+
+export default function CargoRates({ embedded = false, onMutate }) {
+  const { toast } = useToast();
+  const { can } = useFleetPermissions();
+  const companyId = requireCompanyId();
+  const { clients, cargoTypes, locations, reload: reloadMasters } = useCargoMasters();
+  const canEditRow = can('fleet.cargo.settings') || can('fleet.cargo.master');
+  const canDeleteRow = can('fleet.cargo.settings');
+  const [rows, setRows] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [dialog, setDialog] = useState(false);
+  const [editingId, setEditingId] = useState(null);
+  const [form, setForm] = useState(empty);
+  const [saving, setSaving] = useState(false);
+  const [deleteTarget, setDeleteTarget] = useState(null);
+
+  const load = useCallback(async () => {
+    setLoading(true);
+    try {
+      const { data } = await api.get('/fleet/cargo/rates');
+      setRows(data.data || []);
+    } catch { setRows([]); } finally { setLoading(false); }
+  }, []);
+
+  useEffect(() => { load(); }, [load]);
+
+  const openCreate = () => { setEditingId(null); setForm(empty); setDialog(true); };
+  const openEdit = (row) => { setEditingId(row.id); setForm(rowToForm(row)); setDialog(true); };
+
+  const save = async () => {
+    if (!companyId) return toast.error('Select a company first');
+    setSaving(true);
+    try {
+      const payload = {
+        ...form,
+        rate: Number(form.rate),
+        priority: Number(form.priority || 0),
+        effectiveFrom: form.effectiveFrom ? new Date(form.effectiveFrom).toISOString() : new Date().toISOString(),
+      };
+      if (editingId) {
+        await api.patch(`/fleet/cargo/rates/${editingId}`, payload, { _silent: true });
+        toast.success('Updated');
+      } else {
+        await api.post('/fleet/cargo/rates', { companyId, ...payload }, { _silent: true });
+        toast.success('Added');
+      }
+      setDialog(false);
+      setEditingId(null);
+      setForm(empty);
+      load();
+      reloadMasters();
+      onMutate?.();
+    } catch (e) {
+      toast.error(e.response?.data?.message || 'Could not save rate');
+    } finally { setSaving(false); }
+  };
+
+  const columns = [
+    { field: 'client', headerName: 'Client', width: 140, valueGetter: (_v, r) => r.client?.name || '—' },
+    { field: 'cargoType', headerName: 'Cargo', width: 120, valueGetter: (_v, r) => r.cargoType?.name || '—' },
+    { field: 'route', headerName: 'Route', flex: 1, minWidth: 200, valueGetter: (_v, r) => `${r.loadingLocation?.name || '?'} → ${r.destinationLocation?.name || '?'}` },
+    { field: 'containerSize', headerName: 'Size', width: 80 },
+    { field: 'rate', headerName: 'Rate', width: 120, valueGetter: (_v, r) => money(r.rate, r.currency) },
+    { field: 'rateBasis', headerName: 'Basis', width: 130 },
+    {
+      field: 'actions', headerName: '', width: 88, sortable: false,
+      renderCell: ({ row }) => (
+        <CargoMasterRowActions
+          canEdit={canEditRow}
+          canDelete={canDeleteRow}
+          onEdit={(e) => { e.stopPropagation(); openEdit(row); }}
+          onDelete={(e) => { e.stopPropagation(); setDeleteTarget(row); }}
+        />
+      ),
+    },
+  ];
+
+  return (
+    <Box>
+      {canEditRow && (
+        <Stack direction="row" justifyContent="flex-end" sx={{ mb: 1.5 }}>
+          <Button variant="contained" startIcon={<AddIcon />} sx={btnSx} onClick={openCreate}>Add</Button>
+        </Stack>
+      )}
+      <Box sx={{ ...softCard, height: embedded ? 420 : 480 }}>
+        <DataGrid
+          rows={rows} columns={columns} loading={loading} getRowId={(r) => r.id}
+          onRowClick={(params) => { if (canEditRow) openEdit(params.row); }}
+          pageSizeOptions={[25, 50]} initialState={{ pagination: { paginationModel: { pageSize: 25 } } }}
+          sx={{ border: 0, '& .MuiDataGrid-row': { cursor: canEditRow ? 'pointer' : 'default' } }}
+        />
+      </Box>
+      <Dialog open={dialog} onClose={() => !saving && setDialog(false)} maxWidth="md" fullWidth>
+        <DialogTitle sx={{ fontWeight: 850 }}>{editingId ? 'Edit rate' : 'New rate'}</DialogTitle>
+        <DialogContent dividers>
+          <Grid container spacing={2} sx={{ pt: 0.5 }}>
+            <Grid item xs={12} md={6}>
+              <CargoMasterSelect label="Client" options={clients} value={form.clientId} onChange={(v) => setForm({ ...form, clientId: v })} required />
+            </Grid>
+            <Grid item xs={12} md={6}>
+              <CargoMasterSelect label="Cargo type" options={cargoTypes} value={form.cargoTypeId} onChange={(v) => setForm({ ...form, cargoTypeId: v })} required />
+            </Grid>
+            <Grid item xs={12} md={6}>
+              <CargoMasterSelect label="Loading" options={locations} value={form.loadingLocationId} onChange={(v) => setForm({ ...form, loadingLocationId: v })} required />
+            </Grid>
+            <Grid item xs={12} md={6}>
+              <CargoMasterSelect label="Destination" options={locations} value={form.destinationLocationId} onChange={(v) => setForm({ ...form, destinationLocationId: v })} required />
+            </Grid>
+            <Grid item xs={6} md={3}>
+              <TextField select label="Container" value={form.containerSize} onChange={(e) => setForm({ ...form, containerSize: e.target.value })} fullWidth>
+                {CONTAINER_SIZES.map((s) => <MenuItem key={s} value={s}>{s}</MenuItem>)}
+              </TextField>
+            </Grid>
+            <Grid item xs={6} md={3}>
+              <TextField label="Rate" type="number" value={form.rate} onChange={(e) => setForm({ ...form, rate: e.target.value })} fullWidth required />
+            </Grid>
+            <Grid item xs={6} md={3}>
+              <TextField select label="Basis" value={form.rateBasis} onChange={(e) => setForm({ ...form, rateBasis: e.target.value })} fullWidth>
+                <MenuItem value="PER_TON">Per ton</MenuItem>
+                <MenuItem value="PER_CONTAINER">Per container</MenuItem>
+              </TextField>
+            </Grid>
+            <Grid item xs={6} md={3}>
+              <TextField label="Currency" value={form.currency} onChange={(e) => setForm({ ...form, currency: e.target.value.toUpperCase() })} fullWidth inputProps={{ maxLength: 3 }} />
+            </Grid>
+            <Grid item xs={12} md={6}>
+              <TextField label="Effective from" type="date" value={form.effectiveFrom} onChange={(e) => setForm({ ...form, effectiveFrom: e.target.value })} fullWidth InputLabelProps={{ shrink: true }} />
+            </Grid>
+            <Grid item xs={12} md={6}>
+              <TextField label="Priority" type="number" value={form.priority} onChange={(e) => setForm({ ...form, priority: e.target.value })} fullWidth />
+            </Grid>
+          </Grid>
+        </DialogContent>
+        <DialogActions>
+          <Button onClick={() => setDialog(false)} disabled={saving}>Cancel</Button>
+          <Button variant="contained" onClick={save} disabled={saving}>Save</Button>
+        </DialogActions>
+      </Dialog>
+      <CargoDeleteDialog
+        open={!!deleteTarget}
+        title="Deactivate rate"
+        itemLabel={deleteTarget ? `${deleteTarget.client?.name || 'Rate'} · ${deleteTarget.loadingLocation?.name || '?'} → ${deleteTarget.destinationLocation?.name || '?'}` : ''}
+        usageEndpoint={deleteTarget ? `/fleet/cargo/rates/${deleteTarget.id}/usage` : null}
+        onClose={() => setDeleteTarget(null)}
+        onDeleted={() => { toast.success('Deactivated'); load(); reloadMasters(); onMutate?.(); }}
+      />
+    </Box>
+  );
+}

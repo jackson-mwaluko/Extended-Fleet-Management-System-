@@ -1,0 +1,140 @@
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import {
+  Autocomplete, Box, Card, Stack, TextField, Typography,
+} from '@mui/material';
+import { alpha } from '@mui/material/styles';
+import { DataGrid } from '@mui/x-data-grid';
+import { api } from '../../../api/client.js';
+import CargoStatusChip from './CargoStatusChip.jsx';
+import CargoShipmentDetail from './CargoShipmentDetail.jsx';
+import { softCard, shipmentRef, fmtDate } from './_shared.js';
+import { useCargoMasters } from './useCargoMasters.js';
+
+export default function CargoWorkflowQueue({
+  status,
+  title,
+  emptyHint,
+  searchable = false,
+  defaultAction = null,
+}) {
+  const [rows, setRows] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [detailId, setDetailId] = useState(null);
+  const [searchTerm, setSearchTerm] = useState('');
+  const [searchLoading, setSearchLoading] = useState(false);
+  const { locations, clients } = useCargoMasters();
+
+  const statuses = useMemo(() => (Array.isArray(status) ? status : [status]), [status]);
+
+  const load = useCallback(async () => {
+    setLoading(true);
+    try {
+      const results = await Promise.all(
+        statuses.map((s) => api.get('/fleet/cargo/shipments', { params: { status: s, limit: 100 } })),
+      );
+      const merged = results.flatMap((r) => r.data.data || []);
+      setRows(merged);
+    } catch {
+      setRows([]);
+    } finally {
+      setLoading(false);
+    }
+  }, [statuses]);
+
+  useEffect(() => { load(); }, [load]);
+
+  const runSearch = async (term) => {
+    const q = term.trim();
+    if (!q) return load();
+    setSearchLoading(true);
+    try {
+      const params = { search: q, limit: 25 };
+      if (statuses.length === 1) params.status = statuses[0];
+      const { data } = await api.get('/fleet/cargo/shipments', { params });
+      const filtered = (data.data || []).filter((r) => statuses.includes(r.status));
+      setRows(filtered);
+      if (filtered.length === 1) setDetailId(filtered[0].id);
+    } catch {
+      setRows([]);
+    } finally {
+      setSearchLoading(false);
+    }
+  };
+
+  const columns = [
+    { field: 'shipmentNumber', headerName: 'Shipment', width: 160, valueGetter: (_v, r) => shipmentRef(r) },
+    { field: 'route', headerName: 'Route', flex: 1, minWidth: 200, valueGetter: (_v, r) => [r.loadingPoint, r.offloadingPoint].filter(Boolean).join(' → ') || '—' },
+    { field: 'containerSize', headerName: 'Size', width: 90 },
+    { field: 'status', headerName: 'Status', width: 130, renderCell: ({ value }) => <CargoStatusChip status={value} /> },
+    { field: 'allocationDate', headerName: 'Allocated', width: 165, valueGetter: (v) => fmtDate(v) },
+  ];
+
+  return (
+    <Box>
+      <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>{title}</Typography>
+
+      {searchable && (
+        <Card sx={{ ...softCard, p: 2, mb: 2 }}>
+          <Autocomplete
+            freeSolo
+            options={rows}
+            loading={searchLoading}
+            getOptionLabel={(o) => (typeof o === 'string' ? o : shipmentRef(o))}
+            onInputChange={(_e, v) => setSearchTerm(v)}
+            onChange={(_e, v) => {
+              if (typeof v === 'string') runSearch(v);
+              else if (v?.id) setDetailId(v.id);
+            }}
+            filterOptions={(x) => x}
+            renderInput={(params) => (
+              <TextField
+                {...params}
+                label="Search shipment"
+                placeholder="Shipment #, truck, trailer, driver or container"
+                onKeyDown={(e) => { if (e.key === 'Enter') runSearch(searchTerm); }}
+              />
+            )}
+            renderOption={(props, option) => (
+              <li {...props} key={option.id}>
+                <Stack>
+                  <Typography variant="body2" fontWeight={700}>{shipmentRef(option)}</Typography>
+                  <Typography variant="caption" color="text.secondary">
+                    {[option.loadingPoint, option.offloadingPoint].filter(Boolean).join(' → ')}
+                  </Typography>
+                </Stack>
+              </li>
+            )}
+          />
+        </Card>
+      )}
+
+      <Card sx={{ ...softCard, height: searchable ? 460 : 520 }}>
+        <DataGrid
+          rows={rows}
+          columns={columns}
+          loading={loading}
+          getRowId={(r) => r.id}
+          disableRowSelectionOnClick
+          onRowClick={(p) => setDetailId(p.row.id)}
+          pageSizeOptions={[25, 50]}
+          initialState={{ pagination: { paginationModel: { pageSize: 25 } } }}
+          localeText={{ noRowsLabel: emptyHint }}
+          sx={{
+            border: 0,
+            '& .MuiDataGrid-row': { cursor: 'pointer' },
+            '& .MuiDataGrid-columnHeaders': { bgcolor: (t) => alpha(t.palette.text.primary, 0.02) },
+          }}
+        />
+      </Card>
+      <CargoShipmentDetail
+        open={!!detailId}
+        shipmentId={detailId}
+        onClose={() => setDetailId(null)}
+        onUpdated={load}
+        locations={locations}
+        clients={clients}
+        defaultAction={defaultAction}
+      />
+    </Box>
+  );
+}

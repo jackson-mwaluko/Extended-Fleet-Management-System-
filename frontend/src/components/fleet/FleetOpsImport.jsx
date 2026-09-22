@@ -191,7 +191,7 @@ export default function FleetOpsImport({
   const toggleRow = (row) => setIncluded((prev) => ({ ...prev, [row]: !prev[row] }));
   const toggleAllReady = (checked) => {
     const next = { ...included };
-    preview.forEach((p) => { if (p.status === 'ready') next[p.row] = checked; });
+    preview.forEach((p) => { if (p.status === 'ready' || p.status === 'warning') next[p.row] = checked; });
     setIncluded(next);
   };
 
@@ -298,7 +298,7 @@ export default function FleetOpsImport({
                   <TableBody>
                     {preview.map((p) => {
                       const meta = statusMeta[p.status] || { label: p.status, color: 'default' };
-                      const canSelect = p.status === 'ready';
+                      const canSelect = p.status === 'ready' || p.status === 'warning';
                       return (
                         <TableRow key={p.row} selected={!!included[p.row]} hover>
                           <TableCell padding="checkbox">

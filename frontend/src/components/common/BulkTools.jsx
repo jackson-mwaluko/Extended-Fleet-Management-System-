@@ -53,13 +53,13 @@ export default function BulkTools({ label = 'records', exportUrl, templateUrl, i
   return (
     <>
       {exportUrl && canExport && <Button variant="outlined" startIcon={<DownloadIcon />} onClick={doExport}>Export</Button>}
-      {importUrl && canImport && <Button variant="outlined" startIcon={<UploadFileIcon />} onClick={() => { setResult(null); setOpen(true); }}>Bulk upload</Button>}
+      {importUrl && canImport && <Button variant="outlined" startIcon={<UploadFileIcon />} onClick={() => { setResult(null); setOpen(true); }}>Import</Button>}
 
       <Dialog open={open} onClose={() => !busy && setOpen(false)} maxWidth="sm" fullWidth>
-        <DialogTitle>Bulk upload {label}</DialogTitle>
+        <DialogTitle>Import {label}</DialogTitle>
         <DialogContent>
           <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
-            Download the template, fill one row per record (required columns are marked with *), then upload it here. The Instructions sheet in the template explains each column and its allowed values.
+            Download the template, fill one row per record, then upload. Required columns are marked with *.
           </Typography>
           {templateUrl && <Button variant="text" startIcon={<DescriptionIcon />} onClick={doTemplate} sx={{ mb: 2 }}>Download Excel template</Button>}
 

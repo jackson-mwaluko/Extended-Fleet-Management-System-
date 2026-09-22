@@ -5168,6 +5168,8 @@ enum TripStatus {
   DECLINED
   PRE_TRIP_INSPECTION
   READY_FOR_LOADING
+  // Cargo Movement allocation — only valid when tripKind = CARGO_MOVEMENT
+  ALLOCATED
   LOADING
   LOADED
   DEPARTED
@@ -5176,11 +5178,73 @@ enum TripStatus {
   AT_BORDER
   ARRIVED
   OFFLOADING
+  // Cargo Movement delivery complete — only valid when tripKind = CARGO_MOVEMENT
+  OFFLOADED
   DELIVERED
   RETURN_JOURNEY
   COMPLETED
+  // Cargo Movement financial/operational finalization
+  CLOSED
   CANCELLED
   SUSPENDED
+}
+
+enum TripKind {
+  DISPATCH
+  CARGO_MOVEMENT
+}
+
+enum TripDirection {
+  NB
+  SB
+}
+
+enum CargoContainerSize {
+  C20
+  C40
+  LOOSE
+}
+
+enum RateBasis {
+  PER_TON
+  PER_CONTAINER
+}
+
+enum LocationType {
+  LOADING_POINT
+  OFFLOADING_POINT
+  BOTH
+}
+
+// Discriminator for loading/offloading records. Legacy rows remain null.
+enum TripRecordSource {
+  DISPATCH
+  CARGO_MOVEMENT
+}
+
+enum PodStatus {
+  PENDING
+  UPLOADED
+}
+
+enum CargoImportKind {
+  LOADING
+  OFFLOADING
+}
+
+enum CargoImportBatchStatus {
+  PENDING
+  REVIEWED
+  COMMITTED
+  FAILED
+}
+
+enum CargoImportMatchStatus {
+  AUTO
+  ALIAS
+  UNMATCHED
+  AMBIGUOUS
+  INVALID
 }
 
 enum TripOfferStatus {
@@ -5670,7 +5734,180 @@ model Client {
   updatedAt   DateTime  @updatedAt
   deletedAt   DateTime?
 
+  cargoRates  CargoRate[]
+  aliases     ClientAlias[]
+
   @@index([companyId, isActive])
+}
+
+model CargoType {
+  id          String    @id @default(cuid())
+  companyId   String
+  name        String
+  code        String?
+  description String?
+  isActive    Boolean   @default(true)
+  createdById String?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+  deletedAt   DateTime?
+
+  cargoRates CargoRate[]
+
+  @@unique([companyId, name])
+  @@index([companyId, isActive])
+}
+
+model Location {
+  id          String       @id @default(cuid())
+  companyId   String
+  name        String
+  country     String?
+  type        LocationType @default(BOTH)
+  isActive    Boolean      @default(true)
+  createdById String?
+  createdAt   DateTime     @default(now())
+  updatedAt   DateTime     @updatedAt
+  deletedAt   DateTime?
+
+  loadingCargoRates     CargoRate[] @relation("CargoRateLoadingLocation")
+  destinationCargoRates CargoRate[] @relation("CargoRateDestinationLocation")
+
+  @@unique([companyId, name, country])
+  @@index([companyId, isActive, type])
+}
+
+model CargoRate {
+  id                    String             @id @default(cuid())
+  companyId             String
+  clientId              String
+  client                Client             @relation(fields: [clientId], references: [id], onDelete: Restrict)
+  cargoTypeId           String
+  cargoType             CargoType          @relation(fields: [cargoTypeId], references: [id], onDelete: Restrict)
+  loadingLocationId     String
+  loadingLocation       Location           @relation("CargoRateLoadingLocation", fields: [loadingLocationId], references: [id], onDelete: Restrict)
+  destinationLocationId String
+  destinationLocation   Location           @relation("CargoRateDestinationLocation", fields: [destinationLocationId], references: [id], onDelete: Restrict)
+  containerSize         CargoContainerSize
+  rate                  Decimal            @db.Decimal(14, 2)
+  rateBasis             RateBasis
+  currency              String             @default("USD")
+  effectiveFrom         DateTime
+  effectiveTo           DateTime?
+  isActive              Boolean            @default(true)
+  // Higher priority wins when multiple rates match on the same day.
+  priority              Int                @default(0)
+  createdById           String?
+  createdAt             DateTime           @default(now())
+  updatedAt             DateTime           @updatedAt
+
+  @@index([companyId, clientId, cargoTypeId, loadingLocationId, destinationLocationId, containerSize, isActive])
+  @@index([companyId, effectiveFrom, effectiveTo])
+}
+
+model ClientAlias {
+  id          String   @id @default(cuid())
+  companyId   String
+  clientId    String
+  client      Client   @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  alias       String
+  sourceValue String?
+  createdById String?
+  createdAt   DateTime @default(now())
+
+  @@unique([companyId, alias])
+  @@index([companyId, clientId])
+}
+
+model FleetCargoSettings {
+  id                       String   @id @default(cuid())
+  companyId                String   @unique
+  defaultCurrency          String   @default("USD")
+  varianceTonnageThreshold Decimal  @default(0.5) @db.Decimal(8, 2)
+  variancePercentThreshold Decimal  @default(2) @db.Decimal(6, 2)
+  transitWarningDays       Int      @default(7)
+  monthlyBudget            Decimal? @db.Decimal(14, 2)
+  updatedById              String?
+  createdAt                DateTime @default(now())
+  updatedAt                DateTime @updatedAt
+}
+
+model ShipmentNumberSequence {
+  id        String   @id @default(cuid())
+  companyId String
+  yearMonth String
+  lastValue Int      @default(0)
+  updatedAt DateTime @updatedAt
+
+  @@unique([companyId, yearMonth])
+  @@index([companyId])
+}
+
+model TripDetention {
+  id                  String   @id @default(cuid())
+  companyId           String
+  tripId              String   @unique
+  trip                Trip     @relation(fields: [tripId], references: [id], onDelete: Cascade)
+  detentionDays       Decimal  @db.Decimal(8, 2)
+  ratePerDay          Decimal  @db.Decimal(14, 2)
+  totalDetention      Decimal  @db.Decimal(14, 2)
+  discountPercent     Decimal  @default(0) @db.Decimal(6, 2)
+  amountAfterDiscount Decimal  @db.Decimal(14, 2)
+  currency            String   @default("USD")
+  remarks             String?
+  createdById         String?
+  updatedById         String?
+  createdAt           DateTime @default(now())
+  updatedAt           DateTime @updatedAt
+
+  @@index([companyId])
+}
+
+model CargoImportBatch {
+  id            String                 @id @default(cuid())
+  companyId     String
+  kind          CargoImportKind
+  fileName      String?
+  dryRun        Boolean                @default(true)
+  status        CargoImportBatchStatus @default(PENDING)
+  summary       Json?
+  createdById   String?
+  committedById String?
+  committedAt   DateTime?
+  createdAt     DateTime               @default(now())
+
+  rows CargoImportBatchRow[]
+
+  @@index([companyId, status, createdAt])
+}
+
+model CargoImportBatchRow {
+  id          String                 @id @default(cuid())
+  batchId     String
+  batch       CargoImportBatch       @relation(fields: [batchId], references: [id], onDelete: Cascade)
+  rowNumber   Int
+  sourceData  Json
+  matchStatus CargoImportMatchStatus
+  tripId      String?
+  errors      Json?
+  createdAt   DateTime               @default(now())
+
+  @@index([batchId, rowNumber])
+}
+
+model CargoTripFieldAudit {
+  id          String   @id @default(cuid())
+  companyId   String
+  tripId      String
+  fieldName   String
+  oldValue    String?
+  newValue    String?
+  reason      String
+  changedById String
+  createdAt   DateTime @default(now())
+
+  @@index([tripId, createdAt])
+  @@index([companyId, tripId])
 }
 
 model Route {
@@ -5752,9 +5989,38 @@ model Trip {
   costCentreId           String?
   clientId               String?
   routeId                String?
+  // DISPATCH = existing workflow; CARGO_MOVEMENT = Loading & Offloading module
+  tripKind               TripKind     @default(DISPATCH)
+  shipmentNumber         String?
+  projectNumber          String?
+  direction              TripDirection?
+  allocationDate         DateTime?
+  cargoTypeId            String?
+  loadingLocationId      String?
+  destinationLocationId  String?
+  containerSize          CargoContainerSize?
+  cargoRateId            String?
+  rate                   Decimal?     @db.Decimal(14, 2)
+  rateBasis              RateBasis?
+  rateOverrideReason     String?
+  billableQuantity       Decimal?     @db.Decimal(12, 2)
+  expectedRevenue        Decimal?     @db.Decimal(14, 2)
+  actualRevenue          Decimal?     @db.Decimal(14, 2)
+  subContractor          String?
+  reviewRequired         Boolean      @default(false)
+  reviewReason           String?
+  comment                String?
+  podStatus              PodStatus?
+  cancellationReason     String?
+  cancelledAt            DateTime?
+  cancelledById          String?
+  closedAt               DateTime?
+  closedById             String?
+  inTransitAt            DateTime?
   complianceOperation    FleetComplianceOperation @default(LOCAL)
   origin                 String?
   destination            String?
+  // Text snapshots captured at allocation (Location master may change later)
   loadingPoint           String?
   offloadingPoint        String?
   vehicleId              String?
@@ -5822,10 +6088,17 @@ model Trip {
   inspections       SafetyInspection[]
   loadingRecords    LoadingRecord[]
   offloadingRecords OffloadingRecord[]
+  detention         TripDetention?
 
+  @@unique([companyId, shipmentNumber])
   @@index([companyId, status])
+  @@index([companyId, tripKind, status])
+  @@index([companyId, allocationDate])
+  @@index([companyId, shipmentNumber])
   @@index([driverId])
   @@index([vehicleId])
+  @@index([trailerId])
+  @@index([clientId])
 }
 
 model TripOffer {
@@ -5925,56 +6198,75 @@ model SafetyInspectionResult {
 }
 
 model LoadingRecord {
-  id               String    @id @default(cuid())
+  id               String            @id @default(cuid())
   companyId        String
   tripId           String
-  trip             Trip      @relation(fields: [tripId], references: [id], onDelete: Cascade)
+  trip             Trip              @relation(fields: [tripId], references: [id], onDelete: Cascade)
+  // null = legacy dispatch record; CARGO_MOVEMENT enforces one per trip via partial unique index
+  recordSource     TripRecordSource?
   loadedAt         DateTime?
+  loadedById       String?
   location         String?
-  gpsLat           Decimal?  @db.Decimal(10, 6)
-  gpsLng           Decimal?  @db.Decimal(10, 6)
-  odometer         Decimal?  @db.Decimal(12, 1)
+  gpsLat           Decimal?          @db.Decimal(10, 6)
+  gpsLng           Decimal?          @db.Decimal(10, 6)
+  odometer         Decimal?          @db.Decimal(12, 1)
   odometerPhotoKey String?
-  cargoQuantity    Decimal?  @db.Decimal(12, 2)
-  cargoWeight      Decimal?  @db.Decimal(12, 2)
+  cargoQuantity    Decimal?          @db.Decimal(12, 2)
+  cargoWeight      Decimal?          @db.Decimal(12, 2)
+  actualTonnage    Decimal?          @db.Decimal(12, 2)
+  expectedRevenue  Decimal?          @db.Decimal(14, 2)
   cargoCondition   String?
   containerNumber  String?
   sealNumber       String?
   photos           Json?
   deliveryNoteKey  String?
   driverComment    String?
+  remarks          String?
   verifiedById     String?
-  createdAt        DateTime  @default(now())
+  createdAt        DateTime          @default(now())
+  updatedAt        DateTime          @default(now()) @updatedAt
 
   @@index([tripId])
+  @@index([companyId, recordSource])
 }
 
 model OffloadingRecord {
-  id                   String    @id @default(cuid())
+  id                   String            @id @default(cuid())
   companyId            String
   tripId               String
-  trip                 Trip      @relation(fields: [tripId], references: [id], onDelete: Cascade)
+  trip                 Trip              @relation(fields: [tripId], references: [id], onDelete: Cascade)
+  recordSource         TripRecordSource?
   arrivedAt            DateTime?
+  offloadedDate        DateTime?
+  offloadedById        String?
   offloadStart         DateTime?
   offloadEnd           DateTime?
-  gpsLat               Decimal?  @db.Decimal(10, 6)
-  gpsLng               Decimal?  @db.Decimal(10, 6)
-  finalOdometer        Decimal?  @db.Decimal(12, 1)
+  offloadingLocationId String?
+  gpsLat               Decimal?          @db.Decimal(10, 6)
+  gpsLng               Decimal?          @db.Decimal(10, 6)
+  finalOdometer        Decimal?          @db.Decimal(12, 1)
   odometerPhotoKey     String?
-  quantityDelivered    Decimal?  @db.Decimal(12, 2)
-  offloadedTonnes      Decimal?  @db.Decimal(12, 2)
+  quantityDelivered    Decimal?          @db.Decimal(12, 2)
+  offloadedTonnes      Decimal?          @db.Decimal(12, 2)
+  actualRevenue        Decimal?          @db.Decimal(14, 2)
+  varianceTonnage      Decimal?          @db.Decimal(12, 2)
+  variancePercent      Decimal?          @db.Decimal(8, 4)
   cargoCondition       String?
-  shortage             Decimal?  @db.Decimal(12, 2)
+  shortage             Decimal?          @db.Decimal(12, 2)
   damageNotes          String?
   customerName         String?
   customerSignatureKey String?
-  podKey               String? // proof of delivery
+  podKey               String?
+  podStatus            PodStatus?
   photos               Json?
   driverComment        String?
+  remarks              String?
   verifiedById         String?
-  createdAt            DateTime  @default(now())
+  createdAt            DateTime          @default(now())
+  updatedAt            DateTime          @default(now()) @updatedAt
 
   @@index([tripId])
+  @@index([companyId, recordSource])
 }
 
 model RoadPatrolInspection {

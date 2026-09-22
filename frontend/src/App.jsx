@@ -56,6 +56,7 @@ const Trailers = lazyWithRetry(() => import('./pages/fleet/Trailers.jsx'));
 const Drivers = lazyWithRetry(() => import('./pages/fleet/Drivers.jsx'));
 const FleetImport = lazyWithRetry(() => import('./pages/fleet/FleetImport.jsx'));
 const Trips = lazyWithRetry(() => import('./pages/fleet/Trips.jsx'));
+const CargoPage = lazyWithRetry(() => import('./pages/fleet/cargo/CargoPage.jsx'));
 const TripOverstay = lazyWithRetry(() => import('./pages/fleet/TripOverstay.jsx'));
 const TripUpdates = lazyWithRetry(() => import('./pages/fleet/TripUpdates.jsx'));
 const DriverWorkspace = lazyWithRetry(() => import('./pages/fleet/DriverWorkspace.jsx'));
@@ -295,6 +296,21 @@ export default function App() {
         <Route path="fleet/driver/trip-history" element={<DriverTripHistory />} />
         <Route path="fleet/routes" element={<FleetRoutes />} />
         <Route path="fleet/trips" element={<Trips />} />
+        <Route path="fleet/cargo" element={<CargoPage />} />
+        <Route path="fleet/cargo/allocate" element={<CargoPage />} />
+        <Route path="fleet/cargo/loading" element={<CargoPage />} />
+        <Route path="fleet/cargo/offloading" element={<CargoPage />} />
+        <Route path="fleet/cargo/shipments" element={<CargoPage />} />
+        <Route path="fleet/cargo/reports/loading" element={<CargoPage />} />
+        <Route path="fleet/cargo/reports/offloading" element={<CargoPage />} />
+        <Route path="fleet/cargo/reports/detention" element={<CargoPage />} />
+        <Route path="fleet/cargo/reports/repeat-trucks" element={<CargoPage />} />
+        <Route path="fleet/cargo/import" element={<CargoPage />} />
+        <Route path="fleet/cargo/clients" element={<CargoPage />} />
+        <Route path="fleet/cargo/cargo-types" element={<CargoPage />} />
+        <Route path="fleet/cargo/locations" element={<CargoPage />} />
+        <Route path="fleet/cargo/rates" element={<CargoPage />} />
+        <Route path="fleet/cargo/settings" element={<CargoPage />} />
         <Route path="fleet/overstay" element={<TripOverstay />} />
         <Route path="fleet/trips/:id/updates" element={<TripUpdates />} />
         <Route path="report" element={<ReportIssue />} />

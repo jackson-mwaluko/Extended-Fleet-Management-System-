@@ -1,0 +1,142 @@
+import { Box } from '@mui/material';
+import LocalShippingIcon from '@mui/icons-material/LocalShippingOutlined';
+import { useLocation } from 'react-router-dom';
+import { pageSx, PageHero } from '../_ui.jsx';
+import { useFleetPermissions } from '../../../utils/fleetPermissions.js';
+import AccessDenied from '../../../navigation/AccessDenied.jsx';
+import CargoDashboard from './CargoDashboard.jsx';
+import CargoAllocate from './CargoAllocate.jsx';
+import CargoWorkflowQueue from './CargoWorkflowQueue.jsx';
+import CargoShipments from './CargoShipments.jsx';
+import CargoReports from './CargoReports.jsx';
+import CargoImport from './CargoImport.jsx';
+import CargoSettings from './CargoSettings.jsx';
+
+const VIEWS = {
+  '/fleet/cargo': {
+    title: 'Cargo Dashboard',
+    subtitle: 'Loading & offloading operations overview',
+    perm: 'fleet.cargo.view',
+    View: CargoDashboard,
+  },
+  '/fleet/cargo/allocate': {
+    title: 'Allocate Shipment',
+    subtitle: 'Assign truck, trailer, driver and route',
+    perm: 'fleet.cargo.allocate',
+    View: CargoAllocate,
+  },
+  '/fleet/cargo/loading': {
+    title: 'Record Loading',
+    subtitle: 'Record load against allocated shipments',
+    perm: 'fleet.cargo.load',
+    View: () => (
+      <CargoWorkflowQueue
+        status="ALLOCATED"
+        title="Select an allocated shipment, then record loading details from the detail panel."
+        emptyHint="No allocated shipments waiting for loading"
+      />
+    ),
+  },
+  '/fleet/cargo/offloading': {
+    title: 'Record Offloading',
+    subtitle: 'Confirm delivery, tonnage and POD status',
+    perm: 'fleet.cargo.offload',
+    View: () => (
+      <CargoWorkflowQueue
+        status={['LOADED', 'IN_TRANSIT']}
+        searchable
+        defaultAction="offload"
+        title="Search by shipment number, truck, trailer, driver or container — then complete delivery details only."
+        emptyHint="No shipments ready for offloading"
+      />
+    ),
+  },
+  '/fleet/cargo/shipments': {
+    title: 'Shipments',
+    subtitle: 'All cargo movement shipments',
+    perm: 'fleet.cargo.view',
+    View: CargoShipments,
+  },
+  '/fleet/cargo/reports/loading': {
+    title: 'Loading Report',
+    subtitle: 'Shipments with loading recorded',
+    perm: 'fleet.cargo.report',
+    View: CargoReports,
+  },
+  '/fleet/cargo/reports/offloading': {
+    title: 'Offloading Report',
+    subtitle: 'Shipments with offloading recorded',
+    perm: 'fleet.cargo.report',
+    View: CargoReports,
+  },
+  '/fleet/cargo/reports/detention': {
+    title: 'Detention Report',
+    subtitle: 'Detention charges by shipment',
+    perm: 'fleet.cargo.report',
+    View: CargoReports,
+  },
+  '/fleet/cargo/reports/repeat-trucks': {
+    title: 'Repeat Trucks',
+    subtitle: 'Trucks with multiple loads or offloads in a month',
+    perm: 'fleet.cargo.report',
+    View: CargoReports,
+  },
+  '/fleet/cargo/import': {
+    title: 'Historical Import',
+    subtitle: 'Dry-run and commit historical spreadsheets',
+    perm: 'fleet.cargo.import',
+    View: CargoImport,
+  },
+  '/fleet/cargo/clients': {
+    title: 'Cargo Settings',
+    subtitle: 'Dropdowns, rates and thresholds',
+    perm: 'fleet.cargo.settings',
+    View: () => <CargoSettings defaultTab="clients" />,
+  },
+  '/fleet/cargo/cargo-types': {
+    title: 'Cargo Settings',
+    subtitle: 'Dropdowns, rates and thresholds',
+    perm: 'fleet.cargo.settings',
+    View: () => <CargoSettings defaultTab="cargo-types" />,
+  },
+  '/fleet/cargo/locations': {
+    title: 'Cargo Settings',
+    subtitle: 'Dropdowns, rates and thresholds',
+    perm: 'fleet.cargo.settings',
+    View: () => <CargoSettings defaultTab="locations" />,
+  },
+  '/fleet/cargo/rates': {
+    title: 'Cargo Settings',
+    subtitle: 'Dropdowns, rates and thresholds',
+    perm: 'fleet.cargo.settings',
+    View: () => <CargoSettings defaultTab="rates" />,
+  },
+  '/fleet/cargo/settings': {
+    title: 'Cargo Settings',
+    subtitle: 'Dropdowns, rates and thresholds',
+    perm: 'fleet.cargo.settings',
+    View: CargoSettings,
+  },
+};
+
+export default function CargoPage() {
+  const { pathname } = useLocation();
+  const { can, loading } = useFleetPermissions();
+  const meta = VIEWS[pathname] || VIEWS['/fleet/cargo'];
+  const { View } = meta;
+
+  if (!loading && meta.perm && !can(meta.perm)) {
+    return (
+      <Box sx={pageSx}>
+        <AccessDenied title="You do not have permission to view this cargo screen." />
+      </Box>
+    );
+  }
+
+  return (
+    <Box sx={pageSx}>
+      <PageHero title={meta.title} subtitle={meta.subtitle} icon={LocalShippingIcon} />
+      {pathname.startsWith('/fleet/cargo/reports') ? <View pathname={pathname} /> : <View />}
+    </Box>
+  );
+}

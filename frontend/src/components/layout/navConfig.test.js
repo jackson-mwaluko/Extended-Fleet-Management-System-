@@ -60,8 +60,9 @@ describe('consolidated navigation', () => {
   it('organizes large departments into scannable route categories', () => {
     const sections = (group) => NAV.find((entry) => entry.group === group).children.map((section) => section.section);
     expect(sections('Fleet and Transport')).toEqual([
-      'Overview', 'Dispatch & Assignments', 'Fleet Assets', 'Routes & Trip Tracking', 'Fuel & Costs',
-      'Operations & Safety', 'Road Patrol', 'Intelligence & Reports',
+      'Overview', 'Loading & Offloading', 'Cargo Reports', 'Cargo Setup', 'Dispatch & Assignments',
+      'Fleet Assets', 'Routes & Trip Tracking', 'Fuel & Costs', 'Operations & Safety', 'Road Patrol',
+      'Intelligence & Reports',
     ]);
     expect(sections('ICT Operations')).toEqual(['Overview & Support', 'Assets & Inventory', 'Services & Knowledge', 'Reporting']);
     expect(sections('SHEQ')).toEqual(['Overview', 'Safety', 'Fleet Safety', 'Risk & Inspections', 'Assurance', 'Reports & Admin']);
@@ -71,6 +72,14 @@ describe('consolidated navigation', () => {
     const first = (group) => NAV.find((entry) => entry.group === group).children[0].items[0].label;
     expect(first('SHEQ')).toBe('SHEQ Dashboard');
     expect(first('Fleet and Transport')).toBe('Fleet Dashboard');
+  });
+
+  it('places cargo movement navigation immediately after fleet overview', () => {
+    const fleet = NAV.find((entry) => entry.group === 'Fleet and Transport');
+    expect(fleet.children[1].section).toBe('Loading & Offloading');
+    expect(fleet.children[1].items[0].label).toBe('Cargo Dashboard');
+    expect(fleet.children[1].items[0].path).toBe('/fleet/cargo');
+    expect(fleet.children[1].items.every((item) => item.fleetPerm?.startsWith('fleet.cargo.'))).toBe(true);
   });
 
 });

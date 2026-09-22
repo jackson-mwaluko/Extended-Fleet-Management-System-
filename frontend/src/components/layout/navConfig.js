@@ -192,6 +192,23 @@ export const NAV = [
       { label: 'Operations Control Centre', path: '/fleet/control-centre', icon: ViewKanbanIcon, fleetPerm: 'fleet.dashboard.view' },
       { label: 'Operations Control Tower', path: '/fleet/operations-control-tower', icon: InsightsIcon, fleetPerm: 'fleet.controltower.view' },
     ]},
+    { section: 'Loading & Offloading', items: [
+      { label: 'Cargo Dashboard', path: '/fleet/cargo', icon: Inventory2Icon, fleetPerm: 'fleet.cargo.view', exact: true },
+      { label: 'Allocate Shipment', path: '/fleet/cargo/allocate', icon: AssignmentIndIcon, fleetPerm: 'fleet.cargo.allocate' },
+      { label: 'Record Loading', path: '/fleet/cargo/loading', icon: DriveFolderUploadIcon, fleetPerm: 'fleet.cargo.load' },
+      { label: 'Record Offloading', path: '/fleet/cargo/offloading', icon: FactCheckIcon, fleetPerm: 'fleet.cargo.offload' },
+      { label: 'Shipments', path: '/fleet/cargo/shipments', icon: LocalShippingIcon, fleetPerm: 'fleet.cargo.view' },
+    ]},
+    { section: 'Cargo Reports', items: [
+      { label: 'Loading Report', path: '/fleet/cargo/reports/loading', icon: SummarizeIcon, fleetPerm: 'fleet.cargo.report' },
+      { label: 'Offloading Report', path: '/fleet/cargo/reports/offloading', icon: ReceiptLongIcon, fleetPerm: 'fleet.cargo.report' },
+      { label: 'Detention Report', path: '/fleet/cargo/reports/detention', icon: PaidIcon, fleetPerm: 'fleet.cargo.report' },
+      { label: 'Repeat Trucks', path: '/fleet/cargo/reports/repeat-trucks', icon: LocalShippingIcon, fleetPerm: 'fleet.cargo.report' },
+      { label: 'Historical Import', path: '/fleet/cargo/import', icon: DriveFolderUploadIcon, fleetPerm: 'fleet.cargo.import' },
+    ]},
+    { section: 'Cargo Setup', items: [
+      { label: 'Cargo Settings', path: '/fleet/cargo/settings', icon: TuneIcon, fleetPerm: 'fleet.cargo.settings' },
+    ]},
     // The four things done daily — create a trip, assign a driver, assign a
     // TC, hook a truck to a trailer — grouped together and promoted right
     // after the dashboards, instead of split across "Fleet Assets & People"

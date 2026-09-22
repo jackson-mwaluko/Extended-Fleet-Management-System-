@@ -46,7 +46,11 @@ describe('driver authentication and operational role bundles', () => {
       'fleet.driver.trip.update', 'fleet.fuel.request', 'fleet.workshop.issue.create', 'fleet.trip.accept',
     ]));
     expect(FLEET_ROLE_BUNDLES.TRANSPORT_COORDINATOR).toEqual(expect.arrayContaining([
-      'fleet.driver.assign', 'fleet.coordinator.assign', 'fleet.driver.password.reset', 'fleet.tc.trip.update_on_behalf',
+      'fleet.driver.assign', 'fleet.driver.password.reset', 'fleet.tc.trip.update_on_behalf',
+      'fleet.cargo.view', 'fleet.cargo.allocate', 'fleet.cargo.load', 'fleet.cargo.transit', 'fleet.cargo.offload',
+    ]));
+    expect(FLEET_ROLE_BUNDLES.TRANSPORT_MANAGER).toEqual(expect.arrayContaining([
+      'fleet.cargo.close', 'fleet.cargo.rate.override', 'fleet.cargo.master', 'fleet.cargo.import',
     ]));
     // Transport & Operations Managers manage the fleet register (add trucks &
     // trailers, hook, bulk-import) and assign drivers/coordinators/routes…

@@ -1,0 +1,500 @@
+import prisma from '../../config/prisma.js';
+import ApiError from '../../utils/ApiError.js';
+import { assertDriverEligible } from './trip.service.js';
+import { nextTripNumber, nextShipmentNumber } from './reference.js';
+import { resolveRateForTrip } from './cargoRate.service.js';
+import { getFleetCargoSettings } from './cargoSettings.service.js';
+import {
+  computeRevenue, computeVariance, exceedsVarianceThreshold, computeDetention,
+  assertDateNotFuture, assertDateOnOrAfter,
+} from './cargoMoney.js';
+import { normalizeMasterText } from './cargoNormalize.js';
+
+export const CARGO_KIND = 'CARGO_MOVEMENT';
+export const CARGO_RECORD_SOURCE = 'CARGO_MOVEMENT';
+
+export const CARGO_ACTIVE_STATUSES = ['ALLOCATED', 'LOADED', 'IN_TRANSIT'];
+
+export const CARGO_TRANSITIONS = {
+  ALLOCATED: ['LOADED', 'CANCELLED'],
+  LOADED: ['IN_TRANSIT', 'CANCELLED'],
+  IN_TRANSIT: ['OFFLOADED'],
+  OFFLOADED: ['CLOSED'],
+  CLOSED: [],
+  CANCELLED: [],
+};
+
+function assertCargoTrip(trip) {
+  if (!trip || trip.deletedAt) throw ApiError.notFound('Trip not found');
+  if (trip.tripKind !== CARGO_KIND) throw ApiError.badRequest('This operation applies to Cargo Movement shipments only');
+  return trip;
+}
+
+function assertCargoTransition(from, to) {
+  const allowed = CARGO_TRANSITIONS[from] || [];
+  if (!allowed.includes(to)) throw ApiError.badRequest(`Cannot move cargo shipment from ${from} to ${to}`);
+}
+
+async function writeStatusHistory(tx, tripId, fromStatus, toStatus, actorId, reason) {
+  await tx.tripStatusHistory.create({
+    data: { tripId, fromStatus, toStatus, changedById: actorId, reason: reason || null },
+  });
+}
+
+async function lockResources(tx, { vehicleId, trailerId, driverId }) {
+  if (vehicleId) await tx.$executeRaw`SELECT id FROM "Vehicle" WHERE id = ${vehicleId} FOR UPDATE`;
+  if (trailerId) await tx.$executeRaw`SELECT id FROM "Trailer" WHERE id = ${trailerId} FOR UPDATE`;
+  if (driverId) await tx.$executeRaw`SELECT id FROM "DriverProfile" WHERE id = ${driverId} FOR UPDATE`;
+}
+
+async function findCargoConflict(tx, { companyId, vehicleId, trailerId, driverId, excludeTripId }) {
+  const base = {
+    companyId,
+    tripKind: CARGO_KIND,
+    status: { in: CARGO_ACTIVE_STATUSES },
+    deletedAt: null,
+    ...(excludeTripId ? { id: { not: excludeTripId } } : {}),
+  };
+  const select = { id: true, shipmentNumber: true, number: true, status: true, vehicleId: true, trailerId: true, driverId: true };
+
+  if (vehicleId) {
+    const row = await tx.trip.findFirst({ where: { ...base, vehicleId }, select });
+    if (row) return { resource: 'truck', trip: row };
+  }
+  if (trailerId) {
+    const row = await tx.trip.findFirst({ where: { ...base, trailerId }, select });
+    if (row) return { resource: 'trailer', trip: row };
+  }
+  if (driverId) {
+    const row = await tx.trip.findFirst({ where: { ...base, driverId }, select });
+    if (row) return { resource: 'driver', trip: row };
+  }
+  return null;
+}
+
+function conflictError(conflict) {
+  const ref = conflict.trip.shipmentNumber || conflict.trip.number;
+  throw ApiError.conflict(
+    `${conflict.resource} is allocated to active shipment ${ref} (${conflict.trip.status})`,
+    { shipmentNumber: ref, resource: conflict.resource, status: conflict.trip.status },
+  );
+}
+
+async function assertCargoResourcesAvailable(tx, { companyId, vehicleId, trailerId, driverId, excludeTripId }) {
+  if (driverId) await assertDriverEligible(driverId, companyId);
+
+  if (vehicleId) {
+    const v = await tx.vehicle.findUnique({ where: { id: vehicleId } });
+    if (!v || v.deletedAt || !v.isActive) throw ApiError.badRequest('Truck not found or inactive');
+    if (v.companyId !== companyId) throw ApiError.badRequest('Truck belongs to another company');
+  }
+  if (trailerId) {
+    const t = await tx.trailer.findUnique({ where: { id: trailerId } });
+    if (!t || t.deletedAt || !t.isActive) throw ApiError.badRequest('Trailer not found or inactive');
+    if (t.companyId !== companyId) throw ApiError.badRequest('Trailer belongs to another company');
+    if (['UNDER_MAINTENANCE', 'OUT_OF_SERVICE', 'RETIRED'].includes(t.status)) {
+      throw ApiError.badRequest(`Trailer cannot be allocated while status is ${t.status}`);
+    }
+  }
+
+  await lockResources(tx, { vehicleId, trailerId, driverId });
+  const conflict = await findCargoConflict(tx, { companyId, vehicleId, trailerId, driverId, excludeTripId });
+  if (conflict) conflictError(conflict);
+}
+
+function billableQtyForTrip(trip, tonnage) {
+  if (trip.containerSize === 'LOOSE') return tonnage;
+  return trip.billableQuantity ?? 1;
+}
+
+export async function allocateCargoTrip(payload, actor, { canOverrideRate = false } = {}) {
+  const companyId = payload.companyId;
+  const allocationDate = payload.allocationDate ? new Date(payload.allocationDate) : new Date();
+  assertDateNotFuture(allocationDate, 'Allocation date');
+
+  if (payload.containerSize !== 'LOOSE' && !payload.containerNumber) {
+    throw ApiError.badRequest('Container number is required for container shipments');
+  }
+  if (payload.containerSize === 'LOOSE' && payload.containerNumber) {
+    throw ApiError.badRequest('Container number must be empty for loose cargo');
+  }
+
+  const settings = await getFleetCargoSettings(companyId);
+  const [number, shipmentNumber] = await Promise.all([
+    nextTripNumber(),
+    nextShipmentNumber(companyId),
+  ]);
+
+  return prisma.$transaction(async (tx) => {
+    await assertCargoResourcesAvailable(tx, {
+      companyId,
+      vehicleId: payload.vehicleId,
+      trailerId: payload.trailerId,
+      driverId: payload.driverId,
+    });
+
+    const loadingLoc = payload.loadingLocationId
+      ? await tx.location.findUnique({ where: { id: payload.loadingLocationId } })
+      : null;
+    const destLoc = payload.destinationLocationId
+      ? await tx.location.findUnique({ where: { id: payload.destinationLocationId } })
+      : null;
+
+    const draft = {
+      companyId,
+      tripKind: CARGO_KIND,
+      clientId: payload.clientId,
+      cargoTypeId: payload.cargoTypeId,
+      loadingLocationId: payload.loadingLocationId,
+      destinationLocationId: payload.destinationLocationId,
+      containerSize: payload.containerSize,
+      allocationDate,
+      rateBasis: payload.containerSize === 'LOOSE' ? 'PER_TON' : 'PER_CONTAINER',
+      billableQuantity: payload.containerSize === 'LOOSE' ? null : 1,
+      currency: settings.defaultCurrency || 'USD',
+    };
+
+    const rateSnap = await resolveRateForTrip(draft, {
+      overrideRate: payload.rate,
+      overrideReason: payload.rateOverrideReason,
+      actor,
+      canOverride: canOverrideRate,
+    });
+
+    const trip = await tx.trip.create({
+      data: {
+        number,
+        shipmentNumber,
+        companyId,
+        tripKind: CARGO_KIND,
+        status: 'ALLOCATED',
+        clientId: payload.clientId,
+        cargoTypeId: payload.cargoTypeId,
+        loadingLocationId: payload.loadingLocationId,
+        destinationLocationId: payload.destinationLocationId,
+        loadingPoint: loadingLoc ? [loadingLoc.name, loadingLoc.country].filter(Boolean).join(', ') : payload.loadingPointSnapshot || null,
+        offloadingPoint: destLoc ? [destLoc.name, destLoc.country].filter(Boolean).join(', ') : payload.offloadingPointSnapshot || null,
+        vehicleId: payload.vehicleId,
+        trailerId: payload.trailerId,
+        driverId: payload.driverId,
+        direction: payload.direction || null,
+        projectNumber: payload.projectNumber || null,
+        containerSize: payload.containerSize,
+        containerNumber: payload.containerSize === 'LOOSE' ? null : payload.containerNumber,
+        cargoRateId: rateSnap.cargoRateId,
+        rate: rateSnap.rate,
+        rateBasis: rateSnap.rateBasis,
+        rateOverrideReason: rateSnap.rateOverrideReason,
+        billableQuantity: payload.containerSize === 'LOOSE' ? null : 1,
+        currency: rateSnap.currency,
+        subContractor: normalizeMasterText(payload.subContractor),
+        comment: payload.comment || null,
+        allocationDate,
+        createdById: actor.id,
+        updatedById: actor.id,
+      },
+    });
+
+    await writeStatusHistory(tx, trip.id, null, 'ALLOCATED', actor.id, 'Cargo shipment allocated');
+    return trip;
+  });
+}
+
+export async function recordCargoLoading(tripId, payload, actor) {
+  const trip = assertCargoTrip(await prisma.trip.findUnique({ where: { id: tripId } }));
+  assertCargoTransition(trip.status, 'LOADED');
+
+  const loadingDate = assertDateNotFuture(payload.loadingDate || new Date(), 'Loading date');
+  assertDateOnOrAfter(loadingDate, trip.allocationDate, 'Loading date');
+
+  const actualTonnage = payload.actualTonnage != null ? Number(payload.actualTonnage) : null;
+  if (trip.containerSize === 'LOOSE') {
+    if (!Number.isFinite(actualTonnage) || actualTonnage <= 0) throw ApiError.badRequest('Actual tonnage is required for loose cargo');
+  }
+
+  const qty = billableQtyForTrip(trip, actualTonnage);
+  const expectedRevenue = computeRevenue({
+    rate: trip.rate,
+    quantity: qty,
+    rateBasis: trip.rateBasis,
+    containerSize: trip.containerSize,
+  });
+
+  return prisma.$transaction(async (tx) => {
+    const existing = await tx.loadingRecord.findFirst({
+      where: { tripId, recordSource: CARGO_RECORD_SOURCE },
+    });
+    if (existing) throw ApiError.conflict('This shipment already has a cargo loading record');
+
+    const rec = await tx.loadingRecord.create({
+      data: {
+        companyId: trip.companyId,
+        tripId: trip.id,
+        recordSource: CARGO_RECORD_SOURCE,
+        loadedAt: loadingDate,
+        loadedById: actor.id,
+        actualTonnage: actualTonnage ?? null,
+        expectedRevenue,
+        sealNumber: payload.sealNumber || null,
+        remarks: payload.remarks || null,
+        location: trip.loadingPoint,
+      },
+    });
+
+    await tx.trip.update({
+      where: { id: trip.id },
+      data: {
+        status: 'LOADED',
+        loadedTonnes: actualTonnage ?? trip.loadedTonnes,
+        expectedRevenue,
+        billableQuantity: trip.containerSize === 'LOOSE' ? actualTonnage : trip.billableQuantity,
+        updatedById: actor.id,
+      },
+    });
+    await writeStatusHistory(tx, trip.id, trip.status, 'LOADED', actor.id, payload.remarks || 'Cargo loaded');
+    return rec;
+  });
+}
+
+export async function startCargoTransit(tripId, actor, { reason } = {}) {
+  const trip = assertCargoTrip(await prisma.trip.findUnique({ where: { id: tripId } }));
+  assertCargoTransition(trip.status, 'IN_TRANSIT');
+
+  return prisma.$transaction(async (tx) => {
+    const updated = await tx.trip.update({
+      where: { id: trip.id },
+      data: { status: 'IN_TRANSIT', inTransitAt: new Date(), updatedById: actor.id },
+    });
+    await writeStatusHistory(tx, trip.id, trip.status, 'IN_TRANSIT', actor.id, reason || 'Shipment departed');
+    return updated;
+  });
+}
+
+export async function recordCargoOffload(tripId, payload, actor) {
+  const trip = assertCargoTrip(await prisma.trip.findUnique({ where: { id: tripId } }));
+  if (!['LOADED', 'IN_TRANSIT'].includes(trip.status)) {
+    throw ApiError.badRequest('Offloading is only allowed when status is LOADED or IN_TRANSIT');
+  }
+
+  const offloadedDate = assertDateNotFuture(payload.offloadedDate || new Date(), 'Offloaded date');
+  const loadingRec = await prisma.loadingRecord.findFirst({ where: { tripId, recordSource: CARGO_RECORD_SOURCE } });
+  const loadDate = loadingRec?.loadedAt || trip.allocationDate;
+  if (loadDate) assertDateOnOrAfter(offloadedDate, loadDate, 'Offloaded date');
+
+  const deliveredTonnage = payload.deliveredTonnage != null ? Number(payload.deliveredTonnage) : null;
+  if (trip.containerSize === 'LOOSE' && (!Number.isFinite(deliveredTonnage) || deliveredTonnage <= 0)) {
+    throw ApiError.badRequest('Delivered tonnage is required for loose cargo');
+  }
+
+  const loadedTonnage = Number(loadingRec?.actualTonnage ?? trip.loadedTonnes ?? 0);
+  const qty = billableQtyForTrip(trip, deliveredTonnage);
+  const actualRevenue = computeRevenue({
+    rate: trip.rate,
+    quantity: qty,
+    rateBasis: trip.rateBasis,
+    containerSize: trip.containerSize,
+  });
+
+  const settings = await getFleetCargoSettings(trip.companyId);
+  const variance = computeVariance({ loadedTonnage, deliveredTonnage: deliveredTonnage ?? loadedTonnage });
+  const reviewRequired = trip.containerSize === 'LOOSE' && exceedsVarianceThreshold({
+    loadedTonnage,
+    deliveredTonnage,
+    tonnageThreshold: settings.varianceTonnageThreshold,
+    percentThreshold: settings.variancePercentThreshold,
+  });
+
+  const podStatus = payload.podKey ? 'UPLOADED' : 'PENDING';
+
+  return prisma.$transaction(async (tx) => {
+    const existing = await tx.offloadingRecord.findFirst({
+      where: { tripId, recordSource: CARGO_RECORD_SOURCE },
+    });
+    if (existing) throw ApiError.conflict('This shipment already has a cargo offloading record');
+
+    const rec = await tx.offloadingRecord.create({
+      data: {
+        companyId: trip.companyId,
+        tripId: trip.id,
+        recordSource: CARGO_RECORD_SOURCE,
+        offloadedDate,
+        offloadedById: actor.id,
+        offloadingLocationId: payload.offloadingLocationId || trip.destinationLocationId,
+        offloadedTonnes: deliveredTonnage,
+        actualRevenue,
+        varianceTonnage: variance.varianceTonnage,
+        variancePercent: variance.variancePercent,
+        podKey: payload.podKey || null,
+        podStatus,
+        remarks: payload.remarks || null,
+      },
+    });
+
+    await tx.trip.update({
+      where: { id: trip.id },
+      data: {
+        status: 'OFFLOADED',
+        offloadedTonnes: deliveredTonnage,
+        actualRevenue,
+        reviewRequired,
+        reviewReason: reviewRequired ? `Tonnage variance exceeded threshold (${variance.varianceTonnage}t / ${variance.variancePercent}%)` : null,
+        podStatus,
+        updatedById: actor.id,
+      },
+    });
+    await writeStatusHistory(tx, trip.id, trip.status, 'OFFLOADED', actor.id, payload.remarks || 'Cargo offloaded');
+    return rec;
+  });
+}
+
+export async function upsertCargoDetention(tripId, payload, actor) {
+  const trip = assertCargoTrip(await prisma.trip.findUnique({ where: { id: tripId } }));
+  const days = Number(payload.detentionDays);
+  const ratePerDay = Number(payload.ratePerDay);
+  const discountPercent = payload.discountPercent != null ? Number(payload.discountPercent) : 0;
+  if (!Number.isFinite(days) || days < 0) throw ApiError.badRequest('Detention days must be >= 0');
+  if (!Number.isFinite(ratePerDay) || ratePerDay < 0) throw ApiError.badRequest('Rate per day must be >= 0');
+  if (!Number.isFinite(discountPercent) || discountPercent < 0 || discountPercent > 100) {
+    throw ApiError.badRequest('Discount percent must be between 0 and 100');
+  }
+
+  const totals = computeDetention({ detentionDays: days, ratePerDay, discountPercent });
+
+  return prisma.tripDetention.upsert({
+    where: { tripId },
+    create: {
+      companyId: trip.companyId,
+      tripId: trip.id,
+      detentionDays: days,
+      ratePerDay,
+      totalDetention: totals.totalDetention,
+      discountPercent,
+      amountAfterDiscount: totals.amountAfterDiscount,
+      currency: trip.currency || 'USD',
+      remarks: payload.remarks || null,
+      createdById: actor.id,
+    },
+    update: {
+      detentionDays: days,
+      ratePerDay,
+      totalDetention: totals.totalDetention,
+      discountPercent,
+      amountAfterDiscount: totals.amountAfterDiscount,
+      remarks: payload.remarks || null,
+      updatedById: actor.id,
+    },
+  });
+}
+
+export async function closeCargoTrip(tripId, actor, { reason } = {}) {
+  const trip = assertCargoTrip(await prisma.trip.findUnique({ where: { id: tripId } }));
+  assertCargoTransition(trip.status, 'CLOSED');
+
+  return prisma.$transaction(async (tx) => {
+    const updated = await tx.trip.update({
+      where: { id: trip.id },
+      data: { status: 'CLOSED', closedAt: new Date(), closedById: actor.id, updatedById: actor.id },
+    });
+    await writeStatusHistory(tx, trip.id, trip.status, 'CLOSED', actor.id, reason || 'Shipment closed');
+    return updated;
+  });
+}
+
+export async function cancelCargoTrip(tripId, actor, { reason } = {}) {
+  const trip = assertCargoTrip(await prisma.trip.findUnique({ where: { id: tripId } }));
+  if (!['ALLOCATED', 'LOADED'].includes(trip.status)) {
+    throw ApiError.badRequest('Cancellation is only allowed from ALLOCATED or LOADED');
+  }
+  if (!String(reason || '').trim()) throw ApiError.badRequest('Cancellation reason is required');
+
+  return prisma.$transaction(async (tx) => {
+    const updated = await tx.trip.update({
+      where: { id: trip.id },
+      data: {
+        status: 'CANCELLED',
+        cancellationReason: reason.trim(),
+        cancelledAt: new Date(),
+        cancelledById: actor.id,
+        updatedById: actor.id,
+      },
+    });
+    await writeStatusHistory(tx, trip.id, trip.status, 'CANCELLED', actor.id, reason.trim());
+    return updated;
+  });
+}
+
+export async function reassignCargoDriver(tripId, newDriverId, actor, { reason } = {}) {
+  const trip = assertCargoTrip(await prisma.trip.findUnique({ where: { id: tripId } }));
+  if (!['ALLOCATED', 'LOADED', 'IN_TRANSIT'].includes(trip.status)) {
+    throw ApiError.badRequest('Driver can only be changed while shipment is ALLOCATED, LOADED or IN_TRANSIT');
+  }
+  if (!String(reason || '').trim()) throw ApiError.badRequest('A reason is required when changing the driver');
+
+  return prisma.$transaction(async (tx) => {
+    await assertCargoResourcesAvailable(tx, {
+      companyId: trip.companyId,
+      vehicleId: null,
+      trailerId: null,
+      driverId: newDriverId,
+      excludeTripId: trip.id,
+    });
+    const updated = await tx.trip.update({
+      where: { id: trip.id },
+      data: { driverId: newDriverId, updatedById: actor.id },
+    });
+    await auditCargoFieldChange({
+      tripId: trip.id,
+      companyId: trip.companyId,
+      fieldName: 'driverId',
+      oldValue: trip.driverId,
+      newValue: newDriverId,
+      reason: reason.trim(),
+      actorId: actor.id,
+    });
+    return updated;
+  });
+}
+
+export async function auditCargoFieldChange({ tripId, companyId, fieldName, oldValue, newValue, reason, actorId }) {
+  if (!String(reason || '').trim()) throw ApiError.badRequest('A reason is required when editing a closed shipment');
+  return prisma.cargoTripFieldAudit.create({
+    data: {
+      tripId,
+      companyId,
+      fieldName,
+      oldValue: oldValue != null ? String(oldValue) : null,
+      newValue: newValue != null ? String(newValue) : null,
+      reason: reason.trim(),
+      changedById: actorId,
+    },
+  });
+}
+
+export async function uploadCargoPod(tripId, { podKey }, actor) {
+  const trip = assertCargoTrip(await prisma.trip.findUnique({ where: { id: tripId } }));
+  const rec = await prisma.offloadingRecord.findFirst({ where: { tripId, recordSource: CARGO_RECORD_SOURCE } });
+  if (!rec) throw ApiError.badRequest('Record offloading before uploading POD');
+
+  const prev = rec.podKey;
+  await prisma.$transaction(async (tx) => {
+    await tx.offloadingRecord.update({
+      where: { id: rec.id },
+      data: { podKey, podStatus: podKey ? 'UPLOADED' : 'PENDING' },
+    });
+    await tx.trip.update({ where: { id: trip.id }, data: { podStatus: podKey ? 'UPLOADED' : 'PENDING', updatedById: actor.id } });
+    if (prev !== podKey) {
+      await tx.cargoTripFieldAudit.create({
+        data: {
+          companyId: trip.companyId,
+          tripId: trip.id,
+          fieldName: 'podKey',
+          oldValue: prev,
+          newValue: podKey,
+          reason: podKey ? 'POD uploaded' : 'POD removed',
+          changedById: actor.id,
+        },
+      });
+    }
+  });
+  return { podStatus: podKey ? 'UPLOADED' : 'PENDING' };
+}
