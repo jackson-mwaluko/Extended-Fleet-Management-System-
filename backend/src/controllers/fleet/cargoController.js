@@ -2,7 +2,7 @@ import prisma from '../../config/prisma.js';
 import asyncHandler from '../../utils/asyncHandler.js';
 import ApiError from '../../utils/ApiError.js';
 import { logActivity } from '../../utils/activity.js';
-import { fleetScopeWhere, canAccessFleetCompany, hasFleetPermission } from '../../utils/fleetAccess.js';
+import { fleetScopeWhere, fleetPermissionScopeWhere, canAccessFleetCompany, hasFleetPermission } from '../../utils/fleetAccess.js';
 import { resolveWriteCompanyId } from '../../utils/companyScope.js';
 import {
   CARGO_KIND, CARGO_ACTIVE_STATUSES, allocateCargoTrip, recordCargoLoading,
@@ -79,6 +79,14 @@ async function loadCargoShipment(req, id) {
   });
   if (!trip) throw ApiError.notFound('Cargo shipment not found');
   await guardCompany(req, trip.companyId);
+  const canViewAll = await hasFleetPermission(req.user, 'fleet.cargo.view', trip.companyId);
+  const canLoad = trip.status === 'ALLOCATED'
+    && await hasFleetPermission(req.user, 'fleet.cargo.loading.all', trip.companyId);
+  const canOffload = ['LOADED', 'IN_TRANSIT', 'OFFLOADED'].includes(trip.status)
+    && await hasFleetPermission(req.user, 'fleet.cargo.offloading.all', trip.companyId);
+  if (!canViewAll && !canLoad && !canOffload) {
+    throw ApiError.forbidden('This shipment is outside your assigned cargo duty');
+  }
   return enrichCargoShipment(trip);
 }
 
@@ -122,8 +130,8 @@ async function applySearchFilter(baseWhere, search, scope) {
   return { AND: [baseWhere, { OR: or }] };
 }
 
-function buildListWhere(req, q) {
-  const scope = fleetScopeWhere(req.user, req.actingCompanyId);
+async function buildListWhere(req, q) {
+  const scope = await fleetScopeWhere(req.user, req.actingCompanyId);
   const where = { ...scope, tripKind: CARGO_KIND, deletedAt: null };
   if (q.clientId) where.clientId = q.clientId;
   if (q.cargoTypeId) where.cargoTypeId = q.cargoTypeId;
@@ -149,8 +157,28 @@ function buildListWhere(req, q) {
 
 export const listShipments = asyncHandler(async (req, res) => {
   const q = req.query;
-  let where = buildListWhere(req, q);
-  if (q.search) where = await applySearchFilter(where, q.search, fleetScopeWhere(req.user, req.actingCompanyId));
+  let where = await buildListWhere(req, q);
+  const [viewScope, loadingScope, offloadingScope] = await Promise.all([
+    fleetPermissionScopeWhere(req.user, 'fleet.cargo.view', req.actingCompanyId),
+    fleetPermissionScopeWhere(req.user, 'fleet.cargo.loading.all', req.actingCompanyId),
+    fleetPermissionScopeWhere(req.user, 'fleet.cargo.offloading.all', req.actingCompanyId),
+  ]);
+  where = {
+    AND: [
+      where,
+      {
+        OR: [
+          viewScope,
+          { AND: [loadingScope, { status: 'ALLOCATED' }] },
+          { AND: [offloadingScope, { status: { in: ['LOADED', 'IN_TRANSIT', 'OFFLOADED'] } }] },
+        ],
+      },
+    ],
+  };
+  if (q.search) {
+    const scope = await fleetScopeWhere(req.user, req.actingCompanyId);
+    where = await applySearchFilter(where, q.search, scope);
+  }
   const page = q.page || 1;
   const limit = q.limit || 50;
   const [total, rows] = await Promise.all([

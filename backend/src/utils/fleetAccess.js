@@ -11,6 +11,15 @@ const now = () => new Date();
 // (driver bank details, live GPS, disciplinary/investigation records).
 const isSuper = (user) => user?.role === 'SUPER_ADMIN';
 const mandatoryFor = async (user) => new Set(await mandatoryEffectivePermissionsForRole(user?.role));
+const CARGO_DUTY_LEGACY_PERMISSION = {
+  'fleet.cargo.loading.all': 'fleet.cargo.load',
+  'fleet.cargo.offloading.all': 'fleet.cargo.offload',
+};
+const LEGACY_CARGO_MANAGER_ROLES = new Set(['TRANSPORT_MANAGER', 'OPERATIONS_MANAGER']);
+const equivalentPermissions = (user, permission) => {
+  const legacy = LEGACY_CARGO_MANAGER_ROLES.has(user?.role) ? CARGO_DUTY_LEGACY_PERMISSION[permission] : null;
+  return legacy ? [permission, legacy] : [permission];
+};
 
 const activeGrantWhere = (userId, permission) => ({
   userId, permission, isActive: true,
@@ -31,7 +40,11 @@ export async function hasFleetPermission(user, permission, companyId = null) {
     return ids === 'ALL' || ids.includes(companyId);
   }
 
-  const grants = await prisma.fleetAccessGrant.findMany({ where: activeGrantWhere(user.id, permission), select: { companyId: true } });
+  const equivalents = equivalentPermissions(user, permission);
+  const grants = await prisma.fleetAccessGrant.findMany({
+    where: { ...activeGrantWhere(user.id, permission), permission: { in: equivalents } },
+    select: { companyId: true },
+  });
   if (!grants.length) return false;
   if (companyId == null) return true;
   return grants.some((g) => g.companyId == null || g.companyId === companyId);
@@ -46,6 +59,10 @@ export async function fleetPermissionsForUser(user, companyId = null) {
   });
   const keys = new Set(await mandatoryEffectivePermissionsForRole(user.role));
   for (const g of grants) if (companyId == null || g.companyId == null || g.companyId === companyId) keys.add(g.permission);
+  if (LEGACY_CARGO_MANAGER_ROLES.has(user.role)) {
+    if (keys.has('fleet.cargo.load')) keys.add('fleet.cargo.loading.all');
+    if (keys.has('fleet.cargo.offload')) keys.add('fleet.cargo.offloading.all');
+  }
   return Array.from(keys);
 }
 
@@ -97,6 +114,34 @@ export async function fleetScopeWhere(user, actingCompanyId = null, field = 'com
   return { [field]: { in: allowed } };
 }
 
+// Prisma where-fragment for the companies on which one particular permission
+// is effective. This is intentionally narrower than fleetScopeWhere: a user may
+// have unrelated Fleet access in company B but a loading duty only in company A.
+export async function fleetPermissionScopeWhere(user, permission, actingCompanyId = null, field = 'companyId') {
+  if (!user || !isFleetPermission(permission)) return { [field]: '__none__' };
+  if (isSuper(user) || (await mandatoryFor(user)).has(permission)) {
+    return fleetScopeWhere(user, actingCompanyId, field);
+  }
+
+  const grants = await prisma.fleetAccessGrant.findMany({
+    where: { ...activeGrantWhere(user.id, permission), permission: { in: equivalentPermissions(user, permission) } },
+    select: { companyId: true },
+  });
+  if (!grants.length) return { [field]: '__none__' };
+
+  const groupWide = grants.some((grant) => grant.companyId == null);
+  if (actingCompanyId) {
+    const allowed = groupWide || grants.some((grant) => grant.companyId === actingCompanyId);
+    return { [field]: allowed ? actingCompanyId : '__none__' };
+  }
+  if (groupWide) {
+    const active = await activeCompanyIds();
+    return { [field]: active.length ? { in: active } : '__none__' };
+  }
+  const ids = [...new Set(grants.map((grant) => grant.companyId).filter(Boolean))];
+  return { [field]: ids.length ? { in: ids } : '__none__' };
+}
+
 export async function canAccessFleetCompany(user, companyId) {
   const ids = await accessibleFleetCompanyIds(user);
   return ids === 'ALL' || ids.includes(companyId);
@@ -117,5 +162,5 @@ export function maskDoc(value) {
 
 export default {
   hasFleetPermission, fleetPermissionsForUser, accessibleFleetCompanyIds,
-  fleetScopeWhere, canAccessFleetCompany, maskPhone, maskDoc,
+  fleetScopeWhere, fleetPermissionScopeWhere, canAccessFleetCompany, maskPhone, maskDoc,
 };

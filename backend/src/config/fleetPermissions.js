@@ -62,6 +62,8 @@ export const FLEET_PERMISSIONS = [
 
   // Cargo Movement / Loading & Offloading module
   { key: 'fleet.cargo.view', category: 'Cargo Movement', description: 'View cargo shipments, dashboard and lists' },
+  { key: 'fleet.cargo.loading.all', category: 'Cargo Movement', description: 'Loading duty: view and record loading for every company truck' },
+  { key: 'fleet.cargo.offloading.all', category: 'Cargo Movement', description: 'Offloading duty: view and record offloading for every company truck' },
   { key: 'fleet.cargo.allocate', category: 'Cargo Movement', description: 'Allocate cargo shipments (truck, trailer, driver)' },
   { key: 'fleet.cargo.load', category: 'Cargo Movement', description: 'Record cargo loading' },
   { key: 'fleet.cargo.transit', category: 'Cargo Movement', description: 'Start cargo shipment transit' },
@@ -168,7 +170,7 @@ export const FLEET_ROLE_BUNDLES = {
     'fleet.driver.view', 'fleet.driver.assign', 'fleet.coordinator.assign', 'fleet.driver.password.reset', 'fleet.driver.operational.manage', 'fleet.qr.manage',
     'fleet.handover.view', 'fleet.handover.create', 'fleet.handover.manage',
     'fleet.trip.view', 'fleet.trip.create', 'fleet.trip.assign', 'fleet.trip.approve', 'fleet.trip.offer', 'fleet.route.view', 'fleet.route.manage', 'fleet.route.overstay.manage',
-    'fleet.cargo.view', 'fleet.cargo.allocate', 'fleet.cargo.load', 'fleet.cargo.transit', 'fleet.cargo.offload', 'fleet.cargo.detention', 'fleet.cargo.close', 'fleet.cargo.cancel', 'fleet.cargo.rate.override', 'fleet.cargo.edit.closed', 'fleet.cargo.pod', 'fleet.cargo.report', 'fleet.cargo.export', 'fleet.cargo.import', 'fleet.cargo.master', 'fleet.cargo.settings',
+    'fleet.cargo.view', 'fleet.cargo.loading.all', 'fleet.cargo.offloading.all', 'fleet.cargo.allocate', 'fleet.cargo.load', 'fleet.cargo.transit', 'fleet.cargo.offload', 'fleet.cargo.detention', 'fleet.cargo.close', 'fleet.cargo.cancel', 'fleet.cargo.rate.override', 'fleet.cargo.edit.closed', 'fleet.cargo.pod', 'fleet.cargo.report', 'fleet.cargo.export', 'fleet.cargo.import', 'fleet.cargo.master', 'fleet.cargo.settings',
     'fleet.fuel.request', 'fleet.fuel.allocate', 'fleet.fuel.approve',
     'fleet.trip.update', 'fleet.trip.cancel', 'fleet.trip.complete', 'fleet.safety.override', 'fleet.compliance.view', 'fleet.compliance.awareness.view',
     'fleet.mileage.review', 'fleet.expense.review',
@@ -183,7 +185,7 @@ export const FLEET_ROLE_BUNDLES = {
     'fleet.handover.view', 'fleet.handover.create', 'fleet.handover.respond',
     'fleet.trip.view', 'fleet.route.view', 'fleet.route.overstay.manage', 'fleet.trip.create', 'fleet.trip.assign', 'fleet.trip.offer', 'fleet.trip.update', 'fleet.trip.cancel', 'fleet.trip.complete',
     'fleet.fuel.request', 'fleet.fuel.allocate',
-    'fleet.loading.record', 'fleet.offloading.record', 'fleet.cargo.view', 'fleet.cargo.allocate', 'fleet.cargo.load', 'fleet.cargo.transit', 'fleet.cargo.offload', 'fleet.cargo.detention', 'fleet.cargo.pod', 'fleet.cargo.report', 'fleet.compliance.awareness.view', 'fleet.tc.trip.update', 'fleet.tc.trip.update_on_behalf',
+    'fleet.loading.record', 'fleet.offloading.record', 'fleet.compliance.awareness.view', 'fleet.tc.trip.update', 'fleet.tc.trip.update_on_behalf',
     'fleet.fine.create', 'fleet.compliance.review', 'fleet.logbook.view', 'fleet.logbook.verify',
     'fleet.message.view', 'fleet.message.send', 'fleet.geofence.manage', 'fleet.analytics.view', 'fleet.report.view', 'fleet.report.export',
     'fleet.readiness.view', 'fleet.readiness.manage', 'fleet.technology.view',
@@ -199,7 +201,7 @@ export const FLEET_ROLE_BUNDLES = {
     'fleet.driver.view', 'fleet.driver.assign', 'fleet.coordinator.assign', 'fleet.driver.password.reset', 'fleet.driver.operational.manage',
     'fleet.trip.view', 'fleet.trip.create', 'fleet.trip.assign', 'fleet.trip.approve', 'fleet.trip.offer', 'fleet.trip.update', 'fleet.trip.cancel', 'fleet.trip.complete',
     'fleet.route.view', 'fleet.route.manage', 'fleet.route.overstay.manage', 'fleet.loading.record', 'fleet.offloading.record',
-    'fleet.cargo.view', 'fleet.cargo.allocate', 'fleet.cargo.load', 'fleet.cargo.transit', 'fleet.cargo.offload', 'fleet.cargo.detention', 'fleet.cargo.close', 'fleet.cargo.cancel', 'fleet.cargo.rate.override', 'fleet.cargo.edit.closed', 'fleet.cargo.pod', 'fleet.cargo.report', 'fleet.cargo.export', 'fleet.cargo.import', 'fleet.cargo.master', 'fleet.cargo.settings',
+    'fleet.cargo.view', 'fleet.cargo.loading.all', 'fleet.cargo.offloading.all', 'fleet.cargo.allocate', 'fleet.cargo.load', 'fleet.cargo.transit', 'fleet.cargo.offload', 'fleet.cargo.detention', 'fleet.cargo.close', 'fleet.cargo.cancel', 'fleet.cargo.rate.override', 'fleet.cargo.edit.closed', 'fleet.cargo.pod', 'fleet.cargo.report', 'fleet.cargo.export', 'fleet.cargo.import', 'fleet.cargo.master', 'fleet.cargo.settings',
     'fleet.fuel.request', 'fleet.fuel.allocate', 'fleet.fuel.approve', 'fleet.mileage.review', 'fleet.expense.review',
     'fleet.fine.create', 'fleet.fine.review', 'fleet.fine.manage',
     'fleet.compliance.review', 'fleet.compliance.close', 'fleet.compliance.reopen', 'fleet.safetyrules.manage', 'fleet.logbook.view', 'fleet.logbook.verify', 'fleet.logbook.authorize',
@@ -234,6 +236,11 @@ export const FLEET_ROLE_BUNDLES = {
   GENERAL_MANAGER: ['fleet.dashboard.view', 'fleet.report.view', 'fleet.fine.approve', 'fleet.readiness.view'],
   GCEO: ['fleet.dashboard.view', 'fleet.report.view', 'fleet.fine.approve', 'fleet.readiness.view'],
   GCFO: ['fleet.dashboard.view', 'fleet.report.view', 'fleet.fine.approve', 'fleet.readiness.view'],
+  // Person-level operational duties. These deliberately do not include the
+  // general cargo dashboard, allocation, reports or master-data administration.
+  // They expose only the matching all-company workflow queue and action.
+  LOADING_OFFICER: ['fleet.cargo.loading.all'],
+  OFFLOADING_OFFICER: ['fleet.cargo.offloading.all'],
   FLEET_ADMINISTRATOR: [
     'fleet.dashboard.view', 'fleet.myfleet.view', 'fleet.vehicle.view', 'fleet.vehicle.create', 'fleet.vehicle.update', 'fleet.vehicle.retire', 'fleet.vehicle.operational.manage', 'fleet.vehicle.odometer.update',
     'fleet.trailer.view', 'fleet.trailer.create', 'fleet.trailer.update', 'fleet.trailer.assign', 'fleet.driver.view', 'fleet.driver.manage', 'fleet.driver.assign', 'fleet.driver.operational.manage', 'fleet.coordinator.assign', 'fleet.driver.password.reset',

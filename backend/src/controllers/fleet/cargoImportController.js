@@ -31,6 +31,74 @@ function parseExcludeRows(req) {
   }
 }
 
+function wantsProgressStream(req) {
+  return String(req.get('Accept') || '').includes('application/x-ndjson');
+}
+
+function startProgressStream(res) {
+  res.setHeader('Content-Type', 'application/x-ndjson');
+  res.setHeader('Cache-Control', 'no-cache, no-transform');
+  res.setHeader('X-Accel-Buffering', 'no');
+  res.flushHeaders?.();
+  return (event) => {
+    try { res.write(`${JSON.stringify(event)}\n`); } catch { /* client disconnected; import continues */ }
+  };
+}
+
+async function executeImport(req, res, dryRun) {
+  const kind = parseKind(req.params.kind);
+  const companyId = await requireCompany(req);
+  if (!req.file?.buffer) throw ApiError.badRequest('Upload an Excel file (.xlsx)');
+
+  if (!wantsProgressStream(req)) {
+    return runCargoImport({
+      buffer: req.file.buffer,
+      kind,
+      companyId,
+      actor: req.user,
+      dryRun,
+      excludeRows: dryRun ? new Set() : parseExcludeRows(req),
+      fileName: req.file.originalname,
+    });
+  }
+
+  const send = startProgressStream(res);
+  send({ type: 'start', phase: 'uploading', processed: 0, total: 0 });
+  try {
+    const data = await runCargoImport({
+      buffer: req.file.buffer,
+      kind,
+      companyId,
+      actor: req.user,
+      dryRun,
+      excludeRows: dryRun ? new Set() : parseExcludeRows(req),
+      fileName: req.file.originalname,
+      onProgress: (event) => send({ type: 'progress', ...event }),
+    });
+    if (!dryRun) {
+      await logActivity({
+        userId: req.user.id,
+        action: 'CARGO_IMPORT',
+        entity: 'CargoImportBatch',
+        entityId: data.batchId,
+        metadata: { kind, ...data },
+        ipAddress: req.ip,
+      });
+    }
+    send({ type: 'done', data });
+    res.end();
+    return null;
+  } catch (error) {
+    // Headers have already been sent, so return the failure as the final NDJSON
+    // event. Also retain the real stack in backend logs.
+    // eslint-disable-next-line no-console
+    console.error(`[${req.method} ${req.originalUrl}]`, error);
+    send({ type: 'error', message: error.message || 'Import failed' });
+    res.end();
+    return null;
+  }
+}
+
 export const importTemplate = asyncHandler(async (req, res) => {
   const kind = parseKind(req.params.kind);
   const spec = cargoImportSpec(kind);
@@ -50,36 +118,13 @@ export const importTemplate = asyncHandler(async (req, res) => {
 });
 
 export const previewImport = asyncHandler(async (req, res) => {
-  const kind = parseKind(req.params.kind);
-  const companyId = await requireCompany(req);
-  if (!req.file?.buffer) throw ApiError.badRequest('Upload an Excel file (.xlsx)');
-
-  const data = await runCargoImport({
-    buffer: req.file.buffer,
-    kind,
-    companyId,
-    actor: req.user,
-    dryRun: true,
-    fileName: req.file.originalname,
-  });
-
-  res.json({ success: true, data });
+  const data = await executeImport(req, res, true);
+  if (data) res.json({ success: true, data });
 });
 
 export const commitImport = asyncHandler(async (req, res) => {
-  const kind = parseKind(req.params.kind);
-  const companyId = await requireCompany(req);
-  if (!req.file?.buffer) throw ApiError.badRequest('Upload an Excel file (.xlsx)');
-
-  const data = await runCargoImport({
-    buffer: req.file.buffer,
-    kind,
-    companyId,
-    actor: req.user,
-    dryRun: false,
-    excludeRows: parseExcludeRows(req),
-    fileName: req.file.originalname,
-  });
+  const data = await executeImport(req, res, false);
+  if (!data) return;
 
   await logActivity({
     userId: req.user.id,

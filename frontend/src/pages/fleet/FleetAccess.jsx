@@ -12,6 +12,11 @@ import { pretty } from './_shared.js';
 import { pageSx } from './_ui.jsx';
 import { SettingsSection, settingsPageSx, settingsTableSx, settingsPanelGrey } from '../settings/_ui.jsx';
 
+const SPECIAL_CARGO_DUTIES = {
+  LOADING_OFFICER: 'Can see every allocated truck in the selected company and record loading.',
+  OFFLOADING_OFFICER: 'Can see every loaded or in-transit truck in the selected company and record offloading.',
+};
+
 export default function FleetAccess({ embedded = false } = {}) {
   const { toast } = useToast();
   const [catalog, setCatalog] = useState({ permissions: [], bundles: {} });
@@ -50,6 +55,11 @@ export default function FleetAccess({ embedded = false } = {}) {
   }, [loadUsers]);
 
   const selectedUser = useMemo(() => users.find((u) => u.id === form.userId) || null, [users, form.userId]);
+  const bundleNames = useMemo(() => {
+    const names = Object.keys(catalog.bundles || {});
+    const special = Object.keys(SPECIAL_CARGO_DUTIES).filter((name) => names.includes(name));
+    return [...special, ...names.filter((name) => !special.includes(name))];
+  }, [catalog.bundles]);
 
   const activeGrants = grants.filter((g) => g.isActive);
 
@@ -80,7 +90,7 @@ export default function FleetAccess({ embedded = false } = {}) {
 
       <Grid container spacing={2.5}>
         <Grid item xs={12} md={5}>
-          <SettingsSection title="Assign role bundle" subtitle="Grant fleet permissions by bundle. Blank company = group-wide." icon={VpnKeyIcon} dense>
+          <SettingsSection title="Assign role or cargo duty" subtitle="Choose a person, what they may do, and the company scope." icon={VpnKeyIcon} dense>
             <Stack spacing={2}>
               <SearchableUserSelect
                 users={users}
@@ -95,12 +105,19 @@ export default function FleetAccess({ embedded = false } = {}) {
                 placeholder="Search by name, email, role, or company…"
                 helperText="Type to search — matches name, email, job title, and company"
               />
-              <TextField select size="small" label="Role bundle" value={form.bundle} onChange={(e) => setForm((f) => ({ ...f, bundle: e.target.value }))}>
+              <TextField select size="small" label="Role or special duty" value={form.bundle} onChange={(e) => setForm((f) => ({ ...f, bundle: e.target.value }))}>
                 <MenuItem value="">— Select bundle —</MenuItem>
-                {Object.keys(catalog.bundles || {}).map((b) => (
-                  <MenuItem key={b} value={b}>{pretty(b)} ({catalog.bundles[b].length} permissions)</MenuItem>
+                {bundleNames.map((b) => (
+                  <MenuItem key={b} value={b}>
+                    {pretty(b)}{SPECIAL_CARGO_DUTIES[b] ? ' — all company trucks' : ` (${catalog.bundles[b].length} permissions)`}
+                  </MenuItem>
                 ))}
               </TextField>
+              {SPECIAL_CARGO_DUTIES[form.bundle] && (
+                <Alert severity="info" sx={{ borderRadius: 2.5 }}>
+                  {SPECIAL_CARGO_DUTIES[form.bundle]} This works even when the person is a Transport Coordinator.
+                </Alert>
+              )}
               <TextField select size="small" label="Company scope" value={form.companyId} onChange={(e) => setForm((f) => ({ ...f, companyId: e.target.value }))}>
                 <MenuItem value="">All companies (group)</MenuItem>
                 {companies.map((c) => <MenuItem key={c.id} value={c.id}>{c.name}</MenuItem>)}

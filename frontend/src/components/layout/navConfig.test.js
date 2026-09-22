@@ -80,6 +80,8 @@ describe('consolidated navigation', () => {
     expect(fleet.children[1].items[0].label).toBe('Cargo Dashboard');
     expect(fleet.children[1].items[0].path).toBe('/fleet/cargo');
     expect(fleet.children[1].items.every((item) => item.fleetPerm?.startsWith('fleet.cargo.'))).toBe(true);
+    expect(fleet.children[1].items.find((item) => item.path === '/fleet/cargo/loading').fleetPerm).toBe('fleet.cargo.loading.all');
+    expect(fleet.children[1].items.find((item) => item.path === '/fleet/cargo/offloading').fleetPerm).toBe('fleet.cargo.offloading.all');
   });
 
 });

@@ -17,15 +17,15 @@ import { annotateImportPreview, buildTruckActivityIndex } from './cargoTruckFreq
 /** Loading import columns — truck → driver → trip → cargo → dates → financials. */
 export const CARGO_LOADING_IMPORT_SPEC = [
   { key: 'truckRegistration', header: 'Truck', required: true, width: 14, aliases: ['Horse No.', 'Horse No', 'Truck Registration'], example: 'T123ABC' },
-  { key: 'trailerRegistration', header: 'Trailer', required: true, width: 14, aliases: ['Trailer No.', 'Trailer Registration'], example: 'TRL101AA' },
-  { key: 'driverName', header: 'Driver Name', required: true, aliases: ['Driver'], example: 'JOHN MUSHI', width: 18 },
+  { key: 'trailerRegistration', header: 'Trailer', width: 14, aliases: ['Trailer No.', 'Trailer Registration'], example: 'TRL101AA' },
+  { key: 'driverName', header: 'Driver Name', aliases: ['Driver'], example: 'JOHN MUSHI', width: 18 },
   { key: 'direction', header: 'Direction', example: 'NB', width: 10, aliases: ['NB/SB'] },
-  { key: 'client', header: 'Client', required: true, aliases: ['Customer', 'Client Name'], example: 'INSIGHT FREIGHT', width: 22 },
-  { key: 'cargoType', header: 'Cargo Description', required: true, aliases: ['Cargo Type', 'Cargo'], example: 'COAL', width: 18 },
-  { key: 'loadingPoint', header: 'Loading Point', required: true, example: 'NDOLA, ZAMBIA', width: 20 },
-  { key: 'destination', header: 'Destination', required: true, example: 'DAR ES SALAAM', width: 20 },
+  { key: 'client', header: 'Client', aliases: ['Customer', 'Client Name'], example: 'INSIGHT FREIGHT', width: 22 },
+  { key: 'cargoType', header: 'Cargo Description', aliases: ['Cargo Type', 'Cargo'], example: 'COAL', width: 18 },
+  { key: 'loadingPoint', header: 'Loading Point', example: 'NDOLA, ZAMBIA', width: 20 },
+  { key: 'destination', header: 'Destination', example: 'DAR ES SALAAM', width: 20 },
   { key: 'containerNumber', header: 'Container Number', example: 'MSCU1234567', width: 16 },
-  { key: 'containerSize', header: 'Container Size', required: true, example: 'LOOSE', width: 14 },
+  { key: 'containerSize', header: 'Container Size', example: 'LOOSE', width: 14 },
   { key: 'allocationDate', header: 'Allocation Date', example: '2026-08-30', width: 14 },
   { key: 'loadingDate', header: 'Loading Date', required: true, example: '2026-09-01', width: 14 },
   { key: 'actualTonnage', header: 'Tonnage (Ton)', aliases: ['Loaded Tonnage', 'Tonnage'], example: 32, width: 12 },
@@ -60,6 +60,11 @@ const SPECS = {
 };
 
 const norm = (s) => String(s || '').trim().toUpperCase();
+const PERSISTED_MATCH_STATUSES = new Set(['AUTO', 'ALIAS', 'UNMATCHED', 'AMBIGUOUS', 'INVALID']);
+
+export function persistedCargoMatchStatus(...statuses) {
+  return statuses.find((status) => PERSISTED_MATCH_STATUSES.has(status)) || 'AUTO';
+}
 
 function cargoLabel(row) {
   return row.cargoDescription || row.cargoType;
@@ -89,6 +94,31 @@ function parseContainerSize(v) {
   if (['C40', '40', '40FT'].includes(s)) return 'C40';
   if (['LOOSE', 'BULK', 'TON'].includes(s)) return 'LOOSE';
   return s;
+}
+
+function parseOptionalNumber(v) {
+  if (v == null || v === '') return null;
+  const parsed = Number(v);
+  return Number.isFinite(parsed) ? parsed : null;
+}
+
+export function inferHistoricalContainerSize(row) {
+  const parsed = parseContainerSize(row?.containerSize);
+  if (['C20', 'C40', 'LOOSE'].includes(parsed)) return { value: parsed, warning: null };
+  if (row?.containerNumber) {
+    return {
+      value: null,
+      warning: parsed
+        ? `Container size "${row.containerSize}" is not recognised and will be left blank`
+        : 'Container size is missing and will be left blank; the container number will still be imported',
+    };
+  }
+  return {
+    value: 'LOOSE',
+    warning: parsed
+      ? `Container size "${row.containerSize}" is not recognised; treated as LOOSE because no container number is present`
+      : 'Container size is missing; treated as LOOSE because no container number is present',
+  };
 }
 
 async function loadMasterMaps(companyId) {
@@ -170,22 +200,35 @@ async function evaluateLoadingRow(row, maps, companyId) {
   const trailer = matchRegistration(row.trailerRegistration, maps.trailerByReg, 'Trailer');
   const driver = matchDriver(row.driverName, maps);
 
-  const containerSize = parseContainerSize(row.containerSize);
+  const inferredContainer = inferHistoricalContainerSize(row);
+  const containerSize = inferredContainer.value;
   const loadingDate = parseDateValue(row.loadingDate);
   const allocationDate = parseDateValue(row.allocationDate) || loadingDate;
+  const direction = norm(row.direction);
+  const actualTonnage = parseOptionalNumber(row.actualTonnage);
+  const rate = parseOptionalNumber(row.rate);
+  const expectedRevenue = parseOptionalNumber(row.revenue);
 
-  const issues = [client, cargo, loading, dest, truck, trailer, driver]
-    .filter((x) => x.status === 'INVALID' || x.status === 'UNMATCHED' || x.status === 'AMBIGUOUS');
+  const blockingIssues = [];
+  const warnings = [];
+  const isProblem = (match) => ['INVALID', 'UNMATCHED', 'AMBIGUOUS'].includes(match?.status);
 
-  if (!['C20', 'C40', 'LOOSE'].includes(containerSize)) {
-    issues.push({ status: 'INVALID', message: 'Container size must be C20, C40 or LOOSE' });
+  if (isProblem(truck)) blockingIssues.push(truck);
+  for (const match of [client, cargo, loading, dest, trailer, driver]) {
+    if (isProblem(match)) warnings.push(match.message);
   }
-  if (!loadingDate) issues.push({ status: 'INVALID', message: 'Loading date is invalid' });
-  if (containerSize === 'LOOSE' && !Number(row.actualTonnage)) {
-    issues.push({ status: 'INVALID', message: 'Loaded tonnage is required for LOOSE cargo' });
+  if (inferredContainer.warning) warnings.push(inferredContainer.warning);
+  if (!loadingDate) blockingIssues.push({ status: 'INVALID', message: 'Loading date is invalid' });
+  if (row.allocationDate && !parseDateValue(row.allocationDate)) warnings.push('Allocation date is invalid; loading date will be used');
+  if (direction && !['NB', 'SB'].includes(direction)) warnings.push(`Direction "${row.direction}" is not recognised and will be left blank`);
+  if (row.actualTonnage !== '' && row.actualTonnage != null && actualTonnage == null) warnings.push('Tonnage is not numeric and will be left blank');
+  if (row.rate !== '' && row.rate != null && rate == null) warnings.push('Rate is not numeric and will be left blank');
+  if (row.revenue !== '' && row.revenue != null && expectedRevenue == null) warnings.push('Revenue is not numeric and will be left blank');
+  if (containerSize === 'LOOSE' && !actualTonnage) {
+    warnings.push('Loaded tonnage is missing for LOOSE cargo');
   }
   if (containerSize !== 'LOOSE' && !row.containerNumber) {
-    issues.push({ status: 'INVALID', message: 'Container number is required for container shipments' });
+    warnings.push('Container number is missing for this container shipment');
   }
 
   const shipmentNumber = String(row.shipmentNumber || '').trim();
@@ -196,26 +239,25 @@ async function evaluateLoadingRow(row, maps, companyId) {
       include: { loadingRecords: { where: { recordSource: CARGO_RECORD_SOURCE }, take: 1 } },
     });
     if (existingTrip?.loadingRecords?.length) {
-      issues.push({ status: 'INVALID', message: `Shipment ${shipmentNumber} already has a cargo loading record` });
+      blockingIssues.push({ status: 'INVALID', message: `Shipment ${shipmentNumber} already has a cargo loading record` });
     }
   }
 
-  const worst = issues[0];
-  const matchStatus = worst?.status === 'UNMATCHED' ? 'UNMATCHED'
-    : worst?.status === 'AMBIGUOUS' ? 'AMBIGUOUS'
-      : worst?.status === 'INVALID' ? 'INVALID'
-        : client.status === 'ALIAS' ? 'ALIAS' : 'AUTO';
+  const worst = blockingIssues[0];
+  const warningMatch = [client, cargo, loading, dest, trailer, driver].find(isProblem);
+  const matchStatus = persistedCargoMatchStatus(worst?.status, warningMatch?.status, client.status);
 
-  const ready = !issues.length;
+  const ready = !blockingIssues.length;
+  const status = !ready ? (worst?.status?.toLowerCase() || 'invalid') : warnings.length ? 'warning' : 'ready';
 
   let revenuePreview = '';
   if (ready) {
     if (row.revenue != null && row.revenue !== '') revenuePreview = fmtMoney(row.revenue);
-    else if (row.rate && row.actualTonnage) {
+    else if (rate != null && actualTonnage != null) {
       try {
         revenuePreview = fmtMoney(computeRevenue({
-          rate: Number(row.rate),
-          quantity: Number(row.actualTonnage),
+          rate,
+          quantity: actualTonnage,
           rateBasis: containerSize === 'LOOSE' ? 'PER_TON' : 'PER_CONTAINER',
           containerSize,
         }).toNumber());
@@ -244,31 +286,37 @@ async function evaluateLoadingRow(row, maps, companyId) {
     subContractor: row.subContractor || '',
     comment: row.comment || '',
     shipmentNumber: shipmentNumber || '(auto)',
-    status: ready ? 'ready' : (worst?.status?.toLowerCase() || 'invalid'),
+    status,
     matchStatus,
-    message: ready ? (existingTrip ? 'Will add loading to existing shipment' : 'Will create historical loaded shipment') : (worst?.message || 'Invalid row'),
+    message: !ready
+      ? (worst?.message || 'Invalid row')
+      : warnings.length
+        ? `Will import with warning: ${warnings.join('; ')}`
+        : (existingTrip ? 'Will add loading to existing shipment' : 'Will create historical loaded shipment'),
     include: ready,
     resolved: ready ? {
       existingTripId: existingTrip?.id || null,
-      clientId: client.clientId,
-      cargoTypeId: cargo.id,
-      loadingLocationId: loading.id,
-      destinationLocationId: dest.id,
+      clientId: client.clientId || null,
+      cargoTypeId: cargo.id || null,
+      loadingLocationId: loading.id || null,
+      destinationLocationId: dest.id || null,
       vehicleId: truck.id,
-      trailerId: trailer.id,
-      driverId: driver.id,
+      trailerId: trailer.id || null,
+      driverId: driver.id || null,
       containerSize,
       loadingDate,
       allocationDate,
       shipmentNumber: shipmentNumber || null,
-      actualTonnage: row.actualTonnage ? Number(row.actualTonnage) : null,
+      actualTonnage,
       containerNumber: row.containerNumber || null,
-      direction: row.direction ? norm(row.direction) : null,
+      direction: ['NB', 'SB'].includes(direction) ? direction : null,
       subContractor: row.subContractor || null,
       referenceNumber: row.referenceNumber ? String(row.referenceNumber).trim() : null,
-      rate: row.rate ? Number(row.rate) : null,
-      expectedRevenue: row.revenue ? Number(row.revenue) : null,
+      rate,
+      expectedRevenue,
       comment: row.comment || null,
+      clientName: row.client || null,
+      cargoDescription: cargoLabel(row) || null,
       loadingPoint: row.loadingPoint,
       destination: row.destination,
     } : null,
@@ -404,14 +452,44 @@ async function evaluateOffloadingRow(row, maps, companyId) {
 
 function resolveExpectedRevenue({ rate, quantity, rateBasis, containerSize, override }) {
   if (override != null && override !== '') return money2(override);
+  if (rate == null || rate === '') return null;
   return computeRevenue({ rate, quantity, rateBasis, containerSize });
 }
 
-async function commitLoadingRow(resolved, companyId, actor) {
-  const settings = await getFleetCargoSettings(companyId);
+async function resolveHistoricalRate(draft, resolved, settings, actor) {
+  if (resolved.rate != null) {
+    return resolveRateForTrip(draft, {
+      overrideRate: resolved.rate,
+      overrideReason: 'Historical import override',
+      actor,
+      canOverride: true,
+    });
+  }
 
-  return prisma.$transaction(async (tx) => {
-    if (resolved.existingTripId) {
+  const hasCompleteMasterData = draft.clientId && draft.cargoTypeId
+    && draft.loadingLocationId && draft.destinationLocationId;
+  if (hasCompleteMasterData) {
+    try {
+      return await resolveRateForTrip(draft, { actor });
+    } catch {
+      // Historical rows may pre-date the configured rate card. Preserve the
+      // operational record and leave its rate blank for later review.
+    }
+  }
+
+  return {
+    rate: null,
+    rateBasis: draft.rateBasis,
+    currency: settings.defaultCurrency || 'USD',
+    cargoRateId: null,
+    rateOverrideReason: null,
+    overridden: false,
+  };
+}
+
+async function commitLoadingRow(resolved, companyId, actor, settings) {
+  if (resolved.existingTripId) {
+    return prisma.$transaction(async (tx) => {
       const trip = await tx.trip.findUnique({ where: { id: resolved.existingTripId } });
       const qty = resolved.containerSize === 'LOOSE' ? resolved.actualTonnage : 1;
       const expectedRevenue = resolveExpectedRevenue({
@@ -449,47 +527,47 @@ async function commitLoadingRow(resolved, companyId, actor) {
         data: { tripId: trip.id, fromStatus: trip.status, toStatus: 'LOADED', changedById: actor.id, reason: 'Historical import' },
       });
       return trip;
-    }
+    });
+  }
 
-    const [number, shipmentNumber] = await Promise.all([
-      nextTripNumber(),
-      resolved.shipmentNumber ? Promise.resolve(resolved.shipmentNumber) : nextShipmentNumber(companyId),
-    ]);
+  // Resolve references and rates before opening the write transaction. Keeping
+  // nested global Prisma queries inside an interactive transaction consumed
+  // multiple pool connections per row and made large imports time out.
+  const [number, shipmentNumber] = await Promise.all([
+    nextTripNumber(),
+    resolved.shipmentNumber ? Promise.resolve(resolved.shipmentNumber) : nextShipmentNumber(companyId),
+  ]);
 
+  const draft = {
+    companyId,
+    tripKind: CARGO_KIND,
+    clientId: resolved.clientId,
+    cargoTypeId: resolved.cargoTypeId,
+    loadingLocationId: resolved.loadingLocationId,
+    destinationLocationId: resolved.destinationLocationId,
+    containerSize: resolved.containerSize,
+    allocationDate: resolved.allocationDate,
+    rateBasis: resolved.containerSize === 'LOOSE' ? 'PER_TON' : 'PER_CONTAINER',
+    billableQuantity: resolved.containerSize === 'LOOSE' ? null : 1,
+    currency: settings.defaultCurrency || 'USD',
+  };
+
+  const rateSnap = await resolveHistoricalRate(draft, resolved, settings, actor);
+
+  const qty = resolved.containerSize === 'LOOSE' ? resolved.actualTonnage : 1;
+  const expectedRevenue = resolveExpectedRevenue({
+    rate: rateSnap.rate,
+    quantity: qty,
+    rateBasis: rateSnap.rateBasis,
+    containerSize: resolved.containerSize,
+    override: resolved.expectedRevenue,
+  });
+
+  return prisma.$transaction(async (tx) => {
     if (resolved.shipmentNumber) {
       const dup = await tx.trip.findFirst({ where: { companyId, shipmentNumber, deletedAt: null } });
       if (dup) throw ApiError.conflict(`Shipment number ${shipmentNumber} already exists`);
     }
-
-    const draft = {
-      companyId,
-      tripKind: CARGO_KIND,
-      clientId: resolved.clientId,
-      cargoTypeId: resolved.cargoTypeId,
-      loadingLocationId: resolved.loadingLocationId,
-      destinationLocationId: resolved.destinationLocationId,
-      containerSize: resolved.containerSize,
-      allocationDate: resolved.allocationDate,
-      rateBasis: resolved.containerSize === 'LOOSE' ? 'PER_TON' : 'PER_CONTAINER',
-      billableQuantity: resolved.containerSize === 'LOOSE' ? null : 1,
-      currency: settings.defaultCurrency || 'USD',
-    };
-
-    const rateSnap = await resolveRateForTrip(draft, {
-      overrideRate: resolved.rate,
-      overrideReason: resolved.rate ? 'Historical import override' : null,
-      actor,
-      canOverride: !!resolved.rate,
-    });
-
-    const qty = resolved.containerSize === 'LOOSE' ? resolved.actualTonnage : 1;
-    const expectedRevenue = resolveExpectedRevenue({
-      rate: rateSnap.rate,
-      quantity: qty,
-      rateBasis: rateSnap.rateBasis,
-      containerSize: resolved.containerSize,
-      override: resolved.expectedRevenue,
-    });
 
     const trip = await tx.trip.create({
       data: {
@@ -504,6 +582,7 @@ async function commitLoadingRow(resolved, companyId, actor) {
         destinationLocationId: resolved.destinationLocationId,
         loadingPoint: resolved.loadingPoint,
         offloadingPoint: resolved.destination,
+        cargoDescription: resolved.cargoDescription,
         vehicleId: resolved.vehicleId,
         trailerId: resolved.trailerId,
         driverId: resolved.driverId,
@@ -612,7 +691,7 @@ async function commitOffloadingRow(resolved, companyId, actor) {
 }
 
 export async function runCargoImport({
-  buffer, kind, companyId, actor, dryRun, excludeRows = new Set(), fileName = null,
+  buffer, kind, companyId, actor, dryRun, excludeRows = new Set(), fileName = null, onProgress = null,
 }) {
   const spec = SPECS[kind];
   if (!spec) throw ApiError.badRequest('Import kind must be loading or offloading');
@@ -622,10 +701,16 @@ export async function runCargoImport({
 
   const maps = await loadMasterMaps(companyId);
   const evaluate = kind === 'loading' ? evaluateLoadingRow : evaluateOffloadingRow;
+  const totalWork = dryRun ? rows.length : rows.length * 2;
+  const progress = (phase, processed, phaseProcessed, phaseTotal = rows.length) => {
+    onProgress?.({ phase, processed, total: totalWork, phaseProcessed, phaseTotal });
+  };
 
   const preview = [];
-  for (const row of rows) {
+  progress('validating', 0, 0);
+  for (const [index, row] of rows.entries()) {
     preview.push(await evaluate(row, maps, companyId));
+    progress('validating', index + 1, index + 1);
   }
 
   const truckIndex = await buildTruckActivityIndex(companyId);
@@ -659,7 +744,7 @@ export async function runCargoImport({
           sourceData: p.sourceData,
           matchStatus: p.matchStatus,
           tripId: p.resolved?.tripId || p.resolved?.existingTripId || null,
-          errors: p.status === 'ready' ? null : [{ message: p.message }],
+          errors: p.status === 'ready' || p.status === 'warning' ? null : [{ message: p.message }],
         })),
       },
     },
@@ -667,24 +752,33 @@ export async function runCargoImport({
   });
 
   const results = { batchId: batch.id, created: 0, skipped: 0, errors: [...parseErrors] };
+  const settings = kind === 'loading' ? await getFleetCargoSettings(companyId) : null;
 
-  for (const p of preview) {
-    if (excludeRows.has(p.row)) { results.skipped++; continue; }
+  progress('importing', rows.length, 0);
+  for (const [index, p] of preview.entries()) {
+    if (excludeRows.has(p.row)) {
+      results.skipped++;
+      progress('importing', rows.length + index + 1, index + 1);
+      continue;
+    }
     if ((p.status !== 'ready' && p.status !== 'warning') || !p.resolved) {
       results.skipped++;
       results.errors.push(`Row ${p.row}: ${p.message}`);
+      progress('importing', rows.length + index + 1, index + 1);
       continue;
     }
     try {
-      if (kind === 'loading') await commitLoadingRow(p.resolved, companyId, actor);
+      if (kind === 'loading') await commitLoadingRow(p.resolved, companyId, actor, settings);
       else await commitOffloadingRow(p.resolved, companyId, actor);
       results.created++;
     } catch (e) {
       results.skipped++;
       results.errors.push(`Row ${p.row}: ${e.message || 'Commit failed'}`);
     }
+    progress('importing', rows.length + index + 1, index + 1);
   }
 
+  onProgress?.({ phase: 'finalizing', processed: totalWork, total: totalWork, phaseProcessed: rows.length, phaseTotal: rows.length });
   await prisma.cargoImportBatch.update({
     where: { id: batch.id },
     data: {

@@ -17,6 +17,7 @@ import TimelineIcon from '@mui/icons-material/TimelineOutlined';
 import Inventory2Icon from '@mui/icons-material/Inventory2Outlined';
 import DeleteOutlineIcon from '@mui/icons-material/DeleteOutlineOutlined';
 import { api } from '../../api/client.js';
+import { buildBulkImportSelection, isBulkImportRowSelectable } from '../../utils/bulkImport.js';
 import { EmptyState } from '../../components/common/ui.jsx';
 import { useToast } from '../../context/ToastContext.jsx';
 import { pretty } from '../fleet/_shared.js';
@@ -172,7 +173,7 @@ export default function WorkshopQueue() {
       const form = new FormData(); form.append('file', bulkFile);
       const { data: r } = await api.post('/workshop/jobs/bulk/preview', form, { headers: { 'Content-Type': 'multipart/form-data' }, _silent: true });
       const rows = r.data?.preview || [];
-      const inc = {}; rows.forEach((p) => { inc[p.row] = p.include; });
+      const inc = buildBulkImportSelection(rows);
       setBulkPreview(rows);
       setBulkIncluded(inc);
       setBulkSummary(r.data?.summary || null);
@@ -315,7 +316,7 @@ export default function WorkshopQueue() {
                   <TableBody>
                     {bulkPreview.map((p) => (
                       <TableRow key={p.row} selected={!!bulkIncluded[p.row]} hover>
-                        <TableCell padding="checkbox"><Checkbox size="small" checked={!!bulkIncluded[p.row]} disabled={p.status !== 'ready'} onChange={() => toggleBulkRow(p.row)} /></TableCell>
+                        <TableCell padding="checkbox"><Checkbox size="small" checked={!!bulkIncluded[p.row]} disabled={!isBulkImportRowSelectable(p)} onChange={() => toggleBulkRow(p.row)} /></TableCell>
                         <TableCell>{p.row}</TableCell>
                         <TableCell sx={{ fontWeight: 700 }}>{p.registration || '—'}</TableCell>
                         <TableCell>{p.defect || '—'}</TableCell>

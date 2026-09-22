@@ -37,7 +37,7 @@ const OFFLOADING_COLUMNS = [
 
 const STATUS_META = {
   ready: { label: 'Ready', color: 'success' },
-  warning: { label: 'Repeat truck', color: 'warning' },
+  warning: { label: 'Warning', color: 'warning' },
   auto: { label: 'Matched', color: 'success' },
   alias: { label: 'Client alias', color: 'info' },
   unmatched: { label: 'Unmatched', color: 'warning' },
@@ -84,9 +84,9 @@ export default function CargoImport() {
             statusMeta={STATUS_META}
             resultLabels={{ created: 'shipments created', skipped: 'rows skipped' }}
             helpLines={[
-              'Required: Truck, trailer, driver, client, cargo description, loading point, destination, container size, loading date.',
-              'LOOSE cargo requires tonnage; containers require container number. Revenue and 269 are optional.',
-              'Client names match the register or configured aliases.',
+              'Required: a registered truck and a valid loading date.',
+              'Missing container size is inferred as LOOSE when no container number is present; otherwise it is left blank with a warning.',
+              'Unmatched client, cargo, location, trailer and driver values are imported with warnings for later review.',
               'Repeat trucks (2+ loads in the same month) show as warnings — review before commit.',
             ]}
             onDone={loadBatches}

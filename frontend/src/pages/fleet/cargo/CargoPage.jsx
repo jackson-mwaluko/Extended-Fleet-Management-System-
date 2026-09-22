@@ -28,7 +28,7 @@ const VIEWS = {
   '/fleet/cargo/loading': {
     title: 'Record Loading',
     subtitle: 'Record load against allocated shipments',
-    perm: 'fleet.cargo.load',
+    perm: 'fleet.cargo.loading.all',
     View: () => (
       <CargoWorkflowQueue
         status="ALLOCATED"
@@ -40,7 +40,7 @@ const VIEWS = {
   '/fleet/cargo/offloading': {
     title: 'Record Offloading',
     subtitle: 'Confirm delivery, tonnage and POD status',
-    perm: 'fleet.cargo.offload',
+    perm: 'fleet.cargo.offloading.all',
     View: () => (
       <CargoWorkflowQueue
         status={['LOADED', 'IN_TRANSIT']}

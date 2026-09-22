@@ -11,6 +11,7 @@ import PreviewIcon from '@mui/icons-material/PreviewOutlined';
 import CheckCircleIcon from '@mui/icons-material/CheckCircleOutline';
 import { api, baseURL, getAccessToken, getActingCompany, requestRefresh, setAccessToken } from '../../api/client.js';
 import { useToast } from '../../context/ToastContext.jsx';
+import { buildBulkImportSelection, isBulkImportRowSelectable } from '../../utils/bulkImport.js';
 
 function authHeaders(extra = {}) {
   const headers = { ...extra };
@@ -97,6 +98,7 @@ export default function FleetOpsImport({
   const [open, setOpen] = useState(false);
   const [step, setStep] = useState('upload');
   const [busy, setBusy] = useState(false);
+  const [progress, setProgress] = useState(null);
   const [file, setFile] = useState(null);
   const [preview, setPreview] = useState([]);
   const [parseErrors, setParseErrors] = useState([]);
@@ -119,6 +121,7 @@ export default function FleetOpsImport({
     setSummary(null);
     setIncluded({});
     setResult(null);
+    setProgress(null);
     if (fileRef.current) fileRef.current.value = '';
   };
 
@@ -126,30 +129,68 @@ export default function FleetOpsImport({
 
   const grab = async (url, name) => { try { await downloadBlob(url, name); } catch { toast.error('Download failed'); } };
 
-  const postMultipart = async (url, uploadFile, excludeRows, retried = false) => {
+  const postMultipart = async (url, uploadFile, excludeRows, onProgress, retried = false) => {
     const fd = new FormData();
     fd.append('file', uploadFile);
     if (excludeRows?.length) fd.append('excludeRows', JSON.stringify(excludeRows));
-    const res = await fetch(`${baseURL}${url}`, { method: 'POST', body: fd, headers: authHeaders(), credentials: 'include' });
+    const res = await fetch(`${baseURL}${url}`, {
+      method: 'POST',
+      body: fd,
+      headers: authHeaders({ Accept: 'application/x-ndjson, application/json' }),
+      credentials: 'include',
+    });
     if (res.status === 401 && !retried) {
       const newToken = await requestRefresh();
       setAccessToken(newToken);
-      return postMultipart(url, uploadFile, excludeRows, true);
+      return postMultipart(url, uploadFile, excludeRows, onProgress, true);
     }
-    const body = await res.json().catch(() => ({}));
-    if (!res.ok) throw new Error(body?.message || `Request failed (${res.status})`);
-    return body;
+    const contentType = String(res.headers.get('content-type') || '');
+    if (!contentType.includes('application/x-ndjson')) {
+      const body = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(body?.message || `Request failed (${res.status})`);
+      return body;
+    }
+
+    if (!res.ok) throw new Error(`Request failed (${res.status})`);
+    let finalData = null;
+    let finalError = null;
+    const applyLine = (line) => {
+      if (!line.trim()) return;
+      let event;
+      try { event = JSON.parse(line); } catch { return; }
+      if (event.type === 'start' || event.type === 'progress') onProgress?.(event);
+      else if (event.type === 'done') finalData = event.data;
+      else if (event.type === 'error') finalError = event.message || 'Import failed';
+    };
+    const reader = res.body?.getReader();
+    if (!reader) throw new Error('Progress stream is unavailable in this browser');
+    const decoder = new TextDecoder();
+    let buffer = '';
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      let newline;
+      while ((newline = buffer.indexOf('\n')) >= 0) {
+        applyLine(buffer.slice(0, newline));
+        buffer = buffer.slice(newline + 1);
+      }
+    }
+    applyLine(buffer);
+    if (finalError) throw new Error(finalError);
+    if (!finalData) throw new Error('Import ended without a result');
+    return { success: true, data: finalData };
   };
 
   const runPreview = async (uploadFile) => {
     if (!uploadFile) return;
     setBusy(true);
     setResult(null);
+    setProgress({ phase: 'uploading', processed: 0, total: 0 });
     try {
-      const body = await postMultipart(previewUrl, uploadFile);
+      const body = await postMultipart(previewUrl, uploadFile, null, setProgress);
       const rows = body.data?.preview || [];
-      const inc = {};
-      rows.forEach((p) => { inc[p.row] = p.include; });
+      const inc = buildBulkImportSelection(rows);
       setFile(uploadFile);
       setPreview(rows);
       setParseErrors(body.data?.parseErrors || []);
@@ -162,6 +203,7 @@ export default function FleetOpsImport({
       toast.error(e.message || 'Preview failed');
     } finally {
       setBusy(false);
+      setProgress(null);
       if (fileRef.current) fileRef.current.value = '';
     }
   };
@@ -175,8 +217,9 @@ export default function FleetOpsImport({
       return;
     }
     setBusy(true);
+    setProgress({ phase: 'uploading', processed: 0, total: 0 });
     try {
-      const body = await postMultipart(importUrl, file, excludeRows);
+      const body = await postMultipart(importUrl, file, excludeRows, setProgress);
       setResult(body.data || {});
       setStep('done');
       toast.success('OPS import complete');
@@ -185,17 +228,28 @@ export default function FleetOpsImport({
       toast.error(e.message || 'Import failed');
     } finally {
       setBusy(false);
+      setProgress(null);
     }
   };
 
   const toggleRow = (row) => setIncluded((prev) => ({ ...prev, [row]: !prev[row] }));
   const toggleAllReady = (checked) => {
     const next = { ...included };
-    preview.forEach((p) => { if (p.status === 'ready' || p.status === 'warning') next[p.row] = checked; });
+    preview.forEach((p) => { if (isBulkImportRowSelectable(p)) next[p.row] = checked; });
     setIncluded(next);
   };
 
   const selectedCount = preview.filter((p) => included[p.row]).length;
+  const progressPercent = progress?.total
+    ? Math.min(100, Math.round((progress.processed / progress.total) * 100))
+    : null;
+  const progressLabel = progress?.phase === 'validating'
+    ? 'Checking spreadsheet rows'
+    : progress?.phase === 'importing'
+      ? 'Importing selected rows'
+      : progress?.phase === 'finalizing'
+        ? 'Finalizing import'
+        : 'Uploading spreadsheet';
 
   const trigger = variant === 'card'
     ? (
@@ -260,7 +314,7 @@ export default function FleetOpsImport({
               )}
               <input ref={fileRef} type="file" accept=".xlsx,.xls,.csv" hidden onChange={(e) => runPreview(e.target.files?.[0])} />
               <Button variant="contained" color={color} startIcon={<UploadFileIcon />} disabled={busy} onClick={() => fileRef.current?.click()} size="medium" sx={{ alignSelf: 'stretch' }}>
-                {busy ? 'Reading…' : 'Choose file & preview'}
+                {busy ? (progressPercent == null ? 'Uploading…' : `Checking ${progressPercent}%`) : 'Choose file & preview'}
               </Button>
             </Stack>
           )}
@@ -281,7 +335,13 @@ export default function FleetOpsImport({
               </Stack>
 
               {parseErrors.length > 0 && (
-                <Alert severity="warning" sx={{ mb: 2 }}>{parseErrors.length} parse warning(s) — check column headers match the template.</Alert>
+                <Alert severity="warning" sx={{ mb: 2 }}>
+                  <Typography variant="body2" fontWeight={700}>{parseErrors.length} spreadsheet row(s) are missing required values.</Typography>
+                  {parseErrors.slice(0, 5).map((message, index) => (
+                    <Typography key={`${message}-${index}`} variant="caption" display="block">{message}</Typography>
+                  ))}
+                  {parseErrors.length > 5 && <Typography variant="caption">...and {parseErrors.length - 5} more.</Typography>}
+                </Alert>
               )}
 
               <TableContainer sx={{ maxHeight: 320, border: '1px solid', borderColor: 'divider', borderRadius: 1.5 }}>
@@ -290,15 +350,15 @@ export default function FleetOpsImport({
                     <TableRow>
                       <TableCell padding="checkbox" />
                       <TableCell>Row</TableCell>
-                      {columns.map((c) => <TableCell key={c.key}>{c.label}</TableCell>)}
                       <TableCell>Status</TableCell>
                       <TableCell>Message</TableCell>
+                      {columns.map((c) => <TableCell key={c.key}>{c.label}</TableCell>)}
                     </TableRow>
                   </TableHead>
                   <TableBody>
                     {preview.map((p) => {
                       const meta = statusMeta[p.status] || { label: p.status, color: 'default' };
-                      const canSelect = p.status === 'ready' || p.status === 'warning';
+                      const canSelect = isBulkImportRowSelectable(p);
                       return (
                         <TableRow key={p.row} selected={!!included[p.row]} hover>
                           <TableCell padding="checkbox">
@@ -309,13 +369,13 @@ export default function FleetOpsImport({
                             />
                           </TableCell>
                           <TableCell>{p.row}</TableCell>
+                          <TableCell><Chip size="small" color={meta.color} label={meta.label} /></TableCell>
+                          <TableCell sx={{ minWidth: 220 }}><Typography variant="caption">{p.message}</Typography></TableCell>
                           {columns.map((c) => (
                             <TableCell key={c.key} sx={c.bold ? { fontWeight: 700 } : undefined}>
                               {p[c.key] || (c.emptyLabel ? <Typography variant="caption" color="text.secondary">{c.emptyLabel}</Typography> : '—')}
                             </TableCell>
                           ))}
-                          <TableCell><Chip size="small" color={meta.color} label={meta.label} /></TableCell>
-                          <TableCell><Typography variant="caption">{p.message}</Typography></TableCell>
                         </TableRow>
                       );
                     })}
@@ -346,9 +406,28 @@ export default function FleetOpsImport({
             </Box>
           )}
 
-          {busy && <LinearProgress sx={{ mt: 2 }} />}
         </DialogContent>
-        <DialogActions sx={{ px: 2.5, py: 1.25 }}>
+        <DialogActions sx={{ px: 2.5, py: 1.25, gap: 1 }}>
+          {busy && (
+            <Box sx={{ flex: 1, minWidth: 260, mr: 1 }} aria-live="polite">
+              <Stack direction="row" justifyContent="space-between" spacing={1} sx={{ mb: 0.75 }}>
+                <Typography variant="body2" fontWeight={700}>{progressLabel}</Typography>
+                <Typography variant="body2" color="text.secondary">
+                  {progressPercent == null
+                    ? 'Please wait…'
+                    : `${progress.phaseProcessed ?? progress.processed} / ${progress.phaseTotal ?? progress.total} rows (${progressPercent}%)`}
+                </Typography>
+              </Stack>
+              <LinearProgress
+                variant={progressPercent == null ? 'indeterminate' : 'determinate'}
+                value={progressPercent ?? undefined}
+                sx={{ height: 8, borderRadius: 999 }}
+              />
+              <Typography variant="caption" color="text.secondary" display="block" sx={{ mt: 0.5 }}>
+                Keep this window open while the file is processed.
+              </Typography>
+            </Box>
+          )}
           {step === 'preview' && (
             <>
               <Button size="small" onClick={() => { reset(); setStep('upload'); }} disabled={busy}>Back</Button>

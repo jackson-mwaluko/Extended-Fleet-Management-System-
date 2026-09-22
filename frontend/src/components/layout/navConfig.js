@@ -195,8 +195,8 @@ export const NAV = [
     { section: 'Loading & Offloading', items: [
       { label: 'Cargo Dashboard', path: '/fleet/cargo', icon: Inventory2Icon, fleetPerm: 'fleet.cargo.view', exact: true },
       { label: 'Allocate Shipment', path: '/fleet/cargo/allocate', icon: AssignmentIndIcon, fleetPerm: 'fleet.cargo.allocate' },
-      { label: 'Record Loading', path: '/fleet/cargo/loading', icon: DriveFolderUploadIcon, fleetPerm: 'fleet.cargo.load' },
-      { label: 'Record Offloading', path: '/fleet/cargo/offloading', icon: FactCheckIcon, fleetPerm: 'fleet.cargo.offload' },
+      { label: 'Record Loading', path: '/fleet/cargo/loading', icon: DriveFolderUploadIcon, fleetPerm: 'fleet.cargo.loading.all' },
+      { label: 'Record Offloading', path: '/fleet/cargo/offloading', icon: FactCheckIcon, fleetPerm: 'fleet.cargo.offloading.all' },
       { label: 'Shipments', path: '/fleet/cargo/shipments', icon: LocalShippingIcon, fleetPerm: 'fleet.cargo.view' },
     ]},
     { section: 'Cargo Reports', items: [

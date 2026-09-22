@@ -153,7 +153,7 @@ router.get('/qr/scan/:token', ANY('fleet.vehicle.view', 'fleet.trailer.view', 'f
 router.get('/qr/:entityType/:id', P('fleet.qr.manage'), reg.qrForEntity);
 
 // Routes and refuelling plan
-router.get('/clients', ANY('fleet.trip.view', 'fleet.trip.create', 'fleet.trip.update', 'fleet.cargo.view', 'fleet.cargo.allocate', 'fleet.cargo.master'), trip.listClients);
+router.get('/clients', ANY('fleet.trip.view', 'fleet.trip.create', 'fleet.trip.update', 'fleet.cargo.view', 'fleet.cargo.allocate', 'fleet.cargo.master', 'fleet.cargo.loading.all', 'fleet.cargo.offloading.all'), trip.listClients);
 router.get('/routes', P('fleet.route.view'), routes.listRoutes);
 router.post('/routes', P('fleet.route.manage'), routes.createRoute);
 router.patch('/routes/:id', P('fleet.route.manage'), routes.updateRoute);
@@ -180,38 +180,38 @@ router.get('/trips/:id/fuel-points', ANY('fleet.trip.view', 'fleet.driver.trip.u
 router.put('/trips/:id/fuel-points', ANY('fleet.fuel.allocate', 'fleet.trip.update'), myFleet.saveTripFuelPoints);
 
 // Cargo movement (Loading & Offloading)
-router.get('/cargo/shipments', P('fleet.cargo.view'), validateZod(cargoSchemas.cargoListQuerySchema), cargo.listShipments);
+router.get('/cargo/shipments', ANY('fleet.cargo.view', 'fleet.cargo.loading.all', 'fleet.cargo.offloading.all'), validateZod(cargoSchemas.cargoListQuerySchema), cargo.listShipments);
 router.get('/cargo/shipments/assignment-options', ANY('fleet.cargo.view', 'fleet.cargo.allocate'), cargo.assignmentOptions);
-router.get('/cargo/shipments/:id', P('fleet.cargo.view'), cargo.getShipment);
+router.get('/cargo/shipments/:id', ANY('fleet.cargo.view', 'fleet.cargo.loading.all', 'fleet.cargo.offloading.all'), cargo.getShipment);
 router.post('/cargo/shipments', P('fleet.cargo.allocate'), validateZod(cargoSchemas.allocateCargoSchema), cargo.allocateShipment);
 router.patch('/cargo/shipments/:id', ANY('fleet.cargo.allocate', 'fleet.cargo.edit.closed'), validateZod(cargoSchemas.patchCargoSchema), cargo.patchShipment);
-router.post('/cargo/shipments/:id/load', P('fleet.cargo.load'), validateZod(cargoSchemas.loadCargoSchema), cargo.loadShipment);
+router.post('/cargo/shipments/:id/load', P('fleet.cargo.loading.all'), validateZod(cargoSchemas.loadCargoSchema), cargo.loadShipment);
 router.post('/cargo/shipments/:id/start-transit', P('fleet.cargo.transit'), validateZod(cargoSchemas.transitCargoSchema), cargo.startTransit);
-router.post('/cargo/shipments/:id/offload', P('fleet.cargo.offload'), validateZod(cargoSchemas.offloadCargoSchema), cargo.offloadShipment);
+router.post('/cargo/shipments/:id/offload', P('fleet.cargo.offloading.all'), validateZod(cargoSchemas.offloadCargoSchema), cargo.offloadShipment);
 router.post('/cargo/shipments/:id/detention', P('fleet.cargo.detention'), validateZod(cargoSchemas.detentionCargoSchema), cargo.saveDetention);
 router.post('/cargo/shipments/:id/close', P('fleet.cargo.close'), validateZod(cargoSchemas.closeCargoSchema), cargo.closeShipment);
 router.post('/cargo/shipments/:id/cancel', P('fleet.cargo.cancel'), validateZod(cargoSchemas.cancelCargoSchema), cargo.cancelShipment);
 router.post('/cargo/shipments/:id/pod', P('fleet.cargo.pod'), validateZod(cargoSchemas.podCargoSchema), cargo.uploadPod);
 router.get('/cargo/settings', P('fleet.cargo.settings'), cargo.getSettings);
 router.patch('/cargo/settings', P('fleet.cargo.settings'), validateZod(cargoSchemas.cargoSettingsSchema), cargo.updateSettings);
-router.get('/cargo/clients', ANY('fleet.cargo.view', 'fleet.cargo.allocate', 'fleet.cargo.master'), cargoMaster.listClients);
+router.get('/cargo/clients', ANY('fleet.cargo.view', 'fleet.cargo.allocate', 'fleet.cargo.master', 'fleet.cargo.loading.all', 'fleet.cargo.offloading.all'), cargoMaster.listClients);
 router.post('/cargo/clients', ANY('fleet.cargo.allocate', 'fleet.cargo.master'), validateZod(cargoSchemas.clientSchema), cargoMaster.createClient);
 router.patch('/cargo/clients/:id', ANY('fleet.cargo.settings', 'fleet.cargo.master'), validateZod(cargoSchemas.patchClientSchema), cargoMaster.updateClient);
 router.get('/cargo/clients/import/template', ANY('fleet.cargo.settings', 'fleet.cargo.master'), cargoMaster.clientImportTemplate);
 router.post('/cargo/clients/import', ANY('fleet.cargo.settings', 'fleet.cargo.master'), portio.importUpload.single('file'), cargoMaster.importClients);
 router.get('/cargo/clients/:id/usage', P('fleet.cargo.settings'), cargoMaster.getClientUsage);
 router.delete('/cargo/clients/:id', P('fleet.cargo.settings'), cargoMaster.deleteClient);
-router.get('/cargo/cargo-types', ANY('fleet.cargo.view', 'fleet.cargo.allocate', 'fleet.cargo.master'), cargoMaster.listCargoTypes);
+router.get('/cargo/cargo-types', ANY('fleet.cargo.view', 'fleet.cargo.allocate', 'fleet.cargo.master', 'fleet.cargo.loading.all', 'fleet.cargo.offloading.all'), cargoMaster.listCargoTypes);
 router.post('/cargo/cargo-types', ANY('fleet.cargo.allocate', 'fleet.cargo.master'), validateZod(cargoSchemas.cargoTypeSchema), cargoMaster.createCargoType);
 router.patch('/cargo/cargo-types/:id', ANY('fleet.cargo.settings', 'fleet.cargo.master'), validateZod(cargoSchemas.patchCargoTypeSchema), cargoMaster.updateCargoType);
 router.get('/cargo/cargo-types/:id/usage', P('fleet.cargo.settings'), cargoMaster.getCargoTypeUsage);
 router.delete('/cargo/cargo-types/:id', P('fleet.cargo.settings'), cargoMaster.deleteCargoType);
-router.get('/cargo/locations', ANY('fleet.cargo.view', 'fleet.cargo.allocate', 'fleet.cargo.master'), cargoMaster.listLocations);
+router.get('/cargo/locations', ANY('fleet.cargo.view', 'fleet.cargo.allocate', 'fleet.cargo.master', 'fleet.cargo.loading.all', 'fleet.cargo.offloading.all'), cargoMaster.listLocations);
 router.post('/cargo/locations', ANY('fleet.cargo.allocate', 'fleet.cargo.master'), validateZod(cargoSchemas.locationSchema), cargoMaster.createLocation);
 router.patch('/cargo/locations/:id', ANY('fleet.cargo.settings', 'fleet.cargo.master'), validateZod(cargoSchemas.patchLocationSchema), cargoMaster.updateLocation);
 router.get('/cargo/locations/:id/usage', P('fleet.cargo.settings'), cargoMaster.getLocationUsage);
 router.delete('/cargo/locations/:id', P('fleet.cargo.settings'), cargoMaster.deleteLocation);
-router.get('/cargo/rates', ANY('fleet.cargo.view', 'fleet.cargo.allocate', 'fleet.cargo.master'), cargoMaster.listCargoRates);
+router.get('/cargo/rates', ANY('fleet.cargo.view', 'fleet.cargo.allocate', 'fleet.cargo.master', 'fleet.cargo.loading.all', 'fleet.cargo.offloading.all'), cargoMaster.listCargoRates);
 router.post('/cargo/rates', P('fleet.cargo.master'), validateZod(cargoSchemas.cargoRateSchema), cargoMaster.createCargoRate);
 router.patch('/cargo/rates/:id', ANY('fleet.cargo.settings', 'fleet.cargo.master'), validateZod(cargoSchemas.patchCargoRateSchema), cargoMaster.updateCargoRate);
 router.get('/cargo/rates/:id/usage', P('fleet.cargo.settings'), cargoMaster.getCargoRateUsage);

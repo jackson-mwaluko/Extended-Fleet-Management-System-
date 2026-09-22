@@ -8,6 +8,7 @@ import UploadIcon from '@mui/icons-material/FileUploadOutlined';
 import CheckCircleIcon from '@mui/icons-material/CheckCircleOutline';
 import { api, downloadFile } from '../../api/client.js';
 import { useToast } from '../../context/ToastContext.jsx';
+import { buildBulkImportSelection, isBulkImportRowSelectable } from '../../utils/bulkImport.js';
 
 const DEFAULT_STATUS_META = {
   ready: { label: 'Ready', color: 'success' },
@@ -41,6 +42,7 @@ export default function ImportExportBar({
   const [step, setStep] = useState('upload');
   const [file, setFile] = useState(null);
   const [preview, setPreview] = useState([]);
+  const [parseErrors, setParseErrors] = useState([]);
   const [summary, setSummary] = useState(null);
   const [included, setIncluded] = useState({});
 
@@ -114,10 +116,10 @@ export default function ImportExportBar({
         headers: { 'Content-Type': 'multipart/form-data' },
       });
       const rows = data.data?.preview || [];
-      const inc = {};
-      rows.forEach((p) => { inc[p.row] = p.include; });
+      const inc = buildBulkImportSelection(rows);
       setFile(uploadFile);
       setPreview(rows);
+      setParseErrors(data.data?.parseErrors || []);
       setSummary(data.data?.summary || null);
       setIncluded(inc);
       setStep('preview');
@@ -131,7 +133,7 @@ export default function ImportExportBar({
   const toggleRow = (row) => setIncluded((prev) => ({ ...prev, [row]: !prev[row] }));
   const toggleAllReady = (checked) => {
     const next = { ...included };
-    preview.forEach((p) => { if (p.status === 'ready') next[p.row] = checked; });
+    preview.forEach((p) => { if (isBulkImportRowSelectable(p)) next[p.row] = checked; });
     setIncluded(next);
   };
   const selectedCount = preview.filter((p) => included[p.row]).length;
@@ -147,6 +149,7 @@ export default function ImportExportBar({
     setStep('upload');
     setFile(null);
     setPreview([]);
+    setParseErrors([]);
     setSummary(null);
     setIncluded({});
   };
@@ -155,7 +158,7 @@ export default function ImportExportBar({
     <>
       <Stack direction="row" spacing={1}>
         <Button variant="outlined" startIcon={<DownloadIcon />} onClick={doExport} size="small">Export</Button>
-        {importUrl && <Button variant="outlined" startIcon={<UploadIcon />} onClick={() => { setResult(null); setFileName(''); setStep('upload'); setOpen(true); }} size="small">Import</Button>}
+        {importUrl && <Button variant="outlined" startIcon={<UploadIcon />} onClick={() => { setResult(null); setFileName(''); setParseErrors([]); setStep('upload'); setOpen(true); }} size="small">Import</Button>}
       </Stack>
 
       <Dialog open={open} onClose={() => !busy && closeDialog()} maxWidth={step === 'preview' ? 'md' : 'sm'} fullWidth>
@@ -205,32 +208,42 @@ export default function ImportExportBar({
                 <Button size="small" onClick={() => toggleAllReady(false)}>Clear selection</Button>
               </Stack>
 
+              {parseErrors.length > 0 && (
+                <Alert severity="warning" sx={{ mb: 2 }}>
+                  <Typography variant="body2" fontWeight={700}>{parseErrors.length} spreadsheet row(s) are missing required values.</Typography>
+                  {parseErrors.slice(0, 5).map((message, index) => (
+                    <Typography key={`${message}-${index}`} variant="caption" display="block">{message}</Typography>
+                  ))}
+                  {parseErrors.length > 5 && <Typography variant="caption">...and {parseErrors.length - 5} more.</Typography>}
+                </Alert>
+              )}
+
               <TableContainer sx={{ maxHeight: 320, border: '1px solid', borderColor: 'divider', borderRadius: 1.5 }}>
                 <Table size="small" stickyHeader>
                   <TableHead>
                     <TableRow>
                       <TableCell padding="checkbox" />
                       <TableCell>Row</TableCell>
-                      {columns.map((c) => <TableCell key={c.key}>{c.label}</TableCell>)}
                       <TableCell>Status</TableCell>
                       <TableCell>Message</TableCell>
+                      {columns.map((c) => <TableCell key={c.key}>{c.label}</TableCell>)}
                     </TableRow>
                   </TableHead>
                   <TableBody>
                     {preview.map((p) => {
                       const meta = statusMeta[p.status] || { label: p.status, color: 'default' };
-                      const canSelect = p.status === 'ready';
+                      const canSelect = isBulkImportRowSelectable(p);
                       return (
                         <TableRow key={p.row} selected={!!included[p.row]} hover>
                           <TableCell padding="checkbox">
                             <Checkbox checked={!!included[p.row]} disabled={!canSelect} onChange={() => toggleRow(p.row)} />
                           </TableCell>
                           <TableCell>{p.row}</TableCell>
+                          <TableCell><Chip size="small" color={meta.color} label={meta.label} /></TableCell>
+                          <TableCell sx={{ minWidth: 220 }}><Typography variant="caption">{p.message}</Typography></TableCell>
                           {columns.map((c) => (
                             <TableCell key={c.key} sx={c.bold ? { fontWeight: 700 } : undefined}>{p[c.key] ?? '—'}</TableCell>
                           ))}
-                          <TableCell><Chip size="small" color={meta.color} label={meta.label} /></TableCell>
-                          <TableCell><Typography variant="caption">{p.message}</Typography></TableCell>
                         </TableRow>
                       );
                     })}

@@ -259,9 +259,9 @@ export default function CargoShipmentDetail({
                 <>
                   <Divider />
                   <Stack direction="row" flexWrap="wrap" gap={1}>
-                    {trip.status === 'ALLOCATED' && can('fleet.cargo.load') && <Button size="small" variant="contained" onClick={() => openAction('load')}>Record loading</Button>}
+                    {trip.status === 'ALLOCATED' && can('fleet.cargo.loading.all') && <Button size="small" variant="contained" onClick={() => openAction('load')}>Record loading</Button>}
                     {trip.status === 'LOADED' && can('fleet.cargo.transit') && <Button size="small" variant="contained" onClick={() => { setAction('transit'); setForm({ reason: '' }); }}>Start transit</Button>}
-                    {['LOADED', 'IN_TRANSIT'].includes(trip.status) && can('fleet.cargo.offload') && <Button size="small" variant="contained" color="success" onClick={() => openAction('offload')}>Record offloading</Button>}
+                    {['LOADED', 'IN_TRANSIT'].includes(trip.status) && can('fleet.cargo.offloading.all') && <Button size="small" variant="contained" color="success" onClick={() => openAction('offload')}>Record offloading</Button>}
                     {can('fleet.cargo.detention') && ['LOADED', 'IN_TRANSIT', 'OFFLOADED'].includes(trip.status) && <Button size="small" variant="outlined" onClick={() => openAction('detention')}>Detention</Button>}
                     {trip.status === 'OFFLOADED' && can('fleet.cargo.close') && <Button size="small" variant="contained" onClick={() => { setAction('close'); setForm({ reason: '' }); }}>Close shipment</Button>}
                     {['ALLOCATED', 'LOADED'].includes(trip.status) && can('fleet.cargo.cancel') && <Button size="small" color="error" onClick={() => setCancelAsk(true)}>Cancel</Button>}

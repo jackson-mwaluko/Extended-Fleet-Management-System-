@@ -27,6 +27,8 @@ export function useNavigationExperience() {
     const isStaff = ['ICT_TECHNICIAN', 'ICT_ADMIN'].includes(user?.role)
       || canAny('ict.dashboard.view', 'ict.ticket.view', 'ict.asset.view', 'ict.asset.manage', 'ict.inventory.manage');
     const isSuperAdmin = user?.role === 'SUPER_ADMIN';
+    const isTransportCoordinator = user?.role === 'TRANSPORT_COORDINATOR';
+    const hasCargoDuty = canFleet('fleet.cargo.loading.all') || canFleet('fleet.cargo.offloading.all');
     const isExecutive = ['SUPER_ADMIN', 'GCEO', 'GCFO', 'GENERAL_MANAGER'].includes(user?.role);
     const permissionsPending = !Array.isArray(user?.permissions);
     const relaxPermissions = isExecutive
@@ -50,21 +52,28 @@ export function useNavigationExperience() {
     const entryEnabled = (entry) => {
       if (entry.group === 'My Workspace') return true;
       const moduleKey = moduleForNavEntry(entry);
-      if (user?.role === 'TRANSPORT_COORDINATOR' && entry.group === 'Workshop and Maintenance') return isModuleEnabled(moduleVisibility, moduleKey);
+      if (isTransportCoordinator && entry.group === 'Workshop and Maintenance') return isModuleEnabled(moduleVisibility, moduleKey);
+      if (entry.group === 'Fleet and Transport' && hasCargoDuty) return isModuleEnabled(moduleVisibility, moduleKey);
       if (isSuperAdmin) return isModuleEnabled(moduleVisibility, moduleKey);
       return isModuleEnabled(moduleVisibility, moduleKey) && isModuleInRoleFocus(user, moduleKey);
     };
 
     const filteredNav = NAV.map((entry) => {
-      if (user?.role === 'TRANSPORT_COORDINATOR' && entry.group && !['My Workspace', 'Workshop and Maintenance'].includes(entry.group)) return null;
+      if (isTransportCoordinator && entry.group && !['My Workspace', 'Workshop and Maintenance'].includes(entry.group)
+        && !(entry.group === 'Fleet and Transport' && hasCargoDuty)) return null;
       if (user?.role === 'DRIVER' && entry.group === 'Fleet and Transport') return null;
       if (!entryEnabled(entry)) return null;
       if (entry.group) {
+        const restrictToCargoDuty = entry.group === 'Fleet and Transport' && hasCargoDuty
+          && (isTransportCoordinator || !isModuleInRoleFocus(user, moduleForNavEntry(entry)));
         const children = entry.children
           .map((section) => ({
             ...section,
             items: section.items.filter((item) => visible(item)
-              && (user?.role !== 'TRANSPORT_COORDINATOR' || entry.group !== 'Workshop and Maintenance' || item.path === '/workshop/issues')
+              && (!isTransportCoordinator || entry.group !== 'Workshop and Maintenance' || item.path === '/workshop/issues')
+              && (!restrictToCargoDuty
+                || (item.path === '/fleet/cargo/loading' && canFleet('fleet.cargo.loading.all'))
+                || (item.path === '/fleet/cargo/offloading' && canFleet('fleet.cargo.offloading.all')))
               && (isExecutive || item.path === '/' || !isModuleDashboardItem(item) || item.focusedDashboard === true)),
           }))
           .filter((section) => section.items.length);
