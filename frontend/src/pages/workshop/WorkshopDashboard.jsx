@@ -73,13 +73,13 @@ export default function WorkshopDashboard() {
       subtitle="Maintenance health and job flow."
       action={<Button onClick={() => nav('/workshop/issues')} endIcon={<ArrowForwardIcon />}>Open Workshop Queue</Button>}
     >
-      {!loading && (error || !d) ? (
+      {error || (!loading && !d) ? (
         <Box sx={{ py: 8, textAlign: 'center' }}>
           <Typography fontWeight={800} sx={{ mb: 1 }}>Could not load the Workshop dashboard.</Typography>
           <Button variant="contained" onClick={load}>Try again</Button>
         </Box>
-      ) : showSkeleton ? (
-        <StatTilesSkeleton count={8} height={124} />
+      ) : !d ? (
+        showSkeleton ? <StatTilesSkeleton count={8} height={124} /> : null
       ) : (
       <>
       {/* KPI tiles */}
