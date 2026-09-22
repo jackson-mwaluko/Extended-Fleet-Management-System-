@@ -50,8 +50,17 @@ export default function WorkshopDashboard() {
   const nav = useNavigate();
   const [d, setD] = useState(null);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState(false);
 
-  useEffect(() => { api.get('/workshop/analytics').then(r => setD(r.data.data)).finally(() => setLoading(false)); }, []);
+  const load = () => {
+    setLoading(true);
+    setError(false);
+    api.get('/workshop/analytics', { _silent: true })
+      .then(r => setD(r.data.data))
+      .catch(() => setError(true))
+      .finally(() => setLoading(false));
+  };
+  useEffect(() => { load(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const showSkeleton = useDelayedLoading(loading && !d);
 
   const k = d?.kpis || {}, a = d?.alerts || {}, m = d?.maintenance || {};
@@ -64,7 +73,12 @@ export default function WorkshopDashboard() {
       subtitle="Maintenance health and job flow."
       action={<Button onClick={() => nav('/workshop/issues')} endIcon={<ArrowForwardIcon />}>Open Workshop Queue</Button>}
     >
-      {showSkeleton ? (
+      {!loading && (error || !d) ? (
+        <Box sx={{ py: 8, textAlign: 'center' }}>
+          <Typography fontWeight={800} sx={{ mb: 1 }}>Could not load the Workshop dashboard.</Typography>
+          <Button variant="contained" onClick={load}>Try again</Button>
+        </Box>
+      ) : showSkeleton ? (
         <StatTilesSkeleton count={8} height={124} />
       ) : (
       <>

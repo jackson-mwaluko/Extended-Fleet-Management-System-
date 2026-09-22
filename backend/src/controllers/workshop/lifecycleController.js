@@ -179,3 +179,86 @@ export const sheqReleaseJob = asyncHandler(async (req, res) => {
   await notifyWorkshopOperationalChange(updated, { title: `SHEQ safety verification complete · ${updated.jobNumber}`, message: `${updated.jobNumber} passed SHEQ safety verification and can now proceed to Workshop release.`, includeWorkshop: true });
   res.json({ success: true, data: updated });
 });
+
+// GET /workshop/parts-catalog?search= — spare-part inventory to pick from
+// when recording what was used on a job. Freeform entry still works if
+// nothing matches or Inventory isn't set up for this company.
+export const partsCatalog = asyncHandler(async (req, res) => {
+  const where = { category: 'SPARE_PART' };
+  if (req.query.search) where.name = { contains: req.query.search, mode: 'insensitive' };
+  const items = await prisma.inventoryItem.findMany({
+    where, orderBy: { name: 'asc' }, take: 100,
+    select: { id: true, sku: true, name: true, unit: true, quantity: true, unitCost: true },
+  });
+  res.json({ success: true, data: items });
+});
+
+// POST /workshop/jobs/:id/parts { inventoryItemId?, name?, quantity, unitCost?, issuedFromStock? }
+// Records a part used on the repair — picked from Inventory (auto-fills
+// name/cost, optionally decrementing stock) or entered freeform.
+export const addPart = asyncHandler(async (req, res) => {
+  const job = await loadJob(req.params.id, req.user);
+  const quantity = Number(req.body.quantity);
+  if (!quantity || quantity <= 0) throw ApiError.badRequest('Enter a quantity greater than zero');
+
+  let name = String(req.body.name || '').trim();
+  let unitCost = req.body.unitCost != null && req.body.unitCost !== '' ? Number(req.body.unitCost) : null;
+  let inventoryItem = null;
+  if (req.body.inventoryItemId) {
+    inventoryItem = await prisma.inventoryItem.findUnique({ where: { id: req.body.inventoryItemId } });
+    if (!inventoryItem) throw ApiError.badRequest('Selected part not found');
+    name = name || inventoryItem.name;
+    if (unitCost == null) unitCost = inventoryItem.unitCost != null ? Number(inventoryItem.unitCost) : 0;
+  }
+  if (!name) throw ApiError.badRequest('Enter or select a part name');
+  unitCost = unitCost || 0;
+
+  const issuedFromStock = !!req.body.issuedFromStock && !!inventoryItem;
+  if (issuedFromStock && inventoryItem.quantity < quantity) {
+    throw ApiError.badRequest(`Only ${inventoryItem.quantity} ${inventoryItem.unit || 'unit(s)'} of ${inventoryItem.name} in stock`);
+  }
+
+  const part = await prisma.$transaction(async (tx) => {
+    const created = await tx.workshopPart.create({ data: {
+      companyId: job.companyId, jobId: job.id,
+      inventoryItemId: inventoryItem?.id || null,
+      name, quantity, unitCost, totalCost: unitCost * quantity,
+      issuedFromStock,
+    } });
+    if (issuedFromStock) {
+      await tx.inventoryItem.update({ where: { id: inventoryItem.id }, data: { quantity: { decrement: quantity } } });
+      await tx.stockMovement.create({ data: {
+        itemId: inventoryItem.id, type: 'OUT', quantity, reason: `Workshop job ${job.jobNumber}`,
+        reference: job.jobNumber, performedBy: req.user.id,
+      } }).catch(() => {});
+    }
+    return created;
+  });
+
+  const refreshed = await recompute(await prisma.workshopJob.findUnique({ where: { id: job.id }, include: { parts: true } }));
+  await logActivity({ userId: req.user.id, action: 'WORKSHOP_PART_ADD', entity: 'WorkshopJob', entityId: job.id, metadata: { partId: part.id, name, quantity }, ipAddress: req.ip });
+  res.status(201).json({ success: true, data: { part, job: refreshed } });
+});
+
+// DELETE /workshop/jobs/:id/parts/:partId — undo a mistaken entry; reverses
+// any stock it was issued from.
+export const removePart = asyncHandler(async (req, res) => {
+  const job = await loadJob(req.params.id, req.user);
+  const part = await prisma.workshopPart.findFirst({ where: { id: req.params.partId, jobId: job.id } });
+  if (!part) throw ApiError.notFound('Part not found on this job');
+
+  await prisma.$transaction(async (tx) => {
+    await tx.workshopPart.delete({ where: { id: part.id } });
+    if (part.issuedFromStock && part.inventoryItemId) {
+      await tx.inventoryItem.update({ where: { id: part.inventoryItemId }, data: { quantity: { increment: part.quantity } } });
+      await tx.stockMovement.create({ data: {
+        itemId: part.inventoryItemId, type: 'IN', quantity: part.quantity, reason: `Removed from workshop job ${job.jobNumber}`,
+        reference: job.jobNumber, performedBy: req.user.id,
+      } }).catch(() => {});
+    }
+  });
+
+  const refreshed = await recompute(await prisma.workshopJob.findUnique({ where: { id: job.id }, include: { parts: true } }));
+  await logActivity({ userId: req.user.id, action: 'WORKSHOP_PART_REMOVE', entity: 'WorkshopJob', entityId: job.id, metadata: { partId: part.id }, ipAddress: req.ip });
+  res.json({ success: true, data: refreshed });
+});

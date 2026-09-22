@@ -2,10 +2,12 @@ import { useEffect, useState, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   Box, Card, List, ListItem, ListItemText, ListItemAvatar, Avatar,
-  Typography, Chip, Button, Stack, Tabs, Tab, CardContent, IconButton, Tooltip,
+  Typography, Chip, Button, Stack, Tabs, Tab, CardContent, IconButton, Tooltip, TextField, InputAdornment,
 } from '@mui/material';
 import { alpha } from '@mui/material/styles';
 import NotificationsIcon from '@mui/icons-material/NotificationsNoneOutlined';
+import SearchIcon from '@mui/icons-material/SearchOutlined';
+import ClearIcon from '@mui/icons-material/ClearOutlined';
 import DoneAllIcon from '@mui/icons-material/DoneAll';
 import DeleteSweepIcon from '@mui/icons-material/DeleteSweepOutlined';
 import OpenInNewIcon from '@mui/icons-material/OpenInNewOutlined';
@@ -43,6 +45,7 @@ export default function Notifications() {
   const [items, setItems] = useState([]);
   const [tab, setTab] = useState('ALL');
   const [busy, setBusy] = useState(false);
+  const [search, setSearch] = useState('');
 
   const load = useCallback(() => api.get('/notifications', { params: { limit: 100 } }).then(({ data }) => setItems(data.data)), []);
   useEffect(() => { load(); }, [load]);
@@ -97,7 +100,9 @@ export default function Notifications() {
   const counts = { CRITICAL: 0, APPROVAL: 0, INFORMATION: 0, SUCCESS: 0 };
   for (const n of withCat) counts[n._cat] += 1;
   const unreadCount = withCat.filter((n) => !n.isRead).length;
-  const shown = tab === 'UNREAD' ? withCat.filter((n) => !n.isRead) : tab === 'ALL' ? withCat : withCat.filter((n) => n._cat === tab);
+  const byTab = tab === 'UNREAD' ? withCat.filter((n) => !n.isRead) : tab === 'ALL' ? withCat : withCat.filter((n) => n._cat === tab);
+  const q = search.trim().toLowerCase();
+  const shown = q ? byTab.filter((n) => `${n.title || ''} ${n.message || ''}`.toLowerCase().includes(q)) : byTab;
   const locale = lang === 'sw' ? 'sw-TZ' : undefined;
   const miniChip = { height: 20, fontSize: 10, borderRadius: 1.25, fontWeight: 700 };
 
@@ -140,6 +145,21 @@ export default function Notifications() {
       </Card>
 
       <Card sx={{ ...softCard, mb: 2, overflow: 'hidden' }}>
+        <Box sx={{ px: { xs: 1, md: 1.5 }, pt: 1.25 }}>
+          <TextField
+            fullWidth size="small" placeholder={L('Search notifications…')} value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            InputProps={{
+              startAdornment: <InputAdornment position="start"><SearchIcon fontSize="small" color="action" /></InputAdornment>,
+              endAdornment: search && (
+                <InputAdornment position="end">
+                  <IconButton size="small" onClick={() => setSearch('')}><ClearIcon fontSize="small" /></IconButton>
+                </InputAdornment>
+              ),
+            }}
+            sx={{ '& .MuiOutlinedInput-root': { borderRadius: 2.5 } }}
+          />
+        </Box>
         <Stack direction={{ xs: 'column', md: 'row' }} alignItems={{ md: 'center' }} justifyContent="space-between" spacing={1} sx={{ px: { xs: 1, md: 1.5 }, py: { xs: 1, md: 0 } }}>
           <Tabs value={tab} onChange={(_e, v) => setTab(v)} variant="scrollable" scrollButtons="auto"
             sx={{ minHeight: 48, flex: 1, '& .MuiTab-root': { textTransform: 'none', fontWeight: 700, minHeight: 48, py: 1 } }}>
@@ -165,7 +185,7 @@ export default function Notifications() {
 
       <Card sx={{ ...softCard, overflow: 'hidden' }}>
         {shown.length === 0 ? (
-          <CardContent><EmptyState icon={NotificationsIcon} title={L("You're all caught up.")} subtitle={L('New alerts will show up here in real time.')} /></CardContent>
+          <CardContent><EmptyState icon={NotificationsIcon} title={q ? L('No notifications match your search.') : L("You're all caught up.")} subtitle={q ? L('Try a different word.') : L('New alerts will show up here in real time.')} /></CardContent>
         ) : (
           <List disablePadding>
             {shown.map((n, i) => {

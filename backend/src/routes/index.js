@@ -278,6 +278,9 @@ workshopRouter.get('/jobs/:id', workshopJob.getJob);
 workshopRouter.patch('/jobs/:id/advance', workshopManage, workshopJob.advanceJob);
 workshopRouter.post('/jobs/:id/release', workshopManage, workshopJob.releaseJob);
 workshopRouter.post('/jobs/:id/sheq-release', authorize('SUPER_ADMIN', 'SHEQ_MANAGER', 'SHEQ_OFFICER', 'GENERAL_MANAGER', 'GCEO'), workshopJob.sheqReleaseJob);
+workshopRouter.get('/parts-catalog', workshopJob.partsCatalog);
+workshopRouter.post('/jobs/:id/parts', workshopManage, workshopJob.addPart);
+workshopRouter.delete('/jobs/:id/parts/:partId', workshopManage, workshopJob.removePart);
 // Preventive maintenance (§12–13)
 workshopRouter.get('/maintenance/plans', wsMaint.listPlans);
 workshopRouter.post('/maintenance/plans', workshopManage, wsMaint.createPlan);

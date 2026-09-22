@@ -1,6 +1,6 @@
 import { useEffect, useState, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Box, Card, CardContent, Chip, Button, Typography, Stack, Paper, Dialog, DialogTitle, DialogContent, DialogActions, TextField, FormControlLabel, Switch, FormControl, InputLabel, Select, MenuItem, Alert, Divider } from '@mui/material';
+import { Box, Card, CardContent, Chip, Button, Typography, Stack, Paper, Dialog, DialogTitle, DialogContent, DialogActions, TextField, FormControlLabel, Switch, FormControl, InputLabel, Select, MenuItem, Alert, Divider, Autocomplete, IconButton, Table, TableHead, TableRow, TableCell, TableBody } from '@mui/material';
 import { alpha } from '@mui/material/styles';
 import BuildIcon from '@mui/icons-material/BuildOutlined';
 import PlaylistAddCheckIcon from '@mui/icons-material/PlaylistAddCheckOutlined';
@@ -14,6 +14,8 @@ import HealthAndSafetyIcon from '@mui/icons-material/HealthAndSafetyOutlined';
 import TuneIcon from '@mui/icons-material/TuneOutlined';
 import TaskAltIcon from '@mui/icons-material/TaskAltOutlined';
 import TimelineIcon from '@mui/icons-material/TimelineOutlined';
+import Inventory2Icon from '@mui/icons-material/Inventory2Outlined';
+import DeleteOutlineIcon from '@mui/icons-material/DeleteOutlineOutlined';
 import { api } from '../../api/client.js';
 import { EmptyState } from '../../components/common/ui.jsx';
 import { useToast } from '../../context/ToastContext.jsx';
@@ -57,7 +59,10 @@ export default function WorkshopQueue() {
   const [bulkOpen, setBulkOpen] = useState(false);
   const [bulkFile, setBulkFile] = useState(null);
   const [bulkResult, setBulkResult] = useState(null);
+  const [partsCatalog, setPartsCatalog] = useState([]);
+  const [partForm, setPartForm] = useState({ inventoryItemId: '', name: '', quantity: 1, unitCost: '', issuedFromStock: false });
   const canCreateJob = ['SUPER_ADMIN', 'SHEQ_MANAGER', 'SHEQ_OFFICER', 'TRANSPORT_MANAGER', 'OPERATIONS_MANAGER', 'TRANSPORT_COORDINATOR', 'DEPARTMENT_MANAGER', 'GENERAL_MANAGER', 'GCEO'].includes(user?.role);
+  const canEditParts = ['SUPER_ADMIN', 'ICT_ADMIN', 'DEPARTMENT_MANAGER', 'GENERAL_MANAGER'].includes(user?.role);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -78,10 +83,39 @@ export default function WorkshopQueue() {
     try { const { data } = await api.get(`/operations/prechecks/workshop/${id}/release`, { _silent: true }); setReleaseCheck(data.data); }
     catch { setReleaseCheck(null); } finally { setReleaseChecking(false); }
   };
-  const openJob = async (id) => { try { const { data } = await api.get(`/workshop/jobs/${id}`); setJob(data.data); await refreshReleaseCheck(id); } catch { toast.error('Could not load job'); } };
+  const openJob = async (id) => { try { const { data } = await api.get(`/workshop/jobs/${id}`); setJob(data.data); await refreshReleaseCheck(id); if (!partsCatalog.length) searchPartsCatalog(); } catch { toast.error('Could not load job'); } };
   const advance = async (patch) => {
     try { const { data } = await api.patch(`/workshop/jobs/${job.id}/advance`, patch, { _silent: true }); setJob({ ...job, ...data.data }); await refreshReleaseCheck(job.id); load(); }
     catch (e) { toast.error(e.response?.data?.message || 'Failed'); }
+  };
+
+  const searchPartsCatalog = async (search) => {
+    try { const { data } = await api.get('/workshop/parts-catalog', { params: search ? { search } : undefined, _silent: true }); setPartsCatalog(data.data || []); }
+    catch { setPartsCatalog([]); }
+  };
+  const submitPart = async () => {
+    if (!partForm.inventoryItemId && !partForm.name.trim()) return toast.error('Pick a part or enter its name');
+    if (!Number(partForm.quantity) || Number(partForm.quantity) <= 0) return toast.error('Enter a quantity greater than zero');
+    setBusy('add-part');
+    try {
+      await api.post(`/workshop/jobs/${job.id}/parts`, {
+        inventoryItemId: partForm.inventoryItemId || undefined,
+        name: partForm.name.trim() || undefined,
+        quantity: Number(partForm.quantity),
+        unitCost: partForm.unitCost === '' ? undefined : Number(partForm.unitCost),
+        issuedFromStock: partForm.issuedFromStock,
+      }, { _silent: true });
+      toast.success('Part recorded');
+      setPartForm({ inventoryItemId: '', name: '', quantity: 1, unitCost: '', issuedFromStock: false });
+      await openJob(job.id);
+      load();
+    } catch (e) { toast.error(e.response?.data?.message || 'Could not record part'); }
+    finally { setBusy(null); }
+  };
+  const deletePart = async (partId) => {
+    if (!window.confirm('Remove this part from the job?')) return;
+    try { await api.delete(`/workshop/jobs/${job.id}/parts/${partId}`, { _silent: true }); toast.success('Part removed'); await openJob(job.id); load(); }
+    catch (e) { toast.error(e.response?.data?.message || 'Could not remove part'); }
   };
   const release = async () => {
     try {
@@ -275,6 +309,56 @@ export default function WorkshopQueue() {
               <TextField fullWidth size="small" label="Mechanic (user id)" defaultValue={job.assignedToId || ''} onBlur={(e) => e.target.value !== (job.assignedToId || '') && advance({ assignedToId: e.target.value })} />
               <TextField fullWidth size="small" type="number" label="Labour cost" defaultValue={job.labourCost ?? 0} onBlur={(e) => Number(e.target.value) !== Number(job.labourCost) && advance({ labourCost: Number(e.target.value) })} />
             </Stack>
+
+            <SectionLabel icon={Inventory2Icon}>Parts used</SectionLabel>
+            {!!(job.parts || []).length && (
+              <Table size="small" sx={{ mb: 1.5 }}>
+                <TableHead>
+                  <TableRow>
+                    <TableCell>Part</TableCell>
+                    <TableCell align="right">Qty</TableCell>
+                    <TableCell align="right">Unit cost</TableCell>
+                    <TableCell align="right">Total</TableCell>
+                    <TableCell />
+                    {canEditParts && <TableCell align="right" sx={{ width: 40 }} />}
+                  </TableRow>
+                </TableHead>
+                <TableBody>
+                  {job.parts.map((p) => (
+                    <TableRow key={p.id}>
+                      <TableCell>{p.name}</TableCell>
+                      <TableCell align="right">{Number(p.quantity)}</TableCell>
+                      <TableCell align="right">{money(p.unitCost, job.currency)}</TableCell>
+                      <TableCell align="right">{money(p.totalCost, job.currency)}</TableCell>
+                      <TableCell>{p.issuedFromStock && <Chip size="small" variant="outlined" label="From stock" />}</TableCell>
+                      {canEditParts && <TableCell align="right"><IconButton size="small" onClick={() => deletePart(p.id)}><DeleteOutlineIcon fontSize="small" /></IconButton></TableCell>}
+                    </TableRow>
+                  ))}
+                </TableBody>
+              </Table>
+            )}
+            {canEditParts && (
+              <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.2} alignItems={{ sm: 'center' }} sx={{ mb: 2.5 }}>
+                <Autocomplete
+                  size="small" sx={{ flex: 2, minWidth: 200 }} freeSolo options={partsCatalog}
+                  getOptionLabel={(o) => (typeof o === 'string' ? o : `${o.name}${o.sku ? ` (${o.sku})` : ''} · ${o.quantity} in stock`)}
+                  onInputChange={(_e, value, reason) => { if (reason === 'input') { setPartForm((f) => ({ ...f, name: value, inventoryItemId: '' })); searchPartsCatalog(value); } }}
+                  onChange={(_e, value) => {
+                    if (value && typeof value === 'object') setPartForm((f) => ({ ...f, inventoryItemId: value.id, name: value.name, unitCost: value.unitCost ?? f.unitCost }));
+                    else setPartForm((f) => ({ ...f, inventoryItemId: '' }));
+                  }}
+                  renderInput={(params) => <TextField {...params} label="Part (search stock or type freely)" />}
+                />
+                <TextField size="small" type="number" label="Qty" sx={{ width: 90 }} value={partForm.quantity} onChange={(e) => setPartForm((f) => ({ ...f, quantity: e.target.value }))} />
+                <TextField size="small" type="number" label="Unit cost" sx={{ width: 120 }} value={partForm.unitCost} onChange={(e) => setPartForm((f) => ({ ...f, unitCost: e.target.value }))} />
+                <FormControlLabel
+                  sx={{ whiteSpace: 'nowrap' }}
+                  control={<Switch size="small" checked={partForm.issuedFromStock} disabled={!partForm.inventoryItemId} onChange={(e) => setPartForm((f) => ({ ...f, issuedFromStock: e.target.checked }))} />}
+                  label="Deduct from stock"
+                />
+                <Button variant="outlined" disabled={busy === 'add-part'} onClick={submitPart}>Add</Button>
+              </Stack>
+            )}
 
             <SectionLabel icon={TuneIcon}>Status &amp; safety</SectionLabel>
             <Stack direction="row" spacing={2} alignItems="center" sx={{ mb: 1.5 }} flexWrap="wrap" useFlexGap>
