@@ -12,6 +12,7 @@ import {
 import { getFleetCargoSettings, ensureFleetCargoSettings } from '../../services/fleet/cargoSettings.service.js';
 import { computeCargoDurations } from '../../services/fleet/cargoDurations.js';
 import { normalizeMasterText } from '../../services/fleet/cargoNormalize.js';
+import { findLoadingSource, loadCargoImportSources } from '../../services/fleet/cargoImportSource.service.js';
 
 const shipmentInclude = {
   loadingRecords: { where: { recordSource: 'CARGO_MOVEMENT' }, take: 1 },
@@ -54,20 +55,23 @@ async function enrichCargoShipment(trip) {
     employee,
   } : null;
 
+  const source = findLoadingSource(trip, vehicle?.registrationNumber, await loadCargoImportSources([trip]));
+
   const actualOffloadingLocation = offloadRec?.offloadingLocationId
     ? await prisma.location.findUnique({ where: { id: offloadRec.offloadingLocationId }, select: { id: true, name: true, country: true } })
     : null;
 
   return {
     ...trip,
-    client,
-    cargoType,
+    client: client || (source.client ? { name: source.client } : null),
+    cargoType: cargoType || ((trip.cargoDescription || source.cargoType || source.cargoDescription)
+      ? { name: trip.cargoDescription || source.cargoDescription || source.cargoType } : null),
     loadingLocation,
     destinationLocation,
     actualOffloadingLocation,
     vehicle,
-    trailer,
-    driver,
+    trailer: trailer || (source.trailerRegistration ? { registrationNumber: source.trailerRegistration } : null),
+    driver: driver || (source.driverName ? { displayName: source.driverName } : null),
     durations: computeCargoDurations(trip, loadingRec, offloadRec),
   };
 }
@@ -139,6 +143,13 @@ async function buildListWhere(req, q) {
   if (q.loadingLocationId) where.loadingLocationId = q.loadingLocationId;
   if (q.destinationLocationId) where.destinationLocationId = q.destinationLocationId;
   if (q.vehicleId) where.vehicleId = q.vehicleId;
+  if (q.truckNumber) {
+    const trucks = await prisma.vehicle.findMany({
+      where: { ...scope, registrationNumber: { contains: q.truckNumber.trim(), mode: 'insensitive' } },
+      select: { id: true },
+    });
+    where.vehicleId = { in: trucks.map((truck) => truck.id).filter((id) => !q.vehicleId || id === q.vehicleId) };
+  }
   if (q.trailerId) where.trailerId = q.trailerId;
   if (q.driverId) where.driverId = q.driverId;
   if (q.status) where.status = q.status;
@@ -191,10 +202,16 @@ export const listShipments = asyncHandler(async (req, res) => {
       include: shipmentInclude,
     }),
   ]);
+  const vehicleIds = [...new Set(rows.map((trip) => trip.vehicleId).filter(Boolean))];
+  const vehicles = vehicleIds.length ? await prisma.vehicle.findMany({
+    where: { id: { in: vehicleIds }, companyId: { in: [...new Set(rows.map((trip) => trip.companyId))] } },
+    select: { id: true, registrationNumber: true },
+  }) : [];
+  const truckNumbers = new Map(vehicles.map((truck) => [truck.id, truck.registrationNumber]));
   const data = rows.map((trip) => {
     const loadingRec = trip.loadingRecords?.[0];
     const offloadRec = trip.offloadingRecords?.[0];
-    return { ...trip, durations: computeCargoDurations(trip, loadingRec, offloadRec) };
+    return { ...trip, truckNumber: truckNumbers.get(trip.vehicleId) || '', durations: computeCargoDurations(trip, loadingRec, offloadRec) };
   });
   res.json({ success: true, data, meta: { total, page, limit } });
 });

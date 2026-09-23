@@ -6,6 +6,7 @@ import { logActivity } from '../../utils/activity.js';
 import { computeTripOverstay, OVERSTAY_ACTIVE_STATUSES, DELAY_REASONS } from '../../services/fleet/overstay.service.js';
 import { notify } from '../../services/notification.service.js';
 import { resolveDriverProfileId } from '../../services/fleet/dailyUpdate.service.js';
+import { parseRouteRestStops } from '../../services/fleet/routeRestStops.js';
 
 const pointData = (p, companyId, userId, sequence) => ({
   companyId, sequence: Number(p.sequence ?? sequence), locationName: p.locationName,
@@ -34,6 +35,7 @@ export const createRoute = asyncHandler(async (req, res) => {
   const row = await prisma.route.create({ data: {
     companyId, name: req.body.name, origin: req.body.origin || null, destination: req.body.destination || null,
     distanceKm: req.body.distanceKm ?? null, expectedHours: req.body.expectedHours ?? null,
+    restStops: parseRouteRestStops(req.body.restStops ?? []),
     overstayDays: req.body.overstayDays ?? null, warningDays: req.body.warningDays ?? null,
     isCrossBorder: ['CROSS_BORDER', 'TRANSIT'].includes(complianceOperation), complianceOperation, fuelStandardKmPerL: req.body.fuelStandardKmPerL ?? null,
     mileageRate: req.body.mileageRate ?? null, allowanceRate: req.body.allowanceRate ?? null,
@@ -50,6 +52,7 @@ export const updateRoute = asyncHandler(async (req, res) => {
   await guard(req, existing.companyId);
   const allowed = ['name', 'origin', 'destination', 'distanceKm', 'expectedHours', 'overstayDays', 'warningDays', 'isCrossBorder', 'complianceOperation', 'fuelStandardKmPerL', 'mileageRate', 'allowanceRate', 'currency', 'isActive'];
   const data = {}; for (const key of allowed) if (key in req.body) data[key] = req.body[key];
+  if ('restStops' in req.body) data.restStops = parseRouteRestStops(req.body.restStops);
   if ('complianceOperation' in data) data.isCrossBorder = ['CROSS_BORDER', 'TRANSIT'].includes(data.complianceOperation);
   const points = Array.isArray(req.body.refuelPoints) ? req.body.refuelPoints.filter((p) => p.locationName) : null;
   const row = await prisma.$transaction(async (tx) => {

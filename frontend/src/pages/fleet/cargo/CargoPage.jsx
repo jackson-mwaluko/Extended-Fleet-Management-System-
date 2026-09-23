@@ -52,8 +52,8 @@ const VIEWS = {
     ),
   },
   '/fleet/cargo/shipments': {
-    title: 'Shipments',
-    subtitle: 'All cargo movement shipments',
+    title: 'Truck movements',
+    subtitle: 'Cargo movements by truck number',
     perm: 'fleet.cargo.view',
     View: CargoShipments,
   },

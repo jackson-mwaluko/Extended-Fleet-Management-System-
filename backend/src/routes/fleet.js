@@ -167,6 +167,7 @@ router.post('/trips/:id/overstay-review', ANY('fleet.trip.assign', 'fleet.trip.m
 
 // Trips
 router.get('/trips', P('fleet.trip.view'), trip.listTrips);
+router.get('/trips/route-overview', P('fleet.trip.view'), trip.routeOverview);
 router.get('/trips/assignment-options', ANY('fleet.trip.create', 'fleet.trip.assign'), trip.tripAssignmentOptions);
 router.get('/trips/:id', P('fleet.trip.view'), trip.getTrip);
 router.post('/trips', P('fleet.trip.create'), trip.createTrip);

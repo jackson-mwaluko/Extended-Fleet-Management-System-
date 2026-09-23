@@ -17,7 +17,7 @@ export async function buildListWorkbook({ title, columns, rows, companyName, bra
     properties: { defaultRowHeight: 18 },
   });
 
-  const lastCol = String.fromCharCode(64 + columns.length);
+  const lastCol = ws.getColumn(columns.length).letter;
 
   // Optional brand logo, floated at the top-right of the title band.
   if (logoBuffer) {

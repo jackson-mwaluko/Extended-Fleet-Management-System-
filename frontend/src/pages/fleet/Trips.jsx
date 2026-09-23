@@ -1,10 +1,9 @@
-import { useEffect, useState, useCallback, useMemo } from 'react';
+import { useEffect, useState, useCallback, useMemo, useRef } from 'react';
 import {
   Box, Card, CardContent, Button, Stack, TextField, MenuItem, Dialog, DialogTitle,
   DialogContent, DialogActions, Grid, Chip, Typography, Alert, Divider, Avatar,
 } from '@mui/material';
 import { alpha } from '@mui/material/styles';
-import { DataGrid } from '@mui/x-data-grid';
 import AddIcon from '@mui/icons-material/Add';
 import LocalShippingIcon from '@mui/icons-material/LocalShippingOutlined';
 import PersonIcon from '@mui/icons-material/PersonOutline';
@@ -13,20 +12,19 @@ import SupportAgentIcon from '@mui/icons-material/SupportAgentOutlined';
 import RouteIcon from '@mui/icons-material/RouteOutlined';
 import CheckCircleIcon from '@mui/icons-material/CheckCircleOutlined';
 import FactCheckIcon from '@mui/icons-material/FactCheckOutlined';
-import PendingActionsIcon from '@mui/icons-material/PendingActionsOutlined';
 import LocalGasStationIcon from '@mui/icons-material/LocalGasStationOutlined';
 import Inventory2Icon from '@mui/icons-material/Inventory2Outlined';
 import HistoryIcon from '@mui/icons-material/HistoryOutlined';
 import UploadFileIcon from '@mui/icons-material/UploadFileOutlined';
 import { api } from '../../api/client.js';
-import { StatCard } from '../../components/common/ui.jsx';
 import FleetBulkImport from '../../components/fleet/FleetBulkImport.jsx';
 import { SearchableTruckSelect } from '../../components/fleet/SearchableTruckSelect.jsx';
 import { useToast } from '../../context/ToastContext.jsx';
 import { useFleetPermissions } from '../../utils/fleetPermissions.js';
 import { useI18n } from '../../context/I18nContext.jsx';
-import { pretty, tripStatusColor, TRIP_STATUSES } from './_shared.js';
+import { pretty, TRIP_STATUSES } from './_shared.js';
 import { pageSx, PageHero } from './_ui.jsx';
+import TripRouteOverview from './TripRouteOverview.jsx';
 
 const softCard = {
   borderRadius: 4,
@@ -49,7 +47,11 @@ export default function Trips() {
   const { toast } = useToast();
   const { can } = useFleetPermissions();
   const { tStatus } = useI18n();
-  const [rows, setRows] = useState([]);
+  const [overview, setOverview] = useState(null);
+  const overviewRequest = useRef(0);
+  const [searchInput, setSearchInput] = useState('');
+  const [search, setSearch] = useState('');
+  useEffect(() => { const timer = setTimeout(() => setSearch(searchInput.trim()), 250); return () => clearTimeout(timer); }, [searchInput]);
   const [loading, setLoading] = useState(true);
   const [status, setStatus] = useState('');
   const [dialog, setDialog] = useState(false);
@@ -67,10 +69,11 @@ export default function Trips() {
   const [complianceGateLoading, setComplianceGateLoading] = useState(false);
 
   const load = useCallback(async () => {
+    const request = ++overviewRequest.current;
     setLoading(true);
-    try { const { data } = await api.get('/fleet/trips', { params: status ? { status } : {} }); setRows(data.data || []); }
-    catch { setRows([]); } finally { setLoading(false); }
-  }, [status]);
+    try { const { data } = await api.get('/fleet/trips/route-overview', { params: { ...(status ? { status } : {}), ...(search ? { search } : {}) } }); if (request === overviewRequest.current) setOverview(data.data); }
+    catch (e) { if (request === overviewRequest.current) { setOverview(null); toast.error(e.response?.data?.message || 'Could not load route overview'); } } finally { if (request === overviewRequest.current) setLoading(false); }
+  }, [status, search, toast]);
   useEffect(() => { load(); }, [load]);
 
   const selectedVehicle = useMemo(
@@ -101,16 +104,6 @@ export default function Trips() {
     return () => { cancelled = true; clearTimeout(timer); };
   }, [dialog, form.vehicleId, form.trailerId, form.driverId, form.routeId, form.expectedArrival, form.fuelAllocationLitres, form.standardDistanceKm]);
 
-  const stats = useMemo(() => {
-    const active = ['DEPARTED', 'IN_TRANSIT', 'DELAYED', 'AT_BORDER', 'ARRIVED', 'LOADING', 'LOADED'];
-    const waiting = ['DRAFT', 'AWAITING_APPROVAL', 'OFFERED_TO_DRIVER', 'ACCEPTED', 'PRE_TRIP_INSPECTION', 'READY_FOR_LOADING'];
-    return {
-      total: rows.length,
-      active: rows.filter((r) => active.includes(r.status)).length,
-      waiting: rows.filter((r) => waiting.includes(r.status)).length,
-      delivered: rows.filter((r) => ['OFFLOADING', 'COMPLETED'].includes(r.status)).length,
-    };
-  }, [rows]);
 
   const openCreate = async () => {
     setForm(emptyForm);
@@ -221,18 +214,12 @@ export default function Trips() {
     finally { setPodSaving(false); }
   };
 
-  const columns = [
-    { field: 'number', headerName: 'Trip #', width: 150, renderCell: (p) => <Typography variant="body2" fontWeight={800} fontFamily="monospace">{p.value}</Typography> },
-    { field: 'route', headerName: 'Route', width: 240, valueGetter: (_v, r) => [r.origin, r.destination].filter(Boolean).join(' → ') || '—' },
-    { field: 'cargoDescription', headerName: 'Cargo', minWidth: 180, flex: 1, valueGetter: (v) => v || '—' },
-    { field: 'status', headerName: 'Status', width: 175, renderCell: (p) => <Chip size="small" label={tStatus(p.value)} sx={{ borderRadius: 1.5, fontWeight: 700, bgcolor: (t) => { const c = tripStatusColor(p.value); return c && c !== 'default' ? alpha(t.palette[c].main, 0.15) : alpha(t.palette.text.primary, 0.08); }, color: (t) => { const c = tripStatusColor(p.value); return c && c !== 'default' ? `${c}.main` : 'text.secondary'; } }} /> },
-  ];
 
   return (
     <Box sx={pageSx}>
       <PageHero
-        title="Trips & Dispatch"
-        subtitle="Select a truck and the system automatically uses its driver, hooked trailer and current operational TC. Active handovers use the receiving TC without changing permanent truck ownership."
+        title="Routes & Dispatch"
+        subtitle="Live truck movements, clients, allocated fuel and journey stops ? organised by route."
         action={(
           <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1}>
             {can('fleet.data.import') && (
@@ -255,30 +242,17 @@ export default function Trips() {
         )}
       />
 
-      <Grid container spacing={2} sx={{ mb: 2 }}>
-        <Grid item xs={6} md={3}><StatCard label="Total trips" value={stats.total} icon={LocalShippingIcon} color="primary" hint="In current view" /></Grid>
-        <Grid item xs={6} md={3}><StatCard label="On the road" value={stats.active} icon={RouteIcon} color="info" hint="Active journeys" /></Grid>
-        <Grid item xs={6} md={3}><StatCard label="Awaiting dispatch" value={stats.waiting} icon={PendingActionsIcon} color="warning" hint="Draft / pre-trip" /></Grid>
-        <Grid item xs={6} md={3}><StatCard label="Delivered" value={stats.delivered} icon={CheckCircleIcon} color="success" hint="Delivered / completed" /></Grid>
-      </Grid>
-
       <Card sx={{ ...softCard, p: 2, mb: 2 }}>
-        <TextField select size="small" label="Filter by status" value={status} onChange={(e) => setStatus(e.target.value)} sx={{ minWidth: 220, '& .MuiOutlinedInput-root': { borderRadius: 2.5 } }}>
-          <MenuItem value="">All statuses</MenuItem>
-          {TRIP_STATUSES.map((s) => <MenuItem key={s} value={s}>{pretty(s)}</MenuItem>)}
-        </TextField>
+        <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2}>
+          <TextField size="small" label="Search routes, trucks or clients" value={searchInput} onChange={(e) => setSearchInput(e.target.value)} sx={{ flex: 1 }} />
+          <TextField select size="small" label="Filter by trip status" value={status} onChange={(e) => setStatus(e.target.value)} sx={{ minWidth: 220 }}>
+            <MenuItem value="">All statuses</MenuItem>
+            {[...new Set([...TRIP_STATUSES, 'ALLOCATED', 'OFFLOADED', 'CLOSED'])].map((s) => <MenuItem key={s} value={s}>{pretty(s)}</MenuItem>)}
+          </TextField>
+          <Button onClick={load} disabled={loading}>Refresh</Button>
+        </Stack>
       </Card>
-
-      <Card sx={{ ...softCard, height: 590, overflow: 'hidden' }}>
-        <DataGrid rows={rows} columns={columns} loading={loading} getRowId={(r) => r.id} disableRowSelectionOnClick onRowClick={(p) => openDetail(p.row.id)} pageSizeOptions={[25, 50, 100]} initialState={{ pagination: { paginationModel: { pageSize: 25 } } }}
-          sx={{
-            border: 0, borderRadius: 4,
-            '& .MuiDataGrid-row': { cursor: 'pointer' },
-            '& .MuiDataGrid-columnHeaders': { bgcolor: (t) => alpha(t.palette.text.primary, 0.02) },
-            '& .MuiDataGrid-columnHeaderTitle': { fontWeight: 800 },
-            '& .MuiDataGrid-cell': { borderColor: (t) => alpha(t.palette.divider, 0.5) },
-          }} />
-      </Card>
+      <TripRouteOverview data={overview} loading={loading} onOpenTrip={openDetail} canManageRoutes={can('fleet.route.manage')} />
 
       {/* Create trip */}
       <Dialog open={dialog} onClose={() => !saving && setDialog(false)} maxWidth="md" fullWidth PaperProps={{ sx: { borderRadius: 4, backgroundImage: 'none' } }}>
@@ -389,6 +363,8 @@ export default function Trips() {
               <Grid item xs={12} sm={6} md={4}><InfoTile icon={CheckCircleIcon} label="Safety cleared" value={detail.safetyCleared ? 'Yes' : 'No'} /></Grid>
             </Grid>
 
+            {detail.clientName && <Alert severity="info" sx={{ mt: 1.5 }}>Client: <strong>{detail.clientName}</strong></Alert>}
+            {detail.route?.restStops?.length > 0 && <Card variant="outlined" sx={{ mt: 1.5, p: 2, borderRadius: 3 }}><Typography fontWeight={800} sx={{ mb: 1 }}>Parking & rest stops</Typography><Stack spacing={1}>{detail.route.restStops.map((stop, i) => <Box key={i}><Typography variant="body2" fontWeight={700}>{stop.locationName}{stop.dayNumber ? ` · Day ${stop.dayNumber}` : ''} · {pretty(stop.type)}</Typography><Typography variant="body2" color="text.secondary">{stop.notes}</Typography></Box>)}</Stack></Card>}
             {detail.route?.refuelPoints?.length > 0 && (
               <Card variant="outlined" sx={{ mt: 1.5, borderRadius: 3, borderColor: (t) => alpha(t.palette.divider, 0.7) }}>
                 <CardContent sx={{ pb: '16px !important' }}>

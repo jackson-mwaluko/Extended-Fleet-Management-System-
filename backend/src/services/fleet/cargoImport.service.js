@@ -487,7 +487,7 @@ async function resolveHistoricalRate(draft, resolved, settings, actor) {
   };
 }
 
-async function commitLoadingRow(resolved, companyId, actor, settings) {
+async function commitLoadingRow(resolved, companyId, actor, settings, importRowId) {
   if (resolved.existingTripId) {
     return prisma.$transaction(async (tx) => {
       const trip = await tx.trip.findUnique({ where: { id: resolved.existingTripId } });
@@ -526,6 +526,7 @@ async function commitLoadingRow(resolved, companyId, actor, settings) {
       await tx.tripStatusHistory.create({
         data: { tripId: trip.id, fromStatus: trip.status, toStatus: 'LOADED', changedById: actor.id, reason: 'Historical import' },
       });
+      await tx.cargoImportBatchRow.update({ where: { id: importRowId }, data: { tripId: trip.id } });
       return trip;
     });
   }
@@ -624,12 +625,13 @@ async function commitLoadingRow(resolved, companyId, actor, settings) {
     await tx.tripStatusHistory.create({
       data: { tripId: trip.id, fromStatus: null, toStatus: 'LOADED', changedById: actor.id, reason: 'Historical loading import' },
     });
+    await tx.cargoImportBatchRow.update({ where: { id: importRowId }, data: { tripId: trip.id } });
 
     return trip;
   });
 }
 
-async function commitOffloadingRow(resolved, companyId, actor) {
+async function commitOffloadingRow(resolved, companyId, actor, importRowId) {
   const settings = await getFleetCargoSettings(companyId);
 
   return prisma.$transaction(async (tx) => {
@@ -674,6 +676,7 @@ async function commitOffloadingRow(resolved, companyId, actor) {
       },
     });
 
+    await tx.cargoImportBatchRow.update({ where: { id: importRowId }, data: { tripId: trip.id } });
     return tx.trip.update({
       where: { id: trip.id },
       data: {
@@ -768,8 +771,9 @@ export async function runCargoImport({
       continue;
     }
     try {
-      if (kind === 'loading') await commitLoadingRow(p.resolved, companyId, actor, settings);
-      else await commitOffloadingRow(p.resolved, companyId, actor);
+      const importRowId = batch.rows.find((r) => r.rowNumber === p.row).id;
+      if (kind === 'loading') await commitLoadingRow(p.resolved, companyId, actor, settings, importRowId);
+      else await commitOffloadingRow(p.resolved, companyId, actor, importRowId);
       results.created++;
     } catch (e) {
       results.skipped++;

@@ -66,5 +66,5 @@ export const previewCargoReport = asyncHandler(async (req, res) => {
 
   const ctx = await exportContext(req);
   const data = await builder(ctx.companyWhere, req.query);
-  res.json({ success: true, data: { title: data.title, summary: data.summary, columns: data.columns, rows: data.rows, total: data.rows.length } });
+  res.json({ success: true, data: { title: data.title, summary: data.summary, columns: data.columns, rows: data.rows, total: data.rows.length, clientNames: data.clientNames } });
 });

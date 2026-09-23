@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import {
   Box, Card, CardContent, Button, DialogTitle, DialogContent, DialogActions, Grid, TextField,
   IconButton, Stack, Typography, MenuItem, Chip, Tooltip, InputAdornment, Divider,
@@ -20,7 +21,7 @@ import { ResponsiveDialog } from '../../components/common/ui.jsx';
 import { pageSx, PageHero } from './_ui.jsx';
 
 const blankPoint = () => ({ locationName: '', stationName: '', expectedLitres: '', distanceFromOriginKm: '', region: '', country: '' });
-const blank = { name: '', origin: '', destination: '', distanceKm: '', expectedHours: '', overstayDays: '', warningDays: '', isCrossBorder: false, complianceOperation: 'LOCAL', refuelPoints: [blankPoint()] };
+const blank = { name: '', origin: '', destination: '', distanceKm: '', expectedHours: '', overstayDays: '', warningDays: '', isCrossBorder: false, complianceOperation: 'LOCAL', refuelPoints: [blankPoint()], restStops: [] };
 const OPS = [
   ['LOCAL', 'Local / domestic'],
   ['CROSS_BORDER', 'Cross-border'],
@@ -72,6 +73,7 @@ function StatTile({ label, value, icon: Icon, color = 'primary', onClick }) {
 }
 
 export default function Routes() {
+  const [searchParams, setSearchParams] = useSearchParams();
   const { toast } = useToast();
   const { can } = useFleetPermissions();
   const [rows, setRows] = useState([]);
@@ -104,11 +106,26 @@ export default function Routes() {
     setDialog(true);
   };
   const setPoint = (index, key, value) => setForm((current) => ({ ...current, refuelPoints: current.refuelPoints.map((p, i) => (i === index ? { ...p, [key]: value } : p)) }));
+  useEffect(() => {
+    if (!canManage || loading) return;
+    const editId = searchParams.get('edit');
+    if (editId) {
+      const route = rows.find((r) => r.id === editId);
+      if (!route) return;
+      open(route);
+    } else if (searchParams.get('configure') === '1') {
+      setForm({ ...blank, refuelPoints: [blankPoint()], restStops: [],
+        companyId: searchParams.get('companyId') || undefined,
+        name: searchParams.get('name') || '', origin: searchParams.get('origin') || '', destination: searchParams.get('destination') || '' });
+      setDialog(true);
+    } else return;
+    setSearchParams({}, { replace: true });
+  }, [searchParams, setSearchParams, canManage, loading, rows]);
   const save = async () => {
     if (!form.name) return toast.error('Route name is required');
     setSaving(true);
     try {
-      const payload = { ...form, distanceKm: form.distanceKm ? Number(form.distanceKm) : undefined, expectedHours: form.expectedHours ? Number(form.expectedHours) : undefined, overstayDays: form.overstayDays === '' ? null : Number(form.overstayDays), warningDays: form.warningDays === '' ? null : Number(form.warningDays), refuelPoints: form.refuelPoints.filter((p) => p.locationName).map((p, i) => ({ ...p, sequence: i + 1, expectedLitres: p.expectedLitres ? Number(p.expectedLitres) : undefined, distanceFromOriginKm: p.distanceFromOriginKm ? Number(p.distanceFromOriginKm) : undefined })) };
+      const payload = { ...form, restStops: form.restStops || [], distanceKm: form.distanceKm ? Number(form.distanceKm) : undefined, expectedHours: form.expectedHours ? Number(form.expectedHours) : undefined, overstayDays: form.overstayDays === '' ? null : Number(form.overstayDays), warningDays: form.warningDays === '' ? null : Number(form.warningDays), refuelPoints: form.refuelPoints.filter((p) => p.locationName).map((p, i) => ({ ...p, sequence: i + 1, expectedLitres: p.expectedLitres ? Number(p.expectedLitres) : undefined, distanceFromOriginKm: p.distanceFromOriginKm ? Number(p.distanceFromOriginKm) : undefined })) };
       if (form.id) await api.patch(`/fleet/routes/${form.id}`, payload, { _silent: true }); else await api.post('/fleet/routes', payload, { _silent: true });
       toast.success('Route saved'); setDialog(false); load();
     } catch (e) { toast.error(e.response?.data?.message || 'Could not save route'); } finally { setSaving(false); }
@@ -228,6 +245,20 @@ export default function Routes() {
               </Grid>
             ))}
             <Grid item xs={12}><Button startIcon={<AddIcon />} onClick={() => setForm((f) => ({ ...f, refuelPoints: [...f.refuelPoints, blankPoint()] }))}>Add point</Button></Grid>
+            <Grid item xs={12}><Divider sx={{ my: 1 }} /><Typography fontWeight={800}>Rest & parking stops</Typography><Typography variant="body2" color="text.secondary">Add approved places where drivers can park, rest or stay overnight along this route.</Typography></Grid>
+            {(form.restStops || []).map((stop, index) => {
+              const change = (field, value) => setForm((f) => ({ ...f, restStops: f.restStops.map((s, i) => i === index ? { ...s, [field]: value } : s) }));
+              return <Grid item xs={12} key={index}><Box sx={{ p: 1.5, border: '1px solid', borderColor: 'divider', borderRadius: 2 }}><Grid container spacing={1}>
+                <Grid item xs={12} sm={4}><TextField fullWidth size="small" required label="Rest / parking location" value={stop.locationName} onChange={(e) => change('locationName', e.target.value)} /></Grid>
+                <Grid item xs={6} sm={3}><TextField select fullWidth size="small" label="Stop type" value={stop.type} onChange={(e) => change('type', e.target.value)}><MenuItem value="REST">Rest stop</MenuItem><MenuItem value="PARKING">Parking</MenuItem><MenuItem value="OVERNIGHT">Overnight rest</MenuItem></TextField></Grid>
+                <Grid item xs={3} sm={2}><TextField fullWidth size="small" type="number" label="Journey day" value={stop.dayNumber ?? ''} onChange={(e) => change('dayNumber', e.target.value)} inputProps={{ min: 1 }} /></Grid>
+                <Grid item xs={3} sm={2}><TextField fullWidth size="small" type="number" label="Km from start" value={stop.distanceFromOriginKm ?? ''} onChange={(e) => change('distanceFromOriginKm', e.target.value)} inputProps={{ min: 0 }} /></Grid>
+                <Grid item xs={12} sm={1}><IconButton aria-label="Remove rest stop" onClick={() => setForm((f) => ({ ...f, restStops: f.restStops.filter((_, i) => i !== index) }))}><DeleteIcon /></IconButton></Grid>
+                <Grid item xs={12} sm={3}><TextField fullWidth size="small" label="Country" value={stop.country || ''} onChange={(e) => change('country', e.target.value)} /></Grid>
+                <Grid item xs={12} sm={9}><TextField fullWidth size="small" label="Access, parking & rest instructions" value={stop.notes || ''} onChange={(e) => change('notes', e.target.value)} /></Grid>
+              </Grid></Box></Grid>;
+            })}
+            <Grid item xs={12}><Button startIcon={<AddIcon />} onClick={() => setForm((f) => ({ ...f, restStops: [...(f.restStops || []), { locationName: '', type: 'OVERNIGHT', dayNumber: '', distanceFromOriginKm: '', country: '', notes: '' }] }))}>Add rest / parking stop</Button></Grid>
           </Grid>
         </DialogContent>
         <DialogActions sx={{ px: 3, pb: 2 }}><Button onClick={() => setDialog(false)}>Cancel</Button><Button variant="contained" disabled={saving} onClick={save}>{saving ? 'Saving…' : 'Save route'}</Button></DialogActions>

@@ -9,6 +9,8 @@ import safetySvc from '../../services/fleet/safety.service.js';
 import { resolveDriverProfileId } from '../../services/fleet/dailyUpdate.service.js';
 import { activeTemporaryAssignmentForVehicle, activeTemporaryAssignmentsForCoordinator, activeOutgoingAssignmentsForCoordinator, canCoordinatorOperateVehicle, canCoordinatorViewVehicle } from '../../services/fleet/responsibility.service.js';
 import { evaluateTripCompliance } from '../../services/fleet/compliance.service.js';
+import { buildTripRouteOverview } from '../../services/fleet/tripRouteOverview.service.js';
+import { findLoadingSource, loadCargoImportSources } from '../../services/fleet/cargoImportSource.service.js';
 
 
 async function transportCoordinatorEmployee(req) {
@@ -216,6 +218,14 @@ export const tripAssignmentOptions = asyncHandler(async (req, res) => {
   });
 });
 
+export const routeOverview = asyncHandler(async (req, res) => {
+  const scope = await fleetScopeWhere(req.user, req.actingCompanyId);
+  const roleScope = await tripRoleScope(req);
+  const where = { AND: [scope, roleScope, { deletedAt: null }] };
+  if (req.query.status) where.status = req.query.status;
+  res.json({ success: true, data: await buildTripRouteOverview(where, req.query) });
+});
+
 export const listTrips = asyncHandler(async (req, res) => {
   const scope = await fleetScopeWhere(req.user, req.actingCompanyId);
   const roleScope = await tripRoleScope(req);
@@ -235,7 +245,7 @@ export const getTrip = asyncHandler(async (req, res) => {
   await ensureTripRowAccess(req, trip);
   const activeCover = trip.vehicleId ? await activeTemporaryAssignmentForVehicle({ companyId: trip.companyId, vehicleId: trip.vehicleId }) : null;
   const operationalCoordinatorId = activeCover?.temporaryCoordinatorId || trip.coordinatorId || null;
-  const [route, vehicle, driverProfile, trailer, coordinator, recordedCoordinator] = await Promise.all([
+  const [assignedRoute, vehicle, driverProfile, trailer, coordinator, recordedCoordinator] = await Promise.all([
     trip.routeId ? prisma.route.findUnique({ where: { id: trip.routeId }, include: { refuelPoints: { where: { isActive: true }, orderBy: { sequence: 'asc' } } } }) : null,
     trip.vehicleId ? prisma.vehicle.findUnique({ where: { id: trip.vehicleId }, select: { id: true, registrationNumber: true, make: true, model: true, assignedCoordinatorId: true } }) : null,
     trip.driverId ? prisma.driverProfile.findUnique({ where: { id: trip.driverId } }) : null,
@@ -243,6 +253,17 @@ export const getTrip = asyncHandler(async (req, res) => {
     operationalCoordinatorId ? prisma.employee.findUnique({ where: { id: operationalCoordinatorId }, select: { id: true, firstName: true, lastName: true, personalPhone: true } }) : null,
     trip.coordinatorId && trip.coordinatorId !== operationalCoordinatorId ? prisma.employee.findUnique({ where: { id: trip.coordinatorId }, select: { id: true, firstName: true, lastName: true, personalPhone: true } }) : null,
   ]);
+  let route = assignedRoute;
+  const origin = trip.loadingPoint || trip.origin;
+  const destination = trip.offloadingPoint || trip.destination;
+  if (!route && !trip.routeId && origin && destination) {
+    const matches = await prisma.route.findMany({ where: { companyId: trip.companyId,
+      origin: { equals: origin.trim(), mode: 'insensitive' }, destination: { equals: destination.trim(), mode: 'insensitive' } },
+      include: { refuelPoints: { where: { isActive: true }, orderBy: { sequence: 'asc' } } }, take: 2 });
+    if (matches.length === 1) route = matches[0];
+  }
+  const source = findLoadingSource(trip, vehicle?.registrationNumber, await loadCargoImportSources([trip]));
+  const client = trip.clientId ? await prisma.client.findFirst({ where: { id: trip.clientId, companyId: trip.companyId }, select: { name: true } }) : null;
   let driver = driverProfile;
   if (driverProfile?.employeeId) {
     const employee = await prisma.employee.findUnique({ where: { id: driverProfile.employeeId }, select: { firstName: true, middleName: true, lastName: true, personalPhone: true } });
@@ -251,7 +272,8 @@ export const getTrip = asyncHandler(async (req, res) => {
   res.json({
     success: true,
     data: {
-      ...trip, route, vehicle, trailer, driver, coordinator,
+      ...trip, origin: origin || route?.origin, destination: destination || route?.destination,
+      clientName: client?.name || source.client || '', route, vehicle, trailer, driver, coordinator,
       recordedCoordinator,
       responsibility: activeCover ? {
         type: 'TEMPORARY_HANDOVER',

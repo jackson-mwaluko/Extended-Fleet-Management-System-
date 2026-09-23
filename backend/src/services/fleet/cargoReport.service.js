@@ -1,4 +1,7 @@
 import prisma from '../../config/prisma.js';
+import { dayDiff } from './cargoDurations.js';
+import { computeVariance, computeRevenue } from './cargoMoney.js';
+import { findLoadingSource, loadCargoImportSources } from './cargoImportSource.service.js';
 import { CARGO_KIND, CARGO_RECORD_SOURCE } from './cargoMovement.service.js';
 import {
   buildRepeatTrucksReport,
@@ -28,6 +31,8 @@ function inRange(value, { from, to }) {
 }
 
 async function enrichTrips(trips) {
+  // Historical imports can retain labels in sourceData without a master ID.
+  const imported = await loadCargoImportSources(trips);
   const clientIds = [...new Set(trips.map((t) => t.clientId).filter(Boolean))];
   const cargoTypeIds = [...new Set(trips.map((t) => t.cargoTypeId).filter(Boolean))];
   const vehicleIds = [...new Set(trips.map((t) => t.vehicleId).filter(Boolean))];
@@ -51,17 +56,19 @@ async function enrichTrips(trips) {
   };
 
   return trips.map((trip) => {
+    const source = findLoadingSource(trip, maps.vehicle.get(trip.vehicleId), imported);
     const loading = trip.loadingRecords?.[0] || null;
     const offloading = trip.offloadingRecords?.[0] || null;
     return {
       trip,
       loading,
       offloading,
-      clientName: maps.client.get(trip.clientId) || '',
-      cargoTypeName: maps.cargoType.get(trip.cargoTypeId) || '',
-      truck: maps.vehicle.get(trip.vehicleId) || '',
-      trailer: maps.trailer.get(trip.trailerId) || '',
-      driver: maps.driver.get(trip.driverId) || '',
+      source,
+      clientName: maps.client.get(trip.clientId) || source.client || '',
+      cargoTypeName: maps.cargoType.get(trip.cargoTypeId) || trip.cargoDescription || source.cargoDescription || source.cargoType || '',
+      truck: maps.vehicle.get(trip.vehicleId) || source.truckRegistration || '',
+      trailer: maps.trailer.get(trip.trailerId) || source.trailerRegistration || '',
+      driver: maps.driver.get(trip.driverId) || source.driverName || '',
     };
   });
 }
@@ -74,15 +81,16 @@ function baseRow(ctx) {
     client: ctx.clientName,
     cargoType: ctx.cargoTypeName,
     direction: t.direction || '',
-    loadingPoint: t.loadingPoint || '',
-    destination: t.offloadingPoint || '',
+    loadingPoint: t.loadingPoint || ctx.loading?.location || t.origin || ctx.source.loadingPoint || '',
+    destination: t.offloadingPoint || t.destination || ctx.source.destination || '',
     truck: ctx.truck,
     trailer: ctx.trailer,
     driver: ctx.driver,
     containerSize: t.containerSize || '',
-    containerNumber: t.containerNumber || '',
-    projectNumber: t.projectNumber || '',
-    subContractor: t.subContractor || '',
+    containerNumber: t.containerNumber || ctx.loading?.containerNumber || ctx.source.containerNumber || '',
+    projectNumber: t.projectNumber || ctx.source.projectNumber || '',
+    subContractor: t.subContractor || ctx.source.subContractor || '',
+    referenceNumber: t.referenceNumber || ctx.source.referenceNumber || '',
     allocationDate: fmt(t.allocationDate),
     rate: num(t.rate),
     rateBasis: t.rateBasis || '',
@@ -100,6 +108,9 @@ export async function buildLoadingReport(companyWhere, query = {}) {
       tripKind: CARGO_KIND,
       deletedAt: null,
       status: { in: ['LOADED', 'IN_TRANSIT', 'OFFLOADED', 'CLOSED'] },
+      ...(query.status ? { AND: [{ status: query.status }] } : {}),
+      ...(query.shipmentNumber ? { shipmentNumber: { contains: query.shipmentNumber, mode: 'insensitive' } } : {}),
+      ...(['true', 'false'].includes(query.reviewRequired) ? { reviewRequired: query.reviewRequired === 'true' } : {}),
       ...(query.clientId ? { clientId: query.clientId } : {}),
     },
     include: {
@@ -118,32 +129,50 @@ export async function buildLoadingReport(companyWhere, query = {}) {
   const rows = enriched
     .filter((ctx) => ctx.loading && inRange(ctx.loading.loadedAt, range))
     .map((ctx) => {
+      const base = baseRow(ctx);
       const mk = monthKey(ctx.loading.loadedAt);
       const freq = truckIndex ? truckMonthCounts(truckIndex, ctx.trip.vehicleId, mk) : { loadsInMonth: '', offloadsInMonth: '' };
       return {
-        ...baseRow(ctx),
+        ...base,
+        id: ctx.trip.id,
+        route: [base.loadingPoint, base.destination].filter(Boolean).join(' → '),
+        direction: ctx.trip.direction === 'SB' ? 'SN' : ctx.trip.direction || '',
+        tat: dayDiff(ctx.loading.loadedAt, ctx.offloading?.offloadedDate) ?? '',
         loadingDate: fmt(ctx.loading?.loadedAt),
         actualTonnage: num(ctx.loading?.actualTonnage ?? ctx.trip.loadedTonnes),
-        sealNumber: ctx.loading?.sealNumber || '',
-        expectedRevenue: num(ctx.trip.expectedRevenue),
-        loadingRemarks: ctx.loading?.remarks || '',
+        sealNumber: ctx.loading?.sealNumber || ctx.trip.sealNumber || '',
+        expectedRevenue: num(ctx.trip.expectedRevenue ?? ctx.loading?.expectedRevenue),
+        loadingRemarks: ctx.loading?.remarks || ctx.trip.comment || ctx.source.comment || '',
         truckLoadsInMonth: freq.loadsInMonth || 0,
         truckOffloadsInMonth: freq.offloadsInMonth || 0,
         repeatFlag: freq.loadsInMonth >= 2 || freq.offloadsInMonth >= 2 ? 'Yes' : '',
       };
+    })
+    .filter((row) => {
+      if (query.client && row.client !== query.client) return false;
+      const terms = String(query.search || '').trim().toLocaleLowerCase().split(/\s+/).filter(Boolean);
+      const searchable = Object.entries(row).filter(([key]) => key !== 'id').map(([, value]) => String(value ?? '')).join(' ').toLocaleLowerCase();
+      return terms.every((term) => searchable.includes(term));
     });
 
   return {
     title: 'Cargo Loading Report',
+    clientNames: [...new Set(enriched.filter((ctx) => ctx.loading).map((ctx) => ctx.clientName).filter(Boolean))].sort(),
     columns: [
+      { header: 'Truck number', key: 'truck', width: 16 },
+      { header: 'Client', key: 'client', width: 22 },
+      { header: 'Route', key: 'route', width: 32 },
+      { header: 'Direction', key: 'direction', width: 10 },
+      { header: 'TAT', key: 'tat', width: 10 },
+      { header: 'Tonnage', key: 'actualTonnage', width: 10 },
+      { header: 'Date', key: 'loadingDate', width: 20 },
+      { header: 'Status', key: 'status', width: 14 },
+      { header: 'Expected revenue', key: 'expectedRevenue', width: 18 },
       { header: 'Shipment #', key: 'shipmentNumber', width: 16 },
       { header: 'Trip #', key: 'tripNumber', width: 14 },
-      { header: 'Client', key: 'client', width: 22 },
       { header: 'Cargo type', key: 'cargoType', width: 16 },
-      { header: 'Direction', key: 'direction', width: 10 },
       { header: 'Loading point', key: 'loadingPoint', width: 22 },
       { header: 'Destination', key: 'destination', width: 22 },
-      { header: 'Truck', key: 'truck', width: 14 },
       { header: 'Trailer', key: 'trailer', width: 14 },
       { header: 'Driver', key: 'driver', width: 18 },
       { header: 'Container', key: 'containerSize', width: 10 },
@@ -151,14 +180,11 @@ export async function buildLoadingReport(companyWhere, query = {}) {
       { header: 'Project #', key: 'projectNumber', width: 14 },
       { header: 'Sub-contractor', key: 'subContractor', width: 18 },
       { header: 'Allocated', key: 'allocationDate', width: 18 },
-      { header: 'Loaded', key: 'loadingDate', width: 18 },
-      { header: 'Tonnage', key: 'actualTonnage', width: 10 },
       { header: 'Seal', key: 'sealNumber', width: 12 },
       { header: 'Rate', key: 'rate', width: 12 },
       { header: 'Basis', key: 'rateBasis', width: 14 },
       { header: 'Currency', key: 'currency', width: 10 },
-      { header: 'Expected revenue', key: 'expectedRevenue', width: 16 },
-      { header: 'Status', key: 'status', width: 12 },
+      { header: 'Reference #', key: 'referenceNumber', width: 18 },
       { header: 'Truck loads (month)', key: 'truckLoadsInMonth', width: 14 },
       { header: 'Truck offloads (month)', key: 'truckOffloadsInMonth', width: 16 },
       { header: 'Repeat truck', key: 'repeatFlag', width: 12 },
@@ -181,8 +207,9 @@ export async function buildOffloadingReport(companyWhere, query = {}) {
       tripKind: CARGO_KIND,
       deletedAt: null,
       status: { in: ['OFFLOADED', 'CLOSED'] },
+      ...(query.status ? { AND: [{ status: query.status }] } : {}),
       ...(query.clientId ? { clientId: query.clientId } : {}),
-      ...(query.reviewRequired === 'true' ? { reviewRequired: true } : {}),
+      ...(['true', 'false'].includes(query.reviewRequired) ? { reviewRequired: query.reviewRequired === 'true' } : {}),
     },
     include: {
       loadingRecords: { where: { recordSource: CARGO_RECORD_SOURCE }, take: 1 },
@@ -200,20 +227,39 @@ export async function buildOffloadingReport(companyWhere, query = {}) {
   const rows = enriched
     .filter((ctx) => ctx.offloading && inRange(ctx.offloading.offloadedDate, range))
     .map((ctx) => {
+      const base = baseRow(ctx);
+      const loaded = ctx.loading?.actualTonnage ?? ctx.trip.loadedTonnes;
+      const delivered = ctx.offloading.offloadedTonnes ?? ctx.trip.offloadedTonnes;
+      const variance = loaded != null && delivered != null
+        ? computeVariance({ loadedTonnage: loaded, deliveredTonnage: delivered }) : null;
+      // Recorded actual revenue includes any explicit historical import override.
+      // For older records without it, derive it from the delivered quantity.
+      let actualRevenue = ctx.offloading.actualRevenue ?? ctx.trip.actualRevenue;
+      if (actualRevenue == null && ctx.trip.rate != null) {
+        const perTon = ctx.trip.rateBasis === 'PER_TON' || (!ctx.trip.rateBasis && ctx.trip.containerSize === 'LOOSE');
+        const quantity = perTon ? delivered : (ctx.trip.billableQuantity ?? 1);
+        if (quantity != null && Number(quantity) > 0) {
+          actualRevenue = computeRevenue({ rate: ctx.trip.rate, quantity, rateBasis: ctx.trip.rateBasis, containerSize: ctx.trip.containerSize });
+        } else if (quantity != null && Number(quantity) === 0) actualRevenue = 0;
+      }
       const loadMk = ctx.loading?.loadedAt ? monthKey(ctx.loading.loadedAt) : null;
       const offloadMk = monthKey(ctx.offloading.offloadedDate);
       const loadFreq = truckIndex && loadMk ? truckMonthCounts(truckIndex, ctx.trip.vehicleId, loadMk) : { loadsInMonth: 0, offloadsInMonth: 0 };
       const offloadFreq = truckIndex && offloadMk ? truckMonthCounts(truckIndex, ctx.trip.vehicleId, offloadMk) : { loadsInMonth: 0, offloadsInMonth: 0 };
       const repeat = loadFreq.loadsInMonth >= 2 || offloadFreq.offloadsInMonth >= 2;
       return {
-        ...baseRow(ctx),
+        ...base,
+        id: ctx.trip.id,
+        route: [base.loadingPoint, base.destination].filter(Boolean).join(' → '),
+        direction: ctx.trip.direction === 'SB' ? 'SN' : ctx.trip.direction || '',
+        tat: dayDiff(ctx.loading?.loadedAt, ctx.offloading.offloadedDate) ?? '',
         loadingDate: fmt(ctx.loading?.loadedAt),
-        loadedTonnage: num(ctx.loading?.actualTonnage ?? ctx.trip.loadedTonnes),
+        loadedTonnage: num(loaded),
         offloadedDate: fmt(ctx.offloading?.offloadedDate),
-        deliveredTonnage: num(ctx.offloading?.offloadedTonnes ?? ctx.trip.offloadedTonnes),
-        varianceTonnage: num(ctx.offloading?.varianceTonnage),
-        variancePercent: num(ctx.offloading?.variancePercent),
-        actualRevenue: num(ctx.trip.actualRevenue),
+        deliveredTonnage: num(delivered),
+        varianceTonnage: num(variance?.varianceTonnage),
+        variancePercent: num(variance?.variancePercent),
+        actualRevenue: num(actualRevenue),
         podStatus: ctx.trip.podStatus || ctx.offloading?.podStatus || '',
         reviewRequired: ctx.trip.reviewRequired ? 'Yes' : 'No',
         offloadingRemarks: ctx.offloading?.remarks || '',
@@ -221,28 +267,38 @@ export async function buildOffloadingReport(companyWhere, query = {}) {
         truckOffloadsInMonth: offloadFreq.offloadsInMonth,
         repeatFlag: repeat ? 'Yes' : '',
       };
+    })
+    .filter((row) => {
+      if (query.client && row.client !== query.client) return false;
+      const terms = String(query.search || '').trim().toLocaleLowerCase().split(/\s+/).filter(Boolean);
+      const searchable = Object.entries(row).filter(([key]) => key !== 'id').map(([, value]) => String(value ?? '')).join(' ').toLocaleLowerCase();
+      return terms.every((term) => searchable.includes(term));
     });
 
   return {
     title: 'Cargo Offloading Report',
+    clientNames: [...new Set(enriched.filter((ctx) => ctx.offloading).map((ctx) => ctx.clientName).filter(Boolean))].sort(),
     columns: [
-      { header: 'Shipment #', key: 'shipmentNumber', width: 16 },
+      { header: 'Truck number', key: 'truck', width: 16 },
       { header: 'Client', key: 'client', width: 22 },
-      { header: 'Route', key: 'loadingPoint', width: 18 },
+      { header: 'Route', key: 'route', width: 32 },
+      { header: 'Direction', key: 'direction', width: 10 },
+      { header: 'TAT', key: 'tat', width: 10 },
+      { header: 'Tonnage', key: 'deliveredTonnage', width: 11 },
+      { header: 'Date', key: 'offloadedDate', width: 20 },
+      { header: 'Status', key: 'status', width: 14 },
+      { header: 'Ton difference', key: 'varianceTonnage', width: 16 },
+      { header: 'Actual revenue', key: 'actualRevenue', width: 18 },
+      { header: 'Shipment #', key: 'shipmentNumber', width: 16 },
+      { header: 'Loading point', key: 'loadingPoint', width: 18 },
       { header: 'Destination', key: 'destination', width: 18 },
-      { header: 'Truck', key: 'truck', width: 14 },
       { header: 'Driver', key: 'driver', width: 18 },
       { header: 'Loaded', key: 'loadingDate', width: 18 },
       { header: 'Loaded t', key: 'loadedTonnage', width: 10 },
-      { header: 'Offloaded', key: 'offloadedDate', width: 18 },
-      { header: 'Delivered t', key: 'deliveredTonnage', width: 11 },
-      { header: 'Variance t', key: 'varianceTonnage', width: 10 },
       { header: 'Variance %', key: 'variancePercent', width: 10 },
-      { header: 'Actual revenue', key: 'actualRevenue', width: 14 },
       { header: 'Currency', key: 'currency', width: 10 },
       { header: 'POD', key: 'podStatus', width: 10 },
       { header: 'Review', key: 'reviewRequired', width: 8 },
-      { header: 'Status', key: 'status', width: 12 },
       { header: 'Truck loads (load month)', key: 'truckLoadsInMonth', width: 16 },
       { header: 'Truck offloads (offload month)', key: 'truckOffloadsInMonth', width: 18 },
       { header: 'Repeat truck', key: 'repeatFlag', width: 12 },

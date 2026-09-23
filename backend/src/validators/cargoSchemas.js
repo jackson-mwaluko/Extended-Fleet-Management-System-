@@ -22,6 +22,7 @@ export const cargoListQuerySchema = {
     status: z.string().optional(),
     subContractor: z.string().optional(),
     shipmentNumber: z.string().optional(),
+    truckNumber: z.string().trim().optional(),
     projectNumber: z.string().optional(),
     reviewRequired: z.enum(['true', 'false']).optional(),
     search: z.string().trim().optional(),

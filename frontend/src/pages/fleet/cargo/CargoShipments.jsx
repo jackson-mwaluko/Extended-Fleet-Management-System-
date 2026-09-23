@@ -8,7 +8,7 @@ import { api } from '../../../api/client.js';
 import { useToast } from '../../../context/ToastContext.jsx';
 import CargoStatusChip from './CargoStatusChip.jsx';
 import CargoShipmentDetail from './CargoShipmentDetail.jsx';
-import { softCard, shipmentRef, fmtDate, CARGO_STATUSES, money, formatDirection, formatDays } from './_shared.js';
+import { softCard, fmtDate, CARGO_STATUSES, money, formatDirection, formatDays } from './_shared.js';
 import { useCargoMasters } from './useCargoMasters.js';
 
 export default function CargoShipments({ defaultStatus = '' }) {
@@ -16,7 +16,7 @@ export default function CargoShipments({ defaultStatus = '' }) {
   const [rows, setRows] = useState([]);
   const [loading, setLoading] = useState(true);
   const [status, setStatus] = useState(defaultStatus);
-  const [shipmentNumber, setShipmentNumber] = useState('');
+  const [truckNumber, setTruckNumber] = useState('');
   const [reviewRequired, setReviewRequired] = useState('');
   const [detailId, setDetailId] = useState(null);
   const { locations, clients } = useCargoMasters();
@@ -26,7 +26,7 @@ export default function CargoShipments({ defaultStatus = '' }) {
     try {
       const params = { limit: 100 };
       if (status) params.status = status;
-      if (shipmentNumber.trim()) params.shipmentNumber = shipmentNumber.trim();
+      if (truckNumber.trim()) params.truckNumber = truckNumber.trim();
       if (reviewRequired) params.reviewRequired = reviewRequired;
       const { data } = await api.get('/fleet/cargo/shipments', { params });
       setRows(data.data || []);
@@ -36,12 +36,12 @@ export default function CargoShipments({ defaultStatus = '' }) {
     } finally {
       setLoading(false);
     }
-  }, [status, shipmentNumber, reviewRequired, toast]);
+  }, [status, truckNumber, reviewRequired, toast]);
 
   useEffect(() => { load(); }, [load]);
 
   const columns = [
-    { field: 'shipmentNumber', headerName: 'Shipment', width: 155, valueGetter: (_v, r) => shipmentRef(r) },
+    { field: 'truckNumber', headerName: 'Truck number', width: 165, valueGetter: (v) => v || '—' },
     { field: 'route', headerName: 'Route', flex: 1, minWidth: 220, valueGetter: (_v, r) => [r.loadingPoint, r.offloadingPoint].filter(Boolean).join(' → ') || '—' },
     { field: 'direction', headerName: 'Direction', width: 130, valueGetter: (_v, r) => formatDirection(r.direction) },
     { field: 'containerSize', headerName: 'Container', width: 110 },
@@ -63,7 +63,7 @@ export default function CargoShipments({ defaultStatus = '' }) {
             <MenuItem value="">All</MenuItem>
             {CARGO_STATUSES.map((s) => <MenuItem key={s} value={s}>{s.replace(/_/g, ' ')}</MenuItem>)}
           </TextField>
-          <TextField size="small" label="Shipment #" value={shipmentNumber} onChange={(e) => setShipmentNumber(e.target.value)} sx={{ minWidth: 180 }} />
+          <TextField size="small" label="Truck number" value={truckNumber} onChange={(e) => setTruckNumber(e.target.value)} sx={{ minWidth: 180 }} />
           <TextField select size="small" label="Review" value={reviewRequired} onChange={(e) => setReviewRequired(e.target.value)} sx={{ minWidth: 140 }}>
             <MenuItem value="">Any</MenuItem>
             <MenuItem value="true">Needs review</MenuItem>

@@ -5918,6 +5918,7 @@ model Route {
   destination        String?
   distanceKm         Decimal? @db.Decimal(10, 1)
   expectedHours      Decimal? @db.Decimal(8, 2)
+  restStops          Json?
   // V33 — Trip Time & Route Performance. Per-route overstay policy, in DAYS from
   // trip start. overstayDays is the maximum allowed duration; once exceeded the
   // trip is OVERSTAY. warningDays (optional) flags an APPROACHING state; when
