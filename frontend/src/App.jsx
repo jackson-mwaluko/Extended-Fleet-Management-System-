@@ -13,7 +13,6 @@ import { NavigationProvider } from './navigation/navigationController.jsx';
 import PageErrorBoundary from './navigation/PageErrorBoundary.jsx';
 import RouteFallback from './navigation/RouteFallback.jsx';
 import AccessDenied from './navigation/AccessDenied.jsx';
-import { prefetchControlTowerData, prefetchRoute } from './utils/prefetchRoute.js';
 
 // Every page below is fetched on demand instead of bundled into the app's
 // first download. Login is the only screen most visits ever need, so it stays
@@ -155,13 +154,10 @@ function usePrefetchRoutes() {
     if (!user) return undefined;
     let cancelled = false;
     const run = async () => {
-      // Warm the heaviest fleet pages first, in parallel with their APIs.
+      // AuthContext warms role-appropriate APIs. Idle work only loads code;
+      // it must not request management data for a driver or employee.
       await Promise.allSettled([
         ...PREFETCH_PRIORITY.map((load) => load()),
-        Promise.resolve().then(() => {
-          prefetchControlTowerData();
-          prefetchRoute('/fleet');
-        }),
       ]);
       for (const load of PREFETCH_ON_IDLE) {
         if (cancelled) return;

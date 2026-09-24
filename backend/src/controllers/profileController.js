@@ -17,7 +17,10 @@ export const uploadAvatar = multer({
   },
 });
 
+const profileInclude = { department: true, company: true, employee: { select: { employeeNo: true, deletedAt: true } } };
+
 const shape = (u) => ({
+  employeeNo: u.employee && !u.employee.deletedAt ? u.employee.employeeNo : null,
   id: u.id, email: u.email, firstName: u.firstName, lastName: u.lastName,
   role: u.role, jobTitle: u.jobTitle, phone: u.phone, avatarUrl: u.avatarUrl,
   isActive: u.isActive, lastLoginAt: u.lastLoginAt, createdAt: u.createdAt,
@@ -32,7 +35,7 @@ export const updateNotificationPrefs = asyncHandler(async (req, res) => {
   if (req.body.notifyInApp !== undefined) data.notifyInApp = !!req.body.notifyInApp;
   if (req.body.notifyEmail !== undefined) data.notifyEmail = !!req.body.notifyEmail;
 
-  const user = await prisma.user.update({ where: { id: req.user.id }, data, include: { department: true, company: true } });
+  const user = await prisma.user.update({ where: { id: req.user.id }, data, include: profileInclude });
   res.json({ success: true, data: shape(user) });
 });
 
@@ -55,7 +58,7 @@ export const sendTestEmail = asyncHandler(async (req, res) => {
 
 // GET /api/profile — the signed-in user's own full profile
 export const getProfile = asyncHandler(async (req, res) => {
-  const user = await withDatabaseReadRetry(() => prisma.user.findUnique({ where: { id: req.user.id }, include: { department: true, company: true } }), { label: 'GET /api/profile' });
+  const user = await withDatabaseReadRetry(() => prisma.user.findUnique({ where: { id: req.user.id }, include: profileInclude }), { label: 'GET /api/profile' });
   if (!user) throw ApiError.notFound('User not found');
   res.json({ success: true, data: shape(user) });
 });
@@ -69,7 +72,7 @@ export const updateProfile = asyncHandler(async (req, res) => {
   if (data.firstName === null || data.firstName === '') delete data.firstName;
   if (data.lastName === null || data.lastName === '') delete data.lastName;
 
-  const user = await prisma.user.update({ where: { id: req.user.id }, data, include: { department: true, company: true } });
+  const user = await prisma.user.update({ where: { id: req.user.id }, data, include: profileInclude });
   await logActivity({ userId: req.user.id, action: 'UPDATE', entity: 'User', entityId: user.id, metadata: { self: true } });
   res.json({ success: true, data: shape(user) });
 });
@@ -112,7 +115,7 @@ export const setAvatar = asyncHandler(async (req, res) => {
   const user = await prisma.user.update({
     where: { id: req.user.id },
     data: { avatarUrl: url, avatarKey: key },
-    include: { department: true, company: true },
+    include: profileInclude,
   });
 
   if (existing?.avatarUrl) await deleteFile(existing.avatarKey || keyFromUrl(existing.avatarUrl));
@@ -125,7 +128,7 @@ export const setAvatar = asyncHandler(async (req, res) => {
 export const removeAvatar = asyncHandler(async (req, res) => {
   const existing = await prisma.user.findUnique({ where: { id: req.user.id }, select: { avatarUrl: true, avatarKey: true } });
   if (existing?.avatarUrl) await deleteFile(existing.avatarKey || keyFromUrl(existing.avatarUrl));
-  const user = await prisma.user.update({ where: { id: req.user.id }, data: { avatarUrl: null, avatarKey: null }, include: { department: true, company: true } });
+  const user = await prisma.user.update({ where: { id: req.user.id }, data: { avatarUrl: null, avatarKey: null }, include: profileInclude });
   res.json({ success: true, data: shape(user) });
 });
 

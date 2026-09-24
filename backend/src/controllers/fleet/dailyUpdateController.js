@@ -1,3 +1,4 @@
+import { computeVariance } from '../../services/fleet/cargoMoney.js';
 import prisma from '../../config/prisma.js';
 import asyncHandler from '../../utils/asyncHandler.js';
 import ApiError from '../../utils/ApiError.js';
@@ -34,10 +35,10 @@ const STAGE_ORDER = {
 // staged update on this trip. Forward jumps remain allowed (a domestic trip
 // never logs BORDER_ARRIVAL/BORDER_EXIT, so lockstep progression can't be
 // required), only regression is blocked.
-async function requireForwardStage(trip, body) {
+async function requireForwardStage(trip, body, db = prisma) {
   const nextIndex = STAGE_ORDER[body.status];
   if (nextIndex === undefined) return;
-  const previous = await prisma.tripDailyUpdate.findFirst({
+  const previous = await db.tripDailyUpdate.findFirst({
     where: { tripId: trip.id, status: { in: Object.keys(STAGE_ORDER) } },
     orderBy: { createdAt: 'desc' },
     select: { status: true },
@@ -48,10 +49,10 @@ async function requireForwardStage(trip, body) {
   }
 }
 
-async function loadTrip(tripId) {
-  const trip = await prisma.trip.findUnique({
+async function loadTrip(tripId, db = prisma) {
+  const trip = await db.trip.findUnique({
     where: { id: tripId },
-    select: { id: true, companyId: true, driverId: true, vehicleId: true, coordinatorId: true, status: true, number: true, actualDeparture: true, actualArrival: true, loadedTonnes: true, offloadedTonnes: true },
+    select: { id: true, companyId: true, driverId: true, vehicleId: true, coordinatorId: true, status: true, number: true, actualDeparture: true, actualArrival: true, borderArrivalAt: true, borderExitAt: true, offloadingSiteArrivalAt: true, loadedTonnes: true, offloadedTonnes: true },
   });
   if (!trip) throw ApiError.notFound('Trip not found');
   return trip;
@@ -103,8 +104,8 @@ function requireOffloadingTonnage(body, trip) {
   if (tonnes > 200) throw ApiError.badRequest('Offloaded tonnes looks too high. Enter the load in tonnes, not kilograms.');
 }
 
-async function applyOperationalEffects(trip, row, userId) {
-  const now = new Date();
+export async function applyOperationalEffects(trip, row, userId, db = prisma, { preserveStatus = false } = {}) {
+  const now = row.updateDate || row.createdAt || new Date();
   const tripData = { updatedById: userId };
   if (row.status === 'LOADING') {
     tripData.status = 'LOADING';
@@ -114,12 +115,12 @@ async function applyOperationalEffects(trip, row, userId) {
     tripData.loadedTonnesEnteredAt = now;
     tripData.loadedTonnesEnteredById = userId;
     tripData.loadedTonnesEnteredByRole = row.enteredByRole || (row.onBehalfOfDriver ? 'TRANSPORT_COORDINATOR' : 'DRIVER');
-    const existingLoading = await prisma.loadingRecord.findFirst({ where: { tripId: trip.id }, orderBy: { createdAt: 'desc' } });
-    if (!existingLoading) await prisma.loadingRecord.create({ data: {
-      companyId: trip.companyId, tripId: trip.id, loadedAt: now, odometer: row.odometer || null,
+    const existingLoading = await db.loadingRecord.findFirst({ where: { tripId: trip.id }, orderBy: { createdAt: 'desc' } });
+    if (!existingLoading) await db.loadingRecord.create({ data: {
+      companyId: trip.companyId, tripId: trip.id, loadedAt: now, loadedById: userId, actualTonnage: row.loadedTonnes, odometer: row.odometer || null,
       odometerPhotoKey: row.photoKey || null, cargoCondition: row.cargoCondition || null, driverComment: row.remarks || null,
     } });
-    else if (!existingLoading.loadedAt) await prisma.loadingRecord.update({ where: { id: existingLoading.id }, data: { loadedAt: now, odometer: row.odometer || existingLoading.odometer } }).catch(() => {});
+    else await db.loadingRecord.update({ where: { id: existingLoading.id }, data: { loadedAt: existingLoading.loadedAt || now, loadedById: userId, actualTonnage: row.loadedTonnes, odometer: row.odometer ?? existingLoading.odometer } });
   } else if (row.status === 'STARTED_JOURNEY') {
     tripData.status = 'IN_TRANSIT';
     if (!trip.actualDeparture) tripData.actualDeparture = now;
@@ -136,19 +137,19 @@ async function applyOperationalEffects(trip, row, userId) {
     if (!trip.offloadingSiteArrivalAt) tripData.offloadingSiteArrivalAt = now;
   } else if (row.status === 'OFFLOADING') {
     tripData.status = 'OFFLOADING';
-    tripData.offloadedTonnes = row.offloadedTonnes;
+    tripData.offloadedTonnes = row.offloadedTonnes ?? trip.offloadedTonnes;
     tripData.offloadedTonnesEnteredAt = now;
     tripData.offloadedTonnesEnteredById = userId;
     tripData.offloadedTonnesEnteredByRole = row.enteredByRole || (row.onBehalfOfDriver ? 'TRANSPORT_COORDINATOR' : 'DRIVER');
-    const existingOffload = await prisma.offloadingRecord.findFirst({ where: { tripId: trip.id }, orderBy: { createdAt: 'desc' } });
-    if (!existingOffload) await prisma.offloadingRecord.create({ data: {
-      companyId: trip.companyId, tripId: trip.id, arrivedAt: trip.actualArrival || now, offloadStart: now, offloadedTonnes: row.offloadedTonnes,
+    const existingOffload = await db.offloadingRecord.findFirst({ where: { tripId: trip.id }, orderBy: { createdAt: 'desc' } });
+    if (!existingOffload) await db.offloadingRecord.create({ data: {
+      companyId: trip.companyId, tripId: trip.id, arrivedAt: trip.actualArrival || now, offloadStart: now, offloadEnd: now, offloadedDate: now, offloadedById: userId, offloadedTonnes: tripData.offloadedTonnes,
       finalOdometer: row.odometer || null, photos: row.photoKey ? [row.photoKey] : null, driverComment: row.remarks || null,
     } });
-    else await prisma.offloadingRecord.update({ where: { id: existingOffload.id }, data: {
-      offloadStart: existingOffload.offloadStart || now, offloadedTonnes: row.offloadedTonnes,
+    else await db.offloadingRecord.update({ where: { id: existingOffload.id }, data: {
+      offloadStart: existingOffload.offloadStart || now, offloadEnd: existingOffload.offloadEnd || now, offloadedDate: existingOffload.offloadedDate || existingOffload.offloadEnd || now, offloadedById: userId, offloadedTonnes: tripData.offloadedTonnes,
       finalOdometer: row.odometer || existingOffload.finalOdometer, driverComment: row.remarks || existingOffload.driverComment,
-    } }).catch(() => {});
+    } });
   } else if (row.status === 'DELIVERY_COMPLETED') {
     tripData.status = 'DELIVERED';
     if (!trip.actualArrival) tripData.actualArrival = now;
@@ -160,33 +161,41 @@ async function applyOperationalEffects(trip, row, userId) {
       tripData.offloadedTonnesEnteredById = userId;
       tripData.offloadedTonnesEnteredByRole = row.enteredByRole || (row.onBehalfOfDriver ? 'TRANSPORT_COORDINATOR' : 'DRIVER');
     }
-    const existing = await prisma.offloadingRecord.findFirst({ where: { tripId: trip.id }, orderBy: { createdAt: 'desc' } });
-    if (!existing) await prisma.offloadingRecord.create({ data: {
-      companyId: trip.companyId, tripId: trip.id, arrivedAt: trip.actualArrival || now, offloadStart: trip.offloadingSiteArrivalAt || now, offloadEnd: now,
+    const existing = await db.offloadingRecord.findFirst({ where: { tripId: trip.id }, orderBy: { createdAt: 'desc' } });
+    if (!existing) await db.offloadingRecord.create({ data: {
+      companyId: trip.companyId, tripId: trip.id, arrivedAt: trip.actualArrival || now, offloadStart: trip.offloadingSiteArrivalAt || now, offloadEnd: now, offloadedDate: now, offloadedById: userId,
       finalOdometer: row.odometer || null, podKey: row.proofOfDeliveryKey || row.documentKey, offloadedTonnes: deliveredTonnes,
       photos: row.photoKey ? [row.photoKey] : null, driverComment: row.remarks || null,
     } });
-    else await prisma.offloadingRecord.update({ where: { id: existing.id }, data: {
-      offloadEnd: now, podKey: row.proofOfDeliveryKey || row.documentKey || existing.podKey, offloadedTonnes: deliveredTonnes ?? existing.offloadedTonnes,
+    else await db.offloadingRecord.update({ where: { id: existing.id }, data: {
+      offloadEnd: existing.offloadEnd || now, offloadedDate: existing.offloadedDate || existing.offloadEnd || now, offloadedById: existing.offloadedById || userId, podKey: row.proofOfDeliveryKey || row.documentKey || existing.podKey, offloadedTonnes: deliveredTonnes ?? existing.offloadedTonnes,
       finalOdometer: row.odometer || existing.finalOdometer, driverComment: row.remarks || existing.driverComment,
-    } }).catch(() => {});
+    } });
   } else if (row.status === 'RETURNING') tripData.status = 'RETURN_JOURNEY';
   else if (row.status === 'TRIP_COMPLETED') tripData.status = 'COMPLETED';
 
-  if (Object.keys(tripData).length > 1) await prisma.trip.update({ where: { id: trip.id }, data: tripData }).catch(() => {});
+  if (['LOADED', 'OFFLOADING', 'DELIVERY_COMPLETED'].includes(row.status)) {
+    const offload = await db.offloadingRecord.findFirst({ where: { tripId: trip.id }, orderBy: { createdAt: 'desc' } });
+    const loaded = tripData.loadedTonnes ?? trip.loadedTonnes;
+    const delivered = tripData.offloadedTonnes ?? offload?.offloadedTonnes ?? trip.offloadedTonnes;
+    if (offload && loaded != null && delivered != null) {
+      await db.offloadingRecord.update({ where: { id: offload.id }, data: computeVariance({ loadedTonnage: loaded, deliveredTonnage: delivered }) });
+    }
+  }
+
+  if (preserveStatus) delete tripData.status;
+  if (Object.keys(tripData).length > 1) await db.trip.update({ where: { id: trip.id }, data: tripData });
   if (row.odometer && trip.vehicleId) {
-    const vehicle = await prisma.vehicle.findUnique({ where: { id: trip.vehicleId }, select: { currentOdometer: true } }).catch(() => null);
+    const vehicle = await db.vehicle.findUnique({ where: { id: trip.vehicleId }, select: { currentOdometer: true } });
     if (!vehicle?.currentOdometer || Number(row.odometer) >= Number(vehicle.currentOdometer)) {
-      await prisma.$transaction(async (tx) => {
-        await tx.vehicle.update({ where: { id: trip.vehicleId }, data: { currentOdometer: row.odometer, updatedById: userId } });
-        await tx.vehicleOdometerEntry.create({ data: { companyId: trip.companyId, vehicleId: trip.vehicleId, tripId: trip.id, odometer: row.odometer, source: row.onBehalfOfDriver ? 'TC_DAILY_UPDATE' : 'DRIVER_DAILY_UPDATE', note: row.remarks || row.checkNotes || null, photoKey: row.photoKey || null, enteredById: userId } });
-      }).catch(() => {});
+      await db.vehicle.update({ where: { id: trip.vehicleId }, data: { currentOdometer: row.odometer, updatedById: userId } });
+      await db.vehicleOdometerEntry.create({ data: { companyId: trip.companyId, vehicleId: trip.vehicleId, tripId: trip.id, odometer: row.odometer, source: row.onBehalfOfDriver ? 'TC_DAILY_UPDATE' : 'DRIVER_DAILY_UPDATE', note: row.remarks || row.checkNotes || null, photoKey: row.photoKey || null, enteredById: userId } });
     }
   }
 
   if ((row.breakdownStatus || row.status === 'BREAKDOWN' || row.checkPassed === false) && trip.vehicleId) {
-    const open = await prisma.vehicleIssue.findFirst({ where: { vehicleId: trip.vehicleId, tripId: trip.id, status: { in: ['REPORTED', 'REVIEWED'] } } });
-    if (!open) await prisma.vehicleIssue.create({ data: {
+    const open = await db.vehicleIssue.findFirst({ where: { vehicleId: trip.vehicleId, tripId: trip.id, status: { in: ['REPORTED', 'REVIEWED'] } } });
+    if (!open) await db.vehicleIssue.create({ data: {
       companyId: trip.companyId, vehicleId: trip.vehicleId, tripId: trip.id, reportedById: userId,
       title: row.status === 'BREAKDOWN' || row.breakdownStatus ? `Breakdown reported on ${trip.number}` : `Failed daily truck check on ${trip.number}`,
       description: row.checkNotes || row.remarks || row.delayReason || 'Driver daily update requires Workshop/SHEQ attention',
@@ -219,11 +228,19 @@ export const createUpdate = asyncHandler(async (req, res) => {
   const myDriverId = await resolveDriverProfileId(req.user.id);
   if (!myDriverId || myDriverId !== trip.driverId) throw ApiError.forbidden('You can only post updates for your own assigned trip');
 
-  const row = await prisma.tripDailyUpdate.create({ data: {
-    ...pickFields(req.body), companyId: trip.companyId, tripId: trip.id, driverId: trip.driverId,
-    enteredById: req.user.id, enteredByRole: 'DRIVER', onBehalfOfDriver: false, source: req.body.source || 'APP',
-  } });
-  await applyOperationalEffects(trip, row, req.user.id);
+  const row = await prisma.$transaction(async (tx) => {
+    await tx.$executeRaw`SELECT id FROM "Trip" WHERE id = ${trip.id} FOR UPDATE`;
+    const current = await loadTrip(trip.id, tx);
+    if (req.user.role === 'DRIVER' && current.driverId !== trip.driverId) throw ApiError.forbidden('The trip assignment has changed. Refresh your dashboard.');
+    requireOffloadingTonnage(req.body, current);
+    await requireForwardStage(current, req.body, tx);
+    const row = await tx.tripDailyUpdate.create({ data: {
+      ...pickFields(req.body), companyId: trip.companyId, tripId: trip.id, driverId: trip.driverId,
+      enteredById: req.user.id, enteredByRole: 'DRIVER', onBehalfOfDriver: false, source: req.body.source || 'APP',
+    } });
+    await applyOperationalEffects(current, row, req.user.id, tx);
+    return row;
+  });
   await logActivity({ userId: req.user.id, action: 'CREATE', entity: 'TripDailyUpdate', entityId: row.id, metadata: { tripId: trip.id, status: row.status }, ipAddress: req.ip });
   res.status(201).json({ success: true, data: row });
 });
@@ -238,12 +255,19 @@ export const createOnBehalf = asyncHandler(async (req, res) => {
   requireOffloadingTonnage(req.body, trip);
   await ensureTimelineAccess(req, trip, { write: true });
 
-  const row = await prisma.tripDailyUpdate.create({ data: {
-    ...pickFields(req.body), companyId: trip.companyId, tripId: trip.id, driverId: trip.driverId,
-    enteredById: req.user.id, enteredByRole: req.user.role || 'TRANSPORT_COORDINATOR', onBehalfOfDriver: true,
-    source: req.body.source || 'PHONE_CALL', onBehalfReason: req.body.onBehalfReason, communicationRef: req.body.communicationRef || null,
-  } });
-  await applyOperationalEffects(trip, row, req.user.id);
+  const row = await prisma.$transaction(async (tx) => {
+    await tx.$executeRaw`SELECT id FROM "Trip" WHERE id = ${trip.id} FOR UPDATE`;
+    const current = await loadTrip(trip.id, tx);
+    requireOffloadingTonnage(req.body, current);
+    await requireForwardStage(current, req.body, tx);
+    const row = await tx.tripDailyUpdate.create({ data: {
+      ...pickFields(req.body), companyId: current.companyId, tripId: current.id, driverId: current.driverId,
+      enteredById: req.user.id, enteredByRole: req.user.role || 'TRANSPORT_COORDINATOR', onBehalfOfDriver: true,
+      source: req.body.source || 'PHONE_CALL', onBehalfReason: req.body.onBehalfReason, communicationRef: req.body.communicationRef || null,
+    } });
+    await applyOperationalEffects(current, row, req.user.id, tx);
+    return row;
+  });
   await logActivity({ userId: req.user.id, action: 'CREATE_ON_BEHALF', entity: 'TripDailyUpdate', entityId: row.id, metadata: { tripId: trip.id, status: row.status, reason: req.body.onBehalfReason }, ipAddress: req.ip });
   res.status(201).json({ success: true, data: row });
 });
@@ -264,17 +288,27 @@ export const editUpdate = asyncHandler(async (req, res) => {
   if (!decision.editable) throw ApiError.forbidden('The edit window has closed; correction access is required');
 
   if (decision.requiresCorrection) {
-    const correction = await prisma.tripDailyUpdate.create({ data: {
-      ...pickFields({ ...original, ...req.body }), companyId: original.companyId, tripId: original.tripId, driverId: original.driverId,
-      enteredById: req.user.id, enteredByRole: 'CORRECTION', correctsId: original.id, isCorrection: true, source: 'CORRECTION',
-    } });
-    await applyOperationalEffects(trip, correction, req.user.id);
+    const correction = await prisma.$transaction(async (tx) => {
+      await tx.$executeRaw`SELECT id FROM "Trip" WHERE id = ${trip.id} FOR UPDATE`;
+      const current = await loadTrip(trip.id, tx);
+      const correction = await tx.tripDailyUpdate.create({ data: {
+        ...pickFields({ ...original, ...req.body }), companyId: original.companyId, tripId: original.tripId, driverId: original.driverId,
+        enteredById: req.user.id, enteredByRole: 'CORRECTION', correctsId: original.id, isCorrection: true, source: 'CORRECTION',
+      } });
+      await applyOperationalEffects(current, { ...correction, updateDate: original.updateDate || original.createdAt }, req.user.id, tx, { preserveStatus: true });
+      return correction;
+    });
     await logActivity({ userId: req.user.id, action: 'CORRECT', entity: 'TripDailyUpdate', entityId: original.id, metadata: { correctionId: correction.id, old: pickFields(original) }, ipAddress: req.ip });
     return res.json({ success: true, data: correction, corrected: true });
   }
 
-  const updated = await prisma.tripDailyUpdate.update({ where: { id: original.id }, data: pickFields(req.body) });
-  await applyOperationalEffects(trip, updated, req.user.id);
+  const updated = await prisma.$transaction(async (tx) => {
+    await tx.$executeRaw`SELECT id FROM "Trip" WHERE id = ${trip.id} FOR UPDATE`;
+    const current = await loadTrip(trip.id, tx);
+    const updated = await tx.tripDailyUpdate.update({ where: { id: original.id }, data: pickFields(req.body) });
+    await applyOperationalEffects(current, updated, req.user.id, tx, { preserveStatus: true });
+    return updated;
+  });
   await logActivity({ userId: req.user.id, action: 'UPDATE', entity: 'TripDailyUpdate', entityId: original.id, metadata: { old: pickFields(original) }, ipAddress: req.ip });
   res.json({ success: true, data: updated, corrected: false });
 });

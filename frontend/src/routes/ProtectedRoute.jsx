@@ -17,7 +17,7 @@ export default function ProtectedRoute({ children, minRole, permission, anyPermi
     );
   }
   if (!user) return <Navigate to="/login" state={{ from: location }} replace />;
-  if (user.mustChangePassword && location.pathname !== '/profile') return <Navigate to="/profile?changePassword=1" replace />;
+  if (user.mustChangePassword && location.pathname !== '/profile') return <Navigate to="/profile?changePassword=1" state={{ passwordReturnTo: `${location.pathname}${location.search}${location.hash}` }} replace />;
   if (minRole && !hasRole(minRole)) return <AccessDenied />;
   if (permission && !can(permission)) return <AccessDenied />;
   if (anyPermission?.length && !canAny(...anyPermission)) return <AccessDenied />;

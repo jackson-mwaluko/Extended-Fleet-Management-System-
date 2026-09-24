@@ -1,4 +1,5 @@
 import { useEffect, useState, useRef } from 'react';
+import { useLocation, useNavigate } from 'react-router-dom';
 import { Box, Card, CardContent, Grid, Typography, Stack, Button, TextField, Chip,
   Avatar, IconButton, Divider, Alert, InputAdornment, LinearProgress, Tooltip,
   Skeleton, Switch, FormControlLabel } from '@mui/material';
@@ -68,7 +69,10 @@ const STRENGTH = ['', 'Weak', 'Fair', 'Good', 'Strong'];
 const STRENGTH_COLOR = ['inherit', 'error', 'warning', 'info', 'success'];
 
 export default function MyProfile() {
-  const { updateUser } = useAuth();
+  const { user, updateUser } = useAuth();
+  const location = useLocation();
+  const navigate = useNavigate();
+  const passwordRequired = Boolean(user?.mustChangePassword);
   const { toast } = useToast();
   const { lang } = useI18n();
   const L = (text, fallback) => fleetDriverText(lang, text, fallback);
@@ -172,6 +176,11 @@ export default function MyProfile() {
       toast.success(data.message || L('Password updated'));
       updateUser({ mustChangePassword: false });
       setPw({ currentPassword: '', newPassword: '', confirm: '' });
+      if (passwordRequired) {
+        const returnTo = location.state?.passwordReturnTo;
+        navigate(typeof returnTo === 'string' && returnTo.startsWith('/') && !returnTo.startsWith('//')
+          ? returnTo : '/', { replace: true });
+      }
     } catch (e) {
       setPwError(e.response?.data?.message || L('Could not update your password'));
     } finally {
@@ -227,6 +236,63 @@ export default function MyProfile() {
     </Card>
   );
 
+  const passwordCard = (
+    <Card sx={{ ...softCard }}>
+      <CardContent sx={{ p: 2.75 }}>
+        <Stack direction="row" spacing={1.25} alignItems="center" sx={{ mb: 1 }}>
+          <Box sx={{ width: 40, height: 40, borderRadius: 2.5, display: 'grid', placeItems: 'center', color: 'primary.main', bgcolor: (t) => alpha(t.palette.primary.main, 0.14), flexShrink: 0 }}><LockResetIcon fontSize="small" /></Box>
+          <Typography variant="h6" fontWeight={900} letterSpacing="-0.01em">{L('Change Password')}</Typography>
+        </Stack>
+        <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
+          {L('Update your password any time — no admin approval needed. Changing it signs you out of your other devices.')}
+        </Typography>
+        <Divider sx={{ mb: 2, borderColor: (t) => alpha(t.palette.divider, 0.7) }} />
+
+        {pwError && <Alert severity="error" sx={{ mb: 2, borderRadius: 3 }}>{pwError}</Alert>}
+
+        <Grid container spacing={2}>
+          <Grid item xs={12}>
+            <PasswordField
+              label={L('Current password')} value={pw.currentPassword}
+              show={showPw.current} onToggle={() => setShowPw((s) => ({ ...s, current: !s.current }))}
+              onChange={(v) => setPw({ ...pw, currentPassword: v })}
+            />
+          </Grid>
+          <Grid item xs={12} sm={6}>
+            <PasswordField
+              label={L('New password')} value={pw.newPassword}
+              show={showPw.next} onToggle={() => setShowPw((s) => ({ ...s, next: !s.next }))}
+              onChange={(v) => setPw({ ...pw, newPassword: v })}
+            />
+            {pw.newPassword && (
+              <Box sx={{ mt: 0.75 }}>
+                <LinearProgress variant="determinate" value={score * 25} color={STRENGTH_COLOR[score]} sx={{ height: 6, borderRadius: 3, bgcolor: (t) => alpha(t.palette.text.primary, 0.08) }} />
+                <Typography variant="caption" color={`${STRENGTH_COLOR[score]}.main`} fontWeight={700}>{L(STRENGTH[score])}</Typography>
+              </Box>
+            )}
+          </Grid>
+          <Grid item xs={12} sm={6}>
+            <PasswordField
+              label={L('Confirm new password')} value={pw.confirm}
+              show={showPw.confirm} onToggle={() => setShowPw((s) => ({ ...s, confirm: !s.confirm }))}
+              onChange={(v) => setPw({ ...pw, confirm: v })}
+            />
+          </Grid>
+        </Grid>
+
+        <Box sx={{ mt: 2.5, textAlign: 'right' }}>
+          <Button
+            variant="contained" disableElevation startIcon={<LockResetIcon />} onClick={changePassword}
+            disabled={savingPw || !pw.currentPassword || !pw.newPassword || !pw.confirm}
+            sx={{ borderRadius: 3, textTransform: 'none', fontWeight: 800 }}
+          >
+            {savingPw ? L('Updating…') : L('Update Password')}
+          </Button>
+        </Box>
+      </CardContent>
+    </Card>
+  );
+
   if (loading) {
     return (
       <Box sx={{ '@keyframes fleetopsFadeUp': { from: { opacity: 0, transform: 'translateY(10px)' }, to: { opacity: 1, transform: 'none' } }, animation: 'fleetopsFadeUp .42s ease both' }}>
@@ -251,6 +317,15 @@ export default function MyProfile() {
   return (
     <Box sx={{ '@keyframes fleetopsFadeUp': { from: { opacity: 0, transform: 'translateY(10px)' }, to: { opacity: 1, transform: 'none' } }, animation: 'fleetopsFadeUp .42s ease both' }}>
       <Hero />
+
+      {passwordRequired && (
+        <Box sx={{ mb: 2.5 }}>
+          <Alert severity="warning" sx={{ mb: 2 }}>
+            {L('Change your temporary password to continue. Sidebar pages will open after you update it. Use the password you signed in with as your current password.')}
+          </Alert>
+          {passwordCard}
+        </Box>
+      )}
 
       <Grid container spacing={2.5}>
         {/* Identity card */}
@@ -323,6 +398,7 @@ export default function MyProfile() {
                 </Grid>
               ) : (
                 <Grid container spacing={2.5}>
+                  <InfoRow icon={BadgeOutlinedIcon} label={L('Employment ID')} value={profile.employeeNo || L('Not assigned')} />
                   <InfoRow icon={EmailOutlinedIcon} label={L('Email')} value={profile.email} />
                   <InfoRow icon={PhoneOutlinedIcon} label={L('Phone')} value={profile.phone || L('Not set')} />
                   <InfoRow icon={BadgeOutlinedIcon} label={L('Job title')} value={profile.jobTitle || L('Not set')} />
@@ -335,61 +411,7 @@ export default function MyProfile() {
             </CardContent>
           </Card>
 
-          {/* Change password */}
-          <Card sx={{ ...softCard }}>
-            <CardContent sx={{ p: 2.75 }}>
-              <Stack direction="row" spacing={1.25} alignItems="center" sx={{ mb: 1 }}>
-                <Box sx={{ width: 40, height: 40, borderRadius: 2.5, display: 'grid', placeItems: 'center', color: 'primary.main', bgcolor: (t) => alpha(t.palette.primary.main, 0.14), flexShrink: 0 }}><LockResetIcon fontSize="small" /></Box>
-                <Typography variant="h6" fontWeight={900} letterSpacing="-0.01em">{L('Change Password')}</Typography>
-              </Stack>
-              <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
-                {L('Update your password any time — no admin approval needed. Changing it signs you out of your other devices.')}
-              </Typography>
-              <Divider sx={{ mb: 2, borderColor: (t) => alpha(t.palette.divider, 0.7) }} />
-
-              {pwError && <Alert severity="error" sx={{ mb: 2, borderRadius: 3 }}>{pwError}</Alert>}
-
-              <Grid container spacing={2}>
-                <Grid item xs={12}>
-                  <PasswordField
-                    label={L('Current password')} value={pw.currentPassword}
-                    show={showPw.current} onToggle={() => setShowPw((s) => ({ ...s, current: !s.current }))}
-                    onChange={(v) => setPw({ ...pw, currentPassword: v })}
-                  />
-                </Grid>
-                <Grid item xs={12} sm={6}>
-                  <PasswordField
-                    label={L('New password')} value={pw.newPassword}
-                    show={showPw.next} onToggle={() => setShowPw((s) => ({ ...s, next: !s.next }))}
-                    onChange={(v) => setPw({ ...pw, newPassword: v })}
-                  />
-                  {pw.newPassword && (
-                    <Box sx={{ mt: 0.75 }}>
-                      <LinearProgress variant="determinate" value={score * 25} color={STRENGTH_COLOR[score]} sx={{ height: 6, borderRadius: 3, bgcolor: (t) => alpha(t.palette.text.primary, 0.08) }} />
-                      <Typography variant="caption" color={`${STRENGTH_COLOR[score]}.main`} fontWeight={700}>{L(STRENGTH[score])}</Typography>
-                    </Box>
-                  )}
-                </Grid>
-                <Grid item xs={12} sm={6}>
-                  <PasswordField
-                    label={L('Confirm new password')} value={pw.confirm}
-                    show={showPw.confirm} onToggle={() => setShowPw((s) => ({ ...s, confirm: !s.confirm }))}
-                    onChange={(v) => setPw({ ...pw, confirm: v })}
-                  />
-                </Grid>
-              </Grid>
-
-              <Box sx={{ mt: 2.5, textAlign: 'right' }}>
-                <Button
-                  variant="contained" disableElevation startIcon={<LockResetIcon />} onClick={changePassword}
-                  disabled={savingPw || !pw.currentPassword || !pw.newPassword || !pw.confirm}
-                  sx={{ borderRadius: 3, textTransform: 'none', fontWeight: 800 }}
-                >
-                  {savingPw ? L('Updating…') : L('Update Password')}
-                </Button>
-              </Box>
-            </CardContent>
-          </Card>
+          {!passwordRequired && passwordCard}
 
           {/* Notification preferences */}
           <Card sx={{ ...softCard, mt: 2.5 }}>

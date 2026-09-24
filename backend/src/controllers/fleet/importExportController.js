@@ -12,6 +12,7 @@ import tripSvc from '../../services/fleet/trip.service.js';
 import { normalizeFleetIdentifier, syncFleetAssetIdentity } from '../../services/fleet/assetIdentity.service.js';
 import { assertCoordinatorCapacity } from '../../services/fleet/capacity.service.js';
 import { resolveOrCreateCoordinatorFromImport } from '../../services/fleet/driverIdentity.service.js';
+import { resolveCoordinatorEmploymentId } from '../../services/fleet/coordinatorImportIdentity.js';
 
 /* ─────────────────────────────────────────────────────────────────────────────
  * Fleet bulk import / export.
@@ -110,14 +111,12 @@ const DRIVER_SPEC = [
 ];
 
 // Bulk assign trucks to Transport Coordinators. Trucks must already exist —
-// match by registration number (the truck ID). TC Name is required; a login
-// account is created automatically when that coordinator does not exist yet.
+// Match trucks by registration and existing TCs by Employment ID or unique phone.
 const TC_ASSIGN_SPEC = [
   { key: 'truckRegistration', header: 'Truck ID (Registration)', required: true, example: 'T123ABC', aliases: ['Truck Registration', 'Registration', 'Truck'], note: 'Must match an existing truck registration number.' },
-  { key: 'coordinatorName', header: 'TC Name', required: true, example: 'Grace Kimaro', note: 'Full name. Creates a Transport Coordinator login if not found.' },
-  { key: 'coordinatorPhone', header: 'TC Phone', example: '0755111222', note: 'Optional contact number for matching or new account setup.' },
-  { key: 'coordinatorEmail', header: 'TC Email', example: 'grace.kimaro@company.com', note: 'Optional login email when creating a new TC account.' },
-  { key: 'coordinatorEmployeeNo', header: 'TC Employee No', example: 'EMP-0231', note: 'Optional. Use only when matching an existing employee record.' },
+  { key: 'coordinatorEmployeeNo', header: 'TC Employment ID', aliases: ['TC Employee No', 'Employment ID', 'Employee ID', 'Employee No', 'TC Employee ID'], example: 'EMP-0231', note: 'Provide Employment ID or registered TC Phone. Copy the ID from My Profile. Never matched by name.' },
+  { key: 'coordinatorPhone', header: 'TC Phone', aliases: ['Phone', 'Phone Number', 'TC Phone Number'], example: '', note: 'Alternative to Employment ID. Must uniquely match a registered TC in this company. Format phone cells as text.' },
+  { key: 'coordinatorName', header: 'TC Name', example: 'Grace Kimaro', note: 'Optional reference only. Matching uses Employment ID or registered phone.' },
 ];
 
 // OPS import — hook/update existing trucks only (Truck ID required). Trailer,
@@ -1002,11 +1001,12 @@ async function runTruckCoordinatorImport(req, dryRun) {
 
   const preview = [];
   const results = { assigned: 0, unchanged: 0, skipped: 0, coordinatorsCreated: 0, errors: [...errors] };
-  const createdCoordinatorIds = new Set();
+  const identities = new Map();
   for (const r of rows) {
-    if (!r.truckRegistration || !r.coordinatorName) {
-      const message = !r.truckRegistration ? 'Missing Truck ID (registration)' : 'Missing TC Name';
-      if (dryRun) preview.push({ row: r.__row, truckRegistration: r.truckRegistration || '', coordinatorName: r.coordinatorName || '', status: 'invalid', message, include: false });
+    if (!dryRun && excludeRows.has(r.__row)) { results.skipped++; continue; }
+    if (!r.truckRegistration || (!String(r.coordinatorEmployeeNo ?? '').trim() && !String(r.coordinatorPhone ?? '').trim())) {
+      const message = !r.truckRegistration ? 'Missing Truck ID (registration)' : 'Missing TC Employment ID or registered TC Phone';
+      if (dryRun) preview.push({ row: r.__row, truckRegistration: r.truckRegistration || '', coordinatorName: r.coordinatorName || '', coordinatorEmployeeNo: r.coordinatorEmployeeNo || '', status: 'invalid', message, include: false });
       else { results.skipped++; results.errors.push(`Row ${r.__row}: ${message.toLowerCase()}`); }
       continue; // eslint-disable-line no-continue
     }
@@ -1019,32 +1019,21 @@ async function runTruckCoordinatorImport(req, dryRun) {
         continue; // eslint-disable-line no-continue
       }
 
-      const resolved = await resolveOrCreateCoordinatorFromImport({
-        companyId,
-        name: r.coordinatorName,
-        phone: r.coordinatorPhone,
-        email: r.coordinatorEmail,
-        employeeNo: r.coordinatorEmployeeNo,
-        dryRun,
-      }, req.user);
+      const identityKey = JSON.stringify([r.coordinatorEmployeeNo || '', r.coordinatorPhone || '']);
+      if (!identities.has(identityKey)) identities.set(identityKey, await resolveCoordinatorEmploymentId(companyId, r.coordinatorEmployeeNo, r.coordinatorPhone));
+      const resolved = identities.get(identityKey);
 
       if (dryRun) {
-        const unchanged = !resolved.wouldCreate && truck.assignedCoordinatorId === resolved.employeeId;
+        const unchanged = truck.assignedCoordinatorId === resolved.employeeId;
         preview.push({
-          row: r.__row, truckRegistration: r.truckRegistration, coordinatorName: r.coordinatorName,
+          row: r.__row, truckRegistration: r.truckRegistration, coordinatorName: resolved.name, coordinatorEmployeeNo: resolved.employeeNo, coordinatorPhone: resolved.phone,
           status: unchanged ? 'unchanged' : 'ready',
-          message: unchanged ? 'Already assigned to this coordinator' : (resolved.wouldCreate ? `Will create TC account (${resolved.email}) and assign` : 'Will assign to existing coordinator'),
+          message: unchanged ? 'Already assigned to this coordinator' : `Will assign to the coordinator matched by ${resolved.matchedBy}`,
           include: !unchanged,
         });
         continue; // eslint-disable-line no-continue
       }
-      if (excludeRows.has(r.__row)) { results.skipped++; continue; } // eslint-disable-line no-continue
-
-      const { employeeId, created } = resolved;
-      if (created && !createdCoordinatorIds.has(employeeId)) {
-        createdCoordinatorIds.add(employeeId);
-        results.coordinatorsCreated += 1;
-      }
+      const { employeeId } = resolved;
 
       if (truck.assignedCoordinatorId === employeeId) { results.unchanged++; continue; } // eslint-disable-line no-continue
 

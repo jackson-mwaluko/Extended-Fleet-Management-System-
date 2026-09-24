@@ -1,3 +1,4 @@
+import DriverWorkspaceSkeleton from './DriverWorkspaceSkeleton.jsx';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { Alert, Box, Card, CardContent, Chip, Collapse, Divider, Grid, IconButton, InputAdornment, MenuItem, Stack, TextField, Typography } from '@mui/material';
@@ -62,6 +63,8 @@ export default function DriverTripHistory() {
     const q = query.trim().toLowerCase();
     return [t.number, t.origin, t.destination, t.client?.name, t.cargoDescription].some((v) => String(v || '').toLowerCase().includes(q));
   }), [trips, query, statusFilter]);
+
+  if (trips === null && !error) return <Box sx={pageSx}><DriverWorkspaceSkeleton label={L('Loading trip history')} /></Box>;
 
   return (
     <Box sx={pageSx}>

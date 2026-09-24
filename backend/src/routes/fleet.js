@@ -18,6 +18,7 @@ import * as messaging from '../controllers/fleet/messagingController.js';
 import * as portio from '../controllers/fleet/importExportController.js';
 import { openapiSpec } from '../controllers/fleet/openapiController.js';
 import * as daily from '../controllers/fleet/dailyUpdateController.js';
+import { listDriverCargoRecords } from '../controllers/fleet/driverCargoController.js';
 import * as workspace from '../controllers/fleet/driverWorkspaceController.js';
 import * as postTrip from '../controllers/fleet/postTripInspectionController.js';
 import * as routes from '../controllers/fleet/routeController.js';
@@ -181,6 +182,7 @@ router.get('/trips/:id/fuel-points', ANY('fleet.trip.view', 'fleet.driver.trip.u
 router.put('/trips/:id/fuel-points', ANY('fleet.fuel.allocate', 'fleet.trip.update'), myFleet.saveTripFuelPoints);
 
 // Cargo movement (Loading & Offloading)
+router.get('/cargo/driver-records', ANY('fleet.cargo.loading.all', 'fleet.cargo.offloading.all'), listDriverCargoRecords);
 router.get('/cargo/shipments', ANY('fleet.cargo.view', 'fleet.cargo.loading.all', 'fleet.cargo.offloading.all'), validateZod(cargoSchemas.cargoListQuerySchema), cargo.listShipments);
 router.get('/cargo/shipments/assignment-options', ANY('fleet.cargo.view', 'fleet.cargo.allocate'), cargo.assignmentOptions);
 router.get('/cargo/shipments/:id', ANY('fleet.cargo.view', 'fleet.cargo.loading.all', 'fleet.cargo.offloading.all'), cargo.getShipment);

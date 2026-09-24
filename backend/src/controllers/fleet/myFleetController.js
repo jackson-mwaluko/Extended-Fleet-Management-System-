@@ -1,3 +1,4 @@
+import { driverCargoMetrics } from '../../services/fleet/driverCargoMetrics.js';
 import PDFDocument from 'pdfkit';
 import prisma from '../../config/prisma.js';
 import asyncHandler from '../../utils/asyncHandler.js';
@@ -190,6 +191,8 @@ async function loadVehicleDetail(vehicleId, req) {
       loading,
       offloading,
       latestUpdate,
+      cargoMetrics: driverCargoMetrics(activeTrip, loading, offloading,
+        (await prisma.tripDailyUpdate.findFirst({ where: { tripId: activeTrip.id, status: 'LOADING' }, orderBy: { createdAt: 'asc' }, select: { createdAt: true } }))?.createdAt),
       milestones: {
         dispatchAt: activeTrip.actualDeparture,
         loadedAt: loading?.loadedAt || null,

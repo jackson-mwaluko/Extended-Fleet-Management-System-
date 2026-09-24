@@ -32,7 +32,9 @@ const DRIVER_COLUMNS = [
 ];
 const TC_COLUMNS = [
   { key: 'truckRegistration', label: 'Truck', bold: true },
+  { key: 'coordinatorEmployeeNo', label: 'Employment ID', bold: true },
   { key: 'coordinatorName', label: 'TC Name' },
+  { key: 'coordinatorPhone', label: 'Registered Phone' },
 ];
 const SET_COLUMNS = [
   { key: 'truck', label: 'Truck', bold: true },
@@ -175,10 +177,10 @@ export default function FleetImport() {
               importUrl="/fleet/import/tc-assignments"
               columns={TC_COLUMNS}
               helpLines={[
-                'Required columns: Truck ID (Registration) + TC Name.',
+                'Required: Truck ID (Registration) + TC Employment ID or registered TC Phone. Name can be blank.',
                 'Trucks must already exist — use the registration number as the Truck ID.',
-                'New TC accounts are created automatically so coordinators can log in and see their trucks.',
-                'Optional: TC Phone, TC Email, TC Employee No.',
+                'Preview shows the matched name, Employment ID and phone before you confirm. No accounts are created.',
+                'Unknown IDs, shared phone numbers and conflicting identifiers are rejected. Employment ID is shown in My Profile.',
               ]}
               onDone={() => toast.success('Trucks assigned to coordinators')}
             />

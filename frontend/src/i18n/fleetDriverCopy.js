@@ -2,6 +2,17 @@
 // this lightweight layer keeps the full self-service experience bilingual,
 // including navigation, dialogs and helper text that previously stayed English.
 const SW = {
+  'Employment ID': 'Namba ya ajira',
+  'Confirm only after offloading is finished. Saving records the completion time and stops TAT.': 'Thibitisha baada ya kumaliza kushusha mzigo. Kuhifadhi kunarekodi muda wa kumaliza na kusimamisha TAT.',
+  'Loaded tonnes': 'Tani zilizopakiwa',
+  'Offloaded tonnes': 'Tani zilizoshushwa',
+  'Loading truck and trip data': 'Inapakia taarifa za lori na safari',
+  'Loading trip history': 'Inapakia historia ya safari',
+  'Tonnage difference': 'Tofauti ya tani',
+  'Running': 'Inaendelea',
+  'TAT: Loading to confirmed offloading. Difference: loaded minus offloaded.': 'TAT: Kuanzia kupakia hadi uthibitisho wa kushusha. Tofauti: tani zilizopakiwa ukitoa zilizoshushwa.',
+  'Loading start was not recorded; TAT uses the loaded time.': 'Mwanzo wa kupakia haukurekodiwa; TAT inatumia muda wa kukamilisha kupakia.',
+  'Change your temporary password to continue. Sidebar pages will open after you update it. Use the password you signed in with as your current password.': 'Badilisha nenosiri lako la muda ili kuendelea. Kurasa za menyu ya pembeni zitafunguka baada ya kulibadilisha. Tumia nenosiri uliloingia nalo kama nenosiri la sasa.',
   'My Workspace': 'Eneo Langu la Kazi',
   'Focused workspace': 'Eneo la kazi lililolengwa',
   'operational module': 'moduli ya uendeshaji',

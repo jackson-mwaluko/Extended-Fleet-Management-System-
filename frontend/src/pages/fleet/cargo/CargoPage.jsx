@@ -32,6 +32,7 @@ const VIEWS = {
     View: () => (
       <CargoWorkflowQueue
         status="ALLOCATED"
+        driverStage="loading"
         title="Select an allocated shipment, then record loading details from the detail panel."
         emptyHint="No allocated shipments waiting for loading"
       />
@@ -46,6 +47,7 @@ const VIEWS = {
         status={['LOADED', 'IN_TRANSIT']}
         searchable
         defaultAction="offload"
+        driverStage="offloading"
         title="Search by shipment number, truck, trailer, driver or container — then complete delivery details only."
         emptyHint="No shipments ready for offloading"
       />

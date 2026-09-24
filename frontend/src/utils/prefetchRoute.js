@@ -38,10 +38,7 @@ const apiWarmers = {
   '/sheq/desk': () => prefetchApi('/sheq/desk'),
   '/ict/issues': () => prefetchApi('/tickets', { limit: 300 }),
   '/my-desk': () => prefetchApi('/operations/desk'),
-  '/': () => Promise.all([
-    prefetchApi('/dashboard/me'),
-    prefetchControlTowerData(),
-  ]),
+  // Home is role-specific; its data is warmed by prefetchPriorityRoutes.
 };
 
 const chunkLoaders = {
@@ -71,6 +68,8 @@ const chunkLoaders = {
   '/report': () => import('../pages/issues/ReportIssue.jsx'),
   '/notifications': () => import('../pages/Notifications.jsx'),
   '/profile': () => import('../pages/MyProfile.jsx'),
+  '/fleet/driver': () => import('../pages/fleet/DriverWorkspace.jsx'),
+  '/fleet/driver/trip-history': () => import('../pages/fleet/DriverTripHistory.jsx'),
   '/my-desk': () => import('../pages/ConnectedMyDesk.jsx'),
 };
 
@@ -96,10 +95,9 @@ function warmerFor(path) {
   const vehicle360 = path.match(/^\/fleet\/vehicles\/([^/]+)\/360$/);
   if (vehicle360) return () => prefetchApi(`/fleet/vehicles/${vehicle360[1]}/360`);
   if (apiWarmers[path]) return apiWarmers[path];
-  const prefix = Object.keys(apiWarmers)
-    .filter((key) => key !== '/' && path.startsWith(`${key}/`))
-    .sort((a, b) => b.length - a.length)[0];
-  return prefix ? apiWarmers[prefix] : null;
+  // A child page can have different permissions from its parent dashboard
+  // (e.g. driver trip history and employee safety observations).
+  return null;
 }
 
 function warmRoute(path) {
@@ -128,9 +126,10 @@ export function prefetchModuleGroup(entry) {
 
 /** Warm the heaviest fleet pages immediately after sign-in. */
 export function prefetchPriorityRoutes(role) {
-  void warmRoute('/fleet/operations-control-tower');
-  void warmRoute('/fleet');
-  if (shouldPrefetchControlTower(role)) void prefetchControlTowerData();
+  if (shouldPrefetchControlTower(role)) {
+    void warmRoute('/fleet/operations-control-tower').catch(() => {});
+    void warmRoute('/fleet').catch(() => {});
+  }
   if (['SUPER_ADMIN', 'GCEO', 'GCFO', 'GENERAL_MANAGER'].includes(role)) {
     void import('../pages/ExecutiveDashboard.jsx');
     void prefetchApi('/dashboard/executive');

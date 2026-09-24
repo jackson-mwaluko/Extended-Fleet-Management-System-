@@ -9,6 +9,7 @@ import CargoStatusChip from './CargoStatusChip.jsx';
 import CargoShipmentDetail from './CargoShipmentDetail.jsx';
 import { softCard, shipmentRef, fmtDate } from './_shared.js';
 import { useCargoMasters } from './useCargoMasters.js';
+import DriverCargoRegister from './DriverCargoRegister.jsx';
 
 export default function CargoWorkflowQueue({
   status,
@@ -16,6 +17,7 @@ export default function CargoWorkflowQueue({
   emptyHint,
   searchable = false,
   defaultAction = null,
+  driverStage = null,
 }) {
   const [rows, setRows] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -71,6 +73,7 @@ export default function CargoWorkflowQueue({
 
   return (
     <Box>
+      {driverStage && <DriverCargoRegister stage={driverStage} />}
       <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>{title}</Typography>
 
       {searchable && (

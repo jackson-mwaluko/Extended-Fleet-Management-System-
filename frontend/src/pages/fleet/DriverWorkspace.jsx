@@ -1,3 +1,4 @@
+import DriverWorkspaceSkeleton from './DriverWorkspaceSkeleton.jsx';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
@@ -230,6 +231,16 @@ export default function DriverWorkspace() {
   const driver = rich?.driver || workspace?.driver || null;
   const vehicle = rich?.vehicle || workspace?.vehicle || null;
   const trip = rich?.activeTrip || workspace?.trip || null;
+  const [tatNow, setTatNow] = useState(Date.now());
+  useEffect(() => {
+    if (!trip?.cargoMetrics?.tatRunning) return undefined;
+    setTatNow(Date.now());
+    const timer = window.setInterval(() => setTatNow(Date.now()), 60000);
+    return () => window.clearInterval(timer);
+  }, [trip?.cargoMetrics?.tatRunning, trip?.cargoMetrics?.tatStartAt]);
+  const tatHours = trip?.cargoMetrics?.tatRunning && trip.cargoMetrics.tatStartAt
+    ? Math.max(0, (tatNow - new Date(trip.cargoMetrics.tatStartAt).getTime()) / 3600000)
+    : trip?.cargoMetrics?.tatHours;
   const coordinator = workspace?.coordinator || null;
   const activeRestriction = workspace?.activeRestriction || null;
   const driverBlocked = !!activeRestriction || ['SUSPENDED', 'MEDICAL_RESTRICTION', 'LICENCE_EXPIRED', 'INACTIVE', 'TERMINATED'].includes(driver?.opStatus);
@@ -350,7 +361,7 @@ export default function DriverWorkspace() {
     finally { setSaving(false); }
   };
 
-  if (loading) return <Box sx={pageSx}><PageHero title={L('My Truck')} subtitle={L('Loading your truck and trip history…')} /></Box>;
+  if (loading) return <Box sx={pageSx}><DriverWorkspaceSkeleton label={L('Loading truck and trip data')} /></Box>;
   if (error) return <Box sx={pageSx}><PageHero title={L('My Truck')} /><Alert severity="warning" sx={{ borderRadius: 3 }} action={<Button onClick={load} sx={btnSx}>{L('Retry')}</Button>}>{error}. {L('Ask HR/Fleet to confirm your employee and driver assignment if this continues.')}</Alert></Box>;
   if (!vehicle) return <Box sx={pageSx}><PageHero title={L('My Truck')} subtitle={L('Your driver self-service workspace')} /><Alert severity="info" sx={{ borderRadius: 3 }}>{L('No truck is currently assigned to your driver profile. When Fleet assigns or changes your truck, the new truck will appear here automatically at your next login.')}</Alert></Box>;
 
@@ -432,6 +443,14 @@ export default function DriverWorkspace() {
         </Stack>
 
         {trip && <>
+          <Stack direction="row" flexWrap="wrap" useFlexGap spacing={1} sx={{ my: 1.5 }}>
+            <Chip label={L('Loaded tonnes') + ': ' + (trip.cargoMetrics?.loadedTonnes ?? trip.loadedTonnes ?? '—') + ' t'} />
+            <Chip label={L('Offloaded tonnes') + ': ' + (trip.cargoMetrics?.offloadedTonnes ?? trip.offloadedTonnes ?? '—') + ' t'} />
+            <Chip label={L('Tonnage difference') + ': ' + (trip.cargoMetrics?.varianceTonnage ?? '—') + ' t'} />
+            <Chip color="primary" variant="outlined" label={'TAT: ' + (tatHours == null ? '—' : tatHours.toFixed(2) + ' h') + (trip.cargoMetrics?.tatRunning ? ' · ' + L('Running') : '')} />
+          </Stack>
+          <Typography variant="caption" color="text.secondary">{L('TAT: Loading to confirmed offloading. Difference: loaded minus offloaded.')}{trip.cargoMetrics?.tatStartSource === 'LOADED' ? ' ' + L('Loading start was not recorded; TAT uses the loaded time.') : ''}</Typography>
+
           <Divider sx={{ my: 1.6, borderColor: (t) => alpha(t.palette.primary.main, 0.15) }} />
 
           <Typography variant="caption" fontWeight={800} color="text.secondary" sx={{ textTransform: 'uppercase', letterSpacing: '.04em', mb: 1, display: 'block' }}>{L('Journey progress')}</Typography>
@@ -768,6 +787,7 @@ export default function DriverWorkspace() {
       <DialogContent dividers>
         <Stack spacing={2}>
           <Alert severity="info" sx={{ borderRadius: 3 }}>{L('Enter the actual tonnes offloaded at the destination. FleetOps will compare this with the loaded tonnes from journey start and calculate the difference automatically.')}</Alert>
+          <Typography variant="body2">{L('Confirm only after offloading is finished. Saving records the completion time and stops TAT.')}</Typography>
           <Box sx={{ p: 1.3, borderRadius: 3, bgcolor: 'action.hover' }}><Typography variant="caption" color="text.secondary">{L('Loaded at journey start')}</Typography><Typography variant="h6" fontWeight={900}>{trip?.loadedTonnes ? `${n(trip.loadedTonnes, 2)} t` : '—'}</Typography></Box>
           <TextField autoFocus fullWidth required type="number" label={L('Offloaded tonnes')} value={offloadedTonnes} onChange={(e) => setOffloadedTonnes(e.target.value)} inputProps={{ min: 0.01, max: 200, step: 0.01 }} helperText={offloadedTonnes && trip?.loadedTonnes ? `${L('Calculated difference')}: ${(Number(trip.loadedTonnes) - Number(offloadedTonnes || 0)).toFixed(2)} t` : L('Enter the weighbridge / delivery tonnage')} />
         </Stack>
