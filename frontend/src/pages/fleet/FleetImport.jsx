@@ -177,7 +177,7 @@ export default function FleetImport() {
               importUrl="/fleet/import/tc-assignments"
               columns={TC_COLUMNS}
               helpLines={[
-                'Required: Truck ID (Registration) + TC Employment ID or registered TC Phone. Name can be blank.',
+                'Required: Truck ID (Registration) + TC Employment ID*. Name and phone are optional.',
                 'Trucks must already exist — use the registration number as the Truck ID.',
                 'Preview shows the matched name, Employment ID and phone before you confirm. No accounts are created.',
                 'Unknown IDs, shared phone numbers and conflicting identifiers are rejected. Employment ID is shown in My Profile.',

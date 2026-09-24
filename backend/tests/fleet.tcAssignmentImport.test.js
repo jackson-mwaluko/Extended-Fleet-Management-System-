@@ -1,4 +1,5 @@
 import ExcelJS from 'exceljs';
+import { PassThrough } from 'node:stream';
 import { beforeEach, expect, it, vi } from 'vitest';
 vi.mock('../src/config/prisma.js', () => ({ default: {
   fleetAssetIdentity: { findUnique: vi.fn() }, vehicle: { findUnique: vi.fn(), update: vi.fn() },
@@ -6,13 +7,14 @@ vi.mock('../src/config/prisma.js', () => ({ default: {
 } }));
 vi.mock('../src/utils/fleetAccess.js', () => ({ fleetScopeWhere: vi.fn(), canAccessFleetCompany: vi.fn(async () => true) }));
 vi.mock('../src/utils/activity.js', () => ({ logActivity: vi.fn() }));
+vi.mock('../src/utils/companyBrand.js', () => ({ loadBrand: vi.fn(async () => ({ company: { name: 'Test' }, brand: {} })) }));
 vi.mock('../src/services/fleet/qr.service.js', () => ({ ensureQr: vi.fn() }));
 vi.mock('../src/services/fleet/trip.service.js', () => ({ default: {} }));
 vi.mock('../src/services/fleet/capacity.service.js', () => ({ assertCoordinatorCapacity: vi.fn() }));
 vi.mock('../src/services/fleet/driverIdentity.service.js', () => ({ resolveOrCreateCoordinatorFromImport: vi.fn() }));
 import prisma from '../src/config/prisma.js';
 import { resolveOrCreateCoordinatorFromImport } from '../src/services/fleet/driverIdentity.service.js';
-import { previewTruckCoordinators, importTruckCoordinators } from '../src/controllers/fleet/importExportController.js';
+import { previewTruckCoordinators, importTruckCoordinators, importTemplate } from '../src/controllers/fleet/importExportController.js';
 
 const employee = { id: 'e2', employeeNo: 'EMP-002', firstName: 'Grace', lastName: 'Kimaro', personalPhone: '0755111222' };
 beforeEach(() => {
@@ -26,7 +28,7 @@ beforeEach(() => {
 const req = (rows) => ({ user: { id: 'admin', role: 'SUPER_ADMIN' }, actingCompanyId: 'c1', body: { rows } });
 it.each([
   { coordinatorEmployeeNo: 'EMP-002' },
-  { coordinatorPhone: '0755111222' },
+  { coordinatorEmployeeNo: 'EMP-002', coordinatorPhone: '0755111222' },
 ])('previews the registered identity without requiring a name: %j', async (identity) => {
   const res = { json: vi.fn() }, next = vi.fn();
   await previewTruckCoordinators(req([{ truckRegistration: 'T123ABC', ...identity }]), res, next);
@@ -67,4 +69,25 @@ it('rejects a name-only row instead of matching a duplicate name', async () => {
   await previewTruckCoordinators(req([{ truckRegistration: 'T123ABC', coordinatorName: 'Grace Kimaro' }]), res, vi.fn());
   expect(res.json.mock.calls[0][0].data.preview[0]).toMatchObject({ status: 'invalid', include: false });
   expect(prisma.employee.findFirst).not.toHaveBeenCalled();
+});
+it('requires Employment ID even if a registered phone is supplied', async () => {
+  const res = { json: vi.fn() };
+  await previewTruckCoordinators(req([{ truckRegistration: 'T123ABC', coordinatorPhone: '0755111222' }]), res, vi.fn());
+  expect(res.json.mock.calls[0][0].data.preview[0]).toMatchObject({ status: 'invalid', message: 'Missing TC Employment ID' });
+});
+it('downloads a template with a star on Employment ID and no star on name or phone', async () => {
+  const res = new PassThrough();
+  res.setHeader = vi.fn();
+  const chunks = [];
+  res.on('data', (chunk) => chunks.push(chunk));
+  const next = vi.fn();
+  await importTemplate({ params: { entity: 'tc-assignments' }, actingCompanyId: 'c1' }, res, next);
+  expect(next).not.toHaveBeenCalled();
+  const workbook = new ExcelJS.Workbook();
+  await workbook.xlsx.load(Buffer.concat(chunks));
+  const headers = workbook.worksheets[0].getRow(1).values;
+  expect(headers).toContain('TC Employment ID *');
+  expect(headers).toContain('TC Name');
+  expect(headers).toContain('TC Phone');
+  expect(headers).not.toContain('TC Name *');
 });

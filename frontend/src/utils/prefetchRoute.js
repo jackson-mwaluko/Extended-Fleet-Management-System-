@@ -50,6 +50,7 @@ const chunkLoaders = {
   '/fleet': () => import('../pages/fleet/FleetDashboard.jsx'),
   '/fleet/operations-control-tower': () => import('../pages/fleet/OperationsControlTower.jsx'),
   '/fleet/vehicles': () => import('../pages/fleet/Vehicles.jsx'),
+  '/fleet/truck-history': () => import('../pages/fleet/TruckHistory.jsx'),
   '/fleet/trips': () => import('../pages/fleet/Trips.jsx'),
   '/fleet/drivers': () => import('../pages/fleet/Drivers.jsx'),
   '/fleet/control-centre': () => import('../pages/fleet/FleetControlCentre.jsx'),

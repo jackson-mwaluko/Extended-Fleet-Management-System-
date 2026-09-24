@@ -120,6 +120,7 @@ export default function TcMyTrucks() {
         {needs&&<Alert severity="warning" sx={{mt:1.2,borderRadius:2.5}}>This truck needs operational attention.</Alert>}
         <Stack direction="row" spacing={.7} flexWrap="wrap" useFlexGap sx={{mt:1.4}}>
           <Button size="small" variant="contained" startIcon={<VisibilityIcon/>} onClick={()=>navigate(`/fleet/vehicles/${row.vehicle.id}/360`)}>Truck 360</Button>
+          <Button size="small" variant="outlined" onClick={()=>navigate(`/fleet/truck-history?truck=${row.vehicle.id}`)}>Truck History</Button>
           {row.trip&&<Button size="small" variant="outlined" startIcon={<RouteIcon/>} onClick={()=>navigate(`/fleet/trips/${row.trip.id}/updates`)}>Safari</Button>}
           {row.driver&&<Button size="small" variant="outlined" startIcon={<ForumIcon/>} onClick={()=>chat(row)}>Chat</Button>}
           {row.driver?.phone&&<Button size="small" component="a" href={`tel:${row.driver.phone}`} startIcon={<PhoneIcon/>}>Call</Button>}

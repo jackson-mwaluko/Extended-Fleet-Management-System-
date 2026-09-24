@@ -18,6 +18,7 @@ import * as messaging from '../controllers/fleet/messagingController.js';
 import * as portio from '../controllers/fleet/importExportController.js';
 import { openapiSpec } from '../controllers/fleet/openapiController.js';
 import * as daily from '../controllers/fleet/dailyUpdateController.js';
+import { getTruckHistory } from '../controllers/fleet/truckHistoryController.js';
 import { listDriverCargoRecords } from '../controllers/fleet/driverCargoController.js';
 import * as workspace from '../controllers/fleet/driverWorkspaceController.js';
 import * as postTrip from '../controllers/fleet/postTripInspectionController.js';
@@ -75,6 +76,7 @@ router.get('/connected/data-quality', P('fleet.dataquality.view'), connected.dat
 router.post('/connected/journey-readiness', ANY('fleet.readiness.view', 'fleet.trip.view', 'fleet.trip.create', 'fleet.trip.assign'), connected.journeyReadinessPreview);
 router.get('/vehicles/:id/readiness', ANY('fleet.readiness.view', 'fleet.vehicle.view', 'fleet.myfleet.view', 'fleet.driver.trip.update'), connected.vehicleReadiness);
 router.get('/vehicles/:id/360', ANY('fleet.vehicle.view', 'fleet.myfleet.view', 'fleet.readiness.view', 'fleet.driver.trip.update'), connected.vehicle360);
+router.get('/vehicles/:id/history', ANY('fleet.myfleet.view', 'fleet.report.view'), getTruckHistory);
 router.get('/drivers/:id/360', ANY('fleet.driver.view', 'fleet.myfleet.view', 'fleet.driver.trip.update'), connected.driver360);
 router.get('/vehicles/:id/technology', ANY('fleet.technology.view', 'fleet.technology.manage'), connected.listTechnology);
 router.get('/vehicles/:id/technology-catalog', connected.technologyCatalog);
@@ -121,6 +123,7 @@ router.post('/uploads/fine-evidence', ANY('fleet.fine.create', 'fleet.fine.manag
 
 // Vehicles
 router.get('/vehicles', P('fleet.vehicle.view'), reg.listVehicles);
+router.get('/truck-history/vehicles', ANY('fleet.myfleet.view', 'fleet.report.view'), reg.listVehicles);
 router.get('/vehicles/:id/maintenance-history', P('fleet.vehicle.view'), maintenanceHistory.getMaintenanceHistory);
 router.get('/vehicles/:id/operational-report.pdf', ANY('fleet.myfleet.view', 'fleet.driver.trip.update', 'fleet.report.view'), myFleet.vehicleOperationalReport);
 router.get('/vehicles/:id/trip-history-report.pdf', ANY('fleet.myfleet.view', 'fleet.driver.trip.update', 'fleet.report.view'), myFleet.vehicleTripHistoryReport);

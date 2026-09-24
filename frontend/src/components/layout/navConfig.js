@@ -90,6 +90,7 @@ export const NAV = [
       // an older account is missing a newly introduced FleetAccessGrant row.
       { label: 'My Transport Desk', path: '/fleet/my-fleet', icon: LocalShippingFleetIcon, roles: ['TRANSPORT_COORDINATOR'], exact: true, queryExact: true },
       { label: 'My Trucks', path: '/fleet/my-trucks', icon: LocalShippingFleetIcon, roles: ['TRANSPORT_COORDINATOR'] },
+      { label: 'Truck History', path: '/fleet/truck-history', icon: HistoryIcon, roles: ['TRANSPORT_COORDINATOR'], fleetPerm: 'fleet.myfleet.view' },
       { label: 'Fines', path: '/fleet/fines', icon: GavelIcon, roles: ['TRANSPORT_COORDINATOR'] },
       { label: 'Overstay', path: '/fleet/my-overstay', icon: HourglassTopIcon, roles: ['TRANSPORT_COORDINATOR'] },
       { label: 'My Handovers', path: '/fleet/my-handovers', icon: SwapHorizIcon, roles: ['TRANSPORT_COORDINATOR'] },
@@ -221,6 +222,7 @@ export const NAV = [
       { label: 'Bulk Import and Hooking', path: '/fleet/import', icon: DriveFolderUploadIcon, fleetPerm: 'fleet.data.import' },
     ]},
     { section: 'Fleet Assets', items: [
+      { label: 'Truck History', path: '/fleet/truck-history', icon: HistoryIcon, fleetAnyPerm: ['fleet.myfleet.view', 'fleet.report.view'], hideForRoles: ['DRIVER'] },
       { label: 'Trucks', path: '/fleet/vehicles', icon: DirectionsBusIcon, fleetPerm: 'fleet.vehicle.view' },
       { label: 'Trailers', path: '/fleet/trailers', icon: RvHookupIcon, fleetPerm: 'fleet.trailer.view' },
       { label: 'Fleet QR Scanner', path: '/fleet/qr-scanner', icon: QrCodeScannerIcon, fleetAnyPerm: ['fleet.vehicle.view', 'fleet.trailer.view', 'fleet.trip.view', 'fleet.qr.manage'], hideForRoles: ['DRIVER'] },

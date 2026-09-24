@@ -111,12 +111,12 @@ const DRIVER_SPEC = [
 ];
 
 // Bulk assign trucks to Transport Coordinators. Trucks must already exist —
-// Match trucks by registration and existing TCs by Employment ID or unique phone.
+// Match trucks by registration and existing TCs by required Employment ID; phone is an optional cross-check.
 const TC_ASSIGN_SPEC = [
   { key: 'truckRegistration', header: 'Truck ID (Registration)', required: true, example: 'T123ABC', aliases: ['Truck Registration', 'Registration', 'Truck'], note: 'Must match an existing truck registration number.' },
-  { key: 'coordinatorEmployeeNo', header: 'TC Employment ID', aliases: ['TC Employee No', 'Employment ID', 'Employee ID', 'Employee No', 'TC Employee ID'], example: 'EMP-0231', note: 'Provide Employment ID or registered TC Phone. Copy the ID from My Profile. Never matched by name.' },
-  { key: 'coordinatorPhone', header: 'TC Phone', aliases: ['Phone', 'Phone Number', 'TC Phone Number'], example: '', note: 'Alternative to Employment ID. Must uniquely match a registered TC in this company. Format phone cells as text.' },
-  { key: 'coordinatorName', header: 'TC Name', example: 'Grace Kimaro', note: 'Optional reference only. Matching uses Employment ID or registered phone.' },
+  { key: 'coordinatorEmployeeNo', header: 'TC Employment ID', required: true, aliases: ['TC Employee No', 'Employment ID', 'Employee ID', 'Employee No', 'TC Employee ID'], example: 'EMP-0231', note: 'Required. Copy Employment ID from My Profile. Name is optional and never used for matching.' },
+  { key: 'coordinatorPhone', header: 'TC Phone', aliases: ['Phone', 'Phone Number', 'TC Phone Number'], example: '', note: 'Optional. When provided, must match the same coordinator as Employment ID. Format phone cells as text.' },
+  { key: 'coordinatorName', header: 'TC Name', example: 'Grace Kimaro', note: 'Optional reference only. Matching uses the required Employment ID.' },
 ];
 
 // OPS import — hook/update existing trucks only (Truck ID required). Trailer,
@@ -1004,8 +1004,8 @@ async function runTruckCoordinatorImport(req, dryRun) {
   const identities = new Map();
   for (const r of rows) {
     if (!dryRun && excludeRows.has(r.__row)) { results.skipped++; continue; }
-    if (!r.truckRegistration || (!String(r.coordinatorEmployeeNo ?? '').trim() && !String(r.coordinatorPhone ?? '').trim())) {
-      const message = !r.truckRegistration ? 'Missing Truck ID (registration)' : 'Missing TC Employment ID or registered TC Phone';
+    if (!r.truckRegistration || !String(r.coordinatorEmployeeNo ?? '').trim()) {
+      const message = !r.truckRegistration ? 'Missing Truck ID (registration)' : 'Missing TC Employment ID';
       if (dryRun) preview.push({ row: r.__row, truckRegistration: r.truckRegistration || '', coordinatorName: r.coordinatorName || '', coordinatorEmployeeNo: r.coordinatorEmployeeNo || '', status: 'invalid', message, include: false });
       else { results.skipped++; results.errors.push(`Row ${r.__row}: ${message.toLowerCase()}`); }
       continue; // eslint-disable-line no-continue

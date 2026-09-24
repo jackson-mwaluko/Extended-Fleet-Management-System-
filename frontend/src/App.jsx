@@ -113,6 +113,7 @@ const FleetReports = lazyWithRetry(() => import('./pages/fleet/FleetReports.jsx'
 const OperationsControlTower = lazyWithRetry(() => import('./pages/fleet/OperationsControlTower.jsx'));
 const DataQualityCentre = lazyWithRetry(() => import('./pages/fleet/DataQualityCentre.jsx'));
 const Vehicle360 = lazyWithRetry(() => import('./pages/fleet/Vehicle360.jsx'));
+const TruckHistory = lazyWithRetry(() => import('./pages/fleet/TruckHistory.jsx'));
 const Driver360 = lazyWithRetry(() => import('./pages/fleet/Driver360.jsx'));
 const DriverProfile = lazyWithRetry(() => import('./pages/fleet/DriverProfile.jsx'));
 const FleetQrDetails = lazyWithRetry(() => import('./pages/fleet/FleetQrDetails.jsx'));
@@ -275,6 +276,7 @@ export default function App() {
         <Route path="fleet/my-fleet" element={<MyFleet />} />
         <Route path="fleet/my-fleet/reports" element={<MyFleetReports />} />
         <Route path="fleet/my-trucks" element={<TcMyTrucks />} />
+        <Route path="fleet/truck-history" element={<TruckHistory />} />
         <Route path="fleet/my-handovers" element={<TcHandovers />} />
         <Route path="fleet/my-overstay" element={<TcOverstay />} />
         <Route path="fleet/vehicles" element={<Vehicles />} />
