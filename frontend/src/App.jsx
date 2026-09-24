@@ -64,6 +64,7 @@ const DriverTripHistory = lazyWithRetry(() => import('./pages/fleet/DriverTripHi
 const MyFleet = lazyWithRetry(() => import('./pages/fleet/MyFleet.jsx'));
 const MyFleetReports = lazyWithRetry(() => import('./pages/fleet/MyFleetReports.jsx'));
 const TcMyTrucks = lazyWithRetry(() => import('./pages/fleet/TcMyTrucks.jsx'));
+const TcHandovers = lazyWithRetry(() => import('./pages/fleet/TcHandovers.jsx'));
 const TcOverstay = lazyWithRetry(() => import('./pages/fleet/TcOverstay.jsx'));
 const FleetRoutes = lazyWithRetry(() => import('./pages/fleet/Routes.jsx'));
 const ReportIssue = lazyWithRetry(() => import('./pages/issues/ReportIssue.jsx'));
@@ -278,6 +279,7 @@ export default function App() {
         <Route path="fleet/my-fleet" element={<MyFleet />} />
         <Route path="fleet/my-fleet/reports" element={<MyFleetReports />} />
         <Route path="fleet/my-trucks" element={<TcMyTrucks />} />
+        <Route path="fleet/my-handovers" element={<TcHandovers />} />
         <Route path="fleet/my-overstay" element={<TcOverstay />} />
         <Route path="fleet/vehicles" element={<Vehicles />} />
         <Route path="fleet/vehicles/:id" element={<VehicleDetail />} />

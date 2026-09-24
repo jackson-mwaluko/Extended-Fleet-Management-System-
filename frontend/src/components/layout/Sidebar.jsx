@@ -29,9 +29,11 @@ import VerifiedUserIcon from '@mui/icons-material/VerifiedUserOutlined';
 import AdminPanelSettingsIcon from '@mui/icons-material/AdminPanelSettingsOutlined';
 import ReceiptLongIcon from '@mui/icons-material/ReceiptLongOutlined';
 import TuneIcon from '@mui/icons-material/TuneOutlined';
+import LockOutlinedIcon from '@mui/icons-material/LockOutlined';
 import { dynamicLabel } from './navConfig.js';
 import { useNavigationExperience } from '../../utils/navigationExperience.js';
 import { useI18n } from '../../context/I18nContext.jsx';
+import { useAuth } from '../../context/AuthContext.jsx';
 import { fleetDriverText } from '../../i18n/fleetDriverCopy.js';
 import { prefetchModuleGroup, prefetchRoute } from '../../utils/prefetchRoute.js';
 
@@ -171,6 +173,29 @@ function Brand({ collapsed }) {
   );
 }
 
+function PasswordLockBanner({ collapsed }) {
+  const { lang } = useI18n();
+  if (collapsed) return null;
+  return (
+    <Box sx={{
+      mx: 1.5, mb: 1, px: 1.25, py: 0.9, borderRadius: 2,
+      display: 'flex', alignItems: 'flex-start', gap: 0.85,
+      bgcolor: (t) => alpha(t.palette.warning.main, t.palette.mode === 'light' ? 0.1 : 0.14),
+      border: (t) => `1px solid ${alpha(t.palette.warning.main, 0.3)}`,
+    }}>
+      <LockOutlinedIcon sx={{ fontSize: 17, color: 'warning.main', mt: 0.15, flexShrink: 0 }} />
+      <Box sx={{ minWidth: 0 }}>
+        <Typography sx={{ fontSize: (t) => t.typography.pxToRem(11.5), fontWeight: 750, lineHeight: 1.3 }}>
+          {fleetDriverText(lang, 'Pages are locked')}
+        </Typography>
+        <Typography sx={{ fontSize: (t) => t.typography.pxToRem(10.5), color: 'text.secondary', lineHeight: 1.3 }}>
+          {fleetDriverText(lang, 'Change your temporary password on My Profile to unlock the rest of the app.')}
+        </Typography>
+      </Box>
+    </Box>
+  );
+}
+
 function WorkspaceMode({ collapsed }) {
   const { moduleCount, complexNavigation, isSuperAdmin } = useNavigationExperience();
   const { lang } = useI18n();
@@ -189,11 +214,17 @@ function WorkspaceMode({ collapsed }) {
 function ItemButton({ it, collapsed, onNavigate, isStaff, nested, badges }) {
   const { pathname, search } = useLocation();
   const { lang } = useI18n();
+  const { user } = useAuth();
   const active = itemIsActive(pathname, it, search);
   const Icon = it.icon;
   const label = fleetDriverText(lang, dynamicLabel(it.path, isStaff) || it.label);
   const count = it.badge && badges ? Number(badges[it.badge] || 0) : 0;
   const subItem = nested && !collapsed;
+  // ProtectedRoute bounces every route except /profile back to the temporary-
+  // password screen while this flag is set — dim the item and explain why
+  // instead of letting it look like a normal, working link.
+  const locked = Boolean(user?.mustChangePassword);
+  const tooltipLabel = locked ? `${label} — ${fleetDriverText(lang, 'change your password on My Profile to unlock')}` : label;
   const button = (
     <ListItemButton
       component={NavLink}
@@ -203,6 +234,7 @@ function ItemButton({ it, collapsed, onNavigate, isStaff, nested, badges }) {
       onFocus={() => prefetchRoute(it.path)}
       selected={active}
       aria-current={active ? 'page' : undefined}
+      aria-disabled={locked || undefined}
       sx={{
         position: 'relative',
         overflow: 'hidden',
@@ -212,9 +244,10 @@ function ItemButton({ it, collapsed, onNavigate, isStaff, nested, badges }) {
         minHeight: subItem ? 34 : 36,
         justifyContent: collapsed ? 'center' : 'flex-start',
         px: collapsed ? 1 : (subItem ? 0.85 : 1.35),
+        opacity: locked ? 0.48 : 1,
         color: active ? 'text.primary' : 'text.secondary',
         backgroundImage: 'none !important',
-        transition: `background-color ${MOTION} ease, color ${MOTION} ease, transform ${MOTION} ease`,
+        transition: `background-color ${MOTION} ease, color ${MOTION} ease, transform ${MOTION} ease, opacity ${MOTION} ease`,
         '&:hover': {
           bgcolor: (t) => alpha(t.palette.primary.main, subItem ? 0.07 : 0.05),
           color: 'text.primary',
@@ -273,7 +306,10 @@ function ItemButton({ it, collapsed, onNavigate, isStaff, nested, badges }) {
           }}
         />
       )}
-      {!collapsed && count > 0 && (
+      {!collapsed && locked && (
+        <LockOutlinedIcon sx={{ fontSize: 14, color: 'text.disabled', flexShrink: 0 }} />
+      )}
+      {!collapsed && !locked && count > 0 && (
         <Chip
           size="small"
           label={count > 99 ? '99+' : count}
@@ -283,8 +319,8 @@ function ItemButton({ it, collapsed, onNavigate, isStaff, nested, badges }) {
       )}
     </ListItemButton>
   );
-  return collapsed
-    ? <Tooltip title={label} placement="right">{button}</Tooltip>
+  return collapsed || locked
+    ? <Tooltip title={tooltipLabel} placement="right">{button}</Tooltip>
     : <Box>{button}</Box>;
 }
 
@@ -608,11 +644,15 @@ export default function Sidebar({ mobileOpen, onClose, collapsed = false, collap
     transition: theme.transitions.create('width', { duration: 180 }),
   });
 
+  const { user } = useAuth();
+  const passwordLocked = Boolean(user?.mustChangePassword);
+
   const chrome = (isCollapsed, navigateAway) => (
     <>
       <Box sx={{ flexShrink: 0, pt: 0.5, pb: 0.25 }}>
         <Brand collapsed={isCollapsed} />
         <WorkspaceMode collapsed={isCollapsed} />
+        {passwordLocked && <PasswordLockBanner collapsed={isCollapsed} />}
         {!isCollapsed && <NavigationSearch value={query} onChange={setQuery} />}
       </Box>
       <NavList collapsed={isCollapsed} groupsCollapsible={collapsible} query={isCollapsed ? '' : query} onNavigate={navigateAway} />

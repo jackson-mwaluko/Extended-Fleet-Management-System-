@@ -92,6 +92,7 @@ export const NAV = [
       { label: 'My Trucks', path: '/fleet/my-trucks', icon: LocalShippingFleetIcon, roles: ['TRANSPORT_COORDINATOR'] },
       { label: 'Fines', path: '/fleet/fines', icon: GavelIcon, roles: ['TRANSPORT_COORDINATOR'] },
       { label: 'Overstay', path: '/fleet/my-overstay', icon: HourglassTopIcon, roles: ['TRANSPORT_COORDINATOR'] },
+      { label: 'My Handovers', path: '/fleet/my-handovers', icon: SwapHorizIcon, roles: ['TRANSPORT_COORDINATOR'] },
       { label: 'Fleet Reports', path: '/fleet/reports', icon: SummarizeIcon, roles: ['TRANSPORT_COORDINATOR'] },
       // Trip history: a driver gets their own truck's history; a TC gets the
       // safari milestone/tonnage register already built for their fleet.

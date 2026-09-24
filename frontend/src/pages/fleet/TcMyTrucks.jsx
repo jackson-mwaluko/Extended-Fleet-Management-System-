@@ -15,6 +15,7 @@ import PhoneIcon from '@mui/icons-material/PhoneOutlined';
 import VisibilityIcon from '@mui/icons-material/VisibilityOutlined';
 import FactCheckIcon from '@mui/icons-material/FactCheckOutlined';
 import RefreshIcon from '@mui/icons-material/RefreshOutlined';
+import SwapHorizIcon from '@mui/icons-material/SwapHorizOutlined';
 import { api } from '../../api/client.js';
 import { useToast } from '../../context/ToastContext.jsx';
 import { EmptyState, StatCard } from '../../components/common/ui.jsx';
@@ -39,7 +40,7 @@ export default function TcMyTrucks() {
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
-  const [filter, setFilter] = useState(() => { const v = String(searchParams.get('view') || 'ALL').toUpperCase(); return ['ALL','ACTIVE','AVAILABLE','ATTENTION'].includes(v) ? v : 'ALL'; });
+  const [filter, setFilter] = useState(() => { const v = String(searchParams.get('view') || 'ALL').toUpperCase(); return ['ALL','ACTIVE','AVAILABLE','ATTENTION','HANDOVER'].includes(v) ? v : 'ALL'; });
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -48,13 +49,14 @@ export default function TcMyTrucks() {
     finally { setLoading(false); }
   }, [toast]);
   useEffect(() => { load(); }, [load]);
-  useEffect(() => { const v = String(searchParams.get('view') || 'ALL').toUpperCase(); if (['ALL','ACTIVE','AVAILABLE','ATTENTION'].includes(v)) setFilter(v); }, [searchParams]);
+  useEffect(() => { const v = String(searchParams.get('view') || 'ALL').toUpperCase(); if (['ALL','ACTIVE','AVAILABLE','ATTENTION','HANDOVER'].includes(v)) setFilter(v); }, [searchParams]);
 
   const rows = data?.rows || [];
+  const isHandover = (r) => r.responsibility?.type === 'HANDOVER_IN';
   const visible = useMemo(() => {
     const q = search.trim().toLowerCase();
     return rows.filter((r) => {
-      const f = filter === 'ALL' || (filter === 'ACTIVE' && !!r.trip) || (filter === 'AVAILABLE' && !r.trip) || (filter === 'ATTENTION' && attention(r));
+      const f = filter === 'ALL' || (filter === 'ACTIVE' && !!r.trip) || (filter === 'AVAILABLE' && !r.trip) || (filter === 'ATTENTION' && attention(r)) || (filter === 'HANDOVER' && isHandover(r));
       if (!f) return false;
       if (!q) return true;
       return [r.vehicle?.registrationNumber, r.trailer?.registrationNumber, r.driver?.displayName, r.trip?.number, r.trip?.origin, r.trip?.destination, r.currentLocation?.label].filter(Boolean).join(' ').toLowerCase().includes(q);
@@ -73,23 +75,36 @@ export default function TcMyTrucks() {
     <PageHero title="My Trucks" icon={LocalShippingIcon} subtitle="A dedicated operational page for trucks currently under your responsibility, including accepted temporary handovers." action={<Button startIcon={<RefreshIcon/>} variant="outlined" onClick={load}>Refresh</Button>} />
 
     <Grid container spacing={1.5} sx={{mb:2}}>
-      <Grid item xs={6} md={3}><StatCard label="My trucks" value={data?.summary?.trucks || 0} icon={LocalShippingIcon} color="primary"/></Grid>
-      <Grid item xs={6} md={3}><StatCard label="Active safaris" value={data?.summary?.activeTrips || 0} icon={RouteIcon} color="info"/></Grid>
-      <Grid item xs={6} md={3}><StatCard label="Ready" value={data?.summary?.readyTrucks || 0} icon={FactCheckIcon} color="success"/></Grid>
-      <Grid item xs={6} md={3}><StatCard label="Need attention" value={data?.summary?.attentionTrucks || 0} icon={FactCheckIcon} color={data?.summary?.attentionTrucks ? 'warning' : 'success'}/></Grid>
+      <Grid item xs={6} md={2.4}><StatCard label="My trucks" value={data?.summary?.trucks || 0} icon={LocalShippingIcon} color="primary"/></Grid>
+      <Grid item xs={6} md={2.4}><StatCard label="Active safaris" value={data?.summary?.activeTrips || 0} icon={RouteIcon} color="info"/></Grid>
+      <Grid item xs={6} md={2.4}><StatCard label="Ready" value={data?.summary?.readyTrucks || 0} icon={FactCheckIcon} color="success"/></Grid>
+      <Grid item xs={6} md={2.4}><StatCard label="Need attention" value={data?.summary?.attentionTrucks || 0} icon={FactCheckIcon} color={data?.summary?.attentionTrucks ? 'warning' : 'success'}/></Grid>
+      <Grid item xs={12} md={2.4}><StatCard label="Handover trucks" value={data?.summary?.handoverIn || 0} icon={SwapHorizIcon} color="secondary" onClick={()=>setFilter((f)=>f==='HANDOVER'?'ALL':'HANDOVER')}/></Grid>
     </Grid>
 
     <Card sx={{...softCard,mb:2}}><CardContent><Grid container spacing={1.2}>
       <Grid item xs={12} md={8}><TextField fullWidth size="small" placeholder="Search truck, trailer, driver, safari, route or location…" value={search} onChange={(e)=>setSearch(e.target.value)} InputProps={{startAdornment:<InputAdornment position="start"><SearchIcon fontSize="small"/></InputAdornment>}}/></Grid>
-      <Grid item xs={12} md={4}><TextField select fullWidth size="small" label="Show" value={filter} onChange={(e)=>setFilter(e.target.value)}>{[['ALL','All my trucks'],['ACTIVE','Active safaris'],['AVAILABLE','Available / no safari'],['ATTENTION','Need attention']].map(([v,l])=><MenuItem key={v} value={v}>{l}</MenuItem>)}</TextField></Grid>
+      <Grid item xs={12} md={4}><TextField select fullWidth size="small" label="Show" value={filter} onChange={(e)=>setFilter(e.target.value)}>{[['ALL','All my trucks'],['ACTIVE','Active safaris'],['AVAILABLE','Available / no safari'],['ATTENTION','Need attention'],['HANDOVER','Handover trucks (accepted)']].map(([v,l])=><MenuItem key={v} value={v}>{l}</MenuItem>)}</TextField></Grid>
     </Grid></CardContent></Card>
 
     {!visible.length ? <Card sx={softCard}><EmptyState icon={LocalShippingIcon} title="No trucks match this view" subtitle="Only trucks currently under your operational responsibility are shown here."/></Card> :
     <Grid container spacing={1.6}>{visible.map((row) => {
       const needs = attention(row);
-      return <Grid item xs={12} md={6} xl={4} key={row.vehicle.id}><Card sx={{...softCard,height:'100%',borderColor:(t)=>needs?alpha(t.palette.warning.main,.45):alpha(t.palette.divider,.72)}}><CardContent sx={{p:2.2}}>
+      const handover = isHandover(row);
+      return <Grid item xs={12} md={6} xl={4} key={row.vehicle.id}><Card sx={{
+        ...softCard,height:'100%',
+        borderColor:(t)=>needs?alpha(t.palette.warning.main,.45):handover?alpha(t.palette.secondary.main,.5):alpha(t.palette.divider,.72),
+        ...(handover && { bgcolor:(t)=>alpha(t.palette.secondary.main, t.palette.mode==='light'?.045:.09) }),
+      }}><CardContent sx={{p:2.2}}>
+        {handover && (
+          <Chip
+            size="small" color="secondary" icon={<SwapHorizIcon/>}
+            label={`Handover from ${row.responsibility.sourceCoordinatorName}${row.responsibility.endDate ? ` · until ${dt(row.responsibility.endDate).split(',')[0]}` : ''}`}
+            sx={{mb:1.2,fontWeight:800,'& .MuiChip-icon':{color:'inherit'}}}
+          />
+        )}
         <Stack direction="row" spacing={1.2} alignItems="center">
-          <Avatar src={row.vehicle.imageUrl || undefined} variant="rounded" sx={{width:54,height:54,bgcolor:(t)=>alpha(t.palette.primary.main,.12)}}><LocalShippingIcon color="primary"/></Avatar>
+          <Avatar src={row.vehicle.imageUrl || undefined} variant="rounded" sx={{width:54,height:54,bgcolor:(t)=>alpha(handover?t.palette.secondary.main:t.palette.primary.main,.12)}}><LocalShippingIcon color={handover?'secondary':'primary'}/></Avatar>
           <Box flex={1} minWidth={0}><Typography variant="h6" fontWeight={950}>{row.vehicle.registrationNumber}</Typography><Stack direction="row" spacing={.6} flexWrap="wrap" useFlexGap><Chip size="small" variant="outlined" label={`Trailer ${row.trailer?.registrationNumber || 'Not hooked'}`} color={row.trailer?'default':'warning'}/>{row.trip&&<Chip size="small" color={tripStatusColor(row.trip.status)} label={pretty(row.trip.status)}/>}<Chip size="small" color={row.readiness?.eligible?'success':'warning'} variant="outlined" label={row.readiness?.status ? pretty(row.readiness.status) : 'Readiness pending'}/></Stack></Box>
         </Stack>
 

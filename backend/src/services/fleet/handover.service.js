@@ -181,8 +181,13 @@ export async function acceptInvite({ inviteId, recipientEmployeeId, actorId, res
 
   const now = new Date();
   await prisma.$transaction(async (tx) => {
-    for (const item of invite.vehicles) {
-      // eslint-disable-next-line no-await-in-loop
+    // Parallel, not a sequential for-await loop: each round trip to Supabase
+    // adds latency, and a multi-truck handover run serially could exceed
+    // Prisma's interactive-transaction timeout — the engine then closes the
+    // transaction while this code is still mid-loop, surfacing as "refers to
+    // an old closed transaction" on the next query. Independent per-vehicle
+    // reads/writes are safe to issue concurrently on the same tx client.
+    await Promise.all(invite.vehicles.map(async (item) => {
       const vehicle = await tx.vehicle.findFirst({ where: { id: item.vehicleId, companyId: invite.handover.companyId, deletedAt: null, isActive: true } });
       if (!vehicle) throw ApiError.notFound('One of the handover trucks no longer exists');
       if (vehicle.assignedCoordinatorId !== item.originalCoordinatorId) {
@@ -192,11 +197,10 @@ export async function acceptInvite({ inviteId, recipientEmployeeId, actorId, res
       // V14 rule: accepting a handover NEVER changes permanent ownership on
       // Vehicle or DriverProfile. Temporary operational responsibility exists
       // only in FleetHandoverVehicle and is resolved dynamically by Fleet APIs.
-      // eslint-disable-next-line no-await-in-loop
       await tx.fleetHandoverVehicle.update({ where: { id: item.id }, data: { status: 'TEMPORARILY_ASSIGNED', assignedAt: now } });
-    }
+    }));
     await tx.fleetHandoverInvite.update({ where: { id: invite.id }, data: { status: 'ACCEPTED', respondedAt: now, responseNote: responseNote || null } });
-  });
+  }, { timeout: 15000, maxWait: 10000 });
 
   const invites = await prisma.fleetHandoverInvite.findMany({ where: { handoverId: invite.handoverId }, select: { status: true } });
   const accepted = invites.filter((x) => x.status === 'ACCEPTED').length;
@@ -255,19 +259,20 @@ export async function restoreHandover(handoverId, actorId = null) {
   const now = new Date();
   const affectedVehicles = items.length ? await prisma.vehicle.findMany({ where: { id: { in: items.map((x) => x.vehicleId) } }, select: { id: true, assignedDriverId: true } }) : [];
   await prisma.$transaction(async (tx) => {
-    for (const item of items) {
+    // See acceptInvite: parallelize per-item work instead of a sequential
+    // for-await loop so a multi-truck restore can't exceed Prisma's
+    // interactive-transaction timeout and get closed mid-loop.
+    await Promise.all(items.map(async (item) => {
       // V14 keeps Vehicle/Driver permanent fields untouched. Only trips created
       // during temporary cover may carry the temporary TC, so restore those.
-      // eslint-disable-next-line no-await-in-loop
       await tx.trip.updateMany({
         where: { vehicleId: item.vehicleId, coordinatorId: item.temporaryCoordinatorId, status: { in: ACTIVE_TRIP_STATUSES }, deletedAt: null },
         data: { coordinatorId: item.originalCoordinatorId, updatedById: actorId },
       });
-      // eslint-disable-next-line no-await-in-loop
       await tx.fleetHandoverVehicle.update({ where: { id: item.id }, data: { status: 'RESTORED', restoredAt: now } });
-    }
+    }));
     await tx.fleetCoordinatorHandover.update({ where: { id: handover.id }, data: { status: 'COMPLETED', completedAt: now, completedById: actorId } });
-  });
+  }, { timeout: 15000, maxWait: 10000 });
   const affectedDriverIds = affectedVehicles.map((x) => x.assignedDriverId).filter(Boolean);
   if (affectedDriverIds.length) {
     const affectedDrivers = await prisma.driverProfile.findMany({ where: { id: { in: affectedDriverIds } }, select: { employeeId: true } });
