@@ -10,7 +10,7 @@
  * the real, working pipeline; a production PWA still needs an HTTPS deployment
  * and, for live GPS, a device/telematics feed calling POST /api/fleet/tracking/ping.
  */
-const CACHE = 'fleetops-fleet-v30';
+const CACHE = 'fleetops-fleet-v31';
 const APP_SHELL = ['/', '/index.html', '/favicon.svg', '/manifest.webmanifest'];
 
 self.addEventListener('install', (event) => {
@@ -88,6 +88,19 @@ self.addEventListener('fetch', (event) => {
   if (request.method === 'GET') {
     if (url.pathname.startsWith('/api/')) {
       event.respondWith(fetch(request).catch(() => caches.match(request)));
+      return;
+    }
+
+    // A previous SPA fallback may have cached index.html under this URL.
+    // Always refresh the manifest from the network before using the cache.
+    if (url.pathname === '/manifest.webmanifest') {
+      event.respondWith(fetch(request).then((resp) => {
+        if (resp.ok) {
+          const copy = resp.clone();
+          caches.open(CACHE).then((c) => c.put(request, copy));
+        }
+        return resp;
+      }).catch(() => caches.match(request)));
       return;
     }
 

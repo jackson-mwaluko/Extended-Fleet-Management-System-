@@ -4,6 +4,9 @@
   "description": "ICT Operations Management System — REST API",
   "type": "module",
   "main": "src/index.js",
+  "engines": {
+    "node": ">=22"
+  },
 
   "scripts": {
     "dev": "nodemon src/index.js",

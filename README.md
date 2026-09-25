@@ -112,7 +112,7 @@ This same principle is applied inside fleet operations — for example, a Transp
 
 ### Backend — `backend/`
 
-- **Node.js 20** (ESM) + **Express**
+- **Node.js 22+** (ESM) + **Express**
 - **PostgreSQL** via **Prisma ORM**
 - **Redis + BullMQ** for background jobs and email queues *(optional; falls back to inline processing)*
 - **JWT authentication** with access and refresh tokens
@@ -166,7 +166,7 @@ fleet-management-system/
 
 Make sure the following are installed:
 
-- **Node.js 20.x**
+- **Node.js 22+**
 - **PostgreSQL 14+**
 - **Redis** *(optional — required only for background email/notification queues)*
 
