@@ -38,7 +38,7 @@ export default function FleetQrDetails() {
   }, [token]);
 
   if (loading) return <Box sx={{ minHeight: 420, display: 'grid', placeItems: 'center' }}><CircularProgress /></Box>;
-  if (error) return <Box sx={pageSx}><PageHero title="Fleet QR details" /><Alert severity="error" action={<Button color="inherit" onClick={() => navigate('/fleet/qr-scanner')}>Scanner</Button>}>{error}</Alert></Box>;
+  if (error) return <Box sx={pageSx}><PageHero title="Fleet QR details" /><Alert severity="error" action={<Button color="inherit" onClick={() => navigate(-1)}>Back</Button>}>{error}</Alert></Box>;
   if (!data) return null;
 
   if (data.entityType === 'TRAILER') {

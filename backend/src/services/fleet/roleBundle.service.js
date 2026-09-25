@@ -21,7 +21,12 @@ export async function effectiveRoleBundle(role) {
 // permissions in the Role Permission Matrix actually takes effect for these
 // roles instead of being silently reinstated by the hardcoded default.
 export async function mandatoryEffectivePermissionsForRole(role) {
-  return FLEET_MANDATORY_ROLE_BUNDLES.has(role) ? effectiveRoleBundle(role) : [];
+  if (!FLEET_MANDATORY_ROLE_BUNDLES.has(role)) return [];
+  const permissions = new Set(await effectiveRoleBundle(role));
+  // Executive oversight must always retain a read-only truck allocation view,
+  // even when an older Role Matrix snapshot predates this permission.
+  if (['GENERAL_MANAGER', 'GCEO', 'GCFO'].includes(role)) permissions.add('fleet.vehicle.view');
+  return [...permissions];
 }
 
 export async function roleMatrixSnapshot(roles) {

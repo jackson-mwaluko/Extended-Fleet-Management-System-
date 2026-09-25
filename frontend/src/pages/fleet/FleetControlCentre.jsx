@@ -12,7 +12,6 @@ import LocalShippingIcon from '@mui/icons-material/LocalShippingOutlined';
 import PersonIcon from '@mui/icons-material/PersonOutline';
 import RouteIcon from '@mui/icons-material/RouteOutlined';
 import WarningIcon from '@mui/icons-material/WarningAmberOutlined';
-import QrCodeScannerIcon from '@mui/icons-material/QrCodeScannerOutlined';
 import UpdateIcon from '@mui/icons-material/UpdateOutlined';
 import BuildIcon from '@mui/icons-material/BuildOutlined';
 import FactCheckIcon from '@mui/icons-material/FactCheckOutlined';
@@ -136,7 +135,6 @@ export default function FleetControlCentre() {
         subtitle={data?.responsibilityMeta?.isTransportCoordinator ? 'Operational board for My Trucks plus accepted handover trucks. Permanent ownership remains with the original TC.' : 'One live operational board for trucks, drivers, trips, fuel, compliance and workshop exceptions.'}
         action={(
           <Stack direction="row" spacing={1} flexShrink={0}>
-            <Button startIcon={<QrCodeScannerIcon />} onClick={() => navigate('/fleet/qr-scanner')}>Scan QR</Button>
             <Button startIcon={<RefreshIcon />} onClick={() => refresh({ fresh: 1 })} disabled={loading || refreshing}>Refresh</Button>
           </Stack>
         )}

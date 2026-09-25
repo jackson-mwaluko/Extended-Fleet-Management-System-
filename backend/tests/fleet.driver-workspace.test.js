@@ -11,11 +11,13 @@ vi.mock('../src/config/prisma.js', () => ({
     driverProfile: { findUnique: vi.fn() },
     vehicle: { findFirst: vi.fn(), findUnique: vi.fn(), findMany: vi.fn() },
     fleetAccessGrant: { findFirst: vi.fn(), create: vi.fn(), update: vi.fn() },
+    fleetRolePermissionOverride: { findMany: vi.fn().mockResolvedValue([]) },
   },
 }));
 
 import { normalizeDriverUsername, generateFleetTemporaryPassword } from '../src/services/fleet/driverIdentity.service.js';
 import { FLEET_ROLE_BUNDLES } from '../src/config/fleetPermissions.js';
+import { mandatoryEffectivePermissionsForRole } from '../src/services/fleet/roleBundle.service.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const schema = fs.readFileSync(path.resolve(here, '../prisma/schema.prisma'), 'utf8');
@@ -70,6 +72,12 @@ describe('driver authentication and operational role bundles', () => {
     // …but NEITHER may create driver profiles — that stays with HR.
     expect(FLEET_ROLE_BUNDLES.TRANSPORT_MANAGER).not.toContain('fleet.driver.manage');
     expect(FLEET_ROLE_BUNDLES.OPERATIONS_MANAGER).not.toContain('fleet.driver.manage');
+  });
+
+  it('keeps executive truck-allocation oversight in the mandatory permission floor', async () => {
+    for (const role of ['GENERAL_MANAGER', 'GCEO', 'GCFO']) {
+      await expect(mandatoryEffectivePermissionsForRole(role)).resolves.toContain('fleet.vehicle.view');
+    }
   });
 });
 

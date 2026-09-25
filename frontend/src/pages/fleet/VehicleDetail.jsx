@@ -190,7 +190,6 @@ export default function VehicleDetail() {
                 <Button variant="outlined" onClick={() => navigate('/workshop/issues')} sx={btnSx}>Open Workshop queue</Button>
                 <Button variant="outlined" onClick={() => navigate('/sheq')} sx={btnSx}>Open SHEQ dashboard</Button>
                 <Button variant="outlined" onClick={() => navigate('/fleet/trips')} sx={btnSx}>View trips</Button>
-                <Button variant="outlined" onClick={() => navigate('/fleet/qr-scanner')} sx={btnSx}>Scan Fleet QR</Button>
                 {v.qr?.token && <Button variant="contained" disableElevation onClick={() => navigate(`/fleet/qr-details/${encodeURIComponent(v.qr.token)}`)} sx={btnSx}>Open QR details</Button>}
               </Stack>
             </CardContent>

@@ -19,6 +19,7 @@ const REPORT_MANAGER_ROLES = new Set([
   'TRANSPORT_MANAGER', 'OPERATIONS_MANAGER',
 ]);
 const canManageReports = (user) => REPORT_MANAGER_ROLES.has(user?.role);
+const canViewCrossDepartmentWorkflow = (user) => ['COMPLIANCE_MANAGER', 'TRANSPORT_COORDINATOR'].includes(user?.role);
 const DRIVER_ALLOWED_REPORT_AREAS = new Set(['WORKSHOP', 'FLEET', 'SAFETY', 'HEALTH', 'ENVIRONMENT', 'SECURITY']);
 const SHEQ_AREAS_FOR_LINK = new Set(['SAFETY', 'HEALTH', 'ENVIRONMENT', 'QUALITY', 'SECURITY']);
 
@@ -51,6 +52,93 @@ async function notifyReporterUpdate(report, { title, message, email = false } = 
     link: `/issues/${report.id}`,
     email,
   }).catch(() => {});
+}
+
+const actorView = (user) => user ? {
+  id: user.id,
+  name: [user.firstName, user.lastName].filter(Boolean).join(' ') || user.username || user.email,
+  role: user.role,
+  department: user.department?.name || null,
+} : null;
+
+// Join the authoritative report and Workshop audit records into one shared
+// cross-department case view. No workflow data is duplicated here.
+async function buildReportWorkflow(report, comments) {
+  const link = await prisma.workshopLink.findUnique({ where: { reportId: report.id } });
+  const job = await prisma.workshopJob.findFirst({
+    where: {
+      companyId: report.companyId,
+      OR: [{ sourceReportId: report.id }, ...(link?.jobCardRef ? [{ jobNumber: link.jobCardRef }] : [])],
+    },
+    include: { history: { orderBy: { createdAt: 'asc' } } },
+    orderBy: { createdAt: 'desc' },
+  });
+
+  const actorIds = new Set([
+    report.reporterId, report.createdById, report.assignedToId, report.complianceDecidedById,
+    link?.createdById, link?.linkedById, job?.createdById, job?.assignedToId,
+    job?.completedById, job?.sheqReleasedById, job?.releasedById,
+    ...(report.history || []).map((row) => row.byUserId),
+    ...(comments || []).map((row) => row.authorId),
+    ...(job?.history || []).map((row) => row.byUserId),
+  ].filter(Boolean));
+  const users = actorIds.size ? await prisma.user.findMany({
+    where: { id: { in: [...actorIds] } },
+    select: { id: true, firstName: true, lastName: true, username: true, email: true, role: true, department: { select: { name: true } } },
+  }) : [];
+  const actors = new Map(users.map((user) => [user.id, actorView(user)]));
+  const withActor = (row, idField) => ({ ...row, actor: actors.get(row[idField]) || null });
+  const enrichedHistory = (report.history || []).map((row) => withActor(row, 'byUserId'));
+  const enrichedComments = (comments || []).map((row) => withActor(row, 'authorId'));
+  const workshopHistory = (job?.history || []).map((row) => withActor(row, 'byUserId'));
+
+  const isWorkshopCase = !!(report.relatedVehicleId && (report.workshopPending || report.workshopReviewStatus || link || job));
+  const workshopDone = !!job && ['COMPLETED', 'RELEASED'].includes(job.status);
+  const returnedToFleet = !!job?.releasedAt || job?.status === 'RELEASED' || link?.status === 'CLOSED';
+  const sheqReviewed = ['PENDING_COMPLIANCE', 'APPROVED', 'REJECTED'].includes(report.workshopReviewStatus) || !!job;
+  const complianceDone = !!report.complianceDecision;
+  const complianceSkipped = !!job && !report.complianceDecision;
+  const safetyNotRequired = !!job && !job.sheqReleaseRequired;
+  const safetyDone = safetyNotRequired || !!job?.sheqReleasedAt;
+  const currentDepartment = returnedToFleet ? 'FLEET / OPERATIONS'
+    : job && job.sheqReleaseRequired && workshopDone && !job.sheqReleasedAt ? 'SHEQ'
+      : job ? 'WORKSHOP'
+        : report.workshopReviewStatus === 'PENDING_COMPLIANCE' ? 'COMPLIANCE'
+          : isWorkshopCase ? 'SHEQ'
+            : String(report.responsibleArea || report.serviceArea || 'REPORTING').toUpperCase();
+
+  const stages = isWorkshopCase ? [
+    { key: 'REPORTED', label: 'Reported', department: 'REPORTER', state: 'COMPLETE', at: report.createdAt, actor: actors.get(report.reporterId || report.createdById) || null },
+    { key: 'SHEQ_REVIEW', label: 'SHEQ review', department: 'SHEQ', state: sheqReviewed ? 'COMPLETE' : 'CURRENT', note: report.workshopReviewStatus === 'REJECTED' ? 'Workshop referral rejected' : null },
+    { key: 'COMPLIANCE', label: 'Cost / insurance decision', department: 'COMPLIANCE', state: complianceDone ? 'COMPLETE' : complianceSkipped ? 'SKIPPED' : report.workshopReviewStatus === 'PENDING_COMPLIANCE' ? 'CURRENT' : 'PENDING', at: report.complianceDecidedAt, actor: actors.get(report.complianceDecidedById) || null, note: complianceDone ? `Paid by ${report.complianceDecision === 'INSURANCE' ? 'insurance' : 'company'}${report.insuranceClaimRef ? ` · Claim ${report.insuranceClaimRef}` : ''}` : complianceSkipped ? 'Compliance review not required' : null },
+    { key: 'WORKSHOP', label: job ? `Repair · ${job.jobNumber}` : 'Workshop repair', department: 'WORKSHOP', state: workshopDone ? 'COMPLETE' : job ? 'CURRENT' : 'PENDING', at: job?.createdAt || null, note: job ? `Job status: ${String(job.status).replace(/_/g, ' ')}` : null },
+    { key: 'SHEQ_VERIFY', label: 'Safety verification', department: 'SHEQ', state: safetyDone ? (safetyNotRequired ? 'SKIPPED' : 'COMPLETE') : job && workshopDone ? 'CURRENT' : 'PENDING', at: job?.sheqReleasedAt || null, actor: actors.get(job?.sheqReleasedById) || null, note: safetyNotRequired ? 'Not required for this repair' : null },
+    { key: 'RETURNED', label: 'Returned to Fleet', department: 'FLEET / OPERATIONS', state: returnedToFleet ? 'COMPLETE' : 'PENDING', at: job?.releasedAt || null, actor: actors.get(job?.releasedById) || null },
+  ] : [
+    { key: 'REPORTED', label: 'Reported', department: 'REPORTER', state: 'COMPLETE', at: report.createdAt, actor: actors.get(report.reporterId || report.createdById) || null },
+    { key: 'RESPONSIBLE', label: 'Department handling', department: String(report.responsibleArea || report.serviceArea || 'REPORTING').toUpperCase(), state: ['RESOLVED', 'CLOSED'].includes(report.status) ? 'COMPLETE' : 'CURRENT' },
+    { key: 'CLOSED', label: 'Completed', department: String(report.responsibleArea || report.serviceArea || 'REPORTING').toUpperCase(), state: report.status === 'CLOSED' ? 'COMPLETE' : 'PENDING', at: report.closedAt || null },
+  ];
+
+  const timeline = [
+    { id: `created-${report.id}`, type: 'REPORT', department: 'REPORTER', title: 'Issue reported', detail: report.description, at: report.createdAt, actor: actors.get(report.reporterId || report.createdById) || null },
+    ...enrichedHistory.map((row) => ({ id: `report-status-${row.id}`, type: 'STATUS', department: 'SHEQ / REPORTING', title: `Status changed to ${String(row.toStatus).replace(/_/g, ' ')}`, detail: row.reason, at: row.createdAt, actor: row.actor })),
+    ...enrichedComments.map((row) => ({ id: `comment-${row.id}`, type: 'COMMENT', department: row.actor?.department || (row.actor?.role?.includes('SHEQ') ? 'SHEQ' : row.actor?.role === 'COMPLIANCE_MANAGER' ? 'COMPLIANCE' : 'REPORTING'), title: row.isInternal ? 'Internal comment' : 'Comment added', detail: row.body, at: row.createdAt, actor: row.actor, isInternal: row.isInternal })),
+    ...(job ? [{ id: `job-${job.id}`, type: 'WORKSHOP', department: 'WORKSHOP', title: `Job card ${job.jobNumber} opened`, detail: job.description, at: job.createdAt, actor: actors.get(job.createdById) || null }] : []),
+    ...workshopHistory.map((row) => ({ id: `job-status-${row.id}`, type: 'WORKSHOP_STATUS', department: String(row.reason || '').startsWith('SHEQ safety verification') ? 'SHEQ' : row.toStatus === 'RELEASED' ? 'FLEET / WORKSHOP' : 'WORKSHOP', title: row.fromStatus === row.toStatus ? String(row.reason || 'Workshop update').split(':')[0] : `Job status: ${String(row.fromStatus || 'OPEN').replace(/_/g, ' ')} → ${String(row.toStatus).replace(/_/g, ' ')}`, detail: row.reason, at: row.createdAt, actor: row.actor })),
+  ].sort((a, b) => new Date(a.at) - new Date(b.at));
+
+  return {
+    comments: enrichedComments,
+    history: enrichedHistory,
+    workflow: {
+      currentDepartment,
+      initiallyResponsibleDepartment: String(report.responsibleArea || report.serviceArea || 'REPORTING').toUpperCase(),
+      stages,
+      timeline,
+      job: job ? { id: job.id, jobNumber: job.jobNumber, status: job.status, costResponsibility: job.costResponsibility, insuranceClaimRef: job.insuranceClaimRef, sheqReleaseRequired: job.sheqReleaseRequired, sheqReleasedAt: job.sheqReleasedAt, releasedAt: job.releasedAt } : null,
+    },
+  };
 }
 
 // Notify only the people responsible for a report's area (ICT→ICT, SHEQ→SHEQ,
@@ -297,11 +385,12 @@ export const getReport = asyncHandler(async (req, res) => {
   if (!(await canAccessCompany(req.user, report.companyId))) throw ApiError.forbidden('No access to this company');
   const isReporter = report.reporterId === req.user.id;
   const canManage = canManageReports(req.user) || report.assignedToId === req.user.id;
-  if (!isReporter && !canManage) throw ApiError.forbidden('You do not have access to this report');
+  if (!isReporter && !canManage && !canViewCrossDepartmentWorkflow(req.user)) throw ApiError.forbidden('You do not have access to this report');
   const comments = await prisma.serviceReportComment.findMany({ where: { reportId: report.id, ...(isReporter && !canManage ? { isInternal: false } : {}) }, orderBy: { createdAt: 'asc' } });
   const [enriched] = await enrichReportsWithFleetContext([report]);
+  const workflowView = await buildReportWorkflow(report, comments);
   const complianceReviewEnabled = await getComplianceReviewEnabled();
-  res.json({ success: true, data: { ...enriched, comments, canManage, complianceReviewEnabled } });
+  res.json({ success: true, data: { ...enriched, ...workflowView, canManage, complianceReviewEnabled } });
 });
 
 // PATCH /sheq/reports/:id/assign
@@ -468,7 +557,7 @@ export const addComment = asyncHandler(async (req, res) => {
   if (!(await canAccessCompany(req.user, report.companyId))) throw ApiError.forbidden('No access to this company');
   const isReporter = report.reporterId === req.user.id;
   const canManage = canManageReports(req.user) || report.assignedToId === req.user.id;
-  if (!isReporter && !canManage) throw ApiError.forbidden('You do not have access to this report');
+  if (!isReporter && !canManage && !canViewCrossDepartmentWorkflow(req.user)) throw ApiError.forbidden('You do not have access to this report');
   if (!req.body.body) throw ApiError.badRequest('body is required');
   // A plain reporter can never post an internal (investigation) note.
   const isInternal = !!req.body.isInternal && canManage;

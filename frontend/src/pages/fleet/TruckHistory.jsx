@@ -93,14 +93,10 @@ export default function TruckHistory() {
   const counts = history?.counts || {};
   const totalCount = Object.values(counts).reduce((sum, value) => sum + value, 0);
   return <Box sx={pageSx}>
-    <Box sx={{ borderRadius: 4, overflow: 'hidden', p: { xs: 2.5, md: 3.5 }, mb: 2.5, color: 'white', position: 'relative', background: 'linear-gradient(115deg, #18263f 0%, #233a68 58%, #315d80 100%)' }}>
-      <HistoryIcon sx={{ position: 'absolute', right: -15, top: -30, fontSize: 220, opacity: .055 }} />
-      <Typography variant="overline" sx={{ color: '#9cd4e7', letterSpacing: '.16em', fontWeight: 800 }}>FLEET RECORDS</Typography>
-      <Typography variant="h4" fontWeight={850} sx={{ letterSpacing: '-.035em', mt: .5 }}>Truck History</Typography>
-      <Typography sx={{ mt: .8, maxWidth: 640, color: '#cbd8e9', fontSize: 14 }}>Every journey. Every service. Every recorded cost. Follow a truck’s story from loading to delivery and beyond.</Typography>
-      <Stack direction="row" spacing={1} sx={{ mt: 2 }} useFlexGap flexWrap="wrap">
-        {['Trips & cargo', 'People & maintenance', 'Money & mileage'].map((text) => <Chip key={text} size="small" label={text} sx={{ color: '#e3efff', bgcolor: '#ffffff12', border: '1px solid #ffffff24' }} />)}
-      </Stack>
+    <Box sx={{ borderRadius: 2, overflow: 'hidden', px: { xs: 2, md: 2.5 }, py: 1.75, mb: 2, color: 'white', position: 'relative', background: 'linear-gradient(115deg, #18263f 0%, #233a68 58%, #315d80 100%)' }}>
+      <HistoryIcon sx={{ position: 'absolute', right: 12, top: -8, fontSize: 100, opacity: .055, pointerEvents: 'none' }} />
+      <Typography component="h1" fontWeight={850} sx={{ fontSize: { xs: 22, md: 26 }, lineHeight: 1.25, letterSpacing: '-.025em' }}>Truck History</Typography>
+      <Typography sx={{ mt: .5, color: '#cbd8e9', fontSize: 13 }}>Trips, loading, offloading, maintenance and costs in one place.</Typography>
     </Box>
 
     <Card sx={{ ...panel, p: 2, mb: 2 }}>

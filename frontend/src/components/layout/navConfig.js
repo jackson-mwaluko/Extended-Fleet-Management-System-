@@ -60,7 +60,6 @@ import DifferenceIcon from '@mui/icons-material/DifferenceOutlined';
 import DiversityIcon from '@mui/icons-material/Diversity3Outlined';
 import AccountBalanceWalletIcon from '@mui/icons-material/AccountBalanceWalletOutlined';
 import DriveFolderUploadIcon from '@mui/icons-material/DriveFolderUploadOutlined';
-import QrCodeScannerIcon from '@mui/icons-material/QrCodeScannerOutlined';
 import ViewKanbanIcon from '@mui/icons-material/ViewKanbanOutlined';
 import GroupsIcon from '@mui/icons-material/GroupOutlined';
 
@@ -225,7 +224,6 @@ export const NAV = [
       { label: 'Truck History', path: '/fleet/truck-history', icon: HistoryIcon, fleetAnyPerm: ['fleet.myfleet.view', 'fleet.report.view'], hideForRoles: ['DRIVER'] },
       { label: 'Trucks', path: '/fleet/vehicles', icon: DirectionsBusIcon, fleetPerm: 'fleet.vehicle.view' },
       { label: 'Trailers', path: '/fleet/trailers', icon: RvHookupIcon, fleetPerm: 'fleet.trailer.view' },
-      { label: 'Fleet QR Scanner', path: '/fleet/qr-scanner', icon: QrCodeScannerIcon, fleetAnyPerm: ['fleet.vehicle.view', 'fleet.trailer.view', 'fleet.trip.view', 'fleet.qr.manage'], hideForRoles: ['DRIVER'] },
     ]},
     { section: 'Routes & Trip Tracking', items: [
       { label: 'Routes and Refuelling Points', path: '/fleet/routes', icon: RouteIcon, fleetPerm: 'fleet.route.view' },

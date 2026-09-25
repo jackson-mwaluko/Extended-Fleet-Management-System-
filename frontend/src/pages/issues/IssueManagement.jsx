@@ -38,6 +38,73 @@ const CA_NEXT = {
 };
 const INV_NEXT = { DRAFT: ['IN_PROGRESS'], IN_PROGRESS: ['PENDING_APPROVAL'], PENDING_APPROVAL: ['APPROVED', 'REJECTED'], APPROVED: ['CLOSED'], REJECTED: ['IN_PROGRESS'] };
 
+const stageTone = (state) => ({
+  COMPLETE: { color: 'success.main', bg: 'success.light', border: 'success.main' },
+  CURRENT: { color: 'primary.main', bg: 'primary.light', border: 'primary.main' },
+  SKIPPED: { color: 'text.secondary', bg: 'action.hover', border: 'divider' },
+  PENDING: { color: 'text.disabled', bg: 'action.hover', border: 'divider' },
+}[state] || { color: 'text.secondary', bg: 'action.hover', border: 'divider' });
+
+function WorkflowChain({ workflow, lang }) {
+  if (!workflow?.stages?.length) return null;
+  return (
+    <Box sx={{ mb: 1.5 }}>
+      <Stack direction={{ xs: 'column', sm: 'row' }} justifyContent="space-between" alignItems={{ xs: 'flex-start', sm: 'center' }} spacing={0.75} sx={{ mb: 1 }}>
+        <Typography variant="subtitle2" fontWeight={900}>Case responsibility chain</Typography>
+        <Chip size="small" color="primary" label={`Responsible now: ${pretty(workflow.currentDepartment)}`} />
+      </Stack>
+      <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', sm: `repeat(${Math.min(workflow.stages.length, 3)}, minmax(0, 1fr))` }, gap: 0.75 }}>
+        {workflow.stages.map((stage, index) => {
+          const tone = stageTone(stage.state);
+          return (
+            <Box key={stage.key} sx={{ p: 1, minHeight: 92, borderRadius: 2, border: '1px solid', borderColor: tone.border, bgcolor: tone.bg, opacity: stage.state === 'PENDING' ? 0.68 : 1 }}>
+              <Stack direction="row" spacing={0.75} alignItems="center">
+                <Box sx={{ width: 23, height: 23, flex: '0 0 auto', borderRadius: '50%', display: 'grid', placeItems: 'center', bgcolor: stage.state === 'COMPLETE' ? 'success.main' : stage.state === 'CURRENT' ? 'primary.main' : 'background.paper', color: stage.state === 'COMPLETE' || stage.state === 'CURRENT' ? 'common.white' : 'text.secondary', border: '1px solid', borderColor: tone.border, fontSize: 11, fontWeight: 900 }}>{stage.state === 'COMPLETE' ? '✓' : index + 1}</Box>
+                <Box sx={{ minWidth: 0 }}>
+                  <Typography variant="caption" fontWeight={900} display="block" sx={{ color: tone.color }}>{stage.label}</Typography>
+                  <Typography variant="caption" color="text.secondary" display="block">{pretty(stage.department)}</Typography>
+                </Box>
+              </Stack>
+              {stage.note && <Typography variant="caption" display="block" sx={{ mt: 0.5 }}>{stage.note}</Typography>}
+              {(stage.actor || stage.at) && <Typography variant="caption" color="text.secondary" display="block" sx={{ mt: 0.35 }}>{stage.actor?.name || ''}{stage.actor?.name && stage.at ? ' · ' : ''}{stage.at ? new Date(stage.at).toLocaleString(lang === 'sw' ? 'sw-TZ' : undefined) : ''}</Typography>}
+            </Box>
+          );
+        })}
+      </Box>
+    </Box>
+  );
+}
+
+function CaseTimeline({ items, lang, L }) {
+  if (!items?.length) return null;
+  return (
+    <Box sx={{ mt: 1.5 }}>
+      <Typography variant="subtitle2" fontWeight={900} sx={{ mb: 0.75 }}>Full activity & comments</Typography>
+      <Stack spacing={0}>
+        {items.map((item, index) => (
+          <Box key={item.id} sx={{ display: 'grid', gridTemplateColumns: '18px minmax(0, 1fr)', columnGap: 1 }}>
+            <Box sx={{ position: 'relative', display: 'flex', justifyContent: 'center' }}>
+              <Box sx={{ mt: 0.75, width: 10, height: 10, borderRadius: '50%', bgcolor: item.type === 'COMMENT' ? 'secondary.main' : item.department === 'SHEQ' ? 'warning.main' : 'primary.main', zIndex: 1 }} />
+              {index < items.length - 1 && <Box sx={{ position: 'absolute', top: 15, bottom: -7, width: 2, bgcolor: 'divider' }} />}
+            </Box>
+            <Box sx={{ pb: 1.25 }}>
+              <Stack direction="row" spacing={0.5} alignItems="center" flexWrap="wrap" sx={{ gap: 0.35 }}>
+                <Typography variant="body2" fontWeight={800}>{item.title}</Typography>
+                <Chip size="small" variant="outlined" label={pretty(item.department)} sx={{ height: 20, fontSize: 10 }} />
+                {item.isInternal && <Chip size="small" label={L('Internal')} sx={{ height: 20, fontSize: 10 }} />}
+              </Stack>
+              {item.detail && <Typography variant="body2" color="text.secondary" sx={{ whiteSpace: 'pre-wrap' }}>{item.detail}</Typography>}
+              <Typography variant="caption" color="text.disabled">
+                {item.actor?.name || 'System'}{item.actor?.role ? ` · ${pretty(item.actor.role)}` : ''} · {new Date(item.at).toLocaleString(lang === 'sw' ? 'sw-TZ' : undefined)}
+              </Typography>
+            </Box>
+          </Box>
+        ))}
+      </Stack>
+    </Box>
+  );
+}
+
 export default function IssueManagement() {
   const { toast } = useToast();
   const { lang } = useI18n();
@@ -208,8 +275,8 @@ export default function IssueManagement() {
           <Box sx={{ p: 3 }}><EmptyState title={L('Nothing here')} subtitle="" /></Box>
         ) : (
           <SheqDeskTable
-            headers={[L('Number'), L('Truck / Trailer'), L('Area'), L('Category'), L('Severity'), L('Status'), L('When')]}
-            columnWidths={['12%', '18%', '10%', '19%', '9%', '12%', '10%']}
+            headers={[L('Number'), L('Truck / Trailer'), L('Area'), L('Responsible'), L('Category'), L('Severity'), L('Status'), L('When')]}
+            columnWidths={['12%', '16%', '8%', '11%', '16%', '9%', '11%', '9%']}
             rows={tableRows}
             maxHeight={640}
             onRowClick={openRow}
@@ -217,6 +284,7 @@ export default function IssueManagement() {
               <Typography variant="body2" fontWeight={800} noWrap sx={{ fontSize: 13 }}>{r.reportNumber}</Typography>,
               <Box key="fleet" sx={{ minWidth: 0 }}><Typography variant="body2" fontWeight={850} noWrap sx={{ fontSize: 13 }}>{r.fleetContext?.vehicle?.registrationNumber || '—'}</Typography><Typography variant="caption" color="text.secondary" noWrap display="block">{r.fleetContext?.trailer?.registrationNumber ? `Trailer ${r.fleetContext.trailer.registrationNumber}` : (r.relatedVehicleId ? 'Trailer not linked' : 'No fleet asset')}</Typography></Box>,
               <Typography variant="body2" noWrap sx={{ fontSize: 13 }}>{C(r.serviceArea)}</Typography>,
+              <Typography variant="body2" noWrap fontWeight={750} sx={{ fontSize: 13 }}>{C(r.responsibleArea || r.serviceArea)}</Typography>,
               <Typography variant="body2" noWrap sx={{ fontSize: 13 }}>{r.categoryLabel || pretty(r.categoryCode || '—')}</Typography>,
               <Chip size="small" label={C(r.severity)} sx={sheqChipSx(sevColor(r.severity))} />,
               <Chip size="small" label={C(r.status)} sx={sheqChipSx(statusColor(r.status))} />,
@@ -226,7 +294,7 @@ export default function IssueManagement() {
         )}
       </Card>
 
-      <Dialog open={!!detail} onClose={closeDetail} maxWidth="sm" fullWidth PaperProps={{ sx: { borderRadius: 3 } }}>
+      <Dialog open={!!detail} onClose={closeDetail} maxWidth="md" fullWidth PaperProps={{ sx: { borderRadius: 3 } }}>
         {detail && (<>
           <DialogTitle sx={sheqDialogTitleSx}>
             {detail.reportNumber}
@@ -236,12 +304,15 @@ export default function IssueManagement() {
             <Stack direction="row" spacing={0.75} flexWrap="wrap" sx={{ gap: 0.5, mb: 1 }}>
               <Chip size="small" variant="outlined" label={C(detail.serviceArea)} />
               <Chip size="small" color={sevColor(detail.severity)} label={C(detail.severity)} />
+              <Chip size="small" color="primary" variant="outlined" label={`Responsible: ${pretty(detail.workflow?.currentDepartment || detail.responsibleArea || detail.serviceArea)}`} />
               {detail.workshopPending && <Chip size="small" color="warning" label={L('Workshop')} />}
             </Stack>
             {(detail.fleetContext?.vehicle || detail.fleetContext?.trip) && <Box sx={{ p: 1.25, mb: 1.25, borderRadius: 2.25, border: '1px solid', borderColor: 'divider', bgcolor: 'action.hover' }}><Stack direction={{ xs: 'column', sm: 'row' }} spacing={2} justifyContent="space-between"><Box><Typography variant="caption" color="text.secondary">Truck / Trailer</Typography><Typography variant="body1" fontWeight={900}>{detail.fleetContext?.vehicle?.registrationNumber || 'Truck not resolved'}{detail.fleetContext?.trailer?.registrationNumber ? ` · Trailer ${detail.fleetContext.trailer.registrationNumber}` : ' · No trailer linked'}</Typography></Box>{detail.fleetContext?.trip && <Box><Typography variant="caption" color="text.secondary">Safari</Typography><Typography variant="body2" fontWeight={800}>{detail.fleetContext.trip.number}{detail.fleetContext.trip.origin || detail.fleetContext.trip.destination ? ` · ${detail.fleetContext.trip.origin || '—'} → ${detail.fleetContext.trip.destination || '—'}` : ''}</Typography></Box>}{detail.fleetContext?.driver && <Box><Typography variant="caption" color="text.secondary">Driver</Typography><Typography variant="body2" fontWeight={800}>{detail.fleetContext.driver.displayName || '—'}</Typography></Box>}</Stack></Box>}
             <Typography variant="body2" fontWeight={700} sx={{ mb: 0.5 }}>{detail.categoryLabel || detail.categoryCode}</Typography>
             <Typography variant="body2" color="text.secondary" sx={{ mb: 1 }}>{detail.description}</Typography>
             {detail.location && <Typography variant="caption" color="text.disabled" display="block" sx={{ mb: 1 }}>{detail.location}</Typography>}
+
+            <WorkflowChain workflow={detail.workflow} lang={lang} />
 
             {(detail.attachments || []).length > 0 && (
               <Stack direction="row" flexWrap="wrap" sx={{ gap: 0.75, mb: 1.5 }}>
@@ -302,27 +373,7 @@ export default function IssueManagement() {
               </Box>
             )}
 
-            {(detail.history || []).length > 0 && (
-              <>
-                <Typography variant="caption" fontWeight={700} color="text.secondary">History</Typography>
-                {(detail.history || []).map((h) => (
-                  <Typography key={h.id} variant="caption" display="block" color="text.secondary">
-                    {C(h.toStatus)} · {new Date(h.createdAt).toLocaleString(lang === 'sw' ? 'sw-TZ' : undefined)}{h.reason ? ` · ${h.reason}` : ''}
-                  </Typography>
-                ))}
-              </>
-            )}
-
-            {(detail.comments || []).length > 0 && (
-              <Box sx={{ mt: 1 }}>
-                <Typography variant="caption" fontWeight={700} color="text.secondary">Comments</Typography>
-                {(detail.comments || []).map((c) => (
-                  <Typography key={c.id} variant="body2" sx={{ mt: 0.25 }}>
-                    {c.body}{c.isInternal && <Chip size="small" label={L('Internal')} sx={{ ml: 0.5, height: 18 }} />}
-                  </Typography>
-                ))}
-              </Box>
-            )}
+            <CaseTimeline items={detail.workflow?.timeline} lang={lang} L={L} />
 
             <Stack direction="row" spacing={1} alignItems="center" sx={{ mt: 1.25 }}>
               <TextField size="small" fullWidth placeholder={L('Comment…')} value={comment} onChange={(e) => setComment(e.target.value)} />

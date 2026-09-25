@@ -18,6 +18,7 @@ import CheckCircleIcon from '@mui/icons-material/CheckCircleOutline';
 import BuildIcon from '@mui/icons-material/BuildOutlined';
 import LinkOffIcon from '@mui/icons-material/LinkOffOutlined';
 import UploadFileIcon from '@mui/icons-material/UploadFileOutlined';
+import PersonIcon from '@mui/icons-material/PersonOutline';
 import { api } from '../../api/client.js';
 import { useToast } from '../../context/ToastContext.jsx';
 import { useFleetPermissions } from '../../utils/fleetPermissions.js';
@@ -86,6 +87,7 @@ export default function Vehicles() {
   const navigate = useNavigate();
   const { toast } = useToast();
   const { can } = useFleetPermissions();
+  const canViewVehicles = can('fleet.vehicle.view');
   const [rows, setRows] = useState([]);
   const [registryMeta, setRegistryMeta] = useState({ isTransportCoordinator: false, groups: [] });
   const [loading, setLoading] = useState(true);
@@ -119,17 +121,18 @@ export default function Vehicles() {
   useEffect(() => { load(); }, [load]);
 
   useEffect(() => {
-    if (!can('fleet.coordinator.assign')) return;
+    if (!canViewVehicles) return;
     api.get('/fleet/coordinators/capacity')
       .then(({ data }) => setCapacities(data.data || []))
       .catch(() => setCapacities([]));
-  }, [can]);
+  }, [canViewVehicles]);
 
   const summary = useMemo(() => ({
     total: rows.length,
     available: rows.filter((r) => r.status === 'AVAILABLE').length,
     attention: rows.filter((r) => ['UNDER_MAINTENANCE', 'BREAKDOWN', 'ACCIDENT', 'OUT_OF_SERVICE'].includes(r.status)).length,
     notHooked: rows.filter((r) => !r.hookedTrailer).length,
+    unassignedTc: rows.filter((r) => !r.assignedCoordinatorId).length,
   }), [rows]);
 
   const filteredRows = useMemo(() => {
@@ -253,6 +256,18 @@ export default function Vehicles() {
         : <Chip size="small" color="error" variant="outlined" label="Not hooked" sx={{ borderRadius: 1.5, fontWeight: 700 }} />),
     },
     {
+      field: 'assignedDriver', headerName: 'Driver', minWidth: 190, flex: 1,
+      renderCell: ({ row }) => (row.assignedDriver?.name
+        ? <Stack direction="row" spacing={0.8} alignItems="center" sx={{ minWidth: 0 }}>
+            <PersonIcon fontSize="small" color="action" />
+            <Box sx={{ minWidth: 0 }}>
+              <Typography variant="body2" fontWeight={750} lineHeight={1.3} noWrap>{row.assignedDriver.name}</Typography>
+              <Typography variant="caption" color="text.secondary" lineHeight={1.3} display="block" noWrap>{row.assignedDriver.employeeNo || pretty(row.assignedDriver.status)}</Typography>
+            </Box>
+          </Stack>
+        : <Chip size="small" variant="outlined" color="warning" label="No driver" sx={{ borderRadius: 1.5, fontWeight: 700 }} />),
+    },
+    {
       field: 'ownerName', headerName: 'Owner', minWidth: 190, flex: 1,
       renderCell: ({ row }) => <Box><Typography variant="body2" fontWeight={700} lineHeight={1.3} noWrap>{row.ownerName || 'Not recorded'}</Typography><Typography variant="caption" color="text.secondary" lineHeight={1.3} display="block">{pretty(row.ownershipType)}</Typography></Box>,
     },
@@ -263,7 +278,7 @@ export default function Vehicles() {
             <Typography variant="body2" fontWeight={700} lineHeight={1.3} noWrap>{row.coordinator.name}</Typography>
             <Typography variant="caption" color="text.secondary" lineHeight={1.3} display="block" noWrap>{row.coordinator.employeeNo || row.coordinator.personalPhone || 'Linked employee'}</Typography>
           </Box>
-        : <Chip size="small" variant="outlined" color="warning" label="Unassigned" sx={{ borderRadius: 1.5, fontWeight: 700 }} />),
+        : <Chip size="small" variant="filled" color="warning" label="No TC assigned" sx={{ borderRadius: 1.5, fontWeight: 800 }} />),
     }] : []),
     { field: 'currentOdometer', headerName: 'Odometer', width: 130, valueFormatter: (v) => (v == null ? '—' : `${Number(v).toLocaleString()} km`) },
     { field: 'status', headerName: 'Status', width: 165, renderCell: (p) => <Chip size="small" color={vehicleStatusColor(p.value)} label={pretty(p.value)} sx={{ borderRadius: 1.5, fontWeight: 700 }} /> },
@@ -278,7 +293,15 @@ export default function Vehicles() {
     ) },
   ];
 
-  const RegistrySection = ({ title, subtitle, sectionRows, temporary = false }) => <Card sx={{ ...softCard, overflow: 'hidden' }}>
+  const RegistrySection = ({ title, subtitle, sectionRows, temporary = false }) => <Card sx={{
+    ...softCard,
+    overflow: 'hidden',
+    ...(temporary && {
+      borderColor: (t) => alpha(t.palette.secondary.main, 0.55),
+      bgcolor: (t) => alpha(t.palette.secondary.main, t.palette.mode === 'light' ? 0.075 : 0.13),
+      boxShadow: (t) => `0 16px 36px -22px ${alpha(t.palette.secondary.main, 0.7)}`,
+    }),
+  }}>
     <CardContent sx={{ pb: 1.5 }}>
       <Stack direction={{ xs: 'column', sm: 'row' }} justifyContent="space-between" spacing={1} alignItems={{ sm: 'center' }}>
         <Box><Typography variant="subtitle1" fontWeight={900}>{title}</Typography><Typography variant="body2" color="text.secondary">{subtitle}</Typography></Box>
@@ -306,10 +329,11 @@ export default function Vehicles() {
       </Stack>} />
 
     <Grid container spacing={2} sx={{ mb: 2.5 }}>
-      <Grid item xs={6} md={3}><StatTile label="Registered trucks" value={summary.total} icon={LocalShippingIcon} onClick={() => { setStatus(''); setHookFilter(''); }} /></Grid>
-      <Grid item xs={6} md={3}><StatTile label="Available" value={summary.available} icon={CheckCircleIcon} color="success" onClick={() => setStatus('AVAILABLE')} /></Grid>
-      <Grid item xs={6} md={3}><StatTile label="Need attention" value={summary.attention} icon={BuildIcon} color={summary.attention ? 'warning' : 'success'} onClick={() => setStatus('UNDER_MAINTENANCE')} /></Grid>
-      <Grid item xs={6} md={3}><StatTile label="Not hooked" value={summary.notHooked} icon={LinkOffIcon} color={summary.notHooked ? 'error' : 'success'} onClick={() => setHookFilter('NOT_HOOKED')} /></Grid>
+      <Grid item xs={6} md={registryMeta.isTransportCoordinator ? 3 : 2.4}><StatTile label="Registered trucks" value={summary.total} icon={LocalShippingIcon} onClick={() => { setStatus(''); setHookFilter(''); setTcFilter(''); }} /></Grid>
+      <Grid item xs={6} md={registryMeta.isTransportCoordinator ? 3 : 2.4}><StatTile label="Available" value={summary.available} icon={CheckCircleIcon} color="success" onClick={() => setStatus('AVAILABLE')} /></Grid>
+      <Grid item xs={6} md={registryMeta.isTransportCoordinator ? 3 : 2.4}><StatTile label="Need attention" value={summary.attention} icon={BuildIcon} color={summary.attention ? 'warning' : 'success'} onClick={() => setStatus('UNDER_MAINTENANCE')} /></Grid>
+      <Grid item xs={6} md={registryMeta.isTransportCoordinator ? 3 : 2.4}><StatTile label="Not hooked" value={summary.notHooked} icon={LinkOffIcon} color={summary.notHooked ? 'error' : 'success'} onClick={() => setHookFilter('NOT_HOOKED')} /></Grid>
+      {!registryMeta.isTransportCoordinator && <Grid item xs={6} md={2.4}><StatTile label="No TC assigned" value={summary.unassignedTc} icon={ManageAccountsIcon} color={summary.unassignedTc ? 'warning' : 'success'} onClick={() => setTcFilter('UNASSIGNED')} /></Grid>}
     </Grid>
 
     {registryMeta.isTransportCoordinator ? <Stack spacing={2}>
@@ -337,7 +361,7 @@ export default function Vehicles() {
           <TextField fullWidth size="small" placeholder="Registration, chassis, owner, make, model or TC name…" value={search} onChange={(e) => setSearch(e.target.value)} InputProps={{ startAdornment: <InputAdornment position="start"><SearchIcon fontSize="small" /></InputAdornment>, sx: { borderRadius: 2.5 } }} />
           <TextField select size="small" label="Status" value={status} onChange={(e) => setStatus(e.target.value)} sx={{ minWidth: 210 }} InputProps={{ sx: { borderRadius: 2.5 } }}><MenuItem value="">All statuses</MenuItem>{VEHICLE_STATUSES.map((s) => <MenuItem key={s} value={s}>{pretty(s)}</MenuItem>)}</TextField>
           <TextField select size="small" label="Trailer" value={hookFilter} onChange={(e) => setHookFilter(e.target.value)} sx={{ minWidth: 170 }} InputProps={{ sx: { borderRadius: 2.5 } }}><MenuItem value="">All trucks</MenuItem><MenuItem value="NOT_HOOKED">Not hooked</MenuItem><MenuItem value="HOOKED">Hooked</MenuItem></TextField>
-          {can('fleet.coordinator.assign') && (
+          {!registryMeta.isTransportCoordinator && (
             <TextField select size="small" label="Transport Coordinator" value={tcFilter} onChange={(e) => setTcFilter(e.target.value)} sx={{ minWidth: 220 }} InputProps={{ sx: { borderRadius: 2.5 } }}>
               <MenuItem value="">All TCs</MenuItem>
               <MenuItem value="UNASSIGNED">Unassigned trucks</MenuItem>

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import {
   Box, Card, CardContent, CardActionArea, Grid, Typography, Stepper, Step, StepLabel, Button, Stack,
@@ -120,6 +120,9 @@ export default function ReportIssue() {
   const [form, setForm] = useState({ description: '', location: '', severity: 'MINOR', urgency: 'MEDIUM', isAnonymous: false, eventAt: '', immediateAction: '', immediateRiskControlled: false, anyoneInjured: false, firstAidGiven: false, medicalTreatment: false, lostTimeCase: false, lostDays: '', fatalityCount: 0, propertyDamaged: false, environmentAffected: false, workStopped: false, emergencyResponse: false, thirdPartyInvolved: false, thirdPartyDetails: '', witnessDetails: '', policeRef: '', regulatorNotified: false, regulatorReference: '', estimatedLoss: '' });
   const [files, setFiles] = useState([]);
   const [saving, setSaving] = useState(false);
+  const [errors, setErrors] = useState({});
+  const descriptionRef = useRef(null);
+  const vehicleRef = useRef(null);
   const label = (o) => (lang === 'sw' ? o.sw || o.en : o.en);
   const queryVehicleId = searchParams.get('vehicleId') || '';
   const relatedTripId = searchParams.get('tripId') || '';
@@ -157,6 +160,25 @@ export default function ReportIssue() {
   };
   const removeFile = (idx) => setFiles((prev) => prev.filter((_, i) => i !== idx));
 
+  const clearError = (field) => setErrors((current) => {
+    if (!current[field]) return current;
+    const next = { ...current };
+    delete next[field];
+    return next;
+  });
+
+  const showValidationErrors = (nextErrors) => {
+    setErrors(nextErrors);
+    const firstField = Object.keys(nextErrors)[0];
+    const target = firstField === 'vehicleId' ? vehicleRef.current : descriptionRef.current;
+    requestAnimationFrame(() => {
+      target?.scrollIntoView?.({ behavior: 'smooth', block: 'center' });
+      target?.focus?.();
+    });
+    const messages = Object.values(nextErrors);
+    toast.error(messages.length === 1 ? messages[0] : `Please correct ${messages.length} fields: ${messages.join(' ')}`);
+  };
+
   useEffect(() => {
     if (!area) return;
     api.get('/sheq/categories', { params: { area: area.code, ...(user?.role === 'DRIVER' ? { driver: 1 } : {}) } }).then(({ data }) => setCats(data.data || [])).catch(() => setCats([]));
@@ -172,8 +194,13 @@ export default function ReportIssue() {
   }, [needsVehiclePicker]);
 
   const submit = async () => {
-    if (!form.description || form.description.trim().length < 5) { toast.error(t('fleet.msg.required', 'Please describe the issue')); return; }
-    if (needsVehiclePicker && vehicles.length && !vehicleId) { toast.error(L('Select the truck this issue is about')); return; }
+    const nextErrors = {};
+    const descriptionLength = form.description.trim().length;
+    if (!descriptionLength) nextErrors.description = `${L('What happened?')} ${L('is required.')}`;
+    else if (descriptionLength < 5) nextErrors.description = `${L('What happened?')} ${L('must be at least 5 characters.')} (${descriptionLength}/5)`;
+    if (needsVehiclePicker && vehicles.length && !vehicleId) nextErrors.vehicleId = `${L('Truck')} ${L('is required.')}`;
+    if (Object.keys(nextErrors).length) { showValidationErrors(nextErrors); return; }
+    setErrors({});
     setSaving(true);
     try {
       const { data } = await api.post('/sheq/reports', {
@@ -275,9 +302,15 @@ export default function ReportIssue() {
         <Box>
           <Button startIcon={<ArrowBackIcon fontSize="small" />} onClick={() => setStep(1)} sx={{ mb: 2, borderRadius: 2, textTransform: 'none', fontWeight: 700 }}>{cat ? label({ en: cat.labelEn, sw: cat.labelSw }) : label(area)}</Button>
           <Stack spacing={2.25}>
+            {Object.keys(errors).length > 0 && (
+              <Alert severity="error" sx={{ borderRadius: 3 }}>
+                <Typography variant="body2" fontWeight={800}>{L('Please correct the highlighted field(s):')}</Typography>
+                {Object.values(errors).map((message) => <Typography key={message} variant="body2">• {message}</Typography>)}
+              </Alert>
+            )}
             <Alert severity="info" icon={<ImageIcon />} sx={{ borderRadius: 3 }}>
               {relatedVehicleId && <><strong>{L('Truck-linked report.')}</strong> {L('This issue will remain connected to the assigned vehicle')}{relatedTripId ? ` ${L('and current trip')}` : ''}.<br /></>}
-              {L('Your report will be sent to')}: <strong>{C(cat?.responsibleArea || area.code)} {L('Team')}</strong>
+              {L('Responsible department')}: <strong>{C(cat?.responsibleArea || area.code)} {L('Team')}</strong>
               {cat?.workshopPending && area.code !== 'WORKSHOP' ? ` ${L('and linked to the Workshop queue.')}` : '.'}
             </Alert>
 
@@ -287,12 +320,14 @@ export default function ReportIssue() {
                   <SearchableTruckSelect
                     vehicles={vehicles}
                     value={vehicleId}
-                    onChange={setVehicleId}
+                    onChange={(value) => { setVehicleId(value); clearError('vehicleId'); }}
                     label={L('Truck')}
                     required
+                    error={!!errors.vehicleId}
+                    inputRef={vehicleRef}
                     sx={fieldSx}
                     placeholder={L('Type to search…')}
-                    helperText={selectedVehicle ? (selectedVehicle.trailerRegistrationNumber ? `${L('Trailer')}: ${selectedVehicle.trailerRegistrationNumber}` : L('No trailer currently attached')) : L('Select the truck this issue is about')}
+                    helperText={errors.vehicleId || (selectedVehicle ? (selectedVehicle.trailerRegistrationNumber ? `${L('Trailer')}: ${selectedVehicle.trailerRegistrationNumber}` : L('No trailer currently attached')) : L('Select the truck this issue is about'))}
                   />
                 ) : (
                   <Alert severity="warning" sx={{ borderRadius: 3 }}>{L('No trucks are currently assigned to you. Contact Fleet if this issue concerns a specific truck.')}</Alert>
@@ -302,7 +337,18 @@ export default function ReportIssue() {
 
             <FormSection icon={ReportProblemIcon} title={L('What happened')}>
               <Stack spacing={2}>
-                <TextField sx={fieldSx} label={L('What happened?')} multiline minRows={3} required value={form.description} onChange={(e) => setForm((f) => ({ ...f, description: e.target.value }))} />
+                <TextField
+                  sx={fieldSx}
+                  label={L('What happened?')}
+                  multiline
+                  minRows={3}
+                  required
+                  inputRef={descriptionRef}
+                  error={!!errors.description}
+                  helperText={errors.description || `${form.description.trim().length}/5 ${L('minimum characters')}`}
+                  value={form.description}
+                  onChange={(e) => { setForm((f) => ({ ...f, description: e.target.value })); clearError('description'); }}
+                />
                 <TextField sx={fieldSx} label={L('Location')} value={form.location} onChange={(e) => setForm((f) => ({ ...f, location: e.target.value }))} />
                 <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2}>
                   <TextField select fullWidth sx={fieldSx} label={L('Severity')} value={form.severity} onChange={(e) => setForm((f) => ({ ...f, severity: e.target.value }))}>

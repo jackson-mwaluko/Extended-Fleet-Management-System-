@@ -233,9 +233,9 @@ export const FLEET_ROLE_BUNDLES = {
   // They receive a deliberately narrow, non-sensitive baseline so that anything
   // routed to them for approval (e.g. traffic fines) is always visible and
   // actionable — without exposing driver bank details, live GPS or documents.
-  GENERAL_MANAGER: ['fleet.dashboard.view', 'fleet.report.view', 'fleet.fine.approve', 'fleet.readiness.view'],
-  GCEO: ['fleet.dashboard.view', 'fleet.report.view', 'fleet.fine.approve', 'fleet.readiness.view'],
-  GCFO: ['fleet.dashboard.view', 'fleet.report.view', 'fleet.fine.approve', 'fleet.readiness.view'],
+  GENERAL_MANAGER: ['fleet.dashboard.view', 'fleet.vehicle.view', 'fleet.report.view', 'fleet.fine.approve', 'fleet.readiness.view'],
+  GCEO: ['fleet.dashboard.view', 'fleet.vehicle.view', 'fleet.report.view', 'fleet.fine.approve', 'fleet.readiness.view'],
+  GCFO: ['fleet.dashboard.view', 'fleet.vehicle.view', 'fleet.report.view', 'fleet.fine.approve', 'fleet.readiness.view'],
   // Person-level operational duties. These deliberately do not include the
   // general cargo dashboard, allocation, reports or master-data administration.
   // They expose only the matching all-company workflow queue and action.

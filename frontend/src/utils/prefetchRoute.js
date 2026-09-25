@@ -55,7 +55,6 @@ const chunkLoaders = {
   '/fleet/drivers': () => import('../pages/fleet/Drivers.jsx'),
   '/fleet/control-centre': () => import('../pages/fleet/FleetControlCentre.jsx'),
   '/fleet/reports': () => import('../pages/fleet/FleetReports.jsx'),
-  '/fleet/qr-scanner': () => import('../pages/fleet/FleetQrScanner.jsx'),
   '/workshop': () => import('../pages/workshop/WorkshopDashboard.jsx'),
   '/workshop/issues': () => import('../pages/workshop/WorkshopQueue.jsx'),
   '/compliance': () => import('../pages/fleet/Compliance.jsx'),

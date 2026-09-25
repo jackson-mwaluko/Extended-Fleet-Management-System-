@@ -93,8 +93,13 @@ export default function TcMyTrucks() {
       const handover = isHandover(row);
       return <Grid item xs={12} md={6} xl={4} key={row.vehicle.id}><Card sx={{
         ...softCard,height:'100%',
-        borderColor:(t)=>needs?alpha(t.palette.warning.main,.45):handover?alpha(t.palette.secondary.main,.5):alpha(t.palette.divider,.72),
-        ...(handover && { bgcolor:(t)=>alpha(t.palette.secondary.main, t.palette.mode==='light'?.045:.09) }),
+        borderColor:(t)=>needs?alpha(t.palette.warning.main,.55):handover?alpha(t.palette.secondary.main,.7):alpha(t.palette.divider,.72),
+        ...(handover && {
+          bgcolor:(t)=>alpha(t.palette.secondary.main, t.palette.mode==='light'?.1:.16),
+          borderLeft:'6px solid',
+          borderLeftColor:'secondary.main',
+          boxShadow:(t)=>`0 18px 38px -22px ${alpha(t.palette.secondary.main,.8)}`,
+        }),
       }}><CardContent sx={{p:2.2}}>
         {handover && (
           <Chip

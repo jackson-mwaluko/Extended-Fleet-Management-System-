@@ -8,7 +8,6 @@ import RouteIcon from '@mui/icons-material/RouteOutlined';
 import PersonIcon from '@mui/icons-material/PersonOutline';
 import TaskAltIcon from '@mui/icons-material/TaskAltOutlined';
 import DashboardIcon from '@mui/icons-material/DashboardCustomizeOutlined';
-import QrCodeScannerIcon from '@mui/icons-material/QrCodeScannerOutlined';
 import BuildIcon from '@mui/icons-material/BuildOutlined';
 import AssessmentIcon from '@mui/icons-material/AssessmentOutlined';
 import ArrowForwardIcon from '@mui/icons-material/ArrowForward';
@@ -57,7 +56,6 @@ export default function FleetDashboard() {
   const quickLinks = (
     <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
       <Button size="small" startIcon={<DashboardIcon fontSize="small" />} endIcon={<ArrowForwardIcon fontSize="small" />} onPointerEnter={() => prefetchRoute('/fleet/control-centre')} onClick={() => navigate('/fleet/control-centre')}>Control centre</Button>
-      <Button size="small" startIcon={<QrCodeScannerIcon fontSize="small" />} endIcon={<ArrowForwardIcon fontSize="small" />} onPointerEnter={() => prefetchRoute('/fleet/qr-scanner')} onClick={() => navigate('/fleet/qr-scanner')}>Scan QR</Button>
       <Button size="small" startIcon={<AssessmentIcon fontSize="small" />} endIcon={<ArrowForwardIcon fontSize="small" />} onPointerEnter={() => prefetchRoute('/fleet/reports')} onClick={() => navigate('/fleet/reports')}>Reports</Button>
     </Stack>
   );

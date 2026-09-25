@@ -44,10 +44,10 @@ export const listVehicles = asyncHandler(async (req, res) => {
       { model: { contains: search, mode: 'insensitive' } },
     ];
     if (req.user.role !== 'TRANSPORT_COORDINATOR') {
-      const matchingCoordinators = await prisma.employee.findMany({
+      const matchingPeople = await prisma.employee.findMany({
         where: {
+          ...scope,
           deletedAt: null,
-          user: { is: { role: 'TRANSPORT_COORDINATOR', isActive: true } },
           OR: [
             { firstName: { contains: search, mode: 'insensitive' } },
             { lastName: { contains: search, mode: 'insensitive' } },
@@ -58,9 +58,24 @@ export const listVehicles = asyncHandler(async (req, res) => {
         select: { id: true },
         take: 200,
       });
+      const matchingCoordinators = matchingPeople.filter((person) => person.user?.role === 'TRANSPORT_COORDINATOR');
       if (matchingCoordinators.length) {
         searchOr.push({ assignedCoordinatorId: { in: matchingCoordinators.map((c) => c.id) } });
       }
+      const matchingDrivers = await prisma.driverProfile.findMany({
+        where: {
+          ...scope,
+          deletedAt: null,
+          OR: [
+            { operationalName: { contains: search, mode: 'insensitive' } },
+            { externalName: { contains: search, mode: 'insensitive' } },
+            ...(matchingPeople.length ? [{ employeeId: { in: matchingPeople.map((person) => person.id) } }] : []),
+          ],
+        },
+        select: { id: true, user: { select: { role: true } } },
+        take: 200,
+      });
+      if (matchingDrivers.length) searchOr.push({ assignedDriverId: { in: matchingDrivers.map((driver) => driver.id) } });
     }
     filters.push({ OR: searchOr });
   }
@@ -102,7 +117,31 @@ export const listVehicles = asyncHandler(async (req, res) => {
     select: { id: true, registrationNumber: true, assignedVehicleId: true },
   }) : [];
   const trailerByVehicleId = new Map(hookedTrailers.map((t) => [t.assignedVehicleId, t]));
-  const rows = vehicles.map((v) => ({ ...v, hookedTrailer: trailerByVehicleId.get(v.id) || null }));
+  const driverIds = [...new Set(vehicles.map((vehicle) => vehicle.assignedDriverId).filter(Boolean))];
+  const drivers = driverIds.length ? await prisma.driverProfile.findMany({
+    where: { id: { in: driverIds }, deletedAt: null },
+    select: { id: true, employeeId: true, operationalName: true, externalName: true, opStatus: true },
+  }) : [];
+  const driverEmployeeIds = [...new Set(drivers.map((driver) => driver.employeeId).filter(Boolean))];
+  const driverEmployees = driverEmployeeIds.length ? await prisma.employee.findMany({
+    where: { id: { in: driverEmployeeIds }, deletedAt: null },
+    select: { id: true, firstName: true, middleName: true, lastName: true, employeeNo: true },
+  }) : [];
+  const driverEmployeeMap = new Map(driverEmployees.map((employee) => [employee.id, employee]));
+  const driverMap = new Map(drivers.map((driver) => {
+    const employee = driver.employeeId ? driverEmployeeMap.get(driver.employeeId) : null;
+    return [driver.id, {
+      id: driver.id,
+      name: driver.operationalName || (employee ? [employee.firstName, employee.middleName, employee.lastName].filter(Boolean).join(' ') : driver.externalName) || 'Driver',
+      employeeNo: employee?.employeeNo || null,
+      status: driver.opStatus,
+    }];
+  }));
+  const rows = vehicles.map((vehicle) => ({
+    ...vehicle,
+    hookedTrailer: trailerByVehicleId.get(vehicle.id) || null,
+    assignedDriver: vehicle.assignedDriverId ? driverMap.get(vehicle.assignedDriverId) || null : null,
+  }));
 
   if (!coordinator) {
     const coordIds = [...new Set(rows.map((v) => v.assignedCoordinatorId).filter(Boolean))];

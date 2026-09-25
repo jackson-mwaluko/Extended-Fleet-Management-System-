@@ -106,7 +106,6 @@ const FleetSafetyRules = lazyWithRetry(() => import('./pages/fleet/FleetSafetyRu
 const FleetAnalytics = lazyWithRetry(() => import('./pages/fleet/FleetAnalytics.jsx'));
 const FleetMessages = lazyWithRetry(() => import('./pages/fleet/FleetMessages.jsx'));
 const FleetQrPage = lazyWithRetry(() => import('./pages/public/FleetQrPage.jsx'));
-const FleetQrScanner = lazyWithRetry(() => import('./pages/fleet/FleetQrScanner.jsx'));
 const FleetHandovers = lazyWithRetry(() => import('./pages/fleet/FleetHandovers.jsx'));
 const VehicleDetail = lazyWithRetry(() => import('./pages/fleet/VehicleDetail.jsx'));
 const FleetReports = lazyWithRetry(() => import('./pages/fleet/FleetReports.jsx'));
@@ -285,7 +284,6 @@ export default function App() {
         <Route path="fleet/handovers" element={<FleetHandovers />} />
         <Route path="fleet/reports" element={<FleetReports />} />
         <Route path="fleet/settings" element={<Navigate to="/settings?tab=fleet-settings" replace />} />
-        <Route path="fleet/qr-scanner" element={<FleetQrScanner />} />
         <Route path="fleet/qr-details/:token" element={<FleetQrDetails />} />
         <Route path="fleet/trailers" element={<Trailers />} />
         <Route path="fleet/drivers" element={<Drivers />} />

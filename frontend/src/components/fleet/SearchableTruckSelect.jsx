@@ -30,7 +30,9 @@ export function SearchableTruckSelect({
   placeholder = 'Type to search…',
   disabled = false,
   required = false,
+  error = false,
   helperText,
+  inputRef,
   sx,
   getSecondaryText,
   searchFields = [],
@@ -70,8 +72,10 @@ export function SearchableTruckSelect({
           size={size}
           label={label}
           required={required}
+          error={error}
           placeholder={placeholder}
           helperText={helperText}
+          inputRef={inputRef}
           InputProps={{
             ...params.InputProps,
             startAdornment: (

@@ -4,7 +4,6 @@ import {
   Alert, Avatar, Box, Button, Card, CardContent, Chip, Dialog, DialogActions, DialogContent, DialogTitle,
   Divider, Grid, LinearProgress, MenuItem, Stack, TextField, Typography,
 } from '@mui/material';
-import QrCodeScannerIcon from '@mui/icons-material/QrCodeScannerOutlined';
 import SearchIcon from '@mui/icons-material/SearchOutlined';
 import LocalShippingIcon from '@mui/icons-material/LocalShippingOutlined';
 import ReportProblemIcon from '@mui/icons-material/ReportProblemOutlined';
@@ -168,9 +167,8 @@ export default function RoadPatrol({ view='dashboard' }) {
 
   const title=viewTitle[view]||'Road Patrol';
   const HeroIcon=viewIcon[view]||ShieldMoonIcon;
-  const showScan=['dashboard','fleet','map'].includes(view);
   return <Box sx={pageSx}>
-    <PageHero title={title} icon={HeroIcon} action={<Stack direction="row" spacing={1}>{showScan&&<Button variant="contained" startIcon={<QrCodeScannerIcon/>} onClick={()=>navigate('/fleet/qr-scanner?mode=roadpatrol')}>Scan QR</Button>}<Button startIcon={<RefreshIcon/>} onClick={load}>Refresh</Button></Stack>}/>
+    <PageHero title={title} icon={HeroIcon} action={<Stack direction="row" spacing={1}><Button startIcon={<RefreshIcon/>} onClick={load}>Refresh</Button></Stack>}/>
     {(offline||queued>0)&&<Alert severity={offline?'warning':'info'} sx={{mb:2}}>{offline?'Offline mode: inspections and assistance reports will be saved on this device until connectivity returns.':`${queued} Road Patrol record(s) are waiting to sync.`}</Alert>}
 
     {loading&&<LinearProgress sx={{mb:2}}/>}
@@ -211,7 +209,7 @@ export default function RoadPatrol({ view='dashboard' }) {
         <Grid item xs={12} lg={4}><Stack spacing={2}>
           <Card sx={softCard}><CardContent sx={{p:2.25}}><Stack direction="row" justifyContent="space-between" alignItems="center"><Typography variant="subtitle1" fontWeight={950}>Assistance & Emergencies</Typography><Chip size="small" color={data.summary?.emergencies?'error':'default'} label={`${data.summary?.emergencies||0} emergency`}/></Stack>{!data.assistance?.length&&!data.emergencies?.length?<Typography variant="body2" color="text.secondary" sx={{mt:1}}>No active roadside response in your coverage.</Typography>:<Stack spacing={1} mt={1}>{data.emergencies?.slice(0,3).map(e=><Box key={`e-${e.id}`} sx={{p:1,borderRadius:2,bgcolor:t=>alpha(t.palette.error.main,.06)}}><Typography fontWeight={850} color="error.main">Emergency · {pretty(e.category||'Roadside')}</Typography><Typography variant="caption" color="text.secondary">{e.description||'Immediate review required'} · {dt(e.createdAt)}</Typography></Box>)}{data.assistance?.slice(0,5).map(a=><Box key={a.id} sx={{p:1,borderBottom:'1px solid',borderColor:'divider'}}><Stack direction="row" justifyContent="space-between" gap={1}><Typography fontWeight={850}>{a.reference} · {pretty(a.assistanceType)}</Typography><Chip size="small" color={statusColor(a.status)} label={pretty(a.status)}/></Stack><Typography variant="caption" color="text.secondary">{a.description||'Roadside support required'} · {dt(a.createdAt)}</Typography></Box>)}</Stack>}<Button size="small" sx={{mt:1}} onClick={()=>navigate('/fleet/roadpatrol/assistance')}>Open response centre</Button></CardContent></Card>
           <Card sx={softCard}><CardContent sx={{p:2.25}}><Stack direction="row" justifyContent="space-between"><Typography variant="subtitle1" fontWeight={950}>My Follow-ups</Typography><Chip size="small" color={data.summary?.followUps?'warning':'default'} label={data.summary?.followUps||0}/></Stack>{!data.followUps?.length?<Typography variant="body2" color="text.secondary" sx={{mt:1}}>No corrective-action verification due.</Typography>:data.followUps.map(x=><Box key={x.id} sx={{py:.9,borderBottom:'1px solid',borderColor:'divider'}}><Typography variant="body2" fontWeight={800}>{x.checkpoint||'Roadside finding'}</Typography><Typography variant="caption" color="text.secondary">{x.observedViolation||x.observations||'Follow-up required'} · due {d(x.followUpDueAt)}</Typography></Box>)}<Button size="small" sx={{mt:1}} onClick={()=>navigate('/fleet/roadpatrol/inspections')}>Open findings</Button></CardContent></Card>
-          <Card sx={softCard}><CardContent sx={{p:2.25}}><Typography variant="subtitle1" fontWeight={950}>Quick Actions</Typography><Stack spacing={1} mt={1}><Button fullWidth variant="contained" startIcon={<QrCodeScannerIcon/>} onClick={()=>navigate('/fleet/qr-scanner?mode=roadpatrol')}>Scan Truck QR</Button><Button fullWidth variant="outlined" startIcon={<SearchIcon/>} onClick={()=>navigate('/fleet/roadpatrol/fleet')}>Search Any Truck</Button><Button fullWidth variant="outlined" startIcon={<LocationOnIcon/>} onClick={()=>navigate('/fleet/roadpatrol/map')}>Live Patrol Map</Button></Stack></CardContent></Card>
+          <Card sx={softCard}><CardContent sx={{p:2.25}}><Typography variant="subtitle1" fontWeight={950}>Quick Actions</Typography><Stack spacing={1} mt={1}><Button fullWidth variant="outlined" startIcon={<SearchIcon/>} onClick={()=>navigate('/fleet/roadpatrol/fleet')}>Search Any Truck</Button><Button fullWidth variant="outlined" startIcon={<LocationOnIcon/>} onClick={()=>navigate('/fleet/roadpatrol/map')}>Live Patrol Map</Button></Stack></CardContent></Card>
         </Stack></Grid>
       </Grid>
     </>}
