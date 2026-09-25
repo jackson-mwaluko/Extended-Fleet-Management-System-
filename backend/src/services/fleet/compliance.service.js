@@ -406,8 +406,8 @@ export async function buildComplianceDriverRows({ companyId, search = '', status
   const coordinatorIds = [...new Set(drivers.map((d) => d.assignedCoordinatorId).filter(Boolean))];
   const vehicleIds = [...new Set(drivers.map((d) => d.assignedVehicleId).filter(Boolean))];
   const [employees, coordinators, vehicles, docsBy] = await Promise.all([
-    employeeIds.length ? prisma.employee.findMany({ where: { id: { in: employeeIds } }, select: { id: true, firstName: true, lastName: true, phone: true, employeeNumber: true } }).catch(() => []) : [],
-    coordinatorIds.length ? prisma.employee.findMany({ where: { id: { in: coordinatorIds } }, select: { id: true, firstName: true, lastName: true, phone: true } }).catch(() => []) : [],
+    employeeIds.length ? prisma.employee.findMany({ where: { id: { in: employeeIds } }, select: { id: true, firstName: true, lastName: true, personalPhone: true, employeeNo: true } }).catch(() => []) : [],
+    coordinatorIds.length ? prisma.employee.findMany({ where: { id: { in: coordinatorIds } }, select: { id: true, firstName: true, lastName: true, personalPhone: true } }).catch(() => []) : [],
     vehicleIds.length ? prisma.vehicle.findMany({ where: { id: { in: vehicleIds }, deletedAt: null }, select: { id: true, registrationNumber: true, status: true } }).catch(() => []) : [],
     driverComplianceDocs({ companyId, drivers }),
   ]);
@@ -423,7 +423,7 @@ export async function buildComplianceDriverRows({ companyId, search = '', status
     const name = driver.operationalName || [e?.firstName, e?.lastName].filter(Boolean).join(' ') || driver.externalName || 'Driver';
     return {
       id: driver.id, ownerType: 'DRIVER', companyId, companyName: company?.name || '', name,
-      employeeNumber: e?.employeeNumber || null, phone: driver.operationalPhone || e?.phone || driver.externalPhone || null,
+      employeeNumber: e?.employeeNo || null, phone: driver.operationalPhone || e?.personalPhone || driver.externalPhone || null,
       licenceNumber: driver.licenceNumber || null, passportNumber: driver.passportNumber || null,
       operationalStatus: driver.opStatus, registrationNumber: v?.registrationNumber || null, vehicleId: v?.id || null,
       coordinatorName: c ? [c.firstName, c.lastName].filter(Boolean).join(' ') : null,

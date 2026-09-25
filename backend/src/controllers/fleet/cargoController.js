@@ -45,9 +45,10 @@ async function enrichCargoShipment(trip) {
       },
     }) : null,
   ]);
-  const employee = driverRow?.employeeId
-    ? await prisma.employee.findUnique({ where: { id: driverRow.employeeId }, select: { id: true, employeeNumber: true, firstName: true, lastName: true } })
+  const employeeRow = driverRow?.employeeId
+    ? await prisma.employee.findUnique({ where: { id: driverRow.employeeId }, select: { id: true, employeeNo: true, firstName: true, lastName: true } })
     : null;
+  const employee = employeeRow ? { ...employeeRow, employeeNumber: employeeRow.employeeNo } : null;
   const driver = driverRow ? {
     ...driverRow,
     displayName: driverRow.operationalName || driverRow.externalName || 'Driver',
