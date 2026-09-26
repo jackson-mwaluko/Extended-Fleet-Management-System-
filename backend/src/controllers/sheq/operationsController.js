@@ -119,13 +119,17 @@ export const escalateCase = asyncHandler(async (req, res) => {
   const reason = String(req.body.reason || '').trim();
   if (!reason) throw ApiError.badRequest('Escalation reason is required');
   const severity = req.body.severity && ['MINOR', 'MODERATE', 'SERIOUS', 'CRITICAL'].includes(req.body.severity) ? req.body.severity : report.severity;
-  const updated = await prisma.serviceReport.update({ where: { id: report.id }, data: { escalationLevel: { increment: 1 }, severity, urgency: severity === 'CRITICAL' ? 'CRITICAL' : report.urgency, lastResponseAt: new Date() } });
-  await prisma.sheqCaseResponse.create({ data: { reportId: report.id, type: 'ESCALATION', audience: 'MANAGEMENT', body: reason, authorId: req.user.id, statusAfter: report.status } });
+  const result = await prisma.$transaction(async (tx) => {
+    const updated = await tx.serviceReport.update({ where: { id: report.id }, data: { escalationLevel: { increment: 1 }, severity, urgency: severity === 'CRITICAL' ? 'CRITICAL' : report.urgency, lastResponseAt: new Date() } });
+    await tx.sheqCaseResponse.create({ data: { reportId: report.id, type: 'ESCALATION', audience: 'MANAGEMENT', body: reason, authorId: req.user.id, statusAfter: report.status } });
+    await tx.serviceReportComment.create({ data: { reportId: report.id, authorId: req.user.id, body: `Escalated to management: ${reason}`, isInternal: false } });
+    return updated;
+  });
 
   const recipients = await prisma.user.findMany({ where: { companyId: report.companyId, isActive: true, role: { in: ['SHEQ_MANAGER', 'GENERAL_MANAGER', 'GCEO', 'SUPER_ADMIN'] } }, select: { id: true } }).catch(() => []);
   await Promise.all(recipients.map((u) => notify({ userId: u.id, type: 'SHEQ', title: `Escalated ${report.reportNumber}`, message: reason.slice(0, 180), link: `/sheq/cases/${report.id}`, email: severity === 'CRITICAL' }).catch(() => {})));
-  await logActivity({ userId: req.user.id, action: 'SHEQ_ESCALATE', entity: 'ServiceReport', entityId: report.id, metadata: { level: updated.escalationLevel, severity }, ipAddress: req.ip });
-  res.json({ success: true, data: updated });
+  await logActivity({ userId: req.user.id, action: 'SHEQ_ESCALATE', entity: 'ServiceReport', entityId: report.id, metadata: { level: result.escalationLevel, severity }, ipAddress: req.ip });
+  res.json({ success: true, data: result });
 });
 
 // GET /sheq/actions?scope=mine|team

@@ -27,6 +27,16 @@ import { cleanSheqIssueDescription, sheqCaseHeadline, sheqCategoryShort } from '
 
 const SEV = { MINOR: 'default', MODERATE: 'info', SERIOUS: 'warning', CRITICAL: 'error' };
 const STATUS = { SUBMITTED: 'info', ACKNOWLEDGED: 'info', ASSIGNED: 'primary', IN_PROGRESS: 'primary', WAITING_REPORTER: 'warning', WAITING_EXTERNAL: 'warning', CONTAINED: 'info', UNDER_INVESTIGATION: 'secondary', CORRECTIVE_ACTION_REQUIRED: 'warning', PENDING_VERIFICATION: 'secondary', RESOLVED: 'success', CLOSED: 'default', REOPENED: 'warning' };
+const CASE_NEXT = {
+  SUBMITTED: ['ACKNOWLEDGED', 'ASSIGNED'], ACKNOWLEDGED: ['ASSIGNED', 'IN_PROGRESS'],
+  ASSIGNED: ['IN_PROGRESS', 'WAITING_REPORTER', 'WAITING_EXTERNAL', 'UNDER_INVESTIGATION'],
+  IN_PROGRESS: ['WAITING_REPORTER', 'WAITING_EXTERNAL', 'CONTAINED', 'UNDER_INVESTIGATION', 'CORRECTIVE_ACTION_REQUIRED', 'PENDING_VERIFICATION', 'RESOLVED'],
+  WAITING_REPORTER: ['IN_PROGRESS', 'RESOLVED'], WAITING_EXTERNAL: ['IN_PROGRESS', 'RESOLVED'],
+  CONTAINED: ['UNDER_INVESTIGATION', 'CORRECTIVE_ACTION_REQUIRED', 'RESOLVED'],
+  UNDER_INVESTIGATION: ['CORRECTIVE_ACTION_REQUIRED', 'PENDING_VERIFICATION', 'RESOLVED'],
+  CORRECTIVE_ACTION_REQUIRED: ['PENDING_VERIFICATION', 'RESOLVED'], PENDING_VERIFICATION: ['RESOLVED', 'CORRECTIVE_ACTION_REQUIRED'],
+  RESOLVED: ['CLOSED', 'REOPENED'], CLOSED: ['REOPENED'], REOPENED: ['ASSIGNED', 'IN_PROGRESS'],
+};
 const CA_NEXT = { PROPOSED: ['APPROVED', 'REJECTED'], APPROVED: ['ASSIGNED', 'IN_PROGRESS'], ASSIGNED: ['IN_PROGRESS'], IN_PROGRESS: ['AWAITING_EVIDENCE', 'PENDING_VERIFICATION', 'COMPLETED'], AWAITING_EVIDENCE: ['PENDING_VERIFICATION', 'COMPLETED'], COMPLETED: ['PENDING_VERIFICATION', 'CLOSED'], PENDING_VERIFICATION: ['VERIFIED', 'REJECTED'], VERIFIED: ['CLOSED'], REJECTED: ['IN_PROGRESS', 'CLOSED'] };
 
 const Info = ({ label, value }) => <Box><Typography variant="caption" color="text.secondary">{label}</Typography><Typography variant="body2" fontWeight={700}>{value ?? '—'}</Typography></Box>;
@@ -71,6 +81,18 @@ export default function SheqCaseDetail() {
       await api.post(`/sheq/reports/${id}/respond`, { ...resp, toStatus: resp.toStatus || undefined }, { _silent: true });
       toast.success('Response saved'); setRespondOpen(false); setClosureCheck(null); setResp({ body: '', type: 'PUBLIC_RESPONSE', audience: 'REPORTER', toStatus: '' }); load();
     } catch (e) { toast.error(e.response?.data?.message || 'Response failed'); }
+  };
+  const acknowledgeCase = async () => {
+    try {
+      await api.post(`/sheq/reports/${id}/respond`, { body: 'Case received and acknowledged by SHEQ.', type: 'ACKNOWLEDGEMENT', audience: 'REPORTER', toStatus: 'ACKNOWLEDGED' }, { _silent: true });
+      toast.success('Case acknowledged'); load();
+    } catch (e) { toast.error(e.response?.data?.message || 'Could not acknowledge case'); }
+  };
+  const advanceCase = async (toStatus) => {
+    try {
+      await api.post(`/sheq/reports/${id}/respond`, { body: `Case moved to ${pretty(toStatus)}.`, type: 'FIELD_UPDATE', audience: 'REPORTER', toStatus }, { _silent: true });
+      toast.success(`Case moved to ${pretty(toStatus)}`); load();
+    } catch (e) { toast.error(e.response?.data?.message || 'Could not update case status'); }
   };
   const doEscalate = async () => { try { await api.post(`/sheq/reports/${id}/escalate`, { reason: escalation.reason, severity: escalation.severity || undefined }, { _silent: true }); toast.success('Case escalated'); setEscalateOpen(false); load(); } catch (e) { toast.error(e.response?.data?.message || 'Escalation failed'); } };
   const startInvestigation = async () => { try { await api.post(`/sheq/reports/${id}/investigation`, { method: 'FIVE_WHYS', scope: 'Determine immediate, contributing and systemic causes.' }, { _silent: true }); toast.success('Investigation opened'); load(); } catch (e) { toast.error(e.response?.data?.message || 'Could not open investigation'); } };
@@ -141,6 +163,8 @@ export default function SheqCaseDetail() {
     () => cleanSheqIssueDescription(report?.description, { emergencySource }),
     [report?.description, emergencySource],
   );
+  const reporter = report?.reporter;
+  const reporterLabel = reporter?.isAnonymous ? 'Anonymous reporter' : reporter?.name || 'Reporter not recorded';
   const caseTitle = useMemo(
     () => sheqCaseHeadline(report, { vehicle, trailer }),
     [report, vehicle, trailer],
@@ -190,6 +214,21 @@ export default function SheqCaseDetail() {
         ) : (
           <Typography variant="body2" color="text.secondary">No description recorded.</Typography>
         )}
+        <Box sx={{ mt: 2, pt: 1.5, borderTop: '1px solid', borderColor: 'divider' }}>
+          <Typography variant="overline" color="text.secondary" fontWeight={800}>Case controls</Typography>
+          <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap sx={{ mt: 0.5 }}>
+            {report.status === 'SUBMITTED' && <Button size="small" variant="contained" onClick={acknowledgeCase}>Acknowledge</Button>}
+            {!report.assignedToId && !['CLOSED', 'CANCELLED'].includes(report.status) && <Button size="small" variant="outlined" onClick={doTake}>Take ownership</Button>}
+            {!caseData?.investigation && !['RESOLVED', 'CLOSED', 'CANCELLED'].includes(report.status) && <Button size="small" variant="outlined" color="secondary" onClick={startInvestigation}>Start investigation</Button>}
+            <Button size="small" variant="outlined" onClick={() => setRespondOpen(true)}>Respond / change status</Button>
+            {!['CLOSED', 'CANCELLED'].includes(report.status) && <Button size="small" variant="outlined" color="warning" onClick={() => setEscalateOpen(true)}>Escalate</Button>}
+          </Stack>
+          {!!(CASE_NEXT[report.status] || []).length && (
+            <Box sx={{ mt: 1, maxWidth: 420 }}>
+              <SheqWorkflowStepSelect currentStatus={report.status} nextSteps={CASE_NEXT[report.status]} onAdvance={advanceCase} label="Next workflow status" confirmLabel="Update case" />
+            </Box>
+          )}
+        </Box>
         {(emergencySource?.reporterName || emergencySource?.reporterPhone) && (
           <Box sx={{ mt: 2, p: 1.5, borderRadius: 2, bgcolor: (t) => alpha(t.palette.error.main, 0.06), border: '1px solid', borderColor: (t) => alpha(t.palette.error.main, 0.2) }}>
             <Typography variant="overline" color="error.main" fontWeight={800} sx={{ letterSpacing: '0.08em' }}>Reporter</Typography>
@@ -209,6 +248,11 @@ export default function SheqCaseDetail() {
       </Grid>
       <Grid item xs={12} md={4}>
         <SummaryRow label="Case owner" value={assigneeName || 'Unassigned'} />
+        <SummaryRow label="Reported by" value={reporterLabel} />
+        {!reporter?.isAnonymous && reporter?.role && <SummaryRow label="Reporter role" value={pretty(reporter.role)} />}
+        {!reporter?.isAnonymous && reporter?.department && <SummaryRow label="Reporter department" value={reporter.department} />}
+        {!reporter?.isAnonymous && reporter?.email && <SummaryRow label="Reporter email" value={reporter.email} />}
+        {!reporter?.isAnonymous && reporter?.phone && <SummaryRow label="Reporter phone" value={reporter.phone} />}
         <SummaryRow label="Reported" value={new Date(report.createdAt).toLocaleString()} />
         <SummaryRow label="SLA resolve by" value={report.slaResolveBy ? new Date(report.slaResolveBy).toLocaleString() : '—'} />
       </Grid>

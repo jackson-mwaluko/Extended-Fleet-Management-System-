@@ -308,15 +308,37 @@ export async function addOperationalComment({ user, companyId, entityType, entit
   if (!allowedCompanies.includes(companyId) && user.role !== 'SUPER_ADMIN') throw new Error('No access to this company');
   if (isInternal && !INTERNAL_OPERATIONAL_ROLES.has(user.role)) throw new Error('You are not allowed to create internal operational notes');
   const internal = !!isInternal;
-  const row = await prisma.operationalComment.create({ data: { companyId, entityType: String(entityType).toUpperCase(), entityId, actionRequestId, userId: user.id, body: String(body).trim(), isInternal: internal, mentions, attachments } });
-  await logActivity({ userId:user.id, action:'OPERATIONAL_COMMENT', entity:String(entityType).toUpperCase(), entityId, metadata:{ companyId, commentId:row.id, actionRequestId, isInternal:internal } });
+  const normalizedType = String(entityType).toUpperCase();
+  // A SHEQ case has one authoritative conversation: ServiceReportComment.
+  // Previously this screen wrote OperationalComment while the reporter screen
+  // wrote ServiceReportComment, leaving each side unable to see the other.
+  if (normalizedType === 'SHEQ_CASE') {
+    const row = await prisma.serviceReportComment.create({
+      data: { reportId: entityId, authorId: user.id, body: String(body).trim(), isInternal: internal },
+    });
+    await logActivity({ userId:user.id, action:'OPERATIONAL_COMMENT', entity:normalizedType, entityId, metadata:{ companyId, commentId:row.id, actionRequestId, isInternal:internal } });
+    return { ...row, userId: row.authorId };
+  }
+  const row = await prisma.operationalComment.create({ data: { companyId, entityType: normalizedType, entityId, actionRequestId, userId: user.id, body: String(body).trim(), isInternal: internal, mentions, attachments } });
+  await logActivity({ userId:user.id, action:'OPERATIONAL_COMMENT', entity:normalizedType, entityId, metadata:{ companyId, commentId:row.id, actionRequestId, isInternal:internal } });
   return row;
 }
 
 export async function listOperationalComments({ user, companyId, entityType, entityId }) {
   const allowedCompanies = await companyIdsFor(user, null, false);
   if (!allowedCompanies.includes(companyId) && user.role !== 'SUPER_ADMIN') return [];
-  const rows = await prisma.operationalComment.findMany({ where: { companyId, entityType: String(entityType).toUpperCase(), entityId, ...(INTERNAL_OPERATIONAL_ROLES.has(user.role) ? {} : { isInternal:false }) }, orderBy: { createdAt: 'asc' }, take: 300 }).catch(() => []);
+  const normalizedType = String(entityType).toUpperCase();
+  const internalWhere = INTERNAL_OPERATIONAL_ROLES.has(user.role) ? {} : { isInternal:false };
+  const operationalRows = await prisma.operationalComment.findMany({ where: { companyId, entityType: normalizedType, entityId, ...internalWhere }, orderBy: { createdAt: 'asc' }, take: 300 }).catch(() => []);
+  const serviceRows = normalizedType === 'SHEQ_CASE'
+    ? await prisma.serviceReportComment.findMany({ where: { reportId: entityId, ...internalWhere }, orderBy: { createdAt: 'asc' }, take: 300 }).catch(() => [])
+    : [];
+  // Keep legacy OperationalComment rows visible while all new SHEQ messages
+  // are written to the report conversation used by the reporter portal.
+  const rows = [
+    ...operationalRows,
+    ...serviceRows.map((row) => ({ ...row, id: `report-${row.id}`, userId: row.authorId, entityType: normalizedType, entityId })),
+  ].sort((a, b) => new Date(a.createdAt) - new Date(b.createdAt)).slice(-300);
   const userIds = [...new Set(rows.map(x => x.userId).filter(Boolean))];
   const users = userIds.length ? await prisma.user.findMany({ where: { id: { in: userIds } }, select: { id: true, firstName: true, lastName: true, role: true, avatarUrl: true } }).catch(() => []) : [];
   const map = new Map(users.map(x => [x.id,x]));
