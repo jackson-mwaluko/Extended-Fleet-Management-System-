@@ -103,6 +103,7 @@ export async function requestRefresh() {
 
 api.interceptors.request.use((config) => {
   if (accessToken) config.headers.Authorization = `Bearer ${accessToken}`;
+  if (!config.headers['X-Request-ID'] && globalThis.crypto?.randomUUID) config.headers['X-Request-ID'] = globalThis.crypto.randomUUID();
   try {
     const acting = localStorage.getItem(ACTING_COMPANY_KEY);
     if (acting && acting !== 'ALL') config.headers['X-Acting-Company'] = acting;
@@ -155,6 +156,7 @@ api.interceptors.response.use(
     // Surface other errors to the global toast handler (skip silent cases).
     const status = error.response?.status;
     const msg = error.response?.data?.message;
+    const requestId = error.response?.data?.requestId || error.response?.headers?.['x-request-id'];
     // Permission (403) failures from background/incidental fetches are noise —
     // e.g. a driver's page quietly probing endpoints they cannot read. They are
     // not actionable, so we never toast them.
@@ -174,7 +176,8 @@ api.interceptors.response.use(
       return Promise.reject(error);
     }
     if (onApiError && status && status !== 401 && !isPermissionNoise && !isGateway && !isAuthCall && !error.config?._silent) {
-      onApiError(msg || 'Something went wrong. Please try again.');
+      const reference = status >= 500 && requestId ? ` Reference: ${requestId}` : '';
+      onApiError(`${msg || 'Something went wrong. Please try again.'}${reference}`);
     }
     return Promise.reject(error);
   }

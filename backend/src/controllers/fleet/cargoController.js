@@ -171,9 +171,9 @@ export const listShipments = asyncHandler(async (req, res) => {
   const q = req.query;
   let where = await buildListWhere(req, q);
   const [viewScope, loadingScope, offloadingScope] = await Promise.all([
-    fleetPermissionScopeWhere(req.user, 'fleet.cargo.view', req.actingCompanyId),
-    fleetPermissionScopeWhere(req.user, 'fleet.cargo.loading.all', req.actingCompanyId),
-    fleetPermissionScopeWhere(req.user, 'fleet.cargo.offloading.all', req.actingCompanyId),
+    fleetPermissionScopeWhere(req.user, 'fleet.cargo.view', req.actingCompanyId, 'companyId', 'branchId'),
+    fleetPermissionScopeWhere(req.user, 'fleet.cargo.loading.all', req.actingCompanyId, 'companyId', 'branchId'),
+    fleetPermissionScopeWhere(req.user, 'fleet.cargo.offloading.all', req.actingCompanyId, 'companyId', 'branchId'),
   ]);
   where = {
     AND: [

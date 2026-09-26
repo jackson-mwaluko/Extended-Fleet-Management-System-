@@ -63,15 +63,21 @@ export async function buildTruckActivityIndex(companyId) {
       number: true,
       status: true,
       vehicleId: true,
+      trailerId: true,
+      driverId: true,
       clientId: true,
+      loadingPoint: true,
+      offloadingPoint: true,
+      loadedTonnes: true,
+      offloadedTonnes: true,
       loadingRecords: {
         where: { recordSource: CARGO_RECORD_SOURCE },
-        select: { loadedAt: true },
+        select: { loadedAt: true, location: true, actualTonnage: true },
         take: 1,
       },
       offloadingRecords: {
         where: { recordSource: CARGO_RECORD_SOURCE },
-        select: { offloadedDate: true },
+        select: { offloadedDate: true, quantityDelivered: true },
         take: 1,
       },
     },
@@ -80,12 +86,33 @@ export async function buildTruckActivityIndex(companyId) {
 
   const clientIds = [...new Set(trips.map((t) => t.clientId).filter(Boolean))];
   const vehicleIds = [...new Set(trips.map((t) => t.vehicleId).filter(Boolean))];
-  const [clients, vehicles] = await Promise.all([
+  const driverIds = [...new Set(trips.map((t) => t.driverId).filter(Boolean))];
+  const trailerIds = [...new Set(trips.map((t) => t.trailerId).filter(Boolean))];
+  const [clients, vehicles, drivers, trailers] = await Promise.all([
     clientIds.length ? prisma.client.findMany({ where: { id: { in: clientIds } }, select: { id: true, name: true } }) : [],
     vehicleIds.length ? prisma.vehicle.findMany({ where: { id: { in: vehicleIds } }, select: { id: true, registrationNumber: true } }) : [],
+    driverIds.length ? prisma.driverProfile.findMany({ where: { id: { in: driverIds } }, select: { id: true, employeeId: true, externalName: true, externalPhone: true, operationalName: true, operationalPhone: true, licenceNumber: true, licenceClass: true, licenceExpiry: true, opStatus: true } }) : [],
+    trailerIds.length ? prisma.trailer.findMany({ where: { id: { in: trailerIds } }, select: { id: true, registrationNumber: true } }) : [],
   ]);
+  const employeeIds = [...new Set(drivers.map((d) => d.employeeId).filter(Boolean))];
+  const employees = employeeIds.length ? await prisma.employee.findMany({ where: { id: { in: employeeIds } }, select: { id: true, firstName: true, middleName: true, lastName: true, personalPhone: true, alternativePhone: true, employeeNo: true } }) : [];
   const clientMap = new Map(clients.map((c) => [c.id, c.name]));
   const vehicleMap = new Map(vehicles.map((v) => [v.id, v.registrationNumber]));
+  const employeeMap = new Map(employees.map((e) => [e.id, e]));
+  const driverMap = new Map(drivers.map((d) => {
+    const employee = d.employeeId ? employeeMap.get(d.employeeId) : null;
+    return [d.id, {
+      id: d.id,
+      name: d.operationalName || (employee ? [employee.firstName, employee.middleName, employee.lastName].filter(Boolean).join(' ') : '') || d.externalName || 'Unidentified driver',
+      employeeNo: employee?.employeeNo || null,
+      phone: d.operationalPhone || employee?.personalPhone || employee?.alternativePhone || d.externalPhone || null,
+      licenceNumber: d.licenceNumber || null,
+      licenceClass: d.licenceClass || null,
+      licenceExpiry: d.licenceExpiry || null,
+      status: d.opStatus || null,
+    }];
+  }));
+  const trailerMap = new Map(trailers.map((t) => [t.id, t.registrationNumber]));
 
   const byVehicle = new Map();
 
@@ -103,6 +130,13 @@ export async function buildTruckActivityIndex(companyId) {
       shipmentNumber: trip.shipmentNumber || trip.number || '',
       clientName: clientMap.get(trip.clientId) || '',
       status: trip.status,
+      route: [trip.loadingPoint || trip.loadingRecords?.[0]?.location, trip.offloadingPoint].filter(Boolean).join(' â†’ '),
+      trailer: trailerMap.get(trip.trailerId) || '',
+      driver: trip.driverId ? driverMap.get(trip.driverId) || null : null,
+      loadedTonnes: trip.loadingRecords?.[0]?.actualTonnage ?? trip.loadedTonnes ?? null,
+      offloadedTonnes: trip.offloadingRecords?.[0]?.quantityDelivered ?? trip.offloadedTonnes ?? null,
+      loadingDate: trip.loadingRecords?.[0]?.loadedAt || null,
+      offloadingDate: trip.offloadingRecords?.[0]?.offloadedDate || null,
     };
 
     bucket.trips.set(trip.id, base);
@@ -176,7 +210,7 @@ export function annotateImportPreview(preview, kind, index) {
   const importOffloadCounts = new Map();
 
   for (const row of preview) {
-    if (row.status !== 'ready' || !row.resolved) continue;
+    if (!['ready', 'warning'].includes(row.status) || !row.resolved) continue;
 
     let vehicleId;
     let eventDate;
@@ -218,7 +252,7 @@ export function annotateImportPreview(preview, kind, index) {
     });
 
     if (warnings.length) {
-      row.warnings = warnings;
+      row.warnings = [...(row.warnings || []), ...warnings];
       row.status = 'warning';
       row.include = true;
       row.message = `${row.message} · ${warnings.join(' · ')}`;
@@ -240,7 +274,7 @@ export function annotateImportPreview(preview, kind, index) {
   return preview;
 }
 
-export async function buildRepeatTrucksReport(companyWhere, query = {}) {
+async function buildRepeatTrucksReportLegacy(companyWhere, query = {}) {
   const companyId = companyWhere.companyId;
   if (!companyId) {
     return { title: 'Repeat Trucks Report', columns: [], rows: [], summary: {} };
@@ -324,4 +358,101 @@ export function truckMonthCounts(index, vehicleId, mk) {
   if (!vehicleId || !mk) return { loadsInMonth: 0, offloadsInMonth: 0 };
   const stats = getTruckMonthStats(index, vehicleId, mk);
   return { loadsInMonth: stats.loadCount, offloadsInMonth: stats.offloadCount };
+}
+
+/** One summary row per truck for the exact selected period. */
+export async function buildRepeatTrucksReport(companyWhere, query = {}) {
+  const companyId = companyWhere.companyId;
+  if (!companyId) return { title: 'Repeat Trucks Report', columns: [], rows: [], summary: {} };
+
+  const range = defaultMonthRange(query);
+  const index = await buildTruckActivityIndex(companyId);
+  const reportRows = [];
+  const iso = (value) => value ? new Date(value).toISOString().slice(0, 10) : null;
+  const inRange = (event) => {
+    const at = event?.eventDate ? new Date(event.eventDate) : null;
+    return !!at && !Number.isNaN(at.getTime()) && (!range.from || at >= range.from) && (!range.to || at <= range.to);
+  };
+  const period = `${iso(range.from) || 'Start'} to ${iso(range.to) || 'Present'}`;
+
+  for (const [vehicleId, bucket] of index.byVehicle.entries()) {
+    const loads = [...bucket.loads.values()].flat().filter(inRange);
+    const offloads = [...bucket.offloads.values()].flat().filter(inRange);
+    if (loads.length < 2 && offloads.length < 2) continue;
+
+    const tripIds = new Set([...loads.map((event) => event.tripId), ...offloads.map((event) => event.tripId)]);
+    const tripDetails = [...tripIds].map((id) => {
+      const trip = bucket.trips.get(id);
+      if (!trip) return null;
+      return {
+        id,
+        shipmentNumber: trip.shipmentNumber || id,
+        client: trip.clientName || 'Unassigned client',
+        route: trip.route || 'Route not recorded',
+        trailer: trip.trailer || null,
+        status: trip.status || 'UNKNOWN',
+        loadingDate: iso(trip.loadingDate),
+        offloadingDate: iso(trip.offloadingDate),
+        loadedTonnes: trip.loadedTonnes == null ? null : Number(trip.loadedTonnes),
+        offloadedTonnes: trip.offloadedTonnes == null ? null : Number(trip.offloadedTonnes),
+        driver: trip.driver ? { ...trip.driver, licenceExpiry: iso(trip.driver.licenceExpiry) } : null,
+      };
+    }).filter(Boolean).sort((a, b) => String(a.loadingDate || a.offloadingDate || '').localeCompare(String(b.loadingDate || b.offloadingDate || '')));
+
+    const clientCounts = new Map();
+    const driverNames = new Set();
+    for (const trip of tripDetails) {
+      clientCounts.set(trip.client, (clientCounts.get(trip.client) || 0) + 1);
+      if (trip.driver?.name) driverNames.add(trip.driver.name);
+    }
+    const clientBreakdown = [...clientCounts.entries()].map(([name, trips]) => ({ name, trips })).sort((a, b) => b.trips - a.trips || a.name.localeCompare(b.name));
+    const pendingOffload = Math.max(0, loads.length - offloads.length);
+    const flags = [
+      ...(loads.length >= 2 ? [`Loaded ${loads.length}x`] : []),
+      ...(offloads.length >= 2 ? [`Offloaded ${offloads.length}x`] : []),
+      ...(pendingOffload ? [`${pendingOffload} awaiting offload`] : []),
+    ];
+
+    reportRows.push({
+      id: `${vehicleId}-${iso(range.from) || 'start'}-${iso(range.to) || 'present'}`,
+      vehicleId,
+      truck: bucket.registration || vehicleId,
+      period,
+      loadCount: loads.length,
+      offloadCount: offloads.length,
+      totalTrips: tripIds.size,
+      customerCount: clientBreakdown.length,
+      customers: clientBreakdown.map((client) => `${client.name} (${client.trips})`).join('; '),
+      clientBreakdown,
+      driverCount: driverNames.size,
+      drivers: [...driverNames].join('; ') || 'Not assigned',
+      pendingOffload,
+      flags: flags.join(' · '),
+      trips: tripDetails.map((trip) => `${trip.shipmentNumber} ${trip.client} (${trip.loadingDate || '—'} to ${trip.offloadingDate || '—'}, ${trip.status})`).join(' | '),
+      tripDetails,
+    });
+  }
+
+  reportRows.sort((a, b) => b.totalTrips - a.totalTrips || a.truck.localeCompare(b.truck));
+  return {
+    title: 'Repeat Trucks Report',
+    columns: [
+      { header: 'Truck', key: 'truck', width: 14 },
+      { header: 'Period', key: 'period', width: 24 },
+      { header: 'Clients', key: 'customers', width: 30 },
+      { header: 'Trips', key: 'totalTrips', width: 8 },
+      { header: 'Loads', key: 'loadCount', width: 8 },
+      { header: 'Offloads', key: 'offloadCount', width: 10 },
+      { header: 'Drivers', key: 'drivers', width: 28 },
+      { header: 'Flags', key: 'flags', width: 24 },
+      { header: 'Trip detail', key: 'trips', width: 60 },
+    ],
+    rows: reportRows,
+    summary: {
+      'Repeat trucks': reportRows.length,
+      'Trips in period': reportRows.reduce((sum, row) => sum + row.totalTrips, 0),
+      'Clients served': new Set(reportRows.flatMap((row) => row.clientBreakdown.map((client) => client.name))).size,
+      'Awaiting offload': reportRows.reduce((sum, row) => sum + row.pendingOffload, 0),
+    },
+  };
 }

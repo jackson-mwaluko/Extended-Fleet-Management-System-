@@ -2,13 +2,26 @@ import prisma from '../../config/prisma.js';
 import asyncHandler from '../../utils/asyncHandler.js';
 import ApiError from '../../utils/ApiError.js';
 import { logActivity } from '../../utils/activity.js';
-import { FLEET_PERMISSIONS, FLEET_ROLE_BUNDLES, isFleetPermission, hasFleetRoleBundle } from '../../config/fleetPermissions.js';
+import { FLEET_PERMISSIONS, FLEET_PERMISSION_KEYS, FLEET_ROLE_BUNDLES, isFleetPermission, hasFleetRoleBundle } from '../../config/fleetPermissions.js';
 import { fleetPermissionsForUser } from '../../utils/fleetAccess.js';
 import {
   getGlobalTcCapacities, setGlobalTcCapacities, getCompanyTcCapacity,
   getComplianceReviewEnabled, setComplianceReviewEnabled,
 } from '../../services/fleet/capacity.service.js';
 import { roleMatrixSnapshot, setRolePermission, syncRoleToExistingUsers, previewRoleSync, effectiveRoleBundle } from '../../services/fleet/roleBundle.service.js';
+
+const delegationStatus = (row, at = new Date()) => {
+  if (row.revokedAt) return 'REVOKED';
+  if (new Date(row.effectiveFrom) > at) return 'SCHEDULED';
+  if (new Date(row.effectiveTo) < at) return 'EXPIRED';
+  return 'ACTIVE';
+};
+
+const actorMap = async (rows) => {
+  const ids = [...new Set(rows.flatMap((row) => [row.grantedById, row.revokedById, ...(row.history || []).map((h) => h.actorId)]).filter(Boolean))];
+  const users = ids.length ? await prisma.user.findMany({ where: { id: { in: ids } }, select: { id: true, firstName: true, lastName: true, email: true } }) : [];
+  return new Map(users.map((user) => [user.id, user]));
+};
 
 // Bundles reflect current Role Permission Matrix overrides, not just the
 // hardcoded defaults — otherwise assigning "Custom Assignable" (or any
@@ -71,6 +84,113 @@ export const revokeGrant = asyncHandler(async (req, res) => {
   await prisma.fleetAccessGrant.update({ where: { id: g.id }, data: { isActive: false, effectiveTo: new Date() } });
   await logActivity({ userId: req.user.id, action: 'DELETE', entity: 'FleetAccessGrant', entityId: g.id, ipAddress: req.ip });
   res.json({ success: true, data: { id: g.id, revoked: true } });
+});
+
+export const listDelegations = asyncHandler(async (req, res) => {
+  const where = {};
+  if (req.query.userId) where.userId = req.query.userId;
+  if (req.query.companyId) where.companyId = req.query.companyId;
+  const rows = await prisma.fleetAccessDelegation.findMany({ where, include: { history: { orderBy: { createdAt: 'desc' } } }, orderBy: { createdAt: 'desc' }, take: 500 });
+  const actors = await actorMap(rows);
+  res.json({ success: true, data: rows.map((row) => {
+    const status = delegationStatus(row);
+    const history = row.history.map((entry) => ({ ...entry, actor: actors.get(entry.actorId) || null }));
+    if (status === 'EXPIRED' && !history.some((entry) => entry.action === 'EXPIRED')) history.unshift({ id: `expired-${row.id}`, delegationId: row.id, action: 'EXPIRED', actorId: null, actor: null, reason: 'Scheduled access period ended', createdAt: row.effectiveTo });
+    return { ...row, status, grantedBy: actors.get(row.grantedById) || null, revokedBy: actors.get(row.revokedById) || null, history };
+  }) });
+});
+
+export const listDelegationBranches = asyncHandler(async (req, res) => {
+  if (!req.query.companyId) return res.json({ success: true, data: [] });
+  const rows = await prisma.branch.findMany({ where: { companyId: req.query.companyId, isActive: true, deletedAt: null }, select: { id: true, name: true, code: true, companyId: true }, orderBy: { name: 'asc' } });
+  res.json({ success: true, data: rows });
+});
+
+export const createDelegation = asyncHandler(async (req, res) => {
+  const { userId, companyId, branchId = null, canLoad = false, canOffload = false, effectiveFrom, effectiveTo, reason } = req.body || {};
+  if (!userId || !companyId) throw ApiError.badRequest('User and company are required');
+  if (!canLoad && !canOffload) throw ApiError.badRequest('Select loading, offloading, or both');
+  if (!String(reason || '').trim()) throw ApiError.badRequest('Reason for access is required');
+  const starts = new Date(effectiveFrom); const ends = new Date(effectiveTo);
+  if (Number.isNaN(starts.getTime()) || Number.isNaN(ends.getTime())) throw ApiError.badRequest('Valid start and expiry dates are required');
+  if (ends <= starts) throw ApiError.badRequest('Expiry must be after the start date');
+  const [target, company, branch] = await Promise.all([
+    prisma.user.findFirst({ where: { id: userId, isActive: true }, select: { id: true } }),
+    prisma.company.findFirst({ where: { id: companyId, isActive: true }, select: { id: true } }),
+    branchId ? prisma.branch.findFirst({ where: { id: branchId, companyId, isActive: true, deletedAt: null }, select: { id: true } }) : null,
+  ]);
+  if (!target) throw ApiError.notFound('Active user not found');
+  if (!company) throw ApiError.notFound('Active company not found');
+  if (branchId && !branch) throw ApiError.badRequest('The selected branch does not belong to that company');
+  const data = { userId, companyId, branchId: branchId || null, canLoad: !!canLoad, canOffload: !!canOffload, effectiveFrom: starts, effectiveTo: ends, reason: String(reason).trim(), grantedById: req.user.id };
+  const row = await prisma.$transaction(async (tx) => {
+    const created = await tx.fleetAccessDelegation.create({ data });
+    await tx.fleetAccessDelegationHistory.create({ data: { delegationId: created.id, action: 'GRANTED', actorId: req.user.id, reason: created.reason, snapshot: { ...data, effectiveFrom: starts.toISOString(), effectiveTo: ends.toISOString() } } });
+    return created;
+  });
+  await logActivity({ userId: req.user.id, action: 'GRANT', entity: 'FleetAccessDelegation', entityId: row.id, metadata: { userId, companyId, branchId, canLoad, canOffload, effectiveFrom: starts, effectiveTo: ends }, ipAddress: req.ip });
+  res.status(201).json({ success: true, data: { ...row, status: delegationStatus(row) } });
+});
+
+export const revokeDelegation = asyncHandler(async (req, res) => {
+  const current = await prisma.fleetAccessDelegation.findUnique({ where: { id: req.params.id } });
+  if (!current) throw ApiError.notFound('Delegated access not found');
+  if (current.revokedAt) throw ApiError.badRequest('This delegated access is already revoked');
+  const reason = String(req.body?.reason || '').trim();
+  if (!reason) throw ApiError.badRequest('Revocation reason is required');
+  const revokedAt = new Date();
+  const row = await prisma.$transaction(async (tx) => {
+    const updated = await tx.fleetAccessDelegation.update({ where: { id: current.id }, data: { revokedAt, revokedById: req.user.id, revocationReason: reason } });
+    await tx.fleetAccessDelegationHistory.create({ data: { delegationId: current.id, action: 'REVOKED', actorId: req.user.id, reason, snapshot: { revokedAt: revokedAt.toISOString(), previousExpiry: current.effectiveTo.toISOString() } } });
+    return updated;
+  });
+  await logActivity({ userId: req.user.id, action: 'REVOKE', entity: 'FleetAccessDelegation', entityId: row.id, metadata: { reason }, ipAddress: req.ip });
+  res.json({ success: true, data: { ...row, status: 'REVOKED' } });
+});
+
+// Preview uses the same effective role bundle and active grants as production
+// authorization, then translates those keys into understandable UI and row scope.
+export const simulatePermissions = asyncHandler(async (req, res) => {
+  const { userId, role, companyId = null, branchId = null } = req.body || {};
+  if (!userId) throw ApiError.badRequest('userId is required');
+  const user = await prisma.user.findUnique({ where: { id: userId }, select: { id: true, firstName: true, lastName: true, email: true, role: true, companyId: true } });
+  if (!user) throw ApiError.notFound('User not found');
+  const proposedRole = role || user.role;
+  const [roleKeys, grants, delegations] = await Promise.all([
+    proposedRole === 'SUPER_ADMIN' ? Array.from(FLEET_PERMISSION_KEYS) : effectiveRoleBundle(proposedRole).catch(() => []),
+    prisma.fleetAccessGrant.findMany({ where: { userId, isActive: true, effectiveFrom: { lte: new Date() }, OR: [{ effectiveTo: null }, { effectiveTo: { gte: new Date() } }] } }),
+    prisma.fleetAccessDelegation.findMany({ where: { userId, revokedAt: null, effectiveFrom: { lte: new Date() }, effectiveTo: { gte: new Date() } } }),
+  ]);
+  const keys = new Set(roleKeys);
+  for (const grant of grants) if (!companyId || grant.companyId == null || grant.companyId === companyId) keys.add(grant.permission);
+  for (const delegation of delegations) {
+    if (companyId && delegation.companyId !== companyId) continue;
+    if (branchId && delegation.branchId && delegation.branchId !== branchId) continue;
+    if (delegation.canLoad) keys.add('fleet.cargo.loading.all');
+    if (delegation.canOffload) keys.add('fleet.cargo.offloading.all');
+  }
+  const permissions = FLEET_PERMISSIONS.filter((item) => keys.has(item.key));
+  const moduleGroups = [...new Set(permissions.map((item) => item.category))];
+  const groupWide = proposedRole === 'SUPER_ADMIN' || grants.some((grant) => grant.companyId == null);
+  const allCompanyRows = !companyId && groupWide ? await prisma.company.findMany({ where: { isActive: true, deletedAt: null }, select: { id: true } }) : [];
+  const scopedCompanyIds = companyId ? [companyId] : [...new Set([
+    user.companyId, ...allCompanyRows.map((company) => company.id), ...grants.map((g) => g.companyId), ...delegations.map((d) => d.companyId),
+  ].filter(Boolean))];
+  const rowScope = { companyId: { in: scopedCompanyIds.length ? scopedCompanyIds : ['__none__'] }, ...(branchId ? { branchId } : {}) };
+  const [companies, branches, truckCount, truckSamples, tripCount, cargoCount] = await Promise.all([
+    prisma.company.findMany({ where: { id: { in: scopedCompanyIds } }, select: { id: true, name: true } }),
+    prisma.branch.findMany({ where: { companyId: { in: scopedCompanyIds.length ? scopedCompanyIds : ['__none__'] }, ...(branchId ? { id: branchId } : {}), isActive: true, deletedAt: null }, select: { id: true, name: true, companyId: true } }),
+    prisma.vehicle.count({ where: { companyId: rowScope.companyId, deletedAt: null, isActive: true } }),
+    prisma.vehicle.findMany({ where: { companyId: rowScope.companyId, deletedAt: null, isActive: true }, select: { id: true, registrationNumber: true, status: true, companyId: true }, orderBy: { registrationNumber: 'asc' }, take: 8 }),
+    keys.has('fleet.trip.view') ? prisma.trip.count({ where: { ...rowScope, deletedAt: null } }) : 0,
+    [...keys].some((key) => key.startsWith('fleet.cargo.')) ? prisma.trip.count({ where: { ...rowScope, tripKind: 'CARGO_MOVEMENT', deletedAt: null } }) : 0,
+  ]);
+  res.json({ success: true, data: {
+    user, proposedRole, permissions, modules: moduleGroups,
+    buttons: permissions.filter((p) => !p.key.endsWith('.view') && !p.key.endsWith('.all')).map((p) => ({ key: p.key, label: p.description, module: p.category })),
+    scope: { companies, branches, trucks: { count: keys.has('fleet.vehicle.view') || keys.has('fleet.myfleet.view') ? truckCount : 0, samples: keys.has('fleet.vehicle.view') || keys.has('fleet.myfleet.view') ? truckSamples : [] }, records: { trips: tripCount, cargoMovements: cargoCount } },
+    activeDelegations: delegations.map((d) => ({ ...d, status: delegationStatus(d) })),
+  } });
 });
 
 export const getConfiguration = asyncHandler(async (req, res) => {

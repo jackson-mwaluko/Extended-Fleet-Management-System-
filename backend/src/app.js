@@ -5,6 +5,7 @@ import compression from 'compression';
 import cookieParser from 'cookie-parser';
 import rateLimit from 'express-rate-limit';
 import pinoHttp from 'pino-http';
+import { randomUUID } from 'node:crypto';
 
 import { env } from './config/env.js';
 import logger from './config/logger.js';
@@ -83,7 +84,10 @@ app.use(
       'Content-Type',
       'Authorization',
       'X-Acting-Company',
+      'X-Request-ID',
     ],
+
+    exposedHeaders: ['X-Request-ID'],
 
     methods: [
       'GET',
@@ -137,6 +141,13 @@ app.get('/', (_req, res) => {
 app.use(
   pinoHttp({
     logger,
+
+    genReqId: (req, res) => {
+      const supplied = String(req.headers['x-request-id'] || '').trim();
+      const requestId = supplied && /^[a-zA-Z0-9._:-]{8,128}$/.test(supplied) ? supplied : randomUUID();
+      res.setHeader('X-Request-ID', requestId);
+      return requestId;
+    },
 
     autoLogging: {
       ignore: (req) =>

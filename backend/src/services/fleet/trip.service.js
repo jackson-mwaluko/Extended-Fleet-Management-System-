@@ -5,6 +5,7 @@ import { nextTripNumber } from './reference.js';
 import { evaluateTripCompliance, describeComplianceIssue } from './compliance.service.js';
 import { operationalCoordinatorIdForVehicle } from './responsibility.service.js';
 import { assertJourneyReady } from '../connectedOperations.service.js';
+import { detectTripRisks, riskReviewReason } from './tripRisk.service.js';
 
 // Allowed status transitions for the trip lifecycle. Keeps the workflow honest
 // and prevents illegal jumps.
@@ -167,6 +168,10 @@ export async function createTrip(data, actor) {
     if (!bundle.coordinator) throw ApiError.badRequest(`Truck ${bundle.vehicle.registrationNumber} has no Transport Coordinator. Assign a TC first.`);
     resolved = { ...resolved, driverId: bundle.driver.id, trailerId: bundle.trailer.id, coordinatorId: bundle.coordinator.id };
   }
+  const riskCheck = await detectTripRisks({ ...resolved, status: 'DRAFT' });
+  if (riskCheck.blocking.length) {
+    throw ApiError.conflict(`Trip risk detected: ${riskCheck.blocking.map((item) => item.message).join('; ')}`, { risks: riskCheck.risks });
+  }
   await assertAssignmentAvailability({
     companyId: resolved.companyId,
     driverId: resolved.driverId || null,
@@ -222,7 +227,10 @@ export async function createTrip(data, actor) {
       standardDistanceKm: resolved.standardDistanceKm ?? null, fuelAllocationLitres: resolved.fuelAllocationLitres ?? null,
       mileageAllowance: resolved.mileageAllowance ?? null, returnMileageAllowance: resolved.returnMileageAllowance ?? null,
       currency: resolved.currency || 'TZS', specialInstructions: resolved.specialInstructions || null,
-      priority: resolved.priority || 'NORMAL', status: 'DRAFT', createdById: actor.id, updatedById: actor.id,
+      priority: resolved.priority || 'NORMAL', status: 'DRAFT',
+      reviewRequired: riskCheck.warnings.length > 0,
+      reviewReason: riskReviewReason(riskCheck.warnings),
+      createdById: actor.id, updatedById: actor.id,
     },
   });
   await prisma.tripStatusHistory.create({ data: { tripId: trip.id, toStatus: 'DRAFT', changedById: actor.id } });

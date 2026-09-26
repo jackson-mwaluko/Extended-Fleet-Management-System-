@@ -63,6 +63,11 @@ router.post('/permissions/role-matrix/:role/sync', P('fleet.configuration.manage
 router.get('/grants', P('fleet.configuration.manage'), access.listGrants);
 router.post('/grants', P('fleet.configuration.manage'), access.createGrant);
 router.delete('/grants/:id', P('fleet.configuration.manage'), access.revokeGrant);
+router.get('/delegations', P('fleet.configuration.manage'), access.listDelegations);
+router.get('/delegations/branches', P('fleet.configuration.manage'), access.listDelegationBranches);
+router.post('/delegations', P('fleet.configuration.manage'), access.createDelegation);
+router.post('/delegations/:id/revoke', P('fleet.configuration.manage'), access.revokeDelegation);
+router.post('/permissions/simulate', P('fleet.configuration.manage'), access.simulatePermissions);
 router.get('/configuration', P('fleet.configuration.manage'), access.getConfiguration);
 router.put('/configuration', P('fleet.configuration.manage'), access.updateConfiguration);
 router.get('/configuration/global', P('fleet.configuration.manage'), access.getGlobalConfiguration);

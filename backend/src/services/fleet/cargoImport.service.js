@@ -716,6 +716,41 @@ export async function runCargoImport({
     progress('validating', index + 1, index + 1);
   }
 
+  // Detect conflicts inside the spreadsheet itself. Database checks cannot see
+  // a duplicate that exists only in another row of the same pending upload.
+  if (kind === 'loading') {
+    const byShipment = new Map();
+    const byTruck = new Map();
+    for (const item of preview.filter((entry) => entry.resolved)) {
+      const shipment = item.resolved.shipmentNumber;
+      if (shipment) {
+        if (!byShipment.has(shipment)) byShipment.set(shipment, []);
+        byShipment.get(shipment).push(item);
+      }
+      const vehicleId = item.resolved.vehicleId;
+      if (vehicleId) {
+        if (!byTruck.has(vehicleId)) byTruck.set(vehicleId, []);
+        byTruck.get(vehicleId).push(item);
+      }
+    }
+    for (const [shipment, matches] of byShipment) {
+      if (matches.length < 2) continue;
+      for (const item of matches) {
+        item.status = 'invalid'; item.include = false;
+        item.message = `Duplicate shipment number ${shipment} appears ${matches.length} times in this file`;
+      }
+    }
+    for (const matches of byTruck.values()) {
+      const drivers = new Set(matches.map((item) => item.resolved?.driverId).filter(Boolean));
+      if (matches.length < 2 || drivers.size < 2) continue;
+      for (const item of matches.filter((entry) => entry.include)) {
+        item.status = 'warning';
+        item.warnings = [...(item.warnings || []), 'Truck is assigned to different drivers within this import period'];
+        item.message = `${item.message} · Truck is assigned to different drivers within this import period`;
+      }
+    }
+  }
+
   const truckIndex = await buildTruckActivityIndex(companyId);
   annotateImportPreview(preview, kind, truckIndex);
 

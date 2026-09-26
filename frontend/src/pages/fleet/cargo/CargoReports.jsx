@@ -1,8 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  Alert, Box, Button, Card, Stack, Table, TableBody, TableCell, TableContainer, TableHead, TableRow, TextField, MenuItem, Typography, CircularProgress,
+  Alert, Box, Button, Card, Chip, Collapse, Divider, IconButton, Stack, Table, TableBody, TableCell, TableContainer, TableHead, TableRow, TextField, MenuItem, Typography, CircularProgress,
 } from '@mui/material';
 import DownloadIcon from '@mui/icons-material/FileDownloadOutlined';
+import KeyboardArrowDownIcon from '@mui/icons-material/KeyboardArrowDown';
+import KeyboardArrowRightIcon from '@mui/icons-material/KeyboardArrowRight';
+import LocalShippingIcon from '@mui/icons-material/LocalShippingOutlined';
+import PersonIcon from '@mui/icons-material/PersonOutline';
 import { DataGrid, GridToolbarColumnsButton } from '@mui/x-data-grid';
 import { api, downloadFile } from '../../../api/client.js';
 import { useToast } from '../../../context/ToastContext.jsx';
@@ -19,6 +23,56 @@ const DEFAULT_LOADING_COLUMNS = {
 
 function LoadingColumnsToolbar() {
   return <Box sx={{ px: 1, py: 0.5 }}><GridToolbarColumnsButton /></Box>;
+}
+
+const metricCardSx = { flex: '1 1 170px', p: 1.5, borderRadius: 2.5, bgcolor: 'background.paper', border: '1px solid', borderColor: 'divider' };
+
+function RepeatTruckRow({ row }) {
+  const [open, setOpen] = useState(false);
+  const trips = row.tripDetails || [];
+  return <>
+    <TableRow hover onClick={() => setOpen((value) => !value)} sx={{ cursor: 'pointer', '& > *': { borderBottom: open ? 0 : undefined } }}>
+      <TableCell padding="checkbox"><IconButton size="small" aria-label={open ? 'Collapse truck details' : 'Expand truck details'}>{open ? <KeyboardArrowDownIcon /> : <KeyboardArrowRightIcon />}</IconButton></TableCell>
+      <TableCell>
+        <Stack direction="row" spacing={1} alignItems="center"><LocalShippingIcon color="primary" fontSize="small" /><Typography fontWeight={900}>{row.truck}</Typography></Stack>
+        <Typography variant="caption" color="text.secondary">{row.period}</Typography>
+      </TableCell>
+      <TableCell sx={{ minWidth: 230 }}>
+        <Stack direction="row" gap={0.6} flexWrap="wrap">
+          {(row.clientBreakdown || []).map((client) => <Chip key={client.name} size="small" variant="outlined" color="primary" label={`${client.name} · ${client.trips} trip${client.trips === 1 ? '' : 's'}`} />)}
+        </Stack>
+      </TableCell>
+      <TableCell align="center"><Typography variant="h6" fontWeight={900}>{row.totalTrips}</Typography><Typography variant="caption" color="text.secondary">trip{row.totalTrips === 1 ? '' : 's'}</Typography></TableCell>
+      <TableCell><Stack direction="row" gap={0.6} flexWrap="wrap"><Chip size="small" color="success" label={`${row.loadCount} loads`} /><Chip size="small" color="info" variant="outlined" label={`${row.offloadCount} offloads`} /></Stack></TableCell>
+      <TableCell sx={{ minWidth: 190 }}><Stack direction="row" spacing={0.75} alignItems="center"><PersonIcon fontSize="small" color="action" /><Box><Typography variant="body2" fontWeight={800}>{row.driverCount || 0} driver{row.driverCount === 1 ? '' : 's'}</Typography><Typography variant="caption" color="text.secondary">{row.drivers}</Typography></Box></Stack></TableCell>
+      <TableCell>{row.pendingOffload ? <Chip size="small" color="warning" label={`${row.pendingOffload} awaiting offload`} /> : <Chip size="small" color="success" variant="outlined" label="Balanced" />}</TableCell>
+    </TableRow>
+    <TableRow>
+      <TableCell colSpan={7} sx={{ py: 0, bgcolor: 'action.hover' }}>
+        <Collapse in={open} timeout="auto" unmountOnExit>
+          <Box sx={{ p: { xs: 1.5, md: 2.5 } }}>
+            <Stack direction={{ xs: 'column', sm: 'row' }} justifyContent="space-between" gap={1} sx={{ mb: 1.5 }}>
+              <Box><Typography fontWeight={900}>Trips made by {row.truck}</Typography><Typography variant="body2" color="text.secondary">Driver, route, load/offload dates and tonnage for the selected period.</Typography></Box>
+              <Chip size="small" label={`${row.customerCount || 0} client${row.customerCount === 1 ? '' : 's'} · ${row.totalTrips} trips`} />
+            </Stack>
+            <Stack spacing={1.25}>
+              {trips.map((trip) => (
+                <Card key={trip.id} variant="outlined" sx={{ p: 1.5, borderRadius: 2.5 }}>
+                  <Stack direction={{ xs: 'column', lg: 'row' }} spacing={2} divider={<Divider orientation="vertical" flexItem />}>
+                    <Box sx={{ minWidth: 190 }}><Typography fontWeight={900}>{trip.shipmentNumber}</Typography><Typography variant="body2" color="primary.main" fontWeight={700}>{trip.client}</Typography>{trip.trailer && <Typography variant="caption" color="text.secondary">Trailer {trip.trailer}</Typography>}</Box>
+                    <Box sx={{ flex: 1, minWidth: 180 }}><Typography variant="caption" color="text.secondary">Route</Typography><Typography variant="body2" fontWeight={700}>{trip.route}</Typography></Box>
+                    <Box sx={{ minWidth: 210 }}><Typography variant="caption" color="text.secondary">Driver</Typography><Typography variant="body2" fontWeight={800}>{trip.driver?.name || 'Not assigned'}</Typography>{trip.driver && <Typography variant="caption" color="text.secondary" display="block">{[trip.driver.employeeNo, trip.driver.phone].filter(Boolean).join(' · ') || 'No contact details'}</Typography>}{trip.driver?.licenceNumber && <Typography variant="caption" color="text.secondary" display="block">Licence {trip.driver.licenceNumber}{trip.driver.licenceClass ? ` · Class ${trip.driver.licenceClass}` : ''}{trip.driver.licenceExpiry ? ` · expires ${trip.driver.licenceExpiry}` : ''}</Typography>}</Box>
+                    <Box sx={{ minWidth: 170 }}><Typography variant="caption" color="text.secondary">Movement</Typography><Typography variant="body2">Loaded: <b>{trip.loadingDate || 'Pending'}</b></Typography><Typography variant="body2">Offloaded: <b>{trip.offloadingDate || 'Pending'}</b></Typography><Typography variant="caption" color="text.secondary">{trip.loadedTonnes ?? '—'} t loaded · {trip.offloadedTonnes ?? '—'} t offloaded</Typography></Box>
+                    <Box sx={{ minWidth: 115 }}><CargoStatusChip status={trip.status} /></Box>
+                  </Stack>
+                </Card>
+              ))}
+            </Stack>
+          </Box>
+        </Collapse>
+      </TableCell>
+    </TableRow>
+  </>;
 }
 
 const DEFAULT_OFFLOADING_COLUMNS = {
@@ -48,7 +102,7 @@ const REPORT_CONFIG = {
   '/fleet/cargo/reports/repeat-trucks': {
     kind: 'repeat-trucks',
     defaultStatus: '',
-    subtitle: 'Trucks loaded or offloaded 2+ times in the selected month/range, with customers and trip detail.',
+    subtitle: 'Trucks loaded or offloaded 2+ times in the selected period. Click a truck to inspect its trips, routes and drivers.',
     showShipments: false,
   },
 };
@@ -173,7 +227,7 @@ export default function CargoReports({ pathname }) {
             )}
             <Button variant="outlined" sx={btnSx} onClick={loadPreview} disabled={loadingPreview}>Refresh</Button>
             {loadingPreview && <CircularProgress size={22} />}
-            {!loadingPreview && preview && (
+            {!loadingPreview && preview && cfg.kind !== 'repeat-trucks' && (
               <Typography variant="body2" color="text.secondary">
                 {preview.total} record{preview.total === 1 ? '' : 's'}
                 {preview.summary && Object.keys(preview.summary).length > 0 && (
@@ -189,25 +243,32 @@ export default function CargoReports({ pathname }) {
         </Stack>
       </Card>
 
+      {cfg.kind === 'repeat-trucks' && preview && !loadingPreview && (
+        <Stack direction="row" gap={1.25} flexWrap="wrap" sx={{ mb: 2 }}>
+          <Box sx={metricCardSx}><Typography variant="caption" color="text.secondary">Repeat trucks</Typography><Typography variant="h5" fontWeight={900}>{preview.summary?.['Repeat trucks'] ?? preview.total ?? 0}</Typography></Box>
+          <Box sx={metricCardSx}><Typography variant="caption" color="text.secondary">Trips in period</Typography><Typography variant="h5" fontWeight={900}>{preview.summary?.['Trips in period'] ?? 0}</Typography></Box>
+          <Box sx={metricCardSx}><Typography variant="caption" color="text.secondary">Clients served</Typography><Typography variant="h5" fontWeight={900}>{preview.summary?.['Clients served'] ?? 0}</Typography></Box>
+          <Box sx={{ ...metricCardSx, borderColor: (preview.summary?.['Awaiting offload'] || 0) ? 'warning.main' : 'divider' }}><Typography variant="caption" color="text.secondary">Awaiting offload</Typography><Typography variant="h5" fontWeight={900} color={(preview.summary?.['Awaiting offload'] || 0) ? 'warning.main' : 'success.main'}>{preview.summary?.['Awaiting offload'] ?? 0}</Typography></Box>
+        </Stack>
+      )}
+
       {cfg.kind === 'repeat-trucks' && preview?.rows?.length > 0 && (
         <Card sx={{ ...softCard, mb: 2 }}>
           <TableContainer>
-            <Table size="small">
+            <Table size="small" sx={{ minWidth: 1120 }}>
               <TableHead>
                 <TableRow>
-                  {preview.columns?.map((c) => <TableCell key={c.key}>{c.header}</TableCell>)}
+                  <TableCell padding="checkbox" />
+                  <TableCell>Truck / period</TableCell>
+                  <TableCell>Clients in period</TableCell>
+                  <TableCell align="center">Trips</TableCell>
+                  <TableCell>Activity</TableCell>
+                  <TableCell>Drivers</TableCell>
+                  <TableCell>Offload position</TableCell>
                 </TableRow>
               </TableHead>
               <TableBody>
-                {preview.rows.slice(0, 50).map((row, i) => (
-                  <TableRow key={i}>
-                    {preview.columns?.map((c) => (
-                      <TableCell key={c.key} sx={c.key === 'trips' ? { maxWidth: 360, whiteSpace: 'normal' } : undefined}>
-                        {row[c.key] ?? '—'}
-                      </TableCell>
-                    ))}
-                  </TableRow>
-                ))}
+                {preview.rows.slice(0, 50).map((row, i) => <RepeatTruckRow key={row.id || `${row.truck}-${i}`} row={row} />)}
               </TableBody>
             </Table>
           </TableContainer>

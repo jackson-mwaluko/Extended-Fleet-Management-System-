@@ -9,6 +9,13 @@ const options = {
     paths: [
       'req.headers.authorization',
       'req.headers.cookie',
+      'req.body.password',
+      'req.body.currentPassword',
+      'req.body.newPassword',
+      'req.body.token',
+      'req.body.accessToken',
+      'req.body.refreshToken',
+      'req.body.secret',
       '*.password',
       '*.passwordHash',
       '*.token',

@@ -7,7 +7,7 @@ import { driverCargoMetrics } from '../../services/fleet/driverCargoMetrics.js';
 export const listDriverCargoRecords = asyncHandler(async (req, res) => {
   const stage = req.query.stage;
   if (!['loading', 'offloading'].includes(stage)) throw ApiError.badRequest('Choose loading or offloading');
-  const scope = await fleetPermissionScopeWhere(req.user, `fleet.cargo.${stage}.all`, req.actingCompanyId);
+  const scope = await fleetPermissionScopeWhere(req.user, `fleet.cargo.${stage}.all`, req.actingCompanyId, 'companyId', 'branchId');
   const page = Math.max(1, Math.floor(Number(req.query.page) || 1));
   const limit = 25;
   const relation = stage === 'loading' ? 'loadingRecords' : 'offloadingRecords';

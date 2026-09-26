@@ -27,6 +27,19 @@ const activeGrantWhere = (userId, permission) => ({
   OR: [{ effectiveTo: null }, { effectiveTo: { gte: now() } }],
 });
 
+const delegationCapability = (permission) => permission === 'fleet.cargo.loading.all'
+  ? 'canLoad'
+  : permission === 'fleet.cargo.offloading.all' ? 'canOffload' : null;
+
+const activeDelegationWhere = (userId, permission) => {
+  const capability = delegationCapability(permission);
+  if (!capability) return null;
+  return {
+    userId, [capability]: true, revokedAt: null,
+    effectiveFrom: { lte: now() }, effectiveTo: { gte: now() },
+  };
+};
+
 export async function hasFleetPermission(user, permission, companyId = null) {
   if (!user || !isFleetPermission(permission)) return false;
   if (isSuper(user)) return true;
@@ -45,9 +58,14 @@ export async function hasFleetPermission(user, permission, companyId = null) {
     where: { ...activeGrantWhere(user.id, permission), permission: { in: equivalents } },
     select: { companyId: true },
   });
-  if (!grants.length) return false;
+  const delegationWhere = activeDelegationWhere(user.id, permission);
+  const delegations = delegationWhere ? await prisma.fleetAccessDelegation.findMany({
+    where: delegationWhere, select: { companyId: true },
+  }) : [];
+  if (!grants.length && !delegations.length) return false;
   if (companyId == null) return true;
-  return grants.some((g) => g.companyId == null || g.companyId === companyId);
+  return grants.some((g) => g.companyId == null || g.companyId === companyId)
+    || delegations.some((g) => g.companyId === companyId);
 }
 
 export async function fleetPermissionsForUser(user, companyId = null) {
@@ -57,8 +75,14 @@ export async function fleetPermissionsForUser(user, companyId = null) {
     where: { userId: user.id, isActive: true, effectiveFrom: { lte: now() }, OR: [{ effectiveTo: null }, { effectiveTo: { gte: now() } }] },
     select: { permission: true, companyId: true },
   });
+  const delegations = await prisma.fleetAccessDelegation.findMany({
+    where: { userId: user.id, revokedAt: null, effectiveFrom: { lte: now() }, effectiveTo: { gte: now() }, ...(companyId ? { companyId } : {}) },
+    select: { canLoad: true, canOffload: true },
+  });
   const keys = new Set(await mandatoryEffectivePermissionsForRole(user.role));
   for (const g of grants) if (companyId == null || g.companyId == null || g.companyId === companyId) keys.add(g.permission);
+  if (delegations.some((d) => d.canLoad)) keys.add('fleet.cargo.loading.all');
+  if (delegations.some((d) => d.canOffload)) keys.add('fleet.cargo.offloading.all');
   if (LEGACY_CARGO_MANAGER_ROLES.has(user.role)) {
     if (keys.has('fleet.cargo.load')) keys.add('fleet.cargo.loading.all');
     if (keys.has('fleet.cargo.offload')) keys.add('fleet.cargo.offloading.all');
@@ -75,6 +99,11 @@ export async function accessibleFleetCompanyIds(user) {
   });
   if (grants.some((g) => g.companyId == null)) return 'ALL';
   const ids = new Set(grants.map((g) => g.companyId).filter(Boolean));
+  const delegations = await prisma.fleetAccessDelegation.findMany({
+    where: { userId: user.id, revokedAt: null, effectiveFrom: { lte: now() }, effectiveTo: { gte: now() } },
+    select: { companyId: true },
+  });
+  for (const delegation of delegations) ids.add(delegation.companyId);
 
   // Mandatory self-service Fleet roles must at least be able to reach their own
   // company even if the account was created before FleetAccessGrant existed.
@@ -117,7 +146,7 @@ export async function fleetScopeWhere(user, actingCompanyId = null, field = 'com
 // Prisma where-fragment for the companies on which one particular permission
 // is effective. This is intentionally narrower than fleetScopeWhere: a user may
 // have unrelated Fleet access in company B but a loading duty only in company A.
-export async function fleetPermissionScopeWhere(user, permission, actingCompanyId = null, field = 'companyId') {
+export async function fleetPermissionScopeWhere(user, permission, actingCompanyId = null, field = 'companyId', branchField = null) {
   if (!user || !isFleetPermission(permission)) return { [field]: '__none__' };
   if (isSuper(user) || (await mandatoryFor(user)).has(permission)) {
     return fleetScopeWhere(user, actingCompanyId, field);
@@ -127,19 +156,34 @@ export async function fleetPermissionScopeWhere(user, permission, actingCompanyI
     where: { ...activeGrantWhere(user.id, permission), permission: { in: equivalentPermissions(user, permission) } },
     select: { companyId: true },
   });
-  if (!grants.length) return { [field]: '__none__' };
+  const delegationWhere = activeDelegationWhere(user.id, permission);
+  const delegations = delegationWhere ? await prisma.fleetAccessDelegation.findMany({
+    where: delegationWhere, select: { companyId: true, branchId: true },
+  }) : [];
+  if (!grants.length && !delegations.length) return { [field]: '__none__' };
 
   const groupWide = grants.some((grant) => grant.companyId == null);
   if (actingCompanyId) {
-    const allowed = groupWide || grants.some((grant) => grant.companyId === actingCompanyId);
-    return { [field]: allowed ? actingCompanyId : '__none__' };
+    if (groupWide || grants.some((grant) => grant.companyId === actingCompanyId)) return { [field]: actingCompanyId };
+    const scoped = delegations.filter((d) => d.companyId === actingCompanyId);
+    if (!scoped.length) return { [field]: '__none__' };
+    if (!branchField || scoped.some((d) => !d.branchId)) return { [field]: actingCompanyId };
+    return { AND: [{ [field]: actingCompanyId }, { [branchField]: { in: [...new Set(scoped.map((d) => d.branchId))] } }] };
   }
   if (groupWide) {
     const active = await activeCompanyIds();
     return { [field]: active.length ? { in: active } : '__none__' };
   }
-  const ids = [...new Set(grants.map((grant) => grant.companyId).filter(Boolean))];
-  return { [field]: ids.length ? { in: ids } : '__none__' };
+  const companyWideIds = new Set(grants.map((grant) => grant.companyId).filter(Boolean));
+  for (const d of delegations) if (!d.branchId || !branchField) companyWideIds.add(d.companyId);
+  const branchScoped = delegations.filter((d) => d.branchId && branchField && !companyWideIds.has(d.companyId));
+  const alternatives = [];
+  if (companyWideIds.size) alternatives.push({ [field]: { in: [...companyWideIds] } });
+  for (const companyId of new Set(branchScoped.map((d) => d.companyId))) {
+    alternatives.push({ AND: [{ [field]: companyId }, { [branchField]: { in: branchScoped.filter((d) => d.companyId === companyId).map((d) => d.branchId) } }] });
+  }
+  if (!alternatives.length) return { [field]: '__none__' };
+  return alternatives.length === 1 ? alternatives[0] : { OR: alternatives };
 }
 
 export async function canAccessFleetCompany(user, companyId) {

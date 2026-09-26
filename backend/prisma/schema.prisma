@@ -5445,6 +5445,47 @@ model FleetAccessGrant {
   @@index([permission])
 }
 
+// Time-bound, auditable cargo duties. These are deliberately separate from
+// permanent FleetAccessGrant rows so an expiring loading/offloading assignment
+// can never shorten or revoke a person's normal role access.
+model FleetAccessDelegation {
+  id               String   @id @default(cuid())
+  userId           String
+  companyId        String
+  branchId         String?
+  canLoad          Boolean  @default(false)
+  canOffload       Boolean  @default(false)
+  reason           String
+  effectiveFrom    DateTime
+  effectiveTo      DateTime
+  grantedById      String
+  revokedById      String?
+  revokedAt        DateTime?
+  revocationReason String?
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+
+  history FleetAccessDelegationHistory[]
+
+  @@index([userId, effectiveFrom, effectiveTo])
+  @@index([companyId, branchId, effectiveTo])
+  @@index([revokedAt])
+}
+
+model FleetAccessDelegationHistory {
+  id           String   @id @default(cuid())
+  delegationId String
+  delegation   FleetAccessDelegation @relation(fields: [delegationId], references: [id], onDelete: Cascade)
+  action       String // GRANTED | UPDATED | REVOKED
+  actorId      String
+  reason       String?
+  snapshot     Json?
+  createdAt    DateTime @default(now())
+
+  @@index([delegationId, createdAt])
+  @@index([actorId])
+}
+
 // Remembers which named FLEET_ROLE_BUNDLES bundle a user was assigned via
 // Fleet Access (Settings > Fleet Access), separately from the individual
 // FleetAccessGrant rows that assignment expanded into. Without this, editing

@@ -9,6 +9,7 @@ import {
   assertDateNotFuture, assertDateOnOrAfter,
 } from './cargoMoney.js';
 import { normalizeMasterText } from './cargoNormalize.js';
+import { detectTripRisks, riskReviewReason } from './tripRisk.service.js';
 
 export const CARGO_KIND = 'CARGO_MOVEMENT';
 export const CARGO_RECORD_SOURCE = 'CARGO_MOVEMENT';
@@ -119,6 +120,11 @@ export async function allocateCargoTrip(payload, actor, { canOverrideRate = fals
     throw ApiError.badRequest('Container number must be empty for loose cargo');
   }
 
+  const riskCheck = await detectTripRisks({ ...payload, companyId, allocationDate, status: 'ALLOCATED' });
+  if (riskCheck.blocking.length) {
+    throw ApiError.conflict(`Shipment risk detected: ${riskCheck.blocking.map((item) => item.message).join('; ')}`, { risks: riskCheck.risks });
+  }
+
   const settings = await getFleetCargoSettings(companyId);
   const [number, shipmentNumber] = await Promise.all([
     nextTripNumber(),
@@ -190,6 +196,8 @@ export async function allocateCargoTrip(payload, actor, { canOverrideRate = fals
         subContractor: normalizeMasterText(payload.subContractor),
         comment: payload.comment || null,
         allocationDate,
+        reviewRequired: riskCheck.warnings.length > 0,
+        reviewReason: riskReviewReason(riskCheck.warnings),
         createdById: actor.id,
         updatedById: actor.id,
       },

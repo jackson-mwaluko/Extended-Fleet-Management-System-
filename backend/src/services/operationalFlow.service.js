@@ -2,7 +2,7 @@ import crypto from 'node:crypto';
 import prisma from '../config/prisma.js';
 import { notify } from './notification.service.js';
 import { accessibleCompanyIds, activeCompanyIds } from '../utils/companyScope.js';
-import { accessibleFleetCompanyIds, fleetPermissionsForUser } from '../utils/fleetAccess.js';
+import { accessibleFleetCompanyIds, fleetPermissionsForUser, fleetPermissionScopeWhere } from '../utils/fleetAccess.js';
 import { coordinatorEmployeeForUser, activeTemporaryAssignmentsForCoordinator, activeTemporaryAssignmentForVehicle } from './fleet/responsibility.service.js';
 import { getMyDesk, getControlTower, getOperationsIntelligence, getOperationalReadiness } from './connectedOperations.service.js';
 import { buildComplianceAssetRows } from './fleet/compliance.service.js';
@@ -68,7 +68,7 @@ async function moduleAccess(user) {
     'fleet.trip.', 'fleet.fuel.', 'fleet.myfleet.', 'fleet.handover.',
     'fleet.vehicle.operational.', 'fleet.coordinator.', 'fleet.driver.assign',
     'fleet.driver.operational.', 'fleet.tracking.verify', 'fleet.mileage.',
-    'fleet.expense.', 'fleet.earning.'
+    'fleet.expense.', 'fleet.earning.', 'fleet.cargo.'
   ];
   if (grants.some(p => fleetResponsibilityPrefixes.some(prefix => p.startsWith(prefix)))) modules.add('FLEET');
   return { modules, grants };
@@ -360,6 +360,25 @@ async function crossModuleActionItems(user, actingCompanyId = null) {
     for (const t of tickets) items.push({ id:`ict-task:${t.id}`, module:'ICT', severity:['CRITICAL','HIGH'].includes(t.priority)?'CRITICAL':'ACTION_REQUIRED', title:`${t.ticketNo} · ${t.subject}`, detail:t.assigneeId?'Assigned ICT issue':'Unassigned ICT issue — take ownership', link:`/ict/issues/${t.id}`, at:t.updatedAt, suggestedAction:{label:t.assigneeId?'Diagnose / update requester':'Take ownership',owner:'ICT'} });
   }
 
+  const permissions = await fleetPermissionsForUser(user, actingCompanyId).catch(() => []);
+  const canManageSheq = ['SUPER_ADMIN','SHEQ_MANAGER','SHEQ_OFFICER'].includes(user.role);
+  const canManageWorkshop = permissions.some((p) => ['fleet.workshop.job.manage', 'fleet.workshop.release'].includes(p));
+  const canDecideCompliance = permissions.includes('fleet.compliance.insurance.decide');
+  const canLoad = permissions.includes('fleet.cargo.loading.all');
+  const canOffload = permissions.includes('fleet.cargo.offloading.all');
+  const [sheqCases, workshopJobs, complianceCases, loadingTrips, offloadingTrips] = await Promise.all([
+    canManageSheq ? prisma.serviceReport.findMany({ where: { companyId: { in: allowed }, status: { notIn: CLOSED_SHEQ }, OR: [{ assignedToId: user.id }, { assignedToId: null }] }, orderBy: { createdAt: 'asc' }, take: 40 }).catch(() => []) : [],
+    canManageWorkshop ? prisma.workshopJob.findMany({ where: { companyId: { in: allowed }, status: { notIn: CLOSED_WORKSHOP }, OR: [{ assignedToId: user.id }, { assignedToId: null }] }, orderBy: { createdAt: 'asc' }, take: 40 }).catch(() => []) : [],
+    canDecideCompliance ? prisma.serviceReport.findMany({ where: { companyId: { in: allowed }, workshopReviewStatus: 'PENDING_COMPLIANCE', status: { notIn: CLOSED_SHEQ } }, orderBy: { updatedAt: 'asc' }, take: 40 }).catch(() => []) : [],
+    canLoad ? fleetPermissionScopeWhere(user, 'fleet.cargo.loading.all', actingCompanyId, 'companyId', 'branchId').then((scope) => prisma.trip.findMany({ where: { AND: [scope, { tripKind: 'CARGO_MOVEMENT', deletedAt: null, status: 'ALLOCATED' }] }, orderBy: { allocationDate: 'asc' }, take: 40 })).catch(() => []) : [],
+    canOffload ? fleetPermissionScopeWhere(user, 'fleet.cargo.offloading.all', actingCompanyId, 'companyId', 'branchId').then((scope) => prisma.trip.findMany({ where: { AND: [scope, { tripKind: 'CARGO_MOVEMENT', deletedAt: null, status: { in: ['LOADED', 'IN_TRANSIT', 'OFFLOADED'] } }] }, orderBy: { expectedOffloadingAt: 'asc' }, take: 40 })).catch(() => []) : [],
+  ]);
+  for (const report of sheqCases) items.push({ id:`sheq-work:${report.id}`, module:'SHEQ', severity:report.severity === 'CRITICAL' ? 'CRITICAL' : 'ACTION_REQUIRED', title:`${report.reportNumber} · ${titleCase(report.status)}`, detail:report.description, link:`/sheq/cases/${report.id}`, at:report.updatedAt, dueAt:report.slaResolveBy, suggestedAction:{label:report.assignedToId ? 'Continue case review' : 'Acknowledge and assign',owner:'SHEQ'} });
+  for (const job of workshopJobs) items.push({ id:`workshop-work:${job.id}`, module:'WORKSHOP', severity:job.safetyCritical ? 'CRITICAL' : 'ACTION_REQUIRED', title:`${job.jobNumber} · ${titleCase(job.status)}`, detail:job.diagnosis || job.description || 'Workshop job requires action', link:'/workshop/issues', at:job.updatedAt, suggestedAction:{label:job.assignedToId ? 'Update workshop job' : 'Assign workshop owner',owner:'Workshop'} });
+  for (const report of complianceCases) items.push({ id:`compliance-work:${report.id}`, module:'COMPLIANCE', severity:'ACTION_REQUIRED', title:`Insurance / payer decision · ${report.reportNumber}`, detail:report.complianceNotes || report.description, link:`/sheq/cases/${report.id}`, at:report.updatedAt, dueAt:report.slaResolveBy, suggestedAction:{label:'Decide insurance or company responsibility',owner:'Compliance'} });
+  for (const trip of loadingTrips) items.push({ id:`cargo-load:${trip.id}`, module:'FLEET', severity:'ACTION_REQUIRED', title:`Load ${trip.shipmentNumber || trip.number}`, detail:`${trip.loadingPoint || trip.origin || 'Loading point'} → ${trip.offloadingPoint || trip.destination || 'Destination'}`, link:'/fleet/cargo/loading', at:trip.updatedAt, dueAt:trip.expectedLoadingAt || trip.allocationDate, suggestedAction:{label:'Record loading',owner:'Loading'} });
+  for (const trip of offloadingTrips) items.push({ id:`cargo-offload:${trip.id}`, module:'FLEET', severity:'ACTION_REQUIRED', title:`Offload ${trip.shipmentNumber || trip.number}`, detail:`${trip.loadingPoint || trip.origin || 'Origin'} → ${trip.offloadingPoint || trip.destination || 'Offloading point'}`, link:'/fleet/cargo/offloading', at:trip.updatedAt, dueAt:trip.expectedOffloadingAt || trip.expectedArrival, suggestedAction:{label:'Record offloading / POD',owner:'Offloading'} });
+
   return items;
 }
 
@@ -481,23 +500,24 @@ async function buildExceptionDesk({ user, actingCompanyId = null }) {
     changedSince(user, actingCompanyId, yesterday),
   ]);
   const openRequests = requests.filter(r => OPEN_ACTION_STATUSES.includes(r.status));
-  const requestItems = openRequests.map(r => ({ id:`request:${r.id}`, requestId:r.id, module:r.targetModule, severity:r.priority === 'CRITICAL' ? 'CRITICAL' : 'ACTION_REQUIRED', title:r.title, detail:r.description || r.reference, link:r.actionLink || '/my-desk', dueAt:r.dueAt, at:r.updatedAt, status:r.status, priority:r.priority, reference:r.reference, suggestedAction:suggestedAction(r) }));
+  const requestItems = openRequests.map(r => ({ id:`request:${r.id}`, requestId:r.id, module:r.targetModule, severity:r.priority === 'CRITICAL' ? 'CRITICAL' : 'ACTION_REQUIRED', title:r.title, detail:r.description || r.reference, link:r.actionLink || '/my-desk', dueAt:r.dueAt, overdue:!!r.dueAt && new Date(r.dueAt) < new Date(), at:r.updatedAt, status:r.status, priority:r.priority, reference:r.reference, suggestedAction:suggestedAction(r) }));
   const baseItems = (base.items||[]).filter(x => ['CRITICAL','ACTION_REQUIRED'].includes(String(x.severity || '').toUpperCase())).map(x => ({...x, suggestedAction:suggestedAction(x)}));
   const needsAction = [...requestItems.filter(x => ['OPEN','ACKNOWLEDGED','IN_PROGRESS','RETURNED','WAITING_SOURCE','COMPLETED'].includes(x.status)), ...crossModule, ...baseItems].reduce((acc,x)=>{
     const duplicate = acc.some(y => y.id===x.id || (y.link && x.link && y.link===x.link && y.title===x.title));
     if(!duplicate) acc.push(x); return acc;
   },[]).slice(0,80);
+  const overdue = needsAction.filter((item) => item.overdue || (item.dueAt && new Date(item.dueAt) < new Date())).map((item) => ({ ...item, overdue:true }));
   const { modules } = await moduleAccess(user);
   const blockedByMyDepartment = needsAction.filter(x => modules.has(String(x.module||'').toUpperCase()) && ['CRITICAL','ACTION_REQUIRED'].includes(x.severity)).slice(0,40);
   return {
     generatedAt:new Date().toISOString(),
     principle:'What requires my action, what is blocked because of me/my department, what is coming next, and what changed since yesterday?',
     summary:{
-      needsAction:needsAction.length, blockedByMyDepartment:blockedByMyDepartment.length, comingNext:comingNext.length,
+      needsAction:needsAction.length, overdue:overdue.length, blockedByMyDepartment:blockedByMyDepartment.length, comingNext:comingNext.length,
       today:comingNext.filter(x=>x.timeBucket==='TODAY').length, thisWeek:comingNext.filter(x=>x.timeBucket==='THIS_WEEK').length, comingSoon:comingNext.filter(x=>x.timeBucket==='COMING_SOON').length,
       changedSinceLastVisit:changedVisit.length, changedSinceYesterday:changedYesterday.length, quiet:needsAction.length===0
     },
-    needsAction, blockedByMyDepartment, comingNext,
+    needsAction, overdue, blockedByMyDepartment, comingNext,
     timeBuckets:{ today:comingNext.filter(x=>x.timeBucket==='TODAY'), thisWeek:comingNext.filter(x=>x.timeBucket==='THIS_WEEK'), comingSoon:comingNext.filter(x=>x.timeBucket==='COMING_SOON') },
     changedSinceLastVisit:changedVisit, changedSinceYesterday:changedYesterday,
     counts:{ ...(base.counts||{}), actionRequests:openRequests.length },

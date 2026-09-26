@@ -3,6 +3,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 vi.mock('../src/config/prisma.js', () => ({
   default: {
     fleetAccessGrant: { findMany: vi.fn() },
+    fleetAccessDelegation: { findMany: vi.fn() },
     qRCodeRecord: { findUnique: vi.fn(), findFirst: vi.fn(), create: vi.fn(), update: vi.fn() },
     vehicle: { findUnique: vi.fn(), update: vi.fn() },
     trailer: { findUnique: vi.fn() },
@@ -27,7 +28,7 @@ vi.mock('../src/config/prisma.js', () => ({
 }));
 
 import prisma from '../src/config/prisma.js';
-import { fleetScopeWhere, accessibleFleetCompanyIds, maskPhone, maskDoc } from '../src/utils/fleetAccess.js';
+import { fleetScopeWhere, fleetPermissionScopeWhere, accessibleFleetCompanyIds, maskPhone, maskDoc } from '../src/utils/fleetAccess.js';
 import { newQrToken } from '../src/services/fleet/reference.js';
 import { resolvePublic } from '../src/services/fleet/qr.service.js';
 import tripSvc from '../src/services/fleet/trip.service.js';
@@ -36,7 +37,7 @@ import safetySvc from '../src/services/fleet/safety.service.js';
 const superUser = { id: 'u-super', role: 'SUPER_ADMIN' };
 const plainUser = { id: 'u-1', role: 'ICT_ADMIN' };
 
-beforeEach(() => { vi.clearAllMocks(); });
+beforeEach(() => { vi.clearAllMocks(); prisma.fleetAccessDelegation.findMany.mockResolvedValue([]); });
 
 describe('fleet access isolation', () => {
   it('SUPER_ADMIN gets ALL companies', async () => {
@@ -61,6 +62,13 @@ describe('fleet access isolation', () => {
     // Acting as a company the user cannot access → falls back to allowed set, not the acting one.
     const where = await fleetScopeWhere(plainUser, 'c-B');
     expect(where).toEqual({ companyId: { in: ['c-A'] } });
+  });
+
+  it('limits a temporary loading duty to its delegated company and branch', async () => {
+    prisma.fleetAccessGrant.findMany.mockResolvedValue([]);
+    prisma.fleetAccessDelegation.findMany.mockResolvedValue([{ companyId: 'c-A', branchId: 'b-1' }]);
+    const where = await fleetPermissionScopeWhere(plainUser, 'fleet.cargo.loading.all', null, 'companyId', 'branchId');
+    expect(where).toEqual({ AND: [{ companyId: 'c-A' }, { branchId: { in: ['b-1'] } }] });
   });
 
   it('a group-level grant (companyId null) grants ALL', async () => {

@@ -21,7 +21,7 @@ it.each(['loading', 'offloading'])('scopes the %s register by cargo duty and ret
   const res = { json: vi.fn() }, next = vi.fn();
   await listDriverCargoRecords(req, res, next);
   expect(next).not.toHaveBeenCalled();
-  expect(fleetPermissionScopeWhere).toHaveBeenCalledWith(req.user, `fleet.cargo.${stage}.all`, 'c1');
+  expect(fleetPermissionScopeWhere).toHaveBeenCalledWith(req.user, `fleet.cargo.${stage}.all`, 'c1', 'companyId', 'branchId');
   expect(prisma.trip.findMany.mock.calls[0][0]).toMatchObject({ where: { companyId: { in: ['c1'] }, tripKind: 'DISPATCH', deletedAt: null, [`${stage}Records`]: { some: {} } }, skip: 25, take: 25 });
   expect(res.json.mock.calls[0][0].data[0]).toMatchObject({ truck: 'T123ABC', varianceTonnage: 0.6, variancePercent: 2, tatHours: 24 });
 });

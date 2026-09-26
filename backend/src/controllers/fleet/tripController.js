@@ -5,6 +5,7 @@ import { logActivity } from '../../utils/activity.js';
 import { notify } from '../../services/notification.service.js';
 import { fleetScopeWhere, canAccessFleetCompany, hasFleetPermission } from '../../utils/fleetAccess.js';
 import tripSvc from '../../services/fleet/trip.service.js';
+import { detectTripRisks, riskReviewReason } from '../../services/fleet/tripRisk.service.js';
 import safetySvc from '../../services/fleet/safety.service.js';
 import { resolveDriverProfileId } from '../../services/fleet/dailyUpdate.service.js';
 import { activeTemporaryAssignmentForVehicle, activeTemporaryAssignmentsForCoordinator, activeOutgoingAssignmentsForCoordinator, canCoordinatorOperateVehicle, canCoordinatorViewVehicle } from '../../services/fleet/responsibility.service.js';
@@ -345,6 +346,14 @@ export const updateTrip = asyncHandler(async (req, res) => {
   }
   for (const k of ['expectedDeparture', 'expectedLoadingAt', 'expectedBorderArrival', 'expectedBorderExit', 'expectedOffloadingAt', 'expectedArrival']) {
     if (k in b) data[k] = b[k] ? new Date(b[k]) : null;
+  }
+  const riskCheck = await detectTripRisks({ ...trip, ...data }, { excludeTripId: trip.id });
+  if (riskCheck.blocking.length) {
+    throw ApiError.conflict(`Trip risk detected: ${riskCheck.blocking.map((item) => item.message).join('; ')}`, { risks: riskCheck.risks });
+  }
+  if (riskCheck.warnings.length) {
+    data.reviewRequired = true;
+    data.reviewReason = riskReviewReason(riskCheck.warnings);
   }
   await tripSvc.assertAssignmentAvailability({
     companyId: trip.companyId,

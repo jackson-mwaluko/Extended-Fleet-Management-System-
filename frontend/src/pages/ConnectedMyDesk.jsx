@@ -138,6 +138,7 @@ export default function ConnectedMyDesk() {
   const create = async () => { try { await api.post('/operations/actions', { ...form, sourceModule: 'USER', dueAt: form.dueAt || null }, { _silent: true }); toast.success(L('Action request sent')); setRequestOpen(false); setForm({ targetModule: 'FLEET', priority: 'MEDIUM', title: '', description: '', dueAt: '' }); load() } catch (e) { toast.error(e.response?.data?.message || L('Could not request action')) } };
   const tabs = useMemo(() => [
     { label: L('Requires My Action'), icon: InboxIcon, items: data?.needsAction || [], empty: L('Nothing requires your action right now.') },
+    { label: L('Overdue'), icon: WarningIcon, items: data?.overdue || [], empty: L('You have no overdue work.') },
     { label: L('Blocked by My Department'), icon: WarningIcon, items: data?.blockedByMyDepartment || [], empty: L('Your department is not holding up any current operational item.') },
     { label: L('Coming Next'), icon: ScheduleIcon, items: data?.comingNext || [], empty: L('No important deadlines or milestones are coming up in the current 30-day horizon.') },
     { label: L('Changed Since Yesterday'), icon: HistoryIcon, items: (data?.changedSinceYesterday || []).map(x => ({ ...x, module: 'MS', severity: 'INFO', detail: x.detail, at: x.at })), empty: L('No material operational changes were recorded in the last 24 hours.') },
@@ -160,7 +161,7 @@ export default function ConnectedMyDesk() {
             <Stack direction="row" spacing={1.75} alignItems="center">
               <Box sx={{ width: 48, height: 48, borderRadius: 3, display: 'grid', placeItems: 'center', bgcolor: (t) => alpha(t.palette.common.white, 0.2), backdropFilter: 'blur(6px)' }}><DashboardIcon /></Box>
               <Box>
-                <Typography variant="h5" fontWeight={950} lineHeight={1.1} letterSpacing="-0.02em">{L('My Desk')}</Typography>
+                <Typography variant="h5" fontWeight={950} lineHeight={1.1} letterSpacing="-0.02em">{L('My Work')}</Typography>
                 <Typography variant="body2" sx={{ opacity: 0.88, mt: 0.25, maxWidth: 640 }}>{lang === 'sw' ? L('Exception-first operational workspace.') : (data?.principle || L('Exception-first operational workspace.'))}</Typography>
               </Box>
             </Stack>
@@ -182,10 +183,11 @@ export default function ConnectedMyDesk() {
       )}
 
       <Grid container spacing={2} sx={{ mb: 2.5 }}>
-        <Grid item xs={6} md={3}><SummaryCard label={L('Requires my action')} value={s.needsAction} icon={InboxIcon} color={s.needsAction ? 'warning' : 'success'} /></Grid>
-        <Grid item xs={6} md={3}><SummaryCard label={L('Blocked by my department')} value={s.blockedByMyDepartment} icon={WarningIcon} color={s.blockedByMyDepartment ? 'error' : 'success'} /></Grid>
-        <Grid item xs={6} md={3}><SummaryCard label={L('Coming next')} value={s.comingNext} icon={ScheduleIcon} color="info" /></Grid>
-        <Grid item xs={6} md={3}><SummaryCard label={L('Changed since yesterday')} value={s.changedSinceYesterday} icon={HistoryIcon} color="primary" /></Grid>
+        <Grid item xs={6} md><SummaryCard label={L('Requires my action')} value={s.needsAction} icon={InboxIcon} color={s.needsAction ? 'warning' : 'success'} /></Grid>
+        <Grid item xs={6} md><SummaryCard label={L('Overdue')} value={s.overdue} icon={WarningIcon} color={s.overdue ? 'error' : 'success'} /></Grid>
+        <Grid item xs={6} md><SummaryCard label={L('Blocked by my department')} value={s.blockedByMyDepartment} icon={WarningIcon} color={s.blockedByMyDepartment ? 'error' : 'success'} /></Grid>
+        <Grid item xs={6} md><SummaryCard label={L('Coming next')} value={s.comingNext} icon={ScheduleIcon} color="info" /></Grid>
+        <Grid item xs={6} md><SummaryCard label={L('Changed since yesterday')} value={s.changedSinceYesterday} icon={HistoryIcon} color="primary" /></Grid>
       </Grid>
 
       <Stack direction="row" spacing={1} flexWrap="wrap" alignItems="center" sx={{ mb: 2, gap: 0.7 }}>
@@ -201,7 +203,7 @@ export default function ConnectedMyDesk() {
         </Tabs>
       </Card>
 
-      <ListSection title={tabs[tab].label} subtitle={tab === 0 ? L('Only items that need attention are surfaced here. Open the source record, follow the suggested next action, or complete a cross-department request.') : tab === 1 ? L('This answers: “What is blocked because of me or my department?”') : tab === 2 ? L('Important milestones, expiries and release points before they become emergencies.') : L('A concise 24-hour operational change log.')} items={tabs[tab].items} empty={tabs[tab].empty} navigate={navigate} onTransition={transition} L={L} C={C} lang={lang} />
+      <ListSection title={tabs[tab].label} subtitle={tab === 0 ? L('Assigned SHEQ cases, Workshop jobs, compliance decisions, loading/offloading work and cross-team requests in one queue.') : tab === 1 ? L('Past-due actions that need immediate attention.') : tab === 2 ? L('This answers: “What is blocked because of me or my department?”') : tab === 3 ? L('Important milestones, expiries and release points before they become emergencies.') : L('A concise 24-hour operational change log.')} items={tabs[tab].items} empty={tabs[tab].empty} navigate={navigate} onTransition={transition} L={L} C={C} lang={lang} />
 
       <Dialog open={requestOpen} onClose={() => setRequestOpen(false)} fullWidth maxWidth="sm" PaperProps={{ sx: { borderRadius: 4 } }}>
         <DialogTitle sx={{ fontWeight: 900 }}>{L('Request Action from Another Team')}</DialogTitle>
