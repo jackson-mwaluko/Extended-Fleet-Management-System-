@@ -1,6 +1,6 @@
 import prisma from '../../config/prisma.js';
 import ApiError from '../../utils/ApiError.js';
-import { FLEET_ROLE_BUNDLES, FLEET_MANDATORY_ROLE_BUNDLES, isFleetPermission, hasFleetRoleBundle } from '../../config/fleetPermissions.js';
+import { FLEET_ROLE_BUNDLES, ROLE_MATRIX_BUNDLES, FLEET_MANDATORY_ROLE_BUNDLES, ROLE_MATRIX_PERMISSIONS, isFleetPermission, hasFleetRoleBundle } from '../../config/fleetPermissions.js';
 import { upsertFleetGrant, deactivateFleetGrant } from '../../utils/fleetGrant.js';
 import { resolveFleetCompanyTargetsForUser } from '../../utils/fleetCompanyScope.js';
 import { ALL_ROLES } from '../../middleware/rbac.js';
@@ -9,10 +9,17 @@ import { ALL_ROLES } from '../../middleware/rbac.js';
 // ever been edited in the Role Permission Matrix, otherwise the hardcoded
 // FLEET_ROLE_BUNDLES default. This is the single source of truth used both to
 // grant new users and to render the matrix.
-export async function effectiveRoleBundle(role) {
+export async function effectiveRoleBundle(role, includePlatform = false) {
   const rows = await prisma.fleetRolePermissionOverride.findMany({ where: { role }, select: { permission: true, enabled: true } });
-  if (!rows.length) return FLEET_ROLE_BUNDLES[role] || [];
-  return rows.filter((r) => r.enabled).map((r) => r.permission);
+  let permissions = rows.length ? rows.filter((r) => r.enabled).map((r) => r.permission) : (ROLE_MATRIX_BUNDLES[role] || []);
+  if (['GCEO', 'GCFO'].includes(role)) {
+    // Old executive snapshots predate cross-module and read-only cost keys.
+    // Introduce the new defaults, but preserve every explicit enable/disable.
+    const merged = new Set(ROLE_MATRIX_BUNDLES[role] || []);
+    for (const row of rows) { if (row.enabled) merged.add(row.permission); else merged.delete(row.permission); }
+    permissions = [...merged];
+  }
+  return includePlatform ? permissions : permissions.filter(isFleetPermission);
 }
 
 // The permission floor a "mandatory" role (TRANSPORT_COORDINATOR, DRIVER,
@@ -22,10 +29,7 @@ export async function effectiveRoleBundle(role) {
 // roles instead of being silently reinstated by the hardcoded default.
 export async function mandatoryEffectivePermissionsForRole(role) {
   if (!FLEET_MANDATORY_ROLE_BUNDLES.has(role)) return [];
-  const permissions = new Set(await effectiveRoleBundle(role));
-  // Executive oversight must always retain a read-only truck allocation view,
-  // even when an older Role Matrix snapshot predates this permission.
-  if (['GENERAL_MANAGER', 'GCEO', 'GCFO'].includes(role)) permissions.add('fleet.vehicle.view');
+  const permissions = new Set((await effectiveRoleBundle(role)).filter(isFleetPermission));
   return [...permissions];
 }
 
@@ -33,7 +37,7 @@ export async function roleMatrixSnapshot(roles) {
   const matrix = {};
   for (const role of roles) {
     // eslint-disable-next-line no-await-in-loop
-    matrix[role] = await effectiveRoleBundle(role);
+    matrix[role] = await effectiveRoleBundle(role, true);
   }
   return matrix;
 }
@@ -45,11 +49,12 @@ export async function roleMatrixSnapshot(roles) {
 // GRANT vs REVOKE distinctly instead of a generic "updated".
 export async function setRolePermission(role, permission, enabled, actorId) {
   if (!hasFleetRoleBundle(role)) throw ApiError.badRequest('This role has no Fleet permission bundle');
-  if (!isFleetPermission(permission)) throw ApiError.badRequest('Unknown permission');
+  const definition = ROLE_MATRIX_PERMISSIONS.find((p) => p.key === permission);
+  if (!definition || (definition.roles && !definition.roles.includes(role))) throw ApiError.badRequest('Unknown permission for this role');
 
   const existingCount = await prisma.fleetRolePermissionOverride.count({ where: { role } });
   if (existingCount === 0) {
-    const defaults = FLEET_ROLE_BUNDLES[role] || [];
+    const defaults = ROLE_MATRIX_BUNDLES[role] || [];
     if (defaults.length) {
       await prisma.fleetRolePermissionOverride.createMany({
         data: defaults.map((key) => ({ role, permission: key, enabled: true, updatedById: actorId })),
@@ -59,7 +64,7 @@ export async function setRolePermission(role, permission, enabled, actorId) {
   }
 
   const existingRow = await prisma.fleetRolePermissionOverride.findUnique({ where: { role_permission: { role, permission } } });
-  const previousEnabled = existingRow ? existingRow.enabled : (FLEET_ROLE_BUNDLES[role] || []).includes(permission);
+  const previousEnabled = existingRow ? existingRow.enabled : (ROLE_MATRIX_BUNDLES[role] || []).includes(permission);
 
   const row = await prisma.fleetRolePermissionOverride.upsert({
     where: { role_permission: { role, permission } },
@@ -74,12 +79,12 @@ export async function setRolePermission(role, permission, enabled, actorId) {
 // confirmation dialog before Sync is accepted) and the real sync below, so
 // they can never disagree.
 async function computeSyncPlan(role) {
-  const bundle = await effectiveRoleBundle(role);
+  const bundle = (await effectiveRoleBundle(role)).filter(isFleetPermission);
   const bundleSet = new Set(bundle);
 
   const overrideRows = await prisma.fleetRolePermissionOverride.findMany({ where: { role }, select: { permission: true } });
   const everKnown = new Set([...(FLEET_ROLE_BUNDLES[role] || []), ...overrideRows.map((r) => r.permission)]);
-  const toRevoke = Array.from(everKnown).filter((p) => !bundleSet.has(p));
+  const toRevoke = Array.from(everKnown).filter((p) => isFleetPermission(p) && !bundleSet.has(p));
   const toGrant = Array.from(bundleSet);
 
   // `role` may be a bundle name that isn't an actual Role enum value at all

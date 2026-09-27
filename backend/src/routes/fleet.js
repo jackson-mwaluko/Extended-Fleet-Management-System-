@@ -281,20 +281,20 @@ router.patch('/emergencies/:id', P('fleet.emergency.manage'), pub.updateEmergenc
 
 // ── Phase 2 ──────────────────────────────────────────────────────────────────
 // Fuel
-router.get('/fuel/requests', ANY('fleet.fuel.request', 'fleet.fuel.allocate', 'fleet.dashboard.view'), fuel.listFuelRequests);
+router.get('/fuel/requests', ANY('fleet.fuel.view', 'fleet.fuel.request', 'fleet.fuel.allocate', 'fleet.dashboard.view'), fuel.listFuelRequests);
 router.post('/fuel/requests', P('fleet.fuel.request'), fuel.createFuelRequest);
 router.post('/fuel/requests/:id/decide', ANY('fleet.fuel.allocate', 'fleet.fuel.approve', 'fleet.fuel.issue'), fuel.decideFuelRequest);
 router.post('/fuel/transactions', ANY('fleet.fuel.issue', 'fleet.fuel.reconcile'), fuel.createFuelTransaction);
-router.get('/fuel/variance', ANY('fleet.fuel.reconcile', 'fleet.report.view'), fuel.varianceReport);
+router.get('/fuel/variance', ANY('fleet.fuel.view', 'fleet.fuel.reconcile', 'fleet.report.view'), fuel.varianceReport);
 
 // Driver earnings (mileage + allowances)
-router.get('/earnings', ANY('fleet.mileage.review', 'fleet.mileage.approve', 'fleet.mileage.request', 'fleet.dashboard.view'), finance.listEarnings);
+router.get('/earnings', ANY('fleet.finance.view', 'fleet.mileage.review', 'fleet.mileage.approve', 'fleet.mileage.request', 'fleet.dashboard.view'), finance.listEarnings);
 router.post('/earnings', P('fleet.mileage.request'), finance.createEarning);
 router.post('/earnings/:id/transition', ANY('fleet.mileage.review', 'fleet.mileage.approve'), finance.transitionEarning);
 router.post('/earnings/:id/pay', P('fleet.mileage.approve'), finance.payEarning);
 
 // Trip expenses
-router.get('/expenses', ANY('fleet.expense.review', 'fleet.expense.approve', 'fleet.expense.submit', 'fleet.dashboard.view'), finance.listExpenses);
+router.get('/expenses', ANY('fleet.finance.view', 'fleet.expense.review', 'fleet.expense.approve', 'fleet.expense.submit', 'fleet.dashboard.view'), finance.listExpenses);
 router.post('/expenses', P('fleet.expense.submit'), finance.createExpense);
 router.post('/expenses/:id/transition', ANY('fleet.expense.review', 'fleet.expense.approve'), finance.transitionExpense);
 router.post('/expenses/:id/pay', P('fleet.expense.approve'), finance.payExpense);
@@ -319,7 +319,7 @@ router.post('/logbook', ANY('fleet.logbook.submit', 'fleet.logbook.verify', 'fle
 router.patch('/logbook/:id', ANY('fleet.logbook.verify', 'fleet.logbook.authorize'), logbook.updateLogbook);
 
 // Fines
-router.get('/fines', ANY('fleet.fine.manage', 'fleet.fine.create', 'fleet.fine.review', 'fleet.fine.approve', 'fleet.dashboard.view', 'fleet.trip.view'), finance.listFines);
+router.get('/fines', ANY('fleet.fine.view', 'fleet.fine.manage', 'fleet.fine.create', 'fleet.fine.review', 'fleet.fine.approve', 'fleet.dashboard.view', 'fleet.trip.view'), finance.listFines);
 router.post('/fines', ANY('fleet.fine.create', 'fleet.fine.manage'), finance.createFine);
 router.patch('/fines/:id', ANY('fleet.fine.manage', 'fleet.fine.review'), finance.updateFine);
 // Approval ladder: authenticated + role checks in the handler so the GM (who may
@@ -358,18 +358,18 @@ router.get('/compliance/export.docx', ANY('fleet.compliance.view', 'fleet.report
 router.get('/compliance/export.pdf', ANY('fleet.compliance.view', 'fleet.report.export'), compliance.exportPdf);
 
 // Workshop
-router.get('/workshop/issues', ANY('fleet.workshop.job.manage', 'fleet.workshop.issue.create', 'fleet.dashboard.view'), workshop.listIssues);
+router.get('/workshop/issues', ANY('fleet.workshop.view', 'fleet.workshop.job.manage', 'fleet.workshop.issue.create', 'fleet.dashboard.view'), workshop.listIssues);
 router.post('/workshop/issues', P('fleet.workshop.issue.create'), workshop.createIssue);
 router.post('/workshop/issues/:id/convert', P('fleet.workshop.job.manage'), workshop.convertIssue);
-router.get('/workshop/jobs', ANY('fleet.workshop.job.manage', 'fleet.dashboard.view'), workshop.listJobs);
+router.get('/workshop/jobs', ANY('fleet.workshop.view', 'fleet.workshop.job.manage', 'fleet.dashboard.view'), workshop.listJobs);
 router.post('/workshop/jobs', P('fleet.workshop.job.manage'), workshop.createJob);
 router.patch('/workshop/jobs/:id', P('fleet.workshop.job.manage'), workshop.updateJob);
 router.post('/workshop/jobs/:id/parts', P('fleet.workshop.job.manage'), workshop.addPart);
 router.post('/workshop/jobs/:id/release', P('fleet.workshop.release'), workshop.releaseJob);
-router.get('/workshop/catalog', ANY('fleet.workshop.issue.create', 'fleet.workshop.job.manage', 'fleet.driver.trip.update'), workshop.listWorkshopCatalog);
+router.get('/workshop/catalog', ANY('fleet.workshop.view', 'fleet.workshop.issue.create', 'fleet.workshop.job.manage', 'fleet.driver.trip.update'), workshop.listWorkshopCatalog);
 router.post('/workshop/catalog', P('fleet.workshop.job.manage'), workshop.createWorkshopCatalogItem);
 router.patch('/workshop/catalog/:id', P('fleet.workshop.job.manage'), workshop.adjustWorkshopCatalogItem);
-router.get('/workshop/stock-requests', ANY('fleet.workshop.issue.create', 'fleet.workshop.job.manage', 'fleet.driver.trip.update'), workshop.listWorkshopStockRequests);
+router.get('/workshop/stock-requests', ANY('fleet.workshop.view', 'fleet.workshop.issue.create', 'fleet.workshop.job.manage', 'fleet.driver.trip.update'), workshop.listWorkshopStockRequests);
 router.post('/workshop/stock-requests', ANY('fleet.workshop.issue.create', 'fleet.driver.trip.update'), workshop.createWorkshopStockRequest);
 router.post('/workshop/stock-requests/:id/decide', P('fleet.workshop.job.manage'), workshop.decideWorkshopStockRequest);
 

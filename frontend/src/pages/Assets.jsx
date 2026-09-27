@@ -27,6 +27,7 @@ import BulkQrDialog from '../components/common/BulkQrDialog.jsx';
 import { svgFor } from '../assets/categoryIcons.js';
 import { useToast } from '../context/ToastContext.jsx';
 import { useAuth } from '../context/AuthContext.jsx';
+import { usePermissions } from '../utils/permissions.js';
 import AssetBrowse from './AssetBrowse.jsx';
 import { IctShell, ictPanelSx, ictActionBtnSx } from './ict/_ui.jsx';
 
@@ -40,7 +41,8 @@ const tablePanelHeight = { height: 'calc(100vh - 200px)', minHeight: 420, displa
 // Role-aware: staff get full management, everyone else gets the request catalog.
 export default function Assets() {
   const { hasRole } = useAuth();
-  if (!hasRole('ICT_TECHNICIAN')) return <AssetBrowse />;
+  const { can } = usePermissions();
+  if (!hasRole('ICT_TECHNICIAN') && !can('ict.asset.view')) return <AssetBrowse />;
   return <StaffAssets />;
 }
 

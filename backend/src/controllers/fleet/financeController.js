@@ -226,7 +226,7 @@ export const createFine = asyncHandler(async (req, res) => {
 });
 
 const FINE_MANAGER_ROLES = ['TRANSPORT_MANAGER', 'OPERATIONS_MANAGER', 'SUPER_ADMIN'];
-const FINE_GM_ROLES = ['GENERAL_MANAGER', 'GCEO', 'GCFO', 'SUPER_ADMIN'];
+const FINE_GM_ROLES = ['GENERAL_MANAGER', 'SUPER_ADMIN'];
 
 // Advance a fine through the approval ladder. Body: { action: 'APPROVE'|'REJECT', reason }.
 export const transitionFine = asyncHandler(async (req, res) => {
@@ -240,6 +240,8 @@ export const transitionFine = asyncHandler(async (req, res) => {
   const role = req.user.role;
   const data = {};
   const stage = row.approvalStatus;
+  if ([row.createdById, row.submittedById].includes(req.user.id)) throw ApiError.forbidden('You cannot approve or reject your own fine');
+  if (stage === 'MANAGER_APPROVED' && row.managerApprovedById === req.user.id) throw ApiError.forbidden('Final approval requires a different approver');
 
   // Approver eligibility is role-driven, but we also honour explicit fleet
   // permissions so any custom role granted first-review or final-approval can

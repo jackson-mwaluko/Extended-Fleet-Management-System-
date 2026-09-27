@@ -6,6 +6,7 @@ import {
 import AddIcon from '@mui/icons-material/Add';
 import PlayArrowIcon from '@mui/icons-material/PlayArrowOutlined';
 import CalendarMonthIcon from '@mui/icons-material/CalendarMonthOutlined';
+import { useAuth } from '../../context/AuthContext.jsx';
 import { api } from '../../api/client.js';
 import { EmptyState } from '../../components/common/ui.jsx';
 import { useToast } from '../../context/ToastContext.jsx';
@@ -18,6 +19,8 @@ const TASK_TYPES = ['OIL', 'BRAKES', 'TYRES', 'FILTER', 'INSPECTION', 'OTHER'];
 
 export default function MaintenancePlans() {
   const { toast } = useToast();
+  const { user } = useAuth();
+  const canManage = ['SUPER_ADMIN', 'ICT_ADMIN', 'DEPARTMENT_MANAGER', 'GENERAL_MANAGER'].includes(user?.role);
   const [rows, setRows] = useState([]);
   const [vehicles, setVehicles] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -57,7 +60,7 @@ export default function MaintenancePlans() {
       icon={CalendarMonthIcon}
       title="Preventive Maintenance"
       subtitle="Service plans by mileage and time."
-      action={(
+      action={canManage && (
         <Stack direction="row" spacing={1}>
           <Button variant="outlined" startIcon={<PlayArrowIcon />} onClick={runScan}>Run due scan</Button>
           <Button variant="contained" startIcon={<AddIcon />} onClick={() => { setForm({ taskType: 'OIL' }); setOpen(true); }}>Add plan</Button>
@@ -78,7 +81,7 @@ export default function MaintenancePlans() {
               [p.intervalKm ? `${p.intervalKm.toLocaleString()} km` : null, p.intervalDays ? `${p.intervalDays} d` : null].filter(Boolean).join(' / '),
               <Chip size="small" color={dueColor(p.due?.status)} label={pretty(p.due?.status || 'OK')} />,
               <Typography variant="caption" color="text.secondary">{(p.due?.reasons || []).join('; ') || '—'}</Typography>,
-              <Button size="small" onClick={() => complete(p.id)}>Mark serviced</Button>,
+              canManage && <Button size="small" onClick={() => complete(p.id)}>Mark serviced</Button>,
             ]}
           />
         )}

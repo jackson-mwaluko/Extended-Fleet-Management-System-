@@ -29,7 +29,7 @@ import ReasonDialog from '../../components/common/ReasonDialog.jsx';
 
 const CATEGORIES = ['OVERSPEEDING', 'OVERLOADING', 'PARKING', 'DOCUMENTATION', 'DANGEROUS_DRIVING', 'WEIGHBRIDGE', 'PERMIT', 'OTHER'];
 const MANAGER_ROLES = ['TRANSPORT_MANAGER', 'OPERATIONS_MANAGER', 'SUPER_ADMIN'];
-const GM_ROLES = ['GENERAL_MANAGER', 'GCEO', 'GCFO', 'SUPER_ADMIN'];
+const GM_ROLES = ['GENERAL_MANAGER', 'SUPER_ADMIN'];
 
 const approvalMeta = (s) => ({
   DRAFT: { color: 'default', label: 'Draft' },
@@ -96,7 +96,9 @@ export default function Fines() {
   // The driver's own profile (for the self-service "record my fine" flow).
   const ownDriver = useMemo(() => drivers.find((d) => d?.employee?.user?.id === user?.id) || null, [drivers, user]);
 
-  const canApproveNow = (r) => (r.approvalStatus === 'SUBMITTED' && isManager) || (r.approvalStatus === 'MANAGER_APPROVED' && isGm);
+  const canApproveNow = (r) => ![r.createdById, r.submittedById].includes(user?.id)
+    && ((r.approvalStatus === 'SUBMITTED' && isManager)
+      || (r.approvalStatus === 'MANAGER_APPROVED' && isGm && r.managerApprovedById !== user?.id));
 
   const stats = useMemo(() => ({
     total: rows.length,

@@ -86,17 +86,17 @@ export const NAV = [
       { label: 'My Work', path: '/my-desk', icon: PlaylistAddCheckIcon },
       // Core job workspaces are role-owned and must never disappear just because
       // an older account is missing a newly introduced FleetAccessGrant row.
-      { label: 'My Transport Desk', path: '/fleet/my-fleet', icon: LocalShippingFleetIcon, roles: ['TRANSPORT_COORDINATOR'], exact: true, queryExact: true },
-      { label: 'My Trucks', path: '/fleet/my-trucks', icon: LocalShippingFleetIcon, roles: ['TRANSPORT_COORDINATOR'] },
+      { label: 'My Transport Desk', path: '/fleet/my-fleet', icon: LocalShippingFleetIcon, fleetPerm: 'fleet.myfleet.view', roles: ['TRANSPORT_COORDINATOR'], exact: true, queryExact: true },
+      { label: 'My Trucks', path: '/fleet/my-trucks', icon: LocalShippingFleetIcon, fleetPerm: 'fleet.myfleet.view', roles: ['TRANSPORT_COORDINATOR'] },
       { label: 'Truck History', path: '/fleet/truck-history', icon: HistoryIcon, roles: ['TRANSPORT_COORDINATOR'], fleetPerm: 'fleet.myfleet.view' },
-      { label: 'Fines', path: '/fleet/fines', icon: GavelIcon, roles: ['TRANSPORT_COORDINATOR'] },
-      { label: 'Overstay', path: '/fleet/my-overstay', icon: HourglassTopIcon, roles: ['TRANSPORT_COORDINATOR'] },
-      { label: 'My Handovers', path: '/fleet/my-handovers', icon: SwapHorizIcon, roles: ['TRANSPORT_COORDINATOR'] },
-      { label: 'Fleet Reports', path: '/fleet/reports', icon: SummarizeIcon, roles: ['TRANSPORT_COORDINATOR'] },
+      { label: 'Fines', path: '/fleet/fines', icon: GavelIcon, fleetAnyPerm: ['fleet.fine.view', 'fleet.fine.create', 'fleet.fine.manage', 'fleet.fine.review', 'fleet.fine.approve'], roles: ['TRANSPORT_COORDINATOR'] },
+      { label: 'Overstay', path: '/fleet/my-overstay', icon: HourglassTopIcon, fleetPerm: 'fleet.myfleet.view', roles: ['TRANSPORT_COORDINATOR'] },
+      { label: 'My Handovers', path: '/fleet/my-handovers', icon: SwapHorizIcon, fleetPerm: 'fleet.handover.view', roles: ['TRANSPORT_COORDINATOR'] },
+      { label: 'Fleet Reports', path: '/fleet/reports', icon: SummarizeIcon, fleetPerm: 'fleet.report.view', roles: ['TRANSPORT_COORDINATOR'] },
       // Trip history: a driver gets their own truck's history; a TC gets the
       // safari milestone/tonnage register already built for their fleet.
-      { label: 'Trip History', path: '/fleet/driver/trip-history', icon: HistoryIcon, roles: ['DRIVER'] },
-      { label: 'Trip History', path: '/fleet/my-fleet/reports?tab=SAFARIS', icon: HistoryIcon, roles: ['TRANSPORT_COORDINATOR'] },
+      { label: 'Trip History', path: '/fleet/driver/trip-history', icon: HistoryIcon, fleetPerm: 'fleet.trip.view', roles: ['DRIVER'] },
+      { label: 'Trip History', path: '/fleet/my-fleet/reports?tab=SAFARIS', icon: HistoryIcon, fleetPerm: 'fleet.myfleet.view', roles: ['TRANSPORT_COORDINATOR'] },
       // 'My Truck' (/fleet/driver) renders the exact same DriverWorkspace page
       // as My Dashboard for a DRIVER — one nav entry only, no duplicate menu item.
       { label: 'Report an Issue', path: '/report', icon: ReportProblemIcon },
@@ -142,47 +142,47 @@ export const NAV = [
 
   { group: 'SHEQ', icon: HealthAndSafetyIcon, defaultOpen: false, children: [
     { section: 'Overview', items: [
-      { label: 'SHEQ Dashboard', path: '/sheq', icon: InsightsIcon, moduleDashboard: true, roles: ['SHEQ_OFFICER', 'SHEQ_MANAGER', 'DEPARTMENT_MANAGER', 'TRANSPORT_MANAGER', 'OPERATIONS_MANAGER', 'GENERAL_MANAGER', 'GCEO', 'SUPER_ADMIN'], exact: true },
-      { label: 'My SHEQ Desk', path: '/sheq/desk', icon: InboxIcon, roles: ['SHEQ_OFFICER', 'SHEQ_MANAGER', 'DEPARTMENT_MANAGER', 'TRANSPORT_MANAGER', 'OPERATIONS_MANAGER', 'GENERAL_MANAGER', 'GCEO', 'SUPER_ADMIN'] },
+      { label: 'SHEQ Dashboard', path: '/sheq', icon: InsightsIcon, moduleDashboard: true, executivePermission: 'sheq.dashboard.view', roles: ['SHEQ_OFFICER', 'SHEQ_MANAGER', 'DEPARTMENT_MANAGER', 'TRANSPORT_MANAGER', 'OPERATIONS_MANAGER', 'GENERAL_MANAGER', 'GCEO', 'GCFO', 'SUPER_ADMIN'], exact: true },
+      { label: 'My SHEQ Desk', path: '/sheq/desk', icon: InboxIcon, executivePermission: 'sheq.dashboard.view', roles: ['SHEQ_OFFICER', 'SHEQ_MANAGER', 'DEPARTMENT_MANAGER', 'TRANSPORT_MANAGER', 'OPERATIONS_MANAGER', 'GENERAL_MANAGER', 'GCEO', 'GCFO', 'SUPER_ADMIN'] },
     ]},
     { section: 'Safety', items: [
-      { label: 'Incident & Near Miss Cases', path: '/sheq/issues?scope=team&areas=SAFETY,HEALTH,ENVIRONMENT,QUALITY,SECURITY', icon: ReportProblemIcon, roles: ['SHEQ_OFFICER', 'SHEQ_MANAGER', 'DEPARTMENT_MANAGER', 'TRANSPORT_MANAGER', 'OPERATIONS_MANAGER', 'GENERAL_MANAGER', 'GCEO', 'SUPER_ADMIN'] },
-      { label: 'Safety Observations', path: '/sheq/observations', icon: HealthAndSafetyIcon, roles: ['SHEQ_OFFICER', 'SHEQ_MANAGER', 'DEPARTMENT_MANAGER', 'TRANSPORT_MANAGER', 'OPERATIONS_MANAGER', 'GENERAL_MANAGER', 'GCEO', 'SUPER_ADMIN'] },
-      { label: 'Corrective Actions (CAPA)', path: '/sheq/actions', icon: PlaylistAddCheckIcon, roles: ['SHEQ_OFFICER', 'SHEQ_MANAGER', 'DEPARTMENT_MANAGER', 'GENERAL_MANAGER', 'GCEO', 'SUPER_ADMIN'] },
+      { label: 'Incident & Near Miss Cases', path: '/sheq/issues?scope=team&areas=SAFETY,HEALTH,ENVIRONMENT,QUALITY,SECURITY', icon: ReportProblemIcon, executivePermission: 'sheq.case.view', roles: ['SHEQ_OFFICER', 'SHEQ_MANAGER', 'DEPARTMENT_MANAGER', 'TRANSPORT_MANAGER', 'OPERATIONS_MANAGER', 'GENERAL_MANAGER', 'GCEO', 'GCFO', 'SUPER_ADMIN'] },
+      { label: 'Safety Observations', path: '/sheq/observations', icon: HealthAndSafetyIcon, executivePermission: 'sheq.dashboard.view', roles: ['SHEQ_OFFICER', 'SHEQ_MANAGER', 'DEPARTMENT_MANAGER', 'TRANSPORT_MANAGER', 'OPERATIONS_MANAGER', 'GENERAL_MANAGER', 'GCEO', 'GCFO', 'SUPER_ADMIN'] },
+      { label: 'Corrective Actions (CAPA)', path: '/sheq/actions', icon: PlaylistAddCheckIcon, executivePermission: 'sheq.case.view', roles: ['SHEQ_OFFICER', 'SHEQ_MANAGER', 'DEPARTMENT_MANAGER', 'GENERAL_MANAGER', 'GCEO', 'GCFO', 'SUPER_ADMIN'] },
     ]},
     { section: 'Fleet Safety', items: [
-      { label: 'Driver & Truck Safety', path: '/sheq/fleet-safety', icon: LocalShippingIcon, roles: ['SHEQ_OFFICER', 'SHEQ_MANAGER', 'TRANSPORT_MANAGER', 'OPERATIONS_MANAGER', 'GENERAL_MANAGER', 'GCEO', 'SUPER_ADMIN'] },
-      { label: 'Driver Safety Coaching', path: '/sheq/driver-coaching', icon: DiversityIcon, roles: ['SHEQ_OFFICER', 'SHEQ_MANAGER', 'TRANSPORT_MANAGER', 'OPERATIONS_MANAGER', 'GENERAL_MANAGER', 'GCEO', 'SUPER_ADMIN'] },
+      { label: 'Driver & Truck Safety', path: '/sheq/fleet-safety', icon: LocalShippingIcon, executivePermission: 'sheq.fleet_safety.view', roles: ['SHEQ_OFFICER', 'SHEQ_MANAGER', 'TRANSPORT_MANAGER', 'OPERATIONS_MANAGER', 'GENERAL_MANAGER', 'GCEO', 'GCFO', 'SUPER_ADMIN'] },
+      { label: 'Driver Safety Coaching', path: '/sheq/driver-coaching', icon: DiversityIcon, executivePermission: 'sheq.fleet_safety.view', roles: ['SHEQ_OFFICER', 'SHEQ_MANAGER', 'TRANSPORT_MANAGER', 'OPERATIONS_MANAGER', 'GENERAL_MANAGER', 'GCEO', 'GCFO', 'SUPER_ADMIN'] },
       { label: 'Emergency Reports', path: '/fleet/emergencies', icon: ReportProblemIcon, fleetPerm: 'fleet.emergency.manage' },
     ]},
     { section: 'Risk & Inspections', items: [
-      { label: 'Hazards & Risk', path: '/sheq/risk-register', icon: HealthAndSafetyIcon, roles: ['SHEQ_OFFICER', 'SHEQ_MANAGER', 'DEPARTMENT_MANAGER', 'TRANSPORT_MANAGER', 'OPERATIONS_MANAGER', 'GENERAL_MANAGER', 'GCEO', 'SUPER_ADMIN'] },
-      { label: 'Permit to Work', path: '/sheq/permits', icon: GavelIcon, roles: ['SHEQ_OFFICER', 'SHEQ_MANAGER', 'DEPARTMENT_MANAGER', 'TRANSPORT_MANAGER', 'OPERATIONS_MANAGER', 'GENERAL_MANAGER', 'GCEO', 'SUPER_ADMIN'] },
-      { label: 'Inspections', path: '/sheq/inspections', icon: FactCheckIcon, roles: ['SHEQ_OFFICER', 'SHEQ_MANAGER', 'DEPARTMENT_MANAGER', 'GENERAL_MANAGER', 'GCEO', 'SUPER_ADMIN'] },
+      { label: 'Hazards & Risk', path: '/sheq/risk-register', icon: HealthAndSafetyIcon, executivePermission: 'sheq.dashboard.view', roles: ['SHEQ_OFFICER', 'SHEQ_MANAGER', 'DEPARTMENT_MANAGER', 'TRANSPORT_MANAGER', 'OPERATIONS_MANAGER', 'GENERAL_MANAGER', 'GCEO', 'GCFO', 'SUPER_ADMIN'] },
+      { label: 'Permit to Work', path: '/sheq/permits', icon: GavelIcon, executivePermission: 'sheq.dashboard.view', roles: ['SHEQ_OFFICER', 'SHEQ_MANAGER', 'DEPARTMENT_MANAGER', 'TRANSPORT_MANAGER', 'OPERATIONS_MANAGER', 'GENERAL_MANAGER', 'GCEO', 'GCFO', 'SUPER_ADMIN'] },
+      { label: 'Inspections', path: '/sheq/inspections', icon: FactCheckIcon, executivePermission: 'sheq.dashboard.view', roles: ['SHEQ_OFFICER', 'SHEQ_MANAGER', 'DEPARTMENT_MANAGER', 'GENERAL_MANAGER', 'GCEO', 'GCFO', 'SUPER_ADMIN'] },
     ]},
     { section: 'Assurance', items: [
-      { label: 'Toolbox Talks', path: '/sheq/toolbox-talks', icon: DiversityIcon, roles: ['SHEQ_OFFICER', 'SHEQ_MANAGER', 'DEPARTMENT_MANAGER', 'GENERAL_MANAGER', 'GCEO', 'SUPER_ADMIN'] },
-      { label: 'Environment', path: '/sheq/environment', icon: HealthAndSafetyIcon, roles: ['SHEQ_OFFICER', 'SHEQ_MANAGER', 'DEPARTMENT_MANAGER', 'GENERAL_MANAGER', 'GCEO', 'SUPER_ADMIN'] },
-      { label: 'Quality & NCR', path: '/sheq/quality', icon: VerifiedUserIcon, roles: ['SHEQ_OFFICER', 'SHEQ_MANAGER', 'DEPARTMENT_MANAGER', 'GENERAL_MANAGER', 'GCEO', 'SUPER_ADMIN'] },
-      { label: 'Assurance Centre', path: '/sheq/assurance', icon: ShieldMoonIcon, roles: ['SHEQ_OFFICER', 'SHEQ_MANAGER', 'DEPARTMENT_MANAGER', 'GENERAL_MANAGER', 'GCEO', 'SUPER_ADMIN'] },
-      { label: 'Governance & Readiness', path: '/sheq/governance', icon: GroupsIcon, roles: ['SHEQ_OFFICER', 'SHEQ_MANAGER', 'DEPARTMENT_MANAGER', 'TRANSPORT_MANAGER', 'OPERATIONS_MANAGER', 'GENERAL_MANAGER', 'GCEO', 'SUPER_ADMIN'] },
-      { label: 'SHEQ Registers', path: '/sheq/registers', icon: EventNoteIcon, roles: ['SHEQ_OFFICER', 'SHEQ_MANAGER', 'DEPARTMENT_MANAGER', 'GENERAL_MANAGER', 'GCEO', 'SUPER_ADMIN'] },
+      { label: 'Toolbox Talks', path: '/sheq/toolbox-talks', icon: DiversityIcon, executivePermission: 'sheq.dashboard.view', roles: ['SHEQ_OFFICER', 'SHEQ_MANAGER', 'DEPARTMENT_MANAGER', 'GENERAL_MANAGER', 'GCEO', 'GCFO', 'SUPER_ADMIN'] },
+      { label: 'Environment', path: '/sheq/environment', icon: HealthAndSafetyIcon, executivePermission: 'sheq.dashboard.view', roles: ['SHEQ_OFFICER', 'SHEQ_MANAGER', 'DEPARTMENT_MANAGER', 'GENERAL_MANAGER', 'GCEO', 'GCFO', 'SUPER_ADMIN'] },
+      { label: 'Quality & NCR', path: '/sheq/quality', icon: VerifiedUserIcon, executivePermission: 'sheq.dashboard.view', roles: ['SHEQ_OFFICER', 'SHEQ_MANAGER', 'DEPARTMENT_MANAGER', 'GENERAL_MANAGER', 'GCEO', 'GCFO', 'SUPER_ADMIN'] },
+      { label: 'Assurance Centre', path: '/sheq/assurance', icon: ShieldMoonIcon, executivePermission: 'sheq.dashboard.view', roles: ['SHEQ_OFFICER', 'SHEQ_MANAGER', 'DEPARTMENT_MANAGER', 'GENERAL_MANAGER', 'GCEO', 'GCFO', 'SUPER_ADMIN'] },
+      { label: 'Governance & Readiness', path: '/sheq/governance', icon: GroupsIcon, executivePermission: 'sheq.dashboard.view', roles: ['SHEQ_OFFICER', 'SHEQ_MANAGER', 'DEPARTMENT_MANAGER', 'TRANSPORT_MANAGER', 'OPERATIONS_MANAGER', 'GENERAL_MANAGER', 'GCEO', 'GCFO', 'SUPER_ADMIN'] },
+      { label: 'SHEQ Registers', path: '/sheq/registers', icon: EventNoteIcon, executivePermission: 'sheq.dashboard.view', roles: ['SHEQ_OFFICER', 'SHEQ_MANAGER', 'DEPARTMENT_MANAGER', 'GENERAL_MANAGER', 'GCEO', 'GCFO', 'SUPER_ADMIN'] },
     ]},
     { section: 'Reports & Admin', items: [
-      { label: 'SHEQ Reports', path: '/sheq/reports', icon: SummarizeIcon, roles: ['SHEQ_OFFICER', 'SHEQ_MANAGER', 'DEPARTMENT_MANAGER', 'GENERAL_MANAGER', 'GCEO', 'SUPER_ADMIN'] },
-      { label: 'SHEQ Settings', path: '/sheq/settings', icon: TuneIcon, roles: ['SHEQ_MANAGER', 'DEPARTMENT_MANAGER', 'GENERAL_MANAGER', 'GCEO', 'SUPER_ADMIN'] },
+      { label: 'SHEQ Reports', path: '/sheq/reports', icon: SummarizeIcon, executivePermission: 'sheq.report.export', roles: ['SHEQ_OFFICER', 'SHEQ_MANAGER', 'DEPARTMENT_MANAGER', 'GENERAL_MANAGER', 'GCEO', 'GCFO', 'SUPER_ADMIN'] },
+      { label: 'SHEQ Settings', path: '/sheq/settings', icon: TuneIcon, permission: 'sheq.settings.manage', roles: ['SHEQ_MANAGER', 'DEPARTMENT_MANAGER', 'GENERAL_MANAGER', 'GCEO', 'SUPER_ADMIN'] },
     ]},
   ]},
 
   { group: 'Workshop and Maintenance', icon: BuildIcon, defaultOpen: false, children: [
     { section: 'Overview & Control', items: [
-      { label: 'Workshop Dashboard', path: '/workshop', icon: DashboardIcon, roles: WORKSHOP_VIEW_ROLES },
-      { label: 'Workshop Issue Queue', path: '/workshop/issues', icon: PlaylistAddCheckIcon, roles: WORKSHOP_VIEW_ROLES },
+      { label: 'Workshop Dashboard', path: '/workshop', icon: DashboardIcon, roles: WORKSHOP_VIEW_ROLES, executivePermission: 'workshop.view' },
+      { label: 'Workshop Issue Queue', path: '/workshop/issues', icon: PlaylistAddCheckIcon, roles: WORKSHOP_VIEW_ROLES, executivePermission: 'workshop.view' },
     ]},
     { section: 'Maintenance & Insights', items: [
-      { label: 'Maintenance Plans', path: '/workshop/maintenance-plans', icon: CalendarMonthIcon, roles: WORKSHOP_VIEW_ROLES },
-      { label: 'Workshop Assets', path: '/workshop/assets', icon: Inventory2Icon, roles: WORKSHOP_VIEW_ROLES },
-      { label: 'Workshop Analytics', path: '/workshop/analytics', icon: QueryStatsIcon, roles: WORKSHOP_VIEW_ROLES },
+      { label: 'Maintenance Plans', path: '/workshop/maintenance-plans', icon: CalendarMonthIcon, roles: WORKSHOP_VIEW_ROLES, executivePermission: 'workshop.view' },
+      { label: 'Workshop Assets', path: '/workshop/assets', icon: Inventory2Icon, roles: WORKSHOP_VIEW_ROLES, executivePermission: 'workshop.view', fleetAnyPerm: ['fleet.workshop.view', 'fleet.workshop.issue.create', 'fleet.workshop.job.manage', 'fleet.driver.trip.update'] },
+      { label: 'Workshop Analytics', path: '/workshop/analytics', icon: QueryStatsIcon, roles: WORKSHOP_VIEW_ROLES, executivePermission: 'workshop.view' },
     ]},
   ]},
 
@@ -229,9 +229,9 @@ export const NAV = [
       { label: 'Trip Overstay', path: '/fleet/overstay', icon: HourglassTopIcon, fleetAnyPerm: ['fleet.trip.view', 'fleet.dashboard.view', 'fleet.route.view'] },
     ]},
     { section: 'Fuel & Costs', items: [
-      { label: 'Fuel', path: '/fleet/fuel', icon: LocalGasStationIcon, fleetAnyPerm: ['fleet.fuel.request', 'fleet.fuel.allocate', 'fleet.fuel.approve', 'fleet.fuel.issue', 'fleet.fuel.reconcile'] },
-      { label: 'Mileage and Expenses', path: '/fleet/finance', icon: PaidIcon, fleetAnyPerm: ['fleet.mileage.request', 'fleet.mileage.review', 'fleet.mileage.approve', 'fleet.expense.submit', 'fleet.expense.review', 'fleet.expense.approve'] },
-      { label: 'Fines', path: '/fleet/fines', icon: GavelIcon, fleetAnyPerm: ['fleet.fine.manage', 'fleet.fine.create', 'fleet.fine.review', 'fleet.fine.approve'] },
+      { label: 'Fuel', path: '/fleet/fuel', icon: LocalGasStationIcon, fleetAnyPerm: ['fleet.fuel.view', 'fleet.fuel.request', 'fleet.fuel.allocate', 'fleet.fuel.approve', 'fleet.fuel.issue', 'fleet.fuel.reconcile'] },
+      { label: 'Mileage and Expenses', path: '/fleet/finance', icon: PaidIcon, fleetAnyPerm: ['fleet.finance.view', 'fleet.mileage.request', 'fleet.mileage.review', 'fleet.mileage.approve', 'fleet.expense.submit', 'fleet.expense.review', 'fleet.expense.approve'] },
+      { label: 'Fines', path: '/fleet/fines', icon: GavelIcon, fleetAnyPerm: ['fleet.fine.view', 'fleet.fine.manage', 'fleet.fine.create', 'fleet.fine.review', 'fleet.fine.approve'] },
       { label: 'Trip Closeout & Compliance', path: '/fleet/closeout', icon: FactCheckIcon, fleetAnyPerm: ['fleet.compliance.view', 'fleet.compliance.review', 'fleet.tracking.verify', 'fleet.compliance.close'] },
     ]},
     { section: 'Operations & Safety', items: [
@@ -279,13 +279,13 @@ export const NAV = [
 
   { group: 'Governance', icon: AdminPanelSettingsIcon, defaultOpen: false, children: [
     { section: 'Oversight', items: [
-      { label: 'Audit and Compliance', path: '/audits', icon: VerifiedUserIcon, roles: ['GENERAL_MANAGER', 'GCEO', 'SUPER_ADMIN'] },
-      { label: 'Activity Log', path: '/activity', icon: HistoryIcon, roles: ['GENERAL_MANAGER', 'GCEO', 'SUPER_ADMIN'] },
+      { label: 'Audit and Compliance', path: '/audits', icon: VerifiedUserIcon, permission: 'system.audit.view', executiveGroupOnly: true },
+      { label: 'Activity Log', path: '/activity', icon: HistoryIcon, permission: 'system.audit.view', executiveGroupOnly: true },
       { label: 'Fleet Data Quality', path: '/fleet/data-quality', icon: FactCheckIcon, fleetPerm: 'fleet.dataquality.view' },
     ]},
     { section: 'Administration', items: [
-      { label: 'Users and Roles', path: '/users', icon: GroupIcon, roles: ['ICT_ADMIN', 'SUPER_ADMIN'] },
-      { label: 'Companies', path: '/companies', icon: BusinessIcon, roles: ['ICT_ADMIN', 'SUPER_ADMIN'] },
+      { label: 'Users and Roles', path: '/users', icon: GroupIcon, roles: ['ICT_ADMIN', 'SUPER_ADMIN'], anyPermission: ['access.user.view', 'access.user.manage'] },
+      { label: 'Companies', path: '/companies', icon: BusinessIcon, roles: ['ICT_ADMIN', 'SUPER_ADMIN'], permission: 'access.company.manage' },
       { label: 'Settings', path: '/settings', icon: TuneIcon },
     ]},
   ]},

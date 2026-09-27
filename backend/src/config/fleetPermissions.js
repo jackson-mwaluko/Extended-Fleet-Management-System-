@@ -5,7 +5,12 @@
 // Fleet duties are role-owned because My Fleet / My Truck must be available to
 // every active user in those roles; grants can still extend their access.
 
+import { EXECUTIVE_ACCESS, PERMISSIONS } from './accessModel.js';
+
 export const FLEET_PERMISSIONS = [
+  { key: 'fleet.fuel.view', category: 'Fuel', description: 'View fuel requests and consumption without allocating or approving' },
+  { key: 'fleet.finance.view', category: 'Expenses', description: 'View mileage, allowances and trip expenses without approval or payment' },
+  { key: 'fleet.fine.view', category: 'Fines', description: 'View fines without recording, reviewing or approving' },
   // Dashboard & reports
   { key: 'fleet.dashboard.view', category: 'Dashboard', description: 'View fleet dashboards' },
   { key: 'fleet.myfleet.view', category: 'Dashboard', description: 'View the My Fleet operational responsibility workspace' },
@@ -105,6 +110,7 @@ export const FLEET_PERMISSIONS = [
   { key: 'fleet.fine.approve', category: 'Fines', description: 'Final approval of fines (General Manager tier)' },
 
   // Workshop
+  { key: 'fleet.workshop.view', category: 'Workshop', description: 'View workshop stock, requests and job costs without managing jobs' },
   { key: 'fleet.workshop.issue.create', category: 'Workshop', description: 'Report vehicle issues' },
   { key: 'fleet.workshop.job.manage', category: 'Workshop', description: 'Manage workshop jobs' },
   { key: 'fleet.workshop.release', category: 'Workshop', description: 'Release vehicles from workshop' },
@@ -151,6 +157,20 @@ export const FLEET_PERMISSIONS = [
 
 export const FLEET_PERMISSION_KEYS = new Set(FLEET_PERMISSIONS.map((p) => p.key));
 export const isFleetPermission = (key) => FLEET_PERMISSION_KEYS.has(key);
+
+const EXECUTIVE_PERMISSION_LABELS = {
+  'self.profile.view': 'View own profile', 'self.ticket.create': 'Report own issues', 'self.asset.view': 'View own assets',
+  'ict.dashboard.view': 'View ICT dashboard and reports', 'ict.asset.view': 'View ICT assets',
+  'sheq.dashboard.view': 'View SHEQ dashboards and registers', 'sheq.case.view': 'View SHEQ cases and actions',
+  'sheq.fleet_safety.view': 'View fleet safety oversight', 'sheq.report.export': 'Export SHEQ reports',
+  'workshop.view': 'View workshop jobs, maintenance, assets and costs', 'system.audit.view': 'View global activity and audit history (requires group company access)',
+};
+export const ROLE_MATRIX_PERMISSIONS = [
+  ...FLEET_PERMISSIONS,
+  ...PERMISSIONS.filter((p) => p.module !== 'self' && EXECUTIVE_PERMISSION_LABELS[p.code]).map((p) => ({
+    key: p.code, category: `Executive · ${p.module.toUpperCase()}`, description: EXECUTIVE_PERMISSION_LABELS[p.code], roles: ['GCEO', 'GCFO'],
+  })),
+];
 
 // Sensitive keys that technical admins must not receive implicitly.
 export const FLEET_SENSITIVE_KEYS = new Set([
@@ -234,8 +254,20 @@ export const FLEET_ROLE_BUNDLES = {
   // routed to them for approval (e.g. traffic fines) is always visible and
   // actionable — without exposing driver bank details, live GPS or documents.
   GENERAL_MANAGER: ['fleet.dashboard.view', 'fleet.vehicle.view', 'fleet.report.view', 'fleet.fine.approve', 'fleet.readiness.view'],
-  GCEO: ['fleet.dashboard.view', 'fleet.vehicle.view', 'fleet.report.view', 'fleet.fine.approve', 'fleet.readiness.view'],
-  GCFO: ['fleet.dashboard.view', 'fleet.vehicle.view', 'fleet.report.view', 'fleet.fine.approve', 'fleet.readiness.view'],
+  GCEO: [
+    'fleet.dashboard.view', 'fleet.vehicle.view', 'fleet.trailer.view', 'fleet.driver.view', 'fleet.trip.view', 'fleet.route.view',
+    'fleet.report.view', 'fleet.report.export', 'fleet.analytics.view', 'fleet.audit.view',
+    'fleet.readiness.view', 'fleet.controltower.view', 'fleet.dataquality.view', 'fleet.technology.view',
+    'fleet.cargo.view', 'fleet.cargo.report', 'fleet.compliance.view', 'fleet.handover.view',
+    'fleet.fuel.view', 'fleet.finance.view', 'fleet.fine.view', 'fleet.logbook.view', 'fleet.workshop.view',
+  ],
+  GCFO: [
+    'fleet.dashboard.view', 'fleet.vehicle.view', 'fleet.trailer.view', 'fleet.driver.view', 'fleet.trip.view', 'fleet.route.view',
+    'fleet.report.view', 'fleet.report.export', 'fleet.analytics.view', 'fleet.audit.view',
+    'fleet.readiness.view', 'fleet.cargo.view', 'fleet.cargo.report', 'fleet.cargo.export',
+    'fleet.compliance.view', 'fleet.compliance.insurance.review',
+    'fleet.fuel.view', 'fleet.finance.view', 'fleet.fine.view', 'fleet.logbook.view', 'fleet.workshop.view',
+  ],
   // Person-level operational duties. These deliberately do not include the
   // general cargo dashboard, allocation, reports or master-data administration.
   // They expose only the matching all-company workflow queue and action.
@@ -263,6 +295,8 @@ export const FLEET_ROLE_BUNDLES = {
 // Existing TC/Driver accounts may pre-date newer FleetAccessGrant rows, so these
 // two operational roles always inherit their baseline bundle. Explicit grants can
 // still add access outside the baseline; row-level Fleet scoping remains enforced.
+export const ROLE_MATRIX_BUNDLES = Object.fromEntries(Object.entries(FLEET_ROLE_BUNDLES).map(([role, permissions]) => [role, [...permissions, ...(EXECUTIVE_ACCESS[role] || [])]]));
+
 export const FLEET_MANDATORY_ROLE_BUNDLES = new Set([
   'TRANSPORT_COORDINATOR', 'DRIVER',
   // Approver tier: whoever a workflow can route an approval to must always be

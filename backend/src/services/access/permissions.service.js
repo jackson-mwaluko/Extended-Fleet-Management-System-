@@ -1,6 +1,7 @@
 import prisma from '../../config/prisma.js';
 import { LEGACY_ROLE_MAP, ROLES, PERMISSIONS } from '../../config/accessModel.js';
 import { cached, invalidate, TTL } from '../../utils/ttlCache.js';
+import { effectiveRoleBundle } from '../fleet/roleBundle.service.js';
 
 // A department/module manager must be able to reach EVERYTHING inside their own
 // module — never blocked from part of it. Each manager role listed here is
@@ -93,6 +94,15 @@ async function computeUserPermissions(userId, companyId = null) {
   // Module managers inherit their whole module (applied before overrides, so a
   // deliberate per-user DENY can still remove a specific permission).
   applyModuleManagerGrants(granted, effectiveRoleCodes);
+
+  // Executive titles provide oversight, never inherited administrative power.
+  // The matrix is authoritative even for accounts seeded with older manager roles.
+  if (['GCEO', 'GCFO'].includes(user.role)) {
+    granted.clear();
+    for (const permission of await effectiveRoleBundle(user.role, true)) {
+      if (!permission.startsWith('fleet.')) granted.add(permission);
+    }
+  }
 
   // Overrides (DENY wins).
   const overrides = (await prisma.userPermissionOverride.findMany({ where: { userId } })).filter((o) => inWindow(o) && (o.companyId == null || companyId == null || o.companyId === companyId));

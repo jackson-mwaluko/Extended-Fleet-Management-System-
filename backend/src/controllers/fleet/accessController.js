@@ -2,7 +2,8 @@ import prisma from '../../config/prisma.js';
 import asyncHandler from '../../utils/asyncHandler.js';
 import ApiError from '../../utils/ApiError.js';
 import { logActivity } from '../../utils/activity.js';
-import { FLEET_PERMISSIONS, FLEET_PERMISSION_KEYS, FLEET_ROLE_BUNDLES, isFleetPermission, hasFleetRoleBundle } from '../../config/fleetPermissions.js';
+import { FLEET_PERMISSIONS, ROLE_MATRIX_PERMISSIONS, FLEET_PERMISSION_KEYS, FLEET_ROLE_BUNDLES, isFleetPermission, hasFleetRoleBundle } from '../../config/fleetPermissions.js';
+import { invalidateUserPermissions } from '../../services/access/permissions.service.js';
 import { fleetPermissionsForUser } from '../../utils/fleetAccess.js';
 import {
   getGlobalTcCapacities, setGlobalTcCapacities, getCompanyTcCapacity,
@@ -27,7 +28,8 @@ const actorMap = async (rows) => {
 // hardcoded defaults — otherwise assigning "Custom Assignable" (or any
 // edited bundle) here would show stale contents from before the edit.
 export const permissionCatalog = asyncHandler(async (_req, res) => {
-  const bundles = await roleMatrixSnapshot(Object.keys(FLEET_ROLE_BUNDLES));
+  const snapshot = await roleMatrixSnapshot(Object.keys(FLEET_ROLE_BUNDLES));
+  const bundles = Object.fromEntries(Object.entries(snapshot).map(([role, permissions]) => [role, permissions.filter(isFleetPermission)]));
   res.json({ success: true, data: { permissions: FLEET_PERMISSIONS, bundles } });
 });
 
@@ -231,7 +233,7 @@ export const updateConfiguration = asyncHandler(async (req, res) => {
 export const getRoleMatrix = asyncHandler(async (req, res) => {
   const roles = Object.keys(FLEET_ROLE_BUNDLES);
   const matrix = await roleMatrixSnapshot(roles);
-  res.json({ success: true, data: { permissions: FLEET_PERMISSIONS, roles, matrix } });
+  res.json({ success: true, data: { permissions: ROLE_MATRIX_PERMISSIONS, roles, matrix } });
 });
 
 // PUT /fleet/permissions/role-matrix — toggle one permission for one role.
@@ -241,7 +243,9 @@ export const updateRoleMatrix = asyncHandler(async (req, res) => {
   const { role, permission, enabled } = req.body;
   if (!role || !(role in FLEET_ROLE_BUNDLES)) throw ApiError.badRequest('Unknown role');
   if (!permission) throw ApiError.badRequest('permission is required');
+  if (typeof enabled !== 'boolean') throw ApiError.badRequest('enabled must be a boolean');
   const { row, previousEnabled } = await setRolePermission(role, permission, !!enabled, req.user.id);
+  invalidateUserPermissions();
   await logActivity({
     userId: req.user.id, action: enabled ? 'GRANT' : 'REVOKE', entity: 'FleetRolePermissionOverride', entityId: row.id,
     metadata: { role, permission, from: previousEnabled, to: !!enabled }, ipAddress: req.ip,

@@ -47,7 +47,7 @@ export default function WorkshopQueue() {
   const { toast } = useToast();
   const { user } = useAuth();
   const navigate = useNavigate();
-  const canSheqRelease = ['SUPER_ADMIN', 'SHEQ_MANAGER', 'SHEQ_OFFICER', 'GENERAL_MANAGER', 'GCEO'].includes(user?.role);
+  const canSheqRelease = ['SUPER_ADMIN', 'SHEQ_MANAGER', 'SHEQ_OFFICER', 'GENERAL_MANAGER'].includes(user?.role);
   const [data, setData] = useState({ pending: [], jobs: [] });
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(null);
@@ -66,7 +66,7 @@ export default function WorkshopQueue() {
   const [bulkSummary, setBulkSummary] = useState(null);
   const [partsCatalog, setPartsCatalog] = useState([]);
   const [partForm, setPartForm] = useState({ inventoryItemId: '', name: '', quantity: 1, unitCost: '', issuedFromStock: false });
-  const canCreateJob = ['SUPER_ADMIN', 'SHEQ_MANAGER', 'SHEQ_OFFICER', 'TRANSPORT_MANAGER', 'OPERATIONS_MANAGER', 'TRANSPORT_COORDINATOR', 'DEPARTMENT_MANAGER', 'GENERAL_MANAGER', 'GCEO'].includes(user?.role);
+  const canCreateJob = ['SUPER_ADMIN', 'SHEQ_MANAGER', 'SHEQ_OFFICER', 'TRANSPORT_MANAGER', 'OPERATIONS_MANAGER', 'TRANSPORT_COORDINATOR', 'DEPARTMENT_MANAGER', 'GENERAL_MANAGER'].includes(user?.role);
   const canEditParts = ['SUPER_ADMIN', 'ICT_ADMIN', 'DEPARTMENT_MANAGER', 'GENERAL_MANAGER'].includes(user?.role);
 
   const load = useCallback(async () => {
@@ -453,13 +453,13 @@ export default function WorkshopQueue() {
 
             <SectionLabel icon={TuneIcon}>Status &amp; safety</SectionLabel>
             <Stack direction="row" spacing={2} alignItems="center" sx={{ mb: 1.5 }} flexWrap="wrap" useFlexGap>
-              <FormControlLabel control={<Switch checked={!!job.safetyCritical} onChange={(e) => advance({ safetyCritical: e.target.checked })} />} label="Safety-critical" />
+              <FormControlLabel control={<Switch disabled={!canEditParts} checked={!!job.safetyCritical} onChange={(e) => advance({ safetyCritical: e.target.checked })} />} label="Safety-critical" />
               <FormControlLabel control={<Switch checked={!!job.testPassed} onChange={(e) => advance({ testPassed: e.target.checked })} />} label="Test passed" />
             </Stack>
             <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.5} sx={{ mb: 2 }}>
               <FormControl size="small" fullWidth>
                 <InputLabel>Operational impact</InputLabel>
-                <Select label="Operational impact" value={job.operationalImpact || 'MONITOR'} onChange={(e) => advance({ operationalImpact: e.target.value })}>
+                <Select disabled={!canEditParts} label="Operational impact" value={job.operationalImpact || 'MONITOR'} onChange={(e) => advance({ operationalImpact: e.target.value })}>
                   <MenuItem value="INFORMATIONAL">Informational</MenuItem>
                   <MenuItem value="MONITOR">Can operate with monitoring</MenuItem>
                   <MenuItem value="RESTRICTED">Restricted operation</MenuItem>
@@ -485,7 +485,7 @@ export default function WorkshopQueue() {
             <Divider sx={{ my: 2 }} />
             <SectionLabel icon={TaskAltIcon}>Advance</SectionLabel>
             <Stack direction="row" spacing={0.7} flexWrap="wrap" sx={{ gap: 0.7 }}>
-              {(JOB_NEXT[job.status] || []).map((s) => <Button key={s} size="small" variant="outlined" onClick={() => advance({ toStatus: s })}>{pretty(s)}</Button>)}
+              {canEditParts && (JOB_NEXT[job.status] || []).map((s) => <Button key={s} size="small" variant="outlined" onClick={() => advance({ toStatus: s })}>{pretty(s)}</Button>)}
               {!(JOB_NEXT[job.status] || []).length && <Typography variant="body2" color="text.secondary">No further workflow transitions from this status.</Typography>}
             </Stack>
 
@@ -501,7 +501,7 @@ export default function WorkshopQueue() {
                     <Box><Typography variant="body2" fontWeight={750}>{c.label}</Typography><Typography variant="caption" color="text.secondary">{c.reason}</Typography></Box>
                   </Stack>)}
                 </Paper>
-                <Button variant="contained" color="success" sx={{ mt: 1.5 }} onClick={release} disabled={releaseChecking || !releaseCheck?.eligible}>Release vehicle to service</Button>
+                {canEditParts && <Button variant="contained" color="success" sx={{ mt: 1.5 }} onClick={release} disabled={releaseChecking || !releaseCheck?.eligible}>Release vehicle to service</Button>}
                 {job.requiresSecondApprover && <Typography variant="caption" color="text.secondary" display="block" sx={{ mt: 0.5 }}>Requires an independent approver (not the assigned mechanic){job.safetyCritical ? ', and testing must have passed' : ''}.</Typography>}
                 {job.sheqReleaseRequired && !job.sheqReleasedAt && <Typography variant="caption" color="warning.main" display="block" sx={{ mt: 0.5 }}>Waiting for SHEQ safety release.</Typography>}
               </Box>

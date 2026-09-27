@@ -12,8 +12,7 @@ export function usePermissions() {
 
   return useMemo(() => {
     const perms = new Set(user?.permissions || []);
-    const wildcard = perms.has('*')
-      || ['SUPER_ADMIN', 'GCEO', 'GCFO', 'GENERAL_MANAGER'].includes(user?.role);
+    const wildcard = perms.has('*') || user?.role === 'SUPER_ADMIN';
     const authorities = user?.authorities || [];
     const access = user?.companyAccess || { companyIds: [], showSwitcher: false, group: false, primaryCompanyId: null };
 

@@ -20,6 +20,7 @@ import { useAuth } from '../context/AuthContext.jsx';
 import { useColorMode } from '../context/ColorModeContext.jsx';
 import { moduleForPath } from '../utils/moduleAccess.js';
 import { prefetchRoute } from '../utils/prefetchRoute.js';
+import { useNavigationExperience } from '../utils/navigationExperience.js';
 
 /* ============================================================================
    MS · Executive Dashboard — compact neutral surfaces, data-linked actions.
@@ -365,8 +366,17 @@ function DashboardShimmer({ P, fontScale }) {
 
 export default function ExecutiveDashboard() {
   const P = usePalette();
-  const nav = useNavigate();
-  const { user, moduleVisibility } = useAuth();
+  const navigate = useNavigate();
+  const { user, moduleVisibility: subscriptions } = useAuth();
+  const { filteredNav } = useNavigationExperience();
+  const accessiblePaths = new Set(filteredNav.flatMap((entry) => entry.group ? entry.children.flatMap((section) => section.items.map((item) => item.path.split('?')[0])) : entry.items.map((item) => item.path.split('?')[0])));
+  const canOpen = (path) => accessiblePaths.has(String(path || '').split('?')[0]);
+  const preferredPath = (path) => canOpen(path) ? path : ({ fleet: '/fleet', ict: '/ict', sheq: '/sheq', workshop: '/workshop', compliance: '/compliance' }[moduleForPath(path)] || '/');
+  const nav = (path) => { const target = preferredPath(path); if (canOpen(target)) navigate(target); };
+  const moduleVisibility = Object.fromEntries(['fleet', 'workshop', 'compliance', 'sheq', 'ict'].map((key) => [key, subscriptions?.[key] !== false && canOpen(`/${key}`)]));
+  const executiveLinks = (user?.role === 'GCFO'
+    ? [['Fuel & consumption', '/fleet/fuel'], ['Mileage & expenses', '/fleet/finance'], ['Fines', '/fleet/fines'], ['Insurance review', '/compliance/insurance-review'], ['Cargo reports', '/fleet/cargo/reports/loading'], ['Workshop costs', '/workshop/analytics']]
+    : [['Operations control tower', '/fleet/operations-control-tower'], ['Fleet performance', '/fleet/analytics'], ['Delivery progress', '/fleet/cargo/shipments'], ['Compliance risks', '/compliance'], ['Safety oversight', '/sheq'], ['Workshop downtime', '/workshop/analytics']]).filter(([, path]) => canOpen(path));
   const { prefs } = useColorMode();
   const fontScale = prefs?.fontScale ?? 1;
   // Reads through the shared GET cache, so returning to the dashboard paints
@@ -413,7 +423,7 @@ export default function ExecutiveDashboard() {
   // rather than reported as "healthy" before that scan has produced a figure.
   const operationalAttention = attention.filter((item) => ['criticalExceptions', 'borderDelays', 'fuelExceptions', 'workshopReleases', 'documents30', 'ictTracking'].includes(item.key)
     && !(readinessPending && item.key === 'documents30')
-    && moduleVisibility?.[moduleForPath(item.to)] !== false);
+    && moduleVisibility?.[moduleForPath(item.to)] !== false && canOpen(item.to));
   const holdMix = useMemo(() => [
     moduleVisibility?.workshop !== false && { name: 'Workshop', value: Number(h.workshopHold || 0), color: P.tone('warning') },
     moduleVisibility?.compliance !== false && { name: 'Compliance', value: Number(h.complianceHold || 0), color: P.tone('error') },
@@ -513,7 +523,7 @@ export default function ExecutiveDashboard() {
         { label: 'Licence', value: m.ict?.expiringLicenses || 0, tone: (m.ict?.expiringLicenses || 0) > 0 ? 'warn' : undefined },
       ],
     },
-  ].filter(Boolean);
+  ].filter(Boolean).map((config) => ({ ...config, to: preferredPath(config.to) }));
 
   const healthChartData = moduleConfigs.filter((c) => Number.isFinite(c.health)).map((c) => ({
     name: c.title.split(' ')[0],
@@ -540,7 +550,7 @@ export default function ExecutiveDashboard() {
       }}>
         <Box sx={{ minWidth: 0, flex: 1 }}>
           <Typography sx={{ fontSize: 15 * fontScale, fontWeight: 800, letterSpacing: '-.01em', lineHeight: 1.2, color: 'text.primary' }}>
-            Dashboard overview
+            {user?.role === 'GCFO' ? 'Financial oversight' : user?.role === 'GCEO' ? 'Business performance & risk' : 'Dashboard overview'}
           </Typography>
         </Box>
         <Stack direction="row" spacing={0.75} alignItems="center" flexShrink={0} flexWrap="wrap" useFlexGap>
@@ -567,6 +577,13 @@ export default function ExecutiveDashboard() {
         </Stack>
       </Box>
 
+      {!!executiveLinks.length && <Box sx={{ ...P.softCard, p: 1.5, mb: 1.5 }}>
+        <Typography variant="caption" fontWeight={800} color="text.secondary">{user?.role === 'GCFO' ? 'COSTS & FINANCIAL EXPOSURE' : 'EXECUTIVE OVERSIGHT'}</Typography>
+        <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap sx={{ mt: 1 }}>
+          {executiveLinks.map(([label, path]) => <Button key={path} size="small" variant="outlined" onClick={() => nav(path)} sx={{ textTransform: 'none' }}>{label}</Button>)}
+        </Stack>
+        <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 1 }}>Company-scoped visibility. Viewing a record does not grant approval or payment authority.</Typography>
+      </Box>}
       {/* Scannable, keyboard-accessible links to the current operational exceptions. */}
       <AttentionStrip items={operationalAttention.map((a) => ({ ...a, key: a.key }))} nav={nav} P={P} fontScale={fontScale} />
 

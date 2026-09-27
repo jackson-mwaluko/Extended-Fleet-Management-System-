@@ -44,8 +44,8 @@ export default function Finance() {
 
   const ApprovalActions = ({ kind, row }) => (
     <Stack direction="row" spacing={0.5} justifyContent="flex-end" flexWrap="wrap">
-      {nextApproval(row.status).map((s) => <Button key={s} size="small" color={s === 'REJECTED' ? 'error' : 'inherit'} onClick={() => transition(kind, row.id, s)}>{pretty(s)}</Button>)}
-      {row.status === 'APPROVED' && !row.paymentRequestId && <Button size="small" variant="contained" onClick={() => pay(kind, row.id)}>Pay</Button>}
+      {(can(`fleet.${kind === 'earnings' ? 'mileage' : 'expense'}.review`) || can(`fleet.${kind === 'earnings' ? 'mileage' : 'expense'}.approve`)) && nextApproval(row.status).map((s) => <Button key={s} size="small" color={s === 'REJECTED' ? 'error' : 'inherit'} onClick={() => transition(kind, row.id, s)}>{pretty(s)}</Button>)}
+      {can(`fleet.${kind === 'earnings' ? 'mileage' : 'expense'}.approve`) && row.status === 'APPROVED' && !row.paymentRequestId && <Button size="small" variant="contained" onClick={() => pay(kind, row.id)}>Pay</Button>}
       {row.paymentRequestId && <Chip size="small" color="success" label="In Treasury" />}
     </Stack>
   );

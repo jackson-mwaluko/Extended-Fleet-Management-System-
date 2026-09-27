@@ -3,6 +3,7 @@ import { NAV } from '../components/layout/navConfig.js';
 import { useAuth } from '../context/AuthContext.jsx';
 import { usePermissions } from './permissions.js';
 import { useFleetPermissions } from './fleetPermissions.js';
+import { canOpenNavItem } from './navAccess.js';
 import { isModuleEnabled, isModuleInRoleFocus, moduleForNavEntry, moduleForPath } from './moduleAccess.js';
 
 export const COMPLEX_NAV_MODULE_THRESHOLD = 3;
@@ -30,10 +31,6 @@ export function useNavigationExperience() {
     const isTransportCoordinator = user?.role === 'TRANSPORT_COORDINATOR';
     const hasCargoDuty = canFleet('fleet.cargo.loading.all') || canFleet('fleet.cargo.offloading.all');
     const isExecutive = ['SUPER_ADMIN', 'GCEO', 'GCFO', 'GENERAL_MANAGER'].includes(user?.role);
-    const permissionsPending = !Array.isArray(user?.permissions);
-    const relaxPermissions = isExecutive
-      || permissionsPending
-      || (fleetPermLoading && Array.isArray(user?.fleetPermissions) && user.fleetPermissions.length);
 
     const itemModuleEnabled = (it) => {
       const moduleKey = moduleForPath(it?.path || '');
@@ -43,11 +40,7 @@ export function useNavigationExperience() {
     const visible = (it) => itemModuleEnabled(it)
       && (!it.hideForStaff || !isStaff)
       && (!it.hideForRoles || !it.hideForRoles.includes(user?.role))
-      && (!it.roles || it.roles.includes(user?.role))
-      && (relaxPermissions || !it.permission || can(it.permission))
-      && (relaxPermissions || !it.anyPermission || canAny(...it.anyPermission))
-      && (relaxPermissions || !it.fleetPerm || canFleet(it.fleetPerm))
-      && (relaxPermissions || !it.fleetAnyPerm || it.fleetAnyPerm.some((permission) => canFleet(permission)));
+      && canOpenNavItem(it, { user, can, canAny, canFleet });
 
     const entryEnabled = (entry) => {
       if (entry.group === 'My Workspace') return true;

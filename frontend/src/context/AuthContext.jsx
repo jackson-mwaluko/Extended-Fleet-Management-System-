@@ -121,6 +121,7 @@ export function AuthProvider({ children }) {
   const refreshUser = useCallback(async () => {
     try {
       const { data } = await api.get('/auth/me');
+      clearFleetPermissionCache();
       setUser(data.data);
       await refreshModuleVisibility();
       return data.data;
@@ -131,7 +132,9 @@ export function AuthProvider({ children }) {
 
   // Role check: does the current user meet at least the given role rank?
   const hasRole = useCallback(
-    (minRole) => !!user && ROLE_RANK[user.role] >= ROLE_RANK[minRole],
+    (minRole) => !!user && (['GCEO', 'GCFO'].includes(user.role)
+      ? ['EMPLOYEE', user.role].includes(minRole)
+      : ROLE_RANK[user.role] >= ROLE_RANK[minRole]),
     [user]
   );
 

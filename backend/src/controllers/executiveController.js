@@ -5,6 +5,9 @@ import { buildComplianceAssetRows, buildComplianceDriverRows } from '../services
 import { getOperationalReadiness } from '../services/connectedOperations.service.js';
 import { mapLimit, DASHBOARD_CONCURRENCY } from '../utils/concurrency.js';
 import { cached, cachedSoon, TTL, DASHBOARD_CACHE } from '../utils/ttlCache.js';
+import { resolveUserPermissions } from '../services/access/permissions.service.js';
+import { fleetPermissionsForUser } from '../utils/fleetAccess.js';
+import { filterExecutiveDashboard } from '../utils/executiveDashboardAccess.js';
 
 async function safe(fn, fallback = null) {
   try { return await fn(); } catch { return fallback; }
@@ -291,6 +294,12 @@ export const executiveDashboard = asyncHandler(async (req, res) => {
   const data = flags.fresh
     ? await build()
     : await cached(`exec:dash:${req.user.id}:${req.actingCompanyId || 'ALL'}:${panels}`, TTL.DASHBOARD, build, DASHBOARD_CACHE);
+  if (['GCEO', 'GCFO'].includes(req.user.role)) {
+    const [permissions, fleetPermissions] = await Promise.all([
+      resolveUserPermissions(req.user.id, req.actingCompanyId), fleetPermissionsForUser(req.user, req.actingCompanyId),
+    ]);
+    return res.json({ success: true, data: filterExecutiveDashboard(data, permissions, fleetPermissions) });
+  }
   res.json({ success: true, data });
 });
 

@@ -2,7 +2,7 @@ import { Fragment, useEffect, useMemo, useState } from 'react';
 import {
   Box, Typography, Stack, Button, Checkbox, Tooltip, Alert, Switch, FormControlLabel, Chip,
   Table, TableHead, TableRow, TableCell, TableBody, TableContainer,
-  Dialog, DialogTitle, DialogContent, DialogActions,
+  Dialog, DialogTitle, DialogContent, DialogActions, TextField, MenuItem, ToggleButton, ToggleButtonGroup,
 } from '@mui/material';
 import GavelIcon from '@mui/icons-material/GavelOutlined';
 import SyncIcon from '@mui/icons-material/SyncOutlined';
@@ -16,7 +16,9 @@ import { SettingsSection, settingsPageSx, settingsTableSx, settingsPanelGrey } f
 // The roles you actually asked about, shown by default; every other role that
 // has a Fleet bundle (workshop/fuel/tracking/compliance/exec tiers, etc.) is
 // available behind "Show all roles" so this stays scannable day to day.
-const CORE_ROLES = ['DRIVER', 'TRANSPORT_COORDINATOR', 'TRANSPORT_MANAGER', 'OPERATIONS_MANAGER', 'SHEQ_OFFICER', 'SHEQ_MANAGER', 'COMPLIANCE_MANAGER', 'CUSTOM_ASSIGNABLE'];
+const CORE_ROLES = ['GCEO', 'GCFO', 'DRIVER', 'TRANSPORT_COORDINATOR', 'TRANSPORT_MANAGER', 'OPERATIONS_MANAGER', 'SHEQ_OFFICER', 'SHEQ_MANAGER', 'COMPLIANCE_MANAGER', 'CUSTOM_ASSIGNABLE'];
+const roleLabel = (role) => ({ GCEO: 'GCEO', GCFO: 'GCFO' }[role] || pretty(role));
+const permissionKind = (key) => /\.(approve|decide|authorize|release|override)$/.test(key) ? 'Approval' : /\.(view|viewlive|report|export)$/.test(key) ? 'View & export' : 'Operate & manage';
 
 export default function RolePermissionMatrix({ embedded = false } = {}) {
   const { toast } = useToast();
@@ -25,6 +27,10 @@ export default function RolePermissionMatrix({ embedded = false } = {}) {
   const [matrix, setMatrix] = useState({});
   const [loading, setLoading] = useState(true);
   const [showAll, setShowAll] = useState(false);
+  const [focus, setFocus] = useState('executive');
+  const [query, setQuery] = useState('');
+  const [kind, setKind] = useState('all');
+  const [pending, setPending] = useState({});
   const [syncing, setSyncing] = useState('');
   const [previewingRole, setPreviewingRole] = useState('');
   const [confirmRevoke, setConfirmRevoke] = useState(null); // { role, key, description }
@@ -48,20 +54,25 @@ export default function RolePermissionMatrix({ embedded = false } = {}) {
   const categories = useMemo(() => {
     const byCategory = new Map();
     for (const p of permissions) {
+      if (kind !== 'all' && permissionKind(p.key) !== kind) continue;
+      if (query && !`${p.description} ${p.key} ${p.category}`.toLowerCase().includes(query.toLowerCase())) continue;
       if (!byCategory.has(p.category)) byCategory.set(p.category, []);
       byCategory.get(p.category).push(p);
     }
     return Array.from(byCategory.entries());
-  }, [permissions]);
+  }, [permissions, query, kind]);
 
   const visibleRoles = useMemo(() => {
+    if (focus === 'executive') return ['GCEO', 'GCFO'].filter((r) => roles.includes(r));
     if (showAll) return roles;
     return CORE_ROLES.filter((r) => roles.includes(r));
-  }, [roles, showAll]);
+  }, [roles, showAll, focus]);
 
   const isChecked = (role, key) => (matrix[role] || []).includes(key);
 
   const applyToggle = async (role, key, wasChecked) => {
+    const cell = `${role}:${key}`;
+    setPending((p) => ({ ...p, [cell]: true }));
     setMatrix((m) => ({
       ...m,
       [role]: wasChecked ? (m[role] || []).filter((k) => k !== key) : [...(m[role] || []), key],
@@ -75,6 +86,8 @@ export default function RolePermissionMatrix({ embedded = false } = {}) {
         [role]: wasChecked ? [...(m[role] || []), key] : (m[role] || []).filter((k) => k !== key),
       }));
       toast.error(e.response?.data?.message || 'Could not update that permission');
+    } finally {
+      setPending((p) => ({ ...p, [cell]: false }));
     }
   };
 
@@ -129,17 +142,41 @@ export default function RolePermissionMatrix({ embedded = false } = {}) {
         <Typography variant="h6" fontWeight={900} sx={{ mb: 2 }}>Role Permission Matrix</Typography>
       )}
       <SettingsSection
-        title="Fleet permissions by role"
-        subtitle="Tick what each role can see and do. Changes apply to every new user of that role immediately; use Sync to also update existing users."
+        title="Role access matrix"
+        subtitle="Choose what each role can view, operate and approve. Executive module access is managed here alongside Fleet permissions."
         icon={GavelIcon}
         action={(
           <FormControlLabel
-            control={<Switch size="small" checked={showAll} onChange={(e) => setShowAll(e.target.checked)} />}
+            control={<Switch size="small" disabled={focus === 'executive'} checked={showAll} onChange={(e) => setShowAll(e.target.checked)} />}
             label="Show all roles"
           />
         )}
         dense
       >
+        <Stack spacing={2} sx={{ mb: 2 }}>
+          <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.5}>
+            {[['GCEO', 'Business performance & risk', 'Fleet readiness, delivery performance, control tower and cross-company oversight.'], ['GCFO', 'Costs & financial oversight', 'Fuel, mileage, expenses, fines, insurance review and cargo reporting.']].map(([role, title, detail]) => (
+              <Box key={role} sx={{ flex: 1, p: 2, borderRadius: 2, border: 1, borderColor: focus === 'executive' ? 'primary.light' : 'divider', bgcolor: 'background.paper' }}>
+                <Stack direction="row" justifyContent="space-between" alignItems="center">
+                  <Typography fontWeight={800}>{role}</Typography>
+                  <Chip size="small" variant="outlined" label={`${(matrix[role] || []).length} permissions`} />
+                </Stack>
+                <Typography variant="body2" fontWeight={700} sx={{ mt: 1 }}>{title}</Typography>
+                <Typography variant="caption" color="text.secondary">{detail}</Typography>
+              </Box>
+            ))}
+          </Stack>
+          <Stack direction={{ xs: 'column', md: 'row' }} spacing={1.5}>
+            <ToggleButtonGroup exclusive size="small" value={focus} onChange={(_e, value) => value && setFocus(value)} aria-label="Role focus">
+              <ToggleButton value="executive">Executives</ToggleButton><ToggleButton value="all">All teams</ToggleButton>
+            </ToggleButtonGroup>
+            <TextField size="small" label="Search permissions" value={query} onChange={(e) => setQuery(e.target.value)} sx={{ flex: 1 }} />
+            <TextField select size="small" label="Access type" value={kind} onChange={(e) => setKind(e.target.value)} sx={{ minWidth: 180 }}>
+              {['all', 'View & export', 'Operate & manage', 'Approval'].map((value) => <MenuItem key={value} value={value}>{value === 'all' ? 'All access types' : value}</MenuItem>)}
+            </TextField>
+          </Stack>
+          <Alert severity="info">Executive defaults are for oversight. Approval and operational permissions must be granted separately. Company access still limits which records each person can see. Changes to role-owned access apply on refresh; use Sync to reconcile existing individual Fleet grants.</Alert>
+        </Stack>
         {loading ? (
           <Alert severity="info" sx={{ borderRadius: 2.5 }}>Loading…</Alert>
         ) : (
@@ -153,7 +190,7 @@ export default function RolePermissionMatrix({ embedded = false } = {}) {
                   {visibleRoles.map((role) => (
                     <TableCell key={role} align="center" sx={{ minWidth: 96 }}>
                       <Stack alignItems="center" spacing={0.25}>
-                        <Typography variant="caption" fontWeight={800}>{pretty(role)}</Typography>
+                        <Typography variant="caption" fontWeight={800}>{roleLabel(role)}</Typography>
                         <Tooltip title={`Review & apply to existing ${pretty(role)} users`}>
                           <span>
                             <Button
@@ -186,7 +223,7 @@ export default function RolePermissionMatrix({ embedded = false } = {}) {
                       <TableRow key={p.key} hover>
                         <TableCell sx={{ position: 'sticky', left: 0, zIndex: 1, bgcolor: (t) => settingsPanelGrey(t) }}>
                           <Tooltip title={p.key} placement="right">
-                            <Typography variant="body2">{p.description}</Typography>
+                            <Stack spacing={0.5}><Typography variant="body2">{p.description}</Typography><Typography variant="caption" color={permissionKind(p.key) === 'Approval' ? 'warning.main' : 'text.secondary'}>{permissionKind(p.key)}</Typography></Stack>
                           </Tooltip>
                         </TableCell>
                         {visibleRoles.map((role) => (
@@ -194,6 +231,8 @@ export default function RolePermissionMatrix({ embedded = false } = {}) {
                             <Checkbox
                               size="small"
                               checked={isChecked(role, p.key)}
+                              disabled={!!pending[`${role}:${p.key}`] || (p.roles && !p.roles.includes(role))}
+                              inputProps={{ 'aria-label': `${roleLabel(role)}: ${p.description}` }}
                               onChange={() => toggle(role, p.key)}
                             />
                           </TableCell>
@@ -204,6 +243,7 @@ export default function RolePermissionMatrix({ embedded = false } = {}) {
                 ))}
               </TableBody>
             </Table>
+            {!categories.length && <Typography sx={{ p: 3 }} color="text.secondary">No permissions match these filters.</Typography>}
           </TableContainer>
         )}
       </SettingsSection>
@@ -217,7 +257,7 @@ export default function RolePermissionMatrix({ embedded = false } = {}) {
             Remove <b>{confirmRevoke?.description}</b> from <b>{pretty(confirmRevoke?.role || '')}</b>?
           </Typography>
           <Typography variant="body2" color="text.secondary" sx={{ mt: 1 }}>
-            This changes what new users of this role get immediately. Anyone who already holds it keeps it until you press Sync for this role.
+            Role-owned access changes on refresh. Existing individual Fleet grants can still provide this permission until you Sync the role.
           </Typography>
         </DialogContent>
         <DialogActions>
@@ -241,12 +281,20 @@ export default function RolePermissionMatrix({ embedded = false } = {}) {
                   {syncPreview.affectedUsers.map((u) => <Chip key={u.id} size="small" label={u.email} />)}
                 </Stack>
               )}
-              {!!syncPreview.revokedPermissions?.length && (
+              {!!syncPreview.toRevoke?.length && (
                 <Box>
                   <Typography variant="body2" fontWeight={800} color="error.main">Will be removed:</Typography>
                   <Stack spacing={0.25} sx={{ mt: 0.5 }}>
-                    {syncPreview.revokedPermissions.map((k) => <Typography key={k} variant="caption" color="text.secondary">• {permLabel(k)}</Typography>)}
+                    {syncPreview.toRevoke.map((k) => <Typography key={k} variant="caption" color="text.secondary">• {permLabel(k)}</Typography>)}
                   </Stack>
+                </Box>
+              )}
+              {!!syncPreview.toGrant?.length && (
+                <Box>
+                  <Typography variant="body2" fontWeight={800}>Permissions to apply ({syncPreview.toGrant.length})</Typography>
+                  <Box sx={{ maxHeight: 180, overflowY: 'auto', mt: 0.5 }}>
+                    {syncPreview.toGrant.map((key) => <Typography display="block" key={key} variant="caption" color="text.secondary">{permLabel(key)}</Typography>)}
+                  </Box>
                 </Box>
               )}
               {!syncPreview.affectedUsers?.length && (
@@ -258,7 +306,7 @@ export default function RolePermissionMatrix({ embedded = false } = {}) {
         <DialogActions>
           <Button onClick={() => setSyncPreview(null)}>Cancel</Button>
           <Button
-            color={syncPreview?.revokedPermissions?.length ? 'error' : 'primary'}
+            color={syncPreview?.toRevoke?.length ? 'error' : 'primary'}
             variant="contained"
             disabled={!syncPreview?.affectedUsers?.length}
             onClick={confirmSyncNow}

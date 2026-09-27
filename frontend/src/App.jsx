@@ -179,7 +179,7 @@ const staff = 'ICT_TECHNICIAN';
 const RESOURCE_ROUTES = [
   { path: 'subscriptions', config: MODULE_CONFIGS.subscriptions, permission: 'ict.dashboard.view' },
   { path: 'vendors', config: MODULE_CONFIGS.vendors, permission: 'ict.dashboard.view' },
-  { path: 'audits', config: MODULE_CONFIGS.audits, minRole: 'DEPARTMENT_MANAGER' },
+  { path: 'audits', config: MODULE_CONFIGS.audits, permission: 'system.audit.view' },
 ];
 
 const guard = (minRole, el) => (minRole ? <ProtectedRoute minRole={minRole}>{el}</ProtectedRoute> : el);
@@ -207,7 +207,7 @@ function LegacyIssueDetailRedirect() {
 // else uses `/`, where their accessible modules are summarized in one place.
 function SuperAdminDashboardOnly({ children }) {
   const { user } = useAuth();
-  return user?.role === 'SUPER_ADMIN' ? children : <Navigate to="/" replace />;
+  return ['SUPER_ADMIN', 'GCEO', 'GCFO', 'GENERAL_MANAGER'].includes(user?.role) ? children : <Navigate to="/" replace />;
 }
 
 const adminDashboard = (el) => <SuperAdminDashboardOnly>{el}</SuperAdminDashboardOnly>;

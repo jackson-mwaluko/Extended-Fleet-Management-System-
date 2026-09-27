@@ -2,6 +2,7 @@ import prisma from '../config/prisma.js';
 import { isFleetPermission, FLEET_PERMISSION_KEYS } from '../config/fleetPermissions.js';
 import { mandatoryEffectivePermissionsForRole } from '../services/fleet/roleBundle.service.js';
 import { activeCompanyIds } from './companyScope.js';
+import { resolveCompanyAccess } from '../services/access/permissions.service.js';
 
 const now = () => new Date();
 
@@ -10,6 +11,8 @@ const now = () => new Date();
 // This keeps technical administration separate from sensitive fleet data
 // (driver bank details, live GPS, disciplinary/investigation records).
 const isSuper = (user) => user?.role === 'SUPER_ADMIN';
+const isLegacyExecutiveBundleGrant = (user, grant) => ['GCEO', 'GCFO'].includes(user?.role)
+  && [ `HR ${user.role} access bundle`, `Role matrix sync: ${user.role}` ].includes(grant.reason);
 const mandatoryFor = async (user) => new Set(await mandatoryEffectivePermissionsForRole(user?.role));
 const CARGO_DUTY_LEGACY_PERMISSION = {
   'fleet.cargo.loading.all': 'fleet.cargo.load',
@@ -43,6 +46,10 @@ const activeDelegationWhere = (userId, permission) => {
 export async function hasFleetPermission(user, permission, companyId = null) {
   if (!user || !isFleetPermission(permission)) return false;
   if (isSuper(user)) return true;
+  if (companyId && ['GCEO', 'GCFO'].includes(user.role)) {
+    const companies = await accessibleFleetCompanyIds(user);
+    if (companies !== 'ALL' && !companies.includes(companyId)) return false;
+  }
 
   // Transport Coordinators and Drivers have a non-optional operational baseline.
   // This prevents legacy accounts from losing My Fleet / My Truck simply because
@@ -56,15 +63,16 @@ export async function hasFleetPermission(user, permission, companyId = null) {
   const equivalents = equivalentPermissions(user, permission);
   const grants = await prisma.fleetAccessGrant.findMany({
     where: { ...activeGrantWhere(user.id, permission), permission: { in: equivalents } },
-    select: { companyId: true },
+    select: { companyId: true, reason: true },
   });
   const delegationWhere = activeDelegationWhere(user.id, permission);
   const delegations = delegationWhere ? await prisma.fleetAccessDelegation.findMany({
     where: delegationWhere, select: { companyId: true },
   }) : [];
-  if (!grants.length && !delegations.length) return false;
+  const effectiveGrants = grants.filter((grant) => !isLegacyExecutiveBundleGrant(user, grant));
+  if (!effectiveGrants.length && !delegations.length) return false;
   if (companyId == null) return true;
-  return grants.some((g) => g.companyId == null || g.companyId === companyId)
+  return effectiveGrants.some((g) => g.companyId == null || g.companyId === companyId)
     || delegations.some((g) => g.companyId === companyId);
 }
 
@@ -73,14 +81,16 @@ export async function fleetPermissionsForUser(user, companyId = null) {
   if (isSuper(user)) return Array.from(FLEET_PERMISSION_KEYS);
   const grants = await prisma.fleetAccessGrant.findMany({
     where: { userId: user.id, isActive: true, effectiveFrom: { lte: now() }, OR: [{ effectiveTo: null }, { effectiveTo: { gte: now() } }] },
-    select: { permission: true, companyId: true },
+    select: { permission: true, companyId: true, reason: true },
   });
   const delegations = await prisma.fleetAccessDelegation.findMany({
     where: { userId: user.id, revokedAt: null, effectiveFrom: { lte: now() }, effectiveTo: { gte: now() }, ...(companyId ? { companyId } : {}) },
     select: { canLoad: true, canOffload: true },
   });
+  const allowedCompanies = companyId ? await accessibleFleetCompanyIds(user) : null;
+  if (companyId && allowedCompanies !== 'ALL' && !allowedCompanies.includes(companyId)) return [];
   const keys = new Set(await mandatoryEffectivePermissionsForRole(user.role));
-  for (const g of grants) if (companyId == null || g.companyId == null || g.companyId === companyId) keys.add(g.permission);
+  for (const g of grants) if (!isLegacyExecutiveBundleGrant(user, g) && (companyId == null || g.companyId == null || g.companyId === companyId)) keys.add(g.permission);
   if (delegations.some((d) => d.canLoad)) keys.add('fleet.cargo.loading.all');
   if (delegations.some((d) => d.canOffload)) keys.add('fleet.cargo.offloading.all');
   if (LEGACY_CARGO_MANAGER_ROLES.has(user.role)) {
@@ -93,6 +103,10 @@ export async function fleetPermissionsForUser(user, companyId = null) {
 export async function accessibleFleetCompanyIds(user) {
   if (!user) return [];
   if (isSuper(user)) return 'ALL';
+  if (['GCEO', 'GCFO'].includes(user.role)) {
+    const access = await resolveCompanyAccess(user.id);
+    return access.group ? 'ALL' : access.companyIds;
+  }
   const grants = await prisma.fleetAccessGrant.findMany({
     where: { userId: user.id, isActive: true, effectiveFrom: { lte: now() }, OR: [{ effectiveTo: null }, { effectiveTo: { gte: now() } }] },
     select: { companyId: true },
@@ -152,10 +166,10 @@ export async function fleetPermissionScopeWhere(user, permission, actingCompanyI
     return fleetScopeWhere(user, actingCompanyId, field);
   }
 
-  const grants = await prisma.fleetAccessGrant.findMany({
+  const grants = (await prisma.fleetAccessGrant.findMany({
     where: { ...activeGrantWhere(user.id, permission), permission: { in: equivalentPermissions(user, permission) } },
-    select: { companyId: true },
-  });
+    select: { companyId: true, reason: true },
+  })).filter((grant) => !isLegacyExecutiveBundleGrant(user, grant));
   const delegationWhere = activeDelegationWhere(user.id, permission);
   const delegations = delegationWhere ? await prisma.fleetAccessDelegation.findMany({
     where: delegationWhere, select: { companyId: true, branchId: true },

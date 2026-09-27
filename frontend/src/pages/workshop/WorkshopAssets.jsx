@@ -6,6 +6,8 @@ import {
 import AddIcon from '@mui/icons-material/Add';
 import Inventory2Icon from '@mui/icons-material/Inventory2Outlined';
 import AssignmentIcon from '@mui/icons-material/AssignmentOutlined';
+import { useAuth } from '../../context/AuthContext.jsx';
+import { useFleetPermissions } from '../../utils/fleetPermissions.js';
 import { api } from '../../api/client.js';
 import { StatCard } from '../../components/common/ui.jsx';
 import { useToast } from '../../context/ToastContext.jsx';
@@ -32,6 +34,10 @@ const nameOfDriver = (r) => r.driver?.employee
 
 export default function WorkshopAssets() {
   const { toast } = useToast();
+  const { user } = useAuth();
+  const { can } = useFleetPermissions(user);
+  const canStock = can('fleet.workshop.job.manage');
+  const canRegister = ['SUPER_ADMIN', 'ICT_ADMIN', 'DEPARTMENT_MANAGER', 'GENERAL_MANAGER'].includes(user?.role);
   const [tab, setTab] = useState('stock');
   const [stock, setStock] = useState([]);
   const [requests, setRequests] = useState([]);
@@ -103,9 +109,9 @@ export default function WorkshopAssets() {
     setDialog('register');
   };
 
-  const headerAction = tab === 'stock'
+  const headerAction = tab === 'stock' && canStock
     ? <Button variant="contained" startIcon={<AddIcon />} onClick={openStock}>Add stock / spare</Button>
-    : ['tyres', 'tools', 'removed-parts'].includes(tab)
+    : canRegister && ['tyres', 'tools', 'removed-parts'].includes(tab)
       ? <Button variant="contained" startIcon={<AddIcon />} onClick={openRegister}>Add record</Button>
       : null;
 
@@ -143,7 +149,7 @@ export default function WorkshopAssets() {
                   <LinearProgress variant="determinate" value={pct} color={low ? 'error' : 'success'} sx={{ height: 8, borderRadius: 4 }} />
                   <Typography variant="caption" color={low ? 'error.main' : 'text.secondary'}>{low ? `Reorder at ${x.reorderLevel}` : 'Healthy stock'}</Typography>
                 </Box>,
-                <Button size="small" onClick={() => openAdjust(x)}>Adjust</Button>,
+                canStock && <Button size="small" onClick={() => openAdjust(x)}>Adjust</Button>,
               ];
             }}
           />
@@ -165,9 +171,9 @@ export default function WorkshopAssets() {
               <Chip size="small" color={requestColor(r.status)} label={pretty(r.status)} />,
               <Box sx={{ maxWidth: 260 }}><Typography variant="body2">{r.reason}</Typography>{r.workshopNote && <Typography variant="caption" color="text.secondary">Workshop: {r.workshopNote}</Typography>}</Box>,
               <Stack direction="row" justifyContent="flex-end" spacing={0.5}>
-                {r.status === 'PENDING' && <><Button size="small" onClick={() => decide(r, 'APPROVE')}>Approve</Button><Button size="small" color="error" onClick={() => decide(r, 'REJECT')}>Reject</Button></>}
-                {['PENDING', 'APPROVED', 'PARTIALLY_FULFILLED'].includes(r.status) && <Button size="small" variant="contained" onClick={() => decide(r, 'FULFIL')}>Issue</Button>}
-                {r.returnRequired && ['FULFILLED', 'PARTIALLY_FULFILLED'].includes(r.status) && <Button size="small" onClick={() => decide(r, 'RETURN')}>Returned</Button>}
+                {canStock && r.status === 'PENDING' && <><Button size="small" onClick={() => decide(r, 'APPROVE')}>Approve</Button><Button size="small" color="error" onClick={() => decide(r, 'REJECT')}>Reject</Button></>}
+                {canStock && ['PENDING', 'APPROVED', 'PARTIALLY_FULFILLED'].includes(r.status) && <Button size="small" variant="contained" onClick={() => decide(r, 'FULFIL')}>Issue</Button>}
+                {canStock && r.returnRequired && ['FULFILLED', 'PARTIALLY_FULFILLED'].includes(r.status) && <Button size="small" onClick={() => decide(r, 'RETURN')}>Returned</Button>}
               </Stack>,
             ]}
           />

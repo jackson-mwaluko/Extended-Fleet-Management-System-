@@ -59,7 +59,7 @@ export default function Settings() {
   const fleetAdmin = isSuperAdmin || canFleet('fleet.configuration.manage');
   const tabs = useMemo(() => [
     { key: 'general', label: 'General & Appearance', icon: SettingsOutlinedIcon },
-    ...(fleetAdmin || fleetPermsLoading ? [
+    ...(fleetAdmin ? [
       { key: 'fleet-settings', label: 'Fleet Settings', icon: LocalShippingIcon },
       { key: 'fleet-access', label: 'Fleet Access', icon: AdminPanelSettingsIcon },
       { key: 'role-matrix', label: 'Role Permission Matrix', icon: GavelIcon },

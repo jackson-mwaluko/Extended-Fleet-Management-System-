@@ -3,11 +3,18 @@ import { Box, CircularProgress } from '@mui/material';
 import { useAuth } from '../context/AuthContext.jsx';
 import { usePermissions } from '../utils/permissions.js';
 import AccessDenied from '../navigation/AccessDenied.jsx';
+import { NAV } from '../components/layout/navConfig.js';
+import { canOpenNavItem } from '../utils/navAccess.js';
+import { useFleetPermissions } from '../utils/fleetPermissions.js';
+
+const NAV_ITEMS = NAV.flatMap((entry) => entry.group ? entry.children.flatMap((section) => section.items) : entry.items);
 
 export default function ProtectedRoute({ children, minRole, permission, anyPermission }) {
   const { user, loading, hasRole } = useAuth();
   const location = useLocation();
   const { can, canAny } = usePermissions();
+  const { can: canFleet, loading: fleetLoading } = useFleetPermissions(user);
+  const items = NAV_ITEMS.filter((item) => item.path.split('?')[0] === location.pathname);
 
   if (loading) {
     return (
@@ -21,5 +28,7 @@ export default function ProtectedRoute({ children, minRole, permission, anyPermi
   if (minRole && !hasRole(minRole)) return <AccessDenied />;
   if (permission && !can(permission)) return <AccessDenied />;
   if (anyPermission?.length && !canAny(...anyPermission)) return <AccessDenied />;
+  if (fleetLoading && items.some((item) => item.fleetPerm || item.fleetAnyPerm)) return <Box sx={{ p: 4 }}><CircularProgress size={24} /></Box>;
+  if (items.length && !items.some((item) => canOpenNavItem(item, { user, can, canAny, canFleet }))) return <AccessDenied />;
   return children;
 }

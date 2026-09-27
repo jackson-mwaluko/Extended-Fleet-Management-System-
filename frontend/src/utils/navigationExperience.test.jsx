@@ -4,10 +4,49 @@ import { useNavigationExperience } from './navigationExperience.js';
 import { pathBlockedByModulePolicy } from './moduleAccess.js';
 
 const user = { role: 'DRIVER', permissions: [], fleetPermissions: [] };
-vi.mock('../context/AuthContext.jsx', () => ({ useAuth: () => ({ user, moduleVisibility: {} }) }));
+vi.mock('../context/AuthContext.jsx', () => ({ useAuth: () => ({ user: { ...user }, moduleVisibility: {} }) }));
 vi.mock('./fleetPermissions.js', () => ({ useFleetPermissions: () => ({ can: (key) => user.fleetPermissions.includes(key), loading: false }) }));
 
-beforeEach(() => { user.role = 'DRIVER'; user.fleetPermissions = []; });
+beforeEach(() => { user.role = 'DRIVER'; user.permissions = []; user.fleetPermissions = []; });
+
+const paths = (nav) => nav.flatMap((entry) => entry.group ? entry.children.flatMap((section) => section.items.map((item) => item.path)) : entry.items.map((item) => item.path));
+
+describe('explicit executive navigation', () => {
+  it.each(['GCEO', 'GCFO', 'GENERAL_MANAGER'])('%s cannot see ungranted operational or administrative links', (role) => {
+    user.role = role;
+    user.permissions = ['ict.dashboard.view'];
+    user.fleetPermissions = ['fleet.dashboard.view', 'fleet.fuel.view', 'fleet.finance.view', 'fleet.fine.view'];
+    const { result } = renderHook(() => useNavigationExperience());
+    const visible = paths(result.current.filteredNav);
+    expect(visible).toEqual(expect.arrayContaining(['/fleet', '/fleet/fuel', '/fleet/finance', '/fleet/fines', '/ict']));
+    for (const path of ['/fleet/cargo/allocate', '/fleet/cargo/settings', '/fleet/import', '/users', '/companies', '/inventory', '/sheq/settings']) expect(visible).not.toContain(path);
+  });
+
+  it('fails closed while permission data is missing', () => {
+    user.role = 'GCEO';
+    delete user.permissions;
+    const { result } = renderHook(() => useNavigationExperience());
+    const visible = paths(result.current.filteredNav);
+    expect(visible).not.toContain('/fleet');
+    expect(visible).not.toContain('/ict');
+    expect(visible).not.toContain('/workshop');
+    expect(result.current.filteredNav.some((entry) => entry.group === 'Fleet and Transport')).toBe(false);
+  });
+
+  it('removes links after permissions are revoked', () => {
+    user.role = 'GCFO';
+    user.permissions = ['workshop.view', 'system.audit.view'];
+    user.fleetPermissions = ['fleet.fuel.view'];
+    const { result, rerender } = renderHook(() => useNavigationExperience());
+    expect(paths(result.current.filteredNav)).toContain('/fleet/fuel');
+    expect(paths(result.current.filteredNav)).toContain('/workshop');
+    user.fleetPermissions = [];
+    user.permissions = [];
+    rerender();
+    expect(paths(result.current.filteredNav)).not.toContain('/fleet/fuel');
+    expect(paths(result.current.filteredNav)).not.toContain('/workshop');
+  });
+});
 
 describe('manager truck history navigation', () => {
   it.each(['TRANSPORT_MANAGER', 'OPERATIONS_MANAGER'])('shows Truck History for %s and permits its route', (role) => {
@@ -21,7 +60,8 @@ describe('manager truck history navigation', () => {
 });
 
 describe('driver workspace role matrix', () => {
-  it('includes all nine self-service pages even without extra permission grants', () => {
+  it('includes self-service pages and the server-granted driver trip history', () => {
+    user.fleetPermissions = ['fleet.trip.view'];
     const { result } = renderHook(() => useNavigationExperience());
     const workspace = result.current.filteredNav.find((entry) => entry.group === 'My Workspace');
     const paths = workspace.children.flatMap((section) => section.items.map((item) => item.path));

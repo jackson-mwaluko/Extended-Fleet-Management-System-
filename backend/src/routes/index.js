@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { authenticate } from '../middleware/auth.js';
 import { authorize, minRole } from '../middleware/rbac.js';
+import { executiveModuleAccess } from '../middleware/executiveAccess.js';
 import { validateZod } from '../middleware/validate.js';
 import { requireSubscribedModule, sheqApiModule } from '../middleware/moduleSubscription.js';
 import * as V from '../validators/schemas.js';
@@ -84,7 +85,7 @@ router.use('/auth', authRouter);
 /* Dashboard */
 const dashRouter = Router();
 dashRouter.use(authenticate);
-dashRouter.get('/stats', requireSubscribedModule('ict'), dashboard.dashboardStats);
+dashRouter.get('/stats', requireSubscribedModule('ict'), executiveModuleAccess('ict'), dashboard.dashboardStats);
 dashRouter.get('/executive', authorize('SUPER_ADMIN','GCEO','GCFO','GENERAL_MANAGER'), executive.executiveDashboard);
 dashRouter.get('/me', dashboard.myDashboard);
 dashRouter.get('/my-desk', connectedOps.myDesk);
@@ -122,13 +123,13 @@ router.use('/i18n', i18nRouter);
 // SHEQ / unified reporting. Any authenticated user may report (company-scoped);
 // management actions require elevated roles until fine-grained SHEQ RBAC lands.
 const sheqRouter = Router();
-sheqRouter.use(authenticate, requireSubscribedModule(sheqApiModule));
+sheqRouter.use(authenticate, requireSubscribedModule(sheqApiModule), executiveModuleAccess('sheq'));
 const sheqManage = authorize('SUPER_ADMIN', 'SHEQ_MANAGER', 'SHEQ_OFFICER', 'DEPARTMENT_MANAGER', 'GENERAL_MANAGER', 'TRANSPORT_MANAGER', 'OPERATIONS_MANAGER', 'GCEO', 'ICT_ADMIN', 'ICT_TECHNICIAN', 'HR_MANAGER', 'GCFO');
 // Dedicated V15 operational views contain incident/driver/Fleet safety data and
 // intentionally exclude unrelated ICT/HR/Finance support roles. sheqManage is
 // kept on the legacy unified issue endpoints because those routes also serve
 // non-SHEQ queues.
-const sheqOpsAccess = authorize('SUPER_ADMIN', 'SHEQ_MANAGER', 'SHEQ_OFFICER', 'DEPARTMENT_MANAGER', 'GENERAL_MANAGER', 'TRANSPORT_MANAGER', 'OPERATIONS_MANAGER', 'GCEO');
+const sheqOpsAccess = authorize('SUPER_ADMIN', 'SHEQ_MANAGER', 'SHEQ_OFFICER', 'DEPARTMENT_MANAGER', 'GENERAL_MANAGER', 'TRANSPORT_MANAGER', 'OPERATIONS_MANAGER', 'GCEO', 'GCFO');
 const sheqLead = authorize('SUPER_ADMIN', 'SHEQ_MANAGER', 'DEPARTMENT_MANAGER', 'GENERAL_MANAGER', 'GCEO');
 sheqRouter.get('/dashboard', sheqOpsAccess, sheqDash.dashboard);
 sheqRouter.get('/desk', sheqOpsAccess, sheqDesk.desk);
@@ -265,7 +266,7 @@ router.use('/sheq', sheqRouter);
 
 // Workshop bridge — job cards from reports + queue (management-gated).
 const workshopRouter = Router();
-workshopRouter.use(authenticate, requireSubscribedModule('workshop'));
+workshopRouter.use(authenticate, requireSubscribedModule('workshop'), executiveModuleAccess('workshop'));
 workshopRouter.get('/queue', workshop.queue);
 const workshopCreate = authorize('SUPER_ADMIN', 'SHEQ_MANAGER', 'SHEQ_OFFICER', 'TRANSPORT_MANAGER', 'OPERATIONS_MANAGER', 'TRANSPORT_COORDINATOR', 'DEPARTMENT_MANAGER', 'GENERAL_MANAGER', 'GCEO');
 workshopRouter.get('/vehicles', workshopCreate, workshopIntake.listVehicles);
@@ -309,7 +310,7 @@ router.use('/workshop', workshopRouter);
 
 /* ICT Document Portal — staff only */
 const docRouter = Router();
-docRouter.use(authenticate, requireSubscribedModule('ict'), minRole('ICT_TECHNICIAN'));
+docRouter.use(authenticate, requireSubscribedModule('ict'), executiveModuleAccess('ict'), minRole('ICT_TECHNICIAN'));
 docRouter.get('/', documents.listDocuments);
 docRouter.get('/file/:filename', documents.downloadDocument);
 docRouter.post('/', documents.uploadDoc.single('file'), documents.uploadDocument);
@@ -335,7 +336,7 @@ router.use('/companies', companyRouter);
 
 /* Asset categories (Chair, Cabinet, Table, Electronics…) — list for all, admin-managed */
 const categoryRouter = Router();
-categoryRouter.use(authenticate, requireSubscribedModule('ict'));
+categoryRouter.use(authenticate, requireSubscribedModule('ict'), executiveModuleAccess('ict'));
 categoryRouter.get('/', assetCategories.listCategories);
 categoryRouter.post('/', minRole('ICT_ADMIN'), validateZod(V.createCategorySchema), assetCategories.createCategory);
 categoryRouter.patch('/:id', minRole('ICT_ADMIN'), validateZod(V.updateCategorySchema), assetCategories.updateCategory);
@@ -372,7 +373,7 @@ router.use('/notes', notesRouter);
 
 /* Asset requests */
 const reqRouter = Router();
-reqRouter.use(authenticate, requireSubscribedModule('ict'));
+reqRouter.use(authenticate, requireSubscribedModule('ict'), executiveModuleAccess('ict'));
 reqRouter.get('/', assetRequests.listRequests);
 reqRouter.post('/', validateZod(V.createRequestSchema), assetRequests.createRequest);
 reqRouter.post('/:id/cancel', assetRequests.cancelRequest);
@@ -397,7 +398,7 @@ router.use('/tickets', ticketRouter);
 const assetRouter = Router();
 // Public: local-fallback file serving for asset images (no auth); when Supabase
 // is configured these render straight from Supabase and this isn't hit.
-assetRouter.use(authenticate, requireSubscribedModule('ict'));
+assetRouter.use(authenticate, requireSubscribedModule('ict'), executiveModuleAccess('ict'));
 assetRouter.get('/', assets.listAssets);
 assetRouter.get('/export.xlsx', assets.exportAssets);
 assetRouter.get('/export.docx', assets.exportAssetsWord);
@@ -414,7 +415,7 @@ router.get('/files/:bucket/:filename', files.serveLocalFile);
 
 /* Assignments */
 const assignRouter = Router();
-assignRouter.use(authenticate, requireSubscribedModule('ict'));
+assignRouter.use(authenticate, requireSubscribedModule('ict'), executiveModuleAccess('ict'));
 assignRouter.get('/', minRole('ICT_TECHNICIAN'), assignments.listAssignments);
 assignRouter.get('/assignable-users', minRole('ICT_TECHNICIAN'), assignments.assignableUsers);
 // Detail is open to any authenticated user — the controller enforces that
@@ -436,7 +437,7 @@ router.use('/settings', settingsRouter);
 
 /* Printers & Toner */
 const printerRouter = Router();
-printerRouter.use(authenticate, requireSubscribedModule('ict'));
+printerRouter.use(authenticate, requireSubscribedModule('ict'), executiveModuleAccess('ict'));
 printerRouter.get('/', toner.listPrinters);
 printerRouter.get('/unregistered', minRole('ICT_TECHNICIAN'), toner.listUnregisteredAssets);
 printerRouter.post('/', minRole('ICT_TECHNICIAN'), toner.registerPrinter);
@@ -446,14 +447,14 @@ printerRouter.post('/:id/toners', minRole('ICT_TECHNICIAN'), toner.installToner)
 router.use('/printers', printerRouter);
 
 const tonerRouter = Router();
-tonerRouter.use(authenticate, requireSubscribedModule('ict'), minRole('ICT_TECHNICIAN'));
+tonerRouter.use(authenticate, requireSubscribedModule('ict'), executiveModuleAccess('ict'), minRole('ICT_TECHNICIAN'));
 tonerRouter.patch('/:id', toner.updateToner);
 tonerRouter.post('/:id/replace', toner.replaceToner);
 router.use('/toners', tonerRouter);
 
 /* Inventory */
 const invRouter = Router();
-invRouter.use(authenticate, requireSubscribedModule('ict'));
+invRouter.use(authenticate, requireSubscribedModule('ict'), executiveModuleAccess('ict'));
 invRouter.get('/', inventory.listInventory);
 invRouter.post('/run-check', minRole('ICT_TECHNICIAN'), inventory.triggerStockCheck);
 invRouter.get('/:id', inventory.getInventoryItem);
@@ -465,7 +466,7 @@ router.use('/inventory', invRouter);
 
 /* Maintenance */
 const maintRouter = Router();
-maintRouter.use(authenticate, requireSubscribedModule('ict'));
+maintRouter.use(authenticate, requireSubscribedModule('ict'), executiveModuleAccess('ict'));
 maintRouter.get('/', maintenance.listMaintenance);
 maintRouter.post('/run-check', minRole('ICT_TECHNICIAN'), maintenance.triggerMaintenanceCheck);
 maintRouter.get('/:id', maintenance.getMaintenance);
@@ -477,7 +478,7 @@ router.use('/maintenance', maintRouter);
 
 /* Knowledge Base */
 const kbRouter = Router();
-kbRouter.use(authenticate, requireSubscribedModule('ict'));
+kbRouter.use(authenticate, requireSubscribedModule('ict'), executiveModuleAccess('ict'));
 kbRouter.get('/', knowledge.listArticles);
 kbRouter.get('/:id', knowledge.getArticle);
 kbRouter.post('/', minRole('ICT_TECHNICIAN'), validateZod(V.createArticleSchema), knowledge.createArticle);
@@ -487,7 +488,7 @@ router.use('/knowledge', kbRouter);
 
 /* Projects */
 const projRouter = Router();
-projRouter.use(authenticate, requireSubscribedModule('ict'));
+projRouter.use(authenticate, requireSubscribedModule('ict'), executiveModuleAccess('ict'));
 projRouter.get('/', projects.listProjects);
 projRouter.get('/:id', projects.getProject);
 projRouter.post('/', minRole('ICT_TECHNICIAN'), validateZod(V.createProjectSchema), projects.createProject);
@@ -498,19 +499,19 @@ projRouter.delete('/:id', authorize('SUPER_ADMIN', 'ICT_ADMIN'), projects.delete
 router.use('/projects', projRouter);
 
 const taskRouter = Router();
-taskRouter.use(authenticate, requireSubscribedModule('ict'), minRole('ICT_TECHNICIAN'));
+taskRouter.use(authenticate, requireSubscribedModule('ict'), executiveModuleAccess('ict'), minRole('ICT_TECHNICIAN'));
 taskRouter.patch('/:id', projects.updateTask);
 taskRouter.delete('/:id', projects.deleteTask);
 router.use('/tasks', taskRouter);
 
 const milestoneRouter = Router();
-milestoneRouter.use(authenticate, requireSubscribedModule('ict'), minRole('ICT_TECHNICIAN'));
+milestoneRouter.use(authenticate, requireSubscribedModule('ict'), executiveModuleAccess('ict'), minRole('ICT_TECHNICIAN'));
 milestoneRouter.patch('/:id', projects.updateMilestone);
 router.use('/milestones', milestoneRouter);
 
 /* Reports */
 const reportRouter = Router();
-reportRouter.use(authenticate, requireSubscribedModule('ict'));
+reportRouter.use(authenticate, requireSubscribedModule('ict'), executiveModuleAccess('ict'));
 reportRouter.get('/monthly', reports.monthlyReport);
 reportRouter.get('/export.pdf', reports.exportPdf);
 reportRouter.get('/export.xlsx', reports.exportExcel);
@@ -542,7 +543,7 @@ for (const m of crudModules) {
   const r = Router();
   const subscriptionModule = ['subscriptions', 'vendors', 'contracts'].includes(m.path) ? 'ict' : m.path === 'audits' ? 'governance' : null;
   r.use(authenticate);
-  if (subscriptionModule) r.use(requireSubscribedModule(subscriptionModule));
+  if (subscriptionModule) r.use(requireSubscribedModule(subscriptionModule), executiveModuleAccess(subscriptionModule));
   r.get('/', c.list);
   r.get('/:id', c.get);
   r.post('/', minRole('ICT_TECHNICIAN'), c.create);
@@ -579,7 +580,7 @@ router.use('/notifications', notifRouter);
 /* Activity log */
 const activityCrud = crudController('activityLog', { searchFields: ['action', 'entity'], include: { user: { select: { firstName: true, lastName: true } } }, entity: 'activity' });
 const activityRouter = Router();
-activityRouter.use(authenticate, requireSubscribedModule('governance'), minRole('DEPARTMENT_MANAGER'));
+activityRouter.use(authenticate, requireSubscribedModule('governance'), executiveModuleAccess('governance'), minRole('DEPARTMENT_MANAGER'));
 activityRouter.get('/', activityCrud.list);
 router.use('/activity', activityRouter);
 

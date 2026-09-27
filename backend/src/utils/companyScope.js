@@ -2,6 +2,7 @@ import prisma from '../config/prisma.js';
 import { ROLE_RANK } from '../middleware/rbac.js';
 import ApiError from './ApiError.js';
 import { cached, invalidate, TTL } from './ttlCache.js';
+import { resolveCompanyAccess } from '../services/access/permissions.service.js';
 
 /*
  * Company access model
@@ -19,6 +20,10 @@ import { cached, invalidate, TTL } from './ttlCache.js';
  */
 export async function accessibleCompanyIds(user) {
   if (!user) return [];
+  if (['GCEO', 'GCFO'].includes(user.role)) {
+    const access = await resolveCompanyAccess(user.id);
+    return access.group ? 'ALL' : access.companyIds;
+  }
   if (user.role === 'SUPER_ADMIN' || user.allCompanies) return 'ALL';
 
   // Load the explicit access set if it wasn't included on the user object.
@@ -26,8 +31,9 @@ export async function accessibleCompanyIds(user) {
   if (ids === null) {
     const full = await prisma.user.findUnique({
       where: { id: user.id },
-      select: { companyId: true, companies: { select: { id: true } } },
+      select: { companyId: true, allCompanies: true, companies: { select: { id: true } } },
     });
+    if (full?.allCompanies) return 'ALL';
     ids = (full?.companies || []).map((c) => c.id);
     if (full?.companyId) ids.push(full.companyId);
   } else if (user.companyId) {
