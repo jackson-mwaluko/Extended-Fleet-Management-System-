@@ -39,3 +39,9 @@ it('renders multiline workshop status history without treating it as a single da
   fireEvent.click(screen.getByRole('button'));
   expect(screen.getByText(/RELEASED/)).toBeVisible();
 });
+it('lists trucks as cards and opens a truck history from its card', () => {
+  render(<MemoryRouter><TruckHistory /></MemoryRouter>);
+  expect(screen.getByRole('button', { name: 'All trucks · 1' })).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: 'Open history for T123ABC' }));
+  expect(mocks.useApiData).toHaveBeenLastCalledWith('/fleet/vehicles/v1/history', expect.objectContaining({ enabled: true }));
+});

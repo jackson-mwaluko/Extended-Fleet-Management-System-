@@ -12,6 +12,7 @@ import { lazyWithRetry } from './navigation/lazyWithRetry.js';
 import { NavigationProvider } from './navigation/navigationController.jsx';
 import PageErrorBoundary from './navigation/PageErrorBoundary.jsx';
 import RouteFallback from './navigation/RouteFallback.jsx';
+import { useFleetPermissions } from './utils/fleetPermissions.js';
 import AccessDenied from './navigation/AccessDenied.jsx';
 
 // Every page below is fetched on demand instead of bundled into the app's
@@ -113,6 +114,7 @@ const OperationsControlTower = lazyWithRetry(() => import('./pages/fleet/Operati
 const DataQualityCentre = lazyWithRetry(() => import('./pages/fleet/DataQualityCentre.jsx'));
 const Vehicle360 = lazyWithRetry(() => import('./pages/fleet/Vehicle360.jsx'));
 const TruckHistory = lazyWithRetry(() => import('./pages/fleet/TruckHistory.jsx'));
+const Financials = lazyWithRetry(() => import('./pages/Financials.jsx'));
 const Driver360 = lazyWithRetry(() => import('./pages/fleet/Driver360.jsx'));
 const DriverProfile = lazyWithRetry(() => import('./pages/fleet/DriverProfile.jsx'));
 const FleetQrDetails = lazyWithRetry(() => import('./pages/fleet/FleetQrDetails.jsx'));
@@ -212,6 +214,14 @@ function SuperAdminDashboardOnly({ children }) {
 
 const adminDashboard = (el) => <SuperAdminDashboardOnly>{el}</SuperAdminDashboardOnly>;
 
+// Financials is granted through the Role Permission Matrix
+// (`fleet.financials.view`); the API enforces the same permission.
+function FinancialsAccess({ children }) {
+  const { can, loading } = useFleetPermissions();
+  if (loading) return <RouteFallback />;
+  return can('fleet.financials.view') ? children : <Navigate to="/" replace />;
+}
+
 export default function App() {
   usePrefetchRoutes();
   return (
@@ -230,6 +240,7 @@ export default function App() {
       <Route element={<ProtectedRoute><DashboardLayout /></ProtectedRoute>}>
         <Route index element={<Dashboard />} />
         <Route path="executive" element={<Navigate to="/" replace />} />
+        <Route path="financials" element={<FinancialsAccess><Financials /></FinancialsAccess>} />
         {/* Consolidated issue experience. Old bookmarked ICT URLs remain as safe redirects only. */}
         <Route path="tickets" element={<LegacyIssueListRedirect />} />
         <Route path="tickets/:id" element={<LegacyIssueDetailRedirect />} />

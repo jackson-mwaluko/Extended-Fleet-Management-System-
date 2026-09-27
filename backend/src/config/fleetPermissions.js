@@ -11,6 +11,8 @@ export const FLEET_PERMISSIONS = [
   { key: 'fleet.fuel.view', category: 'Fuel', description: 'View fuel requests and consumption without allocating or approving' },
   { key: 'fleet.finance.view', category: 'Expenses', description: 'View mileage, allowances and trip expenses without approval or payment' },
   { key: 'fleet.fine.view', category: 'Fines', description: 'View fines without recording, reviewing or approving' },
+  { key: 'fleet.financials.view', category: 'Financials', description: 'Open the Financials workspace: revenue vs cost, cost mix, forecasts, correlation and custom charts' },
+  { key: 'fleet.financials.export', category: 'Financials', description: 'Download Financials data as CSV' },
   // Dashboard & reports
   { key: 'fleet.dashboard.view', category: 'Dashboard', description: 'View fleet dashboards' },
   { key: 'fleet.myfleet.view', category: 'Dashboard', description: 'View the My Fleet operational responsibility workspace' },
@@ -273,7 +275,11 @@ export const FLEET_ROLE_BUNDLES = {
     'fleet.readiness.view', 'fleet.cargo.view', 'fleet.cargo.report', 'fleet.cargo.export',
     'fleet.compliance.view', 'fleet.compliance.insurance.review',
     'fleet.fuel.view', 'fleet.finance.view', 'fleet.fine.view', 'fleet.logbook.view', 'fleet.workshop.view',
+    'fleet.financials.view', 'fleet.financials.export',
   ],
+  // Finance Manager: the Financials workspace only. Widen it in the Role
+  // Permission Matrix if a finance team needs more Fleet visibility.
+  FINANCE_MANAGER: ['fleet.financials.view', 'fleet.financials.export'],
   // Person-level operational duties. These deliberately do not include the
   // general cargo dashboard, allocation, reports or master-data administration.
   // They expose only the matching all-company workflow queue and action.
@@ -308,6 +314,9 @@ export const FLEET_MANDATORY_ROLE_BUNDLES = new Set([
   // Approver tier: whoever a workflow can route an approval to must always be
   // able to see and act on it, even without an explicit FleetAccessGrant row.
   'GENERAL_MANAGER', 'GCEO', 'GCFO',
+  // Finance leadership's Financials workspace must follow the matrix directly,
+  // including accounts created before the permission existed.
+  'FINANCE_MANAGER',
 ]);
 
 export const mandatoryFleetPermissionsForRole = (role) => (

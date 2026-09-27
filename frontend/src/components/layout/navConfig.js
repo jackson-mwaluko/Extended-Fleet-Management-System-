@@ -83,6 +83,7 @@ export const NAV = [
     { section: 'Daily Work', items: [
       { label: 'My Dashboard', path: '/', icon: DashboardIcon, exact: true, hideForRoles: ['TRANSPORT_COORDINATOR'] },
       // Drivers get one home: My Dashboard (their truck + trip). The generic
+      { label: 'Financials', path: '/financials', icon: QueryStatsIcon, fleetPerm: 'fleet.financials.view' },
       { label: 'My Work', path: '/my-desk', icon: PlaylistAddCheckIcon },
       // Core job workspaces are role-owned and must never disappear just because
       // an older account is missing a newly introduced FleetAccessGrant row.

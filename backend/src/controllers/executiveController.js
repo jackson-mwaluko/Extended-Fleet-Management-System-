@@ -592,4 +592,173 @@ export const financeDashboard = asyncHandler(async (_req, res) => {
   res.json({ success: true, data: { removed: true, message: 'Finance dashboard removed with Payroll and Treasury modules.' } });
 });
 
-export default { executiveDashboard, financeDashboard };
+/*
+ * CFO dashboard, shared by GCFO and Finance Manager: fleet size, trips in
+ * progress and the management operating P&L (revenue vs direct cost) for the
+ * companies in scope. Figures come from operatingFinanceSnapshot so they
+ * reconcile with the executive finance panel.
+ */
+const CFO_ACTIVE_TRIPS = ['ACCEPTED', 'PRE_TRIP_INSPECTION', 'READY_FOR_LOADING', 'LOADING', 'LOADED', 'DEPARTED', 'IN_TRANSIT', 'AT_BORDER', 'DELAYED', 'ARRIVED', 'OFFLOADING', 'RETURN_JOURNEY'];
+
+const pnl = (s) => ({ revenue: s.revenue, cost: s.directOperatingExpenses, result: s.operatingResult, marginPercent: s.marginPercent, resultType: s.resultType });
+
+async function fleetCounts(companyIds) {
+  const scope = { companyId: { in: companyIds.length ? companyIds : ['__none__'] } };
+  const vWhere = { ...scope, deletedAt: null, isActive: true };
+  const [byStatus, activeTrips, delayedTrips, atBorder] = await Promise.all([
+    safe(() => prisma.vehicle.groupBy({ by: ['status'], where: vWhere, _count: { _all: true } }), []),
+    safe(() => prisma.trip.count({ where: { ...scope, deletedAt: null, status: { in: CFO_ACTIVE_TRIPS } } }), 0),
+    safe(() => prisma.trip.count({ where: { ...scope, deletedAt: null, status: 'DELAYED' } }), 0),
+    safe(() => prisma.trip.count({ where: { ...scope, deletedAt: null, status: 'AT_BORDER' } }), 0),
+  ]);
+  const status = Object.fromEntries(byStatus.map((r) => [r.status, r._count?._all || 0]));
+  const totalTrucks = Object.entries(status).filter(([k]) => k !== 'RETIRED').reduce((t, [, v]) => t + v, 0);
+  const inTransit = status.IN_TRANSIT || 0;
+  return {
+    totalTrucks, available: status.AVAILABLE || 0, inTransit, underMaintenance: status.UNDER_MAINTENANCE || 0, retired: status.RETIRED || 0,
+    activeTrips, delayedTrips, atBorder,
+    utilisationPercent: pct(Math.max(inTransit, Math.min(activeTrips, totalTrucks)), totalTrucks),
+  };
+}
+
+async function buildCfoDashboard({ user, actingCompanyId }) {
+  const scopeInfo = await resolveExecutiveScope(user, actingCompanyId);
+  const { companyIds } = scopeInfo;
+  const now = new Date();
+  const startOfYear = new Date(now.getFullYear(), 0, 1);
+  const buckets = monthBuckets(6);
+
+  const [companies, fleet, trend, ytd] = await Promise.all([
+    prisma.company.findMany({
+      where: { id: { in: companyIds.length ? companyIds : ['__none__'] } },
+      select: { id: true, name: true, shortName: true, code: true, brandPrimary: true },
+      orderBy: { name: 'asc' },
+    }).catch(() => []),
+    fleetCounts(companyIds),
+    mapLimit(buckets, DASHBOARD_CONCURRENCY, async (b) => ({ key: b.key, month: b.name, snapshot: await operatingFinanceSnapshot(companyIds, b.start, b.end) })),
+    operatingFinanceSnapshot(companyIds, startOfYear, null),
+  ]);
+
+  const current = trend[trend.length - 1].snapshot;
+  const previous = trend[trend.length - 2]?.snapshot;
+  const mtd = { ...pnl(current), breakdown: current.expenseBreakdown.filter((x) => x.value > 0).sort((a, b) => b.value - a.value) };
+
+  let companyBreakdown = [];
+  if (scopeInfo.groupWide && companies.length > 1) {
+    companyBreakdown = await mapLimit(companies.slice(0, 12), DASHBOARD_CONCURRENCY, async (c) => {
+      const [f, s] = await Promise.all([fleetCounts([c.id]), operatingFinanceSnapshot([c.id], buckets[buckets.length - 1].start, null)]);
+      return { company: { id: c.id, name: c.name, shortName: c.shortName || c.code || c.name, brandPrimary: c.brandPrimary }, trucks: f.totalTrucks, activeTrips: f.activeTrips, ...pnl(s) };
+    });
+    companyBreakdown.sort((a, b) => b.revenue - a.revenue);
+  }
+
+  return {
+    generatedAt: now.toISOString(),
+    currency: current.currency,
+    period: { label: now.toLocaleString('en-US', { month: 'long', year: 'numeric' }), start: buckets[buckets.length - 1].start.toISOString() },
+    scope: {
+      groupWide: scopeInfo.groupWide, focusedCompanyId: scopeInfo.focusedCompanyId, companyCount: companies.length,
+      label: scopeInfo.focusedCompanyId ? companies.find((c) => c.id === scopeInfo.focusedCompanyId)?.name || 'Focused company' : `${companies.length} companies`,
+    },
+    fleet,
+    finance: {
+      mtd,
+      previous: previous ? pnl(previous) : null,
+      ytd: pnl(ytd),
+      perTruck: { revenue: fleet.totalTrucks ? Math.round(current.revenue / fleet.totalTrucks) : 0, cost: fleet.totalTrucks ? Math.round(current.directOperatingExpenses / fleet.totalTrucks) : 0 },
+      trend: trend.map((b) => ({ key: b.key, month: b.month, revenue: b.snapshot.revenue, cost: b.snapshot.directOperatingExpenses, result: b.snapshot.operatingResult })),
+      exposures: { sheqEstimatedLoss: current.exposures.sheqEstimatedLoss },
+      note: current.note,
+    },
+    companies: companyBreakdown,
+  };
+}
+
+export const cfoDashboard = asyncHandler(async (req, res) => {
+  const fresh = req.query.fresh === '1' || req.query.fresh === 'true';
+  const build = () => buildCfoDashboard({ user: req.user, actingCompanyId: req.actingCompanyId });
+  const data = fresh ? await build() : await cached(`cfo:dash:${req.user.id}:${req.actingCompanyId || 'ALL'}`, TTL.DASHBOARD, build, DASHBOARD_CACHE);
+  // GCFO visibility follows the leadership matrix, so a revoked grant hides the
+  // figures immediately even while the cached aggregate is still warm.
+  if (req.user.role === 'GCFO') {
+    const fleetPermissions = await fleetPermissionsForUser(req.user, req.actingCompanyId);
+    const result = { ...data };
+    if (!fleetPermissions.includes('fleet.dashboard.view')) {
+      result.fleet = null;
+      result.companies = (result.companies || []).map(({ trucks, activeTrips, ...row }) => row);
+    }
+    if (!fleetPermissions.includes('fleet.finance.view')) { result.finance = null; result.companies = []; }
+    return res.json({ success: true, data: result });
+  }
+  res.json({ success: true, data });
+});
+
+/*
+ * Financials workspace: a monthly series of revenue, each direct-cost line and
+ * trip volume, so the page can chart, correlate and forecast client-side.
+ */
+async function buildCfoAnalytics({ user, actingCompanyId, months }) {
+  const scopeInfo = await resolveExecutiveScope(user, actingCompanyId);
+  const { companyIds } = scopeInfo;
+  const scope = { companyId: { in: companyIds.length ? companyIds : ['__none__'] } };
+  const buckets = monthBuckets(months);
+  const rangeStart = buckets[0].start;
+
+  const [companies, series] = await Promise.all([
+    prisma.company.findMany({
+      where: { id: { in: companyIds.length ? companyIds : ['__none__'] } },
+      select: { id: true, name: true, shortName: true, code: true, brandPrimary: true },
+      orderBy: { name: 'asc' },
+    }).catch(() => []),
+    mapLimit(buckets, DASHBOARD_CONCURRENCY, async (b) => {
+      const [s, trips] = await Promise.all([
+        operatingFinanceSnapshot(companyIds, b.start, b.end),
+        safe(() => prisma.trip.count({ where: { ...scope, deletedAt: null, createdAt: { gte: b.start, lt: b.end } } }), 0),
+      ]);
+      const costs = Object.fromEntries(s.expenseBreakdown.map((x) => [x.key, x.value]));
+      return {
+        key: b.key, month: b.name, label: b.start.toLocaleString('en-US', { month: 'short', year: '2-digit' }),
+        revenue: s.revenue, cost: s.directOperatingExpenses, result: s.operatingResult, marginPercent: s.marginPercent, trips,
+        ...costs,
+      };
+    }),
+  ]);
+
+  let companyTotals = [];
+  if (scopeInfo.groupWide && companies.length > 1) {
+    companyTotals = await mapLimit(companies.slice(0, 12), DASHBOARD_CONCURRENCY, async (c) => {
+      const s = await operatingFinanceSnapshot([c.id], rangeStart, null);
+      return { id: c.id, name: c.shortName || c.code || c.name, brandPrimary: c.brandPrimary, ...pnl(s) };
+    });
+    companyTotals.sort((a, b) => b.revenue - a.revenue);
+  }
+
+  return {
+    generatedAt: new Date().toISOString(),
+    currency: 'TZS',
+    months,
+    scope: {
+      groupWide: scopeInfo.groupWide, companyCount: companies.length,
+      label: scopeInfo.focusedCompanyId ? companies.find((c) => c.id === scopeInfo.focusedCompanyId)?.name || 'Focused company' : `${companies.length} companies`,
+    },
+    costLines: [
+      { key: 'fuel', name: 'Fuel' }, { key: 'driverMileage', name: 'Driver mileage' }, { key: 'driverAllowances', name: 'Allowances & bonuses' },
+      { key: 'tripExpenses', name: 'Trip expenses' }, { key: 'companyFines', name: 'Company fines' }, { key: 'workshop', name: 'Workshop & maintenance' },
+    ],
+    series,
+    companies: companyTotals,
+    note: 'Management operating view from FleetOps module records; it is not a statutory/general-ledger P&L.',
+  };
+}
+
+export const cfoAnalytics = asyncHandler(async (req, res) => {
+  const months = [6, 12, 24].includes(Number(req.query.months)) ? Number(req.query.months) : 12;
+  // Access is the `fleet.financials.view` matrix permission (checked on the
+  // route); company scope follows the viewer's own company access.
+  const fresh = req.query.fresh === '1' || req.query.fresh === 'true';
+  const build = () => buildCfoAnalytics({ user: req.user, actingCompanyId: req.actingCompanyId, months });
+  const data = fresh ? await build() : await cached(`cfo:analytics:${req.user.id}:${req.actingCompanyId || 'ALL'}:${months}`, TTL.DASHBOARD, build, DASHBOARD_CACHE);
+  res.json({ success: true, data });
+});
+
+export default { executiveDashboard, financeDashboard, cfoDashboard, cfoAnalytics };

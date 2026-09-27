@@ -5,6 +5,7 @@ import RouteFallback from '../navigation/RouteFallback.jsx';
 
 const EmployeeDashboard = lazyWithRetry(() => import('./EmployeeDashboard.jsx'));
 const ExecutiveOverview = lazyWithRetry(() => import('./ExecutiveDashboard.jsx'));
+const CfoDashboard = lazyWithRetry(() => import('./CfoDashboard.jsx'));
 const DriverWorkspace = lazyWithRetry(() => import('./fleet/DriverWorkspace.jsx'));
 const MyFleet = lazyWithRetry(() => import('./fleet/MyFleet.jsx'));
 const IctDashboard = lazyWithRetry(() => import('./ict/IctDashboard.jsx'));
@@ -13,7 +14,8 @@ export default function Dashboard({ forceIct = false }) {
   const { user, moduleVisibility } = useAuth();
 
   let Page = EmployeeDashboard;
-  if (!forceIct && ['SUPER_ADMIN', 'GCEO', 'GCFO', 'GENERAL_MANAGER'].includes(user?.role)) Page = ExecutiveOverview;
+  if (!forceIct && ['GCFO', 'FINANCE_MANAGER'].includes(user?.role)) Page = CfoDashboard;
+  else if (!forceIct && ['SUPER_ADMIN', 'GCEO', 'GENERAL_MANAGER'].includes(user?.role)) Page = ExecutiveOverview;
   else if (!forceIct && user?.role === 'DRIVER') Page = DriverWorkspace;
   else if (!forceIct && user?.role === 'TRANSPORT_COORDINATOR') Page = MyFleet;
   if (forceIct) Page = IctDashboard;

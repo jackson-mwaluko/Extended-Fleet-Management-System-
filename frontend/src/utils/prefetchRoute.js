@@ -51,6 +51,7 @@ const chunkLoaders = {
   '/fleet/operations-control-tower': () => import('../pages/fleet/OperationsControlTower.jsx'),
   '/fleet/vehicles': () => import('../pages/fleet/Vehicles.jsx'),
   '/fleet/truck-history': () => import('../pages/fleet/TruckHistory.jsx'),
+  '/financials': () => import('../pages/Financials.jsx'),
   '/fleet/trips': () => import('../pages/fleet/Trips.jsx'),
   '/fleet/drivers': () => import('../pages/fleet/Drivers.jsx'),
   '/fleet/control-centre': () => import('../pages/fleet/FleetControlCentre.jsx'),
@@ -130,7 +131,10 @@ export function prefetchPriorityRoutes(role) {
     void warmRoute('/fleet/operations-control-tower').catch(() => {});
     void warmRoute('/fleet').catch(() => {});
   }
-  if (['SUPER_ADMIN', 'GCEO', 'GCFO', 'GENERAL_MANAGER'].includes(role)) {
+  if (['GCFO', 'FINANCE_MANAGER'].includes(role)) {
+    void import('../pages/CfoDashboard.jsx');
+    void prefetchApi('/dashboard/cfo');
+  } else if (['SUPER_ADMIN', 'GCEO', 'GENERAL_MANAGER'].includes(role)) {
     void import('../pages/ExecutiveDashboard.jsx');
     void prefetchApi('/dashboard/executive');
   } else if (role === 'TRANSPORT_COORDINATOR') {

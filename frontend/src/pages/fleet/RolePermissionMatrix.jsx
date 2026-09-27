@@ -16,7 +16,7 @@ import { SettingsSection, settingsPageSx, settingsTableSx, settingsPanelGrey } f
 // The roles you actually asked about, shown by default; every other role that
 // has a Fleet bundle (workshop/fuel/tracking/compliance/exec tiers, etc.) is
 // available behind "Show all roles" so this stays scannable day to day.
-const CORE_ROLES = ['GCEO', 'GCFO', 'GENERAL_MANAGER', 'DRIVER', 'TRANSPORT_COORDINATOR', 'TRANSPORT_MANAGER', 'OPERATIONS_MANAGER', 'SHEQ_OFFICER', 'SHEQ_MANAGER', 'COMPLIANCE_MANAGER', 'CUSTOM_ASSIGNABLE'];
+const CORE_ROLES = ['GCEO', 'GCFO', 'GENERAL_MANAGER', 'FINANCE_MANAGER', 'DRIVER', 'TRANSPORT_COORDINATOR', 'TRANSPORT_MANAGER', 'OPERATIONS_MANAGER', 'SHEQ_OFFICER', 'SHEQ_MANAGER', 'COMPLIANCE_MANAGER', 'CUSTOM_ASSIGNABLE'];
 const roleLabel = (role) => ({ GCEO: 'GCEO', GCFO: 'GCFO', GENERAL_MANAGER: 'GM' }[role] || pretty(role));
 const permissionKind = (key) => /\.(approve|decide|authorize|release|override)$/.test(key) ? 'Approval' : /\.(view|viewlive|report|export)$/.test(key) ? 'View & export' : 'Operate & manage';
 
@@ -64,6 +64,7 @@ export default function RolePermissionMatrix({ embedded = false } = {}) {
 
   const visibleRoles = useMemo(() => {
     if (focus === 'executive') return ['GCEO', 'GCFO', 'GENERAL_MANAGER'].filter((r) => roles.includes(r));
+    if (focus === 'finance') return ['GCFO', 'FINANCE_MANAGER', 'GCEO', 'GENERAL_MANAGER', 'CUSTOM_ASSIGNABLE'].filter((r) => roles.includes(r));
     if (showAll) return roles;
     return CORE_ROLES.filter((r) => roles.includes(r));
   }, [roles, showAll, focus]);
@@ -147,7 +148,7 @@ export default function RolePermissionMatrix({ embedded = false } = {}) {
         icon={GavelIcon}
         action={(
           <FormControlLabel
-            control={<Switch size="small" disabled={focus === 'executive'} checked={showAll} onChange={(e) => setShowAll(e.target.checked)} />}
+            control={<Switch size="small" disabled={focus !== 'all'} checked={showAll} onChange={(e) => setShowAll(e.target.checked)} />}
             label="Show all roles"
           />
         )}
@@ -168,7 +169,7 @@ export default function RolePermissionMatrix({ embedded = false } = {}) {
           </Stack>
           <Stack direction={{ xs: 'column', md: 'row' }} spacing={1.5}>
             <ToggleButtonGroup exclusive size="small" value={focus} onChange={(_e, value) => value && setFocus(value)} aria-label="Role focus">
-              <ToggleButton value="executive">Leadership</ToggleButton><ToggleButton value="all">All teams</ToggleButton>
+              <ToggleButton value="executive">Leadership</ToggleButton><ToggleButton value="finance">Finance</ToggleButton><ToggleButton value="all">All teams</ToggleButton>
             </ToggleButtonGroup>
             <TextField size="small" label="Search permissions" value={query} onChange={(e) => setQuery(e.target.value)} sx={{ flex: 1 }} />
             <TextField select size="small" label="Access type" value={kind} onChange={(e) => setKind(e.target.value)} sx={{ minWidth: 180 }}>
