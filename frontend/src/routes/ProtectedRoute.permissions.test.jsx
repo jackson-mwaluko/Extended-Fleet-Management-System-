@@ -23,7 +23,8 @@ describe('direct URLs use navigation permissions', () => {
     open('/fleet/fuel');
     expect(screen.getByText('Protected page')).toBeInTheDocument();
   });
-  it('blocks a revoked workshop page even though the user is an executive', () => {
+  it.each(['GCFO', 'GENERAL_MANAGER'])('blocks a revoked workshop page for %s', (role) => {
+    state.user.role = role;
     open('/workshop');
     expect(screen.getByText('Access blocked')).toBeInTheDocument();
   });

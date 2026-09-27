@@ -6,7 +6,7 @@ import prisma from '../config/prisma.js';
 // Existing operational roles retain their module policies. Executives must
 // satisfy the same explicit matrix permission shown by navigation.
 export const executiveModuleAccess = (module) => asyncHandler(async (req, _res, next) => {
-  if (!['GCEO', 'GCFO'].includes(req.user?.role)) return next();
+  if (!['GCEO', 'GCFO', 'GENERAL_MANAGER'].includes(req.user?.role)) return next();
   // These legacy logs have no company column, so they require explicit group scope.
   if (module === 'governance' && !(await resolveCompanyAccess(req.user.id)).group) throw ApiError.forbidden('Global audit history requires group-wide company access');
   const path = req.path;

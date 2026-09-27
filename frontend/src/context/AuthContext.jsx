@@ -132,7 +132,7 @@ export function AuthProvider({ children }) {
 
   // Role check: does the current user meet at least the given role rank?
   const hasRole = useCallback(
-    (minRole) => !!user && (['GCEO', 'GCFO'].includes(user.role)
+    (minRole) => !!user && (['GCEO', 'GCFO', 'GENERAL_MANAGER'].includes(user.role)
       ? ['EMPLOYEE', user.role].includes(minRole)
       : ROLE_RANK[user.role] >= ROLE_RANK[minRole]),
     [user]

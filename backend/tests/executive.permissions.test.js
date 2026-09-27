@@ -7,7 +7,7 @@ vi.mock('../src/config/prisma.js', () => ({ default: {
   fleetAccessGrant: { findMany: vi.fn() }, fleetAccessDelegation: { findMany: vi.fn() },
 } }));
 import prisma from '../src/config/prisma.js';
-import { resolveUserPermissions, invalidateUserPermissions } from '../src/services/access/permissions.service.js';
+import { resolveUserPermissions, resolveCompanyAccess, invalidateUserPermissions } from '../src/services/access/permissions.service.js';
 import { FLEET_ROLE_BUNDLES, ROLE_MATRIX_PERMISSIONS } from '../src/config/fleetPermissions.js';
 import { mandatoryEffectivePermissionsForRole } from '../src/services/fleet/roleBundle.service.js';
 import { accessibleFleetCompanyIds, fleetPermissionsForUser, hasFleetPermission } from '../src/utils/fleetAccess.js';
@@ -22,7 +22,7 @@ beforeEach(() => {
 });
 
 describe('executive access policy', () => {
-  it.each(['GCEO', 'GCFO'])('%s defaults to explicit oversight without operational powers', async (role) => {
+  it.each(['GCEO', 'GCFO', 'GENERAL_MANAGER'])('%s defaults to explicit oversight without operational powers', async (role) => {
     prisma.user.findUnique.mockResolvedValue({ role, isActive: true });
     const permissions = await resolveUserPermissions('u');
     expect(permissions.has('*')).toBe(false);
@@ -56,7 +56,7 @@ describe('executive access policy', () => {
 
   it('keeps platform permissions out of Fleet grants and exposes them in the matrix', async () => {
     expect(await mandatoryEffectivePermissionsForRole('GCFO')).not.toContain('workshop.view');
-    expect(ROLE_MATRIX_PERMISSIONS.find((p) => p.key === 'workshop.view').roles).toEqual(['GCEO', 'GCFO']);
+    expect(ROLE_MATRIX_PERMISSIONS.find((p) => p.key === 'workshop.view').roles).toEqual(['GCEO', 'GCFO', 'GENERAL_MANAGER']);
   });
 
   it('ignores obsolete automatic grants while preserving deliberate individual grants', async () => {
@@ -107,12 +107,39 @@ describe('executive access policy', () => {
     expect(await hasFleetPermission(user, 'fleet.finance.view', 'a')).toBe(true);
   });
 
-  it.each(['GCEO', 'GCFO'])('%s cannot mutate ICT or SHEQ via rank or job title', (role) => {
+  it.each(['GCEO', 'GCFO', 'GENERAL_MANAGER'])('%s cannot mutate ICT or SHEQ via rank or job title', (role) => {
     for (const middleware of [minRole('ICT_TECHNICIAN'), authorize(role)]) {
       const next = vi.fn(); middleware({ user: { role }, method: 'POST' }, {}, next);
       expect(next.mock.calls[0][0]?.statusCode).toBe(403);
     }
     const next = vi.fn(); authorize(role)({ user: { role }, method: 'GET' }, {}, next);
     expect(next).toHaveBeenCalledWith();
+  });
+});
+
+
+describe('GM company oversight', () => {
+  it.each([true, false])('never inherits group access from legacy or dynamic flags (dynamic=%s)', async (dynamic) => {
+    prisma.user.findUnique.mockResolvedValue({ role: 'GENERAL_MANAGER', isActive: true, companyId: 'a', allCompanies: true, companies: [] });
+    if (dynamic) prisma.userCompanyAccess.findMany.mockResolvedValue([{ companyId: 'a', accessLevel: 'GROUP', isPrimary: true }]);
+    expect(await resolveCompanyAccess('gm')).toMatchObject({ group: false, companyIds: ['a'] });
+    const gm = { id: 'gm', role: 'GENERAL_MANAGER', allCompanies: true };
+    expect(await accessibleFleetCompanyIds(gm)).toEqual(['a']);
+    expect(await hasFleetPermission(gm, 'fleet.finance.view', 'b')).toBe(false);
+    expect(await hasFleetPermission(gm, 'fleet.finance.view', 'a')).toBe(true);
+  });
+  it('requires deliberate approval and honours cross-module revocations', async () => {
+    prisma.user.findUnique.mockResolvedValue({ role: 'GENERAL_MANAGER', isActive: true, companyId: 'a', companies: [] });
+    const gm = { id: 'gm', role: 'GENERAL_MANAGER' };
+    prisma.fleetAccessGrant.findMany.mockResolvedValue([{ permission: 'fleet.fine.approve', companyId: 'a', reason: 'HR GENERAL_MANAGER access bundle' }]);
+    expect(await hasFleetPermission(gm, 'fleet.fine.approve', 'a')).toBe(false);
+    prisma.fleetAccessGrant.findMany.mockResolvedValue([{ permission: 'fleet.fine.approve', companyId: 'a', reason: 'Named approval assignment' }]);
+    expect(await hasFleetPermission(gm, 'fleet.fine.approve', 'a')).toBe(true);
+    prisma.fleetRolePermissionOverride.findMany.mockResolvedValue([{ permission: 'workshop.view', enabled: false }]);
+    const next = vi.fn();
+    await executiveModuleAccess('workshop')({ user: gm, method: 'GET', path: '/queue' }, {}, next);
+    expect(next.mock.calls[0][0]?.statusCode).toBe(403);
+    const permissions = await resolveUserPermissions('gm');
+    for (const key of ['*', 'hr.employee.view', 'system.audit.view', 'treasury.dashboard.view']) expect(permissions.has(key)).toBe(false);
   });
 });

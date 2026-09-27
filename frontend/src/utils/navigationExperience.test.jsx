@@ -33,8 +33,8 @@ describe('explicit executive navigation', () => {
     expect(result.current.filteredNav.some((entry) => entry.group === 'Fleet and Transport')).toBe(false);
   });
 
-  it('removes links after permissions are revoked', () => {
-    user.role = 'GCFO';
+  it.each(['GCFO', 'GENERAL_MANAGER'])('removes links after permissions are revoked for %s', (role) => {
+    user.role = role;
     user.permissions = ['workshop.view', 'system.audit.view'];
     user.fleetPermissions = ['fleet.fuel.view'];
     const { result, rerender } = renderHook(() => useNavigationExperience());

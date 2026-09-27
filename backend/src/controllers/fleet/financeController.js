@@ -226,7 +226,7 @@ export const createFine = asyncHandler(async (req, res) => {
 });
 
 const FINE_MANAGER_ROLES = ['TRANSPORT_MANAGER', 'OPERATIONS_MANAGER', 'SUPER_ADMIN'];
-const FINE_GM_ROLES = ['GENERAL_MANAGER', 'SUPER_ADMIN'];
+const FINE_GM_ROLES = ['SUPER_ADMIN'];
 
 // Advance a fine through the approval ladder. Body: { action: 'APPROVE'|'REJECT', reason }.
 export const transitionFine = asyncHandler(async (req, res) => {

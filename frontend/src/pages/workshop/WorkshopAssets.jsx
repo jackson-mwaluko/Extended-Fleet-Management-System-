@@ -37,7 +37,7 @@ export default function WorkshopAssets() {
   const { user } = useAuth();
   const { can } = useFleetPermissions(user);
   const canStock = can('fleet.workshop.job.manage');
-  const canRegister = ['SUPER_ADMIN', 'ICT_ADMIN', 'DEPARTMENT_MANAGER', 'GENERAL_MANAGER'].includes(user?.role);
+  const canRegister = ['SUPER_ADMIN', 'ICT_ADMIN', 'DEPARTMENT_MANAGER'].includes(user?.role);
   const [tab, setTab] = useState('stock');
   const [stock, setStock] = useState([]);
   const [requests, setRequests] = useState([]);

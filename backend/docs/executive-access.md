@@ -36,3 +36,9 @@ limits. Fine approval also rejects self-approval and using the same person for
 both approval stages.
 
 HR and Treasury remain retired modules in this application.
+
+## General Manager
+
+GM now uses an explicit matrix-owned oversight bundle for assigned companies: fleet operations, drivers, trips, workshop, SHEQ, compliance and costs. GM appears alongside GCEO and GCFO in the leadership matrix. Group/all-companies flags do not expand GM access; specific company assignments are required. Global audit history is excluded because those records cannot be company-filtered.
+
+Fine approval is no longer inherited from the GM title or old automatic HR/sync grants. Grant approval explicitly through the matrix or an individual Fleet grant. Existing explicit matrix choices remain authoritative. Sensitive payroll, payment execution and role administration are excluded from defaults. Cross-module revocations apply to sidebar, direct routes and API access. Refresh sessions after deploying frontend and backend; no schema migration is needed.

@@ -12,7 +12,7 @@ import { ALL_ROLES } from '../../middleware/rbac.js';
 export async function effectiveRoleBundle(role, includePlatform = false) {
   const rows = await prisma.fleetRolePermissionOverride.findMany({ where: { role }, select: { permission: true, enabled: true } });
   let permissions = rows.length ? rows.filter((r) => r.enabled).map((r) => r.permission) : (ROLE_MATRIX_BUNDLES[role] || []);
-  if (['GCEO', 'GCFO'].includes(role)) {
+  if (['GCEO', 'GCFO', 'GENERAL_MANAGER'].includes(role)) {
     // Old executive snapshots predate cross-module and read-only cost keys.
     // Introduce the new defaults, but preserve every explicit enable/disable.
     const merged = new Set(ROLE_MATRIX_BUNDLES[role] || []);
@@ -93,7 +93,7 @@ async function computeSyncPlan(role) {
   const [roleUsers, bundleAssignments] = await Promise.all([
     ALL_ROLES.includes(role) ? prisma.user.findMany({
       where: { role, isActive: true },
-      select: { id: true, email: true, companyId: true, allCompanies: true, companies: { select: { id: true } } },
+      select: { id: true, role: true, email: true, companyId: true, allCompanies: true, companies: { select: { id: true } } },
     }) : [],
     prisma.fleetBundleAssignment.findMany({ where: { bundle: role }, select: { userId: true, companyId: true } }),
   ]);

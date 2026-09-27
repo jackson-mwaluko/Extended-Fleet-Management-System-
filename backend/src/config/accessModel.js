@@ -3,6 +3,7 @@
 
 // ── Permission catalogue (module.action) ─────────────────────────────────────
 export const EXECUTIVE_ACCESS = {
+  GENERAL_MANAGER: ['self.profile.view', 'self.ticket.create', 'self.asset.view', 'ict.dashboard.view', 'ict.asset.view', 'sheq.dashboard.view', 'sheq.case.view', 'sheq.fleet_safety.view', 'sheq.report.export', 'workshop.view'],
   GCEO: ['self.profile.view', 'self.ticket.create', 'self.asset.view', 'ict.dashboard.view', 'ict.asset.view', 'sheq.dashboard.view', 'sheq.case.view', 'sheq.fleet_safety.view', 'sheq.report.export', 'workshop.view', 'system.audit.view'],
   GCFO: ['self.profile.view', 'self.ticket.create', 'self.asset.view', 'ict.dashboard.view', 'ict.asset.view', 'sheq.dashboard.view', 'sheq.case.view', 'sheq.fleet_safety.view', 'sheq.report.export', 'workshop.view', 'system.audit.view'],
 };
@@ -69,7 +70,7 @@ export const ROLES = [
   { code: 'DEPARTMENT_MANAGER', name: 'Department Manager', category: 'OPERATIONAL', system: false, hr: false, authority: false, perms: ['self.profile.view', 'hr.dashboard.view'] },
   { code: 'EXECUTIVE_VIEWER', name: 'Executive Read-only Viewer', category: 'OPERATIONAL', system: false, hr: false, authority: false, perms: ['self.profile.view', 'hr.dashboard.view', 'hr.employee.view', 'ict.dashboard.view', 'ict.ticket.view', 'ict.asset.view', 'finance.dashboard.view', 'treasury.dashboard.view', 'fleet.dashboard.view', 'fleet.driver.view', 'sheq.dashboard.view', 'sheq.case.view', 'sheq.fleet_safety.view', 'system.audit.view'] },
   // AUTHORITY (grant approval power via AuthorityAssignment, not module access)
-  ...Object.entries(EXECUTIVE_ACCESS).map(([code, perms]) => ({ code, name: code === 'GCEO' ? 'Group Chief Executive Officer' : 'Group Chief Financial Officer', category: 'OPERATIONAL', system: false, hr: false, authority: false, perms })),
+  ...Object.entries(EXECUTIVE_ACCESS).map(([code, perms]) => ({ code, name: code === 'GCEO' ? 'Group Chief Executive Officer' : code === 'GCFO' ? 'Group Chief Financial Officer' : 'General Manager', category: 'OPERATIONAL', system: false, hr: false, authority: false, perms })),
   { code: 'FINANCE_MANAGER_AUTHORITY', name: 'Finance Manager Authority', category: 'AUTHORITY', system: false, hr: false, authority: true, perms: [] },
   { code: 'GENERAL_MANAGER_AUTHORITY', name: 'General Manager Authority', category: 'AUTHORITY', system: false, hr: false, authority: true, perms: [] },
   { code: 'GCFO_AUTHORITY', name: 'GCFO Authority', category: 'AUTHORITY', system: false, hr: false, authority: true, perms: [] },
@@ -116,7 +117,7 @@ export const LEGACY_ROLE_MAP = {
   HR_MANAGER: ['HR_MANAGER'],
   FINANCE_MANAGER: ['FINANCE_MANAGER'],
   FINANCE_ASSISTANT: ['EMPLOYEE_SELF_SERVICE', 'FINANCE_ASSISTANT'],
-  GENERAL_MANAGER: ['DEPARTMENT_MANAGER', 'EXECUTIVE_VIEWER'],
+  GENERAL_MANAGER: ['GENERAL_MANAGER'],
   GCFO: ['GCFO'],
   GCEO: ['GCEO'],
   TREASURY: ['TREASURY_OFFICER'],

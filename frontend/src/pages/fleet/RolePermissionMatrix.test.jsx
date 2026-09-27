@@ -9,12 +9,12 @@ vi.mock('../../context/ToastContext.jsx', () => ({ useToast: () => ({ toast: { e
 beforeEach(() => {
   vi.resetAllMocks();
   api.get.mockResolvedValue({ data: { data: {
-    roles: ['GCEO', 'GCFO', 'DRIVER'],
+    roles: ['GCEO', 'GCFO', 'GENERAL_MANAGER', 'DRIVER'],
     permissions: [
       { key: 'fleet.fuel.view', category: 'Fuel', description: 'View fuel costs' },
       { key: 'fleet.fine.approve', category: 'Fines', description: 'Approve fines' },
-      { key: 'workshop.view', category: 'Executive', description: 'View workshop oversight', roles: ['GCEO', 'GCFO'] },
-    ], matrix: { GCEO: ['fleet.fuel.view'], GCFO: ['fleet.fuel.view', 'workshop.view'], DRIVER: [] },
+      { key: 'workshop.view', category: 'Executive', description: 'View workshop oversight', roles: ['GCEO', 'GCFO', 'GENERAL_MANAGER'] },
+    ], matrix: { GENERAL_MANAGER: ['fleet.fuel.view', 'workshop.view'], GCEO: ['fleet.fuel.view'], GCFO: ['fleet.fuel.view', 'workshop.view'], DRIVER: [] },
   } } });
 });
 
@@ -22,6 +22,8 @@ describe('executive matrix', () => {
   it('starts with executive columns and filters viewing separately from approvals', async () => {
     render(<RolePermissionMatrix />);
     expect(await screen.findByRole('checkbox', { name: 'GCEO: View fuel costs' })).toBeChecked();
+    expect(screen.getByRole('checkbox', { name: 'GM: View workshop oversight' })).toBeChecked();
+    expect(screen.getByRole('checkbox', { name: 'GM: Approve fines' })).not.toBeChecked();
     expect(screen.queryByRole('checkbox', { name: 'Driver: View fuel costs' })).not.toBeInTheDocument();
     fireEvent.change(screen.getByLabelText('Search permissions'), { target: { value: 'approve' } });
     expect(screen.getByRole('checkbox', { name: 'GCFO: Approve fines' })).not.toBeChecked();

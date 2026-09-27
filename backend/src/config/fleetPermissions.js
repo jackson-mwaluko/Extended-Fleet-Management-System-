@@ -168,7 +168,7 @@ const EXECUTIVE_PERMISSION_LABELS = {
 export const ROLE_MATRIX_PERMISSIONS = [
   ...FLEET_PERMISSIONS,
   ...PERMISSIONS.filter((p) => p.module !== 'self' && EXECUTIVE_PERMISSION_LABELS[p.code]).map((p) => ({
-    key: p.code, category: `Executive · ${p.module.toUpperCase()}`, description: EXECUTIVE_PERMISSION_LABELS[p.code], roles: ['GCEO', 'GCFO'],
+    key: p.code, category: `Executive · ${p.module.toUpperCase()}`, description: EXECUTIVE_PERMISSION_LABELS[p.code], roles: p.code === 'system.audit.view' ? ['GCEO', 'GCFO'] : ['GCEO', 'GCFO', 'GENERAL_MANAGER'],
   })),
 ];
 
@@ -253,7 +253,13 @@ export const FLEET_ROLE_BUNDLES = {
   // They receive a deliberately narrow, non-sensitive baseline so that anything
   // routed to them for approval (e.g. traffic fines) is always visible and
   // actionable — without exposing driver bank details, live GPS or documents.
-  GENERAL_MANAGER: ['fleet.dashboard.view', 'fleet.vehicle.view', 'fleet.report.view', 'fleet.fine.approve', 'fleet.readiness.view'],
+  GENERAL_MANAGER: [
+    'fleet.dashboard.view', 'fleet.vehicle.view', 'fleet.trailer.view', 'fleet.driver.view', 'fleet.trip.view',
+    'fleet.report.view', 'fleet.report.export', 'fleet.readiness.view', 'fleet.controltower.view',
+    'fleet.compliance.view', 'fleet.workshop.view', 'fleet.fuel.view', 'fleet.finance.view', 'fleet.fine.view',
+    'fleet.analytics.view', 'fleet.cargo.view', 'fleet.cargo.report', 'fleet.route.view',
+    'fleet.handover.view', 'fleet.logbook.view', 'fleet.dataquality.view', 'fleet.technology.view',
+  ],
   GCEO: [
     'fleet.dashboard.view', 'fleet.vehicle.view', 'fleet.trailer.view', 'fleet.driver.view', 'fleet.trip.view', 'fleet.route.view',
     'fleet.report.view', 'fleet.report.export', 'fleet.analytics.view', 'fleet.audit.view',

@@ -16,8 +16,8 @@ import { SettingsSection, settingsPageSx, settingsTableSx, settingsPanelGrey } f
 // The roles you actually asked about, shown by default; every other role that
 // has a Fleet bundle (workshop/fuel/tracking/compliance/exec tiers, etc.) is
 // available behind "Show all roles" so this stays scannable day to day.
-const CORE_ROLES = ['GCEO', 'GCFO', 'DRIVER', 'TRANSPORT_COORDINATOR', 'TRANSPORT_MANAGER', 'OPERATIONS_MANAGER', 'SHEQ_OFFICER', 'SHEQ_MANAGER', 'COMPLIANCE_MANAGER', 'CUSTOM_ASSIGNABLE'];
-const roleLabel = (role) => ({ GCEO: 'GCEO', GCFO: 'GCFO' }[role] || pretty(role));
+const CORE_ROLES = ['GCEO', 'GCFO', 'GENERAL_MANAGER', 'DRIVER', 'TRANSPORT_COORDINATOR', 'TRANSPORT_MANAGER', 'OPERATIONS_MANAGER', 'SHEQ_OFFICER', 'SHEQ_MANAGER', 'COMPLIANCE_MANAGER', 'CUSTOM_ASSIGNABLE'];
+const roleLabel = (role) => ({ GCEO: 'GCEO', GCFO: 'GCFO', GENERAL_MANAGER: 'GM' }[role] || pretty(role));
 const permissionKind = (key) => /\.(approve|decide|authorize|release|override)$/.test(key) ? 'Approval' : /\.(view|viewlive|report|export)$/.test(key) ? 'View & export' : 'Operate & manage';
 
 export default function RolePermissionMatrix({ embedded = false } = {}) {
@@ -63,7 +63,7 @@ export default function RolePermissionMatrix({ embedded = false } = {}) {
   }, [permissions, query, kind]);
 
   const visibleRoles = useMemo(() => {
-    if (focus === 'executive') return ['GCEO', 'GCFO'].filter((r) => roles.includes(r));
+    if (focus === 'executive') return ['GCEO', 'GCFO', 'GENERAL_MANAGER'].filter((r) => roles.includes(r));
     if (showAll) return roles;
     return CORE_ROLES.filter((r) => roles.includes(r));
   }, [roles, showAll, focus]);
@@ -155,10 +155,10 @@ export default function RolePermissionMatrix({ embedded = false } = {}) {
       >
         <Stack spacing={2} sx={{ mb: 2 }}>
           <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.5}>
-            {[['GCEO', 'Business performance & risk', 'Fleet readiness, delivery performance, control tower and cross-company oversight.'], ['GCFO', 'Costs & financial oversight', 'Fuel, mileage, expenses, fines, insurance review and cargo reporting.']].map(([role, title, detail]) => (
+            {[['GENERAL_MANAGER', 'Company operations', 'Assigned-company operations, safety, workshop and costs. Approval requires an explicit permission.'], ['GCEO', 'Business performance & risk', 'Fleet readiness, delivery performance, control tower and cross-company oversight.'], ['GCFO', 'Costs & financial oversight', 'Fuel, mileage, expenses, fines, insurance review and cargo reporting.']].map(([role, title, detail]) => (
               <Box key={role} sx={{ flex: 1, p: 2, borderRadius: 2, border: 1, borderColor: focus === 'executive' ? 'primary.light' : 'divider', bgcolor: 'background.paper' }}>
                 <Stack direction="row" justifyContent="space-between" alignItems="center">
-                  <Typography fontWeight={800}>{role}</Typography>
+                  <Typography fontWeight={800}>{roleLabel(role)}</Typography>
                   <Chip size="small" variant="outlined" label={`${(matrix[role] || []).length} permissions`} />
                 </Stack>
                 <Typography variant="body2" fontWeight={700} sx={{ mt: 1 }}>{title}</Typography>
@@ -168,7 +168,7 @@ export default function RolePermissionMatrix({ embedded = false } = {}) {
           </Stack>
           <Stack direction={{ xs: 'column', md: 'row' }} spacing={1.5}>
             <ToggleButtonGroup exclusive size="small" value={focus} onChange={(_e, value) => value && setFocus(value)} aria-label="Role focus">
-              <ToggleButton value="executive">Executives</ToggleButton><ToggleButton value="all">All teams</ToggleButton>
+              <ToggleButton value="executive">Leadership</ToggleButton><ToggleButton value="all">All teams</ToggleButton>
             </ToggleButtonGroup>
             <TextField size="small" label="Search permissions" value={query} onChange={(e) => setQuery(e.target.value)} sx={{ flex: 1 }} />
             <TextField select size="small" label="Access type" value={kind} onChange={(e) => setKind(e.target.value)} sx={{ minWidth: 180 }}>

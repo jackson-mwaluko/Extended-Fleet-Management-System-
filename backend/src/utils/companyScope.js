@@ -20,7 +20,7 @@ import { resolveCompanyAccess } from '../services/access/permissions.service.js'
  */
 export async function accessibleCompanyIds(user) {
   if (!user) return [];
-  if (['GCEO', 'GCFO'].includes(user.role)) {
+  if (['GCEO', 'GCFO', 'GENERAL_MANAGER'].includes(user.role)) {
     const access = await resolveCompanyAccess(user.id);
     return access.group ? 'ALL' : access.companyIds;
   }

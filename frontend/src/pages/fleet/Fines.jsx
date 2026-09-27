@@ -29,7 +29,7 @@ import ReasonDialog from '../../components/common/ReasonDialog.jsx';
 
 const CATEGORIES = ['OVERSPEEDING', 'OVERLOADING', 'PARKING', 'DOCUMENTATION', 'DANGEROUS_DRIVING', 'WEIGHBRIDGE', 'PERMIT', 'OTHER'];
 const MANAGER_ROLES = ['TRANSPORT_MANAGER', 'OPERATIONS_MANAGER', 'SUPER_ADMIN'];
-const GM_ROLES = ['GENERAL_MANAGER', 'SUPER_ADMIN'];
+const GM_ROLES = ['SUPER_ADMIN'];
 
 const approvalMeta = (s) => ({
   DRAFT: { color: 'default', label: 'Draft' },

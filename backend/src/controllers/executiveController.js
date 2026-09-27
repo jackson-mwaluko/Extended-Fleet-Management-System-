@@ -128,7 +128,7 @@ async function resolveExecutiveScope(user, actingCompanyId) {
   // General Managers get a deliberately focused company view by default. They can
   // only widen it when their access model explicitly assigns another company and
   // they select that company from the top-bar switcher.
-  if (user.role === 'GENERAL_MANAGER' && user.companyId) {
+  if (user.role === 'GENERAL_MANAGER' && user.companyId && accessible.includes(user.companyId)) {
     return { companyIds: [user.companyId], focusedCompanyId: user.companyId, groupWide: false };
   }
 
@@ -294,7 +294,7 @@ export const executiveDashboard = asyncHandler(async (req, res) => {
   const data = flags.fresh
     ? await build()
     : await cached(`exec:dash:${req.user.id}:${req.actingCompanyId || 'ALL'}:${panels}`, TTL.DASHBOARD, build, DASHBOARD_CACHE);
-  if (['GCEO', 'GCFO'].includes(req.user.role)) {
+  if (['GCEO', 'GCFO', 'GENERAL_MANAGER'].includes(req.user.role)) {
     const [permissions, fleetPermissions] = await Promise.all([
       resolveUserPermissions(req.user.id, req.actingCompanyId), fleetPermissionsForUser(req.user, req.actingCompanyId),
     ]);

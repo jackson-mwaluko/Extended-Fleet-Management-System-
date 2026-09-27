@@ -37,7 +37,7 @@ export const authorize = (...allowedRoles) => (req, _res, next) => {
   if (!req.user) return next(ApiError.unauthorized());
   // Executive titles never inherit operational writes from a legacy role gate.
   // Approval endpoints must use their explicit permission/authority middleware.
-  if (['GCEO', 'GCFO'].includes(req.user.role) && !['GET', 'HEAD', 'OPTIONS'].includes(req.method)) return next(ApiError.forbidden('An explicit operational permission is required'));
+  if (['GCEO', 'GCFO', 'GENERAL_MANAGER'].includes(req.user.role) && !['GET', 'HEAD', 'OPTIONS'].includes(req.method)) return next(ApiError.forbidden('An explicit operational permission is required'));
   if (allowedRoles.includes(req.user.role)) return next();
   return next(ApiError.forbidden('You do not have permission to perform this action'));
 };
@@ -45,7 +45,7 @@ export const authorize = (...allowedRoles) => (req, _res, next) => {
 // minRole('ICT_TECHNICIAN') => requires at least that rank.
 export const minRole = (role) => (req, _res, next) => {
   if (!req.user) return next(ApiError.unauthorized());
-  if (['GCEO', 'GCFO'].includes(req.user.role) && !['GET', 'HEAD', 'OPTIONS'].includes(req.method)) return next(ApiError.forbidden('An explicit operational permission is required'));
+  if (['GCEO', 'GCFO', 'GENERAL_MANAGER'].includes(req.user.role) && !['GET', 'HEAD', 'OPTIONS'].includes(req.method)) return next(ApiError.forbidden('An explicit operational permission is required'));
   if (ROLE_RANK[req.user.role] >= ROLE_RANK[role]) return next();
   return next(ApiError.forbidden('Insufficient privileges'));
 };

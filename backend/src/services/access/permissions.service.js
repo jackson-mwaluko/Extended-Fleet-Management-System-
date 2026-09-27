@@ -97,7 +97,7 @@ async function computeUserPermissions(userId, companyId = null) {
 
   // Executive titles provide oversight, never inherited administrative power.
   // The matrix is authoritative even for accounts seeded with older manager roles.
-  if (['GCEO', 'GCFO'].includes(user.role)) {
+  if (['GCEO', 'GCFO', 'GENERAL_MANAGER'].includes(user.role)) {
     granted.clear();
     for (const permission of await effectiveRoleBundle(user.role, true)) {
       if (!permission.startsWith('fleet.')) granted.add(permission);
@@ -136,13 +136,15 @@ export async function resolveCompanyAccess(userId) {
 }
 
 async function computeCompanyAccess(userId) {
+  const account = await prisma.user.findUnique({ where: { id: userId }, select: { role: true } });
+  const companyOnly = account?.role === 'GENERAL_MANAGER';
   const now = new Date();
   const rows = (await prisma.userCompanyAccess.findMany({ where: { userId, isActive: true } }))
     .filter((r) => (!r.effectiveFrom || r.effectiveFrom <= now) && (!r.effectiveTo || r.effectiveTo >= now));
 
   if (rows.length) {
-    const group = rows.some((r) => r.accessLevel === 'GROUP');
-    const companyIds = rows.map((r) => r.companyId);
+    const group = !companyOnly && rows.some((r) => r.accessLevel === 'GROUP');
+    const companyIds = [...new Set(rows.map((r) => r.companyId).filter(Boolean))];
     const primary = rows.find((r) => r.isPrimary)?.companyId || companyIds[0];
     return { companyIds, primaryCompanyId: primary, group, showSwitcher: group || rows.filter((r) => r.canSwitchToCompany).length > 1 };
   }
@@ -151,7 +153,7 @@ async function computeCompanyAccess(userId) {
   const u = await prisma.user.findUnique({ where: { id: userId }, select: { companyId: true, allCompanies: true, companies: { select: { id: true } } } });
   if (!u) return { companyIds: [], primaryCompanyId: null, group: false, showSwitcher: false };
   const legacy = [...new Set([u.companyId, ...(u.companies || []).map((c) => c.id)].filter(Boolean))];
-  return { companyIds: legacy, primaryCompanyId: u.companyId || legacy[0] || null, group: !!u.allCompanies, showSwitcher: !!u.allCompanies || legacy.length > 1 };
+  return { companyIds: legacy, primaryCompanyId: u.companyId || legacy[0] || null, group: !companyOnly && !!u.allCompanies, showSwitcher: (!companyOnly && !!u.allCompanies) || legacy.length > 1 };
 }
 
 export default { resolveUserPermissions, invalidateUserPermissions, hasPermission, permHas, resolveCompanyAccess };

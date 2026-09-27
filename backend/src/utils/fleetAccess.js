@@ -11,7 +11,7 @@ const now = () => new Date();
 // This keeps technical administration separate from sensitive fleet data
 // (driver bank details, live GPS, disciplinary/investigation records).
 const isSuper = (user) => user?.role === 'SUPER_ADMIN';
-const isLegacyExecutiveBundleGrant = (user, grant) => ['GCEO', 'GCFO'].includes(user?.role)
+const isLegacyExecutiveBundleGrant = (user, grant) => ['GCEO', 'GCFO', 'GENERAL_MANAGER'].includes(user?.role)
   && [ `HR ${user.role} access bundle`, `Role matrix sync: ${user.role}` ].includes(grant.reason);
 const mandatoryFor = async (user) => new Set(await mandatoryEffectivePermissionsForRole(user?.role));
 const CARGO_DUTY_LEGACY_PERMISSION = {
@@ -46,7 +46,7 @@ const activeDelegationWhere = (userId, permission) => {
 export async function hasFleetPermission(user, permission, companyId = null) {
   if (!user || !isFleetPermission(permission)) return false;
   if (isSuper(user)) return true;
-  if (companyId && ['GCEO', 'GCFO'].includes(user.role)) {
+  if (companyId && ['GCEO', 'GCFO', 'GENERAL_MANAGER'].includes(user.role)) {
     const companies = await accessibleFleetCompanyIds(user);
     if (companies !== 'ALL' && !companies.includes(companyId)) return false;
   }
@@ -103,7 +103,7 @@ export async function fleetPermissionsForUser(user, companyId = null) {
 export async function accessibleFleetCompanyIds(user) {
   if (!user) return [];
   if (isSuper(user)) return 'ALL';
-  if (['GCEO', 'GCFO'].includes(user.role)) {
+  if (['GCEO', 'GCFO', 'GENERAL_MANAGER'].includes(user.role)) {
     const access = await resolveCompanyAccess(user.id);
     return access.group ? 'ALL' : access.companyIds;
   }

@@ -47,7 +47,7 @@ export default function WorkshopQueue() {
   const { toast } = useToast();
   const { user } = useAuth();
   const navigate = useNavigate();
-  const canSheqRelease = ['SUPER_ADMIN', 'SHEQ_MANAGER', 'SHEQ_OFFICER', 'GENERAL_MANAGER'].includes(user?.role);
+  const canSheqRelease = ['SUPER_ADMIN', 'SHEQ_MANAGER', 'SHEQ_OFFICER'].includes(user?.role);
   const [data, setData] = useState({ pending: [], jobs: [] });
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(null);
@@ -66,8 +66,8 @@ export default function WorkshopQueue() {
   const [bulkSummary, setBulkSummary] = useState(null);
   const [partsCatalog, setPartsCatalog] = useState([]);
   const [partForm, setPartForm] = useState({ inventoryItemId: '', name: '', quantity: 1, unitCost: '', issuedFromStock: false });
-  const canCreateJob = ['SUPER_ADMIN', 'SHEQ_MANAGER', 'SHEQ_OFFICER', 'TRANSPORT_MANAGER', 'OPERATIONS_MANAGER', 'TRANSPORT_COORDINATOR', 'DEPARTMENT_MANAGER', 'GENERAL_MANAGER'].includes(user?.role);
-  const canEditParts = ['SUPER_ADMIN', 'ICT_ADMIN', 'DEPARTMENT_MANAGER', 'GENERAL_MANAGER'].includes(user?.role);
+  const canCreateJob = ['SUPER_ADMIN', 'SHEQ_MANAGER', 'SHEQ_OFFICER', 'TRANSPORT_MANAGER', 'OPERATIONS_MANAGER', 'TRANSPORT_COORDINATOR', 'DEPARTMENT_MANAGER'].includes(user?.role);
+  const canEditParts = ['SUPER_ADMIN', 'ICT_ADMIN', 'DEPARTMENT_MANAGER'].includes(user?.role);
 
   const load = useCallback(async () => {
     setLoading(true);

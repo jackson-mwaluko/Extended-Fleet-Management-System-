@@ -550,7 +550,7 @@ export default function ExecutiveDashboard() {
       }}>
         <Box sx={{ minWidth: 0, flex: 1 }}>
           <Typography sx={{ fontSize: 15 * fontScale, fontWeight: 800, letterSpacing: '-.01em', lineHeight: 1.2, color: 'text.primary' }}>
-            {user?.role === 'GCFO' ? 'Financial oversight' : user?.role === 'GCEO' ? 'Business performance & risk' : 'Dashboard overview'}
+            {user?.role === 'GCFO' ? 'Financial oversight' : user?.role === 'GCEO' ? 'Business performance & risk' : user?.role === 'GENERAL_MANAGER' ? 'Company operations & performance' : 'Dashboard overview'}
           </Typography>
         </Box>
         <Stack direction="row" spacing={0.75} alignItems="center" flexShrink={0} flexWrap="wrap" useFlexGap>
@@ -578,7 +578,7 @@ export default function ExecutiveDashboard() {
       </Box>
 
       {!!executiveLinks.length && <Box sx={{ ...P.softCard, p: 1.5, mb: 1.5 }}>
-        <Typography variant="caption" fontWeight={800} color="text.secondary">{user?.role === 'GCFO' ? 'COSTS & FINANCIAL EXPOSURE' : 'EXECUTIVE OVERSIGHT'}</Typography>
+        <Typography variant="caption" fontWeight={800} color="text.secondary">{user?.role === 'GCFO' ? 'COSTS & FINANCIAL EXPOSURE' : user?.role === 'GENERAL_MANAGER' ? 'COMPANY OPERATIONS' : 'EXECUTIVE OVERSIGHT'}</Typography>
         <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap sx={{ mt: 1 }}>
           {executiveLinks.map(([label, path]) => <Button key={path} size="small" variant="outlined" onClick={() => nav(path)} sx={{ textTransform: 'none' }}>{label}</Button>)}
         </Stack>
