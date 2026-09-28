@@ -157,8 +157,8 @@ function ChartTip({ active, payload, label, currency, hide = [] }) {
 function Axes({ P, money = true, xKey = 'label' }) {
   return [
     <CartesianGrid key="g" vertical={false} stroke={P.grid} />,
-    <XAxis key="x" dataKey={xKey} axisLine={false} tickLine={false} tick={{ fill: P.muted, fontSize: 12 }} interval="preserveStartEnd" minTickGap={12} />,
-    <YAxis key="y" axisLine={false} tickLine={false} width={52} tick={{ fill: P.muted, fontSize: 12 }} tickFormatter={money ? compact : undefined} />,
+    <XAxis key="x" dataKey={xKey} axisLine={false} tickLine={false} tick={{ fill: P.muted, fontSize: P.t.typography.pxToRem(12) }} interval="preserveStartEnd" minTickGap={12} />,
+    <YAxis key="y" axisLine={false} tickLine={false} width={52 * (P.t.typography.fontSize / 14)} tick={{ fill: P.muted, fontSize: P.t.typography.pxToRem(12) }} tickFormatter={money ? compact : undefined} />,
   ];
 }
 
@@ -185,7 +185,7 @@ function Delta({ value, goodWhenUp = true }) {
   const good = value === 0 ? null : up === goodWhenUp;
   const Icon = up ? ArrowUpwardRoundedIcon : ArrowDownwardRoundedIcon;
   return (
-    <Box component="span" sx={{ display: 'inline-flex', alignItems: 'center', px: 0.6, borderRadius: 1.5, fontWeight: 800, fontSize: 12,
+    <Box component="span" sx={{ display: 'inline-flex', alignItems: 'center', px: 0.6, borderRadius: 1.5, fontWeight: 800, fontSize: (t) => t.typography.pxToRem(12),
       color: good == null ? 'text.secondary' : good ? 'success.main' : 'error.main',
       bgcolor: (t) => (good == null ? alpha(t.palette.text.primary, 0.06) : alpha(good ? t.palette.success.main : t.palette.error.main, 0.1)) }}>
       {value !== 0 && <Icon sx={{ fontSize: 13, mr: 0.25 }} />}{Math.abs(value).toFixed(1)}%
@@ -195,12 +195,12 @@ function Delta({ value, goodWhenUp = true }) {
 
 function Kpi({ label, value, sub, accent }) {
   return (
-    <Surface sx={{ position: 'relative', overflow: 'hidden' }}>
+    <Surface sx={{ position: 'relative', overflow: 'hidden', borderRadius: 3 }}>
       <Box sx={{ position: 'absolute', top: 0, left: 0, right: 0, height: 3, bgcolor: accent }} />
-      <CardContent sx={{ p: 2, '&:last-child': { pb: 2 } }}>
+      <CardContent sx={{ p: 1.75, '&:last-child': { pb: 1.75 } }}>
         <Typography variant="caption" fontWeight={800} color="text.secondary" sx={{ letterSpacing: 0.5, textTransform: 'uppercase' }}>{label}</Typography>
-        <Typography sx={{ fontSize: 24, fontWeight: 850, mt: 0.5, lineHeight: 1.2, fontVariantNumeric: 'tabular-nums' }}>{value}</Typography>
-        <Box sx={{ mt: 0.75, minHeight: 20 }}>{sub}</Box>
+        <Typography variant="h5" sx={{ fontWeight: 800, mt: 0.35, lineHeight: 1.2, fontVariantNumeric: 'tabular-nums' }}>{value}</Typography>
+        <Box sx={{ mt: 0.5 }}>{sub}</Box>
       </CardContent>
     </Surface>
   );
@@ -252,15 +252,15 @@ function RevExpChart({ series, type, currency, P, ...dims }) {
 }
 
 function TreemapCell(props) {
-  const { x, y, width, height, name, fill, surface, share } = props;
+  const { x, y, width, height, name, fill, surface, share, labelSize } = props;
   if (width <= 0 || height <= 0) return null;
   return (
     <g>
       <rect x={x} y={y} width={width} height={height} rx={6} fill={fill} stroke={surface} strokeWidth={2} />
       {width > 70 && height > 36 && (
         <>
-          <text x={x + 10} y={y + 20} fill="#fff" fontSize={12} fontWeight={700}>{name}</text>
-          <text x={x + 10} y={y + 36} fill="#fff" fontSize={12} opacity={0.9}>{share}%</text>
+          <text x={x + 10} y={y + 20} fill="#fff" fontSize={labelSize} fontWeight={700}>{name}</text>
+          <text x={x + 10} y={y + 36} fill="#fff" fontSize={labelSize} opacity={0.9}>{share}%</text>
         </>
       )}
     </g>
@@ -281,7 +281,7 @@ function MixChart({ series, costLines, type, currency, P, ...dims }) {
     );
   }
   if (type === 'treemap') {
-    return <Treemap {...dims} data={slices} dataKey="value" nameKey="name" isAnimationActive={false} content={<TreemapCell surface={P.surface} />}>
+    return <Treemap {...dims} data={slices} dataKey="value" nameKey="name" isAnimationActive={false} content={<TreemapCell surface={P.surface} labelSize={P.t.typography.pxToRem(12)} />}>
       <RTooltip content={<ChartTip currency={currency} />} />
     </Treemap>;
   }
@@ -294,8 +294,8 @@ function MixChart({ series, costLines, type, currency, P, ...dims }) {
       </Pie>
       {type === 'donut' && (
         <text x="50%" y="50%" textAnchor="middle" dominantBaseline="middle">
-          <tspan x="50%" dy="-0.4em" fill={P.muted} fontSize={12}>Total cost</tspan>
-          <tspan x="50%" dy="1.5em" fill={P.ink} fontSize={20} fontWeight={800}>{compact(sum)}</tspan>
+          <tspan x="50%" dy="-0.4em" fill={P.muted} fontSize={P.t.typography.pxToRem(12)}>Total cost</tspan>
+          <tspan x="50%" dy="1.5em" fill={P.ink} fontSize={P.t.typography.pxToRem(20)} fontWeight={800}>{compact(sum)}</tspan>
         </text>
       )}
     </PieChart>
@@ -332,7 +332,7 @@ function WaterfallChart({ rows, currency, P, ...dims }) {
       <Bar dataKey="base" stackId="w" fill="transparent" isAnimationActive={false} />
       <Bar dataKey="value" stackId="w" radius={[4, 4, 4, 4]} maxBarSize={56}>
         {rows.map((r) => <Cell key={r.label} fill={color(r.kind)} />)}
-        <LabelList dataKey="amount" position="top" formatter={compact} style={{ fill: P.muted, fontSize: 11, fontWeight: 700 }} />
+        <LabelList dataKey="amount" position="top" formatter={compact} style={{ fill: P.muted, fontSize: P.t.typography.pxToRem(11), fontWeight: 700 }} />
       </Bar>
     </BarChart>
   );
@@ -382,8 +382,8 @@ function ScatterView({ series, x, y, currency, P, ...dims }) {
   return (
     <ScatterChart {...dims} margin={{ top: 8, right: 16, left: 0, bottom: 8 }}>
       <CartesianGrid stroke={P.grid} />
-      <XAxis type="number" dataKey="x" name={METRICS[x].name} axisLine={false} tickLine={false} tick={{ fill: P.muted, fontSize: 12 }} tickFormatter={fmt(x)} domain={['auto', 'auto']} />
-      <YAxis type="number" dataKey="y" name={METRICS[y].name} axisLine={false} tickLine={false} width={52} tick={{ fill: P.muted, fontSize: 12 }} tickFormatter={fmt(y)} domain={['auto', 'auto']} />
+      <XAxis type="number" dataKey="x" name={METRICS[x].name} axisLine={false} tickLine={false} tick={{ fill: P.muted, fontSize: P.t.typography.pxToRem(12) }} tickFormatter={fmt(x)} domain={['auto', 'auto']} />
+      <YAxis type="number" dataKey="y" name={METRICS[y].name} axisLine={false} tickLine={false} width={52 * (P.t.typography.fontSize / 14)} tick={{ fill: P.muted, fontSize: P.t.typography.pxToRem(12) }} tickFormatter={fmt(y)} domain={['auto', 'auto']} />
       <ZAxis range={[90, 90]} />
       <RTooltip cursor={{ strokeDasharray: '3 3' }} content={({ active, payload }) => {
         const p = active && payload?.[0]?.payload;
@@ -425,7 +425,7 @@ function CorrelationMatrix({ series, P, onPick }) {
             const strong = r != null && Math.abs(r) >= 0.55;
             const cell = (
               <ButtonBase key={`${row}-${c}`} disabled={row === c} onClick={() => onPick(c, row)}
-                sx={{ height: 44, borderRadius: 1.5, bgcolor: divergingColor(r, P), color: strong ? '#fff' : 'text.primary', fontSize: 12, fontWeight: 750 }}>
+                sx={{ height: 44, borderRadius: 1.5, bgcolor: divergingColor(r, P), color: strong ? '#fff' : 'text.primary', fontSize: (t) => t.typography.pxToRem(12), fontWeight: 750 }}>
                 {r == null ? '—' : r.toFixed(2)}
               </ButtonBase>
             );
@@ -491,8 +491,8 @@ function CompaniesChart({ rows, type, currency, P, ...dims }) {
   return (
     <BarChart {...dims} data={rows} layout="vertical" margin={{ top: 4, right: 16, left: 8, bottom: 0 }} barGap={2}>
       <CartesianGrid horizontal={false} stroke={P.grid} />
-      <XAxis type="number" axisLine={false} tickLine={false} tick={{ fill: P.muted, fontSize: 12 }} tickFormatter={compact} />
-      <YAxis type="category" dataKey="name" axisLine={false} tickLine={false} width={96} tick={{ fill: P.ink, fontSize: 12, fontWeight: 600 }} />
+      <XAxis type="number" axisLine={false} tickLine={false} tick={{ fill: P.muted, fontSize: P.t.typography.pxToRem(12) }} tickFormatter={compact} />
+      <YAxis type="category" dataKey="name" axisLine={false} tickLine={false} width={96 * (P.t.typography.fontSize / 14)} tick={{ fill: P.ink, fontSize: P.t.typography.pxToRem(12), fontWeight: 600 }} />
       <RTooltip cursor={{ fill: alpha(P.ink, 0.04) }} content={<ChartTip currency={currency} />} />
       <Bar dataKey="revenue" name="Revenue" fill={P.revenue} radius={[0, 4, 4, 0]} maxBarSize={16} />
       <Bar dataKey="cost" name="Operating cost" fill={P.cost} radius={[0, 4, 4, 0]} maxBarSize={16} />
@@ -681,30 +681,27 @@ export default function Financials() {
 
   return (
     <Box>
-      {/* Hero */}
-      <Card sx={{ mb: 2.5, border: 0, borderRadius: 5, color: 'primary.contrastText', position: 'relative', overflow: 'hidden',
-        background: (t) => `linear-gradient(120deg, ${t.palette.primary.dark} 0%, ${t.palette.primary.main} 58%, ${t.palette.secondary.main} 140%)` }}>
-        <Box sx={{ position: 'absolute', inset: 0, pointerEvents: 'none', background: 'radial-gradient(560px 200px at 90% -20%, rgba(255,255,255,.25), transparent 65%), radial-gradient(380px 160px at 20% 140%, rgba(255,255,255,.12), transparent 60%)' }} />
-        <AutoGraphRoundedIcon sx={{ position: 'absolute', right: 28, bottom: -20, fontSize: 160, opacity: 0.08, pointerEvents: 'none' }} />
-        <CardContent sx={{ p: { xs: 2.5, md: 3.25 }, position: 'relative' }}>
-          <Stack direction={{ xs: 'column', md: 'row' }} spacing={2} justifyContent="space-between" alignItems={{ md: 'center' }}>
-            <Box>
-              <Stack direction="row" spacing={1} sx={{ mb: 0.75 }} useFlexGap flexWrap="wrap">
+      {/* Compact page header */}
+      <Card sx={{ mb: 2, border: 0, borderRadius: 3, color: 'primary.contrastText', overflow: 'hidden',
+        background: (t) => `linear-gradient(110deg, ${t.palette.primary.dark}, ${t.palette.primary.main})` }}>
+        <CardContent sx={{ p: { xs: 2, md: 2.25 }, '&:last-child': { pb: { xs: 2, md: 2.25 } } }}>
+          <Stack direction={{ xs: 'column', lg: 'row' }} spacing={{ xs: 1.5, lg: 2 }} justifyContent="space-between" alignItems={{ lg: 'center' }}>
+            <Box sx={{ minWidth: 0 }}>
+              <Stack direction="row" spacing={1} alignItems="center" useFlexGap flexWrap="wrap">
+                <Typography component="h1" variant="h5" sx={{ fontWeight: 800, letterSpacing: '-0.02em' }}>Financials</Typography>
                 {data?.scope && <Chip size="small" icon={<ApartmentRoundedIcon sx={{ color: 'inherit !important' }} />} label={data.scope.label} sx={{ bgcolor: 'rgba(255,255,255,.16)', color: 'inherit', fontWeight: 700 }} />}
-                <Chip size="small" label={`Last ${months} months`} sx={{ bgcolor: 'rgba(255,255,255,.12)', color: 'inherit', fontWeight: 600 }} />
               </Stack>
-              <Typography component="h1" fontWeight={850} sx={{ fontSize: { xs: 26, md: 32 }, letterSpacing: -0.5 }}>Financials</Typography>
-              <Typography variant="body2" sx={{ opacity: 0.88, mt: 0.25 }}>Revenue, costs and what comes next{user?.firstName ? `, ${user.firstName}` : ''}. Pick a view and a chart style below.</Typography>
+              <Typography variant="body2" sx={{ opacity: 0.9, mt: 0.25 }}>Revenue, costs and what comes next{user?.firstName ? `, ${user.firstName}` : ''}.</Typography>
             </Box>
-            <Stack direction="row" spacing={1} alignItems="center">
+            <Stack direction="row" spacing={0.75} alignItems="center" useFlexGap flexWrap="wrap">
               <ToggleButtonGroup size="small" exclusive value={months} onChange={(_, v) => v && setMonths(v)} aria-label="Period"
-                sx={{ bgcolor: 'rgba(255,255,255,.14)', borderRadius: 2.5, '& .MuiToggleButton-root': { color: 'inherit', border: 0, px: 1.5, fontWeight: 700, '&.Mui-selected': { bgcolor: 'rgba(255,255,255,.95)', color: 'primary.main' } } }}>
+                sx={{ bgcolor: 'rgba(255,255,255,.14)', borderRadius: 2, '& .MuiToggleButton-root': { color: 'inherit', border: 0, px: 1.25, py: 0.5, fontWeight: 700, '&.Mui-selected': { bgcolor: 'rgba(255,255,255,.95)', color: 'primary.main' } } }}>
                 {[6, 12, 24].map((m) => <ToggleButton key={m} value={m}>{m}M</ToggleButton>)}
               </ToggleButtonGroup>
-              {canExport && <Tooltip title="Download CSV"><span><IconButton disabled={!hasData} onClick={downloadCsv} sx={{ color: 'inherit', bgcolor: 'rgba(255,255,255,.14)' }}><DownloadRoundedIcon /></IconButton></span></Tooltip>}
+              {canExport && <Tooltip title="Download CSV"><span><IconButton size="small" disabled={!hasData} onClick={downloadCsv} sx={{ color: 'inherit', bgcolor: 'rgba(255,255,255,.14)' }}><DownloadRoundedIcon fontSize="small" /></IconButton></span></Tooltip>}
               <Tooltip title={data?.generatedAt ? `Updated ${new Date(data.generatedAt).toLocaleTimeString()}` : 'Refresh'}><span>
-                <IconButton disabled={refreshing} onClick={() => refresh({ fresh: 1 })} sx={{ color: 'inherit', bgcolor: 'rgba(255,255,255,.14)' }}>
-                  <RefreshRoundedIcon sx={{ animation: refreshing ? 'fin-spin 1s linear infinite' : 'none', '@keyframes fin-spin': { to: { transform: 'rotate(360deg)' } } }} />
+                <IconButton size="small" disabled={refreshing} onClick={() => refresh({ fresh: 1 })} sx={{ color: 'inherit', bgcolor: 'rgba(255,255,255,.14)' }}>
+                  <RefreshRoundedIcon fontSize="small" sx={{ animation: refreshing ? 'fin-spin 1s linear infinite' : 'none', '@keyframes fin-spin': { to: { transform: 'rotate(360deg)' } } }} />
                 </IconButton>
               </span></Tooltip>
             </Stack>
@@ -715,7 +712,7 @@ export default function Financials() {
       {error && !data && <Alert severity="error" sx={{ mb: 2, borderRadius: 3 }} action={<Button onClick={() => refresh()}>Retry</Button>}>{error}</Alert>}
 
       {/* KPI summary */}
-      <Grid container spacing={2} sx={{ mb: 2.5 }}>
+      <Grid container spacing={1.5} sx={{ mb: 2 }}>
         {[
           { label: 'Revenue', value: `${currency} ${compact(totals.revenue)}`, accent: P.revenue, sub: <Stack direction="row" spacing={0.75} alignItems="center"><Delta value={last && prev ? pctChange(last.revenue, prev.revenue) : null} /><Typography variant="caption" color="text.secondary">last month</Typography></Stack> },
           { label: 'Operating cost', value: `${currency} ${compact(totals.cost)}`, accent: P.cost, sub: <Stack direction="row" spacing={0.75} alignItems="center"><Delta value={last && prev ? pctChange(last.cost, prev.cost) : null} goodWhenUp={false} /><Typography variant="caption" color="text.secondary">last month</Typography></Stack> },
@@ -724,31 +721,28 @@ export default function Financials() {
           { label: 'Next month (forecast)', value: forecast.revenue[0] ? `${currency} ${compact(forecast.revenue[0].value)}` : '—', accent: P.cat[2], sub: forecast.revenue[0] ? <Typography variant="caption" color="text.secondary">revenue · range {compact(forecast.revenue[0].low)}–{compact(forecast.revenue[0].high)}</Typography> : <Typography variant="caption" color="text.secondary">needs 3+ months</Typography> },
         ].map((k) => (
           <Grid item xs={12} sm={6} md={4} lg key={k.label}>
-            {loading ? <Skeleton variant="rounded" height={112} sx={{ borderRadius: 4 }} /> : <Kpi {...k} />}
+            {loading ? <Skeleton variant="rounded" height={104} sx={{ borderRadius: 3 }} /> : <Kpi {...k} />}
           </Grid>
         ))}
       </Grid>
 
       {/* View picker */}
-      <Box sx={{ display: 'grid', gridAutoFlow: 'column', gridAutoColumns: { xs: '46%', sm: '30%', md: 'minmax(150px, 1fr)' }, gap: 1.5, overflowX: 'auto', pb: 0.5, mb: 2.5, scrollSnapType: 'x mandatory' }}>
+      <Box aria-label="Financial views" sx={{ display: 'flex', gap: 1, overflowX: 'auto', pb: 1, mb: 2, scrollSnapType: 'x mandatory' }}>
         {visibleViews.map((v) => {
           const on = v.key === activeView;
           const Icon = v.icon;
           return (
             <ButtonBase key={v.key} onClick={() => { setView(v.key); setShowTable(false); }} aria-pressed={on}
-              sx={{ scrollSnapAlign: 'start', justifyContent: 'flex-start', textAlign: 'left', p: 1.5, borderRadius: 3.5, transition: 'all .15s',
-                border: (t) => `1.5px solid ${on ? t.palette.primary.main : alpha(t.palette.text.primary, 0.08)}`,
-                bgcolor: (t) => (on ? alpha(t.palette.primary.main, 0.08) : t.palette.background.paper),
-                '&:hover': { borderColor: 'primary.main', transform: 'translateY(-1px)' } }}>
-              <Stack direction="row" spacing={1.25} alignItems="center" sx={{ minWidth: 0 }}>
-                <Box sx={{ width: 36, height: 36, borderRadius: 2.5, flexShrink: 0, display: 'grid', placeItems: 'center',
+              sx={{ scrollSnapAlign: 'start', flex: '0 0 auto', justifyContent: 'flex-start', textAlign: 'left', px: 1.25, py: 1, borderRadius: 2.5, transition: 'all .15s',
+                border: (t) => `1px solid ${on ? t.palette.primary.main : alpha(t.palette.text.primary, 0.12)}`,
+                bgcolor: (t) => (on ? alpha(t.palette.primary.main, 0.09) : t.palette.background.paper),
+                '&:hover': { borderColor: 'primary.main' } }}>
+              <Stack direction="row" spacing={1} alignItems="center">
+                <Box sx={{ width: 30, height: 30, borderRadius: 2, flexShrink: 0, display: 'grid', placeItems: 'center',
                   color: on ? 'primary.contrastText' : 'primary.main', bgcolor: (t) => (on ? t.palette.primary.main : alpha(t.palette.primary.main, 0.1)) }}>
-                  <Icon fontSize="small" />
+                  <Icon sx={{ fontSize: 18 }} />
                 </Box>
-                <Box sx={{ minWidth: 0 }}>
-                  <Typography variant="body2" fontWeight={800} noWrap>{v.name}</Typography>
-                  <Typography variant="caption" color="text.secondary" noWrap sx={{ display: 'block' }}>{v.blurb}</Typography>
-                </Box>
+                <Typography variant="body2" fontWeight={700} sx={{ whiteSpace: 'nowrap' }}>{v.name}</Typography>
               </Stack>
             </ButtonBase>
           );
@@ -822,17 +816,17 @@ export default function Financials() {
                 <Box sx={{ mt: 2.5, p: 1.75, borderRadius: 3, bgcolor: (t) => alpha(t.palette.text.primary, 0.035) }}>
                   <Typography variant="caption" fontWeight={800} color="text.secondary" sx={{ letterSpacing: 0.5, textTransform: 'uppercase' }}>Next 3 months</Typography>
                   <Table size="small" sx={{ mt: 0.5, '& td, & th': { border: 0, px: 0.5, py: 0.4 } }}>
-                    <TableHead><TableRow><TableCell /><TableCell align="right" sx={{ color: 'text.secondary', fontSize: 12 }}>Revenue</TableCell><TableCell align="right" sx={{ color: 'text.secondary', fontSize: 12 }}>Cost</TableCell><TableCell align="right" sx={{ color: 'text.secondary', fontSize: 12 }}>Result</TableCell></TableRow></TableHead>
+                    <TableHead><TableRow><TableCell /><TableCell align="right" sx={{ color: 'text.secondary', fontSize: (t) => t.typography.pxToRem(12) }}>Revenue</TableCell><TableCell align="right" sx={{ color: 'text.secondary', fontSize: (t) => t.typography.pxToRem(12) }}>Cost</TableCell><TableCell align="right" sx={{ color: 'text.secondary', fontSize: (t) => t.typography.pxToRem(12) }}>Result</TableCell></TableRow></TableHead>
                     <TableBody>
                       {forecast.revenue.map((f, i) => {
                         const c = forecast.cost[i]?.value || 0;
                         const res = f.value - c;
                         return (
                           <TableRow key={f.step}>
-                            <TableCell sx={{ fontWeight: 700, fontSize: 13 }}>{monthAfter(last?.key, f.step).label}</TableCell>
-                            <TableCell align="right" sx={{ fontSize: 13 }}>{compact(f.value)}</TableCell>
-                            <TableCell align="right" sx={{ fontSize: 13 }}>{compact(c)}</TableCell>
-                            <TableCell align="right" sx={{ fontSize: 13, fontWeight: 800, color: res >= 0 ? 'success.main' : 'error.main' }}>{compact(res)}</TableCell>
+                            <TableCell sx={{ fontWeight: 700, fontSize: (t) => t.typography.pxToRem(13) }}>{monthAfter(last?.key, f.step).label}</TableCell>
+                            <TableCell align="right" sx={{ fontSize: (t) => t.typography.pxToRem(13) }}>{compact(f.value)}</TableCell>
+                            <TableCell align="right" sx={{ fontSize: (t) => t.typography.pxToRem(13) }}>{compact(c)}</TableCell>
+                            <TableCell align="right" sx={{ fontSize: (t) => t.typography.pxToRem(13), fontWeight: 800, color: res >= 0 ? 'success.main' : 'error.main' }}>{compact(res)}</TableCell>
                           </TableRow>
                         );
                       })}

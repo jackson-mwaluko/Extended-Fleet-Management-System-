@@ -107,8 +107,8 @@ export function BuilderChart({ cfg, rows, metrics, colorFor, P, compact, Tip, cu
   const tip = <RTooltip cursor={{ fill: alpha(P.ink, 0.04) }} content={<Tip currency={currency} />} />;
   const cellColor = (row, i) => (byCategory ? colorFor(row.key) : P.cat[i % P.cat.length]);
   const grid = <CartesianGrid vertical={false} stroke={P.grid} />;
-  const xAxis = <XAxis key="x" dataKey="label" axisLine={false} tickLine={false} tick={{ fill: P.muted, fontSize: 12 }} interval="preserveStartEnd" minTickGap={10} />;
-  const yAxis = <YAxis key="y" axisLine={false} tickLine={false} width={52} tick={{ fill: P.muted, fontSize: 12 }} tickFormatter={tickFmt} />;
+  const xAxis = <XAxis key="x" dataKey="label" axisLine={false} tickLine={false} tick={{ fill: P.muted, fontSize: P.t.typography.pxToRem(12) }} interval="preserveStartEnd" minTickGap={10} />;
+  const yAxis = <YAxis key="y" axisLine={false} tickLine={false} width={52 * (P.t.typography.fontSize / 14)} tick={{ fill: P.muted, fontSize: P.t.typography.pxToRem(12) }} tickFormatter={tickFmt} />;
   const zero = ms.some((m) => rows.some((r) => Number(r[m]) < 0)) ? <ReferenceLine y={0} stroke={alpha(P.ink, 0.25)} /> : null;
 
   if (cfg.type === 'scatter') return <ScatterView series={series} x={cfg.x} y={cfg.y} currency={currency} P={P} {...dims} />;
@@ -136,7 +136,7 @@ export function BuilderChart({ cfg, rows, metrics, colorFor, P, compact, Tip, cu
     return (
       <RadarChart {...dims} data={rows} outerRadius="72%">
         <PolarGrid stroke={P.grid} />
-        <PolarAngleAxis dataKey="label" tick={{ fill: P.muted, fontSize: 11 }} />
+        <PolarAngleAxis dataKey="label" tick={{ fill: P.muted, fontSize: P.t.typography.pxToRem(11) }} />
         <PolarRadiusAxis tick={false} axisLine={false} />
         {tip}
         {ms.map((m) => <Radar key={m} dataKey={m} name={metrics[m].name} stroke={colorFor(m)} strokeWidth={2} fill={colorFor(m)} fillOpacity={0.15} dot={{ r: 3 }} />)}
@@ -162,8 +162,8 @@ export function BuilderChart({ cfg, rows, metrics, colorFor, P, compact, Tip, cu
     <BarChart {...dims} data={rows} layout={horizontal ? 'vertical' : 'horizontal'} margin={{ top: 8, right: 16, left: horizontal ? 8 : 0, bottom: 0 }} barGap={2} barCategoryGap="22%">
       <CartesianGrid vertical={horizontal} horizontal={!horizontal} stroke={P.grid} />
       {horizontal
-        ? [<XAxis key="x" type="number" axisLine={false} tickLine={false} tick={{ fill: P.muted, fontSize: 12 }} tickFormatter={tickFmt} />,
-          <YAxis key="y" type="category" dataKey="label" axisLine={false} tickLine={false} width={110} tick={{ fill: P.ink, fontSize: 12 }} />]
+        ? [<XAxis key="x" type="number" axisLine={false} tickLine={false} tick={{ fill: P.muted, fontSize: P.t.typography.pxToRem(12) }} tickFormatter={tickFmt} />,
+          <YAxis key="y" type="category" dataKey="label" axisLine={false} tickLine={false} width={110 * (P.t.typography.fontSize / 14)} tick={{ fill: P.ink, fontSize: P.t.typography.pxToRem(12) }} />]
         : [xAxis, yAxis]}
       {zero}{tip}
       {ms.map((m, i) => (
@@ -242,7 +242,7 @@ export function BuilderControls({ cfg, setCfg, metrics, hasCompanies, correlatio
                   return (
                     <MenuItem key={m} value={m} disabled={full}>
                       <Checkbox size="small" checked={on} sx={{ p: 0.5, mr: 1 }} />
-                      <ListItemText primary={metrics[m].name} secondary={otherUnit ? 'Different unit: replaces the current selection' : null} secondaryTypographyProps={{ fontSize: 11 }} />
+                      <ListItemText primary={metrics[m].name} secondary={otherUnit ? 'Different unit: replaces the current selection' : null} secondaryTypographyProps={{ fontSize: (t) => t.typography.pxToRem(11) }} />
                     </MenuItem>
                   );
                 })}

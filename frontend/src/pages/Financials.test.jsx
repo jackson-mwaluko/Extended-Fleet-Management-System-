@@ -1,7 +1,9 @@
 import { cloneElement } from 'react';
+import { ThemeProvider } from '@mui/material';
 import { fireEvent, render, screen } from '@testing-library/react';
 import { beforeEach, expect, it, vi } from 'vitest';
 import Financials from './Financials.jsx';
+import { buildTheme } from '../theme/theme.js';
 
 const mocks = vi.hoisted(() => ({ data: null, perms: ['fleet.financials.view', 'fleet.financials.export'] }));
 vi.mock('../api/useApiData.js', () => ({ useApiData: () => ({ data: mocks.data, loading: false, refreshing: false, refresh: vi.fn(), error: '' }) }));
@@ -100,4 +102,20 @@ it('hides the company view for a single company and CSV without the export permi
   render(<Financials />);
   expect(screen.queryByRole('button', { name: /^Companies/ })).not.toBeInTheDocument();
   expect(screen.queryByRole('button', { name: 'Download CSV' })).not.toBeInTheDocument();
+});
+
+it('scales the page heading, KPI value, and chart labels with the text-size setting', () => {
+  const renderAt = (fontScale) => <ThemeProvider theme={buildTheme('light', { fontScale })}><Financials /></ThemeProvider>;
+  const { rerender } = render(renderAt(0.8));
+  const sizes = () => ({
+    heading: getComputedStyle(screen.getByRole('heading', { name: 'Financials' })).fontSize,
+    kpi: getComputedStyle(document.querySelector('.MuiTypography-h5:not(h1)')).fontSize,
+    chart: document.querySelector('.recharts-cartesian-axis-tick-value')?.getAttribute('font-size'),
+  });
+  const small = sizes();
+  rerender(renderAt(1.3));
+  const large = sizes();
+  expect(parseFloat(large.heading)).toBeGreaterThan(parseFloat(small.heading));
+  expect(parseFloat(large.kpi)).toBeGreaterThan(parseFloat(small.kpi));
+  expect(parseFloat(large.chart)).toBeGreaterThan(parseFloat(small.chart));
 });
