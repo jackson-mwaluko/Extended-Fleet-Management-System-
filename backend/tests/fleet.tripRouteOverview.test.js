@@ -17,6 +17,17 @@ beforeEach(() => {
   for (const model of Object.values(prisma)) model.findMany.mockReset().mockResolvedValue([]);
 });
 describe('route overview', () => {
+  it('counts all 525 distinct trucks across 694 trips without a 300-truck cap', async () => {
+    prisma.trip.findMany.mockResolvedValue(Array.from({ length: 694 }, (_, i) => ({ ...trip, id: `t${i}`, vehicleId: `v${i % 525}` })));
+    prisma.vehicle.findMany.mockResolvedValue(Array.from({ length: 525 }, (_, i) => ({ id: `v${i}`, registrationNumber: `TRUCK-${i}` })));
+    const result = await buildTripRouteOverview({ companyId: 'c1', deletedAt: null });
+    expect(result.summary).toMatchObject({ tripCount: 694, truckCount: 525, activeTruckCount: 525 });
+  });
+
+  it('counts 300 trucks when 694 records reference those same 300 trucks', () => {
+    const trips = Array.from({ length: 694 }, (_, i) => ({ ...trip, id: `t${i}`, vehicleId: `v${i % 300}` }));
+    expect(summarizeRouteTrips(trips)).toMatchObject({ tripCount: 694, truckCount: 300, activeTruckCount: 300 });
+  });
   it('counts distinct trucks and clients, but sums allocations for every trip', () => {
     expect(summarizeRouteTrips([trip, { ...trip, id: 't2', fuelAllocationLitres: 0 },
       { ...trip, id: 't3', vehicleId: 'v2', client: 'JAFU', fuelAllocationLitres: null, status: 'CLOSED' }])).toMatchObject({
@@ -46,7 +57,7 @@ describe('route overview', () => {
     prisma.route.findMany.mockResolvedValue([route]);
     const result = await buildTripRouteOverview(where);
     expect(result.summary).toMatchObject({ tripCount: 325, truckCount: 1, routeCount: 1, fuelAllocatedLitres: 65000, totalRouteDistanceKm: 1200 });
-    expect(prisma.trip.findMany.mock.calls[0][0].where).toEqual(where);
+    expect(prisma.trip.findMany.mock.calls[0][0].where).toEqual({ AND: [where, { status: { notIn: ['COMPLETED', 'CLOSED', 'CANCELLED'] } }] });
     expect(prisma.trip.findMany.mock.calls[0][0].take).toBeUndefined();
   });
   it('recovers clients and connects planned fuel and actual refuelling for authorised trips', async () => {

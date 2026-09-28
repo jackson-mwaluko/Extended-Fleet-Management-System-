@@ -1,3 +1,4 @@
+import { assertTruckAvailable, CLOSED_TRIP_STATUSES, truckTripConflict } from './tripAvailability.service.js';
 import prisma from '../../config/prisma.js';
 import ApiError from '../../utils/ApiError.js';
 import { parseSheetRows } from '../importWorkbook.service.js';
@@ -243,6 +244,14 @@ async function evaluateLoadingRow(row, maps, companyId) {
     }
   }
 
+  if (truck.id || truck.vehicleId) {
+    const conflict = await prisma.trip.findFirst({ where: {
+      vehicleId: truck.vehicleId || truck.id, deletedAt: null, status: { notIn: CLOSED_TRIP_STATUSES },
+      ...(existingTrip ? { id: { not: existingTrip.id } } : {}),
+    } });
+    if (conflict) blockingIssues.push({ status: 'INVALID', message: truckTripConflict(conflict).message });
+  }
+  if (existingTrip && existingTrip.status !== 'ALLOCATED') blockingIssues.push({ status: 'INVALID', message: 'Loading can only be added to an allocated shipment.' });
   const worst = blockingIssues[0];
   const warningMatch = [client, cargo, loading, dest, trailer, driver].find(isProblem);
   const matchStatus = persistedCargoMatchStatus(worst?.status, warningMatch?.status, client.status);
@@ -490,7 +499,10 @@ async function resolveHistoricalRate(draft, resolved, settings, actor) {
 async function commitLoadingRow(resolved, companyId, actor, settings, importRowId) {
   if (resolved.existingTripId) {
     return prisma.$transaction(async (tx) => {
+      await assertTruckAvailable(tx, { vehicleId: resolved.vehicleId, excludeTripId: resolved.existingTripId });
       const trip = await tx.trip.findUnique({ where: { id: resolved.existingTripId } });
+      if (!trip || trip.deletedAt || trip.status !== 'ALLOCATED') throw ApiError.conflict('The existing trip is no longer allocated. Refresh the import preview.');
+      await assertTruckAvailable(tx, { vehicleId: trip.vehicleId, excludeTripId: trip.id });
       const qty = resolved.containerSize === 'LOOSE' ? resolved.actualTonnage : 1;
       const expectedRevenue = resolveExpectedRevenue({
         rate: trip.rate,
@@ -570,6 +582,7 @@ async function commitLoadingRow(resolved, companyId, actor, settings, importRowI
       if (dup) throw ApiError.conflict(`Shipment number ${shipmentNumber} already exists`);
     }
 
+    await assertTruckAvailable(tx, { vehicleId: resolved.vehicleId });
     const trip = await tx.trip.create({
       data: {
         number,
@@ -640,6 +653,7 @@ async function commitOffloadingRow(resolved, companyId, actor, importRowId) {
       include: { loadingRecords: { where: { recordSource: CARGO_RECORD_SOURCE }, take: 1 } },
     });
 
+    if (!trip || !['LOADED', 'IN_TRANSIT', 'OFFLOADED'].includes(trip.status)) throw ApiError.conflict('The trip is no longer open for offloading. Refresh the import preview.');
     const loadingRec = trip.loadingRecords[0];
     const loadedTonnage = Number(loadingRec?.actualTonnage ?? trip.loadedTonnes ?? 0);
     const qty = resolved.containerSize === 'LOOSE' ? resolved.deliveredTonnage : 1;
@@ -741,12 +755,10 @@ export async function runCargoImport({
       }
     }
     for (const matches of byTruck.values()) {
-      const drivers = new Set(matches.map((item) => item.resolved?.driverId).filter(Boolean));
-      if (matches.length < 2 || drivers.size < 2) continue;
-      for (const item of matches.filter((entry) => entry.include)) {
-        item.status = 'warning';
-        item.warnings = [...(item.warnings || []), 'Truck is assigned to different drivers within this import period'];
-        item.message = `${item.message} · Truck is assigned to different drivers within this import period`;
+      if (matches.length < 2) continue;
+      for (const item of matches) {
+        item.status = 'invalid'; item.include = false;
+        item.message = 'This truck appears in multiple loading rows. Import one trip and close it after delivery before creating another.';
       }
     }
   }

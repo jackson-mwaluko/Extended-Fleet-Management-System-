@@ -488,10 +488,29 @@ export function describeComplianceIssue(issue) {
   return `${issue.ownerType} ${label} is not compliant`;
 }
 
+// Request-local snapshot; dispatch/audit callers continue using live reads.
+export async function loadComplianceReadinessContext({ companyId, vehicleIds, trailerIds, drivers, setting }) {
+  const [requirements, docs, driverDocs] = await Promise.all([
+    ensureDefaultRequirements(companyId),
+    prisma.complianceDocument.findMany({ where: { companyId, isCurrent: true, OR: [
+      { ownerType: 'VEHICLE', vehicleId: { in: vehicleIds } },
+      { ownerType: 'TRAILER', trailerId: { in: trailerIds } },
+    ] }, orderBy: { updatedAt: 'desc' } }),
+    driverComplianceDocs({ companyId, drivers }),
+  ]);
+  const assetDocs = new Map();
+  for (const doc of docs) {
+    const key = doc.ownerType + ':' + (doc.ownerType === 'VEHICLE' ? doc.vehicleId : doc.trailerId);
+    if (!assetDocs.has(key)) assetDocs.set(key, []);
+    assetDocs.get(key).push(doc);
+  }
+  return { companyId, setting, requirements, assetDocs, driverDocs, drivers: new Map(drivers.map(d => [d.id, d])) };
+}
+
 export async function evaluateTripCompliance({
   companyId = null, tripId = null, routeId = null, operation = null,
   driverId = null, vehicleId = null, trailerId = null, expectedArrival = null,
-  gate = 'PREVIEW', actorId = null, note = null, writeAudit = false,
+  gate = 'PREVIEW', actorId = null, note = null, writeAudit = false, context = null,
 } = {}) {
   const resolvedOperation = await resolveComplianceOperation({ tripId, routeId, operation });
   if (!companyId) {
@@ -500,19 +519,20 @@ export async function evaluateTripCompliance({
     if (!companyId && trailerId) companyId = (await prisma.trailer.findUnique({ where: { id: trailerId }, select: { companyId: true } }).catch(() => null))?.companyId || null;
     if (!companyId && driverId) companyId = (await prisma.driverProfile.findUnique({ where: { id: driverId }, select: { companyId: true } }).catch(() => null))?.companyId || null;
   }
-  const setting = companyId ? await prisma.fleetSetting.findUnique({ where: { companyId } }).catch(() => null) : null;
+  if (context && (context.companyId !== companyId || writeAudit)) throw new Error('Invalid readiness snapshot');
+  const setting = context ? context.setting : companyId ? await prisma.fleetSetting.findUnique({ where: { companyId } }).catch(() => null) : null;
   const companyMinimum = Math.max(0, Number(setting?.complianceDispatchMinValidityDays ?? 30));
   const requireVerifiedDocuments = !!setting?.complianceRequireVerifiedDocuments;
   const blockers = [];
   const checked = [];
 
   if (companyId) {
-    const requirements = await ensureDefaultRequirements(companyId, actorId).catch(() => []);
+    const requirements = context ? context.requirements : await ensureDefaultRequirements(companyId, actorId).catch(() => []);
     const ownerPairs = [['VEHICLE', vehicleId], ['TRAILER', trailerId]];
     for (const [ownerType, assetId] of ownerPairs) {
       if (!assetId) continue;
       const reqs = requirements.filter((r) => r.ownerType === ownerType && r.isActive && r.required && requirementAppliesToOperation(r, resolvedOperation));
-      const docs = await prisma.complianceDocument.findMany({
+      const docs = context ? (context.assetDocs.get(ownerType + ':' + assetId) || []) : await prisma.complianceDocument.findMany({
         where: { companyId, ownerType, isCurrent: true, ...(ownerType === 'VEHICLE' ? { vehicleId: assetId } : { trailerId: assetId }) },
         orderBy: { updatedAt: 'desc' },
       });
@@ -534,9 +554,9 @@ export async function evaluateTripCompliance({
     }
 
     if (driverId) {
-      const driver = await prisma.driverProfile.findFirst({ where: { id: driverId, companyId, deletedAt: null } }).catch(() => null);
+      const driver = context ? context.drivers.get(driverId) : await prisma.driverProfile.findFirst({ where: { id: driverId, companyId, deletedAt: null } }).catch(() => null);
       if (driver) {
-        const docsBy = await driverComplianceDocs({ companyId, drivers: [driver] });
+        const docsBy = context ? context.driverDocs : await driverComplianceDocs({ companyId, drivers: [driver] });
         const docs = docsBy.get(driver.id) || [];
         const reqs = requirements.filter((r) => r.ownerType === 'DRIVER' && r.isActive && r.required && requirementAppliesToOperation(r, resolvedOperation));
         for (const req of reqs) {

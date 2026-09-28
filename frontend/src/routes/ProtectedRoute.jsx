@@ -3,6 +3,7 @@ import { Box, CircularProgress } from '@mui/material';
 import { useAuth } from '../context/AuthContext.jsx';
 import { usePermissions } from '../utils/permissions.js';
 import AccessDenied from '../navigation/AccessDenied.jsx';
+import PageLoadError from '../navigation/PageLoadError.jsx';
 import { NAV } from '../components/layout/navConfig.js';
 import { canOpenNavItem } from '../utils/navAccess.js';
 import { useFleetPermissions } from '../utils/fleetPermissions.js';
@@ -13,7 +14,7 @@ export default function ProtectedRoute({ children, minRole, permission, anyPermi
   const { user, loading, hasRole } = useAuth();
   const location = useLocation();
   const { can, canAny } = usePermissions();
-  const { can: canFleet, loading: fleetLoading } = useFleetPermissions(user);
+  const { can: canFleet, loading: fleetLoading, error: fleetError, reload: reloadFleet } = useFleetPermissions(user);
   const items = NAV_ITEMS.filter((item) => item.path.split('?')[0] === location.pathname);
 
   if (loading) {
@@ -29,6 +30,9 @@ export default function ProtectedRoute({ children, minRole, permission, anyPermi
   if (permission && !can(permission)) return <AccessDenied />;
   if (anyPermission?.length && !canAny(...anyPermission)) return <AccessDenied />;
   if (fleetLoading && items.some((item) => item.fleetPerm || item.fleetAnyPerm)) return <Box sx={{ p: 4 }}><CircularProgress size={24} /></Box>;
+  if (fleetError && items.some((item) => item.fleetPerm || item.fleetAnyPerm)) {
+    return <PageLoadError message="Permissions could not be loaded. Please try again." onRetry={reloadFleet} />;
+  }
   if (items.length && !items.some((item) => canOpenNavItem(item, { user, can, canAny, canFleet }))) return <AccessDenied />;
   return children;
 }

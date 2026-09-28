@@ -1,16 +1,23 @@
+import { OPEN_TRIP_STATUSES, CLOSED_TRIP_STATUSES } from './tripAvailability.service.js';
 import prisma from '../../config/prisma.js';
 import { findLoadingSource, loadCargoImportSources } from './cargoImportSource.service.js';
 
 const key = (value) => String(value || '').trim().replace(/\s+/g, ' ').toUpperCase();
 const numeric = (value) => value == null ? null : Number(value);
 const sum = (items, field) => Math.round(items.reduce((total, item) => total + Number(item[field] || 0), 0) * 100) / 100;
-const activeStatuses = new Set(['DEPARTED', 'IN_TRANSIT', 'DELAYED', 'AT_BORDER', 'ARRIVED', 'LOADING', 'LOADED', 'RETURN_JOURNEY']);
+const activeStatuses = new Set(OPEN_TRIP_STATUSES);
 const truckKey = (trip) => trip.vehicleId ? `${trip.companyId}:${trip.vehicleId}` : trip.truck ? `${trip.companyId}:${key(trip.truck)}` : null;
 const clientKey = (trip) => trip.client ? `${trip.companyId}:${key(trip.client)}` : null;
 const countDistinct = (items, getKey) => new Set(items.map(getKey).filter(Boolean)).size;
 
 export function summarizeRouteTrips(trips) {
+  const perTruck = new Map();
+  for (const trip of trips.filter(t => activeStatuses.has(t.status))) {
+    const id = truckKey(trip);
+    if (id) perTruck.set(id, (perTruck.get(id) || 0) + 1);
+  }
   return {
+    trucksWithMultipleActiveTrips: [...perTruck.values()].filter(count => count > 1).length,
     tripCount: trips.length,
     truckCount: countDistinct(trips, truckKey),
     activeTruckCount: countDistinct(trips.filter((t) => activeStatuses.has(t.status)), truckKey),
@@ -58,7 +65,7 @@ export function groupRouteTrips(trips, routes) {
 
 export async function buildTripRouteOverview(where, query = {}) {
   // Fetch the full authorised view: the former 300-row list cap understated totals.
-  const trips = await prisma.trip.findMany({ where, orderBy: { createdAt: 'desc' },
+  const trips = await prisma.trip.findMany({ where: { AND: [where, { status: { notIn: CLOSED_TRIP_STATUSES } }] }, orderBy: { createdAt: 'desc' },
     include: { loadingRecords: { where: { recordSource: 'CARGO_MOVEMENT' }, take: 1 } } });
   if (!trips.length) return { routes: [], summary: { ...summarizeRouteTrips([]), routeCount: 0, totalRouteDistanceKm: 0, missingDistances: 0 } };
   const ids = (field) => [...new Set(trips.map((t) => t[field]).filter(Boolean))];

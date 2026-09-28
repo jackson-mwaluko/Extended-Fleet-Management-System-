@@ -246,8 +246,8 @@ export default function Trips() {
         <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2}>
           <TextField size="small" label="Search routes, trucks or clients" value={searchInput} onChange={(e) => setSearchInput(e.target.value)} sx={{ flex: 1 }} />
           <TextField select size="small" label="Filter by trip status" value={status} onChange={(e) => setStatus(e.target.value)} sx={{ minWidth: 220 }}>
-            <MenuItem value="">All statuses</MenuItem>
-            {[...new Set([...TRIP_STATUSES, 'ALLOCATED', 'OFFLOADED', 'CLOSED'])].map((s) => <MenuItem key={s} value={s}>{pretty(s)}</MenuItem>)}
+            <MenuItem value="">All active trips</MenuItem>
+            {[...new Set([...TRIP_STATUSES, 'ALLOCATED', 'OFFLOADED'])].filter((s) => !['COMPLETED', 'CLOSED', 'CANCELLED'].includes(s)).map((s) => <MenuItem key={s} value={s}>{pretty(s)}</MenuItem>)}
           </TextField>
           <Button onClick={load} disabled={loading}>Refresh</Button>
         </Stack>

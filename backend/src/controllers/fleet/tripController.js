@@ -1,3 +1,4 @@
+import { OPEN_TRIP_STATUSES, assertTruckAvailable } from '../../services/fleet/tripAvailability.service.js';
 import prisma from '../../config/prisma.js';
 import asyncHandler from '../../utils/asyncHandler.js';
 import ApiError from '../../utils/ApiError.js';
@@ -86,11 +87,7 @@ async function guard(req, companyId) {
 
 
 
-const ACTIVE_ROUTE_STATUSES = [
-  'DRAFT', 'AWAITING_APPROVAL', 'OFFERED_TO_DRIVER', 'ACCEPTED', 'PRE_TRIP_INSPECTION', 'READY_FOR_LOADING',
-  'LOADING', 'LOADED', 'DEPARTED', 'IN_TRANSIT', 'DELAYED', 'AT_BORDER',
-  'ARRIVED', 'OFFLOADING', 'SUSPENDED',
-];
+const ACTIVE_ROUTE_STATUSES = OPEN_TRIP_STATUSES;
 
 // Dispatch lookup: returns only trucks that are not already on an unfinished
 // trip. Each option carries the permanent driver, hooked trailer and TC so the
@@ -375,6 +372,7 @@ export const updateTrip = asyncHandler(async (req, res) => {
   if (!gate.eligible) throw ApiError.badRequest(`Trip update blocked: compliance hold — ${gate.blockers.map((x) => x.message).join('; ')}`);
   const routeChanged = 'routeId' in b && (b.routeId || null) !== (trip.routeId || null);
   const updated = await prisma.$transaction(async (tx) => {
+    await assertTruckAvailable(tx, { vehicleId: data.vehicleId || trip.vehicleId, excludeTripId: trip.id });
     const row = await tx.trip.update({ where: { id: trip.id }, data });
     if (routeChanged) {
       await tx.tripFuelPoint.deleteMany({ where: { tripId: trip.id } });

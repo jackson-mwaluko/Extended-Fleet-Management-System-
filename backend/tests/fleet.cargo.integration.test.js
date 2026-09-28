@@ -31,10 +31,11 @@ function createStore() {
 function buildTx(store) {
   const tripFindFirst = (where) => {
     for (const trip of store.trips.values()) {
-      if (where.id && trip.id !== where.id) continue;
+      if (typeof where.id === 'string' && trip.id !== where.id) continue;
       if (where.companyId && trip.companyId !== where.companyId) continue;
       if (where.tripKind && trip.tripKind !== where.tripKind) continue;
       if (where.deletedAt === null && trip.deletedAt) continue;
+      if (where.status?.notIn?.includes(trip.status)) continue;
       if (where.status?.in && !where.status.in.includes(trip.status)) continue;
       if (where.vehicleId && trip.vehicleId !== where.vehicleId) continue;
       if (where.trailerId && trip.trailerId !== where.trailerId) continue;
@@ -277,13 +278,18 @@ describe('cargo movement lifecycle integration', () => {
 });
 
 describe('cargo double-allocation prevention', () => {
+  it('blocks cargo allocation while the truck has a delivered dispatch trip', async () => {
+    store.trips.set('dispatch1', { id: 'dispatch1', number: 'ABC', companyId: 'co1', vehicleId: 'v1', tripKind: 'DISPATCH', status: 'DELIVERED' });
+    await expect(allocateCargoTrip(basePayload, actor)).rejects.toThrow('still in trip ABC');
+    expect(store.trips.size).toBe(1);
+  });
   it('blocks truck already on an active cargo shipment', async () => {
     await allocateCargoTrip(basePayload, actor);
     await expect(allocateCargoTrip({
       ...basePayload,
       trailerId: 't2',
       driverId: 'd2',
-    }, actor)).rejects.toThrow(/truck is allocated/i);
+    }, actor)).rejects.toThrow(/truck is still in trip TRIP-TEST-001/i);
   });
 
   it('blocks trailer already on an active cargo shipment', async () => {
@@ -304,11 +310,13 @@ describe('cargo double-allocation prevention', () => {
     }, actor)).rejects.toThrow(/driver is allocated/i);
   });
 
-  it('releases truck after offload so a new allocation succeeds', async () => {
+  it('blocks after offload and releases the truck only after explicit closure', async () => {
     const trip = await allocateCargoTrip(basePayload, actor);
     await recordCargoLoading(trip.id, { loadingDate: '2026-09-10', actualTonnage: 25 }, actor);
     await recordCargoOffload(trip.id, { offloadedDate: '2026-09-12', deliveredTonnage: 25 }, actor);
 
+    await expect(allocateCargoTrip(basePayload, actor)).rejects.toThrow(/still in trip/);
+    await closeCargoTrip(trip.id, actor);
     const next = await allocateCargoTrip({
       ...basePayload,
       vehicleId: 'v1',

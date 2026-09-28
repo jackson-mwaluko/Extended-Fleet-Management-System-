@@ -1,3 +1,4 @@
+import { OPEN_TRIP_STATUSES, assertTruckAvailable, truckTripConflict } from './tripAvailability.service.js';
 import prisma from '../../config/prisma.js';
 import ApiError from '../../utils/ApiError.js';
 import { assertDriverEligible } from './trip.service.js';
@@ -14,7 +15,7 @@ import { detectTripRisks, riskReviewReason } from './tripRisk.service.js';
 export const CARGO_KIND = 'CARGO_MOVEMENT';
 export const CARGO_RECORD_SOURCE = 'CARGO_MOVEMENT';
 
-export const CARGO_ACTIVE_STATUSES = ['ALLOCATED', 'LOADED', 'IN_TRANSIT'];
+export const CARGO_ACTIVE_STATUSES = OPEN_TRIP_STATUSES;
 
 export const CARGO_TRANSITIONS = {
   ALLOCATED: ['LOADED', 'CANCELLED'],
@@ -51,7 +52,6 @@ async function lockResources(tx, { vehicleId, trailerId, driverId }) {
 async function findCargoConflict(tx, { companyId, vehicleId, trailerId, driverId, excludeTripId }) {
   const base = {
     companyId,
-    tripKind: CARGO_KIND,
     status: { in: CARGO_ACTIVE_STATUSES },
     deletedAt: null,
     ...(excludeTripId ? { id: { not: excludeTripId } } : {}),
@@ -74,6 +74,7 @@ async function findCargoConflict(tx, { companyId, vehicleId, trailerId, driverId
 }
 
 function conflictError(conflict) {
+  if (conflict.resource === 'truck') throw truckTripConflict(conflict.trip);
   const ref = conflict.trip.shipmentNumber || conflict.trip.number;
   throw ApiError.conflict(
     `${conflict.resource} is allocated to active shipment ${ref} (${conflict.trip.status})`,
@@ -98,6 +99,7 @@ async function assertCargoResourcesAvailable(tx, { companyId, vehicleId, trailer
     }
   }
 
+  await assertTruckAvailable(tx, { vehicleId, excludeTripId });
   await lockResources(tx, { vehicleId, trailerId, driverId });
   const conflict = await findCargoConflict(tx, { companyId, vehicleId, trailerId, driverId, excludeTripId });
   if (conflict) conflictError(conflict);

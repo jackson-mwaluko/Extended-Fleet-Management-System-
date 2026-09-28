@@ -1,3 +1,4 @@
+import { CLOSED_TRIP_STATUSES } from '../../services/fleet/tripAvailability.service.js';
 import { computeVariance } from '../../services/fleet/cargoMoney.js';
 import prisma from '../../config/prisma.js';
 import asyncHandler from '../../utils/asyncHandler.js';
@@ -36,6 +37,7 @@ const STAGE_ORDER = {
 // never logs BORDER_ARRIVAL/BORDER_EXIT, so lockstep progression can't be
 // required), only regression is blocked.
 async function requireForwardStage(trip, body, db = prisma) {
+  if (CLOSED_TRIP_STATUSES.includes(trip.status)) throw ApiError.conflict('This trip is already closed. It cannot be reopened through a journey update.');
   const nextIndex = STAGE_ORDER[body.status];
   if (nextIndex === undefined) return;
   const previous = await db.tripDailyUpdate.findFirst({
@@ -52,7 +54,7 @@ async function requireForwardStage(trip, body, db = prisma) {
 async function loadTrip(tripId, db = prisma) {
   const trip = await db.trip.findUnique({
     where: { id: tripId },
-    select: { id: true, companyId: true, driverId: true, vehicleId: true, coordinatorId: true, status: true, number: true, actualDeparture: true, actualArrival: true, borderArrivalAt: true, borderExitAt: true, offloadingSiteArrivalAt: true, loadedTonnes: true, offloadedTonnes: true },
+    select: { id: true, tripKind: true, trailerId: true, companyId: true, driverId: true, vehicleId: true, coordinatorId: true, status: true, number: true, actualDeparture: true, actualArrival: true, borderArrivalAt: true, borderExitAt: true, offloadingSiteArrivalAt: true, loadedTonnes: true, offloadedTonnes: true },
   });
   if (!trip) throw ApiError.notFound('Trip not found');
   return trip;
@@ -172,7 +174,27 @@ export async function applyOperationalEffects(trip, row, userId, db = prisma, { 
       finalOdometer: row.odometer || existing.finalOdometer, driverComment: row.remarks || existing.driverComment,
     } });
   } else if (row.status === 'RETURNING') tripData.status = 'RETURN_JOURNEY';
-  else if (row.status === 'TRIP_COMPLETED') tripData.status = 'COMPLETED';
+  else if (row.status === 'TRIP_COMPLETED' && !preserveStatus) {
+    if (!['OFFLOADING', 'OFFLOADED', 'DELIVERED', 'RETURN_JOURNEY'].includes(trip.status)) {
+      throw ApiError.badRequest('Deliver the cargo before closing this trip.');
+    }
+    const delivery = await db.offloadingRecord.findFirst({ where: { tripId: trip.id, podKey: { not: null } } });
+    if (!delivery || !(Number(trip.offloadedTonnes || delivery.offloadedTonnes) > 0)) {
+      throw ApiError.badRequest('Record delivered tonnes and Proof of Delivery before closing this trip.');
+    }
+    tripData.status = trip.tripKind === 'CARGO_MOVEMENT' ? 'CLOSED' : 'COMPLETED';
+    tripData.closedAt = now;
+    tripData.closedById = userId;
+    await db.tripStatusHistory.create({ data: { tripId: trip.id, fromStatus: trip.status, toStatus: tripData.status, changedById: userId, reason: row.remarks || 'Closed after delivery by driver/TC' } });
+    if (trip.driverId) await db.driverProfile.update({ where: { id: trip.driverId }, data: { opStatus: 'AVAILABLE' } });
+    if (trip.trailerId) await db.trailer.update({ where: { id: trip.trailerId }, data: { status: 'AVAILABLE' } });
+    if (trip.vehicleId && trip.driverId) {
+      await db.postTripInspection.upsert({ where: { tripId: trip.id },
+        create: { companyId: trip.companyId, tripId: trip.id, vehicleId: trip.vehicleId, driverId: trip.driverId, status: 'PENDING' },
+        update: { status: 'PENDING', submittedAt: null, submittedById: null } });
+      await db.vehicle.update({ where: { id: trip.vehicleId }, data: { status: 'INSPECTION_PENDING' } });
+    }
+  }
 
   if (['LOADED', 'OFFLOADING', 'DELIVERY_COMPLETED'].includes(row.status)) {
     const offload = await db.offloadingRecord.findFirst({ where: { tripId: trip.id }, orderBy: { createdAt: 'desc' } });
@@ -219,7 +241,6 @@ export const createUpdate = asyncHandler(async (req, res) => {
   const trip = await loadTrip(req.params.tripId);
   if (!(await canAccessFleetCompany(req.user, trip.companyId))) throw ApiError.forbidden('No fleet access');
   if (!req.body.status) throw ApiError.badRequest('status is required');
-  if (req.body.status === 'TRIP_COMPLETED') throw ApiError.forbidden('Final trip closure is an office control. Submit DELIVERY_COMPLETED with POD, then your TC/TM/OM will close the trip.');
   requirePod(req.body);
   requireJourneyTonnage(req.body);
   requireOffloadingTonnage(req.body, trip);

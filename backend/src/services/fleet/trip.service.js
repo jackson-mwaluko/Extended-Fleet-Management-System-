@@ -1,3 +1,4 @@
+import { OPEN_TRIP_STATUSES, assertTruckAvailable, truckTripConflict } from './tripAvailability.service.js';
 import prisma from '../../config/prisma.js';
 import ApiError from '../../utils/ApiError.js';
 import { canAssignVehicle } from '../workshop/bridge.service.js';
@@ -27,16 +28,14 @@ const TRANSITIONS = {
   // Lifecycle trimmed: OFFLOADING is the final delivery step (POD captured at
   // offloading) and goes straight to COMPLETED. DELIVERED/RETURN_JOURNEY retired.
   OFFLOADING: ['COMPLETED'],
+  DELIVERED: ['COMPLETED'],
+  RETURN_JOURNEY: ['COMPLETED'],
   COMPLETED: [],
   CANCELLED: [],
   SUSPENDED: ['IN_TRANSIT', 'CANCELLED'],
 };
 
-const ACTIVE_ASSIGNMENT_STATUSES = [
-  'DRAFT', 'AWAITING_APPROVAL', 'OFFERED_TO_DRIVER', 'ACCEPTED', 'PRE_TRIP_INSPECTION', 'READY_FOR_LOADING',
-  'LOADING', 'LOADED', 'DEPARTED', 'IN_TRANSIT', 'DELAYED', 'AT_BORDER',
-  'ARRIVED', 'OFFLOADING', 'SUSPENDED',
-];
+const ACTIVE_ASSIGNMENT_STATUSES = OPEN_TRIP_STATUSES;
 
 function complianceBlockMessage(prefix, gate) {
   return `${prefix}: compliance hold — ${gate.blockers.map((b) => b.message || describeComplianceIssue(b)).join('; ')}`;
@@ -162,7 +161,7 @@ export async function createTrip(data, actor) {
   let resolved = { ...data };
   if (resolved.vehicleId) {
     const bundle = await resolveVehicleTripBundle({ companyId: resolved.companyId, vehicleId: resolved.vehicleId });
-    if (bundle.activeTrip) throw ApiError.conflict(`Truck ${bundle.vehicle.registrationNumber} is still on route under trip ${bundle.activeTrip.number} (${bundle.activeTrip.status}). Complete or cancel that trip before creating another.`);
+    if (bundle.activeTrip) throw truckTripConflict(bundle.activeTrip);
     if (!bundle.driver) throw ApiError.badRequest(`Truck ${bundle.vehicle.registrationNumber} has no assigned driver. Assign a driver first.`);
     if (!bundle.trailer) throw ApiError.badRequest(`Truck ${bundle.vehicle.registrationNumber} has no trailer hooked. Hook a trailer before creating the trip.`);
     if (!bundle.coordinator) throw ApiError.badRequest(`Truck ${bundle.vehicle.registrationNumber} has no Transport Coordinator. Assign a TC first.`);
@@ -209,39 +208,42 @@ export async function createTrip(data, actor) {
     });
   }
   const number = await nextTripNumber();
-  const trip = await prisma.trip.create({
-    data: {
-      number, companyId: resolved.companyId, branchId: resolved.branchId || null, costCentreId: resolved.costCentreId || null,
-      clientId: resolved.clientId || null, routeId: resolved.routeId || null, complianceOperation: resolved.complianceOperation || 'LOCAL', origin: resolved.origin || null, destination: resolved.destination || null,
-      loadingPoint: resolved.loadingPoint || null, offloadingPoint: resolved.offloadingPoint || null,
-      vehicleId: resolved.vehicleId || null, trailerId: resolved.trailerId || null, driverId: resolved.driverId || null,
-      coordinatorId: resolved.coordinatorId || null, cargoDescription: resolved.cargoDescription || null, cargoCategory: resolved.cargoCategory || null,
-      cargoQuantity: resolved.cargoQuantity ?? null, cargoWeight: resolved.cargoWeight ?? null, containerNumber: resolved.containerNumber || null,
-      sealNumber: resolved.sealNumber || null, referenceNumber: resolved.referenceNumber || null,
-      expectedDeparture: resolved.expectedDeparture ? new Date(resolved.expectedDeparture) : null,
-      expectedLoadingAt: resolved.expectedLoadingAt ? new Date(resolved.expectedLoadingAt) : null,
-      expectedBorderArrival: resolved.expectedBorderArrival ? new Date(resolved.expectedBorderArrival) : null,
-      expectedBorderExit: resolved.expectedBorderExit ? new Date(resolved.expectedBorderExit) : null,
-      expectedOffloadingAt: resolved.expectedOffloadingAt ? new Date(resolved.expectedOffloadingAt) : null,
-      expectedArrival: resolved.expectedArrival ? new Date(resolved.expectedArrival) : null,
-      standardDistanceKm: resolved.standardDistanceKm ?? null, fuelAllocationLitres: resolved.fuelAllocationLitres ?? null,
-      mileageAllowance: resolved.mileageAllowance ?? null, returnMileageAllowance: resolved.returnMileageAllowance ?? null,
-      currency: resolved.currency || 'TZS', specialInstructions: resolved.specialInstructions || null,
-      priority: resolved.priority || 'NORMAL', status: 'DRAFT',
-      reviewRequired: riskCheck.warnings.length > 0,
-      reviewReason: riskReviewReason(riskCheck.warnings),
-      createdById: actor.id, updatedById: actor.id,
-    },
+  return prisma.$transaction(async (tx) => {
+    await assertTruckAvailable(tx, { vehicleId: resolved.vehicleId });
+    const trip = await tx.trip.create({
+      data: {
+        number, companyId: resolved.companyId, branchId: resolved.branchId || null, costCentreId: resolved.costCentreId || null,
+        clientId: resolved.clientId || null, routeId: resolved.routeId || null, complianceOperation: resolved.complianceOperation || 'LOCAL', origin: resolved.origin || null, destination: resolved.destination || null,
+        loadingPoint: resolved.loadingPoint || null, offloadingPoint: resolved.offloadingPoint || null,
+        vehicleId: resolved.vehicleId || null, trailerId: resolved.trailerId || null, driverId: resolved.driverId || null,
+        coordinatorId: resolved.coordinatorId || null, cargoDescription: resolved.cargoDescription || null, cargoCategory: resolved.cargoCategory || null,
+        cargoQuantity: resolved.cargoQuantity ?? null, cargoWeight: resolved.cargoWeight ?? null, containerNumber: resolved.containerNumber || null,
+        sealNumber: resolved.sealNumber || null, referenceNumber: resolved.referenceNumber || null,
+        expectedDeparture: resolved.expectedDeparture ? new Date(resolved.expectedDeparture) : null,
+        expectedLoadingAt: resolved.expectedLoadingAt ? new Date(resolved.expectedLoadingAt) : null,
+        expectedBorderArrival: resolved.expectedBorderArrival ? new Date(resolved.expectedBorderArrival) : null,
+        expectedBorderExit: resolved.expectedBorderExit ? new Date(resolved.expectedBorderExit) : null,
+        expectedOffloadingAt: resolved.expectedOffloadingAt ? new Date(resolved.expectedOffloadingAt) : null,
+        expectedArrival: resolved.expectedArrival ? new Date(resolved.expectedArrival) : null,
+        standardDistanceKm: resolved.standardDistanceKm ?? null, fuelAllocationLitres: resolved.fuelAllocationLitres ?? null,
+        mileageAllowance: resolved.mileageAllowance ?? null, returnMileageAllowance: resolved.returnMileageAllowance ?? null,
+        currency: resolved.currency || 'TZS', specialInstructions: resolved.specialInstructions || null,
+        priority: resolved.priority || 'NORMAL', status: 'DRAFT',
+        reviewRequired: riskCheck.warnings.length > 0,
+        reviewReason: riskReviewReason(riskCheck.warnings),
+        createdById: actor.id, updatedById: actor.id,
+      },
+    });
+    await tx.tripStatusHistory.create({ data: { tripId: trip.id, toStatus: 'DRAFT', changedById: actor.id } });
+    if (routeTemplate?.refuelPoints?.length) {
+      await tx.tripFuelPoint.createMany({ data: routeTemplate.refuelPoints.map((p, i) => ({
+        companyId: trip.companyId, tripId: trip.id, sequence: i + 1, locationName: p.locationName,
+        region: p.region || null, country: p.country || null, stationName: p.stationName || null,
+        expectedLitres: p.expectedLitres ?? null, notes: p.notes || null, createdById: actor.id,
+      })) });
+    }
+    return trip;
   });
-  await prisma.tripStatusHistory.create({ data: { tripId: trip.id, toStatus: 'DRAFT', changedById: actor.id } });
-  if (routeTemplate?.refuelPoints?.length) {
-    await prisma.tripFuelPoint.createMany({ data: routeTemplate.refuelPoints.map((p, i) => ({
-      companyId: trip.companyId, tripId: trip.id, sequence: i + 1, locationName: p.locationName,
-      region: p.region || null, country: p.country || null, stationName: p.stationName || null,
-      expectedLitres: p.expectedLitres ?? null, notes: p.notes || null, createdById: actor.id,
-    })) });
-  }
-  return trip;
 }
 
 export async function transition(tripId, toStatus, actor, { reason, gpsLat, gpsLng, loadedTonnes } = {}) {

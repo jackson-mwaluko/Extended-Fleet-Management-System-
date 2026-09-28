@@ -39,6 +39,36 @@ beforeEach(() => {
 const apply = (row, options) => applyOperationalEffects(state.trip, row, 'u1', db, options);
 
 describe('driver loading and offloading records', () => {
+  it('lets the assigned driver explicitly close a delivered trip', async () => {
+    state.trip.status = 'DELIVERED';
+    state.trip.offloadedTonnes = 30;
+    state.offloading = { id: 'offloading', podKey: 'pod.pdf', offloadedTonnes: 30 };
+    db.tripStatusHistory = { create: vi.fn() };
+    db.driverProfile = { update: vi.fn() };
+    const res = { status: vi.fn().mockReturnThis(), json: vi.fn() }, next = vi.fn();
+    await createUpdate({ params: { tripId: 't1' }, user: { id: 'u1', role: 'DRIVER' }, body: { status: 'TRIP_COMPLETED', proofOfDeliveryKey: 'pod.pdf' } }, res, next);
+    expect(next).not.toHaveBeenCalled();
+    expect(state.trip).toMatchObject({ status: 'COMPLETED', closedById: 'u1' });
+    expect(db.tripStatusHistory.create).toHaveBeenCalled();
+  });
+
+  it('blocks closure before delivery and refuses to reopen completed trips', async () => {
+    const req = { params: { tripId: 't1' }, user: { id: 'u1', role: 'DRIVER' }, body: { status: 'TRIP_COMPLETED', proofOfDeliveryKey: 'pod.pdf' } };
+    const next = vi.fn();
+    await createUpdate(req, {}, next);
+    expect(next).toHaveBeenCalledWith(expect.objectContaining({ message: 'Deliver the cargo before closing this trip.' }));
+    state.trip.status = 'COMPLETED';
+    next.mockClear();
+    await createUpdate({ ...req, body: { status: 'LOADING' } }, {}, next);
+    expect(next).toHaveBeenCalledWith(expect.objectContaining({ message: expect.stringContaining('already closed') }));
+    expect(state.trip.status).toBe('COMPLETED');
+  });
+
+  it('blocks closure without saved proof of delivery', async () => {
+    state.trip.status = 'DELIVERED';
+    state.trip.offloadedTonnes = 30;
+    await expect(apply({ status: 'TRIP_COMPLETED' })).rejects.toThrow(/Proof of Delivery/);
+  });
   it('stores tonnage and actor, updates the same record on a retry, and preserves the original time', async () => {
     await apply({ status: 'LOADED', loadedTonnes: 30, createdAt: loadedAt });
     await apply({ status: 'LOADED', loadedTonnes: 31, createdAt: offloadedAt });

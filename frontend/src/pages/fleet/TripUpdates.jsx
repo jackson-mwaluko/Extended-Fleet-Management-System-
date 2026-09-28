@@ -45,7 +45,8 @@ export default function TripUpdates() {
   const [saving, setSaving] = useState(false);
   const [uploading, setUploading] = useState(false);
   const canOnBehalf = can('fleet.tc.trip.update_on_behalf') || (can('fleet.trip.update') && !can('fleet.driver.trip.update'));
-  const availableStatuses = canOnBehalf ? DAILY_STATUSES : DAILY_STATUSES.filter((status) => status !== 'TRIP_COMPLETED');
+  const availableStatuses = DAILY_STATUSES;
+  const canCloseTrip = ['OFFLOADING', 'OFFLOADED', 'DELIVERED', 'RETURN_JOURNEY'].includes(trip?.status);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -95,6 +96,11 @@ export default function TripUpdates() {
 
   return <Box sx={{ ...pageSx,  maxWidth: 1000, mx: 'auto' }}>
     <PageHero title={L('Daily Truck Check and Journey Update')} subtitle={trip ? `${trip.number} · ${trip.origin || '—'} → ${trip.destination || '—'}` : L('Driver daily updates')} action={<Button size="large" variant="contained" startIcon={<AddIcon />} onClick={() => { setForm(emptyForm); setOnBehalf(false); setDialog(true); }}>{L('Add update')}</Button>} />
+    {canCloseTrip && <Alert severity="info" sx={{ mb: 2 }} action={<Button disabled={saving} onClick={() => {
+      const pod = rows.find((r) => r.proofOfDeliveryKey || r.documentKey);
+      setForm({ ...emptyForm, status: 'TRIP_COMPLETED', proofOfDeliveryKey: pod?.proofOfDeliveryKey || pod?.documentKey || '', podName: pod ? 'Saved Proof of Delivery' : '' });
+      setOnBehalf(canOnBehalf); setDialog(true);
+    }}>Close trip</Button>}>After delivery is recorded, close this trip to release the truck for its next assignment. Required post-trip inspection still applies.</Alert>}
     <Card><CardContent>
       {loading ? <Typography color="text.secondary">{L('Loading…')}</Typography> : !rows.length ? <EmptyState title={L('No updates yet')} subtitle={L('The driver’s check-up and journey timeline will appear here.')} /> : <Stepper orientation="vertical" nonLinear activeStep={-1}>
         {rows.map((update) => <Step key={update.id} active expanded>

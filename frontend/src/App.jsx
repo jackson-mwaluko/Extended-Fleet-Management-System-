@@ -12,6 +12,7 @@ import { lazyWithRetry } from './navigation/lazyWithRetry.js';
 import { NavigationProvider } from './navigation/navigationController.jsx';
 import PageErrorBoundary from './navigation/PageErrorBoundary.jsx';
 import RouteFallback from './navigation/RouteFallback.jsx';
+import PageLoadError from './navigation/PageLoadError.jsx';
 import { useFleetPermissions } from './utils/fleetPermissions.js';
 import AccessDenied from './navigation/AccessDenied.jsx';
 
@@ -217,8 +218,9 @@ const adminDashboard = (el) => <SuperAdminDashboardOnly>{el}</SuperAdminDashboar
 // Financials is granted through the Role Permission Matrix
 // (`fleet.financials.view`); the API enforces the same permission.
 function FinancialsAccess({ children }) {
-  const { can, loading } = useFleetPermissions();
+  const { can, loading, error, reload } = useFleetPermissions();
   if (loading) return <RouteFallback />;
+  if (error) return <PageLoadError message="Permissions could not be loaded. Please try again." onRetry={reload} />;
   return can('fleet.financials.view') ? children : <Navigate to="/" replace />;
 }
 

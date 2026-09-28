@@ -4,6 +4,11 @@ export const baseURL = import.meta.env.VITE_API_URL || '/api';
 
 export const api = axios.create({ baseURL, withCredentials: true });
 
+// A stalled read must eventually release page loaders and permission guards.
+// Writes (including large imports) keep their caller-defined timeout.
+export const READ_TIMEOUT_MS = 30_000;
+export const AUTH_TIMEOUT_MS = 15_000;
+
 let accessToken = null;
 export const setAccessToken = (token) => { accessToken = token; };
 export const getAccessToken = () => accessToken;
@@ -89,19 +94,22 @@ export const clearRefreshToken = () => { try { localStorage.removeItem(REFRESH_K
 // Calls /auth/refresh, falling back to the stored token if the cookie fails.
 export async function requestRefresh() {
   try {
-    const { data } = await api.post('/auth/refresh', undefined, { _silent: true });
+    const { data } = await api.post('/auth/refresh', undefined, { _silent: true, timeout: AUTH_TIMEOUT_MS });
     if (data.data.refreshToken) saveRefreshToken(data.data.refreshToken);
     return data.data.accessToken;
   } catch (err) {
     const stored = getRefreshToken();
     if (!stored) throw err;
-    const { data } = await api.post('/auth/refresh', { refreshToken: stored }, { _silent: true });
+    const { data } = await api.post('/auth/refresh', { refreshToken: stored }, { _silent: true, timeout: AUTH_TIMEOUT_MS });
     if (data.data.refreshToken) saveRefreshToken(data.data.refreshToken);
     return data.data.accessToken;
   }
 }
 
 api.interceptors.request.use((config) => {
+  if (['get', 'head', 'options'].includes(String(config.method || 'get').toLowerCase()) && !config.timeout) {
+    config.timeout = READ_TIMEOUT_MS;
+  }
   if (accessToken) config.headers.Authorization = `Bearer ${accessToken}`;
   if (!config.headers['X-Request-ID'] && globalThis.crypto?.randomUUID) config.headers['X-Request-ID'] = globalThis.crypto.randomUUID();
   try {

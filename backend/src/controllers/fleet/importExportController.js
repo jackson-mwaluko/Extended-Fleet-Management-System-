@@ -404,6 +404,7 @@ async function runTripImport(req, dryRun) {
   const excludeRows = dryRun ? new Set() : parseExcludeRows(req);
 
   const preview = [];
+  const seenTrucks = new Map();
   const results = { created: 0, skipped: 0, errors: [...errors] };
   for (const r of rows) {
     const registrationNumber = normalizeFleetIdentifier(r.truckRegistration);
@@ -415,6 +416,7 @@ async function runTripImport(req, dryRun) {
     try {
       const vehicle = await assetByRegistration(companyId, registrationNumber, 'VEHICLE');
       if (!vehicle) throw new Error(`truck ${registrationNumber} was not found`);
+      if (dryRun && seenTrucks.has(vehicle.id)) throw new Error(`truck already appears in row ${seenTrucks.get(vehicle.id)}. Only one open trip per truck is allowed.`);
       const bundle = await tripSvc.resolveVehicleTripBundle({ companyId, vehicleId: vehicle.id });
       if (bundle.activeTrip) throw new Error(`truck is still on trip ${bundle.activeTrip.number} (${bundle.activeTrip.status})`);
       if (!bundle.driver) throw new Error('truck has no assigned driver');
@@ -430,6 +432,7 @@ async function runTripImport(req, dryRun) {
       if (!origin || !destination) throw new Error('origin and destination are required when no configured route is matched');
 
       if (dryRun) {
+        seenTrucks.set(vehicle.id, r.__row);
         preview.push({ row: r.__row, registrationNumber, origin, destination, driver: bundle.driver?.displayName || null, status: 'ready', message: 'Will create trip', include: true });
         continue; // eslint-disable-line no-continue
       }

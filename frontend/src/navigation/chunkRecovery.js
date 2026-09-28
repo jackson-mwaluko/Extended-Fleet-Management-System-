@@ -34,7 +34,6 @@ export async function importWithRecovery(importer) {
     } catch (second) {
       if ((isChunkLoadError(first) || isChunkLoadError(second)) && consumeSafeReload()) {
         window.location.reload();
-        return new Promise(() => {});
       }
       throw second;
     }
@@ -43,7 +42,9 @@ export async function importWithRecovery(importer) {
 
 export function installChunkRecovery() {
   window.addEventListener('vite:preloadError', (event) => {
-    event.preventDefault?.();
-    if (consumeSafeReload()) window.location.reload();
+    if (consumeSafeReload()) {
+      event.preventDefault?.();
+      window.location.reload();
+    }
   });
 }

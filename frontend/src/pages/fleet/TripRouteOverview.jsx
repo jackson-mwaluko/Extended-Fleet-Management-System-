@@ -17,7 +17,7 @@ const card = { borderRadius: 3, border: '1px solid', borderColor: 'divider', box
 
 function Metrics({ summary, route = false }) {
   const items = [
-    ['Trucks', summary.truckCount, LocalShippingIcon, `${summary.tripCount || 0} trips · ${summary.activeTruckCount || 0} active trucks`],
+    ['Trucks with active trips', summary.truckCount, LocalShippingIcon, `${summary.tripCount || 0} active trips`],
     ['Clients', summary.clientCount, PeopleIcon, 'Distinct clients in this view'],
     ['Fuel allocated', `${number(summary.fuelAllocatedLitres || 0)} L`, LocalGasStationIcon, summary.missingFuelAllocations ? `${summary.missingFuelAllocations} trips have no allocation` : 'Saved trip allocations'],
     [route ? 'Route distance' : 'Total route distance', `${number(route ? summary.distanceKm : summary.totalRouteDistanceKm || 0)}${route && summary.distanceKm == null ? '' : ' km'}`, RouteIcon,
@@ -60,6 +60,12 @@ export default function TripRouteOverview({ data, loading, onOpenTrip, canManage
   ];
   return <>
     <Metrics summary={data?.summary || {}} />
+    {!!data?.summary?.trucksWithMultipleActiveTrips && <Alert severity="warning" sx={{ mb: 2 }}>
+      {data.summary.trucksWithMultipleActiveTrips} trucks have multiple existing active trips. Open their trip records and close delivered trips with the driver or TC. New trips for these trucks are blocked until all existing trips are closed.
+    </Alert>}
+    <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
+      Only active trips are shown. Each truck must finish its current trip before another can be created. Delivered cargo remains active until the driver or TC closes the trip. <Link to="/fleet/vehicles">View truck register</Link>
+    </Typography>
     <Card sx={{ ...card, overflow: 'hidden' }}>
       <Stack direction="row" justifyContent="space-between" sx={{ px: 2.5, py: 2 }}><Box><Typography variant="h6" fontWeight={800}>Routes & assigned trucks</Typography><Typography variant="body2" color="text.secondary">Open a route to view clients, truck movements and journey stops.</Typography></Box><Chip label={`${routes.length} routes`} color="primary" variant="outlined" /></Stack>
       <Box sx={{ height: 560 }}><DataGrid rows={routes} columns={columns} loading={loading} rowHeight={70} disableRowSelectionOnClick onRowClick={({ row }) => { setSelectedId(row.id); setTab(0); }} pageSizeOptions={[25, 50, 100]} initialState={{ pagination: { paginationModel: { pageSize: 25 } } }} sx={{ border: 0, '& .MuiDataGrid-row': { cursor: 'pointer' } }} /></Box>

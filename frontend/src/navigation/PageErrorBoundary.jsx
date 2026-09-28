@@ -33,7 +33,7 @@ export default class PageErrorBoundary extends Component {
       return (
         <PageLoadError
           message={this.state.error?.message}
-          onRetry={this.retry}
+          onRetry={isChunkLoadError(this.state.error) ? null : this.retry}
           onReload={() => window.location.reload()}
         />
       );
