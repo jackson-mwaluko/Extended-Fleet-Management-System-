@@ -1,11 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  Avatar, Box, Button, ButtonBase, Chip, IconButton, Stack, Tooltip, Typography, alpha, useTheme,
+  Box, Button, ButtonBase, IconButton, Stack, Tooltip, Typography, alpha, useTheme,
 } from '@mui/material';
 import { useNavigate } from 'react-router-dom';
-import {
-  ResponsiveContainer, PieChart, Pie, Cell, BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip as RTooltip,
-} from 'recharts';
+import { ResponsiveContainer, PieChart, Pie, Cell, Tooltip as RTooltip } from 'recharts';
 import RefreshRoundedIcon from '@mui/icons-material/RefreshRounded';
 import ApartmentRoundedIcon from '@mui/icons-material/ApartmentRounded';
 import LocalShippingRoundedIcon from '@mui/icons-material/LocalShippingRounded';
@@ -14,6 +12,10 @@ import VerifiedUserRoundedIcon from '@mui/icons-material/VerifiedUserRounded';
 import HealthAndSafetyRoundedIcon from '@mui/icons-material/HealthAndSafetyRounded';
 import DnsRoundedIcon from '@mui/icons-material/DnsRounded';
 import ChevronRightRoundedIcon from '@mui/icons-material/ChevronRightRounded';
+import ArrowOutwardRoundedIcon from '@mui/icons-material/ArrowOutwardRounded';
+import PanToolRoundedIcon from '@mui/icons-material/PanToolRounded';
+import PriorityHighRoundedIcon from '@mui/icons-material/PriorityHighRounded';
+import CheckCircleRoundedIcon from '@mui/icons-material/CheckCircleRounded';
 import { api, setActingCompany } from '../api/client.js';
 import { useApiData } from '../api/useApiData.js';
 import { useAuth } from '../context/AuthContext.jsx';
@@ -23,7 +25,8 @@ import { prefetchRoute } from '../utils/prefetchRoute.js';
 import { useNavigationExperience } from '../utils/navigationExperience.js';
 
 /* ============================================================================
-   MS · Executive Dashboard — compact neutral surfaces, data-linked actions.
+   MS · Executive Dashboard — one header, one KPI row, a module list and a
+   right rail for what needs attention. Every figure links to its workspace.
    ========================================================================== */
 
 const HOLD_ROUTES = {
@@ -35,7 +38,8 @@ const HOLD_ROUTES = {
 };
 
 const statusTone = (status) => status === 'critical' ? 'error' : status === 'warning' ? 'warning' : status === 'approval' ? 'info' : 'success';
-const safeDate = (d) => { try { return new Date(d).toLocaleString(); } catch { return ''; } };
+const healthTone = (health) => !Number.isFinite(health) ? 'info' : health >= 90 ? 'success' : health >= 75 ? 'warning' : 'error';
+const safeTime = (d) => { try { return new Date(d).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }); } catch { return ''; } };
 const pad2 = (n) => String(n).padStart(2, '0');
 
 const MODULE_ICONS = { fleet: LocalShippingRoundedIcon, workshop: BuildRoundedIcon, compliance: VerifiedUserRoundedIcon, sheq: HealthAndSafetyRoundedIcon, ict: DnsRoundedIcon };
@@ -44,300 +48,273 @@ const MODULE_ICONS = { fleet: LocalShippingRoundedIcon, workshop: BuildRoundedIc
 
 const usePalette = () => {
   const t = useTheme();
+  const dark = t.palette.mode === 'dark';
   const navy = t.palette.primary.main;
   const navyDark = t.palette.primary.dark || t.palette.primary.main;
   const gold = t.palette.secondary.main;
+  const radius = t.fleetops?.radius?.md || 16;
+  const border = alpha(t.palette.text.primary, dark ? 0.1 : 0.07);
   return {
-    t, navy, navyDark, gold,
-    text: t.palette.text.primary,
+    t, dark, navy, navyDark, gold, radius, border,
     textDim: t.palette.text.secondary,
-    textFaint: alpha(t.palette.text.primary, 0.45),
-    page: t.palette.mode === 'dark' ? t.palette.background.default : '#F6F7FB',
-    border: alpha(t.palette.text.primary, 0.08),
+    page: dark ? t.palette.background.default : '#F5F6FA',
     track: alpha(t.palette.text.primary, 0.07),
+    subtle: alpha(t.palette.text.primary, dark ? 0.04 : 0.025),
     tone: (name) => t.palette[name]?.main || t.palette.info.main,
-    radius: t.fleetops?.radius?.md || 12,
-    softCard: {
+    card: {
       bgcolor: t.palette.background.paper,
-      border: `1px solid ${alpha(t.palette.text.primary, 0.08)}`,
-      borderRadius: `${t.fleetops?.radius?.md || 12}px`,
-      boxShadow: `0 1px 2px ${alpha(navyDark, 0.04)}`,
+      border: `1px solid ${border}`,
+      borderRadius: `${radius}px`,
+      boxShadow: t.fleetops?.shadow?.low || `0 1px 2px ${alpha(navyDark, 0.04)}`,
     },
-    interactive: (accent) => ({
-      cursor: 'pointer',
-      transition: 'border-color .15s ease, box-shadow .15s ease, transform .15s ease',
-      '&:hover': {
-        borderColor: alpha(accent || navy, 0.35),
-        boxShadow: `0 4px 14px -6px ${alpha(navyDark, 0.18)}`,
-        transform: 'translateY(-1px)',
-      },
-      '&:focus-visible': { outline: `2px solid ${alpha(navy, 0.35)}`, outlineOffset: 2 },
-    }),
+    focus: { '&:focus-visible': { outline: `2px solid ${alpha(navy, 0.45)}`, outlineOffset: 2 } },
   };
 };
 
-const chipSx = (P, color, active) => ({
-  height: 24, fontWeight: 700, fontSize: 11, letterSpacing: '.02em',
-  color: active ? '#fff' : color, bgcolor: active ? color : alpha(color, 0.12),
-  border: '1px solid', borderColor: active ? color : alpha(color, 0.3),
-  '& .MuiChip-icon': { color: active ? '#fff' : color },
-});
-
-const rowSx = (P) => ({
-  cursor: 'pointer', borderRadius: 2.5, transition: 'background-color .12s ease, transform .12s ease',
-  '&:hover': { bgcolor: alpha(P.navy, 0.05) },
-  '&:focus-visible': { outline: `3px solid ${alpha(P.navy, 0.28)}`, outlineOffset: 1 },
+const eyebrowSx = (fontScale) => ({
+  fontSize: 10.5 * fontScale, fontWeight: 700, letterSpacing: '.08em', textTransform: 'uppercase', color: 'text.secondary',
 });
 
 /* ------------------------------- primitives -------------------------------- */
 
-function StatusDot({ color, pulse, sx }) {
+function StatusDot({ color, pulse, size = 8, sx }) {
   return (
-    <Box sx={{ position: 'relative', width: 8, height: 8, flexShrink: 0, ...sx }}>
-      <Box sx={{ width: 8, height: 8, borderRadius: '50%', bgcolor: color }} />
+    <Box sx={{ position: 'relative', width: size, height: size, flexShrink: 0, ...sx }}>
+      <Box sx={{ width: size, height: size, borderRadius: '50%', bgcolor: color }} />
       {pulse && <Box sx={{ position: 'absolute', inset: 0, borderRadius: '50%', bgcolor: color, animation: 'fleetopsPulse 1.8s ease-out infinite' }} />}
     </Box>
   );
 }
 
-function LiveClock({ light, fontScale }) {
+function LiveClock({ fontScale }) {
   const [now, setNow] = useState(new Date());
   useEffect(() => { const id = setInterval(() => setNow(new Date()), 1000); return () => clearInterval(id); }, []);
   return (
-    <Typography sx={{ fontVariantNumeric: 'tabular-nums', fontSize: 12 * (fontScale || 1), fontWeight: 700, color: light ? '#fff' : 'inherit', opacity: light ? 0.9 : 1 }}>
+    <Box component="span" sx={{ fontVariantNumeric: 'tabular-nums', fontSize: 12 * fontScale, fontWeight: 600, color: 'text.primary' }}>
       {pad2(now.getHours())}:{pad2(now.getMinutes())}:{pad2(now.getSeconds())}
-    </Typography>
+    </Box>
   );
 }
 
-function StatTile({ icon: Icon, label, value, tone, to, onGo, P, delay = 0, fontScale }) {
+function Pill({ color, children, P, fontScale, dot, pulse }) {
+  return (
+    <Stack direction="row" alignItems="center" spacing={0.75} sx={{
+      height: 28, px: 1.25, borderRadius: 999, flexShrink: 0,
+      bgcolor: alpha(color, P.dark ? 0.16 : 0.09), color,
+      fontSize: 11.5 * fontScale, fontWeight: 700,
+    }}>
+      {dot && <StatusDot color={color} pulse={pulse} size={7} />}
+      <span>{children}</span>
+    </Stack>
+  );
+}
+
+function Card({ P, children, sx }) {
+  return <Box sx={{ ...P.card, animation: 'fleetopsFadeUp .35s ease both', ...sx }}>{children}</Box>;
+}
+
+function CardHeader({ title, hint, action, P, fontScale }) {
+  return (
+    <Stack direction="row" alignItems="flex-start" justifyContent="space-between" spacing={1} sx={{ px: 2.25, pt: 2, pb: 1.25 }}>
+      <Box sx={{ minWidth: 0 }}>
+        <Typography sx={{ fontSize: 14 * fontScale, fontWeight: 700, letterSpacing: '-.01em' }}>{title}</Typography>
+        {hint && <Typography sx={{ fontSize: 12 * fontScale, color: 'text.secondary', mt: 0.25 }}>{hint}</Typography>}
+      </Box>
+      {action}
+    </Stack>
+  );
+}
+
+function KpiTile({ icon: Icon, label, value, caption, tone, to, onGo, P, delay = 0, fontScale }) {
   const color = P.tone(tone || 'info');
-  const clickable = !!to;
   return (
-    <Box
-      component={clickable ? 'button' : 'div'}
-      type={clickable ? 'button' : undefined}
-      onClick={clickable ? () => { prefetchRoute(to); onGo(to); } : undefined}
-      onPointerEnter={clickable ? () => prefetchRoute(to) : undefined}
-      sx={{
-        ...P.softCard,
-        ...(clickable ? P.interactive(color) : {}),
-        p: 1.5,
-        flex: 1,
-        minWidth: 0,
-        textAlign: 'left',
-        color: 'inherit',
-        font: 'inherit',
-        borderLeft: `3px solid ${color}`,
-        animation: 'fleetopsFadeUp .35s ease both',
-        animationDelay: `${delay}ms`,
-      }}
-    >
-      <Stack direction="row" spacing={1.1} alignItems="center" justifyContent="space-between">
-        <Box sx={{ minWidth: 0 }}>
-          <Typography sx={{ fontSize: 18 * fontScale, fontWeight: 800, lineHeight: 1.1, fontVariantNumeric: 'tabular-nums' }}>{value ?? '—'}</Typography>
-          <Typography sx={{ fontSize: 10.5 * fontScale, color: 'text.secondary', fontWeight: 600, mt: 0.15, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{label}</Typography>
-        </Box>
-        <Avatar sx={{ bgcolor: alpha(color, 0.12), color, width: 32, height: 32, flexShrink: 0 }}>
-          <Icon sx={{ fontSize: 17 }} />
-        </Avatar>
-      </Stack>
-      {clickable && (
-        <Stack direction="row" alignItems="center" spacing={0.3} sx={{ mt: 0.75, color: 'text.secondary', fontSize: 10 * fontScale, fontWeight: 650 }}>
-          View detail <ChevronRightRoundedIcon sx={{ fontSize: 14 }} />
-        </Stack>
-      )}
-    </Box>
-  );
-}
-
-function MiniMetric({ label, value, tone, P, fontScale, onClick }) {
-  const color = tone === 'danger' ? P.tone('error') : tone === 'warn' ? P.tone('warning') : 'text.primary';
-  const interactive = !!onClick;
-  return (
-    <Box
-      component={interactive ? 'button' : 'div'}
-      type={interactive ? 'button' : undefined}
-      onClick={onClick}
-      sx={{
-        flex: 1, minWidth: 0, textAlign: 'left', color: 'inherit', font: 'inherit', bgcolor: 'transparent', border: 0, p: 0.5, m: -0.5, borderRadius: 1.5,
-        ...(interactive ? { cursor: 'pointer', '&:hover': { bgcolor: alpha(P.navy, 0.05) } } : {}),
-      }}
-    >
-      <Typography sx={{ fontSize: 9 * fontScale, color: 'text.secondary', fontWeight: 700, letterSpacing: '.04em', textTransform: 'uppercase', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{label}</Typography>
-      <Typography sx={{ fontSize: 13.5 * fontScale, fontWeight: 800, color, mt: 0.1, fontVariantNumeric: 'tabular-nums' }}>{value ?? '—'}</Typography>
-    </Box>
-  );
-}
-
-function ModuleCard({ cfgKey, title, subtitle, health, metrics, to, nav, P, delay = 0, fontScale }) {
-  const Icon = MODULE_ICONS[cfgKey] || ApartmentRoundedIcon;
-  const toneName = Number.isFinite(health) ? (health >= 90 ? 'success' : health >= 75 ? 'warning' : 'error') : 'info';
-  const color = P.tone(toneName);
-  const hot = metrics.some((m) => m.tone === 'danger' || m.tone === 'warn');
-  return (
-    <Box
-      component="button"
-      type="button"
-      onClick={() => { prefetchRoute(to); nav(to); }}
+    <ButtonBase
+      onClick={() => { prefetchRoute(to); onGo(to); }}
       onPointerEnter={() => prefetchRoute(to)}
       sx={{
-        ...P.softCard,
-        ...P.interactive(color),
-        p: 1.6,
-        display: 'flex',
-        flexDirection: 'column',
-        height: '100%',
-        width: '100%',
-        textAlign: 'left',
-        color: 'inherit',
-        font: 'inherit',
-        animation: 'fleetopsFadeUp .35s ease both',
-        animationDelay: `${delay}ms`,
+        ...P.card, ...P.focus,
+        p: 2.25, display: 'block', textAlign: 'left', minWidth: 0,
+        transition: 'border-color .18s ease, box-shadow .18s ease, transform .18s ease',
+        animation: 'fleetopsFadeUp .35s ease both', animationDelay: `${delay}ms`,
+        '& .kpi-go': { opacity: 0, transform: 'translate(-3px, 3px)', transition: 'all .18s ease' },
+        '&:hover': {
+          borderColor: alpha(color, 0.35), transform: 'translateY(-2px)',
+          boxShadow: P.t.fleetops?.shadow?.medium || `0 12px 28px -16px ${alpha(P.navyDark, 0.35)}`,
+          '& .kpi-go': { opacity: 1, transform: 'none' },
+        },
       }}
     >
-      <Stack direction="row" spacing={1.1} alignItems="flex-start" justifyContent="space-between">
-        <Stack direction="row" spacing={1} alignItems="center" sx={{ minWidth: 0 }}>
-          <Avatar sx={{ bgcolor: alpha(color, 0.12), color, width: 34, height: 34 }}><Icon sx={{ fontSize: 17 }} /></Avatar>
-          <Box sx={{ minWidth: 0 }}>
-            <Typography sx={{ fontSize: 13 * fontScale, fontWeight: 800, lineHeight: 1.2 }}>{title}</Typography>
-            <Typography sx={{ fontSize: 10.5 * fontScale, color: 'text.secondary', mt: 0.1 }} noWrap>{subtitle}</Typography>
+      <Stack direction="row" alignItems="center" justifyContent="space-between">
+        <Stack direction="row" alignItems="center" spacing={1} sx={{ minWidth: 0 }}>
+          <Box sx={{ width: 30, height: 30, borderRadius: '9px', display: 'grid', placeItems: 'center', bgcolor: alpha(color, P.dark ? 0.18 : 0.1), color, flexShrink: 0 }}>
+            <Icon sx={{ fontSize: 16 }} />
           </Box>
+          <Typography sx={{ fontSize: 12.5 * fontScale, fontWeight: 600, color: 'text.secondary' }} noWrap>{label}</Typography>
         </Stack>
-        {Number.isFinite(health) && (
-          <Chip size="small" label={`${health}%`} sx={{ ...chipSx(P, color, hot), height: 22, flexShrink: 0 }} />
-        )}
+        <ArrowOutwardRoundedIcon className="kpi-go" sx={{ fontSize: 16, color: 'text.secondary' }} />
       </Stack>
-
-      {Number.isFinite(health) && (
-        <Box sx={{ height: 4, bgcolor: P.track, borderRadius: 2, mt: 1.1, overflow: 'hidden' }}>
-          <Box sx={{ height: '100%', width: `${Math.max(2, Math.min(100, health))}%`, bgcolor: color, borderRadius: 2, transition: 'width .4s ease' }} />
-        </Box>
-      )}
-
-      <Box sx={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 0.5, mt: 1.1, p: 1, borderRadius: 1.5, bgcolor: alpha(P.navy, 0.03), border: `1px solid ${P.border}` }}>
-        {metrics.map((mtr) => (
-          <MiniMetric
-            key={mtr.label}
-            {...mtr}
-            P={P}
-            fontScale={fontScale}
-            onClick={(e) => { e.stopPropagation(); prefetchRoute(to); nav(to); }}
-          />
-        ))}
-      </Box>
-    </Box>
+      <Typography sx={{ mt: 1.75, fontSize: 30 * fontScale, fontWeight: 750, lineHeight: 1, letterSpacing: '-.03em', fontVariantNumeric: 'tabular-nums' }}>
+        {value ?? '—'}
+      </Typography>
+      <Stack direction="row" alignItems="center" spacing={0.75} sx={{ mt: 1.25 }}>
+        <StatusDot color={color} size={6} />
+        <Typography sx={{ fontSize: 11.5 * fontScale, color: 'text.secondary' }} noWrap>{caption}</Typography>
+      </Stack>
+    </ButtonBase>
   );
 }
 
-function ExceptionRow({ item, nav, P, fontScale }) {
+function ModuleRow({ cfgKey, title, subtitle, health, metrics, to, nav, P, fontScale, delay = 0 }) {
+  const Icon = MODULE_ICONS[cfgKey] || ApartmentRoundedIcon;
+  const color = P.tone(healthTone(health));
+  const go = () => { prefetchRoute(to); nav(to); };
+  return (
+    <ButtonBase
+      onClick={go}
+      onPointerEnter={() => prefetchRoute(to)}
+      sx={{
+        ...P.focus,
+        width: '100%', textAlign: 'left', px: 2.25, py: 1.75,
+        display: 'grid', alignItems: 'center', columnGap: 3, rowGap: 1.5,
+        gridTemplateColumns: { xs: '1fr', md: 'minmax(210px, 1.3fr) 150px minmax(0, 2fr) 20px' },
+        transition: 'background-color .15s ease',
+        animation: 'fleetopsFadeUp .35s ease both', animationDelay: `${delay}ms`,
+        '&:hover': { bgcolor: P.subtle, '& .row-go': { color: 'text.primary', transform: 'translateX(2px)' } },
+      }}
+    >
+      <Stack direction="row" spacing={1.5} alignItems="center" sx={{ minWidth: 0 }}>
+        <Box sx={{ width: 38, height: 38, borderRadius: '11px', display: 'grid', placeItems: 'center', bgcolor: alpha(color, P.dark ? 0.18 : 0.1), color, flexShrink: 0 }}>
+          <Icon sx={{ fontSize: 19 }} />
+        </Box>
+        <Box sx={{ minWidth: 0 }}>
+          <Typography sx={{ fontSize: 13.5 * fontScale, fontWeight: 700, lineHeight: 1.25 }} noWrap>{title}</Typography>
+          <Typography sx={{ fontSize: 11.5 * fontScale, color: 'text.secondary', mt: 0.25 }} noWrap>{subtitle}</Typography>
+        </Box>
+      </Stack>
+
+      <Box>
+        <Stack direction="row" alignItems="baseline" justifyContent="space-between" sx={{ mb: 0.75 }}>
+          <Typography sx={{ ...eyebrowSx(fontScale), fontSize: 9.5 * fontScale }}>Health</Typography>
+          <Typography sx={{ fontSize: 13 * fontScale, fontWeight: 750, color: Number.isFinite(health) ? color : 'text.secondary', fontVariantNumeric: 'tabular-nums' }}>
+            {Number.isFinite(health) ? `${health}%` : '…'}
+          </Typography>
+        </Stack>
+        <Box sx={{ height: 6, bgcolor: P.track, borderRadius: 3, overflow: 'hidden' }}>
+          <Box sx={{ height: '100%', width: `${Number.isFinite(health) ? Math.max(2, Math.min(100, health)) : 0}%`, bgcolor: color, borderRadius: 3, transition: 'width .5s ease' }} />
+        </Box>
+      </Box>
+
+      <Box sx={{ display: 'grid', gridTemplateColumns: 'repeat(4, minmax(0, 1fr))', gap: 1.5 }}>
+        {metrics.map((mtr) => {
+          const mColor = mtr.tone === 'danger' ? P.tone('error') : mtr.tone === 'warn' ? P.tone('warning') : 'text.primary';
+          return (
+            <Box key={mtr.label} sx={{ minWidth: 0 }}>
+              <Typography sx={{ ...eyebrowSx(fontScale), fontSize: 9.5 * fontScale }} noWrap>{mtr.label}</Typography>
+              <Typography sx={{ fontSize: 15 * fontScale, fontWeight: 700, color: mColor, mt: 0.25, fontVariantNumeric: 'tabular-nums' }} noWrap>{mtr.value ?? '—'}</Typography>
+            </Box>
+          );
+        })}
+      </Box>
+
+      <ChevronRightRoundedIcon className="row-go" sx={{ display: { xs: 'none', md: 'block' }, fontSize: 20, color: 'text.disabled', transition: 'all .15s ease' }} />
+    </ButtonBase>
+  );
+}
+
+function AttentionItem({ item, nav, P, fontScale }) {
   const color = P.tone(statusTone(item.severity));
   return (
-    <Stack
-      component="button" type="button"
-      direction="row" alignItems="center" spacing={1.4} onClick={() => nav(item.to)}
-      sx={{ ...rowSx(P), px: 1.4, py: 1.1, width: '100%', border: 0, color: 'inherit', font: 'inherit', textAlign: 'left', bgcolor: 'transparent' }}
+    <ButtonBase
+      onClick={() => nav(item.to)}
+      sx={{
+        ...P.focus,
+        width: '100%', justifyContent: 'flex-start', gap: 1.25, px: 1.25, py: 1.1, borderRadius: '10px', textAlign: 'left',
+        transition: 'background-color .15s ease',
+        '&:hover': { bgcolor: P.subtle },
+      }}
     >
       <StatusDot color={color} pulse={item.severity === 'critical'} />
-      <Typography sx={{ fontSize: 13.5 * (fontScale || 1), flex: 1, minWidth: 0, fontWeight: 500 }} noWrap>{item.label}</Typography>
-      <Chip size="small" label={item.value} sx={chipSx(P, color, false)} />
-      <ChevronRightRoundedIcon sx={{ fontSize: 18 * (fontScale || 1), color: 'text.disabled' }} />
-    </Stack>
+      <Typography sx={{ fontSize: 13 * fontScale, fontWeight: 550, flex: 1, minWidth: 0 }} noWrap>{item.label}</Typography>
+      {item.value !== undefined && (
+        <Box sx={{
+          minWidth: 28, px: 0.9, height: 22, borderRadius: 999, display: 'grid', placeItems: 'center',
+          fontSize: 11.5 * fontScale, fontWeight: 700, fontVariantNumeric: 'tabular-nums',
+          color: item.severity === 'ok' || !item.value ? 'text.secondary' : color,
+          bgcolor: item.severity === 'ok' || !item.value ? P.subtle : alpha(color, P.dark ? 0.18 : 0.1),
+        }}>
+          {item.value}
+        </Box>
+      )}
+    </ButtonBase>
   );
 }
 
 function CompanyRow({ row, onFocus, P, fontScale }) {
-  const toneName = row.healthScore >= 90 ? 'success' : row.healthScore >= 75 ? 'warning' : 'error';
-  const color = P.tone(toneName);
+  const color = P.tone(healthTone(row.healthScore));
+  const stat = (label, value, danger) => (
+    <Box sx={{ minWidth: 0 }}>
+      <Typography sx={{ ...eyebrowSx(fontScale), fontSize: 9.5 * fontScale }}>{label}</Typography>
+      <Typography sx={{ fontSize: 13 * fontScale, fontWeight: 700, mt: 0.25, color: danger ? P.tone('error') : 'text.primary', fontVariantNumeric: 'tabular-nums' }}>{value}</Typography>
+    </Box>
+  );
   return (
-    <Box component="button" type="button" onClick={() => onFocus(row.company.id)} sx={{ ...rowSx(P), px: 1.4, py: 1.2, width: '100%', border: 0, color: 'inherit', font: 'inherit', textAlign: 'left', bgcolor: 'transparent' }}>
-      <Stack direction="row" alignItems="center" spacing={1.4}>
-        <Avatar sx={{ width: 30, height: 30, fontSize: 11.5 * (fontScale || 1), fontWeight: 800, bgcolor: alpha(P.gold, 0.16), color: '#8a6d00' }}>
+    <ButtonBase
+      onClick={() => onFocus(row.company.id)}
+      sx={{
+        ...P.focus,
+        width: '100%', textAlign: 'left', px: 2.25, py: 1.5,
+        display: 'grid', alignItems: 'center', columnGap: 3, rowGap: 1.25,
+        gridTemplateColumns: { xs: '1fr', md: 'minmax(200px, 1.3fr) 150px minmax(0, 2fr)' },
+        '&:hover': { bgcolor: P.subtle },
+      }}
+    >
+      <Stack direction="row" alignItems="center" spacing={1.5} sx={{ minWidth: 0 }}>
+        <Box sx={{ width: 34, height: 34, borderRadius: '10px', display: 'grid', placeItems: 'center', flexShrink: 0, fontSize: 11 * fontScale, fontWeight: 800, bgcolor: alpha(P.gold, 0.16), color: P.dark ? P.gold : '#8a6d00' }}>
           {String(row.company.shortName || row.company.code || row.company.name).slice(0, 3).toUpperCase()}
-        </Avatar>
-        <Typography sx={{ fontSize: 13.5 * (fontScale || 1), fontWeight: 700, flex: 1, minWidth: 0 }} noWrap>{row.company.name}</Typography>
-        <Typography sx={{ fontSize: 15.5 * (fontScale || 1), fontWeight: 800, color, width: 46, textAlign: 'right' }}>{row.healthScore}%</Typography>
+        </Box>
+        <Typography sx={{ fontSize: 13.5 * fontScale, fontWeight: 700 }} noWrap>{row.company.name}</Typography>
       </Stack>
-      <Box sx={{ height: 5, bgcolor: P.track, borderRadius: 3, mt: .9, mb: 1, overflow: 'hidden' }}>
-        <Box sx={{ height: '100%', width: `${row.healthScore}%`, bgcolor: color, borderRadius: 3 }} />
-      </Box>
-      <Stack direction="row" spacing={2} flexWrap="wrap" useFlexGap sx={{ pl: '44px' }}>
-        <Typography sx={{ fontSize: 11 * (fontScale || 1), color: 'text.secondary' }}>Ready <Box component="span" sx={{ fontWeight: 700, color: 'text.primary' }}>{row.readinessPercent}%</Box></Typography>
-        <Typography sx={{ fontSize: 11 * (fontScale || 1), color: 'text.secondary' }}>Compliance <Box component="span" sx={{ fontWeight: 700, color: 'text.primary' }}>{row.compliancePercent}%</Box></Typography>
-        <Typography sx={{ fontSize: 11 * (fontScale || 1), color: 'text.secondary' }}>Holds <Box component="span" sx={{ fontWeight: 700, color: row.holds ? P.tone('error') : 'text.primary' }}>{row.holds}</Box></Typography>
-        <Typography sx={{ fontSize: 11 * (fontScale || 1), color: 'text.secondary' }}>Delayed <Box component="span" sx={{ fontWeight: 700, color: 'text.primary' }}>{row.delayedTrips}</Box></Typography>
-      </Stack>
-    </Box>
-  );
-}
-
-function AttentionStrip({ items, nav, P, fontScale }) {
-  const clear = !items.length;
-  return (
-    <Box sx={{ ...P.softCard, mb: 1.5, p: 1, overflow: 'hidden' }}>
-      <Stack direction={{ xs: 'column', sm: 'row' }} spacing={0.75} alignItems={{ sm: 'center' }}>
-        <Stack direction="row" spacing={0.6} alignItems="center" sx={{ px: 0.5, minWidth: 118, flexShrink: 0 }}>
-          <StatusDot color={clear ? P.tone('success') : P.tone('warning')} pulse={items.some((item) => item.severity === 'critical')} />
-          <Typography sx={{ fontSize: 10 * fontScale, fontWeight: 800, letterSpacing: '.06em', textTransform: 'uppercase', color: 'text.secondary' }}>
-            Signals
-          </Typography>
+      <Box>
+        <Stack direction="row" justifyContent="space-between" sx={{ mb: 0.75 }}>
+          <Typography sx={{ ...eyebrowSx(fontScale), fontSize: 9.5 * fontScale }}>Health</Typography>
+          <Typography sx={{ fontSize: 13 * fontScale, fontWeight: 750, color }}>{row.healthScore}%</Typography>
         </Stack>
-        <Stack direction="row" spacing={0.6} sx={{ minWidth: 0, overflowX: 'auto', pb: 0.15, flex: 1 }}>
-          {clear ? (
-            <Typography sx={{ px: 0.5, py: 0.5, fontSize: 11.5 * fontScale, color: 'text.secondary', fontWeight: 600 }}>No priority exceptions right now.</Typography>
-          ) : items.slice(0, 6).map((item) => {
-            const color = P.tone(statusTone(item.severity));
-            return (
-              <ButtonBase
-                key={item.key}
-                onClick={() => nav(item.to)}
-                sx={{
-                  flexShrink: 0, borderRadius: 1.5, px: 1, py: 0.55, gap: 0.5, textAlign: 'left',
-                  border: `1px solid ${P.border}`, bgcolor: alpha(color, 0.06),
-                  transition: 'border-color .12s ease, bgcolor .12s ease',
-                  '&:hover': { borderColor: alpha(color, 0.4), bgcolor: alpha(color, 0.12) },
-                }}
-              >
-                <StatusDot color={color} />
-                <Typography sx={{ maxWidth: 220, fontSize: 11 * fontScale, fontWeight: 650 }} noWrap>{item.label}</Typography>
-                {item.value !== undefined && <Chip size="small" label={item.value} sx={{ ...chipSx(P, color, false), height: 20 }} />}
-              </ButtonBase>
-            );
-          })}
-        </Stack>
-      </Stack>
-    </Box>
-  );
-}
-
-function PanelHeader({ title, hint, actionLabel, onAction, P, fontScale }) {
-  return (
-    <Stack direction="row" alignItems="center" justifyContent="space-between" spacing={1} sx={{ mb: 1 }}>
-      <Box sx={{ minWidth: 0 }}>
-        <Typography sx={{ fontSize: 12.5 * fontScale, fontWeight: 800, color: 'text.primary' }}>{title}</Typography>
-        {hint && <Typography sx={{ fontSize: 10.5 * fontScale, color: 'text.secondary', mt: 0.1 }}>{hint}</Typography>}
+        <Box sx={{ height: 6, bgcolor: P.track, borderRadius: 3, overflow: 'hidden' }}>
+          <Box sx={{ height: '100%', width: `${row.healthScore}%`, bgcolor: color, borderRadius: 3 }} />
+        </Box>
       </Box>
-      {actionLabel && onAction && (
-        <Button size="small" onClick={onAction} sx={{ textTransform: 'none', fontWeight: 700, fontSize: 11 * fontScale, minWidth: 0, px: 1 }}>
-          {actionLabel}
-        </Button>
-      )}
-    </Stack>
+      <Box sx={{ display: 'grid', gridTemplateColumns: 'repeat(4, minmax(0, 1fr))', gap: 1.5 }}>
+        {stat('Ready', `${row.readinessPercent}%`)}
+        {stat('Compliance', `${row.compliancePercent}%`)}
+        {stat('Holds', row.holds, !!row.holds)}
+        {stat('Delayed', row.delayedTrips)}
+      </Box>
+    </ButtonBase>
   );
 }
 
-function ChartTooltip({ active, payload, label, P, fontScale }) {
+function ChartTooltip({ active, payload, P, fontScale }) {
   if (!active || !payload?.length) return null;
   return (
-    <Box sx={{ bgcolor: P.t.palette.background.paper, border: `1px solid ${P.border}`, borderRadius: 2, px: 1.4, py: 1, boxShadow: `0 8px 24px -8px ${alpha(P.navyDark, 0.4)}` }}>
-      {label && <Typography sx={{ fontSize: 11.5 * (fontScale || 1), fontWeight: 700, mb: .3 }}>{label}</Typography>}
+    <Box sx={{ bgcolor: P.t.palette.background.paper, border: `1px solid ${P.border}`, borderRadius: '10px', px: 1.25, py: 0.75, boxShadow: P.t.fleetops?.shadow?.medium }}>
       {payload.map((p) => (
-        <Stack key={p.dataKey || p.name} direction="row" spacing={1} alignItems="center">
-          <Box sx={{ width: 8, height: 8, borderRadius: '50%', bgcolor: p.color || p.fill }} />
-          <Typography sx={{ fontSize: 12 * (fontScale || 1), color: 'text.secondary' }}>{p.name}: <Box component="span" sx={{ fontWeight: 700, color: 'text.primary' }}>{p.value}</Box></Typography>
+        <Stack key={p.name} direction="row" spacing={1} alignItems="center">
+          <Box sx={{ width: 8, height: 8, borderRadius: '50%', bgcolor: p.payload?.color || p.color }} />
+          <Typography sx={{ fontSize: 12 * fontScale, color: 'text.secondary' }}>{p.name}: <Box component="span" sx={{ fontWeight: 700, color: 'text.primary' }}>{p.value}</Box></Typography>
         </Stack>
       ))}
     </Box>
+  );
+}
+
+function EmptyState({ icon: Icon = CheckCircleRoundedIcon, color, text, P, fontScale, pulse }) {
+  return (
+    <Stack alignItems="center" justifyContent="center" spacing={1} sx={{ py: 3.5 }}>
+      <Box sx={{ width: 40, height: 40, borderRadius: '50%', display: 'grid', placeItems: 'center', bgcolor: alpha(color, P.dark ? 0.18 : 0.1), color, animation: pulse ? 'fleetopsBreathe 1.6s ease-in-out infinite' : 'none' }}>
+        <Icon sx={{ fontSize: 20 }} />
+      </Box>
+      <Typography sx={{ fontSize: 12.5 * fontScale, color: 'text.secondary', fontWeight: 600 }}>{text}</Typography>
+    </Stack>
   );
 }
 
@@ -346,20 +323,33 @@ function ChartTooltip({ active, payload, label, P, fontScale }) {
 function DashboardShimmer({ P, fontScale }) {
   const shimmer = {
     '@keyframes dashboardShimmer': { '0%': { backgroundPosition: '200% 0' }, '100%': { backgroundPosition: '-200% 0' } },
-    background: `linear-gradient(90deg, ${alpha(P.t.palette.text.primary, 0.035)} 25%, ${alpha(P.t.palette.text.primary, 0.09)} 45%, ${alpha(P.t.palette.text.primary, 0.035)} 65%)`,
+    background: `linear-gradient(90deg, ${alpha(P.t.palette.text.primary, 0.035)} 25%, ${alpha(P.t.palette.text.primary, 0.08)} 45%, ${alpha(P.t.palette.text.primary, 0.035)} 65%)`,
     backgroundSize: '200% 100%', animation: 'dashboardShimmer 1.45s ease-in-out infinite',
   };
-  const Line = ({ width = '100%', height = 12 }) => <Box sx={{ ...shimmer, width, height, borderRadius: 1 }} />;
-  const Surface = ({ children, sx = {} }) => <Box sx={{ ...P.softCard, ...sx }}>{children}</Box>;
-  return <Box aria-label="Loading executive dashboard" aria-busy="true">
-    <Surface sx={{ px: { xs: 1.5, md: 2 }, py: 1.1, mb: 1.5, display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}><Line width={150} height={18} /><Stack direction="row" spacing={0.75}><Line width={70} height={20} /><Line width={30} height={30} /></Stack></Surface>
-    <Surface sx={{ p: 1, mb: 1.5, display: 'flex', gap: 1, alignItems: 'center' }}><Line width={70} height={18} /><Line width={180} height={28} /><Line width={140} height={28} /></Surface>
-    <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr 1fr', lg: 'repeat(4, minmax(0, 1fr))' }, gap: 1, mb: 1.5 }}>{[0, 1, 2, 3].map((key) => <Surface key={key} sx={{ p: 1.5, minHeight: 88 }}><Line width="40%" height={10} /><Box sx={{ mt: 1 }}><Line width="62%" height={26} /></Box><Box sx={{ mt: 1 }}><Line width="78%" height={10} /></Box></Surface>)}</Box>
-    <Line width={68} height={10} />
-    <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', sm: 'repeat(2, 1fr)', lg: 'repeat(3, 1fr)' }, gap: 1, mt: 0.75, mb: 1.5 }}>{[0, 1, 2, 3, 4, 5].map((key) => <Surface key={key} sx={{ p: 1.6, minHeight: 152 }}><Stack direction="row" justifyContent="space-between" alignItems="center"><Stack direction="row" spacing={1}><Box sx={{ ...shimmer, width: 34, height: 34, borderRadius: '50%' }} /><Box><Line width={110} height={12} /><Box sx={{ mt: 0.6 }}><Line width={150} height={9} /></Box></Box></Stack><Line width={36} height={22} /></Stack><Box sx={{ mt: 1.4 }}><Line height={5} /></Box><Box sx={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 1, mt: 1.25 }}><Line height={26} /><Line height={26} /><Line height={26} /><Line height={26} /></Box></Surface>)}</Box>
-    <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', lg: '1.3fr 1fr' }, gap: 1 }}><Surface sx={{ p: 1.6, height: 220 }}><Line width={120} height={13} /><Box sx={{ display: 'flex', alignItems: 'end', gap: 1, height: 155, mt: 1 }}>{[38, 74, 52, 94, 66, 84].map((height, key) => <Box key={key} sx={{ ...shimmer, flex: 1, height: `${height}%`, borderRadius: '5px 5px 0 0' }} />)}</Box></Surface><Surface sx={{ p: 1.6, height: 220 }}><Line width={100} height={13} /><Stack spacing={1.2} sx={{ mt: 2 }}>{[0, 1, 2, 3].map((key) => <Line key={key} height={22} />)}</Stack></Surface></Box>
-    <Typography sx={{ mt: 1.2, color: 'text.secondary', fontSize: 11 * fontScale, fontWeight: 650 }}>Preparing your operational overview...</Typography>
-  </Box>;
+  const Line = ({ width = '100%', height = 12, r = 6 }) => <Box sx={{ ...shimmer, width, height, borderRadius: `${r}px` }} />;
+  return (
+    <Box aria-label="Loading executive dashboard" aria-busy="true">
+      <Box sx={{ ...P.card, p: 2.5, mb: 2 }}>
+        <Line width={90} height={10} />
+        <Box sx={{ mt: 1 }}><Line width={260} height={24} /></Box>
+        <Stack direction="row" spacing={1} sx={{ mt: 2.5 }}>{[150, 140, 130, 140, 120].map((w, k) => <Line key={k} width={w} height={32} r={999} />)}</Stack>
+      </Box>
+      <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr 1fr', lg: 'repeat(4, minmax(0, 1fr))' }, gap: 2, mb: 2 }}>
+        {[0, 1, 2, 3].map((k) => <Box key={k} sx={{ ...P.card, p: 2.25, minHeight: 128 }}><Line width="55%" height={14} /><Box sx={{ mt: 2 }}><Line width="40%" height={30} /></Box><Box sx={{ mt: 1.5 }}><Line width="65%" height={10} /></Box></Box>)}
+      </Box>
+      <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', lg: 'minmax(0, 1fr) 360px' }, gap: 2 }}>
+        <Box sx={{ ...P.card, p: 2.25 }}>
+          <Line width={120} height={14} />
+          <Stack spacing={2.5} sx={{ mt: 3 }}>{[0, 1, 2, 3, 4].map((k) => <Stack key={k} direction="row" spacing={2} alignItems="center"><Line width={38} height={38} r={11} /><Box sx={{ flex: 1 }}><Line width="40%" height={12} /><Box sx={{ mt: 0.75 }}><Line width="60%" height={9} /></Box></Box></Stack>)}</Stack>
+        </Box>
+        <Box sx={{ ...P.card, p: 2.25 }}>
+          <Line width={110} height={14} />
+          <Stack spacing={1.5} sx={{ mt: 3 }}>{[0, 1, 2, 3, 4].map((k) => <Line key={k} height={24} />)}</Stack>
+        </Box>
+      </Box>
+      <Typography sx={{ mt: 1.5, color: 'text.secondary', fontSize: 11.5 * fontScale, fontWeight: 600 }}>Preparing your operational overview…</Typography>
+    </Box>
+  );
 }
 
 /* ------------------------------------ page ------------------------------------- */
@@ -443,6 +433,12 @@ export default function ExecutiveDashboard() {
           ? { label: 'Open SHEQ', to: '/sheq' }
           : { label: 'Open ICT', to: '/ict' };
   const operationalNeedsAttention = holdMix.some((item) => item.value > 0) || operationalAttention.some((item) => ['critical', 'warning'].includes(item.severity));
+  // Items that actually carry a problem lead; quiet signals follow.
+  const attentionSorted = useMemo(() => {
+    const rank = { critical: 0, warning: 1, approval: 2 };
+    return operationalAttention.slice().sort((a, b) => (rank[a.severity] ?? 3) - (rank[b.severity] ?? 3));
+  }, [operationalAttention]);
+  const activeExceptions = operationalAttention.filter((a) => ['critical', 'warning'].includes(a.severity)).length;
 
   const focusCompany = (id) => { setActingCompany(id || 'ALL'); window.location.assign('/'); };
 
@@ -456,20 +452,24 @@ export default function ExecutiveDashboard() {
       '@keyframes fleetopsPulse': { '0%': { transform: 'scale(1)', opacity: .6 }, '100%': { transform: 'scale(2.6)', opacity: 0 } },
       '@keyframes fleetopsFadeUp': { from: { opacity: 0, transform: 'translateY(6px)' }, to: { opacity: 1, transform: 'translateY(0)' } },
       '@keyframes fleetopsSpin': { to: { transform: 'rotate(360deg)' } },
+      '@keyframes fleetopsBreathe': { '0%, 100%': { opacity: 1 }, '50%': { opacity: 0.55 } },
     }}>
-      {children}
+      <Box sx={{ maxWidth: 1600, mx: 'auto' }}>{children}</Box>
     </Box>
   );
 
   if (loading) return shell(<DashboardShimmer P={P} fontScale={fontScale} />);
 
   if (error || !data) return shell(
-    <Box sx={{ ...P.softCard, p: 2.5, borderLeft: `4px solid ${P.tone('error')}` }}>
-      <Stack direction="row" alignItems="center" spacing={1.2} justifyContent="space-between" flexWrap="wrap" useFlexGap>
-        <Typography sx={{ fontWeight: 700, color: P.tone('error'), fontSize: 14 * fontScale }}>{error || 'No data available.'}</Typography>
-        <Button onClick={load} variant="outlined" sx={{ textTransform: 'none', fontWeight: 700, borderRadius: 2.5, fontSize: 13 * fontScale }}>Retry</Button>
+    <Card P={P} sx={{ p: 3 }}>
+      <Stack direction="row" alignItems="center" spacing={1.5} justifyContent="space-between" flexWrap="wrap" useFlexGap>
+        <Stack direction="row" alignItems="center" spacing={1.25}>
+          <StatusDot color={P.tone('error')} />
+          <Typography sx={{ fontWeight: 600, fontSize: 14 * fontScale }}>{error || 'No data available.'}</Typography>
+        </Stack>
+        <Button onClick={load} variant="contained" disableElevation sx={{ textTransform: 'none', fontWeight: 700, borderRadius: 999, px: 2.5, fontSize: 13 * fontScale }}>Retry</Button>
       </Stack>
-    </Box>
+    </Card>
   );
 
   const moduleConfigs = [
@@ -500,7 +500,7 @@ export default function ExecutiveDashboard() {
         { label: 'Holds', value: pending(h.complianceHold || 0), tone: (h.complianceHold || 0) > 0 ? 'danger' : undefined },
         { label: 'Compliant', value: pending(`${m.compliance?.compliantPercent ?? 100}%`) },
         { label: 'Exp ≤30d', value: pending(m.compliance?.documents30 || 0), tone: (m.compliance?.documents30 || 0) > 0 ? 'warn' : undefined },
-        { label: 'Unverif', value: pending(m.compliance?.unverified || 0), tone: (m.compliance?.unverified || 0) > 0 ? 'warn' : undefined },
+        { label: 'Unverified', value: pending(m.compliance?.unverified || 0), tone: (m.compliance?.unverified || 0) > 0 ? 'warn' : undefined },
       ],
     },
     moduleVisibility?.sheq !== false && {
@@ -525,188 +525,201 @@ export default function ExecutiveDashboard() {
     },
   ].filter(Boolean).map((config) => ({ ...config, to: preferredPath(config.to) }));
 
-  const healthChartData = moduleConfigs.filter((c) => Number.isFinite(c.health)).map((c) => ({
-    name: c.title.split(' ')[0],
-    health: c.health,
-    fill: c.health >= 90 ? P.tone('success') : c.health >= 75 ? P.tone('warning') : P.tone('error'),
-    to: c.to,
-  }));
   const companyList = (data.companyComparison || []).slice().sort((a, b) => b.healthScore - a.healthScore);
-  const firstExceptionTo = operationalAttention[0]?.to || holdWorkspace.to;
+  const firstExceptionTo = attentionSorted[0]?.to || holdWorkspace.to;
+  const statusColor = readinessPending ? P.tone('info') : operationalNeedsAttention ? P.tone('warning') : P.tone('success');
+  const readiness = m.fleet?.readinessPercent;
+  const firstName = String(user?.firstName || user?.name || '').split(' ')[0];
+  const hour = new Date().getHours();
+  const greeting = hour < 12 ? 'Good morning' : hour < 17 ? 'Good afternoon' : 'Good evening';
 
   return shell(
     <Box>
-      {/* Compact command bar — neutral surface, no gradient hero */}
-      <Box sx={{
-        ...P.softCard,
-        px: { xs: 1.5, md: 2 },
-        py: { xs: 1, md: 1.1 },
-        mb: 1.5,
-        display: 'flex',
-        alignItems: 'center',
-        justifyContent: 'space-between',
-        gap: 1.5,
-        flexWrap: 'wrap',
-      }}>
-        <Box sx={{ minWidth: 0, flex: 1 }}>
-          <Typography sx={{ fontSize: 15 * fontScale, fontWeight: 800, letterSpacing: '-.01em', lineHeight: 1.2, color: 'text.primary' }}>
-            {user?.role === 'GCFO' ? 'Financial oversight' : user?.role === 'GCEO' ? 'Business performance & risk' : user?.role === 'GENERAL_MANAGER' ? 'Company operations & performance' : 'Dashboard overview'}
-          </Typography>
-        </Box>
-        <Stack direction="row" spacing={0.75} alignItems="center" flexShrink={0} flexWrap="wrap" useFlexGap>
-          <Typography sx={{ fontSize: 10 * fontScale, color: 'text.secondary', fontWeight: 600, fontVariantNumeric: 'tabular-nums' }}>
-            Synced {safeDate(data.generatedAt)}
-          </Typography>
-          <LiveClock fontScale={fontScale * 0.92} />
-          {/* "Nominal" would be a claim about holds we cannot make until the
-              fleet scan has reported, so it stays neutral until then. */}
-          <Chip
-            size="small"
-            icon={<StatusDot color={readinessPending ? P.tone('info') : operationalNeedsAttention ? P.tone('warning') : P.tone('success')} pulse={readinessPending || operationalNeedsAttention} sx={{ ml: 0.5 }} />}
-            label={readinessPending ? 'Checking' : operationalNeedsAttention ? 'Attention' : 'Nominal'}
-            sx={chipSx(P, readinessPending ? P.tone('info') : operationalNeedsAttention ? P.tone('warning') : P.tone('success'), false)}
-          />
-          {group && data?.scope?.label && data.scope.label !== 'All companies' && (
-            <Chip size="small" label={data.scope.label} variant="outlined" sx={{ height: 26, fontWeight: 700, fontSize: 11 * fontScale }} />
-          )}
-          <Tooltip title="Refresh">
-            <IconButton size="small" aria-label="Refresh executive dashboard" onClick={load} disabled={refreshing} sx={{ border: `1px solid ${P.border}`, width: 30, height: 30 }}>
-              <RefreshRoundedIcon sx={{ fontSize: 16, animation: refreshing ? 'fleetopsSpin 0.9s linear infinite' : 'none' }} />
-            </IconButton>
-          </Tooltip>
+      {/* Header — title, live status and quick links in one surface */}
+      <Card P={P} sx={{ mb: 2, overflow: 'hidden' }}>
+        <Stack direction={{ xs: 'column', md: 'row' }} alignItems={{ md: 'center' }} justifyContent="space-between" spacing={2} sx={{ px: { xs: 2, md: 2.75 }, pt: { xs: 2, md: 2.5 }, pb: 2 }}>
+          <Box sx={{ minWidth: 0 }}>
+            <Typography sx={eyebrowSx(fontScale)}>
+              {user?.role === 'GCFO' ? 'Costs & financial exposure' : user?.role === 'GENERAL_MANAGER' ? 'Company operations' : 'Executive oversight'}
+            </Typography>
+            <Typography sx={{ mt: 0.5, fontSize: 22 * fontScale, fontWeight: 750, letterSpacing: '-.02em', lineHeight: 1.2 }}>
+              {firstName ? `${greeting}, ${firstName}` : (user?.role === 'GCFO' ? 'Financial oversight' : user?.role === 'GCEO' ? 'Business performance & risk' : user?.role === 'GENERAL_MANAGER' ? 'Company operations & performance' : 'Dashboard overview')}
+            </Typography>
+            <Typography sx={{ mt: 0.5, fontSize: 12.5 * fontScale, color: 'text.secondary' }}>
+              {readinessPending
+                ? 'Checking every truck for readiness and holds…'
+                : operationalNeedsAttention
+                  ? `${activeExceptions || 'Some'} signal${activeExceptions === 1 ? '' : 's'} and ${holdTotal} hold${holdTotal === 1 ? '' : 's'} need your attention.`
+                  : 'Everything is running normally.'}
+            </Typography>
+          </Box>
+          <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap" useFlexGap sx={{ flexShrink: 0 }}>
+            {/* "Nominal" would be a claim about holds we cannot make until the
+                fleet scan has reported, so it stays neutral until then. */}
+            <Pill P={P} fontScale={fontScale} color={statusColor} dot pulse={readinessPending || operationalNeedsAttention}>
+              {readinessPending ? 'Checking' : operationalNeedsAttention ? 'Needs attention' : 'All nominal'}
+            </Pill>
+            {group && data?.scope?.label && data.scope.label !== 'All companies' && (
+              <Pill P={P} fontScale={fontScale} color={P.navy}>{data.scope.label}</Pill>
+            )}
+            <Stack direction="row" alignItems="center" spacing={1} sx={{ height: 28, pl: 1.25, pr: 0.5, borderRadius: 999, border: `1px solid ${P.border}` }}>
+              <Typography sx={{ fontSize: 11.5 * fontScale, color: 'text.secondary' }}>
+                Synced {safeTime(data.generatedAt)} · <LiveClock fontScale={fontScale} />
+              </Typography>
+              <Tooltip title="Refresh">
+                <span>
+                  <IconButton size="small" aria-label="Refresh executive dashboard" onClick={load} disabled={refreshing} sx={{ width: 22, height: 22 }}>
+                    <RefreshRoundedIcon sx={{ fontSize: 15, animation: refreshing ? 'fleetopsSpin 0.9s linear infinite' : 'none' }} />
+                  </IconButton>
+                </span>
+              </Tooltip>
+            </Stack>
+          </Stack>
         </Stack>
-      </Box>
 
-      {!!executiveLinks.length && <Box sx={{ ...P.softCard, p: 1.5, mb: 1.5 }}>
-        <Typography variant="caption" fontWeight={800} color="text.secondary">{user?.role === 'GCFO' ? 'COSTS & FINANCIAL EXPOSURE' : user?.role === 'GENERAL_MANAGER' ? 'COMPANY OPERATIONS' : 'EXECUTIVE OVERSIGHT'}</Typography>
-        <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap sx={{ mt: 1 }}>
-          {executiveLinks.map(([label, path]) => <Button key={path} size="small" variant="outlined" onClick={() => nav(path)} sx={{ textTransform: 'none' }}>{label}</Button>)}
-        </Stack>
-        <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 1 }}>Company-scoped visibility. Viewing a record does not grant approval or payment authority.</Typography>
-      </Box>}
-      {/* Scannable, keyboard-accessible links to the current operational exceptions. */}
-      <AttentionStrip items={operationalAttention.map((a) => ({ ...a, key: a.key }))} nav={nav} P={P} fontScale={fontScale} />
+        {!!executiveLinks.length && (
+          <Stack direction="row" spacing={1} sx={{
+            px: { xs: 2, md: 2.75 }, py: 1.5, borderTop: `1px solid ${P.border}`, bgcolor: P.subtle,
+            overflowX: 'auto', scrollbarWidth: 'none', '&::-webkit-scrollbar': { display: 'none' },
+          }}>
+            {executiveLinks.map(([label, path]) => (
+              <ButtonBase
+                key={path}
+                onClick={() => nav(path)}
+                onPointerEnter={() => prefetchRoute(path)}
+                sx={{
+                  ...P.focus,
+                  flexShrink: 0, height: 32, px: 1.5, gap: 0.5, borderRadius: 999,
+                  bgcolor: P.t.palette.background.paper, border: `1px solid ${P.border}`,
+                  fontSize: 12.5 * fontScale, fontWeight: 600, color: 'text.primary',
+                  transition: 'all .15s ease',
+                  '& svg': { fontSize: 14, color: 'text.secondary', transition: 'transform .15s ease' },
+                  '&:hover': { borderColor: alpha(P.navy, 0.4), color: P.navy, '& svg': { color: P.navy, transform: 'translate(1px, -1px)' } },
+                }}
+              >
+                {label}
+                <ArrowOutwardRoundedIcon />
+              </ButtonBase>
+            ))}
+          </Stack>
+        )}
+      </Card>
 
       {!enabledOperationalModules.length ? (
-        <Box sx={{ ...P.softCard, p: 3, borderLeft: `4px solid ${P.tone('info')}` }}>
+        <Card P={P} sx={{ p: 3 }}>
           <Typography sx={{ color: 'text.secondary', fontWeight: 600, fontSize: 14 * fontScale }}>
             No operational modules subscribed — this dashboard is intentionally left clear rather than showing irrelevant Fleet / Workshop / SHEQ data.
           </Typography>
-        </Box>
+        </Card>
       ) : (
         <>
           {/* Headline KPIs — each opens the relevant workspace */}
-          <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr 1fr', lg: 'repeat(4, minmax(0, 1fr))' }, gap: 1, mb: 1.5 }}>
-            <StatTile P={P} icon={LocalShippingRoundedIcon} label="Fleet in service" value={h.fleet ?? '—'} tone="info" to="/fleet/operations-control-tower" onGo={nav} delay={0} fontScale={fontScale} />
-            <StatTile P={P} icon={VerifiedUserRoundedIcon} label={readinessPending ? 'Overall readiness · calculating' : 'Overall readiness'} value={readinessPending ? '…' : (m.fleet?.readinessPercent != null ? `${m.fleet.readinessPercent}%` : '—')} tone={readinessPending ? 'info' : Number(m.fleet?.readinessPercent) >= 75 ? 'success' : 'warning'} to="/fleet/operations-control-tower" onGo={nav} delay={40} fontScale={fontScale} />
-            <StatTile P={P} icon={HealthAndSafetyRoundedIcon} label={readinessPending ? 'Active holds · calculating' : 'Active holds'} value={pending(holdTotal)} tone={readinessPending ? 'info' : holdTotal ? 'error' : 'success'} to={holdWorkspace.to} onGo={nav} delay={80} fontScale={fontScale} />
-            <StatTile P={P} icon={BuildRoundedIcon} label="Priority exceptions" value={operationalAttention.length} tone={operationalAttention.length ? 'warning' : 'success'} to={firstExceptionTo} onGo={nav} delay={120} fontScale={fontScale} />
+          <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr 1fr', lg: 'repeat(4, minmax(0, 1fr))' }, gap: 2, mb: 2 }}>
+            <KpiTile P={P} fontScale={fontScale} delay={0} icon={LocalShippingRoundedIcon} tone="info"
+              label="Fleet in service" value={h.fleet ?? '—'}
+              caption={`${m.fleet?.onTrip || 0} on trip · ${m.fleet?.delayed || 0} delayed`}
+              to="/fleet/operations-control-tower" onGo={nav} />
+            <KpiTile P={P} fontScale={fontScale} delay={40} icon={VerifiedUserRoundedIcon}
+              tone={readinessPending ? 'info' : Number(readiness) >= 75 ? 'success' : 'warning'}
+              label="Overall readiness" value={readinessPending ? '…' : (readiness != null ? `${readiness}%` : '—')}
+              caption={readinessPending ? 'Calculating…' : `${m.fleet?.ready || h.ready || 0} trucks ready to dispatch`}
+              to="/fleet/operations-control-tower" onGo={nav} />
+            <KpiTile P={P} fontScale={fontScale} delay={80} icon={PanToolRoundedIcon}
+              tone={readinessPending ? 'info' : holdTotal ? 'error' : 'success'}
+              label="Active holds" value={pending(holdTotal)}
+              caption={readinessPending ? 'Calculating…' : holdTotal ? `Across ${holdMix.length} area${holdMix.length === 1 ? '' : 's'}` : 'No trucks on hold'}
+              to={holdWorkspace.to} onGo={nav} />
+            <KpiTile P={P} fontScale={fontScale} delay={120} icon={PriorityHighRoundedIcon}
+              tone={activeExceptions ? 'warning' : 'success'}
+              label="Priority exceptions" value={activeExceptions}
+              caption={activeExceptions ? `${operationalAttention.length} signals monitored` : 'All signals clear'}
+              to={firstExceptionTo} onGo={nav} />
           </Box>
 
-          <Typography sx={{ fontSize: 11 * fontScale, fontWeight: 800, letterSpacing: '.06em', textTransform: 'uppercase', color: 'text.secondary', mb: 0.75 }}>Modules</Typography>
-          <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', sm: 'repeat(2,1fr)', lg: 'repeat(3,1fr)' }, gap: 1, mb: 1.5 }}>
-            {moduleConfigs.map((cfg, i) => <ModuleCard key={cfg.key} cfgKey={cfg.key} {...cfg} nav={nav} P={P} delay={i * 30} fontScale={fontScale} />)}
-          </Box>
+          <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', lg: 'minmax(0, 1fr) 360px' }, gap: 2, alignItems: 'start', mb: 2 }}>
+            {/* Modules — one scannable list instead of a card per module */}
+            <Card P={P} sx={{ overflow: 'hidden' }}>
+              <CardHeader P={P} fontScale={fontScale} title="Modules" hint="Health and live counts per workspace — select a row to open it" />
+              <Stack divider={<Box sx={{ borderTop: `1px solid ${P.border}` }} />} sx={{ borderTop: `1px solid ${P.border}` }}>
+                {moduleConfigs.map((cfg, i) => <ModuleRow key={cfg.key} cfgKey={cfg.key} {...cfg} nav={nav} P={P} fontScale={fontScale} delay={i * 30} />)}
+              </Stack>
+            </Card>
 
-          <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', lg: '1.3fr 1fr' }, gap: 1, mb: 1.5 }}>
-            <Box sx={{ ...P.softCard, p: 1.6 }}>
-              <PanelHeader title="Module health" hint="Tap a bar to open that module" P={P} fontScale={fontScale} />
-              {healthChartData.length ? (
-                <Box sx={{ width: '100%', height: 180 }}>
-                  <ResponsiveContainer>
-                    <BarChart data={healthChartData} margin={{ top: 4, right: 8, left: -18, bottom: 0 }}>
-                      <CartesianGrid vertical={false} stroke={P.border} />
-                      <XAxis dataKey="name" tick={{ fontSize: 11 * fontScale, fill: P.textDim }} axisLine={{ stroke: P.border }} tickLine={false} />
-                      <YAxis domain={[0, 100]} tick={{ fontSize: 10 * fontScale, fill: P.textDim }} axisLine={false} tickLine={false} width={28} />
-                      <RTooltip content={<ChartTooltip P={P} fontScale={fontScale} />} cursor={{ fill: alpha(P.navy, 0.05) }} />
-                      <Bar
-                        dataKey="health"
-                        name="Health %"
-                        radius={[6, 6, 0, 0]}
-                        maxBarSize={36}
-                        cursor="pointer"
-                        onClick={(entry) => entry?.to && nav(entry.to)}
-                      >
-                        {healthChartData.map((d) => <Cell key={d.name} fill={d.fill} />)}
-                      </Bar>
-                    </BarChart>
-                  </ResponsiveContainer>
+            {/* Right rail */}
+            <Stack spacing={2}>
+              <Card P={P}>
+                <CardHeader P={P} fontScale={fontScale} title="Needs attention"
+                  hint={activeExceptions ? `${activeExceptions} active signal${activeExceptions === 1 ? '' : 's'}` : 'Operational signals'} />
+                <Box sx={{ px: 1, pb: 1 }}>
+                  {attentionSorted.length
+                    ? attentionSorted.map((a) => <AttentionItem key={a.key} item={a} nav={nav} P={P} fontScale={fontScale} />)
+                    : <EmptyState P={P} fontScale={fontScale} color={P.tone('success')} text="All clear" />}
                 </Box>
-              ) : <Typography sx={{ fontSize: 11.5 * fontScale, color: 'text.secondary', py: 3, textAlign: 'center' }}>No module health data yet.</Typography>}
-            </Box>
+              </Card>
 
-            <Box sx={{ ...P.softCard, p: 1.6 }}>
-              <PanelHeader title="Hold mix" hint="Where pressure is coming from" actionLabel={`${holdWorkspace.label} →`} onAction={() => nav(holdWorkspace.to)} P={P} fontScale={fontScale} />
-              {holdMix.length ? (
-                <Stack direction="row" alignItems="center" spacing={1.2}>
-                  <Box sx={{ width: 120, height: 120, position: 'relative', flexShrink: 0 }}>
-                    <ResponsiveContainer>
-                      <PieChart>
-                        <Pie data={holdMix} dataKey="value" nameKey="name" innerRadius={36} outerRadius={54} paddingAngle={3} strokeWidth={0}>
-                          {holdMix.map((x) => <Cell key={x.name} fill={x.color} />)}
-                        </Pie>
-                        <RTooltip content={<ChartTooltip P={P} fontScale={fontScale} />} />
-                      </PieChart>
-                    </ResponsiveContainer>
-                    <Box sx={{ position: 'absolute', inset: 0, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', pointerEvents: 'none' }}>
-                      <Typography sx={{ fontSize: 18 * fontScale, fontWeight: 900, lineHeight: 1 }}>{holdTotal}</Typography>
-                      <Typography sx={{ fontSize: 9 * fontScale, color: 'text.secondary', fontWeight: 700 }}>holds</Typography>
+              <Card P={P}>
+                <CardHeader P={P} fontScale={fontScale} title="Hold mix" hint="Where pressure is coming from"
+                  action={
+                    <Button size="small" onClick={() => nav(holdWorkspace.to)} endIcon={<ChevronRightRoundedIcon sx={{ fontSize: 16 }} />}
+                      sx={{ textTransform: 'none', fontWeight: 700, fontSize: 12 * fontScale, borderRadius: 999, px: 1.25, minWidth: 0, flexShrink: 0 }}>
+                      {holdWorkspace.label}
+                    </Button>
+                  } />
+                {holdMix.length ? (
+                  <Stack direction="row" alignItems="center" spacing={2} sx={{ px: 2.25, pb: 2 }}>
+                    <Box sx={{ width: 116, height: 116, position: 'relative', flexShrink: 0 }}>
+                      <ResponsiveContainer>
+                        <PieChart>
+                          <Pie data={holdMix} dataKey="value" nameKey="name" innerRadius={40} outerRadius={56} paddingAngle={holdMix.length > 1 ? 3 : 0} cornerRadius={4} strokeWidth={0}>
+                            {holdMix.map((x) => <Cell key={x.name} fill={x.color} />)}
+                          </Pie>
+                          <RTooltip content={<ChartTooltip P={P} fontScale={fontScale} />} />
+                        </PieChart>
+                      </ResponsiveContainer>
+                      <Box sx={{ position: 'absolute', inset: 0, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', pointerEvents: 'none' }}>
+                        <Typography sx={{ fontSize: 22 * fontScale, fontWeight: 750, lineHeight: 1, letterSpacing: '-.02em' }}>{holdTotal}</Typography>
+                        <Typography sx={{ fontSize: 10.5 * fontScale, color: 'text.secondary', mt: 0.25 }}>holds</Typography>
+                      </Box>
                     </Box>
-                  </Box>
-                  <Stack spacing={0.5} sx={{ flex: 1, minWidth: 0 }}>
-                    {holdMix.map((x) => (
-                      <ButtonBase
-                        key={x.name}
-                        onClick={() => nav(HOLD_ROUTES[x.name] || holdWorkspace.to)}
-                        sx={{ borderRadius: 1.5, px: 0.75, py: 0.45, justifyContent: 'flex-start', gap: 0.75, width: '100%', '&:hover': { bgcolor: alpha(x.color, 0.08) } }}
-                      >
-                        <Box sx={{ width: 8, height: 8, borderRadius: '50%', bgcolor: x.color, flexShrink: 0 }} />
-                        <Typography sx={{ fontSize: 11.5 * fontScale, color: 'text.secondary', flex: 1, textAlign: 'left' }} noWrap>{x.name}</Typography>
-                        <Typography sx={{ fontSize: 12 * fontScale, fontWeight: 800 }}>{x.value}</Typography>
-                        <ChevronRightRoundedIcon sx={{ fontSize: 14, color: 'text.disabled' }} />
-                      </ButtonBase>
-                    ))}
+                    <Stack spacing={0.25} sx={{ flex: 1, minWidth: 0 }}>
+                      {holdMix.map((x) => (
+                        <ButtonBase
+                          key={x.name}
+                          onClick={() => nav(HOLD_ROUTES[x.name] || holdWorkspace.to)}
+                          sx={{ ...P.focus, borderRadius: '8px', px: 1, py: 0.75, justifyContent: 'flex-start', gap: 1, width: '100%', '&:hover': { bgcolor: P.subtle } }}
+                        >
+                          <Box sx={{ width: 8, height: 8, borderRadius: '3px', bgcolor: x.color, flexShrink: 0 }} />
+                          <Typography sx={{ fontSize: 12.5 * fontScale, color: 'text.secondary', flex: 1, textAlign: 'left' }} noWrap>{x.name}</Typography>
+                          <Typography sx={{ fontSize: 13 * fontScale, fontWeight: 700, fontVariantNumeric: 'tabular-nums' }}>{x.value}</Typography>
+                        </ButtonBase>
+                      ))}
+                    </Stack>
                   </Stack>
-                </Stack>
-              ) : (
-                <Stack alignItems="center" justifyContent="center" sx={{ py: 2.5 }}>
-                  <StatusDot color={readinessPending ? P.tone('info') : P.tone('success')} pulse={readinessPending} />
-                  <Typography sx={{ fontSize: 11.5 * fontScale, color: 'text.secondary', mt: 0.8, fontWeight: 600 }}>
-                    {readinessPending ? 'Checking every truck for holds…' : 'No active holds'}
-                  </Typography>
-                </Stack>
-              )}
-            </Box>
-          </Box>
-
-          <Box sx={{ ...P.softCard, mb: 1.5, overflow: 'hidden' }}>
-            <Box sx={{ px: 1.6, py: 1.2, borderBottom: `1px solid ${P.border}` }}>
-              <Typography sx={{ fontSize: 12.5 * fontScale, fontWeight: 800 }}>Priority exceptions</Typography>
-              <Typography sx={{ fontSize: 10.5 * fontScale, color: 'text.secondary', mt: 0.1 }}>Click any row to investigate</Typography>
-            </Box>
-            <Stack sx={{ p: 0.75 }} divider={<Box sx={{ borderBottom: `1px solid ${P.border}`, mx: 1 }} />}>
-              {operationalAttention.length
-                ? operationalAttention.map((a) => <ExceptionRow key={a.key} item={a} nav={nav} P={P} fontScale={fontScale} />)
-                : <Stack alignItems="center" justifyContent="center" sx={{ py: 2.5 }}>
-                    <StatusDot color={P.tone('success')} />
-                    <Typography sx={{ fontSize: 11.5 * fontScale, color: 'text.secondary', mt: 0.8, fontWeight: 600 }}>All clear</Typography>
-                  </Stack>}
+                ) : (
+                  <EmptyState P={P} fontScale={fontScale}
+                    color={readinessPending ? P.tone('info') : P.tone('success')} pulse={readinessPending}
+                    icon={readinessPending ? RefreshRoundedIcon : CheckCircleRoundedIcon}
+                    text={readinessPending ? 'Checking every truck for holds…' : 'No active holds'} />
+                )}
+              </Card>
             </Stack>
           </Box>
         </>
       )}
 
       {group && companyList.length > 0 && (
-        <Box sx={{ ...P.softCard, overflow: 'hidden' }}>
-          <Box sx={{ px: 1.6, py: 1.2, borderBottom: `1px solid ${P.border}`, display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-            <Typography sx={{ fontSize: 12.5 * fontScale, fontWeight: 800 }}>Company comparison</Typography>
-            <Chip size="small" label={`${companyList.length} active`} sx={{ ...chipSx(P, P.navy, false), height: 22 }} />
-          </Box>
-          <Stack divider={<Box sx={{ borderBottom: `1px solid ${P.border}`, mx: 1 }} />}>
+        <Card P={P} sx={{ overflow: 'hidden', mb: 2 }}>
+          <CardHeader P={P} fontScale={fontScale} title="Company comparison" hint="Select a company to focus the dashboard on it"
+            action={<Pill P={P} fontScale={fontScale} color={P.navy}>{companyList.length} active</Pill>} />
+          <Stack divider={<Box sx={{ borderTop: `1px solid ${P.border}` }} />} sx={{ borderTop: `1px solid ${P.border}` }}>
             {companyList.map((row) => <CompanyRow key={row.company.id} row={row} onFocus={focusCompany} P={P} fontScale={fontScale} />)}
           </Stack>
-        </Box>
+        </Card>
       )}
+
+      <Typography sx={{ fontSize: 11 * fontScale, color: 'text.secondary', textAlign: 'center', mt: 1, opacity: 0.8 }}>
+        Company-scoped visibility. Viewing a record does not grant approval or payment authority.
+      </Typography>
     </Box>
   );
 }
