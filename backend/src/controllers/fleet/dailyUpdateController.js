@@ -17,6 +17,19 @@ const FIELDS = [
   'photoKey', 'documentKey', 'proofOfDeliveryKey', 'gpsLat', 'gpsLng',
 ];
 
+// Offline mobile clients queue updates and send them on reconnect; they pass
+// the time the driver actually recorded the step so milestones and TAT stay
+// accurate. Only past times within the last 7 days are honoured; anything
+// else falls back to the server time.
+const MAX_RECORDED_AGE_MS = 7 * 24 * 60 * 60 * 1000;
+export function recordedAtFrom(body) {
+  if (!body?.recordedAt) return undefined;
+  const at = new Date(body.recordedAt);
+  const now = Date.now();
+  if (Number.isNaN(at.getTime()) || at.getTime() > now + 60 * 1000 || now - at.getTime() > MAX_RECORDED_AGE_MS) return undefined;
+  return at;
+}
+
 function pickFields(body) {
   const data = {};
   for (const key of FIELDS) if (key in body && body[key] !== undefined) data[key] = body[key];
@@ -258,6 +271,7 @@ export const createUpdate = asyncHandler(async (req, res) => {
     const row = await tx.tripDailyUpdate.create({ data: {
       ...pickFields(req.body), companyId: trip.companyId, tripId: trip.id, driverId: trip.driverId,
       enteredById: req.user.id, enteredByRole: 'DRIVER', onBehalfOfDriver: false, source: req.body.source || 'APP',
+      updateDate: recordedAtFrom(req.body),
     } });
     await applyOperationalEffects(current, row, req.user.id, tx);
     return row;
@@ -285,6 +299,7 @@ export const createOnBehalf = asyncHandler(async (req, res) => {
       ...pickFields(req.body), companyId: current.companyId, tripId: current.id, driverId: current.driverId,
       enteredById: req.user.id, enteredByRole: req.user.role || 'TRANSPORT_COORDINATOR', onBehalfOfDriver: true,
       source: req.body.source || 'PHONE_CALL', onBehalfReason: req.body.onBehalfReason, communicationRef: req.body.communicationRef || null,
+      updateDate: recordedAtFrom(req.body),
     } });
     await applyOperationalEffects(current, row, req.user.id, tx);
     return row;

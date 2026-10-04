@@ -49,8 +49,11 @@ async function currentTrailer(vehicleId) {
   return assignment?.trailerId ? prisma.trailer.findUnique({ where: { id: assignment.trailerId } }).catch(() => null) : null;
 }
 
-async function routeContext({ companyId, routeId, operation }) {
-  const route = routeId ? await prisma.route.findFirst({ where: { id: routeId, companyId, isActive: true } }).catch(() => null) : null;
+async function routeContext({ companyId, routeId, operation, routes = null }) {
+  // Batched callers pass the routes they already loaded, saving a query per truck.
+  const route = !routeId ? null
+    : routes ? (routes.get(routeId)?.isActive === false ? null : routes.get(routeId) || null)
+      : await prisma.route.findFirst({ where: { id: routeId, companyId, isActive: true } }).catch(() => null);
   return {
     route,
     operation: operation || route?.complianceOperation || (route?.isCrossBorder ? 'CROSS_BORDER' : 'LOCAL'),
@@ -93,7 +96,7 @@ export async function getOperationalReadiness({ companyId, vehicleId, trailerId 
     prisma.workshopJob.findMany({ where: { companyId, vehicleId, status: { notIn: CLOSED_JOB_STATUSES } }, orderBy: { createdAt: 'desc' }, take: 20 }).catch(() => []),
     prisma.serviceReport.findMany({ where: { companyId, relatedVehicleId: vehicleId, status: { notIn: CLOSED_REPORT_STATUSES }, serviceArea: { in: ['SAFETY', 'HEALTH', 'ENVIRONMENT', 'QUALITY'] } }, orderBy: { createdAt: 'desc' }, take: 20 }).catch(() => []),
   ]);
-  const { route, operation: resolvedOperation } = await routeContext({ companyId, routeId, operation });
+  const { route, operation: resolvedOperation } = await routeContext({ companyId, routeId, operation, routes: snapshot?.routes || null });
   // Resolve holds after the effective driver + hooked trailer are known so the
   // same readiness engine cannot miss a trailer-level or driver-level hold when
   // callers pass only the truck id (Control Tower, My Fleet, Truck 360).
@@ -399,27 +402,43 @@ async function buildMyDesk({ user, actingCompanyId = null }) {
   return { generatedAt: new Date().toISOString(), counts, items: items.sort((a, b) => new Date(b.at || 0) - new Date(a.at || 0)).slice(0, 50) };
 }
 
-export async function getControlTowerReadiness(companyId, vehicleIds) {
+/**
+ * Readiness for many trucks of one company in a fixed number of queries.
+ *
+ * `overrides` (vehicleId -> { driverId, trailerId, routeId, operation, expectedArrival })
+ * lets callers evaluate the driver/trailer/route of the live trip instead of
+ * the truck's permanent assignment (My Fleet). `routes` is an optional
+ * Map(routeId -> route) the caller already loaded.
+ */
+export async function getControlTowerReadiness(companyId, vehicleIds, {
+  overrides = null, routes = null, vehicles: suppliedVehicles = null, assignments: suppliedAssignments = null,
+} = {}) {
   if (!vehicleIds.length) return [];
+  const ov = (id) => overrides?.get(id) || {};
   const [vehicles, assignments, setting, jobs, reports, holds] = await Promise.all([
-    prisma.vehicle.findMany({ where: { companyId, id: { in: vehicleIds }, deletedAt: null } }),
-    prisma.vehicleTrailerAssignment.findMany({ where: { vehicleId: { in: vehicleIds }, unassignedAt: null }, orderBy: { assignedAt: 'desc' } }),
+    suppliedVehicles ?? prisma.vehicle.findMany({ where: { companyId, id: { in: vehicleIds }, deletedAt: null } }),
+    suppliedAssignments ?? prisma.vehicleTrailerAssignment.findMany({ where: { vehicleId: { in: vehicleIds }, unassignedAt: null }, orderBy: { assignedAt: 'desc' } }),
     prisma.fleetSetting.findUnique({ where: { companyId } }),
     prisma.workshopJob.findMany({ where: { companyId, vehicleId: { in: vehicleIds }, status: { notIn: CLOSED_JOB_STATUSES } }, orderBy: { createdAt: 'desc' } }),
     prisma.serviceReport.findMany({ where: { companyId, relatedVehicleId: { in: vehicleIds }, status: { notIn: CLOSED_REPORT_STATUSES }, serviceArea: { in: ['SAFETY', 'HEALTH', 'ENVIRONMENT', 'QUALITY'] } }, orderBy: { createdAt: 'desc' } }),
     prisma.operationalHold.findMany({ where: { companyId, status: 'ACTIVE', OR: [{ expiresAt: null }, { expiresAt: { gt: new Date() } }] }, orderBy: { openedAt: 'desc' } }),
   ]);
-  const trailerIds = [...new Set(assignments.map(a => a.trailerId))];
-  const driverIds = [...new Set(vehicles.map(v => v.assignedDriverId).filter(Boolean))];
-  const [trailers, drivers] = await Promise.all([
+  const assigned = new Map();
+  for (const a of assignments) if (!assigned.has(a.vehicleId)) assigned.set(a.vehicleId, a.trailerId);
+  const driverIdFor = (v) => ov(v.id).driverId || v.assignedDriverId || null;
+  const trailerIdFor = (v) => ov(v.id).trailerId || assigned.get(v.id) || null;
+  const trailerIds = [...new Set(vehicles.map(trailerIdFor).filter(Boolean))];
+  const driverIds = [...new Set(vehicles.map(driverIdFor).filter(Boolean))];
+  const routeIds = [...new Set(vehicles.map((v) => ov(v.id).routeId).filter(Boolean))].filter((id) => !routes?.has(id));
+  const [trailers, drivers, extraRoutes] = await Promise.all([
     trailerIds.length ? prisma.trailer.findMany({ where: { id: { in: trailerIds } } }) : [],
     driverIds.length ? prisma.driverProfile.findMany({ where: { companyId, id: { in: driverIds }, deletedAt: null } }) : [],
+    routeIds.length ? prisma.route.findMany({ where: { id: { in: routeIds }, companyId } }) : [],
   ]);
+  const routeMap = new Map([...(routes || new Map()), ...extraRoutes.map((r) => [r.id, r])]);
   const compliance = await loadComplianceReadinessContext({ companyId, vehicleIds, trailerIds, drivers, setting });
   const byId = rows => new Map(rows.map(row => [row.id, row]));
   const driversById = byId(drivers), trailersById = byId(trailers);
-  const assigned = new Map();
-  for (const a of assignments) if (!assigned.has(a.vehicleId)) assigned.set(a.vehicleId, a.trailerId);
   const group = (rows, key) => {
     const result = new Map();
     for (const row of rows) {
@@ -429,13 +448,18 @@ export async function getControlTowerReadiness(companyId, vehicleIds) {
     return result;
   };
   const jobsByVehicle = group(jobs, 'vehicleId'), reportsByVehicle = group(reports, 'relatedVehicleId');
-  return Promise.all(vehicles.map(vehicle => getOperationalReadiness({
-    companyId, vehicleId: vehicle.id, driverId: vehicle.assignedDriverId,
-    snapshot: { vehicle, driver: driversById.get(vehicle.assignedDriverId) || null,
-      trailer: trailersById.get(assigned.get(vehicle.id)) || null, setting,
-      jobs: (jobsByVehicle.get(vehicle.id) || []).slice(0, 20),
-      reports: (reportsByVehicle.get(vehicle.id) || []).slice(0, 20), holds, compliance },
-  })));
+  return Promise.all(vehicles.map((vehicle) => {
+    const o = ov(vehicle.id);
+    const driverId = driverIdFor(vehicle);
+    return getOperationalReadiness({
+      companyId, vehicleId: vehicle.id, driverId,
+      routeId: o.routeId || null, operation: o.operation || null, expectedArrival: o.expectedArrival || null,
+      snapshot: { vehicle, driver: driversById.get(driverId) || null,
+        trailer: trailersById.get(trailerIdFor(vehicle)) || null, setting,
+        jobs: (jobsByVehicle.get(vehicle.id) || []).slice(0, 20),
+        reports: (reportsByVehicle.get(vehicle.id) || []).slice(0, 20), holds, compliance, routes: routeMap },
+    });
+  }));
 }
 
 export async function getControlTower({ user, actingCompanyId = null, fresh = false }) {

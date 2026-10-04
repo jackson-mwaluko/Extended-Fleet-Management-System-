@@ -6139,6 +6139,7 @@ model Trip {
   @@index([companyId, shipmentNumber])
   @@index([driverId])
   @@index([vehicleId])
+  @@index([vehicleId, status])
   @@index([trailerId])
   @@index([clientId])
 }

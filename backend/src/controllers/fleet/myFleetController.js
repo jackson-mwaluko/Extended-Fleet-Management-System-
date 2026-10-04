@@ -15,8 +15,9 @@ import {
 import { buildMaintenanceHistory } from './maintenanceHistoryController.js';
 import { loadBrand, fetchLogo } from '../../utils/companyBrand.js';
 import { drawPdfLetterhead, stampPdfFooters } from '../../utils/pdfLetterhead.js';
-import { getOperationalReadiness } from '../../services/connectedOperations.service.js';
-import { mapLimit, DASHBOARD_CONCURRENCY } from '../../utils/concurrency.js';
+import { getOperationalReadiness, getControlTowerReadiness } from '../../services/connectedOperations.service.js';
+import { cached, TTL, DASHBOARD_CACHE } from '../../utils/ttlCache.js';
+import { mapLimit } from '../../utils/concurrency.js';
 
 const ACTIVE_TRIP_STATUSES = [
   'DRAFT', 'AWAITING_APPROVAL', 'OFFERED_TO_DRIVER', 'ACCEPTED', 'PRE_TRIP_INSPECTION',
@@ -235,7 +236,41 @@ function operationalAttention(row) {
 
 // GET /fleet/my-fleet — role-aware operational board. TCs see permanent trucks,
 // outgoing handovers (read-only) and accepted incoming handovers grouped by source.
+//
+// Performance: everything is batched. The latest ping / journey update per
+// truck is read with DISTINCT ON, and readiness for the whole board comes from
+// a fixed number of queries per company (getControlTowerReadiness) instead of
+// ~15 per truck. Managers' boards (every truck) are cached briefly per viewer;
+// `?fresh=1` rebuilds. TC boards are small and always live.
 export const myFleet = asyncHandler(async (req, res) => {
+  const fresh = req.query?.fresh === '1' || req.query?.fresh === 'true';
+  const isTc = req.user.role === 'TRANSPORT_COORDINATOR';
+  const build = () => buildMyFleet(req);
+  const data = fresh || isTc
+    ? await build()
+    : await cached(`myfleet:${req.user.id}:${req.actingCompanyId || 'ALL'}`, TTL.DASHBOARD, build, DASHBOARD_CACHE);
+  res.json({ success: true, data });
+});
+
+async function latestPingByVehicle(vehicleIds) {
+  if (!vehicleIds.length) return [];
+  return prisma.$queryRaw`
+    SELECT DISTINCT ON ("vehicleId") "vehicleId", "gpsLat", "gpsLng", "createdAt"
+    FROM "LocationPing" WHERE "vehicleId" = ANY(${vehicleIds}::text[])
+    ORDER BY "vehicleId", "createdAt" DESC`;
+}
+
+async function latestUpdateByTrip(tripIds) {
+  if (!tripIds.length) return [];
+  return prisma.$queryRaw`
+    SELECT DISTINCT ON ("tripId") "tripId", "currentLocation", "currentRegion", "gpsLat", "gpsLng", "updateDate"
+    FROM "TripDailyUpdate" WHERE "tripId" = ANY(${tripIds}::text[])
+    ORDER BY "tripId", "updateDate" DESC`;
+}
+
+const EMPTY_BOARD = { summary: {}, groups: { permanent: [], handoverIn: [], handedOut: [] }, rows: [] };
+
+async function buildMyFleet(req) {
   const scope = await fleetScopeWhere(req.user, req.actingCompanyId);
   const tc = await coordinatorVisibility(req);
   let where = { ...scope, deletedAt: null, isActive: true };
@@ -250,7 +285,7 @@ export const myFleet = asyncHandler(async (req, res) => {
   }
   const vehicles = await prisma.vehicle.findMany({ where, orderBy: { registrationNumber: 'asc' }, include: { qr: { select: { token: true } } } });
   const vehicleIds = vehicles.map((x) => x.id);
-  if (!vehicleIds.length) return res.json({ success: true, data: { summary: {}, groups: { permanent: [], handoverIn: [], handedOut: [] }, rows: [] } });
+  if (!vehicleIds.length) return { ...EMPTY_BOARD, generatedAt: new Date() };
 
   const trips = await prisma.trip.findMany({ where: { vehicleId: { in: vehicleIds }, deletedAt: null, status: { in: ACTIVE_TRIP_STATUSES } }, orderBy: { updatedAt: 'desc' } });
   const tripByVehicle = new Map(); for (const trip of trips) if (!tripByVehicle.has(trip.vehicleId)) tripByVehicle.set(trip.vehicleId, trip);
@@ -264,21 +299,25 @@ export const myFleet = asyncHandler(async (req, res) => {
     driverIds.length ? prisma.driverProfile.findMany({ where: { id: { in: driverIds } } }) : [],
     routeIds.length ? prisma.route.findMany({ where: { id: { in: routeIds } } }) : [],
     clientIds.length ? prisma.client.findMany({ where: { id: { in: clientIds } }, select: { id: true, name: true } }) : [],
-    tripIds.length ? prisma.tripDailyUpdate.findMany({ where: { tripId: { in: tripIds } }, orderBy: { updateDate: 'desc' }, distinct: ['tripId'] }) : [],
-    prisma.locationPing.findMany({ where: { vehicleId: { in: vehicleIds } }, orderBy: { createdAt: 'desc' }, distinct: ['vehicleId'] }),
+    // Prisma's `distinct` de-duplicates in JS after loading every row, which
+    // for pings is the whole GPS history. DISTINCT ON reads one row each.
+    latestUpdateByTrip(tripIds),
+    latestPingByVehicle(vehicleIds),
     tripIds.length ? prisma.fuelTransaction.groupBy({ by: ['tripId'], where: { tripId: { in: tripIds } }, _sum: { litres: true, totalAmount: true } }) : [],
     tripIds.length ? prisma.fleetEarning.findMany({ where: { tripId: { in: tripIds } }, select: { tripId: true, kind: true, amount: true, status: true, currency: true } }) : [],
     prisma.trip.groupBy({ by: ['vehicleId'], where: { vehicleId: { in: vehicleIds }, deletedAt: null, status: 'COMPLETED' }, _count: { _all: true } }),
-    tripIds.length ? prisma.loadingRecord.findMany({ where: { tripId: { in: tripIds } }, orderBy: { createdAt: 'desc' } }) : [],
-    tripIds.length ? prisma.offloadingRecord.findMany({ where: { tripId: { in: tripIds } }, orderBy: { createdAt: 'desc' } }) : [],
+    tripIds.length ? prisma.loadingRecord.findMany({ where: { tripId: { in: tripIds } }, orderBy: { createdAt: 'desc' }, select: { tripId: true, loadedAt: true } }) : [],
+    tripIds.length ? prisma.offloadingRecord.findMany({ where: { tripId: { in: tripIds } }, orderBy: { createdAt: 'desc' }, select: { tripId: true, offloadStart: true, offloadEnd: true } }) : [],
     tripIds.length ? prisma.tripFuelPoint.findMany({ where: { tripId: { in: tripIds } }, orderBy: [{ tripId: 'asc' }, { sequence: 'asc' }] }).catch(() => []) : [],
   ]);
   const trailerIds = [...new Set(assignments.map((x) => x.trailerId))];
-  const trailers = trailerIds.length ? await prisma.trailer.findMany({ where: { id: { in: trailerIds } } }) : [];
   const employeeIds = [...new Set(drivers.map((x) => x.employeeId).filter(Boolean))];
-  const employees = employeeIds.length ? await prisma.employee.findMany({ where: { id: { in: employeeIds } }, select: { id: true, employeeNo: true, firstName: true, middleName: true, lastName: true, personalPhone: true, profilePhotoUrl: true } }) : [];
   const sourceIds = [...new Set(incoming.map((x) => x.originalCoordinatorId).concat(outgoing.map((x) => x.temporaryCoordinatorId)).filter(Boolean))];
-  const sourceEmployees = sourceIds.length ? await prisma.employee.findMany({ where: { id: { in: sourceIds } }, select: { id: true, firstName: true, lastName: true } }) : [];
+  const [trailers, employees, sourceEmployees] = await Promise.all([
+    trailerIds.length ? prisma.trailer.findMany({ where: { id: { in: trailerIds } } }) : [],
+    employeeIds.length ? prisma.employee.findMany({ where: { id: { in: employeeIds } }, select: { id: true, employeeNo: true, firstName: true, middleName: true, lastName: true, personalPhone: true, profilePhotoUrl: true } }) : [],
+    sourceIds.length ? prisma.employee.findMany({ where: { id: { in: sourceIds } }, select: { id: true, firstName: true, lastName: true } }) : [],
+  ]);
 
   const map = (rows) => new Map(rows.map((x) => [x.id, x]));
   const dMap = map(drivers); const eMap = map(employees); const rMap = map(routes); const cMap = map(clients); const trMap = map(trailers); const sourceMap = map(sourceEmployees);
@@ -323,15 +362,41 @@ export const myFleet = asyncHandler(async (req, res) => {
   // A fixed number stay in flight at once so a TC with many trucks does not
   // overwhelm PostgreSQL, but — unlike sequential batches of 8 — a fast truck
   // never waits on the slowest one in its batch before the next one starts.
-  const vehicleCompanyId = new Map(vehicles.map((v) => [v.id, v.companyId]));
-  await mapLimit(rows, DASHBOARD_CONCURRENCY, async (row) => {
-    const sourceTrip = tripByVehicle.get(row.vehicle.id) || null;
-    row.readiness = await getOperationalReadiness({
-      companyId: tc?.employee?.companyId || sourceTrip?.companyId || vehicleCompanyId.get(row.vehicle.id),
-      vehicleId: row.vehicle.id, trailerId: row.trailer?.id || null, driverId: row.driver?.id || null,
-      routeId: row.trip?.routeId || null, operation: sourceTrip?.complianceOperation || null, expectedArrival: row.trip?.expectedArrival || null,
-    }).catch(() => null);
+  // Same readiness engine, evaluated for the live trip's driver/trailer/route,
+  // in one batch per company. Only the fields the boards use are kept.
+  const overrides = new Map(rows.map((row) => [row.vehicle.id, {
+    driverId: row.driver?.id || null, trailerId: row.trailer?.id || null, routeId: row.trip?.routeId || null,
+    operation: tripByVehicle.get(row.vehicle.id)?.complianceOperation || null, expectedArrival: row.trip?.expectedArrival || null,
+  }]));
+  const byCompany = new Map();
+  for (const v of vehicles) {
+    if (!byCompany.has(v.companyId)) byCompany.set(v.companyId, []);
+    byCompany.get(v.companyId).push(v.id);
+  }
+  const vehicleById = new Map(vehicles.map((v) => [v.id, v]));
+  const assignmentsByCompany = new Map();
+  for (const assignment of assignments) {
+    const companyId = vehicleById.get(assignment.vehicleId)?.companyId;
+    if (companyId == null) continue;
+    if (!assignmentsByCompany.has(companyId)) assignmentsByCompany.set(companyId, []);
+    assignmentsByCompany.get(companyId).push(assignment);
+  }
+  const readinessByVehicle = new Map();
+  await mapLimit([...byCompany.entries()], 3, async ([companyId, ids]) => {
+    const companyVehicles = ids.map((id) => vehicleById.get(id));
+    const results = await getControlTowerReadiness(companyId, ids, {
+      overrides, routes: rMap, vehicles: companyVehicles, assignments: assignmentsByCompany.get(companyId) || [],
+    }).catch(() => []);
+    for (const r of results) readinessByVehicle.set(r.vehicleId, r);
   });
+  const slimIssue = ({ source, code, level, title, reason, blocksTrip }) => ({ source, code, level, title, reason, blocksTrip });
+  for (const row of rows) {
+    const r = readinessByVehicle.get(row.vehicle.id);
+    row.readiness = r ? {
+      status: r.status, score: r.score, eligible: r.eligible, operation: r.operation,
+      blockers: r.blockers.slice(0, 8).map(slimIssue), warnings: r.warnings.slice(0, 8).map(slimIssue),
+    } : null;
+  }
   // A TC workspace contains only trucks they can operate right now. Permanent
   // trucks handed to another coordinator are intentionally excluded until the
   // management-controlled cover ends. Incoming management cover is treated as
@@ -344,7 +409,7 @@ export const myFleet = asyncHandler(async (req, res) => {
   const permanent = visibleRows.filter((x) => x.responsibility.type === 'PERMANENT');
   const uniqueDrivers = new Set(visibleRows.map((x) => x.driver?.id).filter(Boolean));
   const attentionTrucks = visibleRows.filter((x) => operationalAttention(x)).length;
-  res.json({ success: true, data: {
+  return {
     generatedAt: new Date(),
     summary: {
       trucks: visibleRows.length, drivers: uniqueDrivers.size, permanent: permanent.length, handoverIn: visibleRows.length - permanent.length, handedOut: 0,
@@ -358,8 +423,8 @@ export const myFleet = asyncHandler(async (req, res) => {
     },
     groups: { permanent, handoverIn: [...handoverGroups.values()].sort((a, b) => a.sourceCoordinatorName.localeCompare(b.sourceCoordinatorName)), handedOut: [] },
     rows: visibleRows,
-  } });
-});
+  };
+}
 
 // GET /fleet/my-fleet/vehicles-lite — a lightweight truck (+ current trailer)
 // picker for forms outside Fleet itself (e.g. Report an Issue), scoped the

@@ -3,7 +3,7 @@ import { beforeEach, expect, it, vi } from 'vitest';
 vi.mock('../src/config/prisma.js', () => ({ default: Object.fromEntries([
   'vehicle', 'vehicleTrailerAssignment', 'trailer', 'driverProfile', 'fleetSetting',
   'workshopJob', 'serviceReport', 'operationalHold', 'complianceDocument',
-  'driverDocument', 'fleetComplianceType', 'fleetComplianceRequirement', 'asset',
+  'driverDocument', 'fleetComplianceType', 'fleetComplianceRequirement', 'asset', 'route',
 ].map(name => [name, Object.fromEntries(['findMany', 'findFirst', 'findUnique', 'createMany'].map(method => [method, vi.fn()]))])) }));
 
 import prisma from '../src/config/prisma.js';
@@ -70,4 +70,28 @@ it('does not query for an empty fleet', async () => {
 it('rejects cross-company or audited use of a snapshot', async () => {
   await expect(evaluateTripCompliance({ companyId: 'c2', context: { companyId: 'c1' } })).rejects.toThrow('Invalid readiness snapshot');
   await expect(evaluateTripCompliance({ companyId: 'c1', context: { companyId: 'c1' }, writeAudit: true })).rejects.toThrow('Invalid readiness snapshot');
+});
+
+it('evaluates the live trip driver and cross-border route for My Fleet without per-truck queries', async () => {
+  const tripDriver = { id: 'd2', companyId: 'c1', isActive: true, licenceNumber: '9', licenceExpiry: new Date('2099-01-01'), passportNumber: null };
+  prisma.driverProfile.findMany.mockResolvedValue([driver, tripDriver]);
+  const route = { id: 'r1', companyId: 'c1', isActive: true, isCrossBorder: true, complianceOperation: 'CROSS_BORDER' };
+  const overrides = new Map([['v1', { driverId: 'd2', routeId: 'r1' }]]);
+  const [row] = await getControlTowerReadiness('c1', ['v1'], { overrides, routes: new Map([['r1', route]]) });
+  expect(row.driver.id).toBe('d2');
+  expect(row.operation).toBe('CROSS_BORDER');
+  // Cross-border needs the trip driver's passport, which is missing.
+  expect(row.blockers.map((b) => b.code)).toContain('PASSPORT_MISSING');
+  expect(prisma.route.findFirst).not.toHaveBeenCalled();
+  expect(prisma.driverProfile.findFirst).not.toHaveBeenCalled();
+});
+
+it('reuses My Fleet vehicle and trailer-assignment reads', async () => {
+  const rows = await getControlTowerReadiness('c1', ['v1'], {
+    vehicles: [vehicle], assignments: [{ vehicleId: 'v1', trailerId: 't1' }],
+  });
+
+  expect(rows).toHaveLength(1);
+  expect(prisma.vehicle.findMany).not.toHaveBeenCalled();
+  expect(prisma.vehicleTrailerAssignment.findMany).not.toHaveBeenCalled();
 });
