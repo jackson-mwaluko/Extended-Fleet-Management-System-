@@ -55,7 +55,7 @@ export const listVehicles = asyncHandler(async (req, res) => {
             { personalPhone: { contains: search, mode: 'insensitive' } },
           ],
         },
-        select: { id: true },
+        select: { id: true, user: { select: { role: true } } },
         take: 200,
       });
       const matchingCoordinators = matchingPeople.filter((person) => person.user?.role === 'TRANSPORT_COORDINATOR');
@@ -72,7 +72,7 @@ export const listVehicles = asyncHandler(async (req, res) => {
             ...(matchingPeople.length ? [{ employeeId: { in: matchingPeople.map((person) => person.id) } }] : []),
           ],
         },
-        select: { id: true, user: { select: { role: true } } },
+        select: { id: true },
         take: 200,
       });
       if (matchingDrivers.length) searchOr.push({ assignedDriverId: { in: matchingDrivers.map((driver) => driver.id) } });
