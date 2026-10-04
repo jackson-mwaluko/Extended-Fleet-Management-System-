@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('../src/config/prisma.js', () => ({ default: {
+  employee: { groupBy: vi.fn() }, trip: { groupBy: vi.fn() }, workshopJob: { groupBy: vi.fn() }, serviceReport: { groupBy: vi.fn() },
   user: { findUnique: vi.fn() }, userRole: { findMany: vi.fn() }, rolePermission: { findMany: vi.fn() },
   accessRole: { findMany: vi.fn() }, userPermissionOverride: { findMany: vi.fn() }, permission: { findMany: vi.fn() },
   fleetRolePermissionOverride: { findMany: vi.fn() }, userCompanyAccess: { findMany: vi.fn() },
@@ -14,9 +15,11 @@ import { accessibleFleetCompanyIds, fleetPermissionsForUser, hasFleetPermission 
 import { authorize, minRole } from '../src/middleware/rbac.js';
 import { executiveModuleAccess } from '../src/middleware/executiveAccess.js';
 import { filterExecutiveDashboard } from '../src/utils/executiveDashboardAccess.js';
+import { companyPulseCounts } from '../src/controllers/executiveController.js';
 
 beforeEach(() => {
   vi.resetAllMocks(); invalidateUserPermissions();
+  for (const model of [prisma.employee, prisma.trip, prisma.workshopJob, prisma.serviceReport]) model.groupBy.mockResolvedValue([]);
   prisma.user.findUnique.mockResolvedValue({ role: 'GCFO', isActive: true, companyId: 'a', companies: [] });
   for (const name of ['userRole', 'rolePermission', 'accessRole', 'userPermissionOverride', 'permission', 'fleetRolePermissionOverride', 'userCompanyAccess', 'fleetAccessGrant', 'fleetAccessDelegation']) prisma[name].findMany.mockResolvedValue([]);
 });
@@ -114,6 +117,31 @@ describe('executive access policy', () => {
     }
     const next = vi.fn(); authorize(role)({ user: { role }, method: 'GET' }, {}, next);
     expect(next).toHaveBeenCalledWith();
+  });
+});
+
+describe('executive dashboard grouped comparison counts', () => {
+  it('preserves per-company pulse counts with one grouped query per model', async () => {
+    prisma.employee.groupBy.mockResolvedValue([{ companyId: 'a', _count: { _all: 8 } }]);
+    prisma.trip.groupBy.mockResolvedValue([
+      { companyId: 'a', status: 'IN_TRANSIT', _count: { _all: 3 } },
+      { companyId: 'a', status: 'DELAYED', _count: { _all: 1 } },
+      { companyId: 'b', status: 'ACCEPTED', _count: { _all: 2 } },
+    ]);
+    prisma.workshopJob.groupBy.mockResolvedValue([
+      { companyId: 'a', safetyCritical: true, _count: { _all: 2 } },
+      { companyId: 'a', safetyCritical: false, _count: { _all: 5 } },
+    ]);
+    prisma.serviceReport.groupBy.mockResolvedValue([
+      { companyId: 'a', severity: 'CRITICAL', _count: { _all: 1 } },
+      { companyId: 'a', severity: 'MINOR', _count: { _all: 3 } },
+    ]);
+
+    const counts = await companyPulseCounts(['a', 'b']);
+
+    expect(counts.get('a')).toEqual({ employees: 8, activeTrips: 4, delayedTrips: 1, workshopOpen: 7, workshopCritical: 2, sheqOpen: 4, sheqCritical: 1 });
+    expect(counts.get('b')).toEqual({ employees: 0, activeTrips: 2, delayedTrips: 0, workshopOpen: 0, workshopCritical: 0, sheqOpen: 0, sheqCritical: 0 });
+    for (const model of [prisma.employee, prisma.trip, prisma.workshopJob, prisma.serviceReport]) expect(model.groupBy).toHaveBeenCalledTimes(1);
   });
 });
 

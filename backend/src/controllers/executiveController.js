@@ -2,7 +2,7 @@ import prisma from '../config/prisma.js';
 import asyncHandler from '../utils/asyncHandler.js';
 import { accessibleCompanyIds, canAccessCompany, activeCompanyIds } from '../utils/companyScope.js';
 import { buildComplianceAssetRows, buildComplianceDriverRows } from '../services/fleet/compliance.service.js';
-import { getOperationalReadiness } from '../services/connectedOperations.service.js';
+import { getControlTowerReadiness } from '../services/connectedOperations.service.js';
 import { mapLimit, DASHBOARD_CONCURRENCY } from '../utils/concurrency.js';
 import { cached, cachedSoon, TTL, DASHBOARD_CACHE } from '../utils/ttlCache.js';
 import { resolveUserPermissions } from '../services/access/permissions.service.js';
@@ -182,16 +182,53 @@ async function readinessRowsByCompany(companyIds) {
     where: { companyId: { in: companyIds?.length ? companyIds : ['__none__'] }, deletedAt: null, isActive: true },
     select: { id: true, companyId: true, assignedDriverId: true }, take: 500,
   }).catch(() => []);
-  const rows = await mapLimit(vehicles, DASHBOARD_CONCURRENCY,
-    (v) => getOperationalReadiness({ companyId: v.companyId, vehicleId: v.id, driverId: v.assignedDriverId })
-      .then((r) => (r ? { ...r, companyId: v.companyId } : null)).catch(() => null));
+  const vehiclesByCompany = new Map();
+  for (const vehicle of vehicles) {
+    if (!vehiclesByCompany.has(vehicle.companyId)) vehiclesByCompany.set(vehicle.companyId, []);
+    vehiclesByCompany.get(vehicle.companyId).push(vehicle.id);
+  }
+  const rowsByCompany = await mapLimit([...vehiclesByCompany.entries()], DASHBOARD_CONCURRENCY, async ([companyId, ids]) => {
+    const rows = await getControlTowerReadiness(companyId, ids).catch(() => []);
+    return rows.map((row) => ({ ...row, companyId }));
+  });
   const byCompany = new Map((companyIds || []).map((id) => [id, []]));
-  for (const row of rows) {
-    if (!row) continue;
-    if (!byCompany.has(row.companyId)) byCompany.set(row.companyId, []);
-    byCompany.get(row.companyId).push(row);
+  for (const rows of rowsByCompany) {
+    for (const row of rows) {
+      if (!byCompany.has(row.companyId)) byCompany.set(row.companyId, []);
+      byCompany.get(row.companyId).push(row);
+    }
   }
   return byCompany;
+}
+
+export async function companyPulseCounts(companyIds) {
+  if (!companyIds.length) return new Map();
+  const scope = { companyId: { in: companyIds } };
+  const [employees, trips, workshop, sheq] = await Promise.all([
+    safe(() => prisma.employee.groupBy({ by: ['companyId'], where: { ...scope, status: 'ACTIVE' }, _count: { _all: true } }), []),
+    safe(() => prisma.trip.groupBy({ by: ['companyId', 'status'], where: { ...scope, deletedAt: null, status: { in: ACTIVE_TRIPS } }, _count: { _all: true } }), []),
+    safe(() => prisma.workshopJob.groupBy({ by: ['companyId', 'status', 'safetyCritical'], where: { ...scope, status: { in: OPEN_WORKSHOP } }, _count: { _all: true } }), []),
+    safe(() => prisma.serviceReport.groupBy({ by: ['companyId', 'status', 'severity'], where: { ...scope, status: { notIn: CLOSED_SHEQ } }, _count: { _all: true } }), []),
+  ]);
+  const counts = new Map(companyIds.map((id) => [id, { employees: 0, activeTrips: 0, delayedTrips: 0, workshopOpen: 0, workshopCritical: 0, sheqOpen: 0, sheqCritical: 0 }]));
+  const countOf = (row) => row._count?._all || 0;
+  for (const row of employees) counts.get(row.companyId).employees += countOf(row);
+  for (const row of trips) {
+    const target = counts.get(row.companyId);
+    target.activeTrips += countOf(row);
+    if (row.status === 'DELAYED') target.delayedTrips += countOf(row);
+  }
+  for (const row of workshop) {
+    const target = counts.get(row.companyId);
+    target.workshopOpen += countOf(row);
+    if (row.safetyCritical) target.workshopCritical += countOf(row);
+  }
+  for (const row of sheq) {
+    const target = counts.get(row.companyId);
+    target.sheqOpen += countOf(row);
+    if (row.severity === 'CRITICAL') target.sheqCritical += countOf(row);
+  }
+  return counts;
 }
 
 function summariseReadiness(valid) {
@@ -227,27 +264,14 @@ const EMPTY_FLEET_SCAN = { complianceByCompany: new Map(), readinessByCompany: n
 // evaluated every company's documents and every vehicle's readiness, so pulling
 // them apart per company here is free. Recomputing them was the single biggest
 // cost on this endpoint.
-async function companyPulse(company, compliance, readiness) {
+async function companyPulse(company, compliance, readiness, counts) {
   const companyId = company.id;
-  const scope = { companyId };
   const ticketWhere = ticketCompanyWhere([companyId]);
-  const [employees, activeTrips, delayedTrips, workshopOpen, workshopCritical, sheqOpen, sheqCritical, ictOpen, ictCritical, treasuryAgg,
-    companyBank, companyPayroll, companyFinanceReview, companyGmPayments] = await Promise.all([
-    safe(() => prisma.employee.count({ where: { ...scope, status: 'ACTIVE' } }), 0),
-    safe(() => prisma.trip.count({ where: { ...scope, deletedAt: null, status: { in: ACTIVE_TRIPS } } }), 0),
-    safe(() => prisma.trip.count({ where: { ...scope, deletedAt: null, status: 'DELAYED' } }), 0),
-    safe(() => prisma.workshopJob.count({ where: { ...scope, status: { in: OPEN_WORKSHOP } } }), 0),
-    safe(() => prisma.workshopJob.count({ where: { ...scope, status: { in: OPEN_WORKSHOP }, safetyCritical: true } }), 0),
-    safe(() => prisma.serviceReport.count({ where: { ...scope, status: { notIn: CLOSED_SHEQ } } }), 0),
-    safe(() => prisma.serviceReport.count({ where: { ...scope, status: { notIn: CLOSED_SHEQ }, severity: 'CRITICAL' } }), 0),
+  const [ictOpen, ictCritical] = await Promise.all([
     safe(() => prisma.ticket.count({ where: { ...ticketWhere, status: { in: TICKET_OPEN } } }), 0),
     safe(() => prisma.ticket.count({ where: { ...ticketWhere, status: { in: TICKET_OPEN }, priority: 'CRITICAL' } }), 0),
-    Promise.resolve(null),
-    Promise.resolve(null),
-    Promise.resolve(null),
-    Promise.resolve(0),
-    Promise.resolve(0),
   ]);
+  const { employees, activeTrips, delayedTrips, workshopOpen, workshopCritical, sheqOpen, sheqCritical } = counts;
   const workshopHealth = Math.max(0, 100 - workshopOpen * 4 - workshopCritical * 12);
   const incidentHealth = Math.max(0, 100 - sheqCritical * 18 - ictCritical * 12 - delayedTrips * 4);
   const healthScore = Math.round((readiness.percent * 0.4) + (compliance.compliantPercent * 0.3) + (workshopHealth * 0.15) + (incidentHealth * 0.15));
@@ -498,10 +522,13 @@ async function buildExecutiveDashboard({ user, actingCompanyId, flags }) {
 
   let companyComparison = [];
   if (includeCompanyComparison && isGroupExec && companies.length) {
-    const rows = await mapLimit(companies.slice(0, 12), DASHBOARD_CONCURRENCY, (company) => companyPulse(
+    const comparisonCompanies = companies.slice(0, 12);
+    const pulseCounts = await companyPulseCounts(comparisonCompanies.map((company) => company.id));
+    const rows = await mapLimit(comparisonCompanies, DASHBOARD_CONCURRENCY, (company) => companyPulse(
       company,
       summariseCompliance(complianceByCompany.get(company.id) || []),
       summariseReadiness(readinessByCompany.get(company.id) || []),
+      pulseCounts.get(company.id),
     ));
     companyComparison = rows.sort((a, b) => a.healthScore - b.healthScore);
   }
