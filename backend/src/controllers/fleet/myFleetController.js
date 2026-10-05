@@ -11,7 +11,9 @@ import {
   activeOutgoingAssignmentsForCoordinator,
   canCoordinatorOperateVehicle,
   canCoordinatorViewVehicle,
+  operationalCoordinatorIdForVehicle,
 } from '../../services/fleet/responsibility.service.js';
+import { findOrCreateDriverThread } from '../../services/fleet/driverChat.service.js';
 import { buildMaintenanceHistory } from './maintenanceHistoryController.js';
 import { loadBrand, fetchLogo } from '../../utils/companyBrand.js';
 import { drawPdfLetterhead, stampPdfFooters } from '../../utils/pdfLetterhead.js';
@@ -1129,32 +1131,25 @@ export const driverMessageThread = asyncHandler(async (req, res) => {
   if (!driver.assignedVehicleId) throw ApiError.badRequest('This driver is not currently assigned to a truck');
   const allowed = await canCoordinatorOperateVehicle({ companyId: driver.companyId, vehicleId: driver.assignedVehicleId, coordinatorId: coordinator.id });
   if (!allowed) throw ApiError.forbidden('You can only chat from My Fleet with drivers currently under your operational responsibility');
-  const [driverEmployee, vehicle, trip] = await Promise.all([
-    driver.employeeId ? prisma.employee.findUnique({ where: { id: driver.employeeId }, select: { id: true, userId: true, firstName: true, middleName: true, lastName: true } }) : null,
-    prisma.vehicle.findUnique({ where: { id: driver.assignedVehicleId }, select: { id: true, registrationNumber: true } }),
-    prisma.trip.findFirst({ where: { vehicleId: driver.assignedVehicleId, deletedAt: null, status: { in: ACTIVE_TRIP_STATUSES } }, orderBy: { updatedAt: 'desc' }, select: { id: true, number: true } }),
-  ]);
+  const driverEmployee = driver.employeeId ? await prisma.employee.findUnique({ where: { id: driver.employeeId }, select: { userId: true } }) : null;
   if (!driverEmployee?.userId) throw ApiError.badRequest('This driver does not yet have a login account for Fleet chat');
-  const participantIds = [req.user.id, driverEmployee.userId];
-  const candidates = await prisma.messageThread.findMany({
-    where: { companyId: driver.companyId, ...(trip?.id ? { tripId: trip.id } : {}) },
-    orderBy: { lastMessageAt: 'desc' }, take: 100,
-  });
-  let thread = candidates.find((t) => {
-    const parts = Array.isArray(t.participants) ? t.participants : [];
-    return participantIds.every((id) => parts.includes(id));
-  });
-  if (!thread) {
-    const driverName = driverDisplay(driver, driverEmployee);
-    thread = await prisma.messageThread.create({ data: {
-      companyId: driver.companyId,
-      scope: trip ? 'TRIP' : 'GENERAL',
-      subject: `${vehicle?.registrationNumber || 'Truck'} · ${driverName}${trip?.number ? ` · ${trip.number}` : ''}`,
-      tripId: trip?.id || null,
-      participants: participantIds,
-      createdById: req.user.id,
-      lastMessageAt: new Date(),
-    } });
-  }
+  const thread = await findOrCreateDriverThread({ driver, driverUserId: driverEmployee.userId, coordinatorUserId: req.user.id, createdById: req.user.id });
+  res.json({ success: true, data: thread });
+});
+
+// POST /fleet/me/coordinator-thread — the driver's side of the same chat:
+// opens the conversation with whoever runs their truck right now (the
+// temporary TC during a handover, otherwise the permanent one).
+export const coordinatorMessageThread = asyncHandler(async (req, res) => {
+  const employee = await employeeForUser(req.user.id);
+  const driver = employee ? await prisma.driverProfile.findFirst({ where: { employeeId: employee.id, deletedAt: null, isActive: true } }) : null;
+  if (!driver) throw ApiError.notFound('Your driver profile was not found');
+  const vehicle = driver.assignedVehicleId ? await prisma.vehicle.findUnique({ where: { id: driver.assignedVehicleId }, select: { assignedCoordinatorId: true } }) : null;
+  const coordinatorId = vehicle
+    ? await operationalCoordinatorIdForVehicle({ companyId: driver.companyId, vehicleId: driver.assignedVehicleId, permanentCoordinatorId: vehicle.assignedCoordinatorId || driver.assignedCoordinatorId })
+    : driver.assignedCoordinatorId;
+  const coordinator = coordinatorId ? await prisma.employee.findUnique({ where: { id: coordinatorId }, select: { userId: true } }) : null;
+  if (!coordinator?.userId) throw ApiError.badRequest('You do not have a coordinator with a FleetOps login yet');
+  const thread = await findOrCreateDriverThread({ driver, driverUserId: req.user.id, coordinatorUserId: coordinator.userId, createdById: req.user.id });
   res.json({ success: true, data: thread });
 });

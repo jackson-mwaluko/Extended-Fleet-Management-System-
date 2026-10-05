@@ -273,6 +273,7 @@ model User {
 
   // Notifications & activity
   notifications         Notification[]
+  deviceTokens          DeviceToken[]
   activityLogs          ActivityLog[]
   assetRequestsMade     AssetRequest[] @relation("RequestRequester")
   assetRequestsReviewed AssetRequest[] @relation("RequestReviewer")
@@ -826,6 +827,20 @@ model Notification {
   @@index([userId])
   @@index([isRead])
   @@index([userId, groupKey, isRead])
+}
+
+// Firebase Cloud Messaging tokens for the mobile app. A token belongs to one
+// phone; signing in on it as someone else moves the token to that user.
+model DeviceToken {
+  id         String   @id @default(cuid())
+  token      String   @unique
+  userId     String
+  user       User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  platform   String?
+  createdAt  DateTime @default(now())
+  lastSeenAt DateTime @default(now())
+
+  @@index([userId])
 }
 
 // ----------------------------------------------------------------------------
@@ -7350,6 +7365,7 @@ enum MessageThreadScope {
   GENERAL
   INCIDENT
   COMPLIANCE
+  DIRECT // private one-to-one chat; only its two participants can open it
 }
 
 model Geofence {
@@ -7449,6 +7465,18 @@ model Message {
   createdAt   DateTime      @default(now())
 
   @@index([threadId])
+  @@index([threadId, createdAt])
+}
+
+// How far each participant has read a thread, for unread counts in chat.
+model MessageThreadRead {
+  id         String   @id @default(cuid())
+  threadId   String
+  userId     String
+  lastReadAt DateTime @default(now())
+
+  @@unique([threadId, userId])
+  @@index([userId])
 }
 
 // ═════════════════════════════════════════════════════════════════════════════

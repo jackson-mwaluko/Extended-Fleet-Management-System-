@@ -103,6 +103,7 @@ router.patch('/my-fleet/overstay-records/:id', P('fleet.myfleet.view'), tcOverst
 router.post('/my-fleet/overstay-records/:id/resolve', P('fleet.myfleet.view'), tcOverstay.resolve);
 router.get('/me/driver-workspace', ANY('fleet.driver.trip.update', 'fleet.trip.view'), workspace.myDriverWorkspace);
 router.get('/me/my-truck', ANY('fleet.driver.trip.update', 'fleet.trip.view'), myFleet.myTruck);
+router.post('/me/coordinator-thread', P('fleet.message.send'), myFleet.coordinatorMessageThread);
 router.get('/me/post-trip-inspection', ANY('fleet.driver.trip.update', 'fleet.trip.view'), postTrip.pending);
 router.post('/me/post-trip-inspection', P('fleet.driver.trip.update'), postTrip.submit);
 router.patch('/me/driver-operational-profile', P('fleet.driver.trip.update'), myFleet.updateMyDriverProfile);
@@ -395,6 +396,7 @@ router.get('/messages/threads', P('fleet.message.view'), messaging.listThreads);
 router.post('/messages/threads', P('fleet.message.send'), messaging.createThread);
 router.get('/messages/threads/:id/messages', P('fleet.message.view'), messaging.listMessages);
 router.post('/messages/threads/:id/messages', P('fleet.message.send'), messaging.postMessage);
+router.post('/messages/threads/:id/read', P('fleet.message.view'), messaging.markThreadRead);
 
 // Import / export
 router.get('/export/:entity', P('fleet.data.export'), portio.exportEntity);

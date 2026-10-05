@@ -47,6 +47,7 @@ import * as reports from '../controllers/reportController.js';
 import * as attachments from '../controllers/attachmentController.js';
 import * as users from '../controllers/userController.js';
 import * as notifications from '../controllers/notificationController.js';
+import * as chat from '../controllers/chatController.js';
 import * as assetRequests from '../controllers/assetRequestController.js';
 import * as documents from '../controllers/documentController.js';
 import * as notes from '../controllers/notesController.js';
@@ -576,9 +577,22 @@ notifRouter.get('/stream', notifications.streamNotifications);
 notifRouter.use(authenticate);
 notifRouter.get('/', notifications.listNotifications);
 notifRouter.post('/clear', notifications.clearNotifications);
+notifRouter.post('/devices', notifications.registerDeviceToken);
+notifRouter.post('/devices/remove', notifications.removeDeviceToken);
 notifRouter.patch('/:id', notifications.updateNotification);
 notifRouter.post('/:id/acknowledge', notifications.acknowledgeNotification);
 router.use('/notifications', notifRouter);
+
+/* Chat — one-to-one messages for every signed-in user (mobile Chats) */
+const chatRouter = Router();
+chatRouter.use(authenticate);
+chatRouter.get('/people', chat.listPeople);
+chatRouter.post('/direct', chat.openDirect);
+chatRouter.get('/threads', chat.listMyThreads);
+chatRouter.get('/threads/:id/messages', chat.listThreadMessages);
+chatRouter.post('/threads/:id/messages', chat.postThreadMessage);
+chatRouter.post('/threads/:id/read', chat.readThread);
+router.use('/chat', chatRouter);
 
 /* Activity log */
 const activityCrud = crudController('activityLog', { searchFields: ['action', 'entity'], include: { user: { select: { firstName: true, lastName: true } } }, entity: 'activity' });

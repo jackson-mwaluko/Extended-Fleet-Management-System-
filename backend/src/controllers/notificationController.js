@@ -4,15 +4,19 @@ import ApiError from '../utils/ApiError.js';
 import { bus } from '../services/eventBus.js';
 import { verifyAccessToken } from '../utils/jwt.js';
 import { listVisibleNotifications } from '../services/notificationVisibility.service.js';
+import { registerDevice, unregisterDevice } from '../services/push.service.js';
 
 // GET /api/notifications/stream?token=...
-// Server-Sent Events stream that pushes new notifications in real time.
+// Server-Sent Events stream that pushes new notifications (`notification`)
+// and Fleet chat activity (`chat`) in real time.
 // EventSource can't send Authorization headers, so the access token is
 // passed as a query param and verified here.
 export function streamNotifications(req, res) {
   let userId;
   try {
-    const decoded = verifyAccessToken(req.query.token || '');
+    // The mobile app sends the usual bearer header instead.
+    const bearer = req.headers.authorization?.startsWith('Bearer ') ? req.headers.authorization.slice(7) : '';
+    const decoded = verifyAccessToken(req.query.token || bearer);
     userId = decoded.sub;
   } catch {
     res.status(401).end();
@@ -26,16 +30,21 @@ export function streamNotifications(req, res) {
     'X-Accel-Buffering': 'no',
   });
   res.flushHeaders?.();
-  res.write(': connected\n\n');
+  // compression() buffers responses; flush so each event leaves immediately.
+  const send = (chunk) => { res.write(chunk); res.flush?.(); };
+  send(': connected\n\n');
 
-  const onNotify = (n) => res.write(`event: notification\ndata: ${JSON.stringify(n)}\n\n`);
+  const onNotify = (n) => send(`event: notification\ndata: ${JSON.stringify(n)}\n\n`);
+  const onChat = (e) => send(`event: chat\ndata: ${JSON.stringify(e)}\n\n`);
   bus.on(`notification:${userId}`, onNotify);
+  bus.on(`chat:${userId}`, onChat);
 
-  const heartbeat = setInterval(() => res.write(': ping\n\n'), 25000);
+  const heartbeat = setInterval(() => send(': ping\n\n'), 25000);
 
   req.on('close', () => {
     clearInterval(heartbeat);
     bus.off(`notification:${userId}`, onNotify);
+    bus.off(`chat:${userId}`, onChat);
     res.end();
   });
 }
@@ -85,3 +94,20 @@ export const clearNotifications = asyncHandler(async (req, res) => {
 });
 
 export default { streamNotifications, listNotifications, updateNotification, acknowledgeNotification, clearNotifications };
+
+// POST /api/notifications/devices { token, platform? }
+// The mobile app registers its Firebase Cloud Messaging token after sign-in.
+export const registerDeviceToken = asyncHandler(async (req, res) => {
+  const token = typeof req.body?.token === 'string' ? req.body.token.trim() : '';
+  if (!token || token.length > 4096) throw ApiError.badRequest('A device token is required');
+  const platform = typeof req.body?.platform === 'string' ? req.body.platform.slice(0, 32) : null;
+  await registerDevice(req.user.id, token, platform);
+  res.json({ success: true });
+});
+
+// POST /api/notifications/devices/remove { token } — called on sign-out.
+export const removeDeviceToken = asyncHandler(async (req, res) => {
+  const token = typeof req.body?.token === 'string' ? req.body.token.trim() : '';
+  if (token) await unregisterDevice(req.user.id, token);
+  res.json({ success: true });
+});

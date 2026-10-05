@@ -7,27 +7,21 @@
   "engines": {
     "node": ">=22"
   },
-
   "scripts": {
     "dev": "nodemon src/index.js",
     "start": "node src/index.js",
-
     "prisma:generate": "prisma generate",
     "prisma:migrate": "prisma migrate dev",
     "prisma:deploy": "prisma migrate deploy",
     "prisma:studio": "prisma studio",
-
     "preseed": "prisma generate",
     "seed": "node prisma/seed.js",
-
     "test": "vitest run",
     "test:watch": "vitest"
   },
-
   "prisma": {
     "seed": "node prisma/seed.js"
   },
-
   "dependencies": {
     "@prisma/client": "^5.22.0",
     "@sentry/node": "^8.26.0",
@@ -44,6 +38,7 @@
     "express": "^4.21.1",
     "express-rate-limit": "^7.4.1",
     "express-validator": "^7.2.0",
+    "firebase-admin": "^14.5.0",
     "helmet": "^8.0.0",
     "ioredis": "^5.4.1",
     "jsonwebtoken": "^9.0.2",
@@ -57,7 +52,6 @@
     "prisma": "^5.22.0",
     "zod": "^3.25.76"
   },
-
   "devDependencies": {
     "nodemon": "^3.1.7",
     "pino-pretty": "^13.1.3",

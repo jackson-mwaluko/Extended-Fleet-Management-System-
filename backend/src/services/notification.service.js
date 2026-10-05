@@ -1,7 +1,8 @@
 import prisma from '../config/prisma.js';
 import { enqueueEmail } from './queue.js';
-import { bus } from './eventBus.js';
+import { publish } from './eventBus.js';
 import { canReceiveNotification } from './notificationVisibility.service.js';
+import { sendPush } from './push.service.js';
 
 // Creates an in-app notification, pushes it to live SSE clients, and
 // (optionally) queues an email — without blocking the request. Respects the
@@ -40,7 +41,9 @@ export async function notify({ userId, type, title, message, link, email = false
       });
     }
     // Real-time push to any connected stream for this user.
-    bus.emit(`notification:${userId}`, notification);
+    publish(`notification:${userId}`, notification);
+    // And to the user's phones (mobile app), without blocking the caller.
+    sendPush(userId, { title, body: message, data: { notificationId: notification.id, type, link, severity: notification.severity } });
   }
 
   if (email && user.notifyEmail && user.email) {
