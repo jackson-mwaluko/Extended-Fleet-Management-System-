@@ -395,6 +395,7 @@ export default function DriverWorkspace() {
               <Chip size="small" icon={<LocalGasStationIcon sx={{ fontSize: '16px !important' }} />} sx={heroStatSx} label={`${n(fuel?.issuedLitres || fuel?.usedLitres, 0)}/${n(fuel?.allocatedLitres, 0)} L`} />
             </Stack>
             <Stack direction="row" spacing={.7}>
+              <Button size="small" variant="outlined" startIcon={<SupportAgentIcon sx={{ fontSize: 15 }} />} sx={{ ...btnSx, minHeight: 30, fontSize: 12, color: '#fff', borderColor: 'rgba(255,255,255,.55)', '&:hover': { borderColor: '#fff', bgcolor: 'rgba(255,255,255,.12)' } }} onClick={() => navigate('/chat?with=coordinator')}>{L('Message coordinator')}</Button>
               <Button size="small" variant="outlined" sx={{ ...btnSx, minHeight: 30, fontSize: 12, color: '#fff', borderColor: 'rgba(255,255,255,.55)', '&:hover': { borderColor: '#fff', bgcolor: 'rgba(255,255,255,.12)' } }} onClick={() => navigate(`/fleet/vehicles/${vehicle.id}/360`)}>{L('Truck 360')}</Button>
               <Button component="label" size="small" variant="contained" disableElevation startIcon={<PhotoCameraIcon sx={{ fontSize: 15 }} />} sx={{ ...btnSx, minHeight: 30, fontSize: 12, bgcolor: 'common.white', color: 'primary.main', '&:hover': { bgcolor: 'rgba(255,255,255,.9)' } }}>{L('Photo')}<input hidden type="file" accept="image/*" onChange={(e) => uploadTruckPhoto(e.target.files?.[0])} /></Button>
             </Stack>
@@ -737,6 +738,7 @@ export default function DriverWorkspace() {
           </Grid>
           <Stack direction="row" spacing={1} mt={2} flexWrap="wrap" useFlexGap>
             <Button size="small" variant="contained" disableElevation startIcon={<BadgeIcon />} onClick={editProfile} sx={{ borderRadius: 3, textTransform: 'none', fontWeight: 800 }}>{L('Update my details')}</Button>
+            {coordinator && <Button size="small" variant="outlined" startIcon={<SupportAgentIcon />} onClick={() => navigate('/chat?with=coordinator')} sx={btnSx}>{L('Message coordinator')}</Button>}
             <Button size="small" startIcon={<PasswordIcon />} onClick={() => navigate('/profile')} sx={btnSx}>{L('Change password')}</Button>
           </Stack>
         </Box>}

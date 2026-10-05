@@ -11,6 +11,7 @@ import ChatIcon from '@mui/icons-material/ChatBubbleOutlineOutlined';
 import SearchIcon from '@mui/icons-material/Search';
 import ArrowBackIcon from '@mui/icons-material/ArrowBack';
 import PhoneIcon from '@mui/icons-material/PhoneOutlined';
+import SupportAgentIcon from '@mui/icons-material/SupportAgentOutlined';
 import { api } from '../api/client.js';
 import { EmptyState } from '../components/common/ui.jsx';
 import { useToast } from '../context/ToastContext.jsx';
@@ -139,6 +140,26 @@ export default function Chats() {
     }
   };
 
+  // Drivers: the coordinator running their truck right now (handovers
+  // included), the same conversation the mobile app opens.
+  const isDriver = user?.role === 'DRIVER';
+  const openCoordinator = useCallback(async () => {
+    try {
+      const { data } = await api.post('/fleet/me/coordinator-thread');
+      await loadThreads();
+      openThread(data.data);
+    } catch (e) { toast.error(e.response?.data?.message || L('Could not start chat')); }
+  }, [loadThreads, openThread, toast, lang]);
+
+  // /chat?with=coordinator, from the driver dashboard's "Message coordinator".
+  const askedCoordinator = useRef(false);
+  useEffect(() => {
+    if (params.get('with') !== 'coordinator' || askedCoordinator.current) return;
+    askedCoordinator.current = true;
+    setParams((p) => { const n = new URLSearchParams(p); n.delete('with'); return n; }, { replace: true });
+    openCoordinator();
+  }, [params, setParams, openCoordinator]);
+
   const startChat = async (person) => {
     try {
       const { data } = await api.post('/chat/direct', { userId: person.id });
@@ -185,6 +206,20 @@ export default function Chats() {
               </CardContent>
               <Divider sx={{ borderColor: (t) => alpha(t.palette.divider, 0.7) }} />
               <Box sx={{ flex: 1, overflow: 'auto' }}>
+                {isDriver && !search.trim() && (
+                  <Box sx={{ p: 1, pb: 0 }}>
+                    <ListItemButton onClick={openCoordinator}
+                      sx={{ borderRadius: 3, border: '1px solid', borderColor: (t) => alpha(t.palette.primary.main, 0.25), bgcolor: (t) => alpha(t.palette.primary.main, 0.06), '&:hover': { bgcolor: (t) => alpha(t.palette.primary.main, 0.1) } }}>
+                      <ListItemAvatar sx={{ minWidth: 52 }}>
+                        <Avatar sx={{ bgcolor: 'primary.main', color: 'primary.contrastText' }}><SupportAgentIcon fontSize="small" /></Avatar>
+                      </ListItemAvatar>
+                      <ListItemText
+                        primary={<Typography variant="body2" fontWeight={900}>{L('My coordinator')}</Typography>}
+                        secondary={<Typography variant="caption" color="text.secondary">{L('Whoever runs your truck right now')}</Typography>}
+                      />
+                    </ListItemButton>
+                  </Box>
+                )}
                 {threads === null ? (
                   <Box sx={{ display: 'grid', placeItems: 'center', py: 6 }}><CircularProgress size={28} /></Box>
                 ) : filtered.length ? (
