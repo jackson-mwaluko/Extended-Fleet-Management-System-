@@ -11,6 +11,7 @@ import MenuOpenIcon from '@mui/icons-material/MenuOpen';
 import LightModeIcon from '@mui/icons-material/LightModeOutlined';
 import DarkModeIcon from '@mui/icons-material/DarkModeOutlined';
 import NotificationsIcon from '@mui/icons-material/NotificationsNoneOutlined';
+import ChatIcon from '@mui/icons-material/ChatBubbleOutlineOutlined';
 import LogoutIcon from '@mui/icons-material/Logout';
 import PersonOutlineIcon from '@mui/icons-material/PersonOutline';
 import DoneAllIcon from '@mui/icons-material/DoneAll';
@@ -58,6 +59,18 @@ export default function Topbar({ onMenuClick, onToggleCollapse, collapsed, drawe
   const [items, setItems] = useState([]);
   const [unread, setUnread] = useState(0);
   const esRef = useRef(null);
+  const [chatUnread, setChatUnread] = useState(0);
+  const locationRef = useRef(location);
+  locationRef.current = location;
+
+  // Unread chat messages across all my conversations, for the chat icon.
+  const loadChatUnread = useCallback(async () => {
+    try {
+      const { data } = await api.get('/chat/threads');
+      setChatUnread((data.data || []).reduce((sum, t) => sum + (t.unread || 0), 0));
+    } catch { /* non-blocking */ }
+  }, []);
+  useEffect(() => { if (user) loadChatUnread(); }, [user, loadChatUnread]);
 
   const pageContext = useMemo(() => {
     const candidates = [];
@@ -114,7 +127,16 @@ export default function Topbar({ onMenuClick, onToggleCollapse, collapsed, drawe
           const n = JSON.parse(e.data);
           setItems((prev) => [n, ...prev].slice(0, 10));
           setUnread((c) => c + 1);
-          toast.info(fleetDriverDynamicText(lang, n.title));
+          // No pop-up for a message in the chat that is already open.
+          const here = `${locationRef.current.pathname}${locationRef.current.search}`;
+          if (!(n.link && n.link.startsWith('/chat') && here === n.link)) toast.info(fleetDriverDynamicText(lang, n.title));
+        } catch { /* ignore */ }
+      });
+      // Chat activity: the Chats page listens for this window event.
+      es.addEventListener('chat', (e) => {
+        try {
+          window.dispatchEvent(new CustomEvent('fleetops:chat', { detail: JSON.parse(e.data) }));
+          loadChatUnread();
         } catch { /* ignore */ }
       });
       es.onerror = () => {
@@ -125,7 +147,7 @@ export default function Topbar({ onMenuClick, onToggleCollapse, collapsed, drawe
     connect();
 
     return () => { closed = true; clearTimeout(retry); esRef.current?.close(); };
-  }, [user, toast, lang]);
+  }, [user, toast, lang, loadChatUnread]);
 
   const openNotif = (e) => { setNotifAnchor(e.currentTarget); };
   const openItem = async (n) => {
@@ -185,6 +207,12 @@ export default function Topbar({ onMenuClick, onToggleCollapse, collapsed, drawe
         <LanguageSwitcher />
         <Tooltip title={fleetDriverText(lang, mode === 'light' ? 'Dark mode' : 'Light mode')}>
           <IconButton onClick={toggle}>{mode === 'light' ? <DarkModeIcon /> : <LightModeIcon />}</IconButton>
+        </Tooltip>
+
+        <Tooltip title={fleetDriverText(lang, 'Chats')}>
+          <IconButton onClick={() => navigate('/chat')}>
+            <Badge color="primary" badgeContent={chatUnread} max={99}><ChatIcon /></Badge>
+          </IconButton>
         </Tooltip>
 
         <Tooltip title={fleetDriverText(lang, 'Notifications')}>

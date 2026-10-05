@@ -47,6 +47,7 @@ const Portal = lazyWithRetry(() => import('./pages/Portal.jsx'));
 const MyNotes = lazyWithRetry(() => import('./pages/MyNotes.jsx'));
 const MyProfile = lazyWithRetry(() => import('./pages/MyProfile.jsx'));
 const Notifications = lazyWithRetry(() => import('./pages/Notifications.jsx'));
+const Chats = lazyWithRetry(() => import('./pages/Chats.jsx'));
 const ConnectedMyDesk = lazyWithRetry(() => import('./pages/ConnectedMyDesk.jsx'));
 const Users = lazyWithRetry(() => import('./pages/Users.jsx'));
 const ResourcePage = lazyWithRetry(() => import('./pages/ResourcePage.jsx'));
@@ -262,6 +263,7 @@ export default function App() {
         <Route path="notes" element={<MyNotes />} />
         <Route path="profile" element={<MyProfile />} />
         <Route path="notifications" element={<Notifications />} />
+        <Route path="chat" element={<Chats />} />
         <Route path="my-desk" element={<ConnectedMyDesk />} />
 
         {/* Staff only */}

@@ -34,6 +34,7 @@ import TuneIcon from '@mui/icons-material/TuneOutlined';
 import PlaylistAddCheckIcon from '@mui/icons-material/PlaylistAddCheckOutlined';
 import HistoryIcon from '@mui/icons-material/HistoryOutlined';
 import StickyNote2Icon from '@mui/icons-material/StickyNote2Outlined';
+import ChatBubbleIcon from '@mui/icons-material/ChatBubbleOutlineOutlined';
 import BadgeIcon from '@mui/icons-material/BadgeOutlined';
 import PeopleAltIcon from '@mui/icons-material/PeopleAltOutlined';
 import PersonAddIcon from '@mui/icons-material/PersonAddAlt1Outlined';
@@ -109,6 +110,7 @@ export const NAV = [
       { label: 'My Requests', path: '/requests', icon: InboxIcon, hideForStaff: true },
     ]},
     { section: 'Personal', items: [
+      { label: 'Chats', path: '/chat', icon: ChatBubbleIcon },
       { label: 'My Notes', path: '/notes', icon: StickyNote2Icon },
       { label: 'Notifications', path: '/notifications', icon: NotificationsIcon },
     ]},
