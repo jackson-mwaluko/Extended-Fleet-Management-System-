@@ -403,6 +403,8 @@ const SW = {
   'No threads': 'Hakuna mazungumzo',
   'Start a thread to coordinate a trip or incident.': 'Anzisha mazungumzo kuratibu safari au tukio.',
   'Select a thread': 'Chagua mazungumzo',
+  'Yesterday': 'Jana',
+  'Enter to send · Shift+Enter for a new line': 'Enter kutuma · Shift+Enter kwa mstari mpya',
   'My coordinator': 'Mratibu wangu',
   'Whoever runs your truck right now': 'Anayesimamia lori lako sasa',
   'Message coordinator': 'Mtumie mratibu ujumbe',
