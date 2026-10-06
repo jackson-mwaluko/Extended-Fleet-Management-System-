@@ -48,6 +48,25 @@ async function ownDriverContext(req, tripId = null) {
   return { driverId, driver, trip };
 }
 
+// Claims a driver sends from the phone go straight into the approval queue
+// (SUBMITTED); the web form still saves a DRAFT unless it asks to submit.
+const initialStatus = (b) => (b.submit === true ? 'SUBMITTED' : 'DRAFT');
+
+// POST /earnings/:id/submit and /expenses/:id/submit — the person who created
+// a DRAFT (or had it RETURNED) sends it for approval. Reviewers use /transition.
+export function submitOwnPayable(model, entity) {
+  return asyncHandler(async (req, res) => {
+    const row = await prisma[model].findUnique({ where: { id: req.params.id } });
+    if (!row) throw ApiError.notFound(`${entity} not found`);
+    await guard(req, row.companyId);
+    if (row.createdById !== req.user.id) throw ApiError.forbidden('Only the person who recorded it can submit it');
+    assertTransition(row.status, 'SUBMITTED');
+    const updated = await prisma[model].update({ where: { id: row.id }, data: { status: 'SUBMITTED' } });
+    await logActivity({ userId: req.user.id, action: 'SUBMIT', entity, entityId: row.id, ipAddress: req.ip });
+    res.json({ success: true, data: updated });
+  });
+}
+
 async function guard(req, companyId) {
   if (!companyId) throw ApiError.badRequest('companyId is required');
   if (!(await canAccessFleetCompany(req.user, companyId))) throw ApiError.forbidden('No fleet access to this company');
@@ -87,7 +106,7 @@ export const createEarning = asyncHandler(async (req, res) => {
   const row = await prisma.fleetEarning.create({ data: {
     companyId, tripId: b.tripId || null, driverId: b.driverId, kind: b.kind || 'ONGOING_MILEAGE',
     distanceKm: b.distanceKm ?? null, rate: b.rate ?? null, amount: b.amount, currency: b.currency || 'TZS',
-    payVia: b.payVia || 'TREASURY', notes: b.notes || null, status: 'DRAFT', createdById: req.user.id,
+    payVia: b.payVia || 'TREASURY', notes: b.notes || null, status: initialStatus(b), createdById: req.user.id,
   } });
   await logActivity({ userId: req.user.id, action: 'CREATE', entity: 'FleetEarning', entityId: row.id, ipAddress: req.ip });
   res.status(201).json({ success: true, data: row });
@@ -161,7 +180,7 @@ export const createExpense = asyncHandler(async (req, res) => {
     companyId = own.driver.companyId;
   }
   await guard(req, companyId);
-  const row = await prisma.tripExpense.create({ data: { companyId, tripId: b.tripId || null, driverId: b.driverId || null, vehicleId: b.vehicleId || null, category: b.category || 'OTHER', description: b.description || null, amount: b.amount, currency: b.currency || 'TZS', receiptKey: b.receiptKey || null, status: 'DRAFT', createdById: req.user.id } });
+  const row = await prisma.tripExpense.create({ data: { companyId, tripId: b.tripId || null, driverId: b.driverId || null, vehicleId: b.vehicleId || null, category: b.category || 'OTHER', description: b.description || null, amount: b.amount, currency: b.currency || 'TZS', receiptKey: b.receiptKey || null, status: initialStatus(b), createdById: req.user.id } });
   res.status(201).json({ success: true, data: row });
 });
 
@@ -225,7 +244,9 @@ export const createFine = asyncHandler(async (req, res) => {
   res.status(201).json({ success: true, data: row });
 });
 
-const FINE_MANAGER_ROLES = ['TRANSPORT_MANAGER', 'OPERATIONS_MANAGER', 'SUPER_ADMIN'];
+// First approval belongs to the Operations Manager; Transport Managers no
+// longer approve (fleetPermissions.js TM_REMOVED_APPROVAL_KEYS).
+const FINE_MANAGER_ROLES = ['OPERATIONS_MANAGER', 'SUPER_ADMIN'];
 const FINE_GM_ROLES = ['SUPER_ADMIN'];
 
 // Advance a fine through the approval ladder. Body: { action: 'APPROVE'|'REJECT', reason }.
@@ -261,7 +282,7 @@ export const transitionFine = asyncHandler(async (req, res) => {
     data.approvalStatus = 'REJECTED'; data.rejectionReason = reason; data.status = 'DISPUTED';
   } else if (action === 'APPROVE') {
     if (stage === 'SUBMITTED') {
-      if (!isManagerApprover) throw ApiError.forbidden('First approval is done by the Transport or Operations Manager');
+      if (!isManagerApprover) throw ApiError.forbidden('First approval is done by the Operations Manager');
       data.approvalStatus = 'MANAGER_APPROVED'; data.managerApprovedById = req.user.id; data.rejectionReason = null;
     } else if (stage === 'MANAGER_APPROVED') {
       if (!isFinalApprover) throw ApiError.forbidden('Final approval is done by the General Manager');

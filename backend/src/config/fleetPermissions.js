@@ -179,26 +179,39 @@ export const FLEET_SENSITIVE_KEYS = new Set([
   'fleet.driver.bank.view', 'fleet.tracker.viewlive', 'fleet.driver.documents.view',
 ]);
 
+// Approval keys taken away from the Transport Manager (2026-10-06): all Fleet
+// approvals rest with the Operations Manager. Migration
+// 20261006090000_tm_no_approvals deactivates these for existing TM users.
+export const TM_REMOVED_APPROVAL_KEYS = [
+  'fleet.trip.approve', 'fleet.trip.offer', 'fleet.route.overstay.manage',
+  'fleet.fuel.allocate', 'fleet.fuel.approve', 'fleet.mileage.review', 'fleet.expense.review',
+  'fleet.fine.review', 'fleet.fine.manage', 'fleet.logbook.verify', 'fleet.logbook.authorize',
+  'fleet.compliance.review', 'fleet.compliance.close', 'fleet.compliance.reopen',
+];
+
 // Default configurable role bundles (seeded; editable per company at runtime).
 export const FLEET_ROLE_BUNDLES = {
   // Transport Manager: owns the fleet register (add/update trucks & trailers,
   // hook trailers, bulk-import) and assigns drivers, coordinators and routes —
   // but does NOT create driver profiles (that stays with HR). Driver records are
   // provisioned by HR and simply appear here to be assigned.
+  // Approvals are not the TM's: every Fleet approval (trip offers, fuel,
+  // expenses incl. parking/weighbridge/facilitation charges, mileage, fines,
+  // logbook, delay/overstay explanations, closeout sign-off) rests with the
+  // Operations Manager. See TM_REMOVED_APPROVAL_KEYS.
   TRANSPORT_MANAGER: [
     'fleet.dashboard.view', 'fleet.myfleet.view', 'fleet.report.view', 'fleet.report.export',
     'fleet.vehicle.view', 'fleet.vehicle.create', 'fleet.vehicle.update', 'fleet.vehicle.retire', 'fleet.vehicle.operational.manage', 'fleet.vehicle.odometer.update',
     'fleet.trailer.view', 'fleet.trailer.create', 'fleet.trailer.update', 'fleet.trailer.assign',
     'fleet.driver.view', 'fleet.driver.assign', 'fleet.coordinator.assign', 'fleet.driver.password.reset', 'fleet.driver.operational.manage', 'fleet.qr.manage',
     'fleet.handover.view', 'fleet.handover.create', 'fleet.handover.manage',
-    'fleet.trip.view', 'fleet.trip.create', 'fleet.trip.assign', 'fleet.trip.approve', 'fleet.trip.offer', 'fleet.route.view', 'fleet.route.manage', 'fleet.route.overstay.manage',
+    'fleet.trip.view', 'fleet.trip.create', 'fleet.trip.assign', 'fleet.route.view', 'fleet.route.manage',
     'fleet.cargo.view', 'fleet.cargo.loading.all', 'fleet.cargo.offloading.all', 'fleet.cargo.allocate', 'fleet.cargo.load', 'fleet.cargo.transit', 'fleet.cargo.offload', 'fleet.cargo.detention', 'fleet.cargo.close', 'fleet.cargo.cancel', 'fleet.cargo.rate.override', 'fleet.cargo.edit.closed', 'fleet.cargo.pod', 'fleet.cargo.report', 'fleet.cargo.export', 'fleet.cargo.import', 'fleet.cargo.master', 'fleet.cargo.settings',
-    'fleet.fuel.request', 'fleet.fuel.allocate', 'fleet.fuel.approve',
+    'fleet.fuel.request',
     'fleet.trip.update', 'fleet.trip.cancel', 'fleet.trip.complete', 'fleet.safety.override', 'fleet.compliance.view', 'fleet.compliance.awareness.view',
-    'fleet.mileage.review', 'fleet.expense.review',
-    'fleet.fine.create', 'fleet.fine.review', 'fleet.fine.manage',
-    'fleet.compliance.review', 'fleet.compliance.close', 'fleet.compliance.reopen', 'fleet.safetyrules.manage',
-    'fleet.logbook.view', 'fleet.logbook.verify', 'fleet.logbook.authorize',
+    'fleet.fine.create',
+    'fleet.safetyrules.manage',
+    'fleet.logbook.view',
     'fleet.analytics.view', 'fleet.maintenance.manage', 'fleet.geofence.manage', 'fleet.message.view', 'fleet.message.send', 'fleet.data.export', 'fleet.data.import',
     'fleet.readiness.view', 'fleet.readiness.manage', 'fleet.controltower.view', 'fleet.dataquality.view', 'fleet.technology.view', 'fleet.technology.manage', 'fleet.roadpatrol.manage',
   ],

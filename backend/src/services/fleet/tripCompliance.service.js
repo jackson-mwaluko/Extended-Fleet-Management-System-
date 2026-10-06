@@ -141,9 +141,10 @@ async function notifyRoles(companyId, roles, payload) {
 
 const NEXT_ROLES = {
   AWAITING_TRACKING: ['TRACKING_OFFICER'],
-  AWAITING_TC: ['TRANSPORT_COORDINATOR', 'TRANSPORT_MANAGER', 'OPERATIONS_MANAGER'],
+  // Transport Managers no longer sign off (all approvals rest with the OM).
+  AWAITING_TC: ['TRANSPORT_COORDINATOR', 'OPERATIONS_MANAGER'],
   AWAITING_SHEQ: ['SHEQ_OFFICER', 'SHEQ_MANAGER', 'DEPARTMENT_MANAGER', 'GENERAL_MANAGER'],
-  AWAITING_MANAGEMENT: ['TRANSPORT_MANAGER', 'OPERATIONS_MANAGER'],
+  AWAITING_MANAGEMENT: ['OPERATIONS_MANAGER'],
 };
 
 export async function signOff(complianceId, actor, { decision, comment, ip, device }, { canFleet }) {

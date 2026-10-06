@@ -173,7 +173,9 @@ router.get('/overstay/active', ANY('fleet.trip.view', 'fleet.dashboard.view', 'f
 router.get('/overstay/analytics', ANY('fleet.trip.view', 'fleet.dashboard.view', 'fleet.report.view'), routes.overstayAnalytics);
 // V34 — delay-explanation (driver) and review (TC/TM/OM) workflow.
 router.post('/trips/:id/overstay-explanation', ANY('fleet.trip.update', 'fleet.driver.trip.update', 'fleet.trip.assign', 'fleet.trip.manage'), routes.submitOverstayExplanation);
-router.post('/trips/:id/overstay-review', ANY('fleet.trip.assign', 'fleet.trip.manage', 'fleet.route.overstay.manage'), routes.reviewOverstayExplanation);
+// Assigning trips alone no longer lets someone judge delay explanations (TMs
+// assign but do not approve); TCs and OMs hold route.overstay.manage.
+router.post('/trips/:id/overstay-review', ANY('fleet.trip.manage', 'fleet.route.overstay.manage'), routes.reviewOverstayExplanation);
 
 // Trips
 router.get('/trips', P('fleet.trip.view'), trip.listTrips);
@@ -291,12 +293,14 @@ router.get('/fuel/variance', ANY('fleet.fuel.view', 'fleet.fuel.reconcile', 'fle
 // Driver earnings (mileage + allowances)
 router.get('/earnings', ANY('fleet.finance.view', 'fleet.mileage.review', 'fleet.mileage.approve', 'fleet.mileage.request', 'fleet.dashboard.view'), finance.listEarnings);
 router.post('/earnings', P('fleet.mileage.request'), finance.createEarning);
+router.post('/earnings/:id/submit', P('fleet.mileage.request'), finance.submitOwnPayable('fleetEarning', 'FleetEarning'));
 router.post('/earnings/:id/transition', ANY('fleet.mileage.review', 'fleet.mileage.approve'), finance.transitionEarning);
 router.post('/earnings/:id/pay', P('fleet.mileage.approve'), finance.payEarning);
 
 // Trip expenses
 router.get('/expenses', ANY('fleet.finance.view', 'fleet.expense.review', 'fleet.expense.approve', 'fleet.expense.submit', 'fleet.dashboard.view'), finance.listExpenses);
 router.post('/expenses', P('fleet.expense.submit'), finance.createExpense);
+router.post('/expenses/:id/submit', P('fleet.expense.submit'), finance.submitOwnPayable('tripExpense', 'TripExpense'));
 router.post('/expenses/:id/transition', ANY('fleet.expense.review', 'fleet.expense.approve'), finance.transitionExpense);
 router.post('/expenses/:id/pay', P('fleet.expense.approve'), finance.payExpense);
 

@@ -16,7 +16,7 @@ vi.mock('../src/config/prisma.js', () => ({
 }));
 
 import { normalizeDriverUsername, generateFleetTemporaryPassword } from '../src/services/fleet/driverIdentity.service.js';
-import { FLEET_ROLE_BUNDLES } from '../src/config/fleetPermissions.js';
+import { FLEET_ROLE_BUNDLES, TM_REMOVED_APPROVAL_KEYS } from '../src/config/fleetPermissions.js';
 import { mandatoryEffectivePermissionsForRole } from '../src/services/fleet/roleBundle.service.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -62,8 +62,16 @@ describe('driver authentication and operational role bundles', () => {
     // Transport & Operations Managers manage the fleet register (add trucks &
     // trailers, hook, bulk-import) and assign drivers/coordinators/routes…
     expect(FLEET_ROLE_BUNDLES.TRANSPORT_MANAGER).toEqual(expect.arrayContaining([
-      'fleet.trip.approve', 'fleet.route.manage', 'fleet.fuel.approve',
+      'fleet.route.manage',
       'fleet.vehicle.create', 'fleet.trailer.create', 'fleet.trailer.assign', 'fleet.driver.assign', 'fleet.coordinator.assign', 'fleet.data.import',
+    ]));
+    // …but every Fleet approval rests with the Operations Manager.
+    for (const permission of TM_REMOVED_APPROVAL_KEYS) {
+      expect(FLEET_ROLE_BUNDLES.TRANSPORT_MANAGER).not.toContain(permission);
+    }
+    expect(FLEET_ROLE_BUNDLES.OPERATIONS_MANAGER).toEqual(expect.arrayContaining([
+      'fleet.trip.offer', 'fleet.fuel.approve', 'fleet.expense.review', 'fleet.mileage.review', 'fleet.fine.review',
+      'fleet.logbook.authorize', 'fleet.route.overstay.manage', 'fleet.compliance.close',
     ]));
     expect(FLEET_ROLE_BUNDLES.OPERATIONS_MANAGER).toEqual(expect.arrayContaining([
       'fleet.trip.complete', 'fleet.analytics.view',
