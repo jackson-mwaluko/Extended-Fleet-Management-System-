@@ -531,6 +531,21 @@ export const reportUpload = multer({
   fileFilter: (_req, file, cb) => (ATTACH_RE.test(file.originalname) ? cb(null, true) : cb(new ApiError(400, 'Unsupported file type'))),
 });
 
+// POST /sheq/uploads   (field name: "file") — a loose SHEQ photo/document
+// (inspection finding, toolbox talk, CAPA evidence) referenced by key later.
+export const uploadSheqFile = asyncHandler(async (req, res) => {
+  if (!req.file) throw ApiError.badRequest('No file uploaded');
+  verifyAttachmentBytes(req.file);
+  const { url } = await storeFile({
+    mediaType: isImageName(req.file.originalname) ? 'ticket-image' : 'ticket-document',
+    buffer: req.file.buffer,
+    originalName: req.file.originalname,
+    mimeType: req.file.mimetype,
+  });
+  // Ticket attachments render from the full URL, so it doubles as the key.
+  res.status(201).json({ success: true, data: { key: url, url, fileName: req.file.originalname, mimeType: req.file.mimetype, size: req.file.size } });
+});
+
 // POST /sheq/reports/:id/attachments   (field name: "file")
 export const uploadReportAttachment = asyncHandler(async (req, res) => {
   if (!req.file) throw ApiError.badRequest('No file uploaded');

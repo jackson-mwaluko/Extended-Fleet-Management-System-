@@ -209,6 +209,13 @@ export const listToolboxTalks = asyncHandler(async (req, res) => {
   res.json({ success: true, data: rows });
 });
 
+export const getToolboxTalk = asyncHandler(async (req, res) => {
+  const talk = await prisma.sheqToolboxTalk.findUnique({ where: { id: req.params.id }, include: { attendance: { orderBy: { createdAt: 'asc' } } } });
+  if (!talk) throw ApiError.notFound('Toolbox talk not found');
+  if (!(await canAccessCompany(req.user, talk.companyId))) throw ApiError.forbidden('No access to this company');
+  res.json({ success: true, data: talk });
+});
+
 export const createToolboxTalk = asyncHandler(async (req, res) => {
   const companyId = await resolveWriteCompanyId(req.user, { bodyCompanyId: req.body.companyId, actingCompanyId: req.actingCompanyId, required: true });
   if (!req.body.topic) throw ApiError.badRequest('topic is required');
@@ -238,8 +245,8 @@ export const completeToolboxTalk = asyncHandler(async (req, res) => {
   const talk = await prisma.sheqToolboxTalk.findUnique({ where: { id: req.params.id } });
   if (!talk) throw ApiError.notFound('Toolbox talk not found');
   if (!(await canAccessCompany(req.user, talk.companyId))) throw ApiError.forbidden('No access to this company');
-  const updated = await prisma.sheqToolboxTalk.update({ where: { id: talk.id }, data: { status: 'COMPLETED', conductedAt: req.body.conductedAt ? new Date(req.body.conductedAt) : new Date(), summary: req.body.summary ?? talk.summary } });
+  const updated = await prisma.sheqToolboxTalk.update({ where: { id: talk.id }, data: { status: 'COMPLETED', conductedAt: req.body.conductedAt ? new Date(req.body.conductedAt) : new Date(), summary: req.body.summary ?? talk.summary, ...(Array.isArray(req.body.photoKeys) ? { photoKeys: req.body.photoKeys.slice(0, 20) } : {}) } });
   res.json({ success: true, data: updated });
 });
 
-export default { takeCase, respondCase, escalateCase, listActions, listInspectionSchedules, createInspectionSchedule, runInspectionSchedules, listToolboxTalks, createToolboxTalk, addToolboxAttendance, completeToolboxTalk };
+export default { takeCase, respondCase, escalateCase, listActions, listInspectionSchedules, createInspectionSchedule, runInspectionSchedules, listToolboxTalks, getToolboxTalk, createToolboxTalk, addToolboxAttendance, completeToolboxTalk };

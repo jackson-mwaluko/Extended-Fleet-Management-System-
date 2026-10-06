@@ -49,4 +49,26 @@ export function tallyInspection(findings) {
   return { passCount: pass, failCount: fail, naCount: na, score };
 }
 
-export default { nextAssessmentNumber, nextInspectionNumber, riskScore, riskRating, assessRisk, tallyInspection };
+const RESULTS = new Set(['PASS', 'FAIL', 'NOT_APPLICABLE']);
+const SEVERITIES = new Set(['MINOR', 'MODERATE', 'SERIOUS', 'CRITICAL']);
+
+// Checklist rows from a client → InspectionFinding create data. Unknown results
+// count as NOT_APPLICABLE so they never inflate or deflate the score.
+export function normaliseFindings(findings) {
+  return (Array.isArray(findings) ? findings : []).map((f) => ({
+    itemText: String(f?.itemText || '').trim(),
+    result: RESULTS.has(f?.result) ? f.result : 'NOT_APPLICABLE',
+    comment: f?.comment || null,
+    severity: SEVERITIES.has(f?.severity) ? f.severity : null,
+    photoKey: f?.photoKey || null,
+    responsibleUserId: f?.responsibleUserId || null,
+    dueDate: f?.dueDate ? new Date(f.dueDate) : null,
+  }));
+}
+
+// CAPA priority for an action raised from a failed finding.
+export function priorityForSeverity(severity) {
+  return { CRITICAL: 'CRITICAL', SERIOUS: 'HIGH', MODERATE: 'MEDIUM', MINOR: 'LOW' }[severity] || 'MEDIUM';
+}
+
+export default { nextAssessmentNumber, nextInspectionNumber, riskScore, riskRating, assessRisk, tallyInspection, normaliseFindings, priorityForSeverity };
