@@ -5,9 +5,9 @@ import AddIcon from '@mui/icons-material/Add';
 import Inventory2Icon from '@mui/icons-material/Inventory2Outlined';
 import SchoolIcon from '@mui/icons-material/SchoolOutlined';
 import FireExtinguisherIcon from '@mui/icons-material/FireExtinguisherOutlined';
-import VerifiedUserIcon from '@mui/icons-material/VerifiedUserOutlined';
 import { api } from '../../api/client.js';
 import { EmptyState } from '../../components/common/ui.jsx';
+import { Deck, Hero, Stat, StatusPill } from '../../components/dashboard/commandUi.jsx';
 import { useToast } from '../../context/ToastContext.jsx';
 import { pretty } from '../fleet/_shared.js';
 import { SheqFormDialog } from './_ui.jsx';
@@ -33,26 +33,6 @@ function chipSx(color) {
 const btnSx = { borderRadius: 2, textTransform: 'none', fontWeight: 700 };
 const headSx = { '& th': { fontWeight: 800, color: 'text.secondary', borderColor: (t) => alpha(t.palette.divider, 0.6) } };
 const rowSx = { '& td': { borderColor: (t) => alpha(t.palette.divider, 0.5) } };
-
-function StatCard({ label, value, icon: Icon, color = 'primary' }) {
-  return (
-    <Card sx={{
-      ...softCard, height: '100%', position: 'relative', overflow: 'hidden', transition: '.22s ease',
-      '&::before': { content: '""', position: 'absolute', insetInlineStart: 0, top: 0, bottom: 0, width: 3, bgcolor: (t) => t.palette[color].main, opacity: color === 'error' ? 1 : 0.5 },
-      '&:hover': { transform: 'translateY(-3px)', borderColor: (t) => alpha(t.palette[color].main, 0.4), boxShadow: (t) => `0 16px 32px -18px ${alpha(t.palette[color].main, 0.55)}` },
-    }}>
-      <CardContent sx={{ py: 1.6, px: 1.9, pl: 2.2, '&:last-child': { pb: 1.6 } }}>
-        <Stack direction="row" spacing={1.4} alignItems="center">
-          {Icon && <Box sx={{ width: 40, height: 40, borderRadius: 2.25, display: 'grid', placeItems: 'center', color: `${color}.main`, bgcolor: (t) => alpha(t.palette[color].main, 0.12), border: (t) => `1px solid ${alpha(t.palette[color].main, 0.16)}`, flexShrink: 0 }}><Icon fontSize="small" /></Box>}
-          <Box sx={{ minWidth: 0 }}>
-            <Typography variant="h5" fontWeight={800} lineHeight={1} letterSpacing="-0.02em" sx={{ fontVariantNumeric: 'tabular-nums' }} color={color === 'error' ? 'error.main' : 'text.primary'}>{value}</Typography>
-            <Typography variant="caption" color="text.secondary" fontWeight={700} noWrap display="block" sx={{ mt: 0.3, fontSize: 10.5, textTransform: 'uppercase', letterSpacing: '0.04em' }}>{label}</Typography>
-          </Box>
-        </Stack>
-      </CardContent>
-    </Card>
-  );
-}
 
 export default function SheqAssurance() {
   const { toast } = useToast();
@@ -110,35 +90,38 @@ export default function SheqAssurance() {
 
   const addLabel = tab === 0 ? 'PPE Stock' : tab === 1 ? 'Course' : 'Emergency Equipment';
 
-  return (
-    <Box sx={{ '@keyframes fleetopsFadeUp': { from: { opacity: 0, transform: 'translateY(10px)' }, to: { opacity: 1, transform: 'none' } }, animation: 'fleetopsFadeUp .42s ease both' }}>
-      {/* Hero */}
-      <Card sx={{
-        mb: 2.5, position: 'relative', overflow: 'hidden', borderRadius: 5, color: 'primary.contrastText',
-        background: (t) => `linear-gradient(125deg, ${t.palette.primary.main}, ${t.palette.primary.dark} 55%, ${t.palette.secondary.main})`,
-        boxShadow: (t) => `0 20px 45px -22px ${alpha(t.palette.primary.main, 0.75)}`,
-      }}>
-        <Box sx={{ position: 'absolute', top: -60, right: -30, width: 200, height: 200, borderRadius: '50%', bgcolor: (t) => alpha(t.palette.common.white, 0.14), filter: 'blur(4px)' }} />
-        <CardContent sx={{ position: 'relative', px: { xs: 2, md: 2.75 }, py: { xs: 2, md: 2.25 } }}>
-          <Stack direction={{ xs: 'column', md: 'row' }} spacing={1.75} alignItems={{ md: 'center' }} justifyContent="space-between">
-            <Stack direction="row" spacing={1.75} alignItems="center">
-              <Box sx={{ width: 48, height: 48, borderRadius: 3, display: 'grid', placeItems: 'center', bgcolor: (t) => alpha(t.palette.common.white, 0.2), backdropFilter: 'blur(6px)', flexShrink: 0 }}><VerifiedUserIcon /></Box>
-              <Box>
-                <Typography variant="h5" fontWeight={950} lineHeight={1.1} letterSpacing="-0.02em">SHEQ Assurance Centre</Typography>
-                <Typography variant="body2" sx={{ opacity: 0.88, mt: 0.25, maxWidth: 600 }}>PPE availability, workforce competency and emergency-equipment readiness in one preventive-control workspace.</Typography>
-              </Box>
-            </Stack>
-            <Button startIcon={<AddIcon />} variant="contained" disableElevation onClick={() => { setForm(tab === 0 ? { ppeType: 'HELMET', quantityOnHand: 0, reorderLevel: 5 } : tab === 1 ? { name: '', category: 'SAFETY', validityMonths: 12, mandatoryForDrivers: false } : { type: 'FIRE_EXTINGUISHER', status: 'SERVICEABLE' }); setOpen(true); }} sx={{ borderRadius: 3, fontWeight: 800, textTransform: 'none', whiteSpace: 'nowrap', bgcolor: 'common.white', color: 'primary.main', '&:hover': { bgcolor: (t) => alpha(t.palette.common.white, 0.9) } }}>Add {addLabel}</Button>
-          </Stack>
-        </CardContent>
-      </Card>
+  const pressure = stats.low + stats.expired + stats.pending + stats.emg;
+  const quiet = pressure === 0;
 
-      <Grid container spacing={2} sx={{ mb: 2.5 }}>
-        <Grid item xs={6} md={3}><StatCard label="PPE Low Stock" value={stats.low} icon={Inventory2Icon} color={stats.low ? 'warning' : 'success'} /></Grid>
-        <Grid item xs={6} md={3}><StatCard label="Training Expired" value={stats.expired} icon={SchoolIcon} color={stats.expired ? 'error' : 'success'} /></Grid>
-        <Grid item xs={6} md={3}><StatCard label="Training Pending" value={stats.pending} icon={SchoolIcon} color="info" /></Grid>
-        <Grid item xs={6} md={3}><StatCard label="Emergency Equipment Attention" value={stats.emg} icon={FireExtinguisherIcon} color={stats.emg ? 'error' : 'success'} /></Grid>
-      </Grid>
+  return (
+    <Deck label="Assurance">
+      <Hero
+        kicker="SHEQ"
+        title="Assurance"
+        lede="PPE, training, and emergency equipment."
+        status={<StatusPill label={quiet ? 'All clear' : 'Needs a look'} tone={quiet ? 'success' : 'warning'} pulse={!quiet} />}
+        onRefresh={load}
+        refreshLabel="Refresh assurance"
+        actions={(
+          <Button
+            size="small"
+            variant="contained"
+            disableElevation
+            startIcon={<AddIcon sx={{ fontSize: 16 }} />}
+            onClick={() => { setForm(tab === 0 ? { ppeType: 'HELMET', quantityOnHand: 0, reorderLevel: 5 } : tab === 1 ? { name: '', category: 'SAFETY', validityMonths: 12, mandatoryForDrivers: false } : { type: 'FIRE_EXTINGUISHER', status: 'SERVICEABLE' }); setOpen(true); }}
+            sx={{ borderRadius: 999, textTransform: 'none', fontWeight: 700, height: 32 }}
+          >
+            Add {addLabel}
+          </Button>
+        )}
+      />
+
+      <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr 1fr', lg: 'repeat(4, minmax(0, 1fr))' }, gap: 1.5, mb: 1.5 }}>
+        <Stat icon={Inventory2Icon} tone={stats.low ? 'warning' : 'info'} label="PPE low stock" value={stats.low} />
+        <Stat icon={SchoolIcon} tone={stats.expired ? 'error' : 'info'} label="Training expired" value={stats.expired} />
+        <Stat icon={SchoolIcon} tone={stats.pending ? 'warning' : 'info'} label="Training pending" value={stats.pending} />
+        <Stat icon={FireExtinguisherIcon} tone={stats.emg ? 'error' : 'info'} label="Equipment attention" value={stats.emg} />
+      </Box>
 
       <Card sx={{ ...softCard, mb: 2.5, overflow: 'hidden' }}>
         <Tabs value={tab} onChange={(_e, v) => setTab(v)} variant="scrollable" sx={{ px: 1, '& .MuiTab-root': { textTransform: 'none', fontWeight: 700, minHeight: 52 }, '& .MuiTabs-indicator': { height: 3, borderRadius: 3 } }}>
@@ -294,6 +277,6 @@ export default function SheqAssurance() {
       >
         <TextField label="Employee ID" value={assignEmployeeId} onChange={(e) => setAssignEmployeeId(e.target.value)} placeholder="Enter employee ID" />
       </SheqFormDialog>
-    </Box>
+    </Deck>
   );
 }

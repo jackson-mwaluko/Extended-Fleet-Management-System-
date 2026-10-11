@@ -1,6 +1,6 @@
 import { Box, Card, Paper, Stack, Table, TableBody, TableCell, TableContainer, TableHead, TableRow, Typography } from '@mui/material';
 import { alpha } from '@mui/material/styles';
-import { PageHero } from '../fleet/_ui.jsx';
+import { Deck, Hero } from '../../components/dashboard/commandUi.jsx';
 import { settingsPanelGrey, settingsHeaderGrey } from '../settings/_ui.jsx';
 
 export const workshopPageSx = {
@@ -40,12 +40,21 @@ export const workshopDialogTitleSx = {
   fontWeight: 850,
 };
 
-export function WorkshopShell({ title, subtitle, action, icon, compact = true, children }) {
+export function WorkshopShell({ title, subtitle, action, status, refreshing, onRefresh, refreshLabel, children }) {
   return (
-    <Box sx={workshopPageSx}>
-      <PageHero compact={compact} icon={icon} title={title} subtitle={subtitle} action={action} />
-      {children}
-    </Box>
+    <Deck label={title}>
+      <Hero
+        kicker="Workshop"
+        title={title}
+        lede={subtitle}
+        status={status}
+        actions={action}
+        refreshing={refreshing}
+        onRefresh={onRefresh}
+        refreshLabel={refreshLabel}
+      />
+      <Box sx={workshopPageSx}>{children}</Box>
+    </Deck>
   );
 }
 

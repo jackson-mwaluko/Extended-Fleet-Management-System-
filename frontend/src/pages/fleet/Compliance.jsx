@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Alert, Box, Button, Card, CardContent, Checkbox, Chip, CircularProgress, Dialog, DialogActions, DialogContent, DialogTitle,
-  Divider, FormControlLabel, Grid, IconButton, InputAdornment, LinearProgress, MenuItem, Paper, Skeleton, Stack, Switch,
+  Divider, FormControlLabel, Grid, IconButton, InputAdornment, MenuItem, Paper, Skeleton, Stack, Switch,
   Table, TableBody, TableCell, TableContainer, TableHead, TableRow, TextField, Tooltip, Typography,
 } from '@mui/material';
 import AddIcon from '@mui/icons-material/Add';
@@ -30,7 +30,6 @@ import WarningAmberIcon from '@mui/icons-material/WarningAmberOutlined';
 import ScheduleIcon from '@mui/icons-material/ScheduleOutlined';
 import HistoryIcon from '@mui/icons-material/HistoryOutlined';
 import DeleteOutlineIcon from '@mui/icons-material/DeleteOutlineOutlined';
-import ShieldMoonIcon from '@mui/icons-material/GppGoodOutlined';
 import { alpha, useTheme } from '@mui/material/styles';
 import { ResponsiveContainer, PieChart, Pie, Cell, Tooltip as ChartTooltip, BarChart, Bar, XAxis, YAxis, CartesianGrid } from 'recharts';
 import { useNavigate } from 'react-router-dom';
@@ -45,7 +44,7 @@ import { useFleetPermissions } from '../../utils/fleetPermissions.js';
 import { blobErrorMessage, downloadBlob } from '../../utils/downloadBlob.js';
 import { pretty } from './_shared.js';
 import { Deck, Glass, Hero, Ring, Stat, StatusPill } from '../../components/dashboard/commandUi.jsx';
-import { pageSx, PageHero } from './_ui.jsx';
+import { pageSx } from './_ui.jsx';
 
 const VIEW_META = {
   dashboard: ['Fleet Compliance Dashboard', 'Live readiness, expiry risk, verification and dispatch exposure across trucks, trailers and drivers.'],
@@ -70,8 +69,6 @@ const actionColor = (priority) => priority === 'CRITICAL' ? 'error' : priority =
 const pieColors = ['#22c55e','#f59e0b','#ef4444','#3b82f6','#a855f7','#64748b'];
 const cardMotion = { transition: 'box-shadow .2s ease, border-color .2s ease' };
 const REGISTER_VIEWS = new Set(['trucks', 'trailers', 'drivers', 'documents']);
-const COMPACT_HERO_VIEWS = new Set([...REGISTER_VIEWS, 'import', 'types', 'policy']);
-const ADD_RECORD_VIEWS = new Set(['trucks', 'trailers', 'drivers', 'documents']);
 const IMPORT_CHANNELS = [
   { ownerType: 'VEHICLE', icon: LocalShippingIcon, tone: 'primary' },
   { ownerType: 'TRAILER', icon: RvHookupIcon, tone: 'secondary' },
@@ -935,8 +932,6 @@ export default function Compliance({ view = 'dashboard' }) {
   const registerOwner = { trucks: 'VEHICLE', trailers: 'TRAILER', drivers: 'DRIVER', documents: 'VEHICLE' }[activeView];
 
   return <Box sx={{ ...pageSx, animation:'fleetopsFadeUp .28s ease'}}>
-    {!['dashboard','dispatch','types','policy'].includes(activeView)&&!REGISTER_VIEWS.has(activeView)&&<PageHero title={title[0]} subtitle={COMPACT_HERO_VIEWS.has(activeView)?undefined:title[1]} compact={COMPACT_HERO_VIEWS.has(activeView)} icon={ShieldMoonIcon} action={<Stack direction="row" spacing={1}>{canManage&&ADD_RECORD_VIEWS.has(activeView)&&<Button variant="contained" startIcon={<AddIcon/>} onClick={()=>beginDocument()}>Add record</Button>}<Tooltip title="Refresh"><IconButton aria-label="Refresh compliance command" onClick={load}><RefreshIcon/></IconButton></Tooltip></Stack>}/>}
-    {loading&&!['dashboard','dispatch','types','policy'].includes(activeView)&&!REGISTER_VIEWS.has(activeView)&&<LinearProgress sx={{mb:1.5,borderRadius:99}}/>}
     {activeView!=='dashboard'&&!REGISTER_VIEWS.has(activeView)&&dashboard?.needsCompany && (
       <Alert severity="info" sx={{ mb: 1.5 }} action={<Button color="inherit" size="small" onClick={() => nav('/companies')}>Open Companies</Button>}>
         No company is registered yet. Add a company under Administration → Companies before using Fleet. This message stays inside the system — it is not a login error.
@@ -972,7 +967,18 @@ export default function Compliance({ view = 'dashboard' }) {
       </Deck>
     )}
 
-    {activeView==='actions'&&<Stack spacing={1.6}>
+    {activeView==='actions'&&(
+    <Deck label="Action desk">
+      <Hero
+        kicker="Compliance"
+        title="Action desk"
+        lede={title[1]}
+        status={!loading && <StatusPill label={renewalDesk.length ? 'Needs a look' : 'All clear'} tone={renewalDesk.length ? 'warning' : 'success'} pulse={renewalDesk.length > 0} />}
+        refreshing={loading}
+        onRefresh={load}
+        refreshLabel="Refresh action desk"
+      />
+      <Stack spacing={1.6}>
       <Alert severity="info" variant="outlined">Fleet Management only surfaces renewal and verification exceptions that require action. When there is nothing to do, this desk stays quiet.</Alert>
       {renewalDesk.length>0&&<Stack direction="row" spacing={.8} flexWrap="wrap" useFlexGap alignItems="center">
         {['CRITICAL','HIGH','MEDIUM','LOW'].map(p=>{const count=renewalDesk.filter(a=>a.priority===p).length;return count?<Chip key={p} size="small" color={actionColor(p)} variant={['CRITICAL','HIGH'].includes(p)?'filled':'outlined'} label={`${count} ${pretty(p)}`}/>:null;})}
@@ -993,7 +999,9 @@ export default function Compliance({ view = 'dashboard' }) {
           </Stack>
         </Stack>
       </Paper>;})}</Stack>:<Card sx={{borderRadius:3}}><CardContent sx={{textAlign:'center',py:6}}><Box sx={{width:64,height:64,mx:'auto',mb:1.4,borderRadius:'50%',display:'grid',placeItems:'center',bgcolor:t=>alpha(t.palette.success.main,t.palette.mode==='light'?.12:.18),color:'success.main'}}><CheckCircleIcon sx={{fontSize:32}}/></Box><Typography fontWeight={900}>All clear</Typography><Typography variant="body2" color="text.secondary">No open Compliance actions. Fleet Management is intentionally quiet.</Typography></CardContent></Card>}
-    </Stack>}
+      </Stack>
+    </Deck>
+    )}
 
     {activeView==='dispatch'&&(
       <Deck label="Dispatch readiness">
@@ -1047,7 +1055,20 @@ export default function Compliance({ view = 'dashboard' }) {
       </Deck>
     )}
 
-    {activeView==='import'&&<Grid container spacing={1.5}>{IMPORT_CHANNELS.map(({ ownerType, icon, tone })=><Grid item xs={12} md={4} key={ownerType}><ComplianceImportCard ownerType={ownerType} icon={icon} tone={tone} reqCount={reqFor(ownerType).length} onDone={load} toast={toast}/></Grid>)}</Grid>}
+    {activeView==='import'&&(
+      <Deck label="Bulk import">
+        <Hero
+          kicker="Compliance"
+          title="Bulk import"
+          lede={title[1]}
+          status={<StatusPill label="Ready" tone="info" />}
+          refreshing={loading}
+          onRefresh={load}
+          refreshLabel="Refresh import"
+        />
+        <Grid container spacing={1.5}>{IMPORT_CHANNELS.map(({ ownerType, icon, tone })=><Grid item xs={12} md={4} key={ownerType}><ComplianceImportCard ownerType={ownerType} icon={icon} tone={tone} reqCount={reqFor(ownerType).length} onDone={load} toast={toast}/></Grid>)}</Grid>
+      </Deck>
+    )}
 
     {activeView==='types'&&canManage&&(
       <Deck label="Types">

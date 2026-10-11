@@ -4,13 +4,13 @@ import {
   Dialog, DialogTitle, DialogContent, DialogActions,
   Table, TableHead, TableRow, TableCell, TableBody, TableContainer,
 } from '@mui/material';
-import GavelIcon from '@mui/icons-material/GavelOutlined';
 import { api } from '../../api/client.js';
 import { useToast } from '../../context/ToastContext.jsx';
 import { useFleetPermissions } from '../../utils/fleetPermissions.js';
 import { pretty } from './_shared.js';
-import { pageSx, PageHero } from './_ui.jsx';
-import { SettingsSection, settingsTableSx, settingsPanelGrey } from '../settings/_ui.jsx';
+import { pageSx } from './_ui.jsx';
+import { Deck, Glass, Hero, StatusPill } from '../../components/dashboard/commandUi.jsx';
+import { settingsTableSx, settingsPanelGrey } from '../settings/_ui.jsx';
 
 const sevColor = (s) => ({ MINOR: 'default', MODERATE: 'info', SERIOUS: 'warning', CRITICAL: 'error' }[s] || 'default');
 
@@ -65,23 +65,28 @@ export default function ComplianceInsuranceReview() {
     );
   }
 
+  const quiet = !loading && rows.length === 0;
+
   return (
-    <Box sx={pageSx}>
-      <PageHero
-        icon={GavelIcon}
-        title="Compliance insurance review"
-        subtitle="Cases SHEQ approved for Workshop, waiting on a decision: is this repair covered by insurance or the company?"
+    <Deck label="Insurance review">
+      <Hero
+        kicker="Compliance"
+        title="Insurance review"
+        lede="Cases waiting on a decision: insurance cover or a company repair."
+        status={!loading && <StatusPill label={quiet ? 'All clear' : 'Needs a look'} tone={quiet ? 'success' : 'warning'} pulse={!quiet} />}
+        refreshing={loading}
+        onRefresh={load}
+        refreshLabel="Refresh insurance review"
       />
-      <SettingsSection
-        title="Pending decisions"
-        icon={GavelIcon}
-        action={<Chip size="small" label={`${rows.length} pending`} color={rows.length ? 'warning' : 'default'} variant="outlined" />}
-        dense
-      >
+      <Glass sx={{ overflow: 'hidden' }}>
+        <Stack direction="row" justifyContent="space-between" alignItems="center" sx={{ px: 2, py: 1.4 }}>
+          <Typography fontWeight={800}>Pending decisions</Typography>
+          <Chip size="small" label={`${rows.length} pending`} color={rows.length ? 'warning' : 'default'} variant="outlined" />
+        </Stack>
         {loading ? (
-          <Alert severity="info" sx={{ borderRadius: 2.5 }}>Loading…</Alert>
+          <Alert severity="info" sx={{ m: 2, borderRadius: 2.5 }}>Loading…</Alert>
         ) : !rows.length ? (
-          <Alert severity="success" sx={{ borderRadius: 2.5 }}>No cases are waiting on a Compliance decision.</Alert>
+          <Typography variant="body2" color="text.secondary" sx={{ px: 2, pb: 2.5 }}>No cases are waiting on a compliance decision.</Typography>
         ) : (
           <TableContainer sx={{ borderRadius: 2, border: 1, borderColor: 'divider', bgcolor: (t) => settingsPanelGrey(t) }}>
             <Table size="small" sx={settingsTableSx}>
@@ -115,7 +120,7 @@ export default function ComplianceInsuranceReview() {
             </Table>
           </TableContainer>
         )}
-      </SettingsSection>
+      </Glass>
 
       <Dialog open={!!decideRow} onClose={() => setDecideRow(null)} fullWidth maxWidth="sm">
         <DialogTitle>Cost responsibility · {decideRow?.reportNumber}</DialogTitle>
@@ -140,6 +145,6 @@ export default function ComplianceInsuranceReview() {
           <Button variant="contained" disabled={saving} onClick={submitDecision}>{saving ? 'Saving…' : 'Confirm & send to Workshop'}</Button>
         </DialogActions>
       </Dialog>
-    </Box>
+    </Deck>
   );
 }

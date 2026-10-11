@@ -11,6 +11,7 @@ import OpenInNewIcon from '@mui/icons-material/OpenInNewOutlined';
 import ReplyIcon from '@mui/icons-material/ReplyOutlined';
 import TrendingUpIcon from '@mui/icons-material/TrendingUpOutlined';
 import { softCard, tooltipStyle as fleetTooltipStyle } from '../fleet/_ui.jsx';
+import { Deck, Hero } from '../../components/dashboard/commandUi.jsx';
 import { pretty } from '../fleet/_shared.js';
 import { INVESTIGATION_STEPS, investigationStepLabel, investigationUiStatus } from './investigationWorkflow.js';
 import { settingsPanelGrey, settingsHeaderGrey } from '../settings/_ui.jsx';
@@ -125,12 +126,21 @@ export function sheqChipSx(color = 'default') {
   return { ...base, bgcolor: (t) => alpha(t.palette[color].main, t.palette.mode === 'light' ? 0.12 : 0.2), color: `${color}.main`, border: '1px solid', borderColor: (t) => alpha(t.palette[color].main, 0.24) };
 }
 
-export function SheqShell({ title, subtitle, action, icon, compact = true, children }) {
+export function SheqShell({ title, subtitle, action, status, refreshing, onRefresh, refreshLabel, children }) {
   return (
-    <Box sx={sheqPageSx}>
-      <SheqPageHeader icon={icon} title={title} subtitle={subtitle} action={action} />
-      {children}
-    </Box>
+    <Deck label={title}>
+      <Hero
+        kicker="SHEQ"
+        title={title}
+        lede={subtitle}
+        status={status}
+        actions={action}
+        refreshing={refreshing}
+        onRefresh={onRefresh}
+        refreshLabel={refreshLabel}
+      />
+      <Box sx={sheqPageSx}>{children}</Box>
+    </Deck>
   );
 }
 

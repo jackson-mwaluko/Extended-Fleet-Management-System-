@@ -11,7 +11,7 @@ import QueryStatsIcon from '@mui/icons-material/QueryStatsOutlined';
 import SearchIcon from '@mui/icons-material/Search';
 import { BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, CartesianGrid } from 'recharts';
 import { api } from '../../api/client.js';
-import { MetricCard } from '../../components/common/ui.jsx';
+import { Stat, StatusPill } from '../../components/dashboard/commandUi.jsx';
 import { useToast } from '../../context/ToastContext.jsx';
 import { pretty } from '../fleet/_shared.js';
 import { WorkshopShell, WorkshopSection, WorkshopRegisterTable, workshopDialogTitleSx } from './_ui.jsx';
@@ -48,22 +48,20 @@ export default function WorkshopAnalytics() {
   );
 
   const k = data?.kpis || {};
-  const cards = [
-    { label: 'Open Jobs', value: k.openJobs, icon: PendingActionsIcon, color: 'warning', sub: `${k.totalJobs || 0} total`, status: k.openJobs > 0 ? 'warning' : 'healthy' },
-    { label: 'Released', value: k.releasedJobs, icon: BuildIcon, color: 'success' },
-    { label: 'Mean Repair Time', value: hoursLabel(k.mttrHours), icon: TimerIcon, color: 'info' },
-    { label: 'Cost This Month', value: money(k.costThisMonth), icon: PaidIcon, color: 'primary', sub: `${money(k.totalCost)} all-time` },
-  ];
+  const openJobs = Number(k.openJobs || 0);
 
   return (
     <WorkshopShell
-      icon={QueryStatsIcon}
-      title="Workshop Analytics"
+      title="Workshop analytics"
       subtitle="Cost and repair performance."
+      status={<StatusPill label={openJobs ? 'Needs a look' : 'All clear'} tone={openJobs ? 'warning' : 'success'} pulse={openJobs > 0} />}
     >
-      <Grid container spacing={2} sx={{ mb: 2.5 }}>
-        {cards.map((c) => <Grid item xs={6} md={3} key={c.label}><MetricCard {...c} updatedAt={data?.generatedAt} /></Grid>)}
-      </Grid>
+      <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr 1fr', lg: 'repeat(4, minmax(0, 1fr))' }, gap: 1.5, mb: 1.5 }}>
+        <Stat icon={PendingActionsIcon} tone={openJobs ? 'warning' : 'info'} label="Open jobs" value={openJobs} />
+        <Stat icon={BuildIcon} tone="info" label="Released" value={k.releasedJobs ?? 0} />
+        <Stat icon={TimerIcon} tone="info" label="Mean repair time" value={hoursLabel(k.mttrHours)} />
+        <Stat icon={PaidIcon} tone="info" label="Cost this month" value={money(k.costThisMonth)} />
+      </Box>
 
       <Grid container spacing={2.5}>
         <Grid item xs={12} md={5}>

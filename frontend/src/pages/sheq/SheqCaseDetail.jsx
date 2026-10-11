@@ -5,7 +5,6 @@ import {
   FormControlLabel, Grid, MenuItem, Stack, TextField, Typography,
 } from '@mui/material';
 import { alpha } from '@mui/material/styles';
-import ArrowBackIcon from '@mui/icons-material/ArrowBack';
 import LocalShippingIcon from '@mui/icons-material/LocalShippingOutlined';
 import PersonIcon from '@mui/icons-material/PersonOutline';
 import TimelineIcon from '@mui/icons-material/TimelineOutlined';
@@ -18,7 +17,8 @@ import TaskIcon from '@mui/icons-material/TaskAltOutlined';
 import PhotoLibraryIcon from '@mui/icons-material/PhotoLibraryOutlined';
 import HistoryIcon from '@mui/icons-material/HistoryOutlined';
 import { api } from '../../api/client.js';
-import { PageHeader, SummaryRow } from '../../components/common/ui.jsx';
+import { SummaryRow } from '../../components/common/ui.jsx';
+import { Deck, Hero } from '../../components/dashboard/commandUi.jsx';
 import OperationalThread from '../../components/operations/OperationalThread.jsx';
 import { useToast } from '../../context/ToastContext.jsx';
 import { pretty } from '../fleet/_shared.js';
@@ -179,26 +179,37 @@ export default function SheqCaseDetail() {
     { key: 6, label: 'Timeline', icon: HistoryIcon },
   ], [responses.length, caseData?.actions?.length, report?.attachments?.length, emergencyPhotos.length]);
   const memberName = (userId) => { const u=(caseData?.memberDirectory||[]).find(x=>x.id===userId); return u ? `${u.firstName} ${u.lastName}` : userId; };
-  if (loading || !report) return <Box><PageHeader title="SHEQ Case" subtitle="Loading operational case…" /></Box>;
+  if (loading || !report) {
+    return (
+      <Deck label="SHEQ case">
+        <Hero kicker="SHEQ" title="SHEQ case" lede="Loading this case." />
+      </Deck>
+    );
+  }
 
-  return <Box>
-    <Button size="small" startIcon={<ArrowBackIcon />} onClick={() => navigate('/sheq/desk')} sx={{ mb: 1 }}>Back to SHEQ Desk</Button>
-    <PageHeader title={caseTitle} action={
-      <SheqCaseActionMenu
-        label="Case actions"
-        size="medium"
-        status={report.status}
-        severity={report.severity}
-        showTake={!report.assignedToId}
-        showAssign
-        showEscalate
-        onTake={doTake}
-        onAssign={() => setAssignOpen(true)}
-        onEscalate={() => setEscalateOpen(true)}
-        onRespond={() => setRespondOpen(true)}
-        showOpen={false}
-      />
-    } />
+  return <Deck label="SHEQ case">
+    <Hero
+      kicker="SHEQ"
+      title={caseTitle}
+      lede={report.reportNumber}
+      actions={(
+        <SheqCaseActionMenu
+          label="Case actions"
+          size="medium"
+          status={report.status}
+          severity={report.severity}
+          showTake={!report.assignedToId}
+          showAssign
+          showEscalate
+          onTake={doTake}
+          onAssign={() => setAssignOpen(true)}
+          onEscalate={() => setEscalateOpen(true)}
+          onRespond={() => setRespondOpen(true)}
+          showOpen={false}
+        />
+      )}
+      links={[{ label: 'SHEQ desk', onClick: () => navigate('/sheq/desk') }]}
+    />
     <Card sx={{ mb: 2 }}><CardContent><Grid container spacing={2}>
       <Grid item xs={12} md={8}>
         <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap sx={{ mb: 1.25 }}>
@@ -387,5 +398,5 @@ export default function SheqCaseDetail() {
     >
       <TextField size="small" multiline minRows={4} fullWidth label={editInvOpen?.label || 'Details'} value={invEditValue} onChange={(e) => setInvEditValue(e.target.value)} />
     </SheqFormDialog>
-  </Box>;
+  </Deck>;
 }

@@ -5,6 +5,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { buildTheme } from '../theme/theme.js';
 import ExecutiveDashboard from './ExecutiveDashboard.jsx';
 import CfoDashboard from './CfoDashboard.jsx';
+import OpsManagerDashboard from './OpsManagerDashboard.jsx';
 
 const auth = vi.hoisted(() => ({
   user: { role: 'GCEO', firstName: 'Amina' },
@@ -16,7 +17,7 @@ const apiData = vi.hoisted(() => ({
 
 vi.mock('../api/useApiData.js', () => ({ useApiData: () => apiData }));
 vi.mock('../api/client.js', () => ({ api: { get: vi.fn(() => new Promise(() => {})) }, setActingCompany: vi.fn() }));
-vi.mock('../utils/prefetchRoute.js', () => ({ prefetchRoute: vi.fn() }));
+vi.mock('../utils/prefetchRoute.js', () => ({ prefetchRoute: vi.fn(), MORNING_BRIEF_PARAMS: { touch: 0 } }));
 vi.mock('../components/dashboard/RolePanels.jsx', () => ({ default: () => <div>Personal desk</div> }));
 vi.mock('../utils/navigationExperience.js', () => ({
   useNavigationExperience: () => ({
@@ -129,5 +130,26 @@ describe('leadership command dashboards', () => {
     expect(screen.getByText('Where the money goes')).toBeInTheDocument();
     expect(screen.getByText('SIXC')).toBeInTheDocument();
     expect(screen.getByText('Personal desk')).toBeInTheDocument();
+  });
+
+  it('gives transport and operations managers a compact command home', () => {
+    apiData.data = {
+      headline: { fleet: 12, onTrip: 4, ready: 6, workshopHold: 0, complianceHold: 1, sheqHold: 0, driverHold: 0 },
+      pulse: { deliveriesToday: 3, borderDelays: 0, criticalExceptions: 0, fuelExceptions: 0, workshopReleases: 1, documents30: 2, changed24h: 0 },
+      summary: { needsAction: 2, blockedByMyDepartment: 0, comingNext: 1, changedSinceYesterday: 0, quiet: false },
+    };
+    auth.user = { role: 'TRANSPORT_MANAGER', firstName: 'Juma' };
+    const { unmount } = show(<OpsManagerDashboard />);
+    expect(screen.getByRole('heading', { name: 'Transport' })).toBeInTheDocument();
+    expect(screen.getByText(/Good (morning|afternoon|evening), Juma/)).toBeInTheDocument();
+    expect(screen.getByText('Needs you')).toBeInTheDocument();
+    expect(screen.getByText('Department blockers')).toBeInTheDocument();
+    expect(screen.getByText('Personal desk')).toBeInTheDocument();
+    unmount();
+
+    auth.user = { role: 'OPERATIONS_MANAGER', firstName: 'Amina' };
+    show(<OpsManagerDashboard />);
+    expect(screen.getByRole('heading', { name: 'Operations' })).toBeInTheDocument();
+    expect(screen.getByText(/Good (morning|afternoon|evening), Amina/)).toBeInTheDocument();
   });
 });
