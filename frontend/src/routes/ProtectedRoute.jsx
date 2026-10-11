@@ -5,10 +5,11 @@ import { usePermissions } from '../utils/permissions.js';
 import AccessDenied from '../navigation/AccessDenied.jsx';
 import PageLoadError from '../navigation/PageLoadError.jsx';
 import { NAV } from '../components/layout/navConfig.js';
+import { flattenNavItems } from '../components/layout/navItems.js';
 import { canOpenNavItem } from '../utils/navAccess.js';
 import { useFleetPermissions } from '../utils/fleetPermissions.js';
 
-const NAV_ITEMS = NAV.flatMap((entry) => entry.group ? entry.children.flatMap((section) => section.items) : entry.items);
+const NAV_ITEMS = flattenNavItems(NAV.flatMap((entry) => entry.group ? entry.children.flatMap((section) => section.items) : entry.items));
 
 export default function ProtectedRoute({ children, minRole, permission, anyPermission }) {
   const { user, loading, hasRole } = useAuth();

@@ -30,6 +30,7 @@ import ArrowUpwardRoundedIcon from '@mui/icons-material/ArrowUpwardRounded';
 import ArrowDownwardRoundedIcon from '@mui/icons-material/ArrowDownwardRounded';
 import TuneRoundedIcon from '@mui/icons-material/TuneRounded';
 import { useFleetPermissions } from '../utils/fleetPermissions.js';
+import { Deck, Glass } from '../components/dashboard/commandUi.jsx';
 import { BuilderChart, BuilderControls, CHART_KINDS, DEFAULT_CONFIG, builderRows, builderTitle, normalizeConfig } from './financials/ChartBuilder.jsx';
 import { useApiData } from '../api/useApiData.js';
 import { useAuth } from '../context/AuthContext.jsx';
@@ -118,7 +119,7 @@ function usePalette() {
 /* ------------------------------ shared pieces ------------------------------ */
 
 function Surface({ children, sx }) {
-  return <Card sx={{ height: '100%', borderRadius: 4, boxShadow: 'none', border: (t) => `1px solid ${alpha(t.palette.text.primary, 0.08)}`, ...sx }}>{children}</Card>;
+  return <Card sx={{ height: '100%', borderRadius: '22px', boxShadow: 'none', border: (t) => `1px solid ${alpha(t.palette.text.primary, 0.08)}`, ...sx }}>{children}</Card>;
 }
 
 function Legend({ items }) {
@@ -193,14 +194,16 @@ function Delta({ value, goodWhenUp = true }) {
   );
 }
 
-function Kpi({ label, value, sub, accent }) {
+function Kpi({ label, currency, amount, sub, tone }) {
   return (
-    <Surface sx={{ position: 'relative', overflow: 'hidden', borderRadius: 3 }}>
-      <Box sx={{ position: 'absolute', top: 0, left: 0, right: 0, height: 3, bgcolor: accent }} />
-      <CardContent sx={{ p: 1.75, '&:last-child': { pb: 1.75 } }}>
-        <Typography variant="caption" fontWeight={800} color="text.secondary" sx={{ letterSpacing: 0.5, textTransform: 'uppercase' }}>{label}</Typography>
-        <Typography variant="h5" sx={{ fontWeight: 800, mt: 0.35, lineHeight: 1.2, fontVariantNumeric: 'tabular-nums' }}>{value}</Typography>
-        <Box sx={{ mt: 0.5 }}>{sub}</Box>
+    <Surface sx={{ overflow: 'hidden' }}>
+      <CardContent sx={{ p: 2.15, '&:last-child': { pb: 2.15 } }}>
+        <Typography sx={{ fontSize: 12.5, fontWeight: 700, color: 'text.secondary' }}>{label}</Typography>
+        <Stack direction="row" alignItems="baseline" spacing={0.7} sx={{ mt: 1.15 }}>
+          {currency && <Typography variant="caption" sx={{ fontWeight: 700, color: 'text.secondary' }}>{currency}</Typography>}
+          <Typography variant="h5" sx={{ fontWeight: 700, letterSpacing: '-0.04em', lineHeight: 1, fontVariantNumeric: 'tabular-nums', color: tone || 'text.primary' }}>{amount}</Typography>
+        </Stack>
+        <Box sx={{ mt: 1.15, minHeight: 18 }}>{sub}</Box>
       </CardContent>
     </Surface>
   );
@@ -675,53 +678,55 @@ export default function Financials() {
       title: 'Company comparison', subtitle: `${months}-month revenue and cost by company · ${currency}`,
       legend: type === 'pie' ? companies.slice(0, 7).map((c, i) => [c.name, P.cat[i]]) : [['Revenue', P.revenue], ['Operating cost', P.cost]],
       chart: <CompaniesChart rows={companies} type={type} currency={currency} P={P} />,
-      table: <DataTable columns={[{ key: 'name', label: 'Company' }, { key: 'revenue', label: 'Revenue', align: 'right', render: (r) => full(r.revenue) }, { key: 'cost', label: 'Cost', align: 'right', render: (r) => full(r.cost) }, { key: 'result', label: 'Result', align: 'right', render: (r) => full(r.result), sx: (r) => ({ color: r.result >= 0 ? 'success.main' : 'error.main', fontWeight: 700 }) }, { key: 'marginPercent', label: 'Margin', align: 'right', render: (r) => `${r.marginPercent}%` }]} rows={companies} />,
+      table: <DataTable columns={[{ key: 'name', label: 'Company' }, { key: 'revenue', label: 'Revenue', align: 'right', render: (r) => full(r.revenue) }, { key: 'cost', label: 'Cost', align: 'right', render: (r) => full(r.cost) }, { key: 'result', label: 'Result', align: 'right', render: (r) => full(r.result), sx: (r) => ({ color: r.result > 0 ? 'success.main' : r.result < 0 ? 'error.main' : 'text.primary', fontWeight: 700 }) }, { key: 'marginPercent', label: 'Margin', align: 'right', render: (r) => `${r.marginPercent}%` }]} rows={companies} />,
     };
   })();
 
+  const resultTone = totals.result > 0 ? 'success.main' : totals.result < 0 ? 'error.main' : 'text.primary';
+
   return (
-    <Box>
-      {/* Compact page header */}
-      <Card sx={{ mb: 2, border: 0, borderRadius: 3, color: 'primary.contrastText', overflow: 'hidden',
-        background: (t) => `linear-gradient(110deg, ${t.palette.primary.dark}, ${t.palette.primary.main})` }}>
-        <CardContent sx={{ p: { xs: 2, md: 2.25 }, '&:last-child': { pb: { xs: 2, md: 2.25 } } }}>
-          <Stack direction={{ xs: 'column', lg: 'row' }} spacing={{ xs: 1.5, lg: 2 }} justifyContent="space-between" alignItems={{ lg: 'center' }}>
-            <Box sx={{ minWidth: 0 }}>
-              <Stack direction="row" spacing={1} alignItems="center" useFlexGap flexWrap="wrap">
-                <Typography component="h1" variant="h5" sx={{ fontWeight: 800, letterSpacing: '-0.02em' }}>Financials</Typography>
-                {data?.scope && <Chip size="small" icon={<ApartmentRoundedIcon sx={{ color: 'inherit !important' }} />} label={data.scope.label} sx={{ bgcolor: 'rgba(255,255,255,.16)', color: 'inherit', fontWeight: 700 }} />}
+    <Deck label="Financials">
+      <Glass sx={{ mb: 1.5 }}>
+        <Box sx={{ p: { xs: 1.6, md: 2 } }}>
+          <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.25} justifyContent="space-between" alignItems={{ sm: 'center' }}>
+            <Box sx={{ minWidth: 0, maxWidth: 720 }}>
+              <Typography sx={{ fontSize: 11, fontWeight: 700, letterSpacing: '0.12em', textTransform: 'uppercase', color: 'text.secondary' }}>Finance</Typography>
+              <Stack direction="row" spacing={1} alignItems="center" useFlexGap flexWrap="wrap" sx={{ mt: 0.25 }}>
+                <Typography component="h1" variant="h5" sx={{ fontWeight: 700, letterSpacing: '-0.035em', lineHeight: 1.12 }}>Financials</Typography>
+                {data?.scope && <Chip size="small" icon={<ApartmentRoundedIcon />} label={data.scope.label} sx={{ fontWeight: 700, borderRadius: 999 }} />}
               </Stack>
-              <Typography variant="body2" sx={{ opacity: 0.9, mt: 0.25 }}>Revenue, costs and what comes next{user?.firstName ? `, ${user.firstName}` : ''}.</Typography>
+              <Typography sx={{ mt: 0.35, fontSize: 13, color: 'text.secondary', lineHeight: 1.4 }}>Revenue, costs and what comes next{user?.firstName ? `, ${user.firstName}` : ''}.</Typography>
             </Box>
             <Stack direction="row" spacing={0.75} alignItems="center" useFlexGap flexWrap="wrap">
               <ToggleButtonGroup size="small" exclusive value={months} onChange={(_, v) => v && setMonths(v)} aria-label="Period"
-                sx={{ bgcolor: 'rgba(255,255,255,.14)', borderRadius: 2, '& .MuiToggleButton-root': { color: 'inherit', border: 0, px: 1.25, py: 0.5, fontWeight: 700, '&.Mui-selected': { bgcolor: 'rgba(255,255,255,.95)', color: 'primary.main' } } }}>
+                sx={{ bgcolor: (t) => alpha(t.palette.text.primary, 0.04), borderRadius: 999, '& .MuiToggleButton-root': { border: 0, borderRadius: '999px !important', px: 1.35, py: 0.45, fontWeight: 700, '&.Mui-selected': { bgcolor: 'primary.main', color: 'primary.contrastText', '&:hover': { bgcolor: 'primary.main' } } } }}>
                 {[6, 12, 24].map((m) => <ToggleButton key={m} value={m}>{m}M</ToggleButton>)}
               </ToggleButtonGroup>
-              {canExport && <Tooltip title="Download CSV"><span><IconButton size="small" disabled={!hasData} onClick={downloadCsv} sx={{ color: 'inherit', bgcolor: 'rgba(255,255,255,.14)' }}><DownloadRoundedIcon fontSize="small" /></IconButton></span></Tooltip>}
+              {canExport && <Tooltip title="Download CSV"><span><IconButton size="small" aria-label="Download CSV" disabled={!hasData} onClick={downloadCsv} sx={{ border: 1, borderColor: 'divider' }}><DownloadRoundedIcon fontSize="small" /></IconButton></span></Tooltip>}
               <Tooltip title={data?.generatedAt ? `Updated ${new Date(data.generatedAt).toLocaleTimeString()}` : 'Refresh'}><span>
-                <IconButton size="small" disabled={refreshing} onClick={() => refresh({ fresh: 1 })} sx={{ color: 'inherit', bgcolor: 'rgba(255,255,255,.14)' }}>
+                <IconButton size="small" aria-label="Refresh financials" disabled={refreshing} onClick={() => refresh({ fresh: 1 })} sx={{ border: 1, borderColor: 'divider' }}>
                   <RefreshRoundedIcon fontSize="small" sx={{ animation: refreshing ? 'fin-spin 1s linear infinite' : 'none', '@keyframes fin-spin': { to: { transform: 'rotate(360deg)' } } }} />
                 </IconButton>
               </span></Tooltip>
             </Stack>
           </Stack>
-        </CardContent>
-      </Card>
+        </Box>
+      </Glass>
 
       {error && !data && <Alert severity="error" sx={{ mb: 2, borderRadius: 3 }} action={<Button onClick={() => refresh()}>Retry</Button>}>{error}</Alert>}
 
-      {/* KPI summary */}
-      <Grid container spacing={1.5} sx={{ mb: 2 }}>
+      <Grid container spacing={1.75} sx={{ mb: 2 }}>
         {[
-          { label: 'Revenue', value: `${currency} ${compact(totals.revenue)}`, accent: P.revenue, sub: <Stack direction="row" spacing={0.75} alignItems="center"><Delta value={last && prev ? pctChange(last.revenue, prev.revenue) : null} /><Typography variant="caption" color="text.secondary">last month</Typography></Stack> },
-          { label: 'Operating cost', value: `${currency} ${compact(totals.cost)}`, accent: P.cost, sub: <Stack direction="row" spacing={0.75} alignItems="center"><Delta value={last && prev ? pctChange(last.cost, prev.cost) : null} goodWhenUp={false} /><Typography variant="caption" color="text.secondary">last month</Typography></Stack> },
-          { label: 'Operating result', value: `${currency} ${compact(totals.result)}`, accent: totals.result >= 0 ? P.t.palette.success.main : P.t.palette.error.main, sub: <Chip size="small" label={`${totals.margin.toFixed(1)}% margin · ${totals.result >= 0 ? 'profit' : 'loss'}`} color={totals.result >= 0 ? 'success' : 'error'} variant="outlined" sx={{ height: 22, fontWeight: 700 }} /> },
-          { label: 'Avg per month', value: `${currency} ${compact(totals.avgRevenue)}`, accent: P.cat[6], sub: <Typography variant="caption" color="text.secondary">revenue · {series.reduce((t, r) => t + r.trips, 0).toLocaleString()} trips</Typography> },
-          { label: 'Next month (forecast)', value: forecast.revenue[0] ? `${currency} ${compact(forecast.revenue[0].value)}` : '—', accent: P.cat[2], sub: forecast.revenue[0] ? <Typography variant="caption" color="text.secondary">revenue · range {compact(forecast.revenue[0].low)}–{compact(forecast.revenue[0].high)}</Typography> : <Typography variant="caption" color="text.secondary">needs 3+ months</Typography> },
+          { label: 'Revenue', currency, amount: compact(totals.revenue), sub: <Stack direction="row" spacing={0.75} alignItems="center"><Delta value={last && prev ? pctChange(last.revenue, prev.revenue) : null} /><Typography variant="caption" color="text.secondary">last month</Typography></Stack> },
+          { label: 'Operating cost', currency, amount: compact(totals.cost), sub: <Stack direction="row" spacing={0.75} alignItems="center"><Delta value={last && prev ? pctChange(last.cost, prev.cost) : null} goodWhenUp={false} /><Typography variant="caption" color="text.secondary">last month</Typography></Stack> },
+          { label: 'Operating result', currency, amount: compact(totals.result), tone: resultTone, sub: totals.result === 0
+            ? <Typography variant="caption" color="text.secondary">{totals.margin.toFixed(1)}% margin</Typography>
+            : <Chip size="small" label={`${totals.margin.toFixed(1)}% margin · ${totals.result > 0 ? 'profit' : 'loss'}`} color={totals.result > 0 ? 'success' : 'error'} variant="outlined" sx={{ height: 22, fontWeight: 700, borderRadius: 999 }} /> },
+          { label: 'Avg per month', currency, amount: compact(totals.avgRevenue), sub: <Typography variant="caption" color="text.secondary">revenue · {series.reduce((t, r) => t + r.trips, 0).toLocaleString()} trips</Typography> },
+          { label: 'Next month (forecast)', currency: forecast.revenue[0] ? currency : '', amount: forecast.revenue[0] ? compact(forecast.revenue[0].value) : '—', sub: forecast.revenue[0] ? <Typography variant="caption" color="text.secondary">revenue · range {compact(forecast.revenue[0].low)}–{compact(forecast.revenue[0].high)}</Typography> : <Typography variant="caption" color="text.secondary">needs 3+ months</Typography> },
         ].map((k) => (
-          <Grid item xs={12} sm={6} md={4} lg key={k.label}>
-            {loading ? <Skeleton variant="rounded" height={104} sx={{ borderRadius: 3 }} /> : <Kpi {...k} />}
+          <Grid item xs={12} sm={6} lg key={k.label}>
+            {loading ? <Skeleton variant="rounded" height={132} sx={{ borderRadius: '22px' }} /> : <Kpi {...k} />}
           </Grid>
         ))}
       </Grid>
@@ -733,9 +738,9 @@ export default function Financials() {
           const Icon = v.icon;
           return (
             <ButtonBase key={v.key} onClick={() => { setView(v.key); setShowTable(false); }} aria-pressed={on}
-              sx={{ scrollSnapAlign: 'start', flex: '0 0 auto', justifyContent: 'flex-start', textAlign: 'left', px: 1.25, py: 1, borderRadius: 2.5, transition: 'all .15s',
-                border: (t) => `1px solid ${on ? t.palette.primary.main : alpha(t.palette.text.primary, 0.12)}`,
-                bgcolor: (t) => (on ? alpha(t.palette.primary.main, 0.09) : t.palette.background.paper),
+              sx={{ scrollSnapAlign: 'start', flex: '0 0 auto', justifyContent: 'flex-start', textAlign: 'left', px: 1.2, py: 0.7, borderRadius: 999, transition: 'all .15s',
+                border: (t) => `1px solid ${on ? t.palette.primary.main : alpha(t.palette.text.primary, 0.1)}`,
+                bgcolor: (t) => (on ? alpha(t.palette.primary.main, 0.1) : t.palette.background.paper),
                 '&:hover': { borderColor: 'primary.main' } }}>
               <Stack direction="row" spacing={1} alignItems="center">
                 <Box sx={{ width: 30, height: 30, borderRadius: 2, flexShrink: 0, display: 'grid', placeItems: 'center',
@@ -791,7 +796,7 @@ export default function Financials() {
 
         {/* Summary */}
         <Grid item xs={12} lg={4}>
-          <Surface sx={{ background: (t) => `linear-gradient(160deg, ${alpha(t.palette.primary.main, 0.06)}, transparent 55%)` }}>
+          <Surface>
             <CardContent sx={{ p: 2.5, '&:last-child': { pb: 2.5 } }}>
               <Stack direction="row" spacing={1} alignItems="center" sx={{ mb: 2 }}>
                 <Box sx={{ width: 32, height: 32, borderRadius: 2, display: 'grid', placeItems: 'center', color: 'primary.contrastText', bgcolor: 'primary.main' }}><LightbulbRoundedIcon fontSize="small" /></Box>
@@ -841,6 +846,6 @@ export default function Financials() {
       </Grid>
 
       {data?.note && <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 2 }}>{data.note}</Typography>}
-    </Box>
+    </Deck>
   );
 }

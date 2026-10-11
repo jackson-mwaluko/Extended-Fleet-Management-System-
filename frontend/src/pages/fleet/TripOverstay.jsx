@@ -7,13 +7,14 @@ import {
 import HourglassTopIcon from '@mui/icons-material/HourglassTopOutlined';
 import FactCheckIcon from '@mui/icons-material/FactCheckOutlined';
 import { api } from '../../api/client.js';
-import { StatCard, EmptyState } from '../../components/common/ui.jsx';
+import { EmptyState } from '../../components/common/ui.jsx';
 import OverstayBadge, { overstayMeta, overstayLine, delayReasonLabel } from '../../components/fleet/OverstayBadge.jsx';
 import ReasonDialog from '../../components/common/ReasonDialog.jsx';
 import { useToast } from '../../context/ToastContext.jsx';
 import { useFleetPermissions } from '../../utils/fleetPermissions.js';
 import { pretty } from './_shared.js';
-import { pageSx, PageHero } from './_ui.jsx';
+import { pageSx } from './_ui.jsx';
+import { Deck, Glass, Hero, Stat, StatusPill } from '../../components/dashboard/commandUi.jsx';
 
 const driverName = (d) => d?.displayName || d?.operationalName || d?.externalName || 'Unassigned';
 const riskColor = (r) => (r === 'HIGH' ? 'error' : r === 'MEDIUM' ? 'warning' : 'success');
@@ -65,21 +66,29 @@ export default function TripOverstay() {
     total: rows.length,
   }), [summary, rows]);
 
+  const quiet = !loading && counts.overstay === 0 && counts.warning === 0;
+
   return (
     <Box sx={pageSx}>
-      <PageHero
-        icon={HourglassTopIcon}
-        title="Trip Time & Route Overstay"
-        subtitle="Live overstay status of every active trip, based on the days configured on each route. Set the days on the Routes page."
-        action={<Button variant="outlined" onClick={() => navigate('/fleet/routes')}>Configure route rules</Button>}
+      <Deck label="Trip overstay">
+      <Hero
+        compact
+        kicker="Fleet"
+        title="Trip overstay"
+        lede={quiet ? 'No active trip is over its route time or getting close.' : 'Live overstay status of every active trip, from the days set on each route.'}
+        status={<StatusPill label={quiet ? 'All clear' : 'Needs a look'} tone={quiet ? 'success' : 'warning'} pulse={!quiet} />}
+        refreshing={loading}
+        onRefresh={load}
+        refreshLabel="Refresh overstay"
+        actions={<Button size="small" variant="outlined" onClick={() => navigate('/fleet/routes')} sx={{ borderRadius: 999, textTransform: 'none', fontWeight: 700, height: 32 }}>Configure route rules</Button>}
       />
 
-      <Grid container spacing={2.25} sx={{ mb: 2.5 }}>
-        <Grid item xs={6} md={3}><StatCard label="Active trips" value={counts.total} icon={HourglassTopIcon} color="primary" /></Grid>
-        <Grid item xs={6} md={3}><StatCard label="Overstay" value={counts.overstay} color="error" /></Grid>
-        <Grid item xs={6} md={3}><StatCard label="Approaching" value={counts.warning} color="warning" /></Grid>
-        <Grid item xs={6} md={3}><StatCard label="On track" value={counts.onTrack} color="success" /></Grid>
-      </Grid>
+      <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr 1fr', lg: 'repeat(4, minmax(0, 1fr))' }, gap: 1.5, mb: 1.5 }}>
+        <Stat icon={HourglassTopIcon} label="Active trips" value={counts.total} tone="info" />
+        <Stat label="Overstay" value={counts.overstay} tone={counts.overstay ? 'error' : 'info'} />
+        <Stat label="Approaching" value={counts.warning} tone={counts.warning ? 'warning' : 'info'} />
+        <Stat label="On track" value={counts.onTrack} tone={counts.onTrack ? 'success' : 'info'} />
+      </Box>
 
       {error && <Alert severity="error" sx={{ mb: 2 }}>{error}</Alert>}
 
@@ -92,8 +101,8 @@ export default function TripOverstay() {
         <Box sx={{ py: 8, textAlign: 'center' }}><CircularProgress /></Box>
       ) : tab === 0 ? (
         !rows.length ? (
-          <Card><CardContent><EmptyState icon={HourglassTopIcon} title="No active trips with an overstay rule"
-            subtitle="Set overstay days on a route (Routes page), then trips on that route will show their status here." /></CardContent></Card>
+          <Glass sx={{ py: 5, px: 3 }}><EmptyState icon={HourglassTopIcon} title="No active trips with an overstay rule"
+            subtitle="Set overstay days on a route, then trips on that route will show their status here." /></Glass>
         ) : (
           <Card>
             <CardContent sx={{ p: 0 }}>
@@ -157,6 +166,7 @@ export default function TripOverstay() {
       ) : (
         <AnalyticsTab analytics={analytics} />
       )}
+      </Deck>
 
       <ReasonDialog
         open={!!returning}
@@ -178,12 +188,12 @@ function AnalyticsTab({ analytics }) {
   const { overall, mostDelayedRoutes = [], bestRoutes = [], riskDrivers = [] } = analytics;
   return (
     <Stack spacing={2.5}>
-      <Grid container spacing={2.25}>
-        <Grid item xs={6} md={3}><StatCard label="Trips measured" value={overall?.trips || 0} color="primary" /></Grid>
-        <Grid item xs={6} md={3}><StatCard label="On-time" value={overall?.onTime || 0} color="success" /></Grid>
-        <Grid item xs={6} md={3}><StatCard label="Overstay" value={overall?.overstay || 0} color="error" /></Grid>
-        <Grid item xs={6} md={3}><StatCard label="On-time performance" value={overall?.onTimePct != null ? `${overall.onTimePct}%` : '—'} color="secondary" /></Grid>
-      </Grid>
+      <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr 1fr', lg: 'repeat(4, minmax(0, 1fr))' }, gap: 1.5 }}>
+        <Stat label="Trips measured" value={overall?.trips || 0} tone="info" />
+        <Stat label="On-time" value={overall?.onTime || 0} tone={(overall?.onTime || 0) ? 'success' : 'info'} />
+        <Stat label="Overstay" value={overall?.overstay || 0} tone={(overall?.overstay || 0) ? 'error' : 'info'} />
+        <Stat label="On-time performance" value={overall?.onTimePct != null ? `${overall.onTimePct}%` : '—'} tone="info" />
+      </Box>
 
       <Grid container spacing={2.5}>
         <Grid item xs={12} md={6}>

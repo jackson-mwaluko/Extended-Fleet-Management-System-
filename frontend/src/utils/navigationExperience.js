@@ -59,16 +59,21 @@ export function useNavigationExperience() {
       if (entry.group) {
         const restrictToCargoDuty = entry.group === 'Fleet and Transport' && hasCargoDuty
           && (isTransportCoordinator || !isModuleInRoleFocus(user, moduleForNavEntry(entry)));
+        const keepItem = (item) => visible(item)
+          && (!isTransportCoordinator || entry.group !== 'Workshop and Maintenance' || item.path === '/workshop/issues')
+          && (!restrictToCargoDuty
+            || (item.path === '/fleet/cargo/loading' && canFleet('fleet.cargo.loading.all'))
+            || (item.path === '/fleet/cargo/offloading' && canFleet('fleet.cargo.offloading.all')))
+          && (isExecutive || item.path === '/' || !isModuleDashboardItem(item) || item.focusedDashboard === true);
+        // Related pages stay inside the parent. If the parent itself is hidden,
+        // those pages come back as their own sidebar rows.
+        const place = (item) => {
+          const nested = (item.inside || []).flatMap(place);
+          if (keepItem(item)) return [{ ...item, inside: nested }];
+          return nested;
+        };
         const children = entry.children
-          .map((section) => ({
-            ...section,
-            items: section.items.filter((item) => visible(item)
-              && (!isTransportCoordinator || entry.group !== 'Workshop and Maintenance' || item.path === '/workshop/issues')
-              && (!restrictToCargoDuty
-                || (item.path === '/fleet/cargo/loading' && canFleet('fleet.cargo.loading.all'))
-                || (item.path === '/fleet/cargo/offloading' && canFleet('fleet.cargo.offloading.all')))
-              && (isExecutive || item.path === '/' || !isModuleDashboardItem(item) || item.focusedDashboard === true)),
-          }))
+          .map((section) => ({ ...section, items: section.items.flatMap(place) }))
           .filter((section) => section.items.length);
         return children.length ? { ...entry, children } : null;
       }

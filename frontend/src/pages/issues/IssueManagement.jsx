@@ -4,7 +4,6 @@ import {
   Box, Button, Card, Chip, Dialog, DialogActions, DialogContent, DialogTitle,
   Stack, TextField, Divider, FormControlLabel, Switch, Typography, MenuItem,
 } from '@mui/material';
-import ReportProblemIcon from '@mui/icons-material/ReportProblemOutlined';
 import { api } from '../../api/client.js';
 import { EmptyState } from '../../components/common/ui.jsx';
 import ReasonDialog from '../../components/common/ReasonDialog.jsx';
@@ -14,7 +13,8 @@ import { pretty } from '../fleet/_shared.js';
 import { reportingAreasForModules, roleFocusModules } from '../../utils/moduleAccess.js';
 import { useI18n } from '../../context/I18nContext.jsx';
 import { fleetDriverCode, fleetDriverText } from '../../i18n/fleetDriverCopy.js';
-import { SheqShell, SheqQueueTabs, SheqDeskTable, sheqDialogTitleSx, SheqFormDialog, ROOT_CAUSE_CATEGORIES, transitionWarning, sheqChipSx } from '../sheq/_ui.jsx';
+import { SheqQueueTabs, SheqDeskTable, sheqDialogTitleSx, SheqFormDialog, ROOT_CAUSE_CATEGORIES, transitionWarning, sheqChipSx, sheqPageSx } from '../sheq/_ui.jsx';
+import { Deck, Hero, StatusPill } from '../../components/dashboard/commandUi.jsx';
 
 const statusColor = (s) => ({
   OPEN: 'info', WAITING_USER: 'warning', SUBMITTED: 'info', ACKNOWLEDGED: 'info', ASSIGNED: 'primary', IN_PROGRESS: 'primary',
@@ -267,9 +267,22 @@ export default function IssueManagement() {
 
   const tableRows = rows;
 
+  const quiet = !loading && !tableRows.length;
+
   return (
-    <SheqShell icon={ReportProblemIcon} title={pageTitle}>
-      <Card sx={{ overflow: 'hidden', borderRadius: 2 }}>
+    <Box sx={sheqPageSx}>
+    <Deck label={pageTitle}>
+      <Hero
+        compact
+        kicker="Workspace"
+        title={pageTitle}
+        lede={scope === 'mine' ? L('Issues you have reported.') : L('Queues you can work from here.')}
+        status={!loading && <StatusPill label={quiet ? L('All clear') : L('Needs a look')} tone={quiet ? 'success' : 'warning'} pulse={!quiet} />}
+        refreshing={loading}
+        onRefresh={load}
+        refreshLabel={L('Refresh issues')}
+      />
+      <Card sx={{ overflow: 'hidden', borderRadius: '22px', boxShadow: 'none' }}>
         <SheqQueueTabs tabs={scopeTabs} value={scope} onChange={setScope} />
         {!loading && !tableRows.length ? (
           <Box sx={{ p: 3 }}><EmptyState title={L('Nothing here')} subtitle="" /></Box>
@@ -428,6 +441,7 @@ export default function IssueManagement() {
         onCancel={() => setPendingTransition(null)}
         onConfirm={(reason) => { doTransition(pendingTransition, reason); setPendingTransition(null); }}
       />
-    </SheqShell>
+    </Deck>
+    </Box>
   );
 }

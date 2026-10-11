@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import {
-  Box, Card, CardContent, Button, DialogTitle, DialogContent, DialogActions, Grid, TextField,
+  Box, Button, DialogTitle, DialogContent, DialogActions, Grid, TextField,
   IconButton, Stack, Typography, MenuItem, Chip, Tooltip, InputAdornment, Divider,
 } from '@mui/material';
 import { alpha } from '@mui/material/styles';
@@ -18,7 +18,8 @@ import { api } from '../../api/client.js';
 import { useToast } from '../../context/ToastContext.jsx';
 import { useFleetPermissions } from '../../utils/fleetPermissions.js';
 import { ResponsiveDialog } from '../../components/common/ui.jsx';
-import { pageSx, PageHero } from './_ui.jsx';
+import { pageSx } from './_ui.jsx';
+import { Deck, Glass, Hero, Stat, StatusPill } from '../../components/dashboard/commandUi.jsx';
 
 const blankPoint = () => ({ locationName: '', stationName: '', expectedLitres: '', distanceFromOriginKm: '', region: '', country: '' });
 const blank = { name: '', origin: '', destination: '', distanceKm: '', expectedHours: '', overstayDays: '', warningDays: '', isCrossBorder: false, complianceOperation: 'LOCAL', refuelPoints: [blankPoint()], restStops: [] };
@@ -31,13 +32,6 @@ const OPS = [
 const OPS_SHORT = { LOCAL: 'Local', CROSS_BORDER: 'Cross-border', TRANSIT: 'Transit', CUSTOMS_CONTROL: 'Customs' };
 const opsChipColor = (v) => ({ LOCAL: 'default', CROSS_BORDER: 'info', TRANSIT: 'warning', CUSTOMS_CONTROL: 'secondary' }[v] || 'default');
 
-const softCard = {
-  borderRadius: 4,
-  border: '1px solid',
-  borderColor: (t) => alpha(t.palette.divider, 0.7),
-  boxShadow: (t) => `0 12px 30px -18px ${alpha(t.palette.common.black, 0.35)}`,
-  backgroundImage: 'none',
-};
 const gridSx = {
   border: 0,
   '& .MuiDataGrid-columnHeaders': { bgcolor: (t) => alpha(t.palette.text.primary, 0.03) },
@@ -50,27 +44,6 @@ const gridSx = {
     borderColor: (t) => alpha(t.palette.divider, 0.5),
   },
 };
-
-function StatTile({ label, value, icon: Icon, color = 'primary', onClick }) {
-  return (
-    <Card onClick={onClick} sx={{
-      ...softCard, height: '100%', cursor: onClick ? 'pointer' : 'default', position: 'relative', overflow: 'hidden',
-      animation: 'fleetopsFadeUp .5s ease both', transition: '.22s ease',
-      ...(onClick && { '&:hover': { transform: 'translateY(-4px)', boxShadow: (t) => `0 22px 40px -22px ${alpha(t.palette[color].main, 0.6)}`, borderColor: (t) => alpha(t.palette[color].main, 0.4) } }),
-    }}>
-      <Box sx={{ position: 'absolute', top: -28, right: -28, width: 80, height: 80, borderRadius: '50%', bgcolor: (t) => alpha(t.palette[color].main, 0.1) }} />
-      <CardContent sx={{ position: 'relative', p: 2.25 }}>
-        <Stack direction="row" justifyContent="space-between" alignItems="flex-start">
-          <Box sx={{ minWidth: 0 }}>
-            <Typography variant="caption" color="text.secondary" fontWeight={800}>{label}</Typography>
-            <Typography variant="h4" fontWeight={950} letterSpacing="-0.03em" sx={{ mt: 0.5, lineHeight: 1 }}>{value ?? 0}</Typography>
-          </Box>
-          <Box sx={{ width: 44, height: 44, borderRadius: 2.75, display: 'grid', placeItems: 'center', color: `${color}.main`, bgcolor: (t) => alpha(t.palette[color].main, 0.14), flexShrink: 0 }}><Icon fontSize="small" /></Box>
-        </Stack>
-      </CardContent>
-    </Card>
-  );
-}
 
 export default function Routes() {
   const [searchParams, setSearchParams] = useSearchParams();
@@ -170,23 +143,32 @@ export default function Routes() {
     { field: '__actions', headerName: '', width: 64, sortable: false, renderCell: (p) => canManage ? <IconButton size="small" onClick={(e) => { e.stopPropagation(); open(p.row); }}><EditIcon fontSize="small" /></IconButton> : null },
   ];
 
+  const quiet = !loading && summary.total === 0;
+
   return (
     <Box sx={pageSx}>
-      <PageHero
-        title="Routes and Refuelling Points"
-        icon={RouteIcon}
-        action={canManage && <Button variant="contained" startIcon={<AddIcon />} onClick={() => open()}>New route</Button>}
+      <Deck label="Routes">
+      <Hero
+        compact
+        kicker="Fleet"
+        title="Routes"
+        lede={quiet ? 'No routes are recorded yet.' : 'Journeys, fuel points and overstay rules for each route.'}
+        status={<StatusPill label={quiet ? 'All clear' : 'In use'} tone={quiet ? 'success' : 'info'} />}
+        refreshing={loading}
+        onRefresh={load}
+        refreshLabel="Refresh routes"
+        actions={canManage ? <Button size="small" variant="contained" disableElevation startIcon={<AddIcon />} onClick={() => open()} sx={{ borderRadius: 999, textTransform: 'none', fontWeight: 700, height: 32 }}>New route</Button> : undefined}
       />
 
-      <Grid container spacing={2} sx={{ mb: 2.5 }}>
-        <Grid item xs={6} md={3}><StatTile label="Routes" value={summary.total} icon={RouteIcon} onClick={() => setFocus('')} /></Grid>
-        <Grid item xs={6} md={3}><StatTile label="Cross-border" value={summary.crossBorder} icon={PublicIcon} color="info" onClick={() => setFocus((f) => (f === 'cross' ? '' : 'cross'))} /></Grid>
-        <Grid item xs={6} md={3}><StatTile label="With fuel points" value={summary.withFuel} icon={LocalGasStationIcon} color="success" onClick={() => setFocus((f) => (f === 'fuel' ? '' : 'fuel'))} /></Grid>
-        <Grid item xs={6} md={3}><StatTile label="Overstay set" value={summary.overstay} icon={TimerIcon} color={summary.overstay ? 'warning' : 'success'} onClick={() => setFocus((f) => (f === 'overstay' ? '' : 'overstay'))} /></Grid>
-      </Grid>
+      <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr 1fr', lg: 'repeat(4, minmax(0, 1fr))' }, gap: 1.5, mb: 1.5 }}>
+        <Stat icon={RouteIcon} label="Routes" value={summary.total} tone="info" selected={!focus} onClick={() => setFocus('')} />
+        <Stat icon={PublicIcon} label="Cross-border" value={summary.crossBorder} tone="info" selected={focus === 'cross'} onClick={() => setFocus((f) => (f === 'cross' ? '' : 'cross'))} />
+        <Stat icon={LocalGasStationIcon} label="With fuel points" value={summary.withFuel} tone="info" selected={focus === 'fuel'} onClick={() => setFocus((f) => (f === 'fuel' ? '' : 'fuel'))} />
+        <Stat icon={TimerIcon} label="Overstay set" value={summary.overstay} tone="info" selected={focus === 'overstay'} onClick={() => setFocus((f) => (f === 'overstay' ? '' : 'overstay'))} />
+      </Box>
 
-      <Card sx={softCard}>
-        <CardContent sx={{ py: 1.75 }}>
+      <Glass sx={{ overflow: 'hidden' }}>
+        <Box sx={{ py: 1.75, px: 2 }}>
           <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1} alignItems={{ sm: 'center' }}>
             <TextField
               fullWidth size="small"
@@ -197,7 +179,7 @@ export default function Routes() {
             <Chip size="small" label={`${visible.length} visible`} sx={{ fontWeight: 700, borderRadius: 2, bgcolor: (t) => alpha(t.palette.primary.main, 0.15), color: 'primary.main' }} />
             {focus && <Chip size="small" color="info" label={focus === 'cross' ? 'Cross-border' : focus === 'fuel' ? 'Fuel points' : 'Overstay'} onDelete={() => setFocus('')} />}
           </Stack>
-        </CardContent>
+        </Box>
         <Divider />
         <DataGrid
           autoHeight
@@ -215,7 +197,8 @@ export default function Routes() {
           onRowClick={(p) => { if (canManage) open(p.row); }}
           sx={{ ...gridSx, px: 0.5, pb: 0.5 }}
         />
-      </Card>
+      </Glass>
+      </Deck>
 
       <ResponsiveDialog open={dialog} onClose={() => setDialog(false)} maxWidth="md" fullWidth PaperProps={{ sx: { borderRadius: 4 } }}>
         <DialogTitle sx={{ fontWeight: 900 }}>{form.id ? 'Edit route' : 'New route'}</DialogTitle>

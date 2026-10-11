@@ -7,8 +7,8 @@ import FactCheckOutlinedIcon from '@mui/icons-material/FactCheckOutlined';
 import DescriptionOutlinedIcon from '@mui/icons-material/DescriptionOutlined';
 import LightbulbOutlinedIcon from '@mui/icons-material/LightbulbOutlined';
 import { api } from '../../api/client.js';
-import { PageHeader } from '../../components/common/ui.jsx';
 import { useToast } from '../../context/ToastContext.jsx';
+import { Deck, Hero, StatusPill } from '../../components/dashboard/commandUi.jsx';
 import { pretty } from '../fleet/_shared.js';
 import { useI18n } from '../../context/I18nContext.jsx';
 import { fleetDriverCode, fleetDriverText } from '../../i18n/fleetDriverCopy.js';
@@ -59,7 +59,14 @@ export default function SheqQuickObservation() {
 
   return (
     <Box>
-      <PageHeader title={L('Quick Safety Observation')} subtitle={L('Report a safe act, positive practice, unsafe act/condition or near miss. Drivers are automatically linked to their own active Fleet context.')} />
+      <Deck label={L('Quick Safety Observation')}>
+      <Hero
+        compact
+        kicker="SHEQ"
+        title={L('Quick Safety Observation')}
+        lede={L('Report a safe act, positive practice, unsafe act/condition or near miss. Drivers are automatically linked to their own active Fleet context.')}
+        status={<StatusPill label={L('Ready')} tone="info" />}
+      />
       <Grid container spacing={2.5}>
         <Grid item xs={12} lg={8}>
           <Card sx={{ borderRadius: 4, border: '1px solid', borderColor: (t) => alpha(t.palette.divider, 0.7), boxShadow: (t) => `0 12px 30px -18px ${alpha(t.palette.common.black, 0.35)}`, backgroundImage: 'none' }}>
@@ -141,6 +148,7 @@ export default function SheqQuickObservation() {
           </Stack>
         </Grid>
       </Grid>
+      </Deck>
     </Box>
   );
 }

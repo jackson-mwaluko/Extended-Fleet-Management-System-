@@ -77,9 +77,11 @@ export default function Topbar({ onMenuClick, onToggleCollapse, collapsed, drawe
     filteredNav.forEach((entry) => {
       const sections = entry.group ? entry.children : [entry];
       sections.forEach((section) => section.items.forEach((item) => {
-        const path = item.path.split('?')[0];
-        const matches = item.exact || path === '/' ? location.pathname === path : location.pathname.startsWith(path);
-        if (matches) candidates.push({ item, path, group: entry.group || section.section, section: section.section });
+        [item, ...(item.inside || [])].forEach((page) => {
+          const path = page.path.split('?')[0];
+          const matches = page.exact || path === '/' ? location.pathname === path : location.pathname.startsWith(path);
+          if (matches) candidates.push({ item: page, path, group: entry.group || section.section, section: section.section });
+        });
       }));
     });
     candidates.sort((a, b) => b.path.length - a.path.length);

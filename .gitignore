@@ -11,6 +11,10 @@ node_modules/
 # ── Build output ────────────────────────────────────────
 dist/
 build/
+mobile/android/key.properties
+mobile/android/*.jks
+mobile/android/*.keystore
+mobile/build/app/outputs/symbols/
 frontend/dist/
 
 # ── Uploads / generated files ───────────────────────────

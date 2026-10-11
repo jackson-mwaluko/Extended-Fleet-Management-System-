@@ -22,13 +22,13 @@ import PeopleIcon from '@mui/icons-material/PeopleAltOutlined';
 import PersonIcon from '@mui/icons-material/PersonOutline';
 import DirectionsCarIcon from '@mui/icons-material/DirectionsCarFilledOutlined';
 import { api } from '../../api/client.js';
-import { StatCard } from '../../components/common/ui.jsx';
 import { SearchableTruckSelect } from '../../components/fleet/SearchableTruckSelect.jsx';
 import { useToast } from '../../context/ToastContext.jsx';
 import { useAuth } from '../../context/AuthContext.jsx';
 import { useFleetPermissions } from '../../utils/fleetPermissions.js';
 import { pretty, driverStatusColor } from './_shared.js';
-import { pageSx, PageHero } from './_ui.jsx';
+import { pageSx } from './_ui.jsx';
+import { Deck, Glass, Hero, Stat, StatusPill } from '../../components/dashboard/commandUi.jsx';
 
 const CATEGORIES = ['GENERAL', 'LOCAL', 'LONG_HAUL', 'CROSS_BORDER', 'DANGEROUS_GOODS', 'HEAVY_MACHINERY', 'RESERVE'];
 const RESTRICTED_STATUSES = ['SUSPENDED', 'MEDICAL_RESTRICTION', 'LICENCE_EXPIRED', 'INACTIVE', 'TERMINATED'];
@@ -251,25 +251,34 @@ export default function Drivers() {
     },
   ], [can, canManageStatus]);
 
+  const quiet = summary.restricted === 0;
   return <Box sx={pageSx}>
-    <PageHero
-      title="Drivers & Coordinators"
-      subtitle="Assign trucks and coordinators, review Workshop items, and keep a reasoned audit trail for every suspension, restriction and reinstatement."
-      action={can('fleet.driver.manage') && <Button variant="contained" startIcon={<AddIcon />} onClick={openCreate}>Add External/Existing Driver</Button>}
+    <Deck label="Drivers">
+    <Hero
+      compact
+      kicker="Fleet"
+      title="Drivers"
+      lede={quiet ? 'No drivers are restricted or suspended.' : 'Assign trucks and coordinators, and keep a record of every restriction.'}
+      status={<StatusPill label={quiet ? 'All clear' : 'Needs a look'} tone={quiet ? 'success' : 'warning'} pulse={!quiet} />}
+      refreshing={loading}
+      onRefresh={load}
+      refreshLabel="Refresh drivers"
+      actions={can('fleet.driver.manage') ? <Button size="small" variant="contained" disableElevation startIcon={<AddIcon />} onClick={openCreate} sx={{ borderRadius: 999, textTransform: 'none', fontWeight: 700, height: 32 }}>Add driver</Button> : undefined}
     />
-    <Grid container spacing={2} sx={{ mb: 2.5 }}>
-      <Grid item xs={6} md={3}><StatCard label="Total drivers" value={summary.total} icon={PeopleIcon} color="primary" /></Grid>
-      <Grid item xs={6} md={3}><StatCard label="Available" value={summary.available} icon={CheckCircleIcon} color="success" /></Grid>
-      <Grid item xs={6} md={3}><StatCard label="On a trip" value={summary.onTrip} icon={DirectionsCarIcon} color="info" /></Grid>
-      <Grid item xs={6} md={3}><StatCard label="Restricted" value={summary.restricted} icon={BlockIcon} color={summary.restricted ? 'warning' : 'success'} /></Grid>
-    </Grid>
+    <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr 1fr', lg: 'repeat(4, minmax(0, 1fr))' }, gap: 1.5, mb: 1.5 }}>
+      <Stat icon={PeopleIcon} label="Total drivers" value={summary.total} tone="info" />
+      <Stat icon={CheckCircleIcon} label="Available" value={summary.available} tone="info" />
+      <Stat icon={DirectionsCarIcon} label="On a trip" value={summary.onTrip} tone="info" />
+      <Stat icon={BlockIcon} label="Restricted" value={summary.restricted} tone={summary.restricted ? 'warning' : 'info'} />
+    </Box>
 
-    <Card sx={{ height: 650, overflow: 'hidden' }}><DataGrid
+    <Glass sx={{ height: 650, overflow: 'hidden' }}><DataGrid
       rows={rows} columns={columns} loading={loading} getRowId={(r) => r.id} disableRowSelectionOnClick
       rowHeight={60} pageSizeOptions={[25, 50]}
       initialState={{ pagination: { paginationModel: { pageSize: 25 } }, pinnedColumns: { right: ['__actions'] } }}
       sx={{ border: 0 }}
-    /></Card>
+    /></Glass>
+    </Deck>
 
     <Dialog open={dialog === 'create'} onClose={() => setDialog(null)} maxWidth="sm" fullWidth>
       <DialogTitle>Add Driver Profile</DialogTitle><DialogContent dividers><Alert severity="info" sx={{ mb: 2 }}>Link an existing driver employee record or register an authorised external driver.</Alert><Grid container spacing={2}>

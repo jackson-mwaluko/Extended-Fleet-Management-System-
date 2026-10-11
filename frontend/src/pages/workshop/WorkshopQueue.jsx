@@ -1,9 +1,8 @@
 import { useEffect, useState, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Box, Card, CardContent, Chip, Button, Typography, Stack, Paper, Dialog, DialogTitle, DialogContent, DialogActions, TextField, FormControlLabel, Switch, FormControl, InputLabel, Select, MenuItem, Alert, Divider, Autocomplete, IconButton, Table, TableHead, TableRow, TableCell, TableBody, TableContainer, Checkbox } from '@mui/material';
+import { Box, Card, CardContent, Chip, Button, Typography, Stack, Paper, Dialog, DialogTitle, DialogContent, DialogActions, TextField, FormControlLabel, Switch, FormControl, InputLabel, Select, MenuItem, Alert, Divider, Autocomplete, IconButton, Table, TableHead, TableRow, TableCell, TableBody, TableContainer, Checkbox, Skeleton } from '@mui/material';
 import { alpha } from '@mui/material/styles';
 import BuildIcon from '@mui/icons-material/BuildOutlined';
-import PlaylistAddCheckIcon from '@mui/icons-material/PlaylistAddCheckOutlined';
 import CheckCircleIcon from '@mui/icons-material/CheckCircleOutline';
 import CancelIcon from '@mui/icons-material/CancelOutlined';
 import LocalShippingIcon from '@mui/icons-material/LocalShippingOutlined';
@@ -18,12 +17,12 @@ import Inventory2Icon from '@mui/icons-material/Inventory2Outlined';
 import DeleteOutlineIcon from '@mui/icons-material/DeleteOutlineOutlined';
 import { api } from '../../api/client.js';
 import { buildBulkImportSelection, isBulkImportRowSelectable } from '../../utils/bulkImport.js';
-import { EmptyState } from '../../components/common/ui.jsx';
 import { useToast } from '../../context/ToastContext.jsx';
 import { pretty } from '../fleet/_shared.js';
 import { useAuth } from '../../context/AuthContext.jsx';
 import OperationalThread from '../../components/operations/OperationalThread.jsx';
-import { WorkshopShell, WorkshopSection, WorkshopRegisterTable, workshopDialogTitleSx } from './_ui.jsx';
+import { WorkshopRegisterTable, workshopDialogTitleSx } from './_ui.jsx';
+import { Deck, Glass, Hero, StatusPill } from '../../components/dashboard/commandUi.jsx';
 
 const jobColor = (s) => ({ REPORTED: 'info', REVIEWED: 'info', ASSIGNED: 'primary', DIAGNOSIS: 'primary', AWAITING_APPROVAL: 'warning', WAITING_FOR_PARTS: 'warning', UNDER_REPAIR: 'secondary', TESTING: 'secondary', COMPLETED: 'success', RELEASED: 'default' }[s] || 'default');
 const sevColor = (s) => ({ MINOR: 'default', MODERATE: 'info', SERIOUS: 'warning', CRITICAL: 'error' }[s] || 'default');
@@ -203,59 +202,85 @@ export default function WorkshopQueue() {
     setBulkStep('upload'); setBulkFile(null); setBulkResult(null); setBulkPreview([]); setBulkIncluded({}); setBulkSummary(null);
   };
 
-  return (
-    <WorkshopShell
-      icon={PlaylistAddCheckIcon}
-      title="Workshop Issue Queue"
-      subtitle="Pending reports and open job cards."
-    >
-      {canCreateJob && <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1} justifyContent="flex-end" sx={{ mb: 1.5 }}>
-        <Button variant="outlined" onClick={() => { resetBulk(); setBulkOpen(true); }}>Bulk upload job cards</Button>
-        <Button variant="contained" startIcon={<BuildIcon />} onClick={openCreate}>Create job card</Button>
-      </Stack>}
-      <WorkshopSection title={`Awaiting job card (${data.pending.length})`} dense>
-        {!loading && !data.pending.length ? (
-          <Box sx={{ p: 3 }}><EmptyState title="Nothing pending" subtitle="Workshop-pending reports appear here." /></Box>
-        ) : (
-          <WorkshopRegisterTable
-            headers={['Report', 'Truck', 'Severity', 'Defect', 'Action']}
-            rows={data.pending.map((p) => ({ ...p, id: p.reportId }))}
-            renderRow={(p) => [
-              p.report.reportNumber,
-              p.vehicle
-                ? <Box><Typography fontWeight={750}>{p.vehicle.registrationNumber}</Typography><Typography variant="caption" color="text.secondary">{[p.vehicle.make, p.vehicle.model].filter(Boolean).join(' ') || '—'}</Typography></Box>
-                : <Typography variant="body2" color="text.disabled">Unlinked</Typography>,
-              <Chip size="small" color={sevColor(p.report.severity)} label={p.report.severity} />,
-              p.report.categoryLabel || p.report.description?.slice(0, 60) || '—',
-              <Button size="small" variant="contained" startIcon={<BuildIcon />} disabled={busy === p.reportId || !p.report.relatedVehicleId} onClick={() => createJob(p.reportId)}>Create job card</Button>,
-            ]}
-          />
-        )}
-      </WorkshopSection>
+  const calm = !loading && data.pending.length === 0 && data.jobs.length === 0;
 
-      <WorkshopSection title={`Open job cards (${data.jobs.length})`} dense>
-        {!loading && !data.jobs.length ? (
-          <Box sx={{ p: 3 }}><EmptyState title="No open jobs" subtitle="Open job cards appear here." /></Box>
-        ) : (
-          <WorkshopRegisterTable
-            headers={['Job', 'Truck', 'Source', 'Status', 'Operational impact', 'Description', 'Cost']}
-            rows={data.jobs}
-            maxHeight={560}
-            onRowClick={(j) => openJob(j.id)}
-            renderRow={(j) => [
-              j.jobNumber,
-              j.vehicle
-                ? <Box><Typography fontWeight={750} color="primary.main">{j.vehicle.registrationNumber}</Typography><Typography variant="caption" color="text.secondary">{[j.vehicle.make, j.vehicle.model].filter(Boolean).join(' ') || '—'}</Typography></Box>
-                : <Typography variant="body2" color="text.disabled">Unknown truck</Typography>,
-              <Chip size="small" variant="outlined" label={pretty(j.source || 'WORKSHOP')} />,
-              <Chip size="small" color={jobColor(j.status)} label={pretty(j.status)} />,
-              <Chip size="small" color={['GROUNDED', 'TRIP_BLOCKER'].includes(j.operationalImpact) ? 'error' : j.operationalImpact === 'RESTRICTED' ? 'warning' : 'default'} label={pretty(j.operationalImpact || 'MONITOR')} />,
-              j.description?.slice(0, 70) || '—',
-              j.totalCost != null ? money(j.totalCost, j.currency) : '—',
-            ]}
-          />
-        )}
-      </WorkshopSection>
+  return (
+    <Deck label="Workshop issue queue">
+      <Hero
+        kicker="Workshop"
+        title="Issue queue"
+        lede={calm ? 'No reports are waiting and no job cards are open.' : 'Reports waiting for a job card, and cards still in the workshop.'}
+        status={!loading && <StatusPill label={calm ? 'Running smoothly' : 'Needs a look'} tone={calm ? 'success' : 'warning'} pulse={!calm} />}
+        refreshing={loading}
+        onRefresh={load}
+        refreshLabel="Refresh workshop queue"
+        links={canCreateJob ? [
+          { label: 'Bulk upload', onClick: () => { resetBulk(); setBulkOpen(true); } },
+          { label: 'Create job card', onClick: openCreate },
+        ] : undefined}
+      />
+      {loading && !data.pending.length && !data.jobs.length ? (
+        <Stack spacing={2}>
+          <Skeleton variant="rounded" height={180} sx={{ borderRadius: '22px' }} />
+          <Skeleton variant="rounded" height={180} sx={{ borderRadius: '22px' }} />
+        </Stack>
+      ) : (
+        <Stack spacing={2}>
+          <Glass sx={{ overflow: 'hidden' }}>
+            <Box sx={{ px: 2.2, pt: 2, pb: 1.2 }}>
+              <Typography sx={{ fontWeight: 700, letterSpacing: '-0.02em' }}>Awaiting job card</Typography>
+              <Typography sx={{ fontSize: 12.5, color: 'text.secondary' }}>{data.pending.length} report{data.pending.length === 1 ? '' : 's'} waiting</Typography>
+            </Box>
+            {!data.pending.length ? (
+              <Typography sx={{ px: 2.2, pb: 2.4, color: 'text.secondary', fontWeight: 600 }}>Nothing is waiting for a job card.</Typography>
+            ) : (
+              <WorkshopRegisterTable
+                quiet
+                headers={['Report', 'Truck', 'Severity', 'Defect', 'Action']}
+                rows={data.pending.map((p) => ({ ...p, id: p.reportId }))}
+                renderRow={(p) => [
+                  p.report.reportNumber,
+                  p.vehicle
+                    ? <Box><Typography fontWeight={750}>{p.vehicle.registrationNumber}</Typography><Typography variant="caption" color="text.secondary">{[p.vehicle.make, p.vehicle.model].filter(Boolean).join(' ') || '—'}</Typography></Box>
+                    : <Typography variant="body2" color="text.disabled">Unlinked</Typography>,
+                  <Chip size="small" color={sevColor(p.report.severity)} label={p.report.severity} />,
+                  p.report.categoryLabel || p.report.description?.slice(0, 60) || '—',
+                  <Button size="small" variant="contained" disableElevation startIcon={<BuildIcon />} disabled={busy === p.reportId || !p.report.relatedVehicleId} onClick={() => createJob(p.reportId)} sx={{ borderRadius: 999, textTransform: 'none', fontWeight: 700 }}>Create job card</Button>,
+                ]}
+              />
+            )}
+          </Glass>
+
+          <Glass sx={{ overflow: 'hidden' }}>
+            <Box sx={{ px: 2.2, pt: 2, pb: 1.2 }}>
+              <Typography sx={{ fontWeight: 700, letterSpacing: '-0.02em' }}>Open job cards</Typography>
+              <Typography sx={{ fontSize: 12.5, color: 'text.secondary' }}>{data.jobs.length} card{data.jobs.length === 1 ? '' : 's'} in the workshop</Typography>
+            </Box>
+            {!data.jobs.length ? (
+              <Typography sx={{ px: 2.2, pb: 2.4, color: 'text.secondary', fontWeight: 600 }}>No open job cards.</Typography>
+            ) : (
+              <WorkshopRegisterTable
+                quiet
+                headers={['Job', 'Truck', 'Source', 'Status', 'Operational impact', 'Description', 'Cost']}
+                rows={data.jobs}
+                maxHeight={560}
+                onRowClick={(j) => openJob(j.id)}
+                renderRow={(j) => [
+                  j.jobNumber,
+                  j.vehicle
+                    ? <Box><Typography fontWeight={750} color="primary.main">{j.vehicle.registrationNumber}</Typography><Typography variant="caption" color="text.secondary">{[j.vehicle.make, j.vehicle.model].filter(Boolean).join(' ') || '—'}</Typography></Box>
+                    : <Typography variant="body2" color="text.disabled">Unknown truck</Typography>,
+                  <Chip size="small" variant="outlined" label={pretty(j.source || 'WORKSHOP')} />,
+                  <Chip size="small" color={jobColor(j.status)} label={pretty(j.status)} />,
+                  <Chip size="small" color={['GROUNDED', 'TRIP_BLOCKER'].includes(j.operationalImpact) ? 'error' : j.operationalImpact === 'RESTRICTED' ? 'warning' : 'default'} label={pretty(j.operationalImpact || 'MONITOR')} />,
+                  j.description?.slice(0, 70) || '—',
+                  j.totalCost != null ? money(j.totalCost, j.currency) : '—',
+                ]}
+              />
+            )}
+          </Glass>
+        </Stack>
+      )}
 
       <Dialog open={createOpen} onClose={() => setCreateOpen(false)} maxWidth="sm" fullWidth PaperProps={{ sx: { borderRadius: 3 } }}>
         <DialogTitle sx={workshopDialogTitleSx}>Create Workshop Job Card</DialogTitle>
@@ -531,6 +556,6 @@ export default function WorkshopQueue() {
           <DialogActions><Button onClick={() => { setJob(null); setReleaseCheck(null); }}>Close</Button></DialogActions>
         </>)}
       </Dialog>
-    </WorkshopShell>
+    </Deck>
   );
 }

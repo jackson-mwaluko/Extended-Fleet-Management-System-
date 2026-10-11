@@ -5,7 +5,6 @@ import {
   IconButton, InputAdornment, Stack, TextField, Typography,
 } from '@mui/material';
 import { alpha } from '@mui/material/styles';
-import RefreshIcon from '@mui/icons-material/Refresh';
 import SearchIcon from '@mui/icons-material/Search';
 import CloseIcon from '@mui/icons-material/Close';
 import LocalShippingIcon from '@mui/icons-material/LocalShippingOutlined';
@@ -15,16 +14,14 @@ import WarningIcon from '@mui/icons-material/WarningAmberOutlined';
 import UpdateIcon from '@mui/icons-material/UpdateOutlined';
 import BuildIcon from '@mui/icons-material/BuildOutlined';
 import FactCheckIcon from '@mui/icons-material/FactCheckOutlined';
-import DashboardIcon from '@mui/icons-material/DashboardCustomizeOutlined';
 import CheckCircleOutlineIcon from '@mui/icons-material/CheckCircleOutline';
 import Inventory2OutlinedIcon from '@mui/icons-material/Inventory2Outlined';
 import AssignmentOutlinedIcon from '@mui/icons-material/AssignmentOutlined';
 import AssignmentReturnOutlinedIcon from '@mui/icons-material/AssignmentReturnOutlined';
 import ArrowForwardIcon from '@mui/icons-material/ArrowForward';
 import { useApiData } from '../../api/useApiData.js';
-import { StatCard } from '../../components/common/ui.jsx';
+import { Deck, Glass, Hero, Stat, StatusPill } from '../../components/dashboard/commandUi.jsx';
 import { pretty, tripStatusColor, vehicleStatusColor } from './_shared.js';
-import { pageSx, PageHero } from './_ui.jsx';
 
 // `title` is the full descriptive name (used as the dialog heading); `short`
 // is what the narrower tile label shows, so it never has to truncate.
@@ -35,30 +32,6 @@ const GROUPS = [
   { key: 'DELIVERY', title: 'Delivery / Return', short: 'Delivery', statuses: ['ARRIVED', 'OFFLOADING', 'DELIVERED', 'RETURN_JOURNEY'], color: 'secondary', icon: AssignmentReturnOutlinedIcon },
   { key: 'EXCEPTION', title: 'Exception / Workshop', short: 'Exceptions', statuses: ['DELAYED', 'SUSPENDED'], color: 'error', icon: WarningIcon },
 ];
-
-const softCard = {
-  borderRadius: 4,
-  border: '1px solid',
-  borderColor: (t) => alpha(t.palette.divider, 0.7),
-  boxShadow: (t) => `0 12px 30px -18px ${alpha(t.palette.common.black, 0.35)}`,
-  backgroundImage: 'none',
-};
-
-const SUMMARY_META = {
-  Fleet: { icon: LocalShippingIcon, color: 'primary' },
-  'Active trips': { icon: RouteIcon, color: 'info' },
-  Delayed: { icon: WarningIcon, color: 'warning' },
-  Breakdowns: { icon: WarningIcon, color: 'error' },
-  Workshop: { icon: BuildIcon, color: 'warning' },
-  Compliance: { icon: FactCheckIcon, color: 'error' },
-};
-
-// Thin wrapper over the shared premium StatCard so this board keeps the same
-// look as every other module dashboard instead of its own bespoke tile.
-function StatTile({ label, value, hint, onClick }) {
-  const meta = SUMMARY_META[label] || { icon: DashboardIcon, color: 'primary' };
-  return <StatCard label={label} value={value} hint={hint} icon={meta.icon} color={meta.color} onClick={onClick} />;
-}
 
 function cardGroup(card) {
   if (['BREAKDOWN', 'UNDER_MAINTENANCE', 'ACCIDENT', 'SUSPENDED', 'OUT_OF_SERVICE'].includes(card.vehicle.status)
@@ -118,74 +91,80 @@ export default function FleetControlCentre() {
   const closeGroup = () => setOpenGroup(null);
   const goToVehicle = (path) => { closeGroup(); navigate(path); };
 
-  if (loading && !data) return <Box sx={pageSx}>
-    <Skeleton variant="rounded" height={64} sx={{ mb: 2 }} />
-    <Grid container spacing={2} sx={{ mb: 2 }}>
-      {GROUPS.map((g) => <Grid item xs={6} md={12 / GROUPS.length} key={g.key}><Skeleton variant="rounded" height={110} /></Grid>)}
-    </Grid>
-    <Skeleton variant="rounded" height={320} />
-  </Box>;
+  const isCoordinator = Boolean(data?.responsibilityMeta?.isTransportCoordinator);
   const summary = data?.summary || {};
+  const pressure = Number(summary.delayed || 0) + Number(summary.breakdowns || 0) + Number(summary.maintenance || 0) + Number(summary.complianceBlocked || 0);
+  const calm = Boolean(data) && pressure === 0;
+
+  if (loading && !data) {
+    return (
+      <Deck label="Operations control centre">
+        <Hero kicker="Fleet operations" title="Operations control centre" lede="One live board for trucks, drivers, trips, fuel, compliance and workshop exceptions." />
+        <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr 1fr', md: 'repeat(3, 1fr)', xl: 'repeat(6, 1fr)' }, gap: 1.75 }}>
+          {GROUPS.map((group) => <Skeleton key={group.key} variant="rounded" height={132} sx={{ borderRadius: '22px' }} />)}
+        </Box>
+      </Deck>
+    );
+  }
 
   return (
-    <Box sx={pageSx}>
-      <PageHero
-        icon={DashboardIcon}
-        title="Fleet Operations Control Centre"
-        subtitle={data?.responsibilityMeta?.isTransportCoordinator ? 'Operational board for My Trucks plus accepted handover trucks. Permanent ownership remains with the original TC.' : 'One live operational board for trucks, drivers, trips, fuel, compliance and workshop exceptions.'}
-        action={(
-          <Stack direction="row" spacing={1} flexShrink={0}>
-            <Button startIcon={<RefreshIcon />} onClick={() => refresh({ fresh: 1 })} disabled={loading || refreshing}>Refresh</Button>
-          </Stack>
-        )}
+    <Deck label="Operations control centre">
+      <Hero
+        kicker="Fleet operations"
+        title="Operations control centre"
+        lede={isCoordinator
+          ? 'Your trucks, plus accepted handovers. Permanent ownership stays with the original coordinator.'
+          : calm
+            ? 'Trucks, trips, fuel and workshop exceptions are quiet.'
+            : 'One live board for trucks, drivers, trips, fuel, compliance and workshop exceptions.'}
+        status={data && <StatusPill label={calm ? 'Running smoothly' : 'Needs a look'} tone={calm ? 'success' : 'warning'} pulse={!calm} />}
+        refreshing={loading || refreshing}
+        onRefresh={() => refresh({ fresh: 1 })}
+        refreshLabel="Refresh control centre"
       />
 
-      {error && <Alert severity="error" sx={{ mb: 2, borderRadius: 3 }}>{error}</Alert>}
-      {data?.responsibilityMeta?.isTransportCoordinator && (
-        <Stack direction="row" spacing={1.25} alignItems="flex-start" sx={{ mb: 2, p: 1.6, borderRadius: 3, border: '1px solid', borderColor: (t) => alpha(t.palette.info.main, 0.3), bgcolor: (t) => alpha(t.palette.info.main, 0.07) }}>
-          <WarningIcon fontSize="small" sx={{ color: 'info.main', mt: 0.2 }} />
-          <Typography variant="body2" color="text.secondary">Showing {data.responsibilityMeta.permanentCount || 0} permanent truck(s) and {data.responsibilityMeta.temporaryCount || 0} accepted handover truck(s). Handed-out permanent trucks stay visible to you.</Typography>
-        </Stack>
+      {error && <Alert severity="error" sx={{ mb: 2, borderRadius: '16px' }}>{error}</Alert>}
+      {isCoordinator && (
+        <Glass sx={{ p: 1.75, mb: 2 }}>
+          <Typography sx={{ fontSize: 13.5, color: 'text.secondary' }}>
+            Showing {data.responsibilityMeta.permanentCount || 0} permanent truck(s) and {data.responsibilityMeta.temporaryCount || 0} accepted handover truck(s). Handed-out permanent trucks stay visible to you.
+          </Typography>
+        </Glass>
       )}
 
-      {/* Breakpoints target the CONTENT area, not the window — the sidebar eats
-          ~270px, so 6-across only kicks in once there's genuinely room for it. */}
-      <Grid container spacing={2} sx={{ mb: 2 }}>
-        <Grid item xs={6} sm={4} md={3} lg={2.4} xl={2}><StatTile label="Fleet" value={summary.vehicles || 0} hint={`${summary.available || 0} available`} onClick={() => navigate('/fleet/vehicles')} /></Grid>
-        <Grid item xs={6} sm={4} md={3} lg={2.4} xl={2}><StatTile label="Active trips" value={summary.activeTrips || 0} hint="Assigned" onClick={() => navigate('/fleet/trips')} /></Grid>
-        <Grid item xs={6} sm={4} md={3} lg={2.4} xl={2}><StatTile label="Delayed" value={summary.delayed || 0} hint="Follow-up" onClick={() => navigate('/fleet/trips')} /></Grid>
-        <Grid item xs={6} sm={4} md={3} lg={2.4} xl={2}><StatTile label="Breakdowns" value={summary.breakdowns || 0} hint="Reported" onClick={() => navigate('/workshop/issues')} /></Grid>
-        <Grid item xs={6} sm={4} md={3} lg={2.4} xl={2}><StatTile label="Workshop" value={summary.maintenance || 0} hint="In workshop" onClick={() => navigate('/workshop/issues')} /></Grid>
-        <Grid item xs={6} sm={4} md={3} lg={2.4} xl={2}><StatTile label="Compliance" value={summary.complianceBlocked || 0} hint="Blocked/expired" onClick={() => navigate('/compliance')} /></Grid>
-      </Grid>
+      <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr 1fr', md: 'repeat(3, minmax(0, 1fr))', xl: 'repeat(6, minmax(0, 1fr))' }, gap: 1.75, mb: 2 }}>
+        <Stat icon={LocalShippingIcon} tone="info" label="Fleet" value={summary.vehicles || 0} onClick={() => navigate('/fleet/vehicles')} detail={<Hint>{summary.available || 0} available</Hint>} />
+        <Stat icon={RouteIcon} tone="info" label="Active trips" value={summary.activeTrips || 0} onClick={() => navigate('/fleet/trips')} detail={<Hint>Assigned</Hint>} />
+        <Stat icon={WarningIcon} tone={summary.delayed ? 'warning' : 'info'} label="Delayed" value={summary.delayed || 0} onClick={() => navigate('/fleet/trips')} detail={<Hint>Follow-up</Hint>} />
+        <Stat icon={WarningIcon} tone={summary.breakdowns ? 'error' : 'info'} label="Breakdowns" value={summary.breakdowns || 0} onClick={() => navigate('/workshop/issues')} detail={<Hint>Reported</Hint>} />
+        <Stat icon={BuildIcon} tone={summary.maintenance ? 'warning' : 'info'} label="Workshop" value={summary.maintenance || 0} onClick={() => navigate('/workshop/issues')} detail={<Hint>In workshop</Hint>} />
+        <Stat icon={FactCheckIcon} tone={summary.complianceBlocked ? 'error' : 'info'} label="Compliance" value={summary.complianceBlocked || 0} onClick={() => navigate('/compliance')} detail={<Hint>Blocked or expired</Hint>} />
+      </Box>
 
-      <Card sx={{ ...softCard, mb: 2 }}><CardContent sx={{ py: 2.5, px: 3 }}>
+      <Glass sx={{ p: 1.25, mb: 2 }}>
         <TextField fullWidth size="small" value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search truck, driver, coordinator, trip, client or destination…"
-          InputProps={{ startAdornment: <InputAdornment position="start"><SearchIcon fontSize="small" /></InputAdornment>, sx: { borderRadius: 2.5 } }} />
-      </CardContent></Card>
+          InputProps={{ startAdornment: <InputAdornment position="start"><SearchIcon fontSize="small" /></InputAdornment>, sx: { borderRadius: '14px' } }} />
+      </Glass>
 
-      {/* Each tile is a count only — the truck list lives behind the click,
-          in the searchable dialog below, so the board itself never scrolls. */}
-      <Grid container spacing={2}>
+      <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr 1fr', md: 'repeat(3, minmax(0, 1fr))', xl: 'repeat(5, minmax(0, 1fr))' }, gap: 1.75 }}>
         {GROUPS.map((group) => {
           const cards = filtered.filter((c) => cardGroup(c) === group.key);
           return (
-            <Grid item xs={6} sm={4} md={4} lg={2.4} key={group.key}>
-              <StatCard
-                label={group.short}
-                value={cards.length}
-                hint={cards.length ? 'View all →' : 'None right now'}
-                icon={group.icon}
-                color={group.color}
-                onClick={() => viewGroup(group.key)}
-              />
-            </Grid>
+            <Stat
+              key={group.key}
+              icon={group.icon}
+              tone={cards.length ? group.color : 'info'}
+              label={group.short}
+              value={cards.length}
+              onClick={() => viewGroup(group.key)}
+              detail={<Hint>{cards.length ? 'View trucks' : 'None right now'}</Hint>}
+            />
           );
         })}
-      </Grid>
+      </Box>
 
       <Dialog open={Boolean(openGroup)} onClose={closeGroup} fullWidth maxWidth="sm" scroll="paper"
-        PaperProps={{ sx: { borderRadius: 4, maxHeight: 'calc(100vh - 96px)' } }}>
+        PaperProps={{ sx: { borderRadius: '22px', maxHeight: 'calc(100vh - 96px)' } }}>
         {openGroupMeta && (
           <>
             <DialogTitle sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 1, pb: 1 }}>
@@ -217,8 +196,7 @@ export default function FleetControlCentre() {
       </Dialog>
 
       {unassignedTrips.length > 0 && (
-        <Card sx={{ ...softCard, mt: 2 }}>
-          <CardContent sx={{ p: 2.5 }}>
+        <Glass sx={{ mt: 2, p: 2.5 }}>
             <Stack direction={{ xs: 'column', sm: 'row' }} justifyContent="space-between" alignItems={{ sm: 'center' }} spacing={1.25} sx={{ mb: 1.75 }}>
               <Stack direction="row" spacing={1.25} alignItems="center" flexWrap="wrap" useFlexGap>
                 <Box sx={{
@@ -263,11 +241,14 @@ export default function FleetControlCentre() {
                 ))}
               </Grid>
             )}
-          </CardContent>
-        </Card>
+        </Glass>
       )}
-    </Box>
+    </Deck>
   );
+}
+
+function Hint({ children }) {
+  return <Typography sx={{ fontSize: 12, color: 'text.secondary' }} noWrap>{children}</Typography>;
 }
 
 function UnassignedTripRow({ trip, onClick }) {

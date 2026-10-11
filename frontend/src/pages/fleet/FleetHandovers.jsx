@@ -24,7 +24,8 @@ import { ResponsiveDialog } from '../../components/common/ui.jsx';
 import { useToast } from '../../context/ToastContext.jsx';
 import { useAuth } from '../../context/AuthContext.jsx';
 import { pretty } from './_shared.js';
-import { pageSx, PageHero } from './_ui.jsx';
+import { pageSx } from './_ui.jsx';
+import { Deck, Hero, Stat, StatusPill } from '../../components/dashboard/commandUi.jsx';
 
 const today = () => new Date().toISOString().slice(0, 10);
 const afterDays = (days) => new Date(Date.now() + days * 864e5).toISOString().slice(0, 10);
@@ -65,27 +66,6 @@ function VehiclePill({ item }) {
     ? 'Temporarily handed over'
     : vehicle.status ? pretty(vehicle.status) : null;
   return <Chip size="small" variant="outlined" icon={<LocalShippingIcon />} label={`${vehicle.registrationNumber || 'Truck'}${status ? ` · ${status}` : ''}`} />;
-}
-
-function StatTile({ label, value, icon: Icon, color = 'primary', onClick }) {
-  return (
-    <Card onClick={onClick} sx={{
-      ...softCard, height: '100%', cursor: onClick ? 'pointer' : 'default', position: 'relative', overflow: 'hidden',
-      animation: 'fleetopsFadeUp .5s ease both', transition: '.22s ease',
-      ...(onClick && { '&:hover': { transform: 'translateY(-4px)', boxShadow: (t) => `0 22px 40px -22px ${alpha(t.palette[color].main, 0.6)}`, borderColor: (t) => alpha(t.palette[color].main, 0.4) } }),
-    }}>
-      <Box sx={{ position: 'absolute', top: -28, right: -28, width: 80, height: 80, borderRadius: '50%', bgcolor: (t) => alpha(t.palette[color].main, 0.1) }} />
-      <CardContent sx={{ position: 'relative', p: 2.25 }}>
-        <Stack direction="row" justifyContent="space-between" alignItems="flex-start">
-          <Box sx={{ minWidth: 0 }}>
-            <Typography variant="caption" color="text.secondary" fontWeight={800}>{label}</Typography>
-            <Typography variant="h4" fontWeight={950} letterSpacing="-0.03em" sx={{ mt: 0.5, lineHeight: 1 }}>{value ?? 0}</Typography>
-          </Box>
-          <Box sx={{ width: 44, height: 44, borderRadius: 2.75, display: 'grid', placeItems: 'center', color: `${color}.main`, bgcolor: (t) => alpha(t.palette[color].main, 0.14), flexShrink: 0 }}><Icon fontSize="small" /></Box>
-        </Stack>
-      </CardContent>
-    </Card>
-  );
 }
 
 function SearchField({ value, onChange, placeholder }) {
@@ -233,21 +213,29 @@ export default function FleetHandovers() {
 
   if (user?.role === 'TRANSPORT_COORDINATOR') return null;
 
+  const quiet = !loading && pendingMine.length === 0 && nearFullCount === 0;
+
   return (
     <Box sx={pageSx}>
-      <PageHero
-        title="TC Capacity & Handovers"
-        subtitle="Permanent ownership and temporary cover."
-        icon={SwapHorizIcon}
-        action={<Button variant="contained" startIcon={<AddIcon />} disabled={!capacity.length} onClick={() => setOpen(true)}>Create handover</Button>}
+      <Deck label="Handovers">
+      <Hero
+        compact
+        kicker="Fleet"
+        title="Handovers"
+        lede={quiet ? 'No handover is waiting, and no coordinator is near capacity.' : 'Permanent ownership stays in place. Temporary cover is tracked here.'}
+        status={<StatusPill label={quiet ? 'All clear' : 'Needs a look'} tone={quiet ? 'success' : 'warning'} pulse={!quiet} />}
+        refreshing={loading}
+        onRefresh={load}
+        refreshLabel="Refresh handovers"
+        actions={<Button size="small" variant="contained" disableElevation startIcon={<AddIcon />} disabled={!capacity.length} onClick={() => setOpen(true)} sx={{ borderRadius: 999, textTransform: 'none', fontWeight: 700, height: 32 }}>Create handover</Button>}
       />
 
-      <Grid container spacing={2} sx={{ mb: 2.5 }}>
-        <Grid item xs={6} md={3}><StatTile label="Coordinators" value={capacity.length} icon={GroupsIcon} onClick={() => setCapacityFocus('')} /></Grid>
-        <Grid item xs={6} md={3}><StatTile label="Pending" value={pendingMine.length} icon={MailOutlineIcon} color={pendingMine.length ? 'warning' : 'success'} onClick={() => setHandoverFocus((f) => (f === 'pending' ? '' : 'pending'))} /></Grid>
-        <Grid item xs={6} md={3}><StatTile label="Active" value={activeCount} icon={SwapHorizIcon} color="info" onClick={() => setHandoverFocus((f) => (f === 'active' ? '' : 'active'))} /></Grid>
-        <Grid item xs={6} md={3}><StatTile label="Near / full" value={nearFullCount} icon={WarningIcon} color={nearFullCount ? 'warning' : 'success'} onClick={() => setCapacityFocus((f) => (f === 'near' ? '' : 'near'))} /></Grid>
-      </Grid>
+      <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr 1fr', lg: 'repeat(4, minmax(0, 1fr))' }, gap: 1.5, mb: 1.5 }}>
+        <Stat icon={GroupsIcon} label="Coordinators" value={capacity.length} tone="info" selected={!capacityFocus} onClick={() => setCapacityFocus('')} />
+        <Stat icon={MailOutlineIcon} label="Pending" value={pendingMine.length} tone={pendingMine.length ? 'warning' : 'info'} selected={handoverFocus === 'pending'} onClick={() => setHandoverFocus((f) => (f === 'pending' ? '' : 'pending'))} />
+        <Stat icon={SwapHorizIcon} label="Active" value={activeCount} tone="info" selected={handoverFocus === 'active'} onClick={() => setHandoverFocus((f) => (f === 'active' ? '' : 'active'))} />
+        <Stat icon={WarningIcon} label="Near / full" value={nearFullCount} tone={nearFullCount ? 'warning' : 'info'} selected={capacityFocus === 'near'} onClick={() => setCapacityFocus((f) => (f === 'near' ? '' : 'near'))} />
+      </Box>
 
       {pendingMine.length > 0 && (
         <Card sx={{ ...softCard, mb: 2.5, borderColor: (t) => alpha(t.palette.warning.main, 0.45) }}>
@@ -453,6 +441,7 @@ export default function FleetHandovers() {
           </Card>
         </Grid>
       </Grid>
+      </Deck>
 
       <ResponsiveDialog open={open} onClose={() => setOpen(false)} maxWidth="md" fullWidth PaperProps={{ sx: { borderRadius: 4 } }}>
         <DialogTitle sx={{ fontWeight: 900 }}>Create handover</DialogTitle>

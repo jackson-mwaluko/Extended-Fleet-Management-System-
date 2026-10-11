@@ -8,7 +8,7 @@ import LocalGasStationIcon from '@mui/icons-material/LocalGasStationOutlined';
 import PeopleIcon from '@mui/icons-material/PeopleOutline';
 import HotelIcon from '@mui/icons-material/HotelOutlined';
 import { Link } from 'react-router-dom';
-import { StatCard } from '../../components/common/ui.jsx';
+import { Stat } from '../../components/dashboard/commandUi.jsx';
 import { pretty } from './_shared.js';
 
 const number = (v) => v == null ? 'Not set' : Number(v).toLocaleString(undefined, { maximumFractionDigits: 2 });
@@ -16,14 +16,24 @@ const date = (v) => v ? new Date(v).toLocaleDateString('en-GB') : '—';
 const card = { borderRadius: 3, border: '1px solid', borderColor: 'divider', boxShadow: 'none' };
 
 function Metrics({ summary, route = false }) {
+  const missingFuel = Number(summary.missingFuelAllocations || 0);
+  const missingDistance = Number(summary.missingDistances || 0);
+  const distance = route ? summary.distanceKm : summary.totalRouteDistanceKm;
   const items = [
-    ['Trucks with active trips', summary.truckCount, LocalShippingIcon, `${summary.tripCount || 0} active trips`],
-    ['Clients', summary.clientCount, PeopleIcon, 'Distinct clients in this view'],
-    ['Fuel allocated', `${number(summary.fuelAllocatedLitres || 0)} L`, LocalGasStationIcon, summary.missingFuelAllocations ? `${summary.missingFuelAllocations} trips have no allocation` : 'Saved trip allocations'],
-    [route ? 'Route distance' : 'Total route distance', `${number(route ? summary.distanceKm : summary.totalRouteDistanceKm || 0)}${route && summary.distanceKm == null ? '' : ' km'}`, RouteIcon,
-      route ? (summary.expectedHours ? `${number(summary.expectedHours)} expected hours` : 'One journey along this route') : `${summary.routeCount || 0} routes · ${summary.missingDistances || 0} without distance`],
+    ['Trucks with active trips', summary.truckCount ?? 0, LocalShippingIcon, `${summary.tripCount || 0} active trips`, 'info'],
+    ['Clients', summary.clientCount ?? 0, PeopleIcon, 'Distinct clients in this view', 'info'],
+    ['Fuel allocated', `${number(summary.fuelAllocatedLitres || 0)} L`, LocalGasStationIcon, missingFuel ? `${missingFuel} trips have no allocation` : 'Saved trip allocations', missingFuel ? 'warning' : 'info'],
+    [route ? 'Route distance' : 'Total route distance', `${distance == null && route ? 'Not set' : `${number(distance || 0)} km`}`, RouteIcon,
+      route ? (summary.expectedHours ? `${number(summary.expectedHours)} expected hours` : 'One journey along this route') : `${summary.routeCount || 0} routes · ${missingDistance} without distance`,
+      !route && missingDistance ? 'warning' : 'info'],
   ];
-  return <Grid container spacing={2} sx={{ mb: 2 }}>{items.map(([label, value, icon, hint], i) => <Grid item xs={12} sm={6} lg={3} key={label}><StatCard label={label} value={value ?? 0} icon={icon} color={['primary', 'info', 'warning', 'success'][i]} hint={hint} /></Grid>)}</Grid>;
+  return (
+    <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr 1fr', lg: 'repeat(4, minmax(0, 1fr))' }, gap: 1.5, mb: 1.5 }}>
+      {items.map(([label, value, icon, detail, tone]) => (
+        <Stat key={label} icon={icon} label={label} value={value} detail={detail} tone={tone} />
+      ))}
+    </Box>
+  );
 }
 
 function StopCard({ title, subtitle, children, rest = false }) {

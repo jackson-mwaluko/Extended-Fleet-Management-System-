@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Alert, Box, Button, Card, CardContent, Checkbox, Chip, CircularProgress, Dialog, DialogActions, DialogContent, DialogTitle,
-  Divider, FormControlLabel, Grid, IconButton, InputAdornment, LinearProgress, MenuItem, Paper, Stack, Switch,
+  Divider, FormControlLabel, Grid, IconButton, InputAdornment, LinearProgress, MenuItem, Paper, Skeleton, Stack, Switch,
   Table, TableBody, TableCell, TableContainer, TableHead, TableRow, TextField, Tooltip, Typography,
 } from '@mui/material';
 import AddIcon from '@mui/icons-material/Add';
@@ -31,7 +31,7 @@ import ScheduleIcon from '@mui/icons-material/ScheduleOutlined';
 import HistoryIcon from '@mui/icons-material/HistoryOutlined';
 import DeleteOutlineIcon from '@mui/icons-material/DeleteOutlineOutlined';
 import ShieldMoonIcon from '@mui/icons-material/GppGoodOutlined';
-import { alpha } from '@mui/material/styles';
+import { alpha, useTheme } from '@mui/material/styles';
 import { ResponsiveContainer, PieChart, Pie, Cell, Tooltip as ChartTooltip, BarChart, Bar, XAxis, YAxis, CartesianGrid } from 'recharts';
 import { useNavigate } from 'react-router-dom';
 import { api } from '../../api/client.js';
@@ -44,6 +44,7 @@ import { useToast } from '../../context/ToastContext.jsx';
 import { useFleetPermissions } from '../../utils/fleetPermissions.js';
 import { blobErrorMessage, downloadBlob } from '../../utils/downloadBlob.js';
 import { pretty } from './_shared.js';
+import { Deck, Glass, Hero, Ring, Stat, StatusPill } from '../../components/dashboard/commandUi.jsx';
 import { pageSx, PageHero } from './_ui.jsx';
 
 const VIEW_META = {
@@ -203,16 +204,8 @@ function ComplianceTypeCard({ row, policy, onEdit, onDeactivate, onReactivate })
   const owners = (row.owners || String(row.appliesTo || 'ALL').split(',')).filter(Boolean).map(typeOwnerLabel);
   const minDays = row.minimumValidityDays ?? policy?.dispatchMinValidityDays ?? 30;
   return (
-    <Paper variant="outlined" sx={{
-      height: '100%', borderRadius: 2.5, borderColor: detailBorderGrey, bgcolor: detailPanelGrey, opacity: inactive ? 0.72 : 1,
-      transition: 'box-shadow .2s ease, transform .2s ease, border-color .2s ease',
-      '&:hover': {
-        transform: 'translateY(-2px)',
-        borderColor: (t) => alpha(t.palette.primary.main, 0.32),
-        boxShadow: (t) => t.fleetops?.shadow?.soft || '0 12px 28px -16px rgba(15,23,42,.22)',
-      },
-    }}>
-      <Stack spacing={1.2} sx={{ p: 1.65, height: '100%' }}>
+    <Glass sx={{ height: '100%', opacity: inactive ? 0.72 : 1 }}>
+      <Stack spacing={1.2} sx={{ p: 1.75, height: '100%' }}>
         <Stack direction="row" spacing={1} alignItems="flex-start">
           <Box sx={{
             width: 40, height: 40, borderRadius: 2.25, display: 'grid', placeItems: 'center', flexShrink: 0,
@@ -224,7 +217,7 @@ function ComplianceTypeCard({ row, policy, onEdit, onDeactivate, onReactivate })
           <Box sx={{ minWidth: 0, flex: 1 }}>
             <Stack direction="row" justifyContent="space-between" spacing={0.75} alignItems="flex-start">
               <Box sx={{ minWidth: 0 }}>
-                <Typography fontWeight={900} noWrap sx={{ fontSize: 14.5, lineHeight: 1.2 }}>{row.label}</Typography>
+                <Typography fontWeight={700} noWrap sx={{ fontSize: 15, letterSpacing: '-0.02em', lineHeight: 1.2 }}>{row.label}</Typography>
                 <Typography variant="caption" color="text.secondary" sx={{ fontFamily: 'monospace', fontSize: 10.5 }} noWrap display="block">{row.code}</Typography>
               </Box>
               <Stack direction="row" spacing={0.4} flexShrink={0}>
@@ -250,13 +243,13 @@ function ComplianceTypeCard({ row, policy, onEdit, onDeactivate, onReactivate })
           <Chip size="small" variant="outlined" label={pretty(row.operationScopes || 'ALL')} sx={{ height: 20, fontSize: 10, fontWeight: 700, borderColor: detailBorderGrey }} />
         </Stack>
         <Stack direction="row" spacing={0.65}>
-          <Button size="small" variant="outlined" onClick={onEdit} sx={{ flex: 1, borderColor: detailBorderGrey, bgcolor: 'background.paper' }}>Edit</Button>
+          <Button size="small" variant="outlined" onClick={onEdit} sx={{ flex: 1, borderRadius: 999, textTransform: 'none', fontWeight: 700 }}>Edit</Button>
           {inactive
-            ? <Button size="small" variant="contained" color="success" onClick={onReactivate} sx={{ flex: 1 }}>Reactivate</Button>
-            : <Button size="small" variant="outlined" color="error" onClick={onDeactivate} sx={{ flex: 1 }}>Deactivate</Button>}
+            ? <Button size="small" variant="contained" disableElevation color="success" onClick={onReactivate} sx={{ flex: 1, borderRadius: 999, textTransform: 'none', fontWeight: 700 }}>Reactivate</Button>
+            : <Button size="small" variant="outlined" color="error" onClick={onDeactivate} sx={{ flex: 1, borderRadius: 999, textTransform: 'none', fontWeight: 700 }}>Deactivate</Button>}
         </Stack>
       </Stack>
-    </Paper>
+    </Glass>
   );
 }
 
@@ -265,7 +258,7 @@ function PolicyRequirementsTable({ ownerType, requirements, setRequirements }) {
   const patch = (id, data) => setRequirements((all) => all.map((x) => (x.id === id ? { ...x, ...data } : x)));
   const cellFieldSx = { '& .MuiInputBase-root': { fontSize: 12.5 }, '& .MuiInputBase-input': { py: 0.65, px: 0.75 } };
   return (
-    <Card sx={{ overflow: 'hidden' }}>
+    <Card sx={{ overflow: 'hidden', borderRadius: '22px', boxShadow: 'none', border: '1px solid', borderColor: 'divider' }}>
       <Box sx={{ px: 1.35, py: 0.85, bgcolor: detailPanelGrey, borderBottom: '1px solid', borderColor: detailBorderGrey }}>
         <Typography fontWeight={900} sx={{ fontSize: 13.5 }}>{assetLabel(ownerType)} requirements</Typography>
       </Box>
@@ -452,38 +445,259 @@ function RadialGauge({ value = 0, size = 64, thickness = 7, tone = 'primary', ch
   );
 }
 
-function PulseCard({ label, value, hint, tone = 'primary', icon: Icon, onClick }) {
-  return <Card onClick={onClick} sx={{
-    height:'100%', cursor:onClick?'pointer':'default', position:'relative', overflow:'hidden',
-    transition:'transform .22s cubic-bezier(.2,.8,.2,1), box-shadow .22s ease, border-color .22s ease',
-    backgroundImage:(t)=>`radial-gradient(130% 150% at 105% -10%, ${alpha(t.palette[tone]?.main || t.palette.primary.main, t.palette.mode==='light'?0.09:0.18)}, transparent 62%)`,
-    ...(onClick ? { '&:hover':{ transform:'translateY(-3px)', borderColor:`${tone}.main`, boxShadow:(t)=>`0 16px 30px -18px ${alpha(t.palette[tone]?.main || t.palette.primary.main,.5)}` }, '&:hover .fleetops-pulse-bar':{ opacity:1 }, '&:active':{ transform:'translateY(-1px) scale(.99)' } } : {}),
-  }}>
-    <CardContent sx={{ p:1.7, '&:last-child':{pb:1.7} }}>
-      <Stack direction="row" justifyContent="space-between" spacing={1} alignItems="flex-start">
-        <Box sx={{minWidth:0}}><Typography variant="caption" color="text.secondary" fontWeight={750} noWrap>{label}</Typography><Typography variant="h5" fontWeight={950} sx={{letterSpacing:'-0.02em'}}>{value}</Typography>{hint&&<Typography variant="caption" color="text.secondary">{hint}</Typography>}</Box>
-        {Icon&&<Box sx={{ width:40,height:40,borderRadius:2.5,display:'grid',placeItems:'center',flexShrink:0,bgcolor:(t)=>alpha(t.palette[tone]?.main || t.palette.primary.main,t.palette.mode==='light'?.13:.2),color:`${tone}.main`,border:'1px solid',borderColor:(t)=>alpha(t.palette[tone]?.main || t.palette.primary.main,.22),boxShadow:(t)=>`0 0 0 4px ${alpha(t.palette[tone]?.main || t.palette.primary.main,t.palette.mode==='light'?.055:.09)}` }}><Icon fontSize="small"/></Box>}
-      </Stack>
-    </CardContent>
-    <Box className="fleetops-pulse-bar" sx={{position:'absolute',left:0,right:0,bottom:0,height:3,bgcolor:`${tone}.main`,opacity:onClick?0.4:0.65,transition:'opacity .22s ease'}}/>
-  </Card>;
+function ComplianceHint({ children }) {
+  return <Typography sx={{ fontSize: 12, color: 'text.secondary' }} noWrap>{children}</Typography>;
 }
 
 function ReadinessCard({ row }) {
   const parts = [row.trucks,row.trailers,row.drivers].filter(Boolean);
   const ready = parts.reduce((n,x)=>n+(x.ready||0),0); const total=parts.reduce((n,x)=>n+(x.total||0),0); const held=parts.reduce((n,x)=>n+(x.held||0),0);
-  const pct = total ? Math.round(ready/total*100) : 100;
-  const tone = held ? 'warning' : 'success';
-  return <Paper variant="outlined" sx={{p:1.5,height:'100%',borderRadius:3,transition:'border-color .2s ease, box-shadow .2s ease, transform .2s ease','&:hover':{borderColor:`${tone}.main`,boxShadow:(t)=>t.fleetops?.shadow?.soft||2,transform:'translateY(-2px)'}}}>
+  const pct = total ? Math.round(ready/total*100) : 0;
+  const tone = !total ? 'info' : held ? 'warning' : 'success';
+  return <Paper variant="outlined" sx={{p:1.6,height:'100%',borderRadius:'18px',bgcolor:'background.paper',transition:'border-color .2s ease, transform .2s ease','&:hover':{borderColor:`${tone}.main`,transform:'translateY(-2px)'}}}>
     <Stack direction="row" spacing={1.3} alignItems="center">
       <RadialGauge value={pct} size={56} thickness={6} tone={tone}><Typography variant="body2" fontWeight={950} lineHeight={1}>{pct}%</Typography></RadialGauge>
       <Box sx={{minWidth:0,flex:1}}>
         <Typography variant="caption" color="text.secondary" noWrap display="block">{pretty(row.operation)}</Typography>
         <Typography fontWeight={900} noWrap>{ready}/{total} ready</Typography>
-        <Chip size="small" color={tone} variant={held?'filled':'outlined'} label={held?`${held} hold`:'All clear'} sx={{mt:.4,height:20,'& .MuiChip-label':{px:.8}}}/>
+        <Chip size="small" color={tone} variant={held?'filled':'outlined'} label={!total ? 'No assets' : held ? `${held} hold` : 'All clear'} sx={{mt:.4,height:20,'& .MuiChip-label':{px:.8}}}/>
       </Box>
     </Stack>
   </Paper>;
+}
+
+function ComplianceBoard({ dashboard, types, gateEvents, loading, onRefresh, onOpen, onNavigate }) {
+  const theme = useTheme();
+  const summary = dashboard?.summary || {};
+  const expiredMissing = (summary.overdueDocuments || 0) + (summary.missingDocuments || 0);
+  const owners = (summary.trucks || 0) + (summary.trailers || 0) + (summary.drivers || 0);
+  const calm = Boolean(dashboard) && !dashboard.needsCompany && !summary.renewalHold30 && !expiredMissing && !summary.unverifiedDocuments;
+  const minDays = dashboard?.policy?.minimumValidityDays ?? 30;
+  const verificationRequired = Boolean(dashboard?.policy?.requireVerifiedDocuments);
+  const statusPie = dashboard ? [
+    { name: 'Compliant', value: summary.compliant },
+    { name: 'Expiring', value: summary.expiring },
+    { name: 'Expired', value: summary.expired },
+    { name: 'Missing', value: summary.missing },
+    { name: 'Unverified', value: summary.unverified },
+    { name: 'Rejected', value: summary.rejected },
+  ].filter((item) => item.value > 0) : [];
+  const expiryBars = dashboard ? [
+    { name: '0–7d', value: summary.due7 },
+    { name: '8–14d', value: summary.due14 },
+    { name: '15–30d', value: summary.due30 },
+    { name: '31–60d', value: summary.due60 },
+    { name: '61–90d', value: summary.due90 },
+    { name: 'Overdue', value: summary.overdueDocuments },
+  ] : [];
+  const axisTick = { fill: theme.palette.text.secondary, fontSize: 12 };
+  const gridStroke = alpha(theme.palette.divider, 0.7);
+  const liveTone = (value, tone) => (Number(value) > 0 ? tone : 'info');
+  const tiles = dashboard ? [
+    ['Trucks', summary.trucks ?? 0, 'info', LocalShippingIcon, 'trucks', 'Register'],
+    ['Trailers', summary.trailers ?? 0, 'info', RvHookupIcon, 'trailers', 'Register'],
+    ['Drivers', summary.drivers ?? 0, 'info', PersonIcon, 'drivers', 'Register'],
+    ['Compliant', `${summary.compliantPercent ?? 0}%`, !owners ? 'info' : Number(summary.compliantPercent) >= 100 ? 'success' : 'warning', VerifiedIcon, 'documents', owners ? 'Owner status' : 'No owners yet'],
+    ['≤30d holds', summary.renewalHold30 ?? 0, liveTone(summary.renewalHold30, 'warning'), FactCheckIcon, 'actions', 'Renewal window'],
+    ['Unverified', summary.unverifiedDocuments ?? 0, liveTone(summary.unverifiedDocuments, 'warning'), DescriptionIcon, 'documents', 'Awaiting check'],
+    ['Expired / missing', expiredMissing, liveTone(expiredMissing, 'error'), CancelIcon, 'actions', 'Needs action'],
+    ['Types', types.filter((row) => row.isActive !== false).length, 'info', CategoryIcon, 'types', 'Active catalogue'],
+  ] : [];
+
+  return (
+    <Deck label="Fleet compliance">
+      <Hero
+        kicker="Compliance"
+        title="Fleet compliance"
+        lede={dashboard?.needsCompany
+          ? 'Add a company before compliance can be measured.'
+          : calm
+            ? 'Trucks, trailers and drivers are clear for dispatch.'
+            : 'Readiness, expiry and verification across the fleet.'}
+        status={dashboard && (
+          <StatusPill
+            label={dashboard.needsCompany ? 'No company' : calm ? 'Running smoothly' : 'Needs a look'}
+            tone={dashboard.needsCompany ? 'warning' : calm ? 'success' : 'warning'}
+            pulse={Boolean(dashboard) && !calm}
+          />
+        )}
+        meta={dashboard ? `${minDays}d dispatch window` : undefined}
+        refreshing={loading}
+        onRefresh={onRefresh}
+        refreshLabel="Refresh compliance dashboard"
+      />
+      {dashboard?.needsCompany && (
+        <Alert severity="info" sx={{ mb: 2, borderRadius: '16px' }} action={<Button color="inherit" size="small" onClick={() => onNavigate('/companies')}>Open Companies</Button>}>
+          No company is registered yet. Add a company under Administration → Companies before using Fleet.
+        </Alert>
+      )}
+      {!dashboard ? (
+        <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr 1fr', lg: 'repeat(4, 1fr)' }, gap: 1.75 }}>
+          {[0, 1, 2, 3, 4, 5, 6, 7].map((key) => <Skeleton key={key} variant="rounded" height={132} sx={{ borderRadius: '22px' }} />)}
+        </Box>
+      ) : (
+        <Stack spacing={2}>
+          <Glass sx={{ p: { xs: 2, md: 2.4 } }}>
+            <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2.5} alignItems={{ sm: 'center' }}>
+              <Ring value={Number(summary.compliantPercent) || 0} />
+              <Box sx={{ minWidth: 0 }}>
+                <Typography sx={{ fontWeight: 700, letterSpacing: '-0.02em' }}>Dispatch policy</Typography>
+                <Typography sx={{ mt: 0.6, fontSize: 13.5, color: 'text.secondary', maxWidth: 560 }}>
+                  {verificationRequired
+                    ? 'Verified documents are required before a truck can leave.'
+                    : 'Verification is watched. It does not block dispatch on its own.'}
+                </Typography>
+                <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap sx={{ mt: 1.4 }}>
+                  <StatusPill label={`${minDays}d minimum`} tone="info" />
+                  <StatusPill label={verificationRequired ? 'Verification required' : 'Verification monitored'} tone={verificationRequired ? 'warning' : 'info'} />
+                </Stack>
+              </Box>
+            </Stack>
+          </Glass>
+
+          <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr 1fr', lg: 'repeat(4, minmax(0, 1fr))' }, gap: 1.75 }}>
+            {tiles.map(([label, value, tone, icon, view, hint]) => (
+              <Stat key={label} icon={icon} tone={tone} label={label} value={value} onClick={() => onNavigate(VIEW_PATH[view])} detail={<ComplianceHint>{hint}</ComplianceHint>} />
+            ))}
+          </Box>
+
+          <Grid container spacing={2}>
+            <Grid item xs={12} lg={5}>
+              <Glass sx={{ height: 360, p: 2.4, display: 'flex', flexDirection: 'column' }}>
+                <Typography sx={{ fontWeight: 700, letterSpacing: '-0.02em' }}>Compliance status mix</Typography>
+                <Typography sx={{ fontSize: 12.5, color: 'text.secondary', mb: 1 }}>Truck, trailer and driver owner status.</Typography>
+                {statusPie.length ? (
+                  <Grid container alignItems="center" sx={{ flex: 1 }}>
+                    <Grid item xs={7}>
+                      <Box sx={{ height: 230, position: 'relative' }}>
+                        <ResponsiveContainer width="100%" height="100%">
+                          <PieChart>
+                            <Pie data={statusPie} dataKey="value" nameKey="name" innerRadius={58} outerRadius={88} paddingAngle={3} stroke="none">
+                              {statusPie.map((_, index) => <Cell key={statusPie[index].name} fill={pieColors[index % pieColors.length]} />)}
+                            </Pie>
+                            <ChartTooltip />
+                          </PieChart>
+                        </ResponsiveContainer>
+                        <Box sx={{ position: 'absolute', inset: 0, display: 'grid', placeItems: 'center', pointerEvents: 'none' }}>
+                          <Box sx={{ textAlign: 'center' }}>
+                            <Typography sx={{ fontSize: 22, fontWeight: 700, lineHeight: 1 }}>{summary.compliantPercent}%</Typography>
+                            <Typography sx={{ fontSize: 11, color: 'text.secondary' }}>compliant</Typography>
+                          </Box>
+                        </Box>
+                      </Box>
+                    </Grid>
+                    <Grid item xs={5}>
+                      <Stack spacing={0.7}>
+                        {statusPie.map((item, index) => (
+                          <Stack key={item.name} direction="row" justifyContent="space-between" alignItems="center" spacing={1} sx={{ p: 0.8, borderRadius: '12px', bgcolor: (t) => alpha(t.palette.text.primary, 0.04) }}>
+                            <Stack direction="row" spacing={0.7} alignItems="center" sx={{ minWidth: 0 }}>
+                              <Box sx={{ width: 8, height: 8, borderRadius: '50%', bgcolor: pieColors[index % pieColors.length], flexShrink: 0 }} />
+                              <Typography sx={{ fontSize: 12 }} noWrap>{item.name}</Typography>
+                            </Stack>
+                            <Typography sx={{ fontSize: 12, fontWeight: 700 }}>{item.value}</Typography>
+                          </Stack>
+                        ))}
+                      </Stack>
+                    </Grid>
+                  </Grid>
+                ) : <Typography sx={{ mt: 3, color: 'text.secondary', fontWeight: 600 }}>No owner status yet.</Typography>}
+              </Glass>
+            </Grid>
+            <Grid item xs={12} lg={7}>
+              <Glass sx={{ height: 360, p: 2.4, display: 'flex', flexDirection: 'column' }}>
+                <Typography sx={{ fontWeight: 700, letterSpacing: '-0.02em' }}>Expiry horizon</Typography>
+                <Typography sx={{ fontSize: 12.5, color: 'text.secondary' }}>Documents entering renewal pressure in the next 90 days.</Typography>
+                <Box sx={{ flex: 1, minHeight: 0, mt: 1 }}>
+                  <ResponsiveContainer width="100%" height="100%">
+                    <BarChart data={expiryBars} margin={{ top: 8, right: 8, left: 0, bottom: 0 }}>
+                      <CartesianGrid vertical={false} stroke={gridStroke} />
+                      <XAxis dataKey="name" tick={axisTick} tickLine={false} axisLine={{ stroke: gridStroke }} />
+                      <YAxis allowDecimals={false} tick={axisTick} tickLine={false} axisLine={false} width={32} />
+                      <ChartTooltip cursor={{ fill: alpha(theme.palette.primary.main, 0.06) }} />
+                      <Bar dataKey="value" radius={[8, 8, 0, 0]} fill={theme.palette.primary.main} maxBarSize={42} />
+                    </BarChart>
+                  </ResponsiveContainer>
+                </Box>
+              </Glass>
+            </Grid>
+          </Grid>
+
+          {(dashboard.operationReadiness || []).length > 0 && (
+            <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', sm: '1fr 1fr', lg: 'repeat(4, minmax(0, 1fr))' }, gap: 1.5 }}>
+              {dashboard.operationReadiness.map((row) => <ReadinessCard key={row.operation} row={row} />)}
+            </Box>
+          )}
+
+          <Grid container spacing={2}>
+            <Grid item xs={12} lg={7}>
+              <Glass sx={{ p: { xs: 2, md: 2.4 }, overflow: 'hidden' }}>
+                <Stack direction={{ xs: 'column', sm: 'row' }} justifyContent="space-between" alignItems={{ sm: 'center' }} spacing={1}>
+                  <Box>
+                    <Typography sx={{ fontWeight: 700, letterSpacing: '-0.02em' }}>Upcoming and overdue</Typography>
+                    <Typography sx={{ fontSize: 12.5, color: 'text.secondary' }}>Nearest compliance deadlines across the fleet.</Typography>
+                  </Box>
+                  <Button size="small" onClick={() => onNavigate('/compliance/actions')} sx={{ fontWeight: 700, textTransform: 'none' }}>Open action desk</Button>
+                </Stack>
+                <TableContainer sx={{ maxHeight: 460, mt: 1 }}>
+                  <Table stickyHeader size="small">
+                    <TableHead>
+                      <TableRow>
+                        {['Owner', 'Requirement', 'Expiry', 'Days', 'Status'].map((heading) => (
+                          <TableCell key={heading} sx={{ fontWeight: 700, fontSize: 12, color: 'text.secondary' }}>{heading}</TableCell>
+                        ))}
+                      </TableRow>
+                    </TableHead>
+                    <TableBody>
+                      {(dashboard.upcoming || []).map((row, index) => (
+                        <TableRow key={`${row.assetId}-${row.kind}-${index}`} hover sx={{ cursor: 'pointer' }} onClick={() => onOpen(row)}>
+                          <TableCell><Typography sx={{ fontWeight: 700 }} noWrap>{row.registrationNumber}</Typography><Typography sx={{ fontSize: 12, color: 'text.secondary' }} noWrap>{assetLabel(row.ownerType)}</Typography></TableCell>
+                          <TableCell><Typography sx={{ fontSize: 14 }} noWrap title={row.label}>{row.label}</Typography></TableCell>
+                          <TableCell>{fmtDate(row.expiryDate)}</TableCell>
+                          <TableCell>{row.daysLeft ?? '—'}</TableCell>
+                          <TableCell><ComplianceChip status={row.status} /></TableCell>
+                        </TableRow>
+                      ))}
+                      {!(dashboard.upcoming || []).length && (
+                        <TableRow><TableCell colSpan={5}><Typography sx={{ py: 3, color: 'text.secondary', fontWeight: 600 }}>Nothing due. The fleet is current.</Typography></TableCell></TableRow>
+                      )}
+                    </TableBody>
+                  </Table>
+                </TableContainer>
+              </Glass>
+            </Grid>
+            <Grid item xs={12} lg={5}>
+              <Stack spacing={2}>
+                <Glass sx={{ p: { xs: 2, md: 2.4 } }}>
+                  <Typography sx={{ fontWeight: 700, letterSpacing: '-0.02em' }}>Top compliance risks</Typography>
+                  <Stack spacing={1} sx={{ mt: 1.5 }}>
+                    {(dashboard.topRiskKinds || []).map((item) => (
+                      <Stack key={item.kind} direction="row" justifyContent="space-between" alignItems="center">
+                        <Typography sx={{ fontSize: 14 }}>{item.label}</Typography>
+                        <Chip size="small" color="warning" variant="outlined" label={item.count} />
+                      </Stack>
+                    ))}
+                    {!dashboard.topRiskKinds?.length && <Typography sx={{ color: 'text.secondary', fontWeight: 600 }}>No material compliance risks.</Typography>}
+                  </Stack>
+                </Glass>
+                <Glass sx={{ p: { xs: 2, md: 2.4 } }}>
+                  <Typography sx={{ fontWeight: 700, letterSpacing: '-0.02em' }}>Recent dispatch blocks</Typography>
+                  <Stack spacing={1.25} sx={{ mt: 1.5 }}>
+                    {gateEvents.slice(0, 5).map((event) => (
+                      <Box key={event.id}>
+                        <Typography sx={{ fontWeight: 700 }}>{event.trip?.tripNumber || event.vehicle?.registrationNumber || 'Compliance gate'}</Typography>
+                        <Typography sx={{ fontSize: 12, color: 'text.secondary' }}>{pretty(event.operation)} · {fmtDate(event.checkedAt || event.createdAt)} · {event.blockers?.length || 0} blocker(s)</Typography>
+                      </Box>
+                    ))}
+                    {!gateEvents.length && <Typography sx={{ color: 'text.secondary', fontWeight: 600 }}>No recent blocked gate attempts.</Typography>}
+                  </Stack>
+                </Glass>
+              </Stack>
+            </Grid>
+          </Grid>
+        </Stack>
+      )}
+    </Deck>
+  );
 }
 
 export default function Compliance({ view = 'dashboard' }) {
@@ -566,47 +780,45 @@ export default function Compliance({ view = 'dashboard' }) {
     const counts = {};
     rows.forEach((r)=>{ counts[r.overallStatus]=(counts[r.overallStatus]||0)+1; });
     const breakdown = ['COMPLIANT','EXPIRING','EXPIRED','MISSING','UNVERIFIED','REJECTED'].filter((s)=>counts[s]);
-    return <Card sx={{mb:1.25,overflow:'hidden'}}><CardContent sx={{py:'10px !important','&:last-child':{pb:'10px !important'}}}>
+    return <Box sx={{ px: { xs: 1.5, sm: 2 }, py: 1.6 }}>
       <Stack spacing={0.9}>
         <Stack direction={{xs:'column',lg:'row'}} spacing={1} alignItems={{lg:'center'}}>
-          <TextField fullWidth size="small" placeholder={`Search ${assetLabel(ownerType).toLowerCase()}…`} value={search} onChange={e=>setSearch(e.target.value)} InputProps={{startAdornment:<InputAdornment position="start"><SearchIcon fontSize="small"/></InputAdornment>}} sx={{flex:1}}/>
-          <TextField select size="small" label="Status" value={status} onChange={e=>setStatus(e.target.value)} sx={{minWidth:150}}><MenuItem value="">All</MenuItem>{statuses.map(s=><MenuItem key={s} value={s}>{pretty(s)}</MenuItem>)}</TextField>
+          <TextField fullWidth size="small" placeholder={`Search ${assetLabel(ownerType).toLowerCase()}…`} value={search} onChange={e=>setSearch(e.target.value)} InputProps={{startAdornment:<InputAdornment position="start"><SearchIcon fontSize="small"/></InputAdornment>}} sx={{flex:1,'& .MuiOutlinedInput-root':{borderRadius:999}}}/>
+          <TextField select size="small" label="Status" value={status} onChange={e=>setStatus(e.target.value)} sx={{minWidth:160,'& .MuiOutlinedInput-root':{borderRadius:999}}}><MenuItem value="">All</MenuItem>{statuses.map(s=><MenuItem key={s} value={s}>{pretty(s)}</MenuItem>)}</TextField>
           {hasFilter&&<Button size="small" color="inherit" onClick={()=>{setSearch('');setStatus('');}}>Clear</Button>}
           <Stack direction="row" spacing={0.55} alignItems="center" flexWrap="wrap" useFlexGap sx={{flexShrink:0}}>
             <Chip size="small" variant="outlined" color="primary" label={`${rows.length} rows`}/>
             {reqCount!=null&&<Chip size="small" variant="outlined" label={`${reqCount} req`}/>}
             <Tooltip title="Refresh"><IconButton size="small" onClick={load}><RefreshIcon fontSize="small"/></IconButton></Tooltip>
-            {['pdf','word','xlsx'].map(f=><Button key={f} size="small" variant="outlined" startIcon={<DownloadIcon sx={{fontSize:16}}/>} disabled={!!exporting} onClick={()=>doExport(ownerType,f)} sx={{minWidth:0,px:1.1}}>{f==='word'?'Word':f.toUpperCase()}</Button>)}
+            {['pdf','word','xlsx'].map(f=><Button key={f} size="small" variant="outlined" startIcon={<DownloadIcon sx={{fontSize:16}}/>} disabled={!!exporting} onClick={()=>doExport(ownerType,f)} sx={{minWidth:0,px:1.2,borderRadius:999,textTransform:'none',fontWeight:700}}>{f==='word'?'Word':f.toUpperCase()}</Button>)}
           </Stack>
         </Stack>
         {!!breakdown.length && <Stack direction="row" spacing={0.5} flexWrap="wrap" useFlexGap>
           {breakdown.map((s)=><SoftPill key={s} color={statusColor(s)} label={`${counts[s]} ${pretty(s)}`}/>)}
         </Stack>}
       </Stack>
-    </CardContent></Card>;
+    </Box>;
   };
 
   const TypesFilterBar=()=>{
     const activeCount=types.filter(t=>t.isActive!==false).length;
     const hasFilter=!!search.trim();
-    return <Card sx={{mb:1.25,overflow:'hidden'}}><CardContent sx={{py:'10px !important','&:last-child':{pb:'10px !important'}}}>
+    return <Box sx={{ px: { xs: 1.5, sm: 2 }, py: 1.6 }}>
       <Stack direction={{xs:'column',lg:'row'}} spacing={1} alignItems={{lg:'center'}}>
-        <TextField fullWidth size="small" placeholder="Search types…" value={search} onChange={e=>setSearch(e.target.value)} InputProps={{startAdornment:<InputAdornment position="start"><SearchIcon fontSize="small"/></InputAdornment>}} sx={{flex:1}}/>
-        {hasFilter&&<Button size="small" color="inherit" onClick={()=>setSearch('')}>Clear</Button>}
-        <Stack direction="row" spacing={0.55} alignItems="center" flexWrap="wrap" useFlexGap sx={{flexShrink:0,ml:{lg:'auto'}}}>
-          <Chip size="small" variant="outlined" color="primary" label={`${activeCount} active`}/>
-          <Chip size="small" variant="outlined" label={`${types.length} total`}/>
-          <Tooltip title="Refresh"><IconButton size="small" onClick={load}><RefreshIcon fontSize="small"/></IconButton></Tooltip>
-          <Button size="small" variant="contained" startIcon={<AddIcon/>} onClick={openNewType}>New type</Button>
+        <TextField fullWidth size="small" placeholder="Search types…" value={search} onChange={e=>setSearch(e.target.value)} InputProps={{startAdornment:<InputAdornment position="start"><SearchIcon fontSize="small"/></InputAdornment>}} sx={{flex:1,'& .MuiOutlinedInput-root':{borderRadius:999}}}/>
+        {hasFilter&&<Button size="small" color="inherit" onClick={()=>setSearch('')} sx={{borderRadius:999,textTransform:'none',fontWeight:700}}>Clear</Button>}
+        <Stack direction="row" spacing={0.55} alignItems="center" flexWrap="wrap" useFlexGap sx={{flexShrink:0}}>
+          <Chip size="small" variant="outlined" label={`${activeCount} active`} sx={{ fontWeight: 700 }}/>
+          <Chip size="small" variant="outlined" label={`${types.length} total`} sx={{ fontWeight: 700 }}/>
         </Stack>
       </Stack>
-    </CardContent></Card>;
+    </Box>;
   };
 
   const AssetTable=({ownerType,rows})=>{
     const reqs=reqFor(ownerType); const Icon=ownerType==='TRAILER'?RvHookupIcon:LocalShippingIcon;
     const minW=Math.max(1180,520+reqs.length*132);
-    return <Card sx={{overflow:'hidden'}}>
+    return <Box>
       <TableContainer sx={registerScrollSx}><Table stickyHeader size="small" sx={registerTableSx(minW)}>
         <TableHead><TableRow sx={registerHeadSx}>
           <TableCell sx={{width:44}}>#</TableCell>
@@ -617,17 +829,17 @@ export default function Compliance({ view = 'dashboard' }) {
           <TableCell sx={{minWidth:130}}>Chassis</TableCell>
           <TableCell align="right" sx={{width:52}} />
         </TableRow></TableHead>
-        <TableBody>{rows.map((row,i)=>{const pct=Math.max(0,Math.min(100,Number(row.compliancePercent||0)));const rowTone=statusColor(row.overallStatus);return <TableRow key={row.id} hover onClick={()=>openDetail(row)} sx={{cursor:'pointer','&:last-child td':{borderBottom:0}}}><TableCell sx={{borderLeft:'3px solid',borderLeftColor:(t)=>alpha(t.palette[rowTone]?.main||t.palette.grey[400],['COMPLIANT','VALID'].includes(row.overallStatus)?0.35:0.85)}}><Typography variant="caption" color="text.secondary" fontWeight={700}>{i+1}</Typography></TableCell><TableCell><Stack direction="row" spacing={0.85} alignItems="center"><Box sx={{width:32,height:32,borderRadius:2,display:'grid',placeItems:'center',bgcolor:ownerType==='TRAILER'?'secondary.main':'primary.main',color:ownerType==='TRAILER'?'secondary.contrastText':'primary.contrastText',flexShrink:0}}><Icon sx={{fontSize:17}}/></Box><Box sx={{minWidth:0}}><Typography fontWeight={900} color="primary.main" noWrap sx={{fontSize:13.5}}>{row.registrationNumber}</Typography><Typography variant="caption" color="text.secondary" noWrap sx={{fontSize:11}}>{[row.make,row.model].filter(Boolean).join(' · ')||'—'}</Typography></Box></Stack></TableCell>{reqs.map(req=><TableCell key={req.id}><ExpiryCell item={itemFor(row,req)} compact/></TableCell>)}<TableCell><Stack spacing={0.45}><Stack direction="row" justifyContent="space-between" alignItems="center" spacing={0.5}><ComplianceChip status={row.overallStatus}/><Typography variant="caption" fontWeight={900}>{pct}%</Typography></Stack><LinearProgress variant="determinate" value={pct} color={pct>=90?'success':pct>=70?'warning':'error'} sx={{height:4,borderRadius:99}}/></Stack></TableCell><TableCell><Typography variant="body2" fontWeight={700} noWrap sx={{fontSize:12.5}}>{row.companyName||'—'}</Typography></TableCell><TableCell><Typography variant="body2" sx={{fontFamily:'monospace',fontSize:11.5}} noWrap>{row.chassisNumber||'—'}</Typography></TableCell><TableCell align="right"><Tooltip title="Open record"><IconButton size="small" onClick={e=>{e.stopPropagation();openDetail(row);}}><VisibilityIcon sx={{fontSize:17}}/></IconButton></Tooltip></TableCell></TableRow>})}{!rows.length&&<TableRow><TableCell colSpan={20}><Stack alignItems="center" sx={{py:5}}><FactCheckIcon color="disabled"/><Typography sx={{mt:1}} color="text.secondary" variant="body2">No records match filters.</Typography></Stack></TableCell></TableRow>}</TableBody>
+        <TableBody>{rows.map((row,i)=>{const pct=Math.max(0,Math.min(100,Number(row.compliancePercent||0)));const rowTone=statusColor(row.overallStatus);return <TableRow key={row.id} hover onClick={()=>openDetail(row)} sx={{cursor:'pointer','&:last-child td':{borderBottom:0}}}><TableCell sx={{borderLeft:'3px solid',borderLeftColor:(t)=>alpha(t.palette[rowTone]?.main||t.palette.grey[400],['COMPLIANT','VALID'].includes(row.overallStatus)?0.35:0.85)}}><Typography variant="caption" color="text.secondary" fontWeight={700}>{i+1}</Typography></TableCell><TableCell><Stack direction="row" spacing={0.85} alignItems="center"><Box sx={{width:32,height:32,borderRadius:2,display:'grid',placeItems:'center',bgcolor:ownerType==='TRAILER'?'secondary.main':'primary.main',color:ownerType==='TRAILER'?'secondary.contrastText':'primary.contrastText',flexShrink:0}}><Icon sx={{fontSize:17}}/></Box><Box sx={{minWidth:0}}><Typography fontWeight={900} color="primary.main" noWrap sx={{fontSize:13.5}}>{row.registrationNumber}</Typography><Typography variant="caption" color="text.secondary" noWrap sx={{fontSize:11}}>{[row.make,row.model].filter(Boolean).join(' · ')||'—'}</Typography></Box></Stack></TableCell>{reqs.map(req=><TableCell key={req.id}><ExpiryCell item={itemFor(row,req)} compact/></TableCell>)}<TableCell><Stack spacing={0.45}><Stack direction="row" justifyContent="space-between" alignItems="center" spacing={0.5}><ComplianceChip status={row.overallStatus}/><Typography variant="caption" fontWeight={900}>{pct}%</Typography></Stack><LinearProgress variant="determinate" value={pct} color={pct>=90?'success':pct>=70?'warning':'error'} sx={{height:4,borderRadius:99}}/></Stack></TableCell><TableCell><Typography variant="body2" fontWeight={700} noWrap sx={{fontSize:12.5}}>{row.companyName||'—'}</Typography></TableCell><TableCell><Typography variant="body2" sx={{fontFamily:'monospace',fontSize:11.5}} noWrap>{row.chassisNumber||'—'}</Typography></TableCell><TableCell align="right"><Tooltip title="Open record"><IconButton size="small" onClick={e=>{e.stopPropagation();openDetail(row);}}><VisibilityIcon sx={{fontSize:17}}/></IconButton></Tooltip></TableCell></TableRow>})}{!rows.length&&<TableRow><TableCell colSpan={20}><Typography sx={{py:5,textAlign:'center'}} color="text.secondary" variant="body2">No records match filters.</Typography></TableCell></TableRow>}</TableBody>
       </Table></TableContainer>
-    </Card>;
+    </Box>;
   };
 
-  const DriverTable=()=>{const reqs=reqFor('DRIVER');const minW=Math.max(1080,420+reqs.length*132);return <Card sx={{overflow:'hidden'}}><TableContainer sx={registerScrollSx}><Table stickyHeader size="small" sx={registerTableSx(minW)}><TableHead><TableRow sx={registerHeadSx}><TableCell sx={{minWidth:180}}>Driver</TableCell><TableCell>Truck</TableCell><TableCell>TC</TableCell>{reqs.map(r=><TableCell key={r.id} title={r.displayLabel||pretty(typeCode(r))}>{reqHeader(r)}</TableCell>)}<TableCell>Status</TableCell><TableCell align="right" sx={{width:52}}/></TableRow></TableHead><TableBody>{driverRows.map(row=>{const rowTone=statusColor(row.overallStatus);return <TableRow key={row.id} hover sx={{cursor:'pointer'}} onClick={()=>openDetail(row)}><TableCell sx={{borderLeft:'3px solid',borderLeftColor:(t)=>alpha(t.palette[rowTone]?.main||t.palette.grey[400],['COMPLIANT','VALID'].includes(row.overallStatus)?0.35:0.85)}}><Stack direction="row" spacing={0.85} alignItems="center"><Box sx={{width:32,height:32,borderRadius:'50%',display:'grid',placeItems:'center',bgcolor:'info.main',color:'info.contrastText',flexShrink:0}}><PersonIcon sx={{fontSize:17}}/></Box><Box sx={{minWidth:0}}><Typography fontWeight={900} sx={{fontSize:13.5}} noWrap>{row.name}</Typography><Typography variant="caption" color="text.secondary" noWrap sx={{fontSize:11}}>{row.phone||row.employeeNumber||'—'}</Typography></Box></Stack></TableCell><TableCell><Typography variant="body2" fontWeight={700} sx={{fontSize:12.5}}>{row.registrationNumber||'—'}</Typography></TableCell><TableCell><Typography variant="body2" sx={{fontSize:12.5}}>{row.coordinatorName||'—'}</Typography></TableCell>{reqs.map(req=><TableCell key={req.id}><ExpiryCell item={itemFor(row,req)} compact/></TableCell>)}<TableCell><ComplianceChip status={row.overallStatus}/></TableCell><TableCell align="right"><IconButton size="small" onClick={e=>{e.stopPropagation();openDetail(row);}}><VisibilityIcon sx={{fontSize:17}}/></IconButton></TableCell></TableRow>;})}{!driverRows.length&&<TableRow><TableCell colSpan={20}><Typography sx={{py:4,textAlign:'center'}} color="text.secondary" variant="body2">No drivers match filters.</Typography></TableCell></TableRow>}</TableBody></Table></TableContainer></Card>};
+  const DriverTable=()=>{const reqs=reqFor('DRIVER');const minW=Math.max(1080,420+reqs.length*132);return <Box><TableContainer sx={registerScrollSx}><Table stickyHeader size="small" sx={registerTableSx(minW)}><TableHead><TableRow sx={registerHeadSx}><TableCell sx={{minWidth:180}}>Driver</TableCell><TableCell>Truck</TableCell><TableCell>TC</TableCell>{reqs.map(r=><TableCell key={r.id} title={r.displayLabel||pretty(typeCode(r))}>{reqHeader(r)}</TableCell>)}<TableCell>Status</TableCell><TableCell align="right" sx={{width:52}}/></TableRow></TableHead><TableBody>{driverRows.map(row=>{const rowTone=statusColor(row.overallStatus);return <TableRow key={row.id} hover sx={{cursor:'pointer'}} onClick={()=>openDetail(row)}><TableCell sx={{borderLeft:'3px solid',borderLeftColor:(t)=>alpha(t.palette[rowTone]?.main||t.palette.grey[400],['COMPLIANT','VALID'].includes(row.overallStatus)?0.35:0.85)}}><Stack direction="row" spacing={0.85} alignItems="center"><Box sx={{width:32,height:32,borderRadius:'50%',display:'grid',placeItems:'center',bgcolor:'info.main',color:'info.contrastText',flexShrink:0}}><PersonIcon sx={{fontSize:17}}/></Box><Box sx={{minWidth:0}}><Typography fontWeight={900} sx={{fontSize:13.5}} noWrap>{row.name}</Typography><Typography variant="caption" color="text.secondary" noWrap sx={{fontSize:11}}>{row.phone||row.employeeNumber||'—'}</Typography></Box></Stack></TableCell><TableCell><Typography variant="body2" fontWeight={700} sx={{fontSize:12.5}}>{row.registrationNumber||'—'}</Typography></TableCell><TableCell><Typography variant="body2" sx={{fontSize:12.5}}>{row.coordinatorName||'—'}</Typography></TableCell>{reqs.map(req=><TableCell key={req.id}><ExpiryCell item={itemFor(row,req)} compact/></TableCell>)}<TableCell><ComplianceChip status={row.overallStatus}/></TableCell><TableCell align="right"><IconButton size="small" onClick={e=>{e.stopPropagation();openDetail(row);}}><VisibilityIcon sx={{fontSize:17}}/></IconButton></TableCell></TableRow>;})}{!driverRows.length&&<TableRow><TableCell colSpan={20}><Typography sx={{py:5,textAlign:'center'}} color="text.secondary" variant="body2">No drivers match filters.</Typography></TableCell></TableRow>}</TableBody></Table></TableContainer></Box>};
 
-  const DocumentFilterBar=()=>{const hasFilter=!!search||!!status;return <Card sx={{mb:1.25,overflow:'hidden'}}><CardContent sx={{py:'10px !important','&:last-child':{pb:'10px !important'}}}><Stack spacing={1}><Stack direction="row" spacing={0.75} alignItems="center" flexWrap="wrap" useFlexGap><Button size="small" variant={docRegisterTab==='current'?'contained':'outlined'} onClick={()=>setDocRegisterTab('current')} sx={{minWidth:0,px:1.2}}>Current · {filteredDocuments.length}</Button><Button size="small" variant={docRegisterTab==='history'?'contained':'outlined'} color="inherit" startIcon={<HistoryIcon sx={{fontSize:16}}/>} onClick={()=>setDocRegisterTab('history')} sx={{minWidth:0,px:1.2,borderColor:detailBorderGrey}}>History · {filteredDocHistory.length}</Button></Stack><Stack direction={{xs:'column',lg:'row'}} spacing={1} alignItems={{lg:'center'}}><TextField fullWidth size="small" placeholder={docRegisterTab==='history'?'Search history, remover, type…':'Search owner, type, number…'} value={search} onChange={e=>setSearch(e.target.value)} InputProps={{startAdornment:<InputAdornment position="start"><SearchIcon fontSize="small"/></InputAdornment>}} sx={{flex:1}}/>{docRegisterTab==='current'&&<TextField select size="small" label="Status" value={status} onChange={e=>setStatus(e.target.value)} sx={{minWidth:150}}><MenuItem value="">All</MenuItem>{statuses.map(s=><MenuItem key={s} value={s}>{pretty(s)}</MenuItem>)}</TextField>}{hasFilter&&<Button size="small" color="inherit" onClick={()=>{setSearch('');setStatus('');}}>Clear</Button>}<Tooltip title="Refresh"><IconButton size="small" onClick={load}><RefreshIcon fontSize="small"/></IconButton></Tooltip></Stack></Stack></CardContent></Card>;};
+  const DocumentFilterBar=()=>{const hasFilter=!!search||!!status;const tabSx=(on)=>({minWidth:0,px:1.35,borderRadius:999,textTransform:'none',fontWeight:700,color:on?'primary.main':'text.secondary',bgcolor:(t)=>on?alpha(t.palette.primary.main,0.1):'transparent'});return <Box sx={{px:{xs:1.5,sm:2},py:1.6}}><Stack spacing={1.1}><Stack direction="row" spacing={0.5} alignItems="center"><Button size="small" disableElevation onClick={()=>setDocRegisterTab('current')} sx={tabSx(docRegisterTab==='current')}>Current · {filteredDocuments.length}</Button><Button size="small" disableElevation startIcon={<HistoryIcon sx={{fontSize:16}}/>} onClick={()=>setDocRegisterTab('history')} sx={tabSx(docRegisterTab==='history')}>History · {filteredDocHistory.length}</Button></Stack><Stack direction={{xs:'column',lg:'row'}} spacing={1} alignItems={{lg:'center'}}><TextField fullWidth size="small" placeholder={docRegisterTab==='history'?'Search history, remover, type…':'Search owner, type, number…'} value={search} onChange={e=>setSearch(e.target.value)} InputProps={{startAdornment:<InputAdornment position="start"><SearchIcon fontSize="small"/></InputAdornment>}} sx={{flex:1,'& .MuiOutlinedInput-root':{borderRadius:999}}}/>{docRegisterTab==='current'&&<TextField select size="small" label="Status" value={status} onChange={e=>setStatus(e.target.value)} sx={{minWidth:160,'& .MuiOutlinedInput-root':{borderRadius:999}}}><MenuItem value="">All</MenuItem>{statuses.map(s=><MenuItem key={s} value={s}>{pretty(s)}</MenuItem>)}</TextField>}{hasFilter&&<Button size="small" color="inherit" onClick={()=>{setSearch('');setStatus('');}} sx={{borderRadius:999,textTransform:'none',fontWeight:700}}>Clear</Button>}<Tooltip title="Refresh"><IconButton size="small" onClick={load} aria-label="Refresh document register"><RefreshIcon fontSize="small"/></IconButton></Tooltip></Stack></Stack></Box>;};
 
   const DocumentTable = () => (
-    <Card sx={{ overflow: 'hidden' }}>
+    <Box>
       <TableContainer sx={registerScrollSx}>
         <Table stickyHeader size="small" sx={registerTableSx(1240)}>
           <TableHead>
@@ -704,68 +916,61 @@ export default function Compliance({ view = 'dashboard' }) {
               );
             })}
             {!filteredDocuments.length && (
-              <TableRow><TableCell colSpan={20}><Stack alignItems="center" sx={{ py: 5 }}><DescriptionIcon color="disabled" /><Typography sx={{ mt: 1 }} color="text.secondary" variant="body2">No documents match filters.</Typography></Stack></TableCell></TableRow>
+              <TableRow><TableCell colSpan={20}><Typography sx={{ py: 5, textAlign: 'center' }} color="text.secondary" variant="body2">No documents match filters.</Typography></TableCell></TableRow>
             )}
           </TableBody>
         </Table>
       </TableContainer>
-    </Card>
+    </Box>
   );
 
-  const DocumentHistoryTable=()=><Card sx={{overflow:'hidden'}}><TableContainer sx={registerScrollSx}><Table stickyHeader size="small" sx={registerTableSx(1180)}><TableHead><TableRow sx={registerHeadSx}><TableCell sx={{minWidth:130}}>Type</TableCell><TableCell sx={{minWidth:110}}>Owner</TableCell><TableCell sx={{minWidth:100}}>Expiry</TableCell><TableCell sx={{minWidth:100}}>Action</TableCell><TableCell sx={{minWidth:130}}>Removed by</TableCell><TableCell sx={{minWidth:110}}>Removed</TableCell><TableCell sx={{minWidth:180}}>Reason</TableCell></TableRow></TableHead><TableBody>{filteredDocHistory.map(d=><TableRow key={d.id} hover sx={{'&:last-child td':{borderBottom:0}}}><TableCell><Typography variant="body2" fontWeight={800} sx={{fontSize:12.5}}>{d.displayLabel||pretty(typeCode(d))}</Typography><Typography variant="caption" color="text.secondary" sx={{fontSize:10.5}}>{d.number||'—'}</Typography></TableCell><TableCell><Typography variant="body2" sx={{fontSize:12.5}}>{pretty(d.ownerType)}</Typography></TableCell><TableCell><Typography variant="body2" fontWeight={700} sx={{fontSize:12.5}}>{fmtDate(d.expiryDate)}</Typography></TableCell><TableCell><Chip size="small" variant="outlined" color={d.removalAction==='ARCHIVED'?'error':'default'} label={pretty(d.removalAction||'REPLACED')} sx={{height:20,'& .MuiChip-label':{px:0.65,fontSize:10.5,fontWeight:700}}}/></TableCell><TableCell><Typography variant="body2" fontWeight={700} sx={{fontSize:12.5}}>{d.removedBy||'—'}</Typography></TableCell><TableCell><Typography variant="body2" sx={{fontSize:12.5}}>{fmtDate(d.removedAt)}</Typography></TableCell><TableCell><Typography variant="body2" color="text.secondary" sx={{fontSize:12,lineHeight:1.35}}>{d.removalReason||'—'}</Typography></TableCell></TableRow>)}{!filteredDocHistory.length&&<TableRow><TableCell colSpan={20}><Stack alignItems="center" sx={{py:5}}><HistoryIcon color="disabled"/><Typography sx={{mt:1}} color="text.secondary" variant="body2">No removed or superseded records yet.</Typography></Stack></TableCell></TableRow>}</TableBody></Table></TableContainer></Card>;
+  const DocumentHistoryTable=()=><Box><TableContainer sx={registerScrollSx}><Table stickyHeader size="small" sx={registerTableSx(1180)}><TableHead><TableRow sx={registerHeadSx}><TableCell sx={{minWidth:130}}>Type</TableCell><TableCell sx={{minWidth:110}}>Owner</TableCell><TableCell sx={{minWidth:100}}>Expiry</TableCell><TableCell sx={{minWidth:100}}>Action</TableCell><TableCell sx={{minWidth:130}}>Removed by</TableCell><TableCell sx={{minWidth:110}}>Removed</TableCell><TableCell sx={{minWidth:180}}>Reason</TableCell></TableRow></TableHead><TableBody>{filteredDocHistory.map(d=><TableRow key={d.id} hover sx={{'&:last-child td':{borderBottom:0}}}><TableCell><Typography variant="body2" fontWeight={800} sx={{fontSize:12.5}}>{d.displayLabel||pretty(typeCode(d))}</Typography><Typography variant="caption" color="text.secondary" sx={{fontSize:10.5}}>{d.number||'—'}</Typography></TableCell><TableCell><Typography variant="body2" sx={{fontSize:12.5}}>{pretty(d.ownerType)}</Typography></TableCell><TableCell><Typography variant="body2" fontWeight={700} sx={{fontSize:12.5}}>{fmtDate(d.expiryDate)}</Typography></TableCell><TableCell><Chip size="small" variant="outlined" color={d.removalAction==='ARCHIVED'?'error':'default'} label={pretty(d.removalAction||'REPLACED')} sx={{height:20,'& .MuiChip-label':{px:0.65,fontSize:10.5,fontWeight:700}}}/></TableCell><TableCell><Typography variant="body2" fontWeight={700} sx={{fontSize:12.5}}>{d.removedBy||'—'}</Typography></TableCell><TableCell><Typography variant="body2" sx={{fontSize:12.5}}>{fmtDate(d.removedAt)}</Typography></TableCell><TableCell><Typography variant="body2" color="text.secondary" sx={{fontSize:12,lineHeight:1.35}}>{d.removalReason||'—'}</Typography></TableCell></TableRow>)}{!filteredDocHistory.length&&<TableRow><TableCell colSpan={20}><Typography sx={{py:5,textAlign:'center'}} color="text.secondary" variant="body2">No removed or superseded records yet.</Typography></TableCell></TableRow>}</TableBody></Table></TableContainer></Box>;
 
   const currentAssets=docForm.ownerType==='TRAILER'?trailers:docForm.ownerType==='DRIVER'?drivers:trucks; const requirementKinds=reqFor(docForm.ownerType);
   const title=VIEW_META[activeView];
-  const statusPie=dashboard?[{name:'Compliant',value:dashboard.summary.compliant},{name:'Expiring',value:dashboard.summary.expiring},{name:'Expired',value:dashboard.summary.expired},{name:'Missing',value:dashboard.summary.missing},{name:'Unverified',value:dashboard.summary.unverified},{name:'Rejected',value:dashboard.summary.rejected}].filter(x=>x.value>0):[];
-  const expiryBars=dashboard?[{name:'0–7d',value:dashboard.summary.due7},{name:'8–14d',value:dashboard.summary.due14},{name:'15–30d',value:dashboard.summary.due30},{name:'31–60d',value:dashboard.summary.due60},{name:'61–90d',value:dashboard.summary.due90},{name:'Overdue',value:dashboard.summary.overdueDocuments}]:[];
+  const REGISTER_TITLE = { trucks: 'Trucks', trailers: 'Trailers', drivers: 'Drivers', documents: 'Documents' };
+  const registerSource = activeView === 'trucks' ? trucks : activeView === 'trailers' ? trailers : activeView === 'drivers' ? drivers : documents;
+  const registerIssues = registerSource.filter((r) => ['EXPIRED', 'MISSING', 'REJECTED'].includes(activeView === 'documents' ? r.status : r.overallStatus)).length;
+  const registerCalm = !loading && registerIssues === 0;
+  const registerOwner = { trucks: 'VEHICLE', trailers: 'TRAILER', drivers: 'DRIVER', documents: 'VEHICLE' }[activeView];
 
   return <Box sx={{ ...pageSx, animation:'fleetopsFadeUp .28s ease'}}>
-    <PageHero title={title[0]} subtitle={COMPACT_HERO_VIEWS.has(activeView)?undefined:title[1]} compact={COMPACT_HERO_VIEWS.has(activeView)} icon={ShieldMoonIcon} action={<Stack direction="row" spacing={1}>{canManage&&ADD_RECORD_VIEWS.has(activeView)&&<Button variant="contained" startIcon={<AddIcon/>} onClick={()=>beginDocument()}>Add record</Button>}<Tooltip title="Refresh"><IconButton aria-label="Refresh compliance command" onClick={load}><RefreshIcon/></IconButton></Tooltip></Stack>}/>
-    {loading&&<LinearProgress sx={{mb:1.5,borderRadius:99}}/>}
-    {dashboard?.needsCompany && (
+    {!['dashboard','dispatch','types','policy'].includes(activeView)&&!REGISTER_VIEWS.has(activeView)&&<PageHero title={title[0]} subtitle={COMPACT_HERO_VIEWS.has(activeView)?undefined:title[1]} compact={COMPACT_HERO_VIEWS.has(activeView)} icon={ShieldMoonIcon} action={<Stack direction="row" spacing={1}>{canManage&&ADD_RECORD_VIEWS.has(activeView)&&<Button variant="contained" startIcon={<AddIcon/>} onClick={()=>beginDocument()}>Add record</Button>}<Tooltip title="Refresh"><IconButton aria-label="Refresh compliance command" onClick={load}><RefreshIcon/></IconButton></Tooltip></Stack>}/>}
+    {loading&&!['dashboard','dispatch','types','policy'].includes(activeView)&&!REGISTER_VIEWS.has(activeView)&&<LinearProgress sx={{mb:1.5,borderRadius:99}}/>}
+    {activeView!=='dashboard'&&!REGISTER_VIEWS.has(activeView)&&dashboard?.needsCompany && (
       <Alert severity="info" sx={{ mb: 1.5 }} action={<Button color="inherit" size="small" onClick={() => nav('/companies')}>Open Companies</Button>}>
         No company is registered yet. Add a company under Administration → Companies before using Fleet. This message stays inside the system — it is not a login error.
       </Alert>
     )}
 
-    {activeView==='dashboard'&&dashboard&&<Stack spacing={2}>
-      <Card className="fleetops-hero" sx={{
-        borderRadius: '20px !important',
-        border: '0 !important',
-        overflow: 'hidden',
-        color: 'primary.contrastText',
-        position: 'relative',
-        boxShadow: (t) => `${t.fleetops?.shadow?.medium || `0 20px 45px -22px ${alpha(t.palette.primary.main, 0.55)}`} !important`,
-        background: (t) => `linear-gradient(125deg, ${t.palette.primary.dark}, ${t.palette.primary.main} 72%, ${alpha(t.palette.primary.light, 0.9)}) !important`,
-      }}>
-        <Box aria-hidden sx={{position:'absolute',top:-50,right:-30,width:180,height:180,borderRadius:'50%',bgcolor:t=>alpha(t.palette.common.white,.1),filter:'blur(6px)'}}/>
-        <CardContent sx={{p:{xs:1.5,md:1.85},position:'relative','&:last-child':{pb:{xs:1.5,md:1.85}}}}>
-          <Stack direction="row" justifyContent="space-between" alignItems="center" spacing={2}>
-            <Box sx={{minWidth:0}}>
-              <Typography variant="subtitle1" fontWeight={950} lineHeight={1.2}>Fleet compliance status</Typography>
-              <Stack direction="row" spacing={0.75} flexWrap="wrap" useFlexGap sx={{mt:0.85}}>
-                <Chip size="small" sx={{bgcolor:t=>alpha(t.palette.common.white,.14),color:'#fff',border:'1px solid',borderColor:t=>alpha(t.palette.common.white,.22),fontWeight:700}} label={`${dashboard.policy?.minimumValidityDays ?? 30}d min dispatch`}/>
-                <Chip size="small" sx={{bgcolor:t=>alpha(t.palette.common.white,.14),color:'#fff',border:'1px solid',borderColor:t=>alpha(t.palette.common.white,.22),fontWeight:700}} label={dashboard.policy?.requireVerifiedDocuments?'Verification ON':'Verification monitored'}/>
-              </Stack>
-            </Box>
-            <RadialGauge value={dashboard.summary.compliantPercent} size={72} thickness={7} tone="contrast">
-              <Typography variant="h6" fontWeight={950} lineHeight={1}>{dashboard.summary.compliantPercent}%</Typography>
-              <Typography variant="caption" sx={{opacity:.85,fontSize:10}}>compliant</Typography>
-            </RadialGauge>
-          </Stack>
-        </CardContent>
-      </Card>
-      <Grid container spacing={1.3}>{[
-        ['Trucks',dashboard.summary.trucks,'primary',LocalShippingIcon,'trucks'],['Trailers',dashboard.summary.trailers,'secondary',RvHookupIcon,'trailers'],['Drivers',dashboard.summary.drivers,'info',PersonIcon,'drivers'],['Compliant',`${dashboard.summary.compliantPercent}%`,'success',VerifiedIcon,'documents'],['≤30d Holds',dashboard.summary.renewalHold30,'warning',FactCheckIcon,'actions'],['Unverified',dashboard.summary.unverifiedDocuments,'info',DescriptionIcon,'documents'],['Expired/Missing',(dashboard.summary.overdueDocuments||0)+(dashboard.summary.missingDocuments||0),'error',CancelIcon,'actions'],['Types',types.filter(x=>x.isActive!==false).length,'primary',CategoryIcon,'types'],
-      ].map(([label,value,tone,icon,v])=><Grid item xs={6} sm={4} lg={3} xl={1.5} key={label}><PulseCard label={label} value={value} tone={tone} icon={icon} onClick={()=>nav(VIEW_PATH[v])}/></Grid>)}</Grid>
-      <Grid container spacing={2}><Grid item xs={12} lg={5}><Card sx={{height:360}}><CardContent sx={{height:'100%'}}><Typography fontWeight={900}>Compliance status mix</Typography><Typography variant="caption" color="text.secondary">Current Truck + Trailer + Driver owner status.</Typography><Grid container alignItems="center" sx={{height:285}}><Grid item xs={7}><Box sx={{height:245,position:'relative'}}><ResponsiveContainer width="100%" height="100%"><PieChart><Pie data={statusPie} dataKey="value" nameKey="name" innerRadius={58} outerRadius={88} paddingAngle={3}>{statusPie.map((_,i)=><Cell key={i} fill={pieColors[i%pieColors.length]}/>)}</Pie><ChartTooltip/></PieChart></ResponsiveContainer><Box sx={{position:'absolute',inset:0,display:'grid',placeItems:'center',pointerEvents:'none'}}><Box sx={{textAlign:'center'}}><Typography variant="h5" fontWeight={950} lineHeight={1}>{dashboard.summary.compliantPercent}%</Typography><Typography variant="caption" color="text.secondary">compliant</Typography></Box></Box></Box></Grid><Grid item xs={5}><Stack spacing={.65}>{statusPie.map((x,i)=><Stack key={x.name} direction="row" justifyContent="space-between" alignItems="center" spacing={1} sx={{p:.7,borderRadius:2,bgcolor:'action.hover'}}><Stack direction="row" spacing={.7} alignItems="center" sx={{minWidth:0}}><Box sx={{width:8,height:8,borderRadius:'50%',bgcolor:pieColors[i%pieColors.length],flexShrink:0}}/><Typography variant="caption" noWrap>{x.name}</Typography></Stack><Typography variant="caption" fontWeight={900}>{x.value}</Typography></Stack>)}</Stack></Grid></Grid></CardContent></Card></Grid><Grid item xs={12} lg={7}><Card sx={{height:360}}><CardContent sx={{height:'100%'}}><Typography fontWeight={900}>Expiry horizon</Typography><Typography variant="caption" color="text.secondary">Documents entering renewal pressure in the next 90 days.</Typography><ResponsiveContainer width="100%" height={280}><BarChart data={expiryBars}><CartesianGrid strokeDasharray="3 3" opacity={.25}/><XAxis dataKey="name"/><YAxis allowDecimals={false}/><ChartTooltip/><Bar dataKey="value" radius={[8,8,0,0]} fill="#6366f1"/></BarChart></ResponsiveContainer></CardContent></Card></Grid></Grid>
-      <Grid container spacing={1.5}>{(dashboard.operationReadiness||[]).map(r=><Grid item xs={12} sm={6} lg={3} key={r.operation}><ReadinessCard row={r}/></Grid>)}</Grid>
-      <Grid container spacing={2}><Grid item xs={12} lg={7}><Card sx={{borderRadius:3}}><CardContent><Stack direction="row" justifyContent="space-between"><Box><Typography fontWeight={900}>Upcoming & overdue</Typography><Typography variant="body2" color="text.secondary">Nearest compliance deadlines across the Fleet.</Typography></Box><Button size="small" onClick={()=>nav('/compliance/actions')}>Open action desk</Button></Stack><TableContainer sx={{maxHeight:460,mt:1,overflowX:'hidden'}}><Table stickyHeader size="small" sx={{tableLayout:'fixed',width:'100%','& .MuiTableCell-root':{px:1.1}}}><TableHead><TableRow><TableCell sx={{width:'23%'}}>Owner</TableCell><TableCell sx={{width:'23%'}}>Requirement</TableCell><TableCell sx={{width:'17%'}}>Expiry</TableCell><TableCell sx={{width:'9%'}}>Days</TableCell><TableCell sx={{width:'28%'}}>Status</TableCell></TableRow></TableHead><TableBody>{(dashboard.upcoming||[]).map((r,i)=><TableRow key={`${r.assetId}-${r.kind}-${i}`} hover sx={{cursor:'pointer'}} onClick={()=>openDetail({ownerType:r.ownerType,id:r.assetId})}><TableCell sx={{overflow:'hidden'}}><Typography fontWeight={800} noWrap>{r.registrationNumber}</Typography><Typography variant="caption" color="text.secondary" noWrap display="block">{assetLabel(r.ownerType)}</Typography></TableCell><TableCell sx={{overflow:'hidden'}}><Typography variant="body2" noWrap title={r.label}>{r.label}</Typography></TableCell><TableCell sx={{overflow:'hidden'}}><Typography variant="body2" noWrap>{fmtDate(r.expiryDate)}</Typography></TableCell><TableCell>{r.daysLeft??'—'}</TableCell><TableCell sx={{overflow:'hidden'}}><ComplianceChip status={r.status}/></TableCell></TableRow>)}{!(dashboard.upcoming||[]).length&&<TableRow><TableCell colSpan={5}><Stack alignItems="center" sx={{py:4}}><CheckCircleIcon color="success"/><Typography sx={{mt:1}} color="text.secondary">Nothing due — the Fleet is current.</Typography></Stack></TableCell></TableRow>}</TableBody></Table></TableContainer></CardContent></Card></Grid><Grid item xs={12} lg={5}><Stack spacing={2}><Card sx={{borderRadius:3}}><CardContent><Typography fontWeight={900}>Top compliance risks</Typography><Stack spacing={.9} sx={{mt:1}}>{(dashboard.topRiskKinds||[]).map(x=><Stack key={x.kind} direction="row" justifyContent="space-between"><Typography variant="body2">{x.label}</Typography><Chip size="small" color="warning" variant="outlined" label={x.count}/></Stack>)}{!dashboard.topRiskKinds?.length&&<Alert severity="success">No material compliance risks.</Alert>}</Stack></CardContent></Card><Card sx={{borderRadius:3}}><CardContent><Typography fontWeight={900}>Recent dispatch blocks</Typography>{gateEvents.slice(0,5).map(x=><Box key={x.id} sx={{mt:1}}><Typography variant="body2" fontWeight={800}>{x.trip?.tripNumber||x.vehicle?.registrationNumber||'Compliance gate'}</Typography><Typography variant="caption" color="text.secondary">{pretty(x.operation)} • {fmtDate(x.checkedAt||x.createdAt)} • {x.blockers?.length||0} blocker(s)</Typography></Box>)}{!gateEvents.length&&<Alert severity="success" sx={{mt:1}}>No recent blocked gate attempts.</Alert>}</CardContent></Card></Stack></Grid></Grid>
-    </Stack>}
+    {activeView==='dashboard'&&<ComplianceBoard dashboard={dashboard} types={types} gateEvents={gateEvents} loading={loading} onRefresh={load} onOpen={(row)=>openDetail({ownerType:row.ownerType,id:row.assetId})} onNavigate={nav}/>}
 
-    {activeView==='trucks'&&<><FilterBar ownerType="VEHICLE" rows={truckRows} reqCount={reqFor('VEHICLE').length}/><AssetTable ownerType="VEHICLE" rows={truckRows}/></>}
-    {activeView==='trailers'&&<><FilterBar ownerType="TRAILER" rows={trailerRows} reqCount={reqFor('TRAILER').length}/><AssetTable ownerType="TRAILER" rows={trailerRows}/></>}
-    {activeView==='drivers'&&<><FilterBar ownerType="DRIVER" rows={driverRows}/><DriverTable/></>}
+    {REGISTER_VIEWS.has(activeView)&&(
+      <Deck label={REGISTER_TITLE[activeView]}>
+        <Hero
+          compact
+          kicker="Compliance"
+          title={REGISTER_TITLE[activeView]}
+          lede={title[1]}
+          status={!loading && <StatusPill label={registerCalm ? 'All clear' : 'Needs a look'} tone={registerCalm ? 'success' : 'warning'} pulse={!registerCalm} />}
+          refreshing={loading}
+          onRefresh={load}
+          refreshLabel={`Refresh ${REGISTER_TITLE[activeView].toLowerCase()}`}
+          actions={canManage ? <Button size="small" variant="contained" disableElevation startIcon={<AddIcon />} onClick={() => beginDocument({ ownerType: registerOwner })} sx={{ borderRadius: 999, textTransform: 'none', fontWeight: 700, height: 32, px: 1.6 }}>Add record</Button> : undefined}
+        />
+        {dashboard?.needsCompany && (
+          <Alert severity="info" sx={{ mb: 1.5 }} action={<Button color="inherit" size="small" onClick={() => nav('/companies')}>Open Companies</Button>}>
+            No company is registered yet. Add a company under Administration → Companies before using Fleet. This message stays inside the system — it is not a login error.
+          </Alert>
+        )}
+        <Glass sx={{ overflow: 'hidden' }}>
+          {activeView==='trucks'&&<><FilterBar ownerType="VEHICLE" rows={truckRows} reqCount={reqFor('VEHICLE').length}/><AssetTable ownerType="VEHICLE" rows={truckRows}/></>}
+          {activeView==='trailers'&&<><FilterBar ownerType="TRAILER" rows={trailerRows} reqCount={reqFor('TRAILER').length}/><AssetTable ownerType="TRAILER" rows={trailerRows}/></>}
+          {activeView==='drivers'&&<><FilterBar ownerType="DRIVER" rows={driverRows}/><DriverTable/></>}
+          {activeView==='documents'&&<><DocumentFilterBar/>{docRegisterTab==='history'?<DocumentHistoryTable/>:<DocumentTable/>}</>}
+        </Glass>
+      </Deck>
+    )}
 
     {activeView==='actions'&&<Stack spacing={1.6}>
       <Alert severity="info" variant="outlined">Fleet Management only surfaces renewal and verification exceptions that require action. When there is nothing to do, this desk stays quiet.</Alert>
@@ -790,60 +995,106 @@ export default function Compliance({ view = 'dashboard' }) {
       </Paper>;})}</Stack>:<Card sx={{borderRadius:3}}><CardContent sx={{textAlign:'center',py:6}}><Box sx={{width:64,height:64,mx:'auto',mb:1.4,borderRadius:'50%',display:'grid',placeItems:'center',bgcolor:t=>alpha(t.palette.success.main,t.palette.mode==='light'?.12:.18),color:'success.main'}}><CheckCircleIcon sx={{fontSize:32}}/></Box><Typography fontWeight={900}>All clear</Typography><Typography variant="body2" color="text.secondary">No open Compliance actions. Fleet Management is intentionally quiet.</Typography></CardContent></Card>}
     </Stack>}
 
-    {activeView==='dispatch'&&<Grid container spacing={2}>
-      <Grid item xs={12} lg={5}><Card sx={{borderRadius:3,height:'100%'}}><CardContent>
-        <Stack direction="row" spacing={1.2} alignItems="center" sx={{mb:.4}}><Box sx={{width:40,height:40,borderRadius:2.5,display:'grid',placeItems:'center',bgcolor:t=>alpha(t.palette.primary.main,t.palette.mode==='light'?.12:.18),color:'primary.main'}}><RouteIcon fontSize="small"/></Box><Typography variant="h6" fontWeight={900}>Journey compliance simulator</Typography></Stack>
-        <Typography variant="body2" color="text.secondary" sx={{mb:2}}>Uses the same route-aware compliance engine as Trip assignment and departure.</Typography>
-        <Stack spacing={1.25}>
-          <SearchableRouteSelect routes={routes} value={sim.routeId} onChange={(id)=>setSim({...sim,routeId:id})} pretty={pretty} />
-          <SearchableTruckSelect vehicles={trucks} value={sim.vehicleId} onChange={selectSimVehicle} label="Truck" getSecondaryText={(v)=>{const hooked=trailerByVehicleId.get(v.id);const driver=driverByVehicleId.get(v.id);return [pretty(v.overallStatus),driver?.name,hooked?`Trailer ${hooked.registrationNumber}`:''].filter(Boolean).join(' · ');}} searchFields={[(v)=>v.overallStatus,(v)=>trailerByVehicleId.get(v.id)?.registrationNumber,(v)=>driverByVehicleId.get(v.id)?.name]} />
-          {simHookedTrailer&&<TextField fullWidth size="small" label="Trailer" value={simHookedTrailer.registrationNumber} InputProps={{readOnly:true,startAdornment:<InputAdornment position="start"><RvHookupIcon fontSize="small" color="action"/></InputAdornment>}} helperText="Hooked to selected truck"/>}
-          {simAssignedDriver&&<TextField fullWidth size="small" label="Driver" value={simAssignedDriver.name} InputProps={{readOnly:true,startAdornment:<InputAdornment position="start"><PersonIcon fontSize="small" color="action"/></InputAdornment>}} helperText="Assigned to selected truck"/>}
-          <TextField type="datetime-local" label="Expected arrival" InputLabelProps={{shrink:true}} value={sim.expectedArrival} onChange={e=>setSim({...sim,expectedArrival:e.target.value})}/>
-          <Button variant="contained" size="large" startIcon={<FactCheckIcon/>} onClick={runSimulator} disabled={simBusy}>{simBusy?'Checking…':'Run readiness check'}</Button>
-        </Stack>
-      </CardContent></Card></Grid>
-      <Grid item xs={12} lg={7}><Card sx={{height:'100%',borderRadius:3}}><CardContent>
-        <Typography variant="h6" fontWeight={900} sx={{mb:.5}}>Result</Typography>
-        {!simResult?<Stack alignItems="center" spacing={1.4} sx={{py:7}}>
-          <Box sx={{width:64,height:64,borderRadius:'50%',display:'grid',placeItems:'center',bgcolor:t=>alpha(t.palette.primary.main,t.palette.mode==='light'?.1:.16),color:'primary.main'}}><FactCheckIcon sx={{fontSize:30}}/></Box>
-          <Typography color="text.secondary" textAlign="center" sx={{maxWidth:320}}>Choose a route and truck to simulate the exact compliance gate.</Typography>
-        </Stack>:<Stack spacing={1.5} sx={{mt:1}}>
-          <Box sx={{p:2,borderRadius:3,color:'#fff',position:'relative',overflow:'hidden',background:t=>simResult.eligible?`linear-gradient(125deg,${t.palette.success.dark},${t.palette.success.main})`:`linear-gradient(125deg,${t.palette.error.dark},${t.palette.error.main})`}}>
-            <Stack direction="row" spacing={1.4} alignItems="center">
-              {simResult.eligible?<CheckCircleIcon sx={{fontSize:36}}/>:<CancelIcon sx={{fontSize:36}}/>}
-              <Box><Typography variant="h6" fontWeight={950} lineHeight={1.2}>{simResult.eligible?'Ready for dispatch':'Trip would be blocked'}</Typography><Typography variant="body2" sx={{opacity:.9}}>{simResult.operationLabel} • Minimum validity {simResult.minimumValidityDays} days</Typography></Box>
-            </Stack>
-          </Box>
-          {simResult.blockers?.map((b,i)=><Paper key={i} variant="outlined" sx={{p:1.4,borderColor:'error.light',borderRadius:2.5,bgcolor:t=>alpha(t.palette.error.main,t.palette.mode==='light'?.05:.1)}}><Typography fontWeight={850} color="error.main">{b.message}</Typography><Typography variant="caption" color="text.secondary">Owner: {pretty(b.ownerType)} • {pretty(b.typeCode||b.kind)}</Typography></Paper>)}
-          <Stack spacing={1}>{(simResult.checked||[]).map((c,i)=>{const ok=c.status==='OK';return <Paper key={i} variant="outlined" sx={{px:1.15,py:.85,borderRadius:2,display:'flex',alignItems:'center',gap:1,borderColor:ok?'success.light':'error.light'}}>
-            <Box sx={{width:28,height:28,borderRadius:'50%',display:'grid',placeItems:'center',flexShrink:0,bgcolor:t=>alpha(t.palette[ok?'success':'error'].main,t.palette.mode==='light'?.12:.18),color:ok?'success.main':'error.main'}}>{ok?<CheckCircleIcon sx={{fontSize:16}}/>:<CancelIcon sx={{fontSize:16}}/>}</Box>
-            <Box sx={{flex:1,minWidth:0}}><Typography variant="body2" fontWeight={800} noWrap>{pretty(c.typeCode||c.kind)}</Typography><Typography variant="caption" color="text.secondary" noWrap>{pretty(c.ownerType)} · {fmtDate(c.expiryDate)} · {pretty(c.verificationStatus||'—')}</Typography></Box>
-            <Chip size="small" color={ok?'success':'error'} label={c.status} sx={{height:22,fontWeight:700}}/>
-          </Paper>;})}</Stack>
-        </Stack>}
-      </CardContent></Card></Grid>
-    </Grid>}
-
-    {activeView==='documents'&&<><DocumentFilterBar/>{docRegisterTab==='history'?<DocumentHistoryTable/>:<DocumentTable/>}</>}
+    {activeView==='dispatch'&&(
+      <Deck label="Dispatch readiness">
+        <Hero
+          kicker="Compliance"
+          title="Dispatch readiness"
+          lede="Check a route and truck with the same rules used at trip assignment and departure."
+          status={simBusy
+            ? <StatusPill label="Checking" tone="info" pulse />
+            : simResult
+              ? <StatusPill label={simResult.eligible ? 'Ready for dispatch' : 'Would be blocked'} tone={simResult.eligible ? 'success' : 'error'} pulse={!simResult.eligible} />
+              : <StatusPill label="Ready to check" tone="info" />}
+          refreshing={loading}
+          onRefresh={load}
+          refreshLabel="Refresh dispatch simulator"
+        />
+        <Grid container spacing={2}>
+          <Grid item xs={12} lg={5}>
+            <Glass sx={{ p: { xs: 2, md: 2.4 }, height: '100%' }}>
+              <Typography sx={{ fontWeight: 700, letterSpacing: '-0.02em' }}>Journey check</Typography>
+              <Typography sx={{ mt: 0.4, mb: 2, fontSize: 13.5, color: 'text.secondary' }}>Pick the route and truck. Trailer and driver follow the truck when they are already hooked.</Typography>
+              <Stack spacing={1.4}>
+                <SearchableRouteSelect routes={routes} value={sim.routeId} onChange={(id)=>setSim({...sim,routeId:id})} pretty={pretty} />
+                <SearchableTruckSelect vehicles={trucks} value={sim.vehicleId} onChange={selectSimVehicle} label="Truck" getSecondaryText={(v)=>{const hooked=trailerByVehicleId.get(v.id);const driver=driverByVehicleId.get(v.id);return [pretty(v.overallStatus),driver?.name,hooked?`Trailer ${hooked.registrationNumber}`:''].filter(Boolean).join(' · ');}} searchFields={[(v)=>v.overallStatus,(v)=>trailerByVehicleId.get(v.id)?.registrationNumber,(v)=>driverByVehicleId.get(v.id)?.name]} />
+                {simHookedTrailer&&<TextField fullWidth size="small" label="Trailer" value={simHookedTrailer.registrationNumber} InputProps={{readOnly:true,startAdornment:<InputAdornment position="start"><RvHookupIcon fontSize="small" color="action"/></InputAdornment>}} helperText="Hooked to selected truck"/>}
+                {simAssignedDriver&&<TextField fullWidth size="small" label="Driver" value={simAssignedDriver.name} InputProps={{readOnly:true,startAdornment:<InputAdornment position="start"><PersonIcon fontSize="small" color="action"/></InputAdornment>}} helperText="Assigned to selected truck"/>}
+                <TextField type="datetime-local" label="Expected arrival" InputLabelProps={{shrink:true}} value={sim.expectedArrival} onChange={e=>setSim({...sim,expectedArrival:e.target.value})}/>
+                <Button variant="contained" disableElevation startIcon={<FactCheckIcon/>} onClick={runSimulator} disabled={simBusy} sx={{ borderRadius: 999, textTransform: 'none', fontWeight: 700, py: 1.1 }}>{simBusy?'Checking…':'Run readiness check'}</Button>
+              </Stack>
+            </Glass>
+          </Grid>
+          <Grid item xs={12} lg={7}>
+            <Glass sx={{ p: { xs: 2, md: 2.4 }, height: '100%' }}>
+              <Typography sx={{ fontWeight: 700, letterSpacing: '-0.02em' }}>Result</Typography>
+              {!simResult ? (
+                <Typography sx={{ mt: 2, color: 'text.secondary', fontWeight: 600 }}>Choose a route and truck to run the compliance gate.</Typography>
+              ) : (
+                <Stack spacing={1.25} sx={{ mt: 1.5 }}>
+                  <Typography sx={{ fontSize: 13.5, color: 'text.secondary' }}>{simResult.operationLabel} · Minimum validity {simResult.minimumValidityDays} days</Typography>
+                  {simResult.blockers?.map((b,i)=><Box key={i} sx={{ p: 1.4, borderRadius: '14px', bgcolor: (t) => alpha(t.palette.error.main, 0.08) }}><Typography sx={{ fontWeight: 700, color: 'error.main' }}>{b.message}</Typography><Typography sx={{ fontSize: 12, color: 'text.secondary' }}>Owner: {pretty(b.ownerType)} · {pretty(b.typeCode||b.kind)}</Typography></Box>)}
+                  <Stack spacing={1}>{(simResult.checked||[]).map((c,i)=>{const ok=c.status==='OK';return <Box key={i} sx={{ px: 1.2, py: 1, borderRadius: '14px', display: 'flex', alignItems: 'center', gap: 1, bgcolor: (t) => alpha(t.palette[ok?'success':'error'].main, 0.08) }}>
+                    <Box sx={{ width: 28, height: 28, borderRadius: '50%', display: 'grid', placeItems: 'center', flexShrink: 0, bgcolor: (t) => alpha(t.palette[ok?'success':'error'].main, 0.16), color: ok ? 'success.main' : 'error.main' }}>{ok?<CheckCircleIcon sx={{fontSize:16}}/>:<CancelIcon sx={{fontSize:16}}/>}</Box>
+                    <Box sx={{ flex: 1, minWidth: 0 }}><Typography sx={{ fontSize: 14, fontWeight: 700 }} noWrap>{pretty(c.typeCode||c.kind)}</Typography><Typography sx={{ fontSize: 12, color: 'text.secondary' }} noWrap>{pretty(c.ownerType)} · {fmtDate(c.expiryDate)} · {pretty(c.verificationStatus||'—')}</Typography></Box>
+                    <Chip size="small" color={ok?'success':'error'} label={c.status} sx={{ height: 22, fontWeight: 700 }} />
+                  </Box>;})}</Stack>
+                </Stack>
+              )}
+            </Glass>
+          </Grid>
+        </Grid>
+      </Deck>
+    )}
 
     {activeView==='import'&&<Grid container spacing={1.5}>{IMPORT_CHANNELS.map(({ ownerType, icon, tone })=><Grid item xs={12} md={4} key={ownerType}><ComplianceImportCard ownerType={ownerType} icon={icon} tone={tone} reqCount={reqFor(ownerType).length} onDone={load} toast={toast}/></Grid>)}</Grid>}
 
-    {activeView==='types'&&canManage&&<><TypesFilterBar/><Grid container spacing={1.5}>{filteredTypes.map(row=><Grid item xs={12} sm={6} lg={4} xl={3} key={row.id}><ComplianceTypeCard row={row} policy={policy} onEdit={()=>editType(row)} onDeactivate={()=>deactivateType(row)} onReactivate={()=>reactivateType(row)}/></Grid>)}{!filteredTypes.length&&<Grid item xs={12}><Paper variant="outlined" sx={{p:4,borderRadius:2.5,borderColor:detailBorderGrey,bgcolor:detailPanelGrey,textAlign:'center'}}><CategoryIcon color="disabled" sx={{fontSize:36}}/><Typography sx={{mt:1}} color="text.secondary" variant="body2">No compliance types match your search.</Typography></Paper></Grid>}</Grid></>}
+    {activeView==='types'&&canManage&&(
+      <Deck label="Types">
+        <Hero
+          compact
+          kicker="Compliance"
+          title="Types"
+          lede={title[1]}
+          status={!loading && <StatusPill label={types.some((t) => t.isActive !== false) ? 'All clear' : 'Needs a look'} tone={types.some((t) => t.isActive !== false) ? 'success' : 'warning'} pulse={!types.some((t) => t.isActive !== false)} />}
+          refreshing={loading}
+          onRefresh={load}
+          refreshLabel="Refresh compliance types"
+          actions={<Button size="small" variant="contained" disableElevation startIcon={<AddIcon />} onClick={openNewType} sx={{ borderRadius: 999, textTransform: 'none', fontWeight: 700, height: 32, px: 1.6 }}>New type</Button>}
+        />
+        <Glass sx={{ mb: 1.5 }}><TypesFilterBar /></Glass>
+        <Grid container spacing={1.5}>
+          {filteredTypes.map((row) => <Grid item xs={12} sm={6} lg={4} xl={3} key={row.id}><ComplianceTypeCard row={row} policy={policy} onEdit={() => editType(row)} onDeactivate={() => deactivateType(row)} onReactivate={() => reactivateType(row)} /></Grid>)}
+          {!filteredTypes.length && <Grid item xs={12}><Glass sx={{ py: 5, textAlign: 'center' }}><Typography color="text.secondary" variant="body2">No compliance types match your search.</Typography></Glass></Grid>}
+        </Grid>
+      </Deck>
+    )}
 
-    {activeView==='policy'&&canManage&&<Stack spacing={1.5}>
-      <Paper variant="outlined" sx={{ p: 1.35, borderRadius: 2.5, borderColor: detailBorderGrey, bgcolor: detailPanelGrey }}>
-        <Stack direction={{ xs: 'column', lg: 'row' }} spacing={1.15} alignItems={{ lg: 'center' }}>
-          <Grid container spacing={1} sx={{ flex: 1 }}>
-            <Grid item xs={12} sm={4}><TextField fullWidth size="small" label="Alert days" value={policy.alertDays||''} onChange={e=>setPolicy({...policy,alertDays:e.target.value})}/></Grid>
-            <Grid item xs={12} sm={4}><TextField fullWidth size="small" type="number" label="Min validity (days)" value={policy.dispatchMinValidityDays??30} onChange={e=>setPolicy({...policy,dispatchMinValidityDays:e.target.value})}/></Grid>
-            <Grid item xs={12} sm={4} sx={{ display: 'flex', alignItems: 'center' }}><FormControlLabel control={<Switch checked={!!policy.requireVerifiedDocuments} onChange={e=>setPolicy({...policy,requireVerifiedDocuments:e.target.checked})}/>} label="Verification before dispatch" sx={{ m: 0 }}/></Grid>
+    {activeView==='policy'&&canManage&&(
+      <Deck label="Policy">
+        <Hero
+          compact
+          kicker="Compliance"
+          title="Policy"
+          lede={title[1]}
+          status={!loading && <StatusPill label="Ready" tone="info" />}
+          refreshing={loading}
+          onRefresh={load}
+          refreshLabel="Refresh compliance policy"
+          actions={<Button size="small" variant="contained" disableElevation startIcon={<SaveIcon />} onClick={saveRequirementConfig} sx={{ borderRadius: 999, textTransform: 'none', fontWeight: 700, height: 32, px: 1.6 }}>Save</Button>}
+        />
+        <Glass sx={{ mb: 1.5, px: { xs: 1.5, sm: 2 }, py: 1.6 }}>
+          <Grid container spacing={1.25} alignItems="center">
+            <Grid item xs={12} sm={4}><TextField fullWidth size="small" label="Alert days" value={policy.alertDays||''} onChange={e=>setPolicy({...policy,alertDays:e.target.value})} sx={{ '& .MuiOutlinedInput-root': { borderRadius: 999 } }}/></Grid>
+            <Grid item xs={12} sm={4}><TextField fullWidth size="small" type="number" label="Min validity (days)" value={policy.dispatchMinValidityDays??30} onChange={e=>setPolicy({...policy,dispatchMinValidityDays:e.target.value})} sx={{ '& .MuiOutlinedInput-root': { borderRadius: 999 } }}/></Grid>
+            <Grid item xs={12} sm={4}><FormControlLabel control={<Switch checked={!!policy.requireVerifiedDocuments} onChange={e=>setPolicy({...policy,requireVerifiedDocuments:e.target.checked})}/>} label="Verification before dispatch" sx={{ m: 0 }}/></Grid>
           </Grid>
-          <Button variant="contained" startIcon={<SaveIcon/>} onClick={saveRequirementConfig} sx={{ flexShrink: 0, alignSelf: { xs: 'stretch', lg: 'center' } }}>Save</Button>
+        </Glass>
+        <Stack spacing={1.5}>
+          {['VEHICLE','TRAILER','DRIVER'].map((ownerType)=><PolicyRequirementsTable key={ownerType} ownerType={ownerType} requirements={requirements} setRequirements={setRequirements}/>)}
         </Stack>
-      </Paper>
-      {['VEHICLE','TRAILER','DRIVER'].map((ownerType)=><PolicyRequirementsTable key={ownerType} ownerType={ownerType} requirements={requirements} setRequirements={setRequirements}/>)}
-    </Stack>}
+      </Deck>
+    )}
 
     <Dialog open={!!detail||detailBusy} onClose={()=>!detailBusy&&setDetail(null)} maxWidth={detail ? 'lg' : 'xs'} fullWidth={!!detail} PaperProps={{ sx: { borderRadius: 3, overflow: 'hidden', bgcolor: 'background.paper', border: '1px solid', borderColor: detailBorderGrey, ...(detail ? {} : { width: 'auto', minWidth: 0 }) } }}>
       {detailBusy && !detail ? (

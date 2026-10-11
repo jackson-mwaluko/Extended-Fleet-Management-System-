@@ -1,20 +1,19 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
-  Alert, Box, Button, Card, CircularProgress, Grid, IconButton, InputAdornment,
-  Stack, Table, TableBody, TableCell, TableContainer, TableHead, TableRow, TextField, Tooltip, Typography,
+  Alert, Box, Button, Card, InputAdornment,
+  Stack, Table, TableBody, TableCell, TableContainer, TableHead, TableRow, TextField, Typography,
 } from '@mui/material';
 import { alpha } from '@mui/material/styles';
 import FactCheckIcon from '@mui/icons-material/FactCheckOutlined';
 import WarningIcon from '@mui/icons-material/WarningAmberOutlined';
 import GppGoodIcon from '@mui/icons-material/GppGoodOutlined';
 import SearchIcon from '@mui/icons-material/Search';
-import RefreshIcon from '@mui/icons-material/RefreshOutlined';
 import ErrorOutlineIcon from '@mui/icons-material/ErrorOutlineOutlined';
 import InfoOutlinedIcon from '@mui/icons-material/InfoOutlined';
 import { api } from '../../api/client.js';
-import { StatCard } from '../../components/common/ui.jsx';
-import { pageSx, PageHero } from './_ui.jsx';
+import { pageSx } from './_ui.jsx';
+import { Deck, Hero, Stat, StatusPill } from '../../components/dashboard/commandUi.jsx';
 
 const severityColor = (s) => (s === 'HIGH' ? 'error' : s === 'MEDIUM' ? 'warning' : 'info');
 const entityLabel = (e) => ({ TRUCK: 'Truck', TRAILER: 'Trailer', DRIVER: 'Driver', TRIP: 'Trip' }[e] || e);
@@ -124,33 +123,34 @@ export default function DataQualityCentre() {
     });
   }, [data?.findings, search, severity]);
 
-  if (loading && !data && !error) {
-    return <Box sx={{ py: 8, textAlign: 'center' }}><CircularProgress /></Box>;
-  }
+  const total = summary.total || 0;
+  const high = summary.HIGH || 0;
+  const medium = summary.MEDIUM || 0;
+  const low = summary.LOW || 0;
+  const quiet = !loading && total === 0;
 
   return (
     <Box sx={pageSx}>
-      <PageHero
+      <Deck label="Fleet data quality">
+      <Hero
         compact
+        kicker="Governance"
         title="Fleet Data Quality"
-        icon={FactCheckIcon}
-        action={(
-          <Tooltip title="Refresh">
-            <IconButton aria-label="Refresh data quality" onClick={load} disabled={loading} sx={{ color: 'inherit' }}>
-              <RefreshIcon />
-            </IconButton>
-          </Tooltip>
-        )}
+        lede="Checks on trucks, trailers, drivers and trips."
+        status={!loading && <StatusPill label={quiet ? 'All clear' : 'Needs a look'} tone={quiet ? 'success' : 'warning'} pulse={!quiet} />}
+        refreshing={loading}
+        onRefresh={load}
+        refreshLabel="Refresh data quality"
       />
 
-      {error && <Alert severity="error" sx={{ mb: 1.5 }}>{error}</Alert>}
+      {error && <Alert severity="error" sx={{ mb: 1.5, borderRadius: '16px' }}>{error}</Alert>}
 
-      <Grid container spacing={1.3} sx={{ mb: 1.5 }}>
-        <Grid item xs={6} md={3}><StatCard label="Total findings" value={summary.total || 0} icon={FactCheckIcon} color="primary" onClick={() => { setSeverity(''); setSearch(''); }} /></Grid>
-        <Grid item xs={6} md={3}><StatCard label="High" value={summary.HIGH || 0} icon={ErrorOutlineIcon} color="error" onClick={() => setSeverity((s) => (s === 'HIGH' ? '' : 'HIGH'))} /></Grid>
-        <Grid item xs={6} md={3}><StatCard label="Medium" value={summary.MEDIUM || 0} icon={WarningIcon} color="warning" onClick={() => setSeverity((s) => (s === 'MEDIUM' ? '' : 'MEDIUM'))} /></Grid>
-        <Grid item xs={6} md={3}><StatCard label="Low" value={summary.LOW || 0} icon={InfoOutlinedIcon} color="info" onClick={() => setSeverity((s) => (s === 'LOW' ? '' : 'LOW'))} /></Grid>
-      </Grid>
+      <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr 1fr', lg: 'repeat(4, minmax(0, 1fr))' }, gap: 1.5, mb: 1.5 }}>
+        <Stat icon={FactCheckIcon} label="Total findings" value={total} tone="info" selected={!severity} onClick={() => { setSeverity(''); setSearch(''); }} />
+        <Stat icon={ErrorOutlineIcon} label="High" value={high} tone={high > 0 ? 'error' : 'info'} selected={severity === 'HIGH'} onClick={() => setSeverity((s) => (s === 'HIGH' ? '' : 'HIGH'))} />
+        <Stat icon={WarningIcon} label="Medium" value={medium} tone={medium > 0 ? 'warning' : 'info'} selected={severity === 'MEDIUM'} onClick={() => setSeverity((s) => (s === 'MEDIUM' ? '' : 'MEDIUM'))} />
+        <Stat icon={InfoOutlinedIcon} label="Low" value={low} tone="info" selected={severity === 'LOW'} onClick={() => setSeverity((s) => (s === 'LOW' ? '' : 'LOW'))} />
+      </Box>
 
       <Card sx={{ mb: 1.5, overflow: 'hidden' }}>
         <Box sx={{ px: 1.35, py: 0.85, bgcolor: detailPanelGrey, borderBottom: '1px solid', borderColor: detailBorderGrey }}>
@@ -302,6 +302,7 @@ export default function DataQualityCentre() {
           </TableContainer>
         </Card>
       )}
+      </Deck>
     </Box>
   );
 }

@@ -63,10 +63,30 @@ export function WorkshopSection({ title, action, children, dense = false }) {
   );
 }
 
-export function WorkshopRegisterTable({ headers, rows, renderRow, emptyMessage = 'No records found.', maxHeight = 480, onRowClick }) {
+const quietTableSx = {
+  '& .MuiTableHead-root .MuiTableCell-root': {
+    position: 'sticky',
+    top: 0,
+    zIndex: 2,
+    fontWeight: 700,
+    fontSize: 12,
+    letterSpacing: '0.04em',
+    textTransform: 'uppercase',
+    color: 'text.secondary',
+    py: 1.15,
+    bgcolor: 'background.paper',
+    boxShadow: (t) => `0 1px 0 ${t.palette.divider}`,
+  },
+  '& .MuiTableBody-root .MuiTableCell-root': {
+    py: 1,
+    borderColor: (t) => alpha(t.palette.divider, 0.55),
+  },
+};
+
+export function WorkshopRegisterTable({ headers, rows, renderRow, emptyMessage = 'No records found.', maxHeight = 480, onRowClick, quiet = false }) {
   return (
-    <TableContainer sx={{ maxHeight, bgcolor: (t) => settingsPanelGrey(t) }}>
-      <Table stickyHeader size="small" sx={workshopTableSx}>
+    <TableContainer sx={{ maxHeight, bgcolor: quiet ? 'transparent' : (t) => settingsPanelGrey(t) }}>
+      <Table stickyHeader size="small" sx={quiet ? quietTableSx : workshopTableSx}>
         <TableHead>
           <TableRow>{headers.map((h) => <TableCell key={h}>{h}</TableCell>)}</TableRow>
         </TableHead>

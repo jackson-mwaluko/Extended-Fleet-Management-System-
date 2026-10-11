@@ -233,7 +233,12 @@ export const listTrips = asyncHandler(async (req, res) => {
   if (req.query.status) where.status = req.query.status;
   if (req.query.driverId && req.user.role !== 'DRIVER') where.driverId = req.query.driverId;
   const rows = await prisma.trip.findMany({ where, orderBy: { createdAt: 'desc' }, take: 300 });
-  res.json({ success: true, data: rows });
+  const clientIds = [...new Set(rows.map((row) => row.clientId).filter(Boolean))];
+  const clients = clientIds.length
+    ? await prisma.client.findMany({ where: { id: { in: clientIds } }, select: { id: true, name: true } })
+    : [];
+  const clientNames = new Map(clients.map((client) => [client.id, client.name]));
+  res.json({ success: true, data: rows.map((row) => ({ ...row, clientName: clientNames.get(row.clientId) || null })) });
 });
 
 export const getTrip = asyncHandler(async (req, res) => {
@@ -326,9 +331,13 @@ export const updateTrip = asyncHandler(async (req, res) => {
   }
   const data = { updatedById: req.user.id };
   for (const k of ['clientId', 'routeId', 'complianceOperation', 'origin', 'destination', 'loadingPoint', 'offloadingPoint', 'vehicleId', 'trailerId', 'driverId', 'coordinatorId', 'cargoDescription', 'cargoCategory', 'cargoQuantity', 'cargoWeight', 'containerNumber', 'sealNumber', 'referenceNumber', 'standardDistanceKm', 'fuelAllocationLitres', 'mileageAllowance', 'returnMileageAllowance', 'specialInstructions', 'priority']) if (k in b) data[k] = b[k];
-  if (data.clientId) {
-    const client = await prisma.client.findFirst({ where: { id: data.clientId, companyId: trip.companyId, deletedAt: null, isActive: true }, select: { id: true } });
+  const clientChanged = Object.hasOwn(b, 'clientId');
+  const nextClientId = clientChanged ? b.clientId : trip.clientId;
+  if (clientChanged && !nextClientId) throw ApiError.badRequest('A trip client cannot be removed');
+  if (nextClientId) {
+    const client = await prisma.client.findFirst({ where: { id: nextClientId, companyId: trip.companyId, ...(clientChanged ? { deletedAt: null, isActive: true } : {}) }, select: { id: true } });
     if (!client) throw ApiError.badRequest('Selected client does not belong to this company or is inactive');
+    data.clientId = nextClientId;
   }
   let routeTemplate = null;
   if (data.routeId) {

@@ -1,17 +1,18 @@
 import { describe, it, expect } from 'vitest';
 import { NAV } from './navConfig.js';
+import { flattenNavItems } from './navItems.js';
 
-const allItems = NAV.flatMap((entry) => entry.group
+const allItems = flattenNavItems(NAV.flatMap((entry) => entry.group
   ? entry.children.flatMap((section) => section.items)
-  : entry.items || []);
+  : entry.items || []));
 
 describe('consolidated navigation', () => {
   it('keeps ICT in one collapsible permission-driven group', () => {
     const ict = NAV.find((entry) => entry.group === 'ICT Operations');
     expect(ict).toBeTruthy();
     expect(ict.defaultOpen).toBe(false);
-    expect(ict.children.flatMap((section) => section.items).length).toBeGreaterThan(8);
-    for (const item of ict.children.flatMap((section) => section.items)) {
+    expect(flattenNavItems(ict.children.flatMap((section) => section.items)).length).toBeGreaterThan(8);
+    for (const item of flattenNavItems(ict.children.flatMap((section) => section.items))) {
       expect(item.permission || item.anyPermission).toBeTruthy();
       expect(item.minRole).toBeUndefined();
     }
@@ -28,7 +29,7 @@ describe('consolidated navigation', () => {
     const fleet = NAV.find((entry) => entry.group === 'Fleet and Transport');
     const workshop = NAV.find((entry) => entry.group === 'Workshop and Maintenance');
     expect(workshop).toBeTruthy();
-    expect(fleet.children.flatMap((section) => section.items).some((item) => /workshop/i.test(item.label))).toBe(false);
+    expect(flattenNavItems(fleet.children.flatMap((section) => section.items)).some((item) => /workshop/i.test(item.label))).toBe(false);
   });
 
   it('keeps self-service in My Workspace and Fleet in one collapsible group', () => {
@@ -53,17 +54,17 @@ describe('consolidated navigation', () => {
     const governance = NAV.find((entry) => entry.group === 'Governance');
     expect(governance).toBeTruthy();
     expect(governance.defaultOpen).toBe(false);
-    expect(governance.children.flatMap((section) => section.items).map((item) => item.label))
+    expect(flattenNavItems(governance.children.flatMap((section) => section.items)).map((item) => item.label))
       .toEqual(expect.arrayContaining(['Audit and Compliance', 'Activity Log', 'Fleet Data Quality', 'Users and Roles', 'Companies', 'Settings']));
   });
 
   it('organizes large departments into scannable route categories', () => {
     const sections = (group) => NAV.find((entry) => entry.group === group).children.map((section) => section.section);
     expect(sections('Fleet and Transport')).toEqual([
-      'Overview', 'Loading & Offloading', 'Cargo Reports', 'Cargo Setup', 'Dispatch & Assignments',
-      'Fleet Assets', 'Routes & Trip Tracking', 'Fuel & Costs', 'Operations & Safety', 'Road Patrol',
-      'Intelligence & Reports',
+      'Overview', 'Cargo', 'Dispatch & Assignments', 'Fleet Assets', 'Routes & Trip Tracking',
+      'Fuel & Costs', 'Operations & Safety', 'Road Patrol', 'Intelligence & Reports',
     ]);
+    expect(NAV.find((entry) => entry.group === 'Fleet and Transport').children.flatMap((section) => section.items).length).toBeLessThan(16);
     expect(sections('ICT Operations')).toEqual(['Overview & Support', 'Assets & Inventory', 'Services & Knowledge', 'Reporting']);
     expect(sections('SHEQ')).toEqual(['Overview', 'Safety', 'Fleet Safety', 'Risk & Inspections', 'Assurance', 'Reports & Admin']);
   });
@@ -76,12 +77,13 @@ describe('consolidated navigation', () => {
 
   it('places cargo movement navigation immediately after fleet overview', () => {
     const fleet = NAV.find((entry) => entry.group === 'Fleet and Transport');
-    expect(fleet.children[1].section).toBe('Loading & Offloading');
+    expect(fleet.children[1].section).toBe('Cargo');
     expect(fleet.children[1].items[0].label).toBe('Cargo Dashboard');
     expect(fleet.children[1].items[0].path).toBe('/fleet/cargo');
-    expect(fleet.children[1].items.every((item) => item.fleetPerm?.startsWith('fleet.cargo.'))).toBe(true);
-    expect(fleet.children[1].items.find((item) => item.path === '/fleet/cargo/loading').fleetPerm).toBe('fleet.cargo.loading.all');
-    expect(fleet.children[1].items.find((item) => item.path === '/fleet/cargo/offloading').fleetPerm).toBe('fleet.cargo.offloading.all');
+    const cargoPages = [fleet.children[1].items[0], ...fleet.children[1].items[0].inside];
+    expect(cargoPages.every((item) => item.fleetPerm?.startsWith('fleet.cargo.'))).toBe(true);
+    expect(cargoPages.find((item) => item.path === '/fleet/cargo/loading').fleetPerm).toBe('fleet.cargo.loading.all');
+    expect(cargoPages.find((item) => item.path === '/fleet/cargo/offloading').fleetPerm).toBe('fleet.cargo.offloading.all');
   });
 
 });

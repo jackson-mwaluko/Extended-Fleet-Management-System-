@@ -9,6 +9,7 @@ import { pathBlockedByModulePolicy } from '../../utils/moduleAccess.js';
 import PageErrorBoundary from '../../navigation/PageErrorBoundary.jsx';
 import RouteFallback from '../../navigation/RouteFallback.jsx';
 import AccessDenied from '../../navigation/AccessDenied.jsx';
+import RelatedPages from './RelatedPages.jsx';
 
 export default function DashboardLayout() {
   const theme = useTheme();
@@ -59,6 +60,7 @@ export default function DashboardLayout() {
       >
         <Toolbar />
         <Box sx={{ p: { xs: 2, md: 3 }, width: '100%', maxWidth: (t) => t.fleetops?.layout?.contentMaxWidth || 1760, mx: 'auto' }}>
+          {!hiddenByModuleVisibility && <RelatedPages />}
           {hiddenByModuleVisibility ? (
             <AccessDenied title="This module is switched off for your company." />
           ) : (

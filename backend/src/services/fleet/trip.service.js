@@ -159,6 +159,7 @@ export async function resolveVehicleTripBundle({ companyId, vehicleId, excludeTr
 
 export async function createTrip(data, actor) {
   let resolved = { ...data };
+  if (!resolved.clientId) throw ApiError.badRequest('Select a client before creating a trip');
   if (resolved.vehicleId) {
     const bundle = await resolveVehicleTripBundle({ companyId: resolved.companyId, vehicleId: resolved.vehicleId });
     if (bundle.activeTrip) throw truckTripConflict(bundle.activeTrip);
@@ -189,10 +190,8 @@ export async function createTrip(data, actor) {
     if (!resolved.origin) resolved.origin = routeTemplate.origin || null;
     if (!resolved.destination) resolved.destination = routeTemplate.destination || null;
   }
-  if (resolved.clientId) {
-    const client = await prisma.client.findFirst({ where: { id: resolved.clientId, companyId: resolved.companyId, deletedAt: null, isActive: true }, select: { id: true } });
-    if (!client) throw ApiError.badRequest('Selected client does not belong to this company or is inactive');
-  }
+  const client = await prisma.client.findFirst({ where: { id: resolved.clientId, companyId: resolved.companyId, deletedAt: null, isActive: true }, select: { id: true } });
+  if (!client) throw ApiError.badRequest('Selected client does not belong to this company or is inactive');
   resolved.complianceOperation = resolved.complianceOperation || routeTemplate?.complianceOperation || (routeTemplate?.isCrossBorder ? 'CROSS_BORDER' : 'LOCAL');
   if (resolved.vehicleId || resolved.trailerId) {
     await assertTripComplianceGate({
@@ -213,7 +212,7 @@ export async function createTrip(data, actor) {
     const trip = await tx.trip.create({
       data: {
         number, companyId: resolved.companyId, branchId: resolved.branchId || null, costCentreId: resolved.costCentreId || null,
-        clientId: resolved.clientId || null, routeId: resolved.routeId || null, complianceOperation: resolved.complianceOperation || 'LOCAL', origin: resolved.origin || null, destination: resolved.destination || null,
+        clientId: resolved.clientId, routeId: resolved.routeId || null, complianceOperation: resolved.complianceOperation || 'LOCAL', origin: resolved.origin || null, destination: resolved.destination || null,
         loadingPoint: resolved.loadingPoint || null, offloadingPoint: resolved.offloadingPoint || null,
         vehicleId: resolved.vehicleId || null, trailerId: resolved.trailerId || null, driverId: resolved.driverId || null,
         coordinatorId: resolved.coordinatorId || null, cargoDescription: resolved.cargoDescription || null, cargoCategory: resolved.cargoCategory || null,

@@ -83,6 +83,7 @@ const SET_SPEC = [
 
 const TRIP_SPEC = [
   { key: 'truckRegistration', header: 'Truck Registration', required: true, example: 'T123ABC', note: 'Existing truck registration. Driver, trailer and TC are populated from the truck assignment.' },
+  { key: 'clientName', header: 'Client Name', required: true, example: 'INSIGHT FREIGHT', note: 'Required. Must match an active client in Fleet > Clients.' },
   { key: 'routeName', header: 'Configured Route', example: 'Dar es Salaam → Lusaka', note: 'Optional route name. If found, origin/destination and planned fuel are populated.' },
   { key: 'origin', header: 'Origin', example: 'Dar es Salaam', note: 'Required when no configured route is supplied.' },
   { key: 'destination', header: 'Destination', example: 'Lusaka', note: 'Required when no configured route is supplied.' },
@@ -414,6 +415,10 @@ async function runTripImport(req, dryRun) {
       continue; // eslint-disable-line no-continue
     }
     try {
+      const clientName = String(r.clientName || '').trim();
+      if (!clientName) throw new Error('client name is required');
+      const client = await prisma.client.findFirst({ where: { companyId, name: { equals: clientName, mode: 'insensitive' }, deletedAt: null, isActive: true }, select: { id: true, name: true } });
+      if (!client) throw new Error(`client "${clientName}" was not found; add the client in Fleet > Clients first`);
       const vehicle = await assetByRegistration(companyId, registrationNumber, 'VEHICLE');
       if (!vehicle) throw new Error(`truck ${registrationNumber} was not found`);
       if (dryRun && seenTrucks.has(vehicle.id)) throw new Error(`truck already appears in row ${seenTrucks.get(vehicle.id)}. Only one open trip per truck is allowed.`);
@@ -433,13 +438,14 @@ async function runTripImport(req, dryRun) {
 
       if (dryRun) {
         seenTrucks.set(vehicle.id, r.__row);
-        preview.push({ row: r.__row, registrationNumber, origin, destination, driver: bundle.driver?.displayName || null, status: 'ready', message: 'Will create trip', include: true });
+        preview.push({ row: r.__row, registrationNumber, client: client.name, origin, destination, driver: bundle.driver?.displayName || null, status: 'ready', message: 'Will create trip', include: true });
         continue; // eslint-disable-line no-continue
       }
       if (excludeRows.has(r.__row)) { results.skipped++; continue; } // eslint-disable-line no-continue
 
       await tripSvc.createTrip({
         companyId,
+        clientId: client.id,
         vehicleId: vehicle.id,
         routeId: route?.id || null,
         origin,

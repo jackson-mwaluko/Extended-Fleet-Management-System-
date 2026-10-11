@@ -23,6 +23,7 @@ import { useAuth } from '../../context/AuthContext.jsx';
 import { useFleetPermissions } from '../../utils/fleetPermissions.js';
 import AccessDenied from '../../navigation/AccessDenied.jsx';
 import { pageSx } from './_ui.jsx';
+import { Deck, Glass, Hero, Stat, StatusPill } from '../../components/dashboard/commandUi.jsx';
 
 const CATEGORIES = [
   ['all', 'All history', HistoryIcon, 'primary'], ['trips', 'Trips', RouteIcon, 'primary'],
@@ -95,18 +96,6 @@ function StatusChip({ status }) {
   const tone = STATUS_TONE[status] || 'default';
   return <Chip size="small" label={pretty(status) || 'Unknown'} sx={{ fontWeight: 700, height: 24,
     ...(tone === 'default' ? {} : { color: `${tone}.main`, bgcolor: (t) => alpha(t.palette[tone].main, 0.12) }) }} />;
-}
-
-// Brand hero: primary/secondary come from the company or user brand settings via the theme.
-function Hero({ children }) {
-  return <Card className="fleetops-hero" sx={{ mb: 2.5, border: 0, borderRadius: 4, color: 'primary.contrastText', position: 'relative', overflow: 'visible',
-    background: (t) => `linear-gradient(120deg, ${t.palette.primary.dark} 0%, ${t.palette.primary.main} 58%, ${t.palette.secondary.main} 140%)` }}>
-    <Box sx={{ position: 'absolute', inset: 0, borderRadius: 4, overflow: 'hidden', pointerEvents: 'none' }}>
-      <Box sx={{ position: 'absolute', inset: 0, background: 'radial-gradient(520px 180px at 88% -10%, rgba(255,255,255,.22), transparent 65%)' }} />
-      <HistoryIcon sx={{ position: 'absolute', right: { xs: -10, md: 24 }, top: -14, fontSize: 150, opacity: .08 }} />
-    </Box>
-    <Box sx={{ position: 'relative', px: { xs: 2.25, md: 3.5 }, py: { xs: 2.5, md: 3 } }}>{children}</Box>
-  </Card>;
 }
 
 function TruckAvatar({ truck, size = 56 }) {
@@ -187,16 +176,6 @@ function FleetOverview({ trucks, loading, onOpen }) {
   </Box>;
 }
 
-function StatTile({ icon: Icon, label, value }) {
-  return <Card sx={{ ...panel, p: 2, height: '100%' }}>
-    <Stack direction="row" spacing={1.25} alignItems="center">
-      <Box sx={{ width: 34, height: 34, borderRadius: 2, display: 'grid', placeItems: 'center', color: 'primary.main', bgcolor: (t) => alpha(t.palette.primary.main, 0.1) }}><Icon fontSize="small" /></Box>
-      <Typography variant="caption" color="text.secondary" fontWeight={700}>{label}</Typography>
-    </Stack>
-    <Typography variant="h5" fontWeight={850} sx={{ mt: 1.25, fontVariantNumeric: 'tabular-nums' }}>{value}</Typography>
-  </Card>;
-}
-
 const FINANCE_TILES = [['revenue', 'Recorded revenue', 'success'], ['expenses', 'Trip expenses', 'warning'], ['maintenance', 'Maintenance', 'warning'], ['fines', 'Fines', 'error'], ['fuel', 'Fuel', 'info']];
 
 export default function TruckHistory() {
@@ -233,39 +212,40 @@ export default function TruckHistory() {
   const filtersActive = Boolean(dates.from || dates.to);
   const clearDates = () => { setDates({ from: '', to: '' }); setDraftDates({ from: '', to: '' }); setPage(1); };
 
+  const attention = truckList.filter((t) => ['UNDER_MAINTENANCE', 'BREAKDOWN', 'ACCIDENT', 'SUSPENDED', 'OUT_OF_SERVICE'].includes(t.status)).length;
+  const quiet = !trucksLoading && attention === 0;
+
   return <Box sx={pageSx}>
-    <Hero>
-      <Stack direction={{ xs: 'column', md: 'row' }} spacing={2.5} alignItems={{ md: 'center' }} justifyContent="space-between">
-        <Box sx={{ minWidth: 0 }}>
-          {truckId && <Button size="small" color="inherit" startIcon={<ArrowBackIcon />} onClick={(e) => chooseTruck(e, null)} sx={{ mb: 1, ml: -1, fontWeight: 700, opacity: .9 }}>All trucks</Button>}
-          <Typography component="h1" fontWeight={850} sx={{ fontSize: { xs: 24, md: 30 }, lineHeight: 1.2, letterSpacing: '-.025em' }}>Truck History</Typography>
-          <Typography sx={{ mt: .5, opacity: .85, fontSize: 14 }}>Trips, loading, offloading, maintenance and costs in one place.</Typography>
-          {!truckId && truckList.length > 0 && <Stack direction="row" spacing={1} sx={{ mt: 1.5 }} useFlexGap flexWrap="wrap">
-            <Chip size="small" icon={<LocalShippingIcon sx={{ color: 'inherit !important' }} />} label={`${truckList.length} trucks`} sx={{ bgcolor: 'rgba(255,255,255,.16)', color: 'inherit', fontWeight: 700 }} />
-            <Chip size="small" label={`${truckList.filter((t) => ON_THE_MOVE.includes(t.status)).length} on the move`} sx={{ bgcolor: 'rgba(255,255,255,.12)', color: 'inherit', fontWeight: 600 }} />
-          </Stack>}
-        </Box>
-        <Box sx={{ width: { xs: '100%', md: 420 }, flexShrink: 0 }}>
-          <Autocomplete options={truckList} loading={trucksLoading}
-            value={listed || vehicle || null} isOptionEqualToValue={(a, b) => a.id === b.id}
-            getOptionLabel={truckLabel} onChange={chooseTruck}
-            renderOption={({ key, ...props }, t) => <Box component="li" key={key} {...props}>
-              <Stack direction="row" spacing={1.25} alignItems="center" sx={{ width: '100%' }}>
-                <TruckAvatar truck={t} size={34} />
-                <Box sx={{ flex: 1, minWidth: 0 }}>
-                  <Typography variant="body2" fontWeight={750}>{t.registrationNumber}</Typography>
-                  <Typography variant="caption" color="text.secondary">{[t.make, t.model].filter(Boolean).join(' · ')}</Typography>
-                </Box>
-                <StatusChip status={t.status} />
-              </Stack>
-            </Box>}
-            renderInput={(input) => <TextField {...input} label="Find a truck" placeholder="Search registration, make or model" size="small"
-              sx={{ '& .MuiOutlinedInput-root': { bgcolor: 'background.paper', borderRadius: 3 },
-                '& .MuiInputLabel-shrink': { color: 'primary.contrastText', '&.Mui-focused': { color: 'primary.contrastText' } } }} />}
-          />
-        </Box>
-      </Stack>
-    </Hero>
+    <Deck label="Truck History">
+    <Hero
+      compact
+      kicker="Fleet"
+      title="Truck History"
+      lede={truckId ? 'Trips, loading, offloading, maintenance and costs for this truck.' : 'Pick a truck to see its trips, loading, maintenance and costs.'}
+      status={<StatusPill label={quiet ? 'All clear' : 'Needs a look'} tone={quiet ? 'success' : 'warning'} pulse={!quiet} />}
+      refreshing={Boolean(trucksLoading || refreshing)}
+      onRefresh={() => { refreshTrucks(); if (truckId) refresh(); }}
+      refreshLabel="Refresh truck history"
+      actions={truckId ? <Button size="small" startIcon={<ArrowBackIcon />} onClick={(e) => chooseTruck(e, null)} sx={{ borderRadius: 999, textTransform: 'none', fontWeight: 700, height: 32 }}>All trucks</Button> : undefined}
+    />
+    <Glass sx={{ mb: 1.5, px: { xs: 1.5, sm: 2 }, py: 1.6 }}>
+      <Autocomplete options={truckList} loading={trucksLoading}
+        value={listed || vehicle || null} isOptionEqualToValue={(a, b) => a.id === b.id}
+        getOptionLabel={truckLabel} onChange={chooseTruck}
+        renderOption={({ key, ...props }, t) => <Box component="li" key={key} {...props}>
+          <Stack direction="row" spacing={1.25} alignItems="center" sx={{ width: '100%' }}>
+            <TruckAvatar truck={t} size={34} />
+            <Box sx={{ flex: 1, minWidth: 0 }}>
+              <Typography variant="body2" fontWeight={750}>{t.registrationNumber}</Typography>
+              <Typography variant="caption" color="text.secondary">{[t.make, t.model].filter(Boolean).join(' · ')}</Typography>
+            </Box>
+            <StatusChip status={t.status} />
+          </Stack>
+        </Box>}
+        renderInput={(input) => <TextField {...input} label="Find a truck" placeholder="Search registration, make or model" size="small"
+          sx={{ '& .MuiOutlinedInput-root': { borderRadius: 999 } }} />}
+      />
+    </Glass>
 
     {trucksError && <Alert severity="warning" action={<Button onClick={() => refreshTrucks()}>Retry</Button>} sx={{ mb: 2 }}>{trucksError}</Alert>}
 
@@ -304,11 +284,12 @@ export default function TruckHistory() {
 
       {error && <Alert severity="error" action={<Button onClick={() => refresh()}>Retry</Button>} sx={{ mb: 2 }}>{error}</Alert>}
       {loading || (!history && !error) ? <HistoryLoading /> : history && <>
-        <Grid container spacing={1.5} sx={{ mb: 2 }}>
-          {[[RouteIcon, 'Trips', counts.trips || 0], [BuildIcon, 'Workshop jobs', counts.maintenance || 0], [PersonIcon, 'Driver assignments', counts.drivers || 0], [SpeedIcon, 'Current odometer', `${number(vehicle.currentOdometer)} km`]].map(([Icon, title, value]) => <Grid item xs={6} md={3} key={title}>
-            <StatTile icon={Icon} label={title} value={value} />
-          </Grid>)}
-        </Grid>
+        <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr 1fr', lg: 'repeat(4, minmax(0, 1fr))' }, gap: 1.5, mb: 1.5 }}>
+          <Stat icon={RouteIcon} label="Trips" value={counts.trips || 0} tone="info" />
+          <Stat icon={BuildIcon} label="Workshop jobs" value={counts.maintenance || 0} tone={(counts.maintenance || 0) ? 'warning' : 'info'} />
+          <Stat icon={PersonIcon} label="Driver assignments" value={counts.drivers || 0} tone="info" />
+          <Stat icon={SpeedIcon} label="Current odometer" value={`${number(vehicle.currentOdometer)} km`} tone="info" />
+        </Box>
         <Card sx={{ ...panel, p: 2.5, mb: 2.5 }}>
           <Stack direction="row" spacing={1} alignItems="center" sx={{ mb: 2 }}>
             <PaymentsIcon color="primary" fontSize="small" />
@@ -335,5 +316,6 @@ export default function TruckHistory() {
         {history.total > history.limit && <Stack alignItems="center" sx={{ mt: 2 }}><Pagination page={page} count={Math.ceil(history.total / history.limit)} onChange={(_e, value) => setPage(value)} color="primary" /></Stack>}
       </>}
     </>}
+    </Deck>
   </Box>;
 }

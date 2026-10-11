@@ -1,7 +1,7 @@
 import { useEffect, useState, useCallback, useMemo } from 'react';
 import {
-  Box, Card, CardContent, Chip, Button, MenuItem, TextField, Stack, Typography,
-  Dialog, DialogTitle, DialogContent, DialogActions, Grid, Divider, Alert, InputAdornment,
+  Box, Button, Card, CardContent, Chip, MenuItem, Skeleton, TextField, Stack, Typography,
+  Dialog, DialogTitle, DialogContent, DialogActions, Divider, Grid, Alert, InputAdornment,
 } from '@mui/material';
 import { alpha } from '@mui/material/styles';
 import { DataGrid } from '@mui/x-data-grid';
@@ -18,10 +18,9 @@ import HourglassTopIcon from '@mui/icons-material/HourglassTopOutlined';
 import CheckCircleIcon from '@mui/icons-material/CheckCircleOutlined';
 import SearchIcon from '@mui/icons-material/Search';
 import { api } from '../../api/client.js';
-import { EmptyState, StatCard } from '../../components/common/ui.jsx';
 import { useToast } from '../../context/ToastContext.jsx';
+import { Deck, Glass, Hero, Stat, StatusPill } from '../../components/dashboard/commandUi.jsx';
 import { pretty } from './_shared.js';
-import { pageSx, PageHero } from './_ui.jsx';
 
 const STATUSES = ['NEW', 'ACKNOWLEDGED', 'IN_REVIEW', 'RESOLVED', 'DISMISSED'];
 const OPEN = ['NEW', 'ACKNOWLEDGED', 'IN_REVIEW'];
@@ -56,13 +55,14 @@ export default function Emergencies() {
   const [focus, setFocus] = useState('');
   const [search, setSearch] = useState('');
   const [loading, setLoading] = useState(true);
+  const [failed, setFailed] = useState(false);
   const [detail, setDetail] = useState(null);
   const [detailLoading, setDetailLoading] = useState(false);
 
   const load = useCallback(async () => {
     setLoading(true);
-    try { const { data } = await api.get('/fleet/emergencies'); setRows(data.data || []); }
-    catch { setRows([]); } finally { setLoading(false); }
+    try { const { data } = await api.get('/fleet/emergencies', { _silent: true }); setRows(data.data || []); setFailed(false); }
+    catch { setRows([]); setFailed(true); } finally { setLoading(false); }
   }, []);
   useEffect(() => { load(); }, [load]);
 
@@ -151,56 +151,85 @@ export default function Emergencies() {
     },
   ], []);
 
+  const calm = !failed && stats.neu === 0 && stats.open === 0;
+  const live = (value, tone) => (Number(value) > 0 ? tone : 'info');
+
   return (
-    <Box sx={pageSx}>
-      <PageHero title="Emergency Reports" icon={ReportProblemIcon} />
+    <Deck label="Emergency reports">
+      <Hero
+        compact
+        kicker="Fleet"
+        title="Emergencies"
+        lede={failed ? 'Roadside and driver emergency reports.' : (calm ? 'No new or open emergency reports.' : 'New and open reports that still need a response.')}
+        status={!loading && !failed && <StatusPill label={calm ? 'All clear' : 'Needs a look'} tone={calm ? 'success' : 'warning'} pulse={!calm} />}
+        refreshing={loading}
+        onRefresh={load}
+        refreshLabel="Refresh emergency reports"
+      />
 
-      <Grid container spacing={2} sx={{ mb: 2.5 }}>
-        <Grid item xs={6} md={3}><StatCard label="New" value={stats.neu} icon={NewReleasesIcon} color="error" onClick={() => { setFocus(''); setStatus((s) => (s === 'NEW' ? '' : 'NEW')); }} /></Grid>
-        <Grid item xs={6} md={3}><StatCard label="Open" value={stats.open} icon={HourglassTopIcon} color="warning" onClick={() => { setStatus(''); setFocus((f) => (f === 'open' ? '' : 'open')); }} /></Grid>
-        <Grid item xs={6} md={3}><StatCard label="Resolved" value={stats.resolved} icon={CheckCircleIcon} color="success" onClick={() => { setFocus(''); setStatus((s) => (s === 'RESOLVED' ? '' : 'RESOLVED')); }} /></Grid>
-        <Grid item xs={6} md={3}><StatCard label="All" value={stats.total} icon={ReportProblemIcon} color="primary" onClick={() => { setStatus(''); setFocus(''); }} /></Grid>
-      </Grid>
+      {loading && !rows.length ? (
+        <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr 1fr', lg: 'repeat(4, 1fr)' }, gap: 1.75 }}>
+          {[0, 1, 2, 3].map((key) => <Skeleton key={key} variant="rounded" height={132} sx={{ borderRadius: '22px' }} />)}
+        </Box>
+      ) : failed && !rows.length ? (
+        <Glass sx={{ py: 6, textAlign: 'center' }}>
+          <Typography sx={{ fontWeight: 700, mb: 1.5 }}>Could not load emergency reports.</Typography>
+          <Button variant="contained" disableElevation onClick={load} sx={{ borderRadius: 999, textTransform: 'none', fontWeight: 700 }}>Try again</Button>
+        </Glass>
+      ) : (
+        <Stack spacing={1.75}>
+          <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr 1fr', lg: 'repeat(4, minmax(0, 1fr))' }, gap: 1.75 }}>
+            <Stat icon={NewReleasesIcon} tone={live(stats.neu, 'error')} selected={status === 'NEW'} label="New" value={stats.neu} onClick={() => { setFocus(''); setStatus((s) => (s === 'NEW' ? '' : 'NEW')); }} detail={<Typography sx={{ fontSize: 12, color: 'text.secondary' }}>Just reported</Typography>} />
+            <Stat icon={HourglassTopIcon} tone={live(stats.open, 'warning')} selected={focus === 'open'} label="Open" value={stats.open} onClick={() => { setStatus(''); setFocus((f) => (f === 'open' ? '' : 'open')); }} detail={<Typography sx={{ fontSize: 12, color: 'text.secondary' }}>Still in progress</Typography>} />
+            <Stat icon={CheckCircleIcon} tone="info" selected={status === 'RESOLVED'} label="Resolved" value={stats.resolved} onClick={() => { setFocus(''); setStatus((s) => (s === 'RESOLVED' ? '' : 'RESOLVED')); }} detail={<Typography sx={{ fontSize: 12, color: 'text.secondary' }}>Closed reports</Typography>} />
+            <Stat icon={ReportProblemIcon} tone="info" selected={!status && !focus} label="All" value={stats.total} onClick={() => { setStatus(''); setFocus(''); }} detail={<Typography sx={{ fontSize: 12, color: 'text.secondary' }}>Every report</Typography>} />
+          </Box>
 
-      <Card>
-        <CardContent sx={{ py: 1.75 }}>
-          <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1} alignItems={{ sm: 'center' }}>
-            <TextField
-              fullWidth size="small"
-              placeholder="Search reference, truck, driver, category…"
-              value={search} onChange={(e) => setSearch(e.target.value)}
-              InputProps={{ startAdornment: <InputAdornment position="start"><SearchIcon fontSize="small" /></InputAdornment> }}
-            />
-            <TextField select size="small" label="Status" value={status} onChange={(e) => { setStatus(e.target.value); setFocus(''); }} sx={{ minWidth: 200 }}>
-              <MenuItem value="">All</MenuItem>
-              {STATUSES.map((s) => <MenuItem key={s} value={s}>{pretty(s)}</MenuItem>)}
-            </TextField>
-            <Chip size="small" label={`${visible.length} visible`} sx={{ fontWeight: 700, borderRadius: 2, bgcolor: (t) => alpha(t.palette.primary.main, 0.15), color: 'primary.main' }} />
-            {focus === 'open' && <Chip size="small" color="warning" label="Open" onDelete={() => setFocus('')} />}
-          </Stack>
-        </CardContent>
-        <Divider />
-        {!loading && !visible.length ? <EmptyState title="No emergency reports" /> : (
-          <DataGrid
-            autoHeight
-            rows={visible}
-            columns={columns}
-            loading={loading}
-            getRowId={(r) => r.id}
-            disableRowSelectionOnClick
-            getRowHeight={() => 'auto'}
-            getEstimatedRowHeight={() => 64}
-            columnHeaderHeight={50}
-            hideFooter={visible.length <= 25}
-            pageSizeOptions={[25, 50, 100]}
-            initialState={{ pagination: { paginationModel: { pageSize: 25 } } }}
-            onRowClick={(p) => openDetails(p.row.id)}
-            sx={{ ...gridSx, px: 0.5, pb: 0.5 }}
-          />
-        )}
-      </Card>
+          <Glass sx={{ overflow: 'hidden' }}>
+            <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1} alignItems={{ sm: 'center' }} sx={{ px: { xs: 1.5, sm: 2 }, py: 1.75 }}>
+              <TextField
+                fullWidth size="small"
+                placeholder="Search reference, truck, driver, category…"
+                value={search} onChange={(e) => setSearch(e.target.value)}
+                inputProps={{ 'aria-label': 'Search emergency reports' }}
+                InputProps={{ startAdornment: <InputAdornment position="start"><SearchIcon fontSize="small" /></InputAdornment> }}
+                sx={{ '& .MuiOutlinedInput-root': { borderRadius: 999 } }}
+              />
+              <TextField select size="small" label="Status" value={status} onChange={(e) => { setStatus(e.target.value); setFocus(''); }} sx={{ minWidth: { sm: 180 }, '& .MuiOutlinedInput-root': { borderRadius: 999 } }}>
+                <MenuItem value="">All</MenuItem>
+                {STATUSES.map((s) => <MenuItem key={s} value={s}>{pretty(s)}</MenuItem>)}
+              </TextField>
+              <Chip size="small" label={`${visible.length} visible`} sx={{ fontWeight: 700, borderRadius: 999, bgcolor: (t) => alpha(t.palette.primary.main, 0.1), color: 'primary.main' }} />
+              {focus === 'open' && <Chip size="small" color="warning" label="Open" onDelete={() => setFocus('')} sx={{ borderRadius: 999 }} />}
+            </Stack>
+            {!visible.length ? (
+              <Typography sx={{ px: 3, py: 6, textAlign: 'center', fontWeight: 600, color: 'text.secondary' }}>No emergency reports.</Typography>
+            ) : (
+              <DataGrid
+                autoHeight
+                rows={visible}
+                columns={columns}
+                loading={loading}
+                getRowId={(r) => r.id}
+                disableRowSelectionOnClick
+                getRowHeight={() => 'auto'}
+                getEstimatedRowHeight={() => 64}
+                columnHeaderHeight={46}
+                hideFooter={visible.length <= 25}
+                pageSizeOptions={[25, 50, 100]}
+                initialState={{ pagination: { paginationModel: { pageSize: 25 } } }}
+                onRowClick={(p) => openDetails(p.row.id)}
+                sx={{
+                  ...gridSx,
+                  '& .MuiDataGrid-columnHeaderTitle': { fontSize: 12, fontWeight: 700, letterSpacing: '0.04em', textTransform: 'uppercase', color: 'text.secondary' },
+                }}
+              />
+            )}
+          </Glass>
+        </Stack>
+      )}
 
-      <Dialog open={!!detail} onClose={() => setDetail(null)} maxWidth="md" fullWidth>
+      <Dialog open={!!detail} onClose={() => setDetail(null)} maxWidth="md" fullWidth PaperProps={{ sx: { borderRadius: '22px' } }}>
         <DialogTitle sx={{ fontWeight: 850 }}>
           {detail?.reference || 'Emergency report'}
           {detail?.status && <Chip size="small" color={color(detail.status)} label={pretty(detail.status)} sx={{ ml: 1 }} />}
@@ -268,7 +297,7 @@ export default function Emergencies() {
           <Button onClick={() => setDetail(null)}>Close</Button>
         </DialogActions>
       </Dialog>
-    </Box>
+    </Deck>
   );
 }
 

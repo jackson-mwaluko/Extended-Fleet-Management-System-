@@ -208,8 +208,8 @@ router.post('/cargo/shipments/:id/cancel', P('fleet.cargo.cancel'), validateZod(
 router.post('/cargo/shipments/:id/pod', P('fleet.cargo.pod'), validateZod(cargoSchemas.podCargoSchema), cargo.uploadPod);
 router.get('/cargo/settings', P('fleet.cargo.settings'), cargo.getSettings);
 router.patch('/cargo/settings', P('fleet.cargo.settings'), validateZod(cargoSchemas.cargoSettingsSchema), cargo.updateSettings);
-router.get('/cargo/clients', ANY('fleet.cargo.view', 'fleet.cargo.allocate', 'fleet.cargo.master', 'fleet.cargo.loading.all', 'fleet.cargo.offloading.all'), cargoMaster.listClients);
-router.post('/cargo/clients', ANY('fleet.cargo.allocate', 'fleet.cargo.master'), validateZod(cargoSchemas.clientSchema), cargoMaster.createClient);
+router.get('/cargo/clients', ANY('fleet.trip.view', 'fleet.trip.create', 'fleet.cargo.view', 'fleet.cargo.allocate', 'fleet.cargo.master', 'fleet.cargo.settings', 'fleet.cargo.loading.all', 'fleet.cargo.offloading.all'), cargoMaster.listClients);
+router.post('/cargo/clients', ANY('fleet.trip.create', 'fleet.cargo.allocate', 'fleet.cargo.master', 'fleet.cargo.settings'), validateZod(cargoSchemas.clientSchema), cargoMaster.createClient);
 router.patch('/cargo/clients/:id', ANY('fleet.cargo.settings', 'fleet.cargo.master'), validateZod(cargoSchemas.patchClientSchema), cargoMaster.updateClient);
 router.get('/cargo/clients/import/template', ANY('fleet.cargo.settings', 'fleet.cargo.master'), cargoMaster.clientImportTemplate);
 router.post('/cargo/clients/import', ANY('fleet.cargo.settings', 'fleet.cargo.master'), portio.importUpload.single('file'), cargoMaster.importClients);

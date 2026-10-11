@@ -9,7 +9,8 @@ vi.mock('./fleetPermissions.js', () => ({ useFleetPermissions: () => ({ can: (ke
 
 beforeEach(() => { user.role = 'DRIVER'; user.permissions = []; user.fleetPermissions = []; });
 
-const paths = (nav) => nav.flatMap((entry) => entry.group ? entry.children.flatMap((section) => section.items.map((item) => item.path)) : entry.items.map((item) => item.path));
+const pages = (items) => items.flatMap((item) => [item, ...(item.inside || [])]);
+const paths = (nav) => nav.flatMap((entry) => pages(entry.group ? entry.children.flatMap((section) => section.items) : entry.items).map((item) => item.path));
 
 describe('explicit executive navigation', () => {
   it.each(['GCEO', 'GCFO', 'GENERAL_MANAGER'])('%s cannot see ungranted operational or administrative links', (role) => {
@@ -54,7 +55,7 @@ describe('manager truck history navigation', () => {
     user.fleetPermissions = ['fleet.myfleet.view', 'fleet.report.view', 'fleet.vehicle.view'];
     const { result } = renderHook(() => useNavigationExperience());
     const fleet = result.current.filteredNav.find((entry) => entry.group === 'Fleet and Transport');
-    expect(fleet.children.flatMap((section) => section.items).some((item) => item.path === '/fleet/truck-history')).toBe(true);
+    expect(pages(fleet.children.flatMap((section) => section.items)).some((item) => item.path === '/fleet/truck-history')).toBe(true);
     expect(pathBlockedByModulePolicy({ path: '/fleet/truck-history', user, moduleVisibility: {} })).toBe(false);
   });
 });

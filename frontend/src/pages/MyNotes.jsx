@@ -20,8 +20,9 @@ import InsertDriveFileIcon from '@mui/icons-material/InsertDriveFileOutlined';
 import { api, downloadFile } from '../api/client.js';
 import { AppDateTimePicker } from '../components/common/DatePickers.jsx';
 import { AttachmentThumb, AttachmentLightbox, isPreviewable } from '../components/common/AttachmentPreview.jsx';
-import { PageHeader } from '../components/common/ui.jsx';
 import { useToast } from '../context/ToastContext.jsx';
+import { pageSx } from './fleet/_ui.jsx';
+import { Deck, Hero, StatusPill } from '../components/dashboard/commandUi.jsx';
 
 const emptyForm = { type: 'NOTE', title: '', body: '', reminderAt: '', isPinned: false };
 
@@ -179,17 +180,26 @@ export default function MyNotes() {
     .filter((n) => !search || `${n.title} ${n.body || ''}`.toLowerCase().includes(search.toLowerCase()))
     .sort((a, b) => (b.isPinned ? 1 : 0) - (a.isPinned ? 1 : 0));
 
+  const pill = { borderRadius: 999, textTransform: 'none', fontWeight: 700, height: 32 };
+
   return (
-    <Box>
-      <PageHeader
+    <Box sx={pageSx}>
+      <Deck label="My Notes">
+      <Hero
+        compact
+        kicker="Workspace"
         title="My Notes"
-        subtitle="A private space just for you — jot down notes or to-dos and set a reminder for a specific date and time."
-        action={
+        lede="A private space just for you — jot down notes or to-dos and set a reminder for a specific date and time."
+        status={!loading && <StatusPill label="Ready" tone="info" />}
+        refreshing={loading}
+        onRefresh={load}
+        refreshLabel="Refresh notes"
+        actions={(
           <Stack direction="row" spacing={1}>
-            <Button variant="outlined" startIcon={<ChecklistIcon />} onClick={() => openCreate('TODO')}>New To-do</Button>
-            <Button variant="contained" startIcon={<AddIcon />} onClick={() => openCreate('NOTE')}>New Note</Button>
+            <Button size="small" variant="outlined" startIcon={<ChecklistIcon />} onClick={() => openCreate('TODO')} sx={pill}>New To-do</Button>
+            <Button size="small" variant="contained" disableElevation startIcon={<AddIcon />} onClick={() => openCreate('NOTE')} sx={pill}>New Note</Button>
           </Stack>
-        }
+        )}
       />
 
       <Card sx={{ mb: 2.5, overflow: 'hidden' }}>
@@ -336,6 +346,7 @@ export default function MyNotes() {
           })}
         </Grid>
       )}
+      </Deck>
 
       <AttachmentLightbox attachment={preview} open={!!preview} onClose={() => setPreview(null)} />
 

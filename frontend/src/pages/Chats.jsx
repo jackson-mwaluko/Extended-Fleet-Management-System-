@@ -21,6 +21,7 @@ import { useAuth } from '../context/AuthContext.jsx';
 import { useI18n } from '../context/I18nContext.jsx';
 import { fleetDriverText } from '../i18n/fleetDriverCopy.js';
 import { pageSx, softCard } from './fleet/_ui.jsx';
+import { Deck, Hero, StatusPill } from '../components/dashboard/commandUi.jsx';
 
 // One-to-one chats for every signed-in user — the web side of the mobile
 // Chats tab (same /chat API). Live updates arrive as `fleetops:chat` window
@@ -28,7 +29,7 @@ import { pageSx, softCard } from './fleet/_ui.jsx';
 
 // The window fills the screen below the top bar (64px, 56px on phones) and
 // the page padding, so the composer is always visible without scrolling.
-const windowHeight = { xs: 'calc(100dvh - 56px - 32px)', md: 'calc(100dvh - 64px - 48px)' };
+const windowHeight = { xs: 'calc(100dvh - 56px - 32px - 118px)', md: 'calc(100dvh - 64px - 48px - 118px)' };
 // Messages from one person less than this far apart share one group.
 const GROUP_GAP_MS = 5 * 60 * 1000;
 
@@ -248,33 +249,40 @@ export default function Chats() {
   const showThread = !narrow || !!active;
   const mineBg = `linear-gradient(135deg, ${theme.palette.primary.main}, ${theme.palette.primary.dark})`;
 
+  const quiet = threads !== null && totalUnread === 0;
+
   return (
     <Box sx={{ ...pageSx, '& .MuiOutlinedInput-root': undefined }}>
-      <Card sx={{ ...softCard, height: windowHeight, minHeight: 460, display: 'flex', overflow: 'hidden' }}>
+      <Deck label={L('Chats')}>
+      <Hero
+        compact
+        kicker="Workspace"
+        title={L('Chats')}
+        lede={L('Start a chat with a colleague.')}
+        status={threads !== null && <StatusPill label={quiet ? L('All clear') : `${totalUnread} ${L('unread')}`} tone={quiet ? 'success' : 'warning'} pulse={!quiet} />}
+        actions={(
+          <Button size="small" variant="contained" disableElevation startIcon={<EditSquareIcon />} onClick={() => setPicker(true)} sx={{ borderRadius: 999, textTransform: 'none', fontWeight: 700, height: 32 }}>
+            {L('New chat')}
+          </Button>
+        )}
+      />
+      <Card sx={{ ...softCard, height: windowHeight, minHeight: 420, display: 'flex', overflow: 'hidden' }}>
         {/* ----------------------------------------------------- list */}
         {showList && (
           <Box sx={{ width: { xs: '100%', md: 340 }, flexShrink: 0, display: 'flex', flexDirection: 'column', borderRight: { md: '1px solid' }, borderColor: { md: (t) => alpha(t.palette.divider, 0.7) } }}>
-            <Stack direction="row" alignItems="center" spacing={1} sx={{ px: 2, pt: 2, pb: 1.25 }}>
-              <Typography variant="h6" fontWeight={900} letterSpacing="-0.02em" sx={{ flex: 1 }}>
-                {L('Chats')}
-                {totalUnread > 0 && (
-                  <Box component="span" sx={{ ml: 1, px: 0.9, py: 0.15, borderRadius: 999, fontSize: 12, fontWeight: 800, verticalAlign: 'middle', color: 'primary.contrastText', background: mineBg }}>{totalUnread}</Box>
-                )}
-              </Typography>
-              <Tooltip title={L('New chat')}>
-                <IconButton onClick={() => setPicker(true)} aria-label={L('New chat')}
-                  sx={{ width: 40, height: 40, color: 'primary.contrastText', background: mineBg, boxShadow: (t) => `0 8px 18px -10px ${alpha(t.palette.primary.main, 0.9)}`, '&:hover': { background: mineBg, transform: 'translateY(-1px)' }, transition: 'transform .15s ease' }}>
-                  <EditSquareIcon fontSize="small" />
-                </IconButton>
-              </Tooltip>
-            </Stack>
-            <Box sx={{ px: 2, pb: 1.25 }}>
+            <Stack direction="row" alignItems="center" spacing={1} sx={{ px: 2, pt: 1.5, pb: 1.25 }}>
               <TextField
                 fullWidth size="small" placeholder={L('Search chats…')} value={search} onChange={(e) => setSearch(e.target.value)}
                 InputProps={{ startAdornment: <InputAdornment position="start"><SearchIcon fontSize="small" /></InputAdornment> }}
                 sx={{ '& .MuiOutlinedInput-root': { borderRadius: '999px', bgcolor: (t) => alpha(t.palette.text.primary, 0.04), '& fieldset': { border: 'none' } } }}
               />
-            </Box>
+              <Tooltip title={L('New chat')}>
+                <IconButton onClick={() => setPicker(true)} aria-label={L('New chat')}
+                  sx={{ width: 40, height: 40, flexShrink: 0, color: 'primary.contrastText', background: mineBg, boxShadow: (t) => `0 8px 18px -10px ${alpha(t.palette.primary.main, 0.9)}`, '&:hover': { background: mineBg, transform: 'translateY(-1px)' }, transition: 'transform .15s ease' }}>
+                  <EditSquareIcon fontSize="small" />
+                </IconButton>
+              </Tooltip>
+            </Stack>
             <Box sx={{ flex: 1, overflow: 'auto', px: 1, pb: 1 }}>
               {isDriver && !search.trim() && (
                 <ListItemButton onClick={openCoordinator}
@@ -454,6 +462,7 @@ export default function Chats() {
           </Box>
         )}
       </Card>
+      </Deck>
 
       <PeoplePicker open={picker} onClose={() => setPicker(false)} onPick={startChat} L={L} />
     </Box>

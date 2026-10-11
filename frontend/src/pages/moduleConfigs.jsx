@@ -212,7 +212,7 @@ export const MODULE_CONFIGS = {
   },
 
   audits: {
-    endpoint: 'audits', title: 'Audit & Compliance', createLabel: 'New Audit',
+    endpoint: 'audits', title: 'Audit & Compliance', createLabel: 'New Audit', command: true, kicker: 'Governance',
     subtitle: 'Asset audits, warranty audits, license compliance checks, and security reviews.',
     columns: [
       { field: 'title', headerName: 'Title', flex: 1, minWidth: 220 },

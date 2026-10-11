@@ -118,25 +118,28 @@ export const NAV = [
 
   { group: 'ICT Operations', icon: DevicesIcon, defaultOpen: false, children: [
     { section: 'Overview & Support', items: [
-      { label: 'ICT Dashboard', path: '/ict', icon: InsightsIcon, permission: 'ict.dashboard.view', exact: true },
-      { label: 'ICT Issue Queue', path: '/ict/issues', icon: ConfirmationNumberIcon, permission: 'ict.ticket.view' },
-      { label: 'My ICT Queue', path: '/ict/my-queue', icon: PlaylistAddCheckIcon, permission: 'ict.ticket.view' },
+      { label: 'ICT Dashboard', path: '/ict', icon: InsightsIcon, permission: 'ict.dashboard.view', exact: true, inside: [
+        { label: 'ICT Issue Queue', path: '/ict/issues', icon: ConfirmationNumberIcon, permission: 'ict.ticket.view' },
+        { label: 'My ICT Queue', path: '/ict/my-queue', icon: PlaylistAddCheckIcon, permission: 'ict.ticket.view' },
+      ]},
     ]},
     { section: 'Assets & Inventory', items: [
-      { label: 'Asset Management', path: '/assets', icon: DevicesIcon, permission: 'ict.asset.view' },
-      { label: 'Asset Assignments', path: '/assignments', icon: AssignmentIndIcon, permission: 'ict.asset.manage' },
-      { label: 'Asset Requests', path: '/requests', icon: InboxIcon, anyPermission: ['ict.asset.view', 'ict.asset.manage'] },
-      { label: 'Asset Categories', path: '/asset-categories', icon: CategoryIcon, permission: 'ict.asset.manage' },
-      { label: 'Inventory', path: '/inventory', icon: Inventory2Icon, permission: 'ict.inventory.manage' },
-      { label: 'Printers and Toners', path: '/printers', icon: PrintIcon, anyPermission: ['ict.asset.manage', 'ict.inventory.manage'] },
-      { label: 'Preventive Maintenance', path: '/maintenance', icon: BuildIcon, anyPermission: ['ict.asset.manage', 'ict.dashboard.view'] },
+      { label: 'Asset Management', path: '/assets', icon: DevicesIcon, permission: 'ict.asset.view', inside: [
+        { label: 'Asset Assignments', path: '/assignments', icon: AssignmentIndIcon, permission: 'ict.asset.manage' },
+        { label: 'Asset Requests', path: '/requests', icon: InboxIcon, anyPermission: ['ict.asset.view', 'ict.asset.manage'] },
+        { label: 'Asset Categories', path: '/asset-categories', icon: CategoryIcon, permission: 'ict.asset.manage' },
+        { label: 'Inventory', path: '/inventory', icon: Inventory2Icon, permission: 'ict.inventory.manage' },
+        { label: 'Printers and Toners', path: '/printers', icon: PrintIcon, anyPermission: ['ict.asset.manage', 'ict.inventory.manage'] },
+        { label: 'Preventive Maintenance', path: '/maintenance', icon: BuildIcon, anyPermission: ['ict.asset.manage', 'ict.dashboard.view'] },
+      ]},
     ]},
     { section: 'Services & Knowledge', items: [
-      { label: 'Subscriptions and Licences', path: '/subscriptions', icon: CardMembershipIcon, permission: 'ict.dashboard.view' },
-      { label: 'Vendors', path: '/vendors', icon: StorefrontIcon, permission: 'ict.dashboard.view' },
-      { label: 'ICT Projects', path: '/projects', icon: AccountTreeIcon, permission: 'ict.dashboard.view' },
-      { label: 'Knowledge Base', path: '/knowledge', icon: MenuBookIcon, permission: 'ict.dashboard.view' },
-      { label: 'ICT Documents', path: '/portal', icon: StickyNote2Icon, permission: 'ict.dashboard.view' },
+      { label: 'Subscriptions and Licences', path: '/subscriptions', icon: CardMembershipIcon, permission: 'ict.dashboard.view', inside: [
+        { label: 'Vendors', path: '/vendors', icon: StorefrontIcon, permission: 'ict.dashboard.view' },
+        { label: 'ICT Projects', path: '/projects', icon: AccountTreeIcon, permission: 'ict.dashboard.view' },
+        { label: 'Knowledge Base', path: '/knowledge', icon: MenuBookIcon, permission: 'ict.dashboard.view' },
+        { label: 'ICT Documents', path: '/portal', icon: StickyNote2Icon, permission: 'ict.dashboard.view' },
+      ]},
     ]},
     { section: 'Reporting', items: [
       { label: 'ICT Reports', path: '/reports', icon: BarChartIcon, permission: 'ict.dashboard.view' },
@@ -145,151 +148,164 @@ export const NAV = [
 
   { group: 'SHEQ', icon: HealthAndSafetyIcon, defaultOpen: false, children: [
     { section: 'Overview', items: [
-      { label: 'SHEQ Dashboard', path: '/sheq', icon: InsightsIcon, moduleDashboard: true, executivePermission: 'sheq.dashboard.view', roles: ['SHEQ_OFFICER', 'SHEQ_MANAGER', 'DEPARTMENT_MANAGER', 'TRANSPORT_MANAGER', 'OPERATIONS_MANAGER', 'GENERAL_MANAGER', 'GCEO', 'GCFO', 'SUPER_ADMIN'], exact: true },
-      { label: 'My SHEQ Desk', path: '/sheq/desk', icon: InboxIcon, executivePermission: 'sheq.dashboard.view', roles: ['SHEQ_OFFICER', 'SHEQ_MANAGER', 'DEPARTMENT_MANAGER', 'TRANSPORT_MANAGER', 'OPERATIONS_MANAGER', 'GENERAL_MANAGER', 'GCEO', 'GCFO', 'SUPER_ADMIN'] },
+      { label: 'SHEQ Dashboard', path: '/sheq', icon: InsightsIcon, moduleDashboard: true, executivePermission: 'sheq.dashboard.view', roles: ['SHEQ_OFFICER', 'SHEQ_MANAGER', 'DEPARTMENT_MANAGER', 'TRANSPORT_MANAGER', 'OPERATIONS_MANAGER', 'GENERAL_MANAGER', 'GCEO', 'GCFO', 'SUPER_ADMIN'], exact: true, inside: [
+        { label: 'My SHEQ Desk', path: '/sheq/desk', icon: InboxIcon, executivePermission: 'sheq.dashboard.view', roles: ['SHEQ_OFFICER', 'SHEQ_MANAGER', 'DEPARTMENT_MANAGER', 'TRANSPORT_MANAGER', 'OPERATIONS_MANAGER', 'GENERAL_MANAGER', 'GCEO', 'GCFO', 'SUPER_ADMIN'] },
+      ]},
     ]},
     { section: 'Safety', items: [
-      { label: 'Incident & Near Miss Cases', path: '/sheq/issues?scope=team&areas=SAFETY,HEALTH,ENVIRONMENT,QUALITY,SECURITY', icon: ReportProblemIcon, executivePermission: 'sheq.case.view', roles: ['SHEQ_OFFICER', 'SHEQ_MANAGER', 'DEPARTMENT_MANAGER', 'TRANSPORT_MANAGER', 'OPERATIONS_MANAGER', 'GENERAL_MANAGER', 'GCEO', 'GCFO', 'SUPER_ADMIN'] },
-      { label: 'Safety Observations', path: '/sheq/observations', icon: HealthAndSafetyIcon, executivePermission: 'sheq.dashboard.view', roles: ['SHEQ_OFFICER', 'SHEQ_MANAGER', 'DEPARTMENT_MANAGER', 'TRANSPORT_MANAGER', 'OPERATIONS_MANAGER', 'GENERAL_MANAGER', 'GCEO', 'GCFO', 'SUPER_ADMIN'] },
-      { label: 'Corrective Actions (CAPA)', path: '/sheq/actions', icon: PlaylistAddCheckIcon, executivePermission: 'sheq.case.view', roles: ['SHEQ_OFFICER', 'SHEQ_MANAGER', 'DEPARTMENT_MANAGER', 'GENERAL_MANAGER', 'GCEO', 'GCFO', 'SUPER_ADMIN'] },
+      { label: 'Incident & Near Miss Cases', path: '/sheq/issues?scope=team&areas=SAFETY,HEALTH,ENVIRONMENT,QUALITY,SECURITY', icon: ReportProblemIcon, executivePermission: 'sheq.case.view', roles: ['SHEQ_OFFICER', 'SHEQ_MANAGER', 'DEPARTMENT_MANAGER', 'TRANSPORT_MANAGER', 'OPERATIONS_MANAGER', 'GENERAL_MANAGER', 'GCEO', 'GCFO', 'SUPER_ADMIN'], inside: [
+        { label: 'Safety Observations', path: '/sheq/observations', icon: HealthAndSafetyIcon, executivePermission: 'sheq.dashboard.view', roles: ['SHEQ_OFFICER', 'SHEQ_MANAGER', 'DEPARTMENT_MANAGER', 'TRANSPORT_MANAGER', 'OPERATIONS_MANAGER', 'GENERAL_MANAGER', 'GCEO', 'GCFO', 'SUPER_ADMIN'] },
+        { label: 'Corrective Actions (CAPA)', path: '/sheq/actions', icon: PlaylistAddCheckIcon, executivePermission: 'sheq.case.view', roles: ['SHEQ_OFFICER', 'SHEQ_MANAGER', 'DEPARTMENT_MANAGER', 'GENERAL_MANAGER', 'GCEO', 'GCFO', 'SUPER_ADMIN'] },
+      ]},
     ]},
     { section: 'Fleet Safety', items: [
-      { label: 'Driver & Truck Safety', path: '/sheq/fleet-safety', icon: LocalShippingIcon, executivePermission: 'sheq.fleet_safety.view', roles: ['SHEQ_OFFICER', 'SHEQ_MANAGER', 'TRANSPORT_MANAGER', 'OPERATIONS_MANAGER', 'GENERAL_MANAGER', 'GCEO', 'GCFO', 'SUPER_ADMIN'] },
-      { label: 'Driver Safety Coaching', path: '/sheq/driver-coaching', icon: DiversityIcon, executivePermission: 'sheq.fleet_safety.view', roles: ['SHEQ_OFFICER', 'SHEQ_MANAGER', 'TRANSPORT_MANAGER', 'OPERATIONS_MANAGER', 'GENERAL_MANAGER', 'GCEO', 'GCFO', 'SUPER_ADMIN'] },
-      { label: 'Emergency Reports', path: '/fleet/emergencies', icon: ReportProblemIcon, fleetPerm: 'fleet.emergency.manage' },
+      { label: 'Driver & Truck Safety', path: '/sheq/fleet-safety', icon: LocalShippingIcon, executivePermission: 'sheq.fleet_safety.view', roles: ['SHEQ_OFFICER', 'SHEQ_MANAGER', 'TRANSPORT_MANAGER', 'OPERATIONS_MANAGER', 'GENERAL_MANAGER', 'GCEO', 'GCFO', 'SUPER_ADMIN'], inside: [
+        { label: 'Driver Safety Coaching', path: '/sheq/driver-coaching', icon: DiversityIcon, executivePermission: 'sheq.fleet_safety.view', roles: ['SHEQ_OFFICER', 'SHEQ_MANAGER', 'TRANSPORT_MANAGER', 'OPERATIONS_MANAGER', 'GENERAL_MANAGER', 'GCEO', 'GCFO', 'SUPER_ADMIN'] },
+        { label: 'Emergency Reports', path: '/fleet/emergencies', icon: ReportProblemIcon, fleetPerm: 'fleet.emergency.manage' },
+      ]},
     ]},
     { section: 'Risk & Inspections', items: [
-      { label: 'Hazards & Risk', path: '/sheq/risk-register', icon: HealthAndSafetyIcon, executivePermission: 'sheq.dashboard.view', roles: ['SHEQ_OFFICER', 'SHEQ_MANAGER', 'DEPARTMENT_MANAGER', 'TRANSPORT_MANAGER', 'OPERATIONS_MANAGER', 'GENERAL_MANAGER', 'GCEO', 'GCFO', 'SUPER_ADMIN'] },
-      { label: 'Permit to Work', path: '/sheq/permits', icon: GavelIcon, executivePermission: 'sheq.dashboard.view', roles: ['SHEQ_OFFICER', 'SHEQ_MANAGER', 'DEPARTMENT_MANAGER', 'TRANSPORT_MANAGER', 'OPERATIONS_MANAGER', 'GENERAL_MANAGER', 'GCEO', 'GCFO', 'SUPER_ADMIN'] },
-      { label: 'Inspections', path: '/sheq/inspections', icon: FactCheckIcon, executivePermission: 'sheq.dashboard.view', roles: ['SHEQ_OFFICER', 'SHEQ_MANAGER', 'DEPARTMENT_MANAGER', 'GENERAL_MANAGER', 'GCEO', 'GCFO', 'SUPER_ADMIN'] },
+      { label: 'Inspections', path: '/sheq/inspections', icon: FactCheckIcon, executivePermission: 'sheq.dashboard.view', roles: ['SHEQ_OFFICER', 'SHEQ_MANAGER', 'DEPARTMENT_MANAGER', 'GENERAL_MANAGER', 'GCEO', 'GCFO', 'SUPER_ADMIN'], inside: [
+        { label: 'Hazards & Risk', path: '/sheq/risk-register', icon: HealthAndSafetyIcon, executivePermission: 'sheq.dashboard.view', roles: ['SHEQ_OFFICER', 'SHEQ_MANAGER', 'DEPARTMENT_MANAGER', 'TRANSPORT_MANAGER', 'OPERATIONS_MANAGER', 'GENERAL_MANAGER', 'GCEO', 'GCFO', 'SUPER_ADMIN'] },
+        { label: 'Permit to Work', path: '/sheq/permits', icon: GavelIcon, executivePermission: 'sheq.dashboard.view', roles: ['SHEQ_OFFICER', 'SHEQ_MANAGER', 'DEPARTMENT_MANAGER', 'TRANSPORT_MANAGER', 'OPERATIONS_MANAGER', 'GENERAL_MANAGER', 'GCEO', 'GCFO', 'SUPER_ADMIN'] },
+      ]},
     ]},
     { section: 'Assurance', items: [
-      { label: 'Toolbox Talks', path: '/sheq/toolbox-talks', icon: DiversityIcon, executivePermission: 'sheq.dashboard.view', roles: ['SHEQ_OFFICER', 'SHEQ_MANAGER', 'DEPARTMENT_MANAGER', 'GENERAL_MANAGER', 'GCEO', 'GCFO', 'SUPER_ADMIN'] },
-      { label: 'Environment', path: '/sheq/environment', icon: HealthAndSafetyIcon, executivePermission: 'sheq.dashboard.view', roles: ['SHEQ_OFFICER', 'SHEQ_MANAGER', 'DEPARTMENT_MANAGER', 'GENERAL_MANAGER', 'GCEO', 'GCFO', 'SUPER_ADMIN'] },
-      { label: 'Quality & NCR', path: '/sheq/quality', icon: VerifiedUserIcon, executivePermission: 'sheq.dashboard.view', roles: ['SHEQ_OFFICER', 'SHEQ_MANAGER', 'DEPARTMENT_MANAGER', 'GENERAL_MANAGER', 'GCEO', 'GCFO', 'SUPER_ADMIN'] },
-      { label: 'Assurance Centre', path: '/sheq/assurance', icon: ShieldMoonIcon, executivePermission: 'sheq.dashboard.view', roles: ['SHEQ_OFFICER', 'SHEQ_MANAGER', 'DEPARTMENT_MANAGER', 'GENERAL_MANAGER', 'GCEO', 'GCFO', 'SUPER_ADMIN'] },
-      { label: 'Governance & Readiness', path: '/sheq/governance', icon: GroupsIcon, executivePermission: 'sheq.dashboard.view', roles: ['SHEQ_OFFICER', 'SHEQ_MANAGER', 'DEPARTMENT_MANAGER', 'TRANSPORT_MANAGER', 'OPERATIONS_MANAGER', 'GENERAL_MANAGER', 'GCEO', 'GCFO', 'SUPER_ADMIN'] },
-      { label: 'SHEQ Registers', path: '/sheq/registers', icon: EventNoteIcon, executivePermission: 'sheq.dashboard.view', roles: ['SHEQ_OFFICER', 'SHEQ_MANAGER', 'DEPARTMENT_MANAGER', 'GENERAL_MANAGER', 'GCEO', 'GCFO', 'SUPER_ADMIN'] },
+      { label: 'Assurance Centre', path: '/sheq/assurance', icon: ShieldMoonIcon, executivePermission: 'sheq.dashboard.view', roles: ['SHEQ_OFFICER', 'SHEQ_MANAGER', 'DEPARTMENT_MANAGER', 'GENERAL_MANAGER', 'GCEO', 'GCFO', 'SUPER_ADMIN'], inside: [
+        { label: 'Toolbox Talks', path: '/sheq/toolbox-talks', icon: DiversityIcon, executivePermission: 'sheq.dashboard.view', roles: ['SHEQ_OFFICER', 'SHEQ_MANAGER', 'DEPARTMENT_MANAGER', 'GENERAL_MANAGER', 'GCEO', 'GCFO', 'SUPER_ADMIN'] },
+        { label: 'Environment', path: '/sheq/environment', icon: HealthAndSafetyIcon, executivePermission: 'sheq.dashboard.view', roles: ['SHEQ_OFFICER', 'SHEQ_MANAGER', 'DEPARTMENT_MANAGER', 'GENERAL_MANAGER', 'GCEO', 'GCFO', 'SUPER_ADMIN'] },
+        { label: 'Quality & NCR', path: '/sheq/quality', icon: VerifiedUserIcon, executivePermission: 'sheq.dashboard.view', roles: ['SHEQ_OFFICER', 'SHEQ_MANAGER', 'DEPARTMENT_MANAGER', 'GENERAL_MANAGER', 'GCEO', 'GCFO', 'SUPER_ADMIN'] },
+        { label: 'Governance & Readiness', path: '/sheq/governance', icon: GroupsIcon, executivePermission: 'sheq.dashboard.view', roles: ['SHEQ_OFFICER', 'SHEQ_MANAGER', 'DEPARTMENT_MANAGER', 'TRANSPORT_MANAGER', 'OPERATIONS_MANAGER', 'GENERAL_MANAGER', 'GCEO', 'GCFO', 'SUPER_ADMIN'] },
+        { label: 'SHEQ Registers', path: '/sheq/registers', icon: EventNoteIcon, executivePermission: 'sheq.dashboard.view', roles: ['SHEQ_OFFICER', 'SHEQ_MANAGER', 'DEPARTMENT_MANAGER', 'GENERAL_MANAGER', 'GCEO', 'GCFO', 'SUPER_ADMIN'] },
+      ]},
     ]},
     { section: 'Reports & Admin', items: [
-      { label: 'SHEQ Reports', path: '/sheq/reports', icon: SummarizeIcon, executivePermission: 'sheq.report.export', roles: ['SHEQ_OFFICER', 'SHEQ_MANAGER', 'DEPARTMENT_MANAGER', 'GENERAL_MANAGER', 'GCEO', 'GCFO', 'SUPER_ADMIN'] },
-      { label: 'SHEQ Settings', path: '/sheq/settings', icon: TuneIcon, permission: 'sheq.settings.manage', roles: ['SHEQ_MANAGER', 'DEPARTMENT_MANAGER', 'GENERAL_MANAGER', 'GCEO', 'SUPER_ADMIN'] },
+      { label: 'SHEQ Reports', path: '/sheq/reports', icon: SummarizeIcon, executivePermission: 'sheq.report.export', roles: ['SHEQ_OFFICER', 'SHEQ_MANAGER', 'DEPARTMENT_MANAGER', 'GENERAL_MANAGER', 'GCEO', 'GCFO', 'SUPER_ADMIN'], inside: [
+        { label: 'SHEQ Settings', path: '/sheq/settings', icon: TuneIcon, permission: 'sheq.settings.manage', roles: ['SHEQ_MANAGER', 'DEPARTMENT_MANAGER', 'GENERAL_MANAGER', 'GCEO', 'SUPER_ADMIN'] },
+      ]},
     ]},
   ]},
 
   { group: 'Workshop and Maintenance', icon: BuildIcon, defaultOpen: false, children: [
     { section: 'Overview & Control', items: [
-      { label: 'Workshop Dashboard', path: '/workshop', icon: DashboardIcon, roles: WORKSHOP_VIEW_ROLES, executivePermission: 'workshop.view' },
+      { label: 'Workshop Dashboard', path: '/workshop', icon: DashboardIcon, roles: WORKSHOP_VIEW_ROLES, executivePermission: 'workshop.view', inside: [
+        { label: 'Maintenance Plans', path: '/workshop/maintenance-plans', icon: CalendarMonthIcon, roles: WORKSHOP_VIEW_ROLES, executivePermission: 'workshop.view' },
+        { label: 'Workshop Assets', path: '/workshop/assets', icon: Inventory2Icon, roles: WORKSHOP_VIEW_ROLES, executivePermission: 'workshop.view', fleetAnyPerm: ['fleet.workshop.view', 'fleet.workshop.issue.create', 'fleet.workshop.job.manage', 'fleet.driver.trip.update'] },
+        { label: 'Workshop Analytics', path: '/workshop/analytics', icon: QueryStatsIcon, roles: WORKSHOP_VIEW_ROLES, executivePermission: 'workshop.view' },
+      ]},
       { label: 'Workshop Issue Queue', path: '/workshop/issues', icon: PlaylistAddCheckIcon, roles: WORKSHOP_VIEW_ROLES, executivePermission: 'workshop.view' },
-    ]},
-    { section: 'Maintenance & Insights', items: [
-      { label: 'Maintenance Plans', path: '/workshop/maintenance-plans', icon: CalendarMonthIcon, roles: WORKSHOP_VIEW_ROLES, executivePermission: 'workshop.view' },
-      { label: 'Workshop Assets', path: '/workshop/assets', icon: Inventory2Icon, roles: WORKSHOP_VIEW_ROLES, executivePermission: 'workshop.view', fleetAnyPerm: ['fleet.workshop.view', 'fleet.workshop.issue.create', 'fleet.workshop.job.manage', 'fleet.driver.trip.update'] },
-      { label: 'Workshop Analytics', path: '/workshop/analytics', icon: QueryStatsIcon, roles: WORKSHOP_VIEW_ROLES, executivePermission: 'workshop.view' },
     ]},
   ]},
 
   { group: 'Fleet and Transport', icon: LocalShippingFleetIcon, defaultOpen: false, children: [
     { section: 'Overview', items: [
-      { label: 'Fleet Dashboard', path: '/fleet', icon: InsightsIcon, fleetPerm: 'fleet.dashboard.view', exact: true, moduleDashboard: true },
-      { label: 'Operations Control Centre', path: '/fleet/control-centre', icon: ViewKanbanIcon, fleetPerm: 'fleet.dashboard.view' },
-      { label: 'Operations Control Tower', path: '/fleet/operations-control-tower', icon: InsightsIcon, fleetPerm: 'fleet.controltower.view' },
+      { label: 'Fleet Dashboard', path: '/fleet', icon: InsightsIcon, fleetPerm: 'fleet.dashboard.view', exact: true, moduleDashboard: true, inside: [
+        { label: 'Operations Control Centre', path: '/fleet/control-centre', icon: ViewKanbanIcon, fleetPerm: 'fleet.dashboard.view' },
+        { label: 'Operations Control Tower', path: '/fleet/operations-control-tower', icon: InsightsIcon, fleetPerm: 'fleet.controltower.view' },
+      ]},
     ]},
-    { section: 'Loading & Offloading', items: [
-      { label: 'Cargo Dashboard', path: '/fleet/cargo', icon: Inventory2Icon, fleetPerm: 'fleet.cargo.view', exact: true },
-      { label: 'Allocate Shipment', path: '/fleet/cargo/allocate', icon: AssignmentIndIcon, fleetPerm: 'fleet.cargo.allocate' },
-      { label: 'Record Loading', path: '/fleet/cargo/loading', icon: DriveFolderUploadIcon, fleetPerm: 'fleet.cargo.loading.all' },
-      { label: 'Record Offloading', path: '/fleet/cargo/offloading', icon: FactCheckIcon, fleetPerm: 'fleet.cargo.offloading.all' },
-      { label: 'Truck movements', path: '/fleet/cargo/shipments', icon: LocalShippingIcon, fleetPerm: 'fleet.cargo.view' },
+    { section: 'Cargo', items: [
+      { label: 'Cargo Dashboard', path: '/fleet/cargo', icon: Inventory2Icon, fleetPerm: 'fleet.cargo.view', exact: true, inside: [
+        { label: 'Allocate Shipment', path: '/fleet/cargo/allocate', icon: AssignmentIndIcon, fleetPerm: 'fleet.cargo.allocate' },
+        { label: 'Record Loading', path: '/fleet/cargo/loading', icon: DriveFolderUploadIcon, fleetPerm: 'fleet.cargo.loading.all' },
+        { label: 'Record Offloading', path: '/fleet/cargo/offloading', icon: FactCheckIcon, fleetPerm: 'fleet.cargo.offloading.all' },
+        { label: 'Truck movements', path: '/fleet/cargo/shipments', icon: LocalShippingIcon, fleetPerm: 'fleet.cargo.view' },
+        { label: 'Loading Report', path: '/fleet/cargo/reports/loading', icon: SummarizeIcon, fleetPerm: 'fleet.cargo.report' },
+        { label: 'Offloading Report', path: '/fleet/cargo/reports/offloading', icon: ReceiptLongIcon, fleetPerm: 'fleet.cargo.report' },
+        { label: 'Detention Report', path: '/fleet/cargo/reports/detention', icon: PaidIcon, fleetPerm: 'fleet.cargo.report' },
+        { label: 'Repeat Trucks', path: '/fleet/cargo/reports/repeat-trucks', icon: LocalShippingIcon, fleetPerm: 'fleet.cargo.report' },
+        { label: 'Historical Import', path: '/fleet/cargo/import', icon: DriveFolderUploadIcon, fleetPerm: 'fleet.cargo.import' },
+        { label: 'Cargo Settings', path: '/fleet/cargo/settings', icon: TuneIcon, fleetPerm: 'fleet.cargo.settings' },
+      ]},
     ]},
-    { section: 'Cargo Reports', items: [
-      { label: 'Loading Report', path: '/fleet/cargo/reports/loading', icon: SummarizeIcon, fleetPerm: 'fleet.cargo.report' },
-      { label: 'Offloading Report', path: '/fleet/cargo/reports/offloading', icon: ReceiptLongIcon, fleetPerm: 'fleet.cargo.report' },
-      { label: 'Detention Report', path: '/fleet/cargo/reports/detention', icon: PaidIcon, fleetPerm: 'fleet.cargo.report' },
-      { label: 'Repeat Trucks', path: '/fleet/cargo/reports/repeat-trucks', icon: LocalShippingIcon, fleetPerm: 'fleet.cargo.report' },
-      { label: 'Historical Import', path: '/fleet/cargo/import', icon: DriveFolderUploadIcon, fleetPerm: 'fleet.cargo.import' },
-    ]},
-    { section: 'Cargo Setup', items: [
-      { label: 'Cargo Settings', path: '/fleet/cargo/settings', icon: TuneIcon, fleetPerm: 'fleet.cargo.settings' },
-    ]},
-    // The four things done daily — create a trip, assign a driver, assign a
-    // TC, hook a truck to a trailer — grouped together and promoted right
-    // after the dashboards, instead of split across "Fleet Assets & People"
-    // and "Trips & Routes" further down the sidebar.
     { section: 'Dispatch & Assignments', items: [
-      { label: 'Trips', path: '/fleet/trips', icon: RouteIcon, fleetPerm: 'fleet.trip.view' },
-      { label: 'Drivers and Coordinators', path: '/fleet/drivers', icon: BadgeIcon, fleetPerm: 'fleet.driver.view' },
-      { label: 'TC Capacity and Handovers', path: '/fleet/handovers', icon: SwapHorizIcon, fleetPerm: 'fleet.handover.view' },
-      { label: 'Bulk Import and Hooking', path: '/fleet/import', icon: DriveFolderUploadIcon, fleetPerm: 'fleet.data.import' },
+      { label: 'Trips', path: '/fleet/trips', icon: RouteIcon, fleetPerm: 'fleet.trip.view', inside: [
+        { label: 'Clients', path: '/fleet/clients', icon: BusinessIcon, fleetAnyPerm: ['fleet.trip.create', 'fleet.cargo.master', 'fleet.cargo.settings'] },
+      ]},
+      { label: 'Drivers and Coordinators', path: '/fleet/drivers', icon: BadgeIcon, fleetPerm: 'fleet.driver.view', inside: [
+        { label: 'TC Capacity and Handovers', path: '/fleet/handovers', icon: SwapHorizIcon, fleetPerm: 'fleet.handover.view' },
+        { label: 'Bulk Import and Hooking', path: '/fleet/import', icon: DriveFolderUploadIcon, fleetPerm: 'fleet.data.import' },
+      ]},
     ]},
     { section: 'Fleet Assets', items: [
-      { label: 'Truck History', path: '/fleet/truck-history', icon: HistoryIcon, fleetAnyPerm: ['fleet.myfleet.view', 'fleet.report.view'], hideForRoles: ['DRIVER'] },
-      { label: 'Trucks', path: '/fleet/vehicles', icon: DirectionsBusIcon, fleetPerm: 'fleet.vehicle.view' },
-      { label: 'Trailers', path: '/fleet/trailers', icon: RvHookupIcon, fleetPerm: 'fleet.trailer.view' },
+      { label: 'Trucks', path: '/fleet/vehicles', icon: DirectionsBusIcon, fleetPerm: 'fleet.vehicle.view', inside: [
+        { label: 'Trailers', path: '/fleet/trailers', icon: RvHookupIcon, fleetPerm: 'fleet.trailer.view' },
+        { label: 'Truck History', path: '/fleet/truck-history', icon: HistoryIcon, fleetAnyPerm: ['fleet.myfleet.view', 'fleet.report.view'], hideForRoles: ['DRIVER'] },
+      ]},
     ]},
     { section: 'Routes & Trip Tracking', items: [
-      { label: 'Routes and Refuelling Points', path: '/fleet/routes', icon: RouteIcon, fleetPerm: 'fleet.route.view' },
-      { label: 'Trip Overstay', path: '/fleet/overstay', icon: HourglassTopIcon, fleetAnyPerm: ['fleet.trip.view', 'fleet.dashboard.view', 'fleet.route.view'] },
+      { label: 'Routes and Refuelling Points', path: '/fleet/routes', icon: RouteIcon, fleetPerm: 'fleet.route.view', inside: [
+        { label: 'Trip Overstay', path: '/fleet/overstay', icon: HourglassTopIcon, fleetAnyPerm: ['fleet.trip.view', 'fleet.dashboard.view', 'fleet.route.view'] },
+      ]},
     ]},
     { section: 'Fuel & Costs', items: [
-      { label: 'Fuel', path: '/fleet/fuel', icon: LocalGasStationIcon, fleetAnyPerm: ['fleet.fuel.view', 'fleet.fuel.request', 'fleet.fuel.allocate', 'fleet.fuel.approve', 'fleet.fuel.issue', 'fleet.fuel.reconcile'] },
-      { label: 'Mileage and Expenses', path: '/fleet/finance', icon: PaidIcon, fleetAnyPerm: ['fleet.finance.view', 'fleet.mileage.request', 'fleet.mileage.review', 'fleet.mileage.approve', 'fleet.expense.submit', 'fleet.expense.review', 'fleet.expense.approve'] },
-      { label: 'Fines', path: '/fleet/fines', icon: GavelIcon, fleetAnyPerm: ['fleet.fine.view', 'fleet.fine.manage', 'fleet.fine.create', 'fleet.fine.review', 'fleet.fine.approve'] },
-      { label: 'Trip Closeout & Compliance', path: '/fleet/closeout', icon: FactCheckIcon, fleetAnyPerm: ['fleet.compliance.view', 'fleet.compliance.review', 'fleet.tracking.verify', 'fleet.compliance.close'] },
+      { label: 'Fuel', path: '/fleet/fuel', icon: LocalGasStationIcon, fleetAnyPerm: ['fleet.fuel.view', 'fleet.fuel.request', 'fleet.fuel.allocate', 'fleet.fuel.approve', 'fleet.fuel.issue', 'fleet.fuel.reconcile'], inside: [
+        { label: 'Mileage and Expenses', path: '/fleet/finance', icon: PaidIcon, fleetAnyPerm: ['fleet.finance.view', 'fleet.mileage.request', 'fleet.mileage.review', 'fleet.mileage.approve', 'fleet.expense.submit', 'fleet.expense.review', 'fleet.expense.approve'] },
+        { label: 'Fines', path: '/fleet/fines', icon: GavelIcon, fleetAnyPerm: ['fleet.fine.view', 'fleet.fine.manage', 'fleet.fine.create', 'fleet.fine.review', 'fleet.fine.approve'] },
+        { label: 'Trip Closeout & Compliance', path: '/fleet/closeout', icon: FactCheckIcon, fleetAnyPerm: ['fleet.compliance.view', 'fleet.compliance.review', 'fleet.tracking.verify', 'fleet.compliance.close'] },
+      ]},
     ]},
     { section: 'Operations & Safety', items: [
-      { label: 'Vehicle Logbook', path: '/fleet/logbook', icon: MenuBookIcon, fleetAnyPerm: ['fleet.logbook.view', 'fleet.logbook.submit'] },
-      { label: 'Safety Rules', path: '/fleet/safety-rules', icon: TuneIcon, fleetPerm: 'fleet.safetyrules.manage' },
+      { label: 'Vehicle Logbook', path: '/fleet/logbook', icon: MenuBookIcon, fleetAnyPerm: ['fleet.logbook.view', 'fleet.logbook.submit'], inside: [
+        { label: 'Safety Rules', path: '/fleet/safety-rules', icon: TuneIcon, fleetPerm: 'fleet.safetyrules.manage' },
+      ]},
       { label: 'Messages', path: '/fleet/messages', icon: ForumIcon, fleetPerm: 'fleet.message.view' },
       { label: 'Emergency Reports', path: '/fleet/emergencies', icon: ReportProblemIcon, fleetPerm: 'fleet.emergency.manage' },
     ]},
     { section: 'Road Patrol', items: [
-      { label: 'My Patrol', path: '/fleet/roadpatrol', icon: ShieldMoonIcon, fleetPerm: 'fleet.roadpatrol.inspect', exact: true },
-      { label: 'Search Fleet', path: '/fleet/roadpatrol/fleet', icon: LocalShippingIcon, fleetPerm: 'fleet.roadpatrol.inspect' },
-      { label: 'Road Patrol Emergencies', path: '/fleet/roadpatrol/emergencies', icon: ReportProblemIcon, fleetPerm: 'fleet.roadpatrol.inspect' },
-      { label: 'Roadside Assistance', path: '/fleet/roadpatrol/assistance', icon: ReportProblemIcon, fleetPerm: 'fleet.roadpatrol.inspect' },
-      { label: 'Patrol Inspections', path: '/fleet/roadpatrol/inspections', icon: FactCheckIcon, fleetPerm: 'fleet.roadpatrol.inspect' },
-      { label: 'Patrol Map', path: '/fleet/roadpatrol/map', icon: RouteIcon, fleetPerm: 'fleet.roadpatrol.inspect' },
-      { label: 'My Patrol Reports', path: '/fleet/roadpatrol/reports', icon: SummarizeIcon, fleetPerm: 'fleet.roadpatrol.inspect' },
-      { label: 'Patrol Coverage & Officers', path: '/fleet/roadpatrol/assignments', icon: BadgeIcon, fleetAnyPerm: ['fleet.roadpatrol.inspect', 'fleet.roadpatrol.manage'] },
+      { label: 'My Patrol', path: '/fleet/roadpatrol', icon: ShieldMoonIcon, fleetPerm: 'fleet.roadpatrol.inspect', exact: true, inside: [
+        { label: 'Search Fleet', path: '/fleet/roadpatrol/fleet', icon: LocalShippingIcon, fleetPerm: 'fleet.roadpatrol.inspect' },
+        { label: 'Road Patrol Emergencies', path: '/fleet/roadpatrol/emergencies', icon: ReportProblemIcon, fleetPerm: 'fleet.roadpatrol.inspect' },
+        { label: 'Roadside Assistance', path: '/fleet/roadpatrol/assistance', icon: ReportProblemIcon, fleetPerm: 'fleet.roadpatrol.inspect' },
+        { label: 'Patrol Inspections', path: '/fleet/roadpatrol/inspections', icon: FactCheckIcon, fleetPerm: 'fleet.roadpatrol.inspect' },
+        { label: 'Patrol Map', path: '/fleet/roadpatrol/map', icon: RouteIcon, fleetPerm: 'fleet.roadpatrol.inspect' },
+        { label: 'My Patrol Reports', path: '/fleet/roadpatrol/reports', icon: SummarizeIcon, fleetPerm: 'fleet.roadpatrol.inspect' },
+        { label: 'Patrol Coverage & Officers', path: '/fleet/roadpatrol/assignments', icon: BadgeIcon, fleetAnyPerm: ['fleet.roadpatrol.inspect', 'fleet.roadpatrol.manage'] },
+      ]},
     ]},
     { section: 'Intelligence & Reports', items: [
-      { label: 'Fleet Intelligence', path: '/fleet/analytics', icon: QueryStatsIcon, fleetPerm: 'fleet.analytics.view' },
-      { label: 'Fleet Reports', path: '/fleet/reports', icon: SummarizeIcon, fleetPerm: 'fleet.report.view' },
+      { label: 'Fleet Intelligence', path: '/fleet/analytics', icon: QueryStatsIcon, fleetPerm: 'fleet.analytics.view', inside: [
+        { label: 'Fleet Reports', path: '/fleet/reports', icon: SummarizeIcon, fleetPerm: 'fleet.report.view' },
+      ]},
     ]},
   ]},
 
 
   { group: 'Compliance', icon: VerifiedUserIcon, defaultOpen: false, children: [
     { section: 'Compliance Command', items: [
-      { label: 'Fleet Compliance Dashboard', path: '/compliance', icon: InsightsIcon, fleetPerm: 'fleet.compliance.view', exact: true, moduleDashboard: true, focusedDashboard: true },
-      { label: 'Compliance Action Desk', path: '/compliance/actions', icon: PlaylistAddCheckIcon, fleetPerm: 'fleet.compliance.view' },
-      { label: 'Dispatch Readiness', path: '/compliance/dispatch', icon: RouteIcon, fleetPerm: 'fleet.compliance.view' },
-      { label: 'Insurance Review', path: '/compliance/insurance-review', icon: PlaylistAddCheckIcon, fleetAnyPerm: ['fleet.compliance.insurance.review', 'fleet.compliance.insurance.decide'] },
+      { label: 'Fleet Compliance Dashboard', path: '/compliance', icon: InsightsIcon, fleetPerm: 'fleet.compliance.view', exact: true, moduleDashboard: true, focusedDashboard: true, inside: [
+        { label: 'Compliance Action Desk', path: '/compliance/actions', icon: PlaylistAddCheckIcon, fleetPerm: 'fleet.compliance.view' },
+        { label: 'Dispatch Readiness', path: '/compliance/dispatch', icon: RouteIcon, fleetPerm: 'fleet.compliance.view' },
+        { label: 'Insurance Review', path: '/compliance/insurance-review', icon: PlaylistAddCheckIcon, fleetAnyPerm: ['fleet.compliance.insurance.review', 'fleet.compliance.insurance.decide'] },
+      ]},
     ]},
     { section: 'Compliance Registers', items: [
-      { label: 'Truck Compliance', path: '/compliance/trucks', icon: DirectionsBusIcon, fleetPerm: 'fleet.compliance.view' },
-      { label: 'Trailer Compliance', path: '/compliance/trailers', icon: RvHookupIcon, fleetPerm: 'fleet.compliance.view' },
-      { label: 'Driver Compliance', path: '/compliance/drivers', icon: BadgeIcon, fleetPerm: 'fleet.compliance.view' },
-      { label: 'Document Register', path: '/compliance/documents', icon: ReceiptLongIcon, fleetPerm: 'fleet.compliance.view' },
-      { label: 'Bulk Import', path: '/compliance/import', icon: DriveFolderUploadIcon, fleetPerm: 'fleet.compliance.manage' },
+      { label: 'Truck Compliance', path: '/compliance/trucks', icon: DirectionsBusIcon, fleetPerm: 'fleet.compliance.view', inside: [
+        { label: 'Trailer Compliance', path: '/compliance/trailers', icon: RvHookupIcon, fleetPerm: 'fleet.compliance.view' },
+        { label: 'Driver Compliance', path: '/compliance/drivers', icon: BadgeIcon, fleetPerm: 'fleet.compliance.view' },
+        { label: 'Document Register', path: '/compliance/documents', icon: ReceiptLongIcon, fleetPerm: 'fleet.compliance.view' },
+        { label: 'Bulk Import', path: '/compliance/import', icon: DriveFolderUploadIcon, fleetPerm: 'fleet.compliance.manage' },
+      ]},
     ]},
     { section: 'Compliance Configuration', items: [
-      { label: 'Compliance Types', path: '/compliance/types', icon: CategoryIcon, fleetPerm: 'fleet.compliance.manage' },
-      { label: 'Policy & Requirements', path: '/compliance/policy', icon: TuneIcon, fleetPerm: 'fleet.compliance.manage' },
+      { label: 'Compliance Types', path: '/compliance/types', icon: CategoryIcon, fleetPerm: 'fleet.compliance.manage', inside: [
+        { label: 'Policy & Requirements', path: '/compliance/policy', icon: TuneIcon, fleetPerm: 'fleet.compliance.manage' },
+      ]},
     ]},
   ]},
 
   { group: 'Governance', icon: AdminPanelSettingsIcon, defaultOpen: false, children: [
     { section: 'Oversight', items: [
-      { label: 'Audit and Compliance', path: '/audits', icon: VerifiedUserIcon, permission: 'system.audit.view', executiveGroupOnly: true },
-      { label: 'Activity Log', path: '/activity', icon: HistoryIcon, permission: 'system.audit.view', executiveGroupOnly: true },
-      { label: 'Fleet Data Quality', path: '/fleet/data-quality', icon: FactCheckIcon, fleetPerm: 'fleet.dataquality.view' },
+      { label: 'Audit and Compliance', path: '/audits', icon: VerifiedUserIcon, permission: 'system.audit.view', executiveGroupOnly: true, inside: [
+        { label: 'Activity Log', path: '/activity', icon: HistoryIcon, permission: 'system.audit.view', executiveGroupOnly: true },
+        { label: 'Fleet Data Quality', path: '/fleet/data-quality', icon: FactCheckIcon, fleetPerm: 'fleet.dataquality.view' },
+      ]},
     ]},
     { section: 'Administration', items: [
-      { label: 'Users and Roles', path: '/users', icon: GroupIcon, roles: ['ICT_ADMIN', 'SUPER_ADMIN'], anyPermission: ['access.user.view', 'access.user.manage'] },
-      { label: 'Companies', path: '/companies', icon: BusinessIcon, roles: ['ICT_ADMIN', 'SUPER_ADMIN'], permission: 'access.company.manage' },
-      { label: 'Settings', path: '/settings', icon: TuneIcon },
+      { label: 'Users and Roles', path: '/users', icon: GroupIcon, roles: ['ICT_ADMIN', 'SUPER_ADMIN'], anyPermission: ['access.user.view', 'access.user.manage'], inside: [
+        { label: 'Companies', path: '/companies', icon: BusinessIcon, roles: ['ICT_ADMIN', 'SUPER_ADMIN'], permission: 'access.company.manage' },
+        { label: 'Settings', path: '/settings', icon: TuneIcon },
+      ]},
     ]},
   ]},
 ];

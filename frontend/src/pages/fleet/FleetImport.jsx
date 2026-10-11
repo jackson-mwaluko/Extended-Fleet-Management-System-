@@ -22,6 +22,7 @@ const TRAILER_COLUMNS = [
 ];
 const TRIP_COLUMNS = [
   { key: 'registrationNumber', label: 'Truck', bold: true },
+  { key: 'client', label: 'Client' },
   { key: 'origin', label: 'Origin' },
   { key: 'destination', label: 'Destination' },
   { key: 'driver', label: 'Driver' },
@@ -43,7 +44,8 @@ const SET_COLUMNS = [
 ];
 import { useFleetPermissions } from '../../utils/fleetPermissions.js';
 import { useToast } from '../../context/ToastContext.jsx';
-import { pageSx, PageHero } from './_ui.jsx';
+import { pageSx } from './_ui.jsx';
+import { Deck, Hero, StatusPill } from '../../components/dashboard/commandUi.jsx';
 
 export default function FleetImport() {
   const { can, loading } = useFleetPermissions();
@@ -56,15 +58,24 @@ export default function FleetImport() {
   if (!loading && !canImport && !canBulkDrivers && !canBulkTc) {
     return (
       <Box sx={pageSx}>
-        <PageHero title="Bulk Import & Hooking" />
-        <Alert severity="info">You don’t have permission to bulk-import fleet data.</Alert>
+        <Deck label="Bulk import">
+          <Hero compact kicker="Fleet" title="Bulk import" lede="You don’t have permission to bulk-import fleet data." status={<StatusPill label="Locked" tone="warning" />} />
+          <Alert severity="info" sx={{ borderRadius: '16px' }}>You don’t have permission to bulk-import fleet data.</Alert>
+        </Deck>
       </Box>
     );
   }
 
   return (
     <Box sx={pageSx}>
-      <PageHero title="Bulk Import & Hooking" />
+      <Deck label="Bulk import">
+      <Hero
+        compact
+        kicker="Fleet"
+        title="Bulk import"
+        lede="Bring trucks, trailers, drivers, trips and coordinator assignments in from a spreadsheet."
+        status={<StatusPill label="Ready" tone="info" />}
+      />
 
       <Grid container spacing={2}>
         <Grid item xs={12} sm={6} md={4}>
@@ -142,6 +153,7 @@ export default function FleetImport() {
             columns={TRIP_COLUMNS}
             helpLines={[
               'Truck registration is required.',
+              'Client Name is required and must match an active client in Fleet > Clients.',
               'Driver, trailer and TC come from the current truck assignment.',
             ]}
             onDone={() => toast.success('Trips imported')}
@@ -187,6 +199,7 @@ export default function FleetImport() {
           </Grid>
         )}
       </Grid>
+      </Deck>
     </Box>
   );
 }

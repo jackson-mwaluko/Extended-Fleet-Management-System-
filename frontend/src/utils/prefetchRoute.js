@@ -121,7 +121,7 @@ export function prefetchRoute(to) {
 
 /** Warm every page in a sidebar module group (cap 14 routes). */
 export function prefetchModuleGroup(entry) {
-  const paths = entry?.children?.flatMap((section) => section.items.map((item) => item.path)) || [];
+  const paths = entry?.children?.flatMap((section) => section.items.flatMap((item) => [item.path, ...(item.inside || []).map((child) => child.path)])) || [];
   paths.slice(0, 14).forEach((path) => prefetchRoute(path));
 }
 

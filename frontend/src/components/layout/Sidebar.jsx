@@ -9,28 +9,9 @@ import ChevronRightIcon from '@mui/icons-material/ChevronRight';
 import HubIcon from '@mui/icons-material/Hub';
 import SearchIcon from '@mui/icons-material/Search';
 import CloseIcon from '@mui/icons-material/Close';
-import QueryStatsIcon from '@mui/icons-material/QueryStatsOutlined';
-import DashboardIcon from '@mui/icons-material/SpaceDashboardOutlined';
-import DevicesIcon from '@mui/icons-material/DevicesOutlined';
-import StickyNote2Icon from '@mui/icons-material/StickyNote2Outlined';
-import InsightsIcon from '@mui/icons-material/InsightsOutlined';
-import MenuBookIcon from '@mui/icons-material/MenuBookOutlined';
-import BarChartIcon from '@mui/icons-material/BarChartOutlined';
-import HealthAndSafetyIcon from '@mui/icons-material/HealthAndSafetyOutlined';
-import LocalShippingIcon from '@mui/icons-material/LocalShippingOutlined';
-import FactCheckIcon from '@mui/icons-material/FactCheckOutlined';
-import ShieldMoonIcon from '@mui/icons-material/ShieldOutlined';
-import SummarizeIcon from '@mui/icons-material/SummarizeOutlined';
-import BuildIcon from '@mui/icons-material/BuildOutlined';
-import RouteIcon from '@mui/icons-material/RouteOutlined';
-import DirectionsBusIcon from '@mui/icons-material/DirectionsBusOutlined';
-import LocalGasStationIcon from '@mui/icons-material/LocalGasStationOutlined';
-import VerifiedUserIcon from '@mui/icons-material/VerifiedUserOutlined';
-import AdminPanelSettingsIcon from '@mui/icons-material/AdminPanelSettingsOutlined';
-import ReceiptLongIcon from '@mui/icons-material/ReceiptLongOutlined';
-import TuneIcon from '@mui/icons-material/TuneOutlined';
 import LockOutlinedIcon from '@mui/icons-material/LockOutlined';
 import { dynamicLabel } from './navConfig.js';
+import { pathIsActive } from './navItems.js';
 import { useNavigationExperience } from '../../utils/navigationExperience.js';
 import { useI18n } from '../../context/I18nContext.jsx';
 import { useAuth } from '../../context/AuthContext.jsx';
@@ -46,44 +27,7 @@ const GROUP_LABELS = {
   'Fleet and Transport': 'Fleet & Transport',
 };
 
-const SECTION_ICONS = {
-  'Daily Work': DashboardIcon,
-  'Self Service': DevicesIcon,
-  Personal: StickyNote2Icon,
-  'Overview & Support': InsightsIcon,
-  'Assets & Inventory': DevicesIcon,
-  'Services & Knowledge': MenuBookIcon,
-  Reporting: BarChartIcon,
-  Overview: InsightsIcon,
-  'Loading & Offloading': LocalShippingIcon,
-  'Cargo Reports': SummarizeIcon,
-  'Cargo Setup': TuneIcon,
-  Safety: HealthAndSafetyIcon,
-  'Fleet Safety': LocalShippingIcon,
-  'Risk & Inspections': FactCheckIcon,
-  Assurance: ShieldMoonIcon,
-  'Reports & Admin': SummarizeIcon,
-  'Overview & Control': DashboardIcon,
-  'Maintenance & Insights': BuildIcon,
-  'Dispatch & Assignments': RouteIcon,
-  'Fleet Assets': DirectionsBusIcon,
-  'Routes & Trip Tracking': RouteIcon,
-  'Fuel & Costs': LocalGasStationIcon,
-  'Operations & Safety': MenuBookIcon,
-  'Road Patrol': ShieldMoonIcon,
-  'Intelligence & Reports': QueryStatsIcon,
-  'Compliance Command': VerifiedUserIcon,
-  'Compliance Registers': ReceiptLongIcon,
-  'Compliance Configuration': TuneIcon,
-  Oversight: VerifiedUserIcon,
-  Administration: AdminPanelSettingsIcon,
-};
-
 const groupLabel = (name) => GROUP_LABELS[name] || name;
-
-function sectionIcon(section, items = []) {
-  return SECTION_ICONS[section] || items[0]?.icon || QueryStatsIcon;
-}
 
 function DepartmentIconBadge({ Icon, active, size = 30 }) {
   return (
@@ -105,17 +49,7 @@ function DepartmentIconBadge({ Icon, active, size = 30 }) {
 }
 
 function itemIsActive(pathname, it, search = '') {
-  const [rawPath, rawQuery = ''] = String(it.path || '').split('?');
-  const itemPath = rawPath.split('#')[0];
-  const pathActive = it.exact || itemPath === '/' ? pathname === itemPath : pathname.startsWith(itemPath);
-  if (!pathActive) return false;
-  if (it.queryExact && !rawQuery && search) return false;
-  const queryText = rawQuery.split('#')[0];
-  if (!queryText) return true;
-  const wanted = new URLSearchParams(queryText);
-  const current = new URLSearchParams(search || '');
-  for (const [key, value] of wanted.entries()) if (current.get(key) !== value) return false;
-  return true;
+  return pathIsActive(pathname, it, search) || (it.inside || []).some((child) => pathIsActive(pathname, child, search));
 }
 
 function NavigationSearch({ value, onChange }) {
@@ -229,6 +163,7 @@ function ItemButton({ it, collapsed, onNavigate, isStaff, nested, badges }) {
     <ListItemButton
       component={NavLink}
       to={it.path}
+      end={!!it.exact}
       onClick={onNavigate}
       onPointerEnter={() => prefetchRoute(it.path)}
       onFocus={() => prefetchRoute(it.path)}
@@ -328,36 +263,17 @@ function SectionBlock({ section, items, collapsed, onNavigate, isStaff, nested, 
   const { lang } = useI18n();
   if (!items.length) return null;
   const sectionLabel = fleetDriverText(lang, section);
-  const SecIcon = sectionIcon(section, items);
-  const nestedSection = nested && !collapsed && section && !hideLabel;
+  const showLabel = !collapsed && !hideLabel && !nested && Boolean(section);
   return (
-    <Box sx={{ mt: nestedSection ? 0.85 : (nested ? 0.15 : 1.1) }}>
-      {!collapsed && !hideLabel && section && (
-        nestedSection ? (
-          <Stack direction="row" spacing={0.85} alignItems="center" sx={{ px: 0.5, mb: 0.35 }}>
-            <Box sx={{
-              width: 22, height: 22, borderRadius: 1.5, display: 'grid', placeItems: 'center', flexShrink: 0,
-              color: 'primary.contrastText',
-              bgcolor: 'primary.main',
-            }}>
-              <SecIcon sx={{ fontSize: 13 }} />
-            </Box>
-            <Typography sx={{
-              fontSize: (t) => t.typography.pxToRem(10.5),
-              color: 'primary.main', fontWeight: 850, letterSpacing: '0.09em', textTransform: 'uppercase', lineHeight: 1.2,
-            }}>
-              {sectionLabel}
-            </Typography>
-          </Stack>
-        ) : (
-          <Typography sx={{
-            px: nested ? 1.5 : 1.2, mb: 0.25,
-            fontSize: (t) => t.typography.pxToRem(10),
-            color: 'text.disabled', fontWeight: 800, letterSpacing: '0.12em', textTransform: 'uppercase',
-          }}>
-            {sectionLabel}
-          </Typography>
-        )
+    <Box sx={{ mt: nested ? 0.15 : 1.1 }}>
+      {showLabel && (
+        <Typography sx={{
+          px: 1.2, mb: 0.25,
+          fontSize: (t) => t.typography.pxToRem(10),
+          color: 'text.disabled', fontWeight: 800, letterSpacing: '0.12em', textTransform: 'uppercase',
+        }}>
+          {sectionLabel}
+        </Typography>
       )}
       <List dense disablePadding>
         {items.map((it) => (
@@ -368,23 +284,9 @@ function SectionBlock({ section, items, collapsed, onNavigate, isStaff, nested, 
   );
 }
 
-function DepartmentChildren({ children, onNavigate, isStaff, badges, searching }) {
-  if (searching) {
-    const items = children.flatMap((child) => child.items);
-    return <SectionBlock section="" items={items} hideLabel collapsed={false} onNavigate={onNavigate} isStaff={isStaff} nested badges={badges} />;
-  }
-  return children.map((child) => (
-    <SectionBlock
-      key={child.section}
-      {...child}
-      hideLabel={children.length === 1}
-      collapsed={false}
-      onNavigate={onNavigate}
-      isStaff={isStaff}
-      nested
-      badges={badges}
-    />
-  ));
+function DepartmentChildren({ children, onNavigate, isStaff, badges }) {
+  const items = children.flatMap((child) => child.items);
+  return <SectionBlock section="" items={items} hideLabel collapsed={false} onNavigate={onNavigate} isStaff={isStaff} nested badges={badges} />;
 }
 
 function CollapsedDepartment({ entry, active, displayGroup, onNavigate, isStaff, badges }) {
@@ -448,11 +350,11 @@ function CollapsedDepartment({ entry, active, displayGroup, onNavigate, isStaff,
 }
 
 function prefetchDepartmentRoutes(entry) {
-  const paths = entry.children?.flatMap((section) => section.items.map((item) => item.path)) || [];
+  const paths = entry.children?.flatMap((section) => section.items.flatMap((item) => [item.path, ...(item.inside || []).map((child) => child.path)])) || [];
   paths.slice(0, 6).forEach((path) => prefetchRoute(path));
 }
 
-function DepartmentMenu({ entry, collapsed, opened, searching, groupsCollapsible, activeGroup, displayGroup, onToggle, onNavigate, isStaff, badges }) {
+function DepartmentMenu({ entry, collapsed, opened, groupsCollapsible, activeGroup, displayGroup, onToggle, onNavigate, isStaff, badges }) {
   const GIcon = entry.icon;
   const children = entry.children;
 
@@ -478,7 +380,7 @@ function DepartmentMenu({ entry, collapsed, opened, searching, groupsCollapsible
             {displayGroup}
           </Typography>
         </Stack>
-        <DepartmentChildren children={children} onNavigate={onNavigate} isStaff={isStaff} badges={badges} searching={searching} />
+        <DepartmentChildren children={children} onNavigate={onNavigate} isStaff={isStaff} badges={badges} />
       </Box>
     );
   }
@@ -540,7 +442,7 @@ function DepartmentMenu({ entry, collapsed, opened, searching, groupsCollapsible
           mt: 0.2,
           mb: 0.75,
         }}>
-          <DepartmentChildren children={children} onNavigate={onNavigate} isStaff={isStaff} badges={badges} searching={searching} />
+          <DepartmentChildren children={children} onNavigate={onNavigate} isStaff={isStaff} badges={badges} />
         </Box>
       </Collapse>
     </Box>
@@ -554,16 +456,23 @@ function NavList({ onNavigate, collapsed, groupsCollapsible = true, query = '' }
   const badges = null;
   const needle = query.trim().toLocaleLowerCase();
   const searching = Boolean(needle);
+  const pageLabel = (item) => String(dynamicLabel(item.path, isStaff) || item.label).toLocaleLowerCase();
+  const pagesForSearch = (items, showAll) => items.flatMap((item) => {
+    const nested = (item.inside || []).filter((child) => showAll || pageLabel(child).includes(needle));
+    const self = showAll || pageLabel(item).includes(needle);
+    if (self) return [{ ...item, inside: [] }];
+    return nested.map((child) => ({ ...child, inside: [] }));
+  });
   const visibleNav = searching ? filteredNav.map((entry) => {
     if (!entry.group) {
       const groupMatch = String(entry.section || '').toLocaleLowerCase().includes(needle);
-      const items = groupMatch ? entry.items : entry.items.filter((item) => String(dynamicLabel(item.path, isStaff) || item.label).toLocaleLowerCase().includes(needle));
+      const items = pagesForSearch(entry.items, groupMatch);
       return { ...entry, items };
     }
     const groupMatch = String(entry.group).toLocaleLowerCase().includes(needle) || String(groupLabel(entry.group)).toLocaleLowerCase().includes(needle);
     const children = entry.children.map((child) => {
       const sectionMatch = String(child.section || '').toLocaleLowerCase().includes(needle);
-      const items = groupMatch || sectionMatch ? child.items : child.items.filter((item) => String(dynamicLabel(item.path, isStaff) || item.label).toLocaleLowerCase().includes(needle));
+      const items = pagesForSearch(child.items, groupMatch || sectionMatch);
       return { ...child, items };
     }).filter((child) => child.items.length);
     return { ...entry, children };
@@ -603,7 +512,6 @@ function NavList({ onNavigate, collapsed, groupsCollapsible = true, query = '' }
                 entry={entry}
                 collapsed={collapsed}
                 opened={opened}
-                searching={searching}
                 groupsCollapsible={groupsCollapsible}
                 activeGroup={groupHasActive(entry)}
                 displayGroup={fleetDriverText(lang, groupLabel(entry.group))}

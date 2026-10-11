@@ -59,6 +59,7 @@ const Drivers = lazyWithRetry(() => import('./pages/fleet/Drivers.jsx'));
 const FleetImport = lazyWithRetry(() => import('./pages/fleet/FleetImport.jsx'));
 const Trips = lazyWithRetry(() => import('./pages/fleet/Trips.jsx'));
 const CargoPage = lazyWithRetry(() => import('./pages/fleet/cargo/CargoPage.jsx'));
+const FleetClients = lazyWithRetry(() => import('./pages/fleet/FleetClients.jsx'));
 const TripOverstay = lazyWithRetry(() => import('./pages/fleet/TripOverstay.jsx'));
 const TripUpdates = lazyWithRetry(() => import('./pages/fleet/TripUpdates.jsx'));
 const DriverWorkspace = lazyWithRetry(() => import('./pages/fleet/DriverWorkspace.jsx'));
@@ -309,6 +310,7 @@ export default function App() {
         <Route path="fleet/driver/trip-history" element={<DriverTripHistory />} />
         <Route path="fleet/routes" element={<FleetRoutes />} />
         <Route path="fleet/trips" element={<Trips />} />
+        <Route path="fleet/clients" element={<FleetClients />} />
         <Route path="fleet/cargo" element={<CargoPage />} />
         <Route path="fleet/cargo/allocate" element={<CargoPage />} />
         <Route path="fleet/cargo/loading" element={<CargoPage />} />

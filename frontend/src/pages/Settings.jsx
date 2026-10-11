@@ -24,7 +24,7 @@ import FleetAccess from './fleet/FleetAccess.jsx';
 import RolePermissionMatrix from './fleet/RolePermissionMatrix.jsx';
 import { useFleetPermissions } from '../utils/fleetPermissions.js';
 import { MODULE_KEYS, MODULE_META } from '../utils/moduleAccess.js';
-import { PageHero } from './fleet/_ui.jsx';
+import { Deck, Hero, StatusPill } from '../components/dashboard/commandUi.jsx';
 import {
   SettingsSection, SettingsTabShell, SettingsIconBadge, settingsPageSx, settingsPanelGrey,
 } from './settings/_ui.jsx';
@@ -175,11 +175,13 @@ export default function Settings() {
 
   return (
     <Box sx={settingsPageSx}>
-      <PageHero
+      <Deck label="System Settings">
+      <Hero
         compact
-        icon={SettingsOutlinedIcon}
+        kicker="Governance"
         title="System Settings"
-        subtitle="Governance, appearance, and fleet administration."
+        lede="Governance, appearance, and fleet administration."
+        status={<StatusPill label="Ready" tone="info" />}
       />
 
       <SettingsTabShell tabs={tabs} value={activeTab} onChange={changeTab} />
@@ -353,6 +355,7 @@ export default function Settings() {
           ? <Alert severity="info" sx={{ borderRadius: 2.5 }}>Loading role permission matrix…</Alert>
           : fleetAdmin ? <RolePermissionMatrix embedded /> : null
       )}
+      </Deck>
     </Box>
   );
 }

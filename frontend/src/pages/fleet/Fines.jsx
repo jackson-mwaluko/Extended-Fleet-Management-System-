@@ -1,7 +1,7 @@
 import { useEffect, useState, useCallback, useMemo } from 'react';
 import {
-  Box, Card, CardContent, Button, Dialog, DialogTitle, DialogContent, DialogActions, Grid,
-  TextField, MenuItem, Chip, Stack, Typography, Avatar, Divider, Alert, Autocomplete, IconButton,
+  Box, Button, Dialog, DialogTitle, DialogContent, DialogActions, Grid,
+  TextField, MenuItem, Chip, Stack, Typography, Divider, Alert, Autocomplete, IconButton,
   Collapse, InputAdornment,
 } from '@mui/material';
 import AddIcon from '@mui/icons-material/Add';
@@ -18,13 +18,14 @@ import ImageIcon from '@mui/icons-material/ImageOutlined';
 import CloseIcon from '@mui/icons-material/Close';
 import ExpandMoreIcon from '@mui/icons-material/ExpandMore';
 import SearchIcon from '@mui/icons-material/Search';
+import { alpha } from '@mui/material/styles';
 import { api } from '../../api/client.js';
-import { StatCard, EmptyState } from '../../components/common/ui.jsx';
 import { useToast } from '../../context/ToastContext.jsx';
 import { useAuth } from '../../context/AuthContext.jsx';
 import { useFleetPermissions } from '../../utils/fleetPermissions.js';
 import { pretty, money } from './_shared.js';
-import { pageSx, PageHero } from './_ui.jsx';
+import { pageSx } from './_ui.jsx';
+import { Deck, Glass, Hero, Stat, StatusPill } from '../../components/dashboard/commandUi.jsx';
 import ReasonDialog from '../../components/common/ReasonDialog.jsx';
 
 const CATEGORIES = ['OVERSPEEDING', 'OVERLOADING', 'PARKING', 'DOCUMENTATION', 'DANGEROUS_DRIVING', 'WEIGHBRIDGE', 'PERMIT', 'OTHER'];
@@ -60,6 +61,7 @@ export default function Fines() {
   const [rejecting, setRejecting] = useState(null);
   const [search, setSearch] = useState('');
   const [collapsed, setCollapsed] = useState(() => new Set());
+  const [refreshing, setRefreshing] = useState(false);
 
   const isDriver = user?.role === 'DRIVER';
   const canCreate = can('fleet.fine.create') || can('fleet.fine.manage');
@@ -68,7 +70,11 @@ export default function Fines() {
   const isManager = MANAGER_ROLES.includes(user?.role) || can('fleet.fine.review') || can('fleet.fine.manage');
   const isGm = GM_ROLES.includes(user?.role) || can('fleet.fine.approve');
 
-  const load = useCallback(async () => { try { const { data } = await api.get('/fleet/fines'); setRows(data.data || []); } catch { setRows([]); } }, []);
+  const load = useCallback(async () => {
+    setRefreshing(true);
+    try { const { data } = await api.get('/fleet/fines', { _silent: true }); setRows(data.data || []); } catch { setRows([]); }
+    finally { setRefreshing(false); }
+  }, []);
   useEffect(() => {
     load();
     if (user?.role === 'TRANSPORT_COORDINATOR') {
@@ -203,42 +209,54 @@ export default function Fines() {
     await act(row, 'REJECT', reason);
   };
 
+  const quiet = stats.awaiting === 0 && stats.treasury === 0;
+  const fineTitle = user?.role === 'TRANSPORT_COORDINATOR' ? 'My Truck Fines' : 'Fines';
+
   return (
     <Box sx={pageSx}>
-      <PageHero
-        title={user?.role === 'TRANSPORT_COORDINATOR' ? "My Truck Fines" : "Traffic Fines"}
-        icon={GavelIcon}
-        action={canCreate && <Button variant="contained" startIcon={<AddIcon />} onClick={openCreate}>Record fine</Button>}
+      <Deck label={fineTitle}>
+      <Hero
+        compact
+        kicker="Fleet"
+        title={fineTitle}
+        lede={quiet ? 'No fines are waiting for approval or payment.' : 'Fines still moving through approval or payment.'}
+        status={<StatusPill label={quiet ? 'All clear' : 'Needs a look'} tone={quiet ? 'success' : 'warning'} pulse={!quiet} />}
+        refreshing={refreshing}
+        onRefresh={load}
+        refreshLabel="Refresh fines"
+        actions={canCreate ? <Button size="small" variant="contained" disableElevation startIcon={<AddIcon />} onClick={openCreate} sx={{ borderRadius: 999, textTransform: 'none', fontWeight: 700, height: 32, px: 1.6 }}>Record fine</Button> : undefined}
       />
 
-      <Grid container spacing={2} sx={{ mb: 2.5 }}>
-        <Grid item xs={6} md={3}><StatCard label="Total fines" value={stats.total} icon={GavelIcon} color="primary" /></Grid>
-        <Grid item xs={6} md={3}><StatCard label="Awaiting approval" value={stats.awaiting} icon={HourglassTopIcon} color="warning" /></Grid>
-        <Grid item xs={6} md={3}><StatCard label="Awaiting payment" value={stats.treasury} icon={AccountBalanceIcon} color="info" /></Grid>
-        <Grid item xs={6} md={3}><StatCard label="Paid" value={stats.paid} icon={PaidIcon} color="success" /></Grid>
-      </Grid>
+      <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr 1fr', lg: 'repeat(4, minmax(0, 1fr))' }, gap: 1.5, mb: 1.5 }}>
+        <Stat icon={GavelIcon} label="Total fines" value={stats.total} tone="info" />
+        <Stat icon={HourglassTopIcon} label="Awaiting approval" value={stats.awaiting} tone={stats.awaiting > 0 ? 'warning' : 'info'} />
+        <Stat icon={AccountBalanceIcon} label="Awaiting payment" value={stats.treasury} tone={stats.treasury > 0 ? 'warning' : 'info'} />
+        <Stat icon={PaidIcon} label="Paid" value={stats.paid} tone={stats.paid > 0 ? 'success' : 'info'} />
+      </Box>
 
       {mineToApprove.length > 0 && (
-        <Alert severity="warning" icon={<HourglassTopIcon />} sx={{ mb: 2.5, fontWeight: 700 }}>
+        <Alert severity="warning" icon={<HourglassTopIcon />} sx={{ mb: 1.5, borderRadius: '16px', fontWeight: 700 }}>
           {mineToApprove.length} awaiting your approval.
         </Alert>
       )}
 
       {rows.length > 0 && (
-        <Card sx={{ mb: 2 }}>
-          <CardContent sx={{ py: 1.75, '&:last-child': { pb: 1.75 } }}>
-            <TextField
-              fullWidth size="small"
-              placeholder="Search amount, control number, truck or driver…"
-              value={search} onChange={(e) => setSearch(e.target.value)}
-              InputProps={{ startAdornment: <InputAdornment position="start"><SearchIcon fontSize="small" /></InputAdornment> }}
-            />
-          </CardContent>
-        </Card>
+        <Glass sx={{ mb: 1.5, px: { xs: 1.5, sm: 2 }, py: 1.6 }}>
+          <TextField
+            fullWidth size="small"
+            placeholder="Search amount, control number, truck or driver…"
+            value={search} onChange={(e) => setSearch(e.target.value)}
+            InputProps={{ startAdornment: <InputAdornment position="start"><SearchIcon fontSize="small" /></InputAdornment> }}
+            sx={{ '& .MuiOutlinedInput-root': { borderRadius: 999 } }}
+          />
+        </Glass>
       )}
 
       {!rows.length ? (
-        <Card><EmptyState icon={GavelIcon} title="No fines recorded" subtitle="When a fine is incurred, record it with its control number and it will move through the approval chain." /></Card>
+        <Glass sx={{ py: 6, px: 3, textAlign: 'center' }}>
+          <Typography sx={{ fontWeight: 700, letterSpacing: '-0.02em' }}>No fines recorded</Typography>
+          <Typography sx={{ mt: 0.6, color: 'text.secondary', fontSize: 13.5, maxWidth: 420, mx: 'auto' }}>When a fine is incurred, record it with its control number and it will move through the approval chain.</Typography>
+        </Glass>
       ) : (
         <Grid container spacing={2}>
           {visible.map((r) => {
@@ -251,18 +269,14 @@ export default function Fines() {
             const open = !collapsed.has(r.id);
             return (
               <Grid item xs={12} md={6} lg={4} key={r.id}>
-                <Card sx={{
+                <Glass sx={{
                   height: '100%', display: 'flex', flexDirection: 'column',
-                  ...(actionable && {
-                    outline: (t) => `2px solid ${t.palette.warning.main}`,
-                    outlineOffset: '-1px',
-                    boxShadow: (t) => `0 12px 30px -14px ${t.palette.warning.main}`,
-                  }),
+                  ...(actionable && { borderColor: 'warning.main' }),
                 }}>
-                  <CardContent sx={{ flex: 1 }}>
+                  <Box sx={{ flex: 1, p: 2 }}>
                     <Stack direction="row" alignItems="flex-start" justifyContent="space-between" spacing={1}>
                       <Stack direction="row" spacing={1} alignItems="center" sx={{ minWidth: 0 }}>
-                        <Avatar variant="rounded" sx={{ bgcolor: 'error.light', color: 'error.dark', flexShrink: 0 }}><ReceiptLongIcon /></Avatar>
+                        <Box sx={{ width: 34, height: 34, borderRadius: '12px', display: 'grid', placeItems: 'center', flexShrink: 0, color: 'error.main', bgcolor: (t) => alpha(t.palette.error.main, 0.1) }}><ReceiptLongIcon sx={{ fontSize: 18 }} /></Box>
                         <Chip size="small" color={meta.color} label={meta.label} sx={{ fontWeight: 700 }} />
                       </Stack>
                       <IconButton size="small" aria-label={open ? 'Hide details' : 'Show details'} onClick={() => toggleCollapsed(r.id)} sx={{ transform: open ? 'rotate(180deg)' : 'none', transition: 'transform .2s' }}>
@@ -324,7 +338,7 @@ export default function Fines() {
                       )}
                       {r.description && <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 1 }}>{r.description}</Typography>}
                     </Collapse>
-                  </CardContent>
+                  </Box>
                   {canApproveNow(r) && (
                     <Stack direction="row" spacing={1} sx={{ px: 2, pb: 2 }}>
                       <Button size="small" fullWidth variant="contained" color="success" startIcon={<CheckCircleIcon />} disabled={busyId === r.id} onClick={() => act(r, 'APPROVE')}>
@@ -333,14 +347,15 @@ export default function Fines() {
                       <Button size="small" fullWidth variant="outlined" color="error" startIcon={<CancelIcon />} disabled={busyId === r.id} onClick={() => setRejecting(r)}>Reject</Button>
                     </Stack>
                   )}
-                </Card>
+                </Glass>
               </Grid>
             );
           })}
         </Grid>
       )}
+      </Deck>
 
-      <Dialog open={dialog} onClose={() => !saving && setDialog(false)} maxWidth="sm" fullWidth PaperProps={{ sx: { borderRadius: 3 } }}>
+      <Dialog open={dialog} onClose={() => !saving && setDialog(false)} maxWidth="sm" fullWidth PaperProps={{ sx: { borderRadius: '22px' } }}>
         <DialogTitle sx={{ fontWeight: 850 }}>Record a fine</DialogTitle>
         <DialogContent dividers>
           {isDriver ? (

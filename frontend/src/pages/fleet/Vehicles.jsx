@@ -28,7 +28,8 @@ import FleetQrLabelDialog from '../../components/fleet/FleetQrLabelDialog.jsx';
 import { SearchableCoordinatorSelect } from '../../components/fleet/SearchableCoordinatorSelect.jsx';
 import { FilterBar, ResponsiveDialog } from '../../components/common/ui.jsx';
 import { pretty, vehicleStatusColor } from './_shared.js';
-import { pageSx, PageHero } from './_ui.jsx';
+import { pageSx } from './_ui.jsx';
+import { Deck, Glass, Hero, Stat, StatusPill } from '../../components/dashboard/commandUi.jsx';
 
 const VEHICLE_STATUSES = ['AVAILABLE', 'ASSIGNED', 'LOADING', 'LOADED', 'IN_TRANSIT', 'OFFLOADING', 'UNDER_MAINTENANCE', 'BREAKDOWN', 'ACCIDENT', 'SUSPENDED', 'OUT_OF_SERVICE', 'RETIRED'];
 const OWNERSHIP_TYPES = ['OWNED', 'LEASED', 'RENTED', 'CONTRACTED'];
@@ -61,27 +62,6 @@ const gridSx = {
     borderColor: (t) => alpha(t.palette.divider, 0.5),
   },
 };
-
-function StatTile({ label, value, icon: Icon, color = 'primary', onClick }) {
-  return (
-    <Card onClick={onClick} sx={{
-      ...softCard, height: '100%', cursor: onClick ? 'pointer' : 'default', position: 'relative', overflow: 'hidden',
-      animation: 'fleetopsFadeUp .5s ease both', transition: '.22s ease',
-      ...(onClick && { '&:hover': { transform: 'translateY(-4px)', boxShadow: (t) => `0 22px 40px -22px ${alpha(t.palette[color].main, 0.6)}`, borderColor: (t) => alpha(t.palette[color].main, 0.4) } }),
-    }}>
-      <Box sx={{ position: 'absolute', top: -28, right: -28, width: 80, height: 80, borderRadius: '50%', bgcolor: (t) => alpha(t.palette[color].main, 0.1) }} />
-      <CardContent sx={{ position: 'relative', p: 2.25 }}>
-        <Stack direction="row" justifyContent="space-between" alignItems="flex-start">
-          <Box sx={{ minWidth: 0 }}>
-            <Typography variant="caption" color="text.secondary" fontWeight={800}>{label}</Typography>
-            <Typography variant="h4" fontWeight={950} letterSpacing="-0.03em" sx={{ mt: 0.5, lineHeight: 1 }}>{value ?? 0}</Typography>
-          </Box>
-          <Box sx={{ width: 44, height: 44, borderRadius: 2.75, display: 'grid', placeItems: 'center', color: `${color}.main`, bgcolor: (t) => alpha(t.palette[color].main, 0.14), flexShrink: 0 }}><Icon fontSize="small" /></Box>
-        </Stack>
-      </CardContent>
-    </Card>
-  );
-}
 
 export default function Vehicles() {
   const navigate = useNavigate();
@@ -319,22 +299,36 @@ export default function Vehicles() {
 
   const selectedCapacity = capacities.find((c) => c.id === tcDialog?.coordinatorId);
 
+  const truckTitle = registryMeta.isTransportCoordinator ? 'My Fleet Trucks' : 'Trucks';
+  const quiet = summary.attention === 0 && (registryMeta.isTransportCoordinator || summary.unassignedTc === 0);
+  const pillBtn = { borderRadius: 999, textTransform: 'none', fontWeight: 700, height: 32 };
+
   return <Box sx={pageSx}>
-    <PageHero title={registryMeta.isTransportCoordinator ? 'My Fleet Trucks' : 'Truck Registry'} subtitle={registryMeta.isTransportCoordinator ? 'Your permanent trucks stay under My Trucks. Accepted temporary handovers are grouped separately by the original Transport Coordinator.' : 'Registration and chassis numbers are unique Fleet identifiers. Open any truck for its full operational, maintenance, compliance and ownership record.'}
-      action={<Stack direction={{ xs: 'column', sm: 'row' }} spacing={1}>
+    <Deck label={truckTitle}>
+    <Hero
+      compact
+      kicker="Fleet"
+      title={truckTitle}
+      lede={registryMeta.isTransportCoordinator ? 'Your permanent trucks stay under My Trucks. Accepted handovers are grouped by the original coordinator.' : (quiet ? 'Every truck has a coordinator, and none need attention.' : 'Registration and chassis numbers identify each truck. Open a row for its full record.')}
+      status={<StatusPill label={quiet ? 'All clear' : 'Needs a look'} tone={quiet ? 'success' : 'warning'} pulse={!quiet} />}
+      refreshing={loading}
+      onRefresh={load}
+      refreshLabel="Refresh trucks"
+      actions={<Stack direction="row" spacing={0.75} useFlexGap flexWrap="wrap">
         {can('fleet.data.import') && <FleetBulkImport buttonLabel="Bulk add trucks" title="Bulk add trucks" description="Import trucks with duplicate protection across truck/trailer registration and chassis numbers." templateUrl="/fleet/import/vehicles/template" importUrl="/fleet/import/vehicles" helpLines={['Registration and chassis numbers are normalized before duplicate checks.', 'A truck identifier cannot duplicate any existing truck or trailer.']} onDone={load} />}
         {can('fleet.data.import') && <FleetOpsImport variant="button" buttonLabel="OPS import" helpLines={['Truck must exist. Preview before import.']} onDone={load} />}
         {can('fleet.coordinator.assign') && <FleetOpsImport variant="button" buttonLabel="Bulk assign TCs" title="Bulk assign trucks to Transport Coordinators" templateUrl="/fleet/import/tc-assignments/template" previewUrl="/fleet/import/tc-assignments/preview" importUrl="/fleet/import/tc-assignments" columns={[{ key: 'truckRegistration', label: 'Truck', bold: true }, { key: 'coordinatorEmployeeNo', label: 'Employment ID', bold: true }, { key: 'coordinatorName', label: 'TC Name' }, { key: 'coordinatorPhone', label: 'Registered Phone' }]} helpLines={['Required: Truck ID + TC Employment ID*. Name and phone are optional.', 'Review the matched name and Employment ID before confirming assignments.', 'Use an existing coordinator. No accounts are created from the import.']} onDone={load} />}
-        {can('fleet.vehicle.create') && <Button variant="contained" startIcon={<AddIcon />} onClick={openCreate}>Add Truck</Button>}
-      </Stack>} />
+        {can('fleet.vehicle.create') && <Button size="small" variant="contained" disableElevation startIcon={<AddIcon />} onClick={openCreate} sx={pillBtn}>Add truck</Button>}
+      </Stack>}
+    />
 
-    <Grid container spacing={2} sx={{ mb: 2.5 }}>
-      <Grid item xs={6} md={registryMeta.isTransportCoordinator ? 3 : 2.4}><StatTile label="Registered trucks" value={summary.total} icon={LocalShippingIcon} onClick={() => { setStatus(''); setHookFilter(''); setTcFilter(''); }} /></Grid>
-      <Grid item xs={6} md={registryMeta.isTransportCoordinator ? 3 : 2.4}><StatTile label="Available" value={summary.available} icon={CheckCircleIcon} color="success" onClick={() => setStatus('AVAILABLE')} /></Grid>
-      <Grid item xs={6} md={registryMeta.isTransportCoordinator ? 3 : 2.4}><StatTile label="Need attention" value={summary.attention} icon={BuildIcon} color={summary.attention ? 'warning' : 'success'} onClick={() => setStatus('UNDER_MAINTENANCE')} /></Grid>
-      <Grid item xs={6} md={registryMeta.isTransportCoordinator ? 3 : 2.4}><StatTile label="Not hooked" value={summary.notHooked} icon={LinkOffIcon} color={summary.notHooked ? 'error' : 'success'} onClick={() => setHookFilter('NOT_HOOKED')} /></Grid>
-      {!registryMeta.isTransportCoordinator && <Grid item xs={6} md={2.4}><StatTile label="No TC assigned" value={summary.unassignedTc} icon={ManageAccountsIcon} color={summary.unassignedTc ? 'warning' : 'success'} onClick={() => setTcFilter('UNASSIGNED')} /></Grid>}
-    </Grid>
+    <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr 1fr', lg: registryMeta.isTransportCoordinator ? 'repeat(4, minmax(0, 1fr))' : 'repeat(5, minmax(0, 1fr))' }, gap: 1.5, mb: 1.5 }}>
+      <Stat icon={LocalShippingIcon} label="Registered trucks" value={summary.total} tone="info" selected={!status && !hookFilter && !tcFilter} onClick={() => { setStatus(''); setHookFilter(''); setTcFilter(''); }} />
+      <Stat icon={CheckCircleIcon} label="Available" value={summary.available} tone="info" selected={status === 'AVAILABLE'} onClick={() => setStatus('AVAILABLE')} />
+      <Stat icon={BuildIcon} label="Need attention" value={summary.attention} tone={summary.attention ? 'warning' : 'info'} selected={status === 'UNDER_MAINTENANCE'} onClick={() => setStatus('UNDER_MAINTENANCE')} />
+      <Stat icon={LinkOffIcon} label="Not hooked" value={summary.notHooked} tone={summary.notHooked ? 'warning' : 'info'} selected={hookFilter === 'NOT_HOOKED'} onClick={() => setHookFilter('NOT_HOOKED')} />
+      {!registryMeta.isTransportCoordinator && <Stat icon={ManageAccountsIcon} label="No TC assigned" value={summary.unassignedTc} tone={summary.unassignedTc ? 'warning' : 'info'} selected={tcFilter === 'UNASSIGNED'} onClick={() => setTcFilter('UNASSIGNED')} />}
+    </Box>
 
     {registryMeta.isTransportCoordinator ? <Stack spacing={2}>
       <FilterBar title="Find a truck" subtitle="Search the live registry" actions={<Chip size="small" variant="outlined" label={`${filteredRows.length} visible`} sx={{ fontWeight: 700 }} />}>
@@ -348,8 +342,8 @@ export default function Vehicles() {
       <RegistrySection title="My Trucks" subtitle={`${registryMeta.permanentCount ?? myTrucks.length} permanently assigned to you — including trucks currently handed out for temporary cover.`} sectionRows={myTrucks} />
       {handoverGroups.map((group) => <RegistrySection key={group.sourceCoordinatorId} temporary title={`Handover Trucks — From ${group.sourceCoordinatorName}`} subtitle={`Temporary operational cover accepted from ${group.sourceCoordinatorName}. These trucks remain permanently owned by their original TC.`} sectionRows={group.rows} />)}
       {!handoverGroups.length && !loading && <Card sx={{ ...softCard }}><CardContent><Typography variant="body2" color="text.secondary">No active handover trucks assigned to you.</Typography></CardContent></Card>}
-    </Stack> : <Card sx={{ ...softCard }}>
-      <CardContent sx={{ py: 1.75 }}>
+    </Stack> : <Glass sx={{ overflow: 'hidden' }}>
+      <Box sx={{ py: 1.75, px: 2 }}>
         <Stack direction="row" justifyContent="space-between" alignItems="center" sx={{ mb: 1.75 }}>
           <Box>
             <Typography fontWeight={950}>Fleet asset list</Typography>
@@ -369,7 +363,7 @@ export default function Vehicles() {
             </TextField>
           )}
         </Stack>
-      </CardContent>
+      </Box>
       <Divider />
       <DataGrid
         autoHeight
@@ -387,7 +381,8 @@ export default function Vehicles() {
         initialState={{ pagination: { paginationModel: { pageSize: 25 } } }}
         sx={{ ...gridSx, px: 0.5, pb: 0.5 }}
       />
-    </Card>}
+    </Glass>}
+    </Deck>
 
     <ResponsiveDialog open={dialog} onClose={() => setDialog(false)} maxWidth="md" fullWidth PaperProps={{ sx: { borderRadius: 4 } }}>
       <DialogTitle sx={{ fontWeight: 900 }}>{editingId ? `Edit ${form.registrationNumber}` : 'Add Truck'}</DialogTitle>

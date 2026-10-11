@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
-  Box, Card, CardContent, Button, Dialog, DialogTitle, DialogContent, DialogActions, Grid, TextField,
+  Box, Button, Dialog, DialogTitle, DialogContent, DialogActions, Grid, TextField,
   Chip, Stack, Typography, InputAdornment, IconButton, Tooltip, MenuItem, Divider,
 } from '@mui/material';
 import { alpha } from '@mui/material/styles';
@@ -19,42 +19,14 @@ import { useFleetPermissions } from '../../utils/fleetPermissions.js';
 import FleetBulkImport from '../../components/fleet/FleetBulkImport.jsx';
 import FleetQrLabelDialog from '../../components/fleet/FleetQrLabelDialog.jsx';
 import { pretty, vehicleStatusColor } from './_shared.js';
-import { pageSx, PageHero } from './_ui.jsx';
+import { pageSx } from './_ui.jsx';
+import { Deck, Glass, Hero, Stat, StatusPill } from '../../components/dashboard/commandUi.jsx';
 
 const STATUSES = ['AVAILABLE', 'ASSIGNED', 'IN_USE', 'UNDER_MAINTENANCE', 'OUT_OF_SERVICE', 'RETIRED'];
 const OWNERSHIP_TYPES = ['OWNED', 'LEASED', 'RENTED', 'CONTRACTED'];
 const empty = { registrationNumber: '', trailerType: 'FLATBED', make: '', model: '', year: '', chassisNumber: '', ownerName: '', ownershipType: 'OWNED', axles: '', payloadCapacity: '' };
 const compactRegistration = (v) => String(v || '').replace(/\s+/g, '').toUpperCase();
 const asNumber = (v) => (v === '' || v == null ? undefined : Number(v));
-
-const softCard = {
-  borderRadius: 4,
-  border: '1px solid',
-  borderColor: (t) => alpha(t.palette.divider, 0.7),
-  boxShadow: (t) => `0 12px 30px -18px ${alpha(t.palette.common.black, 0.35)}`,
-  backgroundImage: 'none',
-};
-
-function StatTile({ label, value, icon: Icon, color = 'primary', onClick }) {
-  return (
-    <Card onClick={onClick} sx={{
-      ...softCard, height: '100%', cursor: onClick ? 'pointer' : 'default', position: 'relative', overflow: 'hidden',
-      animation: 'fleetopsFadeUp .5s ease both', transition: '.22s ease',
-      ...(onClick && { '&:hover': { transform: 'translateY(-4px)', boxShadow: (t) => `0 22px 40px -22px ${alpha(t.palette[color].main, 0.6)}`, borderColor: (t) => alpha(t.palette[color].main, 0.4) } }),
-    }}>
-      <Box sx={{ position: 'absolute', top: -28, right: -28, width: 80, height: 80, borderRadius: '50%', bgcolor: (t) => alpha(t.palette[color].main, 0.1) }} />
-      <CardContent sx={{ position: 'relative', p: 2.25 }}>
-        <Stack direction="row" justifyContent="space-between" alignItems="flex-start">
-          <Box sx={{ minWidth: 0 }}>
-            <Typography variant="caption" color="text.secondary" fontWeight={800}>{label}</Typography>
-            <Typography variant="h4" fontWeight={950} letterSpacing="-0.03em" sx={{ mt: 0.5, lineHeight: 1 }}>{value ?? 0}</Typography>
-          </Box>
-          <Box sx={{ width: 44, height: 44, borderRadius: 2.75, display: 'grid', placeItems: 'center', color: `${color}.main`, bgcolor: (t) => alpha(t.palette[color].main, 0.14), flexShrink: 0 }}><Icon fontSize="small" /></Box>
-        </Stack>
-      </CardContent>
-    </Card>
-  );
-}
 
 export default function Trailers() {
   const { toast } = useToast();
@@ -138,31 +110,41 @@ export default function Trailers() {
     </Stack> },
   ];
 
+  const quiet = summary.maintenance === 0;
   return <Box sx={pageSx}>
-    <PageHero title="Trailer Registry" subtitle="Registration number is the main identifier. Track ownership, chassis details, specifications and live operational status."
-      action={<Stack direction={{ xs: 'column', sm: 'row' }} spacing={1}>
+    <Deck label="Trailers">
+    <Hero
+      compact
+      kicker="Fleet"
+      title="Trailers"
+      lede={quiet ? 'No trailers are in maintenance or out of service.' : 'Registration number is the main identifier. Open a row for ownership, chassis and status.'}
+      status={<StatusPill label={quiet ? 'All clear' : 'Needs a look'} tone={quiet ? 'success' : 'warning'} pulse={!quiet} />}
+      refreshing={loading}
+      onRefresh={load}
+      refreshLabel="Refresh trailers"
+      actions={<Stack direction="row" spacing={0.75} useFlexGap flexWrap="wrap">
         {can('fleet.data.import') && <FleetBulkImport buttonLabel="Bulk add trailers" title="Bulk add trailers" description="Import trailers using registration number as the primary key." templateUrl="/fleet/import/trailers/template" importUrl="/fleet/import/trailers" helpLines={['Re-importing the same registration updates it.', 'Include owner and chassis number for complete records.']} onDone={load} />}
-        {can('fleet.trailer.create') && <Button variant="contained" startIcon={<AddIcon />} onClick={openCreate}>Add Trailer</Button>}
-      </Stack>} />
+        {can('fleet.trailer.create') && <Button size="small" variant="contained" disableElevation startIcon={<AddIcon />} onClick={openCreate} sx={{ borderRadius: 999, textTransform: 'none', fontWeight: 700, height: 32 }}>Add trailer</Button>}
+      </Stack>}
+    />
 
-    <Grid container spacing={2} sx={{ mb: 2.5 }}>
-      <Grid item xs={6} md={3}><StatTile label="Registered trailers" value={summary.total} icon={RvHookupIcon} onClick={() => setStatus('')} /></Grid>
-      <Grid item xs={6} md={3}><StatTile label="Available" value={summary.available} icon={CheckCircleIcon} color="success" onClick={() => setStatus('AVAILABLE')} /></Grid>
-      <Grid item xs={6} md={3}><StatTile label="Maintenance" value={summary.maintenance} icon={BuildIcon} color={summary.maintenance ? 'warning' : 'success'} onClick={() => setStatus('UNDER_MAINTENANCE')} /></Grid>
-      <Grid item xs={6} md={3}><StatTile label="Recorded owners" value={summary.owners} icon={BusinessIcon} color="info" /></Grid>
-    </Grid>
+    <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr 1fr', lg: 'repeat(4, minmax(0, 1fr))' }, gap: 1.5, mb: 1.5 }}>
+      <Stat icon={RvHookupIcon} label="Registered trailers" value={summary.total} tone="info" selected={!status} onClick={() => setStatus('')} />
+      <Stat icon={CheckCircleIcon} label="Available" value={summary.available} tone="info" selected={status === 'AVAILABLE'} onClick={() => setStatus('AVAILABLE')} />
+      <Stat icon={BuildIcon} label="Maintenance" value={summary.maintenance} tone={summary.maintenance ? 'warning' : 'info'} selected={status === 'UNDER_MAINTENANCE'} onClick={() => setStatus('UNDER_MAINTENANCE')} />
+      <Stat icon={BusinessIcon} label="Recorded owners" value={summary.owners} tone="info" />
+    </Box>
 
-    <Card sx={{ ...softCard, mb: 2, overflow: 'hidden' }}><CardContent sx={{ py: 1.75 }}>
-      <Stack direction={{ xs: 'column', md: 'row' }} spacing={1.4} alignItems={{ md: 'center' }}>
-        <Box sx={{ minWidth: { md: 190 } }}><Typography fontWeight={900}>Find a trailer</Typography><Typography variant="caption" color="text.secondary">Search the live registry</Typography></Box>
-        <TextField fullWidth size="small" placeholder="Registration, chassis, owner, make or type…" value={search} onChange={(e) => setSearch(e.target.value)} InputProps={{ startAdornment: <InputAdornment position="start"><SearchIcon fontSize="small" /></InputAdornment>, sx: { borderRadius: 2.5 } }} />
-        <TextField select size="small" label="Status" value={status} onChange={(e) => setStatus(e.target.value)} sx={{ minWidth: 210 }} InputProps={{ sx: { borderRadius: 2.5 } }}><MenuItem value="">All statuses</MenuItem>{STATUSES.map((s) => <MenuItem key={s} value={s}>{pretty(s)}</MenuItem>)}</TextField>
-        <Chip size="small" variant="outlined" label={`${filtered.length} visible`} sx={{ borderRadius: 1.5, fontWeight: 700 }} />
+    <Glass sx={{ mb: 1.5, px: { xs: 1.5, sm: 2 }, py: 1.6 }}>
+      <Stack direction={{ xs: 'column', md: 'row' }} spacing={1.25} alignItems={{ md: 'center' }}>
+        <TextField fullWidth size="small" placeholder="Registration, chassis, owner, make or type…" value={search} onChange={(e) => setSearch(e.target.value)} InputProps={{ startAdornment: <InputAdornment position="start"><SearchIcon fontSize="small" /></InputAdornment> }} sx={{ '& .MuiOutlinedInput-root': { borderRadius: 999 } }} />
+        <TextField select size="small" label="Status" value={status} onChange={(e) => setStatus(e.target.value)} sx={{ minWidth: 210, '& .MuiOutlinedInput-root': { borderRadius: 999 } }}><MenuItem value="">All statuses</MenuItem>{STATUSES.map((s) => <MenuItem key={s} value={s}>{pretty(s)}</MenuItem>)}</TextField>
+        <Chip size="small" variant="outlined" label={`${filtered.length} visible`} sx={{ borderRadius: 999, fontWeight: 700 }} />
       </Stack>
-    </CardContent></Card>
+    </Glass>
 
-    <Card sx={{ ...softCard, overflow: 'hidden' }}>
-      <CardContent sx={{ py: 1.75 }}><Stack direction="row" justifyContent="space-between" alignItems="center"><Box><Typography fontWeight={950}>Trailer asset list</Typography><Typography variant="caption" color="text.secondary">Ownership, chassis and operational state in one register.</Typography></Box><Chip size="small" label={`${filtered.length} trailers`} sx={{ borderRadius: 2, fontWeight: 700, bgcolor: (t) => alpha(t.palette.secondary.main, 0.15), color: 'secondary.main' }} /></Stack></CardContent>
+    <Glass sx={{ overflow: 'hidden' }}>
+      <Box sx={{ px: 2, py: 1.75 }}><Stack direction="row" justifyContent="space-between" alignItems="center"><Box><Typography fontWeight={700}>Trailer asset list</Typography><Typography variant="caption" color="text.secondary">Ownership, chassis and operational state in one register.</Typography></Box><Chip size="small" label={`${filtered.length} trailers`} sx={{ borderRadius: 999, fontWeight: 700 }} /></Stack></Box>
       <Divider />
       <Box sx={{ height: 610 }}><DataGrid rows={filtered} columns={columns} loading={loading} getRowId={(r) => r.id} disableRowSelectionOnClick rowHeight={70} columnHeaderHeight={52} pageSizeOptions={[25, 50, 100]} initialState={{ pagination: { paginationModel: { pageSize: 25 } } }}
         sx={{
@@ -180,7 +162,8 @@ export default function Trailers() {
             py: 0.75,
           },
         }} /></Box>
-    </Card>
+    </Glass>
+    </Deck>
 
     <Dialog open={dialog} onClose={() => setDialog(false)} maxWidth="md" fullWidth PaperProps={{ sx: { borderRadius: 4 } }}>
       <DialogTitle sx={{ fontWeight: 900 }}>{editingId ? `Edit ${form.registrationNumber}` : 'Add Trailer'}</DialogTitle>

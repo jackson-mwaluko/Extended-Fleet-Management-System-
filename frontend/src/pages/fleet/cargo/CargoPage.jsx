@@ -137,7 +137,7 @@ export default function CargoPage() {
 
   return (
     <Box sx={pageSx}>
-      <PageHero title={meta.title} subtitle={meta.subtitle} icon={LocalShippingIcon} />
+      {pathname !== '/fleet/cargo' && <PageHero title={meta.title} subtitle={meta.subtitle} icon={LocalShippingIcon} />}
       {pathname.startsWith('/fleet/cargo/reports') ? <View pathname={pathname} /> : <View />}
     </Box>
   );

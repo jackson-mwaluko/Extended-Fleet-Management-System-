@@ -9,10 +9,10 @@ import CalendarMonthIcon from '@mui/icons-material/CalendarMonthOutlined';
 import SummarizeIcon from '@mui/icons-material/SummarizeOutlined';
 import { api } from '../../api/client.js';
 import { SearchableTruckSelect } from '../../components/fleet/SearchableTruckSelect.jsx';
-import { StatCard } from '../../components/common/ui.jsx';
 import { useToast } from '../../context/ToastContext.jsx';
 import { blobErrorMessage, downloadBlob } from '../../utils/downloadBlob.js';
-import { pageSx, PageHero, softCard } from './_ui.jsx';
+import { pageSx, softCard } from './_ui.jsx';
+import { Deck, Hero, Stat, StatusPill } from '../../components/dashboard/commandUi.jsx';
 import { useAuth } from '../../context/AuthContext.jsx';
 
 const reports = [
@@ -85,14 +85,21 @@ export default function FleetReports() {
 
   return (
     <Box sx={pageSx}>
-      <PageHero title={isTc ? "Fleet Reports · My Trucks" : "Fleet Reports"} icon={SummarizeIcon} subtitle={isTc ? "Standard branded PDF, Word and Excel reports. Every export is restricted to trucks currently under your operational responsibility." : undefined} />
+      <Deck label="Fleet reports">
+      <Hero
+        compact
+        kicker="Fleet"
+        title={isTc ? 'Fleet Reports · My Trucks' : 'Fleet Reports'}
+        lede={isTc ? 'Standard branded PDF, Word and Excel reports. Every export is restricted to trucks currently under your operational responsibility.' : 'Standard branded PDF, Word and Excel reports for the fleet.'}
+        status={<StatusPill label="Ready" tone="info" />}
+      />
 
-      <Grid container spacing={2} sx={{ mb: 2.5 }}>
-        <Grid item xs={6} md={3}><StatCard label="Reports" value={stats.total} icon={SummarizeIcon} color="primary" /></Grid>
-        <Grid item xs={6} md={3}><StatCard label="Period-based" value={stats.period} icon={CalendarMonthIcon} color="info" /></Grid>
-        <Grid item xs={6} md={3}><StatCard label="Compliance" value={stats.compliance} icon={AssessmentIcon} color="warning" /></Grid>
-        <Grid item xs={6} md={3}><StatCard label="Groups" value={stats.groups} icon={AssessmentIcon} color="secondary" /></Grid>
-      </Grid>
+      <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr 1fr', lg: 'repeat(4, minmax(0, 1fr))' }, gap: 1.5, mb: 1.5 }}>
+        <Stat icon={SummarizeIcon} label="Reports" value={stats.total} tone="info" />
+        <Stat icon={CalendarMonthIcon} label="Period-based" value={stats.period} tone="info" />
+        <Stat icon={AssessmentIcon} label="Compliance" value={stats.compliance} tone="info" />
+        <Stat icon={AssessmentIcon} label="Groups" value={stats.groups} tone="info" />
+      </Box>
 
       {isTc && <Card sx={{ ...softCard, mb: 2, borderColor: (t) => alpha(t.palette.primary.main, .28) }}><CardContent sx={{ py: 1.4 }}><Typography fontWeight={900}>Transport Coordinator report scope</Typography><Typography variant="body2" color="text.secondary">These are the same standardized Fleet report formats used by management, but the backend automatically limits every report to your current trucks, accepted handover trucks and their linked safaris/drivers. Trucks handed out to another TC are excluded while the handover is active.</Typography></CardContent></Card>}
 
@@ -163,6 +170,7 @@ export default function FleetReports() {
           </Box>
         ))}
       </Stack>
+      </Deck>
     </Box>
   );
 }

@@ -13,6 +13,8 @@ import { api } from '../api/client.js';
 import { PageHeader, StatusChip } from '../components/common/ui.jsx';
 import { useAuth } from '../context/AuthContext.jsx';
 import { useToast } from '../context/ToastContext.jsx';
+import { pageSx } from './fleet/_ui.jsx';
+import { Deck, Hero, StatusPill } from '../components/dashboard/commandUi.jsx';
 
 /**
  * Drives a standard list + create + edit + delete experience for any CRUD module.
@@ -132,15 +134,35 @@ export default function ResourcePage({ config }) {
 
   const label = (row) => row?.name || row?.title || row?.sku || row?.email || 'this record';
 
+  const createButton = canEdit && hasForm ? (
+    config.command
+      ? <Button size="small" variant="contained" disableElevation startIcon={<AddIcon />} onClick={openCreate} sx={{ borderRadius: 999, textTransform: 'none', fontWeight: 700, height: 32 }}>{config.createLabel || 'New'}</Button>
+      : <Button variant="contained" startIcon={<AddIcon />} onClick={openCreate}>{config.createLabel || 'New'}</Button>
+  ) : null;
+
   return (
-    <Box>
+    <Box sx={config.command ? pageSx : undefined}>
+      {config.command ? (
+        <Deck label={config.title}>
+          <Hero
+            compact
+            kicker={config.kicker || 'Governance'}
+            title={config.title}
+            lede={config.subtitle}
+            status={!loading && <StatusPill label="Ready" tone="info" />}
+            refreshing={loading}
+            onRefresh={load}
+            refreshLabel={`Refresh ${config.title}`}
+            actions={createButton}
+          />
+        </Deck>
+      ) : (
       <PageHeader
         title={config.title}
         subtitle={config.subtitle}
-        action={canEdit && hasForm ? (
-          <Button variant="contained" startIcon={<AddIcon />} onClick={openCreate}>{config.createLabel || 'New'}</Button>
-        ) : null}
+        action={createButton}
       />
+      )}
 
       <Card sx={{ p: 2, mb: 2 }}>
         <TextField size="small" placeholder={`Search ${config.title.toLowerCase()}…`} value={search}

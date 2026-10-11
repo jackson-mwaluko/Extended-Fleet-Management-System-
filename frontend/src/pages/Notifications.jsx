@@ -16,6 +16,7 @@ import { EmptyState } from '../components/common/ui.jsx';
 import { useToast } from '../context/ToastContext.jsx';
 import { useI18n } from '../context/I18nContext.jsx';
 import { fleetDriverDynamicText, fleetDriverText } from '../i18n/fleetDriverCopy.js';
+import { Deck, Hero, StatusPill } from '../components/dashboard/commandUi.jsx';
 import {
   NOTIFICATION_CATEGORIES,
   NOTIFICATION_ICONS,
@@ -114,35 +115,25 @@ export default function Notifications() {
     </Stack>
   );
 
+  const quiet = unreadCount === 0;
+
   return (
-    <Box sx={{ '@keyframes fleetopsFadeUp': { from: { opacity: 0, transform: 'translateY(10px)' }, to: { opacity: 1, transform: 'none' } }, animation: 'fleetopsFadeUp .42s ease both' }}>
-      <Card sx={{
-        mb: 2.5, position: 'relative', overflow: 'hidden', borderRadius: 4, color: 'primary.contrastText',
-        background: (t) => `linear-gradient(125deg, ${t.palette.primary.main}, ${t.palette.primary.dark} 55%, ${t.palette.secondary.main})`,
-        boxShadow: (t) => `0 20px 45px -22px ${alpha(t.palette.primary.main, 0.75)}`,
-      }}>
-        <CardContent sx={{ px: { xs: 2, md: 2.75 }, py: { xs: 2, md: 2.25 } }}>
-          <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.5} alignItems={{ sm: 'center' }} justifyContent="space-between">
-            <Stack direction="row" spacing={1.5} alignItems="center">
-              <Box sx={{ width: 48, height: 48, borderRadius: 3, display: 'grid', placeItems: 'center', bgcolor: (t) => alpha(t.palette.common.white, 0.2) }}>
-                <NotificationsIcon />
-              </Box>
-              <Box>
-                <Typography variant="h5" fontWeight={950} lineHeight={1.1}>{L('Notifications')}</Typography>
-                <Typography variant="body2" sx={{ opacity: 0.88, mt: 0.25 }}>
-                  {unreadCount ? `${unreadCount} ${L('unread')}` : L("You're all caught up.")}
-                </Typography>
-              </Box>
-            </Stack>
-            {unreadCount > 0 && (
-              <Button variant="contained" disableElevation startIcon={<DoneAllIcon />} disabled={busy} onClick={markAll}
-                sx={{ borderRadius: 2.5, fontWeight: 800, bgcolor: 'common.white', color: 'primary.main', '&:hover': { bgcolor: (t) => alpha(t.palette.common.white, 0.9) } }}>
-                {L('Mark all read')}
-              </Button>
-            )}
-          </Stack>
-        </CardContent>
-      </Card>
+    <Box>
+      <Deck label={L('Notifications')}>
+      <Hero
+        compact
+        kicker="Workspace"
+        title={L('Notifications')}
+        lede={quiet ? L("You're all caught up.") : `${unreadCount} ${L('unread')}`}
+        status={<StatusPill label={quiet ? L('All clear') : L('Needs a look')} tone={quiet ? 'success' : 'warning'} pulse={!quiet} />}
+        onRefresh={load}
+        refreshLabel={L('Refresh notifications')}
+        actions={unreadCount > 0 ? (
+          <Button size="small" variant="contained" disableElevation startIcon={<DoneAllIcon />} disabled={busy} onClick={markAll} sx={{ borderRadius: 999, textTransform: 'none', fontWeight: 700, height: 32 }}>
+            {L('Mark all read')}
+          </Button>
+        ) : null}
+      />
 
       <Card sx={{ ...softCard, mb: 2, overflow: 'hidden' }}>
         <Box sx={{ px: { xs: 1, md: 1.5 }, pt: 1.25 }}>
@@ -258,6 +249,7 @@ export default function Notifications() {
           </List>
         )}
       </Card>
+      </Deck>
     </Box>
   );
 }

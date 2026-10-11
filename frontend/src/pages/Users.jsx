@@ -21,8 +21,8 @@ import ShieldIcon from '@mui/icons-material/AdminPanelSettingsOutlined';
 import CheckIcon from '@mui/icons-material/Check';
 import CloseIcon from '@mui/icons-material/Close';
 import { api } from '../api/client.js';
-import { PageHeader } from '../components/common/ui.jsx';
 import ImportExportBar from '../components/common/ImportExportBar.jsx';
+import { Deck, Hero, StatusPill } from '../components/dashboard/commandUi.jsx';
 import { useAuth } from '../context/AuthContext.jsx';
 import { useToast } from '../context/ToastContext.jsx';
 import { SearchableTruckSelect } from '../components/fleet/SearchableTruckSelect.jsx';
@@ -471,14 +471,23 @@ export default function Users() {
 
   const info = roleInfo(form.role);
 
+  const pill = { borderRadius: 999, textTransform: 'none', fontWeight: 700, height: 32 };
+
   return (
     <Box>
-      <PageHeader
+      <Deck label="Users & Roles">
+      <Hero
+        compact
+        kicker="Governance"
         title="Users & Roles"
-        subtitle="Create accounts and assign a role that defines exactly what each person can see and do."
-        action={
-          <Stack direction="row" spacing={1}>
-            <Button variant="outlined" startIcon={<ShieldIcon />} onClick={() => setPermsOpen(true)}>Roles & permissions</Button>
+        lede="Create accounts and assign a role that defines exactly what each person can see and do."
+        status={!loading && <StatusPill label="Ready" tone="info" />}
+        refreshing={loading}
+        onRefresh={load}
+        refreshLabel="Refresh users"
+        actions={(
+          <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
+            <Button size="small" variant="outlined" startIcon={<ShieldIcon />} onClick={() => setPermsOpen(true)} sx={pill}>Roles & permissions</Button>
             <ImportExportBar
               exportUrl={importExportConfig.exportUrl}
               templateUrl={importExportConfig.templateUrl}
@@ -491,13 +500,14 @@ export default function Users() {
               onImported={load}
             />
             {canManage && (
-              <Button variant="contained" startIcon={<AddIcon />} onClick={openCreate}>
+              <Button size="small" variant="contained" disableElevation startIcon={<AddIcon />} onClick={openCreate} sx={pill}>
                 {tab === 'reserve' ? 'Add reserve driver' : tab === 'drivers' ? 'Add driver' : 'Add user'}
               </Button>
             )}
           </Stack>
-        }
+        )}
       />
+      </Deck>
 
       {!canManage && (
         <Alert severity="info" sx={{ mb: 2 }}>

@@ -1,26 +1,24 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
-  Box, Button, Card, Dialog, DialogActions,
-  DialogContent, DialogTitle, Grid, IconButton, InputAdornment, MenuItem, Stack, TextField, Tooltip, Typography,
+  Box, Button, ButtonBase, Dialog, DialogActions,
+  DialogContent, DialogTitle, InputAdornment, MenuItem, Skeleton, Stack, TextField, Typography,
 } from '@mui/material';
-import { alpha } from '@mui/material/styles';
+import { alpha, useTheme } from '@mui/material/styles';
 import AssignmentIndIcon from '@mui/icons-material/AssignmentIndOutlined';
 import InboxIcon from '@mui/icons-material/MoveToInboxOutlined';
 import CrisisAlertIcon from '@mui/icons-material/CrisisAlertOutlined';
 import AccessTimeIcon from '@mui/icons-material/AccessTimeOutlined';
 import PlaylistAddCheckIcon from '@mui/icons-material/PlaylistAddCheckOutlined';
 import FactCheckIcon from '@mui/icons-material/FactCheckOutlined';
-import RefreshIcon from '@mui/icons-material/RefreshOutlined';
 import SearchIcon from '@mui/icons-material/SearchOutlined';
 import { api } from '../../api/client.js';
-import { EmptyState } from '../../components/common/ui.jsx';
 import { useToast } from '../../context/ToastContext.jsx';
 import { pretty } from '../fleet/_shared.js';
 import { cleanSheqIssueDescription, sheqCategoryShort, truncateSheqText } from '../../utils/sheqCaseDisplay.js';
-import {
-  SheqShell, SheqMiniCard, SheqQueueTabs, SheqDeskCaseList, SheqDeskCaseCard, sheqDialogTitleSx,
-} from './_ui.jsx';
+import { SheqDeskCaseCard } from './_ui.jsx';
+import { Deck, Glass, Hero, Stat, StatusPill } from '../../components/dashboard/commandUi.jsx';
+import { prefetchRoute } from '../../utils/prefetchRoute.js';
 
 function slaLabel(row) {
   if (!row.slaResolveBy) return 'No SLA';
@@ -41,11 +39,18 @@ function issueHeadline(row) {
   return category || 'SHEQ case';
 }
 
+function Hint({ children }) {
+  return <Typography sx={{ fontSize: 12, color: 'text.secondary' }} noWrap>{children}</Typography>;
+}
+
 export default function SheqDesk() {
+  const theme = useTheme();
   const navigate = useNavigate();
   const { toast } = useToast();
+  const loaded = useRef(false);
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
+  const [failed, setFailed] = useState(false);
   const [queue, setQueue] = useState('myCases');
   const [search, setSearch] = useState('');
   const [responding, setResponding] = useState(null);
@@ -53,10 +58,16 @@ export default function SheqDesk() {
 
   const load = useCallback(async () => {
     setLoading(true);
-    try { const { data: r } = await api.get('/sheq/desk'); setData(r.data); }
-    catch { setData(null); }
-    finally { setLoading(false); }
-  }, []);
+    try {
+      const { data: r } = await api.get('/sheq/desk', { _silent: true });
+      setData(r.data);
+      setFailed(false);
+      loaded.current = true;
+    } catch (e) {
+      if (loaded.current) toast.error(e.response?.data?.message || 'Could not refresh the desk');
+      else setFailed(true);
+    } finally { setLoading(false); }
+  }, [toast]);
   useEffect(() => { load(); }, [load]);
 
   const queueRows = useMemo(() => data?.[queue] || [], [data, queue]);
@@ -78,12 +89,15 @@ export default function SheqDesk() {
     ].filter(Boolean).join(' ').toLowerCase().includes(q));
   }, [queueRows, search]);
   const counts = data?.counts || {};
+  const pressure = Number(counts.unassigned || 0) + Number(counts.critical || 0) + Number(counts.overdue || 0);
+  const calm = Boolean(data) && pressure === 0;
+  const live = (value, tone) => (Number(value) > 0 ? tone : 'info');
 
   const queueTabs = [
-    { key: 'myCases', label: 'My Desk', count: counts.myCases },
+    { key: 'myCases', label: 'My desk', count: counts.myCases },
     { key: 'unassigned', label: 'Unassigned', count: counts.unassigned },
-    { key: 'critical', label: 'High Priority', count: counts.critical },
-    { key: 'overdue', label: 'SLA Overdue', count: counts.overdue },
+    { key: 'critical', label: 'High priority', count: counts.critical },
+    { key: 'overdue', label: 'SLA overdue', count: counts.overdue },
   ];
 
   const take = async (row) => {
@@ -113,27 +127,75 @@ export default function SheqDesk() {
   };
 
   return (
-    <SheqShell
-      icon={FactCheckIcon}
-      title="My SHEQ Desk"
-      action={<Button variant="contained" onClick={() => navigate('/report')}>Report Issue</Button>}
-    >
-      <Grid container spacing={1.25} sx={{ mb: 2 }}>
-        <Grid item xs={6} sm={4} md={2}><SheqMiniCard label="My Desk" value={counts.myCases || 0} icon={AssignmentIndIcon} color="primary" selected={queue === 'myCases'} onClick={() => setQueue('myCases')} /></Grid>
-        <Grid item xs={6} sm={4} md={2}><SheqMiniCard label="Unassigned" value={counts.unassigned || 0} icon={InboxIcon} color={counts.unassigned ? 'warning' : 'info'} selected={queue === 'unassigned'} onClick={() => setQueue('unassigned')} /></Grid>
-        <Grid item xs={6} sm={4} md={2}><SheqMiniCard label="High Priority" value={counts.critical || 0} icon={CrisisAlertIcon} color="error" selected={queue === 'critical'} onClick={() => setQueue('critical')} /></Grid>
-        <Grid item xs={6} sm={4} md={2}><SheqMiniCard label="SLA Overdue" value={counts.overdue || 0} icon={AccessTimeIcon} color="warning" selected={queue === 'overdue'} onClick={() => setQueue('overdue')} /></Grid>
-        <Grid item xs={6} sm={4} md={2}><SheqMiniCard label="My CAPA" value={counts.myActions || 0} icon={PlaylistAddCheckIcon} color="secondary" sub={`${counts.overdueActions || 0} overdue`} alert={!!counts.overdueActions} onClick={() => navigate('/sheq/actions')} /></Grid>
-        <Grid item xs={6} sm={4} md={2}><SheqMiniCard label="Inspections Due" value={counts.inspectionsDue || 0} icon={FactCheckIcon} color="success" sub={`${counts.overdueInspections || 0} overdue`} alert={!!counts.overdueInspections} onClick={() => navigate('/sheq/inspections')} /></Grid>
-      </Grid>
+    <Deck label="SHEQ desk">
+      <Hero
+        kicker="SHEQ"
+        title="My desk"
+        lede={data
+          ? (calm ? 'No unassigned, high-priority or overdue cases.' : 'Something on the desk needs a response.')
+          : 'Cases assigned to you, and the ones still waiting.'}
+        status={data && <StatusPill label={calm ? 'Desk is clear' : 'Needs a look'} tone={calm ? 'success' : 'warning'} pulse={!calm} />}
+        refreshing={loading}
+        onRefresh={load}
+        refreshLabel="Refresh SHEQ desk"
+        links={[{ label: 'Report issue', onClick: () => navigate('/report'), onPointerEnter: () => prefetchRoute('/report') }]}
+      />
 
-      <Card sx={{ overflow: 'hidden', borderRadius: '18px !important', border: '1px solid', borderColor: (t) => alpha(t.palette.divider, 0.9), boxShadow: (t) => `0 14px 38px -28px ${alpha(t.palette.common.black, 0.38)} !important` }}>
-        <SheqQueueTabs
-          tabs={queueTabs}
-          value={queue}
-          onChange={setQueue}
-          action={(
-            <Stack direction="row" spacing={0.75} alignItems="center">
+      {failed && !data ? (
+        <Glass sx={{ py: 6, textAlign: 'center' }}>
+          <Typography sx={{ fontWeight: 700, mb: 1.5 }}>Could not load the SHEQ desk.</Typography>
+          <Button variant="contained" disableElevation onClick={load} sx={{ borderRadius: 999, textTransform: 'none', fontWeight: 700 }}>Try again</Button>
+        </Glass>
+      ) : !data ? (
+        <Stack spacing={1.75}>
+          <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr 1fr', lg: 'repeat(6, 1fr)' }, gap: 1.75 }}>
+            {[0, 1, 2, 3, 4, 5].map((key) => <Skeleton key={key} variant="rounded" height={132} sx={{ borderRadius: '22px' }} />)}
+          </Box>
+          <Skeleton variant="rounded" height={280} sx={{ borderRadius: '22px' }} />
+        </Stack>
+      ) : (
+        <Stack spacing={2}>
+          <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr 1fr', md: 'repeat(3, minmax(0, 1fr))', xl: 'repeat(6, minmax(0, 1fr))' }, gap: 1.75 }}>
+            <Stat icon={AssignmentIndIcon} tone="info" selected={queue === 'myCases'} label="My desk" value={counts.myCases || 0} onClick={() => setQueue('myCases')} detail={<Hint>Assigned to you</Hint>} />
+            <Stat icon={InboxIcon} tone={live(counts.unassigned, 'warning')} selected={queue === 'unassigned'} label="Unassigned" value={counts.unassigned || 0} onClick={() => setQueue('unassigned')} detail={<Hint>Waiting for an owner</Hint>} />
+            <Stat icon={CrisisAlertIcon} tone={live(counts.critical, 'error')} selected={queue === 'critical'} label="High priority" value={counts.critical || 0} onClick={() => setQueue('critical')} detail={<Hint>Critical and serious</Hint>} />
+            <Stat icon={AccessTimeIcon} tone={live(counts.overdue, 'warning')} selected={queue === 'overdue'} label="SLA overdue" value={counts.overdue || 0} onClick={() => setQueue('overdue')} detail={<Hint>Past the resolve time</Hint>} />
+            <Stat icon={PlaylistAddCheckIcon} tone={live(counts.overdueActions, 'warning')} label="My CAPA" value={counts.myActions || 0} onClick={() => navigate('/sheq/actions')} detail={<Hint>{counts.overdueActions || 0} overdue</Hint>} />
+            <Stat icon={FactCheckIcon} tone={live(counts.overdueInspections, 'warning')} label="Inspections due" value={counts.inspectionsDue || 0} onClick={() => navigate('/sheq/inspections')} detail={<Hint>{counts.overdueInspections || 0} overdue</Hint>} />
+          </Box>
+
+          <Glass>
+            <Stack direction={{ xs: 'column', md: 'row' }} spacing={1.25} alignItems={{ md: 'center' }} justifyContent="space-between" sx={{ px: { xs: 1.5, sm: 2 }, pt: 1.75, pb: 1.25, gap: 1.25 }}>
+              <Stack direction="row" spacing={0.75} sx={{ overflowX: 'auto', scrollbarWidth: 'none', '&::-webkit-scrollbar': { display: 'none' } }}>
+                {queueTabs.map((tab) => {
+                  const active = queue === tab.key;
+                  const hot = Number(tab.count) > 0 && tab.key !== 'myCases';
+                  return (
+                    <ButtonBase
+                      key={tab.key}
+                      onClick={() => setQueue(tab.key)}
+                      sx={{
+                        flexShrink: 0, height: 34, px: 1.35, gap: 0.7, borderRadius: 999,
+                        fontSize: 12.5, fontWeight: 700,
+                        color: active ? 'primary.main' : 'text.secondary',
+                        bgcolor: active ? alpha(theme.palette.primary.main, theme.palette.mode === 'dark' ? 0.2 : 0.1) : 'transparent',
+                        '&:hover': { bgcolor: alpha(theme.palette.primary.main, 0.08) },
+                      }}
+                    >
+                      {tab.label}
+                      <Box component="span" sx={{
+                        minWidth: 18, height: 18, px: 0.6, borderRadius: 999, display: 'grid', placeItems: 'center',
+                        fontSize: 11, fontWeight: 700, fontVariantNumeric: 'tabular-nums',
+                        color: hot && !active ? 'warning.main' : 'inherit',
+                        bgcolor: alpha(theme.palette.text.primary, active ? 0.06 : 0.05),
+                      }}
+                      >
+                        {tab.count || 0}
+                      </Box>
+                    </ButtonBase>
+                  );
+                })}
+              </Stack>
               <TextField
                 size="small"
                 value={search}
@@ -141,58 +203,57 @@ export default function SheqDesk() {
                 placeholder="Search cases…"
                 inputProps={{ 'aria-label': 'Search SHEQ cases' }}
                 InputProps={{ startAdornment: <InputAdornment position="start"><SearchIcon sx={{ fontSize: 18 }} /></InputAdornment> }}
-                sx={{ width: { xs: 180, sm: 245 }, '& .MuiOutlinedInput-root': { height: 36, borderRadius: '10px' } }}
+                sx={{ width: { xs: '100%', md: 260 }, '& .MuiOutlinedInput-root': { height: 38, borderRadius: 999 } }}
               />
-              <Tooltip title="Refresh queue">
-                <IconButton aria-label="Refresh queue" size="small" onClick={load} sx={{ width: 36, height: 36, borderRadius: '10px', border: '1px solid', borderColor: 'divider' }}>
-                  <RefreshIcon sx={{ fontSize: 18 }} />
-                </IconButton>
-              </Tooltip>
             </Stack>
-          )}
-        />
-        {!loading && !rows.length ? (
-          <Box sx={{ p: 3 }}><EmptyState title={search.trim() ? 'No matching cases' : 'Desk is clear'} subtitle={search.trim() ? `No cases match “${search.trim()}” in this queue.` : 'No cases in this queue right now.'} /></Box>
-        ) : (
-          <SheqDeskCaseList
-            rows={rows}
-            emptyMessage="No cases currently match this queue."
-            renderCard={(r) => {
-              const category = sheqCategoryShort(r) || pretty(r.categoryCode || r.serviceArea);
-              const headline = issueHeadline(r);
-              const summaryRaw = truncateSheqText(cleanSheqIssueDescription(r.description), 100);
-              const summary = summaryRaw && summaryRaw.toLowerCase() !== headline.toLowerCase() && summaryRaw.toLowerCase() !== category.toLowerCase()
-                ? summaryRaw
-                : '';
-              return (
-                <SheqDeskCaseCard
-                  key={r.id}
-                  reportNumber={r.reportNumber}
-                  createdAt={new Date(r.createdAt).toLocaleDateString()}
-                  source={r.relatedIncidentType ? pretty(r.relatedIncidentType) : pretty(r.serviceArea)}
-                  headline={headline}
-                  category={category}
-                  truck={r.fleetContext?.vehicle?.registrationNumber}
-                  trailer={r.fleetContext?.trailer?.registrationNumber}
-                  summary={summary}
-                  status={r.status}
-                  severity={r.severity}
-                  slaText={slaLabel(r)}
-                  overdue={isSlaOverdue(r)}
-                  showTake={!r.assignedToId}
-                  accent={rowAccent(r)}
-                  onOpen={() => navigate(`/sheq/cases/${r.id}`)}
-                  onTake={() => take(r)}
-                  onRespond={() => openRespond(r)}
-                />
-              );
-            }}
-          />
-        )}
-      </Card>
 
-      <Dialog open={!!responding} onClose={() => setResponding(null)} fullWidth maxWidth="sm" PaperProps={{ sx: { borderRadius: 3 } }}>
-        <DialogTitle sx={sheqDialogTitleSx}>Respond to {responding?.reportNumber}</DialogTitle>
+            {!rows.length ? (
+              <Box sx={{ px: 3, py: 7, textAlign: 'center' }}>
+                <Typography sx={{ fontWeight: 700, letterSpacing: '-0.02em' }}>{search.trim() ? 'No matching cases' : 'Desk is clear'}</Typography>
+                <Typography sx={{ mt: 0.6, fontSize: 13.5, color: 'text.secondary' }}>
+                  {search.trim() ? `No cases match “${search.trim()}” in this queue.` : 'No cases in this queue right now.'}
+                </Typography>
+              </Box>
+            ) : (
+              <Stack spacing={1.15} sx={{ p: { xs: 1.25, sm: 1.75 }, pt: 0.5, maxHeight: 640, overflow: 'auto' }}>
+                {rows.map((r) => {
+                  const category = sheqCategoryShort(r) || pretty(r.categoryCode || r.serviceArea);
+                  const headline = issueHeadline(r);
+                  const summaryRaw = truncateSheqText(cleanSheqIssueDescription(r.description), 100);
+                  const summary = summaryRaw && summaryRaw.toLowerCase() !== headline.toLowerCase() && summaryRaw.toLowerCase() !== category.toLowerCase()
+                    ? summaryRaw
+                    : '';
+                  return (
+                    <SheqDeskCaseCard
+                      key={r.id}
+                      reportNumber={r.reportNumber}
+                      createdAt={new Date(r.createdAt).toLocaleDateString()}
+                      source={r.relatedIncidentType ? pretty(r.relatedIncidentType) : pretty(r.serviceArea)}
+                      headline={headline}
+                      category={category}
+                      truck={r.fleetContext?.vehicle?.registrationNumber}
+                      trailer={r.fleetContext?.trailer?.registrationNumber}
+                      summary={summary}
+                      status={r.status}
+                      severity={r.severity}
+                      slaText={slaLabel(r)}
+                      overdue={isSlaOverdue(r)}
+                      showTake={!r.assignedToId}
+                      accent={rowAccent(r)}
+                      onOpen={() => navigate(`/sheq/cases/${r.id}`)}
+                      onTake={() => take(r)}
+                      onRespond={() => openRespond(r)}
+                    />
+                  );
+                })}
+              </Stack>
+            )}
+          </Glass>
+        </Stack>
+      )}
+
+      <Dialog open={!!responding} onClose={() => setResponding(null)} fullWidth maxWidth="sm" PaperProps={{ sx: { borderRadius: '22px' } }}>
+        <DialogTitle sx={{ fontWeight: 700, letterSpacing: '-0.02em' }}>Respond to {responding?.reportNumber}</DialogTitle>
         <DialogContent dividers><Stack spacing={2} sx={{ pt: 0.5 }}>
           <TextField select label="Response type" size="small" value={response.type} onChange={(e) => setResponse({ ...response, type: e.target.value })}>
             {['ACKNOWLEDGEMENT', 'PUBLIC_RESPONSE', 'IMMEDIATE_ACTION', 'REQUEST_INFORMATION', 'FIELD_UPDATE', 'INTERNAL_NOTE', 'MANAGEMENT_DIRECTION', 'RESOLUTION_NOTE'].map((v) => <MenuItem key={v} value={v}>{pretty(v)}</MenuItem>)}
@@ -205,8 +266,11 @@ export default function SheqDesk() {
           </TextField>
           <TextField multiline minRows={4} label="Response / action taken" value={response.body} onChange={(e) => setResponse({ ...response, body: e.target.value })} />
         </Stack></DialogContent>
-        <DialogActions sx={{ px: 2.5, py: 1.5 }}><Button onClick={() => setResponding(null)}>Cancel</Button><Button variant="contained" disabled={!response.body.trim()} onClick={submitResponse}>Save Response</Button></DialogActions>
+        <DialogActions sx={{ px: 2.5, py: 1.5 }}>
+          <Button onClick={() => setResponding(null)} sx={{ textTransform: 'none', fontWeight: 700 }}>Cancel</Button>
+          <Button variant="contained" disableElevation disabled={!response.body.trim()} onClick={submitResponse} sx={{ borderRadius: 999, textTransform: 'none', fontWeight: 700 }}>Save response</Button>
+        </DialogActions>
       </Dialog>
-    </SheqShell>
+    </Deck>
   );
 }

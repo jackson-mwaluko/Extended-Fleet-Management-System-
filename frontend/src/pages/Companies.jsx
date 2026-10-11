@@ -17,7 +17,8 @@ import ViewListIcon from '@mui/icons-material/ViewListOutlined';
 import PeopleIcon from '@mui/icons-material/PeopleAltOutlined';
 import DevicesIcon from '@mui/icons-material/DevicesOutlined';
 import { api } from '../api/client.js';
-import { PageHeader, EmptyState } from '../components/common/ui.jsx';
+import { EmptyState } from '../components/common/ui.jsx';
+import { Deck, Hero, StatusPill } from '../components/dashboard/commandUi.jsx';
 import { companySvg } from '../assets/categoryIcons.js';
 import { useToast } from '../context/ToastContext.jsx';
 import { useAuth } from '../context/AuthContext.jsx';
@@ -158,13 +159,20 @@ export default function Companies() {
 
   return (
     <Box>
-      <PageHeader
+      <Deck label="Companies">
+      <Hero
+        compact
+        kicker="Governance"
         title="Companies"
-        subtitle={tab === 'history'
+        lede={tab === 'history'
           ? 'Companies removed from the system are kept here. Restore any time — linked users and assets are reconnected automatically.'
           : 'The group companies. Assets and staff are tagged to a company; the public asset page shows the company logo and name.'}
-        action={
-          <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
+        status={!loading && <StatusPill label="Ready" tone="info" />}
+        refreshing={loading}
+        onRefresh={load}
+        refreshLabel="Refresh companies"
+        actions={(
+          <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap alignItems="center">
             {canManage && (
               <ToggleButtonGroup size="small" exclusive value={tab} onChange={(_e, v) => v && setTab(v)}>
                 <ToggleButton value="active">Active</ToggleButton>
@@ -175,10 +183,11 @@ export default function Companies() {
               <ToggleButton value="cards"><ViewModuleIcon fontSize="small" /></ToggleButton>
               <ToggleButton value="table"><ViewListIcon fontSize="small" /></ToggleButton>
             </ToggleButtonGroup>
-            {canManage && tab === 'active' && <Button variant="contained" startIcon={<AddIcon />} onClick={openCreate}>New Company</Button>}
+            {canManage && tab === 'active' && <Button size="small" variant="contained" disableElevation startIcon={<AddIcon />} onClick={openCreate} sx={{ borderRadius: 999, textTransform: 'none', fontWeight: 700, height: 32 }}>New Company</Button>}
           </Stack>
-        }
+        )}
       />
+      </Deck>
 
       {view === 'cards' ? (
         loading ? (

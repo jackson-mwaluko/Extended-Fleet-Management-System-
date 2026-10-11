@@ -23,16 +23,10 @@ import { useToast } from '../../context/ToastContext.jsx';
 import { useFleetPermissions } from '../../utils/fleetPermissions.js';
 import { useI18n } from '../../context/I18nContext.jsx';
 import { pretty, TRIP_STATUSES } from './_shared.js';
-import { pageSx, PageHero } from './_ui.jsx';
+import { pageSx } from './_ui.jsx';
+import { Deck, Glass, Hero, StatusPill } from '../../components/dashboard/commandUi.jsx';
 import TripRouteOverview from './TripRouteOverview.jsx';
 
-const softCard = {
-  borderRadius: 4,
-  border: '1px solid',
-  borderColor: (t) => alpha(t.palette.divider, 0.7),
-  boxShadow: (t) => `0 12px 30px -18px ${alpha(t.palette.common.black, 0.35)}`,
-  backgroundImage: 'none',
-};
 const btnSx = { borderRadius: 2, textTransform: 'none', fontWeight: 700 };
 const heroGradient = (t) => `linear-gradient(125deg, ${t.palette.primary.main}, ${t.palette.primary.dark} 55%, ${t.palette.secondary.main})`;
 
@@ -142,6 +136,7 @@ export default function Trips() {
   };
 
   const save = async () => {
+    if (!form.clientId) return toast.error('Select a client before creating a trip');
     if (!selectedVehicle) return toast.error('Select a truck');
     if (!selectedVehicle.ready) return toast.error(selectedVehicle.blockers?.[0] || 'This truck is not ready for dispatch');
     if (complianceGate && !complianceGate.eligible) return toast.error(complianceGate.blockers?.[0]?.reason || 'This truck/trailer is not operationally ready');
@@ -215,13 +210,24 @@ export default function Trips() {
   };
 
 
+  const tripCount = overview?.summary?.tripCount || 0;
+  const quiet = !loading && tripCount === 0;
+  const pillBtn = { borderRadius: 999, textTransform: 'none', fontWeight: 700, height: 32 };
+
   return (
     <Box sx={pageSx}>
-      <PageHero
-        title="Routes & Dispatch"
-        subtitle="Live truck movements, clients, allocated fuel and journey stops ? organised by route."
-        action={(
-          <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1}>
+      <Deck label="Trips">
+      <Hero
+        compact
+        kicker="Fleet"
+        title="Trips"
+        lede={quiet ? 'No trucks are out on an active trip.' : 'Live truck movements, clients, allocated fuel and journey stops, organised by route.'}
+        status={<StatusPill label={quiet ? 'All clear' : 'Needs a look'} tone={quiet ? 'success' : 'warning'} pulse={!quiet} />}
+        refreshing={loading}
+        onRefresh={load}
+        refreshLabel="Refresh trips"
+        actions={(
+          <Stack direction="row" spacing={0.75} useFlexGap flexWrap="wrap">
             {can('fleet.data.import') && (
               <FleetBulkImport
                 buttonLabel="Bulk import trips"
@@ -237,22 +243,22 @@ export default function Trips() {
                 onDone={load}
               />
             )}
-            {can('fleet.trip.create') && <Button variant="contained" disableElevation startIcon={<AddIcon />} onClick={openCreate} sx={{ borderRadius: 3, fontWeight: 800, textTransform: 'none' }}>New Trip</Button>}
+            {can('fleet.trip.create') && <Button size="small" variant="contained" disableElevation startIcon={<AddIcon />} onClick={openCreate} sx={pillBtn}>New trip</Button>}
           </Stack>
         )}
       />
 
-      <Card sx={{ ...softCard, p: 2, mb: 2 }}>
-        <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2}>
-          <TextField size="small" label="Search routes, trucks or clients" value={searchInput} onChange={(e) => setSearchInput(e.target.value)} sx={{ flex: 1 }} />
-          <TextField select size="small" label="Filter by trip status" value={status} onChange={(e) => setStatus(e.target.value)} sx={{ minWidth: 220 }}>
+      <Glass sx={{ mb: 1.5, px: { xs: 1.5, sm: 2 }, py: 1.6 }}>
+        <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.25}>
+          <TextField size="small" placeholder="Search routes, trucks or clients" value={searchInput} onChange={(e) => setSearchInput(e.target.value)} sx={{ flex: 1, '& .MuiOutlinedInput-root': { borderRadius: 999 } }} />
+          <TextField select size="small" label="Trip status" value={status} onChange={(e) => setStatus(e.target.value)} sx={{ minWidth: 200, '& .MuiOutlinedInput-root': { borderRadius: 999 } }}>
             <MenuItem value="">All active trips</MenuItem>
             {[...new Set([...TRIP_STATUSES, 'ALLOCATED', 'OFFLOADED'])].filter((s) => !['COMPLETED', 'CLOSED', 'CANCELLED'].includes(s)).map((s) => <MenuItem key={s} value={s}>{pretty(s)}</MenuItem>)}
           </TextField>
-          <Button onClick={load} disabled={loading}>Refresh</Button>
         </Stack>
-      </Card>
+      </Glass>
       <TripRouteOverview data={overview} loading={loading} onOpenTrip={openDetail} canManageRoutes={can('fleet.route.manage')} />
+      </Deck>
 
       {/* Create trip */}
       <Dialog open={dialog} onClose={() => !saving && setDialog(false)} maxWidth="md" fullWidth PaperProps={{ sx: { borderRadius: 4, backgroundImage: 'none' } }}>
@@ -309,7 +315,8 @@ export default function Trips() {
 
             <Divider />
             <Grid container spacing={2}>
-              <Grid item xs={12} sm={6}><TextField select fullWidth size="small" label="Client" value={form.clientId} onChange={(e) => setForm((f) => ({ ...f, clientId: e.target.value }))}><MenuItem value="">No client selected</MenuItem>{lookups.clients.map((client) => <MenuItem key={client.id} value={client.id}>{client.name}{client.code ? ` · ${client.code}` : ''}</MenuItem>)}</TextField></Grid>
+              <Grid item xs={12} sm={6}><TextField select required fullWidth size="small" label="Client" value={form.clientId} onChange={(e) => setForm((f) => ({ ...f, clientId: e.target.value }))} helperText="Every trip must belong to a client.">{lookups.clients.map((client) => <MenuItem key={client.id} value={client.id}>{client.name}{client.code ? ` · ${client.code}` : ''}</MenuItem>)}</TextField></Grid>
+              {lookups.clients.length === 0 && <Grid item xs={12}><Alert severity="warning" action={<Button color="inherit" size="small" href="/fleet/clients">Add a client</Button>}>No clients are registered yet. Add one before creating a trip.</Alert></Grid>}
               <Grid item xs={12} sm={6}><TextField select fullWidth size="small" label="Configured route" value={form.routeId} onChange={(e) => {
                 const routeId = e.target.value;
                 const route = lookups.routes.find((item) => item.id === routeId);
@@ -335,7 +342,7 @@ export default function Trips() {
             </Grid>
           </Stack>
         </DialogContent>
-        <DialogActions sx={{ px: 3, py: 2 }}><Button onClick={() => setDialog(false)} sx={btnSx}>Cancel</Button><Button variant="contained" disableElevation disabled={saving || complianceGateLoading || !selectedVehicle?.ready || complianceGate?.eligible === false} onClick={save} sx={{ borderRadius: 3, textTransform: 'none', fontWeight: 800 }}>{saving ? 'Creating…' : 'Create trip'}</Button></DialogActions>
+        <DialogActions sx={{ px: 3, py: 2 }}><Button onClick={() => setDialog(false)} sx={btnSx}>Cancel</Button><Button variant="contained" disableElevation disabled={saving || !form.clientId || complianceGateLoading || !selectedVehicle?.ready || complianceGate?.eligible === false} onClick={save} sx={{ borderRadius: 3, textTransform: 'none', fontWeight: 800 }}>{saving ? 'Creating…' : 'Create trip'}</Button></DialogActions>
       </Dialog>
 
       {/* Trip detail */}
