@@ -123,7 +123,7 @@ export default function Trailers() {
       onRefresh={load}
       refreshLabel="Refresh trailers"
       actions={<Stack direction="row" spacing={0.75} useFlexGap flexWrap="wrap">
-        {can('fleet.data.import') && <FleetBulkImport buttonLabel="Bulk add trailers" title="Bulk add trailers" description="Import trailers using registration number as the primary key." templateUrl="/fleet/import/trailers/template" importUrl="/fleet/import/trailers" helpLines={['Re-importing the same registration updates it.', 'Include owner and chassis number for complete records.']} onDone={load} />}
+        {can('fleet.data.import') && <FleetBulkImport buttonLabel="Bulk add trailers" title="Bulk add trailers" description="Import trailers using registration number as the primary key." templateUrl="/fleet/import/trailers/template" previewUrl="/fleet/import/trailers/preview" importUrl="/fleet/import/trailers" helpLines={['Re-importing the same registration updates it.', 'Review any changes to existing trailer details before confirming the import.']} onDone={load} />}
         {can('fleet.trailer.create') && <Button size="small" variant="contained" disableElevation startIcon={<AddIcon />} onClick={openCreate} sx={{ borderRadius: 999, textTransform: 'none', fontWeight: 700, height: 32 }}>Add trailer</Button>}
       </Stack>}
     />

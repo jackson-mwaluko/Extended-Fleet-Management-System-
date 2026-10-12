@@ -11,6 +11,7 @@ import CheckCircleIcon from '@mui/icons-material/CheckCircleOutline';
 import { api, baseURL, getAccessToken, getActingCompany, requestRefresh, setAccessToken } from '../../api/client.js';
 import { useToast } from '../../context/ToastContext.jsx';
 import { buildBulkImportSelection, isBulkImportRowSelectable } from '../../utils/bulkImport.js';
+import BulkImportChangeConfirmDialog from './BulkImportChangeConfirmDialog.jsx';
 
 const DEFAULT_STATUS_META = {
   ready: { label: 'Ready', color: 'success' },
@@ -165,6 +166,7 @@ export default function FleetBulkImport({
   const [parseErrors, setParseErrors] = useState([]);
   const [summary, setSummary] = useState(null);
   const [included, setIncluded] = useState({});
+  const [confirmOpen, setConfirmOpen] = useState(false);
 
   // Large imports can run for minutes — warn before an accidental tab close.
   useEffect(() => {
@@ -229,6 +231,7 @@ export default function FleetBulkImport({
     setIncluded(next);
   };
   const selectedCount = preview.filter((p) => included[p.row]).length;
+  const confirmationRows = preview.filter((p) => included[p.row] && p.requiresConfirmation);
 
   const runImport = () => {
     if (!file) return;
@@ -236,8 +239,13 @@ export default function FleetBulkImport({
     doCommit(file, excludeRows);
   };
 
-  const openDialog = () => { setResult(null); setStep('upload'); setFile(null); setPreview([]); setParseErrors([]); setSummary(null); setIncluded({}); setOpen(true); };
-  const closeDialog = () => { setOpen(false); setStep('upload'); setFile(null); setPreview([]); setParseErrors([]); setSummary(null); setIncluded({}); };
+  const requestImport = () => {
+    if (confirmationRows.length) setConfirmOpen(true);
+    else runImport();
+  };
+
+  const openDialog = () => { setResult(null); setStep('upload'); setFile(null); setPreview([]); setParseErrors([]); setSummary(null); setIncluded({}); setConfirmOpen(false); setOpen(true); };
+  const closeDialog = () => { setOpen(false); setStep('upload'); setFile(null); setPreview([]); setParseErrors([]); setSummary(null); setIncluded({}); setConfirmOpen(false); };
 
   const trigger = variant === 'card'
     ? (
@@ -413,7 +421,7 @@ export default function FleetBulkImport({
           {step === 'preview' && (
             <>
               <Button onClick={() => setStep('upload')} disabled={busy}>Back</Button>
-              <Button variant="contained" color={color} disabled={busy || !selectedCount} onClick={runImport}>
+              <Button variant="contained" color={color} disabled={busy || !selectedCount} onClick={requestImport}>
                 Import {selectedCount} row{selectedCount === 1 ? '' : 's'}
               </Button>
             </>
@@ -421,6 +429,13 @@ export default function FleetBulkImport({
           {step !== 'preview' && <Button onClick={closeDialog} disabled={busy}>Close</Button>}
         </DialogActions>
       </Dialog>
+      <BulkImportChangeConfirmDialog
+        open={confirmOpen}
+        rows={confirmationRows}
+        busy={busy}
+        onCancel={() => setConfirmOpen(false)}
+        onConfirm={() => { setConfirmOpen(false); runImport(); }}
+      />
     </>
   );
 }

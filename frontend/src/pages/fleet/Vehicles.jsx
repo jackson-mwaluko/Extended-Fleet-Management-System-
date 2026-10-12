@@ -315,7 +315,7 @@ export default function Vehicles() {
       onRefresh={load}
       refreshLabel="Refresh trucks"
       actions={<Stack direction="row" spacing={0.75} useFlexGap flexWrap="wrap">
-        {can('fleet.data.import') && <FleetBulkImport buttonLabel="Bulk add trucks" title="Bulk add trucks" description="Import trucks with duplicate protection across truck/trailer registration and chassis numbers." templateUrl="/fleet/import/vehicles/template" importUrl="/fleet/import/vehicles" helpLines={['Registration and chassis numbers are normalized before duplicate checks.', 'A truck identifier cannot duplicate any existing truck or trailer.']} onDone={load} />}
+        {can('fleet.data.import') && <FleetBulkImport buttonLabel="Bulk add trucks" title="Bulk add trucks" description="Import trucks with duplicate protection across truck/trailer registration and chassis numbers." templateUrl="/fleet/import/vehicles/template" previewUrl="/fleet/import/vehicles/preview" importUrl="/fleet/import/vehicles" helpLines={['Registration and chassis numbers are normalized before duplicate checks.', 'Review any changes to existing truck details before confirming the import.']} onDone={load} />}
         {can('fleet.data.import') && (
           <FleetOpsImport
             variant="button"

@@ -136,6 +136,20 @@ const num = (v) => { if (v === '' || v == null) return null; const n = Number(v)
 const int = (v) => { const n = num(v); return n == null ? null : Math.trunc(n); };
 const date = (v) => { if (!v) return null; const d = v instanceof Date ? v : new Date(v); return Number.isNaN(d.getTime()) ? null : d; };
 const upper = (v, fallback = null) => (v ? String(v).trim().toUpperCase() : fallback);
+const comparableImportValue = (value) => value == null || value === '' ? '' : value instanceof Date ? value.getTime() : String(value).trim();
+const displayImportValue = (value) => value == null || value === '' ? '(blank)' : value instanceof Date ? value.toISOString().slice(0, 10) : String(value);
+const hasImportValue = (value) => value !== null && value !== undefined && String(value).trim() !== '';
+function onlyProvidedImportValues(data, sourceByField) {
+  const result = { ...data };
+  Object.entries(sourceByField).forEach(([field, source]) => { if (!hasImportValue(source)) delete result[field]; });
+  return result;
+}
+function importChangeConfirmations(existing, incoming, labels) {
+  return Object.entries(labels).flatMap(([key, label]) => {
+    if (!(key in incoming) || comparableImportValue(existing?.[key]) === comparableImportValue(incoming?.[key])) return [];
+    return [{ type: label, from: displayImportValue(existing?.[key]), to: displayImportValue(incoming?.[key]) }];
+  });
+}
 
 async function assetByRegistration(companyId, registrationNumber, assetType) {
   const identifierKey = normalizeFleetIdentifier(registrationNumber);
@@ -280,11 +294,26 @@ async function runVehicleImport(req, dryRun, onProgress) {
       payloadCapacity: num(r.payloadCapacity), chassisNumber: normalizeFleetIdentifier(r.chassisNumber), engineNumber: normalizeFleetIdentifier(r.engineNumber),
       ownershipType: upper(r.ownershipType, 'OWNED'), ownerName: r.ownerName || null, updatedById: req.user.id,
     };
+    const updateData = onlyProvidedImportValues(data, {
+      make: r.make, model: r.model, year: r.year, fuelType: r.fuelType, tankCapacity: r.tankCapacity,
+      kmPerLitre: r.kmPerLitre, payloadCapacity: r.payloadCapacity, chassisNumber: r.chassisNumber,
+      engineNumber: r.engineNumber, ownershipType: r.ownershipType, ownerName: r.ownerName,
+    });
 
     if (dryRun) {
       try {
         const existing = existingVehicleFromIndex(fleetIndex, registrationNumber);
-        preview.push({ row: r.__row, registrationNumber, make: data.make, model: data.model, action: existing ? 'update' : 'create', status: 'ready', message: existing ? 'Will update the existing truck' : 'Will create a new truck', include: true });
+        const changeConfirmations = existing ? importChangeConfirmations(existing, updateData, {
+          make: 'Truck make', model: 'Truck model', year: 'Truck year', chassisNumber: 'Truck chassis',
+          engineNumber: 'Truck engine', fuelType: 'Fuel type', tankCapacity: 'Tank capacity', kmPerLitre: 'Km/Litre',
+          payloadCapacity: 'Payload capacity', ownershipType: 'Ownership', ownerName: 'Truck owner',
+        }) : [];
+        preview.push({
+          row: r.__row, registrationNumber, make: data.make, model: data.model,
+          action: existing ? (changeConfirmations.length ? 'update' : 'unchanged') : 'create', status: 'ready',
+          message: existing ? (changeConfirmations.length ? 'Will update supplied truck details; blank cells keep saved values' : 'No changes; existing truck values will be kept') : 'Will create a new truck',
+          changeConfirmations, requiresConfirmation: changeConfirmations.length > 0, include: true,
+        });
       } catch (e) {
         preview.push({ row: r.__row, registrationNumber, make: data.make, model: data.model, status: 'invalid', message: e.message, include: false });
       }
@@ -298,8 +327,14 @@ async function runVehicleImport(req, dryRun, onProgress) {
       const existing = existingVehicleFromIndex(fleetIndex, registrationNumber);
       let vehicle;
       if (existing) {
+        const changes = importChangeConfirmations(existing, updateData, {
+          make: 'Truck make', model: 'Truck model', year: 'Truck year', chassisNumber: 'Truck chassis',
+          engineNumber: 'Truck engine', fuelType: 'Fuel type', tankCapacity: 'Tank capacity', kmPerLitre: 'Km/Litre',
+          payloadCapacity: 'Payload capacity', ownershipType: 'Ownership', ownerName: 'Truck owner',
+        });
+        if (!changes.length) { results.skipped++; processed += 1; tickProgress(onProgress, processed, rows.length); continue; }
         vehicle = await prisma.$transaction(async (tx) => {
-          const row = await tx.vehicle.update({ where: { id: existing.id }, data });
+          const row = await tx.vehicle.update({ where: { id: existing.id }, data: updateData });
           await syncFleetAssetIdentity({ companyId, assetType: 'VEHICLE', assetId: row.id, registrationNumber: row.registrationNumber, chassisNumber: row.chassisNumber, tx });
           return row;
         });
@@ -363,11 +398,25 @@ async function runTrailerImport(req, dryRun, onProgress) {
       axles: int(r.axles), payloadCapacity: num(r.payloadCapacity), chassisNumber: normalizeFleetIdentifier(r.chassisNumber),
       ownershipType: upper(r.ownershipType, 'OWNED'), ownerName: r.ownerName || null, updatedById: req.user.id,
     };
+    const updateData = onlyProvidedImportValues(data, {
+      trailerType: r.trailerType, make: r.make, model: r.model, year: r.year, axles: r.axles,
+      payloadCapacity: r.payloadCapacity, chassisNumber: r.chassisNumber, ownershipType: r.ownershipType, ownerName: r.ownerName,
+    });
 
     if (dryRun) {
       try {
         const existing = existingTrailerFromIndex(fleetIndex, registrationNumber);
-        preview.push({ row: r.__row, registrationNumber, trailerType: data.trailerType, make: data.make, action: existing ? 'update' : 'create', status: 'ready', message: existing ? 'Will update the existing trailer' : 'Will create a new trailer', include: true });
+        const changeConfirmations = existing ? importChangeConfirmations(existing, updateData, {
+          trailerType: 'Trailer type', make: 'Trailer make', model: 'Trailer model', year: 'Trailer year',
+          axles: 'Axles', payloadCapacity: 'Payload capacity', chassisNumber: 'Trailer chassis',
+          ownershipType: 'Ownership', ownerName: 'Trailer owner',
+        }) : [];
+        preview.push({
+          row: r.__row, registrationNumber, trailerType: data.trailerType, make: data.make,
+          action: existing ? (changeConfirmations.length ? 'update' : 'unchanged') : 'create', status: 'ready',
+          message: existing ? (changeConfirmations.length ? 'Will update supplied trailer details; blank cells keep saved values' : 'No changes; existing trailer values will be kept') : 'Will create a new trailer',
+          changeConfirmations, requiresConfirmation: changeConfirmations.length > 0, include: true,
+        });
       } catch (e) {
         preview.push({ row: r.__row, registrationNumber, status: 'invalid', message: e.message, include: false });
       }
@@ -381,8 +430,14 @@ async function runTrailerImport(req, dryRun, onProgress) {
       const existing = existingTrailerFromIndex(fleetIndex, registrationNumber);
       let trailer;
       if (existing) {
+        const changes = importChangeConfirmations(existing, updateData, {
+          trailerType: 'Trailer type', make: 'Trailer make', model: 'Trailer model', year: 'Trailer year',
+          axles: 'Axles', payloadCapacity: 'Payload capacity', chassisNumber: 'Trailer chassis',
+          ownershipType: 'Ownership', ownerName: 'Trailer owner',
+        });
+        if (!changes.length) { results.skipped++; processed += 1; tickProgress(onProgress, processed, rows.length); continue; }
         trailer = await prisma.$transaction(async (tx) => {
-          const row = await tx.trailer.update({ where: { id: existing.id }, data });
+          const row = await tx.trailer.update({ where: { id: existing.id }, data: updateData });
           await syncFleetAssetIdentity({ companyId, assetType: 'TRAILER', assetId: row.id, registrationNumber: row.registrationNumber, chassisNumber: row.chassisNumber, tx });
           return row;
         });
@@ -1083,6 +1138,11 @@ async function runDriverImport(req, dryRun, onProgress) {
         passportNumber: r.passportNumber || null, passportExpiry: date(r.passportExpiry),
         ...(r.category ? { category: upper(r.category) } : {}), updatedById: req.user.id,
       };
+      const driverUpdateData = onlyProvidedImportValues(driverData, {
+        licenceNumber: r.licenceNumber, licenceClass: r.licenceClass, licenceName: r.driverName,
+        licenceExpiry: r.licenceExpiry, nationality: r.nationality, passportNumber: r.passportNumber,
+        passportExpiry: r.passportExpiry, category: r.category,
+      });
 
       if (!employee && !setting?.allowExternalDrivers) {
         const msg = `"${r.driverName || 'driver'}" has no matching employee; enable "external drivers" in Fleet configuration to import external drivers`;
@@ -1095,25 +1155,39 @@ async function runDriverImport(req, dryRun, onProgress) {
 
       if (dryRun) {
         const existing = employee ? await prisma.driverProfile.findUnique({ where: { employeeId: employee.id } }) : null;
+        const changeConfirmations = existing ? importChangeConfirmations(existing, driverUpdateData, {
+          licenceNumber: 'Licence number', licenceClass: 'Licence class', licenceName: 'Licence name',
+          licenceExpiry: 'Licence expiry', nationality: 'Nationality', passportNumber: 'Passport number',
+          passportExpiry: 'Passport expiry', category: 'Driver category',
+        }) : [];
         preview.push({
           row: r.__row, driverName: r.driverName || null, matchedEmployee: !!employee,
-          action: existing ? 'update' : 'create', status: 'ready',
-          message: `Will ${existing ? 'update' : 'create'} ${employee ? 'matched employee driver' : 'external driver'}${docCount ? ` + ${docCount} document(s)` : ''}`,
+          action: existing ? (changeConfirmations.length ? 'update' : 'unchanged') : 'create', status: 'ready',
+          message: `${existing ? (changeConfirmations.length ? 'Will update supplied driver details; blank cells keep saved values' : 'No changes; existing driver values will be kept') : `Will create ${employee ? 'matched employee driver' : 'external driver'}`}${docCount ? ` + ${docCount} document(s)` : ''}`,
+          changeConfirmations, requiresConfirmation: changeConfirmations.length > 0,
           include: true,
         });
         continue; // eslint-disable-line no-continue
       }
       if (excludeRows.has(r.__row)) { results.skipped++; continue; } // eslint-disable-line no-continue
 
-      let driver = null; let wasUpdate = false;
+      let driver = null; let wasUpdate = false; let wasUnchanged = false;
       if (employee) {
         const existing = await prisma.driverProfile.findUnique({ where: { employeeId: employee.id } });
-        if (existing) { driver = await prisma.driverProfile.update({ where: { id: existing.id }, data: driverData }); wasUpdate = true; }
+        if (existing) {
+          const changes = importChangeConfirmations(existing, driverUpdateData, {
+            licenceNumber: 'Licence number', licenceClass: 'Licence class', licenceName: 'Licence name',
+            licenceExpiry: 'Licence expiry', nationality: 'Nationality', passportNumber: 'Passport number',
+            passportExpiry: 'Passport expiry', category: 'Driver category',
+          });
+          if (!changes.length) { driver = existing; wasUnchanged = true; }
+          else { driver = await prisma.driverProfile.update({ where: { id: existing.id }, data: driverUpdateData }); wasUpdate = true; }
+        }
         else driver = await prisma.driverProfile.create({ data: { companyId, employeeId: employee.id, createdById: req.user.id, ...driverData } });
       } else {
         driver = await prisma.driverProfile.create({ data: { companyId, externalName: r.driverName || null, externalPhone: r.driverPhone || null, createdById: req.user.id, ...driverData } });
       }
-      if (wasUpdate) results.updated++; else results.created++;
+      if (wasUpdate) results.updated++; else if (wasUnchanged) results.skipped++; else results.created++;
 
       if (r.documents) {
         for (const chunk of String(r.documents).split('|')) {
@@ -1189,10 +1263,17 @@ async function runTruckCoordinatorImport(req, dryRun, onProgress) {
 
       if (dryRun) {
         const unchanged = truck.assignedCoordinatorId === resolved.employeeId;
+        let changeConfirmations = [];
+        if (!unchanged && truck.assignedCoordinatorId) {
+          const oldCoordinator = await prisma.employee.findUnique({ where: { id: truck.assignedCoordinatorId }, select: { firstName: true, middleName: true, lastName: true } });
+          const oldName = [oldCoordinator?.firstName, oldCoordinator?.middleName, oldCoordinator?.lastName].filter(Boolean).join(' ') || 'Current TC';
+          changeConfirmations = [{ type: 'TC', from: oldName, to: resolved.name || r.coordinatorName || 'Uploaded TC' }];
+        }
         preview.push({
           row: r.__row, truckRegistration: r.truckRegistration, coordinatorName: resolved.name, coordinatorEmployeeNo: resolved.employeeNo, coordinatorPhone: resolved.phone,
           status: unchanged ? 'unchanged' : 'ready',
           message: unchanged ? 'Already assigned to this coordinator' : `Will assign to the coordinator matched by ${resolved.matchedBy}`,
+          changeConfirmations, requiresConfirmation: changeConfirmations.length > 0,
           include: !unchanged,
         });
         continue; // eslint-disable-line no-continue

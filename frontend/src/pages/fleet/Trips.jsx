@@ -234,6 +234,7 @@ export default function Trips() {
                 title="Bulk import trips"
                 description="Create many draft trips by truck registration. Active trucks are skipped automatically."
                 templateUrl="/fleet/import/trips/template"
+                previewUrl="/fleet/import/trips/preview"
                 importUrl="/fleet/import/trips"
                 helpLines={[
                   'Use the truck registration number as the key.',

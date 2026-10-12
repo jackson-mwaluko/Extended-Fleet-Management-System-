@@ -12,6 +12,7 @@ import CheckCircleIcon from '@mui/icons-material/CheckCircleOutline';
 import { api, baseURL, getAccessToken, getActingCompany, requestRefresh, setAccessToken } from '../../api/client.js';
 import { useToast } from '../../context/ToastContext.jsx';
 import { buildBulkImportSelection, isBulkImportRowSelectable } from '../../utils/bulkImport.js';
+import BulkImportChangeConfirmDialog from './BulkImportChangeConfirmDialog.jsx';
 
 function authHeaders(extra = {}) {
   const headers = { ...extra };
@@ -501,32 +502,13 @@ export default function FleetOpsImport({
         </DialogActions>
       </Dialog>
 
-      <Dialog open={confirmOpen} onClose={() => !busy && setConfirmOpen(false)} maxWidth="sm" fullWidth>
-        <DialogTitle sx={{ fontWeight: 800 }}>Confirm assignment changes</DialogTitle>
-        <DialogContent dividers>
-          <Typography variant="body2" color="text.secondary" sx={{ mb: 1.5 }}>
-            These rows replace existing truck assignments. Confirm that you want to apply these changes.
-          </Typography>
-          <Stack spacing={1}>
-            {confirmationRows.map((row) => (
-              <Box key={row.row} sx={{ p: 1.25, borderRadius: 1.5, bgcolor: 'action.hover' }}>
-                <Typography variant="subtitle2" fontWeight={800}>Row {row.row} · Truck {row.truck || '—'}</Typography>
-                {row.changeConfirmations.map((change, index) => (
-                  <Typography key={`${change.type}-${index}`} variant="body2">
-                    {change.type}: <strong>{change.from}</strong> → <strong>{change.to}</strong>
-                  </Typography>
-                ))}
-              </Box>
-            ))}
-          </Stack>
-        </DialogContent>
-        <DialogActions>
-          <Button onClick={() => setConfirmOpen(false)} disabled={busy}>Cancel</Button>
-          <Button variant="contained" color={color} disabled={busy} onClick={() => { setConfirmOpen(false); runImport(); }}>
-            Confirm & import
-          </Button>
-        </DialogActions>
-      </Dialog>
+      <BulkImportChangeConfirmDialog
+        open={confirmOpen}
+        rows={confirmationRows}
+        busy={busy}
+        onCancel={() => setConfirmOpen(false)}
+        onConfirm={() => { setConfirmOpen(false); runImport(); }}
+      />
     </>
   );
 }
