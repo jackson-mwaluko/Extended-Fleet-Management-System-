@@ -713,7 +713,7 @@ export async function runCargoImport({
   const spec = SPECS[kind];
   if (!spec) throw ApiError.badRequest('Import kind must be loading or offloading');
 
-  const { rows, errors: parseErrors } = await parseSheetRows(buffer, spec);
+  const { rows, errors: parseErrors } = await parseSheetRows(buffer, spec, { filename: fileName || '' });
   if (!rows.length && !parseErrors.length) throw ApiError.badRequest('The sheet has no data rows to import');
 
   const maps = await loadMasterMaps(companyId);

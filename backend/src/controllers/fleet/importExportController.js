@@ -13,6 +13,8 @@ import { normalizeFleetIdentifier, syncFleetAssetIdentity } from '../../services
 import { assertCoordinatorCapacity } from '../../services/fleet/capacity.service.js';
 import { resolveOrCreateCoordinatorFromImport } from '../../services/fleet/driverIdentity.service.js';
 import { resolveCoordinatorEmploymentId } from '../../services/fleet/coordinatorImportIdentity.js';
+import { buildOpsPreview, loadFleetRegistrationIndex } from '../../services/fleet/opsImport.service.js';
+import { deliverImportResult, wantsImportProgressStream, startImportProgressStream } from '../../services/importProgress.service.js';
 
 /* ─────────────────────────────────────────────────────────────────────────────
  * Fleet bulk import / export.
@@ -123,7 +125,7 @@ const TC_ASSIGN_SPEC = [
 // OPS import — hook/update existing trucks only (Truck ID required). Trailer,
 // driver and TC are optional; blank trailer unhooks. Preview before import.
 const OPS_SPEC = [
-  { key: 'truckRegistration', header: 'Truck', required: true, aliases: ['Truck ID', 'Truck ID (Registration)', 'Truck Registration', 'TRUCK'], example: 'T123ABC', note: 'Required. Must match an existing truck registration.' },
+  { key: 'truckRegistration', header: 'Truck', required: true, aliases: ['Truck ID', 'Truck ID (Registration)', 'Truck Registration', 'TRUCK', 'Horse No.', 'Horse No', 'Horse Number', 'Reg No', 'Reg Number', 'Vehicle Registration', 'Truck No', 'Truck No.'], example: 'T123ABC', note: 'Required. Must match an existing truck registration.' },
   { key: 'trailerRegistration', header: 'Trailer', aliases: ['TRAILER', 'Trailer Registration'], example: 'TRL101AA', note: 'Optional. Hook this trailer. Leave blank to unhook.' },
   { key: 'driverName', header: 'Driver Name', aliases: ['DRIVER NAME', 'Driver', 'Name'], example: 'John Mushi', note: 'Optional driver full name.' },
   { key: 'driverPhone', header: 'Phone Number', aliases: ['PHONENUMBER', 'Phone', 'Driver Phone'], example: '0712345678', note: 'Optional driver phone.' },
@@ -179,16 +181,38 @@ async function assetByRegistration(companyId, registrationNumber, assetType) {
 
 async function requireCompany(req) {
   const companyId = req.body.companyId || req.actingCompanyId;
-  if (!companyId) throw ApiError.badRequest('Select a company first (use the company switcher), then import.');
+  if (!companyId || companyId === 'ALL') throw ApiError.badRequest('Select a company first (use the company switcher), then import.');
   if (!(await canAccessFleetCompany(req.user, companyId))) throw ApiError.forbidden('You do not have fleet access to this company');
   return companyId;
 }
 
 // Accept rows from either an uploaded spreadsheet (multipart file) or a JSON rows[] body.
 async function resolveRows(req, spec) {
-  if (req.file?.buffer) return parseSheetRows(req.file.buffer, spec);
+  if (req.file?.buffer) {
+    return parseSheetRows(req.file.buffer, spec, { filename: req.file.originalname });
+  }
   const rows = Array.isArray(req.body.rows) ? req.body.rows.map((r, i) => ({ __row: i + 2, ...r })) : [];
   return { rows, errors: [] };
+}
+
+function tickProgress(onProgress, processed, total) {
+  onProgress?.({ processed, total });
+}
+
+function existingVehicleFromIndex(index, registrationNumber) {
+  const hit = index.findAssetByRegistration(registrationNumber);
+  if (hit?.assetType === 'TRAILER') {
+    throw ApiError.conflict(`Registration ${registrationNumber} already belongs to an existing trailer.`);
+  }
+  return hit?.assetType === 'VEHICLE' ? hit.record : null;
+}
+
+function existingTrailerFromIndex(index, registrationNumber) {
+  const hit = index.findAssetByRegistration(registrationNumber);
+  if (hit?.assetType === 'VEHICLE') {
+    throw ApiError.conflict(`Registration ${registrationNumber} already belongs to an existing truck.`);
+  }
+  return hit?.assetType === 'TRAILER' ? hit.record : null;
 }
 
 // ── Export (unchanged behaviour, extended entities) ──────────────────────────
@@ -242,14 +266,17 @@ export const importTemplate = asyncHandler(async (req, res) => {
 // separately-written ones (preview vs commit), so the two paths can never
 // silently drift apart: preview always exercises the exact same lookups the
 // commit will use, it just skips the write.
-async function runVehicleImport(req, dryRun) {
+async function runVehicleImport(req, dryRun, onProgress) {
   const companyId = await requireCompany(req);
   const { rows, errors } = await resolveRows(req, VEHICLE_SPEC);
   if (!rows.length && !errors.length) throw ApiError.badRequest('The sheet has no data rows to import');
   const excludeRows = dryRun ? new Set() : parseExcludeRows(req);
+  const fleetIndex = await loadFleetRegistrationIndex(companyId);
 
   const preview = [];
   const results = { created: 0, updated: 0, skipped: 0, errors: [...errors] };
+  tickProgress(onProgress, 0, rows.length);
+  let processed = 0;
   for (const r of rows) {
     const registrationNumber = normalizeFleetIdentifier(r.registrationNumber || r.Registration);
     if (!registrationNumber) {
@@ -266,17 +293,19 @@ async function runVehicleImport(req, dryRun) {
 
     if (dryRun) {
       try {
-        const existing = await assetByRegistration(companyId, registrationNumber, 'VEHICLE');
+        const existing = existingVehicleFromIndex(fleetIndex, registrationNumber);
         preview.push({ row: r.__row, registrationNumber, make: data.make, model: data.model, action: existing ? 'update' : 'create', status: 'ready', message: existing ? 'Will update the existing truck' : 'Will create a new truck', include: true });
       } catch (e) {
         preview.push({ row: r.__row, registrationNumber, make: data.make, model: data.model, status: 'invalid', message: e.message, include: false });
       }
+      processed += 1;
+      tickProgress(onProgress, processed, rows.length);
       continue; // eslint-disable-line no-continue
     }
 
-    if (excludeRows.has(r.__row)) { results.skipped++; continue; } // eslint-disable-line no-continue
+    if (excludeRows.has(r.__row)) { results.skipped++; processed += 1; tickProgress(onProgress, processed, rows.length); continue; } // eslint-disable-line no-continue
     try {
-      const existing = await assetByRegistration(companyId, registrationNumber, 'VEHICLE');
+      const existing = existingVehicleFromIndex(fleetIndex, registrationNumber);
       let vehicle;
       if (existing) {
         vehicle = await prisma.$transaction(async (tx) => {
@@ -292,12 +321,15 @@ async function runVehicleImport(req, dryRun) {
           return row;
         });
         await ensureQr('VEHICLE', vehicle.id, companyId);
+        fleetIndex.setVehicle(vehicle);
         results.created++;
       }
     } catch (e) {
       results.skipped++;
       results.errors.push(`Row ${r.__row}: ${e.message || (e.code === 'P2002' ? 'duplicate registration/chassis' : 'could not save')}`);
     }
+    processed += 1;
+    tickProgress(onProgress, processed, rows.length);
   }
 
   if (dryRun) {
@@ -307,25 +339,28 @@ async function runVehicleImport(req, dryRun) {
 }
 
 export const importVehicles = asyncHandler(async (req, res) => {
-  const results = await runVehicleImport(req, false);
-  await logActivity({ userId: req.user.id, action: 'IMPORT', entity: 'Vehicle', metadata: results, ipAddress: req.ip });
-  res.json({ success: true, data: results });
+  await deliverImportResult(req, res, {
+    dryRun: false,
+    run: (onProgress) => runVehicleImport(req, false, onProgress),
+    after: (results) => logActivity({ userId: req.user.id, action: 'IMPORT', entity: 'Vehicle', metadata: results, ipAddress: req.ip }),
+  });
 });
 
-// POST /fleet/import/vehicles/preview — same validation, zero writes.
 export const previewVehicles = asyncHandler(async (req, res) => {
-  const data = await runVehicleImport(req, true);
-  res.json({ success: true, data });
+  await deliverImportResult(req, res, { dryRun: true, run: (onProgress) => runVehicleImport(req, true, onProgress) });
 });
 
-async function runTrailerImport(req, dryRun) {
+async function runTrailerImport(req, dryRun, onProgress) {
   const companyId = await requireCompany(req);
   const { rows, errors } = await resolveRows(req, TRAILER_SPEC);
   if (!rows.length && !errors.length) throw ApiError.badRequest('The sheet has no data rows to import');
   const excludeRows = dryRun ? new Set() : parseExcludeRows(req);
+  const fleetIndex = await loadFleetRegistrationIndex(companyId);
 
   const preview = [];
   const results = { created: 0, updated: 0, skipped: 0, errors: [...errors] };
+  tickProgress(onProgress, 0, rows.length);
+  let processed = 0;
   for (const r of rows) {
     const registrationNumber = normalizeFleetIdentifier(r.registrationNumber || r.Registration);
     if (!registrationNumber) {
@@ -341,17 +376,19 @@ async function runTrailerImport(req, dryRun) {
 
     if (dryRun) {
       try {
-        const existing = await assetByRegistration(companyId, registrationNumber, 'TRAILER');
+        const existing = existingTrailerFromIndex(fleetIndex, registrationNumber);
         preview.push({ row: r.__row, registrationNumber, trailerType: data.trailerType, make: data.make, action: existing ? 'update' : 'create', status: 'ready', message: existing ? 'Will update the existing trailer' : 'Will create a new trailer', include: true });
       } catch (e) {
         preview.push({ row: r.__row, registrationNumber, status: 'invalid', message: e.message, include: false });
       }
+      processed += 1;
+      tickProgress(onProgress, processed, rows.length);
       continue; // eslint-disable-line no-continue
     }
 
-    if (excludeRows.has(r.__row)) { results.skipped++; continue; } // eslint-disable-line no-continue
+    if (excludeRows.has(r.__row)) { results.skipped++; processed += 1; tickProgress(onProgress, processed, rows.length); continue; } // eslint-disable-line no-continue
     try {
-      const existing = await assetByRegistration(companyId, registrationNumber, 'TRAILER');
+      const existing = existingTrailerFromIndex(fleetIndex, registrationNumber);
       let trailer;
       if (existing) {
         trailer = await prisma.$transaction(async (tx) => {
@@ -367,12 +404,15 @@ async function runTrailerImport(req, dryRun) {
           return row;
         });
         await ensureQr('TRAILER', trailer.id, companyId);
+        fleetIndex.setTrailer(trailer);
         results.created++;
       }
     } catch (e) {
       results.skipped++;
       results.errors.push(`Row ${r.__row}: ${e.message || (e.code === 'P2002' ? 'duplicate registration/chassis' : 'could not save')}`);
     }
+    processed += 1;
+    tickProgress(onProgress, processed, rows.length);
   }
 
   if (dryRun) {
@@ -382,15 +422,15 @@ async function runTrailerImport(req, dryRun) {
 }
 
 export const importTrailers = asyncHandler(async (req, res) => {
-  const results = await runTrailerImport(req, false);
-  await logActivity({ userId: req.user.id, action: 'IMPORT', entity: 'Trailer', metadata: results, ipAddress: req.ip });
-  res.json({ success: true, data: results });
+  await deliverImportResult(req, res, {
+    dryRun: false,
+    run: (onProgress) => runTrailerImport(req, false, onProgress),
+    after: (results) => logActivity({ userId: req.user.id, action: 'IMPORT', entity: 'Trailer', metadata: results, ipAddress: req.ip }),
+  });
 });
 
-// POST /fleet/import/trailers/preview — same validation, zero writes.
 export const previewTrailers = asyncHandler(async (req, res) => {
-  const data = await runTrailerImport(req, true);
-  res.json({ success: true, data });
+  await deliverImportResult(req, res, { dryRun: true, run: (onProgress) => runTrailerImport(req, true, onProgress) });
 });
 
 
@@ -398,28 +438,37 @@ export const previewTrailers = asyncHandler(async (req, res) => {
 // Create draft trips in bulk using the truck registration as the key. The
 // permanent truck assignment supplies the driver, hooked trailer and TC. Rows
 // are skipped when the truck is still on an unfinished route or is incomplete.
-async function runTripImport(req, dryRun) {
+async function runTripImport(req, dryRun, onProgress) {
   const companyId = await requireCompany(req);
   const { rows, errors } = await resolveRows(req, TRIP_SPEC);
   if (!rows.length && !errors.length) throw ApiError.badRequest('The sheet has no data rows to import');
   const excludeRows = dryRun ? new Set() : parseExcludeRows(req);
+  const [fleetIndex, clients] = await Promise.all([
+    loadFleetRegistrationIndex(companyId),
+    prisma.client.findMany({ where: { companyId, deletedAt: null, isActive: true }, select: { id: true, name: true } }),
+  ]);
+  const clientByName = new Map(clients.map((c) => [String(c.name || '').trim().toUpperCase(), c]));
 
   const preview = [];
   const seenTrucks = new Map();
   const results = { created: 0, skipped: 0, errors: [...errors] };
+  tickProgress(onProgress, 0, rows.length);
+  let processed = 0;
   for (const r of rows) {
     const registrationNumber = normalizeFleetIdentifier(r.truckRegistration);
     if (!registrationNumber) {
       if (dryRun) preview.push({ row: r.__row, registrationNumber: r.truckRegistration || '', status: 'invalid', message: 'Missing truck registration', include: false });
       else { results.skipped++; results.errors.push(`Row ${r.__row}: missing truck registration`); }
+      processed += 1;
+      tickProgress(onProgress, processed, rows.length);
       continue; // eslint-disable-line no-continue
     }
     try {
       const clientName = String(r.clientName || '').trim();
       if (!clientName) throw new Error('client name is required');
-      const client = await prisma.client.findFirst({ where: { companyId, name: { equals: clientName, mode: 'insensitive' }, deletedAt: null, isActive: true }, select: { id: true, name: true } });
+      const client = clientByName.get(clientName.toUpperCase());
       if (!client) throw new Error(`client "${clientName}" was not found; add the client in Fleet > Clients first`);
-      const vehicle = await assetByRegistration(companyId, registrationNumber, 'VEHICLE');
+      const vehicle = fleetIndex.getVehicle(registrationNumber);
       if (!vehicle) throw new Error(`truck ${registrationNumber} was not found`);
       if (dryRun && seenTrucks.has(vehicle.id)) throw new Error(`truck already appears in row ${seenTrucks.get(vehicle.id)}. Only one open trip per truck is allowed.`);
       const bundle = await tripSvc.resolveVehicleTripBundle({ companyId, vehicleId: vehicle.id });
@@ -466,6 +515,8 @@ async function runTripImport(req, dryRun) {
         results.errors.push(`Row ${r.__row} (${registrationNumber}): ${e.message || 'could not create trip'}`);
       }
     }
+    processed += 1;
+    tickProgress(onProgress, processed, rows.length);
   }
 
   if (dryRun) {
@@ -475,15 +526,15 @@ async function runTripImport(req, dryRun) {
 }
 
 export const importTrips = asyncHandler(async (req, res) => {
-  const results = await runTripImport(req, false);
-  await logActivity({ userId: req.user.id, action: 'IMPORT', entity: 'Trip', metadata: results, ipAddress: req.ip });
-  res.json({ success: true, data: results });
+  await deliverImportResult(req, res, {
+    dryRun: false,
+    run: (onProgress) => runTripImport(req, false, onProgress),
+    after: (results) => logActivity({ userId: req.user.id, action: 'IMPORT', entity: 'Trip', metadata: results, ipAddress: req.ip }),
+  });
 });
 
-// POST /fleet/import/trips/preview — same validation, zero writes.
 export const previewTrips = asyncHandler(async (req, res) => {
-  const data = await runTripImport(req, true);
-  res.json({ success: true, data });
+  await deliverImportResult(req, res, { dryRun: true, run: (onProgress) => runTripImport(req, true, onProgress) });
 });
 
 // Provision/update a whole rig (truck + trailer + driver + documents) per row.
@@ -907,7 +958,7 @@ async function runSetsImport(req, res, dryRun) {
 }
 
 // ── Bulk drivers ─────────────────────────────────────────────────────────────
-async function runDriverImport(req, dryRun) {
+async function runDriverImport(req, dryRun, onProgress) {
   const companyId = await requireCompany(req);
   const { rows, errors } = await resolveRows(req, DRIVER_SPEC);
   if (!rows.length && !errors.length) throw ApiError.badRequest('The sheet has no data rows to import');
@@ -916,6 +967,8 @@ async function runDriverImport(req, dryRun) {
   const setting = await prisma.fleetSetting.findUnique({ where: { companyId } }).catch(() => null);
   const preview = [];
   const results = { created: 0, updated: 0, documents: 0, skipped: 0, errors: [...errors] };
+  tickProgress(onProgress, 0, rows.length);
+  let processed = 0;
   for (const r of rows) {
     if (!r.driverName && !r.driverPhone && !r.licenceNumber) {
       if (dryRun) preview.push({ row: r.__row, driverName: r.driverName || '', status: 'invalid', message: 'Needs at least a name, phone or licence number', include: false });
@@ -980,6 +1033,8 @@ async function runDriverImport(req, dryRun) {
       if (dryRun) preview.push({ row: r.__row, driverName: r.driverName || null, status: 'invalid', message: e.message || 'could not import', include: false });
       else { results.skipped++; results.errors.push(`Row ${r.__row}: ${e.message || 'could not import'}`); }
     }
+    processed += 1;
+    tickProgress(onProgress, processed, rows.length);
   }
 
   if (dryRun) {
@@ -989,28 +1044,31 @@ async function runDriverImport(req, dryRun) {
 }
 
 export const importDrivers = asyncHandler(async (req, res) => {
-  const results = await runDriverImport(req, false);
-  await logActivity({ userId: req.user.id, action: 'IMPORT', entity: 'FleetDriver', metadata: results, ipAddress: req.ip });
-  res.json({ success: true, data: results });
+  await deliverImportResult(req, res, {
+    dryRun: false,
+    run: (onProgress) => runDriverImport(req, false, onProgress),
+    after: (results) => logActivity({ userId: req.user.id, action: 'IMPORT', entity: 'FleetDriver', metadata: results, ipAddress: req.ip }),
+  });
 });
 
-// POST /fleet/import/drivers/preview — same validation, zero writes.
 export const previewDrivers = asyncHandler(async (req, res) => {
-  const data = await runDriverImport(req, true);
-  res.json({ success: true, data });
+  await deliverImportResult(req, res, { dryRun: true, run: (onProgress) => runDriverImport(req, true, onProgress) });
 });
 
 // ── Bulk truck → Transport Coordinator assignment ────────────────────────────
-async function runTruckCoordinatorImport(req, dryRun) {
+async function runTruckCoordinatorImport(req, dryRun, onProgress) {
   if (req.user.role === 'TRANSPORT_COORDINATOR') throw ApiError.forbidden('Transport Coordinators cannot bulk reassign trucks between coordinators. Transport/Operations management controls this assignment.');
   const companyId = await requireCompany(req);
   const { rows, errors } = await resolveRows(req, TC_ASSIGN_SPEC);
   if (!rows.length && !errors.length) throw ApiError.badRequest('The sheet has no data rows to import');
   const excludeRows = dryRun ? new Set() : parseExcludeRows(req);
+  const fleetIndex = await loadFleetRegistrationIndex(companyId);
 
   const preview = [];
   const results = { assigned: 0, unchanged: 0, skipped: 0, coordinatorsCreated: 0, errors: [...errors] };
   const identities = new Map();
+  tickProgress(onProgress, 0, rows.length);
+  let processed = 0;
   for (const r of rows) {
     if (!dryRun && excludeRows.has(r.__row)) { results.skipped++; continue; }
     if (!r.truckRegistration || !String(r.coordinatorEmployeeNo ?? '').trim()) {
@@ -1020,11 +1078,13 @@ async function runTruckCoordinatorImport(req, dryRun) {
       continue; // eslint-disable-line no-continue
     }
     try {
-      const truck = await assetByRegistration(companyId, normalizeFleetIdentifier(r.truckRegistration), 'VEHICLE');
+      const truck = fleetIndex.getVehicle(r.truckRegistration);
       if (!truck) {
         const message = `Truck ${r.truckRegistration} not found — import trucks first, then use the registration as Truck ID`;
         if (dryRun) preview.push({ row: r.__row, truckRegistration: r.truckRegistration, coordinatorName: r.coordinatorName, status: 'not_found', message, include: false });
         else { results.skipped++; results.errors.push(`Row ${r.__row}: ${message}`); }
+        processed += 1;
+        tickProgress(onProgress, processed, rows.length);
         continue; // eslint-disable-line no-continue
       }
 
@@ -1064,6 +1124,8 @@ async function runTruckCoordinatorImport(req, dryRun) {
       if (dryRun) preview.push({ row: r.__row, truckRegistration: r.truckRegistration, coordinatorName: r.coordinatorName, status: 'invalid', message: e.message || 'could not assign', include: false });
       else { results.skipped++; results.errors.push(`Row ${r.__row}: ${e.message || 'could not assign'}`); }
     }
+    processed += 1;
+    tickProgress(onProgress, processed, rows.length);
   }
 
   if (dryRun) {
@@ -1073,15 +1135,15 @@ async function runTruckCoordinatorImport(req, dryRun) {
 }
 
 export const importTruckCoordinators = asyncHandler(async (req, res) => {
-  const results = await runTruckCoordinatorImport(req, false);
-  await logActivity({ userId: req.user.id, action: 'IMPORT', entity: 'FleetTruckCoordinator', metadata: results, ipAddress: req.ip });
-  res.json({ success: true, data: results });
+  await deliverImportResult(req, res, {
+    dryRun: false,
+    run: (onProgress) => runTruckCoordinatorImport(req, false, onProgress),
+    after: (results) => logActivity({ userId: req.user.id, action: 'IMPORT', entity: 'FleetTruckCoordinator', metadata: results, ipAddress: req.ip }),
+  });
 });
 
-// POST /fleet/import/tc-assignments/preview — same validation, zero writes.
 export const previewTruckCoordinators = asyncHandler(async (req, res) => {
-  const data = await runTruckCoordinatorImport(req, true);
-  res.json({ success: true, data });
+  await deliverImportResult(req, res, { dryRun: true, run: (onProgress) => runTruckCoordinatorImport(req, true, onProgress) });
 });
 
 function parseExcludeRows(req) {
@@ -1095,77 +1157,14 @@ function parseExcludeRows(req) {
   }
 }
 
-async function buildOpsPreview(companyId, rows, parseErrors = []) {
-  const seen = new Map();
-  const preview = [];
-  for (const r of rows) {
-    const truckRegistration = r.truckRegistration ? normalizeFleetIdentifier(r.truckRegistration) : '';
-    let status = 'ready';
-    let message = 'Ready to import';
-    let include = true;
-
-    if (!truckRegistration) {
-      status = 'invalid';
-      message = 'Missing Truck — registration is required';
-      include = false;
-    } else if (seen.has(truckRegistration)) {
-      status = 'duplicate';
-      message = `Duplicate truck in file (first seen on row ${seen.get(truckRegistration)})`;
-      include = false;
-    } else {
-      seen.set(truckRegistration, r.__row);
-      const truck = await assetByRegistration(companyId, truckRegistration, 'VEHICLE');
-      if (!truck) {
-        status = 'truck_not_found';
-        message = `Truck "${r.truckRegistration}" was not found — add it to the registry first`;
-        include = false;
-      } else {
-        const trailerReg = r.trailerRegistration ? normalizeFleetIdentifier(r.trailerRegistration) : '';
-        if (trailerReg) {
-          const trailer = await assetByRegistration(companyId, trailerReg, 'TRAILER');
-          if (!trailer) {
-            status = 'trailer_not_found';
-            message = `Trailer "${r.trailerRegistration}" was not found — import trailers first or leave blank to unhook`;
-            include = false;
-          }
-        }
-      }
-    }
-
-    preview.push({
-      row: r.__row,
-      truckRegistration: r.truckRegistration || '',
-      trailerRegistration: r.trailerRegistration || '',
-      driverName: r.driverName || '',
-      driverPhone: r.driverPhone || '',
-      licenceNumber: r.licenceNumber || '',
-      passportNumber: r.passportNumber || '',
-      ownerName: r.ownerName || '',
-      chassisNumber: r.chassisNumber || '',
-      coordinatorName: r.coordinatorName || '',
-      status,
-      message,
-      include,
-    });
-  }
-
-  return {
-    preview,
-    parseErrors,
-    summary: {
-      total: rows.length,
-      ready: preview.filter((p) => p.include).length,
-      excluded: preview.filter((p) => !p.include).length,
-    },
-  };
-}
-
 export const previewOpsImport = asyncHandler(async (req, res) => {
   const companyId = await requireCompany(req);
   const { rows, errors } = await resolveRows(req, OPS_SPEC);
   if (!rows.length && !errors.length) throw ApiError.badRequest('The sheet has no data rows to preview');
-  const data = await buildOpsPreview(companyId, rows, errors);
-  res.json({ success: true, data });
+  await deliverImportResult(req, res, {
+    dryRun: true,
+    run: (onProgress) => buildOpsPreview(companyId, rows, errors, onProgress),
+  });
 });
 
 export const importOps = asyncHandler(async (req, res) => {
@@ -1175,6 +1174,9 @@ export const importOps = asyncHandler(async (req, res) => {
   rows = rows.filter((r) => !excludeSet.has(r.__row));
   if (!rows.length && !errors.length) throw ApiError.badRequest('The sheet has no data rows to import');
 
+  const fleetIndex = await loadFleetRegistrationIndex(companyId);
+
+  const runCommit = async (onProgress) => {
   const results = {
     rowsProcessed: 0,
     trucksUpdated: 0,
@@ -1221,7 +1223,7 @@ export const importOps = asyncHandler(async (req, res) => {
     seenTrucks.add(truckRegistration);
 
     try {
-      let truck = await assetByRegistration(companyId, truckRegistration, 'VEHICLE');
+      let truck = fleetIndex.getVehicle(truckRegistration);
       if (!truck) {
         results.skipped++;
         results.errors.push(`Row ${r.__row}: truck ${r.truckRegistration} not found`);
@@ -1243,6 +1245,7 @@ export const importOps = asyncHandler(async (req, res) => {
               await syncFleetAssetIdentity({ companyId, assetType: 'VEHICLE', assetId: row.id, registrationNumber: row.registrationNumber, chassisNumber: row.chassisNumber, tx });
               return row;
             });
+            fleetIndex.setVehicle(truck);
             results.trucksUpdated++;
             rowChanged = true;
           } catch (e) {
@@ -1262,7 +1265,7 @@ export const importOps = asyncHandler(async (req, res) => {
 
       const trailerRegistration = r.trailerRegistration ? normalizeFleetIdentifier(r.trailerRegistration) : '';
       if (trailerRegistration) {
-        const trailer = await assetByRegistration(companyId, trailerRegistration, 'TRAILER');
+        const trailer = fleetIndex.getTrailer(trailerRegistration);
         if (!trailer) {
           results.skipped++;
           results.errors.push(`Row ${r.__row}: trailer ${r.trailerRegistration} not found`);
@@ -1412,10 +1415,16 @@ export const importOps = asyncHandler(async (req, res) => {
       results.skipped++;
       results.errors.push(`Row ${r.__row} (${r.truckRegistration || 'unknown'}): ${e.message || 'could not import OPS row'}`);
     }
+    tickProgress(onProgress, results.rowsProcessed, rows.length);
   }
+  return results;
+  };
 
-  await logActivity({ userId: req.user.id, action: 'IMPORT', entity: 'FleetOpsImport', metadata: results, ipAddress: req.ip });
-  res.json({ success: true, data: results });
+  await deliverImportResult(req, res, {
+    dryRun: false,
+    run: runCommit,
+    after: (results) => logActivity({ userId: req.user.id, action: 'IMPORT', entity: 'FleetOpsImport', metadata: results, ipAddress: req.ip }),
+  });
 });
 
 // In-memory upload for bulk-import spreadsheets (<= 8 MB, .xlsx/.xls/.csv).

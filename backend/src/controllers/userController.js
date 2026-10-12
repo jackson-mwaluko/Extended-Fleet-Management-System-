@@ -11,6 +11,7 @@ import { ALL_ROLES } from '../middleware/rbac.js';
 import { assignDriverToVehicle, ensureCoordinatorEmployeeForUser, ensureDriverProfileForUser, departmentIdForRole, normalizeDriverUsername, generateFleetTemporaryPassword, assertFleetCompanyScope, grantFleetRoleBundleForCompanies } from '../services/fleet/driverIdentity.service.js';
 import { hasFleetRoleBundle } from '../config/fleetPermissions.js';
 import { buildUserImportTemplate, parseUserImportFile } from '../services/userImport.service.js';
+import { deliverImportResult } from '../services/importProgress.service.js';
 import { loadBrand } from '../utils/companyBrand.js';
 import { invalidateUserPermissions } from '../services/access/permissions.service.js';
 import { invalidateAuthUser } from '../middleware/auth.js';
@@ -316,7 +317,7 @@ export const exportUsers = asyncHandler(async (req, res) => {
 // preview never predicts an email commit would then assign differently) —
 // dryRun just skips the prisma.user.create/ensureDriverProfileForUser/
 // assignDriverToVehicle calls.
-async function runUserImport(req, dryRun) {
+async function runUserImport(req, dryRun, onProgress) {
   const kind = String(req.body?.kind || req.query?.kind || 'staff').toLowerCase();
 
   let rows = [];
@@ -351,6 +352,12 @@ async function runUserImport(req, dryRun) {
     const emailDomain = companyEmailDomain(company);
     const existingEmails = new Set((await prisma.user.findMany({ select: { email: true } })).map((u) => u.email.toLowerCase()));
     const existingUsernames = new Set((await prisma.user.findMany({ where: { username: { not: null } }, select: { username: true } })).map((u) => u.username.toUpperCase()));
+    const fleetVehicles = await prisma.vehicle.findMany({
+      where: { companyId: company.id, deletedAt: null },
+      select: { id: true, registrationNumber: true, assignedDriverId: true },
+    });
+    const vehicleByReg = new Map(fleetVehicles.map((v) => [normalizeDriverUsername(v.registrationNumber), v]));
+    onProgress?.({ processed: 0, total: rows.length });
 
     for (let i = 0; i < rows.length; i += 1) {
       const r = rows[i];
@@ -383,10 +390,7 @@ async function runUserImport(req, dryRun) {
 
       let vehicle = null;
       if (truck) {
-        vehicle = await prisma.vehicle.findFirst({
-          where: { companyId: company.id, deletedAt: null, registrationNumber: { equals: truck, mode: 'insensitive' } },
-          select: { id: true, registrationNumber: true, assignedDriverId: true },
-        });
+        vehicle = vehicleByReg.get(truck) || null;
         if (!vehicle) { fail(`Truck ${truck} not found — register it in Fleet first`); continue; } // eslint-disable-line no-continue
       }
 
@@ -441,10 +445,11 @@ async function runUserImport(req, dryRun) {
       } catch (e) {
         skipped.push({ row: rowNo, reason: e.message || 'Could not create driver' });
       }
+      onProgress?.({ processed: i + 1, total: rows.length });
     }
 
     if (dryRun) {
-      return { preview, summary: { total: rows.length, ready: preview.filter((p) => p.status === 'ready').length, excluded: preview.filter((p) => p.status !== 'ready').length }, parseErrors: [] };
+      return { preview, summary: { total: rows.length, ready: preview.filter((p) => p.status === 'ready').length, excluded: preview.filter((p) => p.status !== 'ready').length }, parseErrors: skipped.map((s) => `Row ${s.row}: ${s.reason}`) };
     }
     return {
       inserted, skippedCount: skipped.length, skipped, kind,
@@ -455,6 +460,7 @@ async function runUserImport(req, dryRun) {
   let inserted = 0;
   const existing = new Set((await prisma.user.findMany({ select: { email: true } })).map((u) => u.email.toLowerCase()));
   const fleetDeptId = await departmentIdForRole('DRIVER');
+  onProgress?.({ processed: 0, total: rows.length });
 
   for (let i = 0; i < rows.length; i += 1) {
     const r = rows[i];
@@ -518,10 +524,11 @@ async function runUserImport(req, dryRun) {
     } catch (e) {
       skipped.push({ row: rowNo, reason: e.message || 'Could not create user' });
     }
+    onProgress?.({ processed: i + 1, total: rows.length });
   }
 
   if (dryRun) {
-    return { preview, summary: { total: rows.length, ready: preview.filter((p) => p.status === 'ready').length, excluded: preview.filter((p) => p.status !== 'ready').length }, parseErrors: [] };
+    return { preview, summary: { total: rows.length, ready: preview.filter((p) => p.status === 'ready').length, excluded: preview.filter((p) => p.status !== 'ready').length }, parseErrors: skipped.map((s) => `Row ${s.row}: ${s.reason}`) };
   }
   return {
     inserted, skippedCount: skipped.length, skipped, kind: 'staff',
@@ -530,15 +537,17 @@ async function runUserImport(req, dryRun) {
 }
 
 export const importUsers = asyncHandler(async (req, res) => {
-  const result = await runUserImport(req, false);
-  await logActivity({ userId: req.user.id, action: 'IMPORT', entity: 'User', metadata: { inserted: result.inserted, skipped: result.skippedCount, kind: result.kind } });
-  res.status(201).json({ success: true, data: { inserted: result.inserted, skippedCount: result.skippedCount, skipped: result.skipped }, message: result.message });
+  await deliverImportResult(req, res, {
+    dryRun: false,
+    run: (onProgress) => runUserImport(req, false, onProgress),
+    after: async (result) => {
+      await logActivity({ userId: req.user.id, action: 'IMPORT', entity: 'User', metadata: { inserted: result.inserted, skipped: result.skippedCount, kind: result.kind } });
+    },
+  });
 });
 
-// POST /users/import/preview — same validation, zero writes.
 export const previewImportUsers = asyncHandler(async (req, res) => {
-  const data = await runUserImport(req, true);
-  res.json({ success: true, data });
+  await deliverImportResult(req, res, { dryRun: true, run: (onProgress) => runUserImport(req, true, onProgress) });
 });
 
 // GET /api/users/:id

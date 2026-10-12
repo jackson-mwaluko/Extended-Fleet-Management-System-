@@ -21,7 +21,7 @@ const DEFAULT_STATUS_META = {
 // Builds the auth/company headers a plain `fetch` needs, since it bypasses the
 // axios instance's request interceptor.
 function authHeaders() {
-  const headers = {};
+  const headers = { Accept: 'application/x-ndjson, application/json' };
   const token = getAccessToken();
   if (token) headers.Authorization = `Bearer ${token}`;
   const acting = getActingCompany();
@@ -59,7 +59,15 @@ async function streamImport(importUrl, file, onProgress, excludeRows, retried = 
     if (!line.trim()) return;
     let msg;
     try { msg = JSON.parse(line); } catch { return; }
-    if (msg.type === 'start' || msg.type === 'progress') onProgress({ processed: msg.processed || 0, total: msg.total });
+    if (msg.type === 'start' || msg.type === 'progress') {
+      onProgress({
+        processed: msg.processed || 0,
+        total: msg.total || 0,
+        phase: msg.phase,
+        phaseProcessed: msg.processed,
+        phaseTotal: msg.total,
+      });
+    }
     else if (msg.type === 'done') finalData = msg.data;
     else if (msg.type === 'error') { finalData = msg.data || null; finalError = msg.message; }
     else if (msg.success !== undefined) finalData = msg.data; // non-streaming endpoints
@@ -204,7 +212,10 @@ export default function FleetBulkImport({
       setSummary(data?.summary || null);
       setIncluded(inc);
       setStep('preview');
-      if (!rows.length) toast.warning('No rows found in the spreadsheet');
+      if (!rows.length) {
+        const parseHint = (data?.parseErrors || []).slice(0, 2).join(' ');
+        toast.warning(parseHint || 'No data rows found — check headers match the template and required columns are filled.');
+      }
       else toast.success(`${data?.summary?.ready || 0} row(s) ready to import`);
     } catch (e) {
       toast.error(e.message || 'Preview failed');

@@ -316,7 +316,18 @@ export default function Vehicles() {
       refreshLabel="Refresh trucks"
       actions={<Stack direction="row" spacing={0.75} useFlexGap flexWrap="wrap">
         {can('fleet.data.import') && <FleetBulkImport buttonLabel="Bulk add trucks" title="Bulk add trucks" description="Import trucks with duplicate protection across truck/trailer registration and chassis numbers." templateUrl="/fleet/import/vehicles/template" importUrl="/fleet/import/vehicles" helpLines={['Registration and chassis numbers are normalized before duplicate checks.', 'A truck identifier cannot duplicate any existing truck or trailer.']} onDone={load} />}
-        {can('fleet.data.import') && <FleetOpsImport variant="button" buttonLabel="OPS import" helpLines={['Truck must exist. Preview before import.']} onDone={load} />}
+        {can('fleet.data.import') && (
+          <FleetOpsImport
+            variant="button"
+            buttonLabel="OPS import"
+            helpLines={[
+              'Required column: Truck (registration). Optional: Trailer, Driver, TC.',
+              'Download the template or match those headers — preview validates in seconds.',
+              'Select a company in the switcher before importing.',
+            ]}
+            onDone={load}
+          />
+        )}
         {can('fleet.coordinator.assign') && <FleetOpsImport variant="button" buttonLabel="Bulk assign TCs" title="Bulk assign trucks to Transport Coordinators" templateUrl="/fleet/import/tc-assignments/template" previewUrl="/fleet/import/tc-assignments/preview" importUrl="/fleet/import/tc-assignments" columns={[{ key: 'truckRegistration', label: 'Truck', bold: true }, { key: 'coordinatorEmployeeNo', label: 'Employment ID', bold: true }, { key: 'coordinatorName', label: 'TC Name' }, { key: 'coordinatorPhone', label: 'Registered Phone' }]} helpLines={['Required: Truck ID + TC Employment ID*. Name and phone are optional.', 'Review the matched name and Employment ID before confirming assignments.', 'Use an existing coordinator. No accounts are created from the import.']} onDone={load} />}
         {can('fleet.vehicle.create') && <Button size="small" variant="contained" disableElevation startIcon={<AddIcon />} onClick={openCreate} sx={pillBtn}>Add truck</Button>}
       </Stack>}

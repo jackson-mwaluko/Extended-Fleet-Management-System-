@@ -753,7 +753,7 @@ export const importRegister = asyncHandler(async (req, res) => {
   if (!req.file?.buffer) throw ApiError.badRequest('Upload an .xlsx, .xls or .csv compliance spreadsheet');
 
   const { spec, requirements } = await complianceImportSpec(companyId, ownerType, req.user.id);
-  const { rows, errors } = await parseSheetRows(req.file.buffer, spec);
+  const { rows, errors } = await parseSheetRows(req.file.buffer, spec, { filename: req.file.originalname });
   if (!rows.length && !errors.length) throw ApiError.badRequest('The compliance spreadsheet has no data rows');
   const requirementByKind = new Map(requirements.map((r) => [complianceTypeCode(r), r]));
   const results = { updated: 0, documents: 0, unchanged: 0, skipped: 0, errors: [...errors], warnings: [] };

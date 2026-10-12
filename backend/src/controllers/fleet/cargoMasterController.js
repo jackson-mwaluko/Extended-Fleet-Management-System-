@@ -447,7 +447,7 @@ export const importClients = asyncHandler(async (req, res) => {
   await guardCompany(req, companyId);
   if (!req.file?.buffer) throw ApiError.badRequest('Upload an Excel file (.xlsx)');
 
-  const { rows, errors: parseErrors } = await parseSheetRows(req.file.buffer, CLIENT_IMPORT_SPEC);
+  const { rows, errors: parseErrors } = await parseSheetRows(req.file.buffer, CLIENT_IMPORT_SPEC, { filename: req.file.originalname });
   const errors = [...(parseErrors || [])];
   const created = [];
   let skippedCount = 0;

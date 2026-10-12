@@ -158,7 +158,15 @@ export default function FleetOpsImport({
       if (!line.trim()) return;
       let event;
       try { event = JSON.parse(line); } catch { return; }
-      if (event.type === 'start' || event.type === 'progress') onProgress?.(event);
+      if (event.type === 'start' || event.type === 'progress') {
+        onProgress?.({
+          phase: event.phase || (event.type === 'start' ? 'validating' : 'importing'),
+          processed: event.processed ?? 0,
+          total: event.total ?? 0,
+          phaseProcessed: event.processed,
+          phaseTotal: event.total,
+        });
+      }
       else if (event.type === 'done') finalData = event.data;
       else if (event.type === 'error') finalError = event.message || 'Import failed';
     };
@@ -197,8 +205,10 @@ export default function FleetOpsImport({
       setSummary(body.data?.summary || null);
       setIncluded(inc);
       setStep('preview');
-      if (!rows.length) toast.warning('No rows found in the spreadsheet');
-      else toast.success(`${body.data?.summary?.ready || 0} row(s) ready to import`);
+      if (!rows.length) {
+        const parseHint = (body.data?.parseErrors || []).slice(0, 2).join(' ');
+        toast.warning(parseHint || 'No data rows found — use Download template and ensure the Truck column is filled.');
+      } else toast.success(`${body.data?.summary?.ready || 0} row(s) ready to import`);
     } catch (e) {
       toast.error(e.message || 'Preview failed');
     } finally {
@@ -336,7 +346,11 @@ export default function FleetOpsImport({
 
               {parseErrors.length > 0 && (
                 <Alert severity="warning" sx={{ mb: 2 }}>
-                  <Typography variant="body2" fontWeight={700}>{parseErrors.length} spreadsheet row(s) are missing required values.</Typography>
+                  <Typography variant="body2" fontWeight={700}>
+                    {parseErrors.some((m) => /missing required column/i.test(m))
+                      ? 'Column headers could not be matched'
+                      : `${parseErrors.length} spreadsheet row(s) are missing required values.`}
+                  </Typography>
                   {parseErrors.slice(0, 5).map((message, index) => (
                     <Typography key={`${message}-${index}`} variant="caption" display="block">{message}</Typography>
                   ))}

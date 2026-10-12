@@ -6,7 +6,8 @@ import {
 import DownloadIcon from '@mui/icons-material/FileDownloadOutlined';
 import UploadIcon from '@mui/icons-material/FileUploadOutlined';
 import CheckCircleIcon from '@mui/icons-material/CheckCircleOutline';
-import { api, downloadFile } from '../../api/client.js';
+import { downloadFile } from '../../api/client.js';
+import { postImportMultipart } from '../../utils/streamImport.js';
 import { useToast } from '../../context/ToastContext.jsx';
 import { buildBulkImportSelection, isBulkImportRowSelectable } from '../../utils/bulkImport.js';
 
@@ -45,6 +46,7 @@ export default function ImportExportBar({
   const [parseErrors, setParseErrors] = useState([]);
   const [summary, setSummary] = useState(null);
   const [included, setIncluded] = useState({});
+  const [progress, setProgress] = useState(null);
 
   const doExport = async () => {
     try {
@@ -63,37 +65,26 @@ export default function ImportExportBar({
     }
   };
 
-  const buildForm = (uploadFile, extraFields = {}) => {
-    const form = new FormData();
-    form.append('file', uploadFile);
-    Object.entries(importExtra).forEach(([key, val]) => {
-      if (val != null) form.append(key, String(val));
-    });
-    Object.entries(extraFields).forEach(([key, val]) => {
-      if (val != null) form.append(key, String(val));
-    });
-    return form;
-  };
-
   const doCommit = async (uploadFile, excludeRows) => {
     setBusy(true);
+    setProgress(null);
     try {
-      const form = buildForm(uploadFile, excludeRows?.length ? { excludeRows: JSON.stringify(excludeRows) } : {});
-      const { data } = await api.post(importUrl, form, {
-        _silent: true,
-        headers: { 'Content-Type': 'multipart/form-data' },
+      const data = await postImportMultipart(importUrl, uploadFile, {
+        onProgress: setProgress,
+        excludeRows,
+        formFields: importExtra,
       });
-      setResult(data.data);
+      setResult(data || {});
       setStep('result');
-      if (data.data.inserted > 0) {
-        toast.success(`${data.data.inserted} ${entity} imported.`);
+      if (data?.inserted > 0) {
+        toast.success(`${data.inserted} ${entity} imported.`);
         onImported?.();
       } else {
         toast.info('No new rows were imported.');
       }
     } catch (err) {
-      toast.error(err.response?.data?.message || 'Import failed. Check the file format.');
-    } finally { setBusy(false); }
+      toast.error(err.message || 'Import failed. Check the file format.');
+    } finally { setBusy(false); setProgress(null); }
   };
 
   const handleFile = async (e) => {
@@ -109,25 +100,27 @@ export default function ImportExportBar({
     }
 
     setBusy(true);
+    setProgress(null);
     try {
-      const form = buildForm(uploadFile);
-      const { data } = await api.post(previewUrl, form, {
-        _silent: true,
-        headers: { 'Content-Type': 'multipart/form-data' },
+      const data = await postImportMultipart(previewUrl, uploadFile, {
+        onProgress: setProgress,
+        formFields: importExtra,
       });
-      const rows = data.data?.preview || [];
+      const rows = data?.preview || [];
       const inc = buildBulkImportSelection(rows);
       setFile(uploadFile);
       setPreview(rows);
-      setParseErrors(data.data?.parseErrors || []);
-      setSummary(data.data?.summary || null);
+      setParseErrors(data?.parseErrors || []);
+      setSummary(data?.summary || null);
       setIncluded(inc);
       setStep('preview');
-      if (!rows.length) toast.warning('No rows found in the spreadsheet');
-      else toast.success(`${data.data?.summary?.ready || 0} row(s) ready to import`);
+      if (!rows.length) {
+        const parseHint = (data?.parseErrors || []).slice(0, 2).join(' ');
+        toast.warning(parseHint || 'No data rows found — check headers match the template.');
+      } else toast.success(`${data?.summary?.ready || 0} row(s) ready to import`);
     } catch (err) {
-      toast.error(err.response?.data?.message || 'Preview failed. Check the file format.');
-    } finally { setBusy(false); }
+      toast.error(err.message || 'Preview failed. Check the file format.');
+    } finally { setBusy(false); setProgress(null); }
   };
 
   const toggleRow = (row) => setIncluded((prev) => ({ ...prev, [row]: !prev[row] }));
@@ -189,7 +182,20 @@ export default function ImportExportBar({
                 <input type="file" hidden accept=".xlsx,.xls,.csv,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" onChange={handleFile} />
               </Button>
 
-              {busy && <LinearProgress sx={{ mt: 2 }} />}
+              {busy && (
+                <>
+                  <LinearProgress
+                    variant={progress?.total ? 'determinate' : 'indeterminate'}
+                    value={progress?.total ? Math.min(100, Math.round((progress.processed / progress.total) * 100)) : 0}
+                    sx={{ mt: 2 }}
+                  />
+                  {progress?.total > 0 && (
+                    <Typography variant="caption" color="text.secondary" display="block" sx={{ mt: 0.75 }}>
+                      {progress.processed} of {progress.total} rows
+                    </Typography>
+                  )}
+                </>
+              )}
             </>
           )}
 

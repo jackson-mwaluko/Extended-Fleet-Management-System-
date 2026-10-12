@@ -2,7 +2,9 @@ import ExcelJS from 'exceljs';
 import { PassThrough } from 'node:stream';
 import { beforeEach, expect, it, vi } from 'vitest';
 vi.mock('../src/config/prisma.js', () => ({ default: {
-  fleetAssetIdentity: { findUnique: vi.fn() }, vehicle: { findUnique: vi.fn(), update: vi.fn() },
+  fleetAssetIdentity: { findUnique: vi.fn(), findMany: vi.fn() },
+  vehicle: { findUnique: vi.fn(), findMany: vi.fn(), update: vi.fn() },
+  trailer: { findMany: vi.fn() },
   employee: { findFirst: vi.fn(), findMany: vi.fn() }, trip: { updateMany: vi.fn() }, $transaction: vi.fn(),
 } }));
 vi.mock('../src/utils/fleetAccess.js', () => ({ fleetScopeWhere: vi.fn(), canAccessFleetCompany: vi.fn(async () => true) }));
@@ -20,7 +22,10 @@ const employee = { id: 'e2', employeeNo: 'EMP-002', firstName: 'Grace', lastName
 beforeEach(() => {
   vi.clearAllMocks();
   prisma.fleetAssetIdentity.findUnique.mockResolvedValue({ assetType: 'VEHICLE', assetId: 'v1' });
-  prisma.vehicle.findUnique.mockResolvedValue({ id: 'v1', companyId: 'c1', registrationNumber: 'T123ABC' });
+  prisma.fleetAssetIdentity.findMany.mockResolvedValue([]);
+  prisma.vehicle.findUnique.mockResolvedValue({ id: 'v1', companyId: 'c1', registrationNumber: 'T123ABC', assignedCoordinatorId: null, assignedDriverId: null, chassisNumber: null, ownerName: null });
+  prisma.vehicle.findMany.mockResolvedValue([{ id: 'v1', companyId: 'c1', registrationNumber: 'T123ABC', assignedCoordinatorId: null, assignedDriverId: null, chassisNumber: null, ownerName: null }]);
+  prisma.trailer.findMany.mockResolvedValue([]);
   prisma.employee.findFirst.mockResolvedValue(employee);
   prisma.employee.findMany.mockResolvedValue([employee]);
   prisma.$transaction.mockImplementation((fn) => fn(prisma));
