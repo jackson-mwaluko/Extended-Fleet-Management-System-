@@ -264,6 +264,7 @@ export default function FleetOpsImport({
   };
 
   const selectedCount = preview.filter((p) => included[p.row]).length;
+  const hasExternalDriverWarnings = preview.some((p) => /enable external drivers/i.test(p.message || ''));
   const progressPercent = progress?.total
     ? Math.min(100, Math.round((progress.processed / progress.total) * 100))
     : null;
@@ -369,6 +370,29 @@ export default function FleetOpsImport({
                     <Typography key={`${message}-${index}`} variant="caption" display="block">{message}</Typography>
                   ))}
                   {parseErrors.length > 5 && <Typography variant="caption">...and {parseErrors.length - 5} more.</Typography>}
+                </Alert>
+              )}
+
+              {hasExternalDriverWarnings && (
+                <Alert
+                  severity="warning"
+                  sx={{ mb: 2 }}
+                  action={(
+                    <Stack direction="row" spacing={0.75}>
+                      <Button
+                        color="inherit"
+                        size="small"
+                        onClick={() => window.open('/settings?tab=fleet-settings', '_blank', 'noopener,noreferrer')}
+                      >
+                        Open Fleet settings
+                      </Button>
+                      <Button color="inherit" size="small" disabled={busy || !file} onClick={() => runPreview(file)}>
+                        Recheck preview
+                      </Button>
+                    </Stack>
+                  )}
+                >
+                  Some unmatched drivers will not be added because external drivers are disabled. You can proceed with the selected rows without those drivers, or enable the setting and recheck this preview.
                 </Alert>
               )}
 

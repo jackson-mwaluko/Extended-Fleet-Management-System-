@@ -63,10 +63,10 @@ const TRAILER_SPEC = [
 const SET_SPEC = [
   { key: 'truckRegistration', header: 'Truck', required: true, aliases: ['Truck Registration', 'Truck ID', 'Truck ID (Registration)', 'Horse No.', 'Horse No', 'Horse Number', 'Reg No', 'Reg Number', 'Vehicle Registration', 'Truck No', 'Truck No.'], example: 'T123ABC', note: 'Primary truck registration. Created only if new; existing trucks are matched and missing details are updated.' },
   { key: 'trailerRegistration', header: 'Trailer', aliases: ['Trailer Registration'], example: 'TRL101AA', note: 'Trailer registration to create/match and hook. Existing trailers are updated/reassigned rather than rejected. Leave blank for no trailer.' },
-  { key: 'driverName', header: 'Driver Name', aliases: ['Name', 'Full Name', 'Driver', "Driver's Name", 'Driver Full Name'], example: 'John Mushi', note: 'Driver full name. Matched to an existing employee by name/phone, else added as an external driver.' },
-  { key: 'driverPhone', header: 'Phone Number', aliases: ['Driver Phone', 'Phone'], example: '0712345678', note: 'Driver mobile number.' },
-  { key: 'licenceNumber', header: 'Licence Number', aliases: ['Driving Licence', 'Driving License', 'Drivng Licence'], example: 'DL-4455667', note: 'Driving licence number.' },
-  { key: 'passportNumber', header: 'Passport Number', aliases: ['Passport No.'], example: 'AB123456', note: 'For cross-border drivers.' },
+  { key: 'driverName', header: 'Driver Name', aliases: ['Name', 'Full Name', 'Driver', "Driver's Name", 'Driver Full Name', 'Driver Fullname'], example: 'John Mushi', note: 'Driver full name. Matched to an existing employee by name/phone, else added as an external driver.' },
+  { key: 'driverPhone', header: 'Phone Number', aliases: ['Driver Phone', 'Driver Phone Number', 'Driver Mobile', 'Mobile Number', 'Phone', 'Mobile'], example: '0712345678', note: 'Driver mobile number.' },
+  { key: 'licenceNumber', header: 'Licence Number', aliases: ['Driving Licence', 'Driving License', 'Driving Licence Number', 'Driving License Number', 'Driver Licence Number', 'Driver License Number', 'License Number', 'Drivng Licence'], example: 'DL-4455667', note: 'Driving licence number.' },
+  { key: 'passportNumber', header: 'Passport Number', aliases: ['Passport No.', 'Passport No', 'Passport #', 'Driver Passport Number'], example: 'AB123456', note: 'For cross-border drivers.' },
   { key: 'truckMake', header: 'Truck Make', example: 'Scania', note: 'Truck manufacturer.' },
   { key: 'truckOwnerName', header: 'Truck Owner', aliases: ['Owner', 'Ownership'], example: 'SSN Group', note: 'Registered truck owner.' },
   { key: 'trailerType', header: 'Trailer Type', example: 'FLATBED', note: 'FLATBED, TANKER, CURTAIN_SIDE, LOWBED, TIPPER, CONTAINER, etc.' },
@@ -578,6 +578,7 @@ async function runSetsImport(req, res, dryRun, opsMode = false) {
     skipped: 0, warnings: [], errors: [...errors],
   };
   const preview = [];
+  const warningsByRow = new Map();
 
   const missing = (value) => value == null || String(value).trim() === '';
   const fillMissing = (existing, incoming, keys) => {
@@ -589,7 +590,12 @@ async function runSetsImport(req, res, dryRun, opsMode = false) {
     }
     return { patch, fields };
   };
-  const warn = (r, message) => results.warnings.push(`Row ${r.__row}: ${message}`);
+  const warn = (r, message) => {
+    results.warnings.push(`Row ${r.__row}: ${message}`);
+    const rowWarnings = warningsByRow.get(r.__row) || [];
+    rowWarnings.push(message);
+    warningsByRow.set(r.__row, rowWarnings);
+  };
 
   // Preview never persists a create — these hold "would create" rows in
   // memory so a later row in the SAME file that references one resolves to
@@ -611,7 +617,7 @@ async function runSetsImport(req, res, dryRun, opsMode = false) {
     }
     if (opsMode && !String(r.coordinatorName || '').trim()) {
       results.skipped++; results.errors.push(`Row ${rowNo}: missing TC Name`);
-      if (dryRun) preview.push({ row: rowNo, truck: r.truckRegistration, trailer: r.trailerRegistration || null, driver: r.driverName || null, coordinatorName: '', status: 'invalid', message: 'Missing TC Name', include: false });
+      if (dryRun) preview.push({ row: rowNo, truck: r.truckRegistration, trailer: r.trailerRegistration || null, driver: r.driverName || null, driverPhone: r.driverPhone || null, licenceNumber: r.licenceNumber || null, passportNumber: r.passportNumber || null, coordinatorName: '', status: 'invalid', message: 'Missing TC Name', include: false });
       send({ type: 'progress', processed: results.rowsProcessed, total: rows.length });
       continue;
     }
@@ -807,11 +813,12 @@ async function runSetsImport(req, res, dryRun, opsMode = false) {
           licenceName: driverName || null,
           licenceExpiry: date(r.licenceExpiry), nationality: r.nationality || null,
           passportNumber: r.passportNumber || null, passportExpiry: date(r.passportExpiry),
+          ...(!employee ? { externalPhone: driverPhone || null } : {}),
         };
 
         if (driver) {
           results.driversMatched++;
-          const { patch, fields } = fillMissing(driver, incomingDriver, ['licenceNumber', 'licenceClass', 'licenceName', 'licenceExpiry', 'nationality', 'passportNumber', 'passportExpiry']);
+          const { patch, fields } = fillMissing(driver, incomingDriver, ['licenceNumber', 'licenceClass', 'licenceName', 'licenceExpiry', 'nationality', 'passportNumber', 'passportExpiry', ...(!driver.employeeId ? ['externalPhone'] : [])]);
           // A driver created by an earlier import with no recognizable Driver
           // Name column falls back to the placeholder "External driver" (or a
           // blank name). fillMissing() would never replace it since the field
@@ -955,16 +962,19 @@ async function runSetsImport(req, res, dryRun, opsMode = false) {
           truck: truckRegistration,
           trailer: trailerRegistration || null,
           driver: driverLabel,
+          driverPhone: r.driverPhone || null,
+          licenceNumber: r.licenceNumber || null,
+          passportNumber: r.passportNumber || null,
           coordinatorName: coordinatorLabel,
           status: rowReady ? 'ready' : 'unchanged',
-          message: rowReady ? `Will update: ${parts.join(', ')}` : 'No changes — already matches',
+          message: [rowReady ? `Will update: ${parts.join(', ')}` : 'No changes — already matches', ...(warningsByRow.get(rowNo) || [])].join(' · '),
           include: rowReady,
         });
       }
     } catch (e) {
       results.skipped++;
       results.errors.push(`Row ${rowNo} (${truckRegistration || r.truckRegistration}): ${e.message || 'could not update Complete Set'}`);
-      if (dryRun) preview.push({ row: rowNo, truck: truckRegistration || r.truckRegistration || null, trailer: trailerRegistration || null, driver: driverLabel, status: 'invalid', message: e.message || 'Could not process this row', include: false });
+      if (dryRun) preview.push({ row: rowNo, truck: truckRegistration || r.truckRegistration || null, trailer: trailerRegistration || null, driver: driverLabel || r.driverName || null, driverPhone: r.driverPhone || null, licenceNumber: r.licenceNumber || null, passportNumber: r.passportNumber || null, status: 'invalid', message: e.message || 'Could not process this row', include: false });
     }
     send({ type: 'progress', processed: results.rowsProcessed, total: rows.length });
   }

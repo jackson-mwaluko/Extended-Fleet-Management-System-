@@ -42,7 +42,13 @@ const SET_COLUMNS = [
   { key: 'trailer', label: 'Trailer' },
   { key: 'driver', label: 'Driver' },
 ];
-const OPS_COLUMNS = [...SET_COLUMNS, { key: 'coordinatorName', label: 'TC' }];
+const OPS_COLUMNS = [
+  ...SET_COLUMNS,
+  { key: 'driverPhone', label: 'Phone' },
+  { key: 'licenceNumber', label: 'Licence' },
+  { key: 'passportNumber', label: 'Passport' },
+  { key: 'coordinatorName', label: 'TC' },
+];
 import { useFleetPermissions } from '../../utils/fleetPermissions.js';
 import { useToast } from '../../context/ToastContext.jsx';
 import { pageSx } from './_ui.jsx';
