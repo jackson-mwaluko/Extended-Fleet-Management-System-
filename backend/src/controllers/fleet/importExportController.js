@@ -706,6 +706,27 @@ async function runSetsImport(req, res, dryRun, opsMode = false) {
         prisma.vehicleDriverAssignment.findFirst({ where: { companyId, vehicleId: truck.id, unassignedAt: null }, orderBy: { assignedAt: 'desc' } }),
       ]);
       const hadSet = !!(previousTrailerLink || previousDriverLink);
+      const changeConfirmations = [];
+      let previousDriverName = '';
+      let previousTrailerRegistration = '';
+      let previousCoordinatorName = '';
+      if (dryRun && previousDriverLink) {
+        const previousDriver = await prisma.driverProfile.findUnique({ where: { id: previousDriverLink.driverId } });
+        const previousEmployee = previousDriver?.employeeId
+          ? await prisma.employee.findUnique({ where: { id: previousDriver.employeeId }, select: { firstName: true, middleName: true, lastName: true } })
+          : null;
+        previousDriverName = previousDriver?.operationalName
+          || [previousEmployee?.firstName, previousEmployee?.middleName, previousEmployee?.lastName].filter(Boolean).join(' ')
+          || previousDriver?.externalName || previousDriver?.licenceName || 'Current driver';
+      }
+      if (dryRun && previousTrailerLink) {
+        const previousTrailer = await prisma.trailer.findUnique({ where: { id: previousTrailerLink.trailerId }, select: { registrationNumber: true } });
+        previousTrailerRegistration = previousTrailer?.registrationNumber || 'Current trailer';
+      }
+      if (dryRun && truck.assignedCoordinatorId) {
+        const previousCoordinator = await prisma.employee.findUnique({ where: { id: truck.assignedCoordinatorId }, select: { firstName: true, middleName: true, lastName: true } });
+        previousCoordinatorName = [previousCoordinator?.firstName, previousCoordinator?.middleName, previousCoordinator?.lastName].filter(Boolean).join(' ') || 'Current TC';
+      }
 
       // ── 2) Trailer: same update-not-reject behaviour. ──────────────────────
       let trailer = null;
@@ -767,7 +788,18 @@ async function runSetsImport(req, res, dryRun, opsMode = false) {
 
         const sameHook = previousTrailerLink?.trailerId === trailer.id;
         if (!sameHook) {
+          if (dryRun && previousTrailerLink) {
+            changeConfirmations.push({ type: 'Trailer', from: previousTrailerRegistration, to: trailer.registrationNumber || trailerRegistration });
+          }
           const trailerOldLink = await prisma.vehicleTrailerAssignment.findFirst({ where: { companyId, trailerId: trailer.id, unassignedAt: null }, orderBy: { assignedAt: 'desc' } });
+          if (dryRun && trailerOldLink && trailerOldLink.vehicleId !== truck.id) {
+            const priorVehicle = await prisma.vehicle.findUnique({ where: { id: trailerOldLink.vehicleId }, select: { registrationNumber: true } });
+            changeConfirmations.push({
+              type: 'Trailer truck',
+              from: `${trailer.registrationNumber} on ${priorVehicle?.registrationNumber || 'another truck'}`,
+              to: `${trailer.registrationNumber} on ${truck.registrationNumber}`,
+            });
+          }
           if (!dryRun) {
             await prisma.$transaction(async (tx) => {
               await tx.vehicleTrailerAssignment.updateMany({ where: { companyId, unassignedAt: null, OR: [{ vehicleId: truck.id }, { trailerId: trailer.id }] }, data: { unassignedAt: new Date() } });
@@ -867,7 +899,18 @@ async function runSetsImport(req, res, dryRun, opsMode = false) {
       if (driver) {
         const sameDriver = previousDriverLink?.driverId === driver.id;
         if (!sameDriver) {
+          if (dryRun && previousDriverLink) {
+            changeConfirmations.push({ type: 'Driver', from: previousDriverName, to: driverLabel || driver.externalName || driver.licenceName || 'Uploaded driver' });
+          }
           const priorDriverVehicle = await prisma.vehicleDriverAssignment.findFirst({ where: { companyId, driverId: driver.id, unassignedAt: null }, orderBy: { assignedAt: 'desc' } });
+          if (dryRun && priorDriverVehicle && priorDriverVehicle.vehicleId !== truck.id) {
+            const priorVehicle = await prisma.vehicle.findUnique({ where: { id: priorDriverVehicle.vehicleId }, select: { registrationNumber: true } });
+            changeConfirmations.push({
+              type: 'Driver truck',
+              from: `${driverLabel || driver.externalName || 'Uploaded driver'} on ${priorVehicle?.registrationNumber || 'another truck'}`,
+              to: `${driverLabel || driver.externalName || 'Uploaded driver'} on ${truck.registrationNumber}`,
+            });
+          }
           if (!dryRun) {
             await prisma.$transaction(async (tx) => {
               await tx.vehicleDriverAssignment.updateMany({ where: { companyId, unassignedAt: null, OR: [{ vehicleId: truck.id }, { driverId: driver.id }] }, data: { unassignedAt: new Date(), reason: 'Complete Set bulk update' } });
@@ -925,6 +968,9 @@ async function runSetsImport(req, res, dryRun, opsMode = false) {
         }, req.user);
         if (resolved.created) results.coordinatorsCreated++;
         coordinatorChanged = !!resolved.wouldCreate || (!!resolved.employeeId && truck.assignedCoordinatorId !== resolved.employeeId);
+        if (dryRun && resolved.employeeId && truck.assignedCoordinatorId && truck.assignedCoordinatorId !== resolved.employeeId) {
+          changeConfirmations.push({ type: 'TC', from: previousCoordinatorName, to: coordinatorLabel || 'Uploaded TC' });
+        }
         if (resolved.employeeId && truck.assignedCoordinatorId !== resolved.employeeId) {
           await assertCoordinatorCapacity({ companyId, coordinatorId: resolved.employeeId, additional: 1, excludeVehicleId: truck.id });
           if (!dryRun) {
@@ -950,7 +996,8 @@ async function runSetsImport(req, res, dryRun, opsMode = false) {
       else if (!truckChanged && !relationshipChanged && !coordinatorChanged) results.unchanged++;
 
       if (dryRun) {
-        const rowReady = truckChanged || relationshipChanged || driverChanged || docsChanged > 0 || coordinatorChanged;
+        const externalDriverBlocked = opsMode && (warningsByRow.get(rowNo) || []).some((message) => /was not matched; truck\/trailer set was still updated/i.test(message));
+        const rowReady = !externalDriverBlocked && (truckChanged || relationshipChanged || driverChanged || docsChanged > 0 || coordinatorChanged);
         const parts = [];
         if (truckChanged) parts.push('truck details');
         if (relationshipChanged) parts.push('truck/trailer/driver link');
@@ -966,8 +1013,14 @@ async function runSetsImport(req, res, dryRun, opsMode = false) {
           licenceNumber: r.licenceNumber || null,
           passportNumber: r.passportNumber || null,
           coordinatorName: coordinatorLabel,
-          status: rowReady ? 'ready' : 'unchanged',
-          message: [rowReady ? `Will update: ${parts.join(', ')}` : 'No changes — already matches', ...(warningsByRow.get(rowNo) || [])].join(' · '),
+          changeConfirmations,
+          requiresConfirmation: changeConfirmations.length > 0,
+          status: externalDriverBlocked ? 'invalid' : rowReady ? 'ready' : 'unchanged',
+          message: [
+            externalDriverBlocked ? 'Blocked until the driver can be added' : rowReady ? `Will update: ${parts.join(', ')}` : 'No changes — already matches',
+            ...changeConfirmations.map((change) => `Change ${change.type}: ${change.from} → ${change.to}`),
+            ...(warningsByRow.get(rowNo) || []),
+          ].join(' · '),
           include: rowReady,
         });
       }

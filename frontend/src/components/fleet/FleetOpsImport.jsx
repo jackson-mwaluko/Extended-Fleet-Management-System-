@@ -119,6 +119,7 @@ export default function FleetOpsImport({
   const [summary, setSummary] = useState(null);
   const [included, setIncluded] = useState({});
   const [result, setResult] = useState(null);
+  const [confirmOpen, setConfirmOpen] = useState(false);
 
   useEffect(() => {
     if (!busy) return;
@@ -135,6 +136,7 @@ export default function FleetOpsImport({
     setSummary(null);
     setIncluded({});
     setResult(null);
+    setConfirmOpen(false);
     setProgress(null);
     if (fileRef.current) fileRef.current.value = '';
   };
@@ -256,6 +258,12 @@ export default function FleetOpsImport({
     }
   };
 
+  const requestImport = () => {
+    const rowsNeedingConfirmation = preview.filter((p) => included[p.row] && p.requiresConfirmation);
+    if (rowsNeedingConfirmation.length) setConfirmOpen(true);
+    else runImport();
+  };
+
   const toggleRow = (row) => setIncluded((prev) => ({ ...prev, [row]: !prev[row] }));
   const toggleAllReady = (checked) => {
     const next = { ...included };
@@ -264,6 +272,7 @@ export default function FleetOpsImport({
   };
 
   const selectedCount = preview.filter((p) => included[p.row]).length;
+  const confirmationRows = preview.filter((p) => included[p.row] && p.requiresConfirmation);
   const hasExternalDriverWarnings = preview.some((p) => /enable external drivers/i.test(p.message || ''));
   const progressPercent = progress?.total
     ? Math.min(100, Math.round((progress.processed / progress.total) * 100))
@@ -392,7 +401,7 @@ export default function FleetOpsImport({
                     </Stack>
                   )}
                 >
-                  Some unmatched drivers will not be added because external drivers are disabled. You can proceed with the selected rows without those drivers, or enable the setting and recheck this preview.
+                  Rows with unmatched drivers are blocked because external drivers are disabled. Open Fleet settings, enable the option, then recheck this preview before importing the complete truck, trailer, driver, and TC set.
                 </Alert>
               )}
 
@@ -483,12 +492,39 @@ export default function FleetOpsImport({
           {step === 'preview' && (
             <>
               <Button size="small" onClick={() => { reset(); setStep('upload'); }} disabled={busy}>Back</Button>
-              <Button size="small" variant="contained" color={color} disabled={busy || !selectedCount} onClick={runImport}>
+              <Button size="small" variant="contained" color={color} disabled={busy || !selectedCount} onClick={requestImport}>
                 Import {selectedCount} row{selectedCount === 1 ? '' : 's'}
               </Button>
             </>
           )}
           {step !== 'preview' && <Button size="small" onClick={() => setOpen(false)} disabled={busy}>Close</Button>}
+        </DialogActions>
+      </Dialog>
+
+      <Dialog open={confirmOpen} onClose={() => !busy && setConfirmOpen(false)} maxWidth="sm" fullWidth>
+        <DialogTitle sx={{ fontWeight: 800 }}>Confirm assignment changes</DialogTitle>
+        <DialogContent dividers>
+          <Typography variant="body2" color="text.secondary" sx={{ mb: 1.5 }}>
+            These rows replace existing truck assignments. Confirm that you want to apply these changes.
+          </Typography>
+          <Stack spacing={1}>
+            {confirmationRows.map((row) => (
+              <Box key={row.row} sx={{ p: 1.25, borderRadius: 1.5, bgcolor: 'action.hover' }}>
+                <Typography variant="subtitle2" fontWeight={800}>Row {row.row} · Truck {row.truck || '—'}</Typography>
+                {row.changeConfirmations.map((change, index) => (
+                  <Typography key={`${change.type}-${index}`} variant="body2">
+                    {change.type}: <strong>{change.from}</strong> → <strong>{change.to}</strong>
+                  </Typography>
+                ))}
+              </Box>
+            ))}
+          </Stack>
+        </DialogContent>
+        <DialogActions>
+          <Button onClick={() => setConfirmOpen(false)} disabled={busy}>Cancel</Button>
+          <Button variant="contained" color={color} disabled={busy} onClick={() => { setConfirmOpen(false); runImport(); }}>
+            Confirm & import
+          </Button>
         </DialogActions>
       </Dialog>
     </>
