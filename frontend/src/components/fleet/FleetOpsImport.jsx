@@ -49,12 +49,27 @@ const DEFAULT_RESULT_LABELS = {
   updated: 'updated',
   assigned: 'assigned',
   documents: 'documents',
+  trucksCreated: 'trucks created',
+  trucksMatched: 'trucks matched',
   trucksUpdated: 'trucks updated',
+  truckFieldsUpdated: 'truck fields filled',
+  trailersCreated: 'trailers created',
+  trailersMatched: 'trailers matched',
+  trailersUpdated: 'trailers updated',
+  trailerFieldsUpdated: 'trailer fields filled',
   trailersHooked: 'trailers hooked',
   trailersUnhooked: 'trailers unhooked',
+  trailersReassigned: 'trailers reassigned',
   driversCreated: 'drivers created',
   driversMatched: 'drivers matched',
+  driversUpdated: 'drivers updated',
+  driverFieldsUpdated: 'driver fields filled',
   driverAssignments: 'driver assignments',
+  setsCreated: 'complete sets created',
+  setsUpdated: 'complete sets updated',
+  driversReassigned: 'drivers reassigned',
+  documentsCreated: 'documents added',
+  documentsUpdated: 'documents updated',
   coordinatorsAssigned: 'TC assignments',
   coordinatorsCreated: 'TC accounts created',
   unchanged: 'unchanged',
@@ -65,17 +80,16 @@ const DEFAULT_RESULT_LABELS = {
 // Pass `columns` for a different shape (e.g. Trips shows origin/destination).
 const DEFAULT_COLUMNS = [
   { key: 'truckRegistration', label: 'Truck', bold: true },
-  { key: 'trailerRegistration', label: 'Trailer', emptyLabel: 'Unhook' },
+  { key: 'trailerRegistration', label: 'Trailer', emptyLabel: 'No change' },
   { key: 'driverName', label: 'Driver' },
   { key: 'coordinatorName', label: 'TC' },
 ];
 
 /**
  * Generic bulk-import dialog: choose a file, preview what it would do (zero
- * writes), untick anything you don't want, then commit. Originally built for
- * OPS import (truck/trailer/driver/TC updates) and generalized via `columns`/
- * `statusMeta`/`resultLabels` so other importers can reuse the same dialog —
- * OPS import itself passes no overrides, so its behavior is unchanged.
+ * writes), untick anything you don't want, then commit. Used by OPS import
+ * (Complete Sets provisioning plus TC assignment) and generalized via
+ * `columns`/`statusMeta`/`resultLabels` for other importers.
  */
 export default function FleetOpsImport({
   title = 'OPS import',

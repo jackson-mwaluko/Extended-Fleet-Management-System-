@@ -321,8 +321,9 @@ export default function Vehicles() {
             variant="button"
             buttonLabel="OPS import"
             helpLines={[
-              'Required column: Truck (registration). Optional: Trailer, Driver, TC.',
-              'Download the template or match those headers — preview validates in seconds.',
+              'OPS follows Complete sets: one row provisions or updates the truck, trailer and driver, plus a required TC Name.',
+              'TC phone/email are optional. Download the template to see all columns and preview the rows before importing.',
+              'Existing registrations are matched and missing information is filled; trailer/driver links are updated.',
               'Select a company in the switcher before importing.',
             ]}
             onDone={load}

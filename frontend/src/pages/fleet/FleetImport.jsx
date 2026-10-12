@@ -42,6 +42,7 @@ const SET_COLUMNS = [
   { key: 'trailer', label: 'Trailer' },
   { key: 'driver', label: 'Driver' },
 ];
+const OPS_COLUMNS = [...SET_COLUMNS, { key: 'coordinatorName', label: 'TC' }];
 import { useFleetPermissions } from '../../utils/fleetPermissions.js';
 import { useToast } from '../../context/ToastContext.jsx';
 import { pageSx } from './_ui.jsx';
@@ -114,9 +115,11 @@ export default function FleetImport() {
             color="warning"
             icon={PreviewIcon}
             title="OPS import"
+            columns={OPS_COLUMNS}
             helpLines={[
-              'Truck registration required (must exist). Trailer, driver & TC optional.',
-              'Blank trailer = unhook. Preview excludes duplicates and unknown trucks.',
+              'One row provisions or updates a truck, trailer and driver, and assigns a TC.',
+              'Use the Complete sets columns and add a TC Name for every truck. TC phone/email are optional.',
+              'Existing registrations are matched and missing information is filled; trailer/driver links are updated.',
             ]}
             onDone={() => toast.success('OPS import applied')}
           />

@@ -13,7 +13,7 @@ import { normalizeFleetIdentifier, syncFleetAssetIdentity } from '../../services
 import { assertCoordinatorCapacity } from '../../services/fleet/capacity.service.js';
 import { resolveOrCreateCoordinatorFromImport } from '../../services/fleet/driverIdentity.service.js';
 import { resolveCoordinatorEmploymentId } from '../../services/fleet/coordinatorImportIdentity.js';
-import { buildOpsPreview, loadFleetRegistrationIndex } from '../../services/fleet/opsImport.service.js';
+import { loadFleetRegistrationIndex } from '../../services/fleet/opsImport.service.js';
 import { deliverImportResult, wantsImportProgressStream, startImportProgressStream } from '../../services/importProgress.service.js';
 
 /* ─────────────────────────────────────────────────────────────────────────────
@@ -61,23 +61,20 @@ const TRAILER_SPEC = [
 
 // The "complete set" — a whole rig on one row. Registrations are the keys.
 const SET_SPEC = [
-  { key: 'truckRegistration', header: 'Truck Registration', required: true, example: 'T123ABC', note: 'Primary truck identifier. Created only if new; existing trucks are matched and missing details are updated.' },
-  { key: 'truckMake', header: 'Truck Make', example: 'Scania', note: 'Truck manufacturer.' },
-  { key: 'truckModel', header: 'Truck Model', example: 'R500', note: 'Truck model.' },
-  { key: 'truckChassisNumber', header: 'Truck Chassis Number', example: 'XLER5X20009', note: 'Truck VIN / chassis number.' },
-  { key: 'truckOwnerName', header: 'Truck Owner', example: 'SSN Group', note: 'Registered truck owner.' },
-  { key: 'trailerRegistration', header: 'Trailer Registration', example: 'TRL101AA', note: 'Trailer registration to create/match and hook. Existing trailers are updated/reassigned rather than rejected. Leave blank for no trailer.' },
-  { key: 'trailerType', header: 'Trailer Type', example: 'FLATBED', note: 'FLATBED, TANKER, CURTAIN_SIDE…' },
-  { key: 'trailerChassisNumber', header: 'Trailer Chassis Number', example: 'TRL-556677', note: 'Trailer chassis number.' },
-  { key: 'trailerOwnerName', header: 'Trailer Owner', example: 'SSN Group', note: 'Registered trailer owner.' },
+  { key: 'truckRegistration', header: 'Truck', required: true, aliases: ['Truck Registration', 'Truck ID', 'Truck ID (Registration)', 'Horse No.', 'Horse No', 'Horse Number', 'Reg No', 'Reg Number', 'Vehicle Registration', 'Truck No', 'Truck No.'], example: 'T123ABC', note: 'Primary truck registration. Created only if new; existing trucks are matched and missing details are updated.' },
+  { key: 'trailerRegistration', header: 'Trailer', aliases: ['Trailer Registration'], example: 'TRL101AA', note: 'Trailer registration to create/match and hook. Existing trailers are updated/reassigned rather than rejected. Leave blank for no trailer.' },
   { key: 'driverName', header: 'Driver Name', aliases: ['Name', 'Full Name', 'Driver', "Driver's Name", 'Driver Full Name'], example: 'John Mushi', note: 'Driver full name. Matched to an existing employee by name/phone, else added as an external driver.' },
-  { key: 'driverPhone', header: 'Driver Phone', example: '0712345678', note: 'Driver mobile number.' },
-  { key: 'licenceNumber', header: 'Licence Number', example: 'DL-4455667', note: 'Driving licence number.' },
+  { key: 'driverPhone', header: 'Phone Number', aliases: ['Driver Phone', 'Phone'], example: '0712345678', note: 'Driver mobile number.' },
+  { key: 'licenceNumber', header: 'Licence Number', aliases: ['Driving Licence', 'Driving License', 'Drivng Licence'], example: 'DL-4455667', note: 'Driving licence number.' },
+  { key: 'passportNumber', header: 'Passport Number', aliases: ['Passport No.'], example: 'AB123456', note: 'For cross-border drivers.' },
+  { key: 'truckMake', header: 'Truck Make', example: 'Scania', note: 'Truck manufacturer.' },
+  { key: 'truckOwnerName', header: 'Truck Owner', aliases: ['Owner', 'Ownership'], example: 'SSN Group', note: 'Registered truck owner.' },
+  { key: 'trailerType', header: 'Trailer Type', example: 'FLATBED', note: 'FLATBED, TANKER, CURTAIN_SIDE, LOWBED, TIPPER, CONTAINER, etc.' },
+  { key: 'trailerOwnerName', header: 'Trailer Owner', example: 'SSN Group', note: 'Registered trailer owner.' },
   { key: 'licenceClass', header: 'Licence Class', example: 'C+E', note: 'Licence class/category.' },
   { key: 'licenceExpiry', header: 'Licence Expiry', example: '2027-06-30', note: 'Licence expiry date (YYYY-MM-DD).' },
   { key: 'nationality', header: 'Nationality', example: 'Tanzanian', note: 'Driver nationality.' },
-  { key: 'passportNumber', header: 'Passport Number', example: 'AB123456', note: 'For cross-border drivers.' },
-  { key: 'passportExpiry', header: 'Passport Expiry', example: '2029-01-15', note: 'Passport expiry (YYYY-MM-DD).' },
+  { key: 'passportExpiry', header: 'Passport Expiry', example: '2029-01-15', note: 'Passport expiry date (YYYY-MM-DD).' },
   { key: 'documents', header: 'Documents', example: 'DRIVING_LICENCE:DL-4455667:2027-06-30 | MEDICAL_CERTIFICATE::2026-12-31', note: 'Optional. One or more docs separated by " | ", each as TYPE:number:expiry.' },
 ];
 
@@ -122,19 +119,12 @@ const TC_ASSIGN_SPEC = [
   { key: 'coordinatorName', header: 'TC Name', example: 'Grace Kimaro', note: 'Optional reference only. Matching uses the required Employment ID.' },
 ];
 
-// OPS import — hook/update existing trucks only (Truck ID required). Trailer,
-// driver and TC are optional; blank trailer unhooks. Preview before import.
+// OPS uses the Complete Sets fields and adds a required TC name per truck.
+// TC phone/email are optional and can be used to match or provision the account.
 const OPS_SPEC = [
-  { key: 'truckRegistration', header: 'Truck', required: true, aliases: ['Truck ID', 'Truck ID (Registration)', 'Truck Registration', 'TRUCK', 'Horse No.', 'Horse No', 'Horse Number', 'Reg No', 'Reg Number', 'Vehicle Registration', 'Truck No', 'Truck No.'], example: 'T123ABC', note: 'Required. Must match an existing truck registration.' },
-  { key: 'trailerRegistration', header: 'Trailer', aliases: ['TRAILER', 'Trailer Registration'], example: 'TRL101AA', note: 'Optional. Hook this trailer. Leave blank to unhook.' },
-  { key: 'driverName', header: 'Driver Name', aliases: ['DRIVER NAME', 'Driver', 'Name'], example: 'John Mushi', note: 'Optional driver full name.' },
-  { key: 'driverPhone', header: 'Phone Number', aliases: ['PHONENUMBER', 'Phone', 'Driver Phone'], example: '0712345678', note: 'Optional driver phone.' },
-  { key: 'licenceNumber', header: 'Driving Licence', aliases: ['Drivng Licence', 'Licence Number', 'Driving License'], example: 'DL-4455667', note: 'Optional driving licence number.' },
-  { key: 'passportNumber', header: 'Passport No.', aliases: ['Passport Number', 'Passport'], example: 'AB123456', note: 'Optional passport number.' },
-  { key: 'ownerName', header: 'Ownership', aliases: ['Owner', 'OWNERSHIP', 'Truck Owner'], example: 'SSN Group', note: 'Optional registered owner update.' },
-  { key: 'chassisNumber', header: 'Registration', aliases: ['Chassis Number', 'REGISTRATION', 'Chassis'], example: 'XLER5X20009', note: 'Optional chassis/VIN update for the truck.' },
-  { key: 'coordinatorName', header: 'TC', aliases: ['TC Name', 'Transport Coordinator'], example: 'Grace Kimaro', note: 'Optional Transport Coordinator — account created if new.' },
-  { key: 'coordinatorPhone', header: 'TC Phone', example: '0755111222', note: 'Optional TC phone.' },
+  ...SET_SPEC,
+  { key: 'coordinatorName', header: 'TC Name', required: true, aliases: ['TC', 'Transport Coordinator'], example: 'Grace Kimaro', note: 'Required. Matches an existing Transport Coordinator by name, or creates an account if new.' },
+  { key: 'coordinatorPhone', header: 'TC Phone', aliases: ['TC Phone Number'], example: '0755111222', note: 'Optional TC phone number.' },
   { key: 'coordinatorEmail', header: 'TC Email', example: 'grace.kimaro@company.com', note: 'Optional TC login email.' },
 ];
 
@@ -552,9 +542,9 @@ export const importSets = asyncHandler(async (req, res) => runSetsImport(req, re
 // array instead of final counts.
 export const previewImportSets = asyncHandler(async (req, res) => runSetsImport(req, res, true));
 
-async function runSetsImport(req, res, dryRun) {
+async function runSetsImport(req, res, dryRun, opsMode = false) {
   const companyId = await requireCompany(req);
-  const { rows, errors } = await resolveRows(req, SET_SPEC);
+  const { rows, errors } = await resolveRows(req, opsMode ? OPS_SPEC : SET_SPEC);
   if (!rows.length && !errors.length) throw ApiError.badRequest('The sheet has no data rows to import');
 
   let excludeRows = new Set();
@@ -583,6 +573,7 @@ async function runSetsImport(req, res, dryRun) {
     driversCreated: 0, driversMatched: 0, driversUpdated: 0, driverFieldsUpdated: 0,
     setsCreated: 0, setsUpdated: 0, unchanged: 0,
     trailersHooked: 0, trailersReassigned: 0, driverAssignments: 0, driversReassigned: 0,
+    coordinatorsCreated: 0, coordinatorsAssigned: 0,
     documentsCreated: 0, documentsUpdated: 0,
     skipped: 0, warnings: [], errors: [...errors],
   };
@@ -615,6 +606,12 @@ async function runSetsImport(req, res, dryRun) {
     if (!r.truckRegistration) {
       results.skipped++; results.errors.push(`Row ${rowNo}: missing truck registration`);
       if (dryRun) preview.push({ row: rowNo, truck: null, trailer: null, driver: null, status: 'invalid', message: 'Missing truck registration', include: false });
+      send({ type: 'progress', processed: results.rowsProcessed, total: rows.length });
+      continue;
+    }
+    if (opsMode && !String(r.coordinatorName || '').trim()) {
+      results.skipped++; results.errors.push(`Row ${rowNo}: missing TC Name`);
+      if (dryRun) preview.push({ row: rowNo, truck: r.truckRegistration, trailer: r.trailerRegistration || null, driver: r.driverName || null, coordinatorName: '', status: 'invalid', message: 'Missing TC Name', include: false });
       send({ type: 'progress', processed: results.rowsProcessed, total: rows.length });
       continue;
     }
@@ -908,22 +905,57 @@ async function runSetsImport(req, res, dryRun) {
         }
       }
 
+      let coordinatorChanged = false;
+      let coordinatorLabel = null;
+      if (opsMode) {
+        coordinatorLabel = String(r.coordinatorName || '').trim();
+        const resolved = await resolveOrCreateCoordinatorFromImport({
+          companyId,
+          name: coordinatorLabel,
+          phone: r.coordinatorPhone,
+          email: r.coordinatorEmail,
+          dryRun,
+        }, req.user);
+        if (resolved.created) results.coordinatorsCreated++;
+        coordinatorChanged = !!resolved.wouldCreate || (!!resolved.employeeId && truck.assignedCoordinatorId !== resolved.employeeId);
+        if (resolved.employeeId && truck.assignedCoordinatorId !== resolved.employeeId) {
+          await assertCoordinatorCapacity({ companyId, coordinatorId: resolved.employeeId, additional: 1, excludeVehicleId: truck.id });
+          if (!dryRun) {
+            await prisma.$transaction(async (tx) => {
+              await tx.vehicle.update({ where: { id: truck.id }, data: { assignedCoordinatorId: resolved.employeeId, updatedById: req.user.id } });
+              const coordinatorDriverId = driver?.id || truck.assignedDriverId;
+              if (coordinatorDriverId) {
+                await tx.driverProfile.update({ where: { id: coordinatorDriverId }, data: { assignedCoordinatorId: resolved.employeeId, updatedById: req.user.id } });
+              }
+              await tx.trip.updateMany({
+                where: { vehicleId: truck.id, deletedAt: null, status: { notIn: ['COMPLETED', 'CANCELLED'] } },
+                data: { coordinatorId: resolved.employeeId, updatedById: req.user.id },
+              });
+            });
+          }
+          truck = { ...truck, assignedCoordinatorId: resolved.employeeId };
+          results.coordinatorsAssigned++;
+        }
+      }
+
       if (!hadSet && (trailer || driver)) results.setsCreated++;
       else if (relationshipChanged) results.setsUpdated++;
-      else if (!truckChanged && !relationshipChanged) results.unchanged++;
+      else if (!truckChanged && !relationshipChanged && !coordinatorChanged) results.unchanged++;
 
       if (dryRun) {
-        const rowReady = truckChanged || relationshipChanged || driverChanged || docsChanged > 0;
+        const rowReady = truckChanged || relationshipChanged || driverChanged || docsChanged > 0 || coordinatorChanged;
         const parts = [];
         if (truckChanged) parts.push('truck details');
         if (relationshipChanged) parts.push('truck/trailer/driver link');
         if (driverChanged) parts.push('driver details');
         if (docsChanged) parts.push(`${docsChanged} document(s)`);
+        if (coordinatorChanged) parts.push(`TC ${coordinatorLabel}`);
         preview.push({
           row: rowNo,
           truck: truckRegistration,
           trailer: trailerRegistration || null,
           driver: driverLabel,
+          coordinatorName: coordinatorLabel,
           status: rowReady ? 'ready' : 'unchanged',
           message: rowReady ? `Will update: ${parts.join(', ')}` : 'No changes — already matches',
           include: rowReady,
@@ -1157,275 +1189,8 @@ function parseExcludeRows(req) {
   }
 }
 
-export const previewOpsImport = asyncHandler(async (req, res) => {
-  const companyId = await requireCompany(req);
-  const { rows, errors } = await resolveRows(req, OPS_SPEC);
-  if (!rows.length && !errors.length) throw ApiError.badRequest('The sheet has no data rows to preview');
-  await deliverImportResult(req, res, {
-    dryRun: true,
-    run: (onProgress) => buildOpsPreview(companyId, rows, errors, onProgress),
-  });
-});
-
-export const importOps = asyncHandler(async (req, res) => {
-  const companyId = await requireCompany(req);
-  let { rows, errors } = await resolveRows(req, OPS_SPEC);
-  const excludeSet = parseExcludeRows(req);
-  rows = rows.filter((r) => !excludeSet.has(r.__row));
-  if (!rows.length && !errors.length) throw ApiError.badRequest('The sheet has no data rows to import');
-
-  const fleetIndex = await loadFleetRegistrationIndex(companyId);
-
-  const runCommit = async (onProgress) => {
-  const results = {
-    rowsProcessed: 0,
-    trucksUpdated: 0,
-    trailersHooked: 0,
-    trailersUnhooked: 0,
-    driversCreated: 0,
-    driversMatched: 0,
-    driverAssignments: 0,
-    coordinatorsAssigned: 0,
-    coordinatorsCreated: 0,
-    unchanged: 0,
-    skipped: 0,
-    warnings: [],
-    errors: [...errors],
-  };
-
-  const missing = (value) => value == null || String(value).trim() === '';
-  const fillMissing = (existing, incoming, keys) => {
-    const patch = {}; const fields = [];
-    for (const key of keys) {
-      if (incoming[key] != null && incoming[key] !== '' && missing(existing?.[key])) {
-        patch[key] = incoming[key]; fields.push(key);
-      }
-    }
-    return { patch, fields };
-  };
-  const warn = (r, message) => results.warnings.push(`Row ${r.__row}: ${message}`);
-  const createdCoordinatorIds = new Set();
-  const seenTrucks = new Set();
-
-  for (const r of rows) {
-    results.rowsProcessed++;
-    const truckRegistration = r.truckRegistration ? normalizeFleetIdentifier(r.truckRegistration) : '';
-    if (!truckRegistration) {
-      results.skipped++;
-      results.errors.push(`Row ${r.__row}: missing Truck (registration required)`);
-      continue;
-    }
-    if (seenTrucks.has(truckRegistration)) {
-      results.skipped++;
-      results.errors.push(`Row ${r.__row}: duplicate truck ${r.truckRegistration} in file — already processed`);
-      continue;
-    }
-    seenTrucks.add(truckRegistration);
-
-    try {
-      let truck = fleetIndex.getVehicle(truckRegistration);
-      if (!truck) {
-        results.skipped++;
-        results.errors.push(`Row ${r.__row}: truck ${r.truckRegistration} not found`);
-        continue;
-      }
-
-      let rowChanged = false;
-
-      if (r.ownerName || r.chassisNumber) {
-        const incoming = {
-          ownerName: r.ownerName || null,
-          chassisNumber: normalizeFleetIdentifier(r.chassisNumber),
-        };
-        const { patch, fields } = fillMissing(truck, incoming, ['ownerName', 'chassisNumber']);
-        if (fields.length) {
-          try {
-            truck = await prisma.$transaction(async (tx) => {
-              const row = await tx.vehicle.update({ where: { id: truck.id }, data: { ...patch, updatedById: req.user.id } });
-              await syncFleetAssetIdentity({ companyId, assetType: 'VEHICLE', assetId: row.id, registrationNumber: row.registrationNumber, chassisNumber: row.chassisNumber, tx });
-              return row;
-            });
-            fleetIndex.setVehicle(truck);
-            results.trucksUpdated++;
-            rowChanged = true;
-          } catch (e) {
-            warn(r, `truck ${truck.registrationNumber}: ownership/chassis update skipped (${e.message})`);
-          }
-        }
-      }
-
-      const previousTrailerLink = await prisma.vehicleTrailerAssignment.findFirst({
-        where: { companyId, vehicleId: truck.id, unassignedAt: null },
-        orderBy: { assignedAt: 'desc' },
-      });
-      const previousDriverLink = await prisma.vehicleDriverAssignment.findFirst({
-        where: { companyId, vehicleId: truck.id, unassignedAt: null },
-        orderBy: { assignedAt: 'desc' },
-      });
-
-      const trailerRegistration = r.trailerRegistration ? normalizeFleetIdentifier(r.trailerRegistration) : '';
-      if (trailerRegistration) {
-        const trailer = fleetIndex.getTrailer(trailerRegistration);
-        if (!trailer) {
-          results.skipped++;
-          results.errors.push(`Row ${r.__row}: trailer ${r.trailerRegistration} not found`);
-          continue;
-        }
-        const sameHook = previousTrailerLink?.trailerId === trailer.id;
-        if (!sameHook) {
-          await prisma.$transaction(async (tx) => {
-            await tx.vehicleTrailerAssignment.updateMany({
-              where: { companyId, unassignedAt: null, OR: [{ vehicleId: truck.id }, { trailerId: trailer.id }] },
-              data: { unassignedAt: new Date() },
-            });
-            await tx.trailer.updateMany({ where: { companyId, assignedVehicleId: truck.id, NOT: { id: trailer.id } }, data: { assignedVehicleId: null } });
-            await tx.trailer.update({ where: { id: trailer.id }, data: { assignedVehicleId: truck.id, updatedById: req.user.id } });
-            await tx.vehicleTrailerAssignment.create({ data: { companyId, vehicleId: truck.id, trailerId: trailer.id, assignedById: req.user.id } });
-          });
-          results.trailersHooked++;
-          rowChanged = true;
-        }
-      } else if (previousTrailerLink) {
-        await prisma.$transaction(async (tx) => {
-          await tx.vehicleTrailerAssignment.updateMany({
-            where: { companyId, vehicleId: truck.id, unassignedAt: null },
-            data: { unassignedAt: new Date() },
-          });
-          await tx.trailer.updateMany({ where: { companyId, assignedVehicleId: truck.id }, data: { assignedVehicleId: null } });
-        });
-        results.trailersUnhooked++;
-        rowChanged = true;
-      }
-
-      if (r.driverName || r.driverPhone || r.licenceNumber) {
-        const driverName = String(r.driverName || '').trim();
-        const driverPhone = String(r.driverPhone || '').trim();
-        const licenceNumber = String(r.licenceNumber || '').trim();
-        const nameParts = driverName.split(/\s+/).filter(Boolean);
-        const first = nameParts[0]; const last = nameParts.slice(1).join(' ');
-        let employee = null;
-        if (driverPhone) employee = await prisma.employee.findFirst({ where: { companyId, deletedAt: null, personalPhone: driverPhone }, select: { id: true } });
-        if (!employee && first && last) {
-          employee = await prisma.employee.findFirst({
-            where: { companyId, deletedAt: null, firstName: { equals: first, mode: 'insensitive' }, lastName: { equals: last, mode: 'insensitive' } },
-            select: { id: true },
-          });
-        }
-
-        let driver = null;
-        if (employee) driver = await prisma.driverProfile.findUnique({ where: { employeeId: employee.id } });
-        if (!driver && licenceNumber) driver = await prisma.driverProfile.findFirst({ where: { companyId, deletedAt: null, licenceNumber: { equals: licenceNumber, mode: 'insensitive' } } });
-        if (!driver && driverPhone) driver = await prisma.driverProfile.findFirst({ where: { companyId, deletedAt: null, externalPhone: driverPhone } });
-        if (!driver && driverName) driver = await prisma.driverProfile.findFirst({ where: { companyId, deletedAt: null, externalName: { equals: driverName, mode: 'insensitive' } } });
-
-        const incomingDriver = {
-          licenceNumber: licenceNumber || null,
-          licenceName: driverName || null,
-          passportNumber: r.passportNumber || null,
-        };
-
-        if (driver) {
-          results.driversMatched++;
-          const { patch, fields } = fillMissing(driver, incomingDriver, ['licenceNumber', 'licenceName', 'passportNumber']);
-          if (!driver.employeeId && driverName && (!driver.externalName || driver.externalName === 'External driver')) {
-            patch.externalName = driverName;
-            fields.push('externalName');
-          }
-          if (fields.length) {
-            driver = await prisma.driverProfile.update({ where: { id: driver.id }, data: { ...patch, updatedById: req.user.id } });
-          }
-        } else if (employee) {
-          driver = await prisma.driverProfile.create({
-            data: { companyId, employeeId: employee.id, createdById: req.user.id, updatedById: req.user.id, ...incomingDriver },
-          });
-          results.driversCreated++;
-        } else {
-          const setting = await prisma.fleetSetting.findUnique({ where: { companyId } }).catch(() => null);
-          if (!setting?.allowExternalDrivers) {
-            warn(r, `driver "${driverName || licenceNumber || driverPhone}" was not matched; enable external drivers to create one`);
-          } else {
-            driver = await prisma.driverProfile.create({
-              data: {
-                companyId,
-                externalName: driverName || null,
-                externalPhone: driverPhone || null,
-                createdById: req.user.id,
-                updatedById: req.user.id,
-                ...incomingDriver,
-              },
-            });
-            results.driversCreated++;
-          }
-        }
-
-        if (driver) {
-          const sameDriver = previousDriverLink?.driverId === driver.id;
-          if (!sameDriver) {
-            await prisma.$transaction(async (tx) => {
-              await tx.vehicleDriverAssignment.updateMany({
-                where: { companyId, unassignedAt: null, OR: [{ vehicleId: truck.id }, { driverId: driver.id }] },
-                data: { unassignedAt: new Date(), reason: 'OPS import' },
-              });
-              await tx.vehicle.updateMany({ where: { companyId, assignedDriverId: driver.id, NOT: { id: truck.id } }, data: { assignedDriverId: null } });
-              await tx.driverProfile.updateMany({ where: { companyId, assignedVehicleId: truck.id, NOT: { id: driver.id } }, data: { assignedVehicleId: null } });
-              await tx.vehicleDriverAssignment.create({ data: { companyId, vehicleId: truck.id, driverId: driver.id, assignedById: req.user.id, reason: 'OPS import' } });
-              await tx.vehicle.update({ where: { id: truck.id }, data: { assignedDriverId: driver.id, updatedById: req.user.id } });
-              await tx.driverProfile.update({ where: { id: driver.id }, data: { assignedVehicleId: truck.id, updatedById: req.user.id } });
-            });
-            results.driverAssignments++;
-            rowChanged = true;
-          }
-        }
-      }
-
-      if (r.coordinatorName && req.user.role !== 'TRANSPORT_COORDINATOR') {
-        const { employeeId, created } = await resolveOrCreateCoordinatorFromImport({
-          companyId,
-          name: r.coordinatorName,
-          phone: r.coordinatorPhone,
-          email: r.coordinatorEmail,
-        }, req.user);
-        if (created && !createdCoordinatorIds.has(employeeId)) {
-          createdCoordinatorIds.add(employeeId);
-          results.coordinatorsCreated += 1;
-        }
-        if (truck.assignedCoordinatorId !== employeeId) {
-          try {
-            await assertCoordinatorCapacity({ companyId, coordinatorId: employeeId, additional: 1, excludeVehicleId: truck.id });
-          } catch (e) {
-            warn(r, e.message || 'TC capacity exceeded');
-          }
-          await prisma.$transaction(async (tx) => {
-            await tx.vehicle.update({ where: { id: truck.id }, data: { assignedCoordinatorId: employeeId, updatedById: req.user.id } });
-            if (truck.assignedDriverId) {
-              await tx.driverProfile.update({ where: { id: truck.assignedDriverId }, data: { assignedCoordinatorId: employeeId, updatedById: req.user.id } });
-            }
-            await tx.trip.updateMany({
-              where: { vehicleId: truck.id, deletedAt: null, status: { notIn: ['COMPLETED', 'CANCELLED'] } },
-              data: { coordinatorId: employeeId, updatedById: req.user.id },
-            });
-          });
-          results.coordinatorsAssigned++;
-          rowChanged = true;
-        }
-      }
-
-      if (!rowChanged) results.unchanged++;
-    } catch (e) {
-      results.skipped++;
-      results.errors.push(`Row ${r.__row} (${r.truckRegistration || 'unknown'}): ${e.message || 'could not import OPS row'}`);
-    }
-    tickProgress(onProgress, results.rowsProcessed, rows.length);
-  }
-  return results;
-  };
-
-  await deliverImportResult(req, res, {
-    dryRun: false,
-    run: runCommit,
-    after: (results) => logActivity({ userId: req.user.id, action: 'IMPORT', entity: 'FleetOpsImport', metadata: results, ipAddress: req.ip }),
-  });
-});
+export const previewOpsImport = asyncHandler(async (req, res) => runSetsImport(req, res, true, true));
+export const importOps = asyncHandler(async (req, res) => runSetsImport(req, res, false, true));
 
 // In-memory upload for bulk-import spreadsheets (<= 8 MB, .xlsx/.xls/.csv).
 const SHEET_RE = /\.(xlsx|xls|csv)$/i;

@@ -354,7 +354,6 @@ export async function resolveOrCreateCoordinatorFromImport({ companyId, name, ph
   });
   if (nameHit) return { employeeId: nameHit.id, created: false };
 
-  const fleetDeptId = await fleetOperationsDepartmentId();
   let resolvedEmail = emailNorm;
   if (resolvedEmail) {
     const clash = await prisma.user.findFirst({ where: { email: resolvedEmail }, select: { id: true } });
@@ -365,6 +364,7 @@ export async function resolveOrCreateCoordinatorFromImport({ companyId, name, ph
 
   if (dryRun) return { employeeId: null, created: false, wouldCreate: true, email: resolvedEmail };
 
+  const fleetDeptId = await fleetOperationsDepartmentId();
   const tempPassword = generateFleetTemporaryPassword();
   const user = await prisma.user.create({
     data: {

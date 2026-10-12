@@ -160,7 +160,7 @@ export default function Routes() {
         actions={canManage ? <Button size="small" variant="contained" disableElevation startIcon={<AddIcon />} onClick={() => open()} sx={{ borderRadius: 999, textTransform: 'none', fontWeight: 700, height: 32 }}>New route</Button> : undefined}
       />
 
-      <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr 1fr', lg: 'repeat(4, minmax(0, 1fr))' }, gap: 1.5, mb: 1.5 }}>
+      <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', sm: 'repeat(2, minmax(0, 1fr))', xl: 'repeat(4, minmax(0, 1fr))' }, gap: 1.5, mb: 1.5 }}>
         <Stat icon={RouteIcon} label="Routes" value={summary.total} tone="info" selected={!focus} onClick={() => setFocus('')} />
         <Stat icon={PublicIcon} label="Cross-border" value={summary.crossBorder} tone="info" selected={focus === 'cross'} onClick={() => setFocus((f) => (f === 'cross' ? '' : 'cross'))} />
         <Stat icon={LocalGasStationIcon} label="With fuel points" value={summary.withFuel} tone="info" selected={focus === 'fuel'} onClick={() => setFocus((f) => (f === 'fuel' ? '' : 'fuel'))} />
