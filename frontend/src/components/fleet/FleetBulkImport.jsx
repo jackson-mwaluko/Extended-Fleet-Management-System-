@@ -8,6 +8,7 @@ import UploadFileIcon from '@mui/icons-material/UploadFileOutlined';
 import DescriptionIcon from '@mui/icons-material/DescriptionOutlined';
 import CloudUploadIcon from '@mui/icons-material/CloudUploadOutlined';
 import CheckCircleIcon from '@mui/icons-material/CheckCircleOutline';
+import DownloadIcon from '@mui/icons-material/DownloadOutlined';
 import { api, baseURL, getAccessToken, getActingCompany, requestRefresh, setAccessToken } from '../../api/client.js';
 import { useToast } from '../../context/ToastContext.jsx';
 import { buildBulkImportSelection, isBulkImportRowSelectable } from '../../utils/bulkImport.js';
@@ -105,6 +106,29 @@ async function downloadBlob(url, fallbackName) {
   const href = URL.createObjectURL(res.data);
   const a = document.createElement('a');
   a.href = href; a.download = name; document.body.appendChild(a); a.click(); a.remove();
+  URL.revokeObjectURL(href);
+}
+
+function downloadImportSummary(result, title) {
+  const xml = (value) => String(value ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&apos;');
+  const cell = (value) => `<Cell><Data ss:Type="String">${xml(value)}</Data></Cell>`;
+  const table = (rows) => `<Table>${rows.map((row) => `<Row>${row.map(cell).join('')}</Row>`).join('')}</Table>`;
+  const totals = Object.entries(result || {}).filter(([key]) => !['warnings', 'errors'].includes(key));
+  const issues = [
+    ...(result?.warnings || []).map((message) => ['Warning', message]),
+    ...(result?.errors || []).map((message) => ['Error', typeof message === 'string' ? message : JSON.stringify(message)]),
+  ];
+  const sheets = [
+    `<Worksheet ss:Name="Summary">${table([[`${title || 'Import'} summary`, ''], ...totals.map(([key, value]) => [RESULT_LABELS[key] || key, value])])}</Worksheet>`,
+    `<Worksheet ss:Name="Warnings and errors">${table([['Type', 'Details'], ...(issues.length ? issues : [['Info', 'No warnings or errors']])])}</Worksheet>`,
+  ].join('');
+  const workbook = `<?xml version="1.0" encoding="UTF-8"?><?mso-application progid="Excel.Sheet"?><Workbook xmlns="urn:schemas-microsoft-com:office:spreadsheet" xmlns:ss="urn:schemas-microsoft-com:office:spreadsheet">${sheets}</Workbook>`;
+  const blob = new Blob(['\uFEFF', workbook], { type: 'application/vnd.ms-excel;charset=utf-8' });
+  const href = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = href;
+  a.download = `${String(title || 'bulk-import').toLowerCase().replace(/[^a-z0-9]+/g, '-')}-summary.xls`;
+  document.body.appendChild(a); a.click(); a.remove();
   URL.revokeObjectURL(href);
 }
 
@@ -398,8 +422,8 @@ export default function FleetBulkImport({
                   .map(([k, v]) => <Chip key={k} size="small" color={RESULT_COLORS[k] || 'default'} icon={k === 'skipped' ? undefined : <CheckCircleIcon />} label={`${v} ${RESULT_LABELS[k] || k}`} />)}
               </Stack>
               {result.warnings?.length > 0 && (
-                <Alert severity="info" sx={{ mb: 1 }}>
-                  <Typography variant="body2" fontWeight={700} gutterBottom>{result.warnings.length} item(s) were updated with notes:</Typography>
+                <Alert severity="warning" sx={{ mb: 1 }}>
+                  <Typography variant="body2" fontWeight={700} gutterBottom>{result.warnings.length} warning(s) need review:</Typography>
                   <List dense sx={{ maxHeight: 160, overflow: 'auto', py: 0 }}>
                     {result.warnings.slice(0, 60).map((warning, i) => <ListItem key={i} sx={{ py: 0 }}><ListItemText primaryTypographyProps={{ variant: 'caption' }} primary={warning} /></ListItem>)}
                   </List>
@@ -413,7 +437,7 @@ export default function FleetBulkImport({
                   </List>
                 </Alert>
               )}
-              {!result.errors?.length && <Alert severity="success">Import completed successfully. Existing matching records were updated instead of duplicated.</Alert>}
+              {!result.errors?.length && !result.warnings?.length && !Number(result.skipped) && <Alert severity="success">Import completed successfully. Existing matching records were updated instead of duplicated.</Alert>}
             </Box>
           )}
         </DialogContent>
@@ -426,6 +450,7 @@ export default function FleetBulkImport({
               </Button>
             </>
           )}
+          {step === 'done' && result && <Button startIcon={<DownloadIcon />} onClick={() => downloadImportSummary(result, title)}>Download Excel summary</Button>}
           {step !== 'preview' && <Button onClick={closeDialog} disabled={busy}>Close</Button>}
         </DialogActions>
       </Dialog>

@@ -369,6 +369,7 @@ export default function App() {
         <Route path="fleet/safety-rules" element={<FleetSafetyRules />} />
         <Route path="fleet/compliance" element={<Navigate to="/compliance" replace />} />
         <Route path="compliance" element={<Compliance view="dashboard" />} />
+        <Route path="compliance/overview" element={<Compliance view="overview" />} />
         <Route path="compliance/actions" element={<Compliance view="actions" />} />
         <Route path="compliance/dispatch" element={<Compliance view="dispatch" />} />
         <Route path="compliance/insurance-review" element={<ComplianceInsuranceReview />} />

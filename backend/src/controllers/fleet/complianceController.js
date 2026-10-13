@@ -3,6 +3,7 @@ import prisma from '../../config/prisma.js';
 import asyncHandler from '../../utils/asyncHandler.js';
 import ApiError from '../../utils/ApiError.js';
 import { logActivity } from '../../utils/activity.js';
+import { notify } from '../../services/notification.service.js';
 import { fleetScopeWhere, canAccessFleetCompany } from '../../utils/fleetAccess.js';
 import { resolveFleetCompanyId } from '../../utils/fleetCompany.js';
 import { cached, TTL, DASHBOARD_CACHE } from '../../utils/ttlCache.js';
@@ -755,13 +756,47 @@ export const importRegister = asyncHandler(async (req, res) => {
   const { spec, requirements } = await complianceImportSpec(companyId, ownerType, req.user.id);
   const { rows, errors } = await parseSheetRows(req.file.buffer, spec, { filename: req.file.originalname });
   if (!rows.length && !errors.length) throw ApiError.badRequest('The compliance spreadsheet has no data rows');
+  const fleetManagers = ownerType === 'DRIVER' ? [] : await prisma.user.findMany({
+    where: {
+      isActive: true,
+      role: { in: ['TRANSPORT_MANAGER', 'OPERATIONS_MANAGER'] },
+      OR: [
+        { companyId },
+        { allCompanies: true },
+        { companies: { some: { id: companyId } } },
+      ],
+    },
+    select: { id: true },
+  });
   const requirementByKind = new Map(requirements.map((r) => [complianceTypeCode(r), r]));
   const results = { updated: 0, documents: 0, unchanged: 0, skipped: 0, errors: [...errors], warnings: [] };
+  const notifiedMissingAssets = new Set();
+  const streamProgress = String(req.get('accept') || '').includes('application/x-ndjson');
+  const send = (event) => {
+    try {
+      res.write(`${JSON.stringify(event)}\n`);
+      res.flush?.();
+    } catch { /* client closed; continue saving the import */ }
+  };
+  if (streamProgress) {
+    res.setHeader('Content-Type', 'application/x-ndjson');
+    res.setHeader('Cache-Control', 'no-cache, no-transform');
+    res.setHeader('X-Accel-Buffering', 'no');
+    res.flushHeaders?.();
+    send({ type: 'start', total: rows.length });
+  }
+  let processed = 0;
+  const tickProgress = () => {
+    processed += 1;
+    if (streamProgress && (processed === rows.length || processed % 5 === 0)) {
+      send({ type: 'progress', processed, total: rows.length });
+    }
+  };
 
   for (const row of rows) {
     const registrationNumber = ownerType === 'DRIVER' ? '' : normalizeFleetIdentifier(row.registrationNumber);
-    if (ownerType !== 'DRIVER' && !registrationNumber) { results.skipped += 1; results.errors.push(`Row ${row.__row}: missing registration number`); continue; }
-    if (ownerType === 'DRIVER' && !String(row.driverRef || '').trim()) { results.skipped += 1; results.errors.push(`Row ${row.__row}: missing driver reference`); continue; }
+    if (ownerType !== 'DRIVER' && !registrationNumber) { results.skipped += 1; results.errors.push(`Row ${row.__row}: missing registration number`); tickProgress(); continue; }
+    if (ownerType === 'DRIVER' && !String(row.driverRef || '').trim()) { results.skipped += 1; results.errors.push(`Row ${row.__row}: missing driver reference`); tickProgress(); continue; }
     const buyingCompany = String(row.companyName || '').trim();
 
     try {
@@ -775,36 +810,29 @@ export const importRegister = asyncHandler(async (req, res) => {
       } else {
         asset = await complianceAssetByRegistration(companyId, ownerType, registrationNumber);
         if (!asset) {
-          const assetType = ownerType === 'TRAILER' ? 'TRAILER' : 'VEHICLE';
-          const { chassisKey, conflictLabel } = await chassisKeyIfAvailable({
-            companyId, chassisNumber: row.chassisNumber, assetType,
-          });
-          if (conflictLabel) {
-            results.warnings.push(`Row ${row.__row}: chassis ${row.chassisNumber} already belongs to ${conflictLabel} — imported without changing chassis`);
+          const assetLabel = ownerType === 'TRAILER' ? 'Trailer' : 'Truck';
+          const managerNotice = fleetManagers.length
+            ? 'Transport/Operations Managers were notified to add it in Fleet before this row is re-imported.'
+            : 'No Transport/Operations Manager account was found for this company; contact a manager to add it in Fleet before re-importing this row.';
+          const message = `Row ${row.__row}: ${assetLabel} ${registrationNumber} is not in the Fleet Register. Compliance details were skipped. ${managerNotice}`;
+          results.skipped += 1;
+          results.warnings.push(message);
+          const missingKey = `${ownerType}:${normalizeFleetIdentifier(registrationNumber)}`;
+          if (!notifiedMissingAssets.has(missingKey)) {
+            notifiedMissingAssets.add(missingKey);
+            await Promise.allSettled(fleetManagers.map(({ id }) => notify({
+              userId: id,
+              type: 'FLEET',
+              title: `Missing ${assetLabel.toLowerCase()} in compliance import`,
+              message: `${assetLabel} ${registrationNumber} from row ${row.__row} is not registered in ${ownerType === 'TRAILER' ? 'Trailers' : 'Trucks'}. Add it in Fleet, then ask Compliance to re-import this row.`,
+              link: ownerType === 'TRAILER' ? '/fleet/trailers' : '/fleet/vehicles',
+              email: false,
+              severity: 'ACTION_REQUIRED',
+              groupKey: `compliance-import-missing:${companyId}:${missingKey}`,
+            })));
           }
-          const createdData = {
-            companyId,
-            registrationNumber,
-            ownerName: buyingCompany || null,
-            chassisNumber: chassisKey,
-            createdById: req.user.id,
-            updatedById: req.user.id,
-          };
-          if (ownerType === 'TRAILER') {
-            asset = await prisma.trailer.create({
-              data: {
-                ...createdData,
-                make: String(row.make || '').trim() || null,
-                firstRegistrationDate: dateValue(row.firstRegistrationDate, 'first registration date'),
-              },
-            });
-          } else {
-            asset = await prisma.vehicle.create({ data: createdData });
-          }
-          await syncFleetAssetIdentity({
-            companyId, assetType, assetId: asset.id,
-            registrationNumber: asset.registrationNumber, chassisNumber: chassisKey,
-          });
+          tickProgress();
+          continue;
         }
       }
 
@@ -892,8 +920,13 @@ export const importRegister = asyncHandler(async (req, res) => {
       results.skipped += 1;
       results.errors.push(`Row ${row.__row}: ${error.message || 'could not import compliance data'}`);
     }
+    tickProgress();
   }
 
+  if (streamProgress) {
+    send({ type: 'done', data: results });
+    return res.end();
+  }
   res.json({ success: true, data: results });
 });
 
@@ -902,6 +935,9 @@ export const createDocument = asyncHandler(async (req, res) => {
   const companyId = req.body.companyId || req.actingCompanyId || await resolveFleetCompanyId(req);
   await guard(req, companyId);
   const b = req.body;
+  if (b.verified && !['COMPLIANCE_MANAGER', 'SUPER_ADMIN'].includes(req.user?.role)) {
+    throw ApiError.forbidden('Only a Compliance Manager can verify compliance documents');
+  }
   const ownerType = String(b.ownerType || '').toUpperCase();
   if (!ownerType || !b.kind) throw ApiError.badRequest('ownerType and kind are required');
   const idField = ownerIdField(ownerType);
@@ -939,6 +975,9 @@ export const updateDocument = asyncHandler(async (req, res) => {
   if (!row) throw ApiError.notFound('Compliance record not found');
   await guard(req, row.companyId);
   const b = req.body; const data = {};
+  if ('verified' in b && !['COMPLIANCE_MANAGER', 'SUPER_ADMIN'].includes(req.user?.role)) {
+    throw ApiError.forbidden('Only a Compliance Manager can change document verification status');
+  }
   for (const k of ['number', 'blocksTrip', 'remarks', 'fileKey', 'fileUrl', 'fileName', 'mimeType']) if (k in b) data[k] = b[k] || (['blocksTrip'].includes(k) ? false : null);
   for (const k of ['issueDate', 'expiryDate']) if (k in b) data[k] = b[k] ? new Date(b[k]) : null;
   if ('verified' in b) { data.verificationStatus = b.verified ? 'VERIFIED' : 'PENDING'; data.verifiedById = b.verified ? req.user.id : null; data.verifiedAt = b.verified ? new Date() : null; data.rejectedById = null; data.rejectedAt = null; }
@@ -954,6 +993,9 @@ export const renewDocument = asyncHandler(async (req, res) => {
   const idField = ownerIdField(old.ownerType);
   const ownerId = old[idField];
   const b = req.body;
+  if (b.verified && !['COMPLIANCE_MANAGER', 'SUPER_ADMIN'].includes(req.user?.role)) {
+    throw ApiError.forbidden('Only a Compliance Manager can verify compliance documents');
+  }
   const renewalTypeCode = normalizeTypeCode(b.typeCode || b.kind || old.typeCode || old.kind);
   const renewalRequirement = await requirementFor(old.companyId, old.ownerType, renewalTypeCode);
   if (renewalRequirement?.required && !b.expiryDate) throw ApiError.badRequest('New expiry date is required when renewing a required compliance item');
@@ -974,6 +1016,9 @@ export const renewDocument = asyncHandler(async (req, res) => {
 });
 
 export const verifyDocument = asyncHandler(async (req, res) => {
+  if (!['COMPLIANCE_MANAGER', 'SUPER_ADMIN'].includes(req.user?.role)) {
+    throw ApiError.forbidden('Only a Compliance Manager can verify or reject compliance documents');
+  }
   const row = await prisma.complianceDocument.findUnique({ where: { id: req.params.id } });
   if (!row) throw ApiError.notFound('Compliance record not found');
   await guard(req, row.companyId);
@@ -989,6 +1034,42 @@ export const verifyDocument = asyncHandler(async (req, res) => {
   } });
   await logActivity({ userId: req.user.id, action: decision === 'VERIFIED' ? 'VERIFY' : 'REJECT', entity: 'ComplianceDocument', entityId: row.id, metadata: { comment }, ipAddress: req.ip });
   res.json({ success: true, data: { ...updated, ...docStatus(updated.expiryDate), verificationStatus: verificationStatusOf(updated) } });
+});
+
+export const verifyDocumentsBulk = asyncHandler(async (req, res) => {
+  if (!['COMPLIANCE_MANAGER', 'SUPER_ADMIN'].includes(req.user?.role)) {
+    throw ApiError.forbidden('Only a Compliance Manager can verify compliance documents');
+  }
+  const companyId = await resolveFleetCompanyId(req);
+  await guard(req, companyId);
+  const documentIds = [...new Set((Array.isArray(req.body?.documentIds) ? req.body.documentIds : [])
+    .map((id) => String(id || '').trim()).filter(Boolean))];
+  if (!documentIds.length) throw ApiError.badRequest('Select at least one pending compliance document');
+  if (documentIds.length > 10000) throw ApiError.badRequest('Verify at most 10,000 compliance documents at a time');
+
+  const pending = await prisma.complianceDocument.findMany({
+    where: { companyId, id: { in: documentIds }, isCurrent: true, verificationStatus: 'PENDING' },
+    select: { id: true, ownerType: true, vehicleId: true, trailerId: true, driverId: true },
+  });
+  if (!pending.length) return res.json({ success: true, data: { verified: 0, skipped: documentIds.length } });
+  const verifiedAt = new Date();
+  const result = await prisma.complianceDocument.updateMany({
+    where: { companyId, id: { in: pending.map((row) => row.id) }, isCurrent: true, verificationStatus: 'PENDING' },
+    data: {
+      verificationStatus: 'VERIFIED', verificationComment: 'Bulk verified by Compliance Manager',
+      verifiedById: req.user.id, verifiedAt, rejectedById: null, rejectedAt: null,
+    },
+  });
+  await logActivity({
+    userId: req.user.id, action: 'VERIFY', entity: 'ComplianceDocumentBulkVerification',
+    metadata: {
+      verified: result.count,
+      skipped: documentIds.length - result.count,
+      documentIds: pending.map((row) => row.id),
+      owners: [...new Set(pending.map((row) => `${row.ownerType}:${row.vehicleId || row.trailerId || row.driverId}`))],
+    }, ipAddress: req.ip,
+  });
+  res.json({ success: true, data: { verified: result.count, skipped: documentIds.length - result.count } });
 });
 
 export const archiveDocument = asyncHandler(async (req, res) => {

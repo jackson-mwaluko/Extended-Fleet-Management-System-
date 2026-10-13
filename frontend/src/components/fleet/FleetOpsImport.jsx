@@ -35,29 +35,30 @@ async function downloadBlob(url, fallbackName) {
   URL.revokeObjectURL(href);
 }
 
-function downloadImportSummary(result = {}) {
-  const columns = [
-    ['Type', 'type'], ['Spreadsheet row', 'row'], ['Truck', 'truck'], ['Driver', 'driver'],
-    ['Conflicting field', 'field'], ['Masked identifier', 'maskedValue'], ['Source', 'sources'],
-    ['Conflicts with', 'conflictsWith'], ['Action', 'action'], ['Details', 'details'],
-  ];
-  const csvCell = (value) => `"${String(value ?? '').replace(/"/g, '""')}"`;
-  const conflicts = (result.identifierConflicts || []).map((item) => ({ type: 'Identifier conflict', ...item }));
-  const genericRows = ['errors', 'warnings'].flatMap((key) => (result[key] || []).map((item) => {
+function downloadImportSummary(result = {}, title = 'Fleet import') {
+  const xml = (value) => String(value ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&apos;');
+  const cell = (value) => `<Cell><Data ss:Type="String">${xml(value)}</Data></Cell>`;
+  const table = (rows) => `<Table>${rows.map((row) => `<Row>${row.map(cell).join('')}</Row>`).join('')}</Table>`;
+  const totals = Object.entries(result).filter(([key]) => !['warnings', 'errors', 'identifierConflicts'].includes(key));
+  const issueHeaders = ['Type', 'Spreadsheet row', 'Truck', 'Driver', 'Conflicting field', 'Masked identifier', 'Source', 'Conflicts with', 'Action', 'Details'];
+  const conflicts = (result.identifierConflicts || []).map((item) => [
+    'Identifier conflict', item.row, item.truck, item.driver, item.field, item.maskedValue, item.sources, item.conflictsWith, item.action, item.details,
+  ]);
+  const notices = ['warnings', 'errors'].flatMap((key) => (result[key] || []).map((item) => {
     const message = typeof item === 'string' ? item : (item?.message || JSON.stringify(item));
     const match = /^Row\s+(\d+)\s*:\s*(.*)$/is.exec(message);
-    return { type: key === 'errors' ? 'Error' : 'Warning', row: match?.[1] || '', details: match?.[2] || message };
+    return [key === 'errors' ? 'Error' : 'Warning', match?.[1] || '', '', '', '', '', '', '', '', match?.[2] || message];
   }));
-  const totals = Object.entries(result)
-    .filter(([key, value]) => key !== 'identifierConflictCount' && Number.isFinite(Number(value)) && Number(value) > 0)
-    .map(([key, value]) => ({ type: 'Import total', details: `${key}: ${value}` }));
-  const lines = [...totals, ...conflicts, ...genericRows];
-  const csv = [columns.map(([label]) => csvCell(label)).join(','), ...lines.map((item) => columns.map(([, key]) => csvCell(item[key])).join(','))].join('\r\n');
-  const blob = new Blob([`\uFEFF${csv}`], { type: 'text/csv;charset=utf-8' });
+  const sheets = [
+    `<Worksheet ss:Name="Summary">${table([[`${title} summary`, ''], ...totals.map(([key, value]) => [DEFAULT_RESULT_LABELS[key] || key, value])])}</Worksheet>`,
+    `<Worksheet ss:Name="Warnings and errors">${table([issueHeaders, ...(conflicts.length || notices.length ? [...conflicts, ...notices] : [['Info', '', '', '', '', '', '', '', '', 'No warnings or errors']])])}</Worksheet>`,
+  ].join('');
+  const workbook = `<?xml version="1.0" encoding="UTF-8"?><?mso-application progid="Excel.Sheet"?><Workbook xmlns="urn:schemas-microsoft-com:office:spreadsheet" xmlns:ss="urn:schemas-microsoft-com:office:spreadsheet">${sheets}</Workbook>`;
+  const blob = new Blob(['\uFEFF', workbook], { type: 'application/vnd.ms-excel;charset=utf-8' });
   const href = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = href;
-  a.download = 'fleet-import-summary.csv';
+  a.download = `${String(title).toLowerCase().replace(/[^a-z0-9]+/g, '-')}-summary.xls`;
   document.body.appendChild(a); a.click(); a.remove();
   window.setTimeout(() => URL.revokeObjectURL(href), 1000);
 }
@@ -505,8 +506,8 @@ export default function FleetOpsImport({
               {result.errors?.length > 0 && (
                 <Alert severity="warning">{result.errors.length} row(s) need attention.</Alert>
               )}
-              <Button sx={{ mt: 1 }} size="small" startIcon={<DownloadIcon />} onClick={() => downloadImportSummary(result)}>
-                Download import summary
+              <Button sx={{ mt: 1 }} size="small" startIcon={<DownloadIcon />} onClick={() => downloadImportSummary(result, title)}>
+                Download Excel summary
               </Button>
               {!result.errors?.length && <Alert severity="success">{title} completed.</Alert>}
             </Box>

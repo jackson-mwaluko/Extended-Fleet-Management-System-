@@ -357,6 +357,7 @@ router.post('/compliance/documents', P('fleet.compliance.manage'), compliance.cr
 router.patch('/compliance/documents/:id', P('fleet.compliance.manage'), compliance.updateDocument);
 router.post('/compliance/documents/:id/renew', P('fleet.compliance.manage'), compliance.renewDocument);
 router.post('/compliance/documents/:id/verify', P('fleet.compliance.manage'), compliance.verifyDocument);
+router.post('/compliance/documents/verify-bulk', P('fleet.compliance.manage'), compliance.verifyDocumentsBulk);
 router.post('/compliance/documents/:id/archive', P('fleet.compliance.manage'), compliance.archiveDocument);
 router.get('/compliance/export.xlsx', ANY('fleet.compliance.view', 'fleet.report.export'), compliance.exportExcel);
 router.get('/compliance/export.docx', ANY('fleet.compliance.view', 'fleet.report.export'), compliance.exportWord);

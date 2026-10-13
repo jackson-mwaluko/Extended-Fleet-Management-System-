@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
-  Alert, Box, Button, Card, CardContent, Checkbox, Chip, CircularProgress, Dialog, DialogActions, DialogContent, DialogTitle,
+  Alert, Box, Button, Card, CardContent, Checkbox, Chip, CircularProgress, Dialog, DialogActions, DialogContent, DialogTitle, LinearProgress,
   Divider, FormControlLabel, Grid, IconButton, InputAdornment, MenuItem, Paper, Skeleton, Stack, Switch,
   Table, TableBody, TableCell, TableContainer, TableHead, TableRow, TextField, Tooltip, Typography,
 } from '@mui/material';
@@ -33,6 +33,7 @@ import DeleteOutlineIcon from '@mui/icons-material/DeleteOutlineOutlined';
 import { alpha, useTheme } from '@mui/material/styles';
 import { ResponsiveContainer, PieChart, Pie, Cell, Tooltip as ChartTooltip, BarChart, Bar, XAxis, YAxis, CartesianGrid } from 'recharts';
 import { useNavigate } from 'react-router-dom';
+import { useAuth } from '../../context/AuthContext.jsx';
 import { api } from '../../api/client.js';
 
 import FleetBulkImport from '../../components/fleet/FleetBulkImport.jsx';
@@ -48,6 +49,7 @@ import { pageSx } from './_ui.jsx';
 
 const VIEW_META = {
   dashboard: ['Fleet Compliance Dashboard', 'Live readiness, expiry risk, verification and dispatch exposure across trucks, trailers and drivers.'],
+  overview: ['All Asset Compliance', 'A combined view of compliance across trucks, trailers and drivers.'],
   trucks: ['Truck Compliance Register', 'Every truck and its current company compliance requirements.'],
   trailers: ['Trailer Compliance Register', 'Trailer-specific statutory, customs and operational compliance.'],
   drivers: ['Driver Compliance Register', 'Driver licence, passport, medical and company-defined requirements.'],
@@ -123,6 +125,93 @@ function SoftPill({ label, color = 'default' }) {
     }}>
       {label}
     </Box>
+  );
+}
+// Register summary palette — one hue per status so the stacked bars read at a glance.
+const SUMMARY_TONES = {
+  COMPLIANT: { label: 'Compliant', color: '#10b981' },
+  VALID: { label: 'Valid', color: '#10b981' },
+  EXPIRING: { label: 'Expiring', color: '#f59e0b' },
+  EXPIRED: { label: 'Expired', color: '#ef4444' },
+  MISSING: { label: 'Missing', color: '#f43f5e' },
+  UNVERIFIED: { label: 'Unverified', color: '#3b82f6' },
+  REJECTED: { label: 'Rejected', color: '#a855f7' },
+};
+function SegmentBar({ segments, height = 8 }) {
+  const total = segments.reduce((sum, s) => sum + s.value, 0);
+  return (
+    <Box sx={{ display: 'flex', gap: '3px', height, borderRadius: 999, overflow: 'hidden', bgcolor: (t) => alpha(t.palette.text.primary, 0.06) }}>
+      {total > 0 && segments.filter((s) => s.value > 0).map((s) => (
+        <Tooltip key={s.key} title={`${s.value} ${SUMMARY_TONES[s.key]?.label.toLowerCase() || s.key}`} arrow>
+          <Box sx={{ flex: `${s.value} 1 0`, minWidth: 6, bgcolor: SUMMARY_TONES[s.key]?.color, borderRadius: 999, transition: 'flex .4s ease' }} />
+        </Tooltip>
+      ))}
+    </Box>
+  );
+}
+function SummaryTile({ code, count, active, onClick }) {
+  const tone = SUMMARY_TONES[code];
+  return (
+    <Box component="button" type="button" onClick={onClick} sx={{
+      all: 'unset', cursor: 'pointer', boxSizing: 'border-box', display: 'flex', alignItems: 'center', gap: 1,
+      px: 1.25, py: 0.8, borderRadius: 2.5, minWidth: 116, flex: '1 1 116px',
+      border: '1px solid', borderColor: active ? tone.color : 'transparent',
+      bgcolor: alpha(tone.color, active ? 0.16 : 0.08),
+      transition: 'transform .15s ease, background-color .15s ease, border-color .15s ease',
+      '&:hover': { bgcolor: alpha(tone.color, 0.15), transform: 'translateY(-1px)' },
+      '&:focus-visible': { outline: `2px solid ${tone.color}`, outlineOffset: 2 },
+    }}>
+      <Box sx={{ width: 8, height: 8, borderRadius: '50%', bgcolor: tone.color, boxShadow: `0 0 0 4px ${alpha(tone.color, 0.18)}`, flexShrink: 0 }} />
+      <Box sx={{ minWidth: 0 }}>
+        <Typography sx={{ fontSize: 18, fontWeight: 800, lineHeight: 1.1, fontVariantNumeric: 'tabular-nums' }}>{count}</Typography>
+        <Typography sx={{ fontSize: 11, fontWeight: 700, color: 'text.secondary', lineHeight: 1.2 }}>{tone.label}</Typography>
+      </Box>
+    </Box>
+  );
+}
+function CategoryCard({ summary, total, activeStatus, selected, onPick }) {
+  const issues = ['EXPIRING', 'EXPIRED', 'MISSING', 'UNVERIFIED', 'REJECTED'].filter((code) => summary[code] > 0);
+  const pct = total ? Math.round((summary.VALID / total) * 100) : 0;
+  const healthy = !issues.length;
+  return (
+    <Paper variant="outlined" sx={{
+      p: 1.4, borderRadius: 3, height: '100%', display: 'flex', flexDirection: 'column', gap: 1,
+      borderColor: (t) => selected ? t.palette.primary.main : alpha(t.palette.grey[500], 0.18),
+      boxShadow: (t) => selected ? `0 0 0 3px ${alpha(t.palette.primary.main, 0.14)}` : 'none',
+      transition: 'box-shadow .15s ease, border-color .15s ease, transform .15s ease',
+      '&:hover': { transform: 'translateY(-2px)', boxShadow: (t) => `0 8px 24px ${alpha(t.palette.common.black, t.palette.mode === 'light' ? 0.06 : 0.3)}` },
+    }}>
+      <Stack direction="row" alignItems="flex-start" justifyContent="space-between" spacing={1}>
+        <Box sx={{ minWidth: 0, cursor: 'pointer' }} onClick={() => onPick('VALID')}>
+          <Typography variant="body2" fontWeight={800} noWrap title={summary.label}>{summary.label}</Typography>
+          <Typography sx={{ fontSize: 11.5, color: 'text.secondary' }}>{summary.VALID} of {total} valid</Typography>
+        </Box>
+        <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.4, px: 0.9, py: 0.3, borderRadius: 999, flexShrink: 0,
+          color: healthy ? SUMMARY_TONES.VALID.color : SUMMARY_TONES.EXPIRING.color,
+          bgcolor: alpha(healthy ? SUMMARY_TONES.VALID.color : SUMMARY_TONES.EXPIRING.color, 0.12) }}>
+          {healthy ? <CheckCircleIcon sx={{ fontSize: 14 }} /> : <WarningAmberIcon sx={{ fontSize: 14 }} />}
+          <Typography sx={{ fontSize: 12, fontWeight: 800, fontVariantNumeric: 'tabular-nums' }}>{pct}%</Typography>
+        </Box>
+      </Stack>
+      <SegmentBar height={6} segments={['VALID', ...issues].map((key) => ({ key, value: summary[key] }))} />
+      <Stack direction="row" spacing={0.5} flexWrap="wrap" useFlexGap sx={{ minHeight: 24 }}>
+        {healthy
+          ? <Typography sx={{ fontSize: 11.5, fontWeight: 700, color: SUMMARY_TONES.VALID.color }}>All clear — nothing to chase</Typography>
+          : issues.map((code) => {
+            const tone = SUMMARY_TONES[code]; const on = selected && activeStatus === code;
+            return (
+              <Box key={code} component="button" type="button" onClick={() => onPick(code)} sx={{
+                all: 'unset', cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: 0.5, height: 24, px: 1, borderRadius: 999,
+                fontSize: 11, fontWeight: 750, color: tone.color, bgcolor: alpha(tone.color, on ? 0.22 : 0.1),
+                border: '1px solid', borderColor: on ? tone.color : 'transparent',
+                '&:hover': { bgcolor: alpha(tone.color, 0.2) }, '&:focus-visible': { outline: `2px solid ${tone.color}` },
+              }}>
+                <Box component="span" sx={{ fontVariantNumeric: 'tabular-nums' }}>{summary[code]}</Box>{tone.label.toLowerCase()}
+              </Box>
+            );
+          })}
+      </Stack>
+    </Paper>
   );
 }
 const registerScrollSx = { maxHeight: 'calc(100vh - 228px)', minHeight: 280, overflow: 'auto' };
@@ -368,7 +457,7 @@ function ExpiryCell({ item, compact = false }) {
   </Stack>;
 }
 
-function ComplianceReqCard({ item, canManage, onVerify, onRenew, onAdd }) {
+function ComplianceReqCard({ item, canManage, canVerify, onVerify, onRenew, onAdd }) {
   const tone = statusColor(item.status);
   const hasDoc = item.document?.id && !String(item.document.id).includes(':');
   return (
@@ -409,7 +498,7 @@ function ComplianceReqCard({ item, canManage, onVerify, onRenew, onAdd }) {
       </Stack>
       <Stack direction="row" spacing={0.35} flexWrap="wrap" useFlexGap sx={{ mt: 0.55 }}>
         {item.document?.fileUrl && <Button size="small" variant="outlined" color="inherit" href={item.document.fileUrl} target="_blank" sx={{ fontSize: 10.5, py: 0, px: 0.85, minHeight: 24, borderColor: detailBorderGrey }}>File</Button>}
-        {canManage && hasDoc && item.verificationStatus !== 'VERIFIED' && <Button size="small" color="success" variant="outlined" onClick={() => onVerify(item.document)} sx={{ fontSize: 10.5, py: 0, px: 0.85, minHeight: 24 }}>Verify</Button>}
+        {canVerify && hasDoc && item.verificationStatus !== 'VERIFIED' && <Button size="small" color="success" variant="outlined" onClick={() => onVerify(item.document)} sx={{ fontSize: 10.5, py: 0, px: 0.85, minHeight: 24 }}>Verify</Button>}
         {canManage && <Button size="small" variant="outlined" color="inherit" onClick={() => (hasDoc ? onRenew(item) : onAdd(item))} sx={{ fontSize: 10.5, py: 0, px: 0.85, minHeight: 24, borderColor: detailBorderGrey, fontWeight: 700 }}>{hasDoc ? 'Renew' : 'Add'}</Button>}
       </Stack>
     </Paper>
@@ -700,17 +789,21 @@ function ComplianceBoard({ dashboard, types, gateEvents, loading, onRefresh, onO
 export default function Compliance({ view = 'dashboard' }) {
   const nav = useNavigate();
   const { toast } = useToast();
+  const { user } = useAuth();
   const { can } = useFleetPermissions();
   const canManage = can('fleet.compliance.manage');
+  const canVerify = ['COMPLIANCE_MANAGER', 'SUPER_ADMIN'].includes(user?.role);
   const activeView = VIEW_META[view] ? view : 'dashboard';
   const [dashboard,setDashboard]=useState(null); const [trucks,setTrucks]=useState([]); const [trailers,setTrailers]=useState([]); const [drivers,setDrivers]=useState([]);
   const [documents,setDocuments]=useState([]); const [docHistory,setDocHistory]=useState([]); const [docRegisterTab,setDocRegisterTab]=useState('current'); const [requirements,setRequirements]=useState([]); const [types,setTypes]=useState([]); const [gateEvents,setGateEvents]=useState([]); const [renewalDesk,setRenewalDesk]=useState([]); const [routes,setRoutes]=useState([]);
-  const [policy,setPolicy]=useState({alertDays:'90,60,30,14,7,1',dispatchMinValidityDays:30,requireVerifiedDocuments:false}); const [search,setSearch]=useState(''); const [status,setStatus]=useState(''); const [loading,setLoading]=useState(false);
+  const [policy,setPolicy]=useState({alertDays:'90,60,30,14,7,1',dispatchMinValidityDays:30,requireVerifiedDocuments:false}); const [search,setSearch]=useState(''); const [status,setStatus]=useState(''); const [requirementTypeFilter,setRequirementTypeFilter]=useState(''); const [requirementStatusFilter,setRequirementStatusFilter]=useState(''); const [loading,setLoading]=useState(false);
+  const [overviewTypes,setOverviewTypes]=useState(['VEHICLE','TRAILER','DRIVER']); const [overviewSearch,setOverviewSearch]=useState(''); const [overviewStatus,setOverviewStatus]=useState(''); const [overviewRequirement,setOverviewRequirement]=useState(''); const [overviewRequirementStatus,setOverviewRequirementStatus]=useState('');
   const [detail,setDetail]=useState(null); const [detailBusy,setDetailBusy]=useState(false); const [profileForm,setProfileForm]=useState({firstRegistrationDate:'',remarks:''});
   const [docDialog,setDocDialog]=useState(false); const [renewFrom,setRenewFrom]=useState(null); const [docForm,setDocForm]=useState({ownerType:'VEHICLE',ownerId:'',kind:'INSURANCE',typeCode:'INSURANCE',number:'',issueDate:'',expiryDate:'',remarks:'',blocksTrip:true,verified:false}); const [file,setFile]=useState(null); const [saving,setSaving]=useState(false); const [exporting,setExporting]=useState('');
   const [sim,setSim]=useState({routeId:'',vehicleId:'',trailerId:'',driverId:'',expectedArrival:''}); const [simResult,setSimResult]=useState(null); const [simBusy,setSimBusy]=useState(false);
   const [typeDialog,setTypeDialog]=useState(false); const [typeForm,setTypeForm]=useState({code:'',label:'',description:'',appliesTo:'ALL',requiresExpiry:true,requiredByDefault:false,blocksTripByDefault:false,operationScopes:'ALL',minimumValidityDays:30,alertDays:'90,60,30,14,7,1',isActive:true});
   const [actionDialog,setActionDialog]=useState(null); const [actionText,setActionText]=useState(''); const [actionBusy,setActionBusy]=useState(false);
+  const [selectedAssets,setSelectedAssets]=useState({}); const [bulkVerifyBusy,setBulkVerifyBusy]=useState(false);
 
   // /fleet/compliance/dashboard already runs the full trucks/trailers/drivers
   // compliance scan to build its summary, and returns those same rows — so the
@@ -736,9 +829,26 @@ export default function Compliance({ view = 'dashboard' }) {
   } finally{setLoading(false);} },[toast]);
   useEffect(()=>{load();},[load]);
 
-  const filtered=useCallback(rows=>rows.filter(row=>{const q=search.trim().toLowerCase(); const match=!q||[row.registrationNumber,row.name,row.make,row.model,row.chassisNumber,row.companyName,row.phone,row.licenceNumber,row.passportNumber,row.coordinatorName].some(v=>String(v||'').toLowerCase().includes(q)); return match&&(!status||row.overallStatus===status);}),[search,status]);
-  const truckRows=useMemo(()=>filtered(trucks),[filtered,trucks]); const trailerRows=useMemo(()=>filtered(trailers),[filtered,trailers]); const driverRows=useMemo(()=>filtered(drivers),[filtered,drivers]);
+  const filtered=useCallback((rows,ownerType=null)=>rows.filter(row=>{const q=search.trim().toLowerCase(); const match=!q||[row.registrationNumber,row.name,row.make,row.model,row.chassisNumber,row.companyName,row.phone,row.licenceNumber,row.passportNumber,row.coordinatorName].some(v=>String(v||'').toLowerCase().includes(q)); if(!match||status&&row.overallStatus!==status)return false; if(ownerType&&ownerType!=='DRIVER'&&requirementTypeFilter){const item=(row.items||[]).find((entry)=>typeCode(entry)===requirementTypeFilter);if(!item||(requirementStatusFilter&&item.status!==requirementStatusFilter))return false;}return true;}),[search,status,requirementTypeFilter,requirementStatusFilter]);
+  const truckRows=useMemo(()=>filtered(trucks,'VEHICLE'),[filtered,trucks]); const trailerRows=useMemo(()=>filtered(trailers,'TRAILER'),[filtered,trailers]); const driverRows=useMemo(()=>filtered(drivers,'DRIVER'),[filtered,drivers]);
   const ownerLookup=useMemo(()=>({VEHICLE:trucks,TRAILER:trailers,DRIVER:drivers}),[trucks,trailers,drivers]);
+  const assetKey=(ownerType,id)=>`${ownerType}:${id}`;
+  const pendingDocumentIds=(row)=>[...new Set((row?.items||[])
+    .filter((item)=>item.document?.id && !['VERIFIED','REJECTED'].includes(item.verificationStatus))
+    .map((item)=>item.document.id))];
+  const pendingDocumentIdsForRows=(rows)=>[...new Set(rows.flatMap(pendingDocumentIds))];
+  const toggleAssetSelected=(ownerType,row,checked)=>setSelectedAssets((current)=>{
+    const next={...current}; const key=assetKey(ownerType,row.id);
+    if(checked) next[key]=true; else delete next[key];
+    return next;
+  });
+  const toggleVisibleAssets=(ownerType,rows,checked)=>setSelectedAssets((current)=>{
+    const next={...current};
+    rows.filter((row)=>pendingDocumentIds(row).length).forEach((row)=>{
+      const key=assetKey(ownerType,row.id); if(checked) next[key]=true; else delete next[key];
+    });
+    return next;
+  });
   const ownerIdForDoc=(d)=>d.ownerType==='TRAILER'?d.trailerId:d.ownerType==='DRIVER'?d.driverId:d.vehicleId;
   const filteredDocuments=useMemo(()=>documents.filter(d=>{const q=search.trim().toLowerCase();const rows=ownerLookup[d.ownerType]||[];const owner=rows.find(x=>x.id===ownerIdForDoc(d));const ownerLabel=d.ownerType==='DRIVER'?owner?.name:owner?.registrationNumber;const match=!q||[ownerLabel,d.number,d.displayLabel,pretty(typeCode(d)),pretty(d.ownerType),d.status,d.verificationStatus].some(v=>String(v||'').toLowerCase().includes(q));return match&&(!status||d.status===status);}),[documents,search,status,ownerLookup]);
   const filteredDocHistory=useMemo(()=>docHistory.filter(d=>{const q=search.trim().toLowerCase();const match=!q||[d.removedBy,d.displayLabel,d.number,pretty(typeCode(d)),pretty(d.ownerType),pretty(d.removalAction),d.removalReason].some(v=>String(v||'').toLowerCase().includes(q));return match;}),[docHistory,search]);
@@ -752,6 +862,25 @@ export default function Compliance({ view = 'dashboard' }) {
   const reqFor=(ownerType)=>requirements.filter(r=>r.ownerType===ownerType&&r.isActive!==false);
   const itemFor=(row,req)=>row.items?.find(x=>typeCode(x)===typeCode(req));
   const statuses=['COMPLIANT','EXPIRING','EXPIRED','MISSING','UNVERIFIED','REJECTED'];
+  const overviewRequirementOptions=useMemo(()=>['VEHICLE','TRAILER','DRIVER'].flatMap(ownerType=>reqFor(ownerType).map(req=>({key:`${ownerType}:${typeCode(req)}`,ownerType,code:typeCode(req),label:`${assetLabel(ownerType)} · ${req.displayLabel||req.label||pretty(typeCode(req))}`}))),[requirements]);
+  const overviewRows=useMemo(()=>{
+    const sources=[['VEHICLE',trucks],['TRAILER',trailers],['DRIVER',drivers]];
+    const q=overviewSearch.trim().toLowerCase();
+    return sources.filter(([ownerType])=>overviewTypes.includes(ownerType)).flatMap(([ownerType,items])=>items.map(row=>({...row,ownerType})))
+      .filter(row=>{
+        const label=row.ownerType==='DRIVER'?row.name:row.registrationNumber;
+        const matchesSearch=!q||[label,row.registrationNumber,row.name,row.phone,row.licenceNumber,row.passportNumber,row.companyName,row.coordinatorName].some(v=>String(v||'').toLowerCase().includes(q));
+        if(!matchesSearch||(overviewStatus&&row.overallStatus!==overviewStatus))return false;
+        if(overviewRequirement){const [type,code]=overviewRequirement.split(':');if(row.ownerType!==type)return false;const item=(row.items||[]).find(entry=>typeCode(entry)===code);if(!item||(overviewRequirementStatus&&item.status!==overviewRequirementStatus))return false;}
+        return true;
+      });
+  },[trucks,trailers,drivers,overviewTypes,overviewSearch,overviewStatus,overviewRequirement,overviewRequirementStatus]);
+  const overviewSummaries=useMemo(()=>overviewRequirementOptions.map(option=>{
+    const rows=({VEHICLE:trucks,TRAILER:trailers,DRIVER:drivers}[option.ownerType]||[]);
+    const summary={...option,total:rows.length,VALID:0,EXPIRING:0,EXPIRED:0,MISSING:0,UNVERIFIED:0,REJECTED:0};
+    rows.forEach(row=>{const item=(row.items||[]).find(entry=>typeCode(entry)===option.code);const state=item?.status||'MISSING';if(state==='COMPLIANT')summary.VALID+=1;else if(Object.hasOwn(summary,state))summary[state]+=1;else summary.MISSING+=1;});
+    return summary;
+  }).filter(item=>overviewTypes.includes(item.ownerType)),[overviewRequirementOptions,trucks,trailers,drivers,overviewTypes]);
 
   const openDetail=async(row)=>{setDetailBusy(true);try{const r=await api.get(`/fleet/compliance/assets/${row.ownerType}/${row.id}`);setDetail(r.data.data);setProfileForm({firstRegistrationDate:toInputDate(r.data.data.asset?.firstRegistrationDate),remarks:r.data.data.asset?.complianceRemarks||''});}catch(e){toast.error(e.response?.data?.message||'Could not open compliance record');}finally{setDetailBusy(false);}};
   const beginDocument=({ownerType='VEHICLE',ownerId='',kind='INSURANCE',old=null}={})=>{const code=typeCode(old)||String(kind).toUpperCase();setRenewFrom(old);setFile(null);setDocForm({ownerType,ownerId,kind:code,typeCode:code,number:old?.number||'',issueDate:'',expiryDate:'',remarks:old?.remarks||'',blocksTrip:old?.blocksTrip??true,verified:false});setDocDialog(true);};
@@ -760,6 +889,28 @@ export default function Compliance({ view = 'dashboard' }) {
   const submitActionDialog=async()=>{if(!actionDialog||actionBusy)return;if(actionDialog.required&&!actionText.trim())return toast.error(actionDialog.requiredMessage||'Please fill in the required field');setActionBusy(true);try{await actionDialog.onSubmit(actionText.trim());closeActionDialog();}catch(e){toast.error(e.response?.data?.message||actionDialog.errorMessage||'Action failed');}finally{setActionBusy(false);}};
   const runVerifyDocument=async(doc,decision,comment)=>{await api.post(`/fleet/compliance/documents/${doc.id}/verify`,{decision,comment},{_silent:true});toast.success(decision==='VERIFIED'?'Document verified':'Document rejected');await load();if(detail?.asset)await openDetail({ownerType:detail.asset.ownerType,id:detail.asset.id});};
   const verifyDocument=(doc,decision)=>{setActionText('');if(decision==='REJECTED'){setActionDialog({severity:'warning',title:'Reject document',message:'This marks the document rejected and may block dispatch until it is renewed.',fieldLabel:'Rejection reason',required:true,requiredMessage:'Please enter a rejection reason',confirmLabel:'Reject document',confirmColor:'error',errorMessage:'Could not reject document',onSubmit:(comment)=>runVerifyDocument(doc,'REJECTED',comment)});return;}setActionDialog({severity:'info',title:'Verify document',message:'Confirm this document is valid and acceptable for compliance.',fieldLabel:'Comment (optional)',required:false,confirmLabel:'Verify',confirmColor:'success',errorMessage:'Could not verify document',onSubmit:(comment)=>runVerifyDocument(doc,'VERIFIED',comment)});};
+  const runBulkVerify=async(documentIds)=>{
+    if(!canVerify)throw new Error('Only a Compliance Manager can verify compliance documents');
+    setBulkVerifyBusy(true);
+    try{
+      const response=await api.post('/fleet/compliance/documents/verify-bulk',{documentIds},{_silent:true});
+      const verified=Number(response.data?.data?.verified||0);
+      toast.success(`${verified} compliance document${verified===1?'':'s'} verified`);
+      setSelectedAssets({});
+      await load();
+    }finally{setBulkVerifyBusy(false);}
+  };
+  const confirmBulkVerify=(documentIds,scopeLabel)=>{
+    const uniqueIds=[...new Set(documentIds)];
+    if(!uniqueIds.length){toast.info('There are no pending documents to verify in this selection');return;}
+    setActionText('');
+    setActionDialog({
+      severity:'info',title:'Verify compliance documents',
+      message:`Verify ${uniqueIds.length} pending document${uniqueIds.length===1?'':'s'} for ${scopeLabel}? This records you as the Compliance Manager who verified them.`,
+      required:false,confirmLabel:'Verify documents',confirmColor:'success',errorMessage:'Could not verify selected documents',
+      onSubmit:()=>runBulkVerify(uniqueIds),
+    });
+  };
   const saveProfile=async()=>{if(!detail?.asset||detail.asset.ownerType==='DRIVER')return;try{await api.patch(`/fleet/compliance/assets/${detail.asset.ownerType}/${detail.asset.id}/profile`,profileForm,{_silent:true});toast.success('Compliance profile updated');await load();await openDetail({ownerType:detail.asset.ownerType,id:detail.asset.id});}catch(e){toast.error(e.response?.data?.message||'Could not update profile');}};
   const saveRequirementConfig=async()=>{try{await Promise.all([api.put('/fleet/compliance/requirements',{requirements},{_silent:true}),api.put('/fleet/compliance/settings',policy,{_silent:true})]);toast.success('Compliance policy updated');await load();}catch(e){toast.error(e.response?.data?.message||'Could not save Compliance policy');}};
   const transitionRenewal=async(id,action)=>{if(action==='COMPLETE'){setActionText('');setActionDialog({severity:'warning',title:'Complete compliance action',message:'Summarize the renewal evidence or completion note before closing this action.',fieldLabel:'Completion note',required:true,requiredMessage:'Please enter a completion note',confirmLabel:'Mark complete',confirmColor:'success',errorMessage:'Could not update action',onSubmit:async(note)=>{await api.patch(`/operations/actions/${id}`,{action,note},{_silent:true});toast.success('Compliance action updated');await load();}});return;}try{await api.patch(`/operations/actions/${id}`,{action,note:''},{_silent:true});toast.success('Compliance action updated');await load();}catch(e){toast.error(e.response?.data?.message||'Could not update action');}};
@@ -772,27 +923,114 @@ export default function Compliance({ view = 'dashboard' }) {
   const editType=(row)=>{setTypeForm({code:row.code,label:row.label,description:row.description||'',appliesTo:row.appliesTo||'ALL',requiresExpiry:true,requiredByDefault:!!row.requiredByDefault,blocksTripByDefault:!!row.blocksTripByDefault,operationScopes:row.operationScopes||'ALL',minimumValidityDays:row.minimumValidityDays??30,alertDays:row.alertDays||'90,60,30,14,7,1',isActive:row.isActive!==false});setTypeDialog(true);};
   const openNewType=()=>{setTypeForm({code:'',label:'',description:'',appliesTo:'ALL',requiresExpiry:true,requiredByDefault:false,blocksTripByDefault:false,operationScopes:'ALL',minimumValidityDays:30,alertDays:'90,60,30,14,7,1',isActive:true});setTypeDialog(true);};
 
-  const FilterBar=({ownerType,rows,reqCount})=>{
-    const hasFilter = !!search || !!status;
+  const FilterBar=({ownerType,rows,baseRows,reqCount})=>{
+    const requirementOptions=requirements.filter((req)=>req.ownerType===ownerType&&req.isActive!==false);
+    const hasFilter = !!search || !!status || !!requirementTypeFilter || !!requirementStatusFilter;
+    const allRows = baseRows || rows;
     const counts = {};
-    rows.forEach((r)=>{ counts[r.overallStatus]=(counts[r.overallStatus]||0)+1; });
-    const breakdown = ['COMPLIANT','EXPIRING','EXPIRED','MISSING','UNVERIFIED','REJECTED'].filter((s)=>counts[s]);
-    return <Box sx={{ px: { xs: 1.5, sm: 2 }, py: 1.6 }}>
-      <Stack spacing={0.9}>
-        <Stack direction={{xs:'column',lg:'row'}} spacing={1} alignItems={{lg:'center'}}>
-          <TextField fullWidth size="small" placeholder={`Search ${assetLabel(ownerType).toLowerCase()}…`} value={search} onChange={e=>setSearch(e.target.value)} InputProps={{startAdornment:<InputAdornment position="start"><SearchIcon fontSize="small"/></InputAdornment>}} sx={{flex:1,'& .MuiOutlinedInput-root':{borderRadius:999}}}/>
-          <TextField select size="small" label="Status" value={status} onChange={e=>setStatus(e.target.value)} sx={{minWidth:160,'& .MuiOutlinedInput-root':{borderRadius:999}}}><MenuItem value="">All</MenuItem>{statuses.map(s=><MenuItem key={s} value={s}>{pretty(s)}</MenuItem>)}</TextField>
-          {hasFilter&&<Button size="small" color="inherit" onClick={()=>{setSearch('');setStatus('');}}>Clear</Button>}
-          <Stack direction="row" spacing={0.55} alignItems="center" flexWrap="wrap" useFlexGap sx={{flexShrink:0}}>
-            <Chip size="small" variant="outlined" color="primary" label={`${rows.length} rows`}/>
-            {reqCount!=null&&<Chip size="small" variant="outlined" label={`${reqCount} req`}/>}
-            <Tooltip title="Refresh"><IconButton size="small" onClick={load}><RefreshIcon fontSize="small"/></IconButton></Tooltip>
-            {['pdf','word','xlsx'].map(f=><Button key={f} size="small" variant="outlined" startIcon={<DownloadIcon sx={{fontSize:16}}/>} disabled={!!exporting} onClick={()=>doExport(ownerType,f)} sx={{minWidth:0,px:1.2,borderRadius:999,textTransform:'none',fontWeight:700}}>{f==='word'?'Word':f.toUpperCase()}</Button>)}
+    allRows.forEach((r)=>{ counts[r.overallStatus]=(counts[r.overallStatus]||0)+1; });
+    const breakdown = statuses.filter((s)=>counts[s]);
+    const compliantPct = allRows.length ? Math.round(((counts.COMPLIANT||0)/allRows.length)*100) : 0;
+    const healthColor = compliantPct>=95 ? SUMMARY_TONES.COMPLIANT.color : compliantPct>=80 ? SUMMARY_TONES.EXPIRING.color : SUMMARY_TONES.EXPIRED.color;
+    const pillSelectSx = {minWidth:150,'& .MuiOutlinedInput-root':{borderRadius:999}};
+    const selectableRows=rows.filter((row)=>pendingDocumentIds(row).length>0);
+    const selectedRows=selectableRows.filter((row)=>selectedAssets[assetKey(ownerType,row.id)]);
+    const allPendingIds=pendingDocumentIdsForRows(rows);
+    const checkedPendingIds=pendingDocumentIdsForRows(selectedRows);
+    const categorySummary=ownerType==='DRIVER'?[]:requirementOptions.map((req)=>{
+      const code=typeCode(req);
+      const summary={code,label:req.displayLabel||req.label||pretty(code),VALID:0,EXPIRING:0,EXPIRED:0,MISSING:0,UNVERIFIED:0,REJECTED:0};
+      baseRows.forEach((row)=>{
+        const item=(row.items||[]).find((entry)=>typeCode(entry)===code);
+        const itemStatus=item?.status||'MISSING';
+        if(Object.hasOwn(summary,itemStatus))summary[itemStatus]+=1;
+      });
+      return summary;
+    });
+    const pickCategory=(code,itemStatus)=>{
+      const same=requirementTypeFilter===code&&requirementStatusFilter===itemStatus;
+      setStatus(''); setRequirementTypeFilter(same?'':code); setRequirementStatusFilter(same?'':itemStatus);
+    };
+    const pickStatus=(s)=>{setRequirementTypeFilter('');setRequirementStatusFilter('');setStatus(status===s?'':s);};
+    const noun=assetLabel(ownerType).toLowerCase();
+    return <Box sx={{ px: { xs: 1.5, sm: 2 }, py: 2 }}>
+      <Stack spacing={1.75}>
+        {/* Fleet health overview */}
+        <Paper variant="outlined" sx={{
+          p: { xs: 1.5, sm: 2 }, borderRadius: 3.5, borderColor: (t) => alpha(t.palette.grey[500], 0.16),
+          background: (t) => t.palette.mode === 'light'
+            ? `linear-gradient(135deg, ${alpha(healthColor, 0.07)} 0%, ${alpha(t.palette.background.paper, 1)} 55%)`
+            : `linear-gradient(135deg, ${alpha(healthColor, 0.14)} 0%, ${alpha(t.palette.common.white, 0.02)} 60%)`,
+        }}>
+          <Stack direction={{ xs: 'column', md: 'row' }} spacing={{ xs: 1.75, md: 3 }} alignItems={{ md: 'center' }}>
+            <Stack direction="row" spacing={1.5} alignItems="center" sx={{ flexShrink: 0 }}>
+              <Box sx={{ position: 'relative', display: 'inline-flex' }}>
+                <CircularProgress variant="determinate" value={100} size={68} thickness={5} sx={{ color: (t) => alpha(t.palette.text.primary, 0.07) }} />
+                <CircularProgress variant="determinate" value={compliantPct} size={68} thickness={5} sx={{ color: healthColor, position: 'absolute', left: 0, '& .MuiCircularProgress-circle': { strokeLinecap: 'round' } }} />
+                <Box sx={{ position: 'absolute', inset: 0, display: 'grid', placeItems: 'center' }}>
+                  <Typography sx={{ fontSize: 16, fontWeight: 850, fontVariantNumeric: 'tabular-nums' }}>{compliantPct}%</Typography>
+                </Box>
+              </Box>
+              <Box>
+                <Typography sx={{ fontSize: 11, fontWeight: 800, letterSpacing: '.08em', textTransform: 'uppercase', color: 'text.secondary' }}>{assetLabel(ownerType)} health</Typography>
+                <Typography sx={{ fontSize: 20, fontWeight: 850, lineHeight: 1.2 }}>
+                  {counts.COMPLIANT || 0}<Box component="span" sx={{ color: 'text.secondary', fontWeight: 600, fontSize: 15 }}> / {allRows.length} compliant</Box>
+                </Typography>
+                <Typography sx={{ fontSize: 12, color: 'text.secondary' }}>
+                  {allRows.length - (counts.COMPLIANT || 0) ? `${allRows.length - (counts.COMPLIANT || 0)} ${noun}s need attention` : `Every ${noun} is good to go`}
+                </Typography>
+              </Box>
+            </Stack>
+            <Box sx={{ flex: 1, minWidth: 0 }}>
+              <SegmentBar height={10} segments={statuses.map((key) => ({ key, value: counts[key] || 0 }))} />
+              <Stack direction="row" flexWrap="wrap" useFlexGap spacing={0.8} sx={{ mt: 1.25 }}>
+                {breakdown.map((s) => <SummaryTile key={s} code={s} count={counts[s]} active={status === s} onClick={() => pickStatus(s)} />)}
+              </Stack>
+            </Box>
+          </Stack>
+        </Paper>
+
+        {/* Requirement categories */}
+        {ownerType!=='DRIVER'&&!!categorySummary.length&&<Box>
+          <Stack direction="row" justifyContent="space-between" alignItems="baseline" sx={{ mb: 1, px: 0.25 }}>
+            <Typography sx={{ fontSize: 12, fontWeight: 800, letterSpacing: '.06em', textTransform: 'uppercase', color: 'text.secondary' }}>Requirements</Typography>
+            <Typography variant="caption" color="text.secondary">Tap a count to filter · covers all {noun}s</Typography>
+          </Stack>
+          <Grid container spacing={1.25}>
+            {categorySummary.map((summary)=><Grid item xs={12} sm={6} lg={3} key={summary.code}>
+              <CategoryCard summary={summary} total={allRows.length} selected={requirementTypeFilter===summary.code} activeStatus={requirementStatusFilter} onPick={(s)=>pickCategory(summary.code,s)} />
+            </Grid>)}
+          </Grid>
+        </Box>}
+
+        {/* Search, filters & actions */}
+        <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap" useFlexGap>
+          <TextField size="small" placeholder={`Search ${noun}s…`} value={search} onChange={e=>setSearch(e.target.value)} InputProps={{startAdornment:<InputAdornment position="start"><SearchIcon fontSize="small"/></InputAdornment>}} sx={{flex:'1 1 240px',minWidth:220,'& .MuiOutlinedInput-root':{borderRadius:999}}}/>
+          <TextField select size="small" label="Status" value={status} onChange={e=>setStatus(e.target.value)} sx={pillSelectSx}><MenuItem value="">All</MenuItem>{statuses.map(s=><MenuItem key={s} value={s}>{pretty(s)}</MenuItem>)}</TextField>
+          {ownerType!=='DRIVER'&&<>
+            <TextField select size="small" label="Requirement" value={requirementTypeFilter} onChange={e=>{setRequirementTypeFilter(e.target.value);setStatus('');if(!e.target.value)setRequirementStatusFilter('');}} sx={{...pillSelectSx,minWidth:170}}><MenuItem value="">All requirements</MenuItem>{requirementOptions.map((req)=><MenuItem key={typeCode(req)} value={typeCode(req)}>{req.displayLabel||req.label||pretty(typeCode(req))}</MenuItem>)}</TextField>
+            <TextField select size="small" label="Requirement status" value={requirementStatusFilter} disabled={!requirementTypeFilter} onChange={e=>{setRequirementStatusFilter(e.target.value);setStatus('');}} sx={{...pillSelectSx,minWidth:180}}><MenuItem value="">All statuses</MenuItem>{['MISSING','EXPIRED','EXPIRING','UNVERIFIED','REJECTED','VALID'].map((s)=><MenuItem key={s} value={s}>{pretty(s)}</MenuItem>)}</TextField>
+          </>}
+          {hasFilter&&<Button size="small" color="inherit" onClick={()=>{setSearch('');setStatus('');setRequirementTypeFilter('');setRequirementStatusFilter('');}} sx={{borderRadius:999,textTransform:'none',fontWeight:700}}>Clear filters</Button>}
+        </Stack>
+        <Stack direction="row" spacing={0.75} alignItems="center" flexWrap="wrap" useFlexGap>
+          <Typography variant="body2" color="text.secondary" sx={{ mr: 0.5 }}>
+            Showing <Box component="b" sx={{ color: 'text.primary' }}>{rows.length}</Box> of {allRows.length}{reqCount!=null&&<> · {reqCount} requirements</>}
+          </Typography>
+          <Box sx={{ flex: 1 }} />
+          {canVerify&&ownerType!=='DRIVER'&&<>
+            <Button size="small" color="success" variant="outlined" startIcon={<VerifiedIcon sx={{fontSize:16}}/>} disabled={bulkVerifyBusy||!allPendingIds.length} onClick={()=>confirmBulkVerify(allPendingIds,`the ${rows.length} visible ${noun}s`)} sx={{borderRadius:999,textTransform:'none',fontWeight:800,whiteSpace:'nowrap'}}>
+              Verify all ({allPendingIds.length})
+            </Button>
+            <Button size="small" color="success" variant="contained" disableElevation disabled={bulkVerifyBusy||!checkedPendingIds.length} onClick={()=>confirmBulkVerify(checkedPendingIds,`${selectedRows.length} selected ${noun}s`)} sx={{borderRadius:999,textTransform:'none',fontWeight:800,whiteSpace:'nowrap'}}>
+              Verify checked ({checkedPendingIds.length})
+            </Button>
+          </>}
+          <Tooltip title="Refresh"><IconButton size="small" onClick={load} sx={{border:'1px solid',borderColor:'divider'}}><RefreshIcon fontSize="small"/></IconButton></Tooltip>
+          <Stack direction="row" sx={{ border: '1px solid', borderColor: 'divider', borderRadius: 999, overflow: 'hidden' }}>
+            {['pdf','word','xlsx'].map((f,i)=><Button key={f} size="small" color="inherit" startIcon={i===0?<DownloadIcon sx={{fontSize:16}}/>:null} disabled={!!exporting} onClick={()=>doExport(ownerType,f)} sx={{minWidth:0,px:1.3,borderRadius:0,textTransform:'none',fontWeight:700,borderLeft:i?'1px solid':'none',borderColor:'divider'}}>{exporting===`${ownerType}-${f}`?<CircularProgress size={14}/>:f==='word'?'Word':f==='xlsx'?'Excel':'PDF'}</Button>)}
           </Stack>
         </Stack>
-        {!!breakdown.length && <Stack direction="row" spacing={0.5} flexWrap="wrap" useFlexGap>
-          {breakdown.map((s)=><SoftPill key={s} color={statusColor(s)} label={`${counts[s]} ${pretty(s)}`}/>)}
-        </Stack>}
       </Stack>
     </Box>;
   };
@@ -818,6 +1056,7 @@ export default function Compliance({ view = 'dashboard' }) {
     return <Box>
       <TableContainer sx={registerScrollSx}><Table stickyHeader size="small" sx={registerTableSx(minW)}>
         <TableHead><TableRow sx={registerHeadSx}>
+          {canVerify&&<TableCell padding="checkbox"><Checkbox size="small" checked={rows.some((row)=>pendingDocumentIds(row).length)&&rows.filter((row)=>pendingDocumentIds(row).length).every((row)=>selectedAssets[assetKey(ownerType,row.id)])} indeterminate={rows.some((row)=>pendingDocumentIds(row).length>0&&selectedAssets[assetKey(ownerType,row.id)])&&!rows.filter((row)=>pendingDocumentIds(row).length).every((row)=>selectedAssets[assetKey(ownerType,row.id)])} disabled={!rows.some((row)=>pendingDocumentIds(row).length)} onClick={(e)=>e.stopPropagation()} onChange={(e)=>toggleVisibleAssets(ownerType,rows,e.target.checked)} inputProps={{'aria-label':`Select all visible ${assetLabel(ownerType).toLowerCase()} with pending documents`}}/></TableCell>}
           <TableCell sx={{width:44}}>#</TableCell>
           <TableCell sx={{minWidth:168}}>{ownerType==='TRAILER'?'Trailer':'Truck'}</TableCell>
           {reqs.map(r=><TableCell key={r.id} sx={{minWidth:118}} title={r.displayLabel||r.label||pretty(typeCode(r))}>{reqHeader(r)}</TableCell>)}
@@ -826,12 +1065,12 @@ export default function Compliance({ view = 'dashboard' }) {
           <TableCell sx={{minWidth:130}}>Chassis</TableCell>
           <TableCell align="right" sx={{width:52}} />
         </TableRow></TableHead>
-        <TableBody>{rows.map((row,i)=>{const pct=Math.max(0,Math.min(100,Number(row.compliancePercent||0)));const rowTone=statusColor(row.overallStatus);return <TableRow key={row.id} hover onClick={()=>openDetail(row)} sx={{cursor:'pointer','&:last-child td':{borderBottom:0}}}><TableCell sx={{borderLeft:'3px solid',borderLeftColor:(t)=>alpha(t.palette[rowTone]?.main||t.palette.grey[400],['COMPLIANT','VALID'].includes(row.overallStatus)?0.35:0.85)}}><Typography variant="caption" color="text.secondary" fontWeight={700}>{i+1}</Typography></TableCell><TableCell><Stack direction="row" spacing={0.85} alignItems="center"><Box sx={{width:32,height:32,borderRadius:2,display:'grid',placeItems:'center',bgcolor:ownerType==='TRAILER'?'secondary.main':'primary.main',color:ownerType==='TRAILER'?'secondary.contrastText':'primary.contrastText',flexShrink:0}}><Icon sx={{fontSize:17}}/></Box><Box sx={{minWidth:0}}><Typography fontWeight={900} color="primary.main" noWrap sx={{fontSize:13.5}}>{row.registrationNumber}</Typography><Typography variant="caption" color="text.secondary" noWrap sx={{fontSize:11}}>{[row.make,row.model].filter(Boolean).join(' · ')||'—'}</Typography></Box></Stack></TableCell>{reqs.map(req=><TableCell key={req.id}><ExpiryCell item={itemFor(row,req)} compact/></TableCell>)}<TableCell><Stack spacing={0.45}><Stack direction="row" justifyContent="space-between" alignItems="center" spacing={0.5}><ComplianceChip status={row.overallStatus}/><Typography variant="caption" fontWeight={900}>{pct}%</Typography></Stack><LinearProgress variant="determinate" value={pct} color={pct>=90?'success':pct>=70?'warning':'error'} sx={{height:4,borderRadius:99}}/></Stack></TableCell><TableCell><Typography variant="body2" fontWeight={700} noWrap sx={{fontSize:12.5}}>{row.companyName||'—'}</Typography></TableCell><TableCell><Typography variant="body2" sx={{fontFamily:'monospace',fontSize:11.5}} noWrap>{row.chassisNumber||'—'}</Typography></TableCell><TableCell align="right"><Tooltip title="Open record"><IconButton size="small" onClick={e=>{e.stopPropagation();openDetail(row);}}><VisibilityIcon sx={{fontSize:17}}/></IconButton></Tooltip></TableCell></TableRow>})}{!rows.length&&<TableRow><TableCell colSpan={20}><Typography sx={{py:5,textAlign:'center'}} color="text.secondary" variant="body2">No records match filters.</Typography></TableCell></TableRow>}</TableBody>
+        <TableBody>{rows.map((row,i)=>{const pct=Math.max(0,Math.min(100,Number(row.compliancePercent||0)));const rowTone=statusColor(row.overallStatus);const pendingIds=pendingDocumentIds(row);const rowSelected=!!selectedAssets[assetKey(ownerType,row.id)];return <TableRow key={row.id} hover onClick={()=>openDetail(row)} sx={{cursor:'pointer','&:last-child td':{borderBottom:0}}}>{canVerify&&<TableCell padding="checkbox" onClick={(e)=>e.stopPropagation()}><Checkbox size="small" checked={rowSelected} disabled={!pendingIds.length} onChange={(e)=>toggleAssetSelected(ownerType,row,e.target.checked)} inputProps={{'aria-label':`Select ${row.registrationNumber} for verification`}}/></TableCell>}<TableCell sx={{borderLeft:'3px solid',borderLeftColor:(t)=>alpha(t.palette[rowTone]?.main||t.palette.grey[400],['COMPLIANT','VALID'].includes(row.overallStatus)?0.35:0.85)}}><Typography variant="caption" color="text.secondary" fontWeight={700}>{i+1}</Typography></TableCell><TableCell><Stack direction="row" spacing={0.85} alignItems="center"><Box sx={{width:32,height:32,borderRadius:2,display:'grid',placeItems:'center',bgcolor:ownerType==='TRAILER'?'secondary.main':'primary.main',color:ownerType==='TRAILER'?'secondary.contrastText':'primary.contrastText',flexShrink:0}}><Icon sx={{fontSize:17}}/></Box><Box sx={{minWidth:0}}><Typography fontWeight={900} color="primary.main" noWrap sx={{fontSize:13.5}}>{row.registrationNumber}</Typography><Typography variant="caption" color="text.secondary" noWrap sx={{fontSize:11}}>{[row.make,row.model].filter(Boolean).join(' · ')||'—'}</Typography></Box></Stack></TableCell>{reqs.map(req=><TableCell key={req.id}><ExpiryCell item={itemFor(row,req)} compact/></TableCell>)}<TableCell><Stack spacing={0.45}><Stack direction="row" justifyContent="space-between" alignItems="center" spacing={0.5}><ComplianceChip status={row.overallStatus}/><Typography variant="caption" fontWeight={900}>{pct}%</Typography></Stack><LinearProgress variant="determinate" value={pct} color={pct>=90?'success':pct>=70?'warning':'error'} sx={{height:4,borderRadius:99}}/></Stack></TableCell><TableCell><Typography variant="body2" fontWeight={700} noWrap sx={{fontSize:12.5}}>{row.companyName||'—'}</Typography></TableCell><TableCell><Typography variant="body2" sx={{fontFamily:'monospace',fontSize:11.5}} noWrap>{row.chassisNumber||'—'}</Typography></TableCell><TableCell align="right"><Tooltip title="Open record"><IconButton size="small" onClick={e=>{e.stopPropagation();openDetail(row);}}><VisibilityIcon sx={{fontSize:17}}/></IconButton></Tooltip></TableCell></TableRow>})}{!rows.length&&<TableRow><TableCell colSpan={20}><Typography sx={{py:5,textAlign:'center'}} color="text.secondary" variant="body2">No records match filters.</Typography></TableCell></TableRow>}</TableBody>
       </Table></TableContainer>
     </Box>;
   };
 
-  const DriverTable=()=>{const reqs=reqFor('DRIVER');const minW=Math.max(1080,420+reqs.length*132);return <Box><TableContainer sx={registerScrollSx}><Table stickyHeader size="small" sx={registerTableSx(minW)}><TableHead><TableRow sx={registerHeadSx}><TableCell sx={{minWidth:180}}>Driver</TableCell><TableCell>Truck</TableCell><TableCell>TC</TableCell>{reqs.map(r=><TableCell key={r.id} title={r.displayLabel||pretty(typeCode(r))}>{reqHeader(r)}</TableCell>)}<TableCell>Status</TableCell><TableCell align="right" sx={{width:52}}/></TableRow></TableHead><TableBody>{driverRows.map(row=>{const rowTone=statusColor(row.overallStatus);return <TableRow key={row.id} hover sx={{cursor:'pointer'}} onClick={()=>openDetail(row)}><TableCell sx={{borderLeft:'3px solid',borderLeftColor:(t)=>alpha(t.palette[rowTone]?.main||t.palette.grey[400],['COMPLIANT','VALID'].includes(row.overallStatus)?0.35:0.85)}}><Stack direction="row" spacing={0.85} alignItems="center"><Box sx={{width:32,height:32,borderRadius:'50%',display:'grid',placeItems:'center',bgcolor:'info.main',color:'info.contrastText',flexShrink:0}}><PersonIcon sx={{fontSize:17}}/></Box><Box sx={{minWidth:0}}><Typography fontWeight={900} sx={{fontSize:13.5}} noWrap>{row.name}</Typography><Typography variant="caption" color="text.secondary" noWrap sx={{fontSize:11}}>{row.phone||row.employeeNumber||'—'}</Typography></Box></Stack></TableCell><TableCell><Typography variant="body2" fontWeight={700} sx={{fontSize:12.5}}>{row.registrationNumber||'—'}</Typography></TableCell><TableCell><Typography variant="body2" sx={{fontSize:12.5}}>{row.coordinatorName||'—'}</Typography></TableCell>{reqs.map(req=><TableCell key={req.id}><ExpiryCell item={itemFor(row,req)} compact/></TableCell>)}<TableCell><ComplianceChip status={row.overallStatus}/></TableCell><TableCell align="right"><IconButton size="small" onClick={e=>{e.stopPropagation();openDetail(row);}}><VisibilityIcon sx={{fontSize:17}}/></IconButton></TableCell></TableRow>;})}{!driverRows.length&&<TableRow><TableCell colSpan={20}><Typography sx={{py:5,textAlign:'center'}} color="text.secondary" variant="body2">No drivers match filters.</Typography></TableCell></TableRow>}</TableBody></Table></TableContainer></Box>};
+  const DriverTable=()=>{const reqs=reqFor('DRIVER');const minW=Math.max(1420,680+reqs.length*132);return <Box><TableContainer sx={registerScrollSx}><Table stickyHeader size="small" sx={registerTableSx(minW)}><TableHead><TableRow sx={registerHeadSx}><TableCell sx={{minWidth:180}}>Driver</TableCell><TableCell sx={{minWidth:100}}>Truck</TableCell><TableCell sx={{minWidth:120}}>TC</TableCell><TableCell sx={{minWidth:150}}>Licence number</TableCell><TableCell sx={{minWidth:150}}>Passport number</TableCell>{reqs.map(r=><TableCell key={r.id} title={r.displayLabel||pretty(typeCode(r))}>{reqHeader(r)}</TableCell>)}<TableCell>Status</TableCell><TableCell align="right" sx={{width:52}}/></TableRow></TableHead><TableBody>{driverRows.map(row=>{const rowTone=statusColor(row.overallStatus);return <TableRow key={row.id} hover sx={{cursor:'pointer'}} onClick={()=>openDetail(row)}><TableCell sx={{borderLeft:'3px solid',borderLeftColor:(t)=>alpha(t.palette[rowTone]?.main||t.palette.grey[400],['COMPLIANT','VALID'].includes(row.overallStatus)?0.35:0.85)}}><Stack direction="row" spacing={0.85} alignItems="center"><Box sx={{width:32,height:32,borderRadius:'50%',display:'grid',placeItems:'center',bgcolor:'info.main',color:'info.contrastText',flexShrink:0}}><PersonIcon sx={{fontSize:17}}/></Box><Box sx={{minWidth:0}}><Typography fontWeight={900} sx={{fontSize:13.5}} noWrap>{row.name}</Typography><Typography variant="caption" color="text.secondary" noWrap sx={{fontSize:11}}>{row.phone||row.employeeNumber||'—'}</Typography></Box></Stack></TableCell><TableCell><Typography variant="body2" fontWeight={700} sx={{fontSize:12.5}}>{row.registrationNumber||'—'}</Typography></TableCell><TableCell><Typography variant="body2" sx={{fontSize:12.5}}>{row.coordinatorName||'—'}</Typography></TableCell><TableCell><Typography variant="body2" title={row.licenceNumber||''} sx={{fontSize:12.5,fontFamily:'monospace',whiteSpace:'nowrap'}}>{row.licenceNumber||'\u2014'}</Typography></TableCell><TableCell><Typography variant="body2" title={row.passportNumber||''} sx={{fontSize:12.5,fontFamily:'monospace',whiteSpace:'nowrap'}}>{row.passportNumber||'\u2014'}</Typography></TableCell>{reqs.map(req=><TableCell key={req.id}><ExpiryCell item={itemFor(row,req)} compact/></TableCell>)}<TableCell><ComplianceChip status={row.overallStatus}/></TableCell><TableCell align="right"><IconButton size="small" onClick={e=>{e.stopPropagation();openDetail(row);}}><VisibilityIcon sx={{fontSize:17}}/></IconButton></TableCell></TableRow>;})}{!driverRows.length&&<TableRow><TableCell colSpan={20}><Typography sx={{py:5,textAlign:'center'}} color="text.secondary" variant="body2">No drivers match filters.</Typography></TableCell></TableRow>}</TableBody></Table></TableContainer></Box>};
 
   const DocumentFilterBar=()=>{const hasFilter=!!search||!!status;const tabSx=(on)=>({minWidth:0,px:1.35,borderRadius:999,textTransform:'none',fontWeight:700,color:on?'primary.main':'text.secondary',bgcolor:(t)=>on?alpha(t.palette.primary.main,0.1):'transparent'});return <Box sx={{px:{xs:1.5,sm:2},py:1.6}}><Stack spacing={1.1}><Stack direction="row" spacing={0.5} alignItems="center"><Button size="small" disableElevation onClick={()=>setDocRegisterTab('current')} sx={tabSx(docRegisterTab==='current')}>Current · {filteredDocuments.length}</Button><Button size="small" disableElevation startIcon={<HistoryIcon sx={{fontSize:16}}/>} onClick={()=>setDocRegisterTab('history')} sx={tabSx(docRegisterTab==='history')}>History · {filteredDocHistory.length}</Button></Stack><Stack direction={{xs:'column',lg:'row'}} spacing={1} alignItems={{lg:'center'}}><TextField fullWidth size="small" placeholder={docRegisterTab==='history'?'Search history, remover, type…':'Search owner, type, number…'} value={search} onChange={e=>setSearch(e.target.value)} InputProps={{startAdornment:<InputAdornment position="start"><SearchIcon fontSize="small"/></InputAdornment>}} sx={{flex:1,'& .MuiOutlinedInput-root':{borderRadius:999}}}/>{docRegisterTab==='current'&&<TextField select size="small" label="Status" value={status} onChange={e=>setStatus(e.target.value)} sx={{minWidth:160,'& .MuiOutlinedInput-root':{borderRadius:999}}}><MenuItem value="">All</MenuItem>{statuses.map(s=><MenuItem key={s} value={s}>{pretty(s)}</MenuItem>)}</TextField>}{hasFilter&&<Button size="small" color="inherit" onClick={()=>{setSearch('');setStatus('');}} sx={{borderRadius:999,textTransform:'none',fontWeight:700}}>Clear</Button>}<Tooltip title="Refresh"><IconButton size="small" onClick={load} aria-label="Refresh document register"><RefreshIcon fontSize="small"/></IconButton></Tooltip></Stack></Stack></Box>;};
 
@@ -903,8 +1142,8 @@ export default function Compliance({ view = 'dashboard' }) {
                   </TableCell>
                   <TableCell align="right" onClick={(e) => e.stopPropagation()}>
                     <Stack direction="row" spacing={0.25} justifyContent="flex-end">
-                      {canManage && d.verificationStatus !== 'VERIFIED' && <Tooltip title="Verify"><IconButton size="small" color="success" onClick={() => verifyDocument(d, 'VERIFIED')}><VerifiedIcon sx={{ fontSize: 17 }} /></IconButton></Tooltip>}
-                      {canManage && d.verificationStatus !== 'REJECTED' && <Tooltip title="Reject"><IconButton size="small" color="error" onClick={() => verifyDocument(d, 'REJECTED')}><CancelIcon sx={{ fontSize: 17 }} /></IconButton></Tooltip>}
+                      {canVerify && d.verificationStatus !== 'VERIFIED' && <Tooltip title="Verify"><IconButton size="small" color="success" onClick={() => verifyDocument(d, 'VERIFIED')}><VerifiedIcon sx={{ fontSize: 17 }} /></IconButton></Tooltip>}
+                      {canVerify && d.verificationStatus !== 'REJECTED' && <Tooltip title="Reject"><IconButton size="small" color="error" onClick={() => verifyDocument(d, 'REJECTED')}><CancelIcon sx={{ fontSize: 17 }} /></IconButton></Tooltip>}
                       {canManage && <Button size="small" onClick={() => beginDocument({ ownerType: d.ownerType, ownerId: id, kind: typeCode(d), old: d })} sx={{ fontSize: 11, py: 0, minHeight: 24, fontWeight: 700 }}>Renew</Button>}
                       {canManage && <Tooltip title="Remove from register"><IconButton size="small" color="inherit" onClick={() => archiveDocument(d)}><DeleteOutlineIcon sx={{ fontSize: 17 }} /></IconButton></Tooltip>}
                     </Stack>
@@ -940,6 +1179,48 @@ export default function Compliance({ view = 'dashboard' }) {
 
     {activeView==='dashboard'&&<ComplianceBoard dashboard={dashboard} types={types} gateEvents={gateEvents} loading={loading} onRefresh={load} onOpen={(row)=>openDetail({ownerType:row.ownerType,id:row.assetId})} onNavigate={nav}/>}
 
+    {activeView==='overview'&&<Deck label="All asset compliance">
+      <Hero compact kicker="Compliance" title="All asset compliance" lede={title[1]} refreshing={loading} onRefresh={load} refreshLabel="Refresh all compliance" />
+      <Glass sx={{p:{xs:1.2,md:1.8},mb:1.5}}>
+        <Stack spacing={1.3}>
+          <Stack direction="row" spacing={.8} flexWrap="wrap" useFlexGap alignItems="center">
+            <Typography variant="body2" fontWeight={800} color="text.secondary">Show:</Typography>
+            {[['VEHICLE','Trucks'],['TRAILER','Trailers'],['DRIVER','Drivers']].map(([key,label])=><Chip key={key} clickable color={overviewTypes.includes(key)?'primary':'default'} variant={overviewTypes.includes(key)?'filled':'outlined'} label={label} onClick={()=>setOverviewTypes(current=>current.includes(key)?current.filter(type=>type!==key):[...current,key])}/>)}
+          </Stack>
+          <Stack direction={{xs:'column',md:'row'}} spacing={1} alignItems={{md:'center'}}>
+            <TextField size="small" fullWidth placeholder="Search truck, trailer, driver or company..." value={overviewSearch} onChange={e=>setOverviewSearch(e.target.value)} InputProps={{startAdornment:<InputAdornment position="start"><SearchIcon fontSize="small"/></InputAdornment>}}/>
+            <TextField select size="small" label="Overall status" value={overviewStatus} onChange={e=>setOverviewStatus(e.target.value)} sx={{minWidth:{md:175}}}><MenuItem value="">All statuses</MenuItem>{['COMPLIANT','EXPIRING','EXPIRED','MISSING','UNVERIFIED','REJECTED'].map(value=><MenuItem key={value} value={value}>{pretty(value)}</MenuItem>)}</TextField>
+            <TextField select size="small" label="Requirement type" value={overviewRequirement} onChange={e=>setOverviewRequirement(e.target.value)} sx={{minWidth:{md:235}}}><MenuItem value="">All requirements</MenuItem>{overviewRequirementOptions.filter(item=>overviewTypes.includes(item.ownerType)).map(item=><MenuItem key={item.key} value={item.key}>{item.label}</MenuItem>)}</TextField>
+            <TextField select size="small" label="Requirement status" value={overviewRequirementStatus} onChange={e=>setOverviewRequirementStatus(e.target.value)} sx={{minWidth:{md:190}}} disabled={!overviewRequirement}><MenuItem value="">Any status</MenuItem>{['VALID','EXPIRING','EXPIRED','MISSING','UNVERIFIED','REJECTED'].map(value=><MenuItem key={value} value={value}>{pretty(value)}</MenuItem>)}</TextField>
+          </Stack>
+        </Stack>
+      </Glass>
+      <Grid container spacing={1.2} sx={{mb:1.5}}>
+        {overviewSummaries.map(summary=>{
+          const valid=summary.VALID, issues=summary.EXPIRING+summary.EXPIRED+summary.MISSING+summary.UNVERIFIED+summary.REJECTED;
+          return <Grid item xs={12} sm={6} lg={4} xl={3} key={summary.key}><Card variant="outlined" sx={{height:'100%',borderRadius:3,borderColor:'divider',background:t=>`linear-gradient(135deg, ${alpha(t.palette.success.main,.055)}, ${t.palette.background.paper} 58%)`}}><CardContent sx={{p:1.5,'&:last-child':{pb:1.5}}}>
+            <Stack direction="row" alignItems="center" justifyContent="space-between" spacing={1}><Typography fontWeight={850} noWrap title={summary.label}>{summary.label}</Typography><Chip size="small" variant="outlined" label={`${summary.total} assets`} sx={{flexShrink:0}}/></Stack>
+            <Stack direction="row" spacing={.7} flexWrap="wrap" useFlexGap sx={{mt:1.1}}>
+              <Chip size="small" color="success" label={`${valid} valid`}/>
+              {summary.EXPIRING>0&&<Chip size="small" color="warning" label={`${summary.EXPIRING} expiring`}/>}
+              {summary.EXPIRED>0&&<Chip size="small" color="error" variant="outlined" label={`${summary.EXPIRED} expired`}/>}
+              {summary.MISSING>0&&<Chip size="small" color="error" label={`${summary.MISSING} missing`}/>}
+              {summary.UNVERIFIED>0&&<Chip size="small" color="info" variant="outlined" label={`${summary.UNVERIFIED} unverified`}/>}
+              {summary.REJECTED>0&&<Chip size="small" color="error" variant="outlined" label={`${summary.REJECTED} rejected`}/>}
+              {!issues&&<Chip size="small" color="success" variant="outlined" label="All clear"/>}
+            </Stack>
+          </CardContent></Card></Grid>;
+        })}
+      </Grid>
+      <Glass sx={{overflow:'hidden'}}>
+        <Stack direction="row" alignItems="center" justifyContent="space-between" sx={{p:1.5,pb:1}}><Box><Typography fontWeight={850}>Compliance register</Typography><Typography variant="body2" color="text.secondary">{overviewRows.length} matching assets across the selected groups</Typography></Box><Chip size="small" color="primary" variant="outlined" label={`${overviewRows.length} records`}/></Stack>
+        <TableContainer sx={registerScrollSx}><Table stickyHeader size="small" sx={registerTableSx(1120)}><TableHead><TableRow sx={registerHeadSx}><TableCell>Type</TableCell><TableCell>Truck / trailer / driver</TableCell><TableCell>Phone</TableCell><TableCell>Licence</TableCell><TableCell>Passport</TableCell><TableCell>Readiness</TableCell><TableCell>Company</TableCell><TableCell align="right"/></TableRow></TableHead><TableBody>
+          {overviewRows.map(row=>{const reqs=reqFor(row.ownerType);const validCount=(row.items||[]).filter(item=>['VALID','COMPLIANT'].includes(item.status)).length;const percent=reqs.length?Math.round(validCount/reqs.length*100):0;const label=row.ownerType==='DRIVER'?row.name:row.registrationNumber;return <TableRow key={`${row.ownerType}:${row.id}`} hover sx={{cursor:'pointer'}} onClick={()=>openDetail(row)}><TableCell><Chip size="small" variant="outlined" color={row.ownerType==='TRAILER'?'secondary':row.ownerType==='DRIVER'?'info':'primary'} label={assetLabel(row.ownerType)}/></TableCell><TableCell><Typography fontWeight={850} color="primary.main">{label||'—'}</Typography>{row.ownerType==='DRIVER'&&<Typography variant="caption" color="text.secondary">Truck: {row.registrationNumber||'—'} · TC: {row.coordinatorName||'—'}</Typography>}</TableCell><TableCell>{row.ownerType==='DRIVER'?row.phone||'—':'—'}</TableCell><TableCell sx={{fontFamily:'monospace'}}>{row.ownerType==='DRIVER'?row.licenceNumber||'—':'—'}</TableCell><TableCell sx={{fontFamily:'monospace'}}>{row.ownerType==='DRIVER'?row.passportNumber||'—':'—'}</TableCell><TableCell><Stack spacing={.4}><Stack direction="row" justifyContent="space-between" spacing={.5}><ComplianceChip status={row.overallStatus}/><Typography variant="caption" fontWeight={850}>{percent}%</Typography></Stack><LinearProgress variant="determinate" value={percent} color={percent>=90?'success':percent>=70?'warning':'error'} sx={{height:4,borderRadius:99}}/></Stack></TableCell><TableCell><Typography variant="body2" noWrap>{row.companyName||'—'}</Typography></TableCell><TableCell align="right"><Tooltip title="Open compliance details"><IconButton size="small" onClick={e=>{e.stopPropagation();openDetail(row);}}><VisibilityIcon fontSize="small"/></IconButton></Tooltip></TableCell></TableRow>;})}
+          {!overviewRows.length&&<TableRow><TableCell colSpan={8}><Typography sx={{py:5,textAlign:'center'}} color="text.secondary" variant="body2">No assets match the selected filters.</Typography></TableCell></TableRow>}
+        </TableBody></Table></TableContainer>
+      </Glass>
+    </Deck>}
+
     {REGISTER_VIEWS.has(activeView)&&(
       <Deck label={REGISTER_TITLE[activeView]}>
         <Hero
@@ -959,8 +1240,8 @@ export default function Compliance({ view = 'dashboard' }) {
           </Alert>
         )}
         <Glass sx={{ overflow: 'hidden' }}>
-          {activeView==='trucks'&&<><FilterBar ownerType="VEHICLE" rows={truckRows} reqCount={reqFor('VEHICLE').length}/><AssetTable ownerType="VEHICLE" rows={truckRows}/></>}
-          {activeView==='trailers'&&<><FilterBar ownerType="TRAILER" rows={trailerRows} reqCount={reqFor('TRAILER').length}/><AssetTable ownerType="TRAILER" rows={trailerRows}/></>}
+          {activeView==='trucks'&&<><FilterBar ownerType="VEHICLE" rows={truckRows} baseRows={trucks} reqCount={reqFor('VEHICLE').length}/><AssetTable ownerType="VEHICLE" rows={truckRows}/></>}
+          {activeView==='trailers'&&<><FilterBar ownerType="TRAILER" rows={trailerRows} baseRows={trailers} reqCount={reqFor('TRAILER').length}/><AssetTable ownerType="TRAILER" rows={trailerRows}/></>}
           {activeView==='drivers'&&<><FilterBar ownerType="DRIVER" rows={driverRows}/><DriverTable/></>}
           {activeView==='documents'&&<><DocumentFilterBar/>{docRegisterTab==='history'?<DocumentHistoryTable/>:<DocumentTable/>}</>}
         </Glass>
@@ -1178,6 +1459,7 @@ export default function Compliance({ view = 'dashboard' }) {
                   <ComplianceReqCard
                     item={item}
                     canManage={canManage}
+                    canVerify={canVerify}
                     onVerify={(doc) => verifyDocument(doc, 'VERIFIED')}
                     onRenew={(it) => beginDocument({ ownerType: detail.asset.ownerType, ownerId: detail.asset.id, kind: typeCode(it), old: it.document?.id && !String(it.document.id).includes(':') ? it.document : null })}
                     onAdd={(it) => beginDocument({ ownerType: detail.asset.ownerType, ownerId: detail.asset.id, kind: typeCode(it), old: null })}
@@ -1276,7 +1558,7 @@ export default function Compliance({ view = 'dashboard' }) {
               <Button component="label" variant="outlined" color="inherit" startIcon={<DriveFolderUploadIcon/>} sx={{ alignSelf: 'flex-start', borderColor: detailBorderGrey }}>{file ? file.name : 'Attach evidence (optional)'}<input hidden type="file" accept="application/pdf,image/*,.doc,.docx" onChange={e=>setFile(e.target.files?.[0]||null)}/></Button>
               <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.25}>
                 <FormControlLabel control={<Checkbox size="small" checked={docForm.blocksTrip} onChange={e=>setDocForm({...docForm,blocksTrip:e.target.checked})}/>} label="Trip-blocking"/>
-                <FormControlLabel control={<Checkbox size="small" checked={docForm.verified} onChange={e=>setDocForm({...docForm,verified:e.target.checked})}/>} label="Verify now"/>
+                {canVerify&&<FormControlLabel control={<Checkbox size="small" checked={docForm.verified} onChange={e=>setDocForm({...docForm,verified:e.target.checked})}/>} label="Verify now"/>}
               </Stack>
             </Stack>
           </Paper>

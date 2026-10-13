@@ -281,6 +281,7 @@ export const NAV = [
     ]},
     { section: 'Compliance Registers', items: [
       { label: 'Truck Compliance', path: '/compliance/trucks', icon: DirectionsBusIcon, fleetPerm: 'fleet.compliance.view', inside: [
+        { label: 'All Asset Compliance', path: '/compliance/overview', icon: InsightsIcon, fleetPerm: 'fleet.compliance.view' },
         { label: 'Trailer Compliance', path: '/compliance/trailers', icon: RvHookupIcon, fleetPerm: 'fleet.compliance.view' },
         { label: 'Driver Compliance', path: '/compliance/drivers', icon: BadgeIcon, fleetPerm: 'fleet.compliance.view' },
         { label: 'Document Register', path: '/compliance/documents', icon: ReceiptLongIcon, fleetPerm: 'fleet.compliance.view' },
