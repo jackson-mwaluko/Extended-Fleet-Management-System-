@@ -151,38 +151,6 @@ function importChangeConfirmations(existing, incoming, labels) {
   });
 }
 
-async function assetByRegistration(companyId, registrationNumber, assetType) {
-  const identifierKey = normalizeFleetIdentifier(registrationNumber);
-  if (!identifierKey) return null;
-
-  // Preferred lookup: the normalized Fleet identity index.
-  const identity = await prisma.fleetAssetIdentity.findUnique({
-    where: { companyId_identifierKind_identifierKey: { companyId, identifierKind: 'REGISTRATION', identifierKey } },
-  }).catch(() => null);
-  if (identity) {
-    if (identity.assetType !== assetType) {
-      const kind = identity.assetType === 'VEHICLE' ? 'truck' : 'trailer';
-      throw ApiError.conflict(`Registration ${registrationNumber} already belongs to an existing ${kind}.`);
-    }
-    const indexed = assetType === 'VEHICLE'
-      ? await prisma.vehicle.findUnique({ where: { id: identity.assetId } })
-      : await prisma.trailer.findUnique({ where: { id: identity.assetId } });
-    if (indexed) return indexed;
-  }
-
-  // Compatibility lookup for fleet assets created before FleetAssetIdentity was
-  // introduced. This is important for Complete Set imports: an already-created
-  // truck/trailer must be UPDATED/MATCHED, never rejected merely because its
-  // normalized identity row has not been backfilled yet.
-  const model = assetType === 'VEHICLE' ? prisma.vehicle : prisma.trailer;
-  const candidates = await model.findMany({
-    where: { companyId, deletedAt: null },
-    select: { id: true, registrationNumber: true },
-  });
-  const match = candidates.find((row) => normalizeFleetIdentifier(row.registrationNumber) === identifierKey);
-  return match ? model.findUnique({ where: { id: match.id } }) : null;
-}
-
 async function requireCompany(req) {
   const companyId = req.body.companyId || req.actingCompanyId;
   if (!companyId || companyId === 'ALL') throw ApiError.badRequest('Select a company first (use the company switcher), then import.');
@@ -200,7 +168,7 @@ async function resolveRows(req, spec) {
 }
 
 function tickProgress(onProgress, processed, total) {
-  onProgress?.({ processed, total });
+  if (processed === total || processed % 5 === 0) onProgress?.({ processed, total });
 }
 
 function existingVehicleFromIndex(index, registrationNumber) {
@@ -217,6 +185,15 @@ function existingTrailerFromIndex(index, registrationNumber) {
     throw ApiError.conflict(`Registration ${registrationNumber} already belongs to an existing truck.`);
   }
   return hit?.assetType === 'TRAILER' ? hit.record : null;
+}
+
+function assetFromImportIndex(index, registrationNumber, assetType) {
+  const hit = index.findAssetByRegistration(registrationNumber);
+  if (hit && hit.assetType !== assetType) {
+    const kind = hit.assetType === 'VEHICLE' ? 'truck' : 'trailer';
+    throw ApiError.conflict(`Registration ${registrationNumber} already belongs to an existing ${kind}.`);
+  }
+  return hit?.record || null;
 }
 
 // ── Export (unchanged behaviour, extended entities) ──────────────────────────
@@ -620,6 +597,263 @@ async function runSetsImport(req, res, dryRun, opsMode = false) {
   res.flushHeaders?.();
   const send = (event) => { try { res.write(`${JSON.stringify(event)}\n`); } catch { /* client gone — keep processing so data is still saved */ } };
   send({ type: 'start', total: rows.length });
+  const sendProgress = (processed) => {
+    if (processed === rows.length || processed % 5 === 0) send({ type: 'progress', processed, total: rows.length });
+  };
+
+  // Load the import's matching data once. Previously each row repeated asset,
+  // employee, driver, assignment, and settings lookups, which made a 600-row
+  // file perform thousands of serial reads before accounting for writes.
+  let preload;
+  try {
+    preload = await Promise.all([
+    loadFleetRegistrationIndex(companyId, { details: true }),
+    prisma.fleetSetting.findUnique({ where: { companyId } }).catch(() => null),
+    prisma.employee.findMany({
+      where: { companyId, deletedAt: null },
+      select: { id: true, firstName: true, middleName: true, lastName: true, personalPhone: true },
+    }),
+    prisma.driverProfile.findMany({
+      where: { companyId, deletedAt: null },
+      select: {
+        id: true, employeeId: true, licenceNumber: true, licenceClass: true, licenceName: true,
+        licenceExpiry: true, nationality: true, passportNumber: true, passportExpiry: true,
+        externalPhone: true, externalName: true, operationalName: true, assignedVehicleId: true,
+        assignedCoordinatorId: true,
+      },
+    }),
+    prisma.vehicleTrailerAssignment.findMany({
+      where: { companyId, unassignedAt: null },
+      orderBy: { assignedAt: 'desc' },
+      select: { id: true, vehicleId: true, trailerId: true, assignedAt: true },
+    }),
+    prisma.vehicleDriverAssignment.findMany({
+      where: { companyId, unassignedAt: null },
+      orderBy: { assignedAt: 'desc' },
+      select: { id: true, vehicleId: true, driverId: true, assignedAt: true },
+    }),
+    ]);
+  } catch (error) {
+    send({ type: 'error', message: error.message || 'Could not load import matching data' });
+    res.end();
+    return;
+  }
+  const [fleetIndex, fleetSetting, employees, drivers, trailerLinks, driverLinks] = preload;
+  const matchKey = (value) => String(value || '').trim().toLowerCase().replace(/\s+/g, ' ');
+  const normalizeDriverIdentifier = (value) => String(value || '').trim().toUpperCase().replace(/[\s-]/g, '');
+  const maskDriverIdentifier = (value) => {
+    const normalized = normalizeDriverIdentifier(value);
+    return normalized ? `****${normalized.slice(-4)}` : '';
+  };
+  const importNamesByPhone = new Map();
+  const importNamesByLicence = new Map();
+  for (const row of rows) {
+    const phone = String(row.driverPhone || '').trim();
+    const name = matchKey(row.driverName);
+    const licence = matchKey(row.licenceNumber);
+    if (!name) continue;
+    if (phone) {
+      const names = importNamesByPhone.get(phone) || new Set();
+      names.add(name);
+      importNamesByPhone.set(phone, names);
+    }
+    if (licence) {
+      const names = importNamesByLicence.get(licence) || new Set();
+      names.add(name);
+      importNamesByLicence.set(licence, names);
+    }
+  }
+  const hasAmbiguousImportPhone = (phone) => (importNamesByPhone.get(String(phone || '').trim())?.size || 0) > 1;
+  const hasAmbiguousImportLicence = (licence) => (importNamesByLicence.get(matchKey(licence))?.size || 0) > 1;
+  const addIndex = (index, key, value) => {
+    if (!key) return;
+    const entries = index.get(key) || [];
+    if (!entries.some((entry) => entry.id === value.id)) entries.push(value);
+    index.set(key, entries);
+  };
+  const employeeNameKeys = (employee) => [
+    [employee.firstName, employee.lastName].filter(Boolean).join(' '),
+    [employee.firstName, employee.middleName, employee.lastName].filter(Boolean).join(' '),
+  ].map(matchKey).filter(Boolean);
+  const driverNameKeys = (driver) => {
+    const employee = driver.employeeId ? employeeById.get(driver.employeeId) : null;
+    return [driver.externalName, driver.licenceName, driver.operationalName, ...(employee ? employeeNameKeys(employee) : [])]
+      .map(matchKey).filter(Boolean);
+  };
+  const employeeById = new Map(employees.map((employee) => [employee.id, employee]));
+  const employeeByPhone = new Map();
+  const employeeByName = new Map();
+  for (const employee of employees) {
+    const phone = String(employee.personalPhone || '').trim();
+    if (phone) addIndex(employeeByPhone, phone, employee);
+    for (const name of employeeNameKeys(employee)) addIndex(employeeByName, name, employee);
+  }
+  const driverById = new Map();
+  const driverByEmployee = new Map();
+  const driverByLicence = new Map();
+  const driverByPassport = new Map();
+  const driverByPhone = new Map();
+  const driverByName = new Map();
+  const cacheDriver = (driver) => {
+    driverById.set(driver.id, driver);
+    if (driver.employeeId) driverByEmployee.set(driver.employeeId, driver);
+    const licence = matchKey(driver.licenceNumber);
+    const passport = normalizeDriverIdentifier(driver.passportNumber);
+    const phone = String(driver.externalPhone || '').trim();
+    if (licence) addIndex(driverByLicence, licence, driver);
+    if (passport) addIndex(driverByPassport, passport, driver);
+    if (phone) addIndex(driverByPhone, phone, driver);
+    for (const name of driverNameKeys(driver)) addIndex(driverByName, name, driver);
+  };
+  drivers.forEach(cacheDriver);
+  const identifierConflictsByRow = new Map();
+  const addIdentifierConflict = (row, field, value, source, conflictsWith) => {
+    let rowConflicts = identifierConflictsByRow.get(row.__row);
+    if (!rowConflicts) { rowConflicts = new Map(); identifierConflictsByRow.set(row.__row, rowConflicts); }
+    let conflict = rowConflicts.get(field);
+    if (!conflict) {
+      conflict = {
+        row: row.__row,
+        truck: row.truckRegistration || '',
+        driver: row.driverName || '',
+        field,
+        maskedValue: maskDriverIdentifier(value),
+        sources: new Set(),
+        conflictsWith: new Set(),
+        action: 'Identifier skipped; other row details imported',
+      };
+      rowConflicts.set(field, conflict);
+    }
+    conflict.sources.add(source);
+    (conflictsWith || []).forEach((entry) => { if (entry) conflict.conflictsWith.add(entry); });
+  };
+  const identifierDefinitions = [
+    { key: 'licenceNumber', label: 'Licence Number', owners: new Map(), normalize: normalizeDriverIdentifier },
+    { key: 'passportNumber', label: 'Passport Number', owners: new Map(), normalize: normalizeDriverIdentifier },
+  ];
+  for (const definition of identifierDefinitions) {
+    const importedByValue = new Map();
+    for (const row of rows) {
+      const valueKey = definition.normalize(row[definition.key]);
+      const nameKey = matchKey(row.driverName);
+      if (!valueKey || !nameKey) continue;
+      const entries = importedByValue.get(valueKey) || [];
+      entries.push(row);
+      importedByValue.set(valueKey, entries);
+    }
+    for (const entries of importedByValue.values()) {
+      const distinctNames = new Set(entries.map((entry) => matchKey(entry.driverName)));
+      if (distinctNames.size < 2) continue;
+      for (const row of entries) {
+        const otherRows = entries.filter((entry) => matchKey(entry.driverName) !== matchKey(row.driverName));
+        addIdentifierConflict(row, definition.label, row[definition.key], 'Spreadsheet', otherRows.map((entry) => `row ${entry.__row}, truck ${entry.truckRegistration || '—'}, driver ${entry.driverName || '—'}`));
+      }
+    }
+
+    for (const driver of drivers) {
+      const valueKey = definition.normalize(driver[definition.key]);
+      if (!valueKey) continue;
+      const owners = definition.owners.get(valueKey) || [];
+      owners.push(driver);
+      definition.owners.set(valueKey, owners);
+    }
+    for (const row of rows) {
+      const valueKey = definition.normalize(row[definition.key]);
+      const nameKey = matchKey(row.driverName);
+      if (!valueKey || !nameKey) continue;
+      const owners = definition.owners.get(valueKey) || [];
+      const conflictingOwners = owners.filter((owner) => !driverNameKeys(owner).includes(nameKey));
+      if (!conflictingOwners.length && owners.length < 2) continue;
+      const reportOwners = owners.length > 1 ? owners : conflictingOwners;
+      addIdentifierConflict(row, definition.label, row[definition.key], 'Existing fleet', reportOwners.map((owner) => {
+        const ownerName = driverNameKeys(owner)[0] || 'Existing driver';
+        const assignedTruck = owner.assignedVehicleId ? fleetIndex.vehicleById.get(owner.assignedVehicleId)?.registrationNumber : null;
+        return `existing driver ${ownerName}${assignedTruck ? ` on truck ${assignedTruck}` : ''}`;
+      }));
+    }
+  }
+  const identifierConflictRecords = (rowNo) => [...(identifierConflictsByRow.get(rowNo)?.values() || [])].map((conflict) => ({
+    ...conflict,
+    sources: [...conflict.sources].join(' + '),
+    conflictsWith: [...conflict.conflictsWith].join(' | '),
+  }));
+  const chooseByName = (candidates, name, getNames) => {
+    const key = matchKey(name);
+    if (!key) return null;
+    const matches = (candidates || []).filter((candidate) => getNames(candidate).includes(key));
+    return matches.length === 1 ? matches[0] : null;
+  };
+  const findEmployee = (name, phone) => {
+    const byName = chooseByName(employeeByName.get(matchKey(name)), name, employeeNameKeys);
+    const byPhone = employeeByPhone.get(String(phone || '').trim()) || [];
+    if (byName && (hasAmbiguousImportPhone(phone) || !byPhone.length || byPhone.some((candidate) => candidate.id === byName.id))) return byName;
+    if (byPhone.length === 1 && !hasAmbiguousImportPhone(phone)) return byPhone[0];
+    return byName;
+  };
+  const findDriver = (name, phone, licence, employee) => {
+    const key = matchKey(name);
+    const byLicence = driverByLicence.get(matchKey(licence)) || [];
+    const licenceMatch = chooseByName(byLicence, name, driverNameKeys);
+    if (licenceMatch) return licenceMatch;
+    if (byLicence.length === 1 && !hasAmbiguousImportLicence(licence)) return byLicence[0];
+    if (employee) {
+      const linked = driverByEmployee.get(employee.id);
+      if (linked) return linked;
+    }
+    const byName = chooseByName(driverByName.get(key), name, driverNameKeys);
+    if (byName) return byName;
+    const byPhone = driverByPhone.get(String(phone || '').trim()) || [];
+    const phoneMatch = chooseByName(byPhone, name, driverNameKeys);
+    if (phoneMatch) return phoneMatch;
+    if (byPhone.length === 1 && !driverNameKeys(byPhone[0]).length) return byPhone[0];
+    return null;
+  };
+  const currentTrailerByVehicle = new Map();
+  const currentTrailerByTrailer = new Map();
+  for (const link of trailerLinks) {
+    if (!currentTrailerByVehicle.has(link.vehicleId)) currentTrailerByVehicle.set(link.vehicleId, link);
+    if (!currentTrailerByTrailer.has(link.trailerId)) currentTrailerByTrailer.set(link.trailerId, link);
+  }
+  const currentDriverByVehicle = new Map();
+  const currentDriverByDriver = new Map();
+  for (const link of driverLinks) {
+    if (!currentDriverByVehicle.has(link.vehicleId)) currentDriverByVehicle.set(link.vehicleId, link);
+    if (!currentDriverByDriver.has(link.driverId)) currentDriverByDriver.set(link.driverId, link);
+  }
+  const coordinatorCache = new Map();
+  const importDriverIds = new Set();
+  for (const row of rows) {
+    const name = String(row.driverName || '').trim();
+    const phone = String(row.driverPhone || '').trim();
+    const licence = String(row.licenceNumber || '').trim();
+    const employee = findEmployee(name, phone);
+    const existingDriver = findDriver(name, phone, licence, employee);
+    if (existingDriver) importDriverIds.add(existingDriver.id);
+  }
+  let driverDocuments = [];
+  if (importDriverIds.size) {
+    try {
+      driverDocuments = await prisma.driverDocument.findMany({
+        where: { companyId, driverId: { in: [...importDriverIds] } },
+        orderBy: { createdAt: 'desc' },
+        select: { id: true, driverId: true, type: true, number: true, expiryDate: true, createdAt: true },
+      });
+    } catch (error) {
+      send({ type: 'error', message: error.message || 'Could not load existing driver documents' });
+      res.end();
+      return;
+    }
+  }
+  const documentByDriverTypeNumber = new Map();
+  const latestDocumentByDriverType = new Map();
+  const documentKey = (driverId, type, number) => `${driverId}|${type}|${number || ''}`;
+  for (const document of driverDocuments) {
+    const typeKey = `${document.driverId}|${document.type}`;
+    if (!latestDocumentByDriverType.has(typeKey)) latestDocumentByDriverType.set(typeKey, document);
+    if (document.number && !documentByDriverTypeNumber.has(documentKey(document.driverId, document.type, document.number))) {
+      documentByDriverTypeNumber.set(documentKey(document.driverId, document.type, document.number), document);
+    }
+  }
 
   const results = {
     rowsProcessed: 0,
@@ -630,6 +864,7 @@ async function runSetsImport(req, res, dryRun, opsMode = false) {
     trailersHooked: 0, trailersReassigned: 0, driverAssignments: 0, driversReassigned: 0,
     coordinatorsCreated: 0, coordinatorsAssigned: 0,
     documentsCreated: 0, documentsUpdated: 0,
+    identifierConflictCount: 0, identifierConflicts: [],
     skipped: 0, warnings: [], errors: [...errors],
   };
   const preview = [];
@@ -657,7 +892,6 @@ async function runSetsImport(req, res, dryRun, opsMode = false) {
   // it instead of preview showing a duplicate second create.
   const simulatedTrucks = new Map();
   const simulatedTrailers = new Map();
-  const simulatedDrivers = [];
 
   try {
   for (const r of rows) {
@@ -667,19 +901,28 @@ async function runSetsImport(req, res, dryRun, opsMode = false) {
     if (!r.truckRegistration) {
       results.skipped++; results.errors.push(`Row ${rowNo}: missing truck registration`);
       if (dryRun) preview.push({ row: rowNo, truck: null, trailer: null, driver: null, status: 'invalid', message: 'Missing truck registration', include: false });
-      send({ type: 'progress', processed: results.rowsProcessed, total: rows.length });
+      sendProgress(results.rowsProcessed);
       continue;
     }
     if (opsMode && !String(r.coordinatorName || '').trim()) {
       results.skipped++; results.errors.push(`Row ${rowNo}: missing TC Name`);
       if (dryRun) preview.push({ row: rowNo, truck: r.truckRegistration, trailer: r.trailerRegistration || null, driver: r.driverName || null, driverPhone: r.driverPhone || null, licenceNumber: r.licenceNumber || null, passportNumber: r.passportNumber || null, coordinatorName: '', status: 'invalid', message: 'Missing TC Name', include: false });
-      send({ type: 'progress', processed: results.rowsProcessed, total: rows.length });
+      sendProgress(results.rowsProcessed);
       continue;
     }
     if (!dryRun && excludeRows.has(rowNo)) {
       results.skipped++;
-      send({ type: 'progress', processed: results.rowsProcessed, total: rows.length });
+      sendProgress(results.rowsProcessed);
       continue;
+    }
+
+    const rowIdentifierConflicts = identifierConflictRecords(rowNo);
+    for (const conflict of rowIdentifierConflicts) {
+      warn(r, `${conflict.field} ${conflict.maskedValue} is used for a different driver; that identifier will be skipped and the rest of this row can still import.`);
+      if (!dryRun) {
+        results.identifierConflicts.push(conflict);
+        results.identifierConflictCount++;
+      }
     }
 
     const truckRegistration = normalizeFleetIdentifier(r.truckRegistration);
@@ -691,7 +934,7 @@ async function runSetsImport(req, res, dryRun, opsMode = false) {
     let driverLabel = null;
     try {
       // ── 1) Truck: match first, create only when genuinely new. ─────────────
-      let truck = simulatedTrucks.get(truckRegistration) || await assetByRegistration(companyId, truckRegistration, 'VEHICLE');
+      let truck = simulatedTrucks.get(truckRegistration) || assetFromImportIndex(fleetIndex, truckRegistration, 'VEHICLE');
       if (!truck) {
         const data = {
           companyId, registrationNumber: truckRegistration,
@@ -709,6 +952,7 @@ async function runSetsImport(req, res, dryRun, opsMode = false) {
             return row;
           });
           await ensureQr('VEHICLE', truck.id, companyId);
+          fleetIndex.setVehicle(truck);
         }
         simulatedTrucks.set(truckRegistration, truck);
         results.trucksCreated++; truckChanged = true;
@@ -746,6 +990,7 @@ async function runSetsImport(req, res, dryRun, opsMode = false) {
             results.trucksUpdated++; results.truckFieldsUpdated += fields.length; truckChanged = true;
           }
           simulatedTrucks.set(truckRegistration, truck);
+          fleetIndex.setVehicle(truck);
         }
         // Best-effort identity backfill for old records; a stale/conflicting
         // chassis identity must not reject the Complete Set row.
@@ -756,37 +1001,35 @@ async function runSetsImport(req, res, dryRun, opsMode = false) {
 
       // Capture current relationships before changing them so the summary can
       // distinguish a new Complete Set from an updated one.
-      const [previousTrailerLink, previousDriverLink] = await Promise.all([
-        prisma.vehicleTrailerAssignment.findFirst({ where: { companyId, vehicleId: truck.id, unassignedAt: null }, orderBy: { assignedAt: 'desc' } }),
-        prisma.vehicleDriverAssignment.findFirst({ where: { companyId, vehicleId: truck.id, unassignedAt: null }, orderBy: { assignedAt: 'desc' } }),
-      ]);
+      const previousTrailerLink = currentTrailerByVehicle.get(truck.id) || null;
+      const previousDriverLink = currentDriverByVehicle.get(truck.id) || null;
       const hadSet = !!(previousTrailerLink || previousDriverLink);
       const changeConfirmations = [];
       let previousDriverName = '';
       let previousTrailerRegistration = '';
       let previousCoordinatorName = '';
       if (dryRun && previousDriverLink) {
-        const previousDriver = await prisma.driverProfile.findUnique({ where: { id: previousDriverLink.driverId } });
+        const previousDriver = driverById.get(previousDriverLink.driverId);
         const previousEmployee = previousDriver?.employeeId
-          ? await prisma.employee.findUnique({ where: { id: previousDriver.employeeId }, select: { firstName: true, middleName: true, lastName: true } })
+          ? employeeById.get(previousDriver.employeeId)
           : null;
         previousDriverName = previousDriver?.operationalName
           || [previousEmployee?.firstName, previousEmployee?.middleName, previousEmployee?.lastName].filter(Boolean).join(' ')
           || previousDriver?.externalName || previousDriver?.licenceName || 'Current driver';
       }
       if (dryRun && previousTrailerLink) {
-        const previousTrailer = await prisma.trailer.findUnique({ where: { id: previousTrailerLink.trailerId }, select: { registrationNumber: true } });
+        const previousTrailer = fleetIndex.trailerById.get(previousTrailerLink.trailerId);
         previousTrailerRegistration = previousTrailer?.registrationNumber || 'Current trailer';
       }
       if (dryRun && truck.assignedCoordinatorId) {
-        const previousCoordinator = await prisma.employee.findUnique({ where: { id: truck.assignedCoordinatorId }, select: { firstName: true, middleName: true, lastName: true } });
+        const previousCoordinator = employeeById.get(truck.assignedCoordinatorId);
         previousCoordinatorName = [previousCoordinator?.firstName, previousCoordinator?.middleName, previousCoordinator?.lastName].filter(Boolean).join(' ') || 'Current TC';
       }
 
       // ── 2) Trailer: same update-not-reject behaviour. ──────────────────────
       let trailer = null;
       if (trailerRegistration) {
-        trailer = simulatedTrailers.get(trailerRegistration) || await assetByRegistration(companyId, trailerRegistration, 'TRAILER');
+        trailer = simulatedTrailers.get(trailerRegistration) || assetFromImportIndex(fleetIndex, trailerRegistration, 'TRAILER');
         if (!trailer) {
           const data = {
             companyId, registrationNumber: trailerRegistration,
@@ -803,6 +1046,7 @@ async function runSetsImport(req, res, dryRun, opsMode = false) {
               await syncFleetAssetIdentity({ companyId, assetType: 'TRAILER', assetId: row.id, registrationNumber: row.registrationNumber, chassisNumber: row.chassisNumber, tx });
               return row;
             });
+            fleetIndex.setTrailer(trailer);
             await ensureQr('TRAILER', trailer.id, companyId);
           }
           simulatedTrailers.set(trailerRegistration, trailer);
@@ -846,9 +1090,9 @@ async function runSetsImport(req, res, dryRun, opsMode = false) {
           if (dryRun && previousTrailerLink) {
             changeConfirmations.push({ type: 'Trailer', from: previousTrailerRegistration, to: trailer.registrationNumber || trailerRegistration });
           }
-          const trailerOldLink = await prisma.vehicleTrailerAssignment.findFirst({ where: { companyId, trailerId: trailer.id, unassignedAt: null }, orderBy: { assignedAt: 'desc' } });
+          const trailerOldLink = currentTrailerByTrailer.get(trailer.id) || null;
           if (dryRun && trailerOldLink && trailerOldLink.vehicleId !== truck.id) {
-            const priorVehicle = await prisma.vehicle.findUnique({ where: { id: trailerOldLink.vehicleId }, select: { registrationNumber: true } });
+            const priorVehicle = fleetIndex.vehicleById.get(trailerOldLink.vehicleId);
             changeConfirmations.push({
               type: 'Trailer truck',
               from: `${trailer.registrationNumber} on ${priorVehicle?.registrationNumber || 'another truck'}`,
@@ -863,6 +1107,14 @@ async function runSetsImport(req, res, dryRun, opsMode = false) {
               await tx.vehicleTrailerAssignment.create({ data: { companyId, vehicleId: truck.id, trailerId: trailer.id, assignedById: req.user.id } });
             });
           }
+          for (const oldLink of [previousTrailerLink, trailerOldLink]) {
+            if (!oldLink) continue;
+            if (currentTrailerByVehicle.get(oldLink.vehicleId)?.id === oldLink.id) currentTrailerByVehicle.delete(oldLink.vehicleId);
+            if (currentTrailerByTrailer.get(oldLink.trailerId)?.id === oldLink.id) currentTrailerByTrailer.delete(oldLink.trailerId);
+          }
+          const nextTrailerLink = { id: `import-${rowNo}-trailer-link`, vehicleId: truck.id, trailerId: trailer.id };
+          currentTrailerByVehicle.set(truck.id, nextTrailerLink);
+          currentTrailerByTrailer.set(trailer.id, nextTrailerLink);
           results.trailersHooked++; relationshipChanged = true;
           if (trailerOldLink && trailerOldLink.vehicleId !== truck.id) results.trailersReassigned++;
         } else if (trailer.assignedVehicleId !== truck.id) {
@@ -873,33 +1125,21 @@ async function runSetsImport(req, res, dryRun, opsMode = false) {
 
       // ── 3) Driver: match employee profile or existing external profile. ────
       let driver = null;
+      let employee = null;
       if (r.driverName || r.driverPhone || r.licenceNumber) {
         const driverName = String(r.driverName || '').trim();
         const driverPhone = String(r.driverPhone || '').trim();
         const licenceNumber = String(r.licenceNumber || '').trim();
         driverLabel = driverName || driverPhone || licenceNumber || null;
-        const nameParts = driverName.split(/\s+/).filter(Boolean);
-        const first = nameParts[0]; const last = nameParts.slice(1).join(' ');
-        let employee = null;
-        if (driverPhone) employee = await prisma.employee.findFirst({ where: { companyId, deletedAt: null, personalPhone: driverPhone }, select: { id: true } });
-        if (!employee && first && last) employee = await prisma.employee.findFirst({ where: { companyId, deletedAt: null, firstName: { equals: first, mode: 'insensitive' }, lastName: { equals: last, mode: 'insensitive' } }, select: { id: true } });
-
-        if (employee) driver = await prisma.driverProfile.findUnique({ where: { employeeId: employee.id } });
-        if (!driver && licenceNumber) driver = await prisma.driverProfile.findFirst({ where: { companyId, deletedAt: null, licenceNumber: { equals: licenceNumber, mode: 'insensitive' } } });
-        if (!driver && driverPhone) driver = await prisma.driverProfile.findFirst({ where: { companyId, deletedAt: null, externalPhone: driverPhone } });
-        if (!driver && driverName) driver = await prisma.driverProfile.findFirst({ where: { companyId, deletedAt: null, externalName: { equals: driverName, mode: 'insensitive' } } });
-        if (!driver) {
-          driver = simulatedDrivers.find((d) => (licenceNumber && d.licenceNumber?.toLowerCase() === licenceNumber.toLowerCase())
-            || (driverPhone && d.externalPhone === driverPhone)
-            || (driverName && d.externalName?.toLowerCase() === driverName.toLowerCase())) || null;
-        }
+        employee = findEmployee(driverName, driverPhone);
+        driver = findDriver(driverName, driverPhone, licenceNumber, employee);
 
         const incomingDriver = {
-          licenceNumber: licenceNumber || null,
+          licenceNumber: rowIdentifierConflicts.some((conflict) => conflict.field === 'Licence Number') ? null : licenceNumber || null,
           licenceClass: r.licenceClass || null,
           licenceName: driverName || null,
           licenceExpiry: date(r.licenceExpiry), nationality: r.nationality || null,
-          passportNumber: r.passportNumber || null, passportExpiry: date(r.passportExpiry),
+          passportNumber: rowIdentifierConflicts.some((conflict) => conflict.field === 'Passport Number') ? null : r.passportNumber || null, passportExpiry: date(r.passportExpiry),
           ...(!employee ? { externalPhone: driverPhone || null } : {}),
         };
 
@@ -918,32 +1158,51 @@ async function runSetsImport(req, res, dryRun, opsMode = false) {
           if (fields.length) {
             if (dryRun) {
               driver = { ...driver, ...patch };
-              const idx = simulatedDrivers.findIndex((d) => d.id === driver.id);
-              if (idx >= 0) simulatedDrivers[idx] = driver;
+              cacheDriver(driver);
             } else {
               driver = await prisma.driverProfile.update({ where: { id: driver.id }, data: { ...patch, updatedById: req.user.id } });
+              cacheDriver(driver);
             }
             results.driversUpdated++; results.driverFieldsUpdated += fields.length; driverChanged = true;
           }
         } else if (employee) {
           if (dryRun) {
             driver = { id: `preview-driver-${rowNo}`, companyId, employeeId: employee.id, ...incomingDriver };
-            simulatedDrivers.push(driver);
+            cacheDriver(driver);
           } else {
             driver = await prisma.driverProfile.create({ data: { companyId, employeeId: employee.id, createdById: req.user.id, updatedById: req.user.id, ...incomingDriver } });
+            cacheDriver(driver);
           }
           results.driversCreated++; driverChanged = true;
         } else {
-          const setting = await prisma.fleetSetting.findUnique({ where: { companyId } }).catch(() => null);
-          if (!setting?.allowExternalDrivers) {
+          const phone = String(driverPhone || '').trim();
+          const phoneCandidates = [
+            ...(employeeByPhone.get(phone) || []),
+            ...(driverByPhone.get(phone) || []),
+          ];
+          const licenceCandidates = driverByLicence.get(matchKey(licenceNumber)) || [];
+          const incomingNameKey = matchKey(driverName);
+          const conflictingPhone = phone && phoneCandidates.some((candidate) => {
+            const names = candidate.firstName !== undefined
+              ? employeeNameKeys(candidate)
+              : driverNameKeys(candidate);
+            return names.length > 0 && !names.includes(incomingNameKey);
+          });
+          const conflictingLicence = hasAmbiguousImportLicence(licenceNumber)
+            && licenceCandidates.every((candidate) => !driverNameKeys(candidate).includes(incomingNameKey));
+          if (conflictingPhone || conflictingLicence) {
+            warn(r, 'an identifier is shared by different driver names; a separate driver record will be used to keep the truck assignments distinct.');
+          }
+          if (!fleetSetting?.allowExternalDrivers) {
             warn(r, `driver "${driverName || licenceNumber || driverPhone}" was not matched; truck/trailer set was still updated. Enable external drivers or create the employee/driver first to assign the driver.`);
           } else {
             if (!driverName) warn(r, `driver phone/licence was provided but no name — the "Driver Name" column was not recognized in your file (or was left blank). The driver was still created; open it and add a name, or fix the column header and re-upload.`);
             if (dryRun) {
               driver = { id: `preview-driver-${rowNo}`, companyId, externalName: driverName || null, externalPhone: driverPhone || null, ...incomingDriver };
-              simulatedDrivers.push(driver);
+              cacheDriver(driver);
             } else {
               driver = await prisma.driverProfile.create({ data: { companyId, externalName: driverName || null, externalPhone: driverPhone || null, createdById: req.user.id, updatedById: req.user.id, ...incomingDriver } });
+              cacheDriver(driver);
             }
             results.driversCreated++; driverChanged = true;
           }
@@ -957,9 +1216,9 @@ async function runSetsImport(req, res, dryRun, opsMode = false) {
           if (dryRun && previousDriverLink) {
             changeConfirmations.push({ type: 'Driver', from: previousDriverName, to: driverLabel || driver.externalName || driver.licenceName || 'Uploaded driver' });
           }
-          const priorDriverVehicle = await prisma.vehicleDriverAssignment.findFirst({ where: { companyId, driverId: driver.id, unassignedAt: null }, orderBy: { assignedAt: 'desc' } });
+          const priorDriverVehicle = currentDriverByDriver.get(driver.id) || null;
           if (dryRun && priorDriverVehicle && priorDriverVehicle.vehicleId !== truck.id) {
-            const priorVehicle = await prisma.vehicle.findUnique({ where: { id: priorDriverVehicle.vehicleId }, select: { registrationNumber: true } });
+            const priorVehicle = fleetIndex.vehicleById.get(priorDriverVehicle.vehicleId);
             changeConfirmations.push({
               type: 'Driver truck',
               from: `${driverLabel || driver.externalName || 'Uploaded driver'} on ${priorVehicle?.registrationNumber || 'another truck'}`,
@@ -976,6 +1235,18 @@ async function runSetsImport(req, res, dryRun, opsMode = false) {
               await tx.driverProfile.update({ where: { id: driver.id }, data: { assignedVehicleId: truck.id, updatedById: req.user.id } });
             });
           }
+          for (const oldLink of [previousDriverLink, priorDriverVehicle]) {
+            if (!oldLink) continue;
+            if (currentDriverByVehicle.get(oldLink.vehicleId)?.id === oldLink.id) currentDriverByVehicle.delete(oldLink.vehicleId);
+            if (currentDriverByDriver.get(oldLink.driverId)?.id === oldLink.id) currentDriverByDriver.delete(oldLink.driverId);
+          }
+          const nextDriverLink = { id: `import-${rowNo}-driver-link`, vehicleId: truck.id, driverId: driver.id };
+          currentDriverByVehicle.set(truck.id, nextDriverLink);
+          currentDriverByDriver.set(driver.id, nextDriverLink);
+          truck = { ...truck, assignedDriverId: driver.id };
+          fleetIndex.setVehicle(truck);
+          driver = { ...driver, assignedVehicleId: truck.id };
+          cacheDriver(driver);
           results.driverAssignments++; relationshipChanged = true;
           if (priorDriverVehicle && priorDriverVehicle.vehicleId !== truck.id) results.driversReassigned++;
         } else if (!dryRun) {
@@ -985,24 +1256,48 @@ async function runSetsImport(req, res, dryRun, opsMode = false) {
             truck.assignedDriverId === driver.id ? null : prisma.vehicle.update({ where: { id: truck.id }, data: { assignedDriverId: driver.id, updatedById: req.user.id } }),
             driver.assignedVehicleId === truck.id ? null : prisma.driverProfile.update({ where: { id: driver.id }, data: { assignedVehicleId: truck.id, updatedById: req.user.id } }),
           ].filter(Boolean));
+          truck = { ...truck, assignedDriverId: driver.id };
+          fleetIndex.setVehicle(truck);
+          driver = { ...driver, assignedVehicleId: truck.id };
+          cacheDriver(driver);
         }
 
         // ── 5) Documents: update/match rather than duplicate blindly. ─────────
         if (r.documents) {
           for (const chunk of String(r.documents).split('|')) {
             const [rawType, rawNumber, rawExpiry] = chunk.split(':').map((x) => (x || '').trim());
-            const type = upper(rawType); const number = rawNumber || null; const expiryDate = date(rawExpiry);
+            const type = upper(rawType);
+            const documentIdentityField = type === 'DRIVING_LICENCE' ? 'Licence Number' : type === 'PASSPORT' ? 'Passport Number' : null;
+            const sourceIdentity = type === 'DRIVING_LICENCE' ? r.licenceNumber : type === 'PASSPORT' ? r.passportNumber : null;
+            const documentNumberConflicted = !!documentIdentityField
+              && rowIdentifierConflicts.some((conflict) => conflict.field === documentIdentityField)
+              && normalizeDriverIdentifier(rawNumber) === normalizeDriverIdentifier(sourceIdentity);
+            const number = documentNumberConflicted ? null : rawNumber || null;
+            const expiryDate = date(rawExpiry);
             if (!type || !DOC_TYPES.has(type)) { warn(r, `ignored unknown driver document type "${rawType}"`); continue; }
-            const existingDoc = String(driver.id).startsWith('preview-driver-') ? null : await prisma.driverDocument.findFirst({ where: { companyId, driverId: driver.id, type, ...(number ? { number } : {}) }, orderBy: { createdAt: 'desc' } });
+            const existingDoc = String(driver.id).startsWith('preview-driver-')
+              ? null
+              : number
+                ? documentByDriverTypeNumber.get(documentKey(driver.id, type, number)) || null
+                : latestDocumentByDriverType.get(`${driver.id}|${type}`) || null;
             if (!existingDoc) {
-              if (!dryRun) await prisma.driverDocument.create({ data: { companyId, driverId: driver.id, type, number, expiryDate } });
+              if (!dryRun) {
+                const createdDoc = await prisma.driverDocument.create({ data: { companyId, driverId: driver.id, type, number, expiryDate } });
+                const typeKey = `${driver.id}|${type}`;
+                if (!latestDocumentByDriverType.has(typeKey)) latestDocumentByDriverType.set(typeKey, createdDoc);
+                if (number) documentByDriverTypeNumber.set(documentKey(driver.id, type, number), createdDoc);
+              }
               results.documentsCreated++; docsChanged++;
             } else {
               const patch = {};
               if (missing(existingDoc.number) && number) patch.number = number;
               if (!existingDoc.expiryDate && expiryDate) patch.expiryDate = expiryDate;
               if (Object.keys(patch).length) {
-                if (!dryRun) await prisma.driverDocument.update({ where: { id: existingDoc.id }, data: patch });
+                if (!dryRun) {
+                  const updatedDoc = await prisma.driverDocument.update({ where: { id: existingDoc.id }, data: patch });
+                  if (updatedDoc.number) documentByDriverTypeNumber.set(documentKey(driver.id, type, updatedDoc.number), updatedDoc);
+                  if (latestDocumentByDriverType.get(`${driver.id}|${type}`)?.id === updatedDoc.id) latestDocumentByDriverType.set(`${driver.id}|${type}`, updatedDoc);
+                }
                 results.documentsUpdated++; docsChanged++;
               }
             }
@@ -1014,24 +1309,29 @@ async function runSetsImport(req, res, dryRun, opsMode = false) {
       let coordinatorLabel = null;
       if (opsMode) {
         coordinatorLabel = String(r.coordinatorName || '').trim();
-        const resolved = await resolveOrCreateCoordinatorFromImport({
-          companyId,
-          name: coordinatorLabel,
-          phone: r.coordinatorPhone,
-          email: r.coordinatorEmail,
-          dryRun,
-        }, req.user);
-        if (resolved.created) results.coordinatorsCreated++;
+        const coordinatorKey = matchKey(coordinatorLabel);
+        let resolved = coordinatorCache.get(coordinatorKey);
+        if (!resolved) {
+          resolved = await resolveOrCreateCoordinatorFromImport({
+            companyId,
+            name: coordinatorLabel,
+            phone: r.coordinatorPhone,
+            email: r.coordinatorEmail,
+            dryRun,
+          }, req.user);
+          if (resolved.created) results.coordinatorsCreated++;
+          coordinatorCache.set(coordinatorKey, { ...resolved, created: false });
+        }
         coordinatorChanged = !!resolved.wouldCreate || (!!resolved.employeeId && truck.assignedCoordinatorId !== resolved.employeeId);
         if (dryRun && resolved.employeeId && truck.assignedCoordinatorId && truck.assignedCoordinatorId !== resolved.employeeId) {
           changeConfirmations.push({ type: 'TC', from: previousCoordinatorName, to: coordinatorLabel || 'Uploaded TC' });
         }
         if (resolved.employeeId && truck.assignedCoordinatorId !== resolved.employeeId) {
           await assertCoordinatorCapacity({ companyId, coordinatorId: resolved.employeeId, additional: 1, excludeVehicleId: truck.id });
+          const coordinatorDriverId = driver?.id || truck.assignedDriverId;
           if (!dryRun) {
             await prisma.$transaction(async (tx) => {
               await tx.vehicle.update({ where: { id: truck.id }, data: { assignedCoordinatorId: resolved.employeeId, updatedById: req.user.id } });
-              const coordinatorDriverId = driver?.id || truck.assignedDriverId;
               if (coordinatorDriverId) {
                 await tx.driverProfile.update({ where: { id: coordinatorDriverId }, data: { assignedCoordinatorId: resolved.employeeId, updatedById: req.user.id } });
               }
@@ -1042,6 +1342,11 @@ async function runSetsImport(req, res, dryRun, opsMode = false) {
             });
           }
           truck = { ...truck, assignedCoordinatorId: resolved.employeeId };
+          fleetIndex.setVehicle(truck);
+          if (coordinatorDriverId) {
+            const assignedDriver = driverById.get(coordinatorDriverId);
+            if (assignedDriver) cacheDriver({ ...assignedDriver, assignedCoordinatorId: resolved.employeeId });
+          }
           results.coordinatorsAssigned++;
         }
       }
@@ -1052,13 +1357,14 @@ async function runSetsImport(req, res, dryRun, opsMode = false) {
 
       if (dryRun) {
         const externalDriverBlocked = opsMode && (warningsByRow.get(rowNo) || []).some((message) => /was not matched; truck\/trailer set was still updated/i.test(message));
-        const rowReady = !externalDriverBlocked && (truckChanged || relationshipChanged || driverChanged || docsChanged > 0 || coordinatorChanged);
+        const rowReady = !externalDriverBlocked && (truckChanged || relationshipChanged || driverChanged || docsChanged > 0 || coordinatorChanged || rowIdentifierConflicts.length > 0);
         const parts = [];
         if (truckChanged) parts.push('truck details');
         if (relationshipChanged) parts.push('truck/trailer/driver link');
         if (driverChanged) parts.push('driver details');
         if (docsChanged) parts.push(`${docsChanged} document(s)`);
         if (coordinatorChanged) parts.push(`TC ${coordinatorLabel}`);
+        if (rowIdentifierConflicts.length) parts.push(`${rowIdentifierConflicts.length} identifier conflict(s) skipped`);
         preview.push({
           row: rowNo,
           truck: truckRegistration,
@@ -1067,6 +1373,7 @@ async function runSetsImport(req, res, dryRun, opsMode = false) {
           driverPhone: r.driverPhone || null,
           licenceNumber: r.licenceNumber || null,
           passportNumber: r.passportNumber || null,
+          identifierConflicts: rowIdentifierConflicts,
           coordinatorName: coordinatorLabel,
           changeConfirmations,
           requiresConfirmation: changeConfirmations.length > 0,
@@ -1084,7 +1391,7 @@ async function runSetsImport(req, res, dryRun, opsMode = false) {
       results.errors.push(`Row ${rowNo} (${truckRegistration || r.truckRegistration}): ${e.message || 'could not update Complete Set'}`);
       if (dryRun) preview.push({ row: rowNo, truck: truckRegistration || r.truckRegistration || null, trailer: trailerRegistration || null, driver: driverLabel || r.driverName || null, driverPhone: r.driverPhone || null, licenceNumber: r.licenceNumber || null, passportNumber: r.passportNumber || null, status: 'invalid', message: e.message || 'Could not process this row', include: false });
     }
-    send({ type: 'progress', processed: results.rowsProcessed, total: rows.length });
+    sendProgress(results.rowsProcessed);
   }
 
   if (dryRun) {
@@ -1092,7 +1399,12 @@ async function runSetsImport(req, res, dryRun, opsMode = false) {
       type: 'done',
       data: {
         preview,
-        summary: { total: rows.length, ready: preview.filter((p) => p.status === 'ready').length, excluded: preview.filter((p) => p.status !== 'ready').length },
+        summary: {
+          total: rows.length,
+          ready: preview.filter((p) => p.status === 'ready').length,
+          excluded: preview.filter((p) => p.status !== 'ready').length,
+          identifierConflictCount: [...identifierConflictsByRow.values()].reduce((total, conflicts) => total + conflicts.size, 0),
+        },
         parseErrors: errors,
       },
     });
@@ -1114,9 +1426,81 @@ async function runDriverImport(req, dryRun, onProgress) {
   if (!rows.length && !errors.length) throw ApiError.badRequest('The sheet has no data rows to import');
   const excludeRows = dryRun ? new Set() : parseExcludeRows(req);
 
-  const setting = await prisma.fleetSetting.findUnique({ where: { companyId } }).catch(() => null);
+  const [setting, employees, driverProfiles] = await Promise.all([
+    prisma.fleetSetting.findUnique({ where: { companyId } }).catch(() => null),
+    prisma.employee.findMany({
+      where: { companyId, deletedAt: null },
+      select: { id: true, firstName: true, lastName: true, personalPhone: true },
+    }),
+    prisma.driverProfile.findMany({
+      where: { companyId, deletedAt: null },
+    }),
+  ]);
+  const normalizeName = (value) => String(value || '').trim().toLowerCase().replace(/\s+/g, ' ');
+  const normalizeIdentifier = (value) => String(value || '').trim().toUpperCase().replace(/[\s-]/g, '');
+  const maskIdentifier = (value) => `****${normalizeIdentifier(value).slice(-4)}`;
+  const employeeNames = new Map(employees.map((item) => [item.id, normalizeName(`${item.firstName || ''} ${item.lastName || ''}`)]));
+  const driverOwnerName = (profile) => normalizeName(profile.externalName || profile.licenceName || employeeNames.get(profile.employeeId) || '');
+  const identifierConflictsByRow = new Map();
+  const addDriverIdentifierConflict = (row, field, value, sources, conflictsWith) => {
+    const entries = identifierConflictsByRow.get(row.__row) || [];
+    if (!entries.some((entry) => entry.field === field)) entries.push({
+      row: row.__row, truck: '', driver: row.driverName || '', field,
+      maskedValue: maskIdentifier(value), sources, conflictsWith: conflictsWith.join(' | '),
+      action: 'Identifier skipped; other driver details imported',
+    });
+    identifierConflictsByRow.set(row.__row, entries);
+  };
+  const identifierDefinitions = [
+    { key: 'licenceNumber', label: 'Licence Number' },
+    { key: 'passportNumber', label: 'Passport Number' },
+  ];
+  for (const definition of identifierDefinitions) {
+    const imported = new Map();
+    for (const row of rows) {
+      const value = normalizeIdentifier(row[definition.key]);
+      if (!value || !normalizeName(row.driverName)) continue;
+      const group = imported.get(value) || [];
+      group.push(row); imported.set(value, group);
+    }
+    for (const [value, group] of imported) {
+      if (new Set(group.map((row) => normalizeName(row.driverName))).size < 2) continue;
+      for (const row of group) {
+        const others = group.filter((candidate) => normalizeName(candidate.driverName) !== normalizeName(row.driverName));
+        addDriverIdentifierConflict(row, definition.label, value, 'Spreadsheet', others.map((item) => `row ${item.__row}, driver ${item.driverName || '—'}`));
+      }
+    }
+    const existingByValue = new Map();
+    for (const profile of driverProfiles) {
+      const value = normalizeIdentifier(profile[definition.key]);
+      if (!value) continue;
+      const group = existingByValue.get(value) || [];
+      group.push(profile); existingByValue.set(value, group);
+    }
+    for (const row of rows) {
+      const value = normalizeIdentifier(row[definition.key]);
+      const name = normalizeName(row.driverName);
+      if (!value || !name) continue;
+      const owners = existingByValue.get(value) || [];
+      const conflicts = owners.filter((owner) => driverOwnerName(owner) !== name);
+      if (conflicts.length || owners.length > 1) {
+        const reportOwners = owners.length > 1 ? owners : conflicts;
+        addDriverIdentifierConflict(row, definition.label, value, 'Existing fleet', reportOwners.map((owner) => `existing driver ${driverOwnerName(owner) || 'Unknown driver'}`));
+      }
+    }
+  }
+  const driverIdentifierConflicts = (rowNo) => identifierConflictsByRow.get(rowNo) || [];
+  const employeeByPhone = new Map();
+  const employeeByName = new Map();
+  for (const employee of employees) {
+    const phone = String(employee.personalPhone || '').trim();
+    const name = normalizeName(`${employee.firstName || ''} ${employee.lastName || ''}`);
+    if (phone && !employeeByPhone.has(phone)) employeeByPhone.set(phone, employee);
+    if (name && !employeeByName.has(name)) employeeByName.set(name, employee);
+  }
+  const profileByEmployee = new Map(driverProfiles.filter((profile) => profile.employeeId).map((profile) => [profile.employeeId, profile]));
   const preview = [];
-  const results = { created: 0, updated: 0, documents: 0, skipped: 0, errors: [...errors] };
+  const results = { created: 0, updated: 0, documents: 0, skipped: 0, errors: [...errors], identifierConflictCount: 0, identifierConflicts: [] };
   tickProgress(onProgress, 0, rows.length);
   let processed = 0;
   for (const r of rows) {
@@ -1126,21 +1510,24 @@ async function runDriverImport(req, dryRun, onProgress) {
       continue; // eslint-disable-line no-continue
     }
     try {
+      const rowIdentifierConflicts = driverIdentifierConflicts(r.__row);
+      const licenceConflicted = rowIdentifierConflicts.some((conflict) => conflict.field === 'Licence Number');
+      const passportConflicted = rowIdentifierConflicts.some((conflict) => conflict.field === 'Passport Number');
       const nameParts = String(r.driverName || '').trim().split(/\s+/);
       const first = nameParts[0]; const last = nameParts.slice(1).join(' ');
       let employee = null;
-      if (r.driverPhone) employee = await prisma.employee.findFirst({ where: { companyId, deletedAt: null, personalPhone: String(r.driverPhone).trim() }, select: { id: true } });
-      if (!employee && first && last) employee = await prisma.employee.findFirst({ where: { companyId, deletedAt: null, firstName: { equals: first, mode: 'insensitive' }, lastName: { equals: last, mode: 'insensitive' } }, select: { id: true } });
+      if (r.driverPhone) employee = employeeByPhone.get(String(r.driverPhone).trim()) || null;
+      if (!employee && first && last) employee = employeeByName.get(normalizeName(`${first} ${last}`)) || null;
 
       const driverData = {
-        licenceNumber: r.licenceNumber || null, licenceClass: r.licenceClass || null, licenceName: r.driverName || null,
+        licenceNumber: licenceConflicted ? null : r.licenceNumber || null, licenceClass: r.licenceClass || null, licenceName: r.driverName || null,
         licenceExpiry: date(r.licenceExpiry), nationality: r.nationality || null,
-        passportNumber: r.passportNumber || null, passportExpiry: date(r.passportExpiry),
+        passportNumber: passportConflicted ? null : r.passportNumber || null, passportExpiry: date(r.passportExpiry),
         ...(r.category ? { category: upper(r.category) } : {}), updatedById: req.user.id,
       };
       const driverUpdateData = onlyProvidedImportValues(driverData, {
-        licenceNumber: r.licenceNumber, licenceClass: r.licenceClass, licenceName: r.driverName,
-        licenceExpiry: r.licenceExpiry, nationality: r.nationality, passportNumber: r.passportNumber,
+        licenceNumber: licenceConflicted ? '' : r.licenceNumber, licenceClass: r.licenceClass, licenceName: r.driverName,
+        licenceExpiry: r.licenceExpiry, nationality: r.nationality, passportNumber: passportConflicted ? '' : r.passportNumber,
         passportExpiry: r.passportExpiry, category: r.category,
       });
 
@@ -1154,7 +1541,7 @@ async function runDriverImport(req, dryRun, onProgress) {
       const docCount = r.documents ? String(r.documents).split('|').filter((chunk) => { const type = upper((chunk.split(':')[0] || '').trim()); return type && DOC_TYPES.has(type); }).length : 0;
 
       if (dryRun) {
-        const existing = employee ? await prisma.driverProfile.findUnique({ where: { employeeId: employee.id } }) : null;
+        const existing = employee ? profileByEmployee.get(employee.id) || null : null;
         const changeConfirmations = existing ? importChangeConfirmations(existing, driverUpdateData, {
           licenceNumber: 'Licence number', licenceClass: 'Licence class', licenceName: 'Licence name',
           licenceExpiry: 'Licence expiry', nationality: 'Nationality', passportNumber: 'Passport number',
@@ -1163,17 +1550,23 @@ async function runDriverImport(req, dryRun, onProgress) {
         preview.push({
           row: r.__row, driverName: r.driverName || null, matchedEmployee: !!employee,
           action: existing ? (changeConfirmations.length ? 'update' : 'unchanged') : 'create', status: 'ready',
-          message: `${existing ? (changeConfirmations.length ? 'Will update supplied driver details; blank cells keep saved values' : 'No changes; existing driver values will be kept') : `Will create ${employee ? 'matched employee driver' : 'external driver'}`}${docCount ? ` + ${docCount} document(s)` : ''}`,
+          message: `${existing ? (changeConfirmations.length ? 'Will update supplied driver details; blank cells keep saved values' : 'No changes; existing driver values will be kept') : `Will create ${employee ? 'matched employee driver' : 'external driver'}`}${docCount ? ` + ${docCount} document(s)` : ''}${rowIdentifierConflicts.length ? `; ${rowIdentifierConflicts.length} duplicate licence/passport value(s) will be skipped` : ''}`,
           changeConfirmations, requiresConfirmation: changeConfirmations.length > 0,
+          identifierConflicts: rowIdentifierConflicts,
           include: true,
         });
         continue; // eslint-disable-line no-continue
       }
       if (excludeRows.has(r.__row)) { results.skipped++; continue; } // eslint-disable-line no-continue
 
+      for (const conflict of rowIdentifierConflicts) {
+        results.identifierConflicts.push(conflict);
+        results.identifierConflictCount++;
+      }
+
       let driver = null; let wasUpdate = false; let wasUnchanged = false;
       if (employee) {
-        const existing = await prisma.driverProfile.findUnique({ where: { employeeId: employee.id } });
+        const existing = profileByEmployee.get(employee.id) || null;
         if (existing) {
           const changes = importChangeConfirmations(existing, driverUpdateData, {
             licenceNumber: 'Licence number', licenceClass: 'Licence class', licenceName: 'Licence name',
@@ -1184,6 +1577,7 @@ async function runDriverImport(req, dryRun, onProgress) {
           else { driver = await prisma.driverProfile.update({ where: { id: existing.id }, data: driverUpdateData }); wasUpdate = true; }
         }
         else driver = await prisma.driverProfile.create({ data: { companyId, employeeId: employee.id, createdById: req.user.id, ...driverData } });
+        profileByEmployee.set(employee.id, driver);
       } else {
         driver = await prisma.driverProfile.create({ data: { companyId, externalName: r.driverName || null, externalPhone: r.driverPhone || null, createdById: req.user.id, ...driverData } });
       }
@@ -1191,9 +1585,12 @@ async function runDriverImport(req, dryRun, onProgress) {
 
       if (r.documents) {
         for (const chunk of String(r.documents).split('|')) {
-          const [rawType, number, expiry] = chunk.split(':').map((s) => (s || '').trim());
+          const [rawType, rawNumber, expiry] = chunk.split(':').map((s) => (s || '').trim());
           const type = upper(rawType);
           if (!type || !DOC_TYPES.has(type)) continue; // eslint-disable-line no-continue
+          const isConflictedDocument = (type === 'DRIVING_LICENCE' && licenceConflicted && normalizeIdentifier(rawNumber) === normalizeIdentifier(r.licenceNumber))
+            || (type === 'PASSPORT' && passportConflicted && normalizeIdentifier(rawNumber) === normalizeIdentifier(r.passportNumber));
+          const number = isConflictedDocument ? null : rawNumber;
           await prisma.driverDocument.create({ data: { companyId, driverId: driver.id, type, number: number || null, expiryDate: date(expiry) } });
           results.documents++;
         }
@@ -1207,7 +1604,7 @@ async function runDriverImport(req, dryRun, onProgress) {
   }
 
   if (dryRun) {
-    return { preview, summary: { total: rows.length, ready: preview.filter((p) => p.status === 'ready').length, excluded: preview.filter((p) => p.status !== 'ready').length }, parseErrors: errors };
+    return { preview, summary: { total: rows.length, ready: preview.filter((p) => p.status === 'ready').length, excluded: preview.filter((p) => p.status !== 'ready').length, identifierConflictCount: [...identifierConflictsByRow.values()].reduce((total, items) => total + items.length, 0) }, parseErrors: errors };
   }
   return results;
 }

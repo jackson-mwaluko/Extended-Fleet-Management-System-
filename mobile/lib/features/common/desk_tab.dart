@@ -1,0 +1,109 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:iconsax_flutter/iconsax_flutter.dart';
+
+import '../../core/format.dart';
+import '../../core/i18n.dart';
+import '../../core/json.dart';
+import '../../core/theme.dart';
+import '../../widgets/common.dart';
+import '../../widgets/ui.dart';
+import '../leadership/leadership_data.dart';
+import 'sync_status.dart';
+
+/// Personal operational desk (GET /operations/desk): what needs me, what is
+/// overdue, what is coming next. Works for every staff role.
+class DeskTab extends ConsumerWidget {
+  const DeskTab({super.key, this.title});
+  final String? title;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final tr = ref.watch(trProvider);
+    return Scaffold(
+      body: AsyncBody<Json>(
+        immersive: true,
+        value: ref.watch(deskProvider),
+        resource: deskResource,
+        provider: deskProvider,
+        onRefresh: () => ref.refresh(deskProvider.future),
+        builder: (desk) {
+          final summary = desk.obj('summary') ?? const {};
+          final needs = desk.list('needsAction');
+          final overdue = desk.list('overdue');
+          final next = desk.list('comingNext');
+          final blocked = desk.list('blockedByMyDepartment');
+          var i = 0;
+          final waiting = summary.number('needsAction') ?? needs.length;
+          return AuroraListView(children: [
+            GreetingHero(
+              page: title ?? tr('My Desk'),
+              actions: const [AlertsBell(onHero: true)],
+              stat: waiting,
+              statLabel: waiting == 0 ? tr('All clear for now') : tr('need your action'),
+            ),
+            const SizedBox(height: 16),
+            KpiGrid(children: [
+              KpiTile(label: tr('Needs action'), value: summary.number('needsAction') ?? needs.length, icon: Iconsax.task_square, color: Accents.blue),
+              KpiTile(label: tr('Overdue'), value: summary.number('overdue') ?? overdue.length, icon: Iconsax.timer_1, color: Accents.red),
+              KpiTile(label: tr('Today'), value: summary.number('today'), icon: Iconsax.calendar_1, color: Accents.teal),
+              KpiTile(label: tr('Blocked by my team'), value: summary.number('blockedByMyDepartment') ?? blocked.length, icon: Iconsax.danger, color: Accents.amber),
+            ]),
+            if (needs.isEmpty && overdue.isEmpty && next.isEmpty && blocked.isEmpty)
+              EmptyView(title: tr('All clear'), subtitle: tr('Nothing needs you right now.'), icon: Iconsax.like_1).animateIn(4),
+            for (final (label, rows) in [(tr('Overdue'), overdue), (tr('Needs action'), needs), (tr('Blocked by my team'), blocked), (tr('Coming next'), next)])
+              if (rows.isNotEmpty) ...[
+                SectionHeader(label, count: rows.length),
+                for (final item in rows.take(30)) Padding(padding: const EdgeInsets.only(bottom: 10), child: DeskItemCard(item: item).animateIn(i++)),
+              ],
+          ]);
+        },
+      ),
+    );
+  }
+}
+
+class DeskItemCard extends ConsumerWidget {
+  const DeskItemCard({super.key, required this.item});
+  final Json item;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final tr = ref.watch(trProvider);
+    final severity = (item.str('severity') ?? '').toUpperCase();
+    final color = switch (severity) {
+      'CRITICAL' => Accents.red,
+      'ACTION_REQUIRED' || 'HIGH' || 'WARNING' => Accents.amber,
+      _ => Accents.blue,
+    };
+    final due = item.date('dueAt');
+    return TileCard(
+      icon: _moduleIcon(item.str('module')),
+      iconColor: color,
+      title: item.str('title') ?? '—',
+      subtitle: item.str('detail'),
+      trailing: Column(crossAxisAlignment: CrossAxisAlignment.end, children: [
+        if (item.str('module') != null) Text(tr.code(item.str('module')), style: TextStyle(fontSize: 11, color: Theme.of(context).colorScheme.onSurfaceVariant)),
+        const SizedBox(height: 4),
+        Text(fmtAgo(item.date('at')), style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
+      ]),
+      footer: (item.flag('overdue') || due != null || item.str('suggestedAction') != null)
+          ? Wrap(spacing: 6, runSpacing: 6, children: [
+              if (item.flag('overdue')) Tag(tr('Overdue'), color: Accents.red, icon: Iconsax.timer_1),
+              if (due != null) Tag('${tr('Due')} ${fmtDateTime(due, lang: tr.lang)}', color: Accents.slate, icon: Iconsax.calendar_1),
+              if (item.str('suggestedAction') != null) Tag(item.str('suggestedAction')!, color: Accents.blue, icon: Iconsax.flash),
+            ])
+          : null,
+    );
+  }
+}
+
+IconData _moduleIcon(String? module) => switch ((module ?? '').toUpperCase()) {
+      'FLEET' => Iconsax.truck,
+      'SHEQ' => Iconsax.shield_tick,
+      'WORKSHOP' => Iconsax.setting_2,
+      'COMPLIANCE' => Iconsax.document_text,
+      'ICT' => Iconsax.cpu_setting,
+      'FINANCE' => Iconsax.wallet_money,
+      _ => Iconsax.task_square,
+    };

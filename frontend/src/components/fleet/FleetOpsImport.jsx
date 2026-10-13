@@ -9,6 +9,7 @@ import DescriptionIcon from '@mui/icons-material/DescriptionOutlined';
 import CloudUploadIcon from '@mui/icons-material/CloudUploadOutlined';
 import PreviewIcon from '@mui/icons-material/PreviewOutlined';
 import CheckCircleIcon from '@mui/icons-material/CheckCircleOutline';
+import DownloadIcon from '@mui/icons-material/DownloadOutlined';
 import { api, baseURL, getAccessToken, getActingCompany, requestRefresh, setAccessToken } from '../../api/client.js';
 import { useToast } from '../../context/ToastContext.jsx';
 import { buildBulkImportSelection, isBulkImportRowSelectable } from '../../utils/bulkImport.js';
@@ -32,6 +33,33 @@ async function downloadBlob(url, fallbackName) {
   const a = document.createElement('a');
   a.href = href; a.download = name; document.body.appendChild(a); a.click(); a.remove();
   URL.revokeObjectURL(href);
+}
+
+function downloadImportSummary(result = {}) {
+  const columns = [
+    ['Type', 'type'], ['Spreadsheet row', 'row'], ['Truck', 'truck'], ['Driver', 'driver'],
+    ['Conflicting field', 'field'], ['Masked identifier', 'maskedValue'], ['Source', 'sources'],
+    ['Conflicts with', 'conflictsWith'], ['Action', 'action'], ['Details', 'details'],
+  ];
+  const csvCell = (value) => `"${String(value ?? '').replace(/"/g, '""')}"`;
+  const conflicts = (result.identifierConflicts || []).map((item) => ({ type: 'Identifier conflict', ...item }));
+  const genericRows = ['errors', 'warnings'].flatMap((key) => (result[key] || []).map((item) => {
+    const message = typeof item === 'string' ? item : (item?.message || JSON.stringify(item));
+    const match = /^Row\s+(\d+)\s*:\s*(.*)$/is.exec(message);
+    return { type: key === 'errors' ? 'Error' : 'Warning', row: match?.[1] || '', details: match?.[2] || message };
+  }));
+  const totals = Object.entries(result)
+    .filter(([key, value]) => key !== 'identifierConflictCount' && Number.isFinite(Number(value)) && Number(value) > 0)
+    .map(([key, value]) => ({ type: 'Import total', details: `${key}: ${value}` }));
+  const lines = [...totals, ...conflicts, ...genericRows];
+  const csv = [columns.map(([label]) => csvCell(label)).join(','), ...lines.map((item) => columns.map(([, key]) => csvCell(item[key])).join(','))].join('\r\n');
+  const blob = new Blob([`\uFEFF${csv}`], { type: 'text/csv;charset=utf-8' });
+  const href = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = href;
+  a.download = 'fleet-import-summary.csv';
+  document.body.appendChild(a); a.click(); a.remove();
+  window.setTimeout(() => URL.revokeObjectURL(href), 1000);
 }
 
 const DEFAULT_STATUS_META = {
@@ -71,6 +99,7 @@ const DEFAULT_RESULT_LABELS = {
   driversReassigned: 'drivers reassigned',
   documentsCreated: 'documents added',
   documentsUpdated: 'documents updated',
+  identifierConflictCount: 'duplicate identifiers skipped',
   coordinatorsAssigned: 'TC assignments',
   coordinatorsCreated: 'TC accounts created',
   unchanged: 'unchanged',
@@ -362,6 +391,7 @@ export default function FleetOpsImport({
                     <Chip size="small" label={`${summary.total} rows`} />
                     <Chip size="small" color="success" label={`${summary.ready} ready`} />
                     <Chip size="small" color="warning" label={`${summary.excluded} excluded`} />
+                    {!!summary.identifierConflictCount && <Chip size="small" color="warning" label={`${summary.identifierConflictCount} licence/passport conflict(s)`} />}
                     <Chip size="small" color="primary" label={`${selectedCount} selected`} />
                   </>
                 )}
@@ -380,6 +410,12 @@ export default function FleetOpsImport({
                     <Typography key={`${message}-${index}`} variant="caption" display="block">{message}</Typography>
                   ))}
                   {parseErrors.length > 5 && <Typography variant="caption">...and {parseErrors.length - 5} more.</Typography>}
+                </Alert>
+              )}
+
+              {!!summary?.identifierConflictCount && (
+                <Alert severity="warning" sx={{ mb: 2 }}>
+                  {summary.identifierConflictCount} duplicate licence or passport value(s) were found. Those identifier values will be skipped; the driver name, truck assignment, and other valid details can still be imported.
                 </Alert>
               )}
 
@@ -461,10 +497,18 @@ export default function FleetOpsImport({
               {result.warnings?.length > 0 && (
                 <Alert severity="info" sx={{ mb: 1 }}>{result.warnings.length} note(s) during import.</Alert>
               )}
+              {!!result.identifierConflicts?.length && (
+                <Alert severity="warning" sx={{ mb: 1 }}>
+                  {result.identifierConflictCount || result.identifierConflicts.length} duplicate licence/passport value(s) were skipped; the other imported details were kept.
+                </Alert>
+              )}
               {result.errors?.length > 0 && (
                 <Alert severity="warning">{result.errors.length} row(s) need attention.</Alert>
               )}
-              {!result.errors?.length && <Alert severity="success">OPS import completed.</Alert>}
+              <Button sx={{ mt: 1 }} size="small" startIcon={<DownloadIcon />} onClick={() => downloadImportSummary(result)}>
+                Download import summary
+              </Button>
+              {!result.errors?.length && <Alert severity="success">{title} completed.</Alert>}
             </Box>
           )}
 

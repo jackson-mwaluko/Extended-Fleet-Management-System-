@@ -4,12 +4,12 @@ import { useAuth } from '../../context/AuthContext.jsx';
 import { useToast } from '../../context/ToastContext.jsx';
 
 /** Log out after this many milliseconds without user activity. */
-export const IDLE_LOGOUT_MS = 15 * 60 * 1000;
+export const IDLE_LOGOUT_MS = 30 * 60 * 1000;
 
 const ACTIVITY_EVENTS = ['mousedown', 'keydown', 'scroll', 'touchstart', 'click'];
 
 /**
- * Signs the user out after 15 minutes of inactivity and returns them to login.
+ * Signs the user out after 30 minutes of inactivity and returns them to login.
  * Mount once inside BrowserRouter + AuthProvider (e.g. App.jsx).
  */
 export default function IdleSessionGuard() {
@@ -41,7 +41,7 @@ export default function IdleSessionGuard() {
       try {
         await logout();
       } finally {
-        toast.info('You were signed out after 15 minutes of inactivity.');
+        toast.info('You were signed out after 30 minutes of inactivity.');
         navigate('/login', { replace: true, state: { reason: 'idle' } });
       }
     };

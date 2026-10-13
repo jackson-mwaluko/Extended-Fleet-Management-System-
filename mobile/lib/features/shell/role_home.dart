@@ -1,0 +1,169 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:iconsax_flutter/iconsax_flutter.dart';
+
+import '../../core/i18n.dart';
+import '../../core/session.dart';
+import '../chat/chat_data.dart';
+import '../chat/chats_tab.dart';
+import '../common/desk_tab.dart';
+import '../common/staff_me_tab.dart';
+import '../issues/issues_data.dart';
+import '../issues/issues_tab.dart';
+import '../leadership/cfo_tab.dart';
+import '../leadership/executive_tab.dart';
+import '../leadership/leadership_data.dart';
+import '../ops/approvals_tab.dart';
+import '../ops/fleet_board_tab.dart';
+import '../ops/ops_data.dart';
+import '../ops/ops_overview_tab.dart';
+import '../ops/tc_tasks_tab.dart';
+import '../roadpatrol/roadpatrol.dart';
+import '../sheq/observe_tab.dart';
+import '../sheq/sheq_actions_tab.dart';
+import '../sheq/sheq_data.dart';
+import '../sheq/sheq_desk_tab.dart';
+import '../workshop/workshop_data.dart';
+import '../workshop/workshop_tabs.dart';
+import 'role_shell.dart';
+import '../compliance/compliance_actions_tab.dart';
+import '../compliance/compliance_data.dart';
+import '../compliance/compliance_home_tab.dart';
+import '../compliance/compliance_registers.dart';
+import '../ops/trips_screens.dart';
+
+/// Which experience a signed-in staff member gets.
+enum Persona { compliance, coordinator, opsManager, executive, finance, sheq, roadPatrol, workshop, general }
+
+Persona personaFor(Session s) {
+  switch (s.role) {
+    case 'TRANSPORT_COORDINATOR':
+      return Persona.coordinator;
+    case 'TRANSPORT_MANAGER':
+    case 'OPERATIONS_MANAGER':
+      return Persona.opsManager;
+    case 'GCEO':
+    case 'GENERAL_MANAGER':
+    case 'SUPER_ADMIN':
+      return Persona.executive;
+    case 'GCFO':
+    case 'FINANCE_MANAGER':
+      return Persona.finance;
+    case 'SHEQ_OFFICER':
+    case 'SHEQ_MANAGER':
+      return Persona.sheq;
+  }
+  // Compliance Manager, and anyone holding the Compliance Officer bundle.
+  if (s.role == 'COMPLIANCE_MANAGER' || s.can('fleet.compliance.manage')) return Persona.compliance;
+  // Road Patrol is a fleet access bundle granted to field officers.
+  if (s.can('fleet.roadpatrol.inspect')) return Persona.roadPatrol;
+  // Workshop is a permission bundle, not a role: a department manager or
+  // anyone granted the WORKSHOP_MANAGER bundle runs the workshop.
+  if (s.role == 'DEPARTMENT_MANAGER' || s.can('fleet.workshop.job.manage')) return Persona.workshop;
+  return Persona.general;
+}
+
+class RoleHome extends ConsumerWidget {
+  const RoleHome({super.key});
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final tr = ref.watch(trProvider);
+    final session = ref.watch(sessionProvider);
+    final persona = personaFor(session);
+
+    // Alerts live in each home tab's bell; the freed slot is Issues.
+    final issues = RoleTab(label: tr('Issues'), icon: Iconsax.message_question, builder: (_) => const IssuesTab());
+    final me = RoleTab(label: tr('Me'), icon: Iconsax.profile_circle, builder: (_) => const StaffMeTab());
+    final approvals = RoleTab(label: tr('Approvals'), icon: Iconsax.task_square, builder: (_) => const ApprovalsTab(), badge: approvalsCountProvider);
+    final desk = RoleTab(label: tr('Desk'), icon: Iconsax.clipboard_text, builder: (_) => const DeskTab(), badge: deskCountProvider);
+    final fleet = RoleTab(label: tr('Fleet'), icon: Iconsax.truck, builder: (_) => const FleetBoardTab(showGreeting: false));
+
+    final tabs = switch (persona) {
+      Persona.compliance => [
+          RoleTab(label: tr('Compliance'), icon: Iconsax.shield_tick, builder: (_) => const ComplianceHomeTab()),
+          RoleTab(label: tr('Registers'), icon: Iconsax.document_text, builder: (_) => const ComplianceRegistersScreen(asTab: true)),
+          RoleTab(label: tr('Actions'), icon: Iconsax.task_square, builder: (_) => const ComplianceActionsTab(), badge: complianceDeskCountProvider),
+          issues,
+          me,
+        ],
+      Persona.coordinator => [
+          RoleTab(label: tr('My Fleet'), icon: Iconsax.truck, builder: (_) => const FleetBoardTab()),
+          RoleTab(label: tr('Tasks'), icon: Iconsax.task_square, builder: (_) => const TcTasksTab(), badge: tcTasksCountProvider),
+          RoleTab(label: tr('Chats'), icon: Iconsax.messages_2, builder: (_) => const ChatsTab(), badge: chatUnreadProvider),
+          issues,
+          me,
+        ],
+      // Issues moved to a shortcut on Overview so Trips gets a tab.
+      Persona.opsManager => [
+          RoleTab(label: tr('Overview'), icon: Iconsax.home_2, builder: (_) => const OpsOverviewTab()),
+          if (session.can('fleet.trip.view')) RoleTab(label: tr('Trips'), icon: Iconsax.routing, builder: (_) => const TripsTab()) else issues,
+          fleet,
+          // Approvals rest with the Operations Manager; a TM has none.
+          if (session.role != 'TRANSPORT_MANAGER') approvals else if (session.can('fleet.trip.view')) issues,
+          me,
+        ],
+      Persona.executive => [
+          RoleTab(label: tr('Pulse'), icon: Iconsax.activity, builder: (_) => const ExecutiveTab()),
+          if (session.can('fleet.myfleet.view')) fleet,
+          if (session.canAny(['fleet.expense.approve', 'fleet.expense.review', 'fleet.mileage.approve', 'fleet.fine.approve'])) approvals else desk,
+          issues,
+          me,
+        ],
+      Persona.finance => [
+          RoleTab(label: tr('Finance'), icon: Iconsax.wallet_money, builder: (_) => const CfoTab()),
+          if (session.role == 'GCFO') RoleTab(label: tr('Pulse'), icon: Iconsax.activity, builder: (_) => const ExecutiveTab()),
+          if (session.canAny(['fleet.expense.approve', 'fleet.expense.review', 'fleet.mileage.approve', 'fleet.mileage.review', 'fleet.fine.approve'])) approvals,
+          issues,
+          me,
+        ],
+      Persona.sheq => [
+          RoleTab(label: tr('Desk'), icon: Iconsax.shield_tick, builder: (_) => const SheqDeskTab()),
+          issues,
+          RoleTab(label: tr('Observe'), icon: Iconsax.add_circle, builder: (_) => const ObserveTab()),
+          RoleTab(label: tr('Actions'), icon: Iconsax.clipboard_tick, builder: (_) => const SheqActionsTab()),
+          me,
+        ],
+      Persona.roadPatrol => [
+          RoleTab(label: tr('Patrol'), icon: Iconsax.radar_2, builder: (_) => const PatrolHomeTab()),
+          RoleTab(label: tr('Trucks'), icon: Iconsax.truck, builder: (_) => const PatrolTrucksTab()),
+          RoleTab(label: tr('Cases'), icon: Iconsax.support, builder: (_) => const PatrolCasesTab(), badge: patrolCasesCountProvider),
+          issues,
+          me,
+        ],
+      Persona.workshop => [
+          RoleTab(label: tr('Workshop'), icon: Iconsax.home_2, builder: (_) => const WorkshopOverviewTab()),
+          RoleTab(label: tr('Jobs'), icon: Iconsax.setting_2, builder: (_) => const WorkshopJobsTab()),
+          RoleTab(label: tr('Requests'), icon: Iconsax.box, builder: (_) => const WorkshopRequestsTab(), badge: workshopInboxCountProvider),
+          issues,
+          me,
+        ],
+      Persona.general => [
+          desk,
+          RoleTab(label: tr('Chats'), icon: Iconsax.messages_2, builder: (_) => const ChatsTab(), badge: chatUnreadProvider),
+          issues,
+          RoleTab(label: tr('Observe'), icon: Iconsax.add_circle, builder: (_) => const ObserveTab()),
+          me,
+        ],
+    };
+
+    return RoleShell(
+      // Rebuild the shell when the role's tab set changes (e.g. company switch).
+      key: ValueKey('${persona.name}-${tabs.length}'),
+      tabs: tabs,
+      onResume: (ref) {
+        ref.invalidate(approvalsProvider);
+        ref.invalidate(complianceDashboardProvider);
+        ref.invalidate(complianceDeskProvider);
+        ref.invalidate(controlCentreProvider);
+        ref.invalidate(tripsProvider);
+        ref.invalidate(activeOverstayProvider);
+        ref.invalidate(deskProvider);
+        ref.invalidate(myFleetProvider);
+        ref.invalidate(sheqDeskProvider);
+        ref.invalidate(workshopQueueProvider);
+        ref.invalidate(myIssuesProvider);
+      },
+    );
+  }
+}

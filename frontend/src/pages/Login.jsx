@@ -67,7 +67,7 @@ export default function Login() {
 
   useEffect(() => {
     if (location.state?.reason === 'idle') {
-      setError('Your session ended after 15 minutes of inactivity. Please sign in again.');
+      setError('Your session ended after 30 minutes of inactivity. Please sign in again.');
     }
   }, [location.state?.reason]);
 

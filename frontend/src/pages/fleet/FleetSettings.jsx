@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import {
   Alert, Box, Button, Chip, FormControlLabel, Grid, MenuItem, Stack, Switch, TextField, Typography,
-  Table, TableHead, TableBody, TableRow, TableCell, TableContainer,
 } from '@mui/material';
 import TuneIcon from '@mui/icons-material/TuneOutlined';
 import LocalShippingIcon from '@mui/icons-material/LocalShippingOutlined';
@@ -12,7 +11,7 @@ import { api } from '../../api/client.js';
 import { useAuth } from '../../context/AuthContext.jsx';
 import { useToast } from '../../context/ToastContext.jsx';
 import { pageSx } from './_ui.jsx';
-import { SettingsSection, settingsPageSx, settingsTableSx, settingsPanelGrey } from '../settings/_ui.jsx';
+import { SettingsSection, settingsPageSx, settingsPanelGrey } from '../settings/_ui.jsx';
 
 const sourceLabel = (value) => ({ COORDINATOR: 'Individual', COMPANY: 'Company', GLOBAL: 'Global' }[value] || 'Inherited');
 
@@ -29,6 +28,7 @@ export default function FleetSettings({ embedded = false } = {}) {
   const [allowExternalDrivers, setAllowExternalDrivers] = useState(false);
   const [effective, setEffective] = useState({ trucks: 50, handovers: 10 });
   const [coordinators, setCoordinators] = useState([]);
+  const [selectedCoordinatorId, setSelectedCoordinatorId] = useState('');
   const [drafts, setDrafts] = useState({});
   const [saving, setSaving] = useState('');
 
@@ -67,6 +67,7 @@ export default function FleetSettings({ embedded = false } = {}) {
         handovers: config.tcCapacity?.effectiveHandoverMax || global.maxHandoverTrucksPerCoordinator,
       });
       setCoordinators(rows);
+      setSelectedCoordinatorId((current) => rows.some((row) => row.id === current) ? current : (rows[0]?.id || ''));
       setDrafts(Object.fromEntries(rows.map((row) => [row.id, {
         maxTrucks: row.individualMax ?? '',
         maxHandoverTrucks: row.individualHandoverMax ?? '',
@@ -145,6 +146,9 @@ export default function FleetSettings({ embedded = false } = {}) {
     } catch (e) { toast.error(e.response?.data?.message || 'Could not update TC capacity'); }
     finally { setSaving(''); }
   };
+
+  const selectedCoordinator = coordinators.find((row) => row.id === selectedCoordinatorId);
+  const selectedDraft = selectedCoordinator ? (drafts[selectedCoordinator.id] || { maxTrucks: '', maxHandoverTrucks: '' }) : null;
 
   return (
     <Box sx={embedded ? settingsPageSx : { ...pageSx, ...settingsPageSx }}>
@@ -238,7 +242,7 @@ export default function FleetSettings({ embedded = false } = {}) {
         <Grid item xs={12}>
           <SettingsSection
             title="Individual TC limits"
-            subtitle="Per-coordinator workload and handover ceilings. Blank inherits company/global rules."
+            subtitle="Choose a Transport Coordinator to set a personal limit above the normal company or global default."
             icon={SwapHorizIcon}
             action={<Chip icon={<SwapHorizIcon />} size="small" label={`${coordinators.length} TC${coordinators.length === 1 ? '' : 's'}`} variant="outlined" />}
             dense
@@ -246,55 +250,67 @@ export default function FleetSettings({ embedded = false } = {}) {
             {!coordinators.length ? (
               <Alert severity="info" sx={{ borderRadius: 2.5 }}>No active Transport Coordinators for the selected company.</Alert>
             ) : (
-              <TableContainer sx={{ maxHeight: 480, borderRadius: 2, border: 1, borderColor: 'divider', bgcolor: (t) => settingsPanelGrey(t) }}>
-                <Table stickyHeader size="small" sx={settingsTableSx}>
-                  <TableHead>
-                    <TableRow>
-                      <TableCell sx={{ minWidth: 200 }}>Transport Coordinator</TableCell>
-                      <TableCell sx={{ minWidth: 120 }}>In use</TableCell>
-                      <TableCell sx={{ minWidth: 130 }}>Truck limit</TableCell>
-                      <TableCell sx={{ minWidth: 130 }}>Handover limit</TableCell>
-                      <TableCell align="right" sx={{ width: 96 }}>Action</TableCell>
-                    </TableRow>
-                  </TableHead>
-                  <TableBody>
-                    {coordinators.map((row) => {
-                      const draft = drafts[row.id] || { maxTrucks: '', maxHandoverTrucks: '' };
-                      return (
-                        <TableRow key={row.id} hover>
-                          <TableCell>
-                            <Typography fontWeight={800} variant="body2">{row.name}</Typography>
-                            <Typography variant="caption" color="text.secondary">{row.employeeNo || '—'}</Typography>
-                            <Stack direction="row" spacing={0.5} sx={{ mt: 0.5 }} flexWrap="wrap" useFlexGap>
-                              <Chip size="small" variant="outlined" label={`Truck ${sourceLabel(row.truckLimitSource)}`} />
-                              <Chip size="small" variant="outlined" label={`Handover ${sourceLabel(row.handoverLimitSource)}`} />
-                            </Stack>
-                          </TableCell>
-                          <TableCell>
-                            <Typography variant="caption" display="block">Truck {row.assigned}/{row.max}</Typography>
-                            <Typography variant="caption" display="block">Handover {row.handoverReserved}/{row.handoverMax}</Typography>
-                          </TableCell>
-                          <TableCell>
-                            <TextField fullWidth size="small" type="number" value={draft.maxTrucks}
-                              onChange={(e) => setDrafts((all) => ({ ...all, [row.id]: { ...draft, maxTrucks: e.target.value } }))}
-                              helperText={`Blank = ${effective.trucks}`} disabled={!isSuperAdmin} />
-                          </TableCell>
-                          <TableCell>
-                            <TextField fullWidth size="small" type="number" value={draft.maxHandoverTrucks}
-                              onChange={(e) => setDrafts((all) => ({ ...all, [row.id]: { ...draft, maxHandoverTrucks: e.target.value } }))}
-                              helperText={`Blank = ${effective.handovers}`} disabled={!isSuperAdmin} />
-                          </TableCell>
-                          <TableCell align="right">
-                            <Button size="small" variant="outlined" onClick={() => saveCoordinator(row)} disabled={!isSuperAdmin || saving === row.id}>
-                              {saving === row.id ? '…' : 'Save'}
-                            </Button>
-                          </TableCell>
-                        </TableRow>
-                      );
-                    })}
-                  </TableBody>
-                </Table>
-              </TableContainer>
+              <Stack spacing={2}>
+                <TextField
+                  select
+                  fullWidth
+                  size="small"
+                  label="Choose Transport Coordinator"
+                  value={selectedCoordinatorId}
+                  onChange={(e) => setSelectedCoordinatorId(e.target.value)}
+                >
+                  {coordinators.map((row) => (
+                    <MenuItem key={row.id} value={row.id}>
+                      {row.name}{row.employeeNo ? ` · ${row.employeeNo}` : ''}
+                    </MenuItem>
+                  ))}
+                </TextField>
+                {selectedCoordinator && selectedDraft && (
+                  <Box sx={{ p: 2, border: 1, borderColor: 'divider', borderRadius: 2.5, bgcolor: (t) => settingsPanelGrey(t) }}>
+                    <Stack direction={{ xs: 'column', sm: 'row' }} justifyContent="space-between" alignItems={{ xs: 'flex-start', sm: 'center' }} spacing={1} sx={{ mb: 2 }}>
+                      <Box>
+                        <Typography fontWeight={900}>{selectedCoordinator.name}</Typography>
+                        <Typography variant="caption" color="text.secondary">
+                          Currently assigned: {selectedCoordinator.assigned}/{selectedCoordinator.max} trucks · {selectedCoordinator.handoverReserved}/{selectedCoordinator.handoverMax} handovers
+                        </Typography>
+                      </Box>
+                      <Stack direction="row" spacing={0.75} flexWrap="wrap" useFlexGap>
+                        <Chip size="small" variant="outlined" label={`Truck limit: ${sourceLabel(selectedCoordinator.truckLimitSource)}`} />
+                        <Chip size="small" variant="outlined" label={`Handover limit: ${sourceLabel(selectedCoordinator.handoverLimitSource)}`} />
+                      </Stack>
+                    </Stack>
+                    <Grid container spacing={2} alignItems="flex-start">
+                      <Grid item xs={12} sm={5}>
+                        <TextField
+                          fullWidth size="small" type="number" label="Personal truck limit"
+                          value={selectedDraft.maxTrucks}
+                          onChange={(e) => setDrafts((all) => ({ ...all, [selectedCoordinator.id]: { ...selectedDraft, maxTrucks: e.target.value } }))}
+                          helperText={`Normal limit: ${effective.trucks}. Set a higher number to give this TC extra capacity; blank inherits the normal limit.`}
+                          inputProps={{ min: 1, max: 9999 }} disabled={!isSuperAdmin}
+                        />
+                      </Grid>
+                      <Grid item xs={12} sm={5}>
+                        <TextField
+                          fullWidth size="small" type="number" label="Personal handover limit"
+                          value={selectedDraft.maxHandoverTrucks}
+                          onChange={(e) => setDrafts((all) => ({ ...all, [selectedCoordinator.id]: { ...selectedDraft, maxHandoverTrucks: e.target.value } }))}
+                          helperText={`Normal limit: ${effective.handovers}. Set a higher number for extra handovers; blank inherits the normal limit.`}
+                          inputProps={{ min: 1, max: 9999 }} disabled={!isSuperAdmin}
+                        />
+                      </Grid>
+                      <Grid item xs={12} sm={2}>
+                        <Button
+                          fullWidth variant="contained" sx={{ minHeight: 40 }}
+                          onClick={() => saveCoordinator(selectedCoordinator)}
+                          disabled={!isSuperAdmin || saving === selectedCoordinator.id}
+                        >
+                          {saving === selectedCoordinator.id ? 'Saving…' : 'Save limits'}
+                        </Button>
+                      </Grid>
+                    </Grid>
+                  </Box>
+                )}
+              </Stack>
             )}
           </SettingsSection>
         </Grid>

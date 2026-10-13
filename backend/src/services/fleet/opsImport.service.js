@@ -2,7 +2,7 @@ import prisma from '../../config/prisma.js';
 import { normalizeFleetIdentifier } from './assetIdentity.service.js';
 
 /** One query batch for truck/trailer registration lookups (OPS preview + import). */
-export async function loadFleetRegistrationIndex(companyId) {
+export async function loadFleetRegistrationIndex(companyId, { details = false } = {}) {
   const [vehicles, trailers, identities] = await Promise.all([
     prisma.vehicle.findMany({
       where: { companyId, deletedAt: null },
@@ -13,11 +13,37 @@ export async function loadFleetRegistrationIndex(companyId) {
         ownerName: true,
         assignedCoordinatorId: true,
         assignedDriverId: true,
+        ...(details ? {
+          make: true,
+          model: true,
+          year: true,
+          ownershipType: true,
+          engineNumber: true,
+          fuelType: true,
+          tankCapacity: true,
+          kmPerLitre: true,
+          payloadCapacity: true,
+        } : {}),
       },
     }),
     prisma.trailer.findMany({
       where: { companyId, deletedAt: null },
-      select: { id: true, registrationNumber: true, chassisNumber: true, ownerName: true },
+      select: {
+        id: true,
+        registrationNumber: true,
+        chassisNumber: true,
+        ownerName: true,
+        assignedVehicleId: true,
+        ...(details ? {
+          trailerType: true,
+          make: true,
+          model: true,
+          year: true,
+          ownershipType: true,
+          axles: true,
+          payloadCapacity: true,
+        } : {}),
+      },
     }),
     prisma.fleetAssetIdentity.findMany({
       where: { companyId, identifierKind: 'REGISTRATION' },
@@ -49,6 +75,8 @@ export async function loadFleetRegistrationIndex(companyId) {
   }
 
   return {
+    vehicleById,
+    trailerById,
     vehicleByReg,
     trailerByReg,
     getVehicle(registration) {
@@ -69,10 +97,12 @@ export async function loadFleetRegistrationIndex(companyId) {
       return null;
     },
     setVehicle(vehicle) {
+      vehicleById.set(vehicle.id, vehicle);
       const key = normalizeFleetIdentifier(vehicle.registrationNumber);
       if (key) vehicleByReg.set(key, vehicle);
     },
     setTrailer(trailer) {
+      trailerById.set(trailer.id, trailer);
       const key = normalizeFleetIdentifier(trailer.registrationNumber);
       if (key) trailerByReg.set(key, trailer);
     },

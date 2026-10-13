@@ -1,0 +1,6 @@
+# Copy to key.properties and fill in the values for your private release keystore.
+# Keep key.properties and the keystore out of version control.
+storePassword=CHANGE_ME
+keyPassword=CHANGE_ME
+keyAlias=upload
+storeFile=C:/path/to/upload-keystore.jks
