@@ -19,8 +19,10 @@ export const CARGO_ACTIVE_STATUSES = OPEN_TRIP_STATUSES;
 
 export const CARGO_TRANSITIONS = {
   ALLOCATED: ['LOADED', 'CANCELLED'],
-  LOADED: ['IN_TRANSIT', 'CANCELLED'],
-  IN_TRANSIT: ['OFFLOADED'],
+  LOADED: ['IN_TRANSIT', 'ARRIVED', 'CANCELLED'],
+  IN_TRANSIT: ['ARRIVED', 'OFFLOADED'],
+  // ARRIVED = at destination, awaiting offload.
+  ARRIVED: ['OFFLOADED'],
   OFFLOADED: ['CLOSED'],
   CLOSED: [],
   CANCELLED: [],
@@ -280,10 +282,24 @@ export async function startCargoTransit(tripId, actor, { reason } = {}) {
   });
 }
 
+export async function markCargoArrived(tripId, actor, { reason } = {}) {
+  const trip = assertCargoTrip(await prisma.trip.findUnique({ where: { id: tripId } }));
+  assertCargoTransition(trip.status, 'ARRIVED');
+
+  return prisma.$transaction(async (tx) => {
+    const updated = await tx.trip.update({
+      where: { id: trip.id },
+      data: { status: 'ARRIVED', updatedById: actor.id },
+    });
+    await writeStatusHistory(tx, trip.id, trip.status, 'ARRIVED', actor.id, reason || 'Arrived at destination, awaiting offload');
+    return updated;
+  });
+}
+
 export async function recordCargoOffload(tripId, payload, actor) {
   const trip = assertCargoTrip(await prisma.trip.findUnique({ where: { id: tripId } }));
-  if (!['LOADED', 'IN_TRANSIT'].includes(trip.status)) {
-    throw ApiError.badRequest('Offloading is only allowed when status is LOADED or IN_TRANSIT');
+  if (!['LOADED', 'IN_TRANSIT', 'ARRIVED'].includes(trip.status)) {
+    throw ApiError.badRequest('Offloading is only allowed when status is LOADED, IN_TRANSIT or awaiting offload');
   }
 
   const offloadedDate = assertDateNotFuture(payload.offloadedDate || new Date(), 'Offloaded date');
@@ -435,8 +451,8 @@ export async function cancelCargoTrip(tripId, actor, { reason } = {}) {
 
 export async function reassignCargoDriver(tripId, newDriverId, actor, { reason } = {}) {
   const trip = assertCargoTrip(await prisma.trip.findUnique({ where: { id: tripId } }));
-  if (!['ALLOCATED', 'LOADED', 'IN_TRANSIT'].includes(trip.status)) {
-    throw ApiError.badRequest('Driver can only be changed while shipment is ALLOCATED, LOADED or IN_TRANSIT');
+  if (!['ALLOCATED', 'LOADED', 'IN_TRANSIT', 'ARRIVED'].includes(trip.status)) {
+    throw ApiError.badRequest('Driver can only be changed while shipment is ALLOCATED, LOADED, IN_TRANSIT or awaiting offload');
   }
   if (!String(reason || '').trim()) throw ApiError.badRequest('A reason is required when changing the driver');
 

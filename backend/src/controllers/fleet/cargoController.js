@@ -1,11 +1,12 @@
 import prisma from '../../config/prisma.js';
+import { syncCargoRoutes } from '../../services/fleet/cargoRouteSync.service.js';
 import asyncHandler from '../../utils/asyncHandler.js';
 import ApiError from '../../utils/ApiError.js';
 import { logActivity } from '../../utils/activity.js';
 import { fleetScopeWhere, fleetPermissionScopeWhere, canAccessFleetCompany, hasFleetPermission } from '../../utils/fleetAccess.js';
 import { resolveWriteCompanyId } from '../../utils/companyScope.js';
 import {
-  CARGO_KIND, CARGO_ACTIVE_STATUSES, allocateCargoTrip, recordCargoLoading,
+  CARGO_KIND, CARGO_ACTIVE_STATUSES, allocateCargoTrip, recordCargoLoading, markCargoArrived,
   startCargoTransit, recordCargoOffload, upsertCargoDetention, closeCargoTrip,
   cancelCargoTrip, uploadCargoPod, auditCargoFieldChange, reassignCargoDriver,
 } from '../../services/fleet/cargoMovement.service.js';
@@ -87,7 +88,7 @@ async function loadCargoShipment(req, id) {
   const canViewAll = await hasFleetPermission(req.user, 'fleet.cargo.view', trip.companyId);
   const canLoad = trip.status === 'ALLOCATED'
     && await hasFleetPermission(req.user, 'fleet.cargo.loading.all', trip.companyId);
-  const canOffload = ['LOADED', 'IN_TRANSIT', 'OFFLOADED'].includes(trip.status)
+  const canOffload = ['LOADED', 'IN_TRANSIT', 'ARRIVED', 'OFFLOADED'].includes(trip.status)
     && await hasFleetPermission(req.user, 'fleet.cargo.offloading.all', trip.companyId);
   if (!canViewAll && !canLoad && !canOffload) {
     throw ApiError.forbidden('This shipment is outside your assigned cargo duty');
@@ -99,7 +100,7 @@ async function applySearchFilter(baseWhere, search, scope) {
   const term = String(search || '').trim();
   if (!term) return baseWhere;
   const companyFilter = scope.companyId ? scope : {};
-  const [vehicles, trailers, drivers] = await Promise.all([
+  const [vehicles, trailers, drivers, clients] = await Promise.all([
     prisma.vehicle.findMany({
       where: { ...companyFilter, deletedAt: null, registrationNumber: { contains: term, mode: 'insensitive' } },
       select: { id: true },
@@ -122,6 +123,11 @@ async function applySearchFilter(baseWhere, search, scope) {
       select: { id: true },
       take: 30,
     }),
+    prisma.client.findMany({
+      where: { ...companyFilter, deletedAt: null, name: { contains: term, mode: 'insensitive' } },
+      select: { id: true },
+      take: 30,
+    }),
   ]);
   const or = [
     { shipmentNumber: { contains: term, mode: 'insensitive' } },
@@ -132,6 +138,7 @@ async function applySearchFilter(baseWhere, search, scope) {
   if (vehicles.length) or.push({ vehicleId: { in: vehicles.map((v) => v.id) } });
   if (trailers.length) or.push({ trailerId: { in: trailers.map((t) => t.id) } });
   if (drivers.length) or.push({ driverId: { in: drivers.map((d) => d.id) } });
+  if (clients.length) or.push({ clientId: { in: clients.map((c) => c.id) } });
   return { AND: [baseWhere, { OR: or }] };
 }
 
@@ -153,7 +160,16 @@ async function buildListWhere(req, q) {
   }
   if (q.trailerId) where.trailerId = q.trailerId;
   if (q.driverId) where.driverId = q.driverId;
-  if (q.status) where.status = q.status;
+  if (q.awaitingOffload === 'true') {
+    where.status = { in: ['LOADED', 'IN_TRANSIT', 'ARRIVED'] };
+  } else if (q.status) {
+    // Accept a comma list (e.g. "ALLOCATED,LOADED,IN_TRANSIT") for multi-status views.
+    const statuses = String(q.status).split(',').map((s) => s.trim()).filter(Boolean);
+    where.status = statuses.length > 1 ? { in: statuses } : statuses[0];
+  }
+  // Imported shipments carry places as text only, so filter on the snapshot names.
+  if (q.loadingPoint) where.loadingPoint = { equals: q.loadingPoint.trim(), mode: 'insensitive' };
+  if (q.offloadingPoint) where.offloadingPoint = { equals: q.offloadingPoint.trim(), mode: 'insensitive' };
   if (q.subContractor) where.subContractor = { contains: q.subContractor, mode: 'insensitive' };
   if (q.shipmentNumber) where.shipmentNumber = { contains: q.shipmentNumber, mode: 'insensitive' };
   if (q.projectNumber) where.projectNumber = { contains: q.projectNumber, mode: 'insensitive' };
@@ -182,7 +198,7 @@ export const listShipments = asyncHandler(async (req, res) => {
         OR: [
           viewScope,
           { AND: [loadingScope, { status: 'ALLOCATED' }] },
-          { AND: [offloadingScope, { status: { in: ['LOADED', 'IN_TRANSIT', 'OFFLOADED'] } }] },
+          { AND: [offloadingScope, { status: { in: ['LOADED', 'IN_TRANSIT', 'ARRIVED', 'OFFLOADED'] } }] },
         ],
       },
     ],
@@ -204,17 +220,57 @@ export const listShipments = asyncHandler(async (req, res) => {
     }),
   ]);
   const vehicleIds = [...new Set(rows.map((trip) => trip.vehicleId).filter(Boolean))];
-  const vehicles = vehicleIds.length ? await prisma.vehicle.findMany({
-    where: { id: { in: vehicleIds }, companyId: { in: [...new Set(rows.map((trip) => trip.companyId))] } },
-    select: { id: true, registrationNumber: true },
-  }) : [];
+  const clientIds = [...new Set(rows.map((trip) => trip.clientId).filter(Boolean))];
+  const [vehicles, clients] = await Promise.all([
+    vehicleIds.length ? prisma.vehicle.findMany({
+      where: { id: { in: vehicleIds }, companyId: { in: [...new Set(rows.map((trip) => trip.companyId))] } },
+      select: { id: true, registrationNumber: true },
+    }) : [],
+    clientIds.length ? prisma.client.findMany({
+      where: { id: { in: clientIds } },
+      select: { id: true, name: true },
+    }) : [],
+  ]);
   const truckNumbers = new Map(vehicles.map((truck) => [truck.id, truck.registrationNumber]));
+  const clientNames = new Map(clients.map((c) => [c.id, c.name]));
   const data = rows.map((trip) => {
     const loadingRec = trip.loadingRecords?.[0];
     const offloadRec = trip.offloadingRecords?.[0];
-    return { ...trip, truckNumber: truckNumbers.get(trip.vehicleId) || '', durations: computeCargoDurations(trip, loadingRec, offloadRec) };
+    const hasOffloading = !!(offloadRec || trip.status === 'OFFLOADED' || trip.status === 'CLOSED');
+    return {
+      ...trip,
+      truckNumber: truckNumbers.get(trip.vehicleId) || '',
+      clientName: clientNames.get(trip.clientId) || '',
+      hasOffloading,
+      awaitingOffload: ['LOADED', 'IN_TRANSIT', 'ARRIVED'].includes(trip.status) && !offloadRec,
+      durations: computeCargoDurations(trip, loadingRec, offloadRec),
+    };
   });
   res.json({ success: true, data, meta: { total, page, limit } });
+});
+
+/** Distinct loading / offloading place names used on shipments, for filter dropdowns. */
+export const listShipmentPoints = asyncHandler(async (req, res) => {
+  const scope = await fleetScopeWhere(req.user, req.actingCompanyId);
+  const base = { ...scope, tripKind: CARGO_KIND, deletedAt: null };
+  const [loading, offloading, byClient] = await Promise.all([
+    prisma.trip.groupBy({ by: ['loadingPoint'], where: { ...base, loadingPoint: { not: null } }, _count: { _all: true } }),
+    prisma.trip.groupBy({ by: ['offloadingPoint'], where: { ...base, offloadingPoint: { not: null } }, _count: { _all: true } }),
+    prisma.trip.groupBy({ by: ['clientId'], where: { ...base, clientId: { not: null } }, _count: { _all: true } }),
+  ]);
+  const clientRows = byClient.length
+    ? await prisma.client.findMany({ where: { id: { in: byClient.map((c) => c.clientId) } }, select: { id: true, name: true } })
+    : [];
+  const clientName = new Map(clientRows.map((c) => [c.id, c.name]));
+  const shape = (rows, field) => rows
+    .map((r) => ({ name: r[field], count: r._count._all }))
+    .filter((r) => r.name && r.name.trim())
+    .sort((a, b) => a.name.localeCompare(b.name));
+  const clients = byClient
+    .map((c) => ({ id: c.clientId, name: clientName.get(c.clientId), count: c._count._all }))
+    .filter((c) => c.name)
+    .sort((a, b) => a.name.localeCompare(b.name));
+  res.json({ success: true, data: { loadingPoints: shape(loading, 'loadingPoint'), offloadingPoints: shape(offloading, 'offloadingPoint'), clients } });
 });
 
 export const getShipment = asyncHandler(async (req, res) => {
@@ -255,6 +311,7 @@ export const allocateShipment = asyncHandler(async (req, res) => {
     metadata: { shipmentNumber: trip.shipmentNumber, rateOverride: !!trip.rateOverrideReason },
     ipAddress: req.ip,
   });
+  await syncCargoRoutes({ companyId }, req.user.id).catch(() => null);
   res.status(201).json({ success: true, data: trip });
 });
 
@@ -330,6 +387,13 @@ export const startTransit = asyncHandler(async (req, res) => {
   res.json({ success: true, data: trip });
 });
 
+export const markArrived = asyncHandler(async (req, res) => {
+  await loadCargoShipment(req, req.params.id);
+  const trip = await markCargoArrived(req.params.id, req.user, req.body);
+  await logActivity({ userId: req.user.id, action: 'CARGO_ARRIVED', entity: 'Trip', entityId: trip.id, ipAddress: req.ip });
+  res.json({ success: true, data: trip });
+});
+
 export const offloadShipment = asyncHandler(async (req, res) => {
   await loadCargoShipment(req, req.params.id);
   const rec = await recordCargoOffload(req.params.id, req.body, req.user);
@@ -365,32 +429,31 @@ export const uploadPod = asyncHandler(async (req, res) => {
 });
 
 export const assignmentOptions = asyncHandler(async (req, res) => {
-  const scope = fleetScopeWhere(req.user, req.actingCompanyId);
+  const scope = await fleetScopeWhere(req.user, req.actingCompanyId);
   const companyFilter = scope.companyId ? scope : {};
 
-  const [vehicles, trailers, drivers, activeTrips] = await Promise.all([
-    prisma.vehicle.findMany({
-      where: { ...companyFilter, deletedAt: null, isActive: true },
-      select: { id: true, registrationNumber: true, status: true, companyId: true, assignedDriverId: true, make: true, model: true },
-      orderBy: { registrationNumber: 'asc' },
-      take: 500,
-    }),
+  const vehicles = await prisma.vehicle.findMany({
+    where: { ...companyFilter, deletedAt: null, isActive: true },
+    select: { id: true, registrationNumber: true, status: true, companyId: true, assignedDriverId: true, make: true, model: true },
+    orderBy: { registrationNumber: 'asc' },
+    take: 500,
+  });
+  const vehicleIds = vehicles.map((v) => v.id);
+
+  const [trailers, hookAssignments, activeTrips] = await Promise.all([
     prisma.trailer.findMany({
       where: { ...companyFilter, deletedAt: null, isActive: true },
       select: { id: true, registrationNumber: true, status: true, companyId: true, assignedVehicleId: true },
       orderBy: { registrationNumber: 'asc' },
       take: 500,
     }),
-    prisma.driverProfile.findMany({
-      where: { ...companyFilter, deletedAt: null, isActive: true },
-      select: {
-        id: true, operationalName: true, externalName: true, opStatus: true, licenceExpiry: true,
-        licenceNumber: true, licenceClass: true, operationalPhone: true, externalPhone: true,
-        assignedVehicleId: true, companyId: true, employeeId: true,
-      },
-      orderBy: { operationalName: 'asc' },
-      take: 500,
-    }),
+    vehicleIds.length
+      ? prisma.vehicleTrailerAssignment.findMany({
+        where: { vehicleId: { in: vehicleIds }, unassignedAt: null },
+        orderBy: { assignedAt: 'desc' },
+        select: { vehicleId: true, trailerId: true },
+      })
+      : [],
     prisma.trip.findMany({
       where: {
         ...companyFilter,
@@ -405,6 +468,28 @@ export const assignmentOptions = asyncHandler(async (req, res) => {
     }),
   ]);
 
+  const linkedDriverIds = [...new Set(
+    vehicles.flatMap((v) => [v.assignedDriverId].filter(Boolean)),
+  )];
+  const drivers = await prisma.driverProfile.findMany({
+    where: {
+      ...companyFilter,
+      deletedAt: null,
+      OR: [
+        { isActive: true },
+        ...(vehicleIds.length ? [{ assignedVehicleId: { in: vehicleIds } }] : []),
+        ...(linkedDriverIds.length ? [{ id: { in: linkedDriverIds } }] : []),
+      ],
+    },
+    select: {
+      id: true, operationalName: true, externalName: true, opStatus: true, licenceExpiry: true,
+      licenceNumber: true, licenceClass: true, operationalPhone: true, externalPhone: true,
+      assignedVehicleId: true, companyId: true, employeeId: true, isActive: true,
+    },
+    orderBy: { operationalName: 'asc' },
+    take: 500,
+  });
+
   const busyVehicle = new Map(activeTrips.filter((t) => t.vehicleId).map((t) => [t.vehicleId, t]));
   const busyTrailer = new Map(activeTrips.filter((t) => t.trailerId).map((t) => [t.trailerId, t]));
   const busyDriver = new Map(activeTrips.filter((t) => t.driverId).map((t) => [t.driverId, t]));
@@ -417,22 +502,32 @@ export const assignmentOptions = asyncHandler(async (req, res) => {
   const trailerByVehicle = new Map(
     trailers.filter((t) => t.assignedVehicleId).map((t) => [t.assignedVehicleId, t]),
   );
+  const trailerById = new Map(trailers.map((t) => [t.id, t]));
   const driverByVehicle = new Map(
     drivers.filter((d) => d.assignedVehicleId).map((d) => [d.assignedVehicleId, d]),
   );
+  const latestTrailerByVehicle = new Map();
+  for (const a of hookAssignments) {
+    if (!latestTrailerByVehicle.has(a.vehicleId)) latestTrailerByVehicle.set(a.vehicleId, a.trailerId);
+  }
 
   res.json({
     success: true,
     data: {
       trucks: vehicles.map((v) => {
-        const hookedTrailer = trailerByVehicle.get(v.id);
-        const hookedDriver = v.assignedDriverId
-          ? drivers.find((d) => d.id === v.assignedDriverId)
-          : driverByVehicle.get(v.id);
+        const hookedTrailerId = latestTrailerByVehicle.get(v.id) || trailerByVehicle.get(v.id)?.id || null;
+        const hookedTrailer = (hookedTrailerId && trailerById.get(hookedTrailerId))
+          || trailerByVehicle.get(v.id)
+          || null;
+        const hookedDriver = (v.assignedDriverId && drivers.find((d) => d.id === v.assignedDriverId))
+          || driverByVehicle.get(v.id)
+          || null;
+        const assignedDriverId = hookedDriver?.id ?? v.assignedDriverId ?? null;
         return {
           ...v,
           assignedTrailerId: hookedTrailer?.id ?? null,
           assignedTrailerRegistration: hookedTrailer?.registrationNumber ?? null,
+          assignedDriverId,
           assignedDriverName: hookedDriver
             ? (hookedDriver.operationalName || hookedDriver.externalName || null)
             : null,

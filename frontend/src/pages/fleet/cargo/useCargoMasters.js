@@ -31,3 +31,16 @@ export function useCargoMasters({ enabled = true } = {}) {
 
   return { clients, cargoTypes, locations, rates, loading, reload: load };
 }
+
+/** Loading / offloading place names and clients actually used on shipments, with counts (imports store these as text only). */
+export function useShipmentPoints() {
+  const [points, setPoints] = useState({ loadingPoints: [], offloadingPoints: [], clients: [] });
+  useEffect(() => {
+    let live = true;
+    api.get('/fleet/cargo/shipment-points', { _silent: true })
+      .then(({ data }) => { if (live) setPoints(data.data || { loadingPoints: [], offloadingPoints: [], clients: [] }); })
+      .catch(() => {});
+    return () => { live = false; };
+  }, []);
+  return points;
+}

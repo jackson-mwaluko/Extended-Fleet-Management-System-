@@ -30,7 +30,7 @@ describe('route overview drill-down', () => {
     render(<MemoryRouter><TripRouteOverview data={data} onOpenTrip={vi.fn()} canManageRoutes /></MemoryRouter>);
     fireEvent.click(screen.getByText('Dar to Kabwe'));
     const dialog = within(screen.getByRole('dialog'));
-    fireEvent.click(dialog.getByRole('tab', { name: 'Fuel & rest stops' }));
+    fireEvent.click(dialog.getByRole('tab', { name: 'Stops' }));
     expect(dialog.getByText('1. Route station')).toBeInTheDocument();
     expect(dialog.getByText('Approved overnight yard')).toBeInTheDocument();
     expect(dialog.getByText('Check in at gate')).toBeInTheDocument();
@@ -42,7 +42,7 @@ describe('route overview drill-down', () => {
     render(<MemoryRouter><TripRouteOverview data={{ ...data, routes: [{ ...route, configured: false, restStops: [], refuelPoints: [] }] }} onOpenTrip={vi.fn()} /></MemoryRouter>);
     fireEvent.click(screen.getByText('Dar to Kabwe'));
     const dialog = within(screen.getByRole('dialog'));
-    fireEvent.click(dialog.getByRole('tab', { name: 'Fuel & rest stops' }));
+    fireEvent.click(dialog.getByRole('tab', { name: 'Stops' }));
     expect(dialog.getByText('No approved rest or parking stops configured for this route.')).toBeInTheDocument();
     expect(dialog.queryByRole('link', { name: 'Configure routes & stops' })).not.toBeInTheDocument();
   });

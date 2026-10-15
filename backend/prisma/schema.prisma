@@ -5888,6 +5888,23 @@ model FleetCargoSettings {
   updatedAt                DateTime @updatedAt
 }
 
+// Company revenue target for one calendar month (YYYY-MM), compared against
+// offloaded (actual) revenue in Cargo Analytics.
+model CargoMonthlyTarget {
+  id            String   @id @default(cuid())
+  companyId     String
+  month         String
+  revenueTarget Decimal  @db.Decimal(14, 2)
+  tonnageTarget Decimal? @db.Decimal(12, 2)
+  currency      String   @default("USD")
+  notes         String?
+  updatedById   String?
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  @@unique([companyId, month])
+}
+
 model ShipmentNumberSequence {
   id        String   @id @default(cuid())
   companyId String

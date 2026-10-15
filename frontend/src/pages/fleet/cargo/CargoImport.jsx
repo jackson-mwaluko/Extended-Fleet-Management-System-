@@ -12,13 +12,15 @@ const LOADING_COLUMNS = [
   { key: 'truckRegistration', label: 'Truck', bold: true },
   { key: 'trailerRegistration', label: 'Trailer' },
   { key: 'driverName', label: 'Driver' },
-  { key: 'direction', label: 'Dir' },
   { key: 'client', label: 'Client' },
-  { key: 'cargoDescription', label: 'Cargo' },
+  { key: 'route', label: 'Route' },
+  { key: 'direction', label: 'Dir' },
   { key: 'loadingPoint', label: 'Loading' },
   { key: 'destination', label: 'Destination' },
+  { key: 'cargoDescription', label: 'Cargo' },
   { key: 'loadingDate', label: 'Loaded' },
   { key: 'actualTonnage', label: 'Tonnage' },
+  { key: 'rate', label: 'Rate' },
   { key: 'revenue', label: 'Revenue' },
 ];
 
@@ -26,13 +28,16 @@ const OFFLOADING_COLUMNS = [
   { key: 'truckRegistration', label: 'Truck', bold: true },
   { key: 'trailerRegistration', label: 'Trailer' },
   { key: 'driverName', label: 'Driver' },
-  { key: 'shipmentNumber', label: 'Shipment' },
   { key: 'client', label: 'Client' },
   { key: 'cargoDescription', label: 'Cargo' },
+  { key: 'loadingPoint', label: 'Loading' },
   { key: 'offloadingPoint', label: 'Offload pt' },
+  { key: 'direction', label: 'Dir' },
   { key: 'offloadedDate', label: 'Offloaded' },
   { key: 'deliveredTonnage', label: 'Tonnage' },
+  { key: 'rate', label: 'Rate' },
   { key: 'actualRevenue', label: 'Revenue' },
+  { key: 'shipmentNumber', label: 'Shipment' },
 ];
 
 const STATUS_META = {
@@ -66,8 +71,9 @@ export default function CargoImport() {
   return (
     <Box>
       <Alert severity="info" sx={{ mb: 2, borderRadius: 3 }}>
-        Historical imports run in three steps: download the template, preview matches (zero writes), then commit selected rows.
-        Set up clients, aliases, cargo types and locations under Cargo Settings first.
+        <strong>Order:</strong> commit <strong>loading</strong> import first (creates LOADED shipments), then <strong>offloading</strong> import (links to those trips).
+        For live work use <strong>Record Loading</strong> / <strong>Record Offloading</strong> — search truck or shipment, open the row, save delivery details.
+        Templates: preview (no writes) → import selected rows.
       </Alert>
 
       <Stack direction={{ xs: 'column', lg: 'row' }} spacing={2} sx={{ mb: 3 }}>
@@ -83,12 +89,6 @@ export default function CargoImport() {
             columns={LOADING_COLUMNS}
             statusMeta={STATUS_META}
             resultLabels={{ created: 'shipments created', skipped: 'rows skipped' }}
-            helpLines={[
-              'Required: a registered truck and a valid loading date.',
-              'Missing container size is inferred as LOOSE when no container number is present; otherwise it is left blank with a warning.',
-              'Unmatched client, cargo, location, trailer and driver values are imported with warnings for later review.',
-              'Repeat trucks (2+ loads in the same month) show as warnings — review before commit.',
-            ]}
             onDone={loadBatches}
           />
         </Box>
@@ -105,10 +105,9 @@ export default function CargoImport() {
             statusMeta={STATUS_META}
             resultLabels={{ created: 'shipments offloaded', skipped: 'rows skipped' }}
             helpLines={[
-              'Required: Truck, shipment number, and offloaded date.',
-              'Truck, trailer, and driver must match the existing shipment when provided.',
-              'LOOSE cargo requires capacity / tonnage.',
-              'Trucks offloaded 2+ times in one month are flagged as warnings.',
+              'Requires committed loading data: each row must match a LOADED/IN_TRANSIT trip for the same truck (client + route; shipment # optional).',
+              'Required columns: truck and offloaded date. LOOSE cargo needs capacity / tonnage.',
+              'If preview says "import loading first", run historical loading import and commit before offloading.',
             ]}
             onDone={loadBatches}
           />

@@ -216,6 +216,7 @@ export const NAV = [
         { label: 'Repeat Trucks', path: '/fleet/cargo/reports/repeat-trucks', icon: LocalShippingIcon, fleetPerm: 'fleet.cargo.report' },
         { label: 'Historical Import', path: '/fleet/cargo/import', icon: DriveFolderUploadIcon, fleetPerm: 'fleet.cargo.import' },
         { label: 'Cargo Settings', path: '/fleet/cargo/settings', icon: TuneIcon, fleetPerm: 'fleet.cargo.settings' },
+        { label: 'Cargo Analytics', path: '/fleet/cargo/analytics', icon: InsightsIcon, fleetPerm: 'fleet.cargo.report' },
       ]},
     ]},
     { section: 'Dispatch & Assignments', items: [

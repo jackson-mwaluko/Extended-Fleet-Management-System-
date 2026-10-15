@@ -19,7 +19,7 @@ import { useToast } from '../../context/ToastContext.jsx';
 import { useFleetPermissions } from '../../utils/fleetPermissions.js';
 import { ResponsiveDialog } from '../../components/common/ui.jsx';
 import { pageSx } from './_ui.jsx';
-import { Deck, Glass, Hero, Stat, StatusPill } from '../../components/dashboard/commandUi.jsx';
+import { Deck, Glass, MiniStat, SlimHeader, StatusPill } from '../../components/dashboard/commandUi.jsx';
 
 const blankPoint = () => ({ locationName: '', stationName: '', expectedLitres: '', distanceFromOriginKm: '', region: '', country: '' });
 const blank = { name: '', origin: '', destination: '', distanceKm: '', expectedHours: '', overstayDays: '', warningDays: '', isCrossBorder: false, complianceOperation: 'LOCAL', refuelPoints: [blankPoint()], restStops: [] };
@@ -57,6 +57,8 @@ export default function Routes() {
   const [overstay, setOverstay] = useState(null);
   const [search, setSearch] = useState('');
   const [focus, setFocus] = useState('');
+  const [classFilter, setClassFilter] = useState('');
+  const [legFilter, setLegFilter] = useState('');
   const canOverstay = can('fleet.route.overstay.manage') || can('fleet.route.manage');
   const canManage = can('fleet.route.manage');
 
@@ -117,15 +119,32 @@ export default function Routes() {
       if (focus === 'cross' && !(r.complianceOperation === 'CROSS_BORDER' || r.complianceOperation === 'TRANSIT' || r.isCrossBorder)) return false;
       if (focus === 'fuel' && !(r.refuelPoints?.length > 0)) return false;
       if (focus === 'overstay' && r.overstayDays == null) return false;
+      if (classFilter && (r.complianceOperation || 'LOCAL') !== classFilter) return false;
+      if (legFilter === 'return' && !r.hasReturn) return false;
+      if (legFilter === 'oneway' && r.hasReturn) return false;
+      if (legFilter === 'cargo' && !r.shipmentCount) return false;
       if (!q) return true;
       const hay = [r.name, r.origin, r.destination, r.complianceOperation, OPS_SHORT[r.complianceOperation], ...(r.refuelPoints || []).map((p) => `${p.locationName} ${p.stationName}`)].join(' ').toLowerCase();
       return hay.includes(q);
     });
-  }, [rows, search, focus]);
+  }, [rows, search, focus, classFilter, legFilter]);
 
   const columns = [
     { field: 'name', headerName: 'Route', flex: 1, minWidth: 180, renderCell: ({ row }) => <Typography fontWeight={800}>{row.name}</Typography> },
     { field: 'journey', headerName: 'Journey', flex: 1.2, minWidth: 230, valueGetter: (_v, r) => `${r.origin || '—'} → ${r.destination || '—'}` },
+    {
+      field: 'legs',
+      headerName: 'Legs',
+      width: 150,
+      sortable: false,
+      renderCell: ({ row }) => (
+        <Stack direction="row" spacing={0.5} flexWrap="wrap" useFlexGap>
+          {(row.directions || []).map((d) => <Chip key={d} size="small" variant="outlined" label={d === 'NB' ? 'North' : 'South'} sx={{ fontWeight: 700 }} />)}
+          <Chip size="small" color={row.hasReturn ? 'success' : 'default'} variant="outlined" label={row.hasReturn ? '⇄ Return' : 'One-way'} sx={{ fontWeight: 700 }} />
+        </Stack>
+      ),
+    },
+    { field: 'shipmentCount', headerName: 'Shipments', width: 110, type: 'number', valueGetter: (v) => v || 0 },
     { field: 'distanceKm', headerName: 'Distance', width: 120, valueGetter: (v) => (v ? `${Number(v).toLocaleString()} km` : '—') },
     { field: 'complianceOperation', headerName: 'Class', width: 140, renderCell: (p) => <Chip size="small" color={opsChipColor(p.value)} variant={p.value && p.value !== 'LOCAL' ? 'filled' : 'outlined'} label={OPS_SHORT[p.value] || p.value || 'Local'} sx={{ fontWeight: 700 }} /> },
     { field: 'points', headerName: 'Refuel', width: 100, valueGetter: (_v, r) => r.refuelPoints?.length || 0 },
@@ -148,26 +167,25 @@ export default function Routes() {
   return (
     <Box sx={pageSx}>
       <Deck label="Routes">
-      <Hero
-        compact
-        kicker="Fleet"
+      <SlimHeader
+        icon={RouteIcon}
         title="Routes"
-        lede={quiet ? 'No routes are recorded yet.' : 'Journeys, fuel points and overstay rules for each route.'}
+        lede={quiet ? 'No routes are recorded yet.' : 'Every route, including those from cargo shipments and imports.'}
         status={<StatusPill label={quiet ? 'All clear' : 'In use'} tone={quiet ? 'success' : 'info'} />}
         refreshing={loading}
         onRefresh={load}
         refreshLabel="Refresh routes"
-        actions={canManage ? <Button size="small" variant="contained" disableElevation startIcon={<AddIcon />} onClick={() => open()} sx={{ borderRadius: 999, textTransform: 'none', fontWeight: 700, height: 32 }}>New route</Button> : undefined}
+        actions={canManage ? <Button size="small" variant="contained" disableElevation startIcon={<AddIcon />} onClick={() => open()} sx={{ borderRadius: '8px', textTransform: 'none', fontWeight: 700, height: 32 }}>New route</Button> : undefined}
       />
 
-      <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', sm: 'repeat(2, minmax(0, 1fr))', xl: 'repeat(4, minmax(0, 1fr))' }, gap: 1.5, mb: 1.5 }}>
-        <Stat icon={RouteIcon} label="Routes" value={summary.total} tone="info" selected={!focus} onClick={() => setFocus('')} />
-        <Stat icon={PublicIcon} label="Cross-border" value={summary.crossBorder} tone="info" selected={focus === 'cross'} onClick={() => setFocus((f) => (f === 'cross' ? '' : 'cross'))} />
-        <Stat icon={LocalGasStationIcon} label="With fuel points" value={summary.withFuel} tone="info" selected={focus === 'fuel'} onClick={() => setFocus((f) => (f === 'fuel' ? '' : 'fuel'))} />
-        <Stat icon={TimerIcon} label="Overstay set" value={summary.overstay} tone="info" selected={focus === 'overstay'} onClick={() => setFocus((f) => (f === 'overstay' ? '' : 'overstay'))} />
+      <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr 1fr', md: 'repeat(4, minmax(0, 1fr))' }, gap: 1.25, mb: 1.25 }}>
+        <MiniStat icon={RouteIcon} label="Routes" hint="All active routes" value={summary.total} selected={!focus} onClick={() => setFocus('')} />
+        <MiniStat icon={PublicIcon} label="Cross-border" hint="Cross-border & transit" value={summary.crossBorder} selected={focus === 'cross'} onClick={() => setFocus((f) => (f === 'cross' ? '' : 'cross'))} />
+        <MiniStat icon={LocalGasStationIcon} tone={summary.withFuel ? 'info' : 'warning'} label="With fuel points" hint="Refuelling planned" value={summary.withFuel} selected={focus === 'fuel'} onClick={() => setFocus((f) => (f === 'fuel' ? '' : 'fuel'))} />
+        <MiniStat icon={TimerIcon} tone={summary.overstay ? 'info' : 'warning'} label="Overstay set" hint="Overstay rule in place" value={summary.overstay} selected={focus === 'overstay'} onClick={() => setFocus((f) => (f === 'overstay' ? '' : 'overstay'))} />
       </Box>
 
-      <Glass sx={{ overflow: 'hidden' }}>
+      <Glass sx={{ overflow: 'hidden', borderRadius: '14px' }}>
         <Box sx={{ py: 1.75, px: 2 }}>
           <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1} alignItems={{ sm: 'center' }}>
             <TextField
@@ -176,6 +194,16 @@ export default function Routes() {
               value={search} onChange={(e) => setSearch(e.target.value)}
               InputProps={{ startAdornment: <InputAdornment position="start"><SearchIcon fontSize="small" /></InputAdornment>, sx: { borderRadius: 2.5 } }}
             />
+            <TextField select size="small" value={classFilter} onChange={(e) => setClassFilter(e.target.value)} SelectProps={{ displayEmpty: true }} sx={{ minWidth: 150 }}>
+              <MenuItem value="">All classes</MenuItem>
+              {Object.entries(OPS_SHORT).map(([value, label]) => <MenuItem key={value} value={value}>{label}</MenuItem>)}
+            </TextField>
+            <TextField select size="small" value={legFilter} onChange={(e) => setLegFilter(e.target.value)} SelectProps={{ displayEmpty: true }} sx={{ minWidth: 160 }}>
+              <MenuItem value="">All routes</MenuItem>
+              <MenuItem value="return">Has return leg</MenuItem>
+              <MenuItem value="oneway">One-way</MenuItem>
+              <MenuItem value="cargo">Used by cargo</MenuItem>
+            </TextField>
             <Chip size="small" label={`${visible.length} visible`} sx={{ fontWeight: 700, borderRadius: 2, bgcolor: (t) => alpha(t.palette.primary.main, 0.15), color: 'primary.main' }} />
             {focus && <Chip size="small" color="info" label={focus === 'cross' ? 'Cross-border' : focus === 'fuel' ? 'Fuel points' : 'Overstay'} onDelete={() => setFocus('')} />}
           </Stack>

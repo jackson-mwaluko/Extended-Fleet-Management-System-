@@ -1,15 +1,17 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  Alert, Autocomplete, Box, Button, Card, CardContent, Grid, MenuItem, Stack, TextField, Typography,
+  Alert, Box, Button, Card, CardContent, Grid, MenuItem, Stack, TextField, Typography,
 } from '@mui/material';
 import { api } from '../../../api/client.js';
 import { useToast } from '../../../context/ToastContext.jsx';
 import { useFleetPermissions } from '../../../utils/fleetPermissions.js';
 import { useNavigate } from 'react-router-dom';
 import { SearchableTruckSelect } from '../../../components/fleet/SearchableTruckSelect.jsx';
+import { SearchableTrailerSelect } from '../../../components/fleet/SearchableTrailerSelect.jsx';
 import { SearchableDriverSelect } from '../../../components/fleet/SearchableDriverSelect.jsx';
 import {
-  btnSx, CONTAINER_SIZES, DIRECTIONS, DIRECTION_LABELS, requireCompanyId, softCard, money, normalizeMasterText,
+  btnSx, cargoFormAutocompleteSx, cargoTextFieldProps, CONTAINER_SIZES, DIRECTIONS, DIRECTION_LABELS,
+  requireCompanyId, softCard, money, normalizeMasterText,
 } from './_shared.js';
 import { useCargoMasters } from './useCargoMasters.js';
 import CargoMasterSelect from './CargoMasterSelect.jsx';
@@ -52,6 +54,7 @@ export default function CargoAllocate() {
   const [driverTouched, setDriverTouched] = useState(false);
   const [trailerTouched, setTrailerTouched] = useState(false);
   const [driverOverrideReason, setDriverOverrideReason] = useState('');
+  const syncingFromTruck = useRef(false);
 
   useEffect(() => {
     (async () => {
@@ -82,18 +85,30 @@ export default function CargoAllocate() {
     return options.drivers.find((d) => d.assignedVehicleId === truck.id)?.id || '';
   };
 
+  const resolveTrailerForTruck = (truck) => {
+    if (!truck?.assignedTrailerId) return '';
+    return truck.assignedTrailerId;
+  };
+
   const selectTruck = (vehicleId) => {
     setDriverTouched(false);
     setTrailerTouched(false);
     setDriverOverrideReason('');
     const truck = options.trucks.find((t) => t.id === vehicleId);
+    syncingFromTruck.current = true;
     setForm((f) => ({
       ...f,
       vehicleId,
-      trailerId: truck?.assignedTrailerId || '',
+      trailerId: resolveTrailerForTruck(truck),
       driverId: resolveDriverForTruck(truck),
     }));
   };
+
+  useEffect(() => {
+    if (!syncingFromTruck.current) return undefined;
+    const t = window.setTimeout(() => { syncingFromTruck.current = false; }, 0);
+    return () => window.clearTimeout(t);
+  }, [form.vehicleId, form.trailerId, form.driverId]);
 
   const createClient = async (name) => {
     const { data } = await api.post('/fleet/cargo/clients', { companyId, name }, { _silent: true });
@@ -169,9 +184,10 @@ export default function CargoAllocate() {
             Enter shipment information once. Loading and offloading officers will reuse this Trip through the lifecycle.
           </Typography>
 
-          <Grid container spacing={2}>
-            <Grid item xs={12} md={6}>
+          <Grid container spacing={2} alignItems="flex-start">
+            <Grid item xs={12} md={6} sx={{ display: 'flex', '& > *': { width: '100%' } }}>
               <CargoMasterSelect
+                sx={cargoFormAutocompleteSx}
                 label="Client"
                 options={clients}
                 value={form.clientId}
@@ -183,8 +199,9 @@ export default function CargoAllocate() {
                 searchFields={['code']}
               />
             </Grid>
-            <Grid item xs={12} md={6}>
+            <Grid item xs={12} md={6} sx={{ display: 'flex', '& > *': { width: '100%' } }}>
               <CargoMasterSelect
+                sx={cargoFormAutocompleteSx}
                 label="Cargo description"
                 options={cargoTypes.filter((t) => t.isActive !== false)}
                 value={form.cargoTypeId}
@@ -195,8 +212,9 @@ export default function CargoAllocate() {
                 onCreate={createCargoType}
               />
             </Grid>
-            <Grid item xs={12} md={6}>
+            <Grid item xs={12} md={6} sx={{ display: 'flex', '& > *': { width: '100%' } }}>
               <CargoMasterSelect
+                sx={cargoFormAutocompleteSx}
                 label="Loading point"
                 options={loadingPoints}
                 value={form.loadingLocationId}
@@ -208,8 +226,9 @@ export default function CargoAllocate() {
                 searchFields={['country']}
               />
             </Grid>
-            <Grid item xs={12} md={6}>
+            <Grid item xs={12} md={6} sx={{ display: 'flex', '& > *': { width: '100%' } }}>
               <CargoMasterSelect
+                sx={cargoFormAutocompleteSx}
                 label="Destination"
                 options={destPoints}
                 value={form.destinationLocationId}
@@ -221,14 +240,16 @@ export default function CargoAllocate() {
                 searchFields={['country']}
               />
             </Grid>
-            <Grid item xs={12} md={4}>
+            <Grid item xs={12} md={4} sx={{ display: 'flex', '& > *': { width: '100%' } }}>
               <SearchableTruckSelect
+                sx={cargoFormAutocompleteSx}
                 label="Truck / Horse"
                 vehicles={options.trucks}
                 value={form.vehicleId}
                 onChange={selectTruck}
                 disabled={lookupLoading}
                 required
+                placeholder="Type to search…"
                 getSecondaryText={(t) => {
                   if (t.blockingShipment) return `On ${t.blockingShipment.shipmentNumber}`;
                   const parts = [t.make, t.model].filter(Boolean);
@@ -238,21 +259,33 @@ export default function CargoAllocate() {
                 }}
               />
             </Grid>
-            <Grid item xs={12} md={4}>
-              <AutocompleteTrailer
+            <Grid item xs={12} md={4} sx={{ display: 'flex', '& > *': { width: '100%' } }}>
+              <SearchableTrailerSelect
+                sx={cargoFormAutocompleteSx}
                 trailers={options.trailers}
                 value={form.trailerId}
-                onChange={(id) => { setTrailerTouched(true); set('trailerId', id); }}
+                onChange={(id) => {
+                  if (!syncingFromTruck.current && id !== resolveTrailerForTruck(selectedTruck)) setTrailerTouched(true);
+                  set('trailerId', id);
+                }}
                 disabled={lookupLoading}
+                required
+                getSecondaryText={(t) => (t.blockingShipment ? `On ${t.blockingShipment.shipmentNumber}` : null)}
               />
             </Grid>
-            <Grid item xs={12} md={4}>
+            <Grid item xs={12} md={4} sx={{ display: 'flex', '& > *': { width: '100%' } }}>
               <SearchableDriverSelect
+                sx={cargoFormAutocompleteSx}
                 label="Driver"
                 drivers={options.drivers}
                 value={form.driverId}
-                onChange={(id) => { setDriverTouched(true); set('driverId', id); }}
+                onChange={(id) => {
+                  if (!syncingFromTruck.current && id !== resolveDriverForTruck(selectedTruck)) setDriverTouched(true);
+                  set('driverId', id);
+                }}
                 disabled={lookupLoading}
+                required
+                placeholder="Type to search…"
                 getSecondaryText={(d) => [
                   d.licenceNumber,
                   d.licenceClass,
@@ -273,14 +306,11 @@ export default function CargoAllocate() {
               </Grid>
             )}
 
-            {selectedDriver && (
+            {selectedDriver && !selectedDriver.available && (
               <Grid item xs={12}>
-                <Alert severity={selectedDriver.available ? 'info' : 'warning'} sx={{ borderRadius: 2 }}>
+                <Alert severity="warning" sx={{ borderRadius: 2 }}>
                   <strong>{selectedDriver.displayName}</strong>
-                  {selectedDriver.licenceNumber ? ` · Licence ${selectedDriver.licenceNumber}` : ''}
-                  {selectedDriver.licenceClass ? ` (${selectedDriver.licenceClass})` : ''}
-                  {selectedDriver.phone ? ` · ${selectedDriver.phone}` : ''}
-                  {!selectedDriver.available && ` · ${selectedDriver.licenceExpired ? 'Licence expired' : `Status: ${selectedDriver.opStatus}`}`}
+                  {selectedDriver.licenceExpired ? ' · Licence expired' : ` · Status: ${selectedDriver.opStatus}`}
                 </Alert>
               </Grid>
             )}
@@ -288,10 +318,10 @@ export default function CargoAllocate() {
             {driverDiffersFromTruck && (
               <Grid item xs={12}>
                 <TextField
+                  {...cargoTextFieldProps}
                   label="Reason for different driver"
                   value={driverOverrideReason}
                   onChange={(e) => setDriverOverrideReason(e.target.value)}
-                  fullWidth
                   required
                   helperText="Changing the truck-assigned driver is audited."
                 />
@@ -299,31 +329,31 @@ export default function CargoAllocate() {
             )}
 
             <Grid item xs={12} md={4}>
-              <TextField select label="Container size" value={form.containerSize} onChange={(e) => set('containerSize', e.target.value)} fullWidth>
+              <TextField {...cargoTextFieldProps} select label="Container size" value={form.containerSize} onChange={(e) => set('containerSize', e.target.value)}>
                 {CONTAINER_SIZES.map((s) => <MenuItem key={s} value={s}>{s}</MenuItem>)}
               </TextField>
             </Grid>
             <Grid item xs={12} md={4}>
-              <TextField label="Container number" value={form.containerNumber} onChange={(e) => set('containerNumber', e.target.value)} fullWidth />
+              <TextField {...cargoTextFieldProps} label="Container number" value={form.containerNumber} onChange={(e) => set('containerNumber', e.target.value)} />
             </Grid>
             <Grid item xs={12} md={4}>
-              <TextField select label="Direction" value={form.direction} onChange={(e) => set('direction', e.target.value)} fullWidth>
+              <TextField {...cargoTextFieldProps} select label="Direction" value={form.direction} onChange={(e) => set('direction', e.target.value)}>
                 {DIRECTIONS.map((d) => <MenuItem key={d} value={d}>{DIRECTION_LABELS[d]}</MenuItem>)}
               </TextField>
             </Grid>
             <Grid item xs={12} md={4}>
-              <TextField label="Allocation date" type="datetime-local" value={form.allocationDate} onChange={(e) => set('allocationDate', e.target.value)} fullWidth InputLabelProps={{ shrink: true }} />
+              <TextField {...cargoTextFieldProps} label="Allocation date" type="datetime-local" value={form.allocationDate} onChange={(e) => set('allocationDate', e.target.value)} InputLabelProps={{ shrink: true }} />
             </Grid>
             <Grid item xs={12} md={4}>
-              <TextField label="Project number" value={form.projectNumber} onChange={(e) => set('projectNumber', e.target.value)} fullWidth />
+              <TextField {...cargoTextFieldProps} label="Project number" value={form.projectNumber} onChange={(e) => set('projectNumber', e.target.value)} />
             </Grid>
             <Grid item xs={12} md={4}>
               <TextField
+                {...cargoTextFieldProps}
                 label="Sub-contractor"
                 value={form.subContractor}
                 onChange={(e) => set('subContractor', e.target.value)}
                 onBlur={(e) => set('subContractor', normalizeMasterText(e.target.value))}
-                fullWidth
               />
             </Grid>
 
@@ -339,15 +369,15 @@ export default function CargoAllocate() {
             {can('fleet.cargo.rate.override') && (
               <>
                 <Grid item xs={12} md={4}>
-                  <TextField label="Rate override" type="number" value={form.rate} onChange={(e) => set('rate', e.target.value)} fullWidth />
+                  <TextField {...cargoTextFieldProps} label="Rate override" type="number" value={form.rate} onChange={(e) => set('rate', e.target.value)} />
                 </Grid>
                 <Grid item xs={12} md={8}>
-                  <TextField label="Override reason" value={form.rateOverrideReason} onChange={(e) => set('rateOverrideReason', e.target.value)} fullWidth required={!!form.rate} />
+                  <TextField {...cargoTextFieldProps} label="Override reason" value={form.rateOverrideReason} onChange={(e) => set('rateOverrideReason', e.target.value)} required={!!form.rate} />
                 </Grid>
               </>
             )}
             <Grid item xs={12}>
-              <TextField label="Comment" value={form.comment} onChange={(e) => set('comment', e.target.value)} fullWidth multiline rows={2} />
+              <TextField {...cargoTextFieldProps} label="Comment" value={form.comment} onChange={(e) => set('comment', e.target.value)} multiline rows={2} />
             </Grid>
           </Grid>
 
@@ -358,36 +388,5 @@ export default function CargoAllocate() {
         </Stack>
       </CardContent>
     </Card>
-  );
-}
-
-function AutocompleteTrailer({ trailers, value, onChange, disabled }) {
-  const selected = trailers.find((t) => t.id === value) || null;
-  return (
-    <Autocomplete
-      fullWidth
-      disabled={disabled}
-      options={trailers}
-      value={selected}
-      autoHighlight
-      openOnFocus
-      onChange={(_e, t) => onChange(t?.id || '')}
-      getOptionLabel={(t) => t.registrationNumber || ''}
-      isOptionEqualToValue={(o, v) => o.id === v.id}
-      filterOptions={(opts, { inputValue }) => {
-        const q = inputValue.trim().toLowerCase();
-        if (!q) return opts;
-        return opts.filter((t) => t.registrationNumber?.toLowerCase().includes(q));
-      }}
-      renderInput={(params) => <TextField {...params} label="Trailer" required placeholder="Type to search…" />}
-      renderOption={(props, t) => (
-        <li {...props} key={t.id}>
-          <Stack>
-            <Typography variant="body2" fontWeight={700}>{t.registrationNumber}</Typography>
-            {!t.available && <Typography variant="caption" color="warning.main">Currently allocated</Typography>}
-          </Stack>
-        </li>
-      )}
-    />
   );
 }

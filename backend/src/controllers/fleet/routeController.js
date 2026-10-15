@@ -7,6 +7,8 @@ import { computeTripOverstay, OVERSTAY_ACTIVE_STATUSES, DELAY_REASONS } from '..
 import { notify } from '../../services/notification.service.js';
 import { resolveDriverProfileId } from '../../services/fleet/dailyUpdate.service.js';
 import { parseRouteRestStops } from '../../services/fleet/routeRestStops.js';
+import { syncCargoRoutes } from '../../services/fleet/cargoRouteSync.service.js';
+import { CARGO_KIND } from '../../services/fleet/cargoMovement.service.js';
 
 const pointData = (p, companyId, userId, sequence) => ({
   companyId, sequence: Number(p.sequence ?? sequence), locationName: p.locationName,
@@ -22,8 +24,34 @@ async function guard(req, companyId) {
 
 export const listRoutes = asyncHandler(async (req, res) => {
   const scope = await fleetScopeWhere(req.user, req.actingCompanyId);
+  // Cargo shipments (allocated or imported) carry their route as text; make sure each pair has a Route.
+  await syncCargoRoutes(scope, req.user.id).catch(() => null);
   const rows = await prisma.route.findMany({ where: { ...scope, isActive: req.query.includeInactive === 'true' ? undefined : true }, include: { refuelPoints: { where: { isActive: true }, orderBy: { sequence: 'asc' } } }, orderBy: { name: 'asc' } });
-  res.json({ success: true, data: rows });
+  const usage = rows.length ? await prisma.trip.groupBy({
+    by: ['routeId', 'direction'],
+    where: { routeId: { in: rows.map((r) => r.id) }, tripKind: CARGO_KIND, deletedAt: null },
+    _count: { _all: true },
+    _max: { allocationDate: true },
+  }) : [];
+  const stats = new Map();
+  for (const u of usage) {
+    const s = stats.get(u.routeId) || { shipmentCount: 0, directions: [], lastShipmentAt: null };
+    s.shipmentCount += u._count._all;
+    if (u.direction && !s.directions.includes(u.direction)) s.directions.push(u.direction);
+    if (u._max.allocationDate && (!s.lastShipmentAt || u._max.allocationDate > s.lastShipmentAt)) s.lastShipmentAt = u._max.allocationDate;
+    stats.set(u.routeId, s);
+  }
+  // A route is a return leg when its reverse (destination → origin) also exists.
+  const pairs = new Set(rows.map((r) => `${r.companyId}|${(r.origin || '').toUpperCase()}|${(r.destination || '').toUpperCase()}`));
+  const data = rows.map((r) => ({
+    ...r,
+    shipmentCount: 0,
+    directions: [],
+    lastShipmentAt: null,
+    ...stats.get(r.id),
+    hasReturn: !!(r.origin && r.destination && pairs.has(`${r.companyId}|${r.destination.toUpperCase()}|${r.origin.toUpperCase()}`)),
+  }));
+  res.json({ success: true, data });
 });
 
 export const createRoute = asyncHandler(async (req, res) => {

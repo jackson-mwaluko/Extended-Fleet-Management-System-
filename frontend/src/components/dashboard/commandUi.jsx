@@ -333,3 +333,73 @@ export function DeckShimmer() {
     </Box>
   );
 }
+
+/* Slim one-row page header: icon, title + lede on the left; status, refresh and actions on the right. */
+export function SlimHeader({ icon: Icon, title, lede, status, refreshing, onRefresh, refreshLabel, actions }) {
+  const d = useDeck();
+  return (
+    <Box sx={{ ...d.card, borderRadius: '14px', mb: 1.25, px: 1.75, py: 1.1, animation: 'deckFade .4s ease both' }}>
+      <Stack direction={{ xs: 'column', sm: 'row' }} alignItems={{ sm: 'center' }} justifyContent="space-between" spacing={1}>
+        <Stack direction="row" alignItems="center" spacing={1.25} sx={{ minWidth: 0 }}>
+          {Icon && (
+            <Box sx={{ width: 36, height: 36, borderRadius: '10px', display: 'grid', placeItems: 'center', flexShrink: 0, color: d.navy, bgcolor: alpha(d.navy, d.dark ? 0.2 : 0.1) }}>
+              <Icon sx={{ fontSize: 20 }} />
+            </Box>
+          )}
+          <Box sx={{ minWidth: 0 }}>
+            <Typography component="h1" sx={{ fontSize: d.fs(17), fontWeight: 700, letterSpacing: '-0.02em', lineHeight: 1.2 }}>{title}</Typography>
+            {lede && <Typography sx={{ fontSize: d.fs(12.5), color: 'text.secondary' }} noWrap>{lede}</Typography>}
+          </Box>
+        </Stack>
+        <Stack direction="row" alignItems="center" spacing={0.75} flexWrap="wrap" useFlexGap sx={{ flexShrink: 0 }}>
+          {status}
+          {onRefresh && (
+            <Tooltip title="Refresh">
+              <span>
+                <IconButton size="small" aria-label={refreshLabel || 'Refresh'} onClick={onRefresh} disabled={refreshing} sx={{ width: 32, height: 32, border: `1px solid ${d.border}`, borderRadius: '8px' }}>
+                  <RefreshRoundedIcon sx={{ fontSize: 17, animation: refreshing ? 'deckSpin .9s linear infinite' : 'none' }} />
+                </IconButton>
+              </span>
+            </Tooltip>
+          )}
+          {actions}
+        </Stack>
+      </Stack>
+    </Box>
+  );
+}
+
+/* Compact KPI tile: icon on the left, number + label beside it, hint underneath. */
+export function MiniStat({ icon: Icon, label, hint, value, tone = 'info', onClick, selected = false }) {
+  const d = useDeck();
+  const color = d.tone(tone);
+  const Comp = onClick ? ButtonBase : Box;
+  return (
+    <Comp
+      onClick={onClick}
+      aria-pressed={onClick ? selected : undefined}
+      sx={{
+        ...d.card, ...(onClick ? d.focus : {}), display: 'flex', alignItems: 'center', justifyContent: 'flex-start', gap: 1.25, width: '100%', textAlign: 'left',
+        px: 1.5, py: 1.1, borderRadius: '14px',
+        ...(selected ? { borderColor: alpha(color, 0.55), bgcolor: alpha(color, d.dark ? 0.12 : 0.06), boxShadow: `0 0 0 3px ${alpha(color, 0.12)}` } : {}),
+        transition: 'border-color .15s ease, transform .15s ease',
+        '&:hover': onClick ? { transform: 'translateY(-1px)', borderColor: alpha(color, 0.45) } : undefined,
+      }}
+    >
+      {Icon && (
+        <Box sx={{ width: 38, height: 38, borderRadius: '10px', display: 'grid', placeItems: 'center', flexShrink: 0, color, bgcolor: alpha(color, d.dark ? 0.2 : 0.1) }}>
+          <Icon sx={{ fontSize: 20 }} />
+        </Box>
+      )}
+      <Box sx={{ minWidth: 0 }}>
+        <Stack direction="row" alignItems="baseline" spacing={0.75}>
+          <Typography sx={{ fontSize: d.fs(20), fontWeight: 700, letterSpacing: '-0.03em', lineHeight: 1.15, fontVariantNumeric: 'tabular-nums', color: tone === 'error' ? 'error.main' : 'text.primary' }}>
+            {value ?? '—'}
+          </Typography>
+          <Typography sx={{ fontSize: d.fs(13), fontWeight: 700 }} noWrap>{label}</Typography>
+        </Stack>
+        {hint && <Typography sx={{ fontSize: d.fs(11.5), color: 'text.secondary' }} noWrap>{hint}</Typography>}
+      </Box>
+    </Comp>
+  );
+}

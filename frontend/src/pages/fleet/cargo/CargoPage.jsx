@@ -7,10 +7,12 @@ import AccessDenied from '../../../navigation/AccessDenied.jsx';
 import CargoDashboard from './CargoDashboard.jsx';
 import CargoAllocate from './CargoAllocate.jsx';
 import CargoWorkflowQueue from './CargoWorkflowQueue.jsx';
+import CargoOffloadBoard from './CargoOffloadBoard.jsx';
 import CargoShipments from './CargoShipments.jsx';
 import CargoReports from './CargoReports.jsx';
 import CargoImport from './CargoImport.jsx';
 import CargoSettings from './CargoSettings.jsx';
+import CargoAnalytics from './CargoAnalytics.jsx';
 
 const VIEWS = {
   '/fleet/cargo': {
@@ -40,18 +42,9 @@ const VIEWS = {
   },
   '/fleet/cargo/offloading': {
     title: 'Record Offloading',
-    subtitle: 'Confirm delivery, tonnage and POD status',
+    subtitle: 'Every loaded truck waiting to offload. Search, filter, then record delivery',
     perm: 'fleet.cargo.offloading.all',
-    View: () => (
-      <CargoWorkflowQueue
-        status={['LOADED', 'IN_TRANSIT']}
-        searchable
-        defaultAction="offload"
-        driverStage="offloading"
-        title="Search by shipment number, truck, trailer, driver or container — then complete delivery details only."
-        emptyHint="No shipments ready for offloading"
-      />
-    ),
+    View: CargoOffloadBoard,
   },
   '/fleet/cargo/shipments': {
     title: 'Truck movements',
@@ -113,6 +106,12 @@ const VIEWS = {
     perm: 'fleet.cargo.settings',
     View: () => <CargoSettings defaultTab="rates" />,
   },
+  '/fleet/cargo/analytics': {
+    title: 'Cargo Analytics',
+    subtitle: 'Revenue against target, loading vs offloading, and tonnage variance by officer',
+    perm: 'fleet.cargo.report',
+    View: CargoAnalytics,
+  },
   '/fleet/cargo/settings': {
     title: 'Cargo Settings',
     subtitle: 'Dropdowns, rates and thresholds',
@@ -137,7 +136,7 @@ export default function CargoPage() {
 
   return (
     <Box sx={pageSx}>
-      {pathname !== '/fleet/cargo' && <PageHero title={meta.title} subtitle={meta.subtitle} icon={LocalShippingIcon} />}
+      {pathname !== '/fleet/cargo' && <PageHero title={meta.title} subtitle={meta.subtitle} icon={LocalShippingIcon} compact />}
       {pathname.startsWith('/fleet/cargo/reports') ? <View pathname={pathname} /> : <View />}
     </Box>
   );

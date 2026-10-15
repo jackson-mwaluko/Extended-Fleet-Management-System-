@@ -1,10 +1,10 @@
 import asyncHandler from '../../utils/asyncHandler.js';
+import { syncCargoRoutes } from '../../services/fleet/cargoRouteSync.service.js';
 import ApiError from '../../utils/ApiError.js';
 import { canAccessFleetCompany, fleetScopeWhere } from '../../utils/fleetAccess.js';
 import { logActivity } from '../../utils/activity.js';
-import { buildTemplateWorkbook } from '../../services/importWorkbook.service.js';
 import { loadBrand } from '../../utils/companyBrand.js';
-import { runCargoImport, cargoImportSpec } from '../../services/fleet/cargoImport.service.js';
+import { runCargoImport, buildCargoImportTemplateWorkbook } from '../../services/fleet/cargoImport.service.js';
 import prisma from '../../config/prisma.js';
 
 async function requireCompany(req) {
@@ -101,16 +101,8 @@ async function executeImport(req, res, dryRun) {
 
 export const importTemplate = asyncHandler(async (req, res) => {
   const kind = parseKind(req.params.kind);
-  const spec = cargoImportSpec(kind);
   const { company, brand } = await loadBrand(req.actingCompanyId);
-  const wb = await buildTemplateWorkbook({
-    title: `Historical Cargo ${kind[0].toUpperCase()}${kind.slice(1)} Import`,
-    spec,
-    brand,
-    companyName: company?.name,
-    includeNotesSheet: false,
-    instructions: [],
-  });
+  const wb = await buildCargoImportTemplateWorkbook({ kind, brand, companyName: company?.name });
   res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
   res.setHeader('Content-Disposition', `attachment; filename="cargo-${kind}-import-template.xlsx"`);
   await wb.xlsx.write(res);
@@ -125,6 +117,7 @@ export const previewImport = asyncHandler(async (req, res) => {
 export const commitImport = asyncHandler(async (req, res) => {
   const data = await executeImport(req, res, false);
   if (!data) return;
+  await syncCargoRoutes(await fleetScopeWhere(req.user, req.actingCompanyId), req.user.id).catch(() => null);
 
   await logActivity({
     userId: req.user.id,
@@ -139,7 +132,7 @@ export const commitImport = asyncHandler(async (req, res) => {
 });
 
 export const listBatches = asyncHandler(async (req, res) => {
-  const scope = fleetScopeWhere(req.user, req.actingCompanyId);
+  const scope = await fleetScopeWhere(req.user, req.actingCompanyId);
   const rows = await prisma.cargoImportBatch.findMany({
     where: scope,
     orderBy: { createdAt: 'desc' },
@@ -150,7 +143,7 @@ export const listBatches = asyncHandler(async (req, res) => {
 });
 
 export const getBatch = asyncHandler(async (req, res) => {
-  const scope = fleetScopeWhere(req.user, req.actingCompanyId);
+  const scope = await fleetScopeWhere(req.user, req.actingCompanyId);
   const batch = await prisma.cargoImportBatch.findFirst({
     where: { id: req.params.id, ...scope },
     include: { rows: { orderBy: { rowNumber: 'asc' } } },

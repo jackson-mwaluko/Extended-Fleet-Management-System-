@@ -31,7 +31,7 @@ async function findDuplicateClient(companyId, name, excludeId = null) {
 }
 
 export const listClients = asyncHandler(async (req, res) => {
-  const scope = fleetScopeWhere(req.user, req.actingCompanyId);
+  const scope = await fleetScopeWhere(req.user, req.actingCompanyId);
   const rows = await prisma.client.findMany({
     where: { ...scope, deletedAt: null, isActive: true },
     orderBy: { name: 'asc' },
@@ -83,7 +83,7 @@ export const updateClient = asyncHandler(async (req, res) => {
 });
 
 export const listCargoTypes = asyncHandler(async (req, res) => {
-  const scope = fleetScopeWhere(req.user, req.actingCompanyId);
+  const scope = await fleetScopeWhere(req.user, req.actingCompanyId);
   const rows = await prisma.cargoType.findMany({
     where: { ...scope, deletedAt: null },
     orderBy: { name: 'asc' },
@@ -136,7 +136,7 @@ export const updateCargoType = asyncHandler(async (req, res) => {
 });
 
 export const listLocations = asyncHandler(async (req, res) => {
-  const scope = fleetScopeWhere(req.user, req.actingCompanyId);
+  const scope = await fleetScopeWhere(req.user, req.actingCompanyId);
   const rows = await prisma.location.findMany({
     where: { ...scope, deletedAt: null },
     orderBy: { name: 'asc' },
@@ -193,7 +193,7 @@ export const updateLocation = asyncHandler(async (req, res) => {
 });
 
 export const listCargoRates = asyncHandler(async (req, res) => {
-  const scope = fleetScopeWhere(req.user, req.actingCompanyId);
+  const scope = await fleetScopeWhere(req.user, req.actingCompanyId);
   const rows = await prisma.cargoRate.findMany({
     where: { ...scope, isActive: true },
     orderBy: [{ priority: 'desc' }, { effectiveFrom: 'desc' }],
@@ -234,7 +234,7 @@ export const updateCargoRate = asyncHandler(async (req, res) => {
 });
 
 export const listClientAliases = asyncHandler(async (req, res) => {
-  const scope = fleetScopeWhere(req.user, req.actingCompanyId);
+  const scope = await fleetScopeWhere(req.user, req.actingCompanyId);
   const rows = await prisma.clientAlias.findMany({
     where: scope,
     orderBy: { alias: 'asc' },

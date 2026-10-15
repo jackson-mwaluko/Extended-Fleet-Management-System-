@@ -218,6 +218,7 @@ export async function createTrip(data, actor) {
         coordinatorId: resolved.coordinatorId || null, cargoDescription: resolved.cargoDescription || null, cargoCategory: resolved.cargoCategory || null,
         cargoQuantity: resolved.cargoQuantity ?? null, cargoWeight: resolved.cargoWeight ?? null, containerNumber: resolved.containerNumber || null,
         sealNumber: resolved.sealNumber || null, referenceNumber: resolved.referenceNumber || null,
+        allocationDate: resolved.allocationDate ? new Date(resolved.allocationDate) : null,
         expectedDeparture: resolved.expectedDeparture ? new Date(resolved.expectedDeparture) : null,
         expectedLoadingAt: resolved.expectedLoadingAt ? new Date(resolved.expectedLoadingAt) : null,
         expectedBorderArrival: resolved.expectedBorderArrival ? new Date(resolved.expectedBorderArrival) : null,

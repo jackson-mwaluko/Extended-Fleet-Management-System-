@@ -32,6 +32,7 @@ export function SearchableDriverSelect({
   fullWidth = true,
   placeholder = 'Type driver name…',
   disabled = false,
+  required = false,
   helperText,
   sx,
   getSecondaryText,
@@ -62,6 +63,7 @@ export function SearchableDriverSelect({
           {...params}
           size={size}
           label={label}
+          required={required}
           placeholder={placeholder}
           helperText={helperText}
           InputProps={{

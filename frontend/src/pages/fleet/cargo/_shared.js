@@ -4,8 +4,18 @@ import { pretty, money } from '../_shared.js';
 
 export { pretty, money };
 
-export const CARGO_STATUSES = ['ALLOCATED', 'LOADED', 'IN_TRANSIT', 'OFFLOADED', 'CLOSED', 'CANCELLED'];
-export const CARGO_ACTIVE = ['ALLOCATED', 'LOADED', 'IN_TRANSIT'];
+export const CARGO_STATUSES = ['ALLOCATED', 'LOADED', 'IN_TRANSIT', 'ARRIVED', 'OFFLOADED', 'CLOSED', 'CANCELLED'];
+export const CARGO_ACTIVE = ['ALLOCATED', 'LOADED', 'IN_TRANSIT', 'ARRIVED'];
+
+// ARRIVED is stored as-is but shown to users as "Awaiting offload".
+export const CARGO_STATUS_LABELS = {
+  ALLOCATED: 'Allocated', LOADED: 'Loaded', IN_TRANSIT: 'In transit', ARRIVED: 'Awaiting offload',
+  OFFLOADED: 'Offloaded', CLOSED: 'Closed', CANCELLED: 'Cancelled',
+};
+
+export function cargoStatusLabel(status) {
+  return CARGO_STATUS_LABELS[status] || pretty(status);
+}
 export const CONTAINER_SIZES = ['C20', 'C40', 'LOOSE'];
 export const DIRECTIONS = ['NB', 'SB'];
 
@@ -35,6 +45,7 @@ export const cargoStatusColor = (s) => ({
   ALLOCATED: 'info',
   LOADED: 'warning',
   IN_TRANSIT: 'primary',
+  ARRIVED: 'secondary',
   OFFLOADED: 'success',
   CLOSED: 'default',
   CANCELLED: 'error',
@@ -49,6 +60,16 @@ export const softCard = {
 };
 
 export const btnSx = { borderRadius: 2, textTransform: 'none', fontWeight: 700 };
+
+/** Consistent Allocate / cargo form controls (small outlined fields, equal input height). */
+export const cargoTextFieldProps = { size: 'small', fullWidth: true };
+
+export const cargoFormAutocompleteSx = {
+  '& .MuiOutlinedInput-root': {
+    minHeight: 40,
+    alignItems: 'center',
+  },
+};
 
 export function requireCompanyId() {
   const id = getActingCompany();

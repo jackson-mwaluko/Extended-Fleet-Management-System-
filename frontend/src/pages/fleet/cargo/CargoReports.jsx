@@ -290,7 +290,7 @@ export default function CargoReports({ pathname }) {
             <Stack direction={{ xs: 'column', md: 'row' }} spacing={2}>
               <TextField select size="small" label="Status" value={status} onChange={(e) => setStatus(e.target.value)} sx={{ minWidth: 180 }}>
                 <MenuItem value="">All</MenuItem>
-                {(cfg.kind === 'offloading' ? ['OFFLOADED', 'CLOSED'] : ['LOADED', 'IN_TRANSIT', 'OFFLOADED', 'CLOSED']).map((s) => <MenuItem key={s} value={s}>{s.replace(/_/g, ' ')}</MenuItem>)}
+                {(cfg.kind === 'offloading' ? ['OFFLOADED', 'CLOSED'] : ['LOADED', 'IN_TRANSIT', 'ARRIVED', 'OFFLOADED', 'CLOSED']).map((s) => <MenuItem key={s} value={s}>{s === 'ARRIVED' ? 'AWAITING OFFLOAD' : s.replace(/_/g, ' ')}</MenuItem>)}
               </TextField>
               <TextField size="small" label="Search" placeholder="Truck, client, route or any detail" value={searchInput} onChange={(e) => setSearchInput(e.target.value)} sx={{ flex: 1, minWidth: 240 }} />
               <TextField select size="small" label="Review" value={reviewRequired} onChange={(e) => setReviewRequired(e.target.value)} sx={{ minWidth: 140 }}>

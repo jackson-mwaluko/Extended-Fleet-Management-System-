@@ -13,6 +13,7 @@ import { normalizeFleetIdentifier, syncFleetAssetIdentity } from '../../services
 import { assertCoordinatorCapacity } from '../../services/fleet/capacity.service.js';
 import { resolveOrCreateCoordinatorFromImport } from '../../services/fleet/driverIdentity.service.js';
 import { resolveCoordinatorEmploymentId } from '../../services/fleet/coordinatorImportIdentity.js';
+import { resolveImportClient } from '../../services/fleet/cargoImport.service.js';
 import { loadFleetRegistrationIndex } from '../../services/fleet/opsImport.service.js';
 import { deliverImportResult, wantsImportProgressStream, startImportProgressStream } from '../../services/importProgress.service.js';
 
@@ -82,7 +83,7 @@ const SET_SPEC = [
 
 const TRIP_SPEC = [
   { key: 'truckRegistration', header: 'Truck Registration', required: true, example: 'T123ABC', note: 'Existing truck registration. Driver, trailer and TC are populated from the truck assignment.' },
-  { key: 'clientName', header: 'Client Name', required: true, example: 'INSIGHT FREIGHT', note: 'Required. Must match an active client in Fleet > Clients.' },
+  { key: 'clientName', header: 'Client Name', required: true, aliases: ['CLIENT NAME', 'Client'], example: 'INSIGHT FREIGHT', note: 'Required. Added to the client register automatically when new (once per name).' },
   { key: 'routeName', header: 'Configured Route', example: 'Dar es Salaam → Lusaka', note: 'Optional route name. If found, origin/destination and planned fuel are populated.' },
   { key: 'origin', header: 'Origin', example: 'Dar es Salaam', note: 'Required when no configured route is supplied.' },
   { key: 'destination', header: 'Destination', example: 'Lusaka', note: 'Required when no configured route is supplied.' },
@@ -465,11 +466,16 @@ async function runTripImport(req, dryRun, onProgress) {
   const { rows, errors } = await resolveRows(req, TRIP_SPEC);
   if (!rows.length && !errors.length) throw ApiError.badRequest('The sheet has no data rows to import');
   const excludeRows = dryRun ? new Set() : parseExcludeRows(req);
-  const [fleetIndex, clients] = await Promise.all([
+  const [fleetIndex, clients, aliases] = await Promise.all([
     loadFleetRegistrationIndex(companyId),
     prisma.client.findMany({ where: { companyId, deletedAt: null, isActive: true }, select: { id: true, name: true } }),
+    prisma.clientAlias.findMany({ where: { companyId }, select: { id: true, alias: true, clientId: true } }),
   ]);
-  const clientByName = new Map(clients.map((c) => [String(c.name || '').trim().toUpperCase(), c]));
+  const clientMaps = {
+    clientByName: new Map(clients.map((c) => [String(c.name || '').trim().toUpperCase(), c])),
+    aliasByKey: new Map(aliases.map((a) => [String(a.alias || '').trim().toUpperCase(), a])),
+  };
+  const clientSession = { dryRun, pendingClients: new Map() };
 
   const preview = [];
   const seenTrucks = new Map();
@@ -488,8 +494,15 @@ async function runTripImport(req, dryRun, onProgress) {
     try {
       const clientName = String(r.clientName || '').trim();
       if (!clientName) throw new Error('client name is required');
-      const client = clientByName.get(clientName.toUpperCase());
-      if (!client) throw new Error(`client "${clientName}" was not found; add the client in Fleet > Clients first`);
+      const clientMatch = await resolveImportClient(clientName, clientMaps, companyId, req.user, clientSession);
+      if (!clientMatch.clientId && !clientMatch.willCreate) throw new Error(clientMatch.message || 'client name is required');
+      if (!dryRun && !clientMatch.clientId) {
+        const ensured = await resolveImportClient(clientName, clientMaps, companyId, req.user, { ...clientSession, dryRun: false });
+        if (!ensured.clientId) throw new Error(`could not register client "${clientName}"`);
+        clientMatch.clientId = ensured.clientId;
+        clientMatch.clientName = ensured.clientName;
+      }
+      const client = { id: clientMatch.clientId, name: clientMatch.clientName || clientName };
       const vehicle = fleetIndex.getVehicle(registrationNumber);
       if (!vehicle) throw new Error(`truck ${registrationNumber} was not found`);
       if (dryRun && seenTrucks.has(vehicle.id)) throw new Error(`truck already appears in row ${seenTrucks.get(vehicle.id)}. Only one open trip per truck is allowed.`);

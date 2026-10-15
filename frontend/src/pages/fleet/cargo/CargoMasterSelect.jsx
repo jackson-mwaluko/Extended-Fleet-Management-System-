@@ -30,6 +30,8 @@ export default function CargoMasterSelect({
   onCreate,
   searchFields = [],
   placeholder = 'Type to search…',
+  size = 'small',
+  sx,
 }) {
   const selected = options.find((o) => o.id === value) || null;
 
@@ -49,6 +51,7 @@ export default function CargoMasterSelect({
   return (
     <Autocomplete
       fullWidth
+      sx={sx}
       disabled={disabled || loading}
       loading={loading}
       options={options}
@@ -80,7 +83,7 @@ export default function CargoMasterSelect({
         return filtered;
       }}
       renderInput={(params) => (
-        <TextField {...params} label={label} required={required} placeholder={placeholder} />
+        <TextField {...params} size={size} label={label} required={required} placeholder={placeholder} />
       )}
       renderOption={(props, option) => (
         <li {...props} key={option.id}>

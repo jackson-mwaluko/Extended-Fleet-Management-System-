@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
-  Autocomplete, Box, Card, Stack, TextField, Typography,
+  Autocomplete, Box, Card, Chip, Stack, TextField, Typography,
 } from '@mui/material';
 import { alpha } from '@mui/material/styles';
 import { DataGrid } from '@mui/x-data-grid';
@@ -50,8 +50,9 @@ export default function CargoWorkflowQueue({
     if (!q) return load();
     setSearchLoading(true);
     try {
-      const params = { search: q, limit: 25 };
+      const params = { search: q, limit: 50 };
       if (statuses.length === 1) params.status = statuses[0];
+      else if (statuses.includes('LOADED') && statuses.includes('IN_TRANSIT')) params.awaitingOffload = 'true';
       const { data } = await api.get('/fleet/cargo/shipments', { params });
       const filtered = (data.data || []).filter((r) => statuses.includes(r.status));
       setRows(filtered);
@@ -63,13 +64,32 @@ export default function CargoWorkflowQueue({
     }
   };
 
-  const columns = [
-    { field: 'shipmentNumber', headerName: 'Shipment', width: 160, valueGetter: (_v, r) => shipmentRef(r) },
-    { field: 'route', headerName: 'Route', flex: 1, minWidth: 200, valueGetter: (_v, r) => [r.loadingPoint, r.offloadingPoint].filter(Boolean).join(' → ') || '—' },
-    { field: 'containerSize', headerName: 'Size', width: 90 },
-    { field: 'status', headerName: 'Status', width: 130, renderCell: ({ value }) => <CargoStatusChip status={value} /> },
-    { field: 'allocationDate', headerName: 'Allocated', width: 165, valueGetter: (v) => fmtDate(v) },
-  ];
+  const columns = useMemo(() => {
+    const base = [
+      { field: 'truckNumber', headerName: 'Truck', width: 110, valueGetter: (v) => v || '—' },
+      { field: 'clientName', headerName: 'Client', width: 130, valueGetter: (v) => v || '—' },
+      { field: 'shipmentNumber', headerName: 'Shipment', width: 150, valueGetter: (_v, r) => shipmentRef(r) },
+      { field: 'route', headerName: 'Route', flex: 1, minWidth: 180, valueGetter: (_v, r) => [r.loadingPoint, r.offloadingPoint].filter(Boolean).join(' → ') || '—' },
+      { field: 'containerSize', headerName: 'Size', width: 80 },
+      {
+        field: 'offloadState',
+        headerName: 'Offload',
+        width: 130,
+        valueGetter: (_v, r) => (r.hasOffloading || r.status === 'OFFLOADED' ? 'done' : r.awaitingOffload ? 'pending' : '—'),
+        renderCell: ({ value }) => {
+          if (value === 'done') return <Chip size="small" color="success" label="Offloaded" />;
+          if (value === 'pending') return <Chip size="small" color="warning" variant="outlined" label="Not yet" />;
+          return '—';
+        },
+      },
+      { field: 'status', headerName: 'Status', width: 120, renderCell: ({ value }) => <CargoStatusChip status={value} /> },
+      { field: 'allocationDate', headerName: 'Allocated', width: 150, valueGetter: (v) => fmtDate(v) },
+    ];
+    if (driverStage === 'loading') {
+      return base.filter((c) => !['offloadState'].includes(c.field));
+    }
+    return base;
+  }, [driverStage]);
 
   return (
     <Box>

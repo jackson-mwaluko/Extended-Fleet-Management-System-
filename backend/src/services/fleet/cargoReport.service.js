@@ -107,7 +107,7 @@ export async function buildLoadingReport(companyWhere, query = {}) {
       ...companyWhere,
       tripKind: CARGO_KIND,
       deletedAt: null,
-      status: { in: ['LOADED', 'IN_TRANSIT', 'OFFLOADED', 'CLOSED'] },
+      status: { in: ['LOADED', 'IN_TRANSIT', 'ARRIVED', 'OFFLOADED', 'CLOSED'] },
       ...(query.status ? { AND: [{ status: query.status }] } : {}),
       ...(query.shipmentNumber ? { shipmentNumber: { contains: query.shipmentNumber, mode: 'insensitive' } } : {}),
       ...(['true', 'false'].includes(query.reviewRequired) ? { reviewRequired: query.reviewRequired === 'true' } : {}),

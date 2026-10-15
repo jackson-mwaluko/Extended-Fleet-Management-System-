@@ -9,7 +9,7 @@ import { REPORT_BUILDERS } from '../../services/fleet/cargoReport.service.js';
 
 async function exportContext(req) {
   const companyId = await resolveFleetCompanyId(req, { required: true });
-  const scope = fleetScopeWhere(req.user, req.actingCompanyId);
+  const scope = await fleetScopeWhere(req.user, req.actingCompanyId);
   const companyWhere = scope.companyId ? scope : { companyId };
   const loaded = await loadBrand(companyId);
   return {

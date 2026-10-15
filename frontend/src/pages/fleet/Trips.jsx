@@ -26,14 +26,26 @@ import { pretty, TRIP_STATUSES } from './_shared.js';
 import { pageSx } from './_ui.jsx';
 import { Deck, Glass, Hero, StatusPill } from '../../components/dashboard/commandUi.jsx';
 import TripRouteOverview from './TripRouteOverview.jsx';
+import CargoMasterSelect from './cargo/CargoMasterSelect.jsx';
+import { requireCompanyId } from './cargo/_shared.js';
 
 const btnSx = { borderRadius: 2, textTransform: 'none', fontWeight: 700 };
+
+const TRIP_SCHEDULE_FIELDS = [
+  { key: 'allocationDate', label: 'Allocation date' },
+  { key: 'expectedLoadingAt', label: 'Loading date' },
+  { key: 'expectedDeparture', label: 'Dispatch date' },
+  { key: 'expectedBorderArrival', label: 'Border arrival' },
+  { key: 'expectedBorderExit', label: 'Border exit' },
+  { key: 'expectedOffloadingAt', label: 'Offloading date' },
+  { key: 'expectedArrival', label: 'Final arrival' },
+];
 const heroGradient = (t) => `linear-gradient(125deg, ${t.palette.primary.main}, ${t.palette.primary.dark} 55%, ${t.palette.secondary.main})`;
 
 const emptyForm = {
   clientId: '', routeId: '', origin: '', destination: '', vehicleId: '', trailerId: '', driverId: '',
-  coordinatorId: '', standardDistanceKm: '', fuelAllocationLitres: '', mileageAllowance: '', returnMileageAllowance: '',
-  expectedDeparture: '', expectedLoadingAt: '', expectedBorderArrival: '', expectedBorderExit: '', expectedOffloadingAt: '', expectedArrival: '',
+  coordinatorId: '',
+  allocationDate: '', expectedDeparture: '', expectedLoadingAt: '', expectedBorderArrival: '', expectedBorderExit: '', expectedOffloadingAt: '', expectedArrival: '',
   cargoCategory: '', cargoDescription: '',
 };
 
@@ -87,8 +99,6 @@ export default function Trips() {
           driverId: form.driverId || undefined,
           routeId: form.routeId || undefined,
           expectedArrival: form.expectedArrival ? new Date(form.expectedArrival).toISOString() : undefined,
-          fuelAllocationLitres: form.fuelAllocationLitres || undefined,
-          standardDistanceKm: form.standardDistanceKm || undefined,
         }, { _silent: true });
         if (!cancelled) setComplianceGate(r.data?.data || null);
       } catch (e) {
@@ -96,7 +106,7 @@ export default function Trips() {
       } finally { if (!cancelled) setComplianceGateLoading(false); }
     }, 250);
     return () => { cancelled = true; clearTimeout(timer); };
-  }, [dialog, form.vehicleId, form.trailerId, form.driverId, form.routeId, form.expectedArrival, form.fuelAllocationLitres, form.standardDistanceKm]);
+  }, [dialog, form.vehicleId, form.trailerId, form.driverId, form.routeId, form.expectedArrival]);
 
 
   const openCreate = async () => {
@@ -124,6 +134,18 @@ export default function Trips() {
     } finally { setLookupLoading(false); }
   };
 
+  const createClient = async (name) => {
+    const companyId = requireCompanyId();
+    const { data } = await api.post('/fleet/cargo/clients', { companyId, name }, { _silent: true });
+    setLookups((prev) => ({
+      ...prev,
+      clients: [...prev.clients, data.data].sort((a, b) => a.name.localeCompare(b.name)),
+    }));
+    setForm((f) => ({ ...f, clientId: data.data.id }));
+    toast.success(`Client ${data.data.name} added`);
+    return data.data;
+  };
+
   const selectVehicle = (vehicleId) => {
     const truck = lookups.vehicles.find((item) => item.id === vehicleId);
     setForm((current) => ({
@@ -142,18 +164,22 @@ export default function Trips() {
     if (complianceGate && !complianceGate.eligible) return toast.error(complianceGate.blockers?.[0]?.reason || 'This truck/trailer is not operationally ready');
     setSaving(true);
     try {
+      const toIso = (v) => (v ? new Date(v).toISOString() : undefined);
       const payload = {
-        ...form,
-        standardDistanceKm: form.standardDistanceKm ? Number(form.standardDistanceKm) : undefined,
-        fuelAllocationLitres: form.fuelAllocationLitres ? Number(form.fuelAllocationLitres) : undefined,
-        mileageAllowance: form.mileageAllowance ? Number(form.mileageAllowance) : undefined,
-        returnMileageAllowance: form.returnMileageAllowance ? Number(form.returnMileageAllowance) : undefined,
-        expectedDeparture: form.expectedDeparture ? new Date(form.expectedDeparture).toISOString() : undefined,
-        expectedLoadingAt: form.expectedLoadingAt ? new Date(form.expectedLoadingAt).toISOString() : undefined,
-        expectedBorderArrival: form.expectedBorderArrival ? new Date(form.expectedBorderArrival).toISOString() : undefined,
-        expectedBorderExit: form.expectedBorderExit ? new Date(form.expectedBorderExit).toISOString() : undefined,
-        expectedOffloadingAt: form.expectedOffloadingAt ? new Date(form.expectedOffloadingAt).toISOString() : undefined,
-        expectedArrival: form.expectedArrival ? new Date(form.expectedArrival).toISOString() : undefined,
+        clientId: form.clientId,
+        routeId: form.routeId || undefined,
+        origin: form.origin || undefined,
+        destination: form.destination || undefined,
+        vehicleId: form.vehicleId,
+        cargoCategory: form.cargoCategory || undefined,
+        cargoDescription: form.cargoDescription || undefined,
+        allocationDate: toIso(form.allocationDate),
+        expectedLoadingAt: toIso(form.expectedLoadingAt),
+        expectedDeparture: toIso(form.expectedDeparture),
+        expectedBorderArrival: toIso(form.expectedBorderArrival),
+        expectedBorderExit: toIso(form.expectedBorderExit),
+        expectedOffloadingAt: toIso(form.expectedOffloadingAt),
+        expectedArrival: toIso(form.expectedArrival),
       };
       const { data } = await api.post('/fleet/trips', payload, { _silent: true });
       toast.success(`Trip ${data.data.number} created with ${selectedVehicle.registrationNumber}`);
@@ -221,7 +247,7 @@ export default function Trips() {
         compact
         kicker="Fleet"
         title="Trips"
-        lede={quiet ? 'No trucks are out on an active trip.' : 'Live truck movements, clients, allocated fuel and journey stops, organised by route.'}
+        lede={quiet ? 'No active trips.' : 'Movements by route, truck, and client.'}
         status={<StatusPill label={quiet ? 'All clear' : 'Needs a look'} tone={quiet ? 'success' : 'warning'} pulse={!quiet} />}
         refreshing={loading}
         onRefresh={load}
@@ -238,6 +264,8 @@ export default function Trips() {
                 importUrl="/fleet/import/trips"
                 helpLines={[
                   'Use the truck registration number as the key.',
+                  'Client names are added automatically when missing (one register entry per name).',
+                  'For historical cargo loads (loading workbook template), use Fleet → Cargo → Historical Import instead.',
                   'Driver and trailer come from the truck setup; TC follows current operational responsibility, including accepted handovers.',
                   'Trucks still on an unfinished trip are skipped with a clear error.',
                 ]}
@@ -251,9 +279,9 @@ export default function Trips() {
 
       <Glass sx={{ mb: 1.5, px: { xs: 1.5, sm: 2 }, py: 1.6 }}>
         <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.25}>
-          <TextField size="small" placeholder="Search routes, trucks or clients" value={searchInput} onChange={(e) => setSearchInput(e.target.value)} sx={{ flex: 1, '& .MuiOutlinedInput-root': { borderRadius: 999 } }} />
-          <TextField select size="small" label="Trip status" value={status} onChange={(e) => setStatus(e.target.value)} sx={{ minWidth: 200, '& .MuiOutlinedInput-root': { borderRadius: 999 } }}>
-            <MenuItem value="">All active trips</MenuItem>
+          <TextField size="small" placeholder="Search truck, client, route" value={searchInput} onChange={(e) => setSearchInput(e.target.value)} sx={{ flex: 1, '& .MuiOutlinedInput-root': { borderRadius: 999 } }} />
+          <TextField select size="small" label="Status" value={status} onChange={(e) => setStatus(e.target.value)} sx={{ minWidth: 180, '& .MuiOutlinedInput-root': { borderRadius: 999 } }}>
+            <MenuItem value="">All active</MenuItem>
             {[...new Set([...TRIP_STATUSES, 'ALLOCATED', 'OFFLOADED'])].filter((s) => !['COMPLETED', 'CLOSED', 'CANCELLED'].includes(s)).map((s) => <MenuItem key={s} value={s}>{pretty(s)}</MenuItem>)}
           </TextField>
         </Stack>
@@ -263,12 +291,12 @@ export default function Trips() {
 
       {/* Create trip */}
       <Dialog open={dialog} onClose={() => !saving && setDialog(false)} maxWidth="md" fullWidth PaperProps={{ sx: { borderRadius: 4, backgroundImage: 'none' } }}>
-        <DialogTitle sx={{ fontWeight: 900 }}>Create a new trip</DialogTitle>
-        <DialogContent dividers>
-          <Stack spacing={2.2}>
+        <DialogTitle sx={{ fontWeight: 900, pb: 1 }}>New trip</DialogTitle>
+        <DialogContent dividers sx={{ pt: 1.5 }}>
+          <Stack spacing={2}>
             {lookups.excludedActiveCount > 0 && (
-              <Alert severity="info" icon={<RouteIcon />} sx={{ borderRadius: 3 }}>
-                {lookups.excludedActiveCount} truck{lookups.excludedActiveCount === 1 ? ' is' : 's are'} currently on unfinished trips and {lookups.excludedActiveCount === 1 ? 'has' : 'have'} been removed from this dispatch list.
+              <Alert severity="info" icon={<RouteIcon />} sx={{ borderRadius: 2 }}>
+                {lookups.excludedActiveCount} truck{lookups.excludedActiveCount === 1 ? '' : 's'} hidden — open trip still active.
               </Alert>
             )}
 
@@ -315,32 +343,67 @@ export default function Trips() {
             </Card>}
 
             <Divider />
-            <Grid container spacing={2}>
-              <Grid item xs={12} sm={6}><TextField select required fullWidth size="small" label="Client" value={form.clientId} onChange={(e) => setForm((f) => ({ ...f, clientId: e.target.value }))} helperText="Every trip must belong to a client.">{lookups.clients.map((client) => <MenuItem key={client.id} value={client.id}>{client.name}{client.code ? ` · ${client.code}` : ''}</MenuItem>)}</TextField></Grid>
-              {lookups.clients.length === 0 && <Grid item xs={12}><Alert severity="warning" action={<Button color="inherit" size="small" href="/fleet/clients">Add a client</Button>}>No clients are registered yet. Add one before creating a trip.</Alert></Grid>}
-              <Grid item xs={12} sm={6}><TextField select fullWidth size="small" label="Configured route" value={form.routeId} onChange={(e) => {
-                const routeId = e.target.value;
-                const route = lookups.routes.find((item) => item.id === routeId);
-                const plannedFuel = (route?.refuelPoints || []).reduce((sum, point) => sum + Number(point.expectedLitres || 0), 0);
-                const distance = route?.distanceKm == null ? '' : Number(route.distanceKm);
-                const mileage = route?.mileageRate && distance ? Number(route.mileageRate) * Number(distance) : '';
-                setForm((f) => ({ ...f, routeId, origin: route?.origin || f.origin, destination: route?.destination || f.destination, standardDistanceKm: distance || f.standardDistanceKm, fuelAllocationLitres: plannedFuel || f.fuelAllocationLitres, mileageAllowance: mileage || f.mileageAllowance }));
-              }}><MenuItem value="">Custom route</MenuItem>{lookups.routes.map((route) => <MenuItem key={route.id} value={route.id}>{route.name} · {route.origin || '—'} → {route.destination || '—'}{route.distanceKm ? ` · ${Number(route.distanceKm).toLocaleString()} km` : ''}</MenuItem>)}</TextField></Grid>
+            <Typography variant="subtitle2" fontWeight={800} color="text.secondary">Client & route</Typography>
+            <Grid container spacing={1.5}>
+              <Grid item xs={12} sm={6}>
+                <CargoMasterSelect
+                  label="Client"
+                  required
+                  options={lookups.clients}
+                  value={form.clientId}
+                  onChange={(id) => setForm((f) => ({ ...f, clientId: id }))}
+                  canCreate={can('fleet.trip.create')}
+                  onCreate={createClient}
+                  getOptionSecondary={(c) => c.code || ''}
+                  searchFields={['code']}
+                />
+              </Grid>
+              <Grid item xs={12} sm={6}>
+                <TextField select fullWidth size="small" label="Route" value={form.routeId} onChange={(e) => {
+                  const routeId = e.target.value;
+                  const route = lookups.routes.find((item) => item.id === routeId);
+                  setForm((f) => ({
+                    ...f,
+                    routeId,
+                    origin: route?.origin || f.origin,
+                    destination: route?.destination || f.destination,
+                  }));
+                }}
+                >
+                  <MenuItem value="">Custom</MenuItem>
+                  {lookups.routes.map((route) => (
+                    <MenuItem key={route.id} value={route.id}>
+                      {route.name} · {route.origin || '—'} → {route.destination || '—'}
+                    </MenuItem>
+                  ))}
+                </TextField>
+              </Grid>
               <Grid item xs={12} sm={6}><TextField fullWidth size="small" label="Origin" value={form.origin} onChange={(e) => setForm((f) => ({ ...f, origin: e.target.value }))} /></Grid>
               <Grid item xs={12} sm={6}><TextField fullWidth size="small" label="Destination" value={form.destination} onChange={(e) => setForm((f) => ({ ...f, destination: e.target.value }))} /></Grid>
-              <Grid item xs={12} sm={4}><TextField fullWidth size="small" type="number" label="Trip distance (km)" value={form.standardDistanceKm} onChange={(e) => setForm((f) => ({ ...f, standardDistanceKm: e.target.value }))} /></Grid>
-              <Grid item xs={12} sm={4}><TextField fullWidth size="small" type="number" label="Fuel allocation (L)" value={form.fuelAllocationLitres} onChange={(e) => setForm((f) => ({ ...f, fuelAllocationLitres: e.target.value }))} /></Grid>
-              <Grid item xs={12} sm={4}><TextField fullWidth size="small" type="number" label="Mileage money allocated (TZS)" value={form.mileageAllowance} onChange={(e) => setForm((f) => ({ ...f, mileageAllowance: e.target.value }))} /></Grid>
-              <Grid item xs={12} sm={4}><TextField fullWidth size="small" type="number" label="Return mileage (TZS)" value={form.returnMileageAllowance} onChange={(e) => setForm((f) => ({ ...f, returnMileageAllowance: e.target.value }))} /></Grid>
-              <Grid item xs={12} sm={4}><TextField fullWidth size="small" label="Cargo type" value={form.cargoCategory} onChange={(e) => setForm((f) => ({ ...f, cargoCategory: e.target.value }))} /></Grid>
-              <Grid item xs={12}><TextField fullWidth size="small" label="Cargo description" value={form.cargoDescription} onChange={(e) => setForm((f) => ({ ...f, cargoDescription: e.target.value }))} /></Grid>
-              <Grid item xs={12} sm={6}><TextField fullWidth size="small" type="datetime-local" label="Expected dispatch" InputLabelProps={{ shrink: true }} value={form.expectedDeparture} onChange={(e) => setForm((f) => ({ ...f, expectedDeparture: e.target.value }))} /></Grid>
-              <Grid item xs={12} sm={6}><TextField fullWidth size="small" type="datetime-local" label="Expected loading" InputLabelProps={{ shrink: true }} value={form.expectedLoadingAt} onChange={(e) => setForm((f) => ({ ...f, expectedLoadingAt: e.target.value }))} /></Grid>
-              <Grid item xs={12} sm={6}><TextField fullWidth size="small" type="datetime-local" label="Expected border arrival" InputLabelProps={{ shrink: true }} value={form.expectedBorderArrival} onChange={(e) => setForm((f) => ({ ...f, expectedBorderArrival: e.target.value }))} /></Grid>
-              <Grid item xs={12} sm={6}><TextField fullWidth size="small" type="datetime-local" label="Expected border exit" InputLabelProps={{ shrink: true }} value={form.expectedBorderExit} onChange={(e) => setForm((f) => ({ ...f, expectedBorderExit: e.target.value }))} /></Grid>
-              <Grid item xs={12} sm={6}><TextField fullWidth size="small" type="datetime-local" label="Expected offloading" InputLabelProps={{ shrink: true }} value={form.expectedOffloadingAt} onChange={(e) => setForm((f) => ({ ...f, expectedOffloadingAt: e.target.value }))} /></Grid>
-              <Grid item xs={12} sm={6}><TextField fullWidth size="small" type="datetime-local" label="Expected final arrival" InputLabelProps={{ shrink: true }} value={form.expectedArrival} onChange={(e) => setForm((f) => ({ ...f, expectedArrival: e.target.value }))} /></Grid>
+              <Grid item xs={12} sm={6}><TextField fullWidth size="small" label="Cargo type" value={form.cargoCategory} onChange={(e) => setForm((f) => ({ ...f, cargoCategory: e.target.value }))} /></Grid>
+              <Grid item xs={12} sm={6}><TextField fullWidth size="small" label="Cargo description" value={form.cargoDescription} onChange={(e) => setForm((f) => ({ ...f, cargoDescription: e.target.value }))} /></Grid>
             </Grid>
+
+            <Typography variant="subtitle2" fontWeight={800} color="text.secondary" sx={{ pt: 0.5 }}>Schedule</Typography>
+            <Card variant="outlined" sx={{ borderRadius: 2.5, bgcolor: (t) => alpha(t.palette.text.primary, 0.02) }}>
+              <CardContent sx={{ py: 1.5, '&:last-child': { pb: 1.5 } }}>
+                <Grid container spacing={1.5}>
+                  {TRIP_SCHEDULE_FIELDS.map(({ key, label }) => (
+                    <Grid item xs={12} sm={6} key={key}>
+                      <TextField
+                        fullWidth
+                        size="small"
+                        type="datetime-local"
+                        label={label}
+                        InputLabelProps={{ shrink: true }}
+                        value={form[key]}
+                        onChange={(e) => setForm((f) => ({ ...f, [key]: e.target.value }))}
+                      />
+                    </Grid>
+                  ))}
+                </Grid>
+              </CardContent>
+            </Card>
           </Stack>
         </DialogContent>
         <DialogActions sx={{ px: 3, py: 2 }}><Button onClick={() => setDialog(false)} sx={btnSx}>Cancel</Button><Button variant="contained" disableElevation disabled={saving || !form.clientId || complianceGateLoading || !selectedVehicle?.ready || complianceGate?.eligible === false} onClick={save} sx={{ borderRadius: 3, textTransform: 'none', fontWeight: 800 }}>{saving ? 'Creating…' : 'Create trip'}</Button></DialogActions>

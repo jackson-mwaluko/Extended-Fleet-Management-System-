@@ -1,8 +1,21 @@
 import { useEffect, useMemo, useState } from 'react';
 import {
   Alert, Box, Button, Dialog, DialogActions, DialogContent, DialogTitle,
-  Divider, Grid, Stack, TextField, MenuItem, Typography,
+  IconButton, ListItemIcon, ListItemText, Menu, Select, Stack, TextField, MenuItem, Typography,
 } from '@mui/material';
+import { alpha, useTheme } from '@mui/material/styles';
+import CloseIcon from '@mui/icons-material/CloseRounded';
+import MoreIcon from '@mui/icons-material/MoreHorizRounded';
+import LocalShippingIcon from '@mui/icons-material/LocalShippingOutlined';
+import PersonIcon from '@mui/icons-material/PersonOutlineRounded';
+import InventoryIcon from '@mui/icons-material/Inventory2Outlined';
+import ScheduleIcon from '@mui/icons-material/ScheduleOutlined';
+import PlaceIcon from '@mui/icons-material/PlaceOutlined';
+import FlagIcon from '@mui/icons-material/FlagOutlined';
+import EditIcon from '@mui/icons-material/EditOutlined';
+import TimerIcon from '@mui/icons-material/TimerOutlined';
+import UploadIcon from '@mui/icons-material/UploadFileOutlined';
+import BlockIcon from '@mui/icons-material/BlockOutlined';
 import { api } from '../../../api/client.js';
 import { useToast } from '../../../context/ToastContext.jsx';
 import { useFleetPermissions } from '../../../utils/fleetPermissions.js';
@@ -10,51 +23,141 @@ import ReasonDialog from '../../../components/common/ReasonDialog.jsx';
 import CargoStatusChip from './CargoStatusChip.jsx';
 import CargoMasterSelect from './CargoMasterSelect.jsx';
 import {
-  fmtDate, fmtDateInput, money, pretty, formatDirection, formatDays, normalizeMasterText,
+  fmtDate, fmtDateInput, money, pretty, formatDirection, formatDays, normalizeMasterText, cargoStatusColor, CARGO_STATUS_LABELS,
 } from './_shared.js';
+
+const STATUS_LABELS = CARGO_STATUS_LABELS;
+
+const ACTION_TITLES = {
+  load: 'Record loading', transit: 'Start transit', arrive: 'Mark as awaiting offload', offload: 'Record offloading', detention: 'Detention',
+  close: 'Close shipment', pod: 'Upload POD', patch: 'Edit details',
+};
 
 function DetailRow({ label, value }) {
   return (
-    <Box>
-      <Typography variant="caption" color="text.secondary" fontWeight={700}>{label}</Typography>
-      <Typography variant="body2" fontWeight={650}>{value ?? '—'}</Typography>
+    <Box sx={{ minWidth: 0 }}>
+      <Typography sx={{ fontSize: 11.5, color: 'text.secondary', fontWeight: 600 }}>{label}</Typography>
+      <Typography sx={{ fontSize: 13.5, fontWeight: 650, overflowWrap: 'anywhere' }}>{value == null || value === '' ? '—' : value}</Typography>
     </Box>
   );
 }
 
+function Section({ icon: Icon, title, children }) {
+  return (
+    <Box sx={{ p: 1.5, borderRadius: '12px', border: '1px solid', borderColor: 'divider' }}>
+      <Stack direction="row" spacing={0.75} alignItems="center" sx={{ mb: 1.25, color: 'text.secondary' }}>
+        <Icon sx={{ fontSize: 17 }} />
+        <Typography sx={{ fontSize: 11.5, fontWeight: 700, letterSpacing: '0.06em', textTransform: 'uppercase' }}>{title}</Typography>
+      </Stack>
+      <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr 1fr', sm: 'repeat(3, minmax(0, 1fr))' }, gap: 1.5 }}>
+        {children}
+      </Box>
+    </Box>
+  );
+}
+
+function RouteEnd({ icon: Icon, label, place, when, tone }) {
+  return (
+    <Stack direction="row" spacing={1} alignItems="center" sx={{ minWidth: 0, flex: 1 }}>
+      <Box sx={{ width: 32, height: 32, borderRadius: '10px', display: 'grid', placeItems: 'center', flexShrink: 0, color: `${tone}.main`, bgcolor: (t) => alpha(t.palette[tone].main, 0.12) }}>
+        <Icon sx={{ fontSize: 18 }} />
+      </Box>
+      <Box sx={{ minWidth: 0 }}>
+        <Typography sx={{ fontSize: 11.5, color: 'text.secondary', fontWeight: 600 }}>{label}</Typography>
+        <Typography sx={{ fontSize: 14, fontWeight: 750 }} noWrap>{place}</Typography>
+        <Typography sx={{ fontSize: 11.5, color: 'text.secondary' }} noWrap>{when}</Typography>
+      </Box>
+    </Stack>
+  );
+}
+
+function RouteStrip({ trip, loadingRec, offloadRec }) {
+  const loadedAt = loadingRec?.loadedAt || trip.durations?.loadingDate;
+  const offloadedAt = offloadRec?.offloadedDate || trip.durations?.offloadedDate;
+  return (
+    <Stack direction="row" alignItems="center" spacing={1.5} sx={{ p: 1.5, borderRadius: '12px', bgcolor: (t) => alpha(t.palette.primary.main, 0.05) }}>
+      <RouteEnd icon={PlaceIcon} tone="warning" label="Loading point" place={trip.loadingLocation?.name || trip.loadingPoint || '—'} when={loadedAt ? `Loaded ${fmtDate(loadedAt)}` : 'Not loaded yet'} />
+      <Box sx={{ flex: '0 0 48px', height: 2, borderRadius: 1, bgcolor: 'divider', display: { xs: 'none', sm: 'block' } }} />
+      <RouteEnd icon={FlagIcon} tone="success" label="Destination" place={trip.destinationLocation?.name || trip.offloadingPoint || '—'} when={offloadedAt ? `Offloaded ${fmtDate(offloadedAt)}` : 'Not delivered yet'} />
+    </Stack>
+  );
+}
+
+function KeyFigures({ items }) {
+  return (
+    <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr 1fr', sm: `repeat(${items.length}, minmax(0, 1fr))` }, border: '1px solid', borderColor: 'divider', borderRadius: '12px', overflow: 'hidden' }}>
+      {items.map((it, i) => (
+        <Box key={it.label} sx={{ px: 1.5, py: 1.1, borderLeft: { xs: 0, sm: i ? '1px solid' : 0 }, borderColor: 'divider' }}>
+          <Typography sx={{ fontSize: 11.5, color: 'text.secondary', fontWeight: 600 }} noWrap>{it.label}</Typography>
+          <Typography sx={{ fontSize: 15, fontWeight: 750, fontVariantNumeric: 'tabular-nums' }} noWrap>{it.value ?? '—'}</Typography>
+        </Box>
+      ))}
+    </Box>
+  );
+}
+
+/** Compact summary shown above the offloading form. */
 function ReadOnlyShipmentPanel({ trip, loadingRec, offloadRec }) {
   if (!trip) return null;
-  const durations = trip.durations || {};
   return (
-    <Box sx={{ p: 2, borderRadius: 2, bgcolor: 'action.hover' }}>
-      <Typography variant="subtitle2" fontWeight={800} sx={{ mb: 1.5 }}>Shipment information (read-only)</Typography>
-      <Grid container spacing={2}>
-        <Grid item xs={6} sm={4}><DetailRow label="Shipment" value={trip.shipmentNumber || trip.number} /></Grid>
-        <Grid item xs={6} sm={4}><DetailRow label="Project" value={trip.projectNumber} /></Grid>
-        <Grid item xs={6} sm={4}><DetailRow label="Direction" value={formatDirection(trip.direction)} /></Grid>
-        <Grid item xs={6} sm={4}><DetailRow label="Allocation date" value={fmtDate(trip.allocationDate)} /></Grid>
-        <Grid item xs={6} sm={4}><DetailRow label="Loading date" value={fmtDate(loadingRec?.loadedAt)} /></Grid>
-        <Grid item xs={6} sm={4}><DetailRow label="Transit start" value={fmtDate(trip.inTransitAt)} /></Grid>
-        <Grid item xs={6} sm={4}><DetailRow label="Truck" value={trip.vehicle?.registrationNumber} /></Grid>
-        <Grid item xs={6} sm={4}><DetailRow label="Trailer" value={trip.trailer?.registrationNumber} /></Grid>
-        <Grid item xs={6} sm={4}><DetailRow label="Driver" value={trip.driver?.displayName} /></Grid>
-        <Grid item xs={6} sm={4}><DetailRow label="Driver licence" value={[trip.driver?.licenceNumber, trip.driver?.licenceClass].filter(Boolean).join(' · ') || '—'} /></Grid>
-        <Grid item xs={6} sm={4}><DetailRow label="Driver status" value={trip.driver?.opStatus} /></Grid>
-        <Grid item xs={6} sm={4}><DetailRow label="Client" value={trip.client?.name} /></Grid>
-        <Grid item xs={6} sm={4}><DetailRow label="Cargo" value={trip.cargoType?.name} /></Grid>
-        <Grid item xs={6} sm={4}><DetailRow label="Loading point" value={trip.loadingLocation?.name || trip.loadingPoint} /></Grid>
-        <Grid item xs={6} sm={4}><DetailRow label="Planned destination" value={trip.destinationLocation?.name || trip.offloadingPoint} /></Grid>
-        <Grid item xs={6} sm={4}><DetailRow label="Container" value={`${trip.containerSize || '—'}${trip.containerNumber ? ` · ${trip.containerNumber}` : ''}`} /></Grid>
-        <Grid item xs={6} sm={4}><DetailRow label="Loaded tonnage" value={loadingRec?.actualTonnage ?? trip.loadedTonnes ?? '—'} /></Grid>
-        <Grid item xs={6} sm={4}><DetailRow label="Rate" value={trip.rate != null ? money(trip.rate, trip.currency || 'USD') : '—'} /></Grid>
-        <Grid item xs={6} sm={4}><DetailRow label="Expected revenue" value={money(loadingRec?.expectedRevenue ?? trip.expectedRevenue, trip.currency || 'USD')} /></Grid>
-        <Grid item xs={6} sm={4}><DetailRow label="Sub-contractor" value={trip.subContractor} /></Grid>
-        {loadingRec?.remarks && <Grid item xs={12}><DetailRow label="Loading remarks" value={loadingRec.remarks} /></Grid>}
-        {durations.waitingForLoadingDays != null && (
-          <Grid item xs={6} sm={4}><DetailRow label="Allocation → loading" value={formatDays(durations.waitingForLoadingDays)} /></Grid>
-        )}
-      </Grid>
-    </Box>
+    <Stack spacing={1.25}>
+      <RouteStrip trip={trip} loadingRec={loadingRec} offloadRec={offloadRec} />
+      <KeyFigures items={[
+        { label: 'Truck', value: trip.vehicle?.registrationNumber },
+        { label: 'Client', value: trip.client?.name },
+        { label: 'Container', value: trip.containerSize },
+        { label: 'Loaded (MT)', value: loadingRec?.actualTonnage ?? trip.loadedTonnes },
+      ]}
+      />
+    </Stack>
+  );
+}
+
+/** Status dropdown: shows the current status and the next steps the user may take. */
+function StatusDropdown({ trip, can, onPick }) {
+  const t = useTheme();
+  const color = cargoStatusColor(trip.status);
+  const main = color !== 'default' ? t.palette[color].main : t.palette.text.secondary;
+  const next = [];
+  if (trip.status === 'ALLOCATED' && can('fleet.cargo.loading.all')) next.push(['load', 'Loaded']);
+  if (trip.status === 'LOADED' && can('fleet.cargo.transit')) next.push(['transit', 'In transit']);
+  if (['LOADED', 'IN_TRANSIT'].includes(trip.status) && (can('fleet.cargo.transit') || can('fleet.cargo.offloading.all'))) next.push(['arrive', 'Awaiting offload']);
+  if (['LOADED', 'IN_TRANSIT', 'ARRIVED'].includes(trip.status) && can('fleet.cargo.offloading.all')) next.push(['offload', 'Offloaded']);
+  if (trip.status === 'OFFLOADED' && can('fleet.cargo.close')) next.push(['close', 'Closed']);
+  if (!next.length) return <CargoStatusChip status={trip.status} />;
+  return (
+    <Select
+      size="small"
+      value="current"
+      onChange={(e) => { if (e.target.value !== 'current') onPick(e.target.value); }}
+      inputProps={{ 'aria-label': 'Change status' }}
+      sx={{
+        height: 34, fontSize: 13, fontWeight: 700, color: main, bgcolor: alpha(main, 0.1), borderRadius: '10px',
+        '& .MuiOutlinedInput-notchedOutline': { border: 0 }, '& .MuiSelect-icon': { color: main },
+      }}
+    >
+      <MenuItem value="current" sx={{ fontSize: 13, fontWeight: 700 }}>{STATUS_LABELS[trip.status] || pretty(trip.status)}</MenuItem>
+      {next.map(([value, label]) => <MenuItem key={value} value={value} sx={{ fontSize: 13 }}>Mark as {label}…</MenuItem>)}
+    </Select>
+  );
+}
+
+function MoreActions({ items }) {
+  const [anchor, setAnchor] = useState(null);
+  const visible = items.filter((i) => i.show);
+  if (!visible.length) return <span />;
+  return (
+    <>
+      <Button startIcon={<MoreIcon />} onClick={(e) => setAnchor(e.currentTarget)} sx={{ textTransform: 'none', fontWeight: 700, color: 'text.secondary' }}>More actions</Button>
+      <Menu anchorEl={anchor} open={!!anchor} onClose={() => setAnchor(null)} anchorOrigin={{ vertical: 'top', horizontal: 'left' }} transformOrigin={{ vertical: 'bottom', horizontal: 'left' }}>
+        {visible.map(({ key, label, icon: Icon, danger, run }) => (
+          <MenuItem key={key} onClick={() => { setAnchor(null); run(); }} sx={{ color: danger ? 'error.main' : undefined }}>
+            <ListItemIcon sx={{ color: 'inherit' }}><Icon fontSize="small" /></ListItemIcon>
+            <ListItemText primaryTypographyProps={{ fontSize: 13.5, fontWeight: 600 }}>{label}</ListItemText>
+          </MenuItem>
+        ))}
+      </Menu>
+    </>
   );
 }
 
@@ -93,7 +196,7 @@ export default function CargoShipmentDetail({
 
   useEffect(() => {
     if (trip && defaultAction && open && !action) {
-      if (defaultAction === 'offload' && ['LOADED', 'IN_TRANSIT'].includes(trip.status)) openAction('offload');
+      if (defaultAction === 'offload' && ['LOADED', 'IN_TRANSIT', 'ARRIVED'].includes(trip.status)) openAction('offload');
     }
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [trip, defaultAction, open]);
@@ -146,6 +249,9 @@ export default function CargoShipmentDetail({
       } else if (action === 'transit') {
         await api.post(`/fleet/cargo/shipments/${trip.id}/start-transit`, { reason: form.reason || undefined }, { _silent: true });
         toast.success('Shipment in transit');
+      } else if (action === 'arrive') {
+        await api.post(`/fleet/cargo/shipments/${trip.id}/arrive`, { reason: form.reason || undefined }, { _silent: true });
+        toast.success('Shipment is awaiting offload');
       } else if (action === 'offload') {
         let podKey;
         if (podFile) {
@@ -219,67 +325,109 @@ export default function CargoShipmentDetail({
 
   return (
     <>
-      <Dialog open={open} onClose={() => !saving && onClose?.()} maxWidth="md" fullWidth PaperProps={{ sx: { borderRadius: 4, backgroundImage: 'none' } }}>
-        <DialogTitle sx={{ fontWeight: 900 }}>
-          {trip ? (trip.shipmentNumber || trip.number) : 'Shipment'}
-          {trip && <Box component="span" sx={{ ml: 1.5 }}><CargoStatusChip status={trip.status} /></Box>}
+      <Dialog open={open} onClose={() => !saving && onClose?.()} maxWidth="md" fullWidth PaperProps={{ sx: { borderRadius: '16px', backgroundImage: 'none' } }}>
+        <DialogTitle sx={{ px: 2.5, py: 1.75 }}>
+          <Stack direction="row" alignItems="center" spacing={1.5}>
+            <Box sx={{ width: 40, height: 40, borderRadius: '12px', display: 'grid', placeItems: 'center', flexShrink: 0, color: 'primary.main', bgcolor: (t) => alpha(t.palette.primary.main, 0.1) }}>
+              <LocalShippingIcon />
+            </Box>
+            <Box sx={{ minWidth: 0, flex: 1 }}>
+              <Typography sx={{ fontSize: 17, fontWeight: 800, lineHeight: 1.2 }} noWrap>
+                {trip ? (trip.shipmentNumber || trip.number) : 'Shipment'}
+              </Typography>
+              {trip && (
+                <Typography sx={{ fontSize: 12.5, color: 'text.secondary' }} noWrap>
+                  {[trip.vehicle?.registrationNumber, trip.client?.name, trip.driver?.displayName].filter(Boolean).join(' · ')}
+                </Typography>
+              )}
+            </Box>
+            {trip && (
+              <StatusDropdown
+                trip={trip}
+                can={can}
+                onPick={(next) => {
+                  if (['transit', 'arrive', 'close'].includes(next)) { setAction(next); setForm({ reason: '' }); } else openAction(next);
+                }}
+              />
+            )}
+            <IconButton aria-label="Close" onClick={onClose} disabled={saving} size="small"><CloseIcon /></IconButton>
+          </Stack>
         </DialogTitle>
-        <DialogContent dividers>
+        <DialogContent dividers sx={{ px: 2.5, py: 2 }}>
           {loading && !trip && <Typography color="text.secondary">Loading…</Typography>}
           {trip && (
-            <Stack spacing={2}>
-              {trip.reviewRequired && <Alert severity="warning">Review required: {trip.reviewReason || 'Variance threshold exceeded'}</Alert>}
-              <ReadOnlyShipmentPanel trip={trip} loadingRec={loadingRec} offloadRec={offloadRec} />
-
-              {trip.durations && (
-                <Grid container spacing={2}>
-                  {trip.durations.loadingToOffloadingDays != null && (
-                    <Grid item xs={6} sm={4}><DetailRow label="Loading → offloading" value={formatDays(trip.durations.loadingToOffloadingDays)} /></Grid>
-                  )}
-                  {trip.durations.transitDays != null && (
-                    <Grid item xs={6} sm={4}><DetailRow label="Transit duration" value={formatDays(trip.durations.transitDays)} /></Grid>
-                  )}
-                  <Grid item xs={6} sm={4}><DetailRow label="Actual revenue" value={money(trip.actualRevenue, trip.currency || 'USD')} /></Grid>
-                  <Grid item xs={6} sm={4}><DetailRow label="Delivered tonnage" value={offloadRec?.offloadedTonnes ?? trip.offloadedTonnes ?? '—'} /></Grid>
-                  <Grid item xs={6} sm={4}><DetailRow label="POD" value={pretty(trip.podStatus) || '—'} /></Grid>
-                </Grid>
+            <Stack spacing={1.5}>
+              {trip.reviewRequired && <Alert severity="warning" sx={{ borderRadius: '12px' }}>Review required: {trip.reviewReason || 'Variance threshold exceeded'}</Alert>}
+              <RouteStrip trip={trip} loadingRec={loadingRec} offloadRec={offloadRec} />
+              <KeyFigures items={[
+                { label: 'Loaded (MT)', value: loadingRec?.actualTonnage ?? trip.loadedTonnes },
+                { label: 'Delivered (MT)', value: offloadRec?.offloadedTonnes ?? trip.offloadedTonnes },
+                { label: 'Expected revenue', value: money(loadingRec?.expectedRevenue ?? trip.expectedRevenue, trip.currency || 'USD') },
+                { label: 'Actual revenue', value: money(trip.actualRevenue, trip.currency || 'USD') },
+                { label: 'POD', value: pretty(trip.podStatus) || '—' },
+              ]}
+              />
+              <Section icon={PersonIcon} title="Truck & driver">
+                <DetailRow label="Truck" value={trip.vehicle?.registrationNumber} />
+                <DetailRow label="Trailer" value={trip.trailer?.registrationNumber} />
+                <DetailRow label="Driver" value={trip.driver?.displayName} />
+                <DetailRow label="Driver licence" value={[trip.driver?.licenceNumber, trip.driver?.licenceClass].filter(Boolean).join(' · ')} />
+                <DetailRow label="Driver status" value={trip.driver?.opStatus ? pretty(trip.driver.opStatus) : null} />
+                <DetailRow label="Sub-contractor" value={trip.subContractor} />
+              </Section>
+              <Section icon={InventoryIcon} title="Cargo & billing">
+                <DetailRow label="Client" value={trip.client?.name} />
+                <DetailRow label="Cargo" value={trip.cargoType?.name} />
+                <DetailRow label="Container" value={`${trip.containerSize || '—'}${trip.containerNumber ? ` · ${trip.containerNumber}` : ''}`} />
+                <DetailRow label="Rate" value={trip.rate != null ? money(trip.rate, trip.currency || 'USD') : null} />
+                <DetailRow label="Project" value={trip.projectNumber} />
+                <DetailRow label="Direction" value={formatDirection(trip.direction)} />
+              </Section>
+              <Section icon={ScheduleIcon} title="Timeline">
+                <DetailRow label="Allocated" value={fmtDate(trip.allocationDate)} />
+                <DetailRow label="Loaded" value={fmtDate(loadingRec?.loadedAt)} />
+                <DetailRow label="Transit start" value={fmtDate(trip.inTransitAt)} />
+                <DetailRow label="Allocation → loading" value={formatDays(trip.durations?.waitingForLoadingDays)} />
+                <DetailRow label="Loading → offloading" value={formatDays(trip.durations?.loadingToOffloadingDays)} />
+                <DetailRow label="Transit duration" value={formatDays(trip.durations?.transitDays)} />
+              </Section>
+              {(loadingRec?.remarks || offloadRec?.remarks || trip.comment) && (
+                <Stack spacing={1} sx={{ p: 1.5, borderRadius: '12px', bgcolor: 'action.hover' }}>
+                  {loadingRec?.remarks && <DetailRow label="Loading remarks" value={loadingRec.remarks} />}
+                  {offloadRec?.remarks && <DetailRow label="Offloading remarks" value={offloadRec.remarks} />}
+                  {trip.comment && <DetailRow label="Comment" value={trip.comment} />}
+                </Stack>
               )}
-
               {trip.detention && (
-                <>
-                  <Divider />
-                  <Typography variant="subtitle2" fontWeight={800}>Detention</Typography>
-                  <Typography variant="body2">
-                    {trip.detention.detentionDays} days × {money(trip.detention.ratePerDay, trip.detention.currency)} = {money(trip.detention.amountAfterDiscount, trip.detention.currency)}
-                  </Typography>
-                </>
-              )}
-
-              {!cancelled && !closed && (
-                <>
-                  <Divider />
-                  <Stack direction="row" flexWrap="wrap" gap={1}>
-                    {trip.status === 'ALLOCATED' && can('fleet.cargo.loading.all') && <Button size="small" variant="contained" onClick={() => openAction('load')}>Record loading</Button>}
-                    {trip.status === 'LOADED' && can('fleet.cargo.transit') && <Button size="small" variant="contained" onClick={() => { setAction('transit'); setForm({ reason: '' }); }}>Start transit</Button>}
-                    {['LOADED', 'IN_TRANSIT'].includes(trip.status) && can('fleet.cargo.offloading.all') && <Button size="small" variant="contained" color="success" onClick={() => openAction('offload')}>Record offloading</Button>}
-                    {can('fleet.cargo.detention') && ['LOADED', 'IN_TRANSIT', 'OFFLOADED'].includes(trip.status) && <Button size="small" variant="outlined" onClick={() => openAction('detention')}>Detention</Button>}
-                    {trip.status === 'OFFLOADED' && can('fleet.cargo.close') && <Button size="small" variant="contained" onClick={() => { setAction('close'); setForm({ reason: '' }); }}>Close shipment</Button>}
-                    {['ALLOCATED', 'LOADED'].includes(trip.status) && can('fleet.cargo.cancel') && <Button size="small" color="error" onClick={() => setCancelAsk(true)}>Cancel</Button>}
-                    {can('fleet.cargo.pod') && trip.podStatus !== 'UPLOADED' && ['OFFLOADED', 'CLOSED'].includes(trip.status) && <Button size="small" variant="outlined" onClick={() => { setAction('pod'); setPodFile(null); }}>Upload POD</Button>}
-                    {(can('fleet.cargo.allocate') || (closed && can('fleet.cargo.edit.closed'))) && (
-                      <Button size="small" variant="text" onClick={() => openAction('patch')}>Edit details</Button>
-                    )}
-                  </Stack>
-                </>
+                <Alert severity="info" icon={<TimerIcon />} sx={{ borderRadius: '12px' }}>
+                  Detention: {trip.detention.detentionDays} days × {money(trip.detention.ratePerDay, trip.detention.currency)} = <strong>{money(trip.detention.amountAfterDiscount, trip.detention.currency)}</strong>
+                </Alert>
               )}
             </Stack>
           )}
         </DialogContent>
-        <DialogActions><Button onClick={onClose}>Close</Button></DialogActions>
+        <DialogActions sx={{ px: 2.5, py: 1.5, justifyContent: 'space-between' }}>
+          {trip && !cancelled ? (
+            <MoreActions
+              items={[
+                { key: 'patch', label: 'Edit details', icon: EditIcon, show: closed ? can('fleet.cargo.edit.closed') : can('fleet.cargo.allocate'), run: () => openAction('patch') },
+                { key: 'detention', label: 'Detention', icon: TimerIcon, show: !closed && can('fleet.cargo.detention') && ['LOADED', 'IN_TRANSIT', 'ARRIVED', 'OFFLOADED'].includes(trip.status), run: () => openAction('detention') },
+                { key: 'pod', label: 'Upload POD', icon: UploadIcon, show: can('fleet.cargo.pod') && trip.podStatus !== 'UPLOADED' && ['OFFLOADED', 'CLOSED'].includes(trip.status), run: () => { setAction('pod'); setPodFile(null); } },
+                { key: 'cancel', label: 'Cancel shipment', icon: BlockIcon, danger: true, show: ['ALLOCATED', 'LOADED'].includes(trip.status) && can('fleet.cargo.cancel'), run: () => setCancelAsk(true) },
+              ]}
+            />
+          ) : <span />}
+          <Stack direction="row" spacing={1}>
+            <Button onClick={onClose} sx={{ textTransform: 'none', fontWeight: 700 }}>Close</Button>
+            {trip?.status === 'ALLOCATED' && can('fleet.cargo.loading.all') && <Button variant="contained" disableElevation onClick={() => openAction('load')} sx={{ textTransform: 'none', fontWeight: 700, borderRadius: '10px' }}>Record loading</Button>}
+            {['LOADED', 'IN_TRANSIT', 'ARRIVED'].includes(trip?.status) && can('fleet.cargo.offloading.all') && <Button variant="contained" color="success" disableElevation onClick={() => openAction('offload')} sx={{ textTransform: 'none', fontWeight: 700, borderRadius: '10px' }}>Record offloading</Button>}
+            {trip?.status === 'OFFLOADED' && can('fleet.cargo.close') && <Button variant="contained" disableElevation onClick={() => { setAction('close'); setForm({ reason: '' }); }} sx={{ textTransform: 'none', fontWeight: 700, borderRadius: '10px' }}>Close shipment</Button>}
+          </Stack>
+        </DialogActions>
       </Dialog>
 
-      <Dialog open={!!action} onClose={() => !saving && setAction(null)} maxWidth="sm" fullWidth PaperProps={{ sx: { borderRadius: 3 } }}>
-        <DialogTitle sx={{ fontWeight: 850 }}>{pretty(action)}</DialogTitle>
+      <Dialog open={!!action} onClose={() => !saving && setAction(null)} maxWidth="sm" fullWidth PaperProps={{ sx: { borderRadius: '16px' } }}>
+        <DialogTitle sx={{ fontWeight: 800 }}>{ACTION_TITLES[action] || pretty(action)}</DialogTitle>
         <DialogContent dividers>
           <Stack spacing={2} sx={{ pt: 0.5 }}>
             {action === 'offload' && trip && <ReadOnlyShipmentPanel trip={trip} loadingRec={loadingRec} offloadRec={offloadRec} />}
@@ -292,7 +440,7 @@ export default function CargoShipmentDetail({
                 <TextField label="Remarks" value={form.remarks} onChange={(e) => setForm({ ...form, remarks: e.target.value })} fullWidth multiline rows={2} />
               </>
             )}
-            {action === 'transit' && <TextField label="Note (optional)" value={form.reason} onChange={(e) => setForm({ ...form, reason: e.target.value })} fullWidth multiline rows={2} />}
+            {['transit', 'arrive'].includes(action) && <TextField label="Note (optional)" value={form.reason} onChange={(e) => setForm({ ...form, reason: e.target.value })} fullWidth multiline rows={2} />}
             {action === 'offload' && (
               <>
                 <Typography variant="subtitle2" fontWeight={800}>Delivery information</Typography>

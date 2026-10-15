@@ -17,17 +17,18 @@ export default function RelatedPages() {
 
   return (
     <Box
+      component="nav"
       aria-label="Related pages"
       sx={{
-        display: 'flex', alignItems: 'center', alignContent: 'flex-start', flexWrap: 'wrap',
-        columnGap: 0.75, rowGap: 1.25, mb: 2, width: '100%', minWidth: 0,
-        height: 'auto', minHeight: 44, py: 0.75, overflow: 'visible', position: 'relative',
-        flex: '0 0 auto', isolation: 'isolate',
+        display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 0.5, mb: 1.5, p: 0.5, width: 'fit-content', maxWidth: '100%', minWidth: 0,
+        borderRadius: '12px', border: '1px solid', borderColor: 'divider',
+        bgcolor: (t) => alpha(t.palette.text.primary, 0.025), flex: '0 0 auto',
       }}
     >
       {family.map((page) => {
         const current = pathIsActive(pathname, page, search);
         const label = fleetDriverText(lang, dynamicLabel(page.path, isStaff) || page.label);
+        const Icon = page.icon;
         return (
           <Box
             key={page.path}
@@ -36,13 +37,16 @@ export default function RelatedPages() {
             aria-current={current ? 'page' : undefined}
             onPointerEnter={() => prefetchRoute(page.path)}
             sx={{
-              boxSizing: 'border-box', flexShrink: 0, height: 38, px: 1.35, borderRadius: 999, display: 'inline-flex', alignItems: 'center',
-              textDecoration: 'none', fontSize: 12.5, lineHeight: 1.25, fontWeight: 700, letterSpacing: '-0.01em', whiteSpace: 'nowrap',
+              boxSizing: 'border-box', flexShrink: 0, height: 30, px: 1.1, gap: 0.6, borderRadius: '8px', display: 'inline-flex', alignItems: 'center',
+              textDecoration: 'none', fontSize: 12.5, lineHeight: 1, fontWeight: current ? 700 : 600, whiteSpace: 'nowrap',
               color: current ? 'primary.main' : 'text.secondary',
-              bgcolor: (t) => (current ? alpha(t.palette.primary.main, 0.12) : alpha(t.palette.text.primary, 0.04)),
-              '&:hover': { bgcolor: (t) => alpha(t.palette.primary.main, current ? 0.16 : 0.08), color: 'text.primary' },
+              bgcolor: current ? 'background.paper' : 'transparent',
+              boxShadow: (t) => (current ? `0 1px 3px ${alpha(t.palette.common.black, 0.12)}` : 'none'),
+              transition: 'background-color .15s ease, color .15s ease',
+              '&:hover': { color: 'text.primary', bgcolor: (t) => (current ? t.palette.background.paper : alpha(t.palette.text.primary, 0.05)) },
             }}
           >
+            {Icon && <Icon sx={{ fontSize: 15 }} />}
             {label}
           </Box>
         );

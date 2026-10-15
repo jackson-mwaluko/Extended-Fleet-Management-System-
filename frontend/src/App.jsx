@@ -326,6 +326,7 @@ export default function App() {
         <Route path="fleet/cargo/locations" element={<CargoPage />} />
         <Route path="fleet/cargo/rates" element={<CargoPage />} />
         <Route path="fleet/cargo/settings" element={<CargoPage />} />
+        <Route path="fleet/cargo/analytics" element={<CargoPage />} />
         <Route path="fleet/overstay" element={<TripOverstay />} />
         <Route path="fleet/trips/:id/updates" element={<TripUpdates />} />
         <Route path="report" element={<ReportIssue />} />
