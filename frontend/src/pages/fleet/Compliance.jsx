@@ -214,6 +214,59 @@ function CategoryCard({ summary, total, activeStatus, selected, onPick }) {
     </Paper>
   );
 }
+const OVERVIEW_GROUPS = [
+  { type: 'VEHICLE', label: 'Trucks', icon: LocalShippingIcon, color: '#6366f1' },
+  { type: 'TRAILER', label: 'Trailers', icon: RvHookupIcon, color: '#8b5cf6' },
+  { type: 'DRIVER', label: 'Drivers', icon: PersonIcon, color: '#0ea5e9' },
+];
+const healthTone = (pct) => (pct >= 95 ? SUMMARY_TONES.COMPLIANT.color : pct >= 80 ? SUMMARY_TONES.EXPIRING.color : SUMMARY_TONES.EXPIRED.color);
+function HealthRing({ value, size = 68, thickness = 5, color, fontSize = 16 }) {
+  return (
+    <Box sx={{ position: 'relative', display: 'inline-flex', flexShrink: 0 }}>
+      <CircularProgress variant="determinate" value={100} size={size} thickness={thickness} sx={{ color: (t) => alpha(t.palette.text.primary, 0.07) }} />
+      <CircularProgress variant="determinate" value={value} size={size} thickness={thickness} sx={{ color, position: 'absolute', left: 0, '& .MuiCircularProgress-circle': { strokeLinecap: 'round' } }} />
+      <Box sx={{ position: 'absolute', inset: 0, display: 'grid', placeItems: 'center' }}>
+        <Typography sx={{ fontSize, fontWeight: 850, fontVariantNumeric: 'tabular-nums' }}>{value}%</Typography>
+      </Box>
+    </Box>
+  );
+}
+// Asset-group card on the All Asset view: shows the group's health and doubles as its show/hide toggle.
+function GroupToggleCard({ group, stats, active, onToggle }) {
+  const Icon = group.icon;
+  const pct = stats.total ? Math.round((stats.compliant / stats.total) * 100) : 0;
+  const attention = stats.total - stats.compliant;
+  return (
+    <Box component="button" type="button" onClick={onToggle} aria-pressed={active} sx={{
+      all: 'unset', cursor: 'pointer', boxSizing: 'border-box', flex: '1 1 200px', minWidth: 0,
+      display: 'flex', alignItems: 'center', gap: 1.25, p: 1.1, pr: 1.4, borderRadius: 3,
+      border: '1px solid', borderColor: active ? alpha(group.color, 0.45) : (t) => alpha(t.palette.grey[500], 0.18),
+      bgcolor: (t) => (active ? alpha(group.color, t.palette.mode === 'light' ? 0.07 : 0.16) : 'transparent'),
+      opacity: active ? 1 : 0.6,
+      transition: 'transform .15s ease, background-color .15s ease, border-color .15s ease, opacity .15s ease',
+      '&:hover': { transform: 'translateY(-1px)', opacity: 1, borderColor: alpha(group.color, 0.6) },
+      '&:focus-visible': { outline: `2px solid ${group.color}`, outlineOffset: 2 },
+    }}>
+      <Box sx={{ width: 38, height: 38, borderRadius: 2.5, display: 'grid', placeItems: 'center', flexShrink: 0,
+        color: active ? '#fff' : group.color, bgcolor: active ? group.color : alpha(group.color, 0.12),
+        boxShadow: active ? `0 6px 16px ${alpha(group.color, 0.35)}` : 'none' }}>
+        <Icon sx={{ fontSize: 20 }} />
+      </Box>
+      <Box sx={{ flex: 1, minWidth: 0 }}>
+        <Stack direction="row" alignItems="baseline" justifyContent="space-between" spacing={1}>
+          <Typography sx={{ fontSize: 13.5, fontWeight: 800 }} noWrap>{group.label}</Typography>
+          <Typography sx={{ fontSize: 12, fontWeight: 800, color: healthTone(pct), fontVariantNumeric: 'tabular-nums' }}>{pct}%</Typography>
+        </Stack>
+        <Typography sx={{ fontSize: 11.5, color: 'text.secondary', fontVariantNumeric: 'tabular-nums' }} noWrap>
+          {stats.compliant} / {stats.total} compliant{attention ? ` · ${attention} to chase` : ''}
+        </Typography>
+        <Box sx={{ mt: 0.6 }}>
+          <SegmentBar height={5} segments={['COMPLIANT', 'EXPIRING', 'EXPIRED', 'MISSING', 'UNVERIFIED', 'REJECTED'].map((key) => ({ key, value: stats.counts[key] || 0 }))} />
+        </Box>
+      </Box>
+    </Box>
+  );
+}
 const registerScrollSx = { maxHeight: 'calc(100vh - 228px)', minHeight: 280, overflow: 'auto' };
 const detailPanelGrey = (t) => t.palette.mode === 'light' ? t.palette.grey[50] : alpha(t.palette.common.white, 0.04);
 const detailBorderGrey = (t) => alpha(t.palette.grey[500], t.palette.mode === 'light' ? 0.2 : 0.32);
@@ -862,7 +915,7 @@ export default function Compliance({ view = 'dashboard' }) {
   const reqFor=(ownerType)=>requirements.filter(r=>r.ownerType===ownerType&&r.isActive!==false);
   const itemFor=(row,req)=>row.items?.find(x=>typeCode(x)===typeCode(req));
   const statuses=['COMPLIANT','EXPIRING','EXPIRED','MISSING','UNVERIFIED','REJECTED'];
-  const overviewRequirementOptions=useMemo(()=>['VEHICLE','TRAILER','DRIVER'].flatMap(ownerType=>reqFor(ownerType).map(req=>({key:`${ownerType}:${typeCode(req)}`,ownerType,code:typeCode(req),label:`${assetLabel(ownerType)} · ${req.displayLabel||req.label||pretty(typeCode(req))}`}))),[requirements]);
+  const overviewRequirementOptions=useMemo(()=>['VEHICLE','TRAILER','DRIVER'].flatMap(ownerType=>reqFor(ownerType).map(req=>({key:`${ownerType}:${typeCode(req)}`,ownerType,code:typeCode(req),name:req.displayLabel||req.label||pretty(typeCode(req)),label:`${assetLabel(ownerType)} · ${req.displayLabel||req.label||pretty(typeCode(req))}`}))),[requirements]);
   const overviewRows=useMemo(()=>{
     const sources=[['VEHICLE',trucks],['TRAILER',trailers],['DRIVER',drivers]];
     const q=overviewSearch.trim().toLowerCase();
@@ -871,7 +924,7 @@ export default function Compliance({ view = 'dashboard' }) {
         const label=row.ownerType==='DRIVER'?row.name:row.registrationNumber;
         const matchesSearch=!q||[label,row.registrationNumber,row.name,row.phone,row.licenceNumber,row.passportNumber,row.companyName,row.coordinatorName].some(v=>String(v||'').toLowerCase().includes(q));
         if(!matchesSearch||(overviewStatus&&row.overallStatus!==overviewStatus))return false;
-        if(overviewRequirement){const [type,code]=overviewRequirement.split(':');if(row.ownerType!==type)return false;const item=(row.items||[]).find(entry=>typeCode(entry)===code);if(!item||(overviewRequirementStatus&&item.status!==overviewRequirementStatus))return false;}
+        if(overviewRequirement){const [type,code]=overviewRequirement.split(':');if(row.ownerType!==type)return false;const item=(row.items||[]).find(entry=>typeCode(entry)===code);const state=item?.status==='COMPLIANT'?'VALID':(item?.status||'MISSING');if(overviewRequirementStatus&&state!==overviewRequirementStatus)return false;}
         return true;
       });
   },[trucks,trailers,drivers,overviewTypes,overviewSearch,overviewStatus,overviewRequirement,overviewRequirementStatus]);
@@ -881,6 +934,16 @@ export default function Compliance({ view = 'dashboard' }) {
     rows.forEach(row=>{const item=(row.items||[]).find(entry=>typeCode(entry)===option.code);const state=item?.status||'MISSING';if(state==='COMPLIANT')summary.VALID+=1;else if(Object.hasOwn(summary,state))summary[state]+=1;else summary.MISSING+=1;});
     return summary;
   }).filter(item=>overviewTypes.includes(item.ownerType)),[overviewRequirementOptions,trucks,trailers,drivers,overviewTypes]);
+  const overviewHealth=useMemo(()=>{
+    const groups={};
+    [['VEHICLE',trucks],['TRAILER',trailers],['DRIVER',drivers]].forEach(([type,rows])=>{const counts={};rows.forEach(r=>{counts[r.overallStatus]=(counts[r.overallStatus]||0)+1;});groups[type]={total:rows.length,compliant:counts.COMPLIANT||0,counts};});
+    const counts={};let total=0;
+    overviewTypes.forEach(type=>{const g=groups[type];if(!g)return;total+=g.total;Object.entries(g.counts).forEach(([k,v])=>{counts[k]=(counts[k]||0)+v;});});
+    return {groups,counts,total,compliant:counts.COMPLIANT||0};
+  },[trucks,trailers,drivers,overviewTypes]);
+  const toggleOverviewType=(type)=>setOverviewTypes(current=>current.includes(type)?(current.length>1?current.filter(t=>t!==type):current):[...current,type]);
+  const pickOverviewStatus=(s)=>{setOverviewRequirement('');setOverviewRequirementStatus('');setOverviewStatus(current=>current===s?'':s);};
+  const pickOverviewCategory=(key,state)=>{const same=overviewRequirement===key&&overviewRequirementStatus===state;setOverviewStatus('');setOverviewRequirement(same?'':key);setOverviewRequirementStatus(same?'':state);};
 
   const openDetail=async(row)=>{setDetailBusy(true);try{const r=await api.get(`/fleet/compliance/assets/${row.ownerType}/${row.id}`);setDetail(r.data.data);setProfileForm({firstRegistrationDate:toInputDate(r.data.data.asset?.firstRegistrationDate),remarks:r.data.data.asset?.complianceRemarks||''});}catch(e){toast.error(e.response?.data?.message||'Could not open compliance record');}finally{setDetailBusy(false);}};
   const beginDocument=({ownerType='VEHICLE',ownerId='',kind='INSURANCE',old=null}={})=>{const code=typeCode(old)||String(kind).toUpperCase();setRenewFrom(old);setFile(null);setDocForm({ownerType,ownerId,kind:code,typeCode:code,number:old?.number||'',issueDate:'',expiryDate:'',remarks:old?.remarks||'',blocksTrip:old?.blocksTrip??true,verified:false});setDocDialog(true);};
@@ -1180,42 +1243,80 @@ export default function Compliance({ view = 'dashboard' }) {
     {activeView==='dashboard'&&<ComplianceBoard dashboard={dashboard} types={types} gateEvents={gateEvents} loading={loading} onRefresh={load} onOpen={(row)=>openDetail({ownerType:row.ownerType,id:row.assetId})} onNavigate={nav}/>}
 
     {activeView==='overview'&&<Deck label="All asset compliance">
-      <Hero compact kicker="Compliance" title="All asset compliance" lede={title[1]} refreshing={loading} onRefresh={load} refreshLabel="Refresh all compliance" />
-      <Glass sx={{p:{xs:1.2,md:1.8},mb:1.5}}>
-        <Stack spacing={1.3}>
-          <Stack direction="row" spacing={.8} flexWrap="wrap" useFlexGap alignItems="center">
-            <Typography variant="body2" fontWeight={800} color="text.secondary">Show:</Typography>
-            {[['VEHICLE','Trucks'],['TRAILER','Trailers'],['DRIVER','Drivers']].map(([key,label])=><Chip key={key} clickable color={overviewTypes.includes(key)?'primary':'default'} variant={overviewTypes.includes(key)?'filled':'outlined'} label={label} onClick={()=>setOverviewTypes(current=>current.includes(key)?current.filter(type=>type!==key):[...current,key])}/>)}
-          </Stack>
-          <Stack direction={{xs:'column',md:'row'}} spacing={1} alignItems={{md:'center'}}>
-            <TextField size="small" fullWidth placeholder="Search truck, trailer, driver or company..." value={overviewSearch} onChange={e=>setOverviewSearch(e.target.value)} InputProps={{startAdornment:<InputAdornment position="start"><SearchIcon fontSize="small"/></InputAdornment>}}/>
-            <TextField select size="small" label="Overall status" value={overviewStatus} onChange={e=>setOverviewStatus(e.target.value)} sx={{minWidth:{md:175}}}><MenuItem value="">All statuses</MenuItem>{['COMPLIANT','EXPIRING','EXPIRED','MISSING','UNVERIFIED','REJECTED'].map(value=><MenuItem key={value} value={value}>{pretty(value)}</MenuItem>)}</TextField>
-            <TextField select size="small" label="Requirement type" value={overviewRequirement} onChange={e=>setOverviewRequirement(e.target.value)} sx={{minWidth:{md:235}}}><MenuItem value="">All requirements</MenuItem>{overviewRequirementOptions.filter(item=>overviewTypes.includes(item.ownerType)).map(item=><MenuItem key={item.key} value={item.key}>{item.label}</MenuItem>)}</TextField>
-            <TextField select size="small" label="Requirement status" value={overviewRequirementStatus} onChange={e=>setOverviewRequirementStatus(e.target.value)} sx={{minWidth:{md:190}}} disabled={!overviewRequirement}><MenuItem value="">Any status</MenuItem>{['VALID','EXPIRING','EXPIRED','MISSING','UNVERIFIED','REJECTED'].map(value=><MenuItem key={value} value={value}>{pretty(value)}</MenuItem>)}</TextField>
-          </Stack>
-        </Stack>
-      </Glass>
-      <Grid container spacing={1.2} sx={{mb:1.5}}>
-        {overviewSummaries.map(summary=>{
-          const valid=summary.VALID, issues=summary.EXPIRING+summary.EXPIRED+summary.MISSING+summary.UNVERIFIED+summary.REJECTED;
-          return <Grid item xs={12} sm={6} lg={4} xl={3} key={summary.key}><Card variant="outlined" sx={{height:'100%',borderRadius:3,borderColor:'divider',background:t=>`linear-gradient(135deg, ${alpha(t.palette.success.main,.055)}, ${t.palette.background.paper} 58%)`}}><CardContent sx={{p:1.5,'&:last-child':{pb:1.5}}}>
-            <Stack direction="row" alignItems="center" justifyContent="space-between" spacing={1}><Typography fontWeight={850} noWrap title={summary.label}>{summary.label}</Typography><Chip size="small" variant="outlined" label={`${summary.total} assets`} sx={{flexShrink:0}}/></Stack>
-            <Stack direction="row" spacing={.7} flexWrap="wrap" useFlexGap sx={{mt:1.1}}>
-              <Chip size="small" color="success" label={`${valid} valid`}/>
-              {summary.EXPIRING>0&&<Chip size="small" color="warning" label={`${summary.EXPIRING} expiring`}/>}
-              {summary.EXPIRED>0&&<Chip size="small" color="error" variant="outlined" label={`${summary.EXPIRED} expired`}/>}
-              {summary.MISSING>0&&<Chip size="small" color="error" label={`${summary.MISSING} missing`}/>}
-              {summary.UNVERIFIED>0&&<Chip size="small" color="info" variant="outlined" label={`${summary.UNVERIFIED} unverified`}/>}
-              {summary.REJECTED>0&&<Chip size="small" color="error" variant="outlined" label={`${summary.REJECTED} rejected`}/>}
-              {!issues&&<Chip size="small" color="success" variant="outlined" label="All clear"/>}
+      {(()=>{const h=overviewHealth;const calm=h.total>0&&h.compliant===h.total;return <Hero compact kicker="Compliance" title="All asset compliance" lede={title[1]} status={!loading&&<StatusPill label={calm?'All clear':'Needs a look'} tone={calm?'success':'warning'} pulse={!calm}/>} refreshing={loading} onRefresh={load} refreshLabel="Refresh all compliance" />;})()}
+      {(()=>{
+        const h=overviewHealth; const pct=h.total?Math.round(h.compliant/h.total*100):0; const color=healthTone(pct); const attention=h.total-h.compliant;
+        const breakdown=statuses.filter(s=>h.counts[s]);
+        const pillSelectSx={'& .MuiOutlinedInput-root':{borderRadius:999}};
+        const hasFilter=!!overviewSearch||!!overviewStatus||!!overviewRequirement||!!overviewRequirementStatus;
+        const activeGroups=OVERVIEW_GROUPS.filter(g=>overviewTypes.includes(g.type));
+        return <Glass sx={{mb:1.5}}><Box sx={{px:{xs:1.5,sm:2},py:2}}><Stack spacing={1.75}>
+          {/* Combined health overview */}
+          <Paper variant="outlined" sx={{
+            p:{xs:1.5,sm:2},borderRadius:3.5,borderColor:(t)=>alpha(t.palette.grey[500],0.16),
+            background:(t)=>t.palette.mode==='light'
+              ?`linear-gradient(135deg, ${alpha(color,0.07)} 0%, ${alpha(t.palette.background.paper,1)} 55%)`
+              :`linear-gradient(135deg, ${alpha(color,0.14)} 0%, ${alpha(t.palette.common.white,0.02)} 60%)`,
+          }}>
+            <Stack spacing={1.75}>
+              <Stack direction={{xs:'column',md:'row'}} spacing={{xs:1.75,md:3}} alignItems={{md:'center'}}>
+                <Stack direction="row" spacing={1.5} alignItems="center" sx={{flexShrink:0}}>
+                  <HealthRing value={pct} color={color}/>
+                  <Box>
+                    <Typography sx={{fontSize:11,fontWeight:800,letterSpacing:'.08em',textTransform:'uppercase',color:'text.secondary'}}>Fleet-wide health</Typography>
+                    <Typography sx={{fontSize:20,fontWeight:850,lineHeight:1.2}}>
+                      {h.compliant}<Box component="span" sx={{color:'text.secondary',fontWeight:600,fontSize:15}}> / {h.total} compliant</Box>
+                    </Typography>
+                    <Typography sx={{fontSize:12,color:'text.secondary'}}>{attention?`${attention} assets need attention`:'Every asset is good to go'}</Typography>
+                  </Box>
+                </Stack>
+                <Box sx={{flex:1,minWidth:0}}>
+                  <SegmentBar height={10} segments={statuses.map(key=>({key,value:h.counts[key]||0}))}/>
+                  <Stack direction="row" flexWrap="wrap" useFlexGap spacing={0.8} sx={{mt:1.25}}>
+                    {breakdown.map(s=><SummaryTile key={s} code={s} count={h.counts[s]} active={overviewStatus===s} onClick={()=>pickOverviewStatus(s)}/>)}
+                  </Stack>
+                </Box>
+              </Stack>
+              <Divider sx={{borderColor:(t)=>alpha(t.palette.grey[500],0.14)}}/>
+              <Stack direction="row" flexWrap="wrap" useFlexGap spacing={1}>
+                {OVERVIEW_GROUPS.map(g=><GroupToggleCard key={g.type} group={g} stats={h.groups[g.type]||{total:0,compliant:0,counts:{}}} active={overviewTypes.includes(g.type)} onToggle={()=>toggleOverviewType(g.type)}/>)}
+              </Stack>
             </Stack>
-          </CardContent></Card></Grid>;
-        })}
-      </Grid>
+          </Paper>
+
+          {/* Requirements, grouped by asset type */}
+          {activeGroups.map(g=>{
+            const items=overviewSummaries.filter(s=>s.ownerType===g.type); if(!items.length)return null; const Icon=g.icon;
+            return <Box key={g.type}>
+              <Stack direction="row" justifyContent="space-between" alignItems="center" sx={{mb:1,px:0.25}}>
+                <Stack direction="row" spacing={0.75} alignItems="center">
+                  <Box sx={{width:22,height:22,borderRadius:1.5,display:'grid',placeItems:'center',color:g.color,bgcolor:alpha(g.color,0.12)}}><Icon sx={{fontSize:14}}/></Box>
+                  <Typography sx={{fontSize:12,fontWeight:800,letterSpacing:'.06em',textTransform:'uppercase',color:'text.secondary'}}>{g.label} requirements</Typography>
+                </Stack>
+                <Typography variant="caption" color="text.secondary">{items.length} tracked · tap a count to filter</Typography>
+              </Stack>
+              <Grid container spacing={1.25}>
+                {items.map(summary=><Grid item xs={12} sm={6} lg={3} key={summary.key}>
+                  <CategoryCard summary={{...summary,label:summary.name}} total={summary.total} selected={overviewRequirement===summary.key} activeStatus={overviewRequirementStatus} onPick={(s)=>pickOverviewCategory(summary.key,s)}/>
+                </Grid>)}
+              </Grid>
+            </Box>;
+          })}
+
+          {/* Search & filters */}
+          <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap" useFlexGap>
+            <TextField size="small" placeholder="Search truck, trailer, driver or company…" value={overviewSearch} onChange={e=>setOverviewSearch(e.target.value)} InputProps={{startAdornment:<InputAdornment position="start"><SearchIcon fontSize="small"/></InputAdornment>}} sx={{flex:'1 1 260px',minWidth:220,'& .MuiOutlinedInput-root':{borderRadius:999}}}/>
+            <TextField select size="small" label="Status" value={overviewStatus} onChange={e=>setOverviewStatus(e.target.value)} sx={{...pillSelectSx,minWidth:150}}><MenuItem value="">All statuses</MenuItem>{statuses.map(value=><MenuItem key={value} value={value}>{pretty(value)}</MenuItem>)}</TextField>
+            <TextField select size="small" label="Requirement" value={overviewRequirement} onChange={e=>{setOverviewRequirement(e.target.value);setOverviewStatus('');if(!e.target.value)setOverviewRequirementStatus('');}} sx={{...pillSelectSx,minWidth:220}}><MenuItem value="">All requirements</MenuItem>{overviewRequirementOptions.filter(item=>overviewTypes.includes(item.ownerType)).map(item=><MenuItem key={item.key} value={item.key}>{item.label}</MenuItem>)}</TextField>
+            <TextField select size="small" label="Requirement status" value={overviewRequirementStatus} onChange={e=>{setOverviewRequirementStatus(e.target.value);setOverviewStatus('');}} sx={{...pillSelectSx,minWidth:180}} disabled={!overviewRequirement}><MenuItem value="">Any status</MenuItem>{['VALID','EXPIRING','EXPIRED','MISSING','UNVERIFIED','REJECTED'].map(value=><MenuItem key={value} value={value}>{pretty(value)}</MenuItem>)}</TextField>
+            {hasFilter&&<Button size="small" color="inherit" onClick={()=>{setOverviewSearch('');setOverviewStatus('');setOverviewRequirement('');setOverviewRequirementStatus('');}} sx={{borderRadius:999,textTransform:'none',fontWeight:700}}>Clear filters</Button>}
+          </Stack>
+        </Stack></Box></Glass>;
+      })()}
       <Glass sx={{overflow:'hidden'}}>
-        <Stack direction="row" alignItems="center" justifyContent="space-between" sx={{p:1.5,pb:1}}><Box><Typography fontWeight={850}>Compliance register</Typography><Typography variant="body2" color="text.secondary">{overviewRows.length} matching assets across the selected groups</Typography></Box><Chip size="small" color="primary" variant="outlined" label={`${overviewRows.length} records`}/></Stack>
+        <Stack direction="row" alignItems="center" justifyContent="space-between" sx={{px:2,py:1.5}}><Box><Typography fontWeight={850}>Compliance register</Typography><Typography variant="body2" color="text.secondary">Showing <Box component="b" sx={{color:'text.primary'}}>{overviewRows.length}</Box> of {overviewHealth.total} assets across the selected groups</Typography></Box><Tooltip title="Refresh"><IconButton size="small" onClick={load} sx={{border:'1px solid',borderColor:'divider'}}><RefreshIcon fontSize="small"/></IconButton></Tooltip></Stack>
         <TableContainer sx={registerScrollSx}><Table stickyHeader size="small" sx={registerTableSx(1120)}><TableHead><TableRow sx={registerHeadSx}><TableCell>Type</TableCell><TableCell>Truck / trailer / driver</TableCell><TableCell>Phone</TableCell><TableCell>Licence</TableCell><TableCell>Passport</TableCell><TableCell>Readiness</TableCell><TableCell>Company</TableCell><TableCell align="right"/></TableRow></TableHead><TableBody>
-          {overviewRows.map(row=>{const reqs=reqFor(row.ownerType);const validCount=(row.items||[]).filter(item=>['VALID','COMPLIANT'].includes(item.status)).length;const percent=reqs.length?Math.round(validCount/reqs.length*100):0;const label=row.ownerType==='DRIVER'?row.name:row.registrationNumber;return <TableRow key={`${row.ownerType}:${row.id}`} hover sx={{cursor:'pointer'}} onClick={()=>openDetail(row)}><TableCell><Chip size="small" variant="outlined" color={row.ownerType==='TRAILER'?'secondary':row.ownerType==='DRIVER'?'info':'primary'} label={assetLabel(row.ownerType)}/></TableCell><TableCell><Typography fontWeight={850} color="primary.main">{label||'—'}</Typography>{row.ownerType==='DRIVER'&&<Typography variant="caption" color="text.secondary">Truck: {row.registrationNumber||'—'} · TC: {row.coordinatorName||'—'}</Typography>}</TableCell><TableCell>{row.ownerType==='DRIVER'?row.phone||'—':'—'}</TableCell><TableCell sx={{fontFamily:'monospace'}}>{row.ownerType==='DRIVER'?row.licenceNumber||'—':'—'}</TableCell><TableCell sx={{fontFamily:'monospace'}}>{row.ownerType==='DRIVER'?row.passportNumber||'—':'—'}</TableCell><TableCell><Stack spacing={.4}><Stack direction="row" justifyContent="space-between" spacing={.5}><ComplianceChip status={row.overallStatus}/><Typography variant="caption" fontWeight={850}>{percent}%</Typography></Stack><LinearProgress variant="determinate" value={percent} color={percent>=90?'success':percent>=70?'warning':'error'} sx={{height:4,borderRadius:99}}/></Stack></TableCell><TableCell><Typography variant="body2" noWrap>{row.companyName||'—'}</Typography></TableCell><TableCell align="right"><Tooltip title="Open compliance details"><IconButton size="small" onClick={e=>{e.stopPropagation();openDetail(row);}}><VisibilityIcon fontSize="small"/></IconButton></Tooltip></TableCell></TableRow>;})}
+          {overviewRows.map(row=>{const reqs=reqFor(row.ownerType);const validCount=(row.items||[]).filter(item=>['VALID','COMPLIANT'].includes(item.status)).length;const percent=reqs.length?Math.round(validCount/reqs.length*100):0;const label=row.ownerType==='DRIVER'?row.name:row.registrationNumber;return <TableRow key={`${row.ownerType}:${row.id}`} hover sx={{cursor:'pointer'}} onClick={()=>openDetail(row)}><TableCell>{(()=>{const g=OVERVIEW_GROUPS.find(x=>x.type===row.ownerType)||OVERVIEW_GROUPS[0];const Icon=g.icon;return <Stack direction="row" spacing={0.75} alignItems="center"><Box sx={{width:28,height:28,borderRadius:2,display:'grid',placeItems:'center',color:'#fff',bgcolor:g.color,flexShrink:0}}><Icon sx={{fontSize:16}}/></Box><Typography sx={{fontSize:12,fontWeight:750,color:g.color}}>{assetLabel(row.ownerType)}</Typography></Stack>;})()}</TableCell><TableCell><Typography fontWeight={850} color="primary.main">{label||'—'}</Typography>{row.ownerType==='DRIVER'&&<Typography variant="caption" color="text.secondary">Truck: {row.registrationNumber||'—'} · TC: {row.coordinatorName||'—'}</Typography>}</TableCell><TableCell>{row.ownerType==='DRIVER'?row.phone||'—':'—'}</TableCell><TableCell sx={{fontFamily:'monospace'}}>{row.ownerType==='DRIVER'?row.licenceNumber||'—':'—'}</TableCell><TableCell sx={{fontFamily:'monospace'}}>{row.ownerType==='DRIVER'?row.passportNumber||'—':'—'}</TableCell><TableCell><Stack spacing={.4}><Stack direction="row" justifyContent="space-between" spacing={.5}><ComplianceChip status={row.overallStatus}/><Typography variant="caption" fontWeight={850}>{percent}%</Typography></Stack><LinearProgress variant="determinate" value={percent} color={percent>=90?'success':percent>=70?'warning':'error'} sx={{height:4,borderRadius:99}}/></Stack></TableCell><TableCell><Typography variant="body2" noWrap>{row.companyName||'—'}</Typography></TableCell><TableCell align="right"><Tooltip title="Open compliance details"><IconButton size="small" onClick={e=>{e.stopPropagation();openDetail(row);}}><VisibilityIcon fontSize="small"/></IconButton></Tooltip></TableCell></TableRow>;})}
           {!overviewRows.length&&<TableRow><TableCell colSpan={8}><Typography sx={{py:5,textAlign:'center'}} color="text.secondary" variant="body2">No assets match the selected filters.</Typography></TableCell></TableRow>}
         </TableBody></Table></TableContainer>
       </Glass>
