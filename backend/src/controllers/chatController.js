@@ -2,6 +2,7 @@ import prisma from '../config/prisma.js';
 import asyncHandler from '../utils/asyncHandler.js';
 import ApiError from '../utils/ApiError.js';
 import { accessibleCompanyIds } from '../utils/companyScope.js';
+import { operationalCoordinatorIdForVehicle } from '../services/fleet/responsibility.service.js';
 import { decorate, isMember, markRead, messagePage, peopleFor, sendToThread } from './fleet/messagingController.js';
 
 // Chats for every signed-in user (mobile Chats screen). Access is by
@@ -12,23 +13,71 @@ import { decorate, isMember, markRead, messagePage, peopleFor, sendToThread } fr
 // Drivers reach the office (their TC, transport/ops managers, workshop,
 // SHEQ, road patrol…) but do not start chats with other drivers or with
 // executives and finance. Anyone can still reply in a chat started with them.
-const DRIVER_CANNOT_START = new Set(['DRIVER', 'GCEO', 'GCFO', 'GENERAL_MANAGER', 'FINANCE_MANAGER', 'FINANCE_ASSISTANT', 'TREASURY', 'SUPER_ADMIN']);
+const DRIVER_MANAGER_ROLES = ['TRANSPORT_MANAGER', 'OPERATIONS_MANAGER'];
 
 const fullName = (u) => [u.firstName, u.lastName].filter(Boolean).join(' ');
+
+async function driverChatRecipientIds(user) {
+  const employee = await prisma.employee.findUnique({ where: { userId: user.id }, select: { id: true } });
+  if (!employee) return [];
+  const driver = await prisma.driverProfile.findFirst({
+    where: { employeeId: employee.id, deletedAt: null, isActive: true },
+    select: { id: true, companyId: true, assignedVehicleId: true, assignedCoordinatorId: true },
+  });
+  if (!driver) return [];
+
+  let coordinatorId = driver.assignedCoordinatorId;
+  if (driver.assignedVehicleId) {
+    const vehicle = await prisma.vehicle.findFirst({
+      where: { id: driver.assignedVehicleId, companyId: driver.companyId, deletedAt: null },
+      select: { assignedCoordinatorId: true },
+    });
+    if (vehicle) coordinatorId = await operationalCoordinatorIdForVehicle({
+      companyId: driver.companyId,
+      vehicleId: driver.assignedVehicleId,
+      permanentCoordinatorId: vehicle.assignedCoordinatorId || coordinatorId,
+    });
+  }
+
+  const [managerUsers, coordinator] = await Promise.all([
+    prisma.user.findMany({
+      where: {
+        isActive: true,
+        accountType: 'EMPLOYEE',
+        role: { in: DRIVER_MANAGER_ROLES },
+        OR: [{ companyId: driver.companyId }, { companies: { some: { id: driver.companyId } } }],
+      },
+      select: { id: true },
+    }),
+    coordinatorId ? prisma.employee.findUnique({ where: { id: coordinatorId }, select: { userId: true } }) : null,
+  ]);
+  const coordinatorUser = coordinator?.userId ? await prisma.user.findFirst({
+    where: { id: coordinator.userId, isActive: true, role: 'TRANSPORT_COORDINATOR' },
+    select: { id: true },
+  }) : null;
+  return [...new Set([...managerUsers.map((u) => u.id), coordinatorUser?.id].filter((id) => id && id !== user.id))];
+}
+
+function allowedDriverThread(thread, userId, recipientIds) {
+  const allowed = new Set(recipientIds);
+  const others = new Set([...((Array.isArray(thread.participants) && thread.participants) || []), thread.createdById].filter((id) => id && id !== userId));
+  return others.size > 0 && [...others].every((id) => allowed.has(id));
+}
 
 // Who the caller may start a chat with: active staff logins in the caller's
 // companies (the acting company only, when one is selected).
 async function reachableWhere(req) {
   const ids = await accessibleCompanyIds(req.user);
   const acting = req.actingCompanyId && (ids === 'ALL' || ids.includes(req.actingCompanyId)) ? [req.actingCompanyId] : null;
-  const companyIds = acting || (ids === 'ALL' ? null : ids);
-  return {
+  const companyIds = req.user.role === 'DRIVER' ? null : (acting || (ids === 'ALL' ? null : ids));
+  const where = {
     id: { not: req.user.id },
     isActive: true,
     accountType: 'EMPLOYEE',
-    ...(req.user.role === 'DRIVER' ? { role: { notIn: [...DRIVER_CANNOT_START] } } : {}),
     ...(companyIds ? { OR: [{ companyId: { in: companyIds } }, { companies: { some: { id: { in: companyIds } } } }] } : {}),
   };
+  if (req.user.role === 'DRIVER') where.id = { in: await driverChatRecipientIds(req.user) };
+  return where;
 }
 
 // GET /chat/people?q= — the "New chat" picker.
@@ -64,6 +113,9 @@ export const listPeople = asyncHandler(async (req, res) => {
 export const openDirect = asyncHandler(async (req, res) => {
   const otherId = String(req.body?.userId || '');
   if (!otherId || otherId === req.user.id) throw ApiError.badRequest('Choose someone to chat with');
+  const reachable = await reachableWhere(req);
+  const other = await prisma.user.findFirst({ where: { ...reachable, AND: [...(reachable.AND || []), { id: otherId }] }, select: { id: true, firstName: true, lastName: true, companyId: true } });
+  if (!other) throw ApiError.forbidden('You cannot start a chat with this person');
   const pair = [req.user.id, otherId];
   // Reuse any existing two-person thread, including a TC ↔ driver trip chat,
   // so the same two people never end up with parallel conversations.
@@ -75,8 +127,6 @@ export const openDirect = asyncHandler(async (req, res) => {
   const existing = shared.find((t) => participantCount(t) === 2);
   if (existing) return res.json({ success: true, data: (await decorate([existing], req.user.id))[0] });
 
-  const other = await prisma.user.findFirst({ where: { ...(await reachableWhere(req)), id: otherId }, select: { id: true, firstName: true, lastName: true, companyId: true } });
-  if (!other) throw ApiError.forbidden('You cannot start a chat with this person');
   const companyId = req.actingCompanyId || req.user.companyId || other.companyId;
   if (!companyId) throw ApiError.badRequest('Select a company before starting a chat');
   const thread = await prisma.messageThread.create({ data: {
@@ -97,6 +147,9 @@ function participantCount(thread) {
 async function memberThread(req) {
   const thread = await prisma.messageThread.findUnique({ where: { id: req.params.id } });
   if (!thread || !isMember(thread, req.user.id)) throw ApiError.notFound('Chat not found');
+  if (req.user.role === 'DRIVER' && !allowedDriverThread(thread, req.user.id, await driverChatRecipientIds(req.user))) {
+    throw ApiError.forbidden('Drivers can chat only with their assigned Transport Coordinator and company Transport/Operations Managers');
+  }
   return thread;
 }
 
@@ -107,7 +160,9 @@ export const listMyThreads = asyncHandler(async (req, res) => {
     orderBy: { lastMessageAt: 'desc' },
     take: 100,
   });
-  res.json({ success: true, data: await decorate(threads, req.user.id) });
+  const driverRecipients = req.user.role === 'DRIVER' ? await driverChatRecipientIds(req.user) : null;
+  const visibleThreads = driverRecipients ? threads.filter((thread) => allowedDriverThread(thread, req.user.id, driverRecipients)) : threads;
+  res.json({ success: true, data: await decorate(visibleThreads, req.user.id) });
 });
 
 export const listThreadMessages = asyncHandler(async (req, res) => {

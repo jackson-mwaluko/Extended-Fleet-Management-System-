@@ -1420,4 +1420,14 @@ const _complianceSw = <String, String>{
   'Update odometer': 'Sasisha odomita',
   'Where / what for': 'Wapi / kwa ajili ya nini',
   'Why is extra mileage needed? *': 'Kwa nini posho ya ziada inahitajika? *',
+  // Driver licence / passport expiry: warning only
+  'No expiry date set — warning only': 'Tarehe ya kuisha haijawekwa — tahadhari tu',
+  'Warning only — does not block the safari': 'Tahadhari tu — haizuii safari',
+  'Driver document warnings (the safari is not blocked):': 'Tahadhari za hati za dereva (safari haijazuiwa):',
+  // Report issue: place name and truck search
+  'Finding the place name…': 'Inatafuta jina la eneo…',
+  'No place name without data — coordinates added. You can type a landmark.': 'Jina la eneo halipatikani bila data — kuratibu zimewekwa. Unaweza kuandika alama ya eneo.',
+  'Search truck plate': 'Tafuta namba ya lori',
+  'Search': 'Tafuta',
+  'found': 'zimepatikana',
 };

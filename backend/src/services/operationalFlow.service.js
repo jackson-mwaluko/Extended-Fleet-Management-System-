@@ -581,7 +581,7 @@ export async function driverEligibilityPrecheck({ companyId, driverId }) {
   const checks=[
     {label:'Driver active',passed:!!d.isActive && !['SUSPENDED','TERMINATED','INACTIVE','ON_LEAVE','MEDICAL_RESTRICTION','LICENCE_EXPIRED'].includes(d.opStatus),blocking:true,reason:`Operational status: ${d.opStatus}`},
     {label:'Licence number recorded',passed:!!String(d.licenceNumber||'').trim(),blocking:true,reason:d.licenceNumber?'Recorded':'Missing licence number'},
-    {label:'Licence valid',passed:!!d.licenceExpiry && new Date(d.licenceExpiry)>new Date(),blocking:true,reason:d.licenceExpiry?`Expires ${new Date(d.licenceExpiry).toLocaleDateString()}`:'Expiry date missing'},
+    {label:'Licence valid',passed:!!d.licenceExpiry && new Date(d.licenceExpiry)>new Date(),blocking:false,reason:d.licenceExpiry?`Expires ${new Date(d.licenceExpiry).toLocaleDateString()}`:'Expiry date missing'},
     {label:'Phone/contact available',passed:!!String(d.operationalPhone||'').trim(),blocking:false,reason:d.operationalPhone?'Available':'Missing Fleet phone — warning only, update before long-haul dispatch'},
   ];
   return {eligible:checks.filter(x=>x.blocking).every(x=>x.passed),checks,score:`${checks.filter(x=>x.passed).length}/${checks.length}`,blockingPassed:`${checks.filter(x=>x.blocking&&x.passed).length}/${checks.filter(x=>x.blocking).length}`};

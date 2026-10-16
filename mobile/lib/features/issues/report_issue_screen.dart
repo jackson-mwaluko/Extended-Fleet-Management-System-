@@ -12,6 +12,7 @@ import '../../core/sync.dart';
 import '../../core/theme.dart';
 import '../../widgets/common.dart';
 import '../../widgets/photo_field.dart';
+import '../../widgets/search_picker.dart';
 import '../../widgets/ui.dart';
 import 'issues_data.dart';
 
@@ -63,25 +64,37 @@ class _ReportIssueScreenState extends ConsumerState<ReportIssueScreen> {
     });
     final position = await currentPosition();
     if (!mounted) return;
-    setState(() {
-      _locationLoading = false;
-      if (position == null) {
+    if (position == null) {
+      setState(() {
+        _locationLoading = false;
         _locationMessage = ref.read(trProvider)(
           'Phone location unavailable. Enter a landmark or tap to retry.',
         );
-        return;
-      }
+      });
+      return;
+    }
+    setState(() {
       _gps = {
         'gpsLat': double.parse(position.latitude.toStringAsFixed(6)),
         'gpsLng': double.parse(position.longitude.toStringAsFixed(6)),
       };
-      // Do not replace text the user entered while GPS was being acquired.
+      _locationLoading = true;
+      _locationMessage = ref.read(trProvider)('Finding the place name…');
+    });
+    // The GPS fix is always sent; the text box gets a readable place name
+    // ("Morogoro Road, Kibaha, Pwani"), or the coordinates when offline.
+    final name = await placeName(position.latitude, position.longitude);
+    if (!mounted) return;
+    final tr = ref.read(trProvider);
+    setState(() {
+      _locationLoading = false;
+      // Do not replace text the user typed while the location was found.
       if (_location.text == previousText || _location.text.trim().isEmpty) {
-        _location.text = '${_gps['gpsLat']}, ${_gps['gpsLng']}';
+        _location.text = name ?? '${_gps['gpsLat']}, ${_gps['gpsLng']}';
       }
-      _locationMessage = ref.read(trProvider)(
-        'Phone location added. You can edit it or enter a landmark.',
-      );
+      _locationMessage = name != null
+          ? tr('Phone location added. You can edit it or enter a landmark.')
+          : tr('No place name without data — coordinates added. You can type a landmark.');
     });
   }
 
@@ -313,23 +326,21 @@ class _ReportIssueScreenState extends ConsumerState<ReportIssueScreen> {
           ],
           if (trucks.isNotEmpty) ...[
             const SizedBox(height: 12),
-            DropdownButtonFormField<String?>(
-              initialValue: _vehicleId,
-              isExpanded: true,
-              decoration: InputDecoration(
-                labelText: tr('Truck (optional)'),
-                prefixIcon: const Icon(Iconsax.truck),
-              ),
-              items: [
-                DropdownMenuItem(
-                  value: null,
-                  child: Text(tr('Not linked to a truck')),
-                ),
+            SearchPickerField<String>(
+              label: tr('Truck (optional)'),
+              icon: Iconsax.truck,
+              value: _vehicleId,
+              noneLabel: tr('Not linked to a truck'),
+              searchHint: tr('Search truck plate'),
+              options: [
                 for (final t in trucks)
-                  DropdownMenuItem(
-                    value: t.str('id'),
-                    child: Text(t.str('registrationNumber') ?? ''),
-                  ),
+                  if (t.str('id') != null)
+                    PickerOption(
+                      t.str('id')!,
+                      t.str('registrationNumber') ?? '',
+                      subtitle: [t.str('make'), t.str('model'), t.str('trailerRegistrationNumber')].whereType<String>().where((s) => s.isNotEmpty).join(' · '),
+                      keywords: t.str('trailerRegistrationNumber') ?? '',
+                    ),
               ],
               onChanged: (v) => setState(() => _vehicleId = v),
             ),

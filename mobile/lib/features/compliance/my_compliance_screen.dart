@@ -98,7 +98,7 @@ class AwarenessAssetCard extends ConsumerWidget {
     final tr = ref.watch(trProvider);
     final session = ref.watch(sessionProvider);
     final owner = asset.str('ownerType') ?? 'VEHICLE';
-    final status = asset.str('overallStatus');
+    final status = assetDisplayStatus(asset);
     final color = complianceColor(context, status);
     final items = asset.list('items').where((x) => x.str('status') != 'NOT_RECORDED' || x.obj('document') != null).toList();
     final scheme = Theme.of(context).colorScheme;
@@ -124,7 +124,7 @@ class AwarenessAssetCard extends ConsumerWidget {
           Padding(
             padding: const EdgeInsets.symmetric(vertical: 5),
             child: Row(children: [
-              Container(width: 8, height: 8, decoration: BoxDecoration(color: complianceColor(context, item.str('status')), shape: BoxShape.circle)),
+              Container(width: 8, height: 8, decoration: BoxDecoration(color: complianceColor(context, itemDisplayStatus(item)), shape: BoxShape.circle)),
               const SizedBox(width: 10),
               Expanded(
                 child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -132,15 +132,16 @@ class AwarenessAssetCard extends ConsumerWidget {
                   Text(
                     [
                       if (item.obj('document')?.date('expiryDate') case final d?) fmtDateTime(d, lang: tr.lang).split(',').first,
-                      tr.code(item.str('status')),
-                      if (item.flag('blocksTrip')) tr('blocks dispatch'),
+                      tr.code(itemDisplayStatus(item)),
+                      if (blocksDispatch(item)) tr('blocks dispatch'),
+                      ?expiryWarningText(item, tr.call),
                     ].join(' · '),
                     style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant),
                   ),
                 ]),
               ),
               if (daysLeftText(item.number('daysLeft'), tr.call) case final days?)
-                Text(days, style: TextStyle(fontWeight: FontWeight.w800, fontSize: 12, color: complianceColor(context, item.str('status')))),
+                Text(days, style: TextStyle(fontWeight: FontWeight.w800, fontSize: 12, color: complianceColor(context, itemDisplayStatus(item)))),
             ]),
           ),
       ]),

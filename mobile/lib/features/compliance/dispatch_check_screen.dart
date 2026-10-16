@@ -150,6 +150,17 @@ class _Verdict extends ConsumerWidget {
             child: AlertStrip(message: b.str('message') ?? tr.code(b.str('reason')), tone: AlertTone.error),
           ),
       ],
+      if (checked.any((c) => c.str('status') != 'OK' && isExpiryWarningOnly(c))) ...[
+        const SizedBox(height: 12),
+        AlertStrip(
+          tone: AlertTone.warning,
+          message: [
+            tr('Driver document warnings (the safari is not blocked):'),
+            for (final c in checked.where((c) => c.str('status') != 'OK' && isExpiryWarningOnly(c)))
+              '• ${tr.code(c.str('typeCode'))} — ${expiryWarningText(c, tr.call) ?? ''}',
+          ].join('\n'),
+        ),
+      ],
       if (checked.isNotEmpty) ...[
         SectionHeader(tr('Documents checked'), count: checked.length),
         SectionCard(
@@ -158,12 +169,17 @@ class _Verdict extends ConsumerWidget {
               ListTile(
                 dense: true,
                 contentPadding: EdgeInsets.zero,
-                leading: Icon(c.str('status') == 'OK' ? Iconsax.tick_circle : Iconsax.close_circle, color: c.str('status') == 'OK' ? Accents.green : Accents.red, size: 20),
+                leading: Icon(
+                  c.str('status') == 'OK' ? Iconsax.tick_circle : isExpiryWarningOnly(c) ? Iconsax.info_circle : Iconsax.close_circle,
+                  color: c.str('status') == 'OK' ? Accents.green : isExpiryWarningOnly(c) ? Accents.amber : Accents.red,
+                  size: 20,
+                ),
                 title: Text('${tr.code(c.str('ownerType'))} · ${tr.code(c.str('typeCode'))}', style: const TextStyle(fontWeight: FontWeight.w700)),
                 subtitle: Text([
                   if (c.date('expiryDate') != null) fmtDateTime(c.date('expiryDate'), lang: tr.lang).split(',').first,
                   ?daysLeftText(c.number('daysLeft'), tr.call),
                   if (c.str('reason') != null) tr.code(c.str('reason')),
+                  ?expiryWarningText(c, tr.call),
                 ].join(' · ')),
               ),
           ]),

@@ -337,284 +337,269 @@ class _ReadinessRing extends ConsumerWidget {
   }
 }
 
-class _ModuleGrid extends ConsumerWidget {
+/// The Pulse modules as a horizontal carousel of large Bento cards: swipe
+/// sideways, the next card peeks in from the right.
+class _ModuleGrid extends ConsumerStatefulWidget {
   const _ModuleGrid({required this.modules});
   final Json modules;
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final tr = ref.watch(trProvider);
-    final cards = <Widget>[];
-    final fleet = modules.obj('fleet');
-    if (fleet != null) {
-      cards.add(
+  ConsumerState<_ModuleGrid> createState() => _ModuleGridState();
+}
+
+class _ModuleGridState extends ConsumerState<_ModuleGrid> {
+  final _pages = PageController(viewportFraction: .76);
+  int _page = 0;
+
+  @override
+  void dispose() {
+    _pages.dispose();
+    super.dispose();
+  }
+
+  List<_ModuleCard> _cards(Tr tr) {
+    final modules = widget.modules;
+    num n(Json m, String k) => m.number(k) ?? 0;
+    String count(Json m, String k) => fmtNum(m.number(k), decimals: 0);
+    double? ratio(num part, num whole) => whole > 0 ? (part / whole).clamp(0, 1).toDouble() : null;
+    return [
+      if (modules.obj('fleet') case final m?)
         _ModuleCard(
-          onTap: () => openModule(context, ref, 'fleet', fleet),
+          module: 'fleet',
+          data: m,
           icon: Iconsax.truck,
           color: Accents.blue,
           title: tr('Fleet'),
-          lines: [
-            (
-              fmtNum(fleet.number('deliveriesToday'), decimals: 0),
-              tr('deliveries today'),
-            ),
-            (
-              fmtNum(fleet.number('borderDelays'), decimals: 0),
-              tr('border delays'),
-            ),
-            (
-              fmtNum(fleet.number('fuelExceptions'), decimals: 0),
-              tr('fuel exceptions'),
-            ),
+          headline: count(m, 'deliveriesToday'),
+          headlineLabel: tr('deliveries today'),
+          stats: [
+            (count(m, 'borderDelays'), tr('border delays'), n(m, 'borderDelays') > 0),
+            (count(m, 'fuelExceptions'), tr('fuel exceptions'), n(m, 'fuelExceptions') > 0),
           ],
         ),
-      );
-    }
-    final workshop = modules.obj('workshop');
-    if (workshop != null) {
-      cards.add(
+      if (modules.obj('compliance') case final m?)
         _ModuleCard(
-          onTap: () => openModule(context, ref, 'workshop', workshop),
-          icon: Iconsax.setting_2,
-          color: Accents.amber,
-          title: tr('Workshop'),
-          lines: [
-            (fmtNum(workshop.number('openJobs'), decimals: 0), tr('open jobs')),
-            (
-              fmtNum(workshop.number('safetyCritical'), decimals: 0),
-              tr('safety critical'),
-            ),
-            (fmtMoneyCompact(workshop.number('mtdCost')), tr('cost MTD')),
-          ],
-        ),
-      );
-    }
-    final compliance = modules.obj('compliance');
-    if (compliance != null) {
-      cards.add(
-        _ModuleCard(
-          onTap: () => openModule(context, ref, 'compliance', compliance),
+          module: 'compliance',
+          data: m,
           icon: Iconsax.document_text,
           color: Accents.violet,
           title: tr('Compliance'),
-          lines: [
-            (
-              '${fmtNum(compliance.number('compliantPercent'), decimals: 0)}%',
-              tr('compliant'),
-            ),
-            (
-              fmtNum(compliance.number('expiring'), decimals: 0),
-              tr('expiring'),
-            ),
-            (fmtNum(compliance.number('expired'), decimals: 0), tr('expired')),
+          headline: '${fmtNum(n(m, 'compliantPercent'), decimals: 0)}%',
+          headlineLabel: tr('compliant'),
+          progress: ratio(n(m, 'compliantPercent'), 100),
+          alert: n(m, 'compliantPercent') < 80,
+          stats: [
+            (count(m, 'expiring'), tr('expiring'), n(m, 'expiring') > 0),
+            (count(m, 'expired'), tr('expired'), n(m, 'expired') > 0),
+            (count(m, 'missing'), tr('missing'), n(m, 'missing') > 0),
           ],
         ),
-      );
-    }
-    final sheq = modules.obj('sheq');
-    if (sheq != null) {
-      cards.add(
+      if (modules.obj('sheq') case final m?)
         _ModuleCard(
-          onTap: () => openModule(context, ref, 'sheq', sheq),
+          module: 'sheq',
+          data: m,
           icon: Iconsax.shield_tick,
           color: Accents.red,
           title: 'SHEQ',
-          lines: [
-            (fmtNum(sheq.number('openCases'), decimals: 0), tr('open cases')),
-            (fmtNum(sheq.number('criticalOpen'), decimals: 0), tr('critical')),
-            (
-              fmtNum(sheq.number('overdueCapa'), decimals: 0),
-              tr('overdue CAPA'),
-            ),
+          headline: count(m, 'openCases'),
+          headlineLabel: tr('open cases'),
+          stats: [
+            (count(m, 'criticalOpen'), tr('critical'), n(m, 'criticalOpen') > 0),
+            (count(m, 'overdueCapa'), tr('overdue CAPA'), n(m, 'overdueCapa') > 0),
           ],
         ),
-      );
-    }
-    final people = modules.obj('people');
-    if (people != null) {
-      cards.add(
+      if (modules.obj('workshop') case final m?)
         _ModuleCard(
-          onTap: () => openModule(context, ref, 'people', people),
+          module: 'workshop',
+          data: m,
+          icon: Iconsax.setting_2,
+          color: Accents.amber,
+          title: tr('Workshop'),
+          headline: count(m, 'openJobs'),
+          headlineLabel: tr('open jobs'),
+          stats: [
+            (count(m, 'safetyCritical'), tr('safety critical'), n(m, 'safetyCritical') > 0),
+            (fmtMoneyCompact(m.number('mtdCost')), tr('cost MTD'), false),
+          ],
+        ),
+      if (modules.obj('people') case final m?)
+        _ModuleCard(
+          module: 'people',
+          data: m,
           icon: Iconsax.people,
           color: Accents.teal,
           title: tr('Drivers'),
-          lines: [
-            (
-              fmtNum(people.number('activeDrivers'), decimals: 0),
-              tr('active drivers'),
-            ),
-            (
-              fmtNum(people.number('driversOnTrip'), decimals: 0),
-              tr('on trip'),
-            ),
-            (
-              '${fmtNum(people.number('driverUtilizationPercent'), decimals: 0)}%',
-              tr('utilisation'),
-            ),
+          headline: count(m, 'activeDrivers'),
+          headlineLabel: tr('active drivers'),
+          progress: ratio(n(m, 'driverUtilizationPercent'), 100),
+          stats: [
+            (count(m, 'driversOnTrip'), tr('on trip'), false),
+            ('${fmtNum(m.number('driverUtilizationPercent'), decimals: 0)}%', tr('utilisation'), false),
           ],
         ),
-      );
-    }
-    final ict = modules.obj('ict');
-    if (ict != null) {
-      cards.add(
+      if (modules.obj('ict') case final m?)
         _ModuleCard(
-          onTap: () => openModule(context, ref, 'ict', ict),
+          module: 'ict',
+          data: m,
           icon: Iconsax.cpu_setting,
           color: Accents.slate,
           title: 'ICT',
-          lines: [
-            (fmtNum(ict.number('openIssues'), decimals: 0), tr('open issues')),
-            (
-              '${fmtNum(ict.number('trackingHealthy'), decimals: 0)}/${fmtNum(ict.number('trackingTotal'), decimals: 0)}',
-              tr('trackers online'),
-            ),
-          ],
+          headline: '${count(m, 'trackingHealthy')}/${count(m, 'trackingTotal')}',
+          headlineLabel: tr('trackers online'),
+          progress: ratio(n(m, 'trackingHealthy'), n(m, 'trackingTotal')),
+          alert: n(m, 'trackingTotal') > 0 && n(m, 'trackingHealthy') < n(m, 'trackingTotal'),
+          stats: [(count(m, 'openIssues'), tr('open issues'), n(m, 'openIssues') > 0)],
         ),
-      );
-    }
-    if (cards.isEmpty) return const SizedBox.shrink();
-    return GridView.count(
-      crossAxisCount: 2,
-      shrinkWrap: true,
-      physics: const NeverScrollableScrollPhysics(),
-      padding: EdgeInsets.zero,
-      mainAxisSpacing: 12,
-      crossAxisSpacing: 12,
-      childAspectRatio: 1.04,
-      children: [for (var i = 0; i < cards.length; i++) cards[i].animateIn(i)],
-    );
+    ];
   }
-}
-
-class _ModuleCard extends StatelessWidget {
-  const _ModuleCard({
-    required this.icon,
-    required this.color,
-    required this.title,
-    required this.lines,
-    this.onTap,
-  });
-  final IconData icon;
-  final Color color;
-  final String title;
-  final List<(String, String)> lines;
-  final VoidCallback? onTap;
 
   @override
   Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
+    final tr = ref.watch(trProvider);
+    final cards = _cards(tr);
+    if (cards.isEmpty) return const SizedBox.shrink();
+    // Card height follows the phone's text size so large text still fits.
+    final scale = MediaQuery.textScalerOf(context).scale(1).clamp(1.0, 1.8);
+    final height = 112 + 150 * scale;
+    final ink = onInkSurface(context);
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      SizedBox(
+        height: height,
+        child: PageView.builder(
+          controller: _pages,
+          padEnds: false,
+          itemCount: cards.length,
+          onPageChanged: (p) => setState(() => _page = p),
+          itemBuilder: (_, i) => Padding(
+            padding: const EdgeInsets.only(right: 12),
+            child: cards[i].animateIn(i),
+          ),
+        ),
+      ),
+      const SizedBox(height: 12),
+      Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+        for (var i = 0; i < cards.length; i++)
+          AnimatedContainer(
+            duration: const Duration(milliseconds: 250),
+            margin: const EdgeInsets.symmetric(horizontal: 3),
+            width: i == _page ? 22 : 7,
+            height: 7,
+            decoration: BoxDecoration(
+              color: i == _page ? ink : ink.withValues(alpha: .18),
+              borderRadius: BorderRadius.circular(4),
+            ),
+          ),
+      ]),
+    ]);
+  }
+}
+
+/// One module in the carousel: pastel Bento block, ink icon circle, a big
+/// number with its label, an optional progress bar, and up to three figures
+/// (red when they flag a problem).
+class _ModuleCard extends ConsumerWidget {
+  const _ModuleCard({
+    required this.module,
+    required this.data,
+    required this.icon,
+    required this.color,
+    required this.title,
+    required this.headline,
+    required this.headlineLabel,
+    this.stats = const [],
+    this.progress,
+    this.alert = false,
+  });
+  final String module;
+  final Json data;
+  final IconData icon;
+  final Color color;
+  final String title;
+  final String headline;
+  final String headlineLabel;
+
+  /// (value, label, isProblem)
+  final List<(String, String, bool)> stats;
+
+  /// 0–1, for modules measured as a share (compliance, utilisation…).
+  final double? progress;
+
+  /// The headline itself is a problem (e.g. compliance below 80%).
+  final bool alert;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    final ink = onInkSurface(context);
+    final ground = inkSurface(context);
+    final numberColor = alert ? Accents.red : ink;
     return Pressable(
-      onTap: onTap,
+      onTap: () => openModule(context, ref, module, data),
       child: Container(
-        padding: const EdgeInsets.all(13),
+        padding: const EdgeInsets.fromLTRB(18, 16, 18, 16),
         decoration: BoxDecoration(
-          borderRadius: BorderRadius.circular(22),
-          gradient: LinearGradient(
-            colors: [
-              color.withValues(
-                alpha: scheme.brightness == Brightness.dark ? .16 : .09,
-              ),
-              scheme.surface,
-            ],
-            begin: Alignment.topLeft,
-            end: Alignment.bottomRight,
-          ),
-          border: Border.all(
-            color: color.withValues(
-              alpha: scheme.brightness == Brightness.dark ? .25 : .16,
+          color: Color.alphaBlend(color.withValues(alpha: dark ? .22 : .16), ground),
+          borderRadius: BorderRadius.circular(28),
+        ),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Row(children: [
+            Container(
+              width: 40,
+              height: 40,
+              decoration: BoxDecoration(color: ink, shape: BoxShape.circle),
+              child: Icon(icon, color: ground, size: 19),
             ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Text(title, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontWeight: FontWeight.w800, fontSize: 16, color: ink)),
+            ),
+            Container(
+              width: 32,
+              height: 32,
+              decoration: BoxDecoration(color: ground.withValues(alpha: dark ? .3 : .8), shape: BoxShape.circle),
+              child: Icon(Iconsax.arrow_right_3, size: 16, color: ink),
+            ),
+          ]),
+          const Spacer(),
+          FittedBox(
+            fit: BoxFit.scaleDown,
+            alignment: Alignment.centerLeft,
+            child: Text(headline, maxLines: 1, style: headingStyle(40, color: numberColor, height: 1)),
           ),
-          boxShadow: [
-            BoxShadow(
-              color: color.withValues(
-                alpha: scheme.brightness == Brightness.dark ? .07 : .045,
+          const SizedBox(height: 4),
+          Text(headlineLabel, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: ink.withValues(alpha: .65))),
+          if (progress != null) ...[
+            const SizedBox(height: 10),
+            ClipRRect(
+              borderRadius: BorderRadius.circular(6),
+              child: TweenAnimationBuilder<double>(
+                tween: Tween(begin: 0, end: progress!),
+                duration: const Duration(milliseconds: 900),
+                curve: Curves.easeOutCubic,
+                builder: (_, v, _) => LinearProgressIndicator(
+                  value: v,
+                  minHeight: 8,
+                  color: alert ? Accents.red : ink,
+                  backgroundColor: ground.withValues(alpha: dark ? .25 : .7),
+                ),
               ),
-              blurRadius: 18,
-              offset: const Offset(0, 7),
             ),
           ],
-        ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                Container(
-                  width: 36,
-                  height: 36,
-                  decoration: BoxDecoration(
-                    color: color.withValues(alpha: .14),
-                    borderRadius: BorderRadius.circular(13),
-                  ),
-                  child: Icon(icon, color: color, size: 19),
-                ),
-                const SizedBox(width: 9),
+          const SizedBox(height: 12),
+          for (final (value, label, problem) in stats.take(3))
+            Padding(
+              padding: const EdgeInsets.only(top: 3),
+              child: Row(children: [
+                Container(width: 7, height: 7, decoration: BoxDecoration(color: problem ? Accents.red : ink.withValues(alpha: .35), shape: BoxShape.circle)),
+                const SizedBox(width: 8),
+                Text(value, style: TextStyle(fontWeight: FontWeight.w900, fontSize: 13, color: problem ? Accents.red : ink)),
+                const SizedBox(width: 6),
                 Expanded(
-                  child: Text(
-                    title,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      fontWeight: FontWeight.w800,
-                      fontSize: 14,
-                      color: scheme.onSurface,
-                    ),
-                  ),
+                  child: Text(label, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: problem ? Accents.red : ink.withValues(alpha: .7))),
                 ),
-                if (onTap != null)
-                  Container(
-                    width: 27,
-                    height: 27,
-                    decoration: BoxDecoration(
-                      color: color.withValues(alpha: .12),
-                      shape: BoxShape.circle,
-                    ),
-                    child: Icon(Iconsax.arrow_right_3, size: 14, color: color),
-                  ),
-              ],
+              ]),
             ),
-            const SizedBox(height: 13),
-            Container(height: 1, color: color.withValues(alpha: .13)),
-            const SizedBox(height: 8),
-            for (final (value, label) in lines)
-              Padding(
-                padding: const EdgeInsets.symmetric(vertical: 3),
-                child: Row(
-                  crossAxisAlignment: CrossAxisAlignment.center,
-                  children: [
-                    Flexible(
-                      flex: 2,
-                      child: Text(
-                        value,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          fontWeight: FontWeight.w900,
-                          fontSize: 13,
-                          color: color,
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 7),
-                    Expanded(
-                      child: Text(
-                        label,
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          fontSize: 11.5,
-                          height: 1.15,
-                          fontWeight: FontWeight.w500,
-                          color: scheme.onSurfaceVariant,
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-          ],
-        ),
+        ]),
       ),
     );
   }

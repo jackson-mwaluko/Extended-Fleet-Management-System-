@@ -50,8 +50,8 @@ class _ComplianceRegistersScreenState extends ConsumerState<ComplianceRegistersS
               ? all
               : all.where((r) => [r.str('registrationNumber'), r.str('name'), r.str('make'), r.str('chassisNumber'), r.str('phone'), r.str('coordinatorName'), r.str('employeeNumber')]
                   .any((v) => v?.toLowerCase().contains(q) ?? false)).toList();
-          final counts = {'ALL': searched.length, for (final s in assetStatuses) s: searched.where((r) => r.str('overallStatus') == s).length};
-          final rows = _status == 'ALL' ? searched : searched.where((r) => r.str('overallStatus') == _status).toList()
+          final counts = {'ALL': searched.length, for (final s in assetStatuses) s: searched.where((r) => assetDisplayStatus(r) == s).length};
+          final rows = _status == 'ALL' ? searched : searched.where((r) => assetDisplayStatus(r) == _status).toList()
             ..sort((a, b) => (a.number('compliancePercent') ?? 0).compareTo(b.number('compliancePercent') ?? 0));
           var i = 0;
           return ListView(padding: EdgeInsets.fromLTRB(16, 4, 16, widget.asTab ? 130 : 40), children: [
@@ -97,7 +97,7 @@ class ComplianceAssetCard extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final tr = ref.watch(trProvider);
     final owner = row.str('ownerType') ?? 'VEHICLE';
-    final status = row.str('overallStatus');
+    final status = assetDisplayStatus(row);
     final color = complianceColor(context, status);
     final percent = row.number('compliancePercent') ?? 0;
     final problems = [
@@ -132,7 +132,7 @@ class ComplianceAssetCard extends ConsumerWidget {
           for (final (key, label, c) in problems) Tag('${row.number(key)!.round()} ${tr(label)}', color: c),
           if (row.date('nextExpiryDate') != null)
             Tag('${tr('Next')} ${fmtDateTime(row.date('nextExpiryDate'), lang: tr.lang).split(',').first}', color: Accents.slate, icon: Iconsax.timer_1),
-          if ((row.number('blockingCount') ?? 0) > 0) Tag(tr('Blocks dispatch'), color: Accents.red, icon: Iconsax.lock),
+          if (blockingCountOf(row) > 0) Tag(tr('Blocks dispatch'), color: Accents.red, icon: Iconsax.lock),
         ]),
       ]),
     );

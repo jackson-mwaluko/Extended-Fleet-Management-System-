@@ -400,6 +400,23 @@ async function evaluateLoadingRow(row, maps, companyId, options = {}) {
     }
   }
 
+  if (!existingTrip && truck.id && !trailer.id) {
+    blockingIssues.push({ status: 'INVALID', message: `Truck ${truck.label || row.truckRegistration} has no trailer. Hook a trailer before creating the shipment.` });
+  }
+
+  if (!existingTrip && truck.id && !driver.id) {
+    blockingIssues.push({ status: 'INVALID', message: `Truck ${truck.label || row.truckRegistration} has no driver. Assign a driver before creating the shipment.` });
+  }
+
+  if (!existingTrip && truck.id) {
+    const activeTrip = await prisma.trip.findFirst({
+      where: { companyId, vehicleId: truck.id, deletedAt: null, status: { notIn: CLOSED_TRIP_STATUSES } },
+      select: { id: true, number: true, shipmentNumber: true, status: true, vehicleId: true },
+      orderBy: { createdAt: 'asc' },
+    });
+    if (activeTrip) blockingIssues.push({ status: 'INVALID', message: truckTripConflict(activeTrip).message });
+  }
+
   if ((truck.id || truck.vehicleId) && existingTrip) {
     const conflict = await prisma.trip.findFirst({ where: {
       vehicleId: truck.vehicleId || truck.id, deletedAt: null, status: { notIn: CLOSED_TRIP_STATUSES },
@@ -456,7 +473,7 @@ async function evaluateLoadingRow(row, maps, companyId, options = {}) {
     status,
     matchStatus,
     message: !ready
-      ? (worst?.message || 'Invalid row')
+      ? (blockingIssues.map((issue) => issue.message).filter(Boolean).join('; ') || 'Invalid row')
       : warnings.length
         ? `Will import with warning: ${warnings.join('; ')}`
         : (existingTrip ? 'Will add loading to existing shipment' : 'Will create historical loaded shipment'),
@@ -817,6 +834,12 @@ async function commitLoadingRow(resolved, companyId, actor, settings, importRowI
   if (importSession) {
     await ensureResolvedImportClient(resolved, importSession.maps, companyId, actor, importSession);
   }
+  if (!resolved.existingTripId && resolved.vehicleId && !resolved.trailerId) {
+    throw ApiError.badRequest('A trailer must be assigned to the truck before creating the shipment.');
+  }
+  if (!resolved.existingTripId && resolved.vehicleId && !resolved.driverId) {
+    throw ApiError.badRequest('A driver must be assigned to the truck before creating the shipment.');
+  }
   if (resolved.existingTripId) {
     return prisma.$transaction(async (tx) => {
       await assertTruckAvailable(tx, { vehicleId: resolved.vehicleId, excludeTripId: resolved.existingTripId });
@@ -897,6 +920,7 @@ async function commitLoadingRow(resolved, companyId, actor, settings, importRowI
   });
 
   return prisma.$transaction(async (tx) => {
+    await assertTruckAvailable(tx, { vehicleId: resolved.vehicleId });
     if (resolved.shipmentNumber) {
       const dup = await tx.trip.findFirst({ where: { companyId, shipmentNumber, deletedAt: null } });
       if (dup) throw ApiError.conflict(`Shipment number ${shipmentNumber} already exists`);

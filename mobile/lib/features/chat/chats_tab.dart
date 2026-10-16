@@ -392,6 +392,14 @@ class _NewChatSheetState extends ConsumerState<_NewChatSheet> {
             },
           ),
         ),
+        if (session.isDriver)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(20, 8, 20, 0),
+            child: Text(
+              tr('You can chat with your assigned Transport Coordinator and your company Transport/Operations Managers.'),
+              style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant),
+            ),
+          ),
         const SizedBox(height: 12),
         if (session.isDriver && _query.isEmpty)
           Padding(

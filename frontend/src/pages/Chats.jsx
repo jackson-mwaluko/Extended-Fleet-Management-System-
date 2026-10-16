@@ -464,12 +464,12 @@ export default function Chats() {
       </Card>
       </Deck>
 
-      <PeoplePicker open={picker} onClose={() => setPicker(false)} onPick={startChat} L={L} />
+      <PeoplePicker open={picker} onClose={() => setPicker(false)} onPick={startChat} L={L} isDriver={user?.role === 'DRIVER'} />
     </Box>
   );
 }
 
-function PeoplePicker({ open, onClose, onPick, L }) {
+function PeoplePicker({ open, onClose, onPick, L, isDriver }) {
   const [q, setQ] = useState('');
   const [people, setPeople] = useState(null);
 
@@ -491,6 +491,7 @@ function PeoplePicker({ open, onClose, onPick, L }) {
     <Dialog open={open} onClose={onClose} maxWidth="xs" fullWidth PaperProps={{ sx: { borderRadius: '24px', backgroundImage: 'none' } }}>
       <DialogTitle sx={{ fontWeight: 900, pb: 1 }}>{L('New chat')}</DialogTitle>
       <DialogContent sx={{ px: 2 }}>
+        {isDriver && <Typography variant="caption" color="text.secondary" display="block" sx={{ mb: 1 }}>{L('You can chat with your assigned Transport Coordinator and your company Transport/Operations Managers.')}</Typography>}
         <TextField
           autoFocus fullWidth size="small" placeholder={L('Search by name or job title')} value={q} onChange={(e) => setQ(e.target.value)}
           InputProps={{ startAdornment: <InputAdornment position="start"><SearchIcon fontSize="small" /></InputAdornment> }}

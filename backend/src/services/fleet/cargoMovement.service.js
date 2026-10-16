@@ -85,6 +85,9 @@ function conflictError(conflict) {
 }
 
 async function assertCargoResourcesAvailable(tx, { companyId, vehicleId, trailerId, driverId, excludeTripId }) {
+  if (vehicleId && !trailerId) {
+    throw ApiError.badRequest('A trailer must be assigned to the truck before creating a cargo shipment.');
+  }
   if (driverId) await assertDriverEligible(driverId, companyId);
 
   if (vehicleId) {

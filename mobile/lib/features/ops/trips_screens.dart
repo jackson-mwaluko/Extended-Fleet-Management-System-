@@ -629,6 +629,32 @@ class _NewTripScreenState extends ConsumerState<NewTripScreen> {
   bool _checking = false;
   bool _saving = false;
 
+  List<String> _assignmentBlockers(Json? truck) {
+    if (truck == null) return const [];
+    final blockers = <String>[
+      ...(truck['blockers'] is List
+          ? (truck['blockers'] as List).whereType<String>()
+          : const <String>[]),
+    ];
+    if (truck.obj('driver')?.str('id') == null) {
+      blockers.add('No driver is assigned to this truck.');
+    }
+    if (truck.obj('trailer')?.str('id') == null) {
+      blockers.add('No trailer is hooked to this truck.');
+    }
+    final activeTrip = truck.obj('activeTrip') ??
+        truck.obj('activeTripSummary') ??
+        truck.obj('trip');
+    final tripStatus = activeTrip?.str('status')?.toUpperCase();
+    if (activeTrip != null &&
+        (tripStatus == null || !doneTripStatuses.contains(tripStatus))) {
+      blockers.add(
+        'This truck already has an unfinished trip. Record offloading and complete the trip before assigning it again.',
+      );
+    }
+    return blockers.toSet().toList();
+  }
+
   @override
   void dispose() {
     for (final c in [_origin, _destination, _cargo, _fuel]) {
@@ -686,6 +712,17 @@ class _NewTripScreenState extends ConsumerState<NewTripScreen> {
       showMessage(
         context,
         tr('Select a client before creating a trip'),
+        error: true,
+      );
+      return;
+    }
+    final assignmentBlockers = _assignmentBlockers(truck);
+    if (assignmentBlockers.isNotEmpty || !truck.flag('ready')) {
+      showMessage(
+        context,
+        assignmentBlockers.isNotEmpty
+            ? assignmentBlockers.join('\n')
+            : tr('This truck is not ready for a new trip.'),
         error: true,
       );
       return;
@@ -759,11 +796,9 @@ class _NewTripScreenState extends ConsumerState<NewTripScreen> {
           final truck = options
               .where((o) => o.str('id') == _vehicleId)
               .firstOrNull;
-          final blockers =
-              (truck?['blockers'] as List?)?.whereType<String>().toList() ??
-              const <String>[];
+          final blockers = _assignmentBlockers(truck);
           final gateOk = _gate == null || _gate!.flag('eligible');
-          final ready = truck != null && truck.flag('ready') && gateOk;
+          final ready = truck != null && truck.flag('ready') && blockers.isEmpty && gateOk;
           final usingRoute = _routeId != null;
           String show(DateTime? d, String empty) =>
               d == null ? empty : fmtDateTime(d, lang: tr.lang);
@@ -983,6 +1018,17 @@ class _NewTripScreenState extends ConsumerState<NewTripScreen> {
                   padding: EdgeInsets.only(top: 12),
                   child: LinearProgressIndicator(),
                 ),
+              if (_gate != null && _gate!.list('checked').any((c) => c.str('status') != 'OK' && isExpiryWarningOnly(c))) ...[
+                const SizedBox(height: 12),
+                AlertStrip(
+                  tone: AlertTone.warning,
+                  message: [
+                    tr('Driver document warnings (the safari is not blocked):'),
+                    for (final c in _gate!.list('checked').where((c) => c.str('status') != 'OK' && isExpiryWarningOnly(c)))
+                      '• ${tr.code(c.str('typeCode'))} — ${expiryWarningText(c, tr.call) ?? ''}',
+                  ].join('\n'),
+                ),
+              ],
               if (_gate != null) ...[
                 const SizedBox(height: 12),
                 AlertStrip(

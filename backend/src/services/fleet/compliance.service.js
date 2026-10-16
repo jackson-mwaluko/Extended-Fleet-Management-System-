@@ -571,6 +571,8 @@ export async function evaluateTripCompliance({
             status: result ? 'NOT_DISPATCHABLE' : 'OK', reason: result?.reason || null, source: doc?.source || 'COMPLIANCE_DOCUMENT',
           };
           checked.push(row);
+          const expiryWarning = ['DRIVING_LICENCE', 'PASSPORT'].includes(row.typeCode) && ['EXPIRED', 'EXPIRES_BEFORE_TRIP_END', 'LESS_THAN_MINIMUM_VALIDITY', 'EXPIRY_DATE_MISSING'].includes(result?.reason);
+          if (expiryWarning) row.blocksTrip = false;
           if (row.blocksTrip && result) blockers.push(row);
         }
       }

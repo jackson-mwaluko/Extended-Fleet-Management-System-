@@ -542,7 +542,7 @@ export const assignmentOptions = asyncHandler(async (req, res) => {
       })),
       drivers: drivers.map((d) => {
         const licenceExpired = d.licenceExpiry && new Date(d.licenceExpiry) < new Date();
-        const ineligible = ['SUSPENDED', 'TERMINATED', 'INACTIVE', 'ON_LEAVE', 'MEDICAL_RESTRICTION', 'LICENCE_EXPIRED'].includes(d.opStatus) || licenceExpired;
+        const ineligible = ['SUSPENDED', 'TERMINATED', 'INACTIVE', 'ON_LEAVE', 'MEDICAL_RESTRICTION', 'LICENCE_EXPIRED'].includes(d.opStatus);
         return {
           ...d,
           displayName: d.operationalName || d.externalName || 'Driver',

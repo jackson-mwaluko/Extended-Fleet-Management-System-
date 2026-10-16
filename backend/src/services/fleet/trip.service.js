@@ -67,9 +67,6 @@ export async function assertDriverEligible(driverId, companyId = null) {
     const restriction = await prisma.driverStatusHistory.findFirst({ where: { driverId: d.id, resolvedAt: null }, orderBy: { createdAt: 'desc' } }).catch(() => null);
     throw ApiError.badRequest(`Driver is not available (${d.opStatus})${restriction?.reason ? `: ${restriction.reason}` : ''}`);
   }
-  if (d.licenceExpiry && new Date(d.licenceExpiry) < new Date()) {
-    throw ApiError.badRequest('Driver licence has expired — assignment blocked');
-  }
   return d;
 }
 

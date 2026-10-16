@@ -51,7 +51,7 @@ class ComplianceAssetScreen extends ConsumerWidget {
           final items = data.list('items');
           final history = data.list('history').where((d) => d['isCurrent'] != true).toList();
           final percent = data.number('compliancePercent') ?? 0;
-          final status = data.str('overallStatus');
+          final status = assetDisplayStatus(data);
           final isDriver = ownerType == 'DRIVER';
           final phone = asset.str('phone') ?? data.str('phone');
           var i = 0;
@@ -66,7 +66,7 @@ class ComplianceAssetScreen extends ConsumerWidget {
                 HeroStat(icon: Iconsax.shield_tick, text: tr.code(status)),
                 if (data.date('nextExpiryDate') != null)
                   HeroStat(icon: Iconsax.timer_1, text: '${tr('Next expiry')} ${fmtDateTime(data.date('nextExpiryDate'), lang: tr.lang).split(',').first}'),
-                if ((data.number('blockingCount') ?? 0) > 0) HeroStat(icon: Iconsax.lock, text: '${data.number('blockingCount')!.round()} ${tr('blocking dispatch')}'),
+                if (blockingCountOf(data) > 0) HeroStat(icon: Iconsax.lock, text: '${blockingCountOf(data)} ${tr('blocking dispatch')}'),
                 if (!isDriver && asset.str('chassisNumber') != null) HeroStat(icon: Iconsax.barcode, text: asset.str('chassisNumber')!),
               ]),
             ),
@@ -160,8 +160,9 @@ class _RequirementCard extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final tr = ref.watch(trProvider);
     final doc = item.obj('document');
-    final status = item.str('status');
+    final status = itemDisplayStatus(item);
     final color = complianceColor(context, status);
+    final warning = expiryWarningText(item, tr.call);
     final expiry = doc?.date('expiryDate');
     final inRegister = isRegisterDocument(doc);
     final verification = item.str('verificationStatus');
@@ -243,7 +244,8 @@ class _RequirementCard extends ConsumerWidget {
         Wrap(spacing: 6, runSpacing: 6, children: [
           if (daysLeftText(item.number('daysLeft'), tr.call) case final days?) Tag(days, color: color, icon: Iconsax.timer_1),
           if (verification != null) Tag(tr.code(verification), color: complianceColor(context, verification), icon: Iconsax.verify),
-          if (item.flag('blocksTrip')) Tag(tr('Blocks dispatch'), color: Accents.slate, icon: Iconsax.lock),
+          if (blocksDispatch(item)) Tag(tr('Blocks dispatch'), color: Accents.slate, icon: Iconsax.lock),
+          if (warning != null) Tag(warning, color: Accents.amber, icon: Iconsax.info_circle),
           if (!inRegister && doc != null) Tag(tr('From HR profile'), color: Accents.slate, icon: Iconsax.personalcard),
         ]),
         if (doc?.str('verificationComment') != null) ...[
