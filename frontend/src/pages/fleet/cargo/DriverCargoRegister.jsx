@@ -161,6 +161,7 @@ export default function DriverCargoRegister({ stage }) {
   const pageStats = useMemo(() => ({
     tonnage: rows.reduce((s, r) => s + (Number(r.tonnage) || 0), 0),
     revenue: rows.reduce((s, r) => s + (Number(r.revenue) || 0), 0),
+    currency: rows.find((r) => r.currency)?.currency || 'USD',
   }), [rows]);
 
   const title = stage === 'offloading' ? 'Offloading records' : 'Loading records';
@@ -199,7 +200,7 @@ export default function DriverCargoRegister({ stage }) {
             </Stack>
             <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap" useFlexGap>
               <StatPill label="Tonnage (page)" value={`${fmt(pageStats.tonnage)} t`} />
-              <StatPill label="Revenue (page)" value={`$${fmt(pageStats.revenue)}`} />
+              <StatPill label="Revenue (page)" value={`${pageStats.currency} ${fmt(pageStats.revenue)}`} />
               <TextField
                 size="small"
                 value={filter}

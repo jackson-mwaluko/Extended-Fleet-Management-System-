@@ -7,6 +7,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_riverpod/misc.dart' show ProviderListenable;
 
 import '../../core/theme.dart';
+import '../common/currency_setting.dart';
 import '../common/sync_status.dart';
 import '../notifications/notifications.dart';
 
@@ -61,6 +62,8 @@ class _RoleShellState extends ConsumerState<RoleShell> with WidgetsBindingObserv
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    // A new day needs a new exchange rate before revenue converts again.
+    WidgetsBinding.instance.addPostFrameCallback((_) { if (mounted) maybePromptDailyRate(context, ref); });
   }
 
   @override
@@ -74,6 +77,7 @@ class _RoleShellState extends ConsumerState<RoleShell> with WidgetsBindingObserv
     if (state == AppLifecycleState.resumed) {
       ref.invalidate(notificationsProvider);
       widget.onResume?.call(ref);
+      maybePromptDailyRate(context, ref);
     }
   }
 

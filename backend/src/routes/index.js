@@ -18,6 +18,7 @@ import * as executive from '../controllers/executiveController.js';
 import * as connectedOps from '../controllers/connectedOperationsController.js';
 import * as operationalFlow from '../controllers/operationalFlowController.js';
 import * as i18n from '../controllers/i18nController.js';
+import * as currencyPreference from '../controllers/currencyPreferenceController.js';
 import * as sheq from '../controllers/sheq/reportController.js';
 import * as sheqCase from '../controllers/sheq/investigationController.js';
 import * as sheqRisk from '../controllers/sheq/riskController.js';
@@ -123,6 +124,13 @@ i18nRouter.use(authenticate);
 i18nRouter.get('/preference', i18n.getPreference);
 i18nRouter.put('/preference', i18n.setPreference);
 router.use('/i18n', i18nRouter);
+
+// Per-user revenue display currency (USD / TZS) with the user's exchange rate.
+const preferencesRouter = Router();
+preferencesRouter.use(authenticate);
+preferencesRouter.get('/currency', currencyPreference.getCurrencyPreference);
+preferencesRouter.put('/currency', currencyPreference.setCurrencyPreference);
+router.use('/preferences', preferencesRouter);
 
 // SHEQ / unified reporting. Any authenticated user may report (company-scoped);
 // management actions require elevated roles until fine-grained SHEQ RBAC lands.

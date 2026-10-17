@@ -1,6 +1,7 @@
 import prisma from '../../config/prisma.js';
 import ApiError from '../../utils/ApiError.js';
 import { ensureFleetCargoSettings } from './cargoSettings.service.js';
+import { computeRevenue } from './cargoMoney.js';
 
 function isEffective(rate, at) {
   const t = new Date(at);
@@ -82,4 +83,32 @@ export async function resolveRateForTrip(trip, { overrideRate, overrideReason, a
     rateOverrideReason: null,
     overridden: false,
   };
+}
+
+/**
+ * Revenue for a trip at a given tonnage, for offload/loading paths outside the
+ * cargo desk (driver/TC daily updates, trip offloading). Uses the trip's rate
+ * snapshot; when the trip has none, tries the rate card and returns the
+ * snapshot fields to store. Returns null when no rate or quantity applies.
+ */
+export async function revenueForTrip(trip, tonnes) {
+  let snap = trip.rate != null ? { rate: trip.rate, rateBasis: trip.rateBasis } : null;
+  let tripPatch = {};
+  if (!snap) {
+    try {
+      const r = await resolveRateForTrip(trip);
+      snap = r;
+      tripPatch = { cargoRateId: r.cargoRateId, rate: r.rate, rateBasis: r.rateBasis, currency: trip.currency || r.currency };
+    } catch {
+      return null;
+    }
+  }
+  const basis = snap.rateBasis || (trip.containerSize === 'LOOSE' ? 'PER_TON' : 'PER_CONTAINER');
+  const quantity = basis === 'PER_CONTAINER' ? (trip.billableQuantity ?? 1) : tonnes;
+  if (quantity == null || !(Number(quantity) > 0)) return null;
+  try {
+    return { revenue: computeRevenue({ rate: snap.rate, quantity, rateBasis: basis, containerSize: trip.containerSize }), tripPatch };
+  } catch {
+    return null;
+  }
 }

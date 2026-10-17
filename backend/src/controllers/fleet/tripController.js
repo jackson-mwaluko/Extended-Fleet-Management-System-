@@ -13,6 +13,7 @@ import { activeTemporaryAssignmentForVehicle, activeTemporaryAssignmentsForCoord
 import { evaluateTripCompliance } from '../../services/fleet/compliance.service.js';
 import { buildTripRouteOverview } from '../../services/fleet/tripRouteOverview.service.js';
 import { findLoadingSource, loadCargoImportSources } from '../../services/fleet/cargoImportSource.service.js';
+import { revenueForTrip } from '../../services/fleet/cargoRate.service.js';
 
 
 async function transportCoordinatorEmployee(req) {
@@ -477,7 +478,9 @@ export const recordOffloading = asyncHandler(async (req, res) => {
   const offloadedTonnes = Number(b.offloadedTonnes);
   if (!Number.isFinite(offloadedTonnes) || offloadedTonnes <= 0) throw ApiError.badRequest('Offloaded tonnes is required before offloading can be submitted');
   if (offloadedTonnes > 200) throw ApiError.badRequest('Offloaded tonnes looks too high. Enter tonnes, not kilograms.');
+  const priced = await revenueForTrip(trip, offloadedTonnes);
   const rec = await prisma.offloadingRecord.create({ data: {
+    actualRevenue: priced?.revenue ?? null,
     companyId: trip.companyId, tripId: trip.id, arrivedAt: b.arrivedAt ? new Date(b.arrivedAt) : null, offloadStart: b.offloadStart ? new Date(b.offloadStart) : null,
     offloadEnd: b.offloadEnd ? new Date(b.offloadEnd) : new Date(), gpsLat: b.gpsLat ?? null, gpsLng: b.gpsLng ?? null, finalOdometer: b.finalOdometer ?? null,
     odometerPhotoKey: b.odometerPhotoKey || null, quantityDelivered: b.quantityDelivered ?? null, offloadedTonnes, cargoCondition: b.cargoCondition || null, shortage: b.shortage ?? null,
@@ -488,6 +491,7 @@ export const recordOffloading = asyncHandler(async (req, res) => {
   await prisma.trip.update({ where: { id: trip.id }, data: {
     status: 'OFFLOADING', actualArrival: b.arrivedAt ? new Date(b.arrivedAt) : new Date(),
     offloadedTonnes, offloadedTonnesEnteredAt: new Date(), offloadedTonnesEnteredById: req.user.id, offloadedTonnesEnteredByRole: req.user.role || 'FLEET',
+    ...(priced ? { ...priced.tripPatch, actualRevenue: priced.revenue } : {}),
     updatedById: req.user.id,
   } }).catch(() => {});
   await prisma.tripStatusHistory.create({ data: { tripId: trip.id, fromStatus: trip.status, toStatus: 'OFFLOADING', changedById: req.user.id, reason: 'Offloading recorded with Proof of Delivery' } }).catch(() => {});

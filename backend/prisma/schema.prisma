@@ -234,6 +234,9 @@ model User {
   avatarKey           String?
   notifyInApp         Boolean     @default(true)
   notifyEmail         Boolean     @default(true)
+  displayCurrency     String? // "USD" | "TZS"; null = figures stay in their recorded currency
+  usdTzsRate          Decimal?    @db.Decimal(14, 4) // TZS per 1 USD, entered by the user
+  usdTzsRateUpdatedAt DateTime?
   role                Role        @default(EMPLOYEE)
   isActive            Boolean     @default(true)
   lastLoginAt         DateTime?

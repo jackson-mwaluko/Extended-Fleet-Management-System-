@@ -1,3 +1,5 @@
+import { convertAmount } from '../../utils/displayCurrency.js';
+
 function routeLabel(trip, loadingRec) {
   const from = trip.loadingPoint || trip.origin || loadingRec?.location || '';
   const to = trip.offloadingPoint || trip.destination || '';
@@ -5,7 +7,11 @@ function routeLabel(trip, loadingRec) {
   return from || to || '';
 }
 
-export function mapDriverCargoRegisterRow(trip, maps, stage) {
+export function mapDriverCargoRegisterRow(trip, maps, stage, display = null) {
+  // Rate and revenue follow the viewer's display currency when they have chosen one.
+  const convertible = !!display && convertAmount(1, trip.currency || 'USD', display) != null;
+  const money = (v) => (v == null ? null : convertible ? convertAmount(v, trip.currency || 'USD', display) : v);
+  const currency = convertible ? display.currency : trip.currency || null;
   const loadingRec = trip.loadingRecords?.[0];
   const offloadRec = trip.offloadingRecords?.[0];
   const vehicle = maps.vehicleById.get(trip.vehicleId);
@@ -30,8 +36,9 @@ export function mapDriverCargoRegisterRow(trip, maps, stage) {
       offloadingPoint: trip.offloadingPoint || trip.destination || '',
       offloadedDate: offloadRec?.offloadedDate || null,
       tonnage: offloadRec?.offloadedTonnes ?? trip.offloadedTonnes ?? null,
-      rate: trip.rate ?? null,
-      revenue: offloadRec?.actualRevenue ?? trip.actualRevenue ?? null,
+      rate: money(trip.rate),
+      currency,
+      revenue: money(offloadRec?.actualRevenue ?? trip.actualRevenue),
     };
   }
 
@@ -42,9 +49,10 @@ export function mapDriverCargoRegisterRow(trip, maps, stage) {
     containerSize: trip.containerSize || '',
     allocationDate: trip.allocationDate || null,
     loadingDate: loadingRec?.loadedAt || null,
-    rate: trip.rate ?? null,
+    rate: money(trip.rate),
+    currency,
     tonnage: loadingRec?.actualTonnage ?? trip.loadedTonnes ?? null,
-    revenue: loadingRec?.expectedRevenue ?? trip.expectedRevenue ?? null,
+    revenue: money(loadingRec?.expectedRevenue ?? trip.expectedRevenue),
     subContractor: trip.subContractor || '',
     comment: trip.comment || loadingRec?.remarks || '',
   };

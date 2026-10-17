@@ -1,3 +1,4 @@
+import { canChooseCurrencyFrom, currencyRateExpired } from '../utils/displayCurrency.js';
 import prisma from '../config/prisma.js';
 import asyncHandler from '../utils/asyncHandler.js';
 import ApiError from '../utils/ApiError.js';
@@ -259,6 +260,11 @@ export const me = asyncHandler(async (req, res) => {
       username: user.username, mustChangePassword: user.mustChangePassword,
       preferredLanguage: user.preferredLanguage || null,
       language: effectiveLanguage(user),
+      displayCurrency: user.displayCurrency || null,
+      usdTzsRate: user.usdTzsRate != null ? Number(user.usdTzsRate) : null,
+      usdTzsRateUpdatedAt: user.usdTzsRateUpdatedAt || null,
+      currencyRateExpired: currencyRateExpired(user),
+      canChooseCurrency: canChooseCurrencyFrom(user, fleetPermissions),
     };
   }, { label: 'GET /api/auth/me' });
 

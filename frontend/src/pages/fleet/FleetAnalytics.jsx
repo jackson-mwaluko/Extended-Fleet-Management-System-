@@ -194,7 +194,7 @@ export default function FleetAnalytics() {
 
       {tab === 3 && <Glass sx={{ p: 2.4 }}>
         {profit?.totals && <Stack direction="row" spacing={1.5} sx={{ mb: 2 }} flexWrap="wrap" useFlexGap>
-          {[['Revenue', money(profit.totals.revenue), 'primary'], ['Cost', money(profit.totals.cost), 'default'], ['Margin', money(profit.totals.margin), profit.totals.margin >= 0 ? 'success' : 'error']].map(([k, v, c]) => (
+          {[['Revenue', money(profit.totals.revenue, profit.totals.currency), 'primary'], ['Cost', money(profit.totals.cost, profit.totals.currency), 'default'], ['Margin', money(profit.totals.margin, profit.totals.currency), profit.totals.margin >= 0 ? 'success' : 'error']].map(([k, v, c]) => (
             <Box key={k} sx={{ px: 2, py: 1.25, borderRadius: 3, border: '1px solid', borderColor: (t) => alpha(t.palette.divider, 0.7), bgcolor: (t) => alpha(t.palette.text.primary, 0.02) }}>
               <Typography variant="caption" color="text.secondary" fontWeight={700}>{k}</Typography>
               <Typography variant="subtitle1" fontWeight={900} color={c === 'default' ? 'text.primary' : `${c}.main`}>{v}</Typography>

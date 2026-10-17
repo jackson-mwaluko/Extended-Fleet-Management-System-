@@ -1,6 +1,7 @@
 import prisma from '../../config/prisma.js';
 import { CARGO_KIND, CARGO_RECORD_SOURCE } from './cargoMovement.service.js';
 import { getFleetCargoSettings } from './cargoSettings.service.js';
+import { convertAmount } from '../../utils/displayCurrency.js';
 
 const num = (v) => (v == null ? null : Number(v));
 const round = (v, dp = 2) => (v == null || !Number.isFinite(v) ? null : Math.round(v * 10 ** dp) / 10 ** dp);
@@ -82,18 +83,28 @@ export async function buildCargoAnalytics(scope, q) {
     scope.companyId && typeof scope.companyId === 'string' ? getFleetCargoSettings(scope.companyId) : null,
   ]);
 
-  // Revenue is reported in one currency: the most common one this month.
+  // Revenue is reported in one currency: the viewer's chosen display currency
+  // (converted with their rate), else the most common one this month.
+  const display = q.display || null;
   const currencyCount = new Map();
   for (const r of [...offloadings, ...loadings]) currencyCount.set(r.trip.currency, (currencyCount.get(r.trip.currency) || 0) + 1);
-  const currency = [...currencyCount.entries()].sort((a, b) => b[1] - a[1])[0]?.[0]
+  const recordedCurrency = [...currencyCount.entries()].sort((a, b) => b[1] - a[1])[0]?.[0]
     || settings?.defaultCurrency || targets[0]?.currency || 'USD';
-  const sameCurrency = (trip) => (trip.currency || currency) === currency;
+  const currency = display?.currency || recordedCurrency;
+  // Amount in the reported currency, or null when it can't be expressed in it.
+  const money = (amount, from) => {
+    if (amount == null) return 0;
+    const source = from || recordedCurrency;
+    if (display) return convertAmount(amount, source, display);
+    return source === currency ? num(amount) : null;
+  };
+  const sameCurrency = (trip) => money(1, trip.currency) != null;
 
   // ---- Totals ----
   const loadedTonnes = loadings.reduce((s, r) => s + (num(r.actualTonnage ?? r.trip.loadedTonnes) || 0), 0);
-  const expectedRevenue = loadings.filter((r) => sameCurrency(r.trip)).reduce((s, r) => s + (num(r.expectedRevenue ?? r.trip.expectedRevenue) || 0), 0);
+  const expectedRevenue = loadings.reduce((s, r) => s + (money(r.expectedRevenue ?? r.trip.expectedRevenue, r.trip.currency) || 0), 0);
   const deliveredTonnes = offloadings.reduce((s, r) => s + (num(r.offloadedTonnes ?? r.trip.offloadedTonnes) || 0), 0);
-  const actualRevenue = offloadings.filter((r) => sameCurrency(r.trip)).reduce((s, r) => s + (num(r.actualRevenue ?? r.trip.actualRevenue) || 0), 0);
+  const actualRevenue = offloadings.reduce((s, r) => s + (money(r.actualRevenue ?? r.trip.actualRevenue, r.trip.currency) || 0), 0);
   const otherCurrency = offloadings.filter((r) => !sameCurrency(r.trip)).length;
 
   // ---- Daily trend + cumulative revenue ----
@@ -108,10 +119,13 @@ export async function buildCargoAnalytics(scope, q) {
     const d = days[new Date(r.offloadedDate).getUTCDate() - 1];
     d.offloads += 1;
     d.deliveredTonnes += num(r.offloadedTonnes ?? r.trip.offloadedTonnes) || 0;
-    if (sameCurrency(r.trip)) d.revenue += num(r.actualRevenue ?? r.trip.actualRevenue) || 0;
+    d.revenue += money(r.actualRevenue ?? r.trip.actualRevenue, r.trip.currency) || 0;
   }
   const targetByMonth = new Map();
-  for (const t of targets) targetByMonth.set(t.month, (targetByMonth.get(t.month) || 0) + Number(t.revenueTarget));
+  for (const t of targets) {
+    const value = display ? convertAmount(t.revenueTarget, t.currency || recordedCurrency, display) : Number(t.revenueTarget);
+    if (value != null) targetByMonth.set(t.month, (targetByMonth.get(t.month) || 0) + value);
+  }
   const target = targetByMonth.get(month) ?? null;
   let running = 0;
   const trend = days.map((d) => {
@@ -139,7 +153,7 @@ export async function buildCargoAnalytics(scope, q) {
     if (!h) continue;
     h.offloads += 1;
     h.deliveredTonnes += num(r.offloadedTonnes ?? r.trip.offloadedTonnes) || 0;
-    if ((r.trip.currency || currency) === currency) h.revenue += num(r.actualRevenue ?? r.trip.actualRevenue) || 0;
+    h.revenue += money(r.actualRevenue ?? r.trip.actualRevenue, r.trip.currency) || 0;
   }
   const months = [...historyMap.entries()].map(([m, h]) => ({
     month: m,
@@ -156,7 +170,7 @@ export async function buildCargoAnalytics(scope, q) {
     const c = byClient.get(k) || { clientId: r.trip.clientId, revenue: 0, deliveredTonnes: 0, shipments: 0 };
     c.shipments += 1;
     c.deliveredTonnes += num(r.offloadedTonnes ?? r.trip.offloadedTonnes) || 0;
-    if (sameCurrency(r.trip)) c.revenue += num(r.actualRevenue ?? r.trip.actualRevenue) || 0;
+    c.revenue += money(r.actualRevenue ?? r.trip.actualRevenue, r.trip.currency) || 0;
     byClient.set(k, c);
   }
 
@@ -232,6 +246,7 @@ export async function buildCargoAnalytics(scope, q) {
   return {
     month,
     currency,
+    exchangeRate: display ? { usdTzs: display.rate } : null,
     otherCurrencyShipments: otherCurrency,
     thresholds: { tonnes: tonThreshold, percent: pctThreshold },
     totals: {

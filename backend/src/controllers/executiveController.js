@@ -7,6 +7,7 @@ import { mapLimit, DASHBOARD_CONCURRENCY } from '../utils/concurrency.js';
 import { cached, cachedSoon, TTL, DASHBOARD_CACHE } from '../utils/ttlCache.js';
 import { resolveUserPermissions } from '../services/access/permissions.service.js';
 import { fleetPermissionsForUser } from '../utils/fleetAccess.js';
+import { displayCurrencyFor, displayCacheKey, convertAmount } from '../utils/displayCurrency.js';
 import { filterExecutiveDashboard } from '../utils/executiveDashboardAccess.js';
 
 async function safe(fn, fallback = null) {
@@ -46,13 +47,13 @@ function dateWindow(start, end, field = 'createdAt') {
  * This is deliberately labelled a management view, not a statutory P&L: it
  * combines operational revenue/cost records already captured by FleetOps modules.
  */
-async function operatingFinanceSnapshot(companyIds, start = null, end = null, { includeCommitments = false } = {}) {
+async function operatingFinanceSnapshot(companyIds, start = null, end = null, { includeCommitments = false, display = null } = {}) {
   const ids = companyIds?.length ? companyIds : ['__none__'];
   const scope = { companyId: { in: ids } };
   const created = dateWindow(start, end);
   const purchaseWindow = dateWindow(start, end, 'purchaseDate');
-  const [revenueAgg, fuelAgg, mileageAgg, allowanceAgg, tripExpenseAgg, fineAgg, workshopAgg, payrollAgg, sheqAgg, ictSubscriptionAgg, ictCapexAgg] = await Promise.all([
-    safe(() => prisma.tripBilling.aggregate({ where: { ...scope, ...created }, _sum: { revenue: true } }), null),
+  const [billingByCurrency, fuelAgg, mileageAgg, allowanceAgg, tripExpenseAgg, fineAgg, workshopAgg, payrollAgg, sheqAgg, ictSubscriptionAgg, ictCapexAgg] = await Promise.all([
+    safe(() => prisma.tripBilling.groupBy({ by: ['currency'], where: { ...scope, ...created }, _sum: { revenue: true } }), []),
     safe(() => prisma.fuelTransaction.aggregate({ where: { ...scope, ...created }, _sum: { totalAmount: true } }), null),
     safe(() => prisma.fleetEarning.aggregate({ where: { ...scope, ...created, kind: { in: MILEAGE_EARNINGS }, payrollExported: false }, _sum: { amount: true } }), null),
     safe(() => prisma.fleetEarning.aggregate({ where: { ...scope, ...created, kind: { notIn: MILEAGE_EARNINGS }, payrollExported: false }, _sum: { amount: true } }), null),
@@ -68,20 +69,58 @@ async function operatingFinanceSnapshot(companyIds, start = null, end = null, { 
     includeCommitments ? safe(() => prisma.asset.aggregate({ where: { ...scope, ...purchaseWindow }, _sum: { purchaseCost: true } }), null) : null,
   ]);
 
-  const revenue = num(revenueAgg?._sum?.revenue);
-  const fuel = num(fuelAgg?._sum?.totalAmount);
-  const driverMileage = num(mileageAgg?._sum?.amount);
-  const driverAllowances = num(allowanceAgg?._sum?.amount);
-  const tripExpenses = num(tripExpenseAgg?._sum?.amount);
-  const companyFines = num(fineAgg?._sum?.amount);
-  const workshopMaintenance = num(workshopAgg?._sum?.totalCost);
-  const payrollEmployerCost = num(payrollAgg?._sum?.totalEmployerCost);
+  // Offloaded trips carry their own revenue (rate × delivered quantity). Count
+  // it by offload date for trips without a billing record, so a journey is
+  // never counted twice.
+  const billed = await safe(() => prisma.tripBilling.findMany({ where: scope, select: { tripId: true } }), []);
+  const tripRevenue = await safe(() => prisma.trip.groupBy({
+    by: ['currency'],
+    where: {
+      ...scope, deletedAt: null, actualRevenue: { not: null },
+      ...(billed.length ? { id: { notIn: billed.map((b) => b.tripId) } } : {}),
+      offloadingRecords: { some: dateWindow(start, end, 'offloadedDate') },
+    },
+    _sum: { actualRevenue: true },
+  }), []);
+  const revenueParts = [
+    ...(billingByCurrency || []).map((r) => ({ currency: r.currency || 'TZS', amount: num(r._sum.revenue) })),
+    ...(tripRevenue || []).map((r) => ({ currency: r.currency || 'USD', amount: num(r._sum.actualRevenue) })),
+  ].filter((p) => p.amount);
+
+  // With a chosen display currency, revenue and costs (recorded in TZS) are
+  // converted with the viewer's own rate. Without one, revenue stays in its
+  // largest recorded currency and costs stay in TZS.
+  let revenueCurrency;
+  let revenue;
+  if (display) {
+    revenueCurrency = display.currency;
+    revenue = revenueParts.reduce((s, p) => s + (convertAmount(p.amount, p.currency, display) ?? 0), 0);
+  } else {
+    const byCurrency = new Map();
+    for (const p of revenueParts) byCurrency.set(p.currency, (byCurrency.get(p.currency) || 0) + p.amount);
+    revenueCurrency = [...byCurrency.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] || 'USD';
+    revenue = byCurrency.get(revenueCurrency) || 0;
+  }
+  const cost = (v) => (display ? convertAmount(num(v), 'TZS', display) ?? num(v) : num(v));
+  const fuel = cost(fuelAgg?._sum?.totalAmount);
+  const driverMileage = cost(mileageAgg?._sum?.amount);
+  const driverAllowances = cost(allowanceAgg?._sum?.amount);
+  const tripExpenses = cost(tripExpenseAgg?._sum?.amount);
+  const companyFines = cost(fineAgg?._sum?.amount);
+  const workshopMaintenance = cost(workshopAgg?._sum?.totalCost);
+  const payrollEmployerCost = cost(payrollAgg?._sum?.totalEmployerCost);
   const directOperatingExpenses = fuel + driverMileage + driverAllowances + tripExpenses + companyFines + workshopMaintenance + payrollEmployerCost;
   const operatingResult = revenue - directOperatingExpenses;
   const marginPercent = revenue ? Math.round((operatingResult / revenue) * 1000) / 10 : 0;
 
+  const sheqLoss = cost(sheqAgg?._sum?.estimatedCost);
+  const ictSubscriptions = includeCommitments ? cost(ictSubscriptionAgg?._sum?.cost) : 0;
+  const ictCapex = includeCommitments ? cost(ictCapexAgg?._sum?.purchaseCost) : 0;
+
   return {
-    currency: 'TZS',
+    currency: display?.currency || 'TZS',
+    revenueCurrency,
+    exchangeRate: display ? { usdTzs: display.rate } : null,
     revenue,
     directOperatingExpenses,
     operatingResult,
@@ -98,10 +137,10 @@ async function operatingFinanceSnapshot(companyIds, start = null, end = null, { 
       { key: 'workshop', name: 'Workshop & maintenance', module: 'Workshop', value: workshopMaintenance, to: '/workshop/analytics' },
     ],
     exposures: {
-      sheqEstimatedLoss: num(sheqAgg?._sum?.estimatedCost),
-      ictSubscriptionCommitment: includeCommitments ? num(ictSubscriptionAgg?._sum?.cost) : 0,
+      sheqEstimatedLoss: sheqLoss,
+      ictSubscriptionCommitment: ictSubscriptions,
       ictSubscriptionCount: includeCommitments ? (ictSubscriptionAgg?._count?._all || 0) : 0,
-      ictAssetPurchases: includeCommitments ? num(ictCapexAgg?._sum?.purchaseCost) : 0,
+      ictAssetPurchases: ictCapex,
     },
     costContext: [
       { key: 'fuel', name: 'Fleet fuel', module: 'Fleet · P&L view', value: fuel, to: '/fleet/analytics' },
@@ -110,9 +149,9 @@ async function operatingFinanceSnapshot(companyIds, start = null, end = null, { 
       { key: 'tripExpenses', name: 'Trip expenses', module: 'Fleet · P&L view', value: tripExpenses, to: '/fleet/finance' },
       { key: 'companyFines', name: 'Company fines', module: 'Compliance · P&L view', value: companyFines, to: '/fleet/fines' },
       { key: 'workshop', name: 'Maintenance cost', module: 'Workshop · P&L view', value: workshopMaintenance, to: '/workshop/analytics' },
-      { key: 'sheqExposure', name: 'SHEQ cost exposure', module: 'SHEQ · estimated exposure', value: num(sheqAgg?._sum?.estimatedCost), to: '/sheq/quality' },
-      { key: 'ictSubscriptions', name: 'ICT subscriptions', module: 'ICT · configured commitment', value: includeCommitments ? num(ictSubscriptionAgg?._sum?.cost) : 0, to: '/subscriptions' },
-      { key: 'ictCapex', name: 'ICT asset purchases', module: 'ICT · MTD capex context', value: includeCommitments ? num(ictCapexAgg?._sum?.purchaseCost) : 0, to: '/assets' },
+      { key: 'sheqExposure', name: 'SHEQ cost exposure', module: 'SHEQ · estimated exposure', value: sheqLoss, to: '/sheq/quality' },
+      { key: 'ictSubscriptions', name: 'ICT subscriptions', module: 'ICT · configured commitment', value: ictSubscriptions, to: '/subscriptions' },
+      { key: 'ictCapex', name: 'ICT asset purchases', module: 'ICT · MTD capex context', value: ictCapex, to: '/assets' },
     ],
     note: 'Management operating view from FleetOps module records; it is not a statutory/general-ledger P&L.',
   };
@@ -314,10 +353,11 @@ export const executiveDashboard = asyncHandler(async (req, res) => {
     fresh: req.query.fresh === '1' || req.query.fresh === 'true',
   };
   const panels = `${flags.includeDetails ? 'd' : ''}${flags.includeCompanyComparison ? 'c' : ''}${flags.includeReadiness ? 'r' : ''}` || 'core';
-  const build = () => buildExecutiveDashboard({ user: req.user, actingCompanyId: req.actingCompanyId, flags });
+  const display = await displayCurrencyFor(req.user);
+  const build = () => buildExecutiveDashboard({ user: req.user, actingCompanyId: req.actingCompanyId, flags, display });
   const data = flags.fresh
     ? await build()
-    : await cached(`exec:dash:${req.user.id}:${req.actingCompanyId || 'ALL'}:${panels}`, TTL.DASHBOARD, build, DASHBOARD_CACHE);
+    : await cached(`exec:dash:${req.user.id}:${req.actingCompanyId || 'ALL'}:${panels}:${displayCacheKey(display)}`, TTL.DASHBOARD, build, DASHBOARD_CACHE);
   if (['GCEO', 'GCFO', 'GENERAL_MANAGER'].includes(req.user.role)) {
     const [permissions, fleetPermissions] = await Promise.all([
       resolveUserPermissions(req.user.id, req.actingCompanyId), fleetPermissionsForUser(req.user, req.actingCompanyId),
@@ -327,7 +367,7 @@ export const executiveDashboard = asyncHandler(async (req, res) => {
   res.json({ success: true, data });
 });
 
-async function buildExecutiveDashboard({ user, actingCompanyId, flags }) {
+async function buildExecutiveDashboard({ user, actingCompanyId, flags, display = null }) {
   // The command surface only needs the current operational pulse.  Historical
   // finance series and the per-company drill-down are substantially more
   // expensive (especially for an ALL-companies Super Admin), so callers opt
@@ -448,7 +488,7 @@ async function buildExecutiveDashboard({ user, actingCompanyId, flags }) {
   ];
 
   const managementFinance = includeDetails
-    ? await operatingFinanceSnapshot(companyIds, startOfMonth, null, { includeCommitments: true })
+    ? await operatingFinanceSnapshot(companyIds, startOfMonth, null, { includeCommitments: true, display })
     : null;
   if (managementFinance) managementFinance.period = { key: 'MTD', label: now.toLocaleString('en-US', { month: 'long', year: 'numeric' }), start: startOfMonth.toISOString(), end: now.toISOString() };
 
@@ -485,7 +525,7 @@ async function buildExecutiveDashboard({ user, actingCompanyId, flags }) {
     const [pay, payroll, operating] = await Promise.all([
       Promise.resolve(null),
       Promise.resolve(null),
-      operatingFinanceSnapshot(companyIds, bucket.start, bucket.end),
+      operatingFinanceSnapshot(companyIds, bucket.start, bucket.end, { display }),
     ]);
     return {
       month: bucket.name, requested: num(pay?._sum?.totalAmount), paid: num(pay?._sum?.paidAmount),
@@ -648,7 +688,7 @@ async function fleetCounts(companyIds) {
   };
 }
 
-async function buildCfoDashboard({ user, actingCompanyId }) {
+async function buildCfoDashboard({ user, actingCompanyId, display = null }) {
   const scopeInfo = await resolveExecutiveScope(user, actingCompanyId);
   const { companyIds } = scopeInfo;
   const now = new Date();
@@ -662,8 +702,8 @@ async function buildCfoDashboard({ user, actingCompanyId }) {
       orderBy: { name: 'asc' },
     }).catch(() => []),
     fleetCounts(companyIds),
-    mapLimit(buckets, DASHBOARD_CONCURRENCY, async (b) => ({ key: b.key, month: b.name, snapshot: await operatingFinanceSnapshot(companyIds, b.start, b.end) })),
-    operatingFinanceSnapshot(companyIds, startOfYear, null),
+    mapLimit(buckets, DASHBOARD_CONCURRENCY, async (b) => ({ key: b.key, month: b.name, snapshot: await operatingFinanceSnapshot(companyIds, b.start, b.end, { display }) })),
+    operatingFinanceSnapshot(companyIds, startOfYear, null, { display }),
   ]);
 
   const current = trend[trend.length - 1].snapshot;
@@ -673,7 +713,7 @@ async function buildCfoDashboard({ user, actingCompanyId }) {
   let companyBreakdown = [];
   if (scopeInfo.groupWide && companies.length > 1) {
     companyBreakdown = await mapLimit(companies.slice(0, 12), DASHBOARD_CONCURRENCY, async (c) => {
-      const [f, s] = await Promise.all([fleetCounts([c.id]), operatingFinanceSnapshot([c.id], buckets[buckets.length - 1].start, null)]);
+      const [f, s] = await Promise.all([fleetCounts([c.id]), operatingFinanceSnapshot([c.id], buckets[buckets.length - 1].start, null, { display })]);
       return { company: { id: c.id, name: c.name, shortName: c.shortName || c.code || c.name, brandPrimary: c.brandPrimary }, trucks: f.totalTrucks, activeTrips: f.activeTrips, ...pnl(s) };
     });
     companyBreakdown.sort((a, b) => b.revenue - a.revenue);
@@ -682,6 +722,7 @@ async function buildCfoDashboard({ user, actingCompanyId }) {
   return {
     generatedAt: now.toISOString(),
     currency: current.currency,
+    revenueCurrency: current.revenueCurrency,
     period: { label: now.toLocaleString('en-US', { month: 'long', year: 'numeric' }), start: buckets[buckets.length - 1].start.toISOString() },
     scope: {
       groupWide: scopeInfo.groupWide, focusedCompanyId: scopeInfo.focusedCompanyId, companyCount: companies.length,
@@ -703,8 +744,9 @@ async function buildCfoDashboard({ user, actingCompanyId }) {
 
 export const cfoDashboard = asyncHandler(async (req, res) => {
   const fresh = req.query.fresh === '1' || req.query.fresh === 'true';
-  const build = () => buildCfoDashboard({ user: req.user, actingCompanyId: req.actingCompanyId });
-  const data = fresh ? await build() : await cached(`cfo:dash:${req.user.id}:${req.actingCompanyId || 'ALL'}`, TTL.DASHBOARD, build, DASHBOARD_CACHE);
+  const display = await displayCurrencyFor(req.user);
+  const build = () => buildCfoDashboard({ user: req.user, actingCompanyId: req.actingCompanyId, display });
+  const data = fresh ? await build() : await cached(`cfo:dash:${req.user.id}:${req.actingCompanyId || 'ALL'}:${displayCacheKey(display)}`, TTL.DASHBOARD, build, DASHBOARD_CACHE);
   // GCFO visibility follows the leadership matrix, so a revoked grant hides the
   // figures immediately even while the cached aggregate is still warm.
   if (req.user.role === 'GCFO') {
@@ -724,7 +766,7 @@ export const cfoDashboard = asyncHandler(async (req, res) => {
  * Financials workspace: a monthly series of revenue, each direct-cost line and
  * trip volume, so the page can chart, correlate and forecast client-side.
  */
-async function buildCfoAnalytics({ user, actingCompanyId, months }) {
+async function buildCfoAnalytics({ user, actingCompanyId, months, display = null }) {
   const scopeInfo = await resolveExecutiveScope(user, actingCompanyId);
   const { companyIds } = scopeInfo;
   const scope = { companyId: { in: companyIds.length ? companyIds : ['__none__'] } };
@@ -739,13 +781,13 @@ async function buildCfoAnalytics({ user, actingCompanyId, months }) {
     }).catch(() => []),
     mapLimit(buckets, DASHBOARD_CONCURRENCY, async (b) => {
       const [s, trips] = await Promise.all([
-        operatingFinanceSnapshot(companyIds, b.start, b.end),
+        operatingFinanceSnapshot(companyIds, b.start, b.end, { display }),
         safe(() => prisma.trip.count({ where: { ...scope, deletedAt: null, createdAt: { gte: b.start, lt: b.end } } }), 0),
       ]);
       const costs = Object.fromEntries(s.expenseBreakdown.map((x) => [x.key, x.value]));
       return {
         key: b.key, month: b.name, label: b.start.toLocaleString('en-US', { month: 'short', year: '2-digit' }),
-        revenue: s.revenue, cost: s.directOperatingExpenses, result: s.operatingResult, marginPercent: s.marginPercent, trips,
+        revenue: s.revenue, revenueCurrency: s.revenueCurrency, cost: s.directOperatingExpenses, result: s.operatingResult, marginPercent: s.marginPercent, trips,
         ...costs,
       };
     }),
@@ -754,7 +796,7 @@ async function buildCfoAnalytics({ user, actingCompanyId, months }) {
   let companyTotals = [];
   if (scopeInfo.groupWide && companies.length > 1) {
     companyTotals = await mapLimit(companies.slice(0, 12), DASHBOARD_CONCURRENCY, async (c) => {
-      const s = await operatingFinanceSnapshot([c.id], rangeStart, null);
+      const s = await operatingFinanceSnapshot([c.id], rangeStart, null, { display });
       return { id: c.id, name: c.shortName || c.code || c.name, brandPrimary: c.brandPrimary, ...pnl(s) };
     });
     companyTotals.sort((a, b) => b.revenue - a.revenue);
@@ -762,7 +804,8 @@ async function buildCfoAnalytics({ user, actingCompanyId, months }) {
 
   return {
     generatedAt: new Date().toISOString(),
-    currency: 'TZS',
+    currency: display?.currency || 'TZS',
+    revenueCurrency: series.find((r) => r.revenue > 0)?.revenueCurrency || series[series.length - 1]?.revenueCurrency || 'USD',
     months,
     scope: {
       groupWide: scopeInfo.groupWide, companyCount: companies.length,
@@ -783,8 +826,9 @@ export const cfoAnalytics = asyncHandler(async (req, res) => {
   // Access is the `fleet.financials.view` matrix permission (checked on the
   // route); company scope follows the viewer's own company access.
   const fresh = req.query.fresh === '1' || req.query.fresh === 'true';
-  const build = () => buildCfoAnalytics({ user: req.user, actingCompanyId: req.actingCompanyId, months });
-  const data = fresh ? await build() : await cached(`cfo:analytics:${req.user.id}:${req.actingCompanyId || 'ALL'}:${months}`, TTL.DASHBOARD, build, DASHBOARD_CACHE);
+  const display = await displayCurrencyFor(req.user);
+  const build = () => buildCfoAnalytics({ user: req.user, actingCompanyId: req.actingCompanyId, months, display });
+  const data = fresh ? await build() : await cached(`cfo:analytics:${req.user.id}:${req.actingCompanyId || 'ALL'}:${months}:${displayCacheKey(display)}`, TTL.DASHBOARD, build, DASHBOARD_CACHE);
   res.json({ success: true, data });
 });
 

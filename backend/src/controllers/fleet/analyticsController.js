@@ -4,6 +4,7 @@ import ApiError from '../../utils/ApiError.js';
 import { fleetScopeWhere, canAccessFleetCompany } from '../../utils/fleetAccess.js';
 import { fleetAnalytics } from '../../services/fleet/analytics.service.js';
 import { tripProfitability } from '../../services/fleet/profitability.service.js';
+import { displayCurrencyFor } from '../../utils/displayCurrency.js';
 import { maintenanceRisk } from '../../services/fleet/maintenance.service.js';
 
 export const analyticsDashboard = asyncHandler(async (req, res) => {
@@ -17,17 +18,19 @@ export const tripProfit = asyncHandler(async (req, res) => {
   const trip = await prisma.trip.findUnique({ where: { id: req.params.tripId }, select: { companyId: true } });
   if (!trip) throw ApiError.notFound('Trip not found');
   if (!(await canAccessFleetCompany(req.user, trip.companyId))) throw ApiError.forbidden('No fleet access');
-  const data = await tripProfitability(req.params.tripId);
+  const data = await tripProfitability(req.params.tripId, { display: await displayCurrencyFor(req.user) });
   res.json({ success: true, data });
 });
 
 // Profitability across recent completed/delivered trips in scope.
 export const profitabilitySummary = asyncHandler(async (req, res) => {
   const scope = await fleetScopeWhere(req.user, req.actingCompanyId);
-  const trips = await prisma.trip.findMany({ where: { ...scope, status: { in: ['DELIVERED', 'COMPLETED', 'RETURN_JOURNEY'] } }, orderBy: { createdAt: 'desc' }, take: 50, select: { id: true } });
+  const trips = await prisma.trip.findMany({ where: { ...scope, status: { in: ['DELIVERED', 'COMPLETED', 'RETURN_JOURNEY', 'OFFLOADED', 'CLOSED'] } }, orderBy: { createdAt: 'desc' }, take: 50, select: { id: true } });
   const rows = [];
-  for (const t of trips) { const p = await tripProfitability(t.id); if (p) rows.push(p); }
+  const display = await displayCurrencyFor(req.user);
+  for (const t of trips) { const p = await tripProfitability(t.id, { display }); if (p) rows.push(p); }
   const totals = rows.reduce((a, r) => ({ revenue: a.revenue + Number(r.revenue), cost: a.cost + Number(r.costs.total), margin: a.margin + Number(r.margin) }), { revenue: 0, cost: 0, margin: 0 });
+  totals.currency = display?.currency || rows[0]?.currency || 'TZS';
   res.json({ success: true, data: { trips: rows, totals } });
 });
 

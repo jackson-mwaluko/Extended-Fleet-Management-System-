@@ -2,6 +2,7 @@ import prisma from '../../config/prisma.js';
 import asyncHandler from '../../utils/asyncHandler.js';
 import ApiError from '../../utils/ApiError.js';
 import { fleetPermissionScopeWhere } from '../../utils/fleetAccess.js';
+import { displayCurrencyFor } from '../../utils/displayCurrency.js';
 import { CARGO_KIND, CARGO_RECORD_SOURCE } from '../../services/fleet/cargoMovement.service.js';
 import { loadDriverCargoRegisterMaps, mapDriverCargoRegisterRow } from '../../services/fleet/driverCargoRegister.service.js';
 
@@ -32,7 +33,7 @@ export const listDriverCargoRecords = asyncHandler(async (req, res) => {
       },
     }),
   ]);
-  const maps = await loadDriverCargoRegisterMaps(prisma, trips);
-  const data = trips.map((trip) => mapDriverCargoRegisterRow(trip, maps, stage));
+  const [maps, display] = await Promise.all([loadDriverCargoRegisterMaps(prisma, trips), displayCurrencyFor(req.user)]);
+  const data = trips.map((trip) => mapDriverCargoRegisterRow(trip, maps, stage, display));
   res.json({ success: true, data, total, page, limit });
 });

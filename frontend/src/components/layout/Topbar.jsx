@@ -18,6 +18,7 @@ import DoneAllIcon from '@mui/icons-material/DoneAll';
 import OpenInNewIcon from '@mui/icons-material/OpenInNewOutlined';
 import { useColorMode } from '../../context/ColorModeContext.jsx';
 import LanguageSwitcher from './LanguageSwitcher.jsx';
+import { CurrencySwitcher } from '../common/CurrencyPreference.jsx';
 import { useAuth } from '../../context/AuthContext.jsx';
 import { useToast } from '../../context/ToastContext.jsx';
 import { api, getAccessToken } from '../../api/client.js';
@@ -206,6 +207,7 @@ export default function Topbar({ onMenuClick, onToggleCollapse, collapsed, drawe
         <Box sx={{ flexGrow: 1 }} />
         <Box sx={{ display: { xs: 'none', md: 'block' }, mr: 1 }}><CompanySwitcher /></Box>
 
+        <CurrencySwitcher />
         <LanguageSwitcher />
         <Tooltip title={fleetDriverText(lang, mode === 'light' ? 'Dark mode' : 'Light mode')}>
           <IconButton onClick={toggle}>{mode === 'light' ? <DarkModeIcon /> : <LightModeIcon />}</IconButton>

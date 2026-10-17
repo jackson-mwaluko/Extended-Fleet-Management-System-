@@ -5,6 +5,7 @@ import { canAccessFleetCompany, fleetScopeWhere } from '../../utils/fleetAccess.
 import { resolveFleetCompanyId } from '../../utils/fleetCompany.js';
 import { logActivity } from '../../utils/activity.js';
 import { buildCargoAnalytics, monthBounds } from '../../services/fleet/cargoAnalytics.service.js';
+import { displayCurrencyFor } from '../../utils/displayCurrency.js';
 
 const MONTH_RE = /^\d{4}-(0[1-9]|1[0-2])$/;
 
@@ -18,6 +19,7 @@ export const getCargoAnalytics = asyncHandler(async (req, res) => {
     loadingPoint: q.loadingPoint?.trim() || undefined,
     offloadingPoint: q.offloadingPoint?.trim() || undefined,
     truckNumber: q.truckNumber?.trim() || undefined,
+    display: await displayCurrencyFor(req.user),
   });
   res.json({ success: true, data });
 });

@@ -106,6 +106,7 @@ export default function CfoDashboard() {
   const hour = new Date().getHours();
   const greeting = hour < 12 ? 'Good morning' : hour < 18 ? 'Good afternoon' : 'Good evening';
   const currency = data?.currency || 'TZS';
+  const revenueCurrency = data?.revenueCurrency || currency;
   const fleet = data?.fleet;
   const finance = data?.finance;
   const mtd = finance?.mtd;
@@ -116,7 +117,7 @@ export default function CfoDashboard() {
   const firstName = user?.firstName;
   const summary = !mtd
     ? 'Fleet, trips and the operating result, in one place.'
-    : `Operating ${profit ? 'profit' : 'loss'} of ${currency} ${compact(Math.abs(mtd.result))} this month, on ${currency} ${compact(mtd.revenue)} revenue.`;
+    : `Operating ${profit ? 'profit' : 'loss'} of ${currency} ${compact(Math.abs(mtd.result))} this month, on ${revenueCurrency} ${compact(mtd.revenue)} revenue.`;
 
   return (
     <Deck label="Finance command">
@@ -146,7 +147,7 @@ export default function CfoDashboard() {
 
       {finance === null ? <Glass sx={{ mb: 2 }}><Restricted what="Fleet finance" /></Glass> : (
         <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', sm: '1fr 1fr', lg: 'repeat(4, minmax(0, 1fr))' }, gap: 1.75, mb: 2 }}>
-          <Stat icon={PaymentsRoundedIcon} tone="info" label="Revenue · month" currency={currency} value={compact(mtd?.revenue)} loading={financeLoading} onClick={go && (() => go('/fleet/finance'))} detail={mtd && <Delta value={deltaPct(mtd.revenue, prev?.revenue)} />} />
+          <Stat icon={PaymentsRoundedIcon} tone="info" label="Revenue · month" currency={revenueCurrency} value={compact(mtd?.revenue)} loading={financeLoading} onClick={go && (() => go('/fleet/finance'))} detail={mtd && <Delta value={deltaPct(mtd.revenue, prev?.revenue)} />} />
           <Stat icon={AccountBalanceWalletRoundedIcon} tone="warning" label="Operating cost" currency={currency} value={compact(mtd?.cost)} loading={financeLoading} onClick={go && (() => go('/fleet/finance'))} detail={mtd && <Delta value={deltaPct(mtd.cost, prev?.cost)} goodWhenUp={false} />} />
           <Stat icon={TrendingUpRoundedIcon} tone={profit ? 'success' : 'error'} label="Operating result" currency={currency} value={signed(mtd?.result)} loading={financeLoading} detail={mtd && <Delta value={deltaPct(mtd.result, prev?.result)} />} />
           <Stat icon={PercentRoundedIcon} tone={profit ? 'success' : 'error'} label="Margin" value={`${mtd?.marginPercent ?? 0}%`} loading={financeLoading} detail={mtd && <Typography sx={{ fontSize: d.fs(12), color: 'text.secondary' }}>{profit ? 'Profit' : 'Loss'} · year margin {finance?.ytd?.marginPercent ?? 0}%</Typography>} />
@@ -165,7 +166,7 @@ export default function CfoDashboard() {
           {finance !== null && (financeLoading
             ? <Skeleton variant="rounded" height={220} sx={{ borderRadius: '22px' }} />
             : <CostCard breakdown={mtd.breakdown} total={mtd.cost} currency={currency} onNavigate={go} color={series.cost} />)}
-          {finance !== null && !financeLoading && <UnitCard finance={finance} currency={currency} />}
+          {finance !== null && !financeLoading && <UnitCard finance={finance} currency={currency} revenueCurrency={revenueCurrency} />}
         </Stack>
       </Box>
 
@@ -328,20 +329,20 @@ function CostCard({ breakdown, total, currency, onNavigate, color }) {
   );
 }
 
-function UnitCard({ finance, currency }) {
+function UnitCard({ finance, currency, revenueCurrency = currency }) {
   const d = useDeck();
   const cells = [
-    ['Year revenue', compact(finance.ytd.revenue)],
+    ['Year revenue', `${revenueCurrency} ${compact(finance.ytd.revenue)}`],
     ['Year cost', compact(finance.ytd.cost)],
     ['Year result', signed(finance.ytd.result)],
     ['Year margin', `${finance.ytd.marginPercent}%`],
-    ['Per truck revenue', compact(finance.perTruck.revenue)],
+    ['Per truck revenue', `${revenueCurrency} ${compact(finance.perTruck.revenue)}`],
     ['Per truck cost', compact(finance.perTruck.cost)],
   ];
   return (
     <Glass sx={{ p: 2.25 }}>
       <Typography sx={{ fontWeight: 700 }}>Year to date</Typography>
-      <Typography sx={{ fontSize: d.fs(12.5), color: 'text.secondary', mb: 1.5 }}>All figures in {currency}</Typography>
+      <Typography sx={{ fontSize: d.fs(12.5), color: 'text.secondary', mb: 1.5 }}>{revenueCurrency === currency ? `All figures in ${currency}` : `Revenue in ${revenueCurrency} · costs in ${currency}`}</Typography>
       <Box sx={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 1.25 }}>
         {cells.map(([label, value]) => (
           <Box key={label} sx={{ p: 1.25, borderRadius: '14px', bgcolor: d.subtle }}>

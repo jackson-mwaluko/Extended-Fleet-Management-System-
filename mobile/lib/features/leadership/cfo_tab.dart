@@ -54,6 +54,8 @@ class _CfoBody extends ConsumerWidget {
     final ytd = finance?.obj('ytd');
     final perTruck = finance?.obj('perTruck');
     final profit = mtd?.str('resultType') != 'LOSS';
+    final revenueCurrency = data.str('revenueCurrency') ?? 'TZS';
+    final costCurrency = data.str('currency') ?? 'TZS';
     var i = 0;
 
     return AuroraListView(children: [
@@ -74,9 +76,9 @@ class _CfoBody extends ConsumerWidget {
       ] else ...[
         SectionHeader(tr('Month to date')),
         KpiGrid(children: [
-          _DeltaTile(label: tr('Revenue'), value: mtd?.number('revenue'), before: prev?.number('revenue'), icon: Iconsax.money_recive, color: Accents.green),
-          _DeltaTile(label: tr('Operating cost'), value: mtd?.number('cost'), before: prev?.number('cost'), icon: Iconsax.money_send, color: Accents.amber, invert: true),
-          _DeltaTile(label: tr('Operating result'), value: mtd?.number('result'), before: prev?.number('result'), icon: profit ? Iconsax.trend_up : Iconsax.trend_down, color: profit ? Accents.green : Accents.red),
+          _DeltaTile(label: tr('Revenue'), value: mtd?.number('revenue'), before: prev?.number('revenue'), icon: Iconsax.money_recive, color: Accents.green, currency: revenueCurrency),
+          _DeltaTile(label: tr('Operating cost'), value: mtd?.number('cost'), before: prev?.number('cost'), icon: Iconsax.money_send, color: Accents.amber, invert: true, currency: costCurrency),
+          _DeltaTile(label: tr('Operating result'), value: mtd?.number('result'), before: prev?.number('result'), icon: profit ? Iconsax.trend_up : Iconsax.trend_down, color: profit ? Accents.green : Accents.red, currency: costCurrency),
           KpiTile(
             label: tr('Margin'),
             value: mtd?.number('marginPercent'),
@@ -97,10 +99,10 @@ class _CfoBody extends ConsumerWidget {
         ],
         SectionHeader(tr('Year to date & unit economics')),
         KpiGrid(children: [
-          KpiTile(label: tr('YTD revenue'), value: ytd?.number('revenue'), compact: true, prefix: 'TZS ', icon: Iconsax.chart_2, color: Accents.blue),
-          KpiTile(label: tr('YTD result'), value: ytd?.number('result'), compact: true, prefix: 'TZS ', icon: Iconsax.graph, color: ytd?.str('resultType') == 'LOSS' ? Accents.red : Accents.green),
-          KpiTile(label: tr('Revenue / truck'), value: perTruck?.number('revenue'), compact: true, prefix: 'TZS ', icon: Iconsax.truck, color: Accents.teal),
-          KpiTile(label: tr('Cost / truck'), value: perTruck?.number('cost'), compact: true, prefix: 'TZS ', icon: Iconsax.truck, color: Accents.amber),
+          KpiTile(label: tr('YTD revenue'), value: ytd?.number('revenue'), compact: true, prefix: '$revenueCurrency ', icon: Iconsax.chart_2, color: Accents.blue),
+          KpiTile(label: tr('YTD result'), value: ytd?.number('result'), compact: true, prefix: '$costCurrency ', icon: Iconsax.graph, color: ytd?.str('resultType') == 'LOSS' ? Accents.red : Accents.green),
+          KpiTile(label: tr('Revenue / truck'), value: perTruck?.number('revenue'), compact: true, prefix: '$revenueCurrency ', icon: Iconsax.truck, color: Accents.teal),
+          KpiTile(label: tr('Cost / truck'), value: perTruck?.number('cost'), compact: true, prefix: '$costCurrency ', icon: Iconsax.truck, color: Accents.amber),
         ]),
       ],
       if (fleet != null) ...[
@@ -139,7 +141,8 @@ class _CfoBody extends ConsumerWidget {
 }
 
 class _DeltaTile extends StatelessWidget {
-  const _DeltaTile({required this.label, required this.value, required this.before, required this.icon, required this.color, this.invert = false});
+  const _DeltaTile({required this.label, required this.value, required this.before, required this.icon, required this.color, this.invert = false, this.currency = 'TZS'});
+  final String currency;
   final String label;
   final num? value;
   final num? before;
@@ -157,7 +160,7 @@ class _DeltaTile extends StatelessWidget {
       label: label,
       value: value,
       compact: true,
-      prefix: 'TZS ',
+      prefix: '$currency ',
       icon: icon,
       color: color,
       caption: d == null ? null : '${d >= 0 ? '▲' : '▼'} ${d.abs()}% vs last month',
@@ -321,9 +324,9 @@ class _CfoTrendsTabState extends ConsumerState<CfoTrendsTab> {
             FilterPills<int>(options: const [6, 12, 24], value: _months, label: (m) => '$m ${tr('months')}', onChanged: (m) => setState(() => _months = m)),
             const SizedBox(height: 14),
             KpiGrid(children: [
-              KpiTile(label: tr('Revenue'), value: revenue, compact: true, prefix: 'TZS ', icon: Iconsax.money_recive, color: Accents.green),
-              KpiTile(label: tr('Operating cost'), value: cost, compact: true, prefix: 'TZS ', icon: Iconsax.money_send, color: Accents.amber),
-              KpiTile(label: tr('Operating result'), value: revenue - cost, compact: true, prefix: 'TZS ', icon: Iconsax.graph, color: revenue >= cost ? Accents.green : Accents.red),
+              KpiTile(label: tr('Revenue'), value: revenue, compact: true, prefix: '${data.str('revenueCurrency') ?? 'TZS'} ', icon: Iconsax.money_recive, color: Accents.green),
+              KpiTile(label: tr('Operating cost'), value: cost, compact: true, prefix: '${data.str('currency') ?? 'TZS'} ', icon: Iconsax.money_send, color: Accents.amber),
+              KpiTile(label: tr('Operating result'), value: revenue - cost, compact: true, prefix: '${data.str('currency') ?? 'TZS'} ', icon: Iconsax.graph, color: revenue >= cost ? Accents.green : Accents.red),
               KpiTile(label: tr('Trips'), value: trips, icon: Iconsax.routing, color: Accents.blue),
             ]),
             if (series.isNotEmpty) ...[

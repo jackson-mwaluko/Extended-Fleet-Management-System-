@@ -15,6 +15,8 @@ import BuildIcon from '@mui/icons-material/BuildOutlined';
 import HealthAndSafetyIcon from '@mui/icons-material/HealthAndSafetyOutlined';
 import ComputerIcon from '@mui/icons-material/ComputerOutlined';
 import GavelIcon from '@mui/icons-material/GavelOutlined';
+import PaymentsIcon from '@mui/icons-material/PaymentsOutlined';
+import { CurrencySettingsBody } from '../components/common/CurrencyPreference.jsx';
 import { api } from '../api/client.js';
 import { useToast } from '../context/ToastContext.jsx';
 import { useColorMode } from '../context/ColorModeContext.jsx';
@@ -269,6 +271,14 @@ export default function Settings() {
                       onChange={(e) => setMaxPerUser(e.target.value)} inputProps={{ min: 1, max: 999 }} sx={{ width: 200 }} disabled={loading} />
                     <Button variant="contained" onClick={save} disabled={saving || loading}>{saving ? 'Saving…' : 'Save'}</Button>
                   </Stack>
+                </SettingsSection>
+              </Grid>
+            )}
+
+            {user?.canChooseCurrency && (
+              <Grid item xs={12} md={6}>
+                <SettingsSection title="Revenue currency" subtitle="Show revenue in USD or TZS using your exchange rate." icon={PaymentsIcon}>
+                  <CurrencySettingsBody />
                 </SettingsSection>
               </Grid>
             )}

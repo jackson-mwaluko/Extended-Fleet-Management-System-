@@ -1,5 +1,7 @@
 import { CLOSED_TRIP_STATUSES } from '../../services/fleet/tripAvailability.service.js';
 import { computeVariance } from '../../services/fleet/cargoMoney.js';
+import { revenueForTrip } from '../../services/fleet/cargoRate.service.js';
+import { CARGO_KIND, CARGO_RECORD_SOURCE } from '../../services/fleet/cargoMovement.service.js';
 import prisma from '../../config/prisma.js';
 import asyncHandler from '../../utils/asyncHandler.js';
 import ApiError from '../../utils/ApiError.js';
@@ -122,6 +124,8 @@ function requireOffloadingTonnage(body, trip) {
 export async function applyOperationalEffects(trip, row, userId, db = prisma, { preserveStatus = false } = {}) {
   const now = row.updateDate || row.createdAt || new Date();
   const tripData = { updatedById: userId };
+  // Cargo shipments offloaded by the driver/TC belong in the cargo register and analytics too.
+  const cargoSource = trip.tripKind === CARGO_KIND ? { recordSource: CARGO_RECORD_SOURCE } : {};
   if (row.status === 'LOADING') {
     tripData.status = 'LOADING';
   } else if (row.status === 'LOADED') {
@@ -157,7 +161,7 @@ export async function applyOperationalEffects(trip, row, userId, db = prisma, { 
     tripData.offloadedTonnesEnteredById = userId;
     tripData.offloadedTonnesEnteredByRole = row.enteredByRole || (row.onBehalfOfDriver ? 'TRANSPORT_COORDINATOR' : 'DRIVER');
     const existingOffload = await db.offloadingRecord.findFirst({ where: { tripId: trip.id }, orderBy: { createdAt: 'desc' } });
-    if (!existingOffload) await db.offloadingRecord.create({ data: {
+    if (!existingOffload) await db.offloadingRecord.create({ data: { ...cargoSource,
       companyId: trip.companyId, tripId: trip.id, arrivedAt: trip.actualArrival || now, offloadStart: now, offloadEnd: now, offloadedDate: now, offloadedById: userId, offloadedTonnes: tripData.offloadedTonnes,
       finalOdometer: row.odometer || null, photos: row.photoKey ? [row.photoKey] : null, driverComment: row.remarks || null,
     } });
@@ -177,7 +181,7 @@ export async function applyOperationalEffects(trip, row, userId, db = prisma, { 
       tripData.offloadedTonnesEnteredByRole = row.enteredByRole || (row.onBehalfOfDriver ? 'TRANSPORT_COORDINATOR' : 'DRIVER');
     }
     const existing = await db.offloadingRecord.findFirst({ where: { tripId: trip.id }, orderBy: { createdAt: 'desc' } });
-    if (!existing) await db.offloadingRecord.create({ data: {
+    if (!existing) await db.offloadingRecord.create({ data: { ...cargoSource,
       companyId: trip.companyId, tripId: trip.id, arrivedAt: trip.actualArrival || now, offloadStart: trip.offloadingSiteArrivalAt || now, offloadEnd: now, offloadedDate: now, offloadedById: userId,
       finalOdometer: row.odometer || null, podKey: row.proofOfDeliveryKey || row.documentKey, offloadedTonnes: deliveredTonnes,
       photos: row.photoKey ? [row.photoKey] : null, driverComment: row.remarks || null,
@@ -215,6 +219,18 @@ export async function applyOperationalEffects(trip, row, userId, db = prisma, { 
     const delivered = tripData.offloadedTonnes ?? offload?.offloadedTonnes ?? trip.offloadedTonnes;
     if (offload && loaded != null && delivered != null) {
       await db.offloadingRecord.update({ where: { id: offload.id }, data: computeVariance({ loadedTonnage: loaded, deliveredTonnage: delivered }) });
+    }
+    // Revenue: expected at loading, actual at offload — same rate rules as the cargo desk.
+    const isLoad = row.status === 'LOADED';
+    const priced = await revenueForTrip(trip, isLoad ? loaded : delivered);
+    if (priced) {
+      Object.assign(tripData, priced.tripPatch, isLoad ? { expectedRevenue: priced.revenue } : { actualRevenue: priced.revenue });
+      if (isLoad) {
+        const loading = await db.loadingRecord.findFirst({ where: { tripId: trip.id }, orderBy: { createdAt: 'desc' } });
+        if (loading) await db.loadingRecord.update({ where: { id: loading.id }, data: { expectedRevenue: priced.revenue } });
+      } else if (offload) {
+        await db.offloadingRecord.update({ where: { id: offload.id }, data: { ...cargoSource, actualRevenue: priced.revenue } });
+      }
     }
   }
 
