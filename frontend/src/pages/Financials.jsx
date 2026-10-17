@@ -33,6 +33,7 @@ import { useFleetPermissions } from '../utils/fleetPermissions.js';
 import { Deck, Glass } from '../components/dashboard/commandUi.jsx';
 import { BuilderChart, BuilderControls, CHART_KINDS, DEFAULT_CONFIG, builderRows, builderTitle, normalizeConfig } from './financials/ChartBuilder.jsx';
 import { useApiData } from '../api/useApiData.js';
+import RevenueVariance from './financials/RevenueVariance.jsx';
 import { useAuth } from '../context/AuthContext.jsx';
 import {
   correlationStrength, forecastLinear, linearRegression, mean, monthAfter, pctChange, pearson, summarize,
@@ -547,7 +548,13 @@ export default function Financials() {
 
   const series = useMemo(() => data?.series || [], [data]);
   const costLines = data?.costLines || [];
-  const currency = data?.currency || 'TZS';
+  // Converted: revenue and cost share one currency. Not converted (no rate
+  // set yet): revenue is shown in the currency it was recorded in.
+  const converted = !!data?.converted;
+  const currency = converted ? (data?.currency || 'TZS') : (data?.revenueCurrency || data?.currency || 'TZS');
+  const fx = data?.exchangeRate;
+  const mixedCurrencies = !converted && (data?.revenueByCurrency || []).filter((r) => r.amount).length > 0
+    && ((data?.revenueByCurrency || []).some((r) => r.currency !== 'TZS'));
   const companies = data?.companies || [];
   const hasData = series.some((r) => r.revenue || r.cost);
 
@@ -715,6 +722,24 @@ export default function Financials() {
 
       {error && !data && <Alert severity="error" sx={{ mb: 2, borderRadius: 3 }} action={<Button onClick={() => refresh()}>Retry</Button>}>{error}</Alert>}
 
+      {data && converted && fx && (
+        <Alert severity="info" variant="outlined" sx={{ mb: 2, borderRadius: 3 }}>
+          All figures in <b>{currency}</b>
+          {Object.entries(fx.toTzs || {}).filter(([c]) => c !== 'TZS').map(([c, v]) => ` · 1 ${c} = ${Number(v).toLocaleString('en-US', { maximumFractionDigits: 4 })} TZS`).join('')}
+          {fx.source === 'USER' ? ' (your rate for today)' : ' (company rate set by Finance)'}.
+        </Alert>
+      )}
+      {data && (data.unconvertedRevenue || []).length > 0 && (
+        <Alert severity="warning" sx={{ mb: 2, borderRadius: 3 }}>
+          Not in the totals — no exchange rate for: {data.unconvertedRevenue.map((u) => `${u.currency} ${full(u.amount)}`).join(', ')}. Ask Finance to add the rate (FX in the top bar).
+        </Alert>
+      )}
+      {data && mixedCurrencies && (
+        <Alert severity="warning" sx={{ mb: 2, borderRadius: 3 }}>
+          No exchange rate is set, so revenue is in {(data.revenueByCurrency || []).map((r) => `${r.currency} ${full(r.amount)}`).join(' + ')} while costs are in TZS — the result and margin are not comparable. Finance can set a company rate under FX in the top bar.
+        </Alert>
+      )}
+
       <Grid container spacing={1.75} sx={{ mb: 2 }}>
         {[
           { label: 'Revenue', currency, amount: compact(totals.revenue), sub: <Stack direction="row" spacing={0.75} alignItems="center"><Delta value={last && prev ? pctChange(last.revenue, prev.revenue) : null} /><Typography variant="caption" color="text.secondary">last month</Typography></Stack> },
@@ -844,6 +869,8 @@ export default function Financials() {
           </Surface>
         </Grid>
       </Grid>
+
+      <RevenueVariance data={data?.revenueVariance} currency={data?.revenueVariance?.currency || currency} Surface={Surface} />
 
       {data?.note && <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 2 }}>{data.note}</Typography>}
     </Deck>

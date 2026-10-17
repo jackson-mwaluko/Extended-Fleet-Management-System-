@@ -98,7 +98,9 @@ export async function revenueForTrip(trip, tonnes) {
     try {
       const r = await resolveRateForTrip(trip);
       snap = r;
-      tripPatch = { cargoRateId: r.cargoRateId, rate: r.rate, rateBasis: r.rateBasis, currency: trip.currency || r.currency };
+      // Trip.currency defaults to TZS, so it only reflects a real choice once a
+      // rate exists; an unpriced trip takes the rate card's currency.
+      tripPatch = { cargoRateId: r.cargoRateId, rate: r.rate, rateBasis: r.rateBasis, currency: r.currency || trip.currency };
     } catch {
       return null;
     }

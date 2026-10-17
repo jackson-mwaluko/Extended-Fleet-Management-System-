@@ -87,14 +87,23 @@ async function operatingFinanceSnapshot(companyIds, start = null, end = null, { 
     ...(tripRevenue || []).map((r) => ({ currency: r.currency || 'USD', amount: num(r._sum.actualRevenue) })),
   ].filter((p) => p.amount);
 
-  // With a chosen display currency, revenue and costs (recorded in TZS) are
-  // converted with the viewer's own rate. Without one, revenue stays in its
-  // largest recorded currency and costs stay in TZS.
+  // Revenue by recorded currency, always returned so nothing is hidden.
+  const revenueByCurrency = [...revenueParts.reduce((m, p) => m.set(p.currency, (m.get(p.currency) || 0) + p.amount), new Map())]
+    .map(([currency, amount]) => ({ currency, amount }));
+  // With a rate (company rate set by Finance, or the viewer's own for today)
+  // revenue and costs (recorded in TZS) are converted into one currency. A
+  // currency without a rate is left out of the total and listed instead.
   let revenueCurrency;
   let revenue;
+  const unconverted = [];
   if (display) {
     revenueCurrency = display.currency;
-    revenue = revenueParts.reduce((s, p) => s + (convertAmount(p.amount, p.currency, display) ?? 0), 0);
+    revenue = 0;
+    for (const p of revenueByCurrency) {
+      const v = convertAmount(p.amount, p.currency, display);
+      if (v == null) unconverted.push(p);
+      else revenue += v;
+    }
   } else {
     const byCurrency = new Map();
     for (const p of revenueParts) byCurrency.set(p.currency, (byCurrency.get(p.currency) || 0) + p.amount);
@@ -120,7 +129,9 @@ async function operatingFinanceSnapshot(companyIds, start = null, end = null, { 
   return {
     currency: display?.currency || 'TZS',
     revenueCurrency,
-    exchangeRate: display ? { usdTzs: display.rate } : null,
+    revenueByCurrency,
+    unconvertedRevenue: unconverted,
+    exchangeRate: display ? { usdTzs: display.rate, source: display.source, toTzs: display.toTzs, meta: display.rateMeta || {} } : null,
     revenue,
     directOperatingExpenses,
     operatingResult,
@@ -763,6 +774,65 @@ export const cfoDashboard = asyncHandler(async (req, res) => {
 });
 
 /*
+ * Expected (at loading) vs actual (at offload) revenue for deliveries
+ * offloaded in the window: totals, a breakdown by reason, and the trips with
+ * the biggest gaps. Amounts are converted like the rest of Financials.
+ */
+async function revenueVarianceSummary(companyIds, start, end, display) {
+  const rows = await safe(() => prisma.offloadingRecord.findMany({
+    where: {
+      companyId: { in: companyIds.length ? companyIds : ['__none__'] },
+      ...dateWindow(start, end, 'offloadedDate'),
+      OR: [{ revenueVariance: { not: null } }, { revenueVarianceReason: { in: ['NO_RATE', 'NO_EXPECTED'] } }],
+    },
+    select: {
+      id: true, tripId: true, offloadedDate: true, offloadedTonnes: true, currency: true,
+      expectedRevenue: true, actualRevenue: true, revenueVariance: true, revenueVariancePercent: true, revenueVarianceReason: true,
+      trip: { select: { number: true, shipmentNumber: true, loadedTonnes: true, currency: true, vehicleId: true, clientId: true } },
+    },
+    orderBy: { offloadedDate: 'desc' },
+    take: 2000,
+  }), []);
+  const vehicleIds = [...new Set(rows.map((r) => r.trip?.vehicleId).filter(Boolean))];
+  const clientIds = [...new Set(rows.map((r) => r.trip?.clientId).filter(Boolean))];
+  const [vehicles, clients] = await Promise.all([
+    vehicleIds.length ? safe(() => prisma.vehicle.findMany({ where: { id: { in: vehicleIds } }, select: { id: true, registrationNumber: true } }), []) : [],
+    clientIds.length ? safe(() => prisma.client.findMany({ where: { id: { in: clientIds } }, select: { id: true, name: true } }), []) : [],
+  ]);
+  const plate = new Map(vehicles.map((v) => [v.id, v.registrationNumber]));
+  const clientName = new Map(clients.map((c) => [c.id, c.name]));
+  const conv = (v, ccy) => (v == null ? null : convertAmount(Number(v), ccy, display));
+  const byReason = {};
+  let expected = 0; let actual = 0; let variance = 0; let compared = 0; let unpriced = 0;
+  const items = [];
+  for (const r of rows) {
+    const ccy = r.currency || r.trip?.currency || 'USD';
+    const reason = r.revenueVarianceReason || 'OTHER';
+    byReason[reason] = (byReason[reason] || 0) + 1;
+    if (reason === 'NO_RATE') unpriced += 1;
+    const e = conv(r.expectedRevenue, ccy); const a = conv(r.actualRevenue, ccy); const v = conv(r.revenueVariance, ccy);
+    if (v != null && e != null && a != null) { expected += e; actual += a; variance += v; compared += 1; }
+    items.push({
+      offloadingId: r.id, tripId: r.tripId, tripNumber: r.trip?.shipmentNumber || r.trip?.number || null,
+      truck: plate.get(r.trip?.vehicleId) || null, client: clientName.get(r.trip?.clientId) || null,
+      offloadedDate: r.offloadedDate, loadedTonnes: r.trip?.loadedTonnes == null ? null : Number(r.trip.loadedTonnes),
+      deliveredTonnes: r.offloadedTonnes == null ? null : Number(r.offloadedTonnes), recordedCurrency: ccy,
+      expectedRevenue: e, actualRevenue: a, variance: v,
+      variancePercent: r.revenueVariancePercent == null ? null : Number(r.revenueVariancePercent), reason,
+    });
+  }
+  items.sort((x, y) => (x.variance ?? 0) - (y.variance ?? 0)); // biggest shortfalls first
+  return {
+    currency: display?.currency || null,
+    compared, unpriced, expected, actual, variance,
+    variancePercent: expected ? Math.round((variance / expected) * 1000) / 10 : null,
+    byReason: Object.entries(byReason).map(([reason, count]) => ({ reason, count })).sort((a, b) => b.count - a.count),
+    worst: items.filter((x) => x.variance != null && x.variance < 0).slice(0, 15),
+    unpricedTrips: items.filter((x) => x.reason === 'NO_RATE').slice(0, 15),
+  };
+}
+
+/*
  * Financials workspace: a monthly series of revenue, each direct-cost line and
  * trip volume, so the page can chart, correlate and forecast client-side.
  */
@@ -787,7 +857,8 @@ async function buildCfoAnalytics({ user, actingCompanyId, months, display = null
       const costs = Object.fromEntries(s.expenseBreakdown.map((x) => [x.key, x.value]));
       return {
         key: b.key, month: b.name, label: b.start.toLocaleString('en-US', { month: 'short', year: '2-digit' }),
-        revenue: s.revenue, revenueCurrency: s.revenueCurrency, cost: s.directOperatingExpenses, result: s.operatingResult, marginPercent: s.marginPercent, trips,
+        revenue: s.revenue, revenueCurrency: s.revenueCurrency, revenueByCurrency: s.revenueByCurrency, unconvertedRevenue: s.unconvertedRevenue,
+        cost: s.directOperatingExpenses, result: s.operatingResult, marginPercent: s.marginPercent, trips,
         ...costs,
       };
     }),
@@ -802,10 +873,24 @@ async function buildCfoAnalytics({ user, actingCompanyId, months, display = null
     companyTotals.sort((a, b) => b.revenue - a.revenue);
   }
 
+  // Revenue that could not be converted (no rate for its currency), totalled.
+  const unconverted = [...series.flatMap((r) => r.unconvertedRevenue || []).reduce((m, p) => m.set(p.currency, (m.get(p.currency) || 0) + p.amount), new Map())]
+    .map(([currency, amount]) => ({ currency, amount }));
+  const revenueByCurrency = [...series.flatMap((r) => r.revenueByCurrency || []).reduce((m, p) => m.set(p.currency, (m.get(p.currency) || 0) + p.amount), new Map())]
+    .map(([currency, amount]) => ({ currency, amount }));
+  const revenueVariance = await revenueVarianceSummary(companyIds, rangeStart, null, display);
+
   return {
     generatedAt: new Date().toISOString(),
+    // Converted: one currency for revenue and cost. Not converted (no rate at
+    // all): revenue is in its own currency and costs in TZS.
+    converted: !!display,
     currency: display?.currency || 'TZS',
-    revenueCurrency: series.find((r) => r.revenue > 0)?.revenueCurrency || series[series.length - 1]?.revenueCurrency || 'USD',
+    revenueCurrency: display?.currency || series.find((r) => r.revenue > 0)?.revenueCurrency || series[series.length - 1]?.revenueCurrency || 'USD',
+    exchangeRate: display ? { usdTzs: display.rate, source: display.source, toTzs: display.toTzs, meta: display.rateMeta || {} } : null,
+    revenueByCurrency,
+    unconvertedRevenue: unconverted,
+    revenueVariance,
     months,
     scope: {
       groupWide: scopeInfo.groupWide, companyCount: companies.length,

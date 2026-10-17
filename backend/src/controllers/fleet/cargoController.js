@@ -374,8 +374,9 @@ export const patchShipment = asyncHandler(async (req, res) => {
 });
 
 export const loadShipment = asyncHandler(async (req, res) => {
-  await loadCargoShipment(req, req.params.id);
-  const rec = await recordCargoLoading(req.params.id, req.body, req.user);
+  const trip = await loadCargoShipment(req, req.params.id);
+  const canOverrideRate = await hasFleetPermission(req.user, 'fleet.cargo.rate.override', trip?.companyId);
+  const rec = await recordCargoLoading(req.params.id, req.body, req.user, { canOverrideRate });
   await logActivity({ userId: req.user.id, action: 'CARGO_LOAD', entity: 'LoadingRecord', entityId: rec.id, ipAddress: req.ip });
   res.status(201).json({ success: true, data: rec });
 });
@@ -395,8 +396,9 @@ export const markArrived = asyncHandler(async (req, res) => {
 });
 
 export const offloadShipment = asyncHandler(async (req, res) => {
-  await loadCargoShipment(req, req.params.id);
-  const rec = await recordCargoOffload(req.params.id, req.body, req.user);
+  const trip = await loadCargoShipment(req, req.params.id);
+  const canOverrideRate = await hasFleetPermission(req.user, 'fleet.cargo.rate.override', trip?.companyId);
+  const rec = await recordCargoOffload(req.params.id, req.body, req.user, { canOverrideRate });
   await logActivity({ userId: req.user.id, action: 'CARGO_OFFLOAD', entity: 'OffloadingRecord', entityId: rec.id, ipAddress: req.ip });
   res.status(201).json({ success: true, data: rec });
 });

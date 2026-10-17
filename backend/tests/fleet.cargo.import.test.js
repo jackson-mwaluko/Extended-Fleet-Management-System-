@@ -30,22 +30,22 @@ describe('cargo import specs', () => {
     expect(CARGO_LOADING_IMPORT_SPEC.map((c) => c.header)).toEqual([
       'TRUCK', 'TRAILER', 'DRIVER NAME', 'CLIENT NAME', 'ROUTE', 'DIRECTION',
       'LOADING POINT', 'DESTINATION', 'CARGO DESCRIPTION', 'CONTAINER NUMBER', 'CONTAINER SIZE',
-      'ALLOCATION DATE', 'LOADING DATE', 'RATE ($)', 'TONNAGE', 'REVENUE ($)', 'SUB-CON', 'COMMENT', '269',
+      'ALLOCATION DATE', 'LOADING DATE', 'RATE', 'CURRENCY', 'TONNAGE', 'REVENUE', 'SUB-CON', 'COMMENT', '269',
     ]);
     expect(cargoImportTemplateSpec('loading').map((c) => c.header)).toEqual([
       'TRUCK', 'TRAILER', 'DRIVER NAME', 'CLIENT NAME', 'ROUTE', 'DIRECTION',
       'LOADING POINT', 'DESTINATION', 'CARGO DESCRIPTION', 'CONTAINER NUMBER', 'CONTAINER SIZE',
-      'ALLOCATION DATE', 'LOADING DATE', 'RATE ($)', 'TONNAGE', 'REVENUE ($)', 'SUB-CON', 'COMMENT',
+      'ALLOCATION DATE', 'LOADING DATE', 'RATE', 'CURRENCY', 'TONNAGE', 'REVENUE', 'SUB-CON', 'COMMENT',
     ]);
     expect(CARGO_OFFLOADING_IMPORT_SPEC.map((c) => c.header)).toEqual([
       'Horse No. (Truck)', 'Trailer No.', 'Driver Name', 'Client', 'Cargo Description', 'Loading Point',
       'Offloading Point / Destination', 'Direction', 'Offloaded Date', 'Capacity / Tonnage',
-      'Rate / PMT', 'Delivered – Actual Revenue', 'Shipment Number', 'Project Number',
+      'Rate / PMT', 'Currency', 'Delivered – Actual Revenue', 'Shipment Number', 'Project Number',
     ]);
     expect(cargoImportTemplateSpec('offloading').map((c) => c.header)).toEqual([
       'Horse No. (Truck)', 'Trailer No.', 'Driver Name', 'Client', 'Cargo Description', 'Loading Point',
       'Offloading Point / Destination', 'Direction', 'Offloaded Date', 'Capacity / Tonnage',
-      'Rate / PMT', 'Delivered – Actual Revenue',
+      'Rate / PMT', 'Currency', 'Delivered – Actual Revenue',
     ]);
   });
 

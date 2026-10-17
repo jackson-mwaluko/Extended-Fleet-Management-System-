@@ -42,7 +42,9 @@ describe('daily exchange rate', () => {
   });
   it('keys caches by currency, rate and day', () => {
     expect(displayCacheKey(null)).toBe('native');
-    expect(displayCacheKey(tzs)).toMatch(/^TZS@2500@\d{4}-\d{2}-\d{2}$/);
+    // Keyed by the whole rate table, so a company or personal rate change never reuses a cached figure.
+    expect(displayCacheKey(tzs)).toMatch(/^TZS@USD2500@\d{4}-\d{2}-\d{2}$/);
+    expect(displayCacheKey({ currency: 'TZS', toTzs: { TZS: 1, USD: 2600 } })).toMatch(/^TZS@TZS1,USD2600@\d{4}-\d{2}-\d{2}$/);
   });
 });
 

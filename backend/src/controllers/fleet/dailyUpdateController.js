@@ -1,6 +1,7 @@
 import { CLOSED_TRIP_STATUSES } from '../../services/fleet/tripAvailability.service.js';
 import { computeVariance } from '../../services/fleet/cargoMoney.js';
 import { revenueForTrip } from '../../services/fleet/cargoRate.service.js';
+import { revenueVariance } from '../../utils/revenue.js';
 import { CARGO_KIND, CARGO_RECORD_SOURCE } from '../../services/fleet/cargoMovement.service.js';
 import prisma from '../../config/prisma.js';
 import asyncHandler from '../../utils/asyncHandler.js';
@@ -69,7 +70,11 @@ async function requireForwardStage(trip, body, db = prisma) {
 async function loadTrip(tripId, db = prisma) {
   const trip = await db.trip.findUnique({
     where: { id: tripId },
-    select: { id: true, tripKind: true, trailerId: true, companyId: true, driverId: true, vehicleId: true, coordinatorId: true, status: true, number: true, actualDeparture: true, actualArrival: true, borderArrivalAt: true, borderExitAt: true, offloadingSiteArrivalAt: true, loadedTonnes: true, offloadedTonnes: true },
+    select: { id: true, tripKind: true, trailerId: true, companyId: true, driverId: true, vehicleId: true, coordinatorId: true, status: true, number: true, actualDeparture: true, actualArrival: true, borderArrivalAt: true, borderExitAt: true, offloadingSiteArrivalAt: true, loadedTonnes: true, offloadedTonnes: true,
+      // Rate snapshot and rate-card keys: without these revenueForTrip cannot
+      // price the load (expected revenue) or the delivery (actual revenue).
+      rate: true, rateBasis: true, currency: true, containerSize: true, billableQuantity: true, cargoRateId: true,
+      clientId: true, cargoTypeId: true, loadingLocationId: true, destinationLocationId: true, allocationDate: true, expectedRevenue: true },
   });
   if (!trip) throw ApiError.notFound('Trip not found');
   return trip;
@@ -225,12 +230,18 @@ export async function applyOperationalEffects(trip, row, userId, db = prisma, { 
     const priced = await revenueForTrip(trip, isLoad ? loaded : delivered);
     if (priced) {
       Object.assign(tripData, priced.tripPatch, isLoad ? { expectedRevenue: priced.revenue } : { actualRevenue: priced.revenue });
+      const currency = priced.tripPatch.currency || trip.currency;
       if (isLoad) {
         const loading = await db.loadingRecord.findFirst({ where: { tripId: trip.id }, orderBy: { createdAt: 'desc' } });
-        if (loading) await db.loadingRecord.update({ where: { id: loading.id }, data: { expectedRevenue: priced.revenue } });
+        if (loading) await db.loadingRecord.update({ where: { id: loading.id }, data: { expectedRevenue: priced.revenue, currency } });
       } else if (offload) {
-        await db.offloadingRecord.update({ where: { id: offload.id }, data: { ...cargoSource, actualRevenue: priced.revenue } });
+        // Expected revenue was set when the truck was loaded; record the gap.
+        const check = revenueVariance({ expectedRevenue: trip.expectedRevenue, actualRevenue: priced.revenue, loadedTonnage: loaded, deliveredTonnage: delivered });
+        await db.offloadingRecord.update({ where: { id: offload.id }, data: { ...cargoSource, actualRevenue: priced.revenue, currency, ...check } });
       }
+    } else if (!isLoad && offload) {
+      // No rate on the trip: flag it so the office can price the delivery.
+      await db.offloadingRecord.update({ where: { id: offload.id }, data: { revenueVarianceReason: 'NO_RATE', expectedRevenue: trip.expectedRevenue ?? null } });
     }
   }
 

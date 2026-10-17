@@ -26,6 +26,14 @@ import {
   fmtDate, fmtDateInput, money, pretty, formatDirection, formatDays, normalizeMasterText, cargoStatusColor, CARGO_STATUS_LABELS,
 } from './_shared.js';
 
+// Currencies offered for cargo revenue (rate) — the server accepts any ISO code.
+const REVENUE_CURRENCIES = ['USD', 'TZS', 'KES', 'UGX', 'RWF', 'BIF', 'CDF', 'ZMW', 'MWK', 'MZN', 'ZAR', 'EUR'];
+// Why a delivery earned more or less than expected at loading.
+const REVENUE_REASON = {
+  MATCH: 'as expected', TONNAGE_SHORTAGE: 'tonnage short', TONNAGE_OVER: 'tonnage over',
+  RATE_CHANGE: 'rate changed', NO_RATE: 'no rate — not in revenue', NO_EXPECTED: 'no expected revenue at loading', OTHER: 'other',
+};
+
 const STATUS_LABELS = CARGO_STATUS_LABELS;
 
 const ACTION_TITLES = {
@@ -213,14 +221,41 @@ export default function CargoShipmentDetail({
     if (!Number.isFinite(delivered)) return { loaded };
     const variance = loaded - delivered;
     const variancePct = loaded > 0 ? Math.abs(variance / loaded) * 100 : 0;
-    const rate = Number(trip.rate || 0);
-    const actualRevenue = trip.containerSize === 'LOOSE' ? rate * delivered : rate;
-    return { loaded, delivered, variance, variancePct, actualRevenue };
-  }, [trip, action, form.deliveredTonnage, loadingRec]);
+    const rate = form.rate !== '' && form.rate != null ? Number(form.rate) : (trip.rate != null ? Number(trip.rate) : null);
+    const actualRevenue = rate == null ? null : (trip.containerSize === 'LOOSE' ? rate * delivered : rate);
+    const expectedRevenue = loadingRec?.expectedRevenue ?? trip.expectedRevenue;
+    const revenueDiff = actualRevenue != null && expectedRevenue != null ? actualRevenue - Number(expectedRevenue) : null;
+    return { loaded, delivered, variance, variancePct, actualRevenue, expectedRevenue, revenueDiff };
+  }, [trip, action, form.deliveredTonnage, form.rate, loadingRec]);
+
+  // Rate + currency on loading/offloading. An unpriced shipment can be priced
+  // by whoever records it; changing an agreed rate needs the override right.
+  const rateValue = form.rate === '' || form.rate == null ? null : Number(form.rate);
+  const rateChanged = trip?.rate != null && rateValue != null && rateValue !== Number(trip.rate);
+  const canEditRate = trip?.rate == null || can('fleet.cargo.rate.override');
+  const ratePayload = () => ({
+    rate: rateValue != null && (trip?.rate == null || rateChanged) ? rateValue : undefined,
+    currency: form.currency && form.currency !== trip?.currency ? form.currency : undefined,
+    rateOverrideReason: rateChanged ? (form.rateOverrideReason || undefined) : undefined,
+  });
+  const rateFields = (
+    <Stack spacing={1.5}>
+      <Stack direction="row" spacing={1.5}>
+        <TextField label={trip?.rate == null ? 'Rate (not set yet)' : 'Rate'} type="number" value={form.rate ?? ''} disabled={!canEditRate}
+          onChange={(e) => setForm({ ...form, rate: e.target.value })} fullWidth
+          helperText={trip?.containerSize === 'LOOSE' ? 'Per tonne' : 'Per container'} />
+        <TextField select label="Currency" value={form.currency || ''} onChange={(e) => setForm({ ...form, currency: e.target.value })} sx={{ minWidth: 120 }}>
+          {REVENUE_CURRENCIES.map((c) => <MenuItem key={c} value={c}>{c}</MenuItem>)}
+        </TextField>
+      </Stack>
+      {rateChanged && <TextField label="Why is the rate changing?" value={form.rateOverrideReason || ''} onChange={(e) => setForm({ ...form, rateOverrideReason: e.target.value })} fullWidth required />}
+    </Stack>
+  );
 
   const openAction = (kind) => {
     setAction(kind);
-    if (kind === 'load') setForm({ loadingDate: fmtDateInput(new Date()), actualTonnage: '', sealNumber: '', remarks: '' });
+    const priced = { rate: trip?.rate != null ? String(Number(trip.rate)) : '', currency: trip?.currency || 'USD', rateOverrideReason: '' };
+    if (kind === 'load') setForm({ loadingDate: fmtDateInput(new Date()), actualTonnage: '', sealNumber: '', remarks: '', ...priced });
     if (kind === 'offload') {
       setForm({
         offloadedDate: fmtDateInput(new Date()),
@@ -228,6 +263,7 @@ export default function CargoShipmentDetail({
         offloadingLocationId: trip?.destinationLocationId || '',
         sealNumber: '',
         remarks: '',
+        ...priced,
       });
     }
     if (kind === 'detention') setForm({ detentionDays: '', ratePerDay: '', discountPercent: '0', remarks: '' });
@@ -244,6 +280,7 @@ export default function CargoShipmentDetail({
           actualTonnage: form.actualTonnage ? Number(form.actualTonnage) : undefined,
           sealNumber: form.sealNumber || undefined,
           remarks: form.remarks || undefined,
+          ...ratePayload(),
         }, { _silent: true });
         toast.success('Loading recorded');
       } else if (action === 'transit') {
@@ -266,6 +303,7 @@ export default function CargoShipmentDetail({
           offloadingLocationId: form.offloadingLocationId || undefined,
           podKey,
           remarks: form.remarks || undefined,
+          ...ratePayload(),
         }, { _silent: true });
         toast.success('Offloading recorded');
       } else if (action === 'detention') {
@@ -362,8 +400,14 @@ export default function CargoShipmentDetail({
               <KeyFigures items={[
                 { label: 'Loaded (MT)', value: loadingRec?.actualTonnage ?? trip.loadedTonnes },
                 { label: 'Delivered (MT)', value: offloadRec?.offloadedTonnes ?? trip.offloadedTonnes },
-                { label: 'Expected revenue', value: money(loadingRec?.expectedRevenue ?? trip.expectedRevenue, trip.currency || 'USD') },
-                { label: 'Actual revenue', value: money(trip.actualRevenue, trip.currency || 'USD') },
+                { label: 'Expected revenue', value: money(loadingRec?.expectedRevenue ?? trip.expectedRevenue, loadingRec?.currency || trip.currency || 'USD') },
+                { label: 'Actual revenue', value: money(trip.actualRevenue, offloadRec?.currency || trip.currency || 'USD') },
+                ...(offloadRec?.revenueVariance != null || offloadRec?.revenueVarianceReason ? [{
+                  label: 'Difference',
+                  value: offloadRec?.revenueVariance != null
+                    ? `${Number(offloadRec.revenueVariance) > 0 ? '+' : ''}${money(offloadRec.revenueVariance, offloadRec.currency || trip.currency || 'USD')} · ${REVENUE_REASON[offloadRec.revenueVarianceReason] || pretty(offloadRec.revenueVarianceReason)}`
+                    : REVENUE_REASON[offloadRec.revenueVarianceReason] || pretty(offloadRec.revenueVarianceReason),
+                }] : []),
                 { label: 'POD', value: pretty(trip.podStatus) || '—' },
               ]}
               />
@@ -437,6 +481,11 @@ export default function CargoShipmentDetail({
                 <TextField label="Loading date/time" type="datetime-local" value={form.loadingDate} onChange={(e) => setForm({ ...form, loadingDate: e.target.value })} InputLabelProps={{ shrink: true }} fullWidth />
                 {trip?.containerSize === 'LOOSE' && <TextField label="Actual tonnage (MT)" type="number" value={form.actualTonnage} onChange={(e) => setForm({ ...form, actualTonnage: e.target.value })} fullWidth required />}
                 <TextField label="Seal number" value={form.sealNumber} onChange={(e) => setForm({ ...form, sealNumber: e.target.value })} fullWidth />
+                {rateFields}
+                {rateValue != null && form.actualTonnage && trip?.containerSize === 'LOOSE' && (
+                  <Alert severity="info">Expected revenue {money(rateValue * Number(form.actualTonnage), form.currency || trip.currency || 'USD')} ({form.actualTonnage} MT × {rateValue})</Alert>
+                )}
+                {rateValue == null && <Alert severity="warning">No rate yet — expected revenue will not be recorded until a rate is entered.</Alert>}
                 <TextField label="Remarks" value={form.remarks} onChange={(e) => setForm({ ...form, remarks: e.target.value })} fullWidth multiline rows={2} />
               </>
             )}
@@ -456,12 +505,16 @@ export default function CargoShipmentDetail({
                 />
                 <TextField label="Receiving / seal info" value={form.sealNumber} onChange={(e) => setForm({ ...form, sealNumber: e.target.value })} fullWidth />
                 <Button variant="outlined" component="label">{podFile ? podFile.name : 'Attach POD (optional)'}<input hidden type="file" accept="image/*,application/pdf" onChange={(e) => setPodFile(e.target.files?.[0] || null)} /></Button>
+                {rateFields}
                 <TextField label="Offloading remarks" value={form.remarks} onChange={(e) => setForm({ ...form, remarks: e.target.value })} fullWidth multiline rows={2} />
                 {offloadPreview?.delivered != null && (
-                  <Alert severity={offloadPreview.variance > 0.5 || offloadPreview.variancePct > 2 ? 'warning' : 'info'}>
+                  <Alert severity={offloadPreview.variance > 0.5 || offloadPreview.variancePct > 2 || (offloadPreview.revenueDiff ?? 0) < 0 ? 'warning' : 'info'}>
                     Loaded {offloadPreview.loaded} MT → Delivered {offloadPreview.delivered} MT
                     · Variance {offloadPreview.variance.toFixed(2)} MT ({offloadPreview.variancePct.toFixed(2)}%)
-                    · Actual revenue {money(offloadPreview.actualRevenue, trip.currency || 'USD')}
+                    <br />
+                    Expected revenue {offloadPreview.expectedRevenue != null ? money(offloadPreview.expectedRevenue, form.currency || trip.currency || 'USD') : '—'}
+                    {' → '}Actual {offloadPreview.actualRevenue != null ? money(offloadPreview.actualRevenue, form.currency || trip.currency || 'USD') : 'no rate'}
+                    {offloadPreview.revenueDiff != null && ` · Difference ${offloadPreview.revenueDiff > 0 ? '+' : ''}${money(offloadPreview.revenueDiff, form.currency || trip.currency || 'USD')}`}
                   </Alert>
                 )}
               </>

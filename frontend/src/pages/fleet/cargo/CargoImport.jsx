@@ -21,6 +21,7 @@ const LOADING_COLUMNS = [
   { key: 'loadingDate', label: 'Loaded' },
   { key: 'actualTonnage', label: 'Tonnage' },
   { key: 'rate', label: 'Rate' },
+  { key: 'currency', label: 'Currency' },
   { key: 'revenue', label: 'Revenue' },
 ];
 
@@ -36,6 +37,7 @@ const OFFLOADING_COLUMNS = [
   { key: 'offloadedDate', label: 'Offloaded' },
   { key: 'deliveredTonnage', label: 'Tonnage' },
   { key: 'rate', label: 'Rate' },
+  { key: 'currency', label: 'Currency' },
   { key: 'actualRevenue', label: 'Revenue' },
   { key: 'shipmentNumber', label: 'Shipment' },
 ];

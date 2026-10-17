@@ -4,9 +4,10 @@ import ApiError from '../../utils/ApiError.js';
 import { assertDriverEligible } from './trip.service.js';
 import { nextTripNumber, nextShipmentNumber } from './reference.js';
 import { resolveRateForTrip } from './cargoRate.service.js';
+import { normalizeCurrency, revenueOrNull, revenueVariance } from '../../utils/revenue.js';
 import { getFleetCargoSettings } from './cargoSettings.service.js';
 import {
-  computeRevenue, computeVariance, exceedsVarianceThreshold, computeDetention,
+  computeVariance, exceedsVarianceThreshold, computeDetention,
   assertDateNotFuture, assertDateOnOrAfter,
 } from './cargoMoney.js';
 import { normalizeMasterText } from './cargoNormalize.js';
@@ -27,6 +28,37 @@ export const CARGO_TRANSITIONS = {
   CLOSED: [],
   CANCELLED: [],
 };
+
+/**
+ * A rate (and its currency) entered while recording loading or offloading.
+ * A trip with no rate yet may be priced by whoever records it; changing an
+ * existing rate needs fleet.cargo.rate.override and a reason. Returns the
+ * rate to price with and the trip fields to update.
+ */
+function rateForRecording(trip, payload, { canOverrideRate = false } = {}) {
+  const currency = normalizeCurrency(payload.currency, null);
+  const newRate = payload.rate != null && payload.rate !== '' ? Number(payload.rate) : null;
+  const patch = {};
+  let rate = trip.rate;
+  let rateChanged = false;
+  if (newRate != null) {
+    if (!(newRate > 0)) throw ApiError.badRequest('Rate must be greater than zero');
+    const hadRate = trip.rate != null;
+    if (hadRate && Number(trip.rate) !== newRate) {
+      if (!canOverrideRate) throw ApiError.forbidden('Only authorized managers may change the agreed cargo rate');
+      if (!String(payload.rateOverrideReason || '').trim()) throw ApiError.badRequest('Changing the rate requires a reason');
+      rateChanged = true;
+    }
+    if (!hadRate || rateChanged) {
+      rate = newRate;
+      patch.rate = newRate;
+      patch.cargoRateId = null;
+      patch.rateOverrideReason = String(payload.rateOverrideReason || '').trim() || (hadRate ? null : 'Rate entered while recording');
+    }
+  }
+  if (currency && currency !== trip.currency) patch.currency = currency;
+  return { rate, currency: currency || trip.currency, patch, rateChanged };
+}
 
 function assertCargoTrip(trip) {
   if (!trip || trip.deletedAt) throw ApiError.notFound('Trip not found');
@@ -166,6 +198,8 @@ export async function allocateCargoTrip(payload, actor, { canOverrideRate = fals
       billableQuantity: payload.containerSize === 'LOOSE' ? null : 1,
       currency: settings.defaultCurrency || 'USD',
     };
+    // An override rate is quoted in the currency the user picks.
+    if (payload.rate != null) draft.currency = normalizeCurrency(payload.currency, draft.currency);
 
     const rateSnap = await resolveRateForTrip(draft, {
       overrideRate: payload.rate,
@@ -215,7 +249,7 @@ export async function allocateCargoTrip(payload, actor, { canOverrideRate = fals
   });
 }
 
-export async function recordCargoLoading(tripId, payload, actor) {
+export async function recordCargoLoading(tripId, payload, actor, { canOverrideRate = false } = {}) {
   const trip = assertCargoTrip(await prisma.trip.findUnique({ where: { id: tripId } }));
   assertCargoTransition(trip.status, 'LOADED');
 
@@ -228,8 +262,10 @@ export async function recordCargoLoading(tripId, payload, actor) {
   }
 
   const qty = billableQtyForTrip(trip, actualTonnage);
-  const expectedRevenue = computeRevenue({
-    rate: trip.rate,
+  const priced = rateForRecording(trip, payload, { canOverrideRate });
+  // No rate → no expected revenue (null), never 0.
+  const expectedRevenue = revenueOrNull({
+    rate: priced.rate,
     quantity: qty,
     rateBasis: trip.rateBasis,
     containerSize: trip.containerSize,
@@ -250,6 +286,7 @@ export async function recordCargoLoading(tripId, payload, actor) {
         loadedById: actor.id,
         actualTonnage: actualTonnage ?? null,
         expectedRevenue,
+        currency: expectedRevenue == null ? null : priced.currency,
         sealNumber: payload.sealNumber || null,
         remarks: payload.remarks || null,
         location: trip.loadingPoint,
@@ -262,6 +299,7 @@ export async function recordCargoLoading(tripId, payload, actor) {
         status: 'LOADED',
         loadedTonnes: actualTonnage ?? trip.loadedTonnes,
         expectedRevenue,
+        ...priced.patch,
         billableQuantity: trip.containerSize === 'LOOSE' ? actualTonnage : trip.billableQuantity,
         updatedById: actor.id,
       },
@@ -299,7 +337,7 @@ export async function markCargoArrived(tripId, actor, { reason } = {}) {
   });
 }
 
-export async function recordCargoOffload(tripId, payload, actor) {
+export async function recordCargoOffload(tripId, payload, actor, { canOverrideRate = false } = {}) {
   const trip = assertCargoTrip(await prisma.trip.findUnique({ where: { id: tripId } }));
   if (!['LOADED', 'IN_TRANSIT', 'ARRIVED'].includes(trip.status)) {
     throw ApiError.badRequest('Offloading is only allowed when status is LOADED, IN_TRANSIT or awaiting offload');
@@ -317,11 +355,20 @@ export async function recordCargoOffload(tripId, payload, actor) {
 
   const loadedTonnage = Number(loadingRec?.actualTonnage ?? trip.loadedTonnes ?? 0);
   const qty = billableQtyForTrip(trip, deliveredTonnage);
-  const actualRevenue = computeRevenue({
-    rate: trip.rate,
+  const priced = rateForRecording(trip, payload, { canOverrideRate });
+  const actualRevenue = revenueOrNull({
+    rate: priced.rate,
     quantity: qty,
     rateBasis: trip.rateBasis,
     containerSize: trip.containerSize,
+  });
+  // Expected revenue was fixed at loading; compare it with what was delivered.
+  const revenueCheck = revenueVariance({
+    expectedRevenue: loadingRec?.expectedRevenue ?? trip.expectedRevenue,
+    actualRevenue,
+    loadedTonnage: loadingRec?.actualTonnage ?? trip.loadedTonnes,
+    deliveredTonnage,
+    rateChanged: priced.rateChanged,
   });
 
   const settings = await getFleetCargoSettings(trip.companyId);
@@ -351,6 +398,8 @@ export async function recordCargoOffload(tripId, payload, actor) {
         offloadingLocationId: payload.offloadingLocationId || trip.destinationLocationId,
         offloadedTonnes: deliveredTonnage,
         actualRevenue,
+        currency: actualRevenue == null ? null : priced.currency,
+        ...revenueCheck,
         varianceTonnage: variance.varianceTonnage,
         variancePercent: variance.variancePercent,
         podKey: payload.podKey || null,
@@ -365,8 +414,12 @@ export async function recordCargoOffload(tripId, payload, actor) {
         status: 'OFFLOADED',
         offloadedTonnes: deliveredTonnage,
         actualRevenue,
-        reviewRequired,
-        reviewReason: reviewRequired ? `Tonnage variance exceeded threshold (${variance.varianceTonnage}t / ${variance.variancePercent}%)` : null,
+        ...priced.patch,
+        // An unpriced delivery needs a rate before it can count as revenue.
+        reviewRequired: reviewRequired || actualRevenue == null,
+        reviewReason: reviewRequired
+          ? `Tonnage variance exceeded threshold (${variance.varianceTonnage}t / ${variance.variancePercent}%)`
+          : actualRevenue == null ? 'No rate on this shipment — revenue not recorded' : null,
         podStatus,
         updatedById: actor.id,
       },

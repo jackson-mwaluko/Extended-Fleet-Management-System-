@@ -32,6 +32,16 @@ export const cargoListQuerySchema = {
   }),
 };
 
+// Revenue currency: a 3-letter code (USD, TZS…); blank keeps the trip's own.
+const currency = z.string().trim().toUpperCase().regex(/^[A-Z]{3}$/, 'Currency must be a 3-letter code such as USD or TZS').optional().nullable().or(z.literal(''));
+
+// A rate entered while recording loading/offloading (and its currency).
+const rateFields = {
+  rate: z.coerce.number().positive().optional().nullable(),
+  currency,
+  rateOverrideReason: z.string().trim().optional().nullable(),
+};
+
 export const allocateCargoSchema = {
   body: z.object({
     companyId: id,
@@ -50,6 +60,7 @@ export const allocateCargoSchema = {
     comment: z.string().trim().optional().nullable(),
     allocationDate: dateStr.optional(),
     rate: z.coerce.number().positive().optional(),
+    currency,
     rateOverrideReason: z.string().trim().optional().nullable(),
     driverOverrideReason: z.string().trim().optional().nullable(),
     loadingPointSnapshot: z.string().trim().optional().nullable(),
@@ -92,6 +103,7 @@ export const loadCargoSchema = {
     actualTonnage: z.coerce.number().positive().optional(),
     sealNumber: z.string().trim().optional().nullable(),
     remarks: z.string().trim().optional().nullable(),
+    ...rateFields,
   }),
 };
 
@@ -106,6 +118,7 @@ export const offloadCargoSchema = {
     deliveredTonnage: z.coerce.number().positive().optional(),
     podKey: z.string().trim().optional().nullable(),
     remarks: z.string().trim().optional().nullable(),
+    ...rateFields,
   }),
 };
 

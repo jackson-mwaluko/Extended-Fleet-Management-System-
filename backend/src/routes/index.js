@@ -130,6 +130,9 @@ const preferencesRouter = Router();
 preferencesRouter.use(authenticate);
 preferencesRouter.get('/currency', currencyPreference.getCurrencyPreference);
 preferencesRouter.put('/currency', currencyPreference.setCurrencyPreference);
+// Company exchange rates (Finance sets; everyone's figures convert with them).
+preferencesRouter.get('/fx-rates', currencyPreference.listFxRates);
+preferencesRouter.post('/fx-rates', currencyPreference.createFxRate);
 router.use('/preferences', preferencesRouter);
 
 // SHEQ / unified reporting. Any authenticated user may report (company-scoped);

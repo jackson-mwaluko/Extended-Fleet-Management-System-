@@ -35,22 +35,78 @@ export function currencyRateExpired(row, now = new Date()) {
   return !!row?.displayCurrency && !isRateCurrent(row.usdTzsRateUpdatedAt, now);
 }
 
-/** The user's chosen display currency with today's rate, or null to keep figures in their recorded currency. */
+/**
+ * Company exchange rates set by Finance (CompanyFxRate), as "TZS per 1 unit"
+ * of each currency: { TZS: 1, USD: 2650, KES: 20.5 … }. The newest rate for
+ * the company wins, then the newest group-wide rate. Rates quoted the other
+ * way round (TZS → X) are inverted.
+ */
+export async function companyRatesToTzs(companyId = null) {
+  let rows = [];
+  try {
+    rows = await prisma.companyFxRate.findMany({
+      // Users without a company (group-wide admins) see group-wide rates only.
+      where: { companyId: companyId || null, effectiveFrom: { lte: new Date() } },
+      orderBy: { effectiveFrom: 'desc' },
+      take: 200,
+    });
+    if (companyId) {
+      const groupWide = await prisma.companyFxRate.findMany({ where: { companyId: null, effectiveFrom: { lte: new Date() } }, orderBy: { effectiveFrom: 'desc' }, take: 200 });
+      rows = [...rows, ...groupWide];
+    }
+  } catch {
+    return null; // table not migrated yet, or a DB hiccup: figures stay native
+  }
+  const toTzs = { TZS: 1 };
+  const meta = {};
+  for (const r of rows) {
+    const rate = Number(r.rate);
+    if (!(rate > 0)) continue;
+    const base = String(r.baseCurrency).toUpperCase();
+    const quote = String(r.quoteCurrency).toUpperCase();
+    const ccy = quote === 'TZS' ? base : base === 'TZS' ? quote : null;
+    if (!ccy || toTzs[ccy] != null) continue; // company rows come first, newest first
+    toTzs[ccy] = quote === 'TZS' ? rate : 1 / rate;
+    meta[ccy] = { effectiveFrom: r.effectiveFrom, setById: r.createdById, groupWide: r.companyId == null };
+  }
+  return Object.keys(toTzs).length > 1 ? { toTzs, meta } : null;
+}
+
+/**
+ * The currency figures are shown in and the rates to get there. The user's
+ * own USD rate (entered today) wins; otherwise the company rates set by
+ * Finance apply, and figures default to TZS. Returns null only when no rate
+ * exists at all, in which case figures stay in their recorded currency.
+ */
 export async function displayCurrencyFor(user) {
   if (!user?.id) return null;
   let row = null;
   try {
-    row = await prisma.user.findUnique({ where: { id: user.id }, select: { displayCurrency: true, usdTzsRate: true, usdTzsRateUpdatedAt: true } });
+    row = await prisma.user.findUnique({ where: { id: user.id }, select: { displayCurrency: true, usdTzsRate: true, usdTzsRateUpdatedAt: true, companyId: true } });
   } catch {
     return null; // a preference lookup must never break the figures themselves
   }
-  const rate = Number(row?.usdTzsRate);
-  if (!row?.displayCurrency || !DISPLAY_CURRENCIES.includes(row.displayCurrency) || !(rate > 0)) return null;
-  if (currencyRateExpired(row)) return null;
-  return { currency: row.displayCurrency, rate };
+  const company = await companyRatesToTzs(row?.companyId || user.companyId || null);
+  const own = Number(row?.usdTzsRate);
+  const ownCurrent = !!row?.displayCurrency && DISPLAY_CURRENCIES.includes(row.displayCurrency) && own > 0 && !currencyRateExpired(row);
+  if (!company && !ownCurrent) return null;
+  const toTzs = { ...(company?.toTzs || { TZS: 1 }) };
+  if (ownCurrent) toTzs.USD = own;
+  const currency = row?.displayCurrency && toTzs[row.displayCurrency] != null ? row.displayCurrency : 'TZS';
+  return {
+    currency,
+    rate: toTzs.USD ?? null, // TZS per USD, for screens that show the rate
+    toTzs,
+    source: ownCurrent ? 'USER' : 'COMPANY',
+    rateMeta: company?.meta || {},
+  };
 }
 
-/** Convert between USD and TZS with the user's rate. Returns null when the amount can't be converted. */
+/**
+ * Convert an amount into the display currency. Returns null when there is
+ * no rate for the source currency, so callers leave it out and say so
+ * instead of guessing.
+ */
 export function convertAmount(amount, from, display) {
   if (amount == null) return null;
   const value = Number(amount);
@@ -58,10 +114,14 @@ export function convertAmount(amount, from, display) {
   if (!display) return value;
   const source = String(from || '').toUpperCase();
   if (source === display.currency) return value;
-  if (source === 'USD' && display.currency === 'TZS') return value * display.rate;
-  if (source === 'TZS' && display.currency === 'USD') return value / display.rate;
-  return null;
+  const toTzs = display.toTzs || { TZS: 1, ...(display.rate ? { USD: display.rate } : {}) };
+  const fromRate = toTzs[source];
+  const toRate = toTzs[display.currency];
+  if (!(fromRate > 0) || !(toRate > 0)) return null;
+  return (value * fromRate) / toRate;
 }
 
-/** Short cache-key suffix so a currency switch never serves a cached figure in the old currency. */
-export const displayCacheKey = (display) => (display ? `${display.currency}@${display.rate}@${eatDay(new Date())}` : 'native');
+/** Short cache-key suffix so a currency or rate change never serves a cached figure in the old currency. */
+export const displayCacheKey = (display) => (display
+  ? `${display.currency}@${Object.entries(display.toTzs || { USD: display.rate }).map(([k, v]) => `${k}${v}`).join(',')}@${eatDay(new Date())}`
+  : 'native');

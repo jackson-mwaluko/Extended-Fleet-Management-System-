@@ -20,7 +20,7 @@ const empty = {
   clientId: '', cargoTypeId: '', loadingLocationId: '', destinationLocationId: '',
   vehicleId: '', trailerId: '', driverId: '', containerSize: 'LOOSE', containerNumber: '',
   direction: 'NB', projectNumber: '', subContractor: '', comment: '', allocationDate: '',
-  rate: '', rateOverrideReason: '',
+  rate: '', rateCurrency: '', rateOverrideReason: '',
 };
 
 function resolveRatePreview(rates, form) {
@@ -153,6 +153,9 @@ export default function CargoAllocate() {
         subContractor: form.subContractor ? normalizeMasterText(form.subContractor) : null,
         allocationDate: form.allocationDate ? new Date(form.allocationDate).toISOString() : undefined,
         rate: form.rate ? Number(form.rate) : undefined,
+        // An override rate is quoted in the currency picked next to it.
+        currency: form.rate && form.rateCurrency ? form.rateCurrency : undefined,
+        rateCurrency: undefined,
         containerNumber: form.containerNumber || null,
         projectNumber: form.projectNumber || null,
         comment: form.comment || null,
@@ -368,10 +371,15 @@ export default function CargoAllocate() {
 
             {can('fleet.cargo.rate.override') && (
               <>
-                <Grid item xs={12} md={4}>
+                <Grid item xs={8} md={3}>
                   <TextField {...cargoTextFieldProps} label="Rate override" type="number" value={form.rate} onChange={(e) => set('rate', e.target.value)} />
                 </Grid>
-                <Grid item xs={12} md={8}>
+                <Grid item xs={4} md={2}>
+                  <TextField {...cargoTextFieldProps} select label="Currency" value={form.rateCurrency || matchedRate?.currency || 'USD'} onChange={(e) => set('rateCurrency', e.target.value)}>
+                    {['USD', 'TZS', 'KES', 'UGX', 'RWF', 'ZMW', 'CDF', 'MWK', 'MZN', 'ZAR', 'EUR'].map((c) => <MenuItem key={c} value={c}>{c}</MenuItem>)}
+                  </TextField>
+                </Grid>
+                <Grid item xs={12} md={7}>
                   <TextField {...cargoTextFieldProps} label="Override reason" value={form.rateOverrideReason} onChange={(e) => set('rateOverrideReason', e.target.value)} required={!!form.rate} />
                 </Grid>
               </>

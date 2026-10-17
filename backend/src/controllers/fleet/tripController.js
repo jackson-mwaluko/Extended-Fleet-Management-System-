@@ -14,6 +14,7 @@ import { evaluateTripCompliance } from '../../services/fleet/compliance.service.
 import { buildTripRouteOverview } from '../../services/fleet/tripRouteOverview.service.js';
 import { findLoadingSource, loadCargoImportSources } from '../../services/fleet/cargoImportSource.service.js';
 import { revenueForTrip } from '../../services/fleet/cargoRate.service.js';
+import { revenueVariance } from '../../utils/revenue.js';
 
 
 async function transportCoordinatorEmployee(req) {
@@ -479,10 +480,15 @@ export const recordOffloading = asyncHandler(async (req, res) => {
   if (!Number.isFinite(offloadedTonnes) || offloadedTonnes <= 0) throw ApiError.badRequest('Offloaded tonnes is required before offloading can be submitted');
   if (offloadedTonnes > 200) throw ApiError.badRequest('Offloaded tonnes looks too high. Enter tonnes, not kilograms.');
   const priced = await revenueForTrip(trip, offloadedTonnes);
+  const offloadEnd = b.offloadEnd ? new Date(b.offloadEnd) : new Date();
   const rec = await prisma.offloadingRecord.create({ data: {
     actualRevenue: priced?.revenue ?? null,
+    currency: priced ? (priced.tripPatch.currency || trip.currency) : null,
+    ...revenueVariance({ expectedRevenue: trip.expectedRevenue, actualRevenue: priced?.revenue ?? null, loadedTonnage: trip.loadedTonnes, deliveredTonnage: offloadedTonnes }),
+    // Financials counts revenue in the month it was offloaded.
+    offloadedDate: offloadEnd,
     companyId: trip.companyId, tripId: trip.id, arrivedAt: b.arrivedAt ? new Date(b.arrivedAt) : null, offloadStart: b.offloadStart ? new Date(b.offloadStart) : null,
-    offloadEnd: b.offloadEnd ? new Date(b.offloadEnd) : new Date(), gpsLat: b.gpsLat ?? null, gpsLng: b.gpsLng ?? null, finalOdometer: b.finalOdometer ?? null,
+    offloadEnd, gpsLat: b.gpsLat ?? null, gpsLng: b.gpsLng ?? null, finalOdometer: b.finalOdometer ?? null,
     odometerPhotoKey: b.odometerPhotoKey || null, quantityDelivered: b.quantityDelivered ?? null, offloadedTonnes, cargoCondition: b.cargoCondition || null, shortage: b.shortage ?? null,
     damageNotes: b.damageNotes || null, customerName: b.customerName || null, customerSignatureKey: b.customerSignatureKey || null, podKey: b.podKey || null,
     photos: b.photos || null, driverComment: b.driverComment || null, verifiedById: b.verified ? req.user.id : null,

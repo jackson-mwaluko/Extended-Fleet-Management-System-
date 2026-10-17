@@ -127,25 +127,52 @@ class _CargoFormState extends ConsumerState<_CargoForm> {
   final _tonnes = TextEditingController();
   final _seal = TextEditingController();
   final _remarks = TextEditingController();
+  late final _rate = TextEditingController(text: widget.shipment.number('rate')?.toString() ?? '');
+  final _rateReason = TextEditingController();
+  late String _currency = widget.shipment.str('currency') ?? 'USD';
+  bool _changingRate = false;
   XFile? _pod;
   bool _saving = false;
   String? _error;
 
   bool get _load => widget.stage == _Stage.load;
+  num? get _agreedRate => widget.shipment.number('rate');
+  double? get _rateValue => double.tryParse(_rate.text.replaceAll(',', '').trim());
+  bool get _rateChanged => _agreedRate != null && _rateValue != null && _rateValue != _agreedRate!.toDouble();
+
+  /// Revenue for a tonnage at the rate in the form (per tonne for loose
+  /// cargo, per container otherwise), or null without a rate.
+  double? _revenueFor(double? tonnes) {
+    final rate = _rateValue;
+    if (rate == null) return null;
+    if (widget.shipment.str('containerSize') != 'LOOSE') return rate;
+    return tonnes == null ? null : rate * tonnes;
+  }
 
   @override
   void dispose() {
     _tonnes.dispose();
     _seal.dispose();
     _remarks.dispose();
+    _rate.dispose();
+    _rateReason.dispose();
     super.dispose();
   }
+
+  /// Rate/currency for the request: a rate only when the shipment had none or
+  /// it was changed (with a reason), and the currency when it differs.
+  Map<String, dynamic> _ratePayload() => {
+        if (_rateValue != null && (_agreedRate == null || _rateChanged)) 'rate': _rateValue,
+        if (_currency != widget.shipment.str('currency')) 'currency': _currency,
+        if (_rateChanged) 'rateOverrideReason': _rateReason.text.trim(),
+      };
 
   Future<void> _save() async {
     final tr = ref.read(trProvider);
     final tonnes = double.tryParse(_tonnes.text.replaceAll(',', '.'));
     if (tonnes == null || tonnes <= 0) return setState(() => _error = tr(_load ? 'Enter the loaded tonnes before marking the truck loaded' : 'Enter the actual offloaded tonnes'));
     if (tonnes > 200) return setState(() => _error = tr('Enter the load in tonnes, not kilograms'));
+    if (_rateChanged && _rateReason.text.trim().isEmpty) return setState(() => _error = tr('Say why the rate is changing'));
     setState(() {
       _saving = true;
       _error = null;
@@ -159,19 +186,25 @@ class _CargoFormState extends ConsumerState<_CargoForm> {
           'actualTonnage': tonnes,
           if (_seal.text.trim().isNotEmpty) 'sealNumber': _seal.text.trim(),
           if (_remarks.text.trim().isNotEmpty) 'remarks': _remarks.text.trim(),
+          ..._ratePayload(),
         });
       } else {
         final podKey = _pod == null ? null : (await api.upload(_pod!))['key'];
-        await api.post('/fleet/cargo/shipments/$id/offload', {
+        final rec = asJson(await api.post('/fleet/cargo/shipments/$id/offload', {
           'offloadedDate': DateTime.now().toUtc().toIso8601String(),
           'deliveredTonnage': tonnes,
           'podKey': ?podKey,
           if (_remarks.text.trim().isNotEmpty) 'remarks': _remarks.text.trim(),
-        });
+          ..._ratePayload(),
+        }));
+        if (!mounted) return;
+        Navigator.of(context).pop(true);
+        showMessage(context, _offloadSummary(rec, tr));
+        return;
       }
       if (!mounted) return;
       Navigator.of(context).pop(true);
-      showMessage(context, _load ? tr('Loading recorded') : tr('Offloading recorded'));
+      showMessage(context, tr('Loading recorded'));
     } catch (e) {
       if (mounted) setState(() => _error = e.toString());
     } finally {
@@ -179,11 +212,73 @@ class _CargoFormState extends ConsumerState<_CargoForm> {
     }
   }
 
+  /// "Offloading recorded · Revenue USD 2,993 · −47.50 vs expected (tonnage short)".
+  String _offloadSummary(Json rec, Tr tr) {
+    final ccy = rec.str('currency') ?? _currency;
+    final actual = rec.number('actualRevenue');
+    final diff = rec.number('revenueVariance');
+    final reason = rec.str('revenueVarianceReason');
+    final parts = <String>[tr('Offloading recorded')];
+    if (actual == null) {
+      parts.add(tr('no rate — revenue not recorded'));
+    } else {
+      parts.add('${tr('Revenue')} $ccy ${fmtNum(actual, decimals: 0)}');
+      if (diff != null && diff != 0) parts.add('${diff > 0 ? '+' : ''}${fmtNum(diff, decimals: 2)} ${tr('vs expected')} (${tr.code(reason)})');
+    }
+    return parts.join(' · ');
+  }
+
+  Widget _rateSection(Tr tr) {
+    final canOverride = ref.watch(sessionProvider).can('fleet.cargo.rate.override');
+    final editable = _agreedRate == null || _changingRate;
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      if (!editable)
+        Row(children: [
+          Expanded(
+            child: InfoTile(
+              label: tr('Agreed rate'),
+              value: '$_currency ${fmtNum(_agreedRate, decimals: 2)} ${widget.shipment.str('containerSize') == 'LOOSE' ? tr('per tonne') : tr('per container')}',
+              icon: Iconsax.money_4,
+            ),
+          ),
+          if (canOverride) TextButton(onPressed: () => setState(() => _changingRate = true), child: Text(tr('Change'))),
+        ])
+      else ...[
+        Row(children: [
+          Expanded(
+            child: TextField(
+              controller: _rate,
+              keyboardType: const TextInputType.numberWithOptions(decimal: true),
+              onChanged: (_) => setState(() {}),
+              decoration: InputDecoration(labelText: _agreedRate == null ? tr('Rate (not set yet)') : tr('New rate'), prefixIcon: const Icon(Iconsax.money_4)),
+            ),
+          ),
+          const SizedBox(width: 10),
+          SizedBox(
+            width: 110,
+            child: DropdownButtonFormField<String>(
+              initialValue: _currency,
+              decoration: InputDecoration(labelText: tr('Currency')),
+              items: [for (final c in const ['USD', 'TZS', 'KES', 'UGX', 'RWF', 'ZMW', 'CDF', 'MWK', 'MZN', 'ZAR', 'EUR']) DropdownMenuItem(value: c, child: Text(c))],
+              onChanged: (v) => setState(() => _currency = v ?? _currency),
+            ),
+          ),
+        ]),
+        if (_rateChanged) ...[
+          const SizedBox(height: 10),
+          TextField(controller: _rateReason, decoration: InputDecoration(labelText: tr('Why is the rate changing?'))),
+        ],
+      ],
+    ]);
+  }
+
   @override
   Widget build(BuildContext context) {
     final tr = ref.watch(trProvider);
     final loaded = widget.shipment.number('loadedTonnes');
     final entered = double.tryParse(_tonnes.text.replaceAll(',', '.'));
+    final expected = widget.shipment.number('expectedRevenue');
+    final revenueNow = _revenueFor(entered);
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       InfoTile(label: tr('Truck'), value: '${widget.shipment.str('truckNumber') ?? ''} · ${widget.shipment.str('destination') ?? ''}', icon: Iconsax.truck),
       const SizedBox(height: 14),
@@ -200,6 +295,22 @@ class _CargoFormState extends ConsumerState<_CargoForm> {
         Text('${tr('Loaded')}: ${fmtNum(loaded, decimals: 2)} t · ${tr('difference')} ${(loaded - entered).toStringAsFixed(2)} t',
             style: TextStyle(color: (loaded - entered).abs() > 0.5 ? Accents.red : Theme.of(context).colorScheme.onSurfaceVariant)),
       ],
+      const SizedBox(height: 12),
+      _rateSection(tr),
+      const SizedBox(height: 8),
+      if (_rateValue == null)
+        AlertStrip(message: tr('No rate yet — revenue will not be recorded until a rate is entered.'), tone: AlertTone.warning)
+      else if (_load && revenueNow != null)
+        AlertStrip(message: '${tr('Expected revenue')} $_currency ${fmtNum(revenueNow, decimals: 0)}', tone: AlertTone.info)
+      else if (!_load && revenueNow != null)
+        AlertStrip(
+          tone: expected != null && revenueNow < expected ? AlertTone.warning : AlertTone.info,
+          message: [
+            '${tr('Expected')} ${expected == null ? '—' : '$_currency ${fmtNum(expected, decimals: 0)}'}',
+            '${tr('Actual')} $_currency ${fmtNum(revenueNow, decimals: 0)}',
+            if (expected != null) '${tr('Difference')} ${revenueNow - expected > 0 ? '+' : ''}${fmtNum(revenueNow - expected, decimals: 2)}',
+          ].join(' · '),
+        ),
       if (_load) ...[
         const SizedBox(height: 12),
         TextField(controller: _seal, decoration: InputDecoration(labelText: tr('Seal number'), prefixIcon: const Icon(Iconsax.lock))),

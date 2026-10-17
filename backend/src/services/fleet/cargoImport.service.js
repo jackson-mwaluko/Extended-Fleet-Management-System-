@@ -15,6 +15,17 @@ import {
 } from './cargoMovement.service.js';
 import { annotateImportPreview, buildTruckActivityIndex } from './cargoTruckFrequency.service.js';
 import { masterTextKey, normalizeMasterText } from './cargoNormalize.js';
+import { normalizeCurrency, revenueOrNull, revenueVariance } from '../../utils/revenue.js';
+
+/** Currency from an import cell, or null with a warning when unreadable. */
+function importCurrency(value, warnings) {
+  try {
+    return normalizeCurrency(value, null);
+  } catch {
+    warnings.push(`Currency "${value}" is not a 3-letter code (USD, TZS…) and will be ignored`);
+    return null;
+  }
+}
 
 /** Loading import columns — aligned with operations loading workbook (Sheet1). */
 export const CARGO_LOADING_IMPORT_SPEC = [
@@ -31,9 +42,10 @@ export const CARGO_LOADING_IMPORT_SPEC = [
   { key: 'containerSize', header: 'CONTAINER SIZE', aliases: ['Container Size'], example: 'LOOSE', width: 14 },
   { key: 'allocationDate', header: 'ALLOCATION DATE', aliases: ['Allocation Date'], example: '2026-08-30', width: 14 },
   { key: 'loadingDate', header: 'LOADING DATE', aliases: ['Loading Date'], example: '2026-09-01', width: 14 },
-  { key: 'rate', header: 'RATE ($)', aliases: ['Rate', 'Rate / PMT'], example: 95, width: 12 },
+  { key: 'rate', header: 'RATE', aliases: ['RATE ($)', 'Rate', 'Rate / PMT'], example: 95, width: 12 },
+  { key: 'currency', header: 'CURRENCY', aliases: ['Currency', 'Curr', 'CCY'], example: 'USD', width: 10 },
   { key: 'actualTonnage', header: 'TONNAGE', aliases: ['Tonnage (Ton)', 'Loaded Tonnage', 'Tonnage'], example: 32, width: 12 },
-  { key: 'revenue', header: 'REVENUE ($)', aliases: ['Revenue'], example: 3040, width: 12 },
+  { key: 'revenue', header: 'REVENUE', aliases: ['REVENUE ($)', 'Revenue'], example: 3040, width: 12 },
   { key: 'subContractor', header: 'SUB-CON', aliases: ['Sub-Contractor', 'Sub Contractor'], example: 'SUBCO LTD', width: 14 },
   { key: 'comment', header: 'COMMENT', aliases: ['Comment'], example: '', width: 24 },
   { key: 'referenceNumber', header: '269', template: false, aliases: ['Reference', 'Project Number'], example: '', width: 10 },
@@ -52,6 +64,7 @@ export const CARGO_OFFLOADING_IMPORT_SPEC = [
   { key: 'offloadedDate', header: 'Offloaded Date', required: true, aliases: ['Offloaded date'], example: '2026-09-05', width: 14 },
   { key: 'deliveredTonnage', header: 'Capacity / Tonnage', aliases: ['Delivered Tonnage', 'Tonnage'], example: 31.5, width: 14 },
   { key: 'rate', header: 'Rate / PMT', aliases: ['Rate'], example: 95, width: 12 },
+  { key: 'currency', header: 'Currency', aliases: ['CURRENCY', 'Curr', 'CCY'], example: 'USD', width: 10 },
   { key: 'actualRevenue', header: 'Delivered – Actual Revenue', aliases: ['Actual Revenue', 'Revenue'], example: 2992.5, width: 18 },
   { key: 'shipmentNumber', header: 'Shipment Number', template: false, aliases: ['Shipment'], example: 'SHP-202609-0001', width: 16 },
   { key: 'projectNumber', header: 'Project Number', template: false, example: 'PRJ-2026-14', width: 14 },
@@ -381,6 +394,7 @@ async function evaluateLoadingRow(row, maps, companyId, options = {}) {
   if (row.actualTonnage !== '' && row.actualTonnage != null && actualTonnage == null) warnings.push('Tonnage is not numeric and will be left blank');
   if (row.rate !== '' && row.rate != null && rate == null) warnings.push('Rate is not numeric and will be left blank');
   if (row.revenue !== '' && row.revenue != null && expectedRevenue == null) warnings.push('Revenue is not numeric and will be left blank');
+  const currency = importCurrency(row.currency, warnings);
   if (containerSize === 'LOOSE' && !actualTonnage) {
     warnings.push('Loaded tonnage is missing for LOOSE cargo');
   }
@@ -465,6 +479,7 @@ async function evaluateLoadingRow(row, maps, companyId, options = {}) {
     loadingDate: fmtDateOnly(loadingDate || row.loadingDate),
     actualTonnage: row.actualTonnage ?? '',
     rate: row.rate ?? '',
+    currency: currency || '',
     revenue: revenuePreview,
     referenceNumber: row.referenceNumber ?? '',
     subContractor: row.subContractor || '',
@@ -498,6 +513,7 @@ async function evaluateLoadingRow(row, maps, companyId, options = {}) {
       subContractor: row.subContractor || null,
       referenceNumber: row.referenceNumber ? String(row.referenceNumber).trim() : null,
       rate,
+      currency,
       expectedRevenue,
       comment: row.comment || null,
       cargoDescription: cargoLabel(row) || null,
@@ -739,6 +755,7 @@ async function evaluateOffloadingRow(row, maps, companyId, options = {}) {
     else issues.push({ message: loc.message });
   }
 
+  const currency = importCurrency(row.currency, warnings);
   const ready = !issues.length;
   const rowStatus = ready ? (warnings.length ? 'warning' : 'ready') : 'invalid';
   const rateVal = row.rate != null && row.rate !== '' ? Number(row.rate) : (trip?.rate != null ? Number(trip.rate) : null);
@@ -773,6 +790,7 @@ async function evaluateOffloadingRow(row, maps, companyId, options = {}) {
     offloadedDate: fmtDateOnly(offloadedDate || row.offloadedDate),
     deliveredTonnage: row.deliveredTonnage ?? '',
     rate: rateVal ?? '',
+    currency: currency || trip?.currency || '',
     actualRevenue: revenuePreview,
     status: rowStatus,
     matchStatus: ready ? 'AUTO' : 'INVALID',
@@ -788,6 +806,7 @@ async function evaluateOffloadingRow(row, maps, companyId, options = {}) {
       containerSize: trip.containerSize,
       rateOverride: row.rate ? Number(row.rate) : null,
       actualRevenueOverride: row.actualRevenue ? Number(row.actualRevenue) : null,
+      currency,
     } : null,
     sourceData: row,
   };
@@ -909,6 +928,7 @@ async function commitLoadingRow(resolved, companyId, actor, settings, importRowI
   };
 
   const rateSnap = await resolveHistoricalRate(draft, resolved, settings, actor);
+  if (resolved.currency) rateSnap.currency = resolved.currency;
 
   const qty = resolved.containerSize === 'LOOSE' ? resolved.actualTonnage : 1;
   const expectedRevenue = resolveExpectedRevenue({
@@ -975,6 +995,7 @@ async function commitLoadingRow(resolved, companyId, actor, settings, importRowI
         loadedById: actor.id,
         actualTonnage: resolved.actualTonnage,
         expectedRevenue,
+        currency: expectedRevenue == null ? null : rateSnap.currency,
         remarks: resolved.comment,
         location: resolved.loadingPoint,
       },
@@ -1005,12 +1026,20 @@ async function commitOffloadingRow(resolved, companyId, actor, importRowId) {
     const rate = resolved.rateOverride != null ? resolved.rateOverride : trip.rate;
     const actualRevenue = resolved.actualRevenueOverride != null
       ? money2(resolved.actualRevenueOverride)
-      : computeRevenue({
+      : revenueOrNull({
         rate,
         quantity: qty,
         rateBasis: trip.rateBasis,
         containerSize: trip.containerSize,
       });
+    const currency = resolved.currency || trip.currency;
+    const revenueCheck = revenueVariance({
+      expectedRevenue: loadingRec?.expectedRevenue ?? trip.expectedRevenue,
+      actualRevenue,
+      loadedTonnage: loadingRec?.actualTonnage ?? trip.loadedTonnes,
+      deliveredTonnage: resolved.deliveredTonnage,
+      rateChanged: resolved.rateOverride != null && trip.rate != null && Number(trip.rate) !== Number(resolved.rateOverride),
+    });
     const variance = computeVariance({ loadedTonnage, deliveredTonnage: resolved.deliveredTonnage ?? loadedTonnage });
     const reviewRequired = trip.containerSize === 'LOOSE' && exceedsVarianceThreshold({
       loadedTonnage,
@@ -1029,6 +1058,8 @@ async function commitOffloadingRow(resolved, companyId, actor, importRowId) {
         offloadingLocationId: resolved.offloadingLocationId,
         offloadedTonnes: resolved.deliveredTonnage,
         actualRevenue,
+        currency: actualRevenue == null ? null : currency,
+        ...revenueCheck,
         varianceTonnage: variance.varianceTonnage,
         variancePercent: variance.variancePercent,
         podStatus: 'PENDING',
@@ -1042,6 +1073,7 @@ async function commitOffloadingRow(resolved, companyId, actor, importRowId) {
         status: 'OFFLOADED',
         offloadedTonnes: resolved.deliveredTonnage,
         rate: resolved.rateOverride != null ? resolved.rateOverride : trip.rate,
+        currency,
         actualRevenue,
         reviewRequired,
         reviewReason: reviewRequired ? `Variance exceeded on import (${variance.varianceTonnage}t)` : null,
