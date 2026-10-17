@@ -30,6 +30,7 @@ import CalendarMonthIcon from '@mui/icons-material/CalendarMonthOutlined';
 import Inventory2Icon from '@mui/icons-material/Inventory2Outlined';
 import ScaleIcon from '@mui/icons-material/ScaleOutlined';
 import { api } from '../../api/client.js';
+import PostTripChecklistDialog from '../../components/fleet/PostTripChecklistDialog.jsx';
 import { EmptyState } from '../../components/common/ui.jsx';
 import { useToast } from '../../context/ToastContext.jsx';
 import { pretty, tripStatusColor } from './_shared.js';
@@ -45,14 +46,6 @@ const money = (value, currency = 'TZS') => `${currency} ${Number(value || 0).toL
 const dt = (value, lang = 'en') => value ? new Date(value).toLocaleString(lang === 'sw' ? 'sw-TZ' : undefined) : '—';
 const requestColor = (status) => ({ PENDING: 'warning', APPROVED: 'info', FULFILLED: 'success', PARTIALLY_FULFILLED: 'warning', REJECTED: 'error', RETURNED: 'default' }[status] || 'default');
 
-const POST_TRIP_ITEMS = [
-  ['Brakes', 'SERVICE_BRAKES', 'Service brakes'], ['Brakes', 'PARKING_BRAKE', 'Parking brake'], ['Steering', 'STEERING', 'Steering'],
-  ['Tyres', 'TYRES_FRONT_LEFT', 'Front-left tyre'], ['Tyres', 'TYRES_FRONT_RIGHT', 'Front-right tyre'], ['Tyres', 'TYRES_REAR', 'Rear tyres'],
-  ['Engine', 'ENGINE', 'Engine condition'], ['Engine', 'OIL_LEAK', 'Oil leaks'], ['Engine', 'COOLANT', 'Coolant system'], ['Suspension', 'SUSPENSION', 'Suspension'],
-  ['Lights & Electrical', 'HEADLIGHTS', 'Headlights'], ['Lights & Electrical', 'BRAKE_LIGHTS', 'Brake lights'], ['Lights & Electrical', 'INDICATORS', 'Indicators'], ['Lights & Electrical', 'BATTERY', 'Battery'], ['Lights & Electrical', 'DASHBOARD_WARNINGS', 'Dashboard warning lights'],
-  ['Body', 'MIRRORS', 'Mirrors'], ['Body', 'WINDSCREEN', 'Windscreen'], ['Body', 'DOORS', 'Doors'],
-  ['Safety Equipment', 'FIRE_EXTINGUISHER', 'Fire extinguisher'], ['Safety Equipment', 'TRIANGLES', 'Reflective triangles'], ['Safety Equipment', 'FIRST_AID', 'First aid kit'],
-].map(([section, itemCode, label]) => ({ section, itemCode, label, rating: '', works: '', notes: '' }));
 
 const softCard = {
   borderRadius: 4,
@@ -192,8 +185,6 @@ export default function DriverWorkspace() {
   const [delayOpen, setDelayOpen] = useState(false);
   const [delayForm, setDelayForm] = useState({ reason: 'BORDER_DELAY', explanation: '' });
   const [pendingInspection, setPendingInspection] = useState(null);
-  const [inspectionItems, setInspectionItems] = useState(POST_TRIP_ITEMS);
-  const [inspectionNotes, setInspectionNotes] = useState('');
   const [loadedTonnesOpen, setLoadedTonnesOpen] = useState(false);
   const [loadedTonnesInput, setLoadedTonnesInput] = useState('');
   const [offloadingOpen, setOffloadingOpen] = useState(false);
@@ -346,20 +337,6 @@ export default function DriverWorkspace() {
     catch (e) { toast.error(e.response?.data?.message || L('Could not request Road Patrol assistance')); } finally { setSaving(false); }
   };
 
-  const updateInspectionItem = (idx, patch) => setInspectionItems((rows) => rows.map((row, i) => i === idx ? { ...row, ...patch } : row));
-  const submitPostTripInspection = async () => {
-    if (!pendingInspection?.id) return;
-    const incomplete = inspectionItems.find((x) => !Number.isInteger(Number(x.rating)) || Number(x.rating) < 1 || Number(x.rating) > 5 || typeof x.works !== 'boolean');
-    if (incomplete) return toast.error(L('Please rate every checklist item and confirm whether it works.'));
-    setSaving(true);
-    try {
-      const { data: r } = await api.post('/fleet/me/post-trip-inspection', { inspectionId: pendingInspection.id, notes: inspectionNotes, items: inspectionItems }, { _silent: true });
-      if (r.data?.workshopJob) toast.warning(`Maintenance required. Workshop job ${r.data.workshopJob.jobNumber} was created automatically.`);
-      else toast.success(L('Truck condition check submitted. Truck is cleared from post-trip inspection.'));
-      setPendingInspection(null); setInspectionItems(POST_TRIP_ITEMS); setInspectionNotes(''); await load();
-    } catch (e) { toast.error(e.response?.data?.message || L('Could not submit truck condition check')); }
-    finally { setSaving(false); }
-  };
 
   if (loading) return <Box sx={pageSx}><DriverWorkspaceSkeleton label={L('Loading truck and trip data')} /></Box>;
   if (error) return <Box sx={pageSx}><PageHero title={L('My Truck')} /><Alert severity="warning" sx={{ borderRadius: 3 }} action={<Button onClick={load} sx={btnSx}>{L('Retry')}</Button>}>{error}. {L('Ask HR/Fleet to confirm your employee and driver assignment if this continues.')}</Alert></Box>;
@@ -747,23 +724,11 @@ export default function DriverWorkspace() {
     </Card>
 
     {/* Mandatory post-trip truck condition check */}
-    <Dialog open={!!pendingInspection} disableEscapeKeyDown maxWidth="md" fullWidth PaperProps={{ sx: { borderRadius: 4, backgroundImage: 'none' } }}>
-      <DialogTitle sx={{ fontWeight: 900 }}>Post-trip Truck Condition Check</DialogTitle>
-      <DialogContent dividers>
-        <Stack spacing={2}>
-          <Alert severity="warning"><strong>{pendingInspection?.trip?.number || 'Completed route'}:</strong> this truck stays in <b>Inspection Pending</b> and cannot be dispatched until you complete this checklist. Rate every item from 1–5: 5 Excellent, 4 Good, 3 Attention soon, 2 Maintenance required, 1 Unsafe / critical.</Alert>
-          <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap><Chip icon={<LocalShippingIcon />} label={pendingInspection?.vehicle?.registrationNumber || vehicle?.registrationNumber || 'Truck'} /><Chip icon={<RouteIcon />} label={pendingInspection?.trip ? `${pendingInspection.trip.origin || '—'} → ${pendingInspection.trip.destination || '—'}` : 'Completed route'} /></Stack>
-          {POST_TRIP_ITEMS.map((base, idx) => {
-            const row = inspectionItems[idx] || base;
-            const sectionChanged = idx === 0 || POST_TRIP_ITEMS[idx - 1].section !== base.section;
-            return <Box key={base.itemCode}>{sectionChanged && <Typography variant="subtitle2" fontWeight={900} color="primary.main" sx={{ mt: idx ? 1 : 0, mb: .7 }}>{base.section}</Typography>}<Grid container spacing={1} alignItems="center" sx={{ mb: 1 }}><Grid item xs={12} md={4}><Typography variant="body2" fontWeight={750}>{base.label}</Typography></Grid><Grid item xs={6} md={2}><TextField select size="small" fullWidth label="Rating" value={row.rating} onChange={(e) => updateInspectionItem(idx, { rating: e.target.value === '' ? '' : Number(e.target.value) })}><MenuItem value="">Select</MenuItem>{[5, 4, 3, 2, 1].map((v) => <MenuItem key={v} value={v}>{v}/5</MenuItem>)}</TextField></Grid><Grid item xs={6} md={2}><TextField select size="small" fullWidth label="Works?" value={row.works === '' ? '' : String(row.works)} onChange={(e) => updateInspectionItem(idx, { works: e.target.value === '' ? '' : e.target.value === 'true' })}><MenuItem value="">Select</MenuItem><MenuItem value="true">Yes</MenuItem><MenuItem value="false">No</MenuItem></TextField></Grid><Grid item xs={12} md={4}><TextField size="small" fullWidth label="Note if attention is needed" value={row.notes} onChange={(e) => updateInspectionItem(idx, { notes: e.target.value })} /></Grid></Grid></Box>;
-          })}
-          <TextField fullWidth multiline minRows={2} label="Overall driver notes" value={inspectionNotes} onChange={(e) => setInspectionNotes(e.target.value)} />
-          {inspectionItems.some((x) => (x.rating !== '' && Number(x.rating) <= 2) || x.works === false) && <Alert severity="error">Items rated 1–2 or marked Not Working will automatically create a Workshop Job Card. Critical brake or steering defects will ground the truck.</Alert>}
-        </Stack>
-      </DialogContent>
-      <DialogActions sx={{ px: 3, py: 2 }}><Button variant="contained" color="primary" disabled={saving} onClick={submitPostTripInspection} sx={{ borderRadius: 3, textTransform: 'none', fontWeight: 800 }}>{saving ? L('Submitting…') : L('Submit truck condition check')}</Button></DialogActions>
-    </Dialog>
+    <PostTripChecklistDialog
+      inspection={pendingInspection ? { ...pendingInspection, vehicle: pendingInspection.vehicle || vehicle } : null}
+      L={L}
+      onDone={async () => { setPendingInspection(null); await load(); }}
+    />
 
     {/* Profile dialog */}
     <Dialog open={profileOpen} onClose={() => setProfileOpen(false)} maxWidth="sm" fullWidth PaperProps={{ sx: { borderRadius: 4, backgroundImage: 'none' } }}><DialogTitle sx={{ fontWeight: 900 }}>{L('Update my Fleet details')}</DialogTitle><DialogContent dividers><Stack spacing={2}><Alert severity="info" sx={{ borderRadius: 3 }}>{L("Your Fleet display name and contact are operational details. HR's legal employee name stays unchanged. When Fleet assigns a different driver to this truck, that driver's profile becomes visible automatically.")}</Alert><Stack direction="row" spacing={2} alignItems="center"><Avatar src={profile.profilePhotoUrl || undefined} sx={{ width: 72, height: 72 }}><PersonIcon /></Avatar><Button component="label" startIcon={<PhotoCameraIcon />} sx={btnSx}>{L('Change profile photo')}<input hidden type="file" accept="image/*" onChange={(e) => uploadDriverPhoto(e.target.files?.[0])} /></Button></Stack><Grid container spacing={2}><Grid item xs={12} sm={6}><TextField fullWidth label={L('Name shown in Fleet')} value={profile.operationalName || ''} onChange={(e) => setProfile((f) => ({ ...f, operationalName: e.target.value }))} /></Grid><Grid item xs={12} sm={6}><TextField fullWidth label={L('Phone number')} value={profile.operationalPhone || ''} onChange={(e) => setProfile((f) => ({ ...f, operationalPhone: e.target.value }))} /></Grid><Grid item xs={12} sm={6}><TextField fullWidth label={L('Licence number')} value={profile.licenceNumber || ''} onChange={(e) => setProfile((f) => ({ ...f, licenceNumber: e.target.value }))} /></Grid><Grid item xs={12} sm={6}><TextField fullWidth label={L('Licence class')} value={profile.licenceClass || ''} onChange={(e) => setProfile((f) => ({ ...f, licenceClass: e.target.value }))} /></Grid><Grid item xs={12} sm={6}><TextField type="date" InputLabelProps={{ shrink: true }} fullWidth label={L('Licence expiry')} value={profile.licenceExpiry || ''} onChange={(e) => setProfile((f) => ({ ...f, licenceExpiry: e.target.value }))} /></Grid><Grid item xs={12} sm={6}><TextField fullWidth label={L('Passport number')} value={profile.passportNumber || ''} onChange={(e) => setProfile((f) => ({ ...f, passportNumber: e.target.value }))} /></Grid><Grid item xs={12} sm={6}><TextField type="date" InputLabelProps={{ shrink: true }} fullWidth label={L('Passport expiry')} value={profile.passportExpiry || ''} onChange={(e) => setProfile((f) => ({ ...f, passportExpiry: e.target.value }))} /></Grid></Grid></Stack></DialogContent><DialogActions sx={{ px: 3, py: 2 }}><Button onClick={() => setProfileOpen(false)} sx={btnSx}>{L('Cancel')}</Button><Button variant="contained" disableElevation disabled={saving} onClick={saveProfile} sx={{ borderRadius: 3, textTransform: 'none', fontWeight: 800 }}>{saving ? L('Saving…') : L('Save my details')}</Button></DialogActions></Dialog>

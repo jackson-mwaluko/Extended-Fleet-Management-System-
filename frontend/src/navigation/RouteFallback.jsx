@@ -1,12 +1,13 @@
 import { useEffect, useState } from 'react';
 import { Box, Typography } from '@mui/material';
+import HubIcon from '@mui/icons-material/Hub';
 import { useNavigationLoading } from './navigationController.jsx';
 import { useDelayedLoading } from '../components/common/pageLoad.jsx';
 
 /**
  * Suspense fallback while a lazy route chunk downloads. Fast, prefetched
  * navigations remain visually instant. On a slower connection a glass loader
- * appears after a short delay, with a truck travelling around the loading ring.
+ * appears after a short delay: the app's hub mark pulsing inside a spinning ring.
  */
 export default function RouteFallback({ fullPage = false }) {
   const nav = useNavigationLoading();
@@ -47,30 +48,27 @@ export default function RouteFallback({ fullPage = false }) {
       }}
     >
       <Box className="fleet-route-loader">
-        <Box className="fleet-route-loader__halo" />
-        <Box className="fleet-route-loader__road" aria-hidden>
+        <Box className="fleet-route-loader__stage" aria-hidden>
+          <Box className="fleet-route-loader__halo" />
+          <Box className="fleet-route-loader__ripple" />
+          <Box className="fleet-route-loader__ripple fleet-route-loader__ripple--late" />
+          <Box className="fleet-route-loader__arc" />
           <Box className="fleet-route-loader__orbit">
-            <Box className="fleet-route-loader__truck">
-              <svg viewBox="0 0 64 40" focusable="false">
-                <path className="truck-body" d="M4 8h34v22H4z" />
-                <path className="truck-cab" d="M38 15h11l9 9v6H38z" />
-                <path className="truck-window" d="M42 18h6l5 6H42z" />
-                <path className="truck-line" d="M8 13h18M8 18h14" />
-                <circle className="truck-wheel" cx="16" cy="32" r="5" />
-                <circle className="truck-wheel" cx="49" cy="32" r="5" />
-              </svg>
-            </Box>
+            <span /><span /><span />
           </Box>
-          <Box className="fleet-route-loader__mark fleet-route-loader__mark--one" />
-          <Box className="fleet-route-loader__mark fleet-route-loader__mark--two" />
-          <Box className="fleet-route-loader__mark fleet-route-loader__mark--three" />
+          <Box className="fleet-route-loader__mark">
+            <HubIcon className="fleet-route-loader__icon" />
+            <Box className="fleet-route-loader__shine" />
+          </Box>
         </Box>
         <Typography className="fleet-route-loader__label" variant="body2" fontWeight={800}>
           Preparing your workspace
         </Typography>
         <Typography variant="caption" color="text.secondary">
-          Loading the latest fleet data…
+          Loading the latest fleet data
+          <span className="fleet-route-loader__dots"><span>.</span><span>.</span><span>.</span></span>
         </Typography>
+        <Box className="fleet-route-loader__bar" aria-hidden><span /></Box>
       </Box>
     </Box>
   );

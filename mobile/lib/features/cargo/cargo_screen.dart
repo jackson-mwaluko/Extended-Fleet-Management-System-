@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:iconsax_flutter/iconsax_flutter.dart';
 import 'package:image_picker/image_picker.dart';
@@ -10,6 +11,7 @@ import '../../core/session.dart';
 import '../../core/theme.dart';
 import '../../widgets/common.dart';
 import '../../widgets/photo_field.dart';
+import '../../widgets/settings.dart';
 import '../../widgets/ui.dart';
 
 /// Cargo shipments for loading / offloading officers (GET /fleet/cargo/shipments).
@@ -123,13 +125,35 @@ class _CargoForm extends ConsumerStatefulWidget {
   ConsumerState<_CargoForm> createState() => _CargoFormState();
 }
 
+/// "10000000" → "10,000,000" while typing a rate.
+String _withCommas(String digits) => digits.replaceAllMapped(RegExp(r'\B(?=(\d{3})+(?!\d))'), (_) => ',');
+
+class _ThousandsFormatter extends TextInputFormatter {
+  @override
+  TextEditingValue formatEditUpdate(TextEditingValue oldValue, TextEditingValue newValue) {
+    final raw = newValue.text.replaceAll(RegExp(r'[^0-9.]'), '');
+    final dot = raw.indexOf('.');
+    final whole = dot < 0 ? raw : raw.substring(0, dot);
+    final dec = dot < 0 ? '' : '.${raw.substring(dot + 1).replaceAll('.', '')}';
+    final text = _withCommas(whole) + dec;
+    return TextEditingValue(text: text, selection: TextSelection.collapsed(offset: text.length));
+  }
+}
+
+String _rateText(num? rate) {
+  if (rate == null) return '';
+  return rate == rate.roundToDouble() ? _withCommas(rate.toInt().toString()) : rate.toString();
+}
+
 class _CargoFormState extends ConsumerState<_CargoForm> {
   final _tonnes = TextEditingController();
   final _seal = TextEditingController();
   final _remarks = TextEditingController();
-  late final _rate = TextEditingController(text: widget.shipment.number('rate')?.toString() ?? '');
+  late final _rate = TextEditingController(text: _rateText(widget.shipment.number('rate')));
   final _rateReason = TextEditingController();
   late String _currency = widget.shipment.str('currency') ?? 'USD';
+  // Loose cargo: PER_TON (rate × tonnes) or PER_CONTAINER (one flat amount for the truck).
+  late String _basis = _agreedBasis;
   bool _changingRate = false;
   XFile? _pod;
   bool _saving = false;
@@ -137,15 +161,19 @@ class _CargoFormState extends ConsumerState<_CargoForm> {
 
   bool get _load => widget.stage == _Stage.load;
   num? get _agreedRate => widget.shipment.number('rate');
+  bool get _loose => widget.shipment.str('containerSize') == 'LOOSE';
+  String get _agreedBasis => widget.shipment.str('rateBasis') ?? (_loose ? 'PER_TON' : 'PER_CONTAINER');
+  bool get _perTon => _loose && _basis == 'PER_TON';
   double? get _rateValue => double.tryParse(_rate.text.replaceAll(',', '').trim());
-  bool get _rateChanged => _agreedRate != null && _rateValue != null && _rateValue != _agreedRate!.toDouble();
+  bool get _rateChanged =>
+      _agreedRate != null && ((_rateValue != null && _rateValue != _agreedRate!.toDouble()) || _basis != _agreedBasis);
 
-  /// Revenue for a tonnage at the rate in the form (per tonne for loose
-  /// cargo, per container otherwise), or null without a rate.
+  /// Revenue for a tonnage at the rate in the form (rate × tonnes, or the flat
+  /// amount for the truck/container), or null without a rate.
   double? _revenueFor(double? tonnes) {
     final rate = _rateValue;
     if (rate == null) return null;
-    if (widget.shipment.str('containerSize') != 'LOOSE') return rate;
+    if (!_perTon) return rate;
     return tonnes == null ? null : rate * tonnes;
   }
 
@@ -163,6 +191,7 @@ class _CargoFormState extends ConsumerState<_CargoForm> {
   /// it was changed (with a reason), and the currency when it differs.
   Map<String, dynamic> _ratePayload() => {
         if (_rateValue != null && (_agreedRate == null || _rateChanged)) 'rate': _rateValue,
+        if (_loose && _basis != _agreedBasis) 'rateBasis': _basis,
         if (_currency != widget.shipment.str('currency')) 'currency': _currency,
         if (_rateChanged) 'rateOverrideReason': _rateReason.text.trim(),
       };
@@ -237,20 +266,34 @@ class _CargoFormState extends ConsumerState<_CargoForm> {
           Expanded(
             child: InfoTile(
               label: tr('Agreed rate'),
-              value: '$_currency ${fmtNum(_agreedRate, decimals: 2)} ${widget.shipment.str('containerSize') == 'LOOSE' ? tr('per tonne') : tr('per container')}',
+              value: '$_currency ${fmtNum(_agreedRate, decimals: 2)} ${!_loose ? tr('per container') : _perTon ? tr('per tonne') : tr('flat per truck')}',
               icon: Iconsax.money_4,
             ),
           ),
           if (canOverride) TextButton(onPressed: () => setState(() => _changingRate = true), child: Text(tr('Change'))),
         ])
       else ...[
+        if (_loose) ...[
+          SlidingToggle<String>(
+            options: const ['PER_TON', 'PER_CONTAINER'],
+            value: _basis,
+            label: (b) => b == 'PER_TON' ? tr('Per tonne') : tr('Flat — whole truck'),
+            onChanged: (b) => setState(() => _basis = b),
+          ),
+          const SizedBox(height: 12),
+        ],
         Row(children: [
           Expanded(
             child: TextField(
               controller: _rate,
               keyboardType: const TextInputType.numberWithOptions(decimal: true),
+              inputFormatters: [_ThousandsFormatter()],
               onChanged: (_) => setState(() {}),
-              decoration: InputDecoration(labelText: _agreedRate == null ? tr('Rate (not set yet)') : tr('New rate'), prefixIcon: const Icon(Iconsax.money_4)),
+              decoration: InputDecoration(
+                labelText: _agreedRate == null ? tr('Rate (not set yet)') : tr('New rate'),
+                prefixIcon: const Icon(Iconsax.money_4),
+                helperText: !_loose ? tr('Per container') : _perTon ? tr('Multiplied by tonnes') : tr('Total for the truck — not multiplied by tonnes'),
+              ),
             ),
           ),
           const SizedBox(width: 10),

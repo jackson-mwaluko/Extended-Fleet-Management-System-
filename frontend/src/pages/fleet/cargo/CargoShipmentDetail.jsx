@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import {
   Alert, Box, Button, Dialog, DialogActions, DialogContent, DialogTitle,
-  IconButton, ListItemIcon, ListItemText, Menu, Select, Stack, TextField, MenuItem, Typography,
+  IconButton, ListItemIcon, ListItemText, Menu, Select, Stack, TextField, MenuItem, ToggleButton, ToggleButtonGroup, Typography,
 } from '@mui/material';
 import { alpha, useTheme } from '@mui/material/styles';
 import CloseIcon from '@mui/icons-material/CloseRounded';
@@ -33,6 +33,15 @@ const REVENUE_REASON = {
   MATCH: 'as expected', TONNAGE_SHORTAGE: 'tonnage short', TONNAGE_OVER: 'tonnage over',
   RATE_CHANGE: 'rate changed', NO_RATE: 'no rate — not in revenue', NO_EXPECTED: 'no expected revenue at loading', OTHER: 'other',
 };
+// Loose cargo is billed per tonne, or as one flat amount for the truck (PER_CONTAINER).
+const rateBasisOf = (trip) => trip?.rateBasis || (trip?.containerSize === 'LOOSE' ? 'PER_TON' : 'PER_CONTAINER');
+// "10000000" ⇄ "10,000,000" for the rate box.
+const withCommas = (v) => {
+  if (v === '' || v == null) return '';
+  const [whole, dec] = String(v).split('.');
+  return whole.replace(/\B(?=(\d{3})+(?!\d))/g, ',') + (dec !== undefined ? `.${dec}` : '');
+};
+const plainNumber = (v) => String(v).replace(/[^\d.]/g, '').replace(/(\..*)\./g, '$1');
 
 const STATUS_LABELS = CARGO_STATUS_LABELS;
 
@@ -222,28 +231,44 @@ export default function CargoShipmentDetail({
     const variance = loaded - delivered;
     const variancePct = loaded > 0 ? Math.abs(variance / loaded) * 100 : 0;
     const rate = form.rate !== '' && form.rate != null ? Number(form.rate) : (trip.rate != null ? Number(trip.rate) : null);
-    const actualRevenue = rate == null ? null : (trip.containerSize === 'LOOSE' ? rate * delivered : rate);
+    const perTon = trip.containerSize === 'LOOSE' && (form.rateBasis || rateBasisOf(trip)) === 'PER_TON';
+    const actualRevenue = rate == null ? null : (perTon ? rate * delivered : rate);
     const expectedRevenue = loadingRec?.expectedRevenue ?? trip.expectedRevenue;
     const revenueDiff = actualRevenue != null && expectedRevenue != null ? actualRevenue - Number(expectedRevenue) : null;
     return { loaded, delivered, variance, variancePct, actualRevenue, expectedRevenue, revenueDiff };
-  }, [trip, action, form.deliveredTonnage, form.rate, loadingRec]);
+  }, [trip, action, form.deliveredTonnage, form.rate, form.rateBasis, loadingRec]);
 
   // Rate + currency on loading/offloading. An unpriced shipment can be priced
   // by whoever records it; changing an agreed rate needs the override right.
   const rateValue = form.rate === '' || form.rate == null ? null : Number(form.rate);
-  const rateChanged = trip?.rate != null && rateValue != null && rateValue !== Number(trip.rate);
+  const isLoose = trip?.containerSize === 'LOOSE';
+  const basis = form.rateBasis || rateBasisOf(trip);
+  const perTon = isLoose && basis === 'PER_TON';
+  const basisChanged = trip?.rate != null && basis !== rateBasisOf(trip);
+  const rateChanged = trip?.rate != null && ((rateValue != null && rateValue !== Number(trip.rate)) || basisChanged);
   const canEditRate = trip?.rate == null || can('fleet.cargo.rate.override');
+  // Revenue for a tonnage at the rate in the form: rate × tonnes, or the flat amount.
+  const revenueFor = (tonnes) => (rateValue == null ? null : perTon ? (tonnes ? rateValue * Number(tonnes) : null) : rateValue);
   const ratePayload = () => ({
     rate: rateValue != null && (trip?.rate == null || rateChanged) ? rateValue : undefined,
+    rateBasis: isLoose && basis !== rateBasisOf(trip) ? basis : undefined,
     currency: form.currency && form.currency !== trip?.currency ? form.currency : undefined,
     rateOverrideReason: rateChanged ? (form.rateOverrideReason || undefined) : undefined,
   });
   const rateFields = (
     <Stack spacing={1.5}>
+      {isLoose && (
+        <ToggleButtonGroup exclusive fullWidth size="small" color="primary" value={basis} disabled={!canEditRate}
+          onChange={(_, v) => v && setForm({ ...form, rateBasis: v })}>
+          <ToggleButton value="PER_TON" sx={{ textTransform: 'none', fontWeight: 700 }}>Per tonne</ToggleButton>
+          <ToggleButton value="PER_CONTAINER" sx={{ textTransform: 'none', fontWeight: 700 }}>Flat — whole truck</ToggleButton>
+        </ToggleButtonGroup>
+      )}
       <Stack direction="row" spacing={1.5}>
-        <TextField label={trip?.rate == null ? 'Rate (not set yet)' : 'Rate'} type="number" value={form.rate ?? ''} disabled={!canEditRate}
-          onChange={(e) => setForm({ ...form, rate: e.target.value })} fullWidth
-          helperText={trip?.containerSize === 'LOOSE' ? 'Per tonne' : 'Per container'} />
+        <TextField label={trip?.rate == null ? 'Rate (not set yet)' : 'Rate'} value={withCommas(form.rate ?? '')} disabled={!canEditRate}
+          onChange={(e) => setForm({ ...form, rate: plainNumber(e.target.value) })} fullWidth
+          inputProps={{ inputMode: 'decimal' }}
+          helperText={!isLoose ? 'Per container' : perTon ? 'Per tonne — multiplied by tonnes delivered' : 'Total for the truck — not multiplied by tonnes'} />
         <TextField select label="Currency" value={form.currency || ''} onChange={(e) => setForm({ ...form, currency: e.target.value })} sx={{ minWidth: 120 }}>
           {REVENUE_CURRENCIES.map((c) => <MenuItem key={c} value={c}>{c}</MenuItem>)}
         </TextField>
@@ -254,7 +279,7 @@ export default function CargoShipmentDetail({
 
   const openAction = (kind) => {
     setAction(kind);
-    const priced = { rate: trip?.rate != null ? String(Number(trip.rate)) : '', currency: trip?.currency || 'USD', rateOverrideReason: '' };
+    const priced = { rate: trip?.rate != null ? String(Number(trip.rate)) : '', rateBasis: rateBasisOf(trip), currency: trip?.currency || 'USD', rateOverrideReason: '' };
     if (kind === 'load') setForm({ loadingDate: fmtDateInput(new Date()), actualTonnage: '', sealNumber: '', remarks: '', ...priced });
     if (kind === 'offload') {
       setForm({
@@ -423,7 +448,7 @@ export default function CargoShipmentDetail({
                 <DetailRow label="Client" value={trip.client?.name} />
                 <DetailRow label="Cargo" value={trip.cargoType?.name} />
                 <DetailRow label="Container" value={`${trip.containerSize || '—'}${trip.containerNumber ? ` · ${trip.containerNumber}` : ''}`} />
-                <DetailRow label="Rate" value={trip.rate != null ? money(trip.rate, trip.currency || 'USD') : null} />
+                <DetailRow label="Rate" value={trip.rate != null ? `${money(trip.rate, trip.currency || 'USD')}${trip.containerSize === 'LOOSE' ? (rateBasisOf(trip) === 'PER_TON' ? ' / MT' : ' flat per truck') : ''}` : null} />
                 <DetailRow label="Project" value={trip.projectNumber} />
                 <DetailRow label="Direction" value={formatDirection(trip.direction)} />
               </Section>
@@ -482,8 +507,11 @@ export default function CargoShipmentDetail({
                 {trip?.containerSize === 'LOOSE' && <TextField label="Actual tonnage (MT)" type="number" value={form.actualTonnage} onChange={(e) => setForm({ ...form, actualTonnage: e.target.value })} fullWidth required />}
                 <TextField label="Seal number" value={form.sealNumber} onChange={(e) => setForm({ ...form, sealNumber: e.target.value })} fullWidth />
                 {rateFields}
-                {rateValue != null && form.actualTonnage && trip?.containerSize === 'LOOSE' && (
-                  <Alert severity="info">Expected revenue {money(rateValue * Number(form.actualTonnage), form.currency || trip.currency || 'USD')} ({form.actualTonnage} MT × {rateValue})</Alert>
+                {revenueFor(form.actualTonnage) != null && (
+                  <Alert severity="info">
+                    Expected revenue {money(revenueFor(form.actualTonnage), form.currency || trip.currency || 'USD')}
+                    {perTon ? ` (${form.actualTonnage} MT × ${withCommas(rateValue)})` : isLoose ? ' (flat for the truck)' : ''}
+                  </Alert>
                 )}
                 {rateValue == null && <Alert severity="warning">No rate yet — expected revenue will not be recorded until a rate is entered.</Alert>}
                 <TextField label="Remarks" value={form.remarks} onChange={(e) => setForm({ ...form, remarks: e.target.value })} fullWidth multiline rows={2} />

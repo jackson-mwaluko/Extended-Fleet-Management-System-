@@ -107,6 +107,10 @@ router.get('/me/my-truck', ANY('fleet.driver.trip.update', 'fleet.trip.view'), m
 router.post('/me/coordinator-thread', P('fleet.message.send'), myFleet.coordinatorMessageThread);
 router.get('/me/post-trip-inspection', ANY('fleet.driver.trip.update', 'fleet.trip.view'), postTrip.pending);
 router.post('/me/post-trip-inspection', P('fleet.driver.trip.update'), postTrip.submit);
+// TC and above complete a post-trip checklist for the driver (truck stays held until it is done).
+router.get('/post-trip-inspections', P('fleet.trip.complete'), postTrip.listForStaff);
+router.get('/post-trip-inspections/:id', P('fleet.trip.complete'), postTrip.getForStaff);
+router.post('/post-trip-inspections/:id/submit', P('fleet.trip.complete'), postTrip.submitForStaff);
 router.patch('/me/driver-operational-profile', P('fleet.driver.trip.update'), myFleet.updateMyDriverProfile);
 router.patch('/me/truck-profile', P('fleet.driver.trip.update'), myFleet.updateMyTruckProfile);
 router.get('/staff/coordinators', ANY('fleet.driver.manage', 'fleet.coordinator.assign', 'fleet.trip.assign', 'fleet.handover.view'), workspace.listCoordinators);

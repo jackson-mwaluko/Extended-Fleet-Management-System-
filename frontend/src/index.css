@@ -29,7 +29,7 @@ body { font-family: 'Inter', system-ui, -apple-system, sans-serif; }
   100% { transform: translateX(280%); }
 }
 
-/* Route loader: translucent glass with a truck following a circular road. */
+/* Route loader: translucent glass with the hub mark pulsing inside a spinning ring. */
 .fleet-route-loader {
   position: relative;
   display: flex;
@@ -50,82 +50,135 @@ body { font-family: 'Inter', system-ui, -apple-system, sans-serif; }
   background: rgba(15, 23, 42, .48);
   box-shadow: 0 22px 65px rgba(0, 0, 0, .28), inset 0 1px 0 rgba(255, 255, 255, .08);
 }
+.fleet-route-loader__stage {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 132px;
+  height: 132px;
+  margin-bottom: 14px;
+}
 .fleet-route-loader__halo {
   position: absolute;
-  z-index: -1;
-  top: 26px;
-  width: 150px;
-  height: 150px;
+  inset: 6px;
   border-radius: 50%;
-  background: radial-gradient(circle, rgba(99, 102, 241, .22), rgba(56, 189, 248, .08) 48%, transparent 72%);
-  filter: blur(13px);
-  animation: fleet-loader-breathe 1.8s ease-in-out infinite;
+  background: radial-gradient(circle, rgba(99, 102, 241, .26), rgba(129, 140, 248, .10) 50%, transparent 72%);
+  filter: blur(12px);
+  animation: fleet-loader-breathe 2.4s ease-in-out infinite;
 }
-.fleet-route-loader__road {
-  position: relative;
-  width: 136px;
-  height: 136px;
-  margin-bottom: 15px;
-  border: 2px solid rgba(99, 102, 241, .20);
-  border-radius: 50%;
-  box-shadow: inset 0 0 0 9px rgba(99, 102, 241, .045), 0 0 0 1px rgba(99, 102, 241, .05);
-}
-.fleet-route-loader__road::after {
-  content: "";
+/* Signal rings radiating from the mark. */
+.fleet-route-loader__ripple {
   position: absolute;
-  inset: 13px;
-  border: 2px dashed rgba(99, 102, 241, .40);
-  border-radius: inherit;
-  animation: fleet-road-turn 7s linear infinite;
+  width: 64px;
+  height: 64px;
+  border-radius: 22px;
+  border: 1.5px solid rgba(99, 102, 241, .45);
+  animation: fleet-loader-ripple 2.4s cubic-bezier(.2, .7, .3, 1) infinite;
+}
+.fleet-route-loader__ripple--late { animation-delay: 1.2s; }
+/* A gradient arc sweeping around the mark. */
+.fleet-route-loader__arc {
+  position: absolute;
+  inset: 4px;
+  border-radius: 50%;
+  background: conic-gradient(from 0deg, transparent 0 55%, rgba(129, 140, 248, .15) 70%, #6366f1 96%, transparent 100%);
+  -webkit-mask: radial-gradient(farthest-side, transparent calc(100% - 3px), #000 calc(100% - 2.5px));
+  mask: radial-gradient(farthest-side, transparent calc(100% - 3px), #000 calc(100% - 2.5px));
+  animation: fleet-loader-spin 1.4s linear infinite;
 }
 .fleet-route-loader__orbit {
   position: absolute;
-  z-index: 2;
-  inset: -1px;
-  animation: fleet-truck-orbit 1.35s linear infinite;
+  inset: 4px;
+  animation: fleet-loader-spin 3.6s linear infinite reverse;
 }
-.fleet-route-loader__truck {
+.fleet-route-loader__orbit span {
   position: absolute;
-  top: -8px;
-  left: 46px;
-  width: 45px;
-  height: 30px;
-  filter: drop-shadow(0 5px 5px rgba(30, 41, 59, .24));
-  transform: rotate(8deg);
-}
-.fleet-route-loader__truck svg { width: 100%; height: 100%; overflow: visible; }
-.fleet-route-loader__truck .truck-body,
-.fleet-route-loader__truck .truck-cab { fill: #6366f1; }
-.fleet-route-loader__truck .truck-cab { fill: #4f46e5; }
-.fleet-route-loader__truck .truck-window { fill: #dbeafe; }
-.fleet-route-loader__truck .truck-line { fill: none; stroke: rgba(255,255,255,.72); stroke-width: 2; stroke-linecap: round; }
-.fleet-route-loader__truck .truck-wheel { fill: #1e293b; stroke: #cbd5e1; stroke-width: 2; }
-.fleet-route-loader__mark {
-  position: absolute;
-  z-index: 3;
+  top: 50%;
+  left: 50%;
   width: 7px;
   height: 7px;
-  border: 2px solid #818cf8;
+  margin: -3.5px;
   border-radius: 50%;
-  background: #eef2ff;
-  box-shadow: 0 0 0 4px rgba(99, 102, 241, .12);
+  background: #818cf8;
+  box-shadow: 0 0 0 3px rgba(129, 140, 248, .18), 0 0 10px rgba(99, 102, 241, .55);
+  transform: rotate(var(--a)) translateY(-58px);
+  animation: fleet-loader-blink 1.8s ease-in-out infinite;
 }
-.fleet-route-loader__mark--one { right: 5px; top: 38px; }
-.fleet-route-loader__mark--two { bottom: 7px; left: 35px; animation-delay: .3s; }
-.fleet-route-loader__mark--three { left: 4px; top: 42px; animation-delay: .6s; }
+.fleet-route-loader__orbit span:nth-child(1) { --a: 0deg; }
+.fleet-route-loader__orbit span:nth-child(2) { --a: 120deg; animation-delay: .6s; background: #a5b4fc; }
+.fleet-route-loader__orbit span:nth-child(3) { --a: 240deg; animation-delay: 1.2s; background: #f472b6; box-shadow: 0 0 0 3px rgba(244, 114, 182, .16), 0 0 10px rgba(244, 114, 182, .5); }
+/* The brand mark: same hub icon and colour as the sidebar logo. */
+.fleet-route-loader__mark {
+  position: relative;
+  z-index: 2;
+  display: grid;
+  place-items: center;
+  width: 64px;
+  height: 64px;
+  overflow: hidden;
+  border-radius: 22px;
+  color: #fff;
+  background: linear-gradient(140deg, #818cf8 0%, #6366f1 55%, #4f46e5 100%);
+  box-shadow: 0 14px 30px rgba(79, 70, 229, .38), inset 0 1px 0 rgba(255, 255, 255, .35);
+  animation: fleet-loader-float 2.4s ease-in-out infinite;
+}
+.fleet-route-loader__icon.MuiSvgIcon-root {
+  font-size: 32px;
+  filter: drop-shadow(0 2px 3px rgba(30, 27, 75, .3));
+  animation: fleet-loader-pulse 2.4s ease-in-out infinite;
+}
+.fleet-route-loader__shine {
+  position: absolute;
+  inset: -40%;
+  background: linear-gradient(115deg, transparent 40%, rgba(255, 255, 255, .45) 50%, transparent 60%);
+  animation: fleet-loader-shine 2.4s ease-in-out infinite;
+}
 .fleet-route-loader__label { margin-top: 2px !important; letter-spacing: -.01em; }
-@keyframes fleet-truck-orbit { to { transform: rotate(360deg); } }
-@keyframes fleet-road-turn { to { transform: rotate(-360deg); } }
-@keyframes fleet-loader-breathe { 50% { transform: scale(1.12); opacity: .72; } }
+.fleet-route-loader__dots span { animation: fleet-loader-dot 1.4s ease-in-out infinite; }
+.fleet-route-loader__dots span:nth-child(2) { animation-delay: .2s; }
+.fleet-route-loader__dots span:nth-child(3) { animation-delay: .4s; }
+.fleet-route-loader__bar {
+  position: relative;
+  width: 132px;
+  height: 3px;
+  margin-top: 14px;
+  overflow: hidden;
+  border-radius: 99px;
+  background: rgba(99, 102, 241, .14);
+}
+.fleet-route-loader__bar span {
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 40%;
+  border-radius: inherit;
+  background: linear-gradient(90deg, #818cf8, #6366f1, #f472b6);
+  animation: fleet-loader-bar 1.3s cubic-bezier(.65, 0, .35, 1) infinite;
+}
+@keyframes fleet-loader-spin { to { transform: rotate(360deg); } }
+@keyframes fleet-loader-breathe { 50% { transform: scale(1.12); opacity: .7; } }
+@keyframes fleet-loader-ripple {
+  0% { transform: scale(1); opacity: .9; }
+  100% { transform: scale(1.9); opacity: 0; border-radius: 50%; }
+}
+@keyframes fleet-loader-float { 50% { transform: translateY(-3px) scale(1.03); } }
+@keyframes fleet-loader-pulse { 50% { transform: rotate(30deg) scale(1.08); } }
+@keyframes fleet-loader-shine {
+  0%, 35% { transform: translateX(-60%); }
+  75%, 100% { transform: translateX(60%); }
+}
+@keyframes fleet-loader-blink { 50% { opacity: .35; } }
+@keyframes fleet-loader-dot { 0%, 60%, 100% { opacity: .2; } 30% { opacity: 1; } }
+@keyframes fleet-loader-bar {
+  0% { transform: translateX(-100%); }
+  100% { transform: translateX(250%); }
+}
 @keyframes fleet-loader-enter {
   from { opacity: 0; transform: translateY(5px) scale(.98); }
   to { opacity: 1; transform: translateY(0) scale(1); }
 }
 @media (prefers-reduced-motion: reduce) {
-  .fleet-route-loader,
-  .fleet-route-loader__halo,
-  .fleet-route-loader__road::after,
-  .fleet-route-loader__orbit { animation-duration: 4s; animation-iteration-count: 1; }
+  .fleet-route-loader *,
+  .fleet-route-loader { animation-duration: 3s !important; animation-iteration-count: 1 !important; }
 }
 
 /* Thin, theme-aware scrollbars */

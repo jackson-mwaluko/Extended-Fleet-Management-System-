@@ -106,7 +106,8 @@ export async function revenueForTrip(trip, tonnes) {
     }
   }
   const basis = snap.rateBasis || (trip.containerSize === 'LOOSE' ? 'PER_TON' : 'PER_CONTAINER');
-  const quantity = basis === 'PER_CONTAINER' ? (trip.billableQuantity ?? 1) : tonnes;
+  // A flat rate on loose cargo is one amount for the truck, not per tonne.
+  const quantity = basis === 'PER_CONTAINER' ? (trip.containerSize === 'LOOSE' ? 1 : (trip.billableQuantity ?? 1)) : tonnes;
   if (quantity == null || !(Number(quantity) > 0)) return null;
   try {
     return { revenue: computeRevenue({ rate: snap.rate, quantity, rateBasis: basis, containerSize: trip.containerSize }), tripPatch };

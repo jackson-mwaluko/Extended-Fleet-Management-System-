@@ -35,29 +35,39 @@ export const CARGO_TRANSITIONS = {
  * existing rate needs fleet.cargo.rate.override and a reason. Returns the
  * rate to price with and the trip fields to update.
  */
+function rateBasisOf(trip) {
+  return trip.rateBasis || (trip.containerSize === 'LOOSE' ? 'PER_TON' : 'PER_CONTAINER');
+}
+
+// PER_TON: rate × tonnes. PER_CONTAINER on loose cargo: one flat amount for
+// the truck, whatever it carried.
 function rateForRecording(trip, payload, { canOverrideRate = false } = {}) {
   const currency = normalizeCurrency(payload.currency, null);
   const newRate = payload.rate != null && payload.rate !== '' ? Number(payload.rate) : null;
+  if (newRate != null && !(newRate > 0)) throw ApiError.badRequest('Rate must be greater than zero');
+  const basisNow = rateBasisOf(trip);
+  const rateBasis = payload.rateBasis || basisNow;
+  const hadRate = trip.rate != null;
+  const reason = String(payload.rateOverrideReason || '').trim();
   const patch = {};
   let rate = trip.rate;
-  let rateChanged = false;
-  if (newRate != null) {
-    if (!(newRate > 0)) throw ApiError.badRequest('Rate must be greater than zero');
-    const hadRate = trip.rate != null;
-    if (hadRate && Number(trip.rate) !== newRate) {
-      if (!canOverrideRate) throw ApiError.forbidden('Only authorized managers may change the agreed cargo rate');
-      if (!String(payload.rateOverrideReason || '').trim()) throw ApiError.badRequest('Changing the rate requires a reason');
-      rateChanged = true;
-    }
-    if (!hadRate || rateChanged) {
-      rate = newRate;
-      patch.rate = newRate;
-      patch.cargoRateId = null;
-      patch.rateOverrideReason = String(payload.rateOverrideReason || '').trim() || (hadRate ? null : 'Rate entered while recording');
-    }
+  // Switching per-tonne/flat on an agreed rate changes the money just like a new rate.
+  const rateChanged = hadRate && ((newRate != null && Number(trip.rate) !== newRate) || rateBasis !== basisNow);
+  if (rateChanged) {
+    if (!canOverrideRate) throw ApiError.forbidden('Only authorized managers may change the agreed cargo rate');
+    if (!reason) throw ApiError.badRequest('Changing the rate requires a reason');
   }
+  if (newRate != null && (!hadRate || rateChanged)) {
+    rate = newRate;
+    patch.rate = newRate;
+  }
+  if (rateChanged || (!hadRate && newRate != null)) {
+    patch.cargoRateId = null;
+    patch.rateOverrideReason = reason || (hadRate ? null : 'Rate entered while recording');
+  }
+  if (rateBasis !== trip.rateBasis) patch.rateBasis = rateBasis;
   if (currency && currency !== trip.currency) patch.currency = currency;
-  return { rate, currency: currency || trip.currency, patch, rateChanged };
+  return { rate, rateBasis, currency: currency || trip.currency, patch, rateChanged };
 }
 
 function assertCargoTrip(trip) {
@@ -142,9 +152,9 @@ async function assertCargoResourcesAvailable(tx, { companyId, vehicleId, trailer
   if (conflict) conflictError(conflict);
 }
 
-function billableQtyForTrip(trip, tonnage) {
-  if (trip.containerSize === 'LOOSE') return tonnage;
-  return trip.billableQuantity ?? 1;
+function billableQtyForTrip(trip, tonnage, rateBasis = rateBasisOf(trip)) {
+  if (trip.containerSize !== 'LOOSE') return trip.billableQuantity ?? 1;
+  return rateBasis === 'PER_CONTAINER' ? 1 : tonnage;
 }
 
 export async function allocateCargoTrip(payload, actor, { canOverrideRate = false } = {}) {
@@ -261,13 +271,13 @@ export async function recordCargoLoading(tripId, payload, actor, { canOverrideRa
     if (!Number.isFinite(actualTonnage) || actualTonnage <= 0) throw ApiError.badRequest('Actual tonnage is required for loose cargo');
   }
 
-  const qty = billableQtyForTrip(trip, actualTonnage);
   const priced = rateForRecording(trip, payload, { canOverrideRate });
+  const qty = billableQtyForTrip(trip, actualTonnage, priced.rateBasis);
   // No rate → no expected revenue (null), never 0.
   const expectedRevenue = revenueOrNull({
     rate: priced.rate,
     quantity: qty,
-    rateBasis: trip.rateBasis,
+    rateBasis: priced.rateBasis,
     containerSize: trip.containerSize,
   });
 
@@ -300,7 +310,7 @@ export async function recordCargoLoading(tripId, payload, actor, { canOverrideRa
         loadedTonnes: actualTonnage ?? trip.loadedTonnes,
         expectedRevenue,
         ...priced.patch,
-        billableQuantity: trip.containerSize === 'LOOSE' ? actualTonnage : trip.billableQuantity,
+        billableQuantity: qty,
         updatedById: actor.id,
       },
     });
@@ -354,12 +364,12 @@ export async function recordCargoOffload(tripId, payload, actor, { canOverrideRa
   }
 
   const loadedTonnage = Number(loadingRec?.actualTonnage ?? trip.loadedTonnes ?? 0);
-  const qty = billableQtyForTrip(trip, deliveredTonnage);
   const priced = rateForRecording(trip, payload, { canOverrideRate });
+  const qty = billableQtyForTrip(trip, deliveredTonnage, priced.rateBasis);
   const actualRevenue = revenueOrNull({
     rate: priced.rate,
     quantity: qty,
-    rateBasis: trip.rateBasis,
+    rateBasis: priced.rateBasis,
     containerSize: trip.containerSize,
   });
   // Expected revenue was fixed at loading; compare it with what was delivered.

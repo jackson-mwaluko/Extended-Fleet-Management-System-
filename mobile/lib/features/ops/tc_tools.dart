@@ -15,7 +15,14 @@ import '../../core/theme.dart';
 import '../../widgets/common.dart';
 import '../../widgets/photo_field.dart';
 import '../../widgets/ui.dart';
+import '../driver/post_trip_inspection_screen.dart';
 import 'ops_data.dart';
+
+/// A trip can be cancelled until the truck departs (matches the server).
+const cancellableTripStatuses = {
+  'DRAFT', 'AWAITING_APPROVAL', 'OFFERED_TO_DRIVER', 'ACCEPTED', 'DECLINED',
+  'PRE_TRIP_INSPECTION', 'READY_FOR_LOADING', 'LOADING', 'LOADED', 'SUSPENDED',
+};
 
 // ── Refuel plan ─────────────────────────────────────────────────────────────
 
@@ -241,7 +248,8 @@ Future<bool> endTrip(BuildContext context, WidgetRef ref, Json trip) async {
   try {
     await ref.read(apiProvider).post('/fleet/trips/${trip.str('id')}/transition', {'toStatus': 'COMPLETED', 'reason': 'Closed by coordinator from mobile'});
     unawaited(reloadAfterChange(ref, myFleetResource, myFleetProvider));
-    if (context.mounted) showMessage(context, tr('Trip ended'));
+    ref.invalidate(pendingChecklistsProvider);
+    if (context.mounted) showMessage(context, tr('Trip ended — the truck now waits for its post-trip checklist'));
     return true;
   } catch (e) {
     if (context.mounted) {
@@ -432,7 +440,8 @@ Future<bool> closeTripForDriver(BuildContext context, WidgetRef ref, Json trip) 
   );
   if (done == true) {
     unawaited(reloadAfterChange(ref, myFleetResource, myFleetProvider));
-    if (context.mounted) showMessage(context, tr('Trip closed — the driver is available again'));
+    ref.invalidate(pendingChecklistsProvider);
+    if (context.mounted) showMessage(context, tr('Trip closed — the truck now waits for its post-trip checklist'));
   }
   return done == true;
 }

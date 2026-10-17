@@ -42,6 +42,7 @@ import { EmptyState } from '../../components/common/ui.jsx';
 import { useToast } from '../../context/ToastContext.jsx';
 import { useFleetPermissions } from '../../utils/fleetPermissions.js';
 import FleetQrLabelDialog from '../../components/fleet/FleetQrLabelDialog.jsx';
+import PostTripChecklistQueue from '../../components/fleet/PostTripChecklistQueue.jsx';
 import { pretty, tripStatusColor } from './_shared.js';
 import { pageSx, PageHero } from './_ui.jsx';
 import { ResponsiveContainer, PieChart, Pie, Cell, Tooltip as ChartTooltip, BarChart, Bar, XAxis, YAxis, CartesianGrid, LineChart, Line } from 'recharts';
@@ -482,6 +483,8 @@ export default function MyFleet() {
         <Button variant="outlined" onClick={load} sx={{borderRadius:2.5,textTransform:'none',fontWeight:800}}>Refresh</Button>
       </Stack>}
     />
+
+    {can('fleet.trip.complete') && <Box sx={{mb:2}}><PostTripChecklistQueue onChanged={load} /></Box>}
 
     <Grid container spacing={1.6} sx={{mb:2}}>
       <Grid item xs={6} md={3}><KPI icon={<LocalShippingIcon/>} color="primary" label="My Trucks" value={n(summary.trucks)} sub={`${n(summary.readyTrucks)} ready`} onClick={()=>navigate('/fleet/my-trucks')} /></Grid>

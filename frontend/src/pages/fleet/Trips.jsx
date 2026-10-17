@@ -28,6 +28,10 @@ import { Deck, Glass, Hero, StatusPill } from '../../components/dashboard/comman
 import TripRouteOverview from './TripRouteOverview.jsx';
 import CargoMasterSelect from './cargo/CargoMasterSelect.jsx';
 import { requireCompanyId } from './cargo/_shared.js';
+import ReasonDialog from '../../components/common/ReasonDialog.jsx';
+
+// Statuses a trip can still be cancelled from (before the truck departs) — matches the server.
+const CANCELLABLE_STATUSES = ['DRAFT', 'AWAITING_APPROVAL', 'OFFERED_TO_DRIVER', 'ACCEPTED', 'DECLINED', 'PRE_TRIP_INSPECTION', 'READY_FOR_LOADING', 'LOADING', 'LOADED', 'SUSPENDED'];
 
 const btnSx = { borderRadius: 2, textTransform: 'none', fontWeight: 700 };
 
@@ -66,6 +70,8 @@ export default function Trips() {
   const [form, setForm] = useState(emptyForm);
   const [saving, setSaving] = useState(false);
   const [podTrip, setPodTrip] = useState(null);
+  const [cancelTrip, setCancelTrip] = useState(null);
+  const [cancelling, setCancelling] = useState(false);
   const [podFile, setPodFile] = useState(null);
   const [podCustomer, setPodCustomer] = useState('');
   const [podOffloadedTonnes, setPodOffloadedTonnes] = useState('');
@@ -205,7 +211,7 @@ export default function Trips() {
     if (toStatus === 'OFFLOADING') { setPodTrip(trip); setPodFile(null); setPodCustomer(''); setPodOffloadedTonnes(trip.offloadedTonnes ? String(trip.offloadedTonnes) : ''); return; }
     let reason;
     let loadedTonnes;
-    if (toStatus === 'CANCELLED') { reason = window.prompt(`Reason for cancelling ${trip.number}?`) || ''; if (!reason.trim()) return; }
+    if (toStatus === 'CANCELLED') { setCancelTrip(trip); return; }
     if (toStatus === 'DEPARTED') {
       const entered = window.prompt(`Loaded tonnes for ${trip.number}:`, trip.loadedTonnes ? String(trip.loadedTonnes) : '');
       if (entered === null) return;
@@ -215,6 +221,19 @@ export default function Trips() {
     }
     try { await api.post(`/fleet/trips/${trip.id}/transition`, { toStatus, reason: reason || undefined, loadedTonnes }); toast.success(`Moved to ${pretty(toStatus)}`); openDetail(trip.id); load(); }
     catch (e) { toast.error(e.response?.data?.message || 'Transition not allowed'); }
+  };
+
+  const confirmCancel = async (reason) => {
+    const trip = cancelTrip;
+    setCancelling(true);
+    try {
+      await api.post(`/fleet/trips/${trip.id}/transition`, { toStatus: 'CANCELLED', reason });
+      toast.success(`${trip.number} cancelled`);
+      setCancelTrip(null);
+      openDetail(trip.id);
+      load();
+    } catch (e) { toast.error(e.response?.data?.message || 'Could not cancel the trip'); }
+    finally { setCancelling(false); }
   };
 
   const submitPod = async () => {
@@ -449,6 +468,7 @@ export default function Trips() {
 
             {((can('fleet.trip.offer') && ['DRAFT', 'AWAITING_APPROVAL', 'DECLINED'].includes(detail.status) && detail.driverId)
               || detail.status === 'OFFERED_TO_DRIVER'
+              || (can('fleet.trip.cancel') && CANCELLABLE_STATUSES.includes(detail.status))
               || (can('fleet.trip.update') && ['ACCEPTED', 'PRE_TRIP_INSPECTION', 'READY_FOR_LOADING', 'LOADING', 'LOADED', 'DEPARTED', 'IN_TRANSIT', 'AT_BORDER', 'DELAYED', 'ARRIVED', 'OFFLOADING', 'DELIVERED', 'RETURN_JOURNEY'].includes(detail.status))) && (
               <Card variant="outlined" sx={{ mt: 1.5, borderRadius: 3, borderColor: (t) => alpha(t.palette.divider, 0.7) }}>
                 <CardContent sx={{ pb: '16px !important' }}>
@@ -459,6 +479,8 @@ export default function Trips() {
                     {detail.status === 'OFFERED_TO_DRIVER' && can('fleet.trip.decline') && <Button size="small" color="error" variant="outlined" onClick={() => respond(detail, false)} sx={btnSx}>Decline</Button>}
                     {can('fleet.trip.update') && ['ACCEPTED', 'PRE_TRIP_INSPECTION', 'READY_FOR_LOADING', 'LOADING', 'LOADED', 'DEPARTED', 'IN_TRANSIT', 'AT_BORDER', 'DELAYED', 'ARRIVED', 'OFFLOADING', 'DELIVERED', 'RETURN_JOURNEY'].includes(detail.status)
                       && nextStatuses(detail.status).map((s) => <Button key={s} size="small" variant="outlined" onClick={() => transition(detail, s)} sx={btnSx}>{pretty(s)}</Button>)}
+                    {can('fleet.trip.cancel') && CANCELLABLE_STATUSES.includes(detail.status)
+                      && <Button size="small" color="error" variant="outlined" onClick={() => setCancelTrip(detail)} sx={btnSx}>Cancel trip</Button>}
                   </Stack>
                 </CardContent>
               </Card>
@@ -484,6 +506,18 @@ export default function Trips() {
           <DialogActions sx={{ px: 3, py: 1.5 }}><Button startIcon={<HistoryIcon />} href={`/fleet/trips/${detail.id}/updates`} onClick={(e) => { e.preventDefault(); window.location.assign(`/fleet/trips/${detail.id}/updates`); }} sx={btnSx}>Daily updates</Button><Button onClick={() => setDetail(null)} sx={btnSx}>Close</Button></DialogActions>
         </>)}
       </Dialog>
+
+      <ReasonDialog
+        open={!!cancelTrip}
+        title={`Cancel ${cancelTrip?.number || 'trip'}`}
+        description="The truck, driver and trailer are freed for another trip. The reason is kept in the trip history."
+        alertSeverity="warning"
+        label="Reason for cancelling"
+        confirmLabel="Cancel trip"
+        loading={cancelling}
+        onCancel={() => !cancelling && setCancelTrip(null)}
+        onConfirm={confirmCancel}
+      />
 
       {/* Proof of Delivery */}
       <Dialog open={!!podTrip} onClose={() => !podSaving && setPodTrip(null)} maxWidth="xs" fullWidth PaperProps={{ sx: { borderRadius: 4, backgroundImage: 'none' } }}>
@@ -537,7 +571,7 @@ function InfoTile({ icon: Icon, label, value, sub }) {
 
 function nextStatuses(s) {
   const M = {
-    ACCEPTED: ['PRE_TRIP_INSPECTION', 'CANCELLED'], PRE_TRIP_INSPECTION: ['READY_FOR_LOADING', 'SUSPENDED'],
+    ACCEPTED: ['PRE_TRIP_INSPECTION'], PRE_TRIP_INSPECTION: ['READY_FOR_LOADING', 'SUSPENDED'],
     READY_FOR_LOADING: ['LOADING'], LOADING: ['LOADED'], LOADED: ['DEPARTED'], DEPARTED: ['IN_TRANSIT', 'DELAYED', 'AT_BORDER', 'ARRIVED'],
     IN_TRANSIT: ['DELAYED', 'AT_BORDER', 'ARRIVED'], DELAYED: ['IN_TRANSIT', 'ARRIVED'], AT_BORDER: ['IN_TRANSIT', 'ARRIVED'],
     ARRIVED: ['OFFLOADING'], OFFLOADING: ['COMPLETED'],

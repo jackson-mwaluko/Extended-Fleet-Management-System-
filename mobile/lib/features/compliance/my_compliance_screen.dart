@@ -17,13 +17,32 @@ import 'dispatch_check_screen.dart';
 Future<void> openMyCompliance(BuildContext context) =>
     Navigator.of(context).push(MaterialPageRoute(builder: (_) => const MyComplianceScreen()));
 
+enum _Kind { all, drivers, trucks, trailers }
+
+const _kindType = {_Kind.drivers: 'DRIVER', _Kind.trucks: 'VEHICLE', _Kind.trailers: 'TRAILER'};
+
+/// Text a search can match: names, plates, numbers and document names.
+String _searchText(Json a) => [
+      a.str('name'), a.str('registrationNumber'), a.str('employeeNumber'), a.str('licenceNumber'),
+      a.str('passportNumber'), a.str('phone'), a.str('make'), a.str('model'), a.str('ownerName'),
+      for (final it in a.list('items')) it.str('label'),
+    ].whereType<String>().join(' ').toLowerCase().replaceAll(' ', '');
+
 /// A driver's own truck, trailer and licence documents, or a TC's trucks:
 /// what is valid, what expires soon and what would stop a dispatch.
-class MyComplianceScreen extends ConsumerWidget {
+class MyComplianceScreen extends ConsumerStatefulWidget {
   const MyComplianceScreen({super.key});
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<MyComplianceScreen> createState() => _MyComplianceScreenState();
+}
+
+class _MyComplianceScreenState extends ConsumerState<MyComplianceScreen> {
+  _Kind _kind = _Kind.all;
+  String _query = '';
+
+  @override
+  Widget build(BuildContext context) {
     final tr = ref.watch(trProvider);
     final session = ref.watch(sessionProvider);
     return Scaffold(
@@ -38,6 +57,12 @@ class MyComplianceScreen extends ConsumerWidget {
             ..sort((a, b) => (a.number('compliancePercent') ?? 0).compareTo(b.number('compliancePercent') ?? 0));
           final percent = s.number('compliantPercent') ?? 100;
           final holds = s.number('dispatchHold30')?.round() ?? 0;
+          final q = _query.toLowerCase().replaceAll(' ', '');
+          final searched = q.isEmpty ? assets : assets.where((a) => _searchText(a).contains(q)).toList();
+          final counts = {
+            for (final k in _Kind.values) k: k == _Kind.all ? searched.length : searched.where((a) => a.str('ownerType') == _kindType[k]).length,
+          };
+          final shown = _kind == _Kind.all ? searched : searched.where((a) => a.str('ownerType') == _kindType[_kind]).toList();
           var i = 0;
           return ListView(padding: const EdgeInsets.fromLTRB(16, 4, 16, 40), children: [
             HeroHeader(
@@ -78,8 +103,29 @@ class MyComplianceScreen extends ConsumerWidget {
                   ),
                 ),
             ]),
-            if (assets.isEmpty) EmptyView(title: session.isDriver ? tr('No truck assigned to you yet') : tr('No trucks under you right now'), icon: Iconsax.truck),
-            for (final a in assets) Padding(padding: const EdgeInsets.only(top: 12), child: AwarenessAssetCard(asset: a).animateIn(i++)),
+            if (assets.isEmpty)
+              EmptyView(title: session.isDriver ? tr('No truck assigned to you yet') : tr('No trucks under you right now'), icon: Iconsax.truck)
+            else ...[
+              if (!session.isDriver) ...[
+                const SizedBox(height: 16),
+                SearchField(hint: tr('Search driver, truck or trailer'), onChanged: (v) => setState(() => _query = v.trim())),
+                const SizedBox(height: 10),
+                FilterPills<_Kind>(
+                  options: _Kind.values,
+                  value: _kind,
+                  counts: counts,
+                  label: (k) => switch (k) {
+                    _Kind.all => tr('All'),
+                    _Kind.drivers => tr('Drivers'),
+                    _Kind.trucks => tr('Trucks'),
+                    _Kind.trailers => tr('Trailers'),
+                  },
+                  onChanged: (k) => setState(() => _kind = k),
+                ),
+              ],
+              if (shown.isEmpty) EmptyView(title: tr('Nothing matches your search'), icon: Iconsax.search_normal),
+              for (final a in shown) Padding(padding: const EdgeInsets.only(top: 12), child: AwarenessAssetCard(key: ValueKey('${a.str('ownerType')}:${a.str('id')}'), asset: a).animateIn(i++)),
+            ],
           ]);
         },
       ),

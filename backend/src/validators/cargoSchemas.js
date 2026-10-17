@@ -38,6 +38,8 @@ const currency = z.string().trim().toUpperCase().regex(/^[A-Z]{3}$/, 'Currency m
 // A rate entered while recording loading/offloading (and its currency).
 const rateFields = {
   rate: z.coerce.number().positive().optional().nullable(),
+  // PER_TON: rate × tonnes; PER_CONTAINER on loose cargo: flat amount per truck.
+  rateBasis: z.enum(['PER_TON', 'PER_CONTAINER']).optional().nullable(),
   currency,
   rateOverrideReason: z.string().trim().optional().nullable(),
 };

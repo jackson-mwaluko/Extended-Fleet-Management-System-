@@ -14,6 +14,7 @@ import '../cargo/cargo_screen.dart';
 import '../common/sync_status.dart';
 import '../driver/journey.dart';
 import '../driver/journey_actions.dart';
+import '../driver/post_trip_inspection_screen.dart';
 import 'approvals_tab.dart';
 import 'fleet_board_tab.dart';
 import 'ops_data.dart';
@@ -84,6 +85,7 @@ class _TcTasksTabState extends ConsumerState<TcTasksTab> {
     final session = ref.watch(sessionProvider);
     final overstay = ref.watch(overstayRecordsProvider).value;
     final approvals = ref.watch(approvalsCountProvider);
+    final checklists = ref.watch(pendingChecklistsProvider).value ?? const <Json>[];
     final cargo = session.canAny([
       'fleet.cargo.loading.all',
       'fleet.cargo.offloading.all',
@@ -94,10 +96,20 @@ class _TcTasksTabState extends ConsumerState<TcTasksTab> {
         value: ref.watch(myFleetProvider),
         resource: myFleetResource,
         provider: myFleetProvider,
-        onRefresh: () => ref.refresh(myFleetProvider.future).then((_) {}),
+        onRefresh: () {
+          ref.invalidate(pendingChecklistsProvider);
+          return ref.refresh(myFleetProvider.future).then((_) {});
+        },
         builder: (fleet) {
           final q = _query.toLowerCase();
           final searching = q.isNotEmpty;
+          final shownChecklists = !searching
+              ? checklists
+              : checklists.where((c) => [
+                    c.obj('vehicle')?.str('registrationNumber'),
+                    c.obj('driver')?.str('name'),
+                    c.obj('trip')?.str('number'),
+                  ].whereType<String>().join(' ').toLowerCase().contains(q)).toList();
           final rows = fleet
               .list('rows')
               .where((r) => r.obj('responsibility')?['operational'] != false)
@@ -436,6 +448,11 @@ class _TcTasksTabState extends ConsumerState<TcTasksTab> {
                       : endTrip(context, ref, row.obj('trip')!),
                 ),
             ],
+            // Trip closed, truck held until its condition check is done.
+            if (!focus && shownChecklists.isNotEmpty) ...[
+              SectionHeader(tr('Post-trip checklist'), count: shownChecklists.length),
+              for (final c in shownChecklists) PendingChecklistTile(inspection: c),
+            ],
             if (refuel.isNotEmpty) ...[
               SectionHeader(tr('Needs a refuel plan'), count: refuel.length),
               for (final row in refuel)
@@ -468,6 +485,7 @@ class _TcTasksTabState extends ConsumerState<TcTasksTab> {
                 ),
             ],
             if (searching &&
+                shownChecklists.isEmpty &&
                 unlogged.isEmpty &&
                 records.isEmpty &&
                 refuel.isEmpty &&
@@ -478,6 +496,7 @@ class _TcTasksTabState extends ConsumerState<TcTasksTab> {
               EmptyView(title: tr('No trucks match'), icon: Iconsax.truck),
             if (!searching &&
                 approvals == 0 &&
+                checklists.isEmpty &&
                 unlogged.isEmpty &&
                 records.isEmpty &&
                 refuel.isEmpty &&

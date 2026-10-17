@@ -4,8 +4,26 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/i18n.dart';
 import '../../core/json.dart';
+import '../../core/session.dart';
 import '../../widgets/common.dart';
 import 'driver_data.dart';
+
+/// GET /fleet/post-trip-inspections — trucks under a TC (or the company for
+/// managers) whose trip closed but whose checklist is not done. Empty for
+/// users who may not complete checklists for drivers.
+final pendingChecklistsProvider = FutureProvider.autoDispose<List<Json>>((ref) async {
+  final session = ref.watch(sessionProvider);
+  if (session.isDriver || !session.can('fleet.trip.complete')) return const [];
+  final rows = await ref.read(apiProvider).get('/fleet/post-trip-inspections', query: {'status': 'PENDING'}, cache: false);
+  return rows is List ? rows.whereType<Map>().map((e) => e.cast<String, dynamic>()).toList() : const [];
+});
+
+Future<void> openChecklistForDriver(BuildContext context, WidgetRef ref, Json inspection) async {
+  final done = await Navigator.of(context).push<bool>(
+    MaterialPageRoute(builder: (_) => PostTripInspectionScreen(inspection: inspection, onBehalf: true)),
+  );
+  if (done == true) ref.invalidate(pendingChecklistsProvider);
+}
 
 /// Mandatory post-trip truck condition check. Same checklist and codes as the
 /// web dialog (DriverWorkspace.jsx POST_TRIP_ITEMS) so the backend's critical
@@ -47,9 +65,62 @@ List<_CheckItem> _checklist() => [
       _CheckItem('Safety Equipment', 'FIRST_AID', 'First aid kit'),
     ];
 
-class PostTripInspectionScreen extends ConsumerStatefulWidget {
-  const PostTripInspectionScreen({super.key, required this.inspection});
+/// A truck waiting for its post-trip checklist, with a button for TC and
+/// above to do it for the driver.
+class PendingChecklistTile extends ConsumerWidget {
+  const PendingChecklistTile({super.key, required this.inspection});
   final Json inspection;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final tr = ref.watch(trProvider);
+    final scheme = Theme.of(context).colorScheme;
+    final trip = inspection.obj('trip');
+    final created = DateTime.tryParse(inspection.str('createdAt') ?? '');
+    final hours = created == null ? null : DateTime.now().difference(created).inHours;
+    final waiting = hours == null ? '' : hours < 24 ? '${hours}h' : '${(hours / 24).round()}d';
+    return Card(
+      margin: const EdgeInsets.only(bottom: 10),
+      child: Padding(
+        padding: const EdgeInsets.all(14),
+        child: Row(children: [
+          Container(
+            width: 44,
+            height: 44,
+            decoration: BoxDecoration(color: Colors.orange.withValues(alpha: .15), borderRadius: BorderRadius.circular(14)),
+            child: const Icon(Iconsax.clipboard_tick, color: Colors.orange),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text(inspection.obj('vehicle')?.str('registrationNumber') ?? tr('Truck'), style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 15)),
+              const SizedBox(height: 2),
+              Text(
+                [
+                  inspection.obj('driver')?.str('name'),
+                  if (trip != null) '${trip.str('origin') ?? '—'} → ${trip.str('destination') ?? '—'}',
+                  if (waiting.isNotEmpty) '${tr('waiting')} $waiting',
+                ].whereType<String>().join(' · '),
+                style: TextStyle(color: scheme.onSurfaceVariant, fontSize: 12.5),
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+              ),
+            ]),
+          ),
+          const SizedBox(width: 8),
+          FilledButton(onPressed: () => openChecklistForDriver(context, ref, inspection), child: Text(tr('Check'))),
+        ]),
+      ),
+    );
+  }
+}
+
+class PostTripInspectionScreen extends ConsumerStatefulWidget {
+  const PostTripInspectionScreen({super.key, required this.inspection, this.onBehalf = false});
+  final Json inspection;
+
+  /// TC and above completing the checklist for the driver (online only).
+  final bool onBehalf;
 
   @override
   ConsumerState<PostTripInspectionScreen> createState() => _PostTripInspectionScreenState();
@@ -68,11 +139,15 @@ class _PostTripInspectionScreenState extends ConsumerState<PostTripInspectionScr
     super.dispose();
   }
 
-  /// One tap for the common case: everything rated 5 and working.
+  bool get _allFine => _items.every((i) => i.rating == 5 && i.works == true);
+
+  /// One tap for the common case: every item 5 and working. Anything already
+  /// marked as a problem stays as it is.
   void _markAllGood() => setState(() {
         for (final item in _items) {
-          item.rating ??= 5;
-          item.works ??= true;
+          if (item.needsAttention) continue;
+          item.rating = 5;
+          item.works = true;
         }
       });
 
@@ -83,6 +158,7 @@ class _PostTripInspectionScreenState extends ConsumerState<PostTripInspectionScr
       return;
     }
     setState(() => _saving = true);
+    if (widget.onBehalf) return _submitOnBehalf(tr);
     try {
       final result = await ref.read(driverRepositoryProvider).submitPostTripInspection(
             widget.inspection.str('id')!,
@@ -108,17 +184,43 @@ class _PostTripInspectionScreenState extends ConsumerState<PostTripInspectionScr
     }
   }
 
+  Future<void> _submitOnBehalf(Tr tr) async {
+    try {
+      final result = asJson(await ref.read(apiProvider).post(
+            '/fleet/post-trip-inspections/${widget.inspection.str('id')}/submit',
+            {'notes': _notes.text.trim(), 'items': _items.map((i) => i.toJson()).toList()},
+          ));
+      if (!mounted) return;
+      final job = result.obj('workshopJob');
+      showMessage(
+        context,
+        job != null
+            ? '${tr('Maintenance required. Workshop job')} ${job.str('jobNumber') ?? ''}'
+            : result.str('vehicleStatus') == 'UNDER_MAINTENANCE'
+                ? tr('Checklist saved. The truck still has an open workshop job or hold.')
+                : tr('Checklist done. The truck is available for its next trip.'),
+      );
+      Navigator.of(context).pop(true);
+    } catch (e) {
+      if (mounted) showMessage(context, e.toString(), error: true);
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final tr = ref.watch(trProvider);
     final scheme = Theme.of(context).colorScheme;
     final trip = widget.inspection.obj('trip');
+    final truck = widget.inspection.obj('vehicle')?.str('registrationNumber');
+    final driverName = widget.inspection.obj('driver')?.str('name');
     final attention = _items.any((i) => i.needsAttention);
     String? lastSection;
 
     return Scaffold(
       appBar: AppBar(
-        title: Text(tr('Truck condition check required')),
+        title: Text(widget.onBehalf ? '${tr('Truck condition check')}${truck != null ? ' · $truck' : ''}' : tr('Truck condition check required')),
         bottom: PreferredSize(
           preferredSize: const Size.fromHeight(6),
           child: LinearProgressIndicator(value: _done / _items.length),
@@ -129,11 +231,24 @@ class _PostTripInspectionScreenState extends ConsumerState<PostTripInspectionScr
         children: [
           AlertStrip(
             tone: AlertTone.warning,
-            message: '${trip?.str('number') ?? ''} ${trip != null ? '· ${trip.str('origin') ?? '—'} → ${trip.str('destination') ?? '—'}' : ''}\n'
+            message: '${trip?.str('number') ?? ''} ${trip != null ? '· ${trip.str('origin') ?? '—'} → ${trip.str('destination') ?? '—'}' : ''}'
+                '${widget.onBehalf && driverName != null ? '\n${tr('Driver')}: $driverName' : ''}\n'
+                '${tr('The truck cannot take a new trip until this check is done.')} '
                 '${tr('Rate every item from 1–5: 5 Excellent, 4 Good, 3 Attention soon, 2 Maintenance required, 1 Unsafe / critical.')}',
           ),
           const SizedBox(height: 12),
-          OutlinedButton.icon(onPressed: _markAllGood, icon: const Icon(Iconsax.tick_circle), label: Text(tr('Mark remaining items as good'))),
+          SizedBox(
+            height: 52,
+            child: FilledButton.tonalIcon(
+              onPressed: _allFine ? null : _markAllGood,
+              icon: Icon(_allFine ? Icons.check_circle_rounded : Iconsax.tick_circle),
+              label: Text(_allFine ? tr('All marked as fine') : tr('Mark all as fine')),
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.only(top: 6),
+            child: Text(tr('Then change only what is not fine.'), textAlign: TextAlign.center, style: TextStyle(color: scheme.onSurfaceVariant, fontSize: 12)),
+          ),
           for (final item in _items) ...[
             if (item.section != lastSection) ...[
               Padding(
@@ -145,7 +260,7 @@ class _PostTripInspectionScreenState extends ConsumerState<PostTripInspectionScr
             const SizedBox(height: 8),
           ],
           const SizedBox(height: 12),
-          TextField(controller: _notes, minLines: 2, maxLines: 4, decoration: InputDecoration(labelText: tr('Overall driver notes'))),
+          TextField(controller: _notes, minLines: 2, maxLines: 4, decoration: InputDecoration(labelText: widget.onBehalf ? tr('Notes (who checked the truck, what was found)') : tr('Overall driver notes'))),
           if (attention) ...[
             const SizedBox(height: 12),
             AlertStrip(tone: AlertTone.error, message: tr('Items rated 1–2 or marked Not Working will automatically create a Workshop Job Card. Critical brake or steering defects will ground the truck.')),
