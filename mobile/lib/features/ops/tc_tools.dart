@@ -18,11 +18,35 @@ import '../../widgets/ui.dart';
 import '../driver/post_trip_inspection_screen.dart';
 import 'ops_data.dart';
 
-/// A trip can be cancelled until the truck departs (matches the server).
+/// A trip can be cancelled up to Loaded, never once the journey has started
+/// (matches the server).
 const cancellableTripStatuses = {
   'DRAFT', 'AWAITING_APPROVAL', 'OFFERED_TO_DRIVER', 'ACCEPTED', 'DECLINED',
   'PRE_TRIP_INSPECTION', 'READY_FOR_LOADING', 'LOADING', 'LOADED', 'SUSPENDED',
 };
+
+/// TC and above may cancel a trip that has not left yet.
+bool canCancelTrip(Session session, Json trip) =>
+    session.can('fleet.trip.cancel') &&
+    cancellableTripStatuses.contains(trip.str('status')) &&
+    trip['actualDeparture'] == null;
+
+/// Asks for a reason and cancels the trip; the truck, driver and trailer are
+/// freed for another trip.
+Future<bool> cancelTripWithReason(BuildContext context, WidgetRef ref, Json trip) async {
+  final tr = ref.read(trProvider);
+  final reason = await askText(context, title: '${tr('Why cancel this trip?')} · ${trip.str('number') ?? ''}', confirm: tr('Cancel trip'));
+  if (reason == null || reason.trim().isEmpty) return false;
+  try {
+    await ref.read(apiProvider).post('/fleet/trips/${trip.str('id')}/transition', {'toStatus': 'CANCELLED', 'reason': reason.trim()});
+    unawaited(reloadAfterChange(ref, myFleetResource, myFleetProvider));
+    if (context.mounted) showMessage(context, tr('Trip cancelled — the truck and driver are free for another trip'));
+    return true;
+  } catch (e) {
+    if (context.mounted) showMessage(context, e.toString(), error: true);
+    return false;
+  }
+}
 
 // ── Refuel plan ─────────────────────────────────────────────────────────────
 

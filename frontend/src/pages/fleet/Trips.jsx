@@ -30,8 +30,9 @@ import CargoMasterSelect from './cargo/CargoMasterSelect.jsx';
 import { requireCompanyId } from './cargo/_shared.js';
 import ReasonDialog from '../../components/common/ReasonDialog.jsx';
 
-// Statuses a trip can still be cancelled from (before the truck departs) — matches the server.
+// A trip can be cancelled up to Loaded, never once the journey has started — matches the server.
 const CANCELLABLE_STATUSES = ['DRAFT', 'AWAITING_APPROVAL', 'OFFERED_TO_DRIVER', 'ACCEPTED', 'DECLINED', 'PRE_TRIP_INSPECTION', 'READY_FOR_LOADING', 'LOADING', 'LOADED', 'SUSPENDED'];
+const canBeCancelled = (trip) => CANCELLABLE_STATUSES.includes(trip?.status) && !trip?.actualDeparture;
 
 const btnSx = { borderRadius: 2, textTransform: 'none', fontWeight: 700 };
 
@@ -468,7 +469,7 @@ export default function Trips() {
 
             {((can('fleet.trip.offer') && ['DRAFT', 'AWAITING_APPROVAL', 'DECLINED'].includes(detail.status) && detail.driverId)
               || detail.status === 'OFFERED_TO_DRIVER'
-              || (can('fleet.trip.cancel') && CANCELLABLE_STATUSES.includes(detail.status))
+              || (can('fleet.trip.cancel') && canBeCancelled(detail))
               || (can('fleet.trip.update') && ['ACCEPTED', 'PRE_TRIP_INSPECTION', 'READY_FOR_LOADING', 'LOADING', 'LOADED', 'DEPARTED', 'IN_TRANSIT', 'AT_BORDER', 'DELAYED', 'ARRIVED', 'OFFLOADING', 'DELIVERED', 'RETURN_JOURNEY'].includes(detail.status))) && (
               <Card variant="outlined" sx={{ mt: 1.5, borderRadius: 3, borderColor: (t) => alpha(t.palette.divider, 0.7) }}>
                 <CardContent sx={{ pb: '16px !important' }}>
@@ -479,7 +480,7 @@ export default function Trips() {
                     {detail.status === 'OFFERED_TO_DRIVER' && can('fleet.trip.decline') && <Button size="small" color="error" variant="outlined" onClick={() => respond(detail, false)} sx={btnSx}>Decline</Button>}
                     {can('fleet.trip.update') && ['ACCEPTED', 'PRE_TRIP_INSPECTION', 'READY_FOR_LOADING', 'LOADING', 'LOADED', 'DEPARTED', 'IN_TRANSIT', 'AT_BORDER', 'DELAYED', 'ARRIVED', 'OFFLOADING', 'DELIVERED', 'RETURN_JOURNEY'].includes(detail.status)
                       && nextStatuses(detail.status).map((s) => <Button key={s} size="small" variant="outlined" onClick={() => transition(detail, s)} sx={btnSx}>{pretty(s)}</Button>)}
-                    {can('fleet.trip.cancel') && CANCELLABLE_STATUSES.includes(detail.status)
+                    {can('fleet.trip.cancel') && canBeCancelled(detail)
                       && <Button size="small" color="error" variant="outlined" onClick={() => setCancelTrip(detail)} sx={btnSx}>Cancel trip</Button>}
                   </Stack>
                 </CardContent>

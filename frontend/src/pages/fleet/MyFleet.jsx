@@ -43,6 +43,9 @@ import { useToast } from '../../context/ToastContext.jsx';
 import { useFleetPermissions } from '../../utils/fleetPermissions.js';
 import FleetQrLabelDialog from '../../components/fleet/FleetQrLabelDialog.jsx';
 import PostTripChecklistQueue from '../../components/fleet/PostTripChecklistQueue.jsx';
+
+// A safari can be cancelled up to Loaded, never once the journey has started — matches the server.
+const CANCELLABLE_STATUSES = ['DRAFT', 'AWAITING_APPROVAL', 'OFFERED_TO_DRIVER', 'ACCEPTED', 'DECLINED', 'PRE_TRIP_INSPECTION', 'READY_FOR_LOADING', 'LOADING', 'LOADED', 'SUSPENDED'];
 import { pretty, tripStatusColor } from './_shared.js';
 import { pageSx, PageHero } from './_ui.jsx';
 import { ResponsiveContainer, PieChart, Pie, Cell, Tooltip as ChartTooltip, BarChart, Bar, XAxis, YAxis, CartesianGrid, LineChart, Line } from 'recharts';
@@ -459,7 +462,7 @@ export default function MyFleet() {
               {can('fleet.qr.manage')&&<Button size="small" startIcon={<QrCodeIcon/>} onClick={()=>showQr(row)}>Truck QR</Button>}
               {can('fleet.report.view')&&<Button size="small" startIcon={<PrintIcon/>} onClick={()=>printPdf(`/fleet/vehicles/${row.vehicle.id}/operational-report.pdf`,`${row.vehicle.registrationNumber}-operational-report.pdf`)}>Truck report</Button>}
               {can('fleet.report.view')&&<Button size="small" startIcon={<HistoryIcon/>} onClick={()=>printPdf(`/fleet/vehicles/${row.vehicle.id}/trip-history-report.pdf`,`${row.vehicle.registrationNumber}-trip-history.pdf`)}>Safari history</Button>}
-              {row.trip&&can('fleet.trip.cancel')&&!['OFFLOADING','COMPLETED','CANCELLED'].includes(row.trip.status)&&<Button size="small" color="error" startIcon={<CancelIcon/>} onClick={()=>transition(row,'CANCELLED')}>Cancel safari</Button>}
+              {row.trip&&can('fleet.trip.cancel')&&CANCELLABLE_STATUSES.includes(row.trip.status)&&!row.trip.actualDeparture&&<Button size="small" color="error" startIcon={<CancelIcon/>} onClick={()=>transition(row,'CANCELLED')}>Cancel safari</Button>}
             </Stack>
           </AccordionDetails>
         </Accordion>

@@ -509,26 +509,13 @@ class TripDetailScreen extends ConsumerWidget {
                       icon: const Icon(Iconsax.flag, size: 18),
                       label: Text(tr('End trip')),
                     ),
-                  if (cancellableTripStatuses.contains(status) && session.can('fleet.trip.cancel'))
+                  if (canCancelTrip(session, trip))
                     TextButton.icon(
                       style: TextButton.styleFrom(
                         foregroundColor: Theme.of(context).colorScheme.error,
                       ),
                       onPressed: () async {
-                        final reason = await askText(
-                          context,
-                          title: tr('Why cancel this trip?'),
-                          confirm: tr('Cancel trip'),
-                        );
-                        // The truck, driver and trailer are freed for another trip.
-                        if (reason != null && reason.trim().isNotEmpty)
-                          await run(
-                            () => api.post('/fleet/trips/$id/transition', {
-                              'toStatus': 'CANCELLED',
-                              'reason': reason.trim(),
-                            }),
-                            tr('Trip cancelled'),
-                          );
+                        if (await cancelTripWithReason(context, ref, trip)) await changed();
                       },
                       icon: const Icon(Iconsax.close_circle, size: 18),
                       label: Text(tr('Cancel trip')),

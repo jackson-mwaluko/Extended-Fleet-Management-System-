@@ -165,7 +165,7 @@ class TruckDetailScreen extends ConsumerWidget {
               if (canOnBehalf) Text(tr('Tap a step to record it on behalf of the driver.'), style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant)),
             ]),
           ).animateIn(i++),
-          if (operational && session.canAny(['fleet.fuel.allocate', 'fleet.trip.update', 'fleet.trip.complete', 'fleet.tc.trip.update_on_behalf'])) ...[
+          if (operational && session.canAny(['fleet.fuel.allocate', 'fleet.trip.update', 'fleet.trip.complete', 'fleet.tc.trip.update_on_behalf', 'fleet.trip.cancel'])) ...[
             const SizedBox(height: 12),
             Wrap(spacing: 8, runSpacing: 8, children: [
               if (session.canAny(['fleet.fuel.allocate', 'fleet.trip.update']))
@@ -197,6 +197,16 @@ class TruckDetailScreen extends ConsumerWidget {
                   },
                   icon: const Icon(Iconsax.flag, size: 18),
                   label: Text(tr('End trip')),
+                ),
+              // Only before the journey starts (up to Loaded).
+              if (canCancelTrip(session, trip))
+                OutlinedButton.icon(
+                  style: OutlinedButton.styleFrom(foregroundColor: scheme.error, side: BorderSide(color: scheme.error.withValues(alpha: .5))),
+                  onPressed: () async {
+                    if (await cancelTripWithReason(context, ref, trip) && context.mounted) Navigator.of(context).pop();
+                  },
+                  icon: const Icon(Iconsax.close_circle, size: 18),
+                  label: Text(tr('Cancel trip')),
                 ),
             ]).animateIn(i++),
           ],

@@ -248,6 +248,11 @@ export async function transition(tripId, toStatus, actor, { reason, gpsLat, gpsL
   if (!trip) throw ApiError.notFound('Trip not found');
   const allowed = TRANSITIONS[trip.status] || [];
   if (!allowed.includes(toStatus)) throw ApiError.badRequest(`Cannot move a ${trip.status} trip to ${toStatus}`);
+  // Cancelling is only for trips that have not started the journey (up to LOADED);
+  // a trip suspended on the road must be completed or closed instead.
+  if (toStatus === 'CANCELLED' && trip.actualDeparture) {
+    throw ApiError.badRequest('This trip has already started its journey and can no longer be cancelled');
+  }
 
   if (toStatus === 'DEPARTED') {
     const departureTonnes = loadedTonnes != null && loadedTonnes !== '' ? Number(loadedTonnes) : Number(trip.loadedTonnes || 0);

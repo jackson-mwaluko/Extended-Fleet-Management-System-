@@ -998,6 +998,7 @@ const _fieldSw = <String, String>{
   'last rate': 'kiwango cha mwisho',
   "Required — today's rate: shillings for one US dollar": 'Lazima — kiwango cha leo: shilingi kwa dola moja ya Marekani',
   'your rate': 'kiwango chako',
+  'Trip cancelled — the truck and driver are free for another trip': 'Safari imeghairiwa — lori na dereva wako huru kwa safari nyingine',
   'All marked as fine': 'Vyote vimewekwa sawa',
   'Check': 'Kagua',
   'Checklist done. The truck is available for its next trip.': 'Ukaguzi umekamilika. Lori liko tayari kwa safari inayofuata.',
