@@ -1,4 +1,5 @@
 import { OPEN_TRIP_STATUSES, assertTruckAvailable, truckTripConflict } from './tripAvailability.service.js';
+import { assertNoSheqHold } from '../sheq/dispatchHold.service.js';
 import prisma from '../../config/prisma.js';
 import ApiError from '../../utils/ApiError.js';
 import { assertDriverEligible } from './trip.service.js';
@@ -147,6 +148,7 @@ async function assertCargoResourcesAvailable(tx, { companyId, vehicleId, trailer
   }
 
   await assertTruckAvailable(tx, { vehicleId, excludeTripId });
+  await assertNoSheqHold(tx, { vehicleId, trailerId, driverId });
   await lockResources(tx, { vehicleId, trailerId, driverId });
   const conflict = await findCargoConflict(tx, { companyId, vehicleId, trailerId, driverId, excludeTripId });
   if (conflict) conflictError(conflict);

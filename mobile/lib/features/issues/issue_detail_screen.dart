@@ -1,3 +1,4 @@
+import '../sheq/case_fleet_panel.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:iconsax_flutter/iconsax_flutter.dart';
@@ -79,6 +80,11 @@ class _IssueBody extends ConsumerWidget {
             for (var s = 0; s < stages.length; s++) _StageRow(stage: stages[s], last: s == stages.length - 1),
           ]),
         ).animateIn(i++),
+      ],
+      // Truck hold, job card and SHEQ test & release for cases about a truck.
+      if (issue.str('relatedVehicleId') != null && (sheqFleetRoles.contains(session.role) || issue['dispatchHold'] == true || issue.list('workshopJobs').isNotEmpty)) ...[
+        const SizedBox(height: 12),
+        CaseFleetPanel(issue: issue).animateIn(i++),
       ],
       if (canManage && !const {'TRANSFERRED', 'CANCELLED'}.contains(status)) ...[
         SectionHeader(tr('Update this issue')),

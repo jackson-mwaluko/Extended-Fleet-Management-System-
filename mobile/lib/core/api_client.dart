@@ -221,6 +221,28 @@ class ApiClient {
 
   Future<dynamic> delete(String path) => _send(() => _dio.delete(path));
 
+  /// Downloads a file (PDF, Excel…) as raw bytes with the user's session.
+  /// Error bodies arrive as bytes too, so they are decoded to show the server's message.
+  Future<Uint8List> getBytes(String path, {Map<String, dynamic>? query, Duration? timeout}) async {
+    try {
+      final res = await _dio.get<List<int>>(path,
+          queryParameters: query, options: Options(responseType: ResponseType.bytes, receiveTimeout: timeout ?? const Duration(seconds: 120)));
+      network.markOnline();
+      return Uint8List.fromList(res.data ?? const []);
+    } on DioException catch (e) {
+      var err = e;
+      final raw = e.response?.data;
+      if (raw is List<int>) {
+        try {
+          err = e.copyWith(response: Response(requestOptions: e.requestOptions, statusCode: e.response?.statusCode, data: jsonDecode(utf8.decode(raw))));
+        } catch (_) {}
+      }
+      final error = _toApiException(err);
+      if (error.isNetwork) network.markOffline();
+      throw error;
+    }
+  }
+
   Future<dynamic> patch(String path, [Object? body, Map<String, String>? headers]) =>
       _send(() => _dio.patch(path, data: body, options: headers == null ? null : Options(headers: headers)));
 

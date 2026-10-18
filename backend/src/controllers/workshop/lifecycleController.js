@@ -3,7 +3,8 @@ import asyncHandler from '../../utils/asyncHandler.js';
 import ApiError from '../../utils/ApiError.js';
 import { logActivity } from '../../utils/activity.js';
 import { canAccessCompany } from '../../utils/companyScope.js';
-import { canJobTransition, releaseCheck, requiresSecondApprover, computeTotals } from '../../services/workshop/job.service.js';
+import { canJobTransition, nextJobStatuses, requiresSecondApprover, computeTotals, AWAITING_SHEQ_STATUSES } from '../../services/workshop/job.service.js';
+import { sendJobToSheq, sheqDecideJob, SHEQ_DECISION_ROLES } from '../../services/workshop/sheqTesting.service.js';
 import { notify } from '../../services/notification.service.js';
 
 async function loadJob(id, user) {
@@ -61,6 +62,9 @@ export const getJob = asyncHandler(async (req, res) => {
   res.json({ success: true, data: {
     ...job,
     requiresSecondApprover: requiresSecondApprover(job),
+    nextStatuses: nextJobStatuses(job.status),
+    awaitingSheq: AWAITING_SHEQ_STATUSES.includes(job.status),
+    canSheqDecide: SHEQ_DECISION_ROLES.includes(req.user.role),
     vehicle,
     vehicleExpense: { totalJobs: vehicleAgg?._count || 0, openJobs: vehicleOpenCount, totalCost: Number(vehicleAgg?._sum?.totalCost || 0), currency: job.currency },
     history,
@@ -82,12 +86,12 @@ export const advanceJob = asyncHandler(async (req, res) => {
     data.operationalImpact = impact;
   }
   if ('sheqReleaseRequired' in b) data.sheqReleaseRequired = !!b.sheqReleaseRequired;
-  if ('testPassed' in b) data.testPassed = !!b.testPassed;
+  // Testing is SHEQ's call now: Workshop cannot mark its own repair as passed.
 
   if (b.toStatus) {
     if (!canJobTransition(job.status, b.toStatus)) throw ApiError.badRequest(`Cannot move ${job.status} → ${b.toStatus}`);
     if (b.toStatus === 'ASSIGNED' && !(b.assignedToId || job.assignedToId)) throw ApiError.badRequest('Assign a mechanic before moving to ASSIGNED');
-    if (b.toStatus === 'RELEASED') throw ApiError.badRequest('Use the release endpoint for controlled release');
+    if (b.toStatus === 'RELEASED') throw ApiError.badRequest('SHEQ releases the truck after testing');
     if (b.toStatus === 'COMPLETED') data.completedById = req.user.id;
     data.status = b.toStatus;
   }
@@ -99,6 +103,7 @@ export const advanceJob = asyncHandler(async (req, res) => {
       reason: b.reason || b.diagnosis || null,
     } }).catch(() => {});
   }
+  if (b.toStatus === 'COMPLETED') await sendJobToSheq(job, req.user);
   const refreshed = await recompute(await prisma.workshopJob.findUnique({ where: { id: job.id }, include: { parts: true } }));
   const impact = String(refreshed.operationalImpact || 'MONITOR').toUpperCase();
   const mustHold = ['TRIP_BLOCKER', 'GROUNDED'].includes(impact) || (refreshed.safetyCritical && !refreshed.testPassed);
@@ -127,58 +132,22 @@ export const advanceJob = asyncHandler(async (req, res) => {
   res.json({ success: true, data: refreshed });
 });
 
-// POST /workshop/jobs/:id/release — controlled release (§24/§38).
+// POST /workshop/jobs/:id/sheq-decision { decision: RELEASE | SEND_BACK, comment, releaseCaseHold }
+// SHEQ tests the repaired truck: release it to Fleet or send the same job card back.
+export const sheqDecision = asyncHandler(async (req, res) => {
+  const job = await loadJob(req.params.id, req.user);
+  const updated = await sheqDecideJob(job.id, { decision: req.body.decision, comment: req.body.comment, releaseCaseHold: req.body.releaseCaseHold !== false }, req.user);
+  await logActivity({ userId: req.user.id, action: req.body.decision === 'SEND_BACK' ? 'WORKSHOP_SHEQ_SEND_BACK' : 'WORKSHOP_SHEQ_RELEASE', entity: 'WorkshopJob', entityId: job.id, metadata: { jobNumber: job.jobNumber, comment: req.body.comment || null }, ipAddress: req.ip });
+  res.json({ success: true, data: updated });
+});
+
+// Older clients: "release" and "SHEQ release" both mean SHEQ passed the truck.
 export const releaseJob = asyncHandler(async (req, res) => {
   const job = await loadJob(req.params.id, req.user);
-  const check = releaseCheck(job, req.user.id);
-  if (!check.ok) {
-    const msg = {
-      'not-ready': 'The job must be tested/completed before release',
-      'test-not-passed': 'A safety-critical job cannot be released until testing has passed',
-      'second-approver-required': 'This job needs an independent second approver — the mechanic who did the work cannot release it',
-    }[check.reason] || 'Release not allowed';
-    throw ApiError.forbidden(msg);
-  }
-  if (job.sheqReleaseRequired && !job.sheqReleasedAt) throw ApiError.forbidden('SHEQ verification is required before this safety-critical vehicle can be released');
-  const updated = await prisma.workshopJob.update({ where: { id: job.id }, data: { status: 'RELEASED', releasedById: req.user.id, releasedAt: new Date(), releaseNotes: req.body.releaseNotes || job.releaseNotes || null } });
-  await prisma.workshopJobStatusHistory.create({ data: {
-    jobId: job.id, fromStatus: job.status, toStatus: 'RELEASED', byUserId: req.user.id, reason: req.body.releaseNotes || null,
-  } }).catch(() => {});
-  await prisma.operationalHold.updateMany({ where: { sourceModule: 'WORKSHOP', sourceId: job.id, status: 'ACTIVE' }, data: { status: 'RELEASED', closedById: req.user.id, closedAt: new Date(), closureNote: req.body.releaseNotes || 'Workshop job released' } }).catch(() => {});
-  // Return the vehicle only when no mandatory post-trip inspection or other
-  // Workshop job still owns it. A completed route checklist always wins over
-  // an unrelated Workshop release so dispatch cannot bypass inspection.
-  const [pendingInspection, otherOpenJobs] = await Promise.all([
-    prisma.postTripInspection.count({ where: { vehicleId: job.vehicleId, status: 'PENDING' } }).catch(() => 0),
-    prisma.workshopJob.count({ where: { vehicleId: job.vehicleId, id: { not: job.id }, status: { not: 'RELEASED' } } }).catch(() => 0),
-  ]);
-  const nextVehicleStatus = pendingInspection ? 'INSPECTION_PENDING' : otherOpenJobs ? 'UNDER_MAINTENANCE' : 'AVAILABLE';
-  await prisma.vehicle.update({ where: { id: job.vehicleId }, data: { status: nextVehicleStatus } }).catch(() => {});
-  await notifyWorkshopOperationalChange(updated, { title: `Workshop release · ${updated.jobNumber}`, message: `${updated.jobNumber} has been released back to Fleet service. Operational readiness has been recalculated.`, includeWorkshop: true });
-  await prisma.workshopLink.updateMany({ where: { jobCardRef: job.jobNumber }, data: { status: 'CLOSED' } }).catch(() => {});
-  await logActivity({ userId: req.user.id, action: 'JOB_RELEASE', entity: 'WorkshopJob', entityId: job.id, metadata: { jobNumber: job.jobNumber, secondApprover: requiresSecondApprover(job) }, ipAddress: req.ip });
+  const updated = await sheqDecideJob(job.id, { decision: 'RELEASE', comment: req.body.releaseNotes || req.body.comment }, req.user);
   res.json({ success: true, data: updated });
 });
-
-
-// POST /workshop/jobs/:id/sheq-release — independent safety verification before
-// Workshop can release a safety-critical vehicle back to Fleet.
-export const sheqReleaseJob = asyncHandler(async (req, res) => {
-  const job = await loadJob(req.params.id, req.user);
-  if (!job.safetyCritical && !job.sheqReleaseRequired) throw ApiError.badRequest('This job does not require SHEQ release');
-  if (!job.testPassed) throw ApiError.badRequest('Workshop testing must pass before SHEQ verification');
-  const updated = await prisma.workshopJob.update({ where: { id: job.id }, data: {
-    sheqReleaseRequired: true, sheqReleasedById: req.user.id, sheqReleasedAt: new Date(),
-    releaseNotes: req.body.comment || job.releaseNotes || null,
-  } });
-  await prisma.workshopJobStatusHistory.create({ data: {
-    jobId: job.id, fromStatus: job.status, toStatus: job.status, byUserId: req.user.id,
-    reason: `SHEQ safety verification passed${req.body.comment ? `: ${req.body.comment}` : ''}`,
-  } }).catch(() => {});
-  await logActivity({ userId: req.user.id, action: 'SHEQ_WORKSHOP_RELEASE_VERIFY', entity: 'WorkshopJob', entityId: job.id, metadata: { jobNumber: job.jobNumber }, ipAddress: req.ip });
-  await notifyWorkshopOperationalChange(updated, { title: `SHEQ safety verification complete · ${updated.jobNumber}`, message: `${updated.jobNumber} passed SHEQ safety verification and can now proceed to Workshop release.`, includeWorkshop: true });
-  res.json({ success: true, data: updated });
-});
+export const sheqReleaseJob = releaseJob;
 
 // GET /workshop/parts-catalog?search= — spare-part inventory to pick from
 // when recording what was used on a job. Freeform entry still works if

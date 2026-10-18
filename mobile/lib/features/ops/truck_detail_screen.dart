@@ -25,6 +25,7 @@ import 'tc_tools.dart';
 import 'ops_data.dart';
 import 'tc_extras.dart';
 import 'trips_screens.dart';
+import 'truck_report.dart';
 
 /// One truck from the fleet board: driver, live trip progress, readiness
 /// blockers, fuel and location. Coordinators can record journey stages the
@@ -55,7 +56,10 @@ class TruckDetailScreen extends ConsumerWidget {
     final current = currentStageIndex(stageTrip);
 
     return Scaffold(
-      appBar: AppBar(title: Text(vehicle.str('registrationNumber') ?? '')),
+      appBar: AppBar(title: Text(vehicle.str('registrationNumber') ?? ''), actions: [
+        if (canPrintTruckReport(session) && vehicle.str('id') != null)
+          TruckReportButton(vehicleId: vehicle.str('id')!, registration: vehicle.str('registrationNumber') ?? 'truck'),
+      ]),
       body: ListView(padding: const EdgeInsets.fromLTRB(16, 4, 16, 40), children: [
         HeroHeader(
           subtitle: [vehicle.str('make'), vehicle.str('model')].whereType<String>().join(' '),

@@ -147,7 +147,7 @@ export async function createWordLetterhead({ companyId, reportTitle = null }) {
  */
 export async function buildWordReport({
   companyId, title, columns, rows, summary, reportPeriod, preparedBy,
-  approvalInfo, emergencyContacts, chartImages = [],
+  approvalInfo, emergencyContacts, chartImages = [], sections = [],
 }) {
   const letterhead = await createWordLetterhead({ companyId, reportTitle: title });
   const { company, brand, header, footer } = letterhead;
@@ -210,21 +210,33 @@ export async function buildWordReport({
     }
   }
 
-  body.push(new Table({
+  const dataTable = (cols, data) => new Table({
     width: { size: 100, type: WidthType.PERCENTAGE },
     rows: [
       new TableRow({
         tableHeader: true,
-        children: columns.map((column) => cell(column.header, { bold: true, color: WHITE, fill: brand.primary })),
+        children: cols.map((column) => cell(column.header, { bold: true, color: WHITE, fill: brand.primary })),
       }),
-      ...(rows.length ? rows : [{ __empty: 'No records found' }]).map((row, index) => new TableRow({
-        children: columns.map((column, columnIndex) => cell(
-          rows.length ? row[column.key] : (columnIndex === 0 ? 'No records found for the selected report period.' : ''),
+      ...(data.length ? data : [{ __empty: 'No records found' }]).map((row, index) => new TableRow({
+        children: cols.map((column, columnIndex) => cell(
+          data.length ? row[column.key] : (columnIndex === 0 ? 'No records found for the selected report period.' : ''),
           { fill: index % 2 === 0 ? 'F8F9FD' : undefined },
         )),
       })),
     ],
-  }));
+  });
+  if (columns?.length) body.push(dataTable(columns, rows || []));
+  // Multi-section reports: one heading + table per section.
+  for (const section of sections) {
+    body.push(new Paragraph({
+      spacing: { before: 260, after: 100 },
+      children: [
+        new TextRun({ text: section.title, bold: true, size: 24, color: brand.primary }),
+        new TextRun({ text: `  ·  ${section.rows.length} record${section.rows.length === 1 ? '' : 's'}`, size: 17, color: MUTED }),
+      ],
+    }));
+    body.push(dataTable(section.columns, section.rows));
+  }
 
   if (approvalInfo) {
     body.push(new Paragraph({

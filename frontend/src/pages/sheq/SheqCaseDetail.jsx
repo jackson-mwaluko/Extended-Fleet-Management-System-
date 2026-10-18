@@ -21,6 +21,7 @@ import { SummaryRow } from '../../components/common/ui.jsx';
 import { Deck, Hero } from '../../components/dashboard/commandUi.jsx';
 import OperationalThread from '../../components/operations/OperationalThread.jsx';
 import { useToast } from '../../context/ToastContext.jsx';
+import { useAuth } from '../../context/AuthContext.jsx';
 import { pretty } from '../fleet/_shared.js';
 import { SheqCaseActionMenu, SheqCaseTabs, SheqFormDialog, SheqInvestigationStatusSelect, SheqWorkflowStepSelect, ROOT_CAUSE_CATEGORIES } from './_ui.jsx';
 import { cleanSheqIssueDescription, sheqCaseHeadline, sheqCategoryShort } from '../../utils/sheqCaseDisplay.js';
@@ -51,6 +52,11 @@ export default function SheqCaseDetail() {
   const [resp, setResp] = useState({ body: '', type: 'PUBLIC_RESPONSE', audience: 'REPORTER', toStatus: '' }); const [closureCheck, setClosureCheck] = useState(null); const [assignee, setAssignee] = useState(''); const [escalation, setEscalation] = useState({ reason: '', severity: '' });
   const [memberForm, setMemberForm] = useState({ userId:'', role:'MEMBER', responsibility:'' }); const [witnessForm, setWitnessForm] = useState({ witnessName:'', statement:'', contactRef:'', signed:false }); const [evidenceForm, setEvidenceForm] = useState({ type:'PHOTO', title:'', description:'', externalRef:'' });
   const [workshopOpen, setWorkshopOpen] = useState(false);
+  const { user } = useAuth();
+  const canHold = ['SUPER_ADMIN', 'SHEQ_MANAGER', 'SHEQ_OFFICER', 'GENERAL_MANAGER', 'GCEO'].includes(user?.role);
+  const [holdOpen, setHoldOpen] = useState(false);
+  const [holdForm, setHoldForm] = useState({ reason: '', includeTrailer: true, includeDriver: false });
+  const [holdBusy, setHoldBusy] = useState(false);
   const [workshopBusy, setWorkshopBusy] = useState(false);
   const [workshopForm, setWorkshopForm] = useState({ defect: '', description: '', category: 'MAINTENANCE', severity: 'MEDIUM', operationalImpact: 'MONITOR', safetyCritical: false, routeToCompliance: false });
   const [workshopRejectOpen, setWorkshopRejectOpen] = useState(false);
@@ -93,6 +99,18 @@ export default function SheqCaseDetail() {
       await api.post(`/sheq/reports/${id}/respond`, { body: `Case moved to ${pretty(toStatus)}.`, type: 'FIELD_UPDATE', audience: 'REPORTER', toStatus }, { _silent: true });
       toast.success(`Case moved to ${pretty(toStatus)}`); load();
     } catch (e) { toast.error(e.response?.data?.message || 'Could not update case status'); }
+  };
+  // Block the case's truck (and optionally trailer / driver) from new trips, or release it.
+  const openHold = () => { setHoldForm({ reason: '', includeTrailer: true, includeDriver: ['ROAD_ACCIDENT', 'WORKPLACE_ACCIDENT'].includes(report?.categoryCode) || ['SERIOUS', 'CRITICAL'].includes(report?.severity) }); setHoldOpen(true); };
+  const saveHold = async () => {
+    setHoldBusy(true);
+    try {
+      const hold = !report.dispatchHold;
+      await api.post(`/sheq/reports/${id}/dispatch-hold`, { hold, ...holdForm }, { _silent: true });
+      toast.success(hold ? 'Truck blocked from new trips' : 'Truck released for new trips');
+      setHoldOpen(false); load();
+    } catch (e) { toast.error(e.response?.data?.message || 'Could not update the dispatch hold'); }
+    finally { setHoldBusy(false); }
   };
   const doEscalate = async () => { try { await api.post(`/sheq/reports/${id}/escalate`, { reason: escalation.reason, severity: escalation.severity || undefined }, { _silent: true }); toast.success('Case escalated'); setEscalateOpen(false); load(); } catch (e) { toast.error(e.response?.data?.message || 'Escalation failed'); } };
   const startInvestigation = async () => { try { await api.post(`/sheq/reports/${id}/investigation`, { method: 'FIVE_WHYS', scope: 'Determine immediate, contributing and systemic causes.' }, { _silent: true }); toast.success('Investigation opened'); load(); } catch (e) { toast.error(e.response?.data?.message || 'Could not open investigation'); } };
@@ -226,6 +244,28 @@ export default function SheqCaseDetail() {
           <Typography variant="body2" color="text.secondary">No description recorded.</Typography>
         )}
         <Box sx={{ mt: 2, pt: 1.5, borderTop: '1px solid', borderColor: 'divider' }}>
+          {(report.workshopJobs || []).map((wj) => {
+            const awaiting = ['COMPLETED', 'TESTING'].includes(wj.status);
+            const released = wj.status === 'RELEASED';
+            return (
+              <Alert key={wj.id} severity={awaiting ? 'warning' : released ? 'success' : 'info'} sx={{ mb: 1.25, borderRadius: 2 }}
+                action={<Button color="inherit" size="small" onClick={() => navigate(awaiting ? '/sheq/workshop-releases' : `/workshop/issues?job=${wj.id}`)}>{awaiting ? 'Test & release' : 'Open job card'}</Button>}>
+                <strong>Workshop {wj.jobNumber}:</strong>{' '}
+                {awaiting ? 'repair done — waiting for SHEQ to test the truck.' : released ? 'tested by SHEQ and released to Fleet.' : `in Workshop (${pretty(wj.status)})${wj.reworkCount ? ` · rework ${wj.reworkCount}` : ''}.`}
+              </Alert>
+            );
+          })}
+          {report.dispatchHold && (
+            <Alert severity="error" sx={{ mb: 1.25, borderRadius: 2 }}>
+              <strong>Dispatch hold:</strong> the truck{report.heldTrailerId ? ', hooked trailer' : ''}{report.heldDriverId ? ' and driver' : ''} cannot take new trips
+              {report.dispatchHoldMode === 'AUTO' ? ' (automatic for this case type)' : ''}{report.dispatchHoldReason ? ` — ${report.dispatchHoldReason}` : ''}. Released when the case is resolved or closed.
+            </Alert>
+          )}
+          {!report.dispatchHold && report.dispatchHoldReleasedAt && (
+            <Alert severity="success" sx={{ mb: 1.25, borderRadius: 2 }}>
+              Dispatch hold released{report.dispatchHoldReleaseReason ? ` — ${report.dispatchHoldReleaseReason}` : ''}.
+            </Alert>
+          )}
           <Typography variant="overline" color="text.secondary" fontWeight={800}>Case controls</Typography>
           <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap sx={{ mt: 0.5 }}>
             {report.status === 'SUBMITTED' && <Button size="small" variant="contained" onClick={acknowledgeCase}>Acknowledge</Button>}
@@ -233,6 +273,11 @@ export default function SheqCaseDetail() {
             {!caseData?.investigation && !['RESOLVED', 'CLOSED', 'CANCELLED'].includes(report.status) && <Button size="small" variant="outlined" color="secondary" onClick={startInvestigation}>Start investigation</Button>}
             <Button size="small" variant="outlined" onClick={() => setRespondOpen(true)}>Respond / change status</Button>
             {!['CLOSED', 'CANCELLED'].includes(report.status) && <Button size="small" variant="outlined" color="warning" onClick={() => setEscalateOpen(true)}>Escalate</Button>}
+            {canHold && report.relatedVehicleId && (report.dispatchHold || !['RESOLVED', 'CLOSED', 'CANCELLED', 'REJECTED', 'TRANSFERRED', 'DRAFT'].includes(report.status)) && (
+              <Button size="small" variant={report.dispatchHold ? 'outlined' : 'contained'} color={report.dispatchHold ? 'success' : 'error'} disableElevation startIcon={<LocalShippingIcon />} onClick={openHold}>
+                {report.dispatchHold ? 'Release truck' : 'Block truck from new trips'}
+              </Button>
+            )}
           </Stack>
           {!!(CASE_NEXT[report.status] || []).length && (
             <Box sx={{ mt: 1, maxWidth: 420 }}>
@@ -356,6 +401,29 @@ export default function SheqCaseDetail() {
     <Dialog open={evidenceOpen} onClose={()=>setEvidenceOpen(false)} fullWidth maxWidth="sm"><DialogTitle>Index Investigation Evidence</DialogTitle><DialogContent dividers><Stack spacing={2}><TextField select label="Evidence type" value={evidenceForm.type} onChange={e=>setEvidenceForm({...evidenceForm,type:e.target.value})}>{['PHOTO','VIDEO','DOCUMENT','CCTV','GPS_TRACK','TELEMATICS','STATEMENT','POLICE_REPORT','MEDICAL_REPORT','WORKSHOP_RECORD','OTHER'].map(v=><MenuItem key={v} value={v}>{pretty(v)}</MenuItem>)}</TextField><TextField label="Evidence title" value={evidenceForm.title} onChange={e=>setEvidenceForm({...evidenceForm,title:e.target.value})}/><TextField label="External / tracking / document reference" value={evidenceForm.externalRef} onChange={e=>setEvidenceForm({...evidenceForm,externalRef:e.target.value})}/><TextField multiline minRows={3} label="Description / relevance" value={evidenceForm.description} onChange={e=>setEvidenceForm({...evidenceForm,description:e.target.value})}/></Stack></DialogContent><DialogActions><Button onClick={()=>setEvidenceOpen(false)}>Cancel</Button><Button variant="contained" disabled={!evidenceForm.title.trim()} onClick={addEvidence}>Index Evidence</Button></DialogActions></Dialog>
     <Dialog open={respondOpen} onClose={() => { setRespondOpen(false); setClosureCheck(null); }} fullWidth maxWidth="sm"><DialogTitle>SHEQ Response</DialogTitle><DialogContent dividers><Stack spacing={2}><TextField select size="small" label="Type" value={resp.type} onChange={(e)=>setResp({...resp,type:e.target.value})}>{['ACKNOWLEDGEMENT','PUBLIC_RESPONSE','IMMEDIATE_ACTION','REQUEST_INFORMATION','FIELD_UPDATE','INTERNAL_NOTE','MANAGEMENT_DIRECTION','RESOLUTION_NOTE'].map(v=><MenuItem key={v} value={v}>{pretty(v)}</MenuItem>)}</TextField><TextField select size="small" label="Audience" value={resp.audience} onChange={(e)=>setResp({...resp,audience:e.target.value})}><MenuItem value="REPORTER">Reporter</MenuItem><MenuItem value="INTERNAL">Internal SHEQ</MenuItem><MenuItem value="MANAGEMENT">Management</MenuItem></TextField><TextField select size="small" label="Move case to" value={resp.toStatus} onChange={async (e)=>{ const toStatus=e.target.value; setResp({...resp,toStatus}); if(toStatus==='CLOSED') await checkClosure(); else setClosureCheck(null); }}><MenuItem value="">Keep current status</MenuItem>{['ACKNOWLEDGED','IN_PROGRESS','WAITING_REPORTER','CONTAINED','UNDER_INVESTIGATION','CORRECTIVE_ACTION_REQUIRED','PENDING_VERIFICATION','RESOLVED','CLOSED'].map(v=><MenuItem key={v} value={v}>{pretty(v)}</MenuItem>)}</TextField>{resp.toStatus==='CLOSED' && closureCheck && <Alert severity={closureCheck.eligible?'success':'warning'}><Typography variant="body2" fontWeight={800}>Closure readiness {closureCheck.score}</Typography>{(closureCheck.checks||[]).map(c=><Typography key={c.label} variant="caption" display="block">{c.passed?'✓':'✕'} {c.label} — {c.reason}</Typography>)}</Alert>}<TextField multiline minRows={5} label="Response / action taken" value={resp.body} onChange={(e)=>setResp({...resp,body:e.target.value})} /></Stack></DialogContent><DialogActions><Button onClick={()=>setRespondOpen(false)}>Cancel</Button><Button variant="contained" onClick={doRespond} disabled={!resp.body.trim()}>Save</Button></DialogActions></Dialog>
     <Dialog open={assignOpen} onClose={()=>setAssignOpen(false)} fullWidth maxWidth="xs"><DialogTitle>Assign SHEQ Case</DialogTitle><DialogContent dividers><TextField select fullWidth label="SHEQ Officer / Manager" value={assignee} onChange={(e)=>setAssignee(e.target.value)}><MenuItem value="">Unassigned</MenuItem>{assignees.map(a=><MenuItem key={a.id} value={a.id}>{a.displayName} · {pretty(a.role)}</MenuItem>)}</TextField></DialogContent><DialogActions><Button onClick={()=>setAssignOpen(false)}>Cancel</Button><Button variant="contained" onClick={doAssign}>Save</Button></DialogActions></Dialog>
+    <Dialog open={holdOpen} onClose={() => !holdBusy && setHoldOpen(false)} fullWidth maxWidth="sm">
+      <DialogTitle>{report.dispatchHold ? 'Release truck for new trips' : 'Block truck from new trips'}</DialogTitle>
+      <DialogContent dividers>
+        <Stack spacing={2}>
+          <Alert severity={report.dispatchHold ? 'info' : 'warning'}>
+            {report.dispatchHold
+              ? 'Fleet can allocate the truck, trailer and driver again once released (unless another case still holds them).'
+              : 'While blocked, Fleet cannot allocate this truck to a new trip or cargo shipment. Trips already running are not changed.'}
+          </Alert>
+          {!report.dispatchHold && (
+            <Box>
+              <FormControlLabel control={<Checkbox checked={holdForm.includeTrailer} onChange={(e) => setHoldForm({ ...holdForm, includeTrailer: e.target.checked })} />} label="Also block the hooked trailer" />
+              <FormControlLabel control={<Checkbox checked={holdForm.includeDriver} onChange={(e) => setHoldForm({ ...holdForm, includeDriver: e.target.checked })} />} label="Also block the driver (suspended until released)" />
+            </Box>
+          )}
+          <TextField multiline minRows={3} required label={report.dispatchHold ? 'Why is it safe to release?' : 'Reason for blocking'} value={holdForm.reason} onChange={(e) => setHoldForm({ ...holdForm, reason: e.target.value })} />
+        </Stack>
+      </DialogContent>
+      <DialogActions>
+        <Button onClick={() => setHoldOpen(false)} disabled={holdBusy}>Cancel</Button>
+        <Button variant="contained" color={report.dispatchHold ? 'success' : 'error'} disabled={holdBusy || !holdForm.reason.trim()} onClick={saveHold}>{report.dispatchHold ? 'Release' : 'Block truck'}</Button>
+      </DialogActions>
+    </Dialog>
     <Dialog open={escalateOpen} onClose={()=>setEscalateOpen(false)} fullWidth maxWidth="sm"><DialogTitle>Escalate Case</DialogTitle><DialogContent dividers><Stack spacing={2}><TextField select label="Escalated severity" value={escalation.severity} onChange={(e)=>setEscalation({...escalation,severity:e.target.value})}><MenuItem value="">Keep {report.severity}</MenuItem><MenuItem value="SERIOUS">Serious</MenuItem><MenuItem value="CRITICAL">Critical</MenuItem></TextField><TextField multiline minRows={4} label="Reason for escalation" value={escalation.reason} onChange={(e)=>setEscalation({...escalation,reason:e.target.value})} /></Stack></DialogContent><DialogActions><Button onClick={()=>setEscalateOpen(false)}>Cancel</Button><Button color="warning" variant="contained" disabled={!escalation.reason.trim()} onClick={doEscalate}>Escalate</Button></DialogActions></Dialog>
 
     <SheqFormDialog

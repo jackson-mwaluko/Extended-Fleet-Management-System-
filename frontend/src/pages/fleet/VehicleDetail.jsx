@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import {
-  Alert, Box, Button, Card, CardContent, Chip, Divider, Grid, LinearProgress,
+  Alert, AlertTitle, Box, Button, Card, CardContent, Chip, Divider, Grid, LinearProgress,
   Stack, Typography,
 } from '@mui/material';
 import { alpha } from '@mui/material/styles';
@@ -45,6 +45,7 @@ export default function VehicleDetail() {
   const { toast } = useToast();
   const [data, setData] = useState(null);
   const [ops, setOps] = useState(null); // hooked trailer / assigned driver / active trip
+  const [holds, setHolds] = useState([]); // SHEQ cases blocking this truck from new trips
   const [error, setError] = useState('');
 
   useEffect(() => {
@@ -56,12 +57,16 @@ export default function VehicleDetail() {
     api.get(`/fleet/vehicles/${id}/360`, { _silent: true })
       .then((r) => setOps(r.data?.data))
       .catch(() => setOps(null));
+    api.get(`/fleet/vehicles/${id}`, { _silent: true })
+      .then((r) => setHolds(r.data?.data?.sheqHolds || []))
+      .catch(() => setHolds([]));
   }, [id]);
 
   const exportReport = async (format) => {
     try {
-      const r = await api.get('/fleet/reports/export', { params: { report: 'maintenance-history', format, vehicleId: id }, responseType: 'blob' });
-      downloadBlob(r.data, `maintenance-${data?.vehicle?.registrationNumber || id}.${format}`);
+      // Full truck report: details, drivers, TCs, trips, maintenance, fuel, cost and revenue.
+      const r = await api.get('/fleet/reports/export', { params: { report: 'truck-profile', format, vehicleId: id }, responseType: 'blob' });
+      downloadBlob(r.data, `truck-report-${data?.vehicle?.registrationNumber || id}.${format}`);
     } catch (e) {
       toast.error(await blobErrorMessage(e, 'Could not generate maintenance report'));
     }
@@ -100,6 +105,20 @@ export default function VehicleDetail() {
         </Stack>
       </CardContent>
     </Card>
+
+    {holds.length > 0 && (
+      <Alert severity="error" icon={<HealthAndSafetyIcon />} sx={{ mb: 2.5, borderRadius: 3, alignItems: 'center' }}
+        action={<Button color="inherit" size="small" endIcon={<OpenInNewIcon fontSize="small" />} onClick={() => navigate(`/sheq/cases/${holds[0].id}`)} sx={btnSx}>Open case</Button>}>
+        <AlertTitle sx={{ fontWeight: 800 }}>Blocked by SHEQ — not available for new trips</AlertTitle>
+        {holds.map((h) => (
+          <Box key={h.id} sx={{ fontSize: 13.5 }}>
+            <b>{h.reportNumber}</b>{h.categoryLabel ? ` · ${h.categoryLabel}` : ''} · {pretty(h.severity)}
+            {h.dispatchHoldReason ? ` — ${h.dispatchHoldReason}` : ''}{h.heldTrailerId || h.heldDriverId ? ` (also holds ${[h.heldTrailerId && 'trailer', h.heldDriverId && 'driver'].filter(Boolean).join(' and ')})` : ''}
+          </Box>
+        ))}
+        <Box sx={{ fontSize: 12.5, opacity: 0.85, mt: 0.5 }}>Released automatically when SHEQ resolves or closes the case, or when SHEQ releases the hold.</Box>
+      </Alert>
+    )}
 
     {/* Current hookup & crew — trailer, driver and active trip at a glance */}
     <HookupCard ops={ops} navigate={navigate} />

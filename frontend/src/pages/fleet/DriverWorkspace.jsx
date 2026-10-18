@@ -382,6 +382,11 @@ export default function DriverWorkspace() {
     </Card>
 
     {rich?.readiness && <Alert severity={rich.readiness.eligible ? (rich.readiness.status === 'READY' ? 'success' : 'warning') : 'error'} sx={{ mb: 1, ...denseAlertSx }} action={<Button color="inherit" size="small" onClick={() => navigate(`/fleet/vehicles/${vehicle.id}/360`)} sx={{ ...btnSx, fontSize: 11.5 }}>{L('Truck 360')}</Button>}><strong>{L('Operational readiness')}: {readinessMeta(rich.readiness, lang).label} ({rich.readiness.score}/100).</strong> {rich.readiness.blockers?.[0]?.reason || rich.readiness.warnings?.[0]?.reason || L('Truck, driver, trailer and connected controls are clear.')}</Alert>}
+    {(workspace?.sheqHolds || []).filter((h) => h.heldVehicleId).slice(0, 1).map((h) => (
+      <Alert key={h.id} severity="error" sx={{ mb: 1, ...denseAlertSx }}>
+        <strong>Truck on SHEQ hold:</strong> {h.reportNumber}{h.categoryLabel ? ` · ${h.categoryLabel}` : ''}. This truck cannot be given a new trip until SHEQ resolves the case.
+      </Alert>
+    ))}
     {activeRestriction && <Alert severity="error" sx={{ mb: 1, ...denseAlertSx }}><strong>{C(activeRestriction.newStatus)}:</strong> {activeRestriction.reason}{activeRestriction.progressNote ? ` — ${activeRestriction.progressNote}` : ''}</Alert>}
 
     {/* V33/V34 — trip overstay status + delay-explanation workflow for the driver */}

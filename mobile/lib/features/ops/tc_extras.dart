@@ -371,17 +371,26 @@ Future<void> updateOdometer(BuildContext context, WidgetRef ref, Json vehicle) a
 
 // ── Truck history ───────────────────────────────────────────────────────────
 
-const _historyCategories = ['all', 'trips', 'fuel', 'expenses', 'fines', 'maintenance', 'loading', 'offloading', 'drivers', 'updates'];
+const _historyCategories = ['all', 'trips', 'revenue', 'fuel', 'expenses', 'fines', 'maintenance', 'loading', 'offloading', 'drivers', 'updates'];
 
+/// Key: (vehicleId or '' for "my truck", category, page). Drivers read their
+/// own truck from /fleet/me/truck-history: only since they were assigned, no revenue.
 final _truckHistoryProvider = FutureProvider.autoDispose.family<Json, (String, String, int)>((ref, key) async {
   final (vehicleId, category, page) = key;
-  return asJson(await ref.watch(apiProvider).get('/fleet/vehicles/$vehicleId/history', query: {'category': category, 'page': page}));
+  final path = vehicleId.isEmpty ? '/fleet/me/truck-history' : '/fleet/vehicles/$vehicleId/history';
+  return asJson(await ref.watch(apiProvider).get(path, query: {'category': category, 'page': page}));
 });
 
 class TruckHistoryScreen extends ConsumerStatefulWidget {
-  const TruckHistoryScreen({super.key, required this.vehicleId, required this.registration});
+  const TruckHistoryScreen({super.key, required this.vehicleId, required this.registration}) : driverView = false;
+
+  /// The signed-in driver's own truck history.
+  const TruckHistoryScreen.myTruck({super.key, this.registration = ''})
+      : vehicleId = '',
+        driverView = true;
   final String vehicleId;
   final String registration;
+  final bool driverView;
 
   @override
   ConsumerState<TruckHistoryScreen> createState() => _TruckHistoryScreenState();
@@ -396,20 +405,29 @@ class _TruckHistoryScreenState extends ConsumerState<TruckHistoryScreen> {
     final tr = ref.watch(trProvider);
     final key = (widget.vehicleId, _category, _page);
     return Scaffold(
-      appBar: AppBar(title: Text('${tr('Truck history')} · ${PlateChip.format(widget.registration)}')),
+      appBar: AppBar(title: Text(widget.registration.isEmpty ? tr('My truck history') : '${tr('Truck history')} · ${PlateChip.format(widget.registration)}')),
       body: AsyncBody<Json>(
         value: ref.watch(_truckHistoryProvider(key)),
         skeletonHeader: false,
         onRefresh: () => ref.refresh(_truckHistoryProvider(key).future).then((_) {}),
         builder: (data) {
           final counts = data.obj('counts') ?? const {};
-          final options = _historyCategories.where((c) => c == 'all' || (counts.number(c) ?? 0) > 0).toList();
+          final options = _historyCategories.where((c) => (c == 'all' || (counts.number(c) ?? 0) > 0) && !(widget.driverView && c == 'revenue')).toList();
+          final since = data.obj('driverView')?.date('since');
           final total = data.number('total') ?? 0;
           final limit = data.number('limit') ?? 25;
           final records = data.list('records');
           final finances = data.obj('finances') ?? const {};
           var i = 0;
           return ListView(padding: const EdgeInsets.fromLTRB(16, 4, 16, 40), children: [
+            if (widget.driverView) ...[
+              AlertStrip(
+                tone: AlertTone.info,
+                icon: Iconsax.truck,
+                message: '${data.obj('vehicle')?.str('registrationNumber') ?? ''} · ${tr('Your time on this truck')}${since != null ? ' ${tr('since')} ${fmtDateTime(since, lang: tr.lang)}' : ''}. ${tr('Costs on the truck since you took it over are shown here.')}',
+              ),
+              const SizedBox(height: 12),
+            ],
             FilterPills<String>(
               options: options,
               value: options.contains(_category) ? _category : 'all',
@@ -423,7 +441,7 @@ class _TruckHistoryScreenState extends ConsumerState<TruckHistoryScreen> {
             if (finances.isNotEmpty) ...[
               const SizedBox(height: 12),
               Wrap(spacing: 6, runSpacing: 6, children: [
-                for (final e in finances.entries)
+                for (final e in finances.entries.where((e) => !(widget.driverView && e.key == 'revenue')))
                   for (final t in asJsonList(e.value))
                     if (t.number('amount') != null) Tag('${tr.code(e.key.toUpperCase())} ${fmtMoneyCompact(t.number('amount'), t.str('currency'))}', color: Accents.slate),
               ]),

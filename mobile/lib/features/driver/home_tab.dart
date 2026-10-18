@@ -150,6 +150,16 @@ class _HomeBody extends ConsumerWidget {
         ),
       );
     }
+    final hold = home.truckSheqHold;
+    if (hold != null) {
+      final label = hold.str('categoryLabel');
+      out.add(
+        AlertStrip(
+          tone: AlertTone.error,
+          message: '${tr('Truck on SHEQ hold')}: ${hold.str('reportNumber') ?? ''}${label != null ? ' · $label' : ''}. ${tr('No new trip until SHEQ resolves the case.')}',
+        ),
+      );
+    }
     final readiness = home.readiness;
     if (readiness != null &&
         !(readiness.flag('eligible') && readiness.str('status') == 'READY')) {

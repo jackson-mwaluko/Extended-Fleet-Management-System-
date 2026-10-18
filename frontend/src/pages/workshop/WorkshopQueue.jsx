@@ -1,5 +1,5 @@
 import { useEffect, useState, useCallback } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import { Box, Card, CardContent, Chip, Button, Typography, Stack, Paper, Dialog, DialogTitle, DialogContent, DialogActions, TextField, FormControlLabel, Switch, FormControl, InputLabel, Select, MenuItem, Alert, Divider, Autocomplete, IconButton, Table, TableHead, TableRow, TableCell, TableBody, TableContainer, Checkbox, Skeleton } from '@mui/material';
 import { alpha } from '@mui/material/styles';
 import BuildIcon from '@mui/icons-material/BuildOutlined';
@@ -26,11 +26,45 @@ import { Deck, Glass, Hero, StatusPill } from '../../components/dashboard/comman
 
 const jobColor = (s) => ({ REPORTED: 'info', REVIEWED: 'info', ASSIGNED: 'primary', DIAGNOSIS: 'primary', AWAITING_APPROVAL: 'warning', WAITING_FOR_PARTS: 'warning', UNDER_REPAIR: 'secondary', TESTING: 'secondary', COMPLETED: 'success', RELEASED: 'default' }[s] || 'default');
 const sevColor = (s) => ({ MINOR: 'default', MODERATE: 'info', SERIOUS: 'warning', CRITICAL: 'error' }[s] || 'default');
+// Straight path: Workshop repairs, SHEQ tests and releases (or sends the same job card back).
 const JOB_NEXT = {
-  REPORTED: ['REVIEWED', 'ASSIGNED'], REVIEWED: ['ASSIGNED', 'DIAGNOSIS'], ASSIGNED: ['DIAGNOSIS'],
-  DIAGNOSIS: ['AWAITING_APPROVAL', 'WAITING_FOR_PARTS', 'UNDER_REPAIR'], AWAITING_APPROVAL: ['WAITING_FOR_PARTS', 'UNDER_REPAIR'],
-  WAITING_FOR_PARTS: ['UNDER_REPAIR'], UNDER_REPAIR: ['TESTING', 'WAITING_FOR_PARTS'], TESTING: ['COMPLETED', 'UNDER_REPAIR'], COMPLETED: ['TESTING'],
+  REPORTED: ['DIAGNOSIS', 'UNDER_REPAIR'], REVIEWED: ['DIAGNOSIS', 'UNDER_REPAIR'], ASSIGNED: ['DIAGNOSIS', 'UNDER_REPAIR'],
+  DIAGNOSIS: ['WAITING_FOR_PARTS', 'UNDER_REPAIR'], AWAITING_APPROVAL: ['WAITING_FOR_PARTS', 'UNDER_REPAIR'],
+  WAITING_FOR_PARTS: ['UNDER_REPAIR'], UNDER_REPAIR: ['WAITING_FOR_PARTS', 'COMPLETED'], TESTING: ['COMPLETED', 'UNDER_REPAIR'],
 };
+const AWAITING_SHEQ = ['COMPLETED', 'TESTING'];
+const NEXT_LABEL = { DIAGNOSIS: 'Start diagnosis', WAITING_FOR_PARTS: 'Waiting for parts', UNDER_REPAIR: 'Start repair', COMPLETED: 'Repair done — send to SHEQ for testing' };
+const statusLabel = (s) => (s === 'COMPLETED' ? 'Awaiting SHEQ test' : s === 'RELEASED' ? 'Released to Fleet' : pretty(s));
+const stageOf = (s) => (s === 'RELEASED' ? 2 : AWAITING_SHEQ.includes(s) ? 1 : 0);
+
+function JobProgress({ job }) {
+  const stage = stageOf(job.status);
+  const steps = [
+    { label: 'Workshop repair', hint: job.reworkCount ? `Rework ${job.reworkCount}` : 'Diagnose & repair' },
+    { label: 'SHEQ testing', hint: 'Pass or send back' },
+    { label: 'Released to Fleet', hint: 'Ready for trips' },
+  ];
+  return (
+    <Stack direction="row" spacing={1} sx={{ mb: 2.25 }}>
+      {steps.map((st, i) => {
+        const done = i < stage || stage === 2;
+        const active = i === stage && stage !== 2;
+        return (
+          <Box key={st.label} sx={{ flex: 1, minWidth: 0, p: 1.1, borderRadius: 2.5, border: '1px solid', borderColor: active ? 'primary.main' : done ? 'success.main' : 'divider',
+            bgcolor: (t) => (active ? alpha(t.palette.primary.main, 0.08) : done ? alpha(t.palette.success.main, 0.08) : 'transparent') }}>
+            <Stack direction="row" spacing={0.8} alignItems="center">
+              {done
+                ? <CheckCircleIcon fontSize="small" color="success" />
+                : <Box sx={{ width: 20, height: 20, borderRadius: '50%', display: 'grid', placeItems: 'center', fontSize: 11, fontWeight: 800, flexShrink: 0, bgcolor: active ? 'primary.main' : 'action.selected', color: active ? 'primary.contrastText' : 'text.secondary' }}>{i + 1}</Box>}
+              <Typography variant="body2" fontWeight={800} noWrap>{st.label}</Typography>
+            </Stack>
+            <Typography variant="caption" color="text.secondary" sx={{ pl: 3.5, display: 'block' }} noWrap>{st.hint}</Typography>
+          </Box>
+        );
+      })}
+    </Stack>
+  );
+}
 const money = (n, c = 'TZS') => `${c} ${Number(n || 0).toLocaleString()}`;
 
 function SectionLabel({ icon: Icon, children }) {
@@ -46,13 +80,12 @@ export default function WorkshopQueue() {
   const { toast } = useToast();
   const { user } = useAuth();
   const navigate = useNavigate();
-  const canSheqRelease = ['SUPER_ADMIN', 'SHEQ_MANAGER', 'SHEQ_OFFICER'].includes(user?.role);
+  const canSheqDecide = ['SUPER_ADMIN', 'SHEQ_MANAGER', 'SHEQ_OFFICER', 'GENERAL_MANAGER', 'GCEO'].includes(user?.role);
+  const [params, setParams] = useSearchParams();
   const [data, setData] = useState({ pending: [], jobs: [] });
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(null);
   const [job, setJob] = useState(null);
-  const [releaseCheck, setReleaseCheck] = useState(null);
-  const [releaseChecking, setReleaseChecking] = useState(false);
   const [createOpen, setCreateOpen] = useState(false);
   const [vehicles, setVehicles] = useState([]);
   const [createForm, setCreateForm] = useState({ vehicleId: '', category: 'GENERAL', defect: '', description: '', severity: 'MEDIUM', operationalImpact: 'MONITOR', safetyCritical: false });
@@ -74,6 +107,11 @@ export default function WorkshopQueue() {
     catch { setData({ pending: [], jobs: [] }); } finally { setLoading(false); }
   }, []);
   useEffect(() => { load(); }, [load]);
+  // Notification links open the job card directly: /workshop/issues?job=<id>
+  useEffect(() => {
+    const id = params.get('job');
+    if (id) { openJob(id); params.delete('job'); setParams(params, { replace: true }); }
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   const createJob = async (reportId) => {
     setBusy(reportId);
@@ -81,16 +119,13 @@ export default function WorkshopQueue() {
     catch (e) { toast.error(e.response?.data?.message || 'Failed'); } finally { setBusy(null); }
   };
 
-  const refreshReleaseCheck = async (id) => {
-    if (!id) return;
-    setReleaseChecking(true);
-    try { const { data } = await api.get(`/operations/prechecks/workshop/${id}/release`, { _silent: true }); setReleaseCheck(data.data); }
-    catch { setReleaseCheck(null); } finally { setReleaseChecking(false); }
-  };
-  const openJob = async (id) => { try { const { data } = await api.get(`/workshop/jobs/${id}`); setJob(data.data); await refreshReleaseCheck(id); if (!partsCatalog.length) searchPartsCatalog(); } catch { toast.error('Could not load job'); } };
+  const openJob = async (id) => { try { const { data } = await api.get(`/workshop/jobs/${id}`); setJob(data.data); if (!partsCatalog.length) searchPartsCatalog(); } catch { toast.error('Could not load job'); } };
   const advance = async (patch) => {
-    try { const { data } = await api.patch(`/workshop/jobs/${job.id}/advance`, patch, { _silent: true }); setJob({ ...job, ...data.data }); await refreshReleaseCheck(job.id); load(); }
-    catch (e) { toast.error(e.response?.data?.message || 'Failed'); }
+    try {
+      await api.patch(`/workshop/jobs/${job.id}/advance`, patch, { _silent: true });
+      if (patch.toStatus === 'COMPLETED') toast.success('Sent to SHEQ for testing');
+      await openJob(job.id); load();
+    } catch (e) { toast.error(e.response?.data?.message || 'Failed'); }
   };
 
   const searchPartsCatalog = async (search) => {
@@ -120,24 +155,6 @@ export default function WorkshopQueue() {
     if (!window.confirm('Remove this part from the job?')) return;
     try { await api.delete(`/workshop/jobs/${job.id}/parts/${partId}`, { _silent: true }); toast.success('Part removed'); await openJob(job.id); load(); }
     catch (e) { toast.error(e.response?.data?.message || 'Could not remove part'); }
-  };
-  const release = async () => {
-    try {
-      const { data: pre } = await api.get(`/operations/prechecks/workshop/${job.id}/release`, { _silent: true });
-      setReleaseCheck(pre.data);
-      if (!pre.data?.eligible) return toast.error(`Release readiness ${pre.data?.score || ''}: resolve the failed checks first.`);
-      await api.post(`/workshop/jobs/${job.id}/release`, {}, { _silent: true });
-      toast.success('Vehicle released to service. Fleet readiness will recalculate automatically.'); setJob(null); setReleaseCheck(null); load();
-    } catch (e) { toast.error(e.response?.data?.message || 'Release not allowed'); }
-  };
-  const sheqRelease = async () => {
-    try {
-      const { data } = await api.post(`/workshop/jobs/${job.id}/sheq-release`, { comment: 'Safety repair independently verified through Workshop release control.' }, { _silent: true });
-      setJob({ ...job, ...data.data });
-      toast.success('SHEQ safety verification recorded');
-      await refreshReleaseCheck(job.id);
-      load();
-    } catch (e) { toast.error(e.response?.data?.message || 'SHEQ verification failed'); }
   };
 
   const openCreate = async () => {
@@ -271,7 +288,7 @@ export default function WorkshopQueue() {
                     ? <Box><Typography fontWeight={750} color="primary.main">{j.vehicle.registrationNumber}</Typography><Typography variant="caption" color="text.secondary">{[j.vehicle.make, j.vehicle.model].filter(Boolean).join(' ') || '—'}</Typography></Box>
                     : <Typography variant="body2" color="text.disabled">Unknown truck</Typography>,
                   <Chip size="small" variant="outlined" label={pretty(j.source || 'WORKSHOP')} />,
-                  <Chip size="small" color={jobColor(j.status)} label={pretty(j.status)} />,
+                  <Chip size="small" color={jobColor(j.status)} label={statusLabel(j.status)} />,
                   <Chip size="small" color={['GROUNDED', 'TRIP_BLOCKER'].includes(j.operationalImpact) ? 'error' : j.operationalImpact === 'RESTRICTED' ? 'warning' : 'default'} label={pretty(j.operationalImpact || 'MONITOR')} />,
                   j.description?.slice(0, 70) || '—',
                   j.totalCost != null ? money(j.totalCost, j.currency) : '—',
@@ -380,8 +397,8 @@ export default function WorkshopQueue() {
                 {job.vehicle && <Typography variant="caption" color="text.secondary">{job.vehicle.registrationNumber} · {[job.vehicle.make, job.vehicle.model].filter(Boolean).join(' ') || 'Truck'}</Typography>}
               </Box>
               <Stack direction="row" spacing={0.6} flexWrap="wrap" useFlexGap>
-                <Chip size="small" color={jobColor(job.status)} label={pretty(job.status)} />
-                {job.requiresSecondApprover && <Chip size="small" color="warning" label="Controlled release" />}
+                <Chip size="small" color={jobColor(job.status)} label={statusLabel(job.status)} />
+                {!!job.reworkCount && <Chip size="small" color="warning" variant="outlined" label={`Rework ${job.reworkCount}`} />}
                 {job.safetyCritical && <Chip size="small" color="error" variant="outlined" label="Safety-critical" />}
                 {job.costResponsibility && <Chip size="small" variant="outlined" color={job.costResponsibility === 'INSURANCE' ? 'info' : 'default'} label={`Cost: ${pretty(job.costResponsibility)}${job.insuranceClaimRef ? ` · ${job.insuranceClaimRef}` : ''}`} />}
                 {job.sourceReport && <Chip size="small" variant="outlined" clickable onClick={() => navigate(`/sheq/cases/${job.sourceReport.id}`)} label={`SHEQ case ${job.sourceReport.reportNumber}`} />}
@@ -389,6 +406,14 @@ export default function WorkshopQueue() {
             </Stack>
           </DialogTitle>
           <DialogContent dividers>
+
+            <JobProgress job={job} />
+            {job.sheqReturnReason && !AWAITING_SHEQ.includes(job.status) && job.status !== 'RELEASED' && (
+              <Alert severity="warning" sx={{ mb: 2, borderRadius: 2 }}>
+                <strong>Sent back by SHEQ{job.reworkCount ? ` (rework ${job.reworkCount})` : ''}:</strong> {job.sheqReturnReason}
+                {job.sheqReturnedAt ? <Typography variant="caption" display="block" color="text.secondary">{new Date(job.sheqReturnedAt).toLocaleString()}</Typography> : null}
+              </Alert>
+            )}
 
             {job.vehicle && (
               <Paper variant="outlined" sx={{ p: 1.6, mb: 2, borderRadius: 2.5, bgcolor: (t) => alpha(t.palette.primary.main, t.palette.mode === 'light' ? 0.035 : 0.07) }}>
@@ -479,7 +504,6 @@ export default function WorkshopQueue() {
             <SectionLabel icon={TuneIcon}>Status &amp; safety</SectionLabel>
             <Stack direction="row" spacing={2} alignItems="center" sx={{ mb: 1.5 }} flexWrap="wrap" useFlexGap>
               <FormControlLabel control={<Switch disabled={!canEditParts} checked={!!job.safetyCritical} onChange={(e) => advance({ safetyCritical: e.target.checked })} />} label="Safety-critical" />
-              <FormControlLabel control={<Switch checked={!!job.testPassed} onChange={(e) => advance({ testPassed: e.target.checked })} />} label="Test passed" />
             </Stack>
             <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.5} sx={{ mb: 2 }}>
               <FormControl size="small" fullWidth>
@@ -492,44 +516,46 @@ export default function WorkshopQueue() {
                   <MenuItem value="GROUNDED">Vehicle grounded</MenuItem>
                 </Select>
               </FormControl>
-              <FormControlLabel control={<Switch checked={!!job.sheqReleaseRequired} onChange={(e) => advance({ sheqReleaseRequired: e.target.checked })} />} label="Require SHEQ release" sx={{ whiteSpace: 'nowrap' }} />
             </Stack>
 
-            {['TRIP_BLOCKER', 'GROUNDED'].includes(job.operationalImpact) && (
-              <Alert severity="error" icon={<HealthAndSafetyIcon />} sx={{ mb: 1.5 }}>This job is an active operational hold. Fleet dispatch remains blocked until the job is safely released.</Alert>
-            )}
-            {job.sheqReleaseRequired && (
-              <Alert severity={job.sheqReleasedAt ? 'success' : 'warning'} sx={{ mb: 1.5 }}>
-                {job.sheqReleasedAt ? `SHEQ safety verification completed ${new Date(job.sheqReleasedAt).toLocaleString()}.` : 'Independent SHEQ safety verification is required after testing and before Workshop release.'}
-              </Alert>
-            )}
-            {job.sheqReleaseRequired && !job.sheqReleasedAt && job.testPassed && canSheqRelease && (
-              <Button variant="contained" color="warning" onClick={sheqRelease} sx={{ mb: 1.5 }}>SHEQ Safety Release</Button>
+            {['TRIP_BLOCKER', 'GROUNDED'].includes(job.operationalImpact) && job.status !== 'RELEASED' && (
+              <Alert severity="error" icon={<HealthAndSafetyIcon />} sx={{ mb: 1.5 }}>This job is an active operational hold. Fleet dispatch stays blocked until SHEQ tests and releases the truck.</Alert>
             )}
 
             <Divider sx={{ my: 2 }} />
-            <SectionLabel icon={TaskAltIcon}>Advance</SectionLabel>
-            <Stack direction="row" spacing={0.7} flexWrap="wrap" sx={{ gap: 0.7 }}>
-              {canEditParts && (JOB_NEXT[job.status] || []).map((s) => <Button key={s} size="small" variant="outlined" onClick={() => advance({ toStatus: s })}>{pretty(s)}</Button>)}
-              {!(JOB_NEXT[job.status] || []).length && <Typography variant="body2" color="text.secondary">No further workflow transitions from this status.</Typography>}
-            </Stack>
+            {stageOf(job.status) === 0 && (<>
+              <SectionLabel icon={TaskAltIcon}>Next step</SectionLabel>
+              <Stack direction="row" spacing={0.8} flexWrap="wrap" useFlexGap>
+                {canEditParts && (job.nextStatuses || JOB_NEXT[job.status] || []).map((s) => (
+                  <Button key={s} size="small" disableElevation variant={s === 'COMPLETED' ? 'contained' : 'outlined'} color={s === 'COMPLETED' ? 'success' : 'primary'}
+                    onClick={() => advance({ toStatus: s })}>{NEXT_LABEL[s] || pretty(s)}</Button>
+                ))}
+                {!canEditParts && <Typography variant="body2" color="text.secondary">Workshop is repairing this truck.</Typography>}
+              </Stack>
+            </>)}
 
-            {['COMPLETED', 'TESTING'].includes(job.status) && (
-              <Box sx={{ mt: 2.5 }}>
-                <Paper variant="outlined" sx={{ p: 1.6, borderRadius: 2.5, bgcolor: 'action.hover' }}>
-                  <Stack direction="row" justifyContent="space-between" alignItems="center" sx={{ mb: 1 }}>
-                    <Box><Typography fontWeight={850}>Release Readiness</Typography><Typography variant="caption" color="text.secondary">What must be true before Workshop hands the truck back to Fleet.</Typography></Box>
-                    <Chip size="small" color={releaseCheck?.eligible ? 'success' : 'warning'} label={releaseChecking ? 'Checking…' : (releaseCheck?.score || '—')} />
-                  </Stack>
-                  {(releaseCheck?.checks || []).map((c) => <Stack key={c.label} direction="row" spacing={1} alignItems="flex-start" sx={{ py: .45 }}>
-                    {c.passed ? <CheckCircleIcon fontSize="small" color="success"/> : <CancelIcon fontSize="small" color="error"/>}
-                    <Box><Typography variant="body2" fontWeight={750}>{c.label}</Typography><Typography variant="caption" color="text.secondary">{c.reason}</Typography></Box>
-                  </Stack>)}
-                </Paper>
-                {canEditParts && <Button variant="contained" color="success" sx={{ mt: 1.5 }} onClick={release} disabled={releaseChecking || !releaseCheck?.eligible}>Release vehicle to service</Button>}
-                {job.requiresSecondApprover && <Typography variant="caption" color="text.secondary" display="block" sx={{ mt: 0.5 }}>Requires an independent approver (not the assigned mechanic){job.safetyCritical ? ', and testing must have passed' : ''}.</Typography>}
-                {job.sheqReleaseRequired && !job.sheqReleasedAt && <Typography variant="caption" color="warning.main" display="block" sx={{ mt: 0.5 }}>Waiting for SHEQ safety release.</Typography>}
-              </Box>
+            {stageOf(job.status) === 1 && (
+              <Paper variant="outlined" sx={{ p: 1.8, borderRadius: 3, borderColor: 'primary.main', bgcolor: (t) => alpha(t.palette.primary.main, 0.04) }}>
+                <Stack direction="row" spacing={1} alignItems="center" sx={{ mb: 1 }}>
+                  <HealthAndSafetyIcon color="primary" />
+                  <Box>
+                    <Typography fontWeight={850}>SHEQ testing</Typography>
+                    <Typography variant="caption" color="text.secondary">
+                      Workshop finished the repair{job.sentToSheqAt ? ` on ${new Date(job.sentToSheqAt).toLocaleString()}` : ''}. Waiting for SHEQ to test the truck and release it to Fleet or send it back.
+                    </Typography>
+                  </Box>
+                </Stack>
+                <Alert severity="info" sx={{ mt: 1 }}
+                  action={canSheqDecide ? <Button color="inherit" size="small" onClick={() => navigate('/sheq/workshop-releases')} sx={{ fontWeight: 800 }}>Open in SHEQ</Button> : null}>
+                  SHEQ tests and releases this truck from <strong>SHEQ → Workshop Releases</strong>. Workshop cannot release it.
+                </Alert>
+              </Paper>
+            )}
+
+            {stageOf(job.status) === 2 && (
+              <Alert severity="success" sx={{ borderRadius: 2 }}>
+                Tested by SHEQ and released to Fleet{job.releasedAt ? ` on ${new Date(job.releasedAt).toLocaleString()}` : ''}.{job.releaseNotes ? ` ${job.releaseNotes}` : ''} This job card is closed.
+              </Alert>
             )}
 
             {!!(job.history || []).length && (
@@ -539,7 +565,7 @@ export default function WorkshopQueue() {
                 <Stack spacing={1}>
                   {job.history.map((h) => (
                     <Stack key={h.id} direction="row" spacing={1.2} alignItems="flex-start">
-                      <Chip size="small" color={jobColor(h.toStatus)} label={pretty(h.toStatus)} sx={{ mt: 0.2 }} />
+                      <Chip size="small" color={jobColor(h.toStatus)} label={statusLabel(h.toStatus)} sx={{ mt: 0.2 }} />
                       <Box sx={{ minWidth: 0 }}>
                         {h.reason && <Typography variant="body2">{h.reason}</Typography>}
                         <Typography variant="caption" color="text.secondary">{new Date(h.createdAt).toLocaleString()}</Typography>
@@ -553,7 +579,7 @@ export default function WorkshopQueue() {
             <Divider sx={{ my: 2 }} />
             <OperationalThread entityType="WORKSHOP_JOB" entityId={job.id} companyId={job.companyId} sourceModule="WORKSHOP" title="Workshop conversation & cross-team action" />
           </DialogContent>
-          <DialogActions><Button onClick={() => { setJob(null); setReleaseCheck(null); }}>Close</Button></DialogActions>
+          <DialogActions><Button onClick={() => setJob(null)}>Close</Button></DialogActions>
         </>)}
       </Dialog>
     </Deck>

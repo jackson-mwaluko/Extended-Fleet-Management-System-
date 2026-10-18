@@ -1,4 +1,5 @@
 import prisma from '../../config/prisma.js';
+import { syncDispatchHold } from '../../services/sheq/dispatchHold.service.js';
 import asyncHandler from '../../utils/asyncHandler.js';
 import ApiError from '../../utils/ApiError.js';
 import { logActivity } from '../../utils/activity.js';
@@ -66,6 +67,7 @@ async function escalate(req, res, sourceType, loader) {
     ...payload, reportNumber: await nextReportNumber(), status: 'SUBMITTED', urgency: 'HIGH', slaAckBy, slaResolveBy,
   } });
   await prisma.serviceReportStatusHistory.create({ data: { reportId: report.id, toStatus: 'SUBMITTED', byUserId: req.user.id, reason: `Linked from ${sourceType} ${source.id}` } });
+  await syncDispatchHold(report.id, req.user.id);
 
   // Workshop-pending items get a WorkshopLink so the future Workshop module
   // attaches a job card instead of recreating the report (§30).

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Box, Button, ButtonBase, Grid, Skeleton, Stack, Typography, useTheme } from '@mui/material';
+import { Alert, Box, Button, ButtonBase, Grid, Skeleton, Stack, Typography, useTheme } from '@mui/material';
 import { alpha } from '@mui/material/styles';
 import ReportProblemIcon from '@mui/icons-material/ReportProblemOutlined';
 import ErrorOutlineIcon from '@mui/icons-material/ErrorOutline';
@@ -135,6 +135,12 @@ export default function SheqDashboard() {
             <Stat icon={BuildCircleIcon} tone={live(k.correctiveOverdue, 'warning')} label="Open CAPA" value={k.correctiveOpen || 0} onClick={() => navigate('/sheq/actions')} detail={<Hint>{k.correctiveOverdue || 0} overdue</Hint>} />
             <Stat icon={FactCheckIcon} tone={live(k.inspectionsFailed, 'warning')} label="Inspections due" value={k.inspectionsDue || 0} onClick={() => navigate('/sheq/inspections')} detail={<Hint>{k.inspectionsFailed || 0} with findings</Hint>} />
           </Box>
+          {(k.workshopAwaitingSheq || 0) > 0 && (
+            <Alert severity="warning" icon={<LocalShippingIcon />} sx={{ borderRadius: '18px', alignItems: 'center' }}
+              action={<Button color="inherit" size="small" onClick={() => navigate('/sheq/workshop-releases')} sx={{ fontWeight: 800 }}>Test &amp; release</Button>}>
+              <strong>{k.workshopAwaitingSheq} repaired truck{k.workshopAwaitingSheq === 1 ? '' : 's'}</strong> waiting for SHEQ testing before {k.workshopAwaitingSheq === 1 ? 'it goes' : 'they go'} back to Fleet.
+            </Alert>
+          )}
 
           <Box>
             <Eyebrow>Controls</Eyebrow>

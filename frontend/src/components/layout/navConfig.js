@@ -57,6 +57,7 @@ import SavingsIcon from '@mui/icons-material/SavingsOutlined';
 import LayersIcon from '@mui/icons-material/LayersOutlined';
 import LockPersonIcon from '@mui/icons-material/LockPersonOutlined';
 import LocalShippingIcon from '@mui/icons-material/LocalShippingOutlined';
+import BuildCircleIcon from '@mui/icons-material/BuildCircleOutlined';
 import DifferenceIcon from '@mui/icons-material/DifferenceOutlined';
 import DiversityIcon from '@mui/icons-material/Diversity3Outlined';
 import AccountBalanceWalletIcon from '@mui/icons-material/AccountBalanceWalletOutlined';
@@ -160,6 +161,7 @@ export const NAV = [
     ]},
     { section: 'Fleet Safety', items: [
       { label: 'Driver & Truck Safety', path: '/sheq/fleet-safety', icon: LocalShippingIcon, executivePermission: 'sheq.fleet_safety.view', roles: ['SHEQ_OFFICER', 'SHEQ_MANAGER', 'TRANSPORT_MANAGER', 'OPERATIONS_MANAGER', 'GENERAL_MANAGER', 'GCEO', 'GCFO', 'SUPER_ADMIN'], inside: [
+        { label: 'Workshop Releases', path: '/sheq/workshop-releases', icon: BuildCircleIcon, executivePermission: 'sheq.fleet_safety.view', roles: ['SHEQ_OFFICER', 'SHEQ_MANAGER', 'TRANSPORT_MANAGER', 'OPERATIONS_MANAGER', 'GENERAL_MANAGER', 'GCEO', 'GCFO', 'SUPER_ADMIN'] },
         { label: 'Driver Safety Coaching', path: '/sheq/driver-coaching', icon: DiversityIcon, executivePermission: 'sheq.fleet_safety.view', roles: ['SHEQ_OFFICER', 'SHEQ_MANAGER', 'TRANSPORT_MANAGER', 'OPERATIONS_MANAGER', 'GENERAL_MANAGER', 'GCEO', 'GCFO', 'SUPER_ADMIN'] },
         { label: 'Emergency Reports', path: '/fleet/emergencies', icon: ReportProblemIcon, fleetPerm: 'fleet.emergency.manage' },
       ]},

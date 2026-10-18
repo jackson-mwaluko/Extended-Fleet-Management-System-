@@ -70,6 +70,10 @@ export function drawPdfFooter(doc, context, options = {}) {
   ].filter(Boolean).join('  |  ');
   const contacts = [company?.telephone ? `Tel: ${company.telephone}` : null, contactLine].filter(Boolean).join('  ·  ');
 
+  // The footer sits inside the bottom page margin; without lifting the margin
+  // PDFKit treats the text as overflow and appends blank pages.
+  const savedBottom = doc.page.margins.bottom;
+  doc.page.margins.bottom = 0;
   doc.rect(margin, y, width, 1).fill(primary);
   doc.rect(margin, y + 7, width, 1).fill(secondary);
   doc.fillColor('#64748B').font('Helvetica').fontSize(7.2)
@@ -79,6 +83,7 @@ export function drawPdfFooter(doc, context, options = {}) {
     ? `${options.reportTitle || 'Company Report'}  ·  Page ${options.pageNumber} of ${options.totalPages}`
     : options.reportTitle || 'Company Report';
   doc.fillColor('#94A3B8').fontSize(6.8).text(pageLabel, margin, y + 36, { width, align: 'center' });
+  doc.page.margins.bottom = savedBottom;
 }
 
 export function stampPdfFooters(doc, context, options = {}) {

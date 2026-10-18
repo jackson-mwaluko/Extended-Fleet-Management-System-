@@ -247,25 +247,15 @@ class _JobSheetState extends ConsumerState<_JobSheet> {
     super.dispose();
   }
 
-  Future<void> _move(String status) async {
-    final api = ref.read(apiProvider);
-    final id = widget.job.str('id');
+  Future<void> _run(Future<void> Function() call, String done) async {
     setState(() => _busy = true);
     try {
-      if (status == 'RELEASED') {
-        await api.post('/workshop/jobs/$id/release', {if (_note.text.trim().isNotEmpty) 'releaseNotes': _note.text.trim()});
-      } else {
-        await api.patch('/workshop/jobs/$id/advance', {
-          'toStatus': status,
-          if (_note.text.trim().isNotEmpty) 'reason': _note.text.trim(),
-          if (status == 'COMPLETED') 'testPassed': true,
-        });
-      }
+      await call();
       unawaited(reloadAfterChange(ref, workshopQueueResource, workshopQueueProvider));
       unawaited(reloadAfterChange(ref, workshopAnalyticsResource, workshopAnalyticsProvider));
       if (mounted) {
         Navigator.of(context).pop();
-        showMessage(context, '${ref.read(trProvider).code(status)} ✓');
+        showMessage(context, done);
       }
     } catch (e) {
       if (mounted) showMessage(context, e.toString(), error: true);
@@ -274,13 +264,28 @@ class _JobSheetState extends ConsumerState<_JobSheet> {
     }
   }
 
+  Future<void> _move(String status) {
+    final tr = ref.read(trProvider);
+    return _run(
+      () => ref.read(apiProvider).patch('/workshop/jobs/${widget.job.str('id')}/advance', {
+        'toStatus': status,
+        if (_note.text.trim().isNotEmpty) 'reason': _note.text.trim(),
+      }),
+      status == 'COMPLETED' ? tr('Sent to SHEQ for testing') : '${tr.code(status)} ✓',
+    );
+  }
+
+
   @override
   Widget build(BuildContext context) {
     final tr = ref.watch(trProvider);
     final job = widget.job;
     final status = job.str('status') ?? '';
     final next = jobNext[status] ?? const [];
-    final canManage = const {'SUPER_ADMIN', 'ICT_ADMIN', 'DEPARTMENT_MANAGER', 'GENERAL_MANAGER'}.contains(ref.watch(sessionProvider).role);
+    final role = ref.watch(sessionProvider).role;
+    final canManage = const {'SUPER_ADMIN', 'ICT_ADMIN', 'DEPARTMENT_MANAGER', 'GENERAL_MANAGER'}.contains(role);
+    final awaitingSheq = awaitingSheqStatuses.contains(status);
+    final rework = (job.number('reworkCount') ?? 0).toInt();
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       Row(children: [StatusChip(status), const Spacer(), Text(job.obj('vehicle')?.str('registrationNumber') ?? '', style: const TextStyle(fontWeight: FontWeight.w800))]),
       const SizedBox(height: 12),
@@ -292,9 +297,17 @@ class _JobSheetState extends ConsumerState<_JobSheet> {
         const SizedBox(width: 8),
         Expanded(child: InfoTile(label: tr('Parts'), value: fmtMoneyCompact(job.number('partsCost'), job.str('currency')))),
       ]),
-      if (job.flag('sheqReleaseRequired') && job['sheqReleasedAt'] == null) ...[
+      if (job.str('sheqReturnReason') != null && !awaitingSheq && status != 'RELEASED') ...[
         const SizedBox(height: 10),
-        AlertStrip(tone: AlertTone.warning, icon: Iconsax.shield_tick, message: tr('SHEQ must release this job before the truck goes back into service.')),
+        AlertStrip(tone: AlertTone.warning, icon: Iconsax.refresh, message: '${tr('Sent back by SHEQ')}${rework > 0 ? ' ($rework)' : ''}: ${job.str('sheqReturnReason')}'),
+      ],
+      if (status == 'RELEASED') ...[
+        const SizedBox(height: 10),
+        AlertStrip(tone: AlertTone.success, icon: Iconsax.tick_circle, message: tr('Tested by SHEQ and released to Fleet. This job card is closed.')),
+      ],
+      if (awaitingSheq) ...[
+        const SizedBox(height: 10),
+        AlertStrip(tone: AlertTone.info, icon: Iconsax.shield_tick, message: tr('Repair done — SHEQ tests and releases it from SHEQ → Workshop releases.')),
       ],
       if (canManage && next.isNotEmpty) ...[
         const SizedBox(height: 14),
@@ -306,16 +319,16 @@ class _JobSheetState extends ConsumerState<_JobSheet> {
           for (var n = 0; n < next.length; n++) ...[
             if (n == 0)
               FilledButton.icon(
-                style: next[n] == 'RELEASED' ? FilledButton.styleFrom(backgroundColor: Accents.green) : null,
+                style: next[n] == 'COMPLETED' ? FilledButton.styleFrom(backgroundColor: Accents.green) : null,
                 onPressed: () => _move(next[n]),
-                icon: Icon(next[n] == 'RELEASED' ? Iconsax.tick_circle : Iconsax.arrow_right_1),
-                label: Text(next[n] == 'RELEASED' ? tr('Release truck') : '${tr('Move to')} ${tr.code(next[n])}'),
+                icon: Icon(next[n] == 'COMPLETED' ? Iconsax.shield_tick : Iconsax.arrow_right_1),
+                label: Text(next[n] == 'COMPLETED' ? tr('Repair done — send to SHEQ') : '${tr('Move to')} ${tr.code(next[n])}'),
               )
             else
-              OutlinedButton(onPressed: () => _move(next[n]), child: Text(tr.code(next[n]))),
+              OutlinedButton(onPressed: () => _move(next[n]), child: Text(next[n] == 'COMPLETED' ? tr('Repair done — send to SHEQ') : tr.code(next[n]))),
             const SizedBox(height: 8),
           ],
-      ] else if (!canManage) ...[
+      ] else if (!canManage && !awaitingSheq) ...[
         const SizedBox(height: 12),
         Text(tr('View only — workshop managers move job cards.'), style: TextStyle(fontSize: 12, color: Theme.of(context).colorScheme.onSurfaceVariant)),
       ],

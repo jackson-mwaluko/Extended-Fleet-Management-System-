@@ -7248,6 +7248,13 @@ model WorkshopJob {
   releaseNotes       String?
   testPassed        Boolean             @default(false)
   completedById     String?
+  // SHEQ testing after Workshop completes: SHEQ releases the truck to Fleet or
+  // sends the same job card back for rework with a reason.
+  sentToSheqAt      DateTime?
+  reworkCount       Int                 @default(0)
+  sheqReturnReason  String?
+  sheqReturnedAt    DateTime?
+  sheqReturnedById  String?
   createdById       String?
   createdAt         DateTime            @default(now())
   updatedAt         DateTime            @updatedAt
@@ -7997,6 +8004,26 @@ model ServiceReport {
   sheqLinkedAt         DateTime?
   sheqLinkReason       String?
 
+  // Dispatch hold: while active the held truck / trailer / driver cannot be
+  // allocated to new trips. AUTO holds come from accident, breakdown and
+  // serious cases; MANUAL holds are set by SHEQ on any case. Released when
+  // the case is resolved/closed or by SHEQ with a reason.
+  dispatchHold              Boolean   @default(false)
+  dispatchHoldMode          String? // AUTO | MANUAL
+  dispatchHoldReason        String?
+  dispatchHoldAt            DateTime?
+  dispatchHoldById          String?
+  dispatchHoldReleasedAt    DateTime?
+  dispatchHoldReleasedById  String?
+  dispatchHoldReleaseReason String?
+  dispatchHoldManualRelease Boolean   @default(false) // SHEQ released early: never auto-hold this case again
+  heldVehicleId             String?
+  heldTrailerId             String?
+  heldDriverId              String?
+  heldVehiclePrevStatus     String?
+  heldTrailerPrevStatus     String?
+  heldDriverPrevStatus      String?
+
   createdById          String?
   createdAt            DateTime            @default(now())
   updatedAt            DateTime            @updatedAt
@@ -8008,6 +8035,9 @@ model ServiceReport {
 
   @@index([companyId, serviceArea, status])
   @@index([companyId, sheqLinked, status])
+  @@index([heldVehicleId, dispatchHold])
+  @@index([heldTrailerId, dispatchHold])
+  @@index([heldDriverId, dispatchHold])
   @@index([assignedToId])
   @@index([reporterId])
 }

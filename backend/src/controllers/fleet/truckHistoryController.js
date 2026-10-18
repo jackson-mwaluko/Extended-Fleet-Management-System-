@@ -29,11 +29,13 @@ export function mergeHistoryPages(groups, page, limit) {
   return groups.flat().sort((a, b) => new Date(b.at) - new Date(a.at) || a.id.localeCompare(b.id)).slice((page - 1) * limit, page * limit);
 }
 
+const VEHICLE_SELECT = {
+  id: true, companyId: true, registrationNumber: true, make: true, model: true, year: true,
+  status: true, currentOdometer: true, primaryPhotoUrl: true, deletedAt: true,
+};
+
 export const getTruckHistory = asyncHandler(async (req, res) => {
-  const vehicle = await prisma.vehicle.findUnique({ where: { id: req.params.id }, select: {
-    id: true, companyId: true, registrationNumber: true, make: true, model: true, year: true,
-    status: true, currentOdometer: true, primaryPhotoUrl: true, deletedAt: true,
-  } });
+  const vehicle = await prisma.vehicle.findUnique({ where: { id: req.params.id }, select: VEHICLE_SELECT });
   if (!vehicle || vehicle.deletedAt) throw ApiError.notFound('Truck not found');
   if (req.user.role === 'DRIVER') throw ApiError.forbidden('Use your driver trip history for your own trips');
   if (!(await canAccessFleetCompany(req.user, vehicle.companyId)) || (req.actingCompanyId && req.actingCompanyId !== 'ALL' && req.actingCompanyId !== vehicle.companyId)) throw ApiError.forbidden('No access to this company');
@@ -41,11 +43,40 @@ export const getTruckHistory = asyncHandler(async (req, res) => {
     const employee = await prisma.employee.findFirst({ where: { userId: req.user.id, deletedAt: null, isActive: true }, select: { id: true } });
     if (!employee || !(await canCoordinatorViewVehicle({ companyId: vehicle.companyId, vehicleId: vehicle.id, coordinatorId: employee.id }))) throw ApiError.forbidden('This truck is outside your Fleet responsibility');
   }
-  const range = historyRange(req.query);
-  const page = Number(req.query.page || 1), limit = 25;
+  res.json({ success: true, data: await buildTruckHistory(vehicle, req.query) });
+});
+
+// GET /fleet/me/truck-history — the driver's own truck, only from the day this
+// driver was assigned to it: their trips, plus the truck's maintenance, fuel,
+// fines and expenses since then. Never revenue, never earlier drivers' records.
+export const getMyTruckHistory = asyncHandler(async (req, res) => {
+  const employee = await prisma.employee.findFirst({ where: { userId: req.user.id, deletedAt: null }, select: { id: true } });
+  const driver = employee ? await prisma.driverProfile.findFirst({ where: { employeeId: employee.id, deletedAt: null, isActive: true }, select: { id: true, assignedVehicleId: true } }) : null;
+  if (!driver) throw ApiError.notFound('Your driver profile is not linked to this login');
+  if (!driver.assignedVehicleId) throw ApiError.notFound('You are not assigned to a truck yet');
+  const vehicle = await prisma.vehicle.findUnique({ where: { id: driver.assignedVehicleId }, select: VEHICLE_SELECT });
+  if (!vehicle || vehicle.deletedAt) throw ApiError.notFound('Truck not found');
+  const assignment = await prisma.vehicleDriverAssignment.findFirst({
+    where: { vehicleId: vehicle.id, driverId: driver.id, unassignedAt: null }, orderBy: { assignedAt: 'desc' }, select: { assignedAt: true },
+  });
+  const firstTrip = assignment ? null : await prisma.trip.findFirst({ where: { vehicleId: vehicle.id, driverId: driver.id, deletedAt: null }, orderBy: { createdAt: 'asc' }, select: { createdAt: true } });
+  // No assignment record and no trip yet: show nothing older than today.
+  const since = assignment?.assignedAt || firstTrip?.createdAt || new Date(new Date().toISOString().slice(0, 10));
+  res.json({ success: true, data: await buildTruckHistory(vehicle, req.query, { driverId: driver.id, since }) });
+});
+
+/**
+ * Truck history records, counts and money totals. With `driverView`, records
+ * start at the driver's assignment, trip records are the driver's own and
+ * revenue is left out completely.
+ */
+async function buildTruckHistory(vehicle, query, driverView = null) {
+  const range = historyRange(query);
+  if (driverView?.since && (!range.gte || range.gte < driverView.since)) range.gte = new Date(driverView.since);
+  const page = Number(query.page || 1), limit = 25;
   if (!Number.isSafeInteger(page) || page < 1 || page > 100000) throw ApiError.badRequest('Invalid page');
   const base = { companyId: vehicle.companyId, vehicleId: vehicle.id };
-  const tripWhere = { ...base, deletedAt: null };
+  const tripWhere = { ...base, deletedAt: null, ...(driverView ? { driverId: driverView.driverId } : {}) };
   const tripRefs = await prisma.trip.findMany({ where: tripWhere, select: { id: true, number: true } });
   const tripIds = tripRefs.map((t) => t.id);
   // Dispatch invoices take precedence over a trip's revenue snapshot so the
@@ -57,7 +88,7 @@ export const getTruckHistory = asyncHandler(async (req, res) => {
     { key: 'loading', model: 'loadingRecord', where: { companyId: vehicle.companyId, trip: { is: tripWhere } }, include: { trip: { select: { number: true, loadedTonnes: true } } } },
     { key: 'offloading', model: 'offloadingRecord', where: { companyId: vehicle.companyId, trip: { is: tripWhere } }, include: { trip: { select: { number: true, loadedTonnes: true, offloadedTonnes: true } } } },
     { key: 'maintenance', model: 'workshopJob', where: base, amount: 'totalCost', include: { parts: true, history: { orderBy: { createdAt: 'asc' } } } },
-    { key: 'drivers', model: 'vehicleDriverAssignment', where: base, date: 'assignedAt' },
+    { key: 'drivers', model: 'vehicleDriverAssignment', where: { ...base, ...(driverView ? { driverId: driverView.driverId } : {}) }, date: 'assignedAt' },
     { key: 'updates', model: 'tripDailyUpdate', where: { companyId: vehicle.companyId, tripId: { in: tripIds } }, date: 'updateDate' },
     { key: 'fines', model: 'fine', where: byTrip, amount: 'amount' },
     { key: 'expenses', model: 'tripExpense', where: byTrip, amount: 'amount' },
@@ -65,8 +96,9 @@ export const getTruckHistory = asyncHandler(async (req, res) => {
     { key: 'revenue', model: 'tripBilling', where: { companyId: vehicle.companyId, tripId: { in: tripIds } }, amount: 'revenue' },
     { key: 'odometer', model: 'vehicleOdometerEntry', where: base },
     { key: 'fuel', model: 'fuelTransaction', where: byTrip, date: 'filledAt', amount: 'totalAmount' },
-  ].map((source) => ({ ...source, date: source.date || 'createdAt', where: { ...source.where, ...(Object.keys(range).length ? { [source.date || 'createdAt']: range } : {}) } }));
-  const category = req.query.category || 'all';
+  ].filter((source) => !driverView || source.key !== 'revenue')
+    .map((source) => ({ ...source, date: source.date || 'createdAt', where: { ...source.where, ...(Object.keys(range).length ? { [source.date || 'createdAt']: range } : {}) } }));
+  const category = query.category || 'all';
   if (category !== 'all' && !sources.some((s) => s.key === category)) throw ApiError.badRequest('Unknown history category');
   const results = await Promise.all(sources.map(async (source) => {
     const selected = category === 'all' || category === source.key;
@@ -96,7 +128,7 @@ export const getTruckHistory = asyncHandler(async (req, res) => {
       case 'trips': {
         const metrics = driverCargoMetrics(r, r.loadingRecords[0], r.offloadingRecords[0], starts.find((x) => x.tripId === r.id)?._min.createdAt);
         record.title = `${r.origin || r.loadingPoint || 'Origin not recorded'} → ${r.destination || r.offloadingPoint || 'Destination not recorded'}`;
-        record.details = fields({ ...common, 'Trip number': r.number, 'Trip type': label(r.tripKind), Cargo: r.cargoDescription, Loaded: tonnes(metrics.loadedTonnes), Offloaded: tonnes(metrics.offloadedTonnes), Difference: tonnes(metrics.varianceTonnage), 'TAT (hours)': metrics.tatHours, 'TAT basis': metrics.tatStartSource === 'LOADING' ? 'Loading click' : metrics.tatStartAt ? 'Loaded time (fallback)' : null, 'TAT running': metrics.tatRunning ? 'Yes' : null, Departure: r.actualDeparture, Arrival: r.actualArrival, 'Loading time': r.loadingRecords[0]?.loadedAt, 'Offloading completed': metrics.tatEndAt, 'Expected revenue': money(r.expectedRevenue, r.currency), 'Recorded revenue': money(r.actualRevenue, r.currency) }); break;
+        record.details = fields({ ...common, 'Trip number': r.number, 'Trip type': label(r.tripKind), Cargo: r.cargoDescription, Loaded: tonnes(metrics.loadedTonnes), Offloaded: tonnes(metrics.offloadedTonnes), Difference: tonnes(metrics.varianceTonnage), 'TAT (hours)': metrics.tatHours, 'TAT basis': metrics.tatStartSource === 'LOADING' ? 'Loading click' : metrics.tatStartAt ? 'Loaded time (fallback)' : null, 'TAT running': metrics.tatRunning ? 'Yes' : null, Departure: r.actualDeparture, Arrival: r.actualArrival, 'Loading time': r.loadingRecords[0]?.loadedAt, 'Offloading completed': metrics.tatEndAt, ...(driverView ? {} : { 'Expected revenue': money(r.expectedRevenue, r.currency), 'Recorded revenue': money(r.actualRevenue, r.currency) }) }); break;
       }
       case 'loading': record.title = 'Loading recorded'; record.details = fields({ ...common, Loaded: tonnes(r.actualTonnage ?? r.trip.loadedTonnes), 'Loaded at': r.loadedAt, Location: r.location, 'Cargo condition': r.cargoCondition, 'Odometer (km)': n(r.odometer), Notes: r.driverComment || r.remarks }); break;
       case 'offloading': {
@@ -128,7 +160,8 @@ export const getTruckHistory = asyncHandler(async (req, res) => {
     }
   }
   const total = category === 'all' ? Object.values(counts).reduce((sum, value) => sum + value, 0) : counts[category];
-  res.json({ success: true, data: { vehicle, counts, total, page, limit,
+  return { vehicle, counts, total, page, limit,
     records: category === 'all' || category === 'revenue' ? mergeHistoryPages(groups, page, limit) : groups.flat(), finances,
-  } });
-});
+    ...(driverView ? { driverView: { since: driverView.since, revenueHidden: true } } : {}),
+  };
+}

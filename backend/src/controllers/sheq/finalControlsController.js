@@ -1,4 +1,5 @@
 import prisma from '../../config/prisma.js';
+import { syncDispatchHold } from '../../services/sheq/dispatchHold.service.js';
 import asyncHandler from '../../utils/asyncHandler.js';
 import ApiError from '../../utils/ApiError.js';
 import { accessibleCompanyIds, canAccessCompany, resolveWriteCompanyId } from '../../utils/companyScope.js';
@@ -154,6 +155,7 @@ export const escalateObservation = asyncHandler(async (req, res) => {
     relatedTripId: observation.relatedTripId, relatedIncidentId: observation.id, relatedIncidentType: 'SHEQ_OBSERVATION',
     sheqLinked: true, sheqLinkedAt: new Date(), sheqLinkReason: 'Escalated from SHEQ safety observation', createdById: req.user.id,
   } });
+  await syncDispatchHold(report.id, req.user.id);
   const updated = await prisma.sheqSafetyObservation.update({ where: { id: observation.id }, data: { relatedReportId: report.id, status: observation.status === 'OPEN' ? 'ASSIGNED' : observation.status } });
   await logActivity({ userId: req.user.id, action: 'SHEQ_OBSERVATION_ESCALATE', entity: 'ServiceReport', entityId: report.id, metadata: { observationId: observation.id }, ipAddress: req.ip });
   res.status(201).json({ success: true, data: { observation: updated, report, reused: false } });

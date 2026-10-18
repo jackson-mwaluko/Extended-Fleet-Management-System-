@@ -1,4 +1,5 @@
 import prisma from '../../config/prisma.js';
+import { activeHoldsFor } from '../../services/sheq/dispatchHold.service.js';
 import asyncHandler from '../../utils/asyncHandler.js';
 import ApiError from '../../utils/ApiError.js';
 import { hashPassword } from '../../utils/password.js';
@@ -116,6 +117,9 @@ export const myDriverWorkspace = asyncHandler(async (req, res) => {
     }).catch(() => []),
   ]);
   
+  // SHEQ cases holding this driver or their truck from new trips.
+  const sheqHolds = await activeHoldsFor({ vehicleId: vehicle?.id, driverId: driver.id });
+
   const allocated = Number(trip?.fuelAllocationLitres || 0);
   const issued = fuelTransactions.reduce((sum, item) => sum + Number(item.litres || 0), 0);
   const approved = fuelRequests.reduce((sum, item) => sum + Number(item.approvedLitres || 0), 0);
@@ -135,6 +139,7 @@ export const myDriverWorkspace = asyncHandler(async (req, res) => {
       tripHistory, 
       workshopRequests, 
       statusHistory,
+      sheqHolds,
       activeRestriction: statusHistory.find((x) => !x.resolvedAt && ['SUSPENDED', 'MEDICAL_RESTRICTION', 'LICENCE_EXPIRED', 'INACTIVE'].includes(x.newStatus)) || null,
       issuedWorkshopItems: workshopRequests.filter((x) => ['PARTIALLY_FULFILLED', 'FULFILLED'].includes(x.status)),
       fuel: { 

@@ -16,6 +16,7 @@ import '../common/notes_screen.dart';
 import '../common/profile_widgets.dart';
 import '../common/sync_status.dart';
 import '../compliance/my_compliance_screen.dart';
+import '../ops/tc_extras.dart';
 import '../../core/theme.dart';
 
 class DriverMeTab extends ConsumerWidget {
@@ -82,6 +83,15 @@ class DriverMeTab extends ConsumerWidget {
           subtitle: tr('Truck, trailer and licence expiry dates'),
           trailing: const Icon(Iconsax.arrow_right_3, size: 18),
           onTap: () => openMyCompliance(context),
+        ),
+        const SizedBox(height: 12),
+        TileCard(
+          icon: Iconsax.truck_time,
+          iconColor: Accents.blue,
+          title: tr('My truck history'),
+          subtitle: tr('Trips, fuel and maintenance since you took over the truck'),
+          trailing: const Icon(Iconsax.arrow_right_3, size: 18),
+          onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const TruckHistoryScreen.myTruck())),
         ),
         const SizedBox(height: 12),
         TileCard(

@@ -1,0 +1,130 @@
+import prisma from '../../config/prisma.js';
+import ApiError from '../../utils/ApiError.js';
+import { notify } from '../notification.service.js';
+import { sheqDecisionCheck } from './job.service.js';
+import { releaseVehicleFromCaseHold, reapplyVehicleHoldStatus, activeHoldsFor } from '../sheq/dispatchHold.service.js';
+
+// After Workshop completes a job the truck goes to SHEQ for testing. SHEQ
+// either releases it to Fleet (job closed) or sends the same job card back to
+// Workshop with the reason. Workshop never releases a truck itself.
+
+export const SHEQ_DECISION_ROLES = ['SUPER_ADMIN', 'SHEQ_MANAGER', 'SHEQ_OFFICER', 'GENERAL_MANAGER', 'GCEO'];
+
+const jobLink = (job) => `/workshop/issues?job=${job.id}`;
+
+async function usersInRoles(companyId, roles) {
+  return prisma.user.findMany({
+    where: { isActive: true, role: { in: roles }, OR: [{ companyId }, { allCompanies: true }, { companies: { some: { id: companyId } } }] },
+    select: { id: true },
+  }).catch(() => []);
+}
+
+async function tell(userIds, payload) {
+  await Promise.all([...new Set(userIds.filter(Boolean))].map((userId) => notify({ userId, ...payload }).catch(() => {})));
+}
+
+async function noteOnCase(job, body, authorId) {
+  if (!job.sourceReportId) return;
+  await prisma.serviceReportComment.create({ data: { reportId: job.sourceReportId, authorId: authorId || null, body, isInternal: true } }).catch(() => {});
+}
+
+async function vehicleLabel(job) {
+  const v = await prisma.vehicle.findUnique({ where: { id: job.vehicleId }, select: { registrationNumber: true } }).catch(() => null);
+  return v?.registrationNumber || 'truck';
+}
+
+/** Workshop marked the job Completed: queue it for SHEQ testing. */
+export async function sendJobToSheq(job, actor) {
+  const updated = await prisma.workshopJob.update({ where: { id: job.id }, data: {
+    sentToSheqAt: new Date(), completedById: actor?.id || job.completedById, testPassed: false,
+  } });
+  const reg = await vehicleLabel(job);
+  const sheq = await usersInRoles(job.companyId, ['SHEQ_MANAGER', 'SHEQ_OFFICER']);
+  await tell(sheq.map((u) => u.id), {
+    type: 'SHEQ', severity: 'ACTION_REQUIRED', link: '/sheq/workshop-releases',
+    title: `Test & release ${reg} · ${job.jobNumber}`,
+    message: `Workshop completed ${job.jobNumber}${job.reworkCount ? ` (rework ${job.reworkCount})` : ''}. Test the truck, then release it to Fleet or send it back to Workshop.`,
+  });
+  await noteOnCase(job, `Workshop completed ${job.jobNumber} — truck ${reg} is waiting for SHEQ testing.`, actor?.id);
+  return updated;
+}
+
+/** Vehicle status once a job is released: inspection and other open jobs still own the truck. */
+async function nextVehicleStatus(job) {
+  const [pendingInspection, otherOpenJobs] = await Promise.all([
+    prisma.postTripInspection.count({ where: { vehicleId: job.vehicleId, status: 'PENDING' } }).catch(() => 0),
+    prisma.workshopJob.count({ where: { vehicleId: job.vehicleId, id: { not: job.id }, status: { not: 'RELEASED' } } }).catch(() => 0),
+  ]);
+  return pendingInspection ? 'INSPECTION_PENDING' : otherOpenJobs ? 'UNDER_MAINTENANCE' : 'AVAILABLE';
+}
+
+/**
+ * SHEQ decision after testing.
+ *  RELEASE   → job RELEASED, truck back to Fleet, optional lift of the source case's truck hold.
+ *  SEND_BACK → same job card back to UNDER_REPAIR with the reason, rework count +1.
+ */
+export async function sheqDecideJob(jobId, { decision, comment, releaseCaseHold = true }, actor) {
+  if (!SHEQ_DECISION_ROLES.includes(actor?.role)) throw ApiError.forbidden('Only SHEQ can test and release a repaired truck');
+  const job = await prisma.workshopJob.findUnique({ where: { id: jobId } });
+  if (!job) throw ApiError.notFound('Job card not found');
+  const d = String(decision || '').toUpperCase();
+  const check = sheqDecisionCheck(job, d, comment);
+  if (!check.ok) {
+    throw ApiError.badRequest({
+      'not-awaiting-sheq': 'Workshop must complete the job before SHEQ can test and release it',
+      'bad-decision': 'Choose release or send back',
+      'reason-required': 'Say what SHEQ found so Workshop knows what to repair',
+    }[check.reason]);
+  }
+  const note = String(comment || '').trim();
+  const reg = await vehicleLabel(job);
+  const workshopUsers = (await usersInRoles(job.companyId, ['DEPARTMENT_MANAGER'])).map((u) => u.id);
+  if (job.assignedToId) workshopUsers.push(job.assignedToId);
+
+  if (d === 'SEND_BACK') {
+    const updated = await prisma.workshopJob.update({ where: { id: job.id }, data: {
+      status: 'UNDER_REPAIR', testPassed: false, reworkCount: { increment: 1 },
+      sheqReturnReason: note, sheqReturnedAt: new Date(), sheqReturnedById: actor.id,
+    } });
+    await prisma.workshopJobStatusHistory.create({ data: {
+      jobId: job.id, fromStatus: job.status, toStatus: 'UNDER_REPAIR', byUserId: actor.id, reason: `Sent back by SHEQ: ${note}`,
+    } }).catch(() => {});
+    await tell(workshopUsers, {
+      type: 'FLEET', severity: 'ACTION_REQUIRED', link: jobLink(job),
+      title: `Sent back by SHEQ · ${job.jobNumber}`, message: `${reg} failed SHEQ testing: ${note.slice(0, 200)}`,
+    });
+    await noteOnCase(job, `SHEQ sent ${job.jobNumber} back to Workshop: ${note}`, actor.id);
+    return updated;
+  }
+
+  const updated = await prisma.workshopJob.update({ where: { id: job.id }, data: {
+    status: 'RELEASED', testPassed: true, sheqReleasedById: actor.id, sheqReleasedAt: new Date(),
+    releasedById: actor.id, releasedAt: new Date(), releaseNotes: note || job.releaseNotes || null,
+  } });
+  await prisma.workshopJobStatusHistory.create({ data: {
+    jobId: job.id, fromStatus: job.status, toStatus: 'RELEASED', byUserId: actor.id,
+    reason: `SHEQ tested and released to Fleet${note ? `: ${note}` : ''}`,
+  } }).catch(() => {});
+  await prisma.operationalHold.updateMany({ where: { sourceModule: 'WORKSHOP', sourceId: job.id, status: 'ACTIVE' }, data: { status: 'RELEASED', closedById: actor.id, closedAt: new Date(), closureNote: note || 'SHEQ released after testing' } }).catch(() => {});
+  await prisma.workshopLink.updateMany({ where: { jobCardRef: job.jobNumber }, data: { status: 'CLOSED' } }).catch(() => {});
+  if (job.sourceReportId && releaseCaseHold) {
+    await releaseVehicleFromCaseHold(job.sourceReportId, { reason: `${job.jobNumber} passed SHEQ testing`, actorId: actor.id }).catch(() => null);
+  }
+  await prisma.vehicle.update({ where: { id: job.vehicleId }, data: { status: await nextVehicleStatus(job) } }).catch(() => {});
+  // Another open SHEQ case may still hold the truck: keep that visible.
+  await reapplyVehicleHoldStatus(job.vehicleId);
+  const stillHeld = await activeHoldsFor({ vehicleId: job.vehicleId });
+
+  const fleet = (await usersInRoles(job.companyId, ['TRANSPORT_MANAGER', 'OPERATIONS_MANAGER'])).map((u) => u.id);
+  await tell([...fleet, ...workshopUsers], {
+    type: 'FLEET', severity: 'INFO', link: `/fleet/vehicles/${job.vehicleId}`,
+    title: `${reg} released to Fleet · ${job.jobNumber}`,
+    message: stillHeld.length
+      ? `${job.jobNumber} passed SHEQ testing, but ${stillHeld[0].reportNumber} still holds the truck.`
+      : `${job.jobNumber} passed SHEQ testing. The truck can be allocated to trips again.`,
+  });
+  await noteOnCase(job, `SHEQ tested ${reg} and released ${job.jobNumber} to Fleet${note ? `: ${note}` : ''}.`, actor.id);
+  return { ...updated, stillHeldBy: stillHeld.map((h) => h.reportNumber) };
+}
+
+export default { sendJobToSheq, sheqDecideJob, SHEQ_DECISION_ROLES };

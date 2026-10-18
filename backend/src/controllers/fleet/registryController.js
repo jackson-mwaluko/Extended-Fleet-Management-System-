@@ -1,4 +1,5 @@
 import prisma from '../../config/prisma.js';
+import { activeHoldsFor } from '../../services/sheq/dispatchHold.service.js';
 import asyncHandler from '../../utils/asyncHandler.js';
 import ApiError from '../../utils/ApiError.js';
 import { logActivity } from '../../utils/activity.js';
@@ -253,7 +254,9 @@ export const getVehicle = asyncHandler(async (req, res) => {
       throw ApiError.forbidden('This truck is not currently under your operational responsibility');
     }
   }
-  res.json({ success: true, data: v });
+  // SHEQ cases holding this truck from new trips, so Fleet sees why it is blocked.
+  const sheqHolds = await activeHoldsFor({ vehicleId: v.id });
+  res.json({ success: true, data: { ...v, sheqHolds } });
 });
 
 export const createVehicle = asyncHandler(async (req, res) => {

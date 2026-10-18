@@ -2,7 +2,9 @@ import PDFDocument from 'pdfkit';
 import prisma from '../../config/prisma.js';
 import asyncHandler from '../../utils/asyncHandler.js';
 import ApiError from '../../utils/ApiError.js';
-import { buildListWorkbook, sendWorkbook } from '../../utils/exporter.js';
+import { buildListWorkbook, buildSectionWorkbook, sendWorkbook } from '../../utils/exporter.js';
+import { buildTruckProfile } from '../../services/fleet/truckProfileReport.service.js';
+import { displayCurrencyFor } from '../../utils/displayCurrency.js';
 import { buildWordReport } from '../../utils/wordReport.js';
 import { loadBrand, fetchLogo } from '../../utils/companyBrand.js';
 import { coordinatorCapacityRows } from '../../services/fleet/capacity.service.js';
@@ -395,6 +397,13 @@ async function reportData(req, companyId) {
       },
     };
   }
+  if (key === 'truck-profile') {
+    if (!req.query.vehicleId) throw ApiError.badRequest('Choose a truck');
+    if (tcScope && !tcScope.vehicleIdSet.has(String(req.query.vehicleId))) throw ApiError.forbidden('This truck is not currently under your operational responsibility');
+    const profile = await buildTruckProfile(req.query.vehicleId, { from: req.query.dateFrom || null, to: req.query.dateTo || null, display: await displayCurrencyFor(req.user) });
+    if (profile.vehicle.companyId !== companyId) throw ApiError.forbidden('This truck belongs to another company');
+    return { title: profile.title, reportPeriod: profile.reportPeriod, summary: profile.summary, sections: profile.sections, columns: [], rows: [] };
+  }
   if (key === 'maintenance-history') {
     if (req.query.vehicleId) {
       if (tcScope && !tcScope.vehicleIdSet.has(String(req.query.vehicleId))) throw ApiError.forbidden('This truck is not currently under your operational responsibility');
@@ -471,8 +480,9 @@ async function reportData(req, companyId) {
   };
 }
 
-function streamPdf(res, { title, columns, rows, summary, reportPeriod }, ctx) {
-  const landscape = columns.length > 8;
+function streamPdf(res, { title, columns = [], rows = [], summary, reportPeriod, sections = [] }, ctx) {
+  const allTables = [...(columns.length ? [{ columns, rows }] : []), ...sections.filter((sec) => sec.layout !== 'fields')];
+  const landscape = allTables.some((t) => t.columns.length > 8);
   const doc = new PDFDocument({ size: 'A4', layout: landscape ? 'landscape' : 'portrait', margin: 42, bufferPages: true });
   res.setHeader('Content-Type', 'application/pdf');
   res.setHeader('Content-Disposition', `attachment; filename="${title.toLowerCase().replace(/[^a-z0-9]+/g, '-')}-${Date.now()}.pdf"`);
@@ -480,10 +490,11 @@ function streamPdf(res, { title, columns, rows, summary, reportPeriod }, ctx) {
   const primary = `#${ctx.brand.primary}`;
   const muted = '#64748B';
   const pageContentWidth = doc.page.width - 84;
+  const bottom = () => doc.page.height - 72;
   const first = drawPdfLetterhead(doc, ctx, { title, reportPeriod, preparedBy: ctx.preparedBy });
   let y = first.bodyY + 4;
-  doc.fillColor(muted).font('Helvetica').fontSize(8).text(`${rows.length} record(s)`, 42, y);
-  y += 18;
+  const newPage = () => { doc.addPage(); y = drawPdfLetterhead(doc, ctx, { title: `${title} — continued`, generatedAt: false }).bodyY + 4; };
+  if (!sections.length) { doc.fillColor(muted).font('Helvetica').fontSize(8).text(`${rows.length} record(s)`, 42, y); y += 18; }
   if (summary && Object.keys(summary).length) {
     const entries = Object.entries(summary);
     const cols = 2; const boxW = (pageContentWidth - 15) / 2; const boxH = 38;
@@ -491,31 +502,55 @@ function streamPdf(res, { title, columns, rows, summary, reportPeriod }, ctx) {
       const x = 42 + (i % cols) * (boxW + 15); const yy = y + Math.floor(i / cols) * 45;
       doc.roundedRect(x, yy, boxW, boxH, 5).fillAndStroke('#F8FAFC', '#E2E8F0');
       doc.fillColor(muted).font('Helvetica').fontSize(7).text(k.toUpperCase(), x + 8, yy + 7, { width: boxW - 16 });
-      doc.fillColor('#0F172A').font('Helvetica-Bold').fontSize(11).text(String(v), x + 8, yy + 19, { width: boxW - 16 });
+      doc.fillColor('#0F172A').font('Helvetica-Bold').fontSize(11).text(String(v), x + 8, yy + 19, { width: boxW - 16, height: 16, ellipsis: true });
     });
     y += Math.ceil(entries.length / cols) * 45 + 8;
   }
-  const widths = columns.map((c) => c.pdfWidth || Math.max(52, Math.min(130, (c.width || 20) * 4)));
-  const total = widths.reduce((a, b) => a + b, 0);
-  const scale = Math.min(1, pageContentWidth / total);
-  const w = widths.map((x) => x * scale);
-  const rowHeight = 24;
-  const drawHeader = () => {
-    let x = 42;
-    columns.forEach((c, i) => { doc.rect(x, y, w[i], rowHeight).fill(primary); doc.fillColor('#FFFFFF').font('Helvetica-Bold').fontSize(7).text(c.header, x + 4, y + 7, { width: w[i] - 8, ellipsis: true }); x += w[i]; });
-    y += rowHeight;
+  const rowHeight = sections.length ? 18 : 24;
+  // Label/value sections as a compact 3-across grid instead of a long table.
+  const drawFields = (data) => {
+    const per = 3; const gap = 8; const boxW = (pageContentWidth - gap * (per - 1)) / per; const boxH = 30;
+    data.forEach((r, i) => {
+      if (i % per === 0) { if (i) y += boxH + 6; if (y + boxH > bottom()) newPage(); }
+      const x = 42 + (i % per) * (boxW + gap);
+      doc.roundedRect(x, y, boxW, boxH, 4).fillAndStroke('#F8FAFC', '#E2E8F0');
+      doc.fillColor(muted).font('Helvetica').fontSize(6.5).text(String(r.field).toUpperCase(), x + 6, y + 5, { width: boxW - 12, height: 9, ellipsis: true });
+      doc.fillColor('#0F172A').font('Helvetica-Bold').fontSize(8.5).text(String(r.value ?? '—'), x + 6, y + 15, { width: boxW - 12, height: 11, ellipsis: true });
+    });
+    if (data.length) y += boxH + 4;
   };
-  drawHeader();
-  rows.forEach((r, idx) => {
-    if (y + rowHeight > doc.page.height - 72) {
-      doc.addPage();
-      y = drawPdfLetterhead(doc, ctx, { title: `${title} — continued`, generatedAt: false }).bodyY + 4;
-      drawHeader();
+  const drawTable = (cols, data) => {
+    const widths = cols.map((c) => c.pdfWidth || Math.max(52, Math.min(130, (c.width || 20) * 4)));
+    const total = widths.reduce((a2, b2) => a2 + b2, 0);
+    const scale = pageContentWidth / total; // always span the full width
+    const w = widths.map((x) => x * scale);
+    const drawHeader = () => {
+      let x = 42;
+      cols.forEach((c, i) => { doc.rect(x, y, w[i], rowHeight).fill(primary); doc.fillColor('#FFFFFF').font('Helvetica-Bold').fontSize(7).text(c.header, x + 4, y + (rowHeight - 8) / 2, { width: w[i] - 8, height: 9, ellipsis: true }); x += w[i]; });
+      y += rowHeight;
+    };
+    if (!data.length) {
+      doc.fillColor(muted).font('Helvetica-Oblique').fontSize(8).text(sections.length ? 'No records for this truck.' : 'No records', 42, y); y += 14;
+      return;
     }
-    let x = 42;
-    columns.forEach((c, i) => { doc.rect(x, y, w[i], rowHeight).fillAndStroke(idx % 2 ? '#FFFFFF' : '#F8FAFC', '#E2E8F0'); doc.fillColor('#1E293B').font('Helvetica').fontSize(7).text(String(r[c.key] ?? ''), x + 4, y + 6, { width: w[i] - 8, height: rowHeight - 8, ellipsis: true }); x += w[i]; });
-    y += rowHeight;
-  });
+    if (y + rowHeight * 2 > bottom()) newPage();
+    drawHeader();
+    data.forEach((r, idx) => {
+      if (y + rowHeight > bottom()) { newPage(); drawHeader(); }
+      let x = 42;
+      cols.forEach((c, i) => { doc.rect(x, y, w[i], rowHeight).fillAndStroke(idx % 2 ? '#FFFFFF' : '#F8FAFC', '#E2E8F0'); doc.fillColor('#1E293B').font('Helvetica').fontSize(7).text(String(r[c.key] ?? ''), x + 4, y + (rowHeight - 8) / 2, { width: w[i] - 8, height: rowHeight - 6, ellipsis: true }); x += w[i]; });
+      y += rowHeight;
+    });
+  };
+  if (columns.length) drawTable(columns, rows);
+  for (const section of sections) {
+    if (y + (section.rows.length ? 60 : 30) > bottom()) newPage();
+    y += 10;
+    doc.fillColor(primary).font('Helvetica-Bold').fontSize(11).text(section.title, 42, y);
+    doc.fillColor(muted).font('Helvetica').fontSize(8).text(`${section.rows.length} record(s)`, 42, y + 2, { width: pageContentWidth, align: 'right' });
+    y += 16;
+    if (section.layout === 'fields') drawFields(section.rows); else drawTable(section.columns, section.rows);
+  }
   stampPdfFooters(doc, ctx, { reportTitle: title });
   doc.end();
 }
@@ -527,6 +562,10 @@ export const exportReport = asyncHandler(async (req, res) => {
   const format = String(req.query.format || 'xlsx').toLowerCase();
   const filename = data.title.toLowerCase().replace(/[^a-z0-9]+/g, '-');
   if (format === 'xlsx' || format === 'excel') {
+    if (data.sections?.length) {
+      const book = await buildSectionWorkbook({ title: data.title, summary: data.summary, sections: data.sections, companyName: ctx.company?.name, brand: ctx.brand, addressLines: ctx.addressLines, logoBuffer: ctx.logo });
+      return sendWorkbook(res, book, `${filename}-${Date.now()}.xlsx`);
+    }
     const wb = await buildListWorkbook({ title: data.title, columns: data.columns, rows: data.rows, companyName: ctx.company?.name, brand: ctx.brand, addressLines: ctx.addressLines, logoBuffer: ctx.logo });
     const ws = wb.worksheets[0];
     if (data.summary && ws) {
@@ -536,7 +575,7 @@ export const exportReport = asyncHandler(async (req, res) => {
     return sendWorkbook(res, wb, `${filename}-${Date.now()}.xlsx`);
   }
   if (format === 'docx' || format === 'word') {
-    const buffer = await buildWordReport({ companyId: ctx.companyId, title: data.title, columns: data.columns, rows: data.rows, summary: data.summary, reportPeriod: data.reportPeriod, preparedBy: ctx.preparedBy, emergencyContacts: ctx.company?.telephone || null });
+    const buffer = await buildWordReport({ companyId: ctx.companyId, title: data.title, columns: data.columns, rows: data.rows, sections: data.sections || [], summary: data.summary, reportPeriod: data.reportPeriod, preparedBy: ctx.preparedBy, emergencyContacts: ctx.company?.telephone || null });
     res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document');
     res.setHeader('Content-Disposition', `attachment; filename="${filename}-${Date.now()}.docx"`);
     return res.end(buffer);

@@ -1,13 +1,35 @@
 import { describe, it, expect } from 'vitest';
-import { canJobTransition, requiresSecondApprover, releaseCheck, computeTotals, SECOND_APPROVER_COST_THRESHOLD } from '../src/services/workshop/job.service.js';
+import { canJobTransition, sheqDecisionCheck, requiresSecondApprover, releaseCheck, computeTotals, SECOND_APPROVER_COST_THRESHOLD } from '../src/services/workshop/job.service.js';
 
 describe('job status machine', () => {
-  it('permits the normal path and rejects skips', () => {
+  it('runs one straight Workshop path ending in Completed', () => {
+    expect(canJobTransition('REPORTED', 'DIAGNOSIS')).toBe(true);
     expect(canJobTransition('DIAGNOSIS', 'UNDER_REPAIR')).toBe(true);
-    expect(canJobTransition('UNDER_REPAIR', 'TESTING')).toBe(true);
-    expect(canJobTransition('TESTING', 'COMPLETED')).toBe(true);
+    expect(canJobTransition('UNDER_REPAIR', 'WAITING_FOR_PARTS')).toBe(true);
+    expect(canJobTransition('WAITING_FOR_PARTS', 'UNDER_REPAIR')).toBe(true);
+    expect(canJobTransition('UNDER_REPAIR', 'COMPLETED')).toBe(true);
+  });
+  it('has no testing loop and Workshop cannot release', () => {
+    expect(canJobTransition('UNDER_REPAIR', 'TESTING')).toBe(false);
+    expect(canJobTransition('COMPLETED', 'TESTING')).toBe(false);
+    expect(canJobTransition('COMPLETED', 'RELEASED')).toBe(false);
     expect(canJobTransition('REPORTED', 'RELEASED')).toBe(false);
     expect(canJobTransition('RELEASED', 'UNDER_REPAIR')).toBe(false);
+  });
+});
+
+describe('SHEQ testing decision', () => {
+  it('only applies once Workshop has completed the job', () => {
+    expect(sheqDecisionCheck({ status: 'UNDER_REPAIR' }, 'RELEASE').reason).toBe('not-awaiting-sheq');
+    expect(sheqDecisionCheck({ status: 'COMPLETED' }, 'RELEASE').ok).toBe(true);
+    expect(sheqDecisionCheck({ status: 'TESTING' }, 'RELEASE').ok).toBe(true);
+  });
+  it('sending back needs the reason', () => {
+    expect(sheqDecisionCheck({ status: 'COMPLETED' }, 'SEND_BACK', '  ').reason).toBe('reason-required');
+    expect(sheqDecisionCheck({ status: 'COMPLETED' }, 'SEND_BACK', 'Brake still pulling left').ok).toBe(true);
+  });
+  it('rejects unknown decisions', () => {
+    expect(sheqDecisionCheck({ status: 'COMPLETED' }, 'MAYBE').reason).toBe('bad-decision');
   });
 });
 

@@ -70,6 +70,9 @@ async function buildSheqDashboard(user) {
     safe(() => prisma.serviceReport.findMany({ where: { ...sheqScope, createdAt: { gte: sixMonthsAgo } }, select: { createdAt: true, categoryCode: true } }), []),
   ]);
 
+  // Repaired trucks Workshop has handed over for SHEQ testing.
+  const workshopAwaitingSheq = await safe(() => prisma.workshopJob.count({ where: { ...scope, status: { in: ['COMPLETED', 'TESTING'] } } }), 0);
+
   // Incidents-by-month trend (last 6 months).
   const months = [];
   for (let i = 5; i >= 0; i--) { const d = new Date(now.getFullYear(), now.getMonth() - i, 1); months.push({ key: `${d.getFullYear()}-${d.getMonth()}`, label: d.toLocaleString('en', { month: 'short' }), incidents: 0, nearMisses: 0 }); }
@@ -83,7 +86,7 @@ async function buildSheqDashboard(user) {
     generatedAt: now.toISOString(),
     kpis: {
       total, open, critical, nearMiss, injuries, environmental, quality,
-      unassigned, slaOverdue, highRiskTrips, criticalRoadPatrol,
+      unassigned, slaOverdue, highRiskTrips, criticalRoadPatrol, workshopAwaitingSheq,
       correctiveOpen: caOpen, correctiveOverdue: caOverdue,
       investigationsOpen, inspectionsCompleted, inspectionsFailed, inspectionsDue, toolboxPlanned,
       environmentalOpen, qualityNcrOpen,
@@ -103,3 +106,33 @@ async function buildSheqDashboard(user) {
 }
 
 export default { dashboard };
+
+// GET /sheq/workshop-releases — repaired trucks waiting for SHEQ testing, plus
+// recent SHEQ decisions (released / sent back) for the last 30 days.
+export const workshopReleases = asyncHandler(async (req, res) => {
+  const ids = await accessibleCompanyIds(req.user);
+  const scope = ids === 'ALL' ? {} : { companyId: { in: ids.length ? ids : ['__none__'] } };
+  const since = new Date(Date.now() - 30 * 86400000);
+  const select = {
+    id: true, jobNumber: true, companyId: true, vehicleId: true, status: true, defect: true, description: true, diagnosis: true,
+    category: true, severity: true, safetyCritical: true, operationalImpact: true, totalCost: true, currency: true,
+    reworkCount: true, sentToSheqAt: true, sheqReturnReason: true, sheqReturnedAt: true, releasedAt: true, releaseNotes: true,
+    sourceReportId: true, updatedAt: true,
+  };
+  const [waiting, recent] = await Promise.all([
+    prisma.workshopJob.findMany({ where: { ...scope, status: { in: ['COMPLETED', 'TESTING'] } }, orderBy: [{ sentToSheqAt: 'asc' }, { updatedAt: 'asc' }], select }),
+    prisma.workshopJob.findMany({
+      where: { ...scope, OR: [{ status: 'RELEASED', releasedAt: { gte: since } }, { sheqReturnedAt: { gte: since }, status: { notIn: ['COMPLETED', 'TESTING', 'RELEASED'] } }] },
+      orderBy: { updatedAt: 'desc' }, take: 50, select,
+    }),
+  ]);
+  const rows = [...waiting, ...recent];
+  const [vehicles, reports] = await Promise.all([
+    prisma.vehicle.findMany({ where: { id: { in: [...new Set(rows.map((r) => r.vehicleId))] } }, select: { id: true, registrationNumber: true, make: true, model: true, status: true } }),
+    prisma.serviceReport.findMany({ where: { id: { in: [...new Set(rows.map((r) => r.sourceReportId).filter(Boolean))] } }, select: { id: true, reportNumber: true, categoryLabel: true, dispatchHold: true } }),
+  ]);
+  const vById = new Map(vehicles.map((v) => [v.id, v]));
+  const rById = new Map(reports.map((r) => [r.id, r]));
+  const shape = (j) => ({ ...j, vehicle: vById.get(j.vehicleId) || null, sourceReport: j.sourceReportId ? rById.get(j.sourceReportId) || null : null });
+  res.json({ success: true, data: { waiting: waiting.map(shape), recent: recent.map(shape) } });
+});

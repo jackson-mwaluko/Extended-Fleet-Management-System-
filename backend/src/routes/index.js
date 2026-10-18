@@ -147,6 +147,7 @@ const sheqManage = authorize('SUPER_ADMIN', 'SHEQ_MANAGER', 'SHEQ_OFFICER', 'DEP
 const sheqOpsAccess = authorize('SUPER_ADMIN', 'SHEQ_MANAGER', 'SHEQ_OFFICER', 'DEPARTMENT_MANAGER', 'GENERAL_MANAGER', 'TRANSPORT_MANAGER', 'OPERATIONS_MANAGER', 'GCEO', 'GCFO');
 const sheqLead = authorize('SUPER_ADMIN', 'SHEQ_MANAGER', 'DEPARTMENT_MANAGER', 'GENERAL_MANAGER', 'GCEO');
 sheqRouter.get('/dashboard', sheqOpsAccess, sheqDash.dashboard);
+sheqRouter.get('/workshop-releases', sheqOpsAccess, sheqDash.workshopReleases);
 sheqRouter.get('/desk', sheqOpsAccess, sheqDesk.desk);
 sheqRouter.get('/assignees', sheqOpsAccess, sheqDesk.assignees);
 sheqRouter.get('/categories', sheq.listCategories);
@@ -161,6 +162,8 @@ sheqRouter.patch('/reports/:id/transition', sheqManage, sheq.transitionReport);
 sheqRouter.post('/reports/:id/take', sheqOpsAccess, sheqOps.takeCase);
 sheqRouter.post('/reports/:id/respond', sheqOpsAccess, sheqOps.respondCase);
 sheqRouter.post('/reports/:id/escalate', sheqOpsAccess, sheqOps.escalateCase);
+// Dispatch hold: SHEQ blocks / releases the case's truck, trailer and driver for new trips.
+sheqRouter.post('/reports/:id/dispatch-hold', authorize('SUPER_ADMIN', 'SHEQ_MANAGER', 'SHEQ_OFFICER', 'GENERAL_MANAGER', 'GCEO'), sheqOps.setCaseDispatchHold);
 sheqRouter.get('/reports/:id/context', sheqOpsAccess, sheqFleetSafety.caseContext);
 // Phase 2 — investigation, root cause, CAPA (management-gated).
 sheqRouter.get('/reports/:id/case', sheqCase.getCase);
@@ -297,7 +300,9 @@ workshopRouter.post('/from-report/:reportId', workshopCreate, workshop.jobFromRe
 const workshopManage = authorize('SUPER_ADMIN', 'ICT_ADMIN', 'DEPARTMENT_MANAGER', 'GENERAL_MANAGER');
 workshopRouter.get('/jobs/:id', workshopJob.getJob);
 workshopRouter.patch('/jobs/:id/advance', workshopManage, workshopJob.advanceJob);
-workshopRouter.post('/jobs/:id/release', workshopManage, workshopJob.releaseJob);
+// SHEQ tests repaired trucks: release to Fleet or send the same job card back.
+workshopRouter.post('/jobs/:id/sheq-decision', authorize('SUPER_ADMIN', 'SHEQ_MANAGER', 'SHEQ_OFFICER', 'GENERAL_MANAGER', 'GCEO'), workshopJob.sheqDecision);
+workshopRouter.post('/jobs/:id/release', authorize('SUPER_ADMIN', 'SHEQ_MANAGER', 'SHEQ_OFFICER', 'GENERAL_MANAGER', 'GCEO'), workshopJob.releaseJob);
 workshopRouter.post('/jobs/:id/sheq-release', authorize('SUPER_ADMIN', 'SHEQ_MANAGER', 'SHEQ_OFFICER', 'GENERAL_MANAGER', 'GCEO'), workshopJob.sheqReleaseJob);
 workshopRouter.get('/parts-catalog', workshopJob.partsCatalog);
 workshopRouter.post('/jobs/:id/parts', workshopManage, workshopJob.addPart);

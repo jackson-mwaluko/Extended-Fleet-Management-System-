@@ -1,4 +1,5 @@
 import prisma from '../../config/prisma.js';
+import { sendJobToSheq, sheqDecideJob } from '../../services/workshop/sheqTesting.service.js';
 import asyncHandler from '../../utils/asyncHandler.js';
 import ApiError from '../../utils/ApiError.js';
 import { logActivity } from '../../utils/activity.js';
@@ -90,9 +91,16 @@ export const updateJob = asyncHandler(async (req, res) => {
   if ('testPassed' in b) data.testPassed = !!b.testPassed;
   if ('sheqReleaseRequired' in b) data.sheqReleaseRequired = !!b.sheqReleaseRequired;
   if ('operationalImpact' in b) { const impact = String(b.operationalImpact || 'MONITOR').toUpperCase(); if (!['INFORMATIONAL', 'MONITOR', 'RESTRICTED', 'TRIP_BLOCKER', 'GROUNDED'].includes(impact)) throw ApiError.badRequest('Invalid operational impact'); data.operationalImpact = impact; }
-  if (b.status) { if (!JOB_FLOW.includes(b.status)) throw ApiError.badRequest('Invalid status'); data.status = b.status; }
+  if (b.status) {
+    if (!JOB_FLOW.includes(b.status)) throw ApiError.badRequest('Invalid status');
+    if (b.status === 'RELEASED') throw ApiError.badRequest('SHEQ releases the truck after testing');
+    data.status = b.status;
+  }
+  // Testing is SHEQ's decision, not Workshop's.
+  delete data.testPassed;
   if (b.approvalStatus) data.approvalStatus = b.approvalStatus;
   const updated = await prisma.workshopJob.update({ where: { id: job.id }, data });
+  if (data.status === 'COMPLETED' && job.status !== 'COMPLETED') await sendJobToSheq(updated, req.user);
   const impact = String(updated.operationalImpact || 'MONITOR').toUpperCase();
   const mustHold = ['TRIP_BLOCKER', 'GROUNDED'].includes(impact) || (updated.safetyCritical && !updated.testPassed);
   const existingHold = await prisma.operationalHold.findFirst({ where: { sourceModule: 'WORKSHOP', sourceId: updated.id, status: 'ACTIVE' } }).catch(() => null);
@@ -111,15 +119,12 @@ export const addPart = asyncHandler(async (req, res) => {
   res.status(201).json({ success: true, data: part });
 });
 
-// Release a completed job back to service; optionally mark supplier payment paid in Fleet Finance.
+// Release a tested job back to service (SHEQ only); optionally mark supplier payment paid in Fleet Finance.
 export const releaseJob = asyncHandler(async (req, res) => {
   const job = await prisma.workshopJob.findUnique({ where: { id: req.params.id } });
   if (!job) throw ApiError.notFound('Job not found');
   await guard(req, job.companyId);
-  if (job.sheqReleaseRequired && !job.sheqReleasedAt) throw ApiError.forbidden('SHEQ verification is required before this safety-critical vehicle can be released');
-  const updated = await prisma.workshopJob.update({ where: { id: job.id }, data: { status: 'RELEASED', releasedById: req.user.id, releasedAt: new Date(), releaseNotes: req.body.releaseNotes || job.releaseNotes || null } });
-  await prisma.operationalHold.updateMany({ where: { sourceModule: 'WORKSHOP', sourceId: job.id, status: 'ACTIVE' }, data: { status: 'RELEASED', closedById: req.user.id, closedAt: new Date(), closureNote: req.body.releaseNotes || 'Workshop job released' } }).catch(() => {});
-  await prisma.vehicle.update({ where: { id: job.vehicleId }, data: { status: 'AVAILABLE' } }).catch(() => {});
+  const updated = await sheqDecideJob(job.id, { decision: 'RELEASE', comment: req.body.releaseNotes }, req.user);
   let payment = null;
   if (req.body.payVendor && job.vendorId && Number(job.totalCost) > 0 && job.approvalStatus === 'APPROVED' && !job.paymentRequestId) {
     payment = await markPayablePaid({ model: 'workshopJob', record: { ...job, approvalStatus: 'APPROVED' } }, req.user);

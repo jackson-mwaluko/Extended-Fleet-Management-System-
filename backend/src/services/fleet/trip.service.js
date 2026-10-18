@@ -1,4 +1,5 @@
 import { OPEN_TRIP_STATUSES, assertTruckAvailable, truckTripConflict } from './tripAvailability.service.js';
+import { assertNoSheqHold } from '../sheq/dispatchHold.service.js';
 import prisma from '../../config/prisma.js';
 import ApiError from '../../utils/ApiError.js';
 import { canAssignVehicle } from '../workshop/bridge.service.js';
@@ -206,6 +207,7 @@ export async function createTrip(data, actor) {
   const number = await nextTripNumber();
   return prisma.$transaction(async (tx) => {
     await assertTruckAvailable(tx, { vehicleId: resolved.vehicleId });
+    await assertNoSheqHold(tx, { vehicleId: resolved.vehicleId, trailerId: resolved.trailerId, driverId: resolved.driverId });
     const trip = await tx.trip.create({
       data: {
         number, companyId: resolved.companyId, branchId: resolved.branchId || null, costCentreId: resolved.costCentreId || null,

@@ -1,4 +1,5 @@
 import multer from 'multer';
+import { syncDispatchHold } from '../../services/sheq/dispatchHold.service.js';
 import prisma from '../../config/prisma.js';
 import asyncHandler from '../../utils/asyncHandler.js';
 import ApiError from '../../utils/ApiError.js';
@@ -310,6 +311,8 @@ export const createReport = asyncHandler(async (req, res) => {
     gpsLat: b.gpsLat ?? null, gpsLng: b.gpsLng ?? null, slaAckBy, slaResolveBy, createdById: req.user.id,
   } });
   await prisma.serviceReportStatusHistory.create({ data: { reportId: report.id, toStatus: 'SUBMITTED', byUserId: req.user.id } });
+  // Accident, breakdown and serious cases put the truck (and crew) on a dispatch hold.
+  await syncDispatchHold(report.id, req.user.id);
 
   // One authoritative Workshop queue: any report routed or linked to Workshop
   // receives an idempotent pending bridge record. Fleet/Workshop can later add
@@ -403,7 +406,12 @@ export const getReport = asyncHandler(async (req, res) => {
   const [enriched] = await enrichReportsWithFleetContext([report]);
   const workflowView = await buildReportWorkflow(report, comments, { includeInternal: !(isReporter && !canManage) });
   const complianceReviewEnabled = await getComplianceReviewEnabled();
-  res.json({ success: true, data: { ...enriched, ...workflowView, canManage, complianceReviewEnabled } });
+  // Workshop job cards raised from this case, so SHEQ can test & release from here.
+  const workshopJobs = await prisma.workshopJob.findMany({
+    where: { sourceReportId: report.id }, orderBy: { createdAt: 'desc' },
+    select: { id: true, jobNumber: true, status: true, reworkCount: true, sentToSheqAt: true, releasedAt: true, sheqReturnReason: true, defect: true, description: true, diagnosis: true, safetyCritical: true },
+  }).catch(() => []);
+  res.json({ success: true, data: { ...enriched, ...workflowView, canManage, complianceReviewEnabled, workshopJobs } });
 });
 
 // PATCH /sheq/reports/:id/assign
@@ -481,6 +489,7 @@ export const transitionReport = asyncHandler(async (req, res) => {
   if (to === 'REOPENED') { timeData.closedAt = null; timeData.resolvedAt = null; }
   const updated = await prisma.serviceReport.update({ where: { id: report.id }, data: { status: to, ...timeData } });
   await prisma.serviceReportStatusHistory.create({ data: { reportId: report.id, fromStatus: report.status, toStatus: to, byUserId: req.user.id, reason: req.body.reason || null } });
+  await syncDispatchHold(report.id, req.user.id);
   await logActivity({ userId: req.user.id, action: 'STATUS', entity: 'ServiceReport', entityId: report.id, metadata: { from: report.status, to }, ipAddress: req.ip });
 
   const prettyStatus = String(to || '').replace(/_/g, ' ').toLowerCase();

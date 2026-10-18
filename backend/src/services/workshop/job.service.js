@@ -1,21 +1,38 @@
 // Pure Workshop job-card lifecycle helpers (spec §24/§38). Unit-tested.
 import { Decimal } from 'decimal.js';
 
-// Validated status machine (replaces the old flat "is this a valid status?").
+// One straight Workshop path, no loops:
+//   Reported → Diagnosis → (Waiting for parts ⇄) Under repair → Completed.
+// "Completed" hands the truck to SHEQ for testing. Only SHEQ moves it on:
+// RELEASED (back to Fleet) or back to UNDER_REPAIR on the same job card.
+// REVIEWED / ASSIGNED / AWAITING_APPROVAL / TESTING remain only so older job
+// cards sitting in those statuses can still move forward.
 const NEXT = {
-  REPORTED: ['REVIEWED', 'ASSIGNED'],
-  REVIEWED: ['ASSIGNED', 'DIAGNOSIS'],
-  ASSIGNED: ['DIAGNOSIS'],
-  DIAGNOSIS: ['AWAITING_APPROVAL', 'WAITING_FOR_PARTS', 'UNDER_REPAIR'],
-  AWAITING_APPROVAL: ['WAITING_FOR_PARTS', 'UNDER_REPAIR', 'REVIEWED'],
+  REPORTED: ['DIAGNOSIS', 'UNDER_REPAIR'],
+  REVIEWED: ['DIAGNOSIS', 'UNDER_REPAIR'],
+  ASSIGNED: ['DIAGNOSIS', 'UNDER_REPAIR'],
+  DIAGNOSIS: ['WAITING_FOR_PARTS', 'UNDER_REPAIR'],
+  AWAITING_APPROVAL: ['WAITING_FOR_PARTS', 'UNDER_REPAIR'],
   WAITING_FOR_PARTS: ['UNDER_REPAIR'],
-  UNDER_REPAIR: ['TESTING', 'WAITING_FOR_PARTS'],
+  UNDER_REPAIR: ['WAITING_FOR_PARTS', 'COMPLETED'],
   TESTING: ['COMPLETED', 'UNDER_REPAIR'],
-  COMPLETED: ['RELEASED', 'TESTING'],
+  COMPLETED: [],
   RELEASED: [],
 };
 export function canJobTransition(from, to) {
   return (NEXT[from] || []).includes(to);
+}
+export const nextJobStatuses = (from) => NEXT[from] || [];
+
+// Statuses in which SHEQ can test the truck and decide.
+export const AWAITING_SHEQ_STATUSES = ['COMPLETED', 'TESTING'];
+
+/** Can SHEQ release or send back this job? Returns { ok, reason }. */
+export function sheqDecisionCheck(job, decision, comment) {
+  if (!AWAITING_SHEQ_STATUSES.includes(job.status)) return { ok: false, reason: 'not-awaiting-sheq' };
+  if (!['RELEASE', 'SEND_BACK'].includes(decision)) return { ok: false, reason: 'bad-decision' };
+  if (decision === 'SEND_BACK' && !String(comment || '').trim()) return { ok: false, reason: 'reason-required' };
+  return { ok: true };
 }
 
 // Default cost threshold (TZS) above which a second approver is required.
@@ -48,4 +65,4 @@ export function computeTotals(labourCost, parts = []) {
   return { partsCost: partsTotal.toNumber(), labourCost: labour.toNumber(), totalCost: partsTotal.plus(labour).toNumber() };
 }
 
-export default { canJobTransition, requiresSecondApprover, releaseCheck, computeTotals, SECOND_APPROVER_COST_THRESHOLD };
+export default { canJobTransition, nextJobStatuses, sheqDecisionCheck, requiresSecondApprover, releaseCheck, computeTotals, SECOND_APPROVER_COST_THRESHOLD };

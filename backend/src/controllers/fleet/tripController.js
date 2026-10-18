@@ -14,6 +14,7 @@ import { evaluateTripCompliance } from '../../services/fleet/compliance.service.
 import { buildTripRouteOverview } from '../../services/fleet/tripRouteOverview.service.js';
 import { findLoadingSource, loadCargoImportSources } from '../../services/fleet/cargoImportSource.service.js';
 import { revenueForTrip } from '../../services/fleet/cargoRate.service.js';
+import { assertNoSheqHold } from '../../services/sheq/dispatchHold.service.js';
 import { revenueVariance } from '../../utils/revenue.js';
 
 
@@ -384,6 +385,12 @@ export const updateTrip = asyncHandler(async (req, res) => {
   const routeChanged = 'routeId' in b && (b.routeId || null) !== (trip.routeId || null);
   const updated = await prisma.$transaction(async (tx) => {
     await assertTruckAvailable(tx, { vehicleId: data.vehicleId || trip.vehicleId, excludeTripId: trip.id });
+    // Only resources being newly put on the trip must be free of a SHEQ hold.
+    await assertNoSheqHold(tx, {
+      vehicleId: data.vehicleId && data.vehicleId !== trip.vehicleId ? data.vehicleId : null,
+      trailerId: data.trailerId && data.trailerId !== trip.trailerId ? data.trailerId : null,
+      driverId: data.driverId && data.driverId !== trip.driverId ? data.driverId : null,
+    });
     const row = await tx.trip.update({ where: { id: trip.id }, data });
     if (routeChanged) {
       await tx.tripFuelPoint.deleteMany({ where: { tripId: trip.id } });

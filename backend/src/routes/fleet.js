@@ -18,7 +18,7 @@ import * as messaging from '../controllers/fleet/messagingController.js';
 import * as portio from '../controllers/fleet/importExportController.js';
 import { openapiSpec } from '../controllers/fleet/openapiController.js';
 import * as daily from '../controllers/fleet/dailyUpdateController.js';
-import { getTruckHistory } from '../controllers/fleet/truckHistoryController.js';
+import { getTruckHistory, getMyTruckHistory } from '../controllers/fleet/truckHistoryController.js';
 import { listDriverCargoRecords } from '../controllers/fleet/driverCargoController.js';
 import * as workspace from '../controllers/fleet/driverWorkspaceController.js';
 import * as postTrip from '../controllers/fleet/postTripInspectionController.js';
@@ -83,6 +83,7 @@ router.post('/connected/journey-readiness', ANY('fleet.readiness.view', 'fleet.t
 router.get('/vehicles/:id/readiness', ANY('fleet.readiness.view', 'fleet.vehicle.view', 'fleet.myfleet.view', 'fleet.driver.trip.update'), connected.vehicleReadiness);
 router.get('/vehicles/:id/360', ANY('fleet.vehicle.view', 'fleet.myfleet.view', 'fleet.readiness.view', 'fleet.driver.trip.update'), connected.vehicle360);
 router.get('/vehicles/:id/history', ANY('fleet.myfleet.view', 'fleet.report.view'), getTruckHistory);
+router.get('/me/truck-history', ANY('fleet.driver.trip.update', 'fleet.trip.view'), getMyTruckHistory);
 router.get('/drivers/:id/360', ANY('fleet.driver.view', 'fleet.myfleet.view', 'fleet.driver.trip.update'), connected.driver360);
 router.get('/vehicles/:id/technology', ANY('fleet.technology.view', 'fleet.technology.manage'), connected.listTechnology);
 router.get('/vehicles/:id/technology-catalog', connected.technologyCatalog);
@@ -136,6 +137,13 @@ router.post('/uploads/fine-evidence', ANY('fleet.fine.create', 'fleet.fine.manag
 router.get('/vehicles', P('fleet.vehicle.view'), reg.listVehicles);
 router.get('/truck-history/vehicles', ANY('fleet.myfleet.view', 'fleet.report.view'), reg.listVehicles);
 router.get('/vehicles/:id/maintenance-history', P('fleet.vehicle.view'), maintenanceHistory.getMaintenanceHistory);
+// Full truck report (details, crew, trips, compliance, maintenance, fuel, cost & revenue) as pdf / docx / xlsx.
+// TCs from their own trucks upwards; drivers do not get it.
+router.get('/vehicles/:id/truck-report', ANY('fleet.report.export', 'fleet.report.view', 'fleet.myfleet.view', 'fleet.vehicle.view'), (req, res, next) => {
+  if (req.user?.role === 'DRIVER') return res.status(403).json({ success: false, message: 'Truck reports are for Transport Coordinators and managers' });
+  req.query = { ...req.query, report: 'truck-profile', vehicleId: req.params.id, format: req.query.format || 'pdf' };
+  return fleetReports.exportReport(req, res, next);
+});
 router.get('/vehicles/:id/operational-report.pdf', ANY('fleet.myfleet.view', 'fleet.driver.trip.update', 'fleet.report.view'), myFleet.vehicleOperationalReport);
 router.get('/vehicles/:id/trip-history-report.pdf', ANY('fleet.myfleet.view', 'fleet.driver.trip.update', 'fleet.report.view'), myFleet.vehicleTripHistoryReport);
 router.post('/vehicles/:id/odometer', P('fleet.vehicle.odometer.update'), myFleet.recordOdometer);

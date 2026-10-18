@@ -64,6 +64,41 @@ export async function buildListWorkbook({ title, columns, rows, companyName, bra
   return wb;
 }
 
+/*
+ * Multi-section report as a workbook: a "Summary" sheet with the headline
+ * figures, then one branded sheet per section (same styling as list exports).
+ */
+export async function buildSectionWorkbook({ title, summary = {}, sections = [], companyName, brand, addressLines = [], logoBuffer = null }) {
+  const summaryRows = Object.entries(summary).map(([field, value]) => ({ field, value: String(value) }));
+  const wb = await buildListWorkbook({
+    title: 'Summary', columns: [{ header: 'Item', key: 'field', width: 32 }, { header: title, key: 'value', width: 60 }],
+    rows: summaryRows, companyName, brand, addressLines, logoBuffer,
+  });
+  const used = new Set(['summary']);
+  for (const section of sections) {
+    // Excel sheet names: max 31 chars, no []:*?/\ and unique (case-insensitive).
+    let name = String(section.title || 'Section').replace(/[[\]:*?/\\]/g, ' ').slice(0, 28).trim() || 'Section';
+    let k = 2; const base = name;
+    while (used.has(name.toLowerCase())) name = `${base.slice(0, 25)} ${k++}`;
+    used.add(name.toLowerCase());
+    const one = await buildListWorkbook({ title: name, columns: section.columns, rows: section.rows, companyName, brand, addressLines });
+    const src = one.worksheets[0];
+    const ws = wb.addWorksheet(name, { views: [{ state: 'frozen', ySplit: 3 }], properties: { defaultRowHeight: 18 } });
+    src.columns.forEach((c, i) => { ws.getColumn(i + 1).width = c.width; });
+    src.eachRow({ includeEmpty: true }, (row, r) => {
+      const target = ws.getRow(r);
+      target.height = row.height;
+      row.eachCell({ includeEmpty: true }, (cell, c) => { const t = target.getCell(c); t.value = cell.value; t.style = cell.style; });
+    });
+    const lastCol = ws.getColumn(section.columns.length).letter;
+    ws.mergeCells(`A1:${lastCol}1`); ws.mergeCells(`A2:${lastCol}2`);
+    ws.getCell('A1').value = `${companyName || 'FleetOps'} — ${title} · ${section.title}`;
+    if (section.rows.length) ws.autoFilter = { from: { row: 3, column: 1 }, to: { row: 3, column: section.columns.length } };
+    else ws.getCell('A4').value = 'No records';
+  }
+  return wb;
+}
+
 export async function firstCompanyName() {
   const c = await prisma.company.findFirst({ orderBy: { createdAt: 'asc' }, select: { name: true } });
   return c?.name || 'FleetOps';

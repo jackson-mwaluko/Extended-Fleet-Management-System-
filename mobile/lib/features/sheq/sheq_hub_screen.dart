@@ -15,6 +15,7 @@ import 'sheq_actions_tab.dart';
 import 'sheq_data.dart';
 import 'sheq_lists.dart';
 import 'toolbox_screens.dart';
+import 'workshop_releases_screen.dart';
 import '../compliance/closeout_screens.dart';
 import '../compliance/compliance_home_tab.dart';
 
@@ -71,6 +72,7 @@ class SheqHubScreen extends ConsumerWidget {
           SectionHeader(tr('Oversight')),
           module(tr('Hazards & risk'), tr('Heat map, assessments and JSA approval'), Iconsax.chart_square, Accents.red, const RiskScreen(), alert: c.number('highRiskJsa')),
           module(tr('Driver & truck safety'), tr('Scores, violations and open cases'), Iconsax.truck, Accents.blue, const FleetSafetyScreen()),
+          module(tr('Workshop releases'), tr('Test repaired trucks, release or send back'), Iconsax.shield_tick, Accents.green, const WorkshopReleasesScreen()),
           module(tr('Driver coaching'), tr('Coach, verify and escalate'), Iconsax.teacher, Accents.violet, const CoachingScreen(), alert: c.number('coachingOverdue')),
           module(tr('Environment'), tr('Spills, leaks and clean-up'), Iconsax.tree, Accents.green, const EnvironmentScreen(), alert: m.number('envOpen')),
           module(tr('Quality & NCR'), tr('Nonconformities and complaints'), Iconsax.verify, Accents.amber, const QualityScreen(), alert: m.number('qualityOpen')),

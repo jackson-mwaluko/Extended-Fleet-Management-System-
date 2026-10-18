@@ -1,4 +1,5 @@
 import prisma from '../../config/prisma.js';
+import { syncDispatchHold, setDispatchHold } from '../../services/sheq/dispatchHold.service.js';
 import asyncHandler from '../../utils/asyncHandler.js';
 import ApiError from '../../utils/ApiError.js';
 import { canAccessCompany, accessibleCompanyIds, resolveWriteCompanyId } from '../../utils/companyScope.js';
@@ -52,6 +53,7 @@ export const takeCase = asyncHandler(async (req, res) => {
   const assignmentChanged = report.assignedToId !== req.user.id;
   const updated = await prisma.serviceReport.update({ where: { id: report.id }, data: { assignedToId: req.user.id, managerId: report.managerId || req.user.id, status: nextStatus } });
   if (nextStatus !== report.status) await history(report, nextStatus, req.user.id, 'Case taken from SHEQ desk');
+  await syncDispatchHold(report.id, req.user.id);
   if ((assignmentChanged || nextStatus !== report.status) && report.reporterId && report.reporterId !== req.user.id) {
     const assigneeName = [req.user.firstName, req.user.lastName].filter(Boolean).join(' ') || 'a SHEQ team member';
     await notifyReporter(report, {
@@ -97,6 +99,7 @@ export const respondCase = asyncHandler(async (req, res) => {
   });
 
   if (willTransition) await history(report, effectiveStatus, req.user.id, req.body.reason || `SHEQ desk response: ${type}`);
+  if (willTransition) await syncDispatchHold(report.id, req.user.id);
   if (report.reporterId && report.reporterId !== req.user.id) {
     if (willTransition) {
       const prettyStatus = String(effectiveStatus).replace(/_/g, ' ').toLowerCase();
@@ -126,6 +129,8 @@ export const escalateCase = asyncHandler(async (req, res) => {
     return updated;
   });
 
+  // Escalating to SERIOUS/CRITICAL puts the truck on hold.
+  await syncDispatchHold(report.id, req.user.id);
   const recipients = await prisma.user.findMany({ where: { companyId: report.companyId, isActive: true, role: { in: ['SHEQ_MANAGER', 'GENERAL_MANAGER', 'GCEO', 'SUPER_ADMIN'] } }, select: { id: true } }).catch(() => []);
   await Promise.all(recipients.map((u) => notify({ userId: u.id, type: 'SHEQ', title: `Escalated ${report.reportNumber}`, message: reason.slice(0, 180), link: `/sheq/cases/${report.id}`, email: severity === 'CRITICAL' }).catch(() => {})));
   await logActivity({ userId: req.user.id, action: 'SHEQ_ESCALATE', entity: 'ServiceReport', entityId: report.id, metadata: { level: result.escalationLevel, severity }, ipAddress: req.ip });
@@ -250,3 +255,21 @@ export const completeToolboxTalk = asyncHandler(async (req, res) => {
 });
 
 export default { takeCase, respondCase, escalateCase, listActions, listInspectionSchedules, createInspectionSchedule, runInspectionSchedules, listToolboxTalks, getToolboxTalk, createToolboxTalk, addToolboxAttendance, completeToolboxTalk };
+
+// POST /sheq/reports/:id/dispatch-hold { hold, reason, includeTrailer, includeDriver }
+// SHEQ decides on any case whether its truck (and crew) may take new trips.
+export const setCaseDispatchHold = asyncHandler(async (req, res) => {
+  const report = await loadReport(req.params.id, req.user);
+  const hold = req.body.hold === true || req.body.hold === 'true';
+  const updated = await setDispatchHold(report.id, {
+    hold, reason: req.body.reason, includeTrailer: req.body.includeTrailer !== false, includeDriver: !!req.body.includeDriver,
+  }, req.user);
+  const reason = String(req.body.reason || '').trim();
+  await prisma.serviceReportComment.create({ data: {
+    reportId: report.id, authorId: req.user.id, isInternal: true,
+    body: hold ? `Truck blocked from new trips: ${reason}` : `Truck released for new trips: ${reason}`,
+  } }).catch(() => {});
+  await logActivity({ userId: req.user.id, action: hold ? 'SHEQ_DISPATCH_HOLD' : 'SHEQ_DISPATCH_RELEASE', entity: 'ServiceReport', entityId: report.id, metadata: { reason, vehicleId: updated.heldVehicleId, trailerId: updated.heldTrailerId, driverId: updated.heldDriverId }, ipAddress: req.ip });
+  res.json({ success: true, data: updated });
+});
+

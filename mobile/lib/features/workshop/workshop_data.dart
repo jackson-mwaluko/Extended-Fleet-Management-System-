@@ -26,16 +26,18 @@ final workshopInboxCountProvider = Provider.autoDispose<int>((ref) =>
 
 /// Job card lifecycle (services/workshop/job.service.js). First entry is the
 /// usual next step; RELEASED goes through the release endpoint instead.
+/// Workshop path only. "Completed" hands the truck to SHEQ for testing;
+/// SHEQ releases it to Fleet or sends the same job card back.
 const jobNext = <String, List<String>>{
-  'REPORTED': ['REVIEWED'],
-  'REVIEWED': ['DIAGNOSIS'],
-  'ASSIGNED': ['DIAGNOSIS'],
-  'DIAGNOSIS': ['UNDER_REPAIR', 'WAITING_FOR_PARTS', 'AWAITING_APPROVAL'],
-  'AWAITING_APPROVAL': ['UNDER_REPAIR', 'WAITING_FOR_PARTS', 'REVIEWED'],
+  'REPORTED': ['DIAGNOSIS', 'UNDER_REPAIR'],
+  'REVIEWED': ['DIAGNOSIS', 'UNDER_REPAIR'],
+  'ASSIGNED': ['DIAGNOSIS', 'UNDER_REPAIR'],
+  'DIAGNOSIS': ['UNDER_REPAIR', 'WAITING_FOR_PARTS'],
+  'AWAITING_APPROVAL': ['UNDER_REPAIR', 'WAITING_FOR_PARTS'],
   'WAITING_FOR_PARTS': ['UNDER_REPAIR'],
-  'UNDER_REPAIR': ['TESTING', 'WAITING_FOR_PARTS'],
+  'UNDER_REPAIR': ['COMPLETED', 'WAITING_FOR_PARTS'],
   'TESTING': ['COMPLETED', 'UNDER_REPAIR'],
-  'COMPLETED': ['RELEASED', 'TESTING'],
 };
+const awaitingSheqStatuses = {'COMPLETED', 'TESTING'};
 
-const jobStages = ['REPORTED', 'REVIEWED', 'DIAGNOSIS', 'AWAITING_APPROVAL', 'WAITING_FOR_PARTS', 'UNDER_REPAIR', 'TESTING', 'COMPLETED'];
+const jobStages = ['REPORTED', 'DIAGNOSIS', 'WAITING_FOR_PARTS', 'UNDER_REPAIR', 'COMPLETED', 'RELEASED'];

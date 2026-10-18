@@ -29,6 +29,13 @@ class DriverHome {
   Json? get coordinator => workspace.obj('coordinator');
   Json? get readiness => rich.obj('readiness');
   Json? get activeRestriction => workspace.obj('activeRestriction');
+  /// SHEQ case holding the driver's truck from new trips, if any.
+  Json? get truckSheqHold {
+    for (final h in workspace.list('sheqHolds')) {
+      if (h.str('heldVehicleId') != null) return h;
+    }
+    return null;
+  }
   Json? get currentLocation => rich.obj('currentLocation');
   Json get fuel => trip?.obj('fuel') ?? workspace.obj('fuel') ?? const {};
   List<Json> get tripHistory => rich.list('tripHistory');

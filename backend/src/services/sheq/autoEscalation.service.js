@@ -1,4 +1,5 @@
 import prisma from '../../config/prisma.js';
+import { syncDispatchHold } from './dispatchHold.service.js';
 import { nextReportNumber, slaTargets } from './report.service.js';
 import { notify } from '../notification.service.js';
 import { buildSheqFleetAlertText } from './alertText.service.js';
@@ -34,6 +35,7 @@ async function createOnce({ sourceType, sourceId, data, rules = DEFAULT_RULES })
   const { slaAckBy, slaResolveBy } = slaTargets(data.severity || 'SERIOUS');
   const report = await prisma.serviceReport.create({ data: { ...data, reportNumber: await nextReportNumber(), status: 'SUBMITTED', urgency: data.severity === 'CRITICAL' ? 'CRITICAL' : 'HIGH', relatedIncidentType: sourceType, relatedIncidentId: sourceId, sheqLinked: true, sheqLinkedAt: new Date(), sheqLinkReason: `Automatic Fleet escalation: ${sourceType}`, slaAckBy, slaResolveBy } });
   await prisma.serviceReportStatusHistory.create({ data: { reportId: report.id, toStatus: 'SUBMITTED', reason: `Automatically escalated from ${sourceType}` } });
+  await syncDispatchHold(report.id, null);
   await notifySheq(report, rules);
   return { report, created: true };
 }
