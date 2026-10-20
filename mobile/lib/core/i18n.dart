@@ -91,6 +91,7 @@ final trProvider = Provider<Tr>(
 );
 
 const _mobileSw = <String, String>{
+  'Update now': 'Rekebisha',
   'Phone location unavailable. Enter a landmark or tap to retry.':
       'Mahali pa simu hapapatikani. Weka alama ya eneo au gusa ujaribu tena.',
   'Phone location added. You can edit it or enter a landmark.':
@@ -986,6 +987,14 @@ const _fieldSw = <String, String>{
   'Notes & reminders': 'Kumbukumbu na vikumbusho',
   'Revenue currency': 'Sarafu ya mapato',
   'Truck report': 'Ripoti ya lori',
+  'My trips': 'Safari zangu',
+  'My truck': 'Lori langu',
+  'MY TRUCK': 'LORI LANGU',
+  '1 thing needs you': 'Jambo 1 linakuhitaji',
+  'things need you': 'mambo yanakuhitaji',
+  'Tap to see what blocks your next trip': 'Gusa kuona kinachozuia safari yako ijayo',
+  'DO NOW': 'FANYA SASA',
+  'Your Transport Coordinator': 'Mratibu wako wa Usafiri',
   'Truck & workshop': 'Lori na karakana',
   'Blocked from new trips': 'Limezuiwa safari mpya',
   'trailer': 'trela',

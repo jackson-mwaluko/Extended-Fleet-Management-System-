@@ -666,7 +666,14 @@ export const listDrivers = asyncHandler(async (req, res) => {
   const visibleRows = req.user.role === 'TRANSPORT_COORDINATOR'
     ? rows.filter((driver) => !driver.assignedVehicleId || !coordinatorOutgoingVehicleIds.has(driver.assignedVehicleId))
     : rows;
-  res.json({ success: true, data: await decorateDriverList(visibleRows) });
+  const decorated = await decorateDriverList(visibleRows);
+  // Hooked trailer per driver (via their truck), so the list can be searched by trailer too.
+  const vehicleIds = [...new Set(visibleRows.map((d) => d.assignedVehicleId).filter(Boolean))];
+  const trailers = vehicleIds.length ? await prisma.trailer.findMany({
+    where: { assignedVehicleId: { in: vehicleIds }, deletedAt: null }, select: { id: true, registrationNumber: true, assignedVehicleId: true },
+  }) : [];
+  const trailerByVehicle = new Map(trailers.map((t) => [t.assignedVehicleId, { id: t.id, registrationNumber: t.registrationNumber }]));
+  res.json({ success: true, data: decorated.map((d) => ({ ...d, hookedTrailer: trailerByVehicle.get(d.assignedVehicleId) || null })) });
 });
 
 export const getDriver = asyncHandler(async (req, res) => {

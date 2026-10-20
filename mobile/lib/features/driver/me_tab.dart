@@ -16,7 +16,6 @@ import '../common/notes_screen.dart';
 import '../common/profile_widgets.dart';
 import '../common/sync_status.dart';
 import '../compliance/my_compliance_screen.dart';
-import '../ops/tc_extras.dart';
 import '../../core/theme.dart';
 
 class DriverMeTab extends ConsumerWidget {
@@ -86,15 +85,6 @@ class DriverMeTab extends ConsumerWidget {
         ),
         const SizedBox(height: 12),
         TileCard(
-          icon: Iconsax.truck_time,
-          iconColor: Accents.blue,
-          title: tr('My truck history'),
-          subtitle: tr('Trips, fuel and maintenance since you took over the truck'),
-          trailing: const Icon(Iconsax.arrow_right_3, size: 18),
-          onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const TruckHistoryScreen.myTruck())),
-        ),
-        const SizedBox(height: 12),
-        TileCard(
           icon: Iconsax.note_2,
           iconColor: Colors.orange.shade700,
           title: tr('Notes & reminders'),
@@ -148,20 +138,20 @@ class DriverMeTab extends ConsumerWidget {
 
   Future<void> _editProfile(BuildContext context, WidgetRef ref, Json driver) async {
     final tr = ref.read(trProvider);
-    final saved = await showActionSheet<bool>(context, title: tr('Update my Fleet details'), builder: (_) => _ProfileForm(driver: driver));
+    final saved = await showActionSheet<bool>(context, title: tr('Update my Fleet details'), builder: (_) => DriverProfileForm(driver: driver));
     if (saved == true) ref.invalidate(driverHomeProvider);
   }
 }
 
-class _ProfileForm extends ConsumerStatefulWidget {
-  const _ProfileForm({required this.driver});
+class DriverProfileForm extends ConsumerStatefulWidget {
+  const DriverProfileForm({required this.driver});
   final Json driver;
 
   @override
-  ConsumerState<_ProfileForm> createState() => _ProfileFormState();
+  ConsumerState<DriverProfileForm> createState() => _DriverProfileFormState();
 }
 
-class _ProfileFormState extends ConsumerState<_ProfileForm> with SheetSubmit {
+class _DriverProfileFormState extends ConsumerState<DriverProfileForm> with SheetSubmit {
   late final _name = TextEditingController(text: widget.driver.str('displayName') ?? widget.driver.str('operationalName'));
   late final _phone = TextEditingController(text: widget.driver.str('phone') ?? widget.driver.str('operationalPhone'));
   late final _licence = TextEditingController(text: widget.driver.str('licenceNumber'));

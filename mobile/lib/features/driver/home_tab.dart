@@ -14,6 +14,7 @@ import '../chat/chat_data.dart';
 import '../chat/chat_screen.dart';
 import '../common/sync_status.dart';
 import 'driver_data.dart';
+import 'me_tab.dart';
 import 'forms/claims_forms.dart';
 import 'forms/delay_form.dart';
 import 'forms/fuel_form.dart';
@@ -90,9 +91,11 @@ class _HomeBody extends ConsumerWidget {
       );
     }
 
+    final alerts = _alerts(context, ref, tr);
     final sections = <Widget>[
       _TruckHeader(home: home),
       gap,
+      if (alerts.isNotEmpty) ...[_AttentionStrip(alerts: alerts), gap],
       if (home.pendingInspection != null &&
           !ref
               .watch(syncProvider)
@@ -105,15 +108,8 @@ class _HomeBody extends ConsumerWidget {
         _InspectionRequiredCard(inspection: home.pendingInspection!),
         gap,
       ],
-      ..._alerts(context, ref, tr).expand((w) => [w, gap]),
       if (trip == null)
-        SectionCard(
-          child: EmptyView(
-            title: tr('No active trip'),
-            subtitle: tr('Your next assigned trip will appear here.'),
-            icon: Iconsax.routing,
-          ),
-        )
+        const _NoTripCard()
       else if (trip.str('status') == 'OFFERED_TO_DRIVER')
         _OfferCard(trip: trip)
       else ...[
@@ -121,7 +117,7 @@ class _HomeBody extends ConsumerWidget {
         gap,
         if (!home.driverBlocked) _JourneyCard(trip: trip),
       ],
-      gap,
+      SectionHeader(tr('Quick actions')),
       _QuickActions(home: home),
       if (trip != null) ...[gap, _FuelCard(home: home)],
       if (home.coordinator != null) ...[
@@ -175,6 +171,12 @@ class _HomeBody extends ConsumerWidget {
           tone: readiness.flag('eligible')
               ? AlertTone.warning
               : AlertTone.error,
+          action: _needsLicenceUpdate(home.driver)
+              ? TextButton(
+                  onPressed: () => _editDriverDetails(context, ref),
+                  child: Text(tr('Update now')),
+                )
+              : null,
           message:
               '${tr('Operational readiness')}: ${readiness.number('score')?.round() ?? '—'}/100${reason != null ? ' · $reason' : ''}',
         ),
@@ -213,6 +215,26 @@ class _HomeBody extends ConsumerWidget {
     }
     return out;
   }
+
+  bool _needsLicenceUpdate(Json? driver) {
+    if (driver == null) return false;
+    final number = driver.str('licenceNumber')?.trim();
+    final expiry = driver.date('licenceExpiry');
+    return number == null || number.isEmpty || expiry == null ||
+        !expiry.isAfter(DateTime.now());
+  }
+
+  Future<void> _editDriverDetails(BuildContext context, WidgetRef ref) async {
+    final driver = home.driver;
+    if (driver == null) return;
+    final tr = ref.read(trProvider);
+    final saved = await showActionSheet<bool>(
+      context,
+      title: tr('Update my Fleet details'),
+      builder: (_) => DriverProfileForm(driver: driver),
+    );
+    if (saved == true) ref.invalidate(driverHomeProvider);
+  }
 }
 
 class _TruckHeader extends ConsumerWidget {
@@ -223,90 +245,171 @@ class _TruckHeader extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final tr = ref.watch(trProvider);
     final v = home.vehicle!;
+    final trip = home.trip;
     final fuel = home.fuel;
     final imageUrl = v.str('imageUrl');
-    final makeModel = [
-      v.str('make'),
-      v.str('model'),
-    ].whereType<String>().join(' ');
-    final chip = TextStyle(
-      color: Colors.white.withValues(alpha: .95),
-      fontWeight: FontWeight.w700,
-      fontSize: 12.5,
-    );
+    final makeModel = [v.str('make'), v.str('model')].whereType<String>().join(' ');
+    // Bento spotlight in the card colour picked in Settings → Colours. A truck
+    // photo keeps a dark overlay, so its text stays white with an accent number.
+    final brand = BrandColors.of(context);
+    final onCard = imageUrl != null ? Colors.white : brand.onCard;
+    final number = imageUrl != null ? brand.accent : brand.cardNumber;
+    final score = home.readiness?.number('score')?.round();
+    final tripStatus = trip == null ? tr('No active trip') : tr.code(trip.str('status'));
 
     Widget stat(IconData icon, String text) => Container(
-      padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
-      decoration: BoxDecoration(
-        color: Colors.white.withValues(alpha: .16),
-        borderRadius: BorderRadius.circular(9),
-      ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Icon(icon, size: 15, color: Colors.white70),
-          const SizedBox(width: 5),
-          Text(text, style: chip),
-        ],
-      ),
-    );
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+          decoration: BoxDecoration(color: onCard.withValues(alpha: .1), borderRadius: BorderRadius.circular(999)),
+          child: Row(mainAxisSize: MainAxisSize.min, children: [
+            Icon(icon, size: 15, color: onCard.withValues(alpha: .75)),
+            const SizedBox(width: 6),
+            Text(text, style: TextStyle(color: onCard, fontWeight: FontWeight.w700, fontSize: 12.5)),
+          ]),
+        );
 
     return Container(
       clipBehavior: Clip.antiAlias,
       decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(20),
-        gradient: BrandColors.of(context).gradient,
+        borderRadius: BorderRadius.circular(28),
+        color: brand.card,
         image: imageUrl != null
-            ? DecorationImage(
-                image: NetworkImage(imageUrl),
-                fit: BoxFit.cover,
-                colorFilter: ColorFilter.mode(
-                  Colors.black.withValues(alpha: .55),
-                  BlendMode.darken,
-                ),
-              )
+            ? DecorationImage(image: NetworkImage(imageUrl), fit: BoxFit.cover, colorFilter: ColorFilter.mode(Colors.black.withValues(alpha: .55), BlendMode.darken))
             : null,
       ),
-      padding: const EdgeInsets.all(18),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(
-            v.str('registrationNumber') ?? '—',
-            style: const TextStyle(
-              color: Colors.white,
-              fontSize: 28,
-              fontWeight: FontWeight.w900,
-              letterSpacing: .5,
+      padding: const EdgeInsets.fromLTRB(18, 16, 18, 18),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Row(children: [
+          Text(tr('MY TRUCK'), style: TextStyle(color: onCard.withValues(alpha: .6), fontWeight: FontWeight.w800, fontSize: 11.5, letterSpacing: 1.2)),
+          const Spacer(),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+            decoration: BoxDecoration(
+              color: trip == null ? onCard.withValues(alpha: .1) : brand.accent,
+              borderRadius: BorderRadius.circular(999),
+            ),
+            child: Text(tripStatus,
+                style: TextStyle(color: trip == null ? onCard : AppTheme.ink, fontWeight: FontWeight.w800, fontSize: 11.5)),
+          ),
+        ]),
+        const SizedBox(height: 12),
+        Row(children: [
+          PlateChip(v.str('registrationNumber') ?? '—'),
+          if (home.trailer?.str('registrationNumber') != null) ...[
+            Padding(padding: const EdgeInsets.symmetric(horizontal: 6), child: Icon(Iconsax.link_21, size: 18, color: onCard.withValues(alpha: .6))),
+            PlateChip(home.trailer!.str('registrationNumber')!),
+          ],
+          const SizedBox(width: 12),
+          Expanded(
+            child: Text(
+              makeModel.isEmpty ? tr('Fleet vehicle') : makeModel,
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(color: onCard.withValues(alpha: .75), fontWeight: FontWeight.w600),
             ),
           ),
-          const SizedBox(height: 2),
-          Text(
-            '${makeModel.isEmpty ? tr('Fleet vehicle') : makeModel} · ${tr('Trailer')} ${home.trailer?.str('registrationNumber') ?? tr('not hooked')}',
-            style: TextStyle(color: Colors.white.withValues(alpha: .85)),
+        ]),
+        const SizedBox(height: 16),
+        Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
+          Text(score?.toString() ?? '—', style: headingStyle(46, color: number, height: .95, letterSpacing: -2)),
+          const SizedBox(width: 8),
+          Padding(
+            padding: const EdgeInsets.only(bottom: 6),
+            child: Text('/100 ${tr('Readiness').toLowerCase()}', style: TextStyle(color: onCard.withValues(alpha: .7), fontWeight: FontWeight.w700)),
           ),
-          const SizedBox(height: 14),
-          Wrap(
-            spacing: 8,
-            runSpacing: 8,
-            children: [
-              stat(
-                Iconsax.speedometer,
-                '${fmtNum(v.number('currentOdometer'))} km',
-              ),
-              stat(
-                Iconsax.shield_tick,
-                '${tr('Readiness')} ${home.readiness?.number('score')?.round() ?? '—'}/100',
-              ),
-              if (home.trip != null)
-                stat(
-                  Iconsax.gas_station,
-                  '${fmtNum(fuel.number('issuedLitres'), decimals: 0)}/${fmtNum(fuel.number('allocatedLitres'), decimals: 0)} L',
-                ),
-            ],
+        ]),
+        const SizedBox(height: 10),
+        ClipRRect(
+          borderRadius: BorderRadius.circular(99),
+          child: LinearProgressIndicator(
+            value: ((score ?? 0) / 100).clamp(0, 1).toDouble(),
+            minHeight: 8,
+            color: number,
+            backgroundColor: onCard.withValues(alpha: .12),
           ),
-        ],
+        ),
+        const SizedBox(height: 14),
+        Wrap(spacing: 8, runSpacing: 8, children: [
+          stat(Iconsax.speedometer, '${fmtNum(v.number('currentOdometer'))} km'),
+          if (trip != null)
+            stat(Iconsax.gas_station, '${fmtNum(fuel.number('issuedLitres'), decimals: 0)}/${fmtNum(fuel.number('allocatedLitres'), decimals: 0)} L'),
+        ]),
+      ]),
+    );
+  }
+}
+
+/// All warnings collapsed into one tappable strip; the sheet lists each one.
+class _AttentionStrip extends ConsumerWidget {
+  const _AttentionStrip({required this.alerts});
+  final List<Widget> alerts;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final tr = ref.watch(trProvider);
+    final scheme = Theme.of(context).colorScheme;
+    final title = alerts.length == 1 ? tr('1 thing needs you') : '${alerts.length} ${tr('things need you')}';
+    return Material(
+      color: scheme.errorContainer,
+      borderRadius: BorderRadius.circular(20),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(20),
+        onTap: () => showActionSheet<void>(
+          context,
+          title: title,
+          builder: (_) => Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            for (final a in alerts) Padding(padding: const EdgeInsets.only(bottom: 10), child: a),
+          ]),
+        ),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+          child: Row(children: [
+            Container(
+              width: 34,
+              height: 34,
+              decoration: BoxDecoration(color: scheme.error, shape: BoxShape.circle),
+              child: Icon(Iconsax.danger, size: 18, color: scheme.onError),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Text(title, style: TextStyle(fontWeight: FontWeight.w800, color: scheme.onErrorContainer)),
+                Text(tr('Tap to see what blocks your next trip'), style: TextStyle(fontSize: 12.5, color: scheme.onErrorContainer.withValues(alpha: .8))),
+              ]),
+            ),
+            Icon(Iconsax.arrow_right_3, size: 18, color: scheme.onErrorContainer),
+          ]),
+        ),
       ),
+    );
+  }
+}
+
+class _NoTripCard extends ConsumerWidget {
+  const _NoTripCard();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final tr = ref.watch(trProvider);
+    final scheme = Theme.of(context).colorScheme;
+    return Container(
+      padding: const EdgeInsets.all(16),
+      decoration: cardDecoration(context),
+      child: Row(children: [
+        Container(
+          width: 46,
+          height: 46,
+          decoration: BoxDecoration(color: scheme.onSurface.withValues(alpha: .06), borderRadius: BorderRadius.circular(16)),
+          child: Icon(Iconsax.routing, color: scheme.onSurfaceVariant),
+        ),
+        const SizedBox(width: 14),
+        Expanded(
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text(tr('No active trip'), style: headingStyle(15, color: scheme.onSurface)),
+            const SizedBox(height: 2),
+            Text(tr('Your next assigned trip will appear here.'), style: TextStyle(color: scheme.onSurfaceVariant, fontSize: 13)),
+          ]),
+        ),
+      ]),
     );
   }
 }
@@ -319,31 +422,31 @@ class _InspectionRequiredCard extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final tr = ref.watch(trProvider);
     final scheme = Theme.of(context).colorScheme;
-    return SectionCard(
-      color: scheme.errorContainer,
-      title: tr('Truck condition check required'),
-      icon: Iconsax.clipboard_close,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Text(
-            tr(
-              'This truck stays in Inspection Pending and cannot be dispatched until you complete this checklist.',
-            ),
-          ),
-          const SizedBox(height: 12),
-          FilledButton.icon(
-            onPressed: () => Navigator.of(context).push(
-              MaterialPageRoute(
-                builder: (_) =>
-                    PostTripInspectionScreen(inspection: inspection),
-              ),
-            ),
-            icon: const Icon(Iconsax.task_square),
-            label: Text(tr('Start check')),
-          ),
-        ],
-      ),
+    final brand = BrandColors.of(context);
+    return Container(
+      padding: const EdgeInsets.all(16),
+      decoration: cardDecoration(context, borderColor: scheme.error.withValues(alpha: .35)),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        Text(tr('DO NOW'), style: TextStyle(color: scheme.error, fontWeight: FontWeight.w800, fontSize: 11.5, letterSpacing: 1.2)),
+        const SizedBox(height: 6),
+        Row(children: [
+          Icon(Iconsax.clipboard_close, color: scheme.error),
+          const SizedBox(width: 10),
+          Expanded(child: Text(tr('Truck condition check required'), style: headingStyle(16, color: scheme.onSurface))),
+        ]),
+        const SizedBox(height: 6),
+        Text(
+          tr('This truck stays in Inspection Pending and cannot be dispatched until you complete this checklist.'),
+          style: TextStyle(color: scheme.onSurfaceVariant, fontSize: 13.5),
+        ),
+        const SizedBox(height: 12),
+        FilledButton.icon(
+          style: FilledButton.styleFrom(backgroundColor: brand.accent, foregroundColor: AppTheme.ink, minimumSize: const Size.fromHeight(48)),
+          onPressed: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => PostTripInspectionScreen(inspection: inspection))),
+          icon: const Icon(Iconsax.task_square),
+          label: Text(tr('Start check')),
+        ),
+      ]),
     );
   }
 }
@@ -842,53 +945,43 @@ class _QuickActions extends ConsumerWidget {
         blocked ? null : () => openWorkshopForm(context, ref, home),
       ),
     ];
-    return SectionCard(
-      title: tr('Quick actions'),
-      child: GridView.count(
-        crossAxisCount: 2,
-        shrinkWrap: true,
-        physics: const NeverScrollableScrollPhysics(),
-        mainAxisSpacing: 10,
-        crossAxisSpacing: 10,
-        childAspectRatio: 2.2,
-        children: [
-          for (final (icon, label, color, onTap) in actions)
-            Material(
-              color: (color ?? scheme.primary).withValues(
-                alpha: onTap == null ? .04 : .09,
-              ),
-              borderRadius: BorderRadius.circular(14),
-              child: InkWell(
-                onTap: onTap,
-                borderRadius: BorderRadius.circular(14),
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 12),
-                  child: Row(
-                    children: [
-                      Icon(
-                        icon,
-                        color: onTap == null
-                            ? scheme.outline
-                            : (color ?? scheme.primary),
+    // Bento tiles: icon in a tinted circle, label underneath; unavailable actions fade out.
+    return GridView.count(
+      crossAxisCount: 2,
+      shrinkWrap: true,
+      padding: EdgeInsets.zero,
+      physics: const NeverScrollableScrollPhysics(),
+      mainAxisSpacing: 10,
+      crossAxisSpacing: 10,
+      childAspectRatio: 1.55,
+      children: [
+        for (final (icon, label, color, onTap) in actions)
+          Opacity(
+            opacity: onTap == null ? .45 : 1,
+            child: Container(
+              decoration: cardDecoration(context, radius: 22),
+              child: Material(
+                color: Colors.transparent,
+                child: InkWell(
+                  onTap: onTap,
+                  borderRadius: BorderRadius.circular(22),
+                  child: Padding(
+                    padding: const EdgeInsets.all(14),
+                    child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
+                      Container(
+                        width: 38,
+                        height: 38,
+                        decoration: BoxDecoration(color: (color ?? scheme.onSurface).withValues(alpha: .1), shape: BoxShape.circle),
+                        child: Icon(icon, size: 20, color: color ?? scheme.onSurface),
                       ),
-                      const SizedBox(width: 10),
-                      Expanded(
-                        child: Text(
-                          label,
-                          maxLines: 2,
-                          style: TextStyle(
-                            fontWeight: FontWeight.w700,
-                            color: onTap == null ? scheme.outline : null,
-                          ),
-                        ),
-                      ),
-                    ],
+                      Text(label, maxLines: 2, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 13.5, height: 1.15)),
+                    ]),
                   ),
                 ),
               ),
             ),
-        ],
-      ),
+          ),
+      ],
     );
   }
 }
@@ -974,13 +1067,14 @@ class _CoordinatorCard extends ConsumerWidget {
       coordinator.str('firstName'),
       coordinator.str('lastName'),
     ].whereType<String>().join(' ');
-    return SectionCard(
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+      decoration: cardDecoration(context),
       child: ListTile(
         contentPadding: EdgeInsets.zero,
-        leading: const CircleAvatar(child: Icon(Iconsax.headphone)),
+        leading: CircleAvatar(backgroundColor: BrandColors.of(context).accent, foregroundColor: AppTheme.ink, child: const Icon(Iconsax.headphone)),
         title: Text(name, style: const TextStyle(fontWeight: FontWeight.w800)),
-        subtitle: Text(tr('Coordinator')),
+        subtitle: Text(tr('Your Transport Coordinator')),
         trailing: ContactButtons(
           name: name,
           phone: phone,

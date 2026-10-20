@@ -141,11 +141,18 @@ class AlertStrip extends StatelessWidget {
         borderRadius: BorderRadius.circular(14),
         border: Border.all(color: color.withValues(alpha: .35)),
       ),
-      child: Row(children: [
-        Icon(icon ?? _iconFor(tone), color: color, size: 22),
+      child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Padding(
+          padding: const EdgeInsets.only(top: 2),
+          child: Icon(icon ?? _iconFor(tone), color: color, size: 22),
+        ),
         const SizedBox(width: 10),
-        Expanded(child: Text(message, style: TextStyle(fontWeight: FontWeight.w600, color: scheme.onSurface, fontSize: 13.5))),
-        ?action,
+        Expanded(
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text(message, style: TextStyle(fontWeight: FontWeight.w600, color: scheme.onSurface, fontSize: 13.5)),
+            if (action != null) Align(alignment: Alignment.centerRight, child: action!),
+          ]),
+        ),
       ]),
     );
   }

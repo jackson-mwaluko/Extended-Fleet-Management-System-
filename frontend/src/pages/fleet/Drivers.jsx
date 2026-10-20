@@ -2,11 +2,13 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   Alert, Box, Button, Card, Chip, Dialog, DialogActions, DialogContent, DialogTitle,
-  Divider, Grid, IconButton, MenuItem, Stack, TextField, Tooltip, Typography,
+  Divider, Grid, IconButton, InputAdornment, MenuItem, Stack, TextField, Tooltip, Typography,
 } from '@mui/material';
 import { DataGrid } from '@mui/x-data-grid';
 import { alpha } from '@mui/material/styles';
 import AddIcon from '@mui/icons-material/Add';
+import SearchIcon from '@mui/icons-material/Search';
+import ClearIcon from '@mui/icons-material/Clear';
 import ManageAccountsIcon from '@mui/icons-material/ManageAccountsOutlined';
 import LockResetIcon from '@mui/icons-material/LockResetOutlined';
 import PersonAddIcon from '@mui/icons-material/PersonAddAlt1Outlined';
@@ -52,6 +54,8 @@ export default function Drivers() {
   const [credentials, setCredentials] = useState(null);
   const [saving, setSaving] = useState(false);
   const [assignmentCheck, setAssignmentCheck] = useState(null);
+  const [search, setSearch] = useState('');
+  const [searchBy, setSearchBy] = useState('ALL');
   const canManageStatus = STATUS_MANAGERS.includes(user?.role);
 
   const summary = useMemo(() => {
@@ -60,6 +64,24 @@ export default function Drivers() {
     const restricted = rows.filter((r) => RESTRICTED_STATUSES.includes(r.opStatus)).length;
     return { total: rows.length, available, onTrip, restricted };
   }, [rows]);
+
+  // Search by truck, hooked trailer, driver name or Transport Coordinator.
+  const filteredRows = useMemo(() => {
+    const q = search.trim().toLowerCase().replace(/\s+/g, '');
+    if (!q) return rows;
+    const norm = (v) => String(v || '').toLowerCase().replace(/\s+/g, '');
+    const fields = (r) => ({
+      TRUCK: [r.assignedVehicle?.registrationNumber],
+      TRAILER: [r.hookedTrailer?.registrationNumber],
+      DRIVER: [r.displayName, r.externalName, r.operationalName, r.employee?.employeeNo, r.licenceNumber, r.employee?.user?.username],
+      TC: [r.coordinator && `${r.coordinator.firstName} ${r.coordinator.lastName}`, r.coordinator?.employeeNo],
+    });
+    return rows.filter((r) => {
+      const f = fields(r);
+      const values = searchBy === 'ALL' ? Object.values(f).flat() : f[searchBy];
+      return values.some((v) => norm(v).includes(q));
+    });
+  }, [rows, search, searchBy]);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -227,6 +249,7 @@ export default function Drivers() {
       </Box>,
     },
     { field: 'truck', headerName: 'Truck', width: 110, valueGetter: (_v, r) => r.assignedVehicle?.registrationNumber || '—' },
+    { field: 'trailer', headerName: 'Trailer', width: 110, valueGetter: (_v, r) => r.hookedTrailer?.registrationNumber || '—' },
     { field: 'coordinator', headerName: 'Coordinator', width: 150, valueGetter: (_v, r) => r.coordinator ? `${r.coordinator.firstName} ${r.coordinator.lastName}` : '—' },
     {
       field: 'opStatus', headerName: 'Status', width: 130,
@@ -272,8 +295,26 @@ export default function Drivers() {
       <Stat icon={BlockIcon} label="Restricted" value={summary.restricted} tone={summary.restricted ? 'warning' : 'info'} />
     </Box>
 
+    <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap" useFlexGap sx={{ mb: 1.5 }}>
+      <TextField
+        size="small" value={search} onChange={(e) => setSearch(e.target.value)}
+        placeholder={{ ALL: 'Search truck, trailer, driver or TC…', TRUCK: 'Truck registration…', TRAILER: 'Trailer registration…', DRIVER: 'Driver name, licence or employee no…', TC: 'Transport Coordinator name…' }[searchBy]}
+        InputProps={{ startAdornment: <InputAdornment position="start"><SearchIcon fontSize="small" /></InputAdornment>,
+          endAdornment: search ? <InputAdornment position="end"><IconButton size="small" onClick={() => setSearch('')}><ClearIcon fontSize="small" /></IconButton></InputAdornment> : null }}
+        sx={{ flex: '1 1 320px', minWidth: 240, '& .MuiOutlinedInput-root': { borderRadius: 999, bgcolor: 'background.paper' } }}
+      />
+      <TextField select size="small" label="Search by" value={searchBy} onChange={(e) => setSearchBy(e.target.value)} sx={{ minWidth: 150, '& .MuiOutlinedInput-root': { borderRadius: 999, bgcolor: 'background.paper' } }}>
+        <MenuItem value="ALL">Everything</MenuItem>
+        <MenuItem value="TRUCK">Truck</MenuItem>
+        <MenuItem value="TRAILER">Trailer</MenuItem>
+        <MenuItem value="DRIVER">Driver</MenuItem>
+        <MenuItem value="TC">Transport Coordinator</MenuItem>
+      </TextField>
+      {search && <Typography variant="body2" color="text.secondary">{filteredRows.length} of {rows.length} drivers</Typography>}
+    </Stack>
+
     <Glass sx={{ height: 650, overflow: 'hidden' }}><DataGrid
-      rows={rows} columns={columns} loading={loading} getRowId={(r) => r.id} disableRowSelectionOnClick
+      rows={filteredRows} columns={columns} loading={loading} getRowId={(r) => r.id} disableRowSelectionOnClick
       rowHeight={60} pageSizeOptions={[25, 50]}
       initialState={{ pagination: { paginationModel: { pageSize: 25 } }, pinnedColumns: { right: ['__actions'] } }}
       sx={{ border: 0 }}

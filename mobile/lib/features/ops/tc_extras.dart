@@ -381,7 +381,7 @@ final _truckHistoryProvider = FutureProvider.autoDispose.family<Json, (String, S
   return asJson(await ref.watch(apiProvider).get(path, query: {'category': category, 'page': page}));
 });
 
-class TruckHistoryScreen extends ConsumerStatefulWidget {
+class TruckHistoryScreen extends ConsumerWidget {
   const TruckHistoryScreen({super.key, required this.vehicleId, required this.registration}) : driverView = false;
 
   /// The signed-in driver's own truck history.
@@ -393,10 +393,28 @@ class TruckHistoryScreen extends ConsumerStatefulWidget {
   final bool driverView;
 
   @override
-  ConsumerState<TruckHistoryScreen> createState() => _TruckHistoryScreenState();
+  Widget build(BuildContext context, WidgetRef ref) {
+    final tr = ref.watch(trProvider);
+    return Scaffold(
+      appBar: AppBar(title: Text(registration.isEmpty ? tr('My truck history') : '${tr('Truck history')} · ${PlateChip.format(registration)}')),
+      body: TruckHistoryView(vehicleId: vehicleId, driverView: driverView),
+    );
+  }
 }
 
-class _TruckHistoryScreenState extends ConsumerState<TruckHistoryScreen> {
+/// Truck history list with category filters, money totals and paging.
+/// [vehicleId] empty + [driverView] = the signed-in driver's own truck.
+class TruckHistoryView extends ConsumerStatefulWidget {
+  const TruckHistoryView({super.key, required this.vehicleId, this.driverView = false, this.bottomPadding = 40});
+  final String vehicleId;
+  final bool driverView;
+  final double bottomPadding;
+
+  @override
+  ConsumerState<TruckHistoryView> createState() => _TruckHistoryViewState();
+}
+
+class _TruckHistoryViewState extends ConsumerState<TruckHistoryView> {
   String _category = 'all';
   int _page = 1;
 
@@ -404,9 +422,7 @@ class _TruckHistoryScreenState extends ConsumerState<TruckHistoryScreen> {
   Widget build(BuildContext context) {
     final tr = ref.watch(trProvider);
     final key = (widget.vehicleId, _category, _page);
-    return Scaffold(
-      appBar: AppBar(title: Text(widget.registration.isEmpty ? tr('My truck history') : '${tr('Truck history')} · ${PlateChip.format(widget.registration)}')),
-      body: AsyncBody<Json>(
+    return AsyncBody<Json>(
         value: ref.watch(_truckHistoryProvider(key)),
         skeletonHeader: false,
         onRefresh: () => ref.refresh(_truckHistoryProvider(key).future).then((_) {}),
@@ -419,7 +435,7 @@ class _TruckHistoryScreenState extends ConsumerState<TruckHistoryScreen> {
           final records = data.list('records');
           final finances = data.obj('finances') ?? const {};
           var i = 0;
-          return ListView(padding: const EdgeInsets.fromLTRB(16, 4, 16, 40), children: [
+          return ListView(padding: EdgeInsets.fromLTRB(16, 4, 16, widget.bottomPadding), children: [
             if (widget.driverView) ...[
               AlertStrip(
                 tone: AlertTone.info,
@@ -457,7 +473,6 @@ class _TruckHistoryScreenState extends ConsumerState<TruckHistoryScreen> {
               ]),
           ]);
         },
-      ),
     );
   }
 }
