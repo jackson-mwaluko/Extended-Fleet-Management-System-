@@ -9,7 +9,7 @@ import { canCoordinatorOperateVehicle } from '../../services/fleet/responsibilit
 import { generateFleetTemporaryPassword, syncDriverUsernameFromVehicle } from '../../services/fleet/driverIdentity.service.js';
 import { notify } from '../../services/notification.service.js';
 import { assertCoordinatorCapacity } from '../../services/fleet/capacity.service.js';
-import { attachEmployeeUserToExternalDriver } from '../../services/fleet/userProvisioning.service.js';
+import { createLoginForDriver, assertStartingPassword } from '../../services/fleet/userProvisioning.service.js';
 
 async function ownEmployee(userId) {
   return prisma.employee.findFirst({
@@ -253,16 +253,44 @@ export const resetDriverPassword = asyncHandler(async (req, res) => {
 // Fleet driver roster (already true) and Users & Roles (which only lists
 // login accounts). Keeps the existing DriverProfile — see
 // attachEmployeeUserToExternalDriver() for why a fresh one isn't created.
+// POST /fleet/drivers/bulk-create-login { driverIds, password }
+// One shared starting password for every new login; each driver must change it
+// at first sign-in. TCs can only do this for drivers under their responsibility.
+export const bulkCreateDriverLogins = asyncHandler(async (req, res) => {
+  const ids = [...new Set((Array.isArray(req.body.driverIds) ? req.body.driverIds : []).map(String))];
+  if (!ids.length) throw ApiError.badRequest('Select at least one driver');
+  if (ids.length > 500) throw ApiError.badRequest('Create at most 500 logins at a time');
+  const password = assertStartingPassword(req.body.password);
+  const drivers = await prisma.driverProfile.findMany({ where: { id: { in: ids }, deletedAt: null } });
+  const byId = new Map(drivers.map((d) => [d.id, d]));
+  const created = []; const skipped = [];
+  // One at a time: usernames come from truck numbers and must stay unique.
+  for (const id of ids) {
+    const driver = byId.get(id);
+    const name = driver?.operationalName || driver?.externalName || 'Driver';
+    try {
+      if (!driver) throw ApiError.notFound('Driver not found');
+      if (!(await canAccessFleetCompany(req.user, driver.companyId))) throw ApiError.forbidden('No fleet access to this company');
+      await requireCoordinatorScope(req, driver);
+      const result = await createLoginForDriver(driver, { password }, req.user);
+      created.push({ driverId: id, name: [result.employee?.firstName, result.employee?.lastName].filter(Boolean).join(' ') || name, loginIdentifier: result.loginIdentifier });
+    } catch (e) {
+      skipped.push({ driverId: id, name, reason: e.message || 'Could not create login' });
+    }
+  }
+  await logActivity({ userId: req.user.id, action: 'BULK_CREATE_DRIVER_LOGINS', entity: 'DriverProfile', entityId: null, metadata: { created: created.length, skipped: skipped.length }, ipAddress: req.ip });
+  res.status(created.length ? 201 : 200).json({ success: true, data: { created, skipped, mustChangePassword: true } });
+});
+
 export const createDriverLogin = asyncHandler(async (req, res) => {
   const driver = await prisma.driverProfile.findUnique({ where: { id: req.params.id } });
   if (!driver || driver.deletedAt) throw ApiError.notFound('Driver not found');
   if (!(await canAccessFleetCompany(req.user, driver.companyId))) throw ApiError.forbidden('No fleet access');
   await requireCoordinatorScope(req, driver);
-  if (driver.employeeId) throw ApiError.conflict('This driver already has an employee and login linked');
-
-  const { employee, profile, user, loginIdentifier, tempPassword } = await attachEmployeeUserToExternalDriver(driver, {
+  const { employee, profile, user, loginIdentifier, tempPassword } = await createLoginForDriver(driver, {
     firstName: req.body.firstName, lastName: req.body.lastName, phone: req.body.phone,
     username: req.body.username, email: req.body.email,
+    password: req.body.password ? assertStartingPassword(req.body.password) : undefined,
   }, req.user);
 
   await logActivity({ userId: req.user.id, action: 'CREATE', entity: 'DriverProfile', entityId: profile.id, metadata: { createdLoginForEmployeeId: employee.id, userId: user.id }, ipAddress: req.ip });

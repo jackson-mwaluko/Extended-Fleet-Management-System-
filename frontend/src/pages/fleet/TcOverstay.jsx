@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Alert, Box, Button, Card, CardContent, Chip, Dialog, DialogActions, DialogContent, DialogTitle,
-  Grid, LinearProgress, MenuItem, Stack, Tab, Tabs, TextField, Typography,
+  Autocomplete, Grid, LinearProgress, MenuItem, Stack, Tab, Tabs, TextField, Typography,
 } from '@mui/material';
 import { alpha } from '@mui/material/styles';
 import HourglassTopIcon from '@mui/icons-material/HourglassTopOutlined';
@@ -65,7 +65,20 @@ export default function TcOverstay() {
     {tab===2&&<Stack spacing={1.2}>{!closedRows.length?<Card sx={softCard}><EmptyState title="No resolved overstay records"/></Card>:closedRows.map((r)=><Card sx={softCard} key={r.id}><CardContent><Typography fontWeight={950}>{r.truck} · {r.trailer}</Typography><Stack direction="row" spacing={.6} sx={{my:.6}}><Chip size="small" label={pretty(r.category)}/><Chip size="small" color="success" label={pretty(r.status)}/></Stack><Typography variant="body2">{r.reason}</Typography><Typography variant="caption" color="text.secondary">Started {dt(r.startedAt)} · Resolved {dt(r.resolvedAt)}</Typography>{r.resolutionNotes&&<Typography variant="body2" sx={{mt:.6}}>Resolution: {r.resolutionNotes}</Typography>}</CardContent></Card>)}</Stack>}
 
     <Dialog open={open} onClose={()=>setOpen(false)} maxWidth="sm" fullWidth PaperProps={{sx:{borderRadius:4}}}><DialogTitle fontWeight={950}>Add Overstay Record</DialogTitle><DialogContent><Alert severity="info" sx={{mb:2,borderRadius:2.5}}>Only trucks currently under your responsibility can be selected. If the truck has an active safari, FleetOps links it automatically.</Alert><Grid container spacing={1.5}>
-      <Grid item xs={12}><TextField select fullWidth label="Truck" value={form.vehicleId} onChange={(e)=>setForm((f)=>({...f,vehicleId:e.target.value,tripId:''}))}>{trucks.map((t)=><MenuItem value={t.id} key={t.id}>{t.registrationNumber}</MenuItem>)}</TextField></Grid>
+      <Grid item xs={12}>
+        {/* Type to search by truck, trailer or driver name. */}
+        <Autocomplete
+          options={trucks}
+          value={selectedTruck || null}
+          onChange={(_e, t)=>setForm((f)=>({...f,vehicleId:t?.id||'',tripId:''}))}
+          getOptionLabel={(t)=>t?.registrationNumber||''}
+          isOptionEqualToValue={(a,b)=>a.id===b.id}
+          filterOptions={(opts,{inputValue})=>{ const q=inputValue.toLowerCase().replace(/\s+/g,''); if(!q) return opts; return opts.filter((t)=>[t.registrationNumber,t.trailer,t.driverName].some((v)=>String(v||'').toLowerCase().replace(/\s+/g,'').includes(q))); }}
+          renderOption={(props,t)=><li {...props} key={t.id}><Box><Typography fontWeight={800}>{t.registrationNumber}{t.trailer?` · ${t.trailer}`:''}</Typography><Typography variant="caption" color="text.secondary">{t.driverName||'No driver assigned'}</Typography></Box></li>}
+          noOptionsText="No truck, trailer or driver matches"
+          renderInput={(params)=><TextField {...params} label="Truck" placeholder="Search truck, trailer or driver…"/>}
+        />
+      </Grid>
       <Grid item xs={12} sm={6}><TextField select fullWidth label="Overstay type" value={form.category} onChange={(e)=>setForm((f)=>({...f,category:e.target.value}))}>{TYPES.map((x)=><MenuItem key={x} value={x}>{pretty(x)}</MenuItem>)}</TextField></Grid>
       <Grid item xs={12} sm={6}><TextField fullWidth label="Location" value={form.location} onChange={(e)=>setForm((f)=>({...f,location:e.target.value}))}/></Grid>
       <Grid item xs={12} sm={6}><TextField fullWidth type="datetime-local" label="Started at" InputLabelProps={{shrink:true}} value={form.startedAt} onChange={(e)=>setForm((f)=>({...f,startedAt:e.target.value}))}/></Grid>

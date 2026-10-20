@@ -317,7 +317,7 @@ async function buildMyFleet(req) {
   const sourceIds = [...new Set(incoming.map((x) => x.originalCoordinatorId).concat(outgoing.map((x) => x.temporaryCoordinatorId)).filter(Boolean))];
   const [trailers, employees, sourceEmployees] = await Promise.all([
     trailerIds.length ? prisma.trailer.findMany({ where: { id: { in: trailerIds } } }) : [],
-    employeeIds.length ? prisma.employee.findMany({ where: { id: { in: employeeIds } }, select: { id: true, employeeNo: true, firstName: true, middleName: true, lastName: true, personalPhone: true, profilePhotoUrl: true } }) : [],
+    employeeIds.length ? prisma.employee.findMany({ where: { id: { in: employeeIds } }, select: { id: true, employeeNo: true, firstName: true, middleName: true, lastName: true, personalPhone: true, profilePhotoUrl: true, userId: true } }) : [],
     sourceIds.length ? prisma.employee.findMany({ where: { id: { in: sourceIds } }, select: { id: true, firstName: true, lastName: true } }) : [],
   ]);
 
@@ -343,7 +343,7 @@ async function buildMyFleet(req) {
     return {
       vehicle: { id: vehicle.id, registrationNumber: vehicle.registrationNumber, make: vehicle.make, model: vehicle.model, status: vehicle.status, currentOdometer: vehicle.currentOdometer, imageUrl: vehicle.primaryPhotoUrl || photoFromJson(vehicle.photos), qrToken: vehicle.qr?.token || null },
       trailer: trailer ? { id: trailer.id, registrationNumber: trailer.registrationNumber, trailerType: trailer.trailerType } : null,
-      driver: driver ? { id: driver.id, displayName: driverDisplay(driver, employee), phone: driverPhone(driver, employee), licenceNumber: driver.licenceNumber, licenceClass: driver.licenceClass, licenceExpiry: driver.licenceExpiry, passportNumber: driver.passportNumber, passportExpiry: driver.passportExpiry, profilePhotoUrl: driver.profilePhotoUrl || employee?.profilePhotoUrl || null } : null,
+      driver: driver ? { id: driver.id, hasLogin: !!employee?.userId, displayName: driverDisplay(driver, employee), phone: driverPhone(driver, employee), licenceNumber: driver.licenceNumber, licenceClass: driver.licenceClass, licenceExpiry: driver.licenceExpiry, passportNumber: driver.passportNumber, passportExpiry: driver.passportExpiry, profilePhotoUrl: driver.profilePhotoUrl || employee?.profilePhotoUrl || null } : null,
       trip: trip ? {
         id: trip.id, number: trip.number, status: trip.status, routeId: trip.routeId, routeName: route?.name || null, origin: trip.origin, destination: trip.destination,
         routeDistanceKm: num(trip.standardDistanceKm || route?.distanceKm), clientId: trip.clientId || null, clientName: client?.name || null, cargoDescription: trip.cargoDescription, cargoCategory: trip.cargoCategory, loadedTonnes: trip.loadedTonnes == null ? null : num(trip.loadedTonnes), offloadedTonnes: trip.offloadedTonnes == null ? null : num(trip.offloadedTonnes), tonnageDifference: trip.loadedTonnes != null && trip.offloadedTonnes != null ? Math.round((num(trip.loadedTonnes) - num(trip.offloadedTonnes)) * 100) / 100 : null,

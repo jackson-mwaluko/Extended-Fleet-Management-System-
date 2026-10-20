@@ -127,7 +127,9 @@ router.post('/handovers/:id/restore', ANY('fleet.handover.create', 'fleet.handov
 router.post('/handovers/from-leave/:leaveRequestId', P('fleet.handover.manage'), handover.fromLeave);
 router.post('/drivers/:id/assign-coordinator', P('fleet.coordinator.assign'), workspace.assignCoordinator);
 router.post('/drivers/:id/reset-password', P('fleet.driver.password.reset'), workspace.resetDriverPassword);
-router.post('/drivers/:id/create-login', P('fleet.driver.manage'), workspace.createDriverLogin);
+// Driver logins: managers for any driver, TCs for drivers under them (checked per driver).
+router.post('/drivers/bulk-create-login', ANY('fleet.driver.manage', 'fleet.driver.password.reset'), workspace.bulkCreateDriverLogins);
+router.post('/drivers/:id/create-login', ANY('fleet.driver.manage', 'fleet.driver.password.reset'), workspace.createDriverLogin);
 router.post('/uploads', ANY('fleet.driver.trip.update', 'fleet.tc.trip.update', 'fleet.offloading.record', 'fleet.workshop.issue.create', 'fleet.vehicle.create', 'fleet.vehicle.update', 'fleet.trailer.create', 'fleet.trailer.update', 'fleet.compliance.manage', 'fleet.roadpatrol.inspect'), docUpload.single('file'), uploads.uploadFleetDocument);
 router.post('/uploads/vehicle-photo', ANY('fleet.vehicle.create', 'fleet.vehicle.update', 'fleet.vehicle.operational.manage', 'fleet.driver.trip.update', 'fleet.trailer.create', 'fleet.trailer.update'), docUpload.single('file'), uploads.uploadVehiclePhoto);
 router.post('/uploads/driver-photo', ANY('fleet.driver.operational.manage', 'fleet.driver.trip.update'), docUpload.single('file'), uploads.uploadDriverPhoto);

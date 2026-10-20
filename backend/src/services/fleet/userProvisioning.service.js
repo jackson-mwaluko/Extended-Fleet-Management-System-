@@ -112,7 +112,7 @@ export async function attachEmployeeUserToExternalDriver(driverProfile, opts = {
   let account;
   try {
     account = await provisionEmployeeUser(employee, {
-      role: 'DRIVER', username: opts.username, email: opts.email,
+      role: 'DRIVER', username: opts.username, email: opts.email, password: opts.password,
       assignedVehicleId: opts.assignedVehicleId || driverProfile.assignedVehicleId,
     }, actor);
   } catch (e) {
@@ -128,4 +128,30 @@ export async function attachEmployeeUserToExternalDriver(driverProfile, opts = {
   return { employee, profile, ...account };
 }
 
-export default { attachEmployeeUserToExternalDriver };
+/**
+ * Login for any driver without one: external drivers get an employee record
+ * and account; drivers already linked to an employee just get the account.
+ * `opts.password` sets a shared starting password (always must-change).
+ */
+export async function createLoginForDriver(driverProfile, opts = {}, actor = {}) {
+  if (!driverProfile.employeeId) return attachEmployeeUserToExternalDriver(driverProfile, opts, actor);
+  const employee = await prisma.employee.findUnique({ where: { id: driverProfile.employeeId } });
+  if (!employee) throw ApiError.badRequest('The linked employee record is missing');
+  if (employee.userId) throw ApiError.conflict('This driver already has a login');
+  const account = await provisionEmployeeUser(employee, {
+    role: 'DRIVER', username: opts.username, email: opts.email, password: opts.password,
+    assignedVehicleId: opts.assignedVehicleId || driverProfile.assignedVehicleId,
+  }, actor);
+  return { employee, profile: driverProfile, ...account };
+}
+
+/** Shared starting password rule: at least 8 characters with a letter and a number. */
+export function assertStartingPassword(password) {
+  const value = String(password || '');
+  if (value.length < 8 || !/[A-Za-z]/.test(value) || !/\d/.test(value)) {
+    throw ApiError.badRequest('The starting password needs at least 8 characters, including a letter and a number');
+  }
+  return value;
+}
+
+export default { attachEmployeeUserToExternalDriver, createLoginForDriver, assertStartingPassword };

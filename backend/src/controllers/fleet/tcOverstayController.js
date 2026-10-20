@@ -104,10 +104,21 @@ export const list = asyncHandler(async (req, res) => {
     };
   }).filter((x) => x.overstay?.configured && ['WARNING', 'OVERSTAY'].includes(x.overstay.status));
 
+  // Trailer and driver per truck so the "Add record" picker can search them too.
+  const [trailers, drivers] = await Promise.all([
+    prisma.trailer.findMany({ where: { assignedVehicleId: { in: scope.vehicleIds }, deletedAt: null }, select: { registrationNumber: true, assignedVehicleId: true } }),
+    prisma.driverProfile.findMany({ where: { id: { in: scope.vehicles.map((v) => v.assignedDriverId).filter(Boolean) } }, select: { id: true, operationalName: true, externalName: true, employeeId: true } }),
+  ]);
+  const employees = await prisma.employee.findMany({ where: { id: { in: drivers.map((d) => d.employeeId).filter(Boolean) } }, select: { id: true, firstName: true, lastName: true } });
+  const empName = new Map(employees.map((e) => [e.id, `${e.firstName} ${e.lastName}`.trim()]));
+  const trailerBy = new Map(trailers.map((t) => [t.assignedVehicleId, t.registrationNumber]));
+  const driverBy = new Map(drivers.map((d) => [d.id, d.operationalName || empName.get(d.employeeId) || d.externalName || null]));
+  const trucks = scope.vehicles.map((v) => ({ ...v, trailer: trailerBy.get(v.id) || null, driverName: driverBy.get(v.assignedDriverId) || null }));
+
   res.json({ success: true, data: {
     records: hydrated,
     detected,
-    trucks: scope.vehicles,
+    trucks,
     summary: {
       open: hydrated.filter((r) => r.status === 'OPEN').length,
       resolved: hydrated.filter((r) => r.status === 'RESOLVED').length,

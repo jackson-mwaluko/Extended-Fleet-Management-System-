@@ -4,6 +4,7 @@ import {
   Alert, Box, Button, Card, Chip, Dialog, DialogActions, DialogContent, DialogTitle,
   Divider, Grid, IconButton, InputAdornment, MenuItem, Stack, TextField, Tooltip, Typography,
 } from '@mui/material';
+import DriverLoginsDialog from '../../components/fleet/DriverLoginsDialog.jsx';
 import { DataGrid } from '@mui/x-data-grid';
 import { alpha } from '@mui/material/styles';
 import AddIcon from '@mui/icons-material/Add';
@@ -55,6 +56,9 @@ export default function Drivers() {
   const [saving, setSaving] = useState(false);
   const [assignmentCheck, setAssignmentCheck] = useState(null);
   const [search, setSearch] = useState('');
+  const [selection, setSelection] = useState([]);
+  const [loginsOpen, setLoginsOpen] = useState(false);
+  const canCreateLogins = can('fleet.driver.manage') || can('fleet.driver.password.reset');
   const [searchBy, setSearchBy] = useState('ALL');
   const canManageStatus = STATUS_MANAGERS.includes(user?.role);
 
@@ -267,7 +271,7 @@ export default function Drivers() {
           {(can('fleet.coordinator.assign') || can('fleet.driver.assign')) && <Tooltip title={p.row.activeRestriction ? `Assignment blocked: ${p.row.activeRestriction.reason}` : 'Assign coordinator/truck'}><span><IconButton size="small" disabled={!!p.row.activeRestriction || RESTRICTED_STATUSES.includes(p.row.opStatus)} onClick={() => openManage(p.row)}><ManageAccountsIcon fontSize="small" /></IconButton></span></Tooltip>}
           {canManageStatus && <Tooltip title={p.row.activeRestriction ? 'Update restriction progress' : 'Suspend or restrict driver'}><IconButton size="small" color={p.row.activeRestriction ? 'warning' : 'default'} onClick={() => p.row.activeRestriction ? openProgress(p.row) : openStatus(p.row)}>{p.row.activeRestriction ? <UpdateIcon fontSize="small" /> : <BlockIcon fontSize="small" />}</IconButton></Tooltip>}
           {!p.row.employee?.user
-            ? (can('fleet.driver.manage') && <Tooltip title="Create a login account for this driver (adds them to Users & Roles)"><IconButton size="small" color="primary" onClick={() => createLogin(p.row)}><PersonAddIcon fontSize="small" /></IconButton></Tooltip>)
+            ? (canCreateLogins && <Tooltip title="Create a login account for this driver (adds them to Users & Roles)"><IconButton size="small" color="primary" onClick={() => createLogin(p.row)}><PersonAddIcon fontSize="small" /></IconButton></Tooltip>)
             : (can('fleet.driver.password.reset') && <Tooltip title="Reset driver password"><IconButton size="small" onClick={() => resetPassword(p.row)}><LockResetIcon fontSize="small" /></IconButton></Tooltip>)}
         </Stack>
       </Stack>,
@@ -311,15 +315,28 @@ export default function Drivers() {
         <MenuItem value="TC">Transport Coordinator</MenuItem>
       </TextField>
       {search && <Typography variant="body2" color="text.secondary">{filteredRows.length} of {rows.length} drivers</Typography>}
+      <Box sx={{ flex: 1 }} />
+      {canCreateLogins && (
+        <Button variant={selection.length ? 'contained' : 'outlined'} disableElevation startIcon={<PersonAddIcon />} onClick={() => setLoginsOpen(true)}
+          sx={{ borderRadius: 999, textTransform: 'none', fontWeight: 800 }}>
+          {selection.length ? `Create logins (${selection.length})` : 'Create logins'}
+        </Button>
+      )}
     </Stack>
 
     <Glass sx={{ height: 650, overflow: 'hidden' }}><DataGrid
       rows={filteredRows} columns={columns} loading={loading} getRowId={(r) => r.id} disableRowSelectionOnClick
+      checkboxSelection={canCreateLogins} keepNonExistentRowsSelected
+      isRowSelectable={(p) => !p.row.employee?.user}
+      rowSelectionModel={selection} onRowSelectionModelChange={(m) => setSelection(m)}
       rowHeight={60} pageSizeOptions={[25, 50]}
       initialState={{ pagination: { paginationModel: { pageSize: 25 } }, pinnedColumns: { right: ['__actions'] } }}
       sx={{ border: 0 }}
     /></Glass>
     </Deck>
+
+    <DriverLoginsDialog open={loginsOpen} onClose={() => setLoginsOpen(false)} drivers={rows} preselected={selection}
+      onDone={() => { setSelection([]); load(); }} />
 
     <Dialog open={dialog === 'create'} onClose={() => setDialog(null)} maxWidth="sm" fullWidth>
       <DialogTitle>Add Driver Profile</DialogTitle><DialogContent dividers><Alert severity="info" sx={{ mb: 2 }}>Link an existing driver employee record or register an authorised external driver.</Alert><Grid container spacing={2}>

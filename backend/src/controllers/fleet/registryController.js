@@ -646,6 +646,14 @@ export const listDrivers = asyncHandler(async (req, res) => {
       ]);
       coordinatorOutgoingVehicleIds = new Set(outgoing.map((x) => x.vehicleId));
       const incomingVehicleIds = incoming.map((x) => x.vehicleId);
+      // Drivers belong to a TC through the truck: most driver profiles carry no
+      // coordinator of their own, so include drivers on the TC's own trucks.
+      const ownVehicles = await prisma.vehicle.findMany({
+        where: { companyId: own.companyId, assignedCoordinatorId: own.id, deletedAt: null },
+        select: { id: true, assignedDriverId: true },
+      });
+      const ownVehicleIds = ownVehicles.map((v) => v.id);
+      const ownVehicleDriverIds = ownVehicles.map((v) => v.assignedDriverId).filter(Boolean);
       const incomingVehicles = incomingVehicleIds.length ? await prisma.vehicle.findMany({
         where: { id: { in: incomingVehicleIds }, deletedAt: null },
         select: { assignedDriverId: true },
@@ -653,6 +661,9 @@ export const listDrivers = asyncHandler(async (req, res) => {
       const incomingDriverIds = [...new Set(incomingVehicles.map((v) => v.assignedDriverId).filter(Boolean))];
       where.OR = [
         { assignedCoordinatorId: own.id },
+        ...(ownVehicleIds.length ? [{ assignedVehicleId: { in: ownVehicleIds } }] : []),
+        ...(ownVehicleDriverIds.length ? [{ id: { in: ownVehicleDriverIds } }] : []),
+        ...(incomingVehicleIds.length ? [{ assignedVehicleId: { in: incomingVehicleIds } }] : []),
         ...(incomingDriverIds.length ? [{ id: { in: incomingDriverIds } }] : []),
       ];
     }

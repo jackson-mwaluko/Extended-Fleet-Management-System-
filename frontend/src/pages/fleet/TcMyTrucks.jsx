@@ -16,6 +16,8 @@ import VisibilityIcon from '@mui/icons-material/VisibilityOutlined';
 import FactCheckIcon from '@mui/icons-material/FactCheckOutlined';
 import RefreshIcon from '@mui/icons-material/RefreshOutlined';
 import SwapHorizIcon from '@mui/icons-material/SwapHorizOutlined';
+import PersonAddIcon from '@mui/icons-material/PersonAddAlt1Outlined';
+import DriverLoginsDialog from '../../components/fleet/DriverLoginsDialog.jsx';
 import { api } from '../../api/client.js';
 import { useToast } from '../../context/ToastContext.jsx';
 import { EmptyState, StatCard } from '../../components/common/ui.jsx';
@@ -40,6 +42,8 @@ export default function TcMyTrucks() {
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
+  const [loginsOpen, setLoginsOpen] = useState(false);
+  const [loginFor, setLoginFor] = useState([]); // driver ids ticked when the dialog opens
   const [filter, setFilter] = useState(() => { const v = String(searchParams.get('view') || 'ALL').toUpperCase(); return ['ALL','ACTIVE','AVAILABLE','ATTENTION','HANDOVER'].includes(v) ? v : 'ALL'; });
 
   const load = useCallback(async () => {
@@ -72,7 +76,9 @@ export default function TcMyTrucks() {
   if (loading && !data) return <Box sx={pageSx}><PageHero title="My Trucks" icon={LocalShippingIcon}/><LinearProgress sx={{borderRadius:3}}/></Box>;
 
   return <Box sx={pageSx}>
-    <PageHero title="My Trucks" icon={LocalShippingIcon} subtitle="A dedicated operational page for trucks currently under your responsibility, including accepted temporary handovers." action={<Button startIcon={<RefreshIcon/>} variant="outlined" onClick={load}>Refresh</Button>} />
+    <PageHero title="My Trucks" icon={LocalShippingIcon} subtitle="A dedicated operational page for trucks currently under your responsibility, including accepted temporary handovers." action={<Stack direction="row" spacing={1}><Button startIcon={<PersonAddIcon/>} variant="outlined" onClick={() => { setLoginFor([]); setLoginsOpen(true); }}>Driver logins</Button><Button startIcon={<RefreshIcon/>} variant="outlined" onClick={load}>Refresh</Button></Stack>} />
+    {/* TCs create logins for their own drivers, many at once, one starting password. */}
+    <DriverLoginsDialog open={loginsOpen} onClose={() => setLoginsOpen(false)} preselected={loginFor} onDone={load} />
 
     <Grid container spacing={1.5} sx={{mb:2}}>
       <Grid item xs={6} md={2.4}><StatCard label="My trucks" value={data?.summary?.trucks || 0} icon={LocalShippingIcon} color="primary"/></Grid>
@@ -128,6 +134,7 @@ export default function TcMyTrucks() {
           <Button size="small" variant="outlined" onClick={()=>navigate(`/fleet/truck-history?truck=${row.vehicle.id}`)}>Truck History</Button>
           {row.trip&&<Button size="small" variant="outlined" startIcon={<RouteIcon/>} onClick={()=>navigate(`/fleet/trips/${row.trip.id}/updates`)}>Safari</Button>}
           {row.driver&&<Button size="small" variant="outlined" startIcon={<ForumIcon/>} onClick={()=>chat(row)}>Chat</Button>}
+          {row.driver&&row.driver.hasLogin===false&&<Button size="small" variant="outlined" color="secondary" startIcon={<PersonAddIcon/>} onClick={()=>{ setLoginFor([row.driver.id]); setLoginsOpen(true); }}>Create login</Button>}
           {row.driver?.phone&&<Button size="small" component="a" href={`tel:${row.driver.phone}`} startIcon={<PhoneIcon/>}>Call</Button>}
         </Stack>
       </CardContent></Card></Grid>;
