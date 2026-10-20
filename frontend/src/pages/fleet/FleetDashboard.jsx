@@ -13,14 +13,18 @@ import { useApiData } from '../../api/useApiData.js';
 import { useDelayedLoading } from '../../components/common/pageLoad.jsx';
 import { Deck, Glass, Hero, SignalButton, Stat, StatusPill } from '../../components/dashboard/commandUi.jsx';
 import { prefetchRoute } from '../../utils/prefetchRoute.js';
+import { useFleetStatus } from '../../components/dashboard/FleetStatusBoard.jsx';
 
 const COLORS = ['#6366f1', '#34d399', '#fbbf24', '#fb7185', '#a78bfa', '#22d3ee'];
 
 export default function FleetDashboard() {
   const navigate = useNavigate();
   const { data, loading } = useApiData('/fleet/dashboard');
+  // Truck and driver positions come from live trips (/fleet/status); the stored
+  // vehicle/driver status fields are not kept up to date by trips.
+  const fleet = useFleetStatus();
   const [tcCapacity, setTcCapacity] = useState([]);
-  const showSkeleton = useDelayedLoading(loading && !data);
+  const showSkeleton = useDelayedLoading((loading && !data) || (fleet.loading && !fleet.data));
 
   useEffect(() => {
     api.get('/fleet/coordinators/capacity', { _silent: true })
@@ -30,25 +34,29 @@ export default function FleetDashboard() {
 
   const go = (path) => () => navigate(path);
 
-  const v = data?.vehicles || {};
+  const fs = fleet.data?.totals || {};
+  const assets = fleet.data?.assets || {};
+  const onTripRows = fleet.data?.lists?.onTrip || [];
   const t = data?.trips || {};
-  const d = data?.drivers || {};
   const a = data?.alerts || {};
+  const driversOnTrip = new Set(onTripRows.map((r) => r.driver?.id).filter(Boolean)).size;
+  const reasons = (fleet.data?.reasons || []).filter((r) => r.primary > 0).sort((x, y) => y.primary - x.primary);
+  // On trip + ready + one slice per main "not ready" reason; adds up to the fleet.
   const fleetMix = [
-    { name: 'Available', value: v.available || 0 },
-    { name: 'In transit', value: v.inTransit || 0 },
-    { name: 'Maintenance', value: v.underMaintenance || 0 },
-    { name: 'Retired', value: v.retired || 0 },
+    { name: 'On trip', value: Number(fs.onTrip || 0) },
+    { name: 'Ready for allocation', value: Number(fs.ready || 0) },
+    ...reasons.slice(0, 3).map((r) => ({ name: `Not ready · ${r.label.split(' (')[0]}`, value: r.primary })),
+    { name: 'Not ready · other', value: reasons.slice(3).reduce((sum, r) => sum + r.primary, 0) },
   ].filter((x) => x.value > 0);
 
-  const totalFleet = Math.max(0, Number(v.total || 0));
-  const utilizationPct = totalFleet ? Math.round((Number(v.inTransit || 0) / totalFleet) * 100) : 0;
-  const availabilityPct = totalFleet ? Math.round((Number(v.available || 0) / totalFleet) * 100) : 0;
-  const delayedPct = Number(t.active || 0) ? Math.round((Number(t.delayed || 0) / Math.max(1, Number(t.active || 0))) * 100) : 0;
+  const totalFleet = Math.max(0, Number(fs.fleet || 0));
+  const utilizationPct = Number(fs.onTripPercent || 0);
+  const availabilityPct = Number(fs.readyPercent || 0);
+  const delayedPct = Number(fs.openTrips || 0) ? Math.round((Number(t.delayed || 0) / Math.max(1, Number(fs.openTrips || 0))) * 100) : 0;
   const assignedPermanent = tcCapacity.reduce((sum, row) => sum + Number(row.assigned || 0), 0);
   const unallocatedTrucks = Math.max(0, totalFleet - assignedPermanent);
   const tcPressureCount = tcCapacity.filter((row) => Number(row.remaining || 0) <= 0 || Number(row.utilizationPct ?? ((row.assigned || 0) / Math.max(1, row.max || 1) * 100)) >= 80).length;
-  const attention = Number(a.safetyBlocked || 0) + Number(a.emergenciesNew || 0) + Number(a.expiringDocs || 0) + Number(t.delayed || 0);
+  const attention = Number(fs.notReady || 0) + Number(a.safetyBlocked || 0) + Number(a.emergenciesNew || 0) + Number(a.expiringDocs || 0) + Number(t.delayed || 0);
   const calm = Boolean(data) && attention === 0 && tcPressureCount === 0;
 
   return (
@@ -71,9 +79,9 @@ export default function FleetDashboard() {
       ) : (
         <>
           <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr 1fr', lg: 'repeat(4, minmax(0, 1fr))' }, gap: 1.75, mb: 2 }}>
-            <Stat icon={LocalShippingIcon} tone="info" label="Total trucks" value={v.total ?? 0} onClick={go('/fleet/vehicles')} detail={<Hint>{v.available ?? 0} available</Hint>} />
-            <Stat icon={RouteIcon} tone="info" label="Active trips" value={t.active ?? 0} onClick={go('/fleet/trips')} detail={<Hint>{t.offered ?? 0} offered</Hint>} />
-            <Stat icon={PersonIcon} tone="info" label="Drivers on trip" value={d.onTrip ?? 0} onClick={go('/fleet/drivers')} detail={<Hint>{d.available ?? 0} available</Hint>} />
+            <Stat icon={LocalShippingIcon} tone="info" label="Total trucks" value={fs.fleet ?? 0} onClick={go('/fleet/vehicles')} detail={<Hint>{fs.ready ?? 0} ready · {fs.notReady ?? 0} not ready</Hint>} />
+            <Stat icon={RouteIcon} tone="info" label="Open trips" value={fs.openTrips ?? 0} onClick={go('/fleet/trips')} detail={<Hint tone={fs.trucksWithSeveralTrips ? 'error' : undefined}>on {fs.onTrip ?? 0} trucks{fs.trucksWithSeveralTrips ? ` · ${fs.trucksWithSeveralTrips} trucks have 2+` : ''}</Hint>} />
+            <Stat icon={PersonIcon} tone="info" label="Drivers on trip" value={driversOnTrip} onClick={go('/fleet/drivers')} detail={<Hint>{Math.max(0, Number(assets.assignedDrivers || 0) - driversOnTrip)} on parked trucks</Hint>} />
             <Stat icon={TaskAltIcon} tone={Number(t.delayed || 0) ? 'warning' : 'info'} label="Completed trips" value={t.completed ?? 0} onClick={go('/fleet/trips')} detail={<Hint tone={Number(t.delayed || 0) ? 'warning' : undefined}>{t.delayed ?? 0} delayed</Hint>} />
           </Box>
 
@@ -83,8 +91,8 @@ export default function FleetDashboard() {
               <StatusPill label={`${tcPressureCount} TC${tcPressureCount === 1 ? '' : 's'} near or full`} tone={tcPressureCount ? 'warning' : 'success'} />
             </Stack>
             <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', sm: '1fr 1fr', lg: 'repeat(4, minmax(0, 1fr))' }, gap: 1.5 }}>
-              <HealthMeter label="Fleet utilization" value={utilizationPct} detail={`${v.inTransit || 0} in transit`} tone={!totalFleet ? 'info' : utilizationPct >= 85 ? 'warning' : 'primary'} />
-              <HealthMeter label="Ready / available" value={availabilityPct} detail={`${v.available || 0} ready`} tone={!totalFleet ? 'info' : availabilityPct < 20 ? 'warning' : 'success'} />
+              <HealthMeter label="Fleet utilization" value={utilizationPct} detail={`${fs.onTrip || 0} trucks on a trip`} tone={!totalFleet ? 'info' : utilizationPct >= 85 ? 'warning' : 'primary'} />
+              <HealthMeter label="Ready for allocation" value={availabilityPct} detail={`${fs.ready || 0} trucks free with driver, trailer & documents`} tone={!totalFleet ? 'info' : availabilityPct < 20 ? 'warning' : 'success'} />
               <HealthMeter label="Trip delay rate" value={delayedPct} detail={`${t.delayed || 0} delayed`} tone={!Number(t.active || 0) ? 'info' : delayedPct >= 20 ? 'error' : delayedPct ? 'warning' : 'success'} />
               <Box sx={{ p: 1.6, borderRadius: '16px', bgcolor: (th) => alpha(th.palette.text.primary, 0.035), height: '100%' }}>
                 <Typography sx={{ fontSize: 12, color: 'text.secondary' }}>Trucks without permanent TC</Typography>
@@ -103,11 +111,11 @@ export default function FleetDashboard() {
             <Grid item xs={12} md={5}>
               <Glass
                 onClick={() => navigate('/fleet/vehicles')}
-                sx={{ height: 360, p: 2.4, cursor: 'pointer', display: 'flex', flexDirection: 'column', transition: 'transform .18s ease', '&:hover': { transform: 'translateY(-3px)' } }}
+                sx={{ height: '100%', minHeight: 360, p: 2.4, cursor: 'pointer', display: 'flex', flexDirection: 'column', transition: 'transform .18s ease', '&:hover': { transform: 'translateY(-3px)' } }}
               >
                 <Stack direction="row" justifyContent="space-between" alignItems="center">
                   <Typography sx={{ fontWeight: 700, letterSpacing: '-0.02em' }}>Fleet availability</Typography>
-                  <Typography sx={{ fontSize: 12, fontWeight: 700, color: 'text.secondary' }}>{v.total || 0} trucks</Typography>
+                  <Typography sx={{ fontSize: 12, fontWeight: 700, color: 'text.secondary' }}>{fs.fleet || 0} trucks</Typography>
                 </Stack>
                 {fleetMix.length ? (
                   <Grid container alignItems="center" sx={{ flex: 1 }}>
@@ -141,12 +149,14 @@ export default function FleetDashboard() {
               </Glass>
             </Grid>
             <Grid item xs={12} md={7}>
-              <Glass sx={{ height: { md: 360 }, p: 2.4 }}>
+              <Glass sx={{ minHeight: { md: 360 }, p: 2.4 }}>
                 <Typography sx={{ fontWeight: 700, letterSpacing: '-0.02em', mb: 1 }}>Attention needed</Typography>
                 <Stack>
                   <SignalButton label="Safety inspections blocked" value={Number(a.safetyBlocked || 0)} severity={Number(a.safetyBlocked || 0) ? 'critical' : 'healthy'} onClick={() => navigate('/compliance')} />
                   <SignalButton label="New emergency reports" value={Number(a.emergenciesNew || 0)} severity={Number(a.emergenciesNew || 0) ? 'warning' : 'healthy'} onClick={() => navigate('/fleet/emergencies')} />
                   <SignalButton label="Licences expiring within 30 days" value={Number(a.expiringDocs || 0)} severity={Number(a.expiringDocs || 0) ? 'warning' : 'healthy'} onClick={() => navigate('/compliance')} />
+                  <SignalButton label="Trucks not ready for a trip" value={Number(fs.notReady || 0)} severity={Number(fs.notReady || 0) ? 'warning' : 'healthy'} onClick={() => navigate('/fleet/operations-control-tower')} />
+                  <SignalButton label="Trips waiting for a truck" value={Number(fs.tripsWaiting || 0)} severity={Number(fs.tripsWaiting || 0) ? 'warning' : 'healthy'} onClick={() => navigate('/fleet/trips')} />
                   <SignalButton label="Trips delayed" value={Number(t.delayed || 0)} severity={Number(t.delayed || 0) ? 'warning' : 'healthy'} onClick={() => navigate('/fleet/trips')} />
                 </Stack>
               </Glass>

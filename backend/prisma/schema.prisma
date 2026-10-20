@@ -8043,6 +8043,15 @@ model ServiceReport {
   @@index([reporterId])
 }
 
+// Atomic report-number reservation, shared across all report creation paths.
+model SheqReportNumberSequence {
+  prefix    String
+  year      Int
+  nextValue BigInt
+
+  @@id([prefix, year])
+}
+
 model ServiceReportAttachment {
   id           String        @id @default(cuid())
   reportId     String
@@ -8669,7 +8678,38 @@ model ControlledDocument {
   createdAt               DateTime       @default(now())
   updatedAt               DateTime       @updatedAt
 
+  revisions ControlledDocumentRevision[]
+
   @@index([companyId, status])
+}
+
+model ControlledDocumentRevision {
+  id             String   @id @default(cuid())
+  documentId     String
+  document       ControlledDocument @relation(fields: [documentId], references: [id], onDelete: Cascade)
+  version        Int
+  fileKey        String?
+  changeSummary  String?
+  status         String   @default("DRAFT") // DRAFT | UNDER_REVIEW | ACTIVE | REJECTED | SUPERSEDED
+  submittedById  String?
+  approvedById   String?
+  approvedAt     DateTime?
+  createdAt      DateTime @default(now())
+  acknowledgements ControlledDocumentAcknowledgement[]
+
+  @@unique([documentId, version])
+  @@index([documentId, status])
+}
+
+model ControlledDocumentAcknowledgement {
+  id           String   @id @default(cuid())
+  revisionId   String
+  revision     ControlledDocumentRevision @relation(fields: [revisionId], references: [id], onDelete: Cascade)
+  userId       String
+  acknowledgedAt DateTime @default(now())
+
+  @@unique([revisionId, userId])
+  @@index([userId, acknowledgedAt])
 }
 
 model SheqTrainingRequirement {
@@ -8688,6 +8728,9 @@ model SheqTrainingRequirement {
   expiryDate   DateTime?
   status       String    @default("PENDING") // PENDING|COMPLETED|EXPIRING|EXPIRED
   evidenceKey  String?
+  trainerName  String?
+  trainerUserIds String[] @default([])
+  recognitionSentAt DateTime?
   createdById  String?
   createdAt    DateTime  @default(now())
   updatedAt    DateTime  @updatedAt
@@ -8859,6 +8902,8 @@ model SheqToolboxTalk {
   scheduledFor  DateTime?
   conductedAt   DateTime?
   conductedById String?
+  speakerName   String?
+  speakerUserIds String[] @default([])
   status        ToolboxTalkStatus @default(PLANNED)
   summary       String?
   photoKeys     Json?
@@ -8881,6 +8926,7 @@ model SheqToolboxAttendance {
   attendeeName String?
   confirmedAt  DateTime?
   signatureKey String?
+  recognitionSentAt DateTime?
   createdAt    DateTime        @default(now())
 
   @@index([toolboxTalkId])

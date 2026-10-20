@@ -12,7 +12,11 @@ const fullName = (e) => e ? [e.firstName, e.middleName, e.lastName].filter(Boole
 
 export const driverSafety = asyncHandler(async (req, res) => {
   const scope = await scopeWhere(req);
-  const drivers = await prisma.driverProfile.findMany({ where: { ...scope, isActive: true, deletedAt: null }, orderBy: { safetyScore: 'asc' }, take: 600 });
+  // Only the columns this list uses: full profiles carry heavy fields and made this ~2s slower.
+  const drivers = await prisma.driverProfile.findMany({
+    where: { ...scope, isActive: true, deletedAt: null }, orderBy: { safetyScore: 'asc' }, take: 600,
+    select: { id: true, companyId: true, employeeId: true, externalName: true, externalPhone: true, licenceNumber: true, licenceExpiry: true, opStatus: true, assignedVehicleId: true, safetyScore: true, riskRating: true },
+  });
   const ids = drivers.map((d) => d.id);
   const employeeIds = drivers.map((d) => d.employeeId).filter(Boolean);
   const [employees, violations, cases, patrol] = await Promise.all([
@@ -54,34 +58,34 @@ export const caseContext = asyncHandler(async (req, res) => {
   if (!(await canAccessCompany(req.user, report.companyId))) throw ApiError.forbidden('No access to this company');
 
   const [vehicle, driver, trip, emergencySource] = await Promise.all([
-    report.relatedVehicleId ? prisma.vehicle.findUnique({ where: { id: report.relatedVehicleId } }).catch(() => null) : null,
-    report.relatedDriverId ? prisma.driverProfile.findUnique({ where: { id: report.relatedDriverId } }).catch(() => null) : null,
-    report.relatedTripId ? prisma.trip.findUnique({ where: { id: report.relatedTripId } }).catch(() => null) : null,
+    report.relatedVehicleId ? prisma.vehicle.findFirst({ where: { id: report.relatedVehicleId, companyId: report.companyId } }).catch(() => null) : null,
+    report.relatedDriverId ? prisma.driverProfile.findFirst({ where: { id: report.relatedDriverId, companyId: report.companyId } }).catch(() => null) : null,
+    report.relatedTripId ? prisma.trip.findFirst({ where: { id: report.relatedTripId, companyId: report.companyId } }).catch(() => null) : null,
     report.relatedIncidentType === 'EMERGENCY_REPORT' && report.relatedIncidentId
-      ? prisma.emergencyReport.findUnique({ where: { id: report.relatedIncidentId } }).catch(() => null)
+      ? prisma.emergencyReport.findFirst({ where: { id: report.relatedIncidentId, companyId: report.companyId } }).catch(() => null)
       : null,
   ]);
-  const actualVehicle = vehicle || (trip?.vehicleId ? await prisma.vehicle.findUnique({ where: { id: trip.vehicleId } }).catch(() => null) : null);
-  let actualDriver = driver || (trip?.driverId ? await prisma.driverProfile.findUnique({ where: { id: trip.driverId } }).catch(() => null) : null);
+  const actualVehicle = vehicle || (trip?.vehicleId ? await prisma.vehicle.findFirst({ where: { id: trip.vehicleId, companyId: report.companyId } }).catch(() => null) : null);
+  let actualDriver = driver || (trip?.driverId ? await prisma.driverProfile.findFirst({ where: { id: trip.driverId, companyId: report.companyId } }).catch(() => null) : null);
   if (!actualDriver && actualVehicle?.assignedDriverId) {
-    actualDriver = await prisma.driverProfile.findUnique({ where: { id: actualVehicle.assignedDriverId } }).catch(() => null);
+    actualDriver = await prisma.driverProfile.findFirst({ where: { id: actualVehicle.assignedDriverId, companyId: report.companyId } }).catch(() => null);
   }
   let actualTrip = trip;
   if (!actualTrip && actualVehicle?.id) {
     actualTrip = await prisma.trip.findFirst({
-      where: { vehicleId: actualVehicle.id, deletedAt: null, status: { notIn: ['COMPLETED', 'CANCELLED'] } },
+      where: { companyId: report.companyId, vehicleId: actualVehicle.id, deletedAt: null, status: { notIn: ['COMPLETED', 'CANCELLED'] } },
       orderBy: { updatedAt: 'desc' },
     }).catch(() => null);
   }
-  const currentTrailerAssignment = !actualTrip?.trailerId && actualVehicle?.id ? await prisma.vehicleTrailerAssignment.findFirst({ where: { vehicleId: actualVehicle.id, unassignedAt: null }, orderBy: { assignedAt: 'desc' }, select: { trailerId: true } }).catch(() => null) : null;
+  const currentTrailerAssignment = !actualTrip?.trailerId && actualVehicle?.id ? await prisma.vehicleTrailerAssignment.findFirst({ where: { vehicleId: actualVehicle.id, companyId: report.companyId, unassignedAt: null }, orderBy: { assignedAt: 'desc' }, select: { trailerId: true } }).catch(() => null) : null;
   const contextTrailerId = actualTrip?.trailerId || currentTrailerAssignment?.trailerId || null;
   const [employee, trailer, coordinator, compliance, patrol, workshopJobs, priorCases] = await Promise.all([
-    actualDriver?.employeeId ? prisma.employee.findUnique({ where: { id: actualDriver.employeeId }, select: { id: true, employeeNo: true, firstName: true, middleName: true, lastName: true, personalPhone: true, companyEmail: true } }).catch(() => null) : null,
-    contextTrailerId ? prisma.trailer.findUnique({ where: { id: contextTrailerId } }).catch(() => null) : null,
-    actualTrip?.coordinatorId ? prisma.employee.findUnique({ where: { id: actualTrip.coordinatorId }, select: { id: true, firstName: true, middleName: true, lastName: true, personalPhone: true } }).catch(() => null) : null,
-    actualTrip?.id ? prisma.tripCompliance.findUnique({ where: { tripId: actualTrip.id }, include: { violations: { orderBy: { recordedAt: 'desc' } }, signOffs: { orderBy: { createdAt: 'asc' } } } }).catch(() => null) : null,
-    actualVehicle?.id ? prisma.roadPatrolInspection.findMany({ where: { vehicleId: actualVehicle.id }, orderBy: { createdAt: 'desc' }, take: 10 }).catch(() => []) : [],
-    actualVehicle?.id ? prisma.workshopJob.findMany({ where: { vehicleId: actualVehicle.id }, orderBy: { createdAt: 'desc' }, take: 10 }).catch(() => []) : [],
+    actualDriver?.employeeId ? prisma.employee.findFirst({ where: { id: actualDriver.employeeId, companyId: report.companyId }, select: { id: true, employeeNo: true, firstName: true, middleName: true, lastName: true, personalPhone: true, companyEmail: true } }).catch(() => null) : null,
+    contextTrailerId ? prisma.trailer.findFirst({ where: { id: contextTrailerId, companyId: report.companyId } }).catch(() => null) : null,
+    actualTrip?.coordinatorId ? prisma.employee.findFirst({ where: { id: actualTrip.coordinatorId, companyId: report.companyId }, select: { id: true, firstName: true, middleName: true, lastName: true, personalPhone: true } }).catch(() => null) : null,
+    actualTrip?.id ? prisma.tripCompliance.findFirst({ where: { tripId: actualTrip.id, companyId: report.companyId }, include: { violations: { orderBy: { recordedAt: 'desc' } }, signOffs: { orderBy: { createdAt: 'asc' } } } }).catch(() => null) : null,
+    actualVehicle?.id ? prisma.roadPatrolInspection.findMany({ where: { companyId: report.companyId, vehicleId: actualVehicle.id }, orderBy: { createdAt: 'desc' }, take: 10 }).catch(() => []) : [],
+    actualVehicle?.id ? prisma.workshopJob.findMany({ where: { companyId: report.companyId, vehicleId: actualVehicle.id }, orderBy: { createdAt: 'desc' }, take: 10 }).catch(() => []) : [],
     (actualVehicle?.id || actualDriver?.id) ? prisma.serviceReport.findMany({ where: { companyId: report.companyId, id: { not: report.id }, AND: [{ OR: [{ relatedVehicleId: actualVehicle?.id || '__none__' }, { relatedDriverId: actualDriver?.id || '__none__' }] }, { OR: [{ serviceArea: { in: ['SAFETY', 'HEALTH', 'ENVIRONMENT', 'QUALITY', 'SECURITY'] } }, { sheqLinked: true }] }] }, orderBy: { createdAt: 'desc' }, take: 10, select: { id: true, reportNumber: true, categoryLabel: true, severity: true, status: true, createdAt: true } }).catch(() => []) : [],
   ]);
 

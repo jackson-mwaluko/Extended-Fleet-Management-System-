@@ -9,6 +9,9 @@ export const OPEN_TRIP_STATUSES = [
   'OFFLOADED', 'DELIVERED', 'RETURN_JOURNEY', 'SUSPENDED',
 ];
 
+// Open trips that can still receive a truck (the allocate dialog lists these).
+export const ALLOCATABLE_TRIP_STATUSES = ['DRAFT', 'AWAITING_APPROVAL', 'DECLINED', 'OFFERED_TO_DRIVER', 'ACCEPTED', 'PRE_TRIP_INSPECTION', 'READY_FOR_LOADING'];
+
 export function truckTripConflict(trip) {
   const ref = trip.number || trip.shipmentNumber || trip.id;
   return new ApiError(409, `This truck is still in trip ${ref} (${trip.status}). The driver must deliver the cargo and close the trip, or the TC must assist with closing it, before another trip can be created.`,

@@ -1,74 +1,42 @@
 import { useCallback, useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
-  Alert, Box, Button, Checkbox, Chip, CircularProgress, Dialog, DialogActions, DialogContent, DialogTitle,
-  FormControlLabel, Skeleton, Stack, Tab, Tabs, TextField, Typography,
+  Alert, Box, Button, Checkbox, CircularProgress, Dialog, DialogActions, DialogContent, DialogTitle,
+  FormControlLabel, Skeleton, Stack, TextField, Typography,
 } from '@mui/material';
-import { alpha } from '@mui/material/styles';
-import LocalShippingIcon from '@mui/icons-material/LocalShippingOutlined';
-import CheckCircleIcon from '@mui/icons-material/CheckCircleOutline';
-import ReplayIcon from '@mui/icons-material/ReplayOutlined';
-import OpenInNewIcon from '@mui/icons-material/OpenInNewOutlined';
+import LocalShippingRoundedIcon from '@mui/icons-material/LocalShippingRounded';
+import CheckCircleRoundedIcon from '@mui/icons-material/CheckCircleRounded';
+import ReplayRoundedIcon from '@mui/icons-material/ReplayRounded';
+import OpenInNewRoundedIcon from '@mui/icons-material/OpenInNewRounded';
+import ScienceRoundedIcon from '@mui/icons-material/ScienceRounded';
+import HealthAndSafetyRoundedIcon from '@mui/icons-material/HealthAndSafetyRounded';
+import ReportProblemRoundedIcon from '@mui/icons-material/ReportProblemRounded';
+import BuildRoundedIcon from '@mui/icons-material/BuildRounded';
 import { api } from '../../api/client.js';
 import { useAuth } from '../../context/AuthContext.jsx';
 import { useToast } from '../../context/ToastContext.jsx';
-import { Deck, Glass, Hero, StatusPill } from '../../components/dashboard/commandUi.jsx';
+import { Deck, Glass, Hero, StatusPill, useDeck } from '../../components/dashboard/commandUi.jsx';
 import { pretty } from '../fleet/_shared.js';
+import { EmptyQueue, Kpi, Pill, PillTabs, RecordCard, pillBtnSx } from './sheqDeck.jsx';
 
 const DECIDERS = ['SUPER_ADMIN', 'SHEQ_MANAGER', 'SHEQ_OFFICER', 'GENERAL_MANAGER', 'GCEO'];
+const AWAITING = ['COMPLETED', 'TESTING'];
 const ago = (d) => {
   if (!d) return '—';
   const h = Math.round((Date.now() - new Date(d).getTime()) / 3600000);
   return h < 1 ? 'just now' : h < 24 ? `${h} h ago` : `${Math.round(h / 24)} d ago`;
 };
 
-function JobRow({ job, canDecide, onDecide, onOpen }) {
-  const awaiting = ['COMPLETED', 'TESTING'].includes(job.status);
-  const released = job.status === 'RELEASED';
-  return (
-    <Box sx={{ p: 1.75, borderRadius: 3, border: '1px solid', borderColor: 'divider', display: 'flex', flexDirection: { xs: 'column', md: 'row' }, gap: 1.75, alignItems: { md: 'center' } }}>
-      <Stack direction="row" spacing={1.4} alignItems="center" sx={{ flex: 1, minWidth: 0 }}>
-        <Box sx={{ width: 44, height: 44, borderRadius: 2.5, display: 'grid', placeItems: 'center', flexShrink: 0, color: '#fff',
-          bgcolor: awaiting ? 'primary.main' : released ? 'success.main' : 'warning.main' }}>
-          <LocalShippingIcon />
-        </Box>
-        <Box sx={{ minWidth: 0 }}>
-          <Stack direction="row" spacing={0.8} alignItems="center" flexWrap="wrap" useFlexGap>
-            <Typography fontWeight={900}>{job.vehicle?.registrationNumber || 'Truck'}</Typography>
-            <Typography variant="body2" color="text.secondary">{job.jobNumber}</Typography>
-            {job.safetyCritical && <Chip size="small" color="error" variant="outlined" label="Safety-critical" />}
-            {!!job.reworkCount && <Chip size="small" color="warning" variant="outlined" label={`Rework ${job.reworkCount}`} />}
-            {job.sourceReport && <Chip size="small" variant="outlined" label={`Case ${job.sourceReport.reportNumber}`} />}
-          </Stack>
-          <Typography variant="body2" noWrap title={job.defect || job.description || ''}>{job.defect || job.description || 'No defect recorded'}</Typography>
-          <Typography variant="caption" color="text.secondary">
-            {awaiting && `Repair done ${ago(job.sentToSheqAt || job.updatedAt)}${job.diagnosis ? ` · ${job.diagnosis}` : ''}`}
-            {released && `Released to Fleet ${ago(job.releasedAt)}${job.releaseNotes ? ` · ${job.releaseNotes}` : ''}`}
-            {!awaiting && !released && `Sent back ${ago(job.sheqReturnedAt)} · ${job.sheqReturnReason || ''}`}
-          </Typography>
-        </Box>
-      </Stack>
-      <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap sx={{ flexShrink: 0 }}>
-        {awaiting && canDecide && <>
-          <Button variant="contained" color="success" disableElevation startIcon={<CheckCircleIcon />} onClick={() => onDecide(job, 'RELEASE')} sx={{ borderRadius: 999, textTransform: 'none', fontWeight: 800 }}>Pass &amp; release</Button>
-          <Button variant="outlined" color="error" startIcon={<ReplayIcon />} onClick={() => onDecide(job, 'SEND_BACK')} sx={{ borderRadius: 999, textTransform: 'none', fontWeight: 800 }}>Send back</Button>
-        </>}
-        {!awaiting && <Chip color={released ? 'success' : 'warning'} label={released ? 'Released to Fleet' : `Back in Workshop · ${pretty(job.status)}`} />}
-        <Button size="small" color="inherit" endIcon={<OpenInNewIcon fontSize="small" />} onClick={() => onOpen(job)} sx={{ textTransform: 'none', fontWeight: 700 }}>Job card</Button>
-      </Stack>
-    </Box>
-  );
-}
-
 /** SHEQ's queue of repaired trucks: test each one, then release it to Fleet or send it back to Workshop. */
 export default function SheqWorkshopReleases() {
+  const d = useDeck();
   const navigate = useNavigate();
   const { user } = useAuth();
   const { toast } = useToast();
   const canDecide = DECIDERS.includes(user?.role);
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
-  const [tab, setTab] = useState(0);
+  const [tab, setTab] = useState('waiting');
   const [dialog, setDialog] = useState(null); // { job, decision }
   const [note, setNote] = useState('');
   const [liftHold, setLiftHold] = useState(true);
@@ -99,45 +67,105 @@ export default function SheqWorkshopReleases() {
 
   const waiting = data?.waiting || [];
   const recent = data?.recent || [];
-  const rows = tab === 0 ? waiting : recent;
+  const released = recent.filter((j) => j.status === 'RELEASED');
+  const sentBack = recent.filter((j) => j.status !== 'RELEASED' && !AWAITING.includes(j.status));
+  const critical = waiting.filter((j) => j.safetyCritical).length;
+  const rows = tab === 'waiting' ? waiting : tab === 'released' ? released : sentBack;
   const sending = dialog?.decision === 'SEND_BACK';
 
   return (
     <Deck label="Workshop releases">
       <Hero
         compact kicker="SHEQ" title="Workshop releases"
-        lede="Trucks Workshop has repaired. Test each one, then release it to Fleet for trips or send it back to Workshop on the same job card."
+        lede={waiting.length
+          ? `${waiting.length} repaired truck${waiting.length === 1 ? '' : 's'} waiting for your test. Release to Fleet, or send back to Workshop on the same job card.`
+          : 'Trucks appear here when Workshop finishes a repair. SHEQ tests them before they go back to Fleet.'}
         status={!loading && <StatusPill label={waiting.length ? `${waiting.length} waiting` : 'All clear'} tone={waiting.length ? 'warning' : 'success'} pulse={waiting.length > 0} />}
         refreshing={loading} onRefresh={load} refreshLabel="Refresh workshop releases"
       />
-      <Glass sx={{ p: { xs: 1.5, md: 2 } }}>
-        <Tabs value={tab} onChange={(_e, v) => setTab(v)} sx={{ mb: 1.5 }}>
-          <Tab label={`Waiting for SHEQ (${waiting.length})`} sx={{ textTransform: 'none', fontWeight: 800 }} />
-          <Tab label={`Last 30 days (${recent.length})`} sx={{ textTransform: 'none', fontWeight: 800 }} />
-        </Tabs>
-        {loading && !data ? (
-          <Stack spacing={1.2}>{[0, 1, 2].map((k) => <Skeleton key={k} variant="rounded" height={84} sx={{ borderRadius: 3 }} />)}</Stack>
-        ) : rows.length ? (
-          <Stack spacing={1.2}>
-            {rows.map((j) => <JobRow key={j.id} job={j} canDecide={canDecide} onDecide={openDecision} onOpen={(job) => navigate(`/workshop/issues?job=${job.id}`)} />)}
-          </Stack>
-        ) : (
-          <Box sx={{ py: 6, textAlign: 'center', borderRadius: 3, bgcolor: (t) => alpha(t.palette.success.main, 0.05) }}>
-            <CheckCircleIcon color="success" sx={{ fontSize: 40 }} />
-            <Typography fontWeight={800} sx={{ mt: 1 }}>{tab === 0 ? 'No trucks waiting for SHEQ testing' : 'No SHEQ decisions in the last 30 days'}</Typography>
-            <Typography variant="body2" color="text.secondary">Trucks appear here as soon as Workshop marks a repair done.</Typography>
-          </Box>
+
+      <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr 1fr', md: 'repeat(4, minmax(0, 1fr))' }, gap: 1.5, mb: 2 }}>
+        {loading && !data ? [0, 1, 2, 3].map((i) => <Skeleton key={i} variant="rounded" height={118} sx={{ borderRadius: '22px' }} />) : (
+          <>
+            <Kpi delay={0} icon={ScienceRoundedIcon} tone={waiting.length ? 'warning' : 'success'} label="Waiting for test" value={waiting.length} hint="Repair done by Workshop" selected={tab === 'waiting'} onClick={() => setTab('waiting')} />
+            <Kpi delay={45} icon={HealthAndSafetyRoundedIcon} tone={critical ? 'error' : 'success'} label="Safety-critical waiting" value={critical} hint="Test these first" selected={false} onClick={() => setTab('waiting')} />
+            <Kpi delay={90} icon={CheckCircleRoundedIcon} tone="success" label="Released · 30 days" value={released.length} hint="Back with Fleet" selected={tab === 'released'} onClick={() => setTab('released')} />
+            <Kpi delay={135} icon={ReplayRoundedIcon} tone={sentBack.length ? 'warning' : 'info'} label="Sent back · 30 days" value={sentBack.length} hint="Failed SHEQ testing" selected={tab === 'back'} onClick={() => setTab('back')} />
+          </>
         )}
+      </Box>
+
+      <Glass>
+        <Box sx={{ px: { xs: 1.5, sm: 2 }, pt: 1.75, pb: 1.25 }}>
+          <PillTabs value={tab} onChange={setTab} tabs={[
+            { key: 'waiting', label: 'Waiting for SHEQ', count: waiting.length, hot: waiting.length > 0 },
+            { key: 'released', label: 'Released', count: released.length },
+            { key: 'back', label: 'Sent back', count: sentBack.length },
+          ]} />
+        </Box>
+        <Stack spacing={1.1} sx={{ p: { xs: 1.25, sm: 1.75 }, pt: 0.5 }}>
+          {loading && !data ? [0, 1, 2].map((k) => <Skeleton key={k} variant="rounded" height={92} sx={{ borderRadius: '18px' }} />)
+            : rows.length ? rows.map((job, i) => {
+              const awaiting = AWAITING.includes(job.status);
+              const isReleased = job.status === 'RELEASED';
+              const accent = awaiting ? (job.safetyCritical ? d.tone('error') : d.tone('warning')) : isReleased ? d.tone('success') : d.tone('secondary');
+              return (
+                <RecordCard
+                  key={job.id}
+                  index={i}
+                  accent={accent}
+                  dim={!awaiting}
+                  meta={(
+                    <>
+                      <Pill color={d.navy} icon={LocalShippingRoundedIcon}>{job.vehicle?.registrationNumber || 'Truck'}</Pill>
+                      <Typography sx={{ fontSize: d.fs(12.5), fontWeight: 800, color: 'text.secondary' }}>{job.jobNumber}</Typography>
+                      {job.safetyCritical && <Pill color={d.tone('error')} icon={HealthAndSafetyRoundedIcon}>Safety-critical</Pill>}
+                      {!!job.reworkCount && <Pill color={d.tone('warning')} icon={ReplayRoundedIcon}>Rework {job.reworkCount}</Pill>}
+                      {job.sourceReport && <Pill color={d.tone('secondary')} icon={ReportProblemRoundedIcon}>Case {job.sourceReport.reportNumber}</Pill>}
+                    </>
+                  )}
+                  title={job.defect || job.description || 'No defect recorded'}
+                  body={awaiting
+                    ? `Repair done ${ago(job.sentToSheqAt || job.updatedAt)}${job.diagnosis ? ` · ${job.diagnosis}` : ''}`
+                    : isReleased
+                      ? `Released to Fleet ${ago(job.releasedAt)}${job.releaseNotes ? ` · ${job.releaseNotes}` : ''}`
+                      : `Sent back ${ago(job.sheqReturnedAt)}${job.sheqReturnReason ? ` · ${job.sheqReturnReason}` : ''}`}
+                  pills={!awaiting && (
+                    <Pill color={isReleased ? d.tone('success') : d.tone('warning')} icon={isReleased ? CheckCircleRoundedIcon : BuildRoundedIcon}>
+                      {isReleased ? 'Released to Fleet' : `Back in Workshop · ${pretty(job.status)}`}
+                    </Pill>
+                  )}
+                  actions={(
+                    <>
+                      {awaiting && canDecide && (
+                        <>
+                          <Button variant="contained" color="success" disableElevation startIcon={<CheckCircleRoundedIcon />} onClick={() => openDecision(job, 'RELEASE')} sx={pillBtnSx}>Pass &amp; release</Button>
+                          <Button variant="outlined" color="error" startIcon={<ReplayRoundedIcon />} onClick={() => openDecision(job, 'SEND_BACK')} sx={pillBtnSx}>Send back</Button>
+                        </>
+                      )}
+                      <Button size="small" color="inherit" endIcon={<OpenInNewRoundedIcon fontSize="small" />} onClick={() => navigate(`/workshop/issues?job=${job.id}`)} sx={pillBtnSx}>Job card</Button>
+                    </>
+                  )}
+                />
+              );
+            }) : (
+              <EmptyQueue
+                icon={CheckCircleRoundedIcon}
+                title={tab === 'waiting' ? 'No trucks waiting for SHEQ testing' : tab === 'released' ? 'No releases in the last 30 days' : 'Nothing sent back in the last 30 days'}
+                text="Trucks appear here as soon as Workshop marks a repair done."
+              />
+            )}
+        </Stack>
       </Glass>
 
-      <Dialog open={!!dialog} onClose={() => !saving && setDialog(null)} fullWidth maxWidth="sm">
+      <Dialog open={!!dialog} onClose={() => !saving && setDialog(null)} fullWidth maxWidth="sm" PaperProps={{ sx: { borderRadius: '22px' } }}>
         {dialog && (<>
           <DialogTitle sx={{ fontWeight: 800 }}>
             {sending ? 'Send back to Workshop' : 'Pass & release to Fleet'} · {dialog.job.vehicle?.registrationNumber || dialog.job.jobNumber}
           </DialogTitle>
           <DialogContent dividers>
             <Stack spacing={2}>
-              <Alert severity={sending ? 'warning' : 'success'}>
+              <Alert severity={sending ? 'warning' : 'success'} sx={{ borderRadius: '14px' }}>
                 {sending
                   ? `${dialog.job.jobNumber} goes back to Workshop as Under repair on the same job card. Workshop sees your reason.`
                   : `${dialog.job.jobNumber} closes and the truck becomes available to Fleet for trip allocation.`}
@@ -151,10 +179,10 @@ export default function SheqWorkshopReleases() {
               )}
             </Stack>
           </DialogContent>
-          <DialogActions>
-            <Button onClick={() => setDialog(null)} disabled={saving}>Cancel</Button>
+          <DialogActions sx={{ px: 2.5, py: 1.5 }}>
+            <Button onClick={() => setDialog(null)} disabled={saving} sx={pillBtnSx}>Cancel</Button>
             <Button variant="contained" color={sending ? 'error' : 'success'} disableElevation onClick={save} disabled={saving || (sending && !note.trim())}
-              startIcon={saving ? <CircularProgress size={16} color="inherit" /> : null}>
+              startIcon={saving ? <CircularProgress size={16} color="inherit" /> : null} sx={pillBtnSx}>
               {sending ? 'Send back' : 'Release to Fleet'}
             </Button>
           </DialogActions>

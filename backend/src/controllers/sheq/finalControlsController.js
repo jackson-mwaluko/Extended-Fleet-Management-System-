@@ -6,6 +6,8 @@ import { accessibleCompanyIds, canAccessCompany, resolveWriteCompanyId } from '.
 import { logActivity } from '../../utils/activity.js';
 import { notify } from '../../services/notification.service.js';
 import { assessRisk } from '../../services/sheq/risk.service.js';
+import { nextReportNumber } from '../../services/sheq/report.service.js';
+import { assertCompanyUser, assertCompanyRecord, assertSiteDepartment, validateFleetLinks } from '../../services/sheq/referenceValidation.service.js';
 
 const ACTIVE_TRIP = ['ACCEPTED','PRE_TRIP_INSPECTION','READY_FOR_LOADING','LOADING','LOADED','DEPARTED','IN_TRANSIT','DELAYED','AT_BORDER','ARRIVED','OFFLOADING','RETURN_JOURNEY'];
 const OPEN_OBSERVATION = ['OPEN','ASSIGNED','ACTION_IN_PROGRESS','AWAITING_VERIFICATION'];
@@ -96,14 +98,32 @@ export const createObservation = asyncHandler(async (req, res) => {
     driverContext = { employee, driver };
     body.companyId = driver.companyId;
     body.relatedDriverId = driver.id;
-    body.relatedVehicleId = body.relatedVehicleId || driver.assignedVehicleId || null;
+    body.relatedVehicleId = driver.assignedVehicleId || null;
     if (!body.relatedTripId) {
       const trip = await prisma.trip.findFirst({ where: { companyId: driver.companyId, driverId: driver.id, deletedAt: null, status: { in: ACTIVE_TRIP } }, orderBy: { updatedAt: 'desc' }, select: { id: true, vehicleId: true } });
-      if (trip) { body.relatedTripId = trip.id; body.relatedVehicleId = body.relatedVehicleId || trip.vehicleId || null; }
+      if (trip) { body.relatedTripId = trip.id; body.relatedVehicleId = trip.vehicleId || body.relatedVehicleId || null; }
     }
   }
   const companyId = await writeCompany(req, body);
   if (!body.type || !String(body.title || '').trim() || !String(body.description || '').trim()) throw ApiError.badRequest('type, title and description are required');
+  let linkedTrip = null;
+  if (body.relatedTripId) {
+    linkedTrip = await prisma.trip.findFirst({ where: { id: body.relatedTripId, companyId, deletedAt: null }, select: { id: true, vehicleId: true, driverId: true } });
+    if (!linkedTrip) throw ApiError.badRequest('Linked trip was not found in this company');
+    if (body.relatedVehicleId && body.relatedVehicleId !== linkedTrip.vehicleId) throw ApiError.badRequest('Linked vehicle does not match the selected trip');
+    if (body.relatedDriverId && body.relatedDriverId !== linkedTrip.driverId) throw ApiError.badRequest('Linked driver does not match the selected trip');
+    body.relatedVehicleId ||= linkedTrip.vehicleId;
+    body.relatedDriverId ||= linkedTrip.driverId;
+  }
+  if (body.relatedVehicleId && !await prisma.vehicle.findFirst({ where: { id: body.relatedVehicleId, companyId, deletedAt: null }, select: { id: true } })) throw ApiError.badRequest('Linked vehicle was not found in this company');
+  if (body.relatedDriverId && !await prisma.driverProfile.findFirst({ where: { id: body.relatedDriverId, companyId, deletedAt: null }, select: { id: true } })) throw ApiError.badRequest('Linked driver was not found in this company');
+  await assertSiteDepartment(companyId, { siteId: body.siteId, departmentId: body.departmentId });
+  await assertCompanyRecord(prisma.employee, body.relatedEmployeeId, companyId, 'Linked employee');
+  if (body.relatedEmployeeId && body.relatedDriverId) {
+    const linkedDriver = await prisma.driverProfile.findFirst({ where: { id: body.relatedDriverId, companyId, deletedAt: null }, select: { employeeId: true } });
+    if (linkedDriver?.employeeId && linkedDriver.employeeId !== body.relatedEmployeeId) throw ApiError.badRequest('Linked employee does not match the selected driver');
+  }
+  if (body.assignedToId && !await prisma.user.findFirst({ where: { id: body.assignedToId, isActive: true, OR: [{ companyId }, { allCompanies: true }] }, select: { id: true } })) throw ApiError.badRequest('Assignee must be an active user in this company');
   const row = await prisma.sheqSafetyObservation.create({ data: {
     observationNumber: await nextNumber('sheqSafetyObservation','observationNumber','OBS'), companyId,
     type: body.type, status: body.assignedToId ? 'ASSIGNED' : 'OPEN', severity: body.severity || 'MINOR', title: body.title.trim(), description: body.description.trim(),
@@ -124,6 +144,7 @@ export const updateObservation = asyncHandler(async (req, res) => {
   await guardCompany(req.user, row.companyId);
   const data = {};
   for (const k of ['status','severity','title','description','location','assignedToId','immediateAction','positiveFeedback','closureComment']) if (k in req.body) data[k] = req.body[k] || null;
+  if ('assignedToId' in req.body) await assertCompanyUser(req.body.assignedToId, row.companyId, 'Assignee');
   for (const k of ['actionRequired']) if (k in req.body) data[k] = Boolean(req.body[k]);
   if ('dueDate' in req.body) data.dueDate = dt(req.body.dueDate);
   if (req.body.status === 'CLOSED') {
@@ -144,7 +165,7 @@ export const escalateObservation = asyncHandler(async (req, res) => {
     const existing = await prisma.serviceReport.findUnique({ where: { id: observation.relatedReportId } }).catch(() => null);
     return res.json({ success: true, data: { observation, report: existing, reused: true } });
   }
-  const reportNumber = await nextNumber('serviceReport','reportNumber','SHEQ');
+  const reportNumber = await nextReportNumber('SHEQ');
   const report = await prisma.serviceReport.create({ data: {
     reportNumber, companyId: observation.companyId, serviceArea: 'SAFETY', responsibleArea: 'SAFETY',
     categoryCode: observation.type === 'NEAR_MISS' ? 'NEAR_MISS' : 'SAFETY_OBSERVATION', categoryLabel: observation.type.replaceAll('_',' '),
@@ -188,15 +209,19 @@ export const listJsa = asyncHandler(async (req, res) => {
 export const createJsa = asyncHandler(async (req, res) => {
   const companyId = await writeCompany(req);
   if (!String(req.body.title||'').trim() || !String(req.body.taskDescription||'').trim()) throw ApiError.badRequest('title and taskDescription are required');
+  await assertSiteDepartment(companyId, req.body);
+  const links = await validateFleetLinks(companyId, { tripId: req.body.relatedTripId, vehicleId: req.body.relatedVehicleId });
+  await assertCompanyUser(req.body.preparedById || req.user.id, companyId, 'JSA preparer');
   const raw = Array.isArray(req.body.steps) ? req.body.steps : [];
   if (!raw.length) throw ApiError.badRequest('At least one JSA task step is required');
   const steps = raw.map((s,i)=>scoreStep({ ...s, stepOrder:s.stepOrder || i+1 }));
   for (const s of steps) if (!s.taskStep || !s.hazard) throw ApiError.badRequest('Every JSA step requires taskStep and hazard');
+  for (const userId of [...new Set(steps.map((s)=>s.responsibleUserId).filter(Boolean))]) await assertCompanyUser(userId, companyId, 'JSA step owner');
   const overall = highestRisk(steps);
   const row = await prisma.sheqJobSafetyAnalysis.create({ data: {
     jsaNumber: await nextNumber('sheqJobSafetyAnalysis','jsaNumber','JSA'), companyId, title:req.body.title.trim(), taskDescription:req.body.taskDescription.trim(),
     status:'DRAFT', siteId:req.body.siteId||null, departmentId:req.body.departmentId||null, location:req.body.location||null,
-    relatedVehicleId:req.body.relatedVehicleId||null, relatedTripId:req.body.relatedTripId||null, preparedById:req.body.preparedById||req.user.id,
+    relatedVehicleId:links.vehicleId, relatedTripId:links.tripId, preparedById:req.body.preparedById||req.user.id,
     validFrom:dt(req.body.validFrom), validTo:dt(req.body.validTo), ppeRequired:listJson(req.body.ppeRequired), permitsRequired:listJson(req.body.permitsRequired), emergencyControls:req.body.emergencyControls||null,
     ...overall, notes:req.body.notes||null, createdById:req.user.id, steps:{ create:steps },
   }, include:{ steps:{ orderBy:{ stepOrder:'asc' } } } });
@@ -233,8 +258,18 @@ export const listPermits = asyncHandler(async (req,res)=>{
 
 export const createPermit = asyncHandler(async (req,res)=>{
   const companyId=await writeCompany(req); if(!req.body.type || !String(req.body.title||'').trim() || !String(req.body.jobDescription||'').trim()) throw ApiError.badRequest('type, title and jobDescription are required');
+  await assertSiteDepartment(companyId, req.body);
+  if(req.body.contractorId){const c=await prisma.sheqContractorProfile.findFirst({where:{id:req.body.contractorId,companyId}});if(!c)throw ApiError.badRequest('Linked contractor was not found in this company');}
+  let linkedTrip=null;
+  if(req.body.relatedTripId){linkedTrip=await prisma.trip.findFirst({where:{id:req.body.relatedTripId,companyId,deletedAt:null},select:{id:true,vehicleId:true}});if(!linkedTrip)throw ApiError.badRequest('Linked trip was not found in this company');if(req.body.relatedVehicleId&&req.body.relatedVehicleId!==linkedTrip.vehicleId)throw ApiError.badRequest('Linked vehicle does not match the selected trip');}
+  const vehicleId=req.body.relatedVehicleId||linkedTrip?.vehicleId||null;
+  if(vehicleId&&!await prisma.vehicle.findFirst({where:{id:vehicleId,companyId,deletedAt:null},select:{id:true}}))throw ApiError.badRequest('Linked vehicle was not found in this company');
+  if(req.body.riskAssessmentId&&!await prisma.riskAssessment.findFirst({where:{id:req.body.riskAssessmentId,companyId},select:{id:true}}))throw ApiError.badRequest('Linked risk assessment was not found in this company');
   if(req.body.jsaId){const j=await prisma.sheqJobSafetyAnalysis.findUnique({where:{id:req.body.jsaId}});if(!j||j.companyId!==companyId)throw ApiError.badRequest('Linked JSA not found in this company');if(!['APPROVED','ACTIVE'].includes(j.status))throw ApiError.badRequest('Linked JSA must be approved before permit request');}
-  const row=await prisma.sheqPermitToWork.create({data:{permitNumber:await nextNumber('sheqPermitToWork','permitNumber','PTW'),companyId,type:req.body.type,status:'DRAFT',title:req.body.title.trim(),jobDescription:req.body.jobDescription.trim(),siteId:req.body.siteId||null,departmentId:req.body.departmentId||null,location:req.body.location||null,contractorId:req.body.contractorId||null,relatedVehicleId:req.body.relatedVehicleId||null,relatedTripId:req.body.relatedTripId||null,riskAssessmentId:req.body.riskAssessmentId||null,jsaId:req.body.jsaId||null,requestedById:req.body.requestedById||req.user.id,areaOwnerId:req.body.areaOwnerId||null,sheqReviewerId:req.body.sheqReviewerId||null,issuerId:req.body.issuerId||null,receiverId:req.body.receiverId||null,validFrom:dt(req.body.validFrom),validTo:dt(req.body.validTo),isolationRequired:Boolean(req.body.isolationRequired),isolationDetails:req.body.isolationDetails||null,gasTestRequired:Boolean(req.body.gasTestRequired),gasTestResult:req.body.gasTestResult||null,ppeRequirements:listJson(req.body.ppeRequirements),specialPrecautions:req.body.specialPrecautions||null,emergencyArrangements:req.body.emergencyArrangements||null,createdById:req.user.id}});
+  const assigneeIds=[req.body.areaOwnerId,req.body.sheqReviewerId,req.body.issuerId,req.body.receiverId].filter(Boolean);
+  if(new Set(assigneeIds).size!==assigneeIds.length)throw ApiError.badRequest('Permit sign-off roles must be assigned to different people');
+  if(assigneeIds.length){const users=await prisma.user.findMany({where:{id:{in:assigneeIds},isActive:true,OR:[{companyId},{allCompanies:true}]},select:{id:true}});if(users.length!==new Set(assigneeIds).size)throw ApiError.badRequest('Every assigned permit signer must be an active user in this company');}
+  const row=await prisma.sheqPermitToWork.create({data:{permitNumber:await nextNumber('sheqPermitToWork','permitNumber','PTW'),companyId,type:req.body.type,status:'DRAFT',title:req.body.title.trim(),jobDescription:req.body.jobDescription.trim(),siteId:req.body.siteId||null,departmentId:req.body.departmentId||null,location:req.body.location||null,contractorId:req.body.contractorId||null,relatedVehicleId:vehicleId,relatedTripId:req.body.relatedTripId||null,riskAssessmentId:req.body.riskAssessmentId||null,jsaId:req.body.jsaId||null,requestedById:req.user.id,areaOwnerId:req.body.areaOwnerId||null,sheqReviewerId:req.body.sheqReviewerId||null,issuerId:req.body.issuerId||null,receiverId:req.body.receiverId||null,validFrom:dt(req.body.validFrom),validTo:dt(req.body.validTo),isolationRequired:Boolean(req.body.isolationRequired),isolationDetails:req.body.isolationDetails||null,gasTestRequired:Boolean(req.body.gasTestRequired),gasTestResult:req.body.gasTestResult||null,ppeRequirements:listJson(req.body.ppeRequirements),specialPrecautions:req.body.specialPrecautions||null,emergencyArrangements:req.body.emergencyArrangements||null,createdById:req.user.id}});
   await prisma.sheqPermitSignoff.create({data:{permitId:row.id,type:'REQUESTOR',userId:req.user.id,decision:'APPROVED',comment:'Permit request created',ipAddress:req.ip,deviceInfo:req.get('user-agent')?.slice(0,240)||null}});
   await logActivity({userId:req.user.id,action:'SHEQ_PTW_CREATE',entity:'SheqPermitToWork',entityId:row.id,metadata:{type:row.type},ipAddress:req.ip}); res.status(201).json({success:true,data:row});
 });
@@ -242,11 +277,14 @@ export const createPermit = asyncHandler(async (req,res)=>{
 export const signPermit = asyncHandler(async (req,res)=>{
   const permit=await prisma.sheqPermitToWork.findUnique({where:{id:req.params.id}}); if(!permit)throw ApiError.notFound('Permit not found'); await guardCompany(req.user,permit.companyId);
   const type=req.body.type, decision=String(req.body.decision||'APPROVED').toUpperCase(); if(!type)throw ApiError.badRequest('signoff type is required'); if(!['APPROVED','REJECTED'].includes(decision))throw ApiError.badRequest('decision must be APPROVED or REJECTED');
+  await assertCompanyRecord(prisma.employee, req.body.employeeId, permit.companyId, 'Signing employee');
   const allowedTypes=['AREA_OWNER','SHEQ','ISSUER','RECEIVER','GAS_TEST']; if(!allowedTypes.includes(type))throw ApiError.badRequest('This sign-off type cannot be submitted manually');
   const allowedByState={AREA_OWNER:['REQUESTED','SHEQ_REVIEW'],SHEQ:['REQUESTED','SHEQ_REVIEW'],ISSUER:['APPROVED'],RECEIVER:['APPROVED'],GAS_TEST:['APPROVED']};
   if(!(allowedByState[type]||[]).includes(permit.status))throw ApiError.badRequest(`${type} sign-off is not allowed while permit status is ${permit.status}`);
   const assignedField={AREA_OWNER:'areaOwnerId',SHEQ:'sheqReviewerId',ISSUER:'issuerId',RECEIVER:'receiverId'}[type];
   if(assignedField && permit[assignedField] && permit[assignedField]!==req.user.id)throw ApiError.forbidden(`Only the assigned ${type.replaceAll('_',' ').toLowerCase()} may sign this permit`);
+  const signerRoles={AREA_OWNER:['DEPARTMENT_MANAGER','GENERAL_MANAGER','GCEO','SHEQ_OFFICER','SHEQ_MANAGER','SUPER_ADMIN'],ISSUER:['TRANSPORT_MANAGER','OPERATIONS_MANAGER','GENERAL_MANAGER','GCEO','SHEQ_OFFICER','SHEQ_MANAGER','SUPER_ADMIN'],RECEIVER:['TRANSPORT_MANAGER','OPERATIONS_MANAGER','DEPARTMENT_MANAGER','GENERAL_MANAGER','GCEO','SHEQ_OFFICER','SHEQ_MANAGER','SUPER_ADMIN'],GAS_TEST:['SHEQ_OFFICER','SHEQ_MANAGER','OPERATIONS_MANAGER','SUPER_ADMIN']};
+  if(signerRoles[type]&&!signerRoles[type].includes(req.user.role))throw ApiError.forbidden(`${type.replaceAll('_',' ')} sign-off requires an authorised role`);
   if(type==='SHEQ'&&!['SHEQ_OFFICER','SHEQ_MANAGER','GENERAL_MANAGER','GCEO','SUPER_ADMIN'].includes(req.user.role))throw ApiError.forbidden('SHEQ sign-off requires an authorised SHEQ/management role');
   if(type==='SHEQ'&&permit.areaOwnerId===req.user.id)throw ApiError.badRequest('SHEQ reviewer must be different from the Area Owner');
   if(type==='AREA_OWNER'&&permit.sheqReviewerId===req.user.id)throw ApiError.badRequest('Area Owner must be different from the SHEQ reviewer');
@@ -287,8 +325,12 @@ export const listCoaching = asyncHandler(async (req,res)=>{
 });
 
 export const createCoaching = asyncHandler(async (req,res)=>{
-  const companyId=await writeCompany(req);if(!req.body.driverId||!String(req.body.title||'').trim())throw ApiError.badRequest('driverId and title are required');const driver=await prisma.driverProfile.findUnique({where:{id:req.body.driverId}});if(!driver||driver.companyId!==companyId)throw ApiError.badRequest('Driver not found in this company');
-  const row=await prisma.sheqDriverCoaching.create({data:{coachingNumber:await nextNumber('sheqDriverCoaching','coachingNumber','COACH'),companyId,driverId:driver.id,relatedTripId:req.body.relatedTripId||null,relatedVehicleId:req.body.relatedVehicleId||driver.assignedVehicleId||null,relatedReportId:req.body.relatedReportId||null,reason:req.body.reason||'OTHER',status:'ASSIGNED',severity:req.body.severity||'MODERATE',title:req.body.title.trim(),summary:req.body.summary||null,assignedById:req.user.id,coachId:req.body.coachId||req.user.id,dueDate:dt(req.body.dueDate),actionPlan:req.body.actionPlan||null,trainingCourseId:req.body.trainingCourseId||null,managementAction:req.body.managementAction||null,followUpDate:dt(req.body.followUpDate)}});
+  const companyId=await writeCompany(req);if(!req.body.driverId||!String(req.body.title||'').trim())throw ApiError.badRequest('driverId and title are required');const driver=await prisma.driverProfile.findFirst({where:{id:req.body.driverId,companyId,deletedAt:null,isActive:true}});if(!driver)throw ApiError.badRequest('Active driver not found in this company');
+  const links=await validateFleetLinks(companyId,{tripId:req.body.relatedTripId,vehicleId:req.body.relatedVehicleId||driver.assignedVehicleId,driverId:driver.id});
+  await assertCompanyRecord(prisma.serviceReport,req.body.relatedReportId,companyId,'Linked report');
+  await assertCompanyUser(req.body.coachId||req.user.id,companyId,'Coach');
+  await assertCompanyRecord(prisma.sheqTrainingCourse,req.body.trainingCourseId,companyId,'Training course',{allowGlobal:true});
+  const row=await prisma.sheqDriverCoaching.create({data:{coachingNumber:await nextNumber('sheqDriverCoaching','coachingNumber','COACH'),companyId,driverId:driver.id,relatedTripId:links.tripId,relatedVehicleId:links.vehicleId,relatedReportId:req.body.relatedReportId||null,reason:req.body.reason||'OTHER',status:'ASSIGNED',severity:req.body.severity||'MODERATE',title:req.body.title.trim(),summary:req.body.summary||null,assignedById:req.user.id,coachId:req.body.coachId||req.user.id,dueDate:dt(req.body.dueDate),actionPlan:req.body.actionPlan||null,trainingCourseId:req.body.trainingCourseId||null,managementAction:req.body.managementAction||null,followUpDate:dt(req.body.followUpDate)}});
   if(row.coachId)await notify({userId:row.coachId,type:'SHEQ',title:`Driver coaching ${row.coachingNumber}`,message:row.title,link:'/sheq/driver-coaching'}).catch(()=>{});await logActivity({userId:req.user.id,action:'SHEQ_COACHING_CREATE',entity:'SheqDriverCoaching',entityId:row.id,metadata:{driverId:row.driverId,reason:row.reason},ipAddress:req.ip});res.status(201).json({success:true,data:row});
 });
 
@@ -297,6 +339,9 @@ export const updateCoaching = asyncHandler(async (req,res)=>{
   const row=await prisma.sheqDriverCoaching.findUnique({where:{id:req.params.id}});if(!row)throw ApiError.notFound('Driver coaching record not found');await guardCompany(req.user,row.companyId);
   if(req.body.status&&req.body.status!==row.status&&!(COACHING_TRANSITIONS[row.status]||[]).includes(req.body.status))throw ApiError.badRequest(`Cannot move coaching from ${row.status} to ${req.body.status}`);
   const data={};for(const k of ['status','summary','actionPlan','managementAction','driverCommitment','verificationNotes','escalationReason','coachId','trainingCourseId','trainingRequirementId'])if(k in req.body)data[k]=req.body[k]||null;for(const k of ['dueDate','sessionAt','followUpDate'])if(k in req.body)data[k]=dt(req.body[k]);
+  if('coachId' in req.body)await assertCompanyUser(req.body.coachId,row.companyId,'Coach');
+  if('trainingCourseId' in req.body)await assertCompanyRecord(prisma.sheqTrainingCourse,req.body.trainingCourseId,row.companyId,'Training course',{allowGlobal:true});
+  if('trainingRequirementId' in req.body)await assertCompanyRecord(prisma.sheqTrainingRequirement,req.body.trainingRequirementId,row.companyId,'Training requirement');
   if(req.body.status==='ACKNOWLEDGED')data.acknowledgedAt=new Date();if(req.body.status==='IN_PROGRESS'&&!row.sessionAt)data.sessionAt=new Date();if(req.body.status==='ESCALATED'){data.escalatedAt=new Date();if(!String(req.body.escalationReason||'').trim())throw ApiError.badRequest('Escalation reason is required');}
   if(req.body.status==='COMPLETED'){if(row.coachId===req.user.id)throw ApiError.badRequest('A different SHEQ user must verify coaching completion');if(!String(req.body.verificationNotes||row.verificationNotes||'').trim())throw ApiError.badRequest('Verification notes are required');data.verifiedById=req.user.id;data.verifiedAt=new Date();}
   const updated=await prisma.sheqDriverCoaching.update({where:{id:row.id},data});await logActivity({userId:req.user.id,action:'SHEQ_COACHING_UPDATE',entity:'SheqDriverCoaching',entityId:row.id,metadata:{status:updated.status},ipAddress:req.ip});res.json({success:true,data:updated});
@@ -322,9 +367,15 @@ export const listMeetings = asyncHandler(async (req, res) => {
 export const createMeeting = asyncHandler(async (req, res) => {
   const companyId = await writeCompany(req);
   if (!req.body.type || !String(req.body.title || '').trim()) throw ApiError.badRequest('type and title are required');
+  await assertSiteDepartment(companyId, { siteId: req.body.siteId });
+  await assertCompanyUser(req.body.chairId || req.user.id, companyId, 'Meeting chair');
+  await assertCompanyUser(req.body.secretaryId, companyId, 'Meeting secretary');
 
   const attendees = Array.isArray(req.body.attendees) ? req.body.attendees : [];
   const rawActions = Array.isArray(req.body.actions) ? req.body.actions.filter((a) => String(a.description || '').trim()) : [];
+  for (const userId of [...new Set([...attendees.map((a) => a.userId), ...rawActions.map((a) => a.responsibleUserId)].filter(Boolean))]) await assertCompanyUser(userId, companyId, 'Meeting participant/action owner');
+  for (const employeeId of [...new Set(attendees.map((a) => a.employeeId).filter(Boolean))]) await assertCompanyRecord(prisma.employee, employeeId, companyId, 'Meeting attendee');
+  for (const driverId of [...new Set(attendees.map((a) => a.driverId).filter(Boolean))]) await assertCompanyRecord(prisma.driverProfile, driverId, companyId, 'Meeting driver');
   const actionRows = [];
   if (rawActions.length) {
     const first = await nextNumber('sheqMeetingAction', 'actionNumber', 'MTA');
@@ -411,6 +462,8 @@ export const updateMeetingAction = asyncHandler(async (req, res) => {
   for (const k of ['status', 'completionComment', 'evidenceKey', 'correctiveActionId', 'responsibleUserId']) {
     if (k in req.body) data[k] = req.body[k] || null;
   }
+  if ('correctiveActionId' in req.body) await assertCompanyRecord(prisma.correctiveAction, req.body.correctiveActionId, action.meeting.companyId, 'Corrective action');
+  if ('responsibleUserId' in req.body) await assertCompanyUser(req.body.responsibleUserId, action.meeting.companyId, 'Action owner');
   if ('dueDate' in req.body) data.dueDate = dt(req.body.dueDate);
   if (req.body.status === 'COMPLETED') { if (!String(req.body.completionComment || action.completionComment || '').trim()) throw ApiError.badRequest('Completion comment is required'); data.completedById = req.user.id; data.completedAt = new Date(); }
   if (req.body.status === 'VERIFIED') { if (action.completedById && action.completedById === req.user.id) throw ApiError.badRequest('A different user must verify the completed meeting action'); data.verifiedById = req.user.id; data.verifiedAt = new Date(); }
@@ -430,9 +483,91 @@ export const addContractorDocument = asyncHandler(async (req,res)=>{const contra
 // ─────────────────────────────────────────────────────────────────────────────
 // EMERGENCY DRILL EVALUATION — enriches the existing EmergencyDrill register.
 // ─────────────────────────────────────────────────────────────────────────────
-export const listDrillEvaluations = asyncHandler(async (req,res)=>{const scope=await scopeWhere(req.user);const drills=await prisma.emergencyDrill.findMany({where:scope,orderBy:[{conductedAt:'desc'},{scheduledFor:'desc'}],take:300});const ids=drills.map((d)=>d.id);const evals=ids.length?await prisma.sheqDrillEvaluation.findMany({where:{drillId:{in:ids}}}):[];const em=Object.fromEntries(evals.map((e)=>[e.drillId,e]));res.json({success:true,data:drills.map((d)=>({...d,evaluation:em[d.id]||null}))});});
-export const evaluateDrill = asyncHandler(async (req,res)=>{const drill=await prisma.emergencyDrill.findUnique({where:{id:req.params.id}});if(!drill)throw ApiError.notFound('Emergency drill not found');await guardCompany(req.user,drill.companyId);let responseMinutes=req.body.responseMinutes==null?null:Number(req.body.responseMinutes);const alarm=dt(req.body.alarmRaisedAt),muster=dt(req.body.musterCompletedAt);if(responseMinutes==null&&alarm&&muster)responseMinutes=Math.max(0,Math.round((muster-alarm)/60000));const row=await prisma.sheqDrillEvaluation.upsert({where:{drillId:drill.id},create:{drillId:drill.id,companyId:drill.companyId,scenario:req.body.scenario||null,objective:req.body.objective||null,alarmRaisedAt:alarm,evacuationStartedAt:dt(req.body.evacuationStartedAt),musterCompletedAt:muster,responseMinutes,headcountExpected:req.body.headcountExpected==null?null:Number(req.body.headcountExpected),headcountActual:req.body.headcountActual==null?null:Number(req.body.headcountActual),equipmentWorked:req.body.equipmentWorked==null?null:Boolean(req.body.equipmentWorked),communicationEffective:req.body.communicationEffective==null?null:Boolean(req.body.communicationEffective),rating:req.body.rating||'FAIR',strengths:req.body.strengths||null,gaps:req.body.gaps||null,lessonsLearned:req.body.lessonsLearned||null,followUpRequired:Boolean(req.body.followUpRequired),correctiveActionId:req.body.correctiveActionId||null,evaluatedById:req.user.id},update:{scenario:req.body.scenario||null,objective:req.body.objective||null,alarmRaisedAt:alarm,evacuationStartedAt:dt(req.body.evacuationStartedAt),musterCompletedAt:muster,responseMinutes,headcountExpected:req.body.headcountExpected==null?null:Number(req.body.headcountExpected),headcountActual:req.body.headcountActual==null?null:Number(req.body.headcountActual),equipmentWorked:req.body.equipmentWorked==null?null:Boolean(req.body.equipmentWorked),communicationEffective:req.body.communicationEffective==null?null:Boolean(req.body.communicationEffective),rating:req.body.rating||'FAIR',strengths:req.body.strengths||null,gaps:req.body.gaps||null,lessonsLearned:req.body.lessonsLearned||null,followUpRequired:Boolean(req.body.followUpRequired),correctiveActionId:req.body.correctiveActionId||null,evaluatedById:req.user.id}});await prisma.emergencyDrill.update({where:{id:drill.id},data:{conductedAt:drill.conductedAt||new Date(),findings:req.body.gaps||drill.findings,attendeeCount:req.body.headcountActual==null?drill.attendeeCount:Number(req.body.headcountActual)}});await logActivity({userId:req.user.id,action:'SHEQ_DRILL_EVALUATE',entity:'SheqDrillEvaluation',entityId:row.id,metadata:{rating:row.rating},ipAddress:req.ip});res.json({success:true,data:row});});
-export const approveDrillEvaluation = asyncHandler(async (req,res)=>{const row=await prisma.sheqDrillEvaluation.findUnique({where:{id:req.params.id}});if(!row)throw ApiError.notFound('Drill evaluation not found');await guardCompany(req.user,row.companyId);const updated=await prisma.sheqDrillEvaluation.update({where:{id:row.id},data:{approvedById:req.user.id,approvedAt:new Date()}});res.json({success:true,data:updated});});
+export const listDrillEvaluations = asyncHandler(async (req, res) => {
+  const scope = await scopeWhere(req.user);
+  const drills = await prisma.emergencyDrill.findMany({ where: scope, orderBy: [{ conductedAt: 'desc' }, { scheduledFor: 'desc' }], take: 300 });
+  const ids = drills.map((drill) => drill.id);
+  const evaluations = ids.length ? await prisma.sheqDrillEvaluation.findMany({ where: { drillId: { in: ids } } }) : [];
+  const byDrill = Object.fromEntries(evaluations.map((evaluation) => [evaluation.drillId, evaluation]));
+  res.json({ success: true, data: drills.map((drill) => ({ ...drill, evaluation: byDrill[drill.id] || null })) });
+});
+
+export const evaluateDrill = asyncHandler(async (req, res) => {
+  const drill = await prisma.emergencyDrill.findUnique({ where: { id: req.params.id } });
+  if (!drill) throw ApiError.notFound('Emergency drill not found');
+  await guardCompany(req.user, drill.companyId);
+  const prior = await prisma.sheqDrillEvaluation.findUnique({ where: { drillId: drill.id } });
+  if (prior?.correctiveActionId && req.body.followUpRequired === false) throw ApiError.badRequest('A drill follow-up action already exists and cannot be removed');
+  const responseMinutes = req.body.responseMinutes == null
+    ? (req.body.alarmRaisedAt && req.body.musterCompletedAt ? Math.max(0, Math.round((new Date(req.body.musterCompletedAt) - new Date(req.body.alarmRaisedAt)) / 60000)) : null)
+    : Number(req.body.responseMinutes);
+  const values = {
+    scenario: req.body.scenario || null, objective: req.body.objective || null,
+    alarmRaisedAt: dt(req.body.alarmRaisedAt), evacuationStartedAt: dt(req.body.evacuationStartedAt), musterCompletedAt: dt(req.body.musterCompletedAt),
+    responseMinutes, headcountExpected: req.body.headcountExpected == null ? null : Number(req.body.headcountExpected),
+    headcountActual: req.body.headcountActual == null ? null : Number(req.body.headcountActual),
+    equipmentWorked: req.body.equipmentWorked == null ? null : Boolean(req.body.equipmentWorked),
+    communicationEffective: req.body.communicationEffective == null ? null : Boolean(req.body.communicationEffective),
+    rating: req.body.rating || 'FAIR', strengths: req.body.strengths || null, gaps: req.body.gaps || null,
+    lessonsLearned: req.body.lessonsLearned || null, followUpRequired: Boolean(req.body.followUpRequired), evaluatedById: req.user.id,
+  };
+  const evaluation = await prisma.sheqDrillEvaluation.upsert({
+    where: { drillId: drill.id },
+    create: { ...values, companyId: drill.companyId, drillId: drill.id },
+    update: { ...values, approvedById: null, approvedAt: null },
+  });
+  await prisma.emergencyDrill.update({ where: { id: drill.id }, data: {
+    conductedAt: drill.conductedAt || new Date(), findings: req.body.gaps || drill.findings,
+    attendeeCount: values.headcountActual == null ? drill.attendeeCount : values.headcountActual,
+  } });
+  await logActivity({ userId: req.user.id, action: 'SHEQ_DRILL_EVALUATE', entity: 'SheqDrillEvaluation', entityId: evaluation.id, metadata: { rating: evaluation.rating }, ipAddress: req.ip });
+  res.json({ success: true, data: evaluation });
+});
+
+export const approveDrillEvaluation = asyncHandler(async (req, res) => {
+  const row = await prisma.sheqDrillEvaluation.findUnique({ where: { id: req.params.id } });
+  if (!row) throw ApiError.notFound('Drill evaluation not found');
+  await guardCompany(req.user, row.companyId);
+  if (row.evaluatedById === req.user.id) throw ApiError.forbidden('The evaluator cannot approve their own drill evaluation');
+  if (row.followUpRequired && !row.correctiveActionId) throw ApiError.badRequest('Create and assign the required follow-up action before approval');
+  const updated = await prisma.sheqDrillEvaluation.update({ where: { id: row.id }, data: { approvedById: req.user.id, approvedAt: new Date() } });
+  res.json({ success: true, data: updated });
+});
+
+export const createDrillFollowUpAction = asyncHandler(async (req, res) => {
+  const evaluation = await prisma.sheqDrillEvaluation.findUnique({ where: { id: req.params.id } });
+  if (!evaluation) throw ApiError.notFound('Drill evaluation not found');
+  await guardCompany(req.user, evaluation.companyId);
+  if (!evaluation.followUpRequired) throw ApiError.badRequest('Mark follow-up as required before creating an action');
+  if (evaluation.correctiveActionId) {
+    const existing = await prisma.correctiveAction.findFirst({ where: { id: evaluation.correctiveActionId, companyId: evaluation.companyId } });
+    if (existing) return res.json({ success: true, data: existing, reused: true });
+  }
+  const drill = await prisma.emergencyDrill.findUnique({ where: { id: evaluation.drillId } });
+  if (!drill) throw ApiError.notFound('Emergency drill not found');
+  const description = String(req.body.description || evaluation.gaps || evaluation.lessonsLearned || '').trim();
+  if (!description) throw ApiError.badRequest('Add a gap or action description before creating follow-up');
+  const ownerId = req.body.responsibleUserId || req.user.id;
+  await assertCompanyUser(ownerId, evaluation.companyId, 'Action owner');
+  const report = await prisma.serviceReport.create({ data: {
+    reportNumber: await nextReportNumber(), companyId: evaluation.companyId, serviceArea: 'SAFETY', responsibleArea: 'SAFETY',
+    categoryCode: 'EMERGENCY_DRILL_FOLLOW_UP', categoryLabel: `${drill.drillType} drill follow-up`, severity: evaluation.rating === 'CRITICAL' ? 'CRITICAL' : evaluation.rating === 'POOR' ? 'SERIOUS' : 'MODERATE',
+    urgency: evaluation.rating === 'CRITICAL' ? 'HIGH' : 'MEDIUM', status: 'CORRECTIVE_ACTION_REQUIRED', reporterId: req.user.id, assignedToId: ownerId,
+    description, relatedIncidentId: drill.id, relatedIncidentType: 'SHEQ_EMERGENCY_DRILL', sheqLinked: true, sheqLinkedAt: new Date(),
+    sheqLinkReason: `Follow-up from emergency drill evaluation ${evaluation.id}`, createdById: req.user.id,
+  } });
+  const action = await prisma.correctiveAction.create({ data: {
+    actionNumber: await nextNumber('correctiveAction', 'actionNumber', 'CAPA'), companyId: evaluation.companyId, reportId: report.id,
+    type: 'CORRECTIVE', description, responsibleUserId: ownerId, dueDate: dt(req.body.dueDate) || new Date(Date.now() + 14 * 864e5),
+    priority: evaluation.rating === 'CRITICAL' ? 'CRITICAL' : evaluation.rating === 'POOR' ? 'HIGH' : 'MEDIUM',
+    requiredEvidence: req.body.requiredEvidence || 'Evidence that the drill gap has been corrected', status: 'ASSIGNED', createdById: req.user.id,
+  } });
+  const updated = await prisma.sheqDrillEvaluation.update({ where: { id: evaluation.id }, data: { correctiveActionId: action.id } });
+  await prisma.emergencyDrill.update({ where: { id: drill.id }, data: { correctiveActionId: action.id } });
+  await logActivity({ userId: req.user.id, action: 'SHEQ_DRILL_FOLLOWUP_CREATE', entity: 'CorrectiveAction', entityId: action.id, metadata: { drillId: drill.id, reportId: report.id }, ipAddress: req.ip });
+  await notify({ userId: ownerId, type: 'SHEQ', title: `Drill follow-up ${action.actionNumber}`, message: description, link: `/sheq/cases/${report.id}` }).catch(() => {});
+  res.status(201).json({ success: true, data: { action, report, evaluation: updated } });
+});
 
 // ─────────────────────────────────────────────────────────────────────────────
 // V17 CONTROL SUMMARY — leading indicators for dashboard and management.
@@ -457,5 +592,5 @@ export default {
   listCoaching,createCoaching,updateCoaching,
   listMeetings,createMeeting,completeMeeting,updateMeetingAction,
   listContractors,createContractor,updateContractor,addContractorDocument,
-  listDrillEvaluations,evaluateDrill,approveDrillEvaluation,controlSummary,
+  listDrillEvaluations,evaluateDrill,approveDrillEvaluation,createDrillFollowUpAction,controlSummary,
 };

@@ -946,8 +946,8 @@ async function commitLoadingRow(resolved, companyId, actor, settings, importRowI
       if (dup) throw ApiError.conflict(`Shipment number ${shipmentNumber} already exists`);
     }
 
-    // Historical loading rows may legitimately create many loaded trips for the
-    // same truck (e.g. September and October backfill in one upload).
+    // Imported loaded trips remain open until delivery and closeout. Keep the
+    // same one-open-trip rule as normal allocation, including historical loads.
     const trip = await tx.trip.create({
       data: {
         number,
@@ -1141,6 +1141,20 @@ export async function runCargoImport({
       for (const item of matches) {
         item.status = 'invalid'; item.include = false;
         item.message = 'Duplicate loading row in this file (same truck, route, client and loading date).';
+      }
+    }
+    // Loading imports create a LOADED trip that remains open through offloading
+    // and closeout. Do not show two rows for one truck as independently ready;
+    // the second would be rejected at commit by the same serialized trip guard.
+    const byTruck = new Map();
+    for (const item of preview.filter((entry) => entry.resolved && ['ready', 'warning'].includes(entry.status))) {
+      const vehicleId = item.resolved.vehicleId;
+      if (!vehicleId) continue;
+      if (!byTruck.has(vehicleId)) byTruck.set(vehicleId, item);
+      else {
+        const first = byTruck.get(vehicleId);
+        item.status = 'invalid'; item.include = false;
+        item.message = `Truck already appears in row ${first.row}; close its current trip before importing another one.`;
       }
     }
   }

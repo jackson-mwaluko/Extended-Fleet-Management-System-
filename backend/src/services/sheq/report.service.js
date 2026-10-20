@@ -1,12 +1,35 @@
 import prisma from '../../config/prisma.js';
 
-// Report number: SR-YYYY-NNNNNN, sequential per year across the group.
-export async function nextReportNumber() {
+// Report numbers are reserved atomically per prefix and year. The database
+// counter prevents concurrent web requests/imports from receiving the same ID.
+export async function nextReportNumber(prefix = 'SR') {
+  if (!/^[A-Z0-9]+$/.test(prefix)) throw new Error('Invalid report number prefix');
   const year = new Date().getFullYear();
-  const like = `SR-${year}-`;
-  const last = await prisma.serviceReport.findFirst({ where: { reportNumber: { startsWith: like } }, orderBy: { reportNumber: 'desc' }, select: { reportNumber: true } });
-  const n = last?.reportNumber ? (parseInt(last.reportNumber.split('-').pop(), 10) || 0) + 1 : 1;
-  return `${like}${String(n).padStart(6, '0')}`;
+  const like = `${prefix}-${year}-%`;
+  const pattern = `^${prefix}-${year}-[0-9]+$`;
+  let rows = await prisma.$queryRaw`
+    UPDATE "SheqReportNumberSequence"
+    SET "nextValue" = "nextValue" + 1
+    WHERE "prefix" = ${prefix} AND "year" = ${year}
+    RETURNING "nextValue"
+  `;
+  if (!rows.length) rows = await prisma.$queryRaw`
+    INSERT INTO "SheqReportNumberSequence" ("prefix", "year", "nextValue")
+    VALUES (
+      ${prefix}, ${year},
+      COALESCE((
+        SELECT MAX(regexp_replace("reportNumber", '^.*-', '')::BIGINT) + 1
+        FROM "ServiceReport"
+        WHERE "reportNumber" LIKE ${like} AND "reportNumber" ~ ${pattern}
+      ), 1)
+    )
+    ON CONFLICT ("prefix", "year") DO UPDATE
+      SET "nextValue" = "SheqReportNumberSequence"."nextValue" + 1
+    RETURNING "nextValue"
+  `;
+  const n = Number(rows[0]?.nextValue);
+  if (!Number.isSafeInteger(n) || n < 1) throw new Error('Could not reserve a report number');
+  return `${prefix}-${year}-${String(n).padStart(6, '0')}`;
 }
 
 // SLA windows (minutes) by severity → ack / resolve targets. Configurable later.

@@ -4,8 +4,11 @@ import {
   InputAdornment, List, ListItemButton, Radio, Stack, TextField, Typography,
 } from '@mui/material';
 import SearchIcon from '@mui/icons-material/Search';
+import AddIcon from '@mui/icons-material/Add';
+import { useNavigate } from 'react-router-dom';
 import { api } from '../../api/client.js';
 import { useToast } from '../../context/ToastContext.jsx';
+import { useFleetPermissions } from '../../utils/fleetPermissions.js';
 
 const pretty = (v) => String(v || '').replace(/_/g, ' ').toLowerCase().replace(/\b\w/g, (c) => c.toUpperCase());
 const day = (v) => (v ? new Date(v).toLocaleDateString('en-GB') : null);
@@ -17,6 +20,10 @@ const day = (v) => (v ? new Date(v).toLocaleDateString('en-GB') : null);
  */
 export default function AllocateTruckDialog({ open, onClose, vehicle, trailer, driver, onDone }) {
   const { toast } = useToast();
+  const navigate = useNavigate();
+  const { can } = useFleetPermissions();
+  // No waiting trip is common: let the user start a new one with this truck instead.
+  const createNew = () => { onClose(); navigate(`/fleet/trips?new=1&vehicleId=${vehicle.id}`); };
   const [trips, setTrips] = useState([]);
   const [loading, setLoading] = useState(false);
   const [search, setSearch] = useState('');
@@ -85,7 +92,16 @@ export default function AllocateTruckDialog({ open, onClose, vehicle, trailer, d
                     </Box>
                   </ListItemButton>
                 ))}
-                {!visible.length && <Typography variant="body2" color="text.secondary" sx={{ p: 3, textAlign: 'center' }}>{trips.length ? 'No trip matches the search' : 'No open trips are waiting for a truck'}</Typography>}
+                {!visible.length && (
+                  <Box sx={{ p: 3, textAlign: 'center' }}>
+                    <Typography variant="body2" color="text.secondary">{trips.length ? 'No trip matches the search' : 'No open trips are waiting for a truck.'}</Typography>
+                    {!trips.length && can('fleet.trip.create') && (
+                      <Button variant="contained" disableElevation startIcon={<AddIcon />} onClick={createNew} sx={{ mt: 1.5, borderRadius: 999, textTransform: 'none', fontWeight: 700 }}>
+                        Create a new trip with this truck
+                      </Button>
+                    )}
+                  </Box>
+                )}
               </List>
             </Box>
           )}
@@ -93,6 +109,7 @@ export default function AllocateTruckDialog({ open, onClose, vehicle, trailer, d
         </Stack>
       </DialogContent>
       <DialogActions>
+        {can('fleet.trip.create') && !!trips.length && <Button startIcon={<AddIcon />} onClick={createNew} disabled={saving} sx={{ mr: 'auto' }}>New trip instead</Button>}
         <Button onClick={onClose} disabled={saving}>Cancel</Button>
         <Button variant="contained" disableElevation disabled={!picked || saving} onClick={allocate} startIcon={saving ? <CircularProgress size={16} color="inherit" /> : null}>
           Allocate truck

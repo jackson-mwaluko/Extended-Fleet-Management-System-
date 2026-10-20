@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Box, Button, Chip, Dialog, DialogActions, DialogContent, DialogTitle, Grid, IconButton, MenuItem, Stack, TextField, Tooltip, Typography } from '@mui/material';
+import { Autocomplete, Box, Button, Chip, Dialog, DialogActions, DialogContent, DialogTitle, Grid, IconButton, MenuItem, Stack, TextField, Tooltip, Typography } from '@mui/material';
 import AddIcon from '@mui/icons-material/Add';
 import GroupsIcon from '@mui/icons-material/GroupsOutlined';
 import PersonAddAlt1Icon from '@mui/icons-material/PersonAddAlt1Outlined';
 import TaskAltIcon from '@mui/icons-material/TaskAltOutlined';
 import EventNoteIcon from '@mui/icons-material/EventNoteOutlined';
+import EmojiEventsIcon from '@mui/icons-material/EmojiEventsOutlined';
 import { api } from '../../api/client.js';
 import { useToast } from '../../context/ToastContext.jsx';
 import { pretty } from '../fleet/_shared.js';
@@ -20,10 +21,15 @@ export default function ToolboxTalks() {
   const [filter, setFilter] = useState('');
   const [open, setOpen] = useState(false);
   const [attend, setAttend] = useState(null);
-  const [attendee, setAttendee] = useState('');
-  const [form, setForm] = useState({ topic: '', category: 'SAFETY', location: '', scheduledFor: '', status: 'PLANNED' });
+  const [attendee, setAttendee] = useState({ employeeId: '', driverId: '' });
+  const [speakerUserIds, setSpeakerUserIds] = useState([]);
+  const [people, setPeople] = useState({ employees: [], drivers: [] });
+  const [form, setForm] = useState({ topic: '', category: 'SAFETY', location: '', scheduledFor: '', speakerName: '', status: 'PLANNED' });
 
-  const load = useCallback(() => api.get('/sheq/toolbox-talks').then((r) => setRows(r.data.data || [])).catch(() => setRows([])), []);
+  const load = useCallback(() => Promise.all([
+    api.get('/sheq/toolbox-talks').then((r) => setRows(r.data.data || [])).catch(() => setRows([])),
+    api.get('/sheq/training-people').then((r) => setPeople(r.data.data || { employees: [], drivers: [] })).catch(() => setPeople({ employees: [], drivers: [] })),
+  ]), []);
   useEffect(() => { load(); }, [load]);
 
   const shown = useMemo(() => (filter ? rows.filter((r) => r.status === filter) : rows), [rows, filter]);
@@ -33,13 +39,19 @@ export default function ToolboxTalks() {
   const attendanceTotal = rows.reduce((sum, r) => sum + Number(r._count?.attendance || 0), 0);
 
   const save = async () => {
-    try { await api.post('/sheq/toolbox-talks', form, { _silent: true }); toast.success('Toolbox talk created'); setOpen(false); load(); }
+    const selectedNames = people.employees.filter((p) => speakerUserIds.includes(p.userId)).map((p) => p.name);
+    const speakerName = [...selectedNames, form.speakerName.trim()].filter(Boolean).join(', ');
+    try { await api.post('/sheq/toolbox-talks', { ...form, speakerName, speakerUserIds }, { _silent: true }); toast.success('Toolbox talk created; selected employee speakers were notified'); setOpen(false); setSpeakerUserIds([]); load(); }
     catch (e) { toast.error(e.response?.data?.message || 'Could not create'); }
   };
   const add = async () => {
-    if (!attendee.trim()) return;
-    try { await api.post(`/sheq/toolbox-talks/${attend.id}/attendance`, { attendeeName: attendee }, { _silent: true }); toast.success('Attendance added'); setAttendee(''); setAttend(null); load(); }
+    if (!attendee.employeeId && !attendee.driverId) return;
+    try { await api.post(`/sheq/toolbox-talks/${attend.id}/attendance`, attendee, { _silent: true }); toast.success('Attendance added'); setAttendee({ employeeId: '', driverId: '' }); setAttend(null); load(); }
     catch (e) { toast.error(e.response?.data?.message || 'Failed'); }
+  };
+  const recognize = async (r) => {
+    try { const result = await api.post(`/sheq/toolbox-talks/${r.id}/recognize`, {}, { _silent: true }); toast.success(`Thank-you notification sent to ${result.data.data.notified} attendee(s)`); load(); }
+    catch (e) { toast.error(e.response?.data?.message || 'Could not recognize attendees'); }
   };
   const complete = async (r) => {
     try { await api.post(`/sheq/toolbox-talks/${r.id}/complete`, {}, { _silent: true }); toast.success('Toolbox talk completed'); load(); }
@@ -51,7 +63,7 @@ export default function ToolboxTalks() {
       icon={GroupsIcon}
       title="Toolbox Talks"
       subtitle="Plan safety briefings, record attendance for staff and drivers, and keep evidence that operational safety communication actually happened."
-      action={<Button variant="contained" startIcon={<AddIcon />} onClick={() => setOpen(true)}>New Toolbox Talk</Button>}
+      action={<Button variant="contained" startIcon={<AddIcon />} onClick={() => { setSpeakerUserIds([]); setForm({ topic: '', category: 'SAFETY', location: '', scheduledFor: '', speakerName: '', status: 'PLANNED' }); setOpen(true); }}>New Toolbox Talk</Button>}
     >
       <SheqStatStrip
         items={[
@@ -74,13 +86,13 @@ export default function ToolboxTalks() {
           onChange={setFilter}
         />
         <SheqDeskTable
-          headers={['Talk', 'Topic', 'Category', 'Location', 'Scheduled', 'Attendance', 'Status', 'Actions']}
+          headers={['Talk', 'Topic / speaker', 'Category', 'Location', 'Scheduled', 'Attendance', 'Status', 'Actions']}
           columnWidths={['10%', '22%', '11%', '14%', '14%', '9%', '10%', '10%']}
           rows={shown}
           emptyMessage="No toolbox talks in this view."
           renderRow={(r) => [
             <Typography key="talk" variant="body2" fontWeight={800} sx={{ fontSize: 12.5 }}>{r.talkNumber}</Typography>,
-            <Typography key="topic" variant="body2" sx={{ fontSize: 13 }}>{r.topic}</Typography>,
+            <Box key="topic"><Typography variant="body2" sx={{ fontSize: 13 }}>{r.topic}</Typography>{r.speakerName && <Typography variant="caption" color="text.secondary">Speaker: {r.speakerName}</Typography>}</Box>,
             <Chip key="cat" size="small" label={pretty(r.category || '—')} sx={sheqChipSx(catColor(r.category))} />,
             <Typography key="loc" variant="body2" sx={{ fontSize: 12.5 }}>{r.location || '—'}</Typography>,
             <Typography key="sched" variant="body2" sx={{ fontSize: 12.5 }}>{r.scheduledFor ? new Date(r.scheduledFor).toLocaleString() : '—'}</Typography>,
@@ -88,7 +100,7 @@ export default function ToolboxTalks() {
             <Chip key="status" size="small" label={pretty(r.status)} sx={sheqChipSx(statusColor(r.status))} />,
             <Stack key="actions" direction="row" spacing={0.15} justifyContent="flex-end" alignItems="center" flexWrap="nowrap">
               <Tooltip title="Add attendance">
-                <IconButton size="small" color="primary" onClick={(e) => { e.stopPropagation(); setAttend(r); }}>
+                <IconButton size="small" color="primary" onClick={(e) => { e.stopPropagation(); setAttendee({ employeeId: '', driverId: '' }); setAttend(r); }}>
                   <PersonAddAlt1Icon sx={{ fontSize: 17 }} />
                 </IconButton>
               </Tooltip>
@@ -99,6 +111,7 @@ export default function ToolboxTalks() {
                   </IconButton>
                 </Tooltip>
               )}
+              {r.status === 'COMPLETED' && r.attendance?.some((a) => !a.recognitionSentAt) && <Tooltip title="Send thank-you and recognition to attendees"><IconButton size="small" color="secondary" onClick={(e) => { e.stopPropagation(); recognize(r); }}><EmojiEventsIcon sx={{ fontSize: 17 }} /></IconButton></Tooltip>}
             </Stack>,
           ]}
         />
@@ -109,6 +122,8 @@ export default function ToolboxTalks() {
         <DialogContent dividers sx={{ pt: 2 }}>
           <Stack spacing={1.75}>
             <TextField size="small" label="Topic" value={form.topic} onChange={(e) => setForm({ ...form, topic: e.target.value })} />
+            <Autocomplete multiple options={people.employees} value={people.employees.filter((p) => speakerUserIds.includes(p.userId))} onChange={(_e, users) => setSpeakerUserIds(users.map((p) => p.userId))} getOptionLabel={(p) => p.employeeNo ? `${p.name} (${p.employeeNo})` : p.name} isOptionEqualToValue={(a, b) => a.userId === b.userId} filterOptions={(opts, { inputValue }) => opts.filter((p) => `${p.name} ${p.employeeNo}`.toLowerCase().includes(inputValue.toLowerCase()))} renderInput={(params) => <TextField {...params} size="small" label="Employee speaker(s)" placeholder="Search by name or employee ID" helperText="Selected employee speakers receive an in-app and mobile notification when the talk is created." />} />
+            <TextField size="small" label="External speaker(s) (optional)" value={form.speakerName} onChange={(e) => setForm({ ...form, speakerName: e.target.value })} placeholder="Name external presenter(s)" />
             <Grid container spacing={1.25}>
               <Grid item xs={12} sm={6}>
                 <TextField select fullWidth size="small" label="Category" value={form.category} onChange={(e) => setForm({ ...form, category: e.target.value })}>
@@ -130,12 +145,15 @@ export default function ToolboxTalks() {
 
       <Dialog open={!!attend} onClose={() => setAttend(null)} fullWidth maxWidth="xs" PaperProps={{ sx: { borderRadius: 3, backgroundImage: 'none' } }}>
         <DialogTitle sx={{ fontWeight: 900, py: 1.5 }}>Add attendance · {attend?.talkNumber}</DialogTitle>
-        <DialogContent dividers sx={{ pt: 2 }}>
-          <TextField autoFocus fullWidth size="small" label="Employee / driver name" value={attendee} onChange={(e) => setAttendee(e.target.value)} />
+        <DialogContent dividers sx={{ pt: 2 }}><Stack spacing={1.5}>
+          <Autocomplete options={people.employees} value={people.employees.find((p) => p.id === attendee.employeeId) || null} onChange={(_e, p) => setAttendee({ employeeId: p?.id || '', driverId: '' })} getOptionLabel={(p) => p.employeeNo ? `${p.name} (${p.employeeNo})` : p.name} isOptionEqualToValue={(a, b) => a.id === b.id} filterOptions={(opts, { inputValue }) => opts.filter((p) => `${p.name} ${p.employeeNo}`.toLowerCase().includes(inputValue.toLowerCase()))} renderInput={(params) => <TextField {...params} autoFocus label="Employee" placeholder="Search name or employee ID" />}/>
+          <Autocomplete options={people.drivers} value={people.drivers.find((p) => p.id === attendee.driverId) || null} onChange={(_e, p) => setAttendee({ employeeId: '', driverId: p?.id || '' })} getOptionLabel={(p) => `${p.name}${p.truck ? ` · ${p.truck}` : ''}`} isOptionEqualToValue={(a, b) => a.id === b.id} filterOptions={(opts, { inputValue }) => opts.filter((p) => `${p.name} ${p.truck}`.toLowerCase().includes(inputValue.toLowerCase()))} renderInput={(params) => <TextField {...params} label="Driver" placeholder="Search name or truck number" />}/>
+          <Typography variant="caption" color="text.secondary">Select a system user so they can receive attendance recognition.</Typography>
+        </Stack>
         </DialogContent>
         <DialogActions sx={{ px: 2.5, py: 1.5 }}>
           <Button onClick={() => setAttend(null)}>Cancel</Button>
-          <Button variant="contained" disabled={!attendee.trim()} onClick={add}>Confirm Attendance</Button>
+          <Button variant="contained" disabled={!attendee.employeeId && !attendee.driverId} onClick={add}>Confirm Attendance</Button>
         </DialogActions>
       </Dialog>
     </SheqShell>

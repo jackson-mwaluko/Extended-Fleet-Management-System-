@@ -4,20 +4,26 @@ import {
   Box, Button, ButtonBase, Dialog, DialogActions,
   DialogContent, DialogTitle, InputAdornment, MenuItem, Skeleton, Stack, TextField, Typography,
 } from '@mui/material';
-import { alpha, useTheme } from '@mui/material/styles';
-import AssignmentIndIcon from '@mui/icons-material/AssignmentIndOutlined';
-import InboxIcon from '@mui/icons-material/MoveToInboxOutlined';
-import CrisisAlertIcon from '@mui/icons-material/CrisisAlertOutlined';
-import AccessTimeIcon from '@mui/icons-material/AccessTimeOutlined';
-import PlaylistAddCheckIcon from '@mui/icons-material/PlaylistAddCheckOutlined';
-import FactCheckIcon from '@mui/icons-material/FactCheckOutlined';
-import SearchIcon from '@mui/icons-material/SearchOutlined';
+import { alpha } from '@mui/material/styles';
+import AssignmentIndIcon from '@mui/icons-material/AssignmentIndRounded';
+import InboxIcon from '@mui/icons-material/MoveToInboxRounded';
+import CrisisAlertIcon from '@mui/icons-material/CrisisAlertRounded';
+import AccessTimeIcon from '@mui/icons-material/AccessTimeRounded';
+import PlaylistAddCheckIcon from '@mui/icons-material/PlaylistAddCheckRounded';
+import FactCheckIcon from '@mui/icons-material/FactCheckRounded';
+import SearchIcon from '@mui/icons-material/SearchRounded';
+import LocalShippingRoundedIcon from '@mui/icons-material/LocalShippingRounded';
+import RvHookupRoundedIcon from '@mui/icons-material/RvHookupRounded';
+import ChatBubbleOutlineRoundedIcon from '@mui/icons-material/ChatBubbleOutlineRounded';
+import PanToolAltRoundedIcon from '@mui/icons-material/PanToolAltRounded';
+import ChevronRightRoundedIcon from '@mui/icons-material/ChevronRightRounded';
+import TaskAltRoundedIcon from '@mui/icons-material/TaskAltRounded';
 import { api } from '../../api/client.js';
 import { useToast } from '../../context/ToastContext.jsx';
 import { pretty } from '../fleet/_shared.js';
 import { cleanSheqIssueDescription, sheqCategoryShort, truncateSheqText } from '../../utils/sheqCaseDisplay.js';
-import { SheqDeskCaseCard } from './_ui.jsx';
-import { Deck, Glass, Hero, Stat, StatusPill } from '../../components/dashboard/commandUi.jsx';
+import { Deck, Glass, Hero, StatusPill, useDeck } from '../../components/dashboard/commandUi.jsx';
+import { Kpi, SEV_COLOR } from './sheqDeck.jsx';
 import { prefetchRoute } from '../../utils/prefetchRoute.js';
 
 function slaLabel(row) {
@@ -39,12 +45,74 @@ function issueHeadline(row) {
   return category || 'SHEQ case';
 }
 
-function Hint({ children }) {
-  return <Typography sx={{ fontSize: 12, color: 'text.secondary' }} noWrap>{children}</Typography>;
+const STATUS_TONE = {
+  SUBMITTED: 'info', ACKNOWLEDGED: 'info', IN_PROGRESS: 'primary', WAITING_REPORTER: 'warning', CONTAINED: 'primary',
+  UNDER_INVESTIGATION: 'warning', CORRECTIVE_ACTION_REQUIRED: 'warning', PENDING_VERIFICATION: 'secondary', RESOLVED: 'success',
+};
+const ago = (v) => {
+  const days = Math.floor((Date.now() - new Date(v).getTime()) / 864e5);
+  return days <= 0 ? 'today' : days === 1 ? 'yesterday' : `${days} days ago`;
+};
+
+function Pill({ color, children, icon: Icon }) {
+  const d = useDeck();
+  return (
+    <Box component="span" sx={{ display: 'inline-flex', alignItems: 'center', gap: 0.45, height: 24, px: 1, borderRadius: 999, fontSize: d.fs(11.5), fontWeight: 700, whiteSpace: 'nowrap', color, bgcolor: alpha(color, d.dark ? 0.2 : 0.1) }}>
+      {Icon && <Icon sx={{ fontSize: 14 }} />}{children}
+    </Box>
+  );
+}
+
+/** One case on the desk: severity strip, headline, truck/trailer, SLA, quick actions. */
+function DeskCase({ row, headline, category, summary, index, onOpen, onTake, onRespond }) {
+  const d = useDeck();
+  const sev = SEV_COLOR[row.severity] || d.navy;
+  const overdue = isSlaOverdue(row);
+  const statusColor = d.tone(STATUS_TONE[row.status] || 'info');
+  const truck = row.fleetContext?.vehicle?.registrationNumber;
+  const trailer = row.fleetContext?.trailer?.registrationNumber;
+  const stop = (fn) => (e) => { e.stopPropagation(); fn(); };
+  const btn = { borderRadius: 999, textTransform: 'none', fontWeight: 700, height: 32, px: 1.5 };
+  return (
+    <ButtonBase component="div" role="button" tabIndex={0} onClick={onOpen}
+      onKeyDown={(e) => { if (e.key === 'Enter') onOpen(); }}
+      sx={{
+        ...d.focus, display: 'block', width: '100%', textAlign: 'left', position: 'relative', overflow: 'hidden',
+        borderRadius: '18px', border: `1px solid ${d.border}`, bgcolor: 'background.paper', pl: 2.5, pr: { xs: 1.5, sm: 2 }, py: 1.6,
+        animation: 'deckFade .4s ease both', animationDelay: `${Math.min(index, 10) * 45}ms`,
+        transition: 'transform .18s ease, box-shadow .18s ease, border-color .18s ease',
+        '&::before': { content: '""', position: 'absolute', left: 0, top: 0, bottom: 0, width: 5, background: `linear-gradient(180deg, ${sev}, ${alpha(sev, 0.5)})` },
+        '&:hover': { transform: 'translateY(-2px)', borderColor: alpha(sev, 0.4), boxShadow: d.t.fleetops?.shadow?.medium, '& .chev': { transform: 'translateX(3px)', color: sev } },
+      }}>
+      <Stack direction={{ xs: 'column', md: 'row' }} spacing={{ xs: 1.25, md: 2 }} alignItems={{ md: 'center' }}>
+        <Box sx={{ flex: 1, minWidth: 0 }}>
+          <Stack direction="row" spacing={0.8} alignItems="center" flexWrap="wrap" useFlexGap>
+            <Typography sx={{ fontSize: d.fs(12.5), fontWeight: 800, color: d.navy }}>{row.reportNumber}</Typography>
+            <Pill color={sev}>{pretty(row.severity)}</Pill>
+            <Pill color={statusColor}>{pretty(row.status)}</Pill>
+            <Typography sx={{ fontSize: d.fs(11.5), color: 'text.secondary' }}>· {ago(row.createdAt)}{row.relatedIncidentType ? ` · ${pretty(row.relatedIncidentType)}` : ''}</Typography>
+          </Stack>
+          <Typography sx={{ mt: 0.7, fontSize: d.fs(15), fontWeight: 700, letterSpacing: '-0.015em', lineHeight: 1.3, wordBreak: 'break-word' }}>{headline}</Typography>
+          {summary && <Typography sx={{ mt: 0.35, fontSize: d.fs(12.5), color: 'text.secondary', lineHeight: 1.45 }}>{summary}</Typography>}
+          <Stack direction="row" spacing={0.6} flexWrap="wrap" useFlexGap sx={{ mt: 0.9 }}>
+            {truck && <Pill color={d.navy} icon={LocalShippingRoundedIcon}>{truck}</Pill>}
+            {trailer && <Pill color={d.tone('secondary')} icon={RvHookupRoundedIcon}>{trailer}</Pill>}
+            {category && category.toLowerCase() !== headline.toLowerCase() && <Pill color={d.t.palette.text.secondary}>{category}</Pill>}
+            <Pill color={overdue ? d.tone('error') : row.slaResolveBy ? d.tone('success') : d.t.palette.text.secondary} icon={AccessTimeIcon}>{slaLabel(row)}</Pill>
+          </Stack>
+        </Box>
+        <Stack direction="row" spacing={0.8} alignItems="center" sx={{ flexShrink: 0 }}>
+          {!row.assignedToId && <Button size="small" variant="contained" disableElevation startIcon={<PanToolAltRoundedIcon />} onClick={stop(onTake)} sx={btn}>Take</Button>}
+          <Button size="small" variant="outlined" startIcon={<ChatBubbleOutlineRoundedIcon />} onClick={stop(onRespond)} sx={btn}>Respond</Button>
+          <ChevronRightRoundedIcon className="chev" sx={{ color: 'text.disabled', transition: 'transform .18s ease, color .18s ease', display: { xs: 'none', md: 'block' } }} />
+        </Stack>
+      </Stack>
+    </ButtonBase>
+  );
 }
 
 export default function SheqDesk() {
-  const theme = useTheme();
+  const d = useDeck();
   const navigate = useNavigate();
   const { toast } = useToast();
   const loaded = useRef(false);
@@ -91,7 +159,8 @@ export default function SheqDesk() {
   const counts = data?.counts || {};
   const pressure = Number(counts.unassigned || 0) + Number(counts.critical || 0) + Number(counts.overdue || 0);
   const calm = Boolean(data) && pressure === 0;
-  const live = (value, tone) => (Number(value) > 0 ? tone : 'info');
+  const live = (value, tone) => (Number(value) > 0 ? tone : 'success');
+  const n = (v) => Number(v || 0);
 
   const queueTabs = [
     { key: 'myCases', label: 'My desk', count: counts.myCases },
@@ -120,21 +189,17 @@ export default function SheqDesk() {
     } catch (e) { toast.error(e.response?.data?.message || 'Response failed'); }
   };
 
-  const rowAccent = (row) => {
-    if (row.severity === 'CRITICAL') return 'critical';
-    if (isSlaOverdue(row)) return 'overdue';
-    return null;
-  };
-
   return (
     <Deck label="SHEQ desk">
       <Hero
         kicker="SHEQ"
         title="My desk"
         lede={data
-          ? (calm ? 'No unassigned, high-priority or overdue cases.' : 'Something on the desk needs a response.')
+          ? (calm
+            ? `No unassigned, high-priority or overdue cases · ${n(counts.myCases)} on your desk.`
+            : [n(counts.myCases) && `${counts.myCases} on your desk`, n(counts.unassigned) && `${counts.unassigned} waiting for an owner`, n(counts.critical) && `${counts.critical} high priority`, n(counts.overdue) && `${counts.overdue} past resolve time`].filter(Boolean).join(' · '))
           : 'Cases assigned to you, and the ones still waiting.'}
-        status={data && <StatusPill label={calm ? 'Desk is clear' : 'Needs a look'} tone={calm ? 'success' : 'warning'} pulse={!calm} />}
+        status={data && <StatusPill label={calm ? 'Desk is clear' : `${pressure} need a look`} tone={calm ? 'success' : 'warning'} pulse={!calm} />}
         refreshing={loading}
         onRefresh={load}
         refreshLabel="Refresh SHEQ desk"
@@ -155,13 +220,13 @@ export default function SheqDesk() {
         </Stack>
       ) : (
         <Stack spacing={2}>
-          <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr 1fr', md: 'repeat(3, minmax(0, 1fr))', xl: 'repeat(6, minmax(0, 1fr))' }, gap: 1.75 }}>
-            <Stat icon={AssignmentIndIcon} tone="info" selected={queue === 'myCases'} label="My desk" value={counts.myCases || 0} onClick={() => setQueue('myCases')} detail={<Hint>Assigned to you</Hint>} />
-            <Stat icon={InboxIcon} tone={live(counts.unassigned, 'warning')} selected={queue === 'unassigned'} label="Unassigned" value={counts.unassigned || 0} onClick={() => setQueue('unassigned')} detail={<Hint>Waiting for an owner</Hint>} />
-            <Stat icon={CrisisAlertIcon} tone={live(counts.critical, 'error')} selected={queue === 'critical'} label="High priority" value={counts.critical || 0} onClick={() => setQueue('critical')} detail={<Hint>Critical and serious</Hint>} />
-            <Stat icon={AccessTimeIcon} tone={live(counts.overdue, 'warning')} selected={queue === 'overdue'} label="SLA overdue" value={counts.overdue || 0} onClick={() => setQueue('overdue')} detail={<Hint>Past the resolve time</Hint>} />
-            <Stat icon={PlaylistAddCheckIcon} tone={live(counts.overdueActions, 'warning')} label="My CAPA" value={counts.myActions || 0} onClick={() => navigate('/sheq/actions')} detail={<Hint>{counts.overdueActions || 0} overdue</Hint>} />
-            <Stat icon={FactCheckIcon} tone={live(counts.overdueInspections, 'warning')} label="Inspections due" value={counts.inspectionsDue || 0} onClick={() => navigate('/sheq/inspections')} detail={<Hint>{counts.overdueInspections || 0} overdue</Hint>} />
+          <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr 1fr', md: 'repeat(3, minmax(0, 1fr))', xl: 'repeat(6, minmax(0, 1fr))' }, gap: 1.5 }}>
+            <Kpi delay={0} icon={AssignmentIndIcon} tone="info" selected={queue === 'myCases'} label="On my desk" value={n(counts.myCases)} onClick={() => setQueue('myCases')} hint="Cases assigned to you" />
+            <Kpi delay={45} icon={InboxIcon} tone={live(counts.unassigned, 'warning')} selected={queue === 'unassigned'} label="Without an owner" value={n(counts.unassigned)} onClick={() => setQueue('unassigned')} hint="Take one to start" />
+            <Kpi delay={90} icon={CrisisAlertIcon} tone={live(counts.critical, 'error')} selected={queue === 'critical'} label="High priority" value={n(counts.critical)} onClick={() => setQueue('critical')} hint="Critical and serious" />
+            <Kpi delay={135} icon={AccessTimeIcon} tone={live(counts.overdue, 'error')} selected={queue === 'overdue'} label="Past resolve time" value={n(counts.overdue)} onClick={() => setQueue('overdue')} hint="SLA breached" />
+            <Kpi delay={180} icon={PlaylistAddCheckIcon} tone={n(counts.overdueActions) ? 'error' : 'info'} label="My corrective actions" value={n(counts.myActions)} onClick={() => navigate('/sheq/actions')} hint={`${n(counts.overdueActions)} overdue`} />
+            <Kpi delay={225} icon={FactCheckIcon} tone={n(counts.overdueInspections) ? 'error' : 'info'} label="Inspections due" value={n(counts.inspectionsDue)} onClick={() => navigate('/sheq/inspections')} hint={`${n(counts.overdueInspections)} overdue`} />
           </Box>
 
           <Glass>
@@ -175,19 +240,21 @@ export default function SheqDesk() {
                       key={tab.key}
                       onClick={() => setQueue(tab.key)}
                       sx={{
-                        flexShrink: 0, height: 34, px: 1.35, gap: 0.7, borderRadius: 999,
-                        fontSize: 12.5, fontWeight: 700,
-                        color: active ? 'primary.main' : 'text.secondary',
-                        bgcolor: active ? alpha(theme.palette.primary.main, theme.palette.mode === 'dark' ? 0.2 : 0.1) : 'transparent',
-                        '&:hover': { bgcolor: alpha(theme.palette.primary.main, 0.08) },
+                        ...d.focus, flexShrink: 0, height: 36, px: 1.5, gap: 0.75, borderRadius: 999,
+                        fontSize: d.fs(13), fontWeight: 700,
+                        color: active ? '#fff' : 'text.secondary',
+                        bgcolor: active ? d.navy : 'transparent',
+                        boxShadow: active ? `0 8px 18px -10px ${alpha(d.navy, 0.9)}` : 'none',
+                        transition: 'background-color .2s ease, color .2s ease, box-shadow .2s ease',
+                        '&:hover': { bgcolor: active ? d.navy : d.subtle },
                       }}
                     >
                       {tab.label}
                       <Box component="span" sx={{
                         minWidth: 18, height: 18, px: 0.6, borderRadius: 999, display: 'grid', placeItems: 'center',
                         fontSize: 11, fontWeight: 700, fontVariantNumeric: 'tabular-nums',
-                        color: hot && !active ? 'warning.main' : 'inherit',
-                        bgcolor: alpha(theme.palette.text.primary, active ? 0.06 : 0.05),
+                        color: active ? '#fff' : hot ? 'warning.main' : 'inherit',
+                        bgcolor: active ? alpha('#fff', 0.22) : d.subtle,
                       }}
                       >
                         {tab.count || 0}
@@ -209,14 +276,15 @@ export default function SheqDesk() {
 
             {!rows.length ? (
               <Box sx={{ px: 3, py: 7, textAlign: 'center' }}>
-                <Typography sx={{ fontWeight: 700, letterSpacing: '-0.02em' }}>{search.trim() ? 'No matching cases' : 'Desk is clear'}</Typography>
+                {!search.trim() && <TaskAltRoundedIcon sx={{ fontSize: 44, color: 'success.main', mb: 1 }} />}
+                <Typography sx={{ fontWeight: 700, letterSpacing: '-0.02em' }}>{search.trim() ? 'No matching cases' : 'Nothing in this queue'}</Typography>
                 <Typography sx={{ mt: 0.6, fontSize: 13.5, color: 'text.secondary' }}>
                   {search.trim() ? `No cases match “${search.trim()}” in this queue.` : 'No cases in this queue right now.'}
                 </Typography>
               </Box>
             ) : (
-              <Stack spacing={1.15} sx={{ p: { xs: 1.25, sm: 1.75 }, pt: 0.5, maxHeight: 640, overflow: 'auto' }}>
-                {rows.map((r) => {
+              <Stack spacing={1.1} sx={{ p: { xs: 1.25, sm: 1.75 }, pt: 0.5 }}>
+                {rows.map((r, i) => {
                   const category = sheqCategoryShort(r) || pretty(r.categoryCode || r.serviceArea);
                   const headline = issueHeadline(r);
                   const summaryRaw = truncateSheqText(cleanSheqIssueDescription(r.description), 100);
@@ -224,26 +292,8 @@ export default function SheqDesk() {
                     ? summaryRaw
                     : '';
                   return (
-                    <SheqDeskCaseCard
-                      key={r.id}
-                      reportNumber={r.reportNumber}
-                      createdAt={new Date(r.createdAt).toLocaleDateString()}
-                      source={r.relatedIncidentType ? pretty(r.relatedIncidentType) : pretty(r.serviceArea)}
-                      headline={headline}
-                      category={category}
-                      truck={r.fleetContext?.vehicle?.registrationNumber}
-                      trailer={r.fleetContext?.trailer?.registrationNumber}
-                      summary={summary}
-                      status={r.status}
-                      severity={r.severity}
-                      slaText={slaLabel(r)}
-                      overdue={isSlaOverdue(r)}
-                      showTake={!r.assignedToId}
-                      accent={rowAccent(r)}
-                      onOpen={() => navigate(`/sheq/cases/${r.id}`)}
-                      onTake={() => take(r)}
-                      onRespond={() => openRespond(r)}
-                    />
+                    <DeskCase key={r.id} row={r} index={i} headline={headline} category={category} summary={summary}
+                      onOpen={() => navigate(`/sheq/cases/${r.id}`)} onTake={() => take(r)} onRespond={() => openRespond(r)} />
                   );
                 })}
               </Stack>

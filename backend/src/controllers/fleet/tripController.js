@@ -1,4 +1,4 @@
-import { OPEN_TRIP_STATUSES, assertTruckAvailable } from '../../services/fleet/tripAvailability.service.js';
+import { OPEN_TRIP_STATUSES, ALLOCATABLE_TRIP_STATUSES, assertTruckAvailable } from '../../services/fleet/tripAvailability.service.js';
 import prisma from '../../config/prisma.js';
 import asyncHandler from '../../utils/asyncHandler.js';
 import ApiError from '../../utils/ApiError.js';
@@ -545,7 +545,7 @@ export const overrideInspection = asyncHandler(async (req, res) => {
 
 // GET /fleet/vehicles/:id/allocatable-trips — open trips without a truck that
 // this truck could take. TCs see trips that are theirs or not yet owned.
-const ALLOCATABLE_STATUSES = ['DRAFT', 'AWAITING_APPROVAL', 'DECLINED', 'OFFERED_TO_DRIVER', 'ACCEPTED', 'PRE_TRIP_INSPECTION', 'READY_FOR_LOADING'];
+const ALLOCATABLE_STATUSES = ALLOCATABLE_TRIP_STATUSES;
 export const allocatableTrips = asyncHandler(async (req, res) => {
   const vehicle = await prisma.vehicle.findUnique({ where: { id: req.params.id }, select: { id: true, companyId: true, deletedAt: true } });
   if (!vehicle || vehicle.deletedAt) throw ApiError.notFound('Truck not found');

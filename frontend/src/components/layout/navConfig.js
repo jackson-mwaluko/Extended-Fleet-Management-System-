@@ -83,7 +83,7 @@ const WORKSHOP_VIEW_ROLES = [
 export const NAV = [
   { group: 'My Workspace', icon: DashboardIcon, defaultOpen: true, children: [
     { section: 'Daily Work', items: [
-      { label: 'My Dashboard', path: '/', icon: DashboardIcon, exact: true, hideForRoles: ['TRANSPORT_COORDINATOR'] },
+      { label: 'My Dashboard', path: '/', icon: DashboardIcon, exact: true },
       // Drivers get one home: My Dashboard (their truck + trip). The generic
       { label: 'Financials', path: '/financials', icon: QueryStatsIcon, fleetPerm: 'fleet.financials.view' },
       { label: 'My Work', path: '/my-desk', icon: PlaylistAddCheckIcon, hideForRoles: ['TRANSPORT_COORDINATOR'] },

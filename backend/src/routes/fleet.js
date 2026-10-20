@@ -77,6 +77,7 @@ router.put('/configuration/global', P('fleet.configuration.manage'), access.upda
 // Dashboard and driver workspace
 router.get('/dashboard', P('fleet.dashboard.view'), dash.dashboard);
 router.get('/connected/control-tower', P('fleet.controltower.view'), connected.controlTower);
+router.get('/status', ANY('fleet.dashboard.view', 'fleet.myfleet.view', 'fleet.controltower.view'), connected.fleetStatus);
 router.get('/connected/intelligence', P('fleet.analytics.view'), connected.operationsIntelligence);
 router.get('/connected/data-quality', P('fleet.dataquality.view'), connected.dataQuality);
 router.post('/connected/journey-readiness', ANY('fleet.readiness.view', 'fleet.trip.view', 'fleet.trip.create', 'fleet.trip.assign'), connected.journeyReadinessPreview);

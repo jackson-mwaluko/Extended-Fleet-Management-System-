@@ -18,6 +18,7 @@ const RISK = ['LOW', 'MEDIUM', 'HIGH', 'CRITICAL'];
 const RATINGS = ['EXCELLENT', 'GOOD', 'FAIR', 'POOR', 'CRITICAL'];
 const mEmpty = { type: 'MONTHLY_SHEQ', title: '', location: '', scheduledFor: '', agenda: '', nextMeetingAt: '', actionDescription: '', actionDueDate: '' };
 const cEmpty = { name: '', registrationNo: '', contactPerson: '', phone: '', email: '', scopeOfWork: '', riskLevel: 'MEDIUM', status: 'PENDING_REVIEW', sheqScore: '', approvedTo: '', insuranceExpiry: '', workersCompExpiry: '', licenceExpiry: '' };
+const dEmpty = { drillType: 'FIRE', location: '', scheduledFor: '', conductedAt: '', attendeeCount: '', findings: '' };
 
 const meetingStatusChip = (s) => ({ COMPLETED: 'success', IN_PROGRESS: 'info' }[s] || 'default');
 const actionStatusChip = (s) => ({ OVERDUE: 'error', VERIFIED: 'success', COMPLETED: 'info' }[s] || 'default');
@@ -85,6 +86,8 @@ export default function SheqGovernance() {
   const [meeting, setMeeting] = useState(mEmpty);
   const [contractor, setContractor] = useState(cEmpty);
   const [evalForm, setEvalForm] = useState(null);
+  const [followUpTarget, setFollowUpTarget] = useState(null);
+  const [followUpForm, setFollowUpForm] = useState({ description: '', responsibleUserId: '', dueDate: '' });
   const [minutesTarget, setMinutesTarget] = useState(null);
   const [minutesText, setMinutesText] = useState('');
   const [actionComplete, setActionComplete] = useState(null);
@@ -93,6 +96,7 @@ export default function SheqGovernance() {
   const [suspendReason, setSuspendReason] = useState('');
   const [docTarget, setDocTarget] = useState(null);
   const [docForm, setDocForm] = useState({ documentType: '', expiryDate: '' });
+  const [drillForm, setDrillForm] = useState(dEmpty);
 
   const load = useCallback(() => Promise.all([
     api.get('/sheq/governance/meetings').then((r) => setMeetings(r.data.data || [])).catch(() => setMeetings([])),
@@ -115,6 +119,8 @@ export default function SheqGovernance() {
     <Button variant="contained" disableElevation size="small" startIcon={<AddIcon />} onClick={() => setDialog('meeting')}>New Meeting</Button>
   ) : tab === 'contractors' ? (
     <Button variant="contained" disableElevation size="small" startIcon={<AddIcon />} onClick={() => setDialog('contractor')}>Add Contractor</Button>
+  ) : tab === 'drills' ? (
+    <Button variant="contained" disableElevation size="small" startIcon={<AddIcon />} onClick={() => { setDrillForm(dEmpty); setDialog('new-drill'); }}>Schedule Drill</Button>
   ) : null;
 
   const saveMeeting = async () => {
@@ -141,6 +147,13 @@ export default function SheqGovernance() {
     if (!contractor.name.trim()) { toast.error('Contractor name is required'); return; }
     try { await api.post('/sheq/contractors', { ...contractor, sheqScore: contractor.sheqScore === '' ? null : Number(contractor.sheqScore) }, { _silent: true }); toast.success('Contractor added'); setDialog(''); setContractor(cEmpty); load(); }
     catch (e) { toast.error(e.response?.data?.message || 'Could not create contractor'); }
+  };
+  const saveDrill = async () => {
+    if (!drillForm.drillType || (!drillForm.scheduledFor && !drillForm.conductedAt)) { toast.error('Choose a drill type and schedule or conducted date'); return; }
+    try {
+      await api.post('/sheq/drills', { ...drillForm, attendeeCount: drillForm.attendeeCount === '' ? null : Number(drillForm.attendeeCount) }, { _silent: true });
+      toast.success('Emergency drill added'); setDialog(''); setDrillForm(dEmpty); load();
+    } catch (e) { toast.error(e.response?.data?.message || 'Could not add drill'); }
   };
   const contractorStatus = async (c, status) => {
     if (status === 'SUSPENDED') { setSuspendTarget(c); setSuspendReason(''); return; }
@@ -172,6 +185,18 @@ export default function SheqGovernance() {
     try { await api.post(`/sheq/drill-evaluations/${d.evaluation.id}/approve`, {}, { _silent: true }); toast.success('Drill evaluation approved'); load(); }
     catch (e) { toast.error(e.response?.data?.message || 'Could not approve evaluation'); }
   };
+  const createDrillAction = async (d) => {
+    const dueDate = new Date(Date.now() + 14 * 864e5).toISOString().slice(0, 10);
+    setFollowUpTarget(d);
+    setFollowUpForm({ description: d.evaluation.gaps || d.evaluation.lessonsLearned || '', responsibleUserId: '', dueDate });
+  };
+  const submitDrillAction = async () => {
+    if (!followUpTarget || !followUpForm.description.trim()) return;
+    try {
+      await api.post(`/sheq/drill-evaluations/${followUpTarget.evaluation.id}/follow-up-action`, { ...followUpForm, responsibleUserId: followUpForm.responsibleUserId || undefined }, { _silent: true });
+      toast.success('Drill follow-up action created'); setFollowUpTarget(null); load();
+    } catch (e) { toast.error(e.response?.data?.message || 'Could not create drill follow-up action'); }
+  };
 
   const meetingWorkflow = (m) => (
     <Stack direction="row" spacing={0.35} justifyContent="flex-end" flexWrap="nowrap">
@@ -192,6 +217,7 @@ export default function SheqGovernance() {
   const drillActions = (d) => (
     <Stack direction="row" spacing={0.35} justifyContent="flex-end" flexWrap="nowrap">
       <Button size="small" variant="outlined" onClick={() => openEval(d)} sx={sheqActionBtnSx}>{d.evaluation ? 'Update' : 'Evaluate'}</Button>
+      {d.evaluation?.followUpRequired && <Button size="small" variant="outlined" color="warning" disabled={!!d.evaluation.correctiveActionId} onClick={() => createDrillAction(d)} sx={sheqActionBtnSx}>{d.evaluation.correctiveActionId ? 'Action linked' : 'Create action'}</Button>}
       {d.evaluation && !d.evaluation.approvedAt && <Button size="small" variant="contained" disableElevation color="success" onClick={() => approveEval(d)} sx={sheqActionBtnSx}>Approve</Button>}
     </Stack>
   );
@@ -343,6 +369,29 @@ export default function SheqGovernance() {
           <Grid item xs={12}><TextField fullWidth select size="small" label="Follow-up corrective action required" value={String(evalForm.followUpRequired)} onChange={(e) => setEvalForm({ ...evalForm, followUpRequired: e.target.value === 'true' })}><MenuItem value="false">No</MenuItem><MenuItem value="true">Yes</MenuItem></TextField></Grid>
         </Grid>}</DialogContent>
         <DialogActions sx={{ px: 2, py: 1 }}><Button onClick={() => setDialog('')}>Cancel</Button><Button variant="contained" disableElevation onClick={saveEval}>Save Evaluation</Button></DialogActions>
+      </Dialog>
+
+      <Dialog open={dialog === 'new-drill'} onClose={() => setDialog('')} fullWidth maxWidth="sm" PaperProps={{ sx: { borderRadius: 2 } }}>
+        <DialogTitle sx={sheqDialogTitleSx}>Schedule emergency drill</DialogTitle>
+        <DialogContent dividers><Grid container spacing={2} sx={{ pt: 0.5 }}>
+          <Grid item xs={12}><TextField fullWidth select size="small" label="Drill type" value={drillForm.drillType} onChange={(e) => setDrillForm({ ...drillForm, drillType: e.target.value })}>{['FIRE', 'SPILL_RESPONSE', 'VEHICLE_ACCIDENT', 'MEDICAL_EMERGENCY', 'SECURITY', 'EVACUATION'].map((x) => <MenuItem key={x} value={x}>{pretty(x)}</MenuItem>)}</TextField></Grid>
+          <Grid item xs={12}><TextField fullWidth size="small" label="Location" value={drillForm.location} onChange={(e) => setDrillForm({ ...drillForm, location: e.target.value })} /></Grid>
+          <Grid item xs={12} sm={6}><TextField fullWidth size="small" type="datetime-local" InputLabelProps={{ shrink: true }} label="Scheduled for" value={drillForm.scheduledFor} onChange={(e) => setDrillForm({ ...drillForm, scheduledFor: e.target.value })} /></Grid>
+          <Grid item xs={12} sm={6}><TextField fullWidth size="small" type="datetime-local" InputLabelProps={{ shrink: true }} label="Already conducted on (optional)" value={drillForm.conductedAt} onChange={(e) => setDrillForm({ ...drillForm, conductedAt: e.target.value })} /></Grid>
+          <Grid item xs={12} sm={4}><TextField fullWidth size="small" type="number" label="Attendees (optional)" value={drillForm.attendeeCount} onChange={(e) => setDrillForm({ ...drillForm, attendeeCount: e.target.value })} /></Grid>
+          <Grid item xs={12} sm={8}><TextField fullWidth size="small" multiline minRows={2} label="Initial findings (optional)" value={drillForm.findings} onChange={(e) => setDrillForm({ ...drillForm, findings: e.target.value })} /></Grid>
+        </Grid></DialogContent>
+        <DialogActions><Button onClick={() => setDialog('')}>Cancel</Button><Button variant="contained" disableElevation onClick={saveDrill}>Save drill</Button></DialogActions>
+      </Dialog>
+
+      <Dialog open={!!followUpTarget} onClose={() => setFollowUpTarget(null)} fullWidth maxWidth="sm">
+        <DialogTitle sx={sheqDialogTitleSx}>Create drill follow-up action</DialogTitle>
+        <DialogContent dividers><Stack spacing={1.5} sx={{ pt: 0.5 }}>
+          <TextField fullWidth size="small" multiline minRows={3} label="Corrective action" value={followUpForm.description} onChange={(e) => setFollowUpForm((f) => ({ ...f, description: e.target.value }))} />
+          <TextField fullWidth size="small" label="Owner user ID (leave blank to assign to yourself)" value={followUpForm.responsibleUserId} onChange={(e) => setFollowUpForm((f) => ({ ...f, responsibleUserId: e.target.value }))} />
+          <TextField fullWidth size="small" type="date" label="Due date" InputLabelProps={{ shrink: true }} value={followUpForm.dueDate} onChange={(e) => setFollowUpForm((f) => ({ ...f, dueDate: e.target.value }))} />
+        </Stack></DialogContent>
+        <DialogActions><Button onClick={() => setFollowUpTarget(null)}>Cancel</Button><Button variant="contained" onClick={submitDrillAction} disabled={!followUpForm.description.trim()}>Create action</Button></DialogActions>
       </Dialog>
 
       <SheqFormDialog open={!!minutesTarget} title="Record meeting minutes" warning="Minutes and key decisions are saved on the meeting record." onClose={() => { setMinutesTarget(null); setMinutesText(''); }} onSubmit={completeMeeting} submitLabel="Complete meeting" disableSubmit={!minutesText.trim()}>

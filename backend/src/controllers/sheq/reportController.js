@@ -15,12 +15,13 @@ import { getComplianceReviewEnabled } from '../../services/fleet/capacity.servic
 
 
 const REPORT_MANAGER_ROLES = new Set([
-  'SUPER_ADMIN', 'ICT_ADMIN', 'ICT_TECHNICIAN', 'DEPARTMENT_MANAGER',
-  'GENERAL_MANAGER', 'HR_MANAGER', 'GCFO', 'GCEO', 'SHEQ_OFFICER', 'SHEQ_MANAGER',
+  'SUPER_ADMIN', 'DEPARTMENT_MANAGER', 'GENERAL_MANAGER', 'GCEO', 'SHEQ_OFFICER', 'SHEQ_MANAGER',
   'TRANSPORT_MANAGER', 'OPERATIONS_MANAGER',
 ]);
 const canManageReports = (user) => REPORT_MANAGER_ROLES.has(user?.role);
-const canViewCrossDepartmentWorkflow = (user) => ['COMPLIANCE_MANAGER', 'TRANSPORT_COORDINATOR'].includes(user?.role);
+const canViewCrossDepartmentWorkflow = (user, report) => user?.role === 'TRANSPORT_COORDINATOR'
+  ? !!(report.relatedVehicleId || report.relatedTripId)
+  : user?.role === 'COMPLIANCE_MANAGER' && report.workshopReviewStatus === 'PENDING_COMPLIANCE';
 const DRIVER_ALLOWED_REPORT_AREAS = new Set(['WORKSHOP', 'FLEET', 'SAFETY', 'HEALTH', 'ENVIRONMENT', 'SECURITY']);
 const SHEQ_AREAS_FOR_LINK = new Set(['SAFETY', 'HEALTH', 'ENVIRONMENT', 'QUALITY', 'SECURITY']);
 
@@ -59,8 +60,6 @@ const actorView = (user) => user ? {
   id: user.id,
   name: [user.firstName, user.lastName].filter(Boolean).join(' ') || user.username || user.email,
   role: user.role,
-  email: user.email || null,
-  phone: user.phone || null,
   department: user.department?.name || null,
 } : null;
 
@@ -272,6 +271,23 @@ export const createReport = asyncHandler(async (req, res) => {
     b.relatedVehicleId = ownTrip?.vehicleId || driverContext.driver.assignedVehicleId || null;
     b.vehicleInvolved = !!b.relatedVehicleId;
   }
+  // Report link IDs are plain strings in the schema; verify tenant ownership
+  // and trip relationships here so imports and ordinary users share the same guard.
+  let linkedTrip = null;
+  if (b.relatedTripId) {
+    linkedTrip = await prisma.trip.findFirst({ where: { id: b.relatedTripId, companyId, deletedAt: null }, select: { id: true, vehicleId: true, driverId: true } });
+    if (!linkedTrip) throw ApiError.badRequest('Linked trip was not found in this company');
+    if (b.relatedVehicleId && linkedTrip.vehicleId !== b.relatedVehicleId) throw ApiError.badRequest('Linked vehicle does not match the selected trip');
+    if (b.relatedDriverId && linkedTrip.driverId !== b.relatedDriverId) throw ApiError.badRequest('Linked driver does not match the selected trip');
+    b.relatedVehicleId ||= linkedTrip.vehicleId;
+    b.relatedDriverId ||= linkedTrip.driverId;
+  }
+  if (b.relatedVehicleId && !await prisma.vehicle.findFirst({ where: { id: b.relatedVehicleId, companyId, deletedAt: null }, select: { id: true } })) throw ApiError.badRequest('Linked vehicle was not found in this company');
+  if (b.relatedDriverId && !await prisma.driverProfile.findFirst({ where: { id: b.relatedDriverId, companyId, deletedAt: null }, select: { id: true } })) throw ApiError.badRequest('Linked driver was not found in this company');
+  if (b.relatedAssetId) {
+    const asset = await prisma.asset.findUnique({ where: { id: b.relatedAssetId }, select: { id: true, companyId: true } });
+    if (!asset || (asset.companyId && asset.companyId !== companyId)) throw ApiError.badRequest('Linked asset was not found in this company');
+  }
   let routing = cat ? resolveRouting(cat) : { responsibleArea: b.serviceArea, workshopPending: false, supportingAreas: [] };
   // A driver's maintenance/defect report is a SHEQ review item first. It must
   // not appear in the Workshop queue until SHEQ approves it.
@@ -401,17 +417,24 @@ export const getReport = asyncHandler(async (req, res) => {
   if (!(await canAccessCompany(req.user, report.companyId))) throw ApiError.forbidden('No access to this company');
   const isReporter = report.reporterId === req.user.id;
   const canManage = canManageReports(req.user) || report.assignedToId === req.user.id;
-  if (!isReporter && !canManage && !canViewCrossDepartmentWorkflow(req.user)) throw ApiError.forbidden('You do not have access to this report');
-  const comments = await prisma.serviceReportComment.findMany({ where: { reportId: report.id, ...(isReporter && !canManage ? { isInternal: false } : {}) }, orderBy: { createdAt: 'asc' } });
+  const crossDepartment = canViewCrossDepartmentWorkflow(req.user, report);
+  if (!isReporter && !canManage && !crossDepartment) throw ApiError.forbidden('You do not have access to this report');
+  const comments = await prisma.serviceReportComment.findMany({ where: { reportId: report.id, ...(!canManage ? { isInternal: false } : {}) }, orderBy: { createdAt: 'asc' } });
   const [enriched] = await enrichReportsWithFleetContext([report]);
-  const workflowView = await buildReportWorkflow(report, comments, { includeInternal: !(isReporter && !canManage) });
+  const workflowView = await buildReportWorkflow(report, comments, { includeInternal: canManage });
   const complianceReviewEnabled = await getComplianceReviewEnabled();
   // Workshop job cards raised from this case, so SHEQ can test & release from here.
   const workshopJobs = await prisma.workshopJob.findMany({
     where: { sourceReportId: report.id }, orderBy: { createdAt: 'desc' },
     select: { id: true, jobNumber: true, status: true, reworkCount: true, sentToSheqAt: true, releasedAt: true, sheqReturnReason: true, defect: true, description: true, diagnosis: true, safetyCritical: true },
   }).catch(() => []);
-  res.json({ success: true, data: { ...enriched, ...workflowView, canManage, complianceReviewEnabled, workshopJobs } });
+  const safeReport = crossDepartment && !canManage ? {
+    ...enriched,
+    thirdPartyDetails: null, witnessDetails: null, medicalTreatment: null,
+    lostDays: null, fatalityCount: null, regulatorReference: null,
+    fleetContext: enriched.fleetContext ? { ...enriched.fleetContext, driver: enriched.fleetContext.driver ? { ...enriched.fleetContext.driver, phone: null } : null } : null,
+  } : enriched;
+  res.json({ success: true, data: { ...safeReport, ...workflowView, canManage, complianceReviewEnabled, workshopJobs } });
 });
 
 // PATCH /sheq/reports/:id/assign
@@ -594,7 +617,8 @@ export const addComment = asyncHandler(async (req, res) => {
   if (!(await canAccessCompany(req.user, report.companyId))) throw ApiError.forbidden('No access to this company');
   const isReporter = report.reporterId === req.user.id;
   const canManage = canManageReports(req.user) || report.assignedToId === req.user.id;
-  if (!isReporter && !canManage && !canViewCrossDepartmentWorkflow(req.user)) throw ApiError.forbidden('You do not have access to this report');
+  const crossDepartment = canViewCrossDepartmentWorkflow(req.user, report);
+  if (!isReporter && !canManage && !crossDepartment) throw ApiError.forbidden('You do not have access to this report');
   if (!req.body.body) throw ApiError.badRequest('body is required');
   // A plain reporter can never post an internal (investigation) note.
   const isInternal = !!req.body.isInternal && canManage;

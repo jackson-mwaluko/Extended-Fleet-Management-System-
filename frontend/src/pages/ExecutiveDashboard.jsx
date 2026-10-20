@@ -7,7 +7,6 @@ import VerifiedUserRoundedIcon from '@mui/icons-material/VerifiedUserRounded';
 import HealthAndSafetyRoundedIcon from '@mui/icons-material/HealthAndSafetyRounded';
 import DnsRoundedIcon from '@mui/icons-material/DnsRounded';
 import PanToolRoundedIcon from '@mui/icons-material/PanToolRounded';
-import PriorityHighRoundedIcon from '@mui/icons-material/PriorityHighRounded';
 import GroupsRoundedIcon from '@mui/icons-material/GroupsRounded';
 import FactCheckRoundedIcon from '@mui/icons-material/FactCheckRounded';
 import ArrowOutwardRoundedIcon from '@mui/icons-material/ArrowOutwardRounded';
@@ -18,8 +17,9 @@ import { moduleForPath } from '../utils/moduleAccess.js';
 import { prefetchRoute } from '../utils/prefetchRoute.js';
 import { useNavigationExperience } from '../utils/navigationExperience.js';
 import {
-  Deck, DeckShimmer, Eyebrow, Glass, Hero, MixBar, Monogram, Ring, SignalButton, Stat, StatusPill, healthTone, useDeck,
+  Deck, DeckShimmer, Glass, Hero, MixBar, Monogram, Ring, SignalButton, StatusPill, healthTone, useDeck,
 } from '../components/dashboard/commandUi.jsx';
+import FleetStatusBoard, { useFleetStatus } from '../components/dashboard/FleetStatusBoard.jsx';
 
 const MODULE_ICONS = {
   fleet: LocalShippingRoundedIcon,
@@ -60,8 +60,13 @@ export default function ExecutiveDashboard() {
   const moduleVisibility = Object.fromEntries(['fleet', 'workshop', 'compliance', 'sheq', 'ict'].map((key) => [key, subscriptions?.[key] !== false && canOpen(`/${key}`)]));
 
   const { data, loading, refreshing, error, refresh, merge } = useApiData('/dashboard/executive');
+  const fleetStatus = useFleetStatus();
+  const ft = fleetStatus.data?.totals;
   const readinessPending = !!data?.readinessPending;
-  const load = () => refresh({ fresh: 1, includeReadiness: 'true', ...(data?.roleView === 'GROUP_EXECUTIVE' ? { includeCompanyComparison: 'true' } : {}) });
+  const load = () => {
+    fleetStatus.refresh({ fresh: 1 });
+    return refresh({ fresh: 1, includeReadiness: 'true', ...(data?.roleView === 'GROUP_EXECUTIVE' ? { includeCompanyComparison: 'true' } : {}) });
+  };
 
   const roleView = data?.roleView || '';
   const wantsComparison = roleView === 'GROUP_EXECUTIVE' && !data?.companyComparison?.length;
@@ -127,11 +132,11 @@ export default function ExecutiveDashboard() {
 
   const moduleConfigs = [
     moduleVisibility?.fleet !== false && {
-      key: 'fleet', title: 'Fleet & transport', health: readinessPending ? null : (m.fleet?.readinessPercent ?? 100),
-      subtitle: `${m.fleet?.onTrip || 0} on trip · ${m.fleet?.delayed || 0} delayed`, to: m.fleet?.to || '/fleet/operations-control-tower',
+      key: 'fleet', title: 'Fleet & transport', health: ft ? ft.readyPercent : null, caption: 'ready',
+      subtitle: ft ? `${ft.onTrip} on trip · ${ft.notReady} not ready · ${m.fleet?.delayed || 0} delayed` : `${m.fleet?.onTrip || 0} on trip · ${m.fleet?.delayed || 0} delayed`, to: m.fleet?.to || '/fleet/operations-control-tower',
       metrics: [
         { label: 'Total', value: m.fleet?.total || h.fleet || 0 },
-        { label: 'Ready', value: pending(m.fleet?.ready || h.ready || 0) },
+        { label: 'Ready', value: ft ? ft.ready : '…' },
         { label: 'Border', value: m.fleet?.borderDelays || 0, tone: (m.fleet?.borderDelays || 0) > 0 ? 'error' : undefined },
         { label: 'Fuel', value: m.fleet?.fuelExceptions || 0, tone: (m.fleet?.fuelExceptions || 0) > 0 ? 'warning' : undefined },
       ],
@@ -179,7 +184,6 @@ export default function ExecutiveDashboard() {
   ].filter(Boolean).map((config) => ({ ...config, to: preferredPath(config.to) }));
 
   const companyList = (data.companyComparison || []).slice().sort((a, b) => b.healthScore - a.healthScore);
-  const readiness = m.fleet?.readinessPercent;
   const firstName = String(user?.firstName || user?.name || '').split(' ')[0];
   const copy = ROLE_COPY[user?.role] || { kicker: 'Executive oversight', spotlight: 'Fleet posture' };
   const statusTone = readinessPending ? 'info' : operationalNeedsAttention ? 'warning' : 'success';
@@ -197,27 +201,6 @@ export default function ExecutiveDashboard() {
     ['Safety', '/sheq'],
     ['Workshop', '/workshop/analytics'],
   ]).filter(([, path]) => canOpen(path)).map(([label, path]) => ({ label, onClick: () => nav(path) }));
-
-  const facts = user?.role === 'GENERAL_MANAGER'
-    ? [
-      ['On trip', m.fleet?.onTrip || 0],
-      ['Delayed', m.fleet?.delayed || 0],
-      ['Due today', m.fleet?.deliveriesToday || 0],
-      ['At border', m.fleet?.borderDelays || 0],
-    ]
-    : user?.role === 'SUPER_ADMIN'
-      ? [
-        ['Companies', data.scope?.companyCount ?? companyList.length ?? '—'],
-        ['People', m.people?.active ?? '—'],
-        ['Open actions', m.governance?.openActions ?? '—'],
-        ['Tracking', m.ict ? `${m.ict.trackingHealthy || 0}/${m.ict.trackingTotal || 0}` : '—'],
-      ]
-      : [
-        ['In service', h.fleet ?? '—'],
-        ['On trip', m.fleet?.onTrip || 0],
-        ['Holds', pending(holdTotal)],
-        ['Signals', activeExceptions],
-      ];
 
   const focusCompany = (id) => { setActingCompany(id || 'ALL'); window.location.assign('/'); };
 
@@ -244,39 +227,7 @@ export default function ExecutiveDashboard() {
         </Glass>
       ) : (
         <>
-          <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr 1fr', lg: 'repeat(4, minmax(0, 1fr))' }, gap: 1.75, mb: 2 }}>
-            <Stat delay={0} icon={LocalShippingRoundedIcon} tone="info" label="Fleet in service" value={h.fleet ?? '—'} onClick={() => nav('/fleet/operations-control-tower')} detail={<Caption>{m.fleet?.onTrip || 0} on trip · {m.fleet?.delayed || 0} delayed</Caption>} />
-            <Stat delay={40} icon={VerifiedUserRoundedIcon} tone={readinessPending ? 'info' : Number(readiness) >= 75 ? 'success' : 'warning'} label="Readiness" value={readinessPending ? '…' : (readiness != null ? `${readiness}%` : '—')} onClick={() => nav('/fleet/operations-control-tower')} detail={<Caption>{readinessPending ? 'Calculating…' : `${m.fleet?.ready || h.ready || 0} trucks ready to dispatch`}</Caption>} />
-            <Stat delay={80} icon={PanToolRoundedIcon} tone={readinessPending ? 'info' : holdTotal ? 'error' : 'success'} label="Active holds" value={pending(holdTotal)} onClick={() => nav(holdWorkspace.to)} detail={<Caption>{readinessPending ? 'Calculating…' : holdTotal ? `Across ${holdMix.length} area${holdMix.length === 1 ? '' : 's'}` : 'No trucks on hold'}</Caption>} />
-            <Stat delay={120} icon={PriorityHighRoundedIcon} tone={activeExceptions ? 'warning' : 'success'} label="Priority signals" value={activeExceptions} onClick={() => nav(attentionSorted[0]?.to || holdWorkspace.to)} detail={<Caption>{activeExceptions ? `${operationalAttention.length} signals watched` : 'All signals clear'}</Caption>} />
-          </Box>
-
-          <Glass sx={{ mb: 2, p: { xs: 2.25, md: 2.75 } }}>
-            <Stack direction={{ xs: 'column', md: 'row' }} spacing={3} alignItems={{ md: 'center' }}>
-              <Ring value={readinessPending ? null : readiness} pending={readinessPending} caption={readinessPending ? 'scanning' : 'ready'} />
-              <Box sx={{ flex: 1, minWidth: 0 }}>
-                <Eyebrow>{copy.spotlight}</Eyebrow>
-                <Typography sx={{ mt: 0.6, fontSize: d.fs(22), fontWeight: 700, letterSpacing: '-0.03em' }}>
-                  {readinessPending ? 'Reading the fleet' : operationalNeedsAttention ? 'A few things need you' : 'Clear to keep moving'}
-                </Typography>
-                <Typography sx={{ mt: 0.6, mb: 1.75, fontSize: d.fs(13.5), color: 'text.secondary', maxWidth: 560 }}>
-                  {readinessPending ? 'Readiness and holds are still being calculated.' : `${m.fleet?.ready || h.ready || 0} trucks can be dispatched right now.`}
-                </Typography>
-                <MixBar
-                  parts={holdMix.map((item) => ({ ...item, label: item.name }))}
-                  empty={readinessPending ? 'Checking every truck for holds…' : 'No active holds'}
-                />
-              </Box>
-              <Box sx={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 1.25, minWidth: { md: 240 } }}>
-                {facts.map(([label, value]) => (
-                  <Box key={label} sx={{ px: 1.4, py: 1.2, borderRadius: '16px', bgcolor: d.subtle }}>
-                    <Typography sx={{ fontSize: d.fs(11), fontWeight: 700, letterSpacing: '0.08em', textTransform: 'uppercase', color: 'text.secondary' }}>{label}</Typography>
-                    <Typography sx={{ mt: 0.35, fontSize: d.fs(20), fontWeight: 700, fontVariantNumeric: 'tabular-nums' }}>{value}</Typography>
-                  </Box>
-                ))}
-              </Box>
-            </Stack>
-          </Glass>
+          {moduleVisibility?.fleet !== false && <FleetStatusBoard status={fleetStatus} />}
 
           <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', lg: 'minmax(0, 1fr) 340px' }, gap: 1.75, alignItems: 'start', mb: 2 }}>
             <Stack spacing={1.5}>
@@ -289,6 +240,19 @@ export default function ExecutiveDashboard() {
               )}
             </Stack>
             <Stack spacing={1.75}>
+              <Glass sx={{ p: 2.25 }}>
+                <Stack direction="row" spacing={1.5} alignItems="center" sx={{ mb: 1.5 }}>
+                  <Box sx={{ width: 40, height: 40, borderRadius: '14px', display: 'grid', placeItems: 'center', bgcolor: alpha(d.tone(holdTotal ? 'error' : 'success'), 0.12), color: d.tone(holdTotal ? 'error' : 'success') }}>
+                    <PanToolRoundedIcon fontSize="small" />
+                  </Box>
+                  <Box sx={{ flex: 1 }}>
+                    <Typography sx={{ fontSize: d.fs(13), fontWeight: 700 }}>Active holds</Typography>
+                    <Typography sx={{ fontSize: d.fs(12), color: 'text.secondary' }}>Trucks, trailers and drivers held by a module</Typography>
+                  </Box>
+                  <Typography sx={{ fontSize: d.fs(22), fontWeight: 700, fontVariantNumeric: 'tabular-nums' }}>{pending(holdTotal)}</Typography>
+                </Stack>
+                <MixBar parts={holdMix.map((item) => ({ ...item, label: item.name }))} empty={readinessPending ? 'Checking every truck for holds…' : 'No active holds'} />
+              </Glass>
               <Glass>
                 <Stack direction="row" justifyContent="space-between" alignItems="baseline" sx={{ px: 2.25, pt: 2, pb: 0.5 }}>
                   <Box>
@@ -351,12 +315,7 @@ export default function ExecutiveDashboard() {
   );
 }
 
-function Caption({ children }) {
-  const { fs } = useDeck();
-  return <Typography sx={{ fontSize: fs(12), color: 'text.secondary' }} noWrap>{children}</Typography>;
-}
-
-function ModuleCard({ title, subtitle, health, metrics, to, onOpen, delay = 0 }) {
+function ModuleCard({ title, subtitle, health, caption = 'health', metrics, to, onOpen, delay = 0 }) {
   const d = useDeck();
   const Icon = MODULE_ICONS[String(title).split(' ')[0].toLowerCase()] || LocalShippingRoundedIcon;
   const known = Number.isFinite(health);
@@ -380,7 +339,7 @@ function ModuleCard({ title, subtitle, health, metrics, to, onOpen, delay = 0 })
           <Typography sx={{ fontSize: d.fs(15), fontWeight: 700 }} noWrap>{title}</Typography>
           <Typography sx={{ fontSize: d.fs(12.5), color: 'text.secondary' }} noWrap>{subtitle}</Typography>
         </Box>
-        <Ring value={Number.isFinite(health) ? health : null} pending={!Number.isFinite(health)} size={68} caption="wait" />
+        <Ring value={Number.isFinite(health) ? health : null} pending={!Number.isFinite(health)} size={68} caption={caption} />
       </Stack>
       <Box sx={{ display: 'grid', gridTemplateColumns: 'repeat(4, minmax(0, 1fr))', gap: 1, mt: 1.75 }}>
         {metrics.map((metric) => (

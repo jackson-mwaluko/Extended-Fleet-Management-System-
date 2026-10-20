@@ -7,6 +7,7 @@ import {
   getOperationalReadiness, getJourneyReadiness, getVehicle360, getDriver360,
   getMyDesk, getControlTower, getOperationsIntelligence, getDataQuality,
 } from '../services/connectedOperations.service.js';
+import { getFleetStatus } from '../services/fleet/fleetStatus.service.js';
 import { logActivity } from '../utils/activity.js';
 import { canAccessCompany } from '../utils/companyScope.js';
 
@@ -59,6 +60,13 @@ export const myDesk = asyncHandler(async (req, res) => {
 
 export const controlTower = asyncHandler(async (req, res) => {
   const data = await getControlTower({ user: req.user, actingCompanyId: req.actingCompanyId, fresh: wantsFresh(req) });
+  res.json({ success: true, data });
+});
+
+// On trip / ready for allocation / not ready (with reasons) for every truck in scope.
+// A Transport Coordinator gets their own and handed-over trucks only.
+export const fleetStatus = asyncHandler(async (req, res) => {
+  const data = await getFleetStatus({ user: req.user, actingCompanyId: req.actingCompanyId, fresh: wantsFresh(req) });
   res.json({ success: true, data });
 });
 

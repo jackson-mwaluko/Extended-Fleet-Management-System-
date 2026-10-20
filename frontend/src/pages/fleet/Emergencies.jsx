@@ -1,10 +1,9 @@
 import { useEffect, useState, useCallback, useMemo } from 'react';
 import {
-  Box, Button, Card, CardContent, Chip, MenuItem, Skeleton, TextField, Stack, Typography,
+  Box, Button, Card, CardContent, Chip, Skeleton, TextField, Stack, Typography,
   Dialog, DialogTitle, DialogContent, DialogActions, Divider, Grid, Alert, InputAdornment,
 } from '@mui/material';
 import { alpha } from '@mui/material/styles';
-import { DataGrid } from '@mui/x-data-grid';
 import VisibilityIcon from '@mui/icons-material/VisibilityOutlined';
 import LocalShippingIcon from '@mui/icons-material/LocalShippingOutlined';
 import PersonIcon from '@mui/icons-material/PersonOutline';
@@ -19,25 +18,14 @@ import CheckCircleIcon from '@mui/icons-material/CheckCircleOutlined';
 import SearchIcon from '@mui/icons-material/Search';
 import { api } from '../../api/client.js';
 import { useToast } from '../../context/ToastContext.jsx';
-import { Deck, Glass, Hero, Stat, StatusPill } from '../../components/dashboard/commandUi.jsx';
+import { Deck, Glass, Hero, StatusPill, useDeck } from '../../components/dashboard/commandUi.jsx';
+import { EmptyQueue, Kpi, Pill, PillTabs, RecordCard, ago, pillBtnSx } from '../sheq/sheqDeck.jsx';
 import { pretty } from './_shared.js';
 
 const STATUSES = ['NEW', 'ACKNOWLEDGED', 'IN_REVIEW', 'RESOLVED', 'DISMISSED'];
 const OPEN = ['NEW', 'ACKNOWLEDGED', 'IN_REVIEW'];
 const color = (s) => ({ NEW: 'error', ACKNOWLEDGED: 'warning', IN_REVIEW: 'info', RESOLVED: 'success', DISMISSED: 'default' }[s] || 'default');
-
-const gridSx = {
-  border: 0,
-  '& .MuiDataGrid-columnHeaders': { bgcolor: (t) => alpha(t.palette.text.primary, 0.03) },
-  '& .MuiDataGrid-columnHeaderTitle': { fontWeight: 800 },
-  '& .MuiDataGrid-row': { cursor: 'pointer' },
-  '& .MuiDataGrid-row:hover': { bgcolor: (t) => alpha(t.palette.primary.main, 0.04) },
-  '& .MuiDataGrid-cell': {
-    display: 'flex', alignItems: 'center', lineHeight: 'normal !important', py: 1.15,
-    whiteSpace: 'normal', overflow: 'visible',
-    borderColor: (t) => alpha(t.palette.divider, 0.5),
-  },
-};
+const NEXT_STEP = { NEW: ['ACKNOWLEDGED', 'Acknowledge'], ACKNOWLEDGED: ['IN_REVIEW', 'Start review'], IN_REVIEW: ['RESOLVED', 'Resolve'] };
 
 function reportedParts(value) {
   if (!value) return null;
@@ -49,6 +37,7 @@ function reportedParts(value) {
 }
 
 export default function Emergencies() {
+  const d = useDeck();
   const { toast } = useToast();
   const [rows, setRows] = useState([]);
   const [status, setStatus] = useState('');
@@ -109,50 +98,8 @@ export default function Emergencies() {
     });
   }, [rows, status, focus, search]);
 
-  const columns = useMemo(() => [
-    { field: 'reference', headerName: 'Reference', minWidth: 168, flex: 0.7, renderCell: ({ value }) => <Typography variant="body2" fontWeight={850} sx={{ whiteSpace: 'nowrap' }}>{value}</Typography> },
-    {
-      field: 'vehicle', headerName: 'Truck', minWidth: 150, flex: 0.7,
-      renderCell: ({ row }) => (
-        <Box sx={{ minWidth: 0 }}>
-          <Typography variant="body2" fontWeight={850}>{row.vehicle?.registrationNumber || '—'}</Typography>
-          <Typography variant="caption" color="text.secondary">{pretty(row.vehicle?.status || '') || '—'}</Typography>
-        </Box>
-      ),
-    },
-    {
-      field: 'driver', headerName: 'Driver', minWidth: 160, flex: 0.85,
-      renderCell: ({ row }) => (
-        <Box sx={{ minWidth: 0 }}>
-          <Typography variant="body2" fontWeight={700}>{row.driver?.displayName || '—'}</Typography>
-          <Typography variant="caption" color="text.secondary">{row.driver?.phone || '—'}</Typography>
-        </Box>
-      ),
-    },
-    { field: 'category', headerName: 'Category', minWidth: 150, flex: 0.7, renderCell: ({ value }) => pretty(value) },
-    { field: 'status', headerName: 'Status', minWidth: 152, flex: 0.6, renderCell: ({ value }) => <Chip size="small" color={color(value)} label={pretty(value)} sx={{ fontWeight: 700, maxWidth: '100%' }} /> },
-    { field: 'description', headerName: 'Summary', minWidth: 220, flex: 1.2, renderCell: ({ value }) => <Typography variant="body2" sx={{ whiteSpace: 'normal', lineHeight: 1.35 }}>{value}</Typography> },
-    {
-      field: 'createdAt', headerName: 'Reported', minWidth: 148, flex: 0.65,
-      renderCell: ({ value }) => {
-        const p = reportedParts(value);
-        if (!p) return '—';
-        return (
-          <Box>
-            <Typography variant="body2" fontWeight={700} sx={{ whiteSpace: 'nowrap' }}>{p.date}</Typography>
-            <Typography variant="caption" color="text.secondary" sx={{ whiteSpace: 'nowrap' }}>{p.time}</Typography>
-          </Box>
-        );
-      },
-    },
-    {
-      field: 'actions', headerName: '', width: 88, sortable: false, filterable: false,
-      renderCell: ({ row }) => <Button size="small" startIcon={<VisibilityIcon />} onClick={(e) => { e.stopPropagation(); openDetails(row.id); }}>View</Button>,
-    },
-  ], []);
-
   const calm = !failed && stats.neu === 0 && stats.open === 0;
-  const live = (value, tone) => (Number(value) > 0 ? tone : 'info');
+  const tone = (s) => (color(s) === 'default' ? d.t.palette.text.secondary : d.tone(color(s)));
 
   return (
     <Deck label="Emergency reports">
@@ -160,73 +107,86 @@ export default function Emergencies() {
         compact
         kicker="Fleet"
         title="Emergencies"
-        lede={failed ? 'Roadside and driver emergency reports.' : (calm ? 'No new or open emergency reports.' : 'New and open reports that still need a response.')}
-        status={!loading && !failed && <StatusPill label={calm ? 'All clear' : 'Needs a look'} tone={calm ? 'success' : 'warning'} pulse={!calm} />}
+        lede={failed ? 'Roadside and driver emergency reports.' : (calm
+          ? 'No new or open emergency reports.'
+          : `${stats.neu} new · ${stats.open} still open · ${stats.resolved} resolved. Reports come from drivers and the public via the truck QR code.`)}
+        status={!loading && !failed && <StatusPill label={calm ? 'All clear' : stats.neu ? `${stats.neu} new` : `${stats.open} open`} tone={calm ? 'success' : 'warning'} pulse={!calm} />}
         refreshing={loading}
         onRefresh={load}
         refreshLabel="Refresh emergency reports"
       />
 
-      {loading && !rows.length ? (
-        <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr 1fr', lg: 'repeat(4, 1fr)' }, gap: 1.75 }}>
-          {[0, 1, 2, 3].map((key) => <Skeleton key={key} variant="rounded" height={132} sx={{ borderRadius: '22px' }} />)}
-        </Box>
-      ) : failed && !rows.length ? (
+      {failed && !rows.length ? (
         <Glass sx={{ py: 6, textAlign: 'center' }}>
           <Typography sx={{ fontWeight: 700, mb: 1.5 }}>Could not load emergency reports.</Typography>
           <Button variant="contained" disableElevation onClick={load} sx={{ borderRadius: 999, textTransform: 'none', fontWeight: 700 }}>Try again</Button>
         </Glass>
       ) : (
-        <Stack spacing={1.75}>
-          <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr 1fr', lg: 'repeat(4, minmax(0, 1fr))' }, gap: 1.75 }}>
-            <Stat icon={NewReleasesIcon} tone={live(stats.neu, 'error')} selected={status === 'NEW'} label="New" value={stats.neu} onClick={() => { setFocus(''); setStatus((s) => (s === 'NEW' ? '' : 'NEW')); }} detail={<Typography sx={{ fontSize: 12, color: 'text.secondary' }}>Just reported</Typography>} />
-            <Stat icon={HourglassTopIcon} tone={live(stats.open, 'warning')} selected={focus === 'open'} label="Open" value={stats.open} onClick={() => { setStatus(''); setFocus((f) => (f === 'open' ? '' : 'open')); }} detail={<Typography sx={{ fontSize: 12, color: 'text.secondary' }}>Still in progress</Typography>} />
-            <Stat icon={CheckCircleIcon} tone="info" selected={status === 'RESOLVED'} label="Resolved" value={stats.resolved} onClick={() => { setFocus(''); setStatus((s) => (s === 'RESOLVED' ? '' : 'RESOLVED')); }} detail={<Typography sx={{ fontSize: 12, color: 'text.secondary' }}>Closed reports</Typography>} />
-            <Stat icon={ReportProblemIcon} tone="info" selected={!status && !focus} label="All" value={stats.total} onClick={() => { setStatus(''); setFocus(''); }} detail={<Typography sx={{ fontSize: 12, color: 'text.secondary' }}>Every report</Typography>} />
+        <>
+          <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr 1fr', md: 'repeat(4, minmax(0, 1fr))' }, gap: 1.5, mb: 2 }}>
+            {loading && !rows.length ? [0, 1, 2, 3].map((key) => <Skeleton key={key} variant="rounded" height={118} sx={{ borderRadius: '22px' }} />) : (
+              <>
+                <Kpi delay={0} icon={NewReleasesIcon} tone={stats.neu ? 'error' : 'success'} label="New" value={stats.neu} hint="Just reported · respond first" selected={status === 'NEW'} onClick={() => { setFocus(''); setStatus((x) => (x === 'NEW' ? '' : 'NEW')); }} />
+                <Kpi delay={45} icon={HourglassTopIcon} tone={stats.open ? 'warning' : 'success'} label="Still open" value={stats.open} hint="New, acknowledged or in review" selected={focus === 'open'} onClick={() => { setStatus(''); setFocus((f) => (f === 'open' ? '' : 'open')); }} />
+                <Kpi delay={90} icon={CheckCircleIcon} tone="success" label="Resolved" value={stats.resolved} hint="Closed reports" selected={status === 'RESOLVED'} onClick={() => { setFocus(''); setStatus((x) => (x === 'RESOLVED' ? '' : 'RESOLVED')); }} />
+                <Kpi delay={135} icon={ReportProblemIcon} tone="info" label="All reports" value={stats.total} hint="Every report" selected={!status && !focus} onClick={() => { setStatus(''); setFocus(''); }} />
+              </>
+            )}
           </Box>
 
-          <Glass sx={{ overflow: 'hidden' }}>
-            <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1} alignItems={{ sm: 'center' }} sx={{ px: { xs: 1.5, sm: 2 }, py: 1.75 }}>
-              <TextField
-                fullWidth size="small"
-                placeholder="Search reference, truck, driver, category…"
-                value={search} onChange={(e) => setSearch(e.target.value)}
+          <Glass>
+            <Stack direction={{ xs: 'column', md: 'row' }} spacing={1.25} alignItems={{ md: 'center' }} justifyContent="space-between" sx={{ px: { xs: 1.5, sm: 2 }, pt: 1.75, pb: 1.25 }}>
+              <PillTabs value={status} onChange={(v) => { setFocus(''); setStatus(v); }}
+                tabs={[{ key: '', label: 'All', count: rows.length }, ...STATUSES.map((x) => ({ key: x, label: pretty(x), count: rows.filter((r) => r.status === x).length, hot: x === 'NEW' }))]} />
+              <TextField size="small" placeholder="Search reference, truck, driver…" value={search} onChange={(e) => setSearch(e.target.value)}
                 inputProps={{ 'aria-label': 'Search emergency reports' }}
-                InputProps={{ startAdornment: <InputAdornment position="start"><SearchIcon fontSize="small" /></InputAdornment> }}
-                sx={{ '& .MuiOutlinedInput-root': { borderRadius: 999 } }}
-              />
-              <TextField select size="small" label="Status" value={status} onChange={(e) => { setStatus(e.target.value); setFocus(''); }} sx={{ minWidth: { sm: 180 }, '& .MuiOutlinedInput-root': { borderRadius: 999 } }}>
-                <MenuItem value="">All</MenuItem>
-                {STATUSES.map((s) => <MenuItem key={s} value={s}>{pretty(s)}</MenuItem>)}
-              </TextField>
-              <Chip size="small" label={`${visible.length} visible`} sx={{ fontWeight: 700, borderRadius: 999, bgcolor: (t) => alpha(t.palette.primary.main, 0.1), color: 'primary.main' }} />
-              {focus === 'open' && <Chip size="small" color="warning" label="Open" onDelete={() => setFocus('')} sx={{ borderRadius: 999 }} />}
+                InputProps={{ startAdornment: <InputAdornment position="start"><SearchIcon sx={{ fontSize: 18 }} /></InputAdornment> }}
+                sx={{ width: { xs: '100%', md: 280 }, flexShrink: 0, '& .MuiOutlinedInput-root': { height: 38, borderRadius: 999 } }} />
             </Stack>
-            {!visible.length ? (
-              <Typography sx={{ px: 3, py: 6, textAlign: 'center', fontWeight: 600, color: 'text.secondary' }}>No emergency reports.</Typography>
-            ) : (
-              <DataGrid
-                autoHeight
-                rows={visible}
-                columns={columns}
-                loading={loading}
-                getRowId={(r) => r.id}
-                disableRowSelectionOnClick
-                getRowHeight={() => 'auto'}
-                getEstimatedRowHeight={() => 64}
-                columnHeaderHeight={46}
-                hideFooter={visible.length <= 25}
-                pageSizeOptions={[25, 50, 100]}
-                initialState={{ pagination: { paginationModel: { pageSize: 25 } } }}
-                onRowClick={(p) => openDetails(p.row.id)}
-                sx={{
-                  ...gridSx,
-                  '& .MuiDataGrid-columnHeaderTitle': { fontSize: 12, fontWeight: 700, letterSpacing: '0.04em', textTransform: 'uppercase', color: 'text.secondary' },
-                }}
-              />
-            )}
+            <Stack spacing={1.1} sx={{ p: { xs: 1.25, sm: 1.75 }, pt: 0.5 }}>
+              {loading && !rows.length ? [0, 1, 2].map((key) => <Skeleton key={key} variant="rounded" height={92} sx={{ borderRadius: '18px' }} />)
+                : visible.length ? visible.map((r, i) => {
+                  const step = NEXT_STEP[r.status];
+                  const p = reportedParts(r.createdAt);
+                  return (
+                    <RecordCard
+                      key={r.id}
+                      index={i}
+                      accent={tone(r.status)}
+                      dim={!OPEN.includes(r.status)}
+                      onClick={() => openDetails(r.id)}
+                      meta={(
+                        <>
+                          <Typography sx={{ fontSize: d.fs(12.5), fontWeight: 800, color: d.navy }}>{r.reference}</Typography>
+                          <Pill color={tone(r.status)}>{pretty(r.status)}</Pill>
+                          <Typography sx={{ fontSize: d.fs(11.5), color: 'text.secondary' }}>· {ago(r.createdAt)}{p ? ` · ${p.time}` : ''}</Typography>
+                        </>
+                      )}
+                      title={pretty(r.category) || 'Emergency'}
+                      body={r.description}
+                      pills={(
+                        <>
+                          {r.vehicle?.registrationNumber && <Pill color={d.navy} icon={LocalShippingIcon}>{r.vehicle.registrationNumber}</Pill>}
+                          {r.driver?.displayName && <Pill color={d.tone('secondary')} icon={PersonIcon}>{r.driver.displayName}</Pill>}
+                          {r.driver?.phone && <Pill color={d.t.palette.text.secondary} icon={PhoneIcon}>{r.driver.phone}</Pill>}
+                        </>
+                      )}
+                      actions={(
+                        <>
+                          {step && <Button size="small" variant="contained" disableElevation color={step[0] === 'RESOLVED' ? 'success' : 'primary'} onClick={() => setStatusOf(r.id, step[0])} sx={pillBtnSx}>{step[1]}</Button>}
+                          <Button size="small" variant="outlined" startIcon={<VisibilityIcon />} onClick={() => openDetails(r.id)} sx={pillBtnSx}>View</Button>
+                        </>
+                      )}
+                    />
+                  );
+                }) : (
+                  <EmptyQueue icon={search.trim() || status || focus ? SearchIcon : CheckCircleIcon}
+                    title={search.trim() || status || focus ? 'No reports match' : 'No emergency reports'}
+                    text={search.trim() || status || focus ? 'Try another filter or search.' : 'Reports from drivers and the truck QR code appear here.'} />
+                )}
+            </Stack>
           </Glass>
-        </Stack>
+        </>
       )}
 
       <Dialog open={!!detail} onClose={() => setDetail(null)} maxWidth="md" fullWidth PaperProps={{ sx: { borderRadius: '22px' } }}>

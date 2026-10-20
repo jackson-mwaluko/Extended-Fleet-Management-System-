@@ -21,6 +21,7 @@ import FleetBulkImport from '../../components/fleet/FleetBulkImport.jsx';
 import { SearchableTruckSelect } from '../../components/fleet/SearchableTruckSelect.jsx';
 import { useToast } from '../../context/ToastContext.jsx';
 import { useFleetPermissions } from '../../utils/fleetPermissions.js';
+import { useSearchParams } from 'react-router-dom';
 import { useI18n } from '../../context/I18nContext.jsx';
 import { pretty, TRIP_STATUSES } from './_shared.js';
 import { pageSx } from './_ui.jsx';
@@ -88,6 +89,14 @@ export default function Trips() {
     catch (e) { if (request === overviewRequest.current) { setOverview(null); toast.error(e.response?.data?.message || 'Could not load route overview'); } } finally { if (request === overviewRequest.current) setLoading(false); }
   }, [status, search, toast]);
   useEffect(() => { load(); }, [load]);
+  const [searchParams, setSearchParams] = useSearchParams();
+  const canCreateTrip = can('fleet.trip.create');
+  useEffect(() => {
+    if (searchParams.get('new') !== '1' || !canCreateTrip) return;
+    const vehicleId = searchParams.get('vehicleId');
+    setSearchParams({}, { replace: true });
+    openCreate(vehicleId);
+  }, [searchParams, canCreateTrip]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const selectedVehicle = useMemo(
     () => lookups.vehicles.find((item) => item.id === form.vehicleId) || null,
@@ -116,7 +125,7 @@ export default function Trips() {
   }, [dialog, form.vehicleId, form.trailerId, form.driverId, form.routeId, form.expectedArrival]);
 
 
-  const openCreate = async () => {
+  const openCreate = async (presetVehicleId = null) => {
     setForm(emptyForm);
     setComplianceGate(null);
     setDialog(true);
@@ -128,6 +137,10 @@ export default function Trips() {
         api.get('/fleet/clients').catch(() => ({ data: { data: [] } })),
       ]);
       const assignmentData = assignments.data.data || {};
+      // Opened from "Allocate" on a dashboard: pre-pick that truck with its driver, trailer and TC.
+      const preset = presetVehicleId ? (assignmentData.options || []).find((item) => item.id === presetVehicleId) : null;
+      if (preset) setForm({ ...emptyForm, vehicleId: preset.id, driverId: preset.driver?.id || '', trailerId: preset.trailer?.id || '', coordinatorId: preset.coordinator?.id || '' });
+      else if (presetVehicleId) toast.warning('That truck is not available for a new trip right now');
       setLookups({
         vehicles: assignmentData.options || [],
         routes: routes.data.data || [],
@@ -292,7 +305,7 @@ export default function Trips() {
                 onDone={load}
               />
             )}
-            {can('fleet.trip.create') && <Button size="small" variant="contained" disableElevation startIcon={<AddIcon />} onClick={openCreate} sx={pillBtn}>New trip</Button>}
+            {can('fleet.trip.create') && <Button size="small" variant="contained" disableElevation startIcon={<AddIcon />} onClick={() => openCreate()} sx={pillBtn}>New trip</Button>}
           </Stack>
         )}
       />

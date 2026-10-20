@@ -62,15 +62,19 @@ export const desk = asyncHandler(async (req, res) => {
 // GET /sheq/assignees — company-scoped SHEQ staff for assignment pickers.
 export const assignees = asyncHandler(async (req, res) => {
   const scope = await scopeWhere(req);
-  const companyFilter = scope.companyId ? { companyId: scope.companyId } : {};
   const users = await prisma.user.findMany({
     where: {
       isActive: true,
-      ...companyFilter,
-      OR: [
+      ...(scope.companyId ? { AND: [
+        { OR: [{ companyId: { in: scope.companyId.in } }, { allCompanies: true }, { companies: { some: { id: { in: scope.companyId.in } } } }] },
+        { OR: [
+          { role: { in: ['SHEQ_OFFICER', 'SHEQ_MANAGER'] } },
+          { role: 'DEPARTMENT_MANAGER', department: { is: { name: { contains: 'SHEQ', mode: 'insensitive' } } } },
+        ] },
+      ] } : { OR: [
         { role: { in: ['SHEQ_OFFICER', 'SHEQ_MANAGER'] } },
         { role: 'DEPARTMENT_MANAGER', department: { is: { name: { contains: 'SHEQ', mode: 'insensitive' } } } },
-      ],
+      ] }),
     },
     select: { id: true, firstName: true, lastName: true, email: true, jobTitle: true, role: true, companyId: true, department: { select: { name: true } } },
     orderBy: [{ firstName: 'asc' }, { lastName: 'asc' }],

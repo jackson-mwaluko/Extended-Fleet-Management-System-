@@ -1,25 +1,36 @@
-import { useEffect, useMemo, useState } from 'react';
-import { Box, Button, Card, CardContent, Chip, Grid, Skeleton, Stack, Typography } from '@mui/material';
-import { alpha } from '@mui/material/styles';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { Box, Button, Stack, Typography, alpha } from '@mui/material';
 import PictureAsPdfIcon from '@mui/icons-material/PictureAsPdfOutlined';
 import DescriptionIcon from '@mui/icons-material/DescriptionOutlined';
 import GridOnIcon from '@mui/icons-material/GridOnOutlined';
 import NotificationsActiveIcon from '@mui/icons-material/NotificationsActiveOutlined';
 import SummarizeIcon from '@mui/icons-material/SummarizeOutlined';
 import AssessmentIcon from '@mui/icons-material/AssessmentOutlined';
+import ReportRoundedIcon from '@mui/icons-material/ReportRounded';
+import PersonOffRoundedIcon from '@mui/icons-material/PersonOffRounded';
+import ParkRoundedIcon from '@mui/icons-material/ParkRounded';
+import RuleRoundedIcon from '@mui/icons-material/RuleRounded';
+import TaskAltRoundedIcon from '@mui/icons-material/TaskAltRounded';
+import AlarmRoundedIcon from '@mui/icons-material/AlarmRounded';
+import Inventory2RoundedIcon from '@mui/icons-material/Inventory2Rounded';
+import FireExtinguisherRoundedIcon from '@mui/icons-material/FireExtinguisherRounded';
+import VisibilityRoundedIcon from '@mui/icons-material/VisibilityRounded';
+import WarningAmberRoundedIcon from '@mui/icons-material/WarningAmberRounded';
+import AssignmentTurnedInRoundedIcon from '@mui/icons-material/AssignmentTurnedInRounded';
+import EngineeringRoundedIcon from '@mui/icons-material/EngineeringRounded';
+import SchoolRoundedIcon from '@mui/icons-material/SchoolRounded';
+import GavelRoundedIcon from '@mui/icons-material/GavelRounded';
 import {
-  Bar, BarChart, CartesianGrid, Cell, Legend, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis,
+  Area, AreaChart, CartesianGrid, Cell, Pie, PieChart, ResponsiveContainer, Tooltip, XAxis, YAxis,
 } from 'recharts';
 import { api } from '../../api/client.js';
-import { HealthGauge } from '../../components/common/ui.jsx';
 import { useToast } from '../../context/ToastContext.jsx';
 import { pretty } from '../fleet/_shared.js';
-import {
-  SheqShell, SheqMiniCard, SheqSectionLabel, SheqChartPanel, useSheqCharts, sheqActionBtnSx,
-} from './_ui.jsx';
+import { DeckShimmer, Eyebrow, Glass, MixBar, Ring, StatusPill, useDeck } from '../../components/dashboard/commandUi.jsx';
+import { SheqShell, useSheqCharts } from './_ui.jsx';
+import { AREA_COLORS, BarList, ChartTip, Kpi, Panel, SEV_COLOR, SectionLabel } from './sheqDeck.jsx';
 
-const SEV_COLOR = { MINOR: '#94a3b8', MODERATE: '#38bdf8', SERIOUS: '#f59e0b', CRITICAL: '#dc2626' };
-const ALERT_COLOR = { ok: '#22c55e', warn: '#f59e0b', bad: '#dc2626' };
+const n = (v) => Number(v || 0);
 
 const saveBlob = (blob, name) => {
   const u = URL.createObjectURL(blob);
@@ -29,50 +40,52 @@ const saveBlob = (blob, name) => {
   URL.revokeObjectURL(u);
 };
 
-function ExportPanel({ title, icon: Icon, kind, onExport, exporting }) {
+function ExportCard({ title, blurb, icon: Icon, kind, onExport, exporting, delay }) {
+  const d = useDeck();
+  const pill = { borderRadius: 999, textTransform: 'none', fontWeight: 700, px: 1.6 };
   return (
-    <Box sx={{ p: 1.75, height: '100%', display: 'flex', flexDirection: 'column', border: '1px solid', borderColor: 'divider', borderRadius: 1.5, bgcolor: (t) => alpha(t.palette.text.primary, 0.015) }}>
-      <Stack direction="row" spacing={1} alignItems="center" sx={{ mb: 1.25 }}>
-        {Icon && (
-          <Box sx={{ width: 32, height: 32, borderRadius: 1, display: 'grid', placeItems: 'center', color: 'primary.main', bgcolor: (t) => alpha(t.palette.primary.main, 0.1), flexShrink: 0 }}>
-            <Icon sx={{ fontSize: 18 }} />
-          </Box>
-        )}
-        <Typography variant="subtitle2" fontWeight={850} lineHeight={1.25}>{title}</Typography>
+    <Glass delay={delay} sx={{ p: 2.25, transition: 'transform .2s ease, box-shadow .2s ease', '&:hover': { transform: 'translateY(-3px)', boxShadow: d.t.fleetops?.shadow?.medium } }}>
+      <Stack direction="row" spacing={1.5} alignItems="center">
+        <Box sx={{ width: 46, height: 46, borderRadius: '15px', display: 'grid', placeItems: 'center', color: '#fff', flexShrink: 0,
+          background: `linear-gradient(135deg, ${d.navy}, ${alpha(d.navy, 0.6)})`, boxShadow: `0 10px 22px -10px ${alpha(d.navy, 0.8)}` }}>
+          <Icon />
+        </Box>
+        <Box sx={{ minWidth: 0 }}>
+          <Typography sx={{ fontSize: d.fs(14.5), fontWeight: 700 }}>{title}</Typography>
+          <Typography sx={{ fontSize: d.fs(12), color: 'text.secondary' }}>{blurb}</Typography>
+        </Box>
       </Stack>
-      <Stack direction="row" spacing={0.75} flexWrap="wrap" useFlexGap sx={{ mt: 'auto' }}>
-        <Button size="small" variant="contained" disableElevation disabled={exporting === `${kind}-pdf`} startIcon={<PictureAsPdfIcon sx={{ fontSize: 16 }} />} onClick={() => onExport(kind, 'pdf')} sx={sheqActionBtnSx}>PDF</Button>
-        <Button size="small" variant="outlined" disabled={exporting === `${kind}-docx`} startIcon={<DescriptionIcon sx={{ fontSize: 16 }} />} onClick={() => onExport(kind, 'docx')} sx={sheqActionBtnSx}>Word</Button>
-        <Button size="small" variant="outlined" disabled={exporting === `${kind}-xlsx`} startIcon={<GridOnIcon sx={{ fontSize: 16 }} />} onClick={() => onExport(kind, 'xlsx')} sx={sheqActionBtnSx}>Excel</Button>
+      <Stack direction="row" spacing={0.9} sx={{ mt: 2, flexWrap: 'wrap', rowGap: 0.9 }}>
+        <Button size="small" variant="contained" disableElevation disabled={exporting === `${kind}-pdf`} startIcon={<PictureAsPdfIcon sx={{ fontSize: 16 }} />} onClick={() => onExport(kind, 'pdf')} sx={pill}>PDF</Button>
+        <Button size="small" variant="outlined" disabled={exporting === `${kind}-docx`} startIcon={<DescriptionIcon sx={{ fontSize: 16 }} />} onClick={() => onExport(kind, 'docx')} sx={pill}>Word</Button>
+        <Button size="small" variant="outlined" disabled={exporting === `${kind}-xlsx`} startIcon={<GridOnIcon sx={{ fontSize: 16 }} />} onClick={() => onExport(kind, 'xlsx')} sx={pill}>Excel</Button>
       </Stack>
-    </Box>
+    </Glass>
   );
 }
 
 export default function SheqReports() {
+  const d = useDeck();
   const { toast } = useToast();
   const charts = useSheqCharts();
   const [data, setData] = useState({});
   const [controls, setControls] = useState({});
   const [dashboard, setDashboard] = useState(null);
   const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
   const [exporting, setExporting] = useState('');
 
-  useEffect(() => {
-    Promise.all([
-      api.get('/sheq/management-summary').then((r) => r.data.data || {}).catch(() => ({})),
-      api.get('/sheq/control-summary').then((r) => r.data.data || {}).catch(() => ({})),
-      api.get('/sheq/dashboard').then((r) => r.data.data || null).catch(() => null),
-    ]).then(([mgmt, ctrl, dash]) => {
-      setData(mgmt);
-      setControls(ctrl);
-      setDashboard(dash);
-    }).finally(() => setLoading(false));
-  }, []);
+  const load = useCallback(() => Promise.all([
+    api.get('/sheq/management-summary').then((r) => r.data.data || {}).catch(() => ({})),
+    api.get('/sheq/control-summary').then((r) => r.data.data || {}).catch(() => ({})),
+    api.get('/sheq/dashboard').then((r) => r.data.data || null).catch(() => null),
+  ]).then(([mgmt, ctrl, dash]) => { setData(mgmt); setControls(ctrl); setDashboard(dash); }), []);
+
+  useEffect(() => { load().finally(() => setLoading(false)); }, [load]);
+  const refresh = () => { setRefreshing(true); load().finally(() => setRefreshing(false)); };
 
   const download = async (kind, ext) => {
-    const key = `${kind}-${ext}`;
-    setExporting(key);
+    setExporting(`${kind}-${ext}`);
     try {
       const endpoint = kind === 'board' ? `/sheq/board-report.${ext}` : `/sheq/management-report.${ext}`;
       const r = await api.get(endpoint, { responseType: 'blob', _silent: true });
@@ -92,246 +105,188 @@ export default function SheqReports() {
     } catch (e) { toast.error(e.response?.data?.message || 'Could not run reminders'); }
   };
 
-  const laggingCards = useMemo(() => [
-    { label: 'Cases This Month', value: data.incidentsMonth || 0, color: 'primary' },
-    { label: 'Lost-time Cases', value: data.lostTimeMonth || 0, color: data.lostTimeMonth ? 'error' : 'success', alert: !!data.lostTimeMonth },
-    { label: 'Open Environment', value: data.envOpen || 0, color: data.envOpen ? 'warning' : 'success' },
-    { label: 'Open Quality NCR', value: data.qualityOpen || 0, color: data.qualityOpen ? 'warning' : 'secondary' },
-    { label: 'Open CAPA', value: data.capaOpen || 0, color: 'secondary' },
-    { label: 'Overdue CAPA', value: data.capaOverdue || 0, color: data.capaOverdue ? 'error' : 'success', alert: !!data.capaOverdue },
-    { label: 'PPE Low Stock', value: data.ppeLow || 0, color: data.ppeLow ? 'warning' : 'success' },
-    { label: 'Emergency Equipment', value: data.emergencyDue || 0, color: data.emergencyDue ? 'error' : 'success', alert: !!data.emergencyDue },
-  ], [data]);
+  const k = dashboard?.kpis || {};
+  const tone = (v, bad = 'error') => (n(v) ? bad : 'success');
 
-  const leadingCards = useMemo(() => [
-    { label: 'Observations', value: controls.observations || 0, color: 'info' },
-    { label: 'Unsafe Open', value: controls.unsafeObservationsOpen || 0, color: controls.unsafeObservationsOpen ? 'warning' : 'success', alert: !!controls.unsafeObservationsOpen },
-    { label: 'Active PTW', value: controls.activePermits || 0, color: 'success' },
-    { label: 'High-risk JSA', value: controls.highRiskJsa || 0, color: controls.highRiskJsa ? 'warning' : 'success' },
-    { label: 'Coaching Overdue', value: controls.coachingOverdue || 0, color: controls.coachingOverdue ? 'error' : 'primary', alert: !!controls.coachingOverdue },
-    { label: 'Gov. Actions Overdue', value: controls.meetingActionsOverdue || 0, color: controls.meetingActionsOverdue ? 'error' : 'primary', alert: !!controls.meetingActionsOverdue },
-  ], [controls]);
+  const lagging = [
+    { icon: ReportRoundedIcon, label: 'Cases this month', value: n(data.incidentsMonth), tone: 'info', hint: `${n(k.nearMiss)} near misses overall` },
+    { icon: PersonOffRoundedIcon, label: 'Lost-time cases', value: n(data.lostTimeMonth), tone: tone(data.lostTimeMonth), hint: n(data.lostTimeMonth) ? 'Investigate and report' : 'None this month' },
+    { icon: ParkRoundedIcon, label: 'Open environment', value: n(data.envOpen), tone: tone(data.envOpen, 'warning'), hint: 'Spills, waste, emissions' },
+    { icon: RuleRoundedIcon, label: 'Open quality NCR', value: n(data.qualityOpen), tone: tone(data.qualityOpen, 'warning'), hint: 'Non-conformances' },
+    { icon: TaskAltRoundedIcon, label: 'Open CAPA', value: n(data.capaOpen), tone: 'info', hint: 'Corrective actions in progress' },
+    { icon: AlarmRoundedIcon, label: 'Overdue CAPA', value: n(data.capaOverdue), tone: tone(data.capaOverdue), hint: n(data.capaOverdue) ? 'Past their due date' : 'All on time' },
+    { icon: Inventory2RoundedIcon, label: 'PPE low stock', value: n(data.ppeLow), tone: tone(data.ppeLow, 'warning'), hint: 'Items to reorder' },
+    { icon: FireExtinguisherRoundedIcon, label: 'Emergency equipment due', value: n(data.emergencyDue), tone: tone(data.emergencyDue), hint: 'Inspections due' },
+  ];
+  const leading = [
+    { icon: VisibilityRoundedIcon, label: 'Observations', value: n(controls.observations), tone: 'info', hint: 'Logged this period' },
+    { icon: WarningAmberRoundedIcon, label: 'Unsafe still open', value: n(controls.unsafeObservationsOpen), tone: tone(controls.unsafeObservationsOpen, 'warning'), hint: 'Unsafe acts / conditions' },
+    { icon: AssignmentTurnedInRoundedIcon, label: 'Active permits', value: n(controls.activePermits), tone: 'info', hint: 'Permit to work' },
+    { icon: EngineeringRoundedIcon, label: 'High-risk JSA', value: n(controls.highRiskJsa), tone: tone(controls.highRiskJsa, 'warning'), hint: 'Job safety analyses' },
+    { icon: SchoolRoundedIcon, label: 'Coaching overdue', value: n(controls.coachingOverdue), tone: tone(controls.coachingOverdue), hint: 'Driver coaching' },
+    { icon: GavelRoundedIcon, label: 'Governance overdue', value: n(controls.meetingActionsOverdue), tone: tone(controls.meetingActionsOverdue), hint: 'Meeting actions' },
+  ];
 
-  const laggingChart = useMemo(() => [
-    { name: 'Cases', value: data.incidentsMonth || 0 },
-    { name: 'Lost-time', value: data.lostTimeMonth || 0 },
-    { name: 'Environment', value: data.envOpen || 0 },
-    { name: 'Quality NCR', value: data.qualityOpen || 0 },
-    { name: 'CAPA open', value: data.capaOpen || 0 },
-    { name: 'CAPA overdue', value: data.capaOverdue || 0 },
-  ], [data]);
+  const trend = dashboard?.trend || [];
+  const severity = useMemo(() => (dashboard?.bySeverity || []).filter((x) => x.count > 0)
+    .map((x) => ({ name: pretty(x.severity), value: x.count, fill: SEV_COLOR[x.severity] || '#94a3b8', key: x.severity })), [dashboard]);
+  const sevTotal = severity.reduce((s, x) => s + x.value, 0);
+  const areas = (dashboard?.byArea || []).map((x, i) => ({ name: pretty(x.area), value: x.count, color: AREA_COLORS[i % AREA_COLORS.length] }));
+  const assurance = [
+    { name: 'Training expired', value: n(data.trainingExpired), color: d.tone('error') },
+    { name: 'Training expiring ≤ 45 days', value: n(data.trainingExpiring), color: d.tone('warning') },
+    { name: 'PPE to reorder', value: n(data.ppeLow), color: d.tone('warning') },
+    { name: 'Emergency equipment due', value: n(data.emergencyDue), color: d.tone('error') },
+  ];
 
-  const leadingChart = useMemo(() => [
-    { name: 'Observations', value: controls.observations || 0 },
-    { name: 'Unsafe open', value: controls.unsafeObservationsOpen || 0 },
-    { name: 'Active PTW', value: controls.activePermits || 0 },
-    { name: 'High-risk JSA', value: controls.highRiskJsa || 0 },
-    { name: 'Coaching overdue', value: controls.coachingOverdue || 0 },
-    { name: 'Gov. overdue', value: controls.meetingActionsOverdue || 0 },
-  ], [controls]);
+  const closureRate = k.closureRate;
+  const redFlags = n(data.lostTimeMonth) + n(data.capaOverdue) + n(data.emergencyDue) + n(controls.coachingOverdue) + n(controls.meetingActionsOverdue);
+  const generatedLabel = data.generatedAt ? new Date(data.generatedAt).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' }) : null;
 
-  const assuranceChart = useMemo(() => [
-    { name: 'Training expired', value: data.trainingExpired || 0, tone: (data.trainingExpired || 0) > 0 ? 'bad' : 'ok' },
-    { name: 'Training ≤45d', value: data.trainingExpiring || 0, tone: (data.trainingExpiring || 0) > 0 ? 'warn' : 'ok' },
-    { name: 'PPE reorder', value: data.ppeLow || 0, tone: (data.ppeLow || 0) > 0 ? 'warn' : 'ok' },
-    { name: 'Emergency equip.', value: data.emergencyDue || 0, tone: (data.emergencyDue || 0) > 0 ? 'bad' : 'ok' },
-  ], [data]);
-
-  const closureRate = dashboard?.kpis?.closureRate;
-  const generatedLabel = data.generatedAt
-    ? new Date(data.generatedAt).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })
-    : null;
-
-  if (loading) {
-    return (
-      <SheqShell icon={SummarizeIcon} title="SHEQ Reports">
-        <Grid container spacing={1.25}>{Array.from({ length: 8 }).map((_, i) => <Grid item xs={6} md={3} key={i}><Skeleton variant="rounded" height={72} sx={{ borderRadius: 2 }} /></Grid>)}</Grid>
-        <Skeleton variant="rounded" height={280} sx={{ mt: 2, borderRadius: 2 }} />
-      </SheqShell>
-    );
-  }
+  if (loading) return <SheqShell title="SHEQ Reports"><DeckShimmer /></SheqShell>;
 
   return (
     <SheqShell
-      icon={SummarizeIcon}
       title="SHEQ Reports"
+      subtitle={`Safety, health, environment and quality at a glance${generatedLabel ? ` · snapshot ${generatedLabel}` : ''}`}
+      status={<StatusPill label={redFlags ? `${redFlags} need action` : 'All clear'} tone={redFlags ? 'warning' : 'success'} pulse={!!redFlags} />}
+      refreshing={refreshing}
+      onRefresh={refresh}
+      refreshLabel="Refresh SHEQ reports"
       action={(
-        <Button variant="outlined" size="small" startIcon={<NotificationsActiveIcon />} onClick={reminders} sx={sheqActionBtnSx}>
-          Run Reminders
+        <Button variant="outlined" size="small" startIcon={<NotificationsActiveIcon />} onClick={reminders} sx={{ borderRadius: 999, textTransform: 'none', fontWeight: 700, height: 32 }}>
+          Run reminders
         </Button>
       )}
     >
-      {generatedLabel && (
-        <Stack direction="row" spacing={1} alignItems="center" sx={{ mb: 1.25 }}>
-          <Chip size="small" label={`Snapshot · ${generatedLabel}`} sx={{ fontWeight: 700, borderRadius: '4px', bgcolor: (t) => alpha(t.palette.text.primary, 0.06) }} />
-          {data.lostTimeMonth > 0 && <Chip size="small" color="error" label="Lost-time cases this month" sx={{ fontWeight: 700, borderRadius: '4px' }} />}
+      {/* Spotlight */}
+      <Glass sx={{ mb: 2, p: { xs: 2.25, md: 2.75 } }}>
+        <Stack direction={{ xs: 'column', md: 'row' }} spacing={3} alignItems={{ md: 'center' }}>
+          <Ring value={closureRate == null ? null : n(closureRate)} pending={closureRate == null} caption="no CAPA" />
+          <Box sx={{ flex: 1, minWidth: 0 }}>
+            <Eyebrow>Safety pulse · this month</Eyebrow>
+            <Typography sx={{ mt: 0.6, fontSize: d.fs(22), fontWeight: 700, letterSpacing: '-0.03em' }}>
+              {n(data.lostTimeMonth) ? `${data.lostTimeMonth} lost-time case${n(data.lostTimeMonth) === 1 ? '' : 's'} this month` : 'No lost-time cases this month'}
+            </Typography>
+            <Typography sx={{ mt: 0.6, mb: 1.75, fontSize: d.fs(13.5), color: 'text.secondary', maxWidth: 600 }}>
+              {n(data.incidentsMonth)} case{n(data.incidentsMonth) === 1 ? '' : 's'} reported · {closureRate == null ? 'no corrective actions raised yet' : `${closureRate}% of corrective actions closed`}{n(data.capaOverdue) ? ` · ${data.capaOverdue} overdue` : ''}.
+            </Typography>
+            <MixBar parts={severity.map((s) => ({ key: s.key, label: s.name, value: s.value, color: s.fill }))} empty="No cases recorded yet" />
+          </Box>
+          <Box sx={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 1.25, minWidth: { md: 250 } }}>
+            {[['Near misses', n(k.nearMiss)], ['Investigations', n(k.investigationsOpen)], ['Open CAPA', n(data.capaOpen)], ['Observations', n(controls.observations)]].map(([label, value]) => (
+              <Box key={label} sx={{ px: 1.4, py: 1.2, borderRadius: '16px', bgcolor: d.subtle }}>
+                <Typography sx={{ fontSize: d.fs(10.5), fontWeight: 700, letterSpacing: '0.08em', textTransform: 'uppercase', color: 'text.secondary' }} noWrap>{label}</Typography>
+                <Typography sx={{ mt: 0.35, fontSize: d.fs(19), fontWeight: 700, fontVariantNumeric: 'tabular-nums' }}>{value}</Typography>
+              </Box>
+            ))}
+          </Box>
         </Stack>
-      )}
+      </Glass>
 
-      <SheqSectionLabel>Lagging indicators · this month</SheqSectionLabel>
-      <Grid container spacing={1.25} sx={{ mb: 0.5 }}>
-        {laggingCards.map((c) => (
-          <Grid item xs={6} sm={4} md={3} key={c.label}>
-            <SheqMiniCard label={c.label} value={c.value} color={c.color} alert={c.alert} />
-          </Grid>
-        ))}
-      </Grid>
+      <SectionLabel>Lagging indicators · what already happened</SectionLabel>
+      <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr 1fr', md: 'repeat(4, minmax(0, 1fr))' }, gap: 1.5, mb: 2 }}>
+        {lagging.map((c, i) => <Kpi key={c.label} {...c} delay={i * 45} />)}
+      </Box>
 
-      <SheqSectionLabel>Leading controls</SheqSectionLabel>
-      <Grid container spacing={1.25} sx={{ mb: 0.5 }}>
-        {leadingCards.map((c) => (
-          <Grid item xs={6} sm={4} md={2} key={c.label}>
-            <SheqMiniCard label={c.label} value={c.value} color={c.color} alert={c.alert} />
-          </Grid>
-        ))}
-      </Grid>
+      <SectionLabel>Leading controls · what prevents the next one</SectionLabel>
+      <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr 1fr', md: 'repeat(3, minmax(0, 1fr))', xl: 'repeat(6, minmax(0, 1fr))' }, gap: 1.5, mb: 2 }}>
+        {leading.map((c, i) => <Kpi key={c.label} {...c} delay={200 + i * 45} />)}
+      </Box>
 
-      <Grid container spacing={1.5} sx={{ mt: 0.5 }}>
-        <Grid item xs={12} lg={8}>
-          <SheqChartPanel
-            title="Case trend · 6 months"
-            action={<Chip size="small" label={`${dashboard?.kpis?.nearMiss || 0} near misses total`} sx={{ fontWeight: 700, borderRadius: '4px', bgcolor: (t) => alpha(t.palette.warning.main, 0.12), color: 'warning.main' }} />}
-            height={260}
-          >
-            <ResponsiveContainer width="100%" height="100%">
-              <LineChart data={dashboard?.trend || []} margin={{ top: 8, right: 12, left: -8, bottom: 0 }}>
-                <CartesianGrid strokeDasharray="4 4" stroke={charts.gridStroke} vertical={false} />
-                <XAxis dataKey="month" tick={charts.tick} tickLine={false} axisLine={false} />
-                <YAxis allowDecimals={false} tick={charts.tick} tickLine={false} axisLine={false} width={32} />
-                <Tooltip contentStyle={charts.tooltipStyle} />
-                <Legend wrapperStyle={{ fontSize: 11, paddingTop: 4 }} />
-                <Line type="monotone" dataKey="incidents" stroke={charts.primary} strokeWidth={2.5} name="Cases" dot={{ r: 2.5, strokeWidth: 0, fill: charts.primary }} activeDot={{ r: 5 }} />
-                <Line type="monotone" dataKey="nearMisses" stroke={charts.warning} strokeWidth={2.5} name="Near misses" dot={{ r: 2.5, strokeWidth: 0, fill: charts.warning }} activeDot={{ r: 5 }} />
-              </LineChart>
-            </ResponsiveContainer>
-          </SheqChartPanel>
-        </Grid>
+      <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', lg: 'minmax(0, 2fr) minmax(0, 1fr)' }, gap: 1.75, mb: 1.75 }}>
+        <Panel title="Case trend" subtitle="Cases and near misses · last 6 months" delay={120}
+          action={<StatusPill label={`${n(k.nearMiss)} near misses`} tone="warning" />}>
+          <Box sx={{ height: 260 }}>
+            {trend.length ? (
+              <ResponsiveContainer width="100%" height="100%">
+                <AreaChart data={trend} margin={{ top: 8, right: 8, left: -14, bottom: 0 }}>
+                  <defs>
+                    <linearGradient id="sheqCases" x1="0" y1="0" x2="0" y2="1">
+                      <stop offset="0%" stopColor={charts.primary} stopOpacity={0.35} />
+                      <stop offset="100%" stopColor={charts.primary} stopOpacity={0} />
+                    </linearGradient>
+                    <linearGradient id="sheqNear" x1="0" y1="0" x2="0" y2="1">
+                      <stop offset="0%" stopColor={charts.warning} stopOpacity={0.3} />
+                      <stop offset="100%" stopColor={charts.warning} stopOpacity={0} />
+                    </linearGradient>
+                  </defs>
+                  <CartesianGrid strokeDasharray="3 6" stroke={charts.gridStroke} vertical={false} />
+                  <XAxis dataKey="month" tick={charts.tick} tickLine={false} axisLine={false} />
+                  <YAxis allowDecimals={false} tick={charts.tick} tickLine={false} axisLine={false} width={32} />
+                  <Tooltip content={<ChartTip />} cursor={{ stroke: alpha(charts.primary, 0.25), strokeWidth: 2 }} />
+                  <Area type="monotone" dataKey="incidents" name="Cases" stroke={charts.primary} strokeWidth={2.75} fill="url(#sheqCases)" dot={false} activeDot={{ r: 5, strokeWidth: 2, stroke: '#fff' }} animationDuration={1100} />
+                  <Area type="monotone" dataKey="nearMisses" name="Near misses" stroke={charts.warning} strokeWidth={2.75} fill="url(#sheqNear)" dot={false} activeDot={{ r: 5, strokeWidth: 2, stroke: '#fff' }} animationDuration={1300} />
+                </AreaChart>
+              </ResponsiveContainer>
+            ) : <Typography sx={{ py: 10, textAlign: 'center', color: 'text.secondary', fontWeight: 600 }}>No cases in the last 6 months</Typography>}
+          </Box>
+        </Panel>
 
-        <Grid item xs={12} lg={4}>
-          <SheqChartPanel title="CAPA closure rate" height={260}>
-            <Stack alignItems="center" sx={{ py: 0.5 }}>
-              {closureRate == null
-                ? <Typography color="text.secondary" sx={{ py: 5 }}>No CAPA actions yet</Typography>
-                : <HealthGauge value={closureRate} label={`${closureRate}% closed`} size={100} />}
-            </Stack>
-            <Stack spacing={0.65} sx={{ mt: 0.25 }}>
-              {[
-                ['Open CAPA', data.capaOpen || 0],
-                ['Overdue CAPA', data.capaOverdue || 0],
-                ['Open investigations', dashboard?.kpis?.investigationsOpen || 0],
-              ].map(([label, val]) => (
-                <Stack key={label} direction="row" justifyContent="space-between" sx={{ px: 1, py: 0.65, borderRadius: 1, bgcolor: (t) => alpha(t.palette.text.primary, 0.03) }}>
-                  <Typography variant="caption" color="text.secondary">{label}</Typography>
-                  <Typography variant="caption" fontWeight={800}>{val}</Typography>
-                </Stack>
-              ))}
-            </Stack>
-          </SheqChartPanel>
-        </Grid>
+        <Panel title="Severity" subtitle="All recorded cases" delay={160}>
+          <Box sx={{ position: 'relative', height: 190 }}>
+            {sevTotal ? (
+              <>
+                <ResponsiveContainer width="100%" height="100%">
+                  <PieChart>
+                    <Pie data={severity} dataKey="value" nameKey="name" innerRadius={58} outerRadius={84} paddingAngle={3} cornerRadius={8} stroke="none" animationDuration={1000}>
+                      {severity.map((s) => <Cell key={s.key} fill={s.fill} />)}
+                    </Pie>
+                    <Tooltip content={<ChartTip />} />
+                  </PieChart>
+                </ResponsiveContainer>
+                <Box sx={{ position: 'absolute', inset: 0, display: 'grid', placeItems: 'center', pointerEvents: 'none' }}>
+                  <Box sx={{ textAlign: 'center' }}>
+                    <Typography sx={{ fontSize: d.fs(26), fontWeight: 750, lineHeight: 1, fontVariantNumeric: 'tabular-nums' }}>{sevTotal}</Typography>
+                    <Typography sx={{ fontSize: d.fs(11), color: 'text.secondary' }}>cases</Typography>
+                  </Box>
+                </Box>
+              </>
+            ) : <Typography sx={{ py: 8, textAlign: 'center', color: 'text.secondary', fontWeight: 600 }}>No cases recorded</Typography>}
+          </Box>
+          <Stack spacing={0.6} sx={{ mt: 1 }}>
+            {severity.map((s) => (
+              <Stack key={s.key} direction="row" alignItems="center" spacing={1} sx={{ px: 1, py: 0.6, borderRadius: '10px', bgcolor: d.subtle }}>
+                <Box sx={{ width: 9, height: 9, borderRadius: '3px', bgcolor: s.fill }} />
+                <Typography sx={{ flex: 1, fontSize: d.fs(12.5) }}>{s.name}</Typography>
+                <Typography sx={{ fontSize: d.fs(12.5), fontWeight: 700 }}>{s.value}</Typography>
+                <Typography sx={{ fontSize: d.fs(11.5), color: 'text.secondary', width: 38, textAlign: 'right' }}>{Math.round((s.value / sevTotal) * 100)}%</Typography>
+              </Stack>
+            ))}
+          </Stack>
+        </Panel>
+      </Box>
 
-        <Grid item xs={12} md={6}>
-          <SheqChartPanel title="Lagging snapshot" height={240}>
-            <ResponsiveContainer width="100%" height="100%">
-              <BarChart data={laggingChart} margin={{ top: 8, right: 8, left: -8, bottom: 0 }}>
-                <CartesianGrid strokeDasharray="4 4" stroke={charts.gridStroke} vertical={false} />
-                <XAxis dataKey="name" tick={charts.tick} interval={0} tickLine={false} axisLine={false} />
-                <YAxis allowDecimals={false} tick={charts.tick} tickLine={false} axisLine={false} width={32} />
-                <Tooltip contentStyle={charts.tooltipStyle} cursor={{ fill: alpha(charts.barFill, 0.08) }} />
-                <Bar dataKey="value" fill={charts.primary} radius={[4, 4, 0, 0]} maxBarSize={40} />
-              </BarChart>
-            </ResponsiveContainer>
-          </SheqChartPanel>
-        </Grid>
+      <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', md: 'repeat(3, minmax(0, 1fr))' }, gap: 1.75, mb: 2 }}>
+        <Panel title="Cases by area" subtitle="Safety, health, environment, quality" delay={200}>
+          <BarList rows={areas} emptyText="No cases by area yet" />
+        </Panel>
+        <Panel title="Assurance alerts" subtitle="Training, PPE and emergency readiness" delay={240}>
+          <BarList rows={assurance} emptyText="Training, PPE and equipment are all in date" />
+        </Panel>
+        <Panel title="Corrective actions" subtitle="CAPA follow-through" delay={280}>
+          <Stack direction="row" spacing={2} alignItems="center" sx={{ mb: 1.75 }}>
+            <Ring value={closureRate == null ? null : n(closureRate)} pending={closureRate == null} size={84} caption="no CAPA" />
+            <Typography sx={{ fontSize: d.fs(13), color: 'text.secondary' }}>
+              {closureRate == null ? 'No corrective actions raised yet.' : `${closureRate}% of corrective actions are closed.`}
+            </Typography>
+          </Stack>
+          <BarList rows={[
+            { name: 'Open CAPA', value: n(data.capaOpen), color: d.navy },
+            { name: 'Overdue CAPA', value: n(data.capaOverdue), color: d.tone('error') },
+            { name: 'Open investigations', value: n(k.investigationsOpen), color: d.tone('warning') },
+          ]} emptyText="Nothing open" />
+        </Panel>
+      </Box>
 
-        <Grid item xs={12} md={6}>
-          <SheqChartPanel title="Leading controls snapshot" height={240}>
-            <ResponsiveContainer width="100%" height="100%">
-              <BarChart data={leadingChart} margin={{ top: 8, right: 8, left: -8, bottom: 0 }}>
-                <CartesianGrid strokeDasharray="4 4" stroke={charts.gridStroke} vertical={false} />
-                <XAxis dataKey="name" tick={charts.tick} interval={0} tickLine={false} axisLine={false} />
-                <YAxis allowDecimals={false} tick={charts.tick} tickLine={false} axisLine={false} width={32} />
-                <Tooltip contentStyle={charts.tooltipStyle} cursor={{ fill: alpha(charts.warning, 0.08) }} />
-                <Bar dataKey="value" fill={charts.warning} radius={[4, 4, 0, 0]} maxBarSize={40} />
-              </BarChart>
-            </ResponsiveContainer>
-          </SheqChartPanel>
-        </Grid>
-
-        <Grid item xs={12} md={6}>
-          <SheqChartPanel title="Cases by area" height={240}>
-            <ResponsiveContainer width="100%" height="100%">
-              <BarChart data={(dashboard?.byArea || []).map((x) => ({ area: pretty(x.area), count: x.count }))} margin={{ top: 8, right: 8, left: -8, bottom: 0 }}>
-                <CartesianGrid strokeDasharray="4 4" stroke={charts.gridStroke} vertical={false} />
-                <XAxis dataKey="area" tick={charts.tick} interval={0} tickLine={false} axisLine={false} />
-                <YAxis allowDecimals={false} tick={charts.tick} tickLine={false} axisLine={false} width={32} />
-                <Tooltip contentStyle={charts.tooltipStyle} cursor={{ fill: alpha(charts.barFill, 0.08) }} />
-                <Bar dataKey="count" fill={charts.barFill} radius={[4, 4, 0, 0]} maxBarSize={44} />
-              </BarChart>
-            </ResponsiveContainer>
-          </SheqChartPanel>
-        </Grid>
-
-        <Grid item xs={12} md={6}>
-          <SheqChartPanel title="Severity distribution" height={240}>
-            <ResponsiveContainer width="100%" height="100%">
-              <BarChart data={(dashboard?.bySeverity || []).map((x) => ({ severity: x.severity, count: x.count }))} margin={{ top: 8, right: 8, left: -8, bottom: 0 }}>
-                <CartesianGrid strokeDasharray="4 4" stroke={charts.gridStroke} vertical={false} />
-                <XAxis dataKey="severity" tick={charts.tick} tickLine={false} axisLine={false} />
-                <YAxis allowDecimals={false} tick={charts.tick} tickLine={false} axisLine={false} width={32} />
-                <Tooltip contentStyle={charts.tooltipStyle} />
-                <Bar dataKey="count" radius={[4, 4, 0, 0]} maxBarSize={44}>
-                  {(dashboard?.bySeverity || []).map((x) => <Cell key={x.severity} fill={SEV_COLOR[x.severity] || charts.gridStroke} />)}
-                </Bar>
-              </BarChart>
-            </ResponsiveContainer>
-          </SheqChartPanel>
-        </Grid>
-
-        <Grid item xs={12}>
-          <SheqChartPanel title="Assurance alerts" height={220}>
-            <ResponsiveContainer width="100%" height="100%">
-              <BarChart layout="vertical" data={assuranceChart} margin={{ top: 4, right: 16, left: 4, bottom: 0 }}>
-                <CartesianGrid strokeDasharray="4 4" stroke={charts.gridStroke} horizontal={false} />
-                <XAxis type="number" allowDecimals={false} tick={charts.tick} tickLine={false} axisLine={false} />
-                <YAxis type="category" dataKey="name" tick={charts.tick} width={108} tickLine={false} axisLine={false} />
-                <Tooltip contentStyle={charts.tooltipStyle} />
-                <Bar dataKey="value" radius={[0, 4, 4, 0]} maxBarSize={22}>
-                  {assuranceChart.map((entry) => <Cell key={entry.name} fill={ALERT_COLOR[entry.tone]} />)}
-                </Bar>
-              </BarChart>
-            </ResponsiveContainer>
-          </SheqChartPanel>
-        </Grid>
-      </Grid>
-
-      <SheqSectionLabel>Export branded reports</SheqSectionLabel>
-      <Card sx={{ overflow: 'hidden', borderRadius: 2 }}>
-        <CardContent sx={{ p: 1.5, '&:last-child': { pb: 1.5 } }}>
-          <Grid container spacing={1.25}>
-            <Grid item xs={12} md={6}>
-              <ExportPanel
-                title="Management Performance Report"
-                icon={SummarizeIcon}
-                kind="management"
-                onExport={download}
-                exporting={exporting}
-              />
-            </Grid>
-            <Grid item xs={12} md={6}>
-              <ExportPanel
-                title="Board / BRM Monthly Report"
-                icon={AssessmentIcon}
-                kind="board"
-                onExport={download}
-                exporting={exporting}
-              />
-            </Grid>
-          </Grid>
-          <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 1.25, px: 0.25 }}>
-            Exports use company branding (logo, colours, address). PDF for distribution, Word for editing, Excel for analysis.
-          </Typography>
-        </CardContent>
-      </Card>
+      <SectionLabel>Export branded reports</SectionLabel>
+      <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', md: '1fr 1fr' }, gap: 1.75 }}>
+        <ExportCard title="Management performance report" blurb="Monthly KPIs, cases, CAPA and controls" icon={SummarizeIcon} kind="management" onExport={download} exporting={exporting} delay={300} />
+        <ExportCard title="Board / BRM monthly report" blurb="Board-level summary with trends" icon={AssessmentIcon} kind="board" onExport={download} exporting={exporting} delay={340} />
+      </Box>
+      <Typography sx={{ mt: 1.25, px: 0.5, fontSize: d.fs(11.5), color: 'text.secondary' }}>
+        Exports use company branding (logo, colours, address). PDF for distribution, Word for editing, Excel for analysis.
+      </Typography>
     </SheqShell>
   );
 }

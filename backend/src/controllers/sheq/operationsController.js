@@ -6,6 +6,7 @@ import { canAccessCompany, accessibleCompanyIds, resolveWriteCompanyId } from '.
 import { notify } from '../../services/notification.service.js';
 import { logActivity } from '../../utils/activity.js';
 import { canTransition } from '../../services/sheq/report.service.js';
+import { assertCompanyUser, assertCompanyRecord, assertSiteDepartment } from '../../services/sheq/referenceValidation.service.js';
 
 async function loadReport(id, user) {
   const report = await prisma.serviceReport.findUnique({ where: { id } });
@@ -169,6 +170,12 @@ export const listInspectionSchedules = asyncHandler(async (req, res) => {
 export const createInspectionSchedule = asyncHandler(async (req, res) => {
   const companyId = await resolveWriteCompanyId(req.user, { bodyCompanyId: req.body.companyId, actingCompanyId: req.actingCompanyId, required: true });
   if (!req.body.name || !req.body.inspectionType || !req.body.nextDueAt) throw ApiError.badRequest('name, inspectionType and nextDueAt are required');
+  if (req.body.templateId) {
+    const template = await prisma.inspectionTemplate.findFirst({ where: { id: req.body.templateId, isActive: true, OR: [{ companyId }, { companyId: null }] }, select: { id: true } });
+    if (!template) throw ApiError.badRequest('Inspection template was not found in this company');
+  }
+  await assertSiteDepartment(companyId, { siteId: req.body.siteId });
+  await assertCompanyUser(req.body.responsibleId, companyId, 'Inspection owner');
   const row = await prisma.sheqInspectionSchedule.create({ data: {
     companyId, name: req.body.name, inspectionType: req.body.inspectionType, templateId: req.body.templateId || null,
     siteId: req.body.siteId || null, location: req.body.location || null, responsibleId: req.body.responsibleId || null,
@@ -210,7 +217,7 @@ export const listToolboxTalks = asyncHandler(async (req, res) => {
   const ids = await accessibleCompanyIds(req.user);
   const where = ids === 'ALL' ? {} : { companyId: { in: ids.length ? ids : ['__none__'] } };
   if (req.query.status) where.status = req.query.status;
-  const rows = await prisma.sheqToolboxTalk.findMany({ where, include: { _count: { select: { attendance: true } } }, orderBy: [{ scheduledFor: 'desc' }, { createdAt: 'desc' }], take: 300 });
+  const rows = await prisma.sheqToolboxTalk.findMany({ where, include: { _count: { select: { attendance: true } }, attendance: { select: { recognitionSentAt: true } } }, orderBy: [{ scheduledFor: 'desc' }, { createdAt: 'desc' }], take: 300 });
   res.json({ success: true, data: rows });
 });
 
@@ -224,12 +231,18 @@ export const getToolboxTalk = asyncHandler(async (req, res) => {
 export const createToolboxTalk = asyncHandler(async (req, res) => {
   const companyId = await resolveWriteCompanyId(req.user, { bodyCompanyId: req.body.companyId, actingCompanyId: req.actingCompanyId, required: true });
   if (!req.body.topic) throw ApiError.badRequest('topic is required');
+  await assertSiteDepartment(companyId, req.body);
+  const speakerUserIds = [...new Set(req.body.speakerUserIds || [])];
+  for (const userId of speakerUserIds) await assertCompanyUser(userId, companyId, 'Speaker');
+  await assertCompanyUser(req.body.conductedById || speakerUserIds[0] || req.user.id, companyId, 'Talk leader');
   const row = await prisma.sheqToolboxTalk.create({ data: {
     talkNumber: await nextTalkNumber(), companyId, topic: req.body.topic, category: req.body.category || null,
     siteId: req.body.siteId || null, location: req.body.location || null, departmentId: req.body.departmentId || null,
     scheduledFor: req.body.scheduledFor ? new Date(req.body.scheduledFor) : null, conductedAt: req.body.conductedAt ? new Date(req.body.conductedAt) : null,
-    conductedById: req.body.conductedById || req.user.id, status: req.body.status || 'PLANNED', summary: req.body.summary || null, createdById: req.user.id,
+    speakerName: req.body.speakerName || null,
+    speakerUserIds, conductedById: req.body.conductedById || speakerUserIds[0] || req.user.id, status: req.body.status || 'PLANNED', summary: req.body.summary || null, createdById: req.user.id,
   } });
+  await Promise.all(speakerUserIds.map((userId) => notify({ userId, type: 'SHEQ', title: 'You have been selected as a toolbox talk speaker', message: `You have been selected to speak at ${row.topic}${row.scheduledFor ? ` on ${new Date(row.scheduledFor).toLocaleString()}` : ''}.`, link: '/sheq/toolbox-talks' }).catch(() => null)));
   res.status(201).json({ success: true, data: row });
 });
 
@@ -241,6 +254,8 @@ export const addToolboxAttendance = asyncHandler(async (req, res) => {
   const created = [];
   for (const a of rows.slice(0, 500)) {
     if (!a.employeeId && !a.driverId && !a.attendeeName) continue;
+    await assertCompanyRecord(prisma.employee, a.employeeId, talk.companyId, 'Attendee');
+    await assertCompanyRecord(prisma.driverProfile, a.driverId, talk.companyId, 'Driver attendee');
     created.push(await prisma.sheqToolboxAttendance.create({ data: { toolboxTalkId: talk.id, employeeId: a.employeeId || null, driverId: a.driverId || null, attendeeName: a.attendeeName || null, confirmedAt: a.confirmedAt ? new Date(a.confirmedAt) : new Date(), signatureKey: a.signatureKey || null } }));
   }
   res.status(201).json({ success: true, data: created });
@@ -254,7 +269,36 @@ export const completeToolboxTalk = asyncHandler(async (req, res) => {
   res.json({ success: true, data: updated });
 });
 
-export default { takeCase, respondCase, escalateCase, listActions, listInspectionSchedules, createInspectionSchedule, runInspectionSchedules, listToolboxTalks, getToolboxTalk, createToolboxTalk, addToolboxAttendance, completeToolboxTalk };
+export const recognizeToolboxAttendees = asyncHandler(async (req, res) => {
+  const talk = await prisma.sheqToolboxTalk.findUnique({ where: { id: req.params.id } });
+  if (!talk) throw ApiError.notFound('Toolbox talk not found');
+  if (!(await canAccessCompany(req.user, talk.companyId))) throw ApiError.forbidden('No access to this company');
+  if (talk.status !== 'COMPLETED') throw ApiError.badRequest('Complete the toolbox talk before recognizing attendees');
+  const attendance = await prisma.sheqToolboxAttendance.findMany({ where: { toolboxTalkId: talk.id, recognitionSentAt: null } });
+  const employeeIds = [...new Set(attendance.map((a) => a.employeeId).filter(Boolean))];
+  const driverIds = [...new Set(attendance.map((a) => a.driverId).filter(Boolean))];
+  const drivers = driverIds.length ? await prisma.driverProfile.findMany({ where: { id: { in: driverIds }, companyId: talk.companyId }, select: { id: true, employeeId: true } }) : [];
+  const targetEmployeeIds = [...new Set([...employeeIds, ...drivers.map((d) => d.employeeId).filter(Boolean)])];
+  const employees = targetEmployeeIds.length ? await prisma.employee.findMany({ where: { id: { in: targetEmployeeIds }, companyId: talk.companyId }, select: { id: true, userId: true } }) : [];
+  const employeeUser = new Map(employees.map((e) => [e.id, e.userId]));
+  const driverEmployee = new Map(drivers.map((d) => [d.id, d.employeeId]));
+  const rowsByUser = new Map();
+  for (const attendee of attendance) {
+    const employeeId = attendee.employeeId || driverEmployee.get(attendee.driverId);
+    const userId = employeeId ? employeeUser.get(employeeId) : null;
+    if (userId) rowsByUser.set(userId, [...(rowsByUser.get(userId) || []), attendee.id]);
+  }
+  let sent = 0;
+  for (const [userId, attendanceIds] of rowsByUser) {
+    const notification = await notify({ userId, type: 'SHEQ', title: 'Thank you for taking part', message: `Thank you for attending ${talk.topic}. Your participation and commitment to safety are recognized.`, link: '/sheq/toolbox-talks' }).catch(() => null);
+    if (!notification) continue;
+    await prisma.sheqToolboxAttendance.updateMany({ where: { id: { in: attendanceIds }, recognitionSentAt: null }, data: { recognitionSentAt: new Date() } });
+    sent += 1;
+  }
+  res.json({ success: true, data: { notified: sent, skipped: attendance.length - [...rowsByUser.values()].flat().length } });
+});
+
+export default { takeCase, respondCase, escalateCase, listActions, listInspectionSchedules, createInspectionSchedule, runInspectionSchedules, listToolboxTalks, getToolboxTalk, createToolboxTalk, addToolboxAttendance, completeToolboxTalk, recognizeToolboxAttendees };
 
 // POST /sheq/reports/:id/dispatch-hold { hold, reason, includeTrailer, includeDriver }
 // SHEQ decides on any case whether its truck (and crew) may take new trips.

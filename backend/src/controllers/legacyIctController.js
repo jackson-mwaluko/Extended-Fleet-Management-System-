@@ -6,6 +6,7 @@ import { notify } from '../services/notification.service.js';
 import { ROLE_RANK } from '../middleware/rbac.js';
 import { ticketScopeWhere, resolveWriteCompanyId } from '../utils/companyScope.js';
 import { nextReportNumber, slaTargets } from '../services/sheq/report.service.js';
+import { assertCompanyUser, assertCompanyRecord } from '../services/sheq/referenceValidation.service.js';
 
 const ticketInclude = {
   requester: { select: { id: true, firstName: true, lastName: true, email: true } },
@@ -127,6 +128,8 @@ export const createTicket = asyncHandler(async (req, res) => {
     actingCompanyId: req.actingCompanyId,
     required: true,
   });
+  await assertCompanyUser(assigneeId, companyId, 'Assignee');
+  await assertCompanyRecord(prisma.asset, assetId, companyId, 'Linked asset');
   const normalizedPriority = ['LOW', 'MEDIUM', 'HIGH', 'CRITICAL'].includes(priority) ? priority : 'MEDIUM';
   const severity = { LOW: 'MINOR', MEDIUM: 'MODERATE', HIGH: 'SERIOUS', CRITICAL: 'CRITICAL' }[normalizedPriority];
   const { slaAckBy, slaResolveBy } = slaTargets(severity);

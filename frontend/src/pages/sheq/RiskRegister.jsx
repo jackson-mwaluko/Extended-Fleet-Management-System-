@@ -6,14 +6,21 @@ import {
 import { alpha, useTheme } from '@mui/material/styles';
 import AddIcon from '@mui/icons-material/AddOutlined';
 import DeleteOutlineIcon from '@mui/icons-material/DeleteOutline';
-import AutorenewIcon from '@mui/icons-material/AutorenewOutlined';
-import WarningAmberIcon from '@mui/icons-material/WarningAmberOutlined';
 import HealthAndSafetyIcon from '@mui/icons-material/HealthAndSafetyOutlined';
+import GppMaybeRoundedIcon from '@mui/icons-material/GppMaybeRounded';
+import LocalFireDepartmentRoundedIcon from '@mui/icons-material/LocalFireDepartmentRounded';
+import AssignmentRoundedIcon from '@mui/icons-material/AssignmentRounded';
+import ShieldRoundedIcon from '@mui/icons-material/ShieldRounded';
+import EventRoundedIcon from '@mui/icons-material/EventRounded';
+import PlaceRoundedIcon from '@mui/icons-material/PlaceRounded';
+import FormatListNumberedRoundedIcon from '@mui/icons-material/FormatListNumberedRounded';
+import TrendingDownRoundedIcon from '@mui/icons-material/TrendingDownRounded';
 import { api } from '../../api/client.js';
-import { EmptyState } from '../../components/common/ui.jsx';
 import { useToast } from '../../context/ToastContext.jsx';
 import { pretty } from '../fleet/_shared.js';
-import { SheqShell, SheqMiniCard, SheqQueueTabs, SheqDeskTable, sheqChipSx, sheqActionBtnSx, sheqDialogTitleSx } from './_ui.jsx';
+import { SheqShell, sheqChipSx, sheqDialogTitleSx } from './_ui.jsx';
+import { Glass, StatusPill, useDeck } from '../../components/dashboard/commandUi.jsx';
+import { EmptyQueue, Kpi, Pill, PillTabs, RecordCard, pillBtnSx } from './sheqDeck.jsx';
 
 const HAZARD_CATS = ['PHYSICAL', 'MECHANICAL', 'ELECTRICAL', 'CHEMICAL', 'BIOLOGICAL', 'ERGONOMIC', 'PSYCHOSOCIAL', 'FIRE', 'TRAFFIC', 'ENVIRONMENTAL', 'SECURITY', 'OPERATIONAL', 'QUALITY'];
 const RA_TYPES = ['GENERAL_WORKPLACE', 'JOB_SAFETY', 'VEHICLE_ROUTE', 'WORKSHOP', 'ENVIRONMENTAL', 'FIRE', 'CONTRACTOR', 'TASK_SPECIFIC', 'CHEMICAL'];
@@ -37,24 +44,25 @@ function RiskHeatMap({ cells }) {
   };
 
   return (
-    <Box sx={{ display: 'grid', gridTemplateColumns: '36px repeat(5, 1fr)', gap: 0, border: '1px solid', borderColor: 'divider', borderRadius: 1, overflow: 'hidden' }}>
-      <Box sx={{ bgcolor: 'action.hover' }} />
+    <Box sx={{ display: 'grid', gridTemplateColumns: '36px repeat(5, 1fr)', gap: 0.75 }}>
+      <Box />
       {[1, 2, 3, 4, 5].map((i) => (
-        <Box key={`h-${i}`} sx={{ py: 0.6, textAlign: 'center', fontSize: 10, fontWeight: 800, letterSpacing: '0.04em', color: 'text.secondary', bgcolor: 'action.hover', borderBottom: '1px solid', borderColor: 'divider' }}>
-          {i}
+        <Box key={`h-${i}`} sx={{ py: 0.4, textAlign: 'center', fontSize: 11, fontWeight: 800, color: 'text.secondary' }}>
+          I{i}
         </Box>
       ))}
       {[5, 4, 3, 2, 1].flatMap((l) => [
-        <Box key={`l-${l}`} sx={{ display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 10, fontWeight: 800, color: 'text.secondary', bgcolor: 'action.hover', borderRight: '1px solid', borderColor: 'divider' }}>L{l}</Box>,
+        <Box key={`l-${l}`} sx={{ display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 11, fontWeight: 800, color: 'text.secondary' }}>L{l}</Box>,
         ...[1, 2, 3, 4, 5].map((i) => {
           const c = map[`${l}:${i}`] || {};
           const count = c.count || 0;
           const residual = c.residualCount || 0;
           return (
-            <Box key={`${l}-${i}`} sx={{
-              minHeight: 44, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center',
-              bgcolor: cellBg(l, i), borderRight: '1px solid', borderBottom: '1px solid', borderColor: (t) => alpha(t.palette.divider, 0.6),
-              transition: 'background-color .15s',
+            <Box key={`${l}-${i}`} title={`Likelihood ${l} × Impact ${i} = ${l * i} (${rating(l * i).toLowerCase()}) · ${count} assessment(s)`} sx={{
+              minHeight: 52, borderRadius: '12px', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center',
+              bgcolor: cellBg(l, i), animation: 'deckFade .4s ease both', animationDelay: `${((5 - l) * 5 + i) * 18}ms`,
+              transition: 'transform .18s ease, box-shadow .18s ease', boxShadow: count ? `0 6px 16px -10px ${alpha(theme.palette.text.primary, 0.6)}` : 'none',
+              '&:hover': { transform: 'scale(1.06)' },
             }}>
               <Typography variant="body2" fontWeight={900} lineHeight={1} sx={{ fontVariantNumeric: 'tabular-nums', fontSize: count ? 14 : 12, opacity: count ? 1 : 0.45 }}>{count}</Typography>
               {residual > 0 && <Typography variant="caption" sx={{ fontSize: 9, fontWeight: 700, opacity: 0.85, lineHeight: 1.2 }}>R{residual}</Typography>}
@@ -67,6 +75,7 @@ function RiskHeatMap({ cells }) {
 }
 
 export default function RiskRegister() {
+  const d = useDeck();
   const { toast } = useToast();
   const [tab, setTab] = useState('heat');
   const [hazards, setHazards] = useState([]);
@@ -94,138 +103,167 @@ export default function RiskRegister() {
   const saveJsa = async () => { try { await api.post('/sheq/jsa', { ...jf, steps: jf.steps }, { _silent: true }); toast.success('JSA created'); setDialog(null); setJf({ title: '', taskDescription: '', location: '', ppeRequired: 'Safety boots, Reflective vest', permitsRequired: '', emergencyControls: '', validTo: '', steps: [blankStep()] }); load(); } catch (e) { toast.error(e.response?.data?.message || 'Could not create JSA'); } };
   const moveJsa = async (id, status) => { try { await api.patch(`/sheq/jsa/${id}/transition`, { status }, { _silent: true }); toast.success(`JSA → ${pretty(status)}`); load(); } catch (e) { toast.error(e.response?.data?.message || 'Could not update JSA'); } };
 
-  const tabs = [
-    { key: 'heat', label: 'Heat Map' },
-    { key: 'hazards', label: 'Hazards', count: hazards.length },
-    { key: 'assessments', label: 'Assessments', count: assessments.length },
-    { key: 'jsa', label: 'JSA / HIRA', count: jsa.length },
-  ];
-
-  const headerAction = tab === 'hazards' ? (
-    <Button size="small" variant="contained" disableElevation startIcon={<AddIcon />} onClick={() => setDialog('hazard')}>Add</Button>
-  ) : tab === 'assessments' ? (
-    <Button size="small" variant="contained" disableElevation startIcon={<AddIcon />} onClick={() => setDialog('ra')}>New</Button>
-  ) : tab === 'jsa' ? (
-    <Button size="small" variant="contained" disableElevation startIcon={<AddIcon />} onClick={() => setDialog('jsa')}>New JSA</Button>
-  ) : (
-    <Button size="small" variant="outlined" startIcon={<AutorenewIcon />} onClick={load}>Refresh</Button>
-  );
+  const t = heat.totals || {};
+  const tone = (r) => d.tone({ LOW: 'success', MEDIUM: 'info', HIGH: 'warning', EXTREME: 'error' }[r] || 'info');
+  const highOrWorse = (t.high || 0) + (t.extreme || 0);
+  const jsaActive = jsa.filter((x) => x.status === 'ACTIVE').length;
+  const jsaWaiting = jsa.filter((x) => ['DRAFT', 'UNDER_REVIEW'].includes(x.status)).length;
+  const addButton = {
+    hazards: { label: 'Add hazard', open: 'hazard' },
+    assessments: { label: 'New assessment', open: 'ra' },
+    jsa: { label: 'New JSA', open: 'jsa' },
+  }[tab];
 
   return (
-    <SheqShell icon={HealthAndSafetyIcon} title="Hazards & Risk" action={headerAction}>
-      <Grid container spacing={1.25} sx={{ mb: 1.5 }}>
-        <Grid item xs={6} md={3}><SheqMiniCard label="Assessments" value={heat.totals?.assessments || 0} icon={HealthAndSafetyIcon} color="primary" /></Grid>
-        <Grid item xs={6} md={3}><SheqMiniCard label="High" value={heat.totals?.high || 0} icon={WarningAmberIcon} color="warning" alert={!!heat.totals?.high} /></Grid>
-        <Grid item xs={6} md={3}><SheqMiniCard label="Extreme" value={heat.totals?.extreme || 0} icon={WarningAmberIcon} color="error" alert={!!heat.totals?.extreme} /></Grid>
-        <Grid item xs={6} md={3}><SheqMiniCard label="JSA / HIRA" value={jsa.length} icon={HealthAndSafetyIcon} color="secondary" /></Grid>
-      </Grid>
+    <SheqShell
+      title="Hazards & risk"
+      subtitle={`${hazards.length} hazards · ${t.assessments || 0} risk assessments · ${jsa.length} job safety analyses${highOrWorse ? ` · ${highOrWorse} high or extreme` : ''}`}
+      status={<StatusPill label={t.extreme ? `${t.extreme} extreme` : t.high ? `${t.high} high` : 'Under control'} tone={t.extreme ? 'error' : t.high ? 'warning' : 'success'} pulse={!!highOrWorse} />}
+      refreshing={false}
+      onRefresh={load}
+      refreshLabel="Refresh hazards and risk"
+      action={addButton
+        ? <Button size="small" variant="contained" disableElevation startIcon={<AddIcon />} onClick={() => setDialog(addButton.open)} sx={{ ...pillBtnSx, px: 2 }}>{addButton.label}</Button>
+        : <Button size="small" variant="contained" disableElevation startIcon={<AddIcon />} onClick={() => setDialog('ra')} sx={{ ...pillBtnSx, px: 2 }}>New assessment</Button>}
+    >
+      <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr 1fr', md: 'repeat(4, minmax(0, 1fr))' }, gap: 1.5, mb: 2 }}>
+        <Kpi delay={0} icon={AssignmentRoundedIcon} tone="info" label="Risk assessments" value={t.assessments || 0} hint="Active assessments" selected={tab === 'assessments'} onClick={() => setTab('assessments')} />
+        <Kpi delay={45} icon={GppMaybeRoundedIcon} tone={t.high ? 'warning' : 'success'} label="High risk" value={t.high || 0} hint="Score 10–16 · needs controls" selected={false} onClick={() => setTab('heat')} />
+        <Kpi delay={90} icon={LocalFireDepartmentRoundedIcon} tone={t.extreme ? 'error' : 'success'} label="Extreme risk" value={t.extreme || 0} hint="Score 17–25 · stop and act" selected={false} onClick={() => setTab('heat')} />
+        <Kpi delay={135} icon={ShieldRoundedIcon} tone={jsaWaiting ? 'warning' : 'info'} label="Job safety analyses" value={jsa.length} hint={`${jsaActive} active · ${jsaWaiting} waiting approval`} selected={tab === 'jsa'} onClick={() => setTab('jsa')} />
+      </Box>
 
-      <Card sx={{ overflow: 'hidden', borderRadius: 2 }}>
-        <SheqQueueTabs tabs={tabs} value={tab} onChange={setTab} />
+      <Glass>
+        <Box sx={{ px: { xs: 1.5, sm: 2 }, pt: 1.75, pb: 1.25 }}>
+          <PillTabs value={tab} onChange={setTab} tabs={[
+            { key: 'heat', label: 'Heat map' },
+            { key: 'hazards', label: 'Hazards', count: hazards.length },
+            { key: 'assessments', label: 'Assessments', count: assessments.length },
+            { key: 'jsa', label: 'JSA / HIRA', count: jsa.length, hot: jsaWaiting > 0 },
+          ]} />
+        </Box>
 
         {tab === 'heat' && (
-          <Box sx={{ p: 2 }}>
-            <Grid container spacing={2}>
-              <Grid item xs={12} lg={7}>
-                <Typography variant="caption" fontWeight={800} color="text.secondary" letterSpacing="0.05em" sx={{ display: 'block', mb: 1, textTransform: 'uppercase' }}>5×5 matrix · impact →</Typography>
+          <Box sx={{ p: { xs: 1.5, sm: 2.25 }, pt: 0.5 }}>
+            <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', lg: 'minmax(0, 1.25fr) minmax(0, 1fr)' }, gap: 2.5 }}>
+              <Box>
+                <Typography sx={{ fontSize: d.fs(14), fontWeight: 700 }}>Risk heat map</Typography>
+                <Typography sx={{ fontSize: d.fs(12), color: 'text.secondary', mb: 1.25 }}>Likelihood (L, up) × impact (I, across). Number = assessments in that cell, R = after controls.</Typography>
                 <RiskHeatMap cells={heat.cells} />
-              </Grid>
-              <Grid item xs={12} lg={5}>
-                <Typography variant="caption" fontWeight={800} color="text.secondary" letterSpacing="0.05em" sx={{ display: 'block', mb: 1, textTransform: 'uppercase' }}>Top risks</Typography>
-                <Stack spacing={0.75}>
-                  {(heat.topRisks || []).slice(0, 8).map((x) => (
-                    <Box key={x.id} sx={{ px: 1.25, py: 0.85, border: '1px solid', borderColor: 'divider', borderRadius: 1, display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 1 }}>
-                      <Box sx={{ minWidth: 0 }}>
-                        <Typography variant="body2" fontWeight={700} noWrap sx={{ fontSize: 13 }}>{x.title}</Typography>
-                        <Typography variant="caption" color="text.secondary">{x.assessmentNumber}</Typography>
-                      </Box>
-                      <Chip size="small" label={`${x.effectiveScore} · ${x.effectiveRating}`} sx={sheqChipSx(ratingColor(x.effectiveRating))} />
-                    </Box>
+                <Stack direction="row" spacing={1.5} sx={{ mt: 1.25 }} flexWrap="wrap" useFlexGap>
+                  {[['LOW', '1–4'], ['MEDIUM', '5–9'], ['HIGH', '10–16'], ['EXTREME', '17–25']].map(([r, range]) => (
+                    <Stack key={r} direction="row" spacing={0.6} alignItems="center">
+                      <Box sx={{ width: 10, height: 10, borderRadius: '3px', bgcolor: tone(r) }} />
+                      <Typography sx={{ fontSize: d.fs(11.5), color: 'text.secondary' }}>{pretty(r)} <b>{range}</b></Typography>
+                    </Stack>
                   ))}
-                  {!(heat.topRisks || []).length && <Typography variant="body2" color="text.secondary" sx={{ py: 2, textAlign: 'center' }}>No active risks</Typography>}
                 </Stack>
-              </Grid>
-              {(heat.highJsaSteps || []).length > 0 && (
-                <Grid item xs={12}>
-                  <Alert severity="warning" sx={{ borderRadius: 1 }}><b>{heat.highJsaSteps.length} JSA steps</b> remain High/Extreme.</Alert>
-                </Grid>
-              )}
-            </Grid>
+              </Box>
+              <Box>
+                <Typography sx={{ fontSize: d.fs(14), fontWeight: 700 }}>Top risks</Typography>
+                <Typography sx={{ fontSize: d.fs(12), color: 'text.secondary', mb: 1.25 }}>Highest current score first</Typography>
+                <Stack spacing={0.8}>
+                  {(heat.topRisks || []).slice(0, 8).map((x, i) => (
+                    <Stack key={x.id} direction="row" spacing={1.25} alignItems="center" sx={{ p: 1.1, borderRadius: '14px', bgcolor: d.subtle, animation: 'deckFade .4s ease both', animationDelay: `${i * 40}ms` }}>
+                      <Box sx={{ width: 40, height: 40, borderRadius: '12px', display: 'grid', placeItems: 'center', fontWeight: 800, color: '#fff', bgcolor: tone(x.effectiveRating), flexShrink: 0 }}>{x.effectiveScore}</Box>
+                      <Box sx={{ minWidth: 0, flex: 1 }}>
+                        <Typography sx={{ fontSize: d.fs(13), fontWeight: 700 }} noWrap>{x.title}</Typography>
+                        <Typography sx={{ fontSize: d.fs(11.5), color: 'text.secondary' }}>{x.assessmentNumber} · {pretty(x.effectiveRating)}</Typography>
+                      </Box>
+                    </Stack>
+                  ))}
+                  {!(heat.topRisks || []).length && <EmptyQueue icon={ShieldRoundedIcon} title="No active risks" text="Risks appear here once assessments are recorded." />}
+                </Stack>
+              </Box>
+            </Box>
+            {(heat.highJsaSteps || []).length > 0 && (
+              <Alert severity="warning" sx={{ mt: 2, borderRadius: '14px' }}><b>{heat.highJsaSteps.length} JSA steps</b> are still high or extreme after controls.</Alert>
+            )}
           </Box>
         )}
 
-        {tab === 'hazards' && (
-          !hazards.length ? <Box sx={{ p: 3 }}><EmptyState title="No hazards" subtitle="" /></Box> : (
-            <SheqDeskTable
-              headers={['Hazard', 'Category', 'Controls', 'Review']}
-              columnWidths={['30%', '18%', '34%', '18%']}
-              rows={hazards}
-              maxHeight={520}
-              renderRow={(x) => [
-                <Box sx={{ minWidth: 0 }}><Typography variant="body2" fontWeight={800} sx={{ fontSize: 13 }}>{x.name}</Typography><Typography variant="caption" color="text.secondary" noWrap display="block">{x.description}</Typography></Box>,
-                <Chip size="small" label={pretty(x.category)} sx={sheqChipSx('default')} />,
-                <Typography variant="caption" noWrap display="block">{x.existingControls || '—'}</Typography>,
-                <Typography variant="caption">{x.nextReviewAt ? new Date(x.nextReviewAt).toLocaleDateString() : '—'}</Typography>,
-              ]}
-            />
-          )
-        )}
+        {tab !== 'heat' && (
+          <Stack spacing={1.1} sx={{ p: { xs: 1.25, sm: 1.75 }, pt: 0.5 }}>
+            {tab === 'hazards' && (hazards.length ? hazards.map((x, i) => (
+              <RecordCard key={x.id} index={i} accent={d.tone('warning')}
+                meta={<Pill color={d.tone('secondary')}>{pretty(x.category)}</Pill>}
+                title={x.name}
+                body={x.description}
+                pills={(
+                  <>
+                    {x.existingControls && <Pill color={d.tone('success')} icon={ShieldRoundedIcon}>Controls: {x.existingControls.length > 70 ? `${x.existingControls.slice(0, 70)}…` : x.existingControls}</Pill>}
+                    {x.nextReviewAt && <Pill color={new Date(x.nextReviewAt) < new Date() ? d.tone('error') : d.t.palette.text.secondary} icon={EventRoundedIcon}>Review {new Date(x.nextReviewAt).toLocaleDateString()}</Pill>}
+                  </>
+                )} />
+            )) : <EmptyQueue icon={GppMaybeRoundedIcon} title="No hazards recorded" text="List the hazards in your workplace and the controls in place." />)}
 
-        {tab === 'assessments' && (
-          !assessments.length ? <Box sx={{ p: 3 }}><EmptyState title="No assessments" subtitle="" /></Box> : (
-            <SheqDeskTable
-              headers={['Assessment', 'Type', 'Initial', 'Residual', 'Target']}
-              columnWidths={['24%', '16%', '14%', '14%', '12%']}
-              rows={assessments}
-              maxHeight={520}
-              renderRow={(x) => [
-                <Box sx={{ minWidth: 0 }}><Typography variant="body2" fontWeight={800} sx={{ fontSize: 13 }}>{x.assessmentNumber}</Typography><Typography variant="caption" color="text.secondary" noWrap display="block">{x.title}</Typography></Box>,
-                <Typography variant="caption">{pretty(x.type)}</Typography>,
-                <Chip size="small" label={`${x.initialScore} · ${x.initialRating}`} sx={sheqChipSx(ratingColor(x.initialRating))} />,
-                x.residualScore != null ? <Chip size="small" label={`${x.residualScore} · ${x.residualRating}`} sx={sheqChipSx(ratingColor(x.residualRating))} /> : '—',
-                <Typography variant="caption">{x.targetDate ? new Date(x.targetDate).toLocaleDateString() : '—'}</Typography>,
-              ]}
-            />
-          )
-        )}
+            {tab === 'assessments' && (assessments.length ? assessments.map((x, i) => {
+              const eff = x.residualRating || x.initialRating;
+              return (
+                <RecordCard key={x.id} index={i} accent={tone(eff)}
+                  meta={(
+                    <>
+                      <Typography sx={{ fontSize: d.fs(12.5), fontWeight: 800, color: d.navy }}>{x.assessmentNumber}</Typography>
+                      <Pill color={d.tone('secondary')}>{pretty(x.type)}</Pill>
+                    </>
+                  )}
+                  title={x.title}
+                  pills={(
+                    <>
+                      <Pill color={tone(x.initialRating)}>Before controls {x.initialScore} · {pretty(x.initialRating)}</Pill>
+                      {x.residualScore != null && <Pill color={tone(x.residualRating)} icon={TrendingDownRoundedIcon}>After controls {x.residualScore} · {pretty(x.residualRating)}</Pill>}
+                      {x.targetDate && <Pill color={d.t.palette.text.secondary} icon={EventRoundedIcon}>Target {new Date(x.targetDate).toLocaleDateString()}</Pill>}
+                    </>
+                  )} />
+              );
+            }) : <EmptyQueue icon={AssignmentRoundedIcon} title="No risk assessments yet" text="Score likelihood × impact, then record the controls that bring it down." />)}
 
-        {tab === 'jsa' && (
-          !jsa.length ? <Box sx={{ p: 3 }}><EmptyState title="No JSA records" subtitle="" /></Box> : (
-            <SheqDeskTable
-              headers={['JSA', 'Task', 'Risk', 'Steps', 'Status', 'Actions']}
-              columnWidths={['12%', '24%', '12%', '8%', '12%', '22%']}
-              rows={jsa}
-              maxHeight={520}
-              renderRow={(x) => [
-                <Box sx={{ minWidth: 0 }}><Typography variant="body2" fontWeight={800} sx={{ fontSize: 13 }}>{x.jsaNumber}</Typography><Typography variant="caption" color="text.secondary" noWrap display="block">{x.title}</Typography></Box>,
-                <Box sx={{ minWidth: 0 }}><Typography variant="caption" noWrap display="block">{x.taskDescription}</Typography><Typography variant="caption" color="text.secondary">{x.location || '—'}</Typography></Box>,
-                <Chip size="small" label={`${x.overallResidualScore ?? x.overallInitialScore ?? '—'}`} sx={sheqChipSx(ratingColor(x.overallResidualRating || x.overallInitialRating))} />,
-                <Typography variant="body2" fontWeight={700}>{x.steps?.length || 0}</Typography>,
-                <Chip size="small" label={pretty(x.status)} sx={sheqChipSx(x.status === 'ACTIVE' ? 'success' : x.status === 'EXPIRED' ? 'error' : 'default')} />,
-                <Stack direction="row" spacing={0.35} justifyContent="flex-end" flexWrap="wrap" useFlexGap>
-                  {x.status === 'DRAFT' && <Button size="small" variant="outlined" onClick={() => moveJsa(x.id, 'UNDER_REVIEW')} sx={sheqActionBtnSx}>Submit</Button>}
-                  {x.status === 'UNDER_REVIEW' && <Button size="small" variant="contained" disableElevation onClick={() => moveJsa(x.id, 'APPROVED')} sx={sheqActionBtnSx}>Approve</Button>}
-                  {x.status === 'APPROVED' && <Button size="small" variant="contained" disableElevation color="success" onClick={() => moveJsa(x.id, 'ACTIVE')} sx={sheqActionBtnSx}>Activate</Button>}
-                </Stack>,
-              ]}
-            />
-          )
+            {tab === 'jsa' && (jsa.length ? jsa.map((x, i) => {
+              const r = x.overallResidualRating || x.overallInitialRating;
+              const score = x.overallResidualScore ?? x.overallInitialScore;
+              return (
+                <RecordCard key={x.id} index={i} accent={tone(r)}
+                  meta={(
+                    <>
+                      <Typography sx={{ fontSize: d.fs(12.5), fontWeight: 800, color: d.navy }}>{x.jsaNumber}</Typography>
+                      <Pill color={x.status === 'ACTIVE' ? d.tone('success') : x.status === 'EXPIRED' ? d.tone('error') : d.tone('warning')}>{pretty(x.status)}</Pill>
+                      {score != null && <Pill color={tone(r)}>Risk {score} · {pretty(r)}</Pill>}
+                    </>
+                  )}
+                  title={x.title}
+                  body={x.taskDescription}
+                  pills={(
+                    <>
+                      {x.location && <Pill color={d.t.palette.text.secondary} icon={PlaceRoundedIcon}>{x.location}</Pill>}
+                      <Pill color={d.t.palette.text.secondary} icon={FormatListNumberedRoundedIcon}>{x.steps?.length || 0} steps</Pill>
+                    </>
+                  )}
+                  actions={(
+                    <>
+                      {x.status === 'DRAFT' && <Button size="small" variant="contained" disableElevation onClick={() => moveJsa(x.id, 'UNDER_REVIEW')} sx={pillBtnSx}>Submit for review</Button>}
+                      {x.status === 'UNDER_REVIEW' && <Button size="small" variant="contained" disableElevation onClick={() => moveJsa(x.id, 'APPROVED')} sx={pillBtnSx}>Approve</Button>}
+                      {x.status === 'APPROVED' && <Button size="small" variant="contained" disableElevation color="success" onClick={() => moveJsa(x.id, 'ACTIVE')} sx={pillBtnSx}>Activate</Button>}
+                    </>
+                  )} />
+              );
+            }) : <EmptyQueue icon={ShieldRoundedIcon} title="No job safety analyses yet" text="Break a task into steps, list each hazard and its controls before work starts." />)}
+          </Stack>
         )}
-      </Card>
+      </Glass>
 
-      <Dialog open={dialog === 'hazard'} onClose={() => setDialog(null)} fullWidth maxWidth="sm" PaperProps={{ sx: { borderRadius: 2 } }}>
+      <Dialog open={dialog === 'hazard'} onClose={() => setDialog(null)} fullWidth maxWidth="sm" PaperProps={{ sx: { borderRadius: '22px' } }}>
         <DialogTitle sx={sheqDialogTitleSx}>Add hazard</DialogTitle>
         <DialogContent dividers><Stack spacing={2} sx={{ pt: 0.5 }}><TextField size="small" label="Name" value={h.name} onChange={(e) => setH({ ...h, name: e.target.value })} /><TextField select size="small" label="Category" value={h.category} onChange={(e) => setH({ ...h, category: e.target.value })}>{HAZARD_CATS.map((c) => <MenuItem key={c} value={c}>{pretty(c)}</MenuItem>)}</TextField><TextField size="small" multiline minRows={2} label="Description" value={h.description} onChange={(e) => setH({ ...h, description: e.target.value })} /><TextField size="small" multiline minRows={2} label="Existing controls" value={h.existingControls} onChange={(e) => setH({ ...h, existingControls: e.target.value })} /></Stack></DialogContent>
         <DialogActions sx={{ px: 2, py: 1 }}><Button onClick={() => setDialog(null)}>Cancel</Button><Button variant="contained" disableElevation onClick={saveHazard}>Save</Button></DialogActions>
       </Dialog>
 
-      <Dialog open={dialog === 'ra'} onClose={() => setDialog(null)} fullWidth maxWidth="sm" PaperProps={{ sx: { borderRadius: 2 } }}>
+      <Dialog open={dialog === 'ra'} onClose={() => setDialog(null)} fullWidth maxWidth="sm" PaperProps={{ sx: { borderRadius: '22px' } }}>
         <DialogTitle sx={sheqDialogTitleSx}>New assessment</DialogTitle>
         <DialogContent dividers><Stack spacing={2} sx={{ pt: 0.5 }}><TextField size="small" label="Title" value={ra.title} onChange={(e) => setRa({ ...ra, title: e.target.value })} /><TextField select size="small" label="Type" value={ra.type} onChange={(e) => setRa({ ...ra, type: e.target.value })}>{RA_TYPES.map((c) => <MenuItem key={c} value={c}>{pretty(c)}</MenuItem>)}</TextField><TextField size="small" label="Who may be harmed" value={ra.whoMayBeHarmed} onChange={(e) => setRa({ ...ra, whoMayBeHarmed: e.target.value })} /><Grid container spacing={1}><Grid item xs={6}><TextField fullWidth size="small" type="number" label="Likelihood 1–5" value={ra.likelihood} onChange={(e) => setRa({ ...ra, likelihood: Number(e.target.value) })} /></Grid><Grid item xs={6}><TextField fullWidth size="small" type="number" label="Impact 1–5" value={ra.impact} onChange={(e) => setRa({ ...ra, impact: Number(e.target.value) })} /></Grid></Grid><Alert severity={ratingColor(ra.likelihood * ra.impact) === 'error' ? 'error' : 'info'} sx={{ borderRadius: 1 }}>Initial: <b>{ra.likelihood * ra.impact} · {rating(ra.likelihood * ra.impact)}</b></Alert><TextField size="small" multiline minRows={2} label="Existing controls" value={ra.existingControls} onChange={(e) => setRa({ ...ra, existingControls: e.target.value })} /><TextField size="small" multiline minRows={2} label="Additional controls" value={ra.additionalControls} onChange={(e) => setRa({ ...ra, additionalControls: e.target.value })} /><Grid container spacing={1}><Grid item xs={6}><TextField fullWidth size="small" type="number" label="Residual L" value={ra.residualLikelihood} onChange={(e) => setRa({ ...ra, residualLikelihood: Number(e.target.value) })} /></Grid><Grid item xs={6}><TextField fullWidth size="small" type="number" label="Residual I" value={ra.residualImpact} onChange={(e) => setRa({ ...ra, residualImpact: Number(e.target.value) })} /></Grid></Grid></Stack></DialogContent>
         <DialogActions sx={{ px: 2, py: 1 }}><Button onClick={() => setDialog(null)}>Cancel</Button><Button variant="contained" disableElevation onClick={saveRa}>Save</Button></DialogActions>
       </Dialog>
 
-      <Dialog open={dialog === 'jsa'} onClose={() => setDialog(null)} fullWidth maxWidth="lg" PaperProps={{ sx: { borderRadius: 2 } }}>
+      <Dialog open={dialog === 'jsa'} onClose={() => setDialog(null)} fullWidth maxWidth="lg" PaperProps={{ sx: { borderRadius: '22px' } }}>
         <DialogTitle sx={sheqDialogTitleSx}>New JSA / HIRA</DialogTitle>
         <DialogContent dividers>
           <Stack spacing={2} sx={{ pt: 0.5 }}>

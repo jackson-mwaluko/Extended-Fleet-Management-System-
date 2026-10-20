@@ -162,8 +162,8 @@ async function releaseHold(db, report, { reason, actorId, manual = false }) {
 /**
  * Bring a case's hold in line with its status: auto-hold accident, breakdown
  * and serious cases while open, release any hold once the case is resolved,
- * closed, rejected, cancelled or transferred. Never throws — a hold problem
- * must not block saving the case itself.
+ * closed, rejected, cancelled or transferred. Persistence errors propagate
+ * so safety-critical callers cannot silently skip a required hold.
  */
 export async function syncDispatchHold(reportId, actorId = null, db = prisma) {
   try {
@@ -179,7 +179,7 @@ export async function syncDispatchHold(reportId, actorId = null, db = prisma) {
     return report;
   } catch (err) {
     console.error('[sheq] dispatch hold sync failed', reportId, err?.message);
-    return null;
+    throw err;
   }
 }
 
@@ -247,15 +247,11 @@ export async function activeHoldsFor({ vehicleId, trailerId, driverId }, db = pr
     driverId && { heldDriverId: driverId },
   ].filter(Boolean);
   if (!or.length) return [];
-  try {
-    return await db.serviceReport.findMany({
+  return db.serviceReport.findMany({
       where: { dispatchHold: true, OR: or },
       orderBy: { dispatchHoldAt: 'desc' },
       select: { id: true, reportNumber: true, categoryLabel: true, severity: true, status: true, dispatchHoldMode: true, dispatchHoldReason: true, dispatchHoldAt: true, heldVehicleId: true, heldTrailerId: true, heldDriverId: true },
     });
-  } catch {
-    return []; // hold lookup must never break allocation screens
-  }
 }
 
 /** Refuse a new allocation while SHEQ holds the truck, trailer or driver. */

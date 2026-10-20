@@ -136,14 +136,13 @@ preferencesRouter.post('/fx-rates', currencyPreference.createFxRate);
 router.use('/preferences', preferencesRouter);
 
 // SHEQ / unified reporting. Any authenticated user may report (company-scoped);
-// management actions require elevated roles until fine-grained SHEQ RBAC lands.
+// management actions use SHEQ/line-management roles; operational read access
+// remains separately available to Fleet and Finance roles where required.
 const sheqRouter = Router();
 sheqRouter.use(authenticate, requireSubscribedModule(sheqApiModule), executiveModuleAccess('sheq'));
-const sheqManage = authorize('SUPER_ADMIN', 'SHEQ_MANAGER', 'SHEQ_OFFICER', 'DEPARTMENT_MANAGER', 'GENERAL_MANAGER', 'TRANSPORT_MANAGER', 'OPERATIONS_MANAGER', 'GCEO', 'ICT_ADMIN', 'ICT_TECHNICIAN', 'HR_MANAGER', 'GCFO');
+const sheqManage = authorize('SUPER_ADMIN', 'SHEQ_MANAGER', 'SHEQ_OFFICER', 'DEPARTMENT_MANAGER', 'GENERAL_MANAGER', 'GCEO');
 // Dedicated V15 operational views contain incident/driver/Fleet safety data and
-// intentionally exclude unrelated ICT/HR/Finance support roles. sheqManage is
-// kept on the legacy unified issue endpoints because those routes also serve
-// non-SHEQ queues.
+// intentionally exclude unrelated ICT/HR/Finance support roles.
 const sheqOpsAccess = authorize('SUPER_ADMIN', 'SHEQ_MANAGER', 'SHEQ_OFFICER', 'DEPARTMENT_MANAGER', 'GENERAL_MANAGER', 'TRANSPORT_MANAGER', 'OPERATIONS_MANAGER', 'GCEO', 'GCFO');
 const sheqLead = authorize('SUPER_ADMIN', 'SHEQ_MANAGER', 'DEPARTMENT_MANAGER', 'GENERAL_MANAGER', 'GCEO');
 sheqRouter.get('/dashboard', sheqOpsAccess, sheqDash.dashboard);
@@ -166,7 +165,7 @@ sheqRouter.post('/reports/:id/escalate', sheqOpsAccess, sheqOps.escalateCase);
 sheqRouter.post('/reports/:id/dispatch-hold', authorize('SUPER_ADMIN', 'SHEQ_MANAGER', 'SHEQ_OFFICER', 'GENERAL_MANAGER', 'GCEO'), sheqOps.setCaseDispatchHold);
 sheqRouter.get('/reports/:id/context', sheqOpsAccess, sheqFleetSafety.caseContext);
 // Phase 2 — investigation, root cause, CAPA (management-gated).
-sheqRouter.get('/reports/:id/case', sheqCase.getCase);
+sheqRouter.get('/reports/:id/case', sheqManage, sheqCase.getCase);
 sheqRouter.post('/reports/:id/investigation', sheqManage, sheqCase.createInvestigation);
 sheqRouter.post('/reports/:id/root-causes', sheqManage, sheqCase.addRootCause);
 sheqRouter.post('/reports/:id/actions', sheqManage, sheqCase.createAction);
@@ -206,8 +205,14 @@ sheqRouter.get('/compliance', sheqReg.compliance.list);
 sheqRouter.post('/compliance', sheqManage, sheqReg.compliance.create);
 sheqRouter.get('/documents', sheqReg.documents.list);
 sheqRouter.post('/documents', sheqManage, sheqReg.documents.create);
+sheqRouter.post('/documents/:id/revisions', sheqManage, sheqReg.createDocumentRevision);
+sheqRouter.post('/documents/:id/revisions/:revisionId/approve', sheqManage, sheqReg.approveDocumentRevision);
+sheqRouter.post('/documents/:id/revisions/:revisionId/reject', sheqManage, sheqReg.rejectDocumentRevision);
+sheqRouter.post('/documents/:id/acknowledge', sheqReg.acknowledgeDocument);
+sheqRouter.get('/documents/:id/acknowledgements', sheqManage, sheqReg.listDocumentAcknowledgements);
 sheqRouter.get('/training', sheqReg.training.list);
 sheqRouter.post('/training', sheqManage, sheqReg.training.create);
+sheqRouter.post('/training/bulk', sheqManage, sheqDeep.createTrainingAssignments);
 sheqRouter.get('/drills', sheqReg.drills.list);
 sheqRouter.post('/drills', sheqManage, sheqReg.drills.create);
 sheqRouter.get('/audits', sheqReg.listAudits);
@@ -223,6 +228,7 @@ sheqRouter.get('/toolbox-talks/:id', sheqOpsAccess, sheqOps.getToolboxTalk);
 sheqRouter.post('/toolbox-talks', sheqOpsAccess, sheqOps.createToolboxTalk);
 sheqRouter.post('/toolbox-talks/:id/attendance', sheqOpsAccess, sheqOps.addToolboxAttendance);
 sheqRouter.post('/toolbox-talks/:id/complete', sheqOpsAccess, sheqOps.completeToolboxTalk);
+sheqRouter.post('/toolbox-talks/:id/recognize', sheqOpsAccess, sheqOps.recognizeToolboxAttendees);
 sheqRouter.get('/settings/fleet-escalation', sheqOpsAccess, sheqSettings.getFleetEscalationRules);
 sheqRouter.put('/settings/fleet-escalation', sheqLead, sheqSettings.updateFleetEscalationRules);
 
@@ -237,12 +243,16 @@ sheqRouter.get('/quality/ncrs', sheqOpsAccess, sheqDeep.listQualityNcrs);
 sheqRouter.post('/quality/ncrs', sheqOpsAccess, sheqDeep.createQualityNcr);
 sheqRouter.patch('/quality/ncrs/:id', sheqOpsAccess, sheqDeep.updateQualityNcr);
 sheqRouter.get('/ppe-stock', sheqOpsAccess, sheqDeep.listPpeStock);
+sheqRouter.get('/ppe-issues', sheqOpsAccess, sheqDeep.listPpeIssues);
 sheqRouter.post('/ppe-stock', sheqLead, sheqDeep.createPpeStock);
 sheqRouter.post('/ppe-stock/:id/issue', sheqOpsAccess, sheqDeep.issuePpeStock);
 sheqRouter.get('/training-courses', sheqOpsAccess, sheqDeep.listTrainingCourses);
 sheqRouter.post('/training-courses', sheqLead, sheqDeep.createTrainingCourse);
 sheqRouter.post('/training-courses/:id/assign', sheqOpsAccess, sheqDeep.assignTrainingCourse);
+sheqRouter.patch('/training-records/:id', sheqOpsAccess, sheqDeep.updateTrainingRecord);
+sheqRouter.post('/training-records/:id/recognize', sheqOpsAccess, sheqDeep.recognizeTrainingAttendee);
 sheqRouter.get('/training-matrix', sheqOpsAccess, sheqDeep.trainingMatrix);
+sheqRouter.get('/training-people', sheqOpsAccess, sheqDeep.trainingPeople);
 sheqRouter.get('/emergency-equipment', sheqOpsAccess, sheqDeep.listEmergencyEquipment);
 sheqRouter.post('/emergency-equipment', sheqLead, sheqDeep.createEmergencyEquipment);
 sheqRouter.patch('/emergency-equipment/:id/inspect', sheqOpsAccess, sheqDeep.inspectEmergencyEquipment);
@@ -279,6 +289,7 @@ sheqRouter.post('/contractors/:id/documents', sheqOpsAccess, sheqFinal.addContra
 sheqRouter.get('/drill-evaluations', sheqOpsAccess, sheqFinal.listDrillEvaluations);
 sheqRouter.post('/drill-evaluations/:id', sheqOpsAccess, sheqFinal.evaluateDrill);
 sheqRouter.post('/drill-evaluations/:id/approve', sheqLead, sheqFinal.approveDrillEvaluation);
+sheqRouter.post('/drill-evaluations/:id/follow-up-action', sheqOpsAccess, sheqFinal.createDrillFollowUpAction);
 sheqRouter.get('/control-summary', sheqOpsAccess, sheqFinal.controlSummary);
 sheqRouter.get('/board-report.pdf', sheqOpsAccess, sheqBoard.pdf);
 sheqRouter.get('/board-report.docx', sheqOpsAccess, sheqBoard.word);

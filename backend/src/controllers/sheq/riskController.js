@@ -7,6 +7,7 @@ import { nextAssessmentNumber, nextInspectionNumber, assessRisk, tallyInspection
 import { nextReportNumber } from '../../services/sheq/report.service.js';
 import { nextActionNumber } from '../../services/sheq/investigation.service.js';
 import { notify } from '../../services/notification.service.js';
+import { assertCompanyUser, assertSiteDepartment, assertCompanyRecord } from '../../services/sheq/referenceValidation.service.js';
 
 async function scopeWhere(req) {
   const ids = await accessibleCompanyIds(req.user);
@@ -29,6 +30,8 @@ export const createHazard = asyncHandler(async (req, res) => {
   const companyId = resolveCompany(req);
   if (!(await canAccessCompany(req.user, companyId))) throw ApiError.forbidden('No access to this company');
   if (!req.body.name || !req.body.category) throw ApiError.badRequest('name and category are required');
+  await assertSiteDepartment(companyId, req.body);
+  await assertCompanyUser(req.body.ownerId, companyId, 'Hazard owner');
   const freq = req.body.reviewFrequencyDays ? Number(req.body.reviewFrequencyDays) : null;
   const h = await prisma.hazardRegister.create({ data: {
     companyId, name: req.body.name, category: req.body.category, description: req.body.description || null,
@@ -52,6 +55,8 @@ export const createAssessment = asyncHandler(async (req, res) => {
   if (!(await canAccessCompany(req.user, companyId))) throw ApiError.forbidden('No access to this company');
   const { title, likelihood, impact } = req.body;
   if (!title || likelihood == null || impact == null) throw ApiError.badRequest('title, likelihood and impact are required');
+  await assertCompanyRecord(prisma.hazardRegister, req.body.hazardId, companyId, 'Linked hazard');
+  await assertCompanyUser(req.body.responsibleUserId, companyId, 'Responsible person');
   const matrixSize = req.body.matrixSize === 3 ? 3 : 5;
   let initial;
   try { initial = assessRisk(Number(likelihood), Number(impact), matrixSize); }
@@ -107,7 +112,14 @@ export const createInspection = asyncHandler(async (req, res) => {
   const companyId = resolveCompany(req);
   if (!(await canAccessCompany(req.user, companyId))) throw ApiError.forbidden('No access to this company');
   if (!req.body.inspectionType) throw ApiError.badRequest('inspectionType is required');
+  if (req.body.templateId) {
+    const template = await prisma.inspectionTemplate.findFirst({ where: { id: req.body.templateId, isActive: true, OR: [{ companyId }, { companyId: null }] }, select: { id: true } });
+    if (!template) throw ApiError.badRequest('Inspection template was not found in this company');
+  }
+  await assertSiteDepartment(companyId, { siteId: req.body.siteId });
+  await assertCompanyUser(req.body.inspectorId, companyId, 'Inspector');
   const findings = normaliseFindings(req.body.findings);
+  for (const finding of findings) await assertCompanyUser(finding.responsibleUserId, companyId, 'Finding owner');
   const tally = tallyInspection(findings);
   const completed = findings.length > 0;
 
@@ -132,6 +144,7 @@ export const completeInspection = asyncHandler(async (req, res) => {
   if (!['SCHEDULED', 'IN_PROGRESS'].includes(insp.status)) throw ApiError.badRequest(`Inspection is already ${insp.status.toLowerCase()}`);
   const findings = normaliseFindings(req.body.findings).filter((f) => f.itemText);
   if (!findings.length) throw ApiError.badRequest('Record at least one checklist item');
+  for (const finding of findings) await assertCompanyUser(finding.responsibleUserId, insp.companyId, 'Finding owner');
   const tally = tallyInspection(findings);
   const updated = await prisma.inspection.update({ where: { id: insp.id }, data: {
     status: 'COMPLETED', performedAt: new Date(), inspectorId: insp.inspectorId || req.user.id,
@@ -155,8 +168,9 @@ export const raiseFindingAction = asyncHandler(async (req, res) => {
   if (finding.correctiveActionId) throw ApiError.badRequest('A corrective action was already raised for this finding');
 
   const severity = req.body.severity || finding.severity || 'MODERATE';
+  await assertCompanyUser(req.body.responsibleUserId || finding.responsibleUserId, insp.companyId, 'Corrective action owner');
   const report = finding.serviceReportId
-    ? await prisma.serviceReport.findUnique({ where: { id: finding.serviceReportId } })
+    ? await prisma.serviceReport.findFirst({ where: { id: finding.serviceReportId, companyId: insp.companyId } })
     : await prisma.serviceReport.create({ data: {
       reportNumber: await nextReportNumber(), companyId: insp.companyId, serviceArea: 'SAFETY', responsibleArea: 'SAFETY',
       categoryCode: 'INSPECTION_FINDING', categoryLabel: 'Inspection finding', location: insp.location,
@@ -165,6 +179,7 @@ export const raiseFindingAction = asyncHandler(async (req, res) => {
       relatedIncidentId: finding.id, relatedIncidentType: 'SHEQ_INSPECTION_FINDING',
       sheqLinked: true, sheqLinkedAt: new Date(), sheqLinkReason: 'Raised from a failed inspection item', createdById: req.user.id,
     } });
+  if (!report) throw ApiError.badRequest('Linked SHEQ case was not found in this company');
   const action = await prisma.correctiveAction.create({ data: {
     actionNumber: await nextActionNumber(), companyId: insp.companyId, reportId: report.id, type: 'CORRECTIVE',
     description: String(req.body.description || '').trim() || `Rectify: ${finding.itemText}`,

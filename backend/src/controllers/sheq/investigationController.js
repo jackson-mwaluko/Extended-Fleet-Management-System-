@@ -5,6 +5,7 @@ import { logActivity } from '../../utils/activity.js';
 import { canAccessCompany } from '../../utils/companyScope.js';
 import { notify } from '../../services/notification.service.js';
 import { nextInvestigationNumber, nextActionNumber, canActionTransition, canInvestigationTransition, canVerifyAction } from '../../services/sheq/investigation.service.js';
+import { assertCompanyUser, assertCompanyRecord } from '../../services/sheq/referenceValidation.service.js';
 
 async function loadReport(reportId, user) {
   const report = await prisma.serviceReport.findUnique({ where: { id: reportId } });
@@ -44,6 +45,7 @@ export const getCase = asyncHandler(async (req, res) => {
 // POST /sheq/reports/:id/investigation — open an investigation (report → UNDER_INVESTIGATION).
 export const createInvestigation = asyncHandler(async (req, res) => {
   const report = await loadReport(req.params.id, req.user);
+  await assertCompanyUser(req.body.leadInvestigatorId || req.user.id, report.companyId, 'Lead investigator');
   const existing = await prisma.sheqInvestigation.findFirst({ where: { reportId: report.id, status: { in: ['DRAFT', 'IN_PROGRESS', 'PENDING_APPROVAL'] } } });
   if (existing) throw ApiError.conflict('An open investigation already exists for this report');
   const inv = await prisma.sheqInvestigation.create({ data: {
@@ -96,6 +98,7 @@ export const addRootCause = asyncHandler(async (req, res) => {
 export const createAction = asyncHandler(async (req, res) => {
   const report = await loadReport(req.params.id, req.user);
   if (!req.body.description) throw ApiError.badRequest('description is required');
+  await assertCompanyUser(req.body.responsibleUserId, report.companyId, 'Action owner');
   const inv = await prisma.sheqInvestigation.findFirst({ where: { reportId: report.id }, orderBy: { createdAt: 'desc' } });
   const action = await prisma.correctiveAction.create({ data: {
     actionNumber: await nextActionNumber(), companyId: report.companyId, reportId: report.id, investigationId: inv?.id || null,
@@ -120,6 +123,7 @@ export const updateAction = asyncHandler(async (req, res) => {
   const action = await prisma.correctiveAction.findUnique({ where: { id: req.params.id } });
   if (!action) throw ApiError.notFound('Action not found');
   if (!(await canAccessCompany(req.user, action.companyId))) throw ApiError.forbidden('No access to this company');
+  if ('responsibleUserId' in req.body) await assertCompanyUser(req.body.responsibleUserId, action.companyId, 'Action owner');
   const data = {};
   for (const k of ['description', 'responsibleUserId', 'responsibleDept', 'priority', 'requiredEvidence', 'completionNotes', 'effectivenessReview', 'closureComments']) if (k in req.body) data[k] = req.body[k];
   if ('dueDate' in req.body) data.dueDate = req.body.dueDate ? new Date(req.body.dueDate) : null;
@@ -151,6 +155,7 @@ export const addInvestigationMember = asyncHandler(async (req, res) => {
   if (!inv) throw ApiError.notFound('Investigation not found');
   if (!(await canAccessCompany(req.user, inv.companyId))) throw ApiError.forbidden('No access to this company');
   if (!req.body.userId) throw ApiError.badRequest('userId is required');
+  await assertCompanyUser(req.body.userId, inv.companyId, 'Investigation member');
   const member = await prisma.sheqInvestigationMember.upsert({
     where: { investigationId_userId: { investigationId: inv.id, userId: req.body.userId } },
     update: { role: req.body.role || 'MEMBER', responsibility: req.body.responsibility || null },
@@ -165,6 +170,8 @@ export const addInvestigationMember = asyncHandler(async (req, res) => {
 export const addWitnessStatement = asyncHandler(async (req, res) => {
   const report = await loadReport(req.params.id, req.user);
   if (!req.body.witnessName || !req.body.statement) throw ApiError.badRequest('witnessName and statement are required');
+  await assertCompanyRecord(prisma.employee, req.body.witnessEmployeeId, report.companyId, 'Witness employee');
+  await assertCompanyRecord(prisma.driverProfile, req.body.witnessDriverId, report.companyId, 'Witness driver');
   const inv = await prisma.sheqInvestigation.findFirst({ where: { reportId: report.id }, orderBy: { createdAt: 'desc' } });
   const row = await prisma.sheqWitnessStatement.create({ data: {
     reportId: report.id, investigationId: inv?.id || null, witnessName: req.body.witnessName,

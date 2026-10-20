@@ -8,6 +8,7 @@ import {
 } from './reminder.service.js';
 import { processExpiredHandovers } from './fleet/handover.service.js';
 import { runOperationalExceptionSweep } from './operationalFlow.service.js';
+import { runSheqRemindersForUser } from '../controllers/sheq/deepOperationsController.js';
 
 // Registers background jobs. Called once at server start.
 export function startScheduler() {
@@ -38,13 +39,19 @@ export function startScheduler() {
     } catch (e) { logger.error({ err: e.message }, 'payroll/treasury reminders failed'); }
   });
 
+  // Daily 07:30 — SHEQ due/overdue controls, grouped to avoid duplicate alerts.
+  cron.schedule('30 7 * * *', async () => {
+    try { logger.info({ result: await runSheqRemindersForUser({ role: 'SUPER_ADMIN', allCompanies: true }) }, 'SHEQ reminders complete'); }
+    catch (e) { logger.error({ err: e.message }, 'SHEQ reminders failed'); }
+  });
+
   // Every minute — personal note/to-do reminders, so date+time alerts are prompt.
   cron.schedule('* * * * *', async () => {
     try { await runNoteReminders(); }
     catch (e) { logger.error({ err: e.message }, 'note reminder check failed'); }
   });
 
-  logger.info('Background jobs registered (daily 07:00, hourly Fleet/service refresh, operational exception + SLA + critical acknowledgement sync every 15m, note reminders every minute)');
+  logger.info('Background jobs registered (daily checks and SHEQ reminders, hourly Fleet/service refresh, operational exception + SLA + critical acknowledgement sync every 15m, note reminders every minute)');
 }
 
 export {
