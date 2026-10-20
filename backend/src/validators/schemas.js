@@ -214,7 +214,8 @@ export const updateProfileSchema = {
 export const changePasswordSchema = {
   body: z.object({
     currentPassword: z.string().min(1, 'Enter your current password'),
-    newPassword: z.string().min(8, 'New password must be at least 8 characters'),
+    // Length is checked per role in the controller: drivers may use short, simple passwords.
+    newPassword: z.string().min(1, 'Enter a new password').max(128),
   }),
 };
 export const notificationPrefsSchema = {

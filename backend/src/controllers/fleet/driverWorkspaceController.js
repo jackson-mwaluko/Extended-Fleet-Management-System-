@@ -9,7 +9,7 @@ import { canCoordinatorOperateVehicle } from '../../services/fleet/responsibilit
 import { generateFleetTemporaryPassword, syncDriverUsernameFromVehicle } from '../../services/fleet/driverIdentity.service.js';
 import { notify } from '../../services/notification.service.js';
 import { assertCoordinatorCapacity } from '../../services/fleet/capacity.service.js';
-import { createLoginForDriver, assertStartingPassword } from '../../services/fleet/userProvisioning.service.js';
+import { createLoginForDriver, assertStartingPassword, DRIVER_PASSWORD_MIN } from '../../services/fleet/userProvisioning.service.js';
 
 async function ownEmployee(userId) {
   return prisma.employee.findFirst({
@@ -233,7 +233,7 @@ export const resetDriverPassword = asyncHandler(async (req, res) => {
   const employee = await prisma.employee.findUnique({ where: { id: driver.employeeId }, select: { userId: true, firstName: true, lastName: true } });
   if (!employee?.userId) throw ApiError.badRequest('This driver does not yet have a login account');
   const temporaryPassword = req.body.password || generateFleetTemporaryPassword();
-  if (temporaryPassword.length < 8) throw ApiError.badRequest('Password must contain at least 8 characters');
+  if (req.body.password) assertStartingPassword(temporaryPassword);
   const username = await syncDriverUsernameFromVehicle(driver.id, req.user.id).catch((error) => {
     if (error.statusCode === 409) throw error;
     return null;
@@ -259,10 +259,28 @@ export const resetDriverPassword = asyncHandler(async (req, res) => {
 export const bulkCreateDriverLogins = asyncHandler(async (req, res) => {
   const ids = [...new Set((Array.isArray(req.body.driverIds) ? req.body.driverIds : []).map(String))];
   if (!ids.length) throw ApiError.badRequest('Select at least one driver');
-  if (ids.length > 500) throw ApiError.badRequest('Create at most 500 logins at a time');
   const password = assertStartingPassword(req.body.password);
+  // Same starting password for everyone: hash it once rather than once per driver.
+  const passwordHash = await hashPassword(password);
   const drivers = await prisma.driverProfile.findMany({ where: { id: { in: ids }, deletedAt: null } });
   const byId = new Map(drivers.map((d) => [d.id, d]));
+  // passwordMode TRAILER: each driver's starting password is the trailer hooked to
+  // their truck (e.g. T465EQE); drivers without one get the shared password.
+  const trailerByDriver = new Map();
+  if (req.body.passwordMode === 'TRAILER') {
+    const vehicleIds = [...new Set(drivers.map((d) => d.assignedVehicleId).filter(Boolean))];
+    const assignments = vehicleIds.length ? await prisma.vehicleTrailerAssignment.findMany({
+      where: { vehicleId: { in: vehicleIds }, unassignedAt: null }, orderBy: { assignedAt: 'desc' }, select: { vehicleId: true, trailerId: true },
+    }) : [];
+    const trailerIdByVehicle = new Map();
+    for (const a of assignments) if (!trailerIdByVehicle.has(a.vehicleId)) trailerIdByVehicle.set(a.vehicleId, a.trailerId);
+    const trailers = trailerIdByVehicle.size ? await prisma.trailer.findMany({ where: { id: { in: [...trailerIdByVehicle.values()] } }, select: { id: true, registrationNumber: true } }) : [];
+    const regById = new Map(trailers.map((t) => [t.id, String(t.registrationNumber || '').replace(/\s+/g, '').toUpperCase()]));
+    for (const d of drivers) {
+      const reg = regById.get(trailerIdByVehicle.get(d.assignedVehicleId));
+      if (reg && reg.length >= DRIVER_PASSWORD_MIN) trailerByDriver.set(d.id, reg);
+    }
+  }
   const created = []; const skipped = [];
   // One at a time: usernames come from truck numbers and must stay unique.
   for (const id of ids) {
@@ -272,8 +290,17 @@ export const bulkCreateDriverLogins = asyncHandler(async (req, res) => {
       if (!driver) throw ApiError.notFound('Driver not found');
       if (!(await canAccessFleetCompany(req.user, driver.companyId))) throw ApiError.forbidden('No fleet access to this company');
       await requireCoordinatorScope(req, driver);
-      const result = await createLoginForDriver(driver, { password }, req.user);
-      created.push({ driverId: id, name: [result.employee?.firstName, result.employee?.lastName].filter(Boolean).join(' ') || name, loginIdentifier: result.loginIdentifier });
+      const trailerPassword = trailerByDriver.get(id);
+      const result = await createLoginForDriver(driver, trailerPassword
+        ? { password: trailerPassword, passwordHash: await hashPassword(trailerPassword) }
+        : { password, passwordHash }, req.user);
+      created.push({
+        driverId: id,
+        name: [result.employee?.firstName, result.employee?.lastName].filter(Boolean).join(' ') || name,
+        loginIdentifier: result.loginIdentifier,
+        passwordSource: trailerPassword ? 'TRAILER' : 'SHARED',
+        ...(trailerPassword ? { startingPassword: trailerPassword } : {}),
+      });
     } catch (e) {
       skipped.push({ driverId: id, name, reason: e.message || 'Could not create login' });
     }

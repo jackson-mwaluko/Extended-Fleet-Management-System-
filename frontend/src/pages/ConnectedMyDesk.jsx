@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
-  Alert, Box, Button, ButtonBase, Chip, Dialog,
+  Alert, Box, Button, Chip, Dialog,
   DialogActions, DialogContent, DialogTitle, MenuItem, Skeleton, Stack,
   TextField, Typography,
 } from '@mui/material';
@@ -15,7 +15,7 @@ import CheckCircleIcon from '@mui/icons-material/CheckCircleOutline';
 import PlayArrowIcon from '@mui/icons-material/PlayArrowOutlined';
 import DoneAllIcon from '@mui/icons-material/DoneAllOutlined';
 import { api } from '../api/client.js';
-import { Deck, Glass, Hero, Stat, StatusPill } from '../components/dashboard/commandUi.jsx';
+import { Deck, Glass, MiniStat, SlimHeader, StatusPill } from '../components/dashboard/commandUi.jsx';
 import { useApiData } from '../api/useApiData.js';
 import { useToast } from '../context/ToastContext.jsx';
 import { useI18n } from '../context/I18nContext.jsx';
@@ -25,9 +25,6 @@ const sevColor = (v) => v === 'CRITICAL' ? 'error' : v === 'ACTION_REQUIRED' || 
 const modules = ['FLEET', 'WORKSHOP', 'COMPLIANCE', 'SHEQ', 'ICT', 'HR', 'TREASURY'];
 const fmtDateTime = (value, lang) => value ? new Date(value).toLocaleString(lang === 'sw' ? 'sw-TZ' : undefined) : '';
 
-function Hint({ children }) {
-  return <Typography sx={{ fontSize: 12, color: 'text.secondary' }} noWrap>{children}</Typography>;
-}
 
 function ActionRow({ item, navigate, onTransition, L, C, lang }) {
   return (
@@ -101,9 +98,9 @@ export default function ConnectedMyDesk() {
   if (!data && !error) return (
     <Deck label="My work">
       <Box aria-label="Loading My Desk" aria-busy="true">
-        <Skeleton variant="rounded" height={168} sx={{ borderRadius: '22px', mb: 2 }} />
-        <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr 1fr', lg: 'repeat(5, 1fr)' }, gap: 1.75 }}>
-          {[0, 1, 2, 3, 4].map((key) => <Skeleton key={key} variant="rounded" height={132} sx={{ borderRadius: '22px' }} />)}
+        <Skeleton variant="rounded" height={60} sx={{ borderRadius: '14px', mb: 1.25 }} />
+        <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr 1fr', lg: 'repeat(5, 1fr)' }, gap: 1.25 }}>
+          {[0, 1, 2, 3, 4].map((key) => <Skeleton key={key} variant="rounded" height={62} sx={{ borderRadius: '14px' }} />)}
         </Box>
       </Box>
     </Deck>
@@ -122,52 +119,40 @@ export default function ConnectedMyDesk() {
 
   return (
     <Deck label="My work">
-      <Hero
-        kicker={L('My Desk')}
+      <SlimHeader
+        icon={InboxIcon}
         title={L('My Work')}
         lede={calm
-          ? L('MS is not showing noise because there is nothing urgent waiting on you.')
+          ? L('Nothing urgent is waiting on you.')
           : (lang === 'sw' ? L('Exception-first operational workspace.') : (data?.principle || L('Exception-first operational workspace.')))}
         status={data && <StatusPill label={calm ? L('Everything is under control') : L('Your operational focus')} tone={calm ? 'success' : 'warning'} pulse={!calm} />}
         refreshing={primary.loading || legacy.loading}
         onRefresh={load}
         refreshLabel="Refresh my work"
-        links={[{ label: L('Request Action'), onClick: () => setRequestOpen(true) }]}
+        actions={<Button size="small" variant="contained" disableElevation onClick={() => setRequestOpen(true)} sx={{ borderRadius: '8px', textTransform: 'none', fontWeight: 700, height: 32 }}>{L('Request Action')}</Button>}
       />
 
       {error && <Alert severity="error" sx={{ mb: 2, borderRadius: 3 }}>{error}</Alert>}
 
       {data && (
-        <Stack spacing={2}>
-          <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr 1fr', lg: 'repeat(3, minmax(0, 1fr))' }, gap: 1.75 }}>
-            <Stat icon={InboxIcon} tone={live(s.needsAction, 'warning')} selected={tab === 0} label={L('Requires my action')} value={s.needsAction || 0} onClick={() => setTab(0)} detail={<Hint>{L('Waiting on you')}</Hint>} />
-            <Stat icon={WarningIcon} tone={live(s.overdue, 'error')} selected={tab === 1} label={L('Overdue')} value={s.overdue || 0} onClick={() => setTab(1)} detail={<Hint>{L('Past the due time')}</Hint>} />
-            <Stat icon={WarningIcon} tone={live(s.blockedByMyDepartment, 'warning')} selected={tab === 2} label={L('Blocked by my department')} value={s.blockedByMyDepartment || 0} onClick={() => setTab(2)} detail={<Hint>{L('Held in your area')}</Hint>} />
-            <Stat icon={ScheduleIcon} tone="info" selected={tab === 3} label={L('Coming next')} value={s.comingNext || 0} onClick={() => setTab(3)} detail={<Hint>{L('Next 30 days')}</Hint>} />
-            <Stat icon={HistoryIcon} tone="info" selected={tab === 4} label={L('Changed since yesterday')} value={s.changedSinceYesterday || 0} onClick={() => setTab(4)} detail={<Hint>{L('Last 24 hours')}</Hint>} />
+        <Stack spacing={1.5}>
+          <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr 1fr', md: 'repeat(3, minmax(0, 1fr))', lg: 'repeat(5, minmax(0, 1fr))' }, gap: 1.25 }}>
+            <MiniStat icon={InboxIcon} tone={live(s.needsAction, 'warning')} selected={tab === 0} label={L('Requires my action')} hint={L('Waiting on you')} value={s.needsAction || 0} onClick={() => setTab(0)} />
+            <MiniStat icon={WarningIcon} tone={live(s.overdue, 'error')} selected={tab === 1} label={L('Overdue')} hint={L('Past the due time')} value={s.overdue || 0} onClick={() => setTab(1)} />
+            <MiniStat icon={WarningIcon} tone={live(s.blockedByMyDepartment, 'warning')} selected={tab === 2} label={L('Blocked by my department')} hint={L('Held in your area')} value={s.blockedByMyDepartment || 0} onClick={() => setTab(2)} />
+            <MiniStat icon={ScheduleIcon} selected={tab === 3} label={L('Coming next')} hint={L('Next 30 days')} value={s.comingNext || 0} onClick={() => setTab(3)} />
+            <MiniStat icon={HistoryIcon} selected={tab === 4} label={L('Changed since yesterday')} hint={L('Last 24 hours')} value={s.changedSinceYesterday || 0} onClick={() => setTab(4)} />
           </Box>
 
-          <Glass>
-            <Stack direction={{ xs: 'column', md: 'row' }} spacing={1.25} justifyContent="space-between" alignItems={{ md: 'center' }} sx={{ px: { xs: 1.5, sm: 2 }, pt: 1.75, pb: 1.25 }}>
-              <Stack direction="row" spacing={0.6} sx={{ overflowX: 'auto', scrollbarWidth: 'none', '&::-webkit-scrollbar': { display: 'none' } }}>
-                {tabs.map((item, index) => {
-                  const active = tab === index;
-                  const hot = item.items.length > 0 && index < 3;
-                  return (
-                    <ButtonBase key={item.label} onClick={() => setTab(index)} sx={{ flexShrink: 0, height: 34, px: 1.3, gap: 0.7, borderRadius: 999, fontSize: 12.5, fontWeight: 700, color: active ? 'primary.main' : 'text.secondary', bgcolor: (t) => (active ? alpha(t.palette.primary.main, t.palette.mode === 'dark' ? 0.2 : 0.1) : 'transparent') }}>
-                      {item.label}
-                      <Box component="span" sx={{ minWidth: 18, height: 18, px: 0.55, borderRadius: 999, display: 'grid', placeItems: 'center', fontSize: 11, fontWeight: 700, color: hot && !active ? 'warning.main' : 'inherit', bgcolor: (t) => alpha(t.palette.text.primary, 0.06) }}>{item.items.length}</Box>
-                    </ButtonBase>
-                  );
-                })}
-              </Stack>
-              <Stack direction="row" spacing={0.7} useFlexGap flexWrap="wrap">
-                <Chip size="small" variant="outlined" label={`${L('Today')} ${s.today || 0}`} sx={{ borderRadius: 999, fontWeight: 700 }} />
-                <Chip size="small" variant="outlined" label={`${L('This week')} ${s.thisWeek || 0}`} sx={{ borderRadius: 999, fontWeight: 700 }} />
-                <Chip size="small" variant="outlined" label={`${L('Coming soon')} ${s.comingSoon || 0}`} sx={{ borderRadius: 999, fontWeight: 700 }} />
+          <Glass sx={{ borderRadius: '14px' }}>
+            <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1} justifyContent="space-between" alignItems={{ sm: 'center' }} sx={{ px: { xs: 1.5, sm: 2 }, pt: 1.5, pb: 0.5 }}>
+              <Typography sx={{ fontSize: 12.5, color: 'text.secondary' }}>{L('Changed since your last My Desk visit:')} <b>{s.changedSinceLastVisit || 0}</b></Typography>
+              <Stack direction="row" spacing={0.6} useFlexGap flexWrap="wrap">
+                {[[L('Today'), s.today], [L('This week'), s.thisWeek], [L('Coming soon'), s.comingSoon]].map(([label, value]) => (
+                  <Chip key={label} size="small" variant="outlined" label={`${label} · ${value || 0}`} sx={{ borderRadius: 999, fontWeight: 700, height: 24 }} />
+                ))}
               </Stack>
             </Stack>
-            <Typography sx={{ px: { xs: 1.5, sm: 2 }, pb: 1.25, fontSize: 12.5, color: 'text.secondary' }}>{L('Changed since your last My Desk visit:')} {s.changedSinceLastVisit || 0}</Typography>
             <ListSection title={tabs[tab].label} subtitle={subtitles[tab]} items={tabs[tab].items} empty={tabs[tab].empty} navigate={navigate} onTransition={transition} L={L} C={C} lang={lang} />
           </Glass>
         </Stack>

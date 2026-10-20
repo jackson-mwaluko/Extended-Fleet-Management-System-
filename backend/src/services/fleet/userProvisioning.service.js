@@ -56,7 +56,8 @@ async function provisionEmployeeUser(employee, opts = {}, actor = {}) {
     data: {
       email,
       username: username || null,
-      passwordHash: await hashPassword(tempPassword),
+      // Bulk creation hashes the shared starting password once and passes the hash in.
+      passwordHash: opts.passwordHash || await hashPassword(tempPassword),
       firstName: employee.firstName,
       lastName: employee.lastName,
       role,
@@ -112,7 +113,7 @@ export async function attachEmployeeUserToExternalDriver(driverProfile, opts = {
   let account;
   try {
     account = await provisionEmployeeUser(employee, {
-      role: 'DRIVER', username: opts.username, email: opts.email, password: opts.password,
+      role: 'DRIVER', username: opts.username, email: opts.email, password: opts.password, passwordHash: opts.passwordHash,
       assignedVehicleId: opts.assignedVehicleId || driverProfile.assignedVehicleId,
     }, actor);
   } catch (e) {
@@ -139,19 +140,23 @@ export async function createLoginForDriver(driverProfile, opts = {}, actor = {})
   if (!employee) throw ApiError.badRequest('The linked employee record is missing');
   if (employee.userId) throw ApiError.conflict('This driver already has a login');
   const account = await provisionEmployeeUser(employee, {
-    role: 'DRIVER', username: opts.username, email: opts.email, password: opts.password,
+    role: 'DRIVER', username: opts.username, email: opts.email, password: opts.password, passwordHash: opts.passwordHash,
     assignedVehicleId: opts.assignedVehicleId || driverProfile.assignedVehicleId,
   }, actor);
   return { employee, profile: driverProfile, ...account };
 }
 
-/** Shared starting password rule: at least 8 characters with a letter and a number. */
+/**
+ * Driver passwords are deliberately simple: many drivers sign in on shared phones
+ * and use something like 12345678 or their trailer number. Any 4+ characters.
+ * (Every other role keeps the 8-character rule.)
+ */
+export const DRIVER_PASSWORD_MIN = 4;
 export function assertStartingPassword(password) {
-  const value = String(password || '');
-  if (value.length < 8 || !/[A-Za-z]/.test(value) || !/\d/.test(value)) {
-    throw ApiError.badRequest('The starting password needs at least 8 characters, including a letter and a number');
-  }
+  const value = String(password ?? '');
+  if (value.trim().length < DRIVER_PASSWORD_MIN) throw ApiError.badRequest(`The password needs at least ${DRIVER_PASSWORD_MIN} characters`);
+  if (value.length > 128) throw ApiError.badRequest('The password is too long');
   return value;
 }
 
-export default { attachEmployeeUserToExternalDriver, createLoginForDriver, assertStartingPassword };
+export default { attachEmployeeUserToExternalDriver, createLoginForDriver, assertStartingPassword, DRIVER_PASSWORD_MIN };

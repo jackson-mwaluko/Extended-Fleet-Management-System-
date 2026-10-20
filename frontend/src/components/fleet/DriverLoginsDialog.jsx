@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useState } from 'react';
 import {
   Alert, Box, Button, Checkbox, Chip, CircularProgress, Dialog, DialogActions, DialogContent, DialogTitle,
-  IconButton, InputAdornment, List, ListItem, ListItemButton, ListItemIcon, ListItemText, Stack, TextField, Typography,
+  FormControlLabel, IconButton, InputAdornment, LinearProgress, List, ListItem, ListItemButton, ListItemIcon, ListItemText,
+  Radio, RadioGroup, Stack, TextField, Typography,
 } from '@mui/material';
 import SearchIcon from '@mui/icons-material/Search';
 import VisibilityIcon from '@mui/icons-material/VisibilityOutlined';
@@ -12,7 +13,11 @@ import { useToast } from '../../context/ToastContext.jsx';
 
 const nameOf = (d) => d.displayName || d.operationalName || d.externalName || 'Driver';
 const hasLogin = (d) => !!d.employee?.user;
-const validPassword = (p) => p.length >= 8 && /[A-Za-z]/.test(p) && /\d/.test(p);
+// Drivers may use simple passwords (e.g. 12345678 or a trailer number); the server enforces the same rule.
+const MIN_PASSWORD = 4;
+const validPassword = (p) => p.trim().length >= MIN_PASSWORD;
+// Logins are created in batches so a large fleet never hits a request timeout.
+const BATCH = 25;
 
 /**
  * Create logins for many drivers at once with one shared starting password.
@@ -30,10 +35,12 @@ export default function DriverLoginsDialog({ open, onClose, drivers = null, pres
   const [show, setShow] = useState(false);
   const [saving, setSaving] = useState(false);
   const [result, setResult] = useState(null);
+  const [mode, setMode] = useState('SHARED');
+  const [progress, setProgress] = useState(null);
 
   useEffect(() => {
     if (!open) return;
-    setResult(null); setPassword(''); setConfirm(''); setSearch('');
+    setResult(null); setPassword(''); setConfirm(''); setSearch(''); setMode('SHARED'); setProgress(null);
     setSelected(new Set(preselected));
     if (drivers) { setList(drivers.filter((d) => !hasLogin(d))); return; }
     setLoading(true);
@@ -63,17 +70,34 @@ export default function DriverLoginsDialog({ open, onClose, drivers = null, pres
 
   const save = async () => {
     setSaving(true);
+    const all = { created: [], skipped: [] };
+    setProgress({ done: 0, total: ids.length });
     try {
-      const { data } = await api.post('/fleet/drivers/bulk-create-login', { driverIds: ids, password }, { _silent: true, timeout: 300000 });
-      setResult(data.data);
-      if (data.data.created.length) toast.success(`${data.data.created.length} login${data.data.created.length === 1 ? '' : 's'} created`);
-      onDone?.();
-    } catch (e) { toast.error(e.response?.data?.message || 'Could not create logins'); }
-    finally { setSaving(false); }
+      for (let i = 0; i < ids.length; i += BATCH) {
+        const chunk = ids.slice(i, i + BATCH);
+        const { data } = await api.post('/fleet/drivers/bulk-create-login', { driverIds: chunk, password, passwordMode: mode }, { _silent: true, timeout: 300000 });
+        all.created.push(...(data.data.created || []));
+        all.skipped.push(...(data.data.skipped || []));
+        setProgress({ done: Math.min(i + chunk.length, ids.length), total: ids.length });
+      }
+    } catch (e) {
+      toast.error(e.response?.data?.message || 'Could not create logins');
+    } finally {
+      setSaving(false);
+      setProgress(null);
+      if (all.created.length || all.skipped.length) {
+        setResult(all);
+        if (all.created.length) toast.success(`${all.created.length} login${all.created.length === 1 ? '' : 's'} created`);
+        onDone?.();
+      }
+    }
   };
 
   const copyList = async () => {
-    const text = [`Starting password (change at first login): ${password}`, '', ...result.created.map((c) => `${c.name}: ${c.loginIdentifier}`)].join('\n');
+    const text = [
+      `Starting password (change at first login): ${mode === 'TRAILER' ? 'trailer number, otherwise ' : ''}${password}`, '',
+      ...result.created.map((c) => `${c.name}: ${c.loginIdentifier} | password ${c.startingPassword || password}`),
+    ].join('\n');
     try { await navigator.clipboard.writeText(text); toast.success('Copied'); } catch { toast.error('Copy failed'); }
   };
 
@@ -84,13 +108,15 @@ export default function DriverLoginsDialog({ open, onClose, drivers = null, pres
         {result ? (
           <Stack spacing={2}>
             <Alert severity="success">
-              {result.created.length} created. Each driver signs in with their username and the starting password <b>{password}</b>, then must set their own password.
+              {result.created.length} created. {mode === 'TRAILER'
+                ? <>Drivers with a trailer sign in with their <b>trailer number</b> as the password; the rest use <b>{password}</b>.</>
+                : <>Each driver signs in with their username and the starting password <b>{password}</b>.</>} They must then set their own password.
             </Alert>
             {!!result.created.length && (
               <Box sx={{ maxHeight: 260, overflow: 'auto', border: '1px solid', borderColor: 'divider', borderRadius: 2 }}>
                 <List dense disablePadding>
                   {result.created.map((c) => (
-                    <ListItem key={c.driverId} divider><ListItemText primary={c.name} secondary={<>Username: <b>{c.loginIdentifier}</b></>} /></ListItem>
+                    <ListItem key={c.driverId} divider><ListItemText primary={c.name} secondary={<>Username: <b>{c.loginIdentifier}</b> · Password: <b>{c.startingPassword || password}</b></>} /></ListItem>
                   ))}
                 </List>
               </Box>
@@ -106,7 +132,8 @@ export default function DriverLoginsDialog({ open, onClose, drivers = null, pres
         ) : (
           <Stack spacing={2}>
             <Alert severity="info">Choose drivers without a login. They all get the same starting password and must change it the first time they sign in. Usernames come from the truck number.</Alert>
-            <TextField size="small" placeholder="Search driver, truck or trailer…" value={search} onChange={(e) => setSearch(e.target.value)}
+            <TextField size="small" type="search" name="driver-login-search" placeholder="Search driver, truck or trailer…" value={search} onChange={(e) => setSearch(e.target.value)}
+              autoComplete="off" inputProps={{ autoComplete: 'off', 'data-lpignore': 'true', 'data-1p-ignore': 'true' }}
               InputProps={{ startAdornment: <InputAdornment position="start"><SearchIcon fontSize="small" /></InputAdornment> }}
               sx={{ '& .MuiOutlinedInput-root': { borderRadius: 999 } }} />
             {loading ? <Box sx={{ py: 4, textAlign: 'center' }}><CircularProgress size={28} /></Box> : (
@@ -127,13 +154,24 @@ export default function DriverLoginsDialog({ open, onClose, drivers = null, pres
                 </List>
               </Box>
             )}
+            <RadioGroup value={mode} onChange={(e) => setMode(e.target.value)} sx={{ px: 0.5 }}>
+              <FormControlLabel value="SHARED" control={<Radio size="small" />} label={<Typography variant="body2"><b>Same password for everyone</b>, e.g. 12345678</Typography>} />
+              <FormControlLabel value="TRAILER" control={<Radio size="small" />} label={<Typography variant="body2"><b>Each driver's trailer number</b>, e.g. T465EQE. Drivers without a trailer get the password below.</Typography>} />
+            </RadioGroup>
             <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.5}>
-              <TextField fullWidth size="small" type={show ? 'text' : 'password'} label="Starting password" value={password} onChange={(e) => setPassword(e.target.value)}
-                error={!!password && !passwordOk} helperText={password && !passwordOk ? '8+ characters with a letter and a number' : ' '}
+              <TextField fullWidth size="small" type={show ? 'text' : 'password'} label={mode === 'TRAILER' ? 'Password if no trailer' : 'Starting password'} value={password} onChange={(e) => setPassword(e.target.value)}
+                autoComplete="new-password" name="driver-starting-password"
+                error={!!password && !passwordOk} helperText={password && !passwordOk ? `At least ${MIN_PASSWORD} characters` : 'Simple is fine: 12345678 or a trailer number'}
                 InputProps={{ endAdornment: <InputAdornment position="end"><IconButton size="small" onClick={() => setShow((v) => !v)}>{show ? <VisibilityOffIcon fontSize="small" /> : <VisibilityIcon fontSize="small" />}</IconButton></InputAdornment> }} />
-              <TextField fullWidth size="small" type={show ? 'text' : 'password'} label="Confirm password" value={confirm} onChange={(e) => setConfirm(e.target.value)}
+              <TextField fullWidth size="small" type={show ? 'text' : 'password'} label="Confirm password" value={confirm} onChange={(e) => setConfirm(e.target.value)} autoComplete="new-password" name="driver-starting-password-confirm"
                 error={!!confirm && confirm !== password} helperText={confirm && confirm !== password ? 'Does not match' : ' '} />
             </Stack>
+            {progress && (
+              <Box>
+                <Typography variant="body2" sx={{ mb: 0.5 }}>Creating logins… {progress.done} of {progress.total}</Typography>
+                <LinearProgress variant="determinate" value={(progress.done / progress.total) * 100} sx={{ height: 8, borderRadius: 4 }} />
+              </Box>
+            )}
           </Stack>
         )}
       </DialogContent>

@@ -7,7 +7,7 @@ import ProtectedRoute from '../routes/ProtectedRoute.jsx';
 
 const mocks = vi.hoisted(() => ({ auth: {}, get: vi.fn(), post: vi.fn() }));
 vi.mock('../context/AuthContext.jsx', () => ({ useAuth: () => mocks.auth }));
-vi.mock('../api/client.js', () => ({ api: { get: mocks.get, post: mocks.post } }));
+vi.mock('../api/client.js', () => ({ getActingCompany: () => 'ALL', api: { get: mocks.get, post: mocks.post } }));
 vi.mock('../context/ToastContext.jsx', () => ({ useToast: () => ({ toast: { success: vi.fn() } }) }));
 vi.mock('../context/I18nContext.jsx', () => ({ useI18n: () => ({ lang: 'sw' }) }));
 vi.mock('../utils/permissions.js', () => ({ usePermissions: () => ({ can: () => true, canAny: () => true }) }));

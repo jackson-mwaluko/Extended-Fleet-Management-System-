@@ -705,6 +705,7 @@ const SW = {
   'Could not upload that image': 'Imeshindikana kupakia picha hiyo',
   'Photo removed': 'Picha imeondolewa',
   'New password must be at least 8 characters': 'Nenosiri jipya lazima liwe na angalau herufi 8',
+  'New password must be at least 4 characters': 'Nenosiri jipya lazima liwe na angalau herufi 4',
   'New password and confirmation do not match': 'Nenosiri jipya na uthibitisho havifanani',
   'Password updated': 'Nenosiri limesasishwa',
   'Could not update your password': 'Imeshindikana kusasisha nenosiri lako',

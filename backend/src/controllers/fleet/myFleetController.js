@@ -17,8 +17,11 @@ import { findOrCreateDriverThread } from '../../services/fleet/driverChat.servic
 import { buildMaintenanceHistory } from './maintenanceHistoryController.js';
 import { loadBrand, fetchLogo } from '../../utils/companyBrand.js';
 import { drawPdfLetterhead, stampPdfFooters } from '../../utils/pdfLetterhead.js';
+import { renderMyFleetReport } from '../../services/fleet/myFleetReportPdf.js';
+import { buildMyFleetWorkbook } from '../../services/fleet/myFleetReportXlsx.js';
+import { sendWorkbook } from '../../utils/exporter.js';
 import { getOperationalReadiness, getControlTowerReadiness } from '../../services/connectedOperations.service.js';
-import { cached, TTL, DASHBOARD_CACHE } from '../../utils/ttlCache.js';
+import { cached, invalidate, TTL, DASHBOARD_CACHE } from '../../utils/ttlCache.js';
 import { mapLimit } from '../../utils/concurrency.js';
 
 const ACTIVE_TRIP_STATUSES = [
@@ -244,13 +247,16 @@ function operationalAttention(row) {
 // a fixed number of queries per company (getControlTowerReadiness) instead of
 // ~15 per truck. Managers' boards (every truck) are cached briefly per viewer;
 // `?fresh=1` rebuilds. TC boards are small and always live.
+// TC boards are cached per coordinator for 30s and served stale (while rebuilding
+// behind) for up to 5 minutes, so opening the desk is instant. `fresh=1` — sent by
+// Refresh and after every action on the desk — drops the entry and rebuilds it.
+const TC_BOARD_CACHE = { staleWhileRevalidate: 5 * 60_000 };
 export const myFleet = asyncHandler(async (req, res) => {
   const fresh = req.query?.fresh === '1' || req.query?.fresh === 'true';
   const isTc = req.user.role === 'TRANSPORT_COORDINATOR';
-  const build = () => buildMyFleet(req);
-  const data = fresh || isTc
-    ? await build()
-    : await cached(`myfleet:${req.user.id}:${req.actingCompanyId || 'ALL'}`, TTL.DASHBOARD, build, DASHBOARD_CACHE);
+  const key = `myfleet:${req.user.id}:${req.actingCompanyId || 'ALL'}`;
+  if (fresh) invalidate(key);
+  const data = await cached(key, isTc ? 30_000 : TTL.DASHBOARD, () => buildMyFleet(req), isTc ? TC_BOARD_CACHE : DASHBOARD_CACHE);
   res.json({ success: true, data });
 });
 
@@ -472,7 +478,7 @@ export const myFleetVehiclesLite = asyncHandler(async (req, res) => {
 // GET /fleet/my-fleet/safari-report — modern milestone + tonnage report scoped to
 // the coordinator's current operational trucks. This deliberately does not open
 // the general Fleet trip register to Transport Coordinators.
-export const mySafariReport = asyncHandler(async (req, res) => {
+async function buildSafariReport(req) {
   const scope = await fleetScopeWhere(req.user, req.actingCompanyId);
   const tc = await coordinatorVisibility(req);
   let vehicleWhere = { ...scope, deletedAt: null, isActive: true };
@@ -491,7 +497,7 @@ export const mySafariReport = asyncHandler(async (req, res) => {
   const handedOut = new Set(tc ? tc.outgoing.map((x) => x.vehicleId) : []);
   const visibleVehicles = tc ? vehicles.filter((v) => !handedOut.has(v.id)) : vehicles;
   const vehicleIds = visibleVehicles.map((v) => v.id);
-  if (!vehicleIds.length) return res.json({ success: true, data: { generatedAt: new Date(), rows: [], summary: { safaris: 0, completed: 0, withTonnageDifference: 0 } } });
+  if (!vehicleIds.length) return { generatedAt: new Date(), rows: [], summary: { safaris: 0, completed: 0, withTonnageDifference: 0 } };
 
   const from = req.query.from ? new Date(req.query.from) : null;
   const to = req.query.to ? new Date(req.query.to) : null;
@@ -552,7 +558,7 @@ export const mySafariReport = asyncHandler(async (req, res) => {
     };
   });
 
-  res.json({ success: true, data: {
+  return {
     generatedAt: new Date(),
     summary: {
       safaris: rows.length,
@@ -564,7 +570,41 @@ export const mySafariReport = asyncHandler(async (req, res) => {
       netDifferenceTonnes: Math.round(rows.reduce((sum, r) => sum + num(r.tonnageDifference), 0) * 100) / 100,
     },
     rows,
-  } });
+  };
+}
+
+export const mySafariReport = asyncHandler(async (req, res) => {
+  res.json({ success: true, data: await buildSafariReport(req) });
+});
+
+// GET /fleet/my-fleet/report.pdf — branded A4 landscape PDF of the Transport Desk:
+// KPIs, current fleet (truck, trailer, driver, phone, journey, attention) and safari tonnage.
+// Shared by the PDF and Excel exports so both always show the same data.
+async function myFleetReportData(req) {
+  const [fleet, safari] = await Promise.all([buildMyFleet(req), buildSafariReport(req)]);
+  const firstVehicleId = fleet.rows?.[0]?.vehicle?.id;
+  const companyId = req.actingCompanyId
+    || (firstVehicleId ? (await prisma.vehicle.findUnique({ where: { id: firstVehicleId }, select: { companyId: true } }))?.companyId : null)
+    || req.user.companyId;
+  return { fleet, safari, context: await pdfContext(companyId) };
+}
+
+// GET /fleet/my-fleet/report.xlsx — same report as the PDF, as a branded workbook.
+export const myFleetReportXlsx = asyncHandler(async (req, res) => {
+  const { fleet, safari, context } = await myFleetReportData(req);
+  const wb = await buildMyFleetWorkbook({ context, fleet, safari });
+  await sendWorkbook(res, wb, `transport-desk-report-${new Date().toISOString().slice(0, 10)}.xlsx`);
+});
+
+export const myFleetReportPdf = asyncHandler(async (req, res) => {
+  const { fleet, safari, context } = await myFleetReportData(req);
+  const doc = new PDFDocument({ size: 'A4', layout: 'landscape', margins: { top: 40, bottom: 20, left: 32, right: 32 }, bufferPages: true });
+  const stamp = new Date().toISOString().slice(0, 10);
+  res.setHeader('Content-Type', 'application/pdf');
+  res.setHeader('Content-Disposition', `attachment; filename="transport-desk-report-${stamp}.pdf"`);
+  doc.pipe(res);
+  renderMyFleetReport(doc, { context, fleet, safari, preparedBy: req.user.email || req.user.username || req.user.id });
+  doc.end();
 });
 
 
@@ -660,7 +700,18 @@ function fineSafetyPenalty(category) {
 // GET /fleet/my-fleet/insights — the TC analytics/report dataset. Every query is
 // resolved from the trucks the coordinator can operate RIGHT NOW, including
 // accepted temporary handovers and excluding trucks handed out to another TC.
+// Insights are heavy (fuel, fines, mileage, scorecards) and change slowly: cache per
+// viewer + period for 60s and serve stale while rebuilding for up to 10 minutes.
 export const myFleetInsights = asyncHandler(async (req, res) => {
+  const key = `myfleet-insights:${req.user.id}:${req.actingCompanyId || 'ALL'}:${insightPeriodDays(req.query.days)}`;
+  if (req.query?.fresh === '1' || req.query?.fresh === 'true') invalidate(key);
+  const data = await cached(key, 60_000, () => new Promise((resolve, reject) => {
+    buildInsightsResponse(req, { json: (body) => resolve(body?.data ?? null), status() { return this; } }, reject);
+  }), { staleWhileRevalidate: 10 * 60_000 });
+  res.json({ success: true, data });
+});
+
+const buildInsightsResponse = asyncHandler(async (req, res) => {
   const { tc, vehicles } = await tcOperationalVehicles(req);
   const vehicleIds = vehicles.map((v) => v.id);
   const days = insightPeriodDays(req.query.days);

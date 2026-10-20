@@ -209,6 +209,13 @@ function LegacyIssueDetailRedirect() {
   return <Navigate to={isIct ? `/ict/issues/${id}` : `/issues/legacy-ict/${id}`} replace />;
 }
 
+// Transport Coordinators work from My Transport Desk instead of My Work.
+function MyDeskRoute() {
+  const { user } = useAuth();
+  if (user?.role === 'TRANSPORT_COORDINATOR') return <Navigate to="/fleet/my-fleet" replace />;
+  return <ConnectedMyDesk />;
+}
+
 // V18 keeps module-specific dashboard pages for SUPER_ADMIN only. Everyone
 // else uses `/`, where their accessible modules are summarized in one place.
 function SuperAdminDashboardOnly({ children }) {
@@ -266,7 +273,7 @@ export default function App() {
         <Route path="profile" element={<MyProfile />} />
         <Route path="notifications" element={<Notifications />} />
         <Route path="chat" element={<Chats />} />
-        <Route path="my-desk" element={<ConnectedMyDesk />} />
+        <Route path="my-desk" element={<MyDeskRoute />} />
 
         {/* Staff only */}
         <Route path="assignments" element={guardPermission('ict.asset.manage', <Assignments />)} />

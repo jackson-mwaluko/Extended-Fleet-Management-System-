@@ -1,4 +1,5 @@
 import multer from 'multer';
+import { DRIVER_PASSWORD_MIN } from '../services/fleet/userProvisioning.service.js';
 import prisma from '../config/prisma.js';
 import asyncHandler from '../utils/asyncHandler.js';
 import ApiError from '../utils/ApiError.js';
@@ -83,6 +84,8 @@ export const changePassword = asyncHandler(async (req, res) => {
 
   const user = await prisma.user.findUnique({ where: { id: req.user.id } });
   if (!user) throw ApiError.notFound('User not found');
+  const min = user.role === 'DRIVER' ? DRIVER_PASSWORD_MIN : 8;
+  if (String(newPassword || '').trim().length < min) throw ApiError.badRequest(`New password must be at least ${min} characters`);
 
   const ok = await comparePassword(currentPassword, user.passwordHash);
   if (!ok) throw ApiError.badRequest('Current password is incorrect');

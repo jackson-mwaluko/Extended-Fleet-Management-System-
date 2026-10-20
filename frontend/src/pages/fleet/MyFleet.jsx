@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import {
-  Accordion, AccordionDetails, AccordionSummary, Alert, Avatar, Box, Button, Card, CardContent, Chip,
-  Dialog, DialogActions, DialogContent, DialogTitle, Divider, Grid, IconButton, LinearProgress, MenuItem,
-  Stack, TextField, Typography,
+  Alert, Avatar, Box, Button, Card, CardContent, Chip, Collapse,
+  Dialog, DialogActions, DialogContent, DialogTitle, Divider, Grid, IconButton, InputAdornment, LinearProgress,
+  ListItemIcon, ListItemText, Menu, MenuItem, Pagination, Stack, Tab, Tabs, TextField, Tooltip, Typography,
 } from '@mui/material';
 import { alpha, useTheme } from '@mui/material/styles';
 import ExpandMoreIcon from '@mui/icons-material/ExpandMore';
@@ -37,17 +37,24 @@ import CancelIcon from '@mui/icons-material/CancelOutlined';
 import DoneAllIcon from '@mui/icons-material/DoneAllOutlined';
 import AddIcon from '@mui/icons-material/Add';
 import DeleteOutlineIcon from '@mui/icons-material/DeleteOutline';
+import MoreVertIcon from '@mui/icons-material/MoreVertRounded';
+import SearchIcon from '@mui/icons-material/SearchRounded';
+import DownloadIcon from '@mui/icons-material/FileDownloadOutlined';
+import TableChartIcon from '@mui/icons-material/TableChartOutlined';
+import PictureAsPdfIcon from '@mui/icons-material/PictureAsPdfOutlined';
 import { api } from '../../api/client.js';
+import { peekApiCache, prefetchApi, primeApiCache } from '../../api/useApiData.js';
 import { EmptyState } from '../../components/common/ui.jsx';
 import { useToast } from '../../context/ToastContext.jsx';
 import { useFleetPermissions } from '../../utils/fleetPermissions.js';
 import FleetQrLabelDialog from '../../components/fleet/FleetQrLabelDialog.jsx';
 import PostTripChecklistQueue from '../../components/fleet/PostTripChecklistQueue.jsx';
+import { MiniStat, SlimHeader } from '../../components/dashboard/commandUi.jsx';
 
 // A safari can be cancelled up to Loaded, never once the journey has started — matches the server.
 const CANCELLABLE_STATUSES = ['DRAFT', 'AWAITING_APPROVAL', 'OFFERED_TO_DRIVER', 'ACCEPTED', 'DECLINED', 'PRE_TRIP_INSPECTION', 'READY_FOR_LOADING', 'LOADING', 'LOADED', 'SUSPENDED'];
 import { pretty, tripStatusColor } from './_shared.js';
-import { pageSx, PageHero } from './_ui.jsx';
+import { pageSx } from './_ui.jsx';
 import { ResponsiveContainer, PieChart, Pie, Cell, Tooltip as ChartTooltip, BarChart, Bar, XAxis, YAxis, CartesianGrid, LineChart, Line } from 'recharts';
 
 const n = (v, d = 0) => Number(v || 0).toLocaleString(undefined, { maximumFractionDigits: d });
@@ -57,7 +64,20 @@ const dateInput = (v) => v ? new Date(new Date(v).getTime() - new Date(v).getTim
 const daysUntil = (v) => v ? Math.ceil((new Date(v).getTime() - Date.now()) / 86400000) : null;
 const todayInput = () => new Date().toISOString().slice(0, 10);
 const afterDaysInput = (days) => new Date(Date.now() + days * 86400000).toISOString().slice(0, 10);
-const escapeHtml = (v) => String(v ?? '—').replace(/[&<>"']/g, (c) => ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;' }[c]));
+const timeAgo = (v) => {
+  if (!v) return '';
+  const mins = Math.round((Date.now() - new Date(v).getTime()) / 60000);
+  if (mins < 1) return 'just now';
+  if (mins < 60) return `${mins} min ago`;
+  const hrs = Math.round(mins / 60);
+  if (hrs < 24) return `${hrs} h ago`;
+  return `${Math.round(hrs / 24)} d ago`;
+};
+const PAGE_SIZE = 20;
+const BOARD_URL = '/fleet/my-fleet';
+// Truck · Driver · Journey · Alerts · Actions
+const TRUCK_GRID = 'minmax(125px,.75fr) minmax(170px,1.05fr) minmax(190px,1.25fr) minmax(160px,1fr) 196px';
+const STAGES = [['ALL', 'All'], ['ON_ROAD', 'On road'], ['BORDER', 'At border'], ['OFFLOADING', 'At destination'], ['AVAILABLE', 'Available'], ['ATTENTION', 'Need attention']];
 
 const softCard = {
   borderRadius: 4,
@@ -74,6 +94,7 @@ const softInner = {
   backgroundImage: 'none',
 };
 const roundedPaper = { sx: { borderRadius: 4 } };
+const hdrBtn = { borderRadius: '8px', textTransform: 'none', fontWeight: 700, height: 32 };
 
 function operationalAlerts(row) {
   const alerts = [];
@@ -108,6 +129,16 @@ const KPI = ({ icon, label, value, sub, color = 'primary', onClick }) => (
   </Card>
 );
 
+function stageMatches(stage, row) {
+  if (stage === 'ALL') return true;
+  if (stage === 'AVAILABLE') return !row.trip;
+  if (stage === 'ATTENTION') return operationalAlerts(row).length > 0 || (row.readiness && row.readiness.status !== 'READY');
+  if (stage === 'BORDER') return row.trip?.status === 'AT_BORDER';
+  if (stage === 'OFFLOADING') return ['ARRIVED', 'OFFLOADING', 'DELIVERED'].includes(row.trip?.status);
+  if (stage === 'ON_ROAD') return ['DEPARTED', 'IN_TRANSIT', 'DELAYED', 'AT_BORDER', 'ARRIVED', 'OFFLOADING', 'DELIVERED', 'RETURN_JOURNEY'].includes(row.trip?.status);
+  return true;
+}
+
 function readinessMeta(readiness) {
   const status = readiness?.status || 'UNKNOWN';
   if (status === 'READY') return { color: 'success', label: 'Ready' };
@@ -136,16 +167,166 @@ function Milestones({ trip }) {
   return <Grid container spacing={1}>{items.map(([label, value]) => <Grid item xs={6} md={3} key={label}><Info label={label} value={dateTime(value)} /></Grid>)}</Grid>;
 }
 
+// Score bands: fixed status colours, always shown with a text label.
+const SCORE_BANDS = [
+  { min: 85, label: 'Strong', color: '#0ca30c' },
+  { min: 70, label: 'Good', color: '#2a78d6' },
+  { min: 55, label: 'Watch', color: '#fab219' },
+  { min: 0, label: 'Review', color: '#d03b3b' },
+];
+const bandFor = (score) => SCORE_BANDS.find((b) => score >= b.min) || SCORE_BANDS[3];
+
+function DriverPerformance({ insights, onOpen }) {
+  const cards = insights.driverScorecards || [];
+  const scored = cards.filter((d) => d.overallScore != null).sort((a, b) => a.overallScore - b.overallScore);
+  const unscored = cards.length - scored.length;
+  // Only real problems: a low score, or an operational alert such as a missing licence. Unscored is not a problem.
+  const needsLook = cards.filter((d) => (d.overallScore != null && d.overallScore < 70) || d.alerts?.length)
+    .sort((a, b) => (a.overallScore ?? 101) - (b.overallScore ?? 101));
+  const review = insights.summary?.driversNeedAttention || 0;
+
+  return (
+    <Card sx={{ ...softCard, borderRadius: '14px', mb: 2 }}>
+      <CardContent sx={{ p: 2, '&:last-child': { pb: 2 } }}>
+        <Stack direction={{ xs: 'column', md: 'row' }} justifyContent="space-between" spacing={1} alignItems={{ md: 'center' }} sx={{ mb: 1.5 }}>
+          <Box>
+            <Typography sx={{ fontSize: 16, fontWeight: 800 }}>My driver performance</Typography>
+            <Typography sx={{ fontSize: 13, color: 'text.secondary' }}>Operational scores for drivers on your current trucks, lowest first.</Typography>
+          </Box>
+          <Stack direction="row" spacing={0.75} alignItems="center" flexWrap="wrap" useFlexGap>
+            <Chip size="small" color={review ? 'error' : 'success'} label={review ? `${review} need review` : 'None need review'} sx={{ fontWeight: 700 }} />
+            {unscored > 0 && <Tooltip title="Not enough recorded activity in this period to score fairly."><Chip size="small" variant="outlined" label={`${unscored} not scored yet`} sx={{ fontWeight: 700 }} /></Tooltip>}
+            <Button size="small" variant="outlined" onClick={onOpen} sx={{ borderRadius: '8px', textTransform: 'none', fontWeight: 700 }}>Open scorecards</Button>
+          </Stack>
+        </Stack>
+
+        <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', lg: '1.3fr 1fr' }, gap: 2 }}>
+          <Box>
+            {scored.length ? (
+              <Stack spacing={0.75} sx={{ maxHeight: 330, overflowY: 'auto', pr: 0.5 }}>
+                {scored.map((d) => {
+                  const band = bandFor(d.overallScore);
+                  return (
+                    <Tooltip key={d.driverId} placement="top-start" title={`${d.truck} · Safety ${d.safetyScore ?? '—'} · Reliability ${d.reliabilityScore ?? '—'} · ${band.label}`}>
+                      <Box sx={{ display: 'grid', gridTemplateColumns: 'minmax(110px, 190px) 1fr 44px', alignItems: 'center', gap: 1.25, py: 0.25 }}>
+                        <Typography sx={{ fontSize: 12.5, fontWeight: 650 }} noWrap>{d.driverName}</Typography>
+                        <Box sx={{ height: 10, borderRadius: 5, bgcolor: 'action.hover', overflow: 'hidden' }}>
+                          <Box sx={{ width: `${Math.max(2, d.overallScore)}%`, height: '100%', borderRadius: 5, bgcolor: band.color, transition: 'width .4s ease' }} />
+                        </Box>
+                        <Typography sx={{ fontSize: 13, fontWeight: 800, textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}>{d.overallScore}</Typography>
+                      </Box>
+                    </Tooltip>
+                  );
+                })}
+              </Stack>
+            ) : <Alert severity="info" sx={{ borderRadius: '10px' }}>No driver has enough activity in this period to be scored yet.</Alert>}
+            <Stack direction="row" spacing={1.5} flexWrap="wrap" useFlexGap sx={{ mt: 1.25 }}>
+              {SCORE_BANDS.map((b) => (
+                <Stack key={b.label} direction="row" spacing={0.6} alignItems="center">
+                  <Box sx={{ width: 10, height: 10, borderRadius: '3px', bgcolor: b.color }} />
+                  <Typography sx={{ fontSize: 11.5, color: 'text.secondary' }}>{b.label} {b.min ? `${b.min}+` : '<55'}</Typography>
+                </Stack>
+              ))}
+            </Stack>
+          </Box>
+
+          <Box>
+            <Typography sx={{ fontSize: 11.5, fontWeight: 700, letterSpacing: '0.06em', textTransform: 'uppercase', color: 'text.secondary', mb: 0.75 }}>Needs a look</Typography>
+            {needsLook.length ? (
+              <Stack spacing={0.75} sx={{ maxHeight: 330, overflowY: 'auto', pr: 0.5 }}>
+                {needsLook.slice(0, 8).map((d) => {
+                  const band = d.overallScore != null ? bandFor(d.overallScore) : null;
+                  return (
+                    <Box key={d.driverId} sx={{ px: 1.25, py: 1, border: '1px solid', borderColor: 'divider', borderRadius: '10px', borderLeft: '3px solid', borderLeftColor: band?.color || 'divider' }}>
+                      <Stack direction="row" justifyContent="space-between" spacing={1} alignItems="center">
+                        <Box sx={{ minWidth: 0 }}>
+                          <Typography sx={{ fontSize: 13.5, fontWeight: 750 }} noWrap>{d.driverName}</Typography>
+                          <Typography sx={{ fontSize: 12, color: 'text.secondary' }} noWrap>{d.truck} · Safety {d.safetyScore ?? '—'} · Reliability {d.reliabilityScore ?? '—'}</Typography>
+                          {d.alerts?.[0] && <Typography sx={{ fontSize: 12, color: 'warning.dark', fontWeight: 650 }} noWrap>{d.alerts[0]}</Typography>}
+                        </Box>
+                        <Typography sx={{ fontSize: 12, fontWeight: 800, color: band ? 'text.primary' : 'text.secondary', whiteSpace: 'nowrap' }}>{band ? `${d.overallScore} · ${band.label}` : 'Not scored'}</Typography>
+                      </Stack>
+                    </Box>
+                  );
+                })}
+              </Stack>
+            ) : <Alert severity="success" sx={{ borderRadius: '10px' }}>No driver needs attention in this period.</Alert>}
+          </Box>
+        </Box>
+        <Typography sx={{ fontSize: 12, color: 'text.secondary', mt: 1.5 }}>
+          The score is an operational indicator, not a disciplinary decision. Truck defects from the post-trip checklist are not counted as driver fault.
+        </Typography>
+      </CardContent>
+    </Card>
+  );
+}
+
+const STEP_COPY = {
+  DEPARTED: { tone: 'success', icon: DoneAllIcon, title: 'Start journey', confirm: 'Start journey', body: (r) => `Enter the tonnes actually loaded on ${r.vehicle.registrationNumber}. The safari moves to Departed.` },
+  COMPLETED: { tone: 'success', icon: DoneAllIcon, title: 'Complete safari', confirm: 'Complete safari', body: (r) => `This marks ${r.trip.number} as completed. It can't be undone.` },
+  CANCELLED: { tone: 'error', icon: CancelIcon, title: 'Cancel safari', confirm: 'Cancel safari', body: (r) => `${r.trip.number} will be cancelled and ${r.vehicle.registrationNumber} becomes available again.` },
+  RESET: { tone: 'warning', icon: PasswordIcon, title: 'Reset driver password', confirm: 'Reset password', body: (r) => `A temporary password will be generated for ${r.driver?.displayName}. They must change it after signing in.` },
+};
+
+/** Centred confirm / input dialog for safari steps and password resets. */
+function StepDialog({ step, busy, error, onChange, onClose, onSubmit }) {
+  const copy = step ? STEP_COPY[step.kind] : null;
+  const Icon = copy?.icon || DoneAllIcon;
+  const row = step?.row;
+  const showError = !!(step?.touched && error);
+  return (
+    <Dialog open={!!step} onClose={onClose} maxWidth="xs" fullWidth PaperProps={{ sx: { borderRadius: '18px', p: 1 } }}>
+      {step && copy && <>
+        <DialogContent sx={{ textAlign: 'center', pt: 3 }}>
+          <Box sx={{ width: 56, height: 56, mx: 'auto', mb: 1.5, borderRadius: '50%', display: 'grid', placeItems: 'center', color: `${copy.tone}.main`, bgcolor: (t) => alpha(t.palette[copy.tone].main, 0.12) }}>
+            <Icon />
+          </Box>
+          <Typography sx={{ fontSize: 19, fontWeight: 800, letterSpacing: '-0.01em' }}>{copy.title}</Typography>
+          <Typography sx={{ fontSize: 13.5, color: 'text.secondary', mt: 0.5, mb: 2 }}>{copy.body(row)}</Typography>
+          <Stack direction="row" spacing={0.75} justifyContent="center" flexWrap="wrap" useFlexGap sx={{ mb: 2 }}>
+            <Chip size="small" icon={<LocalShippingIcon />} label={row.vehicle.registrationNumber} sx={{ fontWeight: 700 }} />
+            {row.trip && <Chip size="small" label={row.trip.number} sx={{ fontWeight: 700 }} />}
+            {row.trip && (row.trip.origin || row.trip.destination) && <Chip size="small" variant="outlined" label={`${row.trip.origin || '—'} → ${row.trip.destination || '—'}`} />}
+          </Stack>
+          {step.kind === 'DEPARTED' && (
+            <TextField
+              autoFocus fullWidth type="number" label="Loaded tonnes" value={step.value}
+              onChange={(e) => onChange(e.target.value)}
+              onKeyDown={(e) => { if (e.key === 'Enter') onSubmit(); }}
+              error={showError} helperText={showError ? error : 'Actual weight on the truck, in tonnes (not kg).'}
+              InputProps={{ endAdornment: <InputAdornment position="end">t</InputAdornment>, inputProps: { min: 0, step: 0.01 } }}
+            />
+          )}
+          {step.kind === 'CANCELLED' && (
+            <TextField
+              autoFocus fullWidth multiline minRows={2} label="Reason for cancelling" value={step.value}
+              onChange={(e) => onChange(e.target.value)}
+              error={showError} helperText={showError ? error : 'Saved on the safari history.'}
+            />
+          )}
+        </DialogContent>
+        <DialogActions sx={{ px: 3, pb: 2.5, gap: 1, '& > :not(style) ~ :not(style)': { ml: 0 } }}>
+          <Button fullWidth variant="outlined" onClick={onClose} disabled={busy} sx={{ borderRadius: '10px', textTransform: 'none', fontWeight: 700, height: 42 }}>Go back</Button>
+          <Button fullWidth variant="contained" color={copy.tone} disableElevation onClick={onSubmit} disabled={busy} sx={{ borderRadius: '10px', textTransform: 'none', fontWeight: 700, height: 42 }}>
+            {busy ? 'Working…' : copy.confirm}
+          </Button>
+        </DialogActions>
+      </>}
+    </Dialog>
+  );
+}
+
 export default function MyFleet() {
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const { toast } = useToast();
   const { can } = useFleetPermissions();
   const theme = useTheme();
-  const [data, setData] = useState(null);
+  const [data, setData] = useState(() => peekApiCache(BOARD_URL) ?? null);
+  const [refreshing, setRefreshing] = useState(false);
   const [routes, setRoutes] = useState([]);
   const [clients, setClients] = useState([]);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(() => peekApiCache(BOARD_URL) === undefined);
   const [error, setError] = useState('');
   const [search, setSearch] = useState('');
   const initialStage = ['ALL','ON_ROAD','BORDER','OFFLOADING','AVAILABLE','ATTENTION'].includes(String(searchParams.get('stage') || '').toUpperCase()) ? String(searchParams.get('stage')).toUpperCase() : 'ALL';
@@ -166,23 +347,64 @@ export default function MyFleet() {
   const [driverCredentials, setDriverCredentials] = useState(null);
   const [insights, setInsights] = useState(null);
   const [insightDays, setInsightDays] = useState(30);
+  const [tab, setTab] = useState('trucks');
+  const [expanded, setExpanded] = useState(null);
+  const [menu, setMenu] = useState(null);
+  const [page, setPage] = useState(1);
+  const [step, setStep] = useState(null);
+  const [stepBusy, setStepBusy] = useState(false);
 
-  const load = useCallback(async () => {
-    setLoading(true); setError('');
+  // Board first (painted from cache when we have it), everything else in the background.
+  // load(false) on mount reuses the login prefetch / server cache; any other call
+  // (Refresh button, after an action) asks the server for a fresh board.
+  const load = useCallback(async (fresh = true) => {
+    setError('');
+    setRefreshing(true);
     try {
-      const [fleet, routeRes, clientRes, handoverRes, insightRes] = await Promise.all([
-        api.get('/fleet/my-fleet'),
-        api.get('/fleet/routes').catch(() => ({ data: { data: [] } })),
-        api.get('/fleet/clients').catch(() => ({ data: { data: [] } })),
-        api.get('/fleet/handovers').catch(() => ({ data: { data: [], meta: {} } })),
-        api.get(`/fleet/my-fleet/insights?days=${insightDays}`).catch(() => ({ data: { data: null } })),
-      ]);
-      setData(fleet.data.data); setRoutes(routeRes.data?.data || []); setClients(clientRes.data?.data || []);
-      setHandovers(handoverRes.data?.data || []); setHandoverMeta(handoverRes.data?.meta || {}); setInsights(insightRes.data?.data || null);
-    } catch (e) { setError(e.response?.data?.message || 'Could not load My Fleet'); }
-    finally { setLoading(false); }
+      let board = fresh === false ? peekApiCache(BOARD_URL) : undefined;
+      if (fresh === false && board === undefined) board = await prefetchApi(BOARD_URL);
+      if (fresh !== false || board === undefined) {
+        const r = await api.get(BOARD_URL, { params: fresh !== false ? { fresh: 1 } : undefined });
+        board = r.data.data;
+      }
+      primeApiCache(BOARD_URL, board);
+      setData(board);
+    } catch (e) {
+      setError(e.response?.data?.message || 'Could not load My Fleet');
+    } finally {
+      setLoading(false);
+      setRefreshing(false);
+    }
+    api.get('/fleet/handovers', { _silent: true })
+      .then((r) => { setHandovers(r.data?.data || []); setHandoverMeta(r.data?.meta || {}); })
+      .catch(() => {});
+  }, []);
+  useEffect(() => {
+    load(false);
+    // A cached board was shown instantly; quietly bring it up to date.
+    if (peekApiCache(BOARD_URL) !== undefined) {
+      api.get(BOARD_URL, { _silent: true }).then((r) => { primeApiCache(BOARD_URL, r.data.data); setData(r.data.data); }).catch(() => {});
+    }
+  }, [load]);
+
+  // Performance data is heavier and only feeds the Performance tab and driver scores.
+  useEffect(() => {
+    let live = true;
+    api.get(`/fleet/my-fleet/insights?days=${insightDays}`, { _silent: true })
+      .then((r) => { if (live) setInsights(r.data?.data || null); })
+      .catch(() => {});
+    return () => { live = false; };
   }, [insightDays]);
-  useEffect(() => { load(); }, [load]);
+
+  // Routes and clients are only needed by the trip office-fields dialog.
+  const ensureLookups = useCallback(async () => {
+    if (routes.length || clients.length) return;
+    const [routeRes, clientRes] = await Promise.all([
+      api.get('/fleet/routes', { _silent: true }).catch(() => ({ data: { data: [] } })),
+      api.get('/fleet/clients', { _silent: true }).catch(() => ({ data: { data: [] } })),
+    ]);
+    setRoutes(routeRes.data?.data || []); setClients(clientRes.data?.data || []);
+  }, [routes.length, clients.length]);
 
   const summary = data?.summary || {};
   const matches = useCallback((row) => {
@@ -192,17 +414,16 @@ export default function MyFleet() {
       row.currentLocation?.label].filter(Boolean).join(' ').toLowerCase();
     return hay.includes(search.trim().toLowerCase());
   }, [search]);
-  const matchesStage = useCallback((row) => {
-    if (stageFilter === 'ALL') return true;
-    if (stageFilter === 'AVAILABLE') return !row.trip;
-    if (stageFilter === 'ATTENTION') return operationalAlerts(row).length > 0 || (row.readiness && row.readiness.status !== 'READY');
-    if (stageFilter === 'BORDER') return row.trip?.status === 'AT_BORDER';
-    if (stageFilter === 'OFFLOADING') return ['ARRIVED', 'OFFLOADING', 'DELIVERED'].includes(row.trip?.status);
-    if (stageFilter === 'ON_ROAD') return ['DEPARTED', 'IN_TRANSIT', 'DELAYED', 'AT_BORDER', 'ARRIVED', 'OFFLOADING', 'DELIVERED', 'RETURN_JOURNEY'].includes(row.trip?.status);
-    return true;
-  }, [stageFilter]);
+  const matchesStage = useCallback((row) => stageMatches(stageFilter, row), [stageFilter]);
   const visibleRows = useMemo(() => (data?.rows || []).filter(matches).filter(matchesStage), [data, matches, matchesStage]);
-  const focusTrucks = useCallback((stage = 'ALL') => { setStageFilter(stage); setTimeout(() => document.getElementById('my-trucks')?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 40); }, []);
+  const stageCounts = useMemo(() => {
+    const rows = (data?.rows || []).filter(matches);
+    return Object.fromEntries(STAGES.map(([key]) => [key, rows.filter((row) => stageMatches(key, row)).length]));
+  }, [data, matches]);
+  useEffect(() => { setPage(1); setExpanded(null); }, [search, stageFilter]);
+  const pageCount = Math.max(1, Math.ceil(visibleRows.length / PAGE_SIZE));
+  const pagedRows = visibleRows.slice((Math.min(page, pageCount) - 1) * PAGE_SIZE, Math.min(page, pageCount) * PAGE_SIZE);
+  const focusTrucks = useCallback((stage = 'ALL') => { setTab('trucks'); setStageFilter(stage); setTimeout(() => document.getElementById('my-trucks')?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 40); }, []);
   useEffect(() => { const stage = String(searchParams.get('stage') || '').toUpperCase(); if (['ALL','ON_ROAD','BORDER','OFFLOADING','AVAILABLE','ATTENTION'].includes(stage)) setStageFilter(stage); if (window.location.hash === '#my-trucks') setTimeout(() => document.getElementById('my-trucks')?.scrollIntoView({ behavior:'smooth', block:'start' }), 120); }, [searchParams]);
   const pendingHandovers = useMemo(() => handovers.flatMap((handover) => (handover.invites || [])
     .filter((invite) => invite.recipientCoordinatorId === handoverMeta.myEmployeeId && invite.status === 'PENDING')
@@ -212,6 +433,7 @@ export default function MyFleet() {
 
   const openTripEditor = (row) => {
     const t = row.trip; if (!t) return;
+    ensureLookups();
     setTripEdit({ id: t.id, number: t.number, clientId: t.clientId || '', routeId: t.routeId || '', cargoDescription: t.cargoDescription || '', cargoCategory: t.cargoCategory || '', standardDistanceKm: t.routeDistanceKm || '', fuelAllocationLitres: t.fuel?.allocatedLitres || '', mileageAllowance: t.mileageAllowance || '', returnMileageAllowance: t.returnMileageAllowance || '', expectedDeparture: dateInput(t.expectedDeparture), expectedLoadingAt: dateInput(t.expectedLoadingAt), expectedBorderArrival: dateInput(t.expectedBorderArrival), expectedBorderExit: dateInput(t.expectedBorderExit), expectedOffloadingAt: dateInput(t.expectedOffloadingAt), expectedArrival: dateInput(t.expectedArrival) });
   };
   const saveTrip = async () => {
@@ -243,9 +465,8 @@ export default function MyFleet() {
     } catch (e) { toast.error(e.response?.data?.message || 'Could not update odometer'); } finally { setSaving(false); }
   };
 
-  const resetPassword = async (row) => {
-    if (!row.driver?.id) return;
-    if (!window.confirm(`Reset password for ${row.driver.displayName}? A temporary password will be generated.`)) return;
+  const resetPassword = (row) => { if (row.driver?.id) setStep({ kind: 'RESET', row, value: '' }); };
+  const doResetPassword = async (row) => {
     try {
       const r = await api.post(`/fleet/drivers/${row.driver.id}/reset-password`, {}, { _silent: true });
       setDriverCredentials({ driverName: row.driver.displayName, username: r.data?.data?.username || '', temporaryPassword: r.data?.data?.temporaryPassword || r.data?.data?.password || '' });
@@ -351,22 +572,23 @@ export default function MyFleet() {
     } catch (e) { toast.error(e.response?.data?.message || 'Could not respond to handover'); }
   };
 
-  const printMyTrucksReport = async () => {
+  const [exportBusy, setExportBusy] = useState(null);
+  const [exportAnchor, setExportAnchor] = useState(null);
+  // Downloads the Transport Desk report built on the server, as Excel or PDF.
+  const exportFleetReport = async (format) => {
+    setExportAnchor(null);
+    setExportBusy(format);
     try {
-      const report = await api.get('/fleet/my-fleet/safari-report', { _silent: true });
-      const safariRows = report.data?.data?.rows || [];
-      const reportSummary = report.data?.data?.summary || {};
-      const currentRows = (data?.rows || []).map((row) => {
-        const alerts = operationalAlerts(row).map((x) => x.label).join(', ') || 'None';
-        const route = row.trip ? `${row.trip.origin || '—'} → ${row.trip.destination || '—'}` : 'No active safari';
-        return `<tr><td><b>${escapeHtml(row.vehicle.registrationNumber)}</b><br><small>${escapeHtml(row.trailer?.registrationNumber ? `Trailer ${row.trailer.registrationNumber}` : 'No trailer')}</small></td><td>${escapeHtml(row.driver?.displayName || 'No driver')}</td><td>${escapeHtml(row.trip?.number || '—')}<br><small>${escapeHtml(route)}</small></td><td>${escapeHtml(row.currentLocation?.label || 'Pending')}</td><td>${escapeHtml(pretty(row.readiness?.status || 'UNKNOWN'))}</td><td>${escapeHtml(alerts)}</td></tr>`;
-      }).join('');
-      const safariHtml = safariRows.map((r) => `<tr><td><b>${escapeHtml(r.truck)}</b><br><small>Trailer ${escapeHtml(r.trailer)}</small></td><td>${escapeHtml(r.driver)}</td><td><b>${escapeHtml(r.tripNumber)}</b><br><small>${escapeHtml(`${r.origin || '—'} → ${r.destination || '—'}`)}</small></td><td>${escapeHtml(dateTime(r.loadedAt))}</td><td>${escapeHtml(dateTime(r.journeyStartedAt))}</td><td>${escapeHtml(dateTime(r.borderArrivalAt))}</td><td>${escapeHtml(dateTime(r.borderExitAt))}</td><td>${escapeHtml(dateTime(r.destinationArrivalAt))}</td><td>${escapeHtml(dateTime(r.offloadingCompletedAt || r.offloadingStartedAt))}</td><td>${escapeHtml(r.loadedTonnes == null ? '—' : `${n(r.loadedTonnes, 2)} t`)}</td><td>${escapeHtml(r.offloadedTonnes == null ? '—' : `${n(r.offloadedTonnes, 2)} t`)}</td><td><b>${escapeHtml(r.tonnageDifference == null ? '—' : `${n(r.tonnageDifference, 2)} t`)}</b></td><td>${escapeHtml(pretty(r.status))}</td></tr>`).join('');
-      const w = window.open('', '_blank');
-      if (!w) return toast.error('Allow pop-ups to print the report');
-      w.document.write(`<!doctype html><html><head><title>TC Fleet & Safari Report</title><style>@page{size:A4 landscape;margin:9mm}body{font-family:Arial,sans-serif;color:#172033;padding:18px}h1{margin:0 0 5px;font-size:22px}h2{margin:22px 0 8px;font-size:15px}.muted{color:#667085;font-size:11px}.summary{display:flex;gap:8px;flex-wrap:wrap;margin:14px 0}.k{border:1px solid #dfe3e8;border-radius:8px;padding:8px 12px;min-width:105px}.k b{font-size:18px;display:block}table{width:100%;border-collapse:collapse;font-size:9px;page-break-inside:auto}tr{page-break-inside:avoid}th,td{border:1px solid #dfe3e8;padding:5px;vertical-align:top;text-align:left}th{background:#f3f6fa;font-size:8.5px}small{color:#667085}.note{margin-top:7px;font-size:10px;color:#667085}@media print{body{padding:0}}</style></head><body><h1>Transport Coordinator Fleet & Safari Report</h1><div class="muted">Generated ${escapeHtml(new Date().toLocaleString())} · Only trucks within this coordinator's operational responsibility</div><div class="summary"><div class="k"><b>${escapeHtml(summary.trucks || 0)}</b>Current trucks</div><div class="k"><b>${escapeHtml(summary.drivers || 0)}</b>Drivers</div><div class="k"><b>${escapeHtml(reportSummary.safaris || 0)}</b>Safaris</div><div class="k"><b>${escapeHtml(reportSummary.completed || 0)}</b>Completed</div><div class="k"><b>${escapeHtml(n(reportSummary.loadedTonnes,2))}</b>Loaded t</div><div class="k"><b>${escapeHtml(n(reportSummary.offloadedTonnes,2))}</b>Offloaded t</div><div class="k"><b>${escapeHtml(n(reportSummary.netDifferenceTonnes,2))}</b>Difference t</div></div><h2>Current Fleet</h2><table><thead><tr><th>Truck / Trailer</th><th>Driver</th><th>Current Safari</th><th>Location</th><th>Readiness</th><th>Attention</th></tr></thead><tbody>${currentRows || '<tr><td colspan="6">No current trucks.</td></tr>'}</tbody></table><h2>Safari Milestones & Tonnage</h2><table><thead><tr><th>Truck / Trailer</th><th>Driver</th><th>Safari / Route</th><th>Loaded date</th><th>Journey start</th><th>Border arrival</th><th>Border exit</th><th>Destination arrival</th><th>Offloading date</th><th>Loaded t</th><th>Offloaded t</th><th>Difference t</th><th>Status</th></tr></thead><tbody>${safariHtml || '<tr><td colspan="13">No safari history found.</td></tr>'}</tbody></table><div class="note">Tonnage difference = loaded tonnes − offloaded tonnes. Negative values mean the recorded offloaded weight is higher than the departure weight and should be reviewed.</div><script>window.onload=()=>setTimeout(()=>window.print(),250)<\/script></body></html>`);
-      w.document.close();
-    } catch (e) { toast.error(e.response?.data?.message || 'Could not prepare TC Fleet report'); }
+      const r = await api.get(`/fleet/my-fleet/report.${format}`, { responseType: 'blob', _silent: true });
+      const url = URL.createObjectURL(r.data);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `transport-desk-report-${new Date().toISOString().slice(0, 10)}.${format}`;
+      document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 60000);
+      toast.success(format === 'xlsx' ? 'Excel report downloaded' : 'PDF report downloaded');
+    } catch (e) { toast.error(e.response?.data?.message || 'Could not prepare the fleet report'); }
+    finally { setExportBusy(null); }
   };
 
   const openNextAction = (item) => {
@@ -380,123 +602,270 @@ export default function MyFleet() {
     if (item.vehicleId) return navigate(`/fleet/vehicles/${item.vehicleId}/360`);
   };
 
-  const transition = async (row, toStatus) => {
-    let reason = '';
-    let loadedTonnes;
-    if (toStatus === 'CANCELLED') { reason = window.prompt(`Reason for cancelling ${row.trip.number}:`) || ''; if (!reason.trim()) return; }
-    if (toStatus === 'DEPARTED') {
-      const entered = window.prompt(`Loaded tonnes for ${row.trip.number}:`, row.trip.loadedTonnes ? String(row.trip.loadedTonnes) : '');
-      if (entered === null) return;
-      loadedTonnes = Number(entered);
-      if (!Number.isFinite(loadedTonnes) || loadedTonnes <= 0) return toast.error('Enter the actual loaded tonnes before starting the journey');
-      if (loadedTonnes > 200) return toast.error('Enter the load in tonnes, not kilograms');
-    }
-    if (toStatus === 'COMPLETED' && !window.confirm(`End ${row.trip.number}? This will mark the trip completed.`)) return;
-    try { await api.post(`/fleet/trips/${row.trip.id}/transition`, { toStatus, reason, loadedTonnes }, { _silent: true }); toast.success(`Trip moved to ${pretty(toStatus)}`); await load(); }
-    catch (e) { toast.error(e.response?.data?.message || `Could not move trip to ${pretty(toStatus)}`); }
+  // Opens the in-page step dialog (no blocking browser prompts).
+  const transition = (row, toStatus) => {
+    if (!row.trip) return;
+    setStep({ kind: toStatus, row, value: toStatus === 'DEPARTED' && row.trip.loadedTonnes != null ? String(row.trip.loadedTonnes) : '' });
   };
 
-  const rowCard = (row) => {
+  const stepError = (st) => {
+    if (!st) return '';
+    if (st.kind === 'DEPARTED') {
+      if (st.value === '') return 'Enter the actual loaded tonnes.';
+      const t = Number(st.value);
+      if (!Number.isFinite(t) || t <= 0) return 'Loaded tonnes must be more than 0.';
+      if (t > 200) return 'That looks like kilograms. Enter the load in tonnes.';
+    }
+    if (st.kind === 'CANCELLED' && !st.value.trim()) return 'Give a reason for cancelling.';
+    return '';
+  };
+
+  const submitStep = async () => {
+    if (!step || stepError(step)) { setStep((st) => st && { ...st, touched: true }); return; }
+    const { kind, row, value } = step;
+    setStepBusy(true);
+    try {
+      if (kind === 'RESET') {
+        await doResetPassword(row);
+      } else {
+        await api.post(`/fleet/trips/${row.trip.id}/transition`, {
+          toStatus: kind,
+          reason: kind === 'CANCELLED' ? value.trim() : '',
+          loadedTonnes: kind === 'DEPARTED' ? Number(value) : undefined,
+        }, { _silent: true });
+        toast.success(`${row.trip.number} moved to ${pretty(kind)}`);
+        await load();
+      }
+      setStep(null);
+    } catch (e) {
+      toast.error(e.response?.data?.message || `Could not move trip to ${pretty(kind)}`);
+    } finally {
+      setStepBusy(false);
+    }
+  };
+
+  const rowActions = (row) => {
+    const items = [
+      { label: 'View safari', icon: RouteIcon, show: !!row.trip, run: () => navigate(`/fleet/trips/${row.trip.id}/updates`) },
+      { label: 'Refuel plan', icon: LocalGasStationIcon, show: !!row.trip && can('fleet.fuel.allocate'), run: () => loadFuelPoints(row) },
+      { label: 'Truck 360', icon: LocalShippingIcon, show: true, run: () => navigate(`/fleet/vehicles/${row.vehicle.id}/360`) },
+      { label: 'Maintenance', icon: BuildIcon, show: true, run: () => navigate(`/workshop/issues?vehicleId=${row.vehicle.id}`) },
+      { divider: true },
+      { label: 'Safari office fields', icon: EditIcon, show: !!row.trip && can('fleet.trip.update'), run: () => openTripEditor(row) },
+      { label: 'Driver details', icon: PersonIcon, show: !!row.driver && can('fleet.driver.operational.manage'), run: () => setDriverEdit({ ...row.driver, licenceExpiry: row.driver.licenceExpiry ? String(row.driver.licenceExpiry).slice(0, 10) : '', passportExpiry: row.driver.passportExpiry ? String(row.driver.passportExpiry).slice(0, 10) : '' }) },
+      { label: 'Reset driver password', icon: PasswordIcon, show: !!row.driver && can('fleet.driver.password.reset'), run: () => resetPassword(row) },
+      { label: 'Update odometer', icon: SpeedIcon, show: can('fleet.vehicle.odometer.update'), run: () => setOdometerEdit({ vehicleId: row.vehicle.id, tripId: row.trip?.id || '', odometer: row.vehicle.currentOdometer ?? '', note: '' }) },
+      { label: 'Truck QR', icon: QrCodeIcon, show: can('fleet.qr.manage'), run: () => showQr(row) },
+      { label: 'Truck report', icon: PrintIcon, show: can('fleet.report.view'), run: () => printPdf(`/fleet/vehicles/${row.vehicle.id}/operational-report.pdf`, `${row.vehicle.registrationNumber}-operational-report.pdf`) },
+      { label: 'Safari history', icon: HistoryIcon, show: can('fleet.report.view'), run: () => printPdf(`/fleet/vehicles/${row.vehicle.id}/trip-history-report.pdf`, `${row.vehicle.registrationNumber}-trip-history.pdf`) },
+      { divider: true },
+      { label: 'Cancel safari', icon: CancelIcon, danger: true, show: !!row.trip && can('fleet.trip.cancel') && CANCELLABLE_STATUSES.includes(row.trip.status) && !row.trip.actualDeparture, run: () => transition(row, 'CANCELLED') },
+    ].filter((i) => i.divider || i.show);
+    // Drop leading, trailing and doubled dividers left after permission filtering.
+    return items.filter((i, idx, arr) => !i.divider || (idx > 0 && idx < arr.length - 1 && !arr[idx - 1].divider));
+  };
+
+  const iconBtnSx = { width: 30, height: 30, border: '1px solid', borderColor: 'divider', borderRadius: '8px' };
+
+  const truckRow = (row) => {
     const alerts = operationalAlerts(row);
-    const onSafari = !!row.trip;
+    const trip = row.trip;
     const driverScore = row.driver?.id ? scorecardByDriver.get(row.driver.id) : null;
     const phoneHref = row.driver?.phone ? `tel:${String(row.driver.phone).replace(/\s+/g, '')}` : undefined;
-    return <Card key={row.vehicle.id} sx={{ ...softCard, mb: 1.6, overflow: 'hidden' }}>
-      <CardContent sx={{ p: { xs: 1.8, md: 2.25 }, '&:last-child': { pb: 2.25 } }}>
-        <Grid container spacing={2} alignItems="center">
-          <Grid item xs={12} lg={3.2}>
-            <Stack direction="row" spacing={1.3} alignItems="center">
-              <Avatar variant="rounded" src={row.vehicle.imageUrl || undefined} sx={{ width: 56, height: 56, borderRadius: 3, color: 'primary.main', bgcolor: (t) => alpha(t.palette.primary.main, 0.12) }}><LocalShippingIcon /></Avatar>
-              <Box minWidth={0}>
-                <Stack direction="row" spacing={.7} alignItems="center" flexWrap="wrap" useFlexGap><Typography variant="h5" fontWeight={950} letterSpacing="-.02em">{row.vehicle.registrationNumber}</Typography><Chip size="small" color={readinessMeta(row.readiness).color} label={readinessMeta(row.readiness).label} sx={{ fontWeight: 750 }} /></Stack>
-                <Chip size="small" variant="outlined" color={row.trailer?.registrationNumber?'primary':'warning'} label={row.trailer?.registrationNumber ? `TRAILER · ${row.trailer.registrationNumber}` : 'TRAILER NOT HOOKED'} sx={{mt:.45,fontWeight:850}}/>
-                {row.responsibility?.type==='HANDOVER_IN'&&<Chip size="small" color="info" variant="outlined" label="Temporary operational cover" sx={{mt:.5}}/>}
-              </Box>
-            </Stack>
-          </Grid>
-          <Grid item xs={12} sm={6} lg={2.8}>
-            <Stack direction="row" spacing={1} alignItems="center"><Avatar src={row.driver?.profilePhotoUrl || undefined} sx={{width:40,height:40}}><PersonIcon/></Avatar><Box minWidth={0}><Typography variant="caption" color="text.secondary">My driver</Typography><Stack direction="row" spacing={.55} alignItems="center" flexWrap="wrap" useFlexGap><Typography fontWeight={900} noWrap>{row.driver?.displayName||'No driver assigned'}</Typography>{row.driver&&<Chip size="small" color={driverScoreMeta(driverScore?.overallScore).color} variant="outlined" label={driverScoreMeta(driverScore?.overallScore).label} onClick={()=>navigate('/fleet/my-fleet/reports?tab=DRIVERS')} sx={{height:22,fontWeight:800}}/>}</Stack><Typography variant="caption" color="text.secondary">{row.driver?.phone||'Phone not recorded'}</Typography></Box></Stack>
-          </Grid>
-          <Grid item xs={12} sm={6} lg={3}>
-            <Typography variant="caption" color="text.secondary">Safari / journey</Typography>
-            <Stack direction="row" spacing={.7} alignItems="center" flexWrap="wrap" useFlexGap><Typography fontWeight={900}>{row.trip?.number||'No active safari'}</Typography>{row.trip&&<Chip size="small" color={tripStatusColor(row.trip.status)} label={pretty(row.trip.status)} sx={{fontWeight:750}}/>}</Stack>
-            <Typography variant="body2" color="text.secondary">{row.trip?`${row.trip.origin||'—'} → ${row.trip.destination||'—'}`:'Truck is currently available for the next assignment'}</Typography>
-            {row.trip?.loadedTonnes!=null&&<Typography variant="caption" color="text.secondary" display="block">Loaded: <b>{n(row.trip.loadedTonnes,2)} t</b>{row.trip.offloadedTonnes!=null&&<> · Offloaded: <b>{n(row.trip.offloadedTonnes,2)} t</b> · Difference: <b>{n(row.trip.tonnageDifference,2)} t</b></>}</Typography>}
-            {!!row.trip?.fuel?.points?.length&&<Typography variant="caption" display="block" color="primary.main" fontWeight={750}>Refuel plan: {row.trip.fuel.points.length} stop(s) · first {row.trip.fuel.points[0].locationName}</Typography>}
-          </Grid>
-          <Grid item xs={12} lg={3}>
-            <Stack direction="row" spacing={.8} alignItems="flex-start"><LocationOnIcon color="primary" fontSize="small"/><Box><Typography variant="caption" color="text.secondary">Latest location</Typography><Typography fontWeight={850}>{row.currentLocation?.label||(row.currentLocation?.gpsLat?`${row.currentLocation.gpsLat}, ${row.currentLocation.gpsLng}`:'Location pending')}</Typography><Typography variant="caption" color="text.secondary">{row.currentLocation?.at?dateTime(row.currentLocation.at):'Awaiting driver/tracking update'}</Typography></Box></Stack>
-          </Grid>
-        </Grid>
+    const ready = readinessMeta(row.readiness);
+    const open = expanded === row.vehicle.id;
+    const location = row.currentLocation?.label || (row.currentLocation?.gpsLat ? `${row.currentLocation.gpsLat}, ${row.currentLocation.gpsLng}` : null);
+    const route = trip && (trip.origin || trip.destination) ? `${trip.origin || '—'} → ${trip.destination || '—'}` : null;
+    const primary = trip?.status === 'LOADED' && can('fleet.trip.update') ? { label: 'Start journey', short: 'Start', run: () => transition(row, 'DEPARTED') }
+      : trip?.status === 'OFFLOADING' && can('fleet.trip.complete') ? { label: 'Complete safari', short: 'Complete', run: () => transition(row, 'COMPLETED') }
+        : null;
+    // Readiness issue first (with its reasons in a tooltip), then operational alerts.
+    const readinessIssues = [...(row.readiness?.blockers || []), ...(row.readiness?.warnings || [])];
+    const flags = [
+      ...(row.readiness && row.readiness.status !== 'READY' ? [{ label: ready.label, color: ready.color, tip: readinessIssues.map((i) => i.reason || i.title).filter(Boolean).slice(0, 4).join(' · ') || 'Review readiness' }] : []),
+      ...alerts.map((a) => ({ ...a, tip: a.label })),
+    ];
+    const worst = flags.some((f) => f.color === 'error') ? 'error' : flags.length ? 'warning' : 'success';
+    const col = (order) => ({ order: { xs: order, lg: 0 }, gridColumn: { xs: '1 / -1', lg: 'auto' }, minWidth: 0 });
+    const strong = { fontSize: 13, fontWeight: 700, lineHeight: 1.3 };
+    const soft = { fontSize: 11.5, color: 'text.secondary', lineHeight: 1.35 };
 
-        {!!alerts.length&&<Stack direction="row" spacing={.7} flexWrap="wrap" useFlexGap sx={{mt:1.5}}>{alerts.map(a=><Chip key={a.label} size="small" color={a.color} variant="outlined" label={a.label}/>)}</Stack>}
-
-        <Divider sx={{my:1.6}}/>
-        <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap sx={{'& .MuiButton-root':{borderRadius:2.5,textTransform:'none',fontWeight:800}}}>
-          <Button size="small" variant="contained" disableElevation startIcon={<ForumIcon/>} disabled={!row.driver} onClick={()=>chatDriver(row)}>Chat Driver</Button>
-          <Button size="small" variant="outlined" startIcon={<PhoneIcon/>} disabled={!phoneHref} component={phoneHref?'a':'button'} href={phoneHref}>Call Driver</Button>
-          {onSafari&&<Button size="small" variant="outlined" startIcon={<RouteIcon/>} onClick={()=>navigate(`/fleet/trips/${row.trip.id}/updates`)}>View Safari</Button>}
-          {onSafari&&can('fleet.fuel.allocate')&&<Button size="small" variant="outlined" startIcon={<LocalGasStationIcon/>} onClick={()=>loadFuelPoints(row)}>Refuel Plan</Button>}
-          {row.driver&&can('fleet.driver.password.reset')&&<Button size="small" variant="outlined" startIcon={<PasswordIcon/>} onClick={()=>resetPassword(row)}>Reset Password</Button>}
-          {onSafari&&row.trip.status==='LOADED'&&can('fleet.trip.update')&&<Button size="small" color="success" variant="contained" disableElevation startIcon={<DoneAllIcon/>} onClick={()=>transition(row,'DEPARTED')}>Start Journey</Button>}
-          {onSafari&&row.trip.status==='OFFLOADING'&&can('fleet.trip.complete')&&<Button size="small" color="success" variant="contained" disableElevation startIcon={<DoneAllIcon/>} onClick={()=>transition(row,'COMPLETED')}>Complete Safari</Button>}
-          <Button size="small" variant="outlined" startIcon={<LocalShippingIcon/>} onClick={()=>navigate(`/fleet/vehicles/${row.vehicle.id}/360`)}>Truck 360</Button>
-          <Button size="small" color="warning" variant="outlined" startIcon={<BuildIcon/>} onClick={()=>navigate(`/workshop/issues?vehicleId=${row.vehicle.id}`)}>Maintenance</Button>
+    return <Box key={row.vehicle.id} sx={{ borderBottom: '1px solid', borderColor: 'divider', '&:last-of-type': { borderBottom: 0 } }}>
+      <Box
+        role="button"
+        tabIndex={0}
+        aria-expanded={open}
+        onClick={() => setExpanded(open ? null : row.vehicle.id)}
+        onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setExpanded(open ? null : row.vehicle.id); } }}
+        sx={{
+          display: 'grid',
+          gridTemplateColumns: { xs: '1fr auto', lg: TRUCK_GRID },
+          columnGap: 1.5, rowGap: 0.75, alignItems: 'center', pl: 1.75, pr: 1.5, py: 1, cursor: 'pointer',
+          // Coloured edge = overall state of the truck, so warnings are visible without taking text space.
+          boxShadow: (t) => `inset 3px 0 0 ${t.palette[worst].main}`,
+          bgcolor: (t) => (open ? alpha(t.palette.primary.main, 0.035) : 'transparent'),
+          transition: 'background-color .15s ease',
+          '&:hover': { bgcolor: (t) => alpha(t.palette.primary.main, 0.045) },
+          '&:focus-visible': { outline: '2px solid', outlineColor: 'primary.main', outlineOffset: -2 },
+        }}
+      >
+        {/* Truck + trailer */}
+        <Stack direction="row" spacing={1} alignItems="center" sx={{ minWidth: 0 }}>
+          <Avatar variant="rounded" src={row.vehicle.imageUrl || undefined} sx={{ width: 34, height: 34, borderRadius: '9px', color: 'primary.main', bgcolor: (t) => alpha(t.palette.primary.main, 0.1) }}><LocalShippingIcon sx={{ fontSize: 18 }} /></Avatar>
+          <Box sx={{ minWidth: 0 }}>
+            <Typography sx={{ ...strong, fontSize: 14, fontWeight: 800, whiteSpace: 'nowrap' }}>{row.vehicle.registrationNumber}</Typography>
+            <Typography sx={{ ...soft, color: row.trailer?.registrationNumber ? 'text.secondary' : 'warning.main', whiteSpace: 'nowrap' }}>
+              {row.trailer?.registrationNumber ? `Trailer ${row.trailer.registrationNumber}` : 'No trailer'}
+            </Typography>
+          </Box>
         </Stack>
 
-        <Accordion disableGutters elevation={0} sx={{mt:1.4,border:'1px solid',borderColor:'divider',borderRadius:'12px !important','&:before':{display:'none'},overflow:'hidden'}}>
-          <AccordionSummary expandIcon={<ExpandMoreIcon/>} sx={{minHeight:44,'& .MuiAccordionSummary-content':{my:.8}}}><Typography variant="body2" fontWeight={850}>More truck & safari controls</Typography></AccordionSummary>
-          <AccordionDetails sx={{pt:0}}>
-            {row.readiness&&row.readiness.status!=='READY'&&<Alert severity={row.readiness.eligible?'warning':'error'} sx={{mb:1.5}}>{row.readiness.blockers?.[0]?.reason||row.readiness.warnings?.[0]?.reason||'Review operational readiness before the next journey.'}</Alert>}
-            <Grid container spacing={1.5} sx={{mb:1.5}}>
-              <Grid item xs={6} md={3}><Info label="Driver licence" value={row.driver?.licenceNumber}/></Grid><Grid item xs={6} md={3}><Info label="Licence class" value={row.driver?.licenceClass}/></Grid>
-              <Grid item xs={6} md={3}><Info label="Odometer" value={`${n(row.vehicle.currentOdometer,1)} km`}/></Grid><Grid item xs={6} md={3}><Info label="Completed safaris" value={n(row.completedTrips)}/></Grid>
-              {row.trip&&<><Grid item xs={6} md={3}><Info label="Client" value={row.trip.clientName}/></Grid><Grid item xs={6} md={3}><Info label="Cargo" value={row.trip.cargoDescription||row.trip.cargoCategory}/></Grid><Grid item xs={6} md={3}><Info label="Fuel" value={`${n(row.trip.fuel.usedLitres)} / ${n(row.trip.fuel.allocatedLitres)} L`}/></Grid><Grid item xs={6} md={3}><Info label="Expected arrival" value={dateTime(row.trip.expectedArrival)}/></Grid></>}
-            </Grid>
-            {row.trip&&<><Milestones trip={row.trip}/><Divider sx={{my:1.5}}/></>}
-            <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap sx={{'& .MuiButton-root':{borderRadius:2,textTransform:'none'}}}>
-              <Button size="small" startIcon={<LocalShippingIcon/>} onClick={()=>navigate(`/fleet/vehicles/${row.vehicle.id}/360`)}>Truck 360</Button>
-              {row.trip&&can('fleet.trip.update')&&<Button size="small" startIcon={<EditIcon/>} onClick={()=>openTripEditor(row)}>Safari office fields</Button>}
-              {row.driver&&can('fleet.driver.operational.manage')&&<Button size="small" startIcon={<PersonIcon/>} onClick={()=>setDriverEdit({...row.driver,licenceExpiry:row.driver.licenceExpiry?String(row.driver.licenceExpiry).slice(0,10):'',passportExpiry:row.driver.passportExpiry?String(row.driver.passportExpiry).slice(0,10):''})}>Driver details</Button>}
-              {can('fleet.vehicle.odometer.update')&&<Button size="small" startIcon={<SpeedIcon/>} onClick={()=>setOdometerEdit({vehicleId:row.vehicle.id,tripId:row.trip?.id||'',odometer:row.vehicle.currentOdometer??'',note:''})}>Update odometer</Button>}
-              {can('fleet.qr.manage')&&<Button size="small" startIcon={<QrCodeIcon/>} onClick={()=>showQr(row)}>Truck QR</Button>}
-              {can('fleet.report.view')&&<Button size="small" startIcon={<PrintIcon/>} onClick={()=>printPdf(`/fleet/vehicles/${row.vehicle.id}/operational-report.pdf`,`${row.vehicle.registrationNumber}-operational-report.pdf`)}>Truck report</Button>}
-              {can('fleet.report.view')&&<Button size="small" startIcon={<HistoryIcon/>} onClick={()=>printPdf(`/fleet/vehicles/${row.vehicle.id}/trip-history-report.pdf`,`${row.vehicle.registrationNumber}-trip-history.pdf`)}>Safari history</Button>}
-              {row.trip&&can('fleet.trip.cancel')&&CANCELLABLE_STATUSES.includes(row.trip.status)&&!row.trip.actualDeparture&&<Button size="small" color="error" startIcon={<CancelIcon/>} onClick={()=>transition(row,'CANCELLED')}>Cancel safari</Button>}
-            </Stack>
-          </AccordionDetails>
-        </Accordion>
-      </CardContent>
-    </Card>;
+        {/* Actions: second cell on phones, last on desktop */}
+        <Stack direction="row" spacing={0.5} alignItems="center" justifyContent="flex-end" onClick={(e) => e.stopPropagation()} sx={{ order: { xs: 0, lg: 5 } }}>
+          {primary && <Tooltip title={primary.label}><Button size="small" variant="contained" color="success" disableElevation startIcon={<DoneAllIcon sx={{ fontSize: 16 }} />} onClick={primary.run} sx={{ borderRadius: '8px', textTransform: 'none', fontWeight: 700, fontSize: 12.5, whiteSpace: 'nowrap', height: 30, px: 1.25, display: { xs: 'none', sm: 'inline-flex' } }}>{primary.short}</Button></Tooltip>}
+          <Tooltip title={row.driver ? 'Chat driver' : 'No driver assigned'}><span><IconButton size="small" color="primary" disabled={!row.driver} onClick={() => chatDriver(row)} sx={iconBtnSx} aria-label="Chat driver"><ForumIcon sx={{ fontSize: 16 }} /></IconButton></span></Tooltip>
+          <Tooltip title={phoneHref ? `Call ${row.driver.phone}` : 'Phone not recorded'}><span><IconButton size="small" color="primary" disabled={!phoneHref} component={phoneHref ? 'a' : 'button'} href={phoneHref} sx={iconBtnSx} aria-label="Call driver"><PhoneIcon sx={{ fontSize: 16 }} /></IconButton></span></Tooltip>
+          <Tooltip title="More actions"><IconButton size="small" onClick={(e) => setMenu({ anchor: e.currentTarget, row })} sx={iconBtnSx} aria-label="More actions"><MoreVertIcon sx={{ fontSize: 17 }} /></IconButton></Tooltip>
+          <Tooltip title={open ? 'Hide details' : 'Show details'}>
+            <IconButton size="small" aria-label={open ? 'Hide details' : 'Show details'} aria-expanded={open} onClick={() => setExpanded(open ? null : row.vehicle.id)} sx={{ width: 30, height: 30, borderRadius: '8px', bgcolor: open ? 'action.selected' : 'transparent' }}>
+              <ExpandMoreIcon sx={{ fontSize: 20, transition: 'transform .2s ease', transform: open ? 'rotate(180deg)' : 'none' }} />
+            </IconButton>
+          </Tooltip>
+        </Stack>
+
+        {/* Driver + phone (score as small text, never squeezing the name) */}
+        <Stack direction="row" spacing={1} alignItems="center" sx={col(2)}>
+          <Avatar src={row.driver?.profilePhotoUrl || undefined} sx={{ width: 26, height: 26 }}><PersonIcon sx={{ fontSize: 15 }} /></Avatar>
+          <Box sx={{ minWidth: 0 }}>
+            <Tooltip title={row.driver?.displayName || ''} disableHoverListener={!row.driver}>
+              <Typography sx={{ ...strong, color: row.driver ? 'text.primary' : 'error.main', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{row.driver?.displayName || 'No driver assigned'}</Typography>
+            </Tooltip>
+            <Typography sx={{ ...soft, whiteSpace: 'nowrap' }}>
+              {row.driver?.phone || 'No phone'}
+              {driverScore?.overallScore != null && <> · <Box component="span" sx={{ fontWeight: 700, color: `${driverScoreMeta(driverScore.overallScore).color}.main` }}>{driverScore.overallScore}/100</Box></>}
+            </Typography>
+          </Box>
+        </Stack>
+
+        {/* Journey: status, route, load, location */}
+        <Box sx={col(3)}>
+          <Stack direction="row" spacing={0.75} alignItems="center" sx={{ minWidth: 0 }}>
+            {trip
+              ? <Chip size="small" color={tripStatusColor(trip.status)} label={pretty(trip.status)} sx={{ height: 18, fontSize: 10.5, fontWeight: 700, flexShrink: 0 }} />
+              : <Chip size="small" color="success" variant="outlined" label="Available" sx={{ height: 18, fontSize: 10.5, fontWeight: 700, flexShrink: 0 }} />}
+            <Typography sx={{ ...strong, fontWeight: 650, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+              {trip ? (route || 'Route not set') : 'Ready for next job'}
+              {trip?.loadedTonnes != null && <Box component="span" sx={{ color: 'text.secondary', fontWeight: 500 }}> · {n(trip.loadedTonnes, 2)} t</Box>}
+            </Typography>
+          </Stack>
+          <Stack direction="row" spacing={0.4} alignItems="center" sx={{ mt: 0.25, minWidth: 0 }}>
+            <LocationOnIcon sx={{ fontSize: 13, color: location ? 'primary.main' : 'text.disabled', flexShrink: 0 }} />
+            <Typography sx={{ ...soft, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+              {location ? `${location}${row.currentLocation?.at ? ` · ${timeAgo(row.currentLocation.at)}` : ''}` : 'Location pending'}
+            </Typography>
+          </Stack>
+        </Box>
+
+        {/* Alerts: their own column, so they never hide the truck or driver */}
+        <Stack direction="row" spacing={0.5} flexWrap="wrap" useFlexGap alignItems="center" sx={col(4)}>
+          {flags.length ? flags.slice(0, 3).map((f) => (
+            <Tooltip key={f.label} title={f.tip}>
+              <Chip size="small" color={f.color === 'default' ? 'default' : f.color} variant={f.color === 'error' ? 'filled' : 'outlined'} label={f.label} sx={{ height: 20, fontSize: 10.5, fontWeight: 700, maxWidth: 170 }} />
+            </Tooltip>
+          )) : <Stack direction="row" spacing={0.4} alignItems="center" sx={{ color: 'success.main' }}><CheckIcon sx={{ fontSize: 15 }} /><Typography sx={{ fontSize: 12, fontWeight: 700 }}>All good</Typography></Stack>}
+          {flags.length > 3 && <Tooltip title={flags.slice(3).map((f) => f.label).join(' · ')}><Chip size="small" label={`+${flags.length - 3}`} sx={{ height: 20, fontSize: 10.5, fontWeight: 700 }} /></Tooltip>}
+        </Stack>
+      </Box>
+
+      <Collapse in={open} unmountOnExit>
+        <Box sx={{ px: 2, pb: 2, pt: 0.5, bgcolor: (t) => alpha(t.palette.primary.main, 0.02) }}>
+          {primary && <Button fullWidth size="small" variant="contained" color="success" disableElevation startIcon={<DoneAllIcon />} onClick={primary.run} sx={{ mb: 1.25, borderRadius: '8px', textTransform: 'none', fontWeight: 700, display: { sm: 'none' } }}>{primary.label}</Button>}
+          {readinessIssues.length > 0 && row.readiness?.status !== 'READY' && (
+            <Alert severity={row.readiness.eligible ? 'warning' : 'error'} sx={{ mb: 1.25, borderRadius: '10px', py: 0, '& .MuiAlert-message': { fontSize: 12.5 } }}>
+              {readinessIssues.slice(0, 4).map((i) => i.reason || i.title).filter(Boolean).join(' · ')}
+            </Alert>
+          )}
+          <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr 1fr', md: 'repeat(4, minmax(0, 1fr))' }, gap: 1.5 }}>
+            {trip && <Info label="Safari number" value={trip.number} />}
+            <Info label="Driver licence" value={[row.driver?.licenceNumber, row.driver?.licenceClass].filter(Boolean).join(' · ')} />
+            <Info label="Odometer" value={`${n(row.vehicle.currentOdometer, 1)} km`} />
+            <Info label="Completed safaris" value={n(row.completedTrips)} />
+            <Info label="Location updated" value={dateTime(row.currentLocation?.at)} />
+            {trip && <>
+              <Info label="Client" value={trip.clientName} />
+              <Info label="Cargo" value={trip.cargoDescription || trip.cargoCategory} />
+              <Info label="Fuel used / allocated" value={`${n(trip.fuel?.usedLitres)} / ${n(trip.fuel?.allocatedLitres)} L`} />
+              <Info label="Expected arrival" value={dateTime(trip.expectedArrival)} />
+              {trip.loadedTonnes != null && <Info label="Tonnage" value={`${n(trip.loadedTonnes, 2)} t loaded${trip.offloadedTonnes != null ? ` · ${n(trip.offloadedTonnes, 2)} t offloaded · diff ${n(trip.tonnageDifference, 2)} t` : ''}`} />}
+              {!!trip.fuel?.points?.length && <Info label="Refuel plan" value={`${trip.fuel.points.length} stop(s) · first ${trip.fuel.points[0].locationName}`} />}
+            </>}
+          </Box>
+          {trip && <><Divider sx={{ my: 1.25 }} /><Typography sx={{ fontSize: 11.5, fontWeight: 700, letterSpacing: '0.06em', textTransform: 'uppercase', color: 'text.secondary', mb: 0.75 }}>Milestones</Typography><Milestones trip={trip} /></>}
+        </Box>
+      </Collapse>
+    </Box>;
   };
 
-  if (loading) return <Box><Typography variant="h5" fontWeight={950} letterSpacing="-0.02em">My Transport Desk</Typography><Typography variant="body2" color="text.secondary" sx={{ mt: 0.5 }}>Loading your trucks, drivers and safaris…</Typography><LinearProgress sx={{ mt: 2, borderRadius: 5 }} /></Box>;
-  if (error) return <Box><Typography variant="h5" fontWeight={950} sx={{ mb: 2 }}>My Transport Desk</Typography><Alert severity="error" sx={{ borderRadius: 3 }} action={<Button onClick={load}>Retry</Button>}>{error}</Alert></Box>;
+  if (loading && !data) return <Box><Typography variant="h5" fontWeight={950} letterSpacing="-0.02em">My Transport Desk</Typography><Typography variant="body2" color="text.secondary" sx={{ mt: 0.5 }}>Loading your trucks, drivers and safaris…</Typography><LinearProgress sx={{ mt: 2, borderRadius: 5 }} /></Box>;
+  if (error && !data) return <Box><Typography variant="h5" fontWeight={950} sx={{ mb: 2 }}>My Transport Desk</Typography><Alert severity="error" sx={{ borderRadius: 3 }} action={<Button onClick={() => load()}>Retry</Button>}>{error}</Alert></Box>;
 
   return <Box sx={pageSx}>
-    <PageHero
+    <SlimHeader
       icon={LocalShippingIcon}
       title="My Transport Desk"
-      subtitle="Your trucks, your drivers and their safaris"
-      action={<Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
-        <Button variant="outlined" startIcon={<AssessmentIcon/>} onClick={()=>navigate('/fleet/my-fleet/reports')} sx={{borderRadius:2.5,textTransform:'none',fontWeight:800}}>Fleet Intelligence</Button>
-        <Button variant="outlined" startIcon={<PrintIcon/>} onClick={printMyTrucksReport} sx={{borderRadius:2.5,textTransform:'none',fontWeight:800}}>Print Fleet</Button>
-        <Button variant="outlined" onClick={()=>navigate('/fleet/reports')} sx={{borderRadius:2.5,textTransform:'none',fontWeight:800}}>Standard Reports</Button>
-        <Button variant="contained" disableElevation startIcon={<SwapHorizIcon/>} onClick={openHandover} disabled={handoverBusy} sx={{borderRadius:2.5,textTransform:'none',fontWeight:800}}>Handover{pendingHandovers.length?` (${pendingHandovers.length})`:''}</Button>
-        <Button variant="outlined" onClick={load} sx={{borderRadius:2.5,textTransform:'none',fontWeight:800}}>Refresh</Button>
-      </Stack>}
+      lede="Your trucks, your drivers and their safaris"
+      refreshing={refreshing}
+      onRefresh={() => load()}
+      refreshLabel="Refresh transport desk"
+      actions={<>
+        <Button size="small" variant="outlined" startIcon={<AssessmentIcon/>} onClick={()=>navigate('/fleet/my-fleet/reports')} sx={hdrBtn}>Fleet Intelligence</Button>
+        <Button size="small" variant="outlined" startIcon={<DownloadIcon/>} endIcon={<ExpandMoreIcon/>} onClick={(e)=>setExportAnchor(e.currentTarget)} disabled={!!exportBusy} aria-haspopup="menu" sx={hdrBtn}>{exportBusy?`Preparing ${exportBusy==='xlsx'?'Excel':'PDF'}…`:'Export'}</Button>
+        <Menu anchorEl={exportAnchor} open={!!exportAnchor} onClose={()=>setExportAnchor(null)} anchorOrigin={{vertical:'bottom',horizontal:'right'}} transformOrigin={{vertical:'top',horizontal:'right'}} PaperProps={{sx:{borderRadius:'12px',minWidth:220,mt:.5}}}>
+          <MenuItem onClick={()=>exportFleetReport('xlsx')}><ListItemIcon><TableChartIcon fontSize="small" sx={{color:'#107C41'}}/></ListItemIcon><ListItemText primary="Excel (.xlsx)" secondary="Sheets you can filter and sort" primaryTypographyProps={{fontSize:13.5,fontWeight:700}} secondaryTypographyProps={{fontSize:12}}/></MenuItem>
+          <MenuItem onClick={()=>exportFleetReport('pdf')}><ListItemIcon><PictureAsPdfIcon fontSize="small" sx={{color:'#B42318'}}/></ListItemIcon><ListItemText primary="PDF" secondary="Branded report ready to print" primaryTypographyProps={{fontSize:13.5,fontWeight:700}} secondaryTypographyProps={{fontSize:12}}/></MenuItem>
+        </Menu>
+        <Button size="small" variant="outlined" onClick={()=>navigate('/fleet/reports')} sx={hdrBtn}>Standard Reports</Button>
+        <Button size="small" variant="contained" disableElevation startIcon={<SwapHorizIcon/>} onClick={openHandover} disabled={handoverBusy} sx={hdrBtn}>Handover{pendingHandovers.length?` (${pendingHandovers.length})`:''}</Button>
+      </>}
     />
 
-    {can('fleet.trip.complete') && <Box sx={{mb:2}}><PostTripChecklistQueue onChanged={load} /></Box>}
+    {pendingHandovers.length>0&&<Card sx={{...softCard,mb:2,borderColor:(t)=>alpha(t.palette.warning.main,.45)}}><CardContent sx={{p:2,'&:last-child':{pb:2}}}><Stack direction={{xs:'column',md:'row'}} justifyContent="space-between" spacing={1.5}><Box><Typography fontWeight={950}>Handover requests awaiting you</Typography><Typography variant="body2" color="text.secondary">Accepting gives you temporary operational control only. Permanent truck ownership does not change.</Typography></Box><Chip color="warning" label={`${pendingHandovers.length} pending`}/></Stack><Stack spacing={1} sx={{mt:1.5}}>{pendingHandovers.map((invite)=><Box key={invite.id} sx={{p:1.4,borderRadius:2.5,border:'1px solid',borderColor:'divider'}}><Stack direction={{xs:'column',sm:'row'}} justifyContent="space-between" spacing={1.2} alignItems={{sm:'center'}}><Box><Typography fontWeight={850}>{invite.handover?.sourceCoordinator?.name||'Transport Coordinator'} · {(invite.vehicles||[]).length} truck(s)</Typography><Typography variant="caption" color="text.secondary">{new Date(invite.handover.startDate).toLocaleDateString()} – {new Date(invite.handover.endDate).toLocaleDateString()} · {pretty(invite.handover.reasonType)}</Typography><Stack direction="row" spacing={.6} flexWrap="wrap" useFlexGap sx={{mt:.7}}>{(invite.vehicles||[]).map((item)=><Chip key={item.id} size="small" variant="outlined" label={item.vehicle?.registrationNumber||'Truck'}/>)}</Stack></Box><Stack direction="row" spacing={1}><Button size="small" color="error" startIcon={<CloseIcon/>} onClick={()=>respondHandover(invite.id,'DECLINE')}>Decline</Button><Button size="small" variant="contained" startIcon={<CheckIcon/>} onClick={()=>respondHandover(invite.id,'ACCEPT')}>Accept</Button></Stack></Stack></Box>)}</Stack></CardContent></Card>}
 
-    <Grid container spacing={1.6} sx={{mb:2}}>
-      <Grid item xs={6} md={3}><KPI icon={<LocalShippingIcon/>} color="primary" label="My Trucks" value={n(summary.trucks)} sub={`${n(summary.readyTrucks)} ready`} onClick={()=>navigate('/fleet/my-trucks')} /></Grid>
-      <Grid item xs={6} md={3}><KPI icon={<PersonIcon/>} color={insights?.summary?.driversNeedAttention?'warning':'secondary'} label="My Drivers" value={n(summary.drivers)} sub={insights?.summary?.avgDriverScore!=null?`Avg ${insights.summary.avgDriverScore}/100 · ${n(insights.summary.driversNeedAttention)} need review`:'Assigned to my trucks'} onClick={()=>navigate('/fleet/my-fleet/reports?tab=DRIVERS')} /></Grid>
-      <Grid item xs={6} md={3}><KPI icon={<RouteIcon/>} color="info" label="Current Safaris" value={n(summary.activeTrips)} sub={`${n(summary.completedTrips)} completed historically`} onClick={()=>navigate('/fleet/my-trucks?view=ACTIVE')} /></Grid>
-      <Grid item xs={6} md={3}><KPI icon={<FactCheckIcon/>} color={summary.attentionTrucks?'warning':'success'} label="Need Attention" value={n(summary.attentionTrucks)} sub={summary.attentionTrucks?'Review highlighted trucks':'Everything looks normal'} onClick={()=>navigate('/fleet/my-trucks?view=ATTENTION')} /></Grid>
-    </Grid>
+    {can('fleet.trip.complete') && <Box sx={{mb:1.5}}><PostTripChecklistQueue onChanged={() => load()} /></Box>}
 
-    {insights && <>
+    <Box sx={{display:'grid',gridTemplateColumns:{xs:'1fr 1fr',md:'repeat(4,minmax(0,1fr))'},gap:1.25,mb:1.5}}>
+      <MiniStat icon={LocalShippingIcon} label="My trucks" hint={`${n(summary.readyTrucks)} ready`} value={n(summary.trucks)} onClick={()=>focusTrucks('ALL')} selected={tab==='trucks'&&stageFilter==='ALL'} />
+      <MiniStat icon={PersonIcon} tone={insights?.summary?.driversNeedAttention?'warning':'info'} label="My drivers" hint={insights?.summary?.avgDriverScore!=null?`Avg ${insights.summary.avgDriverScore}/100 · ${n(insights.summary.driversNeedAttention)} to review`:'Assigned to my trucks'} value={n(summary.drivers)} onClick={()=>navigate('/fleet/my-fleet/reports?tab=DRIVERS')} />
+      <MiniStat icon={RouteIcon} label="On safari" hint={`${n(summary.completedTrips)} completed in total`} value={n(summary.activeTrips)} onClick={()=>focusTrucks('ON_ROAD')} selected={tab==='trucks'&&stageFilter==='ON_ROAD'} />
+      <MiniStat icon={FactCheckIcon} tone={summary.attentionTrucks?'warning':'success'} label="Need attention" hint={summary.attentionTrucks?'Review highlighted trucks':'Everything looks normal'} value={n(summary.attentionTrucks)} onClick={()=>focusTrucks('ATTENTION')} selected={tab==='trucks'&&stageFilter==='ATTENTION'} />
+    </Box>
+
+    <Tabs value={tab} onChange={(_e,v)=>setTab(v)} variant="scrollable" allowScrollButtonsMobile sx={{mb:1.5,minHeight:40,borderBottom:1,borderColor:'divider','& .MuiTab-root':{minHeight:40,textTransform:'none',fontWeight:700,fontSize:14,px:1.5}}}>
+      <Tab value="trucks" label={`Trucks & drivers (${(data?.rows||[]).length})`} />
+      <Tab value="performance" label="Performance" />
+      <Tab value="actions" label={`Next actions${insights?.nextActions?.length?` (${insights.nextActions.length})`:''}`} />
+    </Tabs>
+
+    {tab==='trucks'&&<Card id="my-trucks" sx={{...softCard,borderRadius:'14px',overflow:'hidden',scrollMarginTop:88}}>
+      <Box sx={{px:1.5,py:1.25,borderBottom:'1px solid',borderColor:'divider'}}>
+        <Stack direction={{xs:'column',lg:'row'}} spacing={1.25} alignItems={{lg:'center'}}>
+          <TextField size="small" placeholder="Find truck, trailer, driver, safari, route or location…" value={search} onChange={(e)=>setSearch(e.target.value)} InputProps={{startAdornment:<InputAdornment position="start"><SearchIcon fontSize="small"/></InputAdornment>,sx:{borderRadius:'10px'}}} sx={{flex:1,minWidth:{lg:260}}} />
+          <Stack direction="row" spacing={.6} flexWrap="wrap" useFlexGap>
+            {STAGES.map(([key,label])=><Chip key={key} clickable size="small" label={`${label} · ${stageCounts[key]??0}`} color={stageFilter===key?'primary':'default'} variant={stageFilter===key?'filled':'outlined'} onClick={()=>setStageFilter(key)} sx={{fontWeight:700}} />)}
+          </Stack>
+        </Stack>
+      </Box>
+      <Box sx={{display:{xs:'none',lg:'grid'},gridTemplateColumns:TRUCK_GRID,columnGap:1.5,pl:1.75,pr:1.5,py:.75,bgcolor:(t)=>alpha(t.palette.text.primary,.03),borderBottom:'1px solid',borderColor:'divider','& > span':{fontSize:11,fontWeight:700,letterSpacing:'.06em',textTransform:'uppercase',color:'text.secondary'}}}>
+        <span>Truck</span><span>Driver</span><span>Journey</span><span>Alerts</span><span style={{textAlign:'right'}}>Actions</span>
+      </Box>
+      {pagedRows.length ? pagedRows.map(truckRow) : <Box sx={{p:3}}><EmptyState title="No trucks found" subtitle={search?'Nothing in your responsibility matches this search.':stageFilter!=='ALL'?'No truck is in this stage right now.':'Transport/Operations management has not assigned an operational truck to you yet.'}/></Box>}
+      {visibleRows.length>0&&<Stack direction="row" justifyContent="space-between" alignItems="center" sx={{px:2,py:1,borderTop:'1px solid',borderColor:'divider'}}>
+        <Typography sx={{fontSize:12.5,color:'text.secondary'}}>{(Math.min(page,pageCount)-1)*PAGE_SIZE+1}–{Math.min(Math.min(page,pageCount)*PAGE_SIZE,visibleRows.length)} of {visibleRows.length} trucks</Typography>
+        {pageCount>1&&<Pagination size="small" shape="rounded" color="primary" count={pageCount} page={Math.min(page,pageCount)} onChange={(_e,p)=>{setPage(p);setExpanded(null);document.getElementById('my-trucks')?.scrollIntoView({behavior:'smooth',block:'start'});}} />}
+      </Stack>}
+    </Card>}
+
+    {tab==='performance'&&(insights?<>
       <Card sx={{...softCard,mb:2}}><CardContent sx={{p:1.5,'&:last-child':{pb:1.5}}}><Stack direction={{xs:'column',md:'row'}} justifyContent="space-between" alignItems={{md:'center'}} spacing={1}><Box><Typography fontWeight={950}>Fleet performance snapshot</Typography><Typography variant="body2" color="text.secondary">Everything below is calculated only from trucks currently under your operational responsibility.</Typography></Box><Stack direction="row" spacing={.6}>{[7,30,90].map((d)=><Chip key={d} clickable label={`${d} days`} color={insightDays===d?'primary':'default'} variant={insightDays===d?'filled':'outlined'} onClick={()=>setInsightDays(d)} sx={{fontWeight:800}}/>)}</Stack></Stack></CardContent></Card>
 
       <Grid container spacing={1.4} sx={{mb:2}}>
@@ -513,17 +882,18 @@ export default function MyFleet() {
         <Grid item xs={12} lg={4}><Card sx={{...softCard,height:330}}><CardContent sx={{height:'100%'}}><Typography fontWeight={950}>Operating cost mix</Typography><Typography variant="caption" color="text.secondary">Fuel, trip expenses and fines for your trucks only.</Typography><ResponsiveContainer width="100%" height={245}><BarChart data={(insights.charts?.expenseBreakdown||[]).slice(0,7)} layout="vertical" margin={{top:12,right:14,left:28,bottom:0}}><CartesianGrid strokeDasharray="3 3" horizontal={false} stroke={theme.palette.divider}/><XAxis type="number" hide/><YAxis type="category" dataKey="name" width={86} tick={{fontSize:10}}/><ChartTooltip formatter={(v)=>money(v,insights.currency)}/><Bar dataKey="value" name="Cost" fill={theme.palette.secondary.main} radius={[0,8,8,0]}/></BarChart></ResponsiveContainer></CardContent></Card></Grid>
       </Grid>
 
-      {!!insights.driverScorecards?.length&&<Card sx={{...softCard,mb:2}}><CardContent><Stack direction={{xs:'column',md:'row'}} justifyContent="space-between" spacing={1} alignItems={{md:'center'}}><Box><Typography variant="h6" fontWeight={950}>My driver performance</Typography><Typography variant="body2" color="text.secondary">Transparent operational scorecards for drivers attached to your current trucks.</Typography></Box><Stack direction="row" spacing={.7} alignItems="center"><Chip color={insights.summary?.driversNeedAttention?'warning':'success'} label={`${n(insights.summary?.driversNeedAttention)} need review`}/><Button size="small" variant="outlined" onClick={()=>navigate('/fleet/my-fleet/reports?tab=DRIVERS')}>Open scorecards</Button></Stack></Stack><Grid container spacing={1.5} sx={{mt:.5}}><Grid item xs={12} lg={7}><Box sx={{height:240}}><ResponsiveContainer width="100%" height="100%"><BarChart data={[...(insights.charts?.driverScores||[])].sort((a,b)=>a.score-b.score).slice(0,10)} margin={{top:18,right:10,left:8,bottom:28}}><CartesianGrid strokeDasharray="3 3" stroke={theme.palette.divider}/><XAxis dataKey="driver" tick={{fontSize:9}} angle={-20} textAnchor="end" interval={0} height={58}/><YAxis domain={[0,100]} tick={{fontSize:10}}/><ChartTooltip/><Bar dataKey="score" name="Overall score" fill={theme.palette.primary.main} radius={[8,8,0,0]}/></BarChart></ResponsiveContainer></Box></Grid><Grid item xs={12} lg={5}><Stack spacing={1} sx={{pt:1}}>{(insights.driverScorecards||[]).filter((d)=>d.alerts?.length||d.overallScore<70).slice(0,5).map((d)=><Box key={d.driverId} sx={{p:1.15,border:'1px solid',borderColor:'divider',borderRadius:2.5}}><Stack direction="row" justifyContent="space-between" spacing={1}><Box minWidth={0}><Typography fontWeight={900}>{d.driverName}</Typography><Typography variant="caption" color="text.secondary">{d.truck} · Safety {d.safetyScore??'—'} · Reliability {d.reliabilityScore??'—'}</Typography>{d.alerts?.[0]&&<Typography variant="caption" display="block" color="warning.main" fontWeight={750}>{d.alerts[0]}</Typography>}</Box><Chip size="small" color={driverScoreMeta(d.overallScore).color} label={driverScoreMeta(d.overallScore).label}/></Stack></Box>)}{!(insights.driverScorecards||[]).some((d)=>d.alerts?.length||d.overallScore<70)&&<Alert severity="success" sx={{borderRadius:2.5}}>No driver scorecard needs immediate attention in this period.</Alert>}</Stack></Grid></Grid><Alert severity="info" sx={{mt:1.2,borderRadius:2.5}}>The score is an operational indicator, not an automatic disciplinary decision. Truck defects from the post-trip checklist are shown separately and are not automatically treated as driver fault.</Alert></CardContent></Card>}
+      {!!insights.driverScorecards?.length&&<DriverPerformance insights={insights} onOpen={()=>navigate('/fleet/my-fleet/reports?tab=DRIVERS')} />}
+    </>:<Alert severity="info" sx={{borderRadius:'12px'}}>Performance data is not available right now.</Alert>)}
 
-      {!!insights.nextActions?.length&&<Card sx={{...softCard,mb:2,borderColor:(t)=>alpha(t.palette.warning.main,.35)}}><CardContent><Stack direction={{xs:'column',md:'row'}} justifyContent="space-between" spacing={1}><Box><Stack direction="row" spacing={1} alignItems="center"><WarningAmberIcon color="warning"/><Typography variant="h6" fontWeight={950}>Needs your attention</Typography></Stack><Typography variant="body2" color="text.secondary">FleetOps has translated your fleet data into the next operational actions.</Typography></Box><Button size="small" startIcon={<AssessmentIcon/>} onClick={()=>navigate('/fleet/my-fleet/reports')}>Open Fleet Intelligence</Button></Stack><Grid container spacing={1.1} sx={{mt:.8}}>{insights.nextActions.slice(0,8).map((a,i)=><Grid item xs={12} md={6} key={`${a.type}-${a.vehicleId||i}-${i}`}><Box sx={{p:1.35,border:'1px solid',borderColor:'divider',borderRadius:2.5,bgcolor:(t)=>alpha(a.priority==='CRITICAL'?t.palette.error.main:a.priority==='HIGH'?t.palette.warning.main:t.palette.info.main,.045)}}><Stack direction="row" justifyContent="space-between" spacing={1} alignItems="flex-start"><Box minWidth={0}><Stack direction="row" spacing={.65} alignItems="center" flexWrap="wrap" useFlexGap><Typography fontWeight={900}>{a.truck}{a.trailer&&a.trailer!=='—'?` · ${a.trailer}`:''}</Typography><Chip size="small" color={a.priority==='CRITICAL'?'error':a.priority==='HIGH'?'warning':'info'} label={a.priority}/></Stack><Typography variant="body2" fontWeight={800} sx={{mt:.35}}>{a.title}</Typography><Typography variant="caption" color="text.secondary">{a.detail}</Typography></Box><Button size="small" variant="outlined" onClick={()=>openNextAction(a)} sx={{flexShrink:0}}>Open</Button></Stack></Box></Grid>)}</Grid></CardContent></Card>}
-    </>}
+    {tab==='actions'&&(insights?.nextActions?.length?<Card sx={{...softCard,mb:2,borderColor:(t)=>alpha(t.palette.warning.main,.35)}}><CardContent><Stack direction={{xs:'column',md:'row'}} justifyContent="space-between" spacing={1}><Box><Stack direction="row" spacing={1} alignItems="center"><WarningAmberIcon color="warning"/><Typography variant="h6" fontWeight={950}>Needs your attention</Typography></Stack><Typography variant="body2" color="text.secondary">FleetOps has translated your fleet data into the next operational actions.</Typography></Box><Button size="small" startIcon={<AssessmentIcon/>} onClick={()=>navigate('/fleet/my-fleet/reports')}>Open Fleet Intelligence</Button></Stack><Grid container spacing={1.1} sx={{mt:.8}}>{insights.nextActions.slice(0,8).map((a,i)=><Grid item xs={12} md={6} key={`${a.type}-${a.vehicleId||i}-${i}`}><Box sx={{p:1.35,border:'1px solid',borderColor:'divider',borderRadius:2.5,bgcolor:(t)=>alpha(a.priority==='CRITICAL'?t.palette.error.main:a.priority==='HIGH'?t.palette.warning.main:t.palette.info.main,.045)}}><Stack direction="row" justifyContent="space-between" spacing={1} alignItems="flex-start"><Box minWidth={0}><Stack direction="row" spacing={.65} alignItems="center" flexWrap="wrap" useFlexGap><Typography fontWeight={900}>{a.truck}{a.trailer&&a.trailer!=='—'?` · ${a.trailer}`:''}</Typography><Chip size="small" color={a.priority==='CRITICAL'?'error':a.priority==='HIGH'?'warning':'info'} label={a.priority}/></Stack><Typography variant="body2" fontWeight={800} sx={{mt:.35}}>{a.title}</Typography><Typography variant="caption" color="text.secondary">{a.detail}</Typography></Box><Button size="small" variant="outlined" onClick={()=>openNextAction(a)} sx={{flexShrink:0}}>Open</Button></Stack></Box></Grid>)}</Grid></CardContent></Card>:<Alert severity="success" sx={{borderRadius:'12px'}}>Nothing needs your attention right now.</Alert>)}
 
-    {pendingHandovers.length>0&&<Card sx={{...softCard,mb:2,borderColor:(t)=>alpha(t.palette.warning.main,.45)}}><CardContent sx={{p:2,'&:last-child':{pb:2}}}><Stack direction={{xs:'column',md:'row'}} justifyContent="space-between" spacing={1.5}><Box><Typography fontWeight={950}>Handover requests awaiting you</Typography><Typography variant="body2" color="text.secondary">Accepting gives you temporary operational control only. Permanent truck ownership does not change.</Typography></Box><Chip color="warning" label={`${pendingHandovers.length} pending`}/></Stack><Stack spacing={1} sx={{mt:1.5}}>{pendingHandovers.map((invite)=><Box key={invite.id} sx={{p:1.4,borderRadius:2.5,border:'1px solid',borderColor:'divider'}}><Stack direction={{xs:'column',sm:'row'}} justifyContent="space-between" spacing={1.2} alignItems={{sm:'center'}}><Box><Typography fontWeight={850}>{invite.handover?.sourceCoordinator?.name||'Transport Coordinator'} · {(invite.vehicles||[]).length} truck(s)</Typography><Typography variant="caption" color="text.secondary">{new Date(invite.handover.startDate).toLocaleDateString()} – {new Date(invite.handover.endDate).toLocaleDateString()} · {pretty(invite.handover.reasonType)}</Typography><Stack direction="row" spacing={.6} flexWrap="wrap" useFlexGap sx={{mt:.7}}>{(invite.vehicles||[]).map((item)=><Chip key={item.id} size="small" variant="outlined" label={item.vehicle?.registrationNumber||'Truck'}/>)}</Stack></Box><Stack direction="row" spacing={1}><Button size="small" color="error" startIcon={<CloseIcon/>} onClick={()=>respondHandover(invite.id,'DECLINE')}>Decline</Button><Button size="small" variant="contained" startIcon={<CheckIcon/>} onClick={()=>respondHandover(invite.id,'ACCEPT')}>Accept</Button></Stack></Stack></Box>)}</Stack></CardContent></Card>}
-
-    <Card id="my-trucks" sx={{...softCard,mb:2,scrollMarginTop:88}}><CardContent sx={{p:1.5,'&:last-child':{pb:1.5}}}><TextField fullWidth size="small" placeholder="Find my truck, trailer, driver, safari, route or location…" value={search} onChange={(e)=>setSearch(e.target.value)} InputProps={{sx:{borderRadius:2.5}}}/><Stack direction="row" spacing={.75} flexWrap="wrap" useFlexGap sx={{mt:1.25}}>{[['ALL','All'],['ON_ROAD','On Road'],['BORDER','At Border'],['OFFLOADING','Destination / Offloading'],['AVAILABLE','Available'],['ATTENTION','Need Attention']].map(([key,label])=><Chip key={key} clickable label={label} color={stageFilter===key?'primary':'default'} variant={stageFilter===key?'filled':'outlined'} onClick={()=>setStageFilter(key)} sx={{fontWeight:800}}/>)}</Stack></CardContent></Card>
-
-    <Stack direction={{xs:'column',sm:'row'}} justifyContent="space-between" alignItems={{sm:'center'}} spacing={.5} sx={{mb:1.25}}><Box><Typography variant="h6" fontWeight={950}>My trucks & drivers</Typography><Typography variant="body2" color="text.secondary">Only vehicles currently under your operational responsibility are shown here.</Typography></Box><Chip label={`${visibleRows.length} visible`} color="primary" variant="outlined"/></Stack>
-    {visibleRows.length ? visibleRows.map(rowCard) : <EmptyState title="No trucks found" subtitle={search?'Nothing in your responsibility matches this search.':'Transport/Operations management has not assigned an operational truck to you yet.'}/>} 
+    <Menu anchorEl={menu?.anchor} open={!!menu} onClose={()=>setMenu(null)} anchorOrigin={{vertical:'bottom',horizontal:'right'}} transformOrigin={{vertical:'top',horizontal:'right'}} PaperProps={{sx:{borderRadius:'12px',minWidth:230}}}>
+      {menu&&rowActions(menu.row).map((a,i)=>{
+        if (a.divider) return <Divider key={`divider-${i}`} />;
+        const Icon = a.icon;
+        return <MenuItem key={a.label} onClick={()=>{setMenu(null);a.run();}} sx={{color:a.danger?'error.main':undefined}}><ListItemIcon sx={{color:'inherit',minWidth:32}}><Icon fontSize="small"/></ListItemIcon><ListItemText primaryTypographyProps={{fontSize:13.5,fontWeight:600}}>{a.label}</ListItemText></MenuItem>;
+      })}
+    </Menu>
 
     <Dialog open={!!tripEdit} onClose={() => setTripEdit(null)} maxWidth="md" fullWidth PaperProps={roundedPaper}><DialogTitle sx={{ fontWeight: 900 }}>Office trip controls — {tripEdit?.number}</DialogTitle><DialogContent dividers>{tripEdit && <Grid container spacing={2}>
       <Grid item xs={12} sm={6}><TextField select fullWidth label="Client" value={tripEdit.clientId} onChange={(e) => setTripEdit((f) => ({ ...f, clientId: e.target.value }))}><MenuItem value="">No client</MenuItem>{clients.map((c) => <MenuItem key={c.id} value={c.id}>{c.name}</MenuItem>)}</TextField></Grid>
@@ -542,6 +912,8 @@ export default function MyFleet() {
     <Dialog open={handoverOpen} onClose={()=>!handoverBusy&&setHandoverOpen(false)} maxWidth="md" fullWidth PaperProps={roundedPaper}><DialogTitle sx={{fontWeight:950}}>Create temporary truck handover</DialogTitle><DialogContent dividers><Stack spacing={2}><Alert severity="info" sx={{borderRadius:2.5}}>This does <b>not</b> permanently reassign your truck. The receiving TC gets temporary operational cover only after accepting the request. You cannot see their capacity.</Alert><Grid container spacing={2}><Grid item xs={12} sm={6}><TextField select fullWidth label="Receiving Transport Coordinator" value={handoverForm.recipientCoordinatorId} onChange={(e)=>setHandoverForm((f)=>({...f,recipientCoordinatorId:e.target.value}))}><MenuItem value="">Select TC</MenuItem>{handoverRecipients.map((tc)=><MenuItem key={tc.id} value={tc.id}>{tc.name}{tc.employeeNo?` · ${tc.employeeNo}`:''}</MenuItem>)}</TextField></Grid><Grid item xs={6} sm={3}><TextField type="date" fullWidth label="From" InputLabelProps={{shrink:true}} value={handoverForm.startDate} onChange={(e)=>setHandoverForm((f)=>({...f,startDate:e.target.value}))}/></Grid><Grid item xs={6} sm={3}><TextField type="date" fullWidth label="Until" InputLabelProps={{shrink:true}} value={handoverForm.endDate} onChange={(e)=>setHandoverForm((f)=>({...f,endDate:e.target.value}))}/></Grid><Grid item xs={12} sm={4}><TextField select fullWidth label="Reason" value={handoverForm.reasonType} onChange={(e)=>setHandoverForm((f)=>({...f,reasonType:e.target.value}))}><MenuItem value="LEAVE">Leave</MenuItem><MenuItem value="OFF_DUTY">Off duty</MenuItem><MenuItem value="TRAINING">Training</MenuItem><MenuItem value="EMERGENCY">Emergency</MenuItem><MenuItem value="OTHER">Other</MenuItem></TextField></Grid><Grid item xs={12} sm={8}><TextField fullWidth label="Handover note" value={handoverForm.reason} onChange={(e)=>setHandoverForm((f)=>({...f,reason:e.target.value}))}/></Grid></Grid><Box><Typography fontWeight={900} mb={1}>Select my trucks</Typography>{handoverVehicles.length?<Grid container spacing={1}>{handoverVehicles.map((v)=>{const selected=handoverForm.vehicleIds.includes(v.id);return <Grid item xs={12} sm={6} md={4} key={v.id}><Button fullWidth variant={selected?'contained':'outlined'} color={selected?'primary':'inherit'} startIcon={<LocalShippingIcon/>} onClick={()=>setHandoverForm((f)=>({...f,vehicleIds:selected?f.vehicleIds.filter((id)=>id!==v.id):[...f.vehicleIds,v.id]}))} sx={{justifyContent:'flex-start',borderRadius:2.5,textTransform:'none'}}>{v.registrationNumber}</Button></Grid>})}</Grid>:<Alert severity="warning">No permanently assigned truck is currently available for handover.</Alert>}</Box>{activeHandovers.length>0&&<Typography variant="caption" color="text.secondary">You currently have {activeHandovers.length} active/pending handover record(s). Trucks already in an overlapping handover are automatically excluded.</Typography>}</Stack></DialogContent><DialogActions sx={{px:3,pb:2}}><Button onClick={()=>setHandoverOpen(false)} disabled={handoverBusy}>Cancel</Button><Button variant="contained" disableElevation startIcon={<SwapHorizIcon/>} onClick={createHandover} disabled={handoverBusy||!handoverForm.recipientCoordinatorId||!handoverForm.vehicleIds.length}>{handoverBusy?'Sending…':'Send handover request'}</Button></DialogActions></Dialog>
 
     <Dialog open={!!driverCredentials} onClose={()=>setDriverCredentials(null)} maxWidth="xs" fullWidth PaperProps={roundedPaper}><DialogTitle sx={{fontWeight:950}}>Temporary driver login</DialogTitle><DialogContent dividers><Alert severity="warning" sx={{mb:2,borderRadius:2.5}}>Show these credentials securely to {driverCredentials?.driverName || 'the driver'}. The driver must change the password after signing in.</Alert><Typography variant="caption" color="text.secondary">Username</Typography><Stack direction="row" alignItems="center" justifyContent="space-between" spacing={1}><Typography variant="h6" fontWeight={900} sx={{wordBreak:'break-all'}}>{driverCredentials?.username||'—'}</Typography><IconButton onClick={()=>navigator.clipboard?.writeText(driverCredentials?.username||'')}><ContentCopyIcon/></IconButton></Stack><Divider sx={{my:1.5}}/><Typography variant="caption" color="text.secondary">Temporary password</Typography><Stack direction="row" alignItems="center" justifyContent="space-between" spacing={1}><Typography variant="h6" fontWeight={900} sx={{wordBreak:'break-all'}}>{driverCredentials?.temporaryPassword||'—'}</Typography><IconButton onClick={()=>navigator.clipboard?.writeText(driverCredentials?.temporaryPassword||'')}><ContentCopyIcon/></IconButton></Stack></DialogContent><DialogActions><Button variant="contained" onClick={()=>setDriverCredentials(null)}>Done</Button></DialogActions></Dialog>
+
+    <StepDialog step={step} busy={stepBusy} error={stepError(step)} onChange={(value)=>setStep((st)=>({...st,value}))} onClose={()=>!stepBusy&&setStep(null)} onSubmit={submitStep} />
 
     <FleetQrLabelDialog open={!!qr} qr={qr} onClose={() => setQr(null)} />
   </Box>;

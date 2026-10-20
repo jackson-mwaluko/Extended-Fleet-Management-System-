@@ -1,21 +1,297 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
-import { Alert, Avatar, Box, Button, Card, CardContent, Chip, CircularProgress, Divider, Grid, LinearProgress, Stack, Typography } from '@mui/material';
+import {
+  Alert, Avatar, Box, Button, Chip, CircularProgress, Divider, IconButton, LinearProgress, Stack, Tooltip, Typography,
+} from '@mui/material';
+import { alpha } from '@mui/material/styles';
 import PersonIcon from '@mui/icons-material/PersonOutline';
 import LocalShippingIcon from '@mui/icons-material/LocalShippingOutlined';
 import HealthAndSafetyIcon from '@mui/icons-material/HealthAndSafetyOutlined';
+import PhoneIcon from '@mui/icons-material/PhoneOutlined';
+import ForumIcon from '@mui/icons-material/ForumOutlined';
+import ArrowBackIcon from '@mui/icons-material/ArrowBackRounded';
+import RouteIcon from '@mui/icons-material/RouteOutlined';
+import DescriptionIcon from '@mui/icons-material/DescriptionOutlined';
+import SchoolIcon from '@mui/icons-material/SchoolOutlined';
+import ErrorIcon from '@mui/icons-material/ErrorRounded';
+import WarningIcon from '@mui/icons-material/WarningAmberRounded';
+import CheckCircleIcon from '@mui/icons-material/CheckCircleRounded';
+import BadgeIcon from '@mui/icons-material/BadgeOutlined';
+import HistoryIcon from '@mui/icons-material/HistoryOutlined';
 import { api } from '../../api/client.js';
-
+import { useToast } from '../../context/ToastContext.jsx';
 import OperationalThread from '../../components/operations/OperationalThread.jsx';
-import { pageSx, PageHero } from './_ui.jsx';
-const nm=(x)=>x?[x.firstName,x.middleName,x.lastName].filter(Boolean).join(' '):'—';
-const statusColor=s=>s==='READY'?'success':s==='WARNING'?'warning':'error';
-export default function Driver360(){const{id}=useParams();const nav=useNavigate();const[data,setData]=useState(null);const[error,setError]=useState('');useEffect(()=>{api.get(`/fleet/drivers/${id}/360`).then(r=>setData(r.data?.data)).catch(e=>setError(e.response?.data?.message||'Unable to load Driver 360.'));},[id]);if(!data&&!error)return <Box sx={{py:8,textAlign:'center'}}><CircularProgress/></Box>;if(error)return <Alert severity="error">{error}</Alert>;const d=data.driver||{},e=data.employee||{},r=data.readiness;const driverName=d.displayName||d.operationalName||nm(e)||d.externalName||'Driver';
-return <Box sx={pageSx}><PageHero title={`Driver 360 — ${driverName}`} subtitle="Driver identity, Fleet assignment, trip history, SHEQ, training, documents and restrictions in one place."/>
-<Card sx={{mb:2}}><CardContent><Stack direction={{xs:'column',md:'row'}} spacing={2} alignItems={{md:'center'}}><Avatar src={d.profilePhotoUrl||e.profilePhotoUrl||undefined} sx={{width:72,height:72}}><PersonIcon/></Avatar><Box sx={{flex:1}}><Typography variant="h5" fontWeight={900}>{driverName}</Typography><Typography color="text.secondary">{e.jobTitle||'Driver'} · {d.operationalPhone||e.personalPhone||'No phone'}</Typography><Stack direction="row" spacing={1} sx={{mt:1}}><Chip label={d.opStatus||'UNKNOWN'} color={['ACTIVE','AVAILABLE','ON_TRIP'].includes(d.opStatus)?'success':'warning'}/>{r&&<Chip label={(r.status||'').replace(/_/g,' ')} color={statusColor(r.status)}/>}</Stack></Box>{r&&<Box sx={{minWidth:180}}><Stack direction="row" justifyContent="space-between"><Typography variant="caption">Truck readiness</Typography><Typography variant="caption" fontWeight={800}>{r.score}/100</Typography></Stack><LinearProgress variant="determinate" value={r.score||0} sx={{height:8,borderRadius:5}}/><Box sx={{mt:2}}><OperationalThread entityType="DRIVER" entityId={d.id} companyId={d.companyId} sourceModule="FLEET" title="Driver operational conversation" /></Box>
-</Box>}</Stack></CardContent></Card>
-<Grid container spacing={2}><Grid item xs={12} md={4}><Card sx={{height:'100%'}}><CardContent><Typography variant="h6" fontWeight={850}>Current Assignment</Typography><Typography sx={{mt:1}}><b>Truck:</b> {data.vehicle?.registrationNumber||'—'}</Typography><Typography><b>Trailer:</b> {data.trailer?.registrationNumber||'—'}</Typography><Typography><b>Trip:</b> {data.activeTrip?.number||'—'}</Typography>{data.vehicle?.id&&<Button startIcon={<LocalShippingIcon/>} sx={{mt:1}} size="small" onClick={()=>nav(`/fleet/vehicles/${data.vehicle.id}/360`)}>Truck 360</Button>}</CardContent></Card></Grid>
-<Grid item xs={12} md={4}><Card sx={{height:'100%'}}><CardContent><Typography variant="h6" fontWeight={850}>Documents & Training</Typography><Typography sx={{mt:1}}>Driver documents: <b>{data.history?.documents?.length||0}</b></Typography><Typography>Training records: <b>{data.history?.training?.length||0}</b></Typography><Typography>Restrictions/history: <b>{data.history?.restrictions?.length||0}</b></Typography></CardContent></Card></Grid>
-<Grid item xs={12} md={4}><Card sx={{height:'100%'}}><CardContent><Stack direction="row" spacing={1} alignItems="center"><HealthAndSafetyIcon/><Typography variant="h6" fontWeight={850}>Safety</Typography></Stack><Typography sx={{mt:1}}>SHEQ records: <b>{data.history?.sheq?.length||0}</b></Typography>{r?.blockers?.slice(0,2).map(x=><Typography key={x.code} variant="body2" color="error.main">• {x.reason}</Typography>)}</CardContent></Card></Grid></Grid>
-<Card sx={{mt:2}}><CardContent><Typography variant="h6" fontWeight={850} sx={{mb:1}}>Trip History</Typography>{(data.history?.trips||[]).length?(data.history.trips||[]).map((t,i)=><Box key={t.id}><Stack direction="row" justifyContent="space-between" alignItems="center" sx={{py:1}}><Box><Typography fontWeight={800}>{t.number}</Typography><Typography variant="body2" color="text.secondary">{t.origin||'—'} → {t.destination||'—'}</Typography></Box><Stack direction="row" spacing={1}><Chip size="small" label={t.status}/><Button size="small" onClick={()=>nav(`/fleet/trips/${t.id}/updates`)}>Open</Button></Stack></Stack>{i<data.history.trips.length-1&&<Divider/>}</Box>):<Typography color="text.secondary">No trip history.</Typography>}</CardContent></Card>
-</Box>}
+import { MiniStat } from '../../components/dashboard/commandUi.jsx';
+import { pageSx } from './_ui.jsx';
+import { pretty, tripStatusColor } from './_shared.js';
+
+const nm = (x) => (x ? [x.firstName, x.middleName, x.lastName].filter(Boolean).join(' ') : '');
+const fmtDate = (v) => (v ? new Date(v).toLocaleDateString() : '—');
+const daysUntil = (v) => (v ? Math.ceil((new Date(v).getTime() - Date.now()) / 86400000) : null);
+const READINESS = {
+  READY: { label: 'Ready', color: 'success' },
+  WARNING: { label: 'Ready · warning', color: 'warning' },
+};
+
+function Panel({ icon: Icon, title, action, children }) {
+  return (
+    <Box sx={{ bgcolor: 'background.paper', border: '1px solid', borderColor: 'divider', borderRadius: '14px', p: 2, minWidth: 0 }}>
+      <Stack direction="row" alignItems="center" justifyContent="space-between" spacing={1} sx={{ mb: 1.25 }}>
+        <Stack direction="row" spacing={0.75} alignItems="center">
+          <Icon sx={{ fontSize: 18, color: 'text.secondary' }} />
+          <Typography sx={{ fontSize: 14.5, fontWeight: 750 }}>{title}</Typography>
+        </Stack>
+        {action}
+      </Stack>
+      {children}
+    </Box>
+  );
+}
+
+function Field({ label, value }) {
+  return (
+    <Box sx={{ minWidth: 0 }}>
+      <Typography sx={{ fontSize: 11.5, color: 'text.secondary', fontWeight: 600 }}>{label}</Typography>
+      <Typography sx={{ fontSize: 13.5, fontWeight: 650, overflowWrap: 'anywhere' }}>{value || '—'}</Typography>
+    </Box>
+  );
+}
+
+function ExpiryChip({ date }) {
+  const days = daysUntil(date);
+  if (days == null) return <Chip size="small" variant="outlined" label="No expiry" sx={{ height: 20, fontSize: 11 }} />;
+  if (days < 0) return <Chip size="small" color="error" label={`Expired ${fmtDate(date)}`} sx={{ height: 20, fontSize: 11, fontWeight: 700 }} />;
+  if (days <= 30) return <Chip size="small" color="warning" variant="outlined" label={`${days}d left`} sx={{ height: 20, fontSize: 11, fontWeight: 700 }} />;
+  return <Chip size="small" color="success" variant="outlined" label={`Valid · ${fmtDate(date)}`} sx={{ height: 20, fontSize: 11 }} />;
+}
+
+/** One row in the "Action required" list. */
+function ActionItem({ level, title, detail, action }) {
+  const error = level === 'error';
+  const Icon = error ? ErrorIcon : WarningIcon;
+  return (
+    <Stack direction="row" spacing={1.25} alignItems="center" sx={{ p: 1.25, borderRadius: '10px', bgcolor: (t) => alpha(t.palette[error ? 'error' : 'warning'].main, 0.07), border: '1px solid', borderColor: (t) => alpha(t.palette[error ? 'error' : 'warning'].main, 0.25) }}>
+      <Icon sx={{ fontSize: 20, color: error ? 'error.main' : 'warning.main', flexShrink: 0 }} />
+      <Box sx={{ minWidth: 0, flex: 1 }}>
+        <Typography sx={{ fontSize: 13.5, fontWeight: 700 }}>{title}</Typography>
+        {detail && <Typography sx={{ fontSize: 12.5, color: 'text.secondary' }}>{detail}</Typography>}
+      </Box>
+      {action}
+    </Stack>
+  );
+}
+
+export default function Driver360() {
+  const { id } = useParams();
+  const nav = useNavigate();
+  const { toast } = useToast();
+  const [data, setData] = useState(null);
+  const [error, setError] = useState('');
+  const [showAllTrips, setShowAllTrips] = useState(false);
+
+  const load = useCallback(() => {
+    setError('');
+    api.get(`/fleet/drivers/${id}/360`)
+      .then((r) => setData(r.data?.data))
+      .catch((e) => setError(e.response?.data?.message || 'Unable to load Driver 360.'));
+  }, [id]);
+  useEffect(() => { load(); }, [load]);
+
+  const d = data?.driver || {};
+  const e = data?.employee || {};
+  const r = data?.readiness;
+  const history = data?.history || {};
+  const driverName = d.displayName || d.operationalName || nm(e) || d.externalName || 'Driver';
+  const phone = d.operationalPhone || e.personalPhone || d.externalPhone || null;
+  const readiness = r ? (READINESS[r.status] || { label: pretty(r.status), color: 'error' }) : null;
+
+  // Everything someone has to do something about, most serious first.
+  const actions = useMemo(() => {
+    if (!data) return [];
+    const items = [];
+    for (const b of r?.blockers || []) items.push({ level: 'error', title: b.title || pretty(b.code), detail: b.reason, source: b.source });
+    for (const w of r?.warnings || []) items.push({ level: 'warning', title: w.title || pretty(w.code), detail: w.reason, source: w.source });
+    const covered = new Set(items.map((i) => `${i.title} ${i.detail}`.toLowerCase()));
+    const add = (item) => { if (![...covered].some((c) => c.includes(item.title.toLowerCase()))) items.push(item); };
+    if (!d.licenceNumber) add({ level: 'warning', title: 'Licence number missing', detail: 'Add the driving licence number on the driver record.' });
+    else {
+      const days = daysUntil(d.licenceExpiry);
+      if (days != null && days < 0) add({ level: 'error', title: 'Licence expired', detail: `Expired on ${fmtDate(d.licenceExpiry)}.` });
+      else if (days != null && days <= 30) add({ level: 'warning', title: 'Licence expiring', detail: `Expires in ${days} days (${fmtDate(d.licenceExpiry)}).` });
+    }
+    for (const doc of history.documents || []) {
+      const days = daysUntil(doc.expiryDate);
+      if (days != null && days <= 30) add({ level: days < 0 ? 'error' : 'warning', title: `${pretty(doc.type)} ${days < 0 ? 'expired' : 'expiring'}`, detail: days < 0 ? `Expired on ${fmtDate(doc.expiryDate)}.` : `Expires in ${days} days.` });
+    }
+    for (const t of history.training || []) {
+      if (['EXPIRED', 'EXPIRING'].includes(t.status) || (daysUntil(t.expiryDate) ?? 99) <= 30) add({ level: t.status === 'EXPIRED' || (daysUntil(t.expiryDate) ?? 0) < 0 ? 'error' : 'warning', title: `Training: ${t.trainingName}`, detail: t.expiryDate ? `Expiry ${fmtDate(t.expiryDate)} · ${pretty(t.status)}` : pretty(t.status) });
+    }
+    return items.sort((a, b) => (a.level === b.level ? 0 : a.level === 'error' ? -1 : 1));
+  }, [data, r, d, history]);
+
+  const openChat = async () => {
+    try {
+      const res = await api.post(`/fleet/my-fleet/drivers/${d.id}/message-thread`, {}, { _silent: true });
+      nav(`/fleet/messages?thread=${res.data.data.id}`);
+    } catch (err) { toast.error(err.response?.data?.message || 'Could not open driver chat'); }
+  };
+
+  if (!data && !error) return <Box sx={{ py: 8, textAlign: 'center' }}><CircularProgress /></Box>;
+  if (error) return <Box sx={pageSx}><Alert severity="error" action={<Button onClick={load}>Retry</Button>} sx={{ borderRadius: '12px' }}>{error}</Alert></Box>;
+
+  const trips = history.trips || [];
+  const shownTrips = showAllTrips ? trips : trips.slice(0, 6);
+  const trip = data.activeTrip;
+  const btn = { borderRadius: '8px', textTransform: 'none', fontWeight: 700, height: 34 };
+
+  return (
+    <Box sx={pageSx}>
+      {/* Header: identity, status and quick actions in one band */}
+      <Box sx={{ bgcolor: 'background.paper', border: '1px solid', borderColor: 'divider', borderRadius: '14px', p: { xs: 1.5, md: 2 }, mb: 1.5 }}>
+        <Stack direction={{ xs: 'column', md: 'row' }} spacing={2} alignItems={{ md: 'center' }} justifyContent="space-between">
+          <Stack direction="row" spacing={1.5} alignItems="center" sx={{ minWidth: 0 }}>
+            <Tooltip title="Back"><IconButton onClick={() => nav(-1)} size="small" sx={{ border: '1px solid', borderColor: 'divider', borderRadius: '8px' }}><ArrowBackIcon fontSize="small" /></IconButton></Tooltip>
+            <Avatar src={d.profilePhotoUrl || e.profilePhotoUrl || undefined} sx={{ width: 52, height: 52 }}><PersonIcon /></Avatar>
+            <Box sx={{ minWidth: 0 }}>
+              <Typography sx={{ fontSize: 12, color: 'text.secondary', fontWeight: 600 }}>Driver 360</Typography>
+              <Typography sx={{ fontSize: 19, fontWeight: 800, letterSpacing: '-0.01em', lineHeight: 1.2 }}>{driverName}</Typography>
+              <Stack direction="row" spacing={0.75} alignItems="center" flexWrap="wrap" useFlexGap sx={{ mt: 0.5 }}>
+                <Chip size="small" label={pretty(d.opStatus || 'UNKNOWN')} color={['ACTIVE', 'AVAILABLE', 'ON_TRIP'].includes(d.opStatus) ? 'success' : 'warning'} sx={{ height: 22, fontWeight: 700 }} />
+                {readiness && <Chip size="small" variant="outlined" color={readiness.color} label={`Truck ${readiness.label.toLowerCase()}`} sx={{ height: 22, fontWeight: 700 }} />}
+                <Typography sx={{ fontSize: 12.5, color: 'text.secondary' }}>{e.jobTitle || 'Driver'} · {phone || 'No phone recorded'}</Typography>
+              </Stack>
+            </Box>
+          </Stack>
+          <Stack direction="row" spacing={0.75} flexWrap="wrap" useFlexGap>
+            <Button variant="contained" disableElevation startIcon={<PhoneIcon />} disabled={!phone} component={phone ? 'a' : 'button'} href={phone ? `tel:${String(phone).replace(/\s+/g, '')}` : undefined} sx={btn}>Call</Button>
+            <Button variant="outlined" startIcon={<ForumIcon />} onClick={openChat} sx={btn}>Chat</Button>
+            {data.vehicle?.id && <Button variant="outlined" startIcon={<LocalShippingIcon />} onClick={() => nav(`/fleet/vehicles/${data.vehicle.id}/360`)} sx={btn}>Truck 360</Button>}
+          </Stack>
+        </Stack>
+      </Box>
+
+      {/* Action required: the first thing to read */}
+      <Box sx={{ bgcolor: 'background.paper', border: '1px solid', borderColor: (t) => (actions.some((a) => a.level === 'error') ? alpha(t.palette.error.main, 0.4) : actions.length ? alpha(t.palette.warning.main, 0.45) : t.palette.divider), borderRadius: '14px', p: 2, mb: 1.5 }}>
+        <Stack direction="row" alignItems="center" justifyContent="space-between" sx={{ mb: actions.length ? 1.25 : 0 }}>
+          <Stack direction="row" spacing={1} alignItems="center">
+            {actions.length ? <WarningIcon sx={{ color: actions.some((a) => a.level === 'error') ? 'error.main' : 'warning.main' }} /> : <CheckCircleIcon sx={{ color: 'success.main' }} />}
+            <Typography sx={{ fontSize: 15, fontWeight: 800 }}>{actions.length ? `Action required (${actions.length})` : 'Nothing needs action'}</Typography>
+          </Stack>
+          {!actions.length && <Typography sx={{ fontSize: 12.5, color: 'text.secondary' }}>Driver, truck, documents and training are all in order.</Typography>}
+        </Stack>
+        {!!actions.length && (
+          <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', md: '1fr 1fr' }, gap: 1 }}>
+            {actions.map((a, i) => (
+              <ActionItem
+                key={`${a.title}-${i}`}
+                {...a}
+                action={a.source && ['VEHICLE', 'TRAILER', 'VEHICLE_COMPLIANCE', 'WORKSHOP'].includes(String(a.source).toUpperCase()) && data.vehicle?.id
+                  ? <Button size="small" onClick={() => nav(`/fleet/vehicles/${data.vehicle.id}/360`)} sx={{ textTransform: 'none', fontWeight: 700, flexShrink: 0 }}>Open truck</Button>
+                  : null}
+              />
+            ))}
+          </Box>
+        )}
+      </Box>
+
+      {/* Key numbers */}
+      <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr 1fr', md: 'repeat(4, minmax(0, 1fr))' }, gap: 1.25, mb: 1.5 }}>
+        <MiniStat icon={LocalShippingIcon} tone={r ? (r.score >= 80 ? 'success' : r.score >= 60 ? 'warning' : 'error') : 'info'} label="Truck readiness" hint={data.vehicle?.registrationNumber || 'No truck assigned'} value={r ? `${r.score}/100` : '—'} />
+        <MiniStat icon={RouteIcon} label="Trips" hint={trip ? `On ${trip.number}` : 'No active trip'} value={trips.length} />
+        <MiniStat icon={DescriptionIcon} tone={(history.documents || []).some((x) => (daysUntil(x.expiryDate) ?? 99) < 0) ? 'error' : 'info'} label="Documents" hint={`${(history.training || []).length} training records`} value={(history.documents || []).length} />
+        <MiniStat icon={HealthAndSafetyIcon} tone={(history.sheq || []).length ? 'warning' : 'success'} label="Safety reports" hint="SHEQ records" value={(history.sheq || []).length} />
+      </Box>
+
+      <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', lg: '1.15fr 1fr' }, gap: 1.5, alignItems: 'start' }}>
+        <Stack spacing={1.5} sx={{ minWidth: 0 }}>
+          <Panel icon={BadgeIcon} title="Current assignment">
+            <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr 1fr', sm: 'repeat(3, minmax(0, 1fr))' }, gap: 1.5 }}>
+              <Field label="Truck" value={data.vehicle?.registrationNumber} />
+              <Field label="Trailer" value={data.trailer?.registrationNumber} />
+              <Field label="Licence" value={[d.licenceNumber, d.licenceClass].filter(Boolean).join(' · ')} />
+              <Field label="Active trip" value={trip?.number} />
+              <Field label="Route" value={trip ? `${trip.origin || '—'} → ${trip.destination || '—'}` : null} />
+              <Field label="Trip status" value={trip ? pretty(trip.status) : null} />
+            </Box>
+            {r && (
+              <Box sx={{ mt: 1.5 }}>
+                <Stack direction="row" justifyContent="space-between"><Typography sx={{ fontSize: 12, color: 'text.secondary' }}>Truck readiness</Typography><Typography sx={{ fontSize: 12, fontWeight: 800 }}>{r.score}/100</Typography></Stack>
+                <LinearProgress variant="determinate" value={r.score || 0} color={r.score >= 80 ? 'success' : r.score >= 60 ? 'warning' : 'error'} sx={{ height: 6, borderRadius: 3, mt: 0.5 }} />
+              </Box>
+            )}
+            {trip && <Button size="small" startIcon={<RouteIcon />} onClick={() => nav(`/fleet/trips/${trip.id}/updates`)} sx={{ mt: 1, textTransform: 'none', fontWeight: 700, px: 0 }}>Open active trip</Button>}
+          </Panel>
+
+          <Panel icon={RouteIcon} title={`Trip history (${trips.length})`} action={trips.length > 6 && <Button size="small" onClick={() => setShowAllTrips((v) => !v)} sx={{ textTransform: 'none', fontWeight: 700 }}>{showAllTrips ? 'Show fewer' : `Show all ${trips.length}`}</Button>}>
+            {trips.length ? shownTrips.map((t, i) => (
+              <Box key={t.id}>
+                <Stack direction="row" justifyContent="space-between" alignItems="center" spacing={1} onClick={() => nav(`/fleet/trips/${t.id}/updates`)} sx={{ py: 0.9, px: 0.5, mx: -0.5, borderRadius: '8px', cursor: 'pointer', '&:hover': { bgcolor: 'action.hover' } }}>
+                  <Box sx={{ minWidth: 0 }}>
+                    <Typography sx={{ fontSize: 13.5, fontWeight: 700 }} noWrap>{t.origin || '—'} → {t.destination || '—'}</Typography>
+                    <Typography sx={{ fontSize: 12, color: 'text.secondary' }} noWrap>{t.number} · {fmtDate(t.createdAt)}</Typography>
+                  </Box>
+                  <Chip size="small" color={tripStatusColor(t.status)} label={pretty(t.status)} sx={{ height: 20, fontSize: 11, fontWeight: 700, flexShrink: 0 }} />
+                </Stack>
+                {i < shownTrips.length - 1 && <Divider />}
+              </Box>
+            )) : <Typography sx={{ fontSize: 13, color: 'text.secondary' }}>No trip history yet.</Typography>}
+          </Panel>
+        </Stack>
+
+        <Stack spacing={1.5} sx={{ minWidth: 0 }}>
+          <Panel icon={DescriptionIcon} title="Documents & training">
+            {(history.documents || []).length || (history.training || []).length ? (
+              <Stack spacing={0.75}>
+                {(history.documents || []).map((doc) => (
+                  <Stack key={doc.id} direction="row" justifyContent="space-between" alignItems="center" spacing={1}>
+                    <Stack direction="row" spacing={0.75} alignItems="center" sx={{ minWidth: 0 }}><DescriptionIcon sx={{ fontSize: 16, color: 'text.secondary' }} /><Typography sx={{ fontSize: 13 }} noWrap>{pretty(doc.type)}</Typography></Stack>
+                    <ExpiryChip date={doc.expiryDate} />
+                  </Stack>
+                ))}
+                {(history.training || []).map((t) => (
+                  <Stack key={t.id} direction="row" justifyContent="space-between" alignItems="center" spacing={1}>
+                    <Stack direction="row" spacing={0.75} alignItems="center" sx={{ minWidth: 0 }}><SchoolIcon sx={{ fontSize: 16, color: 'text.secondary' }} /><Typography sx={{ fontSize: 13 }} noWrap>{t.trainingName}</Typography></Stack>
+                    <ExpiryChip date={t.expiryDate} />
+                  </Stack>
+                ))}
+              </Stack>
+            ) : <Typography sx={{ fontSize: 13, color: 'text.secondary' }}>No documents or training recorded yet.</Typography>}
+          </Panel>
+
+          <Panel icon={HealthAndSafetyIcon} title={`Safety (${(history.sheq || []).length})`}>
+            {(history.sheq || []).length ? (
+              <Stack spacing={0.75}>
+                {history.sheq.slice(0, 6).map((s) => (
+                  <Stack key={s.id} direction="row" justifyContent="space-between" alignItems="center" spacing={1}>
+                    <Box sx={{ minWidth: 0 }}>
+                      <Typography sx={{ fontSize: 13, fontWeight: 650 }} noWrap>{s.categoryLabel || pretty(s.categoryCode) || 'Report'}</Typography>
+                      <Typography sx={{ fontSize: 11.5, color: 'text.secondary' }} noWrap>{s.reportNumber} · {fmtDate(s.createdAt)}</Typography>
+                    </Box>
+                    <Chip size="small" variant="outlined" color={['MAJOR', 'CRITICAL'].includes(s.severity) ? 'error' : 'default'} label={pretty(s.severity)} sx={{ height: 20, fontSize: 11 }} />
+                  </Stack>
+                ))}
+              </Stack>
+            ) : <Stack direction="row" spacing={0.75} alignItems="center" sx={{ color: 'success.main' }}><CheckCircleIcon sx={{ fontSize: 16 }} /><Typography sx={{ fontSize: 13 }}>No safety records.</Typography></Stack>}
+          </Panel>
+
+          {!!(history.restrictions || []).length && (
+            <Panel icon={HistoryIcon} title="Status history">
+              <Stack spacing={0.75}>
+                {history.restrictions.slice(0, 5).map((h) => (
+                  <Box key={h.id}>
+                    <Typography sx={{ fontSize: 13, fontWeight: 650 }}>{h.previousStatus ? `${pretty(h.previousStatus)} → ` : ''}{pretty(h.newStatus)}</Typography>
+                    <Typography sx={{ fontSize: 11.5, color: 'text.secondary' }}>{fmtDate(h.effectiveFrom)} · {h.reason}</Typography>
+                  </Box>
+                ))}
+              </Stack>
+            </Panel>
+          )}
+
+          <Box sx={{ bgcolor: 'background.paper', border: '1px solid', borderColor: 'divider', borderRadius: '14px', p: 1.5 }}>
+            <OperationalThread entityType="DRIVER" entityId={d.id} companyId={d.companyId} sourceModule="FLEET" title="Driver operational conversation" />
+          </Box>
+        </Stack>
+      </Box>
+    </Box>
+  );
+}

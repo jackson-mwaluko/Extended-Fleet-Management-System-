@@ -96,6 +96,8 @@ router.get('/operations/control-centre', P('fleet.dashboard.view'), operations.c
 router.get('/my-fleet', P('fleet.myfleet.view'), myFleet.myFleet);
 router.get('/my-fleet/vehicles-lite', P('fleet.myfleet.view'), myFleet.myFleetVehiclesLite);
 router.get('/my-fleet/safari-report', P('fleet.myfleet.view'), myFleet.mySafariReport);
+router.get('/my-fleet/report.pdf', P('fleet.myfleet.view'), myFleet.myFleetReportPdf);
+router.get('/my-fleet/report.xlsx', P('fleet.myfleet.view'), myFleet.myFleetReportXlsx);
 router.get('/my-fleet/insights', P('fleet.myfleet.view'), myFleet.myFleetInsights);
 router.get('/my-fleet/vehicles/:id', P('fleet.myfleet.view'), myFleet.vehicleDetail);
 router.post('/my-fleet/drivers/:driverId/message-thread', P('fleet.myfleet.view'), myFleet.driverMessageThread);

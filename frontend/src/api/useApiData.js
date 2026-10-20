@@ -31,6 +31,11 @@ export function primeApiCache(url, value, params = null) {
   writeCache(keyFor(url, params ? JSON.stringify(params) : ''), value);
 }
 
+/** Read a cached payload synchronously (undefined when not cached). */
+export function peekApiCache(url, params = null) {
+  return store.get(keyFor(url, params ? JSON.stringify(params) : ''))?.value;
+}
+
 /** Fetch in the background and cache. Safe to fire-and-forget after login. */
 export function prefetchApi(url, params = null) {
   const paramKey = params ? JSON.stringify(params) : '';

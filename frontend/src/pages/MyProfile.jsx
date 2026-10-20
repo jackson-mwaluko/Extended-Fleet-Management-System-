@@ -166,7 +166,12 @@ export default function MyProfile() {
 
   const changePassword = async () => {
     setPwError('');
-    if (pw.newPassword.length < 8) { setPwError(L('New password must be at least 8 characters')); return; }
+    // Drivers may use simple passwords such as 12345678 or their trailer number.
+    const minLength = user?.role === 'DRIVER' ? 4 : 8;
+    if (pw.newPassword.trim().length < minLength) {
+      setPwError(minLength === 4 ? L('New password must be at least 4 characters') : L('New password must be at least 8 characters'));
+      return;
+    }
     if (pw.newPassword !== pw.confirm) { setPwError(L('New password and confirmation do not match')); return; }
     setSavingPw(true);
     try {
