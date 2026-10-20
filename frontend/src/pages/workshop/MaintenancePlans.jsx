@@ -20,7 +20,7 @@ const TASK_TYPES = ['OIL', 'BRAKES', 'TYRES', 'FILTER', 'INSPECTION', 'OTHER'];
 export default function MaintenancePlans() {
   const { toast } = useToast();
   const { user } = useAuth();
-  const canManage = ['SUPER_ADMIN', 'ICT_ADMIN', 'DEPARTMENT_MANAGER'].includes(user?.role);
+  const canManage = ['SUPER_ADMIN', 'ICT_ADMIN', 'DEPARTMENT_MANAGER', 'WORKSHOP_MANAGER'].includes(user?.role);
   const [rows, setRows] = useState([]);
   const [vehicles, setVehicles] = useState([]);
   const [loading, setLoading] = useState(true);

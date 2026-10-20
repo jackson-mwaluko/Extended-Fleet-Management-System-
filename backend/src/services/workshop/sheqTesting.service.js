@@ -78,7 +78,7 @@ export async function sheqDecideJob(jobId, { decision, comment, releaseCaseHold 
   }
   const note = String(comment || '').trim();
   const reg = await vehicleLabel(job);
-  const workshopUsers = (await usersInRoles(job.companyId, ['DEPARTMENT_MANAGER'])).map((u) => u.id);
+  const workshopUsers = (await usersInRoles(job.companyId, ['DEPARTMENT_MANAGER', 'WORKSHOP_MANAGER'])).map((u) => u.id);
   if (job.assignedToId) workshopUsers.push(job.assignedToId);
 
   if (d === 'SEND_BACK') {

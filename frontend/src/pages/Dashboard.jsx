@@ -10,6 +10,9 @@ const ExecutiveOverview = lazyWithRetry(() => import('./ExecutiveDashboard.jsx')
 const CfoDashboard = lazyWithRetry(() => import('./CfoDashboard.jsx'));
 const DriverWorkspace = lazyWithRetry(() => import('./fleet/DriverWorkspace.jsx'));
 const IctDashboard = lazyWithRetry(() => import('./ict/IctDashboard.jsx'));
+const ComplianceDashboard = lazyWithRetry(() => import('./ComplianceDashboard.jsx'));
+const SheqHomeDashboard = lazyWithRetry(() => import('./SheqHomeDashboard.jsx'));
+const WorkshopHomeDashboard = lazyWithRetry(() => import('./WorkshopHomeDashboard.jsx'));
 
 export default function Dashboard({ forceIct = false }) {
   const { user, moduleVisibility } = useAuth();
@@ -21,6 +24,10 @@ export default function Dashboard({ forceIct = false }) {
   // Coordinators work from My Transport Desk; send them to its own URL so the menu highlights it.
   else if (!forceIct && user?.role === 'TRANSPORT_COORDINATOR') return <Navigate to="/fleet/my-fleet" replace />;
   else if (!forceIct && ['TRANSPORT_MANAGER', 'OPERATIONS_MANAGER'].includes(user?.role)) Page = OpsManagerDashboard;
+  // Compliance gets a compliance-focused home in the same style as the executive deck.
+  else if (!forceIct && user?.role === 'COMPLIANCE_MANAGER') Page = ComplianceDashboard;
+  else if (!forceIct && ['SHEQ_MANAGER', 'SHEQ_OFFICER'].includes(user?.role)) Page = SheqHomeDashboard;
+  else if (!forceIct && user?.role === 'WORKSHOP_MANAGER') Page = WorkshopHomeDashboard;
   if (forceIct) Page = IctDashboard;
 
   return (

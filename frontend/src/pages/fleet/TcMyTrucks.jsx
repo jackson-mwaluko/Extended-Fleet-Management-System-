@@ -125,7 +125,7 @@ export default function TcMyTrucks() {
         </Grid>
 
         <Box sx={{mt:1.3,p:1.2,borderRadius:2.5,bgcolor:(t)=>alpha(t.palette.primary.main,.045),border:'1px solid',borderColor:'divider'}}>
-          {row.trip ? <><Typography fontWeight={900}>{row.trip.number}</Typography><Typography variant="body2">{row.trip.origin || '—'} → {row.trip.destination || '—'}</Typography><Typography variant="caption" color="text.secondary">Loaded {row.trip.loadedTonnes ?? '—'} t · Offloaded {row.trip.offloadedTonnes ?? '—'} t</Typography></> : <Typography variant="body2" color="text.secondary">No active safari — truck is available for the next assignment.</Typography>}
+          {row.trip ? <><Typography fontWeight={900}>{row.trip.number}</Typography><Typography variant="body2" fontWeight={700}>{row.trip.origin || '—'} → {row.trip.destination || '—'}</Typography><Typography variant="caption" display="block" color="text.secondary">{[row.trip.clientName, row.trip.routeDistanceKm ? `${Number(row.trip.routeDistanceKm).toLocaleString()} km` : null].filter(Boolean).join(' · ') || 'Client not recorded'}</Typography><Typography variant="caption" color="text.secondary">Loaded {row.trip.loadedTonnes ?? '—'} t · Offloaded {row.trip.offloadedTonnes ?? '—'} t</Typography></> : <Typography variant="body2" color="text.secondary">No active safari — truck is available for the next assignment.</Typography>}
         </Box>
 
         {needs&&<Alert severity="warning" sx={{mt:1.2,borderRadius:2.5}}>This truck needs operational attention.</Alert>}

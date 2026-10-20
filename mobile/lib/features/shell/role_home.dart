@@ -59,7 +59,7 @@ Persona personaFor(Session s) {
   if (s.can('fleet.roadpatrol.inspect')) return Persona.roadPatrol;
   // Workshop is a permission bundle, not a role: a department manager or
   // anyone granted the WORKSHOP_MANAGER bundle runs the workshop.
-  if (s.role == 'DEPARTMENT_MANAGER' || s.can('fleet.workshop.job.manage')) return Persona.workshop;
+  if (s.role == 'DEPARTMENT_MANAGER' || s.role == 'WORKSHOP_MANAGER' || s.can('fleet.workshop.job.manage')) return Persona.workshop;
   return Persona.general;
 }
 

@@ -77,7 +77,7 @@ import GroupsIcon from '@mui/icons-material/GroupOutlined';
 // backend/src/routes/index.js) plus every role that can legitimately end up
 // with a workshop referral routed to or through them (SHEQ, Compliance).
 const WORKSHOP_VIEW_ROLES = [
-  'SUPER_ADMIN', 'ICT_ADMIN', 'DEPARTMENT_MANAGER', 'TRANSPORT_MANAGER', 'OPERATIONS_MANAGER',
+  'SUPER_ADMIN', 'ICT_ADMIN', 'DEPARTMENT_MANAGER', 'WORKSHOP_MANAGER', 'TRANSPORT_MANAGER', 'OPERATIONS_MANAGER',
   'TRANSPORT_COORDINATOR', 'GENERAL_MANAGER', 'GCEO', 'GCFO', 'SHEQ_MANAGER', 'SHEQ_OFFICER', 'COMPLIANCE_MANAGER',
 ];
 export const NAV = [
@@ -203,7 +203,7 @@ export const NAV = [
     { section: 'Overview', items: [
       { label: 'Fleet Dashboard', path: '/fleet', icon: InsightsIcon, fleetPerm: 'fleet.dashboard.view', exact: true, moduleDashboard: true, inside: [
         { label: 'Operations Control Centre', path: '/fleet/control-centre', icon: ViewKanbanIcon, fleetPerm: 'fleet.dashboard.view' },
-        { label: 'Operations Control Tower', path: '/fleet/operations-control-tower', icon: InsightsIcon, fleetPerm: 'fleet.controltower.view' },
+        { label: 'Operations Control Tower', path: '/fleet/operations-control-tower', icon: InsightsIcon, fleetPerm: 'fleet.controltower.view', roles: ['SUPER_ADMIN', 'GCEO', 'GCFO', 'GENERAL_MANAGER', 'OPERATIONS_MANAGER', 'TRANSPORT_MANAGER'] },
       ]},
     ]},
     { section: 'Cargo', items: [

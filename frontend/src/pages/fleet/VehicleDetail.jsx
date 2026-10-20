@@ -26,6 +26,8 @@ import { money, pretty, vehicleStatusColor } from './_shared.js';
 import { blobErrorMessage, downloadBlob } from '../../utils/downloadBlob.js';
 import { useToast } from '../../context/ToastContext.jsx';
 import { pageSx, PageHero } from './_ui.jsx';
+import AllocateTruckDialog from '../../components/fleet/AllocateTruckDialog.jsx';
+import { useFleetPermissions } from '../../utils/fleetPermissions.js';
 
 const show = (v) => v === null || v === undefined || v === '' ? '—' : v;
 const ownerLabel = (v) => v.ownerName || pretty(v.ownershipType) || 'Not recorded';
@@ -46,6 +48,8 @@ export default function VehicleDetail() {
   const [data, setData] = useState(null);
   const [ops, setOps] = useState(null); // hooked trailer / assigned driver / active trip
   const [holds, setHolds] = useState([]); // SHEQ cases blocking this truck from new trips
+  const { can } = useFleetPermissions();
+  const reloadOps = () => api.get(`/fleet/vehicles/${id}/360`, { _silent: true }).then((r) => setOps(r.data?.data)).catch(() => {});
   const [error, setError] = useState('');
 
   useEffect(() => {
@@ -121,7 +125,7 @@ export default function VehicleDetail() {
     )}
 
     {/* Current hookup & crew — trailer, driver and active trip at a glance */}
-    <HookupCard ops={ops} navigate={navigate} />
+    <HookupCard ops={ops} navigate={navigate} vehicle={v} canAllocate={can('fleet.trip.update')} onAllocated={reloadOps} />
 
     <Grid container spacing={2.25} sx={{ mb: 2.5 }}>
       <Grid item xs={6} md={3}><StatCard label="Workshop jobs" value={s.totalJobs} hint={`${s.openJobs} open`} onClick={() => navigate('/workshop/issues')} /></Grid>
@@ -230,7 +234,8 @@ function InfoTile({ label, value }) {
 // Compact "who / what is on this truck right now" panel. When a trailer is
 // hooked it is shown alongside the assigned driver (with a shortcut into the
 // dedicated driver profile) and the active trip.
-function HookupCard({ ops, navigate }) {
+function HookupCard({ ops, navigate, vehicle, canAllocate, onAllocated }) {
+  const [allocateOpen, setAllocateOpen] = useState(false);
   const trailer = ops?.trailer || null;
   const driver = ops?.driver || null;
   const trip = ops?.activeTrip || null;
@@ -305,12 +310,21 @@ function HookupCard({ ops, navigate }) {
                   <Button size="small" onClick={() => navigate(`/fleet/trips/${trip.id}/updates`)} sx={{ ...btnSx, mt: 0.5, px: 0 }}>Open trip</Button>
                 </Box>
               ) : (
-                <Typography variant="body2" color="text.secondary">No active trip</Typography>
+                <Box>
+                  <Typography variant="body2" color="text.secondary">No active trip</Typography>
+                  {/* Put this truck (with trailer and driver) on an open trip. */}
+                  {canAllocate && vehicle?.id && (
+                    <Button size="small" variant="contained" disableElevation startIcon={<RouteIcon />} onClick={() => setAllocateOpen(true)} sx={{ ...btnSx, mt: 1 }}>
+                      Allocate to a trip
+                    </Button>
+                  )}
+                </Box>
               )}
             </Box>
           </Grid>
         </Grid>
       </CardContent>
+      <AllocateTruckDialog open={allocateOpen} onClose={() => setAllocateOpen(false)} vehicle={vehicle} trailer={trailer} driver={driver} onDone={onAllocated} />
     </Card>
   );
 }

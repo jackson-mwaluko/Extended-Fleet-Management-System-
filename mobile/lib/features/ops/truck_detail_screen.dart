@@ -1,3 +1,4 @@
+import '../../widgets/trip_route.dart';
 import 'dart:async';
 
 import 'package:flutter/material.dart';
@@ -141,12 +142,13 @@ class TruckDetailScreen extends ConsumerWidget {
         ] else ...[
           SectionHeader(tr('Current trip'), action: tr('Timeline'), onAction: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => TripTimelineScreen(trip: trip)))),
           SectionCard(
-            title: '${trip.str('number') ?? ''} · ${trip.str('origin') ?? '—'} → ${trip.str('destination') ?? '—'}',
+            title: trip.str('number') ?? '',
             icon: Iconsax.routing,
             trailing: StatusChip(trip.str('status')),
             child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+              TripRoute(trip: trip),
+              const SizedBox(height: 12),
               Wrap(spacing: 8, runSpacing: 8, children: [
-                if (trip.str('clientName') != null) Tag(trip.str('clientName')!, color: Accents.blue, icon: Iconsax.briefcase),
                 if (trip.str('cargoDescription') != null) Tag(trip.str('cargoDescription')!, color: Accents.violet, icon: Iconsax.box),
                 if (trip.number('loadedTonnes') != null) Tag('${fmtNum(trip.number('loadedTonnes'), decimals: 2)} t ${tr('loaded')}', color: Accents.teal, icon: Iconsax.weight),
                 if (trip.number('tonnageDifference') != null) Tag('Δ ${fmtNum(trip.number('tonnageDifference'), decimals: 2)} t', color: Accents.amber),

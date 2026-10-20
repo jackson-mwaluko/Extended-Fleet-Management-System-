@@ -14,6 +14,7 @@ import { evaluateTripCompliance } from '../../services/fleet/compliance.service.
 import { buildTripRouteOverview } from '../../services/fleet/tripRouteOverview.service.js';
 import { findLoadingSource, loadCargoImportSources } from '../../services/fleet/cargoImportSource.service.js';
 import { revenueForTrip } from '../../services/fleet/cargoRate.service.js';
+import { notifyTripCancelled, notifyTripAllocated } from '../../services/fleet/tripCancelNotice.service.js';
 import { assertNoSheqHold } from '../../services/sheq/dispatchHold.service.js';
 import { revenueVariance } from '../../utils/revenue.js';
 
@@ -404,6 +405,8 @@ export const updateTrip = asyncHandler(async (req, res) => {
     }
     return row;
   });
+  // A truck newly put on this trip: tell the driver, TC and Fleet managers.
+  if (data.vehicleId && data.vehicleId !== trip.vehicleId) await notifyTripAllocated(updated, req.user);
   res.json({ success: true, data: updated });
 });
 
@@ -455,6 +458,8 @@ export const transitionTrip = asyncHandler(async (req, res) => {
     reason: req.body.reason, gpsLat: req.body.gpsLat, gpsLng: req.body.gpsLng, loadedTonnes: req.body.loadedTonnes,
   });
   await logActivity({ userId: req.user.id, action: 'UPDATE', entity: 'Trip', entityId: trip.id, metadata: { toStatus: req.body.toStatus }, ipAddress: req.ip });
+  // Driver, TC and Fleet managers hear about a cancellation (web + phone push).
+  if (target === 'CANCELLED') await notifyTripCancelled(trip.id, req.user, req.body.reason);
   res.json({ success: true, data: updated });
 });
 
@@ -535,4 +540,36 @@ export const overrideInspection = asyncHandler(async (req, res) => {
   const result = await safetySvc.overrideBlock(inspection.id, req.user, { reason: req.body.reason, attachmentKey: req.body.attachmentKey });
   await logActivity({ userId: req.user.id, action: 'UPDATE', entity: 'SafetyInspection', entityId: inspection.id, metadata: { override: true, reason: req.body.reason }, ipAddress: req.ip });
   res.json({ success: true, data: result });
+});
+
+
+// GET /fleet/vehicles/:id/allocatable-trips — open trips without a truck that
+// this truck could take. TCs see trips that are theirs or not yet owned.
+const ALLOCATABLE_STATUSES = ['DRAFT', 'AWAITING_APPROVAL', 'DECLINED', 'OFFERED_TO_DRIVER', 'ACCEPTED', 'PRE_TRIP_INSPECTION', 'READY_FOR_LOADING'];
+export const allocatableTrips = asyncHandler(async (req, res) => {
+  const vehicle = await prisma.vehicle.findUnique({ where: { id: req.params.id }, select: { id: true, companyId: true, deletedAt: true } });
+  if (!vehicle || vehicle.deletedAt) throw ApiError.notFound('Truck not found');
+  await guard(req, vehicle.companyId);
+  const where = { companyId: vehicle.companyId, deletedAt: null, vehicleId: null, status: { in: ALLOCATABLE_STATUSES } };
+  if (req.user.role === 'TRANSPORT_COORDINATOR') {
+    const employee = await transportCoordinatorEmployee(req);
+    if (!employee || !(await canCoordinatorOperateVehicle({ companyId: vehicle.companyId, vehicleId: vehicle.id, coordinatorId: employee.id }))) {
+      throw ApiError.forbidden('This truck is not under your operational responsibility');
+    }
+    where.OR = [{ coordinatorId: employee.id }, { coordinatorId: null }];
+  }
+  const trips = await prisma.trip.findMany({ where, orderBy: [{ expectedDeparture: 'asc' }, { createdAt: 'desc' }], take: 200 });
+  const [clients, routes] = await Promise.all([
+    prisma.client.findMany({ where: { id: { in: [...new Set(trips.map((t) => t.clientId).filter(Boolean))] } }, select: { id: true, name: true } }),
+    prisma.route.findMany({ where: { id: { in: [...new Set(trips.map((t) => t.routeId).filter(Boolean))] } }, select: { id: true, name: true, distanceKm: true } }),
+  ]);
+  const clientName = new Map(clients.map((c) => [c.id, c.name]));
+  const routeBy = new Map(routes.map((r) => [r.id, r]));
+  res.json({ success: true, data: trips.map((t) => ({
+    id: t.id, number: t.number, status: t.status, tripKind: t.tripKind,
+    origin: t.origin || t.loadingPoint || null, destination: t.destination || t.offloadingPoint || null,
+    clientName: clientName.get(t.clientId) || null, routeName: routeBy.get(t.routeId)?.name || null,
+    distanceKm: Number(t.standardDistanceKm || routeBy.get(t.routeId)?.distanceKm || 0) || null,
+    cargo: t.cargoDescription || t.cargoCategory || null, expectedDeparture: t.expectedDeparture, expectedArrival: t.expectedArrival,
+  })) });
 });

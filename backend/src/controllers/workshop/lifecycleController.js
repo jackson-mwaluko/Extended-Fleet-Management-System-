@@ -24,7 +24,7 @@ async function notifyWorkshopOperationalChange(job, { title, message, critical =
   }
   const roles = ['TRANSPORT_MANAGER', 'OPERATIONS_MANAGER'];
   if (includeSheq) roles.push('SHEQ_MANAGER', 'SHEQ_OFFICER');
-  if (includeWorkshop) roles.push('DEPARTMENT_MANAGER');
+  if (includeWorkshop) roles.push('DEPARTMENT_MANAGER', 'WORKSHOP_MANAGER');
   const managers = await prisma.user.findMany({
     where: { isActive: true, role: { in: roles }, OR: [{ companyId: job.companyId }, { allCompanies: true }, { companies: { some: { id: job.companyId } } }] },
     select: { id: true },

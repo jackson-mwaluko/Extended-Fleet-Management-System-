@@ -121,6 +121,7 @@ export const LEGACY_ROLE_MAP = {
   GCFO: ['GCFO'],
   GCEO: ['GCEO'],
   TREASURY: ['TREASURY_OFFICER'],
+  WORKSHOP_MANAGER: ['EMPLOYEE_SELF_SERVICE'],
 };
 
 // Legacy exec roles that should also receive a seeded ACTIVE AuthorityAssignment

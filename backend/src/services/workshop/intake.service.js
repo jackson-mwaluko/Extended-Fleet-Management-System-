@@ -21,7 +21,7 @@ async function notifyWorkshopIntake(job, vehicle) {
   const recipients = await prisma.user.findMany({
     where: {
       isActive: true,
-      role: { in: ['DEPARTMENT_MANAGER', 'TRANSPORT_MANAGER', 'OPERATIONS_MANAGER', 'GENERAL_MANAGER', 'SUPER_ADMIN'] },
+      role: { in: ['DEPARTMENT_MANAGER', 'WORKSHOP_MANAGER', 'TRANSPORT_MANAGER', 'OPERATIONS_MANAGER', 'GENERAL_MANAGER', 'SUPER_ADMIN'] },
       OR: [{ allCompanies: true }, { role: 'SUPER_ADMIN' }, { companyId: job.companyId }, { companies: { some: { id: job.companyId } } }],
     },
     select: { id: true },

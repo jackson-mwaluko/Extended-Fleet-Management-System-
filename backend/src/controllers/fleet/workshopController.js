@@ -148,7 +148,7 @@ async function notifyWorkshopManagers(companyId, payload) {
   const recipients = await prisma.user.findMany({
     where: {
       isActive: true,
-      role: { in: ['DEPARTMENT_MANAGER', 'TRANSPORT_MANAGER', 'OPERATIONS_MANAGER'] },
+      role: { in: ['DEPARTMENT_MANAGER', 'WORKSHOP_MANAGER', 'TRANSPORT_MANAGER', 'OPERATIONS_MANAGER'] },
       OR: [
         { companyId },
         { allCompanies: true },

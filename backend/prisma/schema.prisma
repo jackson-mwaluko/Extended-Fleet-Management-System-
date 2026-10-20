@@ -41,6 +41,7 @@ enum Role {
   HR_MANAGER
   TREASURY
   COMPLIANCE_MANAGER
+  WORKSHOP_MANAGER
 }
 
 enum TicketCategory {

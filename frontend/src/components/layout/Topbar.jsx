@@ -38,7 +38,7 @@ import {
 
 const ROLE_LABELS = {
   SUPER_ADMIN: 'Super Admin', GCEO: 'Group CEO', GCFO: 'Group CFO', GENERAL_MANAGER: 'General Manager',
-  ICT_ADMIN: 'ICT Administrator', ICT_TECHNICIAN: 'ICT Technician', DEPARTMENT_MANAGER: 'Department Manager',
+  ICT_ADMIN: 'ICT Administrator', ICT_TECHNICIAN: 'ICT Technician', DEPARTMENT_MANAGER: 'Department Manager', WORKSHOP_MANAGER: 'Workshop Manager',
   HR_MANAGER: 'HR Manager', FINANCE_MANAGER: 'Finance Manager', FINANCE_ASSISTANT: 'Finance Assistant', TREASURY: 'Treasury',
   SHEQ_MANAGER: 'SHEQ Manager', SHEQ_OFFICER: 'SHEQ Officer',
   TRANSPORT_MANAGER: 'Transport Manager', OPERATIONS_MANAGER: 'Operations Manager', TRANSPORT_COORDINATOR: 'Transport Coordinator',

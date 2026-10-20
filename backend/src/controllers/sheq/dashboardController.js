@@ -72,6 +72,8 @@ async function buildSheqDashboard(user) {
 
   // Repaired trucks Workshop has handed over for SHEQ testing.
   const workshopAwaitingSheq = await safe(() => prisma.workshopJob.count({ where: { ...scope, status: { in: ['COMPLETED', 'TESTING'] } } }), 0);
+  // Trucks SHEQ is currently holding from new trips.
+  const trucksOnHold = await safe(async () => (await prisma.serviceReport.findMany({ where: { ...scope, dispatchHold: true, heldVehicleId: { not: null } }, select: { heldVehicleId: true }, distinct: ['heldVehicleId'] })).length, 0);
 
   // Incidents-by-month trend (last 6 months).
   const months = [];
@@ -86,7 +88,7 @@ async function buildSheqDashboard(user) {
     generatedAt: now.toISOString(),
     kpis: {
       total, open, critical, nearMiss, injuries, environmental, quality,
-      unassigned, slaOverdue, highRiskTrips, criticalRoadPatrol, workshopAwaitingSheq,
+      unassigned, slaOverdue, highRiskTrips, criticalRoadPatrol, workshopAwaitingSheq, trucksOnHold,
       correctiveOpen: caOpen, correctiveOverdue: caOverdue,
       investigationsOpen, inspectionsCompleted, inspectionsFailed, inspectionsDue, toolboxPlanned,
       environmentalOpen, qualityNcrOpen,

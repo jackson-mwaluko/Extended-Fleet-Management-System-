@@ -72,7 +72,7 @@ export const createJob = asyncHandler(async (req, res) => {
   }
   const sourceByRole = {
     TRANSPORT_MANAGER: 'TRANSPORT_MANAGER', OPERATIONS_MANAGER: 'OPERATIONS_MANAGER', TRANSPORT_COORDINATOR: 'TRANSPORT_COORDINATOR',
-    SHEQ_MANAGER: 'SHEQ', SHEQ_OFFICER: 'SHEQ', DEPARTMENT_MANAGER: 'WORKSHOP',
+    SHEQ_MANAGER: 'SHEQ', SHEQ_OFFICER: 'SHEQ', DEPARTMENT_MANAGER: 'WORKSHOP', WORKSHOP_MANAGER: 'WORKSHOP',
   };
   const result = await createWorkshopJob({
     companyId: vehicle.companyId,

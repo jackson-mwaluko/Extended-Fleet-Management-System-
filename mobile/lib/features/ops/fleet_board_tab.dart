@@ -1,3 +1,4 @@
+import '../../widgets/trip_route.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
@@ -582,7 +583,7 @@ class TruckCard extends ConsumerWidget {
                                       ),
                                     ),
                                     Text(
-                                      '${trip.str('origin') ?? '—'} → ${trip.str('destination') ?? '—'}',
+                                      '${tripFrom(trip) ?? '—'} → ${tripTo(trip) ?? '—'}${tripDistanceKm(trip) != null ? ' · ${fmtNum(tripDistanceKm(trip), decimals: 0)} km' : ''}',
                                       maxLines: 1,
                                       overflow: TextOverflow.ellipsis,
                                       style: TextStyle(

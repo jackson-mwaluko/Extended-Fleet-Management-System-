@@ -283,7 +283,7 @@ class _JobSheetState extends ConsumerState<_JobSheet> {
     final status = job.str('status') ?? '';
     final next = jobNext[status] ?? const [];
     final role = ref.watch(sessionProvider).role;
-    final canManage = const {'SUPER_ADMIN', 'ICT_ADMIN', 'DEPARTMENT_MANAGER', 'GENERAL_MANAGER'}.contains(role);
+    final canManage = const {'SUPER_ADMIN', 'ICT_ADMIN', 'DEPARTMENT_MANAGER', 'WORKSHOP_MANAGER', 'GENERAL_MANAGER'}.contains(role);
     final awaitingSheq = awaitingSheqStatuses.contains(status);
     final rework = (job.number('reworkCount') ?? 0).toInt();
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [

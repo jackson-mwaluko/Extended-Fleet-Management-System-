@@ -1,3 +1,4 @@
+import '../../widgets/trip_route.dart';
 import 'package:flutter/material.dart';
 import 'package:iconsax_flutter/iconsax_flutter.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -583,21 +584,11 @@ class _TripCard extends ConsumerWidget {
               trip.str('number') ?? '',
               style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w900),
             ),
-            Text(
-              '${trip.str('origin') ?? '—'} → ${trip.str('destination') ?? '—'}',
-              style: const TextStyle(
-                fontSize: 15.5,
-                fontWeight: FontWeight.w600,
-              ),
-            ),
+            const SizedBox(height: 12),
+            TripRoute(trip: trip),
             const SizedBox(height: 12),
             InfoGrid(
               children: [
-                InfoTile(
-                  label: tr('Client'),
-                  value: trip.obj('client')?.str('name') ?? '—',
-                  icon: Iconsax.user,
-                ),
                 InfoTile(
                   label: tr('Cargo'),
                   value:

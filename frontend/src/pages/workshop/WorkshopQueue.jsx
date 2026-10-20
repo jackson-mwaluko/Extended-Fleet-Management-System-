@@ -98,8 +98,8 @@ export default function WorkshopQueue() {
   const [bulkSummary, setBulkSummary] = useState(null);
   const [partsCatalog, setPartsCatalog] = useState([]);
   const [partForm, setPartForm] = useState({ inventoryItemId: '', name: '', quantity: 1, unitCost: '', issuedFromStock: false });
-  const canCreateJob = ['SUPER_ADMIN', 'SHEQ_MANAGER', 'SHEQ_OFFICER', 'TRANSPORT_MANAGER', 'OPERATIONS_MANAGER', 'TRANSPORT_COORDINATOR', 'DEPARTMENT_MANAGER'].includes(user?.role);
-  const canEditParts = ['SUPER_ADMIN', 'ICT_ADMIN', 'DEPARTMENT_MANAGER'].includes(user?.role);
+  const canCreateJob = ['SUPER_ADMIN', 'SHEQ_MANAGER', 'SHEQ_OFFICER', 'TRANSPORT_MANAGER', 'OPERATIONS_MANAGER', 'TRANSPORT_COORDINATOR', 'DEPARTMENT_MANAGER', 'WORKSHOP_MANAGER'].includes(user?.role);
+  const canEditParts = ['SUPER_ADMIN', 'ICT_ADMIN', 'DEPARTMENT_MANAGER', 'WORKSHOP_MANAGER'].includes(user?.role);
 
   const load = useCallback(async () => {
     setLoading(true);

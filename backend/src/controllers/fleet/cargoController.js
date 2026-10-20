@@ -1,4 +1,5 @@
 import prisma from '../../config/prisma.js';
+import { notifyTripCancelled } from '../../services/fleet/tripCancelNotice.service.js';
 import { syncCargoRoutes } from '../../services/fleet/cargoRouteSync.service.js';
 import asyncHandler from '../../utils/asyncHandler.js';
 import ApiError from '../../utils/ApiError.js';
@@ -420,6 +421,7 @@ export const cancelShipment = asyncHandler(async (req, res) => {
   await loadCargoShipment(req, req.params.id);
   const trip = await cancelCargoTrip(req.params.id, req.user, req.body);
   await logActivity({ userId: req.user.id, action: 'CARGO_CANCEL', entity: 'Trip', entityId: trip.id, metadata: { reason: req.body.reason }, ipAddress: req.ip });
+  await notifyTripCancelled(trip.id, req.user, req.body.reason);
   res.json({ success: true, data: trip });
 });
 

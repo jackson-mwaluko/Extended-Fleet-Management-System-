@@ -196,7 +196,7 @@ sheqRouter.post('/from-fleet/emergency/:id', sheqManage, sheqFleet.fromEmergency
 sheqRouter.post('/from-fleet/vehicle-issue/:id', sheqManage, sheqFleet.fromVehicleIssue);
 sheqRouter.get('/workshop-pending', sheqFleet.listWorkshopPending);
 sheqRouter.post('/reports/:id/workshop-link', sheqManage, sheqFleet.attachWorkshopJob);
-sheqRouter.post('/reports/:id/workshop-decision', authorize('SUPER_ADMIN', 'SHEQ_MANAGER', 'SHEQ_OFFICER', 'DEPARTMENT_MANAGER', 'GENERAL_MANAGER', 'GCEO'), sheqFleet.decideWorkshopReferral);
+sheqRouter.post('/reports/:id/workshop-decision', authorize('SUPER_ADMIN', 'SHEQ_MANAGER', 'SHEQ_OFFICER', 'DEPARTMENT_MANAGER', 'WORKSHOP_MANAGER', 'GENERAL_MANAGER', 'GCEO'), sheqFleet.decideWorkshopReferral);
 sheqRouter.get('/compliance-review-queue', authorize('SUPER_ADMIN', 'COMPLIANCE_MANAGER'), sheqFleet.listComplianceReviewQueue);
 sheqRouter.post('/reports/:id/compliance-decision', authorize('SUPER_ADMIN', 'COMPLIANCE_MANAGER'), sheqFleet.decideComplianceReview);
 // Registers (§24–28), audit (§20), SHEQ-360 (§35).
@@ -290,14 +290,14 @@ router.use('/sheq', sheqRouter);
 const workshopRouter = Router();
 workshopRouter.use(authenticate, requireSubscribedModule('workshop'), executiveModuleAccess('workshop'));
 workshopRouter.get('/queue', workshop.queue);
-const workshopCreate = authorize('SUPER_ADMIN', 'SHEQ_MANAGER', 'SHEQ_OFFICER', 'TRANSPORT_MANAGER', 'OPERATIONS_MANAGER', 'TRANSPORT_COORDINATOR', 'DEPARTMENT_MANAGER', 'GENERAL_MANAGER', 'GCEO');
+const workshopCreate = authorize('SUPER_ADMIN', 'SHEQ_MANAGER', 'SHEQ_OFFICER', 'TRANSPORT_MANAGER', 'OPERATIONS_MANAGER', 'TRANSPORT_COORDINATOR', 'DEPARTMENT_MANAGER', 'WORKSHOP_MANAGER', 'GENERAL_MANAGER', 'GCEO');
 workshopRouter.get('/vehicles', workshopCreate, workshopIntake.listVehicles);
 workshopRouter.get('/jobs/import-template.xlsx', workshopCreate, workshopIntake.importTemplate);
 workshopRouter.post('/jobs/bulk/preview', workshopCreate, workshopIntake.jobImportUpload, workshopIntake.previewBulkCreate);
 workshopRouter.post('/jobs/bulk', workshopCreate, workshopIntake.jobImportUpload, workshopIntake.bulkCreate);
 workshopRouter.post('/jobs', workshopCreate, workshopIntake.createJob);
 workshopRouter.post('/from-report/:reportId', workshopCreate, workshop.jobFromReport);
-const workshopManage = authorize('SUPER_ADMIN', 'ICT_ADMIN', 'DEPARTMENT_MANAGER', 'GENERAL_MANAGER');
+const workshopManage = authorize('SUPER_ADMIN', 'ICT_ADMIN', 'DEPARTMENT_MANAGER', 'WORKSHOP_MANAGER', 'GENERAL_MANAGER');
 workshopRouter.get('/jobs/:id', workshopJob.getJob);
 workshopRouter.patch('/jobs/:id/advance', workshopManage, workshopJob.advanceJob);
 // SHEQ tests repaired trucks: release to Fleet or send the same job card back.

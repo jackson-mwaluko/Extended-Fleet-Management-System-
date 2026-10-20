@@ -201,6 +201,7 @@ router.get('/trips/assignment-options', ANY('fleet.trip.create', 'fleet.trip.ass
 router.get('/trips/:id', P('fleet.trip.view'), trip.getTrip);
 router.post('/trips', P('fleet.trip.create'), trip.createTrip);
 router.patch('/trips/:id', P('fleet.trip.update'), trip.updateTrip);
+router.get('/vehicles/:id/allocatable-trips', P('fleet.trip.update'), trip.allocatableTrips);
 router.post('/trips/:id/offer', P('fleet.trip.offer'), trip.offerTrip);
 router.post('/trips/offers/:offerId/respond', ANY('fleet.trip.accept', 'fleet.trip.decline'), trip.respondOffer);
 router.post('/trips/:id/transition', ANY('fleet.trip.update', 'fleet.trip.complete', 'fleet.trip.cancel'), trip.transitionTrip);

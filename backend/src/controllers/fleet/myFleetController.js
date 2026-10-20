@@ -192,6 +192,10 @@ async function loadVehicleDetail(vehicleId, req) {
     } : null,
     activeTrip: activeTrip ? {
       ...activeTrip,
+      // Start / end point and planned distance, whichever way the trip was created.
+      origin: activeTrip.origin || activeTrip.loadingPoint || null,
+      destination: activeTrip.destination || activeTrip.offloadingPoint || null,
+      routeDistanceKm: num(activeTrip.standardDistanceKm || currentRoute?.distanceKm) || null,
       route: currentRoute,
       client: activeTrip.clientId ? clientMap.get(activeTrip.clientId) || null : null,
       loading,
@@ -351,7 +355,7 @@ async function buildMyFleet(req) {
       trailer: trailer ? { id: trailer.id, registrationNumber: trailer.registrationNumber, trailerType: trailer.trailerType } : null,
       driver: driver ? { id: driver.id, hasLogin: !!employee?.userId, displayName: driverDisplay(driver, employee), phone: driverPhone(driver, employee), licenceNumber: driver.licenceNumber, licenceClass: driver.licenceClass, licenceExpiry: driver.licenceExpiry, passportNumber: driver.passportNumber, passportExpiry: driver.passportExpiry, profilePhotoUrl: driver.profilePhotoUrl || employee?.profilePhotoUrl || null } : null,
       trip: trip ? {
-        id: trip.id, number: trip.number, status: trip.status, routeId: trip.routeId, routeName: route?.name || null, origin: trip.origin, destination: trip.destination,
+        id: trip.id, number: trip.number, status: trip.status, routeId: trip.routeId, routeName: route?.name || null, origin: trip.origin || trip.loadingPoint || null, destination: trip.destination || trip.offloadingPoint || null,
         routeDistanceKm: num(trip.standardDistanceKm || route?.distanceKm), clientId: trip.clientId || null, clientName: client?.name || null, cargoDescription: trip.cargoDescription, cargoCategory: trip.cargoCategory, loadedTonnes: trip.loadedTonnes == null ? null : num(trip.loadedTonnes), offloadedTonnes: trip.offloadedTonnes == null ? null : num(trip.offloadedTonnes), tonnageDifference: trip.loadedTonnes != null && trip.offloadedTonnes != null ? Math.round((num(trip.loadedTonnes) - num(trip.offloadedTonnes)) * 100) / 100 : null,
         dispatchAt: trip.actualDeparture, loadedAt: loading?.loadedAt || trip.loadedTonnesEnteredAt || null, borderArrivalAt: trip.borderArrivalAt, borderExitAt: trip.borderExitAt,
         offloadingSiteArrivalAt: trip.offloadingSiteArrivalAt || trip.actualArrival, offloadStartAt: offloading?.offloadStart || null, offloadEndAt: offloading?.offloadEnd || null,
@@ -544,7 +548,7 @@ async function buildSafariReport(req) {
       truck: vehicle?.registrationNumber || '—',
       trailer: trailer?.registrationNumber || '—', trailerType: trailer?.trailerType || null,
       driver: driver ? driverDisplay(driver, employee) : '—', driverPhone: driver ? driverPhone(driver, employee) : null,
-      origin: trip.origin, destination: trip.destination,
+      origin: trip.origin || trip.loadingPoint || null, destination: trip.destination || trip.offloadingPoint || null,
       cargo: trip.cargoDescription || trip.cargoCategory || null,
       loadedAt: loading?.loadedAt || trip.loadedTonnesEnteredAt || null,
       journeyStartedAt: trip.actualDeparture || null,

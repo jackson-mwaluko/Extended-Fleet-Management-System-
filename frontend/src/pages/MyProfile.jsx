@@ -31,13 +31,13 @@ import { fleetDriverCode, fleetDriverText } from '../i18n/fleetDriverCopy.js';
 
 const ROLE_LABELS = {
   SUPER_ADMIN: 'Super Admin', ICT_ADMIN: 'ICT Administrator',
-  ICT_TECHNICIAN: 'ICT Technician', DEPARTMENT_MANAGER: 'Department Manager', EMPLOYEE: 'Employee',
+  ICT_TECHNICIAN: 'ICT Technician', DEPARTMENT_MANAGER: 'Department Manager', WORKSHOP_MANAGER: 'Workshop Manager', EMPLOYEE: 'Employee',
   DRIVER: 'Driver', TRANSPORT_COORDINATOR: 'Transport Coordinator', TRANSPORT_MANAGER: 'Transport Manager', OPERATIONS_MANAGER: 'Operations Manager', SHEQ_OFFICER: 'SHEQ Officer', SHEQ_MANAGER: 'SHEQ Manager',
   HR_MANAGER: 'HR Manager', FINANCE_MANAGER: 'Finance Manager', FINANCE_ASSISTANT: 'Finance Assistant', GENERAL_MANAGER: 'General Manager', GCFO: 'Group CFO', GCEO: 'Group CEO', TREASURY: 'Treasury',
 };
 const ROLE_COLORS = {
   SUPER_ADMIN: 'error', ICT_ADMIN: 'secondary', ICT_TECHNICIAN: 'primary',
-  DEPARTMENT_MANAGER: 'info', EMPLOYEE: 'default', DRIVER: 'warning', TRANSPORT_COORDINATOR: 'info', TRANSPORT_MANAGER: 'primary', OPERATIONS_MANAGER: 'secondary', SHEQ_OFFICER: 'success', SHEQ_MANAGER: 'success',
+  DEPARTMENT_MANAGER: 'info', WORKSHOP_MANAGER: 'secondary', EMPLOYEE: 'default', DRIVER: 'warning', TRANSPORT_COORDINATOR: 'info', TRANSPORT_MANAGER: 'primary', OPERATIONS_MANAGER: 'secondary', SHEQ_OFFICER: 'success', SHEQ_MANAGER: 'success',
   HR_MANAGER: 'secondary', FINANCE_MANAGER: 'primary', FINANCE_ASSISTANT: 'info', GENERAL_MANAGER: 'secondary', GCFO: 'warning', GCEO: 'error', TREASURY: 'success',
 };
 
