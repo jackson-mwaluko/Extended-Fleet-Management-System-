@@ -193,6 +193,8 @@ function currentDocForRequirement(docs, requirement) {
 
 function complianceItem(requirement, doc, defaultAlertDays, { requireVerifiedDocuments = false } = {}) {
   const typeCode = complianceTypeCode(requirement);
+  // The requirement policy is the single source of truth for dispatch holds.
+  // Per-document flags can be stale after Compliance changes a requirement.
   const base = {
     kind: typeCode,
     typeCode,
@@ -213,13 +215,13 @@ function complianceItem(requirement, doc, defaultAlertDays, { requireVerifiedDoc
   const verificationStatus = verificationStatusOf(doc);
   if (verificationStatus === 'REJECTED') return {
     ...base,
-    blocksTrip: requirement.blocksTrip || doc.blocksTrip,
+    blocksTrip: !!requirement.blocksTrip,
     status: 'REJECTED', reason: 'DOCUMENT_REJECTED', daysLeft: doc.expiryDate ? docStatus(doc.expiryDate).daysLeft : null,
     verificationStatus, document: doc,
   };
   if (requirement.required && !doc.expiryDate) return {
     ...base,
-    blocksTrip: requirement.blocksTrip || doc.blocksTrip,
+    blocksTrip: !!requirement.blocksTrip,
     status: 'MISSING', reason: 'EXPIRY_DATE_MISSING', daysLeft: null,
     verificationStatus, document: doc,
   };
@@ -228,7 +230,7 @@ function complianceItem(requirement, doc, defaultAlertDays, { requireVerifiedDoc
   const expiry = docStatus(doc.expiryDate, expiringWindow);
   if (verificationStatus !== 'VERIFIED') return {
     ...base,
-    blocksTrip: requirement.blocksTrip || doc.blocksTrip,
+    blocksTrip: !!requirement.blocksTrip,
     ...expiry,
     status: 'UNVERIFIED',
     reason: requireVerifiedDocuments ? 'DOCUMENT_UNVERIFIED' : 'VERIFICATION_PENDING',
@@ -237,7 +239,7 @@ function complianceItem(requirement, doc, defaultAlertDays, { requireVerifiedDoc
   };
   return {
     ...base,
-    blocksTrip: requirement.blocksTrip || doc.blocksTrip,
+    blocksTrip: !!requirement.blocksTrip,
     ...expiry,
     verificationStatus,
     document: doc,
@@ -544,7 +546,7 @@ export async function evaluateTripCompliance({
           id: doc?.id || null, companyId, ownerType, assetId, kind: complianceTypeCode(req), typeCode: complianceTypeCode(req),
           documentId: doc?.id || null, expiryDate: doc?.expiryDate || null,
           verificationStatus: verificationStatusOf(doc), minimumValidityDays, operation: resolvedOperation,
-          blocksTrip: !!(req.blocksTrip || doc?.blocksTrip),
+          blocksTrip: !!req.blocksTrip,
           daysLeft: result?.daysLeft ?? (doc?.expiryDate ? docStatus(doc.expiryDate, minimumValidityDays).daysLeft : null),
           status: result ? 'NOT_DISPATCHABLE' : 'OK', reason: result?.reason || null,
         };
@@ -566,13 +568,11 @@ export async function evaluateTripCompliance({
           const row = {
             id: doc?.id || null, companyId, ownerType: 'DRIVER', assetId: driver.id, kind: complianceTypeCode(req), typeCode: complianceTypeCode(req),
             documentId: doc?.id || null, expiryDate: doc?.expiryDate || null, verificationStatus: verificationStatusOf(doc),
-            minimumValidityDays, operation: resolvedOperation, blocksTrip: !!(req.blocksTrip || doc?.blocksTrip),
+            minimumValidityDays, operation: resolvedOperation, blocksTrip: !!req.blocksTrip,
             daysLeft: result?.daysLeft ?? (doc?.expiryDate ? docStatus(doc.expiryDate, minimumValidityDays).daysLeft : null),
             status: result ? 'NOT_DISPATCHABLE' : 'OK', reason: result?.reason || null, source: doc?.source || 'COMPLIANCE_DOCUMENT',
           };
           checked.push(row);
-          const expiryWarning = ['DRIVING_LICENCE', 'PASSPORT'].includes(row.typeCode) && ['EXPIRED', 'EXPIRES_BEFORE_TRIP_END', 'LESS_THAN_MINIMUM_VALIDITY', 'EXPIRY_DATE_MISSING'].includes(result?.reason);
-          if (expiryWarning) row.blocksTrip = false;
           if (row.blocksTrip && result) blockers.push(row);
         }
       }

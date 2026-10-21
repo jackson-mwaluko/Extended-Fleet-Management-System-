@@ -1654,13 +1654,11 @@ export default function Compliance({ view = 'dashboard' }) {
             </Grid>
           </Paper>
           <Paper variant="outlined" sx={{ p: 1.35, borderRadius: 2, bgcolor: detailPanelGrey, borderColor: detailBorderGrey }}>
-            <Typography variant="caption" fontWeight={800} color="text.secondary" sx={{ mb: 1, display: 'block', textTransform: 'uppercase', letterSpacing: '0.05em' }}>Evidence & policy</Typography>
+            <Typography variant="caption" fontWeight={800} color="text.secondary" sx={{ mb: 1, display: 'block', textTransform: 'uppercase', letterSpacing: '0.05em' }}>Evidence</Typography>
             <Stack spacing={1.1}>
               <Button component="label" variant="outlined" color="inherit" startIcon={<DriveFolderUploadIcon/>} sx={{ alignSelf: 'flex-start', borderColor: detailBorderGrey }}>{file ? file.name : 'Attach evidence (optional)'}<input hidden type="file" accept="application/pdf,image/*,.doc,.docx" onChange={e=>setFile(e.target.files?.[0]||null)}/></Button>
-              <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.25}>
-                <FormControlLabel control={<Checkbox size="small" checked={docForm.blocksTrip} onChange={e=>setDocForm({...docForm,blocksTrip:e.target.checked})}/>} label="Trip-blocking"/>
-                {canVerify&&<FormControlLabel control={<Checkbox size="small" checked={docForm.verified} onChange={e=>setDocForm({...docForm,verified:e.target.checked})}/>} label="Verify now"/>}
-              </Stack>
+              <Typography variant="caption" color="text.secondary">Trip blocking is controlled by Compliance requirements.</Typography>
+              {canVerify&&<FormControlLabel control={<Checkbox size="small" checked={docForm.verified} onChange={e=>setDocForm({...docForm,verified:e.target.checked})}/>} label="Verify now"/>}
             </Stack>
           </Paper>
         </Stack>
