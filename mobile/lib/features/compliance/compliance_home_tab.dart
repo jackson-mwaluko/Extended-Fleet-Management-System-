@@ -80,6 +80,20 @@ class ComplianceHomeTab extends ConsumerWidget {
             if (canCheckDispatch(session)) (tr('Dispatch'), Iconsax.truck_tick, Accents.green, () => push(const DispatchCheckScreen())),
           ]),
           const SizedBox(height: 14),
+          // Status mix bar, as on the web compliance dashboard.
+          MixBar(
+            title: tr('Compliance status mix'),
+            trailing: fmtNum((s.number('trucks') ?? 0) + (s.number('trailers') ?? 0) + (s.number('drivers') ?? 0), decimals: 0),
+            parts: [
+              MixPart(tr('Compliant'), s.number('compliant') ?? 0, Accents.green),
+              MixPart(tr('Expiring'), s.number('expiring') ?? 0, Accents.amber),
+              MixPart(tr('Expired'), s.number('expired') ?? 0, Accents.red),
+              MixPart(tr('Missing'), s.number('missing') ?? 0, Accents.red.withValues(alpha: .55)),
+              MixPart(tr('Unverified'), s.number('unverified') ?? 0, Accents.blue),
+              MixPart(tr('Rejected'), s.number('rejected') ?? 0, Accents.violet),
+            ],
+          ).animateIn(i++),
+          const SizedBox(height: 10),
           // How many of each are compliant and how many are not (summary.byOwner;
           // older servers: counted from the register rows).
           for (final (key, owner, label, icon, color) in [

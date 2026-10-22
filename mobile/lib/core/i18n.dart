@@ -1547,6 +1547,7 @@ const _complianceSw = <String, String>{
   'Why is extra mileage needed? *': 'Kwa nini posho ya ziada inahitajika? *',
   // Compliance home: compliant vs not per register
   'not compliant': 'hazijakamilika',
+  'Compliance status mix': 'Mchanganyiko wa hali ya ufuataji',
   'blocked': 'zimezuiwa',
   // My training & invitations, Assurance, toolbox invites, truck allocation
   'My training & invitations': 'Mafunzo na mialiko yangu',

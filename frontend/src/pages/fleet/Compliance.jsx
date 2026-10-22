@@ -44,7 +44,7 @@ import { useToast } from '../../context/ToastContext.jsx';
 import { useFleetPermissions } from '../../utils/fleetPermissions.js';
 import { blobErrorMessage, downloadBlob } from '../../utils/downloadBlob.js';
 import { pretty } from './_shared.js';
-import { Deck, Glass, Hero, Ring, Stat, StatusPill } from '../../components/dashboard/commandUi.jsx';
+import { Deck, Eyebrow, Glass, Hero, MixBar, Ring, Stat, StatusPill } from '../../components/dashboard/commandUi.jsx';
 import { pageSx } from './_ui.jsx';
 
 const VIEW_META = {
@@ -666,6 +666,11 @@ function ComplianceBoard({ dashboard, types, gateEvents, loading, onRefresh, onO
   };
   const splitTone = (x) => (!x.total ? 'info' : x.notCompliant ? 'warning' : 'success');
   const allCompliant = split.trucks.compliant + split.trailers.compliant + split.drivers.compliant;
+  const blockedTotal = split.trucks.blocked + split.trailers.blocked + split.drivers.blocked;
+  const worst = [['Trucks', split.trucks], ['Trailers', split.trailers], ['Drivers', split.drivers]]
+    .map(([label, x]) => ({ label, notCompliant: x.notCompliant }))
+    .filter((x) => x.notCompliant > 0)
+    .sort((x, y) => y.notCompliant - x.notCompliant)[0];
   const tiles = dashboard ? [
     ['Trucks', summary.trucks ?? 0, splitTone(split.trucks), LocalShippingIcon, 'trucks', <OwnerSplit split={split.trucks} />],
     ['Trailers', summary.trailers ?? 0, splitTone(split.trailers), RvHookupIcon, 'trailers', <OwnerSplit split={split.trailers} />],
@@ -710,20 +715,54 @@ function ComplianceBoard({ dashboard, types, gateEvents, loading, onRefresh, onO
         </Box>
       ) : (
         <Stack spacing={2}>
-          <Glass sx={{ p: { xs: 2, md: 2.4 } }}>
-            <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2.5} alignItems={{ sm: 'center' }}>
-              <Ring value={Number(summary.compliantPercent) || 0} />
-              <Box sx={{ minWidth: 0 }}>
-                <Typography sx={{ fontWeight: 700, letterSpacing: '-0.02em' }}>Dispatch policy</Typography>
-                <Typography sx={{ mt: 0.6, fontSize: 13.5, color: 'text.secondary', maxWidth: 560 }}>
+          {/* Same layout as the "Fleet right now" card on the main dashboards. */}
+          <Glass sx={{ p: { xs: 2.25, md: 2.75 } }}>
+            <Stack direction={{ xs: 'column', md: 'row' }} spacing={3} alignItems={{ md: 'center' }}>
+              <Ring value={Number(summary.compliantPercent) || 0} caption="compliant" />
+              <Box sx={{ flex: 1, minWidth: 0 }}>
+                <Eyebrow>Fleet compliance right now</Eyebrow>
+                <Typography sx={{ mt: 0.6, fontSize: 22, fontWeight: 700, letterSpacing: '-0.03em' }}>
+                  {owners ? `${allCompliant.toLocaleString()} of ${owners.toLocaleString()} fully compliant` : 'No trucks, trailers or drivers yet'}
+                </Typography>
+                <Typography sx={{ mt: 0.6, mb: 1.75, fontSize: 13.5, color: 'text.secondary', maxWidth: 620 }}>
+                  {blockedTotal
+                    ? `${blockedTotal.toLocaleString()} blocked from dispatch${worst ? ` — mostly ${worst.label.toLowerCase()} (${worst.notCompliant} not compliant)` : ''}. `
+                    : 'Nothing is blocked from dispatch. '}
                   {verificationRequired
                     ? 'Verified documents are required before a truck can leave.'
-                    : 'Verification is watched. It does not block dispatch on its own.'}
+                    : 'Verification is watched; it does not block dispatch on its own.'}
                 </Typography>
-                <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap sx={{ mt: 1.4 }}>
+                <MixBar
+                  parts={[
+                    { key: 'compliant', label: 'Compliant', value: summary.compliant || 0, color: theme.palette.success.main },
+                    { key: 'expiring', label: 'Expiring', value: summary.expiring || 0, color: theme.palette.warning.main },
+                    { key: 'expired', label: 'Expired', value: summary.expired || 0, color: theme.palette.error.main },
+                    { key: 'missing', label: 'Missing', value: summary.missing || 0, color: alpha(theme.palette.error.main, 0.55) },
+                    { key: 'unverified', label: 'Unverified', value: summary.unverified || 0, color: theme.palette.info.main },
+                    { key: 'rejected', label: 'Rejected', value: summary.rejected || 0, color: theme.palette.secondary.main },
+                  ]}
+                  empty="No compliance records yet"
+                />
+                <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap sx={{ mt: 1.5 }}>
                   <StatusPill label={`${minDays}d minimum`} tone="info" />
                   <StatusPill label={verificationRequired ? 'Verification required' : 'Verification monitored'} tone={verificationRequired ? 'warning' : 'info'} />
                 </Stack>
+              </Box>
+              <Box sx={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 1.25, minWidth: { md: 270 } }}>
+                {[
+                  ['Trucks compliant', split.trucks],
+                  ['Trailers compliant', split.trailers],
+                  ['Drivers compliant', split.drivers],
+                ].map(([label, x]) => (
+                  <Box key={label} sx={{ px: 1.4, py: 1.2, borderRadius: '16px', bgcolor: (t) => alpha(t.palette.text.primary, 0.035) }}>
+                    <Typography sx={{ fontSize: 10.5, fontWeight: 700, letterSpacing: '0.08em', textTransform: 'uppercase', color: 'text.secondary' }} noWrap>{label}</Typography>
+                    <Typography sx={{ mt: 0.35, fontSize: 19, fontWeight: 700, fontVariantNumeric: 'tabular-nums', color: x.notCompliant ? 'text.primary' : 'success.main' }}>{x.compliant}/{x.total}</Typography>
+                  </Box>
+                ))}
+                <Box sx={{ px: 1.4, py: 1.2, borderRadius: '16px', bgcolor: (t) => alpha(t.palette.text.primary, 0.035) }}>
+                  <Typography sx={{ fontSize: 10.5, fontWeight: 700, letterSpacing: '0.08em', textTransform: 'uppercase', color: 'text.secondary' }} noWrap>Blocked from dispatch</Typography>
+                  <Typography sx={{ mt: 0.35, fontSize: 19, fontWeight: 700, fontVariantNumeric: 'tabular-nums', color: blockedTotal ? 'error.main' : 'success.main' }}>{blockedTotal}</Typography>
+                </Box>
               </Box>
             </Stack>
           </Glass>
