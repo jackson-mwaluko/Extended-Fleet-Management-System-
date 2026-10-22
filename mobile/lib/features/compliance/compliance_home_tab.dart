@@ -80,11 +80,21 @@ class ComplianceHomeTab extends ConsumerWidget {
             if (canCheckDispatch(session)) (tr('Dispatch'), Iconsax.truck_tick, Accents.green, () => push(const DispatchCheckScreen())),
           ]),
           const SizedBox(height: 14),
-          KpiGrid(columns: 3, height: 104, children: [
-            KpiTile(label: tr('Trucks'), value: s.number('trucks'), icon: Iconsax.truck, color: Accents.blue, compact: true, onTap: () => registers('VEHICLE')),
-            KpiTile(label: tr('Trailers'), value: s.number('trailers'), icon: Iconsax.box, color: Accents.teal, compact: true, onTap: () => registers('TRAILER')),
-            KpiTile(label: tr('Drivers'), value: s.number('drivers'), icon: Iconsax.profile_2user, color: Accents.violet, compact: true, onTap: () => registers('DRIVER')),
-          ]),
+          // How many of each are compliant and how many are not (summary.byOwner;
+          // older servers: counted from the register rows).
+          for (final (key, owner, label, icon, color) in [
+            ('trucks', 'VEHICLE', tr('Trucks'), Iconsax.truck, Accents.blue),
+            ('trailers', 'TRAILER', tr('Trailers'), Iconsax.box, Accents.teal),
+            ('drivers', 'DRIVER', tr('Drivers'), Iconsax.profile_2user, Accents.violet),
+          ])
+            Padding(
+              padding: const EdgeInsets.only(bottom: 8),
+              child: _OwnerSplitCard(
+                label: label, icon: icon, color: color,
+                split: s.obj('byOwner')?.obj(key) ?? _splitOf(data.list(key)),
+                onTap: () => registers(owner),
+              ).animateIn(i++),
+            ),
           const SizedBox(height: 10),
           KpiGrid(children: [
             KpiTile(
@@ -268,6 +278,57 @@ class ExpiryTile extends ConsumerWidget {
       ].whereType<String>().join(' · '),
       trailing: Tag(daysLeftText(days, tr.call) ?? '—', color: color),
       onTap: row.str('assetId') == null || owner == null ? null : () => openComplianceAsset(context, owner, row.str('assetId')!),
+    );
+  }
+}
+
+Json _splitOf(List<Json> rows) {
+  final compliant = rows.where((r) => r.str('overallStatus') == 'COMPLIANT').length;
+  return {
+    'total': rows.length,
+    'compliant': compliant,
+    'notCompliant': rows.length - compliant,
+    'blocked': rows.where((r) => (r.number('blockingCount') ?? 0) > 0).length,
+  };
+}
+
+/// "Trucks 595 — 580 compliant · 15 not compliant · 14 blocked" with a green/red bar.
+class _OwnerSplitCard extends ConsumerWidget {
+  const _OwnerSplitCard({required this.label, required this.icon, required this.color, required this.split, required this.onTap});
+  final String label;
+  final IconData icon;
+  final Color color;
+  final Json split;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final tr = ref.watch(trProvider);
+    final scheme = Theme.of(context).colorScheme;
+    final total = (split.number('total') ?? 0).round();
+    final ok = (split.number('compliant') ?? 0).round();
+    final notOk = (split.number('notCompliant') ?? (total - ok)).round();
+    final blocked = (split.number('blocked') ?? 0).round();
+    final share = total == 0 ? 0.0 : ok / total;
+    return TileCard(
+      icon: icon,
+      iconColor: color,
+      title: '$label · ${fmtNum(total, decimals: 0)}',
+      subtitle: '${fmtNum(ok, decimals: 0)} ${tr('compliant')} · ${fmtNum(notOk, decimals: 0)} ${tr('not compliant')}${blocked > 0 ? ' · ${fmtNum(blocked, decimals: 0)} ${tr('blocked')}' : ''}',
+      trailing: Text('${(share * 100).round()}%', style: TextStyle(fontWeight: FontWeight.w900, fontSize: 18, color: notOk == 0 ? Accents.green : share >= .8 ? Accents.amber : Accents.red)),
+      onTap: onTap,
+      footer: ClipRRect(
+        borderRadius: BorderRadius.circular(6),
+        child: SizedBox(
+          height: 8,
+          child: TweenAnimationBuilder<double>(
+            tween: Tween(begin: 0, end: share),
+            duration: const Duration(milliseconds: 900),
+            curve: Curves.easeOutCubic,
+            builder: (_, v, _) => LinearProgressIndicator(value: v, minHeight: 8, color: Accents.green, backgroundColor: total == 0 ? scheme.surfaceContainerHighest : Accents.red.withValues(alpha: .55)),
+          ),
+        ),
+      ),
     );
   }
 }

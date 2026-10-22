@@ -589,6 +589,32 @@ function ComplianceHint({ children }) {
   return <Typography sx={{ fontSize: 12, color: 'text.secondary' }} noWrap>{children}</Typography>;
 }
 
+// "412 compliant · 183 not" with a thin green/red bar, for the Trucks/Trailers/Drivers tiles.
+function OwnerSplit({ split }) {
+  const { total = 0, compliant = 0, notCompliant = 0, blocked = 0 } = split || {};
+  const pct = total ? (compliant / total) * 100 : 0;
+  return (
+    <Box>
+      <Typography sx={{ fontSize: 12, color: 'text.secondary' }} noWrap>
+        <Box component="b" sx={{ color: 'success.main' }}>{compliant}</Box> compliant · <Box component="b" sx={{ color: notCompliant ? 'error.main' : 'text.secondary' }}>{notCompliant}</Box> not
+        {blocked ? ` · ${blocked} blocked` : ''}
+      </Typography>
+      <Box sx={{ mt: 0.7, height: 6, borderRadius: 99, overflow: 'hidden', display: 'flex', bgcolor: (t) => alpha(t.palette.text.primary, 0.08) }}>
+        <Box sx={{ width: `${pct}%`, bgcolor: 'success.main', transition: 'width .8s ease' }} />
+        <Box sx={{ width: `${total ? 100 - pct : 0}%`, bgcolor: 'error.main', opacity: 0.75, transition: 'width .8s ease' }} />
+      </Box>
+    </Box>
+  );
+}
+
+// Older servers have no summary.byOwner; count from the register rows instead.
+function ownerSplit(summaryRow, rows) {
+  if (summaryRow) return summaryRow;
+  const list = rows || [];
+  const compliant = list.filter((r) => r.overallStatus === 'COMPLIANT').length;
+  return { total: list.length, compliant, notCompliant: list.length - compliant, blocked: list.filter((r) => (r.blockingCount || 0) > 0).length };
+}
+
 function ReadinessCard({ row }) {
   const parts = [row.trucks,row.trailers,row.drivers].filter(Boolean);
   const ready = parts.reduce((n,x)=>n+(x.ready||0),0); const total=parts.reduce((n,x)=>n+(x.total||0),0); const held=parts.reduce((n,x)=>n+(x.held||0),0);
@@ -633,11 +659,18 @@ function ComplianceBoard({ dashboard, types, gateEvents, loading, onRefresh, onO
   const axisTick = { fill: theme.palette.text.secondary, fontSize: 12 };
   const gridStroke = alpha(theme.palette.divider, 0.7);
   const liveTone = (value, tone) => (Number(value) > 0 ? tone : 'info');
+  const split = {
+    trucks: ownerSplit(summary.byOwner?.trucks, dashboard?.trucks),
+    trailers: ownerSplit(summary.byOwner?.trailers, dashboard?.trailers),
+    drivers: ownerSplit(summary.byOwner?.drivers, dashboard?.drivers),
+  };
+  const splitTone = (x) => (!x.total ? 'info' : x.notCompliant ? 'warning' : 'success');
+  const allCompliant = split.trucks.compliant + split.trailers.compliant + split.drivers.compliant;
   const tiles = dashboard ? [
-    ['Trucks', summary.trucks ?? 0, 'info', LocalShippingIcon, 'trucks', 'Register'],
-    ['Trailers', summary.trailers ?? 0, 'info', RvHookupIcon, 'trailers', 'Register'],
-    ['Drivers', summary.drivers ?? 0, 'info', PersonIcon, 'drivers', 'Register'],
-    ['Compliant', `${summary.compliantPercent ?? 0}%`, !owners ? 'info' : Number(summary.compliantPercent) >= 100 ? 'success' : 'warning', VerifiedIcon, 'documents', owners ? 'Owner status' : 'No owners yet'],
+    ['Trucks', summary.trucks ?? 0, splitTone(split.trucks), LocalShippingIcon, 'trucks', <OwnerSplit split={split.trucks} />],
+    ['Trailers', summary.trailers ?? 0, splitTone(split.trailers), RvHookupIcon, 'trailers', <OwnerSplit split={split.trailers} />],
+    ['Drivers', summary.drivers ?? 0, splitTone(split.drivers), PersonIcon, 'drivers', <OwnerSplit split={split.drivers} />],
+    ['Compliant', `${summary.compliantPercent ?? 0}%`, !owners ? 'info' : Number(summary.compliantPercent) >= 100 ? 'success' : 'warning', VerifiedIcon, 'documents', owners ? `${allCompliant} of ${owners} fully compliant` : 'No owners yet'],
     ['≤30d holds', summary.renewalHold30 ?? 0, liveTone(summary.renewalHold30, 'warning'), FactCheckIcon, 'actions', 'Renewal window'],
     ['Unverified', summary.unverifiedDocuments ?? 0, liveTone(summary.unverifiedDocuments, 'warning'), DescriptionIcon, 'documents', 'Awaiting check'],
     ['Expired / missing', expiredMissing, liveTone(expiredMissing, 'error'), CancelIcon, 'actions', 'Needs action'],
@@ -697,7 +730,7 @@ function ComplianceBoard({ dashboard, types, gateEvents, loading, onRefresh, onO
 
           <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr 1fr', lg: 'repeat(4, minmax(0, 1fr))' }, gap: 1.75 }}>
             {tiles.map(([label, value, tone, icon, view, hint]) => (
-              <Stat key={label} icon={icon} tone={tone} label={label} value={value} onClick={() => onNavigate(VIEW_PATH[view])} detail={<ComplianceHint>{hint}</ComplianceHint>} />
+              <Stat key={label} icon={icon} tone={tone} label={label} value={value} onClick={() => onNavigate(VIEW_PATH[view])} detail={typeof hint === 'string' ? <ComplianceHint>{hint}</ComplianceHint> : hint} />
             ))}
           </Box>
 

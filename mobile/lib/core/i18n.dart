@@ -1545,6 +1545,9 @@ const _complianceSw = <String, String>{
   'Update odometer': 'Sasisha odomita',
   'Where / what for': 'Wapi / kwa ajili ya nini',
   'Why is extra mileage needed? *': 'Kwa nini posho ya ziada inahitajika? *',
+  // Compliance home: compliant vs not per register
+  'not compliant': 'hazijakamilika',
+  'blocked': 'zimezuiwa',
   // My training & invitations, Assurance, toolbox invites, truck allocation
   'My training & invitations': 'Mafunzo na mialiko yangu',
   'Documents to read': 'Hati za kusoma',

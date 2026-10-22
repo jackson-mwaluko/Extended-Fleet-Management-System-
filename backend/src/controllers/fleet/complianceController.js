@@ -226,6 +226,19 @@ export const documentHistory = asyncHandler(async (req, res) => {
   res.json({ success: true, data });
 });
 
+// Per register (trucks / trailers / drivers): how many are compliant, how many
+// are not, and how many of those are blocked from dispatch.
+function ownerBreakdown(rows) {
+  const compliant = rows.filter((x) => x.overallStatus === 'COMPLIANT').length;
+  return {
+    total: rows.length,
+    compliant,
+    notCompliant: rows.length - compliant,
+    blocked: rows.filter((x) => (x.blockingCount || 0) > 0).length,
+    compliantPercent: rows.length ? Math.round((compliant / rows.length) * 100) : 100,
+  };
+}
+
 export const expirySummary = asyncHandler(async (req, res) => {
   const companyId = await resolveFleetCompanyId(req, { required: false });
   if (!companyId) {
@@ -334,6 +347,7 @@ async function buildComplianceDashboard(companyId) {
     policy: { minimumValidityDays: setting?.complianceDispatchMinValidityDays ?? 30, requireVerifiedDocuments: !!setting?.complianceRequireVerifiedDocuments, alertDays: setting?.complianceAlertDays || '90,60,30,14,7,1' },
     summary: {
       trucks: trucks.length, trailers: trailers.length, drivers: drivers.length, assets: assets.length,
+      byOwner: { trucks: ownerBreakdown(trucks), trailers: ownerBreakdown(trailers), drivers: ownerBreakdown(drivers) },
       compliant, expiring, expired, missing, unverified, rejected, blocked, renewalHold30,
       compliantPercent: assets.length ? Math.round(compliant / total * 100) : 100,
       expiringPercent: assets.length ? Math.round(expiring / total * 100) : 0,
@@ -419,6 +433,7 @@ export const awareness = asyncHandler(async (req, res) => {
     companyId,
     summary: {
       assets: assets.length, trucks: trucks.length, trailers: trailers.length, drivers: drivers.length,
+      byOwner: { trucks: ownerBreakdown(trucks), trailers: ownerBreakdown(trailers), drivers: ownerBreakdown(drivers) },
       compliant, expiring, expired, missing, dispatchHold30,
       compliantPercent: assets.length ? Math.round(compliant / total * 100) : 100,
       expiringPercent: assets.length ? Math.round(expiring / total * 100) : 0,
