@@ -25,6 +25,7 @@ import 'allocation.dart';
 import 'tc_tools.dart';
 import 'ops_data.dart';
 import 'tc_extras.dart';
+import 'fleet_status_board.dart';
 import 'trips_screens.dart';
 import 'truck_report.dart';
 
@@ -104,6 +105,25 @@ class TruckDetailScreen extends ConsumerWidget {
           AlertStrip(message: tr('No driver assigned to this truck.'), tone: AlertTone.warning).animateIn(i++),
         const SizedBox(height: 10),
         AllocationPanel(row: row).animateIn(i++),
+        // A parked truck can be put on a waiting trip (or start a new one) — same sheet as the dashboard.
+        if (trip == null && operational && vehicle.str('id') != null && session.canAny(['fleet.trip.update', 'fleet.trip.create'])) ...[
+          const SizedBox(height: 10),
+          FilledButton.icon(
+            onPressed: () => showAllocateSheet(context, {
+              'id': vehicle.str('id'),
+              'registrationNumber': vehicle.str('registrationNumber'),
+              if (driver?.str('id') != null) 'driver': {'id': driver!.str('id'), 'name': driver.str('displayName')},
+              if (row.obj('trailer')?.str('id') != null) 'trailer': {'id': row.obj('trailer')!.str('id'), 'registrationNumber': row.obj('trailer')!.str('registrationNumber')},
+            }),
+            icon: const Icon(Iconsax.routing_2, size: 18),
+            label: Text(tr('Allocate to a trip')),
+          ).animateIn(i++),
+          if (readiness != null && readiness['eligible'] == false)
+            Padding(
+              padding: const EdgeInsets.only(top: 6),
+              child: Text(tr('This truck is not ready yet — fix the readiness items below first.'), style: TextStyle(fontSize: 12, color: scheme.error)),
+            ),
+        ],
         const SizedBox(height: 10),
         OutlinedButton.icon(
           onPressed: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => ReportIssueScreen(initialArea: 'WORKSHOP', vehicleId: vehicle.str('id')))),

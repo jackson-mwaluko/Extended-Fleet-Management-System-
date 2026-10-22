@@ -14,6 +14,7 @@ import 'package:fleetops_mobile/features/leadership/leadership_data.dart';
 import 'package:fleetops_mobile/features/notifications/notifications.dart';
 import 'package:fleetops_mobile/features/ops/approvals_tab.dart';
 import 'package:fleetops_mobile/features/ops/fleet_board_tab.dart';
+import 'package:fleetops_mobile/features/ops/fleet_status_board.dart';
 import 'package:fleetops_mobile/features/ops/ops_data.dart';
 import 'package:fleetops_mobile/features/ops/ops_overview_tab.dart';
 import 'package:fleetops_mobile/features/ops/tc_tasks_tab.dart';
@@ -124,6 +125,20 @@ void main() {
     await _expectText(tester, 'T 123');
   });
 
+  // GET /fleet/status sample: 40 trucks = 25 on trip + 10 ready + 5 not ready.
+  final fleetStatus = {
+    'scope': 'FLEET',
+    'totals': {'fleet': 40, 'onTrip': 25, 'ready': 10, 'notReady': 5, 'delayed': 1, 'readyPercent': 25, 'onTripPercent': 63, 'tripsWaiting': 2, 'openTrips': 25},
+    'stages': [{'key': 'onRoute', 'label': 'On route', 'value': 20}, {'key': 'loading', 'label': 'Loading', 'value': 5}],
+    'reasons': [{'key': 'noDriver', 'label': 'No driver assigned', 'value': 3, 'primary': 3}, {'key': 'workshop', 'label': 'Open workshop job', 'value': 2, 'primary': 2}],
+    'companies': [{'id': 'c1', 'name': 'SCL', 'fleet': 20, 'onTrip': 12, 'ready': 6, 'notReady': 2}, {'id': 'c2', 'name': 'SCT', 'fleet': 20, 'onTrip': 13, 'ready': 4, 'notReady': 3}],
+    'lists': {
+      'ready': [{'id': 'v1', 'registrationNumber': 'T123ABC', 'driver': {'id': 'd1', 'name': 'Juma'}, 'trailer': {'id': 'tr1', 'registrationNumber': 'T456DEF'}}],
+      'notReady': [{'id': 'v2', 'registrationNumber': 'T789GHI', 'reasons': ['noDriver'], 'primary': 'noDriver'}],
+      'onTrip': [{'id': 'v3', 'registrationNumber': 'T321JKL', 'stage': 'onRoute', 'driver': {'id': 'd3', 'name': 'Ali'}, 'trip': {'id': 't9', 'number': 'TRP-9', 'status': 'IN_TRANSIT', 'from': 'DSM', 'to': 'LUN'}}],
+    },
+  };
+
   testWidgets('ops overview renders KPIs and holds', (tester) async {
     await _pump(tester, const OpsOverviewTab(), [
       fleetDashboardProvider.overrideWith((ref) async => {
@@ -140,8 +155,10 @@ void main() {
           }),
       approvalsProvider.overrideWith((ref) async => []),
       fleetIndexProvider.overrideWith((ref) async => FleetIndex(const [])),
+      fleetStatusProvider.overrideWith((ref) async => fleetStatus),
     ]);
-    await _expectText(tester, 'Fleet now');
+    await _expectText(tester, 'Fleet right now');
+    await _expectText(tester, 'Why trucks are not ready');
   });
 
   testWidgets('approvals inbox renders cards', (tester) async {
@@ -176,8 +193,10 @@ void main() {
               {'company': {'id': 'c2', 'shortName': 'SCT', 'brandPrimary': 'bad'}, 'healthScore': 88, 'activeTrips': 40, 'readinessPercent': 85, 'holds': 2},
             ],
           }),
+      fleetStatusProvider.overrideWith((ref) async => fleetStatus),
     ]);
-    await _expectText(tester, 'Fleet in service');
+    await _expectText(tester, 'Fleet right now');
+    await _expectText(tester, 'Active holds');
   });
 
   testWidgets('CFO dashboard renders chart and breakdown', (tester) async {

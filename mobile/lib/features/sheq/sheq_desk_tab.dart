@@ -16,6 +16,8 @@ import 'sheq_data.dart';
 import 'sheq_hub_screen.dart';
 import 'sheq_lists.dart';
 import 'toolbox_screens.dart';
+import 'fleet_safety_screens.dart';
+import 'workshop_releases_screen.dart';
 import '../common/sync_status.dart';
 
 /// SHEQ officer / manager home: my cases, critical and overdue work, plus
@@ -76,12 +78,35 @@ class SheqDeskTab extends ConsumerWidget {
             const SizedBox(height: 14),
             KpiGrid(children: [
               KpiTile(label: tr('Critical'), value: counts.number('critical'), icon: Iconsax.danger, color: Accents.red, onTap: () => openCases('critical', tr('Critical'), Accents.red)),
-              KpiTile(label: tr('Overdue'), value: counts.number('overdue'), icon: Iconsax.timer_1, color: Accents.amber, onTap: () => openCases('overdue', tr('Overdue'), Accents.amber)),
-              KpiTile(label: tr('Unassigned'), value: counts.number('unassigned'), icon: Iconsax.user_minus, color: Accents.violet, onTap: () => openCases('unassigned', tr('Unassigned'), Accents.violet)),
+              KpiTile(label: tr('Past resolve time'), value: counts.number('overdue'), icon: Iconsax.timer_1, color: Accents.amber, onTap: () => openCases('overdue', tr('Overdue'), Accents.amber)),
+              KpiTile(label: tr('Without an owner'), value: counts.number('unassigned'), icon: Iconsax.user_minus, color: Accents.violet, onTap: () => openCases('unassigned', tr('Unassigned'), Accents.violet)),
               KpiTile(label: tr('Overdue actions'), value: counts.number('overdueActions'), icon: Iconsax.clipboard_close, color: Accents.red, onTap: () => push(const SheqActionsTab(initialFilter: 'OVERDUE'))),
               KpiTile(label: tr('Inspections due'), value: counts.number('inspectionsDue'), icon: Iconsax.clipboard_tick, color: Accents.teal, onTap: () => push(const SheqInspectionsScreen())),
               KpiTile(label: tr('Unsafe observations'), value: obsOpen, icon: Iconsax.eye, color: Accents.amber, onTap: () => push(const ObservationsScreen(initialFilter: 'UNSAFE'))),
             ]),
+            // Same "Road & trucks" numbers as the web SHEQ dashboard.
+            if (dash != null) ...[
+              SectionHeader(tr('Road & trucks')),
+              KpiGrid(children: [
+                KpiTile(
+                  label: tr('Waiting for SHEQ test'), value: k.number('workshopAwaitingSheq') ?? 0, icon: Iconsax.setting_4, color: Accents.amber,
+                  caption: tr('Repaired · release or send back'), highlight: (k.number('workshopAwaitingSheq') ?? 0) > 0,
+                  onTap: () => push(const WorkshopReleasesScreen()),
+                ),
+                KpiTile(
+                  label: tr('Trucks on SHEQ hold'), value: k.number('trucksOnHold') ?? 0, icon: Iconsax.lock, color: Accents.red,
+                  caption: tr('Blocked from new trips'), onTap: () => push(const FleetSafetyScreen()),
+                ),
+                KpiTile(
+                  label: tr('High-risk journeys'), value: k.number('highRiskTrips') ?? 0, icon: Iconsax.routing, color: Accents.violet,
+                  caption: tr('Flagged trips'), onTap: () => push(const FleetSafetyScreen()),
+                ),
+                KpiTile(
+                  label: tr('Road patrol alerts'), value: k.number('criticalRoadPatrol') ?? 0, icon: Iconsax.danger, color: Accents.red,
+                  caption: tr('Critical findings'), onTap: () => push(const FleetSafetyScreen()),
+                ),
+              ]),
+            ],
             if (dash != null && dash.list('trend').isNotEmpty) ...[
               SectionHeader(tr('Incidents · 6 months')),
               _TrendBars(rows: dash.list('trend')).animateIn(i++),

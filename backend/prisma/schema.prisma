@@ -8730,6 +8730,8 @@ model SheqTrainingRequirement {
   evidenceKey  String?
   trainerName  String?
   trainerUserIds String[] @default([])
+  sessionAt        DateTime? // scheduled training session (invites + day-before reminder)
+  sessionLocation  String?
   recognitionSentAt DateTime?
   createdById  String?
   createdAt    DateTime  @default(now())
@@ -8738,6 +8740,8 @@ model SheqTrainingRequirement {
   @@index([companyId, employeeId])
   @@index([companyId, driverId])
   @@index([courseId])
+
+  @@index([sessionAt])
 }
 
 model EmergencyDrill {

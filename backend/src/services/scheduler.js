@@ -9,6 +9,7 @@ import {
 import { processExpiredHandovers } from './fleet/handover.service.js';
 import { runOperationalExceptionSweep } from './operationalFlow.service.js';
 import { runSheqRemindersForUser } from '../controllers/sheq/deepOperationsController.js';
+import { runSheqDayBeforeReminders, EVENT_TZ } from './sheq/sheqEventNotice.service.js';
 
 // Registers background jobs. Called once at server start.
 export function startScheduler() {
@@ -38,6 +39,13 @@ export function startScheduler() {
       logger.info({ payroll, treasury, fines }, 'payroll/treasury/fine reminders complete');
     } catch (e) { logger.error({ err: e.message }, 'payroll/treasury reminders failed'); }
   });
+
+  // Daily 09:00 East Africa time — remind invitees of SHEQ training sessions,
+  // toolbox talks, meetings, drills and audits scheduled for tomorrow.
+  cron.schedule('0 9 * * *', async () => {
+    try { logger.info({ result: await runSheqDayBeforeReminders() }, 'SHEQ day-before reminders complete'); }
+    catch (e) { logger.error({ err: e.message }, 'SHEQ day-before reminders failed'); }
+  }, { timezone: EVENT_TZ });
 
   // Daily 07:30 — SHEQ due/overdue controls, grouped to avoid duplicate alerts.
   cron.schedule('30 7 * * *', async () => {

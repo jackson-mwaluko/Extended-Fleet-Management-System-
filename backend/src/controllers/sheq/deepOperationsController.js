@@ -4,6 +4,7 @@ import ApiError from '../../utils/ApiError.js';
 import { accessibleCompanyIds, canAccessCompany, resolveWriteCompanyId } from '../../utils/companyScope.js';
 import { logActivity } from '../../utils/activity.js';
 import { notify } from '../../services/notification.service.js';
+import { eventWhen } from '../../services/sheq/sheqEventNotice.service.js';
 import { assertCompanyUser, assertCompanyRecord, assertSiteDepartment, validateFleetLinks } from '../../services/sheq/referenceValidation.service.js';
 
 const OPEN_ENV = ['REPORTED', 'CONTAINED', 'CLEANUP_IN_PROGRESS', 'REMEDIATION_REQUIRED', 'AWAITING_VERIFICATION'];
@@ -242,11 +243,13 @@ export const assignTrainingCourse = asyncHandler(async (req, res) => {
   const rows = await prisma.$transaction(assignments.map(({ employeeId, driverId }) => prisma.sheqTrainingRequirement.create({ data: {
     companyId, employeeId, driverId, courseId: course.id, trainingName: course.name,
     competencyLevel: req.body.competencyLevel || null, trainerName: req.body.trainerName || course.provider || null, trainerUserIds, score, required: req.body.required !== false, completedAt, expiryDate: expiry,
+    sessionAt: dt(req.body.sessionAt), sessionLocation: req.body.sessionLocation || null,
     status: completedAt && pass ? 'COMPLETED' : 'PENDING', evidenceKey: req.body.evidenceKey || null,
     verifiedById: completedAt && pass ? req.user.id : null, verifiedAt: completedAt && pass ? new Date() : null, createdById: req.user.id,
   } })));
-  await notifyTrainingAssignees({ companyId, employeeIds, driverIds, trainingName: course.name, actorName: req.user.firstName || 'SHEQ team' });
-  await notifyTrainingTrainers({ trainerUserIds, trainingName: course.name });
+  const session = { sessionAt: dt(req.body.sessionAt), sessionLocation: req.body.sessionLocation || null };
+  await notifyTrainingAssignees({ companyId, employeeIds, driverIds, trainingName: course.name, actorName: req.user.firstName || 'SHEQ team', ...session });
+  await notifyTrainingTrainers({ trainerUserIds, trainingName: course.name, ...session });
   res.status(201).json({ success: true, data: rows });
 });
 
@@ -262,29 +265,33 @@ export const createTrainingAssignments = asyncHandler(async (req, res) => {
   for (const id of trainerUserIds) await assertCompanyUser(id, companyId, 'Trainer');
   const trainingName = String(req.body.trainingName).trim();
   const rows = await prisma.$transaction([
-    ...employeeIds.map((employeeId) => prisma.sheqTrainingRequirement.create({ data: { companyId, employeeId, driverId: null, trainingName, trainerName: req.body.trainerName || null, trainerUserIds, evidenceKey: req.body.evidenceKey || null, required: req.body.required !== false, completedAt: dt(req.body.completedAt), expiryDate: dt(req.body.expiryDate), status: req.body.status || 'PENDING', createdById: req.user.id } })),
-    ...driverIds.map((driverId) => prisma.sheqTrainingRequirement.create({ data: { companyId, employeeId: null, driverId, trainingName, trainerName: req.body.trainerName || null, trainerUserIds, evidenceKey: req.body.evidenceKey || null, required: req.body.required !== false, completedAt: dt(req.body.completedAt), expiryDate: dt(req.body.expiryDate), status: req.body.status || 'PENDING', createdById: req.user.id } })),
+    ...employeeIds.map((employeeId) => prisma.sheqTrainingRequirement.create({ data: { companyId, employeeId, driverId: null, trainingName, trainerName: req.body.trainerName || null, trainerUserIds, evidenceKey: req.body.evidenceKey || null, required: req.body.required !== false, completedAt: dt(req.body.completedAt), expiryDate: dt(req.body.expiryDate), sessionAt: dt(req.body.sessionAt), sessionLocation: req.body.sessionLocation || null, status: req.body.status || 'PENDING', createdById: req.user.id } })),
+    ...driverIds.map((driverId) => prisma.sheqTrainingRequirement.create({ data: { companyId, employeeId: null, driverId, trainingName, trainerName: req.body.trainerName || null, trainerUserIds, evidenceKey: req.body.evidenceKey || null, required: req.body.required !== false, completedAt: dt(req.body.completedAt), expiryDate: dt(req.body.expiryDate), sessionAt: dt(req.body.sessionAt), sessionLocation: req.body.sessionLocation || null, status: req.body.status || 'PENDING', createdById: req.user.id } })),
   ]);
   await logActivity({ userId: req.user.id, action: 'SHEQ_TRAINING_BULK_ASSIGN', entity: 'SheqTrainingRequirement', entityId: rows[0]?.id, metadata: { trainingName, count: rows.length }, ipAddress: req.ip });
-  await notifyTrainingAssignees({ companyId, employeeIds, driverIds, trainingName, actorName: req.user.firstName || 'SHEQ team' });
-  await notifyTrainingTrainers({ trainerUserIds, trainingName });
+  const session = { sessionAt: dt(req.body.sessionAt), sessionLocation: req.body.sessionLocation || null };
+  await notifyTrainingAssignees({ companyId, employeeIds, driverIds, trainingName, actorName: req.user.firstName || 'SHEQ team', ...session });
+  await notifyTrainingTrainers({ trainerUserIds, trainingName, ...session });
   res.status(201).json({ success: true, data: rows });
 });
 
-async function notifyTrainingAssignees({ companyId, employeeIds, driverIds, trainingName, actorName }) {
+// " on Tue 22 Oct, 09:00 at Main yard" when a session is scheduled.
+const sessionText = (sessionAt, sessionLocation) => (sessionAt ? ` on ${eventWhen(sessionAt)}${sessionLocation ? ` at ${sessionLocation}` : ''}` : '');
+
+async function notifyTrainingAssignees({ companyId, employeeIds, driverIds, trainingName, actorName, sessionAt = null, sessionLocation = null }) {
   const driverRows = driverIds.length ? await prisma.driverProfile.findMany({ where: { id: { in: driverIds }, companyId }, select: { employeeId: true } }) : [];
   const targetEmployeeIds = [...new Set([...employeeIds, ...driverRows.map((d) => d.employeeId).filter(Boolean)])];
   const employees = targetEmployeeIds.length ? await prisma.employee.findMany({ where: { id: { in: targetEmployeeIds }, companyId }, select: { userId: true } }) : [];
   const title = 'New SHEQ training assigned';
-  const message = `${trainingName} has been assigned to you by ${actorName}.`;
+  const message = `${trainingName} has been assigned to you by ${actorName}${sessionText(sessionAt, sessionLocation)}.${sessionAt ? ' You will get a reminder the day before.' : ''}`;
   await Promise.all([...new Set(employees.map((e) => e.userId).filter(Boolean))].map((userId) =>
     notify({ userId, type: 'SHEQ', title, message, link: '/sheq/assurance' }).catch(() => null)));
 }
 
-async function notifyTrainingTrainers({ trainerUserIds, trainingName }) {
+async function notifyTrainingTrainers({ trainerUserIds, trainingName, sessionAt = null, sessionLocation = null }) {
   await Promise.all(trainerUserIds.map((userId) => notify({
     userId, type: 'SHEQ', title: 'You have been selected as a training speaker',
-    message: `You have been selected to deliver ${trainingName}.`, link: '/sheq/assurance',
+    message: `You have been selected to deliver ${trainingName}${sessionText(sessionAt, sessionLocation)}.`, link: '/sheq/assurance',
   }).catch(() => null)));
 }
 
@@ -295,7 +302,8 @@ export const updateTrainingRecord = asyncHandler(async (req, res) => {
   if ('employeeId' in req.body) await assertCompanyRecord(prisma.employee, req.body.employeeId, row.companyId, 'Employee');
   if ('driverId' in req.body) await assertCompanyRecord(prisma.driverProfile, req.body.driverId, row.companyId, 'Driver');
   const data = {};
-  for (const key of ['competencyLevel', 'evidenceKey', 'trainerName']) if (key in req.body) data[key] = req.body[key] || null;
+  for (const key of ['competencyLevel', 'evidenceKey', 'trainerName', 'sessionLocation']) if (key in req.body) data[key] = req.body[key] || null;
+  if ('sessionAt' in req.body) data.sessionAt = dt(req.body.sessionAt);
   if ('completedAt' in req.body) data.completedAt = dt(req.body.completedAt);
   if ('expiryDate' in req.body) data.expiryDate = dt(req.body.expiryDate);
   if ('score' in req.body) data.score = dec(req.body.score);

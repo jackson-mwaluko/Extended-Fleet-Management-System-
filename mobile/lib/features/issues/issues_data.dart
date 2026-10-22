@@ -30,10 +30,15 @@ const _driverAreas = {'WORKSHOP', 'FLEET', 'SAFETY', 'HEALTH', 'ENVIRONMENT', 'S
 
 List<IssueArea> areasFor(Session s) => s.isDriver ? issueAreas.where((a) => _driverAreas.contains(a.code)).toList() : issueAreas;
 
-/// Roles that can work issues (REPORT_MANAGER_ROLES / sheqManage on the server).
+/// Roles that can work issues: internal notes etc. (REPORT_MANAGER_ROLES on the server).
 const issueManagerRoles = {
   'SUPER_ADMIN', 'SHEQ_MANAGER', 'SHEQ_OFFICER', 'DEPARTMENT_MANAGER', 'GENERAL_MANAGER', 'TRANSPORT_MANAGER',
-  'OPERATIONS_MANAGER', 'GCEO', 'ICT_ADMIN', 'ICT_TECHNICIAN', 'HR_MANAGER', 'GCFO',
+  'OPERATIONS_MANAGER', 'GCEO',
+};
+
+/// Roles that can move an issue's status (sheqManage on PATCH /sheq/reports/:id/transition).
+const issueTransitionRoles = {
+  'SUPER_ADMIN', 'SHEQ_MANAGER', 'SHEQ_OFFICER', 'DEPARTMENT_MANAGER', 'GENERAL_MANAGER', 'GCEO',
 };
 
 /// Take/respond are limited to the SHEQ operations roles (no ICT/HR).

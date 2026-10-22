@@ -1,0 +1,79 @@
+import 'package:flutter/material.dart';
+
+import '../chat/chat_screen.dart';
+import '../issues/issue_detail_screen.dart';
+import '../ops/trips_screens.dart';
+import '../sheq/assurance_screens.dart';
+import '../sheq/fleet_safety_screens.dart';
+import '../sheq/my_sheq_screen.dart';
+import '../sheq/observations_screen.dart';
+import '../sheq/permit_screens.dart';
+import '../sheq/sheq_actions_tab.dart';
+import '../sheq/sheq_lists.dart';
+import '../sheq/toolbox_screens.dart';
+import '../sheq/workshop_releases_screen.dart';
+
+/// Roles the server lets into the SHEQ operations screens (sheqOpsAccess).
+const _sheqScreenRoles = {
+  'SUPER_ADMIN', 'SHEQ_MANAGER', 'SHEQ_OFFICER', 'DEPARTMENT_MANAGER', 'GENERAL_MANAGER',
+  'TRANSPORT_MANAGER', 'OPERATIONS_MANAGER', 'GCEO', 'GCFO',
+};
+
+/// Opens the screen a notification's web `link` points to. Returns false when
+/// the phone has no screen for it (or the user may not open it) — the caller
+/// then just shows the message.
+bool openNotificationLink(BuildContext context, String? link, {required String role}) {
+  final uri = Uri.tryParse(link ?? '');
+  if (uri == null) return false;
+  final nav = Navigator.of(context);
+  void push(Widget screen) => nav.push(MaterialPageRoute(builder: (_) => screen));
+  final path = uri.path;
+
+  final thread = uri.queryParameters['thread'];
+  if (thread != null) {
+    openChat(context, thread);
+    return true;
+  }
+  // Trip cancelled / new trip for a driver: their home shows the current trip.
+  if (path == '/fleet/driver') {
+    nav.popUntil((r) => r.isFirst);
+    return true;
+  }
+  final trip = RegExp(r'^/fleet/trips/([^/]+)').firstMatch(path);
+  if (trip != null) {
+    openTrip(context, trip.group(1)!);
+    return true;
+  }
+  final issue = RegExp(r'^/(?:sheq/cases|issues)/([^/]+)$').firstMatch(path);
+  if (issue != null && issue.group(1) != 'my') {
+    push(IssueDetailScreen(issueId: issue.group(1)!));
+    return true;
+  }
+  // Invitations and reminders (training, toolbox talks, meetings, documents):
+  // everyone else sees them on "My training & invitations".
+  const personal = {'/sheq/assurance', '/sheq/toolbox-talks', '/sheq/governance', '/sheq/registers', '/sheq/documents'};
+  if (!_sheqScreenRoles.contains(role)) {
+    if (!personal.contains(path)) return false;
+    push(const MySheqScreen());
+    return true;
+  }
+  if (const {'/sheq/governance', '/sheq/registers', '/sheq/documents'}.contains(path)) {
+    push(const MySheqScreen());
+    return true;
+  }
+  final screen = switch (path) {
+    '/sheq/workshop-releases' => const WorkshopReleasesScreen() as Widget,
+    '/sheq/assurance' => const AssuranceScreen(),
+    '/sheq/toolbox-talks' => const ToolboxTalksScreen(),
+    '/sheq/actions' => const SheqActionsTab(),
+    '/sheq/inspections' => const SheqInspectionsScreen(),
+    '/sheq/permits' => const PermitsScreen(),
+    '/sheq/observations' => const ObservationsScreen(),
+    '/sheq/driver-coaching' => const CoachingScreen(),
+    '/sheq/fleet-safety' => const FleetSafetyScreen(),
+    _ => null,
+  };
+  if (screen == null) return false;
+  push(screen);
+  return true;
+}

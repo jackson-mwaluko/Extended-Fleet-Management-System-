@@ -13,6 +13,7 @@ import '../../widgets/ui.dart';
 import '../../core/session.dart';
 import '../admin/drivers_screen.dart';
 import '../cargo/cargo_screen.dart';
+import 'fleet_status_board.dart';
 import 'handover_screen.dart';
 import 'ops_data.dart';
 import 'truck_detail_screen.dart';
@@ -50,7 +51,8 @@ class _FleetBoardTabState extends ConsumerState<FleetBoardTab> {
       _BoardFilter.idle => trip == null,
       _BoardFilter.attention => rowNeedsAttention(row),
       _BoardFilter.handover => isHandoverIn(row),
-      _BoardFilter.held => readiness != null && readiness['eligible'] == false,
+      // Parked and blocked — the same "not ready" as the status board.
+      _BoardFilter.held => trip == null && readiness != null && readiness['eligible'] == false,
       _BoardFilter.noDriver => row.obj('driver') == null,
     };
     if (!ok) return false;
@@ -71,7 +73,6 @@ class _FleetBoardTabState extends ConsumerState<FleetBoardTab> {
   Widget build(BuildContext context) {
     final tr = ref.watch(trProvider);
     final session = ref.watch(sessionProvider);
-    final brand = BrandColors.of(context);
     // The coordinator's home gets the full Aurora header; the managers'
     // "Fleet" tab keeps a plain top bar.
     final hero = widget.showGreeting;
@@ -114,7 +115,10 @@ class _FleetBoardTabState extends ConsumerState<FleetBoardTab> {
         value: ref.watch(myFleetProvider),
         resource: myFleetResource,
         provider: myFleetProvider,
-        onRefresh: () => ref.refresh(myFleetProvider.future),
+        onRefresh: () {
+          ref.invalidate(fleetStatusProvider);
+          return ref.refresh(myFleetProvider.future);
+        },
         builder: (fleet) {
           final rows = fleet.list('rows');
           final summary = fleet.obj('summary') ?? const {};
@@ -127,37 +131,22 @@ class _FleetBoardTabState extends ConsumerState<FleetBoardTab> {
             _BoardFilter.attention: rows.where(rowNeedsAttention).length,
             _BoardFilter.handover: rows.where(isHandoverIn).length,
             _BoardFilter.held: rows
-                .where((r) => r.obj('readiness')?['eligible'] == false)
+                .where((r) => r.obj('trip') == null && r.obj('readiness')?['eligible'] == false)
                 .length,
             _BoardFilter.noDriver: rows
                 .where((r) => r.obj('driver') == null)
                 .length,
           };
           final visible = rows.where(_matches).toList();
-          final held =
-              summary.number('heldTrucks') ?? counts[_BoardFilter.held]!;
           void show(_BoardFilter f) => setState(() => _filter = f);
 
           final content = <Widget>[
             if (hero) ...[
-              const SizedBox(height: 16),
+              // Same on trip / ready / not ready numbers as the web TC dashboard.
+              const FleetStatusBoard(showCompanies: false),
+              const SizedBox(height: 12),
               KpiGrid(
                 children: [
-                  KpiTile(
-                    label: tr('Ready trucks'),
-                    value: summary.number('readyTrucks'),
-                    icon: Iconsax.tick_circle,
-                    color: Accents.green,
-                    onTap: () => show(_BoardFilter.all),
-                  ),
-                  KpiTile(
-                    label: tr('Held trucks'),
-                    value: held,
-                    icon: Iconsax.shield_cross,
-                    color: Accents.red,
-                    highlight: held > 0,
-                    onTap: () => show(_BoardFilter.held),
-                  ),
                   KpiTile(
                     label: tr('Fuel used'),
                     value: summary.number('fuelUsedLitres'),
@@ -176,27 +165,11 @@ class _FleetBoardTabState extends ConsumerState<FleetBoardTab> {
                   ),
                 ],
               ),
-              const SizedBox(height: 12),
-              MixBar(
-                title: tr('Fleet right now'),
-                trailing: '${rows.length} ${tr('trucks')}',
-                parts: [
-                  MixPart(
-                    tr('on trip'),
-                    counts[_BoardFilter.onTrip]!,
-                    brand.primary,
-                    onTap: () => show(_BoardFilter.onTrip),
-                  ),
-                  MixPart(
-                    tr('idle'),
-                    counts[_BoardFilter.idle]!,
-                    Accents.slate,
-                    onTap: () => show(_BoardFilter.idle),
-                  ),
-                ],
-              ).animateIn(4),
-            ] else
+            ] else ...[
               search,
+              // Managers' Fleet tab: the same board as the dashboards, above the truck list.
+              const FleetStatusBoard(),
+            ],
             SectionHeader(tr('Trucks'), count: visible.length),
             FilterPills<_BoardFilter>(
               // Show the Handover pill only when this coordinator is covering trucks.
@@ -215,7 +188,7 @@ class _FleetBoardTabState extends ConsumerState<FleetBoardTab> {
                 _BoardFilter.idle => 'Idle',
                 _BoardFilter.attention => 'Attention',
                 _BoardFilter.handover => 'Handover',
-                _BoardFilter.held => 'Held',
+                _BoardFilter.held => 'Not ready',
                 _BoardFilter.noDriver => 'No driver',
               }),
               onChanged: show,

@@ -211,7 +211,8 @@ class _TeamActionsState extends ConsumerState<_TeamActions> {
     final api = ref.read(apiProvider);
     final id = widget.issue.str('id')!;
     final status = widget.issue.str('status') ?? '';
-    final next = issueNext[status] ?? const [];
+    // The server only lets SHEQ and senior managers change status (TM/OM get 403).
+    final next = issueTransitionRoles.contains(session.role) ? (issueNext[status] ?? const <String>[]) : const <String>[];
     final mine = widget.issue.str('assignedToId') == session.user?.str('id');
     final ops = issueOpsRoles.contains(session.role);
 

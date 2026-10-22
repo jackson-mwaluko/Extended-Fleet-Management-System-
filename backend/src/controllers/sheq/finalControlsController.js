@@ -5,6 +5,7 @@ import ApiError from '../../utils/ApiError.js';
 import { accessibleCompanyIds, canAccessCompany, resolveWriteCompanyId } from '../../utils/companyScope.js';
 import { logActivity } from '../../utils/activity.js';
 import { notify } from '../../services/notification.service.js';
+import { eventWhen, userIdsFor } from '../../services/sheq/sheqEventNotice.service.js';
 import { assessRisk } from '../../services/sheq/risk.service.js';
 import { nextReportNumber } from '../../services/sheq/report.service.js';
 import { assertCompanyUser, assertCompanyRecord, assertSiteDepartment, validateFleetLinks } from '../../services/sheq/referenceValidation.service.js';
@@ -428,6 +429,21 @@ export const createMeeting = asyncHandler(async (req, res) => {
         link: '/sheq/governance',
       }).catch(() => {});
     }
+  }
+  // Invite everyone on the meeting (attendees, chair, secretary), not only action owners.
+  const when = row.scheduledFor ? ` on ${eventWhen(row.scheduledFor)}${row.location ? ` at ${row.location}` : ''}` : '';
+  const invitees = (await userIdsFor({
+    userIds: [...row.attendees.map((a) => a.userId), row.chairId, row.secretaryId],
+    employeeIds: row.attendees.map((a) => a.employeeId),
+    driverIds: row.attendees.map((a) => a.driverId),
+  })).filter((u) => u !== req.user.id);
+  for (const userId of invitees) {
+    await notify({
+      userId, type: 'SHEQ',
+      title: `Meeting invitation · ${row.title}`,
+      message: `${row.meetingNumber}${when}.${userId === row.chairId ? ' You are the chair.' : userId === row.secretaryId ? ' You are the secretary.' : ''}${row.scheduledFor ? ' You will get a reminder the day before.' : ''}`,
+      link: '/sheq/governance',
+    }).catch(() => {});
   }
   await logActivity({ userId: req.user.id, action: 'SHEQ_MEETING_CREATE', entity: 'SheqSafetyMeeting', entityId: row.id, metadata: { type: row.type }, ipAddress: req.ip });
   res.status(201).json({ success: true, data: row });

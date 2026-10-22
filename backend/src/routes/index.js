@@ -28,6 +28,7 @@ import * as sheqReg from '../controllers/sheq/registersController.js';
 import * as sheqDesk from '../controllers/sheq/deskController.js';
 import * as sheqOps from '../controllers/sheq/operationsController.js';
 import * as sheqFleetSafety from '../controllers/sheq/fleetSafetyController.js';
+import * as mySheq from '../controllers/sheq/myScheduleController.js';
 import * as sheqSettings from '../controllers/sheq/settingsController.js';
 import * as sheqDeep from '../controllers/sheq/deepOperationsController.js';
 import * as sheqMgmtReport from '../controllers/sheq/managementReportController.js';
@@ -150,6 +151,8 @@ sheqRouter.get('/workshop-releases', sheqOpsAccess, sheqDash.workshopReleases);
 sheqRouter.get('/desk', sheqOpsAccess, sheqDesk.desk);
 sheqRouter.get('/assignees', sheqOpsAccess, sheqDesk.assignees);
 sheqRouter.get('/categories', sheq.listCategories);
+// My SHEQ: training, toolbox talks, meetings and documents to acknowledge — any signed-in user.
+sheqRouter.get('/my-schedule', mySheq.mySchedule);
 sheqRouter.get('/reports', sheq.listReports);
 sheqRouter.post('/reports', sheq.createReport);
 sheqRouter.get('/reports/:id', sheq.getReport);

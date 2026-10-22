@@ -15,6 +15,7 @@ import '../compliance/closeout_screens.dart';
 import '../compliance/compliance_data.dart';
 import '../compliance/compliance_home_tab.dart';
 import '../issues/issues_tab.dart';
+import 'fleet_status_board.dart';
 import 'handover_screen.dart';
 import 'logbook_screen.dart';
 import 'ops_data.dart';
@@ -31,6 +32,7 @@ class OpsOverviewTab extends ConsumerWidget {
 
   Future<void> _refresh(WidgetRef ref) async {
     ref.invalidate(controlTowerProvider);
+    ref.invalidate(fleetStatusProvider);
     ref.invalidate(morningBriefProvider);
     ref.invalidate(approvalsProvider);
     ref.invalidate(controlCentreProvider);
@@ -45,6 +47,12 @@ class OpsOverviewTab extends ConsumerWidget {
     final brief = ref.watch(morningBriefProvider).value;
     final pendingApprovals = ref.watch(approvalsCountProvider);
     final centre = ref.watch(controlCentreProvider).value;
+    // Truck positions come from live trips (/fleet/status); the stored vehicle
+    // and driver status fields that /fleet/dashboard counts are not kept current.
+    final fleet = ref.watch(fleetStatusProvider).value;
+    final ft = fleet?.obj('totals');
+    final driversOnTrip = (fleet?.obj('lists')?.list('onTrip') ?? const <Json>[])
+        .map((r) => r.obj('driver')?.str('id')).whereType<String>().toSet().length;
     final overstayCount = (ref.watch(activeOverstayProvider).value ?? const <Json>[])
         .where((r) => const {'OVERSTAY', 'CRITICAL_OVERSTAY'}.contains(r.obj('overstay')?.str('status')))
         .length;
@@ -58,18 +66,17 @@ class OpsOverviewTab extends ConsumerWidget {
         builder: (dash) {
           final v = dash.obj('vehicles') ?? const {};
           final t = dash.obj('trips') ?? const {};
-          final d = dash.obj('drivers') ?? const {};
           final a = dash.obj('alerts') ?? const {};
           final totals = tower?.obj('totals');
-          final holds = tower?.obj('holds');
           var i = 0;
           return AuroraListView(children: [
             GreetingHero(
               page: tr('Operations'),
               actions: const [AlertsBell(onHero: true)],
               bottom: Wrap(spacing: 8, runSpacing: 8, children: [
-                HeroStat(icon: Iconsax.truck, text: '${fmtNum(v.number('total'), decimals: 0)} ${tr('trucks')}'),
-                HeroStat(icon: Iconsax.routing, text: '${fmtNum(t.number('active'), decimals: 0)} ${tr('active trips')}'),
+                HeroStat(icon: Iconsax.truck, text: '${fmtNum(ft?.number('fleet') ?? v.number('total'), decimals: 0)} ${tr('trucks')}'),
+                if (ft != null) HeroStat(icon: Iconsax.routing, text: '${fmtNum(ft.number('onTrip'), decimals: 0)} ${tr('on trip')}'),
+                if (ft != null) HeroStat(icon: Iconsax.tick_circle, text: '${fmtNum(ft.number('ready'), decimals: 0)} ${tr('ready')}'),
                 if (totals?.number('compliancePercent') != null) HeroStat(icon: Iconsax.shield_tick, text: '${totals!.number('compliancePercent')!.round()}% ${tr('compliant')}'),
               ]),
             ),
@@ -86,6 +93,7 @@ class OpsOverviewTab extends ConsumerWidget {
             ],
             const SizedBox(height: 14),
             _ManagerShortcuts(overstay: overstayCount),
+            const FleetStatusBoard(),
             if (centre != null) ...[
               SectionHeader(tr('Control centre')),
               _LaneGrid(cards: centre.list('cards')).animateIn(i++),
@@ -95,21 +103,19 @@ class OpsOverviewTab extends ConsumerWidget {
                   Padding(padding: const EdgeInsets.only(bottom: 8), child: TripCard(trip: trip).animateIn(i++)),
               ],
             ],
-            SectionHeader(tr('Fleet now')),
+            SectionHeader(tr('Trips & drivers')),
             KpiGrid(children: [
-              KpiTile(label: tr('Available'), value: v.number('available'), icon: Iconsax.tick_circle, color: Accents.green),
-              KpiTile(label: tr('In transit'), value: v.number('inTransit'), icon: Iconsax.routing, color: Accents.blue),
-              KpiTile(label: tr('Under maintenance'), value: v.number('underMaintenance'), icon: Iconsax.setting_2, color: Accents.amber),
               KpiTile(label: tr('Delayed trips'), value: t.number('delayed'), icon: Iconsax.timer_1, color: Accents.red),
+              KpiTile(label: tr('Offers pending'), value: t.number('offered'), icon: Iconsax.send_2, color: Accents.violet),
               KpiTile(
                 label: tr('Drivers on trip'),
-                value: d.number('onTrip'),
+                value: fleet == null ? null : driversOnTrip,
                 icon: Iconsax.user_tick,
                 color: Accents.teal,
-                caption: '${fmtNum(d.number('available'), decimals: 0)} ${tr('available')}',
+                caption: tr('On open trips'),
                 onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const DriversScreen())),
               ),
-              KpiTile(label: tr('Offers pending'), value: t.number('offered'), icon: Iconsax.send_2, color: Accents.violet),
+              KpiTile(label: tr('Completed trips'), value: t.number('completed'), icon: Iconsax.tick_square, color: Accents.green),
             ]),
             if ((a.number('emergenciesNew') ?? 0) > 0 || (a.number('safetyBlocked') ?? 0) > 0 || (a.number('expiringDocs') ?? 0) > 0) ...[
               SectionHeader(tr('Alerts')),
@@ -119,10 +125,6 @@ class OpsOverviewTab extends ConsumerWidget {
                 Padding(padding: const EdgeInsets.only(bottom: 8), child: AlertStrip(tone: AlertTone.warning, icon: Iconsax.shield_cross, message: '${a.number('safetyBlocked')!.round()} ${tr('trucks blocked by safety checks')}').animateIn(i++)),
               if ((a.number('expiringDocs') ?? 0) > 0)
                 AlertStrip(tone: AlertTone.warning, icon: Iconsax.document_text, message: '${a.number('expiringDocs')!.round()} ${tr('documents expiring soon')}').animateIn(i++),
-            ],
-            if (holds != null) ...[
-              SectionHeader(tr('Readiness holds')),
-              HoldBars(holds: holds, total: totals?.number('fleet') ?? v.number('total') ?? 0).animateIn(i++),
             ],
             if (brief != null) ...[
               if (brief.list('deliveriesToday').isNotEmpty) ...[

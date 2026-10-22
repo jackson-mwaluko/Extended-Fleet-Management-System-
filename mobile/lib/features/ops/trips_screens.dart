@@ -597,14 +597,19 @@ class TripDetailScreen extends ConsumerWidget {
 /// New trip: pick a ready truck (its driver, trailer and TC come with it),
 /// a client and a route; the compliance gate is checked before saving.
 class NewTripScreen extends ConsumerStatefulWidget {
-  const NewTripScreen({super.key});
+  const NewTripScreen({super.key, this.presetVehicleId});
+
+  /// Opened from "New trip with this truck": pre-picks the truck, and with it
+  /// the driver, trailer and TC from the assignment options.
+  final String? presetVehicleId;
 
   @override
   ConsumerState<NewTripScreen> createState() => _NewTripScreenState();
 }
 
 class _NewTripScreenState extends ConsumerState<NewTripScreen> {
-  String? _vehicleId;
+  late String? _vehicleId = widget.presetVehicleId;
+  bool _presetHandled = false;
   String? _clientId;
   String? _routeId;
   final _origin = TextEditingController();
@@ -784,6 +789,19 @@ class _NewTripScreenState extends ConsumerState<NewTripScreen> {
           final truck = options
               .where((o) => o.str('id') == _vehicleId)
               .firstOrNull;
+          if (!_presetHandled && widget.presetVehicleId != null) {
+            _presetHandled = true;
+            WidgetsBinding.instance.addPostFrameCallback((_) {
+              if (!mounted) return;
+              if (truck == null) {
+                // Taken by another trip since the dashboard loaded.
+                setState(() => _vehicleId = null);
+                showMessage(context, tr('That truck is not available for a new trip right now'), error: true);
+              } else {
+                _check(options);
+              }
+            });
+          }
           final blockers = _assignmentBlockers(truck);
           final gateOk = _gate == null || _gate!.flag('eligible');
           final ready = truck != null && truck.flag('ready') && blockers.isEmpty && gateOk;
@@ -794,7 +812,7 @@ class _NewTripScreenState extends ConsumerState<NewTripScreen> {
             padding: const EdgeInsets.fromLTRB(16, 8, 16, 40),
             children: [
               DropdownButtonFormField<String>(
-                initialValue: _vehicleId,
+                initialValue: truck == null ? null : _vehicleId,
                 isExpanded: true,
                 decoration: InputDecoration(
                   labelText: tr('Truck'),

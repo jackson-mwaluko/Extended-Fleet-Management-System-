@@ -14,7 +14,7 @@ import '../../core/session.dart';
 import '../../core/theme.dart';
 import '../../widgets/common.dart';
 import '../../widgets/ui.dart';
-import '../chat/chat_screen.dart';
+import 'notification_links.dart';
 
 /// In-app notifications. New ones arrive instantly over the live link; the
 /// slow poll is a fallback for when that link is down.
@@ -250,11 +250,8 @@ class _NotificationCardState extends ConsumerState<_NotificationCard> {
     final card = Pressable(
       onTap: () {
         widget.onRead();
-        final thread = _chatThreadOf(n);
-        if (thread != null) {
-          openChat(context, thread);
-          return;
-        }
+        // Chats, trips (cancelled / allocated) and SHEQ items open their screen.
+        if (openNotificationLink(context, n.str('link'), role: ref.read(sessionProvider).role)) return;
         setState(() => _expanded = !_expanded);
       },
       child: AnimatedContainer(

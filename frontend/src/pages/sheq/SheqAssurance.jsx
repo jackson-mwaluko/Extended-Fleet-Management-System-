@@ -46,6 +46,7 @@ export default function SheqAssurance() {
   const [open, setOpen] = useState(false);
   const [issue, setIssue] = useState(null);
   const [assignCourse, setAssignCourse] = useState(null);
+  const [assignSession, setAssignSession] = useState({ sessionAt: '', sessionLocation: '' });
   const [assignEmployeeIds, setAssignEmployeeIds] = useState([]);
   const [assignDriverIds, setAssignDriverIds] = useState([]);
   const [assignTrainerName, setAssignTrainerName] = useState('');
@@ -55,7 +56,7 @@ export default function SheqAssurance() {
   const [trainingFile, setTrainingFile] = useState(null);
   const [trainingPeople, setTrainingPeople] = useState({ employees: [], drivers: [] });
   const [adHocOpen, setAdHocOpen] = useState(false);
-  const [adHocForm, setAdHocForm] = useState({ trainingName: '', trainerName: '', trainerUserIds: [], employeeIds: [], driverIds: [], completedAt: '', expiryDate: '', status: 'PENDING' });
+  const [adHocForm, setAdHocForm] = useState({ trainingName: '', trainerName: '', trainerUserIds: [], employeeIds: [], driverIds: [], completedAt: '', expiryDate: '', status: 'PENDING', sessionAt: '', sessionLocation: '' });
   const [adHocFile, setAdHocFile] = useState(null);
   const [form, setForm] = useState({});
 
@@ -103,16 +104,17 @@ export default function SheqAssurance() {
       }
       const selectedTrainerNames = trainingPeople.employees.filter((p) => adHocForm.trainerUserIds.includes(p.userId)).map((p) => p.name);
       const trainerName = [...selectedTrainerNames, adHocForm.trainerName.trim()].filter(Boolean).join(', ');
-      await api.post('/sheq/training/bulk', { ...adHocForm, trainerName, evidenceKey }, { _silent: true });
+      await api.post('/sheq/training/bulk', { ...adHocForm, trainerName, evidenceKey, sessionAt: adHocForm.sessionAt ? new Date(adHocForm.sessionAt).toISOString() : null, sessionLocation: adHocForm.sessionLocation.trim() || null }, { _silent: true });
       toast.success(`Ad hoc training assigned to ${adHocForm.employeeIds.length + adHocForm.driverIds.length} people`);
-      setAdHocOpen(false); setAdHocFile(null); setAdHocForm({ trainingName: '', trainerName: '', trainerUserIds: [], employeeIds: [], driverIds: [], completedAt: '', expiryDate: '', status: 'PENDING' }); load();
+      setAdHocOpen(false); setAdHocFile(null); setAdHocForm({ trainingName: '', trainerName: '', trainerUserIds: [], employeeIds: [], driverIds: [], completedAt: '', expiryDate: '', status: 'PENDING', sessionAt: '', sessionLocation: '' }); load();
     } catch (e) { toast.error(e.response?.data?.message || 'Could not add training'); }
   };
   const submitAssignCourse = async () => {
     if (!assignCourse || (!assignEmployeeIds.length && !assignDriverIds.length)) return;
     const selectedTrainerNames = trainingPeople.employees.filter((p) => assignTrainerUserIds.includes(p.userId)).map((p) => p.name);
     const trainerName = [...selectedTrainerNames, assignTrainerName.trim()].filter(Boolean).join(', ');
-    try { await api.post(`/sheq/training-courses/${assignCourse.id}/assign`, { employeeIds: assignEmployeeIds, driverIds: assignDriverIds, trainerUserIds: assignTrainerUserIds, trainerName }, { _silent: true }); toast.success(`Training assigned to ${assignEmployeeIds.length + assignDriverIds.length} people; selected employee trainers were notified`); setAssignCourse(null); setAssignEmployeeIds([]); setAssignDriverIds([]); setAssignTrainerName(''); setAssignTrainerUserIds([]); load(); }
+    const session = { sessionAt: assignSession.sessionAt ? new Date(assignSession.sessionAt).toISOString() : null, sessionLocation: assignSession.sessionLocation.trim() || null };
+    try { await api.post(`/sheq/training-courses/${assignCourse.id}/assign`, { employeeIds: assignEmployeeIds, driverIds: assignDriverIds, trainerUserIds: assignTrainerUserIds, trainerName, ...session }, { _silent: true }); toast.success(`Training assigned to ${assignEmployeeIds.length + assignDriverIds.length} people; trainees and trainers were notified${session.sessionAt ? ' and will be reminded the day before' : ''}`); setAssignCourse(null); setAssignEmployeeIds([]); setAssignDriverIds([]); setAssignTrainerName(''); setAssignTrainerUserIds([]); setAssignSession({ sessionAt: '', sessionLocation: '' }); load(); }
     catch (e) { toast.error(e.response?.data?.message || 'Could not assign'); }
   };
   const openTrainingRecord = (record) => {
@@ -221,7 +223,7 @@ export default function SheqAssurance() {
           <Grid item xs={12} md={4}>
             <Card sx={{ ...softCard, height: '100%' }}>
               <CardContent sx={{ p: 2 }}>
-                <Stack direction="row" alignItems="center" justifyContent="space-between" gap={1}><Typography fontWeight={900}>Course Catalogue</Typography><Button size="small" onClick={() => { setAdHocForm({ trainingName: '', trainerName: '', trainerUserIds: [], employeeIds: [], driverIds: [], completedAt: '', expiryDate: '', status: 'PENDING' }); setAdHocFile(null); setAdHocOpen(true); }} sx={btnSx}>Add ad hoc training</Button></Stack>
+                <Stack direction="row" alignItems="center" justifyContent="space-between" gap={1}><Typography fontWeight={900}>Course Catalogue</Typography><Button size="small" onClick={() => { setAdHocForm({ trainingName: '', trainerName: '', trainerUserIds: [], employeeIds: [], driverIds: [], completedAt: '', expiryDate: '', status: 'PENDING', sessionAt: '', sessionLocation: '' }); setAdHocFile(null); setAdHocOpen(true); }} sx={btnSx}>Add ad hoc training</Button></Stack>
                 <Stack spacing={1} sx={{ mt: 1.25 }}>{courses.map((c) => (
                   <Box key={c.id} sx={{ p: 1.4, borderRadius: 3, border: '1px solid', borderColor: (t) => alpha(t.palette.divider, 0.7), bgcolor: (t) => alpha(t.palette.text.primary, 0.02), transition: '.2s ease', '&:hover': { borderColor: 'primary.main' } }}>
                     <Stack direction="row" justifyContent="space-between" alignItems="center" gap={1}>
@@ -343,6 +345,10 @@ export default function SheqAssurance() {
         <Stack spacing={1.5}>
           <Autocomplete multiple options={trainingPeople.employees} value={trainingPeople.employees.filter((p) => assignTrainerUserIds.includes(p.userId))} onChange={(_e, users) => setAssignTrainerUserIds(users.map((p) => p.userId))} getOptionLabel={(p) => p.employeeNo ? `${p.name} (${p.employeeNo})` : p.name} isOptionEqualToValue={(a, b) => a.userId === b.userId} filterOptions={(opts, { inputValue }) => opts.filter((p) => `${p.name} ${p.employeeNo}`.toLowerCase().includes(inputValue.toLowerCase()))} renderInput={(params) => <TextField {...params} label="Employee trainer(s)" placeholder="Search name or employee ID" helperText="Selected employee trainers receive a notification when you assign this training." />} />
           <TextField label="External trainer(s) / provider (optional)" value={assignTrainerName} onChange={(e) => setAssignTrainerName(e.target.value)} />
+          <Grid container spacing={1.5}>
+            <Grid item xs={12} sm={6}><TextField fullWidth type="datetime-local" label="Session date & time (optional)" InputLabelProps={{ shrink: true }} value={assignSession.sessionAt} onChange={(e) => setAssignSession((v) => ({ ...v, sessionAt: e.target.value }))} helperText="Everyone is reminded the day before." /></Grid>
+            <Grid item xs={12} sm={6}><TextField fullWidth label="Session location (optional)" value={assignSession.sessionLocation} onChange={(e) => setAssignSession((v) => ({ ...v, sessionLocation: e.target.value }))} /></Grid>
+          </Grid>
           <Autocomplete multiple options={trainingPeople.employees} value={trainingPeople.employees.filter((p) => assignEmployeeIds.includes(p.id))}
             onChange={(_e, people) => setAssignEmployeeIds(people.map((p) => p.id))}
             getOptionLabel={(p) => p.employeeNo ? `${p.name} (${p.employeeNo})` : p.name} isOptionEqualToValue={(a, b) => a.id === b.id}
@@ -380,6 +386,12 @@ export default function SheqAssurance() {
           <TextField label="External trainer(s) (optional)" value={adHocForm.trainerName} onChange={(e) => setAdHocForm((f) => ({ ...f, trainerName: e.target.value }))} />
           <Autocomplete multiple options={trainingPeople.employees} value={trainingPeople.employees.filter((p) => adHocForm.employeeIds.includes(p.id))} onChange={(_e, people) => setAdHocForm((f) => ({ ...f, employeeIds: people.map((p) => p.id) }))} getOptionLabel={(p) => p.employeeNo ? `${p.name} (${p.employeeNo})` : p.name} isOptionEqualToValue={(a, b) => a.id === b.id} filterOptions={(opts, { inputValue }) => opts.filter((p) => `${p.name} ${p.employeeNo}`.toLowerCase().includes(inputValue.toLowerCase()))} renderInput={(params) => <TextField {...params} label="Employees" placeholder="Search name or employee ID" />} />
           <Autocomplete multiple options={trainingPeople.drivers} value={trainingPeople.drivers.filter((p) => adHocForm.driverIds.includes(p.id))} onChange={(_e, people) => setAdHocForm((f) => ({ ...f, driverIds: people.map((p) => p.id) }))} getOptionLabel={(p) => `${p.name}${p.truck ? ` · ${p.truck}` : ''}`} isOptionEqualToValue={(a, b) => a.id === b.id} filterOptions={(opts, { inputValue }) => opts.filter((p) => `${p.name} ${p.truck}`.toLowerCase().includes(inputValue.toLowerCase()))} renderInput={(params) => <TextField {...params} label="Drivers" placeholder="Search driver name or truck number" />} />
+          {!adHocForm.completedAt && (
+            <Grid container spacing={1.5}>
+              <Grid item xs={12} sm={6}><TextField fullWidth type="datetime-local" label="Session date & time (optional)" InputLabelProps={{ shrink: true }} value={adHocForm.sessionAt} onChange={(e) => setAdHocForm((f) => ({ ...f, sessionAt: e.target.value }))} helperText="Everyone is reminded the day before." /></Grid>
+              <Grid item xs={12} sm={6}><TextField fullWidth label="Session location (optional)" value={adHocForm.sessionLocation} onChange={(e) => setAdHocForm((f) => ({ ...f, sessionLocation: e.target.value }))} /></Grid>
+            </Grid>
+          )}
           <Grid container spacing={1.5}><Grid item xs={6}><TextField fullWidth type="date" label="Completed on" InputLabelProps={{ shrink: true }} value={adHocForm.completedAt} onChange={(e) => setAdHocForm((f) => ({ ...f, completedAt: e.target.value, status: e.target.value ? 'COMPLETED' : 'PENDING' }))} /></Grid><Grid item xs={6}><TextField fullWidth type="date" label="Expiry date" InputLabelProps={{ shrink: true }} value={adHocForm.expiryDate} onChange={(e) => setAdHocForm((f) => ({ ...f, expiryDate: e.target.value }))} /></Grid></Grid>
           <Button component="label" variant="outlined">{adHocFile?.name || 'Upload certificate / evidence'}<input hidden type="file" accept=".pdf,.png,.jpg,.jpeg,.webp,.doc,.docx,.xlsx,.csv" onChange={(e) => setAdHocFile(e.target.files?.[0] || null)} /></Button>
         </Stack></DialogContent>

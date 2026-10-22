@@ -24,6 +24,7 @@ import '../compliance/compliance_home_tab.dart';
 import '../compliance/dispatch_check_screen.dart';
 import '../compliance/insurance_review_screen.dart';
 import '../compliance/my_compliance_screen.dart';
+import '../sheq/my_sheq_screen.dart';
 
 final _companiesProvider = FutureProvider.autoDispose<List<Json>>((ref) async {
   final session = ref.watch(sessionProvider);
@@ -124,6 +125,16 @@ class StaffMeTab extends ConsumerWidget {
             ]),
 
           SettingsGroup(title: tr('Personal'), index: g++, children: [
+            SettingsRow(
+              icon: Iconsax.teacher, color: Accents.teal,
+              title: tr('My training & invitations'),
+              subtitle: tr('Training, toolbox talks, meetings and documents to read'),
+              trailing: Builder(builder: (_) {
+              final n = ref.watch(mySheqAttentionProvider);
+              return n > 0 ? Tag('$n', color: Accents.red) : const Icon(Iconsax.arrow_right_3, size: 18);
+            }),
+              onTap: () => open(const MySheqScreen()),
+            ),
             SettingsRow(icon: Iconsax.note_2, color: Accents.amber, title: tr('Notes & reminders'), subtitle: tr('Your notes, to-dos and reminders'), onTap: () => open(const NotesScreen())),
             if (user['canChooseCurrency'] == true) const CurrencySettingRow(),
           ]),

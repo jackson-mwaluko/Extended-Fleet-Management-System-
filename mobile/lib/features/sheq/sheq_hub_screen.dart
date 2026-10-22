@@ -16,6 +16,7 @@ import 'sheq_data.dart';
 import 'sheq_lists.dart';
 import 'toolbox_screens.dart';
 import 'workshop_releases_screen.dart';
+import 'assurance_screens.dart';
 import '../compliance/closeout_screens.dart';
 import '../compliance/compliance_home_tab.dart';
 
@@ -65,7 +66,8 @@ class SheqHubScreen extends ConsumerWidget {
           module(tr('Compliance dashboard'), tr('Expiring documents and dispatch holds'), Iconsax.shield_tick, Accents.violet, const ComplianceHomeTab(standalone: true)),
           SectionHeader(tr('Field work')),
           module(tr('Inspections'), tr('Carry out checklists and raise actions'), Iconsax.clipboard_tick, Accents.teal, const SheqInspectionsScreen()),
-          module(tr('Toolbox talks'), tr('Record talks and attendance'), Iconsax.people, Accents.blue, const ToolboxTalksScreen()),
+          module(tr('Assurance'), tr('Create and assign training, issue PPE, inspect emergency equipment'), Iconsax.teacher, Accents.teal, const AssuranceScreen(), alert: m.number('trainingExpired')),
+          module(tr('Toolbox talks'), tr('Invite, record attendance and thank attendees'), Iconsax.people, Accents.blue, const ToolboxTalksScreen()),
           module(tr('Permits to work'), tr('Sign, activate and close permits'), Iconsax.document_text, Accents.violet, const PermitsScreen(), alert: c.number('permitsExpiring7Days')),
           module(tr('Safety observations'), tr('Review, escalate and close'), Iconsax.eye, Accents.amber, const ObservationsScreen(), alert: c.number('unsafeObservationsOpen')),
           module(tr('Corrective actions'), tr('Progress, evidence and verification'), Iconsax.task_square, Accents.teal, const SheqActionsTab(), alert: m.number('capaOverdue')),

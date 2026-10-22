@@ -21,6 +21,8 @@ export const executiveModuleAccess = (module) => asyncHandler(async (req, _res, 
     if (report?.reporterId === req.user.id) return next();
   }
   if (module === 'sheq' && req.method === 'POST' && (path === '/reports' || path === '/observations')) return next();
+  // Personal SHEQ items: my schedule and acknowledging a controlled document apply to every user.
+  if (module === 'sheq' && ((req.method === 'GET' && path === '/my-schedule') || (req.method === 'POST' && /^\/documents\/[^/]+\/acknowledge$/.test(path)))) return next();
   if (!['GET', 'HEAD', 'OPTIONS'].includes(req.method)) throw ApiError.forbidden('Executive access to this module is read-only');
   const ictPermissions = {
     assets: ['ict.asset.view'], assignments: ['ict.asset.manage'], 'asset-categories': ['ict.asset.view', 'ict.asset.manage'],

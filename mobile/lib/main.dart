@@ -16,6 +16,7 @@ import 'core/session.dart';
 import 'core/sync.dart';
 import 'features/chat/chat_data.dart';
 import 'features/chat/chat_screen.dart';
+import 'features/notifications/notification_links.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -62,15 +63,35 @@ Future<void> main() async {
   }
 
   String? chatIdFrom(Map<String, dynamic> data) => Uri.tryParse(data['link']?.toString() ?? '')?.queryParameters['thread'];
+
+  // Any other push (trip cancelled/allocated, SHEQ invite…) opens its screen the same way.
+  String? pendingLink;
+  void openPendingLink() {
+    final link = pendingLink;
+    if (link == null || session.status != SessionStatus.signedIn) return;
+    Future<void>.delayed(const Duration(milliseconds: 600), () {
+      final context = rootNavigatorKey.currentContext;
+      if (pendingLink != link || context == null || !context.mounted) return;
+      pendingLink = null;
+      openNotificationLink(context, link, role: session.role);
+    });
+  }
+
   push.onOpen = (data) {
     pendingChat = chatIdFrom(data);
-    openPendingChat();
+    if (pendingChat != null) {
+      openPendingChat();
+      return;
+    }
+    pendingLink = data['link']?.toString();
+    openPendingLink();
   };
   push.suppressForeground = (data) {
     final id = chatIdFrom(data);
     return id != null && id == openChatThread.value;
   };
   session.addListener(openPendingChat);
+  session.addListener(openPendingLink);
 
   // Whenever the signed-in user changes, show their queue and flush it.
   String? lastUser;

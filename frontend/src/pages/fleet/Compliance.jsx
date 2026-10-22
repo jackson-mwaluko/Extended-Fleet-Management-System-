@@ -400,6 +400,7 @@ function PolicyRequirementsTable({ ownerType, requirements, setRequirements }) {
     <Card sx={{ overflow: 'hidden', borderRadius: '22px', boxShadow: 'none', border: '1px solid', borderColor: 'divider' }}>
       <Box sx={{ px: 1.35, py: 0.85, bgcolor: detailPanelGrey, borderBottom: '1px solid', borderColor: detailBorderGrey }}>
         <Typography fontWeight={900} sx={{ fontSize: 13.5 }}>{assetLabel(ownerType)} requirements</Typography>
+        {ownerType === 'DRIVER' && <Typography variant="caption" color="text.secondary">Keep licence and passport expiry dates tracked with Required on. Turn Block off if they should not stop dispatch; passport scope can stay cross-border/transit only.</Typography>}
       </Box>
       <TableContainer sx={{ maxHeight: 420, overflow: 'auto' }}>
         <Table stickyHeader size="small" sx={registerTableSx(920)}>
@@ -410,8 +411,8 @@ function PolicyRequirementsTable({ ownerType, requirements, setRequirements }) {
               <TableCell sx={{ minWidth: 128 }}>Operation</TableCell>
               <TableCell sx={{ width: 78 }}>Min</TableCell>
               <TableCell sx={{ width: 108 }}>Alerts</TableCell>
-              <TableCell sx={{ width: 52 }} align="center">Req</TableCell>
-              <TableCell sx={{ width: 58 }} align="center">Block</TableCell>
+              <TableCell sx={{ width: 86 }} align="center">Required</TableCell>
+              <TableCell sx={{ width: 102 }} align="center">Blocks trip</TableCell>
               <TableCell sx={{ width: 48 }} align="center">On</TableCell>
             </TableRow>
           </TableHead>
@@ -441,8 +442,8 @@ function PolicyRequirementsTable({ ownerType, requirements, setRequirements }) {
                 <TableCell>
                   <TextField fullWidth size="small" variant="outlined" value={r.alertDays || ''} onChange={(e) => patch(r.id, { alertDays: e.target.value })} sx={cellFieldSx} placeholder="Default" />
                 </TableCell>
-                <TableCell align="center"><Checkbox size="small" checked={r.required !== false} onChange={(e) => patch(r.id, { required: e.target.checked })} /></TableCell>
-                <TableCell align="center"><Checkbox size="small" checked={!!r.blocksTrip} onChange={(e) => patch(r.id, { blocksTrip: e.target.checked })} /></TableCell>
+                <TableCell align="center"><Checkbox size="small" inputProps={{ 'aria-label': `${reqHeader(r)} required for compliance tracking` }} checked={r.required !== false} onChange={(e) => patch(r.id, { required: e.target.checked })} /></TableCell>
+                <TableCell align="center"><Checkbox size="small" inputProps={{ 'aria-label': `${reqHeader(r)} blocks dispatch when invalid` }} checked={!!r.blocksTrip} onChange={(e) => patch(r.id, { blocksTrip: e.target.checked })} /></TableCell>
                 <TableCell align="center"><Switch size="small" checked={r.isActive !== false} onChange={(e) => patch(r.id, { isActive: e.target.checked })} /></TableCell>
               </TableRow>
             ))}

@@ -1,4 +1,6 @@
 import prisma from '../../config/prisma.js';
+import { eventWhen } from '../../services/sheq/sheqEventNotice.service.js';
+import { notify } from '../../services/notification.service.js';
 import asyncHandler from '../../utils/asyncHandler.js';
 import ApiError from '../../utils/ApiError.js';
 import { logActivity } from '../../utils/activity.js';
@@ -21,7 +23,7 @@ async function guard(req, companyId) {
 const date = (v) => (v ? new Date(v) : null);
 
 // Generic list/create builder for the simple registers.
-function register(model, entity, mapCreate, { withExpiry } = {}) {
+function register(model, entity, mapCreate, { withExpiry, afterCreate } = {}) {
   const list = asyncHandler(async (req, res) => {
     const where = await scope(req);
     if (req.query.status) where.status = req.query.status;
@@ -33,6 +35,7 @@ function register(model, entity, mapCreate, { withExpiry } = {}) {
     const companyId = company(req); await guard(req, companyId);
     const payload = await mapCreate(req, companyId);
     const row = await prisma[model].create({ data: { ...payload, companyId, createdById: req.user.id } });
+    if (afterCreate) await afterCreate(row, req).catch(() => {});
     await logActivity({ userId: req.user.id, action: 'CREATE', entity, entityId: row.id, metadata: {}, ipAddress: req.ip });
     res.status(201).json({ success: true, data: row });
   });
@@ -178,6 +181,13 @@ export const drills = register('emergencyDrill', 'EmergencyDrill', async (req, c
   if (!req.body.drillType) throw ApiError.badRequest('drillType is required');
   await assertCompanyUser(req.body.conductedById, companyId, 'Drill conductor');
   return { drillType: req.body.drillType, location: req.body.location || null, scheduledFor: date(req.body.scheduledFor), conductedAt: date(req.body.conductedAt), attendeeCount: req.body.attendeeCount != null ? Number(req.body.attendeeCount) : null, findings: req.body.findings || null, conductedById: req.body.conductedById || null };
+}, {
+  // Tell the person running a planned drill; they are reminded again the day before.
+  afterCreate: async (row, req) => {
+    if (!row.conductedById || row.conductedAt || row.conductedById === req.user.id) return;
+    const when = row.scheduledFor ? ` on ${eventWhen(row.scheduledFor)}${row.location ? ` at ${row.location}` : ''}` : '';
+    await notify({ userId: row.conductedById, type: 'SHEQ', title: 'You will run an emergency drill', message: `${String(row.drillType).replace(/_/g, ' ').toLowerCase()} drill${when}.`, link: '/sheq/governance' });
+  },
 });
 
 // ── Audit management (§20) — plan, audit, findings ───────────────────────────
@@ -198,6 +208,9 @@ export const createAudit = asyncHandler(async (req, res) => {
     criteria: req.body.criteria || null, siteId: req.body.siteId || null, departmentId: req.body.departmentId || null,
     leadAuditorId: req.body.leadAuditorId || null, scheduledFor: date(req.body.scheduledFor), status: req.body.status || 'PLANNED', createdById: req.user.id,
   } });
+  if (audit.leadAuditorId && audit.leadAuditorId !== req.user.id) {
+    await notify({ userId: audit.leadAuditorId, type: 'SHEQ', title: 'You are lead auditor', message: `${audit.auditNumber} · ${audit.title}${audit.scheduledFor ? ` on ${eventWhen(audit.scheduledFor)}` : ''}.`, link: '/sheq/registers' }).catch(() => {});
+  }
   await logActivity({ userId: req.user.id, action: 'CREATE', entity: 'SheqAudit', entityId: audit.id, metadata: {}, ipAddress: req.ip });
   res.status(201).json({ success: true, data: audit });
 });

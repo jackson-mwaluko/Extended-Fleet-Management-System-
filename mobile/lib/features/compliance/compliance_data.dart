@@ -107,36 +107,23 @@ Color complianceColor(BuildContext context, String? status) => switch (status) {
   _ => statusColor(context, status),
 };
 
-// ── Driver licence / passport: expiry problems warn, they never block ───────
-// Mirrors the backend trip gate (evaluateTripCompliance `expiryWarning`): a
-// licence or passport with no expiry date set, already expired, or with too
-// little validity left is shown as a warning and does not stop a safari. A
-// licence or passport with no record at all still blocks.
+// ── What blocks a trip ──────────────────────────────────────────────────────
+// The server decides: an item blocks dispatch when its requirement policy has
+// `blocksTrip` (Compliance sets it per requirement). There is no longer any
+// licence/passport "warning only" exception, so mobile shows exactly what the
+// trip gate enforces. The helpers below keep their names for the screens.
 
-const _warnOnlyTypes = {'DRIVING_LICENCE', 'PASSPORT'};
-const _warnOnlyReasons = {'EXPIRY_DATE_MISSING', 'EXPIRED', 'EXPIRES_BEFORE_TRIP_END', 'LESS_THAN_MINIMUM_VALIDITY'};
-
-/// A compliance item (register item or trip-gate row) that only warns.
-bool isExpiryWarningOnly(Json item) {
-  if (!_warnOnlyTypes.contains(item.str('typeCode') ?? item.str('kind'))) return false;
-  if (_warnOnlyReasons.contains(item.str('reason'))) return true;
-  // Register items carry a status instead of a gate reason.
-  return item.obj('document') != null && const {'EXPIRED', 'EXPIRING'}.contains(item.str('status'));
-}
+/// Kept for callers; requirement policy alone decides now, so never true.
+bool isExpiryWarningOnly(Json item) => false;
 
 /// Whether the item really stops a trip.
-bool blocksDispatch(Json item) => item.flag('blocksTrip') && !isExpiryWarningOnly(item);
+bool blocksDispatch(Json item) => item.flag('blocksTrip');
 
-/// Status to show: warn-only problems read as WARNING (amber), not red.
-String? itemDisplayStatus(Json item) =>
-    isExpiryWarningOnly(item) && const {'MISSING', 'EXPIRED'}.contains(item.str('status')) ? 'WARNING' : item.str('status');
+/// Status to show for an item.
+String? itemDisplayStatus(Json item) => item.str('status');
 
-/// "No expiry date set — warning only", "Expired — warning only", or null.
-String? expiryWarningText(Json item, String Function(String) tr) {
-  if (!isExpiryWarningOnly(item)) return null;
-  final noDate = item.str('reason') == 'EXPIRY_DATE_MISSING' || (item.obj('document') != null && item.obj('document')!['expiryDate'] == null);
-  return noDate ? tr('No expiry date set — warning only') : tr('Warning only — does not block the safari');
-}
+/// Extra "warning only" caption; never shown now that policy decides.
+String? expiryWarningText(Json item, String Function(String) tr) => null;
 
 const _hardStates = {'MISSING', 'EXPIRED', 'REJECTED'};
 
@@ -147,14 +134,8 @@ int blockingCountOf(Json asset) {
   return items.where((i) => blocksDispatch(i) && _hardStates.contains(i.str('status'))).length;
 }
 
-/// Overall status to show for a truck/trailer/driver: when its only
-/// problems are warn-only licence/passport expiry, it reads WARNING.
-String? assetDisplayStatus(Json asset) {
-  final overall = asset.str('overallStatus');
-  if (!_hardStates.contains(overall)) return overall;
-  final problems = asset.list('items').where((i) => _hardStates.contains(i.str('status'))).toList();
-  return problems.isNotEmpty && problems.every(isExpiryWarningOnly) ? 'WARNING' : overall;
-}
+/// Overall status to show for a truck/trailer/driver, as the server reports it.
+String? assetDisplayStatus(Json asset) => asset.str('overallStatus');
 
 /// "12 days left", "3 days late", or nothing.
 String? daysLeftText(num? days, String Function(String) tr) {

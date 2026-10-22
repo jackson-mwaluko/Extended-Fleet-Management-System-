@@ -4,6 +4,7 @@ import asyncHandler from '../../utils/asyncHandler.js';
 import ApiError from '../../utils/ApiError.js';
 import { canAccessCompany, accessibleCompanyIds, resolveWriteCompanyId } from '../../utils/companyScope.js';
 import { notify } from '../../services/notification.service.js';
+import { eventWhen, userIdsFor } from '../../services/sheq/sheqEventNotice.service.js';
 import { logActivity } from '../../utils/activity.js';
 import { canTransition } from '../../services/sheq/report.service.js';
 import { assertCompanyUser, assertCompanyRecord, assertSiteDepartment } from '../../services/sheq/referenceValidation.service.js';
@@ -217,7 +218,7 @@ export const listToolboxTalks = asyncHandler(async (req, res) => {
   const ids = await accessibleCompanyIds(req.user);
   const where = ids === 'ALL' ? {} : { companyId: { in: ids.length ? ids : ['__none__'] } };
   if (req.query.status) where.status = req.query.status;
-  const rows = await prisma.sheqToolboxTalk.findMany({ where, include: { _count: { select: { attendance: true } }, attendance: { select: { recognitionSentAt: true } } }, orderBy: [{ scheduledFor: 'desc' }, { createdAt: 'desc' }], take: 300 });
+  const rows = await prisma.sheqToolboxTalk.findMany({ where, include: { _count: { select: { attendance: { where: { confirmedAt: { not: null } } } } }, attendance: { select: { recognitionSentAt: true, confirmedAt: true } } }, orderBy: [{ scheduledFor: 'desc' }, { createdAt: 'desc' }], take: 300 });
   res.json({ success: true, data: rows });
 });
 
@@ -235,14 +236,28 @@ export const createToolboxTalk = asyncHandler(async (req, res) => {
   const speakerUserIds = [...new Set(req.body.speakerUserIds || [])];
   for (const userId of speakerUserIds) await assertCompanyUser(userId, companyId, 'Speaker');
   await assertCompanyUser(req.body.conductedById || speakerUserIds[0] || req.user.id, companyId, 'Talk leader');
+  // Invited attendees: stored as attendance rows without confirmedAt until marked present.
+  const inviteeEmployeeIds = [...new Set(req.body.inviteeEmployeeIds || [])];
+  const inviteeDriverIds = [...new Set(req.body.inviteeDriverIds || [])];
+  for (const id of inviteeEmployeeIds) await assertCompanyRecord(prisma.employee, id, companyId, 'Invited attendee');
+  for (const id of inviteeDriverIds) await assertCompanyRecord(prisma.driverProfile, id, companyId, 'Invited driver');
   const row = await prisma.sheqToolboxTalk.create({ data: {
+    attendance: { create: [
+      ...inviteeEmployeeIds.map((employeeId) => ({ employeeId, confirmedAt: null })),
+      ...inviteeDriverIds.map((driverId) => ({ driverId, confirmedAt: null })),
+    ] },
     talkNumber: await nextTalkNumber(), companyId, topic: req.body.topic, category: req.body.category || null,
     siteId: req.body.siteId || null, location: req.body.location || null, departmentId: req.body.departmentId || null,
     scheduledFor: req.body.scheduledFor ? new Date(req.body.scheduledFor) : null, conductedAt: req.body.conductedAt ? new Date(req.body.conductedAt) : null,
     speakerName: req.body.speakerName || null,
     speakerUserIds, conductedById: req.body.conductedById || speakerUserIds[0] || req.user.id, status: req.body.status || 'PLANNED', summary: req.body.summary || null, createdById: req.user.id,
   } });
-  await Promise.all(speakerUserIds.map((userId) => notify({ userId, type: 'SHEQ', title: 'You have been selected as a toolbox talk speaker', message: `You have been selected to speak at ${row.topic}${row.scheduledFor ? ` on ${new Date(row.scheduledFor).toLocaleString()}` : ''}.`, link: '/sheq/toolbox-talks' }).catch(() => null)));
+  const when = row.scheduledFor ? ` on ${eventWhen(row.scheduledFor)}${row.location ? ` at ${row.location}` : ''}` : '';
+  await Promise.all(speakerUserIds.map((userId) => notify({ userId, type: 'SHEQ', title: 'You have been selected as a toolbox talk speaker', message: `You have been selected to speak at ${row.topic}${when}.`, link: '/sheq/toolbox-talks' }).catch(() => null)));
+  if (inviteeEmployeeIds.length || inviteeDriverIds.length) {
+    const invitees = (await userIdsFor({ employeeIds: inviteeEmployeeIds, driverIds: inviteeDriverIds })).filter((u) => !speakerUserIds.includes(u));
+    await Promise.all(invitees.map((userId) => notify({ userId, type: 'SHEQ', title: 'You are invited to a toolbox talk', message: `${row.topic}${when}.${row.scheduledFor ? ' You will get a reminder the day before.' : ''}`, link: '/sheq/toolbox-talks' }).catch(() => null)));
+  }
   res.status(201).json({ success: true, data: row });
 });
 
@@ -256,7 +271,11 @@ export const addToolboxAttendance = asyncHandler(async (req, res) => {
     if (!a.employeeId && !a.driverId && !a.attendeeName) continue;
     await assertCompanyRecord(prisma.employee, a.employeeId, talk.companyId, 'Attendee');
     await assertCompanyRecord(prisma.driverProfile, a.driverId, talk.companyId, 'Driver attendee');
-    created.push(await prisma.sheqToolboxAttendance.create({ data: { toolboxTalkId: talk.id, employeeId: a.employeeId || null, driverId: a.driverId || null, attendeeName: a.attendeeName || null, confirmedAt: a.confirmedAt ? new Date(a.confirmedAt) : new Date(), signatureKey: a.signatureKey || null } }));
+    const confirmedAt = a.confirmedAt ? new Date(a.confirmedAt) : new Date();
+    const invited = (a.employeeId || a.driverId) ? await prisma.sheqToolboxAttendance.findFirst({ where: { toolboxTalkId: talk.id, confirmedAt: null, ...(a.employeeId ? { employeeId: a.employeeId } : { driverId: a.driverId }) } }) : null;
+    created.push(invited
+      ? await prisma.sheqToolboxAttendance.update({ where: { id: invited.id }, data: { confirmedAt, signatureKey: a.signatureKey || invited.signatureKey } })
+      : await prisma.sheqToolboxAttendance.create({ data: { toolboxTalkId: talk.id, employeeId: a.employeeId || null, driverId: a.driverId || null, attendeeName: a.attendeeName || null, confirmedAt, signatureKey: a.signatureKey || null } }));
   }
   res.status(201).json({ success: true, data: created });
 });
@@ -274,7 +293,8 @@ export const recognizeToolboxAttendees = asyncHandler(async (req, res) => {
   if (!talk) throw ApiError.notFound('Toolbox talk not found');
   if (!(await canAccessCompany(req.user, talk.companyId))) throw ApiError.forbidden('No access to this company');
   if (talk.status !== 'COMPLETED') throw ApiError.badRequest('Complete the toolbox talk before recognizing attendees');
-  const attendance = await prisma.sheqToolboxAttendance.findMany({ where: { toolboxTalkId: talk.id, recognitionSentAt: null } });
+  // Only people who actually attended (invitees have no confirmedAt until marked present).
+  const attendance = await prisma.sheqToolboxAttendance.findMany({ where: { toolboxTalkId: talk.id, recognitionSentAt: null, confirmedAt: { not: null } } });
   const employeeIds = [...new Set(attendance.map((a) => a.employeeId).filter(Boolean))];
   const driverIds = [...new Set(attendance.map((a) => a.driverId).filter(Boolean))];
   const drivers = driverIds.length ? await prisma.driverProfile.findMany({ where: { id: { in: driverIds }, companyId: talk.companyId }, select: { id: true, employeeId: true } }) : [];

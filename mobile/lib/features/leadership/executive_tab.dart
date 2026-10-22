@@ -10,6 +10,7 @@ import '../../core/session.dart';
 import '../../core/theme.dart';
 import '../../widgets/common.dart';
 import '../../widgets/ui.dart';
+import '../ops/fleet_status_board.dart';
 import '../ops/ops_overview_tab.dart' show HoldBars;
 import 'leadership_data.dart';
 import 'module_screens.dart';
@@ -33,7 +34,10 @@ class ExecutiveTab extends ConsumerWidget {
         ),
         resource: executiveFullResource,
         provider: executiveProvider,
-        onRefresh: () => ref.refresh(executiveProvider.future),
+        onRefresh: () {
+          ref.invalidate(fleetStatusProvider);
+          return ref.refresh(executiveProvider.future);
+        },
         builder: (data) => _ExecutiveBody(data: data),
       ),
     );
@@ -56,7 +60,6 @@ class _ExecutiveBody extends ConsumerWidget {
     final scheme = Theme.of(context).colorScheme;
     final headline = data.obj('headline') ?? const {};
     final modules = data.obj('modules') ?? const {};
-    final fleet = modules.obj('fleet');
     final healthy = data.str('overall') == 'healthy';
     final holdKeys = [
       'workshopHold',
@@ -80,7 +83,6 @@ class _ExecutiveBody extends ConsumerWidget {
               {'critical', 'warning'}.contains(a.str('severity')),
         )
         .length;
-    final readiness = fleet?.number('readinessPercent');
     final management = data.obj('finance')?.obj('management');
     final companies = data.list('companyComparison');
     var i = 0;
@@ -138,24 +140,11 @@ class _ExecutiveBody extends ConsumerWidget {
           ),
         ),
         const SizedBox(height: 14),
+        // Same on trip / ready / not ready numbers as the web dashboards.
+        const FleetStatusBoard(),
+        const SizedBox(height: 12),
         KpiGrid(
           children: [
-            KpiTile(
-              label: tr('Fleet in service'),
-              value: headline.number('fleet'),
-              icon: Iconsax.truck,
-              color: Accents.blue,
-              caption: fleet == null
-                  ? null
-                  : '${fmtNum(fleet.number('onTrip'), decimals: 0)} ${tr('on trip')} · ${fmtNum(fleet.number('delayed'), decimals: 0)} ${tr('delayed')}',
-            ),
-            KpiTile(
-              label: tr('Overall readiness'),
-              value: data.flag('readinessPending') ? null : readiness,
-              suffix: '%',
-              icon: Iconsax.shield_tick,
-              color: Accents.green,
-            ),
             KpiTile(
               label: tr('Active holds'),
               value: totalHolds,
@@ -170,14 +159,6 @@ class _ExecutiveBody extends ConsumerWidget {
             ),
           ],
         ),
-        if (readiness != null) ...[
-          const SizedBox(height: 12),
-          _ReadinessRing(
-            percent: readiness.toDouble(),
-            ready: fleet?.number('ready'),
-            total: fleet?.number('total'),
-          ).animateIn(i++),
-        ],
         if (totalHolds > 0) ...[
           SectionHeader(tr('Hold mix')),
           HoldBars(
@@ -263,79 +244,6 @@ IconData _attentionIcon(String? key) => switch (key) {
   'financeApprovals' => Iconsax.wallet_check,
   _ => Iconsax.info_circle,
 };
-
-class _ReadinessRing extends ConsumerWidget {
-  const _ReadinessRing({required this.percent, this.ready, this.total});
-  final double percent;
-  final num? ready;
-  final num? total;
-
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final tr = ref.watch(trProvider);
-    final color = percent >= 80
-        ? Accents.green
-        : (percent >= 60 ? Accents.amber : Accents.red);
-    return SectionCard(
-      child: Row(
-        children: [
-          SizedBox(
-            width: 96,
-            height: 96,
-            child: TweenAnimationBuilder<double>(
-              tween: Tween(begin: 0, end: percent / 100),
-              duration: const Duration(milliseconds: 1200),
-              curve: Curves.easeOutCubic,
-              builder: (_, v, _) => Stack(
-                alignment: Alignment.center,
-                children: [
-                  SizedBox.expand(
-                    child: CircularProgressIndicator(
-                      value: v,
-                      strokeWidth: 10,
-                      strokeCap: StrokeCap.round,
-                      color: color,
-                      backgroundColor: color.withValues(alpha: .12),
-                    ),
-                  ),
-                  Text(
-                    '${(v * 100).round()}%',
-                    style: const TextStyle(
-                      fontWeight: FontWeight.w900,
-                      fontSize: 22,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ),
-          const SizedBox(width: 18),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  tr('Fleet readiness'),
-                  style: const TextStyle(
-                    fontWeight: FontWeight.w800,
-                    fontSize: 16,
-                  ),
-                ),
-                const SizedBox(height: 4),
-                Text(
-                  '${fmtNum(ready, decimals: 0)} / ${fmtNum(total, decimals: 0)} ${tr('trucks ready to dispatch')}',
-                  style: TextStyle(
-                    color: Theme.of(context).colorScheme.onSurfaceVariant,
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
 
 /// The Pulse modules as a horizontal carousel of large Bento cards: swipe
 /// sideways, the next card peeks in from the right.
@@ -669,7 +577,7 @@ class _CompanyRow extends ConsumerWidget {
       iconColor: AppTheme.parseHex(company.str('brandPrimary')),
       title: company.str('shortName') ?? company.str('name') ?? '',
       subtitle:
-          '${fmtNum(row.number('activeTrips'), decimals: 0)} ${tr('active trips')} · ${fmtNum(row.number('readinessPercent'), decimals: 0)}% ${tr('ready')} · ${fmtNum(row.number('holds'), decimals: 0)} ${tr('holds')}',
+          '${fmtNum(row.number('activeTrips'), decimals: 0)} ${tr('active trips')} · ${fmtNum(row.number('holds'), decimals: 0)} ${tr('holds')}',
       trailing: Column(
         mainAxisSize: MainAxisSize.min,
         children: [

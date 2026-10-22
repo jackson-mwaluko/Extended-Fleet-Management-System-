@@ -16,6 +16,7 @@ import '../common/notes_screen.dart';
 import '../common/profile_widgets.dart';
 import '../common/sync_status.dart';
 import '../compliance/my_compliance_screen.dart';
+import '../sheq/my_sheq_screen.dart';
 import '../../core/theme.dart';
 
 class DriverMeTab extends ConsumerWidget {
@@ -82,6 +83,18 @@ class DriverMeTab extends ConsumerWidget {
           subtitle: tr('Truck, trailer and licence expiry dates'),
           trailing: const Icon(Iconsax.arrow_right_3, size: 18),
           onTap: () => openMyCompliance(context),
+        ),
+        const SizedBox(height: 12),
+        TileCard(
+          icon: Iconsax.teacher,
+          iconColor: Accents.teal,
+          title: tr('My training & invitations'),
+          subtitle: tr('Training, toolbox talks, meetings and documents to read'),
+          trailing: Builder(builder: (_) {
+            final n = ref.watch(mySheqAttentionProvider);
+            return n > 0 ? Tag('$n', color: Accents.red) : const Icon(Iconsax.arrow_right_3, size: 18);
+          }),
+          onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const MySheqScreen())),
         ),
         const SizedBox(height: 12),
         TileCard(

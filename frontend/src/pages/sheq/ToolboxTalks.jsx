@@ -23,6 +23,7 @@ export default function ToolboxTalks() {
   const [attend, setAttend] = useState(null);
   const [attendee, setAttendee] = useState({ employeeId: '', driverId: '' });
   const [speakerUserIds, setSpeakerUserIds] = useState([]);
+  const [invitees, setInvitees] = useState({ employeeIds: [], driverIds: [] });
   const [people, setPeople] = useState({ employees: [], drivers: [] });
   const [form, setForm] = useState({ topic: '', category: 'SAFETY', location: '', scheduledFor: '', speakerName: '', status: 'PLANNED' });
 
@@ -41,7 +42,14 @@ export default function ToolboxTalks() {
   const save = async () => {
     const selectedNames = people.employees.filter((p) => speakerUserIds.includes(p.userId)).map((p) => p.name);
     const speakerName = [...selectedNames, form.speakerName.trim()].filter(Boolean).join(', ');
-    try { await api.post('/sheq/toolbox-talks', { ...form, speakerName, speakerUserIds }, { _silent: true }); toast.success('Toolbox talk created; selected employee speakers were notified'); setOpen(false); setSpeakerUserIds([]); load(); }
+    // datetime-local has no zone: send it as an instant so the day-before reminder lands on the right day.
+    const scheduledFor = form.scheduledFor ? new Date(form.scheduledFor).toISOString() : '';
+    try {
+      await api.post('/sheq/toolbox-talks', { ...form, scheduledFor, speakerName, speakerUserIds, inviteeEmployeeIds: invitees.employeeIds, inviteeDriverIds: invitees.driverIds }, { _silent: true });
+      const invited = invitees.employeeIds.length + invitees.driverIds.length;
+      toast.success(invited ? `Toolbox talk created; speakers and ${invited} invitees were notified` : 'Toolbox talk created; selected employee speakers were notified');
+      setOpen(false); setSpeakerUserIds([]); setInvitees({ employeeIds: [], driverIds: [] }); load();
+    }
     catch (e) { toast.error(e.response?.data?.message || 'Could not create'); }
   };
   const add = async () => {
@@ -63,7 +71,7 @@ export default function ToolboxTalks() {
       icon={GroupsIcon}
       title="Toolbox Talks"
       subtitle="Plan safety briefings, record attendance for staff and drivers, and keep evidence that operational safety communication actually happened."
-      action={<Button variant="contained" startIcon={<AddIcon />} onClick={() => { setSpeakerUserIds([]); setForm({ topic: '', category: 'SAFETY', location: '', scheduledFor: '', speakerName: '', status: 'PLANNED' }); setOpen(true); }}>New Toolbox Talk</Button>}
+      action={<Button variant="contained" startIcon={<AddIcon />} onClick={() => { setSpeakerUserIds([]); setInvitees({ employeeIds: [], driverIds: [] }); setForm({ topic: '', category: 'SAFETY', location: '', scheduledFor: '', speakerName: '', status: 'PLANNED' }); setOpen(true); }}>New Toolbox Talk</Button>}
     >
       <SheqStatStrip
         items={[
@@ -124,6 +132,8 @@ export default function ToolboxTalks() {
             <TextField size="small" label="Topic" value={form.topic} onChange={(e) => setForm({ ...form, topic: e.target.value })} />
             <Autocomplete multiple options={people.employees} value={people.employees.filter((p) => speakerUserIds.includes(p.userId))} onChange={(_e, users) => setSpeakerUserIds(users.map((p) => p.userId))} getOptionLabel={(p) => p.employeeNo ? `${p.name} (${p.employeeNo})` : p.name} isOptionEqualToValue={(a, b) => a.userId === b.userId} filterOptions={(opts, { inputValue }) => opts.filter((p) => `${p.name} ${p.employeeNo}`.toLowerCase().includes(inputValue.toLowerCase()))} renderInput={(params) => <TextField {...params} size="small" label="Employee speaker(s)" placeholder="Search by name or employee ID" helperText="Selected employee speakers receive an in-app and mobile notification when the talk is created." />} />
             <TextField size="small" label="External speaker(s) (optional)" value={form.speakerName} onChange={(e) => setForm({ ...form, speakerName: e.target.value })} placeholder="Name external presenter(s)" />
+            <Autocomplete multiple options={people.employees} value={people.employees.filter((p) => invitees.employeeIds.includes(p.id))} onChange={(_e, list) => setInvitees((v) => ({ ...v, employeeIds: list.map((p) => p.id) }))} getOptionLabel={(p) => p.employeeNo ? `${p.name} (${p.employeeNo})` : p.name} isOptionEqualToValue={(a, b) => a.id === b.id} filterOptions={(opts, { inputValue }) => opts.filter((p) => `${p.name} ${p.employeeNo}`.toLowerCase().includes(inputValue.toLowerCase()))} renderInput={(params) => <TextField {...params} size="small" label="Invite employees" placeholder="Search by name or employee ID" />} />
+            <Autocomplete multiple options={people.drivers} value={people.drivers.filter((p) => invitees.driverIds.includes(p.id))} onChange={(_e, list) => setInvitees((v) => ({ ...v, driverIds: list.map((p) => p.id) }))} getOptionLabel={(p) => `${p.name}${p.truck ? ` · ${p.truck}` : ''}`} isOptionEqualToValue={(a, b) => a.id === b.id} filterOptions={(opts, { inputValue }) => opts.filter((p) => `${p.name} ${p.truck || ''}`.toLowerCase().includes(inputValue.toLowerCase()))} renderInput={(params) => <TextField {...params} size="small" label="Invite drivers" placeholder="Search driver name or truck" helperText="Invitees are notified now and reminded the day before. Mark them present with Add attendance." />} />
             <Grid container spacing={1.25}>
               <Grid item xs={12} sm={6}>
                 <TextField select fullWidth size="small" label="Category" value={form.category} onChange={(e) => setForm({ ...form, category: e.target.value })}>
