@@ -73,6 +73,8 @@ publicRouter.post('/assets/:code/report', validateZod(V.publicReportSchema), pub
 publicRouter.get('/assets-by-code/*', (req, res, next) => { req.params.code = req.params[0]; publicAsset.getPublicAsset(req, res, next); });
 // Fleet public QR resolve + emergency reporting (no auth, masked fields only).
 publicRouter.use('/fleet', fleetPublicRouter);
+// Maintenance status — read by the login page and polled by every client.
+publicRouter.get('/system-status', settings.systemStatus);
 router.use('/public', publicRouter);
 
 /* Auth */
@@ -91,8 +93,8 @@ const dashRouter = Router();
 dashRouter.use(authenticate);
 dashRouter.get('/stats', requireSubscribedModule('ict'), executiveModuleAccess('ict'), dashboard.dashboardStats);
 dashRouter.get('/executive', authorize('SUPER_ADMIN','GCEO','GCFO','GENERAL_MANAGER'), executive.executiveDashboard);
-dashRouter.get('/cfo', authorize('SUPER_ADMIN','GCFO','FINANCE_MANAGER'), executive.cfoDashboard);
-dashRouter.get('/cfo/analytics', requireFleetPermission('fleet.financials.view'), executive.cfoAnalytics);
+dashRouter.get('/cfo', requireSubscribedModule('finance'), authorize('SUPER_ADMIN','GCFO','FINANCE_MANAGER'), executive.cfoDashboard);
+dashRouter.get('/cfo/analytics', requireSubscribedModule('finance'), requireFleetPermission('fleet.financials.view'), executive.cfoAnalytics);
 dashRouter.get('/me', dashboard.myDashboard);
 dashRouter.get('/my-desk', connectedOps.myDesk);
 dashRouter.get('/recent', dashboard.recentActivity);
@@ -130,10 +132,10 @@ router.use('/i18n', i18nRouter);
 const preferencesRouter = Router();
 preferencesRouter.use(authenticate);
 preferencesRouter.get('/currency', currencyPreference.getCurrencyPreference);
-preferencesRouter.put('/currency', currencyPreference.setCurrencyPreference);
+preferencesRouter.put('/currency', requireSubscribedModule('fx'), currencyPreference.setCurrencyPreference);
 // Company exchange rates (Finance sets; everyone's figures convert with them).
-preferencesRouter.get('/fx-rates', currencyPreference.listFxRates);
-preferencesRouter.post('/fx-rates', currencyPreference.createFxRate);
+preferencesRouter.get('/fx-rates', requireSubscribedModule('fx'), currencyPreference.listFxRates);
+preferencesRouter.post('/fx-rates', requireSubscribedModule('fx'), currencyPreference.createFxRate);
 router.use('/preferences', preferencesRouter);
 
 // SHEQ / unified reporting. Any authenticated user may report (company-scoped);
@@ -471,6 +473,7 @@ settingsRouter.get('/', settings.listSettings);
 settingsRouter.patch('/assignment', authorize('SUPER_ADMIN'), settings.updateAssignmentSettings);
 settingsRouter.patch('/module-visibility', authorize('SUPER_ADMIN'), settings.updateModuleVisibility);
 settingsRouter.patch('/app-brand', authorize('SUPER_ADMIN'), settings.updateAppBrand);
+settingsRouter.patch('/maintenance', authorize('SUPER_ADMIN'), settings.updateMaintenance);
 router.use('/settings', settingsRouter);
 
 /* Printers & Toner */

@@ -3,6 +3,7 @@ import ApiError from '../utils/ApiError.js';
 import prisma from '../config/prisma.js';
 import asyncHandler from '../utils/asyncHandler.js';
 import { cached, invalidate } from '../utils/ttlCache.js';
+import { getMaintenanceStatus, maintenanceBlocks } from '../services/maintenance.service.js';
 
 // Every authenticated request re-fetches the same user row. On a remote database
 // that is a full round trip before any real work starts, and a single page load
@@ -41,6 +42,17 @@ export const authenticate = asyncHandler(async (req, _res, next) => {
   if (!user || !user.isActive) throw ApiError.unauthorized('Account not found or inactive');
 
   req.user = { ...user };
+
+  // Maintenance mode: only Super Admin keeps working; everyone else gets the
+  // maintenance screen (clients recognise details.code === 'MAINTENANCE').
+  if (maintenanceBlocks(req)) {
+    const maintenance = await getMaintenanceStatus();
+    if (maintenance.active) {
+      const error = new ApiError(503, maintenance.message, { code: 'MAINTENANCE', maintenance });
+      error.expose = true;
+      throw error;
+    }
+  }
   next();
 });
 

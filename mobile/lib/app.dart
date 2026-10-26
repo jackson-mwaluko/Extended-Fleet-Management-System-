@@ -11,6 +11,7 @@ import 'features/auth/change_password_screen.dart';
 import 'features/auth/login_screen.dart';
 import 'features/driver/driver_shell.dart';
 import 'features/shell/role_home.dart';
+import 'widgets/maintenance_gate.dart';
 import 'widgets/settings.dart';
 
 /// Lets code outside the widget tree (a tapped push) open a screen.
@@ -69,6 +70,7 @@ class FleetOpsApp extends ConsumerWidget {
           themeMode: themeMode,
           scrollBehavior: const AppScrollBehavior(),
           routerConfig: ref.watch(routerProvider),
+          builder: (context, child) => MaintenanceGate(child: child ?? const SizedBox.shrink()),
         );
       },
     );

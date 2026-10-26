@@ -4,7 +4,7 @@ import { clearFleetPermissionCache } from '../utils/fleetPermissions.js';
 import { clearApiCache } from '../api/useApiData.js';
 import { prefetchPriorityRoutes } from '../utils/prefetchRoute.js';
 
-const DEFAULT_MODULE_VISIBILITY = { fleet: true, compliance: true, workshop: true, sheq: true, ict: true, hr: false, treasury: false, governance: true };
+const DEFAULT_MODULE_VISIBILITY = { fleet: true, compliance: true, workshop: true, sheq: true, ict: true, hr: false, treasury: false, governance: true, finance: true, fx: true };
 const EMPTY_AUTH = {
   user: null,
   loading: true,

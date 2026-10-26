@@ -18,8 +18,10 @@ export default function Dashboard({ forceIct = false }) {
   const { user, moduleVisibility } = useAuth();
 
   let Page = EmployeeDashboard;
-  if (!forceIct && ['GCFO', 'FINANCE_MANAGER'].includes(user?.role)) Page = CfoDashboard;
-  else if (!forceIct && ['SUPER_ADMIN', 'GCEO', 'GENERAL_MANAGER'].includes(user?.role)) Page = ExecutiveOverview;
+  const financeOn = moduleVisibility?.finance !== false;
+  if (!forceIct && financeOn && ['GCFO', 'FINANCE_MANAGER'].includes(user?.role)) Page = CfoDashboard;
+  // With Finance switched off the GCFO falls back to the group overview.
+  else if (!forceIct && ['SUPER_ADMIN', 'GCEO', 'GENERAL_MANAGER', 'GCFO'].includes(user?.role)) Page = ExecutiveOverview;
   else if (!forceIct && user?.role === 'DRIVER') Page = DriverWorkspace;
   // Coordinators get an overview of their own trucks; the work itself is on My Transport Desk.
   else if (!forceIct && user?.role === 'TRANSPORT_COORDINATOR') Page = TcHomeDashboard;

@@ -8,6 +8,7 @@ import { AuthProvider } from './context/AuthContext.jsx';
 import { ColorModeProvider } from './context/ColorModeContext.jsx';
 import { ToastProvider } from './context/ToastContext.jsx';
 import { I18nProvider } from './context/I18nContext.jsx';
+import { MaintenanceProvider } from './context/MaintenanceContext.jsx';
 import { installChunkRecovery } from './navigation/chunkRecovery.js';
 import './index.css';
 
@@ -30,11 +31,13 @@ ReactDOM.createRoot(document.getElementById('root')).render(
       <LocalizationProvider dateAdapter={AdapterDayjs}>
         <ToastProvider>
           <BrowserRouter>
-            <AuthProvider>
-              <I18nProvider>
-                <App />
-              </I18nProvider>
-            </AuthProvider>
+            <MaintenanceProvider>
+              <AuthProvider>
+                <I18nProvider>
+                  <App />
+                </I18nProvider>
+              </AuthProvider>
+            </MaintenanceProvider>
           </BrowserRouter>
         </ToastProvider>
       </LocalizationProvider>

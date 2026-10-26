@@ -41,7 +41,7 @@ function publicErrorMessage(err, statusCode) {
   if (['P1001', 'P1017'].includes(code) || /Can't reach database|ENOTFOUND|database server.*unreachable|server has closed the connection/i.test(raw)) {
     return 'Cannot reach the database. Check that PostgreSQL is running.';
   }
-  if (statusCode >= 500 && env.nodeEnv !== 'development') return 'Internal server error';
+  if (statusCode >= 500 && env.nodeEnv !== 'development' && !err.expose) return 'Internal server error';
   return raw || 'Internal server error';
 }
 
@@ -70,7 +70,7 @@ export const errorHandler = (err, req, res, _next) => {
       upload: req.file ? { field: req.file.fieldname, mimeType: req.file.mimetype, size: req.file.size } : null,
     },
   };
-  if (statusCode >= 500) log.error(logContext, 'API request failed');
+  if (statusCode >= 500 && !err.expose) log.error(logContext, 'API request failed');
   else log.warn(logContext, 'API request rejected');
   const payload = {
     success: false,

@@ -1,6 +1,6 @@
 export const RETIRED_MODULES = new Set(['treasury', 'hr']);
 
-export const MODULE_KEYS = ['fleet', 'compliance', 'workshop', 'sheq', 'ict', 'governance'];
+export const MODULE_KEYS = ['fleet', 'compliance', 'workshop', 'sheq', 'ict', 'governance', 'finance', 'fx'];
 
 export const MODULE_META = {
   fleet: { label: 'Fleet & Transport', description: 'Vehicles, trailers, trips, drivers, fuel, handovers and Fleet operations.' },
@@ -9,6 +9,8 @@ export const MODULE_META = {
   sheq: { label: 'SHEQ', description: 'Safety, health, environment, quality, incidents, actions and inspections.' },
   ict: { label: 'ICT Operations', description: 'ICT issues, assets, assignments, inventory, printers, subscriptions and projects.' },
   governance: { label: 'Governance & Audit', description: 'Audit, activity logging and governance workspaces.' },
+  finance: { label: 'Finance', description: 'Financials page and the CFO dashboard: revenue, costs and margins.' },
+  fx: { label: 'Exchange Rates', description: 'USD / TZS revenue currency switch and the company exchange rates Finance sets.' },
 };
 
 const ICT_PATHS = ['/ict', '/assets', '/assignments', '/requests', '/asset-categories', '/inventory', '/printers', '/maintenance', '/subscriptions', '/vendors', '/projects', '/knowledge', '/portal', '/reports'];
@@ -16,6 +18,7 @@ const matchPrefix = (path, prefix) => path === prefix || path.startsWith(`${pref
 
 export function moduleForPath(rawPath = '') {
   const path = String(rawPath || '').split('?')[0];
+  if (matchPrefix(path, '/financials')) return 'finance';
   if (matchPrefix(path, '/compliance')) return 'compliance';
   if (matchPrefix(path, '/workshop')) return 'workshop';
   if (matchPrefix(path, '/sheq')) return 'sheq';

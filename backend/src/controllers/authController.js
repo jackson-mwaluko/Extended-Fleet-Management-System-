@@ -1,4 +1,5 @@
 import { canChooseCurrencyFrom, currencyRateExpired } from '../utils/displayCurrency.js';
+import { getModuleVisibility } from '../services/moduleVisibility.service.js';
 import prisma from '../config/prisma.js';
 import asyncHandler from '../utils/asyncHandler.js';
 import ApiError from '../utils/ApiError.js';
@@ -245,11 +246,12 @@ export const me = asyncHandler(async (req, res) => {
     // the database is remote (~145ms per round trip), so running any of them in
     // sequence is directly felt at sign-in. One wave, not three.
     // Dynamic RBAC (Phase 1): unified permission set, company access, authorities.
-    const [fleetPermissions, permsSet, companyAccess, authorities] = await Promise.all([
+    const [fleetPermissions, permsSet, companyAccess, authorities, modules] = await Promise.all([
       fleetPermissionsForUser(user),
       resolveUserPermissions(user.id, req.actingCompanyId || user.companyId),
       resolveCompanyAccess(user.id),
       listAuthorities({ userId: user.id }),
+      getModuleVisibility(user.companyId || null).catch(() => ({})),
     ]);
     return {
       ...publicUser(user),
@@ -264,7 +266,9 @@ export const me = asyncHandler(async (req, res) => {
       usdTzsRate: user.usdTzsRate != null ? Number(user.usdTzsRate) : null,
       usdTzsRateUpdatedAt: user.usdTzsRateUpdatedAt || null,
       currencyRateExpired: currencyRateExpired(user),
-      canChooseCurrency: canChooseCurrencyFrom(user, fleetPermissions),
+      canChooseCurrency: modules.fx !== false && canChooseCurrencyFrom(user, fleetPermissions),
+      // Company module subscription, so the mobile app can hide switched-off modules.
+      modules,
     };
   }, { label: 'GET /api/auth/me' });
 

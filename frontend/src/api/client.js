@@ -17,6 +17,11 @@ export const getAccessToken = () => accessToken;
 let onApiError = null;
 export const setApiErrorHandler = (fn) => { onApiError = fn; };
 
+// Lets the maintenance provider switch to the maintenance screen the moment
+// any call is refused with 503 MAINTENANCE, instead of waiting for its poll.
+let onMaintenance = null;
+export const setMaintenanceHandler = (fn) => { onMaintenance = fn; };
+
 // Attach the bearer token to every request.
 // Key used by the top-bar company switcher. Kept in localStorage so the choice
 // survives reloads; the backend only ever uses it to NARROW what you can see.
@@ -163,6 +168,10 @@ api.interceptors.response.use(
     }
     // Surface other errors to the global toast handler (skip silent cases).
     const status = error.response?.status;
+    if (status === 503 && error.response?.data?.details?.code === 'MAINTENANCE') {
+      onMaintenance?.(error.response.data.details.maintenance);
+      return Promise.reject(error);
+    }
     const msg = error.response?.data?.message;
     const requestId = error.response?.data?.requestId || error.response?.headers?.['x-request-id'];
     // Permission (403) failures from background/incidental fetches are noise —

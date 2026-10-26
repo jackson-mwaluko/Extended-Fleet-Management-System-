@@ -3,7 +3,7 @@ import prisma from '../config/prisma.js';
 // Retired product modules — kept for route/API guards but never enabled in UI.
 export const RETIRED_MODULE_KEYS = ['treasury', 'hr'];
 
-export const MODULE_KEYS = ['fleet', 'compliance', 'workshop', 'sheq', 'ict', 'governance'];
+export const MODULE_KEYS = ['fleet', 'compliance', 'workshop', 'sheq', 'ict', 'governance', 'finance', 'fx'];
 
 export const moduleSettingKey = (moduleKey, companyId = null) => companyId
   ? `company.${companyId}.module.${moduleKey}.enabled`

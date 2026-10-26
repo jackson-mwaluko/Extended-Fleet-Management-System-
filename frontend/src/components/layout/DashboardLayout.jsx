@@ -1,4 +1,4 @@
-import { Suspense, useState } from 'react';
+import { Suspense, useEffect, useRef, useState } from 'react';
 import { Outlet, useLocation } from 'react-router-dom';
 import { Box, Toolbar, useTheme } from '@mui/material';
 import Sidebar, { DRAWER_WIDTH, COLLAPSED_WIDTH } from './Sidebar.jsx';
@@ -10,6 +10,9 @@ import PageErrorBoundary from '../../navigation/PageErrorBoundary.jsx';
 import RouteFallback from '../../navigation/RouteFallback.jsx';
 import AccessDenied from '../../navigation/AccessDenied.jsx';
 import RelatedPages from './RelatedPages.jsx';
+import { useMaintenance } from '../../context/MaintenanceContext.jsx';
+import MaintenanceScreen from '../system/MaintenanceScreen.jsx';
+import MaintenanceBanner from '../system/MaintenanceBanner.jsx';
 
 export default function DashboardLayout() {
   const theme = useTheme();
@@ -32,6 +35,17 @@ export default function DashboardLayout() {
   const drawerWidth = collapsed ? COLLAPSED_WIDTH : DRAWER_WIDTH;
 
   const hiddenByModuleVisibility = pathBlockedByModulePolicy({ path: location.pathname, user, moduleVisibility });
+
+  // Maintenance: everyone but Super Admin gets the maintenance screen. When it
+  // ends, reload so every page refetches the data it was refused meanwhile.
+  const { status: maintenance } = useMaintenance();
+  const blockedByMaintenance = !!maintenance?.active && !!user && user.role !== 'SUPER_ADMIN';
+  const wasBlocked = useRef(false);
+  useEffect(() => {
+    if (wasBlocked.current && !blockedByMaintenance) window.location.reload();
+    wasBlocked.current = blockedByMaintenance;
+  }, [blockedByMaintenance]);
+  if (blockedByMaintenance) return <MaintenanceScreen />;
 
   return (
     <Box sx={{ display: 'flex', minHeight: '100vh', bgcolor: 'background.default' }}>
@@ -60,6 +74,7 @@ export default function DashboardLayout() {
       >
         <Toolbar />
         <Box sx={{ p: { xs: 2, md: 3 }, width: '100%', maxWidth: (t) => t.fleetops?.layout?.contentMaxWidth || 1760, mx: 'auto' }}>
+          <MaintenanceBanner />
           {!hiddenByModuleVisibility && <RelatedPages />}
           {hiddenByModuleVisibility ? (
             <AccessDenied title="This module is switched off for your company." />

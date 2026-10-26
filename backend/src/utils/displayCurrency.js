@@ -1,5 +1,15 @@
 import prisma from '../config/prisma.js';
 import { fleetPermissionsForUser } from './fleetAccess.js';
+import { getModuleVisibility } from '../services/moduleVisibility.service.js';
+
+/** Exchange rates are a subscribable module; switched off, figures stay in their recorded currency. */
+export async function fxModuleEnabled(companyId = null) {
+  try {
+    return (await getModuleVisibility(companyId || null)).fx !== false;
+  } catch {
+    return true;
+  }
+}
 
 // Revenue can be viewed in either currency; the user's own exchange rate
 // (TZS per 1 USD) converts between them. Amounts in any other currency are
@@ -20,6 +30,7 @@ export function canChooseCurrencyFrom(user, fleetPermissions = []) {
 
 export async function canChooseCurrency(user) {
   if (!user || user.role === 'DRIVER') return false;
+  if (!(await fxModuleEnabled(user.companyId))) return false;
   if (REVENUE_VIEWER_ROLES.has(user.role)) return true;
   return canChooseCurrencyFrom(user, await fleetPermissionsForUser(user));
 }
@@ -80,6 +91,7 @@ export async function companyRatesToTzs(companyId = null) {
  */
 export async function displayCurrencyFor(user) {
   if (!user?.id) return null;
+  if (!(await fxModuleEnabled(user.companyId))) return null;
   let row = null;
   try {
     row = await prisma.user.findUnique({ where: { id: user.id }, select: { displayCurrency: true, usdTzsRate: true, usdTzsRateUpdatedAt: true, companyId: true } });

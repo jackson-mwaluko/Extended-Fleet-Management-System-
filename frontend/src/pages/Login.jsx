@@ -7,7 +7,9 @@ import VisibilityOutlinedIcon from '@mui/icons-material/VisibilityOutlined';
 import VisibilityOffOutlinedIcon from '@mui/icons-material/VisibilityOffOutlined';
 import ErrorOutlineOutlinedIcon from '@mui/icons-material/ErrorOutlineOutlined';
 import LoginRoundedIcon from '@mui/icons-material/LoginRounded';
+import ConstructionOutlinedIcon from '@mui/icons-material/ConstructionOutlined';
 import { useAuth } from '../context/AuthContext.jsx';
+import { useMaintenance, formatMaintenanceWindow } from '../context/MaintenanceContext.jsx';
 import { api } from '../api/client.js';
 import { useToast } from '../context/ToastContext.jsx';
 import { prefetchHome } from '../utils/prefetchRoute.js';
@@ -34,6 +36,7 @@ function loginErrorMessage(err, identifier) {
 
 export default function Login() {
   const { login, user, loading } = useAuth();
+  const { status: maintenance } = useMaintenance();
   const { toast } = useToast();
   const navigate = useNavigate();
   const location = useLocation();
@@ -121,6 +124,17 @@ export default function Login() {
                 Staff use email. Drivers sign in with their truck registration.
               </p>
             </div>
+
+            {(maintenance?.active || maintenance?.upcoming) && (
+              <div className="fleet-login__notice" role="status">
+                <ConstructionOutlinedIcon sx={{ fontSize: 18, flexShrink: 0, mt: 0.1 }} />
+                <span>
+                  {maintenance.active
+                    ? <><b>FleetOps is under maintenance.</b> {maintenance.message}</>
+                    : <><b>Scheduled maintenance: {formatMaintenanceWindow(maintenance.startsAt, maintenance.endsAt)}.</b> FleetOps will be unavailable during this time.</>}
+                </span>
+              </div>
+            )}
 
             {error && (
               <div className="fleet-login__error" role="alert">

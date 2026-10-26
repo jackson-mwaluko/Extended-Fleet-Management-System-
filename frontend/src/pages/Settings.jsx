@@ -16,12 +16,15 @@ import HealthAndSafetyIcon from '@mui/icons-material/HealthAndSafetyOutlined';
 import ComputerIcon from '@mui/icons-material/ComputerOutlined';
 import GavelIcon from '@mui/icons-material/GavelOutlined';
 import PaymentsIcon from '@mui/icons-material/PaymentsOutlined';
+import QueryStatsIcon from '@mui/icons-material/QueryStatsOutlined';
+import CurrencyExchangeIcon from '@mui/icons-material/CurrencyExchangeOutlined';
 import { CurrencySettingsBody } from '../components/common/CurrencyPreference.jsx';
 import { api } from '../api/client.js';
 import { useToast } from '../context/ToastContext.jsx';
 import { useColorMode } from '../context/ColorModeContext.jsx';
 import { useAuth } from '../context/AuthContext.jsx';
 import FleetSettings from './fleet/FleetSettings.jsx';
+import MaintenanceSettings from './settings/MaintenanceSettings.jsx';
 import FleetAccess from './fleet/FleetAccess.jsx';
 import RolePermissionMatrix from './fleet/RolePermissionMatrix.jsx';
 import { useFleetPermissions } from '../utils/fleetPermissions.js';
@@ -38,6 +41,8 @@ const MODULE_ICONS = {
   sheq: HealthAndSafetyIcon,
   ict: ComputerIcon,
   governance: GavelIcon,
+  finance: QueryStatsIcon,
+  fx: CurrencyExchangeIcon,
 };
 
 const PRESETS = [
@@ -117,7 +122,7 @@ export default function Settings() {
     const allOff = Object.fromEntries(MODULE_KEYS.map((key) => [key, false]));
     const presets = {
       full: Object.fromEntries(MODULE_KEYS.map((key) => [key, true])),
-      transport: { ...allOff, fleet: true, compliance: true, workshop: true, sheq: true, ict: true },
+      transport: { ...allOff, fleet: true, compliance: true, workshop: true, sheq: true, ict: true, finance: true, fx: true },
       ict: { ...allOff, ict: true, governance: true },
     };
     setModuleFlags(presets[preset] || moduleFlags);
@@ -259,6 +264,8 @@ export default function Settings() {
             </SettingsSection>
           )}
 
+          {isSuperAdmin && <MaintenanceSettings />}
+
           <Grid container spacing={2.5}>
             {isSuperAdmin && (
               <Grid item xs={12} md={6}>
@@ -275,7 +282,7 @@ export default function Settings() {
               </Grid>
             )}
 
-            {user?.canChooseCurrency && (
+            {user?.canChooseCurrency && moduleVisibility?.fx !== false && (
               <Grid item xs={12} md={6}>
                 <SettingsSection title="Revenue currency" subtitle="Show revenue in USD or TZS using your exchange rate." icon={PaymentsIcon}>
                   <CurrencySettingsBody />

@@ -14,9 +14,12 @@ import 'package:isar_community/isar.dart';
 /// A failed API call, carrying the backend's own message so screens can show
 /// it verbatim (the server already words them for drivers).
 class ApiException implements Exception {
-  ApiException(this.message, {this.status, this.timedOut = false});
+  ApiException(this.message, {this.status, this.timedOut = false, this.maintenance = false});
   final String message;
   final int? status;
+
+  /// The server is in maintenance mode: writes stay queued and retry later.
+  final bool maintenance;
 
   /// The server was reached but did not answer in time. A write may have
   /// been applied, so it must never be replayed from the offline queue.
@@ -128,6 +131,23 @@ class ApiClient {
   String? userId;
 
   final network = NetworkStatus();
+
+  /// System maintenance status from the server; null until first checked.
+  /// Set by [checkMaintenance] and by any call refused with 503 MAINTENANCE.
+  final maintenance = ValueNotifier<Map<String, dynamic>?>(null);
+
+  /// GET /public/system-status — works signed out, so login sees it too.
+  Future<void> checkMaintenance() async {
+    try {
+      final res = await _dio.get('/public/system-status');
+      final data = res.data;
+      if (data is Map && data['data'] is Map && data['data']['maintenance'] is Map) {
+        maintenance.value = Map<String, dynamic>.from(data['data']['maintenance'] as Map);
+      }
+    } catch (_) {
+      // Unreachable server: keep the last known status.
+    }
+  }
   DateTime? _freshUntil;
 
   /// Pull-to-refresh: ask the server to bypass its own dashboard caches
@@ -359,13 +379,18 @@ class ApiClient {
         onSessionExpired?.call();
       }
     }
+    final maintenanceInfo = status == 503 ? _maintenanceOf(error.response?.data) : null;
+    if (maintenanceInfo != null) maintenance.value = maintenanceInfo;
     handler.next(error);
   }
 
   ApiException _toApiException(DioException e) {
     final status = e.response?.statusCode;
     final serverMessage = _messageOf(e.response?.data);
-    if (serverMessage != null) return ApiException(serverMessage, status: status);
+    if (serverMessage != null) {
+      final inMaintenance = status == 503 && _maintenanceOf(e.response?.data) != null;
+      return ApiException(serverMessage, status: status, maintenance: inMaintenance);
+    }
     switch (e.type) {
       case DioExceptionType.receiveTimeout:
         return ApiException('FleetOps is taking too long to answer. Try again in a moment.', timedOut: true);
@@ -376,6 +401,14 @@ class ApiClient {
       default:
         return ApiException(status == null ? 'Something went wrong. Please try again.' : 'Request failed ($status)', status: status);
     }
+  }
+
+  static Map<String, dynamic>? _maintenanceOf(dynamic body) {
+    if (body is! Map || body['details'] is! Map) return null;
+    final details = body['details'] as Map;
+    if (details['code'] != 'MAINTENANCE') return null;
+    final info = details['maintenance'];
+    return info is Map ? Map<String, dynamic>.from(info) : {'active': true};
   }
 
   static String? _messageOf(dynamic body) {

@@ -194,9 +194,11 @@ export function CurrencyDialog({ open, onClose }) {
 
 /** Top-bar shortcut, shown only to people allowed to see revenue. */
 export function CurrencySwitcher() {
-  const { user } = useAuth();
+  const { user, moduleVisibility } = useAuth();
   const [open, setOpen] = useState(false);
-  const expired = !!user?.canChooseCurrency && currencyRateExpired(user);
+  // The Exchange Rates module can be switched off in Settings.
+  const canChoose = !!user?.canChooseCurrency && moduleVisibility?.fx !== false;
+  const expired = canChoose && currencyRateExpired(user);
   // A new day means a new personal rate — but only ask when Finance has not
   // set a company rate, since figures convert with that automatically.
   useEffect(() => {
@@ -207,7 +209,7 @@ export function CurrencySwitcher() {
       .then((r) => { if (!r.data?.data?.companyUsdRate) setOpen(true); })
       .catch(() => {});
   }, [expired, user?.id]);
-  if (!user?.canChooseCurrency) return null;
+  if (!canChoose) return null;
   const current = user.displayCurrency;
   return (
     <>

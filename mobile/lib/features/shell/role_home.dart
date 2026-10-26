@@ -111,7 +111,8 @@ class RoleHome extends ConsumerWidget {
           me,
         ],
       Persona.finance => [
-          RoleTab(label: tr('Finance'), icon: Iconsax.wallet_money, builder: (_) => const CfoTab()),
+          // The Finance module can be switched off in Settings.
+          if ((session.user?['modules'] as Map?)?['finance'] != false) RoleTab(label: tr('Finance'), icon: Iconsax.wallet_money, builder: (_) => const CfoTab()),
           if (session.role == 'GCFO') RoleTab(label: tr('Pulse'), icon: Iconsax.activity, builder: (_) => const ExecutiveTab()),
           if (session.canAny(['fleet.expense.approve', 'fleet.expense.review', 'fleet.mileage.approve', 'fleet.mileage.review', 'fleet.fine.approve'])) approvals,
           issues,

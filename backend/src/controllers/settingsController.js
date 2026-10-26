@@ -3,6 +3,7 @@ import asyncHandler from '../utils/asyncHandler.js';
 import ApiError from '../utils/ApiError.js';
 import { logActivity } from '../utils/activity.js';
 import { MODULE_KEYS, getModuleVisibility, invalidateModuleVisibilityCache, moduleSettingKey } from '../services/moduleVisibility.service.js';
+import { getMaintenanceStatus, saveMaintenance } from '../services/maintenance.service.js';
 
 export { MODULE_KEYS, getModuleVisibility, moduleSettingKey } from '../services/moduleVisibility.service.js';
 
@@ -116,10 +117,14 @@ export const updateAssignmentSettings = asyncHandler(async (req, res) => {
 export const updateModuleVisibility = asyncHandler(async (req, res) => {
   const companyId = requestedCompanyId(req);
   const company = await assertCompany(companyId);
+  // A key the client does not send keeps its current value, so an older
+  // client that predates a newly added module never switches it off.
+  const current = await getModuleVisibility(companyId);
   const modules = {};
   for (const key of MODULE_KEYS) {
-    if (typeof req.body[key] !== 'boolean') throw ApiError.badRequest(`${key} must be a boolean value`);
-    modules[key] = req.body[key];
+    const value = req.body[key] ?? current[key];
+    if (typeof value !== 'boolean') throw ApiError.badRequest(`${key} must be a boolean value`);
+    modules[key] = value;
   }
 
   await prisma.$transaction(MODULE_KEYS.map((key) => {
@@ -157,4 +162,34 @@ export const updateAppBrand = asyncHandler(async (req, res) => {
   const appBrand = { primary: primary || null, secondary: secondary || null };
   await logActivity({ userId: req.user.id, action: 'UPDATE', entity: 'Setting', entityId: 'app.brand', metadata: appBrand });
   res.json({ success: true, data: { appBrand } });
+});
+
+// GET /api/public/system-status — no auth, so the login page can show it too.
+export const systemStatus = asyncHandler(async (_req, res) => {
+  res.json({ success: true, data: { maintenance: await getMaintenanceStatus() } });
+});
+
+// PATCH /api/settings/maintenance — super admin only.
+// { enabled, message?, startsAt?, endsAt? } — enabled switches it on now;
+// startsAt/endsAt schedule a window that switches on and off by itself.
+export const updateMaintenance = asyncHandler(async (req, res) => {
+  const { enabled = false, message = '' } = req.body;
+  if (typeof enabled !== 'boolean') throw ApiError.badRequest('enabled must be true or false');
+  const text = String(message || '').trim();
+  if (text.length > 500) throw ApiError.badRequest('Keep the maintenance message under 500 characters');
+  const toDate = (value, label) => {
+    if (value == null || value === '') return null;
+    const d = new Date(value);
+    if (Number.isNaN(d.getTime())) throw ApiError.badRequest(`${label} is not a valid date and time`);
+    return d;
+  };
+  const startsAt = toDate(req.body.startsAt, 'Start time');
+  const endsAt = toDate(req.body.endsAt, 'End time');
+  if (startsAt && endsAt && endsAt <= startsAt) throw ApiError.badRequest('End time must be after the start time');
+  if (!startsAt && endsAt && !enabled) throw ApiError.badRequest('Set a start time for the scheduled maintenance');
+  if (startsAt && endsAt && endsAt <= new Date() && !enabled) throw ApiError.badRequest('That maintenance window has already ended');
+
+  const maintenance = await saveMaintenance({ enabled, message: text, startsAt, endsAt });
+  await logActivity({ userId: req.user.id, action: 'UPDATE', entity: 'Setting', entityId: 'maintenance', metadata: { enabled, message: text, startsAt, endsAt } });
+  res.json({ success: true, data: { maintenance } });
 });

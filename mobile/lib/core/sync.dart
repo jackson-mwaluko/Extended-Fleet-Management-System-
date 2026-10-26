@@ -107,14 +107,15 @@ class SyncService extends ChangeNotifier {
             try {
               await api.upload(photo, path: photoUploadPath.replaceFirst(':id', '$id'));
             } on ApiException catch (e) {
-              if (!e.isNetwork) rethrow;
+              if (!e.isNetwork && !e.maintenance) rethrow;
               await _enqueue(method: 'UPLOAD', path: photoUploadPath.replaceFirst(':id', '$id'), body: const {}, label: '$label · photo', kind: kind, refId: refId, code: code, photo: photo, photoField: 'file', photoUploadPath: photoUploadPath.replaceFirst(':id', '$id'));
             }
           }
         }
         return SubmitResult.sent;
       } on ApiException catch (e) {
-        if (!e.isNetwork) rethrow;
+        // Offline or in maintenance: keep it on the phone and send it later.
+        if (!e.isNetwork && !e.maintenance) rethrow;
         if (uploadedKey != null) {
           body = live;
           photo = null;
@@ -204,7 +205,7 @@ class SyncService extends ChangeNotifier {
           try {
             await _replay(entry);
           } on ApiException catch (e) {
-            if (e.isNetwork) {
+            if (e.isNetwork || e.maintenance) {
               connectionLost = true;
               break;
             }

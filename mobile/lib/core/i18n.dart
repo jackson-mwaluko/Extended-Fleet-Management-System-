@@ -713,6 +713,18 @@ const _staffSw = <String, String>{
 
 /// Offline sync, issues, handovers and allocation copy.
 const _syncSw = <String, String>{
+  "We'll be back soon": 'Tutarudi hivi punde',
+  'FleetOps is under maintenance': 'FleetOps iko kwenye matengenezo',
+  'FleetOps is undergoing maintenance. Please check back shortly.':
+      'FleetOps iko kwenye matengenezo. Tafadhali jaribu tena baadaye kidogo.',
+  'Expected back by': 'Inatarajiwa kurudi kufikia',
+  'Check again': 'Angalia tena',
+  'Scheduled maintenance': 'Matengenezo yaliyopangwa',
+  'FleetOps will be unavailable during this time.': 'FleetOps haitapatikana kwa muda huu.',
+  'Maintenance mode is on. Only Super Admins can use FleetOps.':
+      'Hali ya matengenezo imewashwa. Ni Super Admin pekee wanaoweza kutumia FleetOps.',
+  'Anything already saved on your phone will be sent when FleetOps is back.':
+      'Chochote kilichohifadhiwa kwenye simu yako kitatumwa FleetOps ikirudi.',
   'Saved on phone — will send when online':
       'Imehifadhiwa kwenye simu — itatumwa ukipata mtandao',
   'Offline': 'Hakuna mtandao',
@@ -1547,6 +1559,8 @@ const _complianceSw = <String, String>{
   'Why is extra mileage needed? *': 'Kwa nini posho ya ziada inahitajika? *',
   // Compliance home: compliant vs not per register
   'not compliant': 'hazijakamilika',
+  'Search truck or driver': 'Tafuta lori au dereva',
+  'Search truck, driver or trailer': 'Tafuta lori, dereva au trela',
   'Compliance status mix': 'Mchanganyiko wa hali ya ufuataji',
   'blocked': 'zimezuiwa',
   // My training & invitations, Assurance, toolbox invites, truck allocation

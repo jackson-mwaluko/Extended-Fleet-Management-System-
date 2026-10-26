@@ -50,7 +50,7 @@ export async function moduleVisibilityForUser(userOrId) {
 
   const [fleetPermissions, enabled] = await Promise.all([
     fleetPermissionsForUser(user).catch(() => []),
-    getModuleVisibility(user.companyId || null).catch(() => ({ fleet:true, compliance:true, workshop:true, sheq:true, ict:true, hr:false, treasury:false, governance:true })),
+    getModuleVisibility(user.companyId || null).catch(() => ({ fleet:true, compliance:true, workshop:true, sheq:true, ict:true, hr:false, treasury:false, governance:true, finance:true, fx:true })),
   ]);
   const focus = functionalFocus(user);
   const focused = (key) => !focus || focus.has(key);
