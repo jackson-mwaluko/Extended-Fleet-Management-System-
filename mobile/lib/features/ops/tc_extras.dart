@@ -12,6 +12,7 @@ import '../../core/theme.dart';
 import '../../widgets/common.dart';
 import '../../widgets/contact_actions.dart';
 import '../../widgets/photo_field.dart';
+import '../../widgets/search_picker.dart';
 import '../../widgets/ui.dart';
 import 'ops_data.dart';
 import 'trips_screens.dart';
@@ -296,17 +297,17 @@ class _FineFormState extends ConsumerState<_FineForm> {
     final tr = ref.watch(trProvider);
     final rows = ref.watch(myFleetProvider).value?.list('rows') ?? const <Json>[];
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-      DropdownButtonFormField<String>(
-        initialValue: _vehicleId,
-        isExpanded: true,
-        decoration: InputDecoration(labelText: tr('Truck'), prefixIcon: const Icon(Iconsax.truck, size: 20)),
-        items: [
+      SearchPickerField<String>(
+        label: tr('Truck'),
+        icon: Iconsax.truck,
+        searchHint: tr('Search truck or driver'),
+        value: _vehicleId,
+        options: [
           for (final r in rows)
             if (r.obj('vehicle')?.str('id') != null)
-              DropdownMenuItem(
-                value: r.obj('vehicle')!.str('id'),
-                child: Text('${PlateChip.format(r.obj('vehicle')!.str('registrationNumber') ?? '—')}${r.obj('driver')?.str('displayName') != null ? ' · ${r.obj('driver')!.str('displayName')}' : ''}', overflow: TextOverflow.ellipsis),
-              ),
+              PickerOption(r.obj('vehicle')!.str('id')!, PlateChip.format(r.obj('vehicle')!.str('registrationNumber') ?? '—'),
+                  subtitle: r.obj('driver')?.str('displayName'),
+                  keywords: [r.obj('vehicle')!.str('registrationNumber'), PlateChip.format(r.obj('vehicle')!.str('registrationNumber') ?? ''), r.obj('driver')?.str('displayName'), r.obj('trailer')?.str('registrationNumber')].whereType<String>().join(' ')),
         ],
         onChanged: (v) => setState(() => _vehicleId = v),
       ),

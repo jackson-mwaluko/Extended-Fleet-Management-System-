@@ -8,6 +8,7 @@ import '../../core/json.dart';
 import '../../core/session.dart';
 import '../../core/theme.dart';
 import '../../widgets/common.dart';
+import '../../widgets/search_picker.dart';
 import '../../widgets/ui.dart';
 import 'compliance_data.dart';
 
@@ -68,11 +69,18 @@ class _DispatchCheckScreenState extends ConsumerState<DispatchCheckScreen> {
           return ListView(padding: const EdgeInsets.fromLTRB(16, 8, 16, 40), children: [
             Text(tr('Check a truck against the compliance rules for a route before you assign it.'), style: TextStyle(color: Theme.of(context).colorScheme.onSurfaceVariant)),
             const SizedBox(height: 14),
-            DropdownButtonFormField<String>(
-              initialValue: trucks.any((t) => t.str('id') == _vehicleId) ? _vehicleId : null,
-              isExpanded: true,
-              decoration: InputDecoration(labelText: tr('Truck'), prefixIcon: const Icon(Iconsax.truck, size: 20)),
-              items: [for (final t in trucks) DropdownMenuItem(value: t.str('id'), child: Text(PlateChip.format(t.str('registrationNumber') ?? '—')))],
+            SearchPickerField<String>(
+              label: tr('Truck'),
+              icon: Iconsax.truck,
+              searchHint: tr('Search truck or driver'),
+              value: trucks.any((t) => t.str('id') == _vehicleId) ? _vehicleId : null,
+              options: [
+                for (final t in trucks)
+                  if (t.str('id') != null)
+                    PickerOption(t.str('id')!, PlateChip.format(t.str('registrationNumber') ?? '—'),
+                        subtitle: t.obj('driver')?.str('displayName') ?? t.obj('driver')?.str('name'),
+                        keywords: [t.str('registrationNumber'), PlateChip.format(t.str('registrationNumber') ?? ''), t.obj('driver')?.str('displayName'), t.obj('driver')?.str('name')].whereType<String>().join(' ')),
+              ],
               onChanged: (v) => setState(() {
                 _vehicleId = v;
                 _result = null;

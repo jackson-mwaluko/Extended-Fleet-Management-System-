@@ -57,8 +57,12 @@ IconData _reasonIcon(String? key) => switch (key) {
 /// Hero + tiles + "why not ready" + "on trip by stage" + ready list.
 /// Drop it into any home list; it hides itself when the user has no access.
 class FleetStatusBoard extends ConsumerWidget {
-  const FleetStatusBoard({super.key, this.showCompanies = true});
+  const FleetStatusBoard({super.key, this.showCompanies = true, this.compact = false});
   final bool showCompanies;
+
+  /// One summary card (headline + mix bar) for screens that already list the
+  /// trucks, e.g. the managers' Fleet tab — the full board lives on the home.
+  final bool compact;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -66,6 +70,7 @@ class FleetStatusBoard extends ConsumerWidget {
     final data = status.value;
     if (data == null) {
       if (!status.isLoading) return const SizedBox.shrink();
+      if (compact) return const SizedBox.shrink();
       // Plain blocks, not SkeletonList: that is a ListView and the board sits inside the home list.
       final shade = Theme.of(context).colorScheme.onSurface.withValues(alpha: .06);
       return Padding(
@@ -76,6 +81,7 @@ class FleetStatusBoard extends ConsumerWidget {
         ]),
       );
     }
+    if (compact) return _CompactBoard(data: data);
     return _Board(data: data, showCompanies: showCompanies);
   }
 }
@@ -221,6 +227,32 @@ class _Board extends ConsumerWidget {
           ),
       ],
     ]);
+  }
+}
+
+class _CompactBoard extends ConsumerWidget {
+  const _CompactBoard({required this.data});
+  final Json data;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final tr = ref.watch(trProvider);
+    final t = data.obj('totals') ?? const {};
+    final lists = data.obj('lists') ?? const {};
+    void list(String title, String key, String kind) => Navigator.of(context).push(MaterialPageRoute(
+        builder: (_) => FleetTruckListScreen(title: title, rows: lists.list(key), kind: kind)));
+    return Padding(
+      padding: const EdgeInsets.only(top: 10),
+      child: MixBar(
+        title: '${fmtNum(t.number('ready'), decimals: 0)} ${tr('ready')} · ${fmtNum(t.number('onTrip'), decimals: 0)} ${tr('on trip')} · ${fmtNum(t.number('notReady'), decimals: 0)} ${tr('not ready')}',
+        trailing: '${fmtNum(t.number('readyPercent'), decimals: 0)}% ${tr('ready')}',
+        parts: [
+          MixPart(tr('On trip'), t.number('onTrip') ?? 0, Accents.blue, onTap: () => list(tr('On a trip'), 'onTrip', 'onTrip')),
+          MixPart(tr('Ready'), t.number('ready') ?? 0, Accents.green, onTap: () => list(tr('Ready for a new trip'), 'ready', 'ready')),
+          MixPart(tr('Not ready'), t.number('notReady') ?? 0, Accents.amber, onTap: () => list(tr('Not ready'), 'notReady', 'notReady')),
+        ],
+      ).animateIn(0),
+    );
   }
 }
 

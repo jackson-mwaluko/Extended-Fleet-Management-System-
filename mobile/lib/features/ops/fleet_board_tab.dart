@@ -167,8 +167,8 @@ class _FleetBoardTabState extends ConsumerState<FleetBoardTab> {
               ),
             ] else ...[
               search,
-              // Managers' Fleet tab: the same board as the dashboards, above the truck list.
-              const FleetStatusBoard(),
+              // Managers' Fleet tab: one summary line; the full board is on their home.
+              const FleetStatusBoard(compact: true),
             ],
             SectionHeader(tr('Trucks'), count: visible.length),
             FilterPills<_BoardFilter>(

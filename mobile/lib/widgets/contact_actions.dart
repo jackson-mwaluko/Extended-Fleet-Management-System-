@@ -6,6 +6,7 @@ import 'package:iconsax_flutter/iconsax_flutter.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../core/i18n.dart';
+import '../core/theme.dart';
 import 'common.dart';
 
 /// Normal SIM call through the phone's dialer.
@@ -80,7 +81,13 @@ class ContactButtons extends ConsumerWidget {
     return Row(mainAxisSize: MainAxisSize.min, children: [
       if (onMessage != null) IconButton.filledTonal(tooltip: tr('Message'), onPressed: onMessage, icon: const Icon(Iconsax.message, size: 20)),
       if (phone != null) ...[
-        IconButton.filled(tooltip: tr('Call'), onPressed: () => callNumber(phone), icon: const Icon(Iconsax.call, size: 20)),
+        // Fixed green: the theme primary is near-black in light mode and hid the icon.
+        IconButton.filled(
+          tooltip: tr('Call'),
+          onPressed: () => callNumber(phone),
+          style: IconButton.styleFrom(backgroundColor: Accents.green, foregroundColor: Colors.white),
+          icon: const Icon(Iconsax.call, size: 20),
+        ),
         IconButton(tooltip: tr('Save to contacts'), onPressed: () => saveToContacts(context, tr, name: name, phone: phone, role: role), icon: const Icon(Iconsax.user_add, size: 20)),
       ],
     ]);

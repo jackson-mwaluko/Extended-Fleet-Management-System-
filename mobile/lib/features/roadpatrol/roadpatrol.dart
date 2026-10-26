@@ -333,7 +333,7 @@ class PatrolTruckScreen extends ConsumerWidget {
                 icon: Iconsax.user,
                 title: driver.str('name') ?? '',
                 subtitle: [driver.str('licenceNumber'), if (driver.date('licenceExpiry') != null) '${tr('Licence')} ${fmtDateTime(driver.date('licenceExpiry'), lang: tr.lang).split(',').first}'].whereType<String>().join(' · '),
-                trailing: IconButton.filled(onPressed: () => _call(driver.str('phone')), icon: const Icon(Iconsax.call, size: 20)),
+                trailing: IconButton.filled(onPressed: () => _call(driver.str('phone')), style: IconButton.styleFrom(backgroundColor: Accents.green, foregroundColor: Colors.white), icon: const Icon(Iconsax.call, size: 20)),
               ).animateIn(i++),
             ],
             if (d.obj('coordinator') != null) ...[

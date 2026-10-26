@@ -8,6 +8,7 @@ import '../../core/json.dart';
 import '../../core/session.dart';
 import '../../core/theme.dart';
 import '../../widgets/common.dart';
+import '../../widgets/search_picker.dart';
 import '../../widgets/ui.dart';
 import 'ops_data.dart';
 
@@ -60,13 +61,18 @@ class _LogbookScreenState extends ConsumerState<LogbookScreen> {
           final variance = s.number('fuelVariance');
           var i = 0;
           return ListView(padding: const EdgeInsets.fromLTRB(16, 4, 16, 40), children: [
-            DropdownButtonFormField<String>(
-              initialValue: _vehicleId,
-              isExpanded: true,
-              decoration: InputDecoration(labelText: tr('Truck'), prefixIcon: const Icon(Iconsax.truck, size: 20)),
-              items: [
-                DropdownMenuItem(value: '', child: Text(tr('All trucks'))),
-                for (final t in trucks) DropdownMenuItem(value: t.str('id') ?? '', child: Text(PlateChip.format(t.str('registrationNumber') ?? '—'))),
+            SearchPickerField<String>(
+              label: tr('Truck'),
+              icon: Iconsax.truck,
+              searchHint: tr('Search truck or driver'),
+              noneLabel: tr('All trucks'),
+              value: _vehicleId.isEmpty ? null : _vehicleId,
+              options: [
+                for (final t in trucks)
+                  if (t.str('id') != null)
+                    PickerOption(t.str('id')!, PlateChip.format(t.str('registrationNumber') ?? '—'),
+                        subtitle: t.obj('driver')?.str('displayName') ?? t.obj('driver')?.str('name'),
+                        keywords: [t.str('registrationNumber'), PlateChip.format(t.str('registrationNumber') ?? ''), t.obj('driver')?.str('displayName'), t.obj('driver')?.str('name')].whereType<String>().join(' ')),
               ],
               onChanged: (v) => setState(() => _vehicleId = v ?? ''),
             ),

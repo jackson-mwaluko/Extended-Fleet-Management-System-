@@ -12,6 +12,7 @@ import '../../core/session.dart';
 import '../../core/theme.dart';
 import '../../widgets/common.dart';
 import '../../widgets/contact_actions.dart';
+import '../../widgets/search_picker.dart';
 import '../../widgets/ui.dart';
 import '../common/sync_status.dart';
 import '../compliance/compliance_data.dart';
@@ -811,27 +812,20 @@ class _NewTripScreenState extends ConsumerState<NewTripScreen> {
           return ListView(
             padding: const EdgeInsets.fromLTRB(16, 8, 16, 40),
             children: [
-              DropdownButtonFormField<String>(
-                initialValue: truck == null ? null : _vehicleId,
-                isExpanded: true,
-                decoration: InputDecoration(
-                  labelText: tr('Truck'),
-                  prefixIcon: const Icon(Iconsax.truck, size: 20),
-                ),
-                items: [
+              SearchPickerField<String>(
+                label: tr('Truck'),
+                icon: Iconsax.truck,
+                searchHint: tr('Search truck, driver or trailer'),
+                value: truck == null ? null : _vehicleId,
+                options: [
                   for (final o in options)
-                    DropdownMenuItem(
-                      value: o.str('id'),
-                      child: Text(
+                    if (o.str('id') != null)
+                      PickerOption(
+                        o.str('id')!,
                         '${PlateChip.format(o.str('registrationNumber') ?? '—')}${o.flag('ready') ? '' : ' · ${tr('not ready')}'}',
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          color: o.flag('ready')
-                              ? null
-                              : Theme.of(context).colorScheme.error,
-                        ),
+                        subtitle: [o.obj('driver')?.str('name') ?? o.obj('driver')?.str('displayName'), o.obj('trailer')?.str('registrationNumber')].whereType<String>().join(' · '),
+                        keywords: [o.str('registrationNumber'), PlateChip.format(o.str('registrationNumber') ?? ''), o.obj('driver')?.str('name'), o.obj('driver')?.str('displayName'), o.obj('trailer')?.str('registrationNumber')].whereType<String>().join(' '),
                       ),
-                    ),
                 ],
                 onChanged: (v) {
                   setState(() {
