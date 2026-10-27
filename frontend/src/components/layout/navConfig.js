@@ -274,27 +274,26 @@ export const NAV = [
   ]},
 
 
+  // Every Compliance page is listed here in the sidebar (no in-page tabs).
   { group: 'Compliance', icon: VerifiedUserIcon, defaultOpen: false, children: [
     { section: 'Compliance Command', items: [
-      { label: 'Fleet Compliance Dashboard', path: '/compliance', icon: InsightsIcon, fleetPerm: 'fleet.compliance.view', exact: true, moduleDashboard: true, focusedDashboard: true, inside: [
-        { label: 'Compliance Action Desk', path: '/compliance/actions', icon: PlaylistAddCheckIcon, fleetPerm: 'fleet.compliance.view' },
-        { label: 'Dispatch Readiness', path: '/compliance/dispatch', icon: RouteIcon, fleetPerm: 'fleet.compliance.view' },
-        { label: 'Insurance Review', path: '/compliance/insurance-review', icon: PlaylistAddCheckIcon, fleetAnyPerm: ['fleet.compliance.insurance.review', 'fleet.compliance.insurance.decide'] },
-      ]},
+      { label: 'Fleet Compliance Dashboard', path: '/compliance', icon: InsightsIcon, fleetPerm: 'fleet.compliance.view', exact: true, moduleDashboard: true, focusedDashboard: true },
+      { label: 'Compliance Action Desk', path: '/compliance/actions', icon: PlaylistAddCheckIcon, fleetPerm: 'fleet.compliance.view' },
+      { label: 'Dispatch Readiness', path: '/compliance/dispatch', icon: RouteIcon, fleetPerm: 'fleet.compliance.view' },
+      { label: 'Insurance Review', path: '/compliance/insurance-review', icon: FactCheckIcon, fleetAnyPerm: ['fleet.compliance.insurance.review', 'fleet.compliance.insurance.decide'] },
     ]},
     { section: 'Compliance Registers', items: [
-      { label: 'Truck Compliance', path: '/compliance/trucks', icon: DirectionsBusIcon, fleetPerm: 'fleet.compliance.view', inside: [
-        { label: 'All Asset Compliance', path: '/compliance/overview', icon: InsightsIcon, fleetPerm: 'fleet.compliance.view' },
-        { label: 'Trailer Compliance', path: '/compliance/trailers', icon: RvHookupIcon, fleetPerm: 'fleet.compliance.view' },
-        { label: 'Driver Compliance', path: '/compliance/drivers', icon: BadgeIcon, fleetPerm: 'fleet.compliance.view' },
-        { label: 'Document Register', path: '/compliance/documents', icon: ReceiptLongIcon, fleetPerm: 'fleet.compliance.view' },
-        { label: 'Bulk Import', path: '/compliance/import', icon: DriveFolderUploadIcon, fleetPerm: 'fleet.compliance.manage' },
-      ]},
+      { label: 'Truck Compliance', path: '/compliance/trucks', icon: DirectionsBusIcon, fleetPerm: 'fleet.compliance.view' },
+      { label: 'Trailer Compliance', path: '/compliance/trailers', icon: RvHookupIcon, fleetPerm: 'fleet.compliance.view' },
+      { label: 'Driver Compliance', path: '/compliance/drivers', icon: BadgeIcon, fleetPerm: 'fleet.compliance.view' },
+      { label: 'All Asset Compliance', path: '/compliance/overview', icon: LayersIcon, fleetPerm: 'fleet.compliance.view' },
+      { label: 'Document Register', path: '/compliance/documents', icon: ReceiptLongIcon, fleetPerm: 'fleet.compliance.view' },
+      { label: 'Bulk Import', path: '/compliance/import', icon: DriveFolderUploadIcon, fleetPerm: 'fleet.compliance.manage' },
     ]},
     { section: 'Compliance Configuration', items: [
-      { label: 'Compliance Types', path: '/compliance/types', icon: CategoryIcon, fleetPerm: 'fleet.compliance.manage', inside: [
-        { label: 'Policy & Requirements', path: '/compliance/policy', icon: TuneIcon, fleetPerm: 'fleet.compliance.manage' },
-      ]},
+      // Each type's "Required for trips" setting (Local / Transit / both) lives here.
+      { label: 'Compliance Types', path: '/compliance/types', icon: CategoryIcon, fleetPerm: 'fleet.compliance.manage' },
+      { label: 'Policy & Requirements', path: '/compliance/policy', icon: TuneIcon, fleetPerm: 'fleet.compliance.manage' },
     ]},
   ]},
 

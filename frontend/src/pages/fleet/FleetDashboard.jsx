@@ -13,7 +13,7 @@ import { useApiData } from '../../api/useApiData.js';
 import { useDelayedLoading } from '../../components/common/pageLoad.jsx';
 import { Deck, Glass, Hero, SignalButton, Stat, StatusPill } from '../../components/dashboard/commandUi.jsx';
 import { prefetchRoute } from '../../utils/prefetchRoute.js';
-import { useFleetStatus } from '../../components/dashboard/FleetStatusBoard.jsx';
+import { TripTypeToggle, TruckListDialog, TrucksAndDriversPanel, operationView, useFleetStatus, useReadinessTripType } from '../../components/dashboard/FleetStatusBoard.jsx';
 
 const COLORS = ['#6366f1', '#34d399', '#fbbf24', '#fb7185', '#a78bfa', '#22d3ee'];
 
@@ -24,6 +24,8 @@ export default function FleetDashboard() {
   // vehicle/driver status fields are not kept up to date by trips.
   const fleet = useFleetStatus();
   const [tcCapacity, setTcCapacity] = useState([]);
+  const [tripType, chooseTripType] = useReadinessTripType();
+  const [truckList, setTruckList] = useState(null);
   const showSkeleton = useDelayedLoading((loading && !data) || (fleet.loading && !fleet.data));
 
   useEffect(() => {
@@ -34,13 +36,18 @@ export default function FleetDashboard() {
 
   const go = (path) => () => navigate(path);
 
-  const fs = fleet.data?.totals || {};
+  // Ready / not ready depend on the trip type: documents can be Local-only, Transit-only or both.
+  const view = operationView(fleet.data, tripType);
+  const fs = view.totals;
+  const tripWord = tripType === 'TRANSIT' ? 'transit' : 'local';
   const assets = fleet.data?.assets || {};
-  const onTripRows = fleet.data?.lists?.onTrip || [];
+  const onTripRows = view.lists.onTrip || [];
   const t = data?.trips || {};
   const a = data?.alerts || {};
   const driversOnTrip = new Set(onTripRows.map((r) => r.driver?.id).filter(Boolean)).size;
-  const reasons = (fleet.data?.reasons || []).filter((r) => r.primary > 0).sort((x, y) => y.primary - x.primary);
+  const readyRows = view.lists.ready || [];
+  const blockedWithDriver = (view.lists.notReady || []).filter((r) => r.driver?.id);
+  const reasons = view.reasons.filter((r) => r.primary > 0).sort((x, y) => y.primary - x.primary);
   // On trip + ready + one slice per main "not ready" reason; adds up to the fleet.
   const fleetMix = [
     { name: 'On trip', value: Number(fs.onTrip || 0) },
@@ -78,12 +85,22 @@ export default function FleetDashboard() {
         </Box>
       ) : (
         <>
+          {view.opData && (
+            <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.25} alignItems={{ sm: 'center' }} justifyContent="space-between" sx={{ mb: 1.5 }}>
+              <Typography sx={{ fontSize: 12.5, color: 'text.secondary' }}>
+                Readiness for <b>{tripWord} trips</b> — only compliance documents set for {tripWord} trips count.
+              </Typography>
+              <TripTypeToggle value={tripType} onChange={chooseTripType} />
+            </Stack>
+          )}
           <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr 1fr', lg: 'repeat(4, minmax(0, 1fr))' }, gap: 1.75, mb: 2 }}>
-            <Stat icon={LocalShippingIcon} tone="info" label="Total trucks" value={fs.fleet ?? 0} onClick={go('/fleet/vehicles')} detail={<Hint>{fs.ready ?? 0} ready · {fs.notReady ?? 0} not ready</Hint>} />
+            <Stat icon={LocalShippingIcon} tone="info" label="Total trucks" value={fs.fleet ?? 0} onClick={go('/fleet/vehicles')} detail={<Hint>{fs.ready ?? 0} ready · {fs.notReady ?? 0} not ready{view.opData ? ` (${tripWord})` : ''}</Hint>} />
             <Stat icon={RouteIcon} tone="info" label="Open trips" value={fs.openTrips ?? 0} onClick={go('/fleet/trips')} detail={<Hint tone={fs.trucksWithSeveralTrips ? 'error' : undefined}>on {fs.onTrip ?? 0} trucks{fs.trucksWithSeveralTrips ? ` · ${fs.trucksWithSeveralTrips} trucks have 2+` : ''}</Hint>} />
-            <Stat icon={PersonIcon} tone="info" label="Drivers on trip" value={driversOnTrip} onClick={go('/fleet/drivers')} detail={<Hint>{Math.max(0, Number(assets.assignedDrivers || 0) - driversOnTrip)} on parked trucks</Hint>} />
+            <Stat icon={PersonIcon} tone="info" label="Drivers driving" value={driversOnTrip} onClick={go('/fleet/drivers')} detail={<Hint>{readyRows.length} ready to go · {blockedWithDriver.length} waiting on blocked trucks</Hint>} />
             <Stat icon={TaskAltIcon} tone={Number(t.delayed || 0) ? 'warning' : 'info'} label="Completed trips" value={t.completed ?? 0} onClick={go('/fleet/trips')} detail={<Hint tone={Number(t.delayed || 0) ? 'warning' : undefined}>{t.delayed ?? 0} delayed</Hint>} />
           </Box>
+
+          <TrucksAndDriversPanel data={fleet.data} tripType={tripType} onShow={setTruckList} onDriversWithoutTruck={() => navigate('/fleet/drivers')} />
 
           <Glass sx={{ p: { xs: 2, md: 2.4 }, mb: 2 }}>
             <Stack direction={{ xs: 'column', sm: 'row' }} justifyContent="space-between" alignItems={{ sm: 'center' }} spacing={1} sx={{ mb: 2 }}>
@@ -92,7 +109,7 @@ export default function FleetDashboard() {
             </Stack>
             <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', sm: '1fr 1fr', lg: 'repeat(4, minmax(0, 1fr))' }, gap: 1.5 }}>
               <HealthMeter label="Fleet utilization" value={utilizationPct} detail={`${fs.onTrip || 0} trucks on a trip`} tone={!totalFleet ? 'info' : utilizationPct >= 85 ? 'warning' : 'primary'} />
-              <HealthMeter label="Ready for allocation" value={availabilityPct} detail={`${fs.ready || 0} trucks free with driver, trailer & documents`} tone={!totalFleet ? 'info' : availabilityPct < 20 ? 'warning' : 'success'} />
+              <HealthMeter label={view.opData ? `Ready for ${tripWord} trips` : 'Ready for allocation'} value={availabilityPct} detail={`${fs.ready || 0} trucks free with driver, trailer & documents`} tone={!totalFleet ? 'info' : availabilityPct < 20 ? 'warning' : 'success'} />
               <HealthMeter label="Trip delay rate" value={delayedPct} detail={`${t.delayed || 0} delayed`} tone={!Number(t.active || 0) ? 'info' : delayedPct >= 20 ? 'error' : delayedPct ? 'warning' : 'success'} />
               <Box sx={{ p: 1.6, borderRadius: '16px', bgcolor: (th) => alpha(th.palette.text.primary, 0.035), height: '100%' }}>
                 <Typography sx={{ fontSize: 12, color: 'text.secondary' }}>Trucks without permanent TC</Typography>
@@ -205,6 +222,7 @@ export default function FleetDashboard() {
           </Glass>
         </>
       )}
+      <TruckListDialog view={truckList} onClose={() => setTruckList(null)} onOpen={(row) => navigate(`/fleet/vehicles/${row.id}`)} />
     </Deck>
   );
 }

@@ -10,6 +10,7 @@ import DownloadIcon from '@mui/icons-material/DownloadOutlined';
 import VisibilityIcon from '@mui/icons-material/VisibilityOutlined';
 import RefreshIcon from '@mui/icons-material/RefreshOutlined';
 import DescriptionIcon from '@mui/icons-material/DescriptionOutlined';
+import ArrowForwardIcon from '@mui/icons-material/ArrowForward';
 import LocalShippingIcon from '@mui/icons-material/LocalShippingOutlined';
 import FactCheckIcon from '@mui/icons-material/FactCheckOutlined';
 import SettingsIcon from '@mui/icons-material/SettingsOutlined';
@@ -44,8 +45,20 @@ import { useToast } from '../../context/ToastContext.jsx';
 import { useFleetPermissions } from '../../utils/fleetPermissions.js';
 import { blobErrorMessage, downloadBlob } from '../../utils/downloadBlob.js';
 import { pretty } from './_shared.js';
-import { Deck, Eyebrow, Glass, Hero, MixBar, Ring, Stat, StatusPill } from '../../components/dashboard/commandUi.jsx';
+import { Deck, Eyebrow, Glass, Hero, Ring, Stat, StatusPill } from '../../components/dashboard/commandUi.jsx';
 import { pageSx } from './_ui.jsx';
+
+// Which trip types a compliance document is checked for. Local / Transit /
+// Both cover almost every case; the rest stay so existing settings still show.
+const SCOPE_OPTIONS = [
+  ['ALL', 'Local + Transit (both)'],
+  ['LOCAL', 'Local trips only'],
+  ['TRANSIT', 'Transit trips only'],
+  ['CROSS_BORDER,TRANSIT', 'Cross-border + Transit'],
+  ['CROSS_BORDER', 'Cross-border only'],
+  ['CUSTOMS_CONTROL', 'Customs control only'],
+];
+const scopeLabel = (value) => (SCOPE_OPTIONS.find(([v]) => v === (value || 'ALL'))?.[1] || pretty(value));
 
 const VIEW_META = {
   dashboard: ['Fleet Compliance Dashboard', 'Live readiness, expiry risk, verification and dispatch exposure across trucks, trailers and drivers.'],
@@ -379,7 +392,7 @@ function ComplianceTypeCard({ row, policy, onEdit, onDeactivate, onReactivate })
         <Stack direction="row" spacing={0.45} flexWrap="wrap" useFlexGap sx={{ mt: 'auto' }}>
           <Chip size="small" variant="outlined" label={row.blocksTripByDefault ? 'Trip block' : 'Advisory'} sx={{ height: 20, fontSize: 10, fontWeight: 700, borderColor: detailBorderGrey }} />
           <Chip size="small" variant="outlined" label={`${minDays}d min`} sx={{ height: 20, fontSize: 10, fontWeight: 700, borderColor: detailBorderGrey }} />
-          <Chip size="small" variant="outlined" label={pretty(row.operationScopes || 'ALL')} sx={{ height: 20, fontSize: 10, fontWeight: 700, borderColor: detailBorderGrey }} />
+          <Chip size="small" variant="outlined" label={scopeLabel(row.operationScopes)} sx={{ height: 20, fontSize: 10, fontWeight: 700, borderColor: detailBorderGrey }} />
         </Stack>
         <Stack direction="row" spacing={0.65}>
           <Button size="small" variant="outlined" onClick={onEdit} sx={{ flex: 1, borderRadius: 999, textTransform: 'none', fontWeight: 700 }}>Edit</Button>
@@ -408,7 +421,7 @@ function PolicyRequirementsTable({ ownerType, requirements, setRequirements }) {
             <TableRow sx={registerHeadSx}>
               <TableCell sx={{ minWidth: 118 }}>Type</TableCell>
               <TableCell sx={{ minWidth: 130 }}>Label</TableCell>
-              <TableCell sx={{ minWidth: 128 }}>Operation</TableCell>
+              <TableCell sx={{ minWidth: 170 }}>Required for trips</TableCell>
               <TableCell sx={{ width: 78 }}>Min</TableCell>
               <TableCell sx={{ width: 108 }}>Alerts</TableCell>
               <TableCell sx={{ width: 86 }} align="center">Required</TableCell>
@@ -428,12 +441,7 @@ function PolicyRequirementsTable({ ownerType, requirements, setRequirements }) {
                 </TableCell>
                 <TableCell>
                   <TextField select fullWidth size="small" variant="outlined" value={r.operationScopes || 'ALL'} onChange={(e) => patch(r.id, { operationScopes: e.target.value })} sx={cellFieldSx}>
-                    <MenuItem value="ALL">All</MenuItem>
-                    <MenuItem value="LOCAL">Local</MenuItem>
-                    <MenuItem value="CROSS_BORDER">Cross-border</MenuItem>
-                    <MenuItem value="TRANSIT">Transit</MenuItem>
-                    <MenuItem value="CUSTOMS_CONTROL">Customs</MenuItem>
-                    <MenuItem value="CROSS_BORDER,TRANSIT">CB + Transit</MenuItem>
+                    {SCOPE_OPTIONS.map(([value, label]) => <MenuItem key={value} value={value}>{label}</MenuItem>)}
                   </TextField>
                 </TableCell>
                 <TableCell>
@@ -589,24 +597,6 @@ function ComplianceHint({ children }) {
   return <Typography sx={{ fontSize: 12, color: 'text.secondary' }} noWrap>{children}</Typography>;
 }
 
-// "412 compliant · 183 not" with a thin green/red bar, for the Trucks/Trailers/Drivers tiles.
-function OwnerSplit({ split }) {
-  const { total = 0, compliant = 0, notCompliant = 0, blocked = 0 } = split || {};
-  const pct = total ? (compliant / total) * 100 : 0;
-  return (
-    <Box>
-      <Typography sx={{ fontSize: 12, color: 'text.secondary' }} noWrap>
-        <Box component="b" sx={{ color: 'success.main' }}>{compliant}</Box> compliant · <Box component="b" sx={{ color: notCompliant ? 'error.main' : 'text.secondary' }}>{notCompliant}</Box> not
-        {blocked ? ` · ${blocked} blocked` : ''}
-      </Typography>
-      <Box sx={{ mt: 0.7, height: 6, borderRadius: 99, overflow: 'hidden', display: 'flex', bgcolor: (t) => alpha(t.palette.text.primary, 0.08) }}>
-        <Box sx={{ width: `${pct}%`, bgcolor: 'success.main', transition: 'width .8s ease' }} />
-        <Box sx={{ width: `${total ? 100 - pct : 0}%`, bgcolor: 'error.main', opacity: 0.75, transition: 'width .8s ease' }} />
-      </Box>
-    </Box>
-  );
-}
-
 // Older servers have no summary.byOwner; count from the register rows instead.
 function ownerSplit(summaryRow, rows) {
   if (summaryRow) return summaryRow;
@@ -632,11 +622,72 @@ function ReadinessCard({ row }) {
   </Paper>;
 }
 
+const pctTone = (pct) => (pct >= 90 ? 'success' : pct >= 60 ? 'warning' : 'error');
+
+function ReadyBar({ label, ready, total, percent }) {
+  return (
+    <Box>
+      <Stack direction="row" justifyContent="space-between" alignItems="baseline" spacing={1}>
+        <Typography sx={{ fontSize: 12.5, fontWeight: 650 }}>{label}</Typography>
+        <Typography sx={{ fontSize: 12.5, color: 'text.secondary', fontVariantNumeric: 'tabular-nums' }}>
+          <Box component="span" sx={{ fontWeight: 750, color: 'text.primary' }}>{percent}%</Box> · {ready.toLocaleString()}/{total.toLocaleString()}
+        </Typography>
+      </Stack>
+      <LinearProgress variant="determinate" value={percent} color={pctTone(percent)}
+        sx={{ mt: 0.6, height: 8, borderRadius: 99, bgcolor: (t) => alpha(t.palette.text.primary, 0.07), '& .MuiLinearProgress-bar': { borderRadius: 99 } }} />
+    </Box>
+  );
+}
+
+function RegisterCard({ title, unit, icon: Icon, split, readiness, featured = false, onOpen }) {
+  const local = readiness.LOCAL, transit = readiness.TRANSIT;
+  const compliantPct = split.total ? Math.round((split.compliant / split.total) * 100) : 100;
+  const transitOnly = Math.max(0, transit.held - local.held);
+  return (
+    <Glass sx={{
+      p: { xs: 2, md: 2.25 }, display: 'flex', flexDirection: 'column', gap: 1.75,
+      ...(featured && { background: (t) => `linear-gradient(140deg, ${alpha(t.palette.primary.main, 0.09)}, ${alpha(t.palette.primary.main, 0.015)} 60%)` }),
+    }}>
+      <Stack direction="row" alignItems="center" spacing={1.25}>
+        <Box sx={{ width: 40, height: 40, borderRadius: '13px', display: 'grid', placeItems: 'center', bgcolor: (t) => alpha(t.palette.primary.main, 0.12), color: 'primary.main' }}>
+          <Icon fontSize="small" />
+        </Box>
+        <Box sx={{ flex: 1, minWidth: 0 }}>
+          <Typography sx={{ fontSize: 17, fontWeight: 750, letterSpacing: '-0.02em' }}>{title}</Typography>
+          <Typography sx={{ fontSize: 12, color: 'text.secondary' }}>{split.total.toLocaleString()} {unit} in service</Typography>
+        </Box>
+      </Stack>
+
+      <Stack direction="row" spacing={2} alignItems="center">
+        <Ring value={local.percent} size={featured ? 104 : 88} caption="local" />
+        <Box sx={{ minWidth: 0 }}>
+          <Typography sx={{ fontSize: 11, fontWeight: 700, letterSpacing: '0.08em', textTransform: 'uppercase', color: 'text.secondary' }}>Ready for local trips</Typography>
+          <Typography sx={{ fontSize: featured ? 30 : 26, fontWeight: 750, letterSpacing: '-0.04em', lineHeight: 1.1, fontVariantNumeric: 'tabular-nums' }}>
+            {local.ready.toLocaleString()}<Box component="span" sx={{ fontSize: 15, color: 'text.secondary', fontWeight: 600 }}> / {local.total.toLocaleString()}</Box>
+          </Typography>
+          <Typography sx={{ mt: 0.25, fontSize: 12.5, color: local.held ? 'error.main' : 'success.main', fontWeight: 650 }}>
+            {local.held ? `${local.held.toLocaleString()} blocked` : 'None blocked'}
+            {transitOnly ? <Box component="span" sx={{ color: 'warning.main' }}> · {transitOnly.toLocaleString()} more for transit</Box> : null}
+          </Typography>
+        </Box>
+      </Stack>
+
+      <Stack spacing={1.1}>
+        <ReadyBar label="Ready for transit trips" {...transit} />
+        <ReadyBar label="All documents complete" ready={split.compliant} total={split.total} percent={compliantPct} />
+      </Stack>
+
+      <Button size="small" onClick={onOpen} endIcon={<ArrowForwardIcon fontSize="small" />} sx={{ alignSelf: 'flex-start', mt: 'auto', textTransform: 'none', fontWeight: 700, borderRadius: 999, px: 1.5 }}>
+        Open {title.toLowerCase()} register
+      </Button>
+    </Glass>
+  );
+}
+
 function ComplianceBoard({ dashboard, types, gateEvents, loading, onRefresh, onOpen, onNavigate }) {
   const theme = useTheme();
   const summary = dashboard?.summary || {};
   const expiredMissing = (summary.overdueDocuments || 0) + (summary.missingDocuments || 0);
-  const owners = (summary.trucks || 0) + (summary.trailers || 0) + (summary.drivers || 0);
   const calm = Boolean(dashboard) && !dashboard.needsCompany && !summary.renewalHold30 && !expiredMissing && !summary.unverifiedDocuments;
   const minDays = dashboard?.policy?.minimumValidityDays ?? 30;
   const verificationRequired = Boolean(dashboard?.policy?.requireVerifiedDocuments);
@@ -664,18 +715,15 @@ function ComplianceBoard({ dashboard, types, gateEvents, loading, onRefresh, onO
     trailers: ownerSplit(summary.byOwner?.trailers, dashboard?.trailers),
     drivers: ownerSplit(summary.byOwner?.drivers, dashboard?.drivers),
   };
-  const splitTone = (x) => (!x.total ? 'info' : x.notCompliant ? 'warning' : 'success');
-  const allCompliant = split.trucks.compliant + split.trailers.compliant + split.drivers.compliant;
-  const blockedTotal = split.trucks.blocked + split.trailers.blocked + split.drivers.blocked;
-  const worst = [['Trucks', split.trucks], ['Trailers', split.trailers], ['Drivers', split.drivers]]
-    .map(([label, x]) => ({ label, notCompliant: x.notCompliant }))
-    .filter((x) => x.notCompliant > 0)
-    .sort((x, y) => y.notCompliant - x.notCompliant)[0];
+  // Ready = no trip-blocking document problem for that trip type (a trailer
+  // missing only C28 is still ready for local trips).
+  const registerReadiness = (owner) => Object.fromEntries(['LOCAL', 'TRANSIT'].map((operation) => {
+    const x = (dashboard?.operationReadiness || []).find((r) => r.operation === operation)?.[owner] || {};
+    const total = x.total || 0, ready = x.ready || 0;
+    return [operation, { ready, total, held: total - ready, percent: total ? Math.round((ready / total) * 100) : 100 }];
+  }));
   const tiles = dashboard ? [
-    ['Trucks', summary.trucks ?? 0, splitTone(split.trucks), LocalShippingIcon, 'trucks', <OwnerSplit split={split.trucks} />],
-    ['Trailers', summary.trailers ?? 0, splitTone(split.trailers), RvHookupIcon, 'trailers', <OwnerSplit split={split.trailers} />],
-    ['Drivers', summary.drivers ?? 0, splitTone(split.drivers), PersonIcon, 'drivers', <OwnerSplit split={split.drivers} />],
-    ['Compliant', `${summary.compliantPercent ?? 0}%`, !owners ? 'info' : Number(summary.compliantPercent) >= 100 ? 'success' : 'warning', VerifiedIcon, 'documents', owners ? `${allCompliant} of ${owners} fully compliant` : 'No owners yet'],
+    // Trucks / trailers / drivers have their own cards above; these are the action queues.
     ['≤30d holds', summary.renewalHold30 ?? 0, liveTone(summary.renewalHold30, 'warning'), FactCheckIcon, 'actions', 'Renewal window'],
     ['Unverified', summary.unverifiedDocuments ?? 0, liveTone(summary.unverifiedDocuments, 'warning'), DescriptionIcon, 'documents', 'Awaiting check'],
     ['Expired / missing', expiredMissing, liveTone(expiredMissing, 'error'), CancelIcon, 'actions', 'Needs action'],
@@ -715,57 +763,22 @@ function ComplianceBoard({ dashboard, types, gateEvents, loading, onRefresh, onO
         </Box>
       ) : (
         <Stack spacing={2}>
-          {/* Same layout as the "Fleet right now" card on the main dashboards. */}
-          <Glass sx={{ p: { xs: 2.25, md: 2.75 } }}>
-            <Stack direction={{ xs: 'column', md: 'row' }} spacing={3} alignItems={{ md: 'center' }}>
-              <Ring value={Number(summary.compliantPercent) || 0} caption="compliant" />
-              <Box sx={{ flex: 1, minWidth: 0 }}>
-                <Eyebrow>Fleet compliance right now</Eyebrow>
-                <Typography sx={{ mt: 0.6, fontSize: 22, fontWeight: 700, letterSpacing: '-0.03em' }}>
-                  {owners ? `${allCompliant.toLocaleString()} of ${owners.toLocaleString()} fully compliant` : 'No trucks, trailers or drivers yet'}
-                </Typography>
-                <Typography sx={{ mt: 0.6, mb: 1.75, fontSize: 13.5, color: 'text.secondary', maxWidth: 620 }}>
-                  {blockedTotal
-                    ? `${blockedTotal.toLocaleString()} blocked from dispatch${worst ? ` — mostly ${worst.label.toLowerCase()} (${worst.notCompliant} not compliant)` : ''}. `
-                    : 'Nothing is blocked from dispatch. '}
-                  {verificationRequired
-                    ? 'Verified documents are required before a truck can leave.'
-                    : 'Verification is watched; it does not block dispatch on its own.'}
-                </Typography>
-                <MixBar
-                  parts={[
-                    { key: 'compliant', label: 'Compliant', value: summary.compliant || 0, color: theme.palette.success.main },
-                    { key: 'expiring', label: 'Expiring', value: summary.expiring || 0, color: theme.palette.warning.main },
-                    { key: 'expired', label: 'Expired', value: summary.expired || 0, color: theme.palette.error.main },
-                    { key: 'missing', label: 'Missing', value: summary.missing || 0, color: alpha(theme.palette.error.main, 0.55) },
-                    { key: 'unverified', label: 'Unverified', value: summary.unverified || 0, color: theme.palette.info.main },
-                    { key: 'rejected', label: 'Rejected', value: summary.rejected || 0, color: theme.palette.secondary.main },
-                  ]}
-                  empty="No compliance records yet"
-                />
-                <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap sx={{ mt: 1.5 }}>
-                  <StatusPill label={`${minDays}d minimum`} tone="info" />
-                  <StatusPill label={verificationRequired ? 'Verification required' : 'Verification monitored'} tone={verificationRequired ? 'warning' : 'info'} />
-                </Stack>
-              </Box>
-              <Box sx={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 1.25, minWidth: { md: 270 } }}>
-                {[
-                  ['Trucks compliant', split.trucks],
-                  ['Trailers compliant', split.trailers],
-                  ['Drivers compliant', split.drivers],
-                ].map(([label, x]) => (
-                  <Box key={label} sx={{ px: 1.4, py: 1.2, borderRadius: '16px', bgcolor: (t) => alpha(t.palette.text.primary, 0.035) }}>
-                    <Typography sx={{ fontSize: 10.5, fontWeight: 700, letterSpacing: '0.08em', textTransform: 'uppercase', color: 'text.secondary' }} noWrap>{label}</Typography>
-                    <Typography sx={{ mt: 0.35, fontSize: 19, fontWeight: 700, fontVariantNumeric: 'tabular-nums', color: x.notCompliant ? 'text.primary' : 'success.main' }}>{x.compliant}/{x.total}</Typography>
-                  </Box>
-                ))}
-                <Box sx={{ px: 1.4, py: 1.2, borderRadius: '16px', bgcolor: (t) => alpha(t.palette.text.primary, 0.035) }}>
-                  <Typography sx={{ fontSize: 10.5, fontWeight: 700, letterSpacing: '0.08em', textTransform: 'uppercase', color: 'text.secondary' }} noWrap>Blocked from dispatch</Typography>
-                  <Typography sx={{ mt: 0.35, fontSize: 19, fontWeight: 700, fontVariantNumeric: 'tabular-nums', color: blockedTotal ? 'error.main' : 'success.main' }}>{blockedTotal}</Typography>
-                </Box>
-              </Box>
+          {/* One card per register, trucks first: how many can go on Local and
+              Transit trips (only documents set for that trip type count). */}
+          <Box>
+            <Stack direction={{ xs: 'column', sm: 'row' }} justifyContent="space-between" alignItems={{ sm: 'center' }} spacing={1} sx={{ mb: 1.25 }}>
+              <Eyebrow>Fleet compliance right now</Eyebrow>
+              <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
+                <StatusPill label={`${minDays}d minimum`} tone="info" />
+                <StatusPill label={verificationRequired ? 'Verification required' : 'Verification monitored'} tone={verificationRequired ? 'warning' : 'info'} />
+              </Stack>
             </Stack>
-          </Glass>
+            <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', md: '1.25fr 1fr 1fr' }, gap: 1.75 }}>
+              <RegisterCard title="Trucks" unit="trucks" icon={LocalShippingIcon} split={split.trucks} readiness={registerReadiness('trucks')} featured onOpen={() => onNavigate(VIEW_PATH.trucks)} />
+              <RegisterCard title="Trailers" unit="trailers" icon={RvHookupIcon} split={split.trailers} readiness={registerReadiness('trailers')} onOpen={() => onNavigate(VIEW_PATH.trailers)} />
+              <RegisterCard title="Drivers" unit="drivers" icon={PersonIcon} split={split.drivers} readiness={registerReadiness('drivers')} onOpen={() => onNavigate(VIEW_PATH.drivers)} />
+            </Box>
+          </Box>
 
           <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr 1fr', lg: 'repeat(4, minmax(0, 1fr))' }, gap: 1.75 }}>
             {tiles.map(([label, value, tone, icon, view, hint]) => (
@@ -1760,13 +1773,9 @@ export default function Compliance({ view = 'dashboard' }) {
             <MenuItem value="VEHICLE,DRIVER">Truck + Driver</MenuItem>
             <MenuItem value="TRAILER,DRIVER">Trailer + Driver</MenuItem>
           </TextField>
-          <TextField select size="small" label="Operation scope" value={typeForm.operationScopes} onChange={e=>setTypeForm({...typeForm,operationScopes:e.target.value})}>
-            <MenuItem value="ALL">All operations</MenuItem>
-            <MenuItem value="LOCAL">Local</MenuItem>
-            <MenuItem value="CROSS_BORDER">Cross-border</MenuItem>
-            <MenuItem value="TRANSIT">Transit</MenuItem>
-            <MenuItem value="CUSTOMS_CONTROL">Customs control</MenuItem>
-            <MenuItem value="CROSS_BORDER,TRANSIT">Cross-border + Transit</MenuItem>
+          <TextField select size="small" label="Required for which trips" value={typeForm.operationScopes} onChange={e=>setTypeForm({...typeForm,operationScopes:e.target.value})}
+            helperText="Trip readiness only checks this document for the trip types chosen here.">
+            {SCOPE_OPTIONS.map(([value, label]) => <MenuItem key={value} value={value}>{label}</MenuItem>)}
           </TextField>
           <Stack direction={{xs:'column',sm:'row'}} spacing={1}>
             <TextField fullWidth size="small" type="number" label="Min validity (days)" value={typeForm.minimumValidityDays??''} onChange={e=>setTypeForm({...typeForm,minimumValidityDays:e.target.value})}/>

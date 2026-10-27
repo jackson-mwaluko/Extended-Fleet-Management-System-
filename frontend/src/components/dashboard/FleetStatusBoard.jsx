@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import {
-  Box, Button, ButtonBase, Chip, Dialog, DialogContent, DialogTitle, IconButton, InputAdornment, LinearProgress, Skeleton, Stack, TextField, Typography, alpha,
+  Box, Button, ButtonBase, Chip, Dialog, DialogContent, DialogTitle, IconButton, InputAdornment, LinearProgress, Skeleton, Stack, TextField, ToggleButton, ToggleButtonGroup, Tooltip, Typography, alpha,
 } from '@mui/material';
 import { useNavigate } from 'react-router-dom';
 import LocalShippingRoundedIcon from '@mui/icons-material/LocalShippingRounded';
@@ -17,7 +17,7 @@ import { Eyebrow, Glass, MixBar, Ring, Stat, useDeck } from './commandUi.jsx';
 
 // Short labels for chips and bars; the API carries the long ones.
 const REASON_SHORT = {
-  truckDown: 'Truck down', workshop: 'Workshop', sheq: 'SHEQ hold', noDriver: 'No driver', driverRestricted: 'Driver restricted',
+  truckDown: 'Truck down', workshop: 'Workshop', sheq: 'SHEQ hold', noDriver: 'No driver', driverRestricted: 'Driver not cleared',
   noTrailer: 'No trailer', trailerDown: 'Trailer down', truckCompliance: 'Truck docs', trailerCompliance: 'Trailer docs',
   driverDocuments: 'Driver docs', otherHold: 'Other hold',
 };
@@ -25,6 +25,44 @@ const REASON_TONE = {
   truckDown: 'error', workshop: 'warning', sheq: 'error', noDriver: 'info', driverRestricted: 'warning',
   noTrailer: 'info', trailerDown: 'warning', truckCompliance: 'error', trailerCompliance: 'error', driverDocuments: 'warning', otherHold: 'secondary',
 };
+// Readiness depends on the trip type: compliance documents can apply to
+// Local trips, Transit trips, or both (e.g. C28 is Transit only).
+const TRIP_TYPES = { LOCAL: 'Local', TRANSIT: 'Transit' };
+const TRIP_TYPE_KEY = 'fleetops.readinessTripType';
+const savedTripType = () => { try { return localStorage.getItem(TRIP_TYPE_KEY) === 'TRANSIT' ? 'TRANSIT' : 'LOCAL'; } catch { return 'LOCAL'; } };
+
+/** Local / Transit choice for readiness, remembered across dashboards. */
+export function useReadinessTripType() {
+  const [tripType, setTripType] = useState(savedTripType);
+  const choose = (value) => {
+    if (!value) return;
+    setTripType(value);
+    try { localStorage.setItem(TRIP_TYPE_KEY, value); } catch { /* storage blocked */ }
+  };
+  return [tripType, choose];
+}
+
+/** Ready / not ready (and why) from /fleet/status for one trip type; on-trip is shared. */
+export function operationView(data, tripType) {
+  const opData = data?.operations?.[tripType] || null;
+  return {
+    opData,
+    totals: { ...(data?.totals || {}), ...(opData?.totals || {}) },
+    lists: { ...(data?.lists || { ready: [], notReady: [], onTrip: [] }), ...(opData?.lists || {}) },
+    reasons: opData?.reasons || data?.reasons || [],
+  };
+}
+
+export function TripTypeToggle({ value, onChange }) {
+  return (
+    <ToggleButtonGroup size="small" exclusive value={value} onChange={(_e, v) => onChange(v)} aria-label="Trip type"
+      sx={{ flexShrink: 0, '& .MuiToggleButton-root': { px: 2, textTransform: 'none', fontWeight: 700, borderRadius: 999 } }}>
+      <ToggleButton value="LOCAL">Local trips</ToggleButton>
+      <ToggleButton value="TRANSIT">Transit trips</ToggleButton>
+    </ToggleButtonGroup>
+  );
+}
+
 const pretty = (v) => String(v || '').replace(/_/g, ' ').toLowerCase().replace(/\b\w/g, (c) => c.toUpperCase());
 const n = (v) => Number(v || 0);
 
@@ -69,10 +107,14 @@ function TruckRow({ row, kind, onOpen, onAllocate }) {
             <Typography sx={{ fontSize: d.fs(12), color: 'text.secondary' }} noWrap>{meta.join(' · ')}</Typography>
           )}
           {kind === 'notReady' && (
+            // The exact blockers ("Driver licence number not recorded"), not
+            // just their category; hover shows what to do about each one.
             <Stack direction="row" spacing={0.5} sx={{ mt: 0.5, flexWrap: 'wrap', rowGap: 0.5 }}>
-              {row.reasons.map((r) => (
-                <Box key={r} sx={{ px: 0.8, height: 20, borderRadius: 999, display: 'inline-flex', alignItems: 'center', fontSize: d.fs(11), fontWeight: 700,
-                  color: d.tone(REASON_TONE[r]), bgcolor: alpha(d.tone(REASON_TONE[r]), 0.1) }}>{REASON_SHORT[r] || r}</Box>
+              {(row.blockers?.length ? row.blockers : row.reasons.map((r) => ({ key: r, title: REASON_SHORT[r] || r }))).map((b, i) => (
+                <Tooltip key={`${b.key}-${b.code || i}`} title={b.reason || ''} disableInteractive>
+                  <Box sx={{ px: 0.8, minHeight: 20, borderRadius: 999, display: 'inline-flex', alignItems: 'center', fontSize: d.fs(11), fontWeight: 700,
+                    color: d.tone(REASON_TONE[b.key]), bgcolor: alpha(d.tone(REASON_TONE[b.key]), 0.1) }}>{b.title}</Box>
+                </Tooltip>
               ))}
             </Stack>
           )}
@@ -89,7 +131,7 @@ function TruckRow({ row, kind, onOpen, onAllocate }) {
   );
 }
 
-function TruckListDialog({ view, onClose, onOpen, onAllocate }) {
+export function TruckListDialog({ view, onClose, onOpen, onAllocate }) {
   const d = useDeck();
   const [q, setQ] = useState('');
   useEffect(() => { setQ(''); }, [view?.title]);
@@ -117,6 +159,76 @@ function TruckListDialog({ view, onClose, onOpen, onAllocate }) {
   );
 }
 
+// One plain-language line: a count, what it means, and the trucks behind it.
+function ExplainRow({ count, title, text, tone, indent = false, onClick }) {
+  return (
+    <Box component="button" type="button" onClick={onClick} sx={{
+      all: 'unset', boxSizing: 'border-box', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 1.5,
+      ml: indent ? { xs: 2, sm: 4 } : 0, px: 1.5, py: 1.1, borderRadius: '14px',
+      bgcolor: (th) => alpha(th.palette[tone].main, 0.07), '&:hover': { bgcolor: (th) => alpha(th.palette[tone].main, 0.13) },
+      '&:focus-visible': { outline: (th) => `2px solid ${th.palette[tone].main}` },
+    }}>
+      <Typography sx={{ minWidth: 52, fontSize: 22, fontWeight: 800, letterSpacing: '-0.03em', color: `${tone}.main`, fontVariantNumeric: 'tabular-nums' }}>{count}</Typography>
+      <Box sx={{ flex: 1, minWidth: 0 }}>
+        <Typography sx={{ fontSize: 14, fontWeight: 700 }}>{title}</Typography>
+        <Typography sx={{ fontSize: 12.5, color: 'text.secondary' }}>{text}</Typography>
+      </Box>
+      <ChevronRightRoundedIcon sx={{ fontSize: 20, color: 'text.secondary' }} />
+    </Box>
+  );
+}
+
+/**
+ * Every truck in scope in one plain line each — on a trip (and any with no
+ * driver), parked and ready, parked and blocked with a driver waiting, parked
+ * with no driver. Counted from the truck lists so the numbers always add up.
+ * For a TC the scope is their own trucks plus accepted handovers.
+ */
+export function TrucksAndDriversPanel({ data, tripType, onShow, onDriversWithoutTruck = null }) {
+  if (!data) return null;
+  const { lists } = operationView(data, tripType);
+  const onTrip = lists.onTrip || [];
+  const ready = lists.ready || [];
+  const notReady = lists.notReady || [];
+  const mine = data.scope === 'MY_TRUCKS';
+  const word = tripType === 'TRANSIT' ? 'transit' : 'local';
+  const driving = new Set(onTrip.map((r) => r.driver?.id).filter(Boolean)).size;
+  const noDriverOnTrip = onTrip.filter((r) => !r.driver?.id);
+  const blockedWithDriver = notReady.filter((r) => r.driver?.id);
+  const blockedNoDriver = notReady.filter((r) => !r.driver?.id);
+  const assets = data.assets || {};
+  const driversWithoutTruck = mine ? 0 : Math.max(0, Number(assets.drivers || 0) - Number(assets.assignedDrivers || 0));
+  const total = onTrip.length + ready.length + notReady.length;
+  return (
+    <Glass sx={{ p: { xs: 2, md: 2.4 }, mb: 2 }}>
+      <Typography sx={{ fontWeight: 700, letterSpacing: '-0.02em' }}>{mine ? 'My trucks and drivers right now' : 'Trucks and drivers right now'}</Typography>
+      <Typography sx={{ fontSize: 12.5, color: 'text.secondary', mb: 1.5 }}>
+        {total} {mine ? 'trucks (yours and any handed over to you)' : 'trucks'}: {onTrip.length} on a trip and {ready.length + notReady.length} parked. Tap a line to see the trucks.
+      </Typography>
+      <Stack spacing={1}>
+        <ExplainRow tone="info" count={onTrip.length} title="On a trip" text={`${driving} drivers are driving them.`}
+          onClick={() => onShow({ kind: 'onTrip', title: 'Trucks on a trip', rows: onTrip })} />
+        {noDriverOnTrip.length > 0 && (
+          <ExplainRow tone="error" count={noDriverOnTrip.length} title="On a trip with no driver recorded" indent
+            text="Add the driver on the trip or the truck so you know who is driving."
+            onClick={() => onShow({ kind: 'onTrip', title: 'On a trip with no driver recorded', rows: noDriverOnTrip })} />
+        )}
+        <ExplainRow tone="success" count={ready.length} title={`Parked and ready for ${word} trips`}
+          text="Driver, trailer and documents are in order. These drivers can be sent out today."
+          onClick={() => onShow({ kind: 'ready', title: `Ready for ${word} trips`, rows: ready })} />
+        <ExplainRow tone="warning" count={blockedWithDriver.length} title="Parked and blocked, driver waiting"
+          text="The driver is there but the truck cannot go yet (trailer, documents, workshop or a hold). Fix the truck to put the driver to work."
+          onClick={() => onShow({ kind: 'notReady', title: 'Blocked, driver waiting', rows: blockedWithDriver })} />
+        <ExplainRow tone="warning" count={blockedNoDriver.length} title="Parked with no driver" text="Assign a driver to use these trucks."
+          onClick={() => onShow({ kind: 'notReady', title: 'Parked with no driver', rows: blockedNoDriver })} />
+        {driversWithoutTruck > 0 && onDriversWithoutTruck && (
+          <ExplainRow tone="info" count={driversWithoutTruck} title="Drivers with no truck" text="Active drivers not assigned to any truck." onClick={onDriversWithoutTruck} />
+        )}
+      </Stack>
+    </Glass>
+  );
+}
+
 /** The page owns the request so its Refresh button and lede share one result. */
 export function useFleetStatus() {
   return useApiData('/fleet/status');
@@ -134,6 +246,7 @@ export default function FleetStatusBoard({ status, scopeLabel = 'fleet', showCom
   const { data, loading, refresh } = status;
   const [view, setView] = useState(null);
   const [allocating, setAllocating] = useState(null);
+  const [tripType, chooseTripType] = useReadinessTripType();
 
   if (loading && !data) {
     return (
@@ -144,10 +257,13 @@ export default function FleetStatusBoard({ status, scopeLabel = 'fleet', showCom
   }
   if (!data) return null;
 
-  const t = data.totals || {};
+  // Ready / not-ready (and why) for the chosen trip type; on-trip is the same for both.
+  const { opData, totals: t, lists, reasons: allReasons } = operationView(data, tripType);
   const a = data.assets || {};
-  const lists = data.lists || { ready: [], notReady: [], onTrip: [] };
-  const reasons = (data.reasons || []).filter((r) => r.value > 0).sort((x, y) => y.value - x.value);
+  const reasons = allReasons.filter((r) => r.value > 0).sort((x, y) => y.value - x.value);
+  const tripWord = opData ? TRIP_TYPES[tripType].toLowerCase() : 'new';
+  const other = tripType === 'LOCAL' ? 'TRANSIT' : 'LOCAL';
+  const otherReady = data.operations?.[other]?.totals?.ready;
   const stages = data.stages || [];
   const maxReason = Math.max(1, ...reasons.map((r) => r.value));
   const maxStage = Math.max(1, ...stages.map((s) => s.value));
@@ -174,6 +290,15 @@ export default function FleetStatusBoard({ status, scopeLabel = 'fleet', showCom
 
   return (
     <Box sx={{ mb: 2 }}>
+      {data.operations && (
+        <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.25} alignItems={{ sm: 'center' }} justifyContent="space-between" sx={{ mb: 1.5 }}>
+          <Typography sx={{ fontSize: d.fs(12.5), color: 'text.secondary' }}>
+            Readiness for <b>{TRIP_TYPES[tripType].toLowerCase()} trips</b> — only documents set for {TRIP_TYPES[tripType].toLowerCase()} trips count.
+            {otherReady != null ? ` ${otherReady} ready for ${TRIP_TYPES[other].toLowerCase()} trips.` : ''}
+          </Typography>
+          <TripTypeToggle value={tripType} onChange={chooseTripType} />
+        </Stack>
+      )}
       <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr 1fr', lg: 'repeat(4, minmax(0, 1fr))' }, gap: 1.75, mb: 2 }}>
         <Stat delay={0} icon={LocalShippingRoundedIcon} tone="info" label={mine ? 'My trucks' : 'Trucks in service'} value={n(t.fleet)}
           onClick={() => navigate(mine ? '/fleet/my-fleet' : '/fleet')}
@@ -181,11 +306,11 @@ export default function FleetStatusBoard({ status, scopeLabel = 'fleet', showCom
         <Stat delay={40} icon={AltRouteRoundedIcon} tone="info" label="On trip" value={n(t.onTrip)}
           onClick={() => show('onTrip', 'Trucks on a trip', lists.onTrip)}
           detail={<Caption>{n(t.onTripPercent)}% of {scopeLabel} · {n(t.openTrips)} open trips{t.delayed ? ` · ${t.delayed} delayed` : ''}</Caption>} />
-        <Stat delay={80} icon={TaskAltRoundedIcon} tone={t.ready ? 'success' : 'warning'} label="Ready for allocation" value={n(t.ready)}
-          onClick={() => show('ready', 'Ready for a new trip', lists.ready, 'driver, trailer, documents and no holds')}
+        <Stat delay={80} icon={TaskAltRoundedIcon} tone={t.ready ? 'success' : 'warning'} label={opData ? `Ready · ${TRIP_TYPES[tripType]}` : 'Ready for allocation'} value={n(t.ready)}
+          onClick={() => show('ready', `Ready for a ${tripWord} trip`, lists.ready, 'driver, trailer, documents and no holds')}
           detail={<Caption>Driver + trailer + documents OK</Caption>} />
-        <Stat delay={120} icon={ReportGmailerrorredRoundedIcon} tone={t.notReady ? 'warning' : 'success'} label="Not ready" value={n(t.notReady)}
-          onClick={() => show('notReady', 'Not ready for a trip', lists.notReady)}
+        <Stat delay={120} icon={ReportGmailerrorredRoundedIcon} tone={t.notReady ? 'warning' : 'success'} label={opData ? `Not ready · ${TRIP_TYPES[tripType]}` : 'Not ready'} value={n(t.notReady)}
+          onClick={() => show('notReady', `Not ready for a ${tripWord} trip`, lists.notReady)}
           detail={<Caption>{topReason ? `Most: ${REASON_SHORT[topReason.key]} (${topReason.value})` : 'Nothing blocking'}</Caption>} />
       </Box>
 
@@ -195,7 +320,7 @@ export default function FleetStatusBoard({ status, scopeLabel = 'fleet', showCom
           <Box sx={{ flex: 1, minWidth: 0 }}>
             <Eyebrow>{mine ? 'My trucks right now' : 'Fleet right now'}</Eyebrow>
             <Typography sx={{ mt: 0.6, fontSize: d.fs(22), fontWeight: 700, letterSpacing: '-0.03em' }}>
-              {n(t.ready)} truck{n(t.ready) === 1 ? '' : 's'} ready for a new trip
+              {n(t.ready)} truck{n(t.ready) === 1 ? '' : 's'} ready for a {tripWord} trip
             </Typography>
             <Typography sx={{ mt: 0.6, mb: 1.75, fontSize: d.fs(13.5), color: 'text.secondary', maxWidth: 600 }}>
               {n(t.onTrip)} on a trip, {n(t.notReady)} parked but blocked{topReason ? ` — mostly ${REASON_SHORT[topReason.key].toLowerCase()}` : ''}. Ready means not on any trip, driver assigned, trailer hooked, truck/trailer/driver documents valid and no workshop or SHEQ hold.
@@ -212,6 +337,8 @@ export default function FleetStatusBoard({ status, scopeLabel = 'fleet', showCom
           </Box>
         </Stack>
       </Glass>
+
+      <TrucksAndDriversPanel data={data} tripType={tripType} onShow={setView} onDriversWithoutTruck={mine ? null : () => navigate('/fleet/drivers')} />
 
       <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', lg: 'repeat(3, minmax(0, 1fr))' }, gap: 1.75, mb: 2, alignItems: 'start' }}>
         <Glass>
@@ -247,7 +374,7 @@ export default function FleetStatusBoard({ status, scopeLabel = 'fleet', showCom
               <Typography sx={{ fontSize: d.fs(12), color: 'text.secondary' }}>{canAllocate ? 'Allocate straight to a trip' : 'Free trucks you can dispatch'}</Typography>
             </Box>
             {lists.ready.length > 6 && (
-              <ButtonBase onClick={() => show('ready', 'Ready for a new trip', lists.ready)} sx={{ ...d.focus, borderRadius: 2, px: 1, py: 0.5, fontSize: d.fs(12.5), fontWeight: 700, color: d.navy }}>
+              <ButtonBase onClick={() => show('ready', `Ready for a ${tripWord} trip`, lists.ready)} sx={{ ...d.focus, borderRadius: 2, px: 1, py: 0.5, fontSize: d.fs(12.5), fontWeight: 700, color: d.navy }}>
                 All {lists.ready.length}
               </ButtonBase>
             )}
@@ -272,8 +399,8 @@ export default function FleetStatusBoard({ status, scopeLabel = 'fleet', showCom
                 </Stack>
                 <MixBar parts={[
                   { key: 'onTrip', label: 'On trip', value: c.onTrip, color: d.navy },
-                  { key: 'ready', label: 'Ready', value: c.ready, color: d.tone('success') },
-                  { key: 'notReady', label: 'Not ready', value: c.notReady, color: d.tone('warning') },
+                  { key: 'ready', label: 'Ready', value: tripType === 'TRANSIT' && c.readyTransit != null ? c.readyTransit : c.ready, color: d.tone('success') },
+                  { key: 'notReady', label: 'Not ready', value: tripType === 'TRANSIT' && c.notReadyTransit != null ? c.notReadyTransit : c.notReady, color: d.tone('warning') },
                 ]} empty="No trucks" />
               </Box>
             ))}

@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import {
   Alert, AlertTitle, Box, Button, Card, CardContent, Chip, Divider, Grid, LinearProgress,
-  Stack, Typography,
+  Stack, Tooltip, Typography,
 } from '@mui/material';
 import { alpha } from '@mui/material/styles';
 import ArrowBackIcon from '@mui/icons-material/ArrowBack';
@@ -80,6 +80,10 @@ export default function VehicleDetail() {
   if (!data) return <Typography>Loading vehicle history…</Typography>;
 
   const { vehicle: v, summary: s } = data;
+  // "Truck: Available" is the truck's own status; whether it can go on a trip
+  // also depends on driver, trailer, documents and holds (the dispatch rules).
+  const readiness = ops?.readiness?.blockers ? ops.readiness : null;
+  const readyForTrip = !!readiness && readiness.blockers.length === 0;
   return <Box sx={pageSx}>
     <PageHero
       title={v.registrationNumber}
@@ -102,7 +106,17 @@ export default function VehicleDetail() {
             <Typography variant="body1" color="text.secondary" sx={{ mt: 0.5 }}>{[v.year, v.colour].filter(Boolean).join(' · ') || 'Year and colour not recorded'}</Typography>
           </Box>
           <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
-            <Chip color={vehicleStatusColor(v.status)} label={pretty(v.status)} sx={{ borderRadius: 2, fontWeight: 700 }} />
+            <Tooltip title="The truck's own status (not broken down or in the workshop)">
+              <Chip color={vehicleStatusColor(v.status)} label={`Truck: ${pretty(v.status)}`} sx={{ borderRadius: 2, fontWeight: 700 }} />
+            </Tooltip>
+            {readiness && !ops?.activeTrip && (
+              <Chip
+                color={readyForTrip ? 'success' : 'error'}
+                variant={readyForTrip ? 'filled' : 'outlined'}
+                label={readyForTrip ? 'Ready for a trip' : 'Not ready for a trip'}
+                sx={{ borderRadius: 2, fontWeight: 700 }}
+              />
+            )}
             <Chip variant="outlined" label={`Chassis: ${v.chassisNumber || 'Not set'}`} sx={{ borderRadius: 2 }} />
             <Chip variant="outlined" label={`Owner: ${ownerLabel(v)}`} sx={{ borderRadius: 2 }} />
           </Stack>
@@ -124,8 +138,32 @@ export default function VehicleDetail() {
       </Alert>
     )}
 
+    {/* What stops this truck going on a trip, in plain words, with where to fix it. */}
+    {readiness && !readyForTrip && !ops?.activeTrip && (
+      <Alert severity="warning" sx={{ mb: 2.5, borderRadius: 3 }}>
+        <AlertTitle sx={{ fontWeight: 800 }}>
+          Not ready for a trip — {readiness.blockers.length === 1 ? '1 thing needs fixing' : `${readiness.blockers.length} things need fixing`}
+        </AlertTitle>
+        <Stack spacing={1} sx={{ mt: 0.5 }}>
+          {readiness.blockers.map((b, i) => (
+            <Stack key={`${b.code}-${i}`} direction={{ xs: 'column', sm: 'row' }} spacing={{ xs: 0.5, sm: 1.5 }} alignItems={{ sm: 'center' }} justifyContent="space-between">
+              <Box sx={{ minWidth: 0 }}>
+                <Typography variant="body2" fontWeight={800}>{b.title}</Typography>
+                {b.reason && <Typography variant="body2" sx={{ opacity: 0.85 }}>{b.reason}</Typography>}
+              </Box>
+              {b.link && (
+                <Button size="small" variant="outlined" color="inherit" endIcon={<OpenInNewIcon fontSize="small" />} onClick={() => navigate(b.link)} sx={{ ...btnSx, flexShrink: 0 }}>
+                  {b.source === 'DRIVER' && b.code !== 'NO_DRIVER' ? 'Open driver' : 'Fix'}
+                </Button>
+              )}
+            </Stack>
+          ))}
+        </Stack>
+      </Alert>
+    )}
+
     {/* Current hookup & crew — trailer, driver and active trip at a glance */}
-    <HookupCard ops={ops} navigate={navigate} vehicle={v} canAllocate={can('fleet.trip.update')} onAllocated={reloadOps} />
+    <HookupCard ops={ops} navigate={navigate} vehicle={v} canAllocate={can('fleet.trip.update')} readyForTrip={!readiness || readyForTrip} onAllocated={reloadOps} />
 
     <Grid container spacing={2.25} sx={{ mb: 2.5 }}>
       <Grid item xs={6} md={3}><StatCard label="Workshop jobs" value={s.totalJobs} hint={`${s.openJobs} open`} onClick={() => navigate('/workshop/issues')} /></Grid>
@@ -234,7 +272,7 @@ function InfoTile({ label, value }) {
 // Compact "who / what is on this truck right now" panel. When a trailer is
 // hooked it is shown alongside the assigned driver (with a shortcut into the
 // dedicated driver profile) and the active trip.
-function HookupCard({ ops, navigate, vehicle, canAllocate, onAllocated }) {
+function HookupCard({ ops, navigate, vehicle, canAllocate, readyForTrip, onAllocated }) {
   const [allocateOpen, setAllocateOpen] = useState(false);
   const trailer = ops?.trailer || null;
   const driver = ops?.driver || null;
@@ -313,11 +351,15 @@ function HookupCard({ ops, navigate, vehicle, canAllocate, onAllocated }) {
                 <Box>
                   <Typography variant="body2" color="text.secondary">No active trip</Typography>
                   {/* Put this truck (with trailer and driver) on an open trip. */}
-                  {canAllocate && vehicle?.id && (
+                  {canAllocate && vehicle?.id && (readyForTrip ? (
                     <Button size="small" variant="contained" disableElevation startIcon={<RouteIcon />} onClick={() => setAllocateOpen(true)} sx={{ ...btnSx, mt: 1 }}>
                       Allocate to a trip
                     </Button>
-                  )}
+                  ) : (
+                    <Typography variant="body2" color="warning.main" fontWeight={700} sx={{ mt: 1 }}>
+                      Fix the items above before allocating a trip.
+                    </Typography>
+                  ))}
                 </Box>
               )}
             </Box>

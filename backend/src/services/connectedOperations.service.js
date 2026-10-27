@@ -17,6 +17,11 @@ const CLOSED_JOB_STATUSES = ['RELEASED'];
 const BLOCKING_VEHICLE_STATUSES = ['UNDER_MAINTENANCE', 'BREAKDOWN', 'ACCIDENT', 'SUSPENDED', 'OUT_OF_SERVICE', 'RETIRED'];
 const BLOCKING_TRAILER_STATUSES = ['UNDER_MAINTENANCE', 'OUT_OF_SERVICE', 'RETIRED'];
 const BLOCKING_DRIVER_STATUSES = ['SUSPENDED', 'TERMINATED', 'INACTIVE', 'ON_LEAVE', 'MEDICAL_RESTRICTION', 'LICENCE_EXPIRED'];
+// Plain wording for why a driver cannot take a trip, shown on dashboards and the truck page.
+const DRIVER_STATUS_TITLE = {
+  SUSPENDED: 'Driver suspended', TERMINATED: 'Driver no longer employed', INACTIVE: 'Driver marked inactive',
+  ON_LEAVE: 'Driver on leave', MEDICAL_RESTRICTION: 'Driver on medical restriction', LICENCE_EXPIRED: 'Driver licence expired',
+};
 const GPS_ROLES = ['GPS_TRACKER', 'TRACKING_UNIT', 'GPS', 'TELEMATICS'];
 
 const num = (v) => Number(v || 0);
@@ -112,10 +117,10 @@ export async function getOperationalReadiness({ companyId, vehicleId, trailerId 
   const warnings = [];
 
   if (!vehicle.isActive || BLOCKING_VEHICLE_STATUSES.includes(vehicle.status)) blockers.push(issue({ source: 'FLEET', code: 'VEHICLE_STATUS', level: 'CRITICAL', title: `Truck status: ${vehicle.status}`, reason: 'The current Fleet lifecycle status does not allow dispatch.', blocksTrip: true, entityId: vehicle.id, link: `/fleet/vehicles/${vehicle.id}/360`, owner: 'Fleet' }));
-  if (!driver) blockers.push(issue({ source: 'DRIVER', code: 'NO_DRIVER', level: 'CRITICAL', title: 'No driver assigned', reason: 'Assign an eligible driver before dispatch.', blocksTrip: true, entityId: vehicle.id, link: '/fleet/drivers', owner: 'Fleet' }));
+  if (!driver) blockers.push(issue({ source: 'DRIVER', code: 'NO_DRIVER', level: 'CRITICAL', title: 'No driver assigned', reason: 'Assign a driver to this truck before it can be put on a trip.', blocksTrip: true, entityId: vehicle.id, link: '/fleet/drivers', owner: 'Fleet' }));
   else {
-    if (!driver.isActive || BLOCKING_DRIVER_STATUSES.includes(driver.opStatus)) blockers.push(issue({ source: 'DRIVER', code: 'DRIVER_STATUS', level: 'CRITICAL', title: `Driver status: ${driver.opStatus}`, reason: 'The assigned driver is operationally restricted.', blocksTrip: true, entityId: driver.id, link: `/fleet/drivers/${driver.id}/360`, owner: 'HR/Fleet' }));
-    if (!String(driver.licenceNumber || '').trim()) blockers.push(issue({ source: 'DRIVER', code: 'LICENCE_MISSING', level: 'CRITICAL', title: 'Driver licence missing', reason: 'A valid driving licence number must be recorded before dispatch.', blocksTrip: true, entityId: driver.id, link: `/fleet/drivers/${driver.id}/360`, owner: 'HR/Fleet' }));
+    if (!driver.isActive || BLOCKING_DRIVER_STATUSES.includes(driver.opStatus)) blockers.push(issue({ source: 'DRIVER', code: 'DRIVER_STATUS', level: 'CRITICAL', title: !driver.isActive ? 'Driver deactivated' : (DRIVER_STATUS_TITLE[driver.opStatus] || `Driver ${String(driver.opStatus || '').replace(/_/g, ' ').toLowerCase()}`), reason: 'The assigned driver cannot drive right now. Set the driver back to Active on their profile, or assign another driver to this truck.', blocksTrip: true, entityId: driver.id, link: `/fleet/drivers/${driver.id}/360`, owner: 'HR/Fleet' }));
+    if (!String(driver.licenceNumber || '').trim()) blockers.push(issue({ source: 'DRIVER', code: 'LICENCE_MISSING', level: 'CRITICAL', title: 'Driver licence number not recorded', reason: "Add the driving licence number on the driver's profile. Trips cannot start without it.", blocksTrip: true, entityId: driver.id, link: `/fleet/drivers/${driver.id}/360`, owner: 'HR/Fleet' }));
     if (driver.licenceExpiry) {
       const days = Math.ceil((new Date(driver.licenceExpiry).getTime() - Date.now()) / 864e5);
       if (days <= 0) warnings.push(issue({ source: 'DRIVER', code: 'LICENCE_EXPIRED', title: 'Driver licence expired', reason: `Licence expired ${Math.abs(days)} day(s) ago.`, blocksTrip: false, entityId: driver.id, link: `/fleet/drivers/${driver.id}/360`, owner: 'HR/Fleet' }));
@@ -126,7 +131,7 @@ export async function getOperationalReadiness({ companyId, vehicleId, trailerId 
   else if (BLOCKING_TRAILER_STATUSES.includes(hookedTrailer.status)) blockers.push(issue({ source: 'FLEET', code: 'TRAILER_STATUS', level: 'CRITICAL', title: `Trailer status: ${hookedTrailer.status}`, reason: 'The hooked trailer is not available for operation.', blocksTrip: true, entityId: hookedTrailer.id, link: '/fleet/trailers', owner: 'Fleet' }));
 
   if (driver && ['CROSS_BORDER', 'TRANSIT'].includes(resolvedOperation)) {
-    if (!String(driver.passportNumber || '').trim()) blockers.push(issue({ source: 'DRIVER', code: 'PASSPORT_MISSING', level: 'CRITICAL', title: 'Driver passport missing', reason: `${resolvedOperation.replace(/_/g, ' ')} journeys require the driver's passport details before dispatch.`, blocksTrip: true, entityId: driver.id, link: `/fleet/drivers/${driver.id}/360`, owner: 'HR/Fleet' }));
+    if (!String(driver.passportNumber || '').trim()) blockers.push(issue({ source: 'DRIVER', code: 'PASSPORT_MISSING', level: 'CRITICAL', title: 'Driver passport number not recorded', reason: `${resolvedOperation === 'TRANSIT' ? 'Transit' : 'Cross-border'} trips need the driver's passport number. Add it on the driver's profile.`, blocksTrip: true, entityId: driver.id, link: `/fleet/drivers/${driver.id}/360`, owner: 'HR/Fleet' }));
     if (driver.passportExpiry) {
       const passportDays = Math.ceil((new Date(driver.passportExpiry).getTime() - Date.now()) / 864e5);
       if (passportDays <= 0) warnings.push(issue({ source: 'DRIVER', code: 'PASSPORT_EXPIRED', title: 'Driver passport expired', reason: 'Driver passport expiry needs attention for this cross-border/transit journey.', blocksTrip: false, entityId: driver.id, link: `/fleet/drivers/${driver.id}/360`, owner: 'HR/Fleet' }));
@@ -412,6 +417,7 @@ async function buildMyDesk({ user, actingCompanyId = null }) {
  */
 export async function getControlTowerReadiness(companyId, vehicleIds, {
   overrides = null, routes = null, vehicles: suppliedVehicles = null, assignments: suppliedAssignments = null,
+  operation: defaultOperation = null, // LOCAL / TRANSIT ... when no per-truck override names one
 } = {}) {
   if (!vehicleIds.length) return [];
   const ov = (id) => overrides?.get(id) || {};
@@ -453,7 +459,7 @@ export async function getControlTowerReadiness(companyId, vehicleIds, {
     const driverId = driverIdFor(vehicle);
     return getOperationalReadiness({
       companyId, vehicleId: vehicle.id, driverId,
-      routeId: o.routeId || null, operation: o.operation || null, expectedArrival: o.expectedArrival || null,
+      routeId: o.routeId || null, operation: o.operation || defaultOperation || null, expectedArrival: o.expectedArrival || null,
       snapshot: { vehicle, driver: driversById.get(driverId) || null,
         trailer: trailersById.get(trailerIdFor(vehicle)) || null, setting,
         jobs: (jobsByVehicle.get(vehicle.id) || []).slice(0, 20),

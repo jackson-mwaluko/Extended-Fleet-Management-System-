@@ -566,7 +566,7 @@ export const allocatableTrips = asyncHandler(async (req, res) => {
   const clientName = new Map(clients.map((c) => [c.id, c.name]));
   const routeBy = new Map(routes.map((r) => [r.id, r]));
   res.json({ success: true, data: trips.map((t) => ({
-    id: t.id, number: t.number, status: t.status, tripKind: t.tripKind,
+    id: t.id, number: t.number, status: t.status, tripKind: t.tripKind, complianceOperation: t.complianceOperation || 'LOCAL',
     origin: t.origin || t.loadingPoint || null, destination: t.destination || t.offloadingPoint || null,
     clientName: clientName.get(t.clientId) || null, routeName: routeBy.get(t.routeId)?.name || null,
     distanceKm: Number(t.standardDistanceKm || routeBy.get(t.routeId)?.distanceKm || 0) || null,

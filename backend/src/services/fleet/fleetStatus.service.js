@@ -32,13 +32,18 @@ export const TRIP_STAGES = [
 ];
 const stageOf = (status) => TRIP_STAGES.find((s) => s.statuses.includes(status))?.key || 'planned';
 
+// Readiness is worked out separately for each trip type, because compliance
+// documents can apply to Local trips, Transit trips, or both.
+export const OPERATIONS = ['LOCAL', 'TRANSIT'];
+const OPERATION_LABELS = { LOCAL: 'Local trips', TRANSIT: 'Transit trips' };
+
 // Order matters: the first matching reason is the truck's primary reason.
 export const NOT_READY_REASONS = [
   { key: 'truckDown', label: 'Truck down (workshop / breakdown / accident status)' },
   { key: 'workshop', label: 'Open workshop job' },
   { key: 'sheq', label: 'SHEQ hold / open safety case' },
   { key: 'noDriver', label: 'No driver assigned' },
-  { key: 'driverRestricted', label: 'Driver restricted (status, licence, passport)' },
+  { key: 'driverRestricted', label: 'Driver not cleared to drive (on leave, suspended, or licence / passport number missing)' },
   { key: 'noTrailer', label: 'No trailer hooked' },
   { key: 'trailerDown', label: 'Trailer unavailable' },
   { key: 'truckCompliance', label: 'Truck documents' },
@@ -127,9 +132,14 @@ async function buildFleetStatus({ user, actingCompanyId }) {
   const idle = vehicles.filter((v) => !tripByVehicle.has(v.id));
   const byCompany = new Map();
   for (const v of idle) { if (!byCompany.has(v.companyId)) byCompany.set(v.companyId, []); byCompany.get(v.companyId).push(v); }
-  const readinessRows = (await mapLimit([...byCompany.entries()], DASHBOARD_CONCURRENCY, ([companyId, rows]) =>
-    getControlTowerReadiness(companyId, rows.map((v) => v.id), { vehicles: rows }).catch(() => []))).flat().filter(Boolean);
-  const readinessByVehicle = new Map(readinessRows.map((r) => [r.vehicleId || r.vehicle?.id, r]));
+  // Compliance documents are scoped to Local and/or Transit (e.g. C28 is
+  // Transit only), so a truck can be ready for one and not the other.
+  const readinessFor = async (operation) => {
+    const rows = (await mapLimit([...byCompany.entries()], DASHBOARD_CONCURRENCY, ([companyId, list]) =>
+      getControlTowerReadiness(companyId, list.map((v) => v.id), { vehicles: list, operation }).catch(() => []))).flat().filter(Boolean);
+    return new Map(rows.map((r) => [r.vehicleId || r.vehicle?.id, r]));
+  };
+  const readinessByOperation = Object.fromEntries(await Promise.all(OPERATIONS.map(async (op) => [op, await readinessFor(op)])));
 
   const trailerAssignments = vehicleIds.length ? await prisma.vehicleTrailerAssignment.findMany({
     where: { vehicleId: { in: vehicleIds }, unassignedAt: null }, orderBy: { assignedAt: 'desc' },
@@ -151,44 +161,68 @@ async function buildFleetStatus({ user, actingCompanyId }) {
   const companyName = new Map(companies.map((c) => [c.id, c.name]));
 
   const stages = Object.fromEntries(TRIP_STAGES.map((s) => [s.key, 0]));
-  const reasonCounts = Object.fromEntries(NOT_READY_REASONS.map((r) => [r.key, 0]));
-  const primaryCounts = Object.fromEntries(NOT_READY_REASONS.map((r) => [r.key, 0]));
+  const perOperation = Object.fromEntries(OPERATIONS.map((op) => [op, {
+    ready: [], notReady: [],
+    reasonCounts: Object.fromEntries(NOT_READY_REASONS.map((r) => [r.key, 0])),
+    primaryCounts: Object.fromEntries(NOT_READY_REASONS.map((r) => [r.key, 0])),
+  }]));
   const perCompany = new Map();
-  const lists = { ready: [], notReady: [], onTrip: [] };
+  const lists = { onTrip: [] };
   let delayed = 0;
 
   for (const v of vehicles) {
     const trip = tripByVehicle.get(v.id) || null;
-    const readiness = readinessByVehicle.get(v.id) || null;
-    const c = classifyTruck({ openTrip: trip, readiness });
     const driverId = trip?.driverId || v.assignedDriverId;
     const base = {
       id: v.id, registrationNumber: v.registrationNumber, status: v.status, companyId: v.companyId, company: companyName.get(v.companyId) || null,
       driver: driverId ? { id: driverId, name: driverName(driverById.get(driverId)) } : null,
       trailer: trailerByVehicle.get(v.id) || null,
     };
-    const pc = perCompany.get(v.companyId) || { id: v.companyId, name: companyName.get(v.companyId) || '—', fleet: 0, onTrip: 0, ready: 0, notReady: 0 };
+    const pc = perCompany.get(v.companyId) || { id: v.companyId, name: companyName.get(v.companyId) || '—', fleet: 0, onTrip: 0, ready: 0, notReady: 0, readyTransit: 0, notReadyTransit: 0 };
     pc.fleet++;
-    if (c.state === 'ON_TRIP') {
+    if (trip) {
+      const c = classifyTruck({ openTrip: trip, readiness: null });
       pc.onTrip++; stages[c.stage]++;
       if (trip.status === 'DELAYED') delayed++;
       lists.onTrip.push({ ...base, stage: c.stage, openTrips: openTripCount.get(v.id) || 1, trip: { id: trip.id, number: trip.number, status: trip.status, from: trip.origin || trip.loadingPoint, to: trip.destination || trip.offloadingPoint, expectedArrival: trip.expectedArrival, updatedAt: trip.updatedAt } });
-    } else if (c.state === 'READY') {
-      pc.ready++;
-      lists.ready.push({ ...base, warnings: (readiness?.warnings || []).length });
     } else {
-      pc.notReady++;
-      for (const k of c.reasons) reasonCounts[k]++;
-      primaryCounts[c.primary]++;
-      lists.notReady.push({ ...base, reasons: c.reasons, primary: c.primary,
-        blockers: (readiness?.blockers || []).slice(0, 4).map((b) => ({ key: reasonKey(b), title: b.title, reason: b.reason, link: b.link || null })) });
+      for (const op of OPERATIONS) {
+        const readiness = readinessByOperation[op].get(v.id) || null;
+        const c = classifyTruck({ openTrip: null, readiness });
+        const bucket = perOperation[op];
+        const suffix = op === 'TRANSIT' ? 'Transit' : '';
+        if (c.state === 'READY') {
+          pc[`ready${suffix}`]++;
+          bucket.ready.push({ ...base, warnings: (readiness?.warnings || []).length });
+        } else {
+          pc[`notReady${suffix}`]++;
+          for (const k of c.reasons) bucket.reasonCounts[k]++;
+          bucket.primaryCounts[c.primary]++;
+          bucket.notReady.push({ ...base, reasons: c.reasons, primary: c.primary,
+            blockers: (readiness?.blockers || []).map((b) => ({ key: reasonKey(b), code: b.code || null, title: b.title, reason: b.reason, link: b.link || null })) });
+        }
+      }
     }
     perCompany.set(v.companyId, pc);
   }
 
   const total = vehicles.length;
-  const onTrip = lists.onTrip.length, ready = lists.ready.length, notReady = lists.notReady.length;
   const pct = (x) => (total ? Math.round((x / total) * 100) : 0);
+  const onTrip = lists.onTrip.length;
+  const operationSummary = (op) => {
+    const b = perOperation[op];
+    const opReady = b.ready.length, opNotReady = b.notReady.length;
+    return {
+      operation: op, label: OPERATION_LABELS[op],
+      totals: { ready: opReady, notReady: opNotReady, readyPercent: pct(opReady), notReadyPercent: pct(opNotReady), idle: opReady + opNotReady, idleReadyPercent: opReady + opNotReady ? Math.round((opReady / (opReady + opNotReady)) * 100) : 0 },
+      reasons: NOT_READY_REASONS.map((r) => ({ ...r, value: b.reasonCounts[r.key], primary: b.primaryCounts[r.key] })),
+      lists: { ready: b.ready, notReady: b.notReady },
+    };
+  };
+  const operations = Object.fromEntries(OPERATIONS.map((op) => [op, operationSummary(op)]));
+  // Top-level ready / not-ready keep meaning Local, as before, for older clients.
+  const local = operations.LOCAL;
+  const ready = local.totals.ready, notReady = local.totals.notReady;
   const [trailerTotal, driverTotal] = coordinator ? [trailerByVehicle.size, new Set(vehicles.map((v) => v.assignedDriverId).filter(Boolean)).size] : await Promise.all([
     prisma.trailer.count({ where: { companyId: { in: companyIds.length ? companyIds : ['__none__'] }, deletedAt: null } }).catch(() => 0),
     prisma.driverProfile.count({ where: { companyId: { in: companyIds.length ? companyIds : ['__none__'] }, deletedAt: null, isActive: true } }).catch(() => 0),
@@ -201,12 +235,13 @@ async function buildFleetStatus({ user, actingCompanyId }) {
     scope: coordinator ? 'MY_TRUCKS' : 'FLEET',
     totals: { fleet: total, openTrips: openTrips.length, tripsWaiting, trucksWithSeveralTrips: [...openTripCount.values()].filter((x) => x > 1).length, onTrip, ready, notReady, delayed, readyPercent: pct(ready), onTripPercent: pct(onTrip), notReadyPercent: pct(notReady), idle: ready + notReady, idleReadyPercent: ready + notReady ? Math.round((ready / (ready + notReady)) * 100) : 0 },
     stages: TRIP_STAGES.map((s) => ({ key: s.key, label: s.label, value: stages[s.key] })),
-    reasons: NOT_READY_REASONS.map((r) => ({ ...r, value: reasonCounts[r.key], primary: primaryCounts[r.key] })),
+    reasons: local.reasons,
+    operations,
     assets: { trucks: total, trailers: trailerTotal, hookedTrailers, drivers: driverTotal, assignedDrivers, trucksWithoutDriver: vehicles.filter((v) => !v.assignedDriverId).length, trucksWithoutTrailer: total - hookedTrailers },
     companies: [...perCompany.values()].sort((a, b) => b.fleet - a.fleet),
     lists: {
-      ready: lists.ready,
-      notReady: lists.notReady,
+      ready: local.lists.ready,
+      notReady: local.lists.notReady,
       // Data problems first (several open trips on one truck), then delayed trips.
       onTrip: lists.onTrip.sort((a, b) => (b.openTrips - a.openTrips) || ((b.trip.status === 'DELAYED') - (a.trip.status === 'DELAYED'))),
     },

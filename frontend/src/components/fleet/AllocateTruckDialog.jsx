@@ -84,6 +84,8 @@ export default function AllocateTruckDialog({ open, onClose, vehicle, trailer, d
                       <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap" useFlexGap>
                         <Typography fontWeight={800}>{t.number}</Typography>
                         <Chip size="small" variant="outlined" label={pretty(t.status)} />
+                        {/* Which compliance documents the trip checks: Local or Transit. */}
+                        {t.complianceOperation && <Chip size="small" color={t.complianceOperation === 'LOCAL' ? 'default' : 'info'} label={pretty(t.complianceOperation)} />}
                       </Stack>
                       <Typography variant="body2" fontWeight={700}>{t.origin || '—'} → {t.destination || '—'}</Typography>
                       <Typography variant="caption" color="text.secondary">

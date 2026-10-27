@@ -19,6 +19,16 @@ import 'truck_detail_screen.dart';
 /// every truck is on a trip, ready for a new trip, or not ready (with reasons).
 /// A Transport Coordinator gets only their own and handed-over trucks.
 const fleetStatusResource = Resource('/fleet/status');
+/// Which trip type readiness is shown for: compliance documents can apply to
+/// Local trips, Transit trips or both (C28 is Transit only).
+class ReadinessTripType extends Notifier<String> {
+  @override
+  String build() => 'LOCAL';
+  void set(String value) => state = value;
+}
+
+final readinessTripTypeProvider = NotifierProvider<ReadinessTripType, String>(ReadinessTripType.new);
+
 final fleetStatusProvider = FutureProvider.autoDispose<Json?>((ref) async {
   ref.watch(actingCompanyProvider);
   final s = ref.watch(sessionProvider);
@@ -34,7 +44,7 @@ final fleetStatusProvider = FutureProvider.autoDispose<Json?>((ref) async {
 // Short labels and colours for the server's reason buckets.
 const _reasonLabel = {
   'truckDown': 'Truck down', 'workshop': 'Workshop', 'sheq': 'SHEQ hold', 'noDriver': 'No driver',
-  'driverRestricted': 'Driver restricted', 'noTrailer': 'No trailer', 'trailerDown': 'Trailer down',
+  'driverRestricted': 'Driver not cleared', 'noTrailer': 'No trailer', 'trailerDown': 'Trailer down',
   'truckCompliance': 'Truck documents', 'trailerCompliance': 'Trailer documents', 'driverDocuments': 'Driver documents',
   'otherHold': 'Other hold',
 };
@@ -95,13 +105,17 @@ class _Board extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final tr = ref.watch(trProvider);
     final scheme = Theme.of(context).colorScheme;
-    final t = data.obj('totals') ?? const {};
-    final lists = data.obj('lists') ?? const {};
+    // Ready / not ready (and why) for the chosen trip type; on-trip is shared.
+    final tripType = ref.watch(readinessTripTypeProvider);
+    final op = data.obj('operations')?.obj(tripType);
+    final Json t = {...?data.obj('totals'), ...?op?.obj('totals')};
+    final Json lists = {...?data.obj('lists'), ...?op?.obj('lists')};
+    final readyFor = op == null ? tr('trucks ready for a new trip') : tripType == 'TRANSIT' ? tr('trucks ready for transit trips') : tr('trucks ready for local trips');
     final mine = data.str('scope') == 'MY_TRUCKS';
     final ready = lists.list('ready');
     final notReady = lists.list('notReady');
     final onTrip = lists.list('onTrip');
-    final reasons = data.list('reasons').where((r) => (r.number('value') ?? 0) > 0).toList()
+    final reasons = (op?.list('reasons') ?? data.list('reasons')).where((r) => (r.number('value') ?? 0) > 0).toList()
       ..sort((a, b) => (b.number('value') ?? 0).compareTo(a.number('value') ?? 0));
     final stages = data.list('stages');
     final companies = data.list('companies');
@@ -113,6 +127,7 @@ class _Board extends ConsumerWidget {
 
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       SectionHeader(mine ? tr('My trucks right now') : tr('Fleet right now')),
+      if (data.obj('operations') != null) const Padding(padding: EdgeInsets.only(bottom: 10), child: TripTypeSwitch()),
       SectionCard(
         child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
           Row(children: [
@@ -120,7 +135,7 @@ class _Board extends ConsumerWidget {
             const SizedBox(width: 16),
             Expanded(
               child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                Text('${fmtNum(t.number('ready'), decimals: 0)} ${tr('trucks ready for a new trip')}',
+                Text('${fmtNum(t.number('ready'), decimals: 0)} $readyFor',
                     style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 17, height: 1.2)),
                 const SizedBox(height: 4),
                 Text(
@@ -146,6 +161,9 @@ class _Board extends ConsumerWidget {
           ),
         ]),
       ).animateIn(i++),
+      // A TC sees their own trucks plus trucks handed over to them.
+      SectionHeader(mine ? tr('My trucks and drivers (incl. handovers)') : tr('Trucks and drivers right now')),
+      _TrucksAndDrivers(onTrip: onTrip, ready: ready, notReady: notReady, local: tripType != 'TRANSIT', open: list).animateIn(i++),
       const SizedBox(height: 12),
       KpiGrid(children: [
         KpiTile(
@@ -237,13 +255,16 @@ class _CompactBoard extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final tr = ref.watch(trProvider);
-    final t = data.obj('totals') ?? const {};
-    final lists = data.obj('lists') ?? const {};
+    final op = data.obj('operations')?.obj(ref.watch(readinessTripTypeProvider));
+    final Json t = {...?data.obj('totals'), ...?op?.obj('totals')};
+    final Json lists = {...?data.obj('lists'), ...?op?.obj('lists')};
     void list(String title, String key, String kind) => Navigator.of(context).push(MaterialPageRoute(
         builder: (_) => FleetTruckListScreen(title: title, rows: lists.list(key), kind: kind)));
     return Padding(
       padding: const EdgeInsets.only(top: 10),
-      child: MixBar(
+      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        if (op != null) const Padding(padding: EdgeInsets.only(bottom: 10), child: TripTypeSwitch()),
+        MixBar(
         title: '${fmtNum(t.number('ready'), decimals: 0)} ${tr('ready')} · ${fmtNum(t.number('onTrip'), decimals: 0)} ${tr('on trip')} · ${fmtNum(t.number('notReady'), decimals: 0)} ${tr('not ready')}',
         trailing: '${fmtNum(t.number('readyPercent'), decimals: 0)}% ${tr('ready')}',
         parts: [
@@ -252,6 +273,108 @@ class _CompactBoard extends ConsumerWidget {
           MixPart(tr('Not ready'), t.number('notReady') ?? 0, Accents.amber, onTap: () => list(tr('Not ready'), 'notReady', 'notReady')),
         ],
       ).animateIn(0),
+      ]),
+    );
+  }
+}
+
+/// Every truck in one plain line each: on a trip (and any with no driver),
+/// parked and ready, parked and blocked with a driver waiting, parked with
+/// no driver. Counted from the truck lists so the numbers always add up.
+class _TrucksAndDrivers extends ConsumerWidget {
+  const _TrucksAndDrivers({required this.onTrip, required this.ready, required this.notReady, required this.local, required this.open});
+  final List<Json> onTrip;
+  final List<Json> ready;
+  final List<Json> notReady;
+  final bool local;
+  final void Function(String title, List<Json> rows, String kind, {String? hint}) open;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final tr = ref.watch(trProvider);
+    bool hasDriver(Json r) => r.obj('driver')?.str('id') != null;
+    final driving = onTrip.map((r) => r.obj('driver')?.str('id')).whereType<String>().toSet().length;
+    final noDriverOnTrip = onTrip.where((r) => !hasDriver(r)).toList();
+    final blockedWithDriver = notReady.where(hasDriver).toList();
+    final blockedNoDriver = notReady.where((r) => !hasDriver(r)).toList();
+    final readyTitle = local ? tr('Parked and ready for local trips') : tr('Parked and ready for transit trips');
+    return SectionCard(
+      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        _ExplainLine(count: onTrip.length, color: Accents.blue, title: tr('On a trip'), text: '$driving ${tr('drivers are driving them.')}',
+            onTap: () => open(tr('On a trip'), onTrip, 'onTrip')),
+        if (noDriverOnTrip.isNotEmpty)
+          _ExplainLine(count: noDriverOnTrip.length, color: Accents.red, indent: true, title: tr('On a trip with no driver recorded'),
+              text: tr('Add the driver on the trip or the truck so you know who is driving.'),
+              onTap: () => open(tr('On a trip with no driver recorded'), noDriverOnTrip, 'onTrip')),
+        _ExplainLine(count: ready.length, color: Accents.green, title: readyTitle,
+            text: tr('Driver, trailer and documents are in order. These drivers can be sent out today.'),
+            onTap: () => open(readyTitle, ready, 'ready')),
+        _ExplainLine(count: blockedWithDriver.length, color: Accents.amber, title: tr('Parked and blocked, driver waiting'),
+            text: tr('The driver is there but the truck cannot go yet. Fix the truck to put the driver to work.'),
+            onTap: () => open(tr('Parked and blocked, driver waiting'), blockedWithDriver, 'notReady')),
+        _ExplainLine(count: blockedNoDriver.length, color: Accents.amber, title: tr('Parked with no driver'),
+            text: tr('Assign a driver to use these trucks.'),
+            onTap: () => open(tr('Parked with no driver'), blockedNoDriver, 'notReady')),
+      ]),
+    );
+  }
+}
+
+class _ExplainLine extends StatelessWidget {
+  const _ExplainLine({required this.count, required this.color, required this.title, required this.text, required this.onTap, this.indent = false});
+  final int count;
+  final Color color;
+  final String title;
+  final String text;
+  final VoidCallback onTap;
+  final bool indent;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return Padding(
+      padding: EdgeInsets.only(bottom: 8, left: indent ? 20 : 0),
+      child: Material(
+        color: color.withValues(alpha: .08),
+        borderRadius: BorderRadius.circular(14),
+        child: InkWell(
+          borderRadius: BorderRadius.circular(14),
+          onTap: onTap,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+            child: Row(children: [
+              SizedBox(width: 48, child: Text('$count', style: TextStyle(fontSize: 22, fontWeight: FontWeight.w900, color: color))),
+              Expanded(
+                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Text(title, style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 14)),
+                  const SizedBox(height: 2),
+                  Text(text, style: TextStyle(fontSize: 12.5, color: scheme.onSurfaceVariant, height: 1.3)),
+                ]),
+              ),
+              Icon(Iconsax.arrow_right_3, size: 16, color: scheme.onSurfaceVariant),
+            ]),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Local | Transit switch shared by every fleet board on the phone.
+class TripTypeSwitch extends ConsumerWidget {
+  const TripTypeSwitch({super.key});
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final tr = ref.watch(trProvider);
+    return SegmentedButton<String>(
+      segments: [
+        ButtonSegment(value: 'LOCAL', label: Text(tr('Local trips'))),
+        ButtonSegment(value: 'TRANSIT', label: Text(tr('Transit trips'))),
+      ],
+      selected: {ref.watch(readinessTripTypeProvider)},
+      showSelectedIcon: false,
+      onSelectionChanged: (v) => ref.read(readinessTripTypeProvider.notifier).set(v.first),
     );
   }
 }
@@ -342,6 +465,8 @@ class FleetTruckCard extends ConsumerWidget {
     final driver = row.obj('driver')?.str('name');
     final trailer = row.obj('trailer')?.str('registrationNumber');
     final reasons = (row['reasons'] as List? ?? const []).whereType<String>().toList();
+    // The exact blockers ("Driver licence number not recorded") when the server sends them.
+    final blockers = (row['blockers'] as List? ?? const []).whereType<Map>().toList();
     final subtitle = kind == 'onTrip' && trip != null
         ? '${trip.str('number') ?? ''} · ${tr.code(trip.str('status'))}\n${trip.str('from') ?? '—'} → ${trip.str('to') ?? '—'}'
         : [driver ?? tr('No driver'), trailer != null ? '${tr('Trailer')} $trailer' : tr('No trailer')].join(' · ');
@@ -357,7 +482,11 @@ class FleetTruckCard extends ConsumerWidget {
               : const Icon(Iconsax.arrow_right_3, size: 18),
       footer: kind == 'notReady' && reasons.isNotEmpty
           ? Wrap(spacing: 6, runSpacing: 6, children: [
-              for (final r in reasons) Tag(tr(_reasonLabel[r] ?? r), color: _reasonColor(r), icon: _reasonIcon(r)),
+              if (blockers.isNotEmpty)
+                for (final b in blockers)
+                  Tag(tr('${b['title'] ?? _reasonLabel[b['key']] ?? ''}'), color: _reasonColor('${b['key']}'), icon: _reasonIcon('${b['key']}'))
+              else
+                for (final r in reasons) Tag(tr(_reasonLabel[r] ?? r), color: _reasonColor(r), icon: _reasonIcon(r)),
             ])
           : null,
       onTap: () => _openTruck(context, ref, row),
