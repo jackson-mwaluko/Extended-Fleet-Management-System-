@@ -248,6 +248,7 @@ class _CargoFormState extends ConsumerState<_CargoForm> {
     final diff = rec.number('revenueVariance');
     final reason = rec.str('revenueVarianceReason');
     final parts = <String>[tr('Offloading recorded')];
+    if (!ref.read(sessionProvider).moduleOn('finance')) return parts.first;
     if (actual == null) {
       parts.add(tr('no rate — revenue not recorded'));
     } else {
@@ -322,6 +323,8 @@ class _CargoFormState extends ConsumerState<_CargoForm> {
     final entered = double.tryParse(_tonnes.text.replaceAll(',', '.'));
     final expected = widget.shipment.number('expectedRevenue');
     final revenueNow = _revenueFor(entered);
+    // Revenue figures only while the Finance module is switched on.
+    final showRevenue = ref.watch(sessionProvider).moduleOn('finance');
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       InfoTile(label: tr('Truck'), value: '${widget.shipment.str('truckNumber') ?? ''} · ${widget.shipment.str('destination') ?? ''}', icon: Iconsax.truck),
       const SizedBox(height: 14),
@@ -341,7 +344,9 @@ class _CargoFormState extends ConsumerState<_CargoForm> {
       const SizedBox(height: 12),
       _rateSection(tr),
       const SizedBox(height: 8),
-      if (_rateValue == null)
+      if (!showRevenue)
+        const SizedBox.shrink()
+      else if (_rateValue == null)
         AlertStrip(message: tr('No rate yet — revenue will not be recorded until a rate is entered.'), tone: AlertTone.warning)
       else if (_load && revenueNow != null)
         AlertStrip(message: '${tr('Expected revenue')} $_currency ${fmtNum(revenueNow, decimals: 0)}', tone: AlertTone.info)

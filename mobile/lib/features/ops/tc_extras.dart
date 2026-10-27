@@ -429,7 +429,9 @@ class _TruckHistoryViewState extends ConsumerState<TruckHistoryView> {
         onRefresh: () => ref.refresh(_truckHistoryProvider(key).future).then((_) {}),
         builder: (data) {
           final counts = data.obj('counts') ?? const {};
-          final options = _historyCategories.where((c) => (c == 'all' || (counts.number(c) ?? 0) > 0) && !(widget.driverView && c == 'revenue')).toList();
+          // Revenue is hidden from drivers, and from everyone while Finance is switched off.
+          final hideRevenue = widget.driverView || !ref.watch(sessionProvider).moduleOn('finance');
+          final options = _historyCategories.where((c) => (c == 'all' || (counts.number(c) ?? 0) > 0) && !(hideRevenue && c == 'revenue')).toList();
           final since = data.obj('driverView')?.date('since');
           final total = data.number('total') ?? 0;
           final limit = data.number('limit') ?? 25;
@@ -458,7 +460,7 @@ class _TruckHistoryViewState extends ConsumerState<TruckHistoryView> {
             if (finances.isNotEmpty) ...[
               const SizedBox(height: 12),
               Wrap(spacing: 6, runSpacing: 6, children: [
-                for (final e in finances.entries.where((e) => !(widget.driverView && e.key == 'revenue')))
+                for (final e in finances.entries.where((e) => !(hideRevenue && e.key == 'revenue')))
                   for (final t in asJsonList(e.value))
                     if (t.number('amount') != null) Tag('${tr.code(e.key.toUpperCase())} ${fmtMoneyCompact(t.number('amount'), t.str('currency'))}', color: Accents.slate),
               ]),

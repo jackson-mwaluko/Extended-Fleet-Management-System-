@@ -27,6 +27,10 @@ class Session extends ChangeNotifier {
 
   String get role => user?.str('role') ?? '';
   bool get isDriver => role == 'DRIVER';
+
+  /// Whether a module (finance, fx, fleet …) is switched on for this user's
+  /// company in Settings; unknown modules count as on.
+  bool moduleOn(String key) => (user?['modules'] as Map?)?[key] != false;
   String get displayName => [user?.str('firstName'), user?.str('lastName')].whereType<String>().join(' ');
 
   /// Fleet permission keys (`fleet.*`) and dynamic RBAC keys from /auth/me.

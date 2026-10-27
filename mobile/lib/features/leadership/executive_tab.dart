@@ -197,7 +197,8 @@ class _ExecutiveBody extends ConsumerWidget {
         ],
         SectionHeader(tr('Modules')),
         _ModuleGrid(modules: modules),
-        if (management != null) ...[
+        // Revenue and costs only while the Finance module is switched on.
+        if (management != null && ref.watch(sessionProvider).moduleOn('finance')) ...[
           SectionHeader(
             '${tr('Finance')} · ${management.obj('period')?.str('label') ?? 'MTD'}',
           ),
