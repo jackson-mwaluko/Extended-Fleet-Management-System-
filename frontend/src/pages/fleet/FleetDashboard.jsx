@@ -26,6 +26,7 @@ export default function FleetDashboard() {
   const [tcCapacity, setTcCapacity] = useState([]);
   const [tripType, chooseTripType] = useReadinessTripType();
   const [truckList, setTruckList] = useState(null);
+  const [showAllTcPressure, setShowAllTcPressure] = useState(false);
   const showSkeleton = useDelayedLoading((loading && !data) || (fleet.loading && !fleet.data));
 
   useEffect(() => {
@@ -62,7 +63,12 @@ export default function FleetDashboard() {
   const delayedPct = Number(fs.openTrips || 0) ? Math.round((Number(t.delayed || 0) / Math.max(1, Number(fs.openTrips || 0))) * 100) : 0;
   const assignedPermanent = tcCapacity.reduce((sum, row) => sum + Number(row.assigned || 0), 0);
   const unallocatedTrucks = Math.max(0, totalFleet - assignedPermanent);
-  const tcPressureCount = tcCapacity.filter((row) => Number(row.remaining || 0) <= 0 || Number(row.utilizationPct ?? ((row.assigned || 0) / Math.max(1, row.max || 1) * 100)) >= 80).length;
+  const pressuredTcRows = tcCapacity.filter((row) => Number(row.remaining || 0) <= 0 || Number(row.utilizationPct ?? ((row.assigned || 0) / Math.max(1, row.max || 1) * 100)) >= 80);
+  const tcPressureCount = pressuredTcRows.length;
+  const sortedTcCapacity = [...tcCapacity].sort((left, right) => (right.utilizationPct || 0) - (left.utilizationPct || 0));
+  const shownTcCapacity = showAllTcPressure
+    ? [...pressuredTcRows].sort((left, right) => (right.utilizationPct || 0) - (left.utilizationPct || 0))
+    : sortedTcCapacity.slice(0, 6);
   const attention = Number(fs.notReady || 0) + Number(a.safetyBlocked || 0) + Number(a.emergenciesNew || 0) + Number(a.expiringDocs || 0) + Number(t.delayed || 0);
   const calm = Boolean(data) && attention === 0 && tcPressureCount === 0;
 
@@ -105,13 +111,18 @@ export default function FleetDashboard() {
           <Glass sx={{ p: { xs: 2, md: 2.4 }, mb: 2 }}>
             <Stack direction={{ xs: 'column', sm: 'row' }} justifyContent="space-between" alignItems={{ sm: 'center' }} spacing={1} sx={{ mb: 2 }}>
               <Typography sx={{ fontWeight: 700, letterSpacing: '-0.02em' }}>Fleet health pulse</Typography>
-              <StatusPill label={`${tcPressureCount} TC${tcPressureCount === 1 ? '' : 's'} near or full`} tone={tcPressureCount ? 'warning' : 'success'} />
+              <Box component="button" type="button" onClick={() => {
+                setShowAllTcPressure(true);
+                document.getElementById('tc-workload-pressure')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+              }} sx={{ all: 'unset', cursor: 'pointer', borderRadius: 999, '&:focus-visible': { outline: '2px solid', outlineColor: 'warning.main', outlineOffset: 3 } }}>
+                <StatusPill label={`${tcPressureCount} TC${tcPressureCount === 1 ? '' : 's'} near or full`} tone={tcPressureCount ? 'warning' : 'success'} />
+              </Box>
             </Stack>
             <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', sm: '1fr 1fr', lg: 'repeat(4, minmax(0, 1fr))' }, gap: 1.5 }}>
-              <HealthMeter label="Fleet utilization" value={utilizationPct} detail={`${fs.onTrip || 0} trucks on a trip`} tone={!totalFleet ? 'info' : utilizationPct >= 85 ? 'warning' : 'primary'} />
-              <HealthMeter label={view.opData ? `Ready for ${tripWord} trips` : 'Ready for allocation'} value={availabilityPct} detail={`${fs.ready || 0} trucks free with driver, trailer & documents`} tone={!totalFleet ? 'info' : availabilityPct < 20 ? 'warning' : 'success'} />
-              <HealthMeter label="Trip delay rate" value={delayedPct} detail={`${t.delayed || 0} delayed`} tone={!Number(t.active || 0) ? 'info' : delayedPct >= 20 ? 'error' : delayedPct ? 'warning' : 'success'} />
-              <Box sx={{ p: 1.6, borderRadius: '16px', bgcolor: (th) => alpha(th.palette.text.primary, 0.035), height: '100%' }}>
+              <HealthMeter label="Fleet utilization" value={utilizationPct} detail={`${fs.onTrip || 0} trucks on a trip`} tone={!totalFleet ? 'info' : utilizationPct >= 85 ? 'warning' : 'primary'} onClick={() => setTruckList({ kind: 'onTrip', title: 'Trucks currently on trips', rows: onTripRows })} />
+              <HealthMeter label={view.opData ? `Ready for ${tripWord} trips` : 'Ready for allocation'} value={availabilityPct} detail={`${fs.ready || 0} trucks free with driver, trailer & documents`} tone={!totalFleet ? 'info' : availabilityPct < 20 ? 'warning' : 'success'} onClick={() => setTruckList({ kind: 'ready', title: `Ready for ${tripWord} trips`, rows: readyRows })} />
+              <HealthMeter label="Trip delay rate" value={delayedPct} detail={`${t.delayed || 0} delayed`} tone={!Number(t.active || 0) ? 'info' : delayedPct >= 20 ? 'error' : delayedPct ? 'warning' : 'success'} onClick={() => navigate('/fleet/trips?status=DELAYED')} />
+              <Box component="button" type="button" onClick={() => navigate('/fleet/vehicles?coordinatorId=UNASSIGNED')} sx={{ all: 'unset', boxSizing: 'border-box', p: 1.6, borderRadius: '16px', bgcolor: (th) => alpha(th.palette.text.primary, 0.035), height: '100%', cursor: 'pointer', '&:hover': { bgcolor: (th) => alpha(th.palette.warning.main, 0.09) }, '&:focus-visible': { outline: '2px solid', outlineColor: 'warning.main', outlineOffset: 2 } }}>
                 <Typography sx={{ fontSize: 12, color: 'text.secondary' }}>Trucks without permanent TC</Typography>
                 <Stack direction="row" alignItems="baseline" spacing={0.6} sx={{ mt: 0.6 }}>
                   <Typography sx={{ fontSize: 28, fontWeight: 700, letterSpacing: '-0.04em', lineHeight: 1 }}>{unallocatedTrucks}</Typography>
@@ -181,7 +192,7 @@ export default function FleetDashboard() {
           </Grid>
 
           <Glass sx={{ mt: 2, p: { xs: 2, md: 2.4 } }}>
-            <Stack direction={{ xs: 'column', sm: 'row' }} justifyContent="space-between" alignItems={{ sm: 'center' }} spacing={1.5}>
+            <Stack id="tc-workload-pressure" direction={{ xs: 'column', sm: 'row' }} justifyContent="space-between" alignItems={{ sm: 'center' }} spacing={1.5} sx={{ scrollMarginTop: 88 }}>
               <Typography sx={{ fontWeight: 700, letterSpacing: '-0.02em' }}>TC workload pressure</Typography>
               <Button
                 size="small"
@@ -197,11 +208,11 @@ export default function FleetDashboard() {
             </Stack>
             {tcCapacity.length ? (
               <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', sm: '1fr 1fr', lg: 'repeat(3, minmax(0, 1fr))' }, gap: 1.5, mt: 2 }}>
-                {[...tcCapacity].sort((left, right) => (right.utilizationPct || 0) - (left.utilizationPct || 0)).slice(0, 6).map((row) => {
+                {shownTcCapacity.map((row) => {
                   const pct = Math.min(100, Number(row.utilizationPct ?? ((row.assigned || 0) / Math.max(1, row.max || 1) * 100)));
                   const pressure = row.remaining <= 0 ? 'error' : pct >= 80 ? 'warning' : 'success';
                   return (
-                    <Box key={row.id} sx={{ p: 1.6, borderRadius: '16px', bgcolor: (th) => alpha(th.palette.text.primary, 0.035) }}>
+                    <Box key={row.id} onClick={() => navigate(`/fleet/vehicles?coordinatorId=${encodeURIComponent(row.id)}`)} role="link" tabIndex={0} onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); navigate(`/fleet/vehicles?coordinatorId=${encodeURIComponent(row.id)}`); } }} sx={{ p: 1.6, borderRadius: '16px', bgcolor: (th) => alpha(th.palette.text.primary, 0.035), cursor: 'pointer', '&:hover': { bgcolor: (th) => alpha(th.palette.primary.main, 0.08) }, '&:focus-visible': { outline: '2px solid', outlineColor: 'primary.main' } }}>
                       <Stack direction="row" justifyContent="space-between" spacing={1} alignItems="center">
                         <Box sx={{ minWidth: 0 }}>
                           <Typography sx={{ fontWeight: 700 }} noWrap>{row.name}</Typography>
@@ -231,10 +242,10 @@ function Hint({ children, tone }) {
   return <Typography sx={{ fontSize: 12, color: tone ? `${tone}.main` : 'text.secondary' }} noWrap>{children}</Typography>;
 }
 
-function HealthMeter({ label, value, detail, tone = 'primary' }) {
+function HealthMeter({ label, value, detail, tone = 'primary', onClick }) {
   const pct = Math.max(0, Math.min(100, Number(value || 0)));
   return (
-    <Box sx={{ p: 1.6, borderRadius: '16px', bgcolor: (th) => alpha(th.palette.text.primary, 0.035), height: '100%' }}>
+    <Box component="button" type="button" onClick={onClick} sx={{ all: 'unset', boxSizing: 'border-box', display: 'block', width: '100%', textAlign: 'left', p: 1.6, borderRadius: '16px', bgcolor: (th) => alpha(th.palette.text.primary, 0.035), height: '100%', cursor: 'pointer', '&:hover': { bgcolor: (th) => alpha(th.palette.primary.main, 0.075) }, '&:focus-visible': { outline: '2px solid', outlineColor: `${tone}.main`, outlineOffset: 2 } }}>
       <Stack direction="row" justifyContent="space-between" spacing={1}>
         <Typography sx={{ fontSize: 12, color: 'text.secondary' }}>{label}</Typography>
         <Typography sx={{ fontSize: 12, fontWeight: 700, color: `${tone}.main` }}>{pct}%</Typography>

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import {
   Alert, Box, Card, CardContent, Button, Stack, TextField, MenuItem, Dialog, DialogTitle, DialogContent,
   DialogActions, Grid, IconButton, Tooltip, Chip, Typography, InputAdornment, LinearProgress, Divider, Paper,
@@ -65,6 +65,7 @@ const gridSx = {
 
 export default function Vehicles() {
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
   const { toast } = useToast();
   const { can } = useFleetPermissions();
   const canViewVehicles = can('fleet.vehicle.view');
@@ -74,7 +75,7 @@ export default function Vehicles() {
   const [search, setSearch] = useState('');
   const [status, setStatus] = useState('');
   const [hookFilter, setHookFilter] = useState('');
-  const [tcFilter, setTcFilter] = useState('');
+  const [tcFilter, setTcFilter] = useState(() => searchParams.get('coordinatorId') || '');
   const [dialog, setDialog] = useState(false);
   const [editingId, setEditingId] = useState(null);
   const [form, setForm] = useState(emptyForm);

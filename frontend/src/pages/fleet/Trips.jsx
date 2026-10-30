@@ -57,6 +57,7 @@ const emptyForm = {
 
 export default function Trips() {
   const { toast } = useToast();
+  const [searchParams, setSearchParams] = useSearchParams();
   const { can } = useFleetPermissions();
   const { tStatus } = useI18n();
   const [overview, setOverview] = useState(null);
@@ -65,7 +66,7 @@ export default function Trips() {
   const [search, setSearch] = useState('');
   useEffect(() => { const timer = setTimeout(() => setSearch(searchInput.trim()), 250); return () => clearTimeout(timer); }, [searchInput]);
   const [loading, setLoading] = useState(true);
-  const [status, setStatus] = useState('');
+  const [status, setStatus] = useState(() => searchParams.get('status') || '');
   const [dialog, setDialog] = useState(false);
   const [detail, setDetail] = useState(null);
   const [lookups, setLookups] = useState({ vehicles: [], routes: [], clients: [], excludedActiveCount: 0, excludedActiveTrips: [] });
@@ -89,7 +90,6 @@ export default function Trips() {
     catch (e) { if (request === overviewRequest.current) { setOverview(null); toast.error(e.response?.data?.message || 'Could not load route overview'); } } finally { if (request === overviewRequest.current) setLoading(false); }
   }, [status, search, toast]);
   useEffect(() => { load(); }, [load]);
-  const [searchParams, setSearchParams] = useSearchParams();
   const canCreateTrip = can('fleet.trip.create');
   useEffect(() => {
     if (searchParams.get('new') !== '1' || !canCreateTrip) return;

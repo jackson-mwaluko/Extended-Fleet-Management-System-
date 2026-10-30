@@ -12,7 +12,8 @@ import CheckCircleIcon from '@mui/icons-material/CheckCircleOutline';
 import DownloadIcon from '@mui/icons-material/DownloadOutlined';
 import { api, baseURL, getAccessToken, getActingCompany, requestRefresh, setAccessToken } from '../../api/client.js';
 import { useToast } from '../../context/ToastContext.jsx';
-import { buildBulkImportSelection, isBulkImportRowSelectable } from '../../utils/bulkImport.js';
+import { buildBulkImportSelection, filterBulkImportRows, isBulkImportRowError, isBulkImportRowSelectable } from '../../utils/bulkImport.js';
+import { ImportIssuesPanel, ImportRowMessage, importErrorRowSx } from '../common/BulkImportIssues.jsx';
 import BulkImportChangeConfirmDialog from './BulkImportChangeConfirmDialog.jsx';
 
 function authHeaders(extra = {}) {
@@ -146,6 +147,8 @@ export default function FleetOpsImport({
   const [progress, setProgress] = useState(null);
   const [file, setFile] = useState(null);
   const [preview, setPreview] = useState([]);
+  const [rowFilter, setRowFilter] = useState('all');
+  const tableRef = useRef(null);
   const [parseErrors, setParseErrors] = useState([]);
   const [summary, setSummary] = useState(null);
   const [included, setIncluded] = useState({});
@@ -250,6 +253,7 @@ export default function FleetOpsImport({
       setPreview(rows);
       setParseErrors(body.data?.parseErrors || []);
       setSummary(body.data?.summary || null);
+      setRowFilter('all');
       setIncluded(inc);
       setStep('preview');
       if (!rows.length) {
@@ -350,6 +354,17 @@ export default function FleetOpsImport({
       <Button variant={buttonVariant} color={color} startIcon={<PreviewIcon />} onClick={openDialog}>{buttonLabel}</Button>
     );
 
+  const visibleRows = filterBulkImportRows(preview, rowFilter, included);
+  const filterChip = (key) => ({
+    clickable: true,
+    variant: rowFilter === 'all' || rowFilter === key ? 'filled' : 'outlined',
+    onClick: () => {
+      setRowFilter((current) => (current === key ? 'all' : key));
+      if (tableRef.current) tableRef.current.scrollTop = 0;
+    },
+    sx: rowFilter === key && key !== 'all' ? { boxShadow: (t) => `0 0 0 2px ${t.palette.background.paper}, 0 0 0 3.5px ${t.palette.text.primary}` } : undefined,
+  });
+
   return (
     <>
       {trigger}
@@ -389,11 +404,11 @@ export default function FleetOpsImport({
               <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap sx={{ mb: 2 }}>
                 {summary && (
                   <>
-                    <Chip size="small" label={`${summary.total} rows`} />
-                    <Chip size="small" color="success" label={`${summary.ready} ready`} />
-                    <Chip size="small" color="warning" label={`${summary.excluded} excluded`} />
-                    {!!summary.identifierConflictCount && <Chip size="small" color="warning" label={`${summary.identifierConflictCount} licence/passport conflict(s)`} />}
-                    <Chip size="small" color="primary" label={`${selectedCount} selected`} />
+                    <Chip size="small" {...filterChip('all')} label={`${summary.total} rows`} />
+                    <Chip size="small" color="success" {...filterChip('ready')} label={`${summary.ready} ready`} />
+                    <Chip size="small" color="warning" {...filterChip('excluded')} disabled={!summary.excluded} label={`${summary.excluded} excluded`} />
+                    {!!summary.identifierConflictCount && <Chip size="small" color="warning" {...filterChip('conflicts')} label={`${summary.identifierConflictCount} licence/passport conflict(s)`} />}
+                    <Chip size="small" color="primary" {...filterChip('selected')} label={`${selectedCount} selected`} />
                   </>
                 )}
                 <Button size="small" onClick={() => toggleAllReady(true)}>Select all ready</Button>
@@ -443,7 +458,16 @@ export default function FleetOpsImport({
                 </Alert>
               )}
 
-              <TableContainer sx={{ maxHeight: 320, border: '1px solid', borderColor: 'divider', borderRadius: 1.5 }}>
+              <ImportIssuesPanel rows={preview} onShowRows={() => { setRowFilter('errors'); if (tableRef.current) tableRef.current.scrollTop = 0; }} />
+
+              {rowFilter !== 'all' && (
+                <Typography variant="caption" color="text.secondary" display="block" sx={{ mb: 1 }}>
+                  Showing {visibleRows.length} of {preview.length} rows ·{' '}
+                  <Box component="button" type="button" onClick={() => setRowFilter('all')} sx={{ border: 0, p: 0, bgcolor: 'transparent', color: 'primary.main', font: 'inherit', fontWeight: 700, cursor: 'pointer' }}>Show all</Box>
+                </Typography>
+              )}
+
+              <TableContainer ref={tableRef} sx={{ maxHeight: 320, border: '1px solid', borderColor: 'divider', borderRadius: 1.5, '& .MuiTableCell-stickyHeader': { bgcolor: 'background.paper', backgroundImage: 'none', zIndex: 3 } }}>
                 <Table size="small" stickyHeader>
                   <TableHead>
                     <TableRow>
@@ -455,11 +479,16 @@ export default function FleetOpsImport({
                     </TableRow>
                   </TableHead>
                   <TableBody>
-                    {preview.map((p) => {
+                    {visibleRows.length === 0 && (
+                      <TableRow>
+                        <TableCell colSpan={4 + columns.length} sx={{ py: 3, textAlign: 'center', color: 'text.secondary' }}>No rows in this group.</TableCell>
+                      </TableRow>
+                    )}
+                    {visibleRows.map((p) => {
                       const meta = statusMeta[p.status] || { label: p.status, color: 'default' };
                       const canSelect = isBulkImportRowSelectable(p);
                       return (
-                        <TableRow key={p.row} selected={!!included[p.row]} hover>
+                        <TableRow key={p.row} selected={!!included[p.row]} hover sx={isBulkImportRowError(p) ? importErrorRowSx : undefined}>
                           <TableCell padding="checkbox">
                             <Checkbox
                               checked={!!included[p.row]}
@@ -469,7 +498,7 @@ export default function FleetOpsImport({
                           </TableCell>
                           <TableCell>{p.row}</TableCell>
                           <TableCell><Chip size="small" color={meta.color} label={meta.label} /></TableCell>
-                          <TableCell sx={{ minWidth: 220 }}><Typography variant="caption">{p.message}</Typography></TableCell>
+                          <TableCell sx={{ minWidth: 260 }}><ImportRowMessage row={p} /></TableCell>
                           {columns.map((c) => (
                             <TableCell key={c.key} sx={c.bold ? { fontWeight: 700 } : undefined}>
                               {p[c.key] || (c.emptyLabel ? <Typography variant="caption" color="text.secondary">{c.emptyLabel}</Typography> : '—')}

@@ -689,29 +689,69 @@ function importExpiryAliases(requirement) {
   ].filter(Boolean);
 }
 
-async function complianceAssetByRegistration(companyId, ownerType, registrationNumber) {
-  const identifierKey = normalizeFleetIdentifier(registrationNumber);
-  if (!identifierKey) return null;
-  const expectedType = ownerType === 'TRAILER' ? 'TRAILER' : 'VEHICLE';
-  const identity = await prisma.fleetAssetIdentity.findUnique({
-    where: { companyId_identifierKind_identifierKey: { companyId, identifierKind: 'REGISTRATION', identifierKey } },
-  }).catch(() => null);
-  if (identity) {
-    if (identity.assetType !== expectedType) {
-      throw ApiError.conflict(`${registrationNumber} is registered as a ${identity.assetType === 'TRAILER' ? 'trailer' : 'truck'}, not a ${ownerType === 'TRAILER' ? 'trailer' : 'truck'}.`);
+async function forEachConcurrent(items, limit, callback) {
+  let next = 0;
+  const workers = Array.from({ length: Math.min(limit, items.length) }, async () => {
+    while (next < items.length) {
+      const index = next++;
+      await callback(items[index]);
     }
-    const indexed = ownerType === 'TRAILER'
-      ? await prisma.trailer.findFirst({ where: { id: identity.assetId, companyId, deletedAt: null } })
-      : await prisma.vehicle.findFirst({ where: { id: identity.assetId, companyId, deletedAt: null } });
-    if (indexed) return indexed;
-  }
-  const model = ownerType === 'TRAILER' ? prisma.trailer : prisma.vehicle;
-  const candidates = await model.findMany({
-    where: { companyId, deletedAt: null },
-    select: { id: true, registrationNumber: true },
   });
-  const match = candidates.find((row) => normalizeFleetIdentifier(row.registrationNumber) === identifierKey);
-  return match ? model.findFirst({ where: { id: match.id, deletedAt: null } }) : null;
+  await Promise.all(workers);
+}
+
+// Prepare the complete set of assets and indexed identities once per import.
+// The row loop may handle hundreds of records; doing a database lookup for
+// every registration made the import scale linearly in network round trips.
+async function complianceImportAssetLookup(companyId, ownerType, rows) {
+  const identifiers = [...new Set(rows
+    .map((row) => normalizeFleetIdentifier(row.registrationNumber))
+    .filter(Boolean))];
+  if (!identifiers.length) return () => null;
+
+  const model = ownerType === 'TRAILER' ? prisma.trailer : prisma.vehicle;
+  const [candidates, identities] = await Promise.all([
+    model.findMany({ where: { companyId, deletedAt: null }, select: { id: true, registrationNumber: true } }),
+    prisma.fleetAssetIdentity.findMany({
+      where: { companyId, identifierKind: 'REGISTRATION', identifierKey: { in: identifiers } },
+    }),
+  ]);
+  const candidateByRegistration = new Map();
+  for (const candidate of candidates) {
+    const key = normalizeFleetIdentifier(candidate.registrationNumber);
+    if (key && !candidateByRegistration.has(key)) candidateByRegistration.set(key, candidate.id);
+  }
+  const identityByRegistration = new Map(identities.map((identity) => [identity.identifierKey, identity]));
+  const expectedType = ownerType === 'TRAILER' ? 'TRAILER' : 'VEHICLE';
+  const assetIds = new Set();
+  for (const [key, identity] of identityByRegistration) {
+    if (identity.assetType === expectedType) assetIds.add(identity.assetId);
+    const candidateId = candidateByRegistration.get(key);
+    if (candidateId) assetIds.add(candidateId);
+  }
+  for (const key of identifiers) {
+    const candidateId = candidateByRegistration.get(key);
+    if (candidateId) assetIds.add(candidateId);
+  }
+  const assets = assetIds.size
+    ? await model.findMany({ where: { companyId, deletedAt: null, id: { in: [...assetIds] } } })
+    : [];
+  const assetById = new Map(assets.map((asset) => [asset.id, asset]));
+
+  return (registrationNumber) => {
+    const key = normalizeFleetIdentifier(registrationNumber);
+    if (!key) return null;
+    const identity = identityByRegistration.get(key);
+    if (identity) {
+      if (identity.assetType !== expectedType) {
+        throw ApiError.conflict(`${registrationNumber} is registered as a ${identity.assetType === 'TRAILER' ? 'trailer' : 'truck'}, not a ${ownerType === 'TRAILER' ? 'trailer' : 'truck'}.`);
+      }
+      const indexed = assetById.get(identity.assetId);
+      if (indexed) return indexed;
+    }
+    const candidateId = candidateByRegistration.get(key);
+    return candidateId ? assetById.get(candidateId) || null : null;
+  };
 }
 
 async function complianceImportSpec(companyId, ownerType, actorId = null) {
@@ -783,9 +823,46 @@ export const importRegister = asyncHandler(async (req, res) => {
     },
     select: { id: true },
   });
-  const requirementByKind = new Map(requirements.map((r) => [complianceTypeCode(r), r]));
   const results = { updated: 0, documents: 0, unchanged: 0, skipped: 0, errors: [...errors], warnings: [] };
   const notifiedMissingAssets = new Set();
+  const findAsset = ownerType === 'DRIVER' ? null : await complianceImportAssetLookup(companyId, ownerType, rows);
+  let driverByReference = null;
+  if (ownerType === 'DRIVER') {
+    // Resolve the Fleet Register once, instead of rebuilding its driver list
+    // (and issuing several queries) for every spreadsheet row.
+    const driverRows = await buildComplianceDriverRows({ companyId });
+    const profiles = driverRows.length
+      ? await prisma.driverProfile.findMany({ where: { id: { in: driverRows.map((driver) => driver.id) } } })
+      : [];
+    const profileById = new Map(profiles.map((profile) => [profile.id, profile]));
+    driverByReference = new Map();
+    for (const driver of driverRows) {
+      const profile = profileById.get(driver.id);
+      if (!profile) continue;
+      for (const value of [driver.employeeNumber, driver.name, driver.phone, driver.registrationNumber]) {
+        const key = String(value || '').trim().toLowerCase();
+        if (key && !driverByReference.has(key)) driverByReference.set(key, profile);
+      }
+    }
+  }
+  // Process separate assets concurrently while keeping duplicate rows for the
+  // same asset in spreadsheet order. This improves throughput without racing
+  // updates to the same compliance records.
+  const groupsByAsset = new Map();
+  for (const row of rows) {
+    let key;
+    if (ownerType === 'DRIVER') {
+      const ref = String(row.driverRef || '').trim().toLowerCase();
+      key = `DRIVER:${driverByReference.get(ref)?.id || ref || row.__row}`;
+    } else {
+      const registration = normalizeFleetIdentifier(row.registrationNumber);
+      try { key = `ASSET:${findAsset(registration)?.id || registration || row.__row}`; }
+      catch { key = `REGISTRATION:${registration || row.__row}`; }
+    }
+    if (!groupsByAsset.has(key)) groupsByAsset.set(key, []);
+    groupsByAsset.get(key).push(row);
+  }
+  const rowGroups = [...groupsByAsset.values()];
   const streamProgress = String(req.get('accept') || '').includes('application/x-ndjson');
   const send = (event) => {
     try {
@@ -808,7 +885,8 @@ export const importRegister = asyncHandler(async (req, res) => {
     }
   };
 
-  for (const row of rows) {
+  await forEachConcurrent(rowGroups, 6, async (group) => {
+  for (const row of group) {
     const registrationNumber = ownerType === 'DRIVER' ? '' : normalizeFleetIdentifier(row.registrationNumber);
     if (ownerType !== 'DRIVER' && !registrationNumber) { results.skipped += 1; results.errors.push(`Row ${row.__row}: missing registration number`); tickProgress(); continue; }
     if (ownerType === 'DRIVER' && !String(row.driverRef || '').trim()) { results.skipped += 1; results.errors.push(`Row ${row.__row}: missing driver reference`); tickProgress(); continue; }
@@ -818,12 +896,10 @@ export const importRegister = asyncHandler(async (req, res) => {
       let asset;
       if (ownerType === 'DRIVER') {
         const ref = String(row.driverRef || '').trim().toLowerCase();
-        const drivers = await buildComplianceDriverRows({ companyId });
-        const hit = drivers.find((d) => [d.employeeNumber,d.name,d.phone,d.registrationNumber].some((v) => String(v || '').trim().toLowerCase() === ref));
-        if (!hit) throw ApiError.notFound(`Driver ${row.driverRef || ''} is not in the Fleet Register`);
-        asset = await prisma.driverProfile.findUnique({ where: { id: hit.id } });
+        asset = driverByReference.get(ref);
+        if (!asset) throw ApiError.notFound(`Driver ${row.driverRef || ''} is not in the Fleet Register`);
       } else {
-        asset = await complianceAssetByRegistration(companyId, ownerType, registrationNumber);
+        asset = findAsset(registrationNumber);
         if (!asset) {
           const assetLabel = ownerType === 'TRAILER' ? 'Trailer' : 'Truck';
           const managerNotice = fleetManagers.length
@@ -937,6 +1013,7 @@ export const importRegister = asyncHandler(async (req, res) => {
     }
     tickProgress();
   }
+  });
 
   if (streamProgress) {
     send({ type: 'done', data: results });
