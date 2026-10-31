@@ -22,3 +22,12 @@ export const verifyResetToken = (token) => {
   if (decoded.kind !== 'reset') throw new Error('Invalid token kind');
   return decoded;
 };
+
+export const signInviteToken = (payload) =>
+  jwt.sign({ ...payload, kind: 'invite' }, env.jwt.accessSecret, { expiresIn: '72h' });
+
+export const verifyInviteToken = (token) => {
+  const decoded = jwt.verify(token, env.jwt.accessSecret);
+  if (decoded.kind !== 'invite') throw new Error('Invalid token kind');
+  return decoded;
+};

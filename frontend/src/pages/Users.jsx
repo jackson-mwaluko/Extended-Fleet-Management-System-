@@ -20,6 +20,12 @@ import EditIcon from '@mui/icons-material/EditOutlined';
 import ShieldIcon from '@mui/icons-material/AdminPanelSettingsOutlined';
 import CheckIcon from '@mui/icons-material/Check';
 import CloseIcon from '@mui/icons-material/Close';
+import SendIcon from '@mui/icons-material/SendOutlined';
+import MailIcon from '@mui/icons-material/MarkEmailReadOutlined';
+import HourglassIcon from '@mui/icons-material/HourglassBottomOutlined';
+import BadgeIcon from '@mui/icons-material/BadgeOutlined';
+import LockIcon from '@mui/icons-material/LockOutlined';
+import BusinessIcon from '@mui/icons-material/BusinessOutlined';
 import { api } from '../api/client.js';
 import ImportExportBar from '../components/common/ImportExportBar.jsx';
 import { Deck, Hero, StatusPill } from '../components/dashboard/commandUi.jsx';
@@ -273,7 +279,8 @@ export default function Users() {
     const defaultRole = tab === 'reserve' || tab === 'drivers' ? 'DRIVER' : 'EMPLOYEE';
     const defaultPool = tab === 'reserve' ? 'reserve' : 'regular';
     setForm({
-      firstName: '', lastName: '', email: '', password: '', role: defaultRole, driverPool: defaultPool,
+      firstName: '', lastName: '', email: '', role: defaultRole, driverPool: defaultPool,
+      accountSetup: 'invite', password: '',
       departmentId: defaultRole === 'DRIVER' ? fleetDeptId(deptList) : '',
       companyId: '', companyIds: [], allCompanies: false, jobTitle: '', phone: '',
     });
@@ -305,15 +312,19 @@ export default function Users() {
 
   const submit = async () => {
     setSaving(true); setError('');
+    let invitationResult = null;
     try {
       if (dialog === 'create') {
-        await api.post('/auth/register', {
-          firstName: form.firstName, lastName: form.lastName, email: form.email, password: form.password,
+        const { data: created } = await api.post('/auth/register', {
+          firstName: form.firstName, lastName: form.lastName, email: form.email,
+          sendInvitation: form.accountSetup === 'invite',
+          ...(form.accountSetup === 'password' ? { password: form.password } : {}),
           role: form.role, departmentId: form.departmentId || undefined, companyId: form.companyId || undefined,
           companyIds: form.allCompanies ? [] : (form.companyIds || []), allCompanies: !!form.allCompanies,
           jobTitle: form.jobTitle || undefined, phone: form.phone || undefined,
           ...(form.role === 'DRIVER' ? { driverPool: form.driverPool || 'regular' } : {}),
         }, { _silent: true });
+        invitationResult = created;
       } else {
         const payload = {
           firstName: form.firstName, lastName: form.lastName, email: form.email, role: form.role,
@@ -326,7 +337,9 @@ export default function Users() {
         await api.patch(`/users/${form.id}`, payload, { _silent: true });
       }
       setDialog(null); load();
-      toast.success(dialog === 'create' ? 'User created' : 'Changes saved');
+      toast.success(dialog === 'create'
+          ? (invitationResult?.invitationSent ? 'User created and invitation sent' : (invitationResult?.invitationError || 'User created'))
+          : 'Changes saved');
     } catch (e) {
       setError(e.response?.data?.message || 'Something went wrong');
     } finally {
@@ -475,8 +488,26 @@ export default function Users() {
   }, [tab]);
 
   const info = roleInfo(form.role);
-
   const pill = { borderRadius: 999, textTransform: 'none', fontWeight: 700, height: 32 };
+
+  // Derive invitation status for a user row
+  const inviteStatus = (u) => {
+    if (!u.invitationSentAt && u.lastLoginAt) return { label: 'Active', color: 'success', icon: <CheckIcon sx={{ fontSize: 14 }} /> };
+    if (u.invitationAcceptedAt) return { label: 'Accepted', color: 'success', icon: <CheckIcon sx={{ fontSize: 14 }} /> };
+    if (u.invitationClickedAt) return { label: 'Link opened', color: 'warning', icon: <MailIcon sx={{ fontSize: 14 }} /> };
+    if (u.invitationSentAt) return { label: 'Invite sent', color: 'info', icon: <HourglassIcon sx={{ fontSize: 14 }} /> };
+    return null;
+  };
+
+  const resendInvitation = async (u) => {
+    try {
+      await api.post('/auth/resend-invitation', { userId: u.id }, { _silent: true });
+      toast.success(`Invitation resent to ${u.email}`);
+      load();
+    } catch (e) {
+      toast.error(e.response?.data?.message || 'Could not resend invitation');
+    }
+  };
 
   return (
     <Box>
@@ -576,6 +607,8 @@ export default function Users() {
             canManage={canManage}
             onOpen={(u) => (canManage ? openEdit(u) : null)}
             onAssign={canManage ? openAssignTruck : null}
+            inviteStatus={inviteStatus}
+            onResendInvite={canManage ? resendInvitation : null}
           />
           {total > pageSize && (
             <Stack alignItems="center" sx={{ mt: 2 }}>
@@ -610,152 +643,243 @@ export default function Users() {
       )}
 
       {/* Create / Edit dialog */}
-      <Dialog open={!!dialog} onClose={() => setDialog(null)} maxWidth="sm" fullWidth>
-        <DialogTitle>
-          <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap" useFlexGap>
-            <Typography component="span" fontWeight={800}>{dialog === 'create' ? 'Add User' : `Edit — ${form.firstName} ${form.lastName}`}</Typography>
-            {form.role && <Chip size="small" color={roleMeta(form.role).color} label={roleMeta(form.role).label} sx={{ fontWeight: 800 }} />}
-          </Stack>
-        </DialogTitle>
-        <DialogContent>
-          {error && <Alert severity="error" sx={{ mb: 2 }}>{error}</Alert>}
-          {form.role && (
-            <Paper variant="outlined" sx={{ mb: 2, p: 1.5, bgcolor: 'action.hover', borderRadius: 2.5 }}>
-              <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap" useFlexGap>
-                <ShieldIcon fontSize="small" color="primary" />
-                <Typography variant="body2" fontWeight={700}>Selected role:</Typography>
-                <Chip size="small" color={roleMeta(form.role).color} label={roleMeta(form.role).label} sx={{ fontWeight: 800 }} />
-                {form.role === 'TRANSPORT_COORDINATOR' && (
-                  <Typography variant="caption" color="text.secondary">An employee profile is created automatically so trucks can be assigned.</Typography>
-                )}
-                {form.role === 'DRIVER' && (
-                  <Typography variant="caption" color="text.secondary">Driver profile and Fleet Operations department are applied automatically.</Typography>
-                )}
-              </Stack>
-            </Paper>
-          )}
-          <Grid container spacing={2} sx={{ mt: 0 }}>
-            <Grid item xs={6}><TextField label="First name" fullWidth value={form.firstName || ''} onChange={(e) => setForm({ ...form, firstName: e.target.value })} required /></Grid>
-            <Grid item xs={6}><TextField label="Last name" fullWidth value={form.lastName || ''} onChange={(e) => setForm({ ...form, lastName: e.target.value })} required /></Grid>
-            <Grid item xs={12}>
-              <TextField label="Email" type="email" fullWidth value={form.email || ''}
-                onChange={(e) => setForm({ ...form, email: e.target.value })} required
-                helperText={dialog === 'edit' ? 'Changing this updates their sign-in email — they will be notified.' : ''} />
-            </Grid>
-            <Grid item xs={12}>
-              <TextField label={dialog === 'create' ? 'Temporary password' : 'Reset password (optional)'} type="password" fullWidth
-                value={form.password || ''} onChange={(e) => setForm({ ...form, password: e.target.value })}
-                required={dialog === 'create'} helperText="At least 8 characters" />
-            </Grid>
-            <Grid item xs={6}>
-              <TextField select label="Role" fullWidth value={form.role || 'EMPLOYEE'}
-                onChange={(e) => {
-                  const role = e.target.value;
-                  setForm({
-                    ...form,
-                    role,
-                    driverPool: role === 'DRIVER' ? (form.driverPool || (tab === 'reserve' ? 'reserve' : 'regular')) : form.driverPool,
-                    departmentId: (role === 'DRIVER' || role === 'TRANSPORT_COORDINATOR') ? fleetDeptId() : form.departmentId,
-                  });
-                }}
-                disabled={dialog === 'edit' && form.id === me?.id}>
-                {ROLES.map((r) => <MenuItem key={r.value} value={r.value}><Stack direction="row" spacing={1} alignItems="center"><Chip size="small" color={r.color} label={r.label} sx={{ height: 22, fontWeight: 700 }} /></Stack></MenuItem>)}
-              </TextField>
-            </Grid>
-            {form.role === 'DRIVER' && (
-              <Grid item xs={6}>
-                <TextField select label="Driver pool" fullWidth value={form.driverPool || 'regular'}
-                  onChange={(e) => setForm({ ...form, driverPool: e.target.value })}
-                  helperText={form.driverPool === 'reserve' ? 'Standby — assign trucks when needed' : 'Regular assigned driver'}>
-                  <MenuItem value="regular">Regular driver</MenuItem>
-                  <MenuItem value="reserve">Reserve driver</MenuItem>
-                </TextField>
-              </Grid>
-            )}
-            <Grid item xs={form.role === 'DRIVER' ? 12 : 6}>
-              {form.role === 'DRIVER' ? (
-                <TextField
-                  label="Department"
-                  fullWidth
-                  value={fleetOperationsDept?.name || 'Fleet Operations'}
-                  disabled
-                  helperText="All drivers are registered under Fleet Operations"
-                />
-              ) : (
-                <TextField select label="Department" fullWidth value={form.departmentId || ''} onChange={(e) => setForm({ ...form, departmentId: e.target.value })}>
-                  <MenuItem value="">None</MenuItem>
-                  {departments.map((d) => <MenuItem key={d.id} value={d.id}>{d.name}</MenuItem>)}
-                </TextField>
+      <Dialog open={!!dialog} onClose={() => setDialog(null)} maxWidth="sm" fullWidth PaperProps={{ sx: { borderRadius: 3 } }}>
+        {/* Coloured header band */}
+        <Box sx={{
+          px: 3, pt: 3, pb: 2,
+          background: (t) => `linear-gradient(135deg, ${t.palette.primary.dark}, ${t.palette.primary.main})`,
+          color: '#fff',
+          borderRadius: '12px 12px 0 0',
+        }}>
+          <Stack direction="row" spacing={1.5} alignItems="center">
+            <Box sx={{ width: 40, height: 40, borderRadius: 2, bgcolor: 'rgba(255,255,255,0.15)', display: 'grid', placeItems: 'center' }}>
+              {dialog === 'create' ? <AddIcon /> : <BadgeIcon />}
+            </Box>
+            <Box flex={1}>
+              <Typography fontWeight={800} fontSize={17} lineHeight={1.2}>
+                {dialog === 'create' ? 'Add new user' : `${form.firstName} ${form.lastName}`}
+              </Typography>
+              {form.role && (
+                <Chip size="small" color={roleMeta(form.role).color} label={roleMeta(form.role).label}
+                  sx={{ fontWeight: 800, mt: 0.5, height: 20, fontSize: 11 }} />
               )}
-            </Grid>
-            <Grid item xs={6}>
-              <TextField select label="Primary company" fullWidth value={form.companyId || ''} onChange={(e) => setForm({ ...form, companyId: e.target.value })}
-                helperText="Their home company">
-                <MenuItem value="">None</MenuItem>
-                {companies.map((c) => <MenuItem key={c.id} value={c.id}>{c.name}{c.shortName ? ` (${c.shortName})` : ''}</MenuItem>)}
-              </TextField>
-            </Grid>
-            <Grid item xs={12}>
-              <Divider sx={{ mb: 1 }}><Chip size="small" label="Company access" /></Divider>
-              <FormControlLabel
-                control={<Switch checked={!!form.allCompanies} onChange={(e) => setForm({ ...form, allCompanies: e.target.checked })} />}
-                label={<Box><Typography variant="body2" fontWeight={600}>Access all companies (group-wide)</Typography><Typography variant="caption" color="text.secondary">Sees assets & users across the entire group. Recommended for a group Super Admin.</Typography></Box>}
-              />
-            </Grid>
-            {!form.allCompanies && (
+            </Box>
+          </Stack>
+        </Box>
+
+        <DialogContent sx={{ p: 0, overflow: 'auto' }}>
+          {error && <Alert severity="error" sx={{ mx: 3, mt: 2 }}>{error}</Alert>}
+
+          {/* Section: Identity */}
+          <Box sx={{ px: 3, pt: 2.5 }}>
+            <Stack direction="row" spacing={1} alignItems="center" sx={{ mb: 1.5 }}>
+              <BadgeIcon fontSize="small" color="primary" />
+              <Typography variant="overline" fontWeight={700} color="primary" lineHeight={1}>Identity</Typography>
+            </Stack>
+            <Grid container spacing={2}>
+              <Grid item xs={6}><TextField label="First name" fullWidth size="small" value={form.firstName || ''} onChange={(e) => setForm({ ...form, firstName: e.target.value })} required /></Grid>
+              <Grid item xs={6}><TextField label="Last name" fullWidth size="small" value={form.lastName || ''} onChange={(e) => setForm({ ...form, lastName: e.target.value })} required /></Grid>
               <Grid item xs={12}>
-                <FormControl fullWidth>
-                  <InputLabel id="co-access-label">Companies this user can access</InputLabel>
-                  <Select
-                    labelId="co-access-label" multiple
-                    value={form.companyIds || []}
-                    onChange={(e) => setForm({ ...form, companyIds: typeof e.target.value === 'string' ? e.target.value.split(',') : e.target.value })}
-                    input={<OutlinedInput label="Companies this user can access" />}
-                    renderValue={(selected) => (
-                      <Stack direction="row" spacing={0.5} flexWrap="wrap" useFlexGap>
-                        {selected.length === 0 ? <Typography variant="body2" color="text.secondary">Primary company only</Typography>
-                          : selected.map((id) => { const c = companies.find((x) => x.id === id); return <Chip key={id} size="small" label={c?.shortName || c?.name || id} />; })}
-                      </Stack>
-                    )}
-                  >
-                    {companies.map((c) => (
-                      <MenuItem key={c.id} value={c.id}>
-                        <Checkbox checked={(form.companyIds || []).indexOf(c.id) > -1} />
-                        <ListItemText primary={c.name} secondary={c.shortName} />
-                      </MenuItem>
-                    ))}
-                  </Select>
-                  <Typography variant="caption" color="text.secondary" sx={{ mt: 0.5 }}>
-                    They'll see assets & users only for these companies (plus their primary company). Managers can span several.
-                  </Typography>
-                </FormControl>
+                <TextField label="Email address" type="email" fullWidth size="small" value={form.email || ''}
+                  onChange={(e) => setForm({ ...form, email: e.target.value })} required
+                  helperText={dialog === 'edit' ? 'Changing this updates their sign-in email — they will be notified.' : ''} />
               </Grid>
+              <Grid item xs={6}><TextField label="Job title" fullWidth size="small" value={form.jobTitle || ''} onChange={(e) => setForm({ ...form, jobTitle: e.target.value })} /></Grid>
+              <Grid item xs={6}><TextField label="Phone" fullWidth size="small" value={form.phone || ''} onChange={(e) => setForm({ ...form, phone: e.target.value })} /></Grid>
+            </Grid>
+          </Box>
+
+          <Divider sx={{ mx: 3, my: 2 }} />
+
+          {/* Section: Account setup (create only) or password reset (edit) */}
+          <Box sx={{ px: 3 }}>
+            <Stack direction="row" spacing={1} alignItems="center" sx={{ mb: 1.5 }}>
+              <LockIcon fontSize="small" color="primary" />
+              <Typography variant="overline" fontWeight={700} color="primary" lineHeight={1}>
+                {dialog === 'create' ? 'Account setup' : 'Password'}
+              </Typography>
+            </Stack>
+            {dialog === 'create' ? (
+              <Grid container spacing={2}>
+                <Grid item xs={12}>
+                  <Stack direction="row" spacing={1}>
+                    {['invite', 'password'].map((opt) => (
+                      <Box
+                        key={opt}
+                        onClick={() => setForm({ ...form, accountSetup: opt, password: '' })}
+                        sx={{
+                          flex: 1, p: 1.5, borderRadius: 2, cursor: 'pointer', border: 2,
+                          borderColor: form.accountSetup === opt ? 'primary.main' : 'divider',
+                          bgcolor: form.accountSetup === opt ? 'primary.50' : 'background.paper',
+                          transition: 'all .15s',
+                        }}
+                      >
+                        <Stack direction="row" spacing={1} alignItems="center">
+                          {opt === 'invite' ? <SendIcon fontSize="small" color={form.accountSetup === opt ? 'primary' : 'action'} /> : <LockIcon fontSize="small" color={form.accountSetup === opt ? 'primary' : 'action'} />}
+                          <Box>
+                            <Typography variant="body2" fontWeight={700} color={form.accountSetup === opt ? 'primary.main' : 'text.primary'}>
+                              {opt === 'invite' ? 'Send invitation' : 'Set password'}
+                            </Typography>
+                            <Typography variant="caption" color="text.secondary">
+                              {opt === 'invite' ? 'Email link to set password' : 'Admin sets password now'}
+                            </Typography>
+                          </Box>
+                        </Stack>
+                      </Box>
+                    ))}
+                  </Stack>
+                </Grid>
+                {form.accountSetup === 'password' && (
+                  <Grid item xs={12}>
+                    <TextField label="Password" type="password" fullWidth size="small" required value={form.password || ''} onChange={(e) => setForm({ ...form, password: e.target.value })} helperText="At least 8 characters" />
+                  </Grid>
+                )}
+              </Grid>
+            ) : (
+              <TextField label="Reset password (optional)" type="password" fullWidth size="small" value={form.password || ''} onChange={(e) => setForm({ ...form, password: e.target.value })} helperText="At least 8 characters — leave blank to keep current" />
             )}
-            <Grid item xs={6}><TextField label="Job title" fullWidth value={form.jobTitle || ''} onChange={(e) => setForm({ ...form, jobTitle: e.target.value })} /></Grid>
-            <Grid item xs={6}><TextField label="Phone" fullWidth value={form.phone || ''} onChange={(e) => setForm({ ...form, phone: e.target.value })} /></Grid>
-            {dialog === 'edit' && (
+          </Box>
+
+          <Divider sx={{ mx: 3, my: 2 }} />
+
+          {/* Section: Role */}
+          <Box sx={{ px: 3 }}>
+            <Stack direction="row" spacing={1} alignItems="center" sx={{ mb: 1.5 }}>
+              <ShieldIcon fontSize="small" color="primary" />
+              <Typography variant="overline" fontWeight={700} color="primary" lineHeight={1}>Role & department</Typography>
+            </Stack>
+            <Grid container spacing={2}>
+              <Grid item xs={form.role === 'DRIVER' ? 6 : 6}>
+                <TextField select label="Role" fullWidth size="small" value={form.role || 'EMPLOYEE'}
+                  onChange={(e) => {
+                    const role = e.target.value;
+                    setForm({
+                      ...form, role,
+                      driverPool: role === 'DRIVER' ? (form.driverPool || (tab === 'reserve' ? 'reserve' : 'regular')) : form.driverPool,
+                      departmentId: (role === 'DRIVER' || role === 'TRANSPORT_COORDINATOR') ? fleetDeptId() : form.departmentId,
+                    });
+                  }}
+                  disabled={dialog === 'edit' && form.id === me?.id}>
+                  {ROLES.map((r) => (
+                    <MenuItem key={r.value} value={r.value}>
+                      <Stack direction="row" spacing={1} alignItems="center">
+                        <Chip size="small" color={r.color} label={r.label} sx={{ height: 20, fontSize: 11, fontWeight: 700 }} />
+                      </Stack>
+                    </MenuItem>
+                  ))}
+                </TextField>
+              </Grid>
+              {form.role === 'DRIVER' && (
+                <Grid item xs={6}>
+                  <TextField select label="Driver pool" fullWidth size="small" value={form.driverPool || 'regular'}
+                    onChange={(e) => setForm({ ...form, driverPool: e.target.value })}
+                    helperText={form.driverPool === 'reserve' ? 'Standby — assigned when needed' : 'Regular assigned driver'}>
+                    <MenuItem value="regular">Regular driver</MenuItem>
+                    <MenuItem value="reserve">Reserve driver</MenuItem>
+                  </TextField>
+                </Grid>
+              )}
+              <Grid item xs={form.role === 'DRIVER' ? 12 : 6}>
+                {form.role === 'DRIVER' ? (
+                  <TextField label="Department" fullWidth size="small" value={fleetOperationsDept?.name || 'Fleet Operations'} disabled helperText="All drivers are under Fleet Operations" />
+                ) : (
+                  <TextField select label="Department" fullWidth size="small" value={form.departmentId || ''} onChange={(e) => setForm({ ...form, departmentId: e.target.value })}>
+                    <MenuItem value="">None</MenuItem>
+                    {departments.map((d) => <MenuItem key={d.id} value={d.id}>{d.name}</MenuItem>)}
+                  </TextField>
+                )}
+              </Grid>
+            </Grid>
+
+            {/* Role permission summary */}
+            {form.role && (
+              <Paper variant="outlined" sx={{ mt: 2, p: 1.5, borderRadius: 2, bgcolor: 'action.hover' }}>
+                <Typography variant="caption" color="text.secondary" display="block" sx={{ mb: 0.25 }}><strong>Sees:</strong> {info.sees}</Typography>
+                <Typography variant="caption" color="text.secondary"><strong>Can do:</strong> {info.adds}</Typography>
+              </Paper>
+            )}
+          </Box>
+
+          <Divider sx={{ mx: 3, my: 2 }} />
+
+          {/* Section: Company access */}
+          <Box sx={{ px: 3, pb: 2.5 }}>
+            <Stack direction="row" spacing={1} alignItems="center" sx={{ mb: 1.5 }}>
+              <BusinessIcon fontSize="small" color="primary" />
+              <Typography variant="overline" fontWeight={700} color="primary" lineHeight={1}>Company access</Typography>
+            </Stack>
+            <Grid container spacing={2}>
+              <Grid item xs={12}>
+                <TextField select label="Primary company" fullWidth size="small" value={form.companyId || ''} onChange={(e) => setForm({ ...form, companyId: e.target.value })} helperText="Their home company">
+                  <MenuItem value="">None</MenuItem>
+                  {companies.map((c) => <MenuItem key={c.id} value={c.id}>{c.name}{c.shortName ? ` (${c.shortName})` : ''}</MenuItem>)}
+                </TextField>
+              </Grid>
               <Grid item xs={12}>
                 <FormControlLabel
-                  control={<Switch checked={!!form.isActive} disabled={form.id === me?.id} onChange={(e) => setForm({ ...form, isActive: e.target.checked })} />}
-                  label={form.isActive ? 'Active account' : 'Inactive (cannot log in)'} />
+                  control={<Switch size="small" checked={!!form.allCompanies} onChange={(e) => setForm({ ...form, allCompanies: e.target.checked })} />}
+                  label={<Box><Typography variant="body2" fontWeight={600}>Access all companies (group-wide)</Typography><Typography variant="caption" color="text.secondary">Recommended for Super Admins and group executives.</Typography></Box>}
+                />
               </Grid>
-            )}
-          </Grid>
-
-          {/* Live permission preview for the selected role */}
-          <Paper variant="outlined" sx={{ mt: 2, p: 2, bgcolor: 'action.hover' }}>
-            <Stack direction="row" spacing={1} alignItems="center" sx={{ mb: 1 }}>
-              <ShieldIcon fontSize="small" color="primary" />
-              <Typography variant="subtitle2">{roleMeta(form.role).label} can…</Typography>
-            </Stack>
-            <Typography variant="body2" sx={{ mb: 0.5 }}><strong>See:</strong> {info.sees}</Typography>
-            <Typography variant="body2"><strong>Add / edit:</strong> {info.adds}</Typography>
-          </Paper>
+              {!form.allCompanies && (
+                <Grid item xs={12}>
+                  <FormControl fullWidth size="small">
+                    <InputLabel id="co-access-label">Additional companies</InputLabel>
+                    <Select
+                      labelId="co-access-label" multiple
+                      value={form.companyIds || []}
+                      onChange={(e) => setForm({ ...form, companyIds: typeof e.target.value === 'string' ? e.target.value.split(',') : e.target.value })}
+                      input={<OutlinedInput label="Additional companies" />}
+                      renderValue={(selected) => (
+                        <Stack direction="row" spacing={0.5} flexWrap="wrap" useFlexGap>
+                          {selected.length === 0 ? <Typography variant="body2" color="text.secondary">Primary only</Typography>
+                            : selected.map((id) => { const c = companies.find((x) => x.id === id); return <Chip key={id} size="small" label={c?.shortName || c?.name || id} />; })}
+                        </Stack>
+                      )}
+                    >
+                      {companies.map((c) => (
+                        <MenuItem key={c.id} value={c.id}>
+                          <Checkbox size="small" checked={(form.companyIds || []).indexOf(c.id) > -1} />
+                          <ListItemText primary={c.name} secondary={c.shortName} />
+                        </MenuItem>
+                      ))}
+                    </Select>
+                    <Typography variant="caption" color="text.secondary" sx={{ mt: 0.5 }}>
+                      They'll see assets & users for these companies plus their primary.
+                    </Typography>
+                  </FormControl>
+                </Grid>
+              )}
+              {dialog === 'edit' && (
+                <Grid item xs={12}>
+                  <FormControlLabel
+                    control={<Switch size="small" checked={!!form.isActive} disabled={form.id === me?.id} onChange={(e) => setForm({ ...form, isActive: e.target.checked })} />}
+                    label={<Typography variant="body2" fontWeight={600}>{form.isActive ? 'Account active' : 'Account inactive (cannot log in)'}</Typography>}
+                  />
+                </Grid>
+              )}
+            </Grid>
+          </Box>
         </DialogContent>
-        <DialogActions sx={{ px: 3, pb: 2 }}>
-          <Button onClick={() => setDialog(null)}>Cancel</Button>
-          <Button variant="contained" onClick={submit}
-            disabled={saving || !form.firstName || !form.lastName || (dialog === 'create' && (!form.email || !form.password))}>
+
+        <DialogActions sx={{ px: 3, py: 2, borderTop: 1, borderColor: 'divider', gap: 1 }}>
+          {/* Resend invitation — visible in edit mode for users who have never logged in */}
+          {dialog === 'edit' && !form.lastLoginAt && !form.invitationAcceptedAt && (
+            <Tooltip title="Send a new invitation link to this user's email">
+              <Button
+                variant="outlined"
+                color="info"
+                startIcon={<SendIcon />}
+                sx={{ borderRadius: 99, mr: 'auto' }}
+                onClick={() => { setDialog(null); resendInvitation(form); }}
+              >
+                Resend invitation
+              </Button>
+            </Tooltip>
+          )}
+          <Button onClick={() => setDialog(null)} sx={{ borderRadius: 99 }}>Cancel</Button>
+          <Button variant="contained" disableElevation onClick={submit} sx={{ borderRadius: 99, minWidth: 130 }}
+            disabled={saving || !String(form.firstName || '').trim() || !String(form.lastName || '').trim() || (dialog === 'create' && (!String(form.email || '').trim() || (form.accountSetup === 'password' && String(form.password || '').length < 8)))}>
             {saving ? 'Saving…' : dialog === 'create' ? 'Create user' : 'Save changes'}
           </Button>
         </DialogActions>
@@ -840,7 +964,7 @@ export default function Users() {
 }
 
 // Split user card: avatar band on top, name/role/company on the bottom. Click to edit.
-function UserCardGrid({ rows, loading, tab, canManage, onOpen, onAssign }) {
+function UserCardGrid({ rows, loading, tab, canManage, onOpen, onAssign, inviteStatus, onResendInvite }) {
   if (loading) {
     return <Grid container spacing={2}>{[...Array(8)].map((_, i) => <Grid item xs={12} sm={6} md={4} lg={3} key={i}><Card sx={{ height: 210 }} /></Grid>)}</Grid>;
   }
@@ -858,48 +982,53 @@ function UserCardGrid({ rows, loading, tab, canManage, onOpen, onAssign }) {
         const isDriverTab = tab === 'drivers' || tab === 'reserve';
         return (
           <Grid item xs={12} sm={6} md={4} lg={3} key={u.id}>
-            <Card sx={{ height: '100%', opacity: u.isActive === false ? 0.6 : 1, '&:hover': { transform: 'translateY(-4px)', boxShadow: 6 }, transition: 'transform .18s ease, box-shadow .18s ease' }}>
-              <CardActionArea onClick={() => onOpen(u)} sx={{ height: '100%', display: 'flex', flexDirection: 'column', alignItems: 'stretch' }}>
-                <Box sx={{
-                  pt: 3, pb: 2, display: 'grid', placeItems: 'center',
-                  background: (t) => tab === 'reserve'
-                    ? `linear-gradient(135deg, ${t.palette.warning.light}22, ${t.palette.warning.dark}18)`
-                    : `linear-gradient(135deg, ${t.palette.primary.light}1f, ${t.palette.primary.dark}1f)`,
-                }}>
-                  <Avatar src={u.avatarUrl || undefined} sx={{ width: 64, height: 64, fontSize: 22, fontWeight: 700, bgcolor: tab === 'reserve' ? 'warning.main' : 'primary.main' }}>
-                    {initials || '?'}
-                  </Avatar>
-                </Box>
-                <Divider />
-                <Box sx={{ p: 2, width: '100%', textAlign: 'center', flex: 1 }}>
-                  <Typography fontWeight={700} noWrap>{u.firstName} {u.lastName}</Typography>
-                  <Typography variant="caption" color="text.secondary" noWrap display="block">{u.jobTitle || u.email}</Typography>
-                  <Stack direction="row" spacing={0.5} justifyContent="center" sx={{ mt: 1 }} flexWrap="wrap" useFlexGap>
-                    {isDriverTab ? (
-                      <>
-                        <Chip size="small" color={u.driverProfile?.category === 'RESERVE' ? 'warning' : meta.color} label={u.driverProfile?.category === 'RESERVE' ? 'Reserve' : meta.label} />
-                        {truck && <Chip size="small" icon={<LocalShippingIcon />} label={truck} color="info" variant="outlined" />}
-                        {!truck && isDriverTab && <Chip size="small" variant="outlined" label="No truck" />}
-                      </>
-                    ) : (
-                      <Chip size="small" color={meta.color} label={meta.label} />
-                    )}
-                  </Stack>
-                  <Typography variant="caption" color="text.secondary" display="block" sx={{ mt: 0.75 }}>{access}</Typography>
-                  {isDriverTab && onAssign && (
-                    <Button
-                      size="small"
-                      variant="outlined"
-                      startIcon={<LocalShippingIcon />}
-                      sx={{ mt: 1.25 }}
-                      onClick={(e) => { e.stopPropagation(); onAssign(u); }}
-                    >
-                      Assign truck
-                    </Button>
-                  )}
-                </Box>
-              </CardActionArea>
-            </Card>
+            <Box sx={{ display: 'flex', flexDirection: 'column', gap: 0.75, height: '100%' }}>
+              <Card sx={{ opacity: u.isActive === false ? 0.6 : 1, '&:hover': { transform: 'translateY(-2px)', boxShadow: 6 }, transition: 'transform .18s ease, box-shadow .18s ease' }}>
+                <CardActionArea onClick={() => onOpen(u)} sx={{ display: 'flex', flexDirection: 'column', alignItems: 'stretch' }}>
+                  <Box sx={{
+                    pt: 2, pb: 1.5, display: 'grid', placeItems: 'center',
+                    background: (t) => tab === 'reserve'
+                      ? `linear-gradient(135deg, ${t.palette.warning.light}22, ${t.palette.warning.dark}18)`
+                      : `linear-gradient(135deg, ${t.palette.primary.light}1f, ${t.palette.primary.dark}1f)`,
+                  }}>
+                    <Avatar src={u.avatarUrl || undefined} sx={{ width: 56, height: 56, fontSize: 20, fontWeight: 700, bgcolor: tab === 'reserve' ? 'warning.main' : 'primary.main' }}>
+                      {initials || '?'}
+                    </Avatar>
+                  </Box>
+                  <Divider />
+                  <Box sx={{ px: 2, pt: 1.25, pb: 1.5, width: '100%', textAlign: 'center' }}>
+                    <Typography fontWeight={700} noWrap>{u.firstName} {u.lastName}</Typography>
+                    <Typography variant="caption" color="text.secondary" noWrap display="block">{u.jobTitle || u.email}</Typography>
+                    <Stack direction="row" spacing={0.5} justifyContent="center" sx={{ mt: 0.75 }} flexWrap="wrap" useFlexGap>
+                      {isDriverTab ? (
+                        <>
+                          <Chip size="small" color={u.driverProfile?.category === 'RESERVE' ? 'warning' : meta.color} label={u.driverProfile?.category === 'RESERVE' ? 'Reserve' : meta.label} />
+                          {truck && <Chip size="small" icon={<LocalShippingIcon />} label={truck} color="info" variant="outlined" />}
+                          {!truck && isDriverTab && <Chip size="small" variant="outlined" label="No truck" />}
+                        </>
+                      ) : (
+                        <Chip size="small" color={meta.color} label={meta.label} />
+                      )}
+                    </Stack>
+                    <Typography variant="caption" color="text.secondary" display="block" sx={{ mt: 0.5 }}>{access}</Typography>
+                    {inviteStatus && (() => {
+                      const s = inviteStatus(u);
+                      return s && !u.lastLoginAt ? (
+                        <Chip size="small" icon={s.icon} label={s.label} color={s.color} variant="outlined" sx={{ mt: 0.5, height: 20, fontSize: 11 }} />
+                      ) : null;
+                    })()}
+                  </Box>
+                </CardActionArea>
+              </Card>
+              {isDriverTab && onAssign && (
+                <Button fullWidth size="small" variant="outlined" startIcon={<LocalShippingIcon />} sx={{ borderRadius: 2 }} onClick={() => onAssign(u)}>Assign truck</Button>
+              )}
+              {onResendInvite && !isDriverTab && !u.invitationAcceptedAt && (
+                <Button fullWidth size="small" variant="outlined" color="info" startIcon={<SendIcon />} sx={{ borderRadius: 2, fontWeight: 600 }} onClick={() => onResendInvite(u)}>
+                  {u.invitationSentAt ? 'Resend invitation' : 'Send invitation'}
+                </Button>
+              )}
+            </Box>
           </Grid>
         );
       })}

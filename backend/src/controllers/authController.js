@@ -1,13 +1,14 @@
+import crypto from 'node:crypto';
 import { canChooseCurrencyFrom, currencyRateExpired } from '../utils/displayCurrency.js';
 import { getModuleVisibility } from '../services/moduleVisibility.service.js';
 import prisma from '../config/prisma.js';
 import asyncHandler from '../utils/asyncHandler.js';
 import ApiError from '../utils/ApiError.js';
 import { hashPassword, comparePassword } from '../utils/password.js';
-import { signAccessToken, signRefreshToken, verifyRefreshToken, signResetToken, verifyResetToken } from '../utils/jwt.js';
+import { signAccessToken, signRefreshToken, verifyRefreshToken, signResetToken, verifyResetToken, signInviteToken, verifyInviteToken } from '../utils/jwt.js';
 import { logActivity } from '../utils/activity.js';
 import { isLocked, lockRemainingMs, recordFailure, clearAttempts } from '../utils/loginGuard.js';
-import { sendEmail } from '../services/email.service.js';
+import { sendEmail, buildEmail } from '../services/email.service.js';
 import logger from '../config/logger.js';
 import { env } from '../config/env.js';
 import { permissionsForRole } from '../config/permissions.js';
@@ -73,7 +74,7 @@ const issueTokens = async (user) => {
 
 // POST /api/auth/register  (SUPER_ADMIN / ICT_ADMIN provision new users)
 export const register = asyncHandler(async (req, res) => {
-  const { email, password, firstName, lastName, role, departmentId, companyId, companyIds, allCompanies, jobTitle, phone, driverPool } = req.body;
+  const { email, password, sendInvitation = true, firstName, lastName, role, departmentId, companyId, companyIds, allCompanies, jobTitle, phone, driverPool } = req.body;
 
   const existing = await prisma.user.findUnique({ where: { email } });
   if (existing) throw ApiError.conflict('A user with that email already exists');
@@ -85,7 +86,7 @@ export const register = asyncHandler(async (req, res) => {
   const user = await prisma.user.create({
     data: {
       email,
-      passwordHash: await hashPassword(password),
+      passwordHash: await hashPassword(password || `${crypto.randomUUID()}${crypto.randomUUID()}`),
       firstName,
       lastName,
       role: effectiveRole,
@@ -115,7 +116,37 @@ export const register = asyncHandler(async (req, res) => {
   }
 
   await logActivity({ userId: req.user?.id, action: 'CREATE', entity: 'User', entityId: user.id });
-  res.status(201).json({ success: true, data: publicUser(user) });
+  let invitationSent = false;
+  let invitationError = null;
+  if (sendInvitation && !password) {
+    const token = signInviteToken({ sub: user.id });
+    const link = `${env.clientUrl || 'http://localhost:5173'}/reset-password?token=${token}&mode=invite`;
+    try {
+      const delivery = await sendEmail({
+        to: user.email,
+        subject: "You've been invited to FleetOps",
+        html: buildEmail({
+          title: 'Welcome to FleetOps',
+          greeting: `Hi ${user.firstName},`,
+          body: `<p>Your FleetOps account is ready. You've been added as <strong>${user.role?.replace(/_/g, ' ')}</strong> — click the button below to set your password and get started.</p>`,
+          ctaUrl: link,
+          ctaLabel: 'Accept invitation & set password',
+          note: 'This link expires in 72 hours. If you weren\'t expecting this, you can safely ignore it.',
+        }),
+        text: `Your FleetOps account is ready. Set your password within 72 hours: ${link}`,
+      });
+      invitationSent = !delivery?.skipped;
+      if (invitationSent) {
+        await prisma.user.update({ where: { id: user.id }, data: { invitationSentAt: new Date() } });
+      } else {
+        invitationError = 'User created, but email is not configured. Add RESEND_API_KEY and RESEND_FROM to the backend environment.';
+      }
+    } catch (error) {
+      invitationError = 'User created, but the invitation email could not be sent. Check Resend configuration and resend the invitation.';
+      logger.error({ err: error, userId: user.id }, 'User invitation email failed');
+    }
+  }
+  res.status(201).json({ success: true, data: publicUser(user), invitationSent, ...(invitationError ? { invitationError } : {}) });
 });
 
 // POST /api/auth/login
@@ -285,9 +316,16 @@ export const forgotPassword = asyncHandler(async (req, res) => {
     const link = `${env.clientUrl || 'http://localhost:5173'}/reset-password?token=${token}`;
     await sendEmail({
       to: user.email,
-      subject: 'FleetOps password reset',
-      html: `<p>We received a request to reset your password.</p><p><a href="${link}">Reset your password</a> (valid for 30 minutes).</p><p>If you didn't request this, you can ignore this email.</p>`,
-      text: `Reset your password (valid 30 min): ${link}`,
+      subject: 'Reset your FleetOps password',
+      html: buildEmail({
+        title: 'Password reset',
+        greeting: `Hi ${user.firstName},`,
+        body: `<p>We received a request to reset your password. Click the button below — this link is valid for <strong>30 minutes</strong>.</p>`,
+        ctaUrl: link,
+        ctaLabel: 'Reset my password',
+        note: 'If you didn\'t request a password reset, you can safely ignore this email. Your password won\'t change.',
+      }),
+      text: `Reset your FleetOps password (valid 30 min): ${link}`,
     });
     logger.info({ userId: user.id }, 'Password reset requested');
   }
@@ -312,4 +350,65 @@ export const resetPassword = asyncHandler(async (req, res) => {
   await logActivity({ userId: user.id, action: 'RESET_PASSWORD', entity: 'Auth', entityId: user.id });
 
   res.json({ success: true, message: 'Password updated. You can now sign in.' });
+});
+
+export const acceptInvite = asyncHandler(async (req, res) => {
+  const { token, password } = req.body;
+  let payload;
+  try { payload = verifyInviteToken(token); }
+  catch { throw ApiError.badRequest('This invitation is invalid or has expired. Ask your administrator to send a new one.'); }
+  const user = await prisma.user.findUnique({ where: { id: payload.sub } });
+  if (!user || !user.isActive) throw ApiError.badRequest('This invitation is invalid or has expired. Ask your administrator to send a new one.');
+  await prisma.user.update({ where: { id: user.id }, data: { passwordHash: await hashPassword(password), mustChangePassword: false, invitationAcceptedAt: new Date() } });
+  await logActivity({ userId: user.id, action: 'ACCEPT_INVITATION', entity: 'Auth', entityId: user.id });
+  res.json({ success: true, message: 'Password set. You can now sign in.' });
+});
+
+// POST /api/auth/track-invite-click  (public — silently marks the first time the link is opened)
+export const trackInviteClick = asyncHandler(async (req, res) => {
+  const { token } = req.body;
+  if (token) {
+    try {
+      const payload = verifyInviteToken(token);
+      await prisma.user.updateMany({
+        where: { id: payload.sub, invitationClickedAt: null },
+        data: { invitationClickedAt: new Date() },
+      });
+    } catch {
+      // Silently ignore invalid / expired tokens — this is best-effort tracking.
+    }
+  }
+  res.json({ success: true });
+});
+
+// POST /api/auth/resend-invitation  (SUPER_ADMIN / ICT_ADMIN)
+export const resendInvitation = asyncHandler(async (req, res) => {
+  const { userId } = req.body;
+  const user = await prisma.user.findUnique({ where: { id: userId } });
+  if (!user || !user.isActive) throw ApiError.notFound('User not found');
+  if (user.invitationAcceptedAt) throw ApiError.badRequest('This user has already accepted their invitation and set a password.');
+
+  const token = signInviteToken({ sub: user.id });
+  const link = `${env.clientUrl || 'http://localhost:5173'}/reset-password?token=${token}&mode=invite`;
+  const delivery = await sendEmail({
+    to: user.email,
+    subject: 'Reminder: your FleetOps invitation is waiting',
+    html: buildEmail({
+      title: 'Your invitation is still waiting',
+      greeting: `Hi ${user.firstName},`,
+      body: `<p>Just a reminder — your FleetOps account is set up and ready for you. Use the button below to set your password and get started. The link expires in <strong>72 hours</strong>.</p><p>If you need help, reach out to your administrator.</p>`,
+      ctaUrl: link,
+      ctaLabel: 'Accept invitation & set password',
+      note: 'If you weren\'t expecting this, you can safely ignore it.',
+    }),
+    text: `Reminder: your FleetOps account is ready. Set your password within 72 hours: ${link}`,
+  });
+  if (delivery?.skipped) throw ApiError.badRequest('Email delivery is not configured. Add RESEND_API_KEY and RESEND_FROM to the backend environment.');
+
+  await prisma.user.update({
+    where: { id: user.id },
+    data: { invitationSentAt: new Date(), invitationClickedAt: null },
+  });
+  await logActivity({ userId: req.user?.id, action: 'RESEND_INVITATION', entity: 'User', entityId: user.id });
+  res.json({ success: true, message: 'Invitation resent' });
 });

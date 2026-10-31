@@ -1,5 +1,10 @@
 import dotenv from 'dotenv';
-dotenv.config();
+import { dirname, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+// Resolve the backend's own .env regardless of the directory used to launch
+// the server (for example, from the repository root or backend/).
+dotenv.config({ path: resolve(dirname(fileURLToPath(import.meta.url)), '../../.env') });
 
 const required = ['DATABASE_URL', 'JWT_ACCESS_SECRET', 'JWT_REFRESH_SECRET'];
 for (const key of required) {
@@ -25,6 +30,15 @@ export const env = {
     user: process.env.SMTP_USER,
     pass: process.env.SMTP_PASS,
     from: process.env.SMTP_FROM || 'FleetOps <no-reply@fleetops.local>',
+  },
+  resend: {
+    apiKey: process.env.RESEND_API_KEY || '',
+    from: process.env.RESEND_FROM || process.env.SMTP_FROM || 'FleetOps <no-reply@fleetops.local>',
+    replyTo: process.env.RESEND_REPLY_TO || '',
+  },
+  notificationEmails: {
+    security: (process.env.SECURITY_ALERT_EMAILS || '').split(',').map((value) => value.trim()).filter(Boolean),
+    criticalIncidents: (process.env.CRITICAL_INCIDENT_EMAILS || '').split(',').map((value) => value.trim()).filter(Boolean),
   },
   uploadDir: process.env.UPLOAD_DIR || 'uploads',
   // Refresh-cookie behaviour. `secure` cookies are ONLY sent over HTTPS — if you

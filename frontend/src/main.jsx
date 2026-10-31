@@ -30,7 +30,7 @@ ReactDOM.createRoot(document.getElementById('root')).render(
     <ColorModeProvider>
       <LocalizationProvider dateAdapter={AdapterDayjs}>
         <ToastProvider>
-          <BrowserRouter>
+          <BrowserRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
             <MaintenanceProvider>
               <AuthProvider>
                 <I18nProvider>

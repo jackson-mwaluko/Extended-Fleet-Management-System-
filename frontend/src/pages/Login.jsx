@@ -105,54 +105,52 @@ export default function Login() {
     <div className="fleet-login">
       <aside className="fleet-login__side">
         <div className="fleet-login__side-brand">
-          <span className="fleet-login__side-logo"><img src="/favicon.svg" alt="" width="26" height="26" /></span>
+          <span className="fleet-login__side-logo"><img src="/favicon.svg" alt="" width="22" height="22" /></span>
           <span>FleetOps</span>
         </div>
+        <div className="fleet-login__side-tag">Fleet Management System</div>
 
         <div className="fleet-login__art" aria-hidden="true">
-          <svg viewBox="0 0 400 230" width="100%" height="100%">
-            <circle cx="320" cy="50" r="26" fill="#fde68a" opacity=".9" />
-            <ellipse cx="90" cy="60" rx="38" ry="14" fill="#fff" opacity=".22" />
-            <ellipse cx="230" cy="36" rx="28" ry="10" fill="#fff" opacity=".18" />
-            <path d="M0 200 Q200 150 400 190 L400 230 L0 230Z" fill="#1e40af" opacity=".55" />
-            <rect x="0" y="196" width="400" height="6" rx="3" fill="#93c5fd" opacity=".5" />
-            <g transform="translate(90 112)">
-              <rect x="0" y="0" width="150" height="70" rx="12" fill="#fff" />
-              <rect x="14" y="14" width="122" height="8" rx="4" fill="#dbeafe" />
-              <rect x="14" y="30" width="80" height="8" rx="4" fill="#dbeafe" />
-              <path d="M156 18h34c6 0 11 3 14 8l14 22c2 3 2 6 2 9v13h-64z" fill="#bfdbfe" />
-              <path d="M168 26h22l12 18h-34z" fill="#3b82f6" opacity=".55" />
-              <circle cx="36" cy="76" r="14" fill="#0f172a" /><circle cx="36" cy="76" r="6" fill="#cbd5e1" />
-              <circle cx="114" cy="76" r="14" fill="#0f172a" /><circle cx="114" cy="76" r="6" fill="#cbd5e1" />
-              <circle cx="190" cy="76" r="14" fill="#0f172a" /><circle cx="190" cy="76" r="6" fill="#cbd5e1" />
-            </g>
+          <svg viewBox="0 0 320 200" width="100%" height="100%" fill="none">
+            <circle cx="260" cy="40" r="120" fill="rgba(99,102,241,0.07)" />
+            <circle cx="60" cy="160" r="80" fill="rgba(99,102,241,0.06)" />
+            <circle cx="260" cy="40" r="70" fill="rgba(99,102,241,0.07)" />
           </svg>
         </div>
 
         <div className="fleet-login__side-copy">
-          <h2>Every truck, trip and driver in one calm place.</h2>
+          <h2>Every route, driver and asset — in one place.</h2>
           <p>Dispatch, compliance and finance for your whole fleet.</p>
-          <div className="fleet-login__pills">
-            <span>Fleet board</span>
-            <span>Compliance</span>
-            <span>Trip costs</span>
+          <div className="fleet-login__tiles">
+            <div className="fleet-login__tile">
+              <span className="fleet-login__tile-icon">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><polyline points="9 22 9 12 15 12 15 22"/></svg>
+              </span>
+              <div><strong>Fleet Board</strong><p>Live vehicle status</p></div>
+            </div>
+            <div className="fleet-login__tile">
+              <span className="fleet-login__tile-icon">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/></svg>
+              </span>
+              <div><strong>Compliance</strong><p>SHEQ &amp; inspections</p></div>
+            </div>
           </div>
         </div>
       </aside>
 
       <main className="fleet-login__center">
         <div className="fleet-login__brand">
-          <img src="/favicon.svg" alt="" width="40" height="40" />
+          <img src="/favicon.svg" alt="" width="36" height="36" />
           <span>FleetOps</span>
         </div>
 
         <div className="fleet-login__card">
           <div className="fleet-login__welcome">
             <h1>Welcome back</h1>
-            <p className="fleet-login__sub">
-              Sign in to FleetOps. Staff use email, drivers use their truck number.
-            </p>
           </div>
+          <p className="fleet-login__sub">
+            Sign in to FleetOps. Staff use email, drivers use their truck number.
+          </p>
 
           {(maintenance?.active || maintenance?.upcoming) && (
             <div className="fleet-login__notice" role="status">

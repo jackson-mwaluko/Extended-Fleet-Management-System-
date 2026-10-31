@@ -36,6 +36,7 @@ export const importTemplate = asyncHandler(async (req, res) => {
 const SAFE_SELECT = {
   id: true, email: true, firstName: true, lastName: true, role: true, avatarUrl: true,
   jobTitle: true, phone: true, isActive: true, lastLoginAt: true, createdAt: true,
+  invitationSentAt: true, invitationClickedAt: true, invitationAcceptedAt: true,
   departmentId: true, department: { select: { id: true, name: true } },
   companyId: true, company: { select: { id: true, name: true, shortName: true } },
   allCompanies: true, companies: { select: { id: true, name: true, shortName: true } },

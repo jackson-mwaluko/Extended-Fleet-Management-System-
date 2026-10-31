@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import {
   Box, Card, CardContent, TextField, Button, Typography, Stack, Alert,
@@ -13,6 +13,7 @@ import { useToast } from '../context/ToastContext.jsx';
 export default function ResetPassword() {
   const [params] = useSearchParams();
   const token = params.get('token') || '';
+  const isInvite = params.get('mode') === 'invite';
   const navigate = useNavigate();
   const { toast } = useToast();
 
@@ -22,6 +23,12 @@ export default function ResetPassword() {
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
 
+  useEffect(() => {
+    if (isInvite && token) {
+      api.post('/auth/track-invite-click', { token }, { _silent: true }).catch(() => {});
+    }
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
   const submit = async (e) => {
     e.preventDefault();
     setError('');
@@ -29,8 +36,8 @@ export default function ResetPassword() {
     if (password !== confirm) { setError('Passwords do not match.'); return; }
     setBusy(true);
     try {
-      await api.post('/auth/reset-password', { token, password }, { _silent: true });
-      toast.success('Password updated. Please sign in.');
+      await api.post(isInvite ? '/auth/accept-invite' : '/auth/reset-password', { token, password }, { _silent: true });
+      toast.success(isInvite ? 'Invitation accepted. Please sign in.' : 'Password updated. Please sign in.');
       navigate('/login', { replace: true });
     } catch (err) {
       setError(err.response?.data?.message || 'This reset link is invalid or has expired.');
@@ -49,7 +56,7 @@ export default function ResetPassword() {
             </Box>
             <Typography variant="h6" fontWeight={800}>MS</Typography>
           </Stack>
-          <Typography variant="h5" gutterBottom>Set a new password</Typography>
+          <Typography variant="h5" gutterBottom>{isInvite ? 'Accept your invitation' : 'Set a new password'}</Typography>
 
           {!token ? (
             <Alert severity="error" sx={{ mt: 2 }}>This reset link is missing its token. Request a new one from the sign-in page.</Alert>
@@ -68,7 +75,7 @@ export default function ResetPassword() {
                     ) }}
                   />
                   <TextField label="Confirm password" type={show ? 'text' : 'password'} value={confirm} fullWidth required onChange={(e) => setConfirm(e.target.value)} />
-                  <Button type="submit" variant="contained" size="large" disabled={busy}>{busy ? 'Updating…' : 'Update password'}</Button>
+                  <Button type="submit" variant="contained" size="large" disabled={busy}>{busy ? 'Updating…' : isInvite ? 'Set password and continue' : 'Update password'}</Button>
                 </Stack>
               </Box>
             </>

@@ -21,7 +21,8 @@ export const loginSchema = {
 export const registerSchema = {
   body: z.object({
     email: z.string().email(),
-    password: z.string().min(8, 'Password must be at least 8 characters'),
+    password: z.string().min(8, 'Password must be at least 8 characters').optional(),
+    sendInvitation: z.boolean().optional(),
     firstName: z.string().min(1).max(60),
     lastName: z.string().min(1).max(60),
     role: z.enum(ROLES).optional(),
@@ -32,11 +33,17 @@ export const registerSchema = {
     jobTitle: z.string().max(120).optional(),
     phone: z.string().max(40).optional(),
     driverPool: z.enum(['regular', 'reserve']).optional(),
+  }).refine((body) => body.sendInvitation !== false || !!body.password, {
+    message: 'A password is required when creating the account without an invitation',
+    path: ['password'],
   }),
 };
 
 export const forgotPasswordSchema = { body: z.object({ email: z.string().email() }) };
 export const resetPasswordSchema = {
+  body: z.object({ token: z.string().min(10), password: z.string().min(8, 'Password must be at least 8 characters') }),
+};
+export const acceptInviteSchema = {
   body: z.object({ token: z.string().min(10), password: z.string().min(8, 'Password must be at least 8 characters') }),
 };
 

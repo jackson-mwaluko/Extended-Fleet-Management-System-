@@ -1,112 +1,200 @@
-/* Login — "Floating panel": rounded blue card inset on white, form on the right. Static, no motion. */
+/* Login — Light lavender left, white right, no illustrations. Static, no motion. */
 
 .fleet-login {
   --fl-ink: #0f172a;
   --fl-muted: #64748b;
-  --fl-line: #e2e8f0;
-  --fl-brand: #2563eb;
-  --fl-brand-light: #3b82f6;
-  --fl-brand-dark: #1d4ed8;
-  --fl-field: #f3f6fc;
+  --fl-line: #e8edf5;
+  --fl-brand: #4f46e5;
+  --fl-brand-light: #6366f1;
+  --fl-brand-dark: #4338ca;
+  --fl-field: #f1f3fb;
+  --fl-lavender: #eef0fb;
   min-height: 100vh;
   min-height: 100dvh;
   display: grid;
-  grid-template-columns: minmax(420px, 1.05fr) 1fr;
-  gap: 1rem;
-  padding: 1rem;
+  grid-template-columns: 1fr 1fr;
   color: var(--fl-ink);
   font-family: 'Plus Jakarta Sans', Inter, system-ui, -apple-system, Segoe UI, sans-serif;
-  background: #ffffff;
 }
 
 .fleet-login * { box-sizing: border-box; }
 
-/* ---------- Left: blue panel ---------- */
+/* ---------- Left: soft lavender ---------- */
 
 .fleet-login__side {
   position: relative;
   overflow: hidden;
   display: flex;
   flex-direction: column;
-  padding: 2.25rem;
-  border-radius: 26px;
-  color: #ffffff;
-  background:
-    radial-gradient(circle at 80% 0%, #60a5fa 0, transparent 45%),
-    linear-gradient(155deg, #3b82f6, #1d4ed8 60%, #1e40af);
+  padding: 2.75rem 3rem;
+  background: #eef0fb;
+}
+
+.fleet-login__side::before {
+  content: '';
+  position: absolute;
+  top: -120px;
+  right: -120px;
+  width: 380px;
+  height: 380px;
+  border-radius: 50%;
+  background: radial-gradient(circle, rgba(99,102,241,0.13) 0%, transparent 70%);
+  pointer-events: none;
+}
+
+.fleet-login__side::after {
+  content: '';
+  position: absolute;
+  bottom: -80px;
+  left: -60px;
+  width: 280px;
+  height: 280px;
+  border-radius: 50%;
+  background: radial-gradient(circle, rgba(99,102,241,0.09) 0%, transparent 70%);
+  pointer-events: none;
 }
 
 .fleet-login__side-brand {
+  position: relative;
+  z-index: 1;
   display: flex;
   align-items: center;
   gap: 0.65rem;
-  font-size: 1.25rem;
+  font-size: 1.1rem;
   font-weight: 800;
   letter-spacing: -0.03em;
+  color: #1e1b4b;
 }
 
 .fleet-login__side-logo {
-  width: 40px;
-  height: 40px;
+  width: 36px;
+  height: 36px;
   display: grid;
   place-items: center;
-  border-radius: 12px;
-  background: rgba(255, 255, 255, 0.95);
+  border-radius: 10px;
+  background: #4f46e5;
+  box-shadow: 0 2px 8px rgba(79,70,229,0.28);
 }
 
-.fleet-login__side-logo img { display: block; }
+.fleet-login__side-logo img { display: block; filter: brightness(0) invert(1); }
+
+.fleet-login__side-tag {
+  position: relative;
+  z-index: 1;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  margin-top: 2.5rem;
+  padding: 0.4rem 0.85rem 0.4rem 0.65rem;
+  border-radius: 999px;
+  background: rgba(79,70,229,0.1);
+  border: 1px solid rgba(79,70,229,0.18);
+  font-size: 0.78rem;
+  font-weight: 700;
+  color: #4f46e5;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+  width: fit-content;
+}
+
+.fleet-login__side-tag::before {
+  content: '';
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #4f46e5;
+  flex-shrink: 0;
+}
 
 .fleet-login__art {
+  position: relative;
+  z-index: 1;
   flex: 1;
-  min-height: 160px;
-  display: grid;
-  place-items: center;
-  padding: 1.5rem 0;
+  display: flex;
+  align-items: flex-start;
+  padding: 2rem 0 0;
 }
 
-.fleet-login__art svg { max-width: 440px; max-height: 260px; }
+.fleet-login__art svg { width: 100%; max-width: 300px; opacity: 0.6; }
+
+.fleet-login__side-copy {
+  position: relative;
+  z-index: 1;
+}
 
 .fleet-login__side-copy h2 {
   margin: 0;
-  max-width: 440px;
-  font-size: clamp(1.75rem, 2.5vw, 2.15rem);
-  line-height: 1.12;
-  font-weight: 800;
-  letter-spacing: -0.04em;
+  font-size: clamp(1.9rem, 2.8vw, 2.5rem);
+  line-height: 1.1;
+  font-weight: 900;
+  letter-spacing: -0.045em;
+  color: #0f172a;
 }
 
 .fleet-login__side-copy > p {
-  margin: 0.75rem 0 1.4rem;
-  max-width: 400px;
-  font-size: 0.95rem;
-  line-height: 1.55;
-  color: #dbeafe;
+  margin: 0.8rem 0 1.75rem;
+  font-size: 0.9rem;
+  line-height: 1.65;
+  color: #475569;
+  max-width: 380px;
 }
 
-.fleet-login__pills {
+.fleet-login__tiles {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0.65rem;
+}
+
+.fleet-login__tile {
   display: flex;
-  flex-wrap: wrap;
-  gap: 0.5rem;
+  align-items: flex-start;
+  gap: 0.7rem;
+  padding: 0.9rem 1rem;
+  border-radius: 14px;
+  background: rgba(255,255,255,0.75);
+  border: 1px solid rgba(99,102,241,0.1);
+  box-shadow: 0 1px 3px rgba(0,0,0,0.04);
 }
 
-.fleet-login__pills span {
-  padding: 0.5rem 0.9rem;
-  border-radius: 999px;
-  background: rgba(255, 255, 255, 0.16);
-  border: 1px solid rgba(255, 255, 255, 0.22);
+.fleet-login__tile-icon {
+  width: 34px;
+  height: 34px;
+  border-radius: 10px;
+  background: rgba(79,70,229,0.1);
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  color: #4f46e5;
+}
+
+.fleet-login__tile div strong {
+  display: block;
   font-size: 0.82rem;
-  font-weight: 600;
+  font-weight: 700;
+  color: #0f172a;
+  margin-bottom: 0.1rem;
 }
 
-/* ---------- Right: form ---------- */
+.fleet-login__tile div p {
+  margin: 0;
+  font-size: 0.76rem;
+  color: #64748b;
+}
+
+/* ---------- Right: white form ---------- */
 
 .fleet-login__center {
   display: flex;
   flex-direction: column;
   justify-content: center;
+  background: #ffffff;
+  width: 100%;
+  padding: 3rem;
+}
+
+.fleet-login__card {
   width: min(100%, 400px);
   margin: 0 auto;
-  padding: 2rem 0.5rem;
 }
 
 /* Brand above the form only shows when the blue panel is hidden (mobile) */
@@ -115,30 +203,31 @@
   align-items: center;
   gap: 0.6rem;
   margin-bottom: 2rem;
-  font-size: 1.25rem;
+  font-size: 1.1rem;
   font-weight: 800;
   letter-spacing: -0.03em;
-  color: #1e3a8a;
+  color: #1e1b4b;
 }
 
 .fleet-login__brand img {
   display: block;
-  border-radius: 12px;
+  border-radius: 10px;
 }
 
-.fleet-login__welcome { margin-bottom: 1.75rem; }
+.fleet-login__welcome { margin-bottom: 0.35rem; }
 
 .fleet-login__welcome h1 {
   margin: 0;
-  font-size: 1.9rem;
+  font-size: clamp(1.65rem, 2.5vw, 2rem);
   font-weight: 800;
-  letter-spacing: -0.035em;
+  letter-spacing: -0.04em;
+  color: #0f172a;
 }
 
 .fleet-login__sub {
-  margin: 0.5rem 0 0;
-  font-size: 0.9rem;
-  line-height: 1.5;
+  margin: 0.45rem 0 1.75rem;
+  font-size: 0.875rem;
+  line-height: 1.55;
   color: var(--fl-muted);
 }
 
@@ -147,10 +236,10 @@
   display: flex;
   align-items: flex-start;
   gap: 0.5rem;
-  padding: 0.75rem 0.9rem;
-  margin-bottom: 1.25rem;
-  border-radius: 14px;
-  font-size: 0.82rem;
+  padding: 0.7rem 0.9rem;
+  margin-bottom: 1.1rem;
+  border-radius: 11px;
+  font-size: 0.81rem;
   line-height: 1.45;
 }
 
@@ -160,20 +249,20 @@
 .fleet-login__form {
   display: flex;
   flex-direction: column;
-  gap: 1.15rem;
+  gap: 1rem;
 }
 
 .fleet-login__field {
   display: flex;
   flex-direction: column;
-  gap: 0.5rem;
+  gap: 0.4rem;
 }
 
 .fleet-login__field label,
 .fleet-login__label-row label {
-  font-size: 0.82rem;
+  font-size: 0.8rem;
   font-weight: 700;
-  color: #334155;
+  color: #374151;
 }
 
 .fleet-login__label-row {
@@ -185,10 +274,10 @@
 .fleet-login__input-wrap {
   display: flex;
   align-items: center;
-  gap: 0.65rem;
+  gap: 0.6rem;
   padding: 0 1rem;
-  height: 52px;
-  border-radius: 14px;
+  height: 48px;
+  border-radius: 11px;
   background: var(--fl-field);
   border: 1.5px solid transparent;
 }
@@ -196,12 +285,12 @@
 .fleet-login__input-wrap:focus-within {
   background: #ffffff;
   border-color: var(--fl-brand-light);
-  box-shadow: 0 0 0 4px rgba(59, 130, 246, 0.15);
+  box-shadow: 0 0 0 3px rgba(99, 102, 241, 0.14);
 }
 
 .fleet-login__input-wrap svg {
-  color: #94a3b8;
-  font-size: 1.2rem;
+  color: #b0bac9;
+  font-size: 1.1rem;
   flex-shrink: 0;
 }
 
@@ -212,22 +301,22 @@
   border: none;
   background: transparent;
   color: var(--fl-ink);
-  font-size: 0.95rem;
+  font-size: 0.92rem;
   outline: none;
   font-family: inherit;
   min-width: 0;
 }
 
-.fleet-login__input-wrap input::placeholder { color: #a3adbd; }
+.fleet-login__input-wrap input::placeholder { color: #b0bac9; }
 
 .fleet-login .fleet-login__toggle {
   background: none;
   border: none;
-  color: #94a3b8;
+  color: #b0bac9;
   cursor: pointer;
   padding: 0.25rem;
   display: inline-flex;
-  border-radius: 8px;
+  border-radius: 7px;
 }
 
 .fleet-login .fleet-login__toggle:hover { color: var(--fl-ink); }
@@ -236,7 +325,7 @@
   background: none;
   border: none;
   color: var(--fl-brand);
-  font-size: 0.82rem;
+  font-size: 0.8rem;
   cursor: pointer;
   padding: 0;
   font-family: inherit;
@@ -250,8 +339,8 @@
   display: inline-flex;
   align-items: center;
   gap: 0.55rem;
-  font-size: 0.85rem;
-  color: #475569;
+  font-size: 0.82rem;
+  color: #4b5563;
   cursor: pointer;
   user-select: none;
   align-self: flex-start;
@@ -265,16 +354,17 @@
 }
 
 .fleet-login__check {
-  width: 18px;
-  height: 18px;
-  border-radius: 6px;
-  border: 1.5px solid #cbd5e1;
+  width: 17px;
+  height: 17px;
+  border-radius: 5px;
+  border: 1.5px solid #d1d5db;
   background: #ffffff;
   display: grid;
   place-items: center;
+  flex-shrink: 0;
 }
 
-.fleet-login__check svg { font-size: 14px; color: #ffffff; opacity: 0; }
+.fleet-login__check svg { font-size: 12px; color: #ffffff; opacity: 0; }
 
 .fleet-login__remember input:checked + .fleet-login__check {
   background: var(--fl-brand);
@@ -284,20 +374,20 @@
 .fleet-login__remember input:checked + .fleet-login__check svg { opacity: 1; }
 
 .fleet-login__remember input:focus-visible + .fleet-login__check {
-  box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.3);
+  box-shadow: 0 0 0 3px rgba(79, 70, 229, 0.28);
 }
 
 .fleet-login .fleet-login__submit {
-  margin-top: 0.25rem;
-  height: 52px;
+  margin-top: 0.5rem;
+  height: 48px;
   border: none;
-  border-radius: 14px;
-  background-color: var(--fl-brand);
-  background-image: linear-gradient(180deg, var(--fl-brand-light), var(--fl-brand));
-  box-shadow: 0 10px 22px -8px rgba(37, 99, 235, 0.7);
+  border-radius: 11px;
+  background: linear-gradient(135deg, #6366f1 0%, #4f46e5 50%, #4338ca 100%);
+  box-shadow: 0 4px 16px -4px rgba(79,70,229,0.5);
   color: #ffffff;
   font-weight: 700;
-  font-size: 0.97rem;
+  font-size: 0.94rem;
+  letter-spacing: 0.01em;
   cursor: pointer;
   display: flex;
   align-items: center;
@@ -307,23 +397,24 @@
 }
 
 .fleet-login .fleet-login__submit:hover:not(:disabled) {
-  background-image: linear-gradient(180deg, var(--fl-brand), var(--fl-brand-dark));
+  background: linear-gradient(135deg, #4f46e5 0%, #4338ca 100%);
+  box-shadow: 0 6px 20px -4px rgba(79,70,229,0.6);
 }
 
 .fleet-login .fleet-login__submit:focus-visible {
   outline: none;
-  box-shadow: 0 0 0 4px rgba(37, 99, 235, 0.35);
+  box-shadow: 0 0 0 3px rgba(79, 70, 229, 0.32);
 }
 
 .fleet-login .fleet-login__submit:disabled {
-  opacity: 0.75;
+  opacity: 0.72;
   cursor: wait;
 }
 
 /* Loading indicator while signing in (the only motion on the page) */
 .fleet-login__spinner {
-  width: 18px;
-  height: 18px;
+  width: 17px;
+  height: 17px;
   border-radius: 50%;
   border: 2px solid rgba(255, 255, 255, 0.3);
   border-top-color: #fff;
@@ -333,10 +424,11 @@
 @keyframes fleetSpin { to { transform: rotate(360deg); } }
 
 .fleet-login__foot {
-  margin: 2rem 0 0;
+  margin: 2rem auto 0;
   text-align: center;
-  font-size: 0.78rem;
-  color: #94a3b8;
+  font-size: 0.75rem;
+  color: #b0bac9;
+  width: min(100%, 400px);
 }
 
 /* ---------- Reset dialog ---------- */
@@ -345,7 +437,7 @@
   position: fixed;
   inset: 0;
   z-index: 100;
-  background: rgba(15, 23, 42, 0.35);
+  background: rgba(15, 23, 42, 0.3);
   display: grid;
   place-items: center;
   padding: 1rem;
@@ -354,11 +446,11 @@
 .fleet-dialog {
   width: 100%;
   max-width: 400px;
-  padding: 1.5rem;
-  border-radius: 20px;
+  padding: 1.75rem;
+  border-radius: 18px;
   background: #fff;
   border: 1px solid var(--fl-line);
-  box-shadow: 0 24px 60px rgba(15, 23, 42, 0.18);
+  box-shadow: 0 20px 60px -10px rgba(15, 23, 42, 0.2);
   color: var(--fl-ink);
 }
 
@@ -366,11 +458,12 @@
   margin: 0 0 0.4rem;
   font-size: 1.1rem;
   letter-spacing: -0.02em;
+  font-weight: 700;
 }
 
 .fleet-dialog p {
   margin: 0 0 1rem;
-  font-size: 0.88rem;
+  font-size: 0.87rem;
   color: var(--fl-muted);
 }
 
@@ -382,9 +475,9 @@
 }
 
 .fleet-login .fleet-dialog__btn {
-  padding: 0.6rem 1.05rem;
-  border-radius: 12px;
-  font-size: 0.88rem;
+  padding: 0.58rem 1rem;
+  border-radius: 10px;
+  font-size: 0.87rem;
   font-weight: 600;
   cursor: pointer;
   font-family: inherit;
@@ -406,12 +499,12 @@
 }
 
 @media (max-width: 960px) {
-  .fleet-login { grid-template-columns: 1fr; }
+  .fleet-login { grid-template-columns: 1fr; background: #fff; }
   .fleet-login__side { display: none; }
   .fleet-login__brand { display: flex; }
 }
 
 @media (max-width: 440px) {
-  .fleet-login { padding: 1rem; }
-  .fleet-login__center { justify-content: flex-start; padding-top: 2.5rem; }
+  .fleet-login { padding: 0; }
+  .fleet-login__center { justify-content: flex-start; padding: 2.5rem 1.25rem; }
 }
