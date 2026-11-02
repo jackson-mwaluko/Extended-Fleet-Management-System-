@@ -443,6 +443,34 @@ async function runTrailerImport(req, dryRun, onProgress) {
         results.created++;
       }
     } catch (e) {
+      // Soft-deleted trailers still occupy the company/registration unique
+      // key. Re-importing one should restore and update that record instead
+      // of failing after preview described it as a new trailer.
+      if (e.code === 'P2002') {
+        const archived = await prisma.trailer.findUnique({
+          where: { companyId_registrationNumber: { companyId, registrationNumber } },
+        }).catch(() => null);
+        if (archived) {
+          try {
+            const restoredTrailer = await prisma.$transaction(async (tx) => {
+              const row = await tx.trailer.update({
+                where: { id: archived.id },
+                data: { ...updateData, deletedAt: null, updatedById: req.user.id },
+              });
+              await syncFleetAssetIdentity({ companyId, assetType: 'TRAILER', assetId: row.id, registrationNumber: row.registrationNumber, chassisNumber: row.chassisNumber, tx });
+              return row;
+            });
+            await ensureQr('TRAILER', restoredTrailer.id, companyId);
+            fleetIndex.setTrailer(restoredTrailer);
+            results.updated++;
+            processed += 1;
+            tickProgress(onProgress, processed, rows.length);
+            continue; // eslint-disable-line no-continue
+          } catch (restoreError) {
+            e = restoreError;
+          }
+        }
+      }
       results.skipped++;
       results.errors.push(`Row ${r.__row}: ${e.message || (e.code === 'P2002' ? 'duplicate registration/chassis' : 'could not save')}`);
     }
