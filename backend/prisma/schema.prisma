@@ -7163,6 +7163,23 @@ model ComplianceDocument {
   @@index([driverId])
 }
 
+// Trucks/trailers referenced in a compliance import that aren't in the Fleet Register yet.
+// TM/OM see these as an actionable list until the asset is added and auto-resolved.
+model FleetUnregisteredAsset {
+  id                 String    @id @default(cuid())
+  companyId          String
+  ownerType          String    // VEHICLE | TRAILER
+  registrationNumber String
+  firstSeenAt        DateTime  @default(now())
+  lastSeenAt         DateTime  @default(now())
+  occurrences        Int       @default(1)  // how many import rows referenced it
+  resolvedAt         DateTime?              // set when the asset is added to Fleet
+  resolvedById       String?
+
+  @@unique([companyId, ownerType, registrationNumber])
+  @@index([companyId, resolvedAt])
+}
+
 model FleetComplianceGateEvent {
   id                 String                    @id @default(cuid())
   companyId          String

@@ -911,11 +911,17 @@ export const importRegister = asyncHandler(async (req, res) => {
           const missingKey = `${ownerType}:${normalizeFleetIdentifier(registrationNumber)}`;
           if (!notifiedMissingAssets.has(missingKey)) {
             notifiedMissingAssets.add(missingKey);
+            // Persist so TM/OM can see the full list in one place, not just notification pings.
+            await prisma.fleetUnregisteredAsset.upsert({
+              where: { companyId_ownerType_registrationNumber: { companyId, ownerType, registrationNumber } },
+              update: { lastSeenAt: new Date(), occurrences: { increment: 1 }, resolvedAt: null, resolvedById: null },
+              create: { companyId, ownerType, registrationNumber },
+            }).catch(() => {});
             await Promise.allSettled(fleetManagers.map(({ id }) => notify({
               userId: id,
               type: 'FLEET',
               title: `Missing ${assetLabel.toLowerCase()} in compliance import`,
-              message: `${assetLabel} ${registrationNumber} from row ${row.__row} is not registered in ${ownerType === 'TRAILER' ? 'Trailers' : 'Trucks'}. Add it in Fleet, then ask Compliance to re-import this row.`,
+              message: `${assetLabel} ${registrationNumber} is not registered in Fleet. Add it so compliance details can be applied.`,
               link: ownerType === 'TRAILER' ? '/fleet/trailers' : '/fleet/vehicles',
               email: false,
               severity: 'ACTION_REQUIRED',
@@ -1243,6 +1249,31 @@ async function complianceExportData(req) {
   const title = ownerType === 'TRAILER' ? 'Trailer Compliance Register' : ownerType === 'DRIVER' ? 'Driver Compliance Register' : 'Truck Compliance Register';
   return { companyId, ownerType, requirements, assets, columns, rows, title };
 }
+
+// ── Unregistered asset list ───────────────────────────────────────────────────
+// Trucks/trailers seen in compliance imports that aren't yet in the Fleet Register.
+
+export const listUnregistered = asyncHandler(async (req, res) => {
+  const companyId = await resolveFleetCompanyId(req, { required: false });
+  if (!companyId) return res.json({ success: true, data: [] });
+  await guard(req, companyId);
+  const rows = await prisma.fleetUnregisteredAsset.findMany({
+    where: { companyId, resolvedAt: null },
+    orderBy: [{ ownerType: 'asc' }, { lastSeenAt: 'desc' }],
+  });
+  res.json({ success: true, data: rows });
+});
+
+export const resolveUnregistered = asyncHandler(async (req, res) => {
+  const row = await prisma.fleetUnregisteredAsset.findUnique({ where: { id: req.params.id } });
+  if (!row) throw ApiError.notFound('Unregistered asset record not found');
+  await guard(req, row.companyId);
+  const updated = await prisma.fleetUnregisteredAsset.update({
+    where: { id: row.id },
+    data: { resolvedAt: new Date(), resolvedById: req.user.id },
+  });
+  res.json({ success: true, data: updated });
+});
 
 export const exportExcel = asyncHandler(async (req, res) => {
   const data = await complianceExportData(req);

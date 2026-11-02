@@ -13,7 +13,7 @@ import '../common/sync_status.dart';
 import 'compliance_asset_screen.dart';
 import 'compliance_data.dart';
 
-enum _View { verify, tasks, missing, rejected }
+enum _View { verify, tasks, missing, rejected, unregistered }
 
 /// Compliance work to do: documents waiting for verification, renewal and
 /// verification tasks (the web Action Desk), missing and rejected records.
@@ -27,10 +27,41 @@ class ComplianceActionsTab extends ConsumerStatefulWidget {
 
 class _ComplianceActionsTabState extends ConsumerState<ComplianceActionsTab> {
   _View _view = _View.verify;
+  final Set<String> _selected = {};
+  bool _allSelected = false;
 
   Future<void> _refresh() async {
     ref.invalidate(complianceDeskProvider);
+    ref.invalidate(unregisteredAssetsProvider);
     await ref.refresh(complianceDashboardProvider.future).then((_) {});
+  }
+
+  Future<void> _resolveSelected(List<Json> rows) async {
+    final ids = rows.where((r) => _selected.contains(r.str('id'))).map((r) => r.str('id')!).toList();
+    if (ids.isEmpty) return;
+    try {
+      await resolveUnregisteredAssets(ref.read(apiProvider), ids);
+      setState(() { _selected.clear(); _allSelected = false; });
+      if (mounted) showMessage(context, '${ids.length} resolved');
+      await _refresh();
+    } catch (e) {
+      if (mounted) showMessage(context, e.toString(), error: true);
+    }
+  }
+
+  void _toggleAll(List<Json> rows) {
+    setState(() {
+      _allSelected = !_allSelected;
+      _selected.clear();
+      if (_allSelected) _selected.addAll(rows.map((r) => r.str('id')!).whereType<String>());
+    });
+  }
+
+  void _toggle(String id) {
+    setState(() {
+      _selected.contains(id) ? _selected.remove(id) : _selected.add(id);
+      _allSelected = false;
+    });
   }
 
   @override
@@ -39,6 +70,7 @@ class _ComplianceActionsTabState extends ConsumerState<ComplianceActionsTab> {
     final manage = canManageCompliance(ref.watch(sessionProvider));
     final dash = ref.watch(complianceDashboardProvider);
     final desk = ref.watch(complianceDeskProvider).value ?? const <Json>[];
+    final unreg = ref.watch(unregisteredAssetsProvider).value ?? const <Json>[];
 
     return Scaffold(
       appBar: AppBar(title: Text(tr('Compliance actions')), actions: [if (!widget.standalone) const AlertsBell()]),
@@ -50,33 +82,105 @@ class _ComplianceActionsTabState extends ConsumerState<ComplianceActionsTab> {
           final unverified = data.list('unverified');
           final missing = data.list('missing');
           final rejected = data.list('rejected');
-          final counts = {_View.verify: unverified.length, _View.tasks: desk.length, _View.missing: missing.length, _View.rejected: rejected.length};
+          final counts = {
+            _View.verify: unverified.length, _View.tasks: desk.length,
+            _View.missing: missing.length, _View.rejected: rejected.length,
+            _View.unregistered: unreg.length,
+          };
           var i = 0;
           final rows = switch (_view) {
             _View.verify => [for (final u in unverified) _VerifyCard(row: u, manage: manage, onDone: _refresh)],
             _View.tasks => [for (final a in desk) _TaskCard(row: a, onDone: _refresh)],
             _View.missing => [for (final m in missing) _GapCard(row: m, color: Accents.red, icon: Iconsax.document_forward)],
             _View.rejected => [for (final r in rejected) _GapCard(row: r, color: Accents.slate, icon: Iconsax.close_circle)],
+            _View.unregistered => <Widget>[],
           };
+
           return ListView(padding: EdgeInsets.fromLTRB(16, 4, 16, widget.standalone ? 40 : 130), children: [
             FilterPills<_View>(
               options: _View.values,
               value: _view,
               counts: counts,
-              label: (v) => tr(switch (v) { _View.verify => 'To verify', _View.tasks => 'Renewal tasks', _View.missing => 'Missing', _View.rejected => 'Rejected' }),
-              onChanged: (v) => setState(() => _view = v),
+              label: (v) => tr(switch (v) {
+                _View.verify => 'To verify', _View.tasks => 'Renewal tasks',
+                _View.missing => 'Missing', _View.rejected => 'Rejected',
+                _View.unregistered => 'Not in Fleet',
+              }),
+              onChanged: (v) { setState(() { _view = v; _selected.clear(); _allSelected = false; }); },
             ),
             const SizedBox(height: 12),
-            if (!manage && _view == _View.verify) ...[
-              AlertStrip(message: tr('Only Compliance can verify documents. You can see what is waiting.'), tone: AlertTone.info),
-              const SizedBox(height: 10),
+
+            // ── Not in Fleet Register view ──────────────────────────────────
+            if (_view == _View.unregistered) ...[
+              if (unreg.isEmpty)
+                EmptyView(title: tr('All assets from compliance imports are registered in Fleet'), icon: Iconsax.tick_circle)
+              else ...[
+                // Select-all + bulk actions bar
+                Container(
+                  decoration: BoxDecoration(
+                    color: Theme.of(context).colorScheme.surfaceContainerHighest.withValues(alpha: 0.5),
+                    borderRadius: BorderRadius.circular(14),
+                  ),
+                  padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
+                  child: Row(children: [
+                    Checkbox(
+                      value: _allSelected ? true : (_selected.isEmpty ? false : null),
+                      tristate: true,
+                      onChanged: (_) => _toggleAll(unreg),
+                    ),
+                    Expanded(child: Text(
+                      _selected.isEmpty ? tr('Select all') : '${_selected.length} ${tr('selected')}',
+                      style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
+                    )),
+                    if (_selected.isNotEmpty) ...[
+                      TextButton.icon(
+                        onPressed: () => _resolveSelected(unreg),
+                        icon: const Icon(Iconsax.tick_circle, size: 16),
+                        label: Text('${tr('Done')} (${_selected.length})'),
+                        style: TextButton.styleFrom(foregroundColor: Colors.green.shade700, padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6)),
+                      ),
+                    ],
+                  ]),
+                ),
+                const SizedBox(height: 8),
+                for (final row in unreg) ...[
+                  _UnregisteredCard(
+                    row: row,
+                    selected: _selected.contains(row.str('id') ?? ''),
+                    onToggle: () => _toggle(row.str('id')!),
+                    onResolve: () async {
+                      try {
+                        await resolveUnregisteredAsset(ref.read(apiProvider), row.str('id')!);
+                        setState(() { _selected.remove(row.str('id')); });
+                        if (context.mounted) showMessage(context, tr('Marked as resolved'));
+                        await _refresh();
+                      } catch (e) {
+                        if (context.mounted) showMessage(context, e.toString(), error: true);
+                      }
+                    },
+                  ).animateIn(i++),
+                  const SizedBox(height: 10),
+                ],
+              ],
             ],
-            if (rows.isEmpty)
-              EmptyView(
-                title: tr(switch (_view) { _View.verify => 'Nothing waiting for verification', _View.tasks => 'No open renewal tasks', _View.missing => 'No missing documents', _View.rejected => 'No rejected documents' }),
-                icon: Iconsax.tick_circle,
-              ),
-            for (final w in rows) Padding(padding: const EdgeInsets.only(bottom: 10), child: w.animateIn(i++)),
+
+            // ── Other views ────────────────────────────────────────────────
+            if (_view != _View.unregistered) ...[
+              if (!manage && _view == _View.verify) ...[
+                AlertStrip(message: tr('Only Compliance can verify documents. You can see what is waiting.'), tone: AlertTone.info),
+                const SizedBox(height: 10),
+              ],
+              if (rows.isEmpty)
+                EmptyView(
+                  title: tr(switch (_view) {
+                    _View.verify => 'Nothing waiting for verification', _View.tasks => 'No open renewal tasks',
+                    _View.missing => 'No missing documents', _View.rejected => 'No rejected documents',
+                    _View.unregistered => '',
+                  }),
+                  icon: Iconsax.tick_circle,
+                ),
+              for (final w in rows) Padding(padding: const EdgeInsets.only(bottom: 10), child: w.animateIn(i++)),
+            ],
           ]);
         },
       ),
@@ -208,5 +312,47 @@ class _TaskCard extends ConsumerWidget {
         ],
       ]),
     );
+  }
+}
+
+/// A truck or trailer that appeared in a compliance import but isn't in Fleet yet.
+class _UnregisteredCard extends ConsumerWidget {
+  const _UnregisteredCard({required this.row, required this.selected, required this.onToggle, required this.onResolve});
+  final Json row;
+  final bool selected;
+  final VoidCallback onToggle;
+  final Future<void> Function() onResolve;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final tr = ref.watch(trProvider);
+    final ownerType = row.str('ownerType') ?? 'VEHICLE';
+    final isTrailer = ownerType == 'TRAILER';
+    final occurrences = row.number('occurrences')?.round() ?? 1;
+
+    return Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      // Checkbox sits flush left, vertically centred with the card header
+      Padding(
+        padding: const EdgeInsets.only(top: 10),
+        child: Checkbox(value: selected, onChanged: (_) => onToggle(), visualDensity: VisualDensity.compact),
+      ),
+      Expanded(
+        child: TileCard(
+          icon: isTrailer ? Iconsax.truck : Iconsax.truck_fast,
+          iconColor: Accents.red,
+          title: row.str('registrationNumber') ?? '—',
+          subtitle: '${isTrailer ? tr('Trailer') : tr('Truck')} · ${tr('seen')} $occurrences×',
+          footer: Row(children: [
+            Expanded(
+              child: OutlinedButton.icon(
+                onPressed: onResolve,
+                icon: const Icon(Iconsax.tick_circle, size: 16),
+                label: Text(tr('Mark as added')),
+              ),
+            ),
+          ]),
+        ),
+      ),
+    ]);
   }
 }

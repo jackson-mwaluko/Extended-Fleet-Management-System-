@@ -57,6 +57,7 @@ import * as profile from '../controllers/profileController.js';
 import * as search from '../controllers/searchController.js';
 import * as publicAsset from '../controllers/publicController.js';
 import * as companies from '../controllers/companyController.js';
+import * as dataMgmt from '../controllers/dataManagementController.js';
 import * as assetCategories from '../controllers/assetCategoryController.js';
 import * as files from '../controllers/filesController.js';
 import fleetRoutes, { fleetPublicRouter } from './fleet.js';
@@ -478,6 +479,14 @@ settingsRouter.patch('/module-visibility', authorize('SUPER_ADMIN'), settings.up
 settingsRouter.patch('/app-brand', authorize('SUPER_ADMIN'), settings.updateAppBrand);
 settingsRouter.patch('/maintenance', authorize('SUPER_ADMIN'), settings.updateMaintenance);
 router.use('/settings', settingsRouter);
+
+/* Data Management — Super Admin bulk delete */
+const dataMgmtRouter = Router();
+dataMgmtRouter.use(authenticate, authorize('SUPER_ADMIN'));
+dataMgmtRouter.get('/counts', dataMgmt.getCounts);
+dataMgmtRouter.get('/list/:entity', dataMgmt.listEntities);
+dataMgmtRouter.post('/delete', dataMgmt.bulkDelete);
+router.use('/data-management', dataMgmtRouter);
 
 /* Printers & Toner */
 const printerRouter = Router();

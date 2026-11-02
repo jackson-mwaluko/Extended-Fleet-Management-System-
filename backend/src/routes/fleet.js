@@ -386,6 +386,8 @@ router.post('/compliance/documents/:id/archive', P('fleet.compliance.manage'), c
 router.get('/compliance/export.xlsx', ANY('fleet.compliance.view', 'fleet.report.export'), compliance.exportExcel);
 router.get('/compliance/export.docx', ANY('fleet.compliance.view', 'fleet.report.export'), compliance.exportWord);
 router.get('/compliance/export.pdf', ANY('fleet.compliance.view', 'fleet.report.export'), compliance.exportPdf);
+router.get('/compliance/unregistered', P('fleet.compliance.view'), compliance.listUnregistered);
+router.post('/compliance/unregistered/:id/resolve', P('fleet.compliance.manage'), compliance.resolveUnregistered);
 
 // Workshop
 router.get('/workshop/issues', ANY('fleet.workshop.view', 'fleet.workshop.job.manage', 'fleet.workshop.issue.create', 'fleet.dashboard.view'), workshop.listIssues);

@@ -11,8 +11,6 @@ import { effectiveRoleBundle } from '../fleet/roleBundle.service.js';
 // never granted this way.
 const MODULE_MANAGER_PREFIXES = {
   SHEQ_MANAGER: ['sheq.'],
-  TRANSPORT_MANAGER: ['fleet.'],
-  OPERATIONS_MANAGER: ['fleet.'],
   HR_MANAGER: ['hr.'],
   FINANCE_MANAGER: ['finance.'],
   ICT_ADMIN: ['ict.'],
@@ -94,6 +92,15 @@ async function computeUserPermissions(userId, companyId = null) {
   // Module managers inherit their whole module (applied before overrides, so a
   // deliberate per-user DENY can still remove a specific permission).
   applyModuleManagerGrants(granted, effectiveRoleCodes);
+
+  // Fleet's role matrix is authoritative for every role with a Fleet bundle.
+  // Do not let legacy dynamic-role rows or the generic module-manager shortcut
+  // silently restore unchecked Fleet permissions on routes using this service.
+  const matrixFleetBundle = user.role ? await effectiveRoleBundle(user.role).catch(() => []) : [];
+  if (matrixFleetBundle.length) {
+    for (const permission of [...granted]) if (permission.startsWith('fleet.')) granted.delete(permission);
+    for (const permission of matrixFleetBundle) granted.add(permission);
+  }
 
   // Executive titles provide oversight, never inherited administrative power.
   // The matrix is authoritative even for accounts seeded with older manager roles.

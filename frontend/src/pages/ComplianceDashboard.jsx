@@ -1,6 +1,8 @@
-import { useEffect, useMemo, useState } from 'react';
-import { Box, ButtonBase, LinearProgress, Stack, Typography, alpha } from '@mui/material';
+import { useEffect, useMemo, useState, useCallback } from 'react';
+import { Box, ButtonBase, Checkbox, Chip, LinearProgress, Stack, Tooltip, Typography, alpha } from '@mui/material';
 import { useNavigate } from 'react-router-dom';
+import AddRoundedIcon from '@mui/icons-material/AddRounded';
+import CheckRoundedIcon from '@mui/icons-material/CheckRounded';
 import VerifiedUserRoundedIcon from '@mui/icons-material/VerifiedUserRounded';
 import PanToolRoundedIcon from '@mui/icons-material/PanToolRounded';
 import EventBusyRoundedIcon from '@mui/icons-material/EventBusyRounded';
@@ -33,13 +35,36 @@ export default function ComplianceDashboard() {
   const { user } = useAuth();
   const { data, loading, refreshing, refresh } = useApiData('/fleet/compliance/dashboard');
   const [queues, setQueues] = useState({ insurance: null, renewals: null });
+  const [unregistered, setUnregistered] = useState(null);
+
+  const loadUnregistered = useCallback(() => {
+    api.get('/fleet/compliance/unregistered', { _silent: true }).then((r) => setUnregistered(r.data.data || [])).catch(() => {});
+  }, []);
 
   useEffect(() => {
     Promise.all([
       api.get('/sheq/compliance-review-queue', { _silent: true }).then((r) => (r.data.data || []).length).catch(() => null),
       api.get('/fleet/compliance/renewal-desk', { _silent: true }).then((r) => (r.data.data || []).length).catch(() => null),
     ]).then(([insurance, renewals]) => setQueues({ insurance, renewals }));
-  }, [refreshing]);
+    loadUnregistered();
+  }, [refreshing, loadUnregistered]);
+
+  const [unregSelectedIds, setUnregSelectedIds] = useState(new Set());
+
+  const resolveUnregistered = async (ids) => {
+    await Promise.allSettled([...ids].map((id) => api.post(`/fleet/compliance/unregistered/${id}/resolve`, {}, { _silent: true })));
+    setUnregSelectedIds(new Set());
+    loadUnregistered();
+  };
+
+  const toggleUnreg = (id) => setUnregSelectedIds((prev) => {
+    const next = new Set(prev);
+    next.has(id) ? next.delete(id) : next.add(id);
+    return next;
+  });
+
+  const allUnregSelected = unregistered?.length > 0 && unregSelectedIds.size === unregistered.length;
+  const toggleAllUnreg = () => setUnregSelectedIds(allUnregSelected ? new Set() : new Set(unregistered.map((r) => r.id)));
 
   const s = data?.summary || {};
   const assets = s.assets || 0;
@@ -242,6 +267,74 @@ export default function ComplianceDashboard() {
                   );
                 })}
               </Stack>
+            </Glass>
+          )}
+
+          {/* Not in Fleet Register */}
+          {unregistered && unregistered.length > 0 && (
+            <Glass>
+              {/* Header */}
+              <Box sx={{ px: 2.25, pt: 2, pb: 0.5 }}>
+                <Stack direction="row" spacing={1} alignItems="center">
+                  <Typography sx={{ fontSize: d.fs(15), fontWeight: 700, flex: 1 }}>Not in Fleet Register</Typography>
+                  <Chip label={unregistered.length} size="small" color="error" sx={{ fontWeight: 700, height: 20, fontSize: 11 }} />
+                </Stack>
+                <Typography sx={{ fontSize: d.fs(12), color: 'text.secondary' }}>From compliance imports — add to Fleet then mark done</Typography>
+              </Box>
+
+              {/* Select-all row */}
+              <Stack direction="row" alignItems="center" sx={{ px: 1.5, pt: 0.5, pb: 0.25 }}>
+                <Checkbox size="small" checked={allUnregSelected} indeterminate={unregSelectedIds.size > 0 && !allUnregSelected}
+                  onChange={toggleAllUnreg} sx={{ p: 0.5 }} />
+                <Typography sx={{ fontSize: d.fs(12), color: 'text.secondary', flex: 1, ml: 0.5 }}>
+                  {unregSelectedIds.size > 0 ? `${unregSelectedIds.size} selected` : 'Select all'}
+                </Typography>
+                {unregSelectedIds.size > 0 && (
+                  <Stack direction="row" spacing={0.75}>
+                    <Tooltip title={unregSelectedIds.size === 1 ? 'Go add this asset in Fleet' : 'Opens Fleet — add each asset'}>
+                      <ButtonBase onClick={() => {
+                        const first = unregistered.find((r) => unregSelectedIds.has(r.id));
+                        nav(first?.ownerType === 'TRAILER' ? '/fleet/trailers' : '/fleet/vehicles');
+                      }} sx={{ ...d.focus, px: 1.2, py: 0.5, borderRadius: 2, color: d.navy, fontSize: d.fs(12), fontWeight: 700, display: 'flex', gap: 0.5, border: `1px solid ${alpha(d.navy, 0.2)}` }}>
+                        <AddRoundedIcon sx={{ fontSize: 13 }} />Add {unregSelectedIds.size > 1 ? `(${unregSelectedIds.size})` : ''}
+                      </ButtonBase>
+                    </Tooltip>
+                    <Tooltip title="Mark selected as resolved">
+                      <ButtonBase onClick={() => resolveUnregistered(unregSelectedIds)}
+                        sx={{ ...d.focus, px: 1.2, py: 0.5, borderRadius: 2, color: 'success.main', fontSize: d.fs(12), fontWeight: 700, display: 'flex', gap: 0.5, border: `1px solid ${alpha('#22c55e', 0.3)}` }}>
+                        <CheckRoundedIcon sx={{ fontSize: 13 }} />Done {unregSelectedIds.size > 1 ? `(${unregSelectedIds.size})` : ''}
+                      </ButtonBase>
+                    </Tooltip>
+                  </Stack>
+                )}
+              </Stack>
+
+              {/* Asset rows */}
+              <Box sx={{ px: 0.75, pb: 1.25 }}>
+                {unregistered.map((row) => {
+                  const checked = unregSelectedIds.has(row.id);
+                  return (
+                    <Stack key={row.id} direction="row" alignItems="center"
+                      sx={{ px: 0.75, py: 0.75, borderRadius: '12px', bgcolor: checked ? alpha(d.navy, 0.05) : 'transparent', '&:hover': { bgcolor: d.subtle }, transition: 'background .15s' }}>
+                      <Checkbox size="small" checked={checked} onChange={() => toggleUnreg(row.id)} sx={{ p: 0.5 }} />
+                      <Box sx={{ flex: 1, minWidth: 0, ml: 0.5 }}>
+                        <Typography sx={{ fontSize: d.fs(13.5), fontWeight: 700 }} noWrap>{row.registrationNumber}</Typography>
+                        <Typography sx={{ fontSize: d.fs(11.5), color: 'text.secondary' }}>
+                          {row.ownerType === 'TRAILER' ? 'Trailer' : 'Truck'} · seen {row.occurrences}×
+                        </Typography>
+                      </Box>
+                      <ButtonBase onClick={() => nav(row.ownerType === 'TRAILER' ? '/fleet/trailers' : '/fleet/vehicles')}
+                        sx={{ ...d.focus, px: 1, py: 0.4, borderRadius: 2, color: d.navy, fontSize: d.fs(11.5), fontWeight: 700, display: 'flex', gap: 0.4 }}>
+                        <AddRoundedIcon sx={{ fontSize: 13 }} />Add
+                      </ButtonBase>
+                      <ButtonBase onClick={() => resolveUnregistered(new Set([row.id]))}
+                        sx={{ ...d.focus, ml: 0.5, px: 1, py: 0.4, borderRadius: 2, color: 'success.main', fontSize: d.fs(11.5), fontWeight: 700, display: 'flex', gap: 0.4 }}>
+                        <CheckRoundedIcon sx={{ fontSize: 13 }} />Done
+                      </ButtonBase>
+                    </Stack>
+                  );
+                })}
+              </Box>
             </Glass>
           )}
 

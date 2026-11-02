@@ -281,6 +281,11 @@ export const createVehicle = asyncHandler(async (req, res) => {
     });
     const qr = await ensureQr('VEHICLE', v.id, companyId);
     await logActivity({ userId: req.user.id, action: 'CREATE', entity: 'Vehicle', entityId: v.id, metadata: { registrationNumber: v.registrationNumber, chassisNumber: v.chassisNumber }, ipAddress: req.ip });
+    // Auto-resolve any pending unregistered-asset record for this truck.
+    await prisma.fleetUnregisteredAsset.updateMany({
+      where: { companyId, ownerType: 'VEHICLE', registrationNumber, resolvedAt: null },
+      data: { resolvedAt: new Date(), resolvedById: req.user.id },
+    }).catch(() => {});
     res.status(201).json({ success: true, data: { ...v, qr: { token: qr.token } } });
   } catch (e) {
     if (e.statusCode || e.status) throw e;
@@ -471,6 +476,11 @@ export const createTrailer = asyncHandler(async (req, res) => {
     });
     const qr = await ensureQr('TRAILER', t.id, companyId);
     await logActivity({ userId: req.user.id, action: 'CREATE', entity: 'Trailer', entityId: t.id, metadata: { registrationNumber: t.registrationNumber, chassisNumber: t.chassisNumber }, ipAddress: req.ip });
+    // Auto-resolve any pending unregistered-asset record for this trailer.
+    await prisma.fleetUnregisteredAsset.updateMany({
+      where: { companyId, ownerType: 'TRAILER', registrationNumber, resolvedAt: null },
+      data: { resolvedAt: new Date(), resolvedById: req.user.id },
+    }).catch(() => {});
     res.status(201).json({ success: true, data: { ...t, qr: { token: qr.token } } });
   } catch (e) {
     if (e.statusCode || e.status) throw e;

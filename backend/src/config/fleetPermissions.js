@@ -216,7 +216,7 @@ export const FLEET_ROLE_BUNDLES = {
     'fleet.readiness.view', 'fleet.readiness.manage', 'fleet.controltower.view', 'fleet.dataquality.view', 'fleet.technology.view', 'fleet.technology.manage', 'fleet.roadpatrol.manage',
   ],
   TRANSPORT_COORDINATOR: [
-    'fleet.dashboard.view', 'fleet.myfleet.view', 'fleet.vehicle.view', 'fleet.vehicle.operational.manage', 'fleet.vehicle.odometer.update', 'fleet.trailer.view', 'fleet.driver.view', 'fleet.driver.assign', 'fleet.driver.password.reset', 'fleet.driver.operational.manage', 'fleet.qr.manage',
+    'fleet.dashboard.view', 'fleet.myfleet.view', 'fleet.vehicle.view', 'fleet.vehicle.operational.manage', 'fleet.vehicle.odometer.update', 'fleet.trailer.view', 'fleet.trailer.assign', 'fleet.driver.view', 'fleet.driver.assign', 'fleet.driver.password.reset', 'fleet.driver.operational.manage', 'fleet.qr.manage',
     'fleet.handover.view', 'fleet.handover.create', 'fleet.handover.respond',
     'fleet.trip.view', 'fleet.route.view', 'fleet.route.overstay.manage', 'fleet.trip.create', 'fleet.trip.assign', 'fleet.trip.offer', 'fleet.trip.update', 'fleet.trip.cancel', 'fleet.trip.complete',
     'fleet.fuel.request', 'fleet.fuel.allocate',

@@ -16,6 +16,7 @@ import HealthAndSafetyIcon from '@mui/icons-material/HealthAndSafetyOutlined';
 import ComputerIcon from '@mui/icons-material/ComputerOutlined';
 import GavelIcon from '@mui/icons-material/GavelOutlined';
 import PaymentsIcon from '@mui/icons-material/PaymentsOutlined';
+import DeleteForeverIcon from '@mui/icons-material/DeleteForeverOutlined';
 import QueryStatsIcon from '@mui/icons-material/QueryStatsOutlined';
 import CurrencyExchangeIcon from '@mui/icons-material/CurrencyExchangeOutlined';
 import { CurrencySettingsBody } from '../components/common/CurrencyPreference.jsx';
@@ -27,6 +28,7 @@ import FleetSettings from './fleet/FleetSettings.jsx';
 import MaintenanceSettings from './settings/MaintenanceSettings.jsx';
 import FleetAccess from './fleet/FleetAccess.jsx';
 import RolePermissionMatrix from './fleet/RolePermissionMatrix.jsx';
+import DataManagement from './settings/DataManagement.jsx';
 import { useFleetPermissions } from '../utils/fleetPermissions.js';
 import { MODULE_KEYS, MODULE_META } from '../utils/moduleAccess.js';
 import { Deck, Hero, StatusPill } from '../components/dashboard/commandUi.jsx';
@@ -71,7 +73,8 @@ export default function Settings() {
       { key: 'fleet-access', label: 'Fleet Access', icon: AdminPanelSettingsIcon },
       { key: 'role-matrix', label: 'Role Permission Matrix', icon: GavelIcon },
     ] : []),
-  ], [fleetAdmin, fleetPermsLoading]);
+    ...(isSuperAdmin ? [{ key: 'data-management', label: 'Data Management', icon: DeleteForeverIcon }] : []),
+  ], [fleetAdmin, fleetPermsLoading, isSuperAdmin]);
   const requestedTab = params.get('tab') || 'general';
   const activeTab = tabs.some((x) => x.key === requestedTab) ? requestedTab : 'general';
   const changeTab = (_e, value) => {
@@ -372,6 +375,7 @@ export default function Settings() {
           ? <Alert severity="info" sx={{ borderRadius: 2.5 }}>Loading role permission matrix…</Alert>
           : fleetAdmin ? <RolePermissionMatrix embedded /> : null
       )}
+      {activeTab === 'data-management' && isSuperAdmin && <DataManagement />}
       </Deck>
     </Box>
   );

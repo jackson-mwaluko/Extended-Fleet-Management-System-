@@ -157,7 +157,19 @@ bool isRegisterDocument(Json? doc) {
   return id != null && !id.contains(':');
 }
 
+/// Trucks/trailers referenced in compliance imports that aren't in Fleet Register yet.
+final unregisteredAssetsProvider = FutureProvider.autoDispose<List<Json>>((ref) async {
+  ref.watch(actingCompanyProvider);
+  return asJsonList(await ref.watch(apiProvider).get('/fleet/compliance/unregistered'));
+});
+
 // ── Actions ──────────────────────────────────────────────────────────────────
+
+Future<void> resolveUnregisteredAsset(ApiClient api, String id) =>
+    api.post('/fleet/compliance/unregistered/$id/resolve', {});
+
+Future<void> resolveUnregisteredAssets(ApiClient api, List<String> ids) =>
+    Future.wait(ids.map((id) => resolveUnregisteredAsset(api, id)));
 
 Future<void> verifyComplianceDocument(ApiClient api, String id, {required bool approve, String? comment}) =>
     api.post('/fleet/compliance/documents/$id/verify', {'decision': approve ? 'VERIFIED' : 'REJECTED', 'comment': comment});
