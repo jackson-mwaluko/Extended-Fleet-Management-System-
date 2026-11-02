@@ -137,6 +137,16 @@ const num = (v) => { if (v === '' || v == null) return null; const n = Number(v)
 const int = (v) => { const n = num(v); return n == null ? null : Math.trunc(n); };
 const date = (v) => { if (!v) return null; const d = v instanceof Date ? v : new Date(v); return Number.isNaN(d.getTime()) ? null : d; };
 const upper = (v, fallback = null) => (v ? String(v).trim().toUpperCase() : fallback);
+const OWNERSHIP_TYPES = new Set(['OWNED', 'LEASED', 'RENTED', 'CONTRACTED']);
+function importedOwnership(ownerType, ownerName) {
+  const normalized = upper(ownerType);
+  const validType = OWNERSHIP_TYPES.has(normalized);
+  return {
+    ownershipType: validType ? normalized : 'OWNED',
+    ownerName: ownerName || (!validType && normalized ? String(ownerType).trim() : null),
+    ownershipTypeSource: validType ? ownerType : null,
+  };
+}
 const comparableImportValue = (value) => value == null || value === '' ? '' : value instanceof Date ? value.getTime() : String(value).trim();
 const displayImportValue = (value) => value == null || value === '' ? '(blank)' : value instanceof Date ? value.toISOString().slice(0, 10) : String(value);
 const hasImportValue = (value) => value !== null && value !== undefined && String(value).trim() !== '';
@@ -266,16 +276,17 @@ async function runVehicleImport(req, dryRun, onProgress) {
       else { results.skipped++; results.errors.push(`Row ${r.__row}: missing registration number`); }
       continue; // eslint-disable-line no-continue
     }
+    const ownership = importedOwnership(r.ownershipType, r.ownerName);
     const data = {
       registrationNumber, make: r.make || null, model: r.model || null, year: int(r.year),
       fuelType: upper(r.fuelType, 'DIESEL'), tankCapacity: num(r.tankCapacity), kmPerLitre: num(r.kmPerLitre),
       payloadCapacity: num(r.payloadCapacity), chassisNumber: normalizeFleetIdentifier(r.chassisNumber), engineNumber: normalizeFleetIdentifier(r.engineNumber),
-      ownershipType: upper(r.ownershipType, 'OWNED'), ownerName: r.ownerName || null, updatedById: req.user.id,
+      ownershipType: ownership.ownershipType, ownerName: ownership.ownerName, updatedById: req.user.id,
     };
     const updateData = onlyProvidedImportValues(data, {
       make: r.make, model: r.model, year: r.year, fuelType: r.fuelType, tankCapacity: r.tankCapacity,
       kmPerLitre: r.kmPerLitre, payloadCapacity: r.payloadCapacity, chassisNumber: r.chassisNumber,
-      engineNumber: r.engineNumber, ownershipType: r.ownershipType, ownerName: r.ownerName,
+      engineNumber: r.engineNumber, ownershipType: ownership.ownershipTypeSource, ownerName: ownership.ownerName,
     });
 
     if (dryRun) {
@@ -371,14 +382,15 @@ async function runTrailerImport(req, dryRun, onProgress) {
       else { results.skipped++; results.errors.push(`Row ${r.__row}: missing registration number`); }
       continue; // eslint-disable-line no-continue
     }
+    const ownership = importedOwnership(r.ownershipType, r.ownerName);
     const data = {
       registrationNumber, trailerType: upper(r.trailerType), make: r.make || null, model: r.model || null, year: int(r.year),
       axles: int(r.axles), payloadCapacity: num(r.payloadCapacity), chassisNumber: normalizeFleetIdentifier(r.chassisNumber),
-      ownershipType: upper(r.ownershipType, 'OWNED'), ownerName: r.ownerName || null, updatedById: req.user.id,
+      ownershipType: ownership.ownershipType, ownerName: ownership.ownerName, updatedById: req.user.id,
     };
     const updateData = onlyProvidedImportValues(data, {
       trailerType: r.trailerType, make: r.make, model: r.model, year: r.year, axles: r.axles,
-      payloadCapacity: r.payloadCapacity, chassisNumber: r.chassisNumber, ownershipType: r.ownershipType, ownerName: r.ownerName,
+      payloadCapacity: r.payloadCapacity, chassisNumber: r.chassisNumber, ownershipType: ownership.ownershipTypeSource, ownerName: ownership.ownerName,
     });
 
     if (dryRun) {
