@@ -13,6 +13,7 @@ function truckHay(vehicle, extraFields = []) {
     vehicle.overallStatus,
     vehicle.driver?.displayName,
     vehicle.driver?.name,
+    vehicle.assignedDriver?.name,
     vehicle.trailer?.registrationNumber,
     ...extraFields.map((fn) => (typeof fn === 'function' ? fn(vehicle) : vehicle[fn])),
   ].filter(Boolean).join(' ').toLowerCase();

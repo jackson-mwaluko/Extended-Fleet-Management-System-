@@ -10,7 +10,6 @@ import DownloadIcon from '@mui/icons-material/DownloadOutlined';
 import VisibilityIcon from '@mui/icons-material/VisibilityOutlined';
 import RefreshIcon from '@mui/icons-material/RefreshOutlined';
 import DescriptionIcon from '@mui/icons-material/DescriptionOutlined';
-import ArrowForwardIcon from '@mui/icons-material/ArrowForward';
 import LocalShippingIcon from '@mui/icons-material/LocalShippingOutlined';
 import FactCheckIcon from '@mui/icons-material/FactCheckOutlined';
 import SettingsIcon from '@mui/icons-material/SettingsOutlined';
@@ -45,7 +44,7 @@ import { useToast } from '../../context/ToastContext.jsx';
 import { useFleetPermissions } from '../../utils/fleetPermissions.js';
 import { blobErrorMessage, downloadBlob } from '../../utils/downloadBlob.js';
 import { pretty } from './_shared.js';
-import { Deck, Eyebrow, Glass, Hero, Ring, Stat, StatusPill } from '../../components/dashboard/commandUi.jsx';
+import { Deck, Eyebrow, Glass, Hero, Stat, StatusPill } from '../../components/dashboard/commandUi.jsx';
 import { pageSx } from './_ui.jsx';
 
 // Which trip types a compliance document is checked for. Local / Transit /
@@ -624,62 +623,100 @@ function ReadinessCard({ row }) {
 
 const pctTone = (pct) => (pct >= 90 ? 'success' : pct >= 60 ? 'warning' : 'error');
 
-function ReadyBar({ label, ready, total, percent }) {
+// One trip type as a named figure: count, denominator and percentage, colour
+// matched to its band in the readiness bar underneath.
+function TripFigure({ label, swatch, ready, total, percent, first = false }) {
+  const tone = pctTone(percent);
   return (
-    <Box>
-      <Stack direction="row" justifyContent="space-between" alignItems="baseline" spacing={1}>
-        <Typography sx={{ fontSize: 12.5, fontWeight: 650 }}>{label}</Typography>
-        <Typography sx={{ fontSize: 12.5, color: 'text.secondary', fontVariantNumeric: 'tabular-nums' }}>
-          <Box component="span" sx={{ fontWeight: 750, color: 'text.primary' }}>{percent}%</Box> · {ready.toLocaleString()}/{total.toLocaleString()}
-        </Typography>
+    <Box sx={{
+      minWidth: 0, flex: 1,
+      ...(first
+        ? { pr: 1.75 }
+        : { pl: 1.75, borderLeft: (t) => `1px solid ${alpha(t.palette.text.primary, 0.1)}` }),
+    }}>
+      <Stack direction="row" spacing={0.75} alignItems="center">
+        <Box sx={{ width: 8, height: 8, borderRadius: '3px', bgcolor: `${swatch}.main`, flexShrink: 0 }} />
+        <Typography sx={{ fontSize: 11, fontWeight: 700, letterSpacing: '0.08em', textTransform: 'uppercase', color: 'text.secondary' }} noWrap>{label}</Typography>
       </Stack>
-      <LinearProgress variant="determinate" value={percent} color={pctTone(percent)}
-        sx={{ mt: 0.6, height: 8, borderRadius: 99, bgcolor: (t) => alpha(t.palette.text.primary, 0.07), '& .MuiLinearProgress-bar': { borderRadius: 99 } }} />
+      <Typography sx={{ mt: 0.35, fontSize: 25, fontWeight: 800, letterSpacing: '-0.04em', lineHeight: 1.15, color: `${tone}.main`, fontVariantNumeric: 'tabular-nums' }}>
+        {ready.toLocaleString()}
+        <Box component="span" sx={{ fontSize: 13, fontWeight: 600, color: 'text.secondary', letterSpacing: 0 }}> / {total.toLocaleString()}</Box>
+      </Typography>
+      <Typography sx={{ fontSize: 12, fontWeight: 700, color: `${tone}.main`, fontVariantNumeric: 'tabular-nums' }}>{percent}% ready</Typography>
     </Box>
   );
 }
 
-function RegisterCard({ title, unit, icon: Icon, split, readiness, featured = false, onOpen }) {
-  const local = readiness.LOCAL, transit = readiness.TRANSIT;
-  const compliantPct = split.total ? Math.round((split.compliant / split.total) * 100) : 100;
-  const transitOnly = Math.max(0, transit.held - local.held);
+// Every non-zero band keeps a minimum width: a handful of blocked assets in a
+// fleet of 595 still has to be visible.
+function ReadinessBand({ parts, total }) {
   return (
-    <Glass sx={{
-      p: { xs: 2, md: 2.25 }, display: 'flex', flexDirection: 'column', gap: 1.75,
-      ...(featured && { background: (t) => `linear-gradient(140deg, ${alpha(t.palette.primary.main, 0.09)}, ${alpha(t.palette.primary.main, 0.015)} 60%)` }),
-    }}>
+    <Box sx={{ display: 'flex', height: 16, gap: '2px', borderRadius: 99, overflow: 'hidden', bgcolor: (t) => alpha(t.palette.text.primary, 0.08) }}>
+      {parts.filter((part) => part.value > 0).map((part) => (
+        <Tooltip key={part.key} title={`${part.label}: ${part.value.toLocaleString()}`}>
+          <Box sx={{ width: `${total ? (part.value / total) * 100 : 0}%`, minWidth: 7, bgcolor: `${part.tone}.main` }} />
+        </Tooltip>
+      ))}
+    </Box>
+  );
+}
+
+function RegisterCard({ title, unit, icon: Icon, split, readiness, onOpen }) {
+  const local = readiness.LOCAL, transit = readiness.TRANSIT;
+  const total = local.total || split.total || 0;
+  const compliantPct = split.total ? Math.round((split.compliant / split.total) * 100) : 100;
+  // Three tiers, widest first: clear for both trip types, clear for local only
+  // (transit paperwork short), held from every trip.
+  const cleared = transit.ready;
+  const transitOnly = Math.max(0, local.ready - transit.ready);
+  const blocked = Math.max(0, total - local.ready);
+  const parts = [
+    { key: 'cleared', label: 'Cleared for local and transit', short: 'Local + transit', value: cleared, tone: 'success' },
+    { key: 'transitOnly', label: 'Local only — transit paperwork short', short: 'Local only', value: transitOnly, tone: 'warning' },
+    { key: 'blocked', label: 'Blocked from all trips', short: 'Blocked', value: blocked, tone: 'error' },
+  ];
+  return (
+    <Glass onClick={onOpen} sx={{ p: { xs: 2, md: 2.25 }, display: 'flex', flexDirection: 'column', alignItems: 'stretch', justifyContent: 'flex-start', gap: 1.75, height: '100%' }}>
       <Stack direction="row" alignItems="center" spacing={1.25}>
-        <Box sx={{ width: 40, height: 40, borderRadius: '13px', display: 'grid', placeItems: 'center', bgcolor: (t) => alpha(t.palette.primary.main, 0.12), color: 'primary.main' }}>
+        <Box sx={{ width: 40, height: 40, borderRadius: '13px', display: 'grid', placeItems: 'center', bgcolor: (t) => alpha(t.palette.primary.main, 0.12), color: 'primary.main', flexShrink: 0 }}>
           <Icon fontSize="small" />
         </Box>
         <Box sx={{ flex: 1, minWidth: 0 }}>
           <Typography sx={{ fontSize: 17, fontWeight: 750, letterSpacing: '-0.02em' }}>{title}</Typography>
-          <Typography sx={{ fontSize: 12, color: 'text.secondary' }}>{split.total.toLocaleString()} {unit} in service</Typography>
+          <Typography sx={{ fontSize: 12, color: 'text.secondary', fontVariantNumeric: 'tabular-nums' }}>{total.toLocaleString()} {unit} in service</Typography>
         </Box>
       </Stack>
 
-      <Stack direction="row" spacing={2} alignItems="center">
-        <Ring value={local.percent} size={featured ? 104 : 88} caption="local" />
-        <Box sx={{ minWidth: 0 }}>
-          <Typography sx={{ fontSize: 11, fontWeight: 700, letterSpacing: '0.08em', textTransform: 'uppercase', color: 'text.secondary' }}>Ready for local trips</Typography>
-          <Typography sx={{ fontSize: featured ? 30 : 26, fontWeight: 750, letterSpacing: '-0.04em', lineHeight: 1.1, fontVariantNumeric: 'tabular-nums' }}>
-            {local.ready.toLocaleString()}<Box component="span" sx={{ fontSize: 15, color: 'text.secondary', fontWeight: 600 }}> / {local.total.toLocaleString()}</Box>
-          </Typography>
-          <Typography sx={{ mt: 0.25, fontSize: 12.5, color: local.held ? 'error.main' : 'success.main', fontWeight: 650 }}>
-            {local.held ? `${local.held.toLocaleString()} blocked` : 'None blocked'}
-            {transitOnly ? <Box component="span" sx={{ color: 'warning.main' }}> · {transitOnly.toLocaleString()} more for transit</Box> : null}
-          </Typography>
-        </Box>
-      </Stack>
+      <Box sx={{ display: 'flex' }}>
+        <TripFigure first label="Local trips" swatch="success" ready={local.ready} total={total} percent={local.percent} />
+        <TripFigure label="Transit trips" swatch="warning" ready={transit.ready} total={total} percent={transit.percent} />
+      </Box>
 
-      <Stack spacing={1.1}>
-        <ReadyBar label="Ready for transit trips" {...transit} />
-        <ReadyBar label="All documents complete" ready={split.compliant} total={split.total} percent={compliantPct} />
-      </Stack>
+      <Box>
+        <Stack direction="row" justifyContent="space-between" alignItems="baseline" spacing={1} sx={{ mb: 0.9 }}>
+          <Eyebrow>Where the fleet stands</Eyebrow>
+          <Typography sx={{ fontSize: 12, color: 'text.secondary', fontVariantNumeric: 'tabular-nums' }}>{total.toLocaleString()} {unit}</Typography>
+        </Stack>
+        <ReadinessBand parts={parts} total={total} />
+        <Stack direction="row" flexWrap="wrap" useFlexGap spacing={2} sx={{ mt: 1.4 }}>
+          {parts.map((part) => (
+            <Stack key={part.key} direction="row" spacing={0.75} alignItems="baseline">
+              <Box sx={{ width: 8, height: 8, borderRadius: '3px', bgcolor: `${part.tone}.main`, flexShrink: 0, transform: 'translateY(1px)' }} />
+              <Typography sx={{ fontSize: 12, color: 'text.secondary' }}>{part.short}</Typography>
+              <Typography sx={{ fontSize: 13, fontWeight: 700, fontVariantNumeric: 'tabular-nums' }}>{part.value.toLocaleString()}</Typography>
+            </Stack>
+          ))}
+        </Stack>
+      </Box>
 
-      <Button size="small" onClick={onOpen} endIcon={<ArrowForwardIcon fontSize="small" />} sx={{ alignSelf: 'flex-start', mt: 'auto', textTransform: 'none', fontWeight: 700, borderRadius: 999, px: 1.5 }}>
-        Open {title.toLowerCase()} register
-      </Button>
+      <Stack direction="row" justifyContent="space-between" alignItems="center" spacing={1}
+        sx={{ mt: 'auto', pt: 1.4, borderTop: (t) => `1px solid ${alpha(t.palette.text.primary, 0.08)}` }}>
+        <Typography sx={{ fontSize: 12.5, color: 'text.secondary', fontVariantNumeric: 'tabular-nums' }}>
+          Documents complete <Box component="span" sx={{ color: 'text.primary', fontWeight: 700 }}>{split.compliant.toLocaleString()}/{split.total.toLocaleString()}</Box>
+          <Box component="span" sx={{ ml: 0.5 }}>· {compliantPct}%</Box>
+        </Typography>
+        <StatusPill label={blocked ? `${blocked.toLocaleString()} blocked` : 'All clear'} tone={blocked ? 'error' : 'success'} />
+      </Stack>
     </Glass>
   );
 }
@@ -773,8 +810,8 @@ function ComplianceBoard({ dashboard, types, gateEvents, loading, onRefresh, onO
                 <StatusPill label={verificationRequired ? 'Verification required' : 'Verification monitored'} tone={verificationRequired ? 'warning' : 'info'} />
               </Stack>
             </Stack>
-            <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', md: '1.25fr 1fr 1fr' }, gap: 1.75 }}>
-              <RegisterCard title="Trucks" unit="trucks" icon={LocalShippingIcon} split={split.trucks} readiness={registerReadiness('trucks')} featured onOpen={() => onNavigate(VIEW_PATH.trucks)} />
+            <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', md: 'repeat(3, minmax(0, 1fr))' }, gap: 1.75 }}>
+              <RegisterCard title="Trucks" unit="trucks" icon={LocalShippingIcon} split={split.trucks} readiness={registerReadiness('trucks')} onOpen={() => onNavigate(VIEW_PATH.trucks)} />
               <RegisterCard title="Trailers" unit="trailers" icon={RvHookupIcon} split={split.trailers} readiness={registerReadiness('trailers')} onOpen={() => onNavigate(VIEW_PATH.trailers)} />
               <RegisterCard title="Drivers" unit="drivers" icon={PersonIcon} split={split.drivers} readiness={registerReadiness('drivers')} onOpen={() => onNavigate(VIEW_PATH.drivers)} />
             </Box>

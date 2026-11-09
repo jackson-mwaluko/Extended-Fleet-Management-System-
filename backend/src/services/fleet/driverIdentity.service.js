@@ -8,6 +8,8 @@ import { upsertFleetGrant } from '../../utils/fleetGrant.js';
 import { effectiveRoleBundle } from './roleBundle.service.js';
 import { assertCoordinatorCapacity } from './capacity.service.js';
 import { nextEmployeeNo } from './employeeReference.service.js';
+import { pushTruckAssignment } from '../hrClient.js';
+import logger from '../../config/logger.js';
 
 export const FLEET_LOGIN_ROLES = new Set(['DRIVER', 'TRANSPORT_COORDINATOR', 'TRANSPORT_MANAGER', 'OPERATIONS_MANAGER']);
 
@@ -483,7 +485,57 @@ export async function assignDriverToVehicle({ vehicleId, driverId, actorId, reas
 
   if (v.assignedDriverId && v.assignedDriverId !== driverId) await releaseDriverUsername(v.assignedDriverId);
   const username = driverId ? await syncDriverUsernameFromVehicle(driverId, actorId) : null;
+
+  // Notify Django HR of the assignment change (fire-and-forget — never blocks the response)
+  _notifyHrTruckAssignment({ driverId, previousDriverId: v.assignedDriverId, vehicle: v, reason, actorId }).catch(() => {});
+
   return { vehicleId: v.id, driverId: driverId || null, username, vehicle: v };
+}
+
+async function _notifyHrTruckAssignment({ driverId, previousDriverId, vehicle, reason, actorId }) {
+  const now = new Date().toISOString();
+  const profilesNeeded = [...new Set([driverId, previousDriverId].filter(Boolean))];
+  if (!profilesNeeded.length) return;
+
+  // Look up profiles WITH their latest assignment records so we can send fleet_assignment_id
+  const profiles = await prisma.driverProfile.findMany({
+    where: { id: { in: profilesNeeded }, hrEmployeeCode: { not: null } },
+    select: { id: true, hrEmployeeCode: true },
+  });
+
+  // Fetch the assignment record just created/closed for each driver
+  const assignments = await prisma.vehicleDriverAssignment.findMany({
+    where: { vehicleId: vehicle.id, driverId: { in: profilesNeeded } },
+    orderBy: { assignedAt: 'desc' },
+    take: profilesNeeded.length * 2,
+  });
+
+  // Resolve actor name for HR record
+  let actorName = '';
+  if (actorId) {
+    const actor = await prisma.user.findUnique({ where: { id: actorId }, select: { firstName: true, lastName: true } }).catch(() => null);
+    if (actor) actorName = `${actor.firstName} ${actor.lastName}`.trim();
+  }
+
+  for (const profile of profiles) {
+    const isNewDriver = profile.id === driverId;
+    // Find the matching fleet assignment record
+    const matchingAssignment = assignments.find((a) =>
+      a.driverId === profile.id && (isNewDriver ? !a.unassignedAt : !!a.unassignedAt),
+    ) || assignments.find((a) => a.driverId === profile.id);
+
+    pushTruckAssignment(profile.hrEmployeeCode, {
+      action: isNewDriver ? 'assigned' : 'unassigned',
+      fleet_assignment_id: matchingAssignment?.id || '',
+      vehicle_reg: vehicle.registrationNumber,
+      vehicle_make: vehicle.make || '',
+      vehicle_model: vehicle.model || '',
+      assigned_at: matchingAssignment?.assignedAt?.toISOString() || now,
+      unassigned_at: matchingAssignment?.unassignedAt?.toISOString() || (isNewDriver ? undefined : now),
+      reason: reason || 'Fleet assignment',
+      assigned_by: actorName,
+    }).catch((err) => logger.warn({ err: err.message }, 'HR truck assignment notify failed'));
+  }
 }
 
 

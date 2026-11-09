@@ -20,7 +20,9 @@ import OpenInNewIcon from '@mui/icons-material/OpenInNewOutlined';
 import BlockIcon from '@mui/icons-material/BlockOutlined';
 import UpdateIcon from '@mui/icons-material/UpdateOutlined';
 import CheckCircleIcon from '@mui/icons-material/CheckCircleOutline';
+import LockIcon from '@mui/icons-material/LockOutlined';
 import InventoryIcon from '@mui/icons-material/Inventory2Outlined';
+import SyncIcon from '@mui/icons-material/SyncOutlined';
 import PeopleIcon from '@mui/icons-material/PeopleAltOutlined';
 import PersonIcon from '@mui/icons-material/PersonOutline';
 import DirectionsCarIcon from '@mui/icons-material/DirectionsCarFilledOutlined';
@@ -36,7 +38,7 @@ import { Deck, Glass, Hero, Stat, StatusPill } from '../../components/dashboard/
 const CATEGORIES = ['GENERAL', 'LOCAL', 'LONG_HAUL', 'CROSS_BORDER', 'DANGEROUS_GOODS', 'HEAVY_MACHINERY', 'RESERVE'];
 const RESTRICTED_STATUSES = ['SUSPENDED', 'MEDICAL_RESTRICTION', 'LICENCE_EXPIRED', 'INACTIVE', 'TERMINATED'];
 const STATUS_MANAGERS = ['SUPER_ADMIN', 'HR_MANAGER', 'TRANSPORT_MANAGER', 'OPERATIONS_MANAGER'];
-const emptyCreate = { employeeId: '', externalName: '', licenceNumber: '', licenceClass: '', licenceExpiry: '', category: 'GENERAL', coordinatorId: '', vehicleId: '' };
+const emptyCreate = { employeeId: '', externalName: '', licenceNumber: '', licenceClass: '', licenceExpiry: '', category: 'GENERAL', coordinatorId: '', vehicleId: '', assignmentReason: '' };
 
 export default function Drivers() {
   const { toast } = useToast();
@@ -120,6 +122,7 @@ export default function Drivers() {
       ...f,
       coordinatorId: lookups.coordinatorRows.some((c) => c.id === row.assignedCoordinatorId) ? row.assignedCoordinatorId : '',
       vehicleId: lookups.vehicleRows.some((v) => v.id === row.assignedVehicleId) ? row.assignedVehicleId : '',
+      assignmentReason: '',
     }));
     setDialog('manage');
     api.get(`/operations/prechecks/driver/${row.id}`, { _silent: true }).then(r => setAssignmentCheck(r.data?.data || null)).catch(() => setAssignmentCheck(null));
@@ -168,6 +171,11 @@ export default function Drivers() {
       const coordinatorChanged = nextCoordinatorId !== previousCoordinatorId;
       const vehicleChanged = nextVehicleId !== previousVehicleId;
 
+      if (vehicleChanged && !String(form.assignmentReason || '').trim()) {
+        setSaving(false);
+        return toast.error('Enter a reason for the truck change before saving.');
+      }
+
       // A coordinator may change while the driver is ON_TRIP. The truck/driver
       // pairing may not. Validate before the first API write so we never create
       // the old partial-success case where the TC changed and the truck save then
@@ -176,14 +184,27 @@ export default function Drivers() {
         throw new Error('Driver is on an active trip. You may change the Transport Coordinator, but end or cancel the trip before changing the assigned truck.');
       }
 
+      const syncResults = [];
       if (coordinatorChanged) {
-        await api.post(`/fleet/drivers/${selected.id}/assign-coordinator`, { coordinatorId: nextCoordinatorId || null }, { _silent: true });
+        const { data } = await api.post(`/fleet/drivers/${selected.id}/assign-coordinator`, { coordinatorId: nextCoordinatorId || null }, { _silent: true });
+        if (data.data?.hrSync) syncResults.push(data.data.hrSync);
       }
       if (vehicleChanged) {
-        if (previousVehicleId) await api.post(`/fleet/vehicles/${previousVehicleId}/assign-driver`, { driverId: null }, { _silent: true });
-        if (nextVehicleId) await api.post(`/fleet/vehicles/${nextVehicleId}/assign-driver`, { driverId: selected.id }, { _silent: true });
+        const reason = String(form.assignmentReason || '').trim();
+        if (previousVehicleId) {
+          const { data } = await api.post(`/fleet/vehicles/${previousVehicleId}/assign-driver`, { driverId: null, reason }, { _silent: true });
+          syncResults.push(...(data.data?.hrSync || []));
+        }
+        if (nextVehicleId) {
+          const { data } = await api.post(`/fleet/vehicles/${nextVehicleId}/assign-driver`, { driverId: selected.id, reason }, { _silent: true });
+          syncResults.push(...(data.data?.hrSync || []));
+        }
       }
-      toast.success(coordinatorChanged || vehicleChanged ? 'Driver assignment updated' : 'No assignment changes were required');
+      if (coordinatorChanged || vehicleChanged) {
+        const syncFailure = syncResults.find((result) => !result.success);
+        if (syncFailure) toast.success('Assignment saved. HR sync will catch up on next sync run.');
+        else toast.success(syncResults.length ? 'Fleet assignment updated and synced to HR' : 'Driver assignment updated');
+      } else toast.success('No assignment changes were required');
       setDialog(null); await load();
     } catch (e) { toast.error(e.response?.data?.message || e.message || 'Could not update assignment'); }
     finally { setSaving(false); }
@@ -238,6 +259,30 @@ export default function Drivers() {
   };
   const copy = async (value) => { await navigator.clipboard.writeText(value || ''); toast.success('Copied'); };
 
+  const [syncing, setSyncing] = useState(false);
+  const syncWithHr = async () => {
+    setSyncing(true);
+    try {
+      const { data } = await api.post('/fleet/drivers/sync-to-hr', {}, { _silent: true });
+      const parts = [];
+      if (data.pushed) parts.push(`${data.pushed} new`);
+      if (data.updated) parts.push(`${data.updated} truck/trailer/TC updated`);
+      if (data.skipped) parts.push(`${data.skipped} skipped`);
+      if (data.ignored) parts.push(`${data.ignored} placeholder profiles ignored`);
+      if (data.failed || data.errors?.length) {
+        const firstError = data.errors?.[0]?.error;
+        toast.error(`HR sync: ${parts.length ? parts.join(', ') : 'no updates'}; ${data.failed || data.errors.length} failed.${firstError ? ` ${firstError}` : ''}`);
+      } else {
+        toast.success(`HR sync: ${parts.length ? parts.join(', ') : 'no linked or new drivers to sync'}`);
+      }
+      await load();
+    } catch (e) {
+      toast.error(e.response?.data?.message || 'HR sync failed');
+    } finally {
+      setSyncing(false);
+    }
+  };
+
   const columns = useMemo(() => [
     {
       field: 'displayName', headerName: 'Driver', minWidth: 200, flex: 1.1,
@@ -269,7 +314,16 @@ export default function Drivers() {
         </Stack>
         <Stack direction="row">
           {(can('fleet.coordinator.assign') || can('fleet.driver.assign')) && <Tooltip title={p.row.activeRestriction ? `Assignment blocked: ${p.row.activeRestriction.reason}` : 'Assign coordinator/truck'}><span><IconButton size="small" disabled={!!p.row.activeRestriction || RESTRICTED_STATUSES.includes(p.row.opStatus)} onClick={() => openManage(p.row)}><ManageAccountsIcon fontSize="small" /></IconButton></span></Tooltip>}
-          {canManageStatus && <Tooltip title={p.row.activeRestriction ? 'Update restriction progress' : 'Suspend or restrict driver'}><IconButton size="small" color={p.row.activeRestriction ? 'warning' : 'default'} onClick={() => p.row.activeRestriction ? openProgress(p.row) : openStatus(p.row)}>{p.row.activeRestriction ? <UpdateIcon fontSize="small" /> : <BlockIcon fontSize="small" />}</IconButton></Tooltip>}
+          {canManageStatus && (p.row.activeRestriction || RESTRICTED_STATUSES.includes(p.row.opStatus)
+            ? <>
+                <Tooltip title="Update restriction progress"><IconButton size="small" color="warning" onClick={() => openProgress(p.row)}><UpdateIcon fontSize="small" /></IconButton></Tooltip>
+                <Tooltip title={p.row.activeRestriction?.hrLocked
+                  ? `Set by HR${p.row.activeRestriction.reason ? ` — ${p.row.activeRestriction.reason}` : ''}. Only HR/Payroll can lift this.`
+                  : `Lift restriction — return this ${pretty(p.row.opStatus)} driver to Available`}>
+                  <span><IconButton size="small" color={p.row.activeRestriction?.hrLocked ? 'default' : 'success'} disabled={!!p.row.activeRestriction?.hrLocked} onClick={() => openStatus(p.row, 'AVAILABLE')}>{p.row.activeRestriction?.hrLocked ? <LockIcon fontSize="small" /> : <CheckCircleIcon fontSize="small" />}</IconButton></span>
+                </Tooltip>
+              </>
+            : <Tooltip title="Suspend or restrict driver"><IconButton size="small" onClick={() => openStatus(p.row)}><BlockIcon fontSize="small" /></IconButton></Tooltip>)}
           {!p.row.employee?.user
             ? (canCreateLogins && <Tooltip title="Create a login account for this driver (adds them to Users & Roles)"><IconButton size="small" color="primary" onClick={() => createLogin(p.row)}><PersonAddIcon fontSize="small" /></IconButton></Tooltip>)
             : (can('fleet.driver.password.reset') && <Tooltip title="Reset driver password"><IconButton size="small" onClick={() => resetPassword(p.row)}><LockResetIcon fontSize="small" /></IconButton></Tooltip>)}
@@ -290,7 +344,10 @@ export default function Drivers() {
       refreshing={loading}
       onRefresh={load}
       refreshLabel="Refresh drivers"
-      actions={can('fleet.driver.manage') ? <Button size="small" variant="contained" disableElevation startIcon={<AddIcon />} onClick={openCreate} sx={{ borderRadius: 999, textTransform: 'none', fontWeight: 700, height: 32 }}>Add driver</Button> : undefined}
+      actions={<Stack direction="row" spacing={1}>
+        {can('fleet.driver.manage') && <Tooltip title="Push all unlinked drivers to HR Payroll"><Button size="small" variant="outlined" disableElevation startIcon={<SyncIcon sx={{ animation: syncing ? 'spin 1s linear infinite' : 'none', '@keyframes spin': { from: { transform: 'rotate(0deg)' }, to: { transform: 'rotate(360deg)' } } }} />} onClick={syncWithHr} disabled={syncing} sx={{ borderRadius: 999, textTransform: 'none', fontWeight: 700, height: 32 }}>{syncing ? 'Syncing…' : 'Sync with HR'}</Button></Tooltip>}
+        {can('fleet.driver.manage') && <Button size="small" variant="contained" disableElevation startIcon={<AddIcon />} onClick={openCreate} sx={{ borderRadius: 999, textTransform: 'none', fontWeight: 700, height: 32 }}>Add driver</Button>}
+      </Stack>}
     />
     <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr 1fr', lg: 'repeat(4, minmax(0, 1fr))' }, gap: 1.5, mb: 1.5 }}>
       <Stat icon={PeopleIcon} label="Total drivers" value={summary.total} tone="info" />
@@ -330,8 +387,16 @@ export default function Drivers() {
       isRowSelectable={(p) => !p.row.employee?.user}
       rowSelectionModel={selection} onRowSelectionModelChange={(m) => setSelection(m)}
       rowHeight={60} pageSizeOptions={[25, 50]}
+      getRowClassName={(p) => (p.row.activeRestriction || RESTRICTED_STATUSES.includes(p.row.opStatus) ? 'driver-restricted' : '')}
       initialState={{ pagination: { paginationModel: { pageSize: 25 } }, pinnedColumns: { right: ['__actions'] } }}
-      sx={{ border: 0 }}
+      sx={{
+        border: 0,
+        // A restricted driver reads as unavailable at a glance: greyed and muted,
+        // but still legible and still clickable so HR/TM can act on them.
+        '& .driver-restricted': { opacity: 0.55, bgcolor: 'action.hover' },
+        '& .driver-restricted:hover': { opacity: 0.85 },
+        '& .driver-restricted .MuiDataGrid-cell': { color: 'text.secondary' },
+      }}
     /></Glass>
     </Deck>
 
@@ -351,17 +416,18 @@ export default function Drivers() {
 
     <Dialog open={dialog === 'manage'} onClose={() => { setDialog(null); setAssignmentCheck(null); }} maxWidth="sm" fullWidth>
       <DialogTitle>Manage {selected?.displayName}</DialogTitle><DialogContent dividers>
-        {selected?.activeRestriction && <Alert severity="error" sx={{ mb: 2 }}>Assignment blocked: {selected.activeRestriction.reason}</Alert>}
+        {selected?.activeRestriction && <Alert severity="warning" sx={{ mb: 2 }}><strong>{pretty(selected.opStatus)}:</strong> {selected.activeRestriction.reason || 'No reason recorded'}{selected.activeRestriction.progressNote ? ` — ${selected.activeRestriction.progressNote}` : ''} · You may still reassign the truck below.</Alert>}
         {assignmentCheck && <Alert severity={assignmentCheck.eligible ? 'success' : 'warning'} sx={{ mb: 2 }}>
           <Typography variant="body2" fontWeight={800}>Driver Eligibility · {assignmentCheck.blockingPassed || assignmentCheck.score}</Typography>
           {(assignmentCheck.checks || []).map(c => <Typography key={c.label} variant="caption" display="block">{c.passed ? '✓' : (c.blocking ? '✕' : '⚠')} {c.label} — {c.reason}</Typography>)}
         </Alert>}
         <Grid container spacing={2}>
           <Grid item xs={12}><TextField select fullWidth label="Transport coordinator" value={coordinators.some((c) => c.id === form.coordinatorId) ? form.coordinatorId : ''} onChange={(e) => setForm((f) => ({ ...f, coordinatorId: e.target.value }))}><MenuItem value="">Unassigned</MenuItem>{coordinators.map((c) => <MenuItem key={c.id} value={c.id}>{c.firstName} {c.lastName} · {pretty(c.user?.role)}</MenuItem>)}</TextField></Grid>
-          <Grid item xs={12}><SearchableTruckSelect vehicles={vehicles} value={vehicles.some((v) => v.id === form.vehicleId) ? form.vehicleId : ''} onChange={(id) => setForm((f) => ({ ...f, vehicleId: id }))} allowAll allLabel="Assign later" label="Assigned truck" getSecondaryText={(v) => pretty(v.status)} /></Grid>
+          <Grid item xs={12}><SearchableTruckSelect vehicles={vehicles} value={vehicles.some((v) => v.id === form.vehicleId) ? form.vehicleId : ''} onChange={(id) => setForm((f) => ({ ...f, vehicleId: id, assignmentReason: '' }))} allowAll allLabel="Assign later" label="Assigned truck" getSecondaryText={(v) => v.assignedDriver ? `Driver: ${v.assignedDriver.name || 'Assigned'}` : pretty(v.status)} /></Grid>
+          {(form.vehicleId !== (selected?.assignedVehicleId || '')) && <Grid item xs={12}><TextField fullWidth label="Reason for truck change *" multiline minRows={2} value={form.assignmentReason || ''} onChange={(e) => setForm((f) => ({ ...f, assignmentReason: e.target.value }))} helperText="Required — will appear in HR payroll history" /></Grid>}
           <Grid item xs={12}><Alert severity="info" icon={<LocalShippingIcon />}>The driver and new TC receive assignment notifications. The truck registration becomes the driver login username.</Alert></Grid>
         </Grid>
-      </DialogContent><DialogActions><Button onClick={() => setDialog(null)}>Cancel</Button><Button variant="contained" disabled={saving || !!selected?.activeRestriction} onClick={saveAssignments}>Save assignment</Button></DialogActions>
+      </DialogContent><DialogActions><Button onClick={() => setDialog(null)}>Cancel</Button><Button variant="contained" disabled={saving} onClick={saveAssignments}>Save assignment</Button></DialogActions>
     </Dialog>
 
     <Dialog open={dialog === 'details'} onClose={() => setDialog(null)} maxWidth="md" fullWidth>
@@ -374,7 +440,9 @@ export default function Drivers() {
           <Grid item xs={12} md={6}><Typography variant="subtitle1" fontWeight={800}>Status and suspension history</Typography><Stack spacing={1.1} sx={{ mt: 1 }}>{(selected?.statusHistory || []).map((h) => <Box key={h.id} sx={{ p: 1.2, borderRadius: 2, bgcolor: 'action.hover' }}><Stack direction="row" justifyContent="space-between"><Typography fontWeight={700}>{pretty(h.actionType)} · {pretty(h.newStatus)}</Typography><Typography variant="caption" color="text.secondary">{new Date(h.createdAt).toLocaleString()}</Typography></Stack><Typography variant="body2">{h.progressNote || h.reason}</Typography>{h.resolvedAt && <Typography variant="caption" color="success.main">Resolved {new Date(h.resolvedAt).toLocaleDateString()}</Typography>}</Box>)}{!selected?.statusHistory?.length && <Typography color="text.secondary">No status history.</Typography>}</Stack></Grid>
           <Grid item xs={12} md={6}><Stack direction="row" spacing={1} alignItems="center"><InventoryIcon color="primary" /><Typography variant="subtitle1" fontWeight={800}>Workshop items assigned</Typography></Stack><Stack spacing={1.1} sx={{ mt: 1 }}>{(selected?.workshopAssignments || []).map((r) => <Box key={r.id} sx={{ p: 1.2, border: '1px solid', borderColor: 'divider', borderRadius: 2 }}><Stack direction="row" justifyContent="space-between"><Typography fontWeight={700}>{r.item?.name}</Typography><Chip size="small" label={pretty(r.status)} /></Stack><Typography variant="body2" color="text.secondary">{r.quantityIssued} {r.item?.unit || 'pcs'} issued{r.returnRequired ? ' · Return required' : ''}</Typography>{r.workshopNote && <Typography variant="caption">{r.workshopNote}</Typography>}</Box>)}{!selected?.workshopAssignments?.length && <Typography color="text.secondary">No Workshop item assigned.</Typography>}</Stack></Grid>
         </Grid>
-      </DialogContent><DialogActions><Button startIcon={<OpenInNewIcon />} onClick={() => { const sid = selected?.id; setDialog(null); if (sid) navigate(`/fleet/drivers/${sid}`); }}>Open full profile</Button><Box sx={{ flex: 1 }} />{canManageStatus && selected?.activeRestriction && <Button startIcon={<CheckCircleIcon />} onClick={() => openStatus(selected, 'AVAILABLE')}>Reinstate</Button>}<Button variant="contained" onClick={() => setDialog(null)}>Close</Button></DialogActions>
+      </DialogContent><DialogActions><Button startIcon={<OpenInNewIcon />} onClick={() => { const sid = selected?.id; setDialog(null); if (sid) navigate(`/fleet/drivers/${sid}`); }}>Open full profile</Button><Box sx={{ flex: 1 }} />{canManageStatus && selected?.activeRestriction && (selected.activeRestriction.hrLocked
+        ? <Chip icon={<LockIcon />} variant="outlined" label="Set by HR — only HR can lift it" />
+        : <Button startIcon={<CheckCircleIcon />} onClick={() => openStatus(selected, 'AVAILABLE')}>Reinstate</Button>)}<Button variant="contained" onClick={() => setDialog(null)}>Close</Button></DialogActions>
     </Dialog>
 
     <Dialog open={dialog === 'status'} onClose={() => setDialog(null)} maxWidth="sm" fullWidth>
@@ -388,7 +456,7 @@ export default function Drivers() {
     </Dialog>
 
     <Dialog open={dialog === 'progress'} onClose={() => setDialog(null)} maxWidth="sm" fullWidth>
-      <DialogTitle>Update restriction progress</DialogTitle><DialogContent dividers><Alert severity="info" sx={{ mb: 2 }}>Current reason: {selected?.activeRestriction?.reason}</Alert><TextField autoFocus multiline minRows={4} fullWidth label="Progress / action taken so far" value={statusForm.progressNote} onChange={(e) => setStatusForm((f) => ({ ...f, progressNote: e.target.value }))} /></DialogContent><DialogActions><Button onClick={() => setDialog(null)}>Cancel</Button><Button variant="contained" disabled={saving} onClick={saveProgress}>Save progress</Button></DialogActions>
+      <DialogTitle>Update restriction progress</DialogTitle><DialogContent dividers><Alert severity="info" sx={{ mb: 2 }}>Current reason: {selected?.activeRestriction?.reason}</Alert><TextField autoFocus multiline minRows={4} fullWidth label="Progress / action taken so far" value={statusForm.progressNote} onChange={(e) => setStatusForm((f) => ({ ...f, progressNote: e.target.value }))} /></DialogContent><DialogActions>{canManageStatus && !selected?.activeRestriction?.hrLocked && <Button color="success" startIcon={<CheckCircleIcon />} onClick={() => openStatus(selected, 'AVAILABLE')}>Lift restriction</Button>}<Box sx={{ flex: 1 }} /><Button onClick={() => setDialog(null)}>Cancel</Button><Button variant="contained" disabled={saving} onClick={saveProgress}>Save progress</Button></DialogActions>
     </Dialog>
 
     <Dialog open={dialog === 'credentials'} onClose={() => setDialog(null)} maxWidth="xs" fullWidth>

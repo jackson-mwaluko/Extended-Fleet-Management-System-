@@ -10,6 +10,7 @@ import { generateFleetTemporaryPassword, syncDriverUsernameFromVehicle } from '.
 import { notify } from '../../services/notification.service.js';
 import { assertCoordinatorCapacity } from '../../services/fleet/capacity.service.js';
 import { createLoginForDriver, assertStartingPassword, DRIVER_PASSWORD_MIN } from '../../services/fleet/userProvisioning.service.js';
+import { syncDriverAssignmentToHr } from './registryController.js';
 
 async function ownEmployee(userId) {
   return prisma.employee.findFirst({
@@ -222,7 +223,10 @@ export const assignCoordinator = asyncHandler(async (req, res) => {
     if (driverEmployee?.userId) await notify({ userId: driverEmployee.userId, type: 'FLEET', title: 'Transport Coordinator assigned', message: 'Your Transport Coordinator has been updated.', link: '/fleet/driver' });
   }
   await logActivity({ userId: req.user.id, action: 'ASSIGN_COORDINATOR', entity: 'DriverProfile', entityId: driver.id, metadata: { previousCoordinatorId, coordinatorId }, ipAddress: req.ip });
-  res.json({ success: true, data: updated });
+  const hrSync = driver.assignedVehicleId && coordinatorId !== previousCoordinatorId
+    ? await syncDriverAssignmentToHr(driver.id)
+    : null;
+  res.json({ success: true, data: { ...updated, hrSync } });
 });
 
 export const resetDriverPassword = asyncHandler(async (req, res) => {

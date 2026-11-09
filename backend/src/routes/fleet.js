@@ -167,6 +167,8 @@ router.post('/trailers', P('fleet.trailer.create'), reg.createTrailer);
 router.patch('/trailers/:id', P('fleet.trailer.update'), reg.updateTrailer);
 
 // Drivers
+router.get('/drivers/enrollment-queue', P('fleet.driver.manage'), reg.listEnrollmentQueue);
+router.post('/drivers/sync-to-hr', P('fleet.driver.manage'), reg.syncAllDriversToHr);
 router.get('/drivers', P('fleet.driver.view'), reg.listDrivers);
 router.get('/drivers/:id', P('fleet.driver.view'), reg.getDriver);
 router.patch('/drivers/:id/operational-profile', P('fleet.driver.operational.manage'), myFleet.updateDriverOperationalProfile);
