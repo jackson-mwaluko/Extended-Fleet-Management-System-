@@ -307,12 +307,11 @@ export const NAV = [
       ]},
     ]},
     { section: 'Administration', items: [
-      { label: 'Users and Roles', path: '/users', icon: ManageAccountsIcon, roles: ['ICT_ADMIN', 'SUPER_ADMIN'], anyPermission: ['access.user.view', 'access.user.manage'], inside: [
-        { label: 'Settings', path: '/settings', icon: SettingsOutlinedIcon },
-      ]},
-      // Promoted out of Users and Roles so registering a company does not need
-      // the parent item expanded first.
+      // Each of these stands on its own — none of them is a sub-page of another,
+      // so nothing is nested behind an item you have to open first.
+      { label: 'Users and Roles', path: '/users', icon: ManageAccountsIcon, roles: ['ICT_ADMIN', 'SUPER_ADMIN'], anyPermission: ['access.user.view', 'access.user.manage'] },
       { label: 'Companies', path: '/companies', icon: BusinessIcon, roles: ['ICT_ADMIN', 'SUPER_ADMIN'], permission: 'access.company.manage' },
+      { label: 'Settings', path: '/settings', icon: SettingsOutlinedIcon },
       // Super Admin bulk delete — same guard as the Settings tab it opens.
       { label: 'Data Management', path: '/settings?tab=data-management', icon: DeleteSweepIcon, roles: ['SUPER_ADMIN'] },
     ]},
