@@ -79,6 +79,7 @@ const SheqDesk = lazyWithRetry(() => import('./pages/sheq/SheqDesk.jsx'));
 const SheqCaseDetail = lazyWithRetry(() => import('./pages/sheq/SheqCaseDetail.jsx'));
 const SheqFleetSafety = lazyWithRetry(() => import('./pages/sheq/SheqFleetSafety.jsx'));
 const SheqWorkshopReleases = lazyWithRetry(() => import('./pages/sheq/SheqWorkshopReleases.jsx'));
+const SheqPostTripReviews = lazyWithRetry(() => import('./pages/sheq/SheqPostTripReviews.jsx'));
 const SheqActions = lazyWithRetry(() => import('./pages/sheq/SheqActions.jsx'));
 const SheqInspections = lazyWithRetry(() => import('./pages/sheq/SheqInspections.jsx'));
 const ToolboxTalks = lazyWithRetry(() => import('./pages/sheq/ToolboxTalks.jsx'));
@@ -343,6 +344,7 @@ export default function App() {
         <Route path="sheq/cases/:id" element={<SheqCaseDetail />} />
         <Route path="sheq/fleet-safety" element={<SheqFleetSafety />} />
         <Route path="sheq/workshop-releases" element={<SheqWorkshopReleases />} />
+        <Route path="sheq/post-trip-reviews" element={<SheqPostTripReviews />} />
         <Route path="sheq/actions" element={<SheqActions />} />
         <Route path="sheq/inspections" element={<SheqInspections />} />
         <Route path="sheq/toolbox-talks" element={<ToolboxTalks />} />

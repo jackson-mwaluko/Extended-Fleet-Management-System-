@@ -8,6 +8,7 @@ import '../sheq/fleet_safety_screens.dart';
 import '../sheq/my_sheq_screen.dart';
 import '../sheq/observations_screen.dart';
 import '../sheq/permit_screens.dart';
+import '../sheq/post_trip_reviews_screen.dart';
 import '../sheq/sheq_actions_tab.dart';
 import '../sheq/sheq_lists.dart';
 import '../sheq/toolbox_screens.dart';
@@ -63,6 +64,7 @@ bool openNotificationLink(BuildContext context, String? link, {required String r
   }
   final screen = switch (path) {
     '/sheq/workshop-releases' => const WorkshopReleasesScreen() as Widget,
+    '/sheq/post-trip-reviews' => const PostTripReviewsScreen(),
     '/sheq/assurance' => const AssuranceScreen(),
     '/sheq/toolbox-talks' => const ToolboxTalksScreen(),
     '/sheq/actions' => const SheqActionsTab(),

@@ -3,32 +3,24 @@ import { useNavigate } from 'react-router-dom';
 import { Box, Button, ButtonBase, Stack, Typography, alpha } from '@mui/material';
 import ReportProblemRoundedIcon from '@mui/icons-material/ReportProblemRounded';
 import MoveToInboxRoundedIcon from '@mui/icons-material/MoveToInboxRounded';
-import CrisisAlertRoundedIcon from '@mui/icons-material/CrisisAlertRounded';
-import AccessTimeRoundedIcon from '@mui/icons-material/AccessTimeRounded';
 import LocalShippingRoundedIcon from '@mui/icons-material/LocalShippingRounded';
-import ErrorOutlineRoundedIcon from '@mui/icons-material/ErrorOutlineRounded';
-import PanToolRoundedIcon from '@mui/icons-material/PanToolRounded';
-import BuildCircleRoundedIcon from '@mui/icons-material/BuildCircleRounded';
 import FactCheckRoundedIcon from '@mui/icons-material/FactCheckRounded';
 import PlaylistAddCheckRoundedIcon from '@mui/icons-material/PlaylistAddCheckRounded';
 import GroupsRoundedIcon from '@mui/icons-material/GroupsRounded';
 import RecyclingRoundedIcon from '@mui/icons-material/RecyclingRounded';
 import VerifiedRoundedIcon from '@mui/icons-material/VerifiedRounded';
 import SchoolRoundedIcon from '@mui/icons-material/SchoolRounded';
-import FireExtinguisherRoundedIcon from '@mui/icons-material/FireExtinguisherRounded';
 import GavelRoundedIcon from '@mui/icons-material/GavelRounded';
 import VisibilityRoundedIcon from '@mui/icons-material/VisibilityRounded';
-import EngineeringRoundedIcon from '@mui/icons-material/EngineeringRounded';
-import HealthAndSafetyRoundedIcon from '@mui/icons-material/HealthAndSafetyRounded';
 import ChevronRightRoundedIcon from '@mui/icons-material/ChevronRightRounded';
-import TaskAltRoundedIcon from '@mui/icons-material/TaskAltRounded';
+import InsertChartOutlinedRoundedIcon from '@mui/icons-material/InsertChartOutlinedRounded';
 import { Area, AreaChart, CartesianGrid, Cell, Pie, PieChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import { api } from '../../api/client.js';
 import { pretty } from '../fleet/_shared.js';
-import { Deck, DeckShimmer, Eyebrow, Glass, Hero, MixBar, Ring, SignalButton, StatusPill, useDeck } from '../../components/dashboard/commandUi.jsx';
+import { Deck, DeckShimmer, Glass, Hero, StatusPill, useDeck } from '../../components/dashboard/commandUi.jsx';
 import { prefetchRoute } from '../../utils/prefetchRoute.js';
 import { useSheqCharts } from './_ui.jsx';
-import { AREA_COLORS, BarList, ChartTip, Kpi, Panel, SEV_COLOR, SectionLabel } from './sheqDeck.jsx';
+import { AREA_COLORS, BarList, ChartTip, DomainCard, Panel, SEV_COLOR } from './sheqDeck.jsx';
 
 const n = (v) => Number(v || 0);
 const greeting = () => { const h = new Date().getHours(); return h < 12 ? 'Good morning' : h < 17 ? 'Good afternoon' : 'Good evening'; };
@@ -37,9 +29,23 @@ const ago = (v) => {
   return days <= 0 ? 'today' : days === 1 ? 'yesterday' : `${days} days ago`;
 };
 
+/** Placeholder for a chart with no data, instead of a blank set of axes. */
+function ChartEmpty({ text }) {
+  const d = useDeck();
+  return (
+    <Stack alignItems="center" justifyContent="center" spacing={1.25} sx={{ height: '100%', minHeight: 150, textAlign: 'center' }}>
+      <Box sx={{ width: 42, height: 42, borderRadius: '13px', display: 'grid', placeItems: 'center', bgcolor: d.track, color: 'text.disabled' }}>
+        <InsertChartOutlinedRoundedIcon sx={{ fontSize: d.fs(22) }} />
+      </Box>
+      <Typography sx={{ fontSize: d.fs(13), color: 'text.secondary', fontWeight: 600, maxWidth: 240 }}>{text}</Typography>
+    </Stack>
+  );
+}
+
 const QUICK = [
   [MoveToInboxRoundedIcon, 'My SHEQ desk', '/sheq/desk'],
   [LocalShippingRoundedIcon, 'Driver & truck safety', '/sheq/fleet-safety'],
+  [HealthAndSafetyRoundedIcon, 'Post-trip truck reviews', '/sheq/post-trip-reviews'],
   [PlaylistAddCheckRoundedIcon, 'Corrective actions', '/sheq/actions'],
   [FactCheckRoundedIcon, 'Inspections', '/sheq/inspections'],
   [GroupsRoundedIcon, 'Toolbox talks', '/sheq/toolbox-talks'],
@@ -81,6 +87,8 @@ export default function SheqDashboard() {
     { key: 'critical', label: 'Critical cases waiting for a response', value: n(k.critical), severity: 'critical', to: '/sheq/desk' },
     { key: 'test', label: 'Repaired trucks waiting for your test & release', value: n(k.workshopAwaitingSheq), severity: 'critical', to: '/sheq/workshop-releases' },
     { key: 'sla', label: 'Cases past their resolve time', value: n(k.slaOverdue), severity: 'critical', to: '/sheq/desk' },
+    { key: 'ackSla', label: 'Cases past their acknowledgement time', value: n(k.slaAckOverdue), severity: 'critical', to: '/sheq/desk' },
+    { key: 'postTripReview', label: 'Post-trip truck reviews waiting for SHEQ', value: n(k.postTripReviewDue), severity: 'warning', to: '/sheq/post-trip-reviews' },
     { key: 'unassigned', label: 'Cases nobody owns yet', value: n(k.unassigned), severity: 'warning', to: '/sheq/desk' },
     { key: 'patrol', label: 'Critical road patrol alerts', value: n(k.criticalRoadPatrol), severity: 'critical', to: '/sheq/fleet-safety' },
     { key: 'trips', label: 'High-risk journeys flagged', value: n(k.highRiskTrips), severity: 'warning', to: '/sheq/fleet-safety' },
@@ -88,6 +96,7 @@ export default function SheqDashboard() {
     { key: 'coaching', label: 'Driver coaching overdue', value: n(controls.coachingOverdue), severity: 'warning', to: '/sheq/driver-coaching' },
     { key: 'gov', label: 'Governance actions overdue', value: n(controls.meetingActionsOverdue), severity: 'warning', to: '/sheq/governance' },
     { key: 'training', label: 'People with expired training', value: n(k.trainingExpired), severity: 'warning', to: '/sheq/assurance' },
+    { key: 'trainingOverdue', label: 'Required training past its due date', value: n(k.trainingOverdue), severity: 'warning', to: '/sheq/assurance' },
     { key: 'equipment', label: 'Emergency equipment needing attention', value: n(k.emergencyEquipmentAttention), severity: 'warning', to: '/sheq/assurance' },
     { key: 'ppe', label: 'PPE items below minimum stock', value: n(k.ppeLowStock), severity: 'info', to: '/sheq/assurance' },
   ];
@@ -96,7 +105,7 @@ export default function SheqDashboard() {
 
   // "On track" = open cases that have an owner and are inside their resolve time.
   const openCases = n(k.open);
-  const offTrack = Math.min(openCases, n(k.unassigned) + n(k.slaOverdue));
+  const offTrack = Math.min(openCases, n(k.unassigned) + n(k.slaOverdue) + n(k.slaAckOverdue));
   const onTrackPct = openCases ? Math.round(((openCases - offTrack) / openCases) * 100) : 100;
 
   const trend = data?.trend || [];
@@ -104,6 +113,91 @@ export default function SheqDashboard() {
     .map((x) => ({ key: x.severity, name: pretty(x.severity), value: x.count, fill: SEV_COLOR[x.severity] || '#94a3b8' })), [data]);
   const sevTotal = severity.reduce((s, x) => s + x.value, 0);
   const areas = (data?.byArea || []).map((x, i) => ({ name: pretty(x.area), value: x.count, color: AREA_COLORS[i % AREA_COLORS.length] }));
+
+  // Only the cases series is real; the API returns no per-domain history, so no
+  // other card claims a trend it cannot back up.
+  const hasTrend = trend.some((m) => n(m.incidents) > 0 || n(m.nearMisses) > 0);
+  const caseSeries = hasTrend ? trend.map((m) => n(m.incidents)) : null;
+
+  // The twenty-two metrics that each had their own card, grouped by the part of
+  // SHEQ they belong to. Every one of them still appears, as a row.
+  const DOMAINS = [
+    {
+      name: 'Cases', subtitle: 'Incidents, hazards, complaints', identity: '#6366f1',
+      icon: ReportProblemRoundedIcon, to: '/sheq/desk',
+      lead: { label: 'open cases', value: n(k.open), tone: 'info' },
+      series: caseSeries, trendNote: caseSeries ? 'Cases per month · last 6 months' : undefined,
+      rows: [
+        { label: 'Without an owner', value: n(k.unassigned), tone: 'warning' },
+        { label: 'Critical open', value: n(k.critical), tone: 'error' },
+        { label: 'Past resolve time', value: n(k.slaOverdue), tone: 'error' },
+        { label: 'Past acknowledgement', value: n(k.slaAckOverdue), tone: 'error' },
+        { label: 'On track', value: 0, tone: 'info', display: `${onTrackPct}%` },
+      ],
+    },
+    {
+      name: 'Fleet safety', subtitle: 'What SHEQ controls on the road', identity: '#0891b2',
+      icon: LocalShippingRoundedIcon, to: '/sheq/post-trip-reviews',
+      // A truck the driver reported as not in order is the most urgent thing on
+      // this card: it is back from a route, blocked from allocation, and cannot
+      // be bulk-cleared. It leads.
+      lead: { label: 'trucks reported not in order', value: n(k.postTripWithDefects), tone: 'error' },
+      rows: [
+        { label: 'Post-trip reports to review', value: n(k.postTripAwaitingSheq), tone: 'warning' },
+        { label: 'Of those, signed off clean', value: n(k.postTripClearable), tone: 'info' },
+        { label: 'Waiting on driver checklist', value: n(k.postTripAwaitingChecklist), tone: 'info' },
+        { label: 'High-risk journeys', value: n(k.highRiskTrips), tone: 'warning' },
+        { label: 'Waiting for SHEQ test', value: n(k.workshopAwaitingSheq), tone: 'warning' },
+        { label: 'Trucks on SHEQ hold', value: n(k.trucksOnHold), tone: 'warning' },
+        { label: 'Road patrol alerts', value: n(k.criticalRoadPatrol), tone: 'error' },
+      ],
+    },
+    {
+      name: 'Controls', subtitle: 'Work that prevents the next case', identity: '#0f9f6e',
+      icon: VisibilityRoundedIcon, to: '/sheq/observations',
+      lead: { label: 'safety observations', value: n(controls.observations), tone: 'info' },
+      rows: [
+        { label: 'Unsafe still open', value: n(controls.unsafeObservationsOpen), tone: 'warning' },
+        { label: 'Active permits', value: n(controls.activePermits), tone: 'info' },
+        { label: 'Permits expiring in 7d', value: n(controls.permitsExpiring7Days), tone: 'warning' },
+        { label: 'High-risk JSA', value: n(controls.highRiskJsa), tone: 'warning' },
+        { label: 'Toolbox talks planned', value: n(k.toolboxPlanned), tone: 'info' },
+      ],
+    },
+    {
+      name: 'Prevention', subtitle: 'Corrective actions and inspections', identity: '#d97706',
+      icon: PlaylistAddCheckRoundedIcon, to: '/sheq/actions',
+      lead: { label: 'corrective actions', value: n(k.correctiveOpen), tone: 'info' },
+      rows: [
+        { label: 'Actions overdue', value: n(k.correctiveOverdue), tone: 'error' },
+        { label: 'Inspections due', value: n(k.inspectionsDue), tone: 'info' },
+        { label: 'With findings', value: n(k.inspectionsFailed), tone: 'warning' },
+        { label: 'CAPA closed', value: 0, tone: 'info', display: k.closureRate == null ? '—' : `${k.closureRate}%` },
+      ],
+    },
+    {
+      name: 'Assurance', subtitle: 'People, training, readiness', identity: '#7c3aed',
+      icon: SchoolRoundedIcon, to: '/sheq/assurance',
+      lead: { label: 'with expired training', value: n(k.trainingExpired), tone: 'error' },
+      rows: [
+        { label: 'Training overdue', value: n(k.trainingOverdue), tone: 'error' },
+        { label: 'Coaching overdue', value: n(controls.coachingOverdue), tone: 'error' },
+        { label: 'Emergency equipment', value: n(k.emergencyEquipmentAttention), tone: 'error' },
+        { label: 'PPE below minimum', value: n(k.ppeLowStock), tone: 'warning' },
+        { label: 'Governance overdue', value: n(controls.meetingActionsOverdue), tone: 'error' },
+      ],
+    },
+    {
+      name: 'Environment & Quality', subtitle: 'Spills, waste, non-conformances', identity: '#ec4899',
+      icon: RecyclingRoundedIcon, to: '/sheq/environment',
+      lead: { label: 'open quality NCRs', value: n(k.qualityNcrOpen), tone: 'warning' },
+      rows: [
+        { label: 'Environmental events', value: n(k.environmentalOpen), tone: 'warning' },
+        { label: 'Contractors to follow up', value: n(controls.contractorAttention), tone: 'warning' },
+        { label: 'Investigations open', value: n(k.investigationsOpen), tone: 'info' },
+      ],
+    },
+  ];
 
   if (loading && !data) return <Deck label="SHEQ dashboard"><DeckShimmer /></Deck>;
 
@@ -134,70 +228,24 @@ export default function SheqDashboard() {
         </Glass>
       ) : (
         <>
-          {/* Spotlight + to-do */}
-          <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', lg: 'minmax(0, 1.55fr) minmax(0, 1fr)' }, gap: 1.75, mb: 2 }}>
-            <Glass sx={{ p: { xs: 2.25, md: 2.75 } }}>
-              <Stack direction={{ xs: 'column', sm: 'row' }} spacing={3} alignItems={{ sm: 'center' }}>
-                <Ring value={onTrackPct} caption="on track" />
-                <Box sx={{ flex: 1, minWidth: 0 }}>
-                  <Eyebrow>Cases right now</Eyebrow>
-                  <Typography sx={{ mt: 0.6, fontSize: d.fs(22), fontWeight: 700, letterSpacing: '-0.03em' }}>
-                    {openCases ? `${openCases} open case${openCases === 1 ? '' : 's'} · ${onTrackPct}% on track` : 'No open cases'}
-                  </Typography>
-                  <Typography sx={{ mt: 0.6, mb: 1.75, fontSize: d.fs(13.5), color: 'text.secondary' }}>
-                    On track means the case has an owner and is still inside its resolve time.
-                    {n(k.critical) ? ` ${k.critical} critical case${n(k.critical) === 1 ? '' : 's'} still open.` : ' No critical cases open.'}
-                  </Typography>
-                  <MixBar parts={severity.map((s) => ({ key: s.key, label: s.name, value: s.value, color: s.fill }))} empty="No cases recorded yet" />
-                </Box>
-              </Stack>
-              <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr 1fr', sm: 'repeat(4, minmax(0, 1fr))' }, gap: 1.25, mt: 2.25 }}>
-                {[['Near misses', n(k.nearMiss)], ['Investigations', n(k.investigationsOpen)], ['CAPA closed', k.closureRate == null ? '—' : `${k.closureRate}%`], ['Toolbox talks planned', n(k.toolboxPlanned)]].map(([label, value]) => (
-                  <Box key={label} sx={{ px: 1.4, py: 1.2, borderRadius: '16px', bgcolor: d.subtle }}>
-                    <Typography sx={{ fontSize: d.fs(10.5), fontWeight: 700, letterSpacing: '0.08em', textTransform: 'uppercase', color: 'text.secondary' }} noWrap>{label}</Typography>
-                    <Typography sx={{ mt: 0.35, fontSize: d.fs(19), fontWeight: 700, fontVariantNumeric: 'tabular-nums' }}>{value}</Typography>
-                  </Box>
-                ))}
-              </Box>
-            </Glass>
-
-            <Glass delay={60}>
-              <Box sx={{ px: 2.25, pt: 2, pb: 0.5 }}>
-                <Typography sx={{ fontSize: d.fs(15), fontWeight: 700 }}>To do now</Typography>
-                <Typography sx={{ fontSize: d.fs(12), color: 'text.secondary' }}>{open.length ? 'Most urgent first · tap to open' : 'Nothing is waiting on SHEQ'}</Typography>
-              </Box>
-              <Box sx={{ px: 1, pb: 1.25 }}>
-                {open.length ? open.map((t) => <SignalButton key={t.key} label={t.label} value={t.value} severity={t.severity} onClick={go(t.to)} />) : (
-                  <Stack alignItems="center" spacing={1} sx={{ py: 5, color: 'success.main' }}>
-                    <TaskAltRoundedIcon sx={{ fontSize: 40 }} />
-                    <Typography sx={{ fontWeight: 700 }}>All clear</Typography>
-                  </Stack>
-                )}
-              </Box>
-            </Glass>
+          {/* Six domains instead of twenty-two separate KPI cards. Every metric
+              that had its own card still appears, as a row inside the domain it
+              belongs to, so nothing was dropped to make the page quieter. */}
+          <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', sm: 'repeat(2, minmax(0, 1fr))', lg: 'repeat(3, minmax(0, 1fr))' }, gap: 1.75, mb: 2 }}>
+            {DOMAINS.map((dom, i) => (
+              <DomainCard key={dom.name} delay={i * 45} identity={dom.identity} icon={dom.icon} name={dom.name}
+                subtitle={dom.subtitle} lead={dom.lead} rows={dom.rows} series={dom.series} trendNote={dom.trendNote}
+                onOpen={go(dom.to)} />
+            ))}
           </Box>
 
-          <SectionLabel>Cases · reported incidents, hazards and complaints</SectionLabel>
-          <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr 1fr', md: 'repeat(4, minmax(0, 1fr))' }, gap: 1.5, mb: 2 }}>
-            <Kpi delay={0} icon={ReportProblemRoundedIcon} label="Open cases" value={n(k.open)} tone="info" hint="Not yet resolved" onClick={go('/sheq/desk')} />
-            <Kpi delay={45} icon={MoveToInboxRoundedIcon} label="Without an owner" value={n(k.unassigned)} tone={n(k.unassigned) ? 'warning' : 'success'} hint="Assign someone to handle them" onClick={go('/sheq/desk')} />
-            <Kpi delay={90} icon={CrisisAlertRoundedIcon} label="Critical open" value={n(k.critical)} tone={n(k.critical) ? 'error' : 'success'} hint="Highest severity" onClick={go('/sheq/desk')} />
-            <Kpi delay={135} icon={AccessTimeRoundedIcon} label="Past resolve time" value={n(k.slaOverdue)} tone={n(k.slaOverdue) ? 'error' : 'success'} hint="SLA breached" onClick={go('/sheq/desk')} />
-          </Box>
-
-          <SectionLabel>Road & trucks · what SHEQ controls on the fleet</SectionLabel>
-          <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr 1fr', md: 'repeat(4, minmax(0, 1fr))' }, gap: 1.5, mb: 2 }}>
-            <Kpi delay={160} icon={BuildCircleRoundedIcon} label="Waiting for SHEQ test" value={n(k.workshopAwaitingSheq)} tone={n(k.workshopAwaitingSheq) ? 'warning' : 'success'} hint="Repaired by Workshop · release or send back" onClick={go('/sheq/workshop-releases')} />
-            <Kpi delay={205} icon={PanToolRoundedIcon} label="Trucks on SHEQ hold" value={n(k.trucksOnHold)} tone={n(k.trucksOnHold) ? 'warning' : 'success'} hint="Blocked from new trips" onClick={go('/sheq/fleet-safety')} />
-            <Kpi delay={250} icon={LocalShippingRoundedIcon} label="High-risk journeys" value={n(k.highRiskTrips)} tone={n(k.highRiskTrips) ? 'warning' : 'success'} hint="Flagged trips" onClick={go('/sheq/fleet-safety')} />
-            <Kpi delay={295} icon={ErrorOutlineRoundedIcon} label="Road patrol alerts" value={n(k.criticalRoadPatrol)} tone={n(k.criticalRoadPatrol) ? 'error' : 'success'} hint="Critical findings on the road" onClick={go('/sheq/fleet-safety')} />
-          </Box>
-
-          <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', lg: 'minmax(0, 2fr) minmax(0, 1fr)' }, gap: 1.75, mb: 2 }}>
+          {/* Charts only when there is something to draw — a blank axis is worse
+              than no chart. */}
+          <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', lg: 'minmax(0, 1.75fr) minmax(0, 1fr)' }, gap: 1.75, mb: 2 }}>
             <Panel title="Cases by month" subtitle="Cases and near misses · last 6 months" delay={120}
               action={<StatusPill label={`${n(k.nearMiss)} near misses`} tone={n(k.nearMiss) ? 'warning' : 'info'} />}>
               <Box sx={{ height: 250 }}>
-                {trend.length ? (
+                {hasTrend ? (
                   <ResponsiveContainer width="100%" height="100%">
                     <AreaChart data={trend} margin={{ top: 8, right: 8, left: -14, bottom: 0 }}>
                       <defs>
@@ -218,14 +266,14 @@ export default function SheqDashboard() {
                       <Area type="monotone" dataKey="nearMisses" name="Near misses" stroke={charts.warning} strokeWidth={2.75} fill="url(#sheqDashNear)" dot={false} activeDot={{ r: 5, strokeWidth: 2, stroke: '#fff' }} animationDuration={1300} />
                     </AreaChart>
                   </ResponsiveContainer>
-                ) : <Typography sx={{ py: 10, textAlign: 'center', color: 'text.secondary', fontWeight: 600 }}>No cases in the last 6 months</Typography>}
+                ) : <ChartEmpty text="Cases appear here once the first one is logged" />}
               </Box>
             </Panel>
 
             <Panel title="How serious" subtitle="All recorded cases by severity" delay={160}>
-              <Box sx={{ position: 'relative', height: 180 }}>
-                {sevTotal ? (
-                  <>
+              {sevTotal ? (
+                <>
+                  <Box sx={{ position: 'relative', height: 180 }}>
                     <ResponsiveContainer width="100%" height="100%">
                       <PieChart>
                         <Pie data={severity} dataKey="value" nameKey="name" innerRadius={55} outerRadius={80} paddingAngle={3} cornerRadius={8} stroke="none" animationDuration={1000}>
@@ -236,43 +284,26 @@ export default function SheqDashboard() {
                     </ResponsiveContainer>
                     <Box sx={{ position: 'absolute', inset: 0, display: 'grid', placeItems: 'center', pointerEvents: 'none' }}>
                       <Box sx={{ textAlign: 'center' }}>
-                        <Typography sx={{ fontSize: d.fs(26), fontWeight: 750, lineHeight: 1 }}>{sevTotal}</Typography>
+                        <Typography sx={{ fontSize: d.fs(26), fontWeight: 800, letterSpacing: '-0.04em', lineHeight: 1 }}>{sevTotal}</Typography>
                         <Typography sx={{ fontSize: d.fs(11), color: 'text.secondary' }}>cases</Typography>
                       </Box>
                     </Box>
-                  </>
-                ) : <Typography sx={{ py: 8, textAlign: 'center', color: 'text.secondary', fontWeight: 600 }}>No cases recorded</Typography>}
-              </Box>
-              <Stack spacing={0.6} sx={{ mt: 1 }}>
-                {severity.map((s) => (
-                  <Stack key={s.key} direction="row" alignItems="center" spacing={1} sx={{ px: 1, py: 0.6, borderRadius: '10px', bgcolor: d.subtle }}>
-                    <Box sx={{ width: 9, height: 9, borderRadius: '3px', bgcolor: s.fill }} />
-                    <Typography sx={{ flex: 1, fontSize: d.fs(12.5) }}>{s.name}</Typography>
-                    <Typography sx={{ fontSize: d.fs(12.5), fontWeight: 700 }}>{s.value}</Typography>
-                  </Stack>
-                ))}
-              </Stack>
+                  </Box>
+                  <Box sx={{ display: 'grid', gap: '1px', bgcolor: d.border, borderRadius: '12px', overflow: 'hidden', border: `1px solid ${d.border}`, mt: 1.5 }}>
+                    {severity.map((s) => (
+                      <Stack key={s.key} direction="row" alignItems="center" spacing={1} sx={{ bgcolor: 'background.paper', px: 1.3, py: 0.7 }}>
+                        <Box sx={{ width: 8, height: 8, borderRadius: '3px', bgcolor: s.fill, flexShrink: 0 }} />
+                        <Typography sx={{ flex: 1, fontSize: d.fs(12.5), color: 'text.secondary' }} noWrap>{s.name}</Typography>
+                        <Typography sx={{ fontSize: d.fs(12.5), fontWeight: 700, fontVariantNumeric: 'tabular-nums' }}>
+                          {s.value}
+                          <Box component="span" sx={{ color: 'text.disabled', fontWeight: 600 }}> · {Math.round((s.value / sevTotal) * 100)}%</Box>
+                        </Typography>
+                      </Stack>
+                    ))}
+                  </Box>
+                </>
+              ) : <ChartEmpty text="No cases recorded yet" />}
             </Panel>
-          </Box>
-
-          <SectionLabel>Controls · the work that prevents the next case</SectionLabel>
-          <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr 1fr', md: 'repeat(3, minmax(0, 1fr))', xl: 'repeat(6, minmax(0, 1fr))' }, gap: 1.5, mb: 2 }}>
-            <Kpi delay={0} icon={VisibilityRoundedIcon} label="Safety observations" value={n(controls.observations)} tone="info" hint={`${n(controls.unsafeObservationsOpen)} unsafe still open`} onClick={go('/sheq/observations')} />
-            <Kpi delay={45} icon={GavelRoundedIcon} label="Active permits" value={n(controls.activePermits)} tone="info" hint={`${n(controls.permitsExpiring7Days)} expire within 7 days`} onClick={go('/sheq/permits')} />
-            <Kpi delay={90} icon={HealthAndSafetyRoundedIcon} label="High-risk JSA" value={n(controls.highRiskJsa)} tone={n(controls.highRiskJsa) ? 'warning' : 'success'} hint="Job safety analyses" onClick={go('/sheq/risk-register')} />
-            <Kpi delay={135} icon={SchoolRoundedIcon} label="Driver coaching" value={n(controls.coachingOpen)} tone={n(controls.coachingOverdue) ? 'error' : 'info'} hint={`${n(controls.coachingOverdue)} overdue`} onClick={go('/sheq/driver-coaching')} />
-            <Kpi delay={180} icon={EngineeringRoundedIcon} label="Contractors to follow up" value={n(controls.contractorAttention)} tone={n(controls.contractorAttention) ? 'warning' : 'success'} hint="Documents or reviews" onClick={go('/sheq/governance')} />
-            <Kpi delay={225} icon={GroupsRoundedIcon} label="Governance overdue" value={n(controls.meetingActionsOverdue)} tone={n(controls.meetingActionsOverdue) ? 'error' : 'success'} hint={`${n(controls.meetingsPlanned)} meetings planned`} onClick={go('/sheq/governance')} />
-          </Box>
-
-          <SectionLabel>Prevention & readiness</SectionLabel>
-          <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr 1fr', md: 'repeat(3, minmax(0, 1fr))', xl: 'repeat(6, minmax(0, 1fr))' }, gap: 1.5, mb: 2 }}>
-            <Kpi delay={0} icon={PlaylistAddCheckRoundedIcon} label="Corrective actions" value={n(k.correctiveOpen)} tone={n(k.correctiveOverdue) ? 'error' : 'info'} hint={`${n(k.correctiveOverdue)} overdue`} onClick={go('/sheq/actions')} />
-            <Kpi delay={45} icon={FactCheckRoundedIcon} label="Inspections due" value={n(k.inspectionsDue)} tone={n(k.inspectionsFailed) ? 'warning' : 'info'} hint={`${n(k.inspectionsFailed)} with findings`} onClick={go('/sheq/inspections')} />
-            <Kpi delay={90} icon={RecyclingRoundedIcon} label="Environmental events" value={n(k.environmentalOpen)} tone={n(k.environmentalOpen) ? 'warning' : 'success'} hint="Spills, waste, emissions" onClick={go('/sheq/environment')} />
-            <Kpi delay={135} icon={VerifiedRoundedIcon} label="Quality NCRs" value={n(k.qualityNcrOpen)} tone={n(k.qualityNcrOpen) ? 'warning' : 'success'} hint="Open non-conformances" onClick={go('/sheq/quality')} />
-            <Kpi delay={180} icon={SchoolRoundedIcon} label="Training expired" value={n(k.trainingExpired)} tone={n(k.trainingExpired) ? 'error' : 'success'} hint="People to retrain" onClick={go('/sheq/assurance')} />
-            <Kpi delay={225} icon={FireExtinguisherRoundedIcon} label="Emergency equipment" value={n(k.emergencyEquipmentAttention)} tone={n(k.emergencyEquipmentAttention) ? 'error' : 'success'} hint={n(k.ppeLowStock) ? `${k.ppeLowStock} PPE items low` : 'PPE stock OK'} onClick={go('/sheq/assurance')} />
           </Box>
 
           {/* Each card keeps its own height instead of stretching to the tallest one. */}

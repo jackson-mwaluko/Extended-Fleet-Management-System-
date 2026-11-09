@@ -108,39 +108,38 @@ export default function Login() {
           <span className="fleet-login__side-logo"><img src="/favicon.svg" alt="" width="22" height="22" /></span>
           <span>FleetOps</span>
         </div>
-        <div className="fleet-login__side-tag">Fleet Management System</div>
-
-        <div className="fleet-login__art" aria-hidden="true">
-          <svg viewBox="0 0 320 200" width="100%" height="100%" fill="none">
-            <circle cx="260" cy="40" r="120" fill="rgba(99,102,241,0.07)" />
-            <circle cx="60" cy="160" r="80" fill="rgba(99,102,241,0.06)" />
-            <circle cx="260" cy="40" r="70" fill="rgba(99,102,241,0.07)" />
-          </svg>
-        </div>
 
         <div className="fleet-login__side-copy">
-          <h2>Every route, driver and asset — in one place.</h2>
-          <p>Dispatch, compliance and finance for your whole fleet.</p>
-          <div className="fleet-login__tiles">
-            <div className="fleet-login__tile">
-              <span className="fleet-login__tile-icon">
-                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><polyline points="9 22 9 12 15 12 15 22"/></svg>
-              </span>
-              <div><strong>Fleet Board</strong><p>Live vehicle status</p></div>
-            </div>
-            <div className="fleet-login__tile">
-              <span className="fleet-login__tile-icon">
-                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/></svg>
-              </span>
-              <div><strong>Compliance</strong><p>SHEQ &amp; inspections</p></div>
-            </div>
+          <div className="fleet-login__rule" aria-hidden="true" />
+          <h2>Every route, driver and asset in one place.</h2>
+          <p>Dispatch, compliance and maintenance for your whole fleet.</p>
+        </div>
+
+        <div className="fleet-login__tiles">
+          <div className="fleet-login__tile">
+            <span className="fleet-login__tile-icon" aria-hidden="true">
+              <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" /><polyline points="9 22 9 12 15 12 15 22" /></svg>
+            </span>
+            <div><strong>Fleet board</strong><p>Live vehicle and driver status</p></div>
+          </div>
+          <div className="fleet-login__tile">
+            <span className="fleet-login__tile-icon" aria-hidden="true">
+              <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M12 2 4 5.2v6.3c0 4.9 3.4 9.5 8 10.5 4.6-1 8-5.6 8-10.5V5.2Z" /><path d="m9 12 2 2 4-4" /></svg>
+            </span>
+            <div><strong>Compliance &amp; SHEQ</strong><p>Documents, holds and inspections</p></div>
+          </div>
+          <div className="fleet-login__tile">
+            <span className="fleet-login__tile-icon" aria-hidden="true">
+              <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" /><polyline points="14 2 14 8 20 8" /><line x1="16" y1="13" x2="8" y2="13" /><line x1="16" y1="17" x2="8" y2="17" /></svg>
+            </span>
+            <div><strong>Workshop</strong><p>Job cards, repairs and inspections</p></div>
           </div>
         </div>
       </aside>
 
       <main className="fleet-login__center">
         <div className="fleet-login__brand">
-          <img src="/favicon.svg" alt="" width="36" height="36" />
+          <span className="fleet-login__brand-mark"><img src="/favicon.svg" alt="" width="22" height="22" /></span>
           <span>FleetOps</span>
         </div>
 
@@ -226,7 +225,7 @@ export default function Login() {
             <label className="fleet-login__remember">
               <input type="checkbox" checked={remember} onChange={(e) => setRemember(e.target.checked)} />
               <span className="fleet-login__check" aria-hidden="true"><CheckIcon /></span>
-              Remember my email
+              Keep me signed in on this device
             </label>
 
             <button type="submit" className="fleet-login__submit" disabled={busy}>
@@ -234,9 +233,9 @@ export default function Login() {
               {busy ? 'Signing in…' : 'Sign in'}
             </button>
           </form>
-        </div>
 
-        <p className="fleet-login__foot">© {new Date().getFullYear()} FleetOps · Management System</p>
+          <p className="fleet-login__foot">Six Continental Group · Fleet Management System</p>
+        </div>
       </main>
 
       {forgotOpen && (

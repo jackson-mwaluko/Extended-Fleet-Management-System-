@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Box, ButtonBase, Stack, Typography, alpha } from '@mui/material';
-import { Eyebrow, Glass, useDeck } from '../../components/dashboard/commandUi.jsx';
+import ChevronRightRoundedIcon from '@mui/icons-material/ChevronRightRounded';
+import { Eyebrow, Glass, StatusPill, useDeck } from '../../components/dashboard/commandUi.jsx';
 
 /* Shared animated pieces for the SHEQ dashboard and SHEQ reports. */
 
@@ -209,3 +210,109 @@ export function EmptyQueue({ icon: Icon, title, text }) {
 }
 
 export const pillBtnSx = { borderRadius: 999, textTransform: 'none', fontWeight: 700, height: 32, px: 1.5 };
+
+/** Small filled trend line. Renders nothing unless there are at least two
+ *  real points — we never draw a flat line to imply data we do not have. */
+export function Sparkline({ series, color, height = 34 }) {
+  const d = useDeck();
+  const grown = useGrown(120);
+  const pts = (series || []).filter((v) => Number.isFinite(v));
+  if (pts.length < 2) return null;
+  const W = 150, H = height;
+  const max = Math.max(...pts), min = Math.min(...pts, 0);
+  const span = max - min || 1;
+  const x = (i) => (i / (pts.length - 1)) * W;
+  const y = (v) => H - ((v - min) / span) * (H - 3) - 1.5;
+  const line = pts.map((v, i) => `${i ? 'L' : 'M'}${x(i).toFixed(1)},${y(v).toFixed(1)}`).join(' ');
+  const area = `${line} L${W},${H} L0,${H} Z`;
+  const gid = `spark-${color.replace('#', '')}-${pts.length}`;
+  return (
+    <Box sx={{ opacity: grown ? 1 : 0, transition: 'opacity .5s ease' }}>
+      <Box component="svg" viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="none" aria-hidden
+        sx={{ display: 'block', width: '100%', height: H, overflow: 'visible' }}>
+        <defs>
+          <linearGradient id={gid} x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stopColor={color} stopOpacity={0.3} />
+            <stop offset="100%" stopColor={color} stopOpacity={0} />
+          </linearGradient>
+        </defs>
+        <path d={area} fill={`url(#${gid})`} />
+        <path d={line} fill="none" stroke={color} strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" vectorEffect="non-scaling-stroke" />
+        <circle cx={x(pts.length - 1).toFixed(1)} cy={y(pts[pts.length - 1]).toFixed(1)} r={2.8} fill={color} />
+      </Box>
+    </Box>
+  );
+}
+
+/** One SHEQ domain: a headline figure, an optional trend, and every metric in
+ *  that domain as a compact row. Replaces a row of separate KPI cards. */
+export function DomainCard({ icon: Icon, name, subtitle, identity, lead, rows = [], series, trendNote, onOpen, delay = 0 }) {
+  const d = useDeck();
+  const shown = useCountUp(Number(lead?.value) || 0);
+  const attention = rows.filter((r) => r.tone && r.tone !== 'info' && Number(r.value) > 0);
+  const worst = attention.some((r) => r.tone === 'error') ? 'error' : attention.length ? 'warning' : 'success';
+  const leadTone = Number(lead?.value) > 0 ? (lead.tone || (worst === 'success' ? 'info' : worst)) : 'success';
+  return (
+    <Glass delay={delay} onClick={onOpen} sx={{
+      p: { xs: 2, md: 2.25 }, display: 'flex', flexDirection: 'column', alignItems: 'stretch', justifyContent: 'flex-start',
+      gap: 1.6, height: '100%', borderRadius: '24px',
+      '&::before': {
+        content: '""', position: 'absolute', inset: '0 0 auto', height: 100, pointerEvents: 'none',
+        background: `linear-gradient(170deg, ${alpha(identity, d.dark ? 0.2 : 0.11)}, transparent 78%)`,
+      },
+      '& > *': { position: 'relative' },
+      transition: 'transform .2s cubic-bezier(.2,.7,.3,1), box-shadow .2s ease',
+      '&:hover': { transform: 'translateY(-3px)', boxShadow: d.t.fleetops?.shadow?.medium },
+      '@media (prefers-reduced-motion: reduce)': { transition: 'none', '&:hover': { transform: 'none' } },
+    }}>
+      <Stack direction="row" alignItems="center" spacing={1.3}>
+        <Box sx={{ width: d.fs(38), height: d.fs(38), borderRadius: '13px', display: 'grid', placeItems: 'center', flexShrink: 0, bgcolor: alpha(identity, d.dark ? 0.24 : 0.15), color: identity }}>
+          <Icon sx={{ fontSize: d.fs(20) }} />
+        </Box>
+        <Box sx={{ minWidth: 0, flex: 1 }}>
+          <Typography sx={{ fontSize: d.fs(15.5), fontWeight: 800, letterSpacing: '-0.025em' }} noWrap>{name}</Typography>
+          <Typography sx={{ fontSize: d.fs(11.5), color: 'text.secondary' }} noWrap>{subtitle}</Typography>
+        </Box>
+      </Stack>
+
+      <Stack direction="row" alignItems="baseline" spacing={1.1} flexWrap="wrap" useFlexGap>
+        <Typography sx={{ fontSize: d.fs(33), fontWeight: 800, letterSpacing: '-0.05em', lineHeight: 1, color: d.tone(leadTone), fontVariantNumeric: 'tabular-nums' }}>
+          {shown.toLocaleString()}
+        </Typography>
+        <Typography sx={{ fontSize: d.fs(12.5), color: 'text.secondary', fontWeight: 600 }}>{lead?.label}</Typography>
+      </Stack>
+
+      {series ? (
+        <Box>
+          <Sparkline series={series} color={identity} />
+          {trendNote && <Typography sx={{ fontSize: d.fs(10.5), color: 'text.disabled', mt: 0.4 }}>{trendNote}</Typography>}
+        </Box>
+      ) : null}
+
+      <Box sx={{ display: 'grid', gap: '1px', bgcolor: d.border, borderRadius: '12px', overflow: 'hidden', border: `1px solid ${d.border}` }}>
+        {rows.map((r) => (
+          <Stack key={r.label} direction="row" justifyContent="space-between" alignItems="center" spacing={1}
+            sx={{ bgcolor: 'background.paper', px: 1.3, py: 0.7 }}>
+            <Typography sx={{ fontSize: d.fs(12.5), color: 'text.secondary', minWidth: 0 }} noWrap>{r.label}</Typography>
+            <Typography sx={{ fontSize: d.fs(12.5), fontWeight: 700, fontVariantNumeric: 'tabular-nums', flexShrink: 0,
+              color: r.tone && r.tone !== 'info' && Number(r.value) > 0 ? d.tone(r.tone) : 'text.disabled' }}>
+              {r.display ?? Number(r.value).toLocaleString()}
+            </Typography>
+          </Stack>
+        ))}
+      </Box>
+
+      <Stack direction="row" justifyContent="space-between" alignItems="center" spacing={1} flexWrap="wrap" useFlexGap
+        sx={{ mt: 'auto', pt: 1.4, borderTop: `1px solid ${d.border}` }}>
+        <StatusPill
+          label={worst === 'success' ? 'All clear' : `${attention.length} need${attention.length === 1 ? 's' : ''} attention`}
+          tone={worst}
+          pulse={worst === 'error'}
+        />
+        <Stack direction="row" spacing={0.4} alignItems="center" sx={{ color: d.navy, fontWeight: 700, fontSize: d.fs(12.5) }}>
+          <span>Open</span><ChevronRightRoundedIcon sx={{ fontSize: d.fs(17) }} />
+        </Stack>
+      </Stack>
+    </Glass>
+  );
+}

@@ -10,7 +10,6 @@ import ShieldMoonIcon from '@mui/icons-material/ShieldOutlined';
 import ReportProblemIcon from '@mui/icons-material/ReportProblemOutlined';
 import LocalGasStationIcon from '@mui/icons-material/LocalGasStationOutlined';
 import PaidIcon from '@mui/icons-material/PaidOutlined';
-import GavelIcon from '@mui/icons-material/GavelOutlined';
 import QueryStatsIcon from '@mui/icons-material/QueryStatsOutlined';
 import ForumIcon from '@mui/icons-material/ForumOutlined';
 import DevicesIcon from '@mui/icons-material/DevicesOutlined';
@@ -24,11 +23,14 @@ import StorefrontIcon from '@mui/icons-material/StorefrontOutlined';
 import MenuBookIcon from '@mui/icons-material/MenuBookOutlined';
 import AccountTreeIcon from '@mui/icons-material/AccountTreeOutlined';
 import VerifiedUserIcon from '@mui/icons-material/VerifiedUserOutlined';
-import AdminPanelSettingsIcon from '@mui/icons-material/AdminPanelSettingsOutlined';
+import GavelIcon from '@mui/icons-material/GavelOutlined';
+import ContentPasteSearchIcon from '@mui/icons-material/ContentPasteSearchOutlined';
+import ManageAccountsIcon from '@mui/icons-material/ManageAccountsOutlined';
+import SettingsOutlinedIcon from '@mui/icons-material/SettingsOutlined';
 import BarChartIcon from '@mui/icons-material/BarChartOutlined';
 import NotificationsIcon from '@mui/icons-material/NotificationsOutlined';
-import GroupIcon from '@mui/icons-material/GroupOutlined';
 import BusinessIcon from '@mui/icons-material/BusinessOutlined';
+import DeleteSweepIcon from '@mui/icons-material/DeleteSweepOutlined';
 import CategoryIcon from '@mui/icons-material/CategoryOutlined';
 import TuneIcon from '@mui/icons-material/TuneOutlined';
 import PlaylistAddCheckIcon from '@mui/icons-material/PlaylistAddCheckOutlined';
@@ -297,18 +299,22 @@ export const NAV = [
     ]},
   ]},
 
-  { group: 'Governance', icon: AdminPanelSettingsIcon, defaultOpen: false, children: [
+  { group: 'Governance', icon: GavelIcon, defaultOpen: false, children: [
     { section: 'Oversight', items: [
-      { label: 'Audit and Compliance', path: '/audits', icon: VerifiedUserIcon, permission: 'system.audit.view', executiveGroupOnly: true, inside: [
+      { label: 'Audit and Compliance', path: '/audits', icon: ContentPasteSearchIcon, permission: 'system.audit.view', executiveGroupOnly: true, inside: [
         { label: 'Activity Log', path: '/activity', icon: HistoryIcon, permission: 'system.audit.view', executiveGroupOnly: true },
-        { label: 'Fleet Data Quality', path: '/fleet/data-quality', icon: FactCheckIcon, fleetPerm: 'fleet.dataquality.view' },
+        { label: 'Fleet Data Quality', path: '/fleet/data-quality', icon: RuleIcon, fleetPerm: 'fleet.dataquality.view' },
       ]},
     ]},
     { section: 'Administration', items: [
-      { label: 'Users and Roles', path: '/users', icon: GroupIcon, roles: ['ICT_ADMIN', 'SUPER_ADMIN'], anyPermission: ['access.user.view', 'access.user.manage'], inside: [
-        { label: 'Companies', path: '/companies', icon: BusinessIcon, roles: ['ICT_ADMIN', 'SUPER_ADMIN'], permission: 'access.company.manage' },
-        { label: 'Settings', path: '/settings', icon: TuneIcon },
+      { label: 'Users and Roles', path: '/users', icon: ManageAccountsIcon, roles: ['ICT_ADMIN', 'SUPER_ADMIN'], anyPermission: ['access.user.view', 'access.user.manage'], inside: [
+        { label: 'Settings', path: '/settings', icon: SettingsOutlinedIcon },
       ]},
+      // Promoted out of Users and Roles so registering a company does not need
+      // the parent item expanded first.
+      { label: 'Companies', path: '/companies', icon: BusinessIcon, roles: ['ICT_ADMIN', 'SUPER_ADMIN'], permission: 'access.company.manage' },
+      // Super Admin bulk delete — same guard as the Settings tab it opens.
+      { label: 'Data Management', path: '/settings?tab=data-management', icon: DeleteSweepIcon, roles: ['SUPER_ADMIN'] },
     ]},
   ]},
 ];

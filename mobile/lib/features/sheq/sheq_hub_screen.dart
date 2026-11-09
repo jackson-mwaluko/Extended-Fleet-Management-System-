@@ -15,6 +15,7 @@ import 'sheq_actions_tab.dart';
 import 'sheq_data.dart';
 import 'sheq_lists.dart';
 import 'toolbox_screens.dart';
+import 'post_trip_reviews_screen.dart';
 import 'workshop_releases_screen.dart';
 import 'assurance_screens.dart';
 import '../compliance/closeout_screens.dart';
@@ -30,6 +31,7 @@ class SheqHubScreen extends ConsumerWidget {
     final tr = ref.watch(trProvider);
     final m = ref.watch(sheqManagementSummaryProvider).value ?? const <String, dynamic>{};
     final c = ref.watch(sheqControlSummaryProvider).value ?? const <String, dynamic>{};
+    final d = (ref.watch(sheqDashboardProvider).value ?? const <String, dynamic>{}).obj('kpis') ?? const <String, dynamic>{};
     void push(Widget screen) => Navigator.of(context).push(MaterialPageRoute(builder: (_) => screen));
 
     Widget module(String title, String subtitle, IconData icon, Color color, Widget screen, {num? alert}) => Padding(
@@ -51,6 +53,7 @@ class SheqHubScreen extends ConsumerWidget {
         onRefresh: () async {
           ref.invalidate(sheqManagementSummaryProvider);
           ref.invalidate(sheqControlSummaryProvider);
+          ref.invalidate(sheqDashboardProvider);
         },
         child: ListView(padding: const EdgeInsets.fromLTRB(16, 4, 16, 40), children: [
           KpiGrid(children: [
@@ -60,6 +63,8 @@ class SheqHubScreen extends ConsumerWidget {
             KpiTile(label: tr('Unsafe observations'), value: c.number('unsafeObservationsOpen'), icon: Iconsax.eye, color: Accents.amber, onTap: () => push(const ObservationsScreen(initialFilter: 'UNSAFE'))),
             KpiTile(label: tr('Active permits'), value: c.number('activePermits'), icon: Iconsax.document_text, color: Accents.violet, onTap: () => push(const PermitsScreen())),
             KpiTile(label: tr('Training expired'), value: m.number('trainingExpired'), icon: Iconsax.teacher, color: Accents.red),
+            KpiTile(label: tr('Trucks not in order'), value: d.number('postTripWithDefects'), icon: Iconsax.truck_remove, color: Accents.red, onTap: () => push(const PostTripReviewsScreen())),
+            KpiTile(label: tr('Post-trip to review'), value: d.number('postTripAwaitingSheq'), icon: Iconsax.clipboard_tick, color: Accents.amber, onTap: () => push(const PostTripReviewsScreen())),
           ]).animateIn(i++),
           SectionHeader(tr('Fleet compliance')),
           module(tr('Trip closeouts'), tr('Review and sign off trip safety records'), Iconsax.flag, Accents.teal, const CloseoutListScreen()),
@@ -74,6 +79,7 @@ class SheqHubScreen extends ConsumerWidget {
           SectionHeader(tr('Oversight')),
           module(tr('Hazards & risk'), tr('Heat map, assessments and JSA approval'), Iconsax.chart_square, Accents.red, const RiskScreen(), alert: c.number('highRiskJsa')),
           module(tr('Driver & truck safety'), tr('Scores, violations and open cases'), Iconsax.truck, Accents.blue, const FleetSafetyScreen()),
+          module(tr('Post-trip truck reviews'), tr('Clear trucks back to Fleet after a route, or open a job card'), Iconsax.clipboard_tick, Accents.amber, const PostTripReviewsScreen(), alert: d.number('postTripWithDefects')),
           module(tr('Workshop releases'), tr('Test repaired trucks, release or send back'), Iconsax.shield_tick, Accents.green, const WorkshopReleasesScreen()),
           module(tr('Driver coaching'), tr('Coach, verify and escalate'), Iconsax.teacher, Accents.violet, const CoachingScreen(), alert: c.number('coachingOverdue')),
           module(tr('Environment'), tr('Spills, leaks and clean-up'), Iconsax.tree, Accents.green, const EnvironmentScreen(), alert: m.number('envOpen')),
