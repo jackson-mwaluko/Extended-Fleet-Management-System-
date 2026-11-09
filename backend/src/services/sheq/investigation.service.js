@@ -1,15 +1,7 @@
-import prisma from '../../config/prisma.js';
+import { nextSheqNumber } from './report.service.js';
 
-async function nextNumber(prefix, model) {
-  const year = new Date().getFullYear();
-  const like = `${prefix}-${year}-`;
-  const last = await prisma[model].findFirst({ where: { [model === 'sheqInvestigation' ? 'investigationNumber' : 'actionNumber']: { startsWith: like } }, orderBy: { [model === 'sheqInvestigation' ? 'investigationNumber' : 'actionNumber']: 'desc' }, select: { [model === 'sheqInvestigation' ? 'investigationNumber' : 'actionNumber']: true } });
-  const key = model === 'sheqInvestigation' ? 'investigationNumber' : 'actionNumber';
-  const n = last?.[key] ? (parseInt(last[key].split('-').pop(), 10) || 0) + 1 : 1;
-  return `${like}${String(n).padStart(6, '0')}`;
-}
-export const nextInvestigationNumber = () => nextNumber('INV', 'sheqInvestigation');
-export const nextActionNumber = () => nextNumber('CA', 'correctiveAction');
+export const nextInvestigationNumber = () => nextSheqNumber('INV');
+export const nextActionNumber = () => nextSheqNumber('CA');
 
 // CAPA workflow (spec §16). Kept explicit + safe.
 const CA_NEXT = {

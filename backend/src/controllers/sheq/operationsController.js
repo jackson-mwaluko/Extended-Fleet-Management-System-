@@ -6,7 +6,8 @@ import { canAccessCompany, accessibleCompanyIds, resolveWriteCompanyId } from '.
 import { notify } from '../../services/notification.service.js';
 import { eventWhen, userIdsFor } from '../../services/sheq/sheqEventNotice.service.js';
 import { logActivity } from '../../utils/activity.js';
-import { canTransition } from '../../services/sheq/report.service.js';
+import { canTransition, nextSheqNumber, slaTargets } from '../../services/sheq/report.service.js';
+import { sheqClosurePrecheck } from '../../services/operationalFlow.service.js';
 import { assertCompanyUser, assertCompanyRecord, assertSiteDepartment } from '../../services/sheq/referenceValidation.service.js';
 
 async function loadReport(id, user) {
@@ -35,13 +36,16 @@ async function notifyReporter(report, { title, message, email = false } = {}) {
 const RESPONSE_TYPES = new Set(['ACKNOWLEDGEMENT', 'PUBLIC_RESPONSE', 'INTERNAL_NOTE', 'IMMEDIATE_ACTION', 'REQUEST_INFORMATION', 'FIELD_UPDATE', 'MANAGEMENT_DIRECTION', 'ESCALATION', 'RESOLUTION_NOTE']);
 const RESPONSE_AUDIENCES = new Set(['REPORTER', 'INTERNAL', 'MANAGEMENT']);
 
-const statusTimes = (status) => {
+const statusTimes = (status, report = {}) => {
   const now = new Date();
   if (status === 'ACKNOWLEDGED') return { acknowledgedAt: now };
   if (status === 'CONTAINED') return { containedAt: now };
   if (status === 'RESOLVED') return { resolvedAt: now };
   if (status === 'CLOSED') return { closedAt: now };
-  if (status === 'REOPENED') return { closedAt: null, resolvedAt: null };
+  if (status === 'REOPENED') return {
+    closedAt: null, resolvedAt: null, slaResolveBy: slaTargets(report.severity).slaResolveBy,
+    slaResolveEscalatedAt: null, slaResolveRemindedAt: null,
+  };
   return {};
 };
 
@@ -53,7 +57,10 @@ export const takeCase = asyncHandler(async (req, res) => {
   }
   const nextStatus = ['SUBMITTED', 'ACKNOWLEDGED'].includes(report.status) ? 'ASSIGNED' : report.status;
   const assignmentChanged = report.assignedToId !== req.user.id;
-  const updated = await prisma.serviceReport.update({ where: { id: report.id }, data: { assignedToId: req.user.id, managerId: report.managerId || req.user.id, status: nextStatus } });
+  const updated = await prisma.serviceReport.update({ where: { id: report.id }, data: {
+    assignedToId: req.user.id, managerId: report.managerId || req.user.id, status: nextStatus,
+    ...(report.status === 'SUBMITTED' && !report.acknowledgedAt ? { acknowledgedAt: new Date() } : {}),
+  } });
   if (nextStatus !== report.status) await history(report, nextStatus, req.user.id, 'Case taken from SHEQ desk');
   await syncDispatchHold(report.id, req.user.id);
   if ((assignmentChanged || nextStatus !== report.status) && report.reporterId && report.reporterId !== req.user.id) {
@@ -79,6 +86,13 @@ export const respondCase = asyncHandler(async (req, res) => {
   if (!RESPONSE_AUDIENCES.has(audience)) throw ApiError.badRequest('Invalid SHEQ response audience');
   if (!RESPONSE_TYPES.has(type)) throw ApiError.badRequest('Invalid SHEQ response type');
   if (toStatus && !canTransition(report.status, toStatus)) throw ApiError.badRequest(`Cannot move ${report.status} → ${toStatus}`);
+  if (toStatus === 'CLOSED') {
+    const check = await sheqClosurePrecheck({ companyId: report.companyId, reportId: report.id });
+    if (!check.eligible) {
+      const failed = check.checks.filter((item) => !item.passed).map((item) => `${item.label}: ${item.reason}`).join(' | ');
+      throw ApiError.badRequest(`SHEQ closure readiness ${check.score} passed. ${failed}`);
+    }
+  }
   if (['REJECTED', 'REOPENED', 'CANCELLED', 'WAITING_REPORTER'].includes(toStatus) && !req.body.reason) throw ApiError.badRequest('A reason is required for this status');
 
   let effectiveStatus = toStatus || report.status;
@@ -95,7 +109,11 @@ export const respondCase = asyncHandler(async (req, res) => {
     if (audience === 'REPORTER') await tx.serviceReportComment.create({ data: { reportId: report.id, authorId: req.user.id, body, isInternal: false } });
     else if (audience === 'INTERNAL') await tx.serviceReportComment.create({ data: { reportId: report.id, authorId: req.user.id, body, isInternal: true } });
 
-    const data = { lastResponseAt: new Date(), ...(willTransition ? { status: effectiveStatus, ...statusTimes(effectiveStatus) } : {}) };
+  const data = {
+    lastResponseAt: new Date(),
+    ...(willTransition ? { status: effectiveStatus, ...statusTimes(effectiveStatus, report) } : {}),
+    ...(willTransition && report.status === 'SUBMITTED' && !report.acknowledgedAt ? { acknowledgedAt: new Date() } : {}),
+  };
     if (req.body.actionTaken && !report.immediateAction) data.immediateAction = String(req.body.actionTaken).slice(0, 4000);
     return { response, report: await tx.serviceReport.update({ where: { id: report.id }, data }) };
   });
@@ -193,8 +211,7 @@ export const runInspectionSchedules = asyncHandler(async (req, res) => {
   const due = await prisma.sheqInspectionSchedule.findMany({ where: { ...scope, isActive: true, nextDueAt: { lte: now } }, take: 200 });
   const created = [];
   for (const s of due) {
-    const stamp = `${now.getFullYear()}${String(now.getMonth() + 1).padStart(2, '0')}${String(now.getDate()).padStart(2, '0')}`;
-    const inspectionNumber = `INSP-${stamp}-${String(Math.floor(Math.random() * 900000) + 100000)}`;
+    const inspectionNumber = await nextSheqNumber('INSP');
     const row = await prisma.inspection.create({ data: {
       inspectionNumber, companyId: s.companyId, templateId: s.templateId, inspectionType: s.inspectionType,
       siteId: s.siteId, location: s.location, inspectorId: s.responsibleId, scheduledFor: s.nextDueAt,
@@ -205,13 +222,6 @@ export const runInspectionSchedules = asyncHandler(async (req, res) => {
   }
   res.json({ success: true, data: { generated: created.length, inspections: created } });
 });
-
-async function nextTalkNumber() {
-  const year = new Date().getFullYear(); const prefix = `TT-${year}-`;
-  const last = await prisma.sheqToolboxTalk.findFirst({ where: { talkNumber: { startsWith: prefix } }, orderBy: { talkNumber: 'desc' }, select: { talkNumber: true } });
-  const n = last?.talkNumber ? (parseInt(last.talkNumber.split('-').pop(), 10) || 0) + 1 : 1;
-  return `${prefix}${String(n).padStart(6, '0')}`;
-}
 
 // GET/POST /sheq/toolbox-talks and attendance.
 export const listToolboxTalks = asyncHandler(async (req, res) => {
@@ -246,7 +256,7 @@ export const createToolboxTalk = asyncHandler(async (req, res) => {
       ...inviteeEmployeeIds.map((employeeId) => ({ employeeId, confirmedAt: null })),
       ...inviteeDriverIds.map((driverId) => ({ driverId, confirmedAt: null })),
     ] },
-    talkNumber: await nextTalkNumber(), companyId, topic: req.body.topic, category: req.body.category || null,
+    talkNumber: await nextSheqNumber('TT'), companyId, topic: req.body.topic, category: req.body.category || null,
     siteId: req.body.siteId || null, location: req.body.location || null, departmentId: req.body.departmentId || null,
     scheduledFor: req.body.scheduledFor ? new Date(req.body.scheduledFor) : null, conductedAt: req.body.conductedAt ? new Date(req.body.conductedAt) : null,
     speakerName: req.body.speakerName || null,

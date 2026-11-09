@@ -52,7 +52,7 @@ export const ROLES = [
   { code: 'SYSTEM_AUDITOR', name: 'System Auditor', category: 'SYSTEM', system: true, hr: false, authority: false, perms: ['system.audit.view', 'hr.dashboard.view', 'finance.dashboard.view'] },
   // OPERATIONAL
   { code: 'EMPLOYEE_SELF_SERVICE', name: 'Employee', category: 'OPERATIONAL', system: false, hr: true, authority: false, perms: ['self.profile.view', 'self.payslip.view', 'self.leave.request', 'self.advance.request', 'self.ticket.create', 'self.asset.view'] },
-  { code: 'DRIVER', name: 'Driver', category: 'OPERATIONAL', system: false, hr: true, authority: false, perms: ['self.profile.view', 'self.leave.request', 'fleet.dashboard.view', 'self.ticket.create'] },
+  { code: 'DRIVER', name: 'Driver', category: 'OPERATIONAL', system: false, hr: true, authority: false, perms: ['self.profile.view', 'self.payslip.view', 'self.leave.request', 'self.advance.request', 'fleet.dashboard.view', 'self.ticket.create'] },
   { code: 'HR_OFFICER', name: 'HR Officer', category: 'OPERATIONAL', system: false, hr: true, authority: false, perms: ['hr.dashboard.view', 'hr.employee.view', 'hr.employee.create', 'hr.employee.update', 'hr.employee.document', 'hr.driver.view'] },
   { code: 'HR_MANAGER', name: 'HR Manager', category: 'OPERATIONAL', system: false, hr: false, authority: false, perms: ['hr.dashboard.view', 'hr.employee.view', 'hr.employee.create', 'hr.employee.update', 'hr.employee.document', 'hr.employee.provision', 'hr.driver.view', 'hr.payroll.prepare', 'access.authority.manage'] },
   { code: 'ICT_SUPPORT', name: 'ICT Support Officer', category: 'OPERATIONAL', system: false, hr: true, authority: false, perms: ['ict.dashboard.view', 'ict.ticket.view', 'ict.ticket.manage', 'ict.asset.view'] },

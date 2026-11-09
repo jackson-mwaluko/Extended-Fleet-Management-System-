@@ -16,7 +16,9 @@ const selectReport = {
   id: true, reportNumber: true, companyId: true, serviceArea: true, categoryCode: true, categoryLabel: true,
   severity: true, urgency: true, status: true, description: true, location: true, assignedToId: true,
   relatedVehicleId: true, relatedDriverId: true, relatedTripId: true, relatedIncidentType: true,
-  slaAckBy: true, slaResolveBy: true, escalationLevel: true, createdAt: true, updatedAt: true, lastResponseAt: true,
+  slaAckBy: true, slaResolveBy: true, slaAckRemindedAt: true, slaResolveRemindedAt: true,
+  slaAckEscalatedAt: true, slaResolveEscalatedAt: true,
+  escalationLevel: true, createdAt: true, updatedAt: true, lastResponseAt: true,
 };
 
 // GET /sheq/desk — the operational home screen for SHEQ officers/managers.
@@ -33,17 +35,18 @@ export const desk = asyncHandler(async (req, res) => {
     ? { ...scope, status: { in: ['SCHEDULED', 'IN_PROGRESS'] } }
     : { ...scope, status: { in: ['SCHEDULED', 'IN_PROGRESS'] }, OR: [{ inspectorId: req.user.id }, { inspectorId: null }] };
 
-  const [myCases, unassigned, critical, overdue, actions, inspections, recentResponses] = await Promise.all([
+  const [myCases, unassigned, critical, overdue, ackOverdue, actions, inspections, recentResponses] = await Promise.all([
     prisma.serviceReport.findMany({ where: { ...base, assignedToId: req.user.id }, orderBy: [{ severity: 'desc' }, { createdAt: 'desc' }], take: 100, select: selectReport }),
     prisma.serviceReport.findMany({ where: { ...base, assignedToId: null }, orderBy: [{ severity: 'desc' }, { createdAt: 'desc' }], take: 100, select: selectReport }),
     prisma.serviceReport.findMany({ where: { ...base, severity: { in: ['CRITICAL', 'SERIOUS'] } }, orderBy: { createdAt: 'desc' }, take: 100, select: selectReport }),
     prisma.serviceReport.findMany({ where: { ...base, slaResolveBy: { lt: now } }, orderBy: { slaResolveBy: 'asc' }, take: 100, select: selectReport }),
+    prisma.serviceReport.findMany({ where: { ...base, status: 'SUBMITTED', acknowledgedAt: null, slaAckBy: { lt: now } }, orderBy: { slaAckBy: 'asc' }, take: 100, select: selectReport }),
     prisma.correctiveAction.findMany({ where: actionWhere, orderBy: [{ dueDate: 'asc' }, { createdAt: 'desc' }], take: 100 }),
     prisma.inspection.findMany({ where: inspectionWhere, orderBy: [{ scheduledFor: 'asc' }, { createdAt: 'desc' }], take: 80 }),
     prisma.sheqCaseResponse.findMany({ where: { report: { is: { ...scope, OR: [{ serviceArea: { in: SHEQ_AREAS } }, { sheqLinked: true }] } } }, orderBy: { createdAt: 'desc' }, take: 10 }),
   ]);
 
-  const uniqueCases = [...new Map([...myCases, ...unassigned, ...critical, ...overdue].map((row) => [row.id, row])).values()];
+  const uniqueCases = [...new Map([...myCases, ...unassigned, ...critical, ...overdue, ...ackOverdue].map((row) => [row.id, row])).values()];
   const enrichedCases = await enrichReportsWithFleetContext(uniqueCases);
   const caseMap = new Map(enrichedCases.map((row) => [row.id, row]));
   const hydrate = (list) => list.map((row) => caseMap.get(row.id) || row);
@@ -52,10 +55,10 @@ export const desk = asyncHandler(async (req, res) => {
   res.json({ success: true, data: {
     generatedAt: now.toISOString(),
     counts: {
-      myCases: myCases.length, unassigned: unassigned.length, critical: critical.length, overdue: overdue.length,
+      myCases: myCases.length, unassigned: unassigned.length, critical: critical.length, overdue: overdue.length, ackOverdue: ackOverdue.length,
       myActions: actions.length, overdueActions: dueActions, inspectionsDue: inspections.length, overdueInspections: dueInspections,
     },
-    myCases: hydrate(myCases), unassigned: hydrate(unassigned), critical: hydrate(critical), overdue: hydrate(overdue), actions, inspections, recentResponses,
+    myCases: hydrate(myCases), unassigned: hydrate(unassigned), critical: hydrate(critical), overdue: hydrate(overdue), ackOverdue: hydrate(ackOverdue), actions, inspections, recentResponses,
   } });
 });
 

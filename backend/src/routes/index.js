@@ -34,6 +34,7 @@ import * as sheqDeep from '../controllers/sheq/deepOperationsController.js';
 import * as sheqMgmtReport from '../controllers/sheq/managementReportController.js';
 import * as sheqFinal from '../controllers/sheq/finalControlsController.js';
 import * as sheqBoard from '../controllers/sheq/boardReportController.js';
+import * as sheqPostTrip from '../controllers/sheq/postTripReviewController.js';
 import * as workshop from '../controllers/workshop/bridgeController.js';
 import * as workshopJob from '../controllers/workshop/lifecycleController.js';
 import * as workshopIntake from '../controllers/workshop/intakeController.js';
@@ -54,6 +55,9 @@ import * as assetRequests from '../controllers/assetRequestController.js';
 import * as documents from '../controllers/documentController.js';
 import * as notes from '../controllers/notesController.js';
 import * as profile from '../controllers/profileController.js';
+import * as selfPayroll from '../controllers/selfPayrollController.js';
+import * as selfService from '../controllers/selfServiceController.js';
+import * as hrWebhook from '../controllers/hrWebhookController.js';
 import * as search from '../controllers/searchController.js';
 import * as publicAsset from '../controllers/publicController.js';
 import * as companies from '../controllers/companyController.js';
@@ -154,6 +158,13 @@ const sheqOpsAccess = authorize('SUPER_ADMIN', 'SHEQ_MANAGER', 'SHEQ_OFFICER', '
 const sheqLead = authorize('SUPER_ADMIN', 'SHEQ_MANAGER', 'DEPARTMENT_MANAGER', 'GENERAL_MANAGER', 'GCEO');
 sheqRouter.get('/dashboard', sheqOpsAccess, sheqDash.dashboard);
 sheqRouter.get('/workshop-releases', sheqOpsAccess, sheqDash.workshopReleases);
+sheqRouter.get('/post-trip-reviews', sheqOpsAccess, sheqPostTrip.listPostTripReviews);
+  sheqRouter.post('/post-trip-reviews/:id/submit-checklist', authorize('SUPER_ADMIN', 'SHEQ_MANAGER', 'SHEQ_OFFICER', 'GENERAL_MANAGER', 'GCEO'), sheqPostTrip.submitPostTripChecklist);
+sheqRouter.post('/post-trip-reviews/:id/decision', authorize('SUPER_ADMIN', 'SHEQ_MANAGER', 'SHEQ_OFFICER', 'GENERAL_MANAGER', 'GCEO'), sheqPostTrip.decidePostTripReview);
+// Clear every report the driver signed off as fine. Reports with a reported
+// defect are skipped and returned, so a faulty truck can never be waved
+// through by a bulk action.
+sheqRouter.post('/post-trip-reviews/bulk-clear', authorize('SUPER_ADMIN', 'SHEQ_MANAGER', 'SHEQ_OFFICER', 'GENERAL_MANAGER', 'GCEO'), sheqPostTrip.bulkClearPostTripReviews);
 sheqRouter.get('/desk', sheqOpsAccess, sheqDesk.desk);
 sheqRouter.get('/assignees', sheqOpsAccess, sheqDesk.assignees);
 sheqRouter.get('/categories', sheq.listCategories);
@@ -405,6 +416,30 @@ profileRouter.post('/avatar', profile.uploadAvatar.single('avatar'), profile.set
 profileRouter.delete('/avatar', profile.removeAvatar);
 router.use('/profile', profileRouter);
 
+/* Driver self-service compensation. Identity and company are resolved from
+   the authenticated session; callers cannot select another employee. */
+const selfRouter = Router();
+selfRouter.use(authenticate);
+selfRouter.get('/payroll', authorize('DRIVER'), selfPayroll.myPayroll);
+selfRouter.get('/truck-history', authorize('DRIVER'), selfPayroll.myTruckHistory);
+selfRouter.post('/leave-requests', authorize('DRIVER'), selfService.createLeaveRequest);
+selfRouter.post('/advances', authorize('DRIVER'), selfService.createAdvanceRequest);
+selfRouter.post('/loans', authorize('DRIVER'), selfService.createLoanRequest);
+selfRouter.get('/payslips/:id/download', authorize('DRIVER'), selfService.downloadMyPayslip);
+router.use('/self', selfRouter);
+
+/* HR system webhook — no user auth, key-authenticated by the controller */
+const hrWebhookRouter = Router();
+hrWebhookRouter.post('/notify', hrWebhook.handleHrWebhook);
+// HR Django calls this (service key, no JWT) to push current truck+trailer for all linked drivers
+hrWebhookRouter.post('/sync-assignments', hrWebhook.syncAssignmentsToHr);
+// HR/admin can trigger a manual payroll days push for a specific driver+period
+// HR/admin can trigger a manual payroll days push for a specific driver+period
+hrWebhookRouter.post('/push-driver-days', authenticate, authorize('HR_MANAGER', 'HR_OFFICER', 'ICT_ADMIN', 'SUPER_ADMIN'), hrWebhook.pushDriverDays);
+// Push payable days for ALL drivers in a company for a period
+hrWebhookRouter.post('/push-all-drivers', authenticate, authorize('HR_MANAGER', 'ICT_ADMIN', 'SUPER_ADMIN'), hrWebhook.pushAllDrivers);
+router.use('/hr-webhook', hrWebhookRouter);
+
 /* Personal notes / to-dos — every signed-in user, strictly scoped to self */
 const notesRouter = Router();
 notesRouter.use(authenticate);
@@ -478,6 +513,8 @@ settingsRouter.patch('/assignment', authorize('SUPER_ADMIN'), settings.updateAss
 settingsRouter.patch('/module-visibility', authorize('SUPER_ADMIN'), settings.updateModuleVisibility);
 settingsRouter.patch('/app-brand', authorize('SUPER_ADMIN'), settings.updateAppBrand);
 settingsRouter.patch('/maintenance', authorize('SUPER_ADMIN'), settings.updateMaintenance);
+// Outbound HR/Payroll driver exchange — off until a Super Admin turns it on.
+settingsRouter.patch('/integrations', authorize('SUPER_ADMIN'), settings.updateIntegrations);
 router.use('/settings', settingsRouter);
 
 /* Data Management — Super Admin bulk delete */

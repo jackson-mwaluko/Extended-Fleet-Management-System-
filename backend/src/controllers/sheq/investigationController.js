@@ -132,6 +132,12 @@ export const updateAction = asyncHandler(async (req, res) => {
   const to = req.body.status;
   if (to) {
     if (!canActionTransition(action.status, to)) throw ApiError.badRequest(`Cannot move ${action.status} → ${to}`);
+    if (to === 'CLOSED' && action.verificationRequired && action.status !== 'VERIFIED') {
+      throw ApiError.badRequest('This action requires independent verification before it can be closed');
+    }
+    if (to === 'CLOSED' && !action.verificationRequired && action.status !== 'COMPLETED' && action.status !== 'VERIFIED') {
+      throw ApiError.badRequest('Complete this action before closing it');
+    }
     // Verification enforces separation of duties (spec §16).
     if (to === 'VERIFIED') {
       const check = canVerifyAction(action, req.user.id);

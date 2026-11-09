@@ -1,14 +1,7 @@
-import prisma from '../../config/prisma.js';
+import { nextSheqNumber } from './report.service.js';
 
-async function nextNumber(prefix, model, field) {
-  const year = new Date().getFullYear();
-  const like = `${prefix}-${year}-`;
-  const last = await prisma[model].findFirst({ where: { [field]: { startsWith: like } }, orderBy: { [field]: 'desc' }, select: { [field]: true } });
-  const n = last?.[field] ? (parseInt(last[field].split('-').pop(), 10) || 0) + 1 : 1;
-  return `${like}${String(n).padStart(6, '0')}`;
-}
-export const nextAssessmentNumber = () => nextNumber('RA', 'riskAssessment', 'assessmentNumber');
-export const nextInspectionNumber = () => nextNumber('INSP', 'inspection', 'inspectionNumber');
+export const nextAssessmentNumber = () => nextSheqNumber('RA');
+export const nextInspectionNumber = () => nextSheqNumber('INSP');
 
 // Risk score = likelihood × impact (spec §17). Pure + validated.
 export function riskScore(likelihood, impact) {

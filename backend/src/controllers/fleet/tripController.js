@@ -16,6 +16,7 @@ import { findLoadingSource, loadCargoImportSources } from '../../services/fleet/
 import { revenueForTrip } from '../../services/fleet/cargoRate.service.js';
 import { notifyTripCancelled, notifyTripAllocated } from '../../services/fleet/tripCancelNotice.service.js';
 import { assertNoSheqHold } from '../../services/sheq/dispatchHold.service.js';
+import { loadDriverTrainingContext, driverTrainingGaps } from '../../services/sheq/trainingEligibility.service.js';
 import { revenueVariance } from '../../utils/revenue.js';
 
 
@@ -165,6 +166,10 @@ export const tripAssignmentOptions = asyncHandler(async (req, res) => {
 
   const trailerIds = [...new Set(latestTrailerByVehicle.values())];
   const driverIds = [...new Set(dispatchable.map((v) => v.assignedDriverId).filter(Boolean))];
+  const trainingContexts = new Map(await Promise.all([...new Set(dispatchable.map((v) => v.companyId))].map(async (companyId) => {
+    const companyDriverIds = dispatchable.filter((vehicle) => vehicle.companyId === companyId).map((vehicle) => vehicle.assignedDriverId).filter(Boolean);
+    return [companyId, await loadDriverTrainingContext(companyId, companyDriverIds)];
+  })));
   const operationalCoordinatorIds = [...new Set(dispatchable.map((v) => incomingMap.get(v.id)?.temporaryCoordinatorId || v.assignedCoordinatorId).filter(Boolean))];
   const [trailers, drivers, coordinators] = await Promise.all([
     trailerIds.length ? prisma.trailer.findMany({ where: { id: { in: trailerIds }, deletedAt: null }, select: { id: true, registrationNumber: true, trailerType: true, status: true } }) : [],
@@ -186,6 +191,7 @@ export const tripAssignmentOptions = asyncHandler(async (req, res) => {
     const trailerId = latestTrailerByVehicle.get(vehicle.id) || null;
     const trailer = trailerId ? trailerMap.get(trailerId) || null : null;
     const driver = vehicle.assignedDriverId ? driverMap.get(vehicle.assignedDriverId) || null : null;
+    const trainingGaps = driver ? driverTrainingGaps(driver.id, trainingContexts.get(vehicle.companyId)) : [];
     const incoming = incomingMap.get(vehicle.id) || null;
     const coordinatorId = incoming?.temporaryCoordinatorId || vehicle.assignedCoordinatorId;
     const coordinator = coordinatorId ? coordinatorMap.get(coordinatorId) || null : null;
@@ -194,11 +200,12 @@ export const tripAssignmentOptions = asyncHandler(async (req, res) => {
       !trailer ? 'No trailer hooked' : null,
       !coordinator ? 'No Transport Coordinator assigned' : null,
       driver && (!driver.isActive || !['AVAILABLE', 'ASSIGNED'].includes(driver.opStatus)) ? `Driver is ${driver.opStatus}` : null,
+      ...trainingGaps.map((gap) => `Mandatory training ${gap.reason === 'NO_RECORD' ? 'missing' : gap.reason === 'NOT_PASSED' ? 'not passed' : 'expired'}: ${gap.courseName}`),
       trailer && ['UNDER_MAINTENANCE', 'OUT_OF_SERVICE', 'RETIRED'].includes(trailer.status) ? `Trailer is ${trailer.status}` : null,
       ['UNDER_MAINTENANCE', 'BREAKDOWN', 'ACCIDENT', 'SUSPENDED', 'OUT_OF_SERVICE', 'RETIRED'].includes(vehicle.status) ? `Truck is ${vehicle.status}` : null,
     ].filter(Boolean);
     return {
-      ...vehicle, driver, trailer, coordinator, ready: blockers.length === 0, blockers,
+      ...vehicle, driver, trailer, coordinator, trainingEligibility: { eligible: trainingGaps.length === 0, gaps: trainingGaps }, ready: blockers.length === 0, blockers,
       responsibility: incoming ? {
         type: 'TEMPORARY_HANDOVER',
         sourceCoordinatorId: incoming.originalCoordinatorId,

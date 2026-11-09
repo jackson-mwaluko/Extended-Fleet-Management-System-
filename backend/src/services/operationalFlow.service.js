@@ -601,18 +601,43 @@ export async function workshopReleasePrecheck({ companyId, jobId, actorId = null
 }
 
 export async function sheqClosurePrecheck({ companyId, reportId }) {
-  const report=await prisma.serviceReport.findFirst({where:{id:reportId,companyId}}).catch(()=>null); if(!report)return{eligible:false,checks:[{label:'SHEQ case exists',passed:false,reason:'Not found'}]};
-  const [investigation,actions]=await Promise.all([
-    prisma.sheqInvestigation.findFirst({where:{companyId,reportId},orderBy:{createdAt:'desc'}}).catch(()=>null),
-    prisma.correctiveAction.findMany({where:{companyId,reportId}}).catch(()=>[]),
+  const report = await prisma.serviceReport.findFirst({ where: { id: reportId, companyId } }).catch(() => null);
+  if (!report) return { eligible: false, checks: [{ label: 'SHEQ case exists', passed: false, reason: 'Not found' }] };
+  const [investigation, actions, primaryRootCauses] = await Promise.all([
+    prisma.sheqInvestigation.findFirst({ where: { companyId, reportId }, orderBy: { createdAt: 'desc' } }).catch(() => null),
+    prisma.correctiveAction.findMany({ where: { companyId, reportId } }).catch(() => []),
+    prisma.rootCause.findMany({ where: { companyId, reportId, isPrimary: true }, select: { id: true } }).catch(() => []),
   ]);
-  const open=actions.filter(a=>!['VERIFIED','CLOSED','REJECTED'].includes(a.status));
-  const checks=[
-    {label:'Investigation complete/approved when opened',passed:!investigation || ['APPROVED','CLOSED'].includes(investigation.status),reason:investigation?`Investigation: ${investigation.status}`:'No investigation required/created'},
-    {label:'Corrective actions resolved',passed:open.length===0,reason:open.length?`${open.length} CAPA action(s) remain open`:'All linked CAPA resolved'},
-    {label:'Case not already closed',passed:!CLOSED_SHEQ.includes(report.status),reason:`Current status: ${report.status}`},
+  const investigationRequired = ['SERIOUS', 'CRITICAL'].includes(report.severity)
+    || report.anyoneInjured === true
+    || report.medicalTreatment === true
+    || report.lostTimeCase === true
+    || Number(report.fatalityCount || 0) > 0
+    || report.regulatorNotified === true;
+  const investigationClosed = !!investigation
+    && ['APPROVED', 'CLOSED'].includes(investigation.status)
+    && !!String(investigation.conclusion || '').trim();
+  const investigationComplete = investigationClosed && (!investigationRequired || primaryRootCauses.length > 0);
+  const actionsComplete = actions.every((action) => action.verificationRequired
+    ? action.status === 'VERIFIED' || (action.status === 'CLOSED' && !!action.verifiedById)
+    : ['COMPLETED', 'VERIFIED', 'CLOSED'].includes(action.status));
+  const investigationReason = !investigationRequired && !investigation
+    ? 'No investigation required for this case'
+    : !investigation
+      ? 'A serious case needs a completed investigation and primary root cause'
+      : !['APPROVED', 'CLOSED'].includes(investigation.status)
+        ? `Investigation must be approved or closed (currently ${investigation.status})`
+        : !String(investigation.conclusion || '').trim()
+          ? 'Add the investigation conclusion before closing the case'
+          : investigationRequired && !primaryRootCauses.length
+            ? 'Add at least one primary root cause before closing the serious case'
+            : 'Investigation requirements met';
+  const checks = [
+    { label: 'Investigation complete for serious cases', passed: investigationRequired ? investigationComplete : !investigation || investigationClosed, reason: investigationReason },
+    { label: 'Corrective actions verified', passed: actionsComplete, reason: actionsComplete ? 'All linked actions meet their verification requirement' : 'Complete and verify every linked action before closing the case' },
+    { label: 'Case is ready for final closure', passed: report.status !== 'CLOSED', reason: `Current status: ${report.status}` },
   ];
-  return {eligible:checks.every(x=>x.passed),checks,score:`${checks.filter(x=>x.passed).length}/${checks.length}`,report};
+  return { eligible: checks.every((x) => x.passed), checks, score: `${checks.filter((x) => x.passed).length}/${checks.length}`, report };
 }
 
 async function autoCloseResolved(actionCode, activeSourceIds) {

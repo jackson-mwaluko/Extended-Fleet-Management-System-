@@ -5704,6 +5704,7 @@ model DriverProfile {
   safetyScore           Int?
   fuelScore             Int?
   performanceScore      Int?
+  hrEmployeeCode        String? // employee_id in the external HR/payroll system
   isActive              Boolean        @default(true)
   createdById           String?
   updatedById           String?
@@ -7394,9 +7395,22 @@ model DriverStatusHistory {
   resolvedAt     DateTime?
   createdById    String
   createdAt      DateTime               @default(now())
+  // Which system raised this restriction. HR-raised restrictions are owned by
+  // HR/Payroll: Fleet displays them and refuses to lift them locally, so an
+  // operational user cannot undo a disciplinary or employment decision.
+  source         DriverStatusSource     @default(FLEET)
+  hrLocked       Boolean                @default(false)
+  hrEventId      String? // DriverStatusEvent.pk in HR, for idempotent replay
 
+  @@unique([companyId, hrEventId])
   @@index([driverId, createdAt])
   @@index([companyId, newStatus])
+  @@index([driverId, resolvedAt, hrLocked])
+}
+
+enum DriverStatusSource {
+  FLEET
+  HR
 }
 
 // ═════════════════════════════════════════════════════════════════════════════
@@ -8000,6 +8014,10 @@ model ServiceReport {
   gpsLng               Decimal?            @db.Decimal(10, 6)
   slaAckBy             DateTime?
   slaResolveBy         DateTime?
+  slaAckEscalatedAt    DateTime?
+  slaResolveEscalatedAt DateTime?
+  slaAckRemindedAt     DateTime?
+  slaResolveRemindedAt DateTime?
   escalationLevel      Int                 @default(0)
 
   // SHEQ V15 operational case fields. These deliberately live on the unified
@@ -8056,6 +8074,8 @@ model ServiceReport {
 
   @@index([companyId, serviceArea, status])
   @@index([companyId, sheqLinked, status])
+  @@index([status, slaAckBy, slaAckRemindedAt, slaAckEscalatedAt])
+  @@index([status, slaResolveBy, slaResolveRemindedAt, slaResolveEscalatedAt])
   @@index([heldVehicleId, dispatchHold])
   @@index([heldTrailerId, dispatchHold])
   @@index([heldDriverId, dispatchHold])
@@ -8063,7 +8083,7 @@ model ServiceReport {
   @@index([reporterId])
 }
 
-// Atomic report-number reservation, shared across all report creation paths.
+// Atomic yearly number reservation shared by all numbered SHEQ record types.
 model SheqReportNumberSequence {
   prefix    String
   year      Int
@@ -8751,6 +8771,7 @@ model SheqTrainingRequirement {
   trainerName  String?
   trainerUserIds String[] @default([])
   sessionAt        DateTime? // scheduled training session (invites + day-before reminder)
+  dueAt            DateTime? // completion deadline; sessionAt is the fallback for older assignments
   sessionLocation  String?
   recognitionSentAt DateTime?
   createdById  String?
@@ -8762,6 +8783,7 @@ model SheqTrainingRequirement {
   @@index([courseId])
 
   @@index([sessionAt])
+  @@index([companyId, required, dueAt])
 }
 
 model EmergencyDrill {
@@ -9963,6 +9985,9 @@ model PostTripInspection {
   notes           String?
   submittedById   String?
   submittedAt     DateTime?
+  reviewedById    String?
+  reviewedAt      DateTime?
+  reviewNotes     String?
   createdAt       DateTime @default(now())
   updatedAt       DateTime @updatedAt
 

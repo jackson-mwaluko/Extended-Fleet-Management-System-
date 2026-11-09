@@ -26,15 +26,22 @@ import { Deck, Glass, Hero, StatusPill, useDeck } from '../../components/dashboa
 import { Kpi, SEV_COLOR } from './sheqDeck.jsx';
 import { prefetchRoute } from '../../utils/prefetchRoute.js';
 
+function slaDeadline(row) {
+  return row.status === 'SUBMITTED' ? (row.slaAckBy || row.slaResolveBy) : row.slaResolveBy;
+}
+
 function slaLabel(row) {
-  if (!row.slaResolveBy) return 'No SLA';
-  const ms = new Date(row.slaResolveBy) - new Date();
+  const deadline = slaDeadline(row);
+  if (!deadline) return 'No SLA';
+  const ms = new Date(deadline) - new Date();
   const h = Math.round(Math.abs(ms) / 36e5);
-  return ms < 0 ? `${h}h overdue` : `${h}h left`;
+  const stage = row.status === 'SUBMITTED' ? 'acknowledgement' : 'resolution';
+  return ms < 0 ? `${h}h overdue · ${stage}` : `${h}h left · ${stage}`;
 }
 
 function isSlaOverdue(row) {
-  return row.slaResolveBy && new Date(row.slaResolveBy) < new Date();
+  const deadline = slaDeadline(row);
+  return deadline && new Date(deadline) < new Date();
 }
 
 function issueHeadline(row) {
@@ -98,7 +105,7 @@ function DeskCase({ row, headline, category, summary, index, onOpen, onTake, onR
             {truck && <Pill color={d.navy} icon={LocalShippingRoundedIcon}>{truck}</Pill>}
             {trailer && <Pill color={d.tone('secondary')} icon={RvHookupRoundedIcon}>{trailer}</Pill>}
             {category && category.toLowerCase() !== headline.toLowerCase() && <Pill color={d.t.palette.text.secondary}>{category}</Pill>}
-            <Pill color={overdue ? d.tone('error') : row.slaResolveBy ? d.tone('success') : d.t.palette.text.secondary} icon={AccessTimeIcon}>{slaLabel(row)}</Pill>
+            <Pill color={overdue ? d.tone('error') : slaDeadline(row) ? d.tone('success') : d.t.palette.text.secondary} icon={AccessTimeIcon}>{slaLabel(row)}</Pill>
           </Stack>
         </Box>
         <Stack direction="row" spacing={0.8} alignItems="center" sx={{ flexShrink: 0 }}>
@@ -157,7 +164,7 @@ export default function SheqDesk() {
     ].filter(Boolean).join(' ').toLowerCase().includes(q));
   }, [queueRows, search]);
   const counts = data?.counts || {};
-  const pressure = Number(counts.unassigned || 0) + Number(counts.critical || 0) + Number(counts.overdue || 0);
+  const pressure = Number(counts.unassigned || 0) + Number(counts.critical || 0) + Number(counts.overdue || 0) + Number(counts.ackOverdue || 0);
   const calm = Boolean(data) && pressure === 0;
   const live = (value, tone) => (Number(value) > 0 ? tone : 'success');
   const n = (v) => Number(v || 0);
@@ -167,6 +174,7 @@ export default function SheqDesk() {
     { key: 'unassigned', label: 'Unassigned', count: counts.unassigned },
     { key: 'critical', label: 'High priority', count: counts.critical },
     { key: 'overdue', label: 'SLA overdue', count: counts.overdue },
+    { key: 'ackOverdue', label: 'Acknowledgement overdue', count: counts.ackOverdue },
   ];
 
   const take = async (row) => {
@@ -197,7 +205,7 @@ export default function SheqDesk() {
         lede={data
           ? (calm
             ? `No unassigned, high-priority or overdue cases · ${n(counts.myCases)} on your desk.`
-            : [n(counts.myCases) && `${counts.myCases} on your desk`, n(counts.unassigned) && `${counts.unassigned} waiting for an owner`, n(counts.critical) && `${counts.critical} high priority`, n(counts.overdue) && `${counts.overdue} past resolve time`].filter(Boolean).join(' · '))
+            : [n(counts.myCases) && `${counts.myCases} on your desk`, n(counts.unassigned) && `${counts.unassigned} waiting for an owner`, n(counts.critical) && `${counts.critical} high priority`, n(counts.ackOverdue) && `${counts.ackOverdue} past acknowledgement time`, n(counts.overdue) && `${counts.overdue} past resolve time`].filter(Boolean).join(' · '))
           : 'Cases assigned to you, and the ones still waiting.'}
         status={data && <StatusPill label={calm ? 'Desk is clear' : `${pressure} need a look`} tone={calm ? 'success' : 'warning'} pulse={!calm} />}
         refreshing={loading}
@@ -220,11 +228,12 @@ export default function SheqDesk() {
         </Stack>
       ) : (
         <Stack spacing={2}>
-          <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr 1fr', md: 'repeat(3, minmax(0, 1fr))', xl: 'repeat(6, minmax(0, 1fr))' }, gap: 1.5 }}>
+          <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr 1fr', md: 'repeat(3, minmax(0, 1fr))', xl: 'repeat(7, minmax(0, 1fr))' }, gap: 1.5 }}>
             <Kpi delay={0} icon={AssignmentIndIcon} tone="info" selected={queue === 'myCases'} label="On my desk" value={n(counts.myCases)} onClick={() => setQueue('myCases')} hint="Cases assigned to you" />
             <Kpi delay={45} icon={InboxIcon} tone={live(counts.unassigned, 'warning')} selected={queue === 'unassigned'} label="Without an owner" value={n(counts.unassigned)} onClick={() => setQueue('unassigned')} hint="Take one to start" />
             <Kpi delay={90} icon={CrisisAlertIcon} tone={live(counts.critical, 'error')} selected={queue === 'critical'} label="High priority" value={n(counts.critical)} onClick={() => setQueue('critical')} hint="Critical and serious" />
             <Kpi delay={135} icon={AccessTimeIcon} tone={live(counts.overdue, 'error')} selected={queue === 'overdue'} label="Past resolve time" value={n(counts.overdue)} onClick={() => setQueue('overdue')} hint="SLA breached" />
+            <Kpi delay={160} icon={AccessTimeIcon} tone={live(counts.ackOverdue, 'error')} selected={queue === 'ackOverdue'} label="Past acknowledgement time" value={n(counts.ackOverdue)} onClick={() => setQueue('ackOverdue')} hint="Still submitted" />
             <Kpi delay={180} icon={PlaylistAddCheckIcon} tone={n(counts.overdueActions) ? 'error' : 'info'} label="My corrective actions" value={n(counts.myActions)} onClick={() => navigate('/sheq/actions')} hint={`${n(counts.overdueActions)} overdue`} />
             <Kpi delay={225} icon={FactCheckIcon} tone={n(counts.overdueInspections) ? 'error' : 'info'} label="Inspections due" value={n(counts.inspectionsDue)} onClick={() => navigate('/sheq/inspections')} hint={`${n(counts.overdueInspections)} overdue`} />
           </Box>

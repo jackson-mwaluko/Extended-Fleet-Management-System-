@@ -33,10 +33,10 @@ async function buildSheqDashboard(user) {
 
   const [
     total, open, critical, nearMiss, injuries, environmental, quality,
-    unassigned, slaOverdue, highRiskTrips, criticalRoadPatrol,
+    unassigned, slaOverdue, slaAckOverdue, highRiskTrips, criticalRoadPatrol,
     caOpen, caOverdue, caClosed, caTotal,
     investigationsOpen, inspectionsCompleted, inspectionsFailed, inspectionsDue, toolboxPlanned,
-    environmentalOpen, qualityNcrOpen, ppeStockRows, trainingExpired, emergencyEquipmentAttention,
+    environmentalOpen, qualityNcrOpen, ppeStockRows, trainingExpired, trainingOverdue, trainingExpiring, postTripReviewDue, emergencyEquipmentAttention,
     byArea, bySeverity, recent, reportsForTrend,
   ] = await Promise.all([
     safe(() => prisma.serviceReport.count({ where: sheqScope }), 0),
@@ -48,6 +48,7 @@ async function buildSheqDashboard(user) {
     safe(() => prisma.serviceReport.count({ where: { ...scope, serviceArea: 'QUALITY' } }), 0),
     safe(() => prisma.serviceReport.count({ where: { ...sheqScope, status: { in: OPEN_STATUSES }, assignedToId: null } }), 0),
     safe(() => prisma.serviceReport.count({ where: { ...sheqScope, status: { in: OPEN_STATUSES }, slaResolveBy: { lt: now } } }), 0),
+    safe(() => prisma.serviceReport.count({ where: { ...sheqScope, status: 'SUBMITTED', acknowledgedAt: null, slaAckBy: { lt: now } } }), 0),
     safe(() => prisma.serviceReport.count({ where: { ...sheqScope, categoryCode: 'TRIP_HIGH_RISK', status: { in: OPEN_STATUSES } } }), 0),
     safe(() => prisma.roadPatrolInspection.count({ where: { ...scope, escalated: true } }), 0),
     safe(() => prisma.correctiveAction.count({ where: { ...scope, status: { in: CA_OPEN } } }), 0),
@@ -62,7 +63,10 @@ async function buildSheqDashboard(user) {
     safe(() => prisma.sheqEnvironmentalEvent.count({ where: { ...scope, status: { in: ['REPORTED','CONTAINED','CLEANUP_IN_PROGRESS','REMEDIATION_REQUIRED','AWAITING_VERIFICATION'] } } }), 0),
     safe(() => prisma.sheqQualityNcr.count({ where: { ...scope, status: { in: ['OPEN','CONTAINED','INVESTIGATING','ACTION_REQUIRED','AWAITING_VERIFICATION'] } } }), 0),
     safe(() => prisma.sheqPpeStockItem.findMany({ where: { ...scope, isActive: true }, select: { quantityOnHand: true, reorderLevel: true } }), []),
-    safe(() => prisma.sheqTrainingRequirement.count({ where: { ...scope, expiryDate: { lt: now } } }), 0),
+    safe(() => prisma.sheqTrainingRequirement.count({ where: { ...scope, required: true, status: 'COMPLETED', expiryDate: { lt: now } } }), 0),
+    safe(() => prisma.sheqTrainingRequirement.count({ where: { ...scope, required: true, status: 'PENDING', sessionAt: { lt: now } } }), 0),
+    safe(() => prisma.sheqTrainingRequirement.count({ where: { ...scope, required: true, status: 'COMPLETED', expiryDate: { gte: now, lte: new Date(now.getTime() + 45 * 864e5) } } }), 0),
+    safe(() => prisma.postTripInspection.count({ where: { ...scope, status: { in: ['PENDING', 'SUBMITTED'] } } }), 0),
     safe(() => prisma.sheqEmergencyEquipment.findMany({ where: scope, select: { status: true, nextInspectionAt: true, expiryDate: true } }), []),
     safe(() => prisma.serviceReport.groupBy({ by: ['serviceArea'], where: sheqScope, _count: true }), []),
     safe(() => prisma.serviceReport.groupBy({ by: ['severity'], where: sheqScope, _count: true }), []),
@@ -74,6 +78,18 @@ async function buildSheqDashboard(user) {
   const workshopAwaitingSheq = await safe(() => prisma.workshopJob.count({ where: { ...scope, status: { in: ['COMPLETED', 'TESTING'] } } }), 0);
   // Trucks SHEQ is currently holding from new trips.
   const trucksOnHold = await safe(async () => (await prisma.serviceReport.findMany({ where: { ...scope, dispatchHold: true, heldVehicleId: { not: null } }, select: { heldVehicleId: true }, distinct: ['heldVehicleId'] })).length, 0);
+
+  // Post-trip reports sitting with SHEQ after a driver finished a route.
+  // `postTripWithDefects` are the trucks the driver reported as not in order —
+  // these can never be bulk-cleared and need a SHEQ decision one by one.
+  const [postTripAwaitingSheq, postTripWithDefects, postTripCriticalDefects, postTripAwaitingChecklist] = await Promise.all([
+    safe(() => prisma.postTripInspection.count({ where: { ...scope, status: 'SUBMITTED' } }), 0),
+    safe(() => prisma.postTripInspection.count({ where: { ...scope, status: 'SUBMITTED', items: { some: { maintenanceRequired: true } } } }), 0),
+    safe(() => prisma.postTripInspection.count({ where: { ...scope, status: 'SUBMITTED', items: { some: { critical: true } } } }), 0),
+    safe(() => prisma.postTripInspection.count({ where: { ...scope, status: 'PENDING' } }), 0),
+  ]);
+  // Reports the driver signed off clean — what "clear all" would release.
+  const postTripClearable = Math.max(0, postTripAwaitingSheq - postTripWithDefects);
 
   // Incidents-by-month trend (last 6 months).
   const months = [];
@@ -88,12 +104,13 @@ async function buildSheqDashboard(user) {
     generatedAt: now.toISOString(),
     kpis: {
       total, open, critical, nearMiss, injuries, environmental, quality,
-      unassigned, slaOverdue, highRiskTrips, criticalRoadPatrol, workshopAwaitingSheq, trucksOnHold,
+      unassigned, slaOverdue, slaAckOverdue, highRiskTrips, criticalRoadPatrol, workshopAwaitingSheq, trucksOnHold,
       correctiveOpen: caOpen, correctiveOverdue: caOverdue,
       investigationsOpen, inspectionsCompleted, inspectionsFailed, inspectionsDue, toolboxPlanned,
       environmentalOpen, qualityNcrOpen,
       ppeLowStock: ppeStockRows.filter((r) => r.quantityOnHand <= r.reorderLevel).length,
-      trainingExpired,
+      trainingExpired, trainingOverdue, trainingExpiring, postTripReviewDue,
+      postTripAwaitingSheq, postTripWithDefects, postTripCriticalDefects, postTripAwaitingChecklist, postTripClearable,
       emergencyEquipmentAttention: emergencyEquipmentAttention.filter((r) => ['DEFECTIVE','OUT_OF_SERVICE','EXPIRED'].includes(r.status) || (r.nextInspectionAt && new Date(r.nextInspectionAt) < now) || (r.expiryDate && new Date(r.expiryDate) < now)).length,
       closureRate: closureRate(caClosed, caTotal), // null → "n/a" when no actions
     },

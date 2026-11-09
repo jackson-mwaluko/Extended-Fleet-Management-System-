@@ -8,6 +8,7 @@ import { evaluateTripCompliance, describeComplianceIssue } from './compliance.se
 import { operationalCoordinatorIdForVehicle } from './responsibility.service.js';
 import { assertJourneyReady } from '../connectedOperations.service.js';
 import { detectTripRisks, riskReviewReason } from './tripRisk.service.js';
+import { assertMandatoryDriverTraining } from '../sheq/trainingEligibility.service.js';
 
 // Allowed status transitions for the trip lifecycle. Keeps the workflow honest
 // and prevents illegal jumps.
@@ -68,6 +69,7 @@ export async function assertDriverEligible(driverId, companyId = null) {
     const restriction = await prisma.driverStatusHistory.findFirst({ where: { driverId: d.id, resolvedAt: null }, orderBy: { createdAt: 'desc' } }).catch(() => null);
     throw ApiError.badRequest(`Driver is not available (${d.opStatus})${restriction?.reason ? `: ${restriction.reason}` : ''}`);
   }
+  await assertMandatoryDriverTraining(d.id, d.companyId);
   return d;
 }
 

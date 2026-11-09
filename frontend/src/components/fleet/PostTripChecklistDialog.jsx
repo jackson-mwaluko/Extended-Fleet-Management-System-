@@ -26,7 +26,7 @@ const btnSx = { borderRadius: 3, textTransform: 'none', fontWeight: 800 };
  * (`onBehalf` false); TC and above can complete it for the driver. Until it is
  * submitted the truck stays in Inspection Pending and cannot take a new trip.
  */
-export default function PostTripChecklistDialog({ inspection, onBehalf = false, onClose, onDone, L = (s) => s }) {
+export default function PostTripChecklistDialog({ inspection, onBehalf = false, submitUrl, onClose, onDone, L = (s) => s }) {
   const toast = useToast();
   const [items, setItems] = useState(POST_TRIP_ITEMS);
   const [notes, setNotes] = useState('');
@@ -45,11 +45,9 @@ export default function PostTripChecklistDialog({ inspection, onBehalf = false, 
     setSaving(true);
     try {
       const { data: r } = onBehalf
-        ? await api.post(`/fleet/post-trip-inspections/${inspection.id}/submit`, { notes, items }, { _silent: true })
+        ? await api.post(submitUrl || `/fleet/post-trip-inspections/${inspection.id}/submit`, { notes, items }, { _silent: true })
         : await api.post('/fleet/me/post-trip-inspection', { inspectionId: inspection.id, notes, items }, { _silent: true });
-      if (r.data?.workshopJob) toast.warning(`${L('Maintenance required. Workshop job')} ${r.data.workshopJob.jobNumber} ${L('was created automatically.')}`);
-      else if (r.data?.vehicleStatus === 'UNDER_MAINTENANCE') toast.info(L('Checklist saved. The truck still has an open workshop job or hold, so it stays under maintenance.'));
-      else toast.success(L('Truck condition check submitted. The truck is available for its next trip.'));
+      toast.success(L('Truck condition report submitted to SHEQ. The truck stays unavailable until SHEQ review is complete.'));
       onDone?.(r.data);
     } catch (e) { toast.error(e.response?.data?.message || L('Could not submit truck condition check')); }
     finally { setSaving(false); }
@@ -66,7 +64,7 @@ export default function PostTripChecklistDialog({ inspection, onBehalf = false, 
       <DialogContent dividers>
         <Stack spacing={2}>
           <Alert severity="warning">
-            <strong>{inspection?.trip?.number || L('Completed route')}:</strong> {L('this truck stays in Inspection Pending and cannot take a new trip until this checklist is done. Rate every item 1–5: 5 Excellent, 4 Good, 3 Attention soon, 2 Maintenance required, 1 Unsafe / critical. If everything is fine, use Mark all as fine and change only what is not.')}
+            <strong>{inspection?.trip?.number || L('Completed route')}:</strong> {L('this truck remains unavailable until SHEQ reviews your report. Rate every item 1–5: 5 Excellent, 4 Good, 3 Attention soon, 2 Maintenance required, 1 Unsafe / critical. If everything is fine, use Mark all as fine and change only what is not.')}
           </Alert>
           <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
             <Chip icon={<LocalShippingIcon />} label={inspection?.vehicle?.registrationNumber || L('Truck')} />
@@ -100,7 +98,7 @@ export default function PostTripChecklistDialog({ inspection, onBehalf = false, 
             );
           })}
           <TextField fullWidth multiline minRows={2} label={onBehalf ? L('Notes (who checked the truck, what was found)') : L('Overall driver notes')} value={notes} onChange={(e) => setNotes(e.target.value)} />
-          {hasFindings && <Alert severity="error">{L('Items rated 1–2 or marked Not Working will automatically create a Workshop Job Card. Critical brake or steering defects will ground the truck.')}</Alert>}
+          {hasFindings && <Alert severity="error">{L('Items rated 1–2 or marked Not Working will be reviewed by SHEQ before any Workshop referral. Critical brake or steering defects must keep the truck grounded.')}</Alert>}
         </Stack>
       </DialogContent>
       <DialogActions sx={{ px: 3, py: 2 }}>

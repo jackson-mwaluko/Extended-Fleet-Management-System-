@@ -1,36 +1,60 @@
 import prisma from '../../config/prisma.js';
 
-// Report numbers are reserved atomically per prefix and year. The database
-// counter prevents concurrent web requests/imports from receiving the same ID.
-export async function nextReportNumber(prefix = 'SR') {
+// Every numbered SHEQ record reserves its number from this atomic, per-prefix
+// counter. The first reservation for a prefix/year seeds from the existing
+// table so deployments keep counting after upgrading from max+1 numbering.
+const NUMBER_SOURCES = {
+  SR: ['serviceReport', 'reportNumber'], SHEQ: ['serviceReport', 'reportNumber'],
+  INV: ['sheqInvestigation', 'investigationNumber'], CA: ['correctiveAction', 'actionNumber'], CAPA: ['correctiveAction', 'actionNumber'],
+  AUD: ['sheqAudit', 'auditNumber'], DOC: ['controlledDocument', 'documentNumber'], TT: ['sheqToolboxTalk', 'talkNumber'],
+  RA: ['riskAssessment', 'assessmentNumber'], INSP: ['inspection', 'inspectionNumber'],
+  ENV: ['sheqEnvironmentalEvent', 'eventNumber'], WST: ['sheqWasteMovement', 'movementNumber'], NCR: ['sheqQualityNcr', 'ncrNumber'],
+  OBS: ['sheqSafetyObservation', 'observationNumber'], JSA: ['sheqJobSafetyAnalysis', 'jsaNumber'], PTW: ['sheqPermitToWork', 'permitNumber'],
+  COACH: ['sheqDriverCoaching', 'coachingNumber'], MTA: ['sheqMeetingAction', 'actionNumber'], MTG: ['sheqSafetyMeeting', 'meetingNumber'],
+  CTR: ['sheqContractorProfile', 'contractorCode'], TRN: ['sheqTrainingCourse', 'courseCode'],
+  PPE: ['sheqPpeStockItem', 'itemCode'], EMG: ['sheqEmergencyEquipment', 'equipmentNumber'],
+};
+
+export async function nextSheqNumber(prefix = 'SR') {
   if (!/^[A-Z0-9]+$/.test(prefix)) throw new Error('Invalid report number prefix');
+  const source = NUMBER_SOURCES[prefix];
+  if (!source) throw new Error(`Unknown SHEQ number prefix: ${prefix}`);
   const year = new Date().getFullYear();
-  const like = `${prefix}-${year}-%`;
-  const pattern = `^${prefix}-${year}-[0-9]+$`;
+  const numberPrefix = `${prefix}-${year}-`;
   let rows = await prisma.$queryRaw`
     UPDATE "SheqReportNumberSequence"
     SET "nextValue" = "nextValue" + 1
     WHERE "prefix" = ${prefix} AND "year" = ${year}
     RETURNING "nextValue"
   `;
-  if (!rows.length) rows = await prisma.$queryRaw`
+  if (!rows.length) {
+    const [model, field] = source;
+    const existing = await prisma[model].findMany({
+      where: { [field]: { startsWith: numberPrefix } },
+      select: { [field]: true },
+    });
+    let suffix = 0;
+    for (const row of existing) {
+      const candidate = String(row[field]).slice(numberPrefix.length);
+      if (!/^\d+$/.test(candidate)) continue;
+      const value = Number(candidate);
+      if (!Number.isSafeInteger(value)) throw new Error(`Invalid existing ${prefix} number`);
+      suffix = Math.max(suffix, value);
+    }
+    rows = await prisma.$queryRaw`
     INSERT INTO "SheqReportNumberSequence" ("prefix", "year", "nextValue")
-    VALUES (
-      ${prefix}, ${year},
-      COALESCE((
-        SELECT MAX(regexp_replace("reportNumber", '^.*-', '')::BIGINT) + 1
-        FROM "ServiceReport"
-        WHERE "reportNumber" LIKE ${like} AND "reportNumber" ~ ${pattern}
-      ), 1)
-    )
+    VALUES (${prefix}, ${year}, ${BigInt(suffix + 1)})
     ON CONFLICT ("prefix", "year") DO UPDATE
       SET "nextValue" = "SheqReportNumberSequence"."nextValue" + 1
     RETURNING "nextValue"
   `;
+  }
   const n = Number(rows[0]?.nextValue);
-  if (!Number.isSafeInteger(n) || n < 1) throw new Error('Could not reserve a report number');
+  if (!Number.isSafeInteger(n) || n < 1) throw new Error(`Could not reserve a ${prefix} number`);
   return `${prefix}-${year}-${String(n).padStart(6, '0')}`;
 }
+
+export const nextReportNumber = (prefix = 'SR') => nextSheqNumber(prefix);
 
 // SLA windows (minutes) by severity → ack / resolve targets. Configurable later.
 const SLA = {
@@ -68,4 +92,4 @@ export function canTransition(from, to) {
   return (NEXT[from] || []).includes(to);
 }
 
-export default { nextReportNumber, slaTargets, canTransition };
+export default { nextSheqNumber, nextReportNumber, slaTargets, canTransition };

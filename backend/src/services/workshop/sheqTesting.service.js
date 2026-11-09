@@ -52,7 +52,7 @@ export async function sendJobToSheq(job, actor) {
 /** Vehicle status once a job is released: inspection and other open jobs still own the truck. */
 async function nextVehicleStatus(job) {
   const [pendingInspection, otherOpenJobs] = await Promise.all([
-    prisma.postTripInspection.count({ where: { vehicleId: job.vehicleId, status: 'PENDING' } }).catch(() => 0),
+    prisma.postTripInspection.count({ where: { vehicleId: job.vehicleId, status: { in: ['PENDING', 'SUBMITTED', 'REVIEWING', 'REPAIR_REQUIRED'] } } }).catch(() => 0),
     prisma.workshopJob.count({ where: { vehicleId: job.vehicleId, id: { not: job.id }, status: { not: 'RELEASED' } } }).catch(() => 0),
   ]);
   return pendingInspection ? 'INSPECTION_PENDING' : otherOpenJobs ? 'UNDER_MAINTENANCE' : 'AVAILABLE';
@@ -109,6 +109,12 @@ export async function sheqDecideJob(jobId, { decision, comment, releaseCaseHold 
   await prisma.workshopLink.updateMany({ where: { jobCardRef: job.jobNumber }, data: { status: 'CLOSED' } }).catch(() => {});
   if (job.sourceReportId && releaseCaseHold) {
     await releaseVehicleFromCaseHold(job.sourceReportId, { reason: `${job.jobNumber} passed SHEQ testing`, actorId: actor.id }).catch(() => null);
+  }
+  if (job.source === 'POST_TRIP_CHECKLIST' && job.sourceRef) {
+    await prisma.postTripInspection.updateMany({ where: { id: job.sourceRef, status: 'REPAIR_REQUIRED' }, data: {
+      status: 'CLEARED', reviewedById: actor.id, reviewedAt: new Date(),
+      reviewNotes: note || `Passed SHEQ test after Workshop completed ${job.jobNumber}.`,
+    } }).catch(() => {});
   }
   await prisma.vehicle.update({ where: { id: job.vehicleId }, data: { status: await nextVehicleStatus(job) } }).catch(() => {});
   // Another open SHEQ case may still hold the truck: keep that visible.

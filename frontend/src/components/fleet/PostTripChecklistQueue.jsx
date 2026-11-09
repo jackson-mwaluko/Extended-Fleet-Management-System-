@@ -13,7 +13,8 @@ const since = (value) => {
 };
 
 /**
- * Trucks whose trip has closed but whose post-trip checklist is not done yet.
+ * Trucks whose trip has closed and still need a driver/TC condition report.
+ * Submitted reports move to SHEQ; this queue cannot clear trucks for Fleet.
  * They cannot take a new trip until it is. TC and above can fill it in for
  * the driver. Renders nothing when no truck is waiting.
  */

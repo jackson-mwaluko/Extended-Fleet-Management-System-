@@ -18,6 +18,17 @@ import '../common/sync_status.dart';
 import '../compliance/my_compliance_screen.dart';
 import '../sheq/my_sheq_screen.dart';
 import '../../core/theme.dart';
+import 'my_pay_screen.dart';
+
+final _truckHistoryProvider = FutureProvider.autoDispose<List<Json>>((ref) async {
+  final api = ref.watch(apiProvider);
+  try {
+    final data = await api.get('/self/truck-history');
+    final list = data is List ? data : (data as Map<String, dynamic>?)?['data'];
+    if (list is List) return list.map((e) => Map<String, dynamic>.from(e as Map)).toList();
+  } catch (_) {}
+  return [];
+});
 
 class DriverMeTab extends ConsumerWidget {
   const DriverMeTab({super.key});
@@ -28,9 +39,13 @@ class DriverMeTab extends ConsumerWidget {
     final session = ref.watch(sessionProvider);
     final home = ref.watch(driverHomeProvider).value;
     final driver = home?.driver;
+    final payroll = ref.watch(myPayrollProvider).value;
+    final hrEmployee = payroll?.obj('employee');
     final scheme = Theme.of(context).colorScheme;
     final photo = driver?.str('profilePhotoUrl');
     final licenceExpiry = driver?.date('licenceExpiry');
+    final hrName = hrEmployee == null ? null : [hrEmployee.str('first_name'), hrEmployee.str('last_name')].whereType<String>().join(' ').trim();
+    final displayName = hrName?.isNotEmpty == true ? hrName! : (driver?.str('displayName') ?? session.displayName);
 
     return Scaffold(
       appBar: AppBar(title: Text(tr('Driver profile'), style: const TextStyle(fontWeight: FontWeight.w800))),
@@ -39,9 +54,8 @@ class DriverMeTab extends ConsumerWidget {
           child: Row(children: [
             EditableAvatar(
               imageUrl: photo,
-              initials: (driver?.str('displayName') ?? session.displayName).split(' ').where((w) => w.isNotEmpty).take(2).map((w) => w[0]).join(),
+              initials: displayName.split(' ').where((w) => w.isNotEmpty).take(2).map((w) => w[0]).join(),
               onPicked: (file) async {
-                // Driver photos live on the Fleet driver profile, as on the web.
                 final api = ref.read(apiProvider);
                 final up = await api.upload(file, path: '/fleet/uploads/driver-photo');
                 await api.patch('/fleet/me/driver-operational-profile', {'profilePhotoUrl': up['url'], 'profilePhotoKey': up['key']});
@@ -51,19 +65,58 @@ class DriverMeTab extends ConsumerWidget {
             const SizedBox(width: 14),
             Expanded(
               child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                Text(driver?.str('displayName') ?? session.displayName, style: const TextStyle(fontSize: 19, fontWeight: FontWeight.w900)),
-                Text(driver?.str('phone') ?? tr('Phone not provided'), style: TextStyle(color: scheme.onSurfaceVariant)),
+                Text(displayName, style: const TextStyle(fontSize: 19, fontWeight: FontWeight.w900)),
+                if (hrEmployee?.str('job_title') != null)
+                  Text(hrEmployee!.str('job_title')!, style: TextStyle(color: scheme.onSurfaceVariant, fontSize: 13)),
+                if (hrEmployee?.str('employee_code') != null)
+                  Row(children: [
+                    Text(hrEmployee!.str('employee_code')!, style: TextStyle(color: scheme.onSurfaceVariant, fontSize: 12.5)),
+                    const SizedBox(width: 6),
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                      decoration: BoxDecoration(color: Accents.green.withValues(alpha: .15), borderRadius: BorderRadius.circular(99)),
+                      child: Text('HR', style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w800, color: Accents.green)),
+                    ),
+                  ]),
                 if (home?.vehicle != null) Text(home!.vehicle!.str('registrationNumber') ?? '', style: TextStyle(color: scheme.primary, fontWeight: FontWeight.w700)),
               ]),
             ),
           ]),
         ),
         const SizedBox(height: 12),
+        if (session.isDriver)
+          TileCard(
+            icon: Iconsax.wallet_money,
+            iconColor: Accents.green,
+            title: tr('My Salary & Loans'),
+            subtitle: tr('View your salary, paid payslips, loans and advances'),
+            trailing: const Icon(Iconsax.arrow_right_3, size: 18),
+            onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const MyPayScreen())),
+          ),
+        if (session.isDriver) const SizedBox(height: 12),
+        if (hrEmployee != null)
+          SectionCard(
+            title: tr('HR / Payroll identity'),
+            icon: Iconsax.user_tag,
+            child: Column(children: [
+              _row(tr('Full name'), [hrEmployee.str('first_name'), hrEmployee.str('last_name')].whereType<String>().join(' ')),
+              if (hrEmployee.str('job_title') != null) _row(tr('Job title'), hrEmployee.str('job_title')!),
+              if (hrEmployee.str('employee_code') != null) _row(tr('Employee code'), hrEmployee.str('employee_code')!),
+              if (hrEmployee.str('email') != null) _row(tr('Email'), hrEmployee.str('email')!),
+              if (hrEmployee.str('phone') != null) _row(tr('Phone'), hrEmployee.str('phone')!),
+              const SizedBox(height: 4),
+              Align(
+                alignment: Alignment.centerLeft,
+                child: Text(tr('Identity managed by HR. Contact HR to update personal details.'), style: TextStyle(fontSize: 11.5, color: scheme.onSurfaceVariant)),
+              ),
+            ]),
+          ),
+        if (hrEmployee != null) const SizedBox(height: 12),
         if (driver != null)
           SectionCard(
-            title: tr('Details'),
+            title: tr('Fleet operational details'),
             icon: Iconsax.personalcard,
-            trailing: TextButton(onPressed: () => _editProfile(context, ref, driver), child: Text(tr('Update my details'))),
+            trailing: TextButton(onPressed: () => _editProfile(context, ref, driver), child: Text(tr('Update'))),
             child: Column(children: [
               _row(tr('Licence'), '${driver.str('licenceNumber') ?? '—'}${driver.str('licenceClass') != null ? ' · ${driver.str('licenceClass')}' : ''}'),
               _row(
@@ -75,6 +128,8 @@ class DriverMeTab extends ConsumerWidget {
               _row(tr('Coordinator'), home?.coordinator == null ? tr('Not assigned') : [home!.coordinator!.str('firstName'), home.coordinator!.str('lastName')].whereType<String>().join(' ')),
             ]),
           ),
+        const SizedBox(height: 12),
+        const _TruckHistoryCard(),
         const SizedBox(height: 12),
         TileCard(
           icon: Iconsax.shield_tick,
@@ -156,6 +211,84 @@ class DriverMeTab extends ConsumerWidget {
   }
 }
 
+class _TruckHistoryCard extends ConsumerWidget {
+  const _TruckHistoryCard();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final tr = ref.watch(trProvider);
+    final history = ref.watch(_truckHistoryProvider);
+    return SectionCard(
+      title: tr('Truck assignment history'),
+      icon: Iconsax.truck,
+      child: history.when(
+        loading: () => const LinearProgressIndicator(),
+        error: (e, _) => Row(children: [
+          Expanded(child: Text(tr('Could not load truck history.'))),
+          IconButton(onPressed: () => ref.invalidate(_truckHistoryProvider), icon: const Icon(Iconsax.refresh)),
+        ]),
+        data: (list) {
+          if (list.isEmpty) {
+            return Text(tr('No truck assignments on record.'), style: TextStyle(color: Theme.of(context).colorScheme.onSurfaceVariant));
+          }
+          return Column(
+            children: list.map((a) => _TruckAssignmentRow(assignment: a)).toList(),
+          );
+        },
+      ),
+    );
+  }
+}
+
+class _TruckAssignmentRow extends StatelessWidget {
+  const _TruckAssignmentRow({required this.assignment});
+  final Json assignment;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final vehicle = assignment.obj('vehicle');
+    final reg = vehicle?.str('registrationNumber') ?? assignment.str('vehicle_reg') ?? '—';
+    final make = [vehicle?.str('make') ?? assignment.str('vehicle_make'), vehicle?.str('model') ?? assignment.str('vehicle_model')].whereType<String>().join(' ');
+    final from = assignment.date('assignedAt') ?? assignment.date('assigned_at');
+    final to = assignment.date('unassignedAt') ?? assignment.date('unassigned_at');
+    final days = assignment.number('days') ?? assignment.number('days_worked');
+    final isCurrent = assignment.flag('isCurrent') || to == null;
+
+    String fmtDate(DateTime? d) => d == null ? '—' : '${d.year}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
+
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 8),
+      child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Container(
+          width: 36, height: 36,
+          decoration: BoxDecoration(
+            color: isCurrent ? scheme.primaryContainer : scheme.surfaceContainerHighest,
+            shape: BoxShape.circle,
+          ),
+          child: Icon(Iconsax.truck, size: 18, color: isCurrent ? scheme.onPrimaryContainer : scheme.onSurfaceVariant),
+        ),
+        const SizedBox(width: 10),
+        Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Row(children: [
+            Text(reg, style: const TextStyle(fontWeight: FontWeight.w800)),
+            const SizedBox(width: 8),
+            if (isCurrent)
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                decoration: BoxDecoration(color: Accents.green.withValues(alpha: .15), borderRadius: BorderRadius.circular(99)),
+                child: Text('Current', style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w800, color: Accents.green)),
+              ),
+          ]),
+          if (make.isNotEmpty) Text(make, style: TextStyle(fontSize: 12.5, color: scheme.onSurfaceVariant)),
+          Text('${fmtDate(from)} → ${isCurrent ? 'Present' : fmtDate(to)}${days != null ? ' · ${days.round()} days' : ''}',
+              style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant)),
+        ])),
+      ]),
+    );
+  }
+}
+
 class DriverProfileForm extends ConsumerStatefulWidget {
   const DriverProfileForm({required this.driver});
   final Json driver;
@@ -203,7 +336,7 @@ class _DriverProfileFormState extends ConsumerState<DriverProfileForm> with Shee
         );
 
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-      AlertStrip(message: tr("Your Fleet display name and contact are operational details. HR's legal employee name stays unchanged. When Fleet assigns a different driver to this truck, that driver's profile becomes visible automatically.")),
+      AlertStrip(message: tr("These are your operational Fleet details. Your legal name, job title and employee code come from HR and are managed there. Licence, passport and phone updates here are synced to HR automatically.")),
       const SizedBox(height: 14),
       TextField(controller: _name, decoration: InputDecoration(labelText: tr('Name shown in Fleet'))),
       const SizedBox(height: 10),

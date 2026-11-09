@@ -865,8 +865,8 @@ const buildInsightsResponse = asyncHandler(async (req, res) => {
     const reports = driverReports.filter((x) => x.relatedDriverId === driverId);
     const violations = tripViolations.filter((x) => x.driverId === driverId);
     const postTrips = postTripInspections.filter((x) => x.driverId === driverId);
-    const submittedPostTrips = postTrips.filter((x) => x.status === 'SUBMITTED');
-    const pendingPostTrips = postTrips.filter((x) => x.status !== 'SUBMITTED');
+    const submittedPostTrips = postTrips.filter((x) => x.status !== 'PENDING');
+    const pendingPostTrips = postTrips.filter((x) => x.status === 'PENDING');
     const maintenanceFindings = postTrips.flatMap((x) => x.items || []).filter((x) => x.maintenanceRequired);
     const criticalVehicleFindings = maintenanceFindings.filter((x) => x.critical);
 

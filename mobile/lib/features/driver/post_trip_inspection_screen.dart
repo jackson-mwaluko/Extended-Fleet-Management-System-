@@ -9,7 +9,7 @@ import '../../widgets/common.dart';
 import 'driver_data.dart';
 
 /// GET /fleet/post-trip-inspections — trucks under a TC (or the company for
-/// managers) whose trip closed but whose checklist is not done. Empty for
+/// managers) whose trip closed but whose driver condition report is not done. Empty for
 /// users who may not complete checklists for drivers.
 final pendingChecklistsProvider = FutureProvider.autoDispose<List<Json>>((ref) async {
   final session = ref.watch(sessionProvider);
@@ -27,7 +27,7 @@ Future<void> openChecklistForDriver(BuildContext context, WidgetRef ref, Json in
 
 /// Mandatory post-trip truck condition check. Same checklist and codes as the
 /// web dialog (DriverWorkspace.jsx POST_TRIP_ITEMS) so the backend's critical
-/// brake/steering rules and auto job-cards behave identically.
+/// brake/steering rules and SHEQ review behave identically.
 class _CheckItem {
   _CheckItem(this.section, this.code, this.label);
   final String section;
@@ -65,8 +65,8 @@ List<_CheckItem> _checklist() => [
       _CheckItem('Safety Equipment', 'FIRST_AID', 'First aid kit'),
     ];
 
-/// A truck waiting for its post-trip checklist, with a button for TC and
-/// above to do it for the driver.
+/// A truck waiting for its post-trip condition report, with a button for TC and
+/// above to submit it for the driver. SHEQ owns the later review and clearance.
 class PendingChecklistTile extends ConsumerWidget {
   const PendingChecklistTile({super.key, required this.inspection});
   final Json inspection;
@@ -166,14 +166,11 @@ class _PostTripInspectionScreenState extends ConsumerState<PostTripInspectionScr
             _notes.text.trim(),
           );
       if (!mounted) return;
-      final job = result?.obj('workshopJob');
       showMessage(
         context,
         result == null
             ? '${tr('Submit truck condition check')} · ${tr('Saved on phone — will send when online')}'
-            : job != null
-                ? '${tr('Maintenance required. Workshop job')} ${job.str('jobNumber') ?? ''}'
-                : tr('Truck condition check submitted. Truck is cleared from post-trip inspection.'),
+            : tr('Truck condition report submitted to SHEQ. The truck stays unavailable until SHEQ review is complete.'),
       );
       ref.invalidate(driverHomeProvider);
       Navigator.of(context).pop();
@@ -186,19 +183,14 @@ class _PostTripInspectionScreenState extends ConsumerState<PostTripInspectionScr
 
   Future<void> _submitOnBehalf(Tr tr) async {
     try {
-      final result = asJson(await ref.read(apiProvider).post(
+      await ref.read(apiProvider).post(
             '/fleet/post-trip-inspections/${widget.inspection.str('id')}/submit',
             {'notes': _notes.text.trim(), 'items': _items.map((i) => i.toJson()).toList()},
-          ));
+          );
       if (!mounted) return;
-      final job = result.obj('workshopJob');
       showMessage(
         context,
-        job != null
-            ? '${tr('Maintenance required. Workshop job')} ${job.str('jobNumber') ?? ''}'
-            : result.str('vehicleStatus') == 'UNDER_MAINTENANCE'
-                ? tr('Checklist saved. The truck still has an open workshop job or hold.')
-                : tr('Checklist done. The truck is available for its next trip.'),
+        tr('Truck condition report submitted to SHEQ. The truck stays unavailable until SHEQ review is complete.'),
       );
       Navigator.of(context).pop(true);
     } catch (e) {

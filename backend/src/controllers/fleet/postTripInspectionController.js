@@ -2,11 +2,12 @@ import prisma from '../../config/prisma.js';
 import asyncHandler from '../../utils/asyncHandler.js';
 import ApiError from '../../utils/ApiError.js';
 import { logActivity } from '../../utils/activity.js';
+import { notify } from '../../services/notification.service.js';
 import { fleetPermissionScopeWhere } from '../../utils/fleetAccess.js';
-import { createWorkshopJob } from '../../services/workshop/intake.service.js';
 import { activeTemporaryAssignmentsForCoordinator, canCoordinatorOperateVehicle } from '../../services/fleet/responsibility.service.js';
 
 const CRITICAL_CODES = new Set(['SERVICE_BRAKES', 'PARKING_BRAKE', 'STEERING']);
+const REQUIRED_ITEM_CODES = new Set(['SERVICE_BRAKES', 'PARKING_BRAKE', 'STEERING', 'TYRES_FRONT_LEFT', 'TYRES_FRONT_RIGHT', 'TYRES_REAR', 'ENGINE', 'OIL_LEAK', 'COOLANT', 'SUSPENSION', 'HEADLIGHTS', 'BRAKE_LIGHTS', 'INDICATORS', 'BATTERY', 'DASHBOARD_WARNINGS', 'MIRRORS', 'WINDSCREEN', 'DOORS', 'FIRE_EXTINGUISHER', 'TRIANGLES', 'FIRST_AID']);
 
 async function currentDriver(userId) {
   const employee = await prisma.employee.findFirst({ where: { userId, deletedAt: null, isActive: true }, select: { id: true, companyId: true } });
@@ -17,7 +18,7 @@ async function currentDriver(userId) {
 }
 
 // Trip, truck and driver details shown next to each checklist.
-async function withContext(inspections) {
+export async function withContext(inspections) {
   if (!inspections.length) return [];
   const ids = (key) => [...new Set(inspections.map((x) => x[key]).filter(Boolean))];
   const [trips, vehicles, drivers] = await Promise.all([
@@ -47,13 +48,12 @@ async function withContext(inspections) {
 }
 
 /**
- * Records a post-trip checklist. Findings open a workshop job; a clean
- * checklist frees the truck for its next trip (unless a workshop job or a
- * trip-blocking hold is still open).
+ * Drivers and TCs submit condition reports. SHEQ reviews every report before
+ * the truck can return to Fleet availability.
  */
-async function recordInspection(inspection, body, req, { onBehalf = false } = {}) {
+export async function recordInspection(inspection, body, req, { onBehalf = false } = {}) {
   const items = Array.isArray(body?.items) ? body.items : [];
-  if (items.length < 10) throw ApiError.badRequest('Complete the full truck condition checklist before submitting');
+  if (items.length !== REQUIRED_ITEM_CODES.size) throw ApiError.badRequest('Complete every truck condition checklist item before submitting');
   if (inspection.status !== 'PENDING') throw ApiError.badRequest('This post-trip inspection has already been submitted');
   const trip = await prisma.trip.findUnique({ where: { id: inspection.tripId } });
   const vehicle = await prisma.vehicle.findUnique({ where: { id: inspection.vehicleId } });
@@ -79,58 +79,42 @@ async function recordInspection(inspection, body, req, { onBehalf = false } = {}
     };
   });
 
-  const failures = normalized.filter((x) => x.maintenanceRequired);
-  const critical = failures.some((x) => x.critical);
-  let workshopJob = null;
-  if (failures.length) {
-    const details = failures.map((x) => `${x.label} (${x.rating}/5${x.notes ? ` — ${x.notes}` : ''})`).join('; ');
-    const result = await createWorkshopJob({
-      companyId: inspection.companyId,
-      vehicleId: inspection.vehicleId,
-      description: `Post-trip inspection for ${trip.number}: ${details}`,
-      category: 'POST_TRIP_INSPECTION',
-      defect: failures.map((x) => x.label).join(', ').slice(0, 500),
-      severity: critical ? 'CRITICAL' : 'HIGH',
-      operationalImpact: critical ? 'GROUNDED' : 'TRIP_BLOCKER',
-      safetyCritical: critical,
-      source: 'POST_TRIP_CHECKLIST',
-      sourceRef: inspection.id,
-      sourceTripId: inspection.tripId,
-      sourceDriverId: inspection.driverId,
-      createdById: req.user.id,
-      createdByRole: req.user.role,
-    });
-    workshopJob = result.job;
+  const submittedCodes = new Set(normalized.map((item) => item.itemCode));
+  if (submittedCodes.size !== REQUIRED_ITEM_CODES.size || [...REQUIRED_ITEM_CODES].some((code) => !submittedCodes.has(code))) {
+    throw ApiError.badRequest('The checklist is missing a required truck condition item');
   }
 
+  const failures = normalized.filter((x) => x.maintenanceRequired);
+  const critical = failures.some((x) => x.critical);
   const overallRating = Math.round(normalized.reduce((sum, x) => sum + x.rating, 0) / normalized.length);
-  let vehicleStatus = null;
   await prisma.$transaction(async (tx) => {
+    const claimed = await tx.postTripInspection.updateMany({ where: { id: inspection.id, status: 'PENDING' }, data: { status: 'SUBMITTED', overallRating, notes: body?.notes ? String(body.notes).slice(0, 2000) : null, submittedById: req.user.id, submittedAt: new Date() } });
+    if (claimed.count !== 1) throw ApiError.conflict('This post-trip checklist has already been submitted');
     await tx.postTripInspectionItem.deleteMany({ where: { inspectionId: inspection.id } });
-    await tx.postTripInspectionItem.createMany({ data: normalized.map((x) => ({ ...x, inspectionId: inspection.id, workshopJobId: x.maintenanceRequired ? workshopJob?.id || null : null })) });
-    await tx.postTripInspection.update({
-      where: { id: inspection.id },
-      data: { status: 'SUBMITTED', overallRating, notes: body?.notes ? String(body.notes).slice(0, 2000) : null, submittedById: req.user.id, submittedAt: new Date() },
-    });
-    if (!failures.length) {
-      const [activeJobs, holds] = await Promise.all([
-        tx.workshopJob.count({ where: { vehicleId: inspection.vehicleId, status: { not: 'RELEASED' } } }),
-        tx.operationalHold.count({ where: { vehicleId: inspection.vehicleId, status: 'ACTIVE', blocksTrip: true } }),
-      ]);
-      vehicleStatus = activeJobs || holds ? 'UNDER_MAINTENANCE' : 'AVAILABLE';
-      await tx.vehicle.update({ where: { id: inspection.vehicleId }, data: { status: vehicleStatus } }).catch(() => { vehicleStatus = null; });
-    }
+    await tx.postTripInspectionItem.createMany({ data: normalized.map((x) => ({ ...x, inspectionId: inspection.id })) });
+    await tx.vehicle.update({ where: { id: inspection.vehicleId }, data: { status: 'INSPECTION_PENDING' } });
   });
+
+  const sheqUsers = await prisma.user.findMany({
+    where: { isActive: true, role: { in: ['SHEQ_MANAGER', 'SHEQ_OFFICER', 'SUPER_ADMIN'] }, OR: [{ companyId: inspection.companyId }, { companies: { some: { id: inspection.companyId } } }, { allCompanies: true }] },
+    select: { id: true },
+  }).catch(() => []);
+  await Promise.all(sheqUsers.map((user) => notify({
+    userId: user.id, type: 'SHEQ', severity: critical ? 'CRITICAL' : 'ACTION_REQUIRED', requiresAcknowledgement: critical,
+    title: `${critical ? 'Critical ' : ''}post-trip truck review required · ${vehicle.registrationNumber}`,
+    message: `${trip.number} has a submitted condition checklist${failures.length ? ` with ${failures.length} reported finding(s)` : ' with no driver-reported findings'}. Review and clear it to Fleet or send it to Workshop.`,
+    link: '/sheq/post-trip-reviews', groupKey: `sheq:post-trip:${inspection.id}`,
+  }).catch(() => null)));
 
   await logActivity({
     userId: req.user.id,
     action: onBehalf ? 'SUBMIT_POST_TRIP_INSPECTION_ON_BEHALF' : 'SUBMIT_POST_TRIP_INSPECTION',
     entity: 'PostTripInspection',
     entityId: inspection.id,
-    metadata: { tripId: trip.id, vehicleId: vehicle.id, overallRating, maintenanceFindings: failures.length, critical, workshopJobId: workshopJob?.id || null, onBehalf },
+    metadata: { tripId: trip.id, vehicleId: vehicle.id, overallRating, maintenanceFindings: failures.length, critical, routedToSheq: true, onBehalf },
     ipAddress: req.ip,
   });
-  return { inspectionId: inspection.id, overallRating, maintenanceRequired: failures.length > 0, critical, workshopJob, findings: failures, vehicleStatus };
+  return { inspectionId: inspection.id, overallRating, maintenanceRequired: failures.length > 0, critical, findings: failures, vehicleStatus: 'INSPECTION_PENDING', awaitingSheqReview: true };
 }
 
 export const pending = asyncHandler(async (req, res) => {

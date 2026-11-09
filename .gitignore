@@ -34,3 +34,6 @@ Thumbs.db
 
 # ── Test / coverage ─────────────────────────────────────
 coverage/
+
+# Local archives of the mobile app — hundreds of MB, and GitHub rejects >100MB.
+*.zip

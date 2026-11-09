@@ -6,7 +6,7 @@ import prisma from '../config/prisma.js';
  * from an array of columns + rows, with the company name in a title band, a
  * styled header row, zebra striping, auto-fit-ish widths, and a frozen header.
  */
-export async function buildListWorkbook({ title, columns, rows, companyName, brand, addressLines = [], logoBuffer = null }) {
+export async function buildListWorkbook({ title, subtitle = null, columns, rows, companyName, brand, addressLines = [], logoBuffer = null }) {
   const primaryArgb = `FF${(brand?.primary || '4F46E5').replace('#', '').toUpperCase()}`;
   const wb = new ExcelJS.Workbook();
   wb.creator = companyName || 'FleetOps';
@@ -37,7 +37,7 @@ export async function buildListWorkbook({ title, columns, rows, companyName, bra
   ws.mergeCells(`A2:${lastCol}2`);
   const sub = ws.getCell('A2');
   const addr = addressLines.length ? `  ·  ${addressLines.join('  ·  ')}` : '';
-  sub.value = `Exported ${new Date().toLocaleString()}  ·  ${rows.length} record${rows.length === 1 ? '' : 's'}${addr}`;
+  sub.value = [subtitle, `Exported ${new Date().toLocaleString()}  ·  ${rows.length} record${rows.length === 1 ? '' : 's'}${addr}`].filter(Boolean).join('  ·  ');
   sub.font = { italic: true, size: 10, color: { argb: 'FF64748B' } };
 
   // Header row (row 3)

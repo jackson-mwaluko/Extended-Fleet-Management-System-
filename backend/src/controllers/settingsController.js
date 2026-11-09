@@ -4,6 +4,7 @@ import ApiError from '../utils/ApiError.js';
 import { logActivity } from '../utils/activity.js';
 import { MODULE_KEYS, getModuleVisibility, invalidateModuleVisibilityCache, moduleSettingKey } from '../services/moduleVisibility.service.js';
 import { getMaintenanceStatus, saveMaintenance } from '../services/maintenance.service.js';
+import { getIntegrationSettings, setHrPayrollEnabled, HR_PAYROLL_ENABLED_KEY } from '../services/integrationSettings.service.js';
 
 export { MODULE_KEYS, getModuleVisibility, moduleSettingKey } from '../services/moduleVisibility.service.js';
 
@@ -70,13 +71,15 @@ async function assertCompany(companyId) {
 // GET /api/settings — expose the settings the UI needs (any authenticated user)
 export const listSettings = asyncHandler(async (req, res) => {
   const companyId = requestedCompanyId(req);
-  const [maxPerUser, emergencyApprovalLimit, modules, company, appBrand] = await Promise.all([
+  const [maxPerUser, emergencyApprovalLimit, modules, company, appBrand, integrations] = await Promise.all([
     getMaxAssignments(),
     getEmergencyApprovalLimit(),
     getModuleVisibility(companyId),
     companyId ? assertCompany(companyId) : Promise.resolve(null),
     // Not scoped by companyId — the app brand is the same for every viewer.
     getAppBrand(),
+    // Outbound integrations are per-install, never per-company.
+    getIntegrationSettings(),
   ]);
   res.json({
     success: true,
@@ -86,8 +89,23 @@ export const listSettings = asyncHandler(async (req, res) => {
       modules,
       moduleScope: company ? { type: 'COMPANY', company } : { type: 'GLOBAL', company: null },
       appBrand,
+      integrations,
     },
   });
+});
+
+// PATCH /api/settings/integrations — super admin only.
+// Turns the outbound HR/Payroll driver exchange on or off for the whole install.
+export const updateIntegrations = asyncHandler(async (req, res) => {
+  if (!('hrPayrollEnabled' in req.body)) throw ApiError.badRequest('Nothing to update');
+  const raw = req.body.hrPayrollEnabled;
+  if (typeof raw !== 'boolean') throw ApiError.badRequest('hrPayrollEnabled must be true or false');
+  await setHrPayrollEnabled(raw);
+  await logActivity({
+    userId: req.user.id, action: raw ? 'ENABLE' : 'DISABLE', entity: 'Setting',
+    entityId: HR_PAYROLL_ENABLED_KEY, metadata: { integration: 'hrPayroll', enabled: raw }, ipAddress: req.ip,
+  });
+  res.json({ success: true, data: await getIntegrationSettings() });
 });
 
 // PATCH /api/settings/treasury-emergency — super admin only

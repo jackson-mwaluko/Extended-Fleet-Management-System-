@@ -10,6 +10,7 @@ import { processExpiredHandovers } from './fleet/handover.service.js';
 import { runOperationalExceptionSweep } from './operationalFlow.service.js';
 import { runSheqRemindersForUser } from '../controllers/sheq/deepOperationsController.js';
 import { runSheqDayBeforeReminders, EVENT_TZ } from './sheq/sheqEventNotice.service.js';
+import { runSheqSlaEscalations } from './sheq/slaEscalation.service.js';
 
 // Registers background jobs. Called once at server start.
 export function startScheduler() {
@@ -26,10 +27,16 @@ export function startScheduler() {
     catch (e) { logger.error({ err: e.message }, 'hourly checks failed'); }
   });
 
-  // Every 15 min — SLA breach detection + escalation (time-sensitive).
+  // Every 15 min — ICT SLA breach detection + operational exception sweep.
   cron.schedule('*/15 * * * *', async () => {
     try { await Promise.all([runSlaCheck(), runCriticalNotificationEscalation(), runOperationalExceptionSweep()]); }
     catch (e) { logger.error({ err: e.message }, 'SLA/critical acknowledgement check failed'); }
+  });
+
+  // Every minute — SHEQ acknowledgement and resolution reminders/escalations.
+  cron.schedule('* * * * *', async () => {
+    try { await runSheqSlaEscalations(); }
+    catch (e) { logger.error({ err: e.message }, 'SHEQ SLA reminder/escalation check failed'); }
   });
 
   // Daily 08:00 — payroll cutoff reminder to HR + treasury payment reminder + fines.

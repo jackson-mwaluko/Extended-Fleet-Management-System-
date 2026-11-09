@@ -11,6 +11,7 @@ import '../../core/theme.dart';
 import '../../widgets/settings.dart';
 import '../../widgets/ui.dart';
 import '../admin/drivers_screen.dart';
+import '../admin/integration_settings.dart';
 import '../admin/users_screen.dart';
 import '../auth/change_password_screen.dart';
 import 'colours_screen.dart';
@@ -108,6 +109,8 @@ class StaffMeTab extends ConsumerWidget {
             SettingsGroup(title: tr('Administration'), index: g++, children: [
               SettingsRow(icon: Iconsax.people, color: Accents.violet, title: tr('Users'), subtitle: tr('See everyone, change roles, activate or deactivate, create users'), onTap: () => open(const UsersScreen())),
               SettingsRow(icon: Iconsax.driving, color: Accents.teal, title: tr('Drivers'), subtitle: tr('All drivers, their trucks, coordinators and status'), onTap: () => open(const DriversScreen())),
+              // Install-wide switch — Super Admin only, matching the server route.
+              if (session.role == 'SUPER_ADMIN') const HrIntegrationRow(),
             ]),
 
           if (canSeeMyCompliance(session) || canSeeCloseouts(session) || canDecideInsurance(session))

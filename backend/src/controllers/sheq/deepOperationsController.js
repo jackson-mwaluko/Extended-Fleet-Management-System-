@@ -5,6 +5,7 @@ import { accessibleCompanyIds, canAccessCompany, resolveWriteCompanyId } from '.
 import { logActivity } from '../../utils/activity.js';
 import { notify } from '../../services/notification.service.js';
 import { eventWhen } from '../../services/sheq/sheqEventNotice.service.js';
+import { nextSheqNumber } from '../../services/sheq/report.service.js';
 import { assertCompanyUser, assertCompanyRecord, assertSiteDepartment, validateFleetLinks } from '../../services/sheq/referenceValidation.service.js';
 
 const OPEN_ENV = ['REPORTED', 'CONTAINED', 'CLEANUP_IN_PROGRESS', 'REMEDIATION_REQUIRED', 'AWAITING_VERIFICATION'];
@@ -24,14 +25,6 @@ async function guard(user, companyId) {
 const dt = (v) => v ? new Date(v) : null;
 const dec = (v) => v === '' || v == null ? null : Number(v);
 
-async function nextNumber(model, field, prefix) {
-  const year = new Date().getFullYear();
-  const p = `${prefix}-${year}-`;
-  const row = await prisma[model].findFirst({ where: { [field]: { startsWith: p } }, orderBy: { [field]: 'desc' }, select: { [field]: true } });
-  const n = row?.[field] ? (parseInt(String(row[field]).split('-').pop(), 10) || 0) + 1 : 1;
-  return `${p}${String(n).padStart(6, '0')}`;
-}
-
 // ── Environment: spills, leaks, environmental events ────────────────────────
 export const listEnvironmentalEvents = asyncHandler(async (req, res) => {
   const where = await readScope(req.user);
@@ -48,7 +41,7 @@ export const createEnvironmentalEvent = asyncHandler(async (req, res) => {
   await assertCompanyRecord(prisma.serviceReport, req.body.reportId, companyId, 'Linked report');
   await assertCompanyUser(req.body.responsibleUserId, companyId, 'Responsible person');
   const row = await prisma.sheqEnvironmentalEvent.create({ data: {
-    eventNumber: await nextNumber('sheqEnvironmentalEvent', 'eventNumber', 'ENV'), companyId,
+    eventNumber: await nextSheqNumber('ENV'), companyId,
     type: req.body.type, status: req.body.status || 'REPORTED', severity: req.body.severity || 'MODERATE', reportId: req.body.reportId || null,
     relatedTripId: links.tripId, relatedVehicleId: links.vehicleId, relatedDriverId: links.driverId,
     location: req.body.location || null, gpsLat: dec(req.body.gpsLat), gpsLng: dec(req.body.gpsLng), occurredAt: dt(req.body.occurredAt),
@@ -90,7 +83,7 @@ export const createWasteMovement = asyncHandler(async (req, res) => {
   if (!req.body.wasteType || !(Number(req.body.quantity) > 0)) throw ApiError.badRequest('wasteType and quantity are required');
   await assertCompanyUser(req.body.authorizedById || req.user.id, companyId, 'Authorizing user');
   const row = await prisma.sheqWasteMovement.create({ data: {
-    movementNumber: await nextNumber('sheqWasteMovement', 'movementNumber', 'WST'), companyId, wasteType: req.body.wasteType,
+    movementNumber: await nextSheqNumber('WST'), companyId, wasteType: req.body.wasteType,
     description: req.body.description || null, quantity: Number(req.body.quantity), unit: req.body.unit || 'kg', sourceLocation: req.body.sourceLocation || null,
     storageLocation: req.body.storageLocation || null, disposalMethod: req.body.disposalMethod || null, transporter: req.body.transporter || null,
     receiver: req.body.receiver || null, manifestRef: req.body.manifestRef || null, disposalDate: dt(req.body.disposalDate), certificateKey: req.body.certificateKey || null,
@@ -117,7 +110,7 @@ export const createQualityNcr = asyncHandler(async (req, res) => {
   await assertCompanyRecord(prisma.correctiveAction, req.body.correctiveActionId, companyId, 'Corrective action');
   await assertCompanyUser(req.body.assignedToId, companyId, 'Assignee');
   const row = await prisma.sheqQualityNcr.create({ data: {
-    ncrNumber: await nextNumber('sheqQualityNcr', 'ncrNumber', 'NCR'), companyId, type: req.body.type || 'NON_CONFORMITY', status: 'OPEN', severity: req.body.severity || 'MODERATE',
+    ncrNumber: await nextSheqNumber('NCR'), companyId, type: req.body.type || 'NON_CONFORMITY', status: 'OPEN', severity: req.body.severity || 'MODERATE',
     reportId: req.body.reportId || null, relatedTripId: links.tripId, relatedVehicleId: links.vehicleId, relatedDriverId: links.driverId,
     clientName: req.body.clientName || null, source: req.body.source || null, nonconformity: req.body.nonconformity.trim(), requirementExpected: req.body.requirementExpected || null,
     immediateContainment: req.body.immediateContainment || null, disposition: req.body.disposition || null, estimatedCost: dec(req.body.estimatedCost), assignedToId: req.body.assignedToId || null,
@@ -171,7 +164,7 @@ export const listPpeIssues = asyncHandler(async (req, res) => {
 export const createPpeStock = asyncHandler(async (req, res) => {
   const companyId = await writeCompany(req);
   if (!req.body.ppeType || !req.body.itemName) throw ApiError.badRequest('ppeType and itemName are required');
-  const itemCode = String(req.body.itemCode || `PPE-${Date.now().toString(36).toUpperCase()}`).trim().toUpperCase();
+  const itemCode = String(req.body.itemCode || await nextSheqNumber('PPE')).trim().toUpperCase();
   const row = await prisma.sheqPpeStockItem.create({ data: {
     itemCode, companyId, ppeType: req.body.ppeType, itemName: req.body.itemName, sizeCode: req.body.sizeCode || null, unitOfIssue: req.body.unitOfIssue || 'piece',
     quantityOnHand: Math.max(0, Number(req.body.quantityOnHand) || 0), reorderLevel: Math.max(0, Number(req.body.reorderLevel) || 0), expiryDate: dt(req.body.expiryDate),
@@ -214,7 +207,7 @@ export const listTrainingCourses = asyncHandler(async (req, res) => {
 export const createTrainingCourse = asyncHandler(async (req, res) => {
   const companyId = req.body.global ? null : await writeCompany(req);
   if (!req.body.name) throw ApiError.badRequest('name is required');
-  const courseCode = String(req.body.courseCode || `TRN-${Date.now().toString(36).toUpperCase()}`).trim().toUpperCase();
+  const courseCode = String(req.body.courseCode || await nextSheqNumber('TRN')).trim().toUpperCase();
   const row = await prisma.sheqTrainingCourse.create({ data: {
     courseCode, companyId, name: req.body.name, category: req.body.category || null, description: req.body.description || null,
     validityMonths: req.body.validityMonths ? Math.max(1, Number(req.body.validityMonths)) : null, mandatoryForDrivers: !!req.body.mandatoryForDrivers,
@@ -242,12 +235,12 @@ export const assignTrainingCourse = asyncHandler(async (req, res) => {
   const assignments = [...employeeIds.map((employeeId) => ({ employeeId, driverId: null })), ...driverIds.map((driverId) => ({ employeeId: null, driverId }))];
   const rows = await prisma.$transaction(assignments.map(({ employeeId, driverId }) => prisma.sheqTrainingRequirement.create({ data: {
     companyId, employeeId, driverId, courseId: course.id, trainingName: course.name,
-    competencyLevel: req.body.competencyLevel || null, trainerName: req.body.trainerName || course.provider || null, trainerUserIds, score, required: req.body.required !== false, completedAt, expiryDate: expiry,
+    competencyLevel: req.body.competencyLevel || null, trainerName: req.body.trainerName || course.provider || null, trainerUserIds, score, required: req.body.required !== false, completedAt, expiryDate: expiry, dueAt: dt(req.body.dueAt) || dt(req.body.sessionAt),
     sessionAt: dt(req.body.sessionAt), sessionLocation: req.body.sessionLocation || null,
     status: completedAt && pass ? 'COMPLETED' : 'PENDING', evidenceKey: req.body.evidenceKey || null,
     verifiedById: completedAt && pass ? req.user.id : null, verifiedAt: completedAt && pass ? new Date() : null, createdById: req.user.id,
   } })));
-  const session = { sessionAt: dt(req.body.sessionAt), sessionLocation: req.body.sessionLocation || null };
+  const session = { sessionAt: dt(req.body.sessionAt), dueAt: dt(req.body.dueAt) || dt(req.body.sessionAt), sessionLocation: req.body.sessionLocation || null };
   await notifyTrainingAssignees({ companyId, employeeIds, driverIds, trainingName: course.name, actorName: req.user.firstName || 'SHEQ team', ...session });
   await notifyTrainingTrainers({ trainerUserIds, trainingName: course.name, ...session });
   res.status(201).json({ success: true, data: rows });
@@ -265,11 +258,11 @@ export const createTrainingAssignments = asyncHandler(async (req, res) => {
   for (const id of trainerUserIds) await assertCompanyUser(id, companyId, 'Trainer');
   const trainingName = String(req.body.trainingName).trim();
   const rows = await prisma.$transaction([
-    ...employeeIds.map((employeeId) => prisma.sheqTrainingRequirement.create({ data: { companyId, employeeId, driverId: null, trainingName, trainerName: req.body.trainerName || null, trainerUserIds, evidenceKey: req.body.evidenceKey || null, required: req.body.required !== false, completedAt: dt(req.body.completedAt), expiryDate: dt(req.body.expiryDate), sessionAt: dt(req.body.sessionAt), sessionLocation: req.body.sessionLocation || null, status: req.body.status || 'PENDING', createdById: req.user.id } })),
-    ...driverIds.map((driverId) => prisma.sheqTrainingRequirement.create({ data: { companyId, employeeId: null, driverId, trainingName, trainerName: req.body.trainerName || null, trainerUserIds, evidenceKey: req.body.evidenceKey || null, required: req.body.required !== false, completedAt: dt(req.body.completedAt), expiryDate: dt(req.body.expiryDate), sessionAt: dt(req.body.sessionAt), sessionLocation: req.body.sessionLocation || null, status: req.body.status || 'PENDING', createdById: req.user.id } })),
+    ...employeeIds.map((employeeId) => prisma.sheqTrainingRequirement.create({ data: { companyId, employeeId, driverId: null, trainingName, trainerName: req.body.trainerName || null, trainerUserIds, evidenceKey: req.body.evidenceKey || null, required: req.body.required !== false, completedAt: dt(req.body.completedAt), expiryDate: dt(req.body.expiryDate), sessionAt: dt(req.body.sessionAt), dueAt: dt(req.body.dueAt) || dt(req.body.sessionAt), sessionLocation: req.body.sessionLocation || null, status: req.body.status || 'PENDING', createdById: req.user.id } })),
+    ...driverIds.map((driverId) => prisma.sheqTrainingRequirement.create({ data: { companyId, employeeId: null, driverId, trainingName, trainerName: req.body.trainerName || null, trainerUserIds, evidenceKey: req.body.evidenceKey || null, required: req.body.required !== false, completedAt: dt(req.body.completedAt), expiryDate: dt(req.body.expiryDate), sessionAt: dt(req.body.sessionAt), dueAt: dt(req.body.dueAt) || dt(req.body.sessionAt), sessionLocation: req.body.sessionLocation || null, status: req.body.status || 'PENDING', createdById: req.user.id } })),
   ]);
   await logActivity({ userId: req.user.id, action: 'SHEQ_TRAINING_BULK_ASSIGN', entity: 'SheqTrainingRequirement', entityId: rows[0]?.id, metadata: { trainingName, count: rows.length }, ipAddress: req.ip });
-  const session = { sessionAt: dt(req.body.sessionAt), sessionLocation: req.body.sessionLocation || null };
+  const session = { sessionAt: dt(req.body.sessionAt), dueAt: dt(req.body.dueAt) || dt(req.body.sessionAt), sessionLocation: req.body.sessionLocation || null };
   await notifyTrainingAssignees({ companyId, employeeIds, driverIds, trainingName, actorName: req.user.firstName || 'SHEQ team', ...session });
   await notifyTrainingTrainers({ trainerUserIds, trainingName, ...session });
   res.status(201).json({ success: true, data: rows });
@@ -278,20 +271,22 @@ export const createTrainingAssignments = asyncHandler(async (req, res) => {
 // " on Tue 22 Oct, 09:00 at Main yard" when a session is scheduled.
 const sessionText = (sessionAt, sessionLocation) => (sessionAt ? ` on ${eventWhen(sessionAt)}${sessionLocation ? ` at ${sessionLocation}` : ''}` : '');
 
-async function notifyTrainingAssignees({ companyId, employeeIds, driverIds, trainingName, actorName, sessionAt = null, sessionLocation = null }) {
+async function notifyTrainingAssignees({ companyId, employeeIds, driverIds, trainingName, actorName, sessionAt = null, dueAt = null, sessionLocation = null }) {
   const driverRows = driverIds.length ? await prisma.driverProfile.findMany({ where: { id: { in: driverIds }, companyId }, select: { employeeId: true } }) : [];
   const targetEmployeeIds = [...new Set([...employeeIds, ...driverRows.map((d) => d.employeeId).filter(Boolean)])];
   const employees = targetEmployeeIds.length ? await prisma.employee.findMany({ where: { id: { in: targetEmployeeIds }, companyId }, select: { userId: true } }) : [];
   const title = 'New SHEQ training assigned';
-  const message = `${trainingName} has been assigned to you by ${actorName}${sessionText(sessionAt, sessionLocation)}.${sessionAt ? ' You will get a reminder the day before.' : ''}`;
+  const deadline = dueAt ? ` Completion is due by ${eventWhen(dueAt)}.` : '';
+  const message = `${trainingName} has been assigned to you by ${actorName}${sessionText(sessionAt, sessionLocation)}.${deadline}${sessionAt ? ' You will get a reminder the day before.' : ''}`;
   await Promise.all([...new Set(employees.map((e) => e.userId).filter(Boolean))].map((userId) =>
     notify({ userId, type: 'SHEQ', title, message, link: '/sheq/assurance' }).catch(() => null)));
 }
 
-async function notifyTrainingTrainers({ trainerUserIds, trainingName, sessionAt = null, sessionLocation = null }) {
+async function notifyTrainingTrainers({ trainerUserIds, trainingName, sessionAt = null, dueAt = null, sessionLocation = null }) {
+  const deadline = dueAt ? ` Completion is due by ${eventWhen(dueAt)}.` : '';
   await Promise.all(trainerUserIds.map((userId) => notify({
     userId, type: 'SHEQ', title: 'You have been selected as a training speaker',
-    message: `You have been selected to deliver ${trainingName}${sessionText(sessionAt, sessionLocation)}.`, link: '/sheq/assurance',
+    message: `You have been selected to deliver ${trainingName}${sessionText(sessionAt, sessionLocation)}.${deadline}`, link: '/sheq/assurance',
   }).catch(() => null)));
 }
 
@@ -304,6 +299,7 @@ export const updateTrainingRecord = asyncHandler(async (req, res) => {
   const data = {};
   for (const key of ['competencyLevel', 'evidenceKey', 'trainerName', 'sessionLocation']) if (key in req.body) data[key] = req.body[key] || null;
   if ('sessionAt' in req.body) data.sessionAt = dt(req.body.sessionAt);
+  if ('dueAt' in req.body) data.dueAt = dt(req.body.dueAt);
   if ('completedAt' in req.body) data.completedAt = dt(req.body.completedAt);
   if ('expiryDate' in req.body) data.expiryDate = dt(req.body.expiryDate);
   if ('score' in req.body) data.score = dec(req.body.score);
@@ -368,8 +364,8 @@ export const trainingMatrix = asyncHandler(async (req, res) => {
   const em = new Map(employees.map((e) => [e.id, { name: [e.firstName, e.middleName, e.lastName].filter(Boolean).join(' '), employeeNo: e.employeeNo }]));
   const dm = new Map(drivers.map((d) => [d.id, { name: d.externalName || em.get(d.employeeId)?.name || 'Driver' }]));
   const data = rows.map((r) => ({ ...r, personName: r.driverId ? dm.get(r.driverId)?.name : em.get(r.employeeId)?.name, employeeNo: r.employeeId ? em.get(r.employeeId)?.employeeNo : null,
-    currentStatus: r.status === 'PENDING' || !r.completedAt ? 'PENDING' : r.expiryDate && new Date(r.expiryDate) < now ? 'EXPIRED' : r.expiryDate && new Date(r.expiryDate) <= soon ? 'EXPIRING' : 'VALID' }));
-  res.json({ success: true, data, summary: { total: data.length, pending: data.filter((x) => x.currentStatus === 'PENDING').length, expired: data.filter((x) => x.currentStatus === 'EXPIRED').length, expiring: data.filter((x) => x.currentStatus === 'EXPIRING').length, valid: data.filter((x) => x.currentStatus === 'VALID').length } });
+    currentStatus: r.required && r.status === 'PENDING' && (r.dueAt || r.sessionAt) && new Date(r.dueAt || r.sessionAt) < now ? 'OVERDUE' : r.status === 'PENDING' || !r.completedAt ? 'PENDING' : r.expiryDate && new Date(r.expiryDate) < now ? 'EXPIRED' : r.expiryDate && new Date(r.expiryDate) <= soon ? 'EXPIRING' : 'VALID' }));
+  res.json({ success: true, data, summary: { total: data.length, pending: data.filter((x) => x.currentStatus === 'PENDING').length, overdue: data.filter((x) => x.currentStatus === 'OVERDUE').length, expired: data.filter((x) => x.currentStatus === 'EXPIRED').length, expiring: data.filter((x) => x.currentStatus === 'EXPIRING').length, valid: data.filter((x) => x.currentStatus === 'VALID').length } });
 });
 
 export const trainingPeople = asyncHandler(async (req, res) => {
@@ -404,7 +400,7 @@ export const createEmergencyEquipment = asyncHandler(async (req, res) => {
   await assertSiteDepartment(companyId, { siteId: req.body.siteId });
   await assertCompanyUser(req.body.responsibleUserId, companyId, 'Responsible user');
   const row = await prisma.sheqEmergencyEquipment.create({ data: {
-    equipmentNumber: String(req.body.equipmentNumber || `EMG-${Date.now().toString(36).toUpperCase()}`).toUpperCase(), companyId, type: req.body.type,
+    equipmentNumber: String(req.body.equipmentNumber || await nextSheqNumber('EMG')).toUpperCase(), companyId, type: req.body.type,
     description: req.body.description || null, siteId: req.body.siteId || null, location: req.body.location || null, serialNumber: req.body.serialNumber || null,
     status: req.body.status || 'SERVICEABLE', lastInspectedAt: dt(req.body.lastInspectedAt), nextInspectionAt: dt(req.body.nextInspectionAt), expiryDate: dt(req.body.expiryDate),
     responsibleUserId: req.body.responsibleUserId || null, createdById: req.user.id,
@@ -428,28 +424,35 @@ export const inspectEmergencyEquipment = asyncHandler(async (req, res) => {
 export const managementSummary = asyncHandler(async (req, res) => {
   const scope = await readScope(req.user);
   const now = new Date(); const monthStart = new Date(now.getFullYear(), now.getMonth(), 1);
-  const [envOpen, envMonth, qualityOpen, qualityMonth, ppeLow, trainingExpired, trainingExpiring, emergencyDue, capaOpen, capaOverdue, incidentsMonth, lostTimeMonth] = await Promise.all([
+  const [envOpen, envMonth, qualityOpen, qualityMonth, ppeLow, trainingExpired, trainingOverdue, trainingExpiring, emergencyDue, capaOpen, capaOverdue, incidentsMonth, lostTimeMonth] = await Promise.all([
     prisma.sheqEnvironmentalEvent.count({ where: { ...scope, status: { in: OPEN_ENV } } }).catch(() => 0),
     prisma.sheqEnvironmentalEvent.count({ where: { ...scope, createdAt: { gte: monthStart } } }).catch(() => 0),
     prisma.sheqQualityNcr.count({ where: { ...scope, status: { in: OPEN_QUALITY } } }).catch(() => 0),
     prisma.sheqQualityNcr.count({ where: { ...scope, createdAt: { gte: monthStart } } }).catch(() => 0),
     prisma.sheqPpeStockItem.findMany({ where: { ...scope, isActive: true }, select: { quantityOnHand: true, reorderLevel: true } }).then((x) => x.filter((r) => r.quantityOnHand <= r.reorderLevel).length).catch(() => 0),
-    prisma.sheqTrainingRequirement.count({ where: { ...scope, expiryDate: { lt: now } } }).catch(() => 0),
-    prisma.sheqTrainingRequirement.count({ where: { ...scope, expiryDate: { gte: now, lte: new Date(Date.now() + 45 * 864e5) } } }).catch(() => 0),
+    prisma.sheqTrainingRequirement.count({ where: { ...scope, required: true, status: 'COMPLETED', expiryDate: { lt: now } } }).catch(() => 0),
+    prisma.sheqTrainingRequirement.count({ where: { ...scope, required: true, status: 'PENDING', OR: [{ dueAt: { lt: now } }, { dueAt: null, sessionAt: { lt: now } }] } }).catch(() => 0),
+    prisma.sheqTrainingRequirement.count({ where: { ...scope, required: true, status: 'COMPLETED', expiryDate: { gte: now, lte: new Date(Date.now() + 45 * 864e5) } } }).catch(() => 0),
     prisma.sheqEmergencyEquipment.count({ where: { ...scope, OR: [{ nextInspectionAt: { lt: now } }, { expiryDate: { lt: now } }, { status: { in: ['DEFECTIVE','OUT_OF_SERVICE','EXPIRED'] } }] } }).catch(() => 0),
     prisma.correctiveAction.count({ where: { ...scope, status: { in: OPEN_CAPA } } }).catch(() => 0),
     prisma.correctiveAction.count({ where: { ...scope, status: { in: OPEN_CAPA }, dueDate: { lt: now } } }).catch(() => 0),
     prisma.serviceReport.count({ where: { ...scope, createdAt: { gte: monthStart }, OR: [{ serviceArea: { in: ['SAFETY','HEALTH','ENVIRONMENT','QUALITY','SECURITY'] } }, { sheqLinked: true }] } }).catch(() => 0),
     prisma.serviceReport.count({ where: { ...scope, createdAt: { gte: monthStart }, lostTimeCase: true } }).catch(() => 0),
   ]);
-  res.json({ success: true, data: { generatedAt: now, month: monthStart, envOpen, envMonth, qualityOpen, qualityMonth, ppeLow, trainingExpired, trainingExpiring, emergencyDue, capaOpen, capaOverdue, incidentsMonth, lostTimeMonth } });
+  res.json({ success: true, data: { generatedAt: now, month: monthStart, envOpen, envMonth, qualityOpen, qualityMonth, ppeLow, trainingExpired, trainingOverdue, trainingExpiring, emergencyDue, capaOpen, capaOverdue, incidentsMonth, lostTimeMonth } });
 });
 
 export async function runSheqRemindersForUser(user) {
   const scope = await readScope(user); const now = new Date(); const soon = new Date(Date.now() + 7 * 864e5);
   const [actions, training, equipment, permits, coaching, meetingActions, contractors, poorDrills] = await Promise.all([
     prisma.correctiveAction.findMany({ where: { ...scope, status: { in: OPEN_CAPA }, dueDate: { lte: soon } }, take: 300 }),
-    prisma.sheqTrainingRequirement.findMany({ where: { ...scope, expiryDate: { lte: soon } }, take: 300 }),
+    prisma.sheqTrainingRequirement.findMany({
+      where: { ...scope, required: true, OR: [
+        { status: 'PENDING', OR: [{ dueAt: { lt: now } }, { dueAt: null, sessionAt: { lt: now } }] },
+        { status: 'PENDING', OR: [{ dueAt: { gte: now, lte: soon } }, { dueAt: null, sessionAt: { gte: now, lte: soon } }] },
+        { status: 'COMPLETED', expiryDate: { lte: soon } },
+      ] }, take: 1000,
+    }),
     prisma.sheqEmergencyEquipment.findMany({ where: { ...scope, nextInspectionAt: { lte: soon } }, take: 300 }),
     prisma.sheqPermitToWork.findMany({ where: { ...scope, status: { in: ['REQUESTED','SHEQ_REVIEW','APPROVED','ACTIVE','SUSPENDED'] }, validTo: { lte: soon } }, take: 300 }).catch(() => []),
     prisma.sheqDriverCoaching.findMany({ where: { ...scope, status: { in: ['ASSIGNED','ACKNOWLEDGED','IN_PROGRESS','AWAITING_VERIFICATION','ESCALATED'] }, dueDate: { lte: soon } }, take: 300 }).catch(() => []),
@@ -458,13 +461,47 @@ export async function runSheqRemindersForUser(user) {
     prisma.sheqDrillEvaluation.findMany({ where: { ...scope, rating: { in: ['POOR','CRITICAL'] }, approvedAt: null }, take: 100 }).catch(() => []),
   ]);
   let sent = 0;
+  const trainingEmployeeIds = [...new Set(training.map((row) => row.employeeId).filter(Boolean))];
+  const trainingDrivers = training.some((row) => row.driverId)
+    ? await prisma.driverProfile.findMany({ where: { id: { in: training.map((row) => row.driverId).filter(Boolean) } }, select: { id: true, employeeId: true } }).catch(() => [])
+    : [];
+  const linkedEmployeeIds = [...new Set([...trainingEmployeeIds, ...trainingDrivers.map((row) => row.employeeId).filter(Boolean)])];
+  const trainingEmployees = linkedEmployeeIds.length
+    ? await prisma.employee.findMany({ where: { id: { in: linkedEmployeeIds } }, select: { id: true, userId: true } }).catch(() => [])
+    : [];
+  const employeeUsers = new Map(trainingEmployees.map((row) => [row.id, row.userId]));
+  const driverEmployees = new Map(trainingDrivers.map((row) => [row.id, row.employeeId]));
+  const trainingCompanies = [...new Set(training.map((row) => row.companyId))];
+  const trainingManagers = trainingCompanies.length ? await prisma.user.findMany({
+    where: { isActive: true, role: { in: ['SHEQ_MANAGER', 'SHEQ_OFFICER', 'GENERAL_MANAGER', 'GCEO', 'SUPER_ADMIN'] }, OR: [{ companyId: { in: trainingCompanies } }, { allCompanies: true }] },
+    select: { id: true, companyId: true, allCompanies: true, role: true },
+  }).catch(() => []) : [];
+  for (const row of training) {
+    const dueAt = row.dueAt || row.sessionAt;
+    const overdue = row.status === 'PENDING' && dueAt && new Date(dueAt) < now;
+    const expired = row.status === 'COMPLETED' && row.expiryDate && new Date(row.expiryDate) < now;
+    const dueSoon = row.status === 'PENDING' && dueAt && new Date(dueAt) >= now;
+    const state = overdue ? 'overdue' : expired ? 'expired' : dueSoon ? 'due-soon' : 'expiring';
+    const deadline = overdue || dueSoon ? dueAt : row.expiryDate;
+    const personUserId = employeeUsers.get(row.employeeId || driverEmployees.get(row.driverId)) || null;
+    const leads = trainingManagers.filter((manager) => manager.allCompanies || manager.role === 'SUPER_ADMIN' || manager.companyId === row.companyId).map((manager) => manager.id);
+    const recipients = [...new Set([personUserId, ...(row.trainerUserIds || []), ...leads].filter(Boolean))];
+    const title = overdue ? `Required training overdue: ${row.trainingName}` : dueSoon ? `Required training due soon: ${row.trainingName}` : expired ? `Required certificate expired: ${row.trainingName}` : `Required certificate expiring: ${row.trainingName}`;
+    const message = overdue
+      ? `The required completion date was ${eventWhen(deadline)}. Record completion or arrange a new session.`
+      : dueSoon
+        ? `Required training is due ${eventWhen(deadline)}. Complete it or arrange a session before the deadline.`
+        : `${expired ? 'Expired' : 'Expires'} ${eventWhen(deadline)}. Arrange renewal and record the updated evidence.`;
+    await Promise.all(recipients.map((userId) => notify({ userId, type: 'SHEQ', title, message, link: '/sheq/assurance', severity: expired || overdue ? 'ACTION_REQUIRED' : 'INFO', groupKey: `sheq:training:${row.id}:${state}:${new Date(deadline).toISOString().slice(0, 10)}` }).catch(() => null)));
+    sent += recipients.length;
+  }
   for (const a of actions) if (a.responsibleUserId) { await notify({ userId: a.responsibleUserId, type: 'SHEQ', title: `CAPA ${a.actionNumber} ${a.dueDate < now ? 'overdue' : 'due soon'}`, message: a.description.slice(0, 180), link: '/sheq/actions', groupKey: `sheq:capa:${a.id}` }).catch(() => {}); sent++; }
   for (const c of coaching) if (c.coachId) { await notify({ userId: c.coachId, type: 'SHEQ', title: `Driver coaching ${c.coachingNumber} ${c.dueDate < now ? 'overdue' : 'due soon'}`, message: c.title, link: '/sheq/driver-coaching', groupKey: `sheq:coaching:${c.id}` }).catch(() => {}); sent++; }
   for (const a of meetingActions) if (a.responsibleUserId) { await notify({ userId: a.responsibleUserId, type: 'SHEQ', title: `Meeting action ${a.actionNumber} ${a.dueDate < now ? 'overdue' : 'due soon'}`, message: a.description.slice(0, 180), link: '/sheq/governance', groupKey: `sheq:meeting-action:${a.id}` }).catch(() => {}); sent++; }
   for (const p of permits) { const target=p.issuerId||p.sheqReviewerId||p.requestedById; if(target){await notify({ userId:target, type:'SHEQ', title:`Permit ${p.permitNumber} ${p.validTo < now ? 'expired/overdue' : 'expiring soon'}`, message:p.title, link:'/sheq/permits', groupKey:`sheq:permit:${p.id}` }).catch(()=>{});sent++;} }
   const managers = await prisma.user.findMany({ where: { isActive: true, role: { in: ['SHEQ_MANAGER','SHEQ_OFFICER','GENERAL_MANAGER','GCEO','SUPER_ADMIN'] } }, select: { id: true, companyId: true, allCompanies: true } }).catch(() => []);
-  const companyIds = new Set([...training.map((x) => x.companyId), ...equipment.map((x) => x.companyId), ...contractors.map((x)=>x.companyId), ...poorDrills.map((x)=>x.companyId)]);
-  const assuranceMsg = `${training.length} training, ${equipment.length} emergency equipment, ${contractors.length} contractor assurance and ${poorDrills.length} poor/critical drill items require attention.`;
+  const companyIds = new Set([...equipment.map((x) => x.companyId), ...contractors.map((x)=>x.companyId), ...poorDrills.map((x)=>x.companyId)]);
+  const assuranceMsg = `${equipment.length} emergency equipment, ${contractors.length} contractor assurance and ${poorDrills.length} poor/critical drill items require attention.`;
   for (const u of managers) if (u.allCompanies || u.role === 'SUPER_ADMIN' || companyIds.has(u.companyId)) { await notify({ userId: u.id, type: 'SHEQ', title: 'SHEQ control & assurance items due', message: assuranceMsg, link: '/sheq/governance', groupKey: `sheq:assurance:${u.allCompanies || u.role === 'SUPER_ADMIN' ? 'group' : u.companyId}` }).catch(() => {}); sent++; }
   return { remindersSent: sent, capaDue: actions.length, trainingDue: training.length, equipmentDue: equipment.length, permitsDue: permits.length, coachingDue: coaching.length, meetingActionsDue: meetingActions.length, contractorDue: contractors.length, poorDrills: poorDrills.length };
 }

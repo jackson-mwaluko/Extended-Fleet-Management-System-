@@ -5,6 +5,7 @@ import {
   FormControlLabel, MenuItem, TextField, Typography,
 } from '@mui/material';
 import TuneIcon from '@mui/icons-material/TuneOutlined';
+import SyncAltIcon from '@mui/icons-material/SyncAltOutlined';
 import PaletteIcon from '@mui/icons-material/PaletteOutlined';
 import TextFieldsIcon from '@mui/icons-material/TextFieldsOutlined';
 import LocalShippingIcon from '@mui/icons-material/LocalShippingOutlined';
@@ -94,6 +95,8 @@ export default function Settings() {
   const [moduleCompanyId, setModuleCompanyId] = useState('GLOBAL');
   const [moduleScopeLabel, setModuleScopeLabel] = useState('Group default');
   const [moduleFlags, setModuleFlags] = useState(() => Object.fromEntries(MODULE_KEYS.map((key) => [key, moduleVisibility?.[key] !== false])));
+  const [integrations, setIntegrations] = useState(null);
+  const [savingIntegration, setSavingIntegration] = useState(false);
 
   useEffect(() => {
     if (!isSuperAdmin) { setLoading(false); return; }
@@ -105,6 +108,7 @@ export default function Settings() {
       setMaxPerUser(String(data.assignment?.maxPerUser ?? 5));
       setAppBrandForm({ primary: data.appBrand?.primary || '', secondary: data.appBrand?.secondary || '' });
       setModuleFlags(Object.fromEntries(MODULE_KEYS.map((key) => [key, data.modules?.[key] !== false])));
+      setIntegrations(data.integrations || null);
       setCompanies(companiesRes.data?.data || []);
     }).catch(() => {}).finally(() => setLoading(false));
   }, [isSuperAdmin]);
@@ -140,6 +144,21 @@ export default function Settings() {
     } catch (e) {
       toast.error(e.response?.data?.message || 'Could not update module visibility.');
     } finally { setSavingModules(false); }
+  };
+
+  const setHrIntegration = async (enabled) => {
+    const previous = integrations;
+    // Reflect the switch straight away, then put it back if the server refuses.
+    setIntegrations((v) => ({ ...v, hrPayroll: { ...v?.hrPayroll, enabled } }));
+    setSavingIntegration(true);
+    try {
+      const { data } = await api.patch('/settings/integrations', { hrPayrollEnabled: enabled });
+      setIntegrations(data?.data || null);
+      toast.success(enabled ? 'HR/Payroll integration turned on.' : 'HR/Payroll integration turned off.');
+    } catch (e) {
+      setIntegrations(previous);
+      toast.error(e.response?.data?.message || 'Could not change the HR/Payroll integration.');
+    } finally { setSavingIntegration(false); }
   };
 
   const save = async () => {
@@ -268,6 +287,57 @@ export default function Settings() {
           )}
 
           {isSuperAdmin && <MaintenanceSettings />}
+
+          {isSuperAdmin && (
+            <SettingsSection
+              title="HR & Payroll integration"
+              subtitle="Driver exchange with the external HR/Payroll system."
+              icon={SyncAltIcon}
+              accent="secondary"
+            >
+              <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2} alignItems={{ sm: 'center' }} justifyContent="space-between">
+                <Box sx={{ minWidth: 0 }}>
+                  <Typography sx={{ fontWeight: 700, fontSize: 14.5 }}>
+                    Driver and payroll exchange
+                  </Typography>
+                  <Typography sx={{ fontSize: 13, color: 'text.secondary', maxWidth: 560 }}>
+                    When on, Fleet pushes driver records, truck and trailer assignments and payable days to HR,
+                    and drivers can see their payslips, leave and loans. When off, Fleet keeps working on its
+                    own and every outbound HR call is skipped.
+                  </Typography>
+                </Box>
+                <FormControlLabel
+                  sx={{ m: 0, flexShrink: 0 }}
+                  labelPlacement="start"
+                  label={
+                    <Typography sx={{ fontWeight: 700, fontSize: 13.5, mr: 1 }}>
+                      {integrations?.hrPayroll?.enabled ? 'On' : 'Off'}
+                    </Typography>
+                  }
+                  control={
+                    <Switch
+                      checked={Boolean(integrations?.hrPayroll?.enabled)}
+                      disabled={loading || savingIntegration || !integrations}
+                      onChange={(e) => setHrIntegration(e.target.checked)}
+                      inputProps={{ 'aria-label': 'Turn the HR and Payroll integration on or off' }}
+                    />
+                  }
+                />
+              </Stack>
+
+              {integrations?.hrPayroll?.enabled && !integrations?.hrPayroll?.configured && (
+                <Alert severity="warning" sx={{ mt: 2, borderRadius: 2.5 }}>
+                  The switch is on, but this server has no <b>FLEET_HR_API_URL</b> or <b>FLEET_HR_SERVICE_KEY</b>,
+                  so calls to HR will still fail. Set both environment variables and restart the backend.
+                </Alert>
+              )}
+              {integrations && !integrations.hrPayroll?.enabled && (
+                <Alert severity="info" sx={{ mt: 2, borderRadius: 2.5 }}>
+                  Fleet is running standalone. Driver records stay in Fleet, and the driver app shows pay, leave and loans as not linked.
+                </Alert>
+              )}
+            </SettingsSection>
+          )}
 
           <Grid container spacing={2.5}>
             {isSuperAdmin && (

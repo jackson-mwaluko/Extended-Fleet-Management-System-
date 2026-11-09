@@ -190,6 +190,11 @@ export default function DriverWorkspace() {
   const [offloadingOpen, setOffloadingOpen] = useState(false);
   const [offloadedTonnes, setOffloadedTonnes] = useState('');
   const [stageBusy, setStageBusy] = useState(false);
+  const [selfPayroll, setSelfPayroll] = useState(null);
+  const [truckHistory, setTruckHistory] = useState([]);
+  const [selfDialog, setSelfDialog] = useState('');
+  const [selfForm, setSelfForm] = useState({ leaveTypeId: '', startDate: '', endDate: '', amount: '', numberOfInstallments: 1, loanTypeId: '', guarantorName: '', guarantorPhone: '', reason: '' });
+  const [selfBusy, setSelfBusy] = useState(false);
 
   const submitDelay = async () => {
     if (!trip) return;
@@ -205,19 +210,49 @@ export default function DriverWorkspace() {
   const load = useCallback(async () => {
     setLoading(true); setError('');
     try {
-      const [myTruck, legacy, stock, inspection] = await Promise.all([
+      const [myTruck, legacy, stock, inspection, payroll, history] = await Promise.all([
         api.get('/fleet/me/my-truck'),
         api.get('/fleet/me/driver-workspace').catch(() => ({ data: { data: {} } })),
         api.get('/fleet/workshop/catalog', { params: { available: 1 } }).catch(() => ({ data: { data: [] } })),
         api.get('/fleet/me/post-trip-inspection', { _silent: true }).catch(() => ({ data: { data: null } })),
+        api.get('/self/payroll', { _silent: true }).catch(() => ({ data: { data: null } })),
+        api.get('/self/truck-history', { _silent: true }).catch(() => ({ data: { data: [] } })),
       ]);
       setRich(myTruck.data.data); setWorkspace(legacy.data?.data || {}); setCatalog(stock.data?.data || []); setPendingInspection(inspection.data?.data || null);
+      setSelfPayroll(payroll.data?.data || null);
+      setTruckHistory(history.data?.data || []);
     } catch (e) { setError(e.response?.data?.message || L('Could not load My Truck')); }
     finally { setLoading(false); }
   }, [lang]);
+
+  const submitSelfRequest = async () => {
+    setSelfBusy(true);
+    const endpoints = { leave: '/self/leave-requests', advance: '/self/advances', loan: '/self/loans' };
+    const payload = selfDialog === 'leave'
+      ? { leaveTypeId: selfForm.leaveTypeId, startDate: selfForm.startDate, endDate: selfForm.endDate, reason: selfForm.reason }
+      : selfDialog === 'advance'
+        ? { amount: Number(selfForm.amount), numberOfInstallments: Number(selfForm.numberOfInstallments), reason: selfForm.reason }
+        : { loanTypeId: selfForm.loanTypeId, amount: Number(selfForm.amount), numberOfInstallments: Number(selfForm.numberOfInstallments), guarantorName: selfForm.guarantorName, guarantorPhone: selfForm.guarantorPhone, reason: selfForm.reason };
+    try {
+      await api.post(endpoints[selfDialog], payload, { _silent: true });
+      toast.success(L('Request submitted'));
+      setSelfDialog(''); setSelfForm({ leaveTypeId: '', startDate: '', endDate: '', amount: '', numberOfInstallments: 1, loanTypeId: '', guarantorName: '', guarantorPhone: '', reason: '' });
+      const result = await api.get('/self/payroll', { _silent: true }); setSelfPayroll(result.data?.data || null);
+    } catch (e) { toast.error(e.response?.data?.message || L('Could not submit request')); }
+    finally { setSelfBusy(false); }
+  };
+  const downloadPayslip = async (id) => {
+    try {
+      const result = await api.get(`/self/payslips/${id}/download`, { responseType: 'blob', _silent: true });
+      const url = URL.createObjectURL(new Blob([result.data], { type: 'application/pdf' }));
+      const link = document.createElement('a'); link.href = url; link.download = 'payslip.pdf'; link.click(); URL.revokeObjectURL(url);
+    } catch (e) { toast.error(e.response?.data?.message || L('Could not download payslip')); }
+  };
   useEffect(() => { load(); }, [load]);
 
   const selectedItem = useMemo(() => catalog.find((x) => x.id === requestForm.itemId), [catalog, requestForm.itemId]);
+  // HR system is the source of truth for driver identity; fleet is source of truth for truck data.
+  const hrEmployee = selfPayroll?.employee || null;
   const employee = workspace?.employee || null;
   const driver = rich?.driver || workspace?.driver || null;
   const vehicle = rich?.vehicle || workspace?.vehicle || null;
@@ -364,6 +399,11 @@ export default function DriverWorkspace() {
               <Typography variant="caption" sx={{ opacity: .8 }}>{L('My Truck')}</Typography>
             </Stack>
             <Typography variant="caption" sx={{ opacity: .85, display: 'block' }}>{[vehicle.make, vehicle.model].filter(Boolean).join(' ') || L('Fleet vehicle')} · {L('Trailer')} {rich?.trailer?.registrationNumber || L('not hooked')}</Typography>
+            {(hrEmployee?.name || driver?.displayName) && (
+              <Typography variant="caption" sx={{ opacity: .75, display: 'block', mt: .3 }}>
+                {hrEmployee?.name || driver?.displayName}{hrEmployee?.employee_code ? ` · ${hrEmployee.employee_code}` : ''}
+              </Typography>
+            )}
           </Box>
           <Stack spacing={1} alignItems={{ xs: 'flex-start', md: 'flex-end' }}>
             <Stack direction="row" spacing={.7} flexWrap="wrap" useFlexGap alignItems="center">
@@ -380,6 +420,25 @@ export default function DriverWorkspace() {
         </Stack>
       </Box>
     </Card>
+
+    {/* Driver self-service is part of the dashboard, backed by Fleet's authenticated payroll API. */}
+    <SectionCard icon={<PaidIcon />} title={L('Pay, leave and requests')} sx={{ mb: 1.5 }}>
+      {!selfPayroll ? <Alert severity="info" sx={denseAlertSx}>{L('Payroll and leave details are not linked to this driver profile yet.')}</Alert> : <>
+        <Grid container spacing={1}>
+          <Grid item xs={6} md={3}><InfoTile label={L('Current basic salary')} value={selfPayroll.salary ? money(selfPayroll.salary.basicSalary, selfPayroll.salary.currency) : L('Not available')} icon={<PaidIcon />} /></Grid>
+          <Grid item xs={6} md={3}><InfoTile label={L('Latest net pay')} value={selfPayroll.payrollHistory?.[0] ? money(selfPayroll.payrollHistory[0].netPay, selfPayroll.payrollHistory[0].currency) : L('No paid payslip')} icon={<PrintIcon />} /></Grid>
+          <Grid item xs={6} md={3}><InfoTile label={L('Loan balance')} value={money((selfPayroll.loans || []).filter((x) => !['SETTLED', 'REJECTED', 'CANCELLED'].includes(x.status)).reduce((s, x) => s + Number(x.outstanding || 0), 0))} icon={<PaidIcon />} /></Grid>
+          <Grid item xs={6} md={3}><InfoTile label={L('Leave balances')} value={(selfPayroll.leaveBalances || []).map((b) => `${b.leaveType?.name || ''}: ${n(b.available, 1)}`).join(' · ') || L('No balances on file')} icon={<CalendarMonthIcon />} /></Grid>
+        </Grid>
+        <Stack direction="row" flexWrap="wrap" useFlexGap spacing={1} sx={{ mt: 1.3 }}>
+          <Button size="small" variant="contained" disableElevation sx={btnSx} onClick={() => setSelfDialog('leave')}>{L('Request leave')}</Button>
+          <Button size="small" variant="outlined" sx={btnSx} onClick={() => setSelfDialog('advance')}>{L('Request salary advance')}</Button>
+          <Button size="small" variant="outlined" sx={btnSx} onClick={() => setSelfDialog('loan')}>{L('Apply for loan')}</Button>
+          {selfPayroll.payrollHistory?.[0] && <Button size="small" startIcon={<PrintIcon />} sx={btnSx} onClick={() => downloadPayslip(selfPayroll.payrollHistory[0].id)}>{L('Download latest payslip')}</Button>}
+        </Stack>
+        {!!selfPayroll.leaveRequests?.length && <Typography variant="caption" color="text.secondary" display="block" sx={{ mt: 1 }}>{L('Latest leave request')}: {selfPayroll.leaveRequests[0].leaveType?.name} · {new Date(selfPayroll.leaveRequests[0].startDate).toLocaleDateString()} – {new Date(selfPayroll.leaveRequests[0].endDate).toLocaleDateString()} · {selfPayroll.leaveRequests[0].status}</Typography>}
+      </>}
+    </SectionCard>
 
     {rich?.readiness && <Alert severity={rich.readiness.eligible ? (rich.readiness.status === 'READY' ? 'success' : 'warning') : 'error'} sx={{ mb: 1, ...denseAlertSx }} action={<Button color="inherit" size="small" onClick={() => navigate(`/fleet/vehicles/${vehicle.id}/360`)} sx={{ ...btnSx, fontSize: 11.5 }}>{L('Truck 360')}</Button>}><strong>{L('Operational readiness')}: {readinessMeta(rich.readiness, lang).label} ({rich.readiness.score}/100).</strong> {rich.readiness.blockers?.[0]?.reason || rich.readiness.warnings?.[0]?.reason || L('Truck, driver, trailer and connected controls are clear.')}</Alert>}
     {(workspace?.sheqHolds || []).filter((h) => h.heldVehicleId).slice(0, 1).map((h) => (
@@ -706,24 +765,76 @@ export default function DriverWorkspace() {
 
         {tab === 5 && (!rich?.odometerHistory?.length ? <EmptyState title={L('No dashboard mileage history')} subtitle={L('Every odometer update will appear here with its source and time.')} /> : <Stack spacing={1}>{rich.odometerHistory.map((o) => <Stack key={o.id} direction="row" justifyContent="space-between" sx={{ p: 1.2, borderBottom: '1px solid', borderColor: (t) => alpha(t.palette.divider, 0.6) }}><Box><Typography fontWeight={850}>{n(o.odometer, 1)} km</Typography><Typography variant="caption" color="text.secondary">{C(o.source)}{o.note ? ` · ${o.note}` : ''}</Typography></Box><Typography variant="caption" color="text.secondary">{dt(o.createdAt, lang)}</Typography></Stack>)}</Stack>)}
 
-        {tab === 6 && <Box>
-          <Stack direction="row" spacing={1} alignItems="center"><PersonIcon color="primary" fontSize="small" /><Typography variant="subtitle2" fontWeight={900} letterSpacing="-0.01em">{L('Driver profile')}</Typography></Stack>
-          <Stack direction="row" spacing={1.5} mt={1.5} alignItems="center">
-            <Avatar src={driver?.profilePhotoUrl || undefined} sx={{ width: 64, height: 64 }}><PersonIcon /></Avatar>
-            <Box><Typography variant="h6" fontWeight={900}>{driver?.displayName || employee?.firstName || L('Driver')}</Typography><Typography variant="body2" color="text.secondary">{driver?.phone || employee?.personalPhone || L('Phone not provided')}</Typography></Box>
-          </Stack>
-          <Grid container spacing={1.5} sx={{ mt: .5, maxWidth: 520 }}>
-            <Grid item xs={6}><Info label={L('Licence')} value={driver?.licenceNumber} /></Grid>
-            <Grid item xs={6}><Info label={L('Class')} value={driver?.licenceClass} /></Grid>
-            <Grid item xs={12}><Info label={L('Passport')} value={driver?.passportNumber || L('Not provided')} /></Grid>
-            <Grid item xs={12}><Info label={L('Coordinator')} value={coordinator ? `${coordinator.firstName} ${coordinator.lastName}` : L('Not assigned')} /></Grid>
-          </Grid>
-          <Stack direction="row" spacing={1} mt={2} flexWrap="wrap" useFlexGap>
-            <Button size="small" variant="contained" disableElevation startIcon={<BadgeIcon />} onClick={editProfile} sx={{ borderRadius: 3, textTransform: 'none', fontWeight: 800 }}>{L('Update my details')}</Button>
-            {coordinator && <Button size="small" variant="outlined" startIcon={<SupportAgentIcon />} onClick={() => navigate('/chat?with=coordinator')} sx={btnSx}>{L('Message coordinator')}</Button>}
-            <Button size="small" startIcon={<PasswordIcon />} onClick={() => navigate('/profile')} sx={btnSx}>{L('Change password')}</Button>
-          </Stack>
-        </Box>}
+        {tab === 6 && <Stack spacing={2.5}>
+          {/* HR identity — source: HR/Payroll system */}
+          <Box>
+            <Stack direction="row" spacing={1} alignItems="center" mb={1.2}><BadgeIcon color="primary" fontSize="small" /><Typography variant="subtitle2" fontWeight={900} letterSpacing="-0.01em">{L('HR / Payroll identity')}</Typography><Chip size="small" label="HR system" sx={{ ...chipSx('primary'), fontSize: 10 }} /></Stack>
+            <Stack direction="row" spacing={1.5} alignItems="center" mb={1.2}>
+              <Avatar src={driver?.profilePhotoUrl || undefined} sx={{ width: 56, height: 56 }}><PersonIcon /></Avatar>
+              <Box>
+                <Typography variant="h6" fontWeight={900}>{hrEmployee?.name || driver?.displayName || employee?.firstName || L('Driver')}</Typography>
+                <Typography variant="body2" color="text.secondary">{hrEmployee?.job_title || driver?.jobTitle || L('Driver')}</Typography>
+              </Box>
+            </Stack>
+            <Grid container spacing={1.5} sx={{ maxWidth: 520 }}>
+              <Grid item xs={6}><Info label={L('Employee code')} value={hrEmployee?.employee_code || L('Not linked')} /></Grid>
+              <Grid item xs={6}><Info label={L('Coordinator')} value={coordinator ? `${coordinator.firstName} ${coordinator.lastName}` : L('Not assigned')} /></Grid>
+            </Grid>
+            {!hrEmployee && <Alert severity="info" sx={{ mt: 1.2, ...denseAlertSx }}>{L('HR record not linked yet. Contact HR to set your employee code.')}</Alert>}
+          </Box>
+
+          <Divider />
+
+          {/* Fleet operational profile — source: Fleet system */}
+          <Box>
+            <Stack direction="row" spacing={1} alignItems="center" mb={1.2}><LocalShippingIcon color="action" fontSize="small" /><Typography variant="subtitle2" fontWeight={900} letterSpacing="-0.01em">{L('Fleet profile')}</Typography><Chip size="small" label={L('Fleet system')} sx={{ ...chipSx('default'), fontSize: 10 }} /></Stack>
+            <Grid container spacing={1.5} sx={{ maxWidth: 520 }}>
+              <Grid item xs={6}><Info label={L('Licence')} value={driver?.licenceNumber} /></Grid>
+              <Grid item xs={6}><Info label={L('Class')} value={driver?.licenceClass} /></Grid>
+              <Grid item xs={12}><Info label={L('Passport')} value={driver?.passportNumber || L('Not provided')} /></Grid>
+              <Grid item xs={6}><Info label={L('Phone')} value={driver?.phone || employee?.personalPhone || L('Not provided')} /></Grid>
+              <Grid item xs={6}><Info label={L('Current truck')} value={vehicle?.registrationNumber || L('None assigned')} /></Grid>
+            </Grid>
+            <Stack direction="row" spacing={1} mt={1.8} flexWrap="wrap" useFlexGap>
+              <Button size="small" variant="contained" disableElevation startIcon={<BadgeIcon />} onClick={editProfile} sx={{ borderRadius: 3, textTransform: 'none', fontWeight: 800 }}>{L('Update my Fleet details')}</Button>
+              {coordinator && <Button size="small" variant="outlined" startIcon={<SupportAgentIcon />} onClick={() => navigate('/chat?with=coordinator')} sx={btnSx}>{L('Message coordinator')}</Button>}
+              <Button size="small" startIcon={<PasswordIcon />} onClick={() => navigate('/profile')} sx={btnSx}>{L('Change password')}</Button>
+            </Stack>
+          </Box>
+
+          <Divider />
+
+          {/* Truck assignment history — source: Fleet system */}
+          <Box>
+            <Stack direction="row" spacing={1} alignItems="center" mb={1.2}><HistoryIcon color="action" fontSize="small" /><Typography variant="subtitle2" fontWeight={900} letterSpacing="-0.01em">{L('Truck assignment history')}</Typography><Chip size="small" label={L('Fleet system')} sx={{ ...chipSx('default'), fontSize: 10 }} /></Stack>
+            {!truckHistory.length
+              ? <Alert severity="info" sx={denseAlertSx}>{L('No truck assignment history yet. When Fleet assigns you a truck it will appear here.')}</Alert>
+              : <Stack spacing={.9}>
+                  {truckHistory.map((a) => (
+                    <Stack key={a.id} direction={{ xs: 'column', sm: 'row' }} justifyContent="space-between" alignItems={{ sm: 'center' }} sx={{ ...softBox, gap: .5 }}>
+                      <Box>
+                        <Stack direction="row" spacing={.8} alignItems="center">
+                          <LocalShippingIcon sx={{ fontSize: 16, color: 'text.disabled' }} />
+                          <Typography fontWeight={850} variant="body2">{a.vehicle?.registrationNumber || '—'}</Typography>
+                          {a.isCurrent && <Chip size="small" label={L('Current')} sx={chipSx('success')} />}
+                        </Stack>
+                        <Typography variant="caption" color="text.secondary">
+                          {a.vehicle?.make ? `${a.vehicle.make} ${a.vehicle.model || ''}`.trim() : L('Fleet vehicle')}
+                          {a.assignedBy ? ` · ${L('Assigned by')} ${a.assignedBy}` : ''}
+                        </Typography>
+                      </Box>
+                      <Box sx={{ textAlign: { sm: 'right' } }}>
+                        <Typography variant="caption" fontWeight={800} display="block">
+                          {new Date(a.assignedAt).toLocaleDateString()} {a.unassignedAt ? `→ ${new Date(a.unassignedAt).toLocaleDateString()}` : `→ ${L('present')}`}
+                        </Typography>
+                        <Typography variant="caption" color="text.secondary">{a.days} {L('day(s)')}{a.reason ? ` · ${a.reason}` : ''}</Typography>
+                      </Box>
+                    </Stack>
+                  ))}
+                </Stack>
+            }
+          </Box>
+        </Stack>}
 
       </CardContent>
     </Card>
@@ -734,6 +845,27 @@ export default function DriverWorkspace() {
       L={L}
       onDone={async () => { setPendingInspection(null); await load(); }}
     />
+
+    <Dialog open={!!selfDialog} onClose={() => !selfBusy && setSelfDialog('')} maxWidth="sm" fullWidth PaperProps={{ sx: { borderRadius: 4, backgroundImage: 'none' } }}>
+      <DialogTitle sx={{ fontWeight: 900 }}>{selfDialog === 'leave' ? L('Request leave') : selfDialog === 'advance' ? L('Request salary advance') : L('Apply for loan')}</DialogTitle>
+      <DialogContent dividers><Stack spacing={2} sx={{ pt: .5 }}>
+        {selfDialog === 'leave' ? <>
+          <TextField select required fullWidth label={L('Leave type')} value={selfForm.leaveTypeId} onChange={(e) => setSelfForm((f) => ({ ...f, leaveTypeId: e.target.value }))}>
+            {(selfPayroll?.leaveTypes || []).map((x) => <MenuItem key={x.id} value={x.id}>{x.name}</MenuItem>)}
+          </TextField>
+          <TextField type="date" required InputLabelProps={{ shrink: true }} fullWidth label={L('Start date')} value={selfForm.startDate} onChange={(e) => setSelfForm((f) => ({ ...f, startDate: e.target.value }))} />
+          <TextField type="date" required InputLabelProps={{ shrink: true }} fullWidth label={L('End date')} value={selfForm.endDate} onChange={(e) => setSelfForm((f) => ({ ...f, endDate: e.target.value }))} />
+        </> : <>
+          {selfDialog === 'loan' && <TextField select required fullWidth label={L('Loan type')} value={selfForm.loanTypeId} onChange={(e) => setSelfForm((f) => ({ ...f, loanTypeId: e.target.value }))}>{(selfPayroll?.loanTypes || []).map((x) => <MenuItem key={x.id} value={x.id}>{x.name}{x.requiresGuarantor ? ` · ${L('Guarantor required')}` : ''}</MenuItem>)}</TextField>}
+          <TextField required type="number" inputProps={{ min: 1 }} fullWidth label={L('Amount')} value={selfForm.amount} onChange={(e) => setSelfForm((f) => ({ ...f, amount: e.target.value }))} />
+          <TextField select fullWidth label={L('Recovery periods')} value={selfForm.numberOfInstallments} onChange={(e) => setSelfForm((f) => ({ ...f, numberOfInstallments: e.target.value }))}>{Array.from({ length: selfDialog === 'loan' ? Math.min(Number(selfPayroll?.loanTypes?.find((x) => x.id === selfForm.loanTypeId)?.maxInstallments || 24), 48) : 24 }, (_, i) => i + 1).map((x) => <MenuItem key={x} value={x}>{x}</MenuItem>)}</TextField>
+          {selfDialog === 'loan' && selfPayroll?.loanTypes?.find((x) => x.id === selfForm.loanTypeId)?.requiresGuarantor && <><TextField required fullWidth label={L('Guarantor name')} value={selfForm.guarantorName} onChange={(e) => setSelfForm((f) => ({ ...f, guarantorName: e.target.value }))} /><TextField required fullWidth label={L('Guarantor phone')} value={selfForm.guarantorPhone} onChange={(e) => setSelfForm((f) => ({ ...f, guarantorPhone: e.target.value }))} /></>}
+        </>}
+        <TextField required multiline minRows={3} fullWidth label={L('Reason')} value={selfForm.reason} onChange={(e) => setSelfForm((f) => ({ ...f, reason: e.target.value }))} />
+        {selfDialog === 'leave' && selfPayroll?.leaveRequests?.length > 0 && <Alert severity="info" sx={{ borderRadius: 3 }}>{L('Recent request')}: {selfPayroll.leaveRequests[0].status}</Alert>}
+      </Stack></DialogContent>
+      <DialogActions sx={{ px: 3, py: 2 }}><Button onClick={() => setSelfDialog('')} disabled={selfBusy} sx={btnSx}>{L('Cancel')}</Button><Button variant="contained" disableElevation disabled={selfBusy || !selfForm.reason.trim() || (selfDialog === 'leave' && (!selfForm.leaveTypeId || !selfForm.startDate || !selfForm.endDate)) || (selfDialog !== 'leave' && (!selfForm.amount || (selfDialog === 'loan' && !selfForm.loanTypeId)))} onClick={submitSelfRequest} sx={btnSx}>{selfBusy ? L('Sending…') : L('Submit request')}</Button></DialogActions>
+    </Dialog>
 
     {/* Profile dialog */}
     <Dialog open={profileOpen} onClose={() => setProfileOpen(false)} maxWidth="sm" fullWidth PaperProps={{ sx: { borderRadius: 4, backgroundImage: 'none' } }}><DialogTitle sx={{ fontWeight: 900 }}>{L('Update my Fleet details')}</DialogTitle><DialogContent dividers><Stack spacing={2}><Alert severity="info" sx={{ borderRadius: 3 }}>{L("Your Fleet display name and contact are operational details. HR's legal employee name stays unchanged. When Fleet assigns a different driver to this truck, that driver's profile becomes visible automatically.")}</Alert><Stack direction="row" spacing={2} alignItems="center"><Avatar src={profile.profilePhotoUrl || undefined} sx={{ width: 72, height: 72 }}><PersonIcon /></Avatar><Button component="label" startIcon={<PhotoCameraIcon />} sx={btnSx}>{L('Change profile photo')}<input hidden type="file" accept="image/*" onChange={(e) => uploadDriverPhoto(e.target.files?.[0])} /></Button></Stack><Grid container spacing={2}><Grid item xs={12} sm={6}><TextField fullWidth label={L('Name shown in Fleet')} value={profile.operationalName || ''} onChange={(e) => setProfile((f) => ({ ...f, operationalName: e.target.value }))} /></Grid><Grid item xs={12} sm={6}><TextField fullWidth label={L('Phone number')} value={profile.operationalPhone || ''} onChange={(e) => setProfile((f) => ({ ...f, operationalPhone: e.target.value }))} /></Grid><Grid item xs={12} sm={6}><TextField fullWidth label={L('Licence number')} value={profile.licenceNumber || ''} onChange={(e) => setProfile((f) => ({ ...f, licenceNumber: e.target.value }))} /></Grid><Grid item xs={12} sm={6}><TextField fullWidth label={L('Licence class')} value={profile.licenceClass || ''} onChange={(e) => setProfile((f) => ({ ...f, licenceClass: e.target.value }))} /></Grid><Grid item xs={12} sm={6}><TextField type="date" InputLabelProps={{ shrink: true }} fullWidth label={L('Licence expiry')} value={profile.licenceExpiry || ''} onChange={(e) => setProfile((f) => ({ ...f, licenceExpiry: e.target.value }))} /></Grid><Grid item xs={12} sm={6}><TextField fullWidth label={L('Passport number')} value={profile.passportNumber || ''} onChange={(e) => setProfile((f) => ({ ...f, passportNumber: e.target.value }))} /></Grid><Grid item xs={12} sm={6}><TextField type="date" InputLabelProps={{ shrink: true }} fullWidth label={L('Passport expiry')} value={profile.passportExpiry || ''} onChange={(e) => setProfile((f) => ({ ...f, passportExpiry: e.target.value }))} /></Grid></Grid></Stack></DialogContent><DialogActions sx={{ px: 3, py: 2 }}><Button onClick={() => setProfileOpen(false)} sx={btnSx}>{L('Cancel')}</Button><Button variant="contained" disableElevation disabled={saving} onClick={saveProfile} sx={{ borderRadius: 3, textTransform: 'none', fontWeight: 800 }}>{saving ? L('Saving…') : L('Save my details')}</Button></DialogActions></Dialog>

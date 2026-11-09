@@ -12,8 +12,8 @@ const OPEN_REPORT = ['SUBMITTED','ACKNOWLEDGED','ASSIGNED','IN_PROGRESS','WAITIN
 const OPEN_CAPA = ['PROPOSED','APPROVED','ASSIGNED','IN_PROGRESS','AWAITING_EVIDENCE','PENDING_VERIFICATION','OVERDUE'];
 const OPEN_OBS = ['OPEN','ASSIGNED','ACTION_IN_PROGRESS','AWAITING_VERIFICATION'];
 const OPEN_COACH = ['ASSIGNED','ACKNOWLEDGED','IN_PROGRESS','AWAITING_VERIFICATION','ESCALATED'];
-const startOfMonth = (d = new Date()) => new Date(d.getFullYear(), d.getMonth(), 1);
-const endOfMonth = (d = new Date()) => new Date(d.getFullYear(), d.getMonth() + 1, 0, 23, 59, 59, 999);
+const startOfMonth = (d = new Date()) => new Date(Date.UTC(d.getFullYear(), d.getMonth(), 1));
+const endOfMonth = (d = new Date()) => new Date(Date.UTC(d.getFullYear(), d.getMonth() + 1, 0, 23, 59, 59, 999));
 const periodText = (req) => req.query.dateFrom || req.query.dateTo ? `${req.query.dateFrom || 'Beginning'} – ${req.query.dateTo || 'Present'}` : new Date().toLocaleString('en', { month: 'long', year: 'numeric' });
 
 async function context(req) {
@@ -25,12 +25,15 @@ async function context(req) {
 }
 
 async function boardData(companyId, req) {
-  let from = req.query.dateFrom ? new Date(req.query.dateFrom) : startOfMonth();
-  let to = req.query.dateTo ? new Date(req.query.dateTo) : endOfMonth();
-  if (Number.isNaN(from.getTime())) from = startOfMonth();
-  if (Number.isNaN(to.getTime())) to = endOfMonth();
-  to.setHours(23,59,59,999);
-  const period = { gte: from, lte: to };
+  const hasFrom = !!req.query.dateFrom;
+  const hasTo = !!req.query.dateTo;
+  let from = hasFrom ? new Date(req.query.dateFrom) : (hasTo ? null : startOfMonth());
+  let to = hasTo ? new Date(req.query.dateTo) : (hasFrom ? new Date() : endOfMonth());
+  if (from && Number.isNaN(from.getTime())) from = startOfMonth();
+  if (to && Number.isNaN(to.getTime())) to = endOfMonth();
+  to.setUTCHours(23,59,59,999);
+  if (from && from > to) throw ApiError.badRequest('dateFrom must be on or before dateTo');
+  const period = { ...(from ? { gte: from } : {}), lte: to };
   const now = new Date();
   const [
     cases, openCases, critical, injuries, lostTime, nearMiss, observations, positiveObs, unsafeOpen,
@@ -65,24 +68,24 @@ async function boardData(companyId, req) {
 
   const rows = [
     ['Lagging', 'SHEQ cases reported', cases, 'All incident / health / environment / quality / security cases in the period'],
-    ['Lagging', 'Open SHEQ cases', openCases, 'Current unresolved caseload'],
+    ['Lagging', 'Open SHEQ cases', openCases, 'Current unresolved caseload as of report generation; not limited to the report period'],
     ['Lagging', 'Critical cases', critical, 'Critical cases raised during the period'],
     ['Lagging', 'Injury cases', injuries, 'Cases marked with an injury'],
     ['Lagging', 'Lost-time cases', lostTime, 'Cases marked as lost-time'],
     ['Leading', 'Near misses', nearMiss, 'Early warning / learning opportunity'],
     ['Leading', 'Safety observations', observations, 'Safe acts, unsafe acts/conditions and positive practices recorded'],
     ['Leading', 'Positive observations', positiveObs, 'Safe acts and positive practices recognised'],
-    ['Leading', 'Unsafe observations open', unsafeOpen, 'Unsafe acts/conditions or near misses not yet verified closed'],
-    ['Control', 'Active permits to work', activePermits, 'Work currently controlled by PTW'],
-    ['Control', 'High / extreme JSA risks', highRiskJsa, 'JSA records retaining high or extreme effective risk'],
-    ['Control', 'Open driver coaching', coachingOpen, 'Fleet safety coaching still in progress'],
-    ['Control', 'Overdue driver coaching', coachingOverdue, 'Coaching past target date'],
-    ['Assurance', 'Open CAPA', capaOpen, 'Corrective and preventive actions requiring follow-up'],
-    ['Assurance', 'Overdue CAPA', capaOverdue, 'Actions past due date'],
+    ['Leading', 'Unsafe observations open', unsafeOpen, 'Current unverified unsafe acts/conditions or near misses; snapshot at report generation'],
+    ['Control', 'Active permits to work', activePermits, 'Current permits controlling active work; snapshot at report generation'],
+    ['Control', 'High / extreme JSA risks', highRiskJsa, 'Current JSA records retaining high or extreme effective risk'],
+    ['Control', 'Open driver coaching', coachingOpen, 'Current Fleet safety coaching caseload'],
+    ['Control', 'Overdue driver coaching', coachingOverdue, 'Current coaching actions past target date'],
+    ['Assurance', 'Open CAPA', capaOpen, 'Current corrective/preventive actions requiring follow-up'],
+    ['Assurance', 'Overdue CAPA', capaOverdue, 'Current actions past due date'],
     ['Assurance', 'Inspections completed', inspections, 'Completed SHEQ inspections in the period'],
     ['Assurance', 'Inspections with failures', failedInspections, 'Completed inspections with at least one failed item'],
-    ['Assurance', 'Contractor SHEQ attention', contractorAttention, 'Suspended/expired/rejected or high-risk contractors not fully approved'],
-    ['Governance', 'Overdue meeting actions', meetingActionsOverdue, 'Safety committee / management-review actions past due'],
+    ['Assurance', 'Contractor SHEQ attention', contractorAttention, 'Current suspended/expired/rejected or high-risk contractors not fully approved'],
+    ['Governance', 'Overdue meeting actions', meetingActionsOverdue, 'Current safety committee / management-review actions past due'],
     ['Preparedness', 'Emergency drills completed', drills, 'Emergency exercises conducted in the period'],
     ['Preparedness', 'Poor / critical drill evaluations', poorDrills, 'Drills requiring management follow-up'],
     ['Environment', 'Environmental events', environmental, 'Environmental events recorded in the period'],
@@ -126,7 +129,7 @@ export const word = asyncHandler(async (req, res) => {
 export const excel = asyncHandler(async (req, res) => {
   const ctx = await context(req); const data = await boardData(ctx.companyId, req);
   const rows = [...data.rows, ...data.trend.map((x) => ({ category: '6-Month Trend', metric: x.month, value: `Cases ${x.cases}; Observations ${x.observations}`, note: `Positive observations ${x.positive}` }))];
-  const wb = await buildListWorkbook({ title:'Monthly SHEQ Board / BRM Report', columns:[{header:'Category',key:'category',width:18},{header:'Metric',key:'metric',width:32},{header:'Value',key:'value',width:22},{header:'Management note',key:'note',width:52}], rows, companyName:ctx.company?.name, brand:ctx.brand, addressLines:ctx.addressLines, logoBuffer:ctx.logo });
+  const wb = await buildListWorkbook({ title:'Monthly SHEQ Board / BRM Report', subtitle:`Report period: ${periodText(req)}. Current-state metrics are snapshots at export time.`, columns:[{header:'Category',key:'category',width:18},{header:'Metric',key:'metric',width:32},{header:'Value',key:'value',width:22},{header:'Management note',key:'note',width:52}], rows, companyName:ctx.company?.name, brand:ctx.brand, addressLines:ctx.addressLines, logoBuffer:ctx.logo });
   await sendWorkbook(res, wb, 'SHEQ_Board_BRM_Report.xlsx');
 });
 

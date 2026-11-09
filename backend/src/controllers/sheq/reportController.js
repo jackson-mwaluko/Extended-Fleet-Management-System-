@@ -308,28 +308,60 @@ export const createReport = asyncHandler(async (req, res) => {
   const reportNumber = await nextReportNumber();
   const anon = !!b.isAnonymous;
 
-  const report = await prisma.serviceReport.create({ data: {
-    reportNumber, companyId, branchId: b.branchId || null, departmentId: b.departmentId || null,
-    serviceArea: b.serviceArea, categoryId: cat?.id || null, categoryCode: b.categoryCode || null,
-    categoryLabel: cat ? cat.labelEn : (b.categoryLabel || null), location: b.location || null,
-    reporterId: anon ? null : req.user.id, isAnonymous: anon,
-    responsibleArea: routing.responsibleArea, workshopPending: routing.workshopPending,
-    workshopReviewStatus: driverWorkshopReview ? 'SHEQ_REVIEW' : null,
-    severity, urgency: b.urgency || 'MEDIUM', status: 'SUBMITTED', description: b.description,
-    immediateAction: b.immediateAction || null,
-    anyoneInjured: b.anyoneInjured ?? null, firstAidGiven: b.firstAidGiven ?? null, propertyDamaged: b.propertyDamaged ?? null,
-    vehicleInvolved: b.vehicleInvolved ?? null, environmentAffected: b.environmentAffected ?? null, workStopped: b.workStopped ?? null,
-    emergencyResponse: b.emergencyResponse ?? null, policeRef: b.policeRef || null,
-    eventAt: b.eventAt ? new Date(b.eventAt) : null, thirdPartyInvolved: b.thirdPartyInvolved ?? null, thirdPartyDetails: b.thirdPartyDetails || null,
-    witnessDetails: b.witnessDetails || null, medicalTreatment: b.medicalTreatment ?? null, lostTimeCase: b.lostTimeCase ?? null, lostDays: b.lostDays !== '' && b.lostDays != null ? Math.max(0, Number(b.lostDays) || 0) : null,
-    fatalityCount: Math.max(0, Number(b.fatalityCount || 0)), regulatorNotified: b.regulatorNotified ?? null, regulatorReference: b.regulatorReference || null,
-    estimatedLoss: b.estimatedLoss !== '' && b.estimatedLoss != null && Number.isFinite(Number(b.estimatedLoss)) ? Number(b.estimatedLoss) : null, immediateRiskControlled: b.immediateRiskControlled ?? null,
-    sheqLinked, sheqLinkedAt: sheqLinked ? new Date() : null, sheqLinkReason: sheqLinked ? (SHEQ_AREAS_FOR_LINK.has(String(b.serviceArea || "").toUpperCase()) ? "Direct SHEQ report" : `Supporting area: ${supportingAreas.join(", ")}`) : null,
-    relatedAssetId: b.relatedAssetId || null, relatedEmployeeId: b.relatedEmployeeId || null, relatedDriverId: b.relatedDriverId || null,
-    relatedVehicleId: b.relatedVehicleId || null, relatedTripId: b.relatedTripId || null,
-    gpsLat: b.gpsLat ?? null, gpsLng: b.gpsLng ?? null, slaAckBy, slaResolveBy, createdById: req.user.id,
-  } });
-  await prisma.serviceReportStatusHistory.create({ data: { reportId: report.id, toStatus: 'SUBMITTED', byUserId: req.user.id } });
+  const report = await prisma.$transaction(async (tx) => {
+    const createdReport = await tx.serviceReport.create({ data: {
+      reportNumber, companyId, branchId: b.branchId || null, departmentId: b.departmentId || null,
+      serviceArea: b.serviceArea, categoryId: cat?.id || null, categoryCode: b.categoryCode || null,
+      categoryLabel: cat ? cat.labelEn : (b.categoryLabel || null), location: b.location || null,
+      reporterId: anon ? null : req.user.id, isAnonymous: anon,
+      responsibleArea: routing.responsibleArea, workshopPending: routing.workshopPending,
+      workshopReviewStatus: driverWorkshopReview ? 'SHEQ_REVIEW' : null,
+      severity, urgency: b.urgency || 'MEDIUM', status: 'SUBMITTED', description: b.description,
+      immediateAction: b.immediateAction || null,
+      anyoneInjured: b.anyoneInjured ?? null, firstAidGiven: b.firstAidGiven ?? null, propertyDamaged: b.propertyDamaged ?? null,
+      vehicleInvolved: b.vehicleInvolved ?? null, environmentAffected: b.environmentAffected ?? null, workStopped: b.workStopped ?? null,
+      emergencyResponse: b.emergencyResponse ?? null, policeRef: b.policeRef || null,
+      eventAt: b.eventAt ? new Date(b.eventAt) : null, thirdPartyInvolved: b.thirdPartyInvolved ?? null, thirdPartyDetails: b.thirdPartyDetails || null,
+      witnessDetails: b.witnessDetails || null, medicalTreatment: b.medicalTreatment ?? null, lostTimeCase: b.lostTimeCase ?? null, lostDays: b.lostDays !== '' && b.lostDays != null ? Math.max(0, Number(b.lostDays) || 0) : null,
+      fatalityCount: Math.max(0, Number(b.fatalityCount || 0)), regulatorNotified: b.regulatorNotified ?? null, regulatorReference: b.regulatorReference || null,
+      estimatedLoss: b.estimatedLoss !== '' && b.estimatedLoss != null && Number.isFinite(Number(b.estimatedLoss)) ? Number(b.estimatedLoss) : null, immediateRiskControlled: b.immediateRiskControlled ?? null,
+      sheqLinked, sheqLinkedAt: sheqLinked ? new Date() : null, sheqLinkReason: sheqLinked ? (SHEQ_AREAS_FOR_LINK.has(String(b.serviceArea || "").toUpperCase()) ? "Direct SHEQ report" : `Supporting area: ${supportingAreas.join(", ")}`) : null,
+      relatedAssetId: b.relatedAssetId || null, relatedEmployeeId: b.relatedEmployeeId || null, relatedDriverId: b.relatedDriverId || null,
+      relatedVehicleId: b.relatedVehicleId || null, relatedTripId: b.relatedTripId || null,
+      gpsLat: b.gpsLat ?? null, gpsLng: b.gpsLng ?? null, slaAckBy, slaResolveBy, createdById: req.user.id,
+    } });
+    await tx.serviceReportStatusHistory.create({ data: { reportId: createdReport.id, toStatus: 'SUBMITTED', byUserId: req.user.id } });
+
+    // Specialist records are part of the report's initial write. A failure to
+    // create one rolls back the report too, so no environment/quality report
+    // can be left without its corresponding structured register record.
+    if (createdReport.serviceArea === 'ENVIRONMENT' || supportingAreas.includes('ENVIRONMENT')) {
+      const code = String(createdReport.categoryCode || '').toUpperCase();
+      const type = code.includes('SPILL') ? 'SPILL' : code.includes('LEAK') ? 'LEAK' : code.includes('NOISE') ? 'NOISE' : code.includes('WASTE') ? 'WASTE_NONCONFORMITY' : 'OTHER';
+      await tx.sheqEnvironmentalEvent.create({ data: {
+        eventNumber: `ENV-${createdReport.reportNumber}`, companyId: createdReport.companyId, type, severity: createdReport.severity,
+        reportId: createdReport.id, relatedTripId: createdReport.relatedTripId, relatedVehicleId: createdReport.relatedVehicleId, relatedDriverId: createdReport.relatedDriverId,
+        location: createdReport.location, gpsLat: createdReport.gpsLat, gpsLng: createdReport.gpsLng, occurredAt: createdReport.eventAt || createdReport.createdAt,
+        immediateContainment: createdReport.immediateAction, environmentalImpact: createdReport.description, createdById: req.user.id,
+      } });
+    }
+    if (createdReport.serviceArea === 'QUALITY' || supportingAreas.includes('QUALITY')) {
+      const code = String(createdReport.categoryCode || '').toUpperCase();
+      const type = code.includes('CARGO') ? 'CARGO_DAMAGE' : code.includes('CUSTOMER') ? 'CUSTOMER_COMPLAINT' : code.includes('SERVICE') ? 'SERVICE_FAILURE' : 'NON_CONFORMITY';
+      await tx.sheqQualityNcr.create({ data: {
+        ncrNumber: `NCR-${createdReport.reportNumber}`, companyId: createdReport.companyId, type, severity: createdReport.severity, reportId: createdReport.id,
+        relatedTripId: createdReport.relatedTripId, relatedVehicleId: createdReport.relatedVehicleId, relatedDriverId: createdReport.relatedDriverId,
+        source: 'Unified Report an Issue', nonconformity: createdReport.description, immediateContainment: createdReport.immediateAction, createdById: req.user.id,
+      } });
+    }
+    if (Array.isArray(b.attachments) && b.attachments.length) {
+      await tx.serviceReportAttachment.createMany({ data: b.attachments.map((attachment) => ({
+        reportId: createdReport.id, fileKey: attachment.fileKey, fileName: attachment.fileName || null,
+        mimeType: attachment.mimeType || null, kind: attachment.kind || null, uploadedById: req.user.id,
+      })) });
+    }
+    return createdReport;
+  });
   // Accident, breakdown and serious cases put the truck (and crew) on a dispatch hold.
   await syncDispatchHold(report.id, req.user.id);
 
@@ -346,34 +378,6 @@ export const createReport = asyncHandler(async (req, res) => {
         createdById: req.user.id,
       },
     }).catch(() => {});
-  }
-
-  // V16 specialist registers are linked child records, not duplicate cases.
-  // The ServiceReport remains the authoritative incident/issue conversation;
-  // Environment and Quality add domain-specific control fields and reporting.
-  if (report.serviceArea === 'ENVIRONMENT' || supportingAreas.includes('ENVIRONMENT')) {
-    const code = String(report.categoryCode || '').toUpperCase();
-    const type = code.includes('SPILL') ? 'SPILL' : code.includes('LEAK') ? 'LEAK' : code.includes('NOISE') ? 'NOISE' : code.includes('WASTE') ? 'WASTE_NONCONFORMITY' : 'OTHER';
-    await prisma.sheqEnvironmentalEvent.create({ data: {
-      eventNumber: `ENV-${report.reportNumber}`, companyId: report.companyId, type, severity: report.severity,
-      reportId: report.id, relatedTripId: report.relatedTripId, relatedVehicleId: report.relatedVehicleId, relatedDriverId: report.relatedDriverId,
-      location: report.location, gpsLat: report.gpsLat, gpsLng: report.gpsLng, occurredAt: report.eventAt || report.createdAt,
-      immediateContainment: report.immediateAction, environmentalImpact: report.description, createdById: req.user.id,
-    } }).catch(() => {});
-  }
-  if (report.serviceArea === 'QUALITY' || supportingAreas.includes('QUALITY')) {
-    const code = String(report.categoryCode || '').toUpperCase();
-    const type = code.includes('CARGO') ? 'CARGO_DAMAGE' : code.includes('CUSTOMER') ? 'CUSTOMER_COMPLAINT' : code.includes('SERVICE') ? 'SERVICE_FAILURE' : 'NON_CONFORMITY';
-    await prisma.sheqQualityNcr.create({ data: {
-      ncrNumber: `NCR-${report.reportNumber}`, companyId: report.companyId, type, severity: report.severity, reportId: report.id,
-      relatedTripId: report.relatedTripId, relatedVehicleId: report.relatedVehicleId, relatedDriverId: report.relatedDriverId,
-      source: 'Unified Report an Issue', nonconformity: report.description, immediateContainment: report.immediateAction, createdById: req.user.id,
-    } }).catch(() => {});
-  }
-
-  // Attachments (already-uploaded file keys).
-  if (Array.isArray(b.attachments)) {
-    for (const a of b.attachments) await prisma.serviceReportAttachment.create({ data: { reportId: report.id, fileKey: a.fileKey, fileName: a.fileName || null, mimeType: a.mimeType || null, kind: a.kind || null, uploadedById: req.user.id } });
   }
 
   await logActivity({ userId: req.user.id, action: 'CREATE', entity: 'ServiceReport', entityId: report.id, metadata: { area: report.serviceArea, severity, anon }, ipAddress: req.ip });
@@ -469,7 +473,11 @@ export const assignReport = asyncHandler(async (req, res) => {
   }
   const nextAssigneeId = req.body.assignedToId || null;
   const assignmentChanged = (report.assignedToId || null) !== nextAssigneeId;
-  const updated = await prisma.serviceReport.update({ where: { id: report.id }, data: { assignedToId: nextAssigneeId, managerId: req.user.id, status: report.status === 'SUBMITTED' || report.status === 'ACKNOWLEDGED' ? 'ASSIGNED' : report.status } });
+  const updated = await prisma.serviceReport.update({ where: { id: report.id }, data: {
+    assignedToId: nextAssigneeId, managerId: req.user.id,
+    status: report.status === 'SUBMITTED' || report.status === 'ACKNOWLEDGED' ? 'ASSIGNED' : report.status,
+    ...(report.status === 'SUBMITTED' && !report.acknowledgedAt ? { acknowledgedAt: new Date() } : {}),
+  } });
   if (updated.status !== report.status) await prisma.serviceReportStatusHistory.create({ data: { reportId: report.id, fromStatus: report.status, toStatus: updated.status, byUserId: req.user.id, reason: 'Assigned' } });
   if (req.body.assignedToId) {
     const assignee = await prisma.user.findUnique({ where: { id: req.body.assignedToId }, select: { firstName: true, lastName: true, role: true } }).catch(() => null);
@@ -519,10 +527,16 @@ export const transitionReport = asyncHandler(async (req, res) => {
   if (['REJECTED', 'REOPENED', 'CANCELLED', 'WAITING_REPORTER'].includes(to) && !req.body.reason) throw ApiError.badRequest('A reason is required for this transition');
   const timeData = {};
   if (to === 'ACKNOWLEDGED') timeData.acknowledgedAt = new Date();
+  else if (report.status === 'SUBMITTED') timeData.acknowledgedAt = new Date();
   if (to === 'CONTAINED') timeData.containedAt = new Date();
   if (to === 'RESOLVED') timeData.resolvedAt = new Date();
   if (to === 'CLOSED') timeData.closedAt = new Date();
-  if (to === 'REOPENED') { timeData.closedAt = null; timeData.resolvedAt = null; }
+  if (to === 'REOPENED') {
+    timeData.closedAt = null; timeData.resolvedAt = null;
+    timeData.slaResolveBy = slaTargets(report.severity).slaResolveBy;
+    timeData.slaResolveEscalatedAt = null;
+    timeData.slaResolveRemindedAt = null;
+  }
   const updated = await prisma.serviceReport.update({ where: { id: report.id }, data: { status: to, ...timeData } });
   await prisma.serviceReportStatusHistory.create({ data: { reportId: report.id, fromStatus: report.status, toStatus: to, byUserId: req.user.id, reason: req.body.reason || null } });
   await syncDispatchHold(report.id, req.user.id);

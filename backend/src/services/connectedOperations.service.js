@@ -4,6 +4,7 @@ import { activeTemporaryAssignmentForVehicle, coordinatorEmployeeForUser } from 
 import { accessibleFleetCompanyIds, fleetPermissionsForUser } from '../utils/fleetAccess.js';
 import { accessibleCompanyIds, activeCompanyIds } from '../utils/companyScope.js';
 import { maintenanceRisk } from './fleet/maintenance.service.js';
+import { loadDriverTrainingContext, driverTrainingGaps } from './sheq/trainingEligibility.service.js';
 import { mapLimit, DASHBOARD_CONCURRENCY } from '../utils/concurrency.js';
 import { cached, TTL, DASHBOARD_CACHE } from '../utils/ttlCache.js';
 
@@ -101,6 +102,8 @@ export async function getOperationalReadiness({ companyId, vehicleId, trailerId 
     prisma.workshopJob.findMany({ where: { companyId, vehicleId, status: { notIn: CLOSED_JOB_STATUSES } }, orderBy: { createdAt: 'desc' }, take: 20 }).catch(() => []),
     prisma.serviceReport.findMany({ where: { companyId, relatedVehicleId: vehicleId, status: { notIn: CLOSED_REPORT_STATUSES }, serviceArea: { in: ['SAFETY', 'HEALTH', 'ENVIRONMENT', 'QUALITY'] } }, orderBy: { createdAt: 'desc' }, take: 20 }).catch(() => []),
   ]);
+  const trainingContext = snapshot?.trainingContext || (driver ? await loadDriverTrainingContext(companyId, [driver.id]) : null);
+  const mandatoryTrainingGaps = driver ? driverTrainingGaps(driver.id, trainingContext) : [];
   const { route, operation: resolvedOperation } = await routeContext({ companyId, routeId, operation, routes: snapshot?.routes || null });
   // Resolve holds after the effective driver + hooked trailer are known so the
   // same readiness engine cannot miss a trailer-level or driver-level hold when
@@ -126,6 +129,10 @@ export async function getOperationalReadiness({ companyId, vehicleId, trailerId 
       if (days <= 0) warnings.push(issue({ source: 'DRIVER', code: 'LICENCE_EXPIRED', title: 'Driver licence expired', reason: `Licence expired ${Math.abs(days)} day(s) ago.`, blocksTrip: false, entityId: driver.id, link: `/fleet/drivers/${driver.id}/360`, owner: 'HR/Fleet' }));
       else if (days <= 30) warnings.push(issue({ source: 'DRIVER', code: 'LICENCE_EXPIRING', title: 'Driver licence expiring', reason: `${days} day(s) remaining.`, blocksTrip: false, entityId: driver.id, link: `/fleet/drivers/${driver.id}/360`, owner: 'HR/Fleet' }));
     } else warnings.push(issue({ source: 'DRIVER', code: 'LICENCE_EXPIRY_MISSING', title: 'Driver licence expiry missing', reason: 'Record the driver licence expiry date.', blocksTrip: false, entityId: driver.id, link: `/fleet/drivers/${driver.id}/360`, owner: 'HR/Fleet' }));
+    for (const gap of mandatoryTrainingGaps) {
+      const reason = gap.reason === 'NO_RECORD' ? 'no completion record' : gap.reason === 'NOT_PASSED' ? 'not passed' : 'expired';
+      blockers.push(issue({ source: 'SHEQ', code: `DRIVER_TRAINING_${gap.reason}`, level: 'CRITICAL', title: `Mandatory training ${reason}: ${gap.courseName}`, reason: `This driver must complete and pass ${gap.courseName} before a trip can be assigned or started.`, blocksTrip: true, entityId: gap.courseId, link: '/sheq/assurance', owner: 'SHEQ' }));
+    }
   }
   if (!hookedTrailer) blockers.push(issue({ source: 'FLEET', code: 'NO_TRAILER', level: 'CRITICAL', title: 'No trailer hooked', reason: 'Hook the trailer required for this trip before dispatch.', blocksTrip: true, entityId: vehicle.id, link: '/fleet/trailers', owner: 'Fleet' }));
   else if (BLOCKING_TRAILER_STATUSES.includes(hookedTrailer.status)) blockers.push(issue({ source: 'FLEET', code: 'TRAILER_STATUS', level: 'CRITICAL', title: `Trailer status: ${hookedTrailer.status}`, reason: 'The hooked trailer is not available for operation.', blocksTrip: true, entityId: hookedTrailer.id, link: '/fleet/trailers', owner: 'Fleet' }));
@@ -176,7 +183,7 @@ export async function getOperationalReadiness({ companyId, vehicleId, trailerId 
     generatedAt: new Date().toISOString(), companyId, vehicleId,
     vehicle: { id: vehicle.id, registrationNumber: vehicle.registrationNumber, status: vehicle.status, currentOdometer: vehicle.currentOdometer, assignedCoordinatorId: vehicle.assignedCoordinatorId },
     trailer: hookedTrailer ? { id: hookedTrailer.id, registrationNumber: hookedTrailer.registrationNumber, status: hookedTrailer.status } : null,
-    driver: driver ? { id: driver.id, operationalName: driver.operationalName, opStatus: driver.opStatus, licenceExpiry: driver.licenceExpiry } : null,
+    driver: driver ? { id: driver.id, operationalName: driver.operationalName, opStatus: driver.opStatus, licenceExpiry: driver.licenceExpiry, mandatoryTrainingGaps } : null,
     route: route ? { id: route.id, name: route.name, origin: route.origin, destination: route.destination, distanceKm: route.distanceKm } : null,
     operation: resolvedOperation,
     status: readinessStatus(finalBlockers, finalWarnings), score: readinessScore(finalBlockers, finalWarnings), eligible: finalBlockers.length === 0,
@@ -441,6 +448,7 @@ export async function getControlTowerReadiness(companyId, vehicleIds, {
     driverIds.length ? prisma.driverProfile.findMany({ where: { companyId, id: { in: driverIds }, deletedAt: null } }) : [],
     routeIds.length ? prisma.route.findMany({ where: { id: { in: routeIds }, companyId } }) : [],
   ]);
+  const trainingContext = await loadDriverTrainingContext(companyId, driverIds);
   const routeMap = new Map([...(routes || new Map()), ...extraRoutes.map((r) => [r.id, r])]);
   const compliance = await loadComplianceReadinessContext({ companyId, vehicleIds, trailerIds, drivers, setting });
   const byId = rows => new Map(rows.map(row => [row.id, row]));
@@ -463,7 +471,7 @@ export async function getControlTowerReadiness(companyId, vehicleIds, {
       snapshot: { vehicle, driver: driversById.get(driverId) || null,
         trailer: trailersById.get(trailerIdFor(vehicle)) || null, setting,
         jobs: (jobsByVehicle.get(vehicle.id) || []).slice(0, 20),
-        reports: (reportsByVehicle.get(vehicle.id) || []).slice(0, 20), holds, compliance, routes: routeMap },
+        reports: (reportsByVehicle.get(vehicle.id) || []).slice(0, 20), holds, compliance, routes: routeMap, trainingContext },
     });
   }));
 }

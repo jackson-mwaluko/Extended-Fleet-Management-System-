@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Box, Button, Stack, Typography, alpha } from '@mui/material';
+import { Box, Button, Stack, TextField, Typography, alpha } from '@mui/material';
 import PictureAsPdfIcon from '@mui/icons-material/PictureAsPdfOutlined';
 import DescriptionIcon from '@mui/icons-material/DescriptionOutlined';
 import GridOnIcon from '@mui/icons-material/GridOnOutlined';
@@ -31,6 +31,9 @@ import { SheqShell, useSheqCharts } from './_ui.jsx';
 import { AREA_COLORS, BarList, ChartTip, Kpi, Panel, SEV_COLOR, SectionLabel } from './sheqDeck.jsx';
 
 const n = (v) => Number(v || 0);
+const localDateInput = (date) => `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
+const monthStart = () => { const now = new Date(); return localDateInput(new Date(now.getFullYear(), now.getMonth(), 1)); };
+const today = () => localDateInput(new Date());
 
 const saveBlob = (blob, name) => {
   const u = URL.createObjectURL(blob);
@@ -74,6 +77,8 @@ export default function SheqReports() {
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [exporting, setExporting] = useState('');
+  const [dateFrom, setDateFrom] = useState(monthStart);
+  const [dateTo, setDateTo] = useState(today);
 
   const load = useCallback(() => Promise.all([
     api.get('/sheq/management-summary').then((r) => r.data.data || {}).catch(() => ({})),
@@ -85,10 +90,17 @@ export default function SheqReports() {
   const refresh = () => { setRefreshing(true); load().finally(() => setRefreshing(false)); };
 
   const download = async (kind, ext) => {
+    if (dateFrom && dateTo && dateFrom > dateTo) {
+      toast.error('The start date must be on or before the end date');
+      return;
+    }
     setExporting(`${kind}-${ext}`);
     try {
       const endpoint = kind === 'board' ? `/sheq/board-report.${ext}` : `/sheq/management-report.${ext}`;
-      const r = await api.get(endpoint, { responseType: 'blob', _silent: true });
+      const params = new URLSearchParams();
+      if (dateFrom) params.set('dateFrom', dateFrom);
+      if (dateTo) params.set('dateTo', dateTo);
+      const r = await api.get(`${endpoint}?${params.toString()}`, { responseType: 'blob', _silent: true });
       saveBlob(r.data, kind === 'board' ? `SHEQ_Board_BRM_Report.${ext}` : `SHEQ_Management_Report.${ext}`);
       toast.success(`Report exported (${ext.toUpperCase()})`);
     } catch {
@@ -280,6 +292,17 @@ export default function SheqReports() {
       </Box>
 
       <SectionLabel>Export branded reports</SectionLabel>
+      <Glass delay={280} sx={{ p: 2, mb: 1.75 }}>
+        <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.5} alignItems={{ sm: 'center' }}>
+          <Typography sx={{ flex: 1, fontSize: d.fs(13), fontWeight: 700 }}>Report period</Typography>
+          <TextField size="small" type="date" label="From" value={dateFrom} onChange={(e) => setDateFrom(e.target.value)} InputLabelProps={{ shrink: true }} sx={{ minWidth: 180 }} />
+          <TextField size="small" type="date" label="To" value={dateTo} onChange={(e) => setDateTo(e.target.value)} InputLabelProps={{ shrink: true }} sx={{ minWidth: 180 }} />
+          <Button size="small" onClick={() => { setDateFrom(''); setDateTo(''); }} sx={{ textTransform: 'none', fontWeight: 700 }}>Clear dates</Button>
+        </Stack>
+        <Typography sx={{ mt: 1, fontSize: d.fs(11.5), color: 'text.secondary' }}>
+          Event counts use this period. Open actions, training status, PPE and equipment show their current state at export time.
+        </Typography>
+      </Glass>
       <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', md: '1fr 1fr' }, gap: 1.75 }}>
         <ExportCard title="Management performance report" blurb="Monthly KPIs, cases, CAPA and controls" icon={SummarizeIcon} kind="management" onExport={download} exporting={exporting} delay={300} />
         <ExportCard title="Board / BRM monthly report" blurb="Board-level summary with trends" icon={AssessmentIcon} kind="board" onExport={download} exporting={exporting} delay={340} />

@@ -15,6 +15,7 @@ import '../chat/chat_data.dart';
 import '../chat/chat_screen.dart';
 import '../common/sync_status.dart';
 import 'driver_data.dart';
+import 'my_pay_screen.dart';
 import 'me_tab.dart';
 import 'forms/claims_forms.dart';
 import 'forms/delay_form.dart';
@@ -86,6 +87,8 @@ class _HomeBody extends ConsumerWidget {
             ),
           ),
           gap,
+          const _DriverPayLeaveCard(),
+          gap,
           if (home.coordinator != null)
             _CoordinatorCard(coordinator: home.coordinator!),
         ],
@@ -95,6 +98,8 @@ class _HomeBody extends ConsumerWidget {
     final alerts = _alerts(context, ref, tr);
     final sections = <Widget>[
       _TruckHeader(home: home),
+      gap,
+      const _DriverPayLeaveCard(),
       gap,
       if (alerts.isNotEmpty) ...[_AttentionStrip(alerts: alerts), gap],
       if (home.pendingInspection != null &&
@@ -238,6 +243,64 @@ class _HomeBody extends ConsumerWidget {
   }
 }
 
+class _DriverPayLeaveCard extends ConsumerWidget {
+  const _DriverPayLeaveCard();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final tr = ref.watch(trProvider);
+    final payroll = ref.watch(myPayrollProvider);
+    return SectionCard(
+      title: tr('Pay, leave and loans'),
+      icon: Iconsax.wallet_money,
+      child: payroll.when(
+        loading: () => const LinearProgressIndicator(),
+        error: (_, __) => Row(children: [
+          Expanded(child: Text(tr('Payroll and leave details are not linked yet.'))),
+          IconButton(onPressed: () => ref.invalidate(myPayrollProvider), icon: const Icon(Iconsax.refresh)),
+        ]),
+        data: (data) {
+          final salary = data.obj('salary');
+          final history = data.list('payrollHistory');
+          final balances = data.list('leaveBalances');
+          final loans = data.list('loans');
+          final currency = salary?.str('currency') ?? (history.isNotEmpty ? history.first.str('currency') : null) ?? 'TZS';
+          final debt = loans.where((x) => !['SETTLED', 'REJECTED', 'CANCELLED'].contains(x.str('status'))).fold<double>(0, (sum, x) => sum + (x.number('outstanding') ?? 0));
+          return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            Wrap(spacing: 8, runSpacing: 8, children: [
+              _MiniPayMetric(label: tr('Basic salary'), value: salary == null ? tr('Unavailable') : fmtMoney(salary.number('basicSalary'), currency)),
+              _MiniPayMetric(label: tr('Latest net pay'), value: history.isEmpty ? tr('No payslip') : fmtMoney(history.first.number('netPay'), history.first.str('currency'))),
+              _MiniPayMetric(label: tr('Loan balance'), value: fmtMoney(debt, currency)),
+              _MiniPayMetric(label: tr('Leave balance'), value: balances.isEmpty ? tr('No balance on file') : balances.map((b) => '${b.obj('leaveType')?.str('name') ?? ''}: ${fmtNum(b.number('available'), decimals: 1)}').join(' · ')),
+            ]),
+            const SizedBox(height: 8),
+            Align(alignment: Alignment.centerRight, child: TextButton.icon(
+              onPressed: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const MyPayScreen())),
+              icon: const Icon(Iconsax.arrow_right_3), label: Text(tr('Open pay and leave')),
+            )),
+          ]);
+        },
+      ),
+    );
+  }
+}
+
+class _MiniPayMetric extends StatelessWidget {
+  const _MiniPayMetric({required this.label, required this.value});
+  final String label;
+  final String value;
+  @override
+  Widget build(BuildContext context) => Container(
+    constraints: const BoxConstraints(minWidth: 140, maxWidth: 220),
+    padding: const EdgeInsets.all(10),
+    decoration: BoxDecoration(color: Theme.of(context).colorScheme.surfaceContainerHighest.withValues(alpha: .35), borderRadius: BorderRadius.circular(12)),
+    child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      Text(label, style: Theme.of(context).textTheme.labelSmall),
+      Text(value, maxLines: 2, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w800)),
+    ]),
+  );
+}
+
 class _TruckHeader extends ConsumerWidget {
   const _TruckHeader({required this.home});
   final DriverHome home;
@@ -334,8 +397,33 @@ class _TruckHeader extends ConsumerWidget {
           if (trip != null)
             stat(Iconsax.gas_station, '${fmtNum(fuel.number('issuedLitres'), decimals: 0)}/${fmtNum(fuel.number('allocatedLitres'), decimals: 0)} L'),
         ]),
+        const SizedBox(height: 10),
+        _HrDriverBadge(onCard: onCard),
       ]),
     );
+  }
+}
+
+class _HrDriverBadge extends ConsumerWidget {
+  const _HrDriverBadge({required this.onCard});
+  final Color onCard;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final payroll = ref.watch(myPayrollProvider).value;
+    final emp = payroll?.obj('employee');
+    if (emp == null) return const SizedBox.shrink();
+    final name = [emp.str('first_name'), emp.str('last_name')].whereType<String>().join(' ').trim();
+    final code = emp.str('employee_code');
+    if (name.isEmpty && code == null) return const SizedBox.shrink();
+    return Row(children: [
+      Icon(Iconsax.user_tag, size: 13, color: onCard.withValues(alpha: .55)),
+      const SizedBox(width: 5),
+      Text(
+        [if (name.isNotEmpty) name, ?code].join(' · '),
+        style: TextStyle(color: onCard.withValues(alpha: .65), fontSize: 12, fontWeight: FontWeight.w600),
+      ),
+    ]);
   }
 }
 
@@ -437,7 +525,7 @@ class _InspectionRequiredCard extends ConsumerWidget {
         ]),
         const SizedBox(height: 6),
         Text(
-          tr('This truck stays in Inspection Pending and cannot be dispatched until you complete this checklist.'),
+          tr('This truck stays unavailable until you submit the condition report and SHEQ reviews it.'),
           style: TextStyle(color: scheme.onSurfaceVariant, fontSize: 13.5),
         ),
         const SizedBox(height: 12),
