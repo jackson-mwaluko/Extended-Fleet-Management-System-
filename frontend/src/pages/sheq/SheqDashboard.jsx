@@ -12,6 +12,7 @@ import VerifiedRoundedIcon from '@mui/icons-material/VerifiedRounded';
 import SchoolRoundedIcon from '@mui/icons-material/SchoolRounded';
 import GavelRoundedIcon from '@mui/icons-material/GavelRounded';
 import VisibilityRoundedIcon from '@mui/icons-material/VisibilityRounded';
+import HealthAndSafetyRoundedIcon from '@mui/icons-material/HealthAndSafetyRounded';
 import ChevronRightRoundedIcon from '@mui/icons-material/ChevronRightRounded';
 import InsertChartOutlinedRoundedIcon from '@mui/icons-material/InsertChartOutlinedRounded';
 import { Area, AreaChart, CartesianGrid, Cell, Pie, PieChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
