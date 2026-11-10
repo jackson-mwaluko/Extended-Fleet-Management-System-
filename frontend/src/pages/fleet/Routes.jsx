@@ -10,6 +10,7 @@ import AddIcon from '@mui/icons-material/Add';
 import DeleteIcon from '@mui/icons-material/DeleteOutline';
 import EditIcon from '@mui/icons-material/EditOutlined';
 import TimerIcon from '@mui/icons-material/TimerOutlined';
+import TimelineIcon from '@mui/icons-material/TimelineOutlined';
 import SearchIcon from '@mui/icons-material/Search';
 import RouteIcon from '@mui/icons-material/RouteOutlined';
 import PublicIcon from '@mui/icons-material/PublicOutlined';
@@ -20,6 +21,7 @@ import { useFleetPermissions } from '../../utils/fleetPermissions.js';
 import { ResponsiveDialog } from '../../components/common/ui.jsx';
 import { pageSx } from './_ui.jsx';
 import { Deck, Glass, MiniStat, SlimHeader, StatusPill } from '../../components/dashboard/commandUi.jsx';
+import RouteStageDialog from '../../components/fleet/RouteStageDialog.jsx';
 
 const blankPoint = () => ({ locationName: '', stationName: '', expectedLitres: '', distanceFromOriginKm: '', region: '', country: '' });
 const blank = { name: '', origin: '', destination: '', distanceKm: '', expectedHours: '', overstayDays: '', warningDays: '', isCrossBorder: false, complianceOperation: 'LOCAL', refuelPoints: [blankPoint()], restStops: [] };
@@ -55,6 +57,8 @@ export default function Routes() {
   const [form, setForm] = useState(blank);
   const [saving, setSaving] = useState(false);
   const [overstay, setOverstay] = useState(null);
+  // Per-leg time frames — the finer-grained sibling of the overstay rule.
+  const [stageRoute, setStageRoute] = useState(null);
   const [search, setSearch] = useState('');
   const [focus, setFocus] = useState('');
   const [classFilter, setClassFilter] = useState('');
@@ -157,6 +161,9 @@ export default function Routes() {
             <IconButton size="small" onClick={() => setOverstay({ id: p.row.id, name: p.row.name, overstayDays: p.row.overstayDays ?? '', warningDays: p.row.warningDays ?? '' })}><TimerIcon fontSize="small" /></IconButton>
           </Tooltip>
         )}
+        <Tooltip title="Stage time frames — per leg of the journey">
+          <IconButton size="small" onClick={() => setStageRoute({ id: p.row.id, name: p.row.name })}><TimelineIcon fontSize="small" /></IconButton>
+        </Tooltip>
       </Stack>
     ) },
     { field: '__actions', headerName: '', width: 64, sortable: false, renderCell: (p) => canManage ? <IconButton size="small" onClick={(e) => { e.stopPropagation(); open(p.row); }}><EditIcon fontSize="small" /></IconButton> : null },
@@ -226,6 +233,16 @@ export default function Routes() {
           sx={{ ...gridSx, px: 0.5, pb: 0.5 }}
         />
       </Glass>
+      {stageRoute && (
+        <RouteStageDialog
+          routeId={stageRoute.id}
+          routeName={stageRoute.name}
+          readOnly={!canOverstay}
+          onClose={() => setStageRoute(null)}
+          onSaved={load}
+        />
+      )}
+
       </Deck>
 
       <ResponsiveDialog open={dialog} onClose={() => setDialog(false)} maxWidth="md" fullWidth PaperProps={{ sx: { borderRadius: 4 } }}>

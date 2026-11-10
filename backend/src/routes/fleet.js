@@ -23,6 +23,7 @@ import { listDriverCargoRecords } from '../controllers/fleet/driverCargoControll
 import * as workspace from '../controllers/fleet/driverWorkspaceController.js';
 import * as postTrip from '../controllers/fleet/postTripInspectionController.js';
 import * as routes from '../controllers/fleet/routeController.js';
+import * as timeline from '../controllers/fleet/tripTimelineController.js';
 import * as uploads from '../controllers/fleet/uploadController.js';
 import * as operations from '../controllers/fleet/operationsController.js';
 import * as handover from '../controllers/fleet/handoverController.js';
@@ -189,6 +190,20 @@ router.post('/routes', P('fleet.route.manage'), routes.createRoute);
 router.patch('/routes/:id', P('fleet.route.manage'), routes.updateRoute);
 // V33 — per-route overstay policy (admin/TC/TM/OM) and the live overstay board.
 router.patch('/routes/:id/overstay', ANY('fleet.route.manage', 'fleet.route.overstay.manage'), routes.setRouteOverstay);
+
+// Per-leg time frames: Dar to the border, the crossing, the run to offloading,
+// the offloading itself. Configured by the same people who set the whole-trip
+// overstay policy, since it is the same decision at finer grain.
+router.get('/stages', P('fleet.route.view'), timeline.listTripStages);
+router.get('/routes/:id/stages', P('fleet.route.view'), timeline.getRouteStages);
+router.put('/routes/:id/stages', ANY('fleet.route.manage', 'fleet.route.overstay.manage'), timeline.setRouteStages);
+
+// What one trip actually did, leg by leg, with its refuels and overstay state
+// on the same line.
+router.get('/trips/:id/timeline', ANY('fleet.trip.view', 'fleet.dashboard.view'), timeline.getTripTimeline);
+
+// Turnaround across trips, grouped by leg, route, driver or coordinator.
+router.get('/reports/tat', ANY('fleet.report.view', 'fleet.trip.view', 'fleet.dashboard.view'), timeline.getTatReport);
 router.get('/overstay/active', ANY('fleet.trip.view', 'fleet.dashboard.view', 'fleet.route.view'), routes.listActiveOverstay);
 router.get('/overstay/analytics', ANY('fleet.trip.view', 'fleet.dashboard.view', 'fleet.report.view'), routes.overstayAnalytics);
 // V34 — delay-explanation (driver) and review (TC/TM/OM) workflow.

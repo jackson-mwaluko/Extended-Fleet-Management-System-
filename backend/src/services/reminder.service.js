@@ -5,6 +5,7 @@ import { tyreNeedsReplacement } from './workshop/registers.service.js';
 import { buildComplianceAssetRows, buildComplianceDriverRows, ensureDefaultRequirements, parseAlertDays } from './fleet/compliance.service.js';
 import { runOperationalExceptionSweep } from './operationalFlow.service.js';
 import { computeTripOverstay, OVERSTAY_ACTIVE_STATUSES } from './fleet/overstay.service.js';
+import { buildTripTimeline, describeStageDelay } from './fleet/tripStages.service.js';
 
 const DAY = 24 * 60 * 60 * 1000;
 const daysBetween = (a, b) => Math.round((a - b) / DAY);
@@ -622,6 +623,107 @@ async function tripPeople(trip) {
   return out;
 }
 
+/*
+ * Per-leg delay sweep.
+ *
+ * runOverstaySweep (below) asks whether the whole journey is late. This asks
+ * the more useful question: which LEG is late right now? A truck five days at
+ * the border and a truck five days at the offloading site look identical to
+ * the trip-level engine, and need completely different phone calls.
+ *
+ * Who hears about it:
+ *   APPROACHING — the driver and their TC, who can still do something.
+ *   BREACHED    — those two plus TM / OM, who are being asked to watch it.
+ *
+ * notifyOnce dedupes on (user, type, link) within a day, and the link carries
+ * the stage, so a border delay and a later offloading delay on the same trip
+ * are two alerts rather than one swallowing the other.
+ *
+ * Known limitation, deliberately not hidden: tripPeople resolves a driver
+ * through DriverProfile -> Employee -> User. A driver imported as an external
+ * profile has no employee link and therefore no account, so nothing reaches
+ * them. `unreachable` in the result counts exactly that, so the gap shows up
+ * in the job log instead of being discovered during a real delay.
+ */
+export async function runStageDelaySweep() {
+  const trips = await prisma.trip.findMany({
+    where: { deletedAt: null, status: { in: OVERSTAY_ACTIVE_STATUSES }, routeId: { not: null } },
+    take: 1000,
+  });
+  if (!trips.length) return { checked: 0, alerts: 0, breaches: 0, unreachable: 0 };
+
+  const routeIds = [...new Set(trips.map((t) => t.routeId).filter(Boolean))];
+  const vehicleIds = [...new Set(trips.map((t) => t.vehicleId).filter(Boolean))];
+  const [routes, targets, vehicles] = await Promise.all([
+    prisma.route.findMany({ where: { id: { in: routeIds } } }),
+    // Fail soft: this job shares an hourly Promise.all with the toner,
+    // subscription, handover and overstay checks. Before the stage-target
+    // migration is applied the table does not exist, and letting that reject
+    // would take the whole batch down with it every hour.
+    prisma.routeStageTarget.findMany({ where: { routeId: { in: routeIds } } }).catch(() => null),
+    vehicleIds.length
+      ? prisma.vehicle.findMany({ where: { id: { in: vehicleIds } }, select: { id: true, registrationNumber: true } })
+      : [],
+  ]);
+  if (targets === null) return { checked: 0, alerts: 0, breaches: 0, unreachable: 0, skipped: 'stage targets unavailable' };
+  const routeById = new Map(routes.map((r) => [r.id, r]));
+  const vehicleById = new Map(vehicles.map((v) => [v.id, v]));
+  const targetsByRoute = new Map();
+  for (const target of targets) {
+    targetsByRoute.set(target.routeId, [...(targetsByRoute.get(target.routeId) || []), target]);
+  }
+
+  let alerts = 0; let breaches = 0; let unreachable = 0;
+  const managersByCompany = new Map();
+
+  for (const trip of trips) {
+    const routeTargets = targetsByRoute.get(trip.routeId);
+    if (!routeTargets?.length) continue; // nobody configured this route's legs
+
+    const timeline = buildTripTimeline(trip, routeById.get(trip.routeId), routeTargets);
+    const stage = timeline.activeBreach || timeline.activeWarning;
+    if (!stage) continue;
+
+    const isBreach = stage.status === 'BREACHED';
+    if (isBreach) breaches++;
+
+    const truck = (trip.vehicleId && vehicleById.get(trip.vehicleId)?.registrationNumber) || 'Truck';
+    const people = await tripPeople(trip);
+    if (!people.driverUserId) unreachable++;
+
+    const recipients = [people.driverUserId, people.coordinatorUserId];
+    if (isBreach) {
+      if (!managersByCompany.has(trip.companyId)) {
+        managersByCompany.set(trip.companyId, (await fleetManagerRecipients(trip.companyId)).map((u) => u.id));
+      }
+      recipients.push(...managersByCompany.get(trip.companyId));
+    }
+
+    const title = isBreach
+      ? `${stage.label} delay — ${trip.number}`
+      : `${stage.label} approaching its limit — ${trip.number}`;
+    const message = describeStageDelay(stage, { truck, tripNumber: trip.number });
+    const link = `/fleet/trips/${trip.id}/timeline?stage=${stage.stage}`;
+
+    const seen = new Set();
+    for (const userId of recipients) {
+      if (!userId || seen.has(userId)) continue;
+      seen.add(userId);
+      const sent = await notifyOnce({
+        userId,
+        type: 'FLEET',
+        severity: isBreach ? 'ACTION_REQUIRED' : 'INFO',
+        title,
+        message,
+        link,
+        email: false,
+      });
+      if (sent) alerts++;
+    }
+  }
+  return { checked: trips.length, alerts, breaches, unreachable };
+}
+
 // V34 — exception-based overstay sweep. Detects active trips crossing into
 // WARNING/OVERSTAY and notifies the driver, their TC, and (for overstay) the
 // fleet managers. notifyOnce keeps it to one alert per person per situation/day.
@@ -701,11 +803,11 @@ export async function runFinePaymentReminder() {
 }
 
 export async function runAllChecks() {
-  const [toner, stock, subs, maint, sla, warranty, payroll, treasury, fleetCompliance, maintDue, toolCal, tyreTread, criticalAcks, operationalExceptions, overstay, finePayments] = await Promise.all([
+  const [toner, stock, subs, maint, sla, warranty, payroll, treasury, fleetCompliance, maintDue, toolCal, tyreTread, criticalAcks, operationalExceptions, overstay, finePayments, stageDelays] = await Promise.all([
     runTonerCheck(), runStockCheck(), runSubscriptionCheck(), runMaintenanceCheck(), runSlaCheck(), runWarrantyCheck(),
     runPayrollCutoffReminder(), runTreasuryPaymentReminder(), runFleetComplianceCheck(),
     runMaintenanceDueScan(), runToolCalibrationCheck(), runTyreTreadCheck(), runCriticalNotificationEscalation(), runOperationalExceptionSweep(),
-    runOverstaySweep(), runFinePaymentReminder(),
+    runOverstaySweep(), runFinePaymentReminder(), runStageDelaySweep(),
   ]);
-  return { toner, stock, subs, maint, sla, warranty, payroll, treasury, fleetCompliance, maintDue, toolCal, tyreTread, criticalAcks, operationalExceptions, overstay, finePayments, ranAt: new Date().toISOString() };
+  return { toner, stock, subs, maint, sla, warranty, payroll, treasury, fleetCompliance, maintDue, toolCal, tyreTread, criticalAcks, operationalExceptions, overstay, finePayments, stageDelays, ranAt: new Date().toISOString() };
 }

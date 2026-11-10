@@ -6024,8 +6024,54 @@ model Route {
   updatedAt          DateTime @updatedAt
 
   refuelPoints RouteRefuelPoint[]
+  stageTargets RouteStageTarget[]
 
   @@index([companyId, isActive])
+}
+
+// Per-stage time frames for a route, configurable by TC / TM / OM.
+//
+// A route used to carry ONE overstay number for the whole journey, which
+// cannot say where a truck lost its days. These rows break the journey into
+// the legs operations actually talk about — Dar to the border, the crossing,
+// the run to the offloading site, the offloading itself — and give each its
+// own allowance, so a delay is attributed to the leg that caused it.
+//
+// Only the stages a route actually has need a row. A local route has no
+// border, so it simply has no TO_BORDER or BORDER target and those legs are
+// skipped rather than counted as instantly overdue.
+model RouteStageTarget {
+  id          String        @id @default(cuid())
+  companyId   String
+  routeId     String
+  route       Route         @relation(fields: [routeId], references: [id], onDelete: Cascade)
+  stage       TripStageKind
+  // Whole or part days allowed for this leg. Decimal so half-day crossings
+  // and short loading windows are expressible without inventing an hours unit.
+  targetDays  Decimal       @db.Decimal(6, 2)
+  // Days from the leg's start at which it is flagged as APPROACHING. Null
+  // falls back to 80% of targetDays, matching how the trip-level warning
+  // behaves without forcing anyone to configure a second number.
+  warnDays    Decimal?      @db.Decimal(6, 2)
+  notes       String?
+  createdById String?
+  updatedById String?
+  createdAt   DateTime      @default(now())
+  updatedAt   DateTime      @updatedAt
+
+  @@unique([routeId, stage])
+  @@index([companyId, routeId])
+}
+
+// The legs of a journey, in order. Each maps onto timestamps the Trip already
+// records, so no new data entry is needed to measure them.
+enum TripStageKind {
+  LOADING // allocation/ready -> actualDeparture
+  TO_BORDER // actualDeparture -> borderArrivalAt (cross-border only)
+  BORDER // borderArrivalAt -> borderExitAt (cross-border only)
+  TO_OFFLOADING // border exit or departure -> offloadingSiteArrivalAt
+  OFFLOADING // offloadingSiteArrivalAt -> actualArrival / delivered
+  RETURN // actualArrival -> closedAt
 }
 
 model RouteRefuelPoint {

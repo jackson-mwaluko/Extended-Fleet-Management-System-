@@ -4,7 +4,7 @@ import {
   runAllChecks, runTonerCheck, runStockCheck, runSubscriptionCheck,
   runMaintenanceCheck, runSlaCheck, runNoteReminders, runWarrantyCheck,
   runPayrollCutoffReminder, runTreasuryPaymentReminder, runCriticalNotificationEscalation,
-  runOverstaySweep, runFinePaymentReminder,
+  runOverstaySweep, runFinePaymentReminder, runStageDelaySweep,
 } from './reminder.service.js';
 import { processExpiredHandovers } from './fleet/handover.service.js';
 import { runOperationalExceptionSweep } from './operationalFlow.service.js';
@@ -23,8 +23,12 @@ export function startScheduler() {
   // Hourly — keep toner depletion + subscription status fresh, and sweep for
   // trip overstays (exception-based, deduped per person per day).
   cron.schedule('0 * * * *', async () => {
-    try { await Promise.all([runTonerCheck(), runSubscriptionCheck(), processExpiredHandovers(), runOverstaySweep()]); }
-    catch (e) { logger.error({ err: e.message }, 'hourly checks failed'); }
+    try {
+      // runStageDelaySweep asks which LEG is late, not just whether the whole
+      // journey is; a truck stuck at the border and one stuck at the
+      // offloading site need different calls.
+      await Promise.all([runTonerCheck(), runSubscriptionCheck(), processExpiredHandovers(), runOverstaySweep(), runStageDelaySweep()]);
+    } catch (e) { logger.error({ err: e.message }, 'hourly checks failed'); }
   });
 
   // Every 15 min — ICT SLA breach detection + operational exception sweep.

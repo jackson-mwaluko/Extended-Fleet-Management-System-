@@ -10,6 +10,7 @@ import '../../core/theme.dart';
 import '../../widgets/common.dart';
 import '../../widgets/ui.dart';
 import 'ops_data.dart';
+import 'trip_timeline_screen.dart';
 import 'trips_screens.dart';
 
 /// Live trips measured against their route's day limit: who is over, who is
@@ -127,6 +128,21 @@ class _OverstayCard extends ConsumerWidget {
           Text('${elapsed.round()}/${limit.round()} ${tr('days')}', style: const TextStyle(fontWeight: FontWeight.w800)),
         ]),
         const SizedBox(height: 6),
+        // The bar above says the journey is late; this says WHICH leg lost the
+        // days, which is the part somebody can act on.
+        Align(
+          alignment: Alignment.centerLeft,
+          child: TextButton.icon(
+            onPressed: row.str('id') == null
+                ? null
+                : () => Navigator.of(context).push(MaterialPageRoute(
+                      builder: (_) => TripTimelineScreen(tripId: row.str('id')!, tripNumber: row.str('number')),
+                    )),
+            icon: const Icon(Iconsax.clock, size: 16),
+            label: Text(tr('Where did the days go?')),
+            style: TextButton.styleFrom(padding: const EdgeInsets.symmetric(horizontal: 8), visualDensity: VisualDensity.compact),
+          ),
+        ),
         Wrap(spacing: 6, runSpacing: 6, children: [
           if ((o.number('daysOverstay') ?? 0) > 0) Tag('+${o.number('daysOverstay')!.round()} ${tr('days over')}', color: Accents.red),
           if ((o.number('daysRemaining') ?? 0) > 0 && (o.number('daysOverstay') ?? 0) == 0) Tag('${o.number('daysRemaining')!.round()} ${tr('days left')}', color: Accents.slate),

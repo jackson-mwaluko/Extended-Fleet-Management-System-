@@ -241,6 +241,7 @@ export const NAV = [
     { section: 'Routes & Trip Tracking', items: [
       { label: 'Routes and Refuelling Points', path: '/fleet/routes', icon: RouteIcon, fleetPerm: 'fleet.route.view', inside: [
         { label: 'Trip Overstay', path: '/fleet/overstay', icon: HourglassTopIcon, fleetAnyPerm: ['fleet.trip.view', 'fleet.dashboard.view', 'fleet.route.view'] },
+        { label: 'Turnaround & Delay', path: '/fleet/turnaround', icon: TimelineIcon, fleetAnyPerm: ['fleet.report.view', 'fleet.trip.view', 'fleet.dashboard.view'] },
       ]},
     ]},
     { section: 'Fuel & Costs', items: [

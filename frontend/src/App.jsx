@@ -61,6 +61,7 @@ const Trips = lazyWithRetry(() => import('./pages/fleet/Trips.jsx'));
 const CargoPage = lazyWithRetry(() => import('./pages/fleet/cargo/CargoPage.jsx'));
 const FleetClients = lazyWithRetry(() => import('./pages/fleet/FleetClients.jsx'));
 const TripOverstay = lazyWithRetry(() => import('./pages/fleet/TripOverstay.jsx'));
+const TripTat = lazyWithRetry(() => import('./pages/fleet/TripTat.jsx'));
 const TripUpdates = lazyWithRetry(() => import('./pages/fleet/TripUpdates.jsx'));
 const DriverWorkspace = lazyWithRetry(() => import('./pages/fleet/DriverWorkspace.jsx'));
 const DriverTripHistory = lazyWithRetry(() => import('./pages/fleet/DriverTripHistory.jsx'));
@@ -337,6 +338,7 @@ export default function App() {
         <Route path="fleet/cargo/settings" element={<CargoPage />} />
         <Route path="fleet/cargo/analytics" element={<CargoPage />} />
         <Route path="fleet/overstay" element={<TripOverstay />} />
+        <Route path="fleet/turnaround" element={<TripTat />} />
         <Route path="fleet/trips/:id/updates" element={<TripUpdates />} />
         <Route path="report" element={<ReportIssue />} />
         <Route path="sheq" element={adminDashboard(<SheqDashboard />)} />
