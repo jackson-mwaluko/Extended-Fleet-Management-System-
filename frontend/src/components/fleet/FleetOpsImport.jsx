@@ -433,6 +433,7 @@ export default function FleetOpsImport({
                     <Chip size="small" color="success" {...filterChip('ready')} label={`${summary.ready} ready`} />
                     <Chip size="small" color="warning" {...filterChip('excluded')} disabled={!summary.excluded} label={`${summary.excluded} excluded`} />
                     {!!summary.identifierConflictCount && <Chip size="small" color="warning" {...filterChip('conflicts')} label={`${summary.identifierConflictCount} licence/passport conflict(s)`} />}
+                    {!!summary.newAssetRows && <Chip size="small" color="error" label={`${summary.newAssetRows} new truck/trailer`} />}
                     <Chip size="small" color="primary" {...filterChip('selected')} label={`${selectedCount} selected`} />
                   </>
                 )}
@@ -451,6 +452,31 @@ export default function FleetOpsImport({
                     <Typography key={`${message}-${index}`} variant="caption" display="block">{message}</Typography>
                   ))}
                   {parseErrors.length > 5 && <Typography variant="caption">...and {parseErrors.length - 5} more.</Typography>}
+                </Alert>
+              )}
+
+              {!!summary?.newAssetRows && (
+                <Alert severity="error" sx={{ mb: 2 }}>
+                  <Typography variant="subtitle2" fontWeight={800} gutterBottom>
+                    {summary.newAssetRows} row(s) would add a truck or trailer that is not on your fleet
+                  </Typography>
+                  <Typography variant="body2" sx={{ mb: 1 }}>
+                    A dispatch sheet normally references vehicles you already have, so this is usually a
+                    mistyped registration. Importing it creates an asset that does not exist, and leaves
+                    the real one unhooked.
+                  </Typography>
+                  {(summary.newAssetWarnings || []).slice(0, 8).map((message, index) => (
+                    <Typography key={`${message}-${index}`} variant="caption" display="block" sx={{ mb: 0.25 }}>
+                      • {message}
+                    </Typography>
+                  ))}
+                  {(summary.newAssetWarnings || []).length > 8 && (
+                    <Typography variant="caption">...and {summary.newAssetWarnings.length - 8} more.</Typography>
+                  )}
+                  <Typography variant="body2" fontWeight={700} sx={{ mt: 1 }}>
+                    Fix the spelling in your sheet and upload again, or clear those rows below if the
+                    vehicles really are new.
+                  </Typography>
                 </Alert>
               )}
 

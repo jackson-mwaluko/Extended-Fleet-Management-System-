@@ -40,3 +40,5 @@ coverage/
 
 # Dedupe journals — recovery data, not source
 dedupe-drivers-*.json
+
+repair-trailers-*.json

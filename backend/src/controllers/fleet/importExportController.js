@@ -19,6 +19,7 @@ import { loadFleetRegistrationIndex } from '../../services/fleet/opsImport.servi
 import { deliverImportResult, wantsImportProgressStream, startImportProgressStream } from '../../services/importProgress.service.js';
 import { acquireImportLock } from '../../services/fleet/importLock.service.js';
 import { describeDriverImportError } from '../../services/fleet/driverDuplicate.service.js';
+import { buildPlateIndex, describeNewPlate, isPlaceholderPlate, normalizePlate } from '../../services/fleet/plateSanity.service.js';
 
 /* ─────────────────────────────────────────────────────────────────────────────
  * Fleet bulk import / export.
@@ -755,6 +756,27 @@ async function runSetsImport(req, res, dryRun, opsMode = false) {
     return;
   }
   const [fleetIndex, fleetSetting, employees, drivers, trailerLinks, driverLinks] = preload;
+
+  /*
+   * An OPS sheet dispatches a fleet that already exists, so a row that CREATES
+   * a truck or trailer deserves a second look — and a created plate one
+   * character from an existing one deserves a hard stare. On 10 Nov 2026
+   * thirteen trailers were invented this way from typos like T835EMV for
+   * T835EMW, and the real trailers sat idle while phantoms held their trucks.
+   */
+  const truckPlates = buildPlateIndex([...fleetIndex.vehicleById.values()].map((v) => v.registrationNumber));
+  const trailerPlates = buildPlateIndex([...fleetIndex.trailerById.values()].map((t) => t.registrationNumber));
+  const hookedTrailerIds = new Set(trailerLinks.map((link) => link.trailerId));
+  const idleTrailerPlates = new Set([...fleetIndex.trailerById.values()]
+    .filter((t) => !hookedTrailerIds.has(t.id))
+    .map((t) => normalizePlate(t.registrationNumber)));
+  const newAssetsByRow = new Map();
+  const notePlate = (rowNo, message) => {
+    newAssetsByRow.set(rowNo, [...(newAssetsByRow.get(rowNo) || []), message]);
+    // The result screen has to carry this too — a commit that silently
+    // invents assets is the whole bug.
+    if (!dryRun) results.warnings.push(`Row ${rowNo}: ${message}`);
+  };
   const matchKey = (value) => String(value || '').trim().toLowerCase().replace(/\s+/g, ' ');
   const normalizeDriverIdentifier = (value) => String(value || '').trim().toUpperCase().replace(/[\s-]/g, '');
   const maskDriverIdentifier = (value) => {
@@ -1013,6 +1035,20 @@ async function runSetsImport(req, res, dryRun, opsMode = false) {
   for (const r of rows) {
     results.rowsProcessed++;
     const rowNo = r.__row;
+    let placeholderRow = false;
+
+    // "UNALLOCATED" is not a registration; creating an asset from it is how a
+    // trailer called UNALLOCATED ended up hooked to a truck.
+    for (const [label, value] of [['truck', r.truckRegistration], ['trailer', r.trailerRegistration]]) {
+      if (!isPlaceholderPlate(value)) continue;
+      const message = `"${String(value).trim()}" is not a ${label} registration. Leave the cell blank if there is no ${label}.`;
+      results.skipped++; results.errors.push(`Row ${rowNo}: ${message}`);
+      if (dryRun) preview.push({ row: rowNo, truck: r.truckRegistration || null, trailer: r.trailerRegistration || null, driver: r.driverName || null, status: 'invalid', message, include: false });
+      sendProgress(results.rowsProcessed);
+      placeholderRow = true;
+      break;
+    }
+    if (placeholderRow) continue;
 
     if (!r.truckRegistration) {
       results.skipped++; results.errors.push(`Row ${rowNo}: missing truck registration`);
@@ -1071,6 +1107,7 @@ async function runSetsImport(req, res, dryRun, opsMode = false) {
           fleetIndex.setVehicle(truck);
         }
         simulatedTrucks.set(truckRegistration, truck);
+        notePlate(rowNo, describeNewPlate('Truck', truckRegistration, truckPlates));
         results.trucksCreated++; truckChanged = true;
       } else {
         results.trucksMatched++;
@@ -1166,6 +1203,7 @@ async function runSetsImport(req, res, dryRun, opsMode = false) {
             await ensureQr('TRAILER', trailer.id, companyId);
           }
           simulatedTrailers.set(trailerRegistration, trailer);
+          notePlate(rowNo, describeNewPlate('Trailer', trailerRegistration, trailerPlates, { idle: idleTrailerPlates }));
           results.trailersCreated++;
         } else {
           results.trailersMatched++;
@@ -1485,6 +1523,7 @@ async function runSetsImport(req, res, dryRun, opsMode = false) {
 
       if (dryRun) {
         const externalDriverBlocked = opsMode && (warningsByRow.get(rowNo) || []).some((message) => /was not matched; truck\/trailer set was still updated/i.test(message));
+        const newAssetRow = newAssetsByRow.get(rowNo) || [];
         const rowReady = !externalDriverBlocked && (truckChanged || relationshipChanged || driverChanged || docsChanged > 0 || coordinatorChanged || rowIdentifierConflicts.length > 0);
         const parts = [];
         if (truckChanged) parts.push('truck details');
@@ -1503,11 +1542,13 @@ async function runSetsImport(req, res, dryRun, opsMode = false) {
           passportNumber: r.passportNumber || null,
           identifierConflicts: rowIdentifierConflicts,
           coordinatorName: coordinatorLabel,
-          changeConfirmations,
-          requiresConfirmation: changeConfirmations.length > 0,
+          changeConfirmations: [...changeConfirmations, ...newAssetRow.map((message) => ({ type: 'New asset', from: 'not on this fleet', to: message }))],
+          newAssets: newAssetRow,
+          requiresConfirmation: changeConfirmations.length > 0 || newAssetRow.length > 0,
           status: externalDriverBlocked ? 'invalid' : rowReady ? 'ready' : 'unchanged',
           message: [
             externalDriverBlocked ? 'Blocked until the driver can be added' : rowReady ? `Will update: ${parts.join(', ')}` : 'No changes — already matches',
+            ...newAssetRow,
             ...changeConfirmations.map((change) => `Change ${change.type}: ${change.from} → ${change.to}`),
             ...(warningsByRow.get(rowNo) || []),
           ].join(' · '),
@@ -1535,6 +1576,10 @@ async function runSetsImport(req, res, dryRun, opsMode = false) {
           ready: preview.filter((p) => p.status === 'ready').length,
           excluded: preview.filter((p) => p.status !== 'ready').length,
           identifierConflictCount: [...identifierConflictsByRow.values()].reduce((total, conflicts) => total + conflicts.size, 0),
+          // Counted separately so the screen can lead with it: on a dispatch
+          // sheet, a new truck or trailer is the exception, not the norm.
+          newAssetRows: [...newAssetsByRow.keys()].length,
+          newAssetWarnings: [...newAssetsByRow.values()].flat(),
         },
         parseErrors: errors,
       },
