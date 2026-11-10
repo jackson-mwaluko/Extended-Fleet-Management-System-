@@ -37,3 +37,6 @@ coverage/
 
 # Local archives of the mobile app — hundreds of MB, and GitHub rejects >100MB.
 *.zip
+
+# Dedupe journals — recovery data, not source
+dedupe-drivers-*.json

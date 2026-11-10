@@ -5714,6 +5714,12 @@ model DriverProfile {
 
   documents DriverDocument[]
 
+  // A driving licence identifies one person, so two live profiles in one
+  // company can never share one. This is what finally stopped a re-run bulk
+  // import duplicating the whole driver roster on 10 Nov 2026; the retiring
+  // half of a merge releases its licence to NULL, and Postgres lets NULLs
+  // repeat, so drivers with no licence on file are unaffected.
+  @@unique([companyId, licenceNumber])
   @@index([companyId, opStatus])
 }
 

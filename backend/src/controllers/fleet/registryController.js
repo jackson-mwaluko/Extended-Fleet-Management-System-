@@ -12,6 +12,7 @@ import { assertCoordinatorCapacity } from '../../services/fleet/capacity.service
 import { notify } from '../../services/notification.service.js';
 import { normalizeFleetIdentifier, syncFleetAssetIdentity } from '../../services/fleet/assetIdentity.service.js';
 import { activeTemporaryAssignmentsForCoordinator, activeOutgoingAssignmentsForCoordinator, canCoordinatorOperateVehicle } from '../../services/fleet/responsibility.service.js';
+import { assertNoDuplicateDriver, rethrowDriverUniqueViolation } from '../../services/fleet/driverDuplicate.service.js';
 
 /** Fire-and-forget: push an external DriverProfile to the HR enrollment queue. */
 export async function pushExternalDriverToHr(driver, companyId, { autoEnroll = false } = {}) {
@@ -960,6 +961,11 @@ export const createDriver = asyncHandler(async (req, res) => {
     const setting = await prisma.fleetSetting.findUnique({ where: { companyId } }).catch(() => null);
     if (!(setting?.allowExternalDrivers) && !b.externalName) throw ApiError.badRequest('Link an employee, or enable external drivers in Fleet configuration');
   }
+  // One driver, one profile — refuse a second record for somebody already here.
+  await assertNoDuplicateDriver(companyId, {
+    licenceNumber: b.licenceNumber, passportNumber: b.passportNumber,
+    externalPhone: b.externalPhone, name: b.externalName || b.licenceName,
+  });
   try {
     const d = await prisma.driverProfile.create({ data: {
       companyId, employeeId: b.employeeId || null, externalName: b.externalName || null, externalPhone: b.externalPhone || null,
@@ -974,7 +980,10 @@ export const createDriver = asyncHandler(async (req, res) => {
       pushExternalDriverToHr(d, companyId).catch(() => {});
     }
     res.status(201).json({ success: true, data: d });
-  } catch (e) { if (e.code === 'P2002') throw ApiError.conflict('This employee already has a driver profile'); throw e; }
+  } catch (e) {
+    if (e.code === 'P2002' && String(e?.meta?.target || '').includes('employeeId')) throw ApiError.conflict('This employee already has a driver profile');
+    rethrowDriverUniqueViolation(e);
+  }
 });
 
 export const updateDriver = asyncHandler(async (req, res) => {
@@ -1017,6 +1026,14 @@ export const updateDriver = asyncHandler(async (req, res) => {
         });
       }
     }
+  }
+  // Editing a licence or passport onto somebody else's record is the same
+  // duplicate by another route, so check it here as well as on create.
+  if ('licenceNumber' in data || 'passportNumber' in data) {
+    await assertNoDuplicateDriver(d.companyId, {
+      licenceNumber: 'licenceNumber' in data ? data.licenceNumber : d.licenceNumber,
+      passportNumber: 'passportNumber' in data ? data.passportNumber : d.passportNumber,
+    }, d.id);
   }
   const updated = await prisma.$transaction(async (tx) => {
     const profile = await tx.driverProfile.update({ where: { id: d.id }, data });

@@ -17,6 +17,8 @@ import { resolveCoordinatorEmploymentId } from '../../services/fleet/coordinator
 import { resolveImportClient } from '../../services/fleet/cargoImport.service.js';
 import { loadFleetRegistrationIndex } from '../../services/fleet/opsImport.service.js';
 import { deliverImportResult, wantsImportProgressStream, startImportProgressStream } from '../../services/importProgress.service.js';
+import { acquireImportLock } from '../../services/fleet/importLock.service.js';
+import { describeDriverImportError } from '../../services/fleet/driverDuplicate.service.js';
 
 /* ─────────────────────────────────────────────────────────────────────────────
  * Fleet bulk import / export.
@@ -168,6 +170,66 @@ async function requireCompany(req) {
   if (!companyId || companyId === 'ALL') throw ApiError.badRequest('Select a company first (use the company switcher), then import.');
   if (!(await canAccessFleetCompany(req.user, companyId))) throw ApiError.forbidden('You do not have fleet access to this company');
   return companyId;
+}
+
+/*
+ * Commit imports hold the company's import lock for the whole run; previews
+ * never take it, because a preview writes nothing and cannot collide.
+ *
+ * Without this, an operator whose progress stream died would upload the same
+ * sheet again while the first run was still writing. The second run matches
+ * against a snapshot taken before the first run's rows existed, so it matches
+ * nothing and creates a second copy of every driver. See importLock.service.js.
+ */
+/*
+ * One last look at the live table before an import creates a driver.
+ *
+ * The in-memory snapshot an import matches against is loaded once, at the
+ * start of the run, so it cannot see a driver another process wrote a moment
+ * ago. withImportLock() stops two runs overlapping inside one backend process;
+ * this covers the rest — a second backend task, a retried request, anything
+ * that writes between the snapshot and this row.
+ *
+ * Only on the create path, so a file of known drivers costs nothing extra.
+ */
+async function findExistingDriverLive(companyId, { name, phone, licence }) {
+  const or = [];
+  if (licence) or.push({ licenceNumber: { equals: licence, mode: 'insensitive' } });
+  if (phone) or.push({ externalPhone: phone });
+  if (name) {
+    or.push({ externalName: { equals: name, mode: 'insensitive' } });
+    or.push({ licenceName: { equals: name, mode: 'insensitive' } });
+    or.push({ operationalName: { equals: name, mode: 'insensitive' } });
+  }
+  if (!or.length) return null;
+  const candidates = await prisma.driverProfile.findMany({
+    where: { companyId, deletedAt: null, OR: or },
+    select: {
+      id: true, employeeId: true, licenceNumber: true, licenceClass: true, licenceName: true,
+      licenceExpiry: true, nationality: true, passportNumber: true, passportExpiry: true,
+      externalPhone: true, externalName: true, operationalName: true, assignedVehicleId: true,
+      assignedCoordinatorId: true,
+    },
+    take: 5,
+  });
+  if (candidates.length !== 1) return null; // ambiguous — leave it to the normal rules
+  const found = candidates[0];
+  if (!name) return found;
+  // Never merge two people who merely share a phone or a mistyped licence.
+  const key = String(name).trim().toLowerCase().replace(/\s+/g, ' ');
+  const names = [found.externalName, found.licenceName, found.operationalName]
+    .map((value) => String(value || '').trim().toLowerCase().replace(/\s+/g, ' ')).filter(Boolean);
+  return names.length === 0 || names.includes(key) ? found : null;
+}
+
+async function withImportLock(req, kind, run) {
+  const companyId = await requireCompany(req);
+  const release = acquireImportLock(companyId, kind, req.user?.id);
+  try {
+    return await run(companyId);
+  } finally {
+    release();
+  }
 }
 
 // Accept rows from either an uploaded spreadsheet (multipart file) or a JSON rows[] body.
@@ -353,13 +415,13 @@ async function runVehicleImport(req, dryRun, onProgress) {
   return results;
 }
 
-export const importVehicles = asyncHandler(async (req, res) => {
+export const importVehicles = asyncHandler(async (req, res) => withImportLock(req, 'truck', async () => {
   await deliverImportResult(req, res, {
     dryRun: false,
     run: (onProgress) => runVehicleImport(req, false, onProgress),
     after: (results) => logActivity({ userId: req.user.id, action: 'IMPORT', entity: 'Vehicle', metadata: results, ipAddress: req.ip }),
   });
-});
+}));
 
 export const previewVehicles = asyncHandler(async (req, res) => {
   await deliverImportResult(req, res, { dryRun: true, run: (onProgress) => runVehicleImport(req, true, onProgress) });
@@ -485,13 +547,13 @@ async function runTrailerImport(req, dryRun, onProgress) {
   return results;
 }
 
-export const importTrailers = asyncHandler(async (req, res) => {
+export const importTrailers = asyncHandler(async (req, res) => withImportLock(req, 'trailer', async () => {
   await deliverImportResult(req, res, {
     dryRun: false,
     run: (onProgress) => runTrailerImport(req, false, onProgress),
     after: (results) => logActivity({ userId: req.user.id, action: 'IMPORT', entity: 'Trailer', metadata: results, ipAddress: req.ip }),
   });
-});
+}));
 
 export const previewTrailers = asyncHandler(async (req, res) => {
   await deliverImportResult(req, res, { dryRun: true, run: (onProgress) => runTrailerImport(req, true, onProgress) });
@@ -601,13 +663,13 @@ async function runTripImport(req, dryRun, onProgress) {
   return results;
 }
 
-export const importTrips = asyncHandler(async (req, res) => {
+export const importTrips = asyncHandler(async (req, res) => withImportLock(req, 'trip', async () => {
   await deliverImportResult(req, res, {
     dryRun: false,
     run: (onProgress) => runTripImport(req, false, onProgress),
     after: (results) => logActivity({ userId: req.user.id, action: 'IMPORT', entity: 'Trip', metadata: results, ipAddress: req.ip }),
   });
-});
+}));
 
 export const previewTrips = asyncHandler(async (req, res) => {
   await deliverImportResult(req, res, { dryRun: true, run: (onProgress) => runTripImport(req, true, onProgress) });
@@ -618,7 +680,7 @@ export const previewTrips = asyncHandler(async (req, res) => {
 // information is filled in. Existing values are never silently overwritten.
 // Hooking/driver assignments are updated to the uploaded Complete Set instead
 // of rejecting the row because the truck/trailer already exists.
-export const importSets = asyncHandler(async (req, res) => runSetsImport(req, res, false));
+export const importSets = asyncHandler(async (req, res) => withImportLock(req, 'Complete Set', () => runSetsImport(req, res, false)));
 
 // POST /fleet/import/sets/preview — same matching logic, but every create/
 // update/hook is simulated in memory instead of written, so a later row in
@@ -1251,16 +1313,26 @@ async function runSetsImport(req, res, dryRun, opsMode = false) {
             warn(r, `driver "${driverName || licenceNumber || driverPhone}" was not matched; truck/trailer set was still updated. Enable external drivers or create the employee/driver first to assign the driver.`);
           } else {
             if (!driverName) warn(r, `driver phone/licence was provided but no name — the "Driver Name" column was not recognized in your file (or was left blank). The driver was still created; open it and add a name, or fix the column header and re-upload.`);
-            if (dryRun) {
+            // One last look at the live table before creating. The snapshot
+            // this import matches against cannot see a driver written after
+            // the run began — see findExistingDriverLive.
+            const live = dryRun ? null : await findExistingDriverLive(companyId, { name: driverName, phone: driverPhone, licence: licenceNumber });
+            if (live) {
+              driver = live;
+              cacheDriver(driver);
+              results.driversMatched++;
+            } else if (dryRun) {
               driver = { id: `preview-driver-${rowNo}`, companyId, externalName: driverName || null, externalPhone: driverPhone || null, ...incomingDriver };
               cacheDriver(driver);
+              results.driversCreated++;
             } else {
               driver = await prisma.driverProfile.create({ data: { companyId, externalName: driverName || null, externalPhone: driverPhone || null, createdById: req.user.id, updatedById: req.user.id, ...incomingDriver } });
               cacheDriver(driver);
               // Push to HR enrollment queue (fire-and-forget)
               pushExternalDriverToHr(driver, companyId, { autoEnroll: true }).catch(() => {});
+              results.driversCreated++;
             }
-            results.driversCreated++; driverChanged = true;
+            driverChanged = true;
           }
         }
       }
@@ -1443,9 +1515,12 @@ async function runSetsImport(req, res, dryRun, opsMode = false) {
         });
       }
     } catch (e) {
+      // The database refuses a duplicate licence outright; say which driver
+      // owns it rather than surfacing the raw constraint name.
+      const reason = describeDriverImportError(e) || e.message || 'could not update Complete Set';
       results.skipped++;
-      results.errors.push(`Row ${rowNo} (${truckRegistration || r.truckRegistration}): ${e.message || 'could not update Complete Set'}`);
-      if (dryRun) preview.push({ row: rowNo, truck: truckRegistration || r.truckRegistration || null, trailer: trailerRegistration || null, driver: driverLabel || r.driverName || null, driverPhone: r.driverPhone || null, licenceNumber: r.licenceNumber || null, passportNumber: r.passportNumber || null, status: 'invalid', message: e.message || 'Could not process this row', include: false });
+      results.errors.push(`Row ${rowNo} (${truckRegistration || r.truckRegistration}): ${reason}`);
+      if (dryRun) preview.push({ row: rowNo, truck: truckRegistration || r.truckRegistration || null, trailer: trailerRegistration || null, driver: driverLabel || r.driverName || null, driverPhone: r.driverPhone || null, licenceNumber: r.licenceNumber || null, passportNumber: r.passportNumber || null, status: 'invalid', message: reason, include: false });
     }
     sendProgress(results.rowsProcessed);
   }
@@ -1635,9 +1710,14 @@ async function runDriverImport(req, dryRun, onProgress) {
         else driver = await prisma.driverProfile.create({ data: { companyId, employeeId: employee.id, createdById: req.user.id, ...driverData } });
         profileByEmployee.set(employee.id, driver);
       } else {
-        driver = await prisma.driverProfile.create({ data: { companyId, externalName: r.driverName || null, externalPhone: r.driverPhone || null, createdById: req.user.id, ...driverData } });
-        // Push to HR enrollment queue (fire-and-forget)
-        pushExternalDriverToHr(driver, companyId, { autoEnroll: true }).catch(() => {});
+        // One last look at the live table — see findExistingDriverLive.
+        const live = await findExistingDriverLive(companyId, { name: r.driverName, phone: r.driverPhone, licence: r.licenceNumber });
+        if (live) { driver = live; wasUnchanged = true; }
+        else {
+          driver = await prisma.driverProfile.create({ data: { companyId, externalName: r.driverName || null, externalPhone: r.driverPhone || null, createdById: req.user.id, ...driverData } });
+          // Push to HR enrollment queue (fire-and-forget)
+          pushExternalDriverToHr(driver, companyId, { autoEnroll: true }).catch(() => {});
+        }
       }
       if (wasUpdate) results.updated++; else if (wasUnchanged) results.skipped++; else results.created++;
 
@@ -1667,13 +1747,13 @@ async function runDriverImport(req, dryRun, onProgress) {
   return results;
 }
 
-export const importDrivers = asyncHandler(async (req, res) => {
+export const importDrivers = asyncHandler(async (req, res) => withImportLock(req, 'driver', async () => {
   await deliverImportResult(req, res, {
     dryRun: false,
     run: (onProgress) => runDriverImport(req, false, onProgress),
     after: (results) => logActivity({ userId: req.user.id, action: 'IMPORT', entity: 'FleetDriver', metadata: results, ipAddress: req.ip }),
   });
-});
+}));
 
 export const previewDrivers = asyncHandler(async (req, res) => {
   await deliverImportResult(req, res, { dryRun: true, run: (onProgress) => runDriverImport(req, true, onProgress) });
@@ -1765,13 +1845,13 @@ async function runTruckCoordinatorImport(req, dryRun, onProgress) {
   return results;
 }
 
-export const importTruckCoordinators = asyncHandler(async (req, res) => {
+export const importTruckCoordinators = asyncHandler(async (req, res) => withImportLock(req, 'TC assignment', async () => {
   await deliverImportResult(req, res, {
     dryRun: false,
     run: (onProgress) => runTruckCoordinatorImport(req, false, onProgress),
     after: (results) => logActivity({ userId: req.user.id, action: 'IMPORT', entity: 'FleetTruckCoordinator', metadata: results, ipAddress: req.ip }),
   });
-});
+}));
 
 export const previewTruckCoordinators = asyncHandler(async (req, res) => {
   await deliverImportResult(req, res, { dryRun: true, run: (onProgress) => runTruckCoordinatorImport(req, true, onProgress) });
@@ -1789,7 +1869,7 @@ function parseExcludeRows(req) {
 }
 
 export const previewOpsImport = asyncHandler(async (req, res) => runSetsImport(req, res, true, true));
-export const importOps = asyncHandler(async (req, res) => runSetsImport(req, res, false, true));
+export const importOps = asyncHandler(async (req, res) => withImportLock(req, 'OPS', () => runSetsImport(req, res, false, true)));
 
 // In-memory upload for bulk-import spreadsheets (<= 8 MB, .xlsx/.xls/.csv).
 const SHEET_RE = /\.(xlsx|xls|csv)$/i;

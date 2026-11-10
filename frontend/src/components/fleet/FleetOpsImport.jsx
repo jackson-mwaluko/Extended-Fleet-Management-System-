@@ -154,6 +154,9 @@ export default function FleetOpsImport({
   const [included, setIncluded] = useState({});
   const [result, setResult] = useState(null);
   const [confirmOpen, setConfirmOpen] = useState(false);
+  // Set when the progress stream dies mid-commit. The import itself keeps
+  // running on the server, so this must NOT look like a failure to retry.
+  const [interrupted, setInterrupted] = useState(null);
 
   useEffect(() => {
     if (!busy) return;
@@ -286,7 +289,13 @@ export default function FleetOpsImport({
       toast.success('OPS import complete');
       onDone?.();
     } catch (e) {
-      toast.error(e.message || 'Import failed');
+      // A dropped stream is not a failed import. The server deliberately keeps
+      // writing when the client goes away, so re-uploading here is what creates
+      // a duplicate of every row. Say so plainly instead of toasting "failed".
+      const lostConnection = e instanceof TypeError
+        || /network|failed to fetch|load failed|ended without a result|connection/i.test(e?.message || '');
+      if (lostConnection) setInterrupted(e?.message || 'The connection dropped.');
+      else toast.error(e.message || 'Import failed');
     } finally {
       setBusy(false);
       setProgress(null);
@@ -378,6 +387,22 @@ export default function FleetOpsImport({
       >
         <DialogTitle sx={{ fontWeight: 800, py: 1.5, px: 2.5, fontSize: '1.05rem' }}>{title}</DialogTitle>
         <DialogContent dividers sx={{ px: 2.5, py: 2 }}>
+          {interrupted && (
+            <Alert severity="warning" sx={{ mb: 2 }} onClose={() => setInterrupted(null)}>
+              <Typography variant="subtitle2" fontWeight={800} gutterBottom>
+                Connection lost — the import is still running
+              </Typography>
+              <Typography variant="body2" sx={{ mb: 1 }}>
+                Only the progress display stopped ({interrupted}). The server keeps importing your
+                rows so a half-finished fleet is never left behind.
+              </Typography>
+              <Typography variant="body2" fontWeight={700}>
+                Do not upload this file again. Wait a few minutes, close this box and refresh the
+                page to see the result. Re-uploading now would create a second copy of every row.
+              </Typography>
+            </Alert>
+          )}
+
           {step === 'upload' && (
             <Stack spacing={1.5}>
               {templateUrl && (
