@@ -41,22 +41,8 @@ CREATE UNIQUE INDEX IF NOT EXISTS "FleetUnregisteredAsset_companyId_ownerType_re
 
 -- RenameIndex
 -- Postgres truncated these two index names at 63 characters when they were
--- created, so they no longer match what Prisma expects. Renaming clears the
--- drift; guarded because the rename fails outright if the source is absent.
-DO $$
-BEGIN
-  IF EXISTS (SELECT 1 FROM pg_class WHERE relname = 'ServiceReport_status_slaAckBy_slaAckRemindedAt_slaAckEscalatedA')
-     AND NOT EXISTS (SELECT 1 FROM pg_class WHERE relname = 'ServiceReport_status_slaAckBy_slaAckRemindedAt_slaAckEscala_idx') THEN
-    ALTER INDEX "ServiceReport_status_slaAckBy_slaAckRemindedAt_slaAckEscalatedA"
-      RENAME TO "ServiceReport_status_slaAckBy_slaAckRemindedAt_slaAckEscala_idx";
-  END IF;
-END $$;
+-- created, so they no longer match what Prisma expects. IF EXISTS keeps the
+-- statement a no-op where the index is already named correctly.
+ALTER INDEX IF EXISTS "ServiceReport_status_slaAckBy_slaAckRemindedAt_slaAckEscalatedA" RENAME TO "ServiceReport_status_slaAckBy_slaAckRemindedAt_slaAckEscala_idx";
 
-DO $$
-BEGIN
-  IF EXISTS (SELECT 1 FROM pg_class WHERE relname = 'ServiceReport_status_slaResolveBy_slaResolveRemindedAt_slaResol')
-     AND NOT EXISTS (SELECT 1 FROM pg_class WHERE relname = 'ServiceReport_status_slaResolveBy_slaResolveRemindedAt_slaR_idx') THEN
-    ALTER INDEX "ServiceReport_status_slaResolveBy_slaResolveRemindedAt_slaResol"
-      RENAME TO "ServiceReport_status_slaResolveBy_slaResolveRemindedAt_slaR_idx";
-  END IF;
-END $$;
+ALTER INDEX IF EXISTS "ServiceReport_status_slaResolveBy_slaResolveRemindedAt_slaResol" RENAME TO "ServiceReport_status_slaResolveBy_slaResolveRemindedAt_slaR_idx";
