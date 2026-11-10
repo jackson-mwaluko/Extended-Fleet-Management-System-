@@ -124,3 +124,12 @@ export function describeNewPlate(kind, value, plateIndex, { idle } = {}) {
     : '';
   return `${kind} ${plate} is new to this fleet, but ${near.length === 1 ? 'an existing one is' : 'existing ones are'} one character away: ${near.join(', ')}. Check the spelling before importing — a typo here creates a ${kind.toLowerCase()} that does not exist.${idleNote}`;
 }
+
+/*
+ * The index above is not really about plates: it answers "which of these
+ * strings is one character from that one?" for any set of strings. Driver
+ * names need the same question asked — MUSSA YUSUFU HONDE. and MUSSA YUSUFU
+ * HONDE are one character apart — so the generic names are exported too.
+ */
+export const buildSimilarityIndex = buildPlateIndex;
+export const nearbyMatches = nearbyPlates;

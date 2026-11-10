@@ -18,6 +18,7 @@
 
 import prisma from '../../config/prisma.js';
 import ApiError from '../../utils/ApiError.js';
+import { nearbyMatches } from './plateSanity.service.js';
 
 /* Punctuation and case never distinguish two licences: 4006844'682 is 4006844682. */
 export const normalizeIdentifier = (value) => String(value || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
@@ -95,8 +96,41 @@ export async function findDuplicateDriver(companyId, candidate, excludeId = null
 /** Same check, but refuses the write. */
 export async function assertNoDuplicateDriver(companyId, candidate, excludeId = null) {
   const duplicate = await findDuplicateDriver(companyId, candidate, excludeId);
-  if (!duplicate) return;
-  throw new ApiError(409, `${duplicate.reason} Open that driver and update it instead of adding a second record.`);
+  if (duplicate) {
+    throw new ApiError(409, `${duplicate.reason} Open that driver and update it instead of adding a second record.`);
+  }
+  await assertDistinguishableDriver(companyId, candidate, excludeId);
+}
+
+/*
+ * Refuse a driver who cannot be told apart from one already on the fleet:
+ * same name, and nothing — licence, passport, phone, HR code — to separate
+ * them. Defined below findIndistinguishableDriver's rules; see that comment.
+ */
+export async function assertDistinguishableDriver(companyId, candidate, excludeId = null) {
+  const nameKey = normalizeDriverName(candidate.name || candidate.externalName || candidate.licenceName);
+  if (!companyId || !nameKey || isPlaceholderDriverName(nameKey)) return;
+  if (realIdentifier(candidate.licenceNumber) || realIdentifier(candidate.passportNumber)
+    || realIdentifier(candidate.externalPhone || candidate.phone)) return;
+
+  const sameName = await prisma.driverProfile.findMany({
+    where: {
+      companyId,
+      deletedAt: null,
+      ...(excludeId ? { NOT: { id: excludeId } } : {}),
+      licenceNumber: null,
+      passportNumber: null,
+      OR: [{ externalPhone: null }, { externalPhone: '' }],
+    },
+    select: {
+      id: true, externalName: true, licenceName: true, operationalName: true,
+      licenceNumber: true, passportNumber: true, externalPhone: true, hrEmployeeCode: true,
+    },
+  });
+  const twin = sameName.find((profile) => [profile.externalName, profile.licenceName, profile.operationalName]
+    .map(normalizeDriverName).filter(Boolean).includes(nameKey));
+  if (!twin) return;
+  throw new ApiError(409, `${displayName(twin)} is already on this fleet, and there is no licence number, passport or phone to tell the two apart. Add one of those if this is a different person, or open the existing driver instead.`);
 }
 
 /**
@@ -125,4 +159,70 @@ export function describeDriverImportError(error) {
     return 'this employee already has a driver profile';
   }
   return null;
+}
+
+/*
+ * ── Names ──────────────────────────────────────────────────────────────────
+ *
+ * A licence or passport settles identity outright. A name does not, so the
+ * rules below are deliberately narrower than the ones above.
+ *
+ * BLOCKED: a second profile whose name matches an existing one exactly, when
+ * neither carries anything to tell the two apart. That is not two people, it
+ * is one person entered twice — ALISTIDE EMANUELI MTAKI sat on truck T783ETR
+ * as two records for exactly this reason. If they really are two drivers,
+ * giving one a licence number or a phone distinguishes them and the block
+ * lifts by itself.
+ *
+ * FLAGGED, never blocked: a name one character away from an existing one.
+ * MOHAMED/MOHAMMED OMARY WISSI and RAPHAEL DOMINIC/DOMINICK MSHAMI are almost
+ * certainly one person each, but brothers on one fleet can have names that
+ * close, so this is a question put to the operator rather than a refusal.
+ */
+
+/*
+ * Operational stand-ins, not people. A yard needs one per truck — three
+ * trucks under accident means three records — so these are exempt from the
+ * duplicate-name block.
+ */
+const PLACEHOLDER_DRIVER_NAMES = new Set([
+  'shunting', 'underaccident', 'accident', 'spare', 'nodriver', 'unallocated',
+  'unassigned', 'workshop', 'garage', 'parked', 'standby', 'relief', 'vacant',
+  'tba', 'na', 'none', 'unknown', 'driver',
+]);
+
+export const isPlaceholderDriverName = (value) => PLACEHOLDER_DRIVER_NAMES.has(normalizeDriverName(value));
+
+/** Anything that could tell two same-named drivers apart. */
+const hasDistinguisher = (profile) => Boolean(
+  realIdentifier(profile.licenceNumber)
+  || realIdentifier(profile.passportNumber)
+  || realIdentifier(profile.externalPhone || profile.phone)
+  || realIdentifier(profile.hrEmployeeCode),
+);
+
+/**
+ * An existing driver this one is indistinguishable from, or null.
+ * `existing` is the in-memory roster the caller already holds.
+ */
+export function findIndistinguishableDriver(candidate, existing) {
+  const nameKey = normalizeDriverName(candidate.name || candidate.externalName || candidate.licenceName);
+  if (!nameKey || isPlaceholderDriverName(nameKey)) return null;
+  if (hasDistinguisher(candidate)) return null; // it can be told apart; let the identifier rules decide
+  return existing.find((profile) => {
+    if (hasDistinguisher(profile)) return false;
+    return [profile.externalName, profile.licenceName, profile.operationalName]
+      .map(normalizeDriverName).filter(Boolean).includes(nameKey);
+  }) || null;
+}
+
+/**
+ * The sentence shown when a new driver's name is one character from somebody
+ * already on the fleet, or null when it reads as an ordinary new name.
+ */
+export function describeNameNearMiss(name, nameIndex) {
+  if (!name || isPlaceholderDriverName(name)) return null;
+  const near = nearbyMatches(nameIndex, normalizeDriverName(name));
+  if (!near.length) return null;
+  return `Driver "${String(name).trim()}" is new, but ${near.length === 1 ? 'a driver already on this fleet is' : 'drivers already on this fleet are'} one character away. Check the spelling — a typo here creates a second record for the same person.`;
 }

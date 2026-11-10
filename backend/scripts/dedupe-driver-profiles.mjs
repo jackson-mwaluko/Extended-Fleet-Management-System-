@@ -115,6 +115,21 @@ async function main() {
   const find = (id) => { while (parent.get(id) !== id) { parent.set(id, parent.get(parent.get(id))); id = parent.get(id); } return id; };
   const union = (a, b) => { const ra = find(a); const rb = find(b); if (ra !== rb) parent.set(ra, rb); };
 
+  /*
+   * Same name AND the same truck is one person, even with no licence, no
+   * passport and no phone — a driver cannot be two records on one vehicle.
+   * This is what finally caught ALISTIDE EMANUELI MTAKI, who sat on T783ETR
+   * twice. It leaves the yard placeholders alone, because SHUNTING and UNDER
+   * ACCIDENT are spread across different trucks, which is the point of them.
+   */
+  const seenByNameAndTruck = new Map();
+  for (const p of profiles) {
+    const who = name(p.externalName || p.licenceName || p.operationalName);
+    if (!who || !p.assignedVehicleId) continue;
+    const key = `${p.companyId}|${who}|VEH:${p.assignedVehicleId}`;
+    if (seenByNameAndTruck.has(key)) union(p.id, seenByNameAndTruck.get(key)); else seenByNameAndTruck.set(key, p.id);
+  }
+
   const seenBy = new Map(); // `${companyId}|${nameKey}|${identifier}` -> first profile id
   const identOwners = new Map(); // `${companyId}|${identifier}` -> profile ids, for the review list
   for (const p of profiles) {

@@ -18,8 +18,8 @@ import { resolveImportClient } from '../../services/fleet/cargoImport.service.js
 import { loadFleetRegistrationIndex } from '../../services/fleet/opsImport.service.js';
 import { deliverImportResult, wantsImportProgressStream, startImportProgressStream } from '../../services/importProgress.service.js';
 import { acquireImportLock } from '../../services/fleet/importLock.service.js';
-import { describeDriverImportError } from '../../services/fleet/driverDuplicate.service.js';
-import { buildPlateIndex, describeNewPlate, isPlaceholderPlate, normalizePlate } from '../../services/fleet/plateSanity.service.js';
+import { describeDriverImportError, describeNameNearMiss, findIndistinguishableDriver, isPlaceholderDriverName } from '../../services/fleet/driverDuplicate.service.js';
+import { buildPlateIndex, buildSimilarityIndex, describeNewPlate, isPlaceholderPlate, normalizePlate } from '../../services/fleet/plateSanity.service.js';
 
 /* ─────────────────────────────────────────────────────────────────────────────
  * Fleet bulk import / export.
@@ -770,6 +770,13 @@ async function runSetsImport(req, res, dryRun, opsMode = false) {
   const idleTrailerPlates = new Set([...fleetIndex.trailerById.values()]
     .filter((t) => !hookedTrailerIds.has(t.id))
     .map((t) => normalizePlate(t.registrationNumber)));
+  // Same question as the plate index, asked of driver names: MUSSA YUSUFU
+  // HONDE. and MUSSA YUSUFU HONDE are one character apart and became two
+  // records. Placeholders are excluded — a yard needs one SHUNTING per truck.
+  const driverNameIndex = buildSimilarityIndex(
+    drivers.flatMap((d) => [d.externalName, d.licenceName, d.operationalName])
+      .filter((name) => name && !isPlaceholderDriverName(name)),
+  );
   const newAssetsByRow = new Map();
   const notePlate = (rowNo, message) => {
     newAssetsByRow.set(rowNo, [...(newAssetsByRow.get(rowNo) || []), message]);
@@ -778,6 +785,13 @@ async function runSetsImport(req, res, dryRun, opsMode = false) {
     if (!dryRun) results.warnings.push(`Row ${rowNo}: ${message}`);
   };
   const matchKey = (value) => String(value || '').trim().toLowerCase().replace(/\s+/g, ' ');
+  /*
+   * Spreadsheet names carry stray punctuation: "MUSSA YUSUFU HONDE." and
+   * "MUSSA YUSUFU HONDE" are one person, but matchKey keeps the full stop and
+   * treats them as two. Nine driver duplicates came from exactly that. The
+   * loose key drops everything that is not a letter or a digit.
+   */
+  const looseKey = (value) => String(value || '').toLowerCase().replace(/[^a-z0-9]/g, '');
   const normalizeDriverIdentifier = (value) => String(value || '').trim().toUpperCase().replace(/[\s-]/g, '');
   const maskDriverIdentifier = (value) => {
     const normalized = normalizeDriverIdentifier(value);
@@ -832,6 +846,7 @@ async function runSetsImport(req, res, dryRun, opsMode = false) {
   const driverByPassport = new Map();
   const driverByPhone = new Map();
   const driverByName = new Map();
+  const driverByLooseName = new Map();
   const cacheDriver = (driver) => {
     driverById.set(driver.id, driver);
     if (driver.employeeId) driverByEmployee.set(driver.employeeId, driver);
@@ -841,7 +856,10 @@ async function runSetsImport(req, res, dryRun, opsMode = false) {
     if (licence) addIndex(driverByLicence, licence, driver);
     if (passport) addIndex(driverByPassport, passport, driver);
     if (phone) addIndex(driverByPhone, phone, driver);
-    for (const name of driverNameKeys(driver)) addIndex(driverByName, name, driver);
+    for (const name of driverNameKeys(driver)) {
+      addIndex(driverByName, name, driver);
+      addIndex(driverByLooseName, looseKey(name), driver);
+    }
   };
   drivers.forEach(cacheDriver);
   const identifierConflictsByRow = new Map();
@@ -940,6 +958,10 @@ async function runSetsImport(req, res, dryRun, opsMode = false) {
     }
     const byName = chooseByName(driverByName.get(key), name, driverNameKeys);
     if (byName) return byName;
+    // Same name once punctuation is ignored — "HONDE." is "HONDE".
+    const loose = looseKey(name);
+    const byLoose = (driverByLooseName.get(loose) || []).filter((candidate) => driverNameKeys(candidate).some((n) => looseKey(n) === loose));
+    if (byLoose.length === 1) return byLoose[0];
     const byPhone = driverByPhone.get(String(phone || '').trim()) || [];
     const phoneMatch = chooseByName(byPhone, name, driverNameKeys);
     if (phoneMatch) return phoneMatch;
@@ -1351,6 +1373,24 @@ async function runSetsImport(req, res, dryRun, opsMode = false) {
             warn(r, `driver "${driverName || licenceNumber || driverPhone}" was not matched; truck/trailer set was still updated. Enable external drivers or create the employee/driver first to assign the driver.`);
           } else {
             if (!driverName) warn(r, `driver phone/licence was provided but no name — the "Driver Name" column was not recognized in your file (or was left blank). The driver was still created; open it and add a name, or fix the column header and re-upload.`);
+            /*
+             * A driver with the same name and nothing to tell them apart is
+             * not a second person. Refuse the row rather than filing a
+             * duplicate: if they really are two drivers, a licence number or
+             * a phone distinguishes them and this stops applying.
+             */
+            const twin = findIndistinguishableDriver(
+              { name: driverName, licenceNumber, passportNumber: r.passportNumber, externalPhone: driverPhone },
+              [...driverById.values()],
+            );
+            if (twin) {
+              throw new Error(`driver "${driverName}" is already on this fleet with no licence or phone to tell the two apart. Add a licence number or phone to this row if they are different people, or remove the row.`);
+            }
+            // One character out is a question, not a refusal — brothers on one
+            // fleet can have names that close.
+            const nameWarning = describeNameNearMiss(driverName, driverNameIndex);
+            if (nameWarning) notePlate(rowNo, nameWarning);
+
             // One last look at the live table before creating. The snapshot
             // this import matches against cannot see a driver written after
             // the run began — see findExistingDriverLive.
