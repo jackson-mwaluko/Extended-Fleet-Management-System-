@@ -10,7 +10,9 @@
  * the real, working pipeline; a production PWA still needs an HTTPS deployment
  * and, for live GPS, a device/telematics feed calling POST /api/fleet/tracking/ping.
  */
-const CACHE = 'fleetops-fleet-v31';
+// Bump this whenever the fetch strategy changes so existing clients discard
+// entries written by the older cache-first asset handler.
+const CACHE = 'fleetops-fleet-v33';
 const APP_SHELL = ['/', '/index.html', '/favicon.svg', '/manifest.webmanifest'];
 
 self.addEventListener('install', (event) => {
@@ -94,13 +96,28 @@ self.addEventListener('fetch', (event) => {
     // A previous SPA fallback may have cached index.html under this URL.
     // Always refresh the manifest from the network before using the cache.
     if (url.pathname === '/manifest.webmanifest') {
-      event.respondWith(fetch(request).then((resp) => {
-        if (resp.ok) {
-          const copy = resp.clone();
-          caches.open(CACHE).then((c) => c.put(request, copy));
+      event.respondWith((async () => {
+        try {
+          const response = await fetch(request);
+          if (response.ok) {
+            // An SPA fallback can return index.html with status 200 for a
+            // missing manifest. Never cache that HTML as a web manifest.
+            const contentType = response.headers.get('content-type') || '';
+            let valid = /(?:application\/manifest\+json|application\/json)/i.test(contentType);
+            if (valid) {
+              try { valid = !!(await response.clone().json())?.name; } catch { valid = false; }
+            }
+            if (valid) {
+              const copy = response.clone();
+              event.waitUntil(caches.open(CACHE).then((cache) => cache.put(request, copy)));
+              return response;
+            }
+          }
+          return (await caches.match(request)) || response;
+        } catch {
+          return (await caches.match(request)) || Response.error();
         }
-        return resp;
-      }).catch(() => caches.match(request)));
+      })());
       return;
     }
 
@@ -110,36 +127,38 @@ self.addEventListener('fetch', (event) => {
       || /\.(js|mjs|css|map)$/i.test(url.pathname);
 
     if (isCode) {
-      // Vite filenames contain a content hash, so a cached asset is immutable.
-      // Serve it immediately and revalidate in the background. This removes a
-      // full network round-trip whenever a page/tab reuses a route chunk.
-      const network = fetch(request).then((resp) => {
-        if (resp.ok) {
-          const copy = resp.clone();
-          caches.open(CACHE).then((c) => c.put(request, copy));
+      // Fetch code from this deployment first. Cache-first can serve a route
+      // chunk from an old deployment after a new index.html has been installed;
+      // the browser then fails the import and the app has to reload the tab.
+      // Hashed files are still cached for offline use when the network is down.
+      event.respondWith((async () => {
+        try {
+          const response = await fetch(request);
+          if (response.ok) {
+            const copy = response.clone();
+            event.waitUntil(caches.open(CACHE).then((cache) => cache.put(request, copy)));
+          }
+          return response;
+        } catch {
+          return (await caches.match(request)) || Response.error();
         }
-        return resp;
-      });
-      event.waitUntil(network.catch(() => undefined));
-      event.respondWith(
-        caches.match(request).then((cached) => {
-          if (cached) return cached;
-          return network.catch(() => Response.error());
-        })
-      );
+      })());
       return;
     }
 
     if (request.mode === 'navigate' || dest === 'document') {
-      event.respondWith(
-        fetch(request).then((resp) => {
+      event.respondWith((async () => {
+        try {
+          const resp = await fetch(request);
           if (resp.ok) {
             const copy = resp.clone();
-            caches.open(CACHE).then((c) => c.put('/index.html', copy));
+            event.waitUntil(caches.open(CACHE).then((c) => c.put('/index.html', copy)));
           }
           return resp;
-        }).catch(() => caches.match('/index.html'))
-      );
+        } catch {
+          return (await caches.match('/index.html')) || Response.error();
+        }
+      })());
       return;
     }
 

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState, useCallback } from 'react';
-import { Box, ButtonBase, Checkbox, Chip, LinearProgress, Stack, Tooltip, Typography, alpha } from '@mui/material';
+import { Alert, Box, Button, ButtonBase, Checkbox, Chip, LinearProgress, Stack, Tooltip, Typography, alpha } from '@mui/material';
 import { useNavigate } from 'react-router-dom';
 import AddRoundedIcon from '@mui/icons-material/AddRounded';
 import CheckRoundedIcon from '@mui/icons-material/CheckRounded';
@@ -33,7 +33,7 @@ export default function ComplianceDashboard() {
   const d = useDeck();
   const nav = useNavigate();
   const { user } = useAuth();
-  const { data, loading, refreshing, refresh } = useApiData('/fleet/compliance/dashboard');
+  const { data, loading, refreshing, error, refresh } = useApiData('/fleet/compliance/dashboard');
   const [queues, setQueues] = useState({ insurance: null, renewals: null });
   const [unregistered, setUnregistered] = useState(null);
 
@@ -101,6 +101,13 @@ export default function ComplianceDashboard() {
   ].map(([label, to]) => ({ label, onClick: () => nav(to) }));
 
   if (loading && !data) return <Deck label="Compliance"><DeckShimmer /></Deck>;
+  if (error && !data) return (
+    <Deck label="Compliance">
+      <Alert severity="error" action={<Button color="inherit" size="small" onClick={() => refresh()}>Retry</Button>}>
+        Compliance data could not be loaded: {error}
+      </Alert>
+    </Deck>
+  );
 
   const mix = [
     { key: 'ok', label: 'Compliant', value: s.compliant || 0, color: d.tone('success') },
