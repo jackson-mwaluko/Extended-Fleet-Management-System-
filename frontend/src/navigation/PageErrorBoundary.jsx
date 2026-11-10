@@ -13,7 +13,7 @@ export default class PageErrorBoundary extends Component {
   }
 
   componentDidCatch(error) {
-    if (isChunkLoadError(error) && consumeSafeReload(window.location.pathname)) {
+    if (isChunkLoadError(error) && consumeSafeReload()) {
       window.location.reload();
     }
   }
