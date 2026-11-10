@@ -6268,29 +6268,60 @@ model TripStatusHistory {
   @@index([tripId])
 }
 
+// A checklist a driver fills in, owned by SHEQ rather than by the code.
+//
+// The post-trip truck condition checklist used to be a hardcoded list of 21
+// item codes repeated in the backend validator, the web dialog and the mobile
+// screen. Changing a single question meant a release, and the three copies
+// could drift. SHEQ now edits the list; the built-in list survives as the
+// fallback for any company that has not made one of their own, so nothing
+// changes until somebody decides it should.
 model SafetyChecklistTemplate {
-  id              String   @id @default(cuid())
+  id              String        @id @default(cuid())
   companyId       String
   name            String
+  description     String?
+  // Which moment of the journey this checklist belongs to.
+  kind            ChecklistKind @default(PRE_TRIP)
   vehicleCategory String?
-  isActive        Boolean  @default(true)
+  // Exactly one template per (company, kind) is the one drivers are given.
+  // Enforced in the service, which deactivates the previous one as it
+  // promotes the next: a half-applied switch would leave drivers with none.
+  isActive        Boolean       @default(true)
   createdById     String?
-  createdAt       DateTime @default(now())
+  updatedById     String?
+  createdAt       DateTime      @default(now())
+  updatedAt       DateTime      @updatedAt @default(now())
 
   items SafetyChecklistItem[]
 
   @@index([companyId, isActive])
+  @@index([companyId, kind, isActive])
 }
 
 model SafetyChecklistItem {
-  id         String                  @id @default(cuid())
-  templateId String
-  template   SafetyChecklistTemplate @relation(fields: [templateId], references: [id], onDelete: Cascade)
-  label      String
-  critical   Boolean                 @default(false)
-  sortOrder  Int                     @default(0)
+  id           String                  @id @default(cuid())
+  templateId   String
+  template     SafetyChecklistTemplate @relation(fields: [templateId], references: [id], onDelete: Cascade)
+  // Stable identifier submitted with each answer. Null on rows created before
+  // checklists were editable; the service derives one from the label so older
+  // templates keep working.
+  code         String?
+  section      String?
+  label        String
+  // A critical item failing grounds the truck rather than merely noting it.
+  critical     Boolean                 @default(false)
+  // Force the driver to say WHY before the row counts as answered.
+  requiresNote Boolean                 @default(false)
+  isActive     Boolean                 @default(true)
+  sortOrder    Int                     @default(0)
 
   @@index([templateId])
+}
+
+enum ChecklistKind {
+  PRE_TRIP
+  POST_TRIP
 }
 
 model SafetyInspection {

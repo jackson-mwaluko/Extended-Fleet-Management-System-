@@ -25,19 +25,42 @@ Future<void> openChecklistForDriver(BuildContext context, WidgetRef ref, Json in
   if (done == true) ref.invalidate(pendingChecklistsProvider);
 }
 
-/// Mandatory post-trip truck condition check. Same checklist and codes as the
-/// web dialog (DriverWorkspace.jsx POST_TRIP_ITEMS) so the backend's critical
-/// brake/steering rules and SHEQ review behave identically.
+/// Mandatory post-trip truck condition check.
+///
+/// SHEQ owns the questions now (SHEQ > Driver Checklists on the web); the
+/// screen asks the server for the active list on open. The list below is the
+/// one that has always been used and remains the fallback, because a driver
+/// closing a trip in a yard with no signal still has to be able to file the
+/// report. The codes match the web dialog so the backend's critical
+/// brake/steering rules and SHEQ review behave identically either way.
 class _CheckItem {
-  _CheckItem(this.section, this.code, this.label);
+  _CheckItem(this.section, this.code, this.label, {this.critical = false, this.requiresNote = false});
+
+  /// Built from whatever SHEQ has configured for this company.
+  factory _CheckItem.fromJson(Json row) => _CheckItem(
+        row.str('section') ?? 'General',
+        row.str('code') ?? 'ITEM',
+        row.str('label') ?? '',
+        critical: row.flag('critical'),
+        requiresNote: row.flag('requiresNote'),
+      );
+
   final String section;
   final String code;
   final String label;
+
+  /// Failing this grounds the truck rather than merely noting it.
+  final bool critical;
+
+  /// SHEQ requires a written reason before this can be reported broken.
+  final bool requiresNote;
+
   int? rating;
   bool? works;
   String notes = '';
 
   bool get needsAttention => (rating != null && rating! <= 2) || works == false;
+  bool get noteMissing => requiresNote && needsAttention && notes.trim().isEmpty;
   Map<String, dynamic> toJson() => {'section': section, 'itemCode': code, 'label': label, 'rating': rating, 'works': works, 'notes': notes};
 }
 
@@ -127,9 +150,28 @@ class PostTripInspectionScreen extends ConsumerStatefulWidget {
 }
 
 class _PostTripInspectionScreenState extends ConsumerState<PostTripInspectionScreen> {
-  final _items = _checklist();
+  List<_CheckItem> _items = _checklist();
   final _notes = TextEditingController();
   bool _saving = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadChecklist();
+  }
+
+  /// Ask for the company's current checklist. A failure here is not an error
+  /// the driver should see: they keep the built-in list and can still file.
+  Future<void> _loadChecklist() async {
+    try {
+      final res = asJson(await ref.read(apiProvider).get('/fleet/checklists/active?kind=POST_TRIP'));
+      final rows = res.list('items');
+      if (rows.isEmpty || !mounted) return;
+      setState(() => _items = rows.map(_CheckItem.fromJson).toList());
+    } catch (_) {
+      // Offline or unreachable: the built-in list stands.
+    }
+  }
 
   int get _done => _items.where((i) => i.rating != null && i.works != null).length;
 
@@ -155,6 +197,13 @@ class _PostTripInspectionScreenState extends ConsumerState<PostTripInspectionScr
     final tr = ref.read(trProvider);
     if (_done < _items.length) {
       showMessage(context, tr('Please rate every checklist item and confirm whether it works.'), error: true);
+      return;
+    }
+    // SHEQ can require a written reason on an item; "it is broken" with no
+    // explanation gives the workshop nothing to act on.
+    final needsNote = _items.where((i) => i.noteMissing).toList();
+    if (needsNote.isNotEmpty) {
+      showMessage(context, '${tr(needsNote.first.label)}: ${tr('add a note explaining the problem before submitting.')}', error: true);
       return;
     }
     setState(() => _saving = true);

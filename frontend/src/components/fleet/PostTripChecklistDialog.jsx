@@ -9,7 +9,15 @@ import DoneAllIcon from '@mui/icons-material/DoneAllRounded';
 import { api } from '../../api/client.js';
 import { useToast } from '../../context/ToastContext.jsx';
 
-// Same item codes as the mobile checklist; brakes and steering failures ground the truck.
+/*
+ * The list SHEQ starts from, and what this dialog falls back to if the active
+ * checklist cannot be fetched. SHEQ now owns the real list (Fleet > SHEQ >
+ * Checklists); the server resolves it per company and the dialog renders
+ * whatever comes back, so adding a question no longer needs a release.
+ *
+ * Kept here, unchanged, so a driver on a flaky connection still gets a usable
+ * form rather than an empty one.
+ */
 export const POST_TRIP_ITEMS = [
   ['Brakes', 'SERVICE_BRAKES', 'Service brakes'], ['Brakes', 'PARKING_BRAKE', 'Parking brake'], ['Steering', 'STEERING', 'Steering'],
   ['Tyres', 'TYRES_FRONT_LEFT', 'Front-left tyre'], ['Tyres', 'TYRES_FRONT_RIGHT', 'Front-right tyre'], ['Tyres', 'TYRES_REAR', 'Rear tyres'],
@@ -28,20 +36,52 @@ const btnSx = { borderRadius: 3, textTransform: 'none', fontWeight: 800 };
  */
 export default function PostTripChecklistDialog({ inspection, onBehalf = false, submitUrl, onClose, onDone, L = (s) => s }) {
   const toast = useToast();
+  const [definition, setDefinition] = useState(POST_TRIP_ITEMS);
   const [items, setItems] = useState(POST_TRIP_ITEMS);
   const [notes, setNotes] = useState('');
   const [saving, setSaving] = useState(false);
-  useEffect(() => { setItems(POST_TRIP_ITEMS); setNotes(''); }, [inspection?.id]);
+  const [source, setSource] = useState(null);
+
+  // Ask the server what this company's checklist is right now. A driver on a
+  // flaky connection keeps the built-in list rather than an empty form.
+  useEffect(() => {
+    let live = true;
+    setNotes('');
+    (async () => {
+      let rows = POST_TRIP_ITEMS;
+      let from = 'BUILT_IN';
+      try {
+        const { data } = await api.get('/fleet/checklists/active', { params: { kind: 'POST_TRIP' }, _silent: true });
+        const fetched = (data?.data?.items || []).map((item) => ({
+          section: item.section || 'General',
+          itemCode: item.code,
+          label: item.label,
+          critical: !!item.critical,
+          requiresNote: !!item.requiresNote,
+          rating: '', works: '', notes: '',
+        }));
+        if (fetched.length) { rows = fetched; from = data.data.source; }
+      } catch { /* keep the built-in list */ }
+      if (!live) return;
+      setDefinition(rows);
+      setItems(rows.map((row) => ({ ...row })));
+      setSource(from);
+    })();
+    return () => { live = false; };
+  }, [inspection?.id]);
 
   const update = (idx, patch) => setItems((rows) => rows.map((row, i) => (i === idx ? { ...row, ...patch } : row)));
   // Everything checked and working: 5/5 and "works" on every row, notes kept.
   const markAllFine = () => setItems((rows) => rows.map((row) => ({ ...row, rating: 5, works: true })));
+  // An item SHEQ marked note-required cannot be reported broken in silence.
+  const missingNote = items.find((x) => x.requiresNote && (Number(x.rating) <= 2 || x.works === false) && !String(x.notes || '').trim());
   const allFine = items.every((x) => Number(x.rating) === 5 && x.works === true);
   const hasFindings = items.some((x) => (x.rating !== '' && Number(x.rating) <= 2) || x.works === false);
 
   const submit = async () => {
     const incomplete = items.find((x) => !Number.isInteger(Number(x.rating)) || Number(x.rating) < 1 || Number(x.rating) > 5 || typeof x.works !== 'boolean');
     if (incomplete) return toast.error(L('Please rate every checklist item and confirm whether it works.'));
+    if (missingNote) return toast.error(`${L(missingNote.label)}: ${L('add a note explaining the problem before submitting.')}`);
     setSaving(true);
     try {
       const { data: r } = onBehalf
@@ -71,14 +111,19 @@ export default function PostTripChecklistDialog({ inspection, onBehalf = false, 
             <Chip icon={<RouteIcon />} label={inspection?.trip ? `${inspection.trip.origin || '—'} → ${inspection.trip.destination || '—'}` : L('Completed route')} />
             {onBehalf && inspection?.driver?.name && <Chip icon={<PersonIcon />} label={`${L('Driver')}: ${inspection.driver.name}`} />}
           </Stack>
-          {POST_TRIP_ITEMS.map((base, idx) => {
+          {definition.map((base, idx) => {
             const row = items[idx] || base;
-            const sectionChanged = idx === 0 || POST_TRIP_ITEMS[idx - 1].section !== base.section;
+            const sectionChanged = idx === 0 || definition[idx - 1].section !== base.section;
             return (
               <Box key={base.itemCode}>
                 {sectionChanged && <Typography variant="subtitle2" fontWeight={900} color="primary.main" sx={{ mt: idx ? 1 : 0, mb: 0.7 }}>{L(base.section)}</Typography>}
                 <Grid container spacing={1} alignItems="center" sx={{ mb: 1 }}>
-                  <Grid item xs={12} md={4}><Typography variant="body2" fontWeight={750}>{L(base.label)}</Typography></Grid>
+                  <Grid item xs={12} md={4}>
+                    <Typography variant="body2" fontWeight={750}>
+                      {L(base.label)}
+                      {base.critical && <Chip size="small" color="error" variant="outlined" label={L('Critical')} sx={{ ml: 0.75, height: 18, fontWeight: 800 }} />}
+                    </Typography>
+                  </Grid>
                   <Grid item xs={6} md={2}>
                     <TextField select size="small" fullWidth label={L('Rating')} value={row.rating} onChange={(e) => update(idx, { rating: e.target.value === '' ? '' : Number(e.target.value) })}>
                       <MenuItem value="">{L('Select')}</MenuItem>
@@ -92,7 +137,15 @@ export default function PostTripChecklistDialog({ inspection, onBehalf = false, 
                       <MenuItem value="false">{L('No')}</MenuItem>
                     </TextField>
                   </Grid>
-                  <Grid item xs={12} md={4}><TextField size="small" fullWidth label={L('Note if attention is needed')} value={row.notes} onChange={(e) => update(idx, { notes: e.target.value })} /></Grid>
+                  <Grid item xs={12} md={4}>
+                    <TextField
+                      size="small" fullWidth
+                      label={base.requiresNote ? L('Note (required if not fine)') : L('Note if attention is needed')}
+                      value={row.notes}
+                      onChange={(e) => update(idx, { notes: e.target.value })}
+                      error={base.requiresNote && (Number(row.rating) <= 2 || row.works === false) && !String(row.notes || '').trim()}
+                    />
+                  </Grid>
                 </Grid>
               </Box>
             );

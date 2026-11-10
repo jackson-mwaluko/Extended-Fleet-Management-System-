@@ -24,6 +24,7 @@ import * as workspace from '../controllers/fleet/driverWorkspaceController.js';
 import * as postTrip from '../controllers/fleet/postTripInspectionController.js';
 import * as routes from '../controllers/fleet/routeController.js';
 import * as timeline from '../controllers/fleet/tripTimelineController.js';
+import * as checklists from '../controllers/sheq/checklistController.js';
 import * as uploads from '../controllers/fleet/uploadController.js';
 import * as operations from '../controllers/fleet/operationsController.js';
 import * as handover from '../controllers/fleet/handoverController.js';
@@ -194,6 +195,11 @@ router.patch('/routes/:id/overstay', ANY('fleet.route.manage', 'fleet.route.over
 // Per-leg time frames: Dar to the border, the crossing, the run to offloading,
 // the offloading itself. Configured by the same people who set the whole-trip
 // overstay policy, since it is the same decision at finer grain.
+// What the driver's app and the web dialog render. Authenticated users only;
+// it answers for every driver, falling back to the built-in list so a
+// checklist can never fail to open because nobody configured one.
+router.get('/checklists/active', checklists.getActiveChecklist);
+
 router.get('/stages', P('fleet.route.view'), timeline.listTripStages);
 router.get('/routes/:id/stages', P('fleet.route.view'), timeline.getRouteStages);
 router.put('/routes/:id/stages', ANY('fleet.route.manage', 'fleet.route.overstay.manage'), timeline.setRouteStages);

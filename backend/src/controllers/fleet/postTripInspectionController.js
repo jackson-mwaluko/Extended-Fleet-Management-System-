@@ -5,9 +5,14 @@ import { logActivity } from '../../utils/activity.js';
 import { notify } from '../../services/notification.service.js';
 import { fleetPermissionScopeWhere } from '../../utils/fleetAccess.js';
 import { activeTemporaryAssignmentsForCoordinator, canCoordinatorOperateVehicle } from '../../services/fleet/responsibility.service.js';
+import { resolveChecklist } from '../../services/fleet/checklistTemplate.service.js';
 
-const CRITICAL_CODES = new Set(['SERVICE_BRAKES', 'PARKING_BRAKE', 'STEERING']);
-const REQUIRED_ITEM_CODES = new Set(['SERVICE_BRAKES', 'PARKING_BRAKE', 'STEERING', 'TYRES_FRONT_LEFT', 'TYRES_FRONT_RIGHT', 'TYRES_REAR', 'ENGINE', 'OIL_LEAK', 'COOLANT', 'SUSPENSION', 'HEADLIGHTS', 'BRAKE_LIGHTS', 'INDICATORS', 'BATTERY', 'DASHBOARD_WARNINGS', 'MIRRORS', 'WINDSCREEN', 'DOORS', 'FIRE_EXTINGUISHER', 'TRIANGLES', 'FIRST_AID']);
+/*
+ * What counts as a complete checklist is no longer written here. SHEQ owns the
+ * list (checklistTemplate.service.js); a company that has not made one of
+ * their own gets the same built-in 21 items this file used to hardcode, so
+ * nothing changed for drivers when the list became editable.
+ */
 
 async function currentDriver(userId) {
   const employee = await prisma.employee.findFirst({ where: { userId, deletedAt: null, isActive: true }, select: { id: true, companyId: true } });
@@ -53,8 +58,12 @@ export async function withContext(inspections) {
  */
 export async function recordInspection(inspection, body, req, { onBehalf = false } = {}) {
   const items = Array.isArray(body?.items) ? body.items : [];
-  if (items.length !== REQUIRED_ITEM_CODES.size) throw ApiError.badRequest('Complete every truck condition checklist item before submitting');
   if (inspection.status !== 'PENDING') throw ApiError.badRequest('This post-trip inspection has already been submitted');
+
+  // The checklist as SHEQ currently defines it for this company.
+  const checklist = await resolveChecklist(inspection.companyId, 'POST_TRIP');
+  const expected = new Map(checklist.items.map((item) => [item.code, item]));
+  const criticalCodes = new Set(checklist.items.filter((item) => item.critical).map((item) => item.code));
   const trip = await prisma.trip.findUnique({ where: { id: inspection.tripId } });
   const vehicle = await prisma.vehicle.findUnique({ where: { id: inspection.vehicleId } });
   if (!trip || !vehicle) throw ApiError.badRequest('Trip or truck linked to this inspection is no longer available');
@@ -66,7 +75,13 @@ export async function recordInspection(inspection, body, req, { onBehalf = false
     if (typeof raw.works !== 'boolean') throw ApiError.badRequest(`Checklist row ${index + 1}: confirm whether the item works`);
     const works = raw.works;
     const maintenanceRequired = rating <= 2 || works === false;
-    const critical = rating === 1 || (CRITICAL_CODES.has(itemCode) && maintenanceRequired);
+    const defined = expected.get(itemCode);
+    // A note can be made mandatory per item, so "it is broken" cannot be filed
+    // without saying how.
+    if (defined?.requiresNote && maintenanceRequired && !String(raw.notes || '').trim()) {
+      throw ApiError.badRequest(`${defined.label}: add a note explaining the problem before submitting`);
+    }
+    const critical = rating === 1 || (criticalCodes.has(itemCode) && maintenanceRequired);
     return {
       section: String(raw.section || 'GENERAL').slice(0, 80),
       itemCode: itemCode.slice(0, 80),
@@ -79,9 +94,18 @@ export async function recordInspection(inspection, body, req, { onBehalf = false
     };
   });
 
+  /*
+   * Every question on the active checklist must be answered. Naming the
+   * missing ones matters more now that the list can change under a driver who
+   * loaded the form before an edit: "add Spare Tyre" is actionable, "the
+   * checklist is incomplete" is not.
+   */
   const submittedCodes = new Set(normalized.map((item) => item.itemCode));
-  if (submittedCodes.size !== REQUIRED_ITEM_CODES.size || [...REQUIRED_ITEM_CODES].some((code) => !submittedCodes.has(code))) {
-    throw ApiError.badRequest('The checklist is missing a required truck condition item');
+  const missing = checklist.items.filter((item) => !submittedCodes.has(item.code));
+  if (missing.length) {
+    throw ApiError.badRequest(missing.length === checklist.items.length
+      ? 'Complete every truck condition checklist item before submitting'
+      : `The checklist is missing: ${missing.slice(0, 5).map((item) => item.label).join(', ')}${missing.length > 5 ? ` and ${missing.length - 5} more` : ''}. Reload the checklist if SHEQ has just changed it.`);
   }
 
   const failures = normalized.filter((x) => x.maintenanceRequired);

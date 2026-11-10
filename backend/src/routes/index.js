@@ -35,6 +35,7 @@ import * as sheqMgmtReport from '../controllers/sheq/managementReportController.
 import * as sheqFinal from '../controllers/sheq/finalControlsController.js';
 import * as sheqBoard from '../controllers/sheq/boardReportController.js';
 import * as sheqPostTrip from '../controllers/sheq/postTripReviewController.js';
+import * as sheqChecklists from '../controllers/sheq/checklistController.js';
 import * as workshop from '../controllers/workshop/bridgeController.js';
 import * as workshopJob from '../controllers/workshop/lifecycleController.js';
 import * as workshopIntake from '../controllers/workshop/intakeController.js';
@@ -165,6 +166,18 @@ sheqRouter.post('/post-trip-reviews/:id/decision', authorize('SUPER_ADMIN', 'SHE
 // defect are skipped and returned, so a faulty truck can never be waved
 // through by a bulk action.
 sheqRouter.post('/post-trip-reviews/bulk-clear', authorize('SUPER_ADMIN', 'SHEQ_MANAGER', 'SHEQ_OFFICER', 'GENERAL_MANAGER', 'GCEO'), sheqPostTrip.bulkClearPostTripReviews);
+// SHEQ writes the checklists drivers fill in: add, remove, reorder, rename,
+// mark an item critical, or force a note when something is reported broken.
+// Viewing is open to the ops audience; changing what drivers are asked is
+// restricted to SHEQ and Super Admin.
+const sheqChecklistAuthors = authorize('SUPER_ADMIN', 'SHEQ_MANAGER', 'SHEQ_OFFICER');
+sheqRouter.get('/checklists', sheqOpsAccess, sheqChecklists.listChecklists);
+sheqRouter.get('/checklists/starter', sheqOpsAccess, sheqChecklists.getStarterChecklist);
+sheqRouter.post('/checklists', sheqChecklistAuthors, sheqChecklists.createChecklist);
+sheqRouter.put('/checklists/:id', sheqChecklistAuthors, sheqChecklists.updateChecklist);
+sheqRouter.post('/checklists/:id/activate', sheqChecklistAuthors, sheqChecklists.activateChecklist);
+sheqRouter.delete('/checklists/:id', sheqChecklistAuthors, sheqChecklists.deleteChecklist);
+
 sheqRouter.get('/desk', sheqOpsAccess, sheqDesk.desk);
 sheqRouter.get('/assignees', sheqOpsAccess, sheqDesk.assignees);
 sheqRouter.get('/categories', sheq.listCategories);
