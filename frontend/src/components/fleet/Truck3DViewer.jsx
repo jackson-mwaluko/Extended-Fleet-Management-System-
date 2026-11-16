@@ -27,7 +27,7 @@
 import { cardShadow } from '../../theme/tokens.js';
 import { useEffect, useRef, useState } from 'react';
 import '@google/model-viewer';
-import { Box, ButtonBase, LinearProgress, Stack, Tooltip, Typography } from '@mui/material';
+import { Box, Button, ButtonBase, LinearProgress, Stack, Tooltip, Typography } from '@mui/material';
 import { alpha } from '@mui/material/styles';
 import ThreeSixtyIcon from '@mui/icons-material/ThreeSixty';
 import CenterFocusStrongIcon from '@mui/icons-material/CenterFocusStrongOutlined';
@@ -45,6 +45,15 @@ import {
 const BASE = import.meta.env?.BASE_URL || '/';
 export const TRUCK_MODEL = `${BASE}${DEFAULT_TWIN.src}`;
 const MESHOPT_DECODER = `${BASE}models/meshopt_decoder.js`;
+/*
+ * Where the model is downloaded from. Set VITE_TRUCK_MODEL_URL to a public
+ * Supabase Storage address (backend/scripts/upload-truck-model.mjs prints it)
+ * to serve the 3.4 MB model from there; otherwise it comes with the website.
+ * Exported for the tests.
+ */
+export const modelUrl = (twinSrc, configured = import.meta.env?.VITE_TRUCK_MODEL_URL) => (
+  configured && String(configured).trim() ? String(configured).trim() : `${BASE}${twinSrc}`
+);
 
 /*
  * The model is meshopt-compressed. model-viewer carries the decoder but only
@@ -52,6 +61,33 @@ const MESHOPT_DECODER = `${BASE}models/meshopt_decoder.js`;
  * model loads — so this runs as the module loads, with a copy served from our
  * own public folder rather than a CDN.
  */
+/**
+ * Why the 3D truck did not show, in words a person can act on. Checks, in
+ * order: 3D graphics (WebGL) in the browser, then what the server sent for the
+ * model file — a missing file, or the web page sent in its place (a server
+ * that answers every unknown address with the app). Exported for the tests.
+ */
+export async function diagnoseModel(url, { fetchImpl = (typeof fetch === 'function' ? fetch : null), hasWebGL = webglAvailable } = {}) {
+  if (!hasWebGL()) return 'This browser has 3D graphics (WebGL) switched off or blocked. Turn on hardware acceleration in the browser settings.';
+  if (!fetchImpl) return 'The 3D model could not be loaded.';
+  try {
+    const res = await fetchImpl(url, { cache: 'no-store' });
+    if (!res.ok) return `The 3D model file is missing on the server (${res.status} for ${url}). Redeploy so public/models/ is included.`;
+    const type = String(res.headers?.get?.('content-type') || '');
+    if (type.includes('text/html')) return `The server sent a web page instead of the 3D model (${url}). The model file is not on the server, or the web server sends the app for unknown files.`;
+    return 'The 3D model downloaded but could not be drawn on this device.';
+  } catch {
+    return `The 3D model could not be downloaded (${url}). Check the connection or the server.`;
+  }
+}
+
+function webglAvailable() {
+  try {
+    const c = document.createElement('canvas');
+    return Boolean(c.getContext('webgl2') || c.getContext('webgl') || c.getContext('experimental-webgl'));
+  } catch { return false; }
+}
+
 const ModelViewer = typeof customElements !== 'undefined' ? customElements.get('model-viewer') : null;
 if (ModelViewer && !ModelViewer.meshoptDecoderLocation) ModelViewer.meshoptDecoderLocation = MESHOPT_DECODER;
 
@@ -153,6 +189,7 @@ export default function Truck3DViewer({
   const [progress, setProgress] = useState(0);
   const [loaded, setLoaded] = useState(false);
   const [failed, setFailed] = useState(false);
+  const [failReason, setFailReason] = useState('');
   const [full, setFull] = useState(false);
   const [hover, setHover] = useState(null); // { code, x, y } under the pointer
   const pressed = useRef(null);
@@ -195,7 +232,12 @@ export default function Truck3DViewer({
     el.dataset.wired = '1';
     el.addEventListener('progress', (e) => setProgress(Number(e.detail?.totalProgress || 0)));
     el.addEventListener('load', () => setLoaded(true));
-    el.addEventListener('error', () => setFailed(true));
+    el.addEventListener('error', (e) => {
+      setFailed(true);
+      // eslint-disable-next-line no-console
+      console.error('3D truck failed to load', e?.detail || e);
+      diagnoseModel(el.getAttribute('src') || '').then(setFailReason);
+    });
     // Dragging the truck is a choice of view; stop the turntable so it stays put.
     el.addEventListener('camera-change', (e) => { if (e.detail?.source === 'user-interaction') setSpinning(false); });
   };
@@ -332,7 +374,7 @@ export default function Truck3DViewer({
 
         <model-viewer
           ref={onRef}
-          src={`${BASE}${twin.src}`}
+          src={modelUrl(twin.src)}
           alt={`3D model of truck ${truckNumber || ''}`.trim()}
           camera-controls
           disable-zoom
@@ -414,7 +456,10 @@ export default function Truck3DViewer({
         )}
         {failed && (
           <Stack alignItems="center" justifyContent="center" sx={{ position: 'absolute', inset: 0, zIndex: 2 }}>
-            <Typography sx={{ fontSize: 13, color: 'text.secondary', fontWeight: 600 }}>The 3D truck could not be shown on this device.</Typography>
+            <Typography sx={{ fontSize: 13, color: 'text.secondary', fontWeight: 600 }}>The 3D truck could not be shown.</Typography>
+            {failReason && <Typography sx={{ fontSize: 12, color: 'text.secondary', mt: 0.5, maxWidth: 380, textAlign: 'center', px: 2 }}>{failReason}</Typography>}
+            <Button size="small" variant="outlined" onClick={() => { setFailed(false); setFailReason(''); setLoaded(false); const el = viewer.current; if (el) { const src = el.getAttribute('src'); el.setAttribute('src', ''); el.setAttribute('src', src); } }}
+              sx={{ mt: 1.25, borderRadius: 99, textTransform: 'none', fontWeight: 800 }}>Try again</Button>
           </Stack>
         )}
 

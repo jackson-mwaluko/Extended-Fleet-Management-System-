@@ -116,6 +116,26 @@ describe('the 3D truck', () => {
   it('says so when the device cannot show it', async () => {
     show({});
     await act(async () => { document.querySelector('model-viewer').dispatchEvent(new Event('error')); });
-    expect(screen.getByText('The 3D truck could not be shown on this device.')).toBeInTheDocument();
+    expect(screen.getByText('The 3D truck could not be shown.')).toBeInTheDocument();
+  });
+});
+
+describe('why the 3D truck did not show', async () => {
+  const { diagnoseModel } = await import('./Truck3DViewer.jsx');
+  const res = (status, type) => async () => ({ ok: status < 400, status, headers: { get: () => type } });
+  it('names the cause', async () => {
+    expect(await diagnoseModel('/models/fleet-truck.glb', { hasWebGL: () => false, fetchImpl: res(200, 'model/gltf-binary') })).toMatch(/WebGL/);
+    expect(await diagnoseModel('/models/fleet-truck.glb', { hasWebGL: () => true, fetchImpl: res(404, 'text/html') })).toMatch(/missing on the server \(404/);
+    expect(await diagnoseModel('/models/fleet-truck.glb', { hasWebGL: () => true, fetchImpl: res(200, 'text/html; charset=utf-8') })).toMatch(/web page instead of the 3D model/);
+    expect(await diagnoseModel('/x.glb', { hasWebGL: () => true, fetchImpl: async () => { throw new Error('offline'); } })).toMatch(/could not be downloaded/);
+  });
+});
+
+describe('where the 3D truck comes from', async () => {
+  const { modelUrl } = await import('./Truck3DViewer.jsx');
+  it('uses the Supabase address when one is set, else the website copy', () => {
+    expect(modelUrl('models/fleet-truck.glb', 'https://x.supabase.co/storage/v1/object/public/fleet-models/fleet-truck.glb'))
+      .toBe('https://x.supabase.co/storage/v1/object/public/fleet-models/fleet-truck.glb');
+    expect(modelUrl('models/fleet-truck.glb', '')).toBe('/models/fleet-truck.glb');
   });
 });

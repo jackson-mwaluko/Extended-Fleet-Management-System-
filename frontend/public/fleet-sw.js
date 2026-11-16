@@ -12,7 +12,11 @@
  */
 // Bump this whenever the fetch strategy changes so existing clients discard
 // entries written by the older cache-first asset handler.
-const CACHE = 'fleetops-fleet-v33';
+// v34: never keep the app's index.html as a file. A host that answers missing
+// files with index.html (CloudFront/S3 error pages) had left HTML cached under
+// /models/fleet-truck.glb, so the 3D truck kept failing after the real file was
+// deployed. Bumping the name throws those entries away.
+const CACHE = 'fleetops-fleet-v34';
 const APP_SHELL = ['/', '/index.html', '/favicon.svg', '/manifest.webmanifest'];
 
 self.addEventListener('install', (event) => {
@@ -162,12 +166,19 @@ self.addEventListener('fetch', (event) => {
       return;
     }
 
-    event.respondWith(caches.match(request).then((cached) => cached || fetch(request).then((resp) => {
-      if (resp.ok) {
+    // Other files (images, the 3D model…). A web page is never a valid answer
+    // for one of these: it is the host's fallback for a missing file, so it is
+    // neither served from the cache nor stored in it.
+    const isHtml = (resp) => /text\/html/i.test(resp?.headers?.get('content-type') || '');
+    event.respondWith((async () => {
+      const cached = await caches.match(request);
+      if (cached && !isHtml(cached)) return cached;
+      const resp = await fetch(request);
+      if (resp.ok && !isHtml(resp)) {
         const copy = resp.clone();
-        caches.open(CACHE).then((c) => c.put(request, copy));
+        event.waitUntil(caches.open(CACHE).then((c) => c.put(request, copy)));
       }
       return resp;
-    })));
+    })());
   }
 });
