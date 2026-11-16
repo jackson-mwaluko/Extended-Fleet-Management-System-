@@ -43,17 +43,28 @@ import {
 } from './truckComponents.js';
 
 const BASE = import.meta.env?.BASE_URL || '/';
-export const TRUCK_MODEL = `${BASE}${DEFAULT_TWIN.src}`;
 const MESHOPT_DECODER = `${BASE}models/meshopt_decoder.js`;
 /*
- * Where the model is downloaded from. Set VITE_TRUCK_MODEL_URL to a public
- * Supabase Storage address (backend/scripts/upload-truck-model.mjs prints it)
- * to serve the 3.4 MB model from there; otherwise it comes with the website.
+ * Where the model is downloaded from: the public Supabase copy by default.
+ * VITE_TRUCK_MODEL_URL can point elsewhere, or be "local" for the copy bundled
+ * with the website. backend/scripts/upload-truck-model.mjs refreshes Supabase.
  * Exported for the tests.
  */
-export const modelUrl = (twinSrc, configured = import.meta.env?.VITE_TRUCK_MODEL_URL) => (
-  configured && String(configured).trim() ? String(configured).trim() : `${BASE}${twinSrc}`
-);
+// The public Supabase copy (bucket fleet-models). Not a secret: the file is
+// public. Kept here, not only in .env, because .env files never reach the build
+// server, and a build without it fell back to a site copy the host did not have.
+export const SUPABASE_TRUCK_MODEL = 'https://tvqwrggiwcuhcfpqbynm.supabase.co/storage/v1/object/public/fleet-models/fleet-truck.glb';
+export const FLEET_TRUCK_SRC = 'models/fleet-truck.glb';
+export const modelUrl = (twinSrc, configured = import.meta.env?.VITE_TRUCK_MODEL_URL) => {
+  // Only the fleet truck lives in Supabase; any other model keeps its own file.
+  if (twinSrc !== FLEET_TRUCK_SRC) return `${BASE}${twinSrc}`;
+  const value = String(configured ?? '').trim();
+  // "local" serves the copy bundled with the website (public/models/).
+  if (value.toLowerCase() === 'local') return `${BASE}${twinSrc}`;
+  return value || SUPABASE_TRUCK_MODEL;
+};
+/** Where the fleet truck is downloaded from (Supabase by default). */
+export const TRUCK_MODEL = modelUrl(DEFAULT_TWIN.src);
 
 /*
  * The model is meshopt-compressed. model-viewer carries the decoder but only

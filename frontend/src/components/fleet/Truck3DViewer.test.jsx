@@ -133,9 +133,11 @@ describe('why the 3D truck did not show', async () => {
 
 describe('where the 3D truck comes from', async () => {
   const { modelUrl } = await import('./Truck3DViewer.jsx');
-  it('uses the Supabase address when one is set, else the website copy', () => {
+  it('uses the address set, "local" for the website copy, and Supabase when nothing is set', () => {
     expect(modelUrl('models/fleet-truck.glb', 'https://x.supabase.co/storage/v1/object/public/fleet-models/fleet-truck.glb'))
       .toBe('https://x.supabase.co/storage/v1/object/public/fleet-models/fleet-truck.glb');
-    expect(modelUrl('models/fleet-truck.glb', '')).toBe('/models/fleet-truck.glb');
+    expect(modelUrl('models/fleet-truck.glb', 'local')).toBe('/models/fleet-truck.glb');
+    // Nothing set (a build server without .env): still the Supabase copy.
+    expect(modelUrl('models/fleet-truck.glb', undefined)).toMatch(/supabase\.co\/storage\/v1\/object\/public\/fleet-models\/fleet-truck\.glb$/);
   });
 });
