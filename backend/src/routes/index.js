@@ -15,10 +15,13 @@ import * as assignments from '../controllers/assignmentController.js';
 import * as settings from '../controllers/settingsController.js';
 import * as dashboard from '../controllers/dashboardController.js';
 import * as executive from '../controllers/executiveController.js';
+import * as platformOverview from '../controllers/platformOverviewController.js';
+import * as gmOverview from '../controllers/gmOverviewController.js';
 import * as connectedOps from '../controllers/connectedOperationsController.js';
 import * as operationalFlow from '../controllers/operationalFlowController.js';
 import * as i18n from '../controllers/i18nController.js';
 import * as currencyPreference from '../controllers/currencyPreferenceController.js';
+import * as tablePreference from '../controllers/tablePreferenceController.js';
 import * as sheq from '../controllers/sheq/reportController.js';
 import * as sheqCase from '../controllers/sheq/investigationController.js';
 import * as sheqRisk from '../controllers/sheq/riskController.js';
@@ -101,7 +104,11 @@ router.use('/auth', authRouter);
 const dashRouter = Router();
 dashRouter.use(authenticate);
 dashRouter.get('/stats', requireSubscribedModule('ict'), executiveModuleAccess('ict'), dashboard.dashboardStats);
+dashRouter.get('/gm', authorize('SUPER_ADMIN', 'GENERAL_MANAGER'), gmOverview.gmOverview);
+dashRouter.get('/super-admin', authorize('SUPER_ADMIN'), platformOverview.superAdminOverview);
+dashRouter.get('/executive/period', authorize('SUPER_ADMIN','GCEO','GCFO','GENERAL_MANAGER'), executive.executivePeriod);
 dashRouter.get('/executive', authorize('SUPER_ADMIN','GCEO','GCFO','GENERAL_MANAGER'), executive.executiveDashboard);
+dashRouter.get('/cfo/period', requireSubscribedModule(['finance', 'fleet']), authorize('SUPER_ADMIN','GCFO','FINANCE_MANAGER'), executive.cfoPeriod);
 dashRouter.get('/cfo', requireSubscribedModule('finance'), authorize('SUPER_ADMIN','GCFO','FINANCE_MANAGER'), executive.cfoDashboard);
 dashRouter.get('/cfo/analytics', requireSubscribedModule('finance'), requireFleetPermission('fleet.financials.view'), executive.cfoAnalytics);
 dashRouter.get('/me', dashboard.myDashboard);
@@ -141,6 +148,9 @@ router.use('/i18n', i18nRouter);
 const preferencesRouter = Router();
 preferencesRouter.use(authenticate);
 preferencesRouter.get('/currency', currencyPreference.getCurrencyPreference);
+// Which columns each person shows on a table (compliance registers).
+preferencesRouter.get('/columns/:table', tablePreference.getTableColumns);
+preferencesRouter.put('/columns/:table', tablePreference.setTableColumns);
 preferencesRouter.put('/currency', requireSubscribedModule('fx'), currencyPreference.setCurrencyPreference);
 // Company exchange rates (Finance sets; everyone's figures convert with them).
 preferencesRouter.get('/fx-rates', requireSubscribedModule('fx'), currencyPreference.listFxRates);
@@ -158,6 +168,7 @@ const sheqManage = authorize('SUPER_ADMIN', 'SHEQ_MANAGER', 'SHEQ_OFFICER', 'DEP
 const sheqOpsAccess = authorize('SUPER_ADMIN', 'SHEQ_MANAGER', 'SHEQ_OFFICER', 'DEPARTMENT_MANAGER', 'GENERAL_MANAGER', 'TRANSPORT_MANAGER', 'OPERATIONS_MANAGER', 'GCEO', 'GCFO');
 const sheqLead = authorize('SUPER_ADMIN', 'SHEQ_MANAGER', 'DEPARTMENT_MANAGER', 'GENERAL_MANAGER', 'GCEO');
 sheqRouter.get('/dashboard', sheqOpsAccess, sheqDash.dashboard);
+sheqRouter.get('/truck-spotlight', sheqOpsAccess, sheqDash.truckSpotlight);
 sheqRouter.get('/workshop-releases', sheqOpsAccess, sheqDash.workshopReleases);
 sheqRouter.get('/post-trip-reviews', sheqOpsAccess, sheqPostTrip.listPostTripReviews);
   sheqRouter.post('/post-trip-reviews/:id/submit-checklist', authorize('SUPER_ADMIN', 'SHEQ_MANAGER', 'SHEQ_OFFICER', 'GENERAL_MANAGER', 'GCEO'), sheqPostTrip.submitPostTripChecklist);
@@ -359,6 +370,7 @@ workshopRouter.post('/maintenance/run', workshopManage, wsMaint.runDueScan);
 workshopRouter.post('/maintenance/plans/:id/complete', workshopManage, wsMaint.completePlan);
 // Analytics (§27–28) + Vehicle-Workshop-360 (§32)
 workshopRouter.get('/analytics', wsAnalytics.analytics);
+workshopRouter.put('/settings/bays', workshopManage, wsAnalytics.setBayCapacity);
 workshopRouter.get('/vehicles/:vehicleId/360', wsAnalytics.vehicle360);
 // Registers: tyres (§30), tools (§23), removed parts (§15), garages (§17)
 workshopRouter.get('/tyres', wsReg.listTyres);
@@ -526,6 +538,8 @@ settingsRouter.patch('/assignment', authorize('SUPER_ADMIN'), settings.updateAss
 settingsRouter.patch('/module-visibility', authorize('SUPER_ADMIN'), settings.updateModuleVisibility);
 settingsRouter.patch('/app-brand', authorize('SUPER_ADMIN'), settings.updateAppBrand);
 settingsRouter.patch('/maintenance', authorize('SUPER_ADMIN'), settings.updateMaintenance);
+settingsRouter.get('/dashboard-rotation', settings.dashboardRotation);
+settingsRouter.patch('/dashboard-rotation', authorize('SUPER_ADMIN'), settings.updateDashboardRotation);
 // Outbound HR/Payroll driver exchange — off until a Super Admin turns it on.
 settingsRouter.patch('/integrations', authorize('SUPER_ADMIN'), settings.updateIntegrations);
 router.use('/settings', settingsRouter);

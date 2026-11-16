@@ -3,6 +3,9 @@ import asyncHandler from '../../utils/asyncHandler.js';
 import { accessibleCompanyIds } from '../../utils/companyScope.js';
 import { closureRate } from '../../services/sheq/metrics.service.js';
 import { cached, TTL, DASHBOARD_CACHE } from '../../utils/ttlCache.js';
+import { buildRiskMatrix } from '../../services/sheq/riskMatrix.service.js';
+import { buildTruckSpotlight, spotlightSelection } from '../../services/sheq/truckSpotlight.service.js';
+import { checksFromPostTrip, componentStates } from '../../services/fleet/truckComponents.service.js';
 
 // Each metric is isolated so one model quirk can't blank the whole dashboard.
 async function safe(fn, fallback = null) { try { return await fn(); } catch { return fallback; } }
@@ -100,8 +103,33 @@ async function buildSheqDashboard(user) {
     if (k in mIndex) { const m = months[mIndex[k]]; m.incidents++; if ((r.categoryCode || '').includes('NEAR_MISS')) m.nearMisses++; }
   }
 
+  // Open risks, placed on the matrix where they stand today.
+  const openRisks = await safe(() => prisma.riskAssessment.findMany({
+    where: { ...scope, status: { in: ['ACTIVE', 'UNDER_REVIEW'] } },
+    select: { matrixSize: true, likelihood: true, impact: true, residualLikelihood: true, residualImpact: true },
+  }), []);
+
+  // When somebody was last hurt, and which kinds of case come up most.
+  const [lastInjury, firstCase, categoryGroups] = await Promise.all([
+    safe(() => prisma.serviceReport.findFirst({ where: { ...sheqScope, anyoneInjured: true }, orderBy: { createdAt: 'desc' }, select: { createdAt: true } }), null),
+    safe(() => prisma.serviceReport.findFirst({ where: sheqScope, orderBy: { createdAt: 'asc' }, select: { createdAt: true } }), null),
+    safe(() => prisma.serviceReport.groupBy({ by: ['categoryLabel'], where: sheqScope, _count: { _all: true } }), []),
+  ]);
+
   return {
     generatedAt: now.toISOString(),
+    riskMatrix: buildRiskMatrix(openRisks),
+    safety: {
+      lastInjuryAt: lastInjury?.createdAt || null,
+      // With no injury on record the count runs from the first case logged,
+      // which is as far back as the system can vouch for.
+      recordsSince: firstCase?.createdAt || null,
+    },
+    topCategories: categoryGroups
+      .filter((row) => row.categoryLabel)
+      .map((row) => ({ label: row.categoryLabel, count: row._count?._all || 0 }))
+      .sort((a, b) => b.count - a.count)
+      .slice(0, 6),
     kpis: {
       total, open, critical, nearMiss, injuries, environmental, quality,
       unassigned, slaOverdue, slaAckOverdue, highRiskTrips, criticalRoadPatrol, workshopAwaitingSheq, trucksOnHold,
@@ -155,3 +183,140 @@ export const workshopReleases = asyncHandler(async (req, res) => {
   const shape = (j) => ({ ...j, vehicle: vById.get(j.vehicleId) || null, sourceReport: j.sourceReportId ? rById.get(j.sourceReportId) || null : null });
   res.json({ success: true, data: { waiting: waiting.map(shape), recent: recent.map(shape) } });
 });
+
+// GET /sheq/truck-spotlight — the trucks the dashboard's rotating card walks
+// through: every truck with a SHEQ concern, plus a random handful of clear
+// ones. Read-only and cached like the dashboard; the random sample is redrawn
+// each time the cache refreshes.
+/*
+ * The parts of each truck that have a problem: defects reported against a part
+ * of the 3D truck and still open, and the failed answers of post-trip
+ * checklists waiting on SHEQ. Only problems are kept — the card colours them.
+ * Best-effort: without the component tables, trucks simply carry no parts.
+ */
+async function reportedPartStates(scope, postTrips) {
+  const links = await safe(() => prisma.vehicleComponentReport.findMany({ where: scope, orderBy: { createdAt: 'desc' }, take: 3000 }), []);
+  const reportIds = [...new Set(links.map((l) => l.reportId))];
+  const [reports, jobs] = reportIds.length ? await Promise.all([
+    safe(() => prisma.serviceReport.findMany({
+      where: { id: { in: reportIds }, status: { notIn: ['RESOLVED', 'CLOSED', 'REJECTED', 'CANCELLED'] } },
+      select: { id: true, status: true, severity: true },
+    }), []),
+    safe(() => prisma.workshopJob.findMany({ where: { sourceReportId: { in: reportIds } }, select: { sourceReportId: true, status: true } }), []),
+  ]) : [[], []];
+  const reportById = new Map(reports.map((r) => [r.id, r]));
+
+  const byVehicle = new Map();
+  const bucket = (vehicleId) => {
+    if (!byVehicle.has(vehicleId)) byVehicle.set(vehicleId, { links: [], checks: [] });
+    return byVehicle.get(vehicleId);
+  };
+  for (const link of links) if (reportById.has(link.reportId)) bucket(link.vehicleId).links.push(link);
+  // A checklist with failed answers counts whether it is submitted or still
+  // being reviewed; only its failed answers were fetched.
+  for (const postTrip of postTrips) {
+    if (!postTrip.items.length) continue;
+    bucket(postTrip.vehicleId).checks.push(...checksFromPostTrip([{ ...postTrip, status: 'SUBMITTED' }]));
+  }
+
+  const result = new Map();
+  for (const [vehicleId, { links: own, checks: ownChecks }] of byVehicle) {
+    const states = componentStates({ links: own, reports: reportById, jobs, checks: ownChecks });
+    // The newest open report on each part: the case the card opens for it.
+    const reportOf = new Map();
+    for (const link of own) if (!reportOf.has(link.componentCode)) reportOf.set(link.componentCode, link.reportId);
+    const trouble = Object.fromEntries(Object.entries(states)
+      .filter(([, s]) => ['CRITICAL', 'WARNING', 'UNDER_REPAIR'].includes(s.status))
+      .map(([code, s]) => [code, { status: s.status, openDefects: s.openDefects, reportId: reportOf.get(code) || null }]));
+    if (Object.keys(trouble).length) result.set(vehicleId, trouble);
+  }
+  return result;
+}
+
+export const truckSpotlight = asyncHandler(async (req, res) => {
+  const build = () => buildSheqTruckSpotlight(req.user);
+  const fresh = req.query?.fresh === '1' || req.query?.fresh === 'true';
+  const data = fresh
+    ? await build()
+    : await cached(`sheq:spotlight:${req.user.id}:${req.actingCompanyId || 'ALL'}`, TTL.DASHBOARD, build, DASHBOARD_CACHE);
+  res.json({ success: true, data });
+});
+
+async function buildSheqTruckSpotlight(user) {
+  const ids = await accessibleCompanyIds(user);
+  const scope = ids === 'ALL' ? {} : { companyId: { in: ids.length ? ids : ['__none__'] } };
+  const sheqScope = { ...scope, OR: [{ serviceArea: { in: SHEQ_AREAS } }, { sheqLinked: true }] };
+  const now = new Date();
+
+  const [vehicles, postTrips, holds, jobs, highRisk, caseGroups, expiredTraining] = await Promise.all([
+    safe(() => prisma.vehicle.findMany({
+      where: { ...scope, deletedAt: null, isActive: true },
+      select: { id: true, registrationNumber: true, assignedDriverId: true },
+      orderBy: { registrationNumber: 'asc' },
+    }), []),
+    safe(() => prisma.postTripInspection.findMany({
+      where: { ...scope, status: { in: ['PENDING', 'SUBMITTED'] } },
+      select: {
+        id: true, vehicleId: true, status: true, submittedAt: true, updatedAt: true, createdAt: true,
+        items: {
+          where: { OR: [{ maintenanceRequired: true }, { critical: true }] },
+          select: { itemCode: true, label: true, notes: true, critical: true, maintenanceRequired: true, workshopJobId: true },
+        },
+      },
+    }), []),
+    safe(() => prisma.serviceReport.findMany({
+      where: { ...scope, dispatchHold: true, heldVehicleId: { not: null } },
+      select: { id: true, heldVehicleId: true, reportNumber: true, dispatchHoldReason: true },
+    }), []),
+    safe(() => prisma.workshopJob.findMany({
+      where: { ...scope, status: { in: ['COMPLETED', 'TESTING'] } },
+      select: { vehicleId: true, jobNumber: true },
+    }), []),
+    safe(() => prisma.serviceReport.findMany({
+      where: { ...sheqScope, categoryCode: 'TRIP_HIGH_RISK', status: { in: OPEN_STATUSES }, relatedVehicleId: { not: null } },
+      select: { id: true, relatedVehicleId: true, reportNumber: true },
+    }), []),
+    safe(() => prisma.serviceReport.groupBy({
+      by: ['relatedVehicleId'],
+      where: { ...sheqScope, status: { in: OPEN_STATUSES }, relatedVehicleId: { not: null } },
+      _count: { _all: true },
+    }), []),
+    safe(() => prisma.sheqTrainingRequirement.findMany({
+      where: { ...scope, required: true, status: 'COMPLETED', expiryDate: { lt: now } },
+      select: { driverId: true, employeeId: true },
+    }), []),
+  ]);
+
+  const driverIds = [...new Set(vehicles.map((v) => v.assignedDriverId).filter(Boolean))];
+  const drivers = driverIds.length ? await safe(() => prisma.driverProfile.findMany({
+    where: { id: { in: driverIds } },
+    select: { id: true, employeeId: true, operationalName: true, externalName: true, licenceName: true },
+  }), []) : [];
+
+  // Training is recorded against a driver or against the employee behind one.
+  const expiredEmployees = new Set(expiredTraining.map((t) => t.employeeId).filter(Boolean));
+  const expiredTrainingDriverIds = new Set(expiredTraining.map((t) => t.driverId).filter(Boolean));
+  for (const d of drivers) if (d.employeeId && expiredEmployees.has(d.employeeId)) expiredTrainingDriverIds.add(d.id);
+
+  const items = buildTruckSpotlight({
+    vehicles,
+    driverNames: new Map(drivers.map((d) => [d.id, d.operationalName || d.externalName || d.licenceName || null])),
+    postTrips: postTrips.map((p) => ({
+      vehicleId: p.vehicleId, status: p.status, defects: p.items.length, critical: p.items.filter((i) => i.critical).length,
+    })),
+    holds: holds.map((h) => ({ vehicleId: h.heldVehicleId, reportId: h.id, reportNumber: h.reportNumber, reason: h.dispatchHoldReason })),
+    awaitingTest: jobs,
+    highRisk: highRisk.map((r) => ({ vehicleId: r.relatedVehicleId, reportId: r.id, reportNumber: r.reportNumber })),
+    expiredTrainingDriverIds,
+    openCases: new Map(caseGroups.map((g) => [g.relatedVehicleId, g._count?._all || 0])),
+    partStates: await reportedPartStates(scope, postTrips),
+  });
+
+  // A random sample of the clear trucks, so the card shows different ones over time.
+  const pick = (list, n) => {
+    const pool = [...list];
+    for (let i = pool.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [pool[i], pool[j]] = [pool[j], pool[i]]; }
+    return pool.slice(0, n);
+  };
+  return { generatedAt: now.toISOString(), ...spotlightSelection(items, { clearSample: 30, pick }) };
+}

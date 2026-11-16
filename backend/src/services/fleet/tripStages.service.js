@@ -37,9 +37,19 @@ export const TRIP_STAGES = [
   {
     key: 'LOADING',
     label: 'Loading',
-    description: 'Allocation to departure',
+    description: 'Allocation to loaded',
     start: ['allocationDate', 'expectedLoadingAt', 'createdAt'],
+    // A trip recorded before the loading date existed ends this leg at departure.
+    end: ['loadedAt', 'actualDeparture'],
+  },
+  {
+    key: 'DEPARTURE',
+    label: 'Waiting to depart',
+    description: 'Loaded to the start of the journey',
+    start: ['loadedAt'],
     end: ['actualDeparture'],
+    // Only measured when the loading date was recorded; otherwise Loading already covers it.
+    needsStart: true,
   },
   {
     key: 'TO_BORDER',
@@ -67,20 +77,38 @@ export const TRIP_STAGES = [
   {
     key: 'OFFLOADING',
     label: 'Offloading',
-    description: 'Arrival on site to delivered',
+    description: 'Arrival on site to offloaded',
     start: ['offloadingSiteArrivalAt'],
-    end: ['actualArrival', 'closedAt'],
+    end: ['offloadedAt'],
+    // A finished trip from before the offloading date existed closes this leg where it always did.
+    doneEnd: ['actualArrival', 'closedAt'],
   },
   {
     key: 'RETURN',
     label: 'Return journey',
-    description: 'Delivered to trip closed',
-    start: ['actualArrival'],
+    description: 'Offloaded to trip closed',
+    start: ['offloadedAt', 'actualArrival'],
     end: ['closedAt'],
   },
 ];
 
 export const TRIP_STAGE_KEYS = TRIP_STAGES.map((s) => s.key);
+
+/**
+ * The dates a trip is measured by, in the order they happen. `closes` is the leg
+ * that ends when the date is recorded, so a late leg can be reported the moment
+ * someone records its end.
+ */
+export const TRIP_MILESTONES = [
+  { key: 'ALLOCATED', field: 'allocationDate', label: 'Allocated', closes: null },
+  { key: 'LOADED', field: 'loadedAt', label: 'Loaded', closes: 'LOADING' },
+  { key: 'DEPARTED', field: 'actualDeparture', label: 'Journey started', closes: 'DEPARTURE' },
+  { key: 'BORDER_IN', field: 'borderArrivalAt', label: 'Border in', closes: 'TO_BORDER', crossBorderOnly: true },
+  { key: 'BORDER_OUT', field: 'borderExitAt', label: 'Border out', closes: 'BORDER', crossBorderOnly: true },
+  { key: 'AT_OFFLOADING', field: 'offloadingSiteArrivalAt', label: 'Arrived at offloading site', closes: 'TO_OFFLOADING' },
+  { key: 'OFFLOADED', field: 'offloadedAt', label: 'Offloaded', closes: 'OFFLOADING' },
+];
+export const MILESTONE_BY_KEY = Object.fromEntries(TRIP_MILESTONES.map((m) => [m.key, m]));
 export const STAGE_LABELS = Object.fromEntries(TRIP_STAGES.map((s) => [s.key, s.label]));
 
 const toDate = (value) => {
@@ -144,9 +172,16 @@ export function buildTripTimeline(trip, route, targets, now = new Date()) {
   const stages = [];
   for (const definition of TRIP_STAGES) {
     if (definition.crossBorderOnly && !crossBorder) continue;
+    if (definition.needsStart && !firstDate(trip, definition.start)) {
+      // Not loaded yet: show the leg ahead. Already departed without a loading date: nothing to measure.
+      if (trip?.actualDeparture) continue;
+    }
 
     const target = targetsByStage.get(definition.key) || null;
-    const started = firstDate(trip, definition.start);
+    // On a cross-border run the leg to offloading begins at the border exit, not at
+    // departure — otherwise it would run alongside the leg to the border.
+    const startFields = definition.key === 'TO_OFFLOADING' && crossBorder ? ['borderExitAt'] : definition.start;
+    const started = firstDate(trip, startFields);
     const ended = firstDate(trip, definition.end);
 
     // A leg cannot end before it begins; a clock that reads backwards is bad
@@ -176,8 +211,9 @@ export function buildTripTimeline(trip, route, targets, now = new Date()) {
     // A finished leg freezes; a running one is measured against now. A leg with
     // no end on a finished trip is treated as closed at the trip's own end, so
     // an abandoned timestamp cannot accrue days forever.
+    const doneEnd = definition.doneEnd ? firstDate(trip, definition.doneEnd)?.at : null;
     const measureTo = finishedAt
-      || (tripDone ? toDate(trip.closedAt) || toDate(trip.actualArrival) || toDate(trip.updatedAt) || at : at);
+      || (tripDone ? doneEnd || toDate(trip.closedAt) || toDate(trip.actualArrival) || toDate(trip.updatedAt) || at : at);
     const actualDays = round2(Math.max(0, (measureTo.getTime() - started.at.getTime()) / DAY_MS));
     const overDays = target ? round2(Math.max(0, actualDays - target.targetDays)) : 0;
 
@@ -209,7 +245,7 @@ function summariseTimeline(stages, trip, now) {
   const current = stages.find((s) => s.running) || null;
 
   const start = firstDate(trip, ['actualDeparture', 'allocationDate', 'expectedDeparture', 'createdAt']);
-  const finish = firstDate(trip, ['closedAt', 'actualArrival']);
+  const finish = firstDate(trip, ['closedAt', 'offloadedAt', 'actualArrival']);
   const totalActual = start
     ? round2(Math.max(0, ((finish?.at || now).getTime() - start.at.getTime()) / DAY_MS))
     : null;
@@ -250,4 +286,4 @@ export function describeStageDelay(stage, { truck, tripNumber }) {
   return `${who} has been in "${stage.label}" for ${stage.actualDays} day(s) of its ${stage.targetDays}-day allowance.`;
 }
 
-export default { TRIP_STAGES, TRIP_STAGE_KEYS, STAGE_LABELS, buildTripTimeline, stageTargetMap, describeStageDelay };
+export default { TRIP_STAGES, TRIP_STAGE_KEYS, TRIP_MILESTONES, STAGE_LABELS, buildTripTimeline, stageTargetMap, describeStageDelay };

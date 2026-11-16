@@ -1,8 +1,10 @@
 import { useEffect, useState, useCallback, useMemo, useRef } from 'react';
 import {
   Box, Card, CardContent, Button, Stack, TextField, MenuItem, Dialog, DialogTitle,
-  DialogContent, DialogActions, Grid, Chip, Typography, Alert, Divider, Avatar,
+  DialogContent, DialogActions, Grid, Chip, Typography, Alert, Divider, Avatar, IconButton, Tooltip,
+  Accordion, AccordionSummary, AccordionDetails,
 } from '@mui/material';
+import ExpandMoreIcon from '@mui/icons-material/ExpandMoreRounded';
 import { alpha } from '@mui/material/styles';
 import AddIcon from '@mui/icons-material/Add';
 import LocalShippingIcon from '@mui/icons-material/LocalShippingOutlined';
@@ -21,15 +23,24 @@ import FleetBulkImport from '../../components/fleet/FleetBulkImport.jsx';
 import { SearchableTruckSelect } from '../../components/fleet/SearchableTruckSelect.jsx';
 import { useToast } from '../../context/ToastContext.jsx';
 import { useFleetPermissions } from '../../utils/fleetPermissions.js';
-import { useSearchParams } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useI18n } from '../../context/I18nContext.jsx';
 import { pretty, TRIP_STATUSES } from './_shared.js';
 import { pageSx } from './_ui.jsx';
 import { Deck, Glass, Hero, StatusPill } from '../../components/dashboard/commandUi.jsx';
 import TripRouteOverview from './TripRouteOverview.jsx';
+import TripsBoard from '../../components/fleet/TripsBoard.jsx';
+import RefreshIcon from '@mui/icons-material/RefreshRounded';
+import DownloadIcon from '@mui/icons-material/DownloadOutlined';
 import CargoMasterSelect from './cargo/CargoMasterSelect.jsx';
 import { requireCompanyId } from './cargo/_shared.js';
 import ReasonDialog from '../../components/common/ReasonDialog.jsx';
+import NewTripDrawer from '../../components/fleet/NewTripDrawer.jsx';
+import { nextStep, shipmentAsTrip } from '../../components/fleet/tripSteps.js';
+import { tripsCsv } from '../../components/fleet/tripExport.js';
+import CargoShipmentDetail from './cargo/CargoShipmentDetail.jsx';
+import DriverCargoRegister from './cargo/DriverCargoRegister.jsx';
+import { useCargoMasters } from './cargo/useCargoMasters.js';
 
 // A trip can be cancelled up to Loaded, never once the journey has started — matches the server.
 const CANCELLABLE_STATUSES = ['DRAFT', 'AWAITING_APPROVAL', 'OFFERED_TO_DRIVER', 'ACCEPTED', 'DECLINED', 'PRE_TRIP_INSPECTION', 'READY_FOR_LOADING', 'LOADING', 'LOADED', 'SUSPENDED'];
@@ -83,20 +94,71 @@ export default function Trips() {
   const [complianceGate, setComplianceGate] = useState(null);
   const [complianceGateLoading, setComplianceGateLoading] = useState(false);
 
+  const canTripView = can('fleet.trip.view');
   const load = useCallback(async () => {
+    if (!canTripView) { setLoading(false); return; }
     const request = ++overviewRequest.current;
     setLoading(true);
     try { const { data } = await api.get('/fleet/trips/route-overview', { params: { ...(status ? { status } : {}), ...(search ? { search } : {}) } }); if (request === overviewRequest.current) setOverview(data.data); }
     catch (e) { if (request === overviewRequest.current) { setOverview(null); toast.error(e.response?.data?.message || 'Could not load route overview'); } } finally { if (request === overviewRequest.current) setLoading(false); }
-  }, [status, search, toast]);
+  }, [status, search, toast, canTripView]);
   useEffect(() => { load(); }, [load]);
+
+  // Every trip, of both kinds: the 300 most recent dispatch trips and the 200 most
+  // recent cargo shipments, newest first. Each person sees only what they may.
+  const perms = {
+    canLoad: can('fleet.cargo.loading.all'),
+    canOffload: can('fleet.cargo.offloading.all'),
+    canTransit: can('fleet.cargo.transit'),
+  };
+  const canCargoList = can('fleet.cargo.view') || perms.canLoad || perms.canOffload;
+  const canCargoNew = can('fleet.cargo.allocate');
+  const [trips, setTrips] = useState([]);
+  const [tripsLoading, setTripsLoading] = useState(true);
+  const loadTrips = useCallback(async () => {
+    setTripsLoading(true);
+    const [dispatch, cargo] = await Promise.all([
+      canTripView ? api.get('/fleet/trips', { params: { kind: 'DISPATCH' }, _silent: true }).then(({ data }) => data.data || []).catch(() => []) : [],
+      canCargoList ? api.get('/fleet/cargo/shipments', { params: { limit: 200 }, _silent: true }).then(({ data }) => (data.data || []).map(shipmentAsTrip)).catch(() => []) : [],
+    ]);
+    setTrips([...dispatch, ...cargo].sort((a, b) => new Date(b.createdAt || 0) - new Date(a.createdAt || 0)));
+    setTripsLoading(false);
+  }, [canTripView, canCargoList]);
+  useEffect(() => { loadTrips(); }, [loadTrips]);
+
+  // New trip: choose cargo or dispatch. Cargo is filled in the panel; dispatch opens its form.
+  const [newTrip, setNewTrip] = useState(null);
+  const { locations: cargoLocations, clients: cargoClients } = useCargoMasters();
+  const [cargoDetail, setCargoDetail] = useState(null);
+  const [busyId, setBusyId] = useState(null);
+  const stepFor = (trip) => nextStep(trip, perms);
+  const takeStep = async (trip, step) => {
+    if (step.form) { setCargoDetail({ id: trip.id, action: step.form }); return; }
+    setBusyId(trip.id);
+    try {
+      if (step.milestone) await api.patch(`/fleet/trips/${trip.id}/milestones`, { milestone: step.milestone, at: new Date().toISOString() }, { _silent: true });
+      else await api.post(`/fleet/cargo/shipments/${trip.id}/${step.quick}`, {}, { _silent: true });
+      toast.success(`${trip.truckNumber || trip.number} ${step.done}`);
+      loadTrips();
+    } catch (e) { toast.error(e.response?.data?.message || 'Could not update the shipment'); } finally { setBusyId(null); }
+  };
+  const navigate = useNavigate();
+  // The trips shown, as CSV — with the date of every step of the journey and the days each leg took.
+  const exportTrips = (rows) => {
+    const url = URL.createObjectURL(new Blob([tripsCsv(rows)], { type: 'text/csv;charset=utf-8' }));
+    const a = document.createElement('a'); a.href = url; a.download = `trips-${new Date().toISOString().slice(0, 10)}.csv`;
+    document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 1000);
+  };
   const canCreateTrip = can('fleet.trip.create');
   useEffect(() => {
-    if (searchParams.get('new') !== '1' || !canCreateTrip) return;
-    const vehicleId = searchParams.get('vehicleId');
-    setSearchParams({}, { replace: true });
-    openCreate(vehicleId);
-  }, [searchParams, canCreateTrip]); // eslint-disable-line react-hooks/exhaustive-deps
+    const asked = searchParams.get('new');
+    if (!asked) return;
+    const next = new URLSearchParams(searchParams); next.delete('new'); next.delete('vehicleId');
+    // ?new=1 (a truck's "Allocate") opens the dispatch form; ?new=cargo the cargo form; ?new=trip the choice.
+    if (asked === '1' && canCreateTrip) { const vehicleId = searchParams.get('vehicleId'); setSearchParams(next, { replace: true }); openCreate(vehicleId); }
+    else if (asked === 'cargo' && canCargoNew) { setSearchParams(next, { replace: true }); setNewTrip('cargo'); }
+    else if (asked === 'trip') { setSearchParams(next, { replace: true }); setNewTrip('choose'); }
+  }, [searchParams, canCreateTrip, canCargoNew]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const selectedVehicle = useMemo(
     () => lookups.vehicles.find((item) => item.id === form.vehicleId) || null,
@@ -203,14 +265,14 @@ export default function Trips() {
       };
       const { data } = await api.post('/fleet/trips', payload, { _silent: true });
       toast.success(`Trip ${data.data.number} created with ${selectedVehicle.registrationNumber}`);
-      setDialog(false); load();
+      setDialog(false); load(); loadTrips();
     } catch (e) { toast.error(e.response?.data?.message || 'Could not create trip'); } finally { setSaving(false); }
   };
 
   const openDetail = async (id) => { try { const { data } = await api.get(`/fleet/trips/${id}`); setDetail(data.data); } catch { toast.error('Could not load trip'); } };
 
   const offer = async (trip) => {
-    try { await api.post(`/fleet/trips/${trip.id}/offer`, {}); toast.success('Offer sent to driver'); load(); if (detail?.id === trip.id) openDetail(trip.id); }
+    try { await api.post(`/fleet/trips/${trip.id}/offer`, {}); toast.success('Offer sent to driver'); load(); loadTrips(); if (detail?.id === trip.id) openDetail(trip.id); }
     catch (e) { toast.error(e.response?.data?.message || 'Could not offer trip'); }
   };
   const respond = async (trip, accept) => {
@@ -218,7 +280,7 @@ export default function Trips() {
     if (!offerId) return toast.error('No pending offer');
     let reason;
     if (!accept) { reason = window.prompt('Reason for declining?'); if (!reason) return; }
-    try { await api.post(`/fleet/trips/offers/${offerId}/respond`, { accept, reason }); toast.success(accept ? 'Trip accepted' : 'Trip declined'); openDetail(trip.id); load(); }
+    try { await api.post(`/fleet/trips/offers/${offerId}/respond`, { accept, reason }); toast.success(accept ? 'Trip accepted' : 'Trip declined'); openDetail(trip.id); load(); loadTrips(); }
     catch (e) { toast.error(e.response?.data?.message || 'Could not respond'); }
   };
   const transition = async (trip, toStatus) => {
@@ -233,7 +295,7 @@ export default function Trips() {
       if (!Number.isFinite(loadedTonnes) || loadedTonnes <= 0) return toast.error('Enter the actual loaded tonnes before starting the journey');
       if (loadedTonnes > 200) return toast.error('Enter the load in tonnes, not kilograms');
     }
-    try { await api.post(`/fleet/trips/${trip.id}/transition`, { toStatus, reason: reason || undefined, loadedTonnes }); toast.success(`Moved to ${pretty(toStatus)}`); openDetail(trip.id); load(); }
+    try { await api.post(`/fleet/trips/${trip.id}/transition`, { toStatus, reason: reason || undefined, loadedTonnes }); toast.success(`Moved to ${pretty(toStatus)}`); openDetail(trip.id); load(); loadTrips(); }
     catch (e) { toast.error(e.response?.data?.message || 'Transition not allowed'); }
   };
 
@@ -245,7 +307,7 @@ export default function Trips() {
       toast.success(`${trip.number} cancelled`);
       setCancelTrip(null);
       openDetail(trip.id);
-      load();
+      load(); loadTrips();
     } catch (e) { toast.error(e.response?.data?.message || 'Could not cancel the trip'); }
     finally { setCancelling(false); }
   };
@@ -263,7 +325,7 @@ export default function Trips() {
       const difference = podTrip.loadedTonnes != null ? Number(podTrip.loadedTonnes) - offloadedTonnes : null;
       toast.success(difference == null ? 'Proof of Delivery uploaded — trip moved to Offloading' : `POD uploaded · ${offloadedTonnes.toFixed(2)} t offloaded · difference ${difference.toFixed(2)} t`);
       const id = podTrip.id; setPodTrip(null); setPodFile(null); setPodCustomer(''); setPodOffloadedTonnes('');
-      openDetail(id); load();
+      openDetail(id); load(); loadTrips();
     } catch (e) { toast.error(e.response?.data?.message || 'Could not submit Proof of Delivery'); }
     finally { setPodSaving(false); }
   };
@@ -276,51 +338,85 @@ export default function Trips() {
   return (
     <Box sx={pageSx}>
       <Deck label="Trips">
-      <Hero
-        compact
-        kicker="Fleet"
-        title="Trips"
-        lede={quiet ? 'No active trips.' : 'Movements by route, truck, and client.'}
-        status={<StatusPill label={quiet ? 'All clear' : 'Needs a look'} tone={quiet ? 'success' : 'warning'} pulse={!quiet} />}
-        refreshing={loading}
-        onRefresh={load}
-        refreshLabel="Refresh trips"
-        actions={(
-          <Stack direction="row" spacing={0.75} useFlexGap flexWrap="wrap">
-            {can('fleet.data.import') && (
-              <FleetBulkImport
-                buttonLabel="Bulk import trips"
-                title="Bulk import trips"
-                description="Create many draft trips by truck registration. Active trucks are skipped automatically."
-                templateUrl="/fleet/import/trips/template"
-                previewUrl="/fleet/import/trips/preview"
-                importUrl="/fleet/import/trips"
-                helpLines={[
-                  'Use the truck registration number as the key.',
-                  'Client names are added automatically when missing (one register entry per name).',
-                  'For historical cargo loads (loading workbook template), use Fleet → Cargo → Historical Import instead.',
-                  'Driver and trailer come from the truck setup; TC follows current operational responsibility, including accepted handovers.',
-                  'Trucks still on an unfinished trip are skipped with a clear error.',
-                ]}
-                onDone={load}
-              />
-            )}
-            {can('fleet.trip.create') && <Button size="small" variant="contained" disableElevation startIcon={<AddIcon />} onClick={() => openCreate()} sx={pillBtn}>New trip</Button>}
-          </Stack>
-        )}
-      />
-
-      <Glass sx={{ mb: 1.5, px: { xs: 1.5, sm: 2 }, py: 1.6 }}>
-        <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.25}>
-          <TextField size="small" placeholder="Search truck, client, route" value={searchInput} onChange={(e) => setSearchInput(e.target.value)} sx={{ flex: 1, '& .MuiOutlinedInput-root': { borderRadius: 999 } }} />
-          <TextField select size="small" label="Status" value={status} onChange={(e) => setStatus(e.target.value)} sx={{ minWidth: 180, '& .MuiOutlinedInput-root': { borderRadius: 999 } }}>
-            <MenuItem value="">All active</MenuItem>
-            {[...new Set([...TRIP_STATUSES, 'ALLOCATED', 'OFFLOADED'])].filter((s) => !['COMPLETED', 'CLOSED', 'CANCELLED'].includes(s)).map((s) => <MenuItem key={s} value={s}>{pretty(s)}</MenuItem>)}
-          </TextField>
+      {/* ── Title ── */}
+      <Stack direction={{ xs: 'column', md: 'row' }} spacing={1.5} alignItems={{ md: 'center' }} justifyContent="space-between" sx={{ mb: 1.75 }}>
+        <Stack direction="row" spacing={1.5} alignItems="center" sx={{ minWidth: 0 }}>
+          <Box sx={{ width: 48, height: 48, borderRadius: '50%', display: 'grid', placeItems: 'center', flexShrink: 0, color: 'primary.main', bgcolor: (t) => alpha(t.palette.primary.main, 0.12) }}><RouteIcon /></Box>
+          <Box sx={{ minWidth: 0 }}>
+            <Typography component="h1" sx={{ fontSize: 26, fontWeight: 900, letterSpacing: '-0.02em', lineHeight: 1.15 }}>Trips</Typography>
+            <Typography sx={{ fontSize: 13.5, color: 'text.secondary' }}>Every dispatch trip and cargo shipment, from allocation to delivery. Press a shipment's next step, or open any trip.</Typography>
+          </Box>
         </Stack>
-      </Glass>
-      <TripRouteOverview data={overview} loading={loading} onOpenTrip={openDetail} canManageRoutes={can('fleet.route.manage')} />
+        <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap" useFlexGap>
+          <Tooltip title="Refresh trips"><span><IconButton aria-label="Refresh trips" onClick={() => { load(); loadTrips(); }} disabled={tripsLoading} sx={{ border: '1px solid', borderColor: 'divider', borderRadius: '12px', width: 38, height: 38 }}><RefreshIcon sx={{ fontSize: 18 }} /></IconButton></span></Tooltip>
+          <Button variant="outlined" startIcon={<DownloadIcon />} onClick={() => exportTrips(trips)} disabled={!trips.length} sx={{ borderRadius: '12px', textTransform: 'none', fontWeight: 750, height: 38 }}>Export</Button>
+          {can('fleet.data.import') && (
+            <FleetBulkImport
+              buttonLabel="Bulk import"
+              title="Bulk import trips"
+              description="Create many draft trips by truck registration. Active trucks are skipped automatically."
+              templateUrl="/fleet/import/trips/template"
+              previewUrl="/fleet/import/trips/preview"
+              importUrl="/fleet/import/trips"
+              helpLines={[
+                'Use the truck registration number as the key.',
+                'Client names are added automatically when missing (one register entry per name).',
+                'For historical cargo loads (loading workbook template), use Trip Setup → Import instead.',
+                'Driver and trailer come from the truck setup; TC follows current operational responsibility, including accepted handovers.',
+                'Trucks still on an unfinished trip are skipped with a clear error.',
+              ]}
+              onDone={() => { load(); loadTrips(); }}
+            />
+          )}
+          {(canCreateTrip || canCargoNew) && <Button variant="contained" disableElevation startIcon={<AddIcon />} onClick={() => setNewTrip('choose')} sx={{ borderRadius: '12px', textTransform: 'none', fontWeight: 800, height: 38 }}>New Trip</Button>}
+        </Stack>
+      </Stack>
+
+      <TripsBoard
+        trips={trips}
+        loading={tripsLoading}
+        onOpen={(trip) => (trip.tripKind === 'CARGO_MOVEMENT' ? setCargoDetail({ id: trip.id, action: null }) : openDetail(trip.id))}
+        onNew={canCreateTrip || canCargoNew ? () => setNewTrip('choose') : undefined}
+        stepFor={stepFor}
+        onStep={takeStep}
+        busyId={busyId}
+        initialType={searchParams.get('type') === 'cargo' ? 'CARGO' : searchParams.get('type') === 'dispatch' ? 'DISPATCH' : ''}
+        initialStatus={searchParams.get('status') || ''}
+        onUpdates={(trip) => navigate(`/fleet/trips/${trip.id}/updates`)}
+        onOpenTruck={(vehicleId) => vehicleId && navigate(`/fleet/vehicles/${vehicleId}`)}
+        onExport={exportTrips}
+        initialClient={searchParams.get('client') || ''}
+        routeView={canTripView ? <TripRouteOverview data={overview} loading={loading} onOpenTrip={openDetail} canManageRoutes={can('fleet.route.manage')} /> : null}
+      />
+      {canCargoList && (
+        <Accordion disableGutters TransitionProps={{ unmountOnExit: true }} sx={{ mt: 1.75, borderRadius: '16px !important', border: '1px solid', borderColor: 'divider', boxShadow: 'none', '&:before': { display: 'none' } }}>
+          <AccordionSummary expandIcon={<ExpandMoreIcon />}><Typography sx={{ fontWeight: 800 }}>What drivers sent in: loading and offloading records</Typography></AccordionSummary>
+          <AccordionDetails>
+            {(can('fleet.cargo.view') || perms.canLoad) && <DriverCargoRegister stage="loading" />}
+            {(can('fleet.cargo.view') || perms.canOffload) && <DriverCargoRegister stage="offloading" />}
+          </AccordionDetails>
+        </Accordion>
+      )}
       </Deck>
+
+      <NewTripDrawer
+        kind={newTrip}
+        onKind={setNewTrip}
+        onClose={() => setNewTrip(null)}
+        canCargo={canCargoNew}
+        canDispatch={canCreateTrip}
+        onDispatch={() => { setNewTrip(null); openCreate(); }}
+        onCreated={() => { setNewTrip(null); loadTrips(); }}
+      />
+      <CargoShipmentDetail
+        open={!!cargoDetail}
+        shipmentId={cargoDetail?.id}
+        onClose={() => setCargoDetail(null)}
+        onUpdated={loadTrips}
+        locations={cargoLocations}
+        clients={cargoClients}
+        defaultAction={cargoDetail?.action}
+      />
 
       {/* Create trip */}
       <Dialog open={dialog} onClose={() => !saving && setDialog(false)} maxWidth="md" fullWidth PaperProps={{ sx: { borderRadius: 4, backgroundImage: 'none' } }}>

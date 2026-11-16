@@ -8,6 +8,7 @@ import * as reg from '../controllers/fleet/registryController.js';
 import * as trip from '../controllers/fleet/tripController.js';
 import * as pub from '../controllers/fleet/publicController.js';
 import * as dash from '../controllers/fleet/dashboardController.js';
+import * as journeyBoard from '../controllers/fleet/journeyBoardController.js';
 import * as finance from '../controllers/fleet/financeController.js';
 import * as fuel from '../controllers/fleet/fuelController.js';
 import * as compliance from '../controllers/fleet/complianceController.js';
@@ -78,6 +79,8 @@ router.put('/configuration/global', P('fleet.configuration.manage'), access.upda
 
 // Dashboard and driver workspace
 router.get('/dashboard', P('fleet.dashboard.view'), dash.dashboard);
+router.get('/dashboard/journeys', P('fleet.dashboard.view'), journeyBoard.journeyBoard);
+router.get('/dashboard/my-journeys', P('fleet.myfleet.view'), journeyBoard.myJourneyBoard);
 router.get('/connected/control-tower', P('fleet.controltower.view'), connected.controlTower);
 router.get('/status', ANY('fleet.dashboard.view', 'fleet.myfleet.view', 'fleet.controltower.view'), connected.fleetStatus);
 router.get('/connected/intelligence', P('fleet.analytics.view'), connected.operationsIntelligence);
@@ -85,6 +88,9 @@ router.get('/connected/data-quality', P('fleet.dataquality.view'), connected.dat
 router.post('/connected/journey-readiness', ANY('fleet.readiness.view', 'fleet.trip.view', 'fleet.trip.create', 'fleet.trip.assign'), connected.journeyReadinessPreview);
 router.get('/vehicles/:id/readiness', ANY('fleet.readiness.view', 'fleet.vehicle.view', 'fleet.myfleet.view', 'fleet.driver.trip.update'), connected.vehicleReadiness);
 router.get('/vehicles/:id/360', ANY('fleet.vehicle.view', 'fleet.myfleet.view', 'fleet.readiness.view', 'fleet.driver.trip.update'), connected.vehicle360);
+router.get('/vehicles/:id/components', ANY('fleet.vehicle.view', 'fleet.myfleet.view', 'fleet.readiness.view', 'fleet.driver.trip.update'), connected.vehicleComponents);
+router.put('/vehicles/:id/twin-model', P('fleet.vehicle.update'), connected.setTwinModel);
+router.post('/vehicles/:id/components/:code/checks', ANY('fleet.vehicle.update', 'fleet.myfleet.view', 'fleet.readiness.manage', 'fleet.driver.trip.update'), connected.recordComponentCheck);
 router.get('/vehicles/:id/history', ANY('fleet.myfleet.view', 'fleet.report.view'), getTruckHistory);
 router.get('/me/truck-history', ANY('fleet.driver.trip.update', 'fleet.trip.view'), getMyTruckHistory);
 router.get('/drivers/:id/360', ANY('fleet.driver.view', 'fleet.myfleet.view', 'fleet.driver.trip.update'), connected.driver360);
@@ -187,6 +193,7 @@ router.get('/qr/:entityType/:id', P('fleet.qr.manage'), reg.qrForEntity);
 // Routes and refuelling plan
 router.get('/clients', ANY('fleet.trip.view', 'fleet.trip.create', 'fleet.trip.update', 'fleet.cargo.view', 'fleet.cargo.allocate', 'fleet.cargo.master', 'fleet.cargo.loading.all', 'fleet.cargo.offloading.all'), trip.listClients);
 router.get('/routes', P('fleet.route.view'), routes.listRoutes);
+router.get('/routes/between', ANY('fleet.route.view', 'fleet.cargo.allocate', 'fleet.trip.create'), routes.getRouteBetween);
 router.post('/routes', P('fleet.route.manage'), routes.createRoute);
 router.patch('/routes/:id', P('fleet.route.manage'), routes.updateRoute);
 // V33 — per-route overstay policy (admin/TC/TM/OM) and the live overstay board.
@@ -207,6 +214,8 @@ router.put('/routes/:id/stages', ANY('fleet.route.manage', 'fleet.route.overstay
 // What one trip actually did, leg by leg, with its refuels and overstay state
 // on the same line.
 router.get('/trips/:id/timeline', ANY('fleet.trip.view', 'fleet.dashboard.view'), timeline.getTripTimeline);
+// The trip's dates: driver, loading officer, TC, TM and OM — who may do what is checked inside.
+router.patch('/trips/:id/milestones', timeline.recordTripMilestone);
 
 // Turnaround across trips, grouped by leg, route, driver or coordinator.
 router.get('/reports/tat', ANY('fleet.report.view', 'fleet.trip.view', 'fleet.dashboard.view'), timeline.getTatReport);
@@ -266,6 +275,8 @@ router.get('/cargo/cargo-types/:id/usage', P('fleet.cargo.settings'), cargoMaste
 router.delete('/cargo/cargo-types/:id', P('fleet.cargo.settings'), cargoMaster.deleteCargoType);
 router.get('/cargo/locations', ANY('fleet.cargo.view', 'fleet.cargo.allocate', 'fleet.cargo.master', 'fleet.cargo.loading.all', 'fleet.cargo.offloading.all'), cargoMaster.listLocations);
 router.post('/cargo/locations', ANY('fleet.cargo.allocate', 'fleet.cargo.master'), validateZod(cargoSchemas.locationSchema), cargoMaster.createLocation);
+router.get('/cargo/locations/import/template', ANY('fleet.cargo.settings', 'fleet.cargo.master'), cargoMaster.locationImportTemplate);
+router.post('/cargo/locations/import', ANY('fleet.cargo.settings', 'fleet.cargo.master'), portio.importUpload.single('file'), cargoMaster.importLocations);
 router.patch('/cargo/locations/:id', ANY('fleet.cargo.settings', 'fleet.cargo.master'), validateZod(cargoSchemas.patchLocationSchema), cargoMaster.updateLocation);
 router.get('/cargo/locations/:id/usage', P('fleet.cargo.settings'), cargoMaster.getLocationUsage);
 router.delete('/cargo/locations/:id', P('fleet.cargo.settings'), cargoMaster.deleteLocation);
@@ -384,6 +395,7 @@ router.get('/compliance/awareness', ANY('fleet.compliance.awareness.view', 'flee
 router.post('/compliance/trip-gate/preview', ANY('fleet.trip.view', 'fleet.trip.create', 'fleet.trip.assign', 'fleet.compliance.awareness.view', 'fleet.compliance.view'), compliance.tripGatePreview);
 router.get('/compliance/gate-events', P('fleet.compliance.view'), compliance.gateEvents);
 router.get('/compliance/dashboard', P('fleet.compliance.view'), compliance.dashboard);
+router.get('/compliance/combinations', P('fleet.compliance.view'), compliance.combinations);
 router.get('/compliance/renewal-desk', P('fleet.compliance.view'), compliance.renewalDesk);
 router.get('/compliance/settings', P('fleet.compliance.view'), compliance.getComplianceSettings);
 router.put('/compliance/settings', P('fleet.compliance.manage'), compliance.saveComplianceSettings);

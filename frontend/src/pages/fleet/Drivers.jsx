@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
-  Alert, Box, Button, Card, Chip, Dialog, DialogActions, DialogContent, DialogTitle,
+  Alert, Box, Button, ButtonBase, Card, Chip, Dialog, DialogActions, DialogContent, DialogTitle,
   Divider, Grid, IconButton, InputAdornment, MenuItem, Stack, TextField, Tooltip, Typography,
 } from '@mui/material';
 import DriverLoginsDialog from '../../components/fleet/DriverLoginsDialog.jsx';
@@ -24,8 +24,9 @@ import LockIcon from '@mui/icons-material/LockOutlined';
 import InventoryIcon from '@mui/icons-material/Inventory2Outlined';
 import SyncIcon from '@mui/icons-material/SyncOutlined';
 import PeopleIcon from '@mui/icons-material/PeopleAltOutlined';
-import PersonIcon from '@mui/icons-material/PersonOutline';
 import DirectionsCarIcon from '@mui/icons-material/DirectionsCarFilledOutlined';
+import RefreshIcon from '@mui/icons-material/RefreshRounded';
+import KeyOffIcon from '@mui/icons-material/KeyOffOutlined';
 import { api } from '../../api/client.js';
 import { SearchableTruckSelect } from '../../components/fleet/SearchableTruckSelect.jsx';
 import { useToast } from '../../context/ToastContext.jsx';
@@ -33,11 +34,32 @@ import { useAuth } from '../../context/AuthContext.jsx';
 import { useFleetPermissions } from '../../utils/fleetPermissions.js';
 import { pretty, driverStatusColor } from './_shared.js';
 import { pageSx } from './_ui.jsx';
-import { Deck, Glass, Hero, Stat, StatusPill } from '../../components/dashboard/commandUi.jsx';
+import { Deck, Glass, StatusPill } from '../../components/dashboard/commandUi.jsx';
+import { FigureTile, SoftPill } from '../../components/dashboard/FigureTile.jsx';
+import { TRACTOR_PICTURE } from '../../components/dashboard/TruckPicture.jsx';
+import { DRIVER_AVATAR } from '../../components/compliance/TruckComplianceBoard.jsx';
 
 const CATEGORIES = ['GENERAL', 'LOCAL', 'LONG_HAUL', 'CROSS_BORDER', 'DANGEROUS_GOODS', 'HEAVY_MACHINERY', 'RESERVE'];
 const RESTRICTED_STATUSES = ['SUSPENDED', 'MEDICAL_RESTRICTION', 'LICENCE_EXPIRED', 'INACTIVE', 'TERMINATED'];
 const STATUS_MANAGERS = ['SUPER_ADMIN', 'HR_MANAGER', 'TRANSPORT_MANAGER', 'OPERATIONS_MANAGER'];
+const STATUS_COLOUR = {
+  AVAILABLE: '#16a34a', ASSIGNED: '#0891b2', ON_TRIP: '#4f46e5', INSPECTION_PENDING: '#f59e0b', ON_LEAVE: '#f59e0b',
+  MEDICAL_RESTRICTION: '#f59e0b', SUSPENDED: '#dc2626', LICENCE_EXPIRED: '#dc2626', INACTIVE: '#64748b', TERMINATED: '#64748b',
+};
+const isRestricted = (r) => !!r.activeRestriction || RESTRICTED_STATUSES.includes(r.opStatus);
+/** The figure tiles' filters: which drivers each one shows. */
+export const DRIVER_FILTERS = {
+  ALL: () => true,
+  AVAILABLE: (r) => r.opStatus === 'AVAILABLE',
+  ON_TRIP: (r) => ['ON_TRIP', 'ASSIGNED'].includes(r.opStatus),
+  RESTRICTED: isRestricted,
+  NO_LOGIN: (r) => !r.employee?.user,
+  NO_TRUCK: (r) => !r.assignedVehicle && !isRestricted(r),
+};
+const SEARCH_BY = [['ALL', 'Everything'], ['DRIVER', 'Driver'], ['TRUCK', 'Truck'], ['TRAILER', 'Trailer'], ['TC', 'Coordinator']];
+
+
+
 const emptyCreate = { employeeId: '', externalName: '', licenceNumber: '', licenceClass: '', licenceExpiry: '', category: 'GENERAL', coordinatorId: '', vehicleId: '', assignmentReason: '' };
 
 export default function Drivers() {
@@ -62,19 +84,24 @@ export default function Drivers() {
   const [loginsOpen, setLoginsOpen] = useState(false);
   const canCreateLogins = can('fleet.driver.manage') || can('fleet.driver.password.reset');
   const [searchBy, setSearchBy] = useState('ALL');
+  const [show, setShow] = useState('ALL');
+  const pick = (key) => () => setShow((v) => (v === key ? 'ALL' : key));
   const canManageStatus = STATUS_MANAGERS.includes(user?.role);
 
   const summary = useMemo(() => {
     const available = rows.filter((r) => r.opStatus === 'AVAILABLE').length;
     const onTrip = rows.filter((r) => ['ON_TRIP', 'ASSIGNED'].includes(r.opStatus)).length;
-    const restricted = rows.filter((r) => RESTRICTED_STATUSES.includes(r.opStatus)).length;
-    return { total: rows.length, available, onTrip, restricted };
+    const restricted = rows.filter(isRestricted).length;
+    const noLogin = rows.filter(DRIVER_FILTERS.NO_LOGIN).length;
+    const noTruck = rows.filter(DRIVER_FILTERS.NO_TRUCK).length;
+    return { total: rows.length, available, onTrip, restricted, noLogin, noTruck };
   }, [rows]);
 
   // Search by truck, hooked trailer, driver name or Transport Coordinator.
   const filteredRows = useMemo(() => {
     const q = search.trim().toLowerCase().replace(/\s+/g, '');
-    if (!q) return rows;
+    const base = rows.filter(DRIVER_FILTERS[show]);
+    if (!q) return base;
     const norm = (v) => String(v || '').toLowerCase().replace(/\s+/g, '');
     const fields = (r) => ({
       TRUCK: [r.assignedVehicle?.registrationNumber],
@@ -82,12 +109,12 @@ export default function Drivers() {
       DRIVER: [r.displayName, r.externalName, r.operationalName, r.employee?.employeeNo, r.licenceNumber, r.employee?.user?.username],
       TC: [r.coordinator && `${r.coordinator.firstName} ${r.coordinator.lastName}`, r.coordinator?.employeeNo],
     });
-    return rows.filter((r) => {
+    return base.filter((r) => {
       const f = fields(r);
       const values = searchBy === 'ALL' ? Object.values(f).flat() : f[searchBy];
       return values.some((v) => norm(v).includes(q));
     });
-  }, [rows, search, searchBy]);
+  }, [rows, search, searchBy, show]);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -287,22 +314,30 @@ export default function Drivers() {
     {
       field: 'displayName', headerName: 'Driver', minWidth: 200, flex: 1.1,
       valueGetter: (_v, r) => r.displayName || r.externalName || '—',
-      renderCell: (p) => <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.1, width: '100%', height: '100%', overflow: 'hidden' }}>
-        <Box sx={{ width: 30, height: 30, borderRadius: '50%', display: 'grid', placeItems: 'center', flexShrink: 0, bgcolor: (t) => alpha(t.palette.info.main, t.palette.mode === 'light' ? 0.12 : 0.2), color: 'info.main' }}>
-          <PersonIcon sx={{ fontSize: 16 }} />
-        </Box>
+      renderCell: (p) => <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.75, width: '100%', height: '100%', overflow: 'hidden', pl: '5px' }}>
+        <Box
+          component="img" src={p.row.profilePhotoUrl || p.row.employee?.profilePhotoUrl || DRIVER_AVATAR} alt="" aria-hidden
+          sx={{ width: 36, height: 36, borderRadius: '50%', objectFit: 'cover', flexShrink: 0, boxShadow: (t) => `0 0 0 2px ${t.palette.background.paper}, 0 0 0 3.5px ${alpha(STATUS_COLOUR[p.row.opStatus] || '#64748b', 0.55)}` }}
+        />
         <Box sx={{ minWidth: 0 }}>
-          <Typography fontWeight={800} noWrap sx={{ fontSize: 13, lineHeight: 1.25, margin: 0 }}>{p.row.displayName || p.row.externalName || '—'}</Typography>
-          <Typography noWrap sx={{ fontFamily: 'monospace', fontSize: 10.5, lineHeight: 1.25, margin: 0, color: 'text.secondary' }}>{p.row.employee?.user?.username || 'No login'}</Typography>
+          <Typography noWrap sx={{ fontSize: 13.5, fontWeight: 800, lineHeight: 1.3, margin: 0 }}>{p.row.displayName || p.row.externalName || '—'}</Typography>
+          {p.row.employee?.user
+            ? <Typography noWrap sx={{ fontSize: 11.5, lineHeight: 1.3, margin: 0, color: 'text.secondary' }}>{p.row.employee.user.username}</Typography>
+            : <Typography noWrap sx={{ fontSize: 11.5, lineHeight: 1.3, margin: 0, color: '#b45309', fontWeight: 700 }}>No login yet</Typography>}
         </Box>
       </Box>,
     },
-    { field: 'truck', headerName: 'Truck', width: 110, valueGetter: (_v, r) => r.assignedVehicle?.registrationNumber || '—' },
+    {
+      field: 'truck', headerName: 'Truck', width: 140, valueGetter: (_v, r) => r.assignedVehicle?.registrationNumber || '',
+      renderCell: (p) => (p.value
+        ? <Stack direction="row" spacing={0.9} alignItems="center" sx={{ height: '100%' }}><Box component="img" src={TRACTOR_PICTURE} alt="" aria-hidden sx={{ width: 34, height: 24, objectFit: 'contain' }} /><Typography sx={{ fontSize: 13.5, fontWeight: 800 }}>{p.value}</Typography></Stack>
+        : <Typography sx={{ fontSize: 13, color: 'text.secondary' }}>No truck</Typography>),
+    },
     { field: 'trailer', headerName: 'Trailer', width: 110, valueGetter: (_v, r) => r.hookedTrailer?.registrationNumber || '—' },
     { field: 'coordinator', headerName: 'Coordinator', width: 150, valueGetter: (_v, r) => r.coordinator ? `${r.coordinator.firstName} ${r.coordinator.lastName}` : '—' },
     {
       field: 'opStatus', headerName: 'Status', width: 130,
-      renderCell: (p) => <Tooltip title={p.row.activeRestriction?.reason || pretty(p.value)}><Chip size="small" color={driverStatusColor(p.value)} label={pretty(p.value)} /></Tooltip>,
+      renderCell: (p) => <Tooltip title={p.row.activeRestriction?.reason || pretty(p.value)}><span><SoftPill label={pretty(p.value)} color={STATUS_COLOUR[p.value] || '#64748b'} /></span></Tooltip>,
     },
     { field: 'issuedItems', headerName: 'Items', width: 78, align: 'center', headerAlign: 'center', valueGetter: (_v, r) => r.workshopAssignments?.reduce((sum, x) => sum + Number(x.quantityIssued || 0), 0) || 0 },
     {
@@ -335,53 +370,70 @@ export default function Drivers() {
   const quiet = summary.restricted === 0;
   return <Box sx={pageSx}>
     <Deck label="Drivers">
-    <Hero
-      compact
-      kicker="Fleet"
-      title="Drivers"
-      lede={quiet ? 'No drivers are restricted or suspended.' : 'Assign trucks and coordinators, and keep a record of every restriction.'}
-      status={<StatusPill label={quiet ? 'All clear' : 'Needs a look'} tone={quiet ? 'success' : 'warning'} pulse={!quiet} />}
-      refreshing={loading}
-      onRefresh={load}
-      refreshLabel="Refresh drivers"
-      actions={<Stack direction="row" spacing={1}>
-        {can('fleet.driver.manage') && <Tooltip title="Push all unlinked drivers to HR Payroll"><Button size="small" variant="outlined" disableElevation startIcon={<SyncIcon sx={{ animation: syncing ? 'spin 1s linear infinite' : 'none', '@keyframes spin': { from: { transform: 'rotate(0deg)' }, to: { transform: 'rotate(360deg)' } } }} />} onClick={syncWithHr} disabled={syncing} sx={{ borderRadius: 999, textTransform: 'none', fontWeight: 700, height: 32 }}>{syncing ? 'Syncing…' : 'Sync with HR'}</Button></Tooltip>}
-        {can('fleet.driver.manage') && <Button size="small" variant="contained" disableElevation startIcon={<AddIcon />} onClick={openCreate} sx={{ borderRadius: 999, textTransform: 'none', fontWeight: 700, height: 32 }}>Add driver</Button>}
-      </Stack>}
-    />
-    <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr 1fr', lg: 'repeat(4, minmax(0, 1fr))' }, gap: 1.5, mb: 1.5 }}>
-      <Stat icon={PeopleIcon} label="Total drivers" value={summary.total} tone="info" />
-      <Stat icon={CheckCircleIcon} label="Available" value={summary.available} tone="info" />
-      <Stat icon={DirectionsCarIcon} label="On a trip" value={summary.onTrip} tone="info" />
-      <Stat icon={BlockIcon} label="Restricted" value={summary.restricted} tone={summary.restricted ? 'warning' : 'info'} />
-    </Box>
-
-    <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap" useFlexGap sx={{ mb: 1.5 }}>
-      <TextField
-        size="small" value={search} onChange={(e) => setSearch(e.target.value)}
-        placeholder={{ ALL: 'Search truck, trailer, driver or TC…', TRUCK: 'Truck registration…', TRAILER: 'Trailer registration…', DRIVER: 'Driver name, licence or employee no…', TC: 'Transport Coordinator name…' }[searchBy]}
-        InputProps={{ startAdornment: <InputAdornment position="start"><SearchIcon fontSize="small" /></InputAdornment>,
-          endAdornment: search ? <InputAdornment position="end"><IconButton size="small" onClick={() => setSearch('')}><ClearIcon fontSize="small" /></IconButton></InputAdornment> : null }}
-        sx={{ flex: '1 1 320px', minWidth: 240, '& .MuiOutlinedInput-root': { borderRadius: 999, bgcolor: 'background.paper' } }}
-      />
-      <TextField select size="small" label="Search by" value={searchBy} onChange={(e) => setSearchBy(e.target.value)} sx={{ minWidth: 150, '& .MuiOutlinedInput-root': { borderRadius: 999, bgcolor: 'background.paper' } }}>
-        <MenuItem value="ALL">Everything</MenuItem>
-        <MenuItem value="TRUCK">Truck</MenuItem>
-        <MenuItem value="TRAILER">Trailer</MenuItem>
-        <MenuItem value="DRIVER">Driver</MenuItem>
-        <MenuItem value="TC">Transport Coordinator</MenuItem>
-      </TextField>
-      {search && <Typography variant="body2" color="text.secondary">{filteredRows.length} of {rows.length} drivers</Typography>}
-      <Box sx={{ flex: 1 }} />
-      {canCreateLogins && (
-        <Button variant={selection.length ? 'contained' : 'outlined'} disableElevation startIcon={<PersonAddIcon />} onClick={() => setLoginsOpen(true)}
-          sx={{ borderRadius: 999, textTransform: 'none', fontWeight: 800 }}>
-          {selection.length ? `Create logins (${selection.length})` : 'Create logins'}
-        </Button>
-      )}
+    {/* ── Title ── */}
+    <Stack direction={{ xs: 'column', md: 'row' }} spacing={1.5} alignItems={{ md: 'center' }} justifyContent="space-between" sx={{ mb: 1.75 }}>
+      <Stack direction="row" spacing={1.5} alignItems="center" sx={{ minWidth: 0 }}>
+        <Box sx={{ width: 46, height: 46, borderRadius: '14px', display: 'grid', placeItems: 'center', flexShrink: 0, color: 'primary.main', bgcolor: (t) => alpha(t.palette.primary.main, 0.1) }}><PeopleIcon /></Box>
+        <Box sx={{ minWidth: 0 }}>
+          <Typography component="h1" sx={{ fontSize: 24, fontWeight: 900, letterSpacing: '-0.02em', lineHeight: 1.15 }}>Drivers</Typography>
+          <Typography sx={{ fontSize: 13, color: 'text.secondary' }}>{quiet ? 'No drivers are restricted or suspended.' : 'Assign trucks and coordinators, and keep a record of every restriction.'}</Typography>
+        </Box>
+      </Stack>
+      <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap" useFlexGap>
+        {!loading && <StatusPill label={quiet ? 'All clear' : `${summary.restricted} restricted`} tone={quiet ? 'success' : 'warning'} pulse={!quiet} />}
+        <Tooltip title="Refresh"><span><IconButton aria-label="Refresh drivers" onClick={load} disabled={loading} sx={{ border: '1px solid', borderColor: 'divider', borderRadius: '12px', width: 38, height: 38 }}><RefreshIcon sx={{ fontSize: 18 }} /></IconButton></span></Tooltip>
+        {can('fleet.driver.manage') && <Tooltip title="Push all unlinked drivers to HR Payroll"><span><Button variant="outlined" startIcon={<SyncIcon sx={{ animation: syncing ? 'spin 1s linear infinite' : 'none', '@keyframes spin': { from: { transform: 'rotate(0deg)' }, to: { transform: 'rotate(360deg)' } } }} />} onClick={syncWithHr} disabled={syncing} sx={{ borderRadius: '12px', textTransform: 'none', fontWeight: 750, height: 38 }}>{syncing ? 'Syncing…' : 'Sync with HR'}</Button></span></Tooltip>}
+        {can('fleet.driver.manage') && <Button variant="contained" disableElevation startIcon={<AddIcon />} onClick={openCreate} sx={{ borderRadius: '12px', textTransform: 'none', fontWeight: 800, height: 38 }}>Add driver</Button>}
+      </Stack>
     </Stack>
 
-    <Glass sx={{ height: 650, overflow: 'hidden' }}><DataGrid
+    {/* ── Figures: each narrows the list ── */}
+    <Box sx={{ display: 'grid', gap: 1.25, mb: 1.75, gridTemplateColumns: { xs: '1fr 1fr', sm: 'repeat(3, minmax(0, 1fr))', lg: 'repeat(6, minmax(0, 1fr))' } }}>
+      <FigureTile icon={PeopleIcon} color="#4f46e5" value={loading ? null : summary.total} label="Total drivers" hint="Every driver on the fleet" active={show === 'ALL'} onClick={() => setShow('ALL')} />
+      <FigureTile icon={CheckCircleIcon} color="#16a34a" value={loading ? null : summary.available} label="Available" hint="Free to take a trip" active={show === 'AVAILABLE'} onClick={pick('AVAILABLE')} />
+      <FigureTile icon={DirectionsCarIcon} color="#0891b2" value={loading ? null : summary.onTrip} label="On a trip" hint="Assigned or on the road" active={show === 'ON_TRIP'} onClick={pick('ON_TRIP')} />
+      <FigureTile icon={BlockIcon} color="#dc2626" value={loading ? null : summary.restricted} label="Restricted" hint="Suspended, on medical restriction, licence expired…" active={show === 'RESTRICTED'} onClick={pick('RESTRICTED')} />
+      <FigureTile icon={LocalShippingIcon} color="#f59e0b" value={loading ? null : summary.noTruck} label="Without a truck" hint="Not restricted, but no truck assigned" active={show === 'NO_TRUCK'} onClick={pick('NO_TRUCK')} />
+      <FigureTile icon={KeyOffIcon} color="#7c3aed" value={loading ? null : summary.noLogin} label="No login" hint="Cannot sign in to the driver app yet" active={show === 'NO_LOGIN'} onClick={pick('NO_LOGIN')} />
+    </Box>
+
+    <Glass sx={{ overflow: 'hidden' }}>
+      {/* ── Toolbar: search, what to search, logins ── */}
+      <Stack direction={{ xs: 'column', md: 'row' }} spacing={1} alignItems={{ md: 'center' }} sx={{ px: 1.75, pt: 1.75, pb: 1.25 }}>
+        <TextField
+          size="small" value={search} onChange={(e) => setSearch(e.target.value)}
+          placeholder={{ ALL: 'Search truck, trailer, driver or coordinator…', TRUCK: 'Truck registration…', TRAILER: 'Trailer registration…', DRIVER: 'Driver name, licence or employee no…', TC: 'Transport Coordinator name…' }[searchBy]}
+          InputProps={{ startAdornment: <InputAdornment position="start"><SearchIcon fontSize="small" /></InputAdornment>,
+            endAdornment: search ? <InputAdornment position="end"><IconButton size="small" aria-label="Clear search" onClick={() => setSearch('')}><ClearIcon fontSize="small" /></IconButton></InputAdornment> : null,
+            sx: { borderRadius: '12px' } }}
+          sx={{ flex: '1 1 320px', minWidth: 220 }}
+        />
+        <Stack direction="row" spacing={0.5} sx={{ overflowX: 'auto', flexShrink: 0 }} role="group" aria-label="Search by">
+          {SEARCH_BY.map(([key, label]) => {
+            const active = searchBy === key;
+            return (
+              <ButtonBase key={key} onClick={() => setSearchBy(key)} aria-pressed={active}
+                sx={{ flexShrink: 0, px: 1.3, py: 0.7, borderRadius: '10px', fontSize: 13, fontWeight: 750, border: '1px solid', borderColor: active ? 'primary.main' : 'divider', color: active ? '#fff' : 'text.primary', bgcolor: active ? 'primary.main' : 'background.paper' }}>
+                {label}
+              </ButtonBase>
+            );
+          })}
+        </Stack>
+        <Box sx={{ flex: 1 }} />
+        {canCreateLogins && (
+          <Button variant={selection.length ? 'contained' : 'outlined'} disableElevation startIcon={<PersonAddIcon />} onClick={() => setLoginsOpen(true)}
+            sx={{ borderRadius: '12px', textTransform: 'none', fontWeight: 800, height: 38, flexShrink: 0 }}>
+            {selection.length ? `Create logins (${selection.length})` : 'Create logins'}
+          </Button>
+        )}
+      </Stack>
+      {(search || show !== 'ALL') && (
+        <Stack direction="row" spacing={1} alignItems="center" sx={{ px: 1.75, pb: 1 }}>
+          <Typography sx={{ fontSize: 12.5, color: 'text.secondary' }}>Showing {filteredRows.length} of {rows.length} drivers</Typography>
+          <Button size="small" onClick={() => { setSearch(''); setShow('ALL'); }} sx={{ textTransform: 'none', fontWeight: 750 }}>Show all</Button>
+        </Stack>
+      )}
+      <Box sx={{ height: 650 }}><DataGrid
       rows={filteredRows} columns={columns} loading={loading} getRowId={(r) => r.id} disableRowSelectionOnClick
       checkboxSelection={canCreateLogins} keepNonExistentRowsSelected
       isRowSelectable={(p) => !p.row.employee?.user}
@@ -390,14 +442,19 @@ export default function Drivers() {
       getRowClassName={(p) => (p.row.activeRestriction || RESTRICTED_STATUSES.includes(p.row.opStatus) ? 'driver-restricted' : '')}
       initialState={{ pagination: { paginationModel: { pageSize: 25 } }, pinnedColumns: { right: ['__actions'] } }}
       sx={{
-        border: 0,
+        border: 0, borderTop: '1px solid', borderColor: 'divider', borderRadius: 0,
+        '& .MuiDataGrid-columnHeaders, & .MuiDataGrid-columnHeader, & .MuiDataGrid-filler': { bgcolor: (t) => (t.palette.mode === 'light' ? '#f8f9fc' : t.palette.background.paper) },
+        '& .MuiDataGrid-columnHeaderTitle': { fontSize: 12.5, fontWeight: 800, color: 'text.secondary', textTransform: 'none', letterSpacing: 0 },
+        // The grid sets each cell's line height to the row height; reset it so pills and avatars keep their size.
+        '& .MuiDataGrid-cell': { fontSize: 13.5, display: 'flex', alignItems: 'center', lineHeight: 'normal' },
+        '& .MuiDataGrid-row:hover': { bgcolor: (t) => alpha(t.palette.primary.main, 0.04) },
         // A restricted driver reads as unavailable at a glance: greyed and muted,
         // but still legible and still clickable so HR/TM can act on them.
         '& .driver-restricted': { opacity: 0.55, bgcolor: 'action.hover' },
         '& .driver-restricted:hover': { opacity: 0.85 },
         '& .driver-restricted .MuiDataGrid-cell': { color: 'text.secondary' },
       }}
-    /></Glass>
+    /></Box></Glass>
     </Deck>
 
     <DriverLoginsDialog open={loginsOpen} onClose={() => setLoginsOpen(false)} drivers={rows} preselected={selection}

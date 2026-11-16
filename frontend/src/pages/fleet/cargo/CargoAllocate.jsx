@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  Alert, Box, Button, Card, CardContent, Grid, MenuItem, Stack, TextField, Typography,
+  Alert, Box, Button, Card, CardContent, Grid, IconButton, MenuItem, Stack, TextField, Tooltip, Typography,
 } from '@mui/material';
 import { api } from '../../../api/client.js';
 import { useToast } from '../../../context/ToastContext.jsx';
@@ -9,12 +9,17 @@ import { useNavigate } from 'react-router-dom';
 import { SearchableTruckSelect } from '../../../components/fleet/SearchableTruckSelect.jsx';
 import { SearchableTrailerSelect } from '../../../components/fleet/SearchableTrailerSelect.jsx';
 import { SearchableDriverSelect } from '../../../components/fleet/SearchableDriverSelect.jsx';
+import AddIcon from '@mui/icons-material/AddRounded';
+import CloseIcon from '@mui/icons-material/CloseRounded';
 import {
   btnSx, cargoFormAutocompleteSx, cargoTextFieldProps, CONTAINER_SIZES, DIRECTIONS, DIRECTION_LABELS,
-  requireCompanyId, softCard, money, normalizeMasterText,
+  requireCompanyId, softCard, money, normalizeMasterText, fmtDateInput,
 } from './_shared.js';
+
+export const CONTAINER_LABELS = { C20: '20 ft container', C40: '40 ft container', LOOSE: 'Loose (no container)' };
 import { useCargoMasters } from './useCargoMasters.js';
 import CargoMasterSelect from './CargoMasterSelect.jsx';
+import RouteMatch from '../../../components/fleet/RouteMatch.jsx';
 
 const empty = {
   clientId: '', cargoTypeId: '', loadingLocationId: '', destinationLocationId: '',
@@ -22,6 +27,31 @@ const empty = {
   direction: 'NB', projectNumber: '', subContractor: '', comment: '', allocationDate: '',
   rate: '', rateCurrency: '', rateOverrideReason: '',
 };
+
+/** The rates for this client, cargo type and route on the allocation date, whatever the container size. */
+export function laneRates(rates, form) {
+  if (!form.clientId || !form.cargoTypeId || !form.loadingLocationId || !form.destinationLocationId) return [];
+  const on = form.allocationDate ? new Date(form.allocationDate) : new Date();
+  return rates.filter((r) => r.clientId === form.clientId
+    && r.cargoTypeId === form.cargoTypeId
+    && r.loadingLocationId === form.loadingLocationId
+    && r.destinationLocationId === form.destinationLocationId
+    && r.isActive !== false
+    && new Date(r.effectiveFrom) <= on
+    && (!r.effectiveTo || new Date(r.effectiveTo) >= on));
+}
+
+/** The size the cargo must be: told by the cargo type's name (LOOSE), or by the only size priced on this lane. */
+export function sizeFor(cargoTypeName, pricedSizes, current) {
+  const name = String(cargoTypeName || '').trim().toUpperCase();
+  if (name === 'LOOSE') return 'LOOSE';
+  if (pricedSizes.length === 1) return pricedSizes[0];
+  if (name.includes('CONTAINER') && current === 'LOOSE') {
+    const boxed = pricedSizes.filter((z) => z !== 'LOOSE');
+    if (boxed.length === 1) return boxed[0];
+  }
+  return current;
+}
 
 function resolveRatePreview(rates, form) {
   if (!form.clientId || !form.cargoTypeId || !form.loadingLocationId || !form.destinationLocationId || !form.containerSize) {
@@ -41,13 +71,20 @@ function resolveRatePreview(rates, form) {
   return matches[0] || null;
 }
 
-export default function CargoAllocate() {
+/**
+ * The new-shipment form. Embedded in the "New shipment" side panel, it hands the
+ * created shipment to onCreated instead of navigating away.
+ */
+export default function CargoAllocate({ embedded = false, onCreated, onCancel }) {
   const { toast } = useToast();
   const { can } = useFleetPermissions();
   const navigate = useNavigate();
   const companyId = requireCompanyId();
   const { clients, cargoTypes, locations, rates, loading: mastersLoading, reload } = useCargoMasters();
-  const [form, setForm] = useState(empty);
+  // The allocation date starts at now; change it only to back-date.
+  const [form, setForm] = useState(() => ({ ...empty, allocationDate: fmtDateInput(new Date()) }));
+  // More trucks on the same client, route and cargo: one shipment each.
+  const [extras, setExtras] = useState([]);
   const [options, setOptions] = useState({ trucks: [], trailers: [], drivers: [] });
   const [lookupLoading, setLookupLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -76,6 +113,16 @@ export default function CargoAllocate() {
   const selectedTrailer = options.trailers.find((t) => t.id === form.trailerId);
   const selectedDriver = options.drivers.find((d) => d.id === form.driverId);
   const matchedRate = useMemo(() => resolveRatePreview(rates, form), [rates, form]);
+  const lane = useMemo(() => laneRates(rates, form), [rates, form.clientId, form.cargoTypeId, form.loadingLocationId, form.destinationLocationId, form.allocationDate]); // eslint-disable-line react-hooks/exhaustive-deps
+  const pricedSizes = useMemo(() => [...new Set(lane.map((r) => r.containerSize))], [lane]);
+  const cargoTypeName = cargoTypes.find((t) => t.id === form.cargoTypeId)?.name;
+  // Fill "Cargo is" from what the cargo type and the rates already say, so it is not asked twice.
+  useEffect(() => {
+    const next = sizeFor(cargoTypeName, pricedSizes, form.containerSize);
+    if (next !== form.containerSize) setForm((f) => ({ ...f, containerSize: next, containerNumber: next === 'LOOSE' ? '' : f.containerNumber }));
+  }, [cargoTypeName, pricedSizes.join(',')]); // eslint-disable-line react-hooks/exhaustive-deps
+  const laneReady = form.clientId && form.cargoTypeId && form.loadingLocationId && form.destinationLocationId;
+  const noRate = laneReady && !matchedRate && !form.rate;
 
   const set = (key, value) => setForm((f) => ({ ...f, [key]: value }));
 
@@ -103,6 +150,17 @@ export default function CargoAllocate() {
       driverId: resolveDriverForTruck(truck),
     }));
   };
+
+  const extraFor = (vehicleId) => {
+    const truck = options.trucks.find((t) => t.id === vehicleId);
+    return { key: `${Date.now()}-${Math.random()}`, vehicleId, trailerId: resolveTrailerForTruck(truck), driverId: resolveDriverForTruck(truck), containerNumber: '', driverReason: '' };
+  };
+  const addExtra = () => setExtras((list) => [...list, { ...extraFor(''), vehicleId: '' }]);
+  const setExtra = (key, patch) => setExtras((list) => list.map((x) => (x.key === key ? { ...x, ...patch } : x)));
+  const pickExtraTruck = (key, vehicleId) => setExtras((list) => list.map((x) => (x.key === key ? { ...extraFor(vehicleId), key } : x)));
+  const removeExtra = (key) => setExtras((list) => list.filter((x) => x.key !== key));
+  const chosenTrucks = [form.vehicleId, ...extras.map((x) => x.vehicleId)].filter(Boolean);
+  const truckChoices = (own) => options.trucks.filter((t) => t.id === own || !chosenTrucks.includes(t.id));
 
   useEffect(() => {
     if (!syncingFromTruck.current) return undefined;
@@ -144,6 +202,20 @@ export default function CargoAllocate() {
     if (driverTouched && truckDefaultDriverId && form.driverId !== truckDefaultDriverId && !driverOverrideReason.trim()) {
       return toast.error('Enter a reason when overriding the truck-assigned driver');
     }
+    if (noRate) {
+      return toast.error(can('fleet.cargo.rate.override')
+        ? 'No rate is set for this client, cargo, route and size. Enter a rate override with a reason, or add the rate in Trip Setup → Rates.'
+        : 'No rate is set for this client, cargo, route and size. Ask for it to be added in Trip Setup → Rates.');
+    }
+    const loose = form.containerSize === 'LOOSE';
+    if (!loose && !form.containerNumber.trim()) return toast.error('Container number is required for container shipments');
+    for (const [i, x] of extras.entries()) {
+      const n = i + 2;
+      if (!x.vehicleId || !x.trailerId || !x.driverId) return toast.error(`Truck ${n}: truck, trailer and driver are required`);
+      if (!loose && !x.containerNumber.trim()) return toast.error(`Truck ${n}: container number is required`);
+      const own = resolveDriverForTruck(options.trucks.find((t) => t.id === x.vehicleId));
+      if (own && x.driverId !== own && !x.driverReason.trim()) return toast.error(`Truck ${n}: enter a reason for the different driver`);
+    }
 
     setSaving(true);
     try {
@@ -162,9 +234,47 @@ export default function CargoAllocate() {
         rateOverrideReason: form.rateOverrideReason || null,
         driverOverrideReason: driverDiffersFromTruck ? driverOverrideReason.trim() : undefined,
       };
-      const { data } = await api.post('/fleet/cargo/shipments', payload, { _silent: true });
-      toast.success(`Shipment ${data.data.shipmentNumber || data.data.number} allocated`);
-      navigate('/fleet/cargo/shipments');
+      if (form.containerSize === 'LOOSE') payload.containerNumber = null;
+      // One shipment per truck, one after another, so each truck is checked on its own.
+      const loads = [
+        { label: selectedTruck?.registrationNumber || 'Truck 1', body: payload },
+        ...extras.map((x) => {
+          const truck = options.trucks.find((t) => t.id === x.vehicleId);
+          const own = resolveDriverForTruck(truck);
+          return {
+            label: truck?.registrationNumber || 'Truck',
+            body: {
+              ...payload, vehicleId: x.vehicleId, trailerId: x.trailerId, driverId: x.driverId,
+              containerNumber: payload.containerNumber === null ? null : x.containerNumber.trim(),
+              driverOverrideReason: own && x.driverId !== own ? x.driverReason.trim() : undefined,
+            },
+          };
+        }),
+      ];
+      const made = [];
+      const failed = [];
+      for (const load of loads) {
+        try {
+          const { data } = await api.post('/fleet/cargo/shipments', load.body, { _silent: true });
+          made.push(data.data);
+        } catch (e) {
+          failed.push(`${load.label}: ${e.response?.data?.message || 'could not allocate'}`);
+        }
+      }
+      if (made.length) toast.success(made.length === 1 ? `Shipment ${made[0].shipmentNumber || made[0].number} allocated` : `${made.length} shipments allocated`);
+      if (failed.length) {
+        toast.error(failed.join(' · '));
+        // Keep only the trucks that still need allocating.
+        const doneTrucks = new Set(made.map((m) => m.vehicleId));
+        if (doneTrucks.has(form.vehicleId)) {
+          const [first, ...rest] = extras.filter((x) => !doneTrucks.has(x.vehicleId));
+          if (first) setForm((f) => ({ ...f, vehicleId: first.vehicleId, trailerId: first.trailerId, driverId: first.driverId, containerNumber: first.containerNumber }));
+          setExtras(rest);
+        } else setExtras((list) => list.filter((x) => !doneTrucks.has(x.vehicleId)));
+        return;
+      }
+      if (onCreated) onCreated(made[0]);
+      else navigate('/fleet/trips?type=cargo&status=ALLOCATED');
     } catch (e) {
       toast.error(e.response?.data?.message || 'Could not allocate shipment');
     } finally {
@@ -173,20 +283,26 @@ export default function CargoAllocate() {
   };
 
   if (!companyId) {
-    return <Alert severity="warning" sx={{ borderRadius: 3 }}>Pick a single company in the company switcher to allocate cargo shipments.</Alert>;
+    return <Alert severity="warning" sx={{ borderRadius: '14px' }}>Pick a single company in the company switcher to allocate cargo shipments.</Alert>;
   }
 
   const truckDefaultDriverId = selectedTruck ? resolveDriverForTruck(selectedTruck) : '';
   const driverDiffersFromTruck = truckDefaultDriverId && form.driverId && form.driverId !== truckDefaultDriverId;
 
+  const Frame = embedded ? Box : Card;
+  const Inner = embedded ? Box : CardContent;
   return (
-    <Card sx={softCard}>
-      <CardContent>
+    <Frame sx={embedded ? undefined : softCard}>
+      <Inner>
         <Stack spacing={2.5}>
-          <Typography variant="body2" color="text.secondary">
-            Enter shipment information once. Loading and offloading officers will reuse this Trip through the lifecycle.
-          </Typography>
+          {!embedded && (
+            <Typography variant="body2" color="text.secondary">
+              Enter shipment information once. Loading and offloading officers will reuse this Trip through the lifecycle.
+            </Typography>
+          )}
 
+          {/* In a Box: a Stack child loses the Grid's negative margin and spills right. */}
+          <Box>
           <Grid container spacing={2} alignItems="flex-start">
             <Grid item xs={12} md={6} sx={{ display: 'flex', '& > *': { width: '100%' } }}>
               <CargoMasterSelect
@@ -202,10 +318,10 @@ export default function CargoAllocate() {
                 searchFields={['code']}
               />
             </Grid>
-            <Grid item xs={12} md={6} sx={{ display: 'flex', '& > *': { width: '100%' } }}>
+            <Grid item xs={12} sm={7} md={3} sx={{ display: 'flex', '& > *': { width: '100%' } }}>
               <CargoMasterSelect
                 sx={cargoFormAutocompleteSx}
-                label="Cargo description"
+                label="Cargo type"
                 options={cargoTypes.filter((t) => t.isActive !== false)}
                 value={form.cargoTypeId}
                 onChange={(id) => set('cargoTypeId', id)}
@@ -214,6 +330,15 @@ export default function CargoAllocate() {
                 canCreate={can('fleet.cargo.allocate') || can('fleet.cargo.master')}
                 onCreate={createCargoType}
               />
+            </Grid>
+            <Grid item xs={12} sm={5} md={3}>
+              <TextField
+                {...cargoTextFieldProps} select label="Cargo is" value={form.containerSize}
+                onChange={(e) => setForm((f) => ({ ...f, containerSize: e.target.value, containerNumber: e.target.value === 'LOOSE' ? '' : f.containerNumber }))}
+                helperText={pricedSizes.length > 1 ? `Priced: ${pricedSizes.map((z) => CONTAINER_LABELS[z] || z).join(', ')}` : undefined}
+              >
+                {CONTAINER_SIZES.map((z) => <MenuItem key={z} value={z}>{CONTAINER_LABELS[z] || z}{pricedSizes.length && !pricedSizes.includes(z) ? ' (no rate)' : ''}</MenuItem>)}
+              </TextField>
             </Grid>
             <Grid item xs={12} md={6} sx={{ display: 'flex', '& > *': { width: '100%' } }}>
               <CargoMasterSelect
@@ -243,11 +368,37 @@ export default function CargoAllocate() {
                 searchFields={['country']}
               />
             </Grid>
+            {laneReady && !form.rate && (
+              <Grid item xs={12}>
+                {matchedRate ? (
+                  <Alert severity="success" sx={{ borderRadius: '10px' }}>
+                    Rate: <strong>{money(matchedRate.rate, matchedRate.currency || 'USD')}</strong>{matchedRate.rateBasis === 'PER_TON' ? ' per tonne' : ' per container'}
+                  </Alert>
+                ) : (
+                  <Alert severity="warning" sx={{ borderRadius: '10px' }}>
+                    {pricedSizes.length
+                      ? <>No rate for <strong>{CONTAINER_LABELS[form.containerSize]}</strong> on this route for this client and cargo. Priced: {pricedSizes.map((z) => CONTAINER_LABELS[z] || z).join(', ')}.</>
+                      : <>No rate is set for this client, cargo type and route yet.</>}
+                    {' '}{can('fleet.cargo.rate.override') ? 'Enter a rate override below, or add it in Trip Setup → Rates.' : 'It must be added in Trip Setup → Rates before allocating.'}
+                  </Alert>
+                )}
+              </Grid>
+            )}
+            {form.loadingLocationId && form.destinationLocationId && (
+              <Grid item xs={12}>
+                <RouteMatch
+                  loadingLocationId={form.loadingLocationId}
+                  destinationLocationId={form.destinationLocationId}
+                  from={locations.find((l) => l.id === form.loadingLocationId)?.name}
+                  to={locations.find((l) => l.id === form.destinationLocationId)?.name}
+                />
+              </Grid>
+            )}
             <Grid item xs={12} md={4} sx={{ display: 'flex', '& > *': { width: '100%' } }}>
               <SearchableTruckSelect
                 sx={cargoFormAutocompleteSx}
                 label="Truck / Horse"
-                vehicles={options.trucks}
+                vehicles={truckChoices(form.vehicleId)}
                 value={form.vehicleId}
                 onChange={selectTruck}
                 disabled={lookupLoading}
@@ -300,7 +451,7 @@ export default function CargoAllocate() {
 
             {selectedTruck && (selectedTruck.assignedTrailerId || selectedTruck.assignedDriverId || selectedTruck.assignedDriverName) && (
               <Grid item xs={12}>
-                <Alert severity="info" sx={{ borderRadius: 2 }}>
+                <Alert severity="info" sx={{ borderRadius: '10px' }}>
                   Auto-filled from truck <strong>{selectedTruck.registrationNumber}</strong>
                   {selectedTruck.assignedTrailerRegistration ? ` · Trailer ${selectedTruck.assignedTrailerRegistration}` : ''}
                   {selectedTruck.assignedDriverName ? ` · Driver ${selectedTruck.assignedDriverName}` : ''}
@@ -311,7 +462,7 @@ export default function CargoAllocate() {
 
             {selectedDriver && !selectedDriver.available && (
               <Grid item xs={12}>
-                <Alert severity="warning" sx={{ borderRadius: 2 }}>
+                <Alert severity="warning" sx={{ borderRadius: '10px' }}>
                   <strong>{selectedDriver.displayName}</strong>
                   {selectedDriver.licenceExpired ? ' · Licence expired' : ` · Status: ${selectedDriver.opStatus}`}
                 </Alert>
@@ -331,14 +482,54 @@ export default function CargoAllocate() {
               </Grid>
             )}
 
-            <Grid item xs={12} md={4}>
-              <TextField {...cargoTextFieldProps} select label="Container size" value={form.containerSize} onChange={(e) => set('containerSize', e.target.value)}>
-                {CONTAINER_SIZES.map((s) => <MenuItem key={s} value={s}>{s}</MenuItem>)}
-              </TextField>
+            {extras.map((x, i) => {
+              const truck = options.trucks.find((t) => t.id === x.vehicleId);
+              const own = resolveDriverForTruck(truck);
+              return (
+                <Grid item xs={12} key={x.key}>
+                  <Box sx={{ p: 1.5, borderRadius: '12px', border: '1px dashed', borderColor: 'divider' }}>
+                    <Stack direction="row" alignItems="center" justifyContent="space-between" sx={{ mb: 1.25 }}>
+                      <Typography sx={{ fontSize: 13, fontWeight: 800 }}>Truck {i + 2}</Typography>
+                      <Tooltip title="Remove this truck"><IconButton size="small" aria-label={`Remove truck ${i + 2}`} onClick={() => removeExtra(x.key)}><CloseIcon fontSize="small" /></IconButton></Tooltip>
+                    </Stack>
+                    <Grid container spacing={1.5}>
+                      <Grid item xs={12} md={4} sx={{ display: 'flex', '& > *': { width: '100%' } }}>
+                        <SearchableTruckSelect sx={cargoFormAutocompleteSx} label="Truck / Horse" vehicles={truckChoices(x.vehicleId)} value={x.vehicleId} onChange={(id) => pickExtraTruck(x.key, id)} disabled={lookupLoading} required placeholder="Type to search…" />
+                      </Grid>
+                      <Grid item xs={12} md={4} sx={{ display: 'flex', '& > *': { width: '100%' } }}>
+                        <SearchableTrailerSelect sx={cargoFormAutocompleteSx} trailers={options.trailers} value={x.trailerId} onChange={(id) => setExtra(x.key, { trailerId: id })} disabled={lookupLoading} required />
+                      </Grid>
+                      <Grid item xs={12} md={4} sx={{ display: 'flex', '& > *': { width: '100%' } }}>
+                        <SearchableDriverSelect sx={cargoFormAutocompleteSx} label="Driver" drivers={options.drivers} value={x.driverId} onChange={(id) => setExtra(x.key, { driverId: id })} disabled={lookupLoading} required placeholder="Type to search…" />
+                      </Grid>
+                      {form.containerSize !== 'LOOSE' && (
+                        <Grid item xs={12} md={4}>
+                          <TextField {...cargoTextFieldProps} required label={`Container number (truck ${i + 2})`} value={x.containerNumber} onChange={(e) => setExtra(x.key, { containerNumber: e.target.value })} />
+                        </Grid>
+                      )}
+                      {own && x.driverId && x.driverId !== own && (
+                        <Grid item xs={12} md={form.containerSize !== 'LOOSE' ? 8 : 12}>
+                          <TextField {...cargoTextFieldProps} required label="Reason for different driver" value={x.driverReason} onChange={(e) => setExtra(x.key, { driverReason: e.target.value })} />
+                        </Grid>
+                      )}
+                    </Grid>
+                  </Box>
+                </Grid>
+              );
+            })}
+            <Grid item xs={12}>
+              <Button size="small" startIcon={<AddIcon />} onClick={addExtra} disabled={lookupLoading || !form.vehicleId} sx={{ ...btnSx, borderRadius: '10px' }}>
+                Add another truck
+              </Button>
+              <Typography component="span" sx={{ fontSize: 12, color: 'text.secondary', ml: 1 }}>Same client, route and cargo: one shipment per truck.</Typography>
             </Grid>
-            <Grid item xs={12} md={4}>
-              <TextField {...cargoTextFieldProps} label="Container number" value={form.containerNumber} onChange={(e) => set('containerNumber', e.target.value)} />
-            </Grid>
+
+            {/* Loose cargo has no container, so no container number. */}
+            {form.containerSize !== 'LOOSE' && (
+              <Grid item xs={12} md={4}>
+                <TextField {...cargoTextFieldProps} required label={extras.length ? 'Container number (truck 1)' : 'Container number'} value={form.containerNumber} onChange={(e) => set('containerNumber', e.target.value)} />
+              </Grid>
+            )}
             <Grid item xs={12} md={4}>
               <TextField {...cargoTextFieldProps} select label="Direction" value={form.direction} onChange={(e) => set('direction', e.target.value)}>
                 {DIRECTIONS.map((d) => <MenuItem key={d} value={d}>{DIRECTION_LABELS[d]}</MenuItem>)}
@@ -360,14 +551,6 @@ export default function CargoAllocate() {
               />
             </Grid>
 
-            {matchedRate && !form.rate && (
-              <Grid item xs={12}>
-                <Alert severity="success" sx={{ borderRadius: 2 }}>
-                  Resolved rate: {money(matchedRate.rate, matchedRate.currency || 'USD')}
-                  {matchedRate.rateBasis === 'PER_TON' ? ' / MT' : ' / container'}
-                </Alert>
-              </Grid>
-            )}
 
             {can('fleet.cargo.rate.override') && (
               <>
@@ -388,13 +571,15 @@ export default function CargoAllocate() {
               <TextField {...cargoTextFieldProps} label="Comment" value={form.comment} onChange={(e) => set('comment', e.target.value)} multiline rows={2} />
             </Grid>
           </Grid>
+          </Box>
 
-          <Stack direction="row" spacing={1}>
-            <Button variant="contained" sx={btnSx} onClick={save} disabled={saving}>{saving ? 'Allocating…' : 'Allocate shipment'}</Button>
-            <Button sx={btnSx} onClick={() => navigate('/fleet/cargo')}>Cancel</Button>
+          <Stack direction="row" spacing={1} justifyContent={embedded ? 'flex-end' : 'flex-start'}>
+            {embedded && <Button sx={btnSx} onClick={onCancel} disabled={saving}>Cancel</Button>}
+            <Button variant="contained" disableElevation sx={btnSx} onClick={save} disabled={saving}>{saving ? 'Allocating…' : extras.length ? `Allocate ${extras.length + 1} shipments` : 'Allocate shipment'}</Button>
+            {!embedded && <Button sx={btnSx} onClick={() => navigate('/fleet/cargo')}>Cancel</Button>}
           </Stack>
         </Stack>
-      </CardContent>
-    </Card>
+      </Inner>
+    </Frame>
   );
 }

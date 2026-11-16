@@ -9,6 +9,9 @@ import { resolveUserPermissions } from '../services/access/permissions.service.j
 import { fleetPermissionsForUser } from '../utils/fleetAccess.js';
 import { displayCurrencyFor, displayCacheKey, convertAmount } from '../utils/displayCurrency.js';
 import { filterExecutiveDashboard } from '../utils/executiveDashboardAccess.js';
+import { periodsFrom, periodFigures } from './workshop/analyticsController.js';
+import { tripFigures, utilisation, completedSeries, fuelPer100, safetyScore, regionsFrom, change, DONE_TRIPS } from '../services/executivePeriod.service.js';
+import { fuelCostPer100, deliveredTrips, topClients, billingStatus, pctChange, ppChange } from '../services/cfoPeriod.service.js';
 
 async function safe(fn, fallback = null) {
   try { return await fn(); } catch { return fallback; }
@@ -917,4 +920,233 @@ export const cfoAnalytics = asyncHandler(async (req, res) => {
   res.json({ success: true, data });
 });
 
-export default { executiveDashboard, financeDashboard, cfoDashboard, cfoAnalytics };
+/*
+ * The executive dashboard's period view: completed trips, on-time arrival,
+ * fleet use, transport cost, fuel, workshop turnaround and safety for the dates
+ * asked for, each beside the same-length period just before. Live figures
+ * (fleet now, holds, readiness) stay on /dashboard/executive.
+ */
+async function buildExecutivePeriod({ user, actingCompanyId, query, display = null }) {
+  const { companyIds } = await resolveExecutiveScope(user, actingCompanyId);
+  const scope = { companyId: { in: companyIds.length ? companyIds : ['__none__'] } };
+  const now = new Date();
+  const { from, to, prevFrom, prevTo } = periodsFrom({ from: query.from || new Date(now.getTime() - 30 * DAY).toISOString().slice(0, 10), to: query.to }, now);
+  const span = { gte: prevFrom, lt: to };
+  const finishedInSpan = { OR: [{ offloadedAt: span }, { actualArrival: span }, { closedAt: span }] };
+  const onRoadBefore = { OR: [{ actualDeparture: { lt: to } }, { inTransitAt: { lt: to } }, { loadedAt: { lt: to } }] };
+
+  const [fleetSize, addedInPeriod, activeTrips, delayedTrips, trips, fills, jobs, cases, fines, finesPrev, updates, downTrucks, seriousCases] = await Promise.all([
+    safe(() => prisma.vehicle.count({ where: { ...scope, deletedAt: null, isActive: true } }), 0),
+    safe(() => prisma.vehicle.count({ where: { ...scope, deletedAt: null, isActive: true, createdAt: { gte: from, lt: to } } }), 0),
+    safe(() => prisma.trip.count({ where: { ...scope, deletedAt: null, status: { in: ACTIVE_TRIPS } } }), 0),
+    safe(() => prisma.trip.count({ where: { ...scope, deletedAt: null, status: 'DELAYED' } }), 0),
+    safe(() => prisma.trip.findMany({
+      where: { ...scope, deletedAt: null, status: { notIn: ['DRAFT', 'CANCELLED', 'DECLINED'] }, OR: [finishedInSpan, { AND: [onRoadBefore, { status: { in: ACTIVE_TRIPS } }] }] },
+      select: { id: true, status: true, vehicleId: true, expectedArrival: true, actualArrival: true, offloadedAt: true, closedAt: true, actualDeparture: true, inTransitAt: true, loadedAt: true },
+      take: 20000,
+    }), []),
+    safe(() => prisma.fuelTransaction.findMany({ where: { ...scope, filledAt: span }, select: { vehicleId: true, odometer: true, litres: true, filledAt: true }, take: 50000 }), []),
+    safe(() => prisma.workshopJob.findMany({ where: { ...scope, OR: [{ releasedAt: span }, { createdAt: span }] }, select: { id: true, vehicleId: true, totalCost: true, createdAt: true, releasedAt: true, reworkCount: true }, take: 10000 }), []),
+    safe(() => prisma.serviceReport.findMany({ where: { ...scope, createdAt: span, relatedTripId: { not: null } }, select: { relatedTripId: true, severity: true, createdAt: true }, take: 10000 }), []),
+    safe(() => prisma.fine.count({ where: { ...scope, createdAt: { gte: from, lt: to }, approvalStatus: { not: 'REJECTED' } } }), 0),
+    safe(() => prisma.fine.count({ where: { ...scope, createdAt: { gte: prevFrom, lt: prevTo }, approvalStatus: { not: 'REJECTED' } } }), 0),
+    safe(() => prisma.tripDailyUpdate.findMany({
+      where: { ...scope, trip: { status: { in: ACTIVE_TRIPS }, deletedAt: null }, updateDate: { gte: new Date(now.getTime() - 14 * DAY) } },
+      select: { tripId: true, updateDate: true, currentRegion: true, currentLocation: true }, take: 20000,
+    }), []),
+    safe(() => prisma.vehicle.findMany({ where: { ...scope, deletedAt: null, isActive: true, status: { in: ['BREAKDOWN', 'ACCIDENT'] } }, select: { id: true, registrationNumber: true, status: true, updatedAt: true }, orderBy: { updatedAt: 'desc' }, take: 5 }), []),
+    safe(() => prisma.serviceReport.findMany({
+      where: { ...scope, createdAt: { gte: from, lt: to }, severity: { in: ['SERIOUS', 'CRITICAL'] } },
+      select: { id: true, reportNumber: true, categoryLabel: true, severity: true, location: true, createdAt: true }, orderBy: { createdAt: 'desc' }, take: 5,
+    }), []),
+  ]);
+
+  const tNow = tripFigures(trips, from, to);
+  const tPrev = tripFigures(trips, prevFrom, prevTo);
+  const wNow = periodFigures(jobs, from, to);
+  const wPrev = periodFigures(jobs, prevFrom, prevTo);
+  const fillsIn = (a, b) => fills.filter((r) => new Date(r.filledAt) >= a && new Date(r.filledAt) < b);
+
+  const [costNow, costPrev, costTrend] = await Promise.all([
+    operatingFinanceSnapshot(companyIds, from, to, { display }),
+    operatingFinanceSnapshot(companyIds, prevFrom, prevTo, { display }),
+    mapLimit(monthBuckets(6), DASHBOARD_CONCURRENCY, async (b) => ({ key: b.key, month: b.name, cost: (await operatingFinanceSnapshot(companyIds, b.start, b.end, { display })).directOperatingExpenses })),
+  ]);
+  const perTrip = (cost, n) => (n ? Math.round(cost / n) : null);
+
+  const alerts = [
+    ...downTrucks.map((v) => ({ key: `v-${v.id}`, kind: 'TRUCK', severity: 'critical', title: `${v.registrationNumber} – off the road (${v.status === 'ACCIDENT' ? 'accident' : 'breakdown'})`, at: v.updatedAt, to: '/fleet/operations-control-tower' })),
+    ...seriousCases.map((c) => ({ key: `s-${c.id}`, kind: 'SAFETY', severity: c.severity === 'CRITICAL' ? 'critical' : 'warning', title: `${c.categoryLabel || 'Safety case'} – ${c.reportNumber}${c.location ? ` · ${c.location}` : ''}`, at: c.createdAt, to: '/sheq/desk' })),
+  ].sort((a, b) => new Date(b.at) - new Date(a.at)).slice(0, 6);
+
+  return {
+    generatedAt: now.toISOString(),
+    currency: costNow.currency,
+    period: { from: from.toISOString(), to: to.toISOString(), days: Math.max(1, Math.round((to - from) / DAY)) },
+    previous: { from: prevFrom.toISOString(), to: prevTo.toISOString() },
+    fleet: { total: fleetSize, addedInPeriod, activeTrips, delayedTrips },
+    trips: {
+      completed: tNow.completed, previous: tPrev.completed, change: change(tNow.completed, tPrev.completed),
+      onTimePercent: tNow.onTimePercent, previousOnTime: tPrev.onTimePercent, onTimeChange: change(tNow.onTimePercent, tPrev.onTimePercent, { points: true }),
+      series: completedSeries(trips, from, to),
+    },
+    utilisation: { percent: utilisation(trips, fleetSize, from, to), previous: utilisation(trips, fleetSize, prevFrom, prevTo) },
+    cost: {
+      total: costNow.directOperatingExpenses, previous: costPrev.directOperatingExpenses, change: change(costNow.directOperatingExpenses, costPrev.directOperatingExpenses),
+      perTrip: perTrip(costNow.directOperatingExpenses, tNow.completed), previousPerTrip: perTrip(costPrev.directOperatingExpenses, tPrev.completed),
+      trend: costTrend,
+    },
+    fuel: { litresPer100Km: fuelPer100(fillsIn(from, to)), previous: fuelPer100(fillsIn(prevFrom, prevTo)) },
+    workshop: { turnaroundDays: wNow.turnaroundDays, previous: wPrev.turnaroundDays, completed: wNow.completed },
+    safety: {
+      score: safetyScore(trips, cases, from, to), previous: safetyScore(trips, cases, prevFrom, prevTo),
+      cases: cases.filter((c) => new Date(c.createdAt) >= from).length,
+      fines, previousFines: finesPrev,
+    },
+    regions: regionsFrom(updates).slice(0, 8),
+    alerts,
+  };
+}
+
+export const executivePeriod = asyncHandler(async (req, res) => {
+  const display = await displayCurrencyFor(req.user);
+  const key = `exec:period:${req.user.id}:${req.actingCompanyId || 'ALL'}:${req.query.from || ''}:${req.query.to || ''}:${displayCacheKey(display)}`;
+  const build = () => buildExecutivePeriod({ user: req.user, actingCompanyId: req.actingCompanyId, query: req.query, display });
+  const data = req.query.fresh ? await build() : await cached(key, TTL.DASHBOARD, build, DASHBOARD_CACHE);
+  if (['GCEO', 'GCFO', 'GENERAL_MANAGER'].includes(req.user.role)) {
+    const [permissions, fleetPermissions] = await Promise.all([
+      resolveUserPermissions(req.user.id, req.actingCompanyId), fleetPermissionsForUser(req.user, req.actingCompanyId),
+    ]);
+    return res.json({ success: true, data: filterExecutivePeriod(data, permissions, fleetPermissions) });
+  }
+  res.json({ success: true, data });
+});
+
+/** Drop what the viewer's grants do not cover; checked on every response so a revoked grant hides it at once. */
+export function filterExecutivePeriod(data, permissions, fleetPermissions) {
+  const can = (key) => permissions.has('*') || permissions.has(key);
+  const fleet = (key) => fleetPermissions.includes(key);
+  const result = structuredClone(data);
+  if (!fleet('fleet.dashboard.view')) {
+    result.fleet = null; result.trips = null; result.utilisation = null; result.fuel = null; result.regions = [];
+    result.alerts = result.alerts.filter((a) => a.kind !== 'TRUCK');
+  }
+  if (!fleet('fleet.finance.view')) result.cost = null;
+  if (!can('workshop.view')) result.workshop = null;
+  if (!can('sheq.dashboard.view')) {
+    result.safety = null;
+    result.alerts = result.alerts.filter((a) => a.kind !== 'SAFETY');
+  }
+  return result;
+}
+
+/*
+ * The GCFO dashboard's period view. Everything comes from FleetOps operating
+ * records (trip revenue and billing, fuel, driver pay, trip expenses, fines,
+ * workshop) — a management view, not the general ledger. Each figure is set
+ * beside the same-length period just before.
+ */
+async function buildCfoPeriod({ user, actingCompanyId, query, display = null }) {
+  const { companyIds } = await resolveExecutiveScope(user, actingCompanyId);
+  const scope = { companyId: { in: companyIds.length ? companyIds : ['__none__'] } };
+  const now = new Date();
+  const { from, to, prevFrom, prevTo } = periodsFrom({ from: query.from || new Date(now.getTime() - 29 * DAY).toISOString().slice(0, 10), to: query.to }, now);
+  const span = { gte: prevFrom, lt: to };
+
+  const [fin, finPrev, trend, variance, fleetSize, trips, fills] = await Promise.all([
+    operatingFinanceSnapshot(companyIds, from, to, { display }),
+    operatingFinanceSnapshot(companyIds, prevFrom, prevTo, { display }),
+    mapLimit(monthBuckets(6), DASHBOARD_CONCURRENCY, async (b) => {
+      const x = await operatingFinanceSnapshot(companyIds, b.start, b.end, { display });
+      return { key: b.key, month: b.name, revenue: x.revenue, cost: x.directOperatingExpenses, profit: x.operatingResult };
+    }),
+    revenueVarianceSummary(companyIds, from, to, display),
+    safe(() => prisma.vehicle.count({ where: { ...scope, deletedAt: null, isActive: true } }), 0),
+    safe(() => prisma.trip.findMany({
+      where: { ...scope, deletedAt: null, status: { in: DONE_TRIPS }, OR: [{ offloadedAt: span }, { actualArrival: span }, { closedAt: span }] },
+      select: { id: true, status: true, clientId: true, currency: true, actualRevenue: true, offloadedTonnes: true, offloadedAt: true, actualArrival: true, closedAt: true },
+      take: 20000,
+    }), []),
+    safe(() => prisma.fuelTransaction.findMany({ where: { ...scope, filledAt: span }, select: { vehicleId: true, odometer: true, totalAmount: true, filledAt: true }, take: 50000 }), []),
+  ]);
+  const billings = trips.length ? await safe(() => prisma.tripBilling.findMany({ where: { tripId: { in: trips.map((t) => t.id) } }, select: { tripId: true, revenue: true, currency: true, invoiceNumber: true } }), []) : [];
+  const conv = (v, ccy) => (display ? convertAmount(v, ccy || 'TZS', display) : (String(ccy || 'TZS').toUpperCase() === fin.revenueCurrency ? v : null));
+  const done = deliveredTrips(trips, billings, from, to, conv);
+  const donePrev = deliveredTrips(trips, billings, prevFrom, prevTo, conv);
+  const clientIds = [...new Set(done.map((t) => t.clientId).filter(Boolean))];
+  const clients = clientIds.length ? await safe(() => prisma.client.findMany({ where: { id: { in: clientIds } }, select: { id: true, name: true } }), []) : [];
+  const fillsIn = (a, b) => fills.filter((r) => new Date(r.filledAt) >= a && new Date(r.filledAt) < b);
+
+  const figures = (f, d, fuel) => {
+    const tonnes = d.reduce((sum, t) => sum + (t.tonnes || 0), 0);
+    const workshop = f.expenseBreakdown.find((x) => x.key === 'workshop')?.value || 0;
+    const fuelCost = f.expenseBreakdown.find((x) => x.key === 'fuel')?.value || 0;
+    return {
+      revenue: f.revenue, cost: f.directOperatingExpenses, profit: f.operatingResult, marginPercent: f.revenue ? f.marginPercent : null,
+      trips: d.length, tonnes: Math.round(tonnes * 10) / 10,
+      costPerTrip: d.length ? Math.round(f.directOperatingExpenses / d.length) : null,
+      costPerTonne: tonnes ? Math.round(f.directOperatingExpenses / tonnes) : null,
+      revenuePerTruck: fleetSize ? Math.round(f.revenue / fleetSize) : null,
+      maintenancePerTruck: fleetSize ? Math.round(workshop / fleetSize) : null,
+      fuelPer100Km: fuelCostPer100(fuel),
+      costToRevenue: f.revenue ? Math.round((f.directOperatingExpenses / f.revenue) * 1000) / 10 : null,
+      fuelShare: f.directOperatingExpenses ? Math.round((fuelCost / f.directOperatingExpenses) * 1000) / 10 : null,
+    };
+  };
+  const nowF = figures(fin, done, fillsIn(from, to));
+  const prevF = figures(finPrev, donePrev, fillsIn(prevFrom, prevTo));
+
+  const prevLine = Object.fromEntries(finPrev.expenseBreakdown.map((x) => [x.key, x.value]));
+  const breakdown = fin.expenseBreakdown.map((x) => ({ key: x.key, name: x.name, value: x.value, previous: prevLine[x.key] || 0, change: pctChange(x.value, prevLine[x.key] || 0), to: x.to }));
+  const billing = billingStatus(done);
+
+  const alerts = [];
+  if (billing.unpriced.trips) alerts.push({ key: 'unpriced', severity: 'critical', title: `${billing.unpriced.trips} delivered trip${billing.unpriced.trips === 1 ? '' : 's'} with no price — revenue not counted`, to: '/fleet/trips' });
+  if (variance.variance < 0) alerts.push({ key: 'short', severity: 'warning', title: `Revenue ${Math.abs(variance.variancePercent ?? 0)}% below expected on ${variance.compared} delivered trips`, to: '/fleet/finance' });
+  if (billing.toInvoice.trips) alerts.push({ key: 'invoice', severity: 'info', title: `${billing.toInvoice.trips} delivered trip${billing.toInvoice.trips === 1 ? '' : 's'} waiting for an invoice number`, to: '/fleet/finance' });
+  for (const line of breakdown) {
+    if (line.change != null && line.change >= 10 && line.value > 0) alerts.push({ key: `up-${line.key}`, severity: 'warning', title: `${line.name} up ${line.change}% on the period before`, to: line.to });
+  }
+
+  return {
+    generatedAt: now.toISOString(),
+    currency: fin.currency,
+    revenueCurrency: fin.revenueCurrency,
+    converted: Boolean(display),
+    unconvertedRevenue: fin.unconvertedRevenue,
+    period: { from: from.toISOString(), to: to.toISOString() },
+    previous: { from: prevFrom.toISOString(), to: prevTo.toISOString() },
+    fleetSize,
+    now: nowF,
+    before: prevF,
+    change: {
+      revenue: pctChange(nowF.revenue, prevF.revenue), cost: pctChange(nowF.cost, prevF.cost), profit: pctChange(nowF.profit, prevF.profit),
+      marginPercent: ppChange(nowF.marginPercent, prevF.marginPercent), costPerTrip: pctChange(nowF.costPerTrip, prevF.costPerTrip),
+      costPerTonne: pctChange(nowF.costPerTonne, prevF.costPerTonne), revenuePerTruck: pctChange(nowF.revenuePerTruck, prevF.revenuePerTruck),
+      maintenancePerTruck: pctChange(nowF.maintenancePerTruck, prevF.maintenancePerTruck), fuelPer100Km: pctChange(nowF.fuelPer100Km, prevF.fuelPer100Km),
+      costToRevenue: ppChange(nowF.costToRevenue, prevF.costToRevenue), fuelShare: ppChange(nowF.fuelShare, prevF.fuelShare),
+    },
+    trend,
+    breakdown,
+    revenueCheck: { expected: variance.expected, actual: variance.actual, variance: variance.variance, variancePercent: variance.variancePercent, compared: variance.compared, unpriced: variance.unpriced },
+    billing,
+    clients: topClients(done, new Map(clients.map((c) => [c.id, c.name]))),
+    alerts: alerts.slice(0, 6),
+    note: fin.note,
+  };
+}
+
+export const cfoPeriod = asyncHandler(async (req, res) => {
+  const display = await displayCurrencyFor(req.user);
+  const key = `cfo:period:${req.user.id}:${req.actingCompanyId || 'ALL'}:${req.query.from || ''}:${req.query.to || ''}:${displayCacheKey(display)}`;
+  const build = () => buildCfoPeriod({ user: req.user, actingCompanyId: req.actingCompanyId, query: req.query, display });
+  const data = req.query.fresh ? await build() : await cached(key, TTL.DASHBOARD, build, DASHBOARD_CACHE);
+  // A GCFO sees money only while the leadership matrix grants it.
+  if (req.user.role === 'GCFO') {
+    const fleetPermissions = await fleetPermissionsForUser(req.user, req.actingCompanyId);
+    if (!fleetPermissions.includes('fleet.finance.view')) return res.json({ success: true, data: { restricted: true, generatedAt: data.generatedAt } });
+  }
+  res.json({ success: true, data });
+});
+
+export default { executiveDashboard, executivePeriod, financeDashboard, cfoDashboard, cfoPeriod, cfoAnalytics };

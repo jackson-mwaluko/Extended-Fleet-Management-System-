@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Button, Dialog, DialogTitle, DialogContent, DialogActions, Stack, Typography, Alert, List, ListItem, ListItemText, Box, LinearProgress } from '@mui/material';
 import UploadFileIcon from '@mui/icons-material/UploadFileOutlined';
 import DescriptionIcon from '@mui/icons-material/DescriptionOutlined';
@@ -22,12 +22,15 @@ async function downloadBlob(url, fallbackName) {
  * Toolbar with Export, Template, and Import actions for a list resource.
  * Any of exportUrl / templateUrl / importUrl may be omitted to hide that action.
  */
-export default function BulkTools({ label = 'records', exportUrl, templateUrl, importUrl, canExport = true, canImport = true, onDone }) {
+export default function BulkTools({ label = 'records', exportUrl, templateUrl, importUrl, canExport = true, canImport = true, onDone, openSignal = 0, buttonSx }) {
   const { toast } = useToast();
   const fileRef = useRef(null);
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState(null);
+
+  // A parent can open the import dialog from elsewhere (an empty state, say) by bumping openSignal.
+  useEffect(() => { if (openSignal) { setResult(null); setOpen(true); } }, [openSignal]);
 
   const doExport = async () => { try { await downloadBlob(exportUrl, 'export.xlsx'); } catch { toast.error('Export failed'); } };
   const doTemplate = async () => { try { await downloadBlob(templateUrl, 'template.xlsx'); } catch { toast.error('Could not download template'); } };
@@ -52,8 +55,8 @@ export default function BulkTools({ label = 'records', exportUrl, templateUrl, i
 
   return (
     <>
-      {exportUrl && canExport && <Button variant="outlined" startIcon={<DownloadIcon />} onClick={doExport}>Export</Button>}
-      {importUrl && canImport && <Button variant="outlined" startIcon={<UploadFileIcon />} onClick={() => { setResult(null); setOpen(true); }}>Import</Button>}
+      {exportUrl && canExport && <Button variant="outlined" startIcon={<DownloadIcon />} onClick={doExport} sx={buttonSx}>Export</Button>}
+      {importUrl && canImport && <Button variant="outlined" startIcon={<UploadFileIcon />} onClick={() => { setResult(null); setOpen(true); }} sx={buttonSx}>Import</Button>}
 
       <Dialog open={open} onClose={() => !busy && setOpen(false)} maxWidth="sm" fullWidth>
         <DialogTitle>Import {label}</DialogTitle>

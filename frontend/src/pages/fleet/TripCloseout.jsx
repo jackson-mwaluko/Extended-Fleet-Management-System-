@@ -1,6 +1,6 @@
 import { useEffect, useState, useCallback, useMemo } from 'react';
 import {
-  Box, Card, CardContent, Grid, Chip, Typography, Stack, TextField, MenuItem, Button,
+  Box, Card, CardContent, Grid, Chip, Typography, Stack, TextField, MenuItem,
   LinearProgress, InputAdornment, Divider,
 } from '@mui/material';
 import { alpha } from '@mui/material/styles';
@@ -9,13 +9,13 @@ import FactCheckIcon from '@mui/icons-material/FactCheckOutlined';
 import WarningAmberIcon from '@mui/icons-material/WarningAmberOutlined';
 import CheckCircleIcon from '@mui/icons-material/CheckCircleOutlined';
 import ReportProblemIcon from '@mui/icons-material/ReportProblemOutlined';
-import RefreshIcon from '@mui/icons-material/RefreshOutlined';
 import SearchIcon from '@mui/icons-material/Search';
 import { ResponsiveContainer, BarChart, Bar, XAxis, YAxis, Tooltip, Cell, CartesianGrid } from 'recharts';
 import { useNavigate } from 'react-router-dom';
 import { api } from '../../api/client.js';
 import { pretty } from './_shared.js';
-import { pageSx, PageHero, tooltipStyle } from './_ui.jsx';
+import { pageSx, tooltipStyle } from './_ui.jsx';
+import { SlimHeader } from '../../components/dashboard/commandUi.jsx';
 
 export const scoreColor = (score) => (score == null ? 'default' : score >= 80 ? 'success' : score >= 60 ? 'warning' : 'error');
 export const statusColor = (s) => ({
@@ -120,10 +120,12 @@ export default function TripCloseout() {
 
   return (
     <Box sx={pageSx}>
-      <PageHero
-        title="Trip Closeout & Compliance"
+      <SlimHeader
         icon={FactCheckIcon}
-        action={<Button startIcon={<RefreshIcon />} onClick={load}>Refresh</Button>}
+        title="Trip closeout"
+        lede="Finished trips waiting for review: violations, tracking gaps and sign-off."
+        onRefresh={load}
+        refreshLabel="Refresh closeout"
       />
 
       <Grid container spacing={2} sx={{ mb: 2.5 }}>

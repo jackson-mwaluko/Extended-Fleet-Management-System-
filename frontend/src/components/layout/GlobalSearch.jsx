@@ -122,7 +122,11 @@ export default function GlobalSearch() {
             inputRef={inputRef}
             placeholder="Search trucks, drivers, trips, issues, assets and people…"
             fullWidth
-            sx={{ fontSize: 14 }}
+            type="search"
+            name="fleet-global-search"
+            // Not a login field: keep the browser from pasting a saved username in here.
+            inputProps={{ autoComplete: 'off', autoCorrect: 'off', spellCheck: false, 'data-lpignore': 'true', 'data-1p-ignore': 'true', 'aria-label': 'Search' }}
+            sx={{ fontSize: 14, '& input::-webkit-search-cancel-button': { display: 'none' } }}
             value={query}
             onChange={onChange}
             onFocus={() => setOpen(true)}

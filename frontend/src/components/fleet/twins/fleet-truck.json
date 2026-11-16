@@ -1,0 +1,835 @@
+{
+ "key": "fleet-truck",
+ "label": "Tractor head + 40 ft container trailer",
+ "source": "Truck 3D Model.glb",
+ "units": "metres",
+ "src": "models/fleet-truck.glb",
+ "thumbs": "images/truck-views",
+ "plates": true,
+ "bounds": {
+  "min": [
+   -1.552,
+   0,
+   -8.825
+  ],
+  "max": [
+   1.552,
+   4.151,
+   9.094
+  ]
+ },
+ "cameras": {
+  "views": {
+   "3D": {
+    "orbit": "32deg 76deg 22m",
+    "target": "0m 1.8m 2.5m"
+   },
+   "FRONT": {
+    "orbit": "0deg 84deg 17m"
+   },
+   "LEFT": {
+    "orbit": "-90deg 84deg 20m"
+   },
+   "RIGHT": {
+    "orbit": "90deg 84deg 20m"
+   },
+   "REAR": {
+    "orbit": "180deg 84deg 17m"
+   },
+   "TOP": {
+    "orbit": "90deg 5deg 23m"
+   }
+  },
+  "closeUps": {
+   "INTERIOR": {
+    "orbit": "70deg 82deg 4.6m",
+    "target": "0.6m 2.3m 7.7m"
+   },
+   "TRUCK_PLATE": {
+    "orbit": "10deg 84deg 4.5m",
+    "target": "0m 0.9m 9m"
+   },
+   "TRAILER_PLATE": {
+    "orbit": "190deg 84deg 4.5m",
+    "target": "0m 1.1m -8.7m"
+   }
+  }
+ },
+ "components": [
+  {
+   "code": "BATTERY_ELECTRICAL",
+   "name": "Battery and Electrical",
+   "category": "Electrical",
+   "section": "Tractor",
+   "inspectable": true,
+   "hidden": false,
+   "materials": [
+    "CMP:BATTERY_ELECTRICAL:0",
+    "CMP:BATTERY_ELECTRICAL:1",
+    "CMP:BATTERY_ELECTRICAL:2"
+   ],
+   "anchor": [
+    -0.032,
+    0.9,
+    4.7
+   ],
+   "normal": [
+    0,
+    1,
+    0
+   ]
+  },
+  {
+   "code": "BRAKE_SYSTEM",
+   "name": "Brake System",
+   "category": "Brakes",
+   "section": "Tractor",
+   "inspectable": true,
+   "hidden": true,
+   "materials": [
+    "CMP:BRAKE_SYSTEM:0"
+   ],
+   "anchor": [
+    0,
+    0.77,
+    -3
+   ],
+   "normal": [
+    0,
+    1,
+    0
+   ]
+  },
+  {
+   "code": "CABIN_BODY",
+   "name": "Cabin Body",
+   "category": "Cabin",
+   "section": "Tractor",
+   "inspectable": true,
+   "hidden": false,
+   "materials": [
+    "CMP:CABIN_BODY:0",
+    "CMP:CABIN_BODY:1",
+    "CMP:CABIN_BODY:2",
+    "CMP:CABIN_BODY:3",
+    "CMP:CABIN_BODY:4",
+    "CMP:CABIN_BODY:5",
+    "CMP:CABIN_BODY:6",
+    "CMP:CABIN_BODY:7",
+    "CMP:CABIN_BODY:8",
+    "CMP:CABIN_BODY:9",
+    "CMP:CABIN_BODY:10",
+    "CMP:CABIN_BODY:11",
+    "CMP:CABIN_BODY:12"
+   ],
+   "anchor": [
+    0,
+    4.213,
+    7.76
+   ],
+   "normal": [
+    0,
+    1,
+    0
+   ]
+  },
+  {
+   "code": "CABIN_DOOR_LEFT",
+   "name": "Cabin Door Left",
+   "category": "Cabin",
+   "section": "Tractor",
+   "inspectable": true,
+   "hidden": false,
+   "materials": [
+    "CMP:CABIN_DOOR_LEFT:0",
+    "CMP:CABIN_DOOR_LEFT:1",
+    "CMP:CABIN_DOOR_LEFT:2"
+   ],
+   "anchor": [
+    -1.386,
+    2.101,
+    8.1
+   ],
+   "normal": [
+    -1,
+    0,
+    0
+   ]
+  },
+  {
+   "code": "CABIN_DOOR_RIGHT",
+   "name": "Cabin Door Right",
+   "category": "Cabin",
+   "section": "Tractor",
+   "inspectable": true,
+   "hidden": false,
+   "materials": [
+    "CMP:CABIN_DOOR_RIGHT:0",
+    "CMP:CABIN_DOOR_RIGHT:1",
+    "CMP:CABIN_DOOR_RIGHT:2"
+   ],
+   "anchor": [
+    1.386,
+    2.101,
+    8.1
+   ],
+   "normal": [
+    1,
+    0,
+    0
+   ]
+  },
+  {
+   "code": "CABIN_WINDOWS",
+   "name": "Cabin Windows",
+   "category": "Cabin",
+   "section": "Tractor",
+   "inspectable": true,
+   "hidden": false,
+   "materials": [
+    "CMP:CABIN_WINDOWS:0",
+    "CMP:CABIN_WINDOWS:1"
+   ],
+   "anchor": [
+    0,
+    2.42,
+    9.06
+   ],
+   "normal": [
+    0,
+    1,
+    0
+   ]
+  },
+  {
+   "code": "DRIVE_TYRE_LEFT_AXLE_1",
+   "name": "Drive Tyre Left Axle 1",
+   "category": "Tyre",
+   "section": "Tractor",
+   "inspectable": true,
+   "hidden": false,
+   "materials": [
+    "CMP:DRIVE_TYRE_LEFT_AXLE_1:0",
+    "CMP:DRIVE_TYRE_LEFT_AXLE_1:1",
+    "CMP:DRIVE_TYRE_LEFT_AXLE_1:2",
+    "CMP:DRIVE_TYRE_LEFT_AXLE_1:3"
+   ],
+   "anchor": [
+    -1.253,
+    0.538,
+    3.938
+   ],
+   "normal": [
+    -1,
+    0,
+    0
+   ]
+  },
+  {
+   "code": "DRIVE_TYRE_LEFT_AXLE_2",
+   "name": "Drive Tyre Left Axle 2",
+   "category": "Tyre",
+   "section": "Tractor",
+   "inspectable": true,
+   "hidden": false,
+   "materials": [
+    "CMP:DRIVE_TYRE_LEFT_AXLE_2:0",
+    "CMP:DRIVE_TYRE_LEFT_AXLE_2:1",
+    "CMP:DRIVE_TYRE_LEFT_AXLE_2:2",
+    "CMP:DRIVE_TYRE_LEFT_AXLE_2:3"
+   ],
+   "anchor": [
+    -1.253,
+    0.538,
+    -3.921
+   ],
+   "normal": [
+    -1,
+    0,
+    0
+   ]
+  },
+  {
+   "code": "DRIVE_TYRE_LEFT_AXLE_3",
+   "name": "Drive Tyre Left Axle 3",
+   "category": "Tyre",
+   "section": "Tractor",
+   "inspectable": true,
+   "hidden": false,
+   "materials": [
+    "CMP:DRIVE_TYRE_LEFT_AXLE_3:0",
+    "CMP:DRIVE_TYRE_LEFT_AXLE_3:1",
+    "CMP:DRIVE_TYRE_LEFT_AXLE_3:2",
+    "CMP:DRIVE_TYRE_LEFT_AXLE_3:3"
+   ],
+   "anchor": [
+    -1.253,
+    0.538,
+    -5.194
+   ],
+   "normal": [
+    -1,
+    0,
+    0
+   ]
+  },
+  {
+   "code": "DRIVE_TYRE_RIGHT_AXLE_1",
+   "name": "Drive Tyre Right Axle 1",
+   "category": "Tyre",
+   "section": "Tractor",
+   "inspectable": true,
+   "hidden": false,
+   "materials": [
+    "CMP:DRIVE_TYRE_RIGHT_AXLE_1:0",
+    "CMP:DRIVE_TYRE_RIGHT_AXLE_1:1",
+    "CMP:DRIVE_TYRE_RIGHT_AXLE_1:2",
+    "CMP:DRIVE_TYRE_RIGHT_AXLE_1:3"
+   ],
+   "anchor": [
+    1.253,
+    0.538,
+    3.938
+   ],
+   "normal": [
+    1,
+    0,
+    0
+   ]
+  },
+  {
+   "code": "DRIVE_TYRE_RIGHT_AXLE_2",
+   "name": "Drive Tyre Right Axle 2",
+   "category": "Tyre",
+   "section": "Tractor",
+   "inspectable": true,
+   "hidden": false,
+   "materials": [
+    "CMP:DRIVE_TYRE_RIGHT_AXLE_2:0",
+    "CMP:DRIVE_TYRE_RIGHT_AXLE_2:1",
+    "CMP:DRIVE_TYRE_RIGHT_AXLE_2:2",
+    "CMP:DRIVE_TYRE_RIGHT_AXLE_2:3"
+   ],
+   "anchor": [
+    1.253,
+    0.538,
+    -3.921
+   ],
+   "normal": [
+    1,
+    0,
+    0
+   ]
+  },
+  {
+   "code": "DRIVE_TYRE_RIGHT_AXLE_3",
+   "name": "Drive Tyre Right Axle 3",
+   "category": "Tyre",
+   "section": "Tractor",
+   "inspectable": true,
+   "hidden": false,
+   "materials": [
+    "CMP:DRIVE_TYRE_RIGHT_AXLE_3:0",
+    "CMP:DRIVE_TYRE_RIGHT_AXLE_3:1",
+    "CMP:DRIVE_TYRE_RIGHT_AXLE_3:2",
+    "CMP:DRIVE_TYRE_RIGHT_AXLE_3:3"
+   ],
+   "anchor": [
+    1.253,
+    0.538,
+    -5.194
+   ],
+   "normal": [
+    1,
+    0,
+    0
+   ]
+  },
+  {
+   "code": "ENGINE",
+   "name": "Engine",
+   "category": "Engine",
+   "section": "Tractor",
+   "inspectable": true,
+   "hidden": true,
+   "materials": [
+    "CMP:ENGINE:0"
+   ],
+   "anchor": [
+    0,
+    1.75,
+    5.7
+   ],
+   "normal": [
+    0,
+    1,
+    0
+   ]
+  },
+  {
+   "code": "EXHAUST",
+   "name": "Exhaust",
+   "category": "Exhaust",
+   "section": "Tractor",
+   "inspectable": true,
+   "hidden": false,
+   "materials": [
+    "CMP:EXHAUST:0",
+    "CMP:EXHAUST:1"
+   ],
+   "anchor": [
+    1.075,
+    2.41,
+    6.56
+   ],
+   "normal": [
+    1,
+    0,
+    0
+   ]
+  },
+  {
+   "code": "FIFTH_WHEEL",
+   "name": "Fifth Wheel",
+   "category": "Coupling",
+   "section": "Tractor",
+   "inspectable": true,
+   "hidden": true,
+   "materials": [
+    "CMP:FIFTH_WHEEL:0"
+   ],
+   "anchor": [
+    0,
+    1.025,
+    1.5
+   ],
+   "normal": [
+    0,
+    1,
+    0
+   ]
+  },
+  {
+   "code": "FUEL_TANK_LEFT",
+   "name": "Fuel Tank Left",
+   "category": "Fuel",
+   "section": "Tractor",
+   "inspectable": true,
+   "hidden": false,
+   "materials": [
+    "CMP:FUEL_TANK_LEFT:0",
+    "CMP:FUEL_TANK_LEFT:1"
+   ],
+   "anchor": [
+    -1.176,
+    0.63,
+    5.775
+   ],
+   "normal": [
+    -1,
+    0,
+    0
+   ]
+  },
+  {
+   "code": "FUEL_TANK_RIGHT",
+   "name": "Fuel Tank Right",
+   "category": "Fuel",
+   "section": "Tractor",
+   "inspectable": true,
+   "hidden": false,
+   "materials": [
+    "CMP:FUEL_TANK_RIGHT:0",
+    "CMP:FUEL_TANK_RIGHT:1"
+   ],
+   "anchor": [
+    1.176,
+    0.63,
+    5.775
+   ],
+   "normal": [
+    1,
+    0,
+    0
+   ]
+  },
+  {
+   "code": "GEARBOX",
+   "name": "Gearbox",
+   "category": "Transmission",
+   "section": "Tractor",
+   "inspectable": true,
+   "hidden": true,
+   "materials": [
+    "CMP:GEARBOX:0"
+   ],
+   "anchor": [
+    0,
+    1.025,
+    3
+   ],
+   "normal": [
+    0,
+    1,
+    0
+   ]
+  },
+  {
+   "code": "HEADLIGHT_LEFT",
+   "name": "Headlight Left",
+   "category": "Lighting",
+   "section": "Tractor",
+   "inspectable": true,
+   "hidden": false,
+   "materials": [
+    "CMP:HEADLIGHT_LEFT:0",
+    "CMP:HEADLIGHT_LEFT:1",
+    "CMP:HEADLIGHT_LEFT:2",
+    "CMP:HEADLIGHT_LEFT:3",
+    "CMP:HEADLIGHT_LEFT:4",
+    "CMP:HEADLIGHT_LEFT:5",
+    "CMP:HEADLIGHT_LEFT:6",
+    "CMP:HEADLIGHT_LEFT:7"
+   ],
+   "anchor": [
+    -0.897,
+    0.675,
+    9.141
+   ],
+   "normal": [
+    -1,
+    0,
+    0
+   ]
+  },
+  {
+   "code": "HEADLIGHT_RIGHT",
+   "name": "Headlight Right",
+   "category": "Lighting",
+   "section": "Tractor",
+   "inspectable": true,
+   "hidden": false,
+   "materials": [
+    "CMP:HEADLIGHT_RIGHT:0",
+    "CMP:HEADLIGHT_RIGHT:1",
+    "CMP:HEADLIGHT_RIGHT:2",
+    "CMP:HEADLIGHT_RIGHT:3",
+    "CMP:HEADLIGHT_RIGHT:4",
+    "CMP:HEADLIGHT_RIGHT:5",
+    "CMP:HEADLIGHT_RIGHT:6",
+    "CMP:HEADLIGHT_RIGHT:7"
+   ],
+   "anchor": [
+    0.897,
+    0.675,
+    9.141
+   ],
+   "normal": [
+    1,
+    0,
+    0
+   ]
+  },
+  {
+   "code": "LANDING_LEGS",
+   "name": "Landing Legs",
+   "category": "Trailer",
+   "section": "Trailer",
+   "inspectable": true,
+   "hidden": true,
+   "materials": [
+    "CMP:LANDING_LEGS:0"
+   ],
+   "anchor": [
+    0,
+    0.9,
+    1
+   ],
+   "normal": [
+    0,
+    1,
+    0
+   ]
+  },
+  {
+   "code": "RADIATOR_COOLING",
+   "name": "Radiator and Cooling",
+   "category": "Cooling",
+   "section": "Tractor",
+   "inspectable": true,
+   "hidden": false,
+   "materials": [
+    "CMP:RADIATOR_COOLING:0",
+    "CMP:RADIATOR_COOLING:1",
+    "CMP:RADIATOR_COOLING:2",
+    "CMP:RADIATOR_COOLING:3",
+    "CMP:RADIATOR_COOLING:4",
+    "CMP:RADIATOR_COOLING:5"
+   ],
+   "anchor": [
+    0,
+    1.399,
+    9.09
+   ],
+   "normal": [
+    0,
+    0,
+    1
+   ]
+  },
+  {
+   "code": "REAR_LIGHTS",
+   "name": "Rear Lights",
+   "category": "Lighting",
+   "section": "Trailer",
+   "inspectable": true,
+   "hidden": true,
+   "materials": [
+    "CMP:REAR_LIGHTS:0"
+   ],
+   "anchor": [
+    0,
+    1,
+    -8.325
+   ],
+   "normal": [
+    0,
+    0,
+    -1
+   ]
+  },
+  {
+   "code": "SIDE_MIRRORS",
+   "name": "Side Mirrors",
+   "category": "Cabin",
+   "section": "Tractor",
+   "inspectable": true,
+   "hidden": false,
+   "materials": [
+    "CMP:SIDE_MIRRORS:0",
+    "CMP:SIDE_MIRRORS:1",
+    "CMP:SIDE_MIRRORS:2"
+   ],
+   "anchor": [
+    0,
+    3.18,
+    8.82
+   ],
+   "normal": [
+    0,
+    0,
+    1
+   ]
+  },
+  {
+   "code": "STEER_TYRE_LEFT",
+   "name": "Front Left Tyre",
+   "category": "Tyre",
+   "section": "Tractor",
+   "inspectable": true,
+   "hidden": false,
+   "materials": [
+    "CMP:STEER_TYRE_LEFT:0",
+    "CMP:STEER_TYRE_LEFT:1",
+    "CMP:STEER_TYRE_LEFT:2",
+    "CMP:STEER_TYRE_LEFT:3"
+   ],
+   "anchor": [
+    -1.253,
+    0.538,
+    7.573
+   ],
+   "normal": [
+    -1,
+    0,
+    0
+   ]
+  },
+  {
+   "code": "STEER_TYRE_RIGHT",
+   "name": "Front Right Tyre",
+   "category": "Tyre",
+   "section": "Tractor",
+   "inspectable": true,
+   "hidden": false,
+   "materials": [
+    "CMP:STEER_TYRE_RIGHT:0",
+    "CMP:STEER_TYRE_RIGHT:1",
+    "CMP:STEER_TYRE_RIGHT:2",
+    "CMP:STEER_TYRE_RIGHT:3"
+   ],
+   "anchor": [
+    1.253,
+    0.538,
+    7.573
+   ],
+   "normal": [
+    1,
+    0,
+    0
+   ]
+  },
+  {
+   "code": "SUSPENSION_AXLES",
+   "name": "Suspension and Axles",
+   "category": "Chassis",
+   "section": "Tractor",
+   "inspectable": true,
+   "hidden": true,
+   "materials": [
+    "CMP:SUSPENSION_AXLES:0"
+   ],
+   "anchor": [
+    0,
+    0.525,
+    -3
+   ],
+   "normal": [
+    0,
+    1,
+    0
+   ]
+  },
+  {
+   "code": "TRAILER_CONTAINER",
+   "name": "Trailer Container",
+   "category": "Trailer",
+   "section": "Trailer",
+   "inspectable": true,
+   "hidden": false,
+   "materials": [
+    "CMP:TRAILER_CONTAINER:0",
+    "CMP:TRAILER_CONTAINER:1",
+    "CMP:TRAILER_CONTAINER:2",
+    "CMP:TRAILER_CONTAINER:3",
+    "CMP:TRAILER_CONTAINER:4"
+   ],
+   "anchor": [
+    0,
+    4.151,
+    -1.238
+   ],
+   "normal": [
+    0,
+    1,
+    0
+   ]
+  },
+  {
+   "code": "TRAILER_DOORS_LOCKS",
+   "name": "Trailer Doors and Locks",
+   "category": "Trailer",
+   "section": "Trailer",
+   "inspectable": true,
+   "hidden": true,
+   "materials": [
+    "CMP:TRAILER_DOORS_LOCKS:0"
+   ],
+   "anchor": [
+    0,
+    1.8,
+    -8.4
+   ],
+   "normal": [
+    0,
+    0,
+    -1
+   ]
+  },
+  {
+   "code": "TRAILER_FRAME",
+   "name": "Trailer Frame",
+   "category": "Trailer",
+   "section": "Trailer",
+   "inspectable": true,
+   "hidden": false,
+   "materials": [
+    "CMP:TRAILER_FRAME:0",
+    "CMP:TRAILER_FRAME:1",
+    "CMP:TRAILER_FRAME:2",
+    "CMP:TRAILER_FRAME:3"
+   ],
+   "anchor": [
+    0.001,
+    1.225,
+    -1.166
+   ],
+   "normal": [
+    0,
+    1,
+    0
+   ]
+  },
+  {
+   "code": "TRAILER_TYRE_LEFT",
+   "name": "Trailer Left Tyre",
+   "category": "Tyre",
+   "section": "Trailer",
+   "inspectable": true,
+   "hidden": false,
+   "materials": [
+    "CMP:TRAILER_TYRE_LEFT:0",
+    "CMP:TRAILER_TYRE_LEFT:1",
+    "CMP:TRAILER_TYRE_LEFT:2",
+    "CMP:TRAILER_TYRE_LEFT:3"
+   ],
+   "anchor": [
+    -1.253,
+    0.538,
+    -6.464
+   ],
+   "normal": [
+    -1,
+    0,
+    0
+   ]
+  },
+  {
+   "code": "TRAILER_TYRE_RIGHT",
+   "name": "Trailer Right Tyre",
+   "category": "Tyre",
+   "section": "Trailer",
+   "inspectable": true,
+   "hidden": false,
+   "materials": [
+    "CMP:TRAILER_TYRE_RIGHT:0",
+    "CMP:TRAILER_TYRE_RIGHT:1",
+    "CMP:TRAILER_TYRE_RIGHT:2",
+    "CMP:TRAILER_TYRE_RIGHT:3"
+   ],
+   "anchor": [
+    1.253,
+    0.538,
+    -6.464
+   ],
+   "normal": [
+    1,
+    0,
+    0
+   ]
+  },
+  {
+   "code": "WIPERS_INDICATORS",
+   "name": "Wipers and Indicators",
+   "category": "Lighting",
+   "section": "Tractor",
+   "inspectable": true,
+   "hidden": false,
+   "materials": [
+    "CMP:WIPERS_INDICATORS:0",
+    "CMP:WIPERS_INDICATORS:1",
+    "CMP:WIPERS_INDICATORS:2"
+   ],
+   "anchor": [
+    0,
+    1.86,
+    9.107
+   ],
+   "normal": [
+    0,
+    1,
+    0
+   ]
+  }
+ ]
+}

@@ -41,7 +41,7 @@ describe('consolidated navigation', () => {
     const fleet = NAV.find((entry) => entry.group === 'Fleet and Transport');
     const fleetLabels = fleet.children.flatMap((section) => section.items).map((item) => item.label);
     expect(fleet.defaultOpen).toBe(false);
-    expect(fleetLabels).toEqual(expect.arrayContaining(['Fleet Dashboard', 'Drivers and Coordinators', 'Routes and Refuelling Points', 'Trips', 'Fuel']));
+    expect(fleetLabels).toEqual(expect.arrayContaining(['Fleet Dashboard', 'Drivers and Coordinators', 'Trips & Cargo', 'Trip Setup', 'Fuel']));
   });
 
   it('does not expose People & Payroll or Treasury navigation groups', () => {
@@ -61,7 +61,7 @@ describe('consolidated navigation', () => {
   it('organizes large departments into scannable route categories', () => {
     const sections = (group) => NAV.find((entry) => entry.group === group).children.map((section) => section.section);
     expect(sections('Fleet and Transport')).toEqual([
-      'Overview', 'Cargo', 'Dispatch & Assignments', 'Fleet Assets', 'Routes & Trip Tracking',
+      'Overview', 'Trips & Cargo', 'Drivers & Assignments', 'Fleet Assets',
       'Fuel & Costs', 'Operations & Safety', 'Road Patrol', 'Intelligence & Reports',
     ]);
     expect(NAV.find((entry) => entry.group === 'Fleet and Transport').children.flatMap((section) => section.items).length).toBeLessThan(16);
@@ -75,15 +75,22 @@ describe('consolidated navigation', () => {
     expect(first('Fleet and Transport')).toBe('Fleet Dashboard');
   });
 
-  it('places cargo movement navigation immediately after fleet overview', () => {
+  it('runs trips and cargo from two sidebar entries, right after the fleet overview', () => {
     const fleet = NAV.find((entry) => entry.group === 'Fleet and Transport');
-    expect(fleet.children[1].section).toBe('Cargo');
-    expect(fleet.children[1].items[0].label).toBe('Cargo Dashboard');
-    expect(fleet.children[1].items[0].path).toBe('/fleet/cargo');
-    const cargoPages = [fleet.children[1].items[0], ...fleet.children[1].items[0].inside];
-    expect(cargoPages.every((item) => item.fleetPerm?.startsWith('fleet.cargo.'))).toBe(true);
-    expect(cargoPages.find((item) => item.path === '/fleet/cargo/loading').fleetPerm).toBe('fleet.cargo.loading.all');
-    expect(cargoPages.find((item) => item.path === '/fleet/cargo/offloading').fleetPerm).toBe('fleet.cargo.offloading.all');
+    expect(fleet.children[1].section).toBe('Trips & Cargo');
+    const [work, setup] = fleet.children[1].items;
+    expect(fleet.children[1].items).toHaveLength(2);
+    // The daily work: dashboard, trips, overstay, TAT, closeout, reports.
+    expect(work.label).toBe('Trips & Cargo');
+    // One board (Trips) for dispatch trips and cargo shipments alike.
+    expect([work, ...work.inside].map((item) => item.path)).toEqual(['/fleet/cargo', '/fleet/trips', '/fleet/overstay', '/fleet/turnaround', '/fleet/closeout', '/fleet/cargo/reports']);
+    expect(work.inside.find((item) => item.path === '/fleet/trips').fleetAnyPerm).toEqual(expect.arrayContaining(['fleet.trip.view', 'fleet.cargo.loading.all', 'fleet.cargo.offloading.all']));
+    // What is defined once: clients, cargo types, routes (places are their ends), rates, rules, import.
+    expect(setup.label).toBe('Trip Setup');
+    expect([setup, ...setup.inside].map((item) => item.tabLabel || item.label)).toEqual(['Clients', 'Cargo Types', 'Routes', 'Rates', 'Rules', 'Import']);
+    // None of these pages is listed anywhere else in the sidebar.
+    const elsewhere = fleet.children.filter((section) => section !== fleet.children[1]).flatMap((section) => section.items.flatMap((item) => [item, ...(item.inside || [])])).map((item) => item.path);
+    for (const path of ['/fleet/trips', '/fleet/clients', '/fleet/routes', '/fleet/overstay', '/fleet/turnaround', '/fleet/closeout']) expect(elsewhere).not.toContain(path);
   });
 
 });

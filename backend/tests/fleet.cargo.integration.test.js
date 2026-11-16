@@ -149,6 +149,14 @@ vi.mock('../src/config/prisma.js', () => ({
     tripDetention: {
       upsert: vi.fn(async (args) => tx.tripDetention.upsert(args)),
     },
+    // Allocation reads places, routes and rates before its transaction.
+    location: {
+      findUnique: vi.fn(async (args) => tx.location.findUnique(args)),
+    },
+    route: {
+      findFirst: vi.fn(async () => null),
+      findMany: vi.fn(async () => []),
+    },
     $transaction: vi.fn(async (fn) => fn(tx)),
   },
 }));

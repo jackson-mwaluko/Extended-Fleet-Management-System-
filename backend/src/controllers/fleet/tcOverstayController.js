@@ -94,13 +94,18 @@ export const list = asyncHandler(async (req, res) => {
   const routes = routeIds.length ? await prisma.route.findMany({ where: { id: { in: routeIds } } }) : [];
   const rMap = new Map(routes.map((r) => [r.id, r]));
   const vMap = new Map(scope.vehicles.map((v) => [v.id, v]));
+  const tripDrivers = await prisma.driverProfile.findMany({ where: { id: { in: [...new Set(activeTrips.map((t) => t.driverId).filter(Boolean))] } }, select: { id: true, operationalName: true, externalName: true } }).catch(() => []);
+  const tripDriverName = new Map(tripDrivers.map((d) => [d.id, d.operationalName || d.externalName || null]));
   const detected = activeTrips.map((trip) => {
     const route = trip.routeId ? rMap.get(trip.routeId) : null;
     const overstay = computeTripOverstay(trip, route);
     return {
       tripId: trip.id, tripNumber: trip.number, vehicleId: trip.vehicleId, truck: vMap.get(trip.vehicleId)?.registrationNumber || '—',
       route: route?.name || `${trip.origin || '—'} → ${trip.destination || '—'}`, status: trip.status,
+      driverName: trip.driverId ? tripDriverName.get(trip.driverId) || null : null,
       overstay,
+      // The TC's own open records for this trip: the same delay, as recorded on the register.
+      records: hydrated.filter((r) => r.tripId === trip.id && r.status === 'OPEN').map((r) => ({ id: r.id, category: r.category, reason: r.reason, location: r.location, startedAt: r.startedAt })),
     };
   }).filter((x) => x.overstay?.configured && ['WARNING', 'OVERSTAY'].includes(x.overstay.status));
 
@@ -124,6 +129,7 @@ export const list = asyncHandler(async (req, res) => {
       resolved: hydrated.filter((r) => r.status === 'RESOLVED').length,
       detected: detected.filter((r) => r.overstay.status === 'OVERSTAY').length,
       approaching: detected.filter((r) => r.overstay.status === 'WARNING').length,
+      awaitingReview: detected.filter((r) => r.overstay.reviewStatus === 'PENDING_REVIEW').length,
     },
   } });
 });

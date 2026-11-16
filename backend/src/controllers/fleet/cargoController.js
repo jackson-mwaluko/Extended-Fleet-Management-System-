@@ -16,6 +16,23 @@ import { computeCargoDurations } from '../../services/fleet/cargoDurations.js';
 import { normalizeMasterText } from '../../services/fleet/cargoNormalize.js';
 import { findLoadingSource, loadCargoImportSources } from '../../services/fleet/cargoImportSource.service.js';
 
+/**
+ * Whether a shipment crosses a border: its route says so, it is booked as a
+ * cross-border operation, or it has already reached a border. Decides whether
+ * Border in / Border out come between the start of the journey and arrival.
+ */
+export function crossesBorder(trip, routeCrossBorder) {
+  return Boolean(routeCrossBorder) || Boolean(trip?.borderArrivalAt)
+    || String(trip?.complianceOperation || '').toUpperCase() === 'CROSS_BORDER';
+}
+
+async function crossBorderRoutes(routeIds) {
+  const ids = [...new Set(routeIds.filter(Boolean))];
+  if (!ids.length) return new Set();
+  const routes = await prisma.route.findMany({ where: { id: { in: ids }, isCrossBorder: true }, select: { id: true } }).catch(() => []);
+  return new Set(routes.map((r) => r.id));
+}
+
 const shipmentInclude = {
   loadingRecords: { where: { recordSource: 'CARGO_MOVEMENT' }, take: 1 },
   offloadingRecords: { where: { recordSource: 'CARGO_MOVEMENT' }, take: 1 },
@@ -233,6 +250,7 @@ export const listShipments = asyncHandler(async (req, res) => {
     }) : [],
   ]);
   const truckNumbers = new Map(vehicles.map((truck) => [truck.id, truck.registrationNumber]));
+  const crossRoutes = await crossBorderRoutes(rows.map((trip) => trip.routeId));
   const clientNames = new Map(clients.map((c) => [c.id, c.name]));
   const data = rows.map((trip) => {
     const loadingRec = trip.loadingRecords?.[0];
@@ -242,6 +260,7 @@ export const listShipments = asyncHandler(async (req, res) => {
       ...trip,
       truckNumber: truckNumbers.get(trip.vehicleId) || '',
       clientName: clientNames.get(trip.clientId) || '',
+      crossBorder: crossesBorder(trip, crossRoutes.has(trip.routeId)),
       hasOffloading,
       awaitingOffload: ['LOADED', 'IN_TRANSIT', 'ARRIVED'].includes(trip.status) && !offloadRec,
       durations: computeCargoDurations(trip, loadingRec, offloadRec),
@@ -276,7 +295,8 @@ export const listShipmentPoints = asyncHandler(async (req, res) => {
 
 export const getShipment = asyncHandler(async (req, res) => {
   const trip = await loadCargoShipment(req, req.params.id);
-  res.json({ success: true, data: trip });
+  const crossRoutes = await crossBorderRoutes([trip.routeId]);
+  res.json({ success: true, data: { ...trip, crossBorder: crossesBorder(trip, crossRoutes.has(trip.routeId)) } });
 });
 
 export const allocateShipment = asyncHandler(async (req, res) => {

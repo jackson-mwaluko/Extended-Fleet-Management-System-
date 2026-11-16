@@ -4,6 +4,7 @@ import {
   Box, Button, Stack, Alert, Slider, Grid, Chip, Tooltip, Switch,
   FormControlLabel, MenuItem, TextField, Typography,
 } from '@mui/material';
+import { alpha } from '@mui/material/styles';
 import TuneIcon from '@mui/icons-material/TuneOutlined';
 import SyncAltIcon from '@mui/icons-material/SyncAltOutlined';
 import PaletteIcon from '@mui/icons-material/PaletteOutlined';
@@ -20,6 +21,7 @@ import PaymentsIcon from '@mui/icons-material/PaymentsOutlined';
 import DeleteForeverIcon from '@mui/icons-material/DeleteForeverOutlined';
 import QueryStatsIcon from '@mui/icons-material/QueryStatsOutlined';
 import CurrencyExchangeIcon from '@mui/icons-material/CurrencyExchangeOutlined';
+import SlideshowIcon from '@mui/icons-material/SlideshowOutlined';
 import { CurrencySettingsBody } from '../components/common/CurrencyPreference.jsx';
 import { api } from '../api/client.js';
 import { useToast } from '../context/ToastContext.jsx';
@@ -31,8 +33,11 @@ import FleetAccess from './fleet/FleetAccess.jsx';
 import RolePermissionMatrix from './fleet/RolePermissionMatrix.jsx';
 import DataManagement from './settings/DataManagement.jsx';
 import { useFleetPermissions } from '../utils/fleetPermissions.js';
+import { DEFAULT_ROTATION_SECONDS, loadRotation, publishRotation } from '../utils/dashboardRotation.js';
 import { MODULE_KEYS, MODULE_META } from '../utils/moduleAccess.js';
-import { Deck, Hero, StatusPill } from '../components/dashboard/commandUi.jsx';
+import { Deck } from '../components/dashboard/commandUi.jsx';
+import { PageTitle } from '../components/dashboard/FigureTile.jsx';
+import SettingsSuggestIcon from '@mui/icons-material/SettingsSuggestOutlined';
 import {
   SettingsSection, SettingsTabShell, SettingsIconBadge, settingsPageSx, settingsPanelGrey,
 } from './settings/_ui.jsx';
@@ -205,20 +210,14 @@ export default function Settings() {
   return (
     <Box sx={settingsPageSx}>
       <Deck label="System Settings">
-      <Hero
-        compact
-        kicker="Governance"
-        title="System Settings"
-        lede="Governance, appearance, and fleet administration."
-        status={<StatusPill label="Ready" tone="info" />}
-      />
+      <PageTitle icon={SettingsSuggestIcon} title="System Settings" lede="Modules, appearance, integrations and fleet administration." />
 
       <SettingsTabShell tabs={tabs} value={activeTab} onChange={changeTab} />
 
       {activeTab === 'general' && (
         <Stack spacing={2.5}>
           {loading && isSuperAdmin && (
-            <Alert severity="info" sx={{ borderRadius: 2.5 }}>Loading settings…</Alert>
+            <Alert severity="info" sx={{ borderRadius: '12px' }}>Loading settings…</Alert>
           )}
           {isSuperAdmin && (
             <SettingsSection
@@ -236,14 +235,15 @@ export default function Settings() {
                 </Grid>
                 <Grid item xs={12} md={8}>
                   <Stack direction="row" spacing={0.75} useFlexGap flexWrap="wrap">
+                    <Typography sx={{ fontSize: 12.5, color: 'text.secondary', alignSelf: 'center', mr: 0.25 }}>Quick set:</Typography>
                     {PRESETS.map((p) => (
-                      <Button key={p.key} size="small" variant="outlined" onClick={() => applyPreset(p.key)}>{p.label}</Button>
+                      <Button key={p.key} size="small" variant="outlined" onClick={() => applyPreset(p.key)} sx={{ height: 34 }}>{p.label}</Button>
                     ))}
                   </Stack>
                 </Grid>
               </Grid>
 
-              <Alert severity="info" sx={{ mb: 2, borderRadius: 2.5 }}>
+              <Alert severity="info" sx={{ mb: 2, borderRadius: '12px' }}>
                 Disabling a module removes its navigation and blocks API access for that company. Super Admin always retains control access.
               </Alert>
 
@@ -254,23 +254,23 @@ export default function Settings() {
                   const ModIcon = MODULE_ICONS[key] || TuneIcon;
                   return (
                     <Grid item xs={12} sm={6} lg={3} key={key}>
-                      <Box sx={{
-                        p: 1.75, height: '100%', borderRadius: 2.5, border: '1px solid',
-                        borderColor: enabled ? 'primary.light' : 'divider',
-                        bgcolor: (t) => (enabled ? 'background.paper' : settingsPanelGrey(t)),
+                      {/* The whole card is the switch: name and what it covers, on or off at a glance. */}
+                      <Box component="label" sx={{
+                        display: 'block', cursor: 'pointer', p: 1.5, height: '100%', boxSizing: 'border-box', borderRadius: '16px', border: '1.5px solid',
+                        borderColor: (t) => (enabled ? alpha(t.palette.primary.main, 0.45) : t.palette.divider),
+                        bgcolor: (t) => (enabled ? alpha(t.palette.primary.main, 0.04) : settingsPanelGrey(t)),
+                        opacity: enabled ? 1 : 0.75, transition: 'border-color .15s, background-color .15s, opacity .15s',
+                        '&:hover': { borderColor: 'primary.main', opacity: 1 },
                       }}>
-                        <Stack direction="row" spacing={1.25} alignItems="flex-start">
-                          <SettingsIconBadge icon={ModIcon} color={enabled ? 'primary' : 'muted'} size={36} />
-                          <FormControlLabel
-                            sx={{ m: 0, alignItems: 'flex-start', flex: 1 }}
-                            control={<Switch checked={enabled} onChange={(e) => setModuleFlags((v) => ({ ...v, [key]: e.target.checked }))} />}
-                            label={(
-                              <Box>
-                                <Typography fontWeight={800} lineHeight={1.2}>{meta.label}</Typography>
-                                <Typography variant="caption" color="text.secondary" display="block" sx={{ mt: 0.35 }}>{meta.description}</Typography>
-                              </Box>
-                            )}
-                          />
+                        <Stack direction="row" spacing={1.25} alignItems="center" justifyContent="space-between">
+                          <SettingsIconBadge icon={ModIcon} color={enabled ? 'primary' : 'muted'} size={38} />
+                          <Switch checked={enabled} onChange={(e) => setModuleFlags((v) => ({ ...v, [key]: e.target.checked }))} inputProps={{ 'aria-label': `${meta.label} module` }} />
+                        </Stack>
+                        <Typography sx={{ fontWeight: 850, fontSize: 14.5, mt: 1.1, lineHeight: 1.25 }}>{meta.label}</Typography>
+                        <Typography sx={{ fontSize: 12.5, color: 'text.secondary', mt: 0.4, lineHeight: 1.45 }}>{meta.description}</Typography>
+                        <Stack direction="row" spacing={0.6} alignItems="center" sx={{ mt: 1 }}>
+                          <Box sx={{ width: 7, height: 7, borderRadius: '50%', bgcolor: enabled ? 'success.main' : 'text.disabled' }} />
+                          <Typography sx={{ fontSize: 11.5, fontWeight: 800, color: enabled ? 'success.main' : 'text.disabled' }}>{enabled ? 'On' : 'Off'}</Typography>
                         </Stack>
                       </Box>
                     </Grid>
@@ -326,13 +326,13 @@ export default function Settings() {
               </Stack>
 
               {integrations?.hrPayroll?.enabled && !integrations?.hrPayroll?.configured && (
-                <Alert severity="warning" sx={{ mt: 2, borderRadius: 2.5 }}>
+                <Alert severity="warning" sx={{ mt: 2, borderRadius: '12px' }}>
                   The switch is on, but this server has no <b>FLEET_HR_API_URL</b> or <b>FLEET_HR_SERVICE_KEY</b>,
                   so calls to HR will still fail. Set both environment variables and restart the backend.
                 </Alert>
               )}
               {integrations && !integrations.hrPayroll?.enabled && (
-                <Alert severity="info" sx={{ mt: 2, borderRadius: 2.5 }}>
+                <Alert severity="info" sx={{ mt: 2, borderRadius: '12px' }}>
                   Fleet is running standalone. Driver records stay in Fleet, and the driver app shows pay, leave and loans as not linked.
                 </Alert>
               )}
@@ -343,7 +343,7 @@ export default function Settings() {
             {isSuperAdmin && (
               <Grid item xs={12} md={6}>
                 <SettingsSection title="Asset assignment capacity" subtitle="Maximum assets one person can hold at once." icon={TuneIcon}>
-                  <Alert severity="info" sx={{ mb: 2, borderRadius: 2.5 }}>
+                  <Alert severity="info" sx={{ mb: 2, borderRadius: '12px' }}>
                     At the limit, assign dialogs show <b>Full</b>. Only Super Admin can override per assignment.
                   </Alert>
                   <Stack direction="row" spacing={1.5} alignItems="flex-start">
@@ -351,6 +351,14 @@ export default function Settings() {
                       onChange={(e) => setMaxPerUser(e.target.value)} inputProps={{ min: 1, max: 999 }} sx={{ width: 200 }} disabled={loading} />
                     <Button variant="contained" onClick={save} disabled={saving || loading}>{saving ? 'Saving…' : 'Save'}</Button>
                   </Stack>
+                </SettingsSection>
+              </Grid>
+            )}
+
+            {isSuperAdmin && (
+              <Grid item xs={12} md={6}>
+                <SettingsSection title="Dashboard truck rotation" subtitle="How often the truck on each dashboard card changes to another." icon={SlideshowIcon}>
+                  <DashboardRotationSettings />
                 </SettingsSection>
               </Grid>
             )}
@@ -393,11 +401,11 @@ export default function Settings() {
                   icon={PaletteIcon}
                   action={<Chip size="small" color="primary" label="Super Admin" />}
                 >
-                  <Alert severity="info" sx={{ mb: 2, borderRadius: 2.5 }}>
+                  <Alert severity="info" sx={{ mb: 2, borderRadius: '12px' }}>
                     This is the whole app's default colour. Only Super Admin can change it — everyone else just sees it, unless the company they're focused on has its own branding (set under Company Branding below), which still overrides it for that company.
                   </Alert>
                   {companyBrand && (
-                    <Alert severity="warning" sx={{ mb: 2, borderRadius: 2.5 }}>
+                    <Alert severity="warning" sx={{ mb: 2, borderRadius: '12px' }}>
                       A company is in focus — switch to <Chip size="small" label="All companies" sx={{ mx: 0.5 }} /> to preview this.
                     </Alert>
                   )}
@@ -423,7 +431,7 @@ export default function Settings() {
           </Grid>
 
           {!isIctAdmin && (
-            <Alert severity="info" sx={{ borderRadius: 2.5 }}>
+            <Alert severity="info" sx={{ borderRadius: '12px' }}>
               Additional governance settings are available to Super Admin and ICT Administrator roles.
             </Alert>
           )}
@@ -432,17 +440,17 @@ export default function Settings() {
 
       {activeTab === 'fleet-settings' && (fleetAdmin || fleetPermsLoading) && (
         fleetPermsLoading && !fleetAdmin
-          ? <Alert severity="info" sx={{ borderRadius: 2.5 }}>Loading fleet settings…</Alert>
+          ? <Alert severity="info" sx={{ borderRadius: '12px' }}>Loading fleet settings…</Alert>
           : fleetAdmin ? <FleetSettings embedded /> : null
       )}
       {activeTab === 'fleet-access' && (fleetAdmin || fleetPermsLoading) && (
         fleetPermsLoading && !fleetAdmin
-          ? <Alert severity="info" sx={{ borderRadius: 2.5 }}>Loading fleet access…</Alert>
+          ? <Alert severity="info" sx={{ borderRadius: '12px' }}>Loading fleet access…</Alert>
           : fleetAdmin ? <FleetAccess embedded /> : null
       )}
       {activeTab === 'role-matrix' && (fleetAdmin || fleetPermsLoading) && (
         fleetPermsLoading && !fleetAdmin
-          ? <Alert severity="info" sx={{ borderRadius: 2.5 }}>Loading role permission matrix…</Alert>
+          ? <Alert severity="info" sx={{ borderRadius: '12px' }}>Loading role permission matrix…</Alert>
           : fleetAdmin ? <RolePermissionMatrix embedded /> : null
       )}
       {activeTab === 'data-management' && isSuperAdmin && <DataManagement />}
@@ -511,13 +519,13 @@ function CompanyBrandingCard() {
       {loading ? (
         <Typography variant="body2" color="text.secondary">Loading companies…</Typography>
       ) : companies.length === 0 ? (
-        <Alert severity="info" sx={{ borderRadius: 2.5 }}>No companies available.</Alert>
+        <Alert severity="info" sx={{ borderRadius: '12px' }}>No companies available.</Alert>
       ) : (
         <>
           <TextField select fullWidth size="small" label="Company" value={selId} onChange={(e) => setSelId(e.target.value)} sx={{ mb: 2 }}>
             {companies.map((c) => <MenuItem key={c.id} value={c.id}>{c.name}{c.shortName ? ` (${c.shortName})` : ''}</MenuItem>)}
           </TextField>
-          {isFocused && <Alert severity="success" sx={{ mb: 2, borderRadius: 2.5 }}>This company is in focus — changes apply live across the app.</Alert>}
+          {isFocused && <Alert severity="success" sx={{ mb: 2, borderRadius: '12px' }}>This company is in focus — changes apply live across the app.</Alert>}
           <Stack direction="row" spacing={1} sx={{ mb: 2 }}>
             {['brandPrimary', 'brandSecondary', 'brandAccent'].map((k) => (
               <Box key={k} sx={{ flex: 1, height: 44, borderRadius: 2, border: '1px solid', borderColor: 'divider', bgcolor: brand[k] || 'action.hover', display: 'grid', placeItems: 'center' }}>
@@ -579,5 +587,58 @@ function ColorPick({ label, value, onChange }) {
         <TextField size="small" value={value} onChange={(e) => onChange(e.target.value)} sx={{ flex: 1 }} inputProps={{ style: { fontFamily: 'monospace' } }} />
       </Stack>
     </Box>
+  );
+}
+
+/*
+ * Seconds between trucks on each dashboard card. The Fleet card also appears
+ * on the Transport Coordinator and General Manager dashboards. 0 = the card
+ * stays on one truck until someone presses "Another →".
+ */
+const ROTATION_FIELDS = [
+  ['fleet', 'Fleet dashboard', 'Also on the TC and GM dashboards'],
+  ['compliance', 'Compliance dashboard', 'Truck / trailer compliance card'],
+  ['sheq', 'SHEQ dashboard', 'Operational safety status card'],
+  ['cargo', 'Cargo dashboard', 'Current loading operation card'],
+];
+
+function DashboardRotationSettings() {
+  const { toast } = useToast();
+  const [form, setForm] = useState(null);
+  const [saving, setSaving] = useState(false);
+  useEffect(() => {
+    loadRotation({ fresh: true }).then((times) => setForm(Object.fromEntries(ROTATION_FIELDS.map(([key]) => [key, String(times[key] ?? DEFAULT_ROTATION_SECONDS)]))));
+  }, []);
+  const invalid = (value) => {
+    const n = Number(value);
+    return !(Number.isInteger(n) && (n === 0 || (n >= 3 && n <= 300)));
+  };
+  const save = async () => {
+    if (ROTATION_FIELDS.some(([key]) => invalid(form[key]))) { toast.error('Use 0 (stay on one truck) or 3 to 300 seconds'); return; }
+    setSaving(true);
+    try {
+      const body = Object.fromEntries(ROTATION_FIELDS.map(([key]) => [key, Number(form[key])]));
+      const { data } = await api.patch('/settings/dashboard-rotation', body);
+      publishRotation(data.data);
+      toast.success('Dashboard rotation saved');
+    } catch (e) {
+      toast.error(e?.response?.data?.message || 'Could not save');
+    } finally { setSaving(false); }
+  };
+  return (
+    <Stack spacing={1.5}>
+      {ROTATION_FIELDS.map(([key, label, hint]) => (
+        <TextField
+          key={key} size="small" type="number" label={`${label} — seconds`} disabled={!form}
+          value={form ? form[key] : ''}
+          onChange={(e) => setForm((f) => ({ ...f, [key]: e.target.value }))}
+          error={!!form && invalid(form[key])}
+          helperText={form && invalid(form[key]) ? '0, or 3 to 300' : hint}
+          inputProps={{ min: 0, max: 300 }}
+        />
+      ))}
+      <Typography variant="caption" color="text.secondary">0 keeps the card on one truck until someone presses “Another →”.</Typography>
+      <Box><Button variant="contained" onClick={save} disabled={!form || saving}>{saving ? 'Saving…' : 'Save'}</Button></Box>
+    </Stack>
   );
 }

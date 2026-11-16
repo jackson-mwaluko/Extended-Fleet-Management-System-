@@ -3,7 +3,7 @@ import asyncHandler from '../../utils/asyncHandler.js';
 import ApiError from '../../utils/ApiError.js';
 import { fleetScopeWhere, canAccessFleetCompany } from '../../utils/fleetAccess.js';
 import { logActivity } from '../../utils/activity.js';
-import { coordinatorCapacityRows, setCoordinatorCapacity } from '../../services/fleet/capacity.service.js';
+import { coordinatorCapacityRows, setCoordinatorCapacity, getCoordinatorCapacity, coordinatorHandoverCount } from '../../services/fleet/capacity.service.js';
 import { resolveFleetCompanyId } from '../../utils/fleetCompany.js';
 import {
   createHandover, acceptInvite, declineInvite, restoreHandover, createLeaveHandoverDraft,
@@ -71,6 +71,27 @@ export const updateCoordinatorCapacity = asyncHandler(async (req, res) => {
   res.json({ success: true, data });
 });
 
+/**
+ * Each coordinator's handover limit and how many temporary trucks they already
+ * hold or have waiting, so the TC picking one sees who has room before sending.
+ * The same numbers the handover is checked against when it is sent.
+ */
+export async function withHandoverRoom(rows) {
+  return Promise.all(rows.map(async (row) => {
+    if (!row.companyId) return { ...row, handover: null };
+    try {
+      const [capacity, reserved] = await Promise.all([
+        getCoordinatorCapacity(row.companyId, row.id),
+        coordinatorHandoverCount({ companyId: row.companyId, coordinatorId: row.id, includePending: true }),
+      ]);
+      const limit = capacity.effectiveHandoverMax ?? null;
+      return { ...row, handover: { limit, reserved, remaining: limit == null ? null : Math.max(0, limit - reserved), source: capacity.handoverLimitSource } };
+    } catch {
+      return { ...row, handover: null };
+    }
+  }));
+}
+
 export const recipientCoordinators = asyncHandler(async (req, res) => {
   const employee = await myEmployee(req);
   if (req.user.role === 'TRANSPORT_COORDINATOR') {
@@ -80,19 +101,19 @@ export const recipientCoordinators = asyncHandler(async (req, res) => {
         companyId: employee.companyId, deletedAt: null, isActive: true, id: { not: employee.id },
         user: { is: { isActive: true, role: 'TRANSPORT_COORDINATOR' } },
       },
-      select: { id: true, employeeNo: true, firstName: true, middleName: true, lastName: true, personalPhone: true },
+      select: { id: true, companyId: true, employeeNo: true, firstName: true, middleName: true, lastName: true, personalPhone: true },
       orderBy: [{ firstName: 'asc' }, { lastName: 'asc' }],
     });
-    return res.json({ success: true, data: rows.map((row) => ({ ...row, name: [row.firstName, row.middleName, row.lastName].filter(Boolean).join(' ') })) });
+    return res.json({ success: true, data: await withHandoverRoom(rows.map((row) => ({ ...row, name: [row.firstName, row.middleName, row.lastName].filter(Boolean).join(' ') }))) });
   }
   const scope = await fleetScopeWhere(req.user, req.actingCompanyId);
   const companyIds = scope.companyId?.in || (typeof scope.companyId === 'string' ? [scope.companyId] : null);
   const rows = await prisma.employee.findMany({
     where: { deletedAt: null, isActive: true, ...(companyIds ? { companyId: { in: companyIds } } : {}), user: { is: { isActive: true, role: 'TRANSPORT_COORDINATOR' } } },
-    select: { id: true, employeeNo: true, firstName: true, middleName: true, lastName: true, personalPhone: true },
+    select: { id: true, companyId: true, employeeNo: true, firstName: true, middleName: true, lastName: true, personalPhone: true },
     orderBy: [{ firstName: 'asc' }, { lastName: 'asc' }],
   });
-  res.json({ success: true, data: rows.map((row) => ({ ...row, name: [row.firstName, row.middleName, row.lastName].filter(Boolean).join(' ') })) });
+  res.json({ success: true, data: await withHandoverRoom(rows.map((row) => ({ ...row, name: [row.firstName, row.middleName, row.lastName].filter(Boolean).join(' ') }))) });
 });
 
 export const sourceVehicles = asyncHandler(async (req, res) => {

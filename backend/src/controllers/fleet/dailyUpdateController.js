@@ -70,7 +70,7 @@ async function requireForwardStage(trip, body, db = prisma) {
 async function loadTrip(tripId, db = prisma) {
   const trip = await db.trip.findUnique({
     where: { id: tripId },
-    select: { id: true, tripKind: true, trailerId: true, companyId: true, driverId: true, vehicleId: true, coordinatorId: true, status: true, number: true, actualDeparture: true, actualArrival: true, borderArrivalAt: true, borderExitAt: true, offloadingSiteArrivalAt: true, loadedTonnes: true, offloadedTonnes: true,
+    select: { id: true, tripKind: true, trailerId: true, companyId: true, driverId: true, vehicleId: true, coordinatorId: true, status: true, number: true, actualDeparture: true, actualArrival: true, borderArrivalAt: true, borderExitAt: true, offloadingSiteArrivalAt: true, loadedAt: true, offloadedAt: true, loadedTonnes: true, offloadedTonnes: true,
       // Rate snapshot and rate-card keys: without these revenueForTrip cannot
       // price the load (expected revenue) or the delivery (actual revenue).
       rate: true, rateBasis: true, currency: true, containerSize: true, billableQuantity: true, cargoRateId: true,
@@ -135,6 +135,7 @@ export async function applyOperationalEffects(trip, row, userId, db = prisma, { 
     tripData.status = 'LOADING';
   } else if (row.status === 'LOADED') {
     tripData.status = 'LOADED';
+    if (!trip.loadedAt) tripData.loadedAt = now;
     tripData.loadedTonnes = row.loadedTonnes;
     tripData.loadedTonnesEnteredAt = now;
     tripData.loadedTonnesEnteredById = userId;
@@ -161,6 +162,7 @@ export async function applyOperationalEffects(trip, row, userId, db = prisma, { 
     if (!trip.offloadingSiteArrivalAt) tripData.offloadingSiteArrivalAt = now;
   } else if (row.status === 'OFFLOADING') {
     tripData.status = 'OFFLOADING';
+    if (!trip.offloadedAt && row.offloadedTonnes != null) tripData.offloadedAt = now;
     tripData.offloadedTonnes = row.offloadedTonnes ?? trip.offloadedTonnes;
     tripData.offloadedTonnesEnteredAt = now;
     tripData.offloadedTonnesEnteredById = userId;
@@ -176,6 +178,7 @@ export async function applyOperationalEffects(trip, row, userId, db = prisma, { 
     } });
   } else if (row.status === 'DELIVERY_COMPLETED') {
     tripData.status = 'DELIVERED';
+    if (!trip.offloadedAt) tripData.offloadedAt = now;
     if (!trip.actualArrival) tripData.actualArrival = now;
     if (!trip.offloadingSiteArrivalAt) tripData.offloadingSiteArrivalAt = now;
     const deliveredTonnes = row.offloadedTonnes ?? trip.offloadedTonnes;

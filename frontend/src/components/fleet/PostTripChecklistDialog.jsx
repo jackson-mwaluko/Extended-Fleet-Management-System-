@@ -25,7 +25,12 @@ export const POST_TRIP_ITEMS = [
   ['Lights & Electrical', 'HEADLIGHTS', 'Headlights'], ['Lights & Electrical', 'BRAKE_LIGHTS', 'Brake lights'], ['Lights & Electrical', 'INDICATORS', 'Indicators'], ['Lights & Electrical', 'BATTERY', 'Battery'], ['Lights & Electrical', 'DASHBOARD_WARNINGS', 'Dashboard warning lights'],
   ['Body', 'MIRRORS', 'Mirrors'], ['Body', 'WINDSCREEN', 'Windscreen'], ['Body', 'DOORS', 'Doors'],
   ['Safety Equipment', 'FIRE_EXTINGUISHER', 'Fire extinguisher'], ['Safety Equipment', 'TRIANGLES', 'Reflective triangles'], ['Safety Equipment', 'FIRST_AID', 'First aid kit'],
-].map(([section, itemCode, label]) => ({ section, itemCode, label, rating: '', works: '', notes: '' }));
+].map(([section, itemCode, label]) => ({ section, itemCode, label, answerType: 'RATING', rating: '', works: '', notes: '' }))
+  .concat([{ section: 'Readings', itemCode: 'END_ODOMETER', label: 'Odometer at the end of the trip (km)', answerType: 'ODOMETER', value: '', notes: '' }]);
+
+/** A question answered with a number rather than a 1-5 rating. These go into the vehicle logbook. */
+export const isReading = (row) => (row?.answerType || 'RATING') !== 'RATING';
+const UNIT = { ODOMETER: 'km', FUEL_LITRES: 'L', OIL_LITRES: 'L' };
 
 const btnSx = { borderRadius: 3, textTransform: 'none', fontWeight: 800 };
 
@@ -58,7 +63,8 @@ export default function PostTripChecklistDialog({ inspection, onBehalf = false, 
           label: item.label,
           critical: !!item.critical,
           requiresNote: !!item.requiresNote,
-          rating: '', works: '', notes: '',
+          answerType: item.answerType || 'RATING',
+          rating: '', works: '', value: '', notes: '',
         }));
         if (fetched.length) { rows = fetched; from = data.data.source; }
       } catch { /* keep the built-in list */ }
@@ -72,15 +78,20 @@ export default function PostTripChecklistDialog({ inspection, onBehalf = false, 
 
   const update = (idx, patch) => setItems((rows) => rows.map((row, i) => (i === idx ? { ...row, ...patch } : row)));
   // Everything checked and working: 5/5 and "works" on every row, notes kept.
-  const markAllFine = () => setItems((rows) => rows.map((row) => ({ ...row, rating: 5, works: true })));
+  // Readings (odometer, fuel…) are left as typed: they are numbers, not "fine".
+  const markAllFine = () => setItems((rows) => rows.map((row) => (isReading(row) ? row : { ...row, rating: 5, works: true })));
+  const rated = items.filter((x) => !isReading(x));
   // An item SHEQ marked note-required cannot be reported broken in silence.
-  const missingNote = items.find((x) => x.requiresNote && (Number(x.rating) <= 2 || x.works === false) && !String(x.notes || '').trim());
-  const allFine = items.every((x) => Number(x.rating) === 5 && x.works === true);
-  const hasFindings = items.some((x) => (x.rating !== '' && Number(x.rating) <= 2) || x.works === false);
+  const missingNote = rated.find((x) => x.requiresNote && (Number(x.rating) <= 2 || x.works === false) && !String(x.notes || '').trim());
+  const allFine = rated.every((x) => Number(x.rating) === 5 && x.works === true);
+  const hasFindings = rated.some((x) => (x.rating !== '' && Number(x.rating) <= 2) || x.works === false);
+  const badReading = (x) => x.value === '' || x.value == null || !Number.isFinite(Number(String(x.value).replace(/,/g, ''))) || Number(String(x.value).replace(/,/g, '')) < 0;
 
   const submit = async () => {
-    const incomplete = items.find((x) => !Number.isInteger(Number(x.rating)) || Number(x.rating) < 1 || Number(x.rating) > 5 || typeof x.works !== 'boolean');
+    const incomplete = rated.find((x) => !Number.isInteger(Number(x.rating)) || Number(x.rating) < 1 || Number(x.rating) > 5 || typeof x.works !== 'boolean');
     if (incomplete) return toast.error(L('Please rate every checklist item and confirm whether it works.'));
+    const unread = items.find((x) => isReading(x) && badReading(x));
+    if (unread) return toast.error(`${L(unread.label)}: ${L('enter the number (0 if none).')}`);
     if (missingNote) return toast.error(`${L(missingNote.label)}: ${L('add a note explaining the problem before submitting.')}`);
     setSaving(true);
     try {
@@ -117,6 +128,23 @@ export default function PostTripChecklistDialog({ inspection, onBehalf = false, 
             return (
               <Box key={base.itemCode}>
                 {sectionChanged && <Typography variant="subtitle2" fontWeight={900} color="primary.main" sx={{ mt: idx ? 1 : 0, mb: 0.7 }}>{L(base.section)}</Typography>}
+                {isReading(base) ? (
+                  <Grid container spacing={1} alignItems="center" sx={{ mb: 1 }}>
+                    <Grid item xs={12} md={4}>
+                      <Typography variant="body2" fontWeight={750}>{L(base.label)}</Typography>
+                      <Typography variant="caption" color="text.secondary">{L('Goes into the vehicle logbook for this trip')}</Typography>
+                    </Grid>
+                    <Grid item xs={12} md={4}>
+                      <TextField size="small" fullWidth label={L('Reading')} value={row.value ?? ''} inputProps={{ inputMode: 'decimal', 'aria-label': L(base.label) }}
+                        onChange={(e) => update(idx, { value: e.target.value })}
+                        InputProps={{ endAdornment: UNIT[base.answerType] ? <Typography variant="body2" color="text.secondary">{UNIT[base.answerType]}</Typography> : null }}
+                        error={row.value !== '' && row.value != null && badReading(row)} />
+                    </Grid>
+                    <Grid item xs={12} md={4}>
+                      <TextField size="small" fullWidth label={L('Note (optional)')} value={row.notes || ''} onChange={(e) => update(idx, { notes: e.target.value })} />
+                    </Grid>
+                  </Grid>
+                ) : (
                 <Grid container spacing={1} alignItems="center" sx={{ mb: 1 }}>
                   <Grid item xs={12} md={4}>
                     <Typography variant="body2" fontWeight={750}>
@@ -147,6 +175,7 @@ export default function PostTripChecklistDialog({ inspection, onBehalf = false, 
                     />
                   </Grid>
                 </Grid>
+                )}
               </Box>
             );
           })}

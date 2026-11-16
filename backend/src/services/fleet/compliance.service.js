@@ -293,44 +293,95 @@ export function summarizeOperationReadiness(rows, operation, { requireVerifiedDo
   return { operation: op, label: COMPLIANCE_OPERATION_LABELS[op] || op, total, ready, held: held.length, readyPercent: total ? Math.round((ready / total) * 100) : 100, examples: held.slice(0, 5) };
 }
 
-export async function buildComplianceAssetRows({ companyId, ownerType, search = '', status = null }) {
+/*
+ * `ids` narrows the scan to particular assets. A page about one truck used
+ * to build every truck's and every trailer's compliance row and throw all but
+ * one away — on a fleet of ~600 that pushed the truck page past the client's
+ * read timeout.
+ */
+export async function buildComplianceAssetRows({ companyId, ownerType, search = '', status = null, ids: onlyIds = null }) {
   if (!['VEHICLE', 'TRAILER'].includes(ownerType)) return [];
-  const [requirements, setting, company] = await Promise.all([
+  const q = String(search || '').trim();
+  const model = ownerType === 'VEHICLE' ? prisma.vehicle : prisma.trailer;
+  /*
+   * One wave, not three. The assets do not depend on the requirements, and
+   * without a search the documents do not depend on the assets either: they
+   * are only ever read back by asset id below, so a document belonging to a
+   * deleted asset is simply never looked up. Against a remote database each
+   * wave is a full round trip, so this is most of the dashboard's load time.
+   */
+  const docsQuery = (where) => prisma.complianceDocument.findMany({
+    where: { companyId, ownerType, isCurrent: true, ...where },
+    orderBy: { updatedAt: 'desc' },
+  });
+  const [requirements, setting, company, assets, allDocs] = await Promise.all([
     ensureDefaultRequirements(companyId),
     prisma.fleetSetting.findUnique({ where: { companyId } }).catch(() => null),
     prisma.company.findUnique({ where: { id: companyId }, select: { id: true, name: true } }),
+    model.findMany({
+      where: {
+        companyId, deletedAt: null,
+        ...(onlyIds ? { id: { in: onlyIds } } : {}),
+        ...(q ? { OR: [
+          { registrationNumber: { contains: q, mode: 'insensitive' } },
+          { chassisNumber: { contains: q, mode: 'insensitive' } },
+          { make: { contains: q, mode: 'insensitive' } },
+          { ownerName: { contains: q, mode: 'insensitive' } },
+        ] } : {}),
+      },
+      orderBy: { registrationNumber: 'asc' },
+      take: 2000,
+    }),
+    q || onlyIds ? null : docsQuery({}),
   ]);
   const reqs = requirements.filter((r) => r.ownerType === ownerType && r.isActive);
-  const q = String(search || '').trim();
-  const model = ownerType === 'VEHICLE' ? prisma.vehicle : prisma.trailer;
-  const assets = await model.findMany({
-    where: {
-      companyId, deletedAt: null,
-      ...(q ? { OR: [
-        { registrationNumber: { contains: q, mode: 'insensitive' } },
-        { chassisNumber: { contains: q, mode: 'insensitive' } },
-        { make: { contains: q, mode: 'insensitive' } },
-        { ownerName: { contains: q, mode: 'insensitive' } },
-      ] } : {}),
-    },
-    orderBy: { registrationNumber: 'asc' },
-    take: 2000,
-  });
   const ids = assets.map((a) => a.id);
-  const docs = ids.length ? await prisma.complianceDocument.findMany({
-    where: {
-      companyId, ownerType, isCurrent: true,
-      ...(ownerType === 'VEHICLE' ? { vehicleId: { in: ids } } : { trailerId: { in: ids } }),
-    },
-    orderBy: { updatedAt: 'desc' },
-  }) : [];
+  // A search or an id list narrows the assets, so their documents are fetched for those only.
+  /*
+   * For trucks, who drives them and which transport coordinator looks after
+   * them — the register is read by people asking "whose truck is this".
+   * One batch each, alongside the documents when those still need fetching.
+   */
+  /*
+   * A trailer has no driver or coordinator of its own: it has the truck it is
+   * hooked to, and that truck's driver and coordinator. The open hook-up wins;
+   * the trailer's own assignedVehicleId is the fallback.
+   */
+  const truckByTrailer = new Map();
+  let hookedTrucks = new Map();
+  if (ownerType === 'TRAILER' && ids.length) {
+    const hooks = await prisma.vehicleTrailerAssignment.findMany({
+      where: { trailerId: { in: ids }, unassignedAt: null }, orderBy: { assignedAt: 'desc' }, select: { trailerId: true, vehicleId: true },
+    }).catch(() => []);
+    for (const h of hooks) if (!truckByTrailer.has(h.trailerId)) truckByTrailer.set(h.trailerId, h.vehicleId);
+    for (const a of assets) if (!truckByTrailer.has(a.id) && a.assignedVehicleId) truckByTrailer.set(a.id, a.assignedVehicleId);
+    const truckIds = [...new Set(truckByTrailer.values())];
+    const trucks = truckIds.length ? await prisma.vehicle.findMany({
+      where: { id: { in: truckIds } }, select: { id: true, registrationNumber: true, assignedDriverId: true, assignedCoordinatorId: true },
+    }).catch(() => []) : [];
+    hookedTrucks = new Map(trucks.map((t) => [t.id, t]));
+  }
+  const peopleFrom = ownerType === 'VEHICLE' ? assets : [...hookedTrucks.values()];
+  const driverIds = [...new Set(peopleFrom.map((a) => a.assignedDriverId).filter(Boolean))];
+  const coordinatorIds = [...new Set(peopleFrom.map((a) => a.assignedCoordinatorId).filter(Boolean))];
+  const [fetchedDocs, drivers, coordinators] = await Promise.all([
+    allDocs ? null : ids.length ? docsQuery(ownerType === 'VEHICLE' ? { vehicleId: { in: ids } } : { trailerId: { in: ids } }) : [],
+    driverIds.length ? prisma.driverProfile.findMany({ where: { id: { in: driverIds } }, select: { id: true, operationalName: true, externalName: true, licenceName: true } }).catch(() => []) : [],
+    coordinatorIds.length ? prisma.employee.findMany({ where: { id: { in: coordinatorIds } }, select: { id: true, firstName: true, lastName: true } }).catch(() => []) : [],
+  ]);
+  const docs = allDocs || fetchedDocs || [];
+  const driverName = new Map(drivers.map((d) => [d.id, d.operationalName || d.externalName || d.licenceName || null]));
+  const coordinatorName = new Map(coordinators.map((c) => [c.id, [c.firstName, c.lastName].filter(Boolean).join(' ') || null]));
   const docsBy = new Map();
   for (const d of docs) {
     const id = ownerType === 'VEHICLE' ? d.vehicleId : d.trailerId;
     if (!docsBy.has(id)) docsBy.set(id, []);
     docsBy.get(id).push(d);
   }
-  const rows = assets.map((asset) => ({
+  const rows = assets.map((asset) => {
+    const hooked = ownerType === 'TRAILER' ? hookedTrucks.get(truckByTrailer.get(asset.id)) || null : null;
+    const people = ownerType === 'VEHICLE' ? asset : hooked;
+    return {
     id: asset.id,
     ownerType,
     registrationNumber: asset.registrationNumber,
@@ -344,8 +395,14 @@ export async function buildComplianceAssetRows({ companyId, ownerType, search = 
     assignedVehicleId: asset.assignedVehicleId || null,
     companyId,
     companyName: asset.ownerName || company?.name || '',
+    trailerType: ownerType === 'TRAILER' ? asset.trailerType || null : undefined,
+    hookedTruckId: ownerType === 'TRAILER' ? hooked?.id || null : undefined,
+    hookedTruckNumber: ownerType === 'TRAILER' ? hooked?.registrationNumber || null : undefined,
+    driverName: people ? driverName.get(people.assignedDriverId) || null : null,
+    coordinatorName: people ? coordinatorName.get(people.assignedCoordinatorId) || null : null,
     ...summarizeAssetCompliance({ requirements: reqs, docs: docsBy.get(asset.id) || [], defaultAlertDays: setting?.complianceAlertDays, requireVerifiedDocuments: !!setting?.complianceRequireVerifiedDocuments }),
-  }));
+    };
+  });
   return status ? rows.filter((r) => r.overallStatus === status) : rows;
 }
 
@@ -397,12 +454,12 @@ async function driverComplianceDocs({ companyId, drivers }) {
   return by;
 }
 
-export async function buildComplianceDriverRows({ companyId, search = '', status = null }) {
+export async function buildComplianceDriverRows({ companyId, search = '', status = null, ids = null }) {
   const [requirements, setting, company, drivers] = await Promise.all([
     ensureDefaultRequirements(companyId),
     prisma.fleetSetting.findUnique({ where: { companyId } }).catch(() => null),
     prisma.company.findUnique({ where: { id: companyId }, select: { id: true, name: true } }),
-    prisma.driverProfile.findMany({ where: { companyId, deletedAt: null, isActive: true }, orderBy: { createdAt: 'asc' }, take: 2000 }),
+    prisma.driverProfile.findMany({ where: { companyId, deletedAt: null, isActive: true, ...(ids ? { id: { in: ids } } : {}) }, orderBy: { createdAt: 'asc' }, take: 2000 }),
   ]);
   const employeeIds = [...new Set(drivers.map((d) => d.employeeId).filter(Boolean))];
   const coordinatorIds = [...new Set(drivers.map((d) => d.assignedCoordinatorId).filter(Boolean))];

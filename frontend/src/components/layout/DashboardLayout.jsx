@@ -32,7 +32,11 @@ export default function DashboardLayout() {
     });
   };
 
-  const drawerWidth = collapsed ? COLLAPSED_WIDTH : DRAWER_WIDTH;
+  // A Transport Coordinator's sidebar groups are always open, so their pages
+  // are one click away. They can still squeeze the sidebar to icons.
+  const groupsAlwaysOpen = user?.role === 'TRANSPORT_COORDINATOR';
+  const isCollapsed = collapsed;
+  const drawerWidth = isCollapsed ? COLLAPSED_WIDTH : DRAWER_WIDTH;
 
   const hiddenByModuleVisibility = pathBlockedByModulePolicy({ path: location.pathname, user, moduleVisibility });
 
@@ -53,13 +57,13 @@ export default function DashboardLayout() {
         mobileOpen={mobileOpen}
         onClose={() => setMobileOpen(false)}
         onExpand={toggleCollapse}
-        collapsed={collapsed}
-        collapsible
+        collapsed={isCollapsed}
+        collapsible={!groupsAlwaysOpen}
       />
       <Topbar
         onMenuClick={() => setMobileOpen((o) => !o)}
         onToggleCollapse={toggleCollapse}
-        collapsed={collapsed}
+        collapsed={isCollapsed}
         drawerWidth={drawerWidth}
         allowSidebarCollapse
         moduleCount={moduleCount}

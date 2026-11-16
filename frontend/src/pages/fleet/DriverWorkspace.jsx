@@ -30,6 +30,7 @@ import CalendarMonthIcon from '@mui/icons-material/CalendarMonthOutlined';
 import Inventory2Icon from '@mui/icons-material/Inventory2Outlined';
 import ScaleIcon from '@mui/icons-material/ScaleOutlined';
 import { api } from '../../api/client.js';
+import TripMilestones from '../../components/fleet/TripMilestones.jsx';
 import PostTripChecklistDialog from '../../components/fleet/PostTripChecklistDialog.jsx';
 import { EmptyState } from '../../components/common/ui.jsx';
 import { useToast } from '../../context/ToastContext.jsx';
@@ -579,17 +580,9 @@ export default function DriverWorkspace() {
               </Grid>
             </SectionCard>
 
-            <SectionCard icon={<CalendarMonthIcon fontSize="small" />} title={L('Milestones')}>
-              <Grid container spacing={1.2}>
-                <Grid item xs={6} md={3}><InfoTile label={L('Dispatch')} value={dt(trip.milestones?.dispatchAt, lang)} /></Grid>
-                <Grid item xs={6} md={3}><InfoTile label={L('Loaded')} value={dt(trip.milestones?.loadedAt, lang)} /></Grid>
-                <Grid item xs={6} md={3}><InfoTile label={L('Border arrival')} value={dt(trip.milestones?.borderArrivalAt, lang)} /></Grid>
-                <Grid item xs={6} md={3}><InfoTile label={L('Border exit')} value={dt(trip.milestones?.borderExitAt, lang)} /></Grid>
-                <Grid item xs={6} md={3}><InfoTile label={L('Offloading site')} value={dt(trip.milestones?.offloadingSiteArrivalAt, lang)} /></Grid>
-                <Grid item xs={6} md={3}><InfoTile label={L('Offloading')} value={dt(trip.milestones?.offloadingStartAt, lang)} /></Grid>
-                <Grid item xs={6} md={3}><InfoTile label={L('Offloaded')} value={dt(trip.milestones?.offloadingEndAt, lang)} /></Grid>
-                <Grid item xs={6} md={3}><InfoTile label={L('Expected arrival')} value={dt(trip.expectedArrival, lang)} /></Grid>
-              </Grid>
+            <SectionCard icon={<CalendarMonthIcon fontSize="small" />} title={L('Trip dates')}>
+              {/* Record each date as it happens — or later, if there was no signal. */}
+              <TripMilestones tripId={trip.id} compact onChanged={load} />
             </SectionCard>
 
             <SectionCard icon={<LocalGasStationIcon fontSize="small" />} title={L('Fuel')}>

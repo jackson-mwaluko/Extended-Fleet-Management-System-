@@ -2,9 +2,9 @@ import { useEffect, useState, useCallback, useMemo } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import {
   Box, Card, Button, Stack, TextField, InputAdornment, Dialog, DialogTitle,
-  DialogContent, DialogActions, MenuItem, Chip, IconButton, Switch, FormControlLabel,
+  DialogContent, DialogActions, MenuItem, Chip, IconButton, Switch,
   Typography, Alert, Grid, Divider, Tooltip, Table, TableHead, TableBody, TableRow,
-  TableCell, Paper, useTheme, Select, OutlinedInput, Checkbox, ListItemText, InputLabel, FormControl,
+  TableCell, useTheme, Select, OutlinedInput, Checkbox, ListItemText, InputLabel, FormControl,
   Avatar, CardActionArea, ToggleButton, ToggleButtonGroup, Tabs, Tab, Pagination,
 } from '@mui/material';
 import LocalShippingIcon from '@mui/icons-material/LocalShippingOutlined';
@@ -32,6 +32,12 @@ import { Deck, Hero, StatusPill } from '../components/dashboard/commandUi.jsx';
 import { useAuth } from '../context/AuthContext.jsx';
 import { useToast } from '../context/ToastContext.jsx';
 import { SearchableTruckSelect } from '../components/fleet/SearchableTruckSelect.jsx';
+import { SecretField, noAutofill, phoneLooksWrong } from '../components/common/SafeFields.jsx';
+import { useBrand } from '../theme/brand.js';
+import { alpha } from '@mui/material/styles';
+import LockResetIcon from '@mui/icons-material/LockResetOutlined';
+import VisibilityOutlinedIcon from '@mui/icons-material/VisibilityOutlined';
+import BoltIcon from '@mui/icons-material/BoltOutlined';
 
 const ROLES = [
   { value: 'EMPLOYEE', label: 'Employee', color: 'default' },
@@ -163,6 +169,7 @@ const USER_TABS = [
 ];
 
 export default function Users() {
+  const B = useBrand();
   const theme = useTheme();
   const { hasRole, user: me } = useAuth();
   const { toast } = useToast();
@@ -643,113 +650,111 @@ export default function Users() {
       )}
 
       {/* Create / Edit dialog */}
-      <Dialog open={!!dialog} onClose={() => setDialog(null)} maxWidth="sm" fullWidth PaperProps={{ sx: { borderRadius: 3 } }}>
-        {/* Coloured header band */}
-        <Box sx={{
-          px: 3, pt: 3, pb: 2,
-          background: (t) => `linear-gradient(135deg, ${t.palette.primary.dark}, ${t.palette.primary.main})`,
-          color: '#fff',
-          borderRadius: '12px 12px 0 0',
-        }}>
-          <Stack direction="row" spacing={1.5} alignItems="center">
-            <Box sx={{ width: 40, height: 40, borderRadius: 2, bgcolor: 'rgba(255,255,255,0.15)', display: 'grid', placeItems: 'center' }}>
-              {dialog === 'create' ? <AddIcon /> : <BadgeIcon />}
-            </Box>
-            <Box flex={1}>
-              <Typography fontWeight={800} fontSize={17} lineHeight={1.2}>
+      <Dialog open={!!dialog} onClose={() => setDialog(null)} maxWidth="lg" fullWidth
+        PaperProps={{ sx: { borderRadius: '24px', overflow: 'hidden', maxWidth: 1080 } }}>
+        {/* The person, on the brand colour */}
+        <Box sx={{ position: 'relative', overflow: 'hidden', flexShrink: 0, px: 3, py: 2, color: '#fff', background: B.banner }}>
+          <Box aria-hidden sx={{ position: 'absolute', top: -70, right: -30, width: 200, height: 200, borderRadius: '50%', background: 'radial-gradient(circle, rgba(255,255,255,.22), transparent 65%)' }} />
+          <Stack direction="row" spacing={1.75} alignItems="center" sx={{ position: 'relative' }}>
+            <Avatar sx={{ width: 50, height: 50, fontSize: 18, fontWeight: 900, color: B.main, bgcolor: '#fff', border: '3px solid rgba(255,255,255,.6)' }}>
+              {dialog === 'create'
+                ? <AddIcon />
+                : `${(form.firstName || '?')[0] || ''}${(form.lastName || '')[0] || ''}`.toUpperCase()}
+            </Avatar>
+            <Box sx={{ flex: 1, minWidth: 0 }}>
+              <Typography sx={{ fontSize: 11.5, fontWeight: 800, letterSpacing: '.12em', textTransform: 'uppercase', opacity: 0.8 }}>
+                {dialog === 'create' ? 'New account' : 'Edit account'}
+              </Typography>
+              <Typography sx={{ fontSize: 20, fontWeight: 900, letterSpacing: '-0.02em', lineHeight: 1.2 }} noWrap>
                 {dialog === 'create' ? 'Add new user' : `${form.firstName} ${form.lastName}`}
               </Typography>
-              {form.role && (
-                <Chip size="small" color={roleMeta(form.role).color} label={roleMeta(form.role).label}
-                  sx={{ fontWeight: 800, mt: 0.5, height: 20, fontSize: 11 }} />
-              )}
+              <Stack direction="row" spacing={0.75} alignItems="center" sx={{ mt: 0.5 }} flexWrap="wrap" useFlexGap>
+                {form.role && <Box component="span" sx={{ px: 1.1, py: 0.3, borderRadius: 99, fontSize: 12, fontWeight: 800, bgcolor: 'rgba(255,255,255,.2)', border: '1px solid rgba(255,255,255,.3)' }}>{roleMeta(form.role).label}</Box>}
+                {dialog === 'edit' && form.email && <Typography sx={{ fontSize: 12.5, opacity: 0.85 }} noWrap>{form.email}</Typography>}
+              </Stack>
             </Box>
+            <IconButton onClick={() => setDialog(null)} aria-label="Close" sx={{ color: '#fff', bgcolor: 'rgba(255,255,255,.14)', '&:hover': { bgcolor: 'rgba(255,255,255,.24)' } }}><CloseIcon /></IconButton>
           </Stack>
         </Box>
 
-        <DialogContent sx={{ p: 0, overflow: 'auto' }}>
-          {error && <Alert severity="error" sx={{ mx: 3, mt: 2 }}>{error}</Alert>}
+        {/* autoComplete off on the whole form, so the browser does not treat it as a sign-in */}
+        <DialogContent component="form" autoComplete="off" onSubmit={(e) => e.preventDefault()}
+          sx={{ p: { xs: 1.75, sm: 2 }, bgcolor: (t) => (t.palette.mode === 'dark' ? 'background.default' : alpha(B.main, 0.025)), '& .MuiOutlinedInput-root': { borderRadius: '12px' } }}>
+          {error && <Alert severity="error" sx={{ mb: 2, borderRadius: '14px' }}>{error}</Alert>}
 
-          {/* Section: Identity */}
-          <Box sx={{ px: 3, pt: 2.5 }}>
-            <Stack direction="row" spacing={1} alignItems="center" sx={{ mb: 1.5 }}>
-              <BadgeIcon fontSize="small" color="primary" />
-              <Typography variant="overline" fontWeight={700} color="primary" lineHeight={1}>Identity</Typography>
-            </Stack>
-            <Grid container spacing={2}>
-              <Grid item xs={6}><TextField label="First name" fullWidth size="small" value={form.firstName || ''} onChange={(e) => setForm({ ...form, firstName: e.target.value })} required /></Grid>
-              <Grid item xs={6}><TextField label="Last name" fullWidth size="small" value={form.lastName || ''} onChange={(e) => setForm({ ...form, lastName: e.target.value })} required /></Grid>
-              <Grid item xs={12}>
-                <TextField label="Email address" type="email" fullWidth size="small" value={form.email || ''}
-                  onChange={(e) => setForm({ ...form, email: e.target.value })} required
-                  helperText={dialog === 'edit' ? 'Changing this updates their sign-in email — they will be notified.' : ''} />
-              </Grid>
-              <Grid item xs={6}><TextField label="Job title" fullWidth size="small" value={form.jobTitle || ''} onChange={(e) => setForm({ ...form, jobTitle: e.target.value })} /></Grid>
-              <Grid item xs={6}><TextField label="Phone" fullWidth size="small" value={form.phone || ''} onChange={(e) => setForm({ ...form, phone: e.target.value })} /></Grid>
-            </Grid>
-          </Box>
+          <Box sx={{ display: 'grid', gap: 1.5, alignItems: 'start', gridTemplateColumns: { xs: '1fr', md: 'minmax(0,1fr) minmax(0,1fr)' } }}>
+          <Stack spacing={1.5}>
+            {/* Identity */}
+            <FormSection B={B} icon={BadgeIcon} title="Identity" sub="Who they are and how to reach them">
+              <Box sx={{ display: 'grid', gap: 1.5, gridTemplateColumns: { xs: '1fr', sm: '1fr 1fr' } }}>
+                <TextField label="First name" fullWidth size="small" inputProps={noAutofill('first-name')} value={form.firstName || ''} onChange={(e) => setForm({ ...form, firstName: e.target.value })} required />
+                <TextField label="Last name" fullWidth size="small" inputProps={noAutofill('last-name')} value={form.lastName || ''} onChange={(e) => setForm({ ...form, lastName: e.target.value })} required />
+                <TextField label="Email address" type="email" fullWidth size="small" value={form.email || ''} inputProps={noAutofill('user-email')}
+                  onChange={(e) => setForm({ ...form, email: e.target.value })} required sx={{ gridColumn: '1 / -1' }}
+                  helperText={dialog === 'edit' ? 'Changing this updates their sign-in email — they will be notified.' : undefined} />
+                <TextField label="Job title" fullWidth size="small" inputProps={noAutofill('job-title')} value={form.jobTitle || ''} onChange={(e) => setForm({ ...form, jobTitle: e.target.value })} />
+                <TextField label="Phone" fullWidth size="small" placeholder="+255 7XX XXX XXX" inputProps={{ ...noAutofill('user-phone'), inputMode: 'tel' }}
+                  value={form.phone || ''} onChange={(e) => setForm({ ...form, phone: e.target.value })}
+                  error={phoneLooksWrong(form.phone)} helperText={phoneLooksWrong(form.phone) ? 'This does not look like a phone number' : undefined} />
+              </Box>
+            </FormSection>
 
-          <Divider sx={{ mx: 3, my: 2 }} />
+            {/* Account setup (create) / password reset (edit) */}
+            <FormSection B={B} icon={LockIcon} title={dialog === 'create' ? 'Account setup' : 'Password'}
+              sub={dialog === 'create' ? 'How they get into their account' : 'Their password stays as it is unless you set a new one'}>
+              {dialog === 'create' ? (
+                <Stack spacing={1.5}>
+                  <Box sx={{ display: 'grid', gap: 1, gridTemplateColumns: '1fr 1fr' }}>
+                    {[['invite', SendIcon, 'Send invitation', 'Email link to set password'], ['password', LockIcon, 'Set password', 'Admin sets password now']].map(([opt, Icon, title, sub]) => {
+                      const on = form.accountSetup === opt;
+                      return (
+                        <Box key={opt} role="button" tabIndex={0} aria-pressed={on}
+                          onClick={() => setForm({ ...form, accountSetup: opt, password: '' })}
+                          onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setForm({ ...form, accountSetup: opt, password: '' }); } }}
+                          sx={{ p: 1.5, borderRadius: '14px', cursor: 'pointer', border: '1.5px solid', borderColor: on ? B.main : 'divider', bgcolor: on ? alpha(B.main, 0.07) : 'background.paper', transition: 'all .15s', '&:hover': { borderColor: alpha(B.main, 0.6) } }}>
+                          <Stack direction="row" spacing={1.25} alignItems="center">
+                            <Box sx={{ width: 34, height: 34, borderRadius: '10px', display: 'grid', placeItems: 'center', flexShrink: 0, color: on ? '#fff' : B.main, bgcolor: on ? B.main : alpha(B.main, 0.1) }}><Icon sx={{ fontSize: 18 }} /></Box>
+                            <Box sx={{ minWidth: 0 }}>
+                              <Typography sx={{ fontSize: 13.5, fontWeight: 850, color: on ? B.main : 'text.primary' }}>{title}</Typography>
+                              <Typography sx={{ fontSize: 11.5, color: 'text.secondary' }}>{sub}</Typography>
+                            </Box>
+                          </Stack>
+                        </Box>
+                      );
+                    })}
+                  </Box>
+                  {form.accountSetup === 'password' && (
+                    <SecretField label="Password" name="new-user-password" size="small" required value={form.password || ''}
+                      onChange={(v) => setForm({ ...form, password: v })} helperText="At least 8 characters" />
+                  )}
+                </Stack>
+              ) : form.resetPw ? (
+                <Stack spacing={1}>
+                  <SecretField label="New password for this user" name="reset-user-password" size="small" value={form.password || ''}
+                    onChange={(v) => setForm({ ...form, password: v })}
+                    error={Boolean(form.password) && form.password.length < 8}
+                    helperText={form.password && form.password.length < 8 ? 'At least 8 characters' : 'At least 8 characters — they will use this to sign in'} />
+                  <Button size="small" onClick={() => setForm({ ...form, resetPw: false, password: '' })} sx={{ alignSelf: 'flex-start', textTransform: 'none', fontWeight: 700, borderRadius: '10px' }}>
+                    Keep their current password
+                  </Button>
+                </Stack>
+              ) : (
+                <Stack direction="row" spacing={1.5} alignItems="center" sx={{ p: 1.25, borderRadius: '14px', bgcolor: 'background.paper', border: '1px dashed', borderColor: 'divider' }}>
+                  <Box sx={{ width: 34, height: 34, borderRadius: '10px', display: 'grid', placeItems: 'center', color: '#16a34a', bgcolor: alpha('#16a34a', 0.1), flexShrink: 0 }}><CheckIcon sx={{ fontSize: 18 }} /></Box>
+                  <Typography sx={{ flex: 1, fontSize: 13, fontWeight: 700 }}>Password unchanged</Typography>
+                  <Button size="small" variant="outlined" startIcon={<LockResetIcon />} onClick={() => setForm({ ...form, resetPw: true, password: '' })}
+                    sx={{ textTransform: 'none', fontWeight: 800, borderRadius: '10px', color: B.main, borderColor: alpha(B.main, 0.4) }}>
+                    Reset password
+                  </Button>
+                </Stack>
+              )}
+            </FormSection>
 
-          {/* Section: Account setup (create only) or password reset (edit) */}
-          <Box sx={{ px: 3 }}>
-            <Stack direction="row" spacing={1} alignItems="center" sx={{ mb: 1.5 }}>
-              <LockIcon fontSize="small" color="primary" />
-              <Typography variant="overline" fontWeight={700} color="primary" lineHeight={1}>
-                {dialog === 'create' ? 'Account setup' : 'Password'}
-              </Typography>
-            </Stack>
-            {dialog === 'create' ? (
-              <Grid container spacing={2}>
-                <Grid item xs={12}>
-                  <Stack direction="row" spacing={1}>
-                    {['invite', 'password'].map((opt) => (
-                      <Box
-                        key={opt}
-                        onClick={() => setForm({ ...form, accountSetup: opt, password: '' })}
-                        sx={{
-                          flex: 1, p: 1.5, borderRadius: 2, cursor: 'pointer', border: 2,
-                          borderColor: form.accountSetup === opt ? 'primary.main' : 'divider',
-                          bgcolor: form.accountSetup === opt ? 'primary.50' : 'background.paper',
-                          transition: 'all .15s',
-                        }}
-                      >
-                        <Stack direction="row" spacing={1} alignItems="center">
-                          {opt === 'invite' ? <SendIcon fontSize="small" color={form.accountSetup === opt ? 'primary' : 'action'} /> : <LockIcon fontSize="small" color={form.accountSetup === opt ? 'primary' : 'action'} />}
-                          <Box>
-                            <Typography variant="body2" fontWeight={700} color={form.accountSetup === opt ? 'primary.main' : 'text.primary'}>
-                              {opt === 'invite' ? 'Send invitation' : 'Set password'}
-                            </Typography>
-                            <Typography variant="caption" color="text.secondary">
-                              {opt === 'invite' ? 'Email link to set password' : 'Admin sets password now'}
-                            </Typography>
-                          </Box>
-                        </Stack>
-                      </Box>
-                    ))}
-                  </Stack>
-                </Grid>
-                {form.accountSetup === 'password' && (
-                  <Grid item xs={12}>
-                    <TextField label="Password" type="password" fullWidth size="small" required value={form.password || ''} onChange={(e) => setForm({ ...form, password: e.target.value })} helperText="At least 8 characters" />
-                  </Grid>
-                )}
-              </Grid>
-            ) : (
-              <TextField label="Reset password (optional)" type="password" fullWidth size="small" value={form.password || ''} onChange={(e) => setForm({ ...form, password: e.target.value })} helperText="At least 8 characters — leave blank to keep current" />
-            )}
-          </Box>
-
-          <Divider sx={{ mx: 3, my: 2 }} />
-
-          {/* Section: Role */}
-          <Box sx={{ px: 3 }}>
-            <Stack direction="row" spacing={1} alignItems="center" sx={{ mb: 1.5 }}>
-              <ShieldIcon fontSize="small" color="primary" />
-              <Typography variant="overline" fontWeight={700} color="primary" lineHeight={1}>Role & department</Typography>
-            </Stack>
-            <Grid container spacing={2}>
-              <Grid item xs={form.role === 'DRIVER' ? 6 : 6}>
+          </Stack>
+          <Stack spacing={1.5}>
+            {/* Role & department */}
+            <FormSection B={B} icon={ShieldIcon} title="Role & department" sub="What they can see and do">
+              <Box sx={{ display: 'grid', gap: 1.5, gridTemplateColumns: { xs: '1fr', sm: '1fr 1fr' } }}>
                 <TextField select label="Role" fullWidth size="small" value={form.role || 'EMPLOYEE'}
                   onChange={(e) => {
                     const role = e.target.value;
@@ -759,70 +764,56 @@ export default function Users() {
                       departmentId: (role === 'DRIVER' || role === 'TRANSPORT_COORDINATOR') ? fleetDeptId() : form.departmentId,
                     });
                   }}
-                  disabled={dialog === 'edit' && form.id === me?.id}>
+                  disabled={dialog === 'edit' && form.id === me?.id}
+                  helperText={dialog === 'edit' && form.id === me?.id ? 'You cannot change your own role' : undefined}>
                   {ROLES.map((r) => (
                     <MenuItem key={r.value} value={r.value}>
-                      <Stack direction="row" spacing={1} alignItems="center">
-                        <Chip size="small" color={r.color} label={r.label} sx={{ height: 20, fontSize: 11, fontWeight: 700 }} />
-                      </Stack>
+                      <Chip size="small" color={r.color} label={r.label} sx={{ height: 22, fontSize: 11.5, fontWeight: 800, borderRadius: '8px' }} />
                     </MenuItem>
                   ))}
                 </TextField>
-              </Grid>
-              {form.role === 'DRIVER' && (
-                <Grid item xs={6}>
+                {form.role === 'DRIVER' && (
                   <TextField select label="Driver pool" fullWidth size="small" value={form.driverPool || 'regular'}
                     onChange={(e) => setForm({ ...form, driverPool: e.target.value })}
                     helperText={form.driverPool === 'reserve' ? 'Standby — assigned when needed' : 'Regular assigned driver'}>
                     <MenuItem value="regular">Regular driver</MenuItem>
                     <MenuItem value="reserve">Reserve driver</MenuItem>
                   </TextField>
-                </Grid>
-              )}
-              <Grid item xs={form.role === 'DRIVER' ? 12 : 6}>
+                )}
                 {form.role === 'DRIVER' ? (
-                  <TextField label="Department" fullWidth size="small" value={fleetOperationsDept?.name || 'Fleet Operations'} disabled helperText="All drivers are under Fleet Operations" />
+                  <TextField label="Department" fullWidth size="small" value={fleetOperationsDept?.name || 'Fleet Operations'} disabled helperText="All drivers are under Fleet Operations" sx={{ gridColumn: '1 / -1' }} />
                 ) : (
                   <TextField select label="Department" fullWidth size="small" value={form.departmentId || ''} onChange={(e) => setForm({ ...form, departmentId: e.target.value })}>
                     <MenuItem value="">None</MenuItem>
                     {departments.map((d) => <MenuItem key={d.id} value={d.id}>{d.name}</MenuItem>)}
                   </TextField>
                 )}
-              </Grid>
-            </Grid>
+              </Box>
+              {form.role && (
+                <Box sx={{ display: 'grid', gap: 1, mt: 1.5, gridTemplateColumns: { xs: '1fr', sm: '1fr 1fr' } }}>
+                  {[[VisibilityOutlinedIcon, 'Sees', info.sees], [BoltIcon, 'Can do', info.adds]].map(([Icon, label, text]) => (
+                    <Stack key={label} direction="row" spacing={1} alignItems="flex-start" sx={{ p: 1.25, borderRadius: '12px', bgcolor: alpha(B.main, 0.05), border: '1px solid', borderColor: alpha(B.main, 0.12) }}>
+                      <Icon sx={{ fontSize: 17, color: B.main, mt: 0.15 }} />
+                      <Box sx={{ minWidth: 0 }}>
+                        <Typography sx={{ fontSize: 11.5, fontWeight: 850, color: B.main, textTransform: 'uppercase', letterSpacing: '.06em' }}>{label}</Typography>
+                        <Typography sx={{ fontSize: 12.5, color: 'text.secondary' }}>{text}</Typography>
+                      </Box>
+                    </Stack>
+                  ))}
+                </Box>
+              )}
+            </FormSection>
 
-            {/* Role permission summary */}
-            {form.role && (
-              <Paper variant="outlined" sx={{ mt: 2, p: 1.5, borderRadius: 2, bgcolor: 'action.hover' }}>
-                <Typography variant="caption" color="text.secondary" display="block" sx={{ mb: 0.25 }}><strong>Sees:</strong> {info.sees}</Typography>
-                <Typography variant="caption" color="text.secondary"><strong>Can do:</strong> {info.adds}</Typography>
-              </Paper>
-            )}
-          </Box>
-
-          <Divider sx={{ mx: 3, my: 2 }} />
-
-          {/* Section: Company access */}
-          <Box sx={{ px: 3, pb: 2.5 }}>
-            <Stack direction="row" spacing={1} alignItems="center" sx={{ mb: 1.5 }}>
-              <BusinessIcon fontSize="small" color="primary" />
-              <Typography variant="overline" fontWeight={700} color="primary" lineHeight={1}>Company access</Typography>
-            </Stack>
-            <Grid container spacing={2}>
-              <Grid item xs={12}>
-                <TextField select label="Primary company" fullWidth size="small" value={form.companyId || ''} onChange={(e) => setForm({ ...form, companyId: e.target.value })} helperText="Their home company">
+            {/* Company access */}
+            <FormSection B={B} icon={BusinessIcon} title="Company access" sub="Which companies' trucks, assets and people they see">
+              <Stack spacing={1.5}>
+                <TextField select label="Primary company" fullWidth size="small" value={form.companyId || ''} onChange={(e) => setForm({ ...form, companyId: e.target.value })}>
                   <MenuItem value="">None</MenuItem>
                   {companies.map((c) => <MenuItem key={c.id} value={c.id}>{c.name}{c.shortName ? ` (${c.shortName})` : ''}</MenuItem>)}
                 </TextField>
-              </Grid>
-              <Grid item xs={12}>
-                <FormControlLabel
-                  control={<Switch size="small" checked={!!form.allCompanies} onChange={(e) => setForm({ ...form, allCompanies: e.target.checked })} />}
-                  label={<Box><Typography variant="body2" fontWeight={600}>Access all companies (group-wide)</Typography><Typography variant="caption" color="text.secondary">Recommended for Super Admins and group executives.</Typography></Box>}
-                />
-              </Grid>
-              {!form.allCompanies && (
-                <Grid item xs={12}>
+                <ToggleRow B={B} title="Access all companies (group-wide)" sub="Recommended for Super Admins and group executives."
+                  checked={!!form.allCompanies} onChange={(v) => setForm({ ...form, allCompanies: v })} />
+                {!form.allCompanies && (
                   <FormControl fullWidth size="small">
                     <InputLabel id="co-access-label">Additional companies</InputLabel>
                     <Select
@@ -833,7 +824,7 @@ export default function Users() {
                       renderValue={(selected) => (
                         <Stack direction="row" spacing={0.5} flexWrap="wrap" useFlexGap>
                           {selected.length === 0 ? <Typography variant="body2" color="text.secondary">Primary only</Typography>
-                            : selected.map((id) => { const c = companies.find((x) => x.id === id); return <Chip key={id} size="small" label={c?.shortName || c?.name || id} />; })}
+                            : selected.map((id) => { const c = companies.find((x) => x.id === id); return <Chip key={id} size="small" label={c?.shortName || c?.name || id} sx={{ borderRadius: '8px', fontWeight: 700 }} />; })}
                         </Stack>
                       )}
                     >
@@ -844,42 +835,41 @@ export default function Users() {
                         </MenuItem>
                       ))}
                     </Select>
-                    <Typography variant="caption" color="text.secondary" sx={{ mt: 0.5 }}>
+                    <Typography variant="caption" color="text.secondary" sx={{ mt: 0.5, ml: 1.75 }}>
                       They'll see assets & users for these companies plus their primary.
                     </Typography>
                   </FormControl>
-                </Grid>
-              )}
-              {dialog === 'edit' && (
-                <Grid item xs={12}>
-                  <FormControlLabel
-                    control={<Switch size="small" checked={!!form.isActive} disabled={form.id === me?.id} onChange={(e) => setForm({ ...form, isActive: e.target.checked })} />}
-                    label={<Typography variant="body2" fontWeight={600}>{form.isActive ? 'Account active' : 'Account inactive (cannot log in)'}</Typography>}
-                  />
-                </Grid>
-              )}
-            </Grid>
+                )}
+              </Stack>
+            </FormSection>
+
+            {dialog === 'edit' && (
+              <ToggleRow B={B} tone={form.isActive ? '#16a34a' : '#dc2626'}
+                title={form.isActive ? 'Account active' : 'Account inactive (cannot log in)'}
+                sub={form.id === me?.id ? 'You cannot switch off your own account' : form.isActive ? 'They can sign in and use the system' : 'Sign-in is blocked until you switch this back on'}
+                checked={!!form.isActive} disabled={form.id === me?.id} onChange={(v) => setForm({ ...form, isActive: v })} />
+            )}
+          </Stack>
           </Box>
         </DialogContent>
 
-        <DialogActions sx={{ px: 3, py: 2, borderTop: 1, borderColor: 'divider', gap: 1 }}>
+        <DialogActions sx={{ px: 3, py: 1.5, flexShrink: 0, borderTop: 1, borderColor: 'divider', gap: 1 }}>
           {/* Resend invitation — visible in edit mode for users who have never logged in */}
           {dialog === 'edit' && !form.lastLoginAt && !form.invitationAcceptedAt && (
             <Tooltip title="Send a new invitation link to this user's email">
-              <Button
-                variant="outlined"
-                color="info"
-                startIcon={<SendIcon />}
-                sx={{ borderRadius: 99, mr: 'auto' }}
-                onClick={() => { setDialog(null); resendInvitation(form); }}
-              >
+              <Button variant="outlined" startIcon={<SendIcon />}
+                sx={{ borderRadius: '12px', mr: 'auto', textTransform: 'none', fontWeight: 800, color: B.main, borderColor: alpha(B.main, 0.4) }}
+                onClick={() => { setDialog(null); resendInvitation(form); }}>
                 Resend invitation
               </Button>
             </Tooltip>
           )}
-          <Button onClick={() => setDialog(null)} sx={{ borderRadius: 99 }}>Cancel</Button>
-          <Button variant="contained" disableElevation onClick={submit} sx={{ borderRadius: 99, minWidth: 130 }}
-            disabled={saving || !String(form.firstName || '').trim() || !String(form.lastName || '').trim() || (dialog === 'create' && (!String(form.email || '').trim() || (form.accountSetup === 'password' && String(form.password || '').length < 8)))}>
+          <Button onClick={() => setDialog(null)} sx={{ borderRadius: '12px', textTransform: 'none', fontWeight: 700 }}>Cancel</Button>
+          <Button variant="contained" disableElevation onClick={submit}
+            sx={{ borderRadius: '12px', minWidth: 140, height: 42, textTransform: 'none', fontWeight: 850, bgcolor: B.main, '&:hover': { bgcolor: B.dark } }}
+            disabled={saving || !String(form.firstName || '').trim() || !String(form.lastName || '').trim()
+              || (dialog === 'create' && (!String(form.email || '').trim() || (form.accountSetup === 'password' && String(form.password || '').length < 8)))
+              || (dialog === 'edit' && Boolean(form.password) && String(form.password).length < 8)}>
             {saving ? 'Saving…' : dialog === 'create' ? 'Create user' : 'Save changes'}
           </Button>
         </DialogActions>
@@ -964,6 +954,36 @@ export default function Users() {
 }
 
 // Split user card: avatar band on top, name/role/company on the bottom. Click to edit.
+/** One titled card inside the user dialog. */
+function FormSection({ B, icon: Icon, title, sub, children }) {
+  return (
+    <Box sx={{ p: { xs: 1.5, sm: 1.75 }, borderRadius: '18px', bgcolor: 'background.paper', border: '1px solid', borderColor: 'divider', boxShadow: '0 10px 24px -22px rgba(15,23,42,.45)' }}>
+      <Stack direction="row" spacing={1.25} alignItems="center" sx={{ mb: 1.5 }}>
+        <Box sx={{ width: 32, height: 32, borderRadius: '11px', display: 'grid', placeItems: 'center', color: B.main, bgcolor: alpha(B.main, 0.1), flexShrink: 0 }}><Icon sx={{ fontSize: 19 }} /></Box>
+        <Box sx={{ minWidth: 0 }}>
+          <Typography sx={{ fontSize: 15, fontWeight: 900, letterSpacing: '-0.01em' }}>{title}</Typography>
+          {sub && <Typography sx={{ fontSize: 12, color: 'text.secondary' }}>{sub}</Typography>}
+        </Box>
+      </Stack>
+      {children}
+    </Box>
+  );
+}
+
+/** A whole-row switch with a title and a line of explanation. */
+function ToggleRow({ B, title, sub, checked, onChange, disabled, tone }) {
+  const c = tone || B.main;
+  return (
+    <Box component="label" sx={{ display: 'flex', alignItems: 'center', gap: 1.5, p: 1.25, borderRadius: '14px', cursor: disabled ? 'default' : 'pointer', bgcolor: checked ? alpha(c, 0.06) : 'background.paper', border: '1px solid', borderColor: checked ? alpha(c, 0.3) : 'divider', transition: 'all .15s' }}>
+      <Box sx={{ flex: 1, minWidth: 0 }}>
+        <Typography sx={{ fontSize: 13.5, fontWeight: 800 }}>{title}</Typography>
+        {sub && <Typography sx={{ fontSize: 12, color: 'text.secondary' }}>{sub}</Typography>}
+      </Box>
+      <Switch checked={checked} disabled={disabled} onChange={(e) => onChange(e.target.checked)} inputProps={{ 'aria-label': title }} />
+    </Box>
+  );
+}
+
 function UserCardGrid({ rows, loading, tab, canManage, onOpen, onAssign, inviteStatus, onResendInvite }) {
   if (loading) {
     return <Grid container spacing={2}>{[...Array(8)].map((_, i) => <Grid item xs={12} sm={6} md={4} lg={3} key={i}><Card sx={{ height: 210 }} /></Grid>)}</Grid>;

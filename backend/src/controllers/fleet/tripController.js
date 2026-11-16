@@ -243,13 +243,25 @@ export const listTrips = asyncHandler(async (req, res) => {
   const where = { AND: [scope, roleScope, { deletedAt: null }] };
   if (req.query.status) where.status = req.query.status;
   if (req.query.driverId && req.user.role !== 'DRIVER') where.driverId = req.query.driverId;
+  // ?kind=DISPATCH keeps cargo shipments (listed under Shipments) off the Trips page.
+  if (['DISPATCH', 'CARGO_MOVEMENT'].includes(req.query.kind)) where.tripKind = req.query.kind;
   const rows = await prisma.trip.findMany({ where, orderBy: { createdAt: 'desc' }, take: 300 });
   const clientIds = [...new Set(rows.map((row) => row.clientId).filter(Boolean))];
-  const clients = clientIds.length
-    ? await prisma.client.findMany({ where: { id: { in: clientIds } }, select: { id: true, name: true } })
-    : [];
+  const vehicleIds = [...new Set(rows.map((row) => row.vehicleId).filter(Boolean))];
+  // One batch each: the client's name and the truck's registration, for the list.
+  const [clients, vehicles] = await Promise.all([
+    clientIds.length ? prisma.client.findMany({ where: { id: { in: clientIds } }, select: { id: true, name: true } }) : [],
+    vehicleIds.length ? prisma.vehicle.findMany({ where: { id: { in: vehicleIds } }, select: { id: true, registrationNumber: true, make: true, model: true } }).catch(() => []) : [],
+  ]);
   const clientNames = new Map(clients.map((client) => [client.id, client.name]));
-  res.json({ success: true, data: rows.map((row) => ({ ...row, clientName: clientNames.get(row.clientId) || null })) });
+  const trucks = new Map(vehicles.map((v) => [v.id, v]));
+  res.json({
+    success: true,
+    data: rows.map((row) => {
+      const truck = trucks.get(row.vehicleId);
+      return { ...row, clientName: clientNames.get(row.clientId) || null, truckNumber: truck?.registrationNumber || null, truckModel: [truck?.make, truck?.model].filter(Boolean).join(' ') || null };
+    }),
+  });
 });
 
 export const getTrip = asyncHandler(async (req, res) => {
@@ -484,6 +496,7 @@ export const recordLoading = asyncHandler(async (req, res) => {
     containerNumber: b.containerNumber || null, sealNumber: b.sealNumber || null, photos: b.photos || null, deliveryNoteKey: b.deliveryNoteKey || null,
     driverComment: b.driverComment || null, verifiedById: b.verified ? req.user.id : null,
   } });
+  if (!trip.loadedAt) await prisma.trip.update({ where: { id: trip.id }, data: { loadedAt: rec.loadedAt || new Date() } }).catch(() => {});
   if (b.gpsLat != null) await prisma.locationPing.create({ data: { companyId: trip.companyId, tripId: trip.id, vehicleId: trip.vehicleId, driverId: trip.driverId, source: 'LOADING', gpsLat: b.gpsLat, gpsLng: b.gpsLng } }).catch(() => {});
   res.status(201).json({ success: true, data: rec });
 });

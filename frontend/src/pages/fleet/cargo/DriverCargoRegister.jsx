@@ -32,7 +32,7 @@ const renderers = {
     <Stack direction="row" spacing={1} alignItems="center" sx={{ height: '100%' }}>
       <Box
         sx={{
-          width: 28, height: 28, borderRadius: 2, display: 'grid', placeItems: 'center', flexShrink: 0,
+          width: 28, height: 28, borderRadius: '8px', display: 'grid', placeItems: 'center', flexShrink: 0,
           color: 'primary.main', bgcolor: (t) => alpha(t.palette.primary.main, 0.1),
         }}
       >
@@ -45,7 +45,7 @@ const renderers = {
     <Box
       component="span"
       sx={{
-        px: 1, py: 0.25, borderRadius: 1.5, fontSize: 12.5, fontWeight: 600, letterSpacing: 0.3,
+        px: 1, py: 0.25, borderRadius: '6px', fontSize: 12.5, fontWeight: 600, letterSpacing: 0.3,
         border: '1px dashed', borderColor: 'divider', color: 'text.secondary',
       }}
     >
@@ -72,7 +72,7 @@ const renderers = {
       size="small"
       label={value}
       sx={{
-        fontWeight: 700, fontSize: 11.5, letterSpacing: 0.3, borderRadius: 1.5,
+        fontWeight: 700, fontSize: 11.5, letterSpacing: 0.3, borderRadius: '6px',
         bgcolor: `hsl(${hueFor(value)} 85% 95%)`, color: `hsl(${hueFor(value)} 60% 35%)`,
       }}
     />
@@ -95,7 +95,7 @@ const renderers = {
       label={value}
       color={value === 'NB' ? 'info' : value === 'SB' ? 'warning' : 'default'}
       variant="outlined"
-      sx={{ fontWeight: 800, minWidth: 44, borderRadius: 1.5 }}
+      sx={{ fontWeight: 800, minWidth: 44, borderRadius: '6px' }}
     />
   ) : dash),
   revenue: ({ value, formattedValue }) => (value == null || value === '' ? dash : (
@@ -113,13 +113,11 @@ function decorate(columns) {
   }));
 }
 
-function StatPill({ label, value }) {
+function StatPill({ label, value, color }) {
   return (
-    <Box sx={{ px: 1.5, py: 0.75, borderRadius: 2.5, bgcolor: 'rgba(255,255,255,0.16)', backdropFilter: 'blur(6px)' }}>
-      <Typography sx={{ fontSize: 10.5, fontWeight: 700, letterSpacing: 0.8, opacity: 0.85, textTransform: 'uppercase' }}>
-        {label}
-      </Typography>
-      <Typography sx={{ fontSize: 17, fontWeight: 800, lineHeight: 1.2 }}>{value}</Typography>
+    <Box sx={{ px: 1.4, py: 0.6, borderRadius: '12px', bgcolor: alpha(color, 0.08), border: '1px solid', borderColor: alpha(color, 0.16), minWidth: 96 }}>
+      <Typography sx={{ fontSize: 11, fontWeight: 700, color: 'text.secondary' }}>{label}</Typography>
+      <Typography sx={{ fontSize: 16, fontWeight: 900, lineHeight: 1.2, color }}>{value}</Typography>
     </Box>
   );
 }
@@ -170,84 +168,63 @@ export default function DriverCargoRegister({ stage }) {
   return (
     <Box sx={{ mb: 3 }}>
       <Card sx={{ ...softCard, overflow: 'hidden' }}>
-        <Box
-          sx={{
-            px: { xs: 2, md: 2.5 }, py: 2, color: 'common.white', position: 'relative',
-            background: (t) => `linear-gradient(120deg, ${t.palette.primary.dark} 0%, ${t.palette.primary.main} 55%, ${alpha(t.palette.primary.light, 0.95)} 100%)`,
-            '&::after': {
-              content: '""', position: 'absolute', right: -40, top: -60, width: 220, height: 220, borderRadius: '50%',
-              background: 'radial-gradient(circle, rgba(255,255,255,0.22), transparent 70%)', pointerEvents: 'none',
-            },
-          }}
+        <Stack
+          direction={{ xs: 'column', md: 'row' }}
+          spacing={1.5}
+          justifyContent="space-between"
+          alignItems={{ xs: 'stretch', md: 'center' }}
+          sx={{ px: 2, py: 1.5, borderBottom: '1px solid', borderColor: (t) => alpha(t.palette.divider, 0.7) }}
         >
-          <Stack
-            direction={{ xs: 'column', md: 'row' }}
-            spacing={2}
-            justifyContent="space-between"
-            alignItems={{ xs: 'stretch', md: 'center' }}
-            sx={{ position: 'relative', zIndex: 1 }}
-          >
-            <Stack direction="row" spacing={1.5} alignItems="center">
-              <Box sx={{ width: 40, height: 40, borderRadius: 3, display: 'grid', placeItems: 'center', bgcolor: 'rgba(255,255,255,0.2)' }}>
-                <Inventory2RoundedIcon />
-              </Box>
-              <Box>
-                <Typography variant="h6" fontWeight={800} lineHeight={1.2}>{title}</Typography>
-                <Typography variant="caption" sx={{ opacity: 0.85 }}>
-                  {loading ? 'Fetching latest records…' : `${total.toLocaleString()} record${total === 1 ? '' : 's'} · page ${page.page + 1}`}
-                </Typography>
-              </Box>
-            </Stack>
-            <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap" useFlexGap>
-              <StatPill label="Tonnage (page)" value={`${fmt(pageStats.tonnage)} t`} />
-              <StatPill label="Revenue (page)" value={`${pageStats.currency} ${fmt(pageStats.revenue)}`} />
-              <TextField
-                size="small"
-                value={filter}
-                onChange={(e) => setFilter(e.target.value)}
-                placeholder="Filter this page…"
-                InputProps={{
-                  startAdornment: (
-                    <InputAdornment position="start">
-                      <SearchRoundedIcon sx={{ fontSize: 18, color: 'rgba(255,255,255,0.8)' }} />
-                    </InputAdornment>
-                  ),
-                }}
-                sx={{
-                  minWidth: 200,
-                  '& .MuiOutlinedInput-root': {
-                    borderRadius: 2.5, color: 'common.white', bgcolor: 'rgba(255,255,255,0.14)',
-                    '& fieldset': { borderColor: 'rgba(255,255,255,0.25)' },
-                    '&:hover fieldset': { borderColor: 'rgba(255,255,255,0.5)' },
-                    '&.Mui-focused fieldset': { borderColor: 'common.white' },
-                  },
-                  '& input::placeholder': { color: 'rgba(255,255,255,0.75)', opacity: 1 },
-                }}
-              />
-              <Tooltip title="Refresh">
-                <span>
-                  <IconButton
-                    onClick={load}
-                    disabled={loading}
-                    aria-label="Refresh"
-                    sx={{
-                      color: 'common.white', bgcolor: 'rgba(255,255,255,0.16)',
-                      '&:hover': { bgcolor: 'rgba(255,255,255,0.28)' },
-                      '& svg': { transition: 'transform .5s', ...(loading ? { animation: 'spin 1s linear infinite' } : {}) },
-                      '@keyframes spin': { to: { transform: 'rotate(360deg)' } },
-                    }}
-                  >
-                    <RefreshRoundedIcon />
-                  </IconButton>
-                </span>
-              </Tooltip>
-            </Stack>
+          <Stack direction="row" spacing={1.25} alignItems="center" sx={{ minWidth: 0 }}>
+            <Box sx={{ width: 40, height: 40, borderRadius: '12px', display: 'grid', placeItems: 'center', flexShrink: 0, color: 'primary.main', bgcolor: (t) => alpha(t.palette.primary.main, 0.1) }}>
+              <Inventory2RoundedIcon sx={{ fontSize: 21 }} />
+            </Box>
+            <Box sx={{ minWidth: 0 }}>
+              <Typography component="h2" sx={{ fontSize: 16, fontWeight: 850, lineHeight: 1.2 }}>{title}</Typography>
+              <Typography sx={{ fontSize: 12.5, color: 'text.secondary' }}>
+                {loading ? 'Fetching latest records…' : `${total.toLocaleString()} record${total === 1 ? '' : 's'} from drivers · page ${page.page + 1}`}
+              </Typography>
+            </Box>
           </Stack>
-        </Box>
+          <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap" useFlexGap>
+            <StatPill label="Tonnage (page)" value={`${fmt(pageStats.tonnage)} t`} color="#2563eb" />
+            <StatPill label="Revenue (page)" value={`${pageStats.currency} ${fmt(pageStats.revenue)}`} color="#16a34a" />
+            <TextField
+              size="small"
+              value={filter}
+              onChange={(e) => setFilter(e.target.value)}
+              placeholder="Filter this page…"
+              InputProps={{
+                startAdornment: (
+                  <InputAdornment position="start">
+                    <SearchRoundedIcon sx={{ fontSize: 18 }} />
+                  </InputAdornment>
+                ),
+              }}
+              sx={{ minWidth: 220, '& .MuiOutlinedInput-root': { borderRadius: '12px' } }}
+            />
+            <Tooltip title="Refresh">
+              <span>
+                <IconButton
+                  onClick={load}
+                  disabled={loading}
+                  aria-label="Refresh"
+                  sx={{
+                    width: 38, height: 38, borderRadius: '12px', border: '1px solid', borderColor: 'divider',
+                    '& svg': { fontSize: 19, ...(loading ? { animation: 'spin 1s linear infinite' } : {}) },
+                    '@keyframes spin': { to: { transform: 'rotate(360deg)' } },
+                  }}
+                >
+                  <RefreshRoundedIcon />
+                </IconButton>
+              </span>
+            </Tooltip>
+          </Stack>
+        </Stack>
 
-        {error && <Alert severity="error" sx={{ m: 2, mb: 0, borderRadius: 2 }}>{error}</Alert>}
+        {error && <Alert severity="error" sx={{ m: 2, mb: 0, borderRadius: '12px' }}>{error}</Alert>}
 
-        <Box sx={{ height: 460 }}>
+        <Box sx={{ height: loading ? 360 : Math.min(460, 46 + 56 * Math.max(visibleRows.length, 2) + 70) }}>
           <DataGrid
             rows={visibleRows}
             columns={columns}

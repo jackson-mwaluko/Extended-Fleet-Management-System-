@@ -149,7 +149,7 @@ export default function CargoClients({ embedded = false, onMutate }) {
             <Typography variant="body1">
               Remove <Box component="span" sx={{ fontWeight: 700 }}>{deleteTarget?.alias}</Box>?
             </Typography>
-            <Alert severity="info" sx={{ borderRadius: 2 }}>Import matching for this spelling will stop until re-added.</Alert>
+            <Alert severity="info" sx={{ borderRadius: '10px' }}>Import matching for this spelling will stop until re-added.</Alert>
           </Stack>
         </DialogContent>
         <DialogActions>

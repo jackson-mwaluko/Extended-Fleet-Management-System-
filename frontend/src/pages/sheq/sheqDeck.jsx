@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Box, ButtonBase, Stack, Typography, alpha } from '@mui/material';
+import { Box, ButtonBase, Stack, Tooltip, Typography, alpha } from '@mui/material';
 import ChevronRightRoundedIcon from '@mui/icons-material/ChevronRightRounded';
 import { Eyebrow, Glass, StatusPill, useDeck } from '../../components/dashboard/commandUi.jsx';
 
@@ -34,32 +34,31 @@ export function useGrown(delay = 60) {
   return grown;
 }
 
+/** A figure tile: tinted in its colour, icon and number on one line, label under — counts up once. */
 export function Kpi({ icon: Icon, label, value, tone = 'info', hint, delay = 0, onClick, selected = false }) {
   const d = useDeck();
   const shown = useCountUp(value);
   const color = d.tone(tone);
   const hot = tone === 'error' && value > 0;
   return (
-    <Box component={onClick ? ButtonBase : 'div'} onClick={onClick} sx={{
-      ...d.card, ...d.focus, p: 1.75, position: 'relative', overflow: 'hidden', display: 'block', width: '100%', textAlign: 'left',
-      ...(selected ? { borderColor: alpha(color, 0.55), boxShadow: `0 0 0 3px ${alpha(color, d.dark ? 0.2 : 0.1)}` } : {}),
-      animation: 'deckFade .45s ease both', animationDelay: `${delay}ms`,
-      transition: 'transform .2s ease, box-shadow .2s ease, border-color .2s ease',
-      '&:hover': { transform: 'translateY(-3px)', borderColor: alpha(color, 0.35), boxShadow: d.t.fleetops?.shadow?.medium },
-      '&::after': { content: '""', position: 'absolute', right: -30, top: -30, width: 90, height: 90, borderRadius: '50%', background: `radial-gradient(circle, ${alpha(color, d.dark ? 0.22 : 0.14)}, transparent 70%)` },
-    }}>
-      <Stack direction="row" alignItems="center" spacing={1.1}>
-        <Box sx={{ position: 'relative', width: 36, height: 36, borderRadius: '12px', display: 'grid', placeItems: 'center', color, bgcolor: alpha(color, d.dark ? 0.18 : 0.1), flexShrink: 0 }}>
-          <Icon sx={{ fontSize: 19 }} />
-          {hot && <Box sx={{ position: 'absolute', top: -2, right: -2, width: 9, height: 9, borderRadius: '50%', bgcolor: color, animation: 'deckPulse 1.8s ease-out infinite' }} />}
-        </Box>
-        <Typography sx={{ fontSize: d.fs(12.5), fontWeight: 700, color: 'text.secondary', lineHeight: 1.25 }}>{label}</Typography>
-      </Stack>
-      <Typography sx={{ mt: 1.25, fontSize: d.fs(28), fontWeight: 750, letterSpacing: '-0.04em', lineHeight: 1, fontVariantNumeric: 'tabular-nums', color: value > 0 && tone !== 'info' ? color : 'text.primary' }}>
-        {shown}
-      </Typography>
-      <Typography sx={{ mt: 0.6, fontSize: d.fs(11.5), color: 'text.secondary', minHeight: 16 }} noWrap>{hint}</Typography>
-    </Box>
+    <Tooltip title={hint || ''} describeChild>
+      <Box component={onClick ? ButtonBase : 'div'} onClick={onClick} aria-pressed={onClick ? selected : undefined} sx={{
+        ...d.focus, display: 'block', width: '100%', textAlign: 'left', minWidth: 0, px: 1.5, py: 1.3, borderRadius: '16px',
+        bgcolor: alpha(color, d.dark ? 0.16 : 0.07), border: '1.5px solid', borderColor: selected ? alpha(color, 0.65) : alpha(color, 0.16),
+        animation: 'deckFade .45s ease both', animationDelay: `${delay}ms`,
+        transition: 'transform .15s ease, box-shadow .15s ease, border-color .15s ease',
+        '&:hover': { transform: 'translateY(-1px)', boxShadow: `0 10px 22px -16px ${color}` },
+      }}>
+        <Stack direction="row" spacing={1} alignItems="center">
+          <Box sx={{ position: 'relative', width: 36, height: 36, borderRadius: '50%', display: 'grid', placeItems: 'center', color, bgcolor: alpha(color, 0.15), flexShrink: 0 }}>
+            <Icon sx={{ fontSize: 20 }} />
+            {hot && <Box sx={{ position: 'absolute', top: -1, right: -1, width: 9, height: 9, borderRadius: '50%', bgcolor: color, animation: 'deckPulse 1.8s ease-out infinite' }} />}
+          </Box>
+          <Typography sx={{ fontSize: 24, fontWeight: 900, letterSpacing: '-0.03em', lineHeight: 1, fontVariantNumeric: 'tabular-nums' }}>{shown}</Typography>
+        </Stack>
+        <Typography sx={{ fontSize: 12.5, fontWeight: 750, color, mt: 0.75 }} noWrap title={label}>{label}</Typography>
+      </Box>
+    </Tooltip>
   );
 }
 
@@ -137,7 +136,7 @@ export const ago = (v) => {
 export function Pill({ color, icon: Icon, children }) {
   const d = useDeck();
   return (
-    <Box component="span" sx={{ display: 'inline-flex', alignItems: 'center', gap: 0.45, height: 24, px: 1, borderRadius: 999, fontSize: d.fs(11.5), fontWeight: 700, whiteSpace: 'nowrap', color, bgcolor: alpha(color, d.dark ? 0.2 : 0.1) }}>
+    <Box component="span" sx={{ display: 'inline-flex', alignItems: 'center', gap: 0.45, height: 22, px: 0.9, borderRadius: 999, lineHeight: 1, fontSize: d.fs(11.5), fontWeight: 750, whiteSpace: 'nowrap', color, bgcolor: alpha(color, d.dark ? 0.2 : 0.1) }}>
       {Icon && <Icon sx={{ fontSize: 14 }} />}{children}
     </Box>
   );
@@ -151,17 +150,16 @@ export function PillTabs({ tabs, value, onChange }) {
       {tabs.map((tab) => {
         const active = value === tab.key;
         return (
-          <ButtonBase key={tab.key} onClick={() => onChange(tab.key)} sx={{
-            ...d.focus, flexShrink: 0, height: 36, px: 1.5, gap: 0.75, borderRadius: 999, fontSize: d.fs(13), fontWeight: 700,
-            color: active ? '#fff' : 'text.secondary', bgcolor: active ? d.navy : 'transparent',
-            boxShadow: active ? `0 8px 18px -10px ${alpha(d.navy, 0.9)}` : 'none',
-            transition: 'background-color .2s ease, color .2s ease, box-shadow .2s ease',
-            '&:hover': { bgcolor: active ? d.navy : d.subtle },
+          <ButtonBase key={tab.key} onClick={() => onChange(tab.key)} aria-pressed={active} sx={{
+            ...d.focus, flexShrink: 0, height: 34, px: 1.3, gap: 0.6, borderRadius: '10px', fontSize: 12.5, fontWeight: 750,
+            border: '1px solid', borderColor: active ? 'primary.main' : 'divider',
+            color: active ? '#fff' : 'text.primary', bgcolor: active ? 'primary.main' : 'background.paper',
+            transition: 'background-color .15s ease, color .15s ease, border-color .15s ease',
+            '&:hover': { borderColor: 'primary.main' },
           }}>
             {tab.label}
             {tab.count != null && (
-              <Box component="span" sx={{ minWidth: 20, height: 20, px: 0.6, borderRadius: 999, display: 'grid', placeItems: 'center', fontSize: d.fs(11), fontWeight: 700,
-                color: active ? '#fff' : tab.hot ? 'warning.main' : 'inherit', bgcolor: active ? alpha('#fff', 0.22) : d.subtle }}>{tab.count}</Box>
+              <Box component="span" sx={{ fontSize: 12, fontWeight: 800, opacity: active ? 0.85 : 1, color: active ? '#fff' : tab.hot && tab.count ? 'warning.main' : 'text.secondary' }}>{tab.count}</Box>
             )}
           </ButtonBase>
         );
@@ -170,27 +168,30 @@ export function PillTabs({ tabs, value, onChange }) {
   );
 }
 
-/** A record row as a card: coloured strip, meta line, title, body, pills, actions on the right. */
-export function RecordCard({ accent, meta, title, body, pills, actions, index = 0, dim = false, onClick }) {
+/** A record row: a thin colour edge, an optional picture on the left, meta line, title, body, pills, actions on the right. */
+export function RecordCard({ accent, lead, meta, title, body, pills, actions, index = 0, dim = false, onClick }) {
   const d = useDeck();
   const color = accent || d.navy;
   return (
     <Box onClick={onClick} sx={{
-      position: 'relative', overflow: 'hidden', borderRadius: '18px', border: `1px solid ${d.border}`, bgcolor: 'background.paper',
-      pl: 2.5, pr: { xs: 1.5, sm: 2 }, py: 1.5, cursor: onClick ? 'pointer' : 'default', opacity: dim ? 0.78 : 1,
-      animation: 'deckFade .4s ease both', animationDelay: `${Math.min(index, 10) * 45}ms`,
-      transition: 'transform .18s ease, box-shadow .18s ease, border-color .18s ease, opacity .18s ease',
-      '&::before': { content: '""', position: 'absolute', left: 0, top: 0, bottom: 0, width: 5, background: `linear-gradient(180deg, ${color}, ${alpha(color, 0.5)})` },
-      '&:hover': { opacity: 1, transform: 'translateY(-2px)', borderColor: alpha(color, 0.4), boxShadow: d.t.fleetops?.shadow?.medium },
+      position: 'relative', overflow: 'hidden', borderRadius: '14px', border: `1px solid ${d.border}`, bgcolor: 'background.paper',
+      pl: 1.75, pr: { xs: 1.25, sm: 1.5 }, py: 1.1, cursor: onClick ? 'pointer' : 'default', opacity: dim ? 0.8 : 1,
+      animation: 'deckFade .4s ease both', animationDelay: `${Math.min(index, 10) * 35}ms`,
+      transition: 'box-shadow .15s ease, border-color .15s ease, opacity .15s ease',
+      '&::before': { content: '""', position: 'absolute', left: 0, top: 10, bottom: 10, width: 3, borderRadius: '0 3px 3px 0', bgcolor: color },
+      '&:hover': { opacity: 1, borderColor: alpha(color, 0.45), boxShadow: `0 12px 24px -20px ${color}` },
     }}>
-      <Stack direction={{ xs: 'column', md: 'row' }} spacing={{ xs: 1.25, md: 2 }} alignItems={{ md: 'center' }}>
-        <Box sx={{ flex: 1, minWidth: 0 }}>
-          {meta && <Stack direction="row" spacing={0.8} alignItems="center" flexWrap="wrap" useFlexGap>{meta}</Stack>}
-          {title && <Typography sx={{ mt: meta ? 0.6 : 0, fontSize: d.fs(15), fontWeight: 700, letterSpacing: '-0.015em', lineHeight: 1.3, wordBreak: 'break-word' }}>{title}</Typography>}
-          {body && <Typography sx={{ mt: 0.35, fontSize: d.fs(12.5), color: 'text.secondary', lineHeight: 1.45, wordBreak: 'break-word' }}>{body}</Typography>}
-          {pills && <Stack direction="row" spacing={0.6} flexWrap="wrap" useFlexGap sx={{ mt: 0.9 }}>{pills}</Stack>}
-        </Box>
-        {actions && <Stack direction="row" spacing={0.8} alignItems="center" flexWrap="wrap" useFlexGap sx={{ flexShrink: 0, rowGap: 0.8 }} onClick={(e) => e.stopPropagation()}>{actions}</Stack>}
+      <Stack direction={{ xs: 'column', md: 'row' }} spacing={{ xs: 1, md: 1.5 }} alignItems={{ md: 'center' }}>
+        <Stack direction="row" spacing={1.25} alignItems="center" sx={{ flex: 1, minWidth: 0 }}>
+          {lead && <Box sx={{ flexShrink: 0 }}>{lead}</Box>}
+          <Box sx={{ flex: 1, minWidth: 0 }}>
+            {meta && <Stack direction="row" spacing={0.7} alignItems="center" flexWrap="wrap" useFlexGap>{meta}</Stack>}
+            {title && <Typography sx={{ mt: meta ? 0.4 : 0, fontSize: 14, fontWeight: 800, letterSpacing: '-0.01em', lineHeight: 1.3, wordBreak: 'break-word' }}>{title}</Typography>}
+            {body && <Typography sx={{ mt: 0.25, fontSize: 12.5, color: 'text.secondary', lineHeight: 1.45, wordBreak: 'break-word', display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', overflow: 'hidden' }}>{body}</Typography>}
+            {pills && <Stack direction="row" spacing={0.5} flexWrap="wrap" useFlexGap sx={{ mt: 0.7 }}>{pills}</Stack>}
+          </Box>
+        </Stack>
+        {actions && <Stack direction="row" spacing={0.7} alignItems="center" flexWrap="wrap" useFlexGap sx={{ flexShrink: 0, rowGap: 0.7 }} onClick={(e) => e.stopPropagation()}>{actions}</Stack>}
       </Stack>
     </Box>
   );
@@ -209,7 +210,37 @@ export function EmptyQueue({ icon: Icon, title, text }) {
   );
 }
 
-export const pillBtnSx = { borderRadius: 999, textTransform: 'none', fontWeight: 700, height: 32, px: 1.5 };
+export const pillBtnSx = { borderRadius: '10px', textTransform: 'none', fontWeight: 750, height: 34, px: 1.5 };
+
+/** The round score badge: the number inside a ring filled to it. */
+export function ScoreRing({ score, size = 44 }) {
+  const c = score == null ? '#94a3b8' : score >= 80 ? '#16a34a' : score >= 60 ? '#f59e0b' : '#dc2626';
+  return (
+    <Tooltip title={score == null ? 'No safety score yet' : `Safety score ${score} / 100`}>
+      <Box sx={{ position: 'relative', width: size, height: size, flexShrink: 0, borderRadius: '50%', background: `conic-gradient(${c} ${(score || 0) * 3.6}deg, ${alpha(c, 0.15)} 0deg)` }}>
+        <Box sx={{ position: 'absolute', inset: 4, borderRadius: '50%', bgcolor: 'background.paper', display: 'grid', placeItems: 'center' }}>
+          <Typography sx={{ fontSize: score == null ? 10 : 13, fontWeight: 900, color: c, fontVariantNumeric: 'tabular-nums' }}>{score == null ? 'N/A' : score}</Typography>
+        </Box>
+      </Box>
+    </Tooltip>
+  );
+}
+
+/** A round picture for the left of a row. */
+export function LeadPicture({ src, ring, size = 40, contain = false }) {
+  return (
+    <Box component="img" src={src} alt="" aria-hidden sx={{
+      width: size, height: size, borderRadius: contain ? '12px' : '50%', objectFit: contain ? 'contain' : 'cover', flexShrink: 0,
+      bgcolor: contain ? alpha(ring || '#4f46e5', 0.06) : undefined, p: contain ? 0.5 : 0,
+      boxShadow: ring && !contain ? `0 0 0 2px #fff, 0 0 0 3.5px ${alpha(ring, 0.55)}` : 'none',
+    }} />
+  );
+}
+
+/** A round icon for the left of a row, in its colour. */
+export function LeadIcon({ icon: Icon, color, size = 40 }) {
+  return <Box sx={{ width: size, height: size, borderRadius: '12px', flexShrink: 0, display: 'grid', placeItems: 'center', color, bgcolor: alpha(color, 0.12) }}><Icon sx={{ fontSize: 21 }} /></Box>;
+}
 
 /** Small filled trend line. Renders nothing unless there are at least two
  *  real points — we never draw a flat line to imply data we do not have. */

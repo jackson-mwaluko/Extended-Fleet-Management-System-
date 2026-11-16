@@ -15,6 +15,33 @@ const DEFAULTS = {
 
 export const EMERGENCY_LIMIT_KEY = 'treasury.emergencyApprovalLimit';
 const APP_BRAND_PRIMARY_KEY = 'app.brandPrimary';
+
+/*
+ * How often the truck on each dashboard card changes to another truck, in
+ * seconds, set by the Super Admin per card. 0 = it does not change by itself
+ * (people still use "Another →"). Stored as one JSON setting for the install.
+ */
+const DASHBOARD_ROTATION_KEY = 'dashboard.rotationSeconds';
+export const ROTATION_CARDS = ['fleet', 'compliance', 'sheq', 'cargo'];
+export const DEFAULT_ROTATION_SECONDS = 5;
+
+/** Clean a seconds value: 0 (off) or 3–300; anything else is refused. */
+export function rotationSeconds(value) {
+  const n = Number(value);
+  if (!Number.isFinite(n) || !Number.isInteger(n)) return null;
+  if (n === 0) return 0;
+  return n >= 3 && n <= 300 ? n : null;
+}
+
+export async function getDashboardRotation() {
+  const row = await prisma.setting.findUnique({ where: { key: DASHBOARD_ROTATION_KEY }, select: { value: true } }).catch(() => null);
+  let stored = {};
+  try { stored = row?.value ? JSON.parse(row.value) : {}; } catch { stored = {}; }
+  return Object.fromEntries(ROTATION_CARDS.map((card) => {
+    const seconds = rotationSeconds(stored[card]);
+    return [card, seconds == null ? DEFAULT_ROTATION_SECONDS : seconds];
+  }));
+}
 const APP_BRAND_SECONDARY_KEY = 'app.brandSecondary';
 const HEX_COLOR = /^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/;
 
@@ -90,8 +117,30 @@ export const listSettings = asyncHandler(async (req, res) => {
       moduleScope: company ? { type: 'COMPANY', company } : { type: 'GLOBAL', company: null },
       appBrand,
       integrations,
+      dashboardRotation: await getDashboardRotation(),
     },
   });
+});
+
+// GET /api/settings/dashboard-rotation — any signed-in user: every dashboard needs it.
+export const dashboardRotation = asyncHandler(async (_req, res) => {
+  res.json({ success: true, data: await getDashboardRotation() });
+});
+
+// PATCH /api/settings/dashboard-rotation — super admin only. { fleet, compliance, sheq, cargo } in seconds.
+export const updateDashboardRotation = asyncHandler(async (req, res) => {
+  const current = await getDashboardRotation();
+  const next = { ...current };
+  for (const card of ROTATION_CARDS) {
+    if (req.body?.[card] === undefined) continue;
+    const seconds = rotationSeconds(req.body[card]);
+    if (seconds == null) throw ApiError.badRequest(`${card}: use 0 (don't change by itself) or 3 to 300 seconds`);
+    next[card] = seconds;
+  }
+  const value = JSON.stringify(next);
+  await prisma.setting.upsert({ where: { key: DASHBOARD_ROTATION_KEY }, update: { value }, create: { key: DASHBOARD_ROTATION_KEY, value } });
+  await logActivity({ userId: req.user.id, action: 'UPDATE', entity: 'Setting', entityId: DASHBOARD_ROTATION_KEY, metadata: next });
+  res.json({ success: true, data: next });
 });
 
 // PATCH /api/settings/integrations — super admin only.

@@ -15,9 +15,12 @@ import BuildRoundedIcon from '@mui/icons-material/BuildRounded';
 import { api } from '../../api/client.js';
 import { useAuth } from '../../context/AuthContext.jsx';
 import { useToast } from '../../context/ToastContext.jsx';
-import { Deck, Glass, Hero, StatusPill, useDeck } from '../../components/dashboard/commandUi.jsx';
+import { Glass, StatusPill, useDeck } from '../../components/dashboard/commandUi.jsx';
+import { SheqShell } from './_ui.jsx';
+import { TRACTOR_PICTURE } from '../../components/dashboard/TruckPicture.jsx';
+import BuildCircleOutlinedIcon from '@mui/icons-material/BuildCircleOutlined';
 import { pretty } from '../fleet/_shared.js';
-import { EmptyQueue, Kpi, Pill, PillTabs, RecordCard, pillBtnSx } from './sheqDeck.jsx';
+import { EmptyQueue, Kpi, LeadPicture, Pill, PillTabs, RecordCard, pillBtnSx } from './sheqDeck.jsx';
 
 const DECIDERS = ['SUPER_ADMIN', 'SHEQ_MANAGER', 'SHEQ_OFFICER', 'GENERAL_MANAGER', 'GCEO'];
 const AWAITING = ['COMPLETED', 'TESTING'];
@@ -74,15 +77,14 @@ export default function SheqWorkshopReleases() {
   const sending = dialog?.decision === 'SEND_BACK';
 
   return (
-    <Deck label="Workshop releases">
-      <Hero
-        compact kicker="SHEQ" title="Workshop releases"
-        lede={waiting.length
+    <SheqShell
+        icon={BuildCircleOutlinedIcon} title="Workshop Releases"
+        subtitle={waiting.length
           ? `${waiting.length} repaired truck${waiting.length === 1 ? '' : 's'} waiting for your test. Release to Fleet, or send back to Workshop on the same job card.`
           : 'Trucks appear here when Workshop finishes a repair. SHEQ tests them before they go back to Fleet.'}
         status={!loading && <StatusPill label={waiting.length ? `${waiting.length} waiting` : 'All clear'} tone={waiting.length ? 'warning' : 'success'} pulse={waiting.length > 0} />}
         refreshing={loading} onRefresh={load} refreshLabel="Refresh workshop releases"
-      />
+    >
 
       <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr 1fr', md: 'repeat(4, minmax(0, 1fr))' }, gap: 1.5, mb: 2 }}>
         {loading && !data ? [0, 1, 2, 3].map((i) => <Skeleton key={i} variant="rounded" height={118} sx={{ borderRadius: '22px' }} />) : (
@@ -115,9 +117,10 @@ export default function SheqWorkshopReleases() {
                   index={i}
                   accent={accent}
                   dim={!awaiting}
+                  lead={<LeadPicture src={TRACTOR_PICTURE} contain size={48} />}
                   meta={(
                     <>
-                      <Pill color={d.navy} icon={LocalShippingRoundedIcon}>{job.vehicle?.registrationNumber || 'Truck'}</Pill>
+                      <Typography sx={{ fontSize: 13.5, fontWeight: 850 }}>{job.vehicle?.registrationNumber || 'Truck'}</Typography>
                       <Typography sx={{ fontSize: d.fs(12.5), fontWeight: 800, color: 'text.secondary' }}>{job.jobNumber}</Typography>
                       {job.safetyCritical && <Pill color={d.tone('error')} icon={HealthAndSafetyRoundedIcon}>Safety-critical</Pill>}
                       {!!job.reworkCount && <Pill color={d.tone('warning')} icon={ReplayRoundedIcon}>Rework {job.reworkCount}</Pill>}
@@ -188,6 +191,6 @@ export default function SheqWorkshopReleases() {
           </DialogActions>
         </>)}
       </Dialog>
-    </Deck>
+    </SheqShell>
   );
 }

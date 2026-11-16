@@ -16,7 +16,7 @@ const apiData = vi.hoisted(() => ({
 }));
 
 vi.mock('../api/useApiData.js', () => ({ useApiData: () => apiData }));
-vi.mock('../api/client.js', () => ({ api: { get: vi.fn(() => new Promise(() => {})) }, setActingCompany: vi.fn() }));
+vi.mock('../api/client.js', () => ({ api: { get: vi.fn(() => new Promise(() => {})) }, setActingCompany: vi.fn(), getActingCompany: vi.fn(() => 'ALL') }));
 vi.mock('../utils/prefetchRoute.js', () => ({ prefetchRoute: vi.fn(), MORNING_BRIEF_PARAMS: { touch: 0 } }));
 vi.mock('../components/dashboard/RolePanels.jsx', () => ({ default: () => <div>Personal desk</div> }));
 vi.mock('../utils/navigationExperience.js', () => ({

@@ -5,7 +5,8 @@ import { logActivity } from '../../utils/activity.js';
 import { notify } from '../../services/notification.service.js';
 import { fleetPermissionScopeWhere } from '../../utils/fleetAccess.js';
 import { activeTemporaryAssignmentsForCoordinator, canCoordinatorOperateVehicle } from '../../services/fleet/responsibility.service.js';
-import { resolveChecklist } from '../../services/fleet/checklistTemplate.service.js';
+import { resolveChecklist, isReading } from '../../services/fleet/checklistTemplate.service.js';
+import { readValue, startOdometer, postTripLogbook } from '../../services/fleet/postTripLogbook.service.js';
 
 /*
  * What counts as a complete checklist is no longer written here. SHEQ owns the
@@ -69,6 +70,25 @@ export async function recordInspection(inspection, body, req, { onBehalf = false
   if (!trip || !vehicle) throw ApiError.badRequest('Trip or truck linked to this inspection is no longer available');
 
   const normalized = items.map((raw, index) => {
+    const readingCode = String(raw.itemCode || `ITEM_${index + 1}`).trim().toUpperCase();
+    const asked = expected.get(readingCode);
+    // A reading (odometer, fuel, oil…) is a number, not a 1-5 rating.
+    if (asked && isReading(asked)) {
+      let value;
+      try { value = readValue(raw.value, asked.answerType, asked.label); } catch (e) { throw ApiError.badRequest(e.message); }
+      return {
+        section: String(raw.section || asked.section || 'Readings').slice(0, 80),
+        itemCode: readingCode.slice(0, 80),
+        label: String(asked.label).slice(0, 160),
+        answerType: asked.answerType,
+        value,
+        rating: null,
+        works: null,
+        notes: raw.notes ? String(raw.notes).slice(0, 1000) : null,
+        maintenanceRequired: false,
+        critical: false,
+      };
+    }
     const rating = Number(raw.rating);
     if (!Number.isInteger(rating) || rating < 1 || rating > 5) throw ApiError.badRequest(`Checklist row ${index + 1}: rating must be between 1 and 5`);
     const itemCode = String(raw.itemCode || `ITEM_${index + 1}`).trim().toUpperCase();
@@ -86,6 +106,8 @@ export async function recordInspection(inspection, body, req, { onBehalf = false
       section: String(raw.section || 'GENERAL').slice(0, 80),
       itemCode: itemCode.slice(0, 80),
       label: String(raw.label || raw.itemCode || `Item ${index + 1}`).slice(0, 160),
+      answerType: 'RATING',
+      value: null,
       rating,
       works,
       notes: raw.notes ? String(raw.notes).slice(0, 1000) : null,
@@ -101,7 +123,9 @@ export async function recordInspection(inspection, body, req, { onBehalf = false
    * checklist is incomplete" is not.
    */
   const submittedCodes = new Set(normalized.map((item) => item.itemCode));
-  const missing = checklist.items.filter((item) => !submittedCodes.has(item.code));
+  // Readings are left out: a phone on an older app does not know about them,
+  // and a checklist must not be refused for that. The forms ask for them.
+  const missing = checklist.items.filter((item) => !isReading(item) && !submittedCodes.has(item.code));
   if (missing.length) {
     throw ApiError.badRequest(missing.length === checklist.items.length
       ? 'Complete every truck condition checklist item before submitting'
@@ -110,13 +134,44 @@ export async function recordInspection(inspection, body, req, { onBehalf = false
 
   const failures = normalized.filter((x) => x.maintenanceRequired);
   const critical = failures.some((x) => x.critical);
-  const overallRating = Math.round(normalized.reduce((sum, x) => sum + x.rating, 0) / normalized.length);
+  const rated = normalized.filter((x) => x.answerType === 'RATING');
+  const overallRating = rated.length ? Math.round(rated.reduce((sum, x) => sum + x.rating, 0) / rated.length) : null;
+
+  // The trip's logbook entries, from the readings and findings above.
+  const [closeout, lastLog, firstUpdate] = await Promise.all([
+    prisma.tripCompliance.findUnique({ where: { tripId: trip.id }, select: { id: true, startOdometer: true } }).catch(() => null),
+    prisma.vehicleLogbookEntry.findFirst({
+      where: { vehicleId: vehicle.id, endOdometer: { not: null }, NOT: { tripId: trip.id } },
+      orderBy: { entryDate: 'desc' }, select: { endOdometer: true },
+    }).catch(() => null),
+    prisma.tripDailyUpdate.findFirst({ where: { tripId: trip.id, odometer: { not: null } }, orderBy: { updateDate: 'asc' }, select: { odometer: true } }).catch(() => null),
+  ]);
+  const start = startOdometer({ closeoutStart: closeout?.startOdometer, lastLogbook: lastLog?.endOdometer, firstDailyUpdate: firstUpdate?.odometer });
+  const endReading = normalized.find((x) => x.answerType === 'ODOMETER' && x.value != null)?.value;
+  if (endReading != null && start != null && endReading < start) {
+    throw ApiError.badRequest(`Odometer ${endReading.toLocaleString()} km is below where this truck's last reading left it (${start.toLocaleString()} km). Check the number on the clock.`);
+  }
+  const logbook = postTripLogbook({ items: normalized, inspection, start, submittedBy: req.user.id });
   await prisma.$transaction(async (tx) => {
     const claimed = await tx.postTripInspection.updateMany({ where: { id: inspection.id, status: 'PENDING' }, data: { status: 'SUBMITTED', overallRating, notes: body?.notes ? String(body.notes).slice(0, 2000) : null, submittedById: req.user.id, submittedAt: new Date() } });
     if (claimed.count !== 1) throw ApiError.conflict('This post-trip checklist has already been submitted');
     await tx.postTripInspectionItem.deleteMany({ where: { inspectionId: inspection.id } });
     await tx.postTripInspectionItem.createMany({ data: normalized.map((x) => ({ ...x, inspectionId: inspection.id })) });
-    await tx.vehicle.update({ where: { id: inspection.vehicleId }, data: { status: 'INSPECTION_PENDING' } });
+    const odo = logbook.odometer.end;
+    await tx.vehicle.update({
+      where: { id: inspection.vehicleId },
+      data: { status: 'INSPECTION_PENDING', ...(odo != null && (vehicle.currentOdometer == null || odo > Number(vehicle.currentOdometer)) ? { currentOdometer: odo } : {}) },
+    });
+    // Written once per checklist: a resubmission after a reopen replaces them.
+    await tx.vehicleLogbookEntry.deleteMany({ where: { postTripInspectionId: inspection.id } });
+    if (logbook.entries.length) await tx.vehicleLogbookEntry.createMany({ data: logbook.entries });
+    // The close-out's odometer and distance, which nothing filled before.
+    if (closeout && odo != null) {
+      await tx.tripCompliance.update({
+        where: { id: closeout.id },
+        data: { endOdometer: odo, ...(closeout.startOdometer == null && logbook.odometer.start != null ? { startOdometer: logbook.odometer.start } : {}), ...(logbook.odometer.distance != null ? { distanceKm: logbook.odometer.distance } : {}) },
+      });
+    }
   });
 
   const sheqUsers = await prisma.user.findMany({
@@ -135,10 +190,10 @@ export async function recordInspection(inspection, body, req, { onBehalf = false
     action: onBehalf ? 'SUBMIT_POST_TRIP_INSPECTION_ON_BEHALF' : 'SUBMIT_POST_TRIP_INSPECTION',
     entity: 'PostTripInspection',
     entityId: inspection.id,
-    metadata: { tripId: trip.id, vehicleId: vehicle.id, overallRating, maintenanceFindings: failures.length, critical, routedToSheq: true, onBehalf },
+    metadata: { tripId: trip.id, vehicleId: vehicle.id, overallRating, maintenanceFindings: failures.length, critical, routedToSheq: true, onBehalf, logbookEntries: logbook.entries.length, odometer: logbook.odometer },
     ipAddress: req.ip,
   });
-  return { inspectionId: inspection.id, overallRating, maintenanceRequired: failures.length > 0, critical, findings: failures, vehicleStatus: 'INSPECTION_PENDING', awaitingSheqReview: true };
+  return { inspectionId: inspection.id, overallRating, maintenanceRequired: failures.length > 0, critical, findings: failures, vehicleStatus: 'INSPECTION_PENDING', awaitingSheqReview: true, logbook: { entries: logbook.entries.length, ...logbook.odometer } };
 }
 
 export const pending = asyncHandler(async (req, res) => {

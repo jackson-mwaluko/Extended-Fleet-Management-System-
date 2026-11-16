@@ -56,7 +56,7 @@ describe('Transport Desk truck rows', () => {
   it('starts a journey through the in-page dialog, not a browser prompt', async () => {
     const prompt = vi.spyOn(window, 'prompt');
     renderPage();
-    fireEvent.click(await screen.findByRole('button', { name: 'Start journey' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Start Journey' }));
     const dialog = await screen.findByRole('dialog');
     expect(within(dialog).getByLabelText('Loaded tonnes')).toHaveValue(32);
     fireEvent.click(within(dialog).getByRole('button', { name: 'Start journey' }));

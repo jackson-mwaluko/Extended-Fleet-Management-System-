@@ -15,6 +15,7 @@ import { getComplianceReviewEnabled } from '../../services/fleet/capacity.servic
 import { env } from '../../config/env.js';
 import { sendEmail } from '../../services/email.service.js';
 import logger from '../../config/logger.js';
+import { linkReportToComponents } from '../../services/fleet/truckComponents.service.js';
 
 
 const REPORT_MANAGER_ROLES = new Set([
@@ -365,6 +366,16 @@ export const createReport = asyncHandler(async (req, res) => {
   // Accident, breakdown and serious cases put the truck (and crew) on a dispatch hold.
   await syncDispatchHold(report.id, req.user.id);
 
+  // A defect reported against a part of the 3D truck is pinned to that part.
+  // Best-effort and outside the transaction: the report is the record that
+  // matters, and it must never fail because the part link could not be saved.
+  // Several parts may be named (`components`); `component` is the older single form.
+  const named = [...(Array.isArray(b.components) ? b.components : []), ...(b.component ? [b.component] : [])];
+  if (named.length) {
+    await linkReportToComponents({ report, components: named, userId: req.user.id })
+      .catch((err) => logger.warn({ err, reportId: report.id }, 'Could not pin report to its truck components'));
+  }
+
   // One authoritative Workshop queue: any report routed or linked to Workshop
   // receives an idempotent pending bridge record. Fleet/Workshop can later add
   // a job card without creating a duplicate issue.
@@ -445,13 +456,19 @@ export const getReport = asyncHandler(async (req, res) => {
     where: { sourceReportId: report.id }, orderBy: { createdAt: 'desc' },
     select: { id: true, jobNumber: true, status: true, reworkCount: true, sentToSheqAt: true, releasedAt: true, sheqReturnReason: true, defect: true, description: true, diagnosis: true, safetyCritical: true },
   }).catch(() => []);
+  // The part of the truck this defect was reported against, when it was.
+  // The parts of the truck this defect was reported against; `component` stays the first, for older screens.
+  const components = await prisma.vehicleComponentReport.findMany({
+    where: { reportId: report.id }, orderBy: { createdAt: 'asc' }, select: { componentCode: true, componentName: true, section: true, trailerId: true },
+  }).catch(() => []);
+  const component = components[0] || null;
   const safeReport = crossDepartment && !canManage ? {
     ...enriched,
     thirdPartyDetails: null, witnessDetails: null, medicalTreatment: null,
     lostDays: null, fatalityCount: null, regulatorReference: null,
     fleetContext: enriched.fleetContext ? { ...enriched.fleetContext, driver: enriched.fleetContext.driver ? { ...enriched.fleetContext.driver, phone: null } : null } : null,
   } : enriched;
-  res.json({ success: true, data: { ...safeReport, ...workflowView, canManage, complianceReviewEnabled, workshopJobs } });
+  res.json({ success: true, data: { ...safeReport, ...workflowView, canManage, complianceReviewEnabled, workshopJobs, component, components } });
 });
 
 // PATCH /sheq/reports/:id/assign

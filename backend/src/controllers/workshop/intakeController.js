@@ -1,4 +1,5 @@
 import multer from 'multer';
+import { coordinatorVehicleScope as sharedCoordinatorScope } from '../../services/workshop/coordinatorScope.js';
 import ExcelJS from 'exceljs';
 import prisma from '../../config/prisma.js';
 import asyncHandler from '../../utils/asyncHandler.js';
@@ -22,16 +23,7 @@ const impactForSeverity = (severity, safetyCritical) => safetyCritical || severi
 // A Transport Coordinator may only raise job cards for trucks currently under
 // their operational responsibility (permanent assignment or an accepted
 // incoming handover) — never the whole company's fleet.
-async function coordinatorVehicleScope(req) {
-  if (req.user.role !== 'TRANSPORT_COORDINATOR') return null;
-  const employee = await coordinatorEmployeeForUser(req.user.id);
-  if (!employee) throw ApiError.forbidden('Your employee profile is not linked to this Transport Coordinator login');
-  const [incoming, outgoing] = await Promise.all([
-    activeTemporaryAssignmentsForCoordinator({ companyId: employee.companyId, coordinatorId: employee.id }),
-    activeOutgoingAssignmentsForCoordinator({ companyId: employee.companyId, coordinatorId: employee.id }),
-  ]);
-  return { employee, incoming, outgoing };
-}
+const coordinatorVehicleScope = (req) => sharedCoordinatorScope(req.user);
 
 export const listVehicles = asyncHandler(async (req, res) => {
   const tc = await coordinatorVehicleScope(req);

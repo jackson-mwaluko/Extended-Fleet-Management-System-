@@ -177,7 +177,9 @@ function ProgressStatus({ progress }) {
 export default function FleetBulkImport({
   title, description, icon: Icon = CloudUploadIcon, color = 'primary',
   templateUrl, previewUrl, importUrl, columns = [], statusMeta = DEFAULT_STATUS_META,
-  helpLines = [], variant = 'button', buttonLabel = 'Bulk import', buttonVariant = 'outlined', onDone,
+  helpLines = [], variant = 'button', buttonLabel = 'Bulk import', buttonVariant = 'outlined', buttonSx, onDone,
+  // Opened from elsewhere (a menu): bump openRequest to open; hideTrigger drops the button.
+  openRequest = 0, hideTrigger = false,
 }) {
   const { toast } = useToast();
   const fileRef = useRef(null);
@@ -273,6 +275,8 @@ export default function FleetBulkImport({
   };
 
   const openDialog = () => { setResult(null); setStep('upload'); setFile(null); setPreview([]); setParseErrors([]); setSummary(null); setIncluded({}); setConfirmOpen(false); setOpen(true); };
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  useEffect(() => { if (openRequest) openDialog(); }, [openRequest]);
   const closeDialog = () => { setOpen(false); setStep('upload'); setFile(null); setPreview([]); setParseErrors([]); setSummary(null); setIncluded({}); setConfirmOpen(false); };
 
   const trigger = variant === 'card'
@@ -306,7 +310,7 @@ export default function FleetBulkImport({
       </Card>
     )
     : (
-      <Button variant={buttonVariant} color={color} startIcon={<UploadFileIcon />} onClick={openDialog}>{buttonLabel}</Button>
+      <Button variant={buttonVariant} color={color} startIcon={<UploadFileIcon />} onClick={openDialog} sx={buttonSx}>{buttonLabel}</Button>
     );
 
   const visibleRows = filterBulkImportRows(preview, rowFilter, included);
@@ -322,7 +326,7 @@ export default function FleetBulkImport({
 
   return (
     <>
-      {trigger}
+      {!hideTrigger && trigger}
 
       <Dialog open={open} onClose={() => !busy && closeDialog()} maxWidth={step === 'preview' ? 'md' : 'sm'} fullWidth PaperProps={{ sx: { borderRadius: 3, border: '1px solid', borderColor: (t) => alpha(t.palette.grey[500], t.palette.mode === 'light' ? 0.2 : 0.32) } }}>
         <DialogTitle sx={{ fontWeight: 800, bgcolor: (t) => alpha(t.palette.grey[500], t.palette.mode === 'light' ? 0.06 : 0.12), borderBottom: '1px solid', borderColor: (t) => alpha(t.palette.grey[500], 0.18) }}>{title}</DialogTitle>

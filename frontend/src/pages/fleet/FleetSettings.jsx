@@ -12,6 +12,36 @@ import { useAuth } from '../../context/AuthContext.jsx';
 import { useToast } from '../../context/ToastContext.jsx';
 import { pageSx } from './_ui.jsx';
 import { SettingsSection, settingsPageSx, settingsPanelGrey } from '../settings/_ui.jsx';
+import { alpha } from '@mui/material/styles';
+import ArrowForwardIcon from '@mui/icons-material/ArrowForwardRounded';
+
+/** A setting that is a switch: what it does, then the switch and whether it is on. */
+function ToggleRow({ title, children, checked, disabled, onChange, label }) {
+  return (
+    <Stack direction="row" spacing={2} alignItems="flex-start" justifyContent="space-between">
+      <Box sx={{ minWidth: 0 }}>
+        <Typography sx={{ fontWeight: 800, fontSize: 14 }}>{title}</Typography>
+        <Typography sx={{ fontSize: 12.5, color: 'text.secondary', mt: 0.4, lineHeight: 1.5 }}>{children}</Typography>
+      </Box>
+      <Stack alignItems="center" spacing={0.25} sx={{ flexShrink: 0 }}>
+        <Switch checked={checked} disabled={disabled} onChange={(e) => onChange(e.target.checked)} inputProps={{ 'aria-label': label || title }} />
+        <Typography sx={{ fontSize: 11, fontWeight: 800, color: checked ? 'success.main' : 'text.disabled' }}>{checked ? 'On' : 'Off'}</Typography>
+      </Stack>
+    </Stack>
+  );
+}
+
+/** One step of how a limit is decided: global, then company, then the TC's own. */
+function LimitStep({ label, trucks, handovers, active, hint }) {
+  return (
+    <Box sx={{ flex: 1, minWidth: 140, p: 1.25, borderRadius: '14px', border: '1.5px solid', borderColor: active ? 'primary.main' : 'divider', bgcolor: (t) => (active ? alpha(t.palette.primary.main, 0.06) : 'background.paper') }}>
+      <Typography sx={{ fontSize: 11.5, fontWeight: 800, color: active ? 'primary.main' : 'text.secondary', textTransform: 'uppercase', letterSpacing: '.05em' }}>{label}</Typography>
+      <Typography sx={{ fontSize: 18, fontWeight: 900, mt: 0.25, fontVariantNumeric: 'tabular-nums' }}>{trucks ?? '—'} <Box component="span" sx={{ fontSize: 12, fontWeight: 650, color: 'text.secondary' }}>trucks</Box></Typography>
+      <Typography sx={{ fontSize: 12.5, fontWeight: 700, color: 'text.secondary' }}>{handovers ?? '—'} handover trucks</Typography>
+      {hint && <Typography sx={{ fontSize: 11, color: 'text.disabled', mt: 0.4 }}>{hint}</Typography>}
+    </Box>
+  );
+}
 
 const sourceLabel = (value) => ({ COORDINATOR: 'Individual', COMPANY: 'Company', GLOBAL: 'Global' }[value] || 'Inherited');
 
@@ -159,10 +189,23 @@ export default function FleetSettings({ embedded = false } = {}) {
       )}
 
       {!isSuperAdmin && (
-        <Alert severity="info" sx={{ mb: 2, borderRadius: 2.5 }}>
+        <Alert severity="info" sx={{ mb: 2, borderRadius: '12px' }}>
           Capacity values are visible to Fleet management, but only the Super Administrator can change them.
         </Alert>
       )}
+
+      {/* How a coordinator's limit is decided: the most specific one set wins. */}
+      <Box sx={{ mb: 2.5, p: 1.75, borderRadius: '20px', border: '1px solid', borderColor: 'divider', bgcolor: 'background.paper' }}>
+        <Typography sx={{ fontWeight: 850, fontSize: 15 }}>How a coordinator's truck limit is decided</Typography>
+        <Typography sx={{ fontSize: 12.5, color: 'text.secondary', mb: 1.25 }}>The most specific limit set wins: a TC's own limit, else the company's, else the global default.</Typography>
+        <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1} alignItems="stretch">
+          <LimitStep label="Global default" trucks={global.maxTrucksPerCoordinator} handovers={global.maxHandoverTrucksPerCoordinator} hint="Every company" />
+          <Box sx={{ display: { xs: 'none', sm: 'grid' }, placeItems: 'center', color: 'text.disabled' }}><ArrowForwardIcon /></Box>
+          <LimitStep label={companies.find((c) => c.id === companyId)?.name || 'Company'} trucks={company.maxTrucksPerCoordinator || null} handovers={company.maxHandoverTrucksPerCoordinator || null} hint={company.maxTrucksPerCoordinator || company.maxHandoverTrucksPerCoordinator ? 'Overrides the global default' : 'Not set — uses the global default'} />
+          <Box sx={{ display: { xs: 'none', sm: 'grid' }, placeItems: 'center', color: 'text.disabled' }}><ArrowForwardIcon /></Box>
+          <LimitStep label="In force for this company" trucks={effective.trucks} handovers={effective.handovers} active hint="A TC with a personal limit uses that instead" />
+        </Stack>
+      </Box>
 
       <Grid container spacing={2.5}>
         <Grid item xs={12} lg={6}>
@@ -177,9 +220,11 @@ export default function FleetSettings({ embedded = false } = {}) {
                   onChange={(e) => setGlobal((v) => ({ ...v, maxHandoverTrucksPerCoordinator: e.target.value }))} disabled={!isSuperAdmin} />
               </Grid>
             </Grid>
-            <Button variant="contained" sx={{ mt: 2 }} onClick={saveGlobal} disabled={!isSuperAdmin || saving === 'global'}>
-              {saving === 'global' ? 'Saving…' : 'Save global defaults'}
-            </Button>
+            <Stack direction="row" justifyContent="flex-end" sx={{ mt: 2 }}>
+              <Button variant="contained" disableElevation onClick={saveGlobal} disabled={!isSuperAdmin || saving === 'global'}>
+                {saving === 'global' ? 'Saving…' : 'Save global defaults'}
+              </Button>
+            </Stack>
           </SettingsSection>
         </Grid>
 
@@ -189,34 +234,35 @@ export default function FleetSettings({ embedded = false } = {}) {
               <TextField select size="small" label="Company" value={companyId} onChange={(e) => setCompanyId(e.target.value)}>
                 {companies.map((c) => <MenuItem key={c.id} value={c.id}>{c.name}</MenuItem>)}
               </TextField>
+              <Box>
               <Grid container spacing={2}>
                 <Grid item xs={12} sm={6}>
-                  <TextField fullWidth size="small" type="number" label="Company truck max" value={company.maxTrucksPerCoordinator}
+                  <TextField fullWidth size="small" type="number" label="Company truck max" placeholder={`Global: ${global.maxTrucksPerCoordinator ?? '—'}`} InputLabelProps={{ shrink: true }} value={company.maxTrucksPerCoordinator}
                     onChange={(e) => setCompany((v) => ({ ...v, maxTrucksPerCoordinator: e.target.value }))}
                     helperText={`Effective: ${effective.trucks}`} disabled={!isSuperAdmin} />
                 </Grid>
                 <Grid item xs={12} sm={6}>
-                  <TextField fullWidth size="small" type="number" label="Company handover max" value={company.maxHandoverTrucksPerCoordinator}
+                  <TextField fullWidth size="small" type="number" label="Company handover max" placeholder={`Global: ${global.maxHandoverTrucksPerCoordinator ?? '—'}`} InputLabelProps={{ shrink: true }} value={company.maxHandoverTrucksPerCoordinator}
                     onChange={(e) => setCompany((v) => ({ ...v, maxHandoverTrucksPerCoordinator: e.target.value }))}
                     helperText={`Effective: ${effective.handovers}`} disabled={!isSuperAdmin} />
                 </Grid>
               </Grid>
-              <Button variant="contained" onClick={saveCompany} disabled={!isSuperAdmin || saving === 'company'}>
-                {saving === 'company' ? 'Saving…' : 'Save company limits'}
-              </Button>
+              </Box>
+              <Stack direction="row" justifyContent="flex-end">
+                <Button variant="contained" disableElevation onClick={saveCompany} disabled={!isSuperAdmin || saving === 'company'}>
+                  {saving === 'company' ? 'Saving…' : 'Save company limits'}
+                </Button>
+              </Stack>
             </Stack>
           </SettingsSection>
         </Grid>
 
         <Grid item xs={12} lg={6}>
           <SettingsSection title="Driver imports" subtitle={`For ${companies.find((c) => c.id === companyId)?.name || 'the selected company'} — applies to bulk import and manual driver entry.`} icon={PersonAddIcon} dense>
-            <FormControlLabel
-              control={<Switch checked={allowExternalDrivers} disabled={!companyId || saving === 'drivers'} onChange={(e) => saveDriverImportSetting(e.target.checked)} />}
-              label="Allow external drivers"
-            />
-            <Typography variant="caption" color="text.secondary" display="block" sx={{ mt: 0.5 }}>
-              When off, a driver (typed manually or in a Complete Set / bulk-driver spreadsheet) is only linked if they match an existing employee by name or phone — unmatched drivers are skipped with a note. Turn this on to also create a driver record for people who are not employees in this company.
-            </Typography>
+            <ToggleRow title="Allow external drivers" checked={allowExternalDrivers} disabled={!companyId || saving === 'drivers'} onChange={saveDriverImportSetting}>
+              Off: a driver typed in or imported is only added when they match an existing employee by name or phone; anyone else is skipped with a note.
+              On: a driver record is also created for people who are not employees of this company.
+            </ToggleRow>
           </SettingsSection>
         </Grid>
 
@@ -224,17 +270,14 @@ export default function FleetSettings({ embedded = false } = {}) {
           <Grid item xs={12} lg={6}>
             <SettingsSection
               title="Compliance insurance review"
-              subtitle="Whether SHEQ can route a workshop referral through Compliance for an insurance-vs-company cost decision before Workshop receives the job card."
+              subtitle="Insurance or company: who pays for a repair, decided before the job card."
               icon={GavelIcon}
               dense
             >
-              <FormControlLabel
-                control={<Switch checked={complianceReviewEnabled} disabled={savingCompliance} onChange={(e) => saveComplianceReviewEnabled(e.target.checked)} />}
-                label="Enable Compliance review stage"
-              />
-              <Typography variant="caption" color="text.secondary" display="block" sx={{ mt: 0.5 }}>
-                When on, SHEQ chooses per case whether a report needs a Compliance decision — turning this off does not remove the option retroactively from cases already awaiting Compliance.
-              </Typography>
+              <ToggleRow title="Compliance review stage" checked={complianceReviewEnabled} disabled={savingCompliance} onChange={saveComplianceReviewEnabled}>
+                On: for each case, SHEQ chooses whether Compliance decides if insurance or the company pays before Workshop gets the job card.
+                Turning it off leaves cases already waiting for Compliance as they are.
+              </ToggleRow>
             </SettingsSection>
           </Grid>
         )}
@@ -248,7 +291,7 @@ export default function FleetSettings({ embedded = false } = {}) {
             dense
           >
             {!coordinators.length ? (
-              <Alert severity="info" sx={{ borderRadius: 2.5 }}>No active Transport Coordinators for the selected company.</Alert>
+              <Alert severity="info" sx={{ borderRadius: '12px' }}>No active Transport Coordinators for the selected company.</Alert>
             ) : (
               <Stack spacing={2}>
                 <TextField
@@ -266,7 +309,7 @@ export default function FleetSettings({ embedded = false } = {}) {
                   ))}
                 </TextField>
                 {selectedCoordinator && selectedDraft && (
-                  <Box sx={{ p: 2, border: 1, borderColor: 'divider', borderRadius: 2.5, bgcolor: (t) => settingsPanelGrey(t) }}>
+                  <Box sx={{ p: 2, border: 1, borderColor: 'divider', borderRadius: '14px', bgcolor: (t) => settingsPanelGrey(t) }}>
                     <Stack direction={{ xs: 'column', sm: 'row' }} justifyContent="space-between" alignItems={{ xs: 'flex-start', sm: 'center' }} spacing={1} sx={{ mb: 2 }}>
                       <Box>
                         <Typography fontWeight={900}>{selectedCoordinator.name}</Typography>

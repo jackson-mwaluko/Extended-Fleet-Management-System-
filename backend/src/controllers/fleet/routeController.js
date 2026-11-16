@@ -9,6 +9,7 @@ import { resolveDriverProfileId } from '../../services/fleet/dailyUpdate.service
 import { parseRouteRestStops } from '../../services/fleet/routeRestStops.js';
 import { syncCargoRoutes } from '../../services/fleet/cargoRouteSync.service.js';
 import { CARGO_KIND } from '../../services/fleet/cargoMovement.service.js';
+import { routeBetween, routeEnds } from '../../services/fleet/routePlaces.service.js';
 
 const pointData = (p, companyId, userId, sequence) => ({
   companyId, sequence: Number(p.sequence ?? sequence), locationName: p.locationName,
@@ -60,8 +61,10 @@ export const createRoute = asyncHandler(async (req, res) => {
   if (!req.body.name) throw ApiError.badRequest('Route name is required');
   const points = Array.isArray(req.body.refuelPoints) ? req.body.refuelPoints.filter((p) => p.locationName) : [];
   const complianceOperation = req.body.complianceOperation || (req.body.isCrossBorder ? 'CROSS_BORDER' : 'LOCAL');
+  // The two ends become places (created if new), so shipments and rates find this route.
+  const ends = await routeEnds(companyId, { origin: req.body.origin || null, destination: req.body.destination || null }, { userId: req.user.id });
   const row = await prisma.route.create({ data: {
-    companyId, name: req.body.name, origin: req.body.origin || null, destination: req.body.destination || null,
+    companyId, name: req.body.name, ...ends,
     distanceKm: req.body.distanceKm ?? null, expectedHours: req.body.expectedHours ?? null,
     restStops: parseRouteRestStops(req.body.restStops ?? []),
     overstayDays: req.body.overstayDays ?? null, warningDays: req.body.warningDays ?? null,
@@ -82,6 +85,10 @@ export const updateRoute = asyncHandler(async (req, res) => {
   const data = {}; for (const key of allowed) if (key in req.body) data[key] = req.body[key];
   if ('restStops' in req.body) data.restStops = parseRouteRestStops(req.body.restStops);
   if ('complianceOperation' in data) data.isCrossBorder = ['CROSS_BORDER', 'TRANSIT'].includes(data.complianceOperation);
+  if ('origin' in data || 'destination' in data) {
+    const ends = await routeEnds(existing.companyId, { origin: 'origin' in data ? data.origin : undefined, destination: 'destination' in data ? data.destination : undefined }, { userId: req.user.id });
+    for (const [k, v] of Object.entries(ends)) if (v !== undefined) data[k] = v;
+  }
   const points = Array.isArray(req.body.refuelPoints) ? req.body.refuelPoints.filter((p) => p.locationName) : null;
   const row = await prisma.$transaction(async (tx) => {
     await tx.route.update({ where: { id: existing.id }, data });
@@ -221,11 +228,18 @@ export const listActiveOverstay = asyncHandler(async (req, res) => {
   const routeMap = new Map(routes.map((r) => [r.id, r]));
   const vehicleMap = new Map(vehicles.map((v) => [v.id, v]));
   const driverMap = new Map(drivers.map((d) => [d.id, d]));
+  // What the Transport Coordinators recorded about these trips on their overstay register.
+  const tcRecords = trips.length ? await prisma.fleetOverstayRecord.findMany({
+    where: { tripId: { in: trips.map((t) => t.id) }, status: 'OPEN' },
+    select: { id: true, tripId: true, category: true, reason: true, location: true, startedAt: true, expectedClearAt: true },
+    orderBy: { startedAt: 'desc' },
+  }).catch(() => []) : [];
 
   const rows = trips.map((t) => {
     const route = t.routeId ? routeMap.get(t.routeId) : null;
     const overstay = computeTripOverstay(t, route);
     return {
+      records: tcRecords.filter((r) => r.tripId === t.id),
       id: t.id, number: t.number, status: t.status,
       routeName: route?.name || [t.origin, t.destination].filter(Boolean).join(' → ') || 'Custom route',
       vehicle: t.vehicleId ? vehicleMap.get(t.vehicleId) || null : null,
@@ -315,4 +329,20 @@ export const overstayAnalytics = asyncHandler(async (req, res) => {
     overall: { trips: totalConsidered, onTime: totalOnTime, overstay: totalOverstay, onTimePct: pct(totalOnTime, totalConsidered) },
     mostDelayedRoutes, bestRoutes, riskDrivers,
   } });
+});
+
+/** GET /fleet/routes/between?loadingLocationId&destinationLocationId — the route a shipment between two places would take. */
+export const getRouteBetween = asyncHandler(async (req, res) => {
+  const companyId = req.query.companyId || req.actingCompanyId;
+  await guard(req, companyId);
+  const route = await routeBetween(companyId, {
+    loadingLocationId: req.query.loadingLocationId, destinationLocationId: req.query.destinationLocationId,
+    loadingPoint: req.query.loadingPoint, offloadingPoint: req.query.offloadingPoint,
+  });
+  if (!route) return res.json({ success: true, data: null });
+  const [refuelPoints, stageTargets] = await Promise.all([
+    prisma.routeRefuelPoint.count({ where: { routeId: route.id, isActive: true } }),
+    prisma.routeStageTarget.count({ where: { routeId: route.id } }).catch(() => 0),
+  ]);
+  res.json({ success: true, data: { ...route, refuelPointCount: refuelPoints, stageTargetCount: stageTargets, restStopCount: Array.isArray(route.restStops) ? route.restStops.length : 0 } });
 });

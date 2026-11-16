@@ -18,8 +18,9 @@ import CheckCircleIcon from '@mui/icons-material/CheckCircleOutlined';
 import SearchIcon from '@mui/icons-material/Search';
 import { api } from '../../api/client.js';
 import { useToast } from '../../context/ToastContext.jsx';
-import { Deck, Glass, Hero, StatusPill, useDeck } from '../../components/dashboard/commandUi.jsx';
-import { EmptyQueue, Kpi, Pill, PillTabs, RecordCard, ago, pillBtnSx } from '../sheq/sheqDeck.jsx';
+import { Glass, StatusPill, useDeck } from '../../components/dashboard/commandUi.jsx';
+import { SheqShell } from '../sheq/_ui.jsx';
+import { EmptyQueue, Kpi, LeadIcon, Pill, PillTabs, RecordCard, ago, pillBtnSx } from '../sheq/sheqDeck.jsx';
 import { pretty } from './_shared.js';
 
 const STATUSES = ['NEW', 'ACKNOWLEDGED', 'IN_REVIEW', 'RESOLVED', 'DISMISSED'];
@@ -102,24 +103,22 @@ export default function Emergencies() {
   const tone = (s) => (color(s) === 'default' ? d.t.palette.text.secondary : d.tone(color(s)));
 
   return (
-    <Deck label="Emergency reports">
-      <Hero
-        compact
-        kicker="Fleet"
-        title="Emergencies"
-        lede={failed ? 'Roadside and driver emergency reports.' : (calm
+    <SheqShell
+        icon={ReportProblemIcon}
+        title="Emergency Reports"
+        subtitle={failed ? 'Roadside and driver emergency reports.' : (calm
           ? 'No new or open emergency reports.'
           : `${stats.neu} new · ${stats.open} still open · ${stats.resolved} resolved. Reports come from drivers and the public via the truck QR code.`)}
         status={!loading && !failed && <StatusPill label={calm ? 'All clear' : stats.neu ? `${stats.neu} new` : `${stats.open} open`} tone={calm ? 'success' : 'warning'} pulse={!calm} />}
         refreshing={loading}
         onRefresh={load}
         refreshLabel="Refresh emergency reports"
-      />
+    >
 
       {failed && !rows.length ? (
         <Glass sx={{ py: 6, textAlign: 'center' }}>
           <Typography sx={{ fontWeight: 700, mb: 1.5 }}>Could not load emergency reports.</Typography>
-          <Button variant="contained" disableElevation onClick={load} sx={{ borderRadius: 999, textTransform: 'none', fontWeight: 700 }}>Try again</Button>
+          <Button variant="contained" disableElevation onClick={load} sx={pillBtnSx}>Try again</Button>
         </Glass>
       ) : (
         <>
@@ -141,7 +140,7 @@ export default function Emergencies() {
               <TextField size="small" placeholder="Search reference, truck, driver…" value={search} onChange={(e) => setSearch(e.target.value)}
                 inputProps={{ 'aria-label': 'Search emergency reports' }}
                 InputProps={{ startAdornment: <InputAdornment position="start"><SearchIcon sx={{ fontSize: 18 }} /></InputAdornment> }}
-                sx={{ width: { xs: '100%', md: 280 }, flexShrink: 0, '& .MuiOutlinedInput-root': { height: 38, borderRadius: 999 } }} />
+                sx={{ width: { xs: '100%', md: 280 }, flexShrink: 0, '& .MuiOutlinedInput-root': { height: 38, borderRadius: '12px' } }} />
             </Stack>
             <Stack spacing={1.1} sx={{ p: { xs: 1.25, sm: 1.75 }, pt: 0.5 }}>
               {loading && !rows.length ? [0, 1, 2].map((key) => <Skeleton key={key} variant="rounded" height={92} sx={{ borderRadius: '18px' }} />)
@@ -155,6 +154,7 @@ export default function Emergencies() {
                       accent={tone(r.status)}
                       dim={!OPEN.includes(r.status)}
                       onClick={() => openDetails(r.id)}
+                      lead={<LeadIcon icon={r.status === 'RESOLVED' ? CheckCircleIcon : r.status === 'NEW' ? NewReleasesIcon : ReportProblemIcon} color={tone(r.status)} />}
                       meta={(
                         <>
                           <Typography sx={{ fontSize: d.fs(12.5), fontWeight: 800, color: d.navy }}>{r.reference}</Typography>
@@ -211,7 +211,7 @@ export default function Emergencies() {
               <Divider />
               <Grid container spacing={2}>
                 <Grid item xs={12} md={6}>
-                  <Card variant="outlined"><CardContent>
+                  <Card variant="outlined" sx={{ borderRadius: '14px' }}><CardContent>
                     <Typography variant="subtitle2" fontWeight={850} gutterBottom>Reporter</Typography>
                     <DetailRow label="Name" value={detail.reporterName || '—'} />
                     <DetailRow label="Phone" value={detail.reporterPhone || '—'} />
@@ -220,7 +220,7 @@ export default function Emergencies() {
                   </CardContent></Card>
                 </Grid>
                 <Grid item xs={12} md={6}>
-                  <Card variant="outlined"><CardContent>
+                  <Card variant="outlined" sx={{ borderRadius: '14px' }}><CardContent>
                     <Typography variant="subtitle2" fontWeight={850} gutterBottom>Assigned driver credentials</Typography>
                     <DetailRow label="Driver" value={detail.driver?.displayName || '—'} />
                     <DetailRow label="Employee no" value={detail.driver?.employee?.employeeNo || '—'} />
@@ -234,7 +234,7 @@ export default function Emergencies() {
               </Grid>
 
               {detail.gpsLat != null && detail.gpsLng != null && (
-                <Box sx={{ borderRadius: 2.5, overflow: 'hidden', border: '1px solid', borderColor: 'divider' }}>
+                <Box sx={{ borderRadius: '14px', overflow: 'hidden', border: '1px solid', borderColor: 'divider' }}>
                   <Box sx={{ px: 1.5, py: 0.75, bgcolor: 'action.hover' }}>
                     <Typography variant="subtitle2" fontWeight={850}>Reporter location (satellite)</Typography>
                     <Typography variant="caption" color="text.secondary">{detail.gpsLat}, {detail.gpsLng}</Typography>
@@ -244,7 +244,7 @@ export default function Emergencies() {
               )}
 
               {Array.isArray(detail.photoKeys) && detail.photoKeys.length > 0 && (
-                <Box><Typography variant="subtitle2" fontWeight={850} gutterBottom>Evidence</Typography><Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>{detail.photoKeys.map((photo, index) => String(photo).startsWith('http') ? <Box key={photo} component="img" src={photo} alt={`Evidence ${index + 1}`} sx={{ width: 150, height: 110, objectFit: 'cover', borderRadius: 2, border: '1px solid', borderColor: 'divider' }} /> : <Chip key={`${photo}-${index}`} label={`Photo ${index + 1}`} />)}</Stack></Box>
+                <Box><Typography variant="subtitle2" fontWeight={850} gutterBottom>Evidence</Typography><Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>{detail.photoKeys.map((photo, index) => String(photo).startsWith('http') ? <Box key={photo} component="img" src={photo} alt={`Evidence ${index + 1}`} sx={{ width: 150, height: 110, objectFit: 'cover', borderRadius: '10px', border: '1px solid', borderColor: 'divider' }} /> : <Chip key={`${photo}-${index}`} label={`Photo ${index + 1}`} />)}</Stack></Box>
               )}
             </Stack>
           )}
@@ -257,16 +257,16 @@ export default function Emergencies() {
           <Button onClick={() => setDetail(null)}>Close</Button>
         </DialogActions>
       </Dialog>
-    </Deck>
+    </SheqShell>
   );
 }
 
 function InfoCard({ icon: Icon, label, value, hint }) {
   return (
-    <Card variant="outlined" sx={{ height: '100%' }}>
-      <CardContent sx={{ p: 1.6, '&:last-child': { pb: 1.6 } }}>
+    <Card variant="outlined" sx={{ height: '100%', borderRadius: '14px' }}>
+      <CardContent sx={{ p: 1.4, '&:last-child': { pb: 1.4 } }}>
         <Stack direction="row" spacing={1.1} alignItems="flex-start">
-          <Box sx={{ width: 36, height: 36, borderRadius: 2, display: 'grid', placeItems: 'center', bgcolor: 'primary.main', color: '#fff', flexShrink: 0 }}><Icon fontSize="small" /></Box>
+          <Box sx={{ width: 34, height: 34, borderRadius: '10px', display: 'grid', placeItems: 'center', bgcolor: (t) => alpha(t.palette.primary.main, 0.1), color: 'primary.main', flexShrink: 0 }}><Icon fontSize="small" /></Box>
           <Box sx={{ minWidth: 0 }}>
             <Typography variant="caption" color="text.secondary">{label}</Typography>
             <Typography variant="body2" fontWeight={850} sx={{ whiteSpace: 'normal', wordBreak: 'break-word' }}>{value}</Typography>

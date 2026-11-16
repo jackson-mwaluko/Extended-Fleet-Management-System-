@@ -12,7 +12,7 @@
  */
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
-  Alert, Box, Button, Checkbox, Chip, Divider, FormControlLabel, IconButton,
+  Alert, Autocomplete, Box, Button, Checkbox, Chip, Divider, FormControlLabel, IconButton,
   MenuItem, Stack, TextField, Tooltip, Typography,
 } from '@mui/material';
 import { alpha } from '@mui/material/styles';
@@ -27,13 +27,31 @@ import { api } from '../../api/client.js';
 import { useToast } from '../../context/ToastContext.jsx';
 import { Deck, Glass, MiniStat, SlimHeader, StatusPill } from '../../components/dashboard/commandUi.jsx';
 import { pageSx } from '../fleet/_ui.jsx';
+import { DEFAULT_TWIN } from '../../components/fleet/truckComponents.js';
+
+// The parts of the 3D truck a question can check, tractor first.
+const PART_OPTIONS = [...DEFAULT_TWIN.components].sort((a, b) => (a.section === b.section ? a.name.localeCompare(b.name) : a.section === 'Tractor' ? -1 : 1));
 
 const KINDS = [
   ['POST_TRIP', 'After the trip', 'Truck condition, reviewed by SHEQ before the truck goes out again'],
   ['PRE_TRIP', 'Before the trip', 'Safety check the driver completes at the start'],
 ];
 
-const blankItem = () => ({ section: 'General', code: '', label: '', critical: false, requiresNote: false });
+const blankItem = () => ({ section: 'General', code: '', label: '', critical: false, requiresNote: false, componentCodes: [], answerType: 'RATING' });
+
+/*
+ * What a question asks the driver for. A rating is the 1-5 condition check;
+ * the readings are numbers, and on the post-trip checklist they are written
+ * into the vehicle logbook for the trip (odometer gives the distance).
+ */
+const ANSWERS = [
+  ['RATING', 'Rating 1–5'],
+  ['ODOMETER', 'Odometer (km) → logbook'],
+  ['FUEL_LITRES', 'Fuel litres → logbook'],
+  ['OIL_LITRES', 'Oil litres → logbook'],
+  ['READING', 'Other number'],
+];
+const isReading = (item) => (item.answerType || 'RATING') !== 'RATING';
 
 export default function SheqChecklists() {
   const toast = useToast();
@@ -104,7 +122,12 @@ export default function SheqChecklists() {
 
     setSaving(true);
     try {
-      const payload = { name: draft.name, description: draft.description, kind: draft.kind, items: draft.items, activate };
+      // An emptied part list is sent as NONE, so "checks no part" is kept rather
+      // than falling back to the standard mapping for the question.
+      const items = draft.kind === 'POST_TRIP'
+        ? draft.items.map((item) => ({ ...item, componentCodes: (item.componentCodes || []).length ? item.componentCodes : ['NONE'] }))
+        : draft.items;
+      const payload = { name: draft.name, description: draft.description, kind: draft.kind, items, activate };
       const { data } = draft.id
         ? await api.put(`/sheq/checklists/${draft.id}`, payload)
         : await api.post('/sheq/checklists', payload);
@@ -246,7 +269,9 @@ export default function SheqChecklists() {
               <Alert severity="info">
                 <strong>Critical</strong> means failing that item grounds the truck rather than just
                 noting it. <strong>Note required</strong> stops a driver reporting it broken without
-                saying how.
+                saying how. <strong>Truck parts</strong> is where a failed answer shows on the 3D truck.
+                {draft.kind === 'POST_TRIP' && <> <strong>Answer</strong>: a reading asks for a number instead of a rating —
+                the odometer, fuel and oil readings go straight into the Vehicle Logbook for the trip.</>}
               </Alert>
 
               {draft.items.map((item, index) => (
@@ -255,20 +280,46 @@ export default function SheqChecklists() {
                     <Typography variant="caption" color="text.secondary" sx={{ width: 24, fontWeight: 800 }}>{index + 1}</Typography>
                     <TextField size="small" label="Section" value={item.section || ''} onChange={(e) => setItem(index, { section: e.target.value })} sx={{ width: { xs: '100%', md: 170 } }} />
                     <TextField size="small" fullWidth label="Question" value={item.label} onChange={(e) => setItem(index, { label: e.target.value })} />
+                    {draft.kind === 'POST_TRIP' && (
+                      <TextField select size="small" label="Answer" value={item.answerType || 'RATING'} sx={{ width: { xs: '100%', md: 210 }, flexShrink: 0 }}
+                        onChange={(e) => setItem(index, e.target.value === 'RATING' ? { answerType: 'RATING' } : { answerType: e.target.value, critical: false, requiresNote: false, componentCodes: [] })}>
+                        {ANSWERS.map(([value, label]) => <MenuItem key={value} value={value}>{label}</MenuItem>)}
+                      </TextField>
+                    )}
                     <Stack direction="row" spacing={0.5} alignItems="center">
-                      <FormControlLabel
-                        control={<Checkbox size="small" checked={!!item.critical} onChange={(e) => setItem(index, { critical: e.target.checked })} />}
-                        label={<Typography variant="caption" fontWeight={700}>Critical</Typography>}
-                      />
-                      <FormControlLabel
-                        control={<Checkbox size="small" checked={!!item.requiresNote} onChange={(e) => setItem(index, { requiresNote: e.target.checked })} />}
-                        label={<Typography variant="caption" fontWeight={700}>Note required</Typography>}
-                      />
+                      {!isReading(item) && (
+                        <>
+                          <FormControlLabel
+                            control={<Checkbox size="small" checked={!!item.critical} onChange={(e) => setItem(index, { critical: e.target.checked })} />}
+                            label={<Typography variant="caption" fontWeight={700}>Critical</Typography>}
+                          />
+                          <FormControlLabel
+                            control={<Checkbox size="small" checked={!!item.requiresNote} onChange={(e) => setItem(index, { requiresNote: e.target.checked })} />}
+                            label={<Typography variant="caption" fontWeight={700}>Note required</Typography>}
+                          />
+                        </>
+                      )}
                       <IconButton size="small" onClick={() => move(index, -1)} disabled={index === 0}><ArrowUpIcon fontSize="small" /></IconButton>
                       <IconButton size="small" onClick={() => move(index, 1)} disabled={index === draft.items.length - 1}><ArrowDownIcon fontSize="small" /></IconButton>
                       <IconButton size="small" onClick={() => removeItem(index)}><DeleteIcon fontSize="small" /></IconButton>
                     </Stack>
                   </Stack>
+                  {/* A failed post-trip answer shows on these parts of the 3D truck. */}
+                  {draft.kind === 'POST_TRIP' && !isReading(item) && (
+                    <Autocomplete
+                      multiple
+                      size="small"
+                      sx={{ mt: 1, ml: { md: 4 } }}
+                      options={PART_OPTIONS}
+                      groupBy={(part) => part.section}
+                      getOptionLabel={(part) => part.name}
+                      isOptionEqualToValue={(a, b) => a.code === b.code}
+                      value={(item.componentCodes || []).map((code) => PART_OPTIONS.find((p) => p.code === code)).filter(Boolean)}
+                      onChange={(_e, parts) => setItem(index, { componentCodes: parts.map((p) => p.code) })}
+                      renderInput={(params) => <TextField {...params} label="Truck parts it checks" placeholder={(item.componentCodes || []).length ? '' : 'None — not a part of the truck'} />}
+                      renderTags={(parts, getTagProps) => parts.map((part, i) => <Chip {...getTagProps({ index: i })} key={part.code} size="small" label={part.name} />)}
+                    />
+                  )}
                 </Box>
               ))}
 

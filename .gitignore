@@ -42,3 +42,8 @@ coverage/
 dedupe-drivers-*.json
 
 repair-trailers-*.json
+
+# Raw 3D source models: the app serves the compressed public/models/fleet-truck.glb (built by scripts/build-truck-model.mjs)
+frontend/public/Tuck 3D.glb
+frontend/public/Tuck 3D1.glb
+frontend/public/3D Model/

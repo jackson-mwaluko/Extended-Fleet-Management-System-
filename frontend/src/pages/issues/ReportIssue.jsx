@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import {
-  Box, Card, CardContent, CardActionArea, Grid, Typography, Stepper, Step, StepLabel, Button, Stack,
-  TextField, MenuItem, FormControlLabel, Switch, Chip, Alert, IconButton,
+  Box, ButtonBase, Grid, Typography, Button, Stack, InputAdornment,
+  TextField, FormControlLabel, Switch, Alert, IconButton,
 } from '@mui/material';
 import { alpha } from '@mui/material/styles';
 import UploadFileIcon from '@mui/icons-material/UploadFileOutlined';
@@ -20,34 +20,41 @@ import ApartmentIcon from '@mui/icons-material/ApartmentOutlined';
 import ImageIcon from '@mui/icons-material/ImageOutlined';
 import ReportProblemIcon from '@mui/icons-material/ReportProblemOutlined';
 import ArrowBackIcon from '@mui/icons-material/ArrowBackOutlined';
+import ChevronRightIcon from '@mui/icons-material/ChevronRightRounded';
+import CheckIcon from '@mui/icons-material/CheckRounded';
+import SearchIcon from '@mui/icons-material/SearchRounded';
+import SendIcon from '@mui/icons-material/SendRounded';
 import { api } from '../../api/client.js';
 import { useToast } from '../../context/ToastContext.jsx';
 import { useI18n } from '../../context/I18nContext.jsx';
 import { useAuth } from '../../context/AuthContext.jsx';
 import { SearchableTruckSelect } from '../../components/fleet/SearchableTruckSelect.jsx';
+import TruckPartPicker from '../../components/fleet/TruckPartPicker.jsx';
+import { componentByCode } from '../../components/fleet/truckComponents.js';
 import { isModuleEnabled, moduleForServiceArea } from '../../utils/moduleAccess.js';
 import { fleetDriverCode, fleetDriverText } from '../../i18n/fleetDriverCopy.js';
 
 const AREAS = [
-  { code: 'ICT', en: 'ICT / Systems', sw: 'TEHAMA / Mifumo', icon: ComputerIcon, color: 'info' },
-  { code: 'SAFETY', en: 'Safety', sw: 'Usalama', icon: HealthAndSafetyIcon, color: 'error' },
-  { code: 'HEALTH', en: 'Health', sw: 'Afya', icon: LocalHospitalIcon, color: 'success' },
-  { code: 'ENVIRONMENT', en: 'Environment', sw: 'Mazingira', icon: EnergySavingsLeafIcon, color: 'success' },
-  { code: 'QUALITY', en: 'Quality', sw: 'Ubora', icon: VerifiedIcon, color: 'primary' },
-  { code: 'SECURITY', en: 'Security', sw: 'Ulinzi', icon: ShieldIcon, color: 'warning' },
-  { code: 'FLEET', en: 'Trip / Road', sw: 'Safari / Barabara', icon: LocalShippingIcon, color: 'secondary' },
-  { code: 'WORKSHOP', en: 'Workshop / Vehicle Repair', sw: 'Karakana / Matengenezo ya Gari', icon: BuildIcon, color: 'warning' },
-  { code: 'FACILITIES', en: 'Office / Facilities', sw: 'Ofisi / Majengo', icon: ApartmentIcon, color: 'primary' },
+  { code: 'ICT', en: 'ICT / Systems', sw: 'TEHAMA / Mifumo', icon: ComputerIcon, color: 'info', hex: '#0891b2', hint: 'Computers, the system, network, phones' },
+  { code: 'SAFETY', en: 'Safety', sw: 'Usalama', icon: HealthAndSafetyIcon, color: 'error', hex: '#dc2626', hint: 'Accidents, near misses, unsafe acts' },
+  { code: 'HEALTH', en: 'Health', sw: 'Afya', icon: LocalHospitalIcon, color: 'success', hex: '#16a34a', hint: 'Injury, illness, fatigue, first aid' },
+  { code: 'ENVIRONMENT', en: 'Environment', sw: 'Mazingira', icon: EnergySavingsLeafIcon, color: 'success', hex: '#059669', hint: 'Spills, leaks, waste, pollution' },
+  { code: 'QUALITY', en: 'Quality', sw: 'Ubora', icon: VerifiedIcon, color: 'primary', hex: '#4f46e5', hint: 'Damaged cargo, complaints, wrong work' },
+  { code: 'SECURITY', en: 'Security', sw: 'Ulinzi', icon: ShieldIcon, color: 'warning', hex: '#d97706', hint: 'Theft, break-ins, threats' },
+  { code: 'FLEET', en: 'Trip / Road', sw: 'Safari / Barabara', icon: LocalShippingIcon, color: 'secondary', hex: '#db2777', hint: 'Delays, roads, borders, police' },
+  { code: 'WORKSHOP', en: 'Workshop / Vehicle Repair', sw: 'Karakana / Matengenezo ya Gari', icon: BuildIcon, color: 'warning', hex: '#ea580c', hint: 'Breakdowns, tyres, faults on a truck' },
+  { code: 'FACILITIES', en: 'Office / Facilities', sw: 'Ofisi / Majengo', icon: ApartmentIcon, color: 'primary', hex: '#7c3aed', hint: 'Buildings, power, water, furniture' },
 ];
 const SHEQ_AREAS = ['SAFETY', 'HEALTH', 'ENVIRONMENT', 'QUALITY', 'SECURITY'];
 const MAX_FILE_MB = 10;
 const MAX_FILE_BYTES = MAX_FILE_MB * 1024 * 1024;
 const ALLOWED_FILE_RE = /\.(png|jpe?g|gif|webp|pdf|docx?|xlsx?|pptx?|txt|csv|zip)$/i;
+const LEVEL_HEX = { success: '#16a34a', info: '#0891b2', warning: '#f59e0b', error: '#dc2626' };
 const SEVERITY_COLOR = { MINOR: 'success', MODERATE: 'info', SERIOUS: 'warning', CRITICAL: 'error' };
 const URGENCY_COLOR = { LOW: 'success', MEDIUM: 'info', HIGH: 'warning', CRITICAL: 'error' };
 
 const softCard = {
-  borderRadius: 4,
+  borderRadius: '18px',
   border: '1px solid',
   borderColor: (t) => alpha(t.palette.divider, 0.7),
   boxShadow: (t) => `0 12px 30px -18px ${alpha(t.palette.common.black, 0.35)}`,
@@ -55,23 +62,71 @@ const softCard = {
 };
 
 const fieldSx = {
-  '& .MuiOutlinedInput-root': { borderRadius: 2.5, transition: 'background-color .18s ease, box-shadow .18s ease' },
+  '& .MuiOutlinedInput-root': { borderRadius: '12px', transition: 'background-color .18s ease, box-shadow .18s ease' },
   '& .MuiOutlinedInput-root:hover .MuiOutlinedInput-notchedOutline': { borderColor: (t) => alpha(t.palette.primary.main, 0.4) },
 };
 
-function Dot({ color }) {
-  return <Box component="span" sx={{ width: 8, height: 8, borderRadius: '50%', bgcolor: `${color}.main`, flexShrink: 0, display: 'inline-block' }} />;
+/** Four levels side by side, each in its colour: one click, no menu. */
+function LevelPicker({ label, value, options, colours, onChange, name }) {
+  return (
+    <Box sx={{ flex: 1, minWidth: 0 }}>
+      <Typography sx={{ fontSize: 12.5, fontWeight: 750, color: 'text.secondary', mb: 0.6 }}>{label}</Typography>
+      <Box role="radiogroup" aria-label={label} sx={{ display: 'grid', gridTemplateColumns: 'repeat(4, minmax(0, 1fr))', gap: 0.6 }}>
+        {options.map((o) => {
+          const hex = LEVEL_HEX[colours[o]];
+          const on = value === o;
+          return (
+            <ButtonBase key={o} role="radio" aria-checked={on} onClick={() => onChange(o)}
+              sx={{ py: 0.85, px: 0.5, borderRadius: '10px', fontSize: 12.5, fontWeight: 800, border: '1.5px solid', gap: 0.5,
+                borderColor: on ? hex : 'divider', color: on ? '#fff' : 'text.primary', bgcolor: on ? hex : 'background.paper',
+                transition: 'background-color .15s, border-color .15s', '&:hover': { borderColor: hex } }}>
+              {!on && <Box component="span" sx={{ width: 7, height: 7, borderRadius: '50%', bgcolor: hex, flexShrink: 0 }} />}
+              {name(o)}
+            </ButtonBase>
+          );
+        })}
+      </Box>
+    </Box>
+  );
+}
+
+/** Where the report is: area → category → details, each done step showing what was picked and taking you back to it. */
+function Steps({ step, items, onGo }) {
+  return (
+    <Box sx={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: 1, mb: 2 }}>
+      {items.map((item, i) => {
+        const done = i < step;
+        const current = i === step;
+        return (
+          <ButtonBase key={item.title} disabled={!done} onClick={() => onGo(i)}
+            sx={{ justifyContent: 'flex-start', gap: 1, px: 1.25, py: 1, borderRadius: '14px', textAlign: 'left', minWidth: 0, border: '1.5px solid',
+              borderColor: current ? 'primary.main' : done ? (t) => alpha(t.palette.primary.main, 0.3) : 'divider',
+              bgcolor: current ? (t) => alpha(t.palette.primary.main, 0.06) : 'background.paper' }}>
+            <Box sx={{ width: 28, height: 28, borderRadius: '50%', flexShrink: 0, display: 'grid', placeItems: 'center', fontSize: 13, fontWeight: 850,
+              color: done || current ? '#fff' : 'text.secondary', bgcolor: done ? '#16a34a' : current ? 'primary.main' : (t) => alpha(t.palette.text.primary, 0.08) }}>
+              {done ? <CheckIcon sx={{ fontSize: 17 }} /> : i + 1}
+            </Box>
+            <Box sx={{ minWidth: 0 }}>
+              <Typography sx={{ fontSize: 11, fontWeight: 750, color: 'text.secondary', textTransform: 'uppercase', letterSpacing: '.06em', lineHeight: 1.2 }}>{item.title}</Typography>
+              <Typography sx={{ fontSize: 13, fontWeight: 800, lineHeight: 1.3 }} noWrap title={item.value}>{item.value || item.placeholder}</Typography>
+            </Box>
+          </ButtonBase>
+        );
+      })}
+    </Box>
+  );
 }
 
 function FormSection({ icon: Icon, title, subtitle, color = 'primary', children }) {
   return (
     <Box sx={{
-      p: { xs: 2, sm: 2.5 }, borderRadius: 3.5, border: '1px solid',
-      borderColor: (t) => alpha(t.palette.divider, 0.65),
-      bgcolor: (t) => alpha(t.palette.text.primary, 0.015),
+      p: { xs: 2, sm: 2.25 }, borderRadius: '18px', border: '1px solid',
+      borderColor: (t) => alpha(t.palette.divider, 0.8),
+      bgcolor: 'background.paper',
+      boxShadow: (t) => `0 10px 26px -22px ${alpha(t.palette.common.black, 0.45)}`,
     }}>
       <Stack direction="row" spacing={1.1} alignItems="center" sx={{ mb: subtitle ? 0.35 : 1.75 }}>
-        <Box sx={{ width: 32, height: 32, borderRadius: 2, display: 'grid', placeItems: 'center', color: `${color}.main`, bgcolor: (t) => alpha(t.palette[color].main, 0.13), flexShrink: 0 }}>
+        <Box sx={{ width: 32, height: 32, borderRadius: '10px', display: 'grid', placeItems: 'center', color: `${color}.main`, bgcolor: (t) => alpha(t.palette[color].main, 0.13), flexShrink: 0 }}>
           <Icon sx={{ fontSize: 18 }} />
         </Box>
         <Typography variant="subtitle2" fontWeight={900}>{title}</Typography>
@@ -92,10 +147,10 @@ function SelectedFile({ file, onRemove }) {
   }, [file]);
 
   return (
-    <Stack direction="row" alignItems="center" spacing={1.25} sx={{ px: 1.25, py: 0.9, borderRadius: 2.5, border: '1px solid', borderColor: (t) => alpha(t.palette.divider, 0.7), bgcolor: (t) => alpha(t.palette.text.primary, 0.02) }}>
+    <Stack direction="row" alignItems="center" spacing={1.25} sx={{ px: 1.25, py: 0.9, borderRadius: '12px', border: '1px solid', borderColor: (t) => alpha(t.palette.divider, 0.7), bgcolor: (t) => alpha(t.palette.text.primary, 0.02) }}>
       {preview
-        ? <Box component="img" src={preview} alt={file.name} sx={{ width: 52, height: 52, objectFit: 'cover', borderRadius: 2, border: '1px solid', borderColor: 'divider' }} />
-        : <Box sx={{ width: 52, height: 52, borderRadius: 2, display: 'grid', placeItems: 'center', color: 'primary.main', bgcolor: (t) => alpha(t.palette.primary.main, 0.12) }}><InsertDriveFileIcon fontSize="small" /></Box>}
+        ? <Box component="img" src={preview} alt={file.name} sx={{ width: 52, height: 52, objectFit: 'cover', borderRadius: '10px', border: '1px solid', borderColor: 'divider' }} />
+        : <Box sx={{ width: 52, height: 52, borderRadius: '10px', display: 'grid', placeItems: 'center', color: 'primary.main', bgcolor: (t) => alpha(t.palette.primary.main, 0.12) }}><InsertDriveFileIcon fontSize="small" /></Box>}
       <Box sx={{ flex: 1, minWidth: 0 }}>
         <Typography variant="body2" noWrap fontWeight={700}>{file.name}</Typography>
         <Typography variant="caption" color="text.secondary">{(file.size / 1024 / 1024).toFixed(file.size > 1024 * 1024 ? 1 : 2)} MB</Typography>
@@ -116,16 +171,23 @@ export default function ReportIssue() {
   const [step, setStep] = useState(0);
   const [area, setArea] = useState(null);
   const [cats, setCats] = useState([]);
-  const [cat, setCat] = useState(null);
+  // One or more categories: one report is sent for each, to its own team, with the same details.
+  const [chosen, setChosen] = useState([]);
+  const cat = chosen[0] || null;
+  const toggleCat = (c) => setChosen((list) => (list.some((x) => x.code === c.code) ? list.filter((x) => x.code !== c.code) : [...list, c]));
   const [form, setForm] = useState({ description: '', location: '', severity: 'MINOR', urgency: 'MEDIUM', isAnonymous: false, eventAt: '', immediateAction: '', immediateRiskControlled: false, anyoneInjured: false, firstAidGiven: false, medicalTreatment: false, lostTimeCase: false, lostDays: '', fatalityCount: 0, propertyDamaged: false, environmentAffected: false, workStopped: false, emergencyResponse: false, thirdPartyInvolved: false, thirdPartyDetails: '', witnessDetails: '', policeRef: '', regulatorNotified: false, regulatorReference: '', estimatedLoss: '' });
   const [files, setFiles] = useState([]);
   const [saving, setSaving] = useState(false);
   const [errors, setErrors] = useState({});
+  const [catQuery, setCatQuery] = useState('');
   const descriptionRef = useRef(null);
   const vehicleRef = useRef(null);
   const label = (o) => (lang === 'sw' ? o.sw || o.en : o.en);
   const queryVehicleId = searchParams.get('vehicleId') || '';
   const relatedTripId = searchParams.get('tripId') || '';
+  // The part of the truck this is about — picked on the 3D truck, or passed in
+  // from the truck page as ?component=STEER_TYRE_LEFT.
+  const [parts, setParts] = useState(() => [componentByCode(searchParams.get('component'))].filter(Boolean));
   const isDriver = user?.role === 'DRIVER';
   const [vehicleId, setVehicleId] = useState('');
   const [vehicles, setVehicles] = useState([]);
@@ -203,115 +265,138 @@ export default function ReportIssue() {
     setErrors({});
     setSaving(true);
     try {
-      const { data } = await api.post('/sheq/reports', {
-        serviceArea: area.code, categoryCode: cat?.code, categoryLabel: cat ? label({ en: cat.labelEn, sw: cat.labelSw }) : undefined,
-        ...form,
-        relatedVehicleId: relatedVehicleId || undefined, relatedTripId: relatedTripId || undefined,
-        vehicleInvolved: relatedVehicleId ? true : form.vehicleInvolved,
-      }, { _silent: true });
-
-      // Upload any photos / documents right after the report is created — same
-      // storage path as legacy ICT issue attachments.
-      const reportId = data.data.id;
+      const targets = chosen.length ? chosen : [null];
+      const numbers = [];
       let failed = 0;
-      for (const file of files) {
-        const fd = new FormData();
-        fd.append('file', file);
-        try {
-          await api.post(`/sheq/reports/${reportId}/attachments`, fd, { headers: { 'Content-Type': 'multipart/form-data' }, _silent: true });
-        } catch { failed += 1; }
+      for (const c of targets) {
+        const { data } = await api.post('/sheq/reports', {
+          serviceArea: area.code, categoryCode: c?.code, categoryLabel: c ? label({ en: c.labelEn, sw: c.labelSw }) : undefined,
+          ...form,
+          relatedVehicleId: relatedVehicleId || undefined, relatedTripId: relatedTripId || undefined,
+          vehicleInvolved: relatedVehicleId ? true : form.vehicleInvolved,
+          components: parts.map((x) => ({ code: x.code, name: x.name, section: x.section })),
+        }, { _silent: true });
+        numbers.push(data.data.reportNumber);
+        // Photos and documents go with every report, so each team sees the evidence.
+        for (const file of files) {
+          const fd = new FormData();
+          fd.append('file', file);
+          try {
+            await api.post(`/sheq/reports/${data.data.id}/attachments`, fd, { headers: { 'Content-Type': 'multipart/form-data' }, _silent: true });
+          } catch { failed += 1; }
+        }
       }
-
-      if (failed) toast.error(`${t('fleet.msg.saved', 'Submitted')} — ${data.data.reportNumber}, but ${failed} file(s) failed to upload`);
-      else toast.success(`${t('fleet.msg.saved', 'Submitted')} — ${data.data.reportNumber}`);
+      const done = `${t('fleet.msg.saved', 'Submitted')} — ${numbers.join(', ')}`;
+      if (failed) toast.error(`${done}, but ${failed} file upload(s) failed`);
+      else toast.success(done);
       nav('/issues/my');
     } catch (e) { toast.error(e.response?.data?.message || t('fleet.msg.error', 'Error')); } finally { setSaving(false); }
   };
 
-  const supportingAreas = Array.isArray(cat?.supportingAreas) ? cat.supportingAreas : [];
+  const supportingAreas = chosen.flatMap((c) => (Array.isArray(c.supportingAreas) ? c.supportingAreas : []));
   const isSheq = area && (SHEQ_AREAS.includes(area.code) || supportingAreas.some((a) => SHEQ_AREAS.includes(a)));
 
   return (
-    <Box sx={{ maxWidth: 820, mx: 'auto', '@keyframes fleetopsFadeUp': { from: { opacity: 0, transform: 'translateY(10px)' }, to: { opacity: 1, transform: 'none' } }, animation: 'fleetopsFadeUp .42s ease both' }}>
-      {/* Hero */}
-      <Card sx={{
-        mb: 2.5, position: 'relative', overflow: 'hidden', borderRadius: 5, color: 'primary.contrastText',
-        background: (t) => `linear-gradient(125deg, ${t.palette.primary.main}, ${t.palette.primary.dark} 55%, ${t.palette.secondary.main})`,
-        boxShadow: (t) => `0 20px 45px -22px ${alpha(t.palette.primary.main, 0.75)}`,
-      }}>
-        <Box sx={{ position: 'absolute', top: -60, right: -30, width: 200, height: 200, borderRadius: '50%', bgcolor: (t) => alpha(t.palette.common.white, 0.14), filter: 'blur(4px)' }} />
-        <CardContent sx={{ position: 'relative', px: { xs: 2, md: 2.75 }, py: { xs: 2, md: 2.25 } }}>
-          <Stack direction="row" spacing={1.75} alignItems="center">
-            <Box sx={{ width: 48, height: 48, borderRadius: 3, display: 'grid', placeItems: 'center', bgcolor: (t) => alpha(t.palette.common.white, 0.2), backdropFilter: 'blur(6px)' }}><ReportProblemIcon /></Box>
-            <Box>
-              <Typography variant="h5" fontWeight={950} lineHeight={1.1} letterSpacing="-0.02em">{L('Report an Issue')}</Typography>
-              <Typography variant="body2" sx={{ opacity: 0.88, mt: 0.25 }}>{isDriver ? L('Report issues only for operational modules enabled for your company.') : L('Only issue areas enabled for the focused company are shown here.')}</Typography>
-            </Box>
-          </Stack>
-        </CardContent>
-      </Card>
+    <Box sx={{ maxWidth: 960, mx: 'auto', px: { xs: 0.5, sm: 0 }, '@keyframes fleetopsFadeUp': { from: { opacity: 0, transform: 'translateY(10px)' }, to: { opacity: 1, transform: 'none' } }, animation: 'fleetopsFadeUp .42s ease both' }}>
+      {/* ── Title ── */}
+      <Stack direction="row" spacing={1.5} alignItems="center" sx={{ mb: 2 }}>
+        <Box sx={{ width: 46, height: 46, borderRadius: '14px', display: 'grid', placeItems: 'center', flexShrink: 0, color: '#dc2626', bgcolor: alpha('#dc2626', 0.1) }}><ReportProblemIcon /></Box>
+        <Box sx={{ minWidth: 0 }}>
+          <Typography component="h1" sx={{ fontSize: 24, fontWeight: 900, letterSpacing: '-0.02em', lineHeight: 1.15 }}>{L('Report an Issue')}</Typography>
+          <Typography sx={{ fontSize: 13, color: 'text.secondary' }}>{isDriver ? L('Report issues only for operational modules enabled for your company.') : L('Only issue areas enabled for the focused company are shown here.')}</Typography>
+        </Box>
+      </Stack>
 
-      <Stepper activeStep={step} sx={{ mb: 3, '& .MuiStepIcon-root': { fontSize: 28 }, '& .MuiStepLabel-label': { fontWeight: 700 } }}>
-        <Step><StepLabel>{L('Area')}</StepLabel></Step>
-        <Step><StepLabel>{L('Category')}</StepLabel></Step>
-        <Step><StepLabel>{L('Details')}</StepLabel></Step>
-      </Stepper>
+      <Steps
+        step={step}
+        onGo={(i) => setStep(i)}
+        items={[
+          { title: L('Area'), value: area ? label(area) : '', placeholder: L('What is it about?') },
+          { title: chosen.length > 1 ? `${L('Categories')} · ${chosen.length}` : L('Category'), value: chosen.map((c) => label({ en: c.labelEn, sw: c.labelSw })).join(', '), placeholder: L('What kind of issue?') },
+          { title: L('Details'), value: '', placeholder: L('What happened') },
+        ]}
+      />
 
       {step === 0 && (
-        <Grid container spacing={2}>
+        <Box sx={{ display: 'grid', gap: 1.25, gridTemplateColumns: { xs: '1fr', sm: '1fr 1fr', md: 'repeat(3, minmax(0, 1fr))' } }}>
           {visibleAreas.map((a) => (
-            <Grid item xs={6} sm={4} md={3} key={a.code}>
-              <Card sx={{ ...softCard, height: '100%', transition: '.22s ease', '&:hover': { transform: 'translateY(-4px)', borderColor: (t) => alpha(t.palette[a.color].main, 0.5), boxShadow: (t) => `0 22px 40px -22px ${alpha(t.palette[a.color].main, 0.6)}` } }}>
-                <CardActionArea sx={{ p: 2, height: '100%', borderRadius: 4 }} onClick={() => { setArea(a); setCat(null); setVehicleId(''); setStep(1); }}>
-                  <Stack alignItems="center" spacing={1.25} sx={{ py: 1 }}>
-                    <Box sx={{ width: 56, height: 56, borderRadius: 3, display: 'grid', placeItems: 'center', color: `${a.color}.main`, bgcolor: (t) => alpha(t.palette[a.color].main, 0.14) }}><a.icon /></Box>
-                    <Typography variant="subtitle2" fontWeight={800} textAlign="center">{label(a)}</Typography>
-                  </Stack>
-                </CardActionArea>
-              </Card>
-            </Grid>
+            <ButtonBase
+              key={a.code}
+              onClick={() => { setArea(a); setChosen([]); setCatQuery(''); setVehicleId(''); setStep(1); }}
+              sx={{ ...softCard, justifyContent: 'flex-start', gap: 1.4, p: 1.6, textAlign: 'left', bgcolor: 'background.paper', transition: '.18s ease',
+                '&:hover': { transform: 'translateY(-2px)', borderColor: alpha(a.hex, 0.55), boxShadow: `0 16px 30px -20px ${alpha(a.hex, 0.7)}` } }}
+            >
+              <Box sx={{ width: 46, height: 46, borderRadius: '14px', display: 'grid', placeItems: 'center', flexShrink: 0, color: a.hex, bgcolor: alpha(a.hex, 0.12) }}><a.icon /></Box>
+              <Box sx={{ minWidth: 0, flex: 1 }}>
+                <Typography sx={{ fontSize: 14.5, fontWeight: 850 }}>{label(a)}</Typography>
+                <Typography sx={{ fontSize: 12, color: 'text.secondary' }} noWrap title={a.hint}>{a.hint}</Typography>
+              </Box>
+              <ChevronRightIcon sx={{ color: 'text.disabled' }} />
+            </ButtonBase>
           ))}
-        </Grid>
+        </Box>
       )}
 
       {step === 1 && area && (
         <Box>
-          <Button startIcon={<ArrowBackIcon fontSize="small" />} onClick={() => setStep(0)} sx={{ mb: 1.5, borderRadius: 2, textTransform: 'none', fontWeight: 700 }}>{label(area)}</Button>
-          <Grid container spacing={1.5}>
-            {cats.map((c) => {
-              const selected = cat?.code === c.code;
+          <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1} alignItems={{ sm: 'center' }} justifyContent="space-between" sx={{ mb: 1.5 }}>
+            <Button startIcon={<ArrowBackIcon fontSize="small" />} onClick={() => setStep(0)} sx={{ borderRadius: '10px', textTransform: 'none', fontWeight: 750, alignSelf: 'flex-start' }}>{L('Change area')}</Button>
+            {cats.length > 8 && (
+              <TextField size="small" placeholder={L('Search categories')} value={catQuery} onChange={(e) => setCatQuery(e.target.value)} sx={{ width: { xs: '100%', sm: 280 } }}
+                InputProps={{ startAdornment: <InputAdornment position="start"><SearchIcon fontSize="small" /></InputAdornment>, sx: { borderRadius: '12px' } }} />
+            )}
+          </Stack>
+          <Box sx={{ display: 'grid', gap: 1, gridTemplateColumns: { xs: '1fr', sm: '1fr 1fr' } }}>
+            {cats.filter((c) => !catQuery.trim() || `${c.labelEn} ${c.labelSw || ''}`.toLowerCase().includes(catQuery.trim().toLowerCase())).map((c) => {
+              const selected = chosen.some((x) => x.code === c.code);
               return (
-                <Grid item xs={12} sm={6} key={c.code}>
-                  <Card sx={{ ...softCard, borderColor: (t) => selected ? t.palette.primary.main : alpha(t.palette.divider, 0.7), bgcolor: (t) => selected ? alpha(t.palette.primary.main, 0.06) : undefined, transition: '.2s ease', '&:hover': { borderColor: 'primary.main', transform: 'translateY(-2px)' } }}>
-                    <CardActionArea sx={{ p: 1.9, borderRadius: 4 }} onClick={() => { setCat(c); setStep(2); }}>
-                      <Stack direction="row" justifyContent="space-between" alignItems="center" spacing={1}>
-                        <Typography variant="body2" fontWeight={700}>{label({ en: c.labelEn, sw: c.labelSw })}</Typography>
-                        {c.workshopPending && <Chip size="small" label={L('Workshop')} sx={{ borderRadius: 1.5, fontWeight: 700, bgcolor: (t) => alpha(t.palette.warning.main, 0.15), color: 'warning.main' }} />}
-                      </Stack>
-                    </CardActionArea>
-                  </Card>
-                </Grid>
+                <ButtonBase key={c.code} role="checkbox" aria-checked={selected} onClick={() => toggleCat(c)}
+                  sx={{ justifyContent: 'flex-start', gap: 1.1, px: 1.5, py: 1.25, borderRadius: '14px', textAlign: 'left', border: '1.5px solid', bgcolor: selected ? alpha(area.hex, 0.07) : 'background.paper',
+                    borderColor: selected ? area.hex : 'divider', boxShadow: selected ? `0 10px 22px -18px ${area.hex}` : 'none', transition: '.15s ease', '&:hover': { borderColor: alpha(area.hex, 0.6) } }}>
+                  {/* A tick box: several can be chosen, one report goes to each team. */}
+                  <Box sx={{ width: 20, height: 20, borderRadius: '6px', flexShrink: 0, display: 'grid', placeItems: 'center', border: '2px solid', borderColor: selected ? area.hex : 'divider', bgcolor: selected ? area.hex : 'transparent', color: '#fff', transition: '.15s ease' }}>
+                    {selected && <CheckIcon sx={{ fontSize: 15 }} />}
+                  </Box>
+                  <Typography sx={{ fontSize: 13.5, fontWeight: selected ? 850 : 750, flex: 1, minWidth: 0 }}>{label({ en: c.labelEn, sw: c.labelSw })}</Typography>
+                  {c.workshopPending && <Box component="span" sx={{ px: 0.9, py: 0.2, borderRadius: 999, fontSize: 11.5, fontWeight: 800, color: '#ea580c', bgcolor: alpha('#ea580c', 0.12) }}>{L('Workshop')}</Box>}
+                </ButtonBase>
               );
             })}
-            {!cats.length && <Grid item xs={12}><Alert severity="info" sx={{ borderRadius: 3 }}>{L('No categories configured for this area.')}</Alert></Grid>}
-          </Grid>
+          </Box>
+          {cats.length > 0 && (
+            <Box sx={{ position: 'sticky', bottom: 12, zIndex: 2, mt: 1.75, p: 1.25, borderRadius: '16px', border: '1px solid', borderColor: 'divider', bgcolor: (t) => alpha(t.palette.background.paper, 0.92), backdropFilter: 'blur(10px)', boxShadow: (t) => `0 18px 40px -24px ${alpha(t.palette.common.black, 0.5)}` }}>
+              <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1} alignItems={{ sm: 'center' }} justifyContent="space-between">
+                <Typography sx={{ fontSize: 13, color: 'text.secondary' }}>
+                  {chosen.length
+                    ? <><b style={{ color: 'inherit' }}>{chosen.length}</b> {chosen.length === 1 ? L('category chosen') : L('categories chosen — one report goes to each team')}</>
+                    : L('Tick everything that applies — you can choose more than one.')}
+                </Typography>
+                <Button variant="contained" disableElevation endIcon={<ChevronRightIcon />} disabled={!chosen.length} onClick={() => setStep(2)} sx={{ borderRadius: '12px', textTransform: 'none', fontWeight: 800, height: 40, px: 2.5 }}>
+                  {L('Continue')}
+                </Button>
+              </Stack>
+            </Box>
+          )}
+          {!cats.length && <Alert severity="info" sx={{ borderRadius: '14px' }}>{L('No categories configured for this area.')}</Alert>}
         </Box>
       )}
 
       {step === 2 && area && (
         <Box>
-          <Button startIcon={<ArrowBackIcon fontSize="small" />} onClick={() => setStep(1)} sx={{ mb: 2, borderRadius: 2, textTransform: 'none', fontWeight: 700 }}>{cat ? label({ en: cat.labelEn, sw: cat.labelSw }) : label(area)}</Button>
+          <Button startIcon={<ArrowBackIcon fontSize="small" />} onClick={() => setStep(1)} sx={{ mb: 1.5, borderRadius: '10px', textTransform: 'none', fontWeight: 750 }}>{L('Change category')}</Button>
           <Stack spacing={2.25}>
             {Object.keys(errors).length > 0 && (
-              <Alert severity="error" sx={{ borderRadius: 3 }}>
+              <Alert severity="error" sx={{ borderRadius: '14px' }}>
                 <Typography variant="body2" fontWeight={800}>{L('Please correct the highlighted field(s):')}</Typography>
                 {Object.values(errors).map((message) => <Typography key={message} variant="body2">• {message}</Typography>)}
               </Alert>
             )}
-            <Alert severity="info" icon={<ImageIcon />} sx={{ borderRadius: 3 }}>
+            <Alert severity="info" icon={<ImageIcon />} sx={{ borderRadius: '14px' }}>
               {relatedVehicleId && <><strong>{L('Truck-linked report.')}</strong> {L('This issue will remain connected to the assigned vehicle')}{relatedTripId ? ` ${L('and current trip')}` : ''}.<br /></>}
-              {L('Responsible department')}: <strong>{C(cat?.responsibleArea || area.code)} {L('Team')}</strong>
-              {cat?.workshopPending && area.code !== 'WORKSHOP' ? ` ${L('and linked to the Workshop queue.')}` : '.'}
+              {chosen.length > 1
+                ? <>{chosen.length} {L('reports will be sent')}: {chosen.map((c, i) => <span key={c.code}>{i ? ', ' : ''}<strong>{label({ en: c.labelEn, sw: c.labelSw })}</strong> → {C(c.responsibleArea || area.code)}</span>)}.</>
+                : <>{L('Responsible department')}: <strong>{C(cat?.responsibleArea || area.code)} {L('Team')}</strong></>}
+              {chosen.some((c) => c.workshopPending) && area.code !== 'WORKSHOP' ? ` ${L('Linked to the Workshop queue.')}` : chosen.length > 1 ? '' : '.'}
             </Alert>
 
             {needsVehiclePicker && (
@@ -330,8 +415,22 @@ export default function ReportIssue() {
                     helperText={errors.vehicleId || (selectedVehicle ? (selectedVehicle.trailerRegistrationNumber ? `${L('Trailer')}: ${selectedVehicle.trailerRegistrationNumber}` : L('No trailer currently attached')) : L('Select the truck this issue is about'))}
                   />
                 ) : (
-                  <Alert severity="warning" sx={{ borderRadius: 3 }}>{L('No trucks are currently assigned to you. Contact Fleet if this issue concerns a specific truck.')}</Alert>
+                  <Alert severity="warning" sx={{ borderRadius: '14px' }}>{L('No trucks are currently assigned to you. Contact Fleet if this issue concerns a specific truck.')}</Alert>
                 )}
+              </FormSection>
+            )}
+
+            {['FLEET', 'WORKSHOP'].includes(area.code) && (
+              <FormSection icon={BuildIcon} title={L('Which part of the truck?')} color="secondary">
+                <TruckPartPicker
+                  multiple
+                  value={parts}
+                  onChange={setParts}
+                  vehicleId={relatedVehicleId || null}
+                  truckNumber={selectedVehicle?.registrationNumber}
+                  trailerNumber={selectedVehicle ? selectedVehicle.trailerRegistrationNumber || null : undefined}
+                  L={L}
+                />
               </FormSection>
             )}
 
@@ -351,16 +450,8 @@ export default function ReportIssue() {
                 />
                 <TextField sx={fieldSx} label={L('Location')} value={form.location} onChange={(e) => setForm((f) => ({ ...f, location: e.target.value }))} />
                 <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2}>
-                  <TextField select fullWidth sx={fieldSx} label={L('Severity')} value={form.severity} onChange={(e) => setForm((f) => ({ ...f, severity: e.target.value }))}>
-                    {['MINOR', 'MODERATE', 'SERIOUS', 'CRITICAL'].map((s) => (
-                      <MenuItem key={s} value={s}><Stack direction="row" spacing={1.1} alignItems="center"><Dot color={SEVERITY_COLOR[s]} />{C(s)}</Stack></MenuItem>
-                    ))}
-                  </TextField>
-                  <TextField select fullWidth sx={fieldSx} label={L('Urgency')} value={form.urgency} onChange={(e) => setForm((f) => ({ ...f, urgency: e.target.value }))}>
-                    {['LOW', 'MEDIUM', 'HIGH', 'CRITICAL'].map((s) => (
-                      <MenuItem key={s} value={s}><Stack direction="row" spacing={1.1} alignItems="center"><Dot color={URGENCY_COLOR[s]} />{C(s)}</Stack></MenuItem>
-                    ))}
-                  </TextField>
+                  <LevelPicker label={L('Severity')} value={form.severity} options={['MINOR', 'MODERATE', 'SERIOUS', 'CRITICAL']} colours={SEVERITY_COLOR} name={C} onChange={(v) => setForm((f) => ({ ...f, severity: v }))} />
+                  <LevelPicker label={L('Urgency')} value={form.urgency} options={['LOW', 'MEDIUM', 'HIGH', 'CRITICAL']} colours={URGENCY_COLOR} name={C} onChange={(v) => setForm((f) => ({ ...f, urgency: v }))} />
                 </Stack>
               </Stack>
             </FormSection>
@@ -399,7 +490,7 @@ export default function ReportIssue() {
             )}
 
             <FormSection icon={UploadFileIcon} title={L('Attachments')} color="info">
-              <Button component="label" variant="outlined" startIcon={<UploadFileIcon />} fullWidth sx={{ borderRadius: 3, py: 1.4, borderStyle: 'dashed', textTransform: 'none', fontWeight: 700 }}>
+              <Button component="label" variant="outlined" startIcon={<UploadFileIcon />} fullWidth sx={{ borderRadius: '14px', py: 1.6, borderStyle: 'dashed', borderWidth: '1.5px', textTransform: 'none', fontWeight: 750, '&:hover': { borderStyle: 'dashed', borderWidth: '1.5px' } }}>
                 {L('Add images or supporting files (optional)')}
                 <input type="file" hidden multiple accept="image/png,image/jpeg,image/gif,image/webp,.pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.txt,.csv,.zip" onChange={addFiles} />
               </Button>
@@ -413,15 +504,17 @@ export default function ReportIssue() {
             </FormSection>
 
             <Box sx={{
-              p: { xs: 2, sm: 2.5 }, borderRadius: 3.5, border: '1px solid',
-              borderColor: (t) => alpha(t.palette.divider, 0.65), bgcolor: (t) => alpha(t.palette.text.primary, 0.015),
+              position: 'sticky', bottom: 12, zIndex: 2,
+              p: { xs: 1.5, sm: 1.75 }, borderRadius: '18px', border: '1px solid',
+              borderColor: (t) => alpha(t.palette.divider, 0.8), bgcolor: (t) => alpha(t.palette.background.paper, 0.92), backdropFilter: 'blur(10px)',
+              boxShadow: (t) => `0 18px 40px -24px ${alpha(t.palette.common.black, 0.5)}`,
             }}>
               <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.5} alignItems={{ sm: 'center' }} justifyContent="space-between">
                 <FormControlLabel control={<Switch checked={form.isAnonymous} onChange={(e) => setForm((f) => ({ ...f, isAnonymous: e.target.checked }))} />} label={L('Report anonymously')} />
                 <Button
-                  size="large" variant="contained" disableElevation disabled={saving} onClick={submit}
+                  size="large" variant="contained" disableElevation disabled={saving} onClick={submit} endIcon={<SendIcon />}
                   sx={{
-                    borderRadius: 3, fontWeight: 800, textTransform: 'none', py: 1.25, px: 4,
+                    borderRadius: '12px', fontWeight: 800, textTransform: 'none', py: 1.1, px: 3.5,
                     background: (t) => `linear-gradient(120deg, ${t.palette.primary.main}, ${t.palette.primary.dark})`,
                     boxShadow: (t) => `0 14px 28px -14px ${alpha(t.palette.primary.main, 0.65)}`,
                     transition: '.2s ease',
@@ -431,7 +524,7 @@ export default function ReportIssue() {
                   {saving ? '…' : (L('Submit Report'))}
                 </Button>
               </Stack>
-              {form.isAnonymous && <Alert severity="info" sx={{ borderRadius: 3, mt: 1.5 }}>{L("Your name won't be attached, but the report still belongs to your company.")}</Alert>}
+              {form.isAnonymous && <Alert severity="info" sx={{ borderRadius: '14px', mt: 1.5 }}>{L("Your name won't be attached, but the report still belongs to your company.")}</Alert>}
             </Box>
           </Stack>
         </Box>

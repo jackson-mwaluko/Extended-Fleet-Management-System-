@@ -598,7 +598,7 @@ export async function runCriticalNotificationEscalation() {
 }
 
 // V34 — fleet managers (TM/OM) + super admins for a company, for overstay alerts.
-async function fleetManagerRecipients(companyId = null) {
+export async function fleetManagerRecipients(companyId = null) {
   const [supers, managers] = await Promise.all([
     prisma.user.findMany({ where: { isActive: true, role: 'SUPER_ADMIN' }, select: { id: true } }),
     prisma.user.findMany({ where: {
@@ -610,7 +610,7 @@ async function fleetManagerRecipients(companyId = null) {
   return [...ids].map((id) => ({ id }));
 }
 
-async function tripPeople(trip) {
+export async function tripPeople(trip) {
   const out = { driverUserId: null, coordinatorUserId: null };
   if (trip.driverId) {
     const dp = await prisma.driverProfile.findUnique({ where: { id: trip.driverId }, select: { employee: { select: { userId: true } } } }).catch(() => null);

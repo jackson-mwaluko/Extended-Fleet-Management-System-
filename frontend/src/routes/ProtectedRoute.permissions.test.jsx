@@ -14,7 +14,7 @@ const open = (path) => render(<MemoryRouter initialEntries={[path]}><ProtectedRo
 describe('direct URLs use navigation permissions', () => {
   it('blocks a bookmarked action page without its action grant', () => {
     state.user.fleetPermissions = ['fleet.cargo.view'];
-    open('/fleet/cargo/allocate');
+    open('/fleet/setup/rates');
     expect(screen.getByText('Access blocked')).toBeInTheDocument();
     expect(screen.queryByText('Protected page')).not.toBeInTheDocument();
   });

@@ -6,11 +6,17 @@ import { canAccessCompany } from '../../utils/companyScope.js';
 import { canJobTransition, nextJobStatuses, requiresSecondApprover, computeTotals, AWAITING_SHEQ_STATUSES } from '../../services/workshop/job.service.js';
 import { sendJobToSheq, sheqDecideJob, SHEQ_DECISION_ROLES } from '../../services/workshop/sheqTesting.service.js';
 import { notify } from '../../services/notification.service.js';
+import { partsForItem } from '../../services/fleet/truckComponents.service.js';
+import { resolveChecklist } from '../../services/fleet/checklistTemplate.service.js';
+import { coordinatorVehicleIds } from '../../services/workshop/coordinatorScope.js';
 
 async function loadJob(id, user) {
   const job = await prisma.workshopJob.findUnique({ where: { id }, include: { parts: true } });
   if (!job) throw ApiError.notFound('Job card not found');
   if (!(await canAccessCompany(user, job.companyId))) throw ApiError.forbidden('No access to this company');
+  // A Transport Coordinator opens job cards only for their own trucks.
+  const tcTrucks = await coordinatorVehicleIds(user);
+  if (tcTrucks && !tcTrucks.has(job.vehicleId)) throw ApiError.forbidden('This truck is not one of yours');
   return job;
 }
 
@@ -59,6 +65,7 @@ export const getJob = asyncHandler(async (req, res) => {
     prisma.workshopJobStatusHistory.findMany({ where: { jobId: job.id }, orderBy: { createdAt: 'asc' } }).catch(() => []),
     job.sourceReportId ? prisma.serviceReport.findUnique({ where: { id: job.sourceReportId }, select: { id: true, reportNumber: true } }).catch(() => null) : null,
   ]);
+  const components = await jobComponents(job);
   res.json({ success: true, data: {
     ...job,
     requiresSecondApprover: requiresSecondApprover(job),
@@ -69,8 +76,35 @@ export const getJob = asyncHandler(async (req, res) => {
     vehicleExpense: { totalJobs: vehicleAgg?._count || 0, openJobs: vehicleOpenCount, totalCost: Number(vehicleAgg?._sum?.totalCost || 0), currency: job.currency },
     history,
     sourceReport,
+    components,
   } });
 });
+
+/*
+ * The part(s) of the truck a job card is for: the part its defect report was
+ * filed against, or the parts the failed post-trip checklist answers that
+ * raised it check. Best-effort — a job card never fails to open over this.
+ */
+async function jobComponents(job) {
+  const [links, items] = await Promise.all([
+    job.sourceReportId
+      ? prisma.vehicleComponentReport.findMany({ where: { reportId: job.sourceReportId }, select: { componentCode: true, componentName: true, section: true } }).catch(() => [])
+      : [],
+    prisma.postTripInspectionItem.findMany({ where: { workshopJobId: job.id }, select: { itemCode: true, label: true } }).catch(() => []),
+  ]);
+  const parts = [];
+  for (const link of links) parts.push({ code: link.componentCode, name: link.componentName, section: link.section, source: 'REPORT' });
+  if (items.length) {
+    const checklist = await resolveChecklist(job.companyId, 'POST_TRIP').catch(() => null);
+    const mapping = new Map((checklist?.items || []).map((item) => [item.code, partsForItem(item)]));
+    for (const item of items) {
+      for (const code of mapping.get(item.itemCode) || partsForItem({ code: item.itemCode })) {
+        if (!parts.some((p) => p.code === code)) parts.push({ code, name: null, section: null, source: 'POST_TRIP', question: item.label });
+      }
+    }
+  }
+  return parts;
+}
 
 // PATCH /workshop/jobs/:id/advance { toStatus, diagnosis, assignedToId, labourCost, testPassed, safetyCritical }
 export const advanceJob = asyncHandler(async (req, res) => {
@@ -86,6 +120,15 @@ export const advanceJob = asyncHandler(async (req, res) => {
     data.operationalImpact = impact;
   }
   if ('sheqReleaseRequired' in b) data.sheqReleaseRequired = !!b.sheqReleaseRequired;
+  if ('expectedReadyAt' in b) {
+    if (b.expectedReadyAt == null || b.expectedReadyAt === '') data.expectedReadyAt = null;
+    else {
+      const eta = new Date(b.expectedReadyAt);
+      if (Number.isNaN(eta.getTime())) throw ApiError.badRequest('ETA is not a valid date');
+      if (eta < new Date(job.createdAt)) throw ApiError.badRequest('ETA cannot be before the job was opened');
+      data.expectedReadyAt = eta;
+    }
+  }
   // Testing is SHEQ's call now: Workshop cannot mark its own repair as passed.
 
   if (b.toStatus) {

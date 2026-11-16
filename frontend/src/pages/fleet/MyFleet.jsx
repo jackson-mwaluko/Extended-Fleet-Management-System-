@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import {
-  Alert, Avatar, Box, Button, Card, CardContent, Chip, Collapse,
+  Alert, Avatar, Box, Button, ButtonBase, Card, CardContent, Checkbox, Chip, Collapse,
   Dialog, DialogActions, DialogContent, DialogTitle, Divider, Grid, IconButton, InputAdornment, LinearProgress,
   ListItemIcon, ListItemText, Menu, MenuItem, Pagination, Stack, Tab, Tabs, TextField, Tooltip, Typography,
 } from '@mui/material';
@@ -49,21 +49,33 @@ import { useToast } from '../../context/ToastContext.jsx';
 import { useFleetPermissions } from '../../utils/fleetPermissions.js';
 import FleetQrLabelDialog from '../../components/fleet/FleetQrLabelDialog.jsx';
 import PostTripChecklistQueue from '../../components/fleet/PostTripChecklistQueue.jsx';
-import { MiniStat, SlimHeader } from '../../components/dashboard/commandUi.jsx';
+import { HOWO_PICTURE, TRACTOR_PICTURE } from '../../components/dashboard/TruckPicture.jsx';
+import { DRIVER_AVATAR } from '../../components/compliance/TruckComplianceBoard.jsx';
+import HeadsetIcon from '@mui/icons-material/HeadsetMicOutlined';
+import PlayCircleIcon from '@mui/icons-material/PlayCircleOutline';
+import EventIcon from '@mui/icons-material/EventOutlined';
+import FlagIcon from '@mui/icons-material/FlagOutlined';
+import VisibilityIcon from '@mui/icons-material/VisibilityOutlined';
+import ArrowForwardIcon from '@mui/icons-material/ArrowForwardRounded';
+import ViewListIcon from '@mui/icons-material/ViewListRounded';
+import GridViewIcon from '@mui/icons-material/GridViewRounded';
+import BarChartIcon from '@mui/icons-material/BarChartRounded';
+import ChecklistIcon from '@mui/icons-material/ChecklistRounded';
+import RefreshIcon from '@mui/icons-material/RefreshRounded';
 
 // A safari can be cancelled up to Loaded, never once the journey has started — matches the server.
 const CANCELLABLE_STATUSES = ['DRAFT', 'AWAITING_APPROVAL', 'OFFERED_TO_DRIVER', 'ACCEPTED', 'DECLINED', 'PRE_TRIP_INSPECTION', 'READY_FOR_LOADING', 'LOADING', 'LOADED', 'SUSPENDED'];
 import { pretty, tripStatusColor } from './_shared.js';
 import { pageSx } from './_ui.jsx';
 import { ResponsiveContainer, PieChart, Pie, Cell, Tooltip as ChartTooltip, BarChart, Bar, XAxis, YAxis, CartesianGrid, LineChart, Line } from 'recharts';
+import { useBrand } from '../../theme/brand.js';
+import HandoverDialog from '../../components/fleet/HandoverDialog.jsx';
 
 const n = (v, d = 0) => Number(v || 0).toLocaleString(undefined, { maximumFractionDigits: d });
 const money = (v, ccy = 'TZS') => `${ccy} ${Number(v || 0).toLocaleString(undefined, { maximumFractionDigits: 0 })}`;
 const dateTime = (v) => v ? new Date(v).toLocaleString() : '—';
 const dateInput = (v) => v ? new Date(new Date(v).getTime() - new Date(v).getTimezoneOffset() * 60000).toISOString().slice(0, 16) : '';
 const daysUntil = (v) => v ? Math.ceil((new Date(v).getTime() - Date.now()) / 86400000) : null;
-const todayInput = () => new Date().toISOString().slice(0, 10);
-const afterDaysInput = (days) => new Date(Date.now() + days * 86400000).toISOString().slice(0, 10);
 const timeAgo = (v) => {
   if (!v) return '';
   const mins = Math.round((Date.now() - new Date(v).getTime()) / 60000);
@@ -76,8 +88,16 @@ const timeAgo = (v) => {
 const PAGE_SIZE = 20;
 const BOARD_URL = '/fleet/my-fleet';
 // Truck · Driver · Journey · Alerts · Actions
-const TRUCK_GRID = 'minmax(125px,.75fr) minmax(170px,1.05fr) minmax(190px,1.25fr) minmax(160px,1fr) 196px';
-const STAGES = [['ALL', 'All'], ['ON_ROAD', 'On road'], ['BORDER', 'At border'], ['OFFLOADING', 'At destination'], ['AVAILABLE', 'Available'], ['ATTENTION', 'Need attention']];
+const TRUCK_GRID = {
+  lg: '28px minmax(0,1fr) minmax(0,1.1fr) 116px minmax(0,1.1fr) minmax(0,.9fr) 150px 80px',
+  xl: '32px minmax(0,1fr) minmax(0,1.15fr) 128px minmax(0,1.2fr) minmax(0,.8fr) 158px 160px',
+};
+const STAGES = [['ALL', 'All'], ['AVAILABLE', 'Available'], ['ON_ROAD', 'On Safari'], ['BORDER', 'At Border'], ['OFFLOADING', 'At Destination'], ['WORKSHOP', 'In Workshop'], ['ATTENTION', 'Need Attention']];
+const STAGE_DOT = { ALL: null, AVAILABLE: '#16a34a', ON_ROAD: '#2563eb', BORDER: '#f59e0b', OFFLOADING: '#7c3aed', WORKSHOP: '#64748b', ATTENTION: '#dc2626' };
+const WORKSHOP_STATUSES = ['UNDER_MAINTENANCE', 'BREAKDOWN', 'ACCIDENT'];
+/** A truck held by the workshop: its own status says so. Exported for the tests. */
+export const inWorkshop = (row) => WORKSHOP_STATUSES.includes(row?.vehicle?.status);
+const PLANNED_STATUSES = ['DRAFT', 'AWAITING_APPROVAL', 'OFFERED_TO_DRIVER', 'ACCEPTED', 'PRE_TRIP_INSPECTION', 'READY_FOR_LOADING', 'LOADING', 'LOADED'];
 
 const softCard = {
   borderRadius: 4,
@@ -131,7 +151,8 @@ const KPI = ({ icon, label, value, sub, color = 'primary', onClick }) => (
 
 function stageMatches(stage, row) {
   if (stage === 'ALL') return true;
-  if (stage === 'AVAILABLE') return !row.trip;
+  if (stage === 'AVAILABLE') return !row.trip && !inWorkshop(row);
+  if (stage === 'WORKSHOP') return inWorkshop(row);
   if (stage === 'ATTENTION') return operationalAlerts(row).length > 0 || (row.readiness && row.readiness.status !== 'READY');
   if (stage === 'BORDER') return row.trip?.status === 'AT_BORDER';
   if (stage === 'OFFLOADING') return ['ARRIVED', 'OFFLOADING', 'DELIVERED'].includes(row.trip?.status);
@@ -317,6 +338,7 @@ function StepDialog({ step, busy, error, onChange, onClose, onSubmit }) {
 }
 
 export default function MyFleet() {
+  const B = useBrand();
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const { toast } = useToast();
@@ -340,10 +362,6 @@ export default function MyFleet() {
   const [handovers, setHandovers] = useState([]);
   const [handoverMeta, setHandoverMeta] = useState({});
   const [handoverOpen, setHandoverOpen] = useState(false);
-  const [handoverRecipients, setHandoverRecipients] = useState([]);
-  const [handoverVehicles, setHandoverVehicles] = useState([]);
-  const [handoverBusy, setHandoverBusy] = useState(false);
-  const [handoverForm, setHandoverForm] = useState({ recipientCoordinatorId: '', vehicleIds: [], reasonType: 'OTHER', reason: '', startDate: todayInput(), endDate: afterDaysInput(7) });
   const [driverCredentials, setDriverCredentials] = useState(null);
   const [insights, setInsights] = useState(null);
   const [insightDays, setInsightDays] = useState(30);
@@ -353,6 +371,9 @@ export default function MyFleet() {
   const [page, setPage] = useState(1);
   const [step, setStep] = useState(null);
   const [stepBusy, setStepBusy] = useState(false);
+  const [selected, setSelected] = useState(() => new Set());
+  const [view, setView] = useState('list');
+  const [dueSoon, setDueSoon] = useState(null);
 
   // Board first (painted from cache when we have it), everything else in the background.
   // load(false) on mount reuses the login prefetch / server cache; any other call
@@ -407,6 +428,14 @@ export default function MyFleet() {
   }, [routes.length, clients.length]);
 
   const summary = data?.summary || {};
+  // Maintenance due within a week on my trucks (Workshop data; quietly absent if the module is off).
+  useEffect(() => {
+    const mine = new Set((data?.rows || []).map((r) => r.vehicle?.id));
+    if (!mine.size) return;
+    api.get('/workshop/maintenance/plans', { _silent: true })
+      .then((r) => setDueSoon((r.data?.data || []).filter((pl) => mine.has(pl.vehicleId) && (['DUE', 'OVERDUE'].includes(pl.due?.status) || (pl.due?.dueInDays != null && pl.due.dueInDays <= 7))).length))
+      .catch(() => setDueSoon(null));
+  }, [data]);
   const matches = useCallback((row) => {
     if (!search.trim()) return true;
     const hay = [row.vehicle?.registrationNumber, row.trailer?.registrationNumber, row.driver?.displayName, row.driver?.phone,
@@ -428,7 +457,6 @@ export default function MyFleet() {
   const pendingHandovers = useMemo(() => handovers.flatMap((handover) => (handover.invites || [])
     .filter((invite) => invite.recipientCoordinatorId === handoverMeta.myEmployeeId && invite.status === 'PENDING')
     .map((invite) => ({ ...invite, handover }))), [handovers, handoverMeta.myEmployeeId]);
-  const activeHandovers = useMemo(() => handovers.filter((handover) => ['INVITED', 'PARTIALLY_ACCEPTED', 'ACTIVE'].includes(handover.status)), [handovers]);
   const scorecardByDriver = useMemo(() => new Map((insights?.driverScorecards || []).map((row) => [row.driverId, row])), [insights]);
 
   const openTripEditor = (row) => {
@@ -528,41 +556,12 @@ export default function MyFleet() {
     } catch (e) { toast.error(e.response?.data?.message || 'Could not open driver chat'); }
   };
 
-  const openHandover = async () => {
-    setHandoverBusy(true);
-    try {
-      let sourceId = handoverMeta.myEmployeeId;
-      if (!sourceId) {
-        const h = await api.get('/fleet/handovers');
-        setHandovers(h.data?.data || []); setHandoverMeta(h.data?.meta || {}); sourceId = h.data?.meta?.myEmployeeId;
-      }
-      if (!sourceId) throw new Error('Your Transport Coordinator employee profile is not linked');
-      const [recipients, vehicles] = await Promise.all([
-        api.get('/fleet/handovers/recipients'),
-        api.get('/fleet/handovers/source-vehicles', { params: { sourceCoordinatorId: sourceId } }),
-      ]);
-      setHandoverRecipients(recipients.data?.data || []);
-      setHandoverVehicles(vehicles.data?.data || []);
-      setHandoverForm({ recipientCoordinatorId: '', vehicleIds: [], reasonType: 'OTHER', reason: '', startDate: todayInput(), endDate: afterDaysInput(7) });
-      setHandoverOpen(true);
-    } catch (e) { toast.error(e.response?.data?.message || e.message || 'Could not prepare handover'); }
-    finally { setHandoverBusy(false); }
-  };
-
-  const createHandover = async () => {
-    if (!handoverForm.recipientCoordinatorId) return toast.error('Select the receiving Transport Coordinator');
-    if (!handoverForm.vehicleIds.length) return toast.error('Select at least one of your trucks');
-    setHandoverBusy(true);
-    try {
-      await api.post('/fleet/handovers', {
-        sourceCoordinatorId: handoverMeta.myEmployeeId,
-        reasonType: handoverForm.reasonType, reason: handoverForm.reason, startDate: handoverForm.startDate, endDate: handoverForm.endDate,
-        invites: [{ recipientCoordinatorId: handoverForm.recipientCoordinatorId, vehicleIds: handoverForm.vehicleIds }],
-      }, { _silent: true });
-      toast.success('Temporary handover request sent'); setHandoverOpen(false); await load();
-    } catch (e) { toast.error(e.response?.data?.message || 'Could not create handover'); }
-    finally { setHandoverBusy(false); }
-  };
+  const openHandover = () => setHandoverOpen(true);
+  const refreshHandovers = () => api.get('/fleet/handovers', { _silent: true }).then((h) => { setHandovers(h.data?.data || []); setHandoverMeta(h.data?.meta || {}); }).catch(() => {});
+  // Older links to ?handover=1 still open the form here.
+  useEffect(() => {
+    if (searchParams.get('handover') === '1') openHandover();
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   const respondHandover = async (inviteId, decision) => {
     try {
@@ -648,6 +647,8 @@ export default function MyFleet() {
     const items = [
       { label: 'View safari', icon: RouteIcon, show: !!row.trip, run: () => navigate(`/fleet/trips/${row.trip.id}/updates`) },
       { label: 'Refuel plan', icon: LocalGasStationIcon, show: !!row.trip && can('fleet.fuel.allocate'), run: () => loadFuelPoints(row) },
+      { label: row.driver?.phone ? `Call ${row.driver.phone}` : 'Call driver', icon: PhoneIcon, show: !!row.driver?.phone, run: () => { window.location.href = `tel:${String(row.driver.phone).replace(/\s+/g, '')}`; } },
+      { label: 'Chat driver', icon: ForumIcon, show: !!row.driver, run: () => chatDriver(row) },
       { label: 'Truck 360', icon: LocalShippingIcon, show: true, run: () => navigate(`/fleet/vehicles/${row.vehicle.id}/360`) },
       { label: 'Maintenance', icon: BuildIcon, show: true, run: () => navigate(`/workshop/issues?vehicleId=${row.vehicle.id}`) },
       { divider: true },
@@ -667,121 +668,134 @@ export default function MyFleet() {
 
   const iconBtnSx = { width: 30, height: 30, border: '1px solid', borderColor: 'divider', borderRadius: '8px' };
 
+  const toggleSelect = (id) => setSelected((prev) => { const n2 = new Set(prev); if (n2.has(id)) n2.delete(id); else n2.add(id); return n2; });
+
+  /** What to do next with this truck, as one button. */
+  const nextAction = (row) => {
+    const trip = row.trip;
+    if (inWorkshop(row)) return { label: 'View Work Order', icon: BuildIcon, run: () => navigate('/workshop/issues') };
+    if (trip?.status === 'LOADED' && can('fleet.trip.update')) return { label: 'Start Journey', icon: PlayCircleIcon, run: () => transition(row, 'DEPARTED'), strong: true };
+    if (trip?.status === 'OFFLOADING' && can('fleet.trip.complete')) return { label: 'Complete Safari', icon: DoneAllIcon, run: () => transition(row, 'COMPLETED'), strong: true };
+    if (trip) return { label: 'View Safari', icon: RouteIcon, run: () => navigate(`/fleet/trips/${trip.id}/updates`) };
+    return { label: 'Assign Trip', icon: EventIcon, run: () => navigate(`/fleet/trips?new=trip&vehicleId=${row.vehicle.id}`) };
+  };
+
+  const statusPill = (row) => {
+    if (inWorkshop(row)) return { label: 'In Workshop', color: '#2563eb', icon: BuildIcon };
+    if (!row.trip) return { label: 'Available', color: '#16a34a' };
+    if (row.trip.status === 'AT_BORDER') return { label: 'At Border', color: '#f59e0b' };
+    if (['ARRIVED', 'OFFLOADING', 'DELIVERED'].includes(row.trip.status)) return { label: 'At Destination', color: B.mid };
+    if (PLANNED_STATUSES.includes(row.trip.status)) return { label: pretty(row.trip.status), color: '#0891b2' };
+    return { label: 'On Safari', color: '#2563eb' };
+  };
+
   const truckRow = (row) => {
     const alerts = operationalAlerts(row);
     const trip = row.trip;
-    const driverScore = row.driver?.id ? scorecardByDriver.get(row.driver.id) : null;
     const phoneHref = row.driver?.phone ? `tel:${String(row.driver.phone).replace(/\s+/g, '')}` : undefined;
     const ready = readinessMeta(row.readiness);
     const open = expanded === row.vehicle.id;
     const location = row.currentLocation?.label || (row.currentLocation?.gpsLat ? `${row.currentLocation.gpsLat}, ${row.currentLocation.gpsLng}` : null);
     const route = trip && (trip.origin || trip.destination) ? `${trip.origin || '—'} → ${trip.destination || '—'}` : null;
-    const primary = trip?.status === 'LOADED' && can('fleet.trip.update') ? { label: 'Start journey', short: 'Start', run: () => transition(row, 'DEPARTED') }
-      : trip?.status === 'OFFLOADING' && can('fleet.trip.complete') ? { label: 'Complete safari', short: 'Complete', run: () => transition(row, 'COMPLETED') }
-        : null;
-    // Readiness issue first (with its reasons in a tooltip), then operational alerts.
     const readinessIssues = [...(row.readiness?.blockers || []), ...(row.readiness?.warnings || [])];
     const flags = [
+      ...(inWorkshop(row) ? [{ label: 'Workshop', color: 'error', tip: 'The truck is with the workshop' }] : []),
       ...(row.readiness && row.readiness.status !== 'READY' ? [{ label: ready.label, color: ready.color, tip: readinessIssues.map((i) => i.reason || i.title).filter(Boolean).slice(0, 4).join(' · ') || 'Review readiness' }] : []),
-      ...alerts.map((a) => ({ ...a, tip: a.label })),
+      ...alerts.map((al) => ({ ...al, tip: al.label })),
     ];
-    const worst = flags.some((f) => f.color === 'error') ? 'error' : flags.length ? 'warning' : 'success';
-    const col = (order) => ({ order: { xs: order, lg: 0 }, gridColumn: { xs: '1 / -1', lg: 'auto' }, minWidth: 0 });
-    const strong = { fontSize: 13, fontWeight: 700, lineHeight: 1.3 };
-    const soft = { fontSize: 11.5, color: 'text.secondary', lineHeight: 1.35 };
+    const st = statusPill(row);
+    const next = nextAction(row);
+    const flagColor = (c) => ({ error: '#dc2626', warning: '#d97706', success: '#16a34a', primary: B.main, info: '#0284c7' }[c] || '#64748b');
+    const NextIcon = next.icon;
+    const StIcon = st.icon;
+    const toggle = () => setExpanded(open ? null : row.vehicle.id);
 
     return <Box key={row.vehicle.id} sx={{ borderBottom: '1px solid', borderColor: 'divider', '&:last-of-type': { borderBottom: 0 } }}>
-      <Box
-        role="button"
-        tabIndex={0}
-        aria-expanded={open}
-        onClick={() => setExpanded(open ? null : row.vehicle.id)}
-        onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setExpanded(open ? null : row.vehicle.id); } }}
+      <Box role="button" tabIndex={0} aria-expanded={open} aria-label={`Truck ${row.vehicle.registrationNumber}`} onClick={toggle}
+        onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggle(); } }}
         sx={{
-          display: 'grid',
-          gridTemplateColumns: { xs: '1fr auto', lg: TRUCK_GRID },
-          columnGap: 1.5, rowGap: 0.75, alignItems: 'center', pl: 1.75, pr: 1.5, py: 1, cursor: 'pointer',
-          // Coloured edge = overall state of the truck, so warnings are visible without taking text space.
-          boxShadow: (t) => `inset 3px 0 0 ${t.palette[worst].main}`,
-          bgcolor: (t) => (open ? alpha(t.palette.primary.main, 0.035) : 'transparent'),
-          transition: 'background-color .15s ease',
-          '&:hover': { bgcolor: (t) => alpha(t.palette.primary.main, 0.045) },
-          '&:focus-visible': { outline: '2px solid', outlineColor: 'primary.main', outlineOffset: -2 },
-        }}
-      >
-        {/* Truck + trailer */}
-        <Stack direction="row" spacing={1} alignItems="center" sx={{ minWidth: 0 }}>
-          <Avatar variant="rounded" src={row.vehicle.imageUrl || undefined} sx={{ width: 34, height: 34, borderRadius: '9px', color: 'primary.main', bgcolor: (t) => alpha(t.palette.primary.main, 0.1) }}><LocalShippingIcon sx={{ fontSize: 18 }} /></Avatar>
+          display: 'grid', gridTemplateColumns: { xs: 'auto 1fr', lg: TRUCK_GRID.lg, xl: TRUCK_GRID.xl }, columnGap: { lg: 1.25, xl: 1.75 }, rowGap: 1, alignItems: 'center', px: { lg: 1.5, xl: 2 }, py: 1.1, cursor: 'pointer',
+          bgcolor: (t) => (open || selected.has(row.vehicle.id) ? alpha(t.palette.primary.main, 0.04) : 'transparent'),
+          '&:hover': { bgcolor: (t) => alpha(t.palette.primary.main, 0.045) }, '&:focus-visible': { outline: '2px solid', outlineColor: 'primary.main', outlineOffset: -2 },
+        }}>
+        <Box onClick={(e) => e.stopPropagation()} sx={{ display: { xs: 'none', lg: 'block' } }}><Checkbox size="small" checked={selected.has(row.vehicle.id)} onChange={() => toggleSelect(row.vehicle.id)} inputProps={{ 'aria-label': `Select ${row.vehicle.registrationNumber}` }} /></Box>
+
+        {/* Truck & trailer */}
+        <Stack direction="row" spacing={1.25} alignItems="center" sx={{ minWidth: 0 }}>
+          <Box sx={{ width: { xs: 64, lg: 52, xl: 64 }, height: { xs: 42, lg: 36, xl: 42 }, flexShrink: 0, borderRadius: '10px', display: 'grid', placeItems: 'center', overflow: 'hidden', background: 'radial-gradient(70% 70% at 50% 80%, rgba(124,58,237,.12), rgba(124,58,237,.02))' }}>
+            <Box component="img" src={row.vehicle.imageUrl || TRACTOR_PICTURE} alt="" loading="lazy" sx={{ width: '94%', height: '94%', objectFit: 'contain' }} />
+          </Box>
           <Box sx={{ minWidth: 0 }}>
-            <Typography sx={{ ...strong, fontSize: 14, fontWeight: 800, whiteSpace: 'nowrap' }}>{row.vehicle.registrationNumber}</Typography>
-            <Typography sx={{ ...soft, color: row.trailer?.registrationNumber ? 'text.secondary' : 'warning.main', whiteSpace: 'nowrap' }}>
-              {row.trailer?.registrationNumber ? `Trailer ${row.trailer.registrationNumber}` : 'No trailer'}
-            </Typography>
+            <Typography sx={{ fontSize: 14.5, fontWeight: 900 }} noWrap>{row.vehicle.registrationNumber}</Typography>
+            <Typography noWrap sx={{ fontSize: 12, color: row.trailer?.registrationNumber ? 'text.secondary' : 'warning.main' }}>{row.trailer?.registrationNumber ? `Trailer ${row.trailer.registrationNumber}` : 'No trailer'}</Typography>
           </Box>
         </Stack>
 
-        {/* Actions: second cell on phones, last on desktop */}
-        <Stack direction="row" spacing={0.5} alignItems="center" justifyContent="flex-end" onClick={(e) => e.stopPropagation()} sx={{ order: { xs: 0, lg: 5 } }}>
-          {primary && <Tooltip title={primary.label}><Button size="small" variant="contained" color="success" disableElevation startIcon={<DoneAllIcon sx={{ fontSize: 16 }} />} onClick={primary.run} sx={{ borderRadius: '8px', textTransform: 'none', fontWeight: 700, fontSize: 12.5, whiteSpace: 'nowrap', height: 30, px: 1.25, display: { xs: 'none', sm: 'inline-flex' } }}>{primary.short}</Button></Tooltip>}
-          <Tooltip title={row.driver ? 'Chat driver' : 'No driver assigned'}><span><IconButton size="small" color="primary" disabled={!row.driver} onClick={() => chatDriver(row)} sx={iconBtnSx} aria-label="Chat driver"><ForumIcon sx={{ fontSize: 16 }} /></IconButton></span></Tooltip>
-          <Tooltip title={phoneHref ? `Call ${row.driver.phone}` : 'Phone not recorded'}><span><IconButton size="small" color="primary" disabled={!phoneHref} component={phoneHref ? 'a' : 'button'} href={phoneHref} sx={iconBtnSx} aria-label="Call driver"><PhoneIcon sx={{ fontSize: 16 }} /></IconButton></span></Tooltip>
-          <Tooltip title="More actions"><IconButton size="small" onClick={(e) => setMenu({ anchor: e.currentTarget, row })} sx={iconBtnSx} aria-label="More actions"><MoreVertIcon sx={{ fontSize: 17 }} /></IconButton></Tooltip>
-          <Tooltip title={open ? 'Hide details' : 'Show details'}>
-            <IconButton size="small" aria-label={open ? 'Hide details' : 'Show details'} aria-expanded={open} onClick={() => setExpanded(open ? null : row.vehicle.id)} sx={{ width: 30, height: 30, borderRadius: '8px', bgcolor: open ? 'action.selected' : 'transparent' }}>
-              <ExpandMoreIcon sx={{ fontSize: 20, transition: 'transform .2s ease', transform: open ? 'rotate(180deg)' : 'none' }} />
-            </IconButton>
-          </Tooltip>
-        </Stack>
-
-        {/* Driver + phone (score as small text, never squeezing the name) */}
-        <Stack direction="row" spacing={1} alignItems="center" sx={col(2)}>
-          <Avatar src={row.driver?.profilePhotoUrl || undefined} sx={{ width: 26, height: 26 }}><PersonIcon sx={{ fontSize: 15 }} /></Avatar>
+        {/* Driver */}
+        <Stack direction="row" spacing={1.1} alignItems="center" sx={{ minWidth: 0, gridColumn: { xs: '1 / -1', lg: 'auto' } }}>
+          <Avatar src={row.driver ? (row.driver.profilePhotoUrl || DRIVER_AVATAR) : undefined} sx={{ width: { xs: 36, lg: 32, xl: 36 }, height: { xs: 36, lg: 32, xl: 36 }, flexShrink: 0, bgcolor: (t) => alpha(t.palette.text.primary, 0.08) }}><PersonIcon sx={{ fontSize: 18 }} /></Avatar>
           <Box sx={{ minWidth: 0 }}>
             <Tooltip title={row.driver?.displayName || ''} disableHoverListener={!row.driver}>
-              <Typography sx={{ ...strong, color: row.driver ? 'text.primary' : 'error.main', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{row.driver?.displayName || 'No driver assigned'}</Typography>
+              <Typography sx={{ fontSize: 13, fontWeight: 800, textTransform: 'uppercase', color: row.driver ? 'text.primary' : 'error.main', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{row.driver?.displayName || 'No driver assigned'}</Typography>
             </Tooltip>
-            <Typography sx={{ ...soft, whiteSpace: 'nowrap' }}>
-              {row.driver?.phone || 'No phone'}
-              {driverScore?.overallScore != null && <> · <Box component="span" sx={{ fontWeight: 700, color: `${driverScoreMeta(driverScore.overallScore).color}.main` }}>{driverScore.overallScore}/100</Box></>}
+            <Typography noWrap sx={{ fontSize: 12, color: 'text.secondary' }}>{row.driver?.phone || 'No phone'}</Typography>
+          </Box>
+        </Stack>
+
+        {/* Current status */}
+        <Box sx={{ gridColumn: { xs: '1 / -1', lg: 'auto' } }}>
+          <Box component="span" sx={{ display: 'inline-flex', alignItems: 'center', gap: 0.5, px: 1.1, py: 0.45, borderRadius: 99, fontSize: 12.5, fontWeight: 800, color: st.color, bgcolor: alpha(st.color, 0.11), border: '1px solid', borderColor: alpha(st.color, 0.25), whiteSpace: 'nowrap' }}>
+            {StIcon && <StIcon sx={{ fontSize: 15 }} />}{st.label}
+          </Box>
+        </Box>
+
+        {/* Current journey / route */}
+        <Stack direction="row" spacing={1} alignItems="flex-start" sx={{ minWidth: 0, gridColumn: { xs: '1 / -1', lg: 'auto' } }}>
+          {inWorkshop(row) ? <BuildIcon sx={{ fontSize: 18, color: 'text.secondary', mt: 0.2 }} /> : <LocationOnIcon sx={{ fontSize: 18, color: 'text.secondary', mt: 0.2 }} />}
+          <Box sx={{ minWidth: 0 }}>
+            <Typography sx={{ fontSize: 13, fontWeight: 800, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+              {inWorkshop(row) ? 'Workshop repair' : trip ? (route || 'Route not set') : 'Ready for next job'}
+              {trip?.loadedTonnes != null && <Box component="span" sx={{ color: 'text.secondary', fontWeight: 500 }}> · {n(trip.loadedTonnes, 2)} t</Box>}
+            </Typography>
+            <Typography sx={{ fontSize: 12, color: 'text.secondary', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+              {location ? `${location}${row.currentLocation?.at ? ` · ${timeAgo(row.currentLocation.at)}` : ''}` : trip ? trip.number : 'Location pending'}
             </Typography>
           </Box>
         </Stack>
 
-        {/* Journey: status, route, load, location */}
-        <Box sx={col(3)}>
-          <Stack direction="row" spacing={0.75} alignItems="center" sx={{ minWidth: 0 }}>
-            {trip
-              ? <Chip size="small" color={tripStatusColor(trip.status)} label={pretty(trip.status)} sx={{ height: 18, fontSize: 10.5, fontWeight: 700, flexShrink: 0 }} />
-              : <Chip size="small" color="success" variant="outlined" label="Available" sx={{ height: 18, fontSize: 10.5, fontWeight: 700, flexShrink: 0 }} />}
-            <Typography sx={{ ...strong, fontWeight: 650, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-              {trip ? (route || 'Route not set') : 'Ready for next job'}
-              {trip?.loadedTonnes != null && <Box component="span" sx={{ color: 'text.secondary', fontWeight: 500 }}> · {n(trip.loadedTonnes, 2)} t</Box>}
-            </Typography>
-          </Stack>
-          <Stack direction="row" spacing={0.4} alignItems="center" sx={{ mt: 0.25, minWidth: 0 }}>
-            <LocationOnIcon sx={{ fontSize: 13, color: location ? 'primary.main' : 'text.disabled', flexShrink: 0 }} />
-            <Typography sx={{ ...soft, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-              {location ? `${location}${row.currentLocation?.at ? ` · ${timeAgo(row.currentLocation.at)}` : ''}` : 'Location pending'}
-            </Typography>
-          </Stack>
-        </Box>
-
-        {/* Alerts: their own column, so they never hide the truck or driver */}
-        <Stack direction="row" spacing={0.5} flexWrap="wrap" useFlexGap alignItems="center" sx={col(4)}>
-          {flags.length ? flags.slice(0, 3).map((f) => (
+        {/* Alerts */}
+        <Stack direction="row" spacing={0.5} flexWrap="wrap" useFlexGap alignItems="center" sx={{ gridColumn: { xs: '1 / -1', lg: 'auto' } }}>
+          {flags.length ? flags.slice(0, 2).map((f) => (
             <Tooltip key={f.label} title={f.tip}>
-              <Chip size="small" color={f.color === 'default' ? 'default' : f.color} variant={f.color === 'error' ? 'filled' : 'outlined'} label={f.label} sx={{ height: 20, fontSize: 10.5, fontWeight: 700, maxWidth: 170 }} />
+              <Box component="span" sx={{ px: 1, py: 0.35, borderRadius: 99, fontSize: 12, fontWeight: 750, whiteSpace: 'nowrap', maxWidth: '100%', overflow: 'hidden', textOverflow: 'ellipsis', color: flagColor(f.color), bgcolor: alpha(flagColor(f.color), 0.1), border: '1px solid', borderColor: alpha(flagColor(f.color), 0.3) }}>{f.label}</Box>
             </Tooltip>
           )) : <Stack direction="row" spacing={0.4} alignItems="center" sx={{ color: 'success.main' }}><CheckIcon sx={{ fontSize: 15 }} /><Typography sx={{ fontSize: 12, fontWeight: 700 }}>All good</Typography></Stack>}
-          {flags.length > 3 && <Tooltip title={flags.slice(3).map((f) => f.label).join(' · ')}><Chip size="small" label={`+${flags.length - 3}`} sx={{ height: 20, fontSize: 10.5, fontWeight: 700 }} /></Tooltip>}
+          {flags.length > 2 && <Tooltip title={flags.slice(2).map((f) => f.label).join(' · ')}><Box component="span" sx={{ fontSize: 12, fontWeight: 800, color: 'text.secondary' }}>+{flags.length - 2}</Box></Tooltip>}
+        </Stack>
+
+        {/* Next action */}
+        <Box onClick={(e) => e.stopPropagation()} sx={{ gridColumn: { xs: '1 / -1', lg: 'auto' } }}>
+          <Button size="small" variant={next.strong ? 'contained' : 'outlined'} color={next.strong ? 'success' : 'inherit'} disableElevation startIcon={<NextIcon sx={{ fontSize: 17, color: next.strong ? 'inherit' : B.main }} />} onClick={next.run}
+            sx={{ maxWidth: '100%', overflow: 'hidden', '& .MuiButton-startIcon': { mr: 0.6 }, borderRadius: '10px', textTransform: 'none', fontWeight: 800, fontSize: { lg: 12.5, xl: 13 }, whiteSpace: 'nowrap', height: 34, px: { lg: 1, xl: 1.4 }, minWidth: 0, borderColor: 'divider', bgcolor: next.strong ? undefined : 'background.paper' }}>
+            {next.label}
+          </Button>
+        </Box>
+
+        {/* Actions */}
+        <Stack direction="row" spacing={0.6} alignItems="center" justifyContent={{ xs: 'flex-start', lg: 'flex-end' }} onClick={(e) => e.stopPropagation()} sx={{ gridColumn: { xs: '1 / -1', lg: 'auto' } }}>
+          <Tooltip title={open ? 'Hide details' : 'Show details'}><IconButton size="small" aria-label={open ? 'Hide details' : 'Show details'} onClick={toggle} sx={{ ...iconBtnSx, color: open ? 'primary.main' : 'text.secondary' }}><VisibilityIcon sx={{ fontSize: 17 }} /></IconButton></Tooltip>
+          <Box sx={{ display: { xs: 'contents', lg: 'none', xl: 'contents' } }}>
+            <Tooltip title={phoneHref ? `Call ${row.driver.phone}` : 'Phone not recorded'}><span><IconButton size="small" disabled={!phoneHref} component={phoneHref ? 'a' : 'button'} href={phoneHref} sx={{ ...iconBtnSx, color: 'text.secondary' }} aria-label="Call driver"><PhoneIcon sx={{ fontSize: 16 }} /></IconButton></span></Tooltip>
+            <Tooltip title={row.driver ? 'Chat driver' : 'No driver assigned'}><span><IconButton size="small" disabled={!row.driver} onClick={() => chatDriver(row)} sx={{ ...iconBtnSx, color: 'text.secondary' }} aria-label="Chat driver"><ForumIcon sx={{ fontSize: 16 }} /></IconButton></span></Tooltip>
+          </Box>
+          <Tooltip title="More actions"><IconButton size="small" onClick={(e) => setMenu({ anchor: e.currentTarget, row })} sx={{ ...iconBtnSx, color: 'text.secondary' }} aria-label="More actions"><MoreVertIcon sx={{ fontSize: 17 }} /></IconButton></Tooltip>
         </Stack>
       </Box>
 
       <Collapse in={open} unmountOnExit>
-        <Box sx={{ px: 2, pb: 2, pt: 0.5, bgcolor: (t) => alpha(t.palette.primary.main, 0.02) }}>
-          {primary && <Button fullWidth size="small" variant="contained" color="success" disableElevation startIcon={<DoneAllIcon />} onClick={primary.run} sx={{ mb: 1.25, borderRadius: '8px', textTransform: 'none', fontWeight: 700, display: { sm: 'none' } }}>{primary.label}</Button>}
+        <Box sx={{ px: 2.5, pb: 2, pt: 0.5, bgcolor: (t) => alpha(t.palette.primary.main, 0.02) }}>
           {readinessIssues.length > 0 && row.readiness?.status !== 'READY' && (
-            <Alert severity={row.readiness.eligible ? 'warning' : 'error'} sx={{ mb: 1.25, borderRadius: '10px', py: 0, '& .MuiAlert-message': { fontSize: 12.5 } }}>
+            <Alert severity={row.readiness.eligible ? 'warning' : 'error'} sx={{ mb: 1.25, borderRadius: '12px', py: 0, '& .MuiAlert-message': { fontSize: 12.5 } }}>
               {readinessIssues.slice(0, 4).map((i) => i.reason || i.title).filter(Boolean).join(' · ')}
             </Alert>
           )}
@@ -806,59 +820,203 @@ export default function MyFleet() {
     </Box>;
   };
 
+  /** The same truck as a card, for the grid view. */
+  const truckCard = (row) => {
+    const st = statusPill(row);
+    const next = nextAction(row);
+    const NextIcon = next.icon;
+    return (
+      <Box key={row.vehicle.id} sx={{ p: 1.5, borderRadius: '18px', border: '1.5px solid', borderColor: alpha(st.color, 0.25), bgcolor: 'background.paper', transition: 'transform .15s, box-shadow .15s', '&:hover': { transform: 'translateY(-2px)', boxShadow: `0 16px 30px -22px ${st.color}` } }}>
+        <Stack direction="row" justifyContent="space-between" alignItems="center">
+          <Box component="span" sx={{ px: 1, py: 0.35, borderRadius: 99, fontSize: 12, fontWeight: 800, color: st.color, bgcolor: alpha(st.color, 0.11) }}>{st.label}</Box>
+          <IconButton size="small" aria-label="More actions" onClick={(e) => setMenu({ anchor: e.currentTarget, row })}><MoreVertIcon fontSize="small" /></IconButton>
+        </Stack>
+        <Box sx={{ height: 100, display: 'grid', placeItems: 'center', my: 0.5, borderRadius: '14px', background: `radial-gradient(70% 80% at 50% 85%, ${alpha(st.color, 0.15)}, transparent 70%)` }}>
+          <Box component="img" src={row.vehicle.imageUrl || HOWO_PICTURE} alt="" loading="lazy" sx={{ maxWidth: '92%', maxHeight: 92, objectFit: 'contain', filter: 'drop-shadow(0 10px 10px rgba(15,23,42,.18))' }} />
+        </Box>
+        <Typography sx={{ fontSize: 17, fontWeight: 900 }}>{row.vehicle.registrationNumber}</Typography>
+        <Typography sx={{ fontSize: 12, color: 'text.secondary' }}>{row.trailer?.registrationNumber ? `Trailer ${row.trailer.registrationNumber}` : 'No trailer'}</Typography>
+        <Stack direction="row" spacing={1} alignItems="center" sx={{ mt: 1 }}>
+          <Avatar src={row.driver ? (row.driver.profilePhotoUrl || DRIVER_AVATAR) : undefined} sx={{ width: 28, height: 28 }}><PersonIcon sx={{ fontSize: 15 }} /></Avatar>
+          <Typography sx={{ fontSize: 12.5, fontWeight: 750 }} noWrap>{row.driver?.displayName || 'No driver assigned'}</Typography>
+        </Stack>
+        <Button fullWidth size="small" variant={next.strong ? 'contained' : 'outlined'} color={next.strong ? 'success' : 'primary'} disableElevation startIcon={<NextIcon />} onClick={next.run} sx={{ mt: 1.25, borderRadius: '10px', textTransform: 'none', fontWeight: 800 }}>{next.label}</Button>
+      </Box>
+    );
+  };
+
   if (loading && !data) return <Box><Typography variant="h5" fontWeight={950} letterSpacing="-0.02em">My Transport Desk</Typography><Typography variant="body2" color="text.secondary" sx={{ mt: 0.5 }}>Loading your trucks, drivers and safaris…</Typography><LinearProgress sx={{ mt: 2, borderRadius: 5 }} /></Box>;
   if (error && !data) return <Box><Typography variant="h5" fontWeight={950} sx={{ mb: 2 }}>My Transport Desk</Typography><Alert severity="error" sx={{ borderRadius: 3 }} action={<Button onClick={() => load()}>Retry</Button>}>{error}</Alert></Box>;
 
+  const rowsAll = data?.rows || [];
+  const workshopCount = rowsAll.filter(inWorkshop).length;
+  const statusMix = [
+    ['Available', stageCounts.AVAILABLE ?? 0, '#16a34a'],
+    ['On Safari', rowsAll.filter((r) => r.trip && !['AT_BORDER', 'ARRIVED', 'OFFLOADING', 'DELIVERED'].includes(r.trip.status) && !PLANNED_STATUSES.includes(r.trip.status)).length, '#2563eb'],
+    ['Planned', rowsAll.filter((r) => r.trip && PLANNED_STATUSES.includes(r.trip.status)).length, '#0891b2'],
+    ['At Border', rowsAll.filter((r) => r.trip?.status === 'AT_BORDER').length, '#f59e0b'],
+    ['At Destination', rowsAll.filter((r) => ['ARRIVED', 'OFFLOADING', 'DELIVERED'].includes(r.trip?.status)).length, B.mid],
+    ['In Workshop', workshopCount, '#64748b'],
+  ];
+  const mixTotal = rowsAll.length;
+  let mixAt = 0;
+  const mixRing = mixTotal ? `conic-gradient(${statusMix.map(([, v, c]) => { const from = mixAt; mixAt += (v / mixTotal) * 360; return `${c} ${from}deg ${mixAt}deg`; }).join(', ')})` : B.wash;
+  const activity = insights?.charts?.tripActivity || [];
+  const plannedTrips = rowsAll.filter((r) => r.trip && PLANNED_STATUSES.includes(r.trip.status)).length;
+  const weekCompleted = activity.reduce((sum, d) => sum + (d.completed || 0), 0);
+  const tiles = [
+    ['Total Trucks', n(summary.trucks), LocalShippingIcon, B.main, () => focusTrucks('ALL'), stageFilter === 'ALL'],
+    ['Total Drivers', n(summary.drivers), PersonIcon, B.main, () => navigate('/fleet/my-fleet/reports?tab=DRIVERS')],
+    ['On Safari', n(summary.activeTrips), PlayCircleIcon, '#16a34a', () => focusTrucks('ON_ROAD'), stageFilter === 'ON_ROAD'],
+    ['Completed Trips', n(summary.completedTrips), CheckIcon, '#16a34a', () => setTab('performance')],
+    ['Need Attention', n(summary.attentionTrucks), WarningAmberIcon, '#dc2626', () => focusTrucks('ATTENTION'), stageFilter === 'ATTENTION'],
+    ['In Workshop', n(workshopCount), BuildIcon, B.main, () => focusTrucks('WORKSHOP'), stageFilter === 'WORKSHOP'],
+    ['Service ≤ 7 days', dueSoon == null ? '—' : n(dueSoon), EventIcon, B.main, () => navigate('/workshop/maintenance-plans')],
+  ];
+  const overviewCard = { p: 2, borderRadius: '20px', bgcolor: 'background.paper', border: '1px solid', borderColor: 'divider', boxShadow: '0 16px 34px -30px rgba(49,46,129,.6)', height: '100%', boxSizing: 'border-box' };
+  const actW = 340; const actH = 130;
+  const actMax = Math.max(5, Math.ceil(Math.max(0, ...activity.map((d) => d.started)) / 5) * 5);
+  const actX = (i) => 26 + (i * (actW - 36)) / Math.max(1, activity.length - 1);
+  const actY = (v) => 8 + (1 - v / actMax) * (actH - 30);
+  const actLine = activity.map((d, i) => `${i ? 'L' : 'M'}${actX(i).toFixed(1)},${actY(d.started).toFixed(1)}`).join(' ');
+  const hdrPill = { borderRadius: '12px', textTransform: 'none', fontWeight: 800, height: 42, px: 1.75, whiteSpace: 'nowrap', bgcolor: 'background.paper', color: 'text.primary', border: '1px solid', borderColor: 'transparent', boxShadow: '0 8px 18px -12px rgba(30,27,75,.6)', '&:hover': { bgcolor: B.mist } };
+
   return <Box sx={pageSx}>
-    <SlimHeader
-      icon={LocalShippingIcon}
-      title="My Transport Desk"
-      lede="Your trucks, your drivers and their safaris"
-      refreshing={refreshing}
-      onRefresh={() => load()}
-      refreshLabel="Refresh transport desk"
-      actions={<>
-        <Button size="small" variant="outlined" startIcon={<AssessmentIcon/>} onClick={()=>navigate('/fleet/my-fleet/reports')} sx={hdrBtn}>Fleet Intelligence</Button>
-        <Button size="small" variant="outlined" startIcon={<DownloadIcon/>} endIcon={<ExpandMoreIcon/>} onClick={(e)=>setExportAnchor(e.currentTarget)} disabled={!!exportBusy} aria-haspopup="menu" sx={hdrBtn}>{exportBusy?`Preparing ${exportBusy==='xlsx'?'Excel':'PDF'}…`:'Export'}</Button>
-        <Menu anchorEl={exportAnchor} open={!!exportAnchor} onClose={()=>setExportAnchor(null)} anchorOrigin={{vertical:'bottom',horizontal:'right'}} transformOrigin={{vertical:'top',horizontal:'right'}} PaperProps={{sx:{borderRadius:'12px',minWidth:220,mt:.5}}}>
-          <MenuItem onClick={()=>exportFleetReport('xlsx')}><ListItemIcon><TableChartIcon fontSize="small" sx={{color:'#107C41'}}/></ListItemIcon><ListItemText primary="Excel (.xlsx)" secondary="Sheets you can filter and sort" primaryTypographyProps={{fontSize:13.5,fontWeight:700}} secondaryTypographyProps={{fontSize:12}}/></MenuItem>
-          <MenuItem onClick={()=>exportFleetReport('pdf')}><ListItemIcon><PictureAsPdfIcon fontSize="small" sx={{color:'#B42318'}}/></ListItemIcon><ListItemText primary="PDF" secondary="Branded report ready to print" primaryTypographyProps={{fontSize:13.5,fontWeight:700}} secondaryTypographyProps={{fontSize:12}}/></MenuItem>
-        </Menu>
-        <Button size="small" variant="outlined" onClick={()=>navigate('/fleet/reports')} sx={hdrBtn}>Standard Reports</Button>
-        <Button size="small" variant="contained" disableElevation startIcon={<SwapHorizIcon/>} onClick={openHandover} disabled={handoverBusy} sx={hdrBtn}>Handover{pendingHandovers.length?` (${pendingHandovers.length})`:''}</Button>
-      </>}
-    />
+    {/* ── Banner ── */}
+    <Box sx={{ position: 'relative', overflow: 'hidden', mb: 1.75, px: { xs: 2, md: 2.5 }, py: { xs: 2, md: 2.25 }, minHeight: { md: 112 }, borderRadius: '24px', color: '#fff', background: `linear-gradient(110deg, ${B.deep} 0%, ${B.main} 38%, ${B.mid} 62%, ${B.light} 100%)`, boxShadow: '0 22px 44px -30px rgba(76,29,149,.8)' }}>
+      <Box aria-hidden sx={{ position: 'absolute', inset: 0, background: 'radial-gradient(40% 80% at 48% 110%, rgba(253,224,71,.35), transparent 70%), radial-gradient(60% 90% at 100% 0%, rgba(255,255,255,.18), transparent 60%)' }} />
+      <Box aria-hidden sx={{ position: 'absolute', left: '30%', right: 0, bottom: 0, height: 36, background: 'linear-gradient(180deg, transparent, rgba(30,27,75,.35))' }} />
+      <Box sx={{ position: 'relative', display: 'grid', alignItems: 'center', columnGap: 2, rowGap: 1.75, gridTemplateColumns: { xs: '1fr', lg: 'auto minmax(0,1fr) auto' } }}>
+        <Stack direction="row" spacing={2} alignItems="center" sx={{ minWidth: 0 }}>
+          <Box sx={{ width: 62, height: 62, borderRadius: '18px', display: 'grid', placeItems: 'center', bgcolor: 'rgba(255,255,255,.18)', border: '1px solid rgba(255,255,255,.25)', flexShrink: 0 }}><HeadsetIcon sx={{ fontSize: 32 }} /></Box>
+          <Box sx={{ minWidth: 0 }}>
+            <Typography component="h1" sx={{ fontSize: { xs: 24, md: 30 }, fontWeight: 900, letterSpacing: '-0.03em', lineHeight: 1.1 }}>My Transport Desk</Typography>
+            <Typography sx={{ fontSize: 14.5, opacity: 0.88, mt: 0.25 }}>Your trucks, drivers and their safaris in one place.</Typography>
+          </Box>
+        </Stack>
+        {/* The truck sits in its own column: it shrinks, it never sits under a button */}
+        <Box sx={{ display: { xs: 'none', lg: 'flex' }, justifyContent: 'center', alignSelf: 'stretch', minWidth: 0, my: -1.25 }}>
+          <Box component="img" src={HOWO_PICTURE} alt="" aria-hidden sx={{ height: 104, maxWidth: '100%', objectFit: 'contain', filter: 'drop-shadow(0 14px 14px rgba(30,27,75,.5))' }} />
+        </Box>
+        <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap alignItems="center" justifyContent={{ lg: 'flex-end' }} sx={{ maxWidth: { lg: 560, xl: 'none' } }}>
+          <Tooltip title="Refresh"><IconButton aria-label="Refresh transport desk" onClick={() => load()} disabled={refreshing} sx={{ ...hdrPill, px: 0, width: 42 }}><RefreshIcon fontSize="small" /></IconButton></Tooltip>
+          <Button startIcon={<AssessmentIcon sx={{ color: B.main }} />} onClick={() => navigate('/fleet/my-fleet/reports')} sx={hdrPill}>Fleet Intelligence</Button>
+          <Button startIcon={<DownloadIcon sx={{ color: B.main }} />} endIcon={<ExpandMoreIcon />} onClick={(e) => setExportAnchor(e.currentTarget)} disabled={!!exportBusy} aria-haspopup="menu" sx={hdrPill}>{exportBusy ? `Preparing ${exportBusy === 'xlsx' ? 'Excel' : 'PDF'}…` : 'Export'}</Button>
+          <Menu anchorEl={exportAnchor} open={!!exportAnchor} onClose={() => setExportAnchor(null)} anchorOrigin={{ vertical: 'bottom', horizontal: 'right' }} transformOrigin={{ vertical: 'top', horizontal: 'right' }} PaperProps={{ sx: { borderRadius: '12px', minWidth: 220, mt: 0.5 } }}>
+            <MenuItem onClick={() => exportFleetReport('xlsx')}><ListItemIcon><TableChartIcon fontSize="small" sx={{ color: '#107C41' }} /></ListItemIcon><ListItemText primary="Excel (.xlsx)" secondary="Sheets you can filter and sort" primaryTypographyProps={{ fontSize: 13.5, fontWeight: 700 }} secondaryTypographyProps={{ fontSize: 12 }} /></MenuItem>
+            <MenuItem onClick={() => exportFleetReport('pdf')}><ListItemIcon><PictureAsPdfIcon fontSize="small" sx={{ color: '#B42318' }} /></ListItemIcon><ListItemText primary="PDF" secondary="Branded report ready to print" primaryTypographyProps={{ fontSize: 13.5, fontWeight: 700 }} secondaryTypographyProps={{ fontSize: 12 }} /></MenuItem>
+          </Menu>
+          <Button startIcon={<PrintIcon sx={{ color: B.main }} />} onClick={() => navigate('/fleet/reports')} sx={hdrPill}>Standard Reports</Button>
+          <Button startIcon={<SwapHorizIcon />} onClick={openHandover} sx={{ ...hdrPill, color: '#fff', bgcolor: B.main, border: '2px solid rgba(255,255,255,.85)', '&:hover': { bgcolor: B.dark } }}>Handover{pendingHandovers.length ? ` (${pendingHandovers.length})` : ''}</Button>
+        </Stack>
+      </Box>
+    </Box>
+
+    {/* ── Seven tiles ── */}
+    <Box sx={{ display: 'grid', gap: 1.25, mb: 1.75, gridTemplateColumns: { xs: '1fr 1fr', sm: 'repeat(4, minmax(0,1fr))', lg: 'repeat(7, minmax(0,1fr))' } }}>
+      {tiles.map(([label, value, Icon, color, onClick, active]) => (
+        <ButtonBase key={label} onClick={onClick} aria-pressed={!!active}
+          sx={{ flexDirection: 'column', alignItems: 'stretch', gap: 0.75, p: 1.4, minWidth: 0, borderRadius: '18px', textAlign: 'left', bgcolor: label === 'Need Attention' ? alpha('#dc2626', 0.05) : 'background.paper', border: '1.5px solid', borderColor: active ? color : 'divider', boxShadow: active ? `0 12px 24px -18px ${color}` : '0 10px 22px -20px rgba(49,46,129,.5)', transition: 'transform .15s, box-shadow .15s', '&:hover': { transform: 'translateY(-2px)', boxShadow: `0 14px 26px -20px ${color}` } }}>
+          <Stack direction="row" spacing={1.1} alignItems="center">
+            <Box sx={{ width: 40, height: 40, borderRadius: '12px', display: 'grid', placeItems: 'center', color, bgcolor: alpha(color, 0.1), flexShrink: 0 }}><Icon sx={{ fontSize: 23 }} /></Box>
+            <Typography sx={{ fontSize: 24, fontWeight: 900, lineHeight: 1, letterSpacing: '-0.02em' }}>{value}</Typography>
+          </Stack>
+          <Typography sx={{ fontSize: 12.5, fontWeight: 750, color: label === 'Need Attention' ? '#dc2626' : 'text.secondary', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }} title={label}>{label}</Typography>
+        </ButtonBase>
+      ))}
+    </Box>
+
+    {/* ── Fleet status, trip activity, today, safaris ── */}
+    <Box sx={{ display: 'grid', gap: 1.75, mb: 1.75, gridTemplateColumns: { xs: '1fr', md: '1fr 1fr', xl: 'minmax(0,1.1fr) minmax(0,1.1fr) minmax(0,1fr) minmax(0,1fr)' } }}>
+      <Box sx={overviewCard}>
+        <Typography sx={{ fontSize: 16, fontWeight: 850, mb: 1.5 }}>Fleet Status</Typography>
+        <Stack direction="row" spacing={2} alignItems="center">
+          <Box sx={{ position: 'relative', width: 128, height: 128, flexShrink: 0, borderRadius: '50%', background: mixRing }} role="img" aria-label={`${mixTotal} trucks`}>
+            <Box sx={{ position: 'absolute', inset: 17, borderRadius: '50%', bgcolor: 'background.paper', display: 'grid', placeItems: 'center', textAlign: 'center' }}>
+              <Box><Typography sx={{ fontSize: 28, fontWeight: 900, lineHeight: 1 }}>{mixTotal}</Typography><Typography sx={{ fontSize: 12.5, color: 'text.secondary', fontWeight: 650 }}>Trucks</Typography></Box>
+            </Box>
+          </Box>
+          <Stack spacing={0.6} sx={{ flex: 1, minWidth: 0 }}>
+            {statusMix.map(([label, v, c]) => (
+              <Stack key={label} direction="row" alignItems="center" justifyContent="space-between" spacing={1}>
+                <Stack direction="row" spacing={0.9} alignItems="center" sx={{ minWidth: 0 }}><Box sx={{ width: 10, height: 10, borderRadius: '50%', bgcolor: c, flexShrink: 0 }} /><Typography sx={{ fontSize: 13, whiteSpace: 'nowrap' }}>{label}</Typography></Stack>
+                <Typography sx={{ fontSize: 13, fontWeight: 850, whiteSpace: 'nowrap' }}>{v} ({mixTotal ? Math.round((v / mixTotal) * 100) : 0}%)</Typography>
+              </Stack>
+            ))}
+          </Stack>
+        </Stack>
+      </Box>
+
+      <Box sx={overviewCard}>
+        <Typography sx={{ fontSize: 16, fontWeight: 850, mb: 1 }}>Trip Activity <Box component="span" sx={{ fontWeight: 600, color: 'text.secondary' }}>(Last 7 Days)</Box></Typography>
+        {activity.length ? (
+          <Box component="svg" viewBox={`0 0 ${actW} ${actH}`} sx={{ width: '100%', height: 150, display: 'block' }} preserveAspectRatio="none" role="img" aria-label="Safaris started in the last seven days">
+            <defs><linearGradient id="deskAct" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stopColor={B.mid} stopOpacity="0.3" /><stop offset="100%" stopColor={B.mid} stopOpacity="0" /></linearGradient></defs>
+            {[0, 0.5, 1].map((f) => <line key={f} x1={26} x2={actW - 10} y1={8 + f * (actH - 30)} y2={8 + f * (actH - 30)} stroke="rgba(15,23,42,.07)" vectorEffect="non-scaling-stroke" />)}
+            {[0, 0.5, 1].map((f) => <text key={`t${f}`} x={20} y={12 + f * (actH - 30)} textAnchor="end" fontSize="9" fill="#64748b">{Math.round(actMax * (1 - f))}</text>)}
+            <path d={`${actLine} L${actX(activity.length - 1)},${actH - 22} L${actX(0)},${actH - 22} Z`} fill="url(#deskAct)" />
+            <path d={actLine} fill="none" stroke={B.mid} strokeWidth="2.5" vectorEffect="non-scaling-stroke" strokeLinejoin="round" />
+            {activity.map((d, i) => <circle key={d.date} cx={actX(i)} cy={actY(d.started)} r="3.5" fill={B.mid}><title>{`${d.started} started · ${d.completed} completed`}</title></circle>)}
+            {activity.map((d, i) => <text key={`l${d.date}`} x={actX(i)} y={actH - 6} textAnchor="middle" fontSize="9" fill="#64748b">{new Date(d.date).toLocaleDateString('en-GB', { day: '2-digit', month: 'short' })}</text>)}
+          </Box>
+        ) : <Typography sx={{ fontSize: 13, color: 'text.secondary', py: 4, textAlign: 'center' }}>Trip activity appears once your trucks run safaris.</Typography>}
+      </Box>
+
+      <Box sx={overviewCard}>
+        <Typography sx={{ fontSize: 16, fontWeight: 850, mb: 1 }}>Today's Overview</Typography>
+        <Stack divider={<Divider flexItem />}>
+          {[[RouteIcon, 'Trips in Progress', summary.activeTrips, B.main, () => focusTrucks('ON_ROAD')], [FlagIcon, 'Trips Planned', plannedTrips, B.main, () => navigate('/fleet/trips')], [CheckIcon, 'Completed this week', weekCompleted, '#16a34a', () => setTab('performance')], [WarningAmberIcon, 'Issues Raised', summary.attentionTrucks, '#dc2626', () => focusTrucks('ATTENTION')]].map(([Icon, label, v, c, fn]) => (
+            <ButtonBase key={label} onClick={fn} sx={{ justifyContent: 'space-between', py: 1.05, px: 0.5, borderRadius: '8px', '&:hover': { bgcolor: 'action.hover' } }}>
+              <Stack direction="row" spacing={1.25} alignItems="center"><Icon sx={{ fontSize: 20, color: c }} /><Typography sx={{ fontSize: 13.5 }}>{label}</Typography></Stack>
+              <Typography sx={{ fontSize: 15, fontWeight: 900 }}>{n(v)}</Typography>
+            </ButtonBase>
+          ))}
+        </Stack>
+      </Box>
+
+      <ButtonBase onClick={() => navigate('/fleet/trips')} aria-label="Open my safaris"
+        sx={{ position: 'relative', overflow: 'hidden', minHeight: 190, borderRadius: '20px', alignItems: 'flex-end', justifyContent: 'stretch', textAlign: 'left', color: '#fff', background: 'linear-gradient(170deg, #93c5fd 0%, #a7f3d0 38%, #4d7c0f 70%, #365314 100%)', boxShadow: '0 16px 34px -26px rgba(30,27,75,.7)' }}>
+        <Box aria-hidden sx={{ position: 'absolute', left: '-10%', right: '-10%', bottom: -30, height: '70%', background: 'radial-gradient(60% 100% at 50% 100%, #1f2937 0 30%, transparent 31%)' }} />
+        <Box aria-hidden sx={{ position: 'absolute', left: '50%', bottom: 0, width: 4, height: '45%', transform: 'translateX(-50%) perspective(80px) rotateX(55deg)', background: 'repeating-linear-gradient(0deg, #fde68a 0 10px, transparent 10px 22px)' }} />
+        <Box component="img" src={HOWO_PICTURE} alt="" aria-hidden sx={{ position: 'absolute', right: 10, top: 18, width: '62%', filter: 'drop-shadow(0 10px 10px rgba(0,0,0,.35))' }} />
+        <Stack direction="row" alignItems="center" justifyContent="space-between" sx={{ position: 'relative', width: '100%', m: 1.25, px: 1.25, py: 1, borderRadius: '14px', bgcolor: 'rgba(30,27,75,.55)', backdropFilter: 'blur(6px)' }}>
+          <Stack direction="row" spacing={1} alignItems="center"><Box sx={{ width: 32, height: 32, borderRadius: '10px', display: 'grid', placeItems: 'center', bgcolor: B.mid }}><LocationOnIcon sx={{ fontSize: 19 }} /></Box><Typography sx={{ fontSize: 15.5, fontWeight: 850 }}>My Safaris</Typography></Stack>
+          <Box sx={{ width: 30, height: 30, borderRadius: '50%', display: 'grid', placeItems: 'center', bgcolor: '#fff', color: B.main }}><ArrowForwardIcon sx={{ fontSize: 18 }} /></Box>
+        </Stack>
+      </ButtonBase>
+    </Box>
 
     {pendingHandovers.length>0&&<Card sx={{...softCard,mb:2,borderColor:(t)=>alpha(t.palette.warning.main,.45)}}><CardContent sx={{p:2,'&:last-child':{pb:2}}}><Stack direction={{xs:'column',md:'row'}} justifyContent="space-between" spacing={1.5}><Box><Typography fontWeight={950}>Handover requests awaiting you</Typography><Typography variant="body2" color="text.secondary">Accepting gives you temporary operational control only. Permanent truck ownership does not change.</Typography></Box><Chip color="warning" label={`${pendingHandovers.length} pending`}/></Stack><Stack spacing={1} sx={{mt:1.5}}>{pendingHandovers.map((invite)=><Box key={invite.id} sx={{p:1.4,borderRadius:2.5,border:'1px solid',borderColor:'divider'}}><Stack direction={{xs:'column',sm:'row'}} justifyContent="space-between" spacing={1.2} alignItems={{sm:'center'}}><Box><Typography fontWeight={850}>{invite.handover?.sourceCoordinator?.name||'Transport Coordinator'} · {(invite.vehicles||[]).length} truck(s)</Typography><Typography variant="caption" color="text.secondary">{new Date(invite.handover.startDate).toLocaleDateString()} – {new Date(invite.handover.endDate).toLocaleDateString()} · {pretty(invite.handover.reasonType)}</Typography><Stack direction="row" spacing={.6} flexWrap="wrap" useFlexGap sx={{mt:.7}}>{(invite.vehicles||[]).map((item)=><Chip key={item.id} size="small" variant="outlined" label={item.vehicle?.registrationNumber||'Truck'}/>)}</Stack></Box><Stack direction="row" spacing={1}><Button size="small" color="error" startIcon={<CloseIcon/>} onClick={()=>respondHandover(invite.id,'DECLINE')}>Decline</Button><Button size="small" variant="contained" startIcon={<CheckIcon/>} onClick={()=>respondHandover(invite.id,'ACCEPT')}>Accept</Button></Stack></Stack></Box>)}</Stack></CardContent></Card>}
 
     {can('fleet.trip.complete') && <Box sx={{mb:1.5}}><PostTripChecklistQueue onChanged={() => load()} /></Box>}
 
-    <Box sx={{display:'grid',gridTemplateColumns:{xs:'1fr 1fr',md:'repeat(4,minmax(0,1fr))'},gap:1.25,mb:1.5}}>
-      <MiniStat icon={LocalShippingIcon} label="My trucks" hint={`${n(summary.readyTrucks)} ready`} value={n(summary.trucks)} onClick={()=>focusTrucks('ALL')} selected={tab==='trucks'&&stageFilter==='ALL'} />
-      <MiniStat icon={PersonIcon} tone={insights?.summary?.driversNeedAttention?'warning':'info'} label="My drivers" hint={insights?.summary?.avgDriverScore!=null?`Avg ${insights.summary.avgDriverScore}/100 · ${n(insights.summary.driversNeedAttention)} to review`:'Assigned to my trucks'} value={n(summary.drivers)} onClick={()=>navigate('/fleet/my-fleet/reports?tab=DRIVERS')} />
-      <MiniStat icon={RouteIcon} label="On safari" hint={`${n(summary.completedTrips)} completed in total`} value={n(summary.activeTrips)} onClick={()=>focusTrucks('ON_ROAD')} selected={tab==='trucks'&&stageFilter==='ON_ROAD'} />
-      <MiniStat icon={FactCheckIcon} tone={summary.attentionTrucks?'warning':'success'} label="Need attention" hint={summary.attentionTrucks?'Review highlighted trucks':'Everything looks normal'} value={n(summary.attentionTrucks)} onClick={()=>focusTrucks('ATTENTION')} selected={tab==='trucks'&&stageFilter==='ATTENTION'} />
-    </Box>
-
-    <Tabs value={tab} onChange={(_e,v)=>setTab(v)} variant="scrollable" allowScrollButtonsMobile sx={{mb:1.5,minHeight:40,borderBottom:1,borderColor:'divider','& .MuiTab-root':{minHeight:40,textTransform:'none',fontWeight:700,fontSize:14,px:1.5}}}>
-      <Tab value="trucks" label={`Trucks & drivers (${(data?.rows||[]).length})`} />
-      <Tab value="performance" label="Performance" />
-      <Tab value="actions" label={`Next actions${insights?.nextActions?.length?` (${insights.nextActions.length})`:''}`} />
+    <Tabs value={tab} onChange={(_e,v)=>setTab(v)} variant="scrollable" allowScrollButtonsMobile sx={{mb:1.5,minHeight:48,borderBottom:1,borderColor:'divider','& .MuiTab-root':{minHeight:48,textTransform:'none',fontWeight:800,fontSize:15,px:1.75,gap:.75},'& .MuiTabs-indicator':{height:3,borderRadius:'3px 3px 0 0',bgcolor:B.main},'& .Mui-selected':{color:`${B.main} !important`}}}>
+      <Tab value="trucks" icon={<LocalShippingIcon sx={{fontSize:20}}/>} iconPosition="start" label={`Trucks & Drivers (${(data?.rows||[]).length})`} />
+      <Tab value="performance" icon={<BarChartIcon sx={{fontSize:20}}/>} iconPosition="start" label="Performance" />
+      <Tab value="actions" icon={<ChecklistIcon sx={{fontSize:20}}/>} iconPosition="start" label={`Next Actions${insights?.nextActions?.length?` (${insights.nextActions.length})`:''}`} />
     </Tabs>
 
-    {tab==='trucks'&&<Card id="my-trucks" sx={{...softCard,borderRadius:'14px',overflow:'hidden',scrollMarginTop:88}}>
-      <Box sx={{px:1.5,py:1.25,borderBottom:'1px solid',borderColor:'divider'}}>
-        <Stack direction={{xs:'column',lg:'row'}} spacing={1.25} alignItems={{lg:'center'}}>
-          <TextField size="small" placeholder="Find truck, trailer, driver, safari, route or location…" value={search} onChange={(e)=>setSearch(e.target.value)} InputProps={{startAdornment:<InputAdornment position="start"><SearchIcon fontSize="small"/></InputAdornment>,sx:{borderRadius:'10px'}}} sx={{flex:1,minWidth:{lg:260}}} />
-          <Stack direction="row" spacing={.6} flexWrap="wrap" useFlexGap>
-            {STAGES.map(([key,label])=><Chip key={key} clickable size="small" label={`${label} · ${stageCounts[key]??0}`} color={stageFilter===key?'primary':'default'} variant={stageFilter===key?'filled':'outlined'} onClick={()=>setStageFilter(key)} sx={{fontWeight:700}} />)}
+    {tab==='trucks'&&<Card id="my-trucks" sx={{...softCard,borderRadius:'20px',overflow:'hidden',scrollMarginTop:88}}>
+      <Box sx={{px:1.75,py:1.5,borderBottom:'1px solid',borderColor:'divider'}}>
+        <Stack direction={{xs:'column',xl:'row'}} spacing={1.25} alignItems={{xl:'center'}}>
+          <TextField size="small" placeholder="Find truck, trailer, driver, trip, route or location…" value={search} onChange={(e)=>setSearch(e.target.value)} InputProps={{startAdornment:<InputAdornment position="start"><SearchIcon fontSize="small"/></InputAdornment>,sx:{borderRadius:'12px',height:42}}} sx={{flex:1,minWidth:{xl:300}}} />
+          <Stack direction="row" spacing={.75} sx={{overflowX:'auto',pb:.25}} alignItems="center">
+            {STAGES.map(([key,label])=>{const on=stageFilter===key;const dot=STAGE_DOT[key];return <ButtonBase key={key} onClick={()=>setStageFilter(key)} aria-pressed={on} sx={{flexShrink:0,gap:.75,px:1.4,height:36,borderRadius:99,fontSize:13,fontWeight:800,whiteSpace:'nowrap',border:'1px solid',borderColor:on?B.main:'divider',bgcolor:on?B.main:'background.paper',color:on?'#fff':'text.primary'}}>{dot&&<Box component="span" sx={{width:8,height:8,borderRadius:'50%',bgcolor:on?'#fff':dot}}/>}{label} ({stageCounts[key]??0})</ButtonBase>;})}
+            <Stack direction="row" sx={{p:.4,borderRadius:'12px',border:'1px solid',borderColor:'divider',flexShrink:0}}>
+              {[['list',ViewListIcon],['grid',GridViewIcon]].map(([v,Icon])=><IconButton key={v} size="small" aria-label={`${v} view`} aria-pressed={view===v} onClick={()=>setView(v)} sx={{borderRadius:'9px',color:view===v?'#fff':'text.secondary',bgcolor:view===v?B.main:'transparent','&:hover':{bgcolor:view===v?B.dark:'action.hover'}}}><Icon fontSize="small"/></IconButton>)}
+            </Stack>
           </Stack>
         </Stack>
       </Box>
-      <Box sx={{display:{xs:'none',lg:'grid'},gridTemplateColumns:TRUCK_GRID,columnGap:1.5,pl:1.75,pr:1.5,py:.75,bgcolor:(t)=>alpha(t.palette.text.primary,.03),borderBottom:'1px solid',borderColor:'divider','& > span':{fontSize:11,fontWeight:700,letterSpacing:'.06em',textTransform:'uppercase',color:'text.secondary'}}}>
-        <span>Truck</span><span>Driver</span><span>Journey</span><span>Alerts</span><span style={{textAlign:'right'}}>Actions</span>
-      </Box>
-      {pagedRows.length ? pagedRows.map(truckRow) : <Box sx={{p:3}}><EmptyState title="No trucks found" subtitle={search?'Nothing in your responsibility matches this search.':stageFilter!=='ALL'?'No truck is in this stage right now.':'Transport/Operations management has not assigned an operational truck to you yet.'}/></Box>}
+      {view==='list'?<>
+        <Box sx={{display:{xs:'none',lg:'grid'},gridTemplateColumns:{lg:TRUCK_GRID.lg,xl:TRUCK_GRID.xl},columnGap:{lg:1.25,xl:1.75},alignItems:'center',px:{lg:1.5,xl:2},py:.5,bgcolor:(t)=>alpha(t.palette.text.primary,.025),borderBottom:'1px solid',borderColor:'divider','& > span':{fontSize:13,fontWeight:800,color:'text.primary'}}}>
+          <Checkbox size="small" checked={pagedRows.length>0&&pagedRows.every((r)=>selected.has(r.vehicle.id))} onChange={()=>setSelected((prev)=>{const all=pagedRows.every((r)=>prev.has(r.vehicle.id));const n2=new Set(prev);pagedRows.forEach((r)=>(all?n2.delete(r.vehicle.id):n2.add(r.vehicle.id)));return n2;})} inputProps={{'aria-label':'Select all trucks on this page'}}/>
+          <span>Truck &amp; Trailer</span><span>Driver</span><span>Current Status</span><span>Current Journey / Route</span><span>Alerts</span><span>Next Action</span><span style={{textAlign:'right'}}>Actions</span>
+        </Box>
+        {pagedRows.length ? pagedRows.map(truckRow) : <Box sx={{p:3}}><EmptyState title="No trucks found" subtitle={search?'Nothing in your responsibility matches this search.':stageFilter!=='ALL'?'No truck is in this stage right now.':'Transport/Operations management has not assigned an operational truck to you yet.'}/></Box>}
+      </>:<Box sx={{p:1.5,display:'grid',gap:1.5,gridTemplateColumns:{xs:'1fr',sm:'repeat(2,minmax(0,1fr))',md:'repeat(3,minmax(0,1fr))',xl:'repeat(5,minmax(0,1fr))'}}}>
+        {pagedRows.length ? pagedRows.map(truckCard) : <Box sx={{gridColumn:'1 / -1'}}><EmptyState title="No trucks found" subtitle="No truck matches."/></Box>}
+      </Box>}
       {visibleRows.length>0&&<Stack direction="row" justifyContent="space-between" alignItems="center" sx={{px:2,py:1,borderTop:'1px solid',borderColor:'divider'}}>
         <Typography sx={{fontSize:12.5,color:'text.secondary'}}>{(Math.min(page,pageCount)-1)*PAGE_SIZE+1}–{Math.min(Math.min(page,pageCount)*PAGE_SIZE,visibleRows.length)} of {visibleRows.length} trucks</Typography>
         {pageCount>1&&<Pagination size="small" shape="rounded" color="primary" count={pageCount} page={Math.min(page,pageCount)} onChange={(_e,p)=>{setPage(p);setExpanded(null);document.getElementById('my-trucks')?.scrollIntoView({behavior:'smooth',block:'start'});}} />}
@@ -909,7 +1067,7 @@ export default function MyFleet() {
 
     <Dialog open={!!fuelEdit} onClose={() => setFuelEdit(null)} maxWidth="md" fullWidth PaperProps={roundedPaper}><DialogTitle sx={{ fontWeight: 900 }}>Fuel points — {fuelEdit?.number}</DialogTitle><DialogContent dividers><Stack spacing={1.5}>{fuelEdit?.points?.map((p, i) => <Grid container spacing={1} key={i} alignItems="center"><Grid item xs={12} md={3}><TextField size="small" fullWidth label={`Point ${i + 1} location`} value={p.locationName} onChange={(e) => setFuelEdit((f) => ({ ...f, points: f.points.map((x,j) => j===i ? { ...x, locationName:e.target.value } : x) }))} /></Grid><Grid item xs={6} md={2}><TextField size="small" fullWidth label="Station" value={p.stationName} onChange={(e) => setFuelEdit((f) => ({ ...f, points: f.points.map((x,j) => j===i ? { ...x, stationName:e.target.value } : x) }))} /></Grid><Grid item xs={6} md={2}><TextField size="small" type="number" fullWidth label="Litres" value={p.expectedLitres} onChange={(e) => setFuelEdit((f) => ({ ...f, points: f.points.map((x,j) => j===i ? { ...x, expectedLitres:e.target.value } : x) }))} /></Grid><Grid item xs={10} md={4}><TextField size="small" fullWidth label="Notes" value={p.notes} onChange={(e) => setFuelEdit((f) => ({ ...f, points: f.points.map((x,j) => j===i ? { ...x, notes:e.target.value } : x) }))} /></Grid><Grid item xs={2} md={1}><IconButton color="error" onClick={() => setFuelEdit((f) => ({ ...f, points:f.points.filter((_,j)=>j!==i) }))}><DeleteOutlineIcon /></IconButton></Grid></Grid>)}<Button startIcon={<AddIcon />} onClick={() => setFuelEdit((f) => ({ ...f, points:[...f.points,{ locationName:'',region:'',country:'',stationName:'',expectedLitres:'',notes:'' }] }))} sx={{ borderRadius: 2, textTransform: 'none', alignSelf: 'flex-start' }}>Add fuel point</Button><Alert severity="info" sx={{ borderRadius: 2.5 }}>These ordered refuelling points are shown directly to the driver in My Truck / Driver Workspace. Fuel requests and transactions can also be linked to the plan.</Alert></Stack></DialogContent><DialogActions sx={{ px: 3, pb: 2 }}><Button onClick={() => setFuelEdit(null)} sx={{ borderRadius: 2, textTransform: 'none' }}>Cancel</Button><Button variant="contained" disableElevation disabled={saving} onClick={saveFuelPoints} sx={{ borderRadius: 2, fontWeight: 700, textTransform: 'none' }}>Save fuel plan</Button></DialogActions></Dialog>
 
-    <Dialog open={handoverOpen} onClose={()=>!handoverBusy&&setHandoverOpen(false)} maxWidth="md" fullWidth PaperProps={roundedPaper}><DialogTitle sx={{fontWeight:950}}>Create temporary truck handover</DialogTitle><DialogContent dividers><Stack spacing={2}><Alert severity="info" sx={{borderRadius:2.5}}>This does <b>not</b> permanently reassign your truck. The receiving TC gets temporary operational cover only after accepting the request. You cannot see their capacity.</Alert><Grid container spacing={2}><Grid item xs={12} sm={6}><TextField select fullWidth label="Receiving Transport Coordinator" value={handoverForm.recipientCoordinatorId} onChange={(e)=>setHandoverForm((f)=>({...f,recipientCoordinatorId:e.target.value}))}><MenuItem value="">Select TC</MenuItem>{handoverRecipients.map((tc)=><MenuItem key={tc.id} value={tc.id}>{tc.name}{tc.employeeNo?` · ${tc.employeeNo}`:''}</MenuItem>)}</TextField></Grid><Grid item xs={6} sm={3}><TextField type="date" fullWidth label="From" InputLabelProps={{shrink:true}} value={handoverForm.startDate} onChange={(e)=>setHandoverForm((f)=>({...f,startDate:e.target.value}))}/></Grid><Grid item xs={6} sm={3}><TextField type="date" fullWidth label="Until" InputLabelProps={{shrink:true}} value={handoverForm.endDate} onChange={(e)=>setHandoverForm((f)=>({...f,endDate:e.target.value}))}/></Grid><Grid item xs={12} sm={4}><TextField select fullWidth label="Reason" value={handoverForm.reasonType} onChange={(e)=>setHandoverForm((f)=>({...f,reasonType:e.target.value}))}><MenuItem value="LEAVE">Leave</MenuItem><MenuItem value="OFF_DUTY">Off duty</MenuItem><MenuItem value="TRAINING">Training</MenuItem><MenuItem value="EMERGENCY">Emergency</MenuItem><MenuItem value="OTHER">Other</MenuItem></TextField></Grid><Grid item xs={12} sm={8}><TextField fullWidth label="Handover note" value={handoverForm.reason} onChange={(e)=>setHandoverForm((f)=>({...f,reason:e.target.value}))}/></Grid></Grid><Box><Typography fontWeight={900} mb={1}>Select my trucks</Typography>{handoverVehicles.length?<Grid container spacing={1}>{handoverVehicles.map((v)=>{const selected=handoverForm.vehicleIds.includes(v.id);return <Grid item xs={12} sm={6} md={4} key={v.id}><Button fullWidth variant={selected?'contained':'outlined'} color={selected?'primary':'inherit'} startIcon={<LocalShippingIcon/>} onClick={()=>setHandoverForm((f)=>({...f,vehicleIds:selected?f.vehicleIds.filter((id)=>id!==v.id):[...f.vehicleIds,v.id]}))} sx={{justifyContent:'flex-start',borderRadius:2.5,textTransform:'none'}}>{v.registrationNumber}</Button></Grid>})}</Grid>:<Alert severity="warning">No permanently assigned truck is currently available for handover.</Alert>}</Box>{activeHandovers.length>0&&<Typography variant="caption" color="text.secondary">You currently have {activeHandovers.length} active/pending handover record(s). Trucks already in an overlapping handover are automatically excluded.</Typography>}</Stack></DialogContent><DialogActions sx={{px:3,pb:2}}><Button onClick={()=>setHandoverOpen(false)} disabled={handoverBusy}>Cancel</Button><Button variant="contained" disableElevation startIcon={<SwapHorizIcon/>} onClick={createHandover} disabled={handoverBusy||!handoverForm.recipientCoordinatorId||!handoverForm.vehicleIds.length}>{handoverBusy?'Sending…':'Send handover request'}</Button></DialogActions></Dialog>
+    <HandoverDialog open={handoverOpen} onClose={() => setHandoverOpen(false)} onDone={() => { load(); refreshHandovers(); }} myEmployeeId={handoverMeta.myEmployeeId} />
 
     <Dialog open={!!driverCredentials} onClose={()=>setDriverCredentials(null)} maxWidth="xs" fullWidth PaperProps={roundedPaper}><DialogTitle sx={{fontWeight:950}}>Temporary driver login</DialogTitle><DialogContent dividers><Alert severity="warning" sx={{mb:2,borderRadius:2.5}}>Show these credentials securely to {driverCredentials?.driverName || 'the driver'}. The driver must change the password after signing in.</Alert><Typography variant="caption" color="text.secondary">Username</Typography><Stack direction="row" alignItems="center" justifyContent="space-between" spacing={1}><Typography variant="h6" fontWeight={900} sx={{wordBreak:'break-all'}}>{driverCredentials?.username||'—'}</Typography><IconButton onClick={()=>navigator.clipboard?.writeText(driverCredentials?.username||'')}><ContentCopyIcon/></IconButton></Stack><Divider sx={{my:1.5}}/><Typography variant="caption" color="text.secondary">Temporary password</Typography><Stack direction="row" alignItems="center" justifyContent="space-between" spacing={1}><Typography variant="h6" fontWeight={900} sx={{wordBreak:'break-all'}}>{driverCredentials?.temporaryPassword||'—'}</Typography><IconButton onClick={()=>navigator.clipboard?.writeText(driverCredentials?.temporaryPassword||'')}><ContentCopyIcon/></IconButton></Stack></DialogContent><DialogActions><Button variant="contained" onClick={()=>setDriverCredentials(null)}>Done</Button></DialogActions></Dialog>
 

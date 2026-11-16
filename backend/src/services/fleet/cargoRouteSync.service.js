@@ -68,6 +68,8 @@ export async function syncCargoRoutes(scope = {}, userId = null) {
           name: `${g.origin} → ${g.destination}`,
           origin: g.origin,
           destination: g.destination,
+          originLocationId: g.loadingLocationId || null,
+          destinationLocationId: g.destinationLocationId || null,
           complianceOperation,
           isCrossBorder: complianceOperation !== 'LOCAL',
           createdById: userId,

@@ -15,7 +15,8 @@ import { useToast } from '../../context/ToastContext.jsx';
 import { pretty } from '../fleet/_shared.js';
 import { Glass, StatusPill, useDeck } from '../../components/dashboard/commandUi.jsx';
 import { SheqShell, SheqFormDialog, sheqDialogTitleSx } from './_ui.jsx';
-import { EmptyQueue, Kpi, Pill, PillTabs, RecordCard, SEV_COLOR, ago, pillBtnSx } from './sheqDeck.jsx';
+import { EmptyQueue, Kpi, LeadPicture, Pill, PillTabs, RecordCard, SEV_COLOR, ago, pillBtnSx } from './sheqDeck.jsx';
+import { DRIVER_AVATAR } from '../../components/compliance/TruckComplianceBoard.jsx';
 
 const REASONS = ['OVERSPEEDING', 'HARSH_BRAKING', 'NIGHT_DRIVING', 'EXCESSIVE_IDLING', 'NO_GO_ZONE', 'ROAD_PATROL', 'INCIDENT', 'NEAR_MISS', 'REPEATED_VIOLATION', 'OTHER'];
 const SEV = ['MINOR', 'MODERATE', 'SERIOUS', 'CRITICAL'];
@@ -104,12 +105,13 @@ export default function SheqDriverCoaching() {
 
   return (
     <SheqShell
-      title="Driver safety coaching"
+      title="Driver Safety Coaching"
+      icon={RecordVoiceOverRoundedIcon}
       subtitle={rows.length
         ? `${k.open} open · ${k.overdue} overdue · ${k.verification} waiting for verification · ${k.escalated} escalated`
         : 'Coach drivers after violations, patrol findings or incidents, then verify the change.'}
       status={<StatusPill label={k.overdue ? `${k.overdue} overdue` : 'On track'} tone={k.overdue ? 'error' : 'success'} pulse={!!k.overdue} />}
-      action={<Button variant="contained" size="small" disableElevation startIcon={<AddIcon />} onClick={() => setDialog(true)} sx={{ ...pillBtnSx, px: 2 }}>Assign coaching</Button>}
+      action={<Button variant="contained" disableElevation startIcon={<AddIcon />} onClick={() => setDialog(true)} sx={{ ...pillBtnSx, px: 2, height: 38, fontWeight: 800 }}>Assign coaching</Button>}
     >
       <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr 1fr', md: 'repeat(4, minmax(0, 1fr))' }, gap: 1.5, mb: 2 }}>
         <Kpi delay={0} icon={RecordVoiceOverRoundedIcon} tone="info" label="Open coaching" value={k.open} hint="Not completed yet" selected={view === 'open'} onClick={() => pickView('open')} />
@@ -125,7 +127,7 @@ export default function SheqDriverCoaching() {
           <TextField size="small" value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search driver, truck, title…"
             inputProps={{ 'aria-label': 'Search coaching' }}
             InputProps={{ startAdornment: <InputAdornment position="start"><SearchRoundedIcon sx={{ fontSize: 18 }} /></InputAdornment> }}
-            sx={{ width: { xs: '100%', md: 280 }, flexShrink: 0, '& .MuiOutlinedInput-root': { height: 38, borderRadius: 999 } }} />
+            sx={{ width: { xs: '100%', md: 280 }, flexShrink: 0, '& .MuiOutlinedInput-root': { height: 38, borderRadius: '12px' } }} />
         </Stack>
         <Stack spacing={1.1} sx={{ p: { xs: 1.25, sm: 1.75 }, pt: 0.5 }}>
           {shown.length ? shown.map((r, i) => {
@@ -136,6 +138,7 @@ export default function SheqDriverCoaching() {
                 index={i}
                 accent={r.status === 'ESCALATED' || late ? d.tone('error') : SEV_COLOR[r.severity]}
                 dim={DONE.includes(r.status)}
+                lead={<LeadPicture src={DRIVER_AVATAR} ring={r.status === 'ESCALATED' || late ? d.tone('error') : SEV_COLOR[r.severity]} />}
                 meta={(
                   <>
                     <Typography sx={{ fontSize: d.fs(12.5), fontWeight: 800, color: d.navy }}>{r.coachingNumber}</Typography>

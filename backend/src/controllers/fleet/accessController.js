@@ -43,7 +43,19 @@ export const listGrants = asyncHandler(async (req, res) => {
   if (req.query.userId) where.userId = req.query.userId;
   if (req.query.companyId) where.companyId = req.query.companyId;
   const grants = await prisma.fleetAccessGrant.findMany({ where, orderBy: { createdAt: 'desc' }, take: 500 });
-  res.json({ success: true, data: grants });
+  // Who holds each grant and for which company, so the list reads as people rather than ids.
+  const userIds = [...new Set(grants.map((g) => g.userId).filter(Boolean))];
+  const companyIds = [...new Set(grants.map((g) => g.companyId).filter(Boolean))];
+  const [users, companies] = await Promise.all([
+    userIds.length ? prisma.user.findMany({ where: { id: { in: userIds } }, select: { id: true, firstName: true, lastName: true, email: true, role: true } }).catch(() => []) : [],
+    companyIds.length ? prisma.company.findMany({ where: { id: { in: companyIds } }, select: { id: true, name: true } }).catch(() => []) : [],
+  ]);
+  const userBy = new Map(users.map((u) => [u.id, u]));
+  const companyBy = new Map(companies.map((c) => [c.id, c.name]));
+  res.json({
+    success: true,
+    data: grants.map((g) => ({ ...g, user: userBy.get(g.userId) || null, companyName: g.companyId ? companyBy.get(g.companyId) || null : null })),
+  });
 });
 
 // Assign a bundle or a single permission to a user (optionally company-scoped).

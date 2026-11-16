@@ -1,9 +1,11 @@
 import { useEffect, useMemo, useState, useCallback } from 'react';
 import { useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import {
-  Box, Button, ButtonBase, Chip, Dialog, DialogActions, DialogContent, DialogTitle, InputAdornment, Skeleton,
-  Stack, TextField, Divider, FormControlLabel, Switch, Typography, MenuItem, alpha,
+  Box, Button, ButtonBase, Chip, Dialog, DialogActions, DialogContent, DialogTitle, IconButton, InputAdornment, Skeleton,
+  Stack, TextField, Divider, FormControlLabel, Switch, Tooltip, Typography, MenuItem, alpha,
 } from '@mui/material';
+import ReportProblemOutlinedIcon from '@mui/icons-material/ReportProblemOutlined';
+import RefreshRoundedIcon from '@mui/icons-material/RefreshRounded';
 import SearchRoundedIcon from '@mui/icons-material/SearchRounded';
 import LocalShippingRoundedIcon from '@mui/icons-material/LocalShippingRounded';
 import RvHookupRoundedIcon from '@mui/icons-material/RvHookupRounded';
@@ -22,7 +24,9 @@ import { reportingAreasForModules, roleFocusModules } from '../../utils/moduleAc
 import { useI18n } from '../../context/I18nContext.jsx';
 import { fleetDriverCode, fleetDriverText } from '../../i18n/fleetDriverCopy.js';
 import { sheqDialogTitleSx, SheqFormDialog, ROOT_CAUSE_CATEGORIES, transitionWarning, sheqPageSx } from '../sheq/_ui.jsx';
-import { Deck, Glass, Hero, StatusPill, useDeck } from '../../components/dashboard/commandUi.jsx';
+import { Deck, Glass, StatusPill, useDeck } from '../../components/dashboard/commandUi.jsx';
+import { PageTitle } from '../../components/dashboard/FigureTile.jsx';
+import { TRACTOR_PICTURE } from '../../components/dashboard/TruckPicture.jsx';
 import { Kpi, SEV_COLOR } from '../sheq/sheqDeck.jsx';
 
 const statusColor = (s) => ({
@@ -42,7 +46,7 @@ const ago = (v) => {
 function Pill({ color, icon: Icon, children }) {
   const d = useDeck();
   return (
-    <Box component="span" sx={{ display: 'inline-flex', alignItems: 'center', gap: 0.45, height: 24, px: 1, borderRadius: 999, fontSize: d.fs(11.5), fontWeight: 700, whiteSpace: 'nowrap', color, bgcolor: alpha(color, d.dark ? 0.2 : 0.1) }}>
+    <Box component="span" sx={{ display: 'inline-flex', alignItems: 'center', gap: 0.45, height: 22, px: 0.9, borderRadius: 999, lineHeight: 1, fontSize: d.fs(11.5), fontWeight: 750, whiteSpace: 'nowrap', color, bgcolor: alpha(color, d.dark ? 0.2 : 0.1) }}>
       {Icon && <Icon sx={{ fontSize: 14 }} />}{children}
     </Box>
   );
@@ -62,14 +66,18 @@ function IssueCard({ row, index, C, onOpen }) {
   return (
     <ButtonBase onClick={onOpen} sx={{
       ...d.focus, display: 'block', width: '100%', textAlign: 'left', position: 'relative', overflow: 'hidden',
-      borderRadius: '18px', border: `1px solid ${d.border}`, bgcolor: 'background.paper', pl: 2.5, pr: { xs: 1.5, sm: 2 }, py: 1.5,
-      opacity: done ? 0.78 : 1,
-      animation: 'deckFade .4s ease both', animationDelay: `${Math.min(index, 10) * 45}ms`,
-      transition: 'transform .18s ease, box-shadow .18s ease, border-color .18s ease, opacity .18s ease',
-      '&::before': { content: '""', position: 'absolute', left: 0, top: 0, bottom: 0, width: 5, background: `linear-gradient(180deg, ${sev}, ${alpha(sev, 0.5)})` },
-      '&:hover': { opacity: 1, transform: 'translateY(-2px)', borderColor: alpha(sev, 0.4), boxShadow: d.t.fleetops?.shadow?.medium, '& .chev': { transform: 'translateX(3px)', color: sev } },
+      borderRadius: '16px', border: `1px solid ${d.border}`, bgcolor: 'background.paper', pl: 1.75, pr: { xs: 1.25, sm: 1.5 }, py: 1.25,
+      opacity: done ? 0.8 : 1,
+      animation: 'deckFade .4s ease both', animationDelay: `${Math.min(index, 10) * 35}ms`,
+      transition: 'box-shadow .15s ease, border-color .15s ease, opacity .15s ease',
+      '&::before': { content: '""', position: 'absolute', left: 0, top: 12, bottom: 12, width: 3, borderRadius: '0 3px 3px 0', bgcolor: sev },
+      '&:hover': { opacity: 1, borderColor: alpha(sev, 0.45), boxShadow: `0 12px 24px -20px ${sev}`, '& .chev': { transform: 'translateX(3px)', color: sev } },
     }}>
-      <Stack direction="row" spacing={2} alignItems="center">
+      <Stack direction="row" spacing={1.5} alignItems="center">
+        {/* A truck case shows the truck; anything else shows its severity. */}
+        {truck
+          ? <Box sx={{ width: 52, height: 42, borderRadius: '12px', display: 'grid', placeItems: 'center', flexShrink: 0, bgcolor: alpha(sev, 0.08) }}><Box component="img" src={TRACTOR_PICTURE} alt="" aria-hidden sx={{ width: '86%', height: '76%', objectFit: 'contain' }} /></Box>
+          : <Box sx={{ width: 42, height: 42, borderRadius: '12px', display: 'grid', placeItems: 'center', flexShrink: 0, color: sev, bgcolor: alpha(sev, 0.12) }}><ReportProblemOutlinedIcon sx={{ fontSize: 21 }} /></Box>}
         <Box sx={{ flex: 1, minWidth: 0 }}>
           <Stack direction="row" spacing={0.8} alignItems="center" flexWrap="wrap" useFlexGap>
             <Typography sx={{ fontSize: d.fs(12.5), fontWeight: 800, color: d.navy }}>{row.reportNumber}</Typography>
@@ -78,10 +86,10 @@ function IssueCard({ row, index, C, onOpen }) {
             {row._jobCardRef && <Pill color={d.tone('warning')} icon={BuildRoundedIcon}>{row._jobCardRef}</Pill>}
             <Typography sx={{ fontSize: d.fs(11.5), color: 'text.secondary' }}>· {ago(row.createdAt)}</Typography>
           </Stack>
-          <Typography sx={{ mt: 0.6, fontSize: d.fs(15), fontWeight: 700, letterSpacing: '-0.015em', lineHeight: 1.3 }} noWrap>
+          <Typography sx={{ mt: 0.4, fontSize: d.fs(14.5), fontWeight: 850, letterSpacing: '-0.01em', lineHeight: 1.3 }} noWrap>
             {row.categoryLabel || pretty(row.categoryCode || 'Case')}
           </Typography>
-          <Stack direction="row" spacing={0.6} flexWrap="wrap" useFlexGap sx={{ mt: 0.8 }}>
+          <Stack direction="row" spacing={0.5} flexWrap="wrap" useFlexGap sx={{ mt: 0.6 }}>
             <Pill color={d.t.palette.text.secondary}>{C(area)}{responsible && responsible !== area ? ` → ${C(responsible)}` : ''}</Pill>
             {truck && <Pill color={d.navy} icon={LocalShippingRoundedIcon}>{truck}</Pill>}
             {trailer && <Pill color={d.tone('secondary')} icon={RvHookupRoundedIcon}>{trailer}</Pill>}
@@ -175,6 +183,11 @@ function CaseTimeline({ items, lang, L }) {
   );
 }
 
+const SHEQ_CASE_ROLES = new Set(['SUPER_ADMIN', 'SHEQ_MANAGER', 'SHEQ_OFFICER', 'DEPARTMENT_MANAGER', 'GENERAL_MANAGER', 'GCEO']);
+const SHEQ_CASE_AREAS = new Set(['SAFETY', 'HEALTH', 'ENVIRONMENT', 'QUALITY', 'SECURITY']);
+/** A report SHEQ works as a case: a SHEQ area, or another area linked to SHEQ (a road accident). */
+export const isSheqCase = (r) => Boolean(r) && !r._legacyTicket && (SHEQ_CASE_AREAS.has(String(r.serviceArea || '').toUpperCase()) || r.sheqLinked === true);
+
 export default function IssueManagement() {
   const d = useDeck();
   const { toast } = useToast();
@@ -187,6 +200,8 @@ export default function IssueManagement() {
   const [searchParams] = useSearchParams();
   const { hasRole, user, moduleVisibility } = useAuth();
   const canManage = hasRole('DEPARTMENT_MANAGER');
+  // Who may open the SHEQ case page (the backend's sheqManage roles).
+  const opensSheqCase = SHEQ_CASE_ROLES.has(user?.role);
   const areaFilter = searchParams.get('area') || '';
   const areasFilter = searchParams.get('areas') || '';
   const selectedAreas = areasFilter ? areasFilter.split(',').map((v) => v.trim()).filter(Boolean) : [];
@@ -250,13 +265,19 @@ export default function IssueManagement() {
   const open = useCallback(async (id) => {
     try {
       const { data } = await api.get(`/sheq/reports/${id}`);
+      // A SHEQ case opened by someone who runs SHEQ cases goes to the case
+      // itself — links from the truck page and emails land here too.
+      if (opensSheqCase && isSheqCase(data.data)) {
+        navigate(`/sheq/cases/${id}`, { replace: true, state: location.state });
+        return;
+      }
       setDetail(data.data);
       if (data.data.canManage) await loadCase(id); else setCaseData(null);
     } catch {
       toast.error('Could not load issue');
       if (routeIssueId) navigate(location.state?.from || '/issues/my', { replace: true });
     }
-  }, [loadCase, location.state, navigate, routeIssueId, toast]);
+  }, [loadCase, location.state, navigate, routeIssueId, toast, opensSheqCase]);
 
   useEffect(() => { if (routeIssueId) open(routeIssueId); }, [open, routeIssueId]);
 
@@ -334,8 +355,11 @@ export default function IssueManagement() {
   ];
 
   const openRow = (r) => {
+    const from = { from: `${location.pathname}${location.search}` };
     if (r._legacyTicket) navigate(`/issues/legacy-ict/${r.id}`);
-    else navigate(`/issues/${r.id}`, { state: { from: `${location.pathname}${location.search}` } });
+    // Straight to the SHEQ case — no stop at the general issue view first.
+    else if (opensSheqCase && isSheqCase(r)) navigate(`/sheq/cases/${r.id}`, { state: from });
+    else navigate(`/issues/${r.id}`, { state: from });
   };
 
   const stats = useMemo(() => ({
@@ -361,20 +385,18 @@ export default function IssueManagement() {
   return (
     <Box sx={sheqPageSx}>
     <Deck label={pageTitle}>
-      <Hero
-        compact
-        kicker={scope === 'mine' ? L('My Issues') : 'Workspace'}
+      <PageTitle
+        icon={ReportProblemOutlinedIcon}
         title={pageTitle}
         lede={loading ? L('Loading…') : rows.length
           ? `${stats.open} open · ${stats.high} high priority · ${stats.done} resolved`
           : (scope === 'mine' ? L('Issues you have reported.') : L('Queues you can work from here.'))}
-        status={!loading && <StatusPill label={quiet ? L('All clear') : `${stats.open} open`} tone={quiet ? 'success' : 'warning'} pulse={!quiet} />}
-        refreshing={loading}
-        onRefresh={load}
-        refreshLabel={L('Refresh issues')}
-      />
+      >
+        {!loading && <StatusPill label={quiet ? L('All clear') : `${stats.open} open`} tone={quiet ? 'success' : 'warning'} pulse={!quiet} />}
+        <Tooltip title={L('Refresh issues')}><span><IconButton aria-label={L('Refresh issues')} onClick={load} disabled={loading} sx={{ border: '1px solid', borderColor: 'divider', borderRadius: '12px', width: 38, height: 38 }}><RefreshRoundedIcon sx={{ fontSize: 18 }} /></IconButton></span></Tooltip>
+      </PageTitle>
 
-      <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr 1fr', md: 'repeat(4, minmax(0, 1fr))' }, gap: 1.5, mb: 2 }}>
+      <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr 1fr', md: 'repeat(4, minmax(0, 1fr))' }, gap: 1.25, mb: 1.75 }}>
         <Kpi delay={0} icon={InboxRoundedIcon} tone="info" label={L('All cases')} value={stats.all} hint={L('In this queue')} selected={filter === 'all'} onClick={() => setFilter('all')} />
         <Kpi delay={45} icon={HourglassTopRoundedIcon} tone={stats.open ? 'warning' : 'success'} label={L('Still open')} value={stats.open} hint={L('Not resolved yet')} selected={filter === 'open'} onClick={() => toggle('open')} />
         <Kpi delay={90} icon={CrisisAlertRoundedIcon} tone={stats.high ? 'error' : 'success'} label={L('High priority')} value={stats.high} hint={L('Serious or critical, open')} selected={filter === 'high'} onClick={() => toggle('high')} />
@@ -387,12 +409,12 @@ export default function IssueManagement() {
             {scopeTabs.length > 1 && scopeTabs.map((tab) => {
               const active = scope === tab.key;
               return (
-                <ButtonBase key={tab.key} onClick={() => setScope(tab.key)} sx={{
-                  ...d.focus, flexShrink: 0, height: 36, px: 1.6, borderRadius: 999, fontSize: d.fs(13), fontWeight: 700,
-                  color: active ? '#fff' : 'text.secondary', bgcolor: active ? d.navy : 'transparent',
-                  boxShadow: active ? `0 8px 18px -10px ${alpha(d.navy, 0.9)}` : 'none',
-                  transition: 'background-color .2s ease, color .2s ease, box-shadow .2s ease',
-                  '&:hover': { bgcolor: active ? d.navy : d.subtle },
+                <ButtonBase key={tab.key} onClick={() => setScope(tab.key)} aria-pressed={active} sx={{
+                  ...d.focus, flexShrink: 0, height: 34, px: 1.3, borderRadius: '10px', fontSize: 12.5, fontWeight: 750,
+                  border: '1px solid', borderColor: active ? 'primary.main' : 'divider',
+                  color: active ? '#fff' : 'text.primary', bgcolor: active ? 'primary.main' : 'background.paper',
+                  transition: 'background-color .15s ease, color .15s ease, border-color .15s ease',
+                  '&:hover': { borderColor: 'primary.main' },
                 }}>{tab.label}</ButtonBase>
               );
             })}
@@ -400,11 +422,11 @@ export default function IssueManagement() {
           <TextField size="small" value={search} onChange={(e) => setSearch(e.target.value)} placeholder={L('Search number, truck, category…')}
             inputProps={{ 'aria-label': 'Search cases' }}
             InputProps={{ startAdornment: <InputAdornment position="start"><SearchRoundedIcon sx={{ fontSize: 18 }} /></InputAdornment> }}
-            sx={{ width: { xs: '100%', md: 300 }, '& .MuiOutlinedInput-root': { height: 38, borderRadius: 999 } }} />
+            sx={{ width: { xs: '100%', md: 300 }, '& .MuiOutlinedInput-root': { height: 38, borderRadius: '12px' } }} />
         </Stack>
 
-        <Stack spacing={1.1} sx={{ p: { xs: 1.25, sm: 1.75 }, pt: 0.5 }}>
-          {loading && !rows.length ? [0, 1, 2].map((i) => <Skeleton key={i} variant="rounded" height={92} sx={{ borderRadius: '18px' }} />)
+        <Stack spacing={0.9} sx={{ p: { xs: 1.25, sm: 1.75 }, pt: 0.5 }}>
+          {loading && !rows.length ? [0, 1, 2].map((i) => <Skeleton key={i} variant="rounded" animation="wave" height={84} sx={{ borderRadius: '16px' }} />)
             : visible.length ? visible.map((r, i) => <IssueCard key={r.id} row={r} index={i} C={C} onOpen={() => openRow(r)} />)
               : (
                 <Box sx={{ py: 6, textAlign: 'center' }}>

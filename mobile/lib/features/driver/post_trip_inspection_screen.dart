@@ -34,7 +34,7 @@ Future<void> openChecklistForDriver(BuildContext context, WidgetRef ref, Json in
 /// report. The codes match the web dialog so the backend's critical
 /// brake/steering rules and SHEQ review behave identically either way.
 class _CheckItem {
-  _CheckItem(this.section, this.code, this.label, {this.critical = false, this.requiresNote = false});
+  _CheckItem(this.section, this.code, this.label, {this.critical = false, this.requiresNote = false, this.answerType = 'RATING'});
 
   /// Built from whatever SHEQ has configured for this company.
   factory _CheckItem.fromJson(Json row) => _CheckItem(
@@ -43,7 +43,23 @@ class _CheckItem {
         row.str('label') ?? '',
         critical: row.flag('critical'),
         requiresNote: row.flag('requiresNote'),
+        answerType: row.str('answerType') ?? 'RATING',
       );
+
+  /// RATING (1-5 and works?) or a reading typed as a number: ODOMETER,
+  /// FUEL_LITRES, OIL_LITRES or READING. Readings go into the vehicle logbook.
+  final String answerType;
+  bool get isReading => answerType != 'RATING';
+  String get unit => switch (answerType) { 'ODOMETER' => 'km', 'FUEL_LITRES' || 'OIL_LITRES' => 'L', _ => '' };
+
+  /// The typed reading, as the driver wrote it.
+  String value = '';
+  double? get number {
+    final n = double.tryParse(value.replaceAll(',', '').trim());
+    return n == null || n < 0 ? null : n;
+  }
+
+  bool get answered => isReading ? number != null : rating != null && works != null;
 
   final String section;
   final String code;
@@ -59,9 +75,11 @@ class _CheckItem {
   bool? works;
   String notes = '';
 
-  bool get needsAttention => (rating != null && rating! <= 2) || works == false;
+  bool get needsAttention => !isReading && ((rating != null && rating! <= 2) || works == false);
   bool get noteMissing => requiresNote && needsAttention && notes.trim().isEmpty;
-  Map<String, dynamic> toJson() => {'section': section, 'itemCode': code, 'label': label, 'rating': rating, 'works': works, 'notes': notes};
+  Map<String, dynamic> toJson() => isReading
+      ? {'section': section, 'itemCode': code, 'label': label, 'answerType': answerType, 'value': value.replaceAll(',', '').trim(), 'notes': notes}
+      : {'section': section, 'itemCode': code, 'label': label, 'answerType': 'RATING', 'rating': rating, 'works': works, 'notes': notes};
 }
 
 List<_CheckItem> _checklist() => [
@@ -86,6 +104,8 @@ List<_CheckItem> _checklist() => [
       _CheckItem('Safety Equipment', 'FIRE_EXTINGUISHER', 'Fire extinguisher'),
       _CheckItem('Safety Equipment', 'TRIANGLES', 'Reflective triangles'),
       _CheckItem('Safety Equipment', 'FIRST_AID', 'First aid kit'),
+      // Fills the vehicle logbook with the trip's distance.
+      _CheckItem('Readings', 'END_ODOMETER', 'Odometer at the end of the trip (km)', answerType: 'ODOMETER'),
     ];
 
 /// A truck waiting for its post-trip condition report, with a button for TC and
@@ -173,7 +193,7 @@ class _PostTripInspectionScreenState extends ConsumerState<PostTripInspectionScr
     }
   }
 
-  int get _done => _items.where((i) => i.rating != null && i.works != null).length;
+  int get _done => _items.where((i) => i.answered).length;
 
   @override
   void dispose() {
@@ -181,13 +201,14 @@ class _PostTripInspectionScreenState extends ConsumerState<PostTripInspectionScr
     super.dispose();
   }
 
-  bool get _allFine => _items.every((i) => i.rating == 5 && i.works == true);
+  bool get _allFine => _items.where((i) => !i.isReading).every((i) => i.rating == 5 && i.works == true);
 
   /// One tap for the common case: every item 5 and working. Anything already
   /// marked as a problem stays as it is.
   void _markAllGood() => setState(() {
         for (final item in _items) {
-          if (item.needsAttention) continue;
+          // A reading is a number, not "fine": it is typed, never filled in.
+          if (item.isReading || item.needsAttention) continue;
           item.rating = 5;
           item.works = true;
         }
@@ -195,6 +216,11 @@ class _PostTripInspectionScreenState extends ConsumerState<PostTripInspectionScr
 
   Future<void> _submit() async {
     final tr = ref.read(trProvider);
+    final unread = _items.where((i) => i.isReading && !i.answered).toList();
+    if (unread.isNotEmpty) {
+      showMessage(context, '${tr(unread.first.label)}: ${tr('enter the number (0 if none).')}', error: true);
+      return;
+    }
     if (_done < _items.length) {
       showMessage(context, tr('Please rate every checklist item and confirm whether it works.'), error: true);
       return;
@@ -297,7 +323,7 @@ class _PostTripInspectionScreenState extends ConsumerState<PostTripInspectionScr
                 child: Text(tr((lastSection = item.section)), style: TextStyle(color: scheme.primary, fontWeight: FontWeight.w900, fontSize: 15)),
               ),
             ],
-            _CheckItemCard(item: item, onChanged: () => setState(() {})),
+            if (item.isReading) _ReadingCard(item: item, onChanged: () => setState(() {})) else _CheckItemCard(item: item, onChanged: () => setState(() {})),
             const SizedBox(height: 8),
           ],
           const SizedBox(height: 12),
@@ -390,6 +416,50 @@ class _CheckItemCard extends ConsumerWidget {
               decoration: InputDecoration(labelText: tr('Note if attention is needed'), isDense: true),
             ),
           ],
+        ]),
+      ),
+    );
+  }
+}
+
+/// A reading the driver types: the odometer, fuel or oil. It goes straight
+/// into the vehicle logbook for this trip.
+class _ReadingCard extends ConsumerWidget {
+  const _ReadingCard({required this.item, required this.onChanged});
+  final _CheckItem item;
+  final VoidCallback onChanged;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final tr = ref.watch(trProvider);
+    final scheme = Theme.of(context).colorScheme;
+    final bad = item.value.trim().isNotEmpty && item.number == null;
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(12),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          Row(children: [
+            Icon(item.answerType == 'ODOMETER' ? Iconsax.speedometer : Iconsax.gas_station, color: scheme.primary, size: 20),
+            const SizedBox(width: 8),
+            Expanded(child: Text(tr(item.label), style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15))),
+          ]),
+          const SizedBox(height: 4),
+          Text(tr('Goes into the vehicle logbook for this trip'), style: TextStyle(color: scheme.onSurfaceVariant, fontSize: 12)),
+          const SizedBox(height: 10),
+          TextFormField(
+            initialValue: item.value,
+            keyboardType: const TextInputType.numberWithOptions(decimal: true),
+            onChanged: (v) {
+              item.value = v;
+              onChanged();
+            },
+            decoration: InputDecoration(
+              labelText: tr('Reading'),
+              suffixText: item.unit.isEmpty ? null : item.unit,
+              errorText: bad ? tr('enter the number (0 if none).') : null,
+              isDense: true,
+            ),
+          ),
         ]),
       ),
     );

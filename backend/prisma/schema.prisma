@@ -5842,6 +5842,8 @@ model Location {
 
   loadingCargoRates     CargoRate[] @relation("CargoRateLoadingLocation")
   destinationCargoRates CargoRate[] @relation("CargoRateDestinationLocation")
+  routesFrom            Route[]     @relation("RouteOrigin")
+  routesTo              Route[]     @relation("RouteDestination")
 
   @@unique([companyId, name, country])
   @@index([companyId, isActive, type])
@@ -6003,6 +6005,12 @@ model Route {
   name               String
   origin             String?
   destination        String?
+  // The two ends as places (Location). origin/destination keep the names for display;
+  // these ids are what shipments and rates match on, so each place is entered once.
+  originLocationId      String?
+  originLocation        Location? @relation("RouteOrigin", fields: [originLocationId], references: [id], onDelete: SetNull)
+  destinationLocationId String?
+  destinationLocation   Location? @relation("RouteDestination", fields: [destinationLocationId], references: [id], onDelete: SetNull)
   distanceKm         Decimal? @db.Decimal(10, 1)
   expectedHours      Decimal? @db.Decimal(8, 2)
   restStops          Json?
@@ -6027,6 +6035,7 @@ model Route {
   stageTargets RouteStageTarget[]
 
   @@index([companyId, isActive])
+  @@index([originLocationId, destinationLocationId])
 }
 
 // Per-stage time frames for a route, configurable by TC / TM / OM.
@@ -6066,7 +6075,8 @@ model RouteStageTarget {
 // The legs of a journey, in order. Each maps onto timestamps the Trip already
 // records, so no new data entry is needed to measure them.
 enum TripStageKind {
-  LOADING // allocation/ready -> actualDeparture
+  LOADING // allocation/ready -> loadedAt (falls back to actualDeparture on trips recorded before loadedAt existed)
+  DEPARTURE // loadedAt -> actualDeparture: loaded and waiting to start the journey
   TO_BORDER // actualDeparture -> borderArrivalAt (cross-border only)
   BORDER // borderArrivalAt -> borderExitAt (cross-border only)
   TO_OFFLOADING // border exit or departure -> offloadingSiteArrivalAt
@@ -6183,6 +6193,10 @@ model Trip {
   referenceNumber        String?
   expectedDeparture       DateTime?
   actualDeparture         DateTime?
+  // When the cargo was on the truck: the end of loading, the start of the wait to depart.
+  loadedAt                DateTime?
+  // When the cargo was off the truck at the destination. actualArrival is the arrival at site.
+  offloadedAt             DateTime?
   expectedLoadingAt       DateTime?
   expectedBorderArrival   DateTime?
   expectedBorderExit      DateTime?
@@ -6315,6 +6329,14 @@ model SafetyChecklistItem {
   requiresNote Boolean                 @default(false)
   isActive     Boolean                 @default(true)
   sortOrder    Int                     @default(0)
+  // The parts of the 3D truck this question checks (truck component codes,
+  // e.g. HEADLIGHT_LEFT + HEADLIGHT_RIGHT). A failed answer shows on them.
+  // Empty = the built-in mapping for the item's code, if it has one.
+  componentCodes String[]              @default([])
+  // What the question asks for: RATING (1-5 and works?) or a number —
+  // ODOMETER (km at the end of the trip), FUEL_LITRES, OIL_LITRES or READING.
+  // Readings on the post-trip checklist are written into the vehicle logbook.
+  answerType   String                  @default("RATING")
 
   @@index([templateId])
 }
@@ -6643,6 +6665,7 @@ enum LogbookEntryType {
   REPAIR
   SERVICE
   DEFECT
+  TRIP // a trip's distance, from the odometer at its start and end
 }
 
 // Configurable safety rules. A row with companyId = null is the global default;
@@ -6777,12 +6800,16 @@ model VehicleLogbookEntry {
   attachments       Json?
   notes             String?
   status            String           @default("SUBMITTED") // SUBMITTED | VERIFIED | AUTHORIZED | REJECTED
+  // MANUAL (typed in) or POST_TRIP (written from the driver's post-trip checklist).
+  source               String        @default("MANUAL")
+  postTripInspectionId String?
   createdById       String?
   createdAt         DateTime         @default(now())
   updatedAt         DateTime         @updatedAt
 
   @@index([companyId, vehicleId])
   @@index([tripId])
+  @@index([postTripInspectionId])
 }
 
 model EmergencyReport {
@@ -7327,6 +7354,7 @@ model WorkshopJob {
   totalCost         Decimal             @default(0) @db.Decimal(14, 2)
   currency          String              @default("TZS")
   downtimeHours     Decimal?            @db.Decimal(10, 1)
+  expectedReadyAt   DateTime? // when the workshop expects the truck back: the ETA
   approvalStatus    FleetApprovalStatus @default(DRAFT)
   paymentRequestId  String? // supplier payment pushed to Treasury
   releasedById      String?
@@ -10088,7 +10116,11 @@ model PostTripInspectionItem {
   section             String
   itemCode            String
   label               String
-  rating              Int
+  // RATING answers carry rating/works; a reading (ODOMETER, FUEL_LITRES,
+  // OIL_LITRES, READING) carries value instead.
+  answerType          String             @default("RATING")
+  rating              Int?
+  value               Decimal?           @db.Decimal(14, 2)
   works               Boolean?
   notes               String?
   maintenanceRequired Boolean            @default(false)
@@ -10148,4 +10180,70 @@ model CompanyFxRate {
 
   @@index([baseCurrency, quoteCurrency, effectiveFrom])
   @@index([companyId])
+}
+
+// ──────────────────────────────────────────────────────────────────────────────
+// Truck digital twin — components on the 3D truck.
+//
+// Component codes come from the truck model's component register
+// (frontend/src/components/fleet/truckComponents.json): ENGINE,
+// STEER_TYRE_LEFT, TRAILER_DOORS_LOCKS… They are plain strings, not an enum,
+// so a new model can name new parts without a migration.
+// ──────────────────────────────────────────────────────────────────────────────
+
+// Which component a reported defect is about. The defect itself is the
+// ServiceReport raised through Report an Issue (photos, severity, workflow,
+// workshop job); this row only pins it to a part of a truck — and, for trailer
+// parts, to the trailer hooked at the time, so the defect follows the trailer.
+model VehicleComponentReport {
+  id            String   @id @default(cuid())
+  companyId     String
+  reportId      String // ServiceReport.id — a report can name several parts, each once
+  vehicleId     String
+  trailerId     String?
+  componentCode String
+  componentName String?
+  section       String? // Tractor | Trailer
+  createdById   String?
+  createdAt     DateTime @default(now())
+
+  @@unique([reportId, componentCode])
+  @@index([reportId])
+  @@index([companyId, vehicleId, componentCode])
+  @@index([companyId, trailerId, componentCode])
+}
+
+// A recorded look at one component: "checked, fine", "needs attention",
+// "critical". The inspection history of a part, and its colour on the truck
+// when no defect is open.
+model VehicleComponentCheck {
+  id              String   @id @default(cuid())
+  companyId       String
+  vehicleId       String
+  trailerId       String?
+  componentCode   String
+  componentName   String?
+  section         String?
+  status          String // GOOD | WARNING | CRITICAL
+  notes           String?
+  inspectedById   String?
+  inspectedByName String?
+  inspectedAt     DateTime @default(now())
+  createdAt       DateTime @default(now())
+
+  @@index([companyId, vehicleId, componentCode, inspectedAt])
+  @@index([companyId, trailerId, componentCode, inspectedAt])
+}
+
+// Which 3D model a truck is drawn with, when it is not the default one
+// (a rigid truck, a tanker…). Model keys are the names of the models built
+// into the app (frontend/src/components/fleet/twins/<key>.json).
+model VehicleTwinModel {
+  vehicleId   String   @id
+  companyId   String
+  modelKey    String
+  updatedById String?
+  updatedAt   DateTime @updatedAt
+
+  @@index([companyId, modelKey])
 }

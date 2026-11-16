@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { buildTripTimeline, stageTargetMap, describeStageDelay, TRIP_STAGE_KEYS } from '../src/services/fleet/tripStages.service.js';
+import { buildTripTimeline, stageTargetMap, describeStageDelay, TRIP_STAGE_KEYS, TRIP_MILESTONES } from '../src/services/fleet/tripStages.service.js';
 
 const DAY = 24 * 60 * 60 * 1000;
 const t0 = new Date('2026-11-01T06:00:00Z');
@@ -160,7 +160,7 @@ describe('reading the configuration', () => {
   });
 
   it('knows every stage the schema enum declares', () => {
-    expect(TRIP_STAGE_KEYS).toEqual(['LOADING', 'TO_BORDER', 'BORDER', 'TO_OFFLOADING', 'OFFLOADING', 'RETURN']);
+    expect(TRIP_STAGE_KEYS).toEqual(['LOADING', 'DEPARTURE', 'TO_BORDER', 'BORDER', 'TO_OFFLOADING', 'OFFLOADING', 'RETURN']);
   });
 });
 
@@ -173,5 +173,53 @@ describe('what the alert says', () => {
     expect(message).toMatch(/T123ABC/);
     expect(message).toMatch(/Border crossing/);
     expect(message).toMatch(/2 day\(s\) over the 3-day allowance/);
+  });
+});
+
+describe('loading, waiting to depart and offloading as their own legs', () => {
+  it('splits allocation → loaded → journey start, each against its own allowance', () => {
+    const timeline = buildTripTimeline(
+      trip({ allocationDate: day(0), loadedAt: day(1), actualDeparture: day(4), status: 'IN_TRANSIT' }),
+      route({ isCrossBorder: false }), { LOADING: 1, DEPARTURE: 2 }, day(5),
+    );
+    expect(stageOf(timeline, 'LOADING')).toMatchObject({ actualDays: 1, status: 'ON_TIME' });
+    // Loaded on day 1, left on day 4: one day over the two allowed to depart.
+    expect(stageOf(timeline, 'DEPARTURE')).toMatchObject({ actualDays: 3, overDays: 1, status: 'LATE' });
+  });
+
+  it('shows the wait to depart as running once loaded, and leaves it out for an old trip with no loading date', () => {
+    const waiting = buildTripTimeline(trip({ allocationDate: day(0), loadedAt: day(1), actualDeparture: null, status: 'LOADED' }), route(), { DEPARTURE: 1 }, day(3));
+    expect(stageOf(waiting, 'DEPARTURE')).toMatchObject({ status: 'BREACHED', running: true });
+    const old = buildTripTimeline(trip({ allocationDate: day(0), actualDeparture: day(2) }), route(), {}, day(3));
+    expect(stageOf(old, 'DEPARTURE')).toBeUndefined();
+    expect(stageOf(old, 'LOADING')).toMatchObject({ actualDays: 2 });
+  });
+
+  it('runs offloading from arrival at site to the offloaded date, not to the arrival itself', () => {
+    const atSite = buildTripTimeline(
+      trip({ offloadingSiteArrivalAt: day(5), actualArrival: day(5), status: 'OFFLOADING' }),
+      route({ isCrossBorder: false }), { OFFLOADING: 1 }, day(7),
+    );
+    expect(stageOf(atSite, 'OFFLOADING')).toMatchObject({ running: true, status: 'BREACHED', actualDays: 2 });
+    const done = buildTripTimeline(
+      trip({ offloadingSiteArrivalAt: day(5), actualArrival: day(5), offloadedAt: day(5.5), status: 'COMPLETED' }),
+      route({ isCrossBorder: false }), { OFFLOADING: 1 }, day(7),
+    );
+    expect(stageOf(done, 'OFFLOADING')).toMatchObject({ actualDays: 0.5, status: 'ON_TIME' });
+  });
+
+  it('lists the seven dates in the order they happen, each closing its leg', () => {
+    expect(TRIP_MILESTONES.map((m) => m.key)).toEqual(['ALLOCATED', 'LOADED', 'DEPARTED', 'BORDER_IN', 'BORDER_OUT', 'AT_OFFLOADING', 'OFFLOADED']);
+    expect(TRIP_MILESTONES.find((m) => m.key === 'BORDER_IN').closes).toBe('TO_BORDER');
+  });
+});
+
+describe('one leg at a time', () => {
+  it('does not start the run to offloading until the border is crossed', () => {
+    const onTheWay = buildTripTimeline(trip({ actualDeparture: day(0), status: 'IN_TRANSIT' }), route(), CROSS_BORDER_TARGETS, day(1));
+    expect(onTheWay.stages.filter((s) => s.running).map((s) => s.stage)).toEqual(['TO_BORDER']);
+    expect(stageOf(onTheWay, 'TO_OFFLOADING').status).toBe('NOT_STARTED');
+    const local = buildTripTimeline(trip({ actualDeparture: day(0), status: 'IN_TRANSIT' }), route({ isCrossBorder: false }), {}, day(1));
+    expect(local.stages.filter((s) => s.running).map((s) => s.stage)).toEqual(['TO_OFFLOADING']);
   });
 });

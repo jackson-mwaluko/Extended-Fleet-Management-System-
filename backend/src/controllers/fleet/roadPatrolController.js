@@ -8,6 +8,8 @@ import { getOperationalReadiness } from '../../services/connectedOperations.serv
 import { evaluateTripCompliance, docStatus, COMPLIANCE_LABELS } from '../../services/fleet/compliance.service.js';
 import { createActionRequest } from '../../services/operationalFlow.service.js';
 import { notify } from '../../services/notification.service.js';
+import { periodsFrom } from '../workshop/analyticsController.js';
+import { periodFigures, coverageSeries, todayBreakdown, followUpSplit, truckPatrolFacts, pctChange, ppChange } from '../../services/fleet/roadPatrolPeriod.service.js';
 
 const ACTIVE_TRIP_STATUSES = ['OFFERED_TO_DRIVER','ACCEPTED','PRE_TRIP_INSPECTION','READY_FOR_LOADING','LOADING','LOADED','DEPARTED','IN_TRANSIT','DELAYED','AT_BORDER','ARRIVED','OFFLOADING','DELIVERED','RETURN_JOURNEY'];
 const OPEN_ASSISTANCE = ['REQUESTED','ACKNOWLEDGED','EN_ROUTE','ON_SCENE','IN_PROGRESS','WAITING_SUPPORT'];
@@ -138,6 +140,28 @@ export const dashboard = asyncHandler(async(req,res)=>{
   const relevantEmergencies=emergencies.filter(e=>!assignments.length || !e.vehicleId || coverageIds.has(e.vehicleId));
   const priorityScore=(r)=> (r.openAssistance?100:0)+(r.holds?.length?80:0)+(r.trip?.status==='DELAYED'?45:0)+(r.lastLocation?0:5);
   const priority=coverage.filter(r=>r.openAssistance||r.holds?.length||r.trip?.status==='DELAYED').sort((a,b)=>priorityScore(b)-priorityScore(a));
+  // The chosen period (default the last 30 days) beside the one before it.
+  // A supervisor sees the team; an officer sees their own patrols.
+  const team=await hasFleetPermission(req.user,'fleet.roadpatrol.manage').catch(()=>false);
+  const now=new Date();
+  const {from,to,prevFrom,prevTo}=periodsFrom({from:req.query.from||new Date(now.getTime()-29*864e5).toISOString().slice(0,10),to:req.query.to},now);
+  const [periodInspections,periodCases]=await Promise.all([
+    prisma.roadPatrolInspection.findMany({where:{...scope,...(team?{}:{officerId:req.user.id}),createdAt:{gte:prevFrom<start?prevFrom:start}},select:{vehicleId:true,createdAt:true,outcome:true,escalated:true,complianceConcern:true},take:20000}).catch(()=>[]),
+    prisma.roadPatrolAssistanceCase.findMany({where:{...scope,createdAt:{gte:prevFrom,lt:to}},select:{vehicleId:true,assignedOfficerId:true,createdAt:true,acknowledgedAt:true,arrivedAt:true},take:20000}).catch(()=>[]),
+  ]);
+  // Incidents in my coverage (or assigned to me); everything in scope when no coverage is set.
+  const myCases=periodCases.filter(c=>team||!assignments.length||c.assignedOfficerId===req.user.id||coverageIds.has(c.vehicleId));
+  const nowFig=periodFigures({inspections:periodInspections,cases:myCases,coverageIds,from,to});
+  const prevFig=periodFigures({inspections:periodInspections,cases:myCases,coverageIds,from:prevFrom,to:prevTo});
+  const facts=truckPatrolFacts(periodInspections,from);
+  const period={
+    from:from.toISOString(),to:to.toISOString(),prevFrom:prevFrom.toISOString(),prevTo:prevTo.toISOString(),scope:team?'TEAM':'MINE',
+    now:{...nowFig,trucksUnderPatrol:coverage.length},before:prevFig,
+    change:{patrols:pctChange(nowFig.patrols,prevFig.patrols),incidents:pctChange(nowFig.incidents,prevFig.incidents),complianceIssues:pctChange(nowFig.complianceIssues,prevFig.complianceIssues),responseMinutes:pctChange(nowFig.responseMinutes,prevFig.responseMinutes),coveragePercent:ppChange(nowFig.coveragePercent,prevFig.coveragePercent)},
+    coverageTrend:coverageSeries({inspections:periodInspections,coverageIds,from,to}),
+    today:todayBreakdown({inspections:periodInspections,coverageIds,since:start}),
+    followUps:followUpSplit(followUps,now),
+  };
   const shiftMetrics=activeShift?{
     inspections:await prisma.roadPatrolInspection.count({where:{officerId:req.user.id,patrolShiftId:activeShift.id}}).catch(()=>0),
     assistance:await prisma.roadPatrolAssistanceCase.count({where:{assignedOfficerId:req.user.id,patrolShiftId:activeShift.id}}).catch(()=>0),
@@ -145,7 +169,8 @@ export const dashboard = asyncHandler(async(req,res)=>{
   res.json({success:true,data:{
     summary:{companyOnRoad:onRoad.length,inMyArea:coverage.length,needsAttention:priority.length,emergencies:relevantEmergencies.length,inspectionsToday,assistanceOpen:relevantAssistance.length,followUps:followUps.length},
     shift:activeShift?{...activeShift,metrics:shiftMetrics}:null,
-    coverage:coverage.slice(0,60),priority:priority.slice(0,16),attention:priority.slice(0,16),
+    period,
+    coverage:coverage.slice(0,60).map(r=>({...r,lastPatrolAt:facts.get(r.id)?.lastPatrolAt||null,findings:facts.get(r.id)?.findings||0})),priority:priority.slice(0,16),attention:priority.slice(0,16),
     assistance:relevantAssistance.slice(0,10),emergencies:relevantEmergencies.slice(0,10),followUps:followUps.slice(0,10),assignments,
     meta:{coverageMode:assignments.length?'ASSIGNED':'FALLBACK_ON_ROAD',message:assignments.length?null:'No active Road Patrol coverage is assigned. My Patrol is temporarily showing all active trips until TM/OM assigns a route or corridor.'}
   }});

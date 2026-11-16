@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef } from 'react';
-import { Box, Button, ButtonBase, Stack, Typography, alpha } from '@mui/material';
+import { Box, Button, ButtonBase, IconButton, Stack, Tooltip, Typography, alpha } from '@mui/material';
 import { useNavigate } from 'react-router-dom';
 import LocalShippingRoundedIcon from '@mui/icons-material/LocalShippingRounded';
 import BuildRoundedIcon from '@mui/icons-material/BuildRounded';
@@ -10,6 +10,12 @@ import PanToolRoundedIcon from '@mui/icons-material/PanToolRounded';
 import GroupsRoundedIcon from '@mui/icons-material/GroupsRounded';
 import FactCheckRoundedIcon from '@mui/icons-material/FactCheckRounded';
 import ArrowOutwardRoundedIcon from '@mui/icons-material/ArrowOutwardRounded';
+import RefreshRoundedIcon from '@mui/icons-material/RefreshRounded';
+import TaskAltRoundedIcon from '@mui/icons-material/TaskAltRounded';
+import RouteRoundedIcon from '@mui/icons-material/RouteRounded';
+import NotificationsActiveRoundedIcon from '@mui/icons-material/NotificationsActiveRounded';
+import ApartmentRoundedIcon from '@mui/icons-material/ApartmentRounded';
+import ChevronRightRoundedIcon from '@mui/icons-material/ChevronRightRounded';
 import { api, setActingCompany } from '../api/client.js';
 import { useApiData } from '../api/useApiData.js';
 import { useAuth } from '../context/AuthContext.jsx';
@@ -17,8 +23,10 @@ import { moduleForPath } from '../utils/moduleAccess.js';
 import { prefetchRoute } from '../utils/prefetchRoute.js';
 import { useNavigationExperience } from '../utils/navigationExperience.js';
 import {
-  Deck, DeckShimmer, Glass, Hero, MixBar, Monogram, Ring, SignalButton, StatusPill, healthTone, useDeck,
+  Deck, DeckShimmer, Glass, MixBar, Monogram, Ring, SignalButton, healthTone, useDeck,
 } from '../components/dashboard/commandUi.jsx';
+import { FigureTile, SoftPill } from '../components/dashboard/FigureTile.jsx';
+import { useBrand } from '../theme/brand.js';
 import FleetStatusBoard, { useFleetStatus } from '../components/dashboard/FleetStatusBoard.jsx';
 
 const MODULE_ICONS = {
@@ -28,6 +36,12 @@ const MODULE_ICONS = {
   sheq: HealthAndSafetyRoundedIcon,
   ict: DnsRoundedIcon,
 };
+// What a module is, not how it is doing: these stay the same whatever the brand colour.
+const MODULE_COLORS = { workshop: '#d97706', compliance: '#0891b2', sheq: '#16a34a', ict: '#7c3aed' };
+const GREEN = '#16a34a';
+const AMBER = '#d97706';
+const RED = '#dc2626';
+const cardSx = { borderRadius: '22px', bgcolor: 'background.paper', border: '1px solid', borderColor: 'divider', boxShadow: '0 16px 34px -30px rgba(15,23,42,.5)' };
 
 const ROLE_COPY = {
   SUPER_ADMIN: { kicker: 'Super Admin  ·  Platform command', spotlight: 'Platform posture' },
@@ -44,6 +58,7 @@ function greetingFor(date = new Date()) {
 
 export default function ExecutiveDashboard() {
   const d = useDeck();
+  const B = useBrand();
   const navigate = useNavigate();
   const { user, moduleVisibility: subscriptions } = useAuth();
   const { filteredNav } = useNavigationExperience();
@@ -196,7 +211,7 @@ export default function ExecutiveDashboard() {
   const links = ([
     ['Control tower', '/fleet/operations-control-tower'],
     ['Fleet performance', '/fleet/analytics'],
-    ['Deliveries', '/fleet/cargo/shipments'],
+    ['Deliveries', '/fleet/trips?type=cargo'],
     ['Compliance', '/compliance'],
     ['Safety', '/sheq'],
     ['Workshop', '/workshop/analytics'],
@@ -204,87 +219,156 @@ export default function ExecutiveDashboard() {
 
   const focusCompany = (id) => { setActingCompany(id || 'ALL'); window.location.assign('/'); };
 
+  const fleetOn = moduleVisibility?.fleet !== false;
+  const fleetTotal = ft?.total ?? m.fleet?.total ?? h.fleet ?? 0;
+  const readyCount = ft?.ready ?? m.fleet?.ready ?? h.ready ?? 0;
+  const onTripCount = ft?.onTrip ?? m.fleet?.onTrip ?? 0;
+  const readyPercent = Number.isFinite(ft?.readyPercent) ? ft.readyPercent : (fleetTotal ? Math.round((readyCount / fleetTotal) * 100) : null);
+  const statusColor = { info: '#bfdbfe', warning: '#fde68a', success: '#bbf7d0' }[statusTone];
+  const scopeLabel = group ? data.scope?.label : null;
+  const updated = data.generatedAt ? new Date(data.generatedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '';
+  const tiles = [
+    fleetOn && { key: 'fleet', icon: LocalShippingRoundedIcon, color: B.main, value: fleetTotal, label: 'Trucks in the fleet', to: '/fleet/operations-control-tower' },
+    fleetOn && { key: 'ready', icon: TaskAltRoundedIcon, color: GREEN, value: ft || h.ready != null ? readyCount : '…', label: 'Ready to load', to: '/fleet/operations-control-tower' },
+    fleetOn && { key: 'trip', icon: RouteRoundedIcon, color: '#0891b2', value: onTripCount, label: 'On trip now', to: '/fleet/trips' },
+    { key: 'holds', icon: PanToolRoundedIcon, color: holdTotal ? RED : GREEN, value: pending(holdTotal), label: 'Active holds', to: holdWorkspace.to },
+    { key: 'signals', icon: NotificationsActiveRoundedIcon, color: activeExceptions ? AMBER : GREEN, value: activeExceptions, label: 'Signals to look at', to: attentionSorted[0]?.to || holdWorkspace.to },
+    moduleVisibility?.compliance !== false && { key: 'docs', icon: VerifiedUserRoundedIcon, color: '#7c3aed', value: pending(`${m.compliance?.compliantPercent ?? 100}%`), label: 'Documents compliant', to: '/compliance' },
+  ].filter(Boolean);
+
   return shell(
     <Box>
-      <Hero
-        kicker={copy.kicker}
-        title={firstName ? `${greetingFor()}, ${firstName}` : 'Fleet command'}
-        lede={lede}
-        status={<StatusPill label={statusLabel} tone={statusTone} pulse={readinessPending || operationalNeedsAttention} />}
-        meta={group && data.scope?.label && data.scope.label !== 'All companies' ? data.scope.label : (group ? data.scope?.label : null)}
-        generatedAt={data.generatedAt}
-        refreshing={refreshing}
-        onRefresh={load}
-        refreshLabel="Refresh executive dashboard"
-        links={links}
-      />
+      {/* The greeting, on the brand colour, with the posture at a glance */}
+      <Box sx={{ position: 'relative', overflow: 'hidden', mb: 2, borderRadius: '26px', color: '#fff', background: B.banner, boxShadow: `0 24px 48px -32px ${B.deep}`, animation: 'deckFade .4s ease both' }}>
+        <Box aria-hidden sx={{ position: 'absolute', top: -90, right: -40, width: 300, height: 300, borderRadius: '50%', background: 'radial-gradient(circle, rgba(255,255,255,.22), transparent 65%)' }} />
+        <Box aria-hidden sx={{ position: 'absolute', bottom: -110, left: '30%', width: 280, height: 280, borderRadius: '50%', background: 'radial-gradient(circle, rgba(255,255,255,.1), transparent 65%)' }} />
+        <Box sx={{ position: 'relative', display: 'grid', gap: { xs: 2, md: 3 }, alignItems: 'center', p: { xs: 2.25, md: 3 }, gridTemplateColumns: { xs: '1fr', md: 'minmax(0,1fr) auto' } }}>
+          <Box sx={{ minWidth: 0 }}>
+            <Typography sx={{ fontSize: 12, fontWeight: 800, letterSpacing: '.12em', textTransform: 'uppercase', opacity: 0.85 }}>{copy.kicker}</Typography>
+            <Typography component="h1" sx={{ fontSize: { xs: 26, md: 34 }, fontWeight: 900, letterSpacing: '-0.03em', lineHeight: 1.12, mt: 0.4 }}>
+              {firstName ? `${greetingFor()}, ${firstName}` : 'Fleet command'}
+            </Typography>
+            <Typography sx={{ fontSize: 14.5, opacity: 0.92, mt: 0.6, maxWidth: 620 }}>{lede}</Typography>
+            <Stack direction="row" spacing={0.75} alignItems="center" flexWrap="wrap" useFlexGap sx={{ mt: 1.5 }}>
+              <Box component="span" sx={{ display: 'inline-flex', alignItems: 'center', gap: 0.7, px: 1.2, py: 0.45, borderRadius: 99, fontSize: 12.5, fontWeight: 800, bgcolor: 'rgba(255,255,255,.18)', border: '1px solid rgba(255,255,255,.28)' }}>
+                <Box component="span" sx={{ width: 8, height: 8, borderRadius: '50%', bgcolor: statusColor }} />{statusLabel}
+              </Box>
+              {scopeLabel && <Box component="span" sx={{ px: 1.2, py: 0.45, borderRadius: 99, fontSize: 12.5, fontWeight: 700, bgcolor: 'rgba(255,255,255,.12)', border: '1px solid rgba(255,255,255,.2)' }}>{scopeLabel}</Box>}
+              {updated && <Typography sx={{ fontSize: 12.5, opacity: 0.8 }}>Updated {updated}</Typography>}
+              <Tooltip title="Refresh">
+                <IconButton onClick={load} disabled={refreshing} size="small" aria-label="Refresh executive dashboard"
+                  sx={{ color: '#fff', bgcolor: 'rgba(255,255,255,.14)', '&:hover': { bgcolor: 'rgba(255,255,255,.26)' }, '& svg': refreshing ? { animation: 'deckSpin 1s linear infinite' } : {} }}>
+                  <RefreshRoundedIcon fontSize="small" />
+                </IconButton>
+              </Tooltip>
+            </Stack>
+            {links.length > 0 && (
+              <Stack direction="row" spacing={0.75} flexWrap="wrap" useFlexGap sx={{ mt: 1.75 }}>
+                {links.map((link) => (
+                  <ButtonBase key={link.label} onClick={link.onClick} sx={{ px: 1.4, py: 0.7, borderRadius: 99, fontSize: 13, fontWeight: 800, color: B.main, bgcolor: '#fff', boxShadow: '0 8px 16px -10px rgba(0,0,0,.45)', transition: 'transform .15s ease', '&:hover': { transform: 'translateY(-1px)' }, '&:focus-visible': { outline: '2px solid #fff', outlineOffset: 2 } }}>
+                    {link.label}<ArrowOutwardRoundedIcon sx={{ fontSize: 15, ml: 0.4 }} />
+                  </ButtonBase>
+                ))}
+              </Stack>
+            )}
+          </Box>
+
+          {/* Spotlight: how ready the fleet is */}
+          <Box sx={{ display: 'flex', alignItems: 'center', gap: 2, p: 2, borderRadius: '22px', bgcolor: 'rgba(255,255,255,.14)', border: '1px solid rgba(255,255,255,.24)', backdropFilter: 'blur(6px)', minWidth: { md: 330 } }}>
+            <PostureRing value={fleetOn ? readyPercent : null} />
+            <Box sx={{ minWidth: 0 }}>
+              <Typography sx={{ fontSize: 15, fontWeight: 900 }}>{copy.spotlight}</Typography>
+              <Typography sx={{ fontSize: 12, opacity: 0.85, mb: 1 }}>{fleetOn ? 'Share of the fleet ready to load' : 'Holds and signals across your modules'}</Typography>
+              <Stack direction="row" spacing={2}>
+                {[['Ready', fleetOn ? readyCount : '—'], ['On trip', fleetOn ? onTripCount : '—'], ['Holds', pending(holdTotal)]].map(([label, value]) => (
+                  <Box key={label}>
+                    <Typography sx={{ fontSize: 20, fontWeight: 900, lineHeight: 1, fontVariantNumeric: 'tabular-nums' }}>{value}</Typography>
+                    <Typography sx={{ fontSize: 11, opacity: 0.85, mt: 0.3 }}>{label}</Typography>
+                  </Box>
+                ))}
+              </Stack>
+            </Box>
+          </Box>
+        </Box>
+      </Box>
 
       {!enabledOperationalModules.length ? (
-        <Glass sx={{ p: 3 }}>
+        <Box sx={{ ...cardSx, p: 3 }}>
           <Typography sx={{ color: 'text.secondary', fontWeight: 600 }}>
             No operational modules are switched on for this company, so the command deck stays clear.
           </Typography>
-        </Glass>
+        </Box>
       ) : (
         <>
-          {moduleVisibility?.fleet !== false && <FleetStatusBoard status={fleetStatus} />}
+          {/* The headline figures, one row */}
+          <Box sx={{ display: 'grid', gap: 1.25, mb: 2, gridTemplateColumns: { xs: 'repeat(2, minmax(0,1fr))', sm: 'repeat(3, minmax(0,1fr))', lg: `repeat(${tiles.length}, minmax(0,1fr))` } }}>
+            {tiles.map(({ key, to, ...tile }) => <FigureTile key={key} {...tile} onClick={canOpen(preferredPath(to)) ? () => nav(to) : undefined} />)}
+          </Box>
+
+          {fleetOn && <FleetStatusBoard status={fleetStatus} />}
 
           <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', lg: 'minmax(0, 1fr) 340px' }, gap: 1.75, alignItems: 'start', mb: 2 }}>
+            <Box>
+              <SectionTitle title="How each area is doing" sub="Tap a card to open its workspace" />
+              <Box sx={{ display: 'grid', gap: 1.5, gridTemplateColumns: { xs: '1fr', md: 'repeat(2, minmax(0,1fr))' } }}>
+                {moduleConfigs.map((cfg, index) => {
+                  const { key, ...module } = cfg;
+                  return <ModuleCard key={key} moduleKey={key} {...module} delay={index * 40} onOpen={() => { prefetchRoute(module.to); nav(module.to); }} />;
+                })}
+                {m.people && (user?.role === 'SUPER_ADMIN' || user?.role === 'GENERAL_MANAGER') && (
+                  <CrewCard people={m.people} onOpen={canOpen('/fleet/drivers') ? () => nav('/fleet/drivers') : null} />
+                )}
+              </Box>
+            </Box>
+
             <Stack spacing={1.5}>
-              {moduleConfigs.map((cfg, index) => {
-                const { key, ...module } = cfg;
-                return <ModuleCard key={key} {...module} delay={index * 40} onOpen={() => { prefetchRoute(module.to); nav(module.to); }} />;
-              })}
-              {m.people && (user?.role === 'SUPER_ADMIN' || user?.role === 'GENERAL_MANAGER') && (
-                <CrewCard people={m.people} onOpen={canOpen('/fleet/drivers') ? () => nav('/fleet/drivers') : null} />
-              )}
-            </Stack>
-            <Stack spacing={1.75}>
-              <Glass sx={{ p: 2.25 }}>
-                <Stack direction="row" spacing={1.5} alignItems="center" sx={{ mb: 1.5 }}>
-                  <Box sx={{ width: 40, height: 40, borderRadius: '14px', display: 'grid', placeItems: 'center', bgcolor: alpha(d.tone(holdTotal ? 'error' : 'success'), 0.12), color: d.tone(holdTotal ? 'error' : 'success') }}>
-                    <PanToolRoundedIcon fontSize="small" />
+              <Box sx={{ ...cardSx, p: 2 }}>
+                <Stack direction="row" spacing={1.25} alignItems="center" sx={{ mb: 1.5 }}>
+                  <IconTile icon={PanToolRoundedIcon} color={holdTotal ? RED : GREEN} />
+                  <Box sx={{ flex: 1, minWidth: 0 }}>
+                    <Typography sx={{ fontSize: 15, fontWeight: 900 }}>Active holds</Typography>
+                    <Typography sx={{ fontSize: 12, color: 'text.secondary' }}>Trucks, trailers and drivers held by a module</Typography>
                   </Box>
-                  <Box sx={{ flex: 1 }}>
-                    <Typography sx={{ fontSize: d.fs(13), fontWeight: 700 }}>Active holds</Typography>
-                    <Typography sx={{ fontSize: d.fs(12), color: 'text.secondary' }}>Trucks, trailers and drivers held by a module</Typography>
-                  </Box>
-                  <Typography sx={{ fontSize: d.fs(22), fontWeight: 700, fontVariantNumeric: 'tabular-nums' }}>{pending(holdTotal)}</Typography>
+                  <Typography sx={{ fontSize: 26, fontWeight: 900, letterSpacing: '-0.03em', fontVariantNumeric: 'tabular-nums', color: holdTotal ? RED : GREEN }}>{pending(holdTotal)}</Typography>
                 </Stack>
                 <MixBar parts={holdMix.map((item) => ({ ...item, label: item.name }))} empty={readinessPending ? 'Checking every truck for holds…' : 'No active holds'} />
-              </Glass>
-              <Glass>
-                <Stack direction="row" justifyContent="space-between" alignItems="baseline" sx={{ px: 2.25, pt: 2, pb: 0.5 }}>
-                  <Box>
-                    <Typography sx={{ fontSize: d.fs(15), fontWeight: 700 }}>Needs attention</Typography>
-                    <Typography sx={{ fontSize: d.fs(12), color: 'text.secondary' }}>{activeExceptions ? `${activeExceptions} active` : 'Live operational signals'}</Typography>
+              </Box>
+
+              <Box sx={cardSx}>
+                <Stack direction="row" spacing={1.25} alignItems="center" sx={{ px: 2, pt: 2, pb: 0.75 }}>
+                  <IconTile icon={NotificationsActiveRoundedIcon} color={activeExceptions ? AMBER : GREEN} />
+                  <Box sx={{ flex: 1, minWidth: 0 }}>
+                    <Typography sx={{ fontSize: 15, fontWeight: 900 }}>Needs attention</Typography>
+                    <Typography sx={{ fontSize: 12, color: 'text.secondary' }}>Live operational signals</Typography>
                   </Box>
+                  {activeExceptions > 0 && <SoftPill label={`${activeExceptions} active`} color={AMBER} />}
                 </Stack>
                 <Box sx={{ px: 1, pb: 1.25 }}>
                   {attentionSorted.length
                     ? attentionSorted.map((item) => <SignalButton key={item.key} label={item.label} value={item.value} severity={item.severity} onClick={() => nav(item.to)} />)
-                    : <Typography sx={{ px: 1.5, py: 3, textAlign: 'center', color: 'text.secondary', fontWeight: 600, fontSize: d.fs(13) }}>All clear</Typography>}
+                    : (
+                      <Stack alignItems="center" spacing={0.5} sx={{ py: 2.5 }}>
+                        <TaskAltRoundedIcon sx={{ color: GREEN, fontSize: 30 }} />
+                        <Typography sx={{ color: 'text.secondary', fontWeight: 700, fontSize: 13 }}>All clear</Typography>
+                      </Stack>
+                    )}
                 </Box>
-              </Glass>
+              </Box>
+
               {m.governance && user?.role === 'SUPER_ADMIN' && (
-                <Glass sx={{ p: 2.25 }}>
-                  <Stack direction="row" spacing={1.5} alignItems="center">
-                    <Box sx={{ width: 40, height: 40, borderRadius: '14px', display: 'grid', placeItems: 'center', bgcolor: alpha(d.navy, 0.12), color: d.navy }}>
-                      <FactCheckRoundedIcon />
-                    </Box>
-                    <Box>
-                      <Typography sx={{ fontSize: d.fs(13), fontWeight: 700 }}>Open governance actions</Typography>
-                      <Typography sx={{ fontSize: d.fs(22), fontWeight: 700, fontVariantNumeric: 'tabular-nums' }}>{m.governance.openActions ?? 0}</Typography>
-                    </Box>
-                  </Stack>
-                </Glass>
+                <Stack direction="row" spacing={1.25} alignItems="center" sx={{ ...cardSx, p: 2 }}>
+                  <IconTile icon={FactCheckRoundedIcon} color={B.main} />
+                  <Typography sx={{ flex: 1, fontSize: 14, fontWeight: 800 }}>Open governance actions</Typography>
+                  <Typography sx={{ fontSize: 26, fontWeight: 900, letterSpacing: '-0.03em', fontVariantNumeric: 'tabular-nums' }}>{m.governance.openActions ?? 0}</Typography>
+                </Stack>
               )}
-              <ButtonBase onClick={() => nav(holdWorkspace.to)} sx={{ ...d.focus, ...d.card, p: 2, textAlign: 'left', display: 'flex', justifyContent: 'space-between', alignItems: 'center', '&:hover': { borderColor: alpha(d.navy, 0.35) } }}>
-                <Box>
-                  <Typography sx={{ fontSize: d.fs(13), fontWeight: 700 }}>{holdWorkspace.label}</Typography>
-                  <Typography sx={{ fontSize: d.fs(12), color: 'text.secondary' }}>Open the workspace behind these holds</Typography>
+
+              <ButtonBase onClick={() => nav(holdWorkspace.to)} sx={{ ...d.focus, p: 2, borderRadius: '22px', textAlign: 'left', display: 'flex', gap: 1.25, alignItems: 'center', color: B.main, bgcolor: alpha(B.main, 0.07), border: '1px solid', borderColor: alpha(B.main, 0.2), transition: 'transform .15s ease, border-color .15s ease', '&:hover': { transform: 'translateY(-1px)', borderColor: alpha(B.main, 0.5) } }}>
+                <Box sx={{ flex: 1, minWidth: 0 }}>
+                  <Typography sx={{ fontSize: 14, fontWeight: 900 }}>{holdWorkspace.label}</Typography>
+                  <Typography sx={{ fontSize: 12, color: 'text.secondary' }}>Open the workspace behind these holds</Typography>
                 </Box>
-                <ArrowOutwardRoundedIcon sx={{ color: 'text.secondary' }} />
+                <Box sx={{ width: 34, height: 34, borderRadius: '50%', display: 'grid', placeItems: 'center', color: '#fff', bgcolor: B.main, flexShrink: 0 }}><ArrowOutwardRoundedIcon sx={{ fontSize: 18 }} /></Box>
               </ButtonBase>
             </Stack>
           </Box>
@@ -292,62 +376,113 @@ export default function ExecutiveDashboard() {
       )}
 
       {group && companyList.length > 0 && (
-        <Glass sx={{ mb: 2, p: { xs: 2, md: 2.25 } }}>
-          <Stack direction="row" justifyContent="space-between" alignItems="baseline" sx={{ mb: 1.75, px: 0.5 }}>
-            <Box>
-              <Typography sx={{ fontSize: d.fs(16), fontWeight: 700 }}>Companies</Typography>
-              <Typography sx={{ fontSize: d.fs(12.5), color: 'text.secondary' }}>Select a company to focus the whole system on it</Typography>
+        <Box sx={{ ...cardSx, mb: 2, p: { xs: 2, md: 2.25 } }}>
+          <Stack direction="row" spacing={1.25} alignItems="center" sx={{ mb: 1.75 }}>
+            <IconTile icon={ApartmentRoundedIcon} color={B.main} />
+            <Box sx={{ flex: 1, minWidth: 0 }}>
+              <Typography sx={{ fontSize: 16, fontWeight: 900 }}>Companies</Typography>
+              <Typography sx={{ fontSize: 12.5, color: 'text.secondary' }}>Select a company to focus the whole system on it</Typography>
             </Box>
-            <StatusPill label={`${companyList.length} active`} tone="info" />
+            <SoftPill label={`${companyList.length} active`} color={B.main} />
           </Stack>
-          <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', md: '1fr 1fr', xl: '1fr 1fr 1fr' }, gap: 1.5 }}>
+          <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', md: 'repeat(2, minmax(0,1fr))', xl: 'repeat(3, minmax(0,1fr))' }, gap: 1.5 }}>
             {companyList.map((row) => (
               <CompanyCard key={row.company.id} row={row} onFocus={() => focusCompany(row.company.id)} />
             ))}
           </Box>
-        </Glass>
+        </Box>
       )}
 
-      <Typography sx={{ fontSize: d.fs(11.5), color: 'text.secondary', textAlign: 'center', mt: 0.5 }}>
+      <Typography sx={{ fontSize: 11.5, color: 'text.secondary', textAlign: 'center', mt: 0.5 }}>
         Company-scoped visibility. Viewing a record does not grant approval or payment authority.
       </Typography>
     </Box>
   );
 }
 
-function ModuleCard({ title, subtitle, health, caption = 'health', metrics, to, onOpen, delay = 0 }) {
+/** The white ring on the banner: a share out of 100. */
+function PostureRing({ value, size = 96 }) {
+  const known = Number.isFinite(value);
+  const v = known ? Math.max(0, Math.min(100, value)) : 0;
+  const stroke = 9;
+  const r = (size - stroke) / 2;
+  const c = 2 * Math.PI * r;
+  return (
+    <Box sx={{ width: size, height: size, position: 'relative', flexShrink: 0 }}>
+      <svg width={size} height={size} style={{ transform: 'rotate(-90deg)' }} aria-hidden>
+        <circle cx={size / 2} cy={size / 2} r={r} fill="none" stroke="rgba(255,255,255,.22)" strokeWidth={stroke} />
+        <circle cx={size / 2} cy={size / 2} r={r} fill="none" stroke="#fff" strokeWidth={stroke} strokeLinecap="round"
+          strokeDasharray={c} strokeDashoffset={c * (1 - v / 100)} style={{ transition: 'stroke-dashoffset .6s ease' }} />
+      </svg>
+      <Box sx={{ position: 'absolute', inset: 0, display: 'grid', placeItems: 'center' }}>
+        <Typography sx={{ fontSize: 24, fontWeight: 900, letterSpacing: '-0.04em', fontVariantNumeric: 'tabular-nums' }}>{known ? `${v}%` : '…'}</Typography>
+      </Box>
+    </Box>
+  );
+}
+
+function IconTile({ icon: Icon, color, size = 42 }) {
+  return (
+    <Box sx={{ width: size, height: size, borderRadius: '14px', display: 'grid', placeItems: 'center', flexShrink: 0, color, bgcolor: (t) => alpha(color, t.palette.mode === 'dark' ? 0.2 : 0.11) }}>
+      <Icon fontSize="small" />
+    </Box>
+  );
+}
+
+function SectionTitle({ title, sub }) {
+  return (
+    <Stack direction="row" spacing={1} alignItems="baseline" sx={{ mb: 1.25, px: 0.5 }}>
+      <Typography sx={{ fontSize: 16, fontWeight: 900, letterSpacing: '-0.01em' }}>{title}</Typography>
+      {sub && <Typography sx={{ fontSize: 12.5, color: 'text.secondary' }}>{sub}</Typography>}
+    </Stack>
+  );
+}
+
+function ModuleCard({ moduleKey, title, subtitle, health, caption = 'health', metrics, to, onOpen, delay = 0 }) {
   const d = useDeck();
-  const Icon = MODULE_ICONS[String(title).split(' ')[0].toLowerCase()] || LocalShippingRoundedIcon;
+  const B = useBrand();
+  const Icon = MODULE_ICONS[moduleKey] || LocalShippingRoundedIcon;
+  const color = MODULE_COLORS[moduleKey] || B.main;
   const known = Number.isFinite(health);
-  const color = d.tone(known ? healthTone(health) : 'info');
+  const healthColor = d.tone(known ? healthTone(health) : 'info');
+  const toneHex = { error: RED, warning: AMBER };
   return (
     <ButtonBase
       onClick={onOpen}
       onPointerEnter={() => prefetchRoute(to)}
       sx={{
-        ...d.card, ...d.focus, p: 2, width: '100%', display: 'block', textAlign: 'left',
+        ...cardSx, ...d.focus, p: 2, width: '100%', display: 'block', textAlign: 'left', position: 'relative', overflow: 'hidden',
         animation: 'deckFade .4s ease both', animationDelay: `${delay}ms`,
         transition: 'transform .18s ease, border-color .18s ease, box-shadow .18s ease',
-        '&:hover': { transform: 'translateY(-2px)', borderColor: alpha(color, 0.4), boxShadow: d.t.fleetops?.shadow?.medium },
+        '&:hover': { transform: 'translateY(-2px)', borderColor: alpha(color, 0.45), boxShadow: `0 22px 40px -28px ${color}` },
+        '&:hover .module-go': { opacity: 1, transform: 'none' },
       }}
     >
-      <Stack direction="row" spacing={2} alignItems="center">
-        <Box sx={{ width: 44, height: 44, borderRadius: '16px', display: 'grid', placeItems: 'center', flexShrink: 0, color, bgcolor: alpha(color, d.dark ? 0.18 : 0.1) }}>
-          <Icon />
-        </Box>
+      <Box aria-hidden sx={{ position: 'absolute', top: 0, left: 0, right: 0, height: 4, bgcolor: alpha(color, 0.75) }} />
+      <Stack direction="row" spacing={1.5} alignItems="center">
+        <IconTile icon={Icon} color={color} size={46} />
         <Box sx={{ flex: 1, minWidth: 0 }}>
-          <Typography sx={{ fontSize: d.fs(15), fontWeight: 700 }} noWrap>{title}</Typography>
-          <Typography sx={{ fontSize: d.fs(12.5), color: 'text.secondary' }} noWrap>{subtitle}</Typography>
+          <Stack direction="row" alignItems="center" spacing={0.25}>
+            <Typography sx={{ fontSize: 15.5, fontWeight: 900, letterSpacing: '-0.01em' }} noWrap>{title}</Typography>
+            <ChevronRightRoundedIcon className="module-go" sx={{ fontSize: 18, color, opacity: 0, transform: 'translateX(-4px)', transition: 'all .18s ease' }} />
+          </Stack>
+          <Typography sx={{ fontSize: 12.5, color: 'text.secondary' }} noWrap title={subtitle}>{subtitle}</Typography>
         </Box>
-        <Ring value={Number.isFinite(health) ? health : null} pending={!Number.isFinite(health)} size={68} caption={caption} />
+        <Ring value={known ? health : null} pending={!known} size={62} caption={caption} />
       </Stack>
-      <Box sx={{ display: 'grid', gridTemplateColumns: 'repeat(4, minmax(0, 1fr))', gap: 1, mt: 1.75 }}>
-        {metrics.map((metric) => (
-          <Box key={metric.label} sx={{ minWidth: 0, px: 1.1, py: 0.9, borderRadius: '12px', bgcolor: d.subtle }}>
-            <Typography sx={{ fontSize: d.fs(10), fontWeight: 700, letterSpacing: '0.06em', textTransform: 'uppercase', color: 'text.secondary' }} noWrap>{metric.label}</Typography>
-            <Typography sx={{ fontSize: d.fs(16), fontWeight: 700, fontVariantNumeric: 'tabular-nums', color: metric.tone ? `${metric.tone}.main` : 'text.primary' }} noWrap>{metric.value ?? '—'}</Typography>
-          </Box>
-        ))}
+      <Box sx={{ display: 'grid', gridTemplateColumns: 'repeat(4, minmax(0, 1fr))', gap: 0.75, mt: 1.75 }}>
+        {metrics.map((metric) => {
+          const c = toneHex[metric.tone];
+          return (
+            <Box key={metric.label} sx={{ minWidth: 0, px: 1, py: 0.9, borderRadius: '13px', bgcolor: c ? alpha(c, 0.08) : d.subtle, border: '1px solid', borderColor: c ? alpha(c, 0.2) : 'transparent' }}>
+              <Typography sx={{ fontSize: 17, fontWeight: 900, lineHeight: 1.1, fontVariantNumeric: 'tabular-nums', color: c || 'text.primary' }} noWrap>{metric.value ?? '—'}</Typography>
+              <Typography sx={{ fontSize: 11, fontWeight: 700, color: c || 'text.secondary', mt: 0.2 }} noWrap>{metric.label}</Typography>
+            </Box>
+          );
+        })}
+      </Box>
+      <Box sx={{ mt: 1.5, height: 5, borderRadius: 99, bgcolor: d.track, overflow: 'hidden' }}>
+        <Box sx={{ height: '100%', width: `${known ? Math.max(0, Math.min(100, health)) : 0}%`, borderRadius: 99, bgcolor: healthColor, transition: 'width .6s ease' }} />
       </Box>
     </ButtonBase>
   );
@@ -355,33 +490,35 @@ function ModuleCard({ title, subtitle, health, caption = 'health', metrics, to, 
 
 function CrewCard({ people, onOpen }) {
   const d = useDeck();
+  const color = '#0284c7';
   const body = (
-    <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2} alignItems={{ sm: 'center' }} sx={{ p: 2, width: '100%' }}>
-      <Box sx={{ width: 44, height: 44, borderRadius: '16px', display: 'grid', placeItems: 'center', bgcolor: alpha(d.tone('info'), 0.12), color: 'info.main', flexShrink: 0 }}>
-        <GroupsRoundedIcon />
-      </Box>
-      <Box sx={{ flex: 1, minWidth: 0, textAlign: 'left' }}>
-        <Typography sx={{ fontWeight: 700 }}>People on the fleet</Typography>
-        <Typography sx={{ fontSize: d.fs(12.5), color: 'text.secondary' }}>{people.activeDrivers || 0} active drivers · {people.onLeave || 0} on leave</Typography>
-      </Box>
-      <Stack direction="row" spacing={2}>
+    <Box sx={{ p: 2, width: '100%', textAlign: 'left' }}>
+      <Stack direction="row" spacing={1.5} alignItems="center">
+        <IconTile icon={GroupsRoundedIcon} color={color} size={46} />
+        <Box sx={{ flex: 1, minWidth: 0 }}>
+          <Typography sx={{ fontSize: 15.5, fontWeight: 900 }}>People on the fleet</Typography>
+          <Typography sx={{ fontSize: 12.5, color: 'text.secondary' }} noWrap>{people.activeDrivers || 0} active drivers · {people.onLeave || 0} on leave</Typography>
+        </Box>
+      </Stack>
+      <Box sx={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: 0.75, mt: 1.75 }}>
         <Mini label="Active" value={people.active ?? '—'} />
         <Mini label="On trip" value={people.driversOnTrip ?? '—'} />
         <Mini label="Utilised" value={people.driverUtilizationPercent != null ? `${people.driverUtilizationPercent}%` : '—'} />
-      </Stack>
-    </Stack>
+      </Box>
+    </Box>
   );
+  const frame = { ...cardSx, position: 'relative', overflow: 'hidden', '&::before': { content: '""', position: 'absolute', top: 0, left: 0, right: 0, height: 4, bgcolor: alpha(color, 0.75) } };
   return onOpen
-    ? <ButtonBase onClick={onOpen} sx={{ ...d.card, ...d.focus, width: '100%', '&:hover': { borderColor: alpha(d.navy, 0.35) } }}>{body}</ButtonBase>
-    : <Box sx={d.card}>{body}</Box>;
+    ? <ButtonBase onClick={onOpen} sx={{ ...frame, ...d.focus, width: '100%', display: 'block', transition: 'transform .18s ease, border-color .18s ease', '&:hover': { transform: 'translateY(-2px)', borderColor: alpha(color, 0.45) } }}>{body}</ButtonBase>
+    : <Box sx={frame}>{body}</Box>;
 }
 
 function Mini({ label, value }) {
-  const { fs } = useDeck();
+  const d = useDeck();
   return (
-    <Box>
-      <Typography sx={{ fontSize: fs(10), fontWeight: 700, letterSpacing: '0.06em', textTransform: 'uppercase', color: 'text.secondary' }}>{label}</Typography>
-      <Typography sx={{ fontSize: fs(16), fontWeight: 700, fontVariantNumeric: 'tabular-nums' }}>{value}</Typography>
+    <Box sx={{ minWidth: 0, px: 1, py: 0.9, borderRadius: '13px', bgcolor: d.subtle }}>
+      <Typography sx={{ fontSize: 17, fontWeight: 900, lineHeight: 1.1, fontVariantNumeric: 'tabular-nums' }} noWrap>{value}</Typography>
+      <Typography sx={{ fontSize: 11, fontWeight: 700, color: 'text.secondary', mt: 0.2 }} noWrap>{label}</Typography>
     </Box>
   );
 }
@@ -391,19 +528,22 @@ function CompanyCard({ row, onFocus }) {
   const color = d.tone(healthTone(row.healthScore));
   const name = row.company.shortName || row.company.code || row.company.name;
   return (
-    <ButtonBase onClick={onFocus} sx={{ ...d.focus, p: 1.6, borderRadius: '18px', textAlign: 'left', border: `1px solid ${d.border}`, bgcolor: d.subtle, '&:hover': { bgcolor: alpha(d.navy, 0.06) } }}>
+    <ButtonBase onClick={onFocus} sx={{ ...d.focus, display: 'block', p: 1.6, borderRadius: '18px', textAlign: 'left', border: '1px solid', borderColor: 'divider', bgcolor: d.subtle, transition: 'transform .15s ease, border-color .15s ease, background-color .15s ease', '&:hover': { transform: 'translateY(-1px)', bgcolor: 'background.paper', borderColor: alpha(color, 0.5) } }}>
       <Stack direction="row" spacing={1.25} alignItems="center">
         <Monogram text={name} color={row.company.brandPrimary || d.navy} />
         <Box sx={{ flex: 1, minWidth: 0 }}>
-          <Typography sx={{ fontWeight: 700, fontSize: d.fs(14) }} noWrap>{row.company.name}</Typography>
-          <Typography sx={{ fontSize: d.fs(12), color, fontWeight: 700 }}>{row.healthScore}% health</Typography>
+          <Typography sx={{ fontWeight: 900, fontSize: 14.5 }} noWrap>{row.company.name}</Typography>
+          <Box sx={{ mt: 0.6, height: 5, borderRadius: 99, bgcolor: d.track, overflow: 'hidden' }}>
+            <Box sx={{ height: '100%', width: `${Math.max(0, Math.min(100, row.healthScore))}%`, borderRadius: 99, bgcolor: color }} />
+          </Box>
         </Box>
+        <SoftPill label={`${row.healthScore}% health`} color={color} />
       </Stack>
-      <Box sx={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 0.75, mt: 1.4 }}>
-        {[['Ready', `${row.readinessPercent}%`], ['Docs', `${row.compliancePercent}%`], ['Holds', row.holds], ['Late', row.delayedTrips]].map(([label, value]) => (
-          <Box key={label}>
-            <Typography sx={{ fontSize: d.fs(10), color: 'text.secondary', fontWeight: 700, textTransform: 'uppercase' }}>{label}</Typography>
-            <Typography sx={{ fontSize: d.fs(13), fontWeight: 700, fontVariantNumeric: 'tabular-nums' }}>{value}</Typography>
+      <Box sx={{ display: 'grid', gridTemplateColumns: 'repeat(4, minmax(0,1fr))', gap: 0.75, mt: 1.4 }}>
+        {[['Ready', `${row.readinessPercent}%`], ['Docs', `${row.compliancePercent}%`], ['Holds', row.holds, row.holds > 0 && RED], ['Late', row.delayedTrips, row.delayedTrips > 0 && AMBER]].map(([label, value, c]) => (
+          <Box key={label} sx={{ minWidth: 0 }}>
+            <Typography sx={{ fontSize: 15, fontWeight: 900, fontVariantNumeric: 'tabular-nums', color: c || 'text.primary' }}>{value}</Typography>
+            <Typography sx={{ fontSize: 11, color: 'text.secondary', fontWeight: 700 }}>{label}</Typography>
           </Box>
         ))}
       </Box>

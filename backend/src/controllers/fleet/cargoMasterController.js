@@ -15,6 +15,21 @@ const CLIENT_IMPORT_SPEC = [
   { key: 'email', header: 'Email', example: 'billing@example.com', note: 'Optional email address.' },
 ];
 
+const LOCATION_IMPORT_SPEC = [
+  { key: 'name', header: 'Location Name', required: true, example: 'DAR ES SALAAM PORT', note: 'Required. Saved in uppercase. A name already listed for the same country is skipped.' },
+  { key: 'country', header: 'Country', example: 'TANZANIA', note: 'Optional. The same name may exist once per country.' },
+  { key: 'type', header: 'Type', example: 'Both', note: 'Loading point, Offloading point or Both. Blank means Both.' },
+];
+
+/** "Loading point", "loading", "LOADING_POINT" → LOADING_POINT; blank → BOTH; anything else → null. */
+export function locationTypeOf(value) {
+  const v = String(value ?? '').trim().toUpperCase().replace(/[\s-]+/g, '_');
+  if (!v || v === 'BOTH' || v === 'LOADING_AND_OFFLOADING' || v === 'ALL') return 'BOTH';
+  if (['LOADING_POINT', 'LOADING', 'LOAD', 'ORIGIN', 'PICKUP'].includes(v)) return 'LOADING_POINT';
+  if (['OFFLOADING_POINT', 'OFFLOADING', 'OFFLOAD', 'DESTINATION', 'DELIVERY', 'UNLOADING'].includes(v)) return 'OFFLOADING_POINT';
+  return null;
+}
+
 async function guardCompany(req, companyId) {
   if (!companyId) throw ApiError.badRequest('companyId is required');
   if (!(await canAccessFleetCompany(req.user, companyId))) throw ApiError.forbidden('No fleet access to this company');
@@ -501,4 +516,73 @@ export const importClients = asyncHandler(async (req, res) => {
       errors,
     },
   });
+});
+
+export const locationImportTemplate = asyncHandler(async (req, res) => {
+  const { company, brand } = await loadBrand(req.actingCompanyId);
+  const wb = await buildTemplateWorkbook({
+    title: 'Cargo Locations',
+    spec: LOCATION_IMPORT_SPEC,
+    brand,
+    companyName: company?.name,
+    includeNotesSheet: true,
+    instructions: ['One row per location.', 'A name already listed for the same country is skipped.', 'Type is Loading point, Offloading point or Both (blank means Both).'],
+  });
+  res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+  res.setHeader('Content-Disposition', 'attachment; filename="cargo-locations-template.xlsx"');
+  await wb.xlsx.write(res);
+  res.end();
+});
+
+export const importLocations = asyncHandler(async (req, res) => {
+  const companyId = await resolveWriteCompanyId(req.user, { bodyCompanyId: req.body?.companyId, actingCompanyId: req.actingCompanyId, required: true });
+  await guardCompany(req, companyId);
+  if (!req.file?.buffer) throw ApiError.badRequest('Upload an Excel file (.xlsx)');
+
+  const { rows, errors: parseErrors } = await parseSheetRows(req.file.buffer, LOCATION_IMPORT_SPEC, { filename: req.file.originalname });
+  const errors = [...(parseErrors || [])];
+  const created = [];
+  let skippedCount = 0;
+
+  const existing = await prisma.location.findMany({
+    where: { companyId, deletedAt: null },
+    select: { name: true, country: true },
+    take: 5000,
+  });
+  const keyOf = (name, country) => `${masterTextKey(name)}|${masterTextKey(country || '')}`;
+  const known = new Set(existing.map((r) => keyOf(r.name, r.country)));
+
+  // The template's sample row, left in by mistake, is not a location of yours.
+  const isSample = (row) => LOCATION_IMPORT_SPEC.every((c) => String(row[c.key] ?? '').trim().toUpperCase() === String(c.example).toUpperCase());
+
+  for (const row of rows) {
+    if (isSample(row)) continue;
+    const name = normalizeMasterText(row.name);
+    if (!name) {
+      errors.push(`Row ${row.__row}: location name is required`);
+      skippedCount++;
+      continue;
+    }
+    const type = locationTypeOf(row.type);
+    if (!type) {
+      errors.push(`Row ${row.__row}: type "${row.type}" is not Loading point, Offloading point or Both`);
+      skippedCount++;
+      continue;
+    }
+    const country = row.country ? normalizeMasterText(row.country) : null;
+    const key = keyOf(name, country);
+    if (known.has(key)) {
+      skippedCount++;
+      continue;
+    }
+    known.add(key);
+    try {
+      created.push(await prisma.location.create({ data: { companyId, name, country, type, createdById: req.user.id } }));
+    } catch (e) {
+      skippedCount++;
+      errors.push(`Row ${row.__row}: ${e.code === 'P2002' ? 'duplicate location' : (e.message || 'could not save')}`);
+    }
+  }
+
+  res.json({ success: true, data: { created, createdCount: created.length, skippedCount, errors } });
 });

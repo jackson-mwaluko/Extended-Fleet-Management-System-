@@ -154,7 +154,11 @@ export default function SheqPostTripReviews() {
                 meta={<><Pill icon={LocalShippingRoundedIcon}>{inspection.vehicle?.registrationNumber || 'Truck'}</Pill><Pill color={critical ? '#dc2626' : '#64748b'}>{inspection.trip?.number || 'Completed trip'}</Pill><Chip size="small" label={`${inspection.overallRating ?? '—'}/5 overall`} color={critical ? 'error' : findings.length ? 'warning' : 'default'} /></>}
                 title={inspection.driver?.name || 'Driver condition report'}
                 body={`${new Date(inspection.submittedAt || inspection.createdAt).toLocaleString()} · ${findings.length ? `${findings.length} reported finding(s)` : 'No driver-reported defects'}`}
-                pills={<Stack direction="row" spacing={0.6} flexWrap="wrap" useFlexGap>{findings.length ? findings.map((item) => <Chip key={item.id} size="small" color={item.critical ? 'error' : 'warning'} label={`${item.label} · ${item.rating}/5${item.notes ? ` · ${item.notes}` : ''}`} />) : <Chip size="small" color="success" label="Checklist reports all items working" />}</Stack>}
+                pills={<Stack direction="row" spacing={0.6} flexWrap="wrap" useFlexGap>{findings.length ? findings.map((item) => <Chip key={item.id} size="small" color={item.critical ? 'error' : 'warning'} label={`${item.label} · ${item.rating}/5${item.notes ? ` · ${item.notes}` : ''}`} />) : <Chip size="small" color="success" label="Checklist reports all items working" />}
+                  {/* Readings the driver gave; they are already in the Vehicle Logbook. */}
+                  {(inspection.items || []).filter((item) => item.answerType && item.answerType !== 'RATING' && item.value != null).map((item) => (
+                    <Chip key={item.id} size="small" variant="outlined" label={`${item.label}: ${Number(item.value).toLocaleString()}${{ ODOMETER: ' km', FUEL_LITRES: ' L', OIL_LITRES: ' L' }[item.answerType] || ''}`} />
+                  ))}</Stack>}
                 actions={<>
                   {!findings.length && (
                     <FormControlLabel sx={{ mr: 0.5 }} control={<Checkbox size="small" checked={!!picked[inspection.id]}

@@ -8,12 +8,15 @@ import ConstructionOutlinedIcon from '@mui/icons-material/ConstructionOutlined';
 import PersonOutlineIcon from '@mui/icons-material/PersonOutline';
 import LockOutlinedIcon from '@mui/icons-material/LockOutlined';
 import CheckIcon from '@mui/icons-material/Check';
+import LockResetOutlinedIcon from '@mui/icons-material/LockResetOutlined';
+import MarkEmailReadOutlinedIcon from '@mui/icons-material/MarkEmailReadOutlined';
 import { useAuth } from '../context/AuthContext.jsx';
 import { useMaintenance, formatMaintenanceWindow } from '../context/MaintenanceContext.jsx';
 import { api } from '../api/client.js';
 import { useToast } from '../context/ToastContext.jsx';
 import { prefetchHome } from '../utils/prefetchRoute.js';
 import './login.css';
+import { useBrand } from '../theme/brand.js';
 
 const REMEMBER_KEY = 'fleetops.login.remember';
 
@@ -35,6 +38,9 @@ function loginErrorMessage(err, identifier) {
 }
 
 export default function Login() {
+  // The sign-in pages wear the brand colour from Settings too.
+  const brand = useBrand();
+  const brandVars = { '--fl-brand': brand.main, '--fl-brand-light': brand.soft, '--fl-brand-strong': brand.dark, '--fl-navy': brand.deep, '--fl-wash': brand.wash, '--fl-mist': brand.mist, '--fl-pale': brand.pale };
   const { login, user, loading } = useAuth();
   const { status: maintenance } = useMaintenance();
   const { toast } = useToast();
@@ -52,6 +58,9 @@ export default function Login() {
   const [forgotOpen, setForgotOpen] = useState(false);
   const [forgotEmail, setForgotEmail] = useState('');
   const [forgotBusy, setForgotBusy] = useState(false);
+  // After sending: { email, devLink? } — the dialog says where to look instead of closing.
+  const [forgotSent, setForgotSent] = useState(null);
+  const [forgotError, setForgotError] = useState('');
 
   useEffect(() => {
     document.documentElement.style.overflow = 'hidden';
@@ -86,23 +95,38 @@ export default function Login() {
     }
   };
 
-  const sendReset = async () => {
+  const openForgot = () => {
+    setForgotEmail(identifier.includes('@') ? identifier.trim() : '');
+    setForgotSent(null);
+    setForgotError('');
+    setForgotOpen(true);
+  };
+
+  const forgotValid = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(forgotEmail.trim());
+  const sendReset = async (e) => {
+    e?.preventDefault();
+    if (!forgotValid || forgotBusy) return;
     setForgotBusy(true);
+    setForgotError('');
     try {
-      await api.post('/auth/forgot-password', { email: forgotEmail }, { _silent: true });
-      toast.success('If that email exists, a reset link is on its way.');
-    } catch {
-      toast.success('If that email exists, a reset link is on its way.');
+      const { data } = await api.post('/auth/forgot-password', { email: forgotEmail.trim() }, { _silent: true });
+      setForgotSent({ email: forgotEmail.trim(), devLink: data?.devLink || null });
+    } catch (err) {
+      const status = err.response?.status;
+      setForgotError(status === 429
+        ? 'Too many requests. Please wait a few minutes and try again.'
+        : !err.response ? 'Cannot reach the server. Check your connection and try again.'
+          : err.response?.data?.message || 'Could not send the reset link. Try again.');
     } finally {
       setForgotBusy(false);
-      setForgotOpen(false);
     }
   };
 
   if (!loading && user) return <Navigate to={from} replace />;
 
   return (
-    <div className="fleet-login">
+    <div className="fleet-login" style={brandVars}>
+      <div className="fleet-login__shell">
       <aside className="fleet-login__side">
         <div className="fleet-login__side-brand">
           <span className="fleet-login__side-logo"><img src="/favicon.svg" alt="" width="22" height="22" /></span>
@@ -110,30 +134,14 @@ export default function Login() {
         </div>
 
         <div className="fleet-login__side-copy">
-          <div className="fleet-login__rule" aria-hidden="true" />
           <h2>Every route, driver and asset in one place.</h2>
           <p>Dispatch, compliance and maintenance for your whole fleet.</p>
         </div>
 
-        <div className="fleet-login__tiles">
-          <div className="fleet-login__tile">
-            <span className="fleet-login__tile-icon" aria-hidden="true">
-              <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" /><polyline points="9 22 9 12 15 12 15 22" /></svg>
-            </span>
-            <div><strong>Fleet board</strong><p>Live vehicle and driver status</p></div>
-          </div>
-          <div className="fleet-login__tile">
-            <span className="fleet-login__tile-icon" aria-hidden="true">
-              <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M12 2 4 5.2v6.3c0 4.9 3.4 9.5 8 10.5 4.6-1 8-5.6 8-10.5V5.2Z" /><path d="m9 12 2 2 4-4" /></svg>
-            </span>
-            <div><strong>Compliance &amp; SHEQ</strong><p>Documents, holds and inspections</p></div>
-          </div>
-          <div className="fleet-login__tile">
-            <span className="fleet-login__tile-icon" aria-hidden="true">
-              <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" /><polyline points="14 2 14 8 20 8" /><line x1="16" y1="13" x2="8" y2="13" /><line x1="16" y1="17" x2="8" y2="17" /></svg>
-            </span>
-            <div><strong>Workshop</strong><p>Job cards, repairs and inspections</p></div>
-          </div>
+        <img className="fleet-login__truck" src="/images/fleet-truck-howo-side.webp" alt="" />
+
+        <div className="fleet-login__chips" aria-label="What is inside">
+          <span>Trips</span><span>Compliance</span><span>Workshop</span>
         </div>
       </aside>
 
@@ -194,7 +202,7 @@ export default function Login() {
                 <button
                   type="button"
                   className="fleet-login__link"
-                  onClick={() => { setForgotEmail(identifier.includes('@') ? identifier : ''); setForgotOpen(true); }}
+                  onClick={openForgot}
                 >
                   Forgot password?
                 </button>
@@ -237,28 +245,58 @@ export default function Login() {
           <p className="fleet-login__foot">Six Continental Group · Fleet Management System</p>
         </div>
       </main>
+      </div>
 
       {forgotOpen && (
-        <div className="fleet-dialog-backdrop" role="presentation" onClick={() => setForgotOpen(false)}>
-          <div className="fleet-dialog" role="dialog" aria-labelledby="forgot-title" onClick={(e) => e.stopPropagation()}>
-            <h3 id="forgot-title">Reset password</h3>
-            <p>Enter your email address and we will send you a reset link.</p>
-            <div className="fleet-login__input-wrap">
-              <MailOutlineIcon />
-              <input
-                type="email"
-                value={forgotEmail}
-                onChange={(e) => setForgotEmail(e.target.value)}
-                placeholder="Email"
-                autoFocus
-              />
-            </div>
-            <div className="fleet-dialog__actions">
-              <button type="button" className="fleet-dialog__btn" onClick={() => setForgotOpen(false)}>Cancel</button>
-              <button type="button" className="fleet-dialog__btn fleet-dialog__btn--primary" disabled={forgotBusy || !forgotEmail} onClick={sendReset}>
-                {forgotBusy ? 'Sending…' : 'Send link'}
-              </button>
-            </div>
+        <div className="fleet-dialog-backdrop" role="presentation" onClick={() => !forgotBusy && setForgotOpen(false)}>
+          <div className="fleet-dialog" role="dialog" aria-modal="true" aria-labelledby="forgot-title" onClick={(e) => e.stopPropagation()}>
+            {forgotSent ? (
+              <>
+                <span className="fleet-dialog__icon fleet-dialog__icon--ok" aria-hidden="true"><MarkEmailReadOutlinedIcon /></span>
+                <h3 id="forgot-title">Check your email</h3>
+                <p>If <b>{forgotSent.email}</b> has a FleetOps account, a reset link is on its way. It works once and expires in 30 minutes. Check spam if it does not arrive.</p>
+                {forgotSent.devLink && (
+                  <div className="fleet-dialog__dev">
+                    <b>No email was sent from this machine.</b> Open the link directly:
+                    <a href={forgotSent.devLink}>Reset the password now</a>
+                  </div>
+                )}
+                <div className="fleet-dialog__actions">
+                  <button type="button" className="fleet-dialog__btn" onClick={() => setForgotSent(null)}>Use another email</button>
+                  <button type="button" className="fleet-dialog__btn fleet-dialog__btn--primary" onClick={() => setForgotOpen(false)}>Back to sign in</button>
+                </div>
+              </>
+            ) : (
+              <form onSubmit={sendReset} noValidate>
+                <span className="fleet-dialog__icon" aria-hidden="true"><LockResetOutlinedIcon /></span>
+                <h3 id="forgot-title">Reset your password</h3>
+                <p>Enter the email you sign in with and we will send you a link to choose a new password. Drivers who sign in with a truck number should ask their coordinator to reset it.</p>
+                {forgotError && (
+                  <div className="fleet-login__error" role="alert">
+                    <ErrorOutlineOutlinedIcon sx={{ fontSize: 18, flexShrink: 0, mt: 0.1 }} />
+                    <span>{forgotError}</span>
+                  </div>
+                )}
+                <div className="fleet-login__input-wrap">
+                  <MailOutlineIcon />
+                  <input
+                    type="email"
+                    aria-label="Email"
+                    autoComplete="email"
+                    value={forgotEmail}
+                    onChange={(e) => setForgotEmail(e.target.value)}
+                    placeholder="you@company.com"
+                    autoFocus
+                  />
+                </div>
+                <div className="fleet-dialog__actions">
+                  <button type="button" className="fleet-dialog__btn" disabled={forgotBusy} onClick={() => setForgotOpen(false)}>Cancel</button>
+                  <button type="submit" className="fleet-dialog__btn fleet-dialog__btn--primary" disabled={forgotBusy || !forgotValid}>
+                    {forgotBusy ? 'Sending…' : 'Send reset link'}
+                  </button>
+                </div>
+              </form>
+            )}
           </div>
         </div>
       )}

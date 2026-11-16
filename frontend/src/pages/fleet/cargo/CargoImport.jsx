@@ -72,9 +72,9 @@ export default function CargoImport() {
 
   return (
     <Box>
-      <Alert severity="info" sx={{ mb: 2, borderRadius: 3 }}>
+      <Alert severity="info" sx={{ mb: 2, borderRadius: '14px' }}>
         <strong>Order:</strong> commit <strong>loading</strong> import first (creates LOADED shipments), then <strong>offloading</strong> import (links to those trips).
-        For live work use <strong>Record Loading</strong> / <strong>Record Offloading</strong> — search truck or shipment, open the row, save delivery details.
+        For live work use <strong>Shipments</strong>: find the truck or shipment and press its next step.
         Templates: preview (no writes) → import selected rows.
       </Alert>
 

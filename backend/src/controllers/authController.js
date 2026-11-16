@@ -306,45 +306,69 @@ export const me = asyncHandler(async (req, res) => {
   res.json({ success: true, data });
 });
 
-// POST /api/auth/forgot-password — emails a reset link (always 200 to avoid user enumeration)
-export const forgotPassword = asyncHandler(async (req, res) => {
-  const { email } = req.body;
-  const user = await prisma.user.findUnique({ where: { email } });
+/**
+ * A reset link carries a fingerprint of the password it is meant to replace, so
+ * it works once: after the password changes, the old link no longer matches.
+ */
+export const passwordFingerprint = (passwordHash) =>
+  crypto.createHash('sha256').update(String(passwordHash || '')).digest('hex').slice(0, 16);
 
-  if (user && user.isActive) {
-    const token = signResetToken({ sub: user.id });
-    const link = `${env.clientUrl || 'http://localhost:5173'}/reset-password?token=${token}`;
-    await sendEmail({
-      to: user.email,
-      subject: 'Reset your FleetOps password',
-      html: buildEmail({
-        title: 'Password reset',
-        greeting: `Hi ${user.firstName},`,
-        body: `<p>We received a request to reset your password. Click the button below — this link is valid for <strong>30 minutes</strong>.</p>`,
-        ctaUrl: link,
-        ctaLabel: 'Reset my password',
-        note: 'If you didn\'t request a password reset, you can safely ignore this email. Your password won\'t change.',
-      }),
-      text: `Reset your FleetOps password (valid 30 min): ${link}`,
-    });
-    logger.info({ userId: user.id }, 'Password reset requested');
+// POST /api/auth/forgot-password — emails a reset link.
+// Always answers the same way, so it never reveals whether an email has an account.
+export const forgotPassword = asyncHandler(async (req, res) => {
+  const email = String(req.body.email || '').trim();
+  const user = email ? await prisma.user.findFirst({ where: { email: { equals: email, mode: 'insensitive' }, isActive: true } }) : null;
+  const reply = { success: true, message: 'If that email has an account, a reset link is on its way.' };
+
+  if (user) {
+    const token = signResetToken({ sub: user.id, pwv: passwordFingerprint(user.passwordHash) });
+    const link = `${env.clientUrl || 'http://localhost:5173'}/reset-password?token=${encodeURIComponent(token)}`;
+    try {
+      const sent = await sendEmail({
+        to: user.email,
+        subject: 'Reset your FleetOps password',
+        html: buildEmail({
+          title: 'Password reset',
+          greeting: `Hi ${user.firstName || 'there'},`,
+          body: '<p>We received a request to reset your password. Click the button below — this link is valid for <strong>30 minutes</strong> and works once.</p>',
+          ctaUrl: link,
+          ctaLabel: 'Reset my password',
+          note: "If you didn't request a password reset, you can safely ignore this email. Your password won't change.",
+        }),
+        text: `Reset your FleetOps password (valid 30 min, works once): ${link}`,
+      });
+      logger.info({ userId: user.id, skipped: Boolean(sent?.skipped) }, 'Password reset requested');
+      // No mail provider on a developer machine: hand the link back so the flow can be finished.
+      if (sent?.skipped && env.nodeEnv !== 'production') reply.devLink = link;
+    } catch (err) {
+      logger.error({ userId: user.id, err: err.message }, 'Password reset email failed');
+      if (env.nodeEnv !== 'production') reply.devLink = link;
+    }
+    await logActivity({ userId: user.id, action: 'FORGOT_PASSWORD', entity: 'Auth', entityId: user.id }).catch(() => {});
   }
 
-  res.json({ success: true, message: 'If that email exists, a reset link has been sent.' });
+  res.json(reply);
 });
+
+const BAD_LINK = 'This reset link is invalid, already used or has expired. Request a new one from the sign-in page.';
 
 // POST /api/auth/reset-password — consumes the token and sets a new password
 export const resetPassword = asyncHandler(async (req, res) => {
   const { token, password } = req.body;
   let payload;
   try { payload = verifyResetToken(token); }
-  catch { throw ApiError.badRequest('This reset link is invalid or has expired.'); }
+  catch { throw ApiError.badRequest(BAD_LINK); }
 
   const user = await prisma.user.findUnique({ where: { id: payload.sub } });
-  if (!user) throw ApiError.badRequest('This reset link is invalid or has expired.');
+  if (!user || !user.isActive) throw ApiError.badRequest(BAD_LINK);
+  // Already used: the password it was issued for has changed since.
+  if (payload.pwv && payload.pwv !== passwordFingerprint(user.passwordHash)) throw ApiError.badRequest(BAD_LINK);
+  if (await comparePassword(password, user.passwordHash).catch(() => false)) {
+    throw ApiError.badRequest('Choose a password different from your current one.');
+  }
 
-  await prisma.user.update({ where: { id: user.id }, data: { passwordHash: await hashPassword(password) } });
-  // Revoke existing sessions for safety.
+  await prisma.user.update({ where: { id: user.id }, data: { passwordHash: await hashPassword(password), mustChangePassword: false } });
+  // Sign out every device that used the old password.
   await prisma.refreshToken.updateMany({ where: { userId: user.id }, data: { revoked: true } });
   clearAttempts(user.email);
   await logActivity({ userId: user.id, action: 'RESET_PASSWORD', entity: 'Auth', entityId: user.id });

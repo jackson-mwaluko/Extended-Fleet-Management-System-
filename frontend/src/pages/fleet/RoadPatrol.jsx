@@ -2,8 +2,14 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import {
   Alert, Avatar, Box, Button, Card, CardContent, Chip, Dialog, DialogActions, DialogContent, DialogTitle,
-  Divider, Grid, LinearProgress, MenuItem, Stack, TextField, Typography,
+  ButtonBase, Divider, Grid, IconButton, InputAdornment, LinearProgress, MenuItem, Skeleton, Stack, TextField, Tooltip, Typography,
 } from '@mui/material';
+import PersonIcon from '@mui/icons-material/PersonOutline';
+import BadgeOutlinedIcon from '@mui/icons-material/AssignmentIndOutlined';
+import ClearIcon from '@mui/icons-material/Clear';
+import PictureAsPdfIcon from '@mui/icons-material/PictureAsPdfOutlined';
+import DescriptionIcon from '@mui/icons-material/DescriptionOutlined';
+import TableChartIcon from '@mui/icons-material/TableChartOutlined';
 import SearchIcon from '@mui/icons-material/SearchOutlined';
 import LocalShippingIcon from '@mui/icons-material/LocalShippingOutlined';
 import ReportProblemIcon from '@mui/icons-material/ReportProblemOutlined';
@@ -29,10 +35,30 @@ import PlayArrowIcon from '@mui/icons-material/PlayArrowOutlined';
 import StopCircleIcon from '@mui/icons-material/StopCircleOutlined';
 import { alpha } from '@mui/material/styles';
 import { api } from '../../api/client.js';
-import { EmptyState, StatCard } from '../../components/common/ui.jsx';
+import { EmptyState } from '../../components/common/ui.jsx';
+import { FigureTile, PageTitle, SoftPill } from '../../components/dashboard/FigureTile.jsx';
+import { TRACTOR_PICTURE } from '../../components/dashboard/TruckPicture.jsx';
 import { useToast } from '../../context/ToastContext.jsx';
 import { pretty } from './_shared.js';
-import { pageSx, PageHero, softCard } from './_ui.jsx';
+import { pageSx, softCard } from './_ui.jsx';
+import PatrolDashboard from '../../components/fleet/PatrolDashboard.jsx';
+
+/** The house figure tile, taking the palette names this page already uses. */
+const TILE_HEX = { primary: '#4f46e5', success: '#16a34a', info: '#0891b2', warning: '#f59e0b', error: '#dc2626', secondary: '#7c3aed', default: '#64748b' };
+function Tile({ label, value, icon, color = 'primary', onClick }) {
+  return <FigureTile icon={icon} color={TILE_HEX[color] || TILE_HEX.primary} value={value} label={label} onClick={onClick} />;
+}
+/** A line under each view's title, so every Road Patrol tab says what it is for. */
+const viewLede = {
+  dashboard: 'Your coverage today: trucks to watch, roadside cases and inspections.',
+  fleet: 'Find any truck to check it at the roadside.',
+  emergencies: 'Emergencies reported on the road, newest first.',
+  assistance: 'Breakdowns and roadside help, from request to resolved.',
+  inspections: 'Roadside inspections and what still needs a follow-up.',
+  map: 'Where trucks last reported, and how far they are from you.',
+  reports: 'Your patrol day as a report.',
+  assignments: 'Who covers which route or corridor.',
+};
 
 const EMERGENCY_OPEN = ['NEW', 'ACKNOWLEDGED', 'IN_REVIEW'];
 const ASSISTANCE_OPEN = ['REQUESTED', 'ACKNOWLEDGED', 'EN_ROUTE', 'ON_SCENE', 'IN_PROGRESS', 'WAITING_SUPPORT'];
@@ -72,7 +98,7 @@ function PatrolCheckRow({label,value,onChange}){
   return <Box sx={{py:1.1,borderBottom:'1px solid',borderColor:'divider','&:last-child':{borderBottom:0}}}><Stack direction={{xs:'column',sm:'row'}} spacing={1} alignItems={{sm:'center'}} justifyContent="space-between"><Typography variant="body2" fontWeight={800} sx={{minWidth:180}}>{label}</Typography><Stack direction="row" spacing={.65} flexWrap="wrap" useFlexGap>{PATROL_VALUES.map(v=><Button key={v} size="small" color={colors[v]} variant={value===v?'contained':'outlined'} onClick={()=>onChange(v)} sx={{minWidth:v==='NOT_APPLICABLE'?58:72}}>{v==='NOT_APPLICABLE'?'N/A':v==='GOOD'?'Good':v==='ATTENTION'?'Attention':'Unsafe'}</Button>)}</Stack></Stack></Box>;
 }
 function PatrolCheckSection({section,checklist,onChange}){
-  return <Card variant="outlined" sx={{borderRadius:2.5}}><CardContent sx={{p:2,'&:last-child':{pb:2}}}><Typography fontWeight={950} sx={{mb:.5}}>{PATROL_SECTION_TITLES[section]}</Typography>{PATROL_CHECKLIST[section].map(([key,label])=><PatrolCheckRow key={key} label={label} value={checklist?.[section]?.[key]||''} onChange={value=>onChange(section,key,value)}/>)}</CardContent></Card>;
+  return <Card variant="outlined" sx={{borderRadius:'14px'}}><CardContent sx={{p:2,'&:last-child':{pb:2}}}><Typography fontWeight={950} sx={{mb:.5}}>{PATROL_SECTION_TITLES[section]}</Typography>{PATROL_CHECKLIST[section].map(([key,label])=><PatrolCheckRow key={key} label={label} value={checklist?.[section]?.[key]||''} onChange={value=>onChange(section,key,value)}/>)}</CardContent></Card>;
 }
 
 const ASSISTANCE_TYPES=['BREAKDOWN','TYRE','ACCIDENT','FUEL','POLICE_AUTHORITY','BORDER','COMPLIANCE','DRIVER_ILLNESS','CARGO','SECURITY','ROAD_CLOSURE','MECHANICAL','OTHER'];
@@ -80,6 +106,166 @@ const SEVERITIES=['MINOR','MODERATE','SERIOUS','CRITICAL'];
 const OUTCOMES=['CLEAR','OBSERVATION','HELD','ESCALATED'];
 const QUEUE_KEY='fleetops-road-patrol-offline-queue-v24';
 const dt=(v)=>v?new Date(v).toLocaleString():'—';
+
+/** The page's shape while it first loads: tiles, then cards — so nothing jumps when the data lands. */
+function PatrolSkeleton({view}){
+  const block=(h,sx={})=><Skeleton variant="rounded" animation="wave" height={h} sx={{borderRadius:'18px',...sx}}/>;
+  const tiles=<Box sx={{display:'grid',gap:1.25,mb:1.75,gridTemplateColumns:{xs:'1fr 1fr',md:'repeat(4,minmax(0,1fr))'}}}>{[0,1,2,3].map(k=><Skeleton key={k} variant="rounded" animation="wave" height={78} sx={{borderRadius:'16px'}}/>)}</Box>;
+  return <Box role="status" aria-label="Loading road patrol" aria-busy="true">
+    {view==='dashboard'?<>
+      {block(150,{mb:1.75})}{tiles}
+      <Box sx={{display:'grid',gap:1.75,gridTemplateColumns:{xs:'1fr',lg:'minmax(0,2fr) minmax(0,1fr)'}}}>
+        <Stack spacing={1.75}>{block(170)}{block(260)}</Stack>
+        <Stack spacing={1.75}>{block(150)}{block(150)}{block(110)}</Stack>
+      </Box>
+    </>:<>
+      {tiles}{block(64,{mb:1.75})}
+      <Box sx={{display:'grid',gap:1.25,gridTemplateColumns:{xs:'1fr',md:'1fr 1fr',xl:'repeat(3,minmax(0,1fr))'}}}>{Array.from({length:6}).map((_,k)=><Skeleton key={k} variant="rounded" animation="wave" height={196} sx={{borderRadius:'16px'}}/>)}</Box>
+    </>}
+  </Box>;
+}
+
+/** A status's colour, from the page's own status tones. */
+const hexOf=(status)=>TILE_HEX[statusColor(status)]||'#64748b';
+
+/** One search box, one row of filter buttons, and a line saying what is shown. */
+function Toolbar({search,onSearch,placeholder,count,noun,nouns,options=[],value,onPick,suffix='',action}){
+  return <Card sx={{mb:1.75,...softCard}}><CardContent sx={{p:{xs:1.5,md:1.75},'&:last-child':{pb:{xs:1.5,md:1.75}}}}>
+    <Stack direction={{xs:'column',lg:'row'}} spacing={1.25} alignItems={{lg:'center'}}>
+      <TextField size="small" value={search} onChange={(e)=>onSearch(e.target.value)} placeholder={placeholder} sx={{flex:'1 1 280px',minWidth:0}}
+        inputProps={{'aria-label':placeholder}}
+        InputProps={{startAdornment:<InputAdornment position="start"><SearchIcon fontSize="small"/></InputAdornment>,endAdornment:search?<InputAdornment position="end"><IconButton size="small" aria-label="Clear search" onClick={()=>onSearch('')}><ClearIcon fontSize="small"/></IconButton></InputAdornment>:null,sx:{borderRadius:'12px'}}}/>
+      {options.length>0&&<Stack direction="row" spacing={0.5} sx={{overflowX:'auto',flexShrink:0,maxWidth:'100%'}} role="group" aria-label="Filter">
+        {options.map(([key,label,hex])=>{const on=value===key;const c=hex||'#4f46e5';return <ButtonBase key={key||'all'} onClick={()=>onPick(key)} aria-pressed={on} sx={{flexShrink:0,px:1.2,py:.7,borderRadius:'10px',fontSize:12.5,fontWeight:750,border:'1px solid',borderColor:on?c:'divider',color:on?'#fff':'text.primary',bgcolor:on?c:'background.paper'}}>{label}</ButtonBase>})}
+      </Stack>}
+      {action}
+    </Stack>
+    <Typography sx={{fontSize:12.5,color:'text.secondary',mt:1}}>{count} {count===1?noun:nouns}{search.trim()?` matching “${search.trim()}”`:''}{suffix}</Typography>
+  </CardContent></Card>;
+}
+
+/** A small rounded action button; a link when given an href. */
+function Act({children,variant='outlined',color='primary',icon:Icon,href,target,onClick}){
+  return <Button size="small" variant={variant} color={color} disableElevation onClick={onClick} startIcon={Icon?<Icon/>:null}
+    {...(href?{component:'a',href,...(target?{target:'_blank',rel:'noreferrer'}:{})}:{})}
+    sx={{borderRadius:'10px',textTransform:'none',fontWeight:750,whiteSpace:'nowrap'}}>{children}</Button>;
+}
+
+function LeadBadge({icon:Icon,color}){
+  return <Box sx={{width:42,height:42,borderRadius:'12px',display:'grid',placeItems:'center',flexShrink:0,color,bgcolor:alpha(color,0.12)}}><Icon sx={{fontSize:21}}/></Box>;
+}
+
+/** A case or record: a thin colour edge, a picture or icon, the title with its pills, then the details and what can be done. */
+function RowCard({accent='#4f46e5',lead,title,pills,sub,body,facts=[],footer,actions}){
+  const shown=facts.filter(Boolean);
+  return <Box sx={{position:'relative',overflow:'hidden',p:1.5,pl:1.75,borderRadius:'16px',border:'1px solid',borderColor:'divider',bgcolor:'background.paper',minWidth:0,
+    transition:'.15s ease','&:hover':{borderColor:alpha(accent,0.45),boxShadow:`0 12px 24px -20px ${accent}`},
+    '&::before':{content:'""',position:'absolute',left:0,top:12,bottom:12,width:3,borderRadius:'0 3px 3px 0',bgcolor:accent}}}>
+    <Stack direction="row" spacing={1.25} alignItems="flex-start">
+      {lead}
+      <Box sx={{flex:1,minWidth:0}}>
+        <Stack direction="row" spacing={0.75} alignItems="center" flexWrap="wrap" useFlexGap>
+          <Typography sx={{fontSize:14.5,fontWeight:900,mr:.25}}>{title}</Typography>{pills}
+        </Stack>
+        {sub&&<Typography sx={{fontSize:12,color:'text.secondary',mt:.25}}>{sub}</Typography>}
+        {body&&<Typography sx={{fontSize:13,mt:.6,lineHeight:1.45,wordBreak:'break-word'}}>{body}</Typography>}
+        {shown.length>0&&<Stack direction="row" spacing={2} flexWrap="wrap" useFlexGap sx={{mt:.75}}>{shown.map(([label,value])=><Typography key={label} sx={{fontSize:12,color:'text.secondary'}}>{label} <Box component="b" sx={{color:value?'text.primary':'text.disabled'}}>{value||'—'}</Box></Typography>)}</Stack>}
+        {footer&&<Box sx={{mt:1}}>{footer}</Box>}
+        {actions&&<Stack direction="row" spacing={0.75} flexWrap="wrap" useFlexGap sx={{mt:1.1}}>{actions}</Stack>}
+      </Box>
+    </Stack>
+  </Box>;
+}
+
+/** Where a roadside case is: requested → acknowledged → on the way → on scene → resolved. */
+const ASSIST_STEPS=[['REQUESTED','Requested'],['ACKNOWLEDGED','Acknowledged'],['EN_ROUTE','On the way'],['ON_SCENE','On scene'],['RESOLVED','Resolved']];
+const ASSIST_NEXT={REQUESTED:['ACKNOWLEDGED','Acknowledge'],ACKNOWLEDGED:['EN_ROUTE','On my way'],EN_ROUTE:['ON_SCENE','On scene'],ON_SCENE:['RESOLVED','Resolve'],IN_PROGRESS:['RESOLVED','Resolve'],WAITING_SUPPORT:['RESOLVED','Resolve']};
+function AssistSteps({status}){
+  const at=['CLOSED','RESOLVED'].includes(status)?ASSIST_STEPS.length-1:Math.max(0,ASSIST_STEPS.findIndex(([k])=>k===status));
+  return <Stack direction="row" alignItems="center" sx={{maxWidth:520}} aria-label={`Progress: ${pretty(status)}`}>
+    {ASSIST_STEPS.map(([key,label],i)=>{const done=i<=at;return <Box key={key} sx={{display:'flex',alignItems:'center',flex:i?1:'0 0 auto',minWidth:0}}>
+      {i>0&&<Box sx={{flex:1,height:2,mx:.5,borderRadius:99,bgcolor:done?'#16a34a':'divider'}}/>}
+      <Tooltip title={label}><Box sx={{width:i===at?12:9,height:i===at?12:9,borderRadius:'50%',flexShrink:0,bgcolor:done?'#16a34a':'background.paper',border:'2px solid',borderColor:done?'#16a34a':'divider',boxShadow:i===at&&at<ASSIST_STEPS.length-1?`0 0 0 4px ${alpha('#16a34a',0.18)}`:'none'}}/></Tooltip>
+    </Box>})}
+    <Typography sx={{fontSize:11.5,fontWeight:800,color:'#15803d',ml:1,whiteSpace:'nowrap'}}>{ASSIST_STEPS[at][1]}</Typography>
+  </Stack>;
+}
+
+/** Compass bearing from the officer to a truck, in degrees from north. */
+function bearingTo(a,b){
+  const toRad=(x)=>Number(x)*Math.PI/180;
+  const l1=toRad(a.gpsLat),l2=toRad(b.lat),dl=toRad(b.lng-a.gpsLng);
+  return (Math.atan2(Math.sin(dl)*Math.cos(l2),Math.cos(l1)*Math.sin(l2)-Math.sin(l1)*Math.cos(l2)*Math.cos(dl))*180/Math.PI+360)%360;
+}
+
+/** The officer at the centre and every pinged truck around, placed by real distance and bearing. */
+const RADAR_KM=200;
+function PatrolRadar({me,rows,onOpen}){
+  const S=300,C=S/2,R=C-14;
+  const rings=[25,50,100,200];
+  const at=(km)=>Math.sqrt(Math.min(km,RADAR_KM)/RADAR_KM)*R;
+  const dots=me?rows.filter((r)=>r.lastLocation).map((r)=>{const km=kmBetween(me,r.lastLocation);if(km==null)return null;const b=bearingTo(me,r.lastLocation)*Math.PI/180;const rr=at(km);return {r,km,x:C+rr*Math.sin(b),y:C-rr*Math.cos(b),far:km>RADAR_KM}}).filter(Boolean):[];
+  if(!me) return <Box sx={{aspectRatio:'1',borderRadius:'50%',display:'grid',placeItems:'center',textAlign:'center',p:4,bgcolor:alpha('#0891b2',0.05),border:'1px dashed',borderColor:alpha('#0891b2',0.3)}}>
+    <Box><LocationOnIcon sx={{fontSize:34,color:'#0891b2'}}/><Typography sx={{fontSize:13,fontWeight:800,mt:.5}}>Location is off</Typography><Typography sx={{fontSize:12,color:'text.secondary'}}>Allow location in the browser to see trucks around you.</Typography></Box>
+  </Box>;
+  return <Box sx={{position:'relative'}}>
+    <Box component="svg" viewBox={`0 0 ${S} ${S}`} sx={{display:'block',width:'100%',height:'auto'}} role="img" aria-label={`${dots.length} trucks around you`}>
+      <defs><radialGradient id="radarGlow"><stop offset="0%" stopColor="#0891b2" stopOpacity="0.14"/><stop offset="100%" stopColor="#0891b2" stopOpacity="0.02"/></radialGradient></defs>
+      <circle cx={C} cy={C} r={R} fill="url(#radarGlow)" stroke={alpha('#0891b2',0.35)}/>
+      {rings.slice(0,-1).map((km)=><circle key={km} cx={C} cy={C} r={at(km)} fill="none" stroke={alpha('#0891b2',0.25)} strokeDasharray="3 4"/>)}
+      {rings.map((km)=><text key={`t${km}`} x={C+4} y={C-at(km)+11} fontSize="9" fontWeight="700" fill={alpha('#0e7490',0.8)}>{km} km</text>)}
+      <line x1={C} y1={C-R} x2={C} y2={C+R} stroke={alpha('#0891b2',0.15)}/><line x1={C-R} y1={C} x2={C+R} y2={C} stroke={alpha('#0891b2',0.15)}/>
+      <text x={C} y={10} textAnchor="middle" fontSize="9" fontWeight="800" fill={alpha('#0e7490',0.9)}>N</text>
+      {/* A slow sweep, for the feel of a live board; off when motion is reduced. */}
+      <Box component="g" sx={{transformOrigin:`${C}px ${C}px`,animation:'radarSweep 6s linear infinite','@keyframes radarSweep':{to:{transform:'rotate(360deg)'}},'@media (prefers-reduced-motion: reduce)':{animation:'none',display:'none'}}}>
+        <path d={`M${C},${C} L${C},${C-R} A${R},${R} 0 0,1 ${C+R*Math.sin(Math.PI/6)},${C-R*Math.cos(Math.PI/6)} Z`} fill={alpha('#0891b2',0.12)}/>
+      </Box>
+      {dots.map(({r,km,x,y,far})=>{const hex=STATE_HEX[r.operationalState]||'#64748b';return <g key={r.id} style={{cursor:'pointer'}} onClick={()=>onOpen(r.id)}>
+        <title>{`${r.registrationNumber} · ${km<10?num(km):Math.round(km)} km${far?' (beyond the outer ring)':''}`}</title>
+        <circle cx={x} cy={y} r={9} fill={alpha(hex,0.18)}/><circle cx={x} cy={y} r={4.5} fill={far?'#fff':hex} stroke={hex} strokeWidth={far?2:0}/>
+      </g>})}
+      <circle cx={C} cy={C} r={7} fill="#4f46e5" stroke="#fff" strokeWidth="2.5"/>
+    </Box>
+    <Stack direction="row" spacing={1.25} flexWrap="wrap" useFlexGap justifyContent="center" sx={{mt:1}}>
+      <Stack direction="row" spacing={.5} alignItems="center"><Box sx={{width:9,height:9,borderRadius:'50%',bgcolor:'#4f46e5'}}/><Typography sx={{fontSize:11.5,color:'text.secondary'}}>You</Typography></Stack>
+      {[['ON_TRIP','On trip'],['IDLE','Idle'],['UNDER_MAINTENANCE','Maintenance']].map(([k,l])=><Stack key={k} direction="row" spacing={.5} alignItems="center"><Box sx={{width:9,height:9,borderRadius:'50%',bgcolor:STATE_HEX[k]}}/><Typography sx={{fontSize:11.5,color:'text.secondary'}}>{l}</Typography></Stack>)}
+    </Stack>
+  </Box>;
+}
+
+const STATE_HEX={ON_TRIP:'#2563eb',IDLE:'#64748b',UNDER_MAINTENANCE:'#f59e0b',SUSPENDED:'#dc2626',ASSIGNED:'#4f46e5',AVAILABLE:'#16a34a'};
+const FLEET_STATES=[['','All'],['ON_TRIP','On trip'],['IDLE','Idle'],['ASSIGNED','Assigned'],['AVAILABLE','Available'],['UNDER_MAINTENANCE','Maintenance'],['SUSPENDED','Suspended']];
+
+/** One truck found by the search: who, where, what is wrong, and what the officer can do. */
+function FleetTruckCard({r,onOpen,onInspect,onAssist}){
+  const hex=STATE_HEX[r.operationalState]||'#64748b';
+  const trouble=(r.holds?.length||0)+(r.openAssistance||0);
+  const line=(Icon,label,value,muted)=><Stack direction="row" spacing={0.9} alignItems="flex-start" sx={{minWidth:0}}><Icon sx={{fontSize:16,mt:.2,color:'text.secondary',flexShrink:0}}/><Box sx={{minWidth:0}}><Typography sx={{fontSize:11,color:'text.secondary',lineHeight:1.2}}>{label}</Typography><Typography noWrap title={typeof value==='string'?value:undefined} sx={{fontSize:13,fontWeight:muted?500:750,color:muted?'text.disabled':'text.primary',lineHeight:1.35}}>{value}</Typography></Box></Stack>;
+  return <ButtonBase onClick={onOpen} aria-label={`Open ${r.registrationNumber}`} sx={{display:'block',width:'100%',height:'100%',textAlign:'left',p:1.5,borderRadius:'16px',border:'1px solid',borderColor:trouble?alpha('#f59e0b',0.5):'divider',bgcolor:'background.paper',transition:'.15s ease','&:hover':{transform:'translateY(-2px)',borderColor:alpha(hex,0.5),boxShadow:`0 14px 26px -20px ${hex}`}}}>
+    <Stack direction="row" spacing={1.25} alignItems="center">
+      {r.primaryPhotoUrl
+        ?<Box component="img" src={r.primaryPhotoUrl} alt="" aria-hidden sx={{width:56,height:40,objectFit:'cover',borderRadius:'10px',flexShrink:0}}/>
+        :<Box sx={{width:56,height:40,borderRadius:'10px',display:'grid',placeItems:'center',flexShrink:0,bgcolor:alpha(hex,0.07)}}><Box component="img" src={TRACTOR_PICTURE} alt="" aria-hidden sx={{width:'88%',height:'80%',objectFit:'contain'}}/></Box>}
+      <Box sx={{flex:1,minWidth:0}}>
+        <Typography sx={{fontSize:15,fontWeight:900,letterSpacing:'-.01em',lineHeight:1.2}} noWrap>{r.registrationNumber}</Typography>
+        <Typography sx={{fontSize:11.5,color:'text.secondary'}} noWrap>{[r.make,r.model].filter(Boolean).join(' ')||'Truck'} · Trailer {r.trailer?.registrationNumber||'—'}</Typography>
+      </Box>
+      <SoftPill label={pretty(r.operationalState||'UNKNOWN')} color={hex}/>
+    </Stack>
+    <Box sx={{display:'grid',gridTemplateColumns:'minmax(0,1fr) minmax(0,1fr)',gap:1,mt:1.25,pt:1.1,borderTop:'1px dashed',borderColor:'divider'}}>
+      {line(PersonIcon,'Driver',r.driver?.name||'No driver',!r.driver?.name)}
+      {line(BadgeOutlinedIcon,'Coordinator',r.coordinator?.name||'None',!r.coordinator?.name)}
+      <Box sx={{gridColumn:'1 / -1'}}>{line(RouteIcon,'Trip',r.trip?`${r.trip.number} · ${r.trip.origin||'—'} → ${r.trip.destination||'—'}`:'No active trip',!r.trip)}</Box>
+      <Box sx={{gridColumn:'1 / -1'}}>{line(LocationOnIcon,'Last position',r.lastLocation?`${num(r.lastLocation.lat)}, ${num(r.lastLocation.lng)} · ${dt(r.lastLocation.at)}`:'No recent ping',!r.lastLocation)}</Box>
+    </Box>
+    {trouble>0&&<Stack direction="row" spacing={0.75} alignItems="center" sx={{mt:1,px:1,py:.6,borderRadius:'10px',bgcolor:alpha('#f59e0b',0.08)}}><WarningAmberIcon sx={{fontSize:16,color:'#d97706'}}/><Typography noWrap sx={{fontSize:12,fontWeight:700,color:'#b45309'}}>{r.openAssistance?`${r.openAssistance} assistance case${r.openAssistance===1?'':'s'}${r.holds?.[0]?' · ':''}`:''}{r.holds?.[0]?.reason||''}</Typography></Stack>}
+    <Stack direction="row" spacing={0.75} sx={{mt:1.25}} onClick={(e)=>e.stopPropagation()}>
+      <Button size="small" variant="outlined" startIcon={<FactCheckIcon/>} onClick={onInspect} sx={{borderRadius:'10px',textTransform:'none',fontWeight:750}}>Inspect</Button>
+      <Button size="small" variant="outlined" color="warning" startIcon={<HandymanIcon/>} onClick={onAssist} sx={{borderRadius:'10px',textTransform:'none',fontWeight:750}}>Assist</Button>
+      {r.driver?.phone&&<Button size="small" component="a" href={tel(r.driver.phone)} startIcon={<PhoneIcon/>} sx={{borderRadius:'10px',textTransform:'none',fontWeight:750}}>Call</Button>}
+    </Stack>
+  </ButtonBase>;
+}
 const d=(v)=>v?new Date(v).toLocaleDateString():'—';
 const num=(v)=>v==null?'—':Number(v).toLocaleString(undefined,{maximumFractionDigits:1});
 const statusColor=(v)=>({CLEAR:'success',READY:'success',VALID:'success',COMPLIANT:'success',OBSERVATION:'warning',WARNING:'warning',EXPIRING:'warning',HELD:'error',ESCALATED:'error',EXPIRED:'error',MISSING:'error',CRITICAL:'error',REQUESTED:'warning',ACKNOWLEDGED:'info',EN_ROUTE:'info',ON_SCENE:'info',IN_PROGRESS:'warning',WAITING_SUPPORT:'warning',RESOLVED:'success',CLOSED:'success'}[v]||'default');
@@ -88,7 +274,7 @@ const viewIcon={dashboard:ShieldMoonIcon,fleet:LocalShippingIcon,emergencies:Rep
 
 function Info({label,value}){return <Box><Typography variant="caption" color="text.secondary">{label}</Typography><Typography variant="body2" fontWeight={800} sx={{whiteSpace:'normal',wordBreak:'break-word'}}>{value||'—'}</Typography></Box>}
 function wrapTitle(v){return {whiteSpace:'normal',wordBreak:'break-word',lineHeight:1.35}}
-function ListToolbar({search,onSearch,placeholder,count,children}){return <Card sx={{mb:2,...softCard}}><CardContent sx={{py:1.75}}><Stack direction={{xs:'column',md:'row'}} spacing={1} alignItems={{md:'center'}}><TextField fullWidth size="small" placeholder={placeholder} value={search} onChange={(e)=>onSearch(e.target.value)} InputProps={{startAdornment:<SearchIcon fontSize="small" sx={{mr:1,color:'text.secondary'}}/>}}/>{children}<Chip size="small" label={`${count} visible`} sx={{fontWeight:700,borderRadius:2,bgcolor:(t)=>alpha(t.palette.primary.main,0.12),color:'primary.main'}}/></Stack></CardContent></Card>}
+function ListToolbar({search,onSearch,placeholder,count,children}){return <Card sx={{mb:2,...softCard}}><CardContent sx={{py:1.75}}><Stack direction={{xs:'column',md:'row'}} spacing={1} alignItems={{md:'center'}}><TextField fullWidth size="small" placeholder={placeholder} value={search} onChange={(e)=>onSearch(e.target.value)} InputProps={{startAdornment:<SearchIcon fontSize="small" sx={{mr:1,color:'text.secondary'}}/>}}/>{children}<Chip size="small" label={`${count} visible`} sx={{fontWeight:700,borderRadius:'10px',bgcolor:(t)=>alpha(t.palette.primary.main,0.12),color:'primary.main'}}/></Stack></CardContent></Card>}
 function filterHay(row,fields){return fields.map((f)=>typeof f==='function'?f(row):row?.[f]).filter(Boolean).join(' ').toLowerCase()}
 function tel(value){return value?`tel:${String(value).replace(/\s+/g,'')}`:undefined}
 function kmBetween(a,b){if(!a||!b||a.gpsLat==null||a.gpsLng==null||b.lat==null||b.lng==null)return null;const R=6371,toRad=(x)=>Number(x)*Math.PI/180;const dLat=toRad(b.lat-a.gpsLat),dLon=toRad(b.lng-a.gpsLng),lat1=toRad(a.gpsLat),lat2=toRad(b.lat);const h=Math.sin(dLat/2)**2+Math.cos(lat1)*Math.cos(lat2)*Math.sin(dLon/2)**2;return 2*R*Math.asin(Math.sqrt(h))}
@@ -98,7 +284,7 @@ function saveQueue(q){localStorage.setItem(QUEUE_KEY,JSON.stringify(q))}
 
 export default function RoadPatrol({ view='dashboard' }) {
   const {toast}=useToast(); const navigate=useNavigate(); const [params]=useSearchParams();
-  const [loading,setLoading]=useState(true); const [data,setData]=useState(null); const [rows,setRows]=useState([]); const [q,setQ]=useState(''); const [stateFilter,setStateFilter]=useState(params.get('state')||'');
+  const [loading,setLoading]=useState(true); const [loadedView,setLoadedView]=useState(null); const [data,setData]=useState(null); const [rows,setRows]=useState([]); const [q,setQ]=useState(''); const [stateFilter,setStateFilter]=useState(params.get('state')||'');
   const [listSearch,setListSearch]=useState(''); const [listFilter,setListFilter]=useState(''); const [listFocus,setListFocus]=useState('');
   const [detail,setDetail]=useState(null); const [detailOpen,setDetailOpen]=useState(false); const [inspectOpen,setInspectOpen]=useState(false); const [assistOpen,setAssistOpen]=useState(false); const [costOpen,setCostOpen]=useState(false); const [activeAssistance,setActiveAssistance]=useState(null);
   const [offline,setOffline]=useState(!navigator.onLine); const [queued,setQueued]=useState(loadQueue().length); const [uploadingEvidence,setUploadingEvidence]=useState(false); const [officerLocation,setOfficerLocation]=useState(null);
@@ -107,6 +293,11 @@ export default function RoadPatrol({ view='dashboard' }) {
   const [cost,setCost]=useState({amount:'',currency:'TZS',recipient:'',phone:'',reason:''});
   const [patrolAdmin,setPatrolAdmin]=useState(false); const [officerCatalog,setOfficerCatalog]=useState({officers:[],routes:[]}); const [assignmentOpen,setAssignmentOpen]=useState(false);
   const [assignmentForm,setAssignmentForm]=useState({companyId:'',officerId:'',title:'',coverageType:'ROUTE',routeId:'',region:'',corridorStart:'',corridorEnd:'',shiftStart:'06:00',shiftEnd:'18:00',notes:''}); const [reportDate,setReportDate]=useState(new Date().toISOString().slice(0,10));
+  const [qInput,setQInput]=useState('');
+  // The dashboard's period: the last 30 days unless chosen.
+  const [patrolRange,setPatrolRange]=useState(()=>{const to=new Date();return{from:new Date(to.getFullYear(),to.getMonth(),to.getDate()-29),to}});
+  const isoDay=(d)=>`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
+  useEffect(()=>{const t=setTimeout(()=>setQ(qInput.trim()),350);return()=>clearTimeout(t)},[qInput]);
   const [selectedAssignmentId,setSelectedAssignmentId]=useState(''); const [shiftBusy,setShiftBusy]=useState(false); const [shiftEndOpen,setShiftEndOpen]=useState(false); const [shiftEndRemarks,setShiftEndRemarks]=useState('');
 
   const getGps=()=>new Promise((resolve)=>{if(!navigator.geolocation)return resolve(null);navigator.geolocation.getCurrentPosition((p)=>resolve({gpsLat:p.coords.latitude,gpsLng:p.coords.longitude}),()=>resolve(null),{enableHighAccuracy:true,timeout:8000,maximumAge:60000})});
@@ -117,14 +308,14 @@ export default function RoadPatrol({ view='dashboard' }) {
   useEffect(()=>{if(!['map','dashboard'].includes(view))return;getGps().then(setOfficerLocation)},[view]);
 
   const load=useCallback(async()=>{setLoading(true);try{
-    if(view==='dashboard'){const r=await api.get('/fleet/roadpatrol/dashboard');setData(r.data.data);setRows([]);setSelectedAssignmentId(prev=>prev||r.data.data?.shift?.assignmentId||r.data.data?.assignments?.[0]?.id||'')}
+    if(view==='dashboard'){const r=await api.get('/fleet/roadpatrol/dashboard',{params:{from:isoDay(patrolRange.from),to:isoDay(patrolRange.to)}});setData(r.data.data);setRows([]);setSelectedAssignmentId(prev=>prev||r.data.data?.shift?.assignmentId||r.data.data?.assignments?.[0]?.id||'')}
     else if(view==='fleet'){const r=await api.get('/fleet/roadpatrol/trucks',{params:{q:q||undefined,operationalState:stateFilter||undefined,active:'all'}});setRows(r.data.data||[])}
     else if(view==='emergencies'){const r=await api.get('/fleet/roadpatrol/emergencies');setRows(r.data.data||[])}
     else if(view==='assistance'){const r=await api.get('/fleet/roadpatrol/assistance');setRows(r.data.data||[])}
     else if(view==='inspections'){const r=await api.get('/fleet/roadpatrol/inspections');setRows(r.data.data||[])}
     else if(view==='map'){const r=await api.get('/fleet/roadpatrol/map');setRows(r.data.data||[]);setData(r.data.meta)}
     else if(view==='assignments'){const r=await api.get('/fleet/roadpatrol/assignments');setRows(r.data.data||[]);setPatrolAdmin(!!r.data.meta?.canManage);if(r.data.meta?.canManage){const c=await api.get('/fleet/roadpatrol/officers').catch(()=>({data:{data:{officers:[],routes:[]}}}));setOfficerCatalog(c.data.data||{officers:[],routes:[]});}}
-  }catch(e){toast.error(e.response?.data?.message||'Could not load Road Patrol workspace')}finally{setLoading(false)}},[view,q,stateFilter,toast]);
+  }catch(e){toast.error(e.response?.data?.message||'Could not load Road Patrol workspace')}finally{setLoading(false);setLoadedView(view)}},[view,q,stateFilter,toast,patrolRange]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(()=>{load()},[load]);
   useEffect(()=>{setListSearch('');setListFilter('');setListFocus('')},[view]);
 
@@ -167,133 +358,227 @@ export default function RoadPatrol({ view='dashboard' }) {
 
   const title=viewTitle[view]||'Road Patrol';
   const HeroIcon=viewIcon[view]||ShieldMoonIcon;
-  return <Box sx={pageSx}>
-    <PageHero title={title} icon={HeroIcon} action={<Stack direction="row" spacing={1}><Button startIcon={<RefreshIcon/>} onClick={load}>Refresh</Button></Stack>}/>
-    {(offline||queued>0)&&<Alert severity={offline?'warning':'info'} sx={{mb:2}}>{offline?'Offline mode: inspections and assistance reports will be saved on this device until connectivity returns.':`${queued} Road Patrol record(s) are waiting to sync.`}</Alert>}
+  return <Box sx={{...pageSx,minWidth:0,maxWidth:'100%',overflowX:'clip'}}>
+    {view!=='dashboard'&&<PageTitle icon={HeroIcon} title={title} lede={viewLede[view]}>
+      {view==='dashboard'&&data&&<SoftPill label={data.shift?'On duty':'Not started'} color={data.shift?'#16a34a':'#64748b'}/>}
+      {(offline||queued>0)&&<SoftPill label={offline?'Offline':`${queued} to sync`} color={offline?'#f59e0b':'#0891b2'}/>}
+      <Tooltip title="Refresh"><span><IconButton aria-label="Refresh road patrol" onClick={load} disabled={loading} sx={{border:'1px solid',borderColor:'divider',borderRadius:'12px',width:38,height:38}}><RefreshIcon sx={{fontSize:18,animation:loading?'rpSpin 1s linear infinite':'none','@keyframes rpSpin':{to:{transform:'rotate(360deg)'}}}}/></IconButton></span></Tooltip>
+    </PageTitle>}
+    {(offline||queued>0)&&<Alert severity={offline?'warning':'info'} sx={{mb:1.75,borderRadius:'14px'}}>{offline?'Offline mode: inspections and assistance reports will be saved on this device until connectivity returns.':`${queued} Road Patrol record(s) are waiting to sync.`}</Alert>}
 
-    {loading&&<LinearProgress sx={{mb:2}}/>}
+    {loading&&loadedView===view&&<LinearProgress sx={{mb:1,height:3,borderRadius:99}}/>}
+    {loadedView!==view?<PatrolSkeleton view={view}/>:<>
 
-    {view==='dashboard'&&data&&<>
-      <Card sx={{mb:2.5,...softCard,border:'1px solid',borderColor:data.shift?'success.light':'divider'}}><CardContent sx={{p:{xs:2,md:2.5}}}>
-        <Stack direction={{xs:'column',lg:'row'}} justifyContent="space-between" spacing={2} alignItems={{lg:'center'}}>
-          <Box sx={{minWidth:0,flex:1}}>
-            <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap" useFlexGap><Typography variant="h6" fontWeight={950}>Today's Patrol</Typography><Chip size="small" color={data.shift?'success':'default'} label={data.shift?'ON DUTY':'NOT STARTED'} sx={{fontWeight:850}}/>{data.shift?.reference&&<Chip size="small" variant="outlined" label={data.shift.reference}/>}</Stack>
-            <Typography variant="body2" color="text.secondary" sx={{mt:.5}}>Your working desk is based on assigned patrol coverage, active journeys and live roadside exceptions — not the whole idle fleet.</Typography>
-          </Box>
-          <Stack direction={{xs:'column',sm:'row'}} spacing={1} sx={{minWidth:{lg:360}}}>
-            {!data.shift&&data.assignments?.length>0&&<TextField select size="small" label="Today's coverage" value={selectedAssignmentId||data.assignments[0]?.id||''} onChange={e=>setSelectedAssignmentId(e.target.value)} sx={{minWidth:230}}>{data.assignments.map(a=><MenuItem key={a.id} value={a.id}>{a.title}</MenuItem>)}</TextField>}
-            {!data.shift?<Button variant="contained" color="success" startIcon={<PlayArrowIcon/>} disabled={shiftBusy||!data.assignments?.length} onClick={startPatrol}>Start Patrol</Button>:<Button variant="contained" color="error" startIcon={<StopCircleIcon/>} disabled={shiftBusy} onClick={()=>setShiftEndOpen(true)}>End Patrol</Button>}
-          </Stack>
-        </Stack>
-        <Divider sx={{my:2}}/>
-        {patrolAssignment?<Grid container spacing={1.5}><Grid item xs={12} sm={6} md={3}><Info label="Coverage" value={patrolAssignment.title}/></Grid><Grid item xs={6} md={2}><Info label="Type" value={pretty(patrolAssignment.coverageType)}/></Grid><Grid item xs={6} md={2}><Info label="Shift" value={[patrolAssignment.shiftStart,patrolAssignment.shiftEnd].filter(Boolean).join(' – ')||'Not fixed'}/></Grid><Grid item xs={12} sm={6} md={3}><Info label="Route / corridor" value={patrolAssignment.route?.name||[patrolAssignment.corridorStart,patrolAssignment.corridorEnd].filter(Boolean).join(' → ')||patrolAssignment.region||'Coverage assigned'}/></Grid><Grid item xs={12} sm={6} md={2}><Info label={data.shift?'Started':'Status'} value={data.shift?dt(data.shift.startedAt):'Ready to start'}/></Grid></Grid>:<Alert severity="warning">No active Road Patrol coverage is assigned to you. Ask TM, OM or the Road Patrol supervisor to assign a route/corridor. QR scan and Search Fleet remain available for exceptional roadside checks.</Alert>}
-        {data.shift&&<Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap sx={{mt:1.5}}><Chip size="small" label={`${data.shift.metrics?.inspections||0} inspections this shift`} icon={<FactCheckIcon/>}/><Chip size="small" label={`${data.shift.metrics?.assistance||0} assistance cases`} icon={<HandymanIcon/>}/>{officerLocation&&<Chip size="small" color="info" label="Officer GPS captured" icon={<LocationOnIcon/>}/>}</Stack>}
-      </CardContent></Card>
-
-      {data.meta?.message&&<Alert severity="warning" sx={{mb:2}}>{data.meta.message}</Alert>}
-      <Grid container spacing={2} sx={{mb:2.5}}>
-        <Grid item xs={6} md={3}><StatCard label="Trucks in my coverage" value={data.summary?.inMyArea||0} icon={RouteIcon} color="primary"/></Grid>
-        <Grid item xs={6} md={3}><StatCard label="Priority" value={data.summary?.needsAttention||0} icon={WarningAmberIcon} color="warning"/></Grid>
-        <Grid item xs={6} md={3}><StatCard label="Open assistance" value={data.summary?.assistanceOpen||0} icon={HandymanIcon} color="error" onClick={()=>navigate('/fleet/roadpatrol/assistance')}/></Grid>
-        <Grid item xs={6} md={3}><StatCard label="Inspected today" value={data.summary?.inspectionsToday||0} icon={FactCheckIcon} color="success" onClick={()=>navigate('/fleet/roadpatrol/inspections')}/></Grid>
-      </Grid>
-
-      <Grid container spacing={2}>
-        <Grid item xs={12} lg={8}>
-          <Stack spacing={2}>
-            <Card sx={softCard}><CardContent sx={{p:2.25}}><Stack direction={{xs:'column',sm:'row'}} justifyContent="space-between" spacing={1} alignItems={{sm:'center'}}><Box><Typography variant="subtitle1" fontWeight={950}>Priority Queue</Typography><Typography variant="body2" color="text.secondary">Active trucks in your coverage that need immediate roadside attention.</Typography></Box><Button size="small" onClick={()=>navigate('/fleet/roadpatrol/assistance')}>Assistance centre</Button></Stack><Stack spacing={1.1} mt={1.5}>{!data.priority?.length?<Alert severity="success">No priority truck in your assigned coverage right now.</Alert>:data.priority.map(r=><Box key={r.id} sx={{p:1.5,border:'1px solid',borderColor:'divider',borderRadius:2.5}}><Stack direction={{xs:'column',sm:'row'}} justifyContent="space-between" gap={1}><Box sx={{minWidth:0}}><Typography fontWeight={950}>{r.registrationNumber} · {r.driver?.name||'No driver'}</Typography><Typography variant="body2" color="text.secondary">{r.trip?`${r.trip.number} · ${r.trip.origin||'—'} → ${r.trip.destination||'—'}`:'No active journey'}</Typography>{r.holds?.slice(0,2).map((h,i)=><Typography key={i} variant="caption" display="block" color="error.main" sx={{mt:.35}}>{h.source}: {h.reason}</Typography>)}</Box><Stack direction="row" spacing={.6} flexWrap="wrap" useFlexGap alignItems="flex-start">{r.openAssistance>0&&<Chip size="small" color="error" label={`${r.openAssistance} assistance`}/>} {r.trip?.status==='DELAYED'&&<Chip size="small" color="warning" label="Delayed"/>}</Stack></Stack><Stack direction="row" spacing={1} mt={1.2} flexWrap="wrap" useFlexGap><Button size="small" variant="contained" onClick={()=>openTruck(r.id)}>Open</Button><Button size="small" variant="outlined" onClick={()=>openInspect(r)}>Inspect</Button><Button size="small" color="warning" variant="outlined" onClick={()=>openAssist(r)}>Assist</Button>{r.driver?.phone&&<Button size="small" component="a" href={tel(r.driver.phone)} startIcon={<PhoneIcon/>}>Driver</Button>}{r.lastLocation&&<Button size="small" component="a" target="_blank" rel="noreferrer" href={`https://www.google.com/maps/search/?api=1&query=${r.lastLocation.lat},${r.lastLocation.lng}`}>Map</Button>}</Stack></Box>)}</Stack></CardContent></Card>
-
-            <Card sx={softCard}><CardContent sx={{p:2.25}}><Stack direction={{xs:'column',md:'row'}} justifyContent="space-between" gap={1} alignItems={{md:'center'}}><Box><Typography variant="subtitle1" fontWeight={950}>Trucks in My Coverage</Typography><Typography variant="body2" color="text.secondary">Active journeys matched to your assigned route, corridor or region.</Typography></Box><Stack direction="row" spacing={1}><TextField size="small" placeholder="Search truck, driver, trip…" value={listSearch} onChange={e=>setListSearch(e.target.value)} InputProps={{startAdornment:<SearchIcon fontSize="small" sx={{mr:1,color:'text.secondary'}}/>}}/><Button size="small" variant="outlined" onClick={()=>navigate('/fleet/roadpatrol/fleet')}>Search Fleet</Button></Stack></Stack><Grid container spacing={1.2} mt={.5}>{!patrolCoverage.length?<Grid item xs={12}><EmptyState title="No active trucks in your patrol coverage"/></Grid>:patrolCoverage.map(r=><Grid item xs={12} md={6} key={r.id}><Box sx={{p:1.5,border:'1px solid',borderColor:'divider',borderRadius:2.5,height:'100%'}}><Stack direction="row" justifyContent="space-between" gap={1}><Box><Typography fontWeight={950}>{r.registrationNumber}</Typography><Typography variant="caption" color="text.secondary">{r.driver?.name||'No driver'} · Trailer {r.trailer?.registrationNumber||'—'}</Typography></Box><Chip size="small" color={r.holds?.length||r.openAssistance?'warning':'success'} label={pretty(r.trip?.status||'ON_TRIP')}/></Stack><Typography variant="body2" sx={{mt:1}}>{r.trip?`${r.trip.origin||'—'} → ${r.trip.destination||'—'}`:'—'}</Typography><Typography variant="caption" color="text.secondary" display="block">{r.trip?.route?.name||r.trip?.number||'Active journey'}{kmBetween(officerLocation,r.lastLocation)!=null?` · ${num(kmBetween(officerLocation,r.lastLocation))} km from you`:''}</Typography><Stack direction="row" spacing={.7} mt={1.2} flexWrap="wrap" useFlexGap><Button size="small" variant="outlined" onClick={()=>openTruck(r.id)}>Details</Button><Button size="small" onClick={()=>openInspect(r)}>Inspect</Button><Button size="small" color="warning" onClick={()=>openAssist(r)}>Assist</Button>{r.driver?.phone&&<Button size="small" component="a" href={tel(r.driver.phone)} startIcon={<PhoneIcon/>}>Call</Button>}</Stack></Box></Grid>)}</Grid></CardContent></Card>
-          </Stack>
-        </Grid>
-        <Grid item xs={12} lg={4}><Stack spacing={2}>
-          <Card sx={softCard}><CardContent sx={{p:2.25}}><Stack direction="row" justifyContent="space-between" alignItems="center"><Typography variant="subtitle1" fontWeight={950}>Assistance & Emergencies</Typography><Chip size="small" color={data.summary?.emergencies?'error':'default'} label={`${data.summary?.emergencies||0} emergency`}/></Stack>{!data.assistance?.length&&!data.emergencies?.length?<Typography variant="body2" color="text.secondary" sx={{mt:1}}>No active roadside response in your coverage.</Typography>:<Stack spacing={1} mt={1}>{data.emergencies?.slice(0,3).map(e=><Box key={`e-${e.id}`} sx={{p:1,borderRadius:2,bgcolor:t=>alpha(t.palette.error.main,.06)}}><Typography fontWeight={850} color="error.main">Emergency · {pretty(e.category||'Roadside')}</Typography><Typography variant="caption" color="text.secondary">{e.description||'Immediate review required'} · {dt(e.createdAt)}</Typography></Box>)}{data.assistance?.slice(0,5).map(a=><Box key={a.id} sx={{p:1,borderBottom:'1px solid',borderColor:'divider'}}><Stack direction="row" justifyContent="space-between" gap={1}><Typography fontWeight={850}>{a.reference} · {pretty(a.assistanceType)}</Typography><Chip size="small" color={statusColor(a.status)} label={pretty(a.status)}/></Stack><Typography variant="caption" color="text.secondary">{a.description||'Roadside support required'} · {dt(a.createdAt)}</Typography></Box>)}</Stack>}<Button size="small" sx={{mt:1}} onClick={()=>navigate('/fleet/roadpatrol/assistance')}>Open response centre</Button></CardContent></Card>
-          <Card sx={softCard}><CardContent sx={{p:2.25}}><Stack direction="row" justifyContent="space-between"><Typography variant="subtitle1" fontWeight={950}>My Follow-ups</Typography><Chip size="small" color={data.summary?.followUps?'warning':'default'} label={data.summary?.followUps||0}/></Stack>{!data.followUps?.length?<Typography variant="body2" color="text.secondary" sx={{mt:1}}>No corrective-action verification due.</Typography>:data.followUps.map(x=><Box key={x.id} sx={{py:.9,borderBottom:'1px solid',borderColor:'divider'}}><Typography variant="body2" fontWeight={800}>{x.checkpoint||'Roadside finding'}</Typography><Typography variant="caption" color="text.secondary">{x.observedViolation||x.observations||'Follow-up required'} · due {d(x.followUpDueAt)}</Typography></Box>)}<Button size="small" sx={{mt:1}} onClick={()=>navigate('/fleet/roadpatrol/inspections')}>Open findings</Button></CardContent></Card>
-          <Card sx={softCard}><CardContent sx={{p:2.25}}><Typography variant="subtitle1" fontWeight={950}>Quick Actions</Typography><Stack spacing={1} mt={1}><Button fullWidth variant="outlined" startIcon={<SearchIcon/>} onClick={()=>navigate('/fleet/roadpatrol/fleet')}>Search Any Truck</Button><Button fullWidth variant="outlined" startIcon={<LocationOnIcon/>} onClick={()=>navigate('/fleet/roadpatrol/map')}>Live Patrol Map</Button></Stack></CardContent></Card>
-        </Stack></Grid>
-      </Grid>
-    </>}
+    {view==='dashboard'&&data&&<PatrolDashboard
+      data={data} range={patrolRange} onRange={setPatrolRange} loading={loading} onRefresh={load}
+      offlineBadge={(offline||queued>0)?<Box component="span" sx={{px:1.1,py:.35,borderRadius:99,fontSize:12,fontWeight:800,bgcolor:'rgba(255,255,255,.2)'}}>{offline?'Offline':`${queued} to sync`}</Box>:null}
+      assignment={patrolAssignment} assignments={data.assignments||[]} selectedAssignmentId={selectedAssignmentId} onSelectAssignment={setSelectedAssignmentId}
+      shiftBusy={shiftBusy} onStart={startPatrol} onEnd={()=>setShiftEndOpen(true)}
+      onOpen={openTruck} onInspect={openInspect} onAssist={openAssist} go={(path)=>navigate(path)}
+    />}
 
     {view==='fleet'&&<>
-      <Grid container spacing={2} sx={{mb:2.5}}>
-        <Grid item xs={6} md={3}><StatCard label="Results" value={fleetStats.total} icon={LocalShippingIcon} color="primary" onClick={()=>{setListFocus('');setStateFilter('');setQ('')}}/></Grid>
-        <Grid item xs={6} md={3}><StatCard label="On road" value={fleetStats.onTrip} icon={RouteIcon} color="success" onClick={()=>{setListFocus('');setStateFilter('ON_TRIP')}}/></Grid>
-        <Grid item xs={6} md={3}><StatCard label="Idle" value={fleetStats.idle} icon={HourglassTopIcon} color="info" onClick={()=>{setListFocus('');setStateFilter('IDLE')}}/></Grid>
-        <Grid item xs={6} md={3}><StatCard label="Attention" value={fleetStats.attention} icon={WarningAmberIcon} color="warning" onClick={()=>{setListFocus((f)=>f==='attention'?'':'attention');setStateFilter('')}}/></Grid>
+      <Grid container spacing={1.25} sx={{mb:1.75}}>
+        <Grid item xs={6} md={3}><Tile label="Results" value={fleetStats.total} icon={LocalShippingIcon} color="primary" onClick={()=>{setListFocus('');setStateFilter('');setQInput('')}}/></Grid>
+        <Grid item xs={6} md={3}><Tile label="On road" value={fleetStats.onTrip} icon={RouteIcon} color="success" onClick={()=>{setListFocus('');setStateFilter('ON_TRIP')}}/></Grid>
+        <Grid item xs={6} md={3}><Tile label="Idle" value={fleetStats.idle} icon={HourglassTopIcon} color="info" onClick={()=>{setListFocus('');setStateFilter('IDLE')}}/></Grid>
+        <Grid item xs={6} md={3}><Tile label="Attention" value={fleetStats.attention} icon={WarningAmberIcon} color="warning" onClick={()=>{setListFocus((f)=>f==='attention'?'':'attention');setStateFilter('')}}/></Grid>
       </Grid>
-      <ListToolbar search={q} onSearch={setQ} placeholder="Search truck, driver, trip, route…" count={fleetVisible.length}><TextField select size="small" label="State" value={stateFilter} onChange={(e)=>{setStateFilter(e.target.value);setListFocus('')}} sx={{minWidth:190}}><MenuItem value="">All</MenuItem>{['ON_TRIP','IDLE','UNDER_MAINTENANCE','SUSPENDED','ASSIGNED','AVAILABLE'].map((x)=><MenuItem key={x} value={x}>{pretty(x)}</MenuItem>)}</TextField><Button variant="contained" onClick={load}>Search</Button></ListToolbar>
-      {!fleetVisible.length&&!loading?<EmptyState title="No trucks found"/>:<Grid container spacing={1.4}>{fleetVisible.map(r=><Grid item xs={12} md={6} xl={4} key={r.id}><Card sx={{height:'100%',cursor:'pointer',...softCard}} onClick={()=>openTruck(r.id)}><CardContent sx={{p:2.25}}><Stack direction="row" spacing={1.2} alignItems="center"><Avatar src={r.primaryPhotoUrl||undefined} variant="rounded" sx={{width:48,height:48,bgcolor:(t)=>alpha(t.palette.primary.main,0.12)}}><LocalShippingIcon color="primary"/></Avatar><Box flex={1} minWidth={0}><Stack direction="row" justifyContent="space-between" gap={1} alignItems="flex-start"><Typography fontWeight={950} sx={wrapTitle()}>{r.registrationNumber}</Typography><Chip size="small" color={statusColor(r.operationalState)} label={pretty(r.operationalState)} sx={{flexShrink:0,fontWeight:700}}/></Stack><Typography variant="caption" color="text.secondary" sx={wrapTitle()}>{[r.make,r.model].filter(Boolean).join(' ')||'Truck'} · Trailer {r.trailer?.registrationNumber||'—'}</Typography></Box></Stack><Divider sx={{my:1.2}}/><Grid container spacing={1}><Grid item xs={6}><Info label="Driver" value={r.driver?.name}/></Grid><Grid item xs={6}><Info label="TC" value={r.coordinator?.name}/></Grid><Grid item xs={12}><Info label="Trip / route" value={r.trip?`${r.trip.number} · ${r.trip.origin||'—'} → ${r.trip.destination||'—'}`:'No active trip'}/></Grid><Grid item xs={6}><Info label="Location" value={r.lastLocation?`${num(r.lastLocation.lat)}, ${num(r.lastLocation.lng)}`:'No recent ping'}/></Grid><Grid item xs={6}><Info label="Last update" value={r.lastLocation?dt(r.lastLocation.at):'—'}/></Grid></Grid>{(r.holds?.length||r.openAssistance>0)?<Alert severity="warning" sx={{mt:1,p:.7}}>{r.openAssistance?`${r.openAssistance} assistance case(s). `:''}{r.holds?.[0]?.reason||''}</Alert>:null}<Stack direction="row" spacing={1} mt={1.2} flexWrap="wrap" useFlexGap onClick={e=>e.stopPropagation()}><Button size="small" variant="outlined" onClick={()=>openInspect(r)}>Inspect</Button><Button size="small" variant="outlined" color="warning" onClick={()=>openAssist(r)}>Assist</Button>{r.driver?.phone&&<Button size="small" component="a" href={tel(r.driver.phone)} startIcon={<PhoneIcon/>}>Call</Button>}</Stack></CardContent></Card></Grid>)}</Grid>}
+      <Card sx={{mb:1.75,...softCard}}><CardContent sx={{p:{xs:1.5,md:1.75},'&:last-child':{pb:{xs:1.5,md:1.75}}}}>
+        <Stack direction={{xs:'column',lg:'row'}} spacing={1.25} alignItems={{lg:'center'}}>
+          <TextField size="small" value={qInput} onChange={(e)=>setQInput(e.target.value)} placeholder="Search registration, driver, trip or route…" sx={{flex:'1 1 320px'}}
+            inputProps={{'aria-label':'Search fleet'}}
+            InputProps={{startAdornment:<InputAdornment position="start"><SearchIcon fontSize="small"/></InputAdornment>,endAdornment:qInput?<InputAdornment position="end"><IconButton size="small" aria-label="Clear search" onClick={()=>setQInput('')}><ClearIcon fontSize="small"/></IconButton></InputAdornment>:null,sx:{borderRadius:'12px'}}}/>
+          <Stack direction="row" spacing={0.5} sx={{overflowX:'auto',flexShrink:0}} role="group" aria-label="State">
+            {FLEET_STATES.map(([key,label])=>{const on=stateFilter===key&&listFocus!=='attention';const hex=STATE_HEX[key]||'#4f46e5';return <ButtonBase key={key||'all'} onClick={()=>{setStateFilter(key);setListFocus('')}} aria-pressed={on} sx={{flexShrink:0,px:1.2,py:.7,borderRadius:'10px',fontSize:12.5,fontWeight:750,border:'1px solid',borderColor:on?hex:'divider',color:on?'#fff':'text.primary',bgcolor:on?hex:'background.paper'}}>{label}</ButtonBase>})}
+          </Stack>
+        </Stack>
+        <Typography sx={{fontSize:12.5,color:'text.secondary',mt:1}}>{loading?'Searching…':`${fleetVisible.length} truck${fleetVisible.length===1?'':'s'}${q?` matching “${q}”`:''}${listFocus==='attention'?' needing attention':''}`}</Typography>
+      </CardContent></Card>
+      {!fleetVisible.length&&!loading?<EmptyState title="No trucks found" subtitle="Try another registration, driver or state."/>:<Box sx={{display:'grid',gap:1.25,gridTemplateColumns:{xs:'1fr',md:'1fr 1fr',xl:'repeat(3,minmax(0,1fr))'}}}>{fleetVisible.map(r=><FleetTruckCard key={r.id} r={r} onOpen={()=>openTruck(r.id)} onInspect={()=>openInspect(r)} onAssist={()=>openAssist(r)}/>)}</Box>}
     </>}
 
     {view==='emergencies'&&<>
-      <Grid container spacing={2} sx={{mb:2.5}}>
-        <Grid item xs={6} md={3}><StatCard label="New" value={emergencyStats.newCount} icon={NewReleasesIcon} color="error" onClick={()=>{setListFocus((f)=>f==='new'?'':'new');setListFilter('')}}/></Grid>
-        <Grid item xs={6} md={3}><StatCard label="Open" value={emergencyStats.open} icon={HourglassTopIcon} color="warning" onClick={()=>{setListFocus((f)=>f==='open'?'':'open');setListFilter('')}}/></Grid>
-        <Grid item xs={6} md={3}><StatCard label="Resolved" value={emergencyStats.resolved} icon={CheckCircleIcon} color="success" onClick={()=>{setListFocus((f)=>f==='resolved'?'':'resolved');setListFilter('')}}/></Grid>
-        <Grid item xs={6} md={3}><StatCard label="All" value={emergencyStats.total} icon={ReportProblemIcon} color="primary" onClick={()=>{setListFocus('');setListFilter('')}}/></Grid>
+      <Grid container spacing={1.25} sx={{mb:1.75}}>
+        <Grid item xs={6} md={3}><Tile label="New" value={emergencyStats.newCount} icon={NewReleasesIcon} color="error" onClick={()=>{setListFocus((f)=>f==='new'?'':'new');setListFilter('')}}/></Grid>
+        <Grid item xs={6} md={3}><Tile label="Open" value={emergencyStats.open} icon={HourglassTopIcon} color="warning" onClick={()=>{setListFocus((f)=>f==='open'?'':'open');setListFilter('')}}/></Grid>
+        <Grid item xs={6} md={3}><Tile label="Resolved" value={emergencyStats.resolved} icon={CheckCircleIcon} color="success" onClick={()=>{setListFocus((f)=>f==='resolved'?'':'resolved');setListFilter('')}}/></Grid>
+        <Grid item xs={6} md={3}><Tile label="All" value={emergencyStats.total} icon={ReportProblemIcon} color="primary" onClick={()=>{setListFocus('');setListFilter('')}}/></Grid>
       </Grid>
-      <ListToolbar search={listSearch} onSearch={setListSearch} placeholder="Search reference, truck, driver…" count={emergencyVisible.length}><TextField select size="small" label="Status" value={listFilter} onChange={(e)=>{setListFilter(e.target.value);setListFocus('')}} sx={{minWidth:170}}><MenuItem value="">All</MenuItem>{['NEW','ACKNOWLEDGED','IN_REVIEW','RESOLVED'].map((x)=><MenuItem key={x} value={x}>{pretty(x)}</MenuItem>)}</TextField></ListToolbar>
-      {!emergencyVisible.length&&!loading?<EmptyState title="No emergencies"/>:<Stack spacing={1.2}>{emergencyVisible.map(r=><Card key={r.id} sx={softCard}><CardContent sx={{p:2.25}}><Stack direction={{xs:'column',md:'row'}} justifyContent="space-between" gap={1} alignItems="flex-start"><Box sx={{minWidth:0,flex:1}}><Typography fontWeight={950} sx={wrapTitle()}>{r.reference} · {r.vehicle?.registrationNumber||'—'} · {pretty(r.category)}</Typography><Typography variant="body2" color="text.secondary" sx={{mt:0.35}}>{r.reporterName||'Reporter'}{r.reporterPhone?` · ${r.reporterPhone}`:''} · {dt(r.createdAt)}</Typography><Typography variant="body2" mt={0.75} sx={wrapTitle()}>{r.description}</Typography>{(r.gpsLat!=null&&r.gpsLng!=null)&&<Typography variant="caption" color="text.secondary" sx={{display:'block',mt:0.5}}>GPS {num(r.gpsLat)}, {num(r.gpsLng)}</Typography>}</Box><Chip size="small" color={statusColor(r.status)} label={pretty(r.status)} sx={{flexShrink:0,fontWeight:700}}/></Stack><Grid container spacing={1} mt={1}><Grid item xs={12} sm={6}><Info label="Driver" value={r.driver?.name}/></Grid><Grid item xs={12} sm={6}><Info label="TC" value={r.coordinator?.name}/></Grid></Grid><Stack direction="row" spacing={1} mt={1.2} flexWrap="wrap" useFlexGap>{r.vehicle?.id&&<Button size="small" variant="outlined" onClick={()=>openTruck(r.vehicle.id)}>Open truck</Button>}{r.driver?.phone&&<Button size="small" component="a" href={tel(r.driver.phone)} startIcon={<PhoneIcon/>}>Driver</Button>}{r.coordinator?.phone&&<Button size="small" component="a" href={tel(r.coordinator.phone)} startIcon={<PhoneIcon/>}>TC</Button>}{r.status==='NEW'&&<Button size="small" variant="contained" color="error" onClick={()=>acknowledgeEmergency(r)}>Acknowledge</Button>}{['NEW','ACKNOWLEDGED'].includes(r.status)&&<Button size="small" color="warning" onClick={()=>acknowledgeEmergency(r,'IN_REVIEW')}>Review</Button>}{r.vehicle?.id&&<Button size="small" color="warning" startIcon={<HandymanIcon/>} onClick={()=>openAssist({id:r.vehicle.id})}>Assistance</Button>}{['ACKNOWLEDGED','IN_REVIEW'].includes(r.status)&&<Button size="small" color="success" onClick={()=>acknowledgeEmergency(r,'RESOLVED')}>Resolve</Button>}</Stack></CardContent></Card>)}</Stack>}
+      <Toolbar search={listSearch} onSearch={setListSearch} placeholder="Search reference, truck, driver…" count={emergencyVisible.length} noun="emergency" nouns="emergencies"
+        options={[['','All'],...['NEW','ACKNOWLEDGED','IN_REVIEW','RESOLVED'].map((x)=>[x,pretty(x),hexOf(x)])]} value={listFilter} onPick={(v)=>{setListFilter(v);setListFocus('')}}/>
+      {!emergencyVisible.length?<EmptyState title="No emergencies" subtitle="Emergencies reported by drivers or the public show here."/>:<Stack spacing={1}>{emergencyVisible.map(r=><RowCard key={r.id} accent={hexOf(r.status)}
+        lead={<LeadBadge icon={r.status==='RESOLVED'?CheckCircleIcon:r.status==='NEW'?NewReleasesIcon:ReportProblemIcon} color={hexOf(r.status)}/>}
+        title={<>{r.reference} <Box component="span" sx={{color:'text.secondary',fontWeight:700}}>· {pretty(r.category)}</Box></>}
+        pills={<><SoftPill label={pretty(r.status)} color={hexOf(r.status)}/>{r.vehicle?.registrationNumber&&<SoftPill label={r.vehicle.registrationNumber} color="#4f46e5"/>}</>}
+        sub={`${r.reporterName||'Reporter'}${r.reporterPhone?` · ${r.reporterPhone}`:''} · ${dt(r.createdAt)}`}
+        body={r.description}
+        facts={[['Driver',r.driver?.name],['Coordinator',r.coordinator?.name],r.gpsLat!=null&&r.gpsLng!=null?['GPS',`${num(r.gpsLat)}, ${num(r.gpsLng)}`]:null]}
+        actions={<>
+          {r.status==='NEW'&&<Act variant="contained" color="error" onClick={()=>acknowledgeEmergency(r)}>Acknowledge</Act>}
+          {['NEW','ACKNOWLEDGED'].includes(r.status)&&<Act color="warning" onClick={()=>acknowledgeEmergency(r,'IN_REVIEW')}>Review</Act>}
+          {['ACKNOWLEDGED','IN_REVIEW'].includes(r.status)&&<Act variant="contained" color="success" onClick={()=>acknowledgeEmergency(r,'RESOLVED')}>Resolve</Act>}
+          {r.vehicle?.id&&<Act color="warning" icon={HandymanIcon} onClick={()=>openAssist({id:r.vehicle.id})}>Assistance</Act>}
+          {r.vehicle?.id&&<Act onClick={()=>openTruck(r.vehicle.id)}>Open truck</Act>}
+          {r.driver?.phone&&<Act href={tel(r.driver.phone)} icon={PhoneIcon}>Driver</Act>}
+          {r.coordinator?.phone&&<Act href={tel(r.coordinator.phone)} icon={PhoneIcon}>TC</Act>}
+        </>}/>)}</Stack>}
     </>}
 
     {view==='assistance'&&<>
-      <Grid container spacing={2} sx={{mb:2.5}}>
-        <Grid item xs={6} md={3}><StatCard label="Open" value={assistanceStats.open} icon={HandymanIcon} color="warning" onClick={()=>{setListFocus((f)=>f==='open'?'':'open');setListFilter('')}}/></Grid>
-        <Grid item xs={6} md={3}><StatCard label="Critical" value={assistanceStats.critical} icon={WarningAmberIcon} color="error" onClick={()=>{setListFocus((f)=>f==='critical'?'':'critical');setListFilter('')}}/></Grid>
-        <Grid item xs={6} md={3}><StatCard label="Resolved" value={assistanceStats.resolved} icon={CheckCircleIcon} color="success" onClick={()=>{setListFocus((f)=>f==='resolved'?'':'resolved');setListFilter('')}}/></Grid>
-        <Grid item xs={6} md={3}><StatCard label="All" value={assistanceStats.total} icon={HandymanIcon} color="primary" onClick={()=>{setListFocus('');setListFilter('')}}/></Grid>
+      <Grid container spacing={1.25} sx={{mb:1.75}}>
+        <Grid item xs={6} md={3}><Tile label="Open" value={assistanceStats.open} icon={HandymanIcon} color="warning" onClick={()=>{setListFocus((f)=>f==='open'?'':'open');setListFilter('')}}/></Grid>
+        <Grid item xs={6} md={3}><Tile label="Critical" value={assistanceStats.critical} icon={WarningAmberIcon} color="error" onClick={()=>{setListFocus((f)=>f==='critical'?'':'critical');setListFilter('')}}/></Grid>
+        <Grid item xs={6} md={3}><Tile label="Resolved" value={assistanceStats.resolved} icon={CheckCircleIcon} color="success" onClick={()=>{setListFocus((f)=>f==='resolved'?'':'resolved');setListFilter('')}}/></Grid>
+        <Grid item xs={6} md={3}><Tile label="All" value={assistanceStats.total} icon={HandymanIcon} color="primary" onClick={()=>{setListFocus('');setListFilter('')}}/></Grid>
       </Grid>
-      <ListToolbar search={listSearch} onSearch={setListSearch} placeholder="Search reference, truck, driver, location…" count={assistanceVisible.length}><TextField select size="small" label="Status" value={listFilter} onChange={(e)=>{setListFilter(e.target.value);setListFocus('')}} sx={{minWidth:170}}><MenuItem value="">All</MenuItem>{['REQUESTED','ACKNOWLEDGED','EN_ROUTE','ON_SCENE','RESOLVED','CLOSED'].map((x)=><MenuItem key={x} value={x}>{pretty(x)}</MenuItem>)}</TextField></ListToolbar>
-      {!assistanceVisible.length&&!loading?<EmptyState title="No assistance cases"/>:<Stack spacing={1.2}>{assistanceVisible.map(r=><Card key={r.id} sx={softCard}><CardContent sx={{p:2.25}}><Stack direction={{xs:'column',md:'row'}} justifyContent="space-between" gap={1} alignItems="flex-start"><Box sx={{minWidth:0,flex:1}}><Typography fontWeight={950} sx={wrapTitle()}>{r.reference} · {r.registrationNumber||'Truck'} · {pretty(r.assistanceType)}</Typography><Typography variant="body2" color="text.secondary" sx={{mt:0.35}}>{r.driverName||'Driver'}{r.driverPhone?` · ${r.driverPhone}`:''} · {r.locationText||'—'} · {dt(r.createdAt)}</Typography><Typography variant="body2" mt={0.75} sx={wrapTitle()}>{r.description||'—'}</Typography></Box><Stack direction="row" spacing={0.7} flexShrink={0} flexWrap="wrap" useFlexGap><Chip color={statusColor(r.severity)} label={pretty(r.severity)} size="small"/><Chip color={statusColor(r.status)} label={pretty(r.status)} size="small"/></Stack></Stack><Stack direction="row" spacing={1} mt={1.3} flexWrap="wrap" useFlexGap><Button size="small" variant="outlined" onClick={()=>openTruck(r.vehicleId)}>Open truck</Button>{r.driverPhone&&<Button size="small" component="a" href={tel(r.driverPhone)} startIcon={<PhoneIcon/>}>Call</Button>}{r.status==='REQUESTED'&&<Button size="small" variant="contained" onClick={()=>transitionAssistance(r,'ACKNOWLEDGED')}>Acknowledge</Button>}{['REQUESTED','ACKNOWLEDGED'].includes(r.status)&&<Button size="small" onClick={()=>transitionAssistance(r,'EN_ROUTE')}>En route</Button>}{['EN_ROUTE','ACKNOWLEDGED'].includes(r.status)&&<Button size="small" onClick={()=>transitionAssistance(r,'ON_SCENE')}>On scene</Button>}{!['RESOLVED','CLOSED','CANCELLED'].includes(r.status)&&<Button size="small" color="success" onClick={()=>transitionAssistance(r,'RESOLVED')}>Resolve</Button>}<Button size="small" color="warning" startIcon={<PaidIcon/>} onClick={()=>{setActiveAssistance(r);setCostOpen(true)}}>Cost request</Button></Stack></CardContent></Card>)}</Stack>}
+      <Toolbar search={listSearch} onSearch={setListSearch} placeholder="Search reference, truck, driver, location…" count={assistanceVisible.length} noun="case" nouns="cases"
+        options={[['','All'],...['REQUESTED','ACKNOWLEDGED','EN_ROUTE','ON_SCENE','RESOLVED','CLOSED'].map((x)=>[x,pretty(x),hexOf(x)])]} value={listFilter} onPick={(v)=>{setListFilter(v);setListFocus('')}}/>
+      {!assistanceVisible.length?<EmptyState title="No assistance cases" subtitle="Breakdowns and roadside help you open show here, from request to resolved."/>:<Stack spacing={1}>{assistanceVisible.map(r=>{
+        const next=ASSIST_NEXT[r.status];
+        return <RowCard key={r.id} accent={hexOf(r.severity)}
+          lead={<LeadBadge icon={HandymanIcon} color={hexOf(r.severity)}/>}
+          title={<>{r.reference} <Box component="span" sx={{color:'text.secondary',fontWeight:700}}>· {pretty(r.assistanceType)}</Box></>}
+          pills={<><SoftPill label={pretty(r.severity)} color={hexOf(r.severity)}/>{r.registrationNumber&&<SoftPill label={r.registrationNumber} color="#4f46e5"/>}</>}
+          sub={`${r.driverName||'Driver'}${r.driverPhone?` · ${r.driverPhone}`:''} · ${r.locationText||'Location not given'} · ${dt(r.createdAt)}`}
+          body={r.description}
+          footer={<AssistSteps status={r.status}/>}
+          actions={<>
+            {next&&<Act variant="contained" color={next[0]==='RESOLVED'?'success':'primary'} onClick={()=>transitionAssistance(r,next[0])}>{next[1]}</Act>}
+            {!['RESOLVED','CLOSED','CANCELLED'].includes(r.status)&&next?.[0]!=='RESOLVED'&&<Act color="success" onClick={()=>transitionAssistance(r,'RESOLVED')}>Resolve</Act>}
+            <Act color="warning" icon={PaidIcon} onClick={()=>{setActiveAssistance(r);setCostOpen(true)}}>Cost request</Act>
+            <Act onClick={()=>openTruck(r.vehicleId)}>Open truck</Act>
+            {r.driverPhone&&<Act href={tel(r.driverPhone)} icon={PhoneIcon}>Call</Act>}
+          </>}/>;
+      })}</Stack>}
     </>}
 
     {view==='inspections'&&<>
-      <Grid container spacing={2} sx={{mb:2.5}}>
-        <Grid item xs={6} md={3}><StatCard label="Follow-up" value={inspectionStats.followUp} icon={HourglassTopIcon} color="warning" onClick={()=>{setListFocus((f)=>f==='followUp'?'':'followUp');setListFilter('')}}/></Grid>
-        <Grid item xs={6} md={3}><StatCard label="Held" value={inspectionStats.held} icon={WarningAmberIcon} color="error" onClick={()=>{setListFocus((f)=>f==='held'?'':'held');setListFilter('')}}/></Grid>
-        <Grid item xs={6} md={3}><StatCard label="Clear" value={inspectionStats.clear} icon={CheckCircleIcon} color="success" onClick={()=>{setListFocus('');setListFilter('CLEAR')}}/></Grid>
-        <Grid item xs={6} md={3}><StatCard label="All" value={inspectionStats.total} icon={FactCheckIcon} color="primary" onClick={()=>{setListFocus('');setListFilter('')}}/></Grid>
+      <Grid container spacing={1.25} sx={{mb:1.75}}>
+        <Grid item xs={6} md={3}><Tile label="Follow-up" value={inspectionStats.followUp} icon={HourglassTopIcon} color="warning" onClick={()=>{setListFocus((f)=>f==='followUp'?'':'followUp');setListFilter('')}}/></Grid>
+        <Grid item xs={6} md={3}><Tile label="Held" value={inspectionStats.held} icon={WarningAmberIcon} color="error" onClick={()=>{setListFocus((f)=>f==='held'?'':'held');setListFilter('')}}/></Grid>
+        <Grid item xs={6} md={3}><Tile label="Clear" value={inspectionStats.clear} icon={CheckCircleIcon} color="success" onClick={()=>{setListFocus('');setListFilter('CLEAR')}}/></Grid>
+        <Grid item xs={6} md={3}><Tile label="All" value={inspectionStats.total} icon={FactCheckIcon} color="primary" onClick={()=>{setListFocus('');setListFilter('')}}/></Grid>
       </Grid>
-      <ListToolbar search={listSearch} onSearch={setListSearch} placeholder="Search truck, checkpoint, officer…" count={inspectionVisible.length}><TextField select size="small" label="Outcome" value={listFilter} onChange={(e)=>{setListFilter(e.target.value);setListFocus('')}} sx={{minWidth:170}}><MenuItem value="">All</MenuItem>{OUTCOMES.map((x)=><MenuItem key={x} value={x}>{pretty(x)}</MenuItem>)}</TextField></ListToolbar>
-      {!inspectionVisible.length&&!loading?<EmptyState title="No inspections"/>:<Stack spacing={1}>{inspectionVisible.map(r=><Card key={r.id} sx={softCard}><CardContent sx={{p:2.25}}><Stack direction="row" justifyContent="space-between" gap={1} alignItems="flex-start"><Box sx={{minWidth:0,flex:1}}><Typography fontWeight={900} sx={wrapTitle()}>{r.registrationNumber||'Truck'} · {r.checkpoint||'Roadside'}</Typography><Typography variant="body2" color="text.secondary">{dt(r.createdAt)} · {r.officerName||'Road Patrol'}</Typography></Box><Stack direction="row" spacing={0.5} flexShrink={0} flexWrap="wrap" useFlexGap><Chip size="small" color={statusColor(r.outcome)} label={pretty(r.outcome)}/>{r.recommendation&&<Chip size="small" color={r.recommendation==='STOP_ESCALATE'?'error':r.recommendation==='CONTINUE_WITH_ATTENTION'?'warning':'success'} label={pretty(r.recommendation)}/>}</Stack></Stack><Typography variant="body2" mt={1} sx={wrapTitle()}>{r.observedViolation||r.observations||'—'}</Typography>{r.followUpRequired&&<Alert severity={r.followUpStatus==='VERIFIED_FIXED'?'success':'warning'} sx={{mt:1}}>Follow-up {pretty(r.followUpStatus||'OPEN')} · due {d(r.followUpDueAt)}</Alert>}{r.followUpRequired&&!['VERIFIED_FIXED'].includes(r.followUpStatus||'')&&<Stack direction="row" spacing={1} mt={1} flexWrap="wrap" useFlexGap><Button size="small" color="success" onClick={()=>followUp(r,'VERIFIED_FIXED')}>Verified fixed</Button><Button size="small" color="warning" onClick={()=>followUp(r,'STILL_OPEN')}>Still open</Button><Button size="small" color="error" onClick={()=>followUp(r,'ESCALATED')}>Escalate</Button></Stack>}</CardContent></Card>)}</Stack>}
+      <Toolbar search={listSearch} onSearch={setListSearch} placeholder="Search truck, checkpoint, officer…" count={inspectionVisible.length} noun="inspection" nouns="inspections"
+        options={[['','All'],...OUTCOMES.map((x)=>[x,pretty(x),hexOf(x)])]} value={listFilter} onPick={(v)=>{setListFilter(v);setListFocus('')}}/>
+      {!inspectionVisible.length?<EmptyState title="No inspections" subtitle="Inspect a truck from My Patrol or Search Fleet; it shows here with any follow-up."/>:<Stack spacing={1}>{inspectionVisible.map(r=>{
+        const open=r.followUpRequired&&r.followUpStatus!=='VERIFIED_FIXED';
+        const recHex=r.recommendation==='STOP_ESCALATE'?'#dc2626':r.recommendation==='CONTINUE_WITH_ATTENTION'?'#f59e0b':'#16a34a';
+        return <RowCard key={r.id} accent={hexOf(r.outcome)}
+          lead={<Box sx={{width:52,height:40,borderRadius:'12px',display:'grid',placeItems:'center',bgcolor:alpha(hexOf(r.outcome),0.08)}}><Box component="img" src={TRACTOR_PICTURE} alt="" aria-hidden sx={{width:'86%',height:'76%',objectFit:'contain'}}/></Box>}
+          title={<>{r.registrationNumber||'Truck'} <Box component="span" sx={{color:'text.secondary',fontWeight:700}}>· {r.checkpoint||'Roadside'}</Box></>}
+          pills={<><SoftPill label={pretty(r.outcome)} color={hexOf(r.outcome)}/>{r.recommendation&&<SoftPill label={pretty(r.recommendation)} color={recHex}/>}</>}
+          sub={`${dt(r.createdAt)} · ${r.officerName||'Road Patrol'}`}
+          body={r.observedViolation||r.observations}
+          footer={r.followUpRequired&&<Stack direction="row" spacing={0.75} alignItems="center" sx={{px:1,py:.6,borderRadius:'10px',bgcolor:alpha(open?'#f59e0b':'#16a34a',0.08)}}>{open?<HourglassTopIcon sx={{fontSize:16,color:'#d97706'}}/>:<CheckCircleIcon sx={{fontSize:16,color:'#16a34a'}}/>}<Typography sx={{fontSize:12.5,fontWeight:750,color:open?'#b45309':'#15803d'}}>Follow-up {pretty(r.followUpStatus||'OPEN').toLowerCase()} · due {d(r.followUpDueAt)}</Typography></Stack>}
+          actions={open&&<>
+            <Act variant="contained" color="success" onClick={()=>followUp(r,'VERIFIED_FIXED')}>Verified fixed</Act>
+            <Act color="warning" onClick={()=>followUp(r,'STILL_OPEN')}>Still open</Act>
+            <Act color="error" onClick={()=>followUp(r,'ESCALATED')}>Escalate</Act>
+          </>}/>;
+      })}</Stack>}
     </>}
 
     {view==='map'&&<>
-      <Grid container spacing={2} sx={{mb:2.5}}>
-        <Grid item xs={6} md={3}><StatCard label="Tracked" value={mapStats.located} icon={LocationOnIcon} color="primary" onClick={()=>{setListFocus((f)=>f==='located'?'':'located');setListFilter('')}}/></Grid>
-        <Grid item xs={6} md={3}><StatCard label="On road" value={mapStats.onTrip} icon={RouteIcon} color="success" onClick={()=>{setListFocus((f)=>f==='onTrip'?'':'onTrip');setListFilter('')}}/></Grid>
-        <Grid item xs={6} md={3}><StatCard label="Within 50 km" value={mapStats.near} icon={ShieldMoonIcon} color="info" onClick={()=>setListFocus('')}/></Grid>
-        <Grid item xs={6} md={3}><StatCard label="All" value={mapStats.total} icon={LocalShippingIcon} color="primary" onClick={()=>{setListFocus('');setListFilter('')}}/></Grid>
+      <Grid container spacing={1.25} sx={{mb:1.75}}>
+        <Grid item xs={6} md={3}><Tile label="Tracked" value={mapStats.located} icon={LocationOnIcon} color="primary" onClick={()=>{setListFocus((f)=>f==='located'?'':'located');setListFilter('')}}/></Grid>
+        <Grid item xs={6} md={3}><Tile label="On road" value={mapStats.onTrip} icon={RouteIcon} color="success" onClick={()=>{setListFocus((f)=>f==='onTrip'?'':'onTrip');setListFilter('')}}/></Grid>
+        <Grid item xs={6} md={3}><Tile label="Within 50 km" value={mapStats.near} icon={ShieldMoonIcon} color="info" onClick={()=>setListFocus('')}/></Grid>
+        <Grid item xs={6} md={3}><Tile label="All" value={mapStats.total} icon={LocalShippingIcon} color="primary" onClick={()=>{setListFocus('');setListFilter('')}}/></Grid>
       </Grid>
-      {data?.note&&<Alert severity="info" sx={{mb:2}}>{data.note}{officerLocation?' Sorted nearest-first.':' Enable location to sort by distance.'}</Alert>}
-      <ListToolbar search={listSearch} onSearch={setListSearch} placeholder="Search truck, driver, trip…" count={mapVisible.length}><TextField select size="small" label="State" value={listFilter} onChange={(e)=>{setListFilter(e.target.value);setListFocus('')}} sx={{minWidth:170}}><MenuItem value="">All</MenuItem>{['ON_TRIP','IDLE','UNDER_MAINTENANCE','ASSIGNED','AVAILABLE'].map((x)=><MenuItem key={x} value={x}>{pretty(x)}</MenuItem>)}</TextField></ListToolbar>
-      {!mapVisible.length&&!loading?<EmptyState title="No location data"/>:<Grid container spacing={1.3}>{mapVisible.map(r=><Grid item xs={12} md={6} lg={4} key={r.id}><Card sx={softCard}><CardContent sx={{p:2.25}}><Stack direction="row" justifyContent="space-between" alignItems="flex-start" gap={1}><Typography fontWeight={950} sx={wrapTitle()}>{r.registrationNumber}</Typography><Chip size="small" color={statusColor(r.operationalState)} label={pretty(r.operationalState)} sx={{flexShrink:0}}/></Stack><Typography variant="body2" color="text.secondary" sx={{mt:0.35,...wrapTitle()}}>{r.driver?.name||'No driver'} · {r.trip?.number||'No trip'}{kmBetween(officerLocation,r.lastLocation)!=null?` · ${num(kmBetween(officerLocation,r.lastLocation))} km`:''}</Typography><Stack direction="row" spacing={1} alignItems="flex-start" mt={1}><LocationOnIcon color={r.lastLocation?'primary':'disabled'} sx={{mt:0.2}}/><Box sx={{minWidth:0}}><Typography fontWeight={800} sx={{whiteSpace:'nowrap',fontVariantNumeric:'tabular-nums'}}>{r.lastLocation?`${num(r.lastLocation.lat)}, ${num(r.lastLocation.lng)}`:'No ping'}</Typography><Typography variant="caption" color="text.secondary" sx={{display:'block',mt:0.25}}>{r.lastLocation?`${pretty(r.lastLocation.source)} · ${dt(r.lastLocation.at)}${r.lastLocation.speed!=null?` · ${num(r.lastLocation.speed)} km/h`:''}`:'—'}</Typography></Box></Stack><Stack direction="row" spacing={1} mt={1.2} flexWrap="wrap" useFlexGap><Button size="small" variant="outlined" onClick={()=>openTruck(r.id)}>Open truck</Button>{r.lastLocation&&<Button size="small" component="a" target="_blank" rel="noreferrer" href={`https://www.google.com/maps/search/?api=1&query=${r.lastLocation.lat},${r.lastLocation.lng}`}>Maps</Button>}</Stack></CardContent></Card></Grid>)}</Grid>}
+      <Box sx={{display:'grid',gap:1.75,alignItems:'start',gridTemplateColumns:{xs:'minmax(0,1fr)',lg:'360px minmax(0,1fr)'}}}>
+        <Card sx={{...softCard,position:{lg:'sticky'},top:{lg:16}}}><CardContent sx={{p:2}}>
+          <Typography sx={{fontSize:15,fontWeight:850}}>Around you</Typography>
+          <Typography sx={{fontSize:12.5,color:'text.secondary',mb:1}}>Each dot is a truck at its last real ping; rings are 25, 50, 100 and 200 km.</Typography>
+          <PatrolRadar me={officerLocation} rows={mapVisible} onOpen={(id)=>openTruck(id)}/>
+          {data?.note&&<Typography sx={{fontSize:11.5,color:'text.secondary',mt:1}}>{data.note}</Typography>}
+        </CardContent></Card>
+        <Box sx={{minWidth:0}}>
+          <Toolbar search={listSearch} onSearch={setListSearch} placeholder="Search truck, driver, trip…" count={mapVisible.length} noun="truck" nouns="trucks" suffix={officerLocation?' · nearest first':' · turn on location to sort by distance'}
+            options={[['','All'],...['ON_TRIP','IDLE','UNDER_MAINTENANCE','ASSIGNED','AVAILABLE'].map((x)=>[x,pretty(x),STATE_HEX[x]])]} value={listFilter} onPick={(v)=>{setListFilter(v);setListFocus('')}}/>
+          {!mapVisible.length?<EmptyState title="No location data" subtitle="Trucks appear here once they send a location ping."/>:<Box sx={{display:'grid',gap:1.1,gridTemplateColumns:{xs:'minmax(0,1fr)',md:'repeat(2,minmax(0,1fr))'}}}>{mapVisible.map(r=>{
+            const km=kmBetween(officerLocation,r.lastLocation);
+            const hex=STATE_HEX[r.operationalState]||'#64748b';
+            return <ButtonBase key={r.id} onClick={()=>openTruck(r.id)} sx={{display:'flex',alignItems:'stretch',gap:1.25,width:'100%',textAlign:'left',p:1.25,borderRadius:'14px',border:'1px solid',borderColor:'divider',bgcolor:'background.paper',minWidth:0,'&:hover':{borderColor:alpha(hex,0.5),boxShadow:`0 12px 24px -20px ${hex}`}}}>
+              <Box sx={{width:64,flexShrink:0,borderRadius:'12px',display:'grid',placeItems:'center',textAlign:'center',color:km!=null?'#0891b2':'text.disabled',bgcolor:km!=null?alpha('#0891b2',0.08):alpha('#94a3b8',0.1)}}>
+                <Box><Typography sx={{fontSize:18,fontWeight:900,lineHeight:1,fontVariantNumeric:'tabular-nums'}}>{km!=null?(km<10?num(km):Math.round(km)):'—'}</Typography><Typography sx={{fontSize:10.5,fontWeight:800}}>km</Typography></Box>
+              </Box>
+              <Box sx={{flex:1,minWidth:0}}>
+                <Stack direction="row" spacing={0.75} alignItems="center" justifyContent="space-between"><Typography sx={{fontSize:14,fontWeight:900}} noWrap>{r.registrationNumber}</Typography><SoftPill label={pretty(r.operationalState||'UNKNOWN')} color={hex}/></Stack>
+                <Typography sx={{fontSize:12,color:'text.secondary'}} noWrap>{r.driver?.name||'No driver'} · {r.trip?.number||'No trip'}</Typography>
+                <Stack direction="row" spacing={0.5} alignItems="center" sx={{mt:.4,minWidth:0}}><LocationOnIcon sx={{fontSize:15,color:r.lastLocation?'#4f46e5':'text.disabled'}}/><Typography noWrap sx={{fontSize:12,fontWeight:700,fontVariantNumeric:'tabular-nums',minWidth:0}}>{r.lastLocation?`${num(r.lastLocation.lat)}, ${num(r.lastLocation.lng)} · ${pretty(r.lastLocation.source)} · ${dt(r.lastLocation.at)}${r.lastLocation.speed!=null?` · ${num(r.lastLocation.speed)} km/h`:''}`:'No ping yet'}</Typography></Stack>
+                {r.lastLocation&&<Box onClick={(e)=>e.stopPropagation()} sx={{mt:.5}}><Act href={`https://www.google.com/maps/search/?api=1&query=${r.lastLocation.lat},${r.lastLocation.lng}`} target icon={LocationOnIcon}>Open in Maps</Act></Box>}
+              </Box>
+            </ButtonBase>;
+          })}</Box>}
+        </Box>
+      </Box>
     </>}
 
     {view==='reports'&&<>
-      <Grid container spacing={2} sx={{mb:2.5}}>
-        <Grid item xs={12} md={4}><StatCard label="Report date" value={new Date(reportDate).toLocaleDateString(undefined,{day:'numeric',month:'short',year:'numeric'})} icon={SummarizeIcon} color="primary"/></Grid>
-      </Grid>
-      <Card sx={softCard}><CardContent sx={{p:2.25}}><Typography variant="subtitle1" fontWeight={900}>Export my inspections</Typography><Stack direction={{xs:'column',sm:'row'}} spacing={1.2} alignItems={{sm:'center'}} sx={{mt:1.5}}><TextField type="date" size="small" label="Date" InputLabelProps={{shrink:true}} value={reportDate} onChange={e=>setReportDate(e.target.value)}/><Button variant="contained" onClick={()=>exportPatrolReport('pdf')}>PDF</Button><Button variant="outlined" onClick={()=>exportPatrolReport('docx')}>Word</Button><Button variant="outlined" onClick={()=>exportPatrolReport('xlsx')}>Excel</Button></Stack></CardContent></Card>
+      <Card sx={softCard}><CardContent sx={{p:{xs:2,md:2.5}}}>
+        <Stack direction={{xs:'column',md:'row'}} spacing={2} alignItems={{md:'center'}} justifyContent="space-between">
+          <Stack direction="row" spacing={1.25} alignItems="center">
+            <Box sx={{width:44,height:44,borderRadius:'14px',display:'grid',placeItems:'center',color:'#4f46e5',bgcolor:alpha('#4f46e5',0.1)}}><SummarizeIcon/></Box>
+            <Box><Typography sx={{fontSize:16,fontWeight:900}}>Export my patrol day</Typography><Typography sx={{fontSize:12.5,color:'text.secondary'}}>Every inspection you recorded on the day, with findings and follow-ups.</Typography></Box>
+          </Stack>
+          <TextField type="date" size="small" label="Day" InputLabelProps={{shrink:true}} value={reportDate} onChange={e=>setReportDate(e.target.value)} InputProps={{sx:{borderRadius:'12px'}}} sx={{width:{xs:'100%',md:200}}}/>
+        </Stack>
+        <Box sx={{display:'grid',gap:1.25,mt:2,gridTemplateColumns:{xs:'1fr',sm:'repeat(3,minmax(0,1fr))'}}}>
+          {[['pdf','PDF','Ready to print or send',PictureAsPdfIcon,'#dc2626'],['docx','Word','To edit and add notes',DescriptionIcon,'#2563eb'],['xlsx','Excel','For sorting and totals',TableChartIcon,'#16a34a']].map(([fmt,label,hint,Icon,hex])=>(
+            <ButtonBase key={fmt} onClick={()=>exportPatrolReport(fmt)} sx={{justifyContent:'flex-start',gap:1.25,p:1.5,borderRadius:'16px',textAlign:'left',border:'1.5px solid',borderColor:alpha(hex,0.2),bgcolor:alpha(hex,0.05),transition:'.15s ease','&:hover':{transform:'translateY(-2px)',borderColor:alpha(hex,0.55),boxShadow:`0 14px 26px -20px ${hex}`}}}>
+              <Box sx={{width:42,height:42,borderRadius:'12px',display:'grid',placeItems:'center',color:hex,bgcolor:alpha(hex,0.12)}}><Icon/></Box>
+              <Box><Typography sx={{fontSize:14.5,fontWeight:850}}>{label}</Typography><Typography sx={{fontSize:12,color:'text.secondary'}}>{hint}</Typography></Box>
+            </ButtonBase>
+          ))}
+        </Box>
+        <Typography sx={{fontSize:12,color:'text.secondary',mt:1.5}}>Report for {new Date(reportDate).toLocaleDateString(undefined,{weekday:'long',day:'numeric',month:'long',year:'numeric'})}. It opens in a new tab.</Typography>
+      </CardContent></Card>
     </>}
 
     {view==='assignments'&&<>
-      <Grid container spacing={2} sx={{mb:2.5}}>
-        <Grid item xs={6} md={3}><StatCard label="Active" value={assignmentStats.active} icon={BadgeIcon} color="success" onClick={()=>{setListFocus((f)=>f==='active'?'':'active');setListFilter('')}}/></Grid>
-        <Grid item xs={6} md={3}><StatCard label="Inactive" value={assignmentStats.inactive} icon={HourglassTopIcon} color="default" onClick={()=>{setListFocus((f)=>f==='inactive'?'':'inactive');setListFilter('')}}/></Grid>
-        <Grid item xs={6} md={3}><StatCard label="Routes" value={assignmentStats.routes} icon={RouteIcon} color="primary" onClick={()=>{setListFocus('');setListFilter('ROUTE')}}/></Grid>
-        <Grid item xs={6} md={3}><StatCard label="All" value={assignmentStats.total} icon={BadgeIcon} color="info" onClick={()=>{setListFocus('');setListFilter('')}}/></Grid>
+      <Grid container spacing={1.25} sx={{mb:1.75}}>
+        <Grid item xs={6} md={3}><Tile label="Active" value={assignmentStats.active} icon={BadgeIcon} color="success" onClick={()=>{setListFocus((f)=>f==='active'?'':'active');setListFilter('')}}/></Grid>
+        <Grid item xs={6} md={3}><Tile label="Inactive" value={assignmentStats.inactive} icon={HourglassTopIcon} color="default" onClick={()=>{setListFocus((f)=>f==='inactive'?'':'inactive');setListFilter('')}}/></Grid>
+        <Grid item xs={6} md={3}><Tile label="Routes" value={assignmentStats.routes} icon={RouteIcon} color="primary" onClick={()=>{setListFocus('');setListFilter('ROUTE')}}/></Grid>
+        <Grid item xs={6} md={3}><Tile label="All" value={assignmentStats.total} icon={BadgeIcon} color="info" onClick={()=>{setListFocus('');setListFilter('')}}/></Grid>
       </Grid>
-      <Stack direction="row" justifyContent="space-between" alignItems="center" sx={{mb:1}}>{patrolAdmin&&<Button variant="contained" onClick={()=>setAssignmentOpen(true)}>Assign coverage</Button>}</Stack>
-      <ListToolbar search={listSearch} onSearch={setListSearch} placeholder="Search officer, corridor, region…" count={assignmentVisible.length}><TextField select size="small" label="Type" value={listFilter} onChange={(e)=>{setListFilter(e.target.value);setListFocus('')}} sx={{minWidth:170}}><MenuItem value="">All</MenuItem>{['ROUTE','CORRIDOR','ZONE','REGION'].map((x)=><MenuItem key={x} value={x}>{pretty(x)}</MenuItem>)}</TextField></ListToolbar>
-      {!assignmentVisible.length&&!loading?<EmptyState title="No patrol coverage"/>:<Grid container spacing={1.3}>{assignmentVisible.map(r=><Grid item xs={12} md={6} key={r.id}><Card sx={softCard}><CardContent sx={{p:2.25}}><Typography fontWeight={950} sx={wrapTitle()}>{r.title}</Typography>{r.officer&&<Typography variant="body2" color="text.secondary" sx={{mt:0.35}}>{r.officer.firstName} {r.officer.lastName} · {r.officer.jobTitle||'Road Patrol'}</Typography>}<Stack direction="row" spacing={0.6} mt={0.75} flexWrap="wrap" useFlexGap><Chip size="small" color="primary" label={pretty(r.coverageType)}/><Chip size="small" color={r.isActive?'success':'default'} label={r.isActive?'Active':'Inactive'}/></Stack><Grid container spacing={1} mt={1}><Grid item xs={6}><Info label="Start" value={r.corridorStart}/></Grid><Grid item xs={6}><Info label="End" value={r.corridorEnd}/></Grid><Grid item xs={6}><Info label="Shift" value={r.shiftStart&&r.shiftEnd?`${r.shiftStart}–${r.shiftEnd}`:'—'}/></Grid><Grid item xs={6}><Info label="Region" value={r.region}/></Grid></Grid>{r.notes&&<Typography variant="body2" color="text.secondary" mt={1} sx={wrapTitle()}>{r.notes}</Typography>}{patrolAdmin&&<Button size="small" color={r.isActive?'warning':'success'} sx={{mt:1.2}} onClick={async()=>{await api.patch(`/fleet/roadpatrol/assignments/${r.id}`,{isActive:!r.isActive},{_silent:true});await load()}}>{r.isActive?'Deactivate':'Activate'}</Button>}</CardContent></Card></Grid>)}</Grid>}
+      <Toolbar search={listSearch} onSearch={setListSearch} placeholder="Search officer, corridor, region…" count={assignmentVisible.length} noun="coverage" nouns="coverages"
+        options={[['','All'],['ROUTE','Route','#4f46e5'],['CORRIDOR','Corridor','#0891b2'],['ZONE','Zone','#7c3aed'],['REGION','Region','#d97706']]} value={listFilter} onPick={(v)=>{setListFilter(v);setListFocus('')}}
+        action={patrolAdmin&&<Button variant="contained" disableElevation startIcon={<BadgeIcon/>} onClick={()=>setAssignmentOpen(true)} sx={{borderRadius:'12px',textTransform:'none',fontWeight:800,height:38,flexShrink:0}}>Assign coverage</Button>}/>
+      {!assignmentVisible.length?<EmptyState title="No patrol coverage" subtitle={patrolAdmin?'Assign an officer to a route, corridor or region.':'No coverage has been assigned yet.'}/>:<Box sx={{display:'grid',gap:1.25,gridTemplateColumns:{xs:'minmax(0,1fr)',md:'repeat(2,minmax(0,1fr))',xl:'repeat(3,minmax(0,1fr))'}}}>{assignmentVisible.map(r=>{
+        const name=r.officer?`${r.officer.firstName} ${r.officer.lastName}`:'Unassigned';
+        const initials=name.split(/\s+/).slice(0,2).map((w)=>w[0]).join('').toUpperCase();
+        return <Box key={r.id} sx={{p:1.5,borderRadius:'16px',border:'1px solid',borderColor:r.isActive?alpha('#16a34a',0.35):'divider',bgcolor:'background.paper',opacity:r.isActive?1:0.75,minWidth:0}}>
+          <Stack direction="row" spacing={1.25} alignItems="center">
+            <Box sx={{width:40,height:40,borderRadius:'50%',display:'grid',placeItems:'center',flexShrink:0,fontSize:13,fontWeight:850,color:'#4f46e5',bgcolor:alpha('#4f46e5',0.1)}}>{initials}</Box>
+            <Box sx={{flex:1,minWidth:0}}>
+              <Typography sx={{fontSize:14,fontWeight:900}} noWrap title={r.title}>{r.title}</Typography>
+              <Typography sx={{fontSize:12,color:'text.secondary'}} noWrap>{name}{r.officer?.jobTitle?` · ${r.officer.jobTitle}`:''}</Typography>
+            </Box>
+            <SoftPill label={r.isActive?'Active':'Inactive'} color={r.isActive?'#16a34a':'#64748b'}/>
+          </Stack>
+          <Stack direction="row" spacing={0.75} alignItems="center" sx={{mt:1.25,p:1,borderRadius:'12px',bgcolor:alpha('#4f46e5',0.04),minWidth:0}}>
+            <SoftPill label={pretty(r.coverageType)} color="#4f46e5"/>
+            <Typography noWrap sx={{fontSize:13,fontWeight:750,minWidth:0}}>{[r.corridorStart,r.corridorEnd].filter(Boolean).join(' → ')||r.region||'Coverage set'}</Typography>
+          </Stack>
+          <Stack direction="row" spacing={2} sx={{mt:1}}>
+            <Typography sx={{fontSize:12,color:'text.secondary'}}>Shift <b>{r.shiftStart&&r.shiftEnd?`${r.shiftStart}–${r.shiftEnd}`:'not fixed'}</b></Typography>
+            {r.region&&<Typography sx={{fontSize:12,color:'text.secondary'}} noWrap>Region <b>{r.region}</b></Typography>}
+          </Stack>
+          {r.notes&&<Typography sx={{fontSize:12.5,color:'text.secondary',mt:.75}}>{r.notes}</Typography>}
+          {patrolAdmin&&<Box sx={{mt:1}}><Act color={r.isActive?'warning':'success'} onClick={async()=>{await api.patch(`/fleet/roadpatrol/assignments/${r.id}`,{isActive:!r.isActive},{_silent:true});await load()}}>{r.isActive?'Deactivate':'Activate'}</Act></Box>}
+        </Box>;
+      })}</Box>}
+    </>}
     </>}
 
     <Dialog open={detailOpen} onClose={()=>setDetailOpen(false)} maxWidth="lg" fullWidth fullScreen={false}><DialogTitle>{detail?.vehicle?.registrationNumber||'Road Patrol Truck Card'}</DialogTitle><DialogContent dividers>{detail&&<Stack spacing={2}>
       <Stack direction={{xs:'column',md:'row'}} justifyContent="space-between" gap={1}><Box><Typography variant="h5" fontWeight={950}>{detail.vehicle.registrationNumber} <Chip size="small" label={pretty(detail.vehicle.status)}/></Typography><Typography color="text.secondary">{[detail.vehicle.make,detail.vehicle.model].filter(Boolean).join(' ')} · Trailer {detail.trailer?.registrationNumber||'—'} · {num(detail.vehicle.currentOdometer)} km</Typography></Box><Stack direction="row" spacing={1} flexWrap="wrap"><Button variant="contained" startIcon={<FactCheckIcon/>} onClick={()=>openInspect(detail)}>Inspect Truck</Button><Button color="warning" variant="outlined" startIcon={<ReportProblemIcon/>} onClick={()=>openAssist(detail)}>Assist Driver</Button></Stack></Stack>
       <Grid container spacing={1.2}><Grid item xs={12} md={4}><Card variant="outlined"><CardContent><Typography fontWeight={900}>Driver</Typography><Info label="Name" value={detail.driver?.name}/><Info label="Phone" value={detail.driver?.phone}/><Info label="Licence" value={detail.driver?.licenceNumber?`${detail.driver.licenceNumber} · ${detail.driver.licenceClass||''}`:'—'}/><Info label="Licence expiry" value={d(detail.driver?.licenceExpiry)}/>{detail.driver?.passportRequired&&<><Info label="Passport" value={detail.driver?.passportNumber}/><Info label="Passport expiry" value={d(detail.driver?.passportExpiry)}/></>}<Stack direction="row" spacing={1} mt={1}>{detail.driver?.phone&&<Button size="small" component="a" href={tel(detail.driver.phone)} startIcon={<PhoneIcon/>}>Call Driver</Button>}</Stack></CardContent></Card></Grid><Grid item xs={12} md={4}><Card variant="outlined"><CardContent><Typography fontWeight={900}>Transport Coordinator</Typography><Info label="Name" value={detail.coordinator?.name}/><Info label="Phone" value={detail.coordinator?.phone}/><Info label="Trip" value={detail.trip?.number}/><Info label="Route" value={detail.trip?`${detail.trip.origin||'—'} → ${detail.trip.destination||'—'}`:'No active trip'}/>{detail.coordinator?.phone&&<Button size="small" component="a" href={tel(detail.coordinator.phone)} startIcon={<PhoneIcon/>} sx={{mt:1}}>Call TC</Button>}</CardContent></Card></Grid><Grid item xs={12} md={4}><Card variant="outlined"><CardContent><Typography fontWeight={900}>Current Journey</Typography><Info label="Status" value={pretty(detail.trip?.status)}/><Info label="Client" value={detail.trip?.client?.name}/><Info label="Cargo" value={detail.trip?.cargoDescription}/><Info label="Loaded tonnes" value={detail.trip?.loadedTonnes!=null?`${num(detail.trip.loadedTonnes)} t`:null}/><Info label="Expected arrival" value={dt(detail.trip?.expectedArrival)}/><Info label="Last location" value={detail.lastLocation?`${num(detail.lastLocation.lat)}, ${num(detail.lastLocation.lng)} · ${dt(detail.lastLocation.at)}`:'No recent location'}/></CardContent></Card></Grid></Grid>
       <Card variant="outlined"><CardContent><Stack direction="row" justifyContent="space-between"><Box><Typography fontWeight={950}>Operational Readiness</Typography><Typography variant="body2" color="text.secondary">Road Patrol awareness only — source departments own their holds and master data.</Typography></Box><Chip color={detail.readiness?.eligible?'success':'error'} label={`${detail.readiness?.score??'—'}/100 · ${pretty(detail.readiness?.status||'UNKNOWN')}`}/></Stack>{detail.readiness?.blockers?.map((b,i)=><Alert key={i} severity="error" sx={{mt:1}}><b>{b.owner||b.source||'Owner'}:</b> {b.reason}</Alert>)}{detail.readiness?.warnings?.map((b,i)=><Alert key={i} severity="warning" sx={{mt:1}}>{b.reason||b.message||String(b)}</Alert>)}</CardContent></Card>
-      <Card variant="outlined"><CardContent><Stack direction="row" justifyContent="space-between"><Box><Typography fontWeight={950}>Trip Compliance</Typography><Typography variant="body2" color="text.secondary">Applicable to the current operation. Road Patrol may view evidence but cannot edit verified expiry dates.</Typography></Box><Chip color={detail.compliance?.eligible?'success':'error'} label={detail.compliance?.eligible?'Ready':'Hold / attention'}/></Stack>{detail.compliance?.blockers?.map((b,i)=><Alert key={i} severity="error" sx={{mt:1}}>{b.message}</Alert>)}<Grid container spacing={1} mt={.5}>{detail.documents?.slice(0,12).map(doc=><Grid item xs={12} sm={6} md={4} key={doc.id}><Box sx={{p:1,border:'1px solid',borderColor:'divider',borderRadius:2}}><Stack direction="row" justifyContent="space-between"><Typography fontWeight={800}>{doc.label}</Typography><Chip size="small" color={statusColor(doc.status)} label={pretty(doc.status)}/></Stack><Typography variant="caption" color="text.secondary">Expires {d(doc.expiryDate)}{doc.daysLeft!=null?` · ${doc.daysLeft}d`:''}</Typography>{doc.fileUrl&&<Button size="small" component="a" href={doc.fileUrl} target="_blank">View document</Button>}</Box></Grid>)}</Grid></CardContent></Card>
+      <Card variant="outlined"><CardContent><Stack direction="row" justifyContent="space-between"><Box><Typography fontWeight={950}>Trip Compliance</Typography><Typography variant="body2" color="text.secondary">Applicable to the current operation. Road Patrol may view evidence but cannot edit verified expiry dates.</Typography></Box><Chip color={detail.compliance?.eligible?'success':'error'} label={detail.compliance?.eligible?'Ready':'Hold / attention'}/></Stack>{detail.compliance?.blockers?.map((b,i)=><Alert key={i} severity="error" sx={{mt:1}}>{b.message}</Alert>)}<Grid container spacing={1} mt={.5}>{detail.documents?.slice(0,12).map(doc=><Grid item xs={12} sm={6} md={4} key={doc.id}><Box sx={{p:1,border:'1px solid',borderColor:'divider',borderRadius:'10px'}}><Stack direction="row" justifyContent="space-between"><Typography fontWeight={800}>{doc.label}</Typography><Chip size="small" color={statusColor(doc.status)} label={pretty(doc.status)}/></Stack><Typography variant="caption" color="text.secondary">Expires {d(doc.expiryDate)}{doc.daysLeft!=null?` · ${doc.daysLeft}d`:''}</Typography>{doc.fileUrl&&<Button size="small" component="a" href={doc.fileUrl} target="_blank">View document</Button>}</Box></Grid>)}</Grid></CardContent></Card>
       {!!detail.followUps?.length&&<Alert severity="warning"><b>Previous Road Patrol finding requires follow-up.</b> {detail.followUps[0].observedViolation||detail.followUps[0].observations||'Verify corrective action before clearing.'}</Alert>}
       <Card variant="outlined"><CardContent><Typography fontWeight={950}>Recent Road Patrol History</Typography>{!detail.recentInspections?.length?<Typography variant="body2" color="text.secondary">No previous roadside inspections.</Typography>:detail.recentInspections.map(x=><Box key={x.id} sx={{py:.8,borderBottom:'1px solid',borderColor:'divider'}}><Stack direction="row" justifyContent="space-between"><Typography fontWeight={800}>{x.checkpoint||'Roadside'} · {pretty(x.outcome)}</Typography><Typography variant="caption" color="text.secondary">{dt(x.createdAt)}</Typography></Stack><Typography variant="body2" color="text.secondary">{x.observedViolation||x.observations||'No observation'}</Typography></Box>)}</CardContent></Card>
     </Stack>}</DialogContent><DialogActions><Button onClick={()=>setDetailOpen(false)}>Close</Button></DialogActions></Dialog>
@@ -303,7 +588,7 @@ export default function RoadPatrol({ view='dashboard' }) {
       <DialogContent dividers>
         <Stack spacing={2}>
           <Alert severity="info">Inspect what is actually on the road. FleetOps calculates the outcome and routes findings automatically — the officer does not manually choose CLEAR, Workshop, SHEQ or Compliance.</Alert>
-          <Card variant="outlined" sx={{borderRadius:2.5}}><CardContent><Grid container spacing={1.5}>
+          <Card variant="outlined" sx={{borderRadius:'14px'}}><CardContent><Grid container spacing={1.5}>
             <Grid item xs={6} md={3}><Info label="Truck" value={detail?.vehicle?.registrationNumber}/></Grid>
             <Grid item xs={6} md={3}><Info label="Trailer" value={detail?.trailer?.registrationNumber||'No trailer'}/></Grid>
             <Grid item xs={6} md={3}><Info label="Driver" value={detail?.driver?.name}/></Grid>

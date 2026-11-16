@@ -10,6 +10,10 @@ import {
 import { getFleetStatus } from '../services/fleet/fleetStatus.service.js';
 import { logActivity } from '../utils/activity.js';
 import { canAccessCompany } from '../utils/companyScope.js';
+import {
+  CHECK_STATUSES, checksFromPostTrip, componentStates, hookedTrailerId, normaliseComponent, partsForItem,
+} from '../services/fleet/truckComponents.service.js';
+import { resolveChecklist } from '../services/fleet/checklistTemplate.service.js';
 
 async function employeeForUser(userId) {
   return prisma.employee.findFirst({ where: { userId, deletedAt: null, isActive: true }, select: { id: true, companyId: true } });
@@ -115,6 +119,141 @@ export const vehicle360 = asyncHandler(async (req, res) => {
   if (!data) throw ApiError.notFound('Truck not found');
   if (!(await canViewDriverDocuments(req.user, vehicle.companyId))) redactDriverDocuments(data);
   res.json({ success: true, data });
+});
+
+/*
+ * The parts of one truck — what you click on the 3D truck.
+ *
+ * Tractor parts belong to the truck; trailer parts belong to the trailer
+ * hooked now, so a trailer's defects follow it from truck to truck.
+ */
+const tractorOrTrailer = (vehicleId, trailerId) => ({
+  OR: [
+    { vehicleId, OR: [{ section: null }, { section: { not: 'Trailer' } }] },
+    trailerId ? { trailerId, section: 'Trailer' } : { vehicleId, section: 'Trailer' },
+  ],
+});
+
+// GET /fleet/vehicles/:id/components
+export const vehicleComponents = asyncHandler(async (req, res) => {
+  const vehicle = await vehicleAccess(req, req.params.id);
+  const trailerId = await hookedTrailerId(vehicle.id);
+  const scope = { companyId: vehicle.companyId, ...tractorOrTrailer(vehicle.id, trailerId) };
+  // Until the component tables exist (migration not applied), say so instead of failing.
+  const [links, manualChecks, postTrips, checklist, twin] = await Promise.all([
+    prisma.vehicleComponentReport.findMany({ where: scope, orderBy: { createdAt: 'desc' }, take: 500 }).catch(() => null),
+    prisma.vehicleComponentCheck.findMany({ where: scope, orderBy: { inspectedAt: 'desc' }, take: 300 }).catch(() => null),
+    // The driver's post-trip checklists: their answers are inspections of parts too.
+    prisma.postTripInspection.findMany({
+      where: { companyId: vehicle.companyId, vehicleId: vehicle.id, status: 'SUBMITTED' },
+      orderBy: { submittedAt: 'desc' }, take: 15, include: { items: true },
+    }).catch(() => []),
+    resolveChecklist(vehicle.companyId, 'POST_TRIP').catch(() => null),
+    prisma.vehicleTwinModel.findUnique({ where: { vehicleId: vehicle.id } }).catch(() => null),
+  ]);
+  const modelKey = twin?.modelKey || null;
+  if (!links || !manualChecks) {
+    return res.json({ success: true, data: { available: false, modelKey, trailerId, states: {}, reports: [], checks: [] } });
+  }
+  const mapping = new Map((checklist?.items || []).map((item) => [item.code, partsForItem(item)]));
+  const checks = [
+    ...manualChecks.map((c) => ({ ...c, source: 'MANUAL' })),
+    ...checksFromPostTrip(postTrips, mapping),
+  ];
+  const checklistJobIds = [...new Set(checks.map((c) => c.workshopJobId).filter(Boolean))];
+
+  const reportIds = links.map((l) => l.reportId);
+  const checklistJobs = checklistJobIds.length
+    ? await prisma.workshopJob.findMany({ where: { id: { in: checklistJobIds } }, select: { id: true, status: true } }).catch(() => [])
+    : [];
+  const jobStatusById = new Map(checklistJobs.map((j) => [j.id, j.status]));
+  const [reports, jobs] = reportIds.length ? await Promise.all([
+    prisma.serviceReport.findMany({
+      where: { id: { in: reportIds } },
+      select: {
+        id: true, reportNumber: true, status: true, severity: true, description: true, categoryLabel: true,
+        createdAt: true, resolvedAt: true, closedAt: true, _count: { select: { attachments: true } },
+      },
+    }),
+    prisma.workshopJob.findMany({
+      where: { sourceReportId: { in: reportIds } }, orderBy: { createdAt: 'desc' },
+      select: { id: true, jobNumber: true, status: true, sourceReportId: true, createdAt: true, releasedAt: true, totalCost: true, diagnosis: true },
+    }).catch(() => []),
+  ]) : [[], []];
+  const reportById = new Map(reports.map((r) => [r.id, r]));
+  const states = componentStates({ links, reports: reportById, jobs, checks, jobStatusById });
+
+  res.json({
+    success: true,
+    data: {
+      available: true,
+      modelKey,
+      trailerId,
+      states,
+      reports: links.filter((l) => reportById.has(l.reportId)).map((l) => {
+        const r = reportById.get(l.reportId);
+        return {
+          id: r.id, reportNumber: r.reportNumber, status: r.status, severity: r.severity, description: r.description,
+          category: r.categoryLabel, createdAt: r.createdAt, resolvedAt: r.resolvedAt || r.closedAt || null,
+          photos: r._count?.attachments || 0, componentCode: l.componentCode,
+          jobs: jobs.filter((j) => j.sourceReportId === r.id).map((j) => ({
+            id: j.id, jobNumber: j.jobNumber, status: j.status, createdAt: j.createdAt,
+            completedAt: j.releasedAt || null, totalCost: j.totalCost, diagnosis: j.diagnosis,
+          })),
+        };
+      }),
+      checks: checks
+        .sort((a, b) => new Date(b.inspectedAt) - new Date(a.inspectedAt))
+        .map((c) => ({
+          id: c.id, componentCode: c.componentCode, status: c.status, notes: c.notes, by: c.inspectedByName, at: c.inspectedAt,
+          source: c.source, tripId: c.tripId || null, workshopJobId: c.workshopJobId || null,
+          workshopJobStatus: c.workshopJobId ? jobStatusById.get(c.workshopJobId) || null : null,
+        })),
+    },
+  });
+});
+
+// POST /fleet/vehicles/:id/components/:code/checks  { status, notes, name, section }
+export const recordComponentCheck = asyncHandler(async (req, res) => {
+  const vehicle = await vehicleAccess(req, req.params.id, { write: true });
+  const part = normaliseComponent({ code: req.params.code, name: req.body?.name, section: req.body?.section });
+  if (!part) throw ApiError.badRequest('Unknown truck component');
+  const status = String(req.body?.status || '').toUpperCase();
+  if (!CHECK_STATUSES.includes(status)) throw ApiError.badRequest('Status must be GOOD, WARNING or CRITICAL');
+  const notes = req.body?.notes ? String(req.body.notes).trim().slice(0, 1000) : null;
+  if (status !== 'GOOD' && !notes) throw ApiError.badRequest('Say what is wrong with it');
+  const trailerId = part.section === 'Trailer' ? await hookedTrailerId(vehicle.id) : null;
+  const inspectedByName = [req.user.firstName, req.user.lastName].filter(Boolean).join(' ') || null;
+  const check = await prisma.vehicleComponentCheck.create({
+    data: {
+      companyId: vehicle.companyId, vehicleId: vehicle.id, trailerId, componentCode: part.code, componentName: part.name,
+      section: part.section, status, notes, inspectedById: req.user.id, inspectedByName,
+    },
+  }).catch((err) => {
+    if (/does not exist|P2021/.test(String(err?.code || err?.message))) throw ApiError.badRequest('Component inspections are not set up on this server yet');
+    throw err;
+  });
+  await logActivity({ userId: req.user.id, action: 'CREATE', entity: 'VehicleComponentCheck', entityId: check.id, metadata: { vehicleId: vehicle.id, component: part.code, status }, ipAddress: req.ip }).catch(() => {});
+  res.status(201).json({ success: true, data: check });
+});
+
+// PUT /fleet/vehicles/:id/twin-model  { modelKey }  — null goes back to the default model.
+export const setTwinModel = asyncHandler(async (req, res) => {
+  const vehicle = await vehicleAccess(req, req.params.id, { write: true });
+  const raw = req.body?.modelKey;
+  if (raw == null || raw === '') {
+    await prisma.vehicleTwinModel.deleteMany({ where: { vehicleId: vehicle.id } });
+    return res.json({ success: true, data: { modelKey: null } });
+  }
+  const modelKey = String(raw).trim().toLowerCase();
+  if (!/^[a-z0-9][a-z0-9-]{1,48}$/.test(modelKey)) throw ApiError.badRequest('Unknown 3D model');
+  const row = await prisma.vehicleTwinModel.upsert({
+    where: { vehicleId: vehicle.id },
+    update: { modelKey, updatedById: req.user.id },
+    create: { vehicleId: vehicle.id, companyId: vehicle.companyId, modelKey, updatedById: req.user.id },
+  });
+  await logActivity({ userId: req.user.id, action: 'UPDATE', entity: 'VehicleTwinModel', entityId: vehicle.id, metadata: { modelKey }, ipAddress: req.ip }).catch(() => {});
+  res.json({ success: true, data: { modelKey: row.modelKey } });
 });
 
 export const driver360 = asyncHandler(async (req, res) => {

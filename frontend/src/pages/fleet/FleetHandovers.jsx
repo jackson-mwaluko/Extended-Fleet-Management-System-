@@ -19,22 +19,43 @@ import GroupsIcon from '@mui/icons-material/GroupsOutlined';
 import MailOutlineIcon from '@mui/icons-material/MailOutline';
 import WarningIcon from '@mui/icons-material/WarningAmberOutlined';
 import HistoryIcon from '@mui/icons-material/HistoryOutlined';
+import RefreshIcon from '@mui/icons-material/RefreshRounded';
 import { api } from '../../api/client.js';
 import { ResponsiveDialog } from '../../components/common/ui.jsx';
 import { useToast } from '../../context/ToastContext.jsx';
 import { useAuth } from '../../context/AuthContext.jsx';
 import { pretty } from './_shared.js';
 import { pageSx } from './_ui.jsx';
-import { Deck, Hero, Stat, StatusPill } from '../../components/dashboard/commandUi.jsx';
+import { Deck, StatusPill } from '../../components/dashboard/commandUi.jsx';
+import { FigureTile, PageTitle, SoftPill } from '../../components/dashboard/FigureTile.jsx';
 
 const today = () => new Date().toISOString().slice(0, 10);
 const afterDays = (days) => new Date(Date.now() + days * 864e5).toISOString().slice(0, 10);
 const date = (value) => (value ? new Date(value).toLocaleDateString() : '—');
-const statusColor = (status) => (status === 'FULL' ? 'error' : status === 'NEAR_LIMIT' ? 'warning' : 'success');
-const barColor = (pct) => (pct >= 100 ? 'error' : pct >= 85 ? 'warning' : 'primary');
+
+/** Capacity status → colour; a bar goes amber at 85% and red when full. */
+export const CAPACITY_COLOUR = { AVAILABLE: '#16a34a', NEAR_LIMIT: '#f59e0b', FULL: '#dc2626' };
+export const fillColour = (pct, base) => (pct >= 100 ? '#dc2626' : pct >= 85 ? '#f59e0b' : base);
+const HANDOVER_COLOUR = { ACTIVE: '#16a34a', PARTIALLY_ACCEPTED: '#f59e0b', INVITED: '#4f46e5', ACCEPTED: '#16a34a', DECLINED: '#dc2626', PENDING: '#f59e0b' };
+const initials = (name) => String(name || '?').replace(/\(.*?\)/g, '').trim().split(/[\s-]+/).filter(Boolean).slice(0, 2).map((w) => w[0]).join('').toUpperCase();
+
+/** One limit, small enough for a one-line row: "Permanent 295/500" over a thin bar. */
+function Gauge({ label, used, max, pct, colour, width }) {
+  return (
+    <Tooltip title={`${label}: ${used} of ${max} · ${Math.max(0, max - used)} left`}>
+      <Box sx={{ width, flexShrink: 0, display: { xs: 'none', sm: 'block' } }}>
+        <Stack direction="row" justifyContent="space-between" alignItems="baseline" spacing={0.5}>
+          <Typography sx={{ fontSize: 11, color: 'text.secondary', fontWeight: 650 }} noWrap>{label}</Typography>
+          <Typography sx={{ fontSize: 11.5, fontWeight: 850, fontVariantNumeric: 'tabular-nums' }} noWrap>{used}<Box component="span" sx={{ color: 'text.secondary', fontWeight: 600 }}>/{max}</Box></Typography>
+        </Stack>
+        <LinearProgress variant="determinate" value={Math.min(100, pct || 0)} sx={{ mt: 0.4, height: 5, borderRadius: 99, bgcolor: alpha(colour, 0.13), '& .MuiLinearProgress-bar': { bgcolor: fillColour(pct, colour), borderRadius: 99 } }} />
+      </Box>
+    </Tooltip>
+  );
+}
 
 const softCard = {
-  borderRadius: 4,
+  borderRadius: '22px',
   border: '1px solid',
   borderColor: (t) => alpha(t.palette.divider, 0.7),
   boxShadow: (t) => `0 12px 30px -18px ${alpha(t.palette.common.black, 0.35)}`,
@@ -42,8 +63,8 @@ const softCard = {
 };
 
 const itemSx = (expanded) => ({
-  p: 1.75,
-  borderRadius: 3,
+  px: 1.25, py: 0.9,
+  borderRadius: '14px',
   border: '1px solid',
   borderColor: (t) => (expanded ? alpha(t.palette.primary.main, 0.45) : alpha(t.palette.divider, 0.65)),
   bgcolor: (t) => (expanded ? alpha(t.palette.primary.main, 0.04) : alpha(t.palette.text.primary, 0.015)),
@@ -76,7 +97,7 @@ function SearchField({ value, onChange, placeholder }) {
       value={value}
       onChange={(e) => onChange(e.target.value)}
       placeholder={placeholder}
-      InputProps={{ startAdornment: <InputAdornment position="start"><SearchIcon fontSize="small" /></InputAdornment>, sx: { borderRadius: 2.5 } }}
+      InputProps={{ startAdornment: <InputAdornment position="start"><SearchIcon fontSize="small" /></InputAdornment>, sx: { borderRadius: '12px' } }}
     />
   );
 }
@@ -164,7 +185,7 @@ export default function FleetHandovers() {
       if (capacityFocus === 'near' && c.capacityStatus === 'AVAILABLE' && c.handoverCapacityStatus === 'AVAILABLE') return false;
       if (!q) return true;
       return `${c.name} ${c.employeeNo || ''}`.toLowerCase().includes(q);
-    });
+    }).sort((a, b) => Math.max(b.percentage, b.handoverPercentage) - Math.max(a.percentage, a.handoverPercentage));
   }, [capacity, capacityQuery, capacityFocus]);
 
   const filteredHandovers = useMemo(() => {
@@ -218,32 +239,26 @@ export default function FleetHandovers() {
   return (
     <Box sx={pageSx}>
       <Deck label="Handovers">
-      <Hero
-        compact
-        kicker="Fleet"
-        title="Handovers"
-        lede={quiet ? 'No handover is waiting, and no coordinator is near capacity.' : 'Permanent ownership stays in place. Temporary cover is tracked here.'}
-        status={<StatusPill label={quiet ? 'All clear' : 'Needs a look'} tone={quiet ? 'success' : 'warning'} pulse={!quiet} />}
-        refreshing={loading}
-        onRefresh={load}
-        refreshLabel="Refresh handovers"
-        actions={<Button size="small" variant="contained" disableElevation startIcon={<AddIcon />} disabled={!capacity.length} onClick={() => setOpen(true)} sx={{ borderRadius: 999, textTransform: 'none', fontWeight: 700, height: 32 }}>Create handover</Button>}
-      />
+      <PageTitle icon={SwapHorizIcon} title="TC Capacity & Handovers" lede={quiet ? 'No handover is waiting, and no coordinator is near capacity.' : 'Permanent ownership stays in place. Temporary cover is tracked here.'}>
+        {!loading && <StatusPill label={quiet ? 'All clear' : 'Needs a look'} tone={quiet ? 'success' : 'warning'} pulse={!quiet} />}
+        <Tooltip title="Refresh"><span><IconButton aria-label="Refresh handovers" onClick={load} disabled={loading} sx={{ border: '1px solid', borderColor: 'divider', borderRadius: '12px', width: 38, height: 38 }}><RefreshIcon sx={{ fontSize: 18 }} /></IconButton></span></Tooltip>
+        <Button variant="contained" disableElevation startIcon={<AddIcon />} disabled={!capacity.length} onClick={() => setOpen(true)} sx={{ borderRadius: '12px', textTransform: 'none', fontWeight: 800, height: 38 }}>Create handover</Button>
+      </PageTitle>
 
-      <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr 1fr', lg: 'repeat(4, minmax(0, 1fr))' }, gap: 1.5, mb: 1.5 }}>
-        <Stat icon={GroupsIcon} label="Coordinators" value={capacity.length} tone="info" selected={!capacityFocus} onClick={() => setCapacityFocus('')} />
-        <Stat icon={MailOutlineIcon} label="Pending" value={pendingMine.length} tone={pendingMine.length ? 'warning' : 'info'} selected={handoverFocus === 'pending'} onClick={() => setHandoverFocus((f) => (f === 'pending' ? '' : 'pending'))} />
-        <Stat icon={SwapHorizIcon} label="Active" value={activeCount} tone="info" selected={handoverFocus === 'active'} onClick={() => setHandoverFocus((f) => (f === 'active' ? '' : 'active'))} />
-        <Stat icon={WarningIcon} label="Near / full" value={nearFullCount} tone={nearFullCount ? 'warning' : 'info'} selected={capacityFocus === 'near'} onClick={() => setCapacityFocus((f) => (f === 'near' ? '' : 'near'))} />
+      <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr 1fr', lg: 'repeat(4, minmax(0, 1fr))' }, gap: 1.25, mb: 1.75 }}>
+        <FigureTile icon={GroupsIcon} color="#4f46e5" value={loading ? null : capacity.length} label="Coordinators" hint="Transport Coordinators in scope" active={!capacityFocus && !handoverFocus} onClick={() => { setCapacityFocus(''); setHandoverFocus(''); }} />
+        <FigureTile icon={MailOutlineIcon} color="#f59e0b" value={loading ? null : pendingMine.length} label="Waiting for you" hint="Handover invitations you have not answered" active={handoverFocus === 'pending'} onClick={() => setHandoverFocus((f) => (f === 'pending' ? '' : 'pending'))} />
+        <FigureTile icon={SwapHorizIcon} color="#0891b2" value={loading ? null : activeCount} label="Active cover" hint="Handovers in force now" active={handoverFocus === 'active'} onClick={() => setHandoverFocus((f) => (f === 'active' ? '' : 'active'))} />
+        <FigureTile icon={WarningIcon} color="#dc2626" value={loading ? null : nearFullCount} label="Near or at capacity" hint="Coordinators at 85% or more of a limit" active={capacityFocus === 'near'} onClick={() => setCapacityFocus((f) => (f === 'near' ? '' : 'near'))} />
       </Box>
 
       {pendingMine.length > 0 && (
         <Card sx={{ ...softCard, mb: 2.5, borderColor: (t) => alpha(t.palette.warning.main, 0.45) }}>
           <CardContent sx={{ p: 2.25 }}>
-            <Typography fontWeight={850} sx={{ mb: 1.5 }}>Awaiting your response</Typography>
+            <Stack direction="row" spacing={1} alignItems="center" sx={{ mb: 1.5 }}><MailOutlineIcon sx={{ color: '#f59e0b' }} /><Typography sx={{ fontWeight: 850, fontSize: 15 }}>Waiting for your answer</Typography></Stack>
             <Stack spacing={1.25}>
               {pendingMine.map((i) => (
-                <Box key={i.id} sx={{ p: 1.6, borderRadius: 3, border: '1px solid', borderColor: (t) => alpha(t.palette.warning.main, 0.28), bgcolor: (t) => alpha(t.palette.warning.main, 0.06) }}>
+                <Box key={i.id} sx={{ p: 1.6, borderRadius: '14px', border: '1px solid', borderColor: (t) => alpha(t.palette.warning.main, 0.28), bgcolor: (t) => alpha(t.palette.warning.main, 0.06) }}>
                   <Stack direction={{ xs: 'column', md: 'row' }} justifyContent="space-between" spacing={1.5} alignItems={{ md: 'center' }}>
                     <Box>
                       <Typography fontWeight={800}>{i.handover.sourceCoordinator?.name} · {i.vehicles.length} truck{i.vehicles.length === 1 ? '' : 's'}</Typography>
@@ -267,40 +282,35 @@ export default function FleetHandovers() {
           <Card sx={{ ...softCard, height: '100%' }}>
             <CardContent sx={{ p: 2.25 }}>
               <Stack direction="row" justifyContent="space-between" alignItems="center" sx={{ mb: 1.5 }}>
-                <Box>
-                  <Typography fontWeight={950}>TC capacity</Typography>
-                  <Typography variant="caption" color="text.secondary">{filteredCapacity.length} of {capacity.length}</Typography>
-                </Box>
+                <Stack direction="row" spacing={1} alignItems="center">
+                  <Box sx={{ width: 34, height: 34, borderRadius: '10px', display: 'grid', placeItems: 'center', color: '#4f46e5', bgcolor: alpha('#4f46e5', 0.1) }}><GroupsIcon fontSize="small" /></Box>
+                  <Box>
+                    <Typography sx={{ fontWeight: 850, fontSize: 15 }}>TC capacity</Typography>
+                    <Typography sx={{ fontSize: 12, color: 'text.secondary' }}>{filteredCapacity.length} of {capacity.length} coordinators</Typography>
+                  </Box>
+                </Stack>
                 {capacityFocus === 'near' && <Chip size="small" color="warning" label="Near / full" onDelete={() => setCapacityFocus('')} />}
               </Stack>
               <SearchField value={capacityQuery} onChange={setCapacityQuery} placeholder="Search coordinator…" />
-              <Stack spacing={1.25} sx={{ mt: 1.75 }}>
+              {/* Fullest first; the list scrolls inside the card, so twenty coordinators still fit the page. */}
+              <Stack spacing={0.75} sx={{ mt: 1.5, maxHeight: 620, overflowY: 'auto', pr: 0.5, mr: -0.5, '& > *': { flexShrink: 0 } }}>
                 {filteredCapacity.map((c) => {
                   const expanded = expandedCapacity.has(c.id);
                   return (
                     <Box key={c.id} role="button" tabIndex={0} onClick={() => toggleSet(setExpandedCapacity, c.id)} onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') toggleSet(setExpandedCapacity, c.id); }} sx={itemSx(expanded)}>
-                      <Stack direction="row" justifyContent="space-between" alignItems="flex-start" spacing={1}>
-                        <Box sx={{ minWidth: 0 }}>
-                          <Typography fontWeight={850} noWrap>{c.name}</Typography>
-                          <Typography variant="caption" color="text.secondary">{c.employeeNo} · {c.assigned}/{c.max} permanent · {c.handoverReserved}/{c.handoverMax} handover</Typography>
+                      <Stack direction="row" alignItems="center" spacing={1.25}>
+                        <Box sx={{ width: 34, height: 34, borderRadius: '50%', display: 'grid', placeItems: 'center', flexShrink: 0, fontSize: 12, fontWeight: 850, color: CAPACITY_COLOUR[c.capacityStatus] || '#4f46e5', bgcolor: alpha(CAPACITY_COLOUR[c.capacityStatus] || '#4f46e5', 0.12) }}>{initials(c.name)}</Box>
+                        <Box sx={{ minWidth: 0, flex: 1 }}>
+                          <Typography sx={{ fontSize: 13.5, fontWeight: 850, lineHeight: 1.3 }} noWrap title={c.name}>{c.name}</Typography>
+                          <Typography sx={{ fontSize: 11.5, color: 'text.secondary', lineHeight: 1.3 }} noWrap>{c.employeeNo}{c.assignedVehicles ? ` · ${c.assignedVehicles.length} truck${c.assignedVehicles.length === 1 ? '' : 's'}` : ''}</Typography>
                         </Box>
-                        <Stack direction="row" spacing={0.5} alignItems="center" flexShrink={0}>
-                          <Chip size="small" color={statusColor(c.capacityStatus)} label={`${c.percentage}%`} />
-                          <ExpandButton open={expanded} />
-                        </Stack>
+                        <Gauge label="Permanent" used={c.assigned} max={c.max} pct={c.percentage} colour="#4f46e5" width={128} />
+                        <Gauge label="Cover" used={c.handoverReserved} max={c.handoverMax} pct={c.handoverPercentage} colour="#0891b2" width={84} />
+                        <SoftPill label={`${c.percentage}%`} color={CAPACITY_COLOUR[c.capacityStatus] || '#16a34a'} />
+                        <ExpandButton open={expanded} />
                       </Stack>
-                      <Stack direction="row" justifyContent="space-between" sx={{ mt: 1.25 }}>
-                        <Typography variant="caption" color="text.secondary">Permanent</Typography>
-                        <Typography variant="caption" fontWeight={700}>{c.remaining} left</Typography>
-                      </Stack>
-                      <LinearProgress variant="determinate" value={Math.min(100, c.percentage)} color={barColor(c.percentage)} sx={{ mt: 0.5, height: 7, borderRadius: 4, bgcolor: (t) => alpha(t.palette.primary.main, 0.1) }} />
-                      <Stack direction="row" justifyContent="space-between" sx={{ mt: 1 }}>
-                        <Typography variant="caption" color="text.secondary">Handover</Typography>
-                        <Chip size="small" variant="outlined" color={statusColor(c.handoverCapacityStatus)} label={`${c.handoverPercentage}%`} />
-                      </Stack>
-                      <LinearProgress variant="determinate" value={Math.min(100, c.handoverPercentage)} color={c.handoverPercentage >= 100 ? 'error' : c.handoverPercentage >= 85 ? 'warning' : 'success'} sx={{ mt: 0.5, height: 7, borderRadius: 4, bgcolor: (t) => alpha(t.palette.success.main, 0.1) }} />
                       {(c.approvedLeave || c.outgoingHandover) && (
-                        <Typography variant="caption" color="warning.main" sx={{ mt: 0.9, display: 'block' }}>
+                        <Typography variant="caption" color="warning.main" sx={{ mt: 0.5, ml: '46px', display: 'block' }}>
                           {c.approvedLeave ? `Leave ${date(c.approvedLeave.startDate)} – ${date(c.approvedLeave.endDate)}` : pretty(c.outgoingHandover.status)}
                         </Typography>
                       )}
@@ -326,7 +336,7 @@ export default function FleetHandovers() {
                             <Stack spacing={1} sx={{ mt: 0.75 }}>
                               {c.handoverActiveGroups?.length
                                 ? c.handoverActiveGroups.map((group) => (
-                                  <Box key={group.sourceCoordinatorId} sx={{ p: 1.1, borderRadius: 2, bgcolor: (t) => alpha(t.palette.text.primary, 0.04) }}>
+                                  <Box key={group.sourceCoordinatorId} sx={{ p: 1.1, borderRadius: '10px', bgcolor: (t) => alpha(t.palette.text.primary, 0.04) }}>
                                     <Typography variant="body2" fontWeight={850}>From {group.sourceCoordinatorName}</Typography>
                                     <Stack spacing={0.65} sx={{ mt: 0.75 }}>{group.vehicles.map((item) => <Stack key={item.id} direction="row" justifyContent="space-between" spacing={1}><VehiclePill item={item} /><Typography variant="caption" color="text.secondary">Until {date(item.invite?.handover?.endDate)}</Typography></Stack>)}</Stack>
                                   </Box>
@@ -339,7 +349,7 @@ export default function FleetHandovers() {
                             <Stack spacing={1} sx={{ mt: 0.75 }}>
                               {c.handoverPendingGroups?.length
                                 ? c.handoverPendingGroups.map((group) => (
-                                  <Box key={group.sourceCoordinatorId} sx={{ p: 1.1, borderRadius: 2, bgcolor: (t) => alpha(t.palette.text.primary, 0.04) }}>
+                                  <Box key={group.sourceCoordinatorId} sx={{ p: 1.1, borderRadius: '10px', bgcolor: (t) => alpha(t.palette.text.primary, 0.04) }}>
                                     <Typography variant="body2" fontWeight={850}>From {group.sourceCoordinatorName}</Typography>
                                     <Stack spacing={0.65} sx={{ mt: 0.75 }}>{group.vehicles.map((item) => <Stack key={item.id} direction="row" justifyContent="space-between" spacing={1}><VehiclePill item={item} /><Typography variant="caption" color="text.secondary">{pretty(item.invite?.handover?.reasonType)}</Typography></Stack>)}</Stack>
                                   </Box>
@@ -348,8 +358,8 @@ export default function FleetHandovers() {
                             </Stack>
                           </Box>
                           <Grid container spacing={1.25}>
-                            <Grid item xs={6}><Box sx={{ p: 1.2, borderRadius: 2, bgcolor: (t) => alpha(t.palette.text.primary, 0.04) }}><Typography variant="caption" color="text.secondary">Permanent limit</Typography><Typography fontWeight={850}>{c.max}</Typography></Box></Grid>
-                            <Grid item xs={6}><Box sx={{ p: 1.2, borderRadius: 2, bgcolor: (t) => alpha(t.palette.text.primary, 0.04) }}><Typography variant="caption" color="text.secondary">Handover limit</Typography><Typography fontWeight={850}>{c.handoverMax}</Typography></Box></Grid>
+                            <Grid item xs={6}><Box sx={{ p: 1.2, borderRadius: '10px', bgcolor: (t) => alpha(t.palette.text.primary, 0.04) }}><Typography variant="caption" color="text.secondary">Permanent limit</Typography><Typography fontWeight={850}>{c.max}</Typography></Box></Grid>
+                            <Grid item xs={6}><Box sx={{ p: 1.2, borderRadius: '10px', bgcolor: (t) => alpha(t.palette.text.primary, 0.04) }}><Typography variant="caption" color="text.secondary">Handover limit</Typography><Typography fontWeight={850}>{c.handoverMax}</Typography></Box></Grid>
                           </Grid>
                         </Stack>
                       </Collapse>
@@ -367,10 +377,10 @@ export default function FleetHandovers() {
             <CardContent sx={{ p: 2.25 }}>
               <Stack direction="row" justifyContent="space-between" alignItems="center" sx={{ mb: 1.5 }}>
                 <Stack direction="row" spacing={1} alignItems="center">
-                  <HistoryIcon fontSize="small" color="action" />
+                  <Box sx={{ width: 34, height: 34, borderRadius: '10px', display: 'grid', placeItems: 'center', color: '#0891b2', bgcolor: alpha('#0891b2', 0.1) }}><HistoryIcon fontSize="small" /></Box>
                   <Box>
-                    <Typography fontWeight={950}>Handover history</Typography>
-                    <Typography variant="caption" color="text.secondary">{filteredHandovers.length} of {rows.length}</Typography>
+                    <Typography sx={{ fontWeight: 850, fontSize: 15 }}>Handover history</Typography>
+                    <Typography sx={{ fontSize: 12, color: 'text.secondary' }}>{filteredHandovers.length} of {rows.length} handovers</Typography>
                   </Box>
                 </Stack>
                 {handoverFocus && <Chip size="small" color={handoverFocus === 'pending' ? 'warning' : 'info'} label={handoverFocus === 'pending' ? 'Pending' : 'Active'} onDelete={() => setHandoverFocus('')} />}
@@ -387,7 +397,7 @@ export default function FleetHandovers() {
                           <Typography variant="body2" color="text.secondary">{date(h.startDate)} – {date(h.endDate)}{h.reason ? ` · ${h.reason}` : ''}</Typography>
                         </Box>
                         <Stack direction="row" spacing={0.5} alignItems="center" flexShrink={0}>
-                          <Chip size="small" label={pretty(h.status)} color={h.status === 'ACTIVE' ? 'success' : h.status === 'PARTIALLY_ACCEPTED' ? 'warning' : 'default'} />
+                          <SoftPill label={pretty(h.status)} color={HANDOVER_COLOUR[h.status] || '#64748b'} />
                           <ExpandButton open={expanded} />
                         </Stack>
                       </Stack>
@@ -395,7 +405,7 @@ export default function FleetHandovers() {
                         {h.invites.map((i) => (
                           <Stack key={i.id} direction="row" justifyContent="space-between" spacing={1}>
                             <Typography variant="body2">{i.recipientCoordinator?.name || 'Receiving TC'} · {i.vehicles.length} truck{i.vehicles.length === 1 ? '' : 's'}</Typography>
-                            <Chip size="small" variant="outlined" label={pretty(i.status)} />
+                            <SoftPill label={pretty(i.status)} color={HANDOVER_COLOUR[i.status] || '#64748b'} />
                           </Stack>
                         ))}
                       </Stack>
@@ -403,18 +413,18 @@ export default function FleetHandovers() {
                       <Collapse in={expanded} timeout="auto" unmountOnExit>
                         <Stack spacing={1.5} sx={{ mt: 1.5 }} onClick={(e) => e.stopPropagation()}>
                           <Grid container spacing={1.25}>
-                            <Grid item xs={12} sm={4}><Box sx={{ p: 1.2, bgcolor: (t) => alpha(t.palette.text.primary, 0.04), borderRadius: 2 }}><Stack direction="row" spacing={0.75} alignItems="center"><PersonIcon fontSize="small" color="action" /><Typography variant="caption" color="text.secondary">Source TC</Typography></Stack><Typography fontWeight={800}>{h.sourceCoordinator?.name || '—'}</Typography></Box></Grid>
-                            <Grid item xs={12} sm={4}><Box sx={{ p: 1.2, bgcolor: (t) => alpha(t.palette.text.primary, 0.04), borderRadius: 2 }}><Stack direction="row" spacing={0.75} alignItems="center"><ScheduleIcon fontSize="small" color="action" /><Typography variant="caption" color="text.secondary">Cover period</Typography></Stack><Typography fontWeight={800}>{date(h.startDate)} – {date(h.endDate)}</Typography></Box></Grid>
-                            <Grid item xs={12} sm={4}><Box sx={{ p: 1.2, bgcolor: (t) => alpha(t.palette.text.primary, 0.04), borderRadius: 2 }}><Typography variant="caption" color="text.secondary">Manager initiated</Typography><Typography fontWeight={800}>{h.managerInitiated ? 'Yes' : 'No'}</Typography></Box></Grid>
+                            <Grid item xs={12} sm={4}><Box sx={{ p: 1.2, bgcolor: (t) => alpha(t.palette.text.primary, 0.04), borderRadius: '10px' }}><Stack direction="row" spacing={0.75} alignItems="center"><PersonIcon fontSize="small" color="action" /><Typography variant="caption" color="text.secondary">Source TC</Typography></Stack><Typography fontWeight={800}>{h.sourceCoordinator?.name || '—'}</Typography></Box></Grid>
+                            <Grid item xs={12} sm={4}><Box sx={{ p: 1.2, bgcolor: (t) => alpha(t.palette.text.primary, 0.04), borderRadius: '10px' }}><Stack direction="row" spacing={0.75} alignItems="center"><ScheduleIcon fontSize="small" color="action" /><Typography variant="caption" color="text.secondary">Cover period</Typography></Stack><Typography fontWeight={800}>{date(h.startDate)} – {date(h.endDate)}</Typography></Box></Grid>
+                            <Grid item xs={12} sm={4}><Box sx={{ p: 1.2, bgcolor: (t) => alpha(t.palette.text.primary, 0.04), borderRadius: '10px' }}><Typography variant="caption" color="text.secondary">Manager initiated</Typography><Typography fontWeight={800}>{h.managerInitiated ? 'Yes' : 'No'}</Typography></Box></Grid>
                           </Grid>
                           {h.invites.map((i) => (
-                            <Box key={i.id} sx={{ p: 1.4, border: '1px solid', borderColor: (t) => alpha(t.palette.divider, 0.7), borderRadius: 2.5 }}>
+                            <Box key={i.id} sx={{ p: 1.4, border: '1px solid', borderColor: (t) => alpha(t.palette.divider, 0.7), borderRadius: '12px' }}>
                               <Stack direction={{ xs: 'column', sm: 'row' }} justifyContent="space-between" spacing={1}>
                                 <Box>
                                   <Typography fontWeight={800}>{i.recipientCoordinator?.name || 'Receiving TC'}</Typography>
                                   <Typography variant="caption" color="text.secondary">{pretty(i.status)}{i.respondedAt ? ` · ${new Date(i.respondedAt).toLocaleString()}` : ''}</Typography>
                                 </Box>
-                                <Chip size="small" color={i.status === 'ACCEPTED' ? 'success' : i.status === 'DECLINED' ? 'error' : 'warning'} label={pretty(i.status)} />
+                                <SoftPill label={pretty(i.status)} color={HANDOVER_COLOUR[i.status] || '#64748b'} />
                               </Stack>
                               {i.message && <Typography variant="body2" sx={{ mt: 1 }}>{i.message}</Typography>}
                               {i.responseNote && <Alert severity="info" sx={{ mt: 1 }}>Response: {i.responseNote}</Alert>}
@@ -435,7 +445,14 @@ export default function FleetHandovers() {
                     </Box>
                   );
                 })}
-                {!loading && !filteredHandovers.length && <Typography variant="body2" color="text.secondary" sx={{ px: 0.5, py: 1 }}>{handoverQuery || handoverFocus ? 'No matching handovers.' : 'No handovers yet.'}</Typography>}
+                {!loading && !filteredHandovers.length && (
+                  <Stack alignItems="center" spacing={0.75} sx={{ py: 5, textAlign: 'center', color: 'text.secondary' }}>
+                    <Box sx={{ width: 64, height: 64, borderRadius: '50%', display: 'grid', placeItems: 'center', color: '#0891b2', bgcolor: alpha('#0891b2', 0.1) }}><SwapHorizIcon sx={{ fontSize: 30 }} /></Box>
+                    <Typography sx={{ fontWeight: 800, fontSize: 14.5, color: 'text.primary' }}>{handoverQuery || handoverFocus ? 'No matching handovers' : 'No handovers yet'}</Typography>
+                    <Typography sx={{ fontSize: 13, maxWidth: 380 }}>{handoverQuery || handoverFocus ? 'Clear the search or pick another figure above.' : 'When a coordinator goes on leave, hand their trucks to another coordinator for a while. Permanent ownership stays the same.'}</Typography>
+                    {!handoverQuery && !handoverFocus && capacity.length > 0 && <Button variant="contained" disableElevation startIcon={<AddIcon />} onClick={() => setOpen(true)} sx={{ mt: 1, borderRadius: '10px', textTransform: 'none', fontWeight: 750 }}>Create handover</Button>}
+                  </Stack>
+                )}
               </Stack>
             </CardContent>
           </Card>
@@ -443,7 +460,7 @@ export default function FleetHandovers() {
       </Grid>
       </Deck>
 
-      <ResponsiveDialog open={open} onClose={() => setOpen(false)} maxWidth="md" fullWidth PaperProps={{ sx: { borderRadius: 4 } }}>
+      <ResponsiveDialog open={open} onClose={() => setOpen(false)} maxWidth="md" fullWidth PaperProps={{ sx: { borderRadius: '20px' } }}>
         <DialogTitle sx={{ fontWeight: 900 }}>Create handover</DialogTitle>
         <DialogContent dividers>
           <Grid container spacing={2}>
@@ -452,10 +469,10 @@ export default function FleetHandovers() {
             <Grid item xs={6}><TextField fullWidth size="small" type="date" label="Start date" InputLabelProps={{ shrink: true }} value={form.startDate} onChange={(e) => setForm((f) => ({ ...f, startDate: e.target.value }))} /></Grid>
             <Grid item xs={6}><TextField fullWidth size="small" type="date" label="End date" InputLabelProps={{ shrink: true }} value={form.endDate} onChange={(e) => setForm((f) => ({ ...f, endDate: e.target.value }))} /></Grid>
             <Grid item xs={12}><TextField fullWidth size="small" label="Instructions" value={form.reason} onChange={(e) => setForm((f) => ({ ...f, reason: e.target.value }))} /></Grid>
-            <Grid item xs={12}><Alert severity="info" sx={{ borderRadius: 2.5 }}>Pending invitations reserve handover capacity. Permanent ownership does not change.</Alert></Grid>
+            <Grid item xs={12}><Alert severity="info" sx={{ borderRadius: '12px' }}>Pending invitations reserve handover capacity. Permanent ownership does not change.</Alert></Grid>
             {vehicles.map((v) => (
               <Grid item xs={12} key={v.id}>
-                <Stack direction={{ xs: 'column', md: 'row' }} spacing={2} alignItems={{ md: 'center' }} sx={{ p: 1.4, border: '1px solid', borderColor: (t) => alpha(t.palette.divider, 0.7), borderRadius: 2.5 }}>
+                <Stack direction={{ xs: 'column', md: 'row' }} spacing={2} alignItems={{ md: 'center' }} sx={{ p: 1.4, border: '1px solid', borderColor: (t) => alpha(t.palette.divider, 0.7), borderRadius: '12px' }}>
                   <Box sx={{ flex: 1 }}>
                     <Typography fontWeight={800}>{v.registrationNumber}</Typography>
                     <Typography variant="caption" color="text.secondary">{[v.make, v.model].filter(Boolean).join(' ')} · {pretty(v.status)}</Typography>
@@ -473,7 +490,7 @@ export default function FleetHandovers() {
                 </Stack>
               </Grid>
             ))}
-            {!vehicles.length && <Grid item xs={12}><Alert severity="warning" sx={{ borderRadius: 2.5 }}>This TC has no permanent trucks available for handover.</Alert></Grid>}
+            {!vehicles.length && <Grid item xs={12}><Alert severity="warning" sx={{ borderRadius: '12px' }}>This TC has no permanent trucks available for handover.</Alert></Grid>}
           </Grid>
         </DialogContent>
         <DialogActions sx={{ px: 3, pb: 2 }}>

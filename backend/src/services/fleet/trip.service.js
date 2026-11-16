@@ -304,6 +304,8 @@ export async function transition(tripId, toStatus, actor, { reason, gpsLat, gpsL
     patch.loadedTonnesEnteredById = actor.id;
     patch.loadedTonnesEnteredByRole = actor.role || 'FLEET';
   }
+  if (toStatus === 'LOADED') patch.loadedAt = trip.loadedAt || now;
+  if (['DELIVERED', 'COMPLETED'].includes(toStatus)) patch.offloadedAt = trip.offloadedAt || now;
   if (toStatus === 'AT_BORDER') patch.borderArrivalAt = trip.borderArrivalAt || now;
   if (trip.status === 'AT_BORDER' && toStatus === 'IN_TRANSIT') patch.borderExitAt = trip.borderExitAt || now;
   if (toStatus === 'ARRIVED') {

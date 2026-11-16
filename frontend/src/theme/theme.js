@@ -62,6 +62,18 @@ export const buildTheme = (mode, opts = {}) => {
   const shadows = light ? designTokens.shadow.light : designTokens.shadow.dark;
   return createTheme({
     fleetops: { ...designTokens, shadow: shadows },
+    /*
+     * Text size from Settings, for sizes written as plain numbers in sx
+     * (fontSize: 14). The theme's own typography already scales; without this,
+     * every hand-sized label on a page ignored the setting. Strings pass through
+     * untouched, so sizes already scaled (useDeck().fs) are not scaled twice.
+     */
+    unstable_sxConfig: {
+      fontSize: {
+        themeKey: 'typography',
+        transform: (value) => (typeof value === 'number' ? `${Number((value * scale).toFixed(2))}px` : value),
+      },
+    },
     palette: {
       mode,
       primary: { main: primary, light: shade(primary, 0.16), dark: shade(primary, -0.14), contrastText: onColor(primary) },

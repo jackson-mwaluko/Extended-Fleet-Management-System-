@@ -19,6 +19,7 @@ import {
   complianceTypeCode, complianceTypeLabel, legacyComplianceKind, invalidateComplianceRequirements,
 } from '../../services/fleet/compliance.service.js';
 import { resolveDriverProfileId } from '../../services/fleet/dailyUpdate.service.js';
+import { buildComplianceCombinations } from '../../services/fleet/complianceCombinations.service.js';
 import { activeTemporaryAssignmentsForCoordinator, activeOutgoingAssignmentsForCoordinator } from '../../services/fleet/responsibility.service.js';
 
 async function optionalCompanyId(req) {
@@ -294,6 +295,21 @@ export const dashboard = asyncHandler(async (req, res) => {
   res.json({ success: true, data });
 });
 
+/*
+ * Full compliance: each truck with its trailer and driver as one combination,
+ * and whether it could go local or transit today. Cached like the dashboard;
+ * ?fresh=1 rebuilds it.
+ */
+export const combinations = asyncHandler(async (req, res) => {
+  const companyId = await resolveFleetCompanyId(req, { required: false });
+  if (!companyId) return res.json({ success: true, data: { rows: [], summary: null, needsCompany: true } });
+  const fresh = req.query?.fresh === '1' || req.query?.fresh === 'true';
+  const data = fresh
+    ? await buildComplianceCombinations(companyId)
+    : await cached(`compliance:combos:${companyId}`, TTL.DASHBOARD, () => buildComplianceCombinations(companyId), DASHBOARD_CACHE);
+  res.json({ success: true, data });
+});
+
 async function buildComplianceDashboard(companyId) {
   const [trucks, trailers, drivers, setting] = await Promise.all([
     buildComplianceAssetRows({ companyId, ownerType: 'VEHICLE' }),
@@ -510,18 +526,147 @@ export const getAssetCompliance = asyncHandler(async (req, res) => {
   if (ownerType === 'DRIVER') {
     // Reuse the same driver-compliance builder used by dispatch eligibility so
     // the detail page and the journey gate always agree.
-    const driverRows = await buildComplianceDriverRows({ companyId: asset.companyId });
+    // Only this driver's row — building all of them to keep one was the slow part.
+    const [driverRows, about] = await Promise.all([
+      buildComplianceDriverRows({ companyId: asset.companyId, ids: [asset.id] }),
+      driverLinks(asset),
+    ]);
     const computed = driverRows.find((x) => x.id === asset.id);
     publicAsset = { ...publicAsset, ...(computed || {}) };
-    return res.json({ success: true, data: { asset: publicAsset, ...(computed || {}), history } });
+    // The whole trip: this driver, their truck and the trailer on it.
+    const readiness = await rigReadiness(asset.companyId, { vehicleId: about.links.truck?.id || null, trailerId: about.links.trailer?.id || null, driverId: asset.id });
+    return res.json({ success: true, data: { asset: publicAsset, ...(computed || {}), history, profile: about.profile, links: about.links, readiness } });
   }
   const reqs = requirements.filter((r) => r.ownerType === ownerType && r.isActive);
+  const links = ownerType === 'VEHICLE' ? await truckLinks(asset) : ownerType === 'TRAILER' ? await trailerLinks(asset) : null;
+  const readiness = await rigReadiness(asset.companyId, {
+    vehicleId: ownerType === 'VEHICLE' ? asset.id : links?.truck?.id || null,
+    trailerId: ownerType === 'TRAILER' ? asset.id : links?.trailer?.id || null,
+  });
   res.json({ success: true, data: {
+    links,
+    readiness,
     asset: { ...publicAsset, complianceRemarks: asset.complianceRemarks || null, firstRegistrationDate: asset.firstRegistrationDate || null },
     ...summarizeAssetCompliance({ requirements: reqs, docs: current, defaultAlertDays: setting?.complianceAlertDays, requireVerifiedDocuments: !!setting?.complianceRequireVerifiedDocuments }),
     history,
   } });
 });
+
+/*
+ * Who and what goes with a truck, for its compliance page: the trailer hooked
+ * to it now (whose compliance has its own tab), its driver and its transport
+ * coordinator. Best-effort — the page still opens if any of these cannot be read.
+ */
+/*
+ * Could the truck and its trailer, together, be dispatched today — on a local
+ * job, and on a transit job? The same gate dispatch applies (blocking
+ * documents for that operation, the company's minimum validity, verification
+ * when required), previewed without writing a gate event. Drivers are left
+ * out: this is about the rig's papers. Best-effort — the page opens without it.
+ */
+export const RIG_OPERATIONS = ['LOCAL', 'TRANSIT'];
+async function rigReadiness(companyId, { vehicleId, trailerId, driverId = null }) {
+  if (!vehicleId && !trailerId && !driverId) return null;
+  try {
+    return await Promise.all(RIG_OPERATIONS.map(async (operation) => {
+      const r = await evaluateTripCompliance({ companyId, operation, vehicleId, trailerId, driverId, gate: 'PREVIEW', writeAudit: false });
+      const slim = (x) => ({ ownerType: x.ownerType, typeCode: x.typeCode, label: COMPLIANCE_LABELS[x.typeCode] || complianceTypeLabel(x.typeCode), reason: x.reason, daysLeft: x.daysLeft, expiryDate: x.expiryDate, documentId: x.documentId, message: x.message || null });
+      return {
+        operation, label: r.operationLabel, eligible: r.eligible, minimumValidityDays: r.minimumValidityDays,
+        requireVerifiedDocuments: r.requireVerifiedDocuments,
+        blockers: r.blockers.map(slim),
+        checked: r.checked.map((x) => ({ ...slim(x), status: x.status, blocksTrip: x.blocksTrip, minimumValidityDays: x.minimumValidityDays })),
+        hasTruck: !!vehicleId, hasTrailer: !!trailerId, hasDriver: !!driverId,
+      };
+    }));
+  } catch {
+    return null;
+  }
+}
+
+/*
+ * A driver's page: who they are (from their HR record where they have one),
+ * the truck they are assigned, the trailer hooked to it, and their transport
+ * coordinator. Best-effort — the page still opens if any of these cannot be read.
+ */
+async function driverLinks(driver) {
+  const [employee, coordinator, truck] = await Promise.all([
+    driver.employeeId ? prisma.employee.findUnique({
+      where: { id: driver.employeeId },
+      select: { firstName: true, lastName: true, employeeNo: true, personalPhone: true, companyEmail: true, personalEmail: true, dateOfBirth: true, nationality: true, nationalId: true, employmentStartDate: true, contractStartDate: true, profilePhotoUrl: true },
+    }).catch(() => null) : null,
+    driver.assignedCoordinatorId ? prisma.employee.findUnique({ where: { id: driver.assignedCoordinatorId }, select: { id: true, firstName: true, lastName: true } }).catch(() => null) : null,
+    driver.assignedVehicleId ? prisma.vehicle.findUnique({ where: { id: driver.assignedVehicleId }, select: { id: true, registrationNumber: true, make: true, model: true, status: true, deletedAt: true } }).catch(() => null) : null,
+  ]);
+  const liveTruck = truck && !truck.deletedAt ? truck : null;
+  const hook = liveTruck ? await prisma.vehicleTrailerAssignment.findFirst({ where: { vehicleId: liveTruck.id, unassignedAt: null }, orderBy: { assignedAt: 'desc' }, select: { trailerId: true } }).catch(() => null) : null;
+  const trailer = hook?.trailerId ? await prisma.trailer.findUnique({ where: { id: hook.trailerId }, select: { id: true, registrationNumber: true, trailerType: true } }).catch(() => null) : null;
+  return {
+    profile: {
+      name: driver.operationalName || [employee?.firstName, employee?.lastName].filter(Boolean).join(' ') || driver.externalName || 'Driver',
+      employeeNumber: employee?.employeeNo || driver.hrEmployeeCode || null,
+      phone: driver.operationalPhone || employee?.personalPhone || driver.externalPhone || null,
+      email: employee?.companyEmail || employee?.personalEmail || null,
+      photoUrl: driver.profilePhotoUrl || employee?.profilePhotoUrl || null,
+      category: driver.category || null,
+      status: driver.opStatus || null,
+      joinedAt: employee?.employmentStartDate || employee?.contractStartDate || null,
+      nationality: driver.nationality || employee?.nationality || null,
+      dateOfBirth: employee?.dateOfBirth || null,
+      nationalId: employee?.nationalId || null,
+      licenceNumber: driver.licenceNumber || null,
+      licenceClass: driver.licenceClass || null,
+      licenceIssue: driver.licenceIssue || null,
+      passportNumber: driver.passportNumber || null,
+      external: !driver.employeeId,
+    },
+    links: {
+      truck: liveTruck ? { id: liveTruck.id, registrationNumber: liveTruck.registrationNumber, make: liveTruck.make, model: liveTruck.model, status: liveTruck.status } : null,
+      trailer,
+      coordinator: coordinator ? { id: coordinator.id, name: [coordinator.firstName, coordinator.lastName].filter(Boolean).join(' ') || null } : null,
+    },
+  };
+}
+
+async function truckPeople(vehicle) {
+  const [driver, coordinator] = await Promise.all([
+    vehicle?.assignedDriverId ? prisma.driverProfile.findUnique({ where: { id: vehicle.assignedDriverId }, select: { id: true, operationalName: true, externalName: true, licenceName: true } }).catch(() => null) : null,
+    vehicle?.assignedCoordinatorId ? prisma.employee.findUnique({ where: { id: vehicle.assignedCoordinatorId }, select: { id: true, firstName: true, lastName: true } }).catch(() => null) : null,
+  ]);
+  return {
+    driver: driver ? { id: driver.id, name: driver.operationalName || driver.externalName || driver.licenceName || null } : null,
+    coordinator: coordinator ? { id: coordinator.id, name: [coordinator.firstName, coordinator.lastName].filter(Boolean).join(' ') || null } : null,
+  };
+}
+
+async function truckLinks(vehicle) {
+  const [assignment, people] = await Promise.all([
+    prisma.vehicleTrailerAssignment.findFirst({ where: { vehicleId: vehicle.id, unassignedAt: null }, orderBy: { assignedAt: 'desc' }, select: { trailerId: true } }).catch(() => null),
+    truckPeople(vehicle),
+  ]);
+  const trailer = assignment?.trailerId
+    ? await prisma.trailer.findUnique({ where: { id: assignment.trailerId }, select: { id: true, registrationNumber: true, trailerType: true } }).catch(() => null)
+    : null;
+  return { trailer, ...people };
+}
+
+/*
+ * The same for a trailer, the other way round: the truck it is hooked to now
+ * (whose compliance has its own tab), and that truck's driver and coordinator.
+ * The open hook-up wins; the trailer's own assignedVehicleId is the fallback.
+ */
+async function trailerLinks(trailer) {
+  const assignment = await prisma.vehicleTrailerAssignment.findFirst({ where: { trailerId: trailer.id, unassignedAt: null }, orderBy: { assignedAt: 'desc' }, select: { vehicleId: true } }).catch(() => null);
+  const truckId = assignment?.vehicleId || trailer.assignedVehicleId || null;
+  const truck = truckId
+    ? await prisma.vehicle.findUnique({ where: { id: truckId }, select: { id: true, registrationNumber: true, make: true, model: true, status: true, assignedDriverId: true, assignedCoordinatorId: true } }).catch(() => null)
+    : null;
+  const people = await truckPeople(truck);
+  return {
+    truck: truck ? { id: truck.id, registrationNumber: truck.registrationNumber, make: truck.make, model: truck.model, status: truck.status } : null,
+    ...people,
+  };
+}
 
 export const updateAssetProfile = asyncHandler(async (req, res) => {
   const ownerType = String(req.params.ownerType || '').toUpperCase();
@@ -579,7 +724,31 @@ export const renewalDesk = asyncHandler(async (req, res) => {
   }).catch(() => []);
   const rank = { CRITICAL: 0, HIGH: 1, MEDIUM: 2, LOW: 3 };
   rows.sort((a, b) => (rank[a.priority] ?? 9) - (rank[b.priority] ?? 9) || new Date(a.dueAt || 8640000000000000) - new Date(b.dueAt || 8640000000000000));
-  res.json({ success: true, data: rows });
+  // Say what each task is about: the truck, trailer or driver, and the document. One batch each.
+  const ids = (key) => [...new Set(rows.map((r) => r[key]).filter(Boolean))];
+  const docIds = [...new Set(rows.filter((r) => r.sourceType === 'ComplianceDocument' && r.sourceId).map((r) => r.sourceId))];
+  const [vehicles, trailers, drivers, docs] = await Promise.all([
+    ids('vehicleId').length ? prisma.vehicle.findMany({ where: { id: { in: ids('vehicleId') } }, select: { id: true, registrationNumber: true } }).catch(() => []) : [],
+    ids('trailerId').length ? prisma.trailer.findMany({ where: { id: { in: ids('trailerId') } }, select: { id: true, registrationNumber: true } }).catch(() => []) : [],
+    ids('driverId').length ? prisma.driverProfile.findMany({ where: { id: { in: ids('driverId') } }, select: { id: true, operationalName: true, externalName: true, licenceName: true } }).catch(() => []) : [],
+    docIds.length ? prisma.complianceDocument.findMany({ where: { id: { in: docIds } }, select: { id: true, typeCode: true, kind: true, expiryDate: true, number: true } }).catch(() => []) : [],
+  ]);
+  const byId = (list) => new Map(list.map((x) => [x.id, x]));
+  const [v, t, d, doc] = [byId(vehicles), byId(trailers), byId(drivers), byId(docs)];
+  const data = rows.map((r) => {
+    const asset = r.vehicleId && v.get(r.vehicleId) ? { ownerType: 'VEHICLE', id: r.vehicleId, label: v.get(r.vehicleId).registrationNumber }
+      : r.trailerId && t.get(r.trailerId) ? { ownerType: 'TRAILER', id: r.trailerId, label: t.get(r.trailerId).registrationNumber }
+        : r.driverId && d.get(r.driverId) ? { ownerType: 'DRIVER', id: r.driverId, label: d.get(r.driverId).operationalName || d.get(r.driverId).externalName || d.get(r.driverId).licenceName || 'Driver' }
+          : null;
+    const document = r.sourceType === 'ComplianceDocument' ? doc.get(r.sourceId) : null;
+    const code = document ? complianceTypeCode(document) : null;
+    return {
+      ...r,
+      asset,
+      document: document ? { id: document.id, typeCode: code, label: COMPLIANCE_LABELS[code] || complianceTypeLabel(code), expiryDate: document.expiryDate, number: document.number } : null,
+    };
+  });
+  res.json({ success: true, data });
 });
 
 export const listRequirements = asyncHandler(async (req, res) => {

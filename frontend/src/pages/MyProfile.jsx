@@ -1,8 +1,8 @@
 import { useEffect, useState, useRef } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
-import { Box, Card, CardContent, Grid, Typography, Stack, Button, TextField, Chip,
-  Avatar, IconButton, Divider, Alert, InputAdornment, LinearProgress, Tooltip,
-  Skeleton, Switch, FormControlLabel } from '@mui/material';
+import { Box, Typography, Stack, Button, TextField,
+  Avatar, IconButton, Alert, InputAdornment, Tooltip,
+  Skeleton, Switch } from '@mui/material';
 import { alpha } from '@mui/material/styles';
 import EditIcon from '@mui/icons-material/EditOutlined';
 import SaveIcon from '@mui/icons-material/SaveOutlined';
@@ -28,6 +28,10 @@ import { useAuth } from '../context/AuthContext.jsx';
 import { useToast } from '../context/ToastContext.jsx';
 import { useI18n } from '../context/I18nContext.jsx';
 import { fleetDriverCode, fleetDriverText } from '../i18n/fleetDriverCopy.js';
+import { useBrand } from '../theme/brand.js';
+import { noAutofill, phoneLooksWrong } from '../components/common/SafeFields.jsx';
+import CheckIcon from '@mui/icons-material/CheckRounded';
+import WarningAmberIcon from '@mui/icons-material/WarningAmberRounded';
 
 const ROLE_LABELS = {
   SUPER_ADMIN: 'Super Admin', ICT_ADMIN: 'ICT Administrator',
@@ -41,13 +45,6 @@ const ROLE_COLORS = {
   HR_MANAGER: 'secondary', FINANCE_MANAGER: 'primary', FINANCE_ASSISTANT: 'info', GENERAL_MANAGER: 'secondary', GCFO: 'warning', GCEO: 'error', TREASURY: 'success',
 };
 
-const softCard = {
-  borderRadius: 4,
-  border: '1px solid',
-  borderColor: (t) => alpha(t.palette.divider, 0.7),
-  boxShadow: (t) => `0 12px 30px -18px ${alpha(t.palette.common.black, 0.35)}`,
-  backgroundImage: 'none',
-};
 const btnSx = { borderRadius: 2, textTransform: 'none', fontWeight: 700 };
 
 function chipSx(color) {
@@ -66,9 +63,19 @@ function passwordScore(pw) {
   return Math.min(s, 4);
 }
 const STRENGTH = ['', 'Weak', 'Fair', 'Good', 'Strong'];
+/** The things a good password has, each ticked as it is met. Exported for the tests. */
+export const passwordChecks = (pw, minLength = 8) => [
+  ['len', `At least ${minLength} characters`, (pw || '').length >= minLength],
+  ['case', 'Upper and lower case', /[a-z]/.test(pw || '') && /[A-Z]/.test(pw || '')],
+  ['num', 'A number', /\d/.test(pw || '')],
+  ['sym', 'A symbol', /[^A-Za-z0-9]/.test(pw || '')],
+];
+/** A phone field that holds an email or no digits is probably a mistake. Exported for the tests. */
+export { phoneLooksWrong };
 const STRENGTH_COLOR = ['inherit', 'error', 'warning', 'info', 'success'];
 
 export default function MyProfile() {
+  const B = useBrand();
   const { user, updateUser } = useAuth();
   const location = useLocation();
   const navigate = useNavigate();
@@ -222,88 +229,124 @@ export default function MyProfile() {
     }
   };
 
-  const Hero = () => (
-    <Card sx={{
-      mb: 2.5, position: 'relative', overflow: 'hidden', borderRadius: 5, color: 'primary.contrastText',
-      background: (t) => `linear-gradient(125deg, ${t.palette.primary.main}, ${t.palette.primary.dark} 55%, ${t.palette.secondary.main})`,
-      boxShadow: (t) => `0 20px 45px -22px ${alpha(t.palette.primary.main, 0.75)}`,
-    }}>
-      <Box sx={{ position: 'absolute', top: -60, right: -30, width: 200, height: 200, borderRadius: '50%', bgcolor: (t) => alpha(t.palette.common.white, 0.14), filter: 'blur(4px)' }} />
-      <CardContent sx={{ position: 'relative', px: { xs: 2, md: 2.75 }, py: { xs: 2, md: 2.25 } }}>
-        <Stack direction="row" spacing={1.75} alignItems="center">
-          <Box sx={{ width: 48, height: 48, borderRadius: 3, display: 'grid', placeItems: 'center', bgcolor: (t) => alpha(t.palette.common.white, 0.2), backdropFilter: 'blur(6px)', flexShrink: 0 }}><BadgeOutlinedIcon /></Box>
-          <Box>
-            <Typography variant="h5" fontWeight={950} lineHeight={1.1} letterSpacing="-0.02em">{L('My Profile')}</Typography>
-            <Typography variant="body2" sx={{ opacity: 0.88, mt: 0.25 }}>{L('Manage your personal details, profile photo, and password — no admin needed.')}</Typography>
-          </Box>
-        </Stack>
-      </CardContent>
-    </Card>
+  const card = { p: { xs: 2, md: 2.5 }, borderRadius: '22px', bgcolor: 'background.paper', border: '1px solid', borderColor: 'divider', boxShadow: '0 16px 34px -30px rgba(15,23,42,.5)' };
+  const sectionHead = (Icon, title, sub, action, tone) => (
+    <Stack direction="row" spacing={1.25} alignItems="center" sx={{ mb: 1.75 }}>
+      <Box sx={{ width: 42, height: 42, borderRadius: '13px', display: 'grid', placeItems: 'center', color: tone || B.main, bgcolor: alpha(tone || B.main, 0.11), flexShrink: 0 }}><Icon fontSize="small" /></Box>
+      <Box sx={{ flex: 1, minWidth: 0 }}>
+        <Typography sx={{ fontSize: 17, fontWeight: 900, letterSpacing: '-0.01em' }}>{title}</Typography>
+        {sub && <Typography sx={{ fontSize: 12.5, color: 'text.secondary' }}>{sub}</Typography>}
+      </Box>
+      {action}
+    </Stack>
   );
 
-  const passwordCard = (
-    <Card sx={{ ...softCard }}>
-      <CardContent sx={{ p: 2.75 }}>
-        <Stack direction="row" spacing={1.25} alignItems="center" sx={{ mb: 1 }}>
-          <Box sx={{ width: 40, height: 40, borderRadius: 2.5, display: 'grid', placeItems: 'center', color: 'primary.main', bgcolor: (t) => alpha(t.palette.primary.main, 0.14), flexShrink: 0 }}><LockResetIcon fontSize="small" /></Box>
-          <Typography variant="h6" fontWeight={900} letterSpacing="-0.01em">{L('Change Password')}</Typography>
-        </Stack>
-        <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
-          {L('Update your password any time — no admin approval needed. Changing it signs you out of your other devices.')}
-        </Typography>
-        <Divider sx={{ mb: 2, borderColor: (t) => alpha(t.palette.divider, 0.7) }} />
-
-        {pwError && <Alert severity="error" sx={{ mb: 2, borderRadius: 3 }}>{pwError}</Alert>}
-
-        <Grid container spacing={2}>
-          <Grid item xs={12}>
-            <PasswordField
-              label={L('Current password')} value={pw.currentPassword}
-              show={showPw.current} onToggle={() => setShowPw((s) => ({ ...s, current: !s.current }))}
-              onChange={(v) => setPw({ ...pw, currentPassword: v })}
-            />
-          </Grid>
-          <Grid item xs={12} sm={6}>
-            <PasswordField
-              label={L('New password')} value={pw.newPassword}
-              show={showPw.next} onToggle={() => setShowPw((s) => ({ ...s, next: !s.next }))}
-              onChange={(v) => setPw({ ...pw, newPassword: v })}
-            />
-            {pw.newPassword && (
-              <Box sx={{ mt: 0.75 }}>
-                <LinearProgress variant="determinate" value={score * 25} color={STRENGTH_COLOR[score]} sx={{ height: 6, borderRadius: 3, bgcolor: (t) => alpha(t.palette.text.primary, 0.08) }} />
-                <Typography variant="caption" color={`${STRENGTH_COLOR[score]}.main`} fontWeight={700}>{L(STRENGTH[score])}</Typography>
-              </Box>
-            )}
-          </Grid>
-          <Grid item xs={12} sm={6}>
-            <PasswordField
-              label={L('Confirm new password')} value={pw.confirm}
-              show={showPw.confirm} onToggle={() => setShowPw((s) => ({ ...s, confirm: !s.confirm }))}
-              onChange={(v) => setPw({ ...pw, confirm: v })}
-            />
-          </Grid>
-        </Grid>
-
-        <Box sx={{ mt: 2.5, textAlign: 'right' }}>
-          <Button
-            variant="contained" disableElevation startIcon={<LockResetIcon />} onClick={changePassword}
-            disabled={savingPw || !pw.currentPassword || !pw.newPassword || !pw.confirm}
-            sx={{ borderRadius: 3, textTransform: 'none', fontWeight: 800 }}
-          >
-            {savingPw ? L('Updating…') : L('Update Password')}
-          </Button>
+  const Hero = () => (
+    <Box sx={{ position: 'relative', overflow: 'hidden', mb: 2, borderRadius: '26px', color: '#fff', background: B.banner, boxShadow: `0 24px 48px -32px ${B.deep}` }}>
+      <Box aria-hidden sx={{ position: 'absolute', top: -80, right: -40, width: 280, height: 280, borderRadius: '50%', background: 'radial-gradient(circle, rgba(255,255,255,.22), transparent 65%)' }} />
+      <Box aria-hidden sx={{ position: 'absolute', bottom: -90, left: '35%', width: 260, height: 260, borderRadius: '50%', background: 'radial-gradient(circle, rgba(255,255,255,.12), transparent 65%)' }} />
+      <Stack direction={{ xs: 'column', md: 'row' }} spacing={{ xs: 2, md: 3 }} alignItems={{ xs: 'flex-start', md: 'center' }} sx={{ position: 'relative', p: { xs: 2.25, md: 3 } }}>
+        {profile ? (
+          <Box sx={{ position: 'relative', flexShrink: 0 }}>
+            <Avatar src={profile.avatarUrl || undefined}
+              sx={{ width: { xs: 88, md: 112 }, height: { xs: 88, md: 112 }, fontSize: { xs: 30, md: 38 }, fontWeight: 900, color: B.main, bgcolor: '#fff', border: '4px solid rgba(255,255,255,.75)', boxShadow: '0 16px 30px -14px rgba(0,0,0,.45)' }}>
+              {initials}
+            </Avatar>
+            <Tooltip title={L('Change photo')}>
+              <IconButton onClick={pickAvatar} disabled={avatarBusy} size="small" aria-label={L('Change photo')}
+                sx={{ position: 'absolute', bottom: 2, right: 2, width: 34, height: 34, color: B.main, bgcolor: '#fff', boxShadow: '0 6px 14px -6px rgba(0,0,0,.45)', '&:hover': { bgcolor: '#fff' } }}>
+                <CameraAltIcon sx={{ fontSize: 18 }} />
+              </IconButton>
+            </Tooltip>
+            <input ref={fileRef} type="file" hidden accept="image/png,image/jpeg,image/gif,image/webp" onChange={onAvatarChosen} />
+          </Box>
+        ) : (
+          <Box sx={{ width: 62, height: 62, borderRadius: '18px', display: 'grid', placeItems: 'center', bgcolor: 'rgba(255,255,255,.18)', flexShrink: 0 }}><BadgeOutlinedIcon sx={{ fontSize: 32 }} /></Box>
+        )}
+        <Box sx={{ minWidth: 0, flex: 1 }}>
+          <Typography sx={{ fontSize: 12, fontWeight: 800, letterSpacing: '.12em', textTransform: 'uppercase', opacity: 0.8 }}>{L('My Profile')}</Typography>
+          <Typography component="h1" sx={{ fontSize: { xs: 26, md: 34 }, fontWeight: 900, letterSpacing: '-0.03em', lineHeight: 1.1 }}>
+            {profile ? `${profile.firstName} ${profile.lastName}` : L('My Profile')}
+          </Typography>
+          <Typography sx={{ fontSize: 14.5, opacity: 0.9, mt: 0.4 }}>
+            {profile ? [profile.jobTitle || L('No job title set'), profile.company?.name].filter(Boolean).join(' · ') : L('Manage your personal details, profile photo, and password — no admin needed.')}
+          </Typography>
+          {profile && (
+            <Stack direction="row" spacing={0.75} flexWrap="wrap" useFlexGap sx={{ mt: 1.5 }}>
+              {[C(profile.role, ROLE_LABELS[profile.role]), profile.department?.name].filter(Boolean).map((x) => (
+                <Box key={x} component="span" sx={{ px: 1.2, py: 0.45, borderRadius: 99, fontSize: 12.5, fontWeight: 800, bgcolor: 'rgba(255,255,255,.18)', border: '1px solid rgba(255,255,255,.25)' }}>{x}</Box>
+              ))}
+            </Stack>
+          )}
         </Box>
-      </CardContent>
-    </Card>
+        {profile && (
+          <Stack spacing={1} sx={{ flexShrink: 0, minWidth: { md: 220 } }}>
+            {[[EventOutlinedIcon, L('Member since'), new Date(profile.createdAt).toLocaleDateString(locale, { year: 'numeric', month: 'long', day: 'numeric' })],
+              [AccessTimeOutlinedIcon, L('Last login'), profile.lastLoginAt ? new Date(profile.lastLoginAt).toLocaleString(locale) : L('This is your first session')]].map(([Icon, label, value]) => (
+              <Stack key={label} direction="row" spacing={1} alignItems="center" sx={{ px: 1.25, py: 0.9, borderRadius: '14px', bgcolor: 'rgba(255,255,255,.14)', border: '1px solid rgba(255,255,255,.2)' }}>
+                <Icon sx={{ fontSize: 19, opacity: 0.85 }} />
+                <Box><Typography sx={{ fontSize: 11.5, opacity: 0.8 }}>{label}</Typography><Typography sx={{ fontSize: 13, fontWeight: 800 }}>{value}</Typography></Box>
+              </Stack>
+            ))}
+            {profile.avatarUrl && (
+              <Button size="small" startIcon={<DeleteIcon fontSize="small" />} onClick={removeAvatar} disabled={avatarBusy} sx={{ ...btnSx, color: '#fff', alignSelf: 'flex-start', opacity: 0.9 }}>{L('Remove photo')}</Button>
+            )}
+          </Stack>
+        )}
+      </Stack>
+    </Box>
+  );
+
+  const minPw = user?.role === 'DRIVER' ? 4 : 8;
+  const checks = passwordChecks(pw.newPassword, minPw);
+  const matches = pw.confirm.length > 0 && pw.confirm === pw.newPassword;
+  const strengthColor = ['#94a3b8', '#dc2626', '#d97706', '#2563eb', '#16a34a'][score];
+  const passwordCard = (
+    <Box sx={{ ...card, ...(passwordRequired ? { borderColor: alpha('#d97706', 0.5) } : {}) }}>
+      {sectionHead(LockResetIcon, L('Change Password'), L('Update your password any time — no admin approval needed. Changing it signs you out of your other devices.'))}
+      {pwError && <Alert severity="error" sx={{ mb: 2, borderRadius: '12px' }}>{pwError}</Alert>}
+      <Box sx={{ display: 'grid', gap: 1.75, gridTemplateColumns: { xs: '1fr', md: 'minmax(0,1.4fr) minmax(0,1fr)' } }}>
+        <Stack spacing={1.5}>
+          <PasswordField label={L('Current password')} value={pw.currentPassword} show={showPw.current} onToggle={() => setShowPw((x) => ({ ...x, current: !x.current }))} onChange={(v) => setPw({ ...pw, currentPassword: v })} />
+          <PasswordField label={L('New password')} value={pw.newPassword} show={showPw.next} onToggle={() => setShowPw((x) => ({ ...x, next: !x.next }))} onChange={(v) => setPw({ ...pw, newPassword: v })} />
+          <PasswordField label={L('Confirm new password')} value={pw.confirm} show={showPw.confirm} onToggle={() => setShowPw((x) => ({ ...x, confirm: !x.confirm }))} onChange={(v) => setPw({ ...pw, confirm: v })} />
+          {pw.confirm && !matches && <Typography sx={{ fontSize: 12.5, color: 'error.main', fontWeight: 700 }}>{L('New password and confirmation do not match')}</Typography>}
+        </Stack>
+        {/* How strong it is, and what is still missing */}
+        <Box sx={{ p: 1.75, borderRadius: '16px', bgcolor: alpha(B.main, 0.04), border: '1px solid', borderColor: alpha(B.main, 0.14) }}>
+          <Stack direction="row" justifyContent="space-between" alignItems="center">
+            <Typography sx={{ fontSize: 13, fontWeight: 800 }}>{L('Strength')}</Typography>
+            <Typography sx={{ fontSize: 13, fontWeight: 900, color: strengthColor }}>{pw.newPassword ? L(STRENGTH[score]) : '—'}</Typography>
+          </Stack>
+          <Stack direction="row" spacing={0.5} sx={{ mt: 0.75 }}>
+            {[1, 2, 3, 4].map((i) => <Box key={i} sx={{ flex: 1, height: 7, borderRadius: 99, bgcolor: i <= score ? strengthColor : (t) => alpha(t.palette.text.primary, 0.08) }} />)}
+          </Stack>
+          <Stack spacing={0.8} sx={{ mt: 1.5 }}>
+            {checks.map(([k, label, ok]) => (
+              <Stack key={k} direction="row" spacing={1} alignItems="center">
+                <Box sx={{ width: 20, height: 20, borderRadius: '50%', display: 'grid', placeItems: 'center', flexShrink: 0, color: '#fff', bgcolor: ok ? '#16a34a' : 'transparent', border: '1.5px solid', borderColor: ok ? '#16a34a' : 'divider' }}>{ok && <CheckIcon sx={{ fontSize: 14 }} />}</Box>
+                <Typography sx={{ fontSize: 13, fontWeight: ok ? 750 : 500, color: ok ? 'text.primary' : 'text.secondary' }}>{L(label)}</Typography>
+              </Stack>
+            ))}
+          </Stack>
+        </Box>
+      </Box>
+      <Stack direction="row" justifyContent="flex-end" sx={{ mt: 2 }}>
+        <Button variant="contained" disableElevation startIcon={<LockResetIcon />} onClick={changePassword}
+          disabled={savingPw || !pw.currentPassword || !pw.newPassword || !pw.confirm}
+          sx={{ borderRadius: '12px', textTransform: 'none', fontWeight: 800, height: 42, px: 2.25, bgcolor: B.main, '&:hover': { bgcolor: B.dark } }}>
+          {savingPw ? L('Updating…') : L('Update Password')}
+        </Button>
+      </Stack>
+    </Box>
   );
 
   if (loading) {
     return (
       <Box sx={{ '@keyframes fleetopsFadeUp': { from: { opacity: 0, transform: 'translateY(10px)' }, to: { opacity: 1, transform: 'none' } }, animation: 'fleetopsFadeUp .42s ease both' }}>
-        <Hero />
-        <Skeleton variant="rounded" height={180} sx={{ mb: 2.5, borderRadius: 4 }} />
-        <Skeleton variant="rounded" height={220} sx={{ borderRadius: 4 }} />
+        {Hero()}
+        <Skeleton variant="rounded" height={190} sx={{ mb: 2, borderRadius: "22px" }} />
+        <Skeleton variant="rounded" height={260} sx={{ borderRadius: "22px" }} />
       </Box>
     );
   }
@@ -311,8 +354,8 @@ export default function MyProfile() {
   if (!profile) {
     return (
       <Box sx={{ '@keyframes fleetopsFadeUp': { from: { opacity: 0, transform: 'translateY(10px)' }, to: { opacity: 1, transform: 'none' } }, animation: 'fleetopsFadeUp .42s ease both' }}>
-        <Hero />
-        <Alert severity="warning" sx={{ borderRadius: 3 }} action={<Button color="inherit" size="small" startIcon={<RefreshIcon />} onClick={load} sx={btnSx}>{L('Retry')}</Button>}>
+        {Hero()}
+        <Alert severity="warning" sx={{ borderRadius: "14px" }} action={<Button color="inherit" size="small" startIcon={<RefreshIcon />} onClick={load} sx={btnSx}>{L('Retry')}</Button>}>
           {profileError || L('Could not load your profile.')}
         </Alert>
       </Box>
@@ -321,187 +364,119 @@ export default function MyProfile() {
 
   return (
     <Box sx={{ '@keyframes fleetopsFadeUp': { from: { opacity: 0, transform: 'translateY(10px)' }, to: { opacity: 1, transform: 'none' } }, animation: 'fleetopsFadeUp .42s ease both' }}>
-      <Hero />
+      {Hero()}
 
       {passwordRequired && (
         <Box sx={{ mb: 2.5 }}>
-          <Alert severity="warning" sx={{ mb: 2 }}>
+          <Alert severity="warning" sx={{ mb: 2, borderRadius: "14px" }}>
             {L('Change your temporary password to continue. Sidebar pages will open after you update it. Use the password you signed in with as your current password.')}
           </Alert>
           {passwordCard}
         </Box>
       )}
 
-      <Grid container spacing={2.5}>
-        {/* Identity card */}
-        <Grid item xs={12} md={4}>
-          <Card sx={{ ...softCard, overflow: 'hidden', height: '100%' }}>
-            {/* Gradient banner behind the avatar */}
-            <Box sx={{ height: 72, background: (t) => `linear-gradient(125deg, ${alpha(t.palette.primary.main, 0.9)}, ${t.palette.primary.dark} 60%, ${t.palette.secondary.main})` }} />
-            <CardContent sx={{ textAlign: 'center', pt: 0, pb: 4 }}>
-              <Box sx={{ position: 'relative', display: 'inline-block', mt: -6 }}>
-                <Avatar
-                  src={profile.avatarUrl || undefined}
-                  sx={{ width: 96, height: 96, mx: 'auto', fontSize: 32, fontWeight: 800, bgcolor: 'primary.main', border: '4px solid', borderColor: 'background.paper', boxShadow: (t) => `0 8px 24px -10px ${alpha(t.palette.common.black, 0.4)}` }}
-                >
-                  {initials}
-                </Avatar>
-                <Tooltip title={L('Change photo')}>
-                  <IconButton
-                    onClick={pickAvatar} disabled={avatarBusy} size="small"
-                    sx={{ position: 'absolute', bottom: -2, right: -2, bgcolor: 'background.paper', border: (t) => `1px solid ${alpha(t.palette.divider, 0.8)}`, boxShadow: 1, '&:hover': { bgcolor: 'action.hover' } }}
-                  >
-                    <CameraAltIcon fontSize="small" />
-                  </IconButton>
-                </Tooltip>
-                <input ref={fileRef} type="file" hidden accept="image/png,image/jpeg,image/gif,image/webp" onChange={onAvatarChosen} />
-              </Box>
-
-              <Typography variant="h6" fontWeight={900} sx={{ mt: 1.5 }}>{profile.firstName} {profile.lastName}</Typography>
-              <Typography variant="body2" color="text.secondary">{profile.jobTitle || L('No job title set')}</Typography>
-              <Chip size="small" label={C(profile.role, ROLE_LABELS[profile.role])} sx={{ ...chipSx(ROLE_COLORS[profile.role]), mt: 1.5 }} />
-
-              {profile.avatarUrl && (
-                <Box sx={{ mt: 1.5 }}>
-                  <Button size="small" color="error" startIcon={<DeleteIcon fontSize="small" />} onClick={removeAvatar} disabled={avatarBusy} sx={btnSx}>
-                    {L('Remove photo')}
-                  </Button>
-                </Box>
-              )}
-            </CardContent>
-          </Card>
-        </Grid>
-
-        {/* Details + edit */}
-        <Grid item xs={12} md={8}>
-          <Card sx={{ ...softCard, mb: 2.5 }}>
-            <CardContent sx={{ p: 2.75 }}>
-              <Stack direction="row" justifyContent="space-between" alignItems="center" sx={{ mb: 1 }}>
-                <Typography variant="h6" fontWeight={900} letterSpacing="-0.01em">{L('Profile Details')}</Typography>
-                {!editing ? (
-                  <Button size="small" startIcon={<EditIcon />} onClick={() => setEditing(true)} sx={btnSx}>{L('Edit')}</Button>
-                ) : (
-                  <Stack direction="row" spacing={1}>
-                    <Button size="small" startIcon={<CloseIcon />} onClick={cancelEdit} sx={btnSx}>{L('Cancel')}</Button>
-                    <Button size="small" variant="contained" disableElevation startIcon={<SaveIcon />} onClick={saveProfile} disabled={savingProfile} sx={{ borderRadius: 3, textTransform: 'none', fontWeight: 800 }}>
-                      {savingProfile ? L('Saving…') : L('Save')}
-                    </Button>
-                  </Stack>
-                )}
-              </Stack>
-              <Divider sx={{ mb: 2, borderColor: (t) => alpha(t.palette.divider, 0.7) }} />
-
-              {editing ? (
-                <Grid container spacing={2}>
-                  <Grid item xs={6}><TextField label={L('First name')} fullWidth value={form.firstName} onChange={(e) => setForm({ ...form, firstName: e.target.value })} required /></Grid>
-                  <Grid item xs={6}><TextField label={L('Last name')} fullWidth value={form.lastName} onChange={(e) => setForm({ ...form, lastName: e.target.value })} required /></Grid>
-                  <Grid item xs={6}><TextField label={L('Job title')} fullWidth value={form.jobTitle} onChange={(e) => setForm({ ...form, jobTitle: e.target.value })} /></Grid>
-                  <Grid item xs={6}><TextField label={L('Phone')} fullWidth value={form.phone} onChange={(e) => setForm({ ...form, phone: e.target.value })} /></Grid>
-                  <Grid item xs={12}>
-                    <Alert severity="info" variant="outlined" sx={{ borderRadius: 3 }}>{L('Email, role, department, and company are managed by ICT Admin — reach out if these need to change.')}</Alert>
-                  </Grid>
-                </Grid>
-              ) : (
-                <Grid container spacing={2.5}>
-                  <InfoRow icon={BadgeOutlinedIcon} label={L('Employment ID')} value={profile.employeeNo || L('Not assigned')} />
-                  <InfoRow icon={EmailOutlinedIcon} label={L('Email')} value={profile.email} />
-                  <InfoRow icon={PhoneOutlinedIcon} label={L('Phone')} value={profile.phone || L('Not set')} />
-                  <InfoRow icon={BadgeOutlinedIcon} label={L('Job title')} value={profile.jobTitle || L('Not set')} />
-                  <InfoRow icon={ApartmentOutlinedIcon} label={L('Department')} value={profile.department?.name || L('Unassigned')} />
-                  <InfoRow icon={BusinessOutlinedIcon} label={L('Company')} value={profile.company?.name || L('Unassigned')} />
-                  <InfoRow icon={EventOutlinedIcon} label={L('Member since')} value={new Date(profile.createdAt).toLocaleDateString(locale, { year: 'numeric', month: 'long', day: 'numeric' })} />
-                  <InfoRow icon={AccessTimeOutlinedIcon} label={L('Last login')} value={profile.lastLoginAt ? new Date(profile.lastLoginAt).toLocaleString(locale) : L('This is your first session')} />
-                </Grid>
-              )}
-            </CardContent>
-          </Card>
-
-          {!passwordRequired && passwordCard}
-
-          {/* Notification preferences */}
-          <Card sx={{ ...softCard, mt: 2.5 }}>
-            <CardContent sx={{ p: 2.75 }}>
-              <Stack direction="row" spacing={1.25} alignItems="center" sx={{ mb: 1 }}>
-                <Box sx={{ width: 40, height: 40, borderRadius: 2.5, display: 'grid', placeItems: 'center', color: profile.notifyInApp || profile.notifyEmail ? 'primary.main' : 'text.disabled', bgcolor: (t) => alpha(profile.notifyInApp || profile.notifyEmail ? t.palette.primary.main : t.palette.text.primary, 0.12), flexShrink: 0 }}>
-                  {profile.notifyInApp || profile.notifyEmail ? <NotificationsActiveOutlinedIcon fontSize="small" /> : <NotificationsOffOutlinedIcon fontSize="small" />}
-                </Box>
-                <Typography variant="h6" fontWeight={900} letterSpacing="-0.01em">{L('Notification Preferences')}</Typography>
-              </Stack>
-              <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
-                {L('Choose how you want to hear about issue updates, asset requests, reminders, and alerts.')}
-              </Typography>
-              <Divider sx={{ mb: 1.5, borderColor: (t) => alpha(t.palette.divider, 0.7) }} />
-
-              <Stack spacing={0.5}>
-                <FormControlLabel
-                  sx={{ py: 1, mx: 0, justifyContent: 'space-between' }}
-                  labelPlacement="start"
-                  disabled={prefsBusy}
-                  control={<Switch checked={profile.notifyInApp && profile.notifyEmail} onChange={(e) => toggleAll(e.target.checked)} />}
-                  label={<Box><Typography variant="body2" fontWeight={700}>{L('All notifications')}</Typography><Typography variant="caption" color="text.secondary">{L('Master switch — turns everything below on or off together')}</Typography></Box>}
-                />
-                <Divider sx={{ borderColor: (t) => alpha(t.palette.divider, 0.6) }} />
-                <FormControlLabel
-                  sx={{ py: 1, mx: 0, justifyContent: 'space-between' }}
-                  labelPlacement="start"
-                  disabled={prefsBusy}
-                  control={<Switch checked={profile.notifyInApp} onChange={(e) => setPref({ notifyInApp: e.target.checked })} />}
-                  label={<Box><Typography variant="body2" fontWeight={600}>{L('In-app notifications')}</Typography><Typography variant="caption" color="text.secondary">{L("The bell icon and live alerts while you're using MS")}</Typography></Box>}
-                />
-                <Divider sx={{ borderColor: (t) => alpha(t.palette.divider, 0.6) }} />
-                <FormControlLabel
-                  sx={{ py: 1, mx: 0, justifyContent: 'space-between' }}
-                  labelPlacement="start"
-                  disabled={prefsBusy}
-                  control={<Switch checked={profile.notifyEmail} onChange={(e) => setPref({ notifyEmail: e.target.checked })} />}
-                  label={<Box><Typography variant="body2" fontWeight={600}>{L('Email notifications')}</Typography><Typography variant="caption" color="text.secondary">{L('Sent to')} {profile.email}</Typography></Box>}
-                />
-              </Stack>
-
-              {!profile.notifyInApp && !profile.notifyEmail && (
-                <Alert severity="warning" variant="outlined" sx={{ mt: 2, borderRadius: 3 }}>
-                  {L("All notifications are off. You won't be alerted about issue updates, asset request decisions, or reminders until you turn at least one of these back on.")}
-                </Alert>
-              )}
-
-              <Box sx={{ mt: 2.5, textAlign: 'right' }}>
-                <Button size="small" startIcon={<SendOutlinedIcon />} onClick={sendTestEmail} disabled={testingEmail} sx={btnSx}>
-                  {testingEmail ? L('Sending…') : L('Send test email')}
+      <Box sx={{ display: 'grid', gap: 2, alignItems: 'start', gridTemplateColumns: { xs: '1fr', lg: 'minmax(0,1.35fr) minmax(0,1fr)' } }}>
+        {/* Details */}
+        <Box sx={card}>
+          {sectionHead(BadgeOutlinedIcon, L('Profile Details'), L('Email, role, department, and company are managed by ICT Admin — reach out if these need to change.'),
+            !editing ? (
+              <Button size="small" variant="outlined" startIcon={<EditIcon />} onClick={() => setEditing(true)} sx={{ ...btnSx, borderRadius: '11px', color: B.main, borderColor: alpha(B.main, 0.4) }}>{L('Edit')}</Button>
+            ) : (
+              <Stack direction="row" spacing={1}>
+                <Button size="small" startIcon={<CloseIcon />} onClick={cancelEdit} sx={btnSx}>{L('Cancel')}</Button>
+                <Button size="small" variant="contained" disableElevation startIcon={<SaveIcon />} onClick={saveProfile} disabled={savingProfile} sx={{ borderRadius: '11px', textTransform: 'none', fontWeight: 800, bgcolor: B.main, '&:hover': { bgcolor: B.dark } }}>
+                  {savingProfile ? L('Saving…') : L('Save')}
                 </Button>
+              </Stack>
+            ))}
+          {editing ? (
+            <Box sx={{ display: 'grid', gap: 1.5, gridTemplateColumns: { xs: '1fr', sm: '1fr 1fr' } }}>
+              <TextField label={L('First name')} fullWidth inputProps={noAutofill('First name')} value={form.firstName} onChange={(e) => setForm({ ...form, firstName: e.target.value })} required sx={{ '& .MuiOutlinedInput-root': { borderRadius: '12px' } }} />
+              <TextField label={L('Last name')} fullWidth inputProps={noAutofill('Last name')} value={form.lastName} onChange={(e) => setForm({ ...form, lastName: e.target.value })} required sx={{ '& .MuiOutlinedInput-root': { borderRadius: '12px' } }} />
+              <TextField label={L('Job title')} fullWidth inputProps={noAutofill('Job title')} value={form.jobTitle} onChange={(e) => setForm({ ...form, jobTitle: e.target.value })} sx={{ '& .MuiOutlinedInput-root': { borderRadius: '12px' } }} />
+              <TextField label={L('Phone')} fullWidth value={form.phone} onChange={(e) => setForm({ ...form, phone: e.target.value })} placeholder="+255 7XX XXX XXX"
+                inputProps={noAutofill('phone')}
+                error={phoneLooksWrong(form.phone)} helperText={phoneLooksWrong(form.phone) ? L('This does not look like a phone number') : ' '} sx={{ '& .MuiOutlinedInput-root': { borderRadius: '12px' } }} />
+            </Box>
+          ) : (
+            <Box sx={{ display: 'grid', gap: 1, gridTemplateColumns: { xs: '1fr', sm: '1fr 1fr' } }}>
+              <InfoRow icon={BadgeOutlinedIcon} label={L('Employment ID')} value={profile.employeeNo || L('Not assigned')} />
+              <InfoRow icon={EmailOutlinedIcon} label={L('Email')} value={profile.email} />
+              <InfoRow icon={PhoneOutlinedIcon} label={L('Phone')} value={profile.phone || L('Not set')} warn={phoneLooksWrong(profile.phone) ? L('This does not look like a phone number — tap Edit to fix it') : ''} />
+              <InfoRow icon={BadgeOutlinedIcon} label={L('Job title')} value={profile.jobTitle || L('Not set')} />
+              <InfoRow icon={ApartmentOutlinedIcon} label={L('Department')} value={profile.department?.name || L('Unassigned')} />
+              <InfoRow icon={BusinessOutlinedIcon} label={L('Company')} value={profile.company?.name || L('Unassigned')} />
+            </Box>
+          )}
+        </Box>
+
+        {/* Notifications */}
+        <Box sx={card}>
+          {sectionHead(profile.notifyInApp || profile.notifyEmail ? NotificationsActiveOutlinedIcon : NotificationsOffOutlinedIcon, L('Notification Preferences'), L('Choose how you want to hear about issue updates, asset requests, reminders, and alerts.'), null, profile.notifyInApp || profile.notifyEmail ? B.main : '#94a3b8')}
+          <Stack spacing={1}>
+            {[
+              [L('All notifications'), L('Master switch — turns everything below on or off together'), profile.notifyInApp && profile.notifyEmail, (v) => toggleAll(v), true],
+              [L('In-app notifications'), L("The bell icon and live alerts while you're using MS"), profile.notifyInApp, (v) => setPref({ notifyInApp: v })],
+              [L('Email notifications'), `${L('Sent to')} ${profile.email}`, profile.notifyEmail, (v) => setPref({ notifyEmail: v })],
+            ].map(([title, sub, on, change, master]) => (
+              <Box key={title} component="label" sx={{ display: 'flex', alignItems: 'center', gap: 1.5, p: 1.25, borderRadius: '14px', cursor: prefsBusy ? 'default' : 'pointer', border: '1px solid', borderColor: on ? alpha(B.main, 0.3) : 'divider', bgcolor: on ? alpha(B.main, master ? 0.07 : 0.035) : 'transparent', transition: 'background-color .15s, border-color .15s' }}>
+                <Box sx={{ flex: 1, minWidth: 0 }}>
+                  <Typography sx={{ fontSize: 14, fontWeight: master ? 850 : 750 }}>{title}</Typography>
+                  <Typography sx={{ fontSize: 12, color: 'text.secondary' }} noWrap title={sub}>{sub}</Typography>
+                </Box>
+                <Switch checked={Boolean(on)} disabled={prefsBusy} onChange={(e) => change(e.target.checked)} inputProps={{ 'aria-label': title }} />
               </Box>
-            </CardContent>
-          </Card>
-        </Grid>
-      </Grid>
+            ))}
+          </Stack>
+          {!profile.notifyInApp && !profile.notifyEmail && (
+            <Stack direction="row" spacing={1} alignItems="flex-start" sx={{ mt: 1.5, p: 1.25, borderRadius: '12px', bgcolor: alpha('#d97706', 0.08) }}>
+              <WarningAmberIcon sx={{ color: '#d97706', fontSize: 20 }} />
+              <Typography sx={{ fontSize: 12.5 }}>{L("All notifications are off. You won't be alerted about issue updates, asset request decisions, or reminders until you turn at least one of these back on.")}</Typography>
+            </Stack>
+          )}
+          <Button size="small" startIcon={<SendOutlinedIcon />} onClick={sendTestEmail} disabled={testingEmail || !profile.notifyEmail} sx={{ ...btnSx, mt: 1.5, color: B.main }}>
+            {testingEmail ? L('Sending…') : L('Send test email')}
+          </Button>
+        </Box>
+
+        {/* Security, full width */}
+        {!passwordRequired && <Box sx={{ gridColumn: { lg: '1 / -1' } }}>{passwordCard}</Box>}
+      </Box>
     </Box>
   );
 }
 
-function InfoRow({ icon: Icon, label, value }) {
+function InfoRow({ icon: Icon, label, value, warn }) {
+  const B = useBrand();
   return (
-    <Grid item xs={12} sm={6}>
-      <Stack direction="row" spacing={1.5} alignItems="flex-start">
-        <Box sx={{ width: 38, height: 38, borderRadius: 2.5, bgcolor: (t) => alpha(t.palette.primary.main, 0.12), color: 'primary.main', display: 'grid', placeItems: 'center', flexShrink: 0 }}>
-          <Icon fontSize="small" />
-        </Box>
-        <Box sx={{ minWidth: 0 }}>
-          <Typography variant="caption" color="text.secondary">{label}</Typography>
-          <Typography variant="body2" fontWeight={600} noWrap>{value}</Typography>
-        </Box>
-      </Stack>
-    </Grid>
+    <Stack direction="row" spacing={1.25} alignItems="center" sx={{ p: 1.25, borderRadius: '14px', bgcolor: (t) => alpha(t.palette.text.primary, 0.025), border: '1px solid', borderColor: warn ? alpha('#d97706', 0.45) : 'transparent', minWidth: 0 }}>
+      <Box sx={{ width: 38, height: 38, borderRadius: '11px', bgcolor: alpha(warn ? '#d97706' : B.main, 0.1), color: warn ? '#d97706' : B.main, display: 'grid', placeItems: 'center', flexShrink: 0 }}>
+        <Icon fontSize="small" />
+      </Box>
+      <Box sx={{ minWidth: 0 }}>
+        <Typography sx={{ fontSize: 11.5, color: 'text.secondary', fontWeight: 700 }}>{label}</Typography>
+        <Typography sx={{ fontSize: 14, fontWeight: 750 }} noWrap title={String(value)}>{value}</Typography>
+        {warn && <Typography sx={{ fontSize: 11.5, color: '#b45309', fontWeight: 700 }}>{warn}</Typography>}
+      </Box>
+    </Stack>
   );
 }
 
 function PasswordField({ label, value, show, onToggle, onChange }) {
+  // Locked until the person clicks in, and marked "new-password", so the browser
+  // cannot drop the saved sign-in password in here on its own.
+  const [unlocked, setUnlocked] = useState(false);
   return (
     <TextField
       label={label} type={show ? 'text' : 'password'} fullWidth value={value}
       onChange={(e) => onChange(e.target.value)}
+      autoComplete="new-password"
+      inputProps={{ readOnly: !unlocked, onFocus: () => setUnlocked(true), name: `pw-${label}`.replace(/\s+/g, '-').toLowerCase(), 'data-lpignore': 'true', 'data-1p-ignore': 'true' }}
+      sx={{ '& .MuiOutlinedInput-root': { borderRadius: '12px' } }}
       InputProps={{
         endAdornment: (
           <InputAdornment position="end">
-            <IconButton onClick={onToggle} edge="end" size="small">
+            <IconButton onClick={onToggle} edge="end" size="small" aria-label={show ? 'Hide password' : 'Show password'}>
               {show ? <VisibilityOffIcon fontSize="small" /> : <VisibilityIcon fontSize="small" />}
             </IconButton>
           </InputAdornment>

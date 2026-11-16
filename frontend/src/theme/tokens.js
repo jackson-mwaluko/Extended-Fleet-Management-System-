@@ -40,3 +40,9 @@ export const semanticStatusColors = {
   error: '#dc2626',
   info: '#2563eb',
 };
+
+/**
+ * The shadow a card sits on: barely there in light mode (a hairline and a
+ * soft lift), deeper in dark mode where a light shadow would vanish.
+ */
+export const cardShadow = (theme) => (theme.palette.mode === 'light' ? designTokens.shadow.light.low : designTokens.shadow.dark.medium);

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { Suspense, lazy, useCallback, useEffect, useMemo, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import {
   Alert, Box, Button, Card, CardContent, Checkbox, Chip, Dialog, DialogActions, DialogContent, DialogTitle, Divider,
@@ -16,6 +16,7 @@ import SearchIcon from '@mui/icons-material/SearchOutlined';
 import TaskIcon from '@mui/icons-material/TaskAltOutlined';
 import PhotoLibraryIcon from '@mui/icons-material/PhotoLibraryOutlined';
 import HistoryIcon from '@mui/icons-material/HistoryOutlined';
+import ViewInArIcon from '@mui/icons-material/ViewInArOutlined';
 import { api } from '../../api/client.js';
 import { SummaryRow } from '../../components/common/ui.jsx';
 import { Deck, Hero } from '../../components/dashboard/commandUi.jsx';
@@ -25,6 +26,9 @@ import { useAuth } from '../../context/AuthContext.jsx';
 import { pretty } from '../fleet/_shared.js';
 import { SheqCaseActionMenu, SheqCaseTabs, SheqFormDialog, SheqInvestigationStatusSelect, SheqWorkflowStepSelect, ROOT_CAUSE_CATEGORIES } from './_ui.jsx';
 import { cleanSheqIssueDescription, sheqCaseHeadline, sheqCategoryShort } from '../../utils/sheqCaseDisplay.js';
+
+// The reported truck in 3D; downloads only when the tab is opened.
+const TruckTwinWorkspace = lazy(() => import('../../components/fleet/TruckTwinWorkspace.jsx'));
 
 const SEV = { MINOR: 'default', MODERATE: 'info', SERIOUS: 'warning', CRITICAL: 'error' };
 const STATUS = { SUBMITTED: 'info', ACKNOWLEDGED: 'info', ASSIGNED: 'primary', IN_PROGRESS: 'primary', WAITING_REPORTER: 'warning', WAITING_EXTERNAL: 'warning', CONTAINED: 'info', UNDER_INVESTIGATION: 'secondary', CORRECTIVE_ACTION_REQUIRED: 'warning', PENDING_VERIFICATION: 'secondary', RESOLVED: 'success', CLOSED: 'default', REOPENED: 'warning' };
@@ -190,12 +194,14 @@ export default function SheqCaseDetail() {
   const caseTabs = useMemo(() => [
     { key: 0, label: 'Overview', icon: DashboardIcon },
     { key: 1, label: 'Fleet & Driver', icon: LocalShippingIcon },
+    // The reported truck in 3D, opened on the part this case is about.
+    ...(context?.vehicle?.id || report?.relatedVehicleId ? [{ key: 7, label: 'Truck 360', icon: ViewInArIcon }] : []),
     { key: 2, label: 'Responses', icon: ReplyIcon, count: responses.length },
     { key: 3, label: 'Investigation', icon: SearchIcon },
     { key: 4, label: 'CAPA', icon: TaskIcon, count: caseData?.actions?.length || 0 },
     { key: 5, label: 'Evidence', icon: PhotoLibraryIcon, count: (report?.attachments?.length || 0) + emergencyPhotos.length },
     { key: 6, label: 'Timeline', icon: HistoryIcon },
-  ], [responses.length, caseData?.actions?.length, report?.attachments?.length, emergencyPhotos.length]);
+  ], [responses.length, caseData?.actions?.length, report?.attachments?.length, emergencyPhotos.length, context?.vehicle?.id, report?.relatedVehicleId]);
   const memberName = (userId) => { const u=(caseData?.memberDirectory||[]).find(x=>x.id===userId); return u ? `${u.firstName} ${u.lastName}` : userId; };
   if (loading || !report) {
     return (
@@ -235,6 +241,8 @@ export default function SheqCaseDetail() {
           <Chip color={STATUS[report.status] || 'default'} label={pretty(report.status)} />
           {vehicle?.registrationNumber && <Chip icon={<LocalShippingIcon />} variant="outlined" label={`Truck ${vehicle.registrationNumber}`} />}
           {trailer?.registrationNumber && <Chip variant="outlined" label={`Trailer ${trailer.registrationNumber}`} />}
+          {/* The part of the truck it was reported against (3D truck / Report an Issue). */}
+          {(report.components?.length ? report.components : report.component ? [report.component] : []).map((c) => <Chip key={c.componentCode} color="error" variant="outlined" label={`Part: ${c.componentName}`} sx={{ fontWeight: 700 }} />)}
           {sheqCategoryShort(report) && <Chip variant="outlined" color="warning" label={sheqCategoryShort(report)} />}
           {report.escalationLevel > 0 && <Chip color="warning" label={`Escalation L${report.escalationLevel}`} />}
         </Stack>
@@ -328,7 +336,7 @@ export default function SheqCaseDetail() {
           ].map(([l,v]) => <Grid item xs={12} sm={6} key={l}><Info label={l} value={v} /></Grid>)}</Grid></CardContent></Card>
         </Grid>
         <Grid item xs={12} md={5}>
-          <Card sx={{ height: '100%' }}><CardContent><Typography variant="subtitle1" fontWeight={800} gutterBottom>Connected records</Typography><SummaryRow label="Truck" value={vehicle?.registrationNumber || 'Not linked'} /><SummaryRow label="Trailer" value={trailer?.registrationNumber || 'Not linked'} /><SummaryRow label="Driver" value={driver?.displayName || 'Not linked'} /><SummaryRow label="Driver phone" value={driver?.phone || '—'} /><SummaryRow label="Driver licence" value={driver?.licenceNumber || '—'} /><SummaryRow label="Trip" value={trip?.number || 'Not linked'} /><SummaryRow label="Fleet source" value={report.relatedIncidentType ? pretty(report.relatedIncidentType) : 'Manual report'} /><SummaryRow label="Workshop pending" value={report.workshopPending ? 'Yes' : 'No'} /><SummaryRow label="Workshop review" value={report.workshopReviewStatus ? pretty(report.workshopReviewStatus) : 'Not requested'} />{report.complianceDecision && <SummaryRow label="Repair cost" value={`${pretty(report.complianceDecision)}${report.insuranceClaimRef ? ` · ${report.insuranceClaimRef}` : ''}`} />}{(vehicle?.id || report.relatedVehicleId) && !['APPROVED', 'PENDING_COMPLIANCE'].includes(report.workshopReviewStatus) && <Stack spacing={1} sx={{ mt: 1.5 }}><Button fullWidth variant="contained" color={report.workshopReviewStatus === 'SHEQ_REVIEW' ? 'warning' : 'primary'} onClick={openWorkshopReferral}>{report.workshopReviewStatus === 'SHEQ_REVIEW' ? 'Approve & Create Job Card' : 'Create Workshop Job Card'}</Button>{report.workshopReviewStatus === 'SHEQ_REVIEW' && <Button fullWidth variant="outlined" color="error" onClick={() => setWorkshopRejectOpen(true)}>Reject Workshop Referral</Button>}</Stack>}{report.workshopReviewStatus === 'PENDING_COMPLIANCE' && <Alert severity="info" sx={{ mt: 1.5 }}>Approved — waiting for Compliance to decide whether the repair is covered by insurance or the company.</Alert>}{report.workshopReviewStatus === 'APPROVED' && <Alert severity="success" sx={{ mt: 1.5 }}>Workshop referral approved and linked to a Job Card.</Alert>}</CardContent></Card>
+          <Card sx={{ height: '100%' }}><CardContent><Typography variant="subtitle1" fontWeight={800} gutterBottom>Connected records</Typography><SummaryRow label="Truck" value={vehicle?.registrationNumber || 'Not linked'} /><SummaryRow label="Trailer" value={trailer?.registrationNumber || 'Not linked'} />{(report.components?.length ? report.components : report.component ? [report.component] : []).length > 0 && <SummaryRow label={report.components?.length > 1 ? 'Truck parts' : 'Truck part'} value={(report.components?.length ? report.components : [report.component]).map((c) => `${c.componentName} (${c.section || 'Truck'})`).join(', ')} />}<SummaryRow label="Driver" value={driver?.displayName || 'Not linked'} /><SummaryRow label="Driver phone" value={driver?.phone || '—'} /><SummaryRow label="Driver licence" value={driver?.licenceNumber || '—'} /><SummaryRow label="Trip" value={trip?.number || 'Not linked'} /><SummaryRow label="Fleet source" value={report.relatedIncidentType ? pretty(report.relatedIncidentType) : 'Manual report'} /><SummaryRow label="Workshop pending" value={report.workshopPending ? 'Yes' : 'No'} /><SummaryRow label="Workshop review" value={report.workshopReviewStatus ? pretty(report.workshopReviewStatus) : 'Not requested'} />{report.complianceDecision && <SummaryRow label="Repair cost" value={`${pretty(report.complianceDecision)}${report.insuranceClaimRef ? ` · ${report.insuranceClaimRef}` : ''}`} />}{(vehicle?.id || report.relatedVehicleId) && !['APPROVED', 'PENDING_COMPLIANCE'].includes(report.workshopReviewStatus) && <Stack spacing={1} sx={{ mt: 1.5 }}><Button fullWidth variant="contained" color={report.workshopReviewStatus === 'SHEQ_REVIEW' ? 'warning' : 'primary'} onClick={openWorkshopReferral}>{report.workshopReviewStatus === 'SHEQ_REVIEW' ? 'Approve & Create Job Card' : 'Create Workshop Job Card'}</Button>{report.workshopReviewStatus === 'SHEQ_REVIEW' && <Button fullWidth variant="outlined" color="error" onClick={() => setWorkshopRejectOpen(true)}>Reject Workshop Referral</Button>}</Stack>}{report.workshopReviewStatus === 'PENDING_COMPLIANCE' && <Alert severity="info" sx={{ mt: 1.5 }}>Approved — waiting for Compliance to decide whether the repair is covered by insurance or the company.</Alert>}{report.workshopReviewStatus === 'APPROVED' && <Alert severity="success" sx={{ mt: 1.5 }}>Workshop referral approved and linked to a Job Card.</Alert>}</CardContent></Card>
         </Grid>
 
         {mapLat != null && mapLng != null && (
@@ -372,6 +380,18 @@ export default function SheqCaseDetail() {
         <Grid item xs={12} md={4}><Card><CardContent><Stack direction="row" spacing={1} alignItems="center"><TimelineIcon color="primary"/><Typography fontWeight={800}>Trip safety</Typography></Stack><Divider sx={{ my: 1.5 }} /><SummaryRow label="Trip" value={trip?.number} /><SummaryRow label="Route" value={trip ? `${trip.origin || '—'} → ${trip.destination || '—'}` : '—'} /><SummaryRow label="Safety score" value={compliance?.safetyScore != null ? `${compliance.safetyScore}/100` : '—'} /><SummaryRow label="Violations" value={compliance?.totalViolations ?? 0} />{compliance?.id && <Button fullWidth sx={{ mt: 1.5 }} variant="outlined" onClick={() => navigate(`/fleet/closeout/${compliance.id}`)}>Open Trip Closeout</Button>}</CardContent></Card></Grid>
         <Grid item xs={12}><Card><CardContent><Typography variant="subtitle1" fontWeight={800} gutterBottom>Linked safety events</Typography>{(compliance?.violations || []).slice(0,10).map((v) => <Alert key={v.id} severity={v.status === 'DISMISSED' ? 'info' : v.type === 'NO_GO_ZONE' ? 'error' : 'warning'} sx={{ mb: 1 }}><b>{pretty(v.type)}</b> · {v.location || 'Location not recorded'} · {v.recordedValue ?? '—'} / limit {v.allowedLimit ?? '—'} · {pretty(v.status)}</Alert>)}{!(compliance?.violations || []).length && <Typography color="text.secondary">No linked trip violations.</Typography>}</CardContent></Card></Grid>
       </Grid>}
+
+      {tab === 7 && (vehicle?.id || report.relatedVehicleId) && (
+        <Suspense fallback={<Box sx={{ height: 460, borderRadius: 4, bgcolor: 'action.hover' }} />}>
+          <TruckTwinWorkspace
+            vehicleId={vehicle?.id || report.relatedVehicleId}
+            truckNumber={vehicle?.registrationNumber}
+            trailerNumber={trailer ? trailer.registrationNumber || null : undefined}
+            initialPart={report.component?.componentCode || null}
+            chips={report.component?.componentName ? <Chip size="small" color="error" label={`Reported: ${report.component.componentName}`} sx={{ fontWeight: 700 }} /> : null}
+          />
+        </Suspense>
+      )}
 
       {tab === 2 && <Card><CardContent><Stack direction="row" justifyContent="space-between" alignItems="center" sx={{ mb: 1.5 }}><Typography variant="subtitle1" fontWeight={800}>Structured SHEQ responses</Typography><Button variant="contained" onClick={() => setRespondOpen(true)}>Add Response</Button></Stack>{responses.length ? responses.map((r) => <Box key={r.id} sx={{ p: 1.5, mb: 1, border: '1px solid', borderColor: 'divider', borderRadius: 2 }}><Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap"><Chip size="small" label={pretty(r.type)} /><Chip size="small" variant="outlined" label={pretty(r.audience)} />{r.statusAfter && <Chip size="small" color={STATUS[r.statusAfter] || 'default'} label={pretty(r.statusAfter)} />}</Stack><Typography variant="body2" sx={{ mt: 1 }}>{r.body}</Typography>{r.actionTaken && <Typography variant="caption" display="block" color="text.secondary">Action: {r.actionTaken}</Typography>}<Typography variant="caption" color="text.disabled">{new Date(r.createdAt).toLocaleString()}</Typography></Box>) : <Typography color="text.secondary">No structured responses yet.</Typography>}</CardContent></Card>}
 

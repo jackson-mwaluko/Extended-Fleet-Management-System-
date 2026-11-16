@@ -13,10 +13,23 @@
  * SHEQ decides it should.
  */
 
+import { cleanPartCodes, partsForItem } from './truckComponents.service.js';
 import prisma from '../../config/prisma.js';
 import ApiError from '../../utils/ApiError.js';
 
 export const CHECKLIST_KINDS = ['PRE_TRIP', 'POST_TRIP'];
+
+/*
+ * What a question asks for. RATING is the 1-5 condition score with "does it
+ * work?". The rest are readings the driver types as a number; on the post-trip
+ * checklist they are written into the vehicle logbook for the trip:
+ *   ODOMETER     the km on the clock at the end of the trip (gives distance)
+ *   FUEL_LITRES  fuel put in during the trip
+ *   OIL_LITRES   oil topped up during the trip
+ *   READING      any other number SHEQ wants recorded
+ */
+export const ANSWER_TYPES = ['RATING', 'ODOMETER', 'FUEL_LITRES', 'OIL_LITRES', 'READING'];
+export const isReading = (item) => (item?.answerType || 'RATING') !== 'RATING';
 
 /*
  * The list as it stood before checklists were editable. Brakes and steering
@@ -47,8 +60,12 @@ export const BUILT_IN = {
     ['Safety Equipment', 'TRIANGLES', 'Reflective triangles', false],
     ['Safety Equipment', 'FIRST_AID', 'First aid kit', false],
   ].map(([section, code, label, critical], i) => ({
-    section, code, label, critical, requiresNote: false, sortOrder: i,
-  })),
+    section, code, label, critical, requiresNote: false, sortOrder: i, answerType: 'RATING',
+  })).concat([
+    // The one reading on the standard list: it gives the trip's distance in
+    // the vehicle logbook. The 21 condition questions above are unchanged.
+    { section: 'Readings', code: 'END_ODOMETER', label: 'Odometer at the end of the trip (km)', critical: false, requiresNote: false, sortOrder: 21, answerType: 'ODOMETER' },
+  ]),
 
   PRE_TRIP: [
     ['Brakes', 'SERVICE_BRAKES', 'Service brakes', true],
@@ -78,6 +95,12 @@ const normaliseStored = (item, index) => ({
   critical: Boolean(item.critical),
   requiresNote: Boolean(item.requiresNote),
   sortOrder: item.sortOrder ?? index,
+  // The parts of the 3D truck this question checks: SHEQ's choice, else the
+  // standard mapping for its code.
+  componentCodes: ANSWER_TYPES.includes(item.answerType) && item.answerType !== 'RATING'
+    ? []
+    : partsForItem({ code: item.code || slugCode(item.label), componentCodes: item.componentCodes }),
+  answerType: ANSWER_TYPES.includes(item.answerType) ? item.answerType : 'RATING',
 });
 
 /**
@@ -126,7 +149,7 @@ export function prepareItems(rawItems) {
   if (rawItems.length > 200) throw ApiError.badRequest('A checklist cannot have more than 200 items');
 
   const seen = new Set();
-  return rawItems.map((raw, index) => {
+  const items = rawItems.map((raw, index) => {
     const label = String(raw?.label || '').trim();
     if (!label) throw ApiError.badRequest(`Item ${index + 1} needs a question or label`);
 
@@ -139,16 +162,27 @@ export function prepareItems(rawItems) {
     if (seen.has(code)) throw ApiError.badRequest(`"${label}" has the same code as another item (${code}). Give it a different name or code.`);
     seen.add(code);
 
+    const answerType = ANSWER_TYPES.includes(raw?.answerType) ? raw.answerType : 'RATING';
+    const reading = answerType !== 'RATING';
     return {
       code,
       section: raw?.section ? String(raw.section).trim().slice(0, 80) : 'General',
       label: label.slice(0, 160),
-      critical: Boolean(raw?.critical),
-      requiresNote: Boolean(raw?.requiresNote),
+      // A number cannot fail, so it cannot ground a truck or point at a part.
+      critical: reading ? false : Boolean(raw?.critical),
+      requiresNote: reading ? false : Boolean(raw?.requiresNote),
       isActive: raw?.isActive !== false,
       sortOrder: index,
+      componentCodes: reading ? [] : cleanPartCodes(raw?.componentCodes),
+      answerType,
     };
   });
+  // Two odometer questions would give two different distances for one trip.
+  for (const type of ['ODOMETER', 'FUEL_LITRES', 'OIL_LITRES']) {
+    const same = items.filter((item) => item.isActive && item.answerType === type);
+    if (same.length > 1) throw ApiError.badRequest(`Only one question can be the ${type === 'ODOMETER' ? 'odometer' : type === 'FUEL_LITRES' ? 'fuel litres' : 'oil litres'} reading ("${same[0].label}" and "${same[1].label}")`);
+  }
+  return items;
 }
 
 /**
@@ -226,4 +260,4 @@ export async function activateTemplate(templateId, companyId) {
   });
 }
 
-export default { BUILT_IN, CHECKLIST_KINDS, resolveChecklist, prepareItems, saveTemplate, activateTemplate, slugCode };
+export default { BUILT_IN, CHECKLIST_KINDS, ANSWER_TYPES, isReading, resolveChecklist, prepareItems, saveTemplate, activateTemplate, slugCode };

@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import {
   Alert, Box, Button, Card, CardContent, Chip, Dialog, DialogActions, DialogContent, DialogTitle,
   Divider, ListItemIcon, ListItemText, Menu, MenuItem, Stack, Table, TableBody, TableCell,
-  TableContainer, TableHead, TableRow, TextField, Typography,
+  TableContainer, TableHead, TableRow, TextField, Typography, IconButton, Tooltip,
 } from '@mui/material';
 import { alpha, useTheme } from '@mui/material/styles';
 import ArrowDropDownIcon from '@mui/icons-material/ArrowDropDownOutlined';
@@ -11,7 +11,10 @@ import OpenInNewIcon from '@mui/icons-material/OpenInNewOutlined';
 import ReplyIcon from '@mui/icons-material/ReplyOutlined';
 import TrendingUpIcon from '@mui/icons-material/TrendingUpOutlined';
 import { softCard, tooltipStyle as fleetTooltipStyle } from '../fleet/_ui.jsx';
-import { Deck, Hero } from '../../components/dashboard/commandUi.jsx';
+import { Deck } from '../../components/dashboard/commandUi.jsx';
+import { PageTitle } from '../../components/dashboard/FigureTile.jsx';
+import HealthAndSafetyOutlinedIcon from '@mui/icons-material/HealthAndSafetyOutlined';
+import RefreshRoundedIcon from '@mui/icons-material/RefreshRounded';
 import { pretty } from '../fleet/_shared.js';
 import { INVESTIGATION_STEPS, investigationStepLabel, investigationUiStatus } from './investigationWorkflow.js';
 import { settingsPanelGrey, settingsHeaderGrey } from '../settings/_ui.jsx';
@@ -126,19 +129,16 @@ export function sheqChipSx(color = 'default') {
   return { ...base, bgcolor: (t) => alpha(t.palette[color].main, t.palette.mode === 'light' ? 0.12 : 0.2), color: `${color}.main`, border: '1px solid', borderColor: (t) => alpha(t.palette[color].main, 0.24) };
 }
 
-export function SheqShell({ title, subtitle, action, status, refreshing, onRefresh, refreshLabel, children }) {
+export function SheqShell({ title, subtitle, action, status, refreshing, onRefresh, refreshLabel, icon = HealthAndSafetyOutlinedIcon, children }) {
   return (
     <Deck label={title}>
-      <Hero
-        kicker="SHEQ"
-        title={title}
-        lede={subtitle}
-        status={status}
-        actions={action}
-        refreshing={refreshing}
-        onRefresh={onRefresh}
-        refreshLabel={refreshLabel}
-      />
+      <PageTitle icon={icon} title={title} lede={subtitle}>
+        {status}
+        {onRefresh && (
+          <Tooltip title="Refresh"><span><IconButton aria-label={refreshLabel || 'Refresh'} onClick={onRefresh} disabled={refreshing} sx={{ border: '1px solid', borderColor: 'divider', borderRadius: '12px', width: 38, height: 38 }}><RefreshRoundedIcon sx={{ fontSize: 18 }} /></IconButton></span></Tooltip>
+        )}
+        {action}
+      </PageTitle>
       <Box sx={sheqPageSx}>{children}</Box>
     </Deck>
   );

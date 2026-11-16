@@ -9,7 +9,7 @@ export default function CargoStatusChip({ status, size = 'small' }) {
       size={size}
       label={cargoStatusLabel(status)}
       sx={{
-        borderRadius: 1.5,
+        borderRadius: '8px',
         fontWeight: 700,
         bgcolor: (t) => (color !== 'default' ? alpha(t.palette[color].main, 0.15) : alpha(t.palette.text.primary, 0.08)),
         color: (t) => (color !== 'default' ? `${color}.main` : 'text.secondary'),

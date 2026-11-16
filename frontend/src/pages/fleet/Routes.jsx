@@ -19,6 +19,7 @@ import { api } from '../../api/client.js';
 import { useToast } from '../../context/ToastContext.jsx';
 import { useFleetPermissions } from '../../utils/fleetPermissions.js';
 import { ResponsiveDialog } from '../../components/common/ui.jsx';
+import PlaceField, { forgetPlaces } from '../../components/fleet/PlaceField.jsx';
 import { pageSx } from './_ui.jsx';
 import { Deck, Glass, MiniStat, SlimHeader, StatusPill } from '../../components/dashboard/commandUi.jsx';
 import RouteStageDialog from '../../components/fleet/RouteStageDialog.jsx';
@@ -101,12 +102,14 @@ export default function Routes() {
     setSearchParams({}, { replace: true });
   }, [searchParams, setSearchParams, canManage, loading, rows]);
   const save = async () => {
-    if (!form.name) return toast.error('Route name is required');
+    // A route with both ends needs no other name: "DAR ES SALAAM → NDOLA".
+    const name = form.name || (form.origin && form.destination ? `${form.origin.trim().toUpperCase()} → ${form.destination.trim().toUpperCase()}` : '');
+    if (!name) return toast.error('Route name is required');
     setSaving(true);
     try {
-      const payload = { ...form, restStops: form.restStops || [], distanceKm: form.distanceKm ? Number(form.distanceKm) : undefined, expectedHours: form.expectedHours ? Number(form.expectedHours) : undefined, overstayDays: form.overstayDays === '' ? null : Number(form.overstayDays), warningDays: form.warningDays === '' ? null : Number(form.warningDays), refuelPoints: form.refuelPoints.filter((p) => p.locationName).map((p, i) => ({ ...p, sequence: i + 1, expectedLitres: p.expectedLitres ? Number(p.expectedLitres) : undefined, distanceFromOriginKm: p.distanceFromOriginKm ? Number(p.distanceFromOriginKm) : undefined })) };
+      const payload = { ...form, name, restStops: form.restStops || [], distanceKm: form.distanceKm ? Number(form.distanceKm) : undefined, expectedHours: form.expectedHours ? Number(form.expectedHours) : undefined, overstayDays: form.overstayDays === '' ? null : Number(form.overstayDays), warningDays: form.warningDays === '' ? null : Number(form.warningDays), refuelPoints: form.refuelPoints.filter((p) => p.locationName).map((p, i) => ({ ...p, sequence: i + 1, expectedLitres: p.expectedLitres ? Number(p.expectedLitres) : undefined, distanceFromOriginKm: p.distanceFromOriginKm ? Number(p.distanceFromOriginKm) : undefined })) };
       if (form.id) await api.patch(`/fleet/routes/${form.id}`, payload, { _silent: true }); else await api.post('/fleet/routes', payload, { _silent: true });
-      toast.success('Route saved'); setDialog(false); load();
+      toast.success('Route saved'); setDialog(false); forgetPlaces(); load();
     } catch (e) { toast.error(e.response?.data?.message || 'Could not save route'); } finally { setSaving(false); }
   };
 
@@ -249,9 +252,10 @@ export default function Routes() {
         <DialogTitle sx={{ fontWeight: 900 }}>{form.id ? 'Edit route' : 'New route'}</DialogTitle>
         <DialogContent dividers>
           <Grid container spacing={2}>
-            <Grid item xs={12}><TextField required fullWidth size="small" label="Route name" value={form.name} onChange={(e) => setForm((f) => ({ ...f, name: e.target.value }))} /></Grid>
-            <Grid item xs={12} sm={6}><TextField fullWidth size="small" label="Origin" value={form.origin || ''} onChange={(e) => setForm((f) => ({ ...f, origin: e.target.value }))} /></Grid>
-            <Grid item xs={12} sm={6}><TextField fullWidth size="small" label="Destination" value={form.destination || ''} onChange={(e) => setForm((f) => ({ ...f, destination: e.target.value }))} /></Grid>
+            <Grid item xs={12}><TextField fullWidth size="small" label="Route name" helperText="Leave empty to name it Origin → Destination" value={form.name} onChange={(e) => setForm((f) => ({ ...f, name: e.target.value }))} /></Grid>
+            {/* Picked from the places list; a new town typed here becomes a place when the route is saved. */}
+            <Grid item xs={12} sm={6}><PlaceField label="Origin" value={form.origin} onChange={(v) => setForm((f) => ({ ...f, origin: v }))} helperText="Pick a place or type a new one" /></Grid>
+            <Grid item xs={12} sm={6}><PlaceField label="Destination" value={form.destination} onChange={(v) => setForm((f) => ({ ...f, destination: v }))} /></Grid>
             <Grid item xs={6} sm={3}><TextField fullWidth size="small" type="number" label="Distance (km)" value={form.distanceKm} onChange={(e) => setForm((f) => ({ ...f, distanceKm: e.target.value }))} /></Grid>
             <Grid item xs={6} sm={3}><TextField fullWidth size="small" type="number" label="Expected hours" value={form.expectedHours} onChange={(e) => setForm((f) => ({ ...f, expectedHours: e.target.value }))} /></Grid>
             <Grid item xs={12} sm={6}><TextField select fullWidth size="small" label="Compliance class" value={form.complianceOperation || (form.isCrossBorder ? 'CROSS_BORDER' : 'LOCAL')} onChange={(e) => setForm((f) => ({ ...f, complianceOperation: e.target.value, isCrossBorder: ['CROSS_BORDER', 'TRANSIT'].includes(e.target.value) }))}>{OPS.map(([value, label]) => <MenuItem key={value} value={value}>{label}</MenuItem>)}</TextField></Grid>

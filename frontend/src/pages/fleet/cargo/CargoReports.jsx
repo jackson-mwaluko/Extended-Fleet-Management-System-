@@ -7,6 +7,7 @@ import KeyboardArrowDownIcon from '@mui/icons-material/KeyboardArrowDown';
 import KeyboardArrowRightIcon from '@mui/icons-material/KeyboardArrowRight';
 import LocalShippingIcon from '@mui/icons-material/LocalShippingOutlined';
 import PersonIcon from '@mui/icons-material/PersonOutline';
+import { alpha } from '@mui/material/styles';
 import { DataGrid, GridToolbarColumnsButton } from '@mui/x-data-grid';
 import { api, downloadFile } from '../../../api/client.js';
 import { useToast } from '../../../context/ToastContext.jsx';
@@ -25,7 +26,7 @@ function LoadingColumnsToolbar() {
   return <Box sx={{ px: 1, py: 0.5 }}><GridToolbarColumnsButton /></Box>;
 }
 
-const metricCardSx = { flex: '1 1 170px', p: 1.5, borderRadius: 2.5, bgcolor: 'background.paper', border: '1px solid', borderColor: 'divider' };
+const metricCardSx = { flex: '1 1 170px', p: 1.5, borderRadius: '12px', bgcolor: 'background.paper', border: '1px solid', borderColor: 'divider' };
 
 function RepeatTruckRow({ row }) {
   const [open, setOpen] = useState(false);
@@ -57,7 +58,7 @@ function RepeatTruckRow({ row }) {
             </Stack>
             <Stack spacing={1.25}>
               {trips.map((trip) => (
-                <Card key={trip.id} variant="outlined" sx={{ p: 1.5, borderRadius: 2.5 }}>
+                <Card key={trip.id} variant="outlined" sx={{ p: 1.5, borderRadius: '12px' }}>
                   <Stack direction={{ xs: 'column', lg: 'row' }} spacing={2} divider={<Divider orientation="vertical" flexItem />}>
                     <Box sx={{ minWidth: 190 }}><Typography fontWeight={900}>{trip.shipmentNumber}</Typography><Typography variant="body2" color="primary.main" fontWeight={700}>{trip.client}</Typography>{trip.trailer && <Typography variant="caption" color="text.secondary">Trailer {trip.trailer}</Typography>}</Box>
                     <Box sx={{ flex: 1, minWidth: 180 }}><Typography variant="caption" color="text.secondary">Route</Typography><Typography variant="body2" fontWeight={700}>{trip.route}</Typography></Box>
@@ -107,7 +108,7 @@ const REPORT_CONFIG = {
   },
 };
 
-export default function CargoReports({ pathname }) {
+export default function CargoReports({ pathname, hideSubtitle = false }) {
   const cfg = REPORT_CONFIG[pathname] || REPORT_CONFIG['/fleet/cargo/reports/loading'];
   const isMovementReport = ['loading', 'offloading'].includes(cfg.kind);
   const defaultColumns = cfg.kind === 'offloading' ? DEFAULT_OFFLOADING_COLUMNS : DEFAULT_LOADING_COLUMNS;
@@ -202,7 +203,7 @@ export default function CargoReports({ pathname }) {
 
   return (
     <Box>
-      <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>{cfg.subtitle}</Typography>
+      {!hideSubtitle && <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>{cfg.subtitle}</Typography>}
 
       <Card sx={{ ...softCard, p: 2, mb: 2 }}>
         <Stack spacing={2}>
@@ -238,7 +239,7 @@ export default function CargoReports({ pathname }) {
           </Stack>
 
           {!can('fleet.cargo.export') && (
-            <Alert severity="info" sx={{ borderRadius: 2 }}>Preview only — Excel export needs cargo export permission.</Alert>
+            <Alert severity="info" sx={{ borderRadius: '10px' }}>Preview only — Excel export needs cargo export permission.</Alert>
           )}
         </Stack>
       </Card>
@@ -281,7 +282,7 @@ export default function CargoReports({ pathname }) {
       )}
 
       {cfg.kind === 'repeat-trucks' && !loadingPreview && preview?.rows?.length === 0 && (
-        <Alert severity="success" sx={{ borderRadius: 3, mb: 2 }}>No repeat trucks in this period.</Alert>
+        <Alert severity="success" sx={{ borderRadius: '14px', mb: 2 }}>No repeat trucks in this period.</Alert>
       )}
 
       {isMovementReport && (
@@ -300,7 +301,7 @@ export default function CargoReports({ pathname }) {
               </TextField>
             </Stack>
           </Card>
-          <Card sx={{ ...softCard, height: 560 }}>
+          <Card sx={{ ...softCard, overflow: 'hidden', height: loadingPreview && !preview ? 380 : Math.min(620, 50 + 46 + 52 * Math.max(Math.min(preview?.rows?.length || 0, 25), 3) + 56) }}>
             <DataGrid
               rows={preview?.rows || []}
               columns={loadingColumns}
@@ -312,7 +313,16 @@ export default function CargoReports({ pathname }) {
               onRowClick={(p) => setDetailId(p.row.id)}
               pageSizeOptions={[25, 50, 100]}
               initialState={{ pagination: { paginationModel: { pageSize: 25 } } }}
-              sx={{ border: 0, '& .MuiDataGrid-row': { cursor: 'pointer' } }}
+              disableColumnSeparator
+              localeText={{ noRowsLabel: 'Nothing in this report for these filters' }}
+              sx={{
+                border: 0,
+                '& .MuiDataGrid-row': { cursor: 'pointer' },
+                '& .MuiDataGrid-row:hover': { bgcolor: (t) => alpha(t.palette.primary.main, 0.04) },
+                '& .MuiDataGrid-cell:focus, & .MuiDataGrid-cell:focus-within, & .MuiDataGrid-columnHeader:focus': { outline: 'none' },
+                '& .MuiDataGrid-columnHeaders, & .MuiDataGrid-columnHeader': { bgcolor: (t) => alpha(t.palette.primary.main, 0.04) },
+                '& .MuiDataGrid-columnHeaderTitle': { fontSize: 11, fontWeight: 800, letterSpacing: 0.9, textTransform: 'uppercase', color: 'text.secondary' },
+              }}
             />
           </Card>
           <CargoShipmentDetail open={!!detailId} shipmentId={detailId} onClose={() => setDetailId(null)} onUpdated={loadPreview} locations={locations} clients={clients} />
@@ -320,7 +330,7 @@ export default function CargoReports({ pathname }) {
       )}
 
       {cfg.kind === 'detention' && preview?.rows?.length > 0 && (
-        <Alert severity="success" sx={{ borderRadius: 3 }}>
+        <Alert severity="success" sx={{ borderRadius: '14px' }}>
           {preview.total} detention record{preview.total === 1 ? '' : 's'} match your filters. Use Export Excel to download the full register.
         </Alert>
       )}

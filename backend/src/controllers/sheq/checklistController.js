@@ -21,6 +21,7 @@ import { canAccessFleetCompany } from '../../utils/fleetAccess.js';
 import {
   BUILT_IN, CHECKLIST_KINDS, resolveChecklist, saveTemplate, activateTemplate,
 } from '../../services/fleet/checklistTemplate.service.js';
+import { partsForItem } from '../../services/fleet/truckComponents.service.js';
 
 async function companyOf(req) {
   const companyId = req.body?.companyId || req.query?.companyId || req.actingCompanyId;
@@ -47,6 +48,9 @@ const shape = (template) => ({
     requiresNote: item.requiresNote,
     isActive: item.isActive,
     sortOrder: item.sortOrder,
+    // The truck parts this question checks, as they will actually be used:
+    // SHEQ's choice, else the standard mapping for its code.
+    componentCodes: partsForItem(item),
   })),
 });
 
@@ -77,7 +81,7 @@ export const getStarterChecklist = asyncHandler(async (req, res) => {
       kind,
       name: kind === 'POST_TRIP' ? 'Truck condition' : 'Pre-trip safety',
       // A copy, so editing a starter can never mutate the module-level list.
-      items: BUILT_IN[kind].map((item) => ({ ...item })),
+      items: BUILT_IN[kind].map((item) => ({ ...item, componentCodes: partsForItem(item) })),
     },
   });
 });

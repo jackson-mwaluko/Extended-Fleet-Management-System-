@@ -9,7 +9,6 @@ vi.mock('../../../context/ToastContext.jsx', () => ({ useToast: () => ({ toast }
 vi.mock('../../../utils/fleetPermissions.js', () => ({ useFleetPermissions: () => ({ can: () => true }) }));
 vi.mock('./useCargoMasters.js', () => ({ useCargoMasters: () => ({ clients: [], locations: [] }) }));
 vi.mock('./CargoShipmentDetail.jsx', () => ({ default: () => null }));
-vi.mock('./CargoShipments.jsx', () => ({ default: () => null }));
 
 const report = {
   total: 1, summary: { Records: 1 },

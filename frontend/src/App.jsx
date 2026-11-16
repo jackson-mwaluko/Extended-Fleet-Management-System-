@@ -59,10 +59,12 @@ const Drivers = lazyWithRetry(() => import('./pages/fleet/Drivers.jsx'));
 const FleetImport = lazyWithRetry(() => import('./pages/fleet/FleetImport.jsx'));
 const Trips = lazyWithRetry(() => import('./pages/fleet/Trips.jsx'));
 const CargoPage = lazyWithRetry(() => import('./pages/fleet/cargo/CargoPage.jsx'));
+const TripSetup = lazyWithRetry(() => import('./pages/fleet/TripSetup.jsx'));
 const FleetClients = lazyWithRetry(() => import('./pages/fleet/FleetClients.jsx'));
 const TripOverstay = lazyWithRetry(() => import('./pages/fleet/TripOverstay.jsx'));
 const TripTat = lazyWithRetry(() => import('./pages/fleet/TripTat.jsx'));
 const TripUpdates = lazyWithRetry(() => import('./pages/fleet/TripUpdates.jsx'));
+const TripDates = lazyWithRetry(() => import('./pages/fleet/TripDates.jsx'));
 const DriverWorkspace = lazyWithRetry(() => import('./pages/fleet/DriverWorkspace.jsx'));
 const DriverTripHistory = lazyWithRetry(() => import('./pages/fleet/DriverTripHistory.jsx'));
 const MyFleet = lazyWithRetry(() => import('./pages/fleet/MyFleet.jsx'));
@@ -322,11 +324,14 @@ export default function App() {
         <Route path="fleet/routes" element={<FleetRoutes />} />
         <Route path="fleet/trips" element={<Trips />} />
         <Route path="fleet/clients" element={<FleetClients />} />
+        <Route path="fleet/setup" element={<Navigate to="/fleet/clients" replace />} />
+        <Route path="fleet/setup/:tab" element={<TripSetup />} />
         <Route path="fleet/cargo" element={<CargoPage />} />
         <Route path="fleet/cargo/allocate" element={<CargoPage />} />
         <Route path="fleet/cargo/loading" element={<CargoPage />} />
         <Route path="fleet/cargo/offloading" element={<CargoPage />} />
         <Route path="fleet/cargo/shipments" element={<CargoPage />} />
+        <Route path="fleet/cargo/reports" element={<CargoPage />} />
         <Route path="fleet/cargo/reports/loading" element={<CargoPage />} />
         <Route path="fleet/cargo/reports/offloading" element={<CargoPage />} />
         <Route path="fleet/cargo/reports/detention" element={<CargoPage />} />
@@ -341,6 +346,7 @@ export default function App() {
         <Route path="fleet/overstay" element={<TripOverstay />} />
         <Route path="fleet/turnaround" element={<TripTat />} />
         <Route path="fleet/trips/:id/updates" element={<TripUpdates />} />
+        <Route path="fleet/trips/:id/timeline" element={<TripDates />} />
         <Route path="report" element={<ReportIssue />} />
         <Route path="sheq" element={adminDashboard(<SheqDashboard />)} />
         <Route path="sheq/desk" element={<SheqDesk />} />
@@ -390,8 +396,11 @@ export default function App() {
         <Route path="compliance/dispatch" element={<Compliance view="dispatch" />} />
         <Route path="compliance/insurance-review" element={<ComplianceInsuranceReview />} />
         <Route path="compliance/trucks" element={<Compliance view="trucks" />} />
+        <Route path="compliance/trucks/:id" element={<Compliance view="truck" />} />
         <Route path="compliance/trailers" element={<Compliance view="trailers" />} />
+        <Route path="compliance/trailers/:id" element={<Compliance view="trailer" />} />
         <Route path="compliance/drivers" element={<Compliance view="drivers" />} />
+        <Route path="compliance/drivers/:id" element={<Compliance view="driver" />} />
         <Route path="compliance/documents" element={<Compliance view="documents" />} />
         <Route path="compliance/import" element={<Compliance view="import" />} />
         <Route path="compliance/types" element={<Compliance view="types" />} />

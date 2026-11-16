@@ -75,7 +75,7 @@ export default function CargoDeleteDialog({
             </Stack>
           )}
           {!loading && hasUsage && (
-            <Alert severity="warning" sx={{ borderRadius: 2 }}>
+            <Alert severity="warning" sx={{ borderRadius: '10px' }}>
               <Typography variant="subtitle2" sx={{ fontWeight: 700, mb: 0.5 }}>This item is in use</Typography>
               <UsageLine label="shipment" count={usage.shipments} />
               <UsageLine label="rate" count={usage.rates} />
@@ -86,7 +86,7 @@ export default function CargoDeleteDialog({
             </Alert>
           )}
           {!loading && !hasUsage && !error && (
-            <Alert severity="info" sx={{ borderRadius: 2 }}>
+            <Alert severity="info" sx={{ borderRadius: '10px' }}>
               Not used on any trips yet. Safe to remove from dropdowns.
             </Alert>
           )}

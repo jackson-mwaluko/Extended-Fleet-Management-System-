@@ -52,14 +52,14 @@ export const cargoStatusColor = (s) => ({
 }[s] || 'default');
 
 export const softCard = {
-  borderRadius: 4,
+  borderRadius: '16px',
   border: '1px solid',
   borderColor: (t) => alpha(t.palette.divider, 0.7),
   boxShadow: (t) => `0 12px 30px -18px ${alpha(t.palette.common.black, 0.35)}`,
   backgroundImage: 'none',
 };
 
-export const btnSx = { borderRadius: 2, textTransform: 'none', fontWeight: 700 };
+export const btnSx = { borderRadius: '10px', textTransform: 'none', fontWeight: 700 };
 
 /** Consistent Allocate / cargo form controls (small outlined fields, equal input height). */
 export const cargoTextFieldProps = { size: 'small', fullWidth: true };

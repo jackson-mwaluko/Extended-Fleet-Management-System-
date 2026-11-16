@@ -14,6 +14,9 @@ export default function RelatedPages() {
   const { lang } = useI18n();
   const family = navFamily(filteredNav, pathname, search);
   if (family.length < 2) return null;
+  // Only the closest match is current: on /workshop/maintenance-plans the /workshop tab must not light up too.
+  const matches = family.filter((page) => pathIsActive(pathname, page, search));
+  const best = matches.reduce((a, b) => (String(b.path).split('?')[0].length > String(a?.path || '').split('?')[0].length ? b : a), null);
 
   return (
     <Box
@@ -26,8 +29,9 @@ export default function RelatedPages() {
       }}
     >
       {family.map((page) => {
-        const current = pathIsActive(pathname, page, search);
-        const label = fleetDriverText(lang, dynamicLabel(page.path, isStaff) || page.label);
+        const current = best === page;
+        // A sidebar entry can go by a shorter name as a tab ("Trip Setup" is the Clients tab).
+        const label = fleetDriverText(lang, page.tabLabel || dynamicLabel(page.path, isStaff) || page.label);
         const Icon = page.icon;
         return (
           <Box

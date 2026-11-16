@@ -16,12 +16,12 @@ import AllocateTruckDialog from '../fleet/AllocateTruckDialog.jsx';
 import { Eyebrow, Glass, MixBar, Ring, Stat, useDeck } from './commandUi.jsx';
 
 // Short labels for chips and bars; the API carries the long ones.
-const REASON_SHORT = {
+export const REASON_SHORT = {
   truckDown: 'Truck down', workshop: 'Workshop', sheq: 'SHEQ hold', noDriver: 'No driver', driverRestricted: 'Driver not cleared',
   noTrailer: 'No trailer', trailerDown: 'Trailer down', truckCompliance: 'Truck docs', trailerCompliance: 'Trailer docs',
   driverDocuments: 'Driver docs', otherHold: 'Other hold',
 };
-const REASON_TONE = {
+export const REASON_TONE = {
   truckDown: 'error', workshop: 'warning', sheq: 'error', noDriver: 'info', driverRestricted: 'warning',
   noTrailer: 'info', trailerDown: 'warning', truckCompliance: 'error', trailerCompliance: 'error', driverDocuments: 'warning', otherHold: 'secondary',
 };

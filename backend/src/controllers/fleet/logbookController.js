@@ -6,6 +6,41 @@ import { fleetScopeWhere, canAccessFleetCompany } from '../../utils/fleetAccess.
 
 const num = (v) => Number(v || 0);
 
+/**
+ * The logbook as one list: entries typed in or written by the post-trip
+ * checklist, beside the truck's fuel fills (Fuel records) and workshop jobs,
+ * which are shown read-only from where they are kept. Exported for the tests.
+ *
+ * Totals never count the same thing twice: post-trip fuel litres are left out
+ * for a trip that already has fuel fills recorded, and a typed repair is left
+ * out when its job number is a workshop job already listed.
+ */
+export function mergeLogbook(entries, fills, jobs) {
+  const fillTrips = new Set(fills.map((f) => f.tripId).filter(Boolean));
+  const jobNumbers = new Set(jobs.map((j) => j.jobNumber).filter(Boolean));
+  const own = entries.map((r) => ({
+    ...r,
+    source: r.source || 'MANUAL',
+    countedElsewhere: (r.type === 'FUEL' && r.source === 'POST_TRIP' && r.tripId && fillTrips.has(r.tripId))
+      || (r.type === 'REPAIR' && r.workshopJobNumber && jobNumbers.has(r.workshopJobNumber)),
+  }));
+  const fuelRows = fills.map((f) => ({
+    id: `fuel-${f.id}`, readOnly: true, source: 'FUEL_RECORD', type: 'FUEL', companyId: f.companyId, vehicleId: f.vehicleId, tripId: f.tripId || null, driverId: f.driverId || null,
+    entryDate: f.filledAt, fuelLitres: f.litres, fuelCost: f.totalAmount, fuelOdometer: f.odometer == null ? null : Math.round(Number(f.odometer)), fuelStation: f.stationName || null, status: 'RECORDED',
+  }));
+  const jobRows = jobs.map((j) => ({
+    id: `job-${j.id}`, readOnly: true, source: 'WORKSHOP', type: 'REPAIR', companyId: j.companyId, vehicleId: j.vehicleId, tripId: null,
+    entryDate: j.createdAt, repairDescription: j.description || j.category || 'Workshop job', workshopJobNumber: j.jobNumber, repairCost: j.totalCost, status: j.status,
+  }));
+  const rows = [...own, ...fuelRows, ...jobRows].sort((x, y) => new Date(y.entryDate) - new Date(x.entryDate));
+  const counted = rows.filter((r) => !r.countedElsewhere && r.status !== 'REJECTED');
+  const sum = (key) => counted.reduce((t, r) => t + num(r[key]), 0);
+  return {
+    rows,
+    totals: { distance: sum('distanceKm'), fuel: sum('fuelLitres'), oil: sum('oilLitres'), repairCost: sum('repairCost'), fuelCost: sum('fuelCost') },
+  };
+}
+
 // GET /fleet/logbook — list entries (optionally by vehicle/trip) + summary.
 export const listLogbook = asyncHandler(async (req, res) => {
   const scope = await fleetScopeWhere(req.user, req.actingCompanyId);
@@ -13,15 +48,29 @@ export const listLogbook = asyncHandler(async (req, res) => {
   if (req.query.vehicleId) where.vehicleId = req.query.vehicleId;
   if (req.query.tripId) where.tripId = req.query.tripId;
   if (req.query.type) where.type = req.query.type;
-  const rows = await prisma.vehicleLogbookEntry.findMany({ where, orderBy: { entryDate: 'desc' }, take: 500 });
+  const linked = { ...scope, ...(req.query.vehicleId ? { vehicleId: req.query.vehicleId } : {}) };
+  const wants = (type) => !req.query.type || req.query.type === type;
+  const [entries, fills, jobs] = await Promise.all([
+    prisma.vehicleLogbookEntry.findMany({ where, orderBy: { entryDate: 'desc' }, take: 500 }),
+    wants('FUEL') ? prisma.fuelTransaction.findMany({
+      where: { ...linked, ...(req.query.tripId ? { tripId: req.query.tripId } : {}) }, orderBy: { filledAt: 'desc' }, take: 500,
+      select: { id: true, companyId: true, vehicleId: true, tripId: true, driverId: true, litres: true, totalAmount: true, odometer: true, stationName: true, filledAt: true },
+    }).catch(() => []) : [],
+    wants('REPAIR') && !req.query.tripId ? prisma.workshopJob.findMany({
+      where: linked, orderBy: { createdAt: 'desc' }, take: 500,
+      select: { id: true, companyId: true, vehicleId: true, jobNumber: true, description: true, category: true, totalCost: true, status: true, createdAt: true },
+    }).catch(() => []) : [],
+  ]);
+  const { rows, totals } = mergeLogbook(entries, fills, jobs);
 
-  // Summary calculations.
-  const distance = rows.reduce((a, r) => a + num(r.distanceKm), 0);
-  const fuel = rows.reduce((a, r) => a + num(r.fuelLitres), 0);
-  const oil = rows.reduce((a, r) => a + num(r.oilLitres), 0);
-  const repairCost = rows.reduce((a, r) => a + num(r.repairCost), 0);
-  const fuelCost = rows.reduce((a, r) => a + num(r.fuelCost), 0);
-  const kmPerLitre = fuel > 0 ? distance / fuel : null;
+  // Registration numbers for the list.
+  const vehicleIds = [...new Set(rows.map((r) => r.vehicleId).filter(Boolean))];
+  const plates = vehicleIds.length ? await prisma.vehicle.findMany({ where: { id: { in: vehicleIds } }, select: { id: true, registrationNumber: true } }).catch(() => []) : [];
+  const plate = new Map(plates.map((v) => [v.id, v.registrationNumber]));
+  for (const r of rows) r.registrationNumber = plate.get(r.vehicleId) || null;
+
+  const { distance, fuel, oil, repairCost, fuelCost } = totals;
+  const kmPerLitre = fuel > 0 && distance > 0 ? distance / fuel : null;
 
   let expectedFuel = null; let variance = null; let openJobs = null; let vehicle = null;
   if (req.query.vehicleId) {
@@ -29,10 +78,12 @@ export const listLogbook = asyncHandler(async (req, res) => {
     const std = num(vehicle?.kmPerLitre);
     if (std > 0 && distance > 0) { expectedFuel = distance / std; variance = fuel - expectedFuel; }
     openJobs = await prisma.workshopJob.count({ where: { vehicleId: req.query.vehicleId, status: { not: 'RELEASED' } } }).catch(() => null);
+  } else {
+    openJobs = await prisma.workshopJob.count({ where: { ...scope, status: { not: 'RELEASED' } } }).catch(() => null);
   }
 
   res.json({ success: true, data: {
-    rows,
+    rows: rows.slice(0, 500),
     summary: {
       totalKm: Math.round(distance), totalFuel: Math.round(fuel * 10) / 10, avgKmPerLitre: kmPerLitre ? Math.round(kmPerLitre * 100) / 100 : null,
       expectedFuel: expectedFuel ? Math.round(expectedFuel) : null, fuelVariance: variance != null ? Math.round(variance * 10) / 10 : null,
@@ -92,4 +143,4 @@ export const updateLogbook = asyncHandler(async (req, res) => {
   res.json({ success: true, data: updated });
 });
 
-export default { listLogbook, createLogbook, updateLogbook };
+export default { listLogbook, createLogbook, updateLogbook, mergeLogbook };

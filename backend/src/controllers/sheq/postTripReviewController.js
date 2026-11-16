@@ -178,6 +178,8 @@ export const decidePostTripReview = asyncHandler(async (req, res) => {
     });
     const updated = await prisma.$transaction(async (tx) => {
       if (findings.length) await tx.postTripInspectionItem.updateMany({ where: { id: { in: findings.map((item) => item.id) } }, data: { workshopJobId: result.job.id } });
+      // The trip's defect entries in the vehicle logbook now point at the job.
+      await tx.vehicleLogbookEntry.updateMany({ where: { postTripInspectionId: inspection.id, type: 'DEFECT' }, data: { workshopJobNumber: result.job.jobNumber || null } });
       return tx.postTripInspection.update({ where: { id: inspection.id }, data: { status: 'REPAIR_REQUIRED', reviewedById: req.user.id, reviewedAt: new Date(), reviewNotes: reviewNotes || null } });
     });
     await logActivity({ userId: req.user.id, action: 'SHEQ_POST_TRIP_SEND_TO_WORKSHOP', entity: 'PostTripInspection', entityId: inspection.id, metadata: { vehicleId: vehicle.id, tripId: trip.id, workshopJobId: result.job.id, critical, reviewNotes }, ipAddress: req.ip });

@@ -15,16 +15,23 @@ import VisibilityRoundedIcon from '@mui/icons-material/VisibilityRounded';
 import HealthAndSafetyRoundedIcon from '@mui/icons-material/HealthAndSafetyRounded';
 import ChevronRightRoundedIcon from '@mui/icons-material/ChevronRightRounded';
 import InsertChartOutlinedRoundedIcon from '@mui/icons-material/InsertChartOutlinedRounded';
-import { Area, AreaChart, CartesianGrid, Cell, Pie, PieChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
+import WarningAmberRoundedIcon from '@mui/icons-material/WarningAmberRounded';
+import TrackChangesRoundedIcon from '@mui/icons-material/TrackChangesRounded';
+import EngineeringRoundedIcon from '@mui/icons-material/EngineeringRounded';
+import { Area, AreaChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import { api } from '../../api/client.js';
 import { pretty } from '../fleet/_shared.js';
-import { Deck, DeckShimmer, Glass, Hero, StatusPill, useDeck } from '../../components/dashboard/commandUi.jsx';
+import { Deck, DeckShimmer, Glass, SlimHeader, StatusPill, useDeck } from '../../components/dashboard/commandUi.jsx';
+import { MetricTile, UtilizationDonut } from '../../components/dashboard/journeyDeck.jsx';
+import {
+  Chip, DaysSafeCard, PerformanceGauge, Pipeline, RiskMatrix, RowList, SafetySpotlight,
+} from '../../components/dashboard/sheqCommandDeck.jsx';
+import { PercentBars } from '../../components/dashboard/complianceDeck.jsx';
 import { prefetchRoute } from '../../utils/prefetchRoute.js';
 import { useSheqCharts } from './_ui.jsx';
-import { AREA_COLORS, BarList, ChartTip, DomainCard, Panel, SEV_COLOR } from './sheqDeck.jsx';
+import { AREA_COLORS, ChartTip, DomainCard, Panel, SEV_COLOR, SectionLabel } from './sheqDeck.jsx';
 
 const n = (v) => Number(v || 0);
-const greeting = () => { const h = new Date().getHours(); return h < 12 ? 'Good morning' : h < 17 ? 'Good afternoon' : 'Good evening'; };
 const ago = (v) => {
   const days = Math.floor((Date.now() - new Date(v).getTime()) / 864e5);
   return days <= 0 ? 'today' : days === 1 ? 'yesterday' : `${days} days ago`;
@@ -64,6 +71,7 @@ export default function SheqDashboard() {
   const charts = useSheqCharts();
   const [data, setData] = useState(null);
   const [controls, setControls] = useState({});
+  const [spotlight, setSpotlight] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(false);
 
@@ -73,6 +81,9 @@ export default function SheqDashboard() {
       api.get('/sheq/dashboard', { _silent: true }).then((r) => r.data?.data || null).catch(() => null),
       api.get('/sheq/control-summary', { _silent: true }).then((r) => r.data?.data || {}).catch(() => ({})),
     ]).then(([dashboard, control]) => {
+      // The rotating truck is an extra: it loads on its own so a slow scan of
+      // the fleet never holds the dashboard back, and its failure is silent.
+      api.get('/sheq/truck-spotlight', { _silent: true }).then((r) => setSpotlight(r.data?.data || null)).catch(() => setSpotlight(null));
       setData(dashboard);
       setControls(control || {});
       setError(!dashboard);
@@ -110,10 +121,26 @@ export default function SheqDashboard() {
   const onTrackPct = openCases ? Math.round(((openCases - offTrack) / openCases) * 100) : 100;
 
   const trend = data?.trend || [];
-  const severity = useMemo(() => (data?.bySeverity || []).filter((x) => x.count > 0)
-    .map((x) => ({ key: x.severity, name: pretty(x.severity), value: x.count, fill: SEV_COLOR[x.severity] || '#94a3b8' })), [data]);
-  const sevTotal = severity.reduce((s, x) => s + x.value, 0);
-  const areas = (data?.byArea || []).map((x, i) => ({ name: pretty(x.area), value: x.count, color: AREA_COLORS[i % AREA_COLORS.length] }));
+  const areas = useMemo(() => (data?.byArea || []).filter((x) => x.count > 0).map((x) => ({ name: pretty(x.area), value: x.count })), [data]);
+  const areaTotal = areas.reduce((sum, x) => sum + x.value, 0);
+
+  // The rates behind the gauge. With no open cases there is nothing to be
+  // on or off track, so they read as unknown rather than a flattering 100%.
+  const share = (bad) => (openCases ? Math.round(((openCases - Math.min(openCases, n(bad))) / openCases) * 100) : null);
+  const performance = [
+    { label: 'Have an owner', percent: share(k.unassigned), detail: 'Open cases assigned to someone' },
+    { label: 'Acknowledged in time', percent: share(k.slaAckOverdue), detail: 'Open cases inside their acknowledgement time' },
+    { label: 'Inside resolve time', percent: share(k.slaOverdue), detail: 'Open cases inside their resolve time' },
+    { label: 'Actions closed', percent: k.closureRate ?? null, detail: 'Corrective actions closed, of all raised' },
+  ];
+  const highRisk = n(k.critical) + n(k.highRiskTrips) + n(k.criticalRoadPatrol);
+  const count = (value, word) => `${value} ${word}`;
+  const safetyChecks = [
+    { label: 'Trucks clear', icon: LocalShippingRoundedIcon, ok: !n(k.trucksOnHold), problem: count(n(k.trucksOnHold), 'on hold'), onClick: go('/sheq/fleet-safety') },
+    { label: 'Post-trip checks', icon: HealthAndSafetyRoundedIcon, ok: !n(k.postTripWithDefects), problem: count(n(k.postTripWithDefects), 'with defects'), onClick: go('/sheq/post-trip-reviews') },
+    { label: 'Training in date', icon: SchoolRoundedIcon, ok: !n(k.trainingExpired), problem: count(n(k.trainingExpired), 'expired'), onClick: go('/sheq/assurance') },
+    { label: 'PPE stocked', icon: EngineeringRoundedIcon, ok: !n(k.ppeLowStock), problem: count(n(k.ppeLowStock), 'low'), onClick: go('/sheq/assurance') },
+  ];
 
   // Only the cases series is real; the API returns no per-domain history, so no
   // other card claims a trend it cannot back up.
@@ -133,7 +160,7 @@ export default function SheqDashboard() {
         { label: 'Critical open', value: n(k.critical), tone: 'error' },
         { label: 'Past resolve time', value: n(k.slaOverdue), tone: 'error' },
         { label: 'Past acknowledgement', value: n(k.slaAckOverdue), tone: 'error' },
-        { label: 'On track', value: 0, tone: 'info', display: `${onTrackPct}%` },
+        { label: 'On track', value: 0, tone: 'info', display: openCases ? `${onTrackPct}%` : '—' },
       ],
     },
     {
@@ -202,24 +229,33 @@ export default function SheqDashboard() {
 
   if (loading && !data) return <Deck label="SHEQ dashboard"><DeckShimmer /></Deck>;
 
+  const toneColor = (tone) => d.tone(tone);
+  const threeUp = (cols) => ({
+    display: 'grid', gap: 2, mb: 2,
+    gridTemplateColumns: { xs: '1fr', md: '1fr 1fr' },
+    '& > :last-child': { gridColumn: { md: '1 / -1' } },
+    '@media (min-width: 1200px)': { gridTemplateColumns: cols, '& > :last-child': { gridColumn: 'auto' } },
+  });
+
   return (
     <Deck label="SHEQ dashboard">
-      <Hero
-        kicker="SHEQ · Safety, health, environment & quality"
-        title="SHEQ command"
-        lede={data
-          ? (calm ? `${greeting()}. Nothing needs action — cases, controls and prevention are on track.` : `${greeting()}. ${open.length} thing${open.length === 1 ? '' : 's'} need${open.length === 1 ? 's' : ''} action · ${openCases} open case${openCases === 1 ? '' : 's'}.`)
-          : 'Cases, controls and the work that keeps the fleet safe.'}
+      <SlimHeader
+        icon={HealthAndSafetyRoundedIcon}
+        title="SHEQ Command Centre"
+        lede={data && !calm
+          ? `Safety, Health, Environment and Quality Performance · ${open.length} thing${open.length === 1 ? '' : 's'} need${open.length === 1 ? 's' : ''} action`
+          : 'Safety, Health, Environment and Quality Performance'}
         status={data && <StatusPill label={calm ? 'All clear' : `${open.length} to do`} tone={calm ? 'success' : 'warning'} pulse={!calm} />}
         refreshing={loading}
         onRefresh={load}
         refreshLabel="Refresh SHEQ dashboard"
-        links={[
-          { label: 'My desk', onClick: go('/sheq/desk'), onPointerEnter: () => prefetchRoute('/sheq/desk') },
-          { label: 'Log observation', onClick: go('/sheq/observe') },
-          { label: 'Report issue', onClick: go('/report'), onPointerEnter: () => prefetchRoute('/report') },
-          { label: 'Reports', onClick: go('/sheq/reports') },
-        ]}
+        actions={[
+          ['My desk', '/sheq/desk'], ['Log observation', '/sheq/observe'], ['Report issue', '/report'], ['Reports', '/sheq/reports'],
+        ].map(([label, to]) => (
+          <Button key={label} size="small" onClick={go(to)} onPointerEnter={() => prefetchRoute(to)} sx={{ borderRadius: 999, textTransform: 'none', fontWeight: 700, fontSize: 12.5, px: 1.2, minWidth: 0 }}>
+            {label}
+          </Button>
+        ))}
       />
 
       {error && !data ? (
@@ -229,23 +265,67 @@ export default function SheqDashboard() {
         </Glass>
       ) : (
         <>
-          {/* Six domains instead of twenty-two separate KPI cards. Every metric
-              that had its own card still appears, as a row inside the domain it
-              belongs to, so nothing was dropped to make the page quieter. */}
-          <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', sm: 'repeat(2, minmax(0, 1fr))', lg: 'repeat(3, minmax(0, 1fr))' }, gap: 1.75, mb: 2 }}>
-            {DOMAINS.map((dom, i) => (
-              <DomainCard key={dom.name} delay={i * 45} identity={dom.identity} icon={dom.icon} name={dom.name}
-                subtitle={dom.subtitle} lead={dom.lead} rows={dom.rows} series={dom.series} trendNote={dom.trendNote}
-                onOpen={go(dom.to)} />
-            ))}
+          {/* ── SHEQ in seven numbers ───────────────────────────────────── */}
+          <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr 1fr', sm: 'repeat(4, 1fr)', lg: 'repeat(7, minmax(0, 1fr))' }, gap: 1.25, mb: 2 }}>
+            <MetricTile icon={ReportProblemRoundedIcon} tone="primary" label="Incidents" value={openCases} detail={`open · ${n(k.total)} recorded in all`} onClick={go('/sheq/desk')} />
+            <MetricTile icon={WarningAmberRoundedIcon} tone={highRisk ? 'error' : 'info'} label="High-Risk Items" value={highRisk} detail={`${n(k.critical)} critical cases`} onClick={go('/sheq/desk')} />
+            <MetricTile icon={FactCheckRoundedIcon} tone="info" label="Inspections" value={n(k.inspectionsCompleted)} detail={`completed · ${n(k.inspectionsDue)} due now`} onClick={go('/sheq/inspections')} />
+            <MetricTile icon={TrackChangesRoundedIcon} tone={!openCases ? 'info' : onTrackPct >= 90 ? 'success' : 'warning'} label="Cases On Track" value={openCases ? `${onTrackPct}%` : '—'} detail={openCases ? 'owned and inside their time' : 'no open cases'} onClick={go('/sheq/desk')} />
+            <MetricTile icon={RecyclingRoundedIcon} tone={n(k.environmentalOpen) ? 'warning' : 'success'} label="Environmental" value={n(k.environmentalOpen)} detail="open events" onClick={go('/sheq/environment')} />
+            <MetricTile icon={VerifiedRoundedIcon} tone={n(k.qualityNcrOpen) ? 'warning' : 'info'} label="Quality (NCR)" value={n(k.qualityNcrOpen)} detail="open non-conformances" onClick={go('/sheq/quality')} />
+            <MetricTile icon={PlaylistAddCheckRoundedIcon} tone={n(k.correctiveOverdue) ? 'error' : 'info'} label="Actions Open" value={n(k.correctiveOpen)} detail={`${n(k.correctiveOverdue)} overdue`} onClick={go('/sheq/actions')} />
           </Box>
 
-          {/* Charts only when there is something to draw — a blank axis is worse
-              than no chart. */}
-          <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', lg: 'minmax(0, 1.75fr) minmax(0, 1fr)' }, gap: 1.75, mb: 2 }}>
-            <Panel title="Cases by month" subtitle="Cases and near misses · last 6 months" delay={120}
+          {/* ── The truck, and how the open cases are being handled ─────── */}
+          <Box sx={{ display: 'grid', gap: 2, mb: 2, gridTemplateColumns: { xs: '1fr', lg: 'minmax(0, 1.25fr) minmax(0, 1fr)' } }}>
+            <SafetySpotlight spotlight={spotlight} fallbackChecks={safetyChecks} onNavigate={navigate} />
+            <PerformanceGauge
+              title="SHEQ Performance"
+              percent={openCases ? onTrackPct : null}
+              caption={openCases ? 'Cases on track' : 'No open cases'}
+              rows={performance}
+              note="On track = an open case that has an owner and is inside its acknowledgement and resolve times."
+            />
+          </Box>
+
+          {/* ── People, trucks back from the road, readiness ── */}
+          <Box sx={threeUp('minmax(0, 0.9fr) minmax(0, 1.1fr) minmax(0, 1.1fr)')}>
+            <DaysSafeCard safety={data?.safety} injuries={n(k.injuries)} nearMisses={n(k.nearMiss)} onOpen={go('/sheq/desk')} />
+            <Pipeline
+              title="Post-trip Truck Reviews"
+              onOpen={go('/sheq/post-trip-reviews')}
+              linkLabel="Review"
+              steps={[
+                { label: 'Waiting on the driver checklist', value: n(k.postTripAwaitingChecklist), tone: 'info', hint: 'Trucks back from a route whose driver has not filled in the checklist yet' },
+                { label: 'Waiting for SHEQ review', value: n(k.postTripAwaitingSheq), tone: 'warning', hint: 'Checklists submitted and waiting for SHEQ' },
+                { label: 'Reported not in order', value: n(k.postTripWithDefects), tone: 'error', hint: 'Submitted with a defect — blocked from allocation until reviewed' },
+                { label: 'Signed off clean, ready to clear', value: n(k.postTripClearable), tone: 'success', hint: 'Submitted with no defects; can be cleared together' },
+              ]}
+              footnote="A truck reported not in order stays blocked from allocation until SHEQ reviews it."
+            />
+            <RowList
+              title="Training & Readiness"
+              onViewAll={go('/sheq/assurance')}
+              viewAllLabel="Assurance"
+              rows={[
+                { key: 'expired', lead: 'People with expired training', value: n(k.trainingExpired), tone: 'error' },
+                { key: 'overdue', lead: 'Required training past its due date', value: n(k.trainingOverdue), tone: 'error' },
+                { key: 'expiring', lead: 'Training expiring within 45 days', value: n(k.trainingExpiring), tone: 'warning' },
+                { key: 'equipment', lead: 'Emergency equipment needing attention', value: n(k.emergencyEquipmentAttention), tone: 'warning' },
+                { key: 'ppe', lead: 'PPE items below minimum stock', value: n(k.ppeLowStock), tone: 'warning' },
+              ].map((row) => ({
+                key: row.key, icon: SchoolRoundedIcon, lead: row.lead,
+                chip: <Chip color={toneColor(row.value ? row.tone : 'success')}>{row.value}</Chip>,
+                onClick: go('/sheq/assurance'),
+              }))}
+            />
+          </Box>
+
+          {/* ── Trend, categories, risks ────────────────────────────────── */}
+          <Box sx={threeUp('minmax(0, 1.15fr) minmax(0, 1fr) minmax(0, 1.25fr)')}>
+            <Panel title="Incident Trend" subtitle="Cases and near misses · last 6 months" delay={80}
               action={<StatusPill label={`${n(k.nearMiss)} near misses`} tone={n(k.nearMiss) ? 'warning' : 'info'} />}>
-              <Box sx={{ height: 250 }}>
+              <Box sx={{ height: 190 }}>
                 {hasTrend ? (
                   <ResponsiveContainer width="100%" height="100%">
                     <AreaChart data={trend} margin={{ top: 8, right: 8, left: -14, bottom: 0 }}>
@@ -263,100 +343,121 @@ export default function SheqDashboard() {
                       <XAxis dataKey="month" tick={charts.tick} tickLine={false} axisLine={false} />
                       <YAxis allowDecimals={false} tick={charts.tick} tickLine={false} axisLine={false} width={32} />
                       <Tooltip content={<ChartTip />} cursor={{ stroke: alpha(charts.primary, 0.25), strokeWidth: 2 }} />
-                      <Area type="monotone" dataKey="incidents" name="Cases" stroke={charts.primary} strokeWidth={2.75} fill="url(#sheqDashCases)" dot={false} activeDot={{ r: 5, strokeWidth: 2, stroke: '#fff' }} animationDuration={1100} />
+                      <Area type="monotone" dataKey="incidents" name="Cases" stroke={charts.primary} strokeWidth={2.75} fill="url(#sheqDashCases)" dot={{ r: 3 }} activeDot={{ r: 5, strokeWidth: 2, stroke: '#fff' }} animationDuration={1100} />
                       <Area type="monotone" dataKey="nearMisses" name="Near misses" stroke={charts.warning} strokeWidth={2.75} fill="url(#sheqDashNear)" dot={false} activeDot={{ r: 5, strokeWidth: 2, stroke: '#fff' }} animationDuration={1300} />
                     </AreaChart>
                   </ResponsiveContainer>
                 ) : <ChartEmpty text="Cases appear here once the first one is logged" />}
               </Box>
             </Panel>
-
-            <Panel title="How serious" subtitle="All recorded cases by severity" delay={160}>
-              {sevTotal ? (
-                <>
-                  <Box sx={{ position: 'relative', height: 180 }}>
-                    <ResponsiveContainer width="100%" height="100%">
-                      <PieChart>
-                        <Pie data={severity} dataKey="value" nameKey="name" innerRadius={55} outerRadius={80} paddingAngle={3} cornerRadius={8} stroke="none" animationDuration={1000}>
-                          {severity.map((s) => <Cell key={s.key} fill={s.fill} />)}
-                        </Pie>
-                        <Tooltip content={<ChartTip />} />
-                      </PieChart>
-                    </ResponsiveContainer>
-                    <Box sx={{ position: 'absolute', inset: 0, display: 'grid', placeItems: 'center', pointerEvents: 'none' }}>
-                      <Box sx={{ textAlign: 'center' }}>
-                        <Typography sx={{ fontSize: d.fs(26), fontWeight: 800, letterSpacing: '-0.04em', lineHeight: 1 }}>{sevTotal}</Typography>
-                        <Typography sx={{ fontSize: d.fs(11), color: 'text.secondary' }}>cases</Typography>
-                      </Box>
-                    </Box>
-                  </Box>
-                  <Box sx={{ display: 'grid', gap: '1px', bgcolor: d.border, borderRadius: '12px', overflow: 'hidden', border: `1px solid ${d.border}`, mt: 1.5 }}>
-                    {severity.map((s) => (
-                      <Stack key={s.key} direction="row" alignItems="center" spacing={1} sx={{ bgcolor: 'background.paper', px: 1.3, py: 0.7 }}>
-                        <Box sx={{ width: 8, height: 8, borderRadius: '3px', bgcolor: s.fill, flexShrink: 0 }} />
-                        <Typography sx={{ flex: 1, fontSize: d.fs(12.5), color: 'text.secondary' }} noWrap>{s.name}</Typography>
-                        <Typography sx={{ fontSize: d.fs(12.5), fontWeight: 700, fontVariantNumeric: 'tabular-nums' }}>
-                          {s.value}
-                          <Box component="span" sx={{ color: 'text.disabled', fontWeight: 600 }}> · {Math.round((s.value / sevTotal) * 100)}%</Box>
-                        </Typography>
-                      </Stack>
-                    ))}
-                  </Box>
-                </>
-              ) : <ChartEmpty text="No cases recorded yet" />}
-            </Panel>
+            <UtilizationDonut
+              title="Incidents by Category"
+              mix={areas}
+              colors={AREA_COLORS}
+              centreValue={areaTotal}
+              centreCaption="Incidents"
+              empty="No cases recorded yet."
+            />
+            <RiskMatrix matrix={data?.riskMatrix} onViewAll={go('/sheq/risk-register')} />
           </Box>
 
-          {/* Each card keeps its own height instead of stretching to the tallest one. */}
-          <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', lg: 'minmax(0, 1fr) minmax(0, 1.4fr) minmax(0, 1fr)' }, gap: 1.75, alignItems: 'start' }}>
-            <Panel title="Where cases come from" subtitle="By SHEQ area" delay={100}>
-              <BarList rows={areas} emptyText="No cases by area yet" />
-            </Panel>
-
-            <Panel title="Recent cases" subtitle="Newest first" delay={140}
-              action={<ButtonBase onClick={go('/sheq/desk')} sx={{ ...d.focus, height: 30, px: 1.3, borderRadius: 999, fontSize: d.fs(12.5), fontWeight: 700, color: d.navy, bgcolor: alpha(d.navy, 0.08) }}>Open desk</ButtonBase>}>
-              {(data?.recent || []).length ? (
-                <Stack spacing={0.5}>
-                  {data.recent.map((r, i) => {
-                    const c = SEV_COLOR[r.severity] || '#94a3b8';
-                    return (
-                      <ButtonBase key={r.id} onClick={go(`/sheq/cases/${r.id}`)} sx={{
-                        ...d.focus, width: '100%', justifyContent: 'flex-start', gap: 1.25, px: 1.1, py: 1, borderRadius: '14px', textAlign: 'left',
-                        animation: 'deckFade .4s ease both', animationDelay: `${180 + i * 40}ms`, '&:hover': { bgcolor: d.subtle },
-                      }}>
-                        <Box sx={{ width: 4, alignSelf: 'stretch', borderRadius: 99, bgcolor: c, flexShrink: 0 }} />
-                        <Box sx={{ flex: 1, minWidth: 0 }}>
-                          <Stack direction="row" spacing={0.75} alignItems="center">
-                            <Typography sx={{ fontSize: d.fs(13), fontWeight: 750 }} noWrap>{r.reportNumber}</Typography>
-                            <Box sx={{ px: 0.8, height: 20, display: 'inline-flex', alignItems: 'center', borderRadius: 999, fontSize: d.fs(10.5), fontWeight: 700, color: c, bgcolor: alpha(c, 0.12) }}>{pretty(r.severity)}</Box>
-                          </Stack>
-                          <Typography sx={{ fontSize: d.fs(12), color: 'text.secondary' }} noWrap>{pretty(r.serviceArea)} · {r.categoryLabel || '—'} · {pretty(r.status)}</Typography>
-                        </Box>
-                        <Typography sx={{ fontSize: d.fs(11.5), color: 'text.secondary', flexShrink: 0 }}>{ago(r.createdAt)}</Typography>
-                      </ButtonBase>
-                    );
-                  })}
-                </Stack>
-              ) : <Typography sx={{ py: 4, textAlign: 'center', color: 'text.secondary', fontWeight: 600 }}>No SHEQ cases yet</Typography>}
-            </Panel>
-
-            <Panel title="Go to" subtitle="The rest of SHEQ" delay={180}>
-              <Box sx={{ display: 'grid', gridTemplateColumns: '1fr', gap: 0.25 }}>
-                {QUICK.map(([Icon, label, to]) => (
-                  <ButtonBase key={label} onClick={go(to)} onPointerEnter={() => prefetchRoute(to)} sx={{
-                    ...d.focus, width: '100%', justifyContent: 'flex-start', gap: 1.1, px: 1, py: 0.8, borderRadius: '12px', textAlign: 'left',
-                    '&:hover': { bgcolor: d.subtle, '& .chev': { transform: 'translateX(3px)', color: d.navy } },
-                  }}>
-                    <Box sx={{ width: 28, height: 28, borderRadius: '9px', display: 'grid', placeItems: 'center', color: d.navy, bgcolor: alpha(d.navy, 0.1), flexShrink: 0 }}>
-                      <Icon sx={{ fontSize: 16 }} />
-                    </Box>
-                    <Typography sx={{ flex: 1, fontSize: d.fs(13), fontWeight: 600 }}>{label}</Typography>
-                    <ChevronRightRoundedIcon className="chev" sx={{ fontSize: 18, color: 'text.disabled', transition: 'transform .18s ease, color .18s ease' }} />
-                  </ButtonBase>
-                ))}
-              </Box>
-            </Panel>
+          {/* ── What happened, what was checked, what is waiting ────────── */}
+          <Box sx={threeUp('minmax(0, 1.2fr) minmax(0, 1fr) minmax(0, 1.1fr)')}>
+            <RowList
+              title="Recent Incidents"
+              onViewAll={go('/sheq/desk')}
+              empty="No SHEQ cases yet."
+              rows={(data?.recent || []).slice(0, 5).map((r) => ({
+                key: r.id,
+                lead: `${r.reportNumber} · ${r.categoryLabel || pretty(r.serviceArea)}`,
+                sub: `${pretty(r.serviceArea)} · ${pretty(r.status)}`,
+                aside: ago(r.createdAt),
+                chip: <Chip color={SEV_COLOR[r.severity] || '#94a3b8'}>{pretty(r.severity)}</Chip>,
+                onClick: go(`/sheq/cases/${r.id}`),
+              }))}
+            />
+            <RowList
+              title="Inspections & Audits"
+              onViewAll={go('/sheq/inspections')}
+              rows={[
+                { key: 'done', lead: 'Inspections completed', value: n(k.inspectionsCompleted), tone: 'success', always: true },
+                { key: 'findings', lead: 'Inspections with findings', value: n(k.inspectionsFailed), tone: 'warning' },
+                { key: 'due', lead: 'Inspections due now', value: n(k.inspectionsDue), tone: 'warning' },
+                { key: 'talks', lead: 'Toolbox talks planned', value: n(k.toolboxPlanned), tone: 'info', always: true },
+                { key: 'permits', lead: 'Active permits to work', value: n(controls.activePermits), tone: 'info', always: true, to: '/sheq/permits' },
+              ].map((row) => ({
+                key: row.key, icon: FactCheckRoundedIcon, lead: row.lead,
+                chip: <Chip color={toneColor(row.value || row.always ? row.tone : 'success')}>{row.value}</Chip>,
+                onClick: go(row.to || '/sheq/inspections'),
+              }))}
+            />
+            <RowList
+              title="Actions & Follow-ups"
+              note={open.length ? `(${open.length})` : undefined}
+              onViewAll={go('/sheq/actions')}
+              empty="Nothing is waiting on anyone."
+              rows={open.slice(0, 5).map((item) => ({
+                key: item.key, lead: item.label,
+                icon: item.severity === 'critical' ? WarningAmberRoundedIcon : PlaylistAddCheckRoundedIcon,
+                iconColor: toneColor(item.severity === 'critical' ? 'error' : item.severity === 'warning' ? 'warning' : 'info'),
+                chip: <Chip color={toneColor(item.severity === 'critical' ? 'error' : item.severity === 'warning' ? 'warning' : 'info')}>{item.value}</Chip>,
+                onClick: go(item.to),
+              }))}
+            />
           </Box>
+
+          {/* ── What kind of case, and how serious ── */}
+          <Box sx={{ display: 'grid', gap: 2, mb: 2, gridTemplateColumns: { xs: '1fr', md: '1fr 1fr' } }}>
+            <PercentBars
+              neutral
+              title="Most Common Incident Types"
+              rows={(() => {
+                const top = data?.topCategories || [];
+                const max = Math.max(1, ...top.map((c) => c.count));
+                return top.map((c) => ({ label: c.label, percent: Math.round((c.count / max) * 100), valueLabel: c.count, detail: `${c.label} · ${c.count} recorded` }));
+              })()}
+              empty="No cases recorded yet."
+            />
+            <PercentBars
+              neutral
+              title="Cases by Severity"
+              rows={(() => {
+                const order = ['CRITICAL', 'SERIOUS', 'MODERATE', 'MINOR'];
+                const rows = (data?.bySeverity || []).filter((x) => x.count > 0)
+                  .sort((a, b) => order.indexOf(a.severity) - order.indexOf(b.severity));
+                const max = Math.max(1, ...rows.map((x) => x.count));
+                return rows.map((x) => ({ label: pretty(x.severity), percent: Math.round((x.count / max) * 100), valueLabel: x.count, detail: `${pretty(x.severity)} · ${x.count} recorded` }));
+              })()}
+              empty="No cases recorded yet."
+            />
+          </Box>
+
+          {/* Every SHEQ measure, grouped by the part of SHEQ it belongs to. */}
+          <SectionLabel>Every SHEQ measure</SectionLabel>
+          <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', sm: 'repeat(2, minmax(0, 1fr))', lg: 'repeat(3, minmax(0, 1fr))' }, gap: 1.75, mb: 2 }}>
+            {DOMAINS.map((dom, i) => (
+              <DomainCard key={dom.name} delay={i * 45} identity={dom.identity} icon={dom.icon} name={dom.name}
+                subtitle={dom.subtitle} lead={dom.lead} rows={dom.rows} series={dom.series} trendNote={dom.trendNote}
+                onOpen={go(dom.to)} />
+            ))}
+          </Box>
+
+          <Panel title="Go to" subtitle="The rest of SHEQ" delay={120}>
+            <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', sm: 'repeat(2, minmax(0, 1fr))', lg: 'repeat(4, minmax(0, 1fr))' }, gap: 0.25 }}>
+              {QUICK.map(([Icon, label, to]) => (
+                <ButtonBase key={label} onClick={go(to)} onPointerEnter={() => prefetchRoute(to)} sx={{
+                  ...d.focus, width: '100%', justifyContent: 'flex-start', gap: 1.1, px: 1, py: 0.8, borderRadius: '12px', textAlign: 'left',
+                  '&:hover': { bgcolor: d.subtle, '& .chev': { transform: 'translateX(3px)', color: d.navy } },
+                }}>
+                  <Box sx={{ width: 28, height: 28, borderRadius: '9px', display: 'grid', placeItems: 'center', color: d.navy, bgcolor: alpha(d.navy, 0.1), flexShrink: 0 }}>
+                    <Icon sx={{ fontSize: 16 }} />
+                  </Box>
+                  <Typography sx={{ flex: 1, fontSize: d.fs(13), fontWeight: 600 }}>{label}</Typography>
+                  <ChevronRightRoundedIcon className="chev" sx={{ fontSize: 18, color: 'text.disabled', transition: 'transform .18s ease, color .18s ease' }} />
+                </ButtonBase>
+              ))}
+            </Box>
+          </Panel>
         </>
       )}
     </Deck>

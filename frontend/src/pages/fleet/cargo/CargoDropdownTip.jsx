@@ -6,11 +6,11 @@ export default function CargoDropdownTip({ compact = false }) {
     <Alert
       severity="info"
       icon={<SearchOutlinedIcon fontSize="small" />}
-      sx={{ borderRadius: 3, '& .MuiAlert-message': { width: '100%' } }}
+      sx={{ borderRadius: '14px', '& .MuiAlert-message': { width: '100%' } }}
     >
       <Box component="span" sx={{ typography: compact ? 'caption' : 'body2' }}>
         Allocate dropdowns are searchable — type a few letters to filter, e.g.{' '}
-        <Box component="span" sx={{ fontFamily: 'monospace', fontWeight: 700, bgcolor: 'action.hover', px: 0.75, py: 0.25, borderRadius: 1 }}>
+        <Box component="span" sx={{ fontFamily: 'monospace', fontWeight: 700, bgcolor: 'action.hover', px: 0.75, py: 0.25, borderRadius: '8px' }}>
           ins
         </Box>
         {' → '}

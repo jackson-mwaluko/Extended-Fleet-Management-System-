@@ -19,6 +19,20 @@ const MODULE_DASHBOARD_PATHS = new Set([
 
 export const isModuleDashboardItem = (item) => item?.moduleDashboard === true || MODULE_DASHBOARD_PATHS.has(item?.path);
 
+/*
+ * A department manager has ONE dashboard: their module's own, shown as "My
+ * Dashboard" in My Workspace (see pages/Dashboard.jsx). The same page listed
+ * again under the module would be a second door to the same room, so that
+ * entry is left out of their sidebar. Pages nested inside it are kept and
+ * come back as rows of their own.
+ */
+export const MANAGER_HOME_DASHBOARD = {
+  TRANSPORT_MANAGER: '/fleet',
+  OPERATIONS_MANAGER: '/fleet',
+  COMPLIANCE_MANAGER: '/compliance',
+  SHEQ_MANAGER: '/sheq',
+};
+
 export function useNavigationExperience() {
   const { user, moduleVisibility } = useAuth();
   const { can, canAny } = usePermissions();
@@ -37,7 +51,10 @@ export function useNavigationExperience() {
       return isModuleEnabled(moduleVisibility, moduleKey);
     };
 
+    const ownDashboard = MANAGER_HOME_DASHBOARD[user?.role] || null;
+
     const visible = (it) => itemModuleEnabled(it)
+      && (!ownDashboard || it.path !== ownDashboard)
       && (!it.hideForStaff || !isStaff)
       && (!it.hideForRoles || !it.hideForRoles.includes(user?.role))
       && canOpenNavItem(it, { user, can, canAny, canFleet });
@@ -62,8 +79,8 @@ export function useNavigationExperience() {
         const keepItem = (item) => visible(item)
           && (!isTransportCoordinator || entry.group !== 'Workshop and Maintenance' || item.path === '/workshop/issues')
           && (!restrictToCargoDuty
-            || (item.path === '/fleet/cargo/loading' && canFleet('fleet.cargo.loading.all'))
-            || (item.path === '/fleet/cargo/offloading' && canFleet('fleet.cargo.offloading.all')))
+            // Loading and offloading are both done from the one Trips board.
+            || (item.path === '/fleet/trips' && hasCargoDuty))
           && (isExecutive || item.path === '/' || !isModuleDashboardItem(item) || item.focusedDashboard === true);
         // Related pages stay inside the parent. If the parent itself is hidden,
         // those pages come back as their own sidebar rows.

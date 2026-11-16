@@ -282,6 +282,21 @@ async function latestUpdateByTrip(tripIds) {
     ORDER BY "tripId", "updateDate" DESC`;
 }
 
+/** The last seven days, oldest first: safaris started, and safaris completed, each day. */
+export function tripActivityFor(trips = [], now = new Date()) {
+  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  return Array.from({ length: 7 }, (_, i) => {
+    const day = new Date(today.getTime() - (6 - i) * 864e5);
+    const next = new Date(day.getTime() + 864e5);
+    const inDay = (d) => d && new Date(d) >= day && new Date(d) < next;
+    return {
+      date: day.toISOString(),
+      started: trips.filter((t) => inDay(t.actualDeparture)).length,
+      completed: trips.filter((t) => t.status === 'COMPLETED' && inDay(t.closedAt || t.actualArrival || t.updatedAt)).length,
+    };
+  });
+}
+
 const EMPTY_BOARD = { summary: {}, groups: { permanent: [], handoverIn: [], handedOut: [] }, rows: [] };
 
 async function buildMyFleet(req) {
@@ -979,7 +994,7 @@ const buildInsightsResponse = asyncHandler(async (req, res) => {
     summary: {
       trucks: vehicles.length, drivers: currentDriverIds.length, activeSafaris: activeTrips.length, mileageKm: Math.round(mileageTotal * 10) / 10, fuelLitres: Math.round(fuelLitres * 100) / 100, fuelCost: Math.round(fuelTotal * 100) / 100, tripExpenses: Math.round(expenseTotal * 100) / 100, fines: fines.length, fineAmount: Math.round(fineTotal * 100) / 100, unpaidFines: finesDetailed.filter((x) => !['PAID','CANCELLED'].includes(x.status)).length, totalOperatingCost: Math.round((fuelTotal + expenseTotal + fineTotal) * 100) / 100, overstay: new Set([...overstayRows.filter((x) => x.status === 'OVERSTAY').map((x) => x.vehicleId), ...manualOverstayRecords.map((x) => x.vehicleId)]).size, manualOverstayOpen: manualOverstayRecords.length, overstayWarning: overstayRows.filter((x) => x.status === 'WARNING').length, driversNeedAttention: driverScorecards.filter((x) => x.overallScore != null && x.overallScore < 55).length, avgDriverScore: driverScorecards.filter((x) => x.overallScore != null).length ? Math.round(driverScorecards.filter((x) => x.overallScore != null).reduce((sum, x) => sum + x.overallScore, 0) / driverScorecards.filter((x) => x.overallScore != null).length) : null, costPerKm: mileageTotal > 0 ? Math.round(((fuelTotal + expenseTotal + fineTotal) / mileageTotal) * 100) / 100 : null,
     },
-    charts: { fleetStatus: [...fleetStatus].map(([name,value]) => ({ name, value })), safariStage: [...safariStage].map(([name,value]) => ({ name, value })), mileageTrend: [...mileageTrendMap].map(([date,km]) => ({ date, km: Math.round(km * 10) / 10 })), expenseBreakdown: [...expenseCategory].map(([name,value]) => ({ name, value: Math.round(value * 100) / 100 })).sort((a,b) => b.value-a.value), tonnage: tonnageRows, driverScores: driverScorecards.filter((x) => x.overallScore != null).map((x) => ({ driver: x.driverName, score: x.overallScore, safety: x.safetyScore, reliability: x.reliabilityScore })) },
+    charts: { tripActivity: tripActivityFor(trips, now), fleetStatus: [...fleetStatus].map(([name,value]) => ({ name, value })), safariStage: [...safariStage].map(([name,value]) => ({ name, value })), mileageTrend: [...mileageTrendMap].map(([date,km]) => ({ date, km: Math.round(km * 10) / 10 })), expenseBreakdown: [...expenseCategory].map(([name,value]) => ({ name, value: Math.round(value * 100) / 100 })).sort((a,b) => b.value-a.value), tonnage: tonnageRows, driverScores: driverScorecards.filter((x) => x.overallScore != null).map((x) => ({ driver: x.driverName, score: x.overallScore, safety: x.safetyScore, reliability: x.reliabilityScore })) },
     fines: finesDetailed, mileage: mileageRows.sort((a,b) => b.distanceKm - a.distanceKm), expenses: expensesDetailed, overstay: overstayRows, routes: routesDetailed, activeRefuelPlans, driverScorecards, nextActions: nextActions.slice(0, 80),
   } });
 });

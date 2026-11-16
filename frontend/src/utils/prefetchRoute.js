@@ -23,7 +23,11 @@ export function prefetchControlTowerData() {
 /** API payloads to warm alongside a route chunk. */
 const apiWarmers = {
   '/fleet/operations-control-tower': () => prefetchControlTowerData(),
-  '/fleet': () => prefetchApi('/fleet/dashboard'),
+  // All three reads the fleet dashboard needs, started together the moment the
+  // link is hovered, so the slow readiness scan is already running on arrival.
+  '/fleet': () => Promise.all([
+    prefetchApi('/fleet/dashboard'), prefetchApi('/fleet/dashboard/journeys'), prefetchApi('/fleet/status'),
+  ]),
   '/fleet/control-centre': () => prefetchApi('/fleet/operations/control-centre'),
   '/fleet/vehicles': () => prefetchApi('/fleet/vehicles'),
   '/fleet/trips': () => prefetchApi('/fleet/trips'),
@@ -138,6 +142,9 @@ export function prefetchPriorityRoutes(role) {
     void import('../pages/ExecutiveDashboard.jsx');
     void prefetchApi('/dashboard/executive');
   } else if (role === 'TRANSPORT_COORDINATOR') {
+    void import('../pages/TcHomeDashboard.jsx');
+    void prefetchApi('/fleet/dashboard/my-journeys');
+    void prefetchApi('/dashboard/my-desk');
     void prefetchApi('/fleet/my-fleet');
   } else if (role !== 'DRIVER') {
     void prefetchApi('/dashboard/me');

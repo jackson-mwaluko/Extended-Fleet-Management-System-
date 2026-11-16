@@ -284,8 +284,8 @@ export async function getVehicle360({ companyId, vehicleId, routeId = null }) {
     prisma.trip.findMany({ where: { companyId, vehicleId, deletedAt: null }, orderBy: { createdAt: 'desc' }, take: 25 }).catch(() => []),
     prisma.workshopJob.findMany({ where: { companyId, vehicleId }, orderBy: { createdAt: 'desc' }, take: 25 }).catch(() => []),
     prisma.fuelTransaction.findMany({ where: { companyId, vehicleId }, orderBy: { filledAt: 'desc' }, take: 40 }).catch(() => []),
-    buildComplianceAssetRows({ companyId, ownerType: 'VEHICLE' }).catch(() => []),
-    trailer ? buildComplianceAssetRows({ companyId, ownerType: 'TRAILER' }).catch(() => []) : Promise.resolve([]),
+    buildComplianceAssetRows({ companyId, ownerType: 'VEHICLE', ids: [vehicleId] }).catch(() => []),
+    trailer ? buildComplianceAssetRows({ companyId, ownerType: 'TRAILER', ids: [trailer.id] }).catch(() => []) : Promise.resolve([]),
     vehicleTimeline(vehicleId, companyId),
     prisma.asset.findMany({ where: { companyId, linkedVehicleId: vehicleId }, orderBy: { updatedAt: 'desc' } }).catch(() => []),
   ]);

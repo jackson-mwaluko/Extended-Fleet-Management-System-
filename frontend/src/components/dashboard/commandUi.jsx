@@ -13,7 +13,9 @@ export function useDeck() {
   const fontScale = prefs?.fontScale ?? 1;
   const dark = t.palette.mode === 'dark';
   const border = alpha(t.palette.text.primary, dark ? 0.12 : 0.08);
-  const fs = (n) => n * fontScale;
+  // Already scaled, as a pixel string: the theme scales plain numbers in sx,
+  // so a number here would be scaled twice.
+  const fs = (n) => `${Number((n * fontScale).toFixed(2))}px`;
   return {
     t, dark, border, fs, fontScale,
     navy: t.palette.primary.main,
@@ -52,6 +54,8 @@ export function Deck({ children, label }) {
     <Box aria-label={label} sx={{
       bgcolor: d.page, minHeight: '100%',
       mx: { xs: -2, md: -3 }, mt: { xs: -2, md: -3 }, p: { xs: 2, md: 3 },
+      // Below the related-pages tabs, don't climb up over them.
+      'nav[aria-label="Related pages"] ~ * &, nav[aria-label="Related pages"] ~ &': { marginTop: 0, paddingTop: 0.5 },
       '@keyframes deckFade': { from: { opacity: 0, transform: 'translateY(8px)' }, to: { opacity: 1, transform: 'none' } },
       '@keyframes deckSpin': { to: { transform: 'rotate(360deg)' } },
       '@keyframes deckPulse': { '0%': { transform: 'scale(1)', opacity: 0.55 }, '100%': { transform: 'scale(2.4)', opacity: 0 } },

@@ -15,9 +15,24 @@
 import prisma from '../../config/prisma.js';
 import asyncHandler from '../../utils/asyncHandler.js';
 import ApiError from '../../utils/ApiError.js';
-import { canAccessFleetCompany, fleetScopeWhere } from '../../utils/fleetAccess.js';
+import { canAccessFleetCompany, fleetScopeWhere, hasFleetPermission } from '../../utils/fleetAccess.js';
 import { logActivity } from '../../utils/activity.js';
-import { buildTripTimeline, TRIP_STAGES, TRIP_STAGE_KEYS, STAGE_LABELS } from '../../services/fleet/tripStages.service.js';
+import { buildTripTimeline, TRIP_STAGES, TRIP_STAGE_KEYS, STAGE_LABELS, TRIP_MILESTONES, MILESTONE_BY_KEY } from '../../services/fleet/tripStages.service.js';
+import { fleetManagerRecipients, tripPeople } from '../../services/reminder.service.js';
+import { notify } from '../../services/notification.service.js';
+import { startCargoTransit, markCargoArrived } from '../../services/fleet/cargoMovement.service.js';
+
+/*
+ * A cargo shipment whose date is recorded moves on with it, so the board and the
+ * dates never disagree: "Journey started" on a loaded shipment puts it in transit,
+ * "Arrived at offloading site" on one in transit marks it awaiting offload.
+ * Loading and offloading carry tonnage and revenue, so those stay with their own
+ * forms. Dispatch trips keep their own status flow (inspections, POD).
+ */
+const CARGO_STATUS_FOR = {
+  DEPARTED: { from: ['LOADED'], move: (id, actor, at) => startCargoTransit(id, actor, { at, reason: 'Journey start recorded' }) },
+  AT_OFFLOADING: { from: ['IN_TRANSIT'], move: (id, actor, at) => markCargoArrived(id, actor, { at, reason: 'Arrival at offloading site recorded' }) },
+};
 import { computeTripOverstay } from '../../services/fleet/overstay.service.js';
 
 async function guard(req, companyId) {
@@ -231,6 +246,7 @@ export const getTripTimeline = asyncHandler(async (req, res) => {
 
   const timeline = buildTripTimeline(trip, route, targets);
   const fuel = fuelByTrip.get(trip.id) || { transactions: [], requests: [], totalLitres: 0 };
+  const [milestones, rights] = await Promise.all([milestonesOf(trip, timeline.crossBorder), milestoneRights(req.user, trip)]);
 
   res.json({
     success: true,
@@ -254,6 +270,169 @@ export const getTripTimeline = asyncHandler(async (req, res) => {
       // Configured by nobody means every leg reads NO_TARGET — say so plainly
       // rather than showing a timeline that can never be late.
       configured: targets.length > 0,
+      milestones,
+      canRecord: rights.can,
+      canCorrect: rights.canCorrect,
+      canClear: rights.canClear,
+    },
+  });
+});
+
+// ── Milestones: the dates a trip is measured by ─────────────────────────────
+
+/**
+ * Who may record a trip's dates.
+ *
+ * TM, OM and super admins record and correct any date, and may clear one
+ * recorded by mistake. A Transport Coordinator and a loading officer record
+ * and correct. A driver records the dates of their own trip, but a date that
+ * is already set stays as it is for them — a correction goes through the TC,
+ * so a driver cannot edit their way out of a late leg.
+ */
+export async function milestoneRights(user, trip) {
+  const role = user?.role;
+  if (['SUPER_ADMIN', 'TRANSPORT_MANAGER', 'OPERATIONS_MANAGER'].includes(role)) return { can: true, canCorrect: true, canClear: true, as: role };
+  if (role === 'TRANSPORT_COORDINATOR') return { can: true, canCorrect: true, canClear: false, as: role };
+  if (role === 'DRIVER') {
+    const people = await tripPeople(trip);
+    const own = Boolean(people.driverUserId) && people.driverUserId === user.id;
+    return { can: own, canCorrect: false, canClear: false, as: 'DRIVER' };
+  }
+  if (await hasFleetPermission(user, 'fleet.cargo.loading.all', trip.companyId).catch(() => false)) {
+    return { can: true, canCorrect: true, canClear: false, as: 'LOADING_OFFICER' };
+  }
+  return { can: false, canCorrect: false, canClear: false, as: role || null };
+}
+
+const FUTURE_SLACK_MS = 10 * 60 * 1000;
+const fmtWhen = (d) => new Date(d).toISOString().replace('T', ' ').slice(0, 16);
+
+/**
+ * Check a date against the ones around it: a milestone cannot come before one
+ * that happens earlier in a trip, nor after one that happens later.
+ * Returns the problem in words, or null.
+ */
+export function milestoneOrderProblem(trip, milestone, at) {
+  const index = TRIP_MILESTONES.findIndex((m) => m.key === milestone.key);
+  for (const earlier of TRIP_MILESTONES.slice(0, index)) {
+    const value = trip?.[earlier.field];
+    if (value && at < new Date(value)) return `${milestone.label} cannot be before ${earlier.label} (${fmtWhen(value)} UTC).`;
+  }
+  for (const later of TRIP_MILESTONES.slice(index + 1)) {
+    const value = trip?.[later.field];
+    if (value && at > new Date(value)) return `${milestone.label} cannot be after ${later.label} (${fmtWhen(value)} UTC).`;
+  }
+  return null;
+}
+
+/** The trip's dates, each with who recorded it last, for the milestones card. */
+async function milestonesOf(trip, crossBorder) {
+  const logs = await prisma.activityLog.findMany({
+    where: { entity: 'Trip', entityId: trip.id, action: 'MILESTONE' },
+    orderBy: { createdAt: 'desc' },
+    take: 60,
+    select: { createdAt: true, metadata: true, user: { select: { firstName: true, lastName: true } } },
+  }).catch(() => []);
+  const lastBy = new Map();
+  for (const log of logs) {
+    const key = log.metadata?.milestone;
+    if (key && !lastBy.has(key)) {
+      lastBy.set(key, {
+        by: [log.user?.firstName, log.user?.lastName].filter(Boolean).join(' ') || null,
+        as: log.metadata?.recordedAs || null,
+        at: log.createdAt,
+        note: log.metadata?.note || null,
+      });
+    }
+  }
+  return TRIP_MILESTONES
+    .filter((m) => !m.crossBorderOnly || crossBorder || trip[m.field])
+    .map((m) => ({ key: m.key, label: m.label, closes: m.closes, at: trip[m.field] || null, recorded: lastBy.get(m.key) || null }));
+}
+
+/**
+ * PATCH /fleet/trips/:id/milestones  { milestone, at, note }
+ *
+ * Records one of the seven dates. `at` may be in the past — a driver out of
+ * signal records the border crossing when they are back in range — but not in
+ * the future, and never out of order with the dates around it. A null `at`
+ * clears a date recorded by mistake (TM / OM only).
+ *
+ * The moment a date closes a leg that took longer than its allowance, the
+ * driver, their TC and TM / OM hear about it — the hourly sweep only sees
+ * legs still running, and a late leg closed in one go would otherwise slip by.
+ */
+export const recordTripMilestone = asyncHandler(async (req, res) => {
+  const trip = await prisma.trip.findUnique({ where: { id: req.params.id } });
+  if (!trip || trip.deletedAt) throw ApiError.notFound('Trip not found');
+  await guard(req, trip.companyId);
+
+  const milestone = MILESTONE_BY_KEY[String(req.body?.milestone || '').toUpperCase()];
+  if (!milestone) throw ApiError.badRequest(`Unknown milestone. Use one of: ${TRIP_MILESTONES.map((m) => m.key).join(', ')}`);
+
+  const rights = await milestoneRights(req.user, trip);
+  if (!rights.can) throw ApiError.forbidden('Only the trip driver, a loading officer, a Transport Coordinator, TM or OM can record trip dates');
+
+  const before = trip[milestone.field];
+  const clearing = req.body.at === null || req.body.at === '';
+  if (clearing && !rights.canClear) throw ApiError.forbidden('Only TM or OM can clear a recorded date');
+  if (before && !clearing && !rights.canCorrect) {
+    throw ApiError.forbidden(`${milestone.label} is already recorded (${fmtWhen(before)} UTC). Ask your Transport Coordinator to correct it.`);
+  }
+
+  let at = null;
+  if (!clearing) {
+    at = new Date(req.body.at ?? Date.now());
+    if (Number.isNaN(at.getTime())) throw ApiError.badRequest('Enter a valid date and time');
+    if (at.getTime() > Date.now() + FUTURE_SLACK_MS) throw ApiError.badRequest(`${milestone.label} cannot be in the future`);
+    const problem = milestoneOrderProblem(trip, milestone, at);
+    if (problem) throw ApiError.badRequest(problem);
+  }
+  const note = String(req.body?.note || '').trim().slice(0, 500) || null;
+
+  let updated = await prisma.trip.update({ where: { id: trip.id }, data: { [milestone.field]: at, updatedById: req.user.id } });
+  const follow = at && trip.tripKind === 'CARGO_MOVEMENT' ? CARGO_STATUS_FOR[milestone.key] : null;
+  let movedTo = null;
+  if (follow && follow.from.includes(trip.status)) {
+    updated = await follow.move(trip.id, req.user, at);
+    movedTo = updated.status;
+  }
+  await logActivity({
+    userId: req.user.id, action: 'MILESTONE', entity: 'Trip', entityId: trip.id,
+    metadata: { milestone: milestone.key, field: milestone.field, from: before, to: at, note, recordedAs: rights.as, tripNumber: trip.number },
+  });
+
+  const [route, targets] = await Promise.all([
+    trip.routeId ? prisma.route.findUnique({ where: { id: trip.routeId } }) : null,
+    trip.routeId ? prisma.routeStageTarget.findMany({ where: { routeId: trip.routeId } }).catch(() => []) : [],
+  ]);
+  const timeline = buildTripTimeline(updated, route, targets);
+
+  // A leg just closed over its allowance: tell the people who answer for it now.
+  const closed = at && milestone.closes ? timeline.stages.find((s) => s.stage === milestone.closes) : null;
+  let alerted = 0;
+  if (closed?.status === 'LATE') {
+    const vehicle = trip.vehicleId ? await prisma.vehicle.findUnique({ where: { id: trip.vehicleId }, select: { registrationNumber: true } }).catch(() => null) : null;
+    const people = await tripPeople(trip);
+    const managers = (await fleetManagerRecipients(trip.companyId)).map((u) => u.id);
+    const recipients = [...new Set([people.driverUserId, people.coordinatorUserId, ...managers].filter(Boolean))];
+    const message = `${vehicle?.registrationNumber || 'Truck'} on trip ${trip.number} took ${closed.actualDays} day(s) for "${closed.label}" against the ${closed.targetDays}-day allowance — ${closed.overDays} day(s) over.`;
+    for (const userId of recipients) {
+      await notify({
+        userId, type: 'FLEET', severity: 'ACTION_REQUIRED',
+        title: `${closed.label} finished late — ${trip.number}`,
+        message, link: `/fleet/trips/${trip.id}/timeline?stage=${closed.stage}`,
+      }).catch(() => null);
+      alerted++;
+    }
+  }
+
+  res.json({
+    success: true,
+    data: {
+      milestone: milestone.key, at, alerted, movedTo,
+      milestones: await milestonesOf(updated, timeline.crossBorder),
+      stages: timeline.stages,
     },
   });
 });
@@ -417,5 +596,5 @@ export const getTatReport = asyncHandler(async (req, res) => {
 });
 
 export default {
-  getRouteStages, setRouteStages, listTripStages, getTripTimeline, getTatReport,
+  getRouteStages, setRouteStages, listTripStages, getTripTimeline, getTatReport, recordTripMilestone,
 };

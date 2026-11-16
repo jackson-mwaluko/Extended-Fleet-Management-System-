@@ -13,6 +13,7 @@ import {
 } from './cargoMoney.js';
 import { normalizeMasterText } from './cargoNormalize.js';
 import { detectTripRisks, riskReviewReason } from './tripRisk.service.js';
+import { routeBetween } from './routePlaces.service.js';
 
 export const CARGO_KIND = 'CARGO_MOVEMENT';
 export const CARGO_RECORD_SOURCE = 'CARGO_MOVEMENT';
@@ -182,42 +183,51 @@ export async function allocateCargoTrip(payload, actor, { canOverrideRate = fals
     nextShipmentNumber(companyId),
   ]);
 
+  // Reads first, outside the transaction: on a remote database a long transaction expires.
+  const loadingLoc = payload.loadingLocationId
+    ? await prisma.location.findUnique({ where: { id: payload.loadingLocationId } })
+    : null;
+  const destLoc = payload.destinationLocationId
+    ? await prisma.location.findUnique({ where: { id: payload.destinationLocationId } })
+    : null;
+
+  const draft = {
+    companyId,
+    tripKind: CARGO_KIND,
+    clientId: payload.clientId,
+    cargoTypeId: payload.cargoTypeId,
+    loadingLocationId: payload.loadingLocationId,
+    destinationLocationId: payload.destinationLocationId,
+    containerSize: payload.containerSize,
+    allocationDate,
+    rateBasis: payload.containerSize === 'LOOSE' ? 'PER_TON' : 'PER_CONTAINER',
+    billableQuantity: payload.containerSize === 'LOOSE' ? null : 1,
+    currency: settings.defaultCurrency || 'USD',
+  };
+  // An override rate is quoted in the currency the user picks.
+  if (payload.rate != null) draft.currency = normalizeCurrency(payload.currency, draft.currency);
+
+  const rateSnap = await resolveRateForTrip(draft, {
+    overrideRate: payload.rate,
+    overrideReason: payload.rateOverrideReason,
+    actor,
+    canOverride: canOverrideRate,
+  });
+
+  const loadingPoint = loadingLoc ? [loadingLoc.name, loadingLoc.country].filter(Boolean).join(', ') : payload.loadingPointSnapshot || null;
+  const offloadingPoint = destLoc ? [destLoc.name, destLoc.country].filter(Boolean).join(', ') : payload.offloadingPointSnapshot || null;
+  // The route between the two places gives the shipment its distance, stops, overstay and leg targets.
+  const route = await routeBetween(companyId, {
+    loadingLocationId: payload.loadingLocationId, destinationLocationId: payload.destinationLocationId,
+    loadingPoint: loadingLoc?.name || loadingPoint, offloadingPoint: destLoc?.name || offloadingPoint,
+  });
+
   return prisma.$transaction(async (tx) => {
     await assertCargoResourcesAvailable(tx, {
       companyId,
       vehicleId: payload.vehicleId,
       trailerId: payload.trailerId,
       driverId: payload.driverId,
-    });
-
-    const loadingLoc = payload.loadingLocationId
-      ? await tx.location.findUnique({ where: { id: payload.loadingLocationId } })
-      : null;
-    const destLoc = payload.destinationLocationId
-      ? await tx.location.findUnique({ where: { id: payload.destinationLocationId } })
-      : null;
-
-    const draft = {
-      companyId,
-      tripKind: CARGO_KIND,
-      clientId: payload.clientId,
-      cargoTypeId: payload.cargoTypeId,
-      loadingLocationId: payload.loadingLocationId,
-      destinationLocationId: payload.destinationLocationId,
-      containerSize: payload.containerSize,
-      allocationDate,
-      rateBasis: payload.containerSize === 'LOOSE' ? 'PER_TON' : 'PER_CONTAINER',
-      billableQuantity: payload.containerSize === 'LOOSE' ? null : 1,
-      currency: settings.defaultCurrency || 'USD',
-    };
-    // An override rate is quoted in the currency the user picks.
-    if (payload.rate != null) draft.currency = normalizeCurrency(payload.currency, draft.currency);
-
-    const rateSnap = await resolveRateForTrip(draft, {
-      overrideRate: payload.rate,
-      overrideReason: payload.rateOverrideReason,
-      actor,
-      canOverride: canOverrideRate,
     });
 
     const trip = await tx.trip.create({
@@ -227,12 +237,13 @@ export async function allocateCargoTrip(payload, actor, { canOverrideRate = fals
         companyId,
         tripKind: CARGO_KIND,
         status: 'ALLOCATED',
+        routeId: route?.id || null,
         clientId: payload.clientId,
         cargoTypeId: payload.cargoTypeId,
         loadingLocationId: payload.loadingLocationId,
         destinationLocationId: payload.destinationLocationId,
-        loadingPoint: loadingLoc ? [loadingLoc.name, loadingLoc.country].filter(Boolean).join(', ') : payload.loadingPointSnapshot || null,
-        offloadingPoint: destLoc ? [destLoc.name, destLoc.country].filter(Boolean).join(', ') : payload.offloadingPointSnapshot || null,
+        loadingPoint,
+        offloadingPoint,
         vehicleId: payload.vehicleId,
         trailerId: payload.trailerId,
         driverId: payload.driverId,
@@ -258,7 +269,7 @@ export async function allocateCargoTrip(payload, actor, { canOverrideRate = fals
 
     await writeStatusHistory(tx, trip.id, null, 'ALLOCATED', actor.id, 'Cargo shipment allocated');
     return trip;
-  });
+  }, { maxWait: 10000, timeout: 20000 });
 }
 
 export async function recordCargoLoading(tripId, payload, actor, { canOverrideRate = false } = {}) {
@@ -309,6 +320,7 @@ export async function recordCargoLoading(tripId, payload, actor, { canOverrideRa
       where: { id: trip.id },
       data: {
         status: 'LOADED',
+        loadedAt: trip.loadedAt || loadingDate,
         loadedTonnes: actualTonnage ?? trip.loadedTonnes,
         expectedRevenue,
         ...priced.patch,
@@ -321,28 +333,32 @@ export async function recordCargoLoading(tripId, payload, actor, { canOverrideRa
   });
 }
 
-export async function startCargoTransit(tripId, actor, { reason } = {}) {
+export async function startCargoTransit(tripId, actor, { reason, at } = {}) {
   const trip = assertCargoTrip(await prisma.trip.findUnique({ where: { id: tripId } }));
   assertCargoTransition(trip.status, 'IN_TRANSIT');
+  const when = at ? new Date(at) : new Date();
 
   return prisma.$transaction(async (tx) => {
     const updated = await tx.trip.update({
       where: { id: trip.id },
-      data: { status: 'IN_TRANSIT', inTransitAt: new Date(), updatedById: actor.id },
+      // Starting the journey is the "Journey started" date the legs are measured from.
+      data: { status: 'IN_TRANSIT', inTransitAt: when, actualDeparture: trip.actualDeparture || when, updatedById: actor.id },
     });
     await writeStatusHistory(tx, trip.id, trip.status, 'IN_TRANSIT', actor.id, reason || 'Shipment departed');
     return updated;
   });
 }
 
-export async function markCargoArrived(tripId, actor, { reason } = {}) {
+export async function markCargoArrived(tripId, actor, { reason, at } = {}) {
   const trip = assertCargoTrip(await prisma.trip.findUnique({ where: { id: tripId } }));
   assertCargoTransition(trip.status, 'ARRIVED');
+  const when = at ? new Date(at) : new Date();
 
   return prisma.$transaction(async (tx) => {
     const updated = await tx.trip.update({
       where: { id: trip.id },
-      data: { status: 'ARRIVED', updatedById: actor.id },
+      // Arriving is the "Arrived at offloading site" date: the end of the run, the start of offloading.
+      data: { status: 'ARRIVED', offloadingSiteArrivalAt: trip.offloadingSiteArrivalAt || when, updatedById: actor.id },
     });
     await writeStatusHistory(tx, trip.id, trip.status, 'ARRIVED', actor.id, reason || 'Arrived at destination, awaiting offload');
     return updated;
@@ -424,6 +440,7 @@ export async function recordCargoOffload(tripId, payload, actor, { canOverrideRa
       where: { id: trip.id },
       data: {
         status: 'OFFLOADED',
+        offloadedAt: trip.offloadedAt || offloadedDate,
         offloadedTonnes: deliveredTonnage,
         actualRevenue,
         ...priced.patch,

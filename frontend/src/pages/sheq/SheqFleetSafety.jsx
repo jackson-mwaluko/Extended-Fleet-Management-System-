@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Box, Button, InputAdornment, Skeleton, Stack, TextField, Typography, alpha } from '@mui/material';
+import { Box, Button, InputAdornment, MenuItem, Pagination, Skeleton, Stack, TextField, Typography, alpha } from '@mui/material';
 import PersonRoundedIcon from '@mui/icons-material/PersonRounded';
 import LocalShippingRoundedIcon from '@mui/icons-material/LocalShippingRounded';
 import WarningAmberRoundedIcon from '@mui/icons-material/WarningAmberRounded';
@@ -15,27 +15,16 @@ import { api } from '../../api/client.js';
 import { pretty } from '../fleet/_shared.js';
 import { Glass, StatusPill, useDeck } from '../../components/dashboard/commandUi.jsx';
 import { SheqShell } from './_ui.jsx';
-import { EmptyQueue, Kpi, Pill, PillTabs, RecordCard, pillBtnSx } from './sheqDeck.jsx';
+import { EmptyQueue, Kpi, LeadPicture, Pill, PillTabs, RecordCard, ScoreRing, pillBtnSx } from './sheqDeck.jsx';
+import { DRIVER_AVATAR } from '../../components/compliance/TruckComplianceBoard.jsx';
+import { TRACTOR_PICTURE } from '../../components/dashboard/TruckPicture.jsx';
+import HealthAndSafetyOutlinedIcon from '@mui/icons-material/HealthAndSafetyOutlined';
 
-const PAGE = 60;
+const PAGE_SIZES = [25, 50, 100];
 const scoreTone = (s) => (s == null ? 'info' : s >= 80 ? 'success' : s >= 60 ? 'warning' : 'error');
-const initials = (name) => String(name || '?').split(' ').filter(Boolean).slice(0, 2).map((w) => w[0]).join('').toUpperCase();
 const driverRisky = (r) => (r.safetyScore != null && r.safetyScore < 60) || r.violations >= 5 || r.criticalPatrolFindings > 0 || r.openCases > 0;
 const truckRisky = (r) => r.openCases > 0 || r.criticalPatrolFindings > 0 || r.openWorkshopJobs > 0 || r.violations > 0;
 const riskRank = (r) => (r.criticalPatrolFindings || 0) * 100 + (r.openCases || 0) * 50 + (r.violations || 0) * 5 + (r.openWorkshopJobs || 0) * 10 + (r.safetyScore != null ? (100 - r.safetyScore) : 0);
-
-function ScoreBadge({ score }) {
-  const d = useDeck();
-  const c = d.tone(scoreTone(score));
-  return (
-    <Box sx={{ width: 58, textAlign: 'center' }}>
-      <Box sx={{ mx: 'auto', width: 48, height: 48, borderRadius: '16px', display: 'grid', placeItems: 'center', color: c, bgcolor: alpha(c, d.dark ? 0.2 : 0.1), fontWeight: 800, fontSize: d.fs(score == null ? 12 : 17), fontVariantNumeric: 'tabular-nums' }}>
-        {score == null ? 'N/A' : score}
-      </Box>
-      <Typography sx={{ mt: 0.3, fontSize: d.fs(10), fontWeight: 700, color: 'text.secondary', textTransform: 'uppercase', letterSpacing: '0.06em' }}>score</Typography>
-    </Box>
-  );
-}
 
 export default function SheqFleetSafety() {
   const d = useDeck();
@@ -46,7 +35,8 @@ export default function SheqFleetSafety() {
   const [loading, setLoading] = useState(true);
   const [q, setQ] = useState('');
   const [riskOnly, setRiskOnly] = useState(false);
-  const [limit, setLimit] = useState(PAGE);
+  const [page, setPage] = useState(1);
+  const [perPage, setPerPage] = useState(25);
 
   const load = () => {
     setLoading(true);
@@ -56,7 +46,7 @@ export default function SheqFleetSafety() {
       .finally(() => setLoading(false));
   };
   useEffect(() => { load(); }, []);
-  useEffect(() => { setLimit(PAGE); }, [tab, q, riskOnly]);
+  useEffect(() => { setPage(1); }, [tab, q, riskOnly, perPage]);
 
   const highRisk = drivers.filter(driverRisky).length;
   const truckAlerts = vehicles.filter(truckRisky).length;
@@ -83,7 +73,8 @@ export default function SheqFleetSafety() {
 
   return (
     <SheqShell
-      title="Driver & truck safety"
+      title="Driver & Truck Safety"
+      icon={HealthAndSafetyOutlinedIcon}
       subtitle={loading ? 'Reading drivers and trucks…' : `${drivers.length} drivers · ${vehicles.length} trucks · ${highRisk} drivers and ${truckAlerts} trucks need attention`}
       status={!loading && <StatusPill label={highRisk + truckAlerts ? `${highRisk + truckAlerts} at risk` : 'All clear'} tone={highRisk + truckAlerts ? 'warning' : 'success'} pulse={!!(highRisk + truckAlerts)} />}
       refreshing={loading}
@@ -115,10 +106,11 @@ export default function SheqFleetSafety() {
           <TextField size="small" value={q} onChange={(e) => setQ(e.target.value)} placeholder={tab === 'drivers' ? 'Search name, licence, phone…' : 'Search registration, make…'}
             inputProps={{ 'aria-label': 'Search' }}
             InputProps={{ startAdornment: <InputAdornment position="start"><SearchRoundedIcon sx={{ fontSize: 18 }} /></InputAdornment> }}
-            sx={{ width: { xs: '100%', md: 280 }, flexShrink: 0, '& .MuiOutlinedInput-root': { height: 38, borderRadius: 999 } }} />
+            sx={{ width: { xs: '100%', md: 280 }, flexShrink: 0, '& .MuiOutlinedInput-root': { height: 38, borderRadius: '12px' } }} />
         </Stack>
 
-        <Stack spacing={1.1} sx={{ p: { xs: 1.25, sm: 1.75 }, pt: 0.5 }}>
+        {/* The rows scroll inside the card; the footer pages through them. */}
+        <Stack spacing={0.9} sx={{ px: { xs: 1.25, sm: 1.75 }, pt: 0.5, pb: 1.25, maxHeight: { xs: 560, md: 'max(420px, calc(100vh - 380px))' }, overflowY: 'auto', '& > *': { flexShrink: 0 } }}>
           {loading ? [0, 1, 2, 3].map((i) => <Skeleton key={i} variant="rounded" height={84} sx={{ borderRadius: '18px' }} />)
             : !rows.length ? (
               <EmptyQueue icon={q || riskOnly ? SearchRoundedIcon : PersonRoundedIcon}
@@ -126,15 +118,15 @@ export default function SheqFleetSafety() {
                 text={riskOnly ? 'Nobody is at risk right now.' : q ? 'Try another search.' : ''} />
             ) : (
               <>
-                {rows.slice(0, limit).map((r, i) => (tab === 'drivers' ? (
+                {rows.slice((page - 1) * perPage, page * perPage).map((r, i) => (tab === 'drivers' ? (
                   <RecordCard
                     key={r.id}
                     index={i}
                     accent={d.tone(driverRisky(r) ? scoreTone(r.safetyScore ?? 40) : 'success')}
                     onClick={() => navigate(`/fleet/drivers/${r.id}/360`)}
+                    lead={<LeadPicture src={DRIVER_AVATAR} ring={d.tone(driverRisky(r) ? scoreTone(r.safetyScore ?? 40) : 'success')} />}
                     meta={(
                       <>
-                        <Box sx={{ width: 26, height: 26, borderRadius: '9px', display: 'grid', placeItems: 'center', fontSize: d.fs(11), fontWeight: 800, color: d.navy, bgcolor: alpha(d.navy, 0.1) }}>{initials(r.name)}</Box>
                         <Pill color={r.opStatus === 'AVAILABLE' || r.opStatus === 'ON_TRIP' ? d.tone('success') : d.tone('warning')}>{pretty(r.opStatus || 'UNKNOWN')}</Pill>
                         {r.licenceNumber && <Typography sx={{ fontSize: d.fs(11.5), color: 'text.secondary' }}>Licence {r.licenceNumber}</Typography>}
                       </>
@@ -149,7 +141,7 @@ export default function SheqFleetSafety() {
                         {!driverRisky(r) && !licence(r) && <Pill color={d.tone('success')}>No safety issues</Pill>}
                       </>
                     )}
-                    actions={<ScoreBadge score={r.safetyScore} />}
+                    actions={<ScoreRing score={r.safetyScore} />}
                   />
                 ) : (
                   <RecordCard
@@ -157,9 +149,10 @@ export default function SheqFleetSafety() {
                     index={i}
                     accent={truckRisky(r) ? d.tone(r.criticalPatrolFindings || r.openCases ? 'error' : 'warning') : d.tone('success')}
                     onClick={() => navigate(`/fleet/vehicles/${r.id}`)}
+                    lead={<LeadPicture src={TRACTOR_PICTURE} contain size={48} />}
                     meta={(
                       <>
-                        <Pill color={d.navy} icon={LocalShippingRoundedIcon}>{r.registrationNumber}</Pill>
+                        <Typography sx={{ fontSize: 13.5, fontWeight: 850 }}>{r.registrationNumber}</Typography>
                         <Pill color={r.status === 'AVAILABLE' ? d.tone('success') : d.tone('warning')}>{pretty(r.status)}</Pill>
                       </>
                     )}
@@ -175,14 +168,23 @@ export default function SheqFleetSafety() {
                     )}
                   />
                 )))}
-                {rows.length > limit && (
-                  <Button onClick={() => setLimit((x) => x + PAGE)} sx={{ ...pillBtnSx, alignSelf: 'center', mt: 1 }}>
-                    Show more ({rows.length - limit} left)
-                  </Button>
-                )}
               </>
             )}
         </Stack>
+        {!loading && rows.length > 0 && (
+          <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.5} alignItems="center" justifyContent="space-between" sx={{ px: 2, py: 1.25, borderTop: '1px solid', borderColor: 'divider' }}>
+            <Typography sx={{ fontSize: 13, color: 'text.secondary' }}>
+              Showing {(page - 1) * perPage + 1} – {Math.min(page * perPage, rows.length)} of {rows.length} {tab === 'drivers' ? 'drivers' : 'trucks'}
+            </Typography>
+            <Stack direction="row" spacing={1.5} alignItems="center">
+              <Typography sx={{ fontSize: 13, color: 'text.secondary' }}>Rows per page:</Typography>
+              <TextField select size="small" value={perPage} onChange={(e) => setPerPage(Number(e.target.value))} sx={{ width: 84 }} inputProps={{ 'aria-label': 'Rows per page' }} InputProps={{ sx: { borderRadius: '10px' } }}>
+                {PAGE_SIZES.map((n) => <MenuItem key={n} value={n}>{n}</MenuItem>)}
+              </TextField>
+              <Pagination count={Math.max(1, Math.ceil(rows.length / perPage))} page={page} onChange={(_e, v) => setPage(v)} color="primary" shape="rounded" size="small" />
+            </Stack>
+          </Stack>
+        )}
       </Glass>
     </SheqShell>
   );

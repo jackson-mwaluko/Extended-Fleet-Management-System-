@@ -1,24 +1,16 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import {
-  Alert, Box, Card, CardContent, Button, Stack, TextField, MenuItem, Dialog, DialogTitle, DialogContent,
-  DialogActions, Grid, IconButton, Tooltip, Chip, Typography, InputAdornment, LinearProgress, Divider, Paper,
+  Alert, Box, Button, ButtonBase, Stack, TextField, MenuItem, Menu, ListItemIcon, ListItemText, Dialog, DialogTitle, DialogContent,
+  DialogActions, Grid, Chip, Typography, InputAdornment, LinearProgress, Divider,
 } from '@mui/material';
 import { alpha } from '@mui/material/styles';
-import { DataGrid } from '@mui/x-data-grid';
 import AddIcon from '@mui/icons-material/Add';
 import SearchIcon from '@mui/icons-material/Search';
-import QrCode2Icon from '@mui/icons-material/QrCode2';
 import ManageAccountsIcon from '@mui/icons-material/ManageAccountsOutlined';
-import HistoryIcon from '@mui/icons-material/HistoryOutlined';
-import RvHookupIcon from '@mui/icons-material/RvHookupOutlined';
-import EditIcon from '@mui/icons-material/EditOutlined';
-import LocalShippingIcon from '@mui/icons-material/LocalShippingOutlined';
-import CheckCircleIcon from '@mui/icons-material/CheckCircleOutline';
-import BuildIcon from '@mui/icons-material/BuildOutlined';
-import LinkOffIcon from '@mui/icons-material/LinkOffOutlined';
 import UploadFileIcon from '@mui/icons-material/UploadFileOutlined';
-import PersonIcon from '@mui/icons-material/PersonOutline';
+import ExpandMoreIcon from '@mui/icons-material/ExpandMore';
+import RestartAltIcon from '@mui/icons-material/RestartAlt';
 import { api } from '../../api/client.js';
 import { useToast } from '../../context/ToastContext.jsx';
 import { useFleetPermissions } from '../../utils/fleetPermissions.js';
@@ -26,10 +18,26 @@ import FleetBulkImport from '../../components/fleet/FleetBulkImport.jsx';
 import FleetOpsImport from '../../components/fleet/FleetOpsImport.jsx';
 import FleetQrLabelDialog from '../../components/fleet/FleetQrLabelDialog.jsx';
 import { SearchableCoordinatorSelect } from '../../components/fleet/SearchableCoordinatorSelect.jsx';
-import { FilterBar, ResponsiveDialog } from '../../components/common/ui.jsx';
-import { pretty, vehicleStatusColor } from './_shared.js';
+import { ResponsiveDialog } from '../../components/common/ui.jsx';
+import { pretty } from './_shared.js';
 import { pageSx } from './_ui.jsx';
-import { Deck, Glass, Hero, Stat, StatusPill } from '../../components/dashboard/commandUi.jsx';
+import { Kpi, KPI_ICONS, TruckInsights, TruckRegister, truckSummary } from '../../components/fleet/TruckRegister.jsx';
+import { Deck, Hero, StatusPill } from '../../components/dashboard/commandUi.jsx';
+import { REASON_SHORT, TripTypeToggle, operationView, useFleetStatus, useReadinessTripType } from '../../components/dashboard/FleetStatusBoard.jsx';
+
+/**
+ * Each truck's readiness for a journey, from /fleet/status for one trip type:
+ * READY, NOT_READY (with its reasons and blockers) or ON_TRIP. Exported for the tests.
+ */
+export function readinessById(status, tripType) {
+  const map = new Map();
+  if (!status) return map;
+  const { lists } = operationView(status, tripType);
+  for (const r of lists.ready || []) map.set(r.id, { state: 'READY' });
+  for (const r of lists.onTrip || []) map.set(r.id, { state: 'ON_TRIP' });
+  for (const r of lists.notReady || []) map.set(r.id, { state: 'NOT_READY', reasons: r.reasons || [], primary: r.primary, blockers: r.blockers || [] });
+  return map;
+}
 
 const VEHICLE_STATUSES = ['AVAILABLE', 'ASSIGNED', 'LOADING', 'LOADED', 'IN_TRANSIT', 'OFFLOADING', 'UNDER_MAINTENANCE', 'BREAKDOWN', 'ACCIDENT', 'SUSPENDED', 'OUT_OF_SERVICE', 'RETIRED'];
 const OWNERSHIP_TYPES = ['OWNED', 'LEASED', 'RENTED', 'CONTRACTED'];
@@ -42,30 +50,9 @@ const emptyForm = {
 const asNumber = (v) => (v === '' || v == null ? undefined : Number(v));
 const compactRegistration = (v) => String(v || '').replace(/\s+/g, '').toUpperCase();
 
-const softCard = {
-  borderRadius: 4,
-  border: '1px solid',
-  borderColor: (t) => alpha(t.palette.divider, 0.7),
-  boxShadow: (t) => `0 12px 30px -18px ${alpha(t.palette.common.black, 0.35)}`,
-  backgroundImage: 'none',
-};
-// Auto row height + centered cells so multi-line truck/owner cells never clip or overlap.
-const gridSx = {
-  border: 0,
-  '& .MuiDataGrid-columnHeaders': { bgcolor: (t) => alpha(t.palette.text.primary, 0.03) },
-  '& .MuiDataGrid-columnHeaderTitle': { fontWeight: 800 },
-  '& .MuiDataGrid-row': { cursor: 'pointer' },
-  '& .MuiDataGrid-row:hover': { bgcolor: (t) => alpha(t.palette.primary.main, 0.04) },
-  '& .MuiDataGrid-cell': {
-    display: 'flex', alignItems: 'center', lineHeight: 'normal !important', py: 1.25,
-    whiteSpace: 'normal', overflow: 'visible',
-    borderColor: (t) => alpha(t.palette.divider, 0.5),
-  },
-};
-
 export default function Vehicles() {
   const navigate = useNavigate();
-  const [searchParams] = useSearchParams();
+  const [searchParams, setSearchParams] = useSearchParams();
   const { toast } = useToast();
   const { can } = useFleetPermissions();
   const canViewVehicles = can('fleet.vehicle.view');
@@ -74,7 +61,9 @@ export default function Vehicles() {
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
   const [status, setStatus] = useState('');
-  const [hookFilter, setHookFilter] = useState('');
+  const [quick, setQuick] = useState('ALL');
+  const [importMenu, setImportMenu] = useState(null);
+  const [importOpen, setImportOpen] = useState({});
   const [tcFilter, setTcFilter] = useState(() => searchParams.get('coordinatorId') || '');
   const [dialog, setDialog] = useState(false);
   const [editingId, setEditingId] = useState(null);
@@ -86,6 +75,10 @@ export default function Vehicles() {
   const [tcDialog, setTcDialog] = useState(null);
   const [capacities, setCapacities] = useState([]);
   const [uploadingPhoto, setUploadingPhoto] = useState(false);
+  // Readiness for a journey (driver, trailer, documents, holds) and why not.
+  const fleetStatus = useFleetStatus();
+  const [tripType, chooseTripType] = useReadinessTripType();
+  const [reason, setReason] = useState(() => searchParams.get('notReady') || '');
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -108,18 +101,20 @@ export default function Vehicles() {
       .catch(() => setCapacities([]));
   }, [canViewVehicles]);
 
-  const summary = useMemo(() => ({
-    total: rows.length,
-    available: rows.filter((r) => r.status === 'AVAILABLE').length,
-    attention: rows.filter((r) => ['UNDER_MAINTENANCE', 'BREAKDOWN', 'ACCIDENT', 'OUT_OF_SERVICE'].includes(r.status)).length,
-    notHooked: rows.filter((r) => !r.hookedTrailer).length,
-    unassignedTc: rows.filter((r) => !r.assignedCoordinatorId).length,
-  }), [rows]);
+  const readiness = useMemo(() => readinessById(fleetStatus.data, tripType), [fleetStatus.data, tripType]);
+  const withReadiness = useMemo(() => (readiness.size ? rows.map((r) => ({ ...r, readiness: readiness.get(r.id) || null })) : rows), [rows, readiness]);
+  const reasonCounts = useMemo(() => {
+    const counts = new Map();
+    for (const r of withReadiness) if (r.readiness?.state === 'NOT_READY') for (const k of r.readiness.reasons) counts.set(k, (counts.get(k) || 0) + 1);
+    return [...counts.entries()].sort((a, b) => b[1] - a[1]);
+  }, [withReadiness]);
+  const refine = quick === 'NOT_READY' && reason ? (r) => r.readiness?.reasons?.includes(reason) : undefined;
+  // ?notReady=<reason> opens the page on that reason (e.g. from a dashboard).
+  useEffect(() => { if (searchParams.get('notReady')) setQuick('NOT_READY'); }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const filteredRows = useMemo(() => {
-    if (!hookFilter) return rows;
-    return rows.filter((r) => (hookFilter === 'NOT_HOOKED' ? !r.hookedTrailer : !!r.hookedTrailer));
-  }, [rows, hookFilter]);
+  const summary = useMemo(() => truckSummary(rows), [rows]);
+
+  const filteredRows = withReadiness;
 
   const myTrucks = useMemo(() => filteredRows.filter((r) => r.responsibility?.type !== 'TEMPORARY_HANDOVER'), [filteredRows]);
   const handoverGroups = useMemo(() => {
@@ -134,7 +129,7 @@ export default function Vehicles() {
       groups.get(key).rows.push(row);
     });
     return [...groups.values()].sort((a, b) => a.sourceCoordinatorName.localeCompare(b.sourceCoordinatorName));
-  }, [rows]);
+  }, [filteredRows]);
 
   const openCreate = () => { setEditingId(null); setForm(emptyForm); setDialog(true); };
   const openEdit = (row) => {
@@ -148,6 +143,16 @@ export default function Vehicles() {
     });
     setDialog(true);
   };
+  // The truck page's "Edit" button lands here with ?edit=<id>: open that
+  // truck's form as soon as the list has it, then drop the parameter so a
+  // refresh does not reopen it.
+  const editParam = searchParams.get('edit');
+  useEffect(() => {
+    if (!editParam || loading) return;
+    const row = rows.find((r) => r.id === editParam);
+    if (row && can('fleet.vehicle.update')) openEdit(row);
+    const next = new URLSearchParams(searchParams); next.delete('edit'); setSearchParams(next, { replace: true });
+  }, [editParam, loading, rows]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const save = async () => {
     setSaving(true);
@@ -216,97 +221,62 @@ export default function Vehicles() {
     } catch (e) { toast.error(e.response?.data?.message || 'Could not assign Transport Coordinator'); } finally { setSaving(false); }
   };
 
-  const columns = [
-    {
-      field: 'registrationNumber', headerName: 'Truck', minWidth: 205, flex: 1,
-      renderCell: ({ row }) => {
-        const photo = Array.isArray(row.photos) ? (typeof row.photos[0] === 'string' ? row.photos[0] : row.photos[0]?.url) : null;
-        return <Stack direction="row" spacing={1.2} alignItems="center" sx={{ minWidth: 0, py: 0.5 }}>
-          <Box sx={{ width: 42, height: 42, borderRadius: 2.6, color: 'primary.main', bgcolor: (t) => alpha(t.palette.primary.main, 0.14), display: 'grid', placeItems: 'center', flexShrink: 0, overflow: 'hidden' }}>
-            {photo ? <Box component="img" src={photo} alt="" sx={{ width: '100%', height: '100%', objectFit: 'cover' }} /> : <LocalShippingIcon fontSize="small" />}
-          </Box>
-          <Box sx={{ minWidth: 0 }}>
-            <Typography fontWeight={900} color="primary.main" noWrap lineHeight={1.3}>{row.registrationNumber}</Typography>
-            <Typography variant="caption" color="text.secondary" noWrap lineHeight={1.3} display="block">{[row.make, row.model, row.year].filter(Boolean).join(' · ') || 'Vehicle details pending'}</Typography>
-            {row.responsibility?.type === 'TEMPORARY_HANDOVER' && <Typography variant="caption" color="info.main" fontWeight={800} display="block" noWrap lineHeight={1.3}>Temporary cover · from {row.responsibility.sourceCoordinatorName}</Typography>}
-            {row.outgoingHandover && <Typography variant="caption" color="warning.main" fontWeight={800} display="block" noWrap lineHeight={1.3}>Temporarily handed to {row.outgoingHandover.temporaryCoordinatorName}</Typography>}
-          </Box>
-        </Stack>;
-      },
-    },
-    {
-      field: 'hookedTrailer', headerName: 'Trailer', minWidth: 170, flex: 1,
-      renderCell: ({ row }) => (row.hookedTrailer
-        ? <Chip size="small" color="secondary" variant="outlined" icon={<RvHookupIcon fontSize="small" />} label={row.hookedTrailer.registrationNumber} sx={{ borderRadius: 1.5, fontWeight: 700 }} />
-        : <Chip size="small" color="error" variant="outlined" label="Not hooked" sx={{ borderRadius: 1.5, fontWeight: 700 }} />),
-    },
-    {
-      field: 'assignedDriver', headerName: 'Driver', minWidth: 190, flex: 1,
-      renderCell: ({ row }) => (row.assignedDriver?.name
-        ? <Stack direction="row" spacing={0.8} alignItems="center" sx={{ minWidth: 0 }}>
-            <PersonIcon fontSize="small" color="action" />
-            <Box sx={{ minWidth: 0 }}>
-              <Typography variant="body2" fontWeight={750} lineHeight={1.3} noWrap>{row.assignedDriver.name}</Typography>
-              <Typography variant="caption" color="text.secondary" lineHeight={1.3} display="block" noWrap>{row.assignedDriver.employeeNo || pretty(row.assignedDriver.status)}</Typography>
-            </Box>
-          </Stack>
-        : <Chip size="small" variant="outlined" color="warning" label="No driver" sx={{ borderRadius: 1.5, fontWeight: 700 }} />),
-    },
-    {
-      field: 'ownerName', headerName: 'Owner', minWidth: 190, flex: 1,
-      renderCell: ({ row }) => <Box><Typography variant="body2" fontWeight={700} lineHeight={1.3} noWrap>{row.ownerName || 'Not recorded'}</Typography><Typography variant="caption" color="text.secondary" lineHeight={1.3} display="block">{pretty(row.ownershipType)}</Typography></Box>,
-    },
-    ...(!registryMeta.isTransportCoordinator ? [{
-      field: 'coordinator', headerName: 'Transport Coordinator', minWidth: 190, flex: 1,
-      renderCell: ({ row }) => (row.coordinator?.name
-        ? <Box sx={{ minWidth: 0 }}>
-            <Typography variant="body2" fontWeight={700} lineHeight={1.3} noWrap>{row.coordinator.name}</Typography>
-            <Typography variant="caption" color="text.secondary" lineHeight={1.3} display="block" noWrap>{row.coordinator.employeeNo || row.coordinator.personalPhone || 'Linked employee'}</Typography>
-          </Box>
-        : <Chip size="small" variant="filled" color="warning" label="No TC assigned" sx={{ borderRadius: 1.5, fontWeight: 800 }} />),
-    }] : []),
-    { field: 'currentOdometer', headerName: 'Odometer', width: 130, valueFormatter: (v) => (v == null ? '—' : `${Number(v).toLocaleString()} km`) },
-    { field: 'status', headerName: 'Status', width: 165, renderCell: (p) => <Chip size="small" color={vehicleStatusColor(p.value)} label={pretty(p.value)} sx={{ borderRadius: 1.5, fontWeight: 700 }} /> },
-    { field: 'actions', headerName: '', width: 205, sortable: false, filterable: false, align: 'right', renderCell: (p) => (
-      <Stack direction="row" onClick={(e) => e.stopPropagation()}>
-        {can('fleet.vehicle.update') && p.row.responsibility?.type !== 'TEMPORARY_HANDOVER' && !p.row.outgoingHandover && <Tooltip title="Edit truck"><IconButton size="small" onClick={() => openEdit(p.row)}><EditIcon fontSize="small" /></IconButton></Tooltip>}
-        {can('fleet.coordinator.assign') && p.row.responsibility?.type !== 'TEMPORARY_HANDOVER' && !p.row.outgoingHandover && <Tooltip title="Assign permanent Transport Coordinator"><IconButton size="small" onClick={() => openTc(p.row)}><ManageAccountsIcon fontSize="small" /></IconButton></Tooltip>}
-        {can('fleet.trailer.assign') && p.row.responsibility?.type !== 'TEMPORARY_HANDOVER' && !p.row.outgoingHandover && <Tooltip title="Hook or swap trailer"><IconButton size="small" onClick={() => openHook(p.row)}><RvHookupIcon fontSize="small" /></IconButton></Tooltip>}
-        {(can('fleet.myfleet.view') || can('fleet.report.view')) && <Tooltip title="Truck history"><IconButton size="small" onClick={() => navigate(`/fleet/truck-history?truck=${p.row.id}`)}><HistoryIcon fontSize="small" /></IconButton></Tooltip>}
-        <Tooltip title="Permanent QR"><IconButton size="small" onClick={() => showQr(p.row)}><QrCode2Icon fontSize="small" /></IconButton></Tooltip>
-      </Stack>
-    ) },
-  ];
-
-  const RegistrySection = ({ title, subtitle, sectionRows, temporary = false }) => <Card sx={{
-    ...softCard,
-    overflow: 'hidden',
-    ...(temporary && {
-      borderColor: (t) => alpha(t.palette.secondary.main, 0.55),
-      bgcolor: (t) => alpha(t.palette.secondary.main, t.palette.mode === 'light' ? 0.075 : 0.13),
-      boxShadow: (t) => `0 16px 36px -22px ${alpha(t.palette.secondary.main, 0.7)}`,
-    }),
-  }}>
-    <CardContent sx={{ pb: 1.5 }}>
-      <Stack direction={{ xs: 'column', sm: 'row' }} justifyContent="space-between" spacing={1} alignItems={{ sm: 'center' }}>
-        <Box><Typography variant="subtitle1" fontWeight={900}>{title}</Typography><Typography variant="body2" color="text.secondary">{subtitle}</Typography></Box>
-        <Chip size="small" label={`${sectionRows.length} truck${sectionRows.length === 1 ? '' : 's'}`} sx={{ borderRadius: 2, fontWeight: 700, bgcolor: (t) => alpha(t.palette[temporary ? 'info' : 'primary'].main, 0.15), color: temporary ? 'info.main' : 'primary.main' }} />
-      </Stack>
-    </CardContent>
-    <Divider />
-    <DataGrid
-      autoHeight rows={sectionRows} columns={columns} loading={loading} getRowId={(r) => r.id} disableRowSelectionOnClick
-      getRowHeight={() => 'auto'} getEstimatedRowHeight={() => 76} onRowClick={(p) => navigate(`/fleet/vehicles/${p.row.id}`)} columnHeaderHeight={50}
-      hideFooter={sectionRows.length <= 25} pageSizeOptions={[25, 50, 100]} initialState={{ pagination: { paginationModel: { pageSize: 25 } } }}
-      sx={gridSx}
-    />
-  </Card>;
+  const truckActions = {
+    open: (row) => navigate(`/fleet/vehicles/${row.id}`),
+    ...(can('fleet.vehicle.update') ? { edit: openEdit } : {}),
+    ...(can('fleet.coordinator.assign') ? { tc: openTc } : {}),
+    ...(can('fleet.trailer.assign') ? { hook: openHook } : {}),
+    ...((can('fleet.myfleet.view') || can('fleet.report.view')) ? { history: (row) => navigate(`/fleet/truck-history?truck=${row.id}`) } : {}),
+    qr: showQr,
+  };
 
   const selectedCapacity = capacities.find((c) => c.id === tcDialog?.coordinatorId);
-
-  const truckTitle = registryMeta.isTransportCoordinator ? 'My Fleet Trucks' : 'Trucks';
-  const quiet = summary.attention === 0 && (registryMeta.isTransportCoordinator || summary.unassignedTc === 0);
+  const isTc = registryMeta.isTransportCoordinator;
+  const truckTitle = isTc ? 'My Fleet Trucks' : 'Trucks';
+  const quiet = summary.attention === 0 && (isTc || summary.noTc === 0);
   const pillBtn = { borderRadius: 999, textTransform: 'none', fontWeight: 700, height: 32 };
+  const pick = (key) => setQuick((q) => (q === key ? 'ALL' : key));
+  const imports = [
+    can('fleet.data.import') && ['bulk', 'Bulk add trucks', 'Spreadsheet of new trucks, duplicates protected'],
+    can('fleet.data.import') && ['ops', 'OPS import', 'Complete sets: truck, trailer, driver and TC'],
+    can('fleet.coordinator.assign') && ['tc', 'Bulk assign TCs', 'Hand many trucks to coordinators at once'],
+  ].filter(Boolean);
+
+  // The page's own filters, drawn in the register's toolbar.
+  const toolbar = <>
+    <TextField size="small" placeholder="Search registration, chassis, owner, make, model or TC…" value={search} onChange={(e) => setSearch(e.target.value)} InputProps={{ startAdornment: <InputAdornment position="start"><SearchIcon fontSize="small" /></InputAdornment>, sx: { borderRadius: 2.5 } }} sx={{ minWidth: { xs: '100%', md: 340 } }} />
+    <TextField select size="small" label="Status" value={quick === 'NOT_READY' ? 'NOT_READY' : status}
+      onChange={(e) => {
+        const v = e.target.value;
+        // Not ready comes from the readiness check, not the truck's own status.
+        if (v === 'NOT_READY') { setStatus(''); setQuick('NOT_READY'); return; }
+        setStatus(v);
+        if (quick === 'NOT_READY') { setQuick('ALL'); setReason(''); }
+      }}
+      sx={{ minWidth: 170 }} InputProps={{ sx: { borderRadius: 2.5 } }}>
+      <MenuItem value="">All statuses</MenuItem>
+      <MenuItem value="NOT_READY" disabled={!readiness.size} sx={{ fontWeight: 800, color: '#dc2626' }}>
+        Not ready for a journey{readiness.size ? ` (${[...readiness.values()].filter((x) => x.state === 'NOT_READY').length})` : ' — loading…'}
+      </MenuItem>
+      <Divider />
+      {VEHICLE_STATUSES.map((x) => <MenuItem key={x} value={x}>{pretty(x)}</MenuItem>)}
+    </TextField>
+    {!isTc && (
+      <TextField select size="small" label="Transport Coordinator" value={tcFilter} onChange={(e) => setTcFilter(e.target.value)} sx={{ minWidth: 210 }} InputProps={{ sx: { borderRadius: 2.5 } }}>
+        <MenuItem value="">All TCs</MenuItem>
+        <MenuItem value="UNASSIGNED">Unassigned trucks</MenuItem>
+        {capacities.map((c) => <MenuItem key={c.id} value={c.id}>{c.name}</MenuItem>)}
+      </TextField>
+    )}
+    {quick === 'NOT_READY' && <>
+      <TextField select size="small" label="Why not ready" value={reason} onChange={(e) => setReason(e.target.value)} sx={{ minWidth: 220 }} InputProps={{ sx: { borderRadius: 2.5 } }}>
+        <MenuItem value="">Every reason</MenuItem>
+        {reasonCounts.map(([key, n]) => <MenuItem key={key} value={key}>{REASON_SHORT[key] || key} ({n})</MenuItem>)}
+      </TextField>
+      <TripTypeToggle value={tripType} onChange={chooseTripType} />
+    </>}
+    {(search || status || tcFilter || quick !== 'ALL' || reason) && <Button size="small" startIcon={<RestartAltIcon />} onClick={() => { setSearch(''); setStatus(''); setTcFilter(''); setQuick('ALL'); setReason(''); }} sx={{ textTransform: 'none', fontWeight: 700 }}>Reset</Button>}
+  </>;
 
   return <Box sx={pageSx}>
     <Deck label={truckTitle}>
@@ -314,91 +284,72 @@ export default function Vehicles() {
       compact
       kicker="Fleet"
       title={truckTitle}
-      lede={registryMeta.isTransportCoordinator ? 'Your permanent trucks stay under My Trucks. Accepted handovers are grouped by the original coordinator.' : (quiet ? 'Every truck has a coordinator, and none need attention.' : 'Registration and chassis numbers identify each truck. Open a row for its full record.')}
-      status={<StatusPill label={quiet ? 'All clear' : 'Needs a look'} tone={quiet ? 'success' : 'warning'} pulse={!quiet} />}
+      lede={isTc ? 'Your permanent trucks, and the ones you are covering for another coordinator.' : 'Every truck, its trailer, driver and transport coordinator. Open a row for its full record.'}
+      status={<ButtonBase onClick={() => setQuick(quiet ? 'ALL' : 'ATTENTION')} sx={{ borderRadius: 999 }}><StatusPill label={quiet ? 'All clear' : `${summary.attention || summary.noTc} need${(summary.attention || summary.noTc) === 1 ? 's' : ''} a look`} tone={quiet ? 'success' : 'warning'} pulse={!quiet} /></ButtonBase>}
       refreshing={loading}
-      onRefresh={load}
+      onRefresh={() => { load(); fleetStatus.refresh?.({ fresh: 1 }); }}
       refreshLabel="Refresh trucks"
       actions={<Stack direction="row" spacing={0.75} useFlexGap flexWrap="wrap">
-        {can('fleet.data.import') && <FleetBulkImport buttonLabel="Bulk add trucks" title="Bulk add trucks" description="Import trucks with duplicate protection across truck/trailer registration and chassis numbers." templateUrl="/fleet/import/vehicles/template" previewUrl="/fleet/import/vehicles/preview" importUrl="/fleet/import/vehicles" helpLines={['Registration and chassis numbers are normalized before duplicate checks.', 'Review any changes to existing truck details before confirming the import.']} onDone={load} />}
-        {can('fleet.data.import') && (
-          <FleetOpsImport
-            variant="button"
-            buttonLabel="OPS import"
-            helpLines={[
-              'OPS follows Complete sets: one row provisions or updates the truck, trailer and driver, plus a required TC Name.',
-              'TC phone/email are optional. Download the template to see all columns and preview the rows before importing.',
-              'Existing registrations are matched and missing information is filled; trailer/driver links are updated.',
-              'Select a company in the switcher before importing.',
-            ]}
-            onDone={load}
-          />
-        )}
-        {can('fleet.coordinator.assign') && <FleetOpsImport variant="button" buttonLabel="Bulk assign TCs" title="Bulk assign trucks to Transport Coordinators" templateUrl="/fleet/import/tc-assignments/template" previewUrl="/fleet/import/tc-assignments/preview" importUrl="/fleet/import/tc-assignments" columns={[{ key: 'truckRegistration', label: 'Truck', bold: true }, { key: 'coordinatorEmployeeNo', label: 'Employment ID', bold: true }, { key: 'coordinatorName', label: 'TC Name' }, { key: 'coordinatorPhone', label: 'Registered Phone' }]} helpLines={['Required: Truck ID + TC Employment ID*. Name and phone are optional.', 'Review the matched name and Employment ID before confirming assignments.', 'Use an existing coordinator. No accounts are created from the import.']} onDone={load} />}
+        {imports.length > 0 && <Button size="small" variant="outlined" startIcon={<UploadFileIcon />} endIcon={<ExpandMoreIcon />} onClick={(e) => setImportMenu(e.currentTarget)} sx={pillBtn}>Import</Button>}
         {can('fleet.vehicle.create') && <Button size="small" variant="contained" disableElevation startIcon={<AddIcon />} onClick={openCreate} sx={pillBtn}>Add truck</Button>}
       </Stack>}
     />
+    <Menu anchorEl={importMenu} open={!!importMenu} onClose={() => setImportMenu(null)} anchorOrigin={{ vertical: 'bottom', horizontal: 'right' }} transformOrigin={{ vertical: 'top', horizontal: 'right' }}>
+      {imports.map(([key, label, hint]) => (
+        <MenuItem key={key} onClick={() => { setImportMenu(null); setImportOpen((o) => ({ ...o, [key]: (o[key] || 0) + 1 })); }} sx={{ py: 1 }}>
+          <ListItemIcon><UploadFileIcon fontSize="small" /></ListItemIcon>
+          <ListItemText primary={label} secondary={hint} primaryTypographyProps={{ fontWeight: 750 }} />
+        </MenuItem>
+      ))}
+    </Menu>
+    {/* The import dialogs, opened from the menu above. */}
+    {can('fleet.data.import') && <FleetBulkImport hideTrigger openRequest={importOpen.bulk || 0} buttonLabel="Bulk add trucks" title="Bulk add trucks" description="Import trucks with duplicate protection across truck/trailer registration and chassis numbers." templateUrl="/fleet/import/vehicles/template" previewUrl="/fleet/import/vehicles/preview" importUrl="/fleet/import/vehicles" helpLines={['Registration and chassis numbers are normalized before duplicate checks.', 'Review any changes to existing truck details before confirming the import.']} onDone={load} />}
+    {can('fleet.data.import') && (
+      <FleetOpsImport
+        variant="button"
+        hideTrigger
+        openRequest={importOpen.ops || 0}
+        buttonLabel="OPS import"
+        helpLines={[
+          'OPS follows Complete sets: one row provisions or updates the truck, trailer and driver, plus a required TC Name.',
+          'TC phone/email are optional. Download the template to see all columns and preview the rows before importing.',
+          'Existing registrations are matched and missing information is filled; trailer/driver links are updated.',
+          'Select a company in the switcher before importing.',
+        ]}
+        onDone={load}
+      />
+    )}
+    {can('fleet.coordinator.assign') && <FleetOpsImport variant="button" hideTrigger openRequest={importOpen.tc || 0} buttonLabel="Bulk assign TCs" title="Bulk assign trucks to Transport Coordinators" templateUrl="/fleet/import/tc-assignments/template" previewUrl="/fleet/import/tc-assignments/preview" importUrl="/fleet/import/tc-assignments" columns={[{ key: 'truckRegistration', label: 'Truck', bold: true }, { key: 'coordinatorEmployeeNo', label: 'Employment ID', bold: true }, { key: 'coordinatorName', label: 'TC Name' }, { key: 'coordinatorPhone', label: 'Registered Phone' }]} helpLines={['Required: Truck ID + TC Employment ID*. Name and phone are optional.', 'Review the matched name and Employment ID before confirming assignments.', 'Use an existing coordinator. No accounts are created from the import.']} onDone={load} />}
 
-    <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr 1fr', lg: registryMeta.isTransportCoordinator ? 'repeat(4, minmax(0, 1fr))' : 'repeat(5, minmax(0, 1fr))' }, gap: 1.5, mb: 1.5 }}>
-      <Stat icon={LocalShippingIcon} label="Registered trucks" value={summary.total} tone="info" selected={!status && !hookFilter && !tcFilter} onClick={() => { setStatus(''); setHookFilter(''); setTcFilter(''); }} />
-      <Stat icon={CheckCircleIcon} label="Available" value={summary.available} tone="info" selected={status === 'AVAILABLE'} onClick={() => setStatus('AVAILABLE')} />
-      <Stat icon={BuildIcon} label="Need attention" value={summary.attention} tone={summary.attention ? 'warning' : 'info'} selected={status === 'UNDER_MAINTENANCE'} onClick={() => setStatus('UNDER_MAINTENANCE')} />
-      <Stat icon={LinkOffIcon} label="Not hooked" value={summary.notHooked} tone={summary.notHooked ? 'warning' : 'info'} selected={hookFilter === 'NOT_HOOKED'} onClick={() => setHookFilter('NOT_HOOKED')} />
-      {!registryMeta.isTransportCoordinator && <Stat icon={ManageAccountsIcon} label="No TC assigned" value={summary.unassignedTc} tone={summary.unassignedTc ? 'warning' : 'info'} selected={tcFilter === 'UNASSIGNED'} onClick={() => setTcFilter('UNASSIGNED')} />}
+    {/* ── Five figures on one line ── */}
+    <Box sx={{ display: 'grid', gap: 1.5, mb: 2, gridTemplateColumns: { xs: '1fr 1fr', md: 'repeat(5, minmax(0, 1fr))' } }}>
+      <Kpi icon={KPI_ICONS.total} color="#6366f1" label={isTc ? 'My trucks' : 'Registered trucks'} value={loading && !rows.length ? '…' : summary.total} active={quick === 'ALL'} onClick={() => setQuick('ALL')} />
+      <Kpi icon={KPI_ICONS.available} color="#16a34a" label="Available" value={summary.available} percent={Math.round((summary.available / Math.max(1, summary.total)) * 100)} active={quick === 'AVAILABLE'} onClick={() => pick('AVAILABLE')} />
+      <Kpi icon={KPI_ICONS.attention} color="#f59e0b" label="Need attention" value={summary.attention} active={quick === 'ATTENTION'} onClick={() => pick('ATTENTION')} />
+      <Kpi icon={KPI_ICONS.notHooked} color="#dc2626" label="Not hooked" value={summary.notHooked} active={quick === 'NOT_HOOKED'} onClick={() => pick('NOT_HOOKED')} />
+      {isTc
+        ? <Kpi icon={KPI_ICONS.onTrip} color="#2563eb" label="On a trip" value={summary.onTrip} active={quick === 'ON_TRIP'} onClick={() => pick('ON_TRIP')} />
+        : <Kpi icon={KPI_ICONS.noTc} color="#7c3aed" label="No TC assigned" value={summary.noTc} active={quick === 'NO_TC'} onClick={() => pick('NO_TC')} />}
     </Box>
 
-    {registryMeta.isTransportCoordinator ? <Stack spacing={2}>
-      <FilterBar title="Find a truck" subtitle="Search the live registry" actions={<Chip size="small" variant="outlined" label={`${filteredRows.length} visible`} sx={{ fontWeight: 700 }} />}>
-        <TextField fullWidth size="small" placeholder="Registration, chassis, owner, make or model…" value={search} onChange={(e) => setSearch(e.target.value)} InputProps={{ startAdornment: <InputAdornment position="start"><SearchIcon fontSize="small" /></InputAdornment>, sx: { borderRadius: 2.5 } }} />
-        <TextField select size="small" label="Status" value={status} onChange={(e) => setStatus(e.target.value)} sx={{ minWidth: 210 }} InputProps={{ sx: { borderRadius: 2.5 } }}><MenuItem value="">All statuses</MenuItem>{VEHICLE_STATUSES.map((s) => <MenuItem key={s} value={s}>{pretty(s)}</MenuItem>)}</TextField>
-        <TextField select size="small" label="Trailer" value={hookFilter} onChange={(e) => setHookFilter(e.target.value)} sx={{ minWidth: 170 }} InputProps={{ sx: { borderRadius: 2.5 } }}><MenuItem value="">All trucks</MenuItem><MenuItem value="NOT_HOOKED">Not hooked</MenuItem><MenuItem value="HOOKED">Hooked</MenuItem></TextField>
-      </FilterBar>
-      <Stack direction="row" spacing={1.25} alignItems="flex-start" sx={{ p: 1.75, borderRadius: 3, border: '1px solid', borderColor: (t) => alpha(t.palette.info.main, 0.3), bgcolor: (t) => alpha(t.palette.info.main, 0.07) }}>
-        <Typography variant="body2" color="text.secondary"><strong>Permanent ownership stays unchanged during handover.</strong> A handed-out truck remains visible under My Trucks with its temporary recipient, while trucks you accept are grouped below by source TC.</Typography>
-      </Stack>
-      <RegistrySection title="My Trucks" subtitle={`${registryMeta.permanentCount ?? myTrucks.length} permanently assigned to you — including trucks currently handed out for temporary cover.`} sectionRows={myTrucks} />
-      {handoverGroups.map((group) => <RegistrySection key={group.sourceCoordinatorId} temporary title={`Handover Trucks — From ${group.sourceCoordinatorName}`} subtitle={`Temporary operational cover accepted from ${group.sourceCoordinatorName}. These trucks remain permanently owned by their original TC.`} sectionRows={group.rows} />)}
-      {!handoverGroups.length && !loading && <Card sx={{ ...softCard }}><CardContent><Typography variant="body2" color="text.secondary">No active handover trucks assigned to you.</Typography></CardContent></Card>}
-    </Stack> : <Glass sx={{ overflow: 'hidden' }}>
-      <Box sx={{ py: 1.75, px: 2 }}>
-        <Stack direction="row" justifyContent="space-between" alignItems="center" sx={{ mb: 1.75 }}>
-          <Box>
-            <Typography fontWeight={950}>Fleet asset list</Typography>
-            <Typography variant="caption" color="text.secondary">{filteredRows.length} truck{filteredRows.length === 1 ? '' : 's'}</Typography>
-          </Box>
-          <Chip size="small" label={`${filteredRows.length} visible`} sx={{ borderRadius: 2, fontWeight: 700, bgcolor: (t) => alpha(t.palette.primary.main, 0.15), color: 'primary.main' }} />
-        </Stack>
-        <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1} alignItems={{ sm: 'center' }}>
-          <TextField fullWidth size="small" placeholder="Registration, chassis, owner, make, model or TC name…" value={search} onChange={(e) => setSearch(e.target.value)} InputProps={{ startAdornment: <InputAdornment position="start"><SearchIcon fontSize="small" /></InputAdornment>, sx: { borderRadius: 2.5 } }} />
-          <TextField select size="small" label="Status" value={status} onChange={(e) => setStatus(e.target.value)} sx={{ minWidth: 210 }} InputProps={{ sx: { borderRadius: 2.5 } }}><MenuItem value="">All statuses</MenuItem>{VEHICLE_STATUSES.map((s) => <MenuItem key={s} value={s}>{pretty(s)}</MenuItem>)}</TextField>
-          <TextField select size="small" label="Trailer" value={hookFilter} onChange={(e) => setHookFilter(e.target.value)} sx={{ minWidth: 170 }} InputProps={{ sx: { borderRadius: 2.5 } }}><MenuItem value="">All trucks</MenuItem><MenuItem value="NOT_HOOKED">Not hooked</MenuItem><MenuItem value="HOOKED">Hooked</MenuItem></TextField>
-          {!registryMeta.isTransportCoordinator && (
-            <TextField select size="small" label="Transport Coordinator" value={tcFilter} onChange={(e) => setTcFilter(e.target.value)} sx={{ minWidth: 220 }} InputProps={{ sx: { borderRadius: 2.5 } }}>
-              <MenuItem value="">All TCs</MenuItem>
-              <MenuItem value="UNASSIGNED">Unassigned trucks</MenuItem>
-              {capacities.map((c) => <MenuItem key={c.id} value={c.id}>{c.name}</MenuItem>)}
-            </TextField>
-          )}
-        </Stack>
-      </Box>
-      <Divider />
-      <DataGrid
-        autoHeight
-        rows={filteredRows}
-        columns={columns}
-        loading={loading}
-        getRowId={(r) => r.id}
-        disableRowSelectionOnClick
-        getRowHeight={() => 'auto'}
-        getEstimatedRowHeight={() => 76}
-        onRowClick={(p) => navigate(`/fleet/vehicles/${p.row.id}`)}
-        columnHeaderHeight={50}
-        hideFooter={filteredRows.length <= 25}
-        pageSizeOptions={[25, 50, 100]}
-        initialState={{ pagination: { paginationModel: { pageSize: 25 } } }}
-        sx={{ ...gridSx, px: 0.5, pb: 0.5 }}
-      />
-    </Glass>}
+    <TruckInsights
+      summary={summary}
+      isCoordinator={isTc}
+      permanent={registryMeta.permanentCount ?? myTrucks.length}
+      handover={rows.length - myTrucks.length}
+      onPickGroup={(g) => setQuick(g === 'OTHER' ? 'ALL' : g)}
+      onPickTc={(id) => setTcFilter(id)}
+    />
+
+    {isTc ? <Stack spacing={2.5}>
+      <TruckRegister rows={myTrucks} loading={loading} isCoordinator table="fleet.trucks.mine" toolbar={toolbar} actions={truckActions} tab={quick} onTab={setQuick} refine={refine} readinessLoaded={readiness.size > 0} title="My Trucks" subtitle={`${registryMeta.permanentCount ?? myTrucks.length} permanently yours — including trucks handed out for temporary cover.`} />
+      {handoverGroups.map((group) => (
+        <TruckRegister key={group.sourceCoordinatorId} rows={group.rows} loading={loading} isCoordinator table="fleet.trucks.mine" actions={truckActions} tab={quick} refine={refine} accent="#7c3aed" title={`Handover trucks — from ${group.sourceCoordinatorName}`} subtitle={`Temporary cover accepted from ${group.sourceCoordinatorName}. They stay permanently theirs.`} />
+      ))}
+      {!handoverGroups.length && !loading && <Typography sx={{ fontSize: 13, color: 'text.secondary', px: 0.5 }}>No handover trucks are with you right now.</Typography>}
+    </Stack> : (
+      <TruckRegister rows={withReadiness} loading={loading} toolbar={toolbar} actions={truckActions} tab={quick} onTab={(t) => { setQuick(t); if (t !== 'NOT_READY') setReason(''); }} refine={refine} readinessLoaded={readiness.size > 0} />
+    )}
     </Deck>
 
     <ResponsiveDialog open={dialog} onClose={() => setDialog(false)} maxWidth="md" fullWidth PaperProps={{ sx: { borderRadius: 4 } }}>

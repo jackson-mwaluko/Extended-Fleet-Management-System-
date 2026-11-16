@@ -66,6 +66,7 @@ import DiversityIcon from '@mui/icons-material/Diversity3Outlined';
 import AccountBalanceWalletIcon from '@mui/icons-material/AccountBalanceWalletOutlined';
 import DriveFolderUploadIcon from '@mui/icons-material/DriveFolderUploadOutlined';
 import ViewKanbanIcon from '@mui/icons-material/ViewKanbanOutlined';
+import SettingsSuggestIcon from '@mui/icons-material/SettingsSuggestOutlined';
 import GroupsIcon from '@mui/icons-material/GroupOutlined';
 
 // One navigation definition for the consolidated FleetOps app. General employees use
@@ -210,25 +211,25 @@ export const NAV = [
         { label: 'Operations Control Tower', path: '/fleet/operations-control-tower', icon: InsightsIcon, fleetPerm: 'fleet.controltower.view', roles: ['SUPER_ADMIN', 'GCEO', 'GCFO', 'GENERAL_MANAGER', 'OPERATIONS_MANAGER', 'TRANSPORT_MANAGER'] },
       ]},
     ]},
-    { section: 'Cargo', items: [
-      { label: 'Cargo Dashboard', path: '/fleet/cargo', icon: Inventory2Icon, fleetPerm: 'fleet.cargo.view', exact: true, inside: [
-        { label: 'Allocate Shipment', path: '/fleet/cargo/allocate', icon: AssignmentIndIcon, fleetPerm: 'fleet.cargo.allocate' },
-        { label: 'Record Loading', path: '/fleet/cargo/loading', icon: DriveFolderUploadIcon, fleetPerm: 'fleet.cargo.loading.all' },
-        { label: 'Record Offloading', path: '/fleet/cargo/offloading', icon: FactCheckIcon, fleetPerm: 'fleet.cargo.offloading.all' },
-        { label: 'Truck movements', path: '/fleet/cargo/shipments', icon: LocalShippingIcon, fleetPerm: 'fleet.cargo.view' },
-        { label: 'Loading Report', path: '/fleet/cargo/reports/loading', icon: SummarizeIcon, fleetPerm: 'fleet.cargo.report' },
-        { label: 'Offloading Report', path: '/fleet/cargo/reports/offloading', icon: ReceiptLongIcon, fleetPerm: 'fleet.cargo.report' },
-        { label: 'Detention Report', path: '/fleet/cargo/reports/detention', icon: PaidIcon, fleetPerm: 'fleet.cargo.report' },
-        { label: 'Repeat Trucks', path: '/fleet/cargo/reports/repeat-trucks', icon: LocalShippingIcon, fleetPerm: 'fleet.cargo.report' },
-        { label: 'Historical Import', path: '/fleet/cargo/import', icon: DriveFolderUploadIcon, fleetPerm: 'fleet.cargo.import' },
-        { label: 'Cargo Settings', path: '/fleet/cargo/settings', icon: TuneIcon, fleetPerm: 'fleet.cargo.settings' },
-        { label: 'Cargo Analytics', path: '/fleet/cargo/analytics', icon: InsightsIcon, fleetPerm: 'fleet.cargo.report' },
+    // Trips and cargo, start to finish, in two entries: the daily work, and what is defined once.
+    { section: 'Trips & Cargo', items: [
+      { label: 'Trips & Cargo', tabLabel: 'Dashboard', path: '/fleet/cargo', icon: Inventory2Icon, fleetAnyPerm: ['fleet.cargo.view', 'fleet.trip.view'], exact: true, inside: [
+        // One board for dispatch trips and cargo shipments; loading and offloading are done from it.
+        { label: 'Trips', path: '/fleet/trips', icon: RouteIcon, fleetAnyPerm: ['fleet.trip.view', 'fleet.cargo.view', 'fleet.cargo.loading.all', 'fleet.cargo.offloading.all', 'fleet.cargo.allocate'] },
+        { label: 'Overstay', path: '/fleet/overstay', icon: HourglassTopIcon, fleetAnyPerm: ['fleet.trip.view', 'fleet.dashboard.view', 'fleet.route.view'] },
+        { label: 'Turnaround & TAT', path: '/fleet/turnaround', icon: TimelineIcon, fleetAnyPerm: ['fleet.report.view', 'fleet.trip.view', 'fleet.dashboard.view'] },
+        { label: 'Closeout', path: '/fleet/closeout', icon: FactCheckIcon, fleetAnyPerm: ['fleet.compliance.view', 'fleet.compliance.review', 'fleet.tracking.verify', 'fleet.compliance.close'] },
+        { label: 'Reports', path: '/fleet/cargo/reports', icon: SummarizeIcon, fleetPerm: 'fleet.cargo.report' },
+      ]},
+      { label: 'Trip Setup', tabLabel: 'Clients', path: '/fleet/clients', icon: SettingsSuggestIcon, fleetAnyPerm: ['fleet.trip.create', 'fleet.cargo.master', 'fleet.cargo.settings'], inside: [
+        { label: 'Cargo Types', path: '/fleet/setup/cargo-types', icon: CategoryIcon, fleetAnyPerm: ['fleet.cargo.settings', 'fleet.cargo.master'] },
+        { label: 'Routes', path: '/fleet/routes', icon: RouteIcon, fleetPerm: 'fleet.route.view' },
+        { label: 'Rates', path: '/fleet/setup/rates', icon: RequestQuoteIcon, fleetAnyPerm: ['fleet.cargo.settings', 'fleet.cargo.master'] },
+        { label: 'Rules', path: '/fleet/setup/rules', icon: TuneIcon, fleetPerm: 'fleet.cargo.settings' },
+        { label: 'Import', path: '/fleet/setup/import', icon: DriveFolderUploadIcon, fleetAnyPerm: ['fleet.cargo.import', 'fleet.cargo.settings', 'fleet.cargo.master'] },
       ]},
     ]},
-    { section: 'Dispatch & Assignments', items: [
-      { label: 'Trips', path: '/fleet/trips', icon: RouteIcon, fleetPerm: 'fleet.trip.view', inside: [
-        { label: 'Clients', path: '/fleet/clients', icon: BusinessIcon, fleetAnyPerm: ['fleet.trip.create', 'fleet.cargo.master', 'fleet.cargo.settings'] },
-      ]},
+    { section: 'Drivers & Assignments', items: [
       { label: 'Drivers and Coordinators', path: '/fleet/drivers', icon: BadgeIcon, fleetPerm: 'fleet.driver.view', inside: [
         { label: 'TC Capacity and Handovers', path: '/fleet/handovers', icon: SwapHorizIcon, fleetPerm: 'fleet.handover.view' },
         { label: 'Bulk Import and Hooking', path: '/fleet/import', icon: DriveFolderUploadIcon, fleetPerm: 'fleet.data.import' },
@@ -240,17 +241,10 @@ export const NAV = [
         { label: 'Truck History', path: '/fleet/truck-history', icon: HistoryIcon, fleetAnyPerm: ['fleet.myfleet.view', 'fleet.report.view'], hideForRoles: ['DRIVER'] },
       ]},
     ]},
-    { section: 'Routes & Trip Tracking', items: [
-      { label: 'Routes and Refuelling Points', path: '/fleet/routes', icon: RouteIcon, fleetPerm: 'fleet.route.view', inside: [
-        { label: 'Trip Overstay', path: '/fleet/overstay', icon: HourglassTopIcon, fleetAnyPerm: ['fleet.trip.view', 'fleet.dashboard.view', 'fleet.route.view'] },
-        { label: 'Turnaround & Delay', path: '/fleet/turnaround', icon: TimelineIcon, fleetAnyPerm: ['fleet.report.view', 'fleet.trip.view', 'fleet.dashboard.view'] },
-      ]},
-    ]},
     { section: 'Fuel & Costs', items: [
       { label: 'Fuel', path: '/fleet/fuel', icon: LocalGasStationIcon, fleetAnyPerm: ['fleet.fuel.view', 'fleet.fuel.request', 'fleet.fuel.allocate', 'fleet.fuel.approve', 'fleet.fuel.issue', 'fleet.fuel.reconcile'], inside: [
         { label: 'Mileage and Expenses', path: '/fleet/finance', icon: PaidIcon, fleetAnyPerm: ['fleet.finance.view', 'fleet.mileage.request', 'fleet.mileage.review', 'fleet.mileage.approve', 'fleet.expense.submit', 'fleet.expense.review', 'fleet.expense.approve'] },
         { label: 'Fines', path: '/fleet/fines', icon: GavelIcon, fleetAnyPerm: ['fleet.fine.view', 'fleet.fine.manage', 'fleet.fine.create', 'fleet.fine.review', 'fleet.fine.approve'] },
-        { label: 'Trip Closeout & Compliance', path: '/fleet/closeout', icon: FactCheckIcon, fleetAnyPerm: ['fleet.compliance.view', 'fleet.compliance.review', 'fleet.tracking.verify', 'fleet.compliance.close'] },
       ]},
     ]},
     { section: 'Operations & Safety', items: [
@@ -291,7 +285,7 @@ export const NAV = [
       { label: 'Truck Compliance', path: '/compliance/trucks', icon: DirectionsBusIcon, fleetPerm: 'fleet.compliance.view' },
       { label: 'Trailer Compliance', path: '/compliance/trailers', icon: RvHookupIcon, fleetPerm: 'fleet.compliance.view' },
       { label: 'Driver Compliance', path: '/compliance/drivers', icon: BadgeIcon, fleetPerm: 'fleet.compliance.view' },
-      { label: 'All Asset Compliance', path: '/compliance/overview', icon: LayersIcon, fleetPerm: 'fleet.compliance.view' },
+      { label: 'Full Compliance', path: '/compliance/overview', icon: LayersIcon, fleetPerm: 'fleet.compliance.view' },
       { label: 'Document Register', path: '/compliance/documents', icon: ReceiptLongIcon, fleetPerm: 'fleet.compliance.view' },
       { label: 'Bulk Import', path: '/compliance/import', icon: DriveFolderUploadIcon, fleetPerm: 'fleet.compliance.manage' },
     ]},

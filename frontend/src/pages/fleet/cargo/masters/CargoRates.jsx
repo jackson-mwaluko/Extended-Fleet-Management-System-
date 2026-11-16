@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
-  Box, Button, Dialog, DialogActions, DialogContent, DialogTitle, Grid, MenuItem, Stack, TextField,
+  Autocomplete, Box, Button, Dialog, DialogActions, DialogContent, DialogTitle, Grid, MenuItem, Stack, TextField,
 } from '@mui/material';
 import AddIcon from '@mui/icons-material/Add';
 import { DataGrid } from '@mui/x-data-grid';
@@ -12,6 +12,19 @@ import { useCargoMasters } from '../useCargoMasters.js';
 import CargoDeleteDialog from '../CargoDeleteDialog.jsx';
 import CargoMasterSelect from '../CargoMasterSelect.jsx';
 import CargoMasterRowActions from '../CargoMasterRowActions.jsx';
+
+const key = (t) => String(t || '').trim().replace(/\s+/g, ' ').toUpperCase();
+const bare = (t) => { const k = key(t); const i = k.lastIndexOf(', '); return i > 0 ? k.slice(0, i) : k; };
+
+/** Routes as rate choices: each with the two places it runs between (linked, or found by name). */
+export function routeChoices(routes = [], locations = []) {
+  const byName = new Map();
+  for (const l of locations) if (!byName.has(key(l.name))) byName.set(key(l.name), l.id);
+  const place = (id, name) => id || byName.get(key(name)) || byName.get(bare(name)) || null;
+  return routes
+    .map((r) => ({ id: r.id, label: r.name || `${r.origin} → ${r.destination}`, from: place(r.originLocationId, r.origin), to: place(r.destinationLocationId, r.destination) }))
+    .filter((r) => r.from && r.to);
+}
 
 const empty = {
   clientId: '', cargoTypeId: '', loadingLocationId: '', destinationLocationId: '',
@@ -48,6 +61,13 @@ export default function CargoRates({ embedded = false, onMutate }) {
   const [form, setForm] = useState(empty);
   const [saving, setSaving] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState(null);
+  // A rate is priced on a route; its two ends are the places the rate stores.
+  const [routes, setRoutes] = useState(null);
+  useEffect(() => {
+    api.get('/fleet/routes', { _silent: true }).then(({ data }) => setRoutes(data.data || [])).catch(() => setRoutes(null));
+  }, []);
+  const choices = useMemo(() => routeChoices(routes || [], locations), [routes, locations]);
+  const pickedRoute = choices.find((c) => c.from === form.loadingLocationId && c.to === form.destinationLocationId) || null;
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -135,12 +155,28 @@ export default function CargoRates({ embedded = false, onMutate }) {
             <Grid item xs={12} md={6}>
               <CargoMasterSelect label="Cargo type" options={cargoTypes} value={form.cargoTypeId} onChange={(v) => setForm({ ...form, cargoTypeId: v })} required />
             </Grid>
-            <Grid item xs={12} md={6}>
-              <CargoMasterSelect label="Loading" options={locations} value={form.loadingLocationId} onChange={(v) => setForm({ ...form, loadingLocationId: v })} required />
-            </Grid>
-            <Grid item xs={12} md={6}>
-              <CargoMasterSelect label="Destination" options={locations} value={form.destinationLocationId} onChange={(v) => setForm({ ...form, destinationLocationId: v })} required />
-            </Grid>
+            {routes ? (
+              <Grid item xs={12}>
+                <Autocomplete
+                  options={choices}
+                  value={pickedRoute}
+                  onChange={(_e, r) => setForm({ ...form, loadingLocationId: r?.from || '', destinationLocationId: r?.to || '' })}
+                  getOptionLabel={(o) => o.label}
+                  isOptionEqualToValue={(a, b) => a.id === b.id}
+                  noOptionsText="No route yet: add it in Trip Setup → Routes"
+                  renderInput={(params) => <TextField {...params} label="Route" required helperText="The rate applies to shipments on this route" />}
+                />
+              </Grid>
+            ) : (
+              <>
+                <Grid item xs={12} md={6}>
+                  <CargoMasterSelect label="Loading" options={locations} value={form.loadingLocationId} onChange={(v) => setForm({ ...form, loadingLocationId: v })} required />
+                </Grid>
+                <Grid item xs={12} md={6}>
+                  <CargoMasterSelect label="Destination" options={locations} value={form.destinationLocationId} onChange={(v) => setForm({ ...form, destinationLocationId: v })} required />
+                </Grid>
+              </>
+            )}
             <Grid item xs={6} md={3}>
               <TextField select label="Container" value={form.containerSize} onChange={(e) => setForm({ ...form, containerSize: e.target.value })} fullWidth>
                 {CONTAINER_SIZES.map((s) => <MenuItem key={s} value={s}>{s}</MenuItem>)}

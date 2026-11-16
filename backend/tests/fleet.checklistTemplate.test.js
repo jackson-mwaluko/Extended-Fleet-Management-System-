@@ -25,8 +25,15 @@ describe('nothing changes for drivers until SHEQ changes it', () => {
     'FIRE_EXTINGUISHER', 'TRIANGLES', 'FIRST_AID',
   ];
 
-  it('keeps the built-in post-trip list exactly as it was', () => {
-    expect(BUILT_IN.POST_TRIP.map((i) => i.code)).toEqual(ORIGINAL_CODES);
+  it('keeps the built-in condition questions exactly as they were', () => {
+    expect(BUILT_IN.POST_TRIP.filter((i) => i.answerType === 'RATING').map((i) => i.code)).toEqual(ORIGINAL_CODES);
+  });
+
+  // The one deliberate addition: the end-of-trip odometer, which fills the
+  // vehicle logbook. A reading, so an older phone that never sends it is
+  // still accepted (see fleet.postTripLogbook.test.js).
+  it('adds only the end-of-trip odometer reading after them', () => {
+    expect(BUILT_IN.POST_TRIP.filter((i) => i.answerType !== 'RATING').map((i) => [i.code, i.answerType])).toEqual([['END_ODOMETER', 'ODOMETER']]);
   });
 
   it('keeps brakes and steering critical, and nothing else', () => {
@@ -37,7 +44,7 @@ describe('nothing changes for drivers until SHEQ changes it', () => {
   it('serves the built-in list when a company has no template', async () => {
     const checklist = await resolveChecklist('company-1', 'POST_TRIP');
     expect(checklist.source).toBe('BUILT_IN');
-    expect(checklist.items).toHaveLength(21);
+    expect(checklist.items).toHaveLength(22); // 21 condition questions + the odometer reading
     expect(checklist.templateId).toBeNull();
   });
 

@@ -17,6 +17,7 @@ import TimerIcon from '@mui/icons-material/TimerOutlined';
 import UploadIcon from '@mui/icons-material/UploadFileOutlined';
 import BlockIcon from '@mui/icons-material/BlockOutlined';
 import { api } from '../../../api/client.js';
+import TripMilestones from '../../../components/fleet/TripMilestones.jsx';
 import { useToast } from '../../../context/ToastContext.jsx';
 import { useFleetPermissions } from '../../../utils/fleetPermissions.js';
 import ReasonDialog from '../../../components/common/ReasonDialog.jsx';
@@ -46,7 +47,7 @@ const plainNumber = (v) => String(v).replace(/[^\d.]/g, '').replace(/(\..*)\./g,
 const STATUS_LABELS = CARGO_STATUS_LABELS;
 
 const ACTION_TITLES = {
-  load: 'Record loading', transit: 'Start transit', arrive: 'Mark as awaiting offload', offload: 'Record offloading', detention: 'Detention',
+  load: 'Record loading', transit: 'Start journey', arrive: 'Mark as awaiting offload', offload: 'Record offloading', detention: 'Detention',
   close: 'Close shipment', pod: 'Upload POD', patch: 'Edit details',
 };
 
@@ -94,7 +95,7 @@ function RouteStrip({ trip, loadingRec, offloadRec }) {
   return (
     <Stack direction="row" alignItems="center" spacing={1.5} sx={{ p: 1.5, borderRadius: '12px', bgcolor: (t) => alpha(t.palette.primary.main, 0.05) }}>
       <RouteEnd icon={PlaceIcon} tone="warning" label="Loading point" place={trip.loadingLocation?.name || trip.loadingPoint || '—'} when={loadedAt ? `Loaded ${fmtDate(loadedAt)}` : 'Not loaded yet'} />
-      <Box sx={{ flex: '0 0 48px', height: 2, borderRadius: 1, bgcolor: 'divider', display: { xs: 'none', sm: 'block' } }} />
+      <Box sx={{ flex: '0 0 48px', height: 2, borderRadius: '8px', bgcolor: 'divider', display: { xs: 'none', sm: 'block' } }} />
       <RouteEnd icon={FlagIcon} tone="success" label="Destination" place={trip.destinationLocation?.name || trip.offloadingPoint || '—'} when={offloadedAt ? `Offloaded ${fmtDate(offloadedAt)}` : 'Not delivered yet'} />
     </Stack>
   );
@@ -128,6 +129,35 @@ function ReadOnlyShipmentPanel({ trip, loadingRec, offloadRec }) {
       />
     </Stack>
   );
+}
+
+/**
+ * The one main button: the shipment's next step, in order — the same step the
+ * board offers. Skipping ahead (offloading straight from loaded) stays possible
+ * from the status menu; the main button never suggests it.
+ */
+export function nextCargoAction(status, can, trip = {}) {
+  if (status === 'ALLOCATED' && can('fleet.cargo.loading.all')) return ['load', 'Record loading', 'primary'];
+  if (status === 'LOADED') {
+    if (can('fleet.cargo.transit')) return ['transit', 'Start journey', 'warning'];
+    if (can('fleet.cargo.offloading.all')) return ['offload', 'Record offloading', 'success'];
+  }
+  if (status === 'IN_TRANSIT' && (can('fleet.cargo.transit') || can('fleet.cargo.offloading.all'))) {
+    if (trip.crossBorder && !trip.borderArrivalAt) return ['border', 'Border in', 'primary', 'BORDER_IN'];
+    if (trip.crossBorder && !trip.borderExitAt) return ['border', 'Border out', 'primary', 'BORDER_OUT'];
+    return ['arrive', 'Mark arrived', 'primary'];
+  }
+  if (status === 'ARRIVED' && can('fleet.cargo.offloading.all')) return ['offload', 'Record offloading', 'success'];
+  if (status === 'OFFLOADED' && can('fleet.cargo.close')) return ['close', 'Close shipment', 'primary'];
+  return null;
+}
+
+function NextStepButton({ trip, can, onLoad, onOffload, onForm, onMilestone }) {
+  const step = trip ? nextCargoAction(trip.status, can, trip) : null;
+  if (!step) return null;
+  const [kind, label, color, milestone] = step;
+  const run = kind === 'load' ? onLoad : kind === 'offload' ? onOffload : kind === 'border' ? () => onMilestone(milestone, label) : () => onForm(kind);
+  return <Button variant="contained" color={color} disableElevation onClick={run} sx={{ textTransform: 'none', fontWeight: 800, borderRadius: '10px' }}>{label}</Button>;
 }
 
 /** Status dropdown: shows the current status and the next steps the user may take. */
@@ -214,6 +244,7 @@ export default function CargoShipmentDetail({
   useEffect(() => {
     if (trip && defaultAction && open && !action) {
       if (defaultAction === 'offload' && ['LOADED', 'IN_TRANSIT', 'ARRIVED'].includes(trip.status)) openAction('offload');
+      if (defaultAction === 'load' && trip.status === 'ALLOCATED') openAction('load');
     }
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [trip, defaultAction, open]);
@@ -452,13 +483,9 @@ export default function CargoShipmentDetail({
                 <DetailRow label="Project" value={trip.projectNumber} />
                 <DetailRow label="Direction" value={formatDirection(trip.direction)} />
               </Section>
-              <Section icon={ScheduleIcon} title="Timeline">
-                <DetailRow label="Allocated" value={fmtDate(trip.allocationDate)} />
-                <DetailRow label="Loaded" value={fmtDate(loadingRec?.loadedAt)} />
-                <DetailRow label="Transit start" value={fmtDate(trip.inTransitAt)} />
-                <DetailRow label="Allocation → loading" value={formatDays(trip.durations?.waitingForLoadingDays)} />
-                <DetailRow label="Loading → offloading" value={formatDays(trip.durations?.loadingToOffloadingDays)} />
-                <DetailRow label="Transit duration" value={formatDays(trip.durations?.transitDays)} />
+              <Section icon={ScheduleIcon} title="Trip dates">
+                {/* The seven dates with the days each leg took; recordable by whoever may. */}
+                <TripMilestones tripId={trip.id} compact onChanged={() => { load(); onUpdated?.(); }} />
               </Section>
               {(loadingRec?.remarks || offloadRec?.remarks || trip.comment) && (
                 <Stack spacing={1} sx={{ p: 1.5, borderRadius: '12px', bgcolor: 'action.hover' }}>
@@ -488,9 +515,11 @@ export default function CargoShipmentDetail({
           ) : <span />}
           <Stack direction="row" spacing={1}>
             <Button onClick={onClose} sx={{ textTransform: 'none', fontWeight: 700 }}>Close</Button>
-            {trip?.status === 'ALLOCATED' && can('fleet.cargo.loading.all') && <Button variant="contained" disableElevation onClick={() => openAction('load')} sx={{ textTransform: 'none', fontWeight: 700, borderRadius: '10px' }}>Record loading</Button>}
-            {['LOADED', 'IN_TRANSIT', 'ARRIVED'].includes(trip?.status) && can('fleet.cargo.offloading.all') && <Button variant="contained" color="success" disableElevation onClick={() => openAction('offload')} sx={{ textTransform: 'none', fontWeight: 700, borderRadius: '10px' }}>Record offloading</Button>}
-            {trip?.status === 'OFFLOADED' && can('fleet.cargo.close') && <Button variant="contained" disableElevation onClick={() => { setAction('close'); setForm({ reason: '' }); }} sx={{ textTransform: 'none', fontWeight: 700, borderRadius: '10px' }}>Close shipment</Button>}
+            <NextStepButton trip={trip} can={can} onLoad={() => openAction('load')} onOffload={() => openAction('offload')} onForm={(kind) => { setAction(kind); setForm({ reason: '' }); }}
+              onMilestone={async (milestone, label) => {
+                try { await api.patch(`/fleet/trips/${trip.id}/milestones`, { milestone, at: new Date().toISOString() }, { _silent: true }); toast.success(`${label} recorded`); refresh(); }
+                catch (e) { toast.error(e.response?.data?.message || `Could not record ${label}`); }
+              }} />
           </Stack>
         </DialogActions>
       </Dialog>

@@ -12,6 +12,16 @@ beforeEach(() => { user.role = 'DRIVER'; user.permissions = []; user.fleetPermis
 const pages = (items) => items.flatMap((item) => [item, ...(item.inside || [])]);
 const paths = (nav) => nav.flatMap((entry) => pages(entry.group ? entry.children.flatMap((section) => section.items) : entry.items).map((item) => item.path));
 
+describe('cargo duty', () => {
+  it.each([['fleet.cargo.loading.all'], ['fleet.cargo.offloading.all']])('a coordinator with %s gets the one Trips board, nothing else from trips and cargo', (perm) => {
+    user.role = 'TRANSPORT_COORDINATOR';
+    user.fleetPermissions = [perm, 'fleet.myfleet.view'];
+    const { result } = renderHook(() => useNavigationExperience());
+    const visible = paths(result.current.filteredNav).filter((p) => /^\/fleet\/(cargo|trips|setup|clients|routes|overstay|turnaround|closeout)/.test(p));
+    expect(visible).toEqual(['/fleet/trips']);
+  });
+});
+
 describe('explicit executive navigation', () => {
   it.each(['GCEO', 'GCFO', 'GENERAL_MANAGER'])('%s cannot see ungranted operational or administrative links', (role) => {
     user.role = role;
@@ -70,5 +80,28 @@ describe('driver workspace role matrix', () => {
     for (const path of paths) {
       expect(pathBlockedByModulePolicy({ path, user, moduleVisibility: {} })).toBe(false);
     }
+  });
+});
+
+describe('a department manager has one dashboard', () => {
+  it('does not list the compliance dashboard under Compliance for the compliance manager, whose home it already is', () => {
+    user.role = 'COMPLIANCE_MANAGER';
+    user.fleetPermissions = ['fleet.compliance.view', 'fleet.compliance.manage'];
+    const { result } = renderHook(() => useNavigationExperience());
+    const visible = paths(result.current.filteredNav);
+    expect(visible).toContain('/'); // My Dashboard, in My Workspace
+    expect(visible).not.toContain('/compliance');
+    // The rest of the module is still there.
+    expect(visible).toContain('/compliance/actions');
+  });
+
+  it.each(['TRANSPORT_MANAGER', 'OPERATIONS_MANAGER'])('keeps the compliance dashboard for %s, for whom it is another module', (role) => {
+    user.role = role;
+    user.fleetPermissions = ['fleet.dashboard.view', 'fleet.compliance.view', 'fleet.controltower.view'];
+    const { result } = renderHook(() => useNavigationExperience());
+    const visible = paths(result.current.filteredNav);
+    expect(visible).toContain('/compliance');
+    expect(visible).not.toContain('/fleet'); // their own dashboard lives in My Workspace
+    expect(visible).toContain('/fleet/control-centre'); // pages nested under it are kept
   });
 });

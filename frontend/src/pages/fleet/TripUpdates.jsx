@@ -14,6 +14,7 @@ import { useToast } from '../../context/ToastContext.jsx';
 import { useI18n } from '../../context/I18nContext.jsx';
 import { useFleetPermissions } from '../../utils/fleetPermissions.js';
 import OperationalThread from '../../components/operations/OperationalThread.jsx';
+import TripMilestones from '../../components/fleet/TripMilestones.jsx';
 import { fleetDriverCode, fleetDriverText } from '../../i18n/fleetDriverCopy.js';
 import { pageSx, PageHero } from './_ui.jsx';
 
@@ -101,6 +102,10 @@ export default function TripUpdates() {
       setForm({ ...emptyForm, status: 'TRIP_COMPLETED', proofOfDeliveryKey: pod?.proofOfDeliveryKey || pod?.documentKey || '', podName: pod ? 'Saved Proof of Delivery' : '' });
       setOnBehalf(canOnBehalf); setDialog(true);
     }}>Close trip</Button>}>After delivery is recorded, close this trip to release the truck for its next assignment. Required post-trip inspection still applies.</Alert>}
+    <Card sx={{ mb: 2 }}><CardContent>
+      <Typography sx={{ fontSize: 15, fontWeight: 850, mb: 1 }}>{L('Trip dates')}</Typography>
+      <TripMilestones tripId={tripId} onChanged={load} />
+    </CardContent></Card>
     <Card><CardContent>
       {loading ? <Typography color="text.secondary">{L('Loading…')}</Typography> : !rows.length ? <EmptyState title={L('No updates yet')} subtitle={L('The driver’s check-up and journey timeline will appear here.')} /> : <Stepper orientation="vertical" nonLinear activeStep={-1}>
         {rows.map((update) => <Step key={update.id} active expanded>

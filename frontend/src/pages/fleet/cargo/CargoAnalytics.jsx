@@ -67,7 +67,7 @@ function ChartTip({ active, payload, label, format, labelFormat }) {
       <Typography sx={{ fontSize: 12, fontWeight: 700, mb: 0.5 }}>{labelFormat ? labelFormat(label) : label}</Typography>
       {payload.filter((p) => p.value != null).map((p) => (
         <Stack key={p.dataKey} direction="row" spacing={1} alignItems="center">
-          <Box sx={{ width: 10, height: 3, borderRadius: 2, bgcolor: p.color }} />
+          <Box sx={{ width: 10, height: 3, borderRadius: '10px', bgcolor: p.color }} />
           <Typography sx={{ fontSize: 12, color: 'text.secondary' }}>{p.name}</Typography>
           <Typography sx={{ fontSize: 12, fontWeight: 700, ml: 'auto', pl: 1.5 }}>{format(p.value)}</Typography>
         </Stack>
@@ -176,7 +176,7 @@ function OfficerTable({ rows, overallPct, role }) {
                     <LinearProgress
                       variant="determinate"
                       value={Math.min(100, o.flaggedPct)}
-                      sx={{ flex: 1, height: 6, borderRadius: 3, bgcolor: 'action.hover', '& .MuiLinearProgress-bar': { borderRadius: 3, bgcolor: suspect ? CRITICAL : watch ? '#ec835a' : GOOD } }}
+                      sx={{ flex: 1, height: 6, borderRadius: '14px', bgcolor: 'action.hover', '& .MuiLinearProgress-bar': { borderRadius: '14px', bgcolor: suspect ? CRITICAL : watch ? '#ec835a' : GOOD } }}
                     />
                     <Typography sx={{ fontSize: 12, width: 64, textAlign: 'right' }}>{o.flagged} · {o.flaggedPct}%</Typography>
                   </Stack>

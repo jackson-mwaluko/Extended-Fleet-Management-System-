@@ -138,6 +138,8 @@ export default function FleetOpsImport({
   statusMeta = DEFAULT_STATUS_META,
   resultLabels = DEFAULT_RESULT_LABELS,
   onDone,
+  // Opened from elsewhere (a menu): bump openRequest to open; hideTrigger drops the button.
+  openRequest = 0, hideTrigger = false,
 }) {
   const { toast } = useToast();
   const fileRef = useRef(null);
@@ -179,6 +181,8 @@ export default function FleetOpsImport({
   };
 
   const openDialog = () => { reset(); setOpen(true); };
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  useEffect(() => { if (openRequest) openDialog(); }, [openRequest]);
 
   const grab = async (url, name) => { try { await downloadBlob(url, name); } catch { toast.error('Download failed'); } };
 
@@ -376,7 +380,7 @@ export default function FleetOpsImport({
 
   return (
     <>
-      {trigger}
+      {!hideTrigger && trigger}
 
       <Dialog
         open={open}
