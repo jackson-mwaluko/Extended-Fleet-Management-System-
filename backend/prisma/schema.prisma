@@ -42,6 +42,7 @@ enum Role {
   TREASURY
   COMPLIANCE_MANAGER
   WORKSHOP_MANAGER
+  COMPLIANCE_OFFICER
 }
 
 enum TicketCategory {

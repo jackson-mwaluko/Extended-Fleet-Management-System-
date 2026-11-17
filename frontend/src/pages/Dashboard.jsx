@@ -47,7 +47,7 @@ export default function Dashboard({ forceIct = false }) {
   // not a personal summary plus a second one under the module. The sidebar
   // drops the module's own entry for them (MANAGER_HOME_DASHBOARD).
   else if (!forceIct && ['TRANSPORT_MANAGER', 'OPERATIONS_MANAGER'].includes(user?.role)) Page = FleetDashboard;
-  else if (!forceIct && user?.role === 'COMPLIANCE_MANAGER') Page = Compliance;
+  else if (!forceIct && ['COMPLIANCE_MANAGER', 'COMPLIANCE_OFFICER'].includes(user?.role)) Page = Compliance;
   else if (!forceIct && user?.role === 'SHEQ_MANAGER') Page = SheqDashboard;
   else if (!forceIct && user?.role === 'SHEQ_OFFICER') Page = SheqHomeDashboard;
   else if (!forceIct && user?.role === 'WORKSHOP_MANAGER') Page = WorkshopHomeDashboard;

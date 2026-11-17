@@ -54,7 +54,7 @@ Persona personaFor(Session s) {
       return Persona.sheq;
   }
   // Compliance Manager, and anyone holding the Compliance Officer bundle.
-  if (s.role == 'COMPLIANCE_MANAGER' || s.can('fleet.compliance.manage')) return Persona.compliance;
+  if (s.role == 'COMPLIANCE_MANAGER' || s.role == 'COMPLIANCE_OFFICER' || s.can('fleet.compliance.manage')) return Persona.compliance;
   // Road Patrol is a fleet access bundle granted to field officers.
   if (s.can('fleet.roadpatrol.inspect')) return Persona.roadPatrol;
   // Workshop is a permission bundle, not a role: a department manager or

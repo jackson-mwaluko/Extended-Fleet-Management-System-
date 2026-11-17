@@ -803,6 +803,7 @@ const CODE_SW = {
   TRANSPORT_MANAGER: 'Meneja wa Usafiri',
   OPERATIONS_MANAGER: 'Meneja wa Uendeshaji',
   COMPLIANCE_MANAGER: 'Meneja wa Uzingatiaji',
+  COMPLIANCE_OFFICER: 'Afisa wa Uzingatiaji',
   SHEQ_MANAGER: 'Meneja wa SHEQ',
   SHEQ_OFFICER: 'Afisa SHEQ',
   GENERAL_MANAGER: 'Meneja Mkuu',

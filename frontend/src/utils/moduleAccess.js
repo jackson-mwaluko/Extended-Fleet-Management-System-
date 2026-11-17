@@ -82,7 +82,7 @@ export function roleFocusModules(user) {
   if (['SHEQ_MANAGER', 'SHEQ_OFFICER'].includes(role)) return new Set(['sheq']);
   if (role === 'WORKSHOP_MANAGER') return new Set(['workshop']);
   // Compliance works the registers, plus Fleet's truck/trailer/driver pages for context.
-  if (role === 'COMPLIANCE_MANAGER') return new Set(['compliance', 'fleet']);
+  if (['COMPLIANCE_MANAGER', 'COMPLIANCE_OFFICER'].includes(role)) return new Set(['compliance', 'fleet']);
   if (['ICT_ADMIN', 'ICT_TECHNICIAN'].includes(role)) return new Set(['ict', 'governance']);
 
   const text = `${user?.jobTitle || ''} ${user?.department?.name || ''} ${user?.department?.code || ''}`.toLowerCase();

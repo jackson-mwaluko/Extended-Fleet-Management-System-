@@ -16,7 +16,7 @@ import { SettingsSection, settingsPageSx, settingsTableSx, settingsPanelGrey } f
 // The roles you actually asked about, shown by default; every other role that
 // has a Fleet bundle (workshop/fuel/tracking/compliance/exec tiers, etc.) is
 // available behind "Show all roles" so this stays scannable day to day.
-const CORE_ROLES = ['GCEO', 'GCFO', 'GENERAL_MANAGER', 'FINANCE_MANAGER', 'DRIVER', 'TRANSPORT_COORDINATOR', 'TRANSPORT_MANAGER', 'OPERATIONS_MANAGER', 'SHEQ_OFFICER', 'SHEQ_MANAGER', 'COMPLIANCE_MANAGER', 'WORKSHOP_MANAGER', 'CUSTOM_ASSIGNABLE'];
+const CORE_ROLES = ['GCEO', 'GCFO', 'GENERAL_MANAGER', 'FINANCE_MANAGER', 'DRIVER', 'TRANSPORT_COORDINATOR', 'TRANSPORT_MANAGER', 'OPERATIONS_MANAGER', 'SHEQ_OFFICER', 'SHEQ_MANAGER', 'COMPLIANCE_OFFICER', 'COMPLIANCE_MANAGER', 'WORKSHOP_MANAGER', 'CUSTOM_ASSIGNABLE'];
 const roleLabel = (role) => ({ GCEO: 'GCEO', GCFO: 'GCFO', GENERAL_MANAGER: 'GM' }[role] || pretty(role));
 const permissionKind = (key) => /\.(approve|decide|authorize|release|override)$/.test(key) ? 'Approval' : /\.(view|viewlive|report|export)$/.test(key) ? 'View & export' : 'Operate & manage';
 

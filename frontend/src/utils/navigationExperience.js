@@ -30,6 +30,7 @@ export const MANAGER_HOME_DASHBOARD = {
   TRANSPORT_MANAGER: '/fleet',
   OPERATIONS_MANAGER: '/fleet',
   COMPLIANCE_MANAGER: '/compliance',
+  COMPLIANCE_OFFICER: '/compliance',
   SHEQ_MANAGER: '/sheq',
 };
 
