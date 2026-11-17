@@ -1,14 +1,13 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import {
-  Box, Button, Stack, Alert, Slider, Grid, Chip, Tooltip, Switch,
+  Box, Button, Stack, Alert, Grid, Chip, Tooltip, Switch,
   FormControlLabel, MenuItem, TextField, Typography,
 } from '@mui/material';
 import { alpha } from '@mui/material/styles';
 import TuneIcon from '@mui/icons-material/TuneOutlined';
 import SyncAltIcon from '@mui/icons-material/SyncAltOutlined';
 import PaletteIcon from '@mui/icons-material/PaletteOutlined';
-import TextFieldsIcon from '@mui/icons-material/TextFieldsOutlined';
 import LocalShippingIcon from '@mui/icons-material/LocalShippingOutlined';
 import AdminPanelSettingsIcon from '@mui/icons-material/AdminPanelSettingsOutlined';
 import SettingsOutlinedIcon from '@mui/icons-material/SettingsOutlined';
@@ -38,6 +37,7 @@ import { MODULE_KEYS, MODULE_META } from '../utils/moduleAccess.js';
 import { Deck } from '../components/dashboard/commandUi.jsx';
 import { PageTitle } from '../components/dashboard/FigureTile.jsx';
 import SettingsSuggestIcon from '@mui/icons-material/SettingsSuggestOutlined';
+import MyPreferences from '../components/settings/MyPreferences.jsx';
 import {
   SettingsSection, SettingsTabShell, SettingsIconBadge, settingsPageSx, settingsPanelGrey,
 } from './settings/_ui.jsx';
@@ -209,13 +209,21 @@ export default function Settings() {
 
   return (
     <Box sx={settingsPageSx}>
-      <Deck label="System Settings">
-      <PageTitle icon={SettingsSuggestIcon} title="System Settings" lede="Modules, appearance, integrations and fleet administration." />
+      <Deck label="Settings">
+      {/* Most people only have their own preferences: call it what it is. */}
+      {tabs.length > 1 || isIctAdmin
+        ? <PageTitle icon={SettingsSuggestIcon} title="Settings" lede="Your preferences, and the company's modules, appearance, integrations and fleet administration." />
+        : <PageTitle icon={SettingsSuggestIcon} title="My Settings" lede="Your own preferences: how FleetOps looks, its language and how it tells you about things." />}
 
-      <SettingsTabShell tabs={tabs} value={activeTab} onChange={changeTab} />
+      {tabs.length > 1 && <SettingsTabShell tabs={tabs} value={activeTab} onChange={changeTab} />}
 
       {activeTab === 'general' && (
         <Stack spacing={2.5}>
+          <Box>
+            {(tabs.length > 1 || isIctAdmin) && <Typography sx={{ fontSize: 13, fontWeight: 850, letterSpacing: '0.06em', textTransform: 'uppercase', color: 'text.secondary', mb: 1.25 }}>My preferences</Typography>}
+            <MyPreferences />
+          </Box>
+          {(tabs.length > 1 || isIctAdmin) && <Typography sx={{ fontSize: 13, fontWeight: 850, letterSpacing: '0.06em', textTransform: 'uppercase', color: 'text.secondary' }}>Company settings</Typography>}
           {loading && isSuperAdmin && (
             <Alert severity="info" sx={{ borderRadius: '12px' }}>Loading settings…</Alert>
           )}
@@ -371,27 +379,6 @@ export default function Settings() {
               </Grid>
             )}
 
-            <Grid item xs={12} md={6}>
-              <SettingsSection title="Text size" subtitle="Scales headings and body text app-wide." icon={TextFieldsIcon} accent="secondary">
-                <Box sx={{ px: 0.5 }}>
-                  <Slider
-                    value={prefs.fontScale || 1}
-                    onChange={(_e, v) => setPrefs({ fontScale: v })}
-                    min={0.4} max={1.3} step={0.05}
-                    marks={[
-                      { value: 0.7, label: 'Small' },
-                      { value: 1, label: 'Default' },
-                      { value: 1.15, label: 'Large' },
-                    ]}
-                    valueLabelDisplay="auto"
-                    valueLabelFormat={(v) => `${Math.round(v * 100)}%`}
-                  />
-                </Box>
-                <Typography sx={{ mt: 1.5 }}>Preview — body text at your chosen size.</Typography>
-                <Typography variant="h6" sx={{ mt: 0.35 }}>And this is a heading.</Typography>
-                <Button size="small" variant="outlined" sx={{ mt: 1.25 }} onClick={() => setPrefs({ fontScale: 1 })}>Reset to default</Button>
-              </SettingsSection>
-            </Grid>
 
             {isSuperAdmin && (
               <Grid item xs={12} md={6}>
@@ -430,11 +417,6 @@ export default function Settings() {
             )}
           </Grid>
 
-          {!isIctAdmin && (
-            <Alert severity="info" sx={{ borderRadius: '12px' }}>
-              Additional governance settings are available to Super Admin and ICT Administrator roles.
-            </Alert>
-          )}
         </Stack>
       )}
 
