@@ -51,6 +51,8 @@ export const allocateCargoSchema = {
     cargoTypeId: id,
     loadingLocationId: id,
     destinationLocationId: id,
+    // The route picked on the form: the shipment takes its distance, stops, overstay and stage days.
+    routeId: id.optional().nullable(),
     vehicleId: id,
     trailerId: id,
     driverId: id,

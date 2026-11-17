@@ -354,7 +354,7 @@ function prefetchDepartmentRoutes(entry) {
   paths.slice(0, 6).forEach((path) => prefetchRoute(path));
 }
 
-function DepartmentMenu({ entry, collapsed, opened, groupsCollapsible, activeGroup, displayGroup, onToggle, onNavigate, isStaff, badges }) {
+function DepartmentMenu({ entry, collapsed, opened, groupsCollapsible, pinnedOpen = false, activeGroup, displayGroup, onToggle, onNavigate, isStaff, badges }) {
   const GIcon = entry.icon;
   const children = entry.children;
 
@@ -388,7 +388,9 @@ function DepartmentMenu({ entry, collapsed, opened, groupsCollapsible, activeGro
   return (
     <Box sx={{ mt: 0.35 }}>
       <ListItemButton
-        onClick={() => {
+        // Pinned open: the header only names the module; it does not fold.
+        disableRipple={pinnedOpen}
+        onClick={pinnedOpen ? undefined : () => {
           if (!opened) {
             prefetchDepartmentRoutes(entry);
             prefetchModuleGroup(entry);
@@ -401,9 +403,10 @@ function DepartmentMenu({ entry, collapsed, opened, groupsCollapsible, activeGro
             prefetchModuleGroup(entry);
           }
         }}
-        aria-expanded={opened}
+        aria-expanded={pinnedOpen ? undefined : opened}
         sx={{
           borderRadius: 2.2, py: 0.7, px: 0.9, minHeight: 44,
+          ...(pinnedOpen ? { cursor: 'default' } : {}),
           bgcolor: activeGroup || opened ? (t) => alpha(t.palette.primary.main, activeGroup ? 0.08 : 0.045) : 'transparent',
           backgroundImage: 'none !important',
           transition: `background-color ${MOTION} ease`,
@@ -426,12 +429,12 @@ function DepartmentMenu({ entry, collapsed, opened, groupsCollapsible, activeGro
             },
           }}
         />
-        <ChevronRightIcon sx={{
+        {!pinnedOpen && <ChevronRightIcon sx={{
           fontSize: 18,
           color: activeGroup || opened ? 'primary.main' : 'text.disabled',
           transform: opened ? 'rotate(90deg)' : 'rotate(0deg)',
           transition: `transform ${MOTION} ease`,
-        }} />
+        }} />}
       </ListItemButton>
       <Collapse in={opened} timeout={180} unmountOnExit>
         <Box sx={{
@@ -453,6 +456,9 @@ function NavList({ onNavigate, collapsed, groupsCollapsible = true, query = '' }
   const { pathname, search } = useLocation();
   const { lang } = useI18n();
   const { filteredNav, isStaff } = useNavigationExperience();
+  const { user } = useAuth();
+  // Compliance staff have only My Workspace and Compliance: both stay open, no fold buttons.
+  const pinnedOpen = ['COMPLIANCE_MANAGER', 'COMPLIANCE_OFFICER'].includes(user?.role);
   const badges = null;
   const needle = query.trim().toLocaleLowerCase();
   const searching = Boolean(needle);
@@ -496,7 +502,7 @@ function NavList({ onNavigate, collapsed, groupsCollapsible = true, query = '' }
         if (showModulesDivider) modulesDividerShown = true;
         if (entry.group) {
           const storedOpen = entry.group in open ? open[entry.group] : (entry.defaultOpen || groupHasActive(entry));
-          const opened = searching ? true : (groupsCollapsible ? storedOpen : true);
+          const opened = searching || pinnedOpen ? true : (groupsCollapsible ? storedOpen : true);
           return (
             <Box key={entry.group}>
               {showModulesDivider && (
@@ -513,6 +519,7 @@ function NavList({ onNavigate, collapsed, groupsCollapsible = true, query = '' }
                 collapsed={collapsed}
                 opened={opened}
                 groupsCollapsible={groupsCollapsible}
+                pinnedOpen={pinnedOpen}
                 activeGroup={groupHasActive(entry)}
                 displayGroup={fleetDriverText(lang, groupLabel(entry.group))}
                 onToggle={toggle}

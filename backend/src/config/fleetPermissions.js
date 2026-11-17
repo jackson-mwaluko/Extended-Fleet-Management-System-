@@ -221,6 +221,11 @@ export const FLEET_ROLE_BUNDLES = {
     'fleet.trip.view', 'fleet.route.view', 'fleet.route.overstay.manage', 'fleet.trip.create', 'fleet.trip.assign', 'fleet.trip.offer', 'fleet.trip.update', 'fleet.trip.cancel', 'fleet.trip.complete',
     'fleet.fuel.request', 'fleet.fuel.allocate',
     'fleet.loading.record', 'fleet.offloading.record', 'fleet.compliance.awareness.view', 'fleet.tc.trip.update', 'fleet.tc.trip.update_on_behalf',
+    // Cargo on their own trucks: allocate, load, start transit, arrive, offload; add clients and places.
+    // Every one of these is limited to their trucks on the server (services/fleet/coordinatorTrucks.js).
+    'fleet.cargo.view', 'fleet.cargo.allocate', 'fleet.cargo.loading.all', 'fleet.cargo.transit', 'fleet.cargo.offloading.all',
+    // New routes for their trips; they may change only routes they created (assertCoordinatorRoute).
+    'fleet.route.manage',
     'fleet.fine.create', 'fleet.compliance.review', 'fleet.logbook.view', 'fleet.logbook.verify',
     'fleet.message.view', 'fleet.message.send', 'fleet.geofence.manage', 'fleet.analytics.view', 'fleet.report.view', 'fleet.report.export',
     'fleet.readiness.view', 'fleet.readiness.manage', 'fleet.technology.view',

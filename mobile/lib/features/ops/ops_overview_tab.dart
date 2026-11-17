@@ -181,7 +181,8 @@ class _ManagerShortcuts extends ConsumerWidget {
       (tr('Overstay'), Iconsax.timer_1, Accents.red, () => push(const OverstayScreen()), overstay),
       (tr('Issues'), Iconsax.message_question, Accents.blue, () => push(const IssuesTab()), 0),
       if (session.can('fleet.handover.view')) (tr('Handovers'), Iconsax.convert_card, Accents.violet, () => push(const HandoverScreen()), 0),
-      if (canViewCompliance(session)) (tr('Compliance'), Iconsax.shield_tick, Accents.teal, () => openComplianceHome(context), 0),
+      // Transport and Operations Managers work Fleet and Workshop; Compliance is another team's module.
+      if (canViewCompliance(session) && !const {'TRANSPORT_MANAGER', 'OPERATIONS_MANAGER'}.contains(session.role)) (tr('Compliance'), Iconsax.shield_tick, Accents.teal, () => openComplianceHome(context), 0),
       if (canSeeCloseouts(session)) (tr('Closeout'), Iconsax.flag, Accents.green, () => push(const CloseoutListScreen()), 0),
       if (session.canAny(['fleet.logbook.view', 'fleet.logbook.verify', 'fleet.logbook.authorize'])) (tr('Logbook'), Iconsax.book, Accents.amber, () => push(const LogbookScreen()), 0),
     ];

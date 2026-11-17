@@ -22,7 +22,7 @@ import CargoMasterSelect from './CargoMasterSelect.jsx';
 import RouteMatch from '../../../components/fleet/RouteMatch.jsx';
 
 const empty = {
-  clientId: '', cargoTypeId: '', loadingLocationId: '', destinationLocationId: '',
+  clientId: '', cargoTypeId: '', routeId: '', loadingLocationId: '', destinationLocationId: '',
   vehicleId: '', trailerId: '', driverId: '', containerSize: 'LOOSE', containerNumber: '',
   direction: 'NB', projectNumber: '', subContractor: '', comment: '', allocationDate: '',
   rate: '', rateCurrency: '', rateOverrideReason: '',
@@ -93,6 +93,12 @@ export default function CargoAllocate({ embedded = false, onCreated, onCancel })
   const [driverOverrideReason, setDriverOverrideReason] = useState('');
   const syncingFromTruck = useRef(false);
 
+  // Routes to pick from: picking one fills the two places and ties the shipment to it.
+  const [routes, setRoutes] = useState([]);
+  useEffect(() => {
+    api.get('/fleet/routes', { _silent: true }).then(({ data }) => setRoutes((data.data || []).filter((r) => r.isActive !== false))).catch(() => setRoutes([]));
+  }, []);
+
   useEffect(() => {
     (async () => {
       setLookupLoading(true);
@@ -125,6 +131,22 @@ export default function CargoAllocate({ embedded = false, onCreated, onCancel })
   const noRate = laneReady && !matchedRate && !form.rate;
 
   const set = (key, value) => setForm((f) => ({ ...f, [key]: value }));
+  /** A place on the route: its linked place, else the place with the same name. */
+  const placeFor = (locationId, name, list) => (locationId && list.some((l) => l.id === locationId) ? locationId
+    : (list.find((l) => name && String(l.name).trim().toLowerCase() === String(name).split(',')[0].trim().toLowerCase())?.id || ''));
+  const pickRoute = (id) => {
+    const route = routes.find((r) => r.id === id);
+    setForm((f) => (route
+      ? { ...f, routeId: id, loadingLocationId: placeFor(route.originLocationId, route.origin, loadingPoints) || f.loadingLocationId, destinationLocationId: placeFor(route.destinationLocationId, route.destination, destPoints) || f.destinationLocationId }
+      : { ...f, routeId: '' }));
+  };
+  // Changing a place by hand lets go of a picked route that no longer fits it.
+  const setPlace = (key, id) => setForm((f) => {
+    const route = routes.find((r) => r.id === f.routeId);
+    const fits = route && (key === 'loadingLocationId' ? placeFor(route.originLocationId, route.origin, loadingPoints) === id : placeFor(route.destinationLocationId, route.destination, destPoints) === id);
+    return { ...f, [key]: id, routeId: fits ? f.routeId : '' };
+  });
+  const pickedRoute = routes.find((r) => r.id === form.routeId) || null;
 
   const resolveDriverForTruck = (truck) => {
     if (!truck) return '';
@@ -222,6 +244,7 @@ export default function CargoAllocate({ embedded = false, onCreated, onCancel })
       const payload = {
         companyId,
         ...form,
+        routeId: form.routeId || undefined,
         subContractor: form.subContractor ? normalizeMasterText(form.subContractor) : null,
         allocationDate: form.allocationDate ? new Date(form.allocationDate).toISOString() : undefined,
         rate: form.rate ? Number(form.rate) : undefined,
@@ -340,13 +363,37 @@ export default function CargoAllocate({ embedded = false, onCreated, onCancel })
                 {CONTAINER_SIZES.map((z) => <MenuItem key={z} value={z}>{CONTAINER_LABELS[z] || z}{pricedSizes.length && !pricedSizes.includes(z) ? ' (no rate)' : ''}</MenuItem>)}
               </TextField>
             </Grid>
+            <Grid item xs={12} sx={{ display: 'flex', '& > *': { width: '100%' } }}>
+              <CargoMasterSelect
+                sx={cargoFormAutocompleteSx}
+                label="Route"
+                options={routes}
+                value={form.routeId}
+                onChange={pickRoute}
+                getOptionSecondary={(r) => [r.origin && r.destination ? `${r.origin} → ${r.destination}` : null, r.distanceKm ? `${Number(r.distanceKm).toLocaleString()} km` : null].filter(Boolean).join(' · ') || null}
+                searchFields={['origin', 'destination']}
+              />
+            </Grid>
+            {pickedRoute && (
+              <Grid item xs={12}>
+                <Alert severity="info" icon={false} sx={{ borderRadius: '10px', py: 0.25 }}>
+                  From the route: {[
+                    pickedRoute.distanceKm ? `${Number(pickedRoute.distanceKm).toLocaleString()} km` : null,
+                    pickedRoute.refuelPoints?.length ? `${pickedRoute.refuelPoints.length} refuel stop${pickedRoute.refuelPoints.length === 1 ? '' : 's'}` : null,
+                    Array.isArray(pickedRoute.restStops) && pickedRoute.restStops.length ? `${pickedRoute.restStops.length} rest stop${pickedRoute.restStops.length === 1 ? '' : 's'}` : null,
+                    pickedRoute.overstayDays != null ? `overstay after ${pickedRoute.overstayDays} days` : null,
+                    pickedRoute.isCrossBorder ? 'cross-border' : null,
+                  ].filter(Boolean).join(' · ') || 'no details set on this route yet'}. Change anything for this trip later in its Trip Plan.
+                </Alert>
+              </Grid>
+            )}
             <Grid item xs={12} md={6} sx={{ display: 'flex', '& > *': { width: '100%' } }}>
               <CargoMasterSelect
                 sx={cargoFormAutocompleteSx}
                 label="Loading point"
                 options={loadingPoints}
                 value={form.loadingLocationId}
-                onChange={(id) => set('loadingLocationId', id)}
+                onChange={(id) => setPlace('loadingLocationId', id)}
                 getOptionSecondary={(l) => l.country || null}
                 required
                 canCreate={can('fleet.cargo.allocate') || can('fleet.cargo.master')}
@@ -360,7 +407,7 @@ export default function CargoAllocate({ embedded = false, onCreated, onCancel })
                 label="Destination"
                 options={destPoints}
                 value={form.destinationLocationId}
-                onChange={(id) => set('destinationLocationId', id)}
+                onChange={(id) => setPlace('destinationLocationId', id)}
                 getOptionSecondary={(l) => l.country || null}
                 required
                 canCreate={can('fleet.cargo.allocate') || can('fleet.cargo.master')}

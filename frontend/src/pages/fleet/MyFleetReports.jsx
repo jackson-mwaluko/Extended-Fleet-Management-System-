@@ -38,13 +38,17 @@ import { pageSx } from './_ui.jsx';
 import { pretty } from './_shared.js';
 import { useBrand } from '../../theme/brand.js';
 import { CATEGORY as FINE_CATEGORY } from './Fines.jsx';
+import { PageTitle } from '../../components/dashboard/FigureTile.jsx';
 import { DRIVER_AVATAR } from '../../components/compliance/TruckComplianceBoard.jsx';
 
 const TABS = [
   ['OVERVIEW', 'Overview', DashboardIcon], ['DRIVERS', 'Drivers', PersonIcon], ['FINES', 'Fines', GavelIcon], ['MILEAGE', 'Mileage', SpeedIcon],
-  ['EXPENSES', 'Expenses', PaidIcon], ['OVERSTAY', 'Overstay', HourglassTopIcon], ['ROUTES', 'Routes', RouteIcon], ['SAFARIS', 'Safaris', LocalShippingIcon],
+  ['EXPENSES', 'Expenses', PaidIcon], ['OVERSTAY', 'Overstay', HourglassTopIcon], ['ROUTES', 'Routes', RouteIcon], ['SAFARIS', 'Trip Status', LocalShippingIcon],
 ];
 const TAB_KEYS = TABS.map((t) => t[0]);
+// The steps of a trip, from allocation to completion (as the server words them).
+const TRIP_STAGES = ['Allocated', 'Loading', 'Loaded', 'In transit', 'Arrived', 'Offloaded', 'Completed', 'Cancelled'];
+const STAGE_COLOR = { Allocated: '#64748b', Loading: '#d97706', Loaded: '#0891b2', 'In transit': '#2563eb', Arrived: '#7c3aed', Offloaded: '#0d9488', Completed: '#16a34a', Cancelled: '#dc2626' };
 const PERIODS = [[7, '7 days'], [30, '30 days'], [90, '90 days'], [180, '180 days'], [365, '1 year']];
 const n = (v, d = 0) => Number(v || 0).toLocaleString(undefined, { maximumFractionDigits: d });
 const money = (v, c = 'TZS') => `${c} ${Number(v || 0).toLocaleString(undefined, { maximumFractionDigits: 0 })}`;
@@ -110,6 +114,7 @@ export default function MyFleetReports() {
   const [insights, setInsights] = useState(null);
   const [fleet, setFleet] = useState(null);
   const [safari, setSafari] = useState(null);
+  const [stage, setStage] = useState('');
   const [fineOpen, setFineOpen] = useState(false);
   const [saving, setSaving] = useState(false);
   const [fine, setFine] = useState({ vehicleId: '', category: 'OVERSPEEDING', authority: '', controlNumber: '', amount: '', fineDate: new Date().toISOString().slice(0, 10), location: '', description: '' });
@@ -146,6 +151,8 @@ export default function MyFleetReports() {
     finally { setSaving(false); }
   };
 
+  // The Trip Status rows, narrowed to the stage picked (all when none).
+  const stageRows = () => (safari?.rows || []).filter((r) => !stage || r.stage === stage);
   const rowsForExport = () => {
     if (tab === 'DRIVERS') return { headers: ['Driver', 'Truck', 'Trailer', 'Overall Score', 'Safety', 'Reliability', 'Post-trip compliance', 'Fuel', 'Delivery reconciliation', 'Completed safaris', 'Fines', 'Road Patrol findings', 'SHEQ/Fleet reports', 'Violations', 'Average tonnage variance %', 'Alerts'], rows: (insights?.driverScorecards || []).map((r) => [r.driverName, r.truck, r.trailer, r.overallScore ?? '', r.safetyScore ?? '', r.reliabilityScore ?? '', r.inspectionScore ?? '', r.fuelScore ?? '', r.deliveryScore ?? '', r.completedTrips, r.fines, r.roadPatrolFindings, r.sheqFleetReports, r.violations, r.avgTonnageVariancePct ?? '', (r.alerts || []).join(' | ')]) };
     if (tab === 'FINES') return { headers: ['Truck', 'Trailer', 'Driver', 'Safari', 'Category', 'Date', 'Location', 'Amount', 'Status'], rows: (insights?.fines || []).map((r) => [r.truck, r.trailer, r.driver, r.tripNumber, pretty(r.category), dt(r.fineDate), r.location, money(r.amount, r.currency), pretty(r.approvalStatus)]) };
@@ -153,7 +160,7 @@ export default function MyFleetReports() {
     if (tab === 'EXPENSES') return { headers: ['Truck', 'Safari', 'Category', 'Description', 'Amount', 'Status', 'Date'], rows: (insights?.expenses || []).map((r) => [r.truck, r.tripNumber, pretty(r.category), r.description, money(r.amount, r.currency), pretty(r.status), dt(r.createdAt)]) };
     if (tab === 'OVERSTAY') return { headers: ['Truck', 'Trailer', 'Safari', 'Route', 'Status', 'Started', 'Deadline', 'Hours Over', 'Reason'], rows: (insights?.overstay || []).map((r) => [r.truck, r.trailer, r.tripNumber, r.route, pretty(r.status), dt(r.startedAt), dt(r.deadline), r.hoursOverstay, r.reason || '']) };
     if (tab === 'ROUTES') return { headers: ['Route', 'Origin', 'Destination', 'Distance km', 'Safaris', 'Active', 'Refuel points', 'Overstay days'], rows: (insights?.routes || []).map((r) => [r.name, r.origin, r.destination, r.distanceKm, r.safaris, r.activeSafaris, (r.refuelPoints || []).map((p) => `${p.sequence}. ${p.locationName}${p.stationName ? ` (${p.stationName})` : ''}`).join(' | '), r.overstayDays ?? '']) };
-    return { headers: ['Truck', 'Trailer', 'Driver', 'Safari', 'Route', 'Loaded', 'Border In', 'Border Out', 'Destination', 'Offloaded', 'Loaded t', 'Offloaded t', 'Difference t', 'Status'], rows: (safari?.rows || []).map((r) => [r.truck, r.trailer, r.driver, r.tripNumber, `${r.origin || '—'} → ${r.destination || '—'}`, dt(r.loadedAt), dt(r.borderArrivalAt), dt(r.borderExitAt), dt(r.destinationArrivalAt), dt(r.offloadingCompletedAt || r.offloadingStartedAt), r.loadedTonnes ?? '', r.offloadedTonnes ?? '', r.tonnageDifference ?? '', pretty(r.status)]) };
+    return { headers: ['Truck', 'Trailer', 'Driver', 'Trip', 'Stage', 'Allocated', 'Client', 'Cargo', 'Route', 'Loaded', 'Border In', 'Border Out', 'Destination', 'Offloaded', 'Loaded t', 'Offloaded t', 'Difference t'], rows: stageRows().map((r) => [r.truck, r.trailer, r.driver, r.tripNumber, r.stage, dt(r.allocatedAt), r.client || '', r.cargo || '', `${r.origin || ''} -> ${r.destination || ''}`, dt(r.loadedAt), dt(r.borderArrivalAt), dt(r.borderExitAt), dt(r.destinationArrivalAt), dt(r.offloadingCompletedAt || r.offloadingStartedAt), r.loadedTonnes ?? '', r.offloadedTonnes ?? '', r.tonnageDifference ?? '']) };
   };
   const exportCsv = () => {
     const x = rowsForExport(); const csv = [x.headers, ...x.rows].map((r) => r.map(csvEscape).join(',')).join('\n');
@@ -166,7 +173,6 @@ export default function MyFleetReports() {
 
   const s = insights?.summary || {};
   const cur = insights?.currency || 'TZS';
-  const pill = { borderRadius: '12px', textTransform: 'none', fontWeight: 800, height: 42, px: 1.6, whiteSpace: 'nowrap', bgcolor: 'background.paper', color: 'text.primary', boxShadow: '0 8px 18px -12px rgba(15,23,42,.5)', '&:hover': { bgcolor: B.mist } };
   const counts = { DRIVERS: insights?.driverScorecards?.length, FINES: insights?.fines?.length, MILEAGE: insights?.mileage?.length, EXPENSES: insights?.expenses?.length, OVERSTAY: insights?.overstay?.length, ROUTES: insights?.routes?.length, SAFARIS: safari?.rows?.length };
   const tiles = [
     ['DRIVERS', 'Drivers', n(s.drivers), s.avgDriverScore != null ? `Avg score ${s.avgDriverScore}/100` : 'Score data pending', PersonIcon, s.driversNeedAttention ? '#d97706' : B.main],
@@ -180,27 +186,17 @@ export default function MyFleetReports() {
   const maxCost = Math.max(1, ...breakdown.map((r) => r.value));
   const fineCat = FINE_CATEGORY[fine.category] || FINE_CATEGORY.OTHER;
 
+  const headBtn = { borderRadius: '12px', textTransform: 'none', fontWeight: 750, height: 38, whiteSpace: 'nowrap', borderColor: 'divider', color: 'text.primary' };
+
   return (
     <Box sx={pageSx}>
-      {/* ── Banner ── */}
-      <Box sx={{ position: 'relative', overflow: 'hidden', mb: 1.75, px: { xs: 2, md: 2.5 }, py: { xs: 2, md: 2.25 }, borderRadius: '24px', color: '#fff', background: B.banner, boxShadow: `0 22px 44px -30px ${B.deep}` }}>
-        <AssessmentIcon aria-hidden sx={{ display: { xs: 'none', lg: 'block' }, position: 'absolute', right: 560, top: -24, fontSize: 170, opacity: 0.1 }} />
-        <Stack direction={{ xs: 'column', lg: 'row' }} spacing={2} alignItems={{ lg: 'center' }} justifyContent="space-between" sx={{ position: 'relative' }}>
-          <Stack direction="row" spacing={2} alignItems="center" sx={{ minWidth: 0 }}>
-            <Box sx={{ width: 62, height: 62, borderRadius: '18px', display: 'grid', placeItems: 'center', bgcolor: 'rgba(255,255,255,.18)', border: '1px solid rgba(255,255,255,.25)', flexShrink: 0 }}><AssessmentIcon sx={{ fontSize: 32 }} /></Box>
-            <Box sx={{ minWidth: 0 }}>
-              <Typography component="h1" sx={{ fontSize: { xs: 24, md: 30 }, fontWeight: 900, letterSpacing: '-0.03em', lineHeight: 1.1 }}>Fleet Intelligence</Typography>
-              <Typography sx={{ fontSize: 14.5, opacity: 0.88, mt: 0.25 }}>Your trucks over the last {PERIODS.find((p) => p[0] === days)?.[1]}: drivers, fines, mileage, fuel, costs and overstay.</Typography>
-            </Box>
-          </Stack>
-          <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
-            <Button startIcon={<ArrowBackIcon sx={{ color: B.main }} />} onClick={() => navigate('/fleet/my-fleet')} sx={pill}>Transport Desk</Button>
-            <Button startIcon={<TableChartIcon sx={{ color: '#16a34a' }} />} onClick={exportCsv} sx={pill}>Excel / CSV</Button>
-            <Button startIcon={<PrintIcon sx={{ color: B.main }} />} onClick={printReport} sx={pill}>Print</Button>
-            <Button startIcon={<AddIcon />} onClick={() => setFineOpen(true)} sx={{ ...pill, color: '#fff', bgcolor: B.main, border: '2px solid rgba(255,255,255,.85)', '&:hover': { bgcolor: B.dark } }}>Record Fine</Button>
-          </Stack>
-        </Stack>
-      </Box>
+      {/* ── Title, as on the dashboards ── */}
+      <PageTitle icon={AssessmentIcon} title="Fleet Intelligence" lede={`Your trucks over the last ${PERIODS.find((p) => p[0] === days)?.[1]}: drivers, fines, mileage, fuel, costs and overstay.`}>
+        <Button variant="outlined" startIcon={<ArrowBackIcon />} onClick={() => navigate('/fleet/my-fleet')} sx={headBtn}>Transport Desk</Button>
+        <Button variant="outlined" startIcon={<TableChartIcon sx={{ color: '#16a34a' }} />} onClick={exportCsv} sx={headBtn}>Excel / CSV</Button>
+        <Button variant="outlined" startIcon={<PrintIcon />} onClick={printReport} sx={headBtn}>Print</Button>
+        <Button variant="contained" disableElevation startIcon={<AddIcon />} onClick={() => setFineOpen(true)} sx={{ ...headBtn, bgcolor: B.main, color: '#fff', borderColor: B.main, '&:hover': { bgcolor: B.dark } }}>Record Fine</Button>
+      </PageTitle>
 
       {/* ── Period ── */}
       <Stack direction="row" spacing={0.75} alignItems="center" sx={{ mb: 1.5, overflowX: 'auto', pb: 0.25 }}>
@@ -213,7 +209,7 @@ export default function MyFleetReports() {
       </Stack>
 
       {/* ── Six figures ── */}
-      <Box sx={{ display: 'grid', gap: 1.25, mb: 1.75, gridTemplateColumns: { xs: '1fr 1fr', sm: 'repeat(3, minmax(0,1fr))', xl: 'repeat(6, minmax(0,1fr))' } }}>
+      <Box sx={{ display: 'grid', gap: 1.25, mb: 1.75, gridTemplateColumns: { xs: '1fr 1fr', sm: 'repeat(3, minmax(0,1fr))', md: 'repeat(6, minmax(0,1fr))' } }}>
         {tiles.map(([key, label, value, sub, Icon, color]) => (
           <ButtonBase key={label} onClick={() => changeTab(key)} sx={{ justifyContent: 'flex-start', gap: 1.25, p: 1.4, borderRadius: '18px', textAlign: 'left', minWidth: 0, background: `linear-gradient(135deg, ${alpha(color, 0.09)}, ${alpha(color, 0.02)})`, border: '1.5px solid', borderColor: tab === key ? alpha(color, 0.6) : alpha(color, 0.15), transition: 'transform .15s', '&:hover': { transform: 'translateY(-2px)' } }}>
             <Box sx={{ width: 44, height: 44, borderRadius: '13px', display: 'grid', placeItems: 'center', color, bgcolor: alpha(color, 0.13), flexShrink: 0 }}><Icon sx={{ fontSize: 24 }} /></Box>
@@ -386,17 +382,31 @@ export default function MyFleetReports() {
           )}
 
           {tab === 'SAFARIS' && (
-            <Panel title="Safari dates and tonnage">
-              {!safari?.rows?.length ? <Empty icon={LocalShippingIcon} title="No safaris in this period" text="Safaris that started in the period show here with the date of each step and the tonnage." /> : (
-                <Table minWidth={1100} headers={['Truck', 'Safari · route', 'Loaded', 'Border in', 'Border out', 'Destination', 'Offloaded', 'Tonnes (in → out)', 'Status']} rows={safari.rows.map((r) => {
+            <Panel title="Trip status · allocation, loading and offloading">
+              {/* One pill per stage, with how many trips are at it; tap to narrow the list. */}
+              <Stack direction="row" spacing={0.75} flexWrap="wrap" useFlexGap sx={{ mb: 1.5 }}>
+                {[['', 'All', (safari?.rows || []).length], ...TRIP_STAGES.map((st) => [st, st, safari?.summary?.byStage?.[st] ?? (safari?.rows || []).filter((r) => r.stage === st).length])].map(([key, label, count]) => {
+                  const on = stage === key;
+                  return (
+                    <ButtonBase key={label} onClick={() => setStage(key)} aria-pressed={on}
+                      sx={{ px: 1.25, height: 32, borderRadius: 99, gap: 0.6, fontSize: 13, fontWeight: 800, border: '1px solid', borderColor: on ? B.main : 'divider', bgcolor: on ? B.main : 'background.paper', color: on ? '#fff' : 'text.primary', opacity: count || on || !key ? 1 : 0.55 }}>
+                      {label}<Box component="span" sx={{ px: 0.7, borderRadius: 99, fontSize: 11.5, bgcolor: on ? 'rgba(255,255,255,.25)' : alpha(B.main, 0.1), color: on ? '#fff' : B.main }}>{count}</Box>
+                    </ButtonBase>
+                  );
+                })}
+              </Stack>
+              {!stageRows().length ? <Empty icon={LocalShippingIcon} title={stage ? `No trips at "${stage}"` : 'No trips in this period'} text="Every trip on your trucks shows here: when it was allocated, its client and cargo, where it is now, and the date of each step with the tonnage." /> : (
+                <Table minWidth={1350} headers={['Truck', 'Trip · route', 'Stage', 'Allocated', 'Client · cargo', 'Loaded', 'Border in', 'Border out', 'Destination', 'Offloaded', 'Tonnes (in → out)']} rows={stageRows().map((r) => {
                   const diff = r.tonnageDifference;
                   return (
                     <tr key={r.tripId}>
                       <td><b>{r.truck}</b><Sub>{r.driver}</Sub></td>
                       <td><b>{r.tripNumber}</b><Sub>{r.origin || '—'} → {r.destination || '—'}</Sub></td>
+                      <td><Pill label={r.stage || pretty(r.status)} color={STAGE_COLOR[r.stage] || B.main} /></td>
+                      <td>{dt(r.allocatedAt)}</td>
+                      <td>{r.client || '—'}<Sub>{r.cargo || '—'}</Sub></td>
                       <td>{dt(r.loadedAt)}</td><td>{dt(r.borderArrivalAt)}</td><td>{dt(r.borderExitAt)}</td><td>{dt(r.destinationArrivalAt)}</td><td>{dt(r.offloadingCompletedAt || r.offloadingStartedAt)}</td>
-                      <td>{r.loadedTonnes == null ? '—' : n(r.loadedTonnes, 2)} → {r.offloadedTonnes == null ? '—' : n(r.offloadedTonnes, 2)}{diff != null && <Sub><Box component="span" sx={{ color: Math.abs(diff) > 0.5 ? 'error.main' : 'success.main', fontWeight: 800 }}>diff {n(diff, 2)} t</Box></Sub>}</td>
-                      <td><Pill label={pretty(r.status)} color={B.main} /></td>
+                      <td>{r.loadedTonnes == null ? '—' : n(r.loadedTonnes, 2)} → {r.offloadedTonnes == null ? '—' : n(r.offloadedTonnes, 2)}{diff != null && <Sub><Box component="span" sx={{ color: Math.abs(diff) > 0.5 ? '#dc2626' : '#16a34a', fontWeight: 800 }}>diff {n(diff, 2)} t</Box></Sub>}</td>
                     </tr>
                   );
                 })} />

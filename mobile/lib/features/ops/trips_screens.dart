@@ -20,6 +20,8 @@ import '../driver/journey.dart';
 import '../driver/journey_actions.dart';
 import '../driver/trip_timeline_screen.dart';
 import 'ops_data.dart';
+import 'trip_plan_screen.dart';
+import '../cargo/cargo_allocate_screen.dart';
 import 'tc_tools.dart';
 
 enum _TripFilter { active, planning, delayed, done, all }
@@ -57,13 +59,11 @@ class _TripsTabState extends ConsumerState<TripsTab> {
 
     return Scaffold(
       appBar: AppBar(title: Text(tr('Trips')), actions: const [AlertsBell()]),
-      floatingActionButton: session.can('fleet.trip.create')
+      floatingActionButton: session.can('fleet.trip.create') || canAllocateCargo(session)
           ? Padding(
               padding: const EdgeInsets.only(bottom: 84),
               child: FloatingActionButton.extended(
-                onPressed: () => Navigator.of(context).push(
-                  MaterialPageRoute(builder: (_) => const NewTripScreen()),
-                ),
+                onPressed: () => startNewTrip(context, ref),
                 icon: const Icon(Iconsax.add),
                 label: Text(tr('New trip')),
               ),
@@ -477,6 +477,12 @@ class TripDetailScreen extends ConsumerWidget {
                     icon: const Icon(Iconsax.clock, size: 18),
                     label: Text(tr('Timeline')),
                   ),
+                  if (session.role != 'DRIVER' && trip.str('id') != null)
+                    FilledButton.icon(
+                      onPressed: () => openTripPlan(context, trip.str('id')!),
+                      icon: const Icon(Iconsax.task_square, size: 18),
+                      label: Text(tr('Trip plan & report')),
+                    ),
                   if (!closed &&
                       session.canAny([
                         'fleet.fuel.allocate',
@@ -597,6 +603,31 @@ class TripDetailScreen extends ConsumerWidget {
 
 /// New trip: pick a ready truck (its driver, trailer and TC come with it),
 /// a client and a route; the compliance gate is checked before saving.
+/// New trip: a cargo shipment (with a route that sets up the trip) or a dispatch trip.
+/// Asks only when the person may do both.
+Future<void> startNewTrip(BuildContext context, WidgetRef ref, {String? presetVehicleId}) async {
+  final tr = ref.read(trProvider);
+  final session = ref.read(sessionProvider);
+  final cargo = canAllocateCargo(session);
+  final dispatch = session.can('fleet.trip.create');
+  void go(Widget screen) => Navigator.of(context).push(MaterialPageRoute(builder: (_) => screen));
+  if (!cargo) return go(NewTripScreen(presetVehicleId: presetVehicleId));
+  if (!dispatch) return go(const CargoAllocateScreen());
+  final choice = await showModalBottomSheet<String>(
+    context: context,
+    showDragHandle: true,
+    builder: (sheet) => SafeArea(
+      child: Column(mainAxisSize: MainAxisSize.min, children: [
+        ListTile(leading: const Icon(Iconsax.box), title: Text(tr('Cargo shipment')), subtitle: Text(tr("A client's cargo, loaded and offloaded; pick a route and the trip takes its setup")), onTap: () => Navigator.pop(sheet, 'cargo')),
+        ListTile(leading: const Icon(Iconsax.routing), title: Text(tr('Dispatch trip')), subtitle: Text(tr('A journey offered to a driver')), onTap: () => Navigator.pop(sheet, 'dispatch')),
+        const SizedBox(height: 8),
+      ]),
+    ),
+  );
+  if (!context.mounted || choice == null) return;
+  go(choice == 'cargo' ? const CargoAllocateScreen() : NewTripScreen(presetVehicleId: presetVehicleId));
+}
+
 class NewTripScreen extends ConsumerStatefulWidget {
   const NewTripScreen({super.key, this.presetVehicleId});
 

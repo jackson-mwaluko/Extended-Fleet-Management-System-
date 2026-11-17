@@ -36,7 +36,6 @@ import PersonIcon from '@mui/icons-material/PersonOutline';
 import EventIcon from '@mui/icons-material/EventOutlined';
 import PlaceIcon from '@mui/icons-material/PlaceOutlined';
 import CloudUploadIcon from '@mui/icons-material/CloudUploadOutlined';
-import ReceiptLongIcon from '@mui/icons-material/ReceiptLongOutlined';
 import BlockIcon from '@mui/icons-material/BlockOutlined';
 import { api } from '../../api/client.js';
 import { useToast } from '../../context/ToastContext.jsx';
@@ -46,6 +45,7 @@ import { pretty, money } from './_shared.js';
 import { pageSx } from './_ui.jsx';
 import ReasonDialog from '../../components/common/ReasonDialog.jsx';
 import { DRIVER_AVATAR } from '../../components/compliance/TruckComplianceBoard.jsx';
+import { PageTitle } from '../../components/dashboard/FigureTile.jsx';
 import { useBrand } from '../../theme/brand.js';
 
 export const CATEGORY = {
@@ -238,7 +238,6 @@ export default function Fines() {
   const confirmReject = async (reason) => { const row = rejecting; if (!row) return; setRejecting(null); await act(row, 'REJECT', reason); };
 
   const fineTitle = user?.role === 'TRANSPORT_COORDINATOR' ? 'My Truck Fines' : 'Fines';
-  const pill = { borderRadius: '12px', textTransform: 'none', fontWeight: 800, height: 42, px: 1.75, whiteSpace: 'nowrap', bgcolor: 'background.paper', color: 'text.primary', boxShadow: '0 8px 18px -12px rgba(30,27,75,.6)', '&:hover': { bgcolor: B.mist } };
   const tiles = [
     ['ALL', 'Total fines', counts.ALL, GavelIcon, B.main, null],
     ['APPROVAL', 'Awaiting approval', counts.APPROVAL, HourglassTopIcon, '#d97706', null],
@@ -327,31 +326,20 @@ export default function Fines() {
     );
   };
 
+  const headBtn = { borderRadius: '12px', textTransform: 'none', fontWeight: 750, height: 38, whiteSpace: 'nowrap', borderColor: 'divider', color: 'text.primary' };
+  const headIcon = { border: '1px solid', borderColor: 'divider', borderRadius: '12px', width: 38, height: 38 };
+
   return (
     <Box sx={pageSx}>
-      {/* ── Banner ── */}
-      <Box sx={{ position: 'relative', overflow: 'hidden', mb: 1.75, px: { xs: 2, md: 2.5 }, py: { xs: 2, md: 2.25 }, borderRadius: '24px', color: '#fff', background: `linear-gradient(110deg, ${B.deep} 0%, ${B.main} 38%, ${B.mid} 62%, ${B.light} 100%)`, boxShadow: '0 22px 44px -30px rgba(76,29,149,.8)' }}>
-        <Box aria-hidden sx={{ position: 'absolute', inset: 0, background: 'radial-gradient(40% 80% at 60% 120%, rgba(253,224,71,.3), transparent 70%), radial-gradient(60% 90% at 100% 0%, rgba(255,255,255,.18), transparent 60%)' }} />
-        <ReceiptLongIcon aria-hidden sx={{ display: { xs: 'none', md: 'block' }, position: 'absolute', right: { md: 260, lg: 300 }, top: -18, fontSize: 170, opacity: 0.12, transform: 'rotate(-12deg)' }} />
-        <Stack direction={{ xs: 'column', md: 'row' }} spacing={2} alignItems={{ md: 'center' }} justifyContent="space-between" sx={{ position: 'relative' }}>
-          <Stack direction="row" spacing={2} alignItems="center" sx={{ minWidth: 0 }}>
-            <Box sx={{ width: 62, height: 62, borderRadius: '18px', display: 'grid', placeItems: 'center', bgcolor: 'rgba(255,255,255,.18)', border: '1px solid rgba(255,255,255,.25)', flexShrink: 0 }}><GavelIcon sx={{ fontSize: 32 }} /></Box>
-            <Box sx={{ minWidth: 0 }}>
-              <Typography component="h1" sx={{ fontSize: { xs: 24, md: 30 }, fontWeight: 900, letterSpacing: '-0.03em', lineHeight: 1.1 }}>{fineTitle}</Typography>
-              <Typography sx={{ fontSize: 14.5, opacity: 0.88, mt: 0.25 }}>
-                {rows === null ? 'Loading…' : counts.APPROVAL + counts.PAYMENT ? `${counts.APPROVAL + counts.PAYMENT} fine${counts.APPROVAL + counts.PAYMENT === 1 ? '' : 's'} still moving · TZS ${Number(counts.owed).toLocaleString()} outstanding` : 'No fines are waiting for approval or payment.'}
-              </Typography>
-            </Box>
-          </Stack>
-          <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
-            <Tooltip title="Refresh"><IconButton aria-label="Refresh fines" onClick={load} disabled={refreshing} sx={{ ...pill, px: 0, width: 42 }}><RefreshIcon fontSize="small" /></IconButton></Tooltip>
-            {canCreate && <Button startIcon={<AddIcon />} onClick={openCreate} sx={{ ...pill, color: '#fff', bgcolor: B.main, border: '2px solid rgba(255,255,255,.85)', '&:hover': { bgcolor: B.dark } }}>Record fine</Button>}
-          </Stack>
-        </Stack>
-      </Box>
+      {/* ── Title, as on the dashboards ── */}
+      <PageTitle icon={GavelIcon} title={fineTitle}
+        lede={rows === null ? 'Loading…' : counts.APPROVAL + counts.PAYMENT ? `${counts.APPROVAL + counts.PAYMENT} fine${counts.APPROVAL + counts.PAYMENT === 1 ? '' : 's'} still moving · TZS ${Number(counts.owed).toLocaleString()} outstanding` : 'No fines are waiting for approval or payment.'}>
+        <Tooltip title="Refresh"><span><IconButton aria-label="Refresh fines" onClick={load} disabled={refreshing} sx={headIcon}><RefreshIcon sx={{ fontSize: 18 }} /></IconButton></span></Tooltip>
+        {canCreate && <Button variant="contained" disableElevation startIcon={<AddIcon />} onClick={openCreate} sx={{ ...headBtn, bgcolor: B.main, color: '#fff', borderColor: B.main, '&:hover': { bgcolor: B.dark } }}>Record fine</Button>}
+      </PageTitle>
 
       {/* ── Five figures ── */}
-      <Box sx={{ display: 'grid', gap: 1.25, mb: 1.75, gridTemplateColumns: { xs: '1fr 1fr', sm: 'repeat(3, minmax(0,1fr))', lg: 'repeat(5, minmax(0,1fr))' } }}>
+      <Box sx={{ display: 'grid', gap: 1.25, mb: 1.75, gridTemplateColumns: { xs: '1fr 1fr', sm: 'repeat(3, minmax(0,1fr))', md: 'repeat(5, minmax(0,1fr))' } }}>
         {tiles.map(([key, label, value, Icon, color, sub]) => {
           const on = group === key;
           return (

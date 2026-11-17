@@ -118,6 +118,8 @@ export const buildTheme = (mode, opts = {}) => {
           '*::-webkit-scrollbar-thumb': { backgroundColor: alpha(theme.palette.text.secondary, 0.28), borderRadius: 8, border: '2px solid transparent', backgroundClip: 'content-box' },
           '*::-webkit-scrollbar-thumb:hover': { backgroundColor: alpha(theme.palette.text.secondary, 0.45) },
           body: { WebkitFontSmoothing: 'antialiased' },
+          // Browsers give buttons and fields their own system font; use the app's (Inter) everywhere.
+          'button, input, select, textarea': { fontFamily: 'inherit' },
           ':focus-visible': { outline: `3px solid ${alpha(primary, 0.32)}`, outlineOffset: 2 },
           '@keyframes fleetopsFadeUp': { from: { opacity: 0, transform: 'translateY(8px)' }, to: { opacity: 1, transform: 'none' } },
           '@media (prefers-reduced-motion: reduce)': {

@@ -11,6 +11,7 @@ import '../../widgets/ui.dart';
 import '../common/sync_status.dart';
 import 'compliance_asset_screen.dart';
 import 'compliance_data.dart';
+import 'new_assets.dart';
 
 /// Truck, trailer and driver compliance registers: every asset with its
 /// compliance %, status and next expiry, searchable and filterable.
@@ -66,6 +67,7 @@ class _ComplianceRegistersScreenState extends ConsumerState<ComplianceRegistersS
               onSelectionChanged: (s) => setState(() => _owner = s.first),
             ),
             const SizedBox(height: 12),
+            NewAssetsBanner(owner: _owner),
             SearchField(
               hint: _owner == 'DRIVER' ? tr('Search name, phone, truck or TC') : tr('Search plate, make or chassis'),
               onChanged: (v) => setState(() => _query = v.trim()),

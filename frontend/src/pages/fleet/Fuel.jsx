@@ -9,6 +9,7 @@ import { useFleetPermissions } from '../../utils/fleetPermissions.js';
 import { pretty, money } from './_shared.js';
 import { useI18n } from '../../context/I18nContext.jsx';
 import { fleetDriverCode, fleetDriverText } from '../../i18n/fleetDriverCopy.js';
+import { useAuth } from '../../context/AuthContext.jsx';
 import { pageSx, PageHero } from './_ui.jsx';
 
 const statusColor = (s) => ({ REQUESTED: 'info', APPROVED: 'primary', ISSUED: 'warning', REJECTED: 'error', RECONCILED: 'success' }[s] || 'default');
@@ -48,11 +49,14 @@ export default function Fuel() {
     setLoading(true);
     try { const { data } = await api.get('/fleet/fuel/requests'); setRows(data.data || []); } catch { setRows([]); } finally { setLoading(false); }
   }, []);
+  const { user } = useAuth();
+  const isDriver = user?.role === 'DRIVER';
   useEffect(() => {
     load();
     Promise.all([
       api.get('/fleet/vehicles').catch(() => ({ data: { data: [] } })),
-      api.get('/fleet/me/my-truck').catch(() => ({ data: { data: null } })),
+      // Only a driver has a truck of their own to pre-fill the request with.
+      isDriver ? api.get('/fleet/me/my-truck', { _silent: true }).catch(() => ({ data: { data: null } })) : Promise.resolve({ data: { data: null } }),
     ]).then(([vr, mr]) => {
       const own = mr.data?.data || null; setMyTruck(own);
       const list = vr.data?.data || [];
@@ -60,7 +64,7 @@ export default function Fuel() {
       setVehicles(list);
       if (own?.vehicle) setForm((f) => ({ ...f, vehicleId: f.vehicleId || own.vehicle.id, tripId: f.tripId || own.activeTrip?.id || '', distanceKm: f.distanceKm || own.activeTrip?.standardDistanceKm || own.activeTrip?.route?.distanceKm || '' }));
     });
-  }, [load]);
+  }, [load, isDriver]);
 
   const create = async () => {
     try { await api.post('/fleet/fuel/requests', { ...form, requestedLitres: form.requestedLitres ? Number(form.requestedLitres) : undefined, distanceKm: form.distanceKm ? Number(form.distanceKm) : undefined }, { _silent: true }); toast.success(L('Fuel request created')); setDialog(false); load(); }

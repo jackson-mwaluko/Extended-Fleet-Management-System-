@@ -27,6 +27,7 @@ import MailIcon from '@mui/icons-material/MailOutline';
 import EditIcon from '@mui/icons-material/EditOutlined';
 import DeleteIcon from '@mui/icons-material/DeleteOutline';
 import BusinessIcon from '@mui/icons-material/BusinessOutlined';
+import DownloadIcon from '@mui/icons-material/FileDownloadOutlined';
 import { api } from '../../api/client.js';
 import { useToast } from '../../context/ToastContext.jsx';
 import { useFleetPermissions } from '../../utils/fleetPermissions.js';
@@ -78,6 +79,17 @@ const STANDING = {
   NEW: { label: 'New', color: '#2563eb', hint: 'No trips yet' },
   INACTIVE: { label: 'Inactive', color: '#94a3b8', hint: 'Switched off in the register' },
 };
+
+/** The clients as CSV (opens in Excel): one row each, with their trip counts. */
+export function clientsCsv(rows = []) {
+  const cell = (v) => {
+    const t = String(v ?? '');
+    return /[",\n\r]/.test(t) ? `"${t.replace(/"/g, '""')}"` : t;
+  };
+  const head = ['#', 'Client', 'Code', 'Phone', 'Email', 'Trips', 'Under Way', 'Completed', 'Last Trip', 'Standing'];
+  const body = rows.map((r, i) => [i + 1, r.name, r.code, r.phone, r.email, r.total, r.active, r.completed, r.lastTrip ? fmtDay(r.lastTrip) : '', STANDING[r.standing]?.label || r.standing]);
+  return [head, ...body].map((line) => line.map(cell).join(',')).join('\r\n');
+}
 
 function Avatar({ name, size = 36 }) {
   const a = avatarOf(name);
@@ -226,6 +238,15 @@ export default function ClientsBoard({ onOpenTrips }) {
   const activeClients = rows.filter((r) => r.standing === 'ACTIVE').length;
   const top = rows.find((r) => r.total > 0) || null;
 
+  const exportClients = () => {
+    const url = URL.createObjectURL(new Blob(['\ufeff' + clientsCsv(visible)], { type: 'text/csv;charset=utf-8' }));
+    const a = document.createElement('a');
+    a.href = url; a.download = `clients-${new Date().toISOString().slice(0, 10)}.csv`;
+    document.body.appendChild(a); a.click(); a.remove();
+    URL.revokeObjectURL(url);
+    toast.success(`Exported ${visible.length} client${visible.length === 1 ? '' : 's'}`);
+  };
+
   const openCreate = () => { setEditingId(null); setForm(empty); setDialog(true); };
   const openEdit = (row) => { setEditingId(row.id); setForm({ name: row.name || '', code: row.code || '', phone: row.phone || '', email: row.email || '' }); setDialog(true); };
   const save = async () => {
@@ -251,12 +272,11 @@ export default function ClientsBoard({ onOpenTrips }) {
             <Typography sx={{ fontSize: 13.5, color: 'text.secondary' }}>The customers your trips are carried for, and how much each one moves.</Typography>
           </Box>
         </Stack>
-        {canAdd && (
-          <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap" useFlexGap>
-            <BulkTools label="clients" templateUrl="/fleet/cargo/clients/import/template" importUrl="/fleet/cargo/clients/import" canImport={canEdit} onDone={load} />
-            <Button variant="contained" disableElevation startIcon={<AddIcon />} onClick={openCreate} sx={{ borderRadius: '12px', textTransform: 'none', fontWeight: 800, height: 38 }}>Add Client</Button>
-          </Stack>
-        )}
+        <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap" useFlexGap>
+          <Button variant="outlined" startIcon={<DownloadIcon />} onClick={exportClients} disabled={!visible.length} sx={{ borderRadius: '12px', textTransform: 'none', fontWeight: 800, height: 38 }}>Export</Button>
+          {canAdd && <BulkTools label="clients" templateUrl="/fleet/cargo/clients/import/template" importUrl="/fleet/cargo/clients/import" canImport={canEdit} onDone={load} />}
+          {canAdd && <Button variant="contained" disableElevation startIcon={<AddIcon />} onClick={openCreate} sx={{ borderRadius: '12px', textTransform: 'none', fontWeight: 800, height: 38 }}>Add Client</Button>}
+        </Stack>
       </Stack>
 
       <Box sx={{ containerType: 'inline-size' }}>

@@ -1,4 +1,5 @@
 import { driverCargoMetrics } from '../../services/fleet/driverCargoMetrics.js';
+import { tripStage, stageCounts } from '../../services/fleet/tripStage.js';
 import PDFDocument from 'pdfkit';
 import prisma from '../../config/prisma.js';
 import asyncHandler from '../../utils/asyncHandler.js';
@@ -260,7 +261,8 @@ const TC_BOARD_CACHE = { staleWhileRevalidate: 5 * 60_000 };
 export const myFleet = asyncHandler(async (req, res) => {
   const fresh = req.query?.fresh === '1' || req.query?.fresh === 'true';
   const isTc = req.user.role === 'TRANSPORT_COORDINATOR';
-  const key = `myfleet:${req.user.id}:${req.actingCompanyId || 'ALL'}`;
+  const mine = req.query?.mine === '1' || req.query?.mine === 'true';
+  const key = `myfleet:${req.user.id}:${req.actingCompanyId || 'ALL'}${mine ? ':mine' : ''}`;
   if (fresh) invalidate(key);
   const data = await cached(key, isTc ? 30_000 : TTL.DASHBOARD, () => buildMyFleet(req), isTc ? TC_BOARD_CACHE : DASHBOARD_CACHE);
   res.json({ success: true, data });
@@ -311,6 +313,12 @@ async function buildMyFleet(req) {
       ...scope, deletedAt: null, isActive: true,
       OR: [{ assignedCoordinatorId: tc.employee.id }, ...(incomingIds.length ? [{ id: { in: incomingIds } }] : [])],
     };
+  } else if (req.query?.mine === '1' || req.query?.mine === 'true') {
+    // "My Trucks": only trucks this person is the coordinator of — none for
+    // someone who coordinates no trucks, never the whole fleet.
+    const employee = await employeeForUser(req.user.id);
+    if (!employee) return { ...EMPTY_BOARD, generatedAt: new Date() };
+    where = { ...scope, deletedAt: null, isActive: true, assignedCoordinatorId: employee.id };
   }
   const vehicles = await prisma.vehicle.findMany({ where, orderBy: { registrationNumber: 'asc' }, include: { qr: { select: { token: true } } } });
   const vehicleIds = vehicles.map((x) => x.id);
@@ -518,7 +526,7 @@ async function buildSafariReport(req) {
   const handedOut = new Set(tc ? tc.outgoing.map((x) => x.vehicleId) : []);
   const visibleVehicles = tc ? vehicles.filter((v) => !handedOut.has(v.id)) : vehicles;
   const vehicleIds = visibleVehicles.map((v) => v.id);
-  if (!vehicleIds.length) return { generatedAt: new Date(), rows: [], summary: { safaris: 0, completed: 0, withTonnageDifference: 0 } };
+  if (!vehicleIds.length) return { generatedAt: new Date(), rows: [], summary: { safaris: 0, completed: 0, withTonnageDifference: 0, byStage: stageCounts([]) } };
 
   const from = req.query.from ? new Date(req.query.from) : null;
   const to = req.query.to ? new Date(req.query.to) : null;
@@ -535,12 +543,15 @@ async function buildSafariReport(req) {
   const tripIds = trips.map((t) => t.id);
   const trailerIds = [...new Set(trips.map((t) => t.trailerId).filter(Boolean))];
   const driverIds = [...new Set(trips.map((t) => t.driverId).filter(Boolean))];
-  const [trailers, drivers, loadingRows, offloadingRows] = await Promise.all([
+  const clientIds = [...new Set(trips.map((t) => t.clientId).filter(Boolean))];
+  const [trailers, drivers, loadingRows, offloadingRows, clients] = await Promise.all([
     trailerIds.length ? prisma.trailer.findMany({ where: { id: { in: trailerIds } }, select: { id: true, registrationNumber: true, trailerType: true } }) : [],
     driverIds.length ? prisma.driverProfile.findMany({ where: { id: { in: driverIds } }, select: { id: true, employeeId: true, operationalName: true, operationalPhone: true, externalName: true, externalPhone: true } }) : [],
     tripIds.length ? prisma.loadingRecord.findMany({ where: { tripId: { in: tripIds } }, orderBy: { createdAt: 'desc' } }) : [],
     tripIds.length ? prisma.offloadingRecord.findMany({ where: { tripId: { in: tripIds } }, orderBy: { createdAt: 'desc' } }) : [],
+    clientIds.length ? prisma.client.findMany({ where: { id: { in: clientIds } }, select: { id: true, name: true } }) : [],
   ]);
+  const clientMap = new Map(clients.map((c) => [c.id, c.name]));
   const employeeIds = [...new Set(drivers.map((d) => d.employeeId).filter(Boolean))];
   const employees = employeeIds.length ? await prisma.employee.findMany({ where: { id: { in: employeeIds } }, select: { id: true, firstName: true, middleName: true, lastName: true, personalPhone: true } }) : [];
   const vehicleMap = new Map(visibleVehicles.map((v) => [v.id, v]));
@@ -561,7 +572,10 @@ async function buildSafariReport(req) {
     const offloadedTonnes = trip.offloadedTonnes != null ? num(trip.offloadedTonnes) : offloading?.offloadedTonnes != null ? num(offloading.offloadedTonnes) : null;
     const difference = loadedTonnes != null && offloadedTonnes != null ? Math.round((loadedTonnes - offloadedTonnes) * 100) / 100 : null;
     return {
-      tripId: trip.id, tripNumber: trip.number, status: trip.status,
+      tripId: trip.id, tripNumber: trip.number, status: trip.status, stage: tripStage(trip.status),
+      kind: trip.tripKind || null,
+      allocatedAt: trip.allocationDate || trip.createdAt || null,
+      client: trip.clientId ? clientMap.get(trip.clientId) || null : null,
       truck: vehicle?.registrationNumber || '—',
       trailer: trailer?.registrationNumber || '—', trailerType: trailer?.trailerType || null,
       driver: driver ? driverDisplay(driver, employee) : '—', driverPhone: driver ? driverPhone(driver, employee) : null,
@@ -589,6 +603,7 @@ async function buildSafariReport(req) {
       loadedTonnes: Math.round(rows.reduce((sum, r) => sum + num(r.loadedTonnes), 0) * 100) / 100,
       offloadedTonnes: Math.round(rows.reduce((sum, r) => sum + num(r.offloadedTonnes), 0) * 100) / 100,
       netDifferenceTonnes: Math.round(rows.reduce((sum, r) => sum + num(r.tonnageDifference), 0) * 100) / 100,
+      byStage: stageCounts(rows),
     },
     rows,
   };

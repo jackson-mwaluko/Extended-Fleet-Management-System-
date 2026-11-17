@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 
 import '../chat/chat_screen.dart';
+import '../compliance/compliance_asset_screen.dart';
+import '../compliance/new_assets.dart';
 import '../issues/issue_detail_screen.dart';
 import '../ops/trips_screens.dart';
 import '../sheq/assurance_screens.dart';
@@ -17,7 +19,7 @@ import '../sheq/workshop_releases_screen.dart';
 /// Roles the server lets into the SHEQ operations screens (sheqOpsAccess).
 const _sheqScreenRoles = {
   'SUPER_ADMIN', 'SHEQ_MANAGER', 'SHEQ_OFFICER', 'DEPARTMENT_MANAGER', 'GENERAL_MANAGER',
-  'TRANSPORT_MANAGER', 'OPERATIONS_MANAGER', 'GCEO', 'GCFO',
+  'GCEO', 'GCFO',
 };
 
 /// Opens the screen a notification's web `link` points to. Returns false when
@@ -43,6 +45,18 @@ bool openNotificationLink(BuildContext context, String? link, {required String r
   final trip = RegExp(r'^/fleet/trips/([^/]+)').firstMatch(path);
   if (trip != null) {
     openTrip(context, trip.group(1)!);
+    return true;
+  }
+  // New truck / trailer / driver for Compliance: one opens its page, a batch opens the new list.
+  const complianceOwner = {'trucks': 'VEHICLE', 'trailers': 'TRAILER', 'drivers': 'DRIVER'};
+  final complianceAsset = RegExp(r'^/compliance/(trucks|trailers|drivers)/([^/]+)$').firstMatch(path);
+  if (complianceAsset != null) {
+    openComplianceAsset(context, complianceOwner[complianceAsset.group(1)]!, complianceAsset.group(2)!);
+    return true;
+  }
+  final complianceList = RegExp(r'^/compliance/(trucks|trailers|drivers)$').firstMatch(path);
+  if (complianceList != null && uri.queryParameters['new'] == '1') {
+    openNewAssets(context, complianceOwner[complianceList.group(1)]);
     return true;
   }
   final issue = RegExp(r'^/(?:sheq/cases|issues)/([^/]+)$').firstMatch(path);

@@ -40,12 +40,14 @@ import { prefetchRoute } from '../../utils/prefetchRoute.js';
 import { TripTypeToggle, TruckListDialog, TrucksAndDriversPanel, operationView, useFleetStatus, useReadinessTripType } from '../../components/dashboard/FleetStatusBoard.jsx';
 import JourneyDialog from '../../components/fleet/JourneyDialog.jsx';
 import MonitorHeartIcon from '@mui/icons-material/MonitorHeartOutlined';
+import { useCanOpenPath } from '../../utils/moduleAccess.js';
 import GroupsIcon from '@mui/icons-material/GroupsOutlined';
 
 const COLORS = ['#6366f1', '#34d399', '#fbbf24', '#fb7185', '#a78bfa', '#22d3ee'];
 
 export default function FleetDashboard() {
   const navigate = useNavigate();
+  const canOpen = useCanOpenPath();
   const { data, loading } = useApiData('/fleet/dashboard');
   const board = useApiData('/fleet/dashboard/journeys');
   // Truck and driver positions come from live trips (/fleet/status); the stored
@@ -257,9 +259,9 @@ export default function FleetDashboard() {
                   <Box component="button" type="button" onClick={() => navigate('/fleet/operations-control-tower')} sx={{ all: 'unset', cursor: 'pointer', fontSize: 12, fontWeight: 700, color: 'primary.main', '&:hover': { textDecoration: 'underline' } }}>View All →</Box>
                 </Stack>
                 <Stack>
-                  <SignalButton label="Safety inspections blocked" value={Number(a.safetyBlocked || 0)} severity={Number(a.safetyBlocked || 0) ? 'critical' : 'healthy'} onClick={() => navigate('/compliance')} />
+                  <SignalButton label="Safety inspections blocked" value={Number(a.safetyBlocked || 0)} severity={Number(a.safetyBlocked || 0) ? 'critical' : 'healthy'} onClick={canOpen('/compliance') ? () => navigate('/compliance') : () => navigate('/fleet/vehicles?notReady=1')} />
                   <SignalButton label="New emergency reports" value={Number(a.emergenciesNew || 0)} severity={Number(a.emergenciesNew || 0) ? 'warning' : 'healthy'} onClick={() => navigate('/fleet/emergencies')} />
-                  <SignalButton label="Licences expiring within 30 days" value={Number(a.expiringDocs || 0)} severity={Number(a.expiringDocs || 0) ? 'warning' : 'healthy'} onClick={() => navigate('/compliance')} />
+                  <SignalButton label="Licences expiring within 30 days" value={Number(a.expiringDocs || 0)} severity={Number(a.expiringDocs || 0) ? 'warning' : 'healthy'} onClick={canOpen('/compliance') ? () => navigate('/compliance') : () => navigate('/fleet/vehicles?notReady=1')} />
                   <SignalButton label="Trucks not ready for a trip" value={Number(fs.notReady || 0)} severity={Number(fs.notReady || 0) ? 'warning' : 'healthy'} onClick={() => navigate('/fleet/operations-control-tower')} />
                   <SignalButton label="Trips waiting for a truck" value={Number(fs.tripsWaiting || 0)} severity={Number(fs.tripsWaiting || 0) ? 'warning' : 'healthy'} onClick={() => navigate('/fleet/trips')} />
                   <SignalButton label="Journeys past a leg allowance" value={Number(counts.delayed || 0)} severity={Number(counts.delayed || 0) ? 'warning' : 'healthy'} onClick={() => navigate('/fleet/turnaround')} />

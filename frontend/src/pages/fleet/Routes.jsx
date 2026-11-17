@@ -23,6 +23,7 @@ import PlaceField, { forgetPlaces } from '../../components/fleet/PlaceField.jsx'
 import { pageSx } from './_ui.jsx';
 import { Deck, Glass, MiniStat, SlimHeader, StatusPill } from '../../components/dashboard/commandUi.jsx';
 import RouteStageDialog from '../../components/fleet/RouteStageDialog.jsx';
+import { useAuth } from '../../context/AuthContext.jsx';
 
 const blankPoint = () => ({ locationName: '', stationName: '', expectedLitres: '', distanceFromOriginKm: '', region: '', country: '' });
 const blank = { name: '', origin: '', destination: '', distanceKm: '', expectedHours: '', overstayDays: '', warningDays: '', isCrossBorder: false, complianceOperation: 'LOCAL', refuelPoints: [blankPoint()], restStops: [] };
@@ -66,6 +67,10 @@ export default function Routes() {
   const [legFilter, setLegFilter] = useState('');
   const canOverstay = can('fleet.route.overstay.manage') || can('fleet.route.manage');
   const canManage = can('fleet.route.manage');
+  const { user } = useAuth();
+  // Routes are shared: a coordinator adds routes, and changes only the ones they created.
+  const isTc = user?.role === 'TRANSPORT_COORDINATOR';
+  const canEditRoute = (route) => canManage && (!isTc || route?.createdById === user?.id);
 
   const saveOverstay = async () => {
     setSaving(true);
@@ -91,7 +96,7 @@ export default function Routes() {
     const editId = searchParams.get('edit');
     if (editId) {
       const route = rows.find((r) => r.id === editId);
-      if (!route) return;
+      if (!route || !canEditRoute(route)) return;
       open(route);
     } else if (searchParams.get('configure') === '1') {
       setForm({ ...blank, refuelPoints: [blankPoint()], restStops: [],
@@ -159,17 +164,17 @@ export default function Routes() {
       <Stack direction="row" spacing={0.5} alignItems="center" onClick={(e) => e.stopPropagation()}>
         <Chip size="small" color={p.row.overstayDays != null ? 'warning' : 'default'} variant={p.row.overstayDays != null ? 'filled' : 'outlined'}
           label={p.row.overstayDays != null ? `${p.row.overstayDays} day${p.row.overstayDays === 1 ? '' : 's'}` : 'Not set'} sx={{ fontWeight: 700 }} />
-        {canOverstay && (
+        {canOverstay && (!isTc || p.row.createdById === user?.id) && (
           <Tooltip title="Overstay rule">
             <IconButton size="small" onClick={() => setOverstay({ id: p.row.id, name: p.row.name, overstayDays: p.row.overstayDays ?? '', warningDays: p.row.warningDays ?? '' })}><TimerIcon fontSize="small" /></IconButton>
           </Tooltip>
         )}
         <Tooltip title="Stage time frames — per leg of the journey">
-          <IconButton size="small" onClick={() => setStageRoute({ id: p.row.id, name: p.row.name })}><TimelineIcon fontSize="small" /></IconButton>
+          <IconButton size="small" onClick={() => setStageRoute({ id: p.row.id, name: p.row.name, createdById: p.row.createdById })}><TimelineIcon fontSize="small" /></IconButton>
         </Tooltip>
       </Stack>
     ) },
-    { field: '__actions', headerName: '', width: 64, sortable: false, renderCell: (p) => canManage ? <IconButton size="small" onClick={(e) => { e.stopPropagation(); open(p.row); }}><EditIcon fontSize="small" /></IconButton> : null },
+    { field: '__actions', headerName: '', width: 64, sortable: false, renderCell: (p) => canEditRoute(p.row) ? <IconButton size="small" onClick={(e) => { e.stopPropagation(); open(p.row); }}><EditIcon fontSize="small" /></IconButton> : null },
   ];
 
   const quiet = !loading && summary.total === 0;
@@ -232,7 +237,7 @@ export default function Routes() {
           hideFooter={visible.length <= 25}
           pageSizeOptions={[25, 50, 100]}
           initialState={{ pagination: { paginationModel: { pageSize: 25 } } }}
-          onRowClick={(p) => { if (canManage) open(p.row); }}
+          onRowClick={(p) => { if (canEditRoute(p.row)) open(p.row); }}
           sx={{ ...gridSx, px: 0.5, pb: 0.5 }}
         />
       </Glass>
@@ -240,7 +245,7 @@ export default function Routes() {
         <RouteStageDialog
           routeId={stageRoute.id}
           routeName={stageRoute.name}
-          readOnly={!canOverstay}
+          readOnly={!canOverstay || (isTc && stageRoute.createdById !== user?.id)}
           onClose={() => setStageRoute(null)}
           onSaved={load}
         />

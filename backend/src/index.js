@@ -4,6 +4,10 @@ import prisma from './config/prisma.js';
 import logger from './config/logger.js';
 import { initSentry, captureException } from './config/sentry.js';
 import { startScheduler } from './services/scheduler.js';
+import { installNewAssetWatch } from './services/fleet/complianceIntake.service.js';
+
+// Compliance hears about every new truck, trailer and driver, however it was added.
+installNewAssetWatch(prisma);
 
 await initSentry(app);
 

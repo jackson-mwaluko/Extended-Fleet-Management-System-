@@ -64,19 +64,18 @@ export function useNavigationExperience() {
       if (entry.group === 'My Workspace') return true;
       const moduleKey = moduleForNavEntry(entry);
       if (isTransportCoordinator && entry.group === 'Workshop and Maintenance') return isModuleEnabled(moduleVisibility, moduleKey);
-      if (entry.group === 'Fleet and Transport' && hasCargoDuty) return isModuleEnabled(moduleVisibility, moduleKey);
+      if (entry.group === 'Fleet and Transport' && (hasCargoDuty || isTransportCoordinator)) return isModuleEnabled(moduleVisibility, moduleKey);
       if (isSuperAdmin) return isModuleEnabled(moduleVisibility, moduleKey);
       return isModuleEnabled(moduleVisibility, moduleKey) && isModuleInRoleFocus(user, moduleKey);
     };
 
     const filteredNav = NAV.map((entry) => {
-      if (isTransportCoordinator && entry.group && !['My Workspace', 'Workshop and Maintenance'].includes(entry.group)
-        && !(entry.group === 'Fleet and Transport' && hasCargoDuty)) return null;
+      if (isTransportCoordinator && entry.group && !['My Workspace', 'Workshop and Maintenance', 'Fleet and Transport'].includes(entry.group)) return null;
       if (user?.role === 'DRIVER' && entry.group === 'Fleet and Transport') return null;
       if (!entryEnabled(entry)) return null;
       if (entry.group) {
         const restrictToCargoDuty = entry.group === 'Fleet and Transport' && hasCargoDuty
-          && (isTransportCoordinator || !isModuleInRoleFocus(user, moduleForNavEntry(entry)));
+          && !isTransportCoordinator && !isModuleInRoleFocus(user, moduleForNavEntry(entry));
         const keepItem = (item) => visible(item)
           && (!isTransportCoordinator || entry.group !== 'Workshop and Maintenance' || item.path === '/workshop/issues')
           && (!restrictToCargoDuty
@@ -87,7 +86,8 @@ export function useNavigationExperience() {
         // those pages come back as their own sidebar rows.
         const place = (item) => {
           const nested = (item.inside || []).flatMap(place);
-          if (keepItem(item)) return [{ ...item, inside: nested }];
+          // roleLabels: the same page named for a role (a coordinator's "Drivers").
+          if (keepItem(item)) return [{ ...item, label: item.roleLabels?.[user?.role] || item.label, inside: nested }];
           return nested;
         };
         const children = entry.children

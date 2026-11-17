@@ -39,6 +39,7 @@ import { useToast } from '../../context/ToastContext.jsx';
 import { blobErrorMessage, downloadBlob } from '../../utils/downloadBlob.js';
 import { pageSx } from './_ui.jsx';
 import { useAuth } from '../../context/AuthContext.jsx';
+import { PageTitle } from '../../components/dashboard/FigureTile.jsx';
 import { useBrand } from '../../theme/brand.js';
 
 export const REPORTS = [
@@ -128,28 +129,21 @@ export default function FleetReports() {
     }
   };
 
+
   return (
     <Box sx={pageSx}>
-      {/* ── Banner ── */}
-      <Box sx={{ position: 'relative', overflow: 'hidden', mb: 1.75, px: { xs: 2, md: 2.5 }, py: { xs: 2, md: 2.25 }, borderRadius: '24px', color: '#fff', background: B.banner, boxShadow: `0 22px 44px -30px ${B.deep}` }}>
-        <AssessmentIcon aria-hidden sx={{ display: { xs: 'none', md: 'block' }, position: 'absolute', right: 40, top: -24, fontSize: 180, opacity: 0.1 }} />
-        <Stack direction="row" spacing={2} alignItems="center" sx={{ position: 'relative' }}>
-          <Box sx={{ width: 62, height: 62, borderRadius: '18px', display: 'grid', placeItems: 'center', bgcolor: 'rgba(255,255,255,.18)', border: '1px solid rgba(255,255,255,.25)', flexShrink: 0 }}><AssessmentIcon sx={{ fontSize: 32 }} /></Box>
-          <Box sx={{ minWidth: 0 }}>
-            <Typography component="h1" sx={{ fontSize: { xs: 24, md: 30 }, fontWeight: 900, letterSpacing: '-0.03em', lineHeight: 1.1 }}>{isTc ? 'Fleet Reports · My Trucks' : 'Fleet Reports'}</Typography>
-            <Typography sx={{ fontSize: 14.5, opacity: 0.88, mt: 0.25 }}>{visible.length} standard reports, each as a branded PDF, Word document or Excel sheet.</Typography>
-          </Box>
+      {/* ── Title, as on the dashboards ── */}
+      <PageTitle icon={AssessmentIcon} title={isTc ? 'Fleet Reports · My Trucks' : 'Fleet Reports'}
+        lede={`${visible.length} standard reports, each as a branded PDF, Word document or Excel sheet.`} />
+      {isTc && (
+        <Stack direction="row" spacing={1} alignItems="flex-start" sx={{ mb: 1.75, px: 1.5, py: 1, borderRadius: '14px', bgcolor: alpha(B.main, 0.06), border: '1px solid', borderColor: alpha(B.main, 0.15), color: 'text.secondary' }}>
+          <InfoIcon sx={{ fontSize: 19, mt: 0.1, color: B.main }} />
+          <Typography sx={{ fontSize: 13 }}>Every report covers only your trucks: the ones assigned to you and any you have accepted on handover. Trucks you have handed to another coordinator are left out until they come back.</Typography>
         </Stack>
-        {isTc && (
-          <Stack direction="row" spacing={1} alignItems="flex-start" sx={{ position: 'relative', mt: 1.75, px: 1.5, py: 1, borderRadius: '14px', bgcolor: 'rgba(255,255,255,.14)', border: '1px solid rgba(255,255,255,.2)', maxWidth: 820 }}>
-            <InfoIcon sx={{ fontSize: 19, mt: 0.1 }} />
-            <Typography sx={{ fontSize: 13 }}>Every report covers only your trucks: the ones assigned to you and any you have accepted on handover. Trucks you have handed to another coordinator are left out until they come back.</Typography>
-          </Stack>
-        )}
-      </Box>
+      )}
 
       {/* ── Sections ── */}
-      <Box sx={{ display: 'grid', gap: 1.25, mb: 1.75, gridTemplateColumns: { xs: '1fr 1fr', sm: 'repeat(3, minmax(0,1fr))', lg: `repeat(${GROUPS.length + 1}, minmax(0,1fr))` } }}>
+      <Box sx={{ display: 'grid', gap: 1.25, mb: 1.75, gridTemplateColumns: { xs: '1fr 1fr', sm: 'repeat(3, minmax(0,1fr))', md: `repeat(${GROUPS.length + 1}, minmax(0,1fr))` } }}>
         {[['', LayersIcon, B.main], ...GROUPS].map(([g, Icon, color]) => {
           const count = visible.filter((r) => !g || r.group === g).length;
           if (!count) return null;

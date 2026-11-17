@@ -1,4 +1,5 @@
 import prisma from '../config/prisma.js';
+import { mergeTargets, tripTargetsByTrip } from './fleet/tripPlan.service.js';
 import { notify } from './notification.service.js';
 import { dueStatus, isDue } from './workshop/maintenance.service.js';
 import { tyreNeedsReplacement } from './workshop/registers.service.js';
@@ -669,6 +670,8 @@ export async function runStageDelaySweep() {
   const routeById = new Map(routes.map((r) => [r.id, r]));
   const vehicleById = new Map(vehicles.map((v) => [v.id, v]));
   const targetsByRoute = new Map();
+  // Each trip's own stage days (Trip Plan) over its route's.
+  const ownTargets = await tripTargetsByTrip(trips.map((t) => t.id));
   for (const target of targets) {
     targetsByRoute.set(target.routeId, [...(targetsByRoute.get(target.routeId) || []), target]);
   }
@@ -677,7 +680,7 @@ export async function runStageDelaySweep() {
   const managersByCompany = new Map();
 
   for (const trip of trips) {
-    const routeTargets = targetsByRoute.get(trip.routeId);
+    const routeTargets = mergeTargets(targetsByRoute.get(trip.routeId), ownTargets.get(trip.id));
     if (!routeTargets?.length) continue; // nobody configured this route's legs
 
     const timeline = buildTripTimeline(trip, routeById.get(trip.routeId), routeTargets);

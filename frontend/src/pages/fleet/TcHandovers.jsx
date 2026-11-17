@@ -29,6 +29,7 @@ import { useToast } from '../../context/ToastContext.jsx';
 import { pretty } from './_shared.js';
 import { pageSx } from './_ui.jsx';
 import { useBrand } from '../../theme/brand.js';
+import { PageTitle } from '../../components/dashboard/FigureTile.jsx';
 import HandoverDialog from '../../components/fleet/HandoverDialog.jsx';
 
 const DAY = 864e5;
@@ -135,7 +136,6 @@ export default function TcHandovers() {
   };
   const toggle = (id) => setExpanded((cur) => { const n = new Set(cur); if (n.has(id)) n.delete(id); else n.add(id); return n; });
 
-  const pill = { borderRadius: '12px', textTransform: 'none', fontWeight: 800, height: 42, px: 1.75, whiteSpace: 'nowrap', bgcolor: 'background.paper', color: 'text.primary', boxShadow: '0 8px 18px -12px rgba(15,23,42,.5)', '&:hover': { bgcolor: B.mist } };
   const tiles = [
     ['', 'All handovers', decorated.length, SwapHorizIcon, B.main],
     ['sent', 'Sent by me', sentCount, CallMadeIcon, '#0284c7'],
@@ -145,30 +145,20 @@ export default function TcHandovers() {
   ];
   const card = { p: 2, borderRadius: '20px', bgcolor: 'background.paper', border: '1px solid', borderColor: 'divider', boxShadow: '0 16px 34px -30px rgba(15,23,42,.5)' };
 
+  const headBtn = { borderRadius: '12px', textTransform: 'none', fontWeight: 750, height: 38, whiteSpace: 'nowrap', borderColor: 'divider', color: 'text.primary' };
+  const headIcon = { border: '1px solid', borderColor: 'divider', borderRadius: '12px', width: 38, height: 38 };
+
   return (
     <Box sx={pageSx}>
-      {/* ── Banner ── */}
-      <Box sx={{ position: 'relative', overflow: 'hidden', mb: 1.75, px: { xs: 2, md: 2.5 }, py: { xs: 2, md: 2.25 }, borderRadius: '24px', color: '#fff', background: B.banner, boxShadow: `0 22px 44px -30px ${B.deep}` }}>
-        <SwapHorizIcon aria-hidden sx={{ display: { xs: 'none', md: 'block' }, position: 'absolute', right: { md: 300 }, top: -24, fontSize: 180, opacity: 0.1 }} />
-        <Stack direction={{ xs: 'column', md: 'row' }} spacing={2} alignItems={{ md: 'center' }} justifyContent="space-between" sx={{ position: 'relative' }}>
-          <Stack direction="row" spacing={2} alignItems="center" sx={{ minWidth: 0 }}>
-            <Box sx={{ width: 62, height: 62, borderRadius: '18px', display: 'grid', placeItems: 'center', bgcolor: 'rgba(255,255,255,.18)', border: '1px solid rgba(255,255,255,.25)', flexShrink: 0 }}><SwapHorizIcon sx={{ fontSize: 32 }} /></Box>
-            <Box sx={{ minWidth: 0 }}>
-              <Typography component="h1" sx={{ fontSize: { xs: 24, md: 30 }, fontWeight: 900, letterSpacing: '-0.03em', lineHeight: 1.1 }}>My Handovers</Typography>
-              <Typography sx={{ fontSize: 14.5, opacity: 0.88, mt: 0.25 }}>
-                {rows === null ? 'Loading…' : pendingMine.length ? `${pendingMine.length} handover${pendingMine.length === 1 ? '' : 's'} waiting for your answer` : active.length ? `${active.length} handover${active.length === 1 ? '' : 's'} in force` : 'Trucks you hand over for cover, and trucks handed to you.'}
-              </Typography>
-            </Box>
-          </Stack>
-          <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
-            <Tooltip title="Refresh"><IconButton aria-label="Refresh handovers" onClick={load} sx={{ ...pill, px: 0, width: 42 }}><RefreshIcon fontSize="small" /></IconButton></Tooltip>
-            <Button startIcon={<AddIcon />} onClick={() => setCreating(true)} sx={{ ...pill, color: '#fff', bgcolor: B.main, border: '2px solid rgba(255,255,255,.85)', '&:hover': { bgcolor: B.dark } }}>Hand over trucks</Button>
-          </Stack>
-        </Stack>
-      </Box>
+      {/* ── Title, as on the dashboards ── */}
+      <PageTitle icon={SwapHorizIcon} title="My Handovers"
+        lede={rows === null ? 'Loading…' : pendingMine.length ? `${pendingMine.length} handover${pendingMine.length === 1 ? '' : 's'} waiting for your answer` : active.length ? `${active.length} handover${active.length === 1 ? '' : 's'} in force` : 'Trucks you hand over for cover, and trucks handed to you.'}>
+        <Tooltip title="Refresh"><span><IconButton aria-label="Refresh handovers" onClick={load} sx={headIcon}><RefreshIcon sx={{ fontSize: 18 }} /></IconButton></span></Tooltip>
+        <Button variant="contained" disableElevation startIcon={<AddIcon />} onClick={() => setCreating(true)} sx={{ ...headBtn, bgcolor: B.main, color: '#fff', borderColor: B.main, '&:hover': { bgcolor: B.dark } }}>Hand over trucks</Button>
+      </PageTitle>
 
       {/* ── Five figures ── */}
-      <Box sx={{ display: 'grid', gap: 1.25, mb: 1.75, gridTemplateColumns: { xs: '1fr 1fr', sm: 'repeat(3, minmax(0,1fr))', lg: 'repeat(5, minmax(0,1fr))' } }}>
+      <Box sx={{ display: 'grid', gap: 1.25, mb: 1.75, gridTemplateColumns: { xs: '1fr 1fr', sm: 'repeat(3, minmax(0,1fr))', md: 'repeat(5, minmax(0,1fr))' } }}>
         {tiles.map(([key, label, value, Icon, color]) => {
           const on = focus === key;
           return (

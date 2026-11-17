@@ -9,7 +9,7 @@ import {
   getGlobalTcCapacities, setGlobalTcCapacities, getCompanyTcCapacity,
   getComplianceReviewEnabled, setComplianceReviewEnabled,
 } from '../../services/fleet/capacity.service.js';
-import { roleMatrixSnapshot, setRolePermission, syncRoleToExistingUsers, previewRoleSync, effectiveRoleBundle } from '../../services/fleet/roleBundle.service.js';
+import { roleMatrixSnapshot, setRolePermission, syncRoleToExistingUsers, previewRoleSync, effectiveRoleBundle, applyRolePermissionToHolders } from '../../services/fleet/roleBundle.service.js';
 
 const delegationStatus = (row, at = new Date()) => {
   if (row.revokedAt) return 'REVOKED';
@@ -257,12 +257,14 @@ export const updateRoleMatrix = asyncHandler(async (req, res) => {
   if (!permission) throw ApiError.badRequest('permission is required');
   if (typeof enabled !== 'boolean') throw ApiError.badRequest('enabled must be a boolean');
   const { row, previousEnabled } = await setRolePermission(role, permission, !!enabled, req.user.id);
+  // The change reaches the people who already hold this role, not only new ones.
+  const { usersUpdated } = await applyRolePermissionToHolders(role, permission, !!enabled, req.user.id);
   invalidateUserPermissions();
   await logActivity({
     userId: req.user.id, action: enabled ? 'GRANT' : 'REVOKE', entity: 'FleetRolePermissionOverride', entityId: row.id,
-    metadata: { role, permission, from: previousEnabled, to: !!enabled }, ipAddress: req.ip,
+    metadata: { role, permission, from: previousEnabled, to: !!enabled, usersUpdated }, ipAddress: req.ip,
   });
-  res.json({ success: true, data: row });
+  res.json({ success: true, data: { ...row, usersUpdated } });
 });
 
 // GET /fleet/permissions/role-matrix/:role/sync-preview — read-only: what

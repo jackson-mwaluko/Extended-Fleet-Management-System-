@@ -34,6 +34,7 @@ import { useApiData } from '../../api/useApiData.js';
 import { Deck, Glass, StatusPill } from '../../components/dashboard/commandUi.jsx';
 import { FigureTile, PageTitle, SoftPill } from '../../components/dashboard/FigureTile.jsx';
 import { TRACTOR_PICTURE } from '../../components/dashboard/TruckPicture.jsx';
+import { useCanOpenPath } from '../../utils/moduleAccess.js';
 import { pretty } from './_shared.js';
 
 // `title` is the full name (the dialog heading); `short` is what the stage shows.
@@ -101,6 +102,7 @@ function StageTile({ group, cards, total, onOpen }) {
 
 export default function FleetControlCentre() {
   const navigate = useNavigate();
+  const canOpen = useCanOpenPath();
   const [search, setSearch] = useState('');
   const [openGroup, setOpenGroup] = useState(null);
   const [groupQuery, setGroupQuery] = useState('');
@@ -166,13 +168,13 @@ export default function FleetControlCentre() {
       )}
 
       {/* ── What needs someone ── */}
-      <Box sx={{ display: 'grid', gap: 1.25, mb: 1.75, gridTemplateColumns: { xs: '1fr 1fr', md: 'repeat(3, minmax(0, 1fr))', xl: 'repeat(6, minmax(0, 1fr))' } }}>
+      <Box sx={{ display: 'grid', gap: 1.25, mb: 1.75, gridTemplateColumns: { xs: '1fr 1fr', sm: 'repeat(3, minmax(0, 1fr))', md: 'repeat(6, minmax(0, 1fr))' } }}>
         <FigureTile icon={LocalShippingIcon} color="#4f46e5" value={data ? summary.vehicles || 0 : null} label={`Fleet · ${summary.available || 0} free`} hint="Every truck; open the register" onClick={() => navigate('/fleet/vehicles')} />
         <FigureTile icon={RouteIcon} color="#0891b2" value={data ? summary.activeTrips || 0 : null} label="Active trips" hint="Trips with a truck assigned" onClick={() => navigate('/fleet/trips')} />
         <FigureTile icon={WarningIcon} color="#f59e0b" value={data ? summary.delayed || 0 : null} label="Delayed" hint="Trips marked delayed" onClick={() => navigate('/fleet/trips')} />
         <FigureTile icon={ReportProblemIcon} color="#dc2626" value={data ? summary.breakdowns || 0 : null} label="Breakdowns" hint="Reported breakdowns" onClick={() => navigate('/workshop/issues')} />
         <FigureTile icon={BuildIcon} color="#ea580c" value={data ? summary.maintenance || 0 : null} label="In workshop" hint="Trucks under maintenance" onClick={() => navigate('/workshop/issues')} />
-        <FigureTile icon={FactCheckIcon} color={summary.complianceBlocked ? '#dc2626' : '#16a34a'} value={data ? summary.complianceBlocked || 0 : null} label="Compliance blocked" hint="Expired or blocked documents" onClick={() => navigate('/compliance')} />
+        <FigureTile icon={FactCheckIcon} color={summary.complianceBlocked ? '#dc2626' : '#16a34a'} value={data ? summary.complianceBlocked || 0 : null} label="Compliance blocked" hint="Expired or blocked documents" onClick={canOpen('/compliance') ? () => navigate('/compliance') : () => navigate('/fleet/vehicles?notReady=1')} />
       </Box>
 
       {/* ── Where the fleet is ── */}

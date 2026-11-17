@@ -1,4 +1,5 @@
 import prisma from '../../config/prisma.js';
+import { coordinatorTruckIds, assertCoordinatorTruck } from '../../services/fleet/coordinatorTrucks.js';
 import { notifyTripCancelled } from '../../services/fleet/tripCancelNotice.service.js';
 import { syncCargoRoutes } from '../../services/fleet/cargoRouteSync.service.js';
 import asyncHandler from '../../utils/asyncHandler.js';
@@ -103,6 +104,7 @@ async function loadCargoShipment(req, id) {
   });
   if (!trip) throw ApiError.notFound('Cargo shipment not found');
   await guardCompany(req, trip.companyId);
+  await assertCoordinatorTruck(req.user, trip.vehicleId, 'This shipment is not on one of your trucks');
   const canViewAll = await hasFleetPermission(req.user, 'fleet.cargo.view', trip.companyId);
   const canLoad = trip.status === 'ALLOCATED'
     && await hasFleetPermission(req.user, 'fleet.cargo.loading.all', trip.companyId);
@@ -204,6 +206,7 @@ async function buildListWhere(req, q) {
 export const listShipments = asyncHandler(async (req, res) => {
   const q = req.query;
   let where = await buildListWhere(req, q);
+  const coordinatorTrucks = await coordinatorTruckIds(req.user);
   const [viewScope, loadingScope, offloadingScope] = await Promise.all([
     fleetPermissionScopeWhere(req.user, 'fleet.cargo.view', req.actingCompanyId, 'companyId', 'branchId'),
     fleetPermissionScopeWhere(req.user, 'fleet.cargo.loading.all', req.actingCompanyId, 'companyId', 'branchId'),
@@ -221,6 +224,8 @@ export const listShipments = asyncHandler(async (req, res) => {
       },
     ],
   };
+  // A Transport Coordinator sees exactly the shipments on the trucks they answer for.
+  if (coordinatorTrucks) where = { AND: [await buildListWhere(req, q), { vehicleId: { in: coordinatorTrucks } }] };
   if (q.search) {
     const scope = await fleetScopeWhere(req.user, req.actingCompanyId);
     where = await applySearchFilter(where, q.search, scope);
@@ -306,6 +311,7 @@ export const allocateShipment = asyncHandler(async (req, res) => {
     required: true,
   });
   await guardCompany(req, companyId);
+  await assertCoordinatorTruck(req.user, req.body.vehicleId, 'Pick one of your own trucks for this shipment');
   const canOverride = await hasFleetPermission(req.user, 'fleet.cargo.rate.override', companyId);
   const trip = await allocateCargoTrip({ ...req.body, companyId }, req.user, { canOverrideRate: canOverride });
 
@@ -456,8 +462,9 @@ export const assignmentOptions = asyncHandler(async (req, res) => {
   const scope = await fleetScopeWhere(req.user, req.actingCompanyId);
   const companyFilter = scope.companyId ? scope : {};
 
+  const ownTrucks = await coordinatorTruckIds(req.user);
   const vehicles = await prisma.vehicle.findMany({
-    where: { ...companyFilter, deletedAt: null, isActive: true },
+    where: { ...companyFilter, deletedAt: null, isActive: true, ...(ownTrucks ? { id: { in: ownTrucks } } : {}) },
     select: { id: true, registrationNumber: true, status: true, companyId: true, assignedDriverId: true, make: true, model: true },
     orderBy: { registrationNumber: 'asc' },
     take: 500,

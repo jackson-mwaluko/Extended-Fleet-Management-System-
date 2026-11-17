@@ -52,6 +52,7 @@ import MtCheckIcon from '@mui/icons-material/TaskAltOutlined';
 import AllocateTruckDialog from '../../components/fleet/AllocateTruckDialog.jsx';
 import { TRACTOR_PICTURE, TRAILER_PICTURE } from '../../components/dashboard/TruckPicture.jsx';
 import { DRIVER_AVATAR } from '../../components/compliance/TruckComplianceBoard.jsx';
+import { useCanOpenPath } from '../../utils/moduleAccess.js';
 import { useFleetPermissions } from '../../utils/fleetPermissions.js';
 
 const TruckShowcase = lazy(() => import('../../components/fleet/TruckShowcase.jsx'));
@@ -121,6 +122,7 @@ const fmtDate = (value) => (value ? new Date(value).toLocaleDateString('en-GB', 
 export default function VehicleDetail() {
   const { id } = useParams();
   const navigate = useNavigate();
+  const canOpen = useCanOpenPath();
   const { toast } = useToast();
   // The open tab lives in the address, so a link (or Back) lands on it.
   const [searchParams, setSearchParams] = useSearchParams();
@@ -349,7 +351,7 @@ export default function VehicleDetail() {
             qr: v.qr?.token ? () => navigate(`/fleet/qr-details/${encodeURIComponent(v.qr.token)}`) : null,
             service: () => setTab('maintenance'),
             telemetry: () => setTab('telemetry'),
-            trailer: (trailerId) => navigate(`/compliance/trailers/${trailerId}`),
+            trailer: (trailerId) => navigate(canOpen("/compliance") ? `/compliance/trailers/${trailerId}` : "/fleet/trailers"),
             driver: (driverId) => navigate(`/fleet/drivers/${driverId}`),
           }}
         />
@@ -398,7 +400,7 @@ export default function VehicleDetail() {
               <SectionTitle icon={QrCode2Icon} title="Operational links" />
               <Stack spacing={1} sx={{ mt: 1.5 }}>
                 <Button variant="outlined" onClick={() => navigate('/workshop/issues')} sx={btnSx}>Open Workshop queue</Button>
-                <Button variant="outlined" onClick={() => navigate('/sheq')} sx={btnSx}>Open SHEQ dashboard</Button>
+                {canOpen('/sheq') && <Button variant="outlined" onClick={() => navigate('/sheq')} sx={btnSx}>Open SHEQ dashboard</Button>}
                 <Button variant="outlined" onClick={() => navigate('/fleet/trips')} sx={btnSx}>View trips</Button>
                 {v.qr?.token && <Button variant="contained" disableElevation onClick={() => navigate(`/fleet/qr-details/${encodeURIComponent(v.qr.token)}`)} sx={btnSx}>Open QR details</Button>}
               </Stack>
@@ -542,7 +544,7 @@ function DocumentsTab({ ops, opsState, navigate }) {
         <Grid item xs={12} lg={ops?.trailer ? 6 : 12}><DocumentList title="Truck documents" row={ops?.compliance?.vehicle} /></Grid>
         {ops?.trailer && <Grid item xs={12} lg={6}><DocumentList title={`Trailer documents · ${ops.trailer.registrationNumber}`} row={ops?.compliance?.trailer} /></Grid>}
       </Grid>
-      <Box><Button variant="outlined" startIcon={<OpenInNewIcon />} onClick={() => navigate('/compliance')} sx={btnSx}>Open compliance</Button></Box>
+      <Box>{canOpen('/compliance') && <Button variant="outlined" startIcon={<OpenInNewIcon />} onClick={() => navigate('/compliance')} sx={btnSx}>Open compliance</Button>}</Box>
     </Stack>
   );
 }

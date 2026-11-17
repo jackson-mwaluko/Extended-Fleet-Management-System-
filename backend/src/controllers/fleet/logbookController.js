@@ -1,4 +1,5 @@
 import prisma from '../../config/prisma.js';
+import { coordinatorTruckIds } from '../../services/fleet/coordinatorTrucks.js';
 import asyncHandler from '../../utils/asyncHandler.js';
 import ApiError from '../../utils/ApiError.js';
 import { logActivity } from '../../utils/activity.js';
@@ -43,7 +44,10 @@ export function mergeLogbook(entries, fills, jobs) {
 
 // GET /fleet/logbook — list entries (optionally by vehicle/trip) + summary.
 export const listLogbook = asyncHandler(async (req, res) => {
-  const scope = await fleetScopeWhere(req.user, req.actingCompanyId);
+  const scope = { ...(await fleetScopeWhere(req.user, req.actingCompanyId)) };
+  // A Transport Coordinator's logbook covers only the trucks they answer for.
+  const ownTrucks = await coordinatorTruckIds(req.user);
+  if (ownTrucks) scope.vehicleId = { in: ownTrucks };
   const where = { ...scope };
   if (req.query.vehicleId) where.vehicleId = req.query.vehicleId;
   if (req.query.tripId) where.tripId = req.query.tripId;

@@ -9,6 +9,7 @@ import { alpha, useTheme } from '@mui/material/styles';
 import ExpandMoreIcon from '@mui/icons-material/ExpandMore';
 import LocalShippingIcon from '@mui/icons-material/LocalShippingOutlined';
 import RouteIcon from '@mui/icons-material/RouteOutlined';
+import TimelineIcon from '@mui/icons-material/TimelineOutlined';
 import SpeedIcon from '@mui/icons-material/SpeedOutlined';
 import LocalGasStationIcon from '@mui/icons-material/LocalGasStationOutlined';
 import PaidIcon from '@mui/icons-material/PaidOutlined';
@@ -18,6 +19,9 @@ import AssessmentIcon from '@mui/icons-material/AssessmentOutlined';
 import TrendingUpIcon from '@mui/icons-material/TrendingUpOutlined';
 import WarningAmberIcon from '@mui/icons-material/WarningAmberOutlined';
 import LocationOnIcon from '@mui/icons-material/LocationOnOutlined';
+import PersonAddIcon from '@mui/icons-material/PersonAddAlt1Outlined';
+import DriverLoginsDialog from '../../components/fleet/DriverLoginsDialog.jsx';
+import TripPlanDialog from '../../components/fleet/TripPlanDialog.jsx';
 import PersonIcon from '@mui/icons-material/PersonOutline';
 import PhoneIcon from '@mui/icons-material/PhoneOutlined';
 import ForumIcon from '@mui/icons-material/ForumOutlined';
@@ -69,6 +73,7 @@ import { pretty, tripStatusColor } from './_shared.js';
 import { pageSx } from './_ui.jsx';
 import { ResponsiveContainer, PieChart, Pie, Cell, Tooltip as ChartTooltip, BarChart, Bar, XAxis, YAxis, CartesianGrid, LineChart, Line } from 'recharts';
 import { useBrand } from '../../theme/brand.js';
+import { PageTitle } from '../../components/dashboard/FigureTile.jsx';
 import HandoverDialog from '../../components/fleet/HandoverDialog.jsx';
 
 const n = (v, d = 0) => Number(v || 0).toLocaleString(undefined, { maximumFractionDigits: d });
@@ -92,8 +97,10 @@ const TRUCK_GRID = {
   lg: '28px minmax(0,1fr) minmax(0,1.1fr) 116px minmax(0,1.1fr) minmax(0,.9fr) 150px 80px',
   xl: '32px minmax(0,1fr) minmax(0,1.15fr) 128px minmax(0,1.2fr) minmax(0,.8fr) 158px 160px',
 };
-const STAGES = [['ALL', 'All'], ['AVAILABLE', 'Available'], ['ON_ROAD', 'On Safari'], ['BORDER', 'At Border'], ['OFFLOADING', 'At Destination'], ['WORKSHOP', 'In Workshop'], ['ATTENTION', 'Need Attention']];
-const STAGE_DOT = { ALL: null, AVAILABLE: '#16a34a', ON_ROAD: '#2563eb', BORDER: '#f59e0b', OFFLOADING: '#7c3aed', WORKSHOP: '#64748b', ATTENTION: '#dc2626' };
+const STAGES = [['ALL', 'All'], ['AVAILABLE', 'Available'], ['ON_ROAD', 'On Safari'], ['BORDER', 'At Border'], ['OFFLOADING', 'At Destination'], ['WORKSHOP', 'In Workshop'], ['ATTENTION', 'Need Attention'], ['HANDOVER', 'Handover'], ['NO_LOGIN', 'Driver without login']];
+const STAGE_DOT = { ALL: null, AVAILABLE: '#16a34a', ON_ROAD: '#2563eb', BORDER: '#f59e0b', OFFLOADING: '#7c3aed', WORKSHOP: '#64748b', ATTENTION: '#dc2626', HANDOVER: '#db2777', NO_LOGIN: '#0891b2' };
+const STAGE_KEYS = STAGES.map(([k]) => k);
+
 const WORKSHOP_STATUSES = ['UNDER_MAINTENANCE', 'BREAKDOWN', 'ACCIDENT'];
 /** A truck held by the workshop: its own status says so. Exported for the tests. */
 export const inWorkshop = (row) => WORKSHOP_STATUSES.includes(row?.vehicle?.status);
@@ -155,6 +162,8 @@ function stageMatches(stage, row) {
   if (stage === 'WORKSHOP') return inWorkshop(row);
   if (stage === 'ATTENTION') return operationalAlerts(row).length > 0 || (row.readiness && row.readiness.status !== 'READY');
   if (stage === 'BORDER') return row.trip?.status === 'AT_BORDER';
+  if (stage === 'HANDOVER') return row.responsibility?.type === 'HANDOVER_IN';
+  if (stage === 'NO_LOGIN') return !!row.driver && row.driver.hasLogin === false;
   if (stage === 'OFFLOADING') return ['ARRIVED', 'OFFLOADING', 'DELIVERED'].includes(row.trip?.status);
   if (stage === 'ON_ROAD') return ['DEPARTED', 'IN_TRANSIT', 'DELAYED', 'AT_BORDER', 'ARRIVED', 'OFFLOADING', 'DELIVERED', 'RETURN_JOURNEY'].includes(row.trip?.status);
   return true;
@@ -351,7 +360,7 @@ export default function MyFleet() {
   const [loading, setLoading] = useState(() => peekApiCache(BOARD_URL) === undefined);
   const [error, setError] = useState('');
   const [search, setSearch] = useState('');
-  const initialStage = ['ALL','ON_ROAD','BORDER','OFFLOADING','AVAILABLE','ATTENTION'].includes(String(searchParams.get('stage') || '').toUpperCase()) ? String(searchParams.get('stage')).toUpperCase() : 'ALL';
+  const initialStage = STAGE_KEYS.includes(String(searchParams.get('stage') || '').toUpperCase()) ? String(searchParams.get('stage')).toUpperCase() : 'ALL';
   const [stageFilter, setStageFilter] = useState(initialStage);
   const [tripEdit, setTripEdit] = useState(null);
   const [driverEdit, setDriverEdit] = useState(null);
@@ -374,6 +383,9 @@ export default function MyFleet() {
   const [selected, setSelected] = useState(() => new Set());
   const [view, setView] = useState('list');
   const [dueSoon, setDueSoon] = useState(null);
+  const [loginsOpen, setLoginsOpen] = useState(false);
+  const [planTripId, setPlanTripId] = useState(null);
+  const [loginFor, setLoginFor] = useState([]);
 
   // Board first (painted from cache when we have it), everything else in the background.
   // load(false) on mount reuses the login prefetch / server cache; any other call
@@ -453,7 +465,7 @@ export default function MyFleet() {
   const pageCount = Math.max(1, Math.ceil(visibleRows.length / PAGE_SIZE));
   const pagedRows = visibleRows.slice((Math.min(page, pageCount) - 1) * PAGE_SIZE, Math.min(page, pageCount) * PAGE_SIZE);
   const focusTrucks = useCallback((stage = 'ALL') => { setTab('trucks'); setStageFilter(stage); setTimeout(() => document.getElementById('my-trucks')?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 40); }, []);
-  useEffect(() => { const stage = String(searchParams.get('stage') || '').toUpperCase(); if (['ALL','ON_ROAD','BORDER','OFFLOADING','AVAILABLE','ATTENTION'].includes(stage)) setStageFilter(stage); if (window.location.hash === '#my-trucks') setTimeout(() => document.getElementById('my-trucks')?.scrollIntoView({ behavior:'smooth', block:'start' }), 120); }, [searchParams]);
+  useEffect(() => { const stage = String(searchParams.get('stage') || '').toUpperCase(); if (STAGE_KEYS.includes(stage)) setStageFilter(stage); if (window.location.hash === '#my-trucks') setTimeout(() => document.getElementById('my-trucks')?.scrollIntoView({ behavior:'smooth', block:'start' }), 120); }, [searchParams]);
   const pendingHandovers = useMemo(() => handovers.flatMap((handover) => (handover.invites || [])
     .filter((invite) => invite.recipientCoordinatorId === handoverMeta.myEmployeeId && invite.status === 'PENDING')
     .map((invite) => ({ ...invite, handover }))), [handovers, handoverMeta.myEmployeeId]);
@@ -646,6 +658,7 @@ export default function MyFleet() {
   const rowActions = (row) => {
     const items = [
       { label: 'View safari', icon: RouteIcon, show: !!row.trip, run: () => navigate(`/fleet/trips/${row.trip.id}/updates`) },
+      { label: 'Trip plan & report', icon: TimelineIcon, show: !!row.trip, run: () => setPlanTripId(row.trip.id) },
       { label: 'Refuel plan', icon: LocalGasStationIcon, show: !!row.trip && can('fleet.fuel.allocate'), run: () => loadFuelPoints(row) },
       { label: row.driver?.phone ? `Call ${row.driver.phone}` : 'Call driver', icon: PhoneIcon, show: !!row.driver?.phone, run: () => { window.location.href = `tel:${String(row.driver.phone).replace(/\s+/g, '')}`; } },
       { label: 'Chat driver', icon: ForumIcon, show: !!row.driver, run: () => chatDriver(row) },
@@ -864,6 +877,9 @@ export default function MyFleet() {
   const activity = insights?.charts?.tripActivity || [];
   const plannedTrips = rowsAll.filter((r) => r.trip && PLANNED_STATUSES.includes(r.trip.status)).length;
   const weekCompleted = activity.reduce((sum, d) => sum + (d.completed || 0), 0);
+  const handoverTrucks = rowsAll.filter((r) => stageMatches('HANDOVER', r)).length;
+  const noLogin = rowsAll.filter((r) => stageMatches('NO_LOGIN', r)).length;
+  const located = rowsAll.filter((r) => r.currentLocation?.label).sort((a, b) => new Date(b.currentLocation.at || 0) - new Date(a.currentLocation.at || 0)).slice(0, 4);
   const tiles = [
     ['Total Trucks', n(summary.trucks), LocalShippingIcon, B.main, () => focusTrucks('ALL'), stageFilter === 'ALL'],
     ['Total Drivers', n(summary.drivers), PersonIcon, B.main, () => navigate('/fleet/my-fleet/reports?tab=DRIVERS')],
@@ -879,38 +895,23 @@ export default function MyFleet() {
   const actX = (i) => 26 + (i * (actW - 36)) / Math.max(1, activity.length - 1);
   const actY = (v) => 8 + (1 - v / actMax) * (actH - 30);
   const actLine = activity.map((d, i) => `${i ? 'L' : 'M'}${actX(i).toFixed(1)},${actY(d.started).toFixed(1)}`).join(' ');
-  const hdrPill = { borderRadius: '12px', textTransform: 'none', fontWeight: 800, height: 42, px: 1.75, whiteSpace: 'nowrap', bgcolor: 'background.paper', color: 'text.primary', border: '1px solid', borderColor: 'transparent', boxShadow: '0 8px 18px -12px rgba(30,27,75,.6)', '&:hover': { bgcolor: B.mist } };
+  const deskBtn = { borderRadius: '12px', textTransform: 'none', fontWeight: 750, height: 38, whiteSpace: 'nowrap', borderColor: 'divider', color: 'text.primary' };
+  const deskIconBtn = { border: '1px solid', borderColor: 'divider', borderRadius: '12px', width: 38, height: 38 };
 
   return <Box sx={pageSx}>
-    {/* ── Banner ── */}
-    <Box sx={{ position: 'relative', overflow: 'hidden', mb: 1.75, px: { xs: 2, md: 2.5 }, py: { xs: 2, md: 2.25 }, minHeight: { md: 112 }, borderRadius: '24px', color: '#fff', background: `linear-gradient(110deg, ${B.deep} 0%, ${B.main} 38%, ${B.mid} 62%, ${B.light} 100%)`, boxShadow: '0 22px 44px -30px rgba(76,29,149,.8)' }}>
-      <Box aria-hidden sx={{ position: 'absolute', inset: 0, background: 'radial-gradient(40% 80% at 48% 110%, rgba(253,224,71,.35), transparent 70%), radial-gradient(60% 90% at 100% 0%, rgba(255,255,255,.18), transparent 60%)' }} />
-      <Box aria-hidden sx={{ position: 'absolute', left: '30%', right: 0, bottom: 0, height: 36, background: 'linear-gradient(180deg, transparent, rgba(30,27,75,.35))' }} />
-      <Box sx={{ position: 'relative', display: 'grid', alignItems: 'center', columnGap: 2, rowGap: 1.75, gridTemplateColumns: { xs: '1fr', lg: 'auto minmax(0,1fr) auto' } }}>
-        <Stack direction="row" spacing={2} alignItems="center" sx={{ minWidth: 0 }}>
-          <Box sx={{ width: 62, height: 62, borderRadius: '18px', display: 'grid', placeItems: 'center', bgcolor: 'rgba(255,255,255,.18)', border: '1px solid rgba(255,255,255,.25)', flexShrink: 0 }}><HeadsetIcon sx={{ fontSize: 32 }} /></Box>
-          <Box sx={{ minWidth: 0 }}>
-            <Typography component="h1" sx={{ fontSize: { xs: 24, md: 30 }, fontWeight: 900, letterSpacing: '-0.03em', lineHeight: 1.1 }}>My Transport Desk</Typography>
-            <Typography sx={{ fontSize: 14.5, opacity: 0.88, mt: 0.25 }}>Your trucks, drivers and their safaris in one place.</Typography>
-          </Box>
-        </Stack>
-        {/* The truck sits in its own column: it shrinks, it never sits under a button */}
-        <Box sx={{ display: { xs: 'none', lg: 'flex' }, justifyContent: 'center', alignSelf: 'stretch', minWidth: 0, my: -1.25 }}>
-          <Box component="img" src={HOWO_PICTURE} alt="" aria-hidden sx={{ height: 104, maxWidth: '100%', objectFit: 'contain', filter: 'drop-shadow(0 14px 14px rgba(30,27,75,.5))' }} />
-        </Box>
-        <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap alignItems="center" justifyContent={{ lg: 'flex-end' }} sx={{ maxWidth: { lg: 560, xl: 'none' } }}>
-          <Tooltip title="Refresh"><IconButton aria-label="Refresh transport desk" onClick={() => load()} disabled={refreshing} sx={{ ...hdrPill, px: 0, width: 42 }}><RefreshIcon fontSize="small" /></IconButton></Tooltip>
-          <Button startIcon={<AssessmentIcon sx={{ color: B.main }} />} onClick={() => navigate('/fleet/my-fleet/reports')} sx={hdrPill}>Fleet Intelligence</Button>
-          <Button startIcon={<DownloadIcon sx={{ color: B.main }} />} endIcon={<ExpandMoreIcon />} onClick={(e) => setExportAnchor(e.currentTarget)} disabled={!!exportBusy} aria-haspopup="menu" sx={hdrPill}>{exportBusy ? `Preparing ${exportBusy === 'xlsx' ? 'Excel' : 'PDF'}…` : 'Export'}</Button>
-          <Menu anchorEl={exportAnchor} open={!!exportAnchor} onClose={() => setExportAnchor(null)} anchorOrigin={{ vertical: 'bottom', horizontal: 'right' }} transformOrigin={{ vertical: 'top', horizontal: 'right' }} PaperProps={{ sx: { borderRadius: '12px', minWidth: 220, mt: 0.5 } }}>
+    {/* ── Title, as on the dashboards ── */}
+    <PageTitle icon={HeadsetIcon} title="My Transport Desk" lede="Your trucks, drivers and their safaris in one place.">
+      <Tooltip title="Refresh"><span><IconButton aria-label="Refresh transport desk" onClick={() => load()} disabled={refreshing} sx={deskIconBtn}><RefreshIcon sx={{ fontSize: 18 }} /></IconButton></span></Tooltip>
+      <Button variant="outlined" startIcon={<AssessmentIcon />} onClick={() => navigate('/fleet/my-fleet/reports')} sx={deskBtn}>Fleet Intelligence</Button>
+      <Button variant="outlined" startIcon={<DownloadIcon />} endIcon={<ExpandMoreIcon />} onClick={(e) => setExportAnchor(e.currentTarget)} disabled={!!exportBusy} aria-haspopup="menu" sx={deskBtn}>{exportBusy ? `Preparing ${exportBusy === 'xlsx' ? 'Excel' : 'PDF'}…` : 'Export'}</Button>
+      <Menu anchorEl={exportAnchor} open={!!exportAnchor} onClose={() => setExportAnchor(null)} anchorOrigin={{ vertical: 'bottom', horizontal: 'right' }} transformOrigin={{ vertical: 'top', horizontal: 'right' }} PaperProps={{ sx: { borderRadius: '12px', minWidth: 220, mt: 0.5 } }}>
             <MenuItem onClick={() => exportFleetReport('xlsx')}><ListItemIcon><TableChartIcon fontSize="small" sx={{ color: '#107C41' }} /></ListItemIcon><ListItemText primary="Excel (.xlsx)" secondary="Sheets you can filter and sort" primaryTypographyProps={{ fontSize: 13.5, fontWeight: 700 }} secondaryTypographyProps={{ fontSize: 12 }} /></MenuItem>
             <MenuItem onClick={() => exportFleetReport('pdf')}><ListItemIcon><PictureAsPdfIcon fontSize="small" sx={{ color: '#B42318' }} /></ListItemIcon><ListItemText primary="PDF" secondary="Branded report ready to print" primaryTypographyProps={{ fontSize: 13.5, fontWeight: 700 }} secondaryTypographyProps={{ fontSize: 12 }} /></MenuItem>
           </Menu>
-          <Button startIcon={<PrintIcon sx={{ color: B.main }} />} onClick={() => navigate('/fleet/reports')} sx={hdrPill}>Standard Reports</Button>
-          <Button startIcon={<SwapHorizIcon />} onClick={openHandover} sx={{ ...hdrPill, color: '#fff', bgcolor: B.main, border: '2px solid rgba(255,255,255,.85)', '&:hover': { bgcolor: B.dark } }}>Handover{pendingHandovers.length ? ` (${pendingHandovers.length})` : ''}</Button>
-        </Stack>
-      </Box>
-    </Box>
+      <Button variant="outlined" startIcon={<PrintIcon />} onClick={() => navigate('/fleet/reports')} sx={deskBtn}>Standard Reports</Button>
+      <Button variant="outlined" startIcon={<PersonAddIcon />} onClick={() => { setLoginFor([]); setLoginsOpen(true); }} sx={deskBtn}>Driver Logins</Button>
+      <Button variant="contained" disableElevation startIcon={<SwapHorizIcon />} onClick={openHandover} sx={{ ...deskBtn, bgcolor: B.main, color: '#fff', borderColor: B.main, '&:hover': { bgcolor: B.dark } }}>Handover{pendingHandovers.length ? ` (${pendingHandovers.length})` : ''}</Button>
+    </PageTitle>
 
     {/* ── Seven tiles ── */}
     <Box sx={{ display: 'grid', gap: 1.25, mb: 1.75, gridTemplateColumns: { xs: '1fr 1fr', sm: 'repeat(4, minmax(0,1fr))', lg: 'repeat(7, minmax(0,1fr))' } }}>
@@ -965,7 +966,7 @@ export default function MyFleet() {
       <Box sx={overviewCard}>
         <Typography sx={{ fontSize: 16, fontWeight: 850, mb: 1 }}>Today's Overview</Typography>
         <Stack divider={<Divider flexItem />}>
-          {[[RouteIcon, 'Trips in Progress', summary.activeTrips, B.main, () => focusTrucks('ON_ROAD')], [FlagIcon, 'Trips Planned', plannedTrips, B.main, () => navigate('/fleet/trips')], [CheckIcon, 'Completed this week', weekCompleted, '#16a34a', () => setTab('performance')], [WarningAmberIcon, 'Issues Raised', summary.attentionTrucks, '#dc2626', () => focusTrucks('ATTENTION')]].map(([Icon, label, v, c, fn]) => (
+          {[[RouteIcon, 'Trips in Progress', summary.activeTrips, B.main, () => focusTrucks('ON_ROAD')], [FlagIcon, 'Trips Planned', plannedTrips, B.main, () => navigate('/fleet/trips')], [CheckIcon, 'Completed this week', weekCompleted, '#16a34a', () => setTab('performance')], [WarningAmberIcon, 'Issues Raised', summary.attentionTrucks, '#dc2626', () => focusTrucks('ATTENTION')], [SwapHorizIcon, 'Handover trucks', handoverTrucks, '#db2777', () => focusTrucks('HANDOVER')], [PersonAddIcon, 'Drivers without a login', noLogin, '#0891b2', () => focusTrucks('NO_LOGIN')]].map(([Icon, label, v, c, fn]) => (
             <ButtonBase key={label} onClick={fn} sx={{ justifyContent: 'space-between', py: 1.05, px: 0.5, borderRadius: '8px', '&:hover': { bgcolor: 'action.hover' } }}>
               <Stack direction="row" spacing={1.25} alignItems="center"><Icon sx={{ fontSize: 20, color: c }} /><Typography sx={{ fontSize: 13.5 }}>{label}</Typography></Stack>
               <Typography sx={{ fontSize: 15, fontWeight: 900 }}>{n(v)}</Typography>
@@ -974,16 +975,28 @@ export default function MyFleet() {
         </Stack>
       </Box>
 
-      <ButtonBase onClick={() => navigate('/fleet/trips')} aria-label="Open my safaris"
-        sx={{ position: 'relative', overflow: 'hidden', minHeight: 190, borderRadius: '20px', alignItems: 'flex-end', justifyContent: 'stretch', textAlign: 'left', color: '#fff', background: 'linear-gradient(170deg, #93c5fd 0%, #a7f3d0 38%, #4d7c0f 70%, #365314 100%)', boxShadow: '0 16px 34px -26px rgba(30,27,75,.7)' }}>
-        <Box aria-hidden sx={{ position: 'absolute', left: '-10%', right: '-10%', bottom: -30, height: '70%', background: 'radial-gradient(60% 100% at 50% 100%, #1f2937 0 30%, transparent 31%)' }} />
-        <Box aria-hidden sx={{ position: 'absolute', left: '50%', bottom: 0, width: 4, height: '45%', transform: 'translateX(-50%) perspective(80px) rotateX(55deg)', background: 'repeating-linear-gradient(0deg, #fde68a 0 10px, transparent 10px 22px)' }} />
-        <Box component="img" src={HOWO_PICTURE} alt="" aria-hidden sx={{ position: 'absolute', right: 10, top: 18, width: '62%', filter: 'drop-shadow(0 10px 10px rgba(0,0,0,.35))' }} />
-        <Stack direction="row" alignItems="center" justifyContent="space-between" sx={{ position: 'relative', width: '100%', m: 1.25, px: 1.25, py: 1, borderRadius: '14px', bgcolor: 'rgba(30,27,75,.55)', backdropFilter: 'blur(6px)' }}>
-          <Stack direction="row" spacing={1} alignItems="center"><Box sx={{ width: 32, height: 32, borderRadius: '10px', display: 'grid', placeItems: 'center', bgcolor: B.mid }}><LocationOnIcon sx={{ fontSize: 19 }} /></Box><Typography sx={{ fontSize: 15.5, fontWeight: 850 }}>My Safaris</Typography></Stack>
-          <Box sx={{ width: 30, height: 30, borderRadius: '50%', display: 'grid', placeItems: 'center', bgcolor: '#fff', color: B.main }}><ArrowForwardIcon sx={{ fontSize: 18 }} /></Box>
-        </Stack>
-      </ButtonBase>
+      <Box sx={{ ...overviewCard, background: (t) => (t.palette.mode === 'light' ? 'linear-gradient(160deg, #eff6ff, #ecfeff 50%, #f0fdf4)' : undefined), display: 'flex', flexDirection: 'column' }}>
+        <Typography sx={{ fontSize: 16, fontWeight: 850, mb: 1 }}>Truck Locations</Typography>
+        {located.length ? (
+          <Stack spacing={0.9}>
+            {located.map((r) => (
+              <Stack key={r.vehicle.id} direction="row" spacing={1} alignItems="center" sx={{ p: 0.8, borderRadius: '12px', bgcolor: (t) => alpha(t.palette.background.paper, 0.75) }}>
+                <LocationOnIcon sx={{ color: B.main }} />
+                <Box sx={{ minWidth: 0, flex: 1 }}>
+                  <Typography sx={{ fontSize: 13, fontWeight: 850 }} noWrap>{r.vehicle.registrationNumber} · {r.currentLocation.label}</Typography>
+                  <Typography sx={{ fontSize: 11.5, color: 'text.secondary' }}>{timeAgo(r.currentLocation.at)}</Typography>
+                </Box>
+              </Stack>
+            ))}
+          </Stack>
+        ) : (
+          <Stack alignItems="center" spacing={1} sx={{ py: 1.5, textAlign: 'center' }}>
+            <LocationOnIcon sx={{ fontSize: 34, color: alpha(B.main, 0.5) }} />
+            <Typography sx={{ fontSize: 13, color: 'text.secondary' }}>No truck has reported a location yet. Locations appear as drivers and safaris update them.</Typography>
+          </Stack>
+        )}
+        <Button size="small" endIcon={<ArrowForwardIcon />} onClick={() => navigate('/fleet/trips')} sx={{ mt: 'auto', pt: 1, alignSelf: 'flex-start', textTransform: 'none', fontWeight: 800, color: B.main, borderRadius: '10px' }}>Open my safaris</Button>
+      </Box>
     </Box>
 
     {pendingHandovers.length>0&&<Card sx={{...softCard,mb:2,borderColor:(t)=>alpha(t.palette.warning.main,.45)}}><CardContent sx={{p:2,'&:last-child':{pb:2}}}><Stack direction={{xs:'column',md:'row'}} justifyContent="space-between" spacing={1.5}><Box><Typography fontWeight={950}>Handover requests awaiting you</Typography><Typography variant="body2" color="text.secondary">Accepting gives you temporary operational control only. Permanent truck ownership does not change.</Typography></Box><Chip color="warning" label={`${pendingHandovers.length} pending`}/></Stack><Stack spacing={1} sx={{mt:1.5}}>{pendingHandovers.map((invite)=><Box key={invite.id} sx={{p:1.4,borderRadius:2.5,border:'1px solid',borderColor:'divider'}}><Stack direction={{xs:'column',sm:'row'}} justifyContent="space-between" spacing={1.2} alignItems={{sm:'center'}}><Box><Typography fontWeight={850}>{invite.handover?.sourceCoordinator?.name||'Transport Coordinator'} · {(invite.vehicles||[]).length} truck(s)</Typography><Typography variant="caption" color="text.secondary">{new Date(invite.handover.startDate).toLocaleDateString()} – {new Date(invite.handover.endDate).toLocaleDateString()} · {pretty(invite.handover.reasonType)}</Typography><Stack direction="row" spacing={.6} flexWrap="wrap" useFlexGap sx={{mt:.7}}>{(invite.vehicles||[]).map((item)=><Chip key={item.id} size="small" variant="outlined" label={item.vehicle?.registrationNumber||'Truck'}/>)}</Stack></Box><Stack direction="row" spacing={1}><Button size="small" color="error" startIcon={<CloseIcon/>} onClick={()=>respondHandover(invite.id,'DECLINE')}>Decline</Button><Button size="small" variant="contained" startIcon={<CheckIcon/>} onClick={()=>respondHandover(invite.id,'ACCEPT')}>Accept</Button></Stack></Stack></Box>)}</Stack></CardContent></Card>}
@@ -1069,6 +1082,8 @@ export default function MyFleet() {
 
     <HandoverDialog open={handoverOpen} onClose={() => setHandoverOpen(false)} onDone={() => { load(); refreshHandovers(); }} myEmployeeId={handoverMeta.myEmployeeId} />
 
+    <TripPlanDialog tripId={planTripId} open={!!planTripId} onClose={() => setPlanTripId(null)} canEdit={can('fleet.trip.update') || can('fleet.tc.trip.update')} />
+    <DriverLoginsDialog open={loginsOpen} onClose={() => setLoginsOpen(false)} preselected={loginFor} onDone={() => load()} />
     <Dialog open={!!driverCredentials} onClose={()=>setDriverCredentials(null)} maxWidth="xs" fullWidth PaperProps={roundedPaper}><DialogTitle sx={{fontWeight:950}}>Temporary driver login</DialogTitle><DialogContent dividers><Alert severity="warning" sx={{mb:2,borderRadius:2.5}}>Show these credentials securely to {driverCredentials?.driverName || 'the driver'}. The driver must change the password after signing in.</Alert><Typography variant="caption" color="text.secondary">Username</Typography><Stack direction="row" alignItems="center" justifyContent="space-between" spacing={1}><Typography variant="h6" fontWeight={900} sx={{wordBreak:'break-all'}}>{driverCredentials?.username||'—'}</Typography><IconButton onClick={()=>navigator.clipboard?.writeText(driverCredentials?.username||'')}><ContentCopyIcon/></IconButton></Stack><Divider sx={{my:1.5}}/><Typography variant="caption" color="text.secondary">Temporary password</Typography><Stack direction="row" alignItems="center" justifyContent="space-between" spacing={1}><Typography variant="h6" fontWeight={900} sx={{wordBreak:'break-all'}}>{driverCredentials?.temporaryPassword||'—'}</Typography><IconButton onClick={()=>navigator.clipboard?.writeText(driverCredentials?.temporaryPassword||'')}><ContentCopyIcon/></IconButton></Stack></DialogContent><DialogActions><Button variant="contained" onClick={()=>setDriverCredentials(null)}>Done</Button></DialogActions></Dialog>
 
     <StepDialog step={step} busy={stepBusy} error={stepError(step)} onChange={(value)=>setStep((st)=>({...st,value}))} onClose={()=>!stepBusy&&setStep(null)} onSubmit={submitStep} />

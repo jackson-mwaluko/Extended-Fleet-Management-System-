@@ -23,7 +23,8 @@ function tripStart(trip) {
 }
 
 export function computeTripOverstay(trip, route, now = new Date()) {
-  const overstayDays = route?.overstayDays ?? null;
+  // The trip's own plan wins over its route's (Trip Plan).
+  const overstayDays = trip?.planOverstayDays ?? route?.overstayDays ?? null;
   if (overstayDays == null) return { configured: false, status: 'NOT_CONFIGURED' };
 
   const start = tripStart(trip);
@@ -35,7 +36,7 @@ export function computeTripOverstay(trip, route, now = new Date()) {
   const endRef = done ? new Date(trip.actualArrival || trip.updatedAt || now) : now;
   const endMs = endRef.getTime();
 
-  const warningDays = route?.warningDays ?? Math.max(0, overstayDays - 1);
+  const warningDays = trip?.planWarningDays ?? route?.warningDays ?? Math.max(0, overstayDays - 1);
   const overstayDeadline = new Date(startMs + overstayDays * DAY_MS);
   const warnAt = new Date(startMs + warningDays * DAY_MS);
 

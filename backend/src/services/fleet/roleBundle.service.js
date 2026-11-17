@@ -129,6 +129,60 @@ async function computeSyncPlan(role) {
   return { toRevoke, toGrant, scopeByUser, affectedUsers, NULL_SCOPE };
 }
 
+// The reasons a grant carries when it came from the role (not from a person
+// giving someone extra access on the Fleet Access screen).
+export const roleGrantReasons = (role) => [`HR ${role} access bundle`, `Role matrix sync: ${role}`];
+
+/**
+ * Takes away access a person still holds from a role they no longer have
+ * (granted with that role's bundle, or by a matrix sync of it). Access given to
+ * them individually, and their current role's bundle, are kept. Returns how
+ * many permissions were taken away.
+ */
+export async function revokeOtherRoleGrants(userId, currentRole) {
+  const keep = new Set(roleGrantReasons(currentRole));
+  const rows = await prisma.fleetAccessGrant.findMany({
+    where: { userId, isActive: true, OR: [{ reason: { startsWith: 'HR ' } }, { reason: { startsWith: 'Role matrix sync: ' } }] },
+    select: { id: true, reason: true },
+  });
+  const stale = rows
+    .filter((r) => /^HR [A-Z_]+ access bundle$/.test(r.reason) || /^Role matrix sync: [A-Z_]+$/.test(r.reason))
+    .filter((r) => !keep.has(r.reason))
+    .map((r) => r.id);
+  if (!stale.length) return 0;
+  await prisma.fleetAccessGrant.updateMany({ where: { id: { in: stale } }, data: { isActive: false, effectiveTo: new Date() } });
+  return stale.length;
+}
+
+/**
+ * One tick in the matrix, applied straight away to everyone who holds the role
+ * — so unticking really takes it away and ticking really gives it, without a
+ * separate Sync. Taking away only touches grants that came from the role; extra
+ * access given to one person on purpose stays until it is removed there.
+ */
+export async function applyRolePermissionToHolders(role, permission, enabled, actorId) {
+  if (!isFleetPermission(permission)) return { usersUpdated: 0 };
+  const { scopeByUser, NULL_SCOPE } = await computeSyncPlan(role);
+  let usersUpdated = 0;
+  for (const [userId, scopeSet] of scopeByUser) {
+    if (enabled) {
+      for (const scoped of scopeSet) {
+        // eslint-disable-next-line no-await-in-loop
+        await upsertFleetGrant(userId, scoped === NULL_SCOPE ? null : scoped, permission, actorId, `Role matrix sync: ${role}`);
+      }
+      usersUpdated += 1;
+    } else {
+      // eslint-disable-next-line no-await-in-loop
+      const off = await prisma.fleetAccessGrant.updateMany({
+        where: { userId, permission, isActive: true, reason: { in: roleGrantReasons(role) } },
+        data: { isActive: false, effectiveTo: new Date() },
+      });
+      if (off.count) usersUpdated += 1;
+    }
+  }
+  return { usersUpdated };
+}
+
 // Read-only: what Sync would do right now, for the confirmation dialog.
 export async function previewRoleSync(role) {
   if (!hasFleetRoleBundle(role)) throw ApiError.badRequest('This role has no Fleet permission bundle');
@@ -150,6 +204,16 @@ export async function syncRoleToExistingUsers(role, actorId) {
   const { toRevoke, toGrant, scopeByUser, affectedUsers, NULL_SCOPE } = await computeSyncPlan(role);
   const bundleSet = new Set(toGrant);
 
+  // People who hold this as their actual role lose what their old roles gave them.
+  const realHolders = ALL_ROLES.includes(role)
+    ? await prisma.user.findMany({ where: { role, isActive: true }, select: { id: true } })
+    : [];
+  let staleRevoked = 0;
+  for (const u of realHolders) {
+    // eslint-disable-next-line no-await-in-loop
+    staleRevoked += await revokeOtherRoleGrants(u.id, role);
+  }
+
   for (const [userId, scopeSet] of scopeByUser) {
     for (const scoped of scopeSet) {
       const companyId = scoped === NULL_SCOPE ? null : scoped;
@@ -163,7 +227,7 @@ export async function syncRoleToExistingUsers(role, actorId) {
       }
     }
   }
-  return { usersUpdated: affectedUsers.length, revokedPermissions: toRevoke, grantedPermissions: toGrant, affectedUsers };
+  return { usersUpdated: affectedUsers.length, revokedPermissions: toRevoke, grantedPermissions: toGrant, affectedUsers, staleRevoked };
 }
 
-export default { effectiveRoleBundle, mandatoryEffectivePermissionsForRole, roleMatrixSnapshot, setRolePermission, previewRoleSync, syncRoleToExistingUsers };
+export default { effectiveRoleBundle, mandatoryEffectivePermissionsForRole, roleMatrixSnapshot, setRolePermission, previewRoleSync, syncRoleToExistingUsers, applyRolePermissionToHolders, revokeOtherRoleGrants };

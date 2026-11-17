@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import { coordinatorTruckIds } from './fleet/coordinatorTrucks.js';
 import prisma from '../config/prisma.js';
 import { notify } from './notification.service.js';
 import { accessibleCompanyIds, activeCompanyIds } from '../utils/companyScope.js';
@@ -366,12 +367,15 @@ async function crossModuleActionItems(user, actingCompanyId = null) {
   const canDecideCompliance = permissions.includes('fleet.compliance.insurance.decide');
   const canLoad = permissions.includes('fleet.cargo.loading.all');
   const canOffload = permissions.includes('fleet.cargo.offloading.all');
+  // A Transport Coordinator's loading / offloading tasks are only for their own trucks.
+  const ownTrucks = (canLoad || canOffload) ? await coordinatorTruckIds(user).catch(() => []) : null;
+  const truckLimit = ownTrucks ? { vehicleId: { in: ownTrucks.length ? ownTrucks : ['__none__'] } } : {};
   const [sheqCases, workshopJobs, complianceCases, loadingTrips, offloadingTrips] = await Promise.all([
     canManageSheq ? prisma.serviceReport.findMany({ where: { companyId: { in: allowed }, status: { notIn: CLOSED_SHEQ }, OR: [{ assignedToId: user.id }, { assignedToId: null }] }, orderBy: { createdAt: 'asc' }, take: 40 }).catch(() => []) : [],
     canManageWorkshop ? prisma.workshopJob.findMany({ where: { companyId: { in: allowed }, status: { notIn: CLOSED_WORKSHOP }, OR: [{ assignedToId: user.id }, { assignedToId: null }] }, orderBy: { createdAt: 'asc' }, take: 40 }).catch(() => []) : [],
     canDecideCompliance ? prisma.serviceReport.findMany({ where: { companyId: { in: allowed }, workshopReviewStatus: 'PENDING_COMPLIANCE', status: { notIn: CLOSED_SHEQ } }, orderBy: { updatedAt: 'asc' }, take: 40 }).catch(() => []) : [],
-    canLoad ? fleetPermissionScopeWhere(user, 'fleet.cargo.loading.all', actingCompanyId, 'companyId', 'branchId').then((scope) => prisma.trip.findMany({ where: { AND: [scope, { tripKind: 'CARGO_MOVEMENT', deletedAt: null, status: 'ALLOCATED' }] }, orderBy: { allocationDate: 'asc' }, take: 40 })).catch(() => []) : [],
-    canOffload ? fleetPermissionScopeWhere(user, 'fleet.cargo.offloading.all', actingCompanyId, 'companyId', 'branchId').then((scope) => prisma.trip.findMany({ where: { AND: [scope, { tripKind: 'CARGO_MOVEMENT', deletedAt: null, status: { in: ['LOADED', 'IN_TRANSIT', 'ARRIVED', 'OFFLOADED'] } }] }, orderBy: { expectedOffloadingAt: 'asc' }, take: 40 })).catch(() => []) : [],
+    canLoad ? fleetPermissionScopeWhere(user, 'fleet.cargo.loading.all', actingCompanyId, 'companyId', 'branchId').then((scope) => prisma.trip.findMany({ where: { AND: [scope, truckLimit, { tripKind: 'CARGO_MOVEMENT', deletedAt: null, status: 'ALLOCATED' }] }, orderBy: { allocationDate: 'asc' }, take: 40 })).catch(() => []) : [],
+    canOffload ? fleetPermissionScopeWhere(user, 'fleet.cargo.offloading.all', actingCompanyId, 'companyId', 'branchId').then((scope) => prisma.trip.findMany({ where: { AND: [scope, truckLimit, { tripKind: 'CARGO_MOVEMENT', deletedAt: null, status: { in: ['LOADED', 'IN_TRANSIT', 'ARRIVED', 'OFFLOADED'] } }] }, orderBy: { expectedOffloadingAt: 'asc' }, take: 40 })).catch(() => []) : [],
   ]);
   for (const report of sheqCases) items.push({ id:`sheq-work:${report.id}`, module:'SHEQ', severity:report.severity === 'CRITICAL' ? 'CRITICAL' : 'ACTION_REQUIRED', title:`${report.reportNumber} · ${titleCase(report.status)}`, detail:report.description, link:`/sheq/cases/${report.id}`, at:report.updatedAt, dueAt:report.slaResolveBy, suggestedAction:{label:report.assignedToId ? 'Continue case review' : 'Acknowledge and assign',owner:'SHEQ'} });
   for (const job of workshopJobs) items.push({ id:`workshop-work:${job.id}`, module:'WORKSHOP', severity:job.safetyCritical ? 'CRITICAL' : 'ACTION_REQUIRED', title:`${job.jobNumber} · ${titleCase(job.status)}`, detail:job.diagnosis || job.description || 'Workshop job requires action', link:'/workshop/issues', at:job.updatedAt, suggestedAction:{label:job.assignedToId ? 'Update workshop job' : 'Assign workshop owner',owner:'Workshop'} });

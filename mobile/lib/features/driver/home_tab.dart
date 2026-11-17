@@ -27,6 +27,7 @@ import 'journey.dart';
 import 'journey_actions.dart';
 import 'post_trip_inspection_screen.dart';
 import 'trip_timeline_screen.dart';
+import '../ops/trip_plan_screen.dart';
 import '../../core/theme.dart';
 
 class DriverHomeTab extends ConsumerWidget {
@@ -716,6 +717,15 @@ class _TripCard extends ConsumerWidget {
                 ),
               ],
             ),
+            if (trip.str('id') != null) ...[
+              const SizedBox(height: 12),
+              // The trip as planned: route, days per stage, refuel stops, rest points and nights.
+              OutlinedButton.icon(
+                onPressed: () => openTripPlan(context, trip.str('id')!),
+                icon: const Icon(Iconsax.map_1, size: 18),
+                label: Text(tr('My trip plan: route, stops and days')),
+              ),
+            ],
           ],
         ),
       ),

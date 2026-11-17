@@ -1,4 +1,6 @@
 import prisma from '../../config/prisma.js';
+import { assertCoordinatorRoute } from '../../services/fleet/coordinatorTrucks.js';
+import { coordinatorTruckIds } from '../../services/fleet/coordinatorTrucks.js';
 import asyncHandler from '../../utils/asyncHandler.js';
 import ApiError from '../../utils/ApiError.js';
 import { canAccessFleetCompany, fleetScopeWhere } from '../../utils/fleetAccess.js';
@@ -81,6 +83,7 @@ export const updateRoute = asyncHandler(async (req, res) => {
   const existing = await prisma.route.findUnique({ where: { id: req.params.id } });
   if (!existing) throw ApiError.notFound('Route not found');
   await guard(req, existing.companyId);
+  assertCoordinatorRoute(req.user, existing);
   const allowed = ['name', 'origin', 'destination', 'distanceKm', 'expectedHours', 'overstayDays', 'warningDays', 'isCrossBorder', 'complianceOperation', 'fuelStandardKmPerL', 'mileageRate', 'allowanceRate', 'currency', 'isActive'];
   const data = {}; for (const key of allowed) if (key in req.body) data[key] = req.body[key];
   if ('restStops' in req.body) data.restStops = parseRouteRestStops(req.body.restStops);
@@ -109,6 +112,7 @@ export const setRouteOverstay = asyncHandler(async (req, res) => {
   const existing = await prisma.route.findUnique({ where: { id: req.params.id } });
   if (!existing) throw ApiError.notFound('Route not found');
   await guard(req, existing.companyId);
+  assertCoordinatorRoute(req.user, existing);
 
   const clampDays = (v) => {
     if (v === null || v === '' || v === undefined) return null;
@@ -213,8 +217,9 @@ export const reviewOverstayExplanation = asyncHandler(async (req, res) => {
 // V33 — active trips with their live overstay status, for TC/TM/OM oversight.
 export const listActiveOverstay = asyncHandler(async (req, res) => {
   const where = await fleetScopeWhere(req.user, req.actingCompanyId);
+  const ownTrucks = await coordinatorTruckIds(req.user); // a coordinator: only their trucks
   const trips = await prisma.trip.findMany({
-    where: { ...where, deletedAt: null, status: { in: OVERSTAY_ACTIVE_STATUSES } },
+    where: { ...where, ...(ownTrucks ? { vehicleId: { in: ownTrucks } } : {}), deletedAt: null, status: { in: OVERSTAY_ACTIVE_STATUSES } },
     orderBy: { actualDeparture: 'asc' }, take: 500,
   });
   const routeIds = [...new Set(trips.map((t) => t.routeId).filter(Boolean))];
@@ -260,8 +265,9 @@ export const listActiveOverstay = asyncHandler(async (req, res) => {
 // worst-offender rankings, computed across completed and active trips.
 export const overstayAnalytics = asyncHandler(async (req, res) => {
   const where = await fleetScopeWhere(req.user, req.actingCompanyId);
+  const ownTrucks = await coordinatorTruckIds(req.user); // a coordinator: only their trucks
   const trips = await prisma.trip.findMany({
-    where: { ...where, deletedAt: null, routeId: { not: null } },
+    where: { ...where, ...(ownTrucks ? { vehicleId: { in: ownTrucks } } : {}), deletedAt: null, routeId: { not: null } },
     orderBy: { createdAt: 'desc' }, take: 2000,
   });
   const routeIds = [...new Set(trips.map((t) => t.routeId).filter(Boolean))];

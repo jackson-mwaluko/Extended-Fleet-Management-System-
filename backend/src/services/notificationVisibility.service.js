@@ -26,9 +26,10 @@ export function notificationModule(notification = {}) {
 function functionalFocus(user) {
   const role = user?.role;
   if (['SUPER_ADMIN', 'GCEO', 'GCFO', 'GENERAL_MANAGER'].includes(role)) return null;
-  if (['TRANSPORT_MANAGER', 'OPERATIONS_MANAGER'].includes(role)) return new Set(['fleet', 'compliance', 'workshop', 'sheq']);
+  if (['TRANSPORT_MANAGER', 'OPERATIONS_MANAGER'].includes(role)) return new Set(['fleet', 'workshop']);
   if (role === 'TRANSPORT_COORDINATOR' || role === 'DRIVER') return new Set(['fleet']);
   if (['SHEQ_MANAGER', 'SHEQ_OFFICER'].includes(role)) return new Set(['sheq']);
+  if (['COMPLIANCE_MANAGER', 'COMPLIANCE_OFFICER'].includes(role)) return new Set(['compliance']);
   if (['ICT_ADMIN', 'ICT_TECHNICIAN'].includes(role)) return new Set(['ict']);
   const text = `${user?.jobTitle || ''} ${user?.department?.name || ''}`.toLowerCase();
   if (/workshop|maintenance|mechanic/.test(text)) return new Set(['workshop']);

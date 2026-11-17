@@ -69,7 +69,6 @@ const DriverWorkspace = lazyWithRetry(() => import('./pages/fleet/DriverWorkspac
 const DriverTripHistory = lazyWithRetry(() => import('./pages/fleet/DriverTripHistory.jsx'));
 const MyFleet = lazyWithRetry(() => import('./pages/fleet/MyFleet.jsx'));
 const MyFleetReports = lazyWithRetry(() => import('./pages/fleet/MyFleetReports.jsx'));
-const TcMyTrucks = lazyWithRetry(() => import('./pages/fleet/TcMyTrucks.jsx'));
 const TcHandovers = lazyWithRetry(() => import('./pages/fleet/TcHandovers.jsx'));
 const TcOverstay = lazyWithRetry(() => import('./pages/fleet/TcOverstay.jsx'));
 const FleetRoutes = lazyWithRetry(() => import('./pages/fleet/Routes.jsx'));
@@ -109,6 +108,7 @@ const FleetFinance = lazyWithRetry(() => import('./pages/fleet/Finance.jsx'));
 const Fines = lazyWithRetry(() => import('./pages/fleet/Fines.jsx'));
 const Compliance = lazyWithRetry(() => import('./pages/fleet/Compliance.jsx'));
 const ComplianceInsuranceReview = lazyWithRetry(() => import('./pages/fleet/ComplianceInsuranceReview.jsx'));
+const ComplianceReports = lazyWithRetry(() => import('./pages/compliance/ComplianceReports.jsx'));
 const TripCloseout = lazyWithRetry(() => import('./pages/fleet/TripCloseout.jsx'));
 const TripCloseoutDetail = lazyWithRetry(() => import('./pages/fleet/TripCloseoutDetail.jsx'));
 const VehicleLogbook = lazyWithRetry(() => import('./pages/fleet/VehicleLogbook.jsx'));
@@ -214,6 +214,13 @@ function LegacyIssueDetailRedirect() {
   return <Navigate to={isIct ? `/ict/issues/${id}` : `/issues/legacy-ict/${id}`} replace />;
 }
 
+// A coordinator's Desk already shows everything the Operations Control Centre does.
+function ControlCentreRoute() {
+  const { user } = useAuth();
+  if (user?.role === 'TRANSPORT_COORDINATOR') return <Navigate to="/fleet/my-fleet" replace />;
+  return <FleetControlCentre />;
+}
+
 // Transport Coordinators work from My Transport Desk instead of My Work.
 function MyDeskRoute() {
   const { user } = useAuth();
@@ -297,13 +304,14 @@ export default function App() {
 
         {/* Fleet & Transport — pages self-gate by fleet permission; API enforces */}
         <Route path="fleet" element={adminDashboard(<FleetDashboard />)} />
-        <Route path="fleet/control-centre" element={<FleetControlCentre />} />
+        <Route path="fleet/control-centre" element={<ControlCentreRoute />} />
         <Route path="fleet/operations-control-tower" element={<OperationsControlTower />} />
         <Route path="fleet/operations-control-tower/:section" element={<OperationsControlTower />} />
         <Route path="fleet/data-quality" element={<DataQualityCentre />} />
         <Route path="fleet/my-fleet" element={<MyFleet />} />
         <Route path="fleet/my-fleet/reports" element={<MyFleetReports />} />
-        <Route path="fleet/my-trucks" element={<TcMyTrucks />} />
+        {/* My Trucks became part of My Transport Desk. */}
+        <Route path="fleet/my-trucks" element={<Navigate to="/fleet/my-fleet" replace />} />
         <Route path="fleet/truck-history" element={<TruckHistory />} />
         <Route path="fleet/my-handovers" element={<TcHandovers />} />
         <Route path="fleet/my-overstay" element={<TcOverstay />} />
@@ -395,6 +403,7 @@ export default function App() {
         <Route path="compliance/actions" element={<Compliance view="actions" />} />
         <Route path="compliance/dispatch" element={<Compliance view="dispatch" />} />
         <Route path="compliance/insurance-review" element={<ComplianceInsuranceReview />} />
+        <Route path="compliance/reports" element={<ComplianceReports />} />
         <Route path="compliance/trucks" element={<Compliance view="trucks" />} />
         <Route path="compliance/trucks/:id" element={<Compliance view="truck" />} />
         <Route path="compliance/trailers" element={<Compliance view="trailers" />} />

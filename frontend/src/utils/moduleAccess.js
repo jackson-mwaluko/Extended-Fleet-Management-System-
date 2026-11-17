@@ -1,3 +1,4 @@
+import { useAuth } from '../context/AuthContext.jsx';
 export const RETIRED_MODULES = new Set(['treasury', 'hr']);
 
 export const MODULE_KEYS = ['fleet', 'compliance', 'workshop', 'sheq', 'ict', 'governance', 'finance', 'fx'];
@@ -77,12 +78,13 @@ export function isModuleEnabled(moduleVisibility, moduleKey) {
 export function roleFocusModules(user) {
   const role = user?.role;
   if (!user || ['SUPER_ADMIN', 'GCEO', 'GCFO', 'GENERAL_MANAGER'].includes(role)) return null;
-  if (['TRANSPORT_MANAGER', 'OPERATIONS_MANAGER'].includes(role)) return new Set(['fleet', 'compliance', 'workshop', 'sheq']);
+  // Fleet, plus the Workshop issue queue for their trucks' repairs. Not SHEQ, not Compliance.
+  if (['TRANSPORT_MANAGER', 'OPERATIONS_MANAGER'].includes(role)) return new Set(['fleet', 'workshop']);
   if (['TRANSPORT_COORDINATOR', 'DRIVER'].includes(role)) return new Set(['fleet']);
   if (['SHEQ_MANAGER', 'SHEQ_OFFICER'].includes(role)) return new Set(['sheq']);
   if (role === 'WORKSHOP_MANAGER') return new Set(['workshop']);
-  // Compliance works the registers, plus Fleet's truck/trailer/driver pages for context.
-  if (['COMPLIANCE_MANAGER', 'COMPLIANCE_OFFICER'].includes(role)) return new Set(['compliance', 'fleet']);
+  // Compliance works only its own module: it has its own truck, trailer and driver pages.
+  if (['COMPLIANCE_MANAGER', 'COMPLIANCE_OFFICER'].includes(role)) return new Set(['compliance']);
   if (['ICT_ADMIN', 'ICT_TECHNICIAN'].includes(role)) return new Set(['ict', 'governance']);
 
   const text = `${user?.jobTitle || ''} ${user?.department?.name || ''} ${user?.department?.code || ''}`.toLowerCase();
@@ -122,4 +124,13 @@ export function pathBlockedByModulePolicy({ path, user, moduleVisibility }) {
   // outside their normal fleet focus — keep the route guard in sync with that.
   if (user?.role === 'TRANSPORT_COORDINATOR' && path === '/workshop/issues') return false;
   return !isModuleInRoleFocus(user, moduleKey);
+}
+
+/**
+ * Whether the signed-in person may open a page, by the same rule the layout
+ * uses to block it — so a link never leads somewhere they cannot go.
+ */
+export function useCanOpenPath() {
+  const { user, moduleVisibility } = useAuth();
+  return (path) => !pathBlockedByModulePolicy({ path, user, moduleVisibility });
 }

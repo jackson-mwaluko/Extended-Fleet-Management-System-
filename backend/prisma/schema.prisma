@@ -6225,6 +6225,13 @@ model Trip {
   overstayReviewNote     String?
   overstayReviewedAt     DateTime?
   overstayReviewedById   String?
+  // Trip plan (V35): this trip's own allowance, overriding its route's
+  // overstay/warning days. Null = use the route's.
+  planOverstayDays       Int?
+  planWarningDays        Int?
+  planNotes              String?
+  planUpdatedAt          DateTime?
+  planUpdatedById        String?
   safetyCleared          Boolean      @default(false)
   createdById            String?
   updatedById            String?
@@ -6927,6 +6934,7 @@ enum ExpenseCategory {
   COMMUNICATION
   ROAD_PERMIT
   CUSTOMS
+  FACILITATION
   OTHER
 }
 
@@ -10247,4 +10255,73 @@ model VehicleTwinModel {
   updatedAt   DateTime @updatedAt
 
   @@index([companyId, modelKey])
+}
+
+// ── Trip plan (V35) ──────────────────────────────────────────────────────────
+// Each trip's own plan, filled from its route when first opened and changed
+// as the trip goes: days allowed per stage, rest points and overnights, and
+// the charges expected on the way (weighbridges, tolls, facilitation…).
+// Refuel stops are TripFuelPoint; distance is Trip.standardDistanceKm.
+
+// Days this trip may spend in a stage; overrides the route's RouteStageTarget.
+model TripStageTarget {
+  id          String        @id @default(cuid())
+  companyId   String
+  tripId      String
+  stage       TripStageKind
+  targetDays  Decimal       @db.Decimal(6, 2)
+  warnDays    Decimal?      @db.Decimal(6, 2)
+  notes       String?
+  updatedById String?
+  createdAt   DateTime      @default(now())
+  updatedAt   DateTime      @updatedAt
+
+  @@unique([tripId, stage])
+  @@index([companyId, tripId])
+}
+
+enum TripStopKind {
+  REST
+  OVERNIGHT
+  WEIGHBRIDGE
+  BORDER
+  CHECKPOINT
+  OTHER
+}
+
+// A planned stop on the way: rest point, overnight, weighbridge, checkpoint…
+model TripStop {
+  id           String       @id @default(cuid())
+  companyId    String
+  tripId       String
+  sequence     Int
+  kind         TripStopKind @default(REST)
+  locationName String
+  region       String?
+  country      String?
+  nights       Int          @default(0)
+  notes        String?
+  createdById  String?
+  createdAt    DateTime     @default(now())
+  updatedAt    DateTime     @updatedAt
+
+  @@index([companyId, tripId])
+  @@index([tripId, sequence])
+}
+
+// A charge expected on the trip (budget only): compared with TripExpense.
+model TripPlannedCharge {
+  id            String          @id @default(cuid())
+  companyId     String
+  tripId        String
+  category      ExpenseCategory
+  description   String?
+  location      String?
+  plannedAmount Decimal         @db.Decimal(14, 2)
+  currency      String          @default("TZS")
+  createdById   String?
+  createdAt     DateTime        @default(now())
+  updatedAt     DateTime        @updatedAt
+
+  @@index([companyId, tripId])
 }

@@ -11,6 +11,7 @@ import { api } from '../../api/client.js';
 import { useToast } from '../../context/ToastContext.jsx';
 import { pretty } from './_shared.js';
 import { pageSx } from './_ui.jsx';
+import { alpha } from '@mui/material/styles';
 import { SettingsSection, settingsPageSx, settingsTableSx, settingsPanelGrey } from '../settings/_ui.jsx';
 
 // The roles you actually asked about, shown by default; every other role that
@@ -79,7 +80,9 @@ export default function RolePermissionMatrix({ embedded = false } = {}) {
       [role]: wasChecked ? (m[role] || []).filter((k) => k !== key) : [...(m[role] || []), key],
     }));
     try {
-      await api.put('/fleet/permissions/role-matrix', { role, permission: key, enabled: !wasChecked });
+      const { data } = await api.put('/fleet/permissions/role-matrix', { role, permission: key, enabled: !wasChecked });
+      const n = data?.data?.usersUpdated ?? 0;
+      toast.success(`${wasChecked ? 'Removed from' : 'Given to'} ${pretty(role)}${n ? ` — applied to ${n} ${n === 1 ? 'person' : 'people'} now` : ''}`);
     } catch (e) {
       // Revert on failure.
       setMatrix((m) => ({
@@ -127,7 +130,8 @@ export default function RolePermissionMatrix({ embedded = false } = {}) {
     setSyncing(role);
     try {
       const { data } = await api.post(`/fleet/permissions/role-matrix/${role}/sync`);
-      toast.success(`Updated ${data?.data?.usersUpdated ?? 0} ${pretty(role)} user(s)`);
+      const stale = data?.data?.staleRevoked || 0;
+      toast.success(`Updated ${data?.data?.usersUpdated ?? 0} ${pretty(role)} user(s)${stale ? ` and removed ${stale} permission(s) left over from their old roles` : ''}`);
     } catch (e) {
       toast.error(e.response?.data?.message || 'Could not sync this role');
     } finally {
@@ -176,13 +180,23 @@ export default function RolePermissionMatrix({ embedded = false } = {}) {
               {['all', 'View & export', 'Operate & manage', 'Approval'].map((value) => <MenuItem key={value} value={value}>{value === 'all' ? 'All access types' : value}</MenuItem>)}
             </TextField>
           </Stack>
-          <Alert severity="info">Executive defaults are for oversight. Approval and operational permissions must be granted separately. Company access still limits which records each person can see. Changes to role-owned access apply on refresh; use Sync to reconcile existing individual Fleet grants.</Alert>
+          <Alert severity="info">Executive defaults are for oversight. Approval and operational permissions must be granted separately. Company access still limits which records each person can see. A tick or untick applies at once to everyone who holds that role (they see it after a page refresh). Sync is only needed to re-apply a whole role.</Alert>
         </Stack>
         {loading ? (
           <Alert severity="info" sx={{ borderRadius: 2.5 }}>Loading…</Alert>
         ) : (
           <TableContainer sx={{ maxHeight: 640, borderRadius: 2, border: 1, borderColor: 'divider', bgcolor: (t) => settingsPanelGrey(t) }}>
-            <Table stickyHeader size="small" sx={settingsTableSx}>
+            <Table stickyHeader size="small" sx={{
+              ...settingsTableSx,
+              // Solid header and first column, so nothing shows through them when scrolling sideways.
+              '& .MuiTableHead-root .MuiTableCell-root': {
+                ...settingsTableSx['& .MuiTableHead-root .MuiTableCell-root'],
+                bgcolor: 'background.paper',
+                backgroundImage: (t) => `linear-gradient(${alpha(t.palette.info.main, t.palette.mode === 'light' ? 0.15 : 0.24)}, ${alpha(t.palette.info.main, t.palette.mode === 'light' ? 0.15 : 0.24)})`,
+              },
+              '& .MuiTableHead-root .MuiTableCell-root:first-of-type': { left: 0, zIndex: 4, textAlign: 'left' },
+              '& .MuiTableBody-root .MuiTableCell-root:first-of-type': { bgcolor: 'background.paper', backgroundImage: (t) => `linear-gradient(${settingsPanelGrey(t)}, ${settingsPanelGrey(t)})` },
+            }}>
               <TableHead>
                 <TableRow>
                   <TableCell sx={{ position: 'sticky', left: 0, zIndex: 3, minWidth: 260, bgcolor: (t) => settingsPanelGrey(t) }}>
@@ -258,7 +272,7 @@ export default function RolePermissionMatrix({ embedded = false } = {}) {
             Remove <b>{confirmRevoke?.description}</b> from <b>{pretty(confirmRevoke?.role || '')}</b>?
           </Typography>
           <Typography variant="body2" color="text.secondary" sx={{ mt: 1 }}>
-            Role-owned access changes on refresh. Existing individual Fleet grants can still provide this permission until you Sync the role.
+            Everyone who holds this role loses it straight away (after their next page refresh). Extra access given to one person on the Fleet Access screen is kept.
           </Typography>
         </DialogContent>
         <DialogActions>

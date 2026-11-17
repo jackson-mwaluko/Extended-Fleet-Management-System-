@@ -216,8 +216,13 @@ export async function allocateCargoTrip(payload, actor, { canOverrideRate = fals
 
   const loadingPoint = loadingLoc ? [loadingLoc.name, loadingLoc.country].filter(Boolean).join(', ') : payload.loadingPointSnapshot || null;
   const offloadingPoint = destLoc ? [destLoc.name, destLoc.country].filter(Boolean).join(', ') : payload.offloadingPointSnapshot || null;
-  // The route between the two places gives the shipment its distance, stops, overstay and leg targets.
-  const route = await routeBetween(companyId, {
+  // The route gives the shipment its distance, stops, overstay and leg targets: the one picked
+  // on the form, else the route between the two places.
+  const picked = payload.routeId
+    ? await prisma.route.findFirst({ where: { id: payload.routeId, companyId, isActive: true } })
+    : null;
+  if (payload.routeId && !picked) throw ApiError.badRequest('That route is not available for this company');
+  const route = picked || await routeBetween(companyId, {
     loadingLocationId: payload.loadingLocationId, destinationLocationId: payload.destinationLocationId,
     loadingPoint: loadingLoc?.name || loadingPoint, offloadingPoint: destLoc?.name || offloadingPoint,
   });
@@ -238,6 +243,8 @@ export async function allocateCargoTrip(payload, actor, { canOverrideRate = fals
         tripKind: CARGO_KIND,
         status: 'ALLOCATED',
         routeId: route?.id || null,
+        // This trip's distance starts as its route's (the Trip Plan can change it).
+        standardDistanceKm: route?.distanceKm ?? null,
         clientId: payload.clientId,
         cargoTypeId: payload.cargoTypeId,
         loadingLocationId: payload.loadingLocationId,

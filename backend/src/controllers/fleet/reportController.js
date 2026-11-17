@@ -555,10 +555,12 @@ function streamPdf(res, { title, columns = [], rows = [], summary, reportPeriod,
   doc.end();
 }
 
-export const exportReport = asyncHandler(async (req, res) => {
-  const ctx = await context(req);
-  ctx.preparedBy = [req.user?.firstName, req.user?.lastName].filter(Boolean).join(' ') || req.user?.username || 'System user';
-  const data = await reportData(req, ctx.companyId);
+/**
+ * Sends a report as Excel, Word or PDF with the company letterhead, logo and
+ * brand colour. Shared by the Fleet and the Compliance reports, so they look
+ * the same. `data` = { title, reportPeriod, summary, columns, rows, sections }.
+ */
+export async function sendBrandedReport(req, res, data, ctx) {
   const format = String(req.query.format || 'xlsx').toLowerCase();
   const filename = data.title.toLowerCase().replace(/[^a-z0-9]+/g, '-');
   if (format === 'xlsx' || format === 'excel') {
@@ -582,4 +584,17 @@ export const exportReport = asyncHandler(async (req, res) => {
   }
   if (format === 'pdf') return streamPdf(res, data, ctx);
   throw ApiError.badRequest('format must be xlsx, docx or pdf');
+}
+
+/** The letterhead context (company, brand, logo) for a report request. */
+export async function reportContext(req) {
+  const ctx = await context(req);
+  ctx.preparedBy = [req.user?.firstName, req.user?.lastName].filter(Boolean).join(' ') || req.user?.username || 'System user';
+  return ctx;
+}
+
+export const exportReport = asyncHandler(async (req, res) => {
+  const ctx = await reportContext(req);
+  const data = await reportData(req, ctx.companyId);
+  return sendBrandedReport(req, res, data, ctx);
 });

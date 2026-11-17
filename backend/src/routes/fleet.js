@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { authenticate } from '../middleware/auth.js';
 import { requireFleetPermission as P, requireAnyFleetPermission as ANY } from '../middleware/fleetPermission.js';
+import { notForCoordinators } from '../services/fleet/coordinatorTrucks.js';
 import { requireSubscribedModule, fleetApiModule } from '../middleware/moduleSubscription.js';
 
 import * as access from '../controllers/fleet/accessController.js';
@@ -12,6 +13,7 @@ import * as journeyBoard from '../controllers/fleet/journeyBoardController.js';
 import * as finance from '../controllers/fleet/financeController.js';
 import * as fuel from '../controllers/fleet/fuelController.js';
 import * as compliance from '../controllers/fleet/complianceController.js';
+import * as tripPlan from '../controllers/fleet/tripPlanController.js';
 import * as workshop from '../controllers/fleet/workshopController.js';
 import * as analytics from '../controllers/fleet/analyticsController.js';
 import * as geofence from '../controllers/fleet/geofenceController.js';
@@ -230,6 +232,10 @@ router.post('/trips/:id/overstay-review', ANY('fleet.trip.manage', 'fleet.route.
 // Trips
 router.get('/trips', P('fleet.trip.view'), trip.listTrips);
 router.get('/trips/route-overview', P('fleet.trip.view'), trip.routeOverview);
+// The Trip Plan: days per stage, stops and nights, refuel stops, planned charges; and the full trip report.
+router.get('/trips/:id/plan', P('fleet.trip.view'), tripPlan.getTripPlan);
+router.put('/trips/:id/plan', ANY('fleet.trip.update', 'fleet.tc.trip.update'), tripPlan.updateTripPlan);
+router.get('/trips/:id/report', P('fleet.trip.view'), tripPlan.tripReport);
 router.get('/trips/assignment-options', ANY('fleet.trip.create', 'fleet.trip.assign'), trip.tripAssignmentOptions);
 router.get('/trips/:id', P('fleet.trip.view'), trip.getTrip);
 router.post('/trips', P('fleet.trip.create'), trip.createTrip);
@@ -244,8 +250,8 @@ router.get('/trips/:id/fuel-points', ANY('fleet.trip.view', 'fleet.driver.trip.u
 router.put('/trips/:id/fuel-points', ANY('fleet.fuel.allocate', 'fleet.trip.update'), myFleet.saveTripFuelPoints);
 
 // Cargo movement (Loading & Offloading)
-router.get('/cargo/driver-records', ANY('fleet.cargo.loading.all', 'fleet.cargo.offloading.all'), listDriverCargoRecords);
-router.get('/cargo/shipments', ANY('fleet.cargo.view', 'fleet.cargo.loading.all', 'fleet.cargo.offloading.all'), validateZod(cargoSchemas.cargoListQuerySchema), cargo.listShipments);
+router.get('/cargo/driver-records', notForCoordinators(), ANY('fleet.cargo.loading.all', 'fleet.cargo.offloading.all'), listDriverCargoRecords);
+router.get('/cargo/shipments', ANY('fleet.cargo.view', 'fleet.cargo.loading.all', 'fleet.cargo.offloading.all', 'fleet.myfleet.view'), validateZod(cargoSchemas.cargoListQuerySchema), cargo.listShipments);
 router.get('/cargo/shipments/assignment-options', ANY('fleet.cargo.view', 'fleet.cargo.allocate'), cargo.assignmentOptions);
 router.get('/cargo/shipment-points', ANY('fleet.cargo.view', 'fleet.cargo.loading.all', 'fleet.cargo.offloading.all'), cargo.listShipmentPoints);
 router.get('/cargo/shipments/:id', ANY('fleet.cargo.view', 'fleet.cargo.loading.all', 'fleet.cargo.offloading.all'), cargo.getShipment);
@@ -269,7 +275,7 @@ router.post('/cargo/clients/import', ANY('fleet.cargo.settings', 'fleet.cargo.ma
 router.get('/cargo/clients/:id/usage', P('fleet.cargo.settings'), cargoMaster.getClientUsage);
 router.delete('/cargo/clients/:id', P('fleet.cargo.settings'), cargoMaster.deleteClient);
 router.get('/cargo/cargo-types', ANY('fleet.cargo.view', 'fleet.cargo.allocate', 'fleet.cargo.master', 'fleet.cargo.loading.all', 'fleet.cargo.offloading.all'), cargoMaster.listCargoTypes);
-router.post('/cargo/cargo-types', ANY('fleet.cargo.allocate', 'fleet.cargo.master'), validateZod(cargoSchemas.cargoTypeSchema), cargoMaster.createCargoType);
+router.post('/cargo/cargo-types', notForCoordinators('Cargo types are set by your Transport Manager'), ANY('fleet.cargo.allocate', 'fleet.cargo.master'), validateZod(cargoSchemas.cargoTypeSchema), cargoMaster.createCargoType);
 router.patch('/cargo/cargo-types/:id', ANY('fleet.cargo.settings', 'fleet.cargo.master'), validateZod(cargoSchemas.patchCargoTypeSchema), cargoMaster.updateCargoType);
 router.get('/cargo/cargo-types/:id/usage', P('fleet.cargo.settings'), cargoMaster.getCargoTypeUsage);
 router.delete('/cargo/cargo-types/:id', P('fleet.cargo.settings'), cargoMaster.deleteCargoType);
@@ -395,6 +401,7 @@ router.get('/compliance/awareness', ANY('fleet.compliance.awareness.view', 'flee
 router.post('/compliance/trip-gate/preview', ANY('fleet.trip.view', 'fleet.trip.create', 'fleet.trip.assign', 'fleet.compliance.awareness.view', 'fleet.compliance.view'), compliance.tripGatePreview);
 router.get('/compliance/gate-events', P('fleet.compliance.view'), compliance.gateEvents);
 router.get('/compliance/dashboard', P('fleet.compliance.view'), compliance.dashboard);
+router.get('/compliance/new-assets', P('fleet.compliance.view'), compliance.newAssets);
 router.get('/compliance/combinations', P('fleet.compliance.view'), compliance.combinations);
 router.get('/compliance/renewal-desk', P('fleet.compliance.view'), compliance.renewalDesk);
 router.get('/compliance/settings', P('fleet.compliance.view'), compliance.getComplianceSettings);
@@ -421,6 +428,7 @@ router.post('/compliance/documents/:id/archive', P('fleet.compliance.manage'), c
 router.get('/compliance/export.xlsx', ANY('fleet.compliance.view', 'fleet.report.export'), compliance.exportExcel);
 router.get('/compliance/export.docx', ANY('fleet.compliance.view', 'fleet.report.export'), compliance.exportWord);
 router.get('/compliance/export.pdf', ANY('fleet.compliance.view', 'fleet.report.export'), compliance.exportPdf);
+router.get('/compliance/reports/export', ANY('fleet.compliance.view', 'fleet.report.export'), compliance.exportComplianceReport);
 router.get('/compliance/unregistered', P('fleet.compliance.view'), compliance.listUnregistered);
 router.post('/compliance/unregistered/:id/resolve', P('fleet.compliance.manage'), compliance.resolveUnregistered);
 

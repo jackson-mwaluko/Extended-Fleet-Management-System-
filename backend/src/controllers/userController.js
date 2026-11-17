@@ -14,6 +14,7 @@ import { buildUserImportTemplate, parseUserImportFile } from '../services/userIm
 import { deliverImportResult } from '../services/importProgress.service.js';
 import { loadBrand } from '../utils/companyBrand.js';
 import { invalidateUserPermissions } from '../services/access/permissions.service.js';
+import { revokeOtherRoleGrants } from '../services/fleet/roleBundle.service.js';
 import { invalidateAuthUser } from '../middleware/auth.js';
 
 const ROLES = ALL_ROLES;
@@ -635,6 +636,13 @@ export const updateUser = asyncHandler(async (req, res) => {
   // not when the caches happen to expire.
   invalidateUserPermissions(user.id);
   invalidateAuthUser(user.id);
+
+  // A new role replaces the old one: what the old role gave is taken away
+  // (access given to this person individually stays).
+  if (data.role !== undefined && data.role !== target.role) {
+    await revokeOtherRoleGrants(user.id, effectiveRole);
+    invalidateUserPermissions(user.id);
+  }
 
   const driverPool = req.body.driverPool;
   const becameDriver = req.body.role === 'DRIVER' && target.role !== 'DRIVER';

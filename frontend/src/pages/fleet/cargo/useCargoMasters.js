@@ -13,10 +13,11 @@ export function useCargoMasters({ enabled = true } = {}) {
     setLoading(true);
     try {
       const [c, t, l, r] = await Promise.all([
-        api.get('/fleet/cargo/clients').catch(() => api.get('/fleet/clients').catch(() => ({ data: { data: [] } }))),
-        api.get('/fleet/cargo/cargo-types').catch(() => ({ data: { data: [] } })),
-        api.get('/fleet/cargo/locations').catch(() => ({ data: { data: [] } })),
-        api.get('/fleet/cargo/rates').catch(() => ({ data: { data: [] } })),
+        // Quiet: not everyone may read every list (a coordinator has no cargo master access).
+        api.get('/fleet/cargo/clients', { _silent: true }).catch(() => api.get('/fleet/clients', { _silent: true }).catch(() => ({ data: { data: [] } }))),
+        api.get('/fleet/cargo/cargo-types', { _silent: true }).catch(() => ({ data: { data: [] } })),
+        api.get('/fleet/cargo/locations', { _silent: true }).catch(() => ({ data: { data: [] } })),
+        api.get('/fleet/cargo/rates', { _silent: true }).catch(() => ({ data: { data: [] } })),
       ]);
       setClients(c.data.data || []);
       setCargoTypes(t.data.data || []);

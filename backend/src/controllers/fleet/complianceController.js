@@ -6,6 +6,9 @@ import { logActivity } from '../../utils/activity.js';
 import { notify } from '../../services/notification.service.js';
 import { fleetScopeWhere, canAccessFleetCompany } from '../../utils/fleetAccess.js';
 import { resolveFleetCompanyId } from '../../utils/fleetCompany.js';
+import { newAssetsAwaitingCompliance } from '../../services/fleet/complianceIntake.service.js';
+import { buildComplianceReport, COMPLIANCE_REPORTS } from '../../services/fleet/complianceReports.service.js';
+import { reportContext, sendBrandedReport } from './reportController.js';
 import { cached, TTL, DASHBOARD_CACHE } from '../../utils/ttlCache.js';
 import { buildListWorkbook, sendWorkbook } from '../../utils/exporter.js';
 import { buildWordReport } from '../../utils/wordReport.js';
@@ -1380,9 +1383,9 @@ function exportRows(rows, requirements) {
   });
 }
 
-async function complianceExportData(req) {
+async function complianceExportData(req, ownerTypeOverride = null) {
   const companyId = await resolveFleetCompanyId(req);
-  const ownerType = String(req.query.ownerType || 'VEHICLE').toUpperCase();
+  const ownerType = String(ownerTypeOverride || req.query.ownerType || 'VEHICLE').toUpperCase();
   if (!['VEHICLE', 'TRAILER', 'DRIVER'].includes(ownerType)) throw ApiError.badRequest('ownerType must be VEHICLE, TRAILER or DRIVER');
   const requirements = (await ensureDefaultRequirements(companyId, req.user.id)).filter((r) => r.ownerType === ownerType && r.isActive);
   let assets = ownerType === 'DRIVER'
@@ -1499,4 +1502,31 @@ export const exportPdf = asyncHandler(async (req, res) => {
   }
   stampPdfFooters(doc, context, { reportTitle: data.title, margin: 30 });
   doc.end();
+});
+
+// New trucks, trailers and drivers (last 30 days) that have no compliance documents yet.
+export const newAssets = asyncHandler(async (req, res) => {
+  const companyId = await resolveFleetCompanyId(req, { required: false });
+  const days = Math.min(90, Math.max(1, Number(req.query.days) || 30));
+  res.json({ success: true, data: await newAssetsAwaitingCompliance(companyId, days) });
+});
+
+// GET /fleet/compliance/reports/export?report=complete|noncompliant|expiry|new&format=pdf|docx|xlsx&days=30
+// The Compliance reports, branded like the Fleet reports (letterhead, logo, brand colour).
+export const exportComplianceReport = asyncHandler(async (req, res) => {
+  const report = String(req.query.report || '').toLowerCase();
+  if (!COMPLIANCE_REPORTS.includes(report)) throw ApiError.badRequest(`report must be one of ${COMPLIANCE_REPORTS.join(', ')}`);
+  const days = Math.min(365, Math.max(1, Number(req.query.days) || 30));
+  const ctx = await reportContext(req);
+  const registers = {};
+  if (report !== 'new') {
+    for (const owner of ['VEHICLE', 'TRAILER', 'DRIVER']) {
+      // eslint-disable-next-line no-await-in-loop
+      registers[owner] = (await complianceExportData(req, owner)).assets;
+    }
+  }
+  const fresh = report === 'new' ? await newAssetsAwaitingCompliance(ctx.companyId) : null;
+  const data = buildComplianceReport(report, registers, { days, fresh });
+  await logActivity({ userId: req.user.id, action: 'EXPORT', entity: 'ComplianceReport', entityId: report, metadata: { report, format: req.query.format, days }, ipAddress: req.ip }).catch(() => {});
+  return sendBrandedReport(req, res, data, ctx);
 });

@@ -24,6 +24,7 @@ import FleetBulkImport from '../../components/fleet/FleetBulkImport.jsx';
 import { SearchableTruckSelect } from '../../components/fleet/SearchableTruckSelect.jsx';
 import { useToast } from '../../context/ToastContext.jsx';
 import { useFleetPermissions } from '../../utils/fleetPermissions.js';
+import { useAuth } from '../../context/AuthContext.jsx';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useI18n } from '../../context/I18nContext.jsx';
 import { pretty, TRIP_STATUSES } from './_shared.js';
@@ -37,6 +38,7 @@ import CargoMasterSelect from './cargo/CargoMasterSelect.jsx';
 import { requireCompanyId } from './cargo/_shared.js';
 import ReasonDialog from '../../components/common/ReasonDialog.jsx';
 import NewTripDrawer from '../../components/fleet/NewTripDrawer.jsx';
+import TripPlanDialog from '../../components/fleet/TripPlanDialog.jsx';
 import { nextStep, shipmentAsTrip } from '../../components/fleet/tripSteps.js';
 import { tripsCsv } from '../../components/fleet/tripExport.js';
 import CargoShipmentDetail from './cargo/CargoShipmentDetail.jsx';
@@ -71,6 +73,8 @@ export default function Trips() {
   const { toast } = useToast();
   const [searchParams, setSearchParams] = useSearchParams();
   const { can } = useFleetPermissions();
+  const { user } = useAuth();
+  const [planTripId, setPlanTripId] = useState(null);
   const { tStatus } = useI18n();
   const [overview, setOverview] = useState(null);
   const overviewRequest = useRef(0);
@@ -112,7 +116,8 @@ export default function Trips() {
     canOffload: can('fleet.cargo.offloading.all'),
     canTransit: can('fleet.cargo.transit'),
   };
-  const canCargoList = can('fleet.cargo.view') || perms.canLoad || perms.canOffload;
+  // A coordinator follows the cargo shipments of their own trucks (the server limits it to those).
+  const canCargoList = can('fleet.cargo.view') || perms.canLoad || perms.canOffload || user?.role === 'TRANSPORT_COORDINATOR';
   const canCargoNew = can('fleet.cargo.allocate');
   const [trips, setTrips] = useState([]);
   const [tripsLoading, setTripsLoading] = useState(true);
@@ -540,6 +545,7 @@ export default function Trips() {
       </Dialog>
 
       {/* Trip detail */}
+      <TripPlanDialog tripId={planTripId} open={!!planTripId} onClose={() => setPlanTripId(null)} canEdit={can('fleet.trip.update') || can('fleet.tc.trip.update')} />
       <Dialog open={!!detail} onClose={() => setDetail(null)} maxWidth="md" fullWidth PaperProps={{ sx: { borderRadius: 4, backgroundImage: 'none' } }}>
         {detail && (<>
           <Box sx={{ px: 3, py: 2.4, position: 'relative', overflow: 'hidden', background: heroGradient, color: '#fff' }}>
@@ -614,7 +620,7 @@ export default function Trips() {
               </Card>
             )}
           </DialogContent>
-          <DialogActions sx={{ px: 3, py: 1.5 }}><Button startIcon={<HistoryIcon />} href={`/fleet/trips/${detail.id}/updates`} onClick={(e) => { e.preventDefault(); window.location.assign(`/fleet/trips/${detail.id}/updates`); }} sx={btnSx}>Daily updates</Button><Button onClick={() => setDetail(null)} sx={btnSx}>Close</Button></DialogActions>
+          <DialogActions sx={{ px: 3, py: 1.5 }}><Button variant="contained" disableElevation startIcon={<RouteIcon />} onClick={() => setPlanTripId(detail.id)} sx={{ ...btnSx, mr: 'auto' }}>Trip plan &amp; report</Button><Button startIcon={<HistoryIcon />} href={`/fleet/trips/${detail.id}/updates`} onClick={(e) => { e.preventDefault(); window.location.assign(`/fleet/trips/${detail.id}/updates`); }} sx={btnSx}>Daily updates</Button><Button onClick={() => setDetail(null)} sx={btnSx}>Close</Button></DialogActions>
         </>)}
       </Dialog>
 

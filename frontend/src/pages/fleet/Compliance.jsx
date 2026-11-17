@@ -64,6 +64,7 @@ import TruckComplianceBoard from '../../components/compliance/TruckComplianceBoa
 import TruckCompliancePage from '../../components/compliance/TruckCompliancePage.jsx';
 import DriverCompliancePage from '../../components/compliance/DriverCompliancePage.jsx';
 import FullComplianceBoard from '../../components/compliance/FullComplianceBoard.jsx';
+import NewAssetsCard, { NewAssetsStripe } from '../../components/compliance/NewAssetsCard.jsx';
 
 // Which trip types a compliance document is checked for. Local / Transit /
 // Both cover almost every case; the rest stay so existing settings still show.
@@ -1423,7 +1424,8 @@ export default function Compliance({ view = 'dashboard' }) {
         canManage={canManage}
         onBack={()=>nav('/compliance/drivers')}
         onOpenPage={(type,id)=>nav(type==='TRAILER'?`/compliance/trailers/${id}`:`/compliance/trucks/${id}`)}
-        onOpenProfile={(id)=>nav(`/fleet/drivers/${id}`)}
+        // Compliance staff do not use Fleet, so no link out to the Fleet driver profile.
+        onOpenProfile={['COMPLIANCE_MANAGER','COMPLIANCE_OFFICER'].includes(user?.role)?undefined:(id)=>nav(`/fleet/drivers/${id}`)}
         onManage={(ownerType,id)=>openDetail({ownerType,id})}
         onRenew={(ownerType,id,doc)=>beginDocument({ownerType,ownerId:id,old:doc})}
         onAdd={(ownerType,id,code)=>beginDocument({ownerType,ownerId:id,...(code?{kind:code}:{})})}
@@ -1444,6 +1446,7 @@ export default function Compliance({ view = 'dashboard' }) {
       />
     )}
 
+    {activeView==='dashboard'&&<NewAssetsStripe version={dashboard} onOpen={nav} sx={{mb:2}}/>}
     {activeView==='dashboard'&&<ComplianceBoard dashboard={dashboard} gateEvents={gateEvents} loading={loading} onRefresh={load} onOpen={(row)=>openDetail({ownerType:row.ownerType,id:row.assetId})} onNavigate={nav}/>}
 
     {activeView==='overview'&&(
@@ -1480,6 +1483,9 @@ export default function Compliance({ view = 'dashboard' }) {
           <Alert severity="info" sx={{ mb: 1.5 }} action={<Button color="inherit" size="small" onClick={() => nav('/companies')}>Open Companies</Button>}>
             No company is registered yet. Add a company under Administration → Companies before using Fleet. This message stays inside the system — it is not a login error.
           </Alert>
+        )}
+        {['trucks','trailers','drivers'].includes(activeView)&&(
+          <NewAssetsCard only={registerOwner} version={dashboard} onOpen={nav} expanded={new URLSearchParams(window.location.search).get('new')==='1'} onAdd={canManage?(ownerType,id)=>beginDocument({ownerType,ownerId:id}):null} sx={{mb:2}}/>
         )}
         {activeView==='trucks'&&(
           <TruckComplianceBoard

@@ -17,6 +17,7 @@ import 'compliance_data.dart';
 import 'compliance_registers.dart';
 import 'dispatch_check_screen.dart';
 import 'insurance_review_screen.dart';
+import 'new_assets.dart';
 
 /// Opens the full compliance dashboard from another role's screen.
 Future<void> openComplianceHome(BuildContext context) =>
@@ -41,7 +42,10 @@ class ComplianceHomeTab extends ConsumerWidget {
       value: ref.watch(complianceDashboardProvider),
       resource: complianceDashboardResource,
       provider: complianceDashboardProvider,
-      onRefresh: () => ref.refresh(complianceDashboardProvider.future).then((_) {}),
+      onRefresh: () {
+        ref.invalidate(newAssetsProvider);
+        return ref.refresh(complianceDashboardProvider.future).then((_) {});
+      },
       builder: (data) {
         final s = data.obj('summary') ?? const {};
         final policy = data.obj('policy') ?? const {};
@@ -79,6 +83,9 @@ class ComplianceHomeTab extends ConsumerWidget {
             if (canDecideInsurance(session)) (tr('Insurance'), Iconsax.shield_tick, Accents.amber, () => push(const InsuranceReviewScreen())),
             if (canCheckDispatch(session)) (tr('Dispatch'), Iconsax.truck_tick, Accents.green, () => push(const DispatchCheckScreen())),
           ]),
+          const SizedBox(height: 14),
+          // New trucks, trailers and drivers still without documents.
+          const NewAssetsStripe(),
           const SizedBox(height: 14),
           // Status mix bar, as on the web compliance dashboard.
           MixBar(

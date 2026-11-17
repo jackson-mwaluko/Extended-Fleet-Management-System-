@@ -93,17 +93,9 @@ export const NAV = [
       { label: 'My Work', path: '/my-desk', icon: PlaylistAddCheckIcon, hideForRoles: ['TRANSPORT_COORDINATOR'] },
       // Core job workspaces are role-owned and must never disappear just because
       // an older account is missing a newly introduced FleetAccessGrant row.
-      { label: 'My Transport Desk', path: '/fleet/my-fleet', icon: LocalShippingFleetIcon, fleetPerm: 'fleet.myfleet.view', roles: ['TRANSPORT_COORDINATOR'], exact: true, queryExact: true },
-      { label: 'My Trucks', path: '/fleet/my-trucks', icon: LocalShippingFleetIcon, fleetPerm: 'fleet.myfleet.view', roles: ['TRANSPORT_COORDINATOR'] },
-      { label: 'Truck History', path: '/fleet/truck-history', icon: HistoryIcon, roles: ['TRANSPORT_COORDINATOR'], fleetPerm: 'fleet.myfleet.view' },
-      { label: 'Fines', path: '/fleet/fines', icon: GavelIcon, fleetAnyPerm: ['fleet.fine.view', 'fleet.fine.create', 'fleet.fine.manage', 'fleet.fine.review', 'fleet.fine.approve'], roles: ['TRANSPORT_COORDINATOR'] },
-      { label: 'Overstay', path: '/fleet/my-overstay', icon: HourglassTopIcon, fleetPerm: 'fleet.myfleet.view', roles: ['TRANSPORT_COORDINATOR'] },
-      { label: 'My Handovers', path: '/fleet/my-handovers', icon: SwapHorizIcon, fleetPerm: 'fleet.handover.view', roles: ['TRANSPORT_COORDINATOR'] },
-      { label: 'Fleet Reports', path: '/fleet/reports', icon: SummarizeIcon, fleetPerm: 'fleet.report.view', roles: ['TRANSPORT_COORDINATOR'] },
       // Trip history: a driver gets their own truck's history; a TC gets the
       // safari milestone/tonnage register already built for their fleet.
       { label: 'Trip History', path: '/fleet/driver/trip-history', icon: HistoryIcon, fleetPerm: 'fleet.trip.view', roles: ['DRIVER'] },
-      { label: 'Trip History', path: '/fleet/my-fleet/reports?tab=SAFARIS', icon: HistoryIcon, fleetPerm: 'fleet.myfleet.view', roles: ['TRANSPORT_COORDINATOR'] },
       // 'My Truck' (/fleet/driver) renders the exact same DriverWorkspace page
       // as My Dashboard for a DRIVER — one nav entry only, no duplicate menu item.
       { label: 'Report an Issue', path: '/report', icon: ReportProblemIcon },
@@ -207,8 +199,17 @@ export const NAV = [
   { group: 'Fleet and Transport', icon: LocalShippingFleetIcon, defaultOpen: false, children: [
     { section: 'Overview', items: [
       { label: 'Fleet Dashboard', path: '/fleet', icon: InsightsIcon, fleetPerm: 'fleet.dashboard.view', exact: true, moduleDashboard: true, inside: [
-        { label: 'Operations Control Centre', path: '/fleet/control-centre', icon: ViewKanbanIcon, fleetPerm: 'fleet.dashboard.view' },
+        { label: 'Operations Control Centre', path: '/fleet/control-centre', icon: ViewKanbanIcon, fleetPerm: 'fleet.dashboard.view', hideForRoles: ['TRANSPORT_COORDINATOR'] },
         { label: 'Operations Control Tower', path: '/fleet/operations-control-tower', icon: InsightsIcon, fleetPerm: 'fleet.controltower.view', roles: ['SUPER_ADMIN', 'GCEO', 'GCFO', 'GENERAL_MANAGER', 'OPERATIONS_MANAGER', 'TRANSPORT_MANAGER'] },
+      ]},
+      // A Transport Coordinator's own work (Fleet Dashboard is not theirs): limited to their trucks.
+      { label: 'My Transport Desk', path: '/fleet/my-fleet', icon: LocalShippingFleetIcon, fleetPerm: 'fleet.myfleet.view', roles: ['TRANSPORT_COORDINATOR'], exact: true, queryExact: true, inside: [
+        { label: 'Trip Status', path: '/fleet/my-fleet/reports?tab=SAFARIS', icon: HistoryIcon, fleetPerm: 'fleet.myfleet.view', roles: ['TRANSPORT_COORDINATOR'] },
+        { label: 'Truck History', path: '/fleet/truck-history', icon: HistoryIcon, roles: ['TRANSPORT_COORDINATOR'], fleetPerm: 'fleet.myfleet.view' },
+        { label: 'Fines', path: '/fleet/fines', icon: GavelIcon, fleetAnyPerm: ['fleet.fine.view', 'fleet.fine.create', 'fleet.fine.manage', 'fleet.fine.review', 'fleet.fine.approve'], roles: ['TRANSPORT_COORDINATOR'] },
+        { label: 'Overstay', path: '/fleet/my-overstay', icon: HourglassTopIcon, fleetPerm: 'fleet.myfleet.view', roles: ['TRANSPORT_COORDINATOR'] },
+        { label: 'My Handovers', path: '/fleet/my-handovers', icon: SwapHorizIcon, fleetPerm: 'fleet.handover.view', roles: ['TRANSPORT_COORDINATOR'] },
+        { label: 'Fleet Reports', path: '/fleet/reports', icon: SummarizeIcon, fleetPerm: 'fleet.report.view', roles: ['TRANSPORT_COORDINATOR'] },
       ]},
     ]},
     // Trips and cargo, start to finish, in two entries: the daily work, and what is defined once.
@@ -217,8 +218,8 @@ export const NAV = [
         // One board for dispatch trips and cargo shipments; loading and offloading are done from it.
         { label: 'Trips', path: '/fleet/trips', icon: RouteIcon, fleetAnyPerm: ['fleet.trip.view', 'fleet.cargo.view', 'fleet.cargo.loading.all', 'fleet.cargo.offloading.all', 'fleet.cargo.allocate'] },
         { label: 'Overstay', path: '/fleet/overstay', icon: HourglassTopIcon, fleetAnyPerm: ['fleet.trip.view', 'fleet.dashboard.view', 'fleet.route.view'] },
-        { label: 'Turnaround & TAT', path: '/fleet/turnaround', icon: TimelineIcon, fleetAnyPerm: ['fleet.report.view', 'fleet.trip.view', 'fleet.dashboard.view'] },
-        { label: 'Closeout', path: '/fleet/closeout', icon: FactCheckIcon, fleetAnyPerm: ['fleet.compliance.view', 'fleet.compliance.review', 'fleet.tracking.verify', 'fleet.compliance.close'] },
+        { label: 'Turnaround & TAT', path: '/fleet/turnaround', icon: TimelineIcon, fleetAnyPerm: ['fleet.report.view', 'fleet.trip.view', 'fleet.dashboard.view'], hideForRoles: ['TRANSPORT_COORDINATOR'] },
+        { label: 'Closeout', path: '/fleet/closeout', icon: FactCheckIcon, fleetAnyPerm: ['fleet.compliance.view', 'fleet.compliance.review', 'fleet.tracking.verify', 'fleet.compliance.close'], hideForRoles: ['TRANSPORT_COORDINATOR'] },
         { label: 'Reports', path: '/fleet/cargo/reports', icon: SummarizeIcon, fleetPerm: 'fleet.cargo.report' },
       ]},
       { label: 'Trip Setup', tabLabel: 'Clients', path: '/fleet/clients', icon: SettingsSuggestIcon, fleetAnyPerm: ['fleet.trip.create', 'fleet.cargo.master', 'fleet.cargo.settings'], inside: [
@@ -230,21 +231,21 @@ export const NAV = [
       ]},
     ]},
     { section: 'Drivers & Assignments', items: [
-      { label: 'Drivers and Coordinators', path: '/fleet/drivers', icon: BadgeIcon, fleetPerm: 'fleet.driver.view', inside: [
-        { label: 'TC Capacity and Handovers', path: '/fleet/handovers', icon: SwapHorizIcon, fleetPerm: 'fleet.handover.view' },
+      { label: 'Drivers and Coordinators', roleLabels: { TRANSPORT_COORDINATOR: 'Drivers' }, path: '/fleet/drivers', icon: BadgeIcon, fleetPerm: 'fleet.driver.view', inside: [
+        { label: 'TC Capacity and Handovers', path: '/fleet/handovers', icon: SwapHorizIcon, fleetPerm: 'fleet.handover.view', hideForRoles: ['TRANSPORT_COORDINATOR'] },
         { label: 'Bulk Import and Hooking', path: '/fleet/import', icon: DriveFolderUploadIcon, fleetPerm: 'fleet.data.import' },
       ]},
     ]},
     { section: 'Fleet Assets', items: [
       { label: 'Trucks', path: '/fleet/vehicles', icon: DirectionsBusIcon, fleetPerm: 'fleet.vehicle.view', inside: [
         { label: 'Trailers', path: '/fleet/trailers', icon: RvHookupIcon, fleetPerm: 'fleet.trailer.view' },
-        { label: 'Truck History', path: '/fleet/truck-history', icon: HistoryIcon, fleetAnyPerm: ['fleet.myfleet.view', 'fleet.report.view'], hideForRoles: ['DRIVER'] },
+        { label: 'Truck History', path: '/fleet/truck-history', icon: HistoryIcon, fleetAnyPerm: ['fleet.myfleet.view', 'fleet.report.view'], hideForRoles: ['DRIVER', 'TRANSPORT_COORDINATOR'] },
       ]},
     ]},
     { section: 'Fuel & Costs', items: [
       { label: 'Fuel', path: '/fleet/fuel', icon: LocalGasStationIcon, fleetAnyPerm: ['fleet.fuel.view', 'fleet.fuel.request', 'fleet.fuel.allocate', 'fleet.fuel.approve', 'fleet.fuel.issue', 'fleet.fuel.reconcile'], inside: [
         { label: 'Mileage and Expenses', path: '/fleet/finance', icon: PaidIcon, fleetAnyPerm: ['fleet.finance.view', 'fleet.mileage.request', 'fleet.mileage.review', 'fleet.mileage.approve', 'fleet.expense.submit', 'fleet.expense.review', 'fleet.expense.approve'] },
-        { label: 'Fines', path: '/fleet/fines', icon: GavelIcon, fleetAnyPerm: ['fleet.fine.view', 'fleet.fine.manage', 'fleet.fine.create', 'fleet.fine.review', 'fleet.fine.approve'] },
+        { label: 'Fines', path: '/fleet/fines', icon: GavelIcon, fleetAnyPerm: ['fleet.fine.view', 'fleet.fine.manage', 'fleet.fine.create', 'fleet.fine.review', 'fleet.fine.approve'], hideForRoles: ['TRANSPORT_COORDINATOR'] },
       ]},
     ]},
     { section: 'Operations & Safety', items: [
@@ -267,7 +268,7 @@ export const NAV = [
     ]},
     { section: 'Intelligence & Reports', items: [
       { label: 'Fleet Intelligence', path: '/fleet/analytics', icon: QueryStatsIcon, fleetPerm: 'fleet.analytics.view', inside: [
-        { label: 'Fleet Reports', path: '/fleet/reports', icon: SummarizeIcon, fleetPerm: 'fleet.report.view' },
+        { label: 'Fleet Reports', path: '/fleet/reports', icon: SummarizeIcon, fleetPerm: 'fleet.report.view', hideForRoles: ['TRANSPORT_COORDINATOR'] },
       ]},
     ]},
   ]},
@@ -293,6 +294,9 @@ export const NAV = [
       // Each type's "Required for trips" setting (Local / Transit / both) lives here.
       { label: 'Compliance Types', path: '/compliance/types', icon: CategoryIcon, fleetPerm: 'fleet.compliance.manage' },
       { label: 'Policy & Requirements', path: '/compliance/policy', icon: TuneIcon, fleetPerm: 'fleet.compliance.manage' },
+    ]},
+    { section: 'Compliance Reports', items: [
+      { label: 'Compliance Reports', path: '/compliance/reports', icon: SummarizeIcon, fleetPerm: 'fleet.compliance.view' },
     ]},
   ]},
 

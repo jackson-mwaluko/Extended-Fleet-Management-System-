@@ -179,7 +179,7 @@ export function renderMyFleetReport(doc, { context, fleet, safari, preparedBy })
       { label: 'Load t', width: 42, align: 'right', value: (r) => tons(r.loadedTonnes) },
       { label: 'Off t', width: 38, align: 'right', value: (r) => tons(r.offloadedTonnes) },
       { label: 'Diff t', width: 38, align: 'right', bold: true, value: (r) => tons(r.tonnageDifference), color: diffColor },
-      { label: 'Status', width: width - 722, value: (r) => pretty(r.status), color: (r) => (r.status === 'COMPLETED' ? GREEN : INK) },
+      { label: 'Stage', width: width - 722, value: (r) => r.stage || pretty(r.status), color: (r) => (r.status === 'COMPLETED' ? GREEN : INK) },
     ],
   });
 

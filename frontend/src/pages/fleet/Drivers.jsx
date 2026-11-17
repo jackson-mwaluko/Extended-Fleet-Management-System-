@@ -66,6 +66,8 @@ export default function Drivers() {
   const { toast } = useToast();
   const navigate = useNavigate();
   const { user } = useAuth();
+  // A coordinator sees only their own drivers, so nothing here is about coordinators.
+  const isTc = user?.role === 'TRANSPORT_COORDINATOR';
   const { can } = useFleetPermissions();
   const [rows, setRows] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -334,7 +336,7 @@ export default function Drivers() {
         : <Typography sx={{ fontSize: 13, color: 'text.secondary' }}>No truck</Typography>),
     },
     { field: 'trailer', headerName: 'Trailer', width: 110, valueGetter: (_v, r) => r.hookedTrailer?.registrationNumber || '—' },
-    { field: 'coordinator', headerName: 'Coordinator', width: 150, valueGetter: (_v, r) => r.coordinator ? `${r.coordinator.firstName} ${r.coordinator.lastName}` : '—' },
+    ...(isTc ? [] : [{ field: 'coordinator', headerName: 'Coordinator', width: 150, valueGetter: (_v, r) => r.coordinator ? `${r.coordinator.firstName} ${r.coordinator.lastName}` : '—' }]),
     {
       field: 'opStatus', headerName: 'Status', width: 130,
       renderCell: (p) => <Tooltip title={p.row.activeRestriction?.reason || pretty(p.value)}><span><SoftPill label={pretty(p.value)} color={STATUS_COLOUR[p.value] || '#64748b'} /></span></Tooltip>,
@@ -365,7 +367,7 @@ export default function Drivers() {
         </Stack>
       </Stack>,
     },
-  ], [can, canManageStatus]);
+  ], [can, canManageStatus, isTc]);
 
   const quiet = summary.restricted === 0;
   return <Box sx={pageSx}>
@@ -376,7 +378,7 @@ export default function Drivers() {
         <Box sx={{ width: 46, height: 46, borderRadius: '14px', display: 'grid', placeItems: 'center', flexShrink: 0, color: 'primary.main', bgcolor: (t) => alpha(t.palette.primary.main, 0.1) }}><PeopleIcon /></Box>
         <Box sx={{ minWidth: 0 }}>
           <Typography component="h1" sx={{ fontSize: 24, fontWeight: 900, letterSpacing: '-0.02em', lineHeight: 1.15 }}>Drivers</Typography>
-          <Typography sx={{ fontSize: 13, color: 'text.secondary' }}>{quiet ? 'No drivers are restricted or suspended.' : 'Assign trucks and coordinators, and keep a record of every restriction.'}</Typography>
+          <Typography sx={{ fontSize: 13, color: 'text.secondary' }}>{quiet ? 'No drivers are restricted or suspended.' : (isTc ? 'Assign your drivers to your trucks, and keep a record of every restriction.' : 'Assign trucks and coordinators, and keep a record of every restriction.')}</Typography>
         </Box>
       </Stack>
       <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap" useFlexGap>
@@ -409,7 +411,7 @@ export default function Drivers() {
           sx={{ flex: '1 1 320px', minWidth: 220 }}
         />
         <Stack direction="row" spacing={0.5} sx={{ overflowX: 'auto', flexShrink: 0 }} role="group" aria-label="Search by">
-          {SEARCH_BY.map(([key, label]) => {
+          {SEARCH_BY.filter(([key]) => !isTc || key !== 'TC').map(([key, label]) => {
             const active = searchBy === key;
             return (
               <ButtonBase key={key} onClick={() => setSearchBy(key)} aria-pressed={active}
@@ -479,7 +481,7 @@ export default function Drivers() {
           {(assignmentCheck.checks || []).map(c => <Typography key={c.label} variant="caption" display="block">{c.passed ? '✓' : (c.blocking ? '✕' : '⚠')} {c.label} — {c.reason}</Typography>)}
         </Alert>}
         <Grid container spacing={2}>
-          <Grid item xs={12}><TextField select fullWidth label="Transport coordinator" value={coordinators.some((c) => c.id === form.coordinatorId) ? form.coordinatorId : ''} onChange={(e) => setForm((f) => ({ ...f, coordinatorId: e.target.value }))}><MenuItem value="">Unassigned</MenuItem>{coordinators.map((c) => <MenuItem key={c.id} value={c.id}>{c.firstName} {c.lastName} · {pretty(c.user?.role)}</MenuItem>)}</TextField></Grid>
+          {!isTc && (<Grid item xs={12}><TextField select fullWidth label="Transport coordinator" value={coordinators.some((c) => c.id === form.coordinatorId) ? form.coordinatorId : ''} onChange={(e) => setForm((f) => ({ ...f, coordinatorId: e.target.value }))}><MenuItem value="">Unassigned</MenuItem>{coordinators.map((c) => <MenuItem key={c.id} value={c.id}>{c.firstName} {c.lastName} · {pretty(c.user?.role)}</MenuItem>)}</TextField></Grid>)}
           <Grid item xs={12}><SearchableTruckSelect vehicles={vehicles} value={vehicles.some((v) => v.id === form.vehicleId) ? form.vehicleId : ''} onChange={(id) => setForm((f) => ({ ...f, vehicleId: id, assignmentReason: '' }))} allowAll allLabel="Assign later" label="Assigned truck" getSecondaryText={(v) => v.assignedDriver ? `Driver: ${v.assignedDriver.name || 'Assigned'}` : pretty(v.status)} /></Grid>
           {(form.vehicleId !== (selected?.assignedVehicleId || '')) && <Grid item xs={12}><TextField fullWidth label="Reason for truck change *" multiline minRows={2} value={form.assignmentReason || ''} onChange={(e) => setForm((f) => ({ ...f, assignmentReason: e.target.value }))} helperText="Required — will appear in HR payroll history" /></Grid>}
           <Grid item xs={12}><Alert severity="info" icon={<LocalShippingIcon />}>The driver and new TC receive assignment notifications. The truck registration becomes the driver login username.</Alert></Grid>

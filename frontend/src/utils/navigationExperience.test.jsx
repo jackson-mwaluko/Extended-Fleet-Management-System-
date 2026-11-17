@@ -95,12 +95,14 @@ describe('a department manager has one dashboard', () => {
     expect(visible).toContain('/compliance/actions');
   });
 
-  it.each(['TRANSPORT_MANAGER', 'OPERATIONS_MANAGER'])('keeps the compliance dashboard for %s, for whom it is another module', (role) => {
+  it.each(['TRANSPORT_MANAGER', 'OPERATIONS_MANAGER'])('gives %s Fleet and Workshop, but not Compliance or SHEQ', (role) => {
     user.role = role;
     user.fleetPermissions = ['fleet.dashboard.view', 'fleet.compliance.view', 'fleet.controltower.view'];
     const { result } = renderHook(() => useNavigationExperience());
     const visible = paths(result.current.filteredNav);
-    expect(visible).toContain('/compliance');
+    // Compliance and SHEQ are other teams' modules, even with a compliance permission.
+    expect(visible.some((p) => p.startsWith('/compliance'))).toBe(false);
+    expect(visible.some((p) => p.startsWith('/sheq') && p !== '/sheq/observe')).toBe(false);
     expect(visible).not.toContain('/fleet'); // their own dashboard lives in My Workspace
     expect(visible).toContain('/fleet/control-centre'); // pages nested under it are kept
   });

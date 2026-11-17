@@ -38,6 +38,7 @@ import { useToast } from '../../context/ToastContext.jsx';
 import { pageSx } from './_ui.jsx';
 import { pretty } from './_shared.js';
 import ReasonDialog from '../../components/common/ReasonDialog.jsx';
+import { PageTitle } from '../../components/dashboard/FigureTile.jsx';
 import { useBrand } from '../../theme/brand.js';
 
 export const TYPES = {
@@ -132,7 +133,6 @@ export default function TcOverstay() {
     catch (e) { toast.error(e.response?.data?.message || 'Could not save the review'); } finally { setBusyTrip(null); }
   };
 
-  const pill = { borderRadius: '12px', textTransform: 'none', fontWeight: 800, height: 42, px: 1.75, whiteSpace: 'nowrap', bgcolor: 'background.paper', color: 'text.primary', boxShadow: '0 8px 18px -12px rgba(30,27,75,.6)', '&:hover': { bgcolor: B.mist } };
   const overNow = summary.detected || 0;
   const tiles = [
     ['NOW', 'Over route time', overNow, HourglassTopIcon, '#dc2626'],
@@ -242,30 +242,20 @@ export default function TcOverstay() {
     </Stack>
   );
 
+  const headBtn = { borderRadius: '12px', textTransform: 'none', fontWeight: 750, height: 38, whiteSpace: 'nowrap', borderColor: 'divider', color: 'text.primary' };
+  const headIcon = { border: '1px solid', borderColor: 'divider', borderRadius: '12px', width: 38, height: 38 };
+
   return (
     <Box sx={pageSx}>
-      {/* ── Banner ── */}
-      <Box sx={{ position: 'relative', overflow: 'hidden', mb: 1.75, px: { xs: 2, md: 2.5 }, py: { xs: 2, md: 2.25 }, borderRadius: '24px', color: '#fff', background: `linear-gradient(110deg, ${B.deep} 0%, ${B.main} 38%, ${B.mid} 62%, ${B.light} 100%)`, boxShadow: '0 22px 44px -30px rgba(76,29,149,.8)' }}>
-        <HourglassTopIcon aria-hidden sx={{ display: { xs: 'none', md: 'block' }, position: 'absolute', right: { md: 300 }, top: -16, fontSize: 160, opacity: 0.1, transform: 'rotate(14deg)' }} />
-        <Stack direction={{ xs: 'column', md: 'row' }} spacing={2} alignItems={{ md: 'center' }} justifyContent="space-between" sx={{ position: 'relative' }}>
-          <Stack direction="row" spacing={2} alignItems="center" sx={{ minWidth: 0 }}>
-            <Box sx={{ width: 62, height: 62, borderRadius: '18px', display: 'grid', placeItems: 'center', bgcolor: 'rgba(255,255,255,.18)', border: '1px solid rgba(255,255,255,.25)', flexShrink: 0 }}><HourglassTopIcon sx={{ fontSize: 32 }} /></Box>
-            <Box sx={{ minWidth: 0 }}>
-              <Typography component="h1" sx={{ fontSize: { xs: 24, md: 30 }, fontWeight: 900, letterSpacing: '-0.03em', lineHeight: 1.1 }}>My Truck Overstay</Typography>
-              <Typography sx={{ fontSize: 14.5, opacity: 0.88, mt: 0.25 }}>
-                {loading && !data ? 'Loading…' : overNow || openRows.length ? `${overNow} over route time · ${openRows.length} open on your register` : 'None of your trucks is held up.'}
-              </Typography>
-            </Box>
-          </Stack>
-          <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
-            <Tooltip title="Refresh"><IconButton aria-label="Refresh overstay" onClick={load} disabled={loading} sx={{ ...pill, px: 0, width: 42 }}><RefreshIcon fontSize="small" /></IconButton></Tooltip>
-            <Button startIcon={<AddIcon />} onClick={() => openAdd()} sx={{ ...pill, color: '#fff', bgcolor: B.main, border: '2px solid rgba(255,255,255,.85)', '&:hover': { bgcolor: B.dark } }}>Add Overstay Record</Button>
-          </Stack>
-        </Stack>
-      </Box>
+      {/* ── Title, as on the dashboards ── */}
+      <PageTitle icon={HourglassTopIcon} title="My Truck Overstay"
+        lede={loading && !data ? 'Loading…' : overNow || openRows.length ? `${overNow} over route time · ${openRows.length} open on your register` : 'None of your trucks is held up.'}>
+        <Tooltip title="Refresh"><span><IconButton aria-label="Refresh overstay" onClick={load} disabled={loading} sx={headIcon}><RefreshIcon sx={{ fontSize: 18 }} /></IconButton></span></Tooltip>
+        <Button variant="contained" disableElevation startIcon={<AddIcon />} onClick={() => openAdd()} sx={{ ...headBtn, bgcolor: B.main, color: '#fff', borderColor: B.main, '&:hover': { bgcolor: B.dark } }}>Add Overstay Record</Button>
+      </PageTitle>
 
       {/* ── Five figures ── */}
-      <Box sx={{ display: 'grid', gap: 1.25, mb: 1.75, gridTemplateColumns: { xs: '1fr 1fr', sm: 'repeat(3, minmax(0,1fr))', lg: 'repeat(5, minmax(0,1fr))' } }}>
+      <Box sx={{ display: 'grid', gap: 1.25, mb: 1.75, gridTemplateColumns: { xs: '1fr 1fr', sm: 'repeat(3, minmax(0,1fr))', md: 'repeat(5, minmax(0,1fr))' } }}>
         {tiles.map(([key, label, value, Icon, color]) => (
           <ButtonBase key={label} onClick={() => setTab(key)} sx={{ justifyContent: 'flex-start', gap: 1.5, p: 1.5, borderRadius: '18px', textAlign: 'left', minWidth: 0, background: `linear-gradient(135deg, ${alpha(color, 0.09)}, ${alpha(color, 0.02)})`, border: '1.5px solid', borderColor: tab === key && value ? alpha(color, 0.6) : alpha(color, 0.15), transition: 'transform .15s', '&:hover': { transform: 'translateY(-2px)' } }}>
             <Box sx={{ width: 50, height: 50, borderRadius: '15px', display: 'grid', placeItems: 'center', color, bgcolor: alpha(color, 0.13), flexShrink: 0 }}><Icon sx={{ fontSize: 27 }} /></Box>

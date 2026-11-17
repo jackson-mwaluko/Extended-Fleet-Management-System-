@@ -11,6 +11,7 @@
  */
 
 import prisma from '../config/prisma.js';
+import { mergeTargets, tripTargetsByTrip } from '../services/fleet/tripPlan.service.js';
 import asyncHandler from '../utils/asyncHandler.js';
 import { cached, TTL, DASHBOARD_CACHE } from '../utils/ttlCache.js';
 import { buildTripTimeline } from '../services/fleet/tripStages.service.js';
@@ -85,9 +86,11 @@ export async function buildOverview() {
   ]);
   const routeById = new Map(routes.map((r) => [r.id, r]));
   const targetsByRoute = new Map();
+  // Each trip's own stage days (Trip Plan) over its route's.
+  const ownTargets = await tripTargetsByTrip(all.map((t) => t.id));
   for (const t of targets) targetsByRoute.set(t.routeId, [...(targetsByRoute.get(t.routeId) || []), t]);
   const routeOf = (trip) => (trip.routeId ? routeById.get(trip.routeId) || null : null);
-  const measure = (trip) => buildTripTimeline(trip, routeOf(trip), targetsByRoute.get(trip.routeId), now);
+  const measure = (trip) => buildTripTimeline(trip, routeOf(trip), mergeTargets(targetsByRoute.get(trip.routeId), ownTargets.get(trip.id)), now);
   const entries = (trips) => trips.map((trip) => ({ trip, timeline: measure(trip), route: routeOf(trip) }));
 
   const journeys = active.map((trip) => shapeJourney(trip, measure(trip), { route: routeOf(trip) }));

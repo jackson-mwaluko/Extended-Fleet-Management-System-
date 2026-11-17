@@ -13,6 +13,8 @@
  */
 
 import prisma from '../../config/prisma.js';
+import { assertCoordinatorRoute } from '../../services/fleet/coordinatorTrucks.js';
+import { mergeTargets, ownStageTargets, tripTargetsByTrip } from '../../services/fleet/tripPlan.service.js';
 import asyncHandler from '../../utils/asyncHandler.js';
 import ApiError from '../../utils/ApiError.js';
 import { canAccessFleetCompany, fleetScopeWhere, hasFleetPermission } from '../../utils/fleetAccess.js';
@@ -109,6 +111,7 @@ export const setRouteStages = asyncHandler(async (req, res) => {
   const route = await prisma.route.findUnique({ where: { id: req.params.id } });
   if (!route) throw ApiError.notFound('Route not found');
   await guard(req, route.companyId);
+  assertCoordinatorRoute(req.user, route);
 
   const incoming = Array.isArray(req.body?.stages) ? req.body.stages : null;
   if (!incoming) throw ApiError.badRequest('Provide stages: [{ stage, targetDays, warnDays? }]');
@@ -244,7 +247,7 @@ export const getTripTimeline = asyncHandler(async (req, res) => {
     fuelForTrips([req.params.id]),
   ]);
 
-  const timeline = buildTripTimeline(trip, route, targets);
+  const timeline = buildTripTimeline(trip, route, mergeTargets(targets, await ownStageTargets(trip.id)));
   const fuel = fuelByTrip.get(trip.id) || { transactions: [], requests: [], totalLitres: 0 };
   const [milestones, rights] = await Promise.all([milestonesOf(trip, timeline.crossBorder), milestoneRights(req.user, trip)]);
 
@@ -406,7 +409,7 @@ export const recordTripMilestone = asyncHandler(async (req, res) => {
     trip.routeId ? prisma.route.findUnique({ where: { id: trip.routeId } }) : null,
     trip.routeId ? prisma.routeStageTarget.findMany({ where: { routeId: trip.routeId } }).catch(() => []) : [],
   ]);
-  const timeline = buildTripTimeline(updated, route, targets);
+  const timeline = buildTripTimeline(updated, route, mergeTargets(targets, await ownStageTargets(updated.id)));
 
   // A leg just closed over its allowance: tell the people who answer for it now.
   const closed = at && milestone.closes ? timeline.stages.find((s) => s.stage === milestone.closes) : null;
@@ -490,6 +493,8 @@ export const getTatReport = asyncHandler(async (req, res) => {
   const driverById = new Map(drivers.map((d) => [d.id, d.operationalName || d.externalName || d.licenceName || 'Driver']));
   const coordinatorById = new Map(coordinators.map((c) => [c.id, [c.firstName, c.lastName].filter(Boolean).join(' ') || 'Coordinator']));
   const targetsByRoute = new Map();
+  // Each trip's own stage days (Trip Plan) over its route's.
+  const ownTargets = await tripTargetsByTrip(trips.map((t) => t.id));
   for (const t of targets) targetsByRoute.set(t.routeId, [...(targetsByRoute.get(t.routeId) || []), t]);
 
   const rows = [];
@@ -503,7 +508,7 @@ export const getTatReport = asyncHandler(async (req, res) => {
 
   for (const trip of trips) {
     const route = trip.routeId ? routeById.get(trip.routeId) : null;
-    const timeline = buildTripTimeline(trip, route, targetsByRoute.get(trip.routeId));
+    const timeline = buildTripTimeline(trip, route, mergeTargets(targetsByRoute.get(trip.routeId), ownTargets.get(trip.id)));
     const fuel = fuelByTrip.get(trip.id);
 
     for (const stage of timeline.stages) {

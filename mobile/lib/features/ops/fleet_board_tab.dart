@@ -17,6 +17,8 @@ import 'fleet_status_board.dart';
 import 'handover_screen.dart';
 import 'ops_data.dart';
 import 'truck_detail_screen.dart';
+import '../cargo/cargo_allocate_screen.dart';
+import 'trips_screens.dart';
 import '../common/sync_status.dart';
 
 enum _BoardFilter { all, onTrip, idle, attention, handover, held, noDriver }
@@ -95,7 +97,15 @@ class _FleetBoardTabState extends ConsumerState<FleetBoardTab> {
       hint: tr('Search truck, driver, trip…'),
       onChanged: (v) => setState(() => _query = v.trim()),
     );
+    final canStart = session.can('fleet.trip.create') || canAllocateCargo(session);
     return Scaffold(
+      // A coordinator starts trips on their own trucks from here (they have no Trips tab).
+      floatingActionButton: canStart && session.role == 'TRANSPORT_COORDINATOR'
+          ? Padding(
+              padding: const EdgeInsets.only(bottom: 84),
+              child: FloatingActionButton.extended(onPressed: () => startNewTrip(context, ref), icon: const Icon(Iconsax.add), label: Text(tr('New trip'))),
+            )
+          : null,
       appBar: hero
           ? null
           : AppBar(

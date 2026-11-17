@@ -58,12 +58,16 @@ export async function buildMyFleetWorkbook({ context, fleet, safari }) {
         })),
       },
       {
-        title: 'Safari tonnage',
+        title: 'Trip status',
         columns: [
           { header: 'Truck', key: 'truck', width: 14 },
           { header: 'Trailer', key: 'trailer', width: 14 },
           { header: 'Driver', key: 'driver', width: 30 },
           { header: 'Trip', key: 'trip', width: 18 },
+          { header: 'Stage', key: 'stage', width: 12 },
+          { header: 'Allocated', key: 'allocated', width: 18 },
+          { header: 'Client', key: 'client', width: 22 },
+          { header: 'Cargo', key: 'cargo', width: 20 },
           { header: 'From', key: 'origin', width: 16 },
           { header: 'To', key: 'destination', width: 16 },
           { header: 'Loaded', key: 'loadedAt', width: 18 },
@@ -79,6 +83,7 @@ export async function buildMyFleetWorkbook({ context, fleet, safari }) {
         ],
         rows: (safari.rows || []).map((r) => ({
           truck: r.truck, trailer: r.trailer, driver: r.driver, trip: r.tripNumber,
+          stage: r.stage || '', allocated: date(r.allocatedAt), client: r.client || '', cargo: r.cargo || '',
           origin: r.origin || '', destination: r.destination || '',
           loadedAt: date(r.loadedAt), departed: date(r.journeyStartedAt), borderIn: date(r.borderArrivalAt), borderOut: date(r.borderExitAt),
           arrived: date(r.destinationArrivalAt), offloaded: date(r.offloadingCompletedAt || r.offloadingStartedAt),
