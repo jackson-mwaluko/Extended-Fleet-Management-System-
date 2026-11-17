@@ -400,7 +400,7 @@ export const createReport = asyncHandler(async (req, res) => {
   await notifyResponsible(report, supportingAreas).catch(() => {});
 
   if (String(severity).toUpperCase() === 'CRITICAL' && env.notificationEmails.criticalIncidents.length) {
-    const link = `${env.clientUrl}/issues/${report.id}`;
+    const link = `${env.appUrl}/issues/${report.id}`;
     void sendEmail({
       to: env.notificationEmails.criticalIncidents,
       subject: `[CRITICAL INCIDENT] ${report.reportNumber} · ${report.serviceArea}`,

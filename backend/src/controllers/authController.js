@@ -120,7 +120,7 @@ export const register = asyncHandler(async (req, res) => {
   let invitationError = null;
   if (sendInvitation && !password) {
     const token = signInviteToken({ sub: user.id });
-    const link = `${env.clientUrl || 'http://localhost:5173'}/reset-password?token=${token}&mode=invite`;
+    const link = `${env.appUrl}/reset-password?token=${token}&mode=invite`;
     try {
       const delivery = await sendEmail({
         to: user.email,
@@ -333,7 +333,7 @@ export const forgotPassword = asyncHandler(async (req, res) => {
 
   if (user) {
     const token = signResetToken({ sub: user.id, pwv: passwordFingerprint(user.passwordHash) });
-    const link = `${env.clientUrl || 'http://localhost:5173'}/reset-password?token=${encodeURIComponent(token)}`;
+    const link = `${env.appUrl}/reset-password?token=${encodeURIComponent(token)}`;
     try {
       const sent = await sendEmail({
         to: user.email,
@@ -430,7 +430,7 @@ export const resendInvitation = asyncHandler(async (req, res) => {
   if (user.invitationAcceptedAt) throw ApiError.badRequest('This user has already accepted their invitation and set a password.');
 
   const token = signInviteToken({ sub: user.id });
-  const link = `${env.clientUrl || 'http://localhost:5173'}/reset-password?token=${token}&mode=invite`;
+  const link = `${env.appUrl}/reset-password?token=${token}&mode=invite`;
   const delivery = await sendEmail({
     to: user.email,
     subject: 'Reminder: your FleetOps invitation is waiting',

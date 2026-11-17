@@ -40,3 +40,19 @@ describe('the FleetOps email', () => {
     expect(expiryText(72, new Date('2026-11-21T20:59:00Z'))).toBe('24 Nov 2026, 23:59 (EAT)');
   });
 });
+
+describe('the address in email links', () => {
+  it('uses one site even when CLIENT_URL lists several (for CORS)', async () => {
+    const saved = { client: process.env.CLIENT_URL, app: process.env.APP_URL };
+    process.env.CLIENT_URL = 'https://fleetops.africa, https://www.fleetops.africa,https://main.example.amplifyapp.com';
+    delete process.env.APP_URL;
+    const { vi } = await import('vitest');
+    vi.resetModules();
+    const { env } = await import('../src/config/env.js');
+    const { emailAssetBase } = await import('../src/services/email.service.js');
+    expect(env.appUrl).toBe('https://fleetops.africa');
+    expect(emailAssetBase()).toBe('https://fleetops.africa');
+    if (saved.client === undefined) delete process.env.CLIENT_URL; else process.env.CLIENT_URL = saved.client;
+    if (saved.app !== undefined) process.env.APP_URL = saved.app;
+  });
+});

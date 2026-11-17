@@ -55,7 +55,7 @@ export async function notify({ userId, type, title, message, link, email = false
       notificationId: notification?.id,
       to: user.email,
       subject: title,
-      html: buildEmail({ icon: 'bell', title: title || 'FleetOps notification', body: `<p style="margin:0;">${escapeHtml(message)}</p>`, ctaUrl: link ? (/^https?:/.test(link) ? link : `${env.clientUrl}${link}`) : undefined, ctaLabel: 'View in FleetOps', note: 'You get this email because email notifications are on in your FleetOps profile.' }),
+      html: buildEmail({ icon: 'bell', title: title || 'FleetOps notification', body: `<p style="margin:0;">${escapeHtml(message)}</p>`, ctaUrl: link ? (/^https?:/.test(link) ? link : `${env.appUrl}${link}`) : undefined, ctaLabel: 'View in FleetOps', note: 'You get this email because email notifications are on in your FleetOps profile.' }),
       text: message,
     });
   }

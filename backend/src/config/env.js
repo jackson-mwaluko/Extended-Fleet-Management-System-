@@ -18,6 +18,9 @@ export const env = {
   nodeEnv: process.env.NODE_ENV || 'development',
   port: Number(process.env.PORT) || 4000,
   clientUrl: process.env.CLIENT_URL || 'http://localhost:5173',
+  // CLIENT_URL may list several origins (comma-separated) for CORS. Links in
+  // emails need one address: APP_URL if set, else the first CLIENT_URL entry.
+  appUrl: (process.env.APP_URL || String(process.env.CLIENT_URL || 'http://localhost:5173').split(',')[0]).trim().replace(/\/$/, ''),
   jwt: {
     accessSecret: process.env.JWT_ACCESS_SECRET || 'dev_access_secret',
     refreshSecret: process.env.JWT_REFRESH_SECRET || 'dev_refresh_secret',

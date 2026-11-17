@@ -16,7 +16,7 @@ const mixHex = (hex, amount) => {
 export function emailAssetBase() {
   const explicit = process.env.EMAIL_ASSET_BASE;
   if (explicit) return explicit.replace(/\/$/, '');
-  const client = String(env.clientUrl || '');
+  const client = String(env.appUrl || '');
   return /^https:\/\//.test(client) && !/localhost|127\.0\.0\.1/.test(client) ? client.replace(/\/$/, '') : 'https://fleetops.africa';
 }
 
