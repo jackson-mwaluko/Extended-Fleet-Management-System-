@@ -124,7 +124,8 @@ export function buildEmail({ title, subtitle, greeting, body, details, ctaUrl, c
 <body style="margin:0;padding:0;background:#f1f5f9;">
 <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="background:#f1f5f9;">
   <tr><td align="center" style="padding:28px 12px;">
-    <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="max-width:600px;background:#ffffff;border-radius:22px;overflow:hidden;box-shadow:0 12px 40px rgba(15,23,42,.12);">
+    <!--[if mso]><table role="presentation" width="600" align="center" cellspacing="0" cellpadding="0" border="0"><tr><td><![endif]-->
+    <table role="presentation" width="600" align="center" cellspacing="0" cellpadding="0" border="0" style="width:600px;max-width:100%;margin:0 auto;background:#ffffff;border-radius:22px;overflow:hidden;box-shadow:0 12px 40px rgba(15,23,42,.12);">
 
       <!-- Header: truck icon and wordmark on the brand colour, curved underneath -->
       <tr><td style="background:${main};background-image:linear-gradient(120deg,${deep} 0%,${main} 60%,${mixHex(main, 0.2)} 100%);padding:28px 36px 0;">
@@ -183,6 +184,7 @@ export function buildEmail({ title, subtitle, greeting, body, details, ctaUrl, c
       </td></tr>
 
     </table>
+    <!--[if mso]></td></tr></table><![endif]-->
   </td></tr>
 </table>
 </body>
