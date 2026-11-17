@@ -70,7 +70,7 @@ export function useNavigationExperience() {
     };
 
     const filteredNav = NAV.map((entry) => {
-      if (isTransportCoordinator && entry.group && !['My Workspace', 'Workshop and Maintenance', 'Fleet and Transport'].includes(entry.group)) return null;
+      if (isTransportCoordinator && entry.group && !['My Workspace', 'Workshop and Maintenance', 'Fleet and Transport', 'Settings'].includes(entry.group)) return null;
       if (user?.role === 'DRIVER' && entry.group === 'Fleet and Transport') return null;
       if (!entryEnabled(entry)) return null;
       if (entry.group) {

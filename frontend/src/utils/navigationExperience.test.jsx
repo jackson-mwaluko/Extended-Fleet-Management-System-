@@ -76,10 +76,23 @@ describe('driver workspace role matrix', () => {
     const { result } = renderHook(() => useNavigationExperience());
     const workspace = result.current.filteredNav.find((entry) => entry.group === 'My Workspace');
     const paths = workspace.children.flatMap((section) => section.items.map((item) => item.path));
-    expect(paths).toEqual(['/', '/my-desk', '/fleet/driver/trip-history', '/report', '/sheq/observe', '/issues/my', '/assets', '/requests', '/chat', '/notes', '/notifications']);
+    expect(paths).toEqual(['/', '/my-desk', '/fleet/driver/trip-history', '/report', '/sheq/observe', '/issues/my', '/assets', '/requests', '/chat', '/notes', '/notifications', '/settings']);
     for (const path of paths) {
       expect(pathBlockedByModulePolicy({ path, user, moduleVisibility: {} })).toBe(false);
     }
+  });
+});
+
+describe('settings for everyone', () => {
+  it.each(['TRANSPORT_COORDINATOR', 'DRIVER', 'COMPLIANCE_OFFICER', 'EMPLOYEE'])('gives %s Settings as the last section, with only its own tab', (role) => {
+    user.role = role;
+    user.fleetPermissions = ['fleet.myfleet.view', 'fleet.trip.view'];
+    const { result } = renderHook(() => useNavigationExperience());
+    const groups = result.current.filteredNav.filter((entry) => entry.group);
+    const last = groups[groups.length - 1];
+    expect(last.group).toBe('Settings');
+    const inSettings = last.children.flatMap((section) => section.items.map((item) => item.path));
+    expect(inSettings).toEqual(['/settings']);
   });
 });
 

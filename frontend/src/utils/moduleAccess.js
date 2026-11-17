@@ -107,6 +107,8 @@ export function isModuleInRoleFocus(user, moduleKey) {
 export const ROLE_FOCUS_SELF_SERVICE_PATHS = new Set([
   '/report', '/issues/my', '/profile', '/notes', '/notifications', '/assets', '/requests',
   '/sheq/observe',
+  // Settings: everyone has General & Appearance (text size…); admin tabs are role-gated inside.
+  '/settings',
 ]);
 
 export function pathBlockedByModulePolicy({ path, user, moduleVisibility }) {

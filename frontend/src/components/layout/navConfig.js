@@ -110,6 +110,8 @@ export const NAV = [
       { label: 'Chats', path: '/chat', icon: ChatBubbleIcon },
       { label: 'My Notes', path: '/notes', icon: StickyNote2Icon },
       { label: 'Notifications', path: '/notifications', icon: NotificationsIcon },
+      // Everyone's own settings (text size, light/dark…); admin tabs appear inside for admins.
+      { label: 'Settings', path: '/settings', icon: SettingsOutlinedIcon },
     ]},
   ]},
 
@@ -312,9 +314,19 @@ export const NAV = [
       // so nothing is nested behind an item you have to open first.
       { label: 'Users and Roles', path: '/users', icon: ManageAccountsIcon, roles: ['ICT_ADMIN', 'SUPER_ADMIN'], anyPermission: ['access.user.view', 'access.user.manage'] },
       { label: 'Companies', path: '/companies', icon: BusinessIcon, roles: ['ICT_ADMIN', 'SUPER_ADMIN'], permission: 'access.company.manage' },
-      { label: 'Settings', path: '/settings', icon: SettingsOutlinedIcon },
+    ]},
+  ]},
+
+  // Settings, last, for everyone: their own preferences (text size, appearance…);
+  // the admin tabs show only to the people allowed to use them.
+  { group: 'Settings', icon: SettingsOutlinedIcon, defaultOpen: false, children: [
+    { section: 'Settings', items: [
+      { label: 'General & Appearance', path: '/settings', icon: SettingsOutlinedIcon, exact: true, queryExact: true },
+      { label: 'Fleet Settings', path: '/settings?tab=fleet-settings', icon: LocalShippingFleetIcon, fleetPerm: 'fleet.configuration.manage', queryExact: true },
+      { label: 'Fleet Access', path: '/settings?tab=fleet-access', icon: ManageAccountsIcon, fleetPerm: 'fleet.configuration.manage', queryExact: true },
+      { label: 'Role Permission Matrix', path: '/settings?tab=role-matrix', icon: GavelIcon, fleetPerm: 'fleet.configuration.manage', queryExact: true },
       // Super Admin bulk delete — same guard as the Settings tab it opens.
-      { label: 'Data Management', path: '/settings?tab=data-management', icon: DeleteSweepIcon, roles: ['SUPER_ADMIN'] },
+      { label: 'Data Management', path: '/settings?tab=data-management', icon: DeleteSweepIcon, roles: ['SUPER_ADMIN'], queryExact: true },
     ]},
   ]},
 ];

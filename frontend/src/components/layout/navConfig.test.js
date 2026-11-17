@@ -55,7 +55,10 @@ describe('consolidated navigation', () => {
     expect(governance).toBeTruthy();
     expect(governance.defaultOpen).toBe(false);
     expect(flattenNavItems(governance.children.flatMap((section) => section.items)).map((item) => item.label))
-      .toEqual(expect.arrayContaining(['Audit and Compliance', 'Activity Log', 'Fleet Data Quality', 'Users and Roles', 'Companies', 'Settings']));
+      .toEqual(expect.arrayContaining(['Audit and Compliance', 'Activity Log', 'Fleet Data Quality', 'Users and Roles', 'Companies']));
+    // Settings is everyone's (text size, appearance), so it lives in My Workspace.
+    const workspace = NAV.find((entry) => entry.group === 'My Workspace');
+    expect(flattenNavItems(workspace.children.flatMap((section) => section.items)).map((item) => item.label)).toContain('Settings');
   });
 
   it('organizes large departments into scannable route categories', () => {
