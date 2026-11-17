@@ -43,12 +43,12 @@ export const updateNotificationPrefs = asyncHandler(async (req, res) => {
 // POST /api/profile/test-email — send yourself a test message to confirm SMTP works.
 // Bypasses the email preference since this is an explicit, one-off manual action.
 export const sendTestEmail = asyncHandler(async (req, res) => {
-  const user = await prisma.user.findUnique({ where: { id: req.user.id }, select: { email: true, firstName: true } });
-  const { sendEmail } = await import('../services/email.service.js');
+  const user = await prisma.user.findUnique({ where: { id: req.user.id }, select: { email: true, firstName: true, company: { select: { name: true, brandPrimary: true } } } });
+  const { sendEmail, buildEmail } = await import('../services/email.service.js');
   const result = await sendEmail({
     to: user.email,
     subject: 'FleetOps test email',
-    html: `<p>Hi ${user.firstName},</p><p>This is a test message from your FleetOps notification settings — if you're reading this, email delivery is working correctly.</p>`,
+    html: buildEmail({ icon: 'check', brand: user.company?.brandPrimary, company: user.company?.name, title: 'Email Is Working', subtitle: 'This is a test message from your FleetOps notification settings.', greeting: `Hello <strong>${user.firstName}</strong>,`, body: '<p style="margin:0;">If you are reading this, FleetOps can reach your inbox. Alerts and reminders you have switched on will arrive here.</p>' }),
     text: 'This is a test message from your FleetOps notification settings — email delivery is working correctly.',
   });
   if (result?.skipped) {

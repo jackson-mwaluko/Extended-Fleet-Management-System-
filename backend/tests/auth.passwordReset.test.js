@@ -9,6 +9,7 @@ vi.mock('../src/config/prisma.js', () => ({ default: db }));
 vi.mock('../src/utils/activity.js', () => ({ logActivity: vi.fn(async () => {}) }));
 vi.mock('../src/services/email.service.js', () => ({
   buildEmail: () => '<html/>',
+  expiryText: () => '17 Nov 2026, 10:00 (EAT)',
   sendEmail: vi.fn(async (m) => { if (mail.fail) throw new Error('Resend rejected'); mail.sent.push(m); return mail.skipped ? { skipped: true } : { id: 'x' }; }),
 }));
 const { forgotPassword, resetPassword } = await import('../src/controllers/authController.js');

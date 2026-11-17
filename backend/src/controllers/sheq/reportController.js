@@ -13,7 +13,7 @@ import { sheqClosurePrecheck } from '../../services/operationalFlow.service.js';
 import { enrichReportsWithFleetContext } from '../../services/sheq/reportFleetContext.service.js';
 import { getComplianceReviewEnabled } from '../../services/fleet/capacity.service.js';
 import { env } from '../../config/env.js';
-import { sendEmail } from '../../services/email.service.js';
+import { sendEmail, buildEmail } from '../../services/email.service.js';
 import logger from '../../config/logger.js';
 import { linkReportToComponents } from '../../services/fleet/truckComponents.service.js';
 
@@ -404,7 +404,17 @@ export const createReport = asyncHandler(async (req, res) => {
     void sendEmail({
       to: env.notificationEmails.criticalIncidents,
       subject: `[CRITICAL INCIDENT] ${report.reportNumber} · ${report.serviceArea}`,
-      html: `<p>A critical incident was reported in FleetOps.</p><p><strong>Reference:</strong> ${report.reportNumber}<br/><strong>Area:</strong> ${report.serviceArea}<br/><strong>Severity:</strong> ${report.severity}<br/><strong>Location:</strong> ${report.location || 'Not provided'}</p><p><a href="${link}">Open incident report</a></p>`,
+      html: buildEmail({
+        icon: 'alert', brand: '#dc2626', title: 'Critical Incident Reported',
+        subtitle: 'A critical incident was reported in FleetOps and needs attention now.',
+        details: [
+          { label: 'Reference', value: report.reportNumber },
+          { label: 'Area', value: String(report.serviceArea || '').replace(/_/g, ' '), pill: true },
+          { label: 'Location', value: report.location || 'Not provided' },
+        ],
+        ctaUrl: link, ctaLabel: 'Open Incident Report',
+        note: 'You get this alert because your address is on the critical-incident list.',
+      }),
       text: `Critical incident ${report.reportNumber} (${report.serviceArea}, ${report.severity}). Location: ${report.location || 'Not provided'}. Open: ${link}`,
     }).catch((error) => logger.warn({ err: error, reportId: report.id }, 'Critical incident email failed'));
   }

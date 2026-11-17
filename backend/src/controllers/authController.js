@@ -8,7 +8,7 @@ import { hashPassword, comparePassword } from '../utils/password.js';
 import { signAccessToken, signRefreshToken, verifyRefreshToken, signResetToken, verifyResetToken, signInviteToken, verifyInviteToken } from '../utils/jwt.js';
 import { logActivity } from '../utils/activity.js';
 import { isLocked, lockRemainingMs, recordFailure, clearAttempts } from '../utils/loginGuard.js';
-import { sendEmail, buildEmail } from '../services/email.service.js';
+import { sendEmail, buildEmail, expiryText } from '../services/email.service.js';
 import logger from '../config/logger.js';
 import { env } from '../config/env.js';
 import { permissionsForRole } from '../config/permissions.js';
@@ -126,12 +126,23 @@ export const register = asyncHandler(async (req, res) => {
         to: user.email,
         subject: "You've been invited to FleetOps",
         html: buildEmail({
-          title: 'Welcome to FleetOps',
-          greeting: `Hi ${user.firstName},`,
-          body: `<p>Your FleetOps account is ready. You've been added as <strong>${user.role?.replace(/_/g, ' ')}</strong> — click the button below to set your password and get started.</p>`,
+          icon: 'invite',
+          brand: user.company?.brandPrimary,
+          company: user.company?.name,
+          title: "You're Invited to FleetOps",
+          subtitle: `You've been invited to join FleetOps, the fleet management system for ${user.company?.name || 'SSN Group'}.`,
+          greeting: `Hello <strong>${user.firstName}</strong>,`,
+          body: '<p style="margin:0;">An account has been created for you on FleetOps with the details below:</p>',
+          details: [
+            { label: 'Your role', value: String(user.role || '').toLowerCase().replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase()), pill: true },
+            { label: 'Email', value: user.email },
+            { label: 'Organization', value: user.company?.name || 'SSN Group' },
+          ],
           ctaUrl: link,
-          ctaLabel: 'Accept invitation & set password',
-          note: 'This link expires in 72 hours. If you weren\'t expecting this, you can safely ignore it.',
+          ctaLabel: 'Accept Invitation & Set Password',
+          expires: `This invitation will expire on ${expiryText(72)}.`,
+          info: { title: 'What is FleetOps?', text: 'FleetOps is our integrated fleet management platform for operations, maintenance, compliance and performance across our fleet.' },
+          note: "If you weren't expecting this, you can safely ignore it.",
         }),
         text: `Your FleetOps account is ready. Set your password within 72 hours: ${link}`,
       });
@@ -317,7 +328,7 @@ export const passwordFingerprint = (passwordHash) =>
 // Always answers the same way, so it never reveals whether an email has an account.
 export const forgotPassword = asyncHandler(async (req, res) => {
   const email = String(req.body.email || '').trim();
-  const user = email ? await prisma.user.findFirst({ where: { email: { equals: email, mode: 'insensitive' }, isActive: true } }) : null;
+  const user = email ? await prisma.user.findFirst({ where: { email: { equals: email, mode: 'insensitive' }, isActive: true }, include: { company: { select: { name: true, brandPrimary: true } } } }) : null;
   const reply = { success: true, message: 'If that email has an account, a reset link is on its way.' };
 
   if (user) {
@@ -328,12 +339,18 @@ export const forgotPassword = asyncHandler(async (req, res) => {
         to: user.email,
         subject: 'Reset your FleetOps password',
         html: buildEmail({
-          title: 'Password reset',
-          greeting: `Hi ${user.firstName || 'there'},`,
-          body: '<p>We received a request to reset your password. Click the button below — this link is valid for <strong>30 minutes</strong> and works once.</p>',
+          icon: 'key',
+          brand: user.company?.brandPrimary,
+          company: user.company?.name,
+          title: 'Reset Your Password',
+          subtitle: 'We received a request to reset the password for your FleetOps account.',
+          greeting: `Hello <strong>${user.firstName || 'there'}</strong>,`,
+          body: '<p style="margin:0;">Use the button below to choose a new password. The link works <strong>once</strong>.</p>',
+          details: [{ label: 'Account', value: user.email }],
           ctaUrl: link,
-          ctaLabel: 'Reset my password',
-          note: "If you didn't request a password reset, you can safely ignore this email. Your password won't change.",
+          ctaLabel: 'Reset My Password',
+          expires: `This link will expire on ${expiryText(0.5)}.`,
+          note: "If you didn't ask to reset your password, you can safely ignore this email. Your password won't change.",
         }),
         text: `Reset your FleetOps password (valid 30 min, works once): ${link}`,
       });
@@ -408,7 +425,7 @@ export const trackInviteClick = asyncHandler(async (req, res) => {
 // POST /api/auth/resend-invitation  (SUPER_ADMIN / ICT_ADMIN)
 export const resendInvitation = asyncHandler(async (req, res) => {
   const { userId } = req.body;
-  const user = await prisma.user.findUnique({ where: { id: userId } });
+  const user = await prisma.user.findUnique({ where: { id: userId }, include: { company: { select: { name: true, brandPrimary: true } } } });
   if (!user || !user.isActive) throw ApiError.notFound('User not found');
   if (user.invitationAcceptedAt) throw ApiError.badRequest('This user has already accepted their invitation and set a password.');
 
@@ -418,12 +435,23 @@ export const resendInvitation = asyncHandler(async (req, res) => {
     to: user.email,
     subject: 'Reminder: your FleetOps invitation is waiting',
     html: buildEmail({
-      title: 'Your invitation is still waiting',
-      greeting: `Hi ${user.firstName},`,
-      body: `<p>Just a reminder — your FleetOps account is set up and ready for you. Use the button below to set your password and get started. The link expires in <strong>72 hours</strong>.</p><p>If you need help, reach out to your administrator.</p>`,
+      icon: 'invite',
+      brand: user.company?.brandPrimary,
+      company: user.company?.name,
+      title: 'Your Invitation Is Waiting',
+      subtitle: `Your FleetOps account for ${user.company?.name || 'SSN Group'} is set up and ready for you.`,
+      greeting: `Hello <strong>${user.firstName}</strong>,`,
+      body: '<p style="margin:0;">Just a reminder: set your password to start using FleetOps. If you need help, reach out to your administrator.</p>',
+      details: [
+        { label: 'Your role', value: String(user.role || '').toLowerCase().replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase()), pill: true },
+        { label: 'Email', value: user.email },
+        { label: 'Organization', value: user.company?.name || 'SSN Group' },
+      ],
       ctaUrl: link,
-      ctaLabel: 'Accept invitation & set password',
-      note: 'If you weren\'t expecting this, you can safely ignore it.',
+      ctaLabel: 'Accept Invitation & Set Password',
+      expires: `This invitation will expire on ${expiryText(72)}.`,
+      info: { title: 'What is FleetOps?', text: 'FleetOps is our integrated fleet management platform for operations, maintenance, compliance and performance across our fleet.' },
+      note: "If you weren't expecting this, you can safely ignore it.",
     }),
     text: `Reminder: your FleetOps account is ready. Set your password within 72 hours: ${link}`,
   });

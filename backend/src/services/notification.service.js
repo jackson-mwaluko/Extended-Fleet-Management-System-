@@ -1,5 +1,9 @@
 import prisma from '../config/prisma.js';
 import { enqueueEmail } from './queue.js';
+import { buildEmail } from './email.service.js';
+
+const escapeHtml = (v) => String(v ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+import { env } from '../config/env.js';
 import { publish } from './eventBus.js';
 import { canReceiveNotification } from './notificationVisibility.service.js';
 import { sendPush } from './push.service.js';
@@ -51,7 +55,7 @@ export async function notify({ userId, type, title, message, link, email = false
       notificationId: notification?.id,
       to: user.email,
       subject: title,
-      html: `<p>${message}</p>${link ? `<p><a href="${link}">View in FleetOps</a></p>` : ''}`,
+      html: buildEmail({ icon: 'bell', title: title || 'FleetOps notification', body: `<p style="margin:0;">${escapeHtml(message)}</p>`, ctaUrl: link ? (/^https?:/.test(link) ? link : `${env.clientUrl}${link}`) : undefined, ctaLabel: 'View in FleetOps', note: 'You get this email because email notifications are on in your FleetOps profile.' }),
       text: message,
     });
   }
