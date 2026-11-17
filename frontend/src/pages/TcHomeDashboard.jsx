@@ -27,8 +27,6 @@ import ReportProblemIcon from '@mui/icons-material/ReportProblemRounded';
 import WavingHandIcon from '@mui/icons-material/WavingHandOutlined';
 import { useApiData } from '../api/useApiData.js';
 import { useAuth } from '../context/AuthContext.jsx';
-import { ResponsiveDialog } from '../components/common/ui.jsx';
-import TripTimeline from '../components/fleet/TripTimeline.jsx';
 import { Deck, Glass, SlimHeader, StatusPill, useDeck } from '../components/dashboard/commandUi.jsx';
 import {
   FleetSpotlight, JourneyOverview, JourneyTimeline, LiveTrackingSoon, MetricTile, MoreLink, SectionTitle,
@@ -36,6 +34,7 @@ import {
 } from '../components/dashboard/journeyDeck.jsx';
 import { operationView, useFleetStatus, useReadinessTripType } from '../components/dashboard/FleetStatusBoard.jsx';
 import { prefetchRoute } from '../utils/prefetchRoute.js';
+import JourneyDialog from '../components/fleet/JourneyDialog.jsx';
 
 const greeting = () => { const h = new Date().getHours(); return h < 12 ? 'Good morning' : h < 17 ? 'Good afternoon' : 'Good evening'; };
 const n = (v) => Number(v || 0);
@@ -268,32 +267,12 @@ export default function TcHomeDashboard() {
         <MyAllocation allocation={allocation} loading={loadingBoard} onOpen={() => navigate('/fleet/my-handovers')} />
       </Box>
 
-      {openJourney && (
-        <ResponsiveDialog open onClose={() => setOpenJourney(null)} maxWidth="sm" fullWidth>
-          <Box sx={{ p: 2.5 }}>
-            <Stack direction="row" alignItems="baseline" spacing={1} sx={{ mb: 1.5 }}>
-              <Typography variant="h6" fontWeight={800}>{openJourney.truck || 'Trip'} · {openJourney.number}</Typography>
-              <Typography sx={{ fontSize: 12.5, color: 'text.secondary' }}>
-                {[openJourney.origin, openJourney.destination].filter(Boolean).join(' → ') || openJourney.route || ''}
-              </Typography>
-            </Stack>
-            <TripTimeline tripId={openJourney.id} highlightStage={openJourney.worstStage} />
-            <Stack direction="row" spacing={1} sx={{ mt: 2 }}>
-              <Button size="small" variant="contained" disableElevation onClick={() => navigate(`/fleet/trips/${openJourney.id}/updates`)} sx={{ borderRadius: 999, textTransform: 'none', fontWeight: 700 }}>
-                Trip updates
-              </Button>
-              {openJourney.vehicleId && (
-                <Button size="small" variant="outlined" onClick={() => navigate(`/fleet/vehicles/${openJourney.vehicleId}`)} sx={{ borderRadius: 999, textTransform: 'none', fontWeight: 700 }}>
-                  Open truck
-                </Button>
-              )}
-              <Button size="small" variant="text" onClick={() => setOpenJourney(null)} sx={{ borderRadius: 999, textTransform: 'none', fontWeight: 700 }}>
-                Close
-              </Button>
-            </Stack>
-          </Box>
-        </ResponsiveDialog>
-      )}
+      <JourneyDialog
+        journey={openJourney}
+        onClose={() => setOpenJourney(null)}
+        onMoved={(toStatus) => { setOpenJourney((j) => (j ? { ...j, status: toStatus } : j)); board.refresh({ fresh: 1 }); }}
+        navigate={navigate}
+      />
     </Deck>
   );
 }

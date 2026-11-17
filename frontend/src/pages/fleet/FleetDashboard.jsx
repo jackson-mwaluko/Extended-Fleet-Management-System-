@@ -31,8 +31,6 @@ import InsightsIcon from '@mui/icons-material/InsightsOutlined';
 import { api } from '../../api/client.js';
 import { useApiData } from '../../api/useApiData.js';
 import { useDelayedLoading } from '../../components/common/pageLoad.jsx';
-import { ResponsiveDialog } from '../../components/common/ui.jsx';
-import TripTimeline from '../../components/fleet/TripTimeline.jsx';
 import { Deck, Glass, SignalButton, SlimHeader, StatusPill } from '../../components/dashboard/commandUi.jsx';
 import {
   FleetSpotlight, JourneyOverview, JourneyTimeline, LiveTrackingSoon,
@@ -40,6 +38,9 @@ import {
 } from '../../components/dashboard/journeyDeck.jsx';
 import { prefetchRoute } from '../../utils/prefetchRoute.js';
 import { TripTypeToggle, TruckListDialog, TrucksAndDriversPanel, operationView, useFleetStatus, useReadinessTripType } from '../../components/dashboard/FleetStatusBoard.jsx';
+import JourneyDialog from '../../components/fleet/JourneyDialog.jsx';
+import MonitorHeartIcon from '@mui/icons-material/MonitorHeartOutlined';
+import GroupsIcon from '@mui/icons-material/GroupsOutlined';
 
 const COLORS = ['#6366f1', '#34d399', '#fbbf24', '#fb7185', '#a78bfa', '#22d3ee'];
 
@@ -302,7 +303,7 @@ export default function FleetDashboard() {
 
           <Glass sx={{ p: { xs: 2, md: 2.4 }, mb: 2 }}>
             <Stack direction={{ xs: 'column', sm: 'row' }} justifyContent="space-between" alignItems={{ sm: 'center' }} spacing={1} sx={{ mb: 2 }}>
-              <Typography sx={{ fontWeight: 700, letterSpacing: '-0.02em' }}>Fleet health pulse</Typography>
+              <SectionHead icon={MonitorHeartIcon} title="Fleet health pulse" sub="Tap a tile to see the trucks behind it" />
               <Box component="button" type="button" onClick={() => {
                 setShowAllTcPressure(true);
                 document.getElementById('tc-workload-pressure')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
@@ -311,102 +312,143 @@ export default function FleetDashboard() {
               </Box>
             </Stack>
             <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', sm: '1fr 1fr', lg: 'repeat(4, minmax(0, 1fr))' }, gap: 1.5 }}>
-              <HealthMeter label="Fleet utilization" value={utilizationPct} detail={`${fs.onTrip || 0} trucks on a trip`} tone={!totalFleet ? 'info' : utilizationPct >= 85 ? 'warning' : 'primary'} onClick={() => setTruckList({ kind: 'onTrip', title: 'Trucks currently on trips', rows: onTripRows })} />
-              <HealthMeter label={view.opData ? `Ready for ${tripWord} trips` : 'Ready for allocation'} value={availabilityPct} detail={`${fs.ready || 0} trucks free with driver, trailer & documents`} tone={!totalFleet ? 'info' : availabilityPct < 20 ? 'warning' : 'success'} onClick={() => setTruckList({ kind: 'ready', title: `Ready for ${tripWord} trips`, rows: readyRows })} />
-              <HealthMeter label="Trip delay rate" value={delayedPct} detail={`${t.delayed || 0} delayed`} tone={!Number(t.active || 0) ? 'info' : delayedPct >= 20 ? 'error' : delayedPct ? 'warning' : 'success'} onClick={() => navigate('/fleet/trips?status=DELAYED')} />
-              <Box component="button" type="button" onClick={() => navigate('/fleet/vehicles?coordinatorId=UNASSIGNED')} sx={{ all: 'unset', boxSizing: 'border-box', p: 1.6, borderRadius: '16px', bgcolor: (th) => alpha(th.palette.text.primary, 0.035), height: '100%', cursor: 'pointer', '&:hover': { bgcolor: (th) => alpha(th.palette.warning.main, 0.09) }, '&:focus-visible': { outline: '2px solid', outlineColor: 'warning.main', outlineOffset: 2 } }}>
-                <Typography sx={{ fontSize: 12, color: 'text.secondary' }}>Trucks without permanent TC</Typography>
-                <Stack direction="row" alignItems="baseline" spacing={0.6} sx={{ mt: 0.6 }}>
-                  <Typography sx={{ fontSize: 28, fontWeight: 700, letterSpacing: '-0.04em', lineHeight: 1 }}>{unallocatedTrucks}</Typography>
-                  <Typography sx={{ fontSize: 12, color: 'text.secondary' }}>of {totalFleet}</Typography>
-                </Stack>
-                <Typography sx={{ mt: 0.8, fontSize: 12, color: !totalFleet ? 'text.secondary' : unallocatedTrucks ? 'warning.main' : 'success.main' }}>
-                  {!totalFleet ? 'No trucks to assign' : unallocatedTrucks ? 'Allocate before dispatch pressure' : 'All trucks assigned'}
-                </Typography>
-              </Box>
+              <PulseTile label="Fleet utilisation" value={utilizationPct} detail={`${fs.onTrip || 0} trucks on a trip`} color={!totalFleet ? TONE.info : utilizationPct >= 85 ? TONE.warning : TONE.primary} onClick={() => setTruckList({ kind: 'onTrip', title: 'Trucks currently on trips', rows: onTripRows })} />
+              <PulseTile label={view.opData ? `Ready for ${tripWord} trips` : 'Ready for allocation'} value={availabilityPct} detail={`${fs.ready || 0} free with driver, trailer & documents`} color={!totalFleet ? TONE.info : availabilityPct < 20 ? TONE.warning : TONE.success} onClick={() => setTruckList({ kind: 'ready', title: `Ready for ${tripWord} trips`, rows: readyRows })} />
+              <PulseTile label="Trip delay rate" value={delayedPct} detail={`${t.delayed || 0} of ${t.active || 0} active trips delayed`} color={!Number(t.active || 0) ? TONE.info : delayedPct >= 20 ? TONE.error : delayedPct ? TONE.warning : TONE.success} onClick={() => navigate('/fleet/trips?status=DELAYED')} />
+              <PulseTile label="Trucks without a TC" value={totalFleet ? Math.round((unallocatedTrucks / totalFleet) * 100) : 0} big={unallocatedTrucks} of={totalFleet}
+                detail={!totalFleet ? 'No trucks to assign' : unallocatedTrucks ? 'Allocate before dispatch pressure' : 'Every truck has a coordinator'}
+                color={!totalFleet ? TONE.info : unallocatedTrucks ? TONE.warning : TONE.success} onClick={() => navigate('/fleet/vehicles?coordinatorId=UNASSIGNED')} />
             </Box>
           </Glass>
 
           <Glass sx={{ p: { xs: 2, md: 2.4 } }}>
-            <Stack id="tc-workload-pressure" direction={{ xs: 'column', sm: 'row' }} justifyContent="space-between" alignItems={{ sm: 'center' }} spacing={1.5} sx={{ scrollMarginTop: 88 }}>
-              <Typography sx={{ fontWeight: 700, letterSpacing: '-0.02em' }}>TC workload pressure</Typography>
-              <Button
-                size="small"
-                variant="contained"
-                disableElevation
-                onPointerEnter={() => prefetchRoute('/fleet/handovers')}
-                onClick={() => navigate('/fleet/handovers')}
-                endIcon={<ArrowForwardIcon />}
-                sx={{ borderRadius: 999, fontWeight: 700, textTransform: 'none', px: 2 }}
-              >
-                Balance assignments
-              </Button>
+            <Stack id="tc-workload-pressure" direction={{ xs: 'column', sm: 'row' }} justifyContent="space-between" alignItems={{ sm: 'center' }} spacing={1.5} sx={{ scrollMarginTop: 88, mb: 2 }}>
+              <SectionHead icon={GroupsIcon} title="TC workload pressure" sub={tcCapacity.length ? `${tcCapacity.length} coordinators · ${assignedPermanent.toLocaleString()} trucks assigned · fullest first` : 'Trucks per coordinator against their limit'} />
+              <Stack direction="row" spacing={1} alignItems="center">
+                {tcCapacity.length > shownTcCapacity.length && (
+                  <Button size="small" onClick={() => setShowAllTcPressure(true)} sx={{ borderRadius: 999, fontWeight: 700, textTransform: 'none' }}>Show all {tcCapacity.length}</Button>
+                )}
+                <Button
+                  size="small"
+                  variant="contained"
+                  disableElevation
+                  onPointerEnter={() => prefetchRoute('/fleet/handovers')}
+                  onClick={() => navigate('/fleet/handovers')}
+                  endIcon={<ArrowForwardIcon />}
+                  sx={{ borderRadius: 999, fontWeight: 800, textTransform: 'none', px: 2, height: 36 }}
+                >
+                  Balance assignments
+                </Button>
+              </Stack>
             </Stack>
             {tcCapacity.length ? (
-              <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', sm: '1fr 1fr', lg: 'repeat(3, minmax(0, 1fr))' }, gap: 1.5, mt: 2 }}>
-                {shownTcCapacity.map((row) => {
-                  const pct = Math.min(100, Number(row.utilizationPct ?? ((row.assigned || 0) / Math.max(1, row.max || 1) * 100)));
-                  const pressure = row.remaining <= 0 ? 'error' : pct >= 80 ? 'warning' : 'success';
-                  return (
-                    <Box key={row.id} onClick={() => navigate(`/fleet/vehicles?coordinatorId=${encodeURIComponent(row.id)}`)} role="link" tabIndex={0} onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); navigate(`/fleet/vehicles?coordinatorId=${encodeURIComponent(row.id)}`); } }} sx={{ p: 1.6, borderRadius: '16px', bgcolor: (th) => alpha(th.palette.text.primary, 0.035), cursor: 'pointer', '&:hover': { bgcolor: (th) => alpha(th.palette.primary.main, 0.08) }, '&:focus-visible': { outline: '2px solid', outlineColor: 'primary.main' } }}>
-                      <Stack direction="row" justifyContent="space-between" spacing={1} alignItems="center">
-                        <Box sx={{ minWidth: 0 }}>
-                          <Typography sx={{ fontWeight: 700 }} noWrap>{row.name}</Typography>
-                          <Typography sx={{ fontSize: 12, color: 'text.secondary' }}>{row.truckLimitSource || 'GLOBAL'}</Typography>
-                        </Box>
-                        <Typography sx={{ fontSize: 12, fontWeight: 700, color: `${pressure}.main`, flexShrink: 0 }}>{row.remaining ?? 0} left</Typography>
-                      </Stack>
-                      <Stack direction="row" justifyContent="space-between" sx={{ mt: 1.5, mb: 0.6 }}>
-                        <Typography sx={{ fontSize: 12, color: 'text.secondary' }}>Assigned</Typography>
-                        <Typography sx={{ fontSize: 12, fontWeight: 700 }}>{row.assigned || 0} / {row.max || 0}</Typography>
-                      </Stack>
-                      <LinearProgress variant="determinate" value={pct} color={pressure} sx={{ height: 8, borderRadius: 99, bgcolor: (th) => alpha(th.palette[pressure].main, 0.12) }} />
-                    </Box>
-                  );
-                })}
+              <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', sm: '1fr 1fr', lg: 'repeat(3, minmax(0, 1fr))' }, gap: 1.5 }}>
+                {shownTcCapacity.map((row) => <TcCard key={row.id} row={row} onOpen={() => navigate(`/fleet/vehicles?coordinatorId=${encodeURIComponent(row.id)}`)} />)}
               </Box>
-            ) : <Typography sx={{ mt: 2, color: 'text.secondary', fontWeight: 600 }}>No TC capacity data yet.</Typography>}
+            ) : <Typography sx={{ color: 'text.secondary', fontWeight: 600 }}>No TC capacity data yet.</Typography>}
           </Glass>
         </>
       )}
 
       <TruckListDialog view={truckList} onClose={() => setTruckList(null)} onOpen={(row) => navigate(`/fleet/vehicles/${row.id}`)} />
 
-      {openJourney && (
-        <ResponsiveDialog open onClose={() => setOpenJourney(null)} maxWidth="sm" fullWidth>
-          <Box sx={{ p: 2.5 }}>
-            <Stack direction="row" alignItems="baseline" spacing={1} sx={{ mb: 1.5 }}>
-              <Typography variant="h6" fontWeight={800}>{openJourney.truck || 'Trip'} · {openJourney.number}</Typography>
-              <Typography sx={{ fontSize: 12.5, color: 'text.secondary' }}>
-                {[openJourney.origin, openJourney.destination].filter(Boolean).join(' → ') || openJourney.route || ''}
-              </Typography>
-            </Stack>
-            <TripTimeline tripId={openJourney.id} highlightStage={openJourney.worstStage} />
-            <Stack direction="row" spacing={1} sx={{ mt: 2 }}>
-              <Button size="small" variant="contained" disableElevation onClick={() => navigate(`/fleet/trips/${openJourney.id}/updates`)} sx={{ borderRadius: 999, textTransform: 'none', fontWeight: 700 }}>
-                Trip updates
-              </Button>
-              <Button size="small" variant="text" onClick={() => setOpenJourney(null)} sx={{ borderRadius: 999, textTransform: 'none', fontWeight: 700 }}>
-                Close
-              </Button>
-            </Stack>
-          </Box>
-        </ResponsiveDialog>
-      )}
+      <JourneyDialog
+        journey={openJourney}
+        onClose={() => setOpenJourney(null)}
+        onMoved={(toStatus) => { setOpenJourney((j) => (j ? { ...j, status: toStatus } : j)); board.refresh({ fresh: 1 }); }}
+        navigate={navigate}
+      />
     </Deck>
   );
 }
 
-function HealthMeter({ label, value, detail, tone = 'primary', onClick }) {
-  const pct = Math.max(0, Math.min(100, Number(value || 0)));
+const TONE = { primary: '#4f46e5', success: '#16a34a', warning: '#d97706', error: '#dc2626', info: '#64748b' };
+const LIMIT_SOURCE = { COORDINATOR: 'Own limit', COMPANY: 'Company limit', GLOBAL: 'Standard limit' };
+
+function SectionHead({ icon: Icon, title, sub }) {
   return (
-    <Box component="button" type="button" onClick={onClick} sx={{ all: 'unset', boxSizing: 'border-box', display: 'block', width: '100%', textAlign: 'left', p: 1.6, borderRadius: '16px', bgcolor: (th) => alpha(th.palette.text.primary, 0.035), height: '100%', cursor: 'pointer', '&:hover': { bgcolor: (th) => alpha(th.palette.primary.main, 0.075) }, '&:focus-visible': { outline: '2px solid', outlineColor: `${tone}.main`, outlineOffset: 2 } }}>
-      <Stack direction="row" justifyContent="space-between" spacing={1}>
-        <Typography sx={{ fontSize: 12, color: 'text.secondary' }}>{label}</Typography>
-        <Typography sx={{ fontSize: 12, fontWeight: 700, color: `${tone}.main` }}>{pct}%</Typography>
-      </Stack>
-      <LinearProgress variant="determinate" value={pct} color={tone} sx={{ height: 8, borderRadius: 99, my: 1.1, bgcolor: (th) => alpha(th.palette[tone].main, 0.12) }} />
-      <Typography sx={{ fontSize: 12, color: 'text.secondary' }}>{detail}</Typography>
+    <Stack direction="row" spacing={1.25} alignItems="center" sx={{ minWidth: 0 }}>
+      <Box sx={{ width: 40, height: 40, borderRadius: '12px', display: 'grid', placeItems: 'center', flexShrink: 0, color: 'primary.main', bgcolor: (th) => alpha(th.palette.primary.main, 0.1) }}><Icon fontSize="small" /></Box>
+      <Box sx={{ minWidth: 0 }}>
+        <Typography sx={{ fontSize: 17, fontWeight: 900, letterSpacing: '-0.02em' }}>{title}</Typography>
+        {sub && <Typography sx={{ fontSize: 12.5, color: 'text.secondary' }}>{sub}</Typography>}
+      </Box>
+    </Stack>
+  );
+}
+
+/** A ring that fills to a share out of 100. */
+function MiniRing({ value, color, size = 58, children }) {
+  const v = Math.max(0, Math.min(100, Number(value || 0)));
+  const stroke = 7;
+  const r = (size - stroke) / 2;
+  const c = 2 * Math.PI * r;
+  return (
+    <Box sx={{ position: 'relative', width: size, height: size, flexShrink: 0 }}>
+      <svg width={size} height={size} style={{ transform: 'rotate(-90deg)' }} aria-hidden>
+        <circle cx={size / 2} cy={size / 2} r={r} fill="none" stroke={alpha(color, 0.15)} strokeWidth={stroke} />
+        <circle cx={size / 2} cy={size / 2} r={r} fill="none" stroke={color} strokeWidth={stroke} strokeLinecap="round" strokeDasharray={c} strokeDashoffset={c * (1 - v / 100)} style={{ transition: 'stroke-dashoffset .6s ease' }} />
+      </svg>
+      <Box sx={{ position: 'absolute', inset: 0, display: 'grid', placeItems: 'center' }}>{children}</Box>
+    </Box>
+  );
+}
+
+function PulseTile({ label, value, detail, color, onClick, big, of }) {
+  const pct = Math.max(0, Math.min(100, Math.round(Number(value || 0))));
+  return (
+    <Box component="button" type="button" onClick={onClick} aria-label={`${label} ${big ?? pct}${big == null ? '%' : ''}`}
+      sx={{
+        all: 'unset', boxSizing: 'border-box', display: 'flex', alignItems: 'center', gap: 1.5, width: '100%', p: 1.6, borderRadius: '18px', cursor: 'pointer',
+        bgcolor: alpha(color, 0.06), border: '1.5px solid', borderColor: alpha(color, 0.16),
+        transition: 'transform .15s ease, border-color .15s ease, box-shadow .15s ease',
+        '&:hover': { transform: 'translateY(-2px)', borderColor: alpha(color, 0.45), boxShadow: `0 14px 26px -20px ${color}` },
+        '&:focus-visible': { outline: '2px solid', outlineColor: color, outlineOffset: 2 },
+      }}>
+      <MiniRing value={pct} color={color}>
+        <Typography sx={{ fontSize: 13, fontWeight: 900, color }}>{pct}%</Typography>
+      </MiniRing>
+      <Box sx={{ minWidth: 0 }}>
+        <Typography sx={{ fontSize: 12.5, fontWeight: 800, color }} noWrap title={label}>{label}</Typography>
+        {big != null && (
+          <Typography sx={{ fontSize: 22, fontWeight: 900, letterSpacing: '-0.03em', lineHeight: 1.1 }}>
+            {big}<Box component="span" sx={{ fontSize: 12.5, fontWeight: 700, color: 'text.secondary', ml: 0.5 }}>of {of}</Box>
+          </Typography>
+        )}
+        <Typography sx={{ fontSize: 12, color: 'text.secondary', mt: big != null ? 0 : 0.4 }}>{detail}</Typography>
+      </Box>
+    </Box>
+  );
+}
+
+function TcCard({ row, onOpen }) {
+  const assigned = Number(row.assigned || 0);
+  const max = Number(row.max || 0);
+  const pct = Math.min(100, Number(row.utilizationPct ?? (assigned / Math.max(1, max)) * 100));
+  const color = row.remaining <= 0 ? TONE.error : pct >= 80 ? TONE.warning : TONE.success;
+  const initials = String(row.name || '?').replace(/\(.*?\)/g, '').trim().split(/\s+/).map((w) => w[0]).slice(0, 2).join('').toUpperCase();
+  return (
+    <Box role="link" tabIndex={0} onClick={onOpen} onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onOpen(); } }}
+      sx={{
+        display: 'flex', alignItems: 'center', gap: 1.5, p: 1.6, borderRadius: '18px', cursor: 'pointer', bgcolor: 'background.paper',
+        border: '1px solid', borderColor: (th) => alpha(th.palette.divider, 0.8),
+        transition: 'transform .15s ease, border-color .15s ease, box-shadow .15s ease',
+        '&:hover': { transform: 'translateY(-2px)', borderColor: alpha(color, 0.45), boxShadow: `0 14px 26px -22px ${color}` },
+        '&:focus-visible': { outline: '2px solid', outlineColor: 'primary.main' },
+      }}>
+      <Box sx={{ width: 42, height: 42, borderRadius: '50%', display: 'grid', placeItems: 'center', flexShrink: 0, fontSize: 14, fontWeight: 900, color: 'primary.main', bgcolor: (th) => alpha(th.palette.primary.main, 0.1) }}>{initials}</Box>
+      <Box sx={{ flex: 1, minWidth: 0 }}>
+        <Typography sx={{ fontSize: 14, fontWeight: 900 }} noWrap title={row.name}>{row.name}</Typography>
+        <Typography sx={{ fontSize: 12, color: 'text.secondary' }} noWrap>
+          <b>{assigned.toLocaleString()}</b> of {max.toLocaleString()} trucks · {LIMIT_SOURCE[row.truckLimitSource] || 'Standard limit'}
+        </Typography>
+        <Box component="span" sx={{ display: 'inline-block', mt: 0.6, px: 0.9, py: 0.15, borderRadius: 99, fontSize: 11.5, fontWeight: 800, color, bgcolor: alpha(color, 0.12) }}>
+          {row.remaining <= 0 ? 'Full' : `${Number(row.remaining ?? 0).toLocaleString()} left`}
+        </Box>
+      </Box>
+      <MiniRing value={pct} color={color} size={54}>
+        <Typography sx={{ fontSize: 12, fontWeight: 900, color }}>{Math.round(pct)}%</Typography>
+      </MiniRing>
     </Box>
   );
 }

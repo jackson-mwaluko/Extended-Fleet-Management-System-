@@ -447,9 +447,9 @@ export default function TruckShowcase({ vehicle, ops, opsState = 'ready', mainte
 
   return (
     <Box sx={{ mb: 2.5 }}>
-      <Box sx={{ display: 'grid', gap: 2, alignItems: 'start', gridTemplateColumns: { xs: '1fr', md: 'minmax(0, 1fr) minmax(0, 1fr)', xl: 'minmax(0, 1.55fr) minmax(0, 1fr) minmax(0, 0.95fr)' } }}>
+      <Box sx={{ display: 'grid', gap: 2, alignItems: 'start', gridTemplateColumns: { xs: '1fr', md: 'minmax(0, 1.3fr) minmax(0, 1fr)' } }}>
         {/* ── Column 1: the truck in 3D, and its record ── */}
-        <Stack spacing={2} sx={{ minWidth: 0, gridColumn: { md: '1 / -1', xl: 'auto' } }}>
+        <Stack spacing={2} sx={{ minWidth: 0 }}>
           <Card2 title="3D View" icon={ViewInArIcon} sx={{ p: 1.5, pt: 2 }} action={<Typography sx={{ fontSize: 12.5, color: 'text.secondary', pr: 0.5 }}>Drag to turn · click a part</Typography>}>
             <Truck3DViewer
               truckNumber={v.registrationNumber}
@@ -461,6 +461,8 @@ export default function TruckShowcase({ vehicle, ops, opsState = 'ready', mainte
               selectedComponent={selected}
               onSelectComponent={setSelected}
               chips={statusChips}
+              // Opens still, at the front three-quarter view; 360° turns it.
+              autoRotate={false}
               height={{ xs: 300, md: 400 }}
               sx={{ borderRadius: '14px' }}
             />
@@ -497,7 +499,7 @@ export default function TruckShowcase({ vehicle, ops, opsState = 'ready', mainte
           </Card2>
         </Stack>
 
-        {/* ── Column 2: its health, its trailer, its driver ── */}
+        {/* ── Beside the 3D truck: health, trailer, driver ── */}
         <Stack spacing={2} sx={{ minWidth: 0 }}>
           {selected ? (
             <TruckComponentPanel
@@ -540,13 +542,13 @@ export default function TruckShowcase({ vehicle, ops, opsState = 'ready', mainte
             )}
           </Card2>
         </Stack>
+      </Box>
 
-        {/* ── Column 3: what to do, where it is, what happened ── */}
-        <Stack spacing={2} sx={{ minWidth: 0 }}>
-          <QuickActions actions={allActions} />
-          <LiveLocation trip={trip} technology={ops?.technology || []} onTelemetry={actions.telemetry} waiting={waiting} />
-          <RecentActivity timeline={ops?.history?.timeline || []} onAll={actions.history} waiting={waiting} navigate={navigate} />
-        </Stack>
+      {/* ── Full width, side by side: what to do, where it is, what happened ── */}
+      <Box sx={{ display: 'grid', gap: 2, mt: 2, alignItems: 'stretch', gridTemplateColumns: { xs: '1fr', md: 'repeat(2, minmax(0, 1fr))', lg: 'repeat(3, minmax(0, 1fr))' }, '& > *': { height: '100%' } }}>
+        <QuickActions actions={allActions} />
+        <LiveLocation trip={trip} technology={ops?.technology || []} onTelemetry={actions.telemetry} waiting={waiting} />
+        <RecentActivity timeline={ops?.history?.timeline || []} onAll={actions.history} waiting={waiting} navigate={navigate} />
       </Box>
       <Stack direction="row" spacing={1} alignItems="center" sx={{ mt: 2, color: 'text.secondary' }}>
         <Box sx={{ width: 8, height: 8, borderRadius: '50%', bgcolor: opsState === 'ready' ? STATUS.GOOD.hex : 'text.disabled' }} />

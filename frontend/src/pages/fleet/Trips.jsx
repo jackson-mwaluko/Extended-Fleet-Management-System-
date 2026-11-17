@@ -19,6 +19,7 @@ import Inventory2Icon from '@mui/icons-material/Inventory2Outlined';
 import HistoryIcon from '@mui/icons-material/HistoryOutlined';
 import UploadFileIcon from '@mui/icons-material/UploadFileOutlined';
 import { api } from '../../api/client.js';
+import { nextStatuses } from '../../components/fleet/TripStatusActions.jsx';
 import FleetBulkImport from '../../components/fleet/FleetBulkImport.jsx';
 import { SearchableTruckSelect } from '../../components/fleet/SearchableTruckSelect.jsx';
 import { useToast } from '../../context/ToastContext.jsx';
@@ -679,12 +680,3 @@ function InfoTile({ icon: Icon, label, value, sub }) {
   );
 }
 
-function nextStatuses(s) {
-  const M = {
-    ACCEPTED: ['PRE_TRIP_INSPECTION'], PRE_TRIP_INSPECTION: ['READY_FOR_LOADING', 'SUSPENDED'],
-    READY_FOR_LOADING: ['LOADING'], LOADING: ['LOADED'], LOADED: ['DEPARTED'], DEPARTED: ['IN_TRANSIT', 'DELAYED', 'AT_BORDER', 'ARRIVED'],
-    IN_TRANSIT: ['DELAYED', 'AT_BORDER', 'ARRIVED'], DELAYED: ['IN_TRANSIT', 'ARRIVED'], AT_BORDER: ['IN_TRANSIT', 'ARRIVED'],
-    ARRIVED: ['OFFLOADING'], OFFLOADING: ['COMPLETED'],
-  };
-  return M[s] || [];
-}

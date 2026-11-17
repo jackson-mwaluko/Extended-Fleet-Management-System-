@@ -30,6 +30,8 @@ import ScheduleIcon from '@mui/icons-material/ScheduleOutlined';
 import HistoryIcon from '@mui/icons-material/HistoryOutlined';
 import DeleteOutlineIcon from '@mui/icons-material/DeleteOutlineOutlined';
 import { alpha } from '@mui/material/styles';
+import ChevronRightIcon from '@mui/icons-material/ChevronRightRounded';
+import BlockIcon from '@mui/icons-material/BlockRounded';
 import { useNavigate, useParams } from 'react-router-dom';
 import ComplianceActionDesk from '../../components/compliance/ComplianceActionDesk.jsx';
 import { useAuth } from '../../context/AuthContext.jsx';
@@ -704,110 +706,83 @@ const pctTone = (pct) => (pct >= 90 ? 'success' : pct >= 60 ? 'warning' : 'error
 // mean two things at once in the same card.
 const REGISTER_IDENTITY = { trucks: '#6366f1', trailers: '#0891b2', drivers: '#7c3aed' };
 
-// One trip type in its own tile. Every size goes through d.fs() so the card
-// follows the text size set in Settings; a hard-coded fontSize would ignore it.
-function TripTile({ label, swatch, ready, total, percent }) {
-  const d = useDeck();
-  const tone = d.tone(pctTone(percent));
-  return (
-    <Box sx={{ minWidth: 0, borderRadius: '16px', px: 1.6, py: 1.3, bgcolor: alpha(tone, d.dark ? 0.14 : 0.09) }}>
-      <Stack direction="row" spacing={0.75} alignItems="center">
-        <Box sx={{ width: 8, height: 8, borderRadius: '3px', bgcolor: `${swatch}.main`, flexShrink: 0 }} />
-        <Typography sx={{ fontSize: d.fs(11.5), fontWeight: 650, color: 'text.secondary' }} noWrap>{label}</Typography>
-      </Stack>
-      <Typography sx={{ mt: 0.25, fontSize: d.fs(26), fontWeight: 800, letterSpacing: '-0.045em', lineHeight: 1.15, color: tone, fontVariantNumeric: 'tabular-nums' }}>
-        {ready.toLocaleString()}
-        <Box component="span" sx={{ fontSize: d.fs(12.5), fontWeight: 600, color: 'text.secondary', letterSpacing: 0 }}> / {total.toLocaleString()}</Box>
-      </Typography>
-      <Typography sx={{ fontSize: d.fs(11.5), fontWeight: 700, color: tone, fontVariantNumeric: 'tabular-nums' }}>{percent}% ready</Typography>
-    </Box>
-  );
-}
 
-// Every non-zero band keeps a minimum width, so a handful of blocked assets in
-// a fleet of hundreds still shows up.
-function ReadinessBand({ parts, total }) {
-  const d = useDeck();
-  return (
-    <Box sx={{ display: 'flex', height: 10, gap: '2px', borderRadius: 99, overflow: 'hidden', bgcolor: d.track }}>
-      {parts.filter((part) => part.value > 0).map((part) => (
-        <Tooltip key={part.key} title={`${part.label}: ${part.value.toLocaleString()}`}>
-          <Box sx={{ width: `${total ? (part.value / total) * 100 : 0}%`, minWidth: 6, bgcolor: `${part.tone}.main` }} />
-        </Tooltip>
-      ))}
-    </Box>
-  );
-}
 
-function TierChip({ label, tone, value }) {
-  const d = useDeck();
+
+const ringTone = (pct) => (pct >= 95 ? '#16a34a' : pct >= 80 ? '#d97706' : '#dc2626');
+
+/** A ring gauge with its figure in the middle. */
+function ReadyRing({ percent, color, size = 96, stroke = 10, children }) {
+  const v = Math.max(0, Math.min(100, Number(percent || 0)));
+  const r = (size - stroke) / 2;
+  const c = 2 * Math.PI * r;
   return (
-    <Stack direction="row" spacing={0.75} alignItems="center" sx={{ bgcolor: d.track, borderRadius: 999, px: 1.25, py: 0.5 }}>
-      <Box sx={{ width: 8, height: 8, borderRadius: '3px', bgcolor: `${tone}.main`, flexShrink: 0 }} />
-      <Typography sx={{ fontSize: d.fs(11.5), fontWeight: 650, color: 'text.secondary' }} noWrap>{label}</Typography>
-      <Typography sx={{ fontSize: d.fs(11.5), fontWeight: 800, fontVariantNumeric: 'tabular-nums' }}>{value.toLocaleString()}</Typography>
-    </Stack>
+    <Box sx={{ position: 'relative', width: size, height: size, flexShrink: 0 }}>
+      <svg width={size} height={size} style={{ transform: 'rotate(-90deg)' }} aria-hidden>
+        <circle cx={size / 2} cy={size / 2} r={r} fill="none" stroke={alpha(color, 0.14)} strokeWidth={stroke} />
+        <circle cx={size / 2} cy={size / 2} r={r} fill="none" stroke={color} strokeWidth={stroke} strokeLinecap="round" strokeDasharray={c} strokeDashoffset={c * (1 - v / 100)} style={{ transition: 'stroke-dashoffset .7s ease' }} />
+      </svg>
+      <Box sx={{ position: 'absolute', inset: 0, display: 'grid', placeItems: 'center' }}>{children}</Box>
+    </Box>
   );
 }
 
 function RegisterCard({ title, unit, identity, icon: Icon, split, readiness, onOpen }) {
-  const d = useDeck();
   const local = readiness.LOCAL, transit = readiness.TRANSIT;
   const total = local.total || split.total || 0;
-  const compliantPct = split.total ? Math.round((split.compliant / split.total) * 100) : 100;
-  // Three tiers: clear for both trip types, clear for local only (transit
-  // paperwork short), held from every trip.
-  const cleared = transit.ready;
-  const transitOnly = Math.max(0, local.ready - transit.ready);
   const blocked = Math.max(0, total - local.ready);
-  const parts = [
-    { key: 'cleared', label: 'Cleared for local and transit', short: 'Both', value: cleared, tone: 'success' },
-    { key: 'transitOnly', label: 'Local only — transit paperwork short', short: 'Local only', value: transitOnly, tone: 'warning' },
-    { key: 'blocked', label: 'Blocked from all trips', short: 'Blocked', value: blocked, tone: 'error' },
-  ];
+  const localOnly = Math.max(0, local.ready - transit.ready);
+  const rings = [['Local trips', local], ['Transit trips', transit]];
   return (
-    <Glass onClick={onOpen} sx={{
-      p: { xs: 2, md: 2.5 }, display: 'flex', flexDirection: 'column', alignItems: 'stretch', justifyContent: 'flex-start',
-      gap: 2, height: '100%', borderRadius: '26px',
-      '&::before': {
-        content: '""', position: 'absolute', inset: '0 0 auto', height: 136, pointerEvents: 'none',
-        background: `linear-gradient(170deg, ${alpha(identity, d.dark ? 0.2 : 0.11)}, transparent 76%)`,
-      },
-      '& > *': { position: 'relative' },
-      '&:hover': { transform: 'translateY(-3px)', boxShadow: d.t.fleetops?.shadow?.medium },
-      transition: 'transform .2s cubic-bezier(.2,.7,.3,1), box-shadow .2s ease',
-      '@media (prefers-reduced-motion: reduce)': { transition: 'none', '&:hover': { transform: 'none' } },
-    }}>
-      <Stack direction="row" alignItems="center" spacing={1.5}>
-        <Box sx={{ width: d.fs(44), height: d.fs(44), borderRadius: '15px', display: 'grid', placeItems: 'center', flexShrink: 0, bgcolor: alpha(identity, d.dark ? 0.24 : 0.16), color: identity }}>
-          <Icon sx={{ fontSize: d.fs(22) }} />
-        </Box>
+    <Box role="button" tabIndex={0} onClick={onOpen} onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onOpen(); } }}
+      aria-label={`${title}: ${local.percent}% ready for local trips, ${transit.percent}% for transit trips`}
+      sx={{
+        p: { xs: 1.5, md: 1.75 }, borderRadius: '20px', cursor: 'pointer', bgcolor: 'background.paper', position: 'relative', overflow: 'hidden',
+        border: '1px solid', borderColor: (t) => alpha(t.palette.divider, 0.7), boxShadow: '0 16px 34px -30px rgba(15,23,42,.5)',
+        transition: 'transform .18s ease, border-color .18s ease, box-shadow .18s ease',
+        '&:hover': { transform: 'translateY(-3px)', borderColor: alpha(identity, 0.45), boxShadow: `0 22px 40px -28px ${identity}` },
+        '&:hover .reg-go': { transform: 'translateX(3px)' },
+        '&:focus-visible': { outline: '2px solid', outlineColor: identity, outlineOffset: 2 },
+        '@media (prefers-reduced-motion: reduce)': { transition: 'none', '&:hover': { transform: 'none' } },
+      }}>
+      <Box aria-hidden sx={{ position: 'absolute', top: -60, right: -40, width: 130, height: 130, borderRadius: '50%', background: `radial-gradient(circle, ${alpha(identity, 0.14)}, transparent 68%)` }} />
+      <Stack direction="row" alignItems="center" spacing={1.25} sx={{ position: 'relative' }}>
+        <Box sx={{ width: 34, height: 34, borderRadius: '11px', display: 'grid', placeItems: 'center', flexShrink: 0, color: identity, bgcolor: alpha(identity, 0.13) }}><Icon sx={{ fontSize: 18 }} /></Box>
         <Box sx={{ flex: 1, minWidth: 0 }}>
-          <Typography sx={{ fontSize: d.fs(18), fontWeight: 800, letterSpacing: '-0.03em' }}>{title}</Typography>
-          <Typography sx={{ fontSize: d.fs(12.5), color: 'text.secondary', fontVariantNumeric: 'tabular-nums' }}>{total.toLocaleString()} {unit} in service</Typography>
+          <Typography sx={{ fontSize: 15, fontWeight: 900, letterSpacing: '-0.02em', lineHeight: 1.2 }}>{title}</Typography>
+          <Typography sx={{ fontSize: 11.5, color: 'text.secondary', fontVariantNumeric: 'tabular-nums' }}>{total.toLocaleString()} {unit} in service</Typography>
         </Box>
+        <ChevronRightIcon className="reg-go" sx={{ color: 'text.secondary', transition: 'transform .18s ease' }} />
       </Stack>
 
-      <Box sx={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 1.25 }}>
-        <TripTile label="Local trips" swatch="success" ready={local.ready} total={total} percent={local.percent} />
-        <TripTile label="Transit trips" swatch="warning" ready={transit.ready} total={total} percent={transit.percent} />
+      <Box sx={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 1, my: 1.25, position: 'relative' }}>
+        {rings.map(([label, r]) => {
+          const color = ringTone(r.percent);
+          return (
+            <Stack key={label} direction="row" alignItems="center" spacing={1} sx={{ minWidth: 0 }}>
+              <ReadyRing percent={r.percent} color={color} size={54} stroke={6}>
+                <Typography sx={{ fontSize: 13.5, fontWeight: 900, letterSpacing: '-0.03em', color }}>{r.percent}%</Typography>
+              </ReadyRing>
+              <Box sx={{ minWidth: 0 }}>
+                <Typography sx={{ fontSize: 12.5, fontWeight: 800 }} noWrap>{label}</Typography>
+                <Typography sx={{ fontSize: 11.5, color: 'text.secondary', fontVariantNumeric: 'tabular-nums' }} noWrap><b>{r.ready.toLocaleString()}</b>/{total.toLocaleString()} ready</Typography>
+              </Box>
+            </Stack>
+          );
+        })}
       </Box>
 
-      <Box>
-        <ReadinessBand parts={parts} total={total} />
-        <Stack direction="row" flexWrap="wrap" useFlexGap spacing={0.9} sx={{ mt: 1.4 }}>
-          {parts.map((part) => <TierChip key={part.key} label={part.short} tone={part.tone} value={part.value} />)}
-        </Stack>
-      </Box>
-
-      <Stack direction="row" justifyContent="space-between" alignItems="center" spacing={1} flexWrap="wrap" useFlexGap
-        sx={{ mt: 'auto', pt: 1.75, borderTop: (t) => `1px solid ${alpha(t.palette.text.primary, 0.07)}` }}>
-        <Typography sx={{ fontSize: d.fs(12.5), color: 'text.secondary', fontVariantNumeric: 'tabular-nums' }}>
-          Documents <Box component="span" sx={{ color: 'text.primary', fontWeight: 700 }}>{split.compliant.toLocaleString()}/{split.total.toLocaleString()}</Box> · {compliantPct}%
-        </Typography>
-        <StatusPill label={blocked ? `${blocked.toLocaleString()} blocked` : 'All clear'} tone={blocked ? 'error' : 'success'} />
+      <Stack direction="row" spacing={0.75} flexWrap="wrap" useFlexGap sx={{ position: 'relative' }}>
+        <Box component="span" sx={{ display: 'inline-flex', alignItems: 'center', gap: 0.5, px: 0.9, py: 0.2, borderRadius: 99, fontSize: 11.5, fontWeight: 800, color: blocked ? '#dc2626' : '#16a34a', bgcolor: alpha(blocked ? '#dc2626' : '#16a34a', 0.1) }}>
+          <Box component="span" sx={{ width: 7, height: 7, borderRadius: '50%', bgcolor: 'currentColor' }} />{blocked ? `${blocked.toLocaleString()} blocked` : 'All clear'}
+        </Box>
+        {localOnly > 0 && (
+          <Box component="span" sx={{ display: 'inline-flex', alignItems: 'center', gap: 0.5, px: 0.9, py: 0.2, borderRadius: 99, fontSize: 11.5, fontWeight: 800, color: '#d97706', bgcolor: alpha('#d97706', 0.1) }}>
+            <Box component="span" sx={{ width: 7, height: 7, borderRadius: '50%', bgcolor: 'currentColor' }} />{localOnly.toLocaleString()} local only
+          </Box>
+        )}
       </Stack>
-    </Glass>
+    </Box>
   );
 }
 
@@ -1001,30 +976,8 @@ function ComplianceBoard({ dashboard, gateEvents, loading, onRefresh, onOpen, on
           </Box>
 
           <Box sx={{ display: 'grid', gap: 2, gridTemplateColumns: { xs: '1fr', md: '1fr 1fr' } }}>
-            <Glass sx={{ p: { xs: 2, md: 2.4 } }}>
-              <Typography sx={{ fontWeight: 700, letterSpacing: '-0.02em' }}>Top compliance risks</Typography>
-              <Stack spacing={1} sx={{ mt: 1.5 }}>
-                {(dashboard.topRiskKinds || []).map((item) => (
-                  <Stack key={item.kind} direction="row" justifyContent="space-between" alignItems="center">
-                    <Typography sx={{ fontSize: 14 }}>{item.label}</Typography>
-                    <Chip size="small" color="warning" variant="outlined" label={item.count} />
-                  </Stack>
-                ))}
-                {!dashboard.topRiskKinds?.length && <Typography sx={{ color: 'text.secondary', fontWeight: 600 }}>No material compliance risks.</Typography>}
-              </Stack>
-            </Glass>
-            <Glass sx={{ p: { xs: 2, md: 2.4 } }}>
-              <Typography sx={{ fontWeight: 700, letterSpacing: '-0.02em' }}>Recent dispatch blocks</Typography>
-              <Stack spacing={1.25} sx={{ mt: 1.5 }}>
-                {gateEvents.slice(0, 5).map((event) => (
-                  <Box key={event.id}>
-                    <Typography sx={{ fontWeight: 700 }}>{event.trip?.tripNumber || event.vehicle?.registrationNumber || 'Compliance gate'}</Typography>
-                    <Typography sx={{ fontSize: 12, color: 'text.secondary' }}>{pretty(event.operation)} · {fmtDate(event.checkedAt || event.createdAt)} · {event.blockers?.length || 0} blocker(s)</Typography>
-                  </Box>
-                ))}
-                {!gateEvents.length && <Typography sx={{ color: 'text.secondary', fontWeight: 600 }}>No recent blocked gate attempts.</Typography>}
-              </Stack>
-            </Glass>
+            <RiskCard items={dashboard.topRiskKinds || []} />
+            <BlocksCard events={gateEvents} />
           </Box>
         </Stack>
       )}
@@ -1906,4 +1859,119 @@ export default function Compliance({ view = 'dashboard' }) {
       </DialogActions>
     </Dialog>
   </Box>;
+}
+
+const RISK_RED = '#dc2626';
+const RISK_AMBER = '#d97706';
+const RISK_GREEN = '#16a34a';
+
+function CardHead({ icon: Icon, color, title, sub, count }) {
+  return (
+    <Stack direction="row" spacing={1.1} alignItems="center" sx={{ mb: 1.25 }}>
+      <Box sx={{ width: 34, height: 34, borderRadius: '11px', display: 'grid', placeItems: 'center', flexShrink: 0, color, bgcolor: alpha(color, 0.12) }}><Icon fontSize="small" /></Box>
+      <Box sx={{ flex: 1, minWidth: 0 }}>
+        <Typography sx={{ fontSize: 15, fontWeight: 900, letterSpacing: '-0.02em' }}>{title}</Typography>
+        <Typography sx={{ fontSize: 11.5, color: 'text.secondary' }} noWrap>{sub}</Typography>
+      </Box>
+      {count != null && <Box component="span" sx={{ px: 1.1, py: 0.3, borderRadius: 99, fontSize: 12.5, fontWeight: 900, color, bgcolor: alpha(color, 0.12) }}>{count}</Box>}
+    </Stack>
+  );
+}
+
+const RISK_PALETTE = ['#f43f5e', '#f59e0b', '#8b5cf6', '#0891b2', '#10b981', '#64748b'];
+
+/** Document types with the most problems: one donut, biggest slice first, and its legend. */
+function RiskCard({ items }) {
+  const sorted = [...items].sort((a, b) => b.count - a.count);
+  // Five named slices at most; the tail is one "Other" slice.
+  const rows = sorted.length > 5
+    ? [...sorted.slice(0, 5), { kind: '__other__', label: 'Other documents', count: sorted.slice(5).reduce((t, r) => t + Number(r.count || 0), 0) }]
+    : sorted;
+  const total = rows.reduce((t, r) => t + Number(r.count || 0), 0);
+  const size = 112;
+  const stroke = 16;
+  const r = (size - stroke) / 2;
+  const c = 2 * Math.PI * r;
+  let offset = 0;
+  return (
+    <Glass sx={{ p: { xs: 1.5, md: 1.75 } }}>
+      <CardHead icon={WarningAmberIcon} color={total ? RISK_AMBER : RISK_GREEN} title="Top compliance risks" sub={total ? 'Which documents are expired, missing or about to expire' : 'Every document type is in order'} />
+      {!total ? (
+        <Stack direction="row" spacing={1.25} alignItems="center" sx={{ p: 1.25, borderRadius: '14px', bgcolor: alpha(RISK_GREEN, 0.07) }}>
+          <CheckCircleIcon sx={{ color: RISK_GREEN }} />
+          <Typography sx={{ fontSize: 13.5, fontWeight: 800 }}>No material compliance risks</Typography>
+        </Stack>
+      ) : (
+        <Stack direction={{ xs: 'column', sm: 'row' }} spacing={{ xs: 1.5, sm: 2.25 }} alignItems="center">
+          <Box sx={{ position: 'relative', width: size, height: size, flexShrink: 0 }}>
+            <svg width={size} height={size} style={{ transform: 'rotate(-90deg)' }} role="img" aria-label={`${total} problem records by document type`}>
+              {rows.map((item, i) => {
+                const len = (item.count / total) * c;
+                const el = <circle key={item.kind} cx={size / 2} cy={size / 2} r={r} fill="none" stroke={RISK_PALETTE[i % RISK_PALETTE.length]} strokeWidth={stroke} strokeDasharray={`${Math.max(0, len - (rows.length > 1 ? 3 : 0))} ${c}`} strokeDashoffset={-offset} />;
+                offset += len;
+                return el;
+              })}
+            </svg>
+            <Box sx={{ position: 'absolute', inset: 0, display: 'grid', placeItems: 'center', textAlign: 'center' }}>
+              <Box>
+                <Typography sx={{ fontSize: 21, fontWeight: 900, letterSpacing: '-0.04em', lineHeight: 1 }}>{total.toLocaleString()}</Typography>
+                <Typography sx={{ fontSize: 10.5, fontWeight: 700, color: 'text.secondary' }}>problems</Typography>
+              </Box>
+            </Box>
+          </Box>
+          <Stack spacing={0.1} sx={{ flex: 1, width: '100%', minWidth: 0 }}>
+            {rows.map((item, i) => {
+              const color = RISK_PALETTE[i % RISK_PALETTE.length];
+              return (
+                <Stack key={item.kind} direction="row" spacing={1} alignItems="center" sx={{ px: 0.75, py: 0.45, borderRadius: '8px', transition: 'background-color .15s ease', '&:hover': { bgcolor: alpha(color, 0.07) } }}>
+                  <Box sx={{ width: 11, height: 11, borderRadius: '4px', bgcolor: color, flexShrink: 0 }} />
+                  <Typography sx={{ flex: 1, minWidth: 0, fontSize: 12.5, fontWeight: 700 }} noWrap title={item.label}>{item.label}</Typography>
+                  <Typography sx={{ fontSize: 13, fontWeight: 900, fontVariantNumeric: 'tabular-nums' }}>{Number(item.count).toLocaleString()}</Typography>
+                  <Typography sx={{ fontSize: 12, color: 'text.secondary', width: 40, textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}>{Math.round((item.count / total) * 100)}%</Typography>
+                </Stack>
+              );
+            })}
+          </Stack>
+        </Stack>
+      )}
+    </Glass>
+  );
+}
+
+/** Trips the compliance gate refused, newest first. */
+function BlocksCard({ events }) {
+  const rows = events.slice(0, 5);
+  return (
+    <Glass sx={{ p: { xs: 1.5, md: 1.75 } }}>
+      <CardHead icon={BlockIcon} color={rows.length ? RISK_RED : RISK_GREEN} title="Recent dispatch blocks" sub="Trips the compliance gate stopped from leaving" count={events.length ? events.length : null} />
+      {!rows.length ? (
+        <Stack direction="row" spacing={1.25} alignItems="center" sx={{ p: 1.25, borderRadius: '14px', bgcolor: alpha(RISK_GREEN, 0.07) }}>
+          <Box sx={{ width: 36, height: 36, borderRadius: '50%', display: 'grid', placeItems: 'center', flexShrink: 0, color: RISK_GREEN, bgcolor: alpha(RISK_GREEN, 0.12) }}><CheckCircleIcon sx={{ fontSize: 20 }} /></Box>
+          <Box>
+            <Typography sx={{ fontSize: 13.5, fontWeight: 900 }}>No blocked dispatches</Typography>
+            <Typography sx={{ fontSize: 12, color: 'text.secondary' }}>Every recent trip passed the compliance gate.</Typography>
+          </Box>
+        </Stack>
+      ) : (
+        <Stack divider={<Box sx={{ borderTop: '1px solid', borderColor: (t) => alpha(t.palette.divider, 0.7) }} />}>
+          {rows.map((event) => {
+            const blockers = event.blockers || [];
+            return (
+              <Stack key={event.id} direction="row" spacing={1.1} alignItems="center" sx={{ py: 0.8 }}>
+                <Box sx={{ width: 34, height: 34, borderRadius: '11px', display: 'grid', placeItems: 'center', flexShrink: 0, color: RISK_RED, bgcolor: alpha(RISK_RED, 0.1) }}><BlockIcon sx={{ fontSize: 17 }} /></Box>
+                <Box sx={{ flex: 1, minWidth: 0 }}>
+                  <Typography sx={{ fontSize: 14, fontWeight: 850 }} noWrap>{event.trip?.tripNumber || event.vehicle?.registrationNumber || 'Compliance gate'}</Typography>
+                  <Typography sx={{ fontSize: 12, color: 'text.secondary' }} noWrap>
+                    {pretty(event.operation)} · {fmtDate(event.checkedAt || event.createdAt)}
+                    {blockers.length ? ` · ${blockers.slice(0, 2).map((b) => b.label || b.title || pretty(b.code || b.kind || 'Document')).join(', ')}${blockers.length > 2 ? ` +${blockers.length - 2}` : ''}` : ''}
+                  </Typography>
+                </Box>
+                <Box component="span" sx={{ px: 0.9, py: 0.2, borderRadius: 99, fontSize: 11.5, fontWeight: 800, color: RISK_RED, bgcolor: alpha(RISK_RED, 0.1), flexShrink: 0 }}>{blockers.length} blocker{blockers.length === 1 ? '' : 's'}</Box>
+              </Stack>
+            );
+          })}
+        </Stack>
+      )}
+    </Glass>
+  );
 }

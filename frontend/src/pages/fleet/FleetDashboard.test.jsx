@@ -117,7 +117,7 @@ describe('the fleet dashboard', () => {
       expect(screen.getAllByText(label).length).toBeGreaterThan(0);
     }
     // The percentage rides as a chip beside the figure now.
-    expect(screen.getByText('100%')).toBeInTheDocument();
+    expect(screen.getAllByText('100%').length).toBeGreaterThan(0);
     expect(screen.getByText('of open journeys')).toBeInTheDocument();
   });
 

@@ -95,7 +95,8 @@ export default function TripTimeline({ tripId, highlightStage }) {
 
   useEffect(() => { load(); }, [load]);
 
-  if (loading) return <Stack alignItems="center" sx={{ py: 3 }}><CircularProgress size={22} /></Stack>;
+  // Only the first load shows a spinner; a refresh keeps the legs on screen.
+  if (loading && !data) return <Stack alignItems="center" sx={{ py: 3 }}><CircularProgress size={22} /></Stack>;
   if (error) return <Alert severity="error">{error}</Alert>;
   if (!data) return null;
 
