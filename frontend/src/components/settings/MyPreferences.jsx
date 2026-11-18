@@ -24,6 +24,7 @@ import { api } from '../../api/client.js';
 import { useColorMode } from '../../context/ColorModeContext.jsx';
 import { useI18n } from '../../context/I18nContext.jsx';
 import { useToast } from '../../context/ToastContext.jsx';
+import { fleetDriverText } from '../../i18n/fleetDriverCopy.js';
 
 /*
  * Text size as a number from 1 to 10: 5 is normal (100%), each step is 10%.
@@ -87,6 +88,7 @@ export default function MyPreferences() {
   const { mode, toggle, prefs, setPrefs } = useColorMode();
   const { lang, setLang, languages } = useI18n();
   const { toast } = useToast();
+  const T = (text) => fleetDriverText(lang, text);
   const [profile, setProfile] = useState(null);
   const [busy, setBusy] = useState(false);
   const level = levelForScale(prefs?.fontScale || 1);
@@ -102,7 +104,7 @@ export default function MyPreferences() {
       const { data } = await api.patch('/profile/notifications', patch, { _silent: true });
       setProfile(data.data);
     } catch (e) {
-      toast.error(e.response?.data?.message || 'Could not update your notifications');
+      toast.error(e.response?.data?.message || T('Could not update your notifications'));
     } finally { setBusy(false); }
   };
 
@@ -111,54 +113,54 @@ export default function MyPreferences() {
   return (
     <Box sx={{ display: 'grid', gap: 2, gridTemplateColumns: { xs: '1fr', md: '1fr 1fr' } }}>
       {/* ── Appearance ── */}
-      <Card icon={PaletteIcon} color="#7c3aed" title="Appearance" sub="Light or dark, on this device.">
+      <Card icon={PaletteIcon} color="#7c3aed" title={T('Appearance')} sub={T('Light or dark, on this device.')}>
         <Box sx={{ display: 'grid', gap: 1.25, gridTemplateColumns: '1fr 1fr' }}>
           {[['light', 'Light', LightModeIcon], ['dark', 'Dark', DarkModeIcon]].map(([key, label, Icon]) => (
-            <Choice key={key} on={mode === key} onClick={() => { if (mode !== key) toggle(); }} label={`${label} mode`}>
+            <Choice key={key} on={mode === key} onClick={() => { if (mode !== key) toggle(); }} label={T(`${label} mode`)}>
               <ThemePreview dark={key === 'dark'} />
-              <Stack direction="row" spacing={0.75} alignItems="center"><Icon sx={{ fontSize: 18 }} /><Typography sx={{ fontSize: 14, fontWeight: 800 }}>{label}</Typography></Stack>
+              <Stack direction="row" spacing={0.75} alignItems="center"><Icon sx={{ fontSize: 18 }} /><Typography sx={{ fontSize: 14, fontWeight: 800 }}>{T(label)}</Typography></Stack>
             </Choice>
           ))}
         </Box>
       </Card>
 
       {/* ── Text size: a number from 1 to 10 ── */}
-      <Card icon={TextFieldsIcon} color="#db2777" title="Text size" sub="Tap a size, or pick any number from 1 (smallest) to 10 (largest). 5 is normal.">
+      <Card icon={TextFieldsIcon} color="#db2777" title={T('Text size')} sub={T('Tap a size, or pick any number from 1 (smallest) to 10 (largest). 5 is normal.')}>
         {/* Quick sizes: one tap each */}
         <Box sx={{ display: 'grid', gap: 1, gridTemplateColumns: 'repeat(4, minmax(0,1fr))', mb: 1.75 }}>
           {QUICK_SIZES.map((q) => (
             <Choice key={q.level} on={level === q.level} onClick={() => setLevel(q.level)} label={`${q.label} text`} sx={{ alignItems: 'center', textAlign: 'center', py: 1.25 }}>
               <Typography sx={{ fontSize: Math.round(12 * scaleForLevel(q.level)) + 8, fontWeight: 900, lineHeight: 1 }}>Aa</Typography>
-              <Typography sx={{ fontSize: 12, fontWeight: 750, mt: 0.6 }}>{q.label}</Typography>
+              <Typography sx={{ fontSize: 12, fontWeight: 750, mt: 0.6 }}>{T(q.label)}</Typography>
             </Choice>
           ))}
         </Box>
         {/* Or any number from 1 to 10 */}
         <Stack direction="row" alignItems="center" spacing={1.5}>
-          <IconButton aria-label="One size smaller" onClick={() => setLevel(level - 1)} disabled={level <= 1} sx={{ border: '1px solid', borderColor: 'divider', borderRadius: '12px' }}><RemoveIcon /></IconButton>
+          <IconButton aria-label={T('One size smaller')} onClick={() => setLevel(level - 1)} disabled={level <= 1} sx={{ border: '1px solid', borderColor: 'divider', borderRadius: '12px' }}><RemoveIcon /></IconButton>
           <Box sx={{ flex: 1, textAlign: 'center' }}>
             <Typography aria-live="polite" sx={{ fontSize: 34, fontWeight: 900, lineHeight: 1, color: 'primary.main' }}>{level}</Typography>
-            <Typography sx={{ fontSize: 12, color: 'text.secondary', mt: 0.25 }}>{level === DEFAULT_LEVEL ? 'Normal' : level < DEFAULT_LEVEL ? 'Smaller than normal' : 'Larger than normal'} · {Math.round(scaleForLevel(level) * 100)}%</Typography>
+            <Typography sx={{ fontSize: 12, color: 'text.secondary', mt: 0.25 }}>{T(level === DEFAULT_LEVEL ? 'Normal' : level < DEFAULT_LEVEL ? 'Smaller than normal' : 'Larger than normal')} · {Math.round(scaleForLevel(level) * 100)}%</Typography>
           </Box>
-          <IconButton aria-label="One size bigger" onClick={() => setLevel(level + 1)} disabled={level >= 10} sx={{ border: '1px solid', borderColor: 'divider', borderRadius: '12px' }}><AddIcon /></IconButton>
+          <IconButton aria-label={T('One size bigger')} onClick={() => setLevel(level + 1)} disabled={level >= 10} sx={{ border: '1px solid', borderColor: 'divider', borderRadius: '12px' }}><AddIcon /></IconButton>
         </Stack>
         <Box sx={{ px: 1, mt: 1 }}>
           <Slider
             value={level} min={1} max={10} step={1}
             marks={Array.from({ length: 10 }, (_, i) => ({ value: i + 1, label: String(i + 1) }))}
             onChange={(_e, v) => setLevel(v)}
-            aria-label="Text size from 1 to 10"
+            aria-label={T('Text size from 1 to 10')}
           />
         </Box>
         <Box sx={{ mt: 1, p: 1.5, borderRadius: '12px', bgcolor: (t) => alpha(t.palette.text.primary, 0.03) }}>
-          <Typography sx={{ fontWeight: 850 }}>Truck T123ABC is on its way</Typography>
-          <Typography sx={{ color: 'text.secondary' }}>This is how text will look across the app.</Typography>
+          <Typography sx={{ fontWeight: 850 }}>{T('Truck T123ABC is on its way')}</Typography>
+          <Typography sx={{ color: 'text.secondary' }}>{T('This is how text will look across the app.')}</Typography>
         </Box>
-        {level !== DEFAULT_LEVEL && <Button size="small" onClick={() => setLevel(DEFAULT_LEVEL)} sx={{ mt: 1, textTransform: 'none', fontWeight: 800 }}>Back to normal (5)</Button>}
+        {level !== DEFAULT_LEVEL && <Button size="small" onClick={() => setLevel(DEFAULT_LEVEL)} sx={{ mt: 1, textTransform: 'none', fontWeight: 800 }}>{T('Back to normal (5)')}</Button>}
       </Card>
 
       {/* ── Language ── */}
-      <Card icon={TranslateIcon} color="#0891b2" title="Language" sub="The language of menus and labels.">
+      <Card icon={TranslateIcon} color="#0891b2" title={T('Language')} sub={T('The language of menus and labels.')}>
         <Box sx={{ display: 'grid', gap: 1.25, gridTemplateColumns: '1fr 1fr' }}>
           {langs.map((l) => (
             <Choice key={l.code} on={lang === l.code} onClick={() => setLang?.(l.code)} label={l.nativeLabel || l.code}>
@@ -170,7 +172,7 @@ export default function MyPreferences() {
       </Card>
 
       {/* ── Notifications ── */}
-      <Card icon={NotificationsIcon} color="#16a34a" title="Notifications" sub={profile?.email ? `Email goes to ${profile.email}` : 'How the app tells you about things.'}>
+      <Card icon={NotificationsIcon} color="#16a34a" title={T('Notifications')} sub={profile?.email ? `${T('Email goes to')} ${profile.email}` : T('How the app tells you about things.')}>
         <Stack spacing={0.5}>
           {[
             ['All notifications', 'Turns everything below on or off', Boolean(profile?.notifyInApp && profile?.notifyEmail), (v) => setNotify({ notifyInApp: v, notifyEmail: v })],
@@ -179,10 +181,10 @@ export default function MyPreferences() {
           ].map(([label, hint, on, set], i) => (
             <Stack key={label} direction="row" alignItems="center" spacing={1} sx={{ py: 0.75, borderTop: i ? '1px solid' : 'none', borderColor: 'divider' }}>
               <Box sx={{ flex: 1, minWidth: 0 }}>
-                <Typography sx={{ fontSize: 14, fontWeight: i ? 700 : 850 }}>{label}</Typography>
-                <Typography sx={{ fontSize: 12, color: 'text.secondary' }}>{hint}</Typography>
+                <Typography sx={{ fontSize: 14, fontWeight: i ? 700 : 850 }}>{T(label)}</Typography>
+                <Typography sx={{ fontSize: 12, color: 'text.secondary' }}>{T(hint)}</Typography>
               </Box>
-              <Switch checked={on} disabled={!profile || busy} onChange={(e) => set(e.target.checked)} inputProps={{ 'aria-label': label }} />
+              <Switch checked={on} disabled={!profile || busy} onChange={(e) => set(e.target.checked)} inputProps={{ 'aria-label': T(label) }} />
             </Stack>
           ))}
         </Stack>

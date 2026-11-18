@@ -17,6 +17,8 @@ import EngineeringIcon from '@mui/icons-material/EngineeringOutlined';
 import HealthAndSafetyIcon from '@mui/icons-material/HealthAndSafetyOutlined';
 import PersonIcon from '@mui/icons-material/PersonOutline';
 import { api } from '../../api/client.js';
+import { useI18n } from '../../context/I18nContext.jsx';
+import { fleetDriverText } from '../../i18n/fleetDriverCopy.js';
 import { StatusChip } from '../common/ui.jsx';
 
 const SECTIONS = {
@@ -36,6 +38,7 @@ const SECTIONS = {
 
 export default function GlobalSearch() {
   const navigate = useNavigate();
+  const { lang } = useI18n();
   const inputRef = useRef(null);
   const [query, setQuery] = useState('');
   const [results, setResults] = useState(null);
@@ -120,7 +123,7 @@ export default function GlobalSearch() {
           <SearchIcon fontSize="small" sx={{ color: 'text.secondary' }} />
           <InputBase
             inputRef={inputRef}
-            placeholder="Search trucks, drivers, trips, issues, assets and people…"
+            placeholder={fleetDriverText(lang, 'Search trucks, drivers, trips, issues, assets and people…')}
             fullWidth
             type="search"
             name="fleet-global-search"

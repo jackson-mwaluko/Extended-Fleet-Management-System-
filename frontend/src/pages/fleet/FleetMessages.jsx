@@ -30,6 +30,7 @@ import { fleetDriverCode, fleetDriverText } from '../../i18n/fleetDriverCopy.js'
 import { pageSx } from './_ui.jsx';
 import { Deck, Glass } from '../../components/dashboard/commandUi.jsx';
 import { PageTitle } from '../../components/dashboard/FigureTile.jsx';
+import TcDriverList from '../../components/fleet/TcDriverList.jsx';
 
 /** Each kind of thread: its colour and icon. */
 export const SCOPE_LOOK = {
@@ -95,7 +96,10 @@ export default function FleetMessages() {
   const [dialog, setDialog] = useState(false);
   const [form, setForm] = useState({ subject: '', scope: 'GENERAL', body: '' });
   const endRef = useRef(null);
-  const canStart = can('fleet.message.send') && user?.role !== 'TRANSPORT_COORDINATOR';
+  const isTc = user?.role === 'TRANSPORT_COORDINATOR';
+  const canStart = can('fleet.message.send') && !isTc;
+  // A TC starts from their drivers; everyone else from the threads.
+  const [pane, setPane] = useState(isTc ? 'drivers' : 'threads');
 
   const loadThreads = useCallback(async () => {
     setLoadingThreads(true);
@@ -158,7 +162,7 @@ export default function FleetMessages() {
   return (
     <Box sx={pageSx}>
       <Deck label="Messages">
-        <PageTitle icon={ForumIcon} title={user?.role === 'TRANSPORT_COORDINATOR' ? 'Driver Chat' : L('Fleet Messages')} lede={L('Talk to drivers and the team — about a trip, an incident, compliance, or anything else.')}>
+        <PageTitle icon={ForumIcon} title={isTc ? L('Driver Chat') : L('Fleet Messages')} lede={L('Talk to drivers and the team — about a trip, an incident, compliance, or anything else.')}>
           <Tooltip title="Refresh"><span><IconButton aria-label="Refresh messages" onClick={loadThreads} disabled={loadingThreads} sx={{ border: '1px solid', borderColor: 'divider', borderRadius: '12px', width: 38, height: 38 }}><RefreshRoundedIcon sx={{ fontSize: 18 }} /></IconButton></span></Tooltip>
           {newButton}
         </PageTitle>
@@ -166,6 +170,21 @@ export default function FleetMessages() {
         <Box sx={{ display: 'grid', gap: 1.75, gridTemplateColumns: { xs: 'minmax(0,1fr)', md: 'minmax(280px, 360px) minmax(0,1fr)' } }}>
           {/* ── Threads ── */}
           <Glass sx={{ height: paneHeight, display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
+            {isTc && (
+              <Box sx={{ p: 1.5, pb: pane === 'drivers' ? 1 : 0 }}>
+                <Box role="tablist" aria-label={L('Show')} sx={{ display: 'grid', gridTemplateColumns: '1fr 1fr', p: 0.5, gap: 0.5, borderRadius: '12px', bgcolor: (t) => alpha(t.palette.text.primary, 0.05) }}>
+                  {[['drivers', L('My drivers')], ['threads', L('Chats')]].map(([key, label]) => (
+                    <ButtonBase key={key} role="tab" aria-selected={pane === key} onClick={() => setPane(key)}
+                      sx={{ py: 0.8, borderRadius: '9px', fontSize: 13, fontWeight: 800, color: pane === key ? 'primary.main' : 'text.secondary', bgcolor: pane === key ? 'background.paper' : 'transparent', boxShadow: pane === key ? '0 4px 12px -8px rgba(15,23,42,.5)' : 'none' }}>
+                      {label}{key === 'threads' && threads.length ? ` · ${threads.length}` : ''}
+                    </ButtonBase>
+                  ))}
+                </Box>
+              </Box>
+            )}
+            {isTc && pane === 'drivers' ? (
+              <TcDriverList L={L} threads={threads} activeThreadId={active?.id} onOpen={async (t) => { await loadThreads(); openThread(t); }} />
+            ) : <>
             <Box sx={{ p: 1.5, pb: 1.1 }}>
               <TextField fullWidth size="small" placeholder={L('Search threads…')} value={search} onChange={(e) => setSearch(e.target.value)}
                 inputProps={{ 'aria-label': 'Search threads' }}
@@ -214,9 +233,11 @@ export default function FleetMessages() {
                 <Empty icon={search.trim() || scope ? SearchIcon : ForumIcon}
                   title={search.trim() || scope ? L('No matches') : L('No threads yet')}
                   text={search.trim() || scope ? 'Try another kind or clear the search.' : 'Start one to talk about a trip, an incident or compliance.'}
-                  action={!search.trim() && !scope && canStart ? <Button size="small" startIcon={<AddIcon />} onClick={() => setDialog(true)} sx={{ mt: 1, borderRadius: '10px', textTransform: 'none', fontWeight: 800 }}>{L('New thread')}</Button> : null} />
+                  action={!search.trim() && !scope && canStart ? <Button size="small" startIcon={<AddIcon />} onClick={() => setDialog(true)} sx={{ mt: 1, borderRadius: '10px', textTransform: 'none', fontWeight: 800 }}>{L('New thread')}</Button>
+                    : isTc && !search.trim() && !scope ? <Button size="small" onClick={() => setPane('drivers')} sx={{ mt: 1, borderRadius: '10px', textTransform: 'none', fontWeight: 800 }}>{L('Pick a driver to chat')}</Button> : null} />
               )}
             </Box>
+            </>}
           </Glass>
 
           {/* ── The conversation ── */}
@@ -282,7 +303,7 @@ export default function FleetMessages() {
               </>
             ) : (
               <Empty icon={ForumIcon} title={L('Select a thread')}
-                text={threads.length ? 'Pick a conversation on the left to read it and reply.' : 'There are no conversations yet.'}
+                text={isTc ? L('Pick a driver on the left to chat. Greyed drivers need a login first.') : threads.length ? L('Pick a conversation on the left to read it and reply.') : L('There are no conversations yet.')}
                 action={!threads.length && newButton ? <Box sx={{ mt: 1 }}>{newButton}</Box> : null} />
             )}
           </Glass>

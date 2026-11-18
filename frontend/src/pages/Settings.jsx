@@ -38,6 +38,8 @@ import { Deck } from '../components/dashboard/commandUi.jsx';
 import { PageTitle } from '../components/dashboard/FigureTile.jsx';
 import SettingsSuggestIcon from '@mui/icons-material/SettingsSuggestOutlined';
 import MyPreferences from '../components/settings/MyPreferences.jsx';
+import { useI18n } from '../context/I18nContext.jsx';
+import { fleetDriverText } from '../i18n/fleetDriverCopy.js';
 import {
   SettingsSection, SettingsTabShell, SettingsIconBadge, settingsPageSx, settingsPanelGrey,
 } from './settings/_ui.jsx';
@@ -61,6 +63,7 @@ const PRESETS = [
 
 export default function Settings() {
   const { toast } = useToast();
+  const { lang } = useI18n();
   const { prefs, setPrefs, companyBrand, setAppBrand } = useColorMode();
   const { user, hasRole, moduleVisibility, refreshModuleVisibility } = useAuth();
   const { can: canFleet, loading: fleetPermsLoading } = useFleetPermissions();
@@ -213,7 +216,7 @@ export default function Settings() {
       {/* Most people only have their own preferences: call it what it is. */}
       {tabs.length > 1 || isIctAdmin
         ? <PageTitle icon={SettingsSuggestIcon} title="Settings" lede="Your preferences, and the company's modules, appearance, integrations and fleet administration." />
-        : <PageTitle icon={SettingsSuggestIcon} title="My Settings" lede="Your own preferences: how FleetOps looks, its language and how it tells you about things." />}
+        : <PageTitle icon={SettingsSuggestIcon} title={fleetDriverText(lang, 'My Settings')} lede={fleetDriverText(lang, 'Your own preferences: how FleetOps looks, its language and how it tells you about things.')} />}
 
       {tabs.length > 1 && <SettingsTabShell tabs={tabs} value={activeTab} onChange={changeTab} />}
 
