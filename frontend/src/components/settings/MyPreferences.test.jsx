@@ -11,7 +11,7 @@ vi.mock('../../context/ColorModeContext.jsx', () => ({ useColorMode: () => mode 
 vi.mock('../../context/I18nContext.jsx', () => ({ useI18n: () => i18n }));
 vi.mock('../../context/ToastContext.jsx', () => ({ useToast: () => ({ toast: { error: vi.fn(), success: vi.fn() } }) }));
 
-const { default: MyPreferences, nearestSize } = await import('./MyPreferences.jsx');
+const { default: MyPreferences, levelForScale, scaleForLevel } = await import('./MyPreferences.jsx');
 const view = () => render(<ThemeProvider theme={buildTheme()}><MyPreferences /></ThemeProvider>);
 
 beforeEach(() => {
@@ -25,8 +25,13 @@ describe('my preferences', () => {
     view();
     fireEvent.click(screen.getByRole('button', { name: 'Dark mode' }));
     expect(mode.toggle).toHaveBeenCalled();
-    fireEvent.click(screen.getByRole('button', { name: 'Larger text' }));
-    expect(mode.setPrefs).toHaveBeenCalledWith({ fontScale: 1.15 });
+    expect(screen.getByText('Normal · 100%')).toBeInTheDocument();
+    // The + button: one step up, to 6.
+    fireEvent.click(screen.getByRole('button', { name: 'One size bigger' }));
+    expect(mode.setPrefs).toHaveBeenCalledWith({ fontScale: 1.1 });
+    // The "Largest" tile: straight to 9.
+    fireEvent.click(screen.getByRole('button', { name: 'Largest text' }));
+    expect(mode.setPrefs).toHaveBeenCalledWith({ fontScale: 1.4 });
     fireEvent.click(screen.getByRole('button', { name: 'Kiswahili' }));
     expect(i18n.setLang).toHaveBeenCalledWith('sw');
   });
@@ -39,9 +44,14 @@ describe('my preferences', () => {
     await waitFor(() => expect(http.patch).toHaveBeenCalledWith('/profile/notifications', { notifyEmail: true }, expect.anything()));
   });
 
-  it('picks the nearest size for an old saved scale', () => {
-    expect(nearestSize(0.7).label).toBe('Smaller');
-    expect(nearestSize(1.05).label).toBe('Default');
-    expect(nearestSize(1.4).label).toBe('Largest');
+  it('maps the numbers 1 to 10 to sizes, 5 being normal', () => {
+    expect(scaleForLevel(1)).toBe(0.6);
+    expect(scaleForLevel(5)).toBe(1);
+    expect(scaleForLevel(10)).toBe(1.5);
+    // An old saved size shows as the nearest number.
+    expect(levelForScale(1)).toBe(5);
+    expect(levelForScale(0.7)).toBe(2);
+    expect(levelForScale(1.2)).toBe(7);
+    expect(levelForScale(0.4)).toBe(1);
   });
 });

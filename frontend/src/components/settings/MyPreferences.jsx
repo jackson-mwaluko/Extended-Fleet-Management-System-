@@ -9,7 +9,7 @@
  * Shown to everyone at the top of Settings; company settings stay below, for admins.
  */
 import { useEffect, useState } from 'react';
-import { Box, ButtonBase, Stack, Switch, Typography } from '@mui/material';
+import { Box, Button, ButtonBase, IconButton, Slider, Stack, Switch, Typography } from '@mui/material';
 import { alpha } from '@mui/material/styles';
 import LightModeIcon from '@mui/icons-material/LightModeOutlined';
 import DarkModeIcon from '@mui/icons-material/DarkModeOutlined';
@@ -18,19 +18,27 @@ import TranslateIcon from '@mui/icons-material/Translate';
 import NotificationsIcon from '@mui/icons-material/NotificationsActiveOutlined';
 import PaletteIcon from '@mui/icons-material/PaletteOutlined';
 import CheckCircleIcon from '@mui/icons-material/CheckCircle';
+import RemoveIcon from '@mui/icons-material/Remove';
+import AddIcon from '@mui/icons-material/Add';
 import { api } from '../../api/client.js';
 import { useColorMode } from '../../context/ColorModeContext.jsx';
 import { useI18n } from '../../context/I18nContext.jsx';
 import { useToast } from '../../context/ToastContext.jsx';
 
-export const TEXT_SIZES = [
-  { value: 0.85, label: 'Smaller', sample: 13 },
-  { value: 1, label: 'Default', sample: 15 },
-  { value: 1.15, label: 'Larger', sample: 17 },
-  { value: 1.3, label: 'Largest', sample: 19 },
+/*
+ * Text size as a number from 1 to 10: 5 is normal (100%), each step is 10%.
+ * 1 = 60%, 10 = 150%. Exported for the tests.
+ */
+export const DEFAULT_LEVEL = 5;
+export const scaleForLevel = (level) => Math.round((0.6 + (Math.min(10, Math.max(1, level)) - 1) * 0.1) * 100) / 100;
+/** One-tap shortcuts onto the 1–10 scale. */
+export const QUICK_SIZES = [
+  { level: 3, label: 'Smaller' },
+  { level: 5, label: 'Normal' },
+  { level: 7, label: 'Larger' },
+  { level: 9, label: 'Largest' },
 ];
-/** The size option closest to a saved scale. Exported for the tests. */
-export const nearestSize = (scale = 1) => TEXT_SIZES.reduce((best, s) => (Math.abs(s.value - scale) < Math.abs(best.value - scale) ? s : best), TEXT_SIZES[1]);
+export const levelForScale = (scale = 1) => Math.min(10, Math.max(1, Math.round((Number(scale) - 0.6) / 0.1) + 1));
 
 function Card({ icon: Icon, color, title, sub, children }) {
   return (
@@ -81,7 +89,8 @@ export default function MyPreferences() {
   const { toast } = useToast();
   const [profile, setProfile] = useState(null);
   const [busy, setBusy] = useState(false);
-  const size = nearestSize(prefs?.fontScale || 1);
+  const level = levelForScale(prefs?.fontScale || 1);
+  const setLevel = (n) => setPrefs({ fontScale: scaleForLevel(n) });
 
   useEffect(() => {
     api.get('/profile', { _silent: true }).then(({ data }) => setProfile(data.data)).catch(() => setProfile(null));
@@ -113,20 +122,39 @@ export default function MyPreferences() {
         </Box>
       </Card>
 
-      {/* ── Text size ── */}
-      <Card icon={TextFieldsIcon} color="#db2777" title="Text size" sub="Makes every page's text smaller or bigger.">
-        <Box sx={{ display: 'grid', gap: 1, gridTemplateColumns: 'repeat(4, minmax(0,1fr))' }}>
-          {TEXT_SIZES.map((s) => (
-            <Choice key={s.value} on={size.value === s.value} onClick={() => setPrefs({ fontScale: s.value })} label={`${s.label} text`} sx={{ alignItems: 'center', textAlign: 'center', py: 1.5 }}>
-              <Typography sx={{ fontSize: s.sample + 6, fontWeight: 900, lineHeight: 1 }}>Aa</Typography>
-              <Typography sx={{ fontSize: 12.5, fontWeight: 750, mt: 0.75 }}>{s.label}</Typography>
+      {/* ── Text size: a number from 1 to 10 ── */}
+      <Card icon={TextFieldsIcon} color="#db2777" title="Text size" sub="Tap a size, or pick any number from 1 (smallest) to 10 (largest). 5 is normal.">
+        {/* Quick sizes: one tap each */}
+        <Box sx={{ display: 'grid', gap: 1, gridTemplateColumns: 'repeat(4, minmax(0,1fr))', mb: 1.75 }}>
+          {QUICK_SIZES.map((q) => (
+            <Choice key={q.level} on={level === q.level} onClick={() => setLevel(q.level)} label={`${q.label} text`} sx={{ alignItems: 'center', textAlign: 'center', py: 1.25 }}>
+              <Typography sx={{ fontSize: Math.round(12 * scaleForLevel(q.level)) + 8, fontWeight: 900, lineHeight: 1 }}>Aa</Typography>
+              <Typography sx={{ fontSize: 12, fontWeight: 750, mt: 0.6 }}>{q.label}</Typography>
             </Choice>
           ))}
         </Box>
-        <Box sx={{ mt: 1.75, p: 1.5, borderRadius: '12px', bgcolor: (t) => alpha(t.palette.text.primary, 0.03) }}>
+        {/* Or any number from 1 to 10 */}
+        <Stack direction="row" alignItems="center" spacing={1.5}>
+          <IconButton aria-label="One size smaller" onClick={() => setLevel(level - 1)} disabled={level <= 1} sx={{ border: '1px solid', borderColor: 'divider', borderRadius: '12px' }}><RemoveIcon /></IconButton>
+          <Box sx={{ flex: 1, textAlign: 'center' }}>
+            <Typography aria-live="polite" sx={{ fontSize: 34, fontWeight: 900, lineHeight: 1, color: 'primary.main' }}>{level}</Typography>
+            <Typography sx={{ fontSize: 12, color: 'text.secondary', mt: 0.25 }}>{level === DEFAULT_LEVEL ? 'Normal' : level < DEFAULT_LEVEL ? 'Smaller than normal' : 'Larger than normal'} · {Math.round(scaleForLevel(level) * 100)}%</Typography>
+          </Box>
+          <IconButton aria-label="One size bigger" onClick={() => setLevel(level + 1)} disabled={level >= 10} sx={{ border: '1px solid', borderColor: 'divider', borderRadius: '12px' }}><AddIcon /></IconButton>
+        </Stack>
+        <Box sx={{ px: 1, mt: 1 }}>
+          <Slider
+            value={level} min={1} max={10} step={1}
+            marks={Array.from({ length: 10 }, (_, i) => ({ value: i + 1, label: String(i + 1) }))}
+            onChange={(_e, v) => setLevel(v)}
+            aria-label="Text size from 1 to 10"
+          />
+        </Box>
+        <Box sx={{ mt: 1, p: 1.5, borderRadius: '12px', bgcolor: (t) => alpha(t.palette.text.primary, 0.03) }}>
           <Typography sx={{ fontWeight: 850 }}>Truck T123ABC is on its way</Typography>
           <Typography sx={{ color: 'text.secondary' }}>This is how text will look across the app.</Typography>
         </Box>
+        {level !== DEFAULT_LEVEL && <Button size="small" onClick={() => setLevel(DEFAULT_LEVEL)} sx={{ mt: 1, textTransform: 'none', fontWeight: 800 }}>Back to normal (5)</Button>}
       </Card>
 
       {/* ── Language ── */}

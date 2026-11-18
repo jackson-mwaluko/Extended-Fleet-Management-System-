@@ -37,7 +37,7 @@ const read = (k, fallback = '') => {
 
 const clampFontScale = (value) => {
   const n = Number(value);
-  return Number.isFinite(n) ? Math.min(1.3, Math.max(0.4, n)) : 1;
+  return Number.isFinite(n) ? Math.min(1.5, Math.max(0.4, n)) : 1;
 };
 
 export function ColorModeProvider({ children }) {
