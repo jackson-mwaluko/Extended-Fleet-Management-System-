@@ -26,6 +26,16 @@ bool canSeeCloseouts(Session s) =>
 /// The insurance-vs-company queue is role-gated on the server.
 bool canDecideInsurance(Session s) => const {'SUPER_ADMIN', 'COMPLIANCE_MANAGER'}.contains(s.role);
 
+/// Switches that change what people see (GET /fleet/features), e.g. the
+/// Compliance insurance review stage. Missing = on, as before.
+final fleetFeaturesProvider = FutureProvider.autoDispose<Json>((ref) async {
+  try {
+    return asJson(await ref.watch(apiProvider).get('/fleet/features'));
+  } catch (_) {
+    return const <String, dynamic>{};
+  }
+});
+
 /// The "can this truck dispatch?" check (needs the route list too).
 bool canCheckDispatch(Session s) =>
     s.can('fleet.route.view') && s.canAny(['fleet.trip.view', 'fleet.trip.create', 'fleet.trip.assign', 'fleet.compliance.view']);

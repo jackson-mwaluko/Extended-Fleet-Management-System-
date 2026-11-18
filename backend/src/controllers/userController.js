@@ -1,4 +1,5 @@
 import prisma from '../config/prisma.js';
+import { syncEmployeeName } from '../services/employeeNameSync.js';
 import multer from 'multer';
 import asyncHandler from '../utils/asyncHandler.js';
 import ApiError from '../utils/ApiError.js';
@@ -632,6 +633,8 @@ export const updateUser = asyncHandler(async (req, res) => {
   assertFleetCompanyScope(effectiveRole, { companyId: effectiveCompanyId, companyIds: effectiveCompanyIds, allCompanies: effectiveAllCompanies });
 
   const user = await prisma.user.update({ where: { id: req.params.id }, data, select: SAFE_SELECT });
+  // The employee record Fleet shows takes the same name.
+  if ('firstName' in data || 'lastName' in data) await syncEmployeeName(user.id, { firstName: data.firstName, lastName: data.lastName });
   // Role / activation / company changes must take effect on the next request,
   // not when the caches happen to expire.
   invalidateUserPermissions(user.id);

@@ -1,4 +1,5 @@
 import { useMemo } from 'react';
+import { useFleetFeatures } from './fleetFeatures.js';
 import { NAV } from '../components/layout/navConfig.js';
 import { useAuth } from '../context/AuthContext.jsx';
 import { usePermissions } from './permissions.js';
@@ -38,6 +39,8 @@ export function useNavigationExperience() {
   const { user, moduleVisibility } = useAuth();
   const { can, canAny } = usePermissions();
   const { can: canFleet, loading: fleetPermLoading } = useFleetPermissions(user);
+  // Switches like the Compliance review stage: an item tied to one shows only while it is on.
+  const features = useFleetFeatures(Boolean(user));
 
   return useMemo(() => {
     const isStaff = ['ICT_TECHNICIAN', 'ICT_ADMIN'].includes(user?.role)
@@ -58,6 +61,7 @@ export function useNavigationExperience() {
       && (!ownDashboard || it.path !== ownDashboard)
       && (!it.hideForStaff || !isStaff)
       && (!it.hideForRoles || !it.hideForRoles.includes(user?.role))
+      && (!it.feature || features?.[it.feature] !== false)
       && canOpenNavItem(it, { user, can, canAny, canFleet });
 
     const entryEnabled = (entry) => {
@@ -123,7 +127,7 @@ export function useNavigationExperience() {
       isSuperAdmin,
       isStaff,
     };
-  }, [user, moduleVisibility, can, canAny, canFleet, fleetPermLoading]);
+  }, [user, moduleVisibility, can, canAny, canFleet, fleetPermLoading, features]);
 }
 
 export default useNavigationExperience;

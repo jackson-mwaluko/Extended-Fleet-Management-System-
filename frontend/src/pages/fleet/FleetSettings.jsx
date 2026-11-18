@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
+import { refreshFleetFeatures } from '../../utils/fleetFeatures.js';
 import {
   Alert, Box, Button, Chip, FormControlLabel, Grid, MenuItem, Stack, Switch, TextField, Typography,
 } from '@mui/material';
@@ -143,6 +144,7 @@ export default function FleetSettings({ embedded = false } = {}) {
     setSavingCompliance(true);
     try {
       await api.put('/fleet/configuration/global', { complianceReviewEnabled: next });
+      refreshFleetFeatures({ complianceReviewEnabled: next });
       toast.success(next ? 'Compliance insurance/cost review stage enabled' : 'Compliance insurance/cost review stage disabled');
     } catch (e) {
       setComplianceReviewEnabled(!next);

@@ -235,6 +235,8 @@ export const NAV = [
     { section: 'Drivers & Assignments', items: [
       { label: 'Drivers and Coordinators', roleLabels: { TRANSPORT_COORDINATOR: 'Drivers' }, path: '/fleet/drivers', icon: BadgeIcon, fleetPerm: 'fleet.driver.view', inside: [
         { label: 'TC Capacity and Handovers', path: '/fleet/handovers', icon: SwapHorizIcon, fleetPerm: 'fleet.handover.view', hideForRoles: ['TRANSPORT_COORDINATOR'] },
+        // Coordinators who share their trucks; set up by Transport / Operations Managers.
+        { label: 'TC Teams', path: '/fleet/coordinator-teams', icon: GroupsIcon, roles: ['SUPER_ADMIN', 'TRANSPORT_MANAGER', 'OPERATIONS_MANAGER'] },
         { label: 'Bulk Import and Hooking', path: '/fleet/import', icon: DriveFolderUploadIcon, fleetPerm: 'fleet.data.import' },
       ]},
     ]},
@@ -282,7 +284,8 @@ export const NAV = [
       { label: 'Fleet Compliance Dashboard', path: '/compliance', icon: InsightsIcon, fleetPerm: 'fleet.compliance.view', exact: true, moduleDashboard: true, focusedDashboard: true },
       { label: 'Compliance Action Desk', path: '/compliance/actions', icon: PlaylistAddCheckIcon, fleetPerm: 'fleet.compliance.view' },
       { label: 'Dispatch Readiness', path: '/compliance/dispatch', icon: RouteIcon, fleetPerm: 'fleet.compliance.view' },
-      { label: 'Insurance Review', path: '/compliance/insurance-review', icon: FactCheckIcon, fleetAnyPerm: ['fleet.compliance.insurance.review', 'fleet.compliance.insurance.decide'] },
+      // Only while the Compliance review stage is switched on (Fleet Settings).
+      { label: 'Insurance Review', path: '/compliance/insurance-review', icon: FactCheckIcon, fleetAnyPerm: ['fleet.compliance.insurance.review', 'fleet.compliance.insurance.decide'], feature: 'complianceReviewEnabled' },
     ]},
     { section: 'Compliance Registers', items: [
       { label: 'Truck Compliance', path: '/compliance/trucks', icon: DirectionsBusIcon, fleetPerm: 'fleet.compliance.view' },

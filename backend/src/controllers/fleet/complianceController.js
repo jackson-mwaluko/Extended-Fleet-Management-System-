@@ -757,7 +757,14 @@ export const renewalDesk = asyncHandler(async (req, res) => {
 export const listRequirements = asyncHandler(async (req, res) => {
   const companyId = await optionalCompanyId(req);
   if (!companyId) return res.json({ success: true, data: [] });
-  const rows = await ensureDefaultRequirements(companyId, req.user.id);
+  let rows = await ensureDefaultRequirements(companyId, req.user.id);
+  // ?all=1 — the policy page: switched-off requirements too, so they can be switched back on.
+  if (req.query.all === '1') {
+    rows = await prisma.fleetComplianceRequirement.findMany({
+      where: { companyId, ownerType: { in: ['VEHICLE', 'TRAILER', 'DRIVER'] } },
+      orderBy: [{ ownerType: 'asc' }, { isActive: 'desc' }, { sortOrder: 'asc' }, { typeCode: 'asc' }],
+    });
+  }
   res.json({ success: true, data: rows.map((r) => ({ ...r, typeCode: complianceTypeCode(r), displayLabel: r.label || COMPLIANCE_LABELS[complianceTypeCode(r)] || complianceTypeLabel(r) })) });
 });
 

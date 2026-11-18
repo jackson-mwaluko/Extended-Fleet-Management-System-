@@ -312,3 +312,8 @@ export const updateGlobalConfiguration = asyncHandler(async (req, res) => {
   await logActivity({ userId: req.user.id, action: 'UPDATE', entity: 'Setting', entityId: 'fleet.capacity.defaults', metadata: data, ipAddress: req.ip });
   res.json({ success: true, data });
 });
+
+// GET /fleet/features — switches that change what people see (any signed-in user; read only).
+export const getFleetFeatures = asyncHandler(async (_req, res) => {
+  res.json({ success: true, data: { complianceReviewEnabled: await getComplianceReviewEnabled() } });
+});

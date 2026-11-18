@@ -1,4 +1,5 @@
 import { OPEN_TRIP_STATUSES, ALLOCATABLE_TRIP_STATUSES, assertTruckAvailable } from '../../services/fleet/tripAvailability.service.js';
+import { teamCoordinatorIds } from '../../services/fleet/responsibility.service.js';
 import prisma from '../../config/prisma.js';
 import asyncHandler from '../../utils/asyncHandler.js';
 import ApiError from '../../utils/ApiError.js';
@@ -52,7 +53,7 @@ async function tripRoleScope(req) {
     // handed over; the receiving TC gains read visibility only for active cover.
     return {
       OR: [
-        { coordinatorId: employee.id },
+        { coordinatorId: { in: await teamCoordinatorIds(employee.id) } },
         ...(visibleVehicleIds.length ? [{ vehicleId: { in: visibleVehicleIds } }] : []),
       ],
     };
@@ -576,7 +577,7 @@ export const allocatableTrips = asyncHandler(async (req, res) => {
     if (!employee || !(await canCoordinatorOperateVehicle({ companyId: vehicle.companyId, vehicleId: vehicle.id, coordinatorId: employee.id }))) {
       throw ApiError.forbidden('This truck is not under your operational responsibility');
     }
-    where.OR = [{ coordinatorId: employee.id }, { coordinatorId: null }];
+    where.OR = [{ coordinatorId: { in: await teamCoordinatorIds(employee.id) } }, { coordinatorId: null }];
   }
   const trips = await prisma.trip.findMany({ where, orderBy: [{ expectedDeparture: 'asc' }, { createdAt: 'desc' }], take: 200 });
   const [clients, routes] = await Promise.all([

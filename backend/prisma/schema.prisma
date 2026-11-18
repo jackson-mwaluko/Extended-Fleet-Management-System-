@@ -10325,3 +10325,32 @@ model TripPlannedCharge {
 
   @@index([companyId, tripId])
 }
+
+// ── Coordinator teams (V35) ─────────────────────────────────────────────────
+// Two or more Transport Coordinators who share their trucks: every member sees
+// and runs every member's trucks and drivers. Each truck keeps its own TC
+// (Vehicle.assignedCoordinatorId) for capacity, reports and handovers.
+// Set up by Transport / Operations Managers. A TC is in one team at most.
+model CoordinatorTeam {
+  id          String                  @id @default(cuid())
+  companyId   String
+  name        String
+  isActive    Boolean                 @default(true)
+  createdById String?
+  createdAt   DateTime                @default(now())
+  updatedAt   DateTime                @updatedAt
+  members     CoordinatorTeamMember[]
+
+  @@index([companyId, isActive])
+}
+
+model CoordinatorTeamMember {
+  id         String          @id @default(cuid())
+  teamId     String
+  team       CoordinatorTeam @relation(fields: [teamId], references: [id], onDelete: Cascade)
+  employeeId String          @unique // one team per coordinator
+  addedById  String?
+  createdAt  DateTime        @default(now())
+
+  @@index([teamId])
+}

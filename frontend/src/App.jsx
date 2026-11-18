@@ -109,6 +109,7 @@ const Fines = lazyWithRetry(() => import('./pages/fleet/Fines.jsx'));
 const Compliance = lazyWithRetry(() => import('./pages/fleet/Compliance.jsx'));
 const ComplianceInsuranceReview = lazyWithRetry(() => import('./pages/fleet/ComplianceInsuranceReview.jsx'));
 const ComplianceReports = lazyWithRetry(() => import('./pages/compliance/ComplianceReports.jsx'));
+const CoordinatorTeams = lazyWithRetry(() => import('./pages/fleet/CoordinatorTeams.jsx'));
 const TripCloseout = lazyWithRetry(() => import('./pages/fleet/TripCloseout.jsx'));
 const TripCloseoutDetail = lazyWithRetry(() => import('./pages/fleet/TripCloseoutDetail.jsx'));
 const VehicleLogbook = lazyWithRetry(() => import('./pages/fleet/VehicleLogbook.jsx'));
@@ -305,6 +306,7 @@ export default function App() {
         {/* Fleet & Transport — pages self-gate by fleet permission; API enforces */}
         <Route path="fleet" element={adminDashboard(<FleetDashboard />)} />
         <Route path="fleet/control-centre" element={<ControlCentreRoute />} />
+        <Route path="fleet/coordinator-teams" element={<CoordinatorTeams />} />
         <Route path="fleet/operations-control-tower" element={<OperationsControlTower />} />
         <Route path="fleet/operations-control-tower/:section" element={<OperationsControlTower />} />
         <Route path="fleet/data-quality" element={<DataQualityCentre />} />

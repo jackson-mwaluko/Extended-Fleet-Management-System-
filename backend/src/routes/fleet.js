@@ -14,6 +14,7 @@ import * as finance from '../controllers/fleet/financeController.js';
 import * as fuel from '../controllers/fleet/fuelController.js';
 import * as compliance from '../controllers/fleet/complianceController.js';
 import * as tripPlan from '../controllers/fleet/tripPlanController.js';
+import * as teams from '../controllers/fleet/coordinatorTeamController.js';
 import * as workshop from '../controllers/fleet/workshopController.js';
 import * as analytics from '../controllers/fleet/analyticsController.js';
 import * as geofence from '../controllers/fleet/geofenceController.js';
@@ -76,6 +77,8 @@ router.post('/delegations/:id/revoke', P('fleet.configuration.manage'), access.r
 router.post('/permissions/simulate', P('fleet.configuration.manage'), access.simulatePermissions);
 router.get('/configuration', P('fleet.configuration.manage'), access.getConfiguration);
 router.put('/configuration', P('fleet.configuration.manage'), access.updateConfiguration);
+// What is switched on (e.g. the Compliance insurance review stage), so menus show only what is in use.
+router.get('/features', access.getFleetFeatures);
 router.get('/configuration/global', P('fleet.configuration.manage'), access.getGlobalConfiguration);
 router.put('/configuration/global', P('fleet.configuration.manage'), access.updateGlobalConfiguration);
 
@@ -231,6 +234,12 @@ router.post('/trips/:id/overstay-review', ANY('fleet.trip.manage', 'fleet.route.
 
 // Trips
 router.get('/trips', P('fleet.trip.view'), trip.listTrips);
+// Coordinator teams: TCs who share their trucks (set up by Transport / Operations Managers).
+router.get('/coordinator-teams/mine', teams.myTeam);
+router.get('/coordinator-teams', P('fleet.dashboard.view'), teams.getTeams);
+router.post('/coordinator-teams', P('fleet.dashboard.view'), teams.postTeam);
+router.patch('/coordinator-teams/:id', P('fleet.dashboard.view'), teams.patchTeam);
+router.delete('/coordinator-teams/:id', P('fleet.dashboard.view'), teams.deleteTeam);
 router.get('/trips/route-overview', P('fleet.trip.view'), trip.routeOverview);
 // The Trip Plan: days per stage, stops and nights, refuel stops, planned charges; and the full trip report.
 router.get('/trips/:id/plan', P('fleet.trip.view'), tripPlan.getTripPlan);

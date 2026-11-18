@@ -1,4 +1,5 @@
 import prisma from '../../config/prisma.js';
+import { teamCoordinatorIds } from '../../services/fleet/responsibility.service.js';
 import { activeHoldsFor } from '../../services/sheq/dispatchHold.service.js';
 import asyncHandler from '../../utils/asyncHandler.js';
 import ApiError from '../../utils/ApiError.js';
@@ -927,7 +928,7 @@ export const getDriver = asyncHandler(async (req, res) => {
   await guard(req, d.companyId);
   if (req.user.role === 'TRANSPORT_COORDINATOR') {
     const own = await coordinatorEmployeeId(req);
-    let allowed = !d.assignedVehicleId && d.assignedCoordinatorId === own;
+    let allowed = !d.assignedVehicleId && (await teamCoordinatorIds(own)).includes(d.assignedCoordinatorId);
     if (d.assignedVehicleId) allowed = await canCoordinatorOperateVehicle({ companyId: d.companyId, vehicleId: d.assignedVehicleId, coordinatorId: own });
     if (!allowed) throw ApiError.forbidden('You can only view drivers currently under your operational responsibility');
   }

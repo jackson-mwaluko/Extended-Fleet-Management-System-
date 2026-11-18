@@ -211,7 +211,7 @@ export function documentColumns(reqs = [], rows = []) {
  */
 export function boardColumns(K, reqs = []) {
   const details = K.person
-    ? [['driverId', 'Driver ID'], ['phone', 'Phone'], ['truck', 'Truck'], ['licence', 'Licence No.']]
+    ? [['driverId', 'Driver ID'], ['phone', 'Phone'], ['truck', 'Truck'], ['licence', 'Licence No.'], ['passport', 'Passport No.']]
     : [['type', K.typeLabel], ...(K.hooked ? [['hooked', 'Hooked Truck']] : [])];
   return [
     { key: 'identity', label: K.person ? 'Driver' : K.registration, group: 'Details', locked: true },
@@ -514,7 +514,7 @@ export default function TruckComplianceBoard({
                 )}
                 <th style={{ width: 40 }}>#</th>
                 {K.person ? (
-                  <><th>Driver</th>{on('driverId') && <th>Driver ID</th>}{on('phone') && <th>Phone</th>}{on('truck') && <th>Truck</th>}{on('licence') && <th>Licence No.</th>}</>
+                  <><th>Driver</th>{on('driverId') && <th>Driver ID</th>}{on('phone') && <th>Phone</th>}{on('truck') && <th>Truck</th>}{on('licence') && <th>Licence No.</th>}{on('passport') && <th>Passport No.</th>}</>
                 ) : (
                   <><th>{K.registration}</th>{on('type') && <th>{K.typeLabel}</th>}{K.hooked && on('hooked') && <th>Hooked Truck</th>}</>
                 )}
@@ -557,7 +557,7 @@ export default function TruckComplianceBoard({
                             ? <Stack direction="row" spacing={0.7} alignItems="center"><LocalShippingIcon sx={{ fontSize: 18, color: 'text.secondary' }} /><Typography sx={{ fontSize: 13.5, fontWeight: 800 }} noWrap>{row.registrationNumber}</Typography></Stack>
                             : <Typography sx={{ fontSize: 13, color: 'text.secondary' }}>No truck</Typography>}
                         </td>}
-                        {on('licence') && <td><Typography sx={{ fontSize: 13, fontFamily: 'monospace', whiteSpace: 'nowrap' }} title={row.licenceNumber || ''}>{row.licenceNumber || '—'}</Typography></td>}
+                        {on('licence') && <td><Typography sx={{ fontSize: 13, fontFamily: 'monospace', whiteSpace: 'nowrap' }} title={row.licenceNumber || ''}>{row.licenceNumber || '—'}</Typography></td>}{on('passport') && <td><Typography sx={{ fontSize: 13, fontFamily: 'monospace', whiteSpace: 'nowrap' }} title={row.passportNumber || ''}>{row.passportNumber || '—'}</Typography></td>}
                       </>
                     ) : (
                       <>

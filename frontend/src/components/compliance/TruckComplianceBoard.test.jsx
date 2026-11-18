@@ -129,7 +129,7 @@ describe('choosing the columns', () => {
   it('lists every column, documents included, with what the row is always shown', () => {
     const cols = boardColumns(KINDS.driver, reqs);
     expect(cols[0]).toMatchObject({ key: 'identity', label: 'Driver', locked: true });
-    expect(cols.map((c) => c.key)).toEqual(['identity', 'driverId', 'phone', 'truck', 'licence', 'doc:INSURANCE', 'doc:LATRA', 'coordinator', 'compliance', 'nextExpiry', 'daysLeft']);
+    expect(cols.map((c) => c.key)).toEqual(['identity', 'driverId', 'phone', 'truck', 'licence', 'passport', 'doc:INSURANCE', 'doc:LATRA', 'coordinator', 'compliance', 'nextExpiry', 'daysLeft']);
     expect(boardColumns(KINDS.trailer, []).map((c) => c.key)).toContain('hooked');
   });
 

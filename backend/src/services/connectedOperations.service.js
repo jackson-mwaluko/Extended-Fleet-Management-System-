@@ -1,4 +1,5 @@
 import prisma from '../config/prisma.js';
+import { activeTemporaryAssignmentsForCoordinator } from './fleet/responsibility.service.js';
 import { evaluateTripCompliance, buildComplianceAssetRows, loadComplianceReadinessContext } from './fleet/compliance.service.js';
 import { activeTemporaryAssignmentForVehicle, coordinatorEmployeeForUser } from './fleet/responsibility.service.js';
 import { accessibleFleetCompanyIds, fleetPermissionsForUser } from '../utils/fleetAccess.js';
@@ -364,7 +365,8 @@ async function buildMyDesk({ user, actingCompanyId = null }) {
 
   if (user.role === 'TRANSPORT_COORDINATOR' && employee) {
     const permanent = await prisma.vehicle.findMany({ where: { companyId: employee.companyId, assignedCoordinatorId: employee.id, deletedAt: null, isActive: true }, select: { id: true } }).catch(() => []);
-    const incoming = await prisma.fleetHandoverVehicle.findMany({ where: { temporaryCoordinatorId: employee.id, status: 'TEMPORARILY_ASSIGNED', invite: { status: 'ACCEPTED', handover: { companyId: employee.companyId, startDate: { lte: new Date() }, endDate: { gte: new Date() } } } }, select: { vehicleId: true } }).catch(() => []);
+    // Handovers to them and their team's trucks.
+    const incoming = await activeTemporaryAssignmentsForCoordinator({ companyId: employee.companyId, coordinatorId: employee.id }).catch(() => []);
     const vehicleIds = [...new Set([...permanent.map((x) => x.id), ...incoming.map((x) => x.vehicleId)])];
     const [trips, holds, handovers, fuelReqs] = await Promise.all([
       prisma.trip.findMany({ where: { companyId: employee.companyId, vehicleId: { in: vehicleIds }, status: { in: ACTIVE_TRIP_STATUSES }, deletedAt: null }, orderBy: { updatedAt: 'desc' }, take: 20 }).catch(() => []),

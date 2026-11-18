@@ -60,6 +60,7 @@ import InboxIcon from '@mui/icons-material/MoveToInboxOutlined';
 import BlockIcon from '@mui/icons-material/BlockOutlined';
 import ScienceIcon from '@mui/icons-material/ScienceOutlined';
 import EventIcon from '@mui/icons-material/EventOutlined';
+import { useConfirm } from '../../context/ConfirmContext.jsx';
 import { useBrand } from '../../theme/brand.js';
 
 // Straight path: Workshop repairs, SHEQ tests and releases (or sends the same job card back).
@@ -798,6 +799,7 @@ function JobCard({ job, canEditParts, canSheqDecide, busy, partsCatalog, partFor
 }
 
 export default function WorkshopQueue() {
+  const confirm = useConfirm();
   const B = useBrand();
   const { toast } = useToast();
   const { user } = useAuth();
@@ -874,7 +876,7 @@ export default function WorkshopQueue() {
     finally { setBusy(null); }
   };
   const deletePart = async (partId) => {
-    if (!window.confirm('Remove this part from the job?')) return;
+    if (!(await confirm({ title: 'Remove this part from the job?', message: 'It comes off the job card and its cost.', confirmLabel: 'Remove part', tone: 'danger' }))) return;
     try { await api.delete(`/workshop/jobs/${job.id}/parts/${partId}`, { _silent: true }); toast.success('Part removed'); await openJob(job.id); load(); }
     catch (e) { toast.error(e.response?.data?.message || 'Could not remove part'); }
   };

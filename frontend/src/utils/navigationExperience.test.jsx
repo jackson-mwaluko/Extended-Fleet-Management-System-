@@ -83,6 +83,20 @@ describe('driver workspace role matrix', () => {
   });
 });
 
+describe('switches that hide pages', () => {
+  it('hides Insurance Review while the Compliance review stage is off, and shows it when on', async () => {
+    const { refreshFleetFeatures } = await import('./fleetFeatures.js');
+    user.role = 'COMPLIANCE_MANAGER';
+    user.fleetPermissions = ['fleet.compliance.view', 'fleet.compliance.insurance.review'];
+    refreshFleetFeatures({ complianceReviewEnabled: false });
+    const off = renderHook(() => useNavigationExperience());
+    expect(paths(off.result.current.filteredNav)).not.toContain('/compliance/insurance-review');
+    refreshFleetFeatures({ complianceReviewEnabled: true });
+    const on = renderHook(() => useNavigationExperience());
+    expect(paths(on.result.current.filteredNav)).toContain('/compliance/insurance-review');
+  });
+});
+
 describe('settings for everyone', () => {
   it.each(['TRANSPORT_COORDINATOR', 'DRIVER', 'COMPLIANCE_OFFICER', 'EMPLOYEE'])('gives %s Settings as the last section, with only its own tab', (role) => {
     user.role = role;

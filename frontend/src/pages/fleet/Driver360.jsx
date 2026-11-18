@@ -209,6 +209,7 @@ export default function Driver360() {
               <Field label="Truck" value={data.vehicle?.registrationNumber} />
               <Field label="Trailer" value={data.trailer?.registrationNumber} />
               <Field label="Licence" value={[d.licenceNumber, d.licenceClass].filter(Boolean).join(' · ')} />
+              <Field label="Passport" value={[d.passportNumber, d.passportExpiry ? `exp. ${new Date(d.passportExpiry).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' })}` : null].filter(Boolean).join(' · ')} />
               <Field label="Active trip" value={trip?.number} />
               <Field label="Route" value={trip ? `${trip.origin || '—'} → ${trip.destination || '—'}` : null} />
               <Field label="Trip status" value={trip ? pretty(trip.status) : null} />

@@ -1,4 +1,5 @@
 import prisma from '../../config/prisma.js';
+import { teamCoordinatorIds } from '../../services/fleet/responsibility.service.js';
 import asyncHandler from '../../utils/asyncHandler.js';
 import ApiError from '../../utils/ApiError.js';
 import { logActivity } from '../../utils/activity.js';
@@ -30,7 +31,7 @@ async function financeRoleScope(req) {
   }
   if (req.user.role === 'TRANSPORT_COORDINATOR') {
     const employee = await prisma.employee.findFirst({ where: { userId: req.user.id, deletedAt: null }, select: { id: true } });
-    const drivers = employee ? await prisma.driverProfile.findMany({ where: { assignedCoordinatorId: employee.id, deletedAt: null }, select: { id: true } }) : [];
+    const drivers = employee ? await prisma.driverProfile.findMany({ where: { assignedCoordinatorId: { in: await teamCoordinatorIds(employee.id) }, deletedAt: null }, select: { id: true } }) : [];
     return { driverId: { in: drivers.map((driver) => driver.id).concat('__none__') } };
   }
   return {};

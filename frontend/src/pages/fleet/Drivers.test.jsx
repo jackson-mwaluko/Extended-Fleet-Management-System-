@@ -32,4 +32,14 @@ describe('the drivers page', () => {
     expect(screen.getByText('MARY JOSEPH')).toBeInTheDocument();
     expect(screen.getByText('Showing 1 of 3 drivers')).toBeInTheDocument();
   });
+
+  it('lets each person hide and show columns, remembered on the device', async () => {
+    localStorage.removeItem('fleetops.drivers.hiddenColumns');
+    render(<ThemeProvider theme={buildTheme('light')}><MemoryRouter><Drivers /></MemoryRouter></ThemeProvider>);
+    fireEvent.click(await screen.findByRole('button', { name: /Columns/ }));
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Passport No.' }));
+    expect(JSON.parse(localStorage.getItem('fleetops.drivers.hiddenColumns'))).toEqual(['passport']);
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Show all columns' }));
+    await waitFor(() => expect(localStorage.getItem('fleetops.drivers.hiddenColumns')).toBeNull());
+  });
 });

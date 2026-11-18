@@ -1,4 +1,5 @@
 import { driverCargoMetrics } from '../../services/fleet/driverCargoMetrics.js';
+import { coordinatorTeamSummary } from '../../services/fleet/coordinatorTeams.service.js';
 import { tripStage, stageCounts } from '../../services/fleet/tripStage.js';
 import PDFDocument from 'pdfkit';
 import prisma from '../../config/prisma.js';
@@ -390,7 +391,8 @@ async function buildMyFleet(req) {
       } : null,
       currentLocation: (update?.currentLocation || update?.currentRegion) ? { label: [update?.currentLocation, update?.currentRegion].filter(Boolean).join(', '), gpsLat: update?.gpsLat ?? loc?.gpsLat ?? null, gpsLng: update?.gpsLng ?? loc?.gpsLng ?? null, at: update?.updateDate || loc?.createdAt || null } : loc ? { label: null, gpsLat: loc.gpsLat, gpsLng: loc.gpsLng, at: loc.createdAt } : null,
       completedTrips: countMap.get(vehicle.id) || 0,
-      responsibility: incomingCover ? { type: 'HANDOVER_IN', operational: true, sourceCoordinatorId: incomingCover.originalCoordinatorId, sourceCoordinatorName: source ? `${source.firstName} ${source.lastName}` : 'Transport Coordinator', endDate: incomingCover.invite?.handover?.endDate || null }
+      responsibility: incomingCover?.team ? { type: 'TEAM', operational: true, sourceCoordinatorId: incomingCover.originalCoordinatorId, sourceCoordinatorName: source ? `${source.firstName} ${source.lastName}` : 'Transport Coordinator' }
+        : incomingCover ? { type: 'HANDOVER_IN', operational: true, sourceCoordinatorId: incomingCover.originalCoordinatorId, sourceCoordinatorName: source ? `${source.firstName} ${source.lastName}` : 'Transport Coordinator', endDate: incomingCover.invite?.handover?.endDate || null }
         : outgoingCover ? { type: 'HANDED_OUT', operational: false, recipientCoordinatorId: outgoingCover.temporaryCoordinatorId, recipientCoordinatorName: recipient ? `${recipient.firstName} ${recipient.lastName}` : 'Transport Coordinator', endDate: outgoingCover.invite?.handover?.endDate || null }
           : { type: 'PERMANENT', operational: true },
     };
@@ -444,12 +446,13 @@ async function buildMyFleet(req) {
     const key = row.responsibility.sourceCoordinatorId; if (!handoverGroups.has(key)) handoverGroups.set(key, { sourceCoordinatorId: key, sourceCoordinatorName: row.responsibility.sourceCoordinatorName, trucks: [] }); handoverGroups.get(key).trucks.push(row);
   });
   const permanent = visibleRows.filter((x) => x.responsibility.type === 'PERMANENT');
+  const teamShared = visibleRows.filter((x) => x.responsibility.type === 'TEAM');
   const uniqueDrivers = new Set(visibleRows.map((x) => x.driver?.id).filter(Boolean));
   const attentionTrucks = visibleRows.filter((x) => operationalAttention(x)).length;
   return {
     generatedAt: new Date(),
     summary: {
-      trucks: visibleRows.length, drivers: uniqueDrivers.size, permanent: permanent.length, handoverIn: visibleRows.length - permanent.length, handedOut: 0,
+      trucks: visibleRows.length, drivers: uniqueDrivers.size, permanent: permanent.length, team: teamShared.length, handoverIn: visibleRows.length - permanent.length - teamShared.length, handedOut: 0,
       activeTrips: visibleRows.filter((x) => x.trip).length, completedTrips: visibleRows.reduce((s, x) => s + x.completedTrips, 0), attentionTrucks,
       dashboardMileageKm: visibleRows.reduce((s, x) => s + num(x.vehicle.currentOdometer), 0),
       activeRouteDistanceKm: visibleRows.reduce((s, x) => s + num(x.trip?.routeDistanceKm), 0),
@@ -458,7 +461,8 @@ async function buildMyFleet(req) {
       readyTrucks: visibleRows.filter((x) => x.readiness?.status === 'READY').length, warningTrucks: visibleRows.filter((x) => x.readiness?.status === 'WARNING').length,
       heldTrucks: visibleRows.filter((x) => x.readiness && !x.readiness.eligible).length,
     },
-    groups: { permanent, handoverIn: [...handoverGroups.values()].sort((a, b) => a.sourceCoordinatorName.localeCompare(b.sourceCoordinatorName)), handedOut: [] },
+    team: tc ? await coordinatorTeamSummary(tc.employee.id) : null,
+    groups: { permanent, team: teamShared, handoverIn: [...handoverGroups.values()].sort((a, b) => a.sourceCoordinatorName.localeCompare(b.sourceCoordinatorName)), handedOut: [] },
     rows: visibleRows,
   };
 }

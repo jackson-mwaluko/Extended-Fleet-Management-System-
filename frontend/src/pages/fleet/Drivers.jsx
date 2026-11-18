@@ -2,8 +2,9 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   Alert, Box, Button, ButtonBase, Card, Chip, Dialog, DialogActions, DialogContent, DialogTitle,
-  Divider, Grid, IconButton, InputAdornment, MenuItem, Stack, TextField, Tooltip, Typography,
+  Checkbox, Divider, Grid, IconButton, InputAdornment, ListItemText, Menu, MenuItem, Stack, TextField, Tooltip, Typography,
 } from '@mui/material';
+import ViewColumnIcon from '@mui/icons-material/ViewColumnOutlined';
 import DriverLoginsDialog from '../../components/fleet/DriverLoginsDialog.jsx';
 import { DataGrid } from '@mui/x-data-grid';
 import { alpha } from '@mui/material/styles';
@@ -37,6 +38,7 @@ import { pageSx } from './_ui.jsx';
 import { Deck, Glass, StatusPill } from '../../components/dashboard/commandUi.jsx';
 import { FigureTile, SoftPill } from '../../components/dashboard/FigureTile.jsx';
 import { TRACTOR_PICTURE } from '../../components/dashboard/TruckPicture.jsx';
+import { useConfirm } from '../../context/ConfirmContext.jsx';
 import { DRIVER_AVATAR } from '../../components/compliance/TruckComplianceBoard.jsx';
 
 const CATEGORIES = ['GENERAL', 'LOCAL', 'LONG_HAUL', 'CROSS_BORDER', 'DANGEROUS_GOODS', 'HEAVY_MACHINERY', 'RESERVE'];
@@ -60,14 +62,23 @@ const SEARCH_BY = [['ALL', 'Everything'], ['DRIVER', 'Driver'], ['TRUCK', 'Truck
 
 
 
-const emptyCreate = { employeeId: '', externalName: '', licenceNumber: '', licenceClass: '', licenceExpiry: '', category: 'GENERAL', coordinatorId: '', vehicleId: '', assignmentReason: '' };
+const emptyCreate = { employeeId: '', externalName: '', licenceNumber: '', licenceClass: '', licenceExpiry: '', passportNumber: '', passportExpiry: '', category: 'GENERAL', coordinatorId: '', vehicleId: '', assignmentReason: '' };
 
 export default function Drivers() {
   const { toast } = useToast();
+  const confirm = useConfirm();
   const navigate = useNavigate();
   const { user } = useAuth();
   // A coordinator sees only their own drivers, so nothing here is about coordinators.
   const isTc = user?.role === 'TRANSPORT_COORDINATOR';
+  // Columns each person chose to hide, remembered on this device.
+  const [hiddenCols, setHiddenCols] = useState(() => { try { return JSON.parse(localStorage.getItem('fleetops.drivers.hiddenColumns') || '[]'); } catch { return []; } });
+  const [colsAnchor, setColsAnchor] = useState(null);
+  const toggleCol = (field) => setHiddenCols((list) => {
+    const next = list.includes(field) ? list.filter((f) => f !== field) : [...list, field];
+    try { localStorage.setItem('fleetops.drivers.hiddenColumns', JSON.stringify(next)); } catch { /* private window */ }
+    return next;
+  });
   const { can } = useFleetPermissions();
   const [rows, setRows] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -108,7 +119,7 @@ export default function Drivers() {
     const fields = (r) => ({
       TRUCK: [r.assignedVehicle?.registrationNumber],
       TRAILER: [r.hookedTrailer?.registrationNumber],
-      DRIVER: [r.displayName, r.externalName, r.operationalName, r.employee?.employeeNo, r.licenceNumber, r.employee?.user?.username],
+      DRIVER: [r.displayName, r.externalName, r.operationalName, r.employee?.employeeNo, r.licenceNumber, r.passportNumber, r.employee?.user?.username],
       TC: [r.coordinator && `${r.coordinator.firstName} ${r.coordinator.lastName}`, r.coordinator?.employeeNo],
     });
     return base.filter((r) => {
@@ -267,7 +278,7 @@ export default function Drivers() {
   };
 
   const resetPassword = async (row) => {
-    if (!window.confirm(`Reset login password for ${row.displayName}?`)) return;
+    if (!(await confirm({ title: 'Reset login password?', message: `${row.displayName} gets a new temporary password and must change it when they next sign in.`, confirmLabel: 'Reset password', tone: 'danger' }))) return;
     try {
       const { data } = await api.post(`/fleet/drivers/${row.id}/reset-password`, {}, { _silent: true });
       setCredentials(data.data); setSelected(row); setDialog('credentials');
@@ -279,7 +290,7 @@ export default function Drivers() {
   // it creates the employee + account behind the scenes and links it back to
   // this same driver profile.
   const createLogin = async (row) => {
-    if (!window.confirm(`Create a login account for ${row.displayName || row.externalName || 'this driver'}? This also adds them under Users & Roles.`)) return;
+    if (!(await confirm({ title: 'Create a login account?', message: `${row.displayName || row.externalName || 'This driver'} gets a FleetOps login for the driver app, and is added under Users & Roles.`, confirmLabel: 'Create login' }))) return;
     try {
       const { data } = await api.post(`/fleet/drivers/${row.id}/create-login`, {}, { _silent: true });
       setCredentials({ username: data.data.loginIdentifier, temporaryPassword: data.data.temporaryPassword });
@@ -336,6 +347,21 @@ export default function Drivers() {
         : <Typography sx={{ fontSize: 13, color: 'text.secondary' }}>No truck</Typography>),
     },
     { field: 'trailer', headerName: 'Trailer', width: 110, valueGetter: (_v, r) => r.hookedTrailer?.registrationNumber || '—' },
+    // Licence and passport: the number, with its expiry under it (red once past).
+    ...[['licence', 'Licence No.', 'licenceNumber', 'licenceExpiry'], ['passport', 'Passport No.', 'passportNumber', 'passportExpiry']].map(([field, headerName, num, exp]) => ({
+      field, headerName, width: 150, valueGetter: (_v, r) => r[num] || '',
+      renderCell: (p) => {
+        const n = p.row[num];
+        const e = p.row[exp] ? new Date(p.row[exp]) : null;
+        const past = e && e < new Date();
+        return n || e ? (
+          <Box sx={{ lineHeight: 1.25, py: 0.5 }}>
+            <Typography sx={{ fontSize: 13, fontFamily: 'monospace' }} noWrap title={n || ''}>{n || '—'}</Typography>
+            {e && <Typography sx={{ fontSize: 11.5, color: past ? 'error.main' : 'text.secondary', fontWeight: past ? 800 : 500 }}>{past ? 'Expired ' : 'Exp. '}{e.toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' })}</Typography>}
+          </Box>
+        ) : <Typography sx={{ fontSize: 13, color: 'text.secondary' }}>—</Typography>;
+      },
+    })),
     ...(isTc ? [] : [{ field: 'coordinator', headerName: 'Coordinator', width: 150, valueGetter: (_v, r) => r.coordinator ? `${r.coordinator.firstName} ${r.coordinator.lastName}` : '—' }]),
     {
       field: 'opStatus', headerName: 'Status', width: 130,
@@ -368,6 +394,7 @@ export default function Drivers() {
       </Stack>,
     },
   ], [can, canManageStatus, isTc]);
+  const pickableCols = columns.filter((c) => c.headerName && !['displayName', '__actions'].includes(c.field));
 
   const quiet = summary.restricted === 0;
   return <Box sx={pageSx}>
@@ -421,6 +448,21 @@ export default function Drivers() {
             );
           })}
         </Stack>
+        {/* Show or hide columns */}
+        <Button size="small" variant="outlined" startIcon={<ViewColumnIcon />} onClick={(e) => setColsAnchor(e.currentTarget)} aria-haspopup="menu"
+          sx={{ flexShrink: 0, borderRadius: '10px', textTransform: 'none', fontWeight: 750, borderColor: 'divider', color: 'text.primary', height: 34 }}>
+          Columns{' '}<Box component="span" sx={{ ml: 0.5, px: 0.7, borderRadius: 99, fontSize: 11.5, fontWeight: 800, color: 'primary.main', bgcolor: (t) => alpha(t.palette.primary.main, 0.1) }}>{pickableCols.filter((c) => !hiddenCols.includes(c.field)).length}/{pickableCols.length}</Box>
+        </Button>
+        <Menu anchorEl={colsAnchor} open={!!colsAnchor} onClose={() => setColsAnchor(null)} PaperProps={{ sx: { borderRadius: '12px', minWidth: 220 } }}>
+          {pickableCols.map((c) => (
+            <MenuItem key={c.field} dense onClick={() => toggleCol(c.field)}>
+              <Checkbox size="small" checked={!hiddenCols.includes(c.field)} sx={{ p: 0.5, mr: 1 }} />
+              <ListItemText primary={c.headerName} />
+            </MenuItem>
+          ))}
+          {!!hiddenCols.length && <Divider />}
+          {!!hiddenCols.length && <MenuItem dense onClick={() => { setHiddenCols([]); try { localStorage.removeItem('fleetops.drivers.hiddenColumns'); } catch { /* ignore */ } }}><ListItemText primary="Show all columns" primaryTypographyProps={{ color: 'primary.main', fontWeight: 700 }} /></MenuItem>}
+        </Menu>
         <Box sx={{ flex: 1 }} />
         {canCreateLogins && (
           <Button variant={selection.length ? 'contained' : 'outlined'} disableElevation startIcon={<PersonAddIcon />} onClick={() => setLoginsOpen(true)}
@@ -436,7 +478,8 @@ export default function Drivers() {
         </Stack>
       )}
       <Box sx={{ height: 650 }}><DataGrid
-      rows={filteredRows} columns={columns} loading={loading} getRowId={(r) => r.id} disableRowSelectionOnClick
+      rows={filteredRows} columns={columns} loading={loading}
+      columnVisibilityModel={Object.fromEntries(hiddenCols.map((f) => [f, false]))} getRowId={(r) => r.id} disableRowSelectionOnClick
       checkboxSelection={canCreateLogins} keepNonExistentRowsSelected
       isRowSelectable={(p) => !p.row.employee?.user}
       rowSelectionModel={selection} onRowSelectionModelChange={(m) => setSelection(m)}
@@ -469,6 +512,8 @@ export default function Drivers() {
         <Grid item xs={6}><TextField fullWidth size="small" label="Licence number" value={form.licenceNumber} onChange={(e) => setForm((f) => ({ ...f, licenceNumber: e.target.value }))} /></Grid>
         <Grid item xs={6}><TextField fullWidth size="small" label="Licence class" value={form.licenceClass} onChange={(e) => setForm((f) => ({ ...f, licenceClass: e.target.value }))} /></Grid>
         <Grid item xs={6}><TextField fullWidth size="small" type="date" label="Licence expiry" InputLabelProps={{ shrink: true }} value={form.licenceExpiry} onChange={(e) => setForm((f) => ({ ...f, licenceExpiry: e.target.value }))} /></Grid>
+        <Grid item xs={6}><TextField fullWidth size="small" label="Passport number" value={form.passportNumber || ''} onChange={(e) => setForm((f) => ({ ...f, passportNumber: e.target.value }))} helperText="For cross-border trips" /></Grid>
+        <Grid item xs={6}><TextField fullWidth size="small" type="date" label="Passport expiry" InputLabelProps={{ shrink: true }} value={form.passportExpiry || ''} onChange={(e) => setForm((f) => ({ ...f, passportExpiry: e.target.value }))} /></Grid>
         <Grid item xs={6}><TextField select fullWidth size="small" label="Category" value={form.category} onChange={(e) => setForm((f) => ({ ...f, category: e.target.value }))}>{CATEGORIES.map((c) => <MenuItem key={c} value={c}>{pretty(c)}</MenuItem>)}</TextField></Grid>
       </Grid></DialogContent><DialogActions><Button onClick={() => setDialog(null)}>Cancel</Button><Button variant="contained" disabled={saving} onClick={createDriver}>{saving ? 'Saving…' : 'Save'}</Button></DialogActions>
     </Dialog>

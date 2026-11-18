@@ -7,6 +7,7 @@ import App from './App.jsx';
 import { AuthProvider } from './context/AuthContext.jsx';
 import { ColorModeProvider } from './context/ColorModeContext.jsx';
 import { ToastProvider } from './context/ToastContext.jsx';
+import { ConfirmProvider } from './context/ConfirmContext.jsx';
 import { I18nProvider } from './context/I18nContext.jsx';
 import { MaintenanceProvider } from './context/MaintenanceContext.jsx';
 import { installChunkRecovery } from './navigation/chunkRecovery.js';
@@ -30,6 +31,7 @@ ReactDOM.createRoot(document.getElementById('root')).render(
     <ColorModeProvider>
       <LocalizationProvider dateAdapter={AdapterDayjs}>
         <ToastProvider>
+        <ConfirmProvider>
           <BrowserRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
             <MaintenanceProvider>
               <AuthProvider>
@@ -39,6 +41,7 @@ ReactDOM.createRoot(document.getElementById('root')).render(
               </AuthProvider>
             </MaintenanceProvider>
           </BrowserRouter>
+        </ConfirmProvider>
         </ToastProvider>
       </LocalizationProvider>
     </ColorModeProvider>

@@ -1,4 +1,5 @@
 import multer from 'multer';
+import { syncEmployeeName } from '../services/employeeNameSync.js';
 import { DRIVER_PASSWORD_MIN } from '../services/fleet/userProvisioning.service.js';
 import prisma from '../config/prisma.js';
 import asyncHandler from '../utils/asyncHandler.js';
@@ -74,6 +75,7 @@ export const updateProfile = asyncHandler(async (req, res) => {
   if (data.lastName === null || data.lastName === '') delete data.lastName;
 
   const user = await prisma.user.update({ where: { id: req.user.id }, data, include: profileInclude });
+  if ('firstName' in data || 'lastName' in data) await syncEmployeeName(req.user.id, { firstName: data.firstName, lastName: data.lastName });
   await logActivity({ userId: req.user.id, action: 'UPDATE', entity: 'User', entityId: user.id, metadata: { self: true } });
   res.json({ success: true, data: shape(user) });
 });
@@ -106,6 +108,22 @@ export const changePassword = asyncHandler(async (req, res) => {
   res.json({ success: true, message: 'Password updated. Your other sessions have been signed out.' });
 });
 
+/**
+ * A driver's own photo is also their driver photo on the Fleet screens (Desk truck
+ * cards, Drivers, Driver 360) — when that photo is empty or was their previous
+ * upload. An official photo Fleet or HR set is left alone. Only the URL is shared
+ * (not the stored file's key), so replacing the Fleet photo never deletes theirs.
+ */
+export async function syncDriverPhoto(userId, previousUrl, nextUrl) {
+  const employee = await prisma.employee.findFirst({ where: { userId, deletedAt: null }, select: { id: true } }).catch(() => null);
+  if (!employee) return 0;
+  const { count } = await prisma.driverProfile.updateMany({
+    where: { employeeId: employee.id, deletedAt: null, OR: [{ profilePhotoUrl: null }, { profilePhotoUrl: '' }, ...(previousUrl ? [{ profilePhotoUrl: previousUrl }] : [])] },
+    data: { profilePhotoUrl: nextUrl, profilePhotoKey: null },
+  }).catch(() => ({ count: 0 }));
+  return count;
+}
+
 // POST /api/profile/avatar — upload/replace the profile photo (field name: "avatar")
 export const setAvatar = asyncHandler(async (req, res) => {
   if (!req.file) throw ApiError.badRequest('No image uploaded');
@@ -121,6 +139,8 @@ export const setAvatar = asyncHandler(async (req, res) => {
     include: profileInclude,
   });
 
+  // A driver's photo follows on the Fleet screens too (before the old file goes).
+  await syncDriverPhoto(req.user.id, existing?.avatarUrl || null, url);
   if (existing?.avatarUrl) await deleteFile(existing.avatarKey || keyFromUrl(existing.avatarUrl));
 
   await logActivity({ userId: req.user.id, action: 'UPDATE', entity: 'User', entityId: user.id, metadata: { avatar: true } });
@@ -130,6 +150,11 @@ export const setAvatar = asyncHandler(async (req, res) => {
 // DELETE /api/profile/avatar — revert to initials
 export const removeAvatar = asyncHandler(async (req, res) => {
   const existing = await prisma.user.findUnique({ where: { id: req.user.id }, select: { avatarUrl: true, avatarKey: true } });
+  // Clear the driver photo only where it was this same upload (never an official one).
+  if (existing?.avatarUrl) {
+    const employee = await prisma.employee.findFirst({ where: { userId: req.user.id, deletedAt: null }, select: { id: true } }).catch(() => null);
+    if (employee) await prisma.driverProfile.updateMany({ where: { employeeId: employee.id, profilePhotoUrl: existing.avatarUrl }, data: { profilePhotoUrl: null, profilePhotoKey: null } }).catch(() => {});
+  }
   if (existing?.avatarUrl) await deleteFile(existing.avatarKey || keyFromUrl(existing.avatarUrl));
   const user = await prisma.user.update({ where: { id: req.user.id }, data: { avatarUrl: null, avatarKey: null }, include: profileInclude });
   res.json({ success: true, data: shape(user) });

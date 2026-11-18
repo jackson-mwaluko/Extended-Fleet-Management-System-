@@ -9,6 +9,7 @@ import { alpha, useTheme } from '@mui/material/styles';
 import ExpandMoreIcon from '@mui/icons-material/ExpandMore';
 import LocalShippingIcon from '@mui/icons-material/LocalShippingOutlined';
 import RouteIcon from '@mui/icons-material/RouteOutlined';
+import GroupsIcon from '@mui/icons-material/GroupsOutlined';
 import TimelineIcon from '@mui/icons-material/TimelineOutlined';
 import SpeedIcon from '@mui/icons-material/SpeedOutlined';
 import LocalGasStationIcon from '@mui/icons-material/LocalGasStationOutlined';
@@ -97,8 +98,8 @@ const TRUCK_GRID = {
   lg: '28px minmax(0,1fr) minmax(0,1.1fr) 116px minmax(0,1.1fr) minmax(0,.9fr) 150px 80px',
   xl: '32px minmax(0,1fr) minmax(0,1.15fr) 128px minmax(0,1.2fr) minmax(0,.8fr) 158px 160px',
 };
-const STAGES = [['ALL', 'All'], ['AVAILABLE', 'Available'], ['ON_ROAD', 'On Safari'], ['BORDER', 'At Border'], ['OFFLOADING', 'At Destination'], ['WORKSHOP', 'In Workshop'], ['ATTENTION', 'Need Attention'], ['HANDOVER', 'Handover'], ['NO_LOGIN', 'Driver without login']];
-const STAGE_DOT = { ALL: null, AVAILABLE: '#16a34a', ON_ROAD: '#2563eb', BORDER: '#f59e0b', OFFLOADING: '#7c3aed', WORKSHOP: '#64748b', ATTENTION: '#dc2626', HANDOVER: '#db2777', NO_LOGIN: '#0891b2' };
+const STAGES = [['ALL', 'All'], ['AVAILABLE', 'Available'], ['ON_ROAD', 'On Safari'], ['BORDER', 'At Border'], ['OFFLOADING', 'At Destination'], ['WORKSHOP', 'In Workshop'], ['ATTENTION', 'Need Attention'], ['HANDOVER', 'Handover'], ['TEAM', 'Team trucks'], ['NO_LOGIN', 'Driver without login']];
+const STAGE_DOT = { ALL: null, AVAILABLE: '#16a34a', ON_ROAD: '#2563eb', BORDER: '#f59e0b', OFFLOADING: '#7c3aed', WORKSHOP: '#64748b', ATTENTION: '#dc2626', HANDOVER: '#db2777', TEAM: '#4f46e5', NO_LOGIN: '#0891b2' };
 const STAGE_KEYS = STAGES.map(([k]) => k);
 
 const WORKSHOP_STATUSES = ['UNDER_MAINTENANCE', 'BREAKDOWN', 'ACCIDENT'];
@@ -163,6 +164,7 @@ function stageMatches(stage, row) {
   if (stage === 'ATTENTION') return operationalAlerts(row).length > 0 || (row.readiness && row.readiness.status !== 'READY');
   if (stage === 'BORDER') return row.trip?.status === 'AT_BORDER';
   if (stage === 'HANDOVER') return row.responsibility?.type === 'HANDOVER_IN';
+  if (stage === 'TEAM') return row.responsibility?.type === 'TEAM';
   if (stage === 'NO_LOGIN') return !!row.driver && row.driver.hasLogin === false;
   if (stage === 'OFFLOADING') return ['ARRIVED', 'OFFLOADING', 'DELIVERED'].includes(row.trip?.status);
   if (stage === 'ON_ROAD') return ['DEPARTED', 'IN_TRANSIT', 'DELAYED', 'AT_BORDER', 'ARRIVED', 'OFFLOADING', 'DELIVERED', 'RETURN_JOURNEY'].includes(row.trip?.status);
@@ -712,6 +714,8 @@ export default function MyFleet() {
     const route = trip && (trip.origin || trip.destination) ? `${trip.origin || '—'} → ${trip.destination || '—'}` : null;
     const readinessIssues = [...(row.readiness?.blockers || []), ...(row.readiness?.warnings || [])];
     const flags = [
+      // A team-mate's truck: shared with this coordinator by their TC team.
+      ...(row.responsibility?.type === 'TEAM' ? [{ label: `Team · ${row.responsibility.sourceCoordinatorName}`, color: 'primary', tip: `${row.responsibility.sourceCoordinatorName}'s truck, shared with you by your team` }] : []),
       ...(inWorkshop(row) ? [{ label: 'Workshop', color: 'error', tip: 'The truck is with the workshop' }] : []),
       ...(row.readiness && row.readiness.status !== 'READY' ? [{ label: ready.label, color: ready.color, tip: readinessIssues.map((i) => i.reason || i.title).filter(Boolean).slice(0, 4).join(' · ') || 'Review readiness' }] : []),
       ...alerts.map((al) => ({ ...al, tip: al.label })),
@@ -912,6 +916,16 @@ export default function MyFleet() {
       <Button variant="outlined" startIcon={<PersonAddIcon />} onClick={() => { setLoginFor([]); setLoginsOpen(true); }} sx={deskBtn}>Driver Logins</Button>
       <Button variant="contained" disableElevation startIcon={<SwapHorizIcon />} onClick={openHandover} sx={{ ...deskBtn, bgcolor: B.main, color: '#fff', borderColor: B.main, '&:hover': { bgcolor: B.dark } }}>Handover{pendingHandovers.length ? ` (${pendingHandovers.length})` : ''}</Button>
     </PageTitle>
+
+    {data?.team && (
+      <Stack direction="row" spacing={1} alignItems="center" sx={{ mb: 1.75, px: 1.5, py: 1, borderRadius: '14px', bgcolor: alpha(B.main, 0.06), border: '1px solid', borderColor: alpha(B.main, 0.18) }}>
+        <GroupsIcon sx={{ color: B.main, fontSize: 20 }} />
+        <Typography sx={{ fontSize: 13.5 }}>
+          You are in <b>{data.team.name}</b> with <b>{data.team.mates.map((m) => m.name).join(', ')}</b>: you share your trucks and drivers, so their trucks are here too{data?.summary?.team ? ` (${data.summary.team})` : ''}.
+        </Typography>
+        {!!data?.summary?.team && <Button size="small" onClick={() => focusTrucks('TEAM')} sx={{ ml: 'auto', textTransform: 'none', fontWeight: 800, whiteSpace: 'nowrap' }}>Show team trucks</Button>}
+      </Stack>
+    )}
 
     {/* ── Seven tiles ── */}
     <Box sx={{ display: 'grid', gap: 1.25, mb: 1.75, gridTemplateColumns: { xs: '1fr 1fr', sm: 'repeat(4, minmax(0,1fr))', lg: 'repeat(7, minmax(0,1fr))' } }}>

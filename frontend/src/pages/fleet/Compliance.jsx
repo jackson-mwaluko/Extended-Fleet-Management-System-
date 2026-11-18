@@ -452,8 +452,11 @@ function RequirementRow({ r, patch }) {
       <Stack direction="row" spacing={1.25} alignItems="center" sx={{ mb: 1.25 }}>
         <Box sx={{ width: 38, height: 38, borderRadius: '11px', display: 'grid', placeItems: 'center', flexShrink: 0, color: r.blocksTrip && on ? '#dc2626' : '#4f46e5', bgcolor: alpha(r.blocksTrip && on ? '#dc2626' : '#4f46e5', 0.1) }}><FactCheckIcon sx={{ fontSize: 20 }} /></Box>
         <Box sx={{ flex: 1, minWidth: 0 }}>
-          <Typography sx={{ fontSize: 14, fontWeight: 850 }} noWrap>{reqHeader(r)}</Typography>
-          <Typography sx={{ fontSize: 11, color: 'text.secondary', fontFamily: 'ui-monospace, monospace' }}>{typeCode(r)}</Typography>
+          <Stack direction="row" spacing={0.75} alignItems="center" sx={{ minWidth: 0 }}>
+            <Typography sx={{ fontSize: 14, fontWeight: 850 }} noWrap>{reqHeader(r)}</Typography>
+            {!on && <Box component="span" sx={{ flexShrink: 0, px: 0.8, py: 0.1, borderRadius: 99, fontSize: 11, fontWeight: 800, color: 'text.secondary', bgcolor: 'action.hover' }}>Off</Box>}
+          </Stack>
+          <Typography sx={{ fontSize: 11, color: 'text.secondary', fontFamily: 'ui-monospace, monospace' }}>{on ? typeCode(r) : `${typeCode(r)} · switch on to use it again`}</Typography>
         </Box>
         <Stack direction="row" spacing={0.6} flexWrap="wrap" useFlexGap justifyContent="flex-end">
           <RuleToggle on={r.required !== false} onChange={(v) => patch(r.id, { required: v })} label="Tracked" color="#4f46e5" hint="Count it in compliance and send expiry alerts" />
@@ -487,7 +490,8 @@ function PolicyEditor({ policy, setPolicy, requirements, setRequirements, loadin
   const patch = (id, data) => setRequirements((all) => all.map((x) => (x.id === id ? { ...x, ...data } : x)));
   const save = async () => { setSaving(true); try { await onSave(); setSnapshot(null); } finally { setSaving(false); } };
   const days = parseAlertDays(policy.alertDays);
-  const rows = requirements.filter((r) => r.ownerType === owner);
+  // In use first; switched-off ones stay listed (greyed) so they can be switched back on.
+  const rows = requirements.filter((r) => r.ownerType === owner).sort((a, b) => (a.isActive === false) - (b.isActive === false));
   const count = (type, test) => requirements.filter((r) => r.ownerType === type && r.isActive !== false && test(r)).length;
 
   return (
@@ -543,7 +547,7 @@ function PolicyEditor({ policy, setPolicy, requirements, setRequirements, loadin
               return (
                 <ButtonBase key={key} onClick={() => setOwner(key)} aria-pressed={active}
                   sx={{ flexShrink: 0, gap: 0.75, px: 1.4, py: 0.8, borderRadius: '12px', fontSize: 13, fontWeight: 800, border: '1.5px solid', borderColor: active ? hex : 'divider', color: active ? '#fff' : 'text.primary', bgcolor: active ? hex : 'background.paper' }}>
-                  <Icon sx={{ fontSize: 18 }} />{label}<Box component="span" sx={{ opacity: 0.8 }}>{requirements.filter((r) => r.ownerType === key).length}</Box>
+                  <Icon sx={{ fontSize: 18 }} />{label}<Box component="span" sx={{ opacity: 0.8 }}>{requirements.filter((r) => r.ownerType === key && r.isActive !== false).length}</Box>{requirements.some((r) => r.ownerType === key && r.isActive === false) && <Box component="span" sx={{ opacity: 0.7, fontWeight: 650, fontSize: 11.5 }}>+{requirements.filter((r) => r.ownerType === key && r.isActive === false).length} off</Box>}
                 </ButtonBase>
               );
             })}
@@ -1022,7 +1026,8 @@ export default function Compliance({ view = 'dashboard' }) {
     const into = (request, set, empty) => request.then((r) => set(r.data?.data ?? empty)).catch(() => {});
     into(api.get('/fleet/compliance/documents', silent), setDocuments, []);
     into(api.get('/fleet/compliance/documents/history', silent), setDocHistory, []);
-    into(api.get('/fleet/compliance/requirements', silent), setRequirements, []);
+    // all=1: switched-off requirements too, so the policy page can switch them back on (everything else uses only the ones in use).
+    into(api.get('/fleet/compliance/requirements', { ...silent, params: { all: 1 } }), setRequirements, []);
     into(api.get('/fleet/compliance/types', silent), setTypes, []);
     into(api.get('/fleet/compliance/gate-events', { params: { decision: 'BLOCKED', take: 20 }, ...silent }), setGateEvents, []);
     into(api.get('/fleet/compliance/renewal-desk', silent), setRenewalDesk, []);

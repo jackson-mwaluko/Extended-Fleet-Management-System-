@@ -22,6 +22,7 @@ import { fleetDriverCode, fleetDriverText } from '../../i18n/fleetDriverCopy.js'
 import { pageSx, softCard } from './_ui.jsx';
 import { useDelayedLoading } from '../../components/common/pageLoad.jsx';
 import { alpha } from '@mui/material/styles';
+import { useConfirm } from '../../context/ConfirmContext.jsx';
 import OpenInNewIcon from '@mui/icons-material/OpenInNewOutlined';
 
 const statusColor = (s) => s === 'READY' ? 'success' : s === 'WARNING' ? 'warning' : 'error';
@@ -30,7 +31,7 @@ const dt = (v, lang='en') => v ? new Date(v).toLocaleString(lang === 'sw' ? 'sw-
 const name = (x) => x ? [x.firstName, x.middleName, x.lastName].filter(Boolean).join(' ') : '—';
 
 export default function Vehicle360() {
-  const { id } = useParams(); const navigate = useNavigate(); const auth = useAuth(); const user = auth?.user; const { can } = useFleetPermissions(user); const { toast } = useToast(); const { lang, tStatus } = useI18n(); const L=(text)=>fleetDriverText(lang,text); const C=(code)=>fleetDriverCode(lang,code,String(code||'').replace(/_/g,' '));
+  const { id } = useParams(); const navigate = useNavigate(); const auth = useAuth(); const user = auth?.user; const { can } = useFleetPermissions(user); const { toast } = useToast(); const confirm = useConfirm(); const { lang, tStatus } = useI18n(); const L=(text)=>fleetDriverText(lang,text); const C=(code)=>fleetDriverCode(lang,code,String(code||'').replace(/_/g,' '));
   const { data, loading, error, refresh } = useApiData(`/fleet/vehicles/${id}/360`);
   const [tab, setTab] = useState(0);
   const [techDialog, setTechDialog] = useState(false); const [catalog, setCatalog] = useState([]); const [techForm, setTechForm] = useState({ assetId: '', role: 'GPS_TRACKER', status: 'ONLINE', lastTelemetryAt: '' }); const [techBusy, setTechBusy] = useState(false);
@@ -47,7 +48,7 @@ export default function Vehicle360() {
     catch (e) { toast.error(e.response?.data?.message || L('Could not link ICT asset')); } finally { setTechBusy(false); }
   };
   const updateTech = async (assetId, patch) => { try { await api.patch(`/fleet/vehicles/${id}/technology/${assetId}`, patch, { _silent: true }); await refresh(); } catch (e) { toast.error(e.response?.data?.message || L('Could not update device')); } };
-  const unlinkTech = async (assetId) => { if (!window.confirm(L('Unlink this ICT asset from the truck?'))) return; try { await api.delete(`/fleet/vehicles/${id}/technology/${assetId}/link`, { _silent: true }); toast.success(L('ICT asset unlinked')); await refresh(); } catch (e) { toast.error(e.response?.data?.message || L('Could not unlink device')); } };
+  const unlinkTech = async (assetId) => { if (!(await confirm({ title: L('Unlink this ICT asset from the truck?'), message: L('The asset stays in ICT; it is just no longer linked to this truck.'), confirmLabel: L('Unlink'), tone: 'danger' }))) return; try { await api.delete(`/fleet/vehicles/${id}/technology/${assetId}/link`, { _silent: true }); toast.success(L('ICT asset unlinked')); await refresh(); } catch (e) { toast.error(e.response?.data?.message || L('Could not unlink device')); } };
   const sections = ['Overview', 'Readiness', 'Trip & Driver', 'Compliance', 'Workshop & Fuel', 'ICT Technology', 'Timeline'];
   const truckComplianceItems = useMemo(() => data?.compliance?.vehicle?.items || [], [data]);
   const trailerComplianceItems = useMemo(() => data?.compliance?.trailer?.items || [], [data]);

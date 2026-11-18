@@ -40,6 +40,7 @@ import OverstayBadge, { overstayMeta, overstayLine, DELAY_REASONS, delayReasonLa
 import ExceptionSnapshot from '../../components/operations/ExceptionSnapshot.jsx';
 import { useI18n } from '../../context/I18nContext.jsx';
 import { fleetDriverCode, fleetDriverText } from '../../i18n/fleetDriverCopy.js';
+import DriverDashboardTop from '../../components/fleet/DriverDashboardTop.jsx';
 import { pageSx, PageHero } from './_ui.jsx';
 
 const n = (value, decimals = 1) => Number(value || 0).toLocaleString(undefined, { maximumFractionDigits: decimals });
@@ -64,7 +65,6 @@ const pillSx = { borderRadius: 999, textTransform: 'none', fontWeight: 700, bgco
 const softBox = { p: 1.2, borderRadius: 3, border: '1px solid', borderColor: (t) => alpha(t.palette.divider, 0.7), bgcolor: (t) => alpha(t.palette.text.primary, 0.02) };
 const denseAlertSx = { borderRadius: 2.5, py: 0.4, '& .MuiAlert-message': { fontSize: 12.5, py: 0.35 }, '& .MuiAlert-icon': { fontSize: 19, py: 0.5 } };
 const CHART_COLORS = (t) => [t.palette.primary.main, t.palette.info.main, t.palette.success.main, t.palette.warning.main, t.palette.secondary.main, t.palette.error.main];
-const heroStatSx = { bgcolor: (t) => alpha(t.palette.common.white, 0.16), border: '1px solid', borderColor: (t) => alpha(t.palette.common.white, 0.22), color: '#fff', fontWeight: 800, borderRadius: 2.5, fontSize: 12, height: 28, '& .MuiChip-icon': { color: '#fff', opacity: .85 } };
 function sectionLabelSx() { return { display: 'flex', alignItems: 'center', gap: .7, mb: 1.1 }; }
 
 function Info({ label, value }) {
@@ -196,6 +196,7 @@ export default function DriverWorkspace() {
   const [selfDialog, setSelfDialog] = useState('');
   const [selfForm, setSelfForm] = useState({ leaveTypeId: '', startDate: '', endDate: '', amount: '', numberOfInstallments: 1, loanTypeId: '', guarantorName: '', guarantorPhone: '', reason: '' });
   const [selfBusy, setSelfBusy] = useState(false);
+  const [myCompliance, setMyCompliance] = useState(null);
 
   const submitDelay = async () => {
     if (!trip) return;
@@ -222,6 +223,10 @@ export default function DriverWorkspace() {
       setRich(myTruck.data.data); setWorkspace(legacy.data?.data || {}); setCatalog(stock.data?.data || []); setPendingInspection(inspection.data?.data || null);
       setSelfPayroll(payroll.data?.data || null);
       setTruckHistory(history.data?.data || []);
+      // The driver's own documents for the My Compliance card (never blocks the page).
+      api.get('/fleet/compliance/awareness', { _silent: true })
+        .then((r) => setMyCompliance((r.data?.data?.assets || []).find((a) => a.ownerType === 'DRIVER') || null))
+        .catch(() => setMyCompliance(null));
     } catch (e) { setError(e.response?.data?.message || L('Could not load My Truck')); }
     finally { setLoading(false); }
   }, [lang]);
@@ -382,45 +387,28 @@ export default function DriverWorkspace() {
   const TABS = [L('Overview'), L('Compliance'), L('Trip History'), L('Maintenance'), L('Fuel Performance'), L('Odometer History'), L('Profile')];
 
   return <Box sx={pageSx}>
-    <ExceptionSnapshot compact />
+    {/* ── Driver Portal: greeting, figures, current trip and route, vehicle, compliance, quick actions ── */}
+    <DriverDashboardTop
+      L={L} C={C}
+      name={hrEmployee?.firstName || hrEmployee?.name || driver?.displayName}
+      trip={trip}
+      vehicle={vehicle}
+      trailerReg={rich?.trailer?.registrationNumber}
+      readiness={rich?.readiness}
+      completedCount={rich?.completedTripCount}
+      tripHistory={rich?.tripHistory}
+      driverCompliance={myCompliance}
+      location={rich?.currentLocation}
+      crossBorder={Boolean(trip?.route?.isCrossBorder || trip?.route?.crossBorder)}
+      onOpenTrip={trip ? () => navigate(`/fleet/trips/${trip.id}/updates`) : undefined}
+      onTruck360={() => navigate(`/fleet/vehicles/${vehicle.id}/360`)}
+      onUploadPhoto={uploadTruckPhoto}
+      onUpdateLocation={trip ? () => navigate(`/fleet/trips/${trip.id}/updates`) : () => toast.info(L('No active trip'))}
+      onReport={() => navigate('/report')}
+      onSos={openRoadsideAssistance}
+    />
 
-    {/* Hero — one compact truck banner replaces the old title bar + separate hero card */}
-    <Card sx={{ ...softCard, mb: 1.5, overflow: 'hidden' }}>
-      <Box sx={{
-        minHeight: 108, color: '#fff', p: { xs: 1.5, md: 1.9 }, display: 'flex', alignItems: 'center', position: 'relative', overflow: 'hidden',
-        background: vehicle.imageUrl
-          ? `linear-gradient(90deg, rgba(15,23,42,.90), rgba(15,23,42,.34)), url(${vehicle.imageUrl}) center/cover`
-          : (t) => `linear-gradient(125deg, ${t.palette.primary.main}, ${t.palette.primary.dark} 55%, ${t.palette.secondary.main})`,
-      }}>
-        {!vehicle.imageUrl && <Box sx={{ position: 'absolute', top: -50, right: -20, width: 150, height: 150, borderRadius: '50%', bgcolor: (t) => alpha(t.palette.common.white, 0.12), filter: 'blur(4px)' }} />}
-        <Stack direction={{ xs: 'column', md: 'row' }} justifyContent="space-between" alignItems={{ xs: 'flex-start', md: 'center' }} width="100%" spacing={1.25} sx={{ position: 'relative' }}>
-          <Box>
-            <Stack direction="row" spacing={1} alignItems="baseline">
-              <Typography variant="h5" fontWeight={900} letterSpacing="-0.01em">{vehicle.registrationNumber}</Typography>
-              <Typography variant="caption" sx={{ opacity: .8 }}>{L('My Truck')}</Typography>
-            </Stack>
-            <Typography variant="caption" sx={{ opacity: .85, display: 'block' }}>{[vehicle.make, vehicle.model].filter(Boolean).join(' ') || L('Fleet vehicle')} · {L('Trailer')} {rich?.trailer?.registrationNumber || L('not hooked')}</Typography>
-            {(hrEmployee?.name || driver?.displayName) && (
-              <Typography variant="caption" sx={{ opacity: .75, display: 'block', mt: .3 }}>
-                {hrEmployee?.name || driver?.displayName}{hrEmployee?.employee_code ? ` · ${hrEmployee.employee_code}` : ''}
-              </Typography>
-            )}
-          </Box>
-          <Stack spacing={1} alignItems={{ xs: 'flex-start', md: 'flex-end' }}>
-            <Stack direction="row" spacing={.7} flexWrap="wrap" useFlexGap alignItems="center">
-              <Chip size="small" icon={<SpeedIcon sx={{ fontSize: '16px !important' }} />} sx={heroStatSx} label={`${n(vehicle.currentOdometer, 1)} km`} />
-              <Chip size="small" icon={<FactCheckIcon sx={{ fontSize: '16px !important' }} />} sx={heroStatSx} label={`${L('Readiness')} ${rich?.readiness?.score ?? '—'}/100`} />
-              <Chip size="small" icon={<LocalGasStationIcon sx={{ fontSize: '16px !important' }} />} sx={heroStatSx} label={`${n(fuel?.issuedLitres || fuel?.usedLitres, 0)}/${n(fuel?.allocatedLitres, 0)} L`} />
-            </Stack>
-            <Stack direction="row" spacing={.7}>
-              <Button size="small" variant="outlined" startIcon={<SupportAgentIcon sx={{ fontSize: 15 }} />} sx={{ ...btnSx, minHeight: 30, fontSize: 12, color: '#fff', borderColor: 'rgba(255,255,255,.55)', '&:hover': { borderColor: '#fff', bgcolor: 'rgba(255,255,255,.12)' } }} onClick={() => navigate('/chat?with=coordinator')}>{L('Message coordinator')}</Button>
-              <Button size="small" variant="outlined" sx={{ ...btnSx, minHeight: 30, fontSize: 12, color: '#fff', borderColor: 'rgba(255,255,255,.55)', '&:hover': { borderColor: '#fff', bgcolor: 'rgba(255,255,255,.12)' } }} onClick={() => navigate(`/fleet/vehicles/${vehicle.id}/360`)}>{L('Truck 360')}</Button>
-              <Button component="label" size="small" variant="contained" disableElevation startIcon={<PhotoCameraIcon sx={{ fontSize: 15 }} />} sx={{ ...btnSx, minHeight: 30, fontSize: 12, bgcolor: 'common.white', color: 'primary.main', '&:hover': { bgcolor: 'rgba(255,255,255,.9)' } }}>{L('Photo')}<input hidden type="file" accept="image/*" onChange={(e) => uploadTruckPhoto(e.target.files?.[0])} /></Button>
-            </Stack>
-          </Stack>
-        </Stack>
-      </Box>
-    </Card>
+    <ExceptionSnapshot compact />
 
     {/* Driver self-service is part of the dashboard, backed by Fleet's authenticated payroll API. */}
     <SectionCard icon={<PaidIcon />} title={L('Pay, leave and requests')} sx={{ mb: 1.5 }}>

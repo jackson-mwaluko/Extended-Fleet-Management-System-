@@ -80,7 +80,8 @@ class ComplianceHomeTab extends ConsumerWidget {
             (tr('Registers'), Iconsax.document_text, Accents.blue, () => registers('VEHICLE')),
             (tr('Actions'), Iconsax.task_square, Accents.violet, () => push(const ComplianceActionsTab(standalone: true))),
             if (canSeeCloseouts(session)) (tr('Closeout'), Iconsax.flag, Accents.teal, () => push(const CloseoutListScreen())),
-            if (canDecideInsurance(session)) (tr('Insurance'), Iconsax.shield_tick, Accents.amber, () => push(const InsuranceReviewScreen())),
+            // Only while the Compliance review stage is switched on (Fleet Settings).
+            if (canDecideInsurance(session) && ref.watch(fleetFeaturesProvider).value?['complianceReviewEnabled'] != false) (tr('Insurance'), Iconsax.shield_tick, Accents.amber, () => push(const InsuranceReviewScreen())),
             if (canCheckDispatch(session)) (tr('Dispatch'), Iconsax.truck_tick, Accents.green, () => push(const DispatchCheckScreen())),
           ]),
           const SizedBox(height: 14),
