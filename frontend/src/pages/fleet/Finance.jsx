@@ -24,7 +24,7 @@ export default function Finance() {
       setEarnings(e.data.data || []); setExpenses(x.data.data || []);
     } catch { /* ignore */ }
   }, []);
-  useEffect(() => { load(); api.get('/fleet/drivers').then((r) => setDrivers(r.data.data || [])).catch(() => {}); }, [load]);
+  useEffect(() => { load(); api.get('/fleet/drivers', { params: { includeFormer: 1 } }).then((r) => setDrivers(r.data.data || [])).catch(() => {}); }, [load]);
 
   const openEarning = () => { setForm({ driverId: '', kind: 'ONGOING_MILEAGE', distanceKm: '', rate: '', amount: '', payVia: 'TREASURY' }); setDialog('earning'); };
   const openExpense = () => { setForm({ category: 'TOLL', amount: '', description: '', tripId: '' }); setDialog('expense'); };

@@ -24,6 +24,7 @@ import LocalGasStationIcon from '@mui/icons-material/LocalGasStationOutlined';
 import BuildIcon from '@mui/icons-material/BuildOutlined';
 import HistoryIcon from '@mui/icons-material/HistoryOutlined';
 import LocalShippingIcon from '@mui/icons-material/LocalShippingOutlined';
+import AltRouteIcon from '@mui/icons-material/AltRouteOutlined';
 import RouteIcon from '@mui/icons-material/RouteOutlined';
 import GroupsIcon from '@mui/icons-material/GroupsOutlined';
 import SwapHorizIcon from '@mui/icons-material/SwapHorizOutlined';
@@ -33,6 +34,10 @@ import PictureAsPdfIcon from '@mui/icons-material/PictureAsPdfOutlined';
 import DescriptionIcon from '@mui/icons-material/DescriptionOutlined';
 import TableChartIcon from '@mui/icons-material/TableChartOutlined';
 import InfoIcon from '@mui/icons-material/InfoOutlined';
+import WorkspacePremiumIcon from '@mui/icons-material/WorkspacePremiumOutlined';
+import Inventory2Icon from '@mui/icons-material/Inventory2Outlined';
+import GroupAddIcon from '@mui/icons-material/GroupAddOutlined';
+import { useFleetPermissions } from '../../utils/fleetPermissions.js';
 import { api } from '../../api/client.js';
 import { SearchableTruckSelect } from '../../components/fleet/SearchableTruckSelect.jsx';
 import { useToast } from '../../context/ToastContext.jsx';
@@ -53,16 +58,27 @@ export const REPORTS = [
   { key: 'fuel-efficiency', title: 'Fuel Efficiency Report', group: 'Cost & Maintenance', period: true, icon: LocalGasStationIcon, about: 'Litres per km by truck and route, against the plan.' },
   { key: 'repair-cost', title: 'Repair Cost Report', group: 'Cost & Maintenance', period: true, icon: PaidIcon, about: 'What repairs cost, by truck and by job.' },
   { key: 'maintenance-history', title: 'Maintenance History', group: 'Cost & Maintenance', period: true, truck: true, icon: HistoryIcon, about: 'Services and repairs done. Can be narrowed to one truck.' },
+  { key: 'trip-movement', title: 'Trip Movement & Status Report', group: 'Operations', period: true, icon: AltRouteIcon, about: 'Every trip in one sheet: truck, driver, client, cargo, where it is now, and the date of each step: loading, dispatch, border in and out, offloading.' },
   { key: 'vehicle-register', title: 'Fleet Vehicle Register', group: 'Operations', icon: LocalShippingIcon, about: 'Every truck with its trailer, driver and status.' },
   { key: 'trips', title: 'Trip Operations Report', group: 'Operations', period: true, icon: RouteIcon, about: 'Safaris with routes, dates of each step and tonnage.' },
   { key: 'coordinator-capacity', title: 'TC Capacity Report', group: 'Coordination', icon: GroupsIcon, about: 'Each coordinator\'s trucks against their limit.' },
   { key: 'handovers', title: 'Responsibility Handover Report', group: 'Coordination', period: true, icon: SwapHorizIcon, about: 'Who covered whose trucks, when and why.' },
+  // Special duty reports: only for the person holding that duty (and Super Admin).
+  { key: 'fleet-additions', title: 'Fleet Additions Report', group: 'Special duty', duty: 'fleet.register.view', period: true, icon: Inventory2Icon, about: 'Trucks and trailers added: when, by whom, their TC or truck, driver and compliance documents.' },
+  { key: 'driver-pool', title: 'Driver Pool Report', group: 'Special duty', duty: 'fleet.driver.pool.manage', period: true, icon: GroupAddIcon, about: 'Drivers added in the period, the reserve pool now, and drivers who cannot sign in yet.' },
+  { key: 'driver-exchanges', title: 'Driver Exchange Report', group: 'Special duty', duty: 'fleet.driver.pool.manage', period: true, icon: SwapHorizIcon, about: 'Every driver change on a truck: who came off, where they went, who went on, and why.' },
 ];
+
+/** The reports a person may see: the standard ones with Fleet report access, each duty report only with its duty. Exported for the tests. */
+export function visibleReports(can, { isTc = false } = {}) {
+  return REPORTS.filter((r) => (r.duty ? can(r.duty) : can('fleet.report.view') && !(isTc && r.key === 'coordinator-capacity')));
+}
 const GROUPS = [
   ['Safety & Compliance', HealthAndSafetyIcon, '#16a34a'],
   ['Cost & Maintenance', BuildIcon, '#d97706'],
   ['Operations', RouteIcon, '#2563eb'],
   ['Coordination', GroupsIcon, '#db2777'],
+  ['Special duty', WorkspacePremiumIcon, '#0d9488'],
 ];
 const FORMATS = [['pdf', 'PDF', PictureAsPdfIcon, '#dc2626'], ['docx', 'Word', DescriptionIcon, '#2563eb'], ['xlsx', 'Excel', TableChartIcon, '#16a34a']];
 
@@ -97,7 +113,9 @@ export default function FleetReports() {
     api.get('/fleet/vehicles', { _silent: true }).then((response) => setVehicles(response.data?.data || [])).catch(() => {});
   }, []);
 
-  const visible = useMemo(() => (isTc ? REPORTS.filter((r) => r.key !== 'coordinator-capacity') : REPORTS), [isTc]);
+  const { can } = useFleetPermissions();
+  const visible = useMemo(() => visibleReports(can, { isTc }), [can, isTc]);
+  const shownGroups = GROUPS.filter(([g]) => visible.some((r) => r.group === g));
   const q = query.trim().toLowerCase();
   const shown = visible.filter((r) => (!group || r.group === group) && (!q || `${r.title} ${r.about} ${r.group}`.toLowerCase().includes(q)));
   const grouped = GROUPS.map(([g, Icon, color]) => ({ group: g, Icon, color, reports: shown.filter((r) => r.group === g) })).filter((x) => x.reports.length);
@@ -134,7 +152,7 @@ export default function FleetReports() {
     <Box sx={pageSx}>
       {/* ── Title, as on the dashboards ── */}
       <PageTitle icon={AssessmentIcon} title={isTc ? 'Fleet Reports · My Trucks' : 'Fleet Reports'}
-        lede={`${visible.length} standard reports, each as a branded PDF, Word document or Excel sheet.`} />
+        lede={`${visible.length} reports, each as a branded PDF, Word document or Excel sheet.`} />
       {isTc && (
         <Stack direction="row" spacing={1} alignItems="flex-start" sx={{ mb: 1.75, px: 1.5, py: 1, borderRadius: '14px', bgcolor: alpha(B.main, 0.06), border: '1px solid', borderColor: alpha(B.main, 0.15), color: 'text.secondary' }}>
           <InfoIcon sx={{ fontSize: 19, mt: 0.1, color: B.main }} />
@@ -143,8 +161,8 @@ export default function FleetReports() {
       )}
 
       {/* ── Sections ── */}
-      <Box sx={{ display: 'grid', gap: 1.25, mb: 1.75, gridTemplateColumns: { xs: '1fr 1fr', sm: 'repeat(3, minmax(0,1fr))', md: `repeat(${GROUPS.length + 1}, minmax(0,1fr))` } }}>
-        {[['', LayersIcon, B.main], ...GROUPS].map(([g, Icon, color]) => {
+      <Box sx={{ display: 'grid', gap: 1.25, mb: 1.75, gridTemplateColumns: { xs: '1fr 1fr', sm: 'repeat(3, minmax(0,1fr))', md: `repeat(${shownGroups.length + 1}, minmax(0,1fr))` } }}>
+        {[['', LayersIcon, B.main], ...shownGroups].map(([g, Icon, color]) => {
           const count = visible.filter((r) => !g || r.group === g).length;
           if (!count) return null;
           const on = group === g;

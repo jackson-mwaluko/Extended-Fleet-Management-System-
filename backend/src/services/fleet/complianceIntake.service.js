@@ -58,8 +58,51 @@ export async function complianceRecipients(companyId) {
   }).catch(() => []);
 }
 
-/** Tell Compliance about these new ones (one kind, one company). Returns how many people were told. */
+/**
+ * The fleet people who also hear about new ones: Transport and Operations
+ * Managers, and the duty that looks after them — the Fleet Register duty for
+ * trucks and trailers, the Driver Pool duty for drivers.
+ */
+export async function fleetRecipients(ownerType, companyId) {
+  const duty = ownerType === 'DRIVER' ? 'DRIVER_POOL_OFFICER' : 'FLEET_ASSET_OFFICER';
+  const [managers, holders] = await Promise.all([
+    prisma.user.findMany({ where: { isActive: true, role: { in: ['TRANSPORT_MANAGER', 'OPERATIONS_MANAGER'] }, ...(companyId ? { OR: [{ companyId }, { employee: { is: { companyId } } }] } : {}) }, select: { id: true } }).catch(() => []),
+    prisma.fleetBundleAssignment.findMany({ where: { bundle: duty, ...(companyId ? { OR: [{ companyId }, { companyId: null }] } : {}) }, select: { userId: true } }).catch(() => []),
+  ]);
+  return [...new Set([...managers.map((u) => u.id), ...holders.map((h) => h.userId)])];
+}
+
+const FLEET_PATH = {
+  VEHICLE: { one: (id) => `/fleet/vehicles/${id}/360`, many: '/fleet/register' },
+  TRAILER: { one: (id) => `/fleet/trailers/${id}`, many: '/fleet/register' },
+  DRIVER: { one: (id) => `/fleet/drivers/${id}`, many: '/fleet/driver-pool' },
+};
+
+/** Tell the fleet people (not the person who added it). */
+async function announceToFleet(ownerType, companyId, items) {
+  const kind = KINDS[ownerType];
+  const addedBy = new Set(items.map((i) => i.createdById).filter(Boolean));
+  const people = (await fleetRecipients(ownerType, companyId)).filter((id) => !addedBy.has(id));
+  if (!people.length) return 0;
+  const adders = addedBy.size ? await prisma.user.findMany({ where: { id: { in: [...addedBy] } }, select: { firstName: true, lastName: true } }).catch(() => []) : [];
+  const by = adders.length === 1 ? ` by ${[adders[0].firstName, adders[0].lastName].filter(Boolean).join(' ')}` : '';
+  const one = items.length === 1;
+  const title = one ? `New ${kind.one} added: ${items[0].label}` : `${items.length} new ${kind.many} added`;
+  const message = one
+    ? `${items[0].label} was added${by}.`
+    : `${items.slice(0, 5).map((i) => i.label).join(', ')}${items.length > 5 ? ` and ${items.length - 5} more` : ''} were added${by}.`;
+  const link = one ? FLEET_PATH[ownerType].one(items[0].id) : FLEET_PATH[ownerType].many;
+  await Promise.all(people.map((userId) => notify({ userId, type: 'FLEET', title, message, link }).catch(() => null)));
+  return people.length;
+}
+
+/** Tell Compliance about these new ones (one kind, one company), and the fleet people. Returns how many people were told. */
 export async function announceNewAssets(ownerType, companyId, items) {
+  const toFleet = await announceToFleet(ownerType, companyId, items).catch(() => 0);
+  return toFleet + await announceToCompliance(ownerType, companyId, items);
+}
+
+async function announceToCompliance(ownerType, companyId, items) {
   const kind = KINDS[ownerType];
   if (!kind || !items?.length) return 0;
   const recipients = await complianceRecipients(companyId);
@@ -157,4 +200,24 @@ export async function newAssetsAwaitingCompliance(companyId, days = NEW_ASSET_DA
     drivers: out.DRIVER,
     total: out.VEHICLE.length + out.TRAILER.length + out.DRIVER.length,
   };
+}
+
+
+/**
+ * A document was uploaded or changed outside Compliance (a TC, the person who
+ * added the asset…): ask Compliance to check it. Not sent to the uploader.
+ */
+export async function askComplianceToCheck({ companyId, ownerType, ownerId, label, document, uploaderId }) {
+  const kind = KINDS[ownerType];
+  if (!kind) return 0;
+  const people = (await complianceRecipients(companyId)).map((u) => u.id).filter((id) => id !== uploaderId);
+  if (!people.length) return 0;
+  const who = uploaderId ? await prisma.user.findUnique({ where: { id: uploaderId }, select: { firstName: true, lastName: true } }).catch(() => null) : null;
+  const by = who ? ` by ${[who.firstName, who.lastName].filter(Boolean).join(' ')}` : '';
+  await Promise.all(people.map((userId) => notify({
+    userId, type: 'COMPLIANCE', title: `New ${document} to check: ${label}`,
+    message: `The ${document} of ${kind.one} ${label} was uploaded${by}. Check and verify it.`,
+    link: `${kind.path}/${ownerId}`, severity: 'ACTION_REQUIRED',
+  }).catch(() => null)));
+  return people.length;
 }

@@ -40,7 +40,7 @@ export default function SheqDriverCoaching() {
 
   // Load everything once and filter here, so the tile counts never change with the filter.
   const load = useCallback(() => api.get('/sheq/driver-coaching').then((r) => setRows(r.data.data || [])).catch(() => setRows([])), []);
-  useEffect(() => { load(); api.get('/fleet/drivers', { _silent: true }).then((r) => setDrivers(r.data.data || [])).catch(() => setDrivers([])); }, [load]);
+  useEffect(() => { load(); api.get('/fleet/drivers', { params: { includeFormer: 1 }, _silent: true }).then((r) => setDrivers(r.data.data || [])).catch(() => setDrivers([])); }, [load]);
 
   const isOverdue = (x) => !DONE.includes(x.status) && x.dueDate && new Date(x.dueDate) < new Date();
   const k = useMemo(() => ({

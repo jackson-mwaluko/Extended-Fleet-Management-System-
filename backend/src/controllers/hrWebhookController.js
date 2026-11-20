@@ -509,6 +509,8 @@ async function handleDriverStatusChanged(res, body) {
         ...(newStatus === 'TERMINATED' ? { isActive: false } : {}),
       },
     });
+    // Close the truck history row, so the exchange history shows where they went.
+    if (releasedVehicleId) await tx.vehicleDriverAssignment.updateMany({ where: { driverId: driver.id, unassignedAt: null }, data: { unassignedAt: new Date(), endReason: `Driver ${newStatus.toLowerCase()} by HR` } });
   });
 
   if (releasedVehicleId) {

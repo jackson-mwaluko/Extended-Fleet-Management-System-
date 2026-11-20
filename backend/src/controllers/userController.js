@@ -17,6 +17,7 @@ import { loadBrand } from '../utils/companyBrand.js';
 import { invalidateUserPermissions } from '../services/access/permissions.service.js';
 import { revokeOtherRoleGrants } from '../services/fleet/roleBundle.service.js';
 import { invalidateAuthUser } from '../middleware/auth.js';
+import { createLoginForDriver, assertStartingPassword } from '../services/fleet/userProvisioning.service.js';
 
 const ROLES = ALL_ROLES;
 
@@ -729,3 +730,64 @@ export const assignUserTruck = asyncHandler(async (req, res) => {
 });
 
 export { ROLES };
+
+// ── Reserve pool for admins ────────────────────────────────────────────────
+// Every reserve driver, with or without a login: pool drivers added by the
+// Driver Pool Officer usually have no account yet, so the Reserve tab of
+// Users & Roles would otherwise miss them.
+const poolDriverName = (d, e) => d.operationalName || d.externalName || [e?.firstName, e?.lastName].filter(Boolean).join(' ') || d.licenceName || 'Driver';
+
+// GET /api/users/reserve-pool?search=
+export const listReservePool = asyncHandler(async (req, res) => {
+  const scope = await companyScopeWhere(req.user, 'companyId', req.actingCompanyId, { includeShared: false });
+  const drivers = await prisma.driverProfile.findMany({
+    where: { ...scope, category: 'RESERVE', deletedAt: null, isActive: true, opStatus: { notIn: ['TERMINATED', 'INACTIVE'] } },
+    orderBy: { createdAt: 'desc' },
+    take: 2000,
+  });
+  const employeeIds = drivers.map((d) => d.employeeId).filter(Boolean);
+  const vehicleIds = drivers.map((d) => d.assignedVehicleId).filter(Boolean);
+  const companyIds = [...new Set(drivers.map((d) => d.companyId))];
+  const [employees, vehicles, companies] = await Promise.all([
+    employeeIds.length ? prisma.employee.findMany({ where: { id: { in: employeeIds } }, select: { id: true, firstName: true, lastName: true, phone: true, userId: true } }) : [],
+    vehicleIds.length ? prisma.vehicle.findMany({ where: { id: { in: vehicleIds } }, select: { id: true, registrationNumber: true } }) : [],
+    prisma.company.findMany({ where: { id: { in: companyIds } }, select: { id: true, name: true, shortName: true } }),
+  ]);
+  const userIds = employees.map((e) => e.userId).filter(Boolean);
+  const users = userIds.length ? await prisma.user.findMany({ where: { id: { in: userIds } }, select: { id: true, email: true, isActive: true, lastLoginAt: true } }) : [];
+  const byId = (list) => new Map(list.map((x) => [x.id, x]));
+  const emp = byId(employees); const veh = byId(vehicles); const com = byId(companies); const usr = byId(users);
+  const q = String(req.query.search || '').trim().toLowerCase();
+  const rows = drivers.map((d) => {
+    const e = d.employeeId ? emp.get(d.employeeId) : null;
+    const u = e?.userId ? usr.get(e.userId) : null;
+    return {
+      id: d.id,
+      name: poolDriverName(d, e),
+      phone: d.operationalPhone || d.externalPhone || e?.phone || null,
+      licenceNumber: d.licenceNumber,
+      passportNumber: d.passportNumber,
+      photoUrl: d.profilePhotoUrl,
+      opStatus: d.opStatus,
+      truck: d.assignedVehicleId ? veh.get(d.assignedVehicleId)?.registrationNumber || null : null,
+      inPool: !d.assignedVehicleId,
+      company: com.get(d.companyId) || null,
+      login: u ? { userId: u.id, email: u.email, isActive: u.isActive, lastLoginAt: u.lastLoginAt } : null,
+      createdAt: d.createdAt,
+    };
+  }).filter((r) => !q || [r.name, r.phone, r.licenceNumber, r.passportNumber, r.truck, r.login?.email].filter(Boolean).join(' ').toLowerCase().includes(q));
+  res.json({ success: true, data: rows, meta: { total: rows.length, withoutLogin: rows.filter((r) => !r.login).length } });
+});
+
+// POST /api/users/reserve-pool/:driverId/login { username?, password? } — admins give a pool driver a login.
+export const createReservePoolLogin = asyncHandler(async (req, res) => {
+  const scope = await companyScopeWhere(req.user, 'companyId', req.actingCompanyId, { includeShared: false });
+  const driver = await prisma.driverProfile.findFirst({ where: { ...scope, id: req.params.driverId, deletedAt: null } });
+  if (!driver) throw ApiError.notFound('Driver not found');
+  const { employee, profile, user, loginIdentifier, tempPassword } = await createLoginForDriver(driver, {
+    username: req.body?.username || undefined,
+    password: req.body?.password ? assertStartingPassword(req.body.password) : undefined,
+  }, req.user);
+  await logActivity({ userId: req.user.id, action: 'CREATE', entity: 'DriverProfile', entityId: profile.id, metadata: { createdLoginForEmployeeId: employee.id, userId: user.id }, ipAddress: req.ip });
+  res.status(201).json({ success: true, data: { user, loginIdentifier, temporaryPassword: tempPassword, mustChangePassword: true }, message: 'Login account created' });
+});

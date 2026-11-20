@@ -11,8 +11,10 @@ import '../../core/session.dart';
 import '../../core/theme.dart';
 import '../../widgets/common.dart';
 import '../../widgets/contact_actions.dart';
-import '../../widgets/photo_field.dart';
 import '../../widgets/ui.dart';
+import '../../widgets/document_field.dart';
+import '../ops/fleet_documents.dart';
+import '../ops/edit_details.dart';
 import 'compliance_data.dart';
 
 Future<void> openComplianceAsset(BuildContext context, String ownerType, String id) =>
@@ -41,7 +43,17 @@ class ComplianceAssetScreen extends ConsumerWidget {
     }
 
     return Scaffold(
-      appBar: AppBar(title: Text(tr(switch (ownerType) { 'TRAILER' => 'Trailer compliance', 'DRIVER' => 'Driver compliance', _ => 'Truck compliance' }))),
+      appBar: AppBar(title: Text(tr(switch (ownerType) { 'TRAILER' => 'Trailer compliance', 'DRIVER' => 'Driver compliance', _ => 'Truck compliance' })), actions: [
+        // Compliance corrects the details too (make, model, chassis, phone…).
+        if (canEditDetails(session, ownerType))
+          IconButton(
+            tooltip: tr('Edit details'),
+            icon: const Icon(Iconsax.edit_2),
+            onPressed: () async {
+              if (await openEditDetails(context, ref, ownerType: ownerType, id: id)) await changed();
+            },
+          ),
+      ]),
       body: AsyncBody<Json>(
         value: value,
         skeletonHeader: false,
@@ -83,6 +95,8 @@ class ComplianceAssetScreen extends ConsumerWidget {
               const SizedBox(height: 10),
               AlertStrip(message: asset.str('complianceRemarks')!, tone: AlertTone.info),
             ],
+            if (isDriver) DriverDocsSection(driverId: id) else AssetCardSection(trailer: ownerType == 'TRAILER', id: id, registration: asset.str('registrationNumber') ?? ''),
+            const SizedBox(height: 8),
             SectionHeader(tr('Documents'), count: items.length),
             if (items.isEmpty) EmptyView(title: tr('No requirements set for this asset'), icon: Iconsax.document_text),
             for (final item in items)
@@ -392,7 +406,7 @@ class _DocumentFormState extends ConsumerState<_DocumentForm> {
         Expanded(child: _DateBox(label: '${tr('Expiry date')} *', value: show(_expiry), onTap: () => _pickDate(true), highlight: _expiry == null)),
       ]),
       const SizedBox(height: 12),
-      PhotoField(label: 'Evidence (photo of the document)', file: _photo, onChanged: (f) => setState(() => _photo = f)),
+      DocumentField(label: 'Evidence (photo or PDF of the document)', file: _photo, onChanged: (f) => setState(() => _photo = f)),
       const SizedBox(height: 12),
       TextField(controller: _remarks, maxLines: 2, decoration: InputDecoration(labelText: tr('Remarks (optional)'))),
       SwitchListTile(

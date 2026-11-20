@@ -5,6 +5,7 @@ import { notForCoordinators } from '../services/fleet/coordinatorTrucks.js';
 import { requireSubscribedModule, fleetApiModule } from '../middleware/moduleSubscription.js';
 
 import * as access from '../controllers/fleet/accessController.js';
+import * as poolReq from '../controllers/fleet/poolRequestController.js';
 import * as reg from '../controllers/fleet/registryController.js';
 import * as trip from '../controllers/fleet/tripController.js';
 import * as pub from '../controllers/fleet/publicController.js';
@@ -70,6 +71,10 @@ router.post('/permissions/role-matrix/:role/sync', P('fleet.configuration.manage
 router.get('/grants', P('fleet.configuration.manage'), access.listGrants);
 router.post('/grants', P('fleet.configuration.manage'), access.createGrant);
 router.delete('/grants/:id', P('fleet.configuration.manage'), access.revokeGrant);
+router.post('/grants/revoke-all', P('fleet.configuration.manage'), access.revokeAllGrants);
+// Roles held per person: list, and revoke a whole role (with a reason).
+router.get('/bundle-assignments', P('fleet.configuration.manage'), access.listBundleAssignments);
+router.delete('/bundle-assignments/:id', P('fleet.configuration.manage'), access.revokeBundleAssignment);
 router.get('/delegations', P('fleet.configuration.manage'), access.listDelegations);
 router.get('/delegations/branches', P('fleet.configuration.manage'), access.listDelegationBranches);
 router.post('/delegations', P('fleet.configuration.manage'), access.createDelegation);
@@ -131,7 +136,7 @@ router.post('/post-trip-inspections/:id/submit', P('fleet.trip.complete'), postT
 router.patch('/me/driver-operational-profile', P('fleet.driver.trip.update'), myFleet.updateMyDriverProfile);
 router.patch('/me/truck-profile', P('fleet.driver.trip.update'), myFleet.updateMyTruckProfile);
 router.get('/staff/coordinators', ANY('fleet.driver.manage', 'fleet.coordinator.assign', 'fleet.trip.assign', 'fleet.handover.view'), workspace.listCoordinators);
-router.get('/staff/driver-candidates', P('fleet.driver.manage'), reg.listDriverEmployeeCandidates);
+router.get('/staff/driver-candidates', ANY('fleet.driver.manage', 'fleet.driver.pool.manage'), reg.listDriverEmployeeCandidates);
 router.get('/coordinators/capacity', ANY('fleet.dashboard.view', 'fleet.coordinator.assign', 'fleet.handover.view'), handover.capacity);
 router.put('/coordinators/:coordinatorId/capacity', P('fleet.configuration.manage'), handover.updateCoordinatorCapacity);
 router.get('/handovers/recipients', ANY('fleet.handover.view', 'fleet.handover.create'), handover.recipientCoordinators);
@@ -144,15 +149,17 @@ router.post('/handovers/from-leave/:leaveRequestId', P('fleet.handover.manage'),
 router.post('/drivers/:id/assign-coordinator', P('fleet.coordinator.assign'), workspace.assignCoordinator);
 router.post('/drivers/:id/reset-password', P('fleet.driver.password.reset'), workspace.resetDriverPassword);
 // Driver logins: managers for any driver, TCs for drivers under them (checked per driver).
-router.post('/drivers/bulk-create-login', ANY('fleet.driver.manage', 'fleet.driver.password.reset'), workspace.bulkCreateDriverLogins);
-router.post('/drivers/:id/create-login', ANY('fleet.driver.manage', 'fleet.driver.password.reset'), workspace.createDriverLogin);
-router.post('/uploads', ANY('fleet.driver.trip.update', 'fleet.tc.trip.update', 'fleet.offloading.record', 'fleet.workshop.issue.create', 'fleet.vehicle.create', 'fleet.vehicle.update', 'fleet.trailer.create', 'fleet.trailer.update', 'fleet.compliance.manage', 'fleet.roadpatrol.inspect'), docUpload.single('file'), uploads.uploadFleetDocument);
+router.post('/drivers/bulk-create-login', ANY('fleet.driver.manage', 'fleet.driver.password.reset', 'fleet.driver.pool.manage'), workspace.bulkCreateDriverLogins);
+router.post('/drivers/:id/create-login', ANY('fleet.driver.manage', 'fleet.driver.password.reset', 'fleet.driver.pool.manage'), workspace.createDriverLogin);
+router.post('/uploads', ANY('fleet.driver.manage', 'fleet.driver.pool.manage', 'fleet.driver.operational.manage', 'fleet.compliance.manage', 'fleet.driver.trip.update', 'fleet.tc.trip.update', 'fleet.offloading.record', 'fleet.workshop.issue.create', 'fleet.vehicle.create', 'fleet.vehicle.update', 'fleet.trailer.create', 'fleet.trailer.update', 'fleet.compliance.manage', 'fleet.roadpatrol.inspect'), docUpload.single('file'), uploads.uploadFleetDocument);
 router.post('/uploads/vehicle-photo', ANY('fleet.vehicle.create', 'fleet.vehicle.update', 'fleet.vehicle.operational.manage', 'fleet.driver.trip.update', 'fleet.trailer.create', 'fleet.trailer.update'), docUpload.single('file'), uploads.uploadVehiclePhoto);
-router.post('/uploads/driver-photo', ANY('fleet.driver.operational.manage', 'fleet.driver.trip.update'), docUpload.single('file'), uploads.uploadDriverPhoto);
+router.post('/uploads/driver-photo', ANY('fleet.driver.operational.manage', 'fleet.driver.trip.update', 'fleet.driver.manage', 'fleet.driver.pool.manage'), docUpload.single('file'), uploads.uploadDriverPhoto);
 router.post('/uploads/fine-evidence', ANY('fleet.fine.create', 'fleet.fine.manage', 'fleet.fine.review'), docUpload.single('file'), uploads.uploadFineEvidence);
 
 // Vehicles
 router.get('/vehicles', P('fleet.vehicle.view'), reg.listVehicles);
+// The whole fleet for the Add driver truck picker (not only a TC's own trucks).
+router.get('/vehicles/picker', ANY('fleet.driver.pool.manage', 'fleet.driver.manage', 'fleet.coordinator.assign'), reg.vehiclePicker);
 router.get('/truck-history/vehicles', ANY('fleet.myfleet.view', 'fleet.report.view'), reg.listVehicles);
 router.get('/vehicles/:id/maintenance-history', P('fleet.vehicle.view'), maintenanceHistory.getMaintenanceHistory);
 // Full truck report (details, crew, trips, compliance, maintenance, fuel, cost & revenue) as pdf / docx / xlsx.
@@ -167,26 +174,54 @@ router.get('/vehicles/:id/trip-history-report.pdf', ANY('fleet.myfleet.view', 'f
 router.post('/vehicles/:id/odometer', P('fleet.vehicle.odometer.update'), myFleet.recordOdometer);
 router.patch('/vehicles/:id/operational-profile', P('fleet.vehicle.operational.manage'), myFleet.updateVehicleOperationalProfile);
 router.get('/vehicles/:id', P('fleet.vehicle.view'), reg.getVehicle);
+// The registration card of a truck / trailer (photo or PDF); who may: services/fleet/assetCard.service.js.
+const CARD_VIEW = ANY('fleet.vehicle.view', 'fleet.myfleet.view', 'fleet.trailer.view', 'fleet.register.view', 'fleet.compliance.view');
+const CARD_EDIT = ANY('fleet.vehicle.create', 'fleet.vehicle.update', 'fleet.trailer.create', 'fleet.trailer.update', 'fleet.compliance.manage', 'fleet.vehicle.operational.manage', 'fleet.trailer.assign');
+router.get('/vehicles/:id/card', CARD_VIEW, reg.getAssetCard);
+router.put('/vehicles/:id/card', CARD_EDIT, reg.saveAssetCard);
+router.get('/trailers/:id/card', CARD_VIEW, reg.getAssetCard);
+router.get('/trailers/:id/360', ANY('fleet.trailer.view', 'fleet.vehicle.view', 'fleet.myfleet.view', 'fleet.register.view', 'fleet.compliance.view'), reg.trailer360);
+router.put('/trailers/:id/card', CARD_EDIT, reg.saveAssetCard);
+router.get('/vehicles/:id/driver-history', ANY('fleet.vehicle.view', 'fleet.myfleet.view'), reg.vehicleDriverHistory);
 router.post('/vehicles', P('fleet.vehicle.create'), reg.createVehicle);
-router.patch('/vehicles/:id', P('fleet.vehicle.update'), reg.updateVehicle);
+// Compliance may correct truck, trailer and driver details too (make, model, chassis, phone…).
+router.patch('/vehicles/:id', ANY('fleet.vehicle.update', 'fleet.compliance.manage'), reg.updateVehicle);
 router.post('/vehicles/:id/retire', P('fleet.vehicle.retire'), reg.retireVehicle);
 router.post('/vehicles/:id/assign-driver', P('fleet.driver.assign'), reg.assignDriver);
-router.post('/vehicles/:id/assign-coordinator', P('fleet.coordinator.assign'), reg.assignCoordinator);
+// fleet.vehicle.create: a TC who adds trucks may take a new truck (no TC yet) for themselves; the controller checks.
+router.post('/vehicles/:id/assign-coordinator', ANY('fleet.coordinator.assign', 'fleet.driver.pool.manage', 'fleet.vehicle.create'), reg.assignCoordinator);
 router.post('/vehicles/:id/assign-trailer', P('fleet.trailer.assign'), reg.assignTrailer);
 
 // Trailers
 router.get('/trailers', P('fleet.trailer.view'), reg.listTrailers);
 router.post('/trailers', P('fleet.trailer.create'), reg.createTrailer);
-router.patch('/trailers/:id', P('fleet.trailer.update'), reg.updateTrailer);
+router.patch('/trailers/:id', ANY('fleet.trailer.update', 'fleet.compliance.manage'), reg.updateTrailer);
 
 // Drivers
 router.get('/drivers/enrollment-queue', P('fleet.driver.manage'), reg.listEnrollmentQueue);
 router.post('/drivers/sync-to-hr', P('fleet.driver.manage'), reg.syncAllDriversToHr);
+// Live duplicate warning for the add-driver forms (licence, passport, name + phone).
+router.get('/drivers/duplicate-check', ANY('fleet.driver.manage', 'fleet.driver.pool.manage'), reg.checkDriverDuplicate);
 router.get('/drivers', P('fleet.driver.view'), reg.listDrivers);
+// Reserve pool: pick, or request and approve (company setting reservePickMode).
+router.get('/reserve-pool/mode', ANY('fleet.driver.view', 'fleet.myfleet.view'), poolReq.getPoolMode);
+router.get('/pool-requests', ANY('fleet.driver.view', 'fleet.myfleet.view'), poolReq.listPoolRequests);
+router.post('/pool-requests', ANY('fleet.driver.assign', 'fleet.myfleet.view'), poolReq.createPoolRequest);
+router.post('/pool-requests/:id/approve', ANY('fleet.driver.manage', 'fleet.driver.pool.manage', 'fleet.driver.assign'), poolReq.approvePoolRequest);
+router.post('/pool-requests/:id/reject', ANY('fleet.driver.manage', 'fleet.driver.pool.manage', 'fleet.driver.assign'), poolReq.rejectPoolRequest);
+router.post('/pool-requests/:id/cancel', ANY('fleet.driver.view', 'fleet.myfleet.view'), poolReq.cancelPoolRequest);
+router.get('/drivers/next-code', ANY('fleet.driver.manage', 'fleet.driver.pool.manage'), reg.peekDriverCode);
 router.get('/drivers/:id', P('fleet.driver.view'), reg.getDriver);
+// Licence and passport: view / download, and a new number, expiry or scan (who may: services/fleet/driverDocuments.service.js).
+router.get('/drivers/:id/documents', ANY('fleet.driver.view', 'fleet.driver.documents.view', 'fleet.compliance.view', 'fleet.myfleet.view', 'fleet.driver.trip.update'), reg.listDriverDocuments);
+router.put('/drivers/:id/documents/:type', ANY('fleet.driver.manage', 'fleet.driver.operational.manage', 'fleet.compliance.manage', 'fleet.driver.pool.manage'), reg.updateDriverDocument);
 router.patch('/drivers/:id/operational-profile', P('fleet.driver.operational.manage'), myFleet.updateDriverOperationalProfile);
-router.post('/drivers', P('fleet.driver.manage'), reg.createDriver);
-router.patch('/drivers/:id', P('fleet.driver.manage'), reg.updateDriver);
+router.post('/drivers', ANY('fleet.driver.manage', 'fleet.driver.pool.manage'), reg.createDriver);
+router.post('/drivers/:id/reserve', ANY('fleet.driver.manage', 'fleet.driver.pool.manage'), reg.setDriverReserve);
+router.get('/driver-exchanges', P('fleet.driver.view'), reg.listDriverExchanges);
+router.get('/register/summary', P('fleet.register.view'), reg.fleetRegister);
+router.get('/driver-pool/summary', P('fleet.driver.pool.manage'), reg.driverPoolDashboard);
+router.patch('/drivers/:id', ANY('fleet.driver.manage', 'fleet.driver.pool.manage', 'fleet.compliance.manage'), reg.updateDriver);
 router.post('/drivers/:id/status', ANY('fleet.driver.manage', 'fleet.driver.assign'), reg.changeDriverStatus);
 router.post('/drivers/:id/status-progress', ANY('fleet.driver.manage', 'fleet.driver.assign'), reg.addDriverStatusProgress);
 
@@ -245,6 +280,8 @@ router.get('/trips/route-overview', P('fleet.trip.view'), trip.routeOverview);
 router.get('/trips/:id/plan', P('fleet.trip.view'), tripPlan.getTripPlan);
 router.put('/trips/:id/plan', ANY('fleet.trip.update', 'fleet.tc.trip.update'), tripPlan.updateTripPlan);
 router.get('/trips/:id/report', P('fleet.trip.view'), tripPlan.tripReport);
+router.get('/trips/:id/sub-routes', P('fleet.trip.view'), tripPlan.getSubRoutes);
+router.post('/trips/:id/sub-routes', ANY('fleet.trip.update', 'fleet.tc.trip.update'), tripPlan.postSubRoute);
 router.get('/trips/assignment-options', ANY('fleet.trip.create', 'fleet.trip.assign'), trip.tripAssignmentOptions);
 router.get('/trips/:id', P('fleet.trip.view'), trip.getTrip);
 router.post('/trips', P('fleet.trip.create'), trip.createTrip);
@@ -459,7 +496,8 @@ router.post('/workshop/stock-requests/:id/decide', P('fleet.workshop.job.manage'
 
 // ── Phase 3 ──────────────────────────────────────────────────────────────────
 // Analytics, profitability & predictive maintenance
-router.get('/reports/export', P('fleet.report.export'), fleetReports.exportReport);
+// Duty holders (Fleet Asset / Driver Pool Officers) reach their own reports here; the controller checks each report.
+router.get('/reports/export', ANY('fleet.report.export', 'fleet.register.view', 'fleet.driver.pool.manage'), fleetReports.exportReport);
 router.get('/analytics/dashboard', ANY('fleet.analytics.view', 'fleet.dashboard.view'), analytics.analyticsDashboard);
 router.get('/analytics/profitability', P('fleet.analytics.view'), analytics.profitabilitySummary);
 router.get('/analytics/maintenance', ANY('fleet.analytics.view', 'fleet.maintenance.manage'), analytics.maintenanceForecast);
@@ -483,19 +521,19 @@ router.post('/messages/threads/:id/read', P('fleet.message.view'), messaging.mar
 
 // Import / export
 router.get('/export/:entity', P('fleet.data.export'), portio.exportEntity);
-router.get('/import/:entity/template', ANY('fleet.data.import', 'fleet.driver.operational.manage', 'fleet.coordinator.assign'), portio.importTemplate);
+router.get('/import/:entity/template', ANY('fleet.data.import', 'fleet.asset.import', 'fleet.driver.operational.manage', 'fleet.coordinator.assign', 'fleet.driver.pool.manage'), portio.importTemplate);
 // Each importer accepts EITHER a multipart spreadsheet (field name "file") or a JSON rows[] body.
-router.post('/import/vehicles/preview', P('fleet.data.import'), portio.importUpload.single('file'), portio.previewVehicles);
-router.post('/import/vehicles', P('fleet.data.import'), portio.importUpload.single('file'), portio.importVehicles);
-router.post('/import/trailers/preview', P('fleet.data.import'), portio.importUpload.single('file'), portio.previewTrailers);
-router.post('/import/trailers', P('fleet.data.import'), portio.importUpload.single('file'), portio.importTrailers);
+router.post('/import/vehicles/preview', ANY('fleet.data.import', 'fleet.asset.import'), portio.importUpload.single('file'), portio.previewVehicles);
+router.post('/import/vehicles', ANY('fleet.data.import', 'fleet.asset.import'), portio.importUpload.single('file'), portio.importVehicles);
+router.post('/import/trailers/preview', ANY('fleet.data.import', 'fleet.asset.import'), portio.importUpload.single('file'), portio.previewTrailers);
+router.post('/import/trailers', ANY('fleet.data.import', 'fleet.asset.import'), portio.importUpload.single('file'), portio.importTrailers);
 router.post('/import/trips/preview', P('fleet.data.import'), portio.importUpload.single('file'), portio.previewTrips);
 router.post('/import/trips', P('fleet.data.import'), portio.importUpload.single('file'), portio.importTrips);
 router.post('/import/sets/preview', P('fleet.data.import'), portio.importUpload.single('file'), portio.previewImportSets);
 router.post('/import/sets', P('fleet.data.import'), portio.importUpload.single('file'), portio.importSets);
 // Bulk add drivers (name/phone/licence/passport + docs). Requires driver management.
-router.post('/import/drivers/preview', ANY('fleet.data.import', 'fleet.driver.operational.manage'), portio.importUpload.single('file'), portio.previewDrivers);
-router.post('/import/drivers', ANY('fleet.data.import', 'fleet.driver.operational.manage'), portio.importUpload.single('file'), portio.importDrivers);
+router.post('/import/drivers/preview', ANY('fleet.data.import', 'fleet.driver.operational.manage', 'fleet.driver.pool.manage'), portio.importUpload.single('file'), portio.previewDrivers);
+router.post('/import/drivers', ANY('fleet.data.import', 'fleet.driver.operational.manage', 'fleet.driver.pool.manage'), portio.importUpload.single('file'), portio.importDrivers);
 // Bulk assign trucks to their Transport Coordinators.
 router.post('/import/tc-assignments/preview', ANY('fleet.data.import', 'fleet.coordinator.assign'), portio.importUpload.single('file'), portio.previewTruckCoordinators);
 router.post('/import/tc-assignments', ANY('fleet.data.import', 'fleet.coordinator.assign'), portio.importUpload.single('file'), portio.importTruckCoordinators);

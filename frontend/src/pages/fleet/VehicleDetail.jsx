@@ -1,4 +1,5 @@
 import { Suspense, lazy, useEffect, useState } from 'react';
+import TruckDriverHistory from '../../components/fleet/TruckDriverHistory.jsx';
 import { cardShadow } from '../../theme/tokens.js';
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import {
@@ -53,6 +54,8 @@ import AllocateTruckDialog from '../../components/fleet/AllocateTruckDialog.jsx'
 import { TRACTOR_PICTURE, TRAILER_PICTURE } from '../../components/dashboard/TruckPicture.jsx';
 import { DRIVER_AVATAR } from '../../components/compliance/TruckComplianceBoard.jsx';
 import { useCanOpenPath } from '../../utils/moduleAccess.js';
+import AssetCardPanel from '../../components/fleet/AssetCardPanel.jsx';
+import FleetQrLabelDialog from '../../components/fleet/FleetQrLabelDialog.jsx';
 import { useFleetPermissions } from '../../utils/fleetPermissions.js';
 
 const TruckShowcase = lazy(() => import('../../components/fleet/TruckShowcase.jsx'));
@@ -135,6 +138,14 @@ export default function VehicleDetail() {
     setSearchParams(next, { replace: true });
   };
   const [menu, setMenu] = useState(null);
+  // The truck's QR label (scan, print, download), as on the Trucks list.
+  const [qrLabel, setQrLabel] = useState(null);
+  const showQr = async () => {
+    try {
+      const { data: r } = await api.get(`/fleet/qr/vehicle/${id}`);
+      setQrLabel({ ...r.data, registrationNumber: data?.vehicle?.registrationNumber || r.data?.registrationNumber });
+    } catch { toast.error('Could not load the truck QR'); }
+  };
   const [assignOpen, setAssignOpen] = useState(false);
   const [data, setData] = useState(null);
   const [ops, setOps] = useState(null); // hooked trailer / assigned driver / active trip
@@ -200,7 +211,7 @@ export default function VehicleDetail() {
         </Box>
       </Stack>
       <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
-        {v.qr?.token && <Button variant="outlined" startIcon={<QrCode2Icon />} onClick={() => navigate(`/fleet/qr-details/${encodeURIComponent(v.qr.token)}`)} sx={headBtn}>QR Code</Button>}
+        <Button variant="outlined" startIcon={<QrCode2Icon />} onClick={showQr} sx={headBtn}>QR Code</Button>
         {can('fleet.vehicle.update') && <Button variant="outlined" startIcon={<EditIcon />} onClick={() => navigate(`/fleet/vehicles?edit=${encodeURIComponent(id)}`)} sx={headBtn}>Edit</Button>}
         <Button variant="contained" disableElevation endIcon={<KeyboardArrowDownIcon />} onClick={(e) => setMenu(e.currentTarget)} sx={headBtn}>Actions</Button>
         <Menu anchorEl={menu} open={Boolean(menu)} onClose={() => setMenu(null)} anchorOrigin={{ vertical: 'bottom', horizontal: 'right' }} transformOrigin={{ vertical: 'top', horizontal: 'right' }}>
@@ -348,10 +359,10 @@ export default function VehicleDetail() {
             assignHint,
             edit: can('fleet.vehicle.update') ? () => navigate(`/fleet/vehicles?edit=${encodeURIComponent(id)}`) : null,
             history: () => navigate(`/fleet/truck-history?truck=${encodeURIComponent(id)}`),
-            qr: v.qr?.token ? () => navigate(`/fleet/qr-details/${encodeURIComponent(v.qr.token)}`) : null,
+            qr: showQr,
             service: () => setTab('maintenance'),
             telemetry: () => setTab('telemetry'),
-            trailer: (trailerId) => navigate(canOpen("/compliance") ? `/compliance/trailers/${trailerId}` : "/fleet/trailers"),
+            trailer: (trailerId) => navigate(`/fleet/trailers/${trailerId}`),
             driver: (driverId) => navigate(`/fleet/drivers/${driverId}`),
           }}
         />
@@ -361,6 +372,8 @@ export default function VehicleDetail() {
     {tab === 'assignments' && <>
       {/* Current hookup & crew — trailer, driver and active trip at a glance */}
       <HookupCard ops={ops} opsState={opsState} navigate={navigate} vehicle={v} canAllocate={can('fleet.trip.update')} readyForTrip={!readiness || readyForTrip} onAllocated={reloadOps} />
+      {/* Every driver this truck has had: when, who changed it and why, who took over */}
+      <TruckDriverHistory vehicleId={v.id} registration={v.registrationNumber} />
       <Grid container spacing={2.5}>
         <Grid item xs={12} lg={6}>
           <Card sx={softCard}>
@@ -412,12 +425,13 @@ export default function VehicleDetail() {
 
     {tab === 'maintenance' && <MaintenanceTab data={data} navigate={navigate} />}
 
-    {tab === 'documents' && <DocumentsTab ops={ops} opsState={opsState} navigate={navigate} />}
+    {tab === 'documents' && <DocumentsTab ops={ops} opsState={opsState} navigate={navigate} canOpen={canOpen} vehicle={v} />}
     {tab === 'costs' && <CostsTab data={data} ops={ops} opsState={opsState} />}
     {tab === 'journeys' && <JourneysTab ops={ops} opsState={opsState} navigate={navigate} vehicleId={id} />}
     {tab === 'telemetry' && <TelemetryTab vehicle={v} ops={ops} />}
 
     <AllocateTruckDialog open={assignOpen} onClose={() => setAssignOpen(false)} vehicle={v} trailer={ops?.trailer || null} driver={ops?.driver || null} onDone={reloadOps} />
+    <FleetQrLabelDialog open={!!qrLabel} onClose={() => setQrLabel(null)} qr={qrLabel} />
   </Box>;
 }
 
@@ -533,13 +547,19 @@ function DocumentList({ title, row }) {
         </Stack>
       </CardContent>
     </Card>
+
   );
 }
 
-function DocumentsTab({ ops, opsState, navigate }) {
+function DocumentsTab({ ops, opsState, navigate, canOpen = () => false, vehicle }) {
   if (opsState !== 'ready') return <Waiting opsState={opsState} />;
   return (
     <Stack spacing={2.5}>
+      {/* The registration cards (photo or PDF): the truck's, and the hooked trailer's. */}
+      <Grid container spacing={2.5}>
+        {vehicle?.id && <Grid item xs={12} lg={ops?.trailer ? 6 : 12}><AssetCardPanel ownerType="VEHICLE" assetId={vehicle.id} registration={vehicle.registrationNumber} /></Grid>}
+        {ops?.trailer && <Grid item xs={12} lg={6}><AssetCardPanel ownerType="TRAILER" assetId={ops.trailer.id} registration={ops.trailer.registrationNumber} /></Grid>}
+      </Grid>
       <Grid container spacing={2.5}>
         <Grid item xs={12} lg={ops?.trailer ? 6 : 12}><DocumentList title="Truck documents" row={ops?.compliance?.vehicle} /></Grid>
         {ops?.trailer && <Grid item xs={12} lg={6}><DocumentList title={`Trailer documents · ${ops.trailer.registrationNumber}`} row={ops?.compliance?.trailer} /></Grid>}

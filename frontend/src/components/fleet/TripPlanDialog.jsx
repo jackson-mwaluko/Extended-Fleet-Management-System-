@@ -6,6 +6,7 @@
  *   Days per stage      loading → waiting to depart → to border → border → to offloading → offloading → return
  *   Refuel stops        where it fuels and how many litres
  *   Stops & nights      rest points, overnights, weighbridges, checkpoints
+ *   Sub routes          the client changed the offloading point after departure
  *   Planned charges     weighbridges, tolls, facilitation… against what was spent, and fines
  *
  * Starts from the trip's route until someone saves it. Every list can grow
@@ -29,6 +30,8 @@ import PaidIcon from '@mui/icons-material/PaidOutlined';
 import PictureAsPdfIcon from '@mui/icons-material/PictureAsPdfOutlined';
 import DescriptionIcon from '@mui/icons-material/DescriptionOutlined';
 import TableChartIcon from '@mui/icons-material/TableChartOutlined';
+import AltRouteIcon from '@mui/icons-material/AltRouteOutlined';
+import SubRouteDialog from './SubRouteDialog.jsx';
 import { api } from '../../api/client.js';
 import { useToast } from '../../context/ToastContext.jsx';
 import { blobErrorMessage, downloadBlob } from '../../utils/downloadBlob.js';
@@ -87,6 +90,7 @@ export default function TripPlanDialog({ tripId, open, onClose, canEdit = true }
   const [saving, setSaving] = useState(false);
   const [busy, setBusy] = useState('');
   const [error, setError] = useState('');
+  const [subOpen, setSubOpen] = useState(false);
 
   const load = useCallback(async () => {
     if (!tripId) return;
@@ -170,6 +174,41 @@ export default function TripPlanDialog({ tripId, open, onClose, canEdit = true }
                 <TextField size="small" type="number" label="Warn after (days)" value={form.warningDays} onChange={(e) => set('warningDays', e.target.value)} disabled={ro} sx={small} />
                 <TextField size="small" label="Notes for this trip" value={form.notes} onChange={(e) => set('notes', e.target.value)} disabled={ro} sx={small} />
               </Box>
+            </Section>
+
+            {/* ── Sub routes: the client changed the offloading point after departure ── */}
+            <Section icon={AltRouteIcon} color="#db2777" title="Sub routes"
+              sub={data.subRoutes?.length ? `Sold as ${data.trip.originalDestination || '—'} · ${data.trip.originalDistanceKm ?? '—'} km · now ${t.destination || '—'} · ${data.plan.distanceKm ?? '—'} km` : 'When the client changes where to offload after the truck has left'}
+              action={canEdit && !['COMPLETED', 'CANCELLED', 'CLOSED', 'OFFLOADED', 'DELIVERED'].includes(t.status) && (
+                <Button size="small" startIcon={<AltRouteIcon />} onClick={() => setSubOpen(true)} sx={{ textTransform: 'none', fontWeight: 800, borderRadius: '10px' }}>Record sub route</Button>
+              )}>
+              {!data.subRoutes?.length ? (
+                <Typography sx={{ fontSize: 13, color: 'text.secondary' }}>No sub routes. The trip still offloads at {t.destination || '—'}.</Typography>
+              ) : (
+                <Stack spacing={1}>
+                  {data.subRoutes.map((r) => (
+                    <Box key={r.id} sx={{ p: 1.25, borderRadius: '12px', border: '1px solid', borderColor: 'divider' }}>
+                      <Stack direction={{ xs: 'column', md: 'row' }} spacing={1} justifyContent="space-between">
+                        <Box sx={{ minWidth: 0 }}>
+                          <Typography sx={{ fontSize: 14, fontWeight: 850 }}>{r.sequence}. {r.fromPoint || '—'} → {r.toPoint}</Typography>
+                          <Typography sx={{ fontSize: 12, color: 'text.secondary' }}>
+                            {[new Date(r.changedAt).toLocaleString('en-GB', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' }), r.truckLocation && `truck at ${r.truckLocation}`, r.clientReference, r.requestedBy && `asked by ${r.requestedBy}`].filter(Boolean).join(' · ')}
+                          </Typography>
+                        </Box>
+                        <Stack direction="row" spacing={0.75} flexWrap="wrap" useFlexGap>
+                          {[
+                            [`${r.extraKm == null ? '—' : `${r.extraKm > 0 ? '+' : ''}${r.extraKm}`} km`, '#2563eb'],
+                            [r.chargeMode === 'NONE' ? 'No charge' : r.chargeMode === 'RERATE' ? `Re-rated ${money(r.newRevenue, r.currency)}` : `+${money(r.chargeAmount, r.currency)}`, r.chargeMode === 'NONE' ? '#64748b' : '#16a34a'],
+                            ...(r.extraFuelLitres != null ? [[`${r.extraFuelLitres > 0 ? '+' : ''}${r.extraFuelLitres} L`, '#0891b2']] : []),
+                            ...(r.extraDays ? [[`+${r.extraDays} days`, '#d97706']] : []),
+                          ].map(([text, c]) => <Box key={text} component="span" sx={{ px: 0.9, py: 0.25, borderRadius: 99, fontSize: 12, fontWeight: 800, color: c, bgcolor: alpha(c, 0.1) }}>{text}</Box>)}
+                        </Stack>
+                      </Stack>
+                      {r.reason && <Typography sx={{ fontSize: 12, color: 'text.secondary', mt: 0.5 }}>{r.reason}</Typography>}
+                    </Box>
+                  ))}
+                </Stack>
+              )}
             </Section>
 
             {/* ── Days per stage ── */}
@@ -280,6 +319,10 @@ export default function TripPlanDialog({ tripId, open, onClose, canEdit = true }
           <Button onClick={onClose} sx={{ textTransform: 'none', fontWeight: 750 }}>Close</Button>
           {canEdit && <Button variant="contained" disableElevation onClick={save} disabled={saving} sx={{ textTransform: 'none', fontWeight: 800, borderRadius: '10px' }}>{saving ? 'Saving…' : 'Save plan'}</Button>}
         </DialogActions>
+      )}
+      {data && (
+        <SubRouteDialog open={subOpen} onClose={() => setSubOpen(false)} trip={data.trip} distanceKm={data.plan.distanceKm}
+          onSaved={(plan) => { setData(plan); setForm(formFromPlan(plan)); }} />
       )}
     </Dialog>
   );

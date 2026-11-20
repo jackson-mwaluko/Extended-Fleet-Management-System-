@@ -8,9 +8,11 @@ vi.mock('../../api/client.js', () => ({ api: { get: (...a) => http.get(...a) } }
 vi.mock('../../utils/downloadBlob.js', () => ({ downloadBlob: vi.fn(), blobErrorMessage: vi.fn(async () => 'failed') }));
 vi.mock('../../context/AuthContext.jsx', () => ({ useAuth: () => ({ user: { role: 'TRANSPORT_COORDINATOR' } }) }));
 vi.mock('../../components/fleet/SearchableTruckSelect.jsx', () => ({ SearchableTruckSelect: () => null }));
+const perms = vi.hoisted(() => ({ has: new Set(['fleet.report.view']) }));
+vi.mock('../../utils/fleetPermissions.js', () => ({ useFleetPermissions: () => ({ can: (k) => perms.has.has(k), loading: false }) }));
 const toastApi = vi.hoisted(() => ({ toast: { success: () => {}, error: () => {} } }));
 vi.mock('../../context/ToastContext.jsx', () => ({ useToast: () => toastApi }));
-const { default: FleetReports, quickRanges } = await import('./FleetReports.jsx');
+const { default: FleetReports, quickRanges, visibleReports } = await import('./FleetReports.jsx');
 
 const show = () => render(<ThemeProvider theme={buildTheme('light')}><FleetReports /></ThemeProvider>);
 
@@ -36,5 +38,28 @@ describe('fleet reports', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Download Trip Operations Report as Excel' }));
     const [lastFrom, lastTo] = quickRanges()[1].slice(2);
     await waitFor(() => expect(http.get).toHaveBeenCalledWith('/fleet/reports/export', { params: { report: 'trips', format: 'xlsx', dateFrom: lastFrom, dateTo: lastTo }, responseType: 'blob' }));
+  });
+
+  it('shows each special duty report only to its duty holder', () => {
+    const keys = (set) => visibleReports((k) => set.has(k)).map((r) => r.key);
+    const tm = keys(new Set(['fleet.report.view']));
+    expect(tm).toContain('trips');
+    expect(tm).not.toContain('fleet-additions');
+    expect(tm).not.toContain('driver-pool');
+    const asset = keys(new Set(['fleet.register.view']));
+    expect(asset).toEqual(['fleet-additions']);
+    const pool = keys(new Set(['fleet.driver.pool.manage', 'fleet.report.view']));
+    expect(pool).toEqual(expect.arrayContaining(['driver-pool', 'driver-exchanges', 'trips']));
+    expect(pool).not.toContain('fleet-additions');
+  });
+
+  it('a duty holder sees the Special duty section and downloads their report', async () => {
+    perms.has = new Set(['fleet.driver.pool.manage']);
+    show();
+    expect(screen.getByText('Driver Pool Report')).toBeInTheDocument();
+    expect(screen.queryByText('Trip Operations Report')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Download Driver Exchange Report as PDF' }));
+    await waitFor(() => expect(http.get).toHaveBeenCalledWith('/fleet/reports/export', expect.objectContaining({ params: expect.objectContaining({ report: 'driver-exchanges', format: 'pdf' }) })));
+    perms.has = new Set(['fleet.report.view']);
   });
 });

@@ -10,11 +10,13 @@ import '../../core/session.dart';
 import '../../core/theme.dart';
 import '../../widgets/common.dart';
 import '../../widgets/ui.dart';
+import 'sub_route_form.dart';
 
 /// The Trip Plan, as on the web: one trip's own plan beside how it is going.
 /// Route & allowance, days per stage (from loading), refuel stops, rest points
 /// and overnights, planned charges (weighbridges, tolls, facilitation…) against
-/// what was spent; and the full Trip Report to print, save or share.
+/// what was spent; sub routes (the client changed the offloading point after
+/// departure); and the full Trip Report to print, save or share.
 /// Reads and saves /fleet/trips/:id/plan; the report is /fleet/trips/:id/report.
 Future<void> openTripPlan(BuildContext context, String tripId) =>
     Navigator.of(context).push(MaterialPageRoute(builder: (_) => TripPlanScreen(tripId: tripId)));
@@ -263,6 +265,48 @@ class _TripPlanScreenState extends ConsumerState<TripPlanScreen> {
                     if (actual.obj('overstay')?.str('status') != null)
                       Padding(padding: const EdgeInsets.only(top: 8), child: Text('${tr('Overstay now')}: ${tr.code(actual.obj('overstay')!.str('status'))}', style: TextStyle(fontSize: 12.5, color: scheme.onSurfaceVariant))),
                   ]),
+
+                  _section(
+                    Iconsax.routing_2, Accents.red, tr('Sub routes'),
+                    data.list('subRoutes').isEmpty
+                        ? tr('When the client changes where to offload after the truck has left')
+                        : '${tr('Sold as')} ${t?.str('originalDestination') ?? '—'} · ${_num(t?['originalDistanceKm'])} km → ${t?.str('destination') ?? '—'} · ${_num(plan['distanceKm'])} km',
+                    [
+                      for (final r in data.list('subRoutes'))
+                        Padding(
+                          padding: const EdgeInsets.only(bottom: 8),
+                          child: TileCard(
+                            title: '${_num(r['sequence'])}. ${r.str('fromPoint') ?? '—'} → ${r.str('toPoint') ?? ''}',
+                            subtitle: [
+                              if (r.date('changedAt') != null) fmtDateTime(r.date('changedAt'), lang: tr.lang),
+                              if (r.str('truckLocation') != null) '${tr('truck at')} ${r.str('truckLocation')}',
+                              r.str('clientReference'),
+                            ].whereType<String>().join(' · '),
+                            footer: Wrap(spacing: 6, runSpacing: 6, children: [
+                              Tag('${(r.number('extraKm') ?? 0) > 0 ? '+' : ''}${_num(r['extraKm'])} km', color: Accents.blue),
+                              Tag(
+                                r.str('chargeMode') == 'NONE'
+                                    ? tr('No charge')
+                                    : r.str('chargeMode') == 'RERATE'
+                                        ? '${tr('Re-rated')} ${money(r['newRevenue'])}'
+                                        : '+${money(r['chargeAmount'])}',
+                                color: r.str('chargeMode') == 'NONE' ? Accents.slate : Accents.green,
+                              ),
+                              if (r['extraFuelLitres'] != null) Tag('${(r.number('extraFuelLitres') ?? 0) > 0 ? '+' : ''}${_num(r['extraFuelLitres'])} L', color: Accents.teal),
+                              if ((r.number('extraDays') ?? 0) > 0) Tag('+${_num(r['extraDays'])} ${tr('days')}', color: Accents.amber),
+                            ]),
+                          ),
+                        ),
+                      if (data.list('subRoutes').isEmpty) Text('${tr('No sub routes. The trip still offloads at')} ${t?.str('destination') ?? '—'}.', style: TextStyle(color: scheme.onSurfaceVariant, fontSize: 13)),
+                    ],
+                    onAdd: edit && t != null && !subRouteClosedStatuses.contains(t.str('status'))
+                        ? () async {
+                            final fresh = await recordSubRoute(context, title: tr('Record a sub route'), trip: t, distanceKm: plan.number('distanceKm'));
+                            if (fresh != null && mounted) setState(() => _fill(fresh));
+                          }
+                        : null,
+                    addLabel: tr('Record'),
+                  ),
 
                   _section(Iconsax.timer_1, Accents.teal, tr('Days per stage'), tr('How long each stage may take, from loading onwards, beside what it actually took'), [
                     for (final s in plan.list('stages'))

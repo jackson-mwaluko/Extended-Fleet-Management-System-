@@ -1,7 +1,15 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
+import DriverDocumentsCard from '../../components/fleet/DriverDocumentsCard.jsx';
+import AllocateDriverDialog from '../../components/fleet/AllocateDriverDialog.jsx';
+import { POOL_ACTION, usePoolMode, usePoolRequests } from '../../components/fleet/PoolRequests.jsx';
+import { useAuth } from '../../context/AuthContext.jsx';
+import AssignmentIndIcon from '@mui/icons-material/AssignmentIndOutlined';
+import PersonAddIcon from '@mui/icons-material/PersonAddAlt1Outlined';
+import { useFleetPermissions } from '../../utils/fleetPermissions.js';
+import HourglassIcon from '@mui/icons-material/HourglassTopRounded';
 import {
-  Alert, Avatar, Box, Button, Chip, CircularProgress, Divider, IconButton, LinearProgress, Stack, Tooltip, Typography,
+  Alert, Avatar, Box, Button, Chip, CircularProgress, Dialog, DialogActions, DialogContent, DialogTitle, Divider, IconButton, LinearProgress, Stack, Tooltip, Typography,
 } from '@mui/material';
 import { alpha } from '@mui/material/styles';
 import PersonIcon from '@mui/icons-material/PersonOutline';
@@ -88,6 +96,30 @@ export default function Driver360() {
   const [data, setData] = useState(null);
   const [error, setError] = useState('');
   const [showAllTrips, setShowAllTrips] = useState(false);
+  // Reserve pool: Pick / Request / Allocate, as the admin set it.
+  const { user } = useAuth();
+  const pool = usePoolMode();
+  const { rows: poolRequests, reload: reloadRequests } = usePoolRequests(true);
+  const [allocating, setAllocating] = useState(false);
+  const [trucks, setTrucks] = useState([]);
+  // A driver with a truck but no login: create one here (then Chat works).
+  const { can } = useFleetPermissions();
+  const canCreateLogin = can('fleet.driver.manage') || can('fleet.driver.password.reset') || can('fleet.driver.pool.manage');
+  const [credentials, setCredentials] = useState(null);
+  const [creating, setCreating] = useState(false);
+  const createLogin = async () => {
+    setCreating(true);
+    try {
+      const { data: r } = await api.post(`/fleet/drivers/${id}/create-login`, {}, { _silent: true });
+      setCredentials({ username: r.data.loginIdentifier, temporaryPassword: r.data.temporaryPassword });
+      load();
+    } catch (err) { toast.error(err.response?.data?.message || 'Could not create a login for this driver'); }
+    finally { setCreating(false); }
+  };
+  const openAllocate = async () => {
+    setAllocating(true);
+    try { const { data: r } = await api.get('/fleet/vehicles', { _silent: true }); setTrucks(Array.isArray(r?.data) ? r.data : []); } catch { setTrucks([]); }
+  };
 
   const load = useCallback(() => {
     setError('');
@@ -164,8 +196,16 @@ export default function Driver360() {
           </Stack>
           <Stack direction="row" spacing={0.75} flexWrap="wrap" useFlexGap>
             <Button variant="contained" disableElevation startIcon={<PhoneIcon />} disabled={!phone} component={phone ? 'a' : 'button'} href={phone ? `tel:${String(phone).replace(/\s+/g, '')}` : undefined} sx={btn}>Call</Button>
-            <Button variant="outlined" startIcon={<ForumIcon />} onClick={openChat} sx={btn}>Chat</Button>
+            {/* Chat needs a truck and a login: no truck, no chat; a truck but no login, create one first. */}
+            {d.assignedVehicleId && (e.userId
+              ? <Button variant="outlined" startIcon={<ForumIcon />} onClick={openChat} sx={btn}>Chat</Button>
+              : canCreateLogin
+                ? <Button variant="outlined" startIcon={creating ? <CircularProgress size={14} /> : <PersonAddIcon />} disabled={creating} onClick={createLogin} sx={btn}>Create login</Button>
+                : <Tooltip title="This driver has no login yet, so chat is not possible"><span><Button variant="outlined" startIcon={<ForumIcon />} disabled sx={btn}>Chat</Button></span></Tooltip>)}
             {data.vehicle?.id && <Button variant="outlined" startIcon={<LocalShippingIcon />} onClick={() => nav(`/fleet/vehicles/${data.vehicle.id}/360`)} sx={btn}>Truck 360</Button>}
+            {d.category === 'RESERVE' && !d.assignedVehicleId && (poolRequests.some((r) => r.driverId === d.id && r.status === 'PENDING' && r.requestedById === user?.id)
+              ? <Chip icon={<HourglassIcon />} color="warning" label="Requested · waiting for approval" sx={{ fontWeight: 800, height: 36 }} />
+              : POOL_ACTION[pool.action] && <Button variant="outlined" startIcon={<AssignmentIndIcon />} onClick={openAllocate} sx={btn}>{pool.action === 'REQUEST' ? 'Request driver' : pool.action === 'PICK' ? 'Pick for my truck' : 'Allocate to a truck'}</Button>)}
           </Stack>
         </Stack>
       </Box>
@@ -240,13 +280,17 @@ export default function Driver360() {
         </Stack>
 
         <Stack spacing={1.5} sx={{ minWidth: 0 }}>
+          <DriverDocumentsCard driverId={id} driverName={data?.driver?.displayName || 'driver'} stacked />
           <Panel icon={DescriptionIcon} title="Documents & training">
             {(history.documents || []).length || (history.training || []).length ? (
               <Stack spacing={0.75}>
                 {(history.documents || []).map((doc) => (
                   <Stack key={doc.id} direction="row" justifyContent="space-between" alignItems="center" spacing={1}>
-                    <Stack direction="row" spacing={0.75} alignItems="center" sx={{ minWidth: 0 }}><DescriptionIcon sx={{ fontSize: 16, color: 'text.secondary' }} /><Typography sx={{ fontSize: 13 }} noWrap>{pretty(doc.type)}</Typography></Stack>
-                    <ExpiryChip date={doc.expiryDate} />
+                    <Stack direction="row" spacing={0.75} alignItems="center" sx={{ minWidth: 0 }}><DescriptionIcon sx={{ fontSize: 16, color: 'text.secondary' }} /><Typography sx={{ fontSize: 13 }} noWrap>{pretty(doc.type)}{doc.number ? ` · ${doc.number}` : ''}</Typography></Stack>
+                    <Stack direction="row" spacing={0.75} alignItems="center" sx={{ flexShrink: 0 }}>
+                      {doc.fileUrl && <Typography component="a" href={doc.fileUrl} target="_blank" rel="noreferrer" sx={{ fontSize: 12.5, fontWeight: 800, color: 'primary.main', textDecoration: 'none' }}>View file</Typography>}
+                      <ExpiryChip date={doc.expiryDate} />
+                    </Stack>
                   </Stack>
                 ))}
                 {(history.training || []).map((t) => (
@@ -293,6 +337,21 @@ export default function Driver360() {
           </Box>
         </Stack>
       </Box>
+      <Dialog open={!!credentials} onClose={() => setCredentials(null)} maxWidth="xs" fullWidth PaperProps={{ sx: { borderRadius: '18px' } }}>
+        <DialogTitle sx={{ fontWeight: 900 }}>Login created</DialogTitle>
+        <DialogContent dividers>
+          <Typography sx={{ fontSize: 13, color: 'text.secondary', mb: 1.5 }}>Give these to the driver. The password must be changed at first sign-in, and it is shown only now.</Typography>
+          {credentials && [['Username', credentials.username], ['Temporary password', credentials.temporaryPassword]].map(([k, v]) => (
+            <Stack key={k} direction="row" justifyContent="space-between" alignItems="center" sx={{ p: 1.25, mb: 1, borderRadius: '12px', border: '1px solid', borderColor: 'divider' }}>
+              <Box><Typography sx={{ fontSize: 11.5, color: 'text.secondary', fontWeight: 700 }}>{k}</Typography><Typography sx={{ fontSize: 15, fontWeight: 850, fontFamily: 'monospace' }}>{v}</Typography></Box>
+              <Button size="small" onClick={() => { try { navigator.clipboard?.writeText(v); toast.success(`${k} copied`); } catch { /* no clipboard */ } }} sx={{ textTransform: 'none', fontWeight: 800 }}>Copy</Button>
+            </Stack>
+          ))}
+        </DialogContent>
+        <DialogActions><Button variant="contained" disableElevation onClick={() => setCredentials(null)} sx={{ borderRadius: '10px', textTransform: 'none', fontWeight: 800 }}>Done</Button></DialogActions>
+      </Dialog>
+      <AllocateDriverDialog open={allocating} driver={{ ...d, displayName: d.displayName || 'driver' }} vehicles={trucks} isTc={user?.role === 'TRANSPORT_COORDINATOR'} action={pool.action === 'NONE' ? 'ALLOCATE' : pool.action}
+        onClose={() => setAllocating(false)} onDone={(msg) => { toast.success(msg); reloadRequests(); load(); }} />
     </Box>
   );
 }

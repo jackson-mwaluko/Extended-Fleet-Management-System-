@@ -3,7 +3,7 @@ import { coordinatorTruckIds } from './fleet/coordinatorTrucks.js';
 import prisma from '../config/prisma.js';
 import { notify } from './notification.service.js';
 import { accessibleCompanyIds, activeCompanyIds } from '../utils/companyScope.js';
-import { accessibleFleetCompanyIds, fleetPermissionsForUser, fleetPermissionScopeWhere } from '../utils/fleetAccess.js';
+import { accessibleFleetCompanyIds, fleetPermissionsForUser, fleetPermissionScopeWhere, seesWholeRegister } from '../utils/fleetAccess.js';
 import { coordinatorEmployeeForUser, activeTemporaryAssignmentsForCoordinator, activeTemporaryAssignmentForVehicle } from './fleet/responsibility.service.js';
 import { getMyDesk, getControlTower, getOperationsIntelligence, getOperationalReadiness } from './connectedOperations.service.js';
 import { buildComplianceAssetRows } from './fleet/compliance.service.js';
@@ -158,11 +158,23 @@ export async function canAccessOperationalEntity({ user, actingCompanyId = null,
   const { vehicleIds } = await fleetVehicleIdsForUser(user, actingCompanyId);
   const allowed = new Set(vehicleIds);
   const t = String(entityType || '').toUpperCase();
-  if (t === 'VEHICLE' || t === 'TRUCK') return allowed.has(entityId);
+  if (t === 'VEHICLE' || t === 'TRUCK' || t === 'TRAILER') {
+    if (t !== 'TRAILER' && allowed.has(entityId)) return true;
+    // A TC who looks after the Fleet Register may talk about any truck or trailer they can open.
+    if (user.role === 'TRANSPORT_COORDINATOR' && await seesWholeRegister(user, actingCompanyId || null)) return true;
+    if (t !== 'TRAILER') return false;
+  }
   if (t === 'DRIVER') {
-    const d = await prisma.driverProfile.findUnique({ where:{id:entityId}, select:{assignedVehicleId:true,employeeId:true} }).catch(()=>null);
+    const d = await prisma.driverProfile.findUnique({ where:{id:entityId}, select:{assignedVehicleId:true,employeeId:true,assignedCoordinatorId:true,category:true} }).catch(()=>null);
     if (!d) return false;
     if (allowed.has(d.assignedVehicleId)) return true;
+    // A TC may also talk about their own drivers without a truck, and reserve-pool drivers
+    // (any TC may pick them) — the same drivers Driver 360 lets them open.
+    if (user.role === 'TRANSPORT_COORDINATOR') {
+      if (d.category === 'RESERVE' && !d.assignedVehicleId) return true;
+      const me = await coordinatorEmployeeForUser(user.id);
+      if (me && d.assignedCoordinatorId === me.id) return true;
+    }
     if (user.role === 'DRIVER' && d.employeeId) {
       const emp = await prisma.employee.findUnique({ where:{id:d.employeeId}, select:{userId:true} }).catch(()=>null);
       return emp?.userId === user.id;

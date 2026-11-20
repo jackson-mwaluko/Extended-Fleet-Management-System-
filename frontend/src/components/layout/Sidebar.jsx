@@ -1,3 +1,4 @@
+import GetMobileApp from './GetMobileApp.jsx';
 import { useState } from 'react';
 import { NavLink, useLocation } from 'react-router-dom';
 import {
@@ -571,6 +572,8 @@ export default function Sidebar({ mobileOpen, onClose, collapsed = false, collap
         {!isCollapsed && <NavigationSearch value={query} onChange={setQuery} />}
       </Box>
       <NavList collapsed={isCollapsed} groupsCollapsible={collapsible} query={isCollapsed ? '' : query} onNavigate={navigateAway} />
+      {/* Bottom: get the Android app (download, or scan the QR). */}
+      <GetMobileApp collapsed={isCollapsed} />
     </>
   );
 

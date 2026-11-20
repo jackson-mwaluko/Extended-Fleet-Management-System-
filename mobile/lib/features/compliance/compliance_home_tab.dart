@@ -85,9 +85,8 @@ class ComplianceHomeTab extends ConsumerWidget {
             if (canCheckDispatch(session)) (tr('Dispatch'), Iconsax.truck_tick, Accents.green, () => push(const DispatchCheckScreen())),
           ]),
           const SizedBox(height: 14),
-          // New trucks, trailers and drivers still without documents.
+          // New trucks, trailers and drivers still without documents (only while there are some).
           const NewAssetsStripe(),
-          const SizedBox(height: 14),
           // Status mix bar, as on the web compliance dashboard.
           MixBar(
             title: tr('Compliance status mix'),

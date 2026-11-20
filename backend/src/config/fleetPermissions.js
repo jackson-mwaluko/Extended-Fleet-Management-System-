@@ -41,6 +41,7 @@ export const FLEET_PERMISSIONS = [
   { key: 'fleet.driver.view', category: 'Drivers', description: 'View driver profiles' },
   { key: 'fleet.driver.manage', category: 'Drivers', description: 'Create/update driver profiles' },
   { key: 'fleet.driver.assign', category: 'Drivers', description: 'Assign drivers to vehicles/trips' },
+  { key: 'fleet.driver.pool.manage', category: 'Drivers', description: 'Driver pool: add drivers and move drivers into or out of the reserve pool that every TC can pick from' },
   { key: 'fleet.driver.documents.view', category: 'Drivers', description: 'View driver documents' },
   { key: 'fleet.driver.bank.view', category: 'Drivers', description: 'View driver bank details (sensitive)' },
   { key: 'fleet.coordinator.assign', category: 'Drivers', description: 'Assign transport coordinators' },
@@ -151,6 +152,8 @@ export const FLEET_PERMISSIONS = [
   { key: 'fleet.message.send', category: 'Messaging', description: 'Start threads and send messages' },
   { key: 'fleet.data.export', category: 'Data', description: 'Export fleet data (xlsx/csv)' },
   { key: 'fleet.data.import', category: 'Data', description: 'Bulk-import fleet data' },
+  { key: 'fleet.asset.import', category: 'Data', description: 'Bulk-upload trucks and trailers only (not trips or other data)' },
+  { key: 'fleet.register.view', category: 'Vehicles', description: 'Fleet Register: totals of trucks and trailers, what was added and when, and what still needs compliance documents' },
   // Driver & coordinator daily updates (spec §3, §11, §22)
   { key: 'fleet.driver.trip.update', category: 'Driver', description: 'Driver submits daily trip updates' },
   { key: 'fleet.tc.trip.update', category: 'Coordinator', description: 'Coordinator views/edits trip updates' },
@@ -303,6 +306,16 @@ export const FLEET_ROLE_BUNDLES = {
   // They expose only the matching all-company workflow queue and action.
   LOADING_OFFICER: ['fleet.cargo.loading.all'],
   OFFLOADING_OFFICER: ['fleet.cargo.offloading.all'],
+  // Driver pool duty (usually given to a TC): add drivers, keep the reserve
+  // pool that every TC can pick from, and create driver logins.
+  DRIVER_POOL_OFFICER: ['fleet.driver.view', 'fleet.driver.pool.manage', 'fleet.driver.password.reset'],
+  // Fleet asset duty: adds trucks and trailers (one by one or a bulk upload)
+  // and watches the Fleet Register. Compliance is told about every new one.
+  FLEET_ASSET_OFFICER: [
+    'fleet.register.view', 'fleet.asset.import',
+    'fleet.vehicle.view', 'fleet.vehicle.create', 'fleet.vehicle.update',
+    'fleet.trailer.view', 'fleet.trailer.create', 'fleet.trailer.update',
+  ],
   FLEET_ADMINISTRATOR: [
     'fleet.dashboard.view', 'fleet.myfleet.view', 'fleet.vehicle.view', 'fleet.vehicle.create', 'fleet.vehicle.update', 'fleet.vehicle.retire', 'fleet.vehicle.operational.manage', 'fleet.vehicle.odometer.update',
     'fleet.trailer.view', 'fleet.trailer.create', 'fleet.trailer.update', 'fleet.trailer.assign', 'fleet.driver.view', 'fleet.driver.manage', 'fleet.driver.assign', 'fleet.driver.operational.manage', 'fleet.coordinator.assign', 'fleet.driver.password.reset',

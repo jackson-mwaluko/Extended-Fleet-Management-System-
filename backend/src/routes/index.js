@@ -1,4 +1,5 @@
 import { Router } from 'express';
+import * as mobileApp from '../controllers/mobileAppController.js';
 import { authenticate } from '../middleware/auth.js';
 import { authorize, minRole } from '../middleware/rbac.js';
 import { executiveModuleAccess } from '../middleware/executiveAccess.js';
@@ -84,6 +85,9 @@ publicRouter.get('/assets-by-code/*', (req, res, next) => { req.params.code = re
 publicRouter.use('/fleet', fleetPublicRouter);
 // Maintenance status — read by the login page and polled by every client.
 publicRouter.get('/system-status', settings.systemStatus);
+// The FleetOps Android app: what is available, and the APK itself (sidebar "Get the mobile app").
+publicRouter.get('/app/android', mobileApp.androidAppInfo);
+publicRouter.get('/app/android/apk', mobileApp.downloadAndroidApp);
 router.use('/public', publicRouter);
 
 /* Auth */
@@ -537,6 +541,9 @@ settingsRouter.get('/', settings.listSettings);
 settingsRouter.patch('/assignment', authorize('SUPER_ADMIN'), settings.updateAssignmentSettings);
 settingsRouter.patch('/module-visibility', authorize('SUPER_ADMIN'), settings.updateModuleVisibility);
 settingsRouter.patch('/app-brand', authorize('SUPER_ADMIN'), settings.updateAppBrand);
+// QR colours (truck / trailer labels and the app download) and where the app download shows.
+settingsRouter.get('/qr-and-app', settings.qrAndApp);
+settingsRouter.patch('/qr-and-app', authorize('SUPER_ADMIN'), settings.updateQrAndApp);
 settingsRouter.patch('/maintenance', authorize('SUPER_ADMIN'), settings.updateMaintenance);
 settingsRouter.get('/dashboard-rotation', settings.dashboardRotation);
 settingsRouter.patch('/dashboard-rotation', authorize('SUPER_ADMIN'), settings.updateDashboardRotation);
@@ -675,6 +682,9 @@ userRouter.use(authenticate);
 // Any authenticated user can list users (needed by assignment / task pickers); writes are admin-only.
 userRouter.get('/', users.listUsers);
 userRouter.get('/export.xlsx', users.exportUsers);
+// Every reserve driver, with or without a login (Users & Roles → Reserve tab).
+userRouter.get('/reserve-pool', authorize('SUPER_ADMIN', 'ICT_ADMIN'), users.listReservePool);
+userRouter.post('/reserve-pool/:driverId/login', authorize('SUPER_ADMIN', 'ICT_ADMIN'), users.createReservePoolLogin);
 userRouter.get('/import-template.xlsx', authorize('SUPER_ADMIN', 'ICT_ADMIN'), users.importTemplate);
 userRouter.post('/import/preview', authorize('SUPER_ADMIN', 'ICT_ADMIN'), users.uploadImport.single('file'), users.previewImportUsers);
 userRouter.post('/import', authorize('SUPER_ADMIN', 'ICT_ADMIN'), users.uploadImport.single('file'), users.importUsers);

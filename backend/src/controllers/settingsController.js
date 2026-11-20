@@ -260,3 +260,54 @@ export const updateMaintenance = asyncHandler(async (req, res) => {
   await logActivity({ userId: req.user.id, action: 'UPDATE', entity: 'Setting', entityId: 'maintenance', metadata: { enabled, message: text, startsAt, endsAt } });
   res.json({ success: true, data: { maintenance } });
 });
+
+// ── QR codes and the mobile app download ──
+// One setting (JSON): the colours of the truck / trailer QR labels and of the
+// app-download QR, and where "Get the mobile app" shows (the sidebar card, and
+// for which roles — empty = everyone). Empty colours = the app colour.
+const QR_APP_KEY = 'app.qrAndDownload';
+export const QR_APP_DEFAULTS = { fleetQr: { primary: null, secondary: null }, appQr: { primary: null, secondary: null }, appDownload: { sidebar: true, roles: [] } };
+
+/** The stored setting merged over the defaults. Exported for the tests. */
+export function mergeQrApp(stored) {
+  const s = stored && typeof stored === 'object' ? stored : {};
+  const colours = (c) => ({ primary: HEX_COLOR.test(c?.primary || '') ? c.primary : null, secondary: HEX_COLOR.test(c?.secondary || '') ? c.secondary : null });
+  return {
+    fleetQr: colours(s.fleetQr),
+    appQr: colours(s.appQr),
+    appDownload: {
+      sidebar: s.appDownload?.sidebar !== false,
+      roles: Array.isArray(s.appDownload?.roles) ? s.appDownload.roles.filter((r) => typeof r === 'string' && /^[A-Z_]+$/.test(r)) : [],
+    },
+  };
+}
+
+export async function getQrAndAppSettings() {
+  const raw = await getSetting(QR_APP_KEY);
+  try { return mergeQrApp(raw ? JSON.parse(raw) : null); } catch { return mergeQrApp(null); }
+}
+
+// GET /api/settings/qr-and-app — any signed-in user (the pages use it to draw).
+export const qrAndApp = asyncHandler(async (_req, res) => {
+  res.json({ success: true, data: await getQrAndAppSettings() });
+});
+
+// PATCH /api/settings/qr-and-app — Super Admin. Any part may be sent on its own.
+export const updateQrAndApp = asyncHandler(async (req, res) => {
+  const b = req.body || {};
+  for (const part of ['fleetQr', 'appQr']) {
+    for (const k of ['primary', 'secondary']) {
+      const v = b[part]?.[k];
+      if (v !== undefined && v !== null && v !== '' && !HEX_COLOR.test(v)) throw ApiError.badRequest(`${part} ${k} must be a hex colour like #6366f1, or empty for the app colour`);
+    }
+  }
+  const current = await getQrAndAppSettings();
+  const next = mergeQrApp({
+    fleetQr: { ...current.fleetQr, ...(b.fleetQr || {}) },
+    appQr: { ...current.appQr, ...(b.appQr || {}) },
+    appDownload: { ...current.appDownload, ...(b.appDownload || {}) },
+  });
+  await prisma.setting.upsert({ where: { key: QR_APP_KEY }, update: { value: JSON.stringify(next) }, create: { key: QR_APP_KEY, value: JSON.stringify(next) } });
+  await logActivity({ userId: req.user.id, action: 'UPDATE', entity: 'Setting', entityId: QR_APP_KEY, metadata: next });
+  res.json({ success: true, data: next });
+});

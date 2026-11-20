@@ -1,6 +1,10 @@
 import 'package:flutter/material.dart';
 
+import '../admin/drivers_screen.dart';
 import '../chat/chat_screen.dart';
+import '../ops/duty_dashboards.dart';
+import '../ops/pool_requests.dart';
+import '../ops/truck_link_screen.dart';
 import '../compliance/compliance_asset_screen.dart';
 import '../compliance/new_assets.dart';
 import '../issues/issue_detail_screen.dart';
@@ -57,6 +61,33 @@ bool openNotificationLink(BuildContext context, String? link, {required String r
   final complianceList = RegExp(r'^/compliance/(trucks|trailers|drivers)$').firstMatch(path);
   if (complianceList != null && uri.queryParameters['new'] == '1') {
     openNewAssets(context, complianceOwner[complianceList.group(1)]);
+    return true;
+  }
+  // Fleet: new trucks, trailers and drivers, reserve-driver requests, the duty dashboards.
+  final truck = RegExp(r'^/fleet/vehicles/([^/?]+)').firstMatch(path);
+  if (truck != null) {
+    push(TruckLinkScreen(vehicleId: truck.group(1)!));
+    return true;
+  }
+  final trailer = RegExp(r'^/fleet/trailers/([^/]+)$').firstMatch(path);
+  if (trailer != null) {
+    openComplianceAsset(context, 'TRAILER', trailer.group(1)!);
+    return true;
+  }
+  if (path == '/fleet/driver-requests') {
+    openPoolRequests(context);
+    return true;
+  }
+  if (path == '/fleet/driver-pool') {
+    push(const DriverPoolScreen());
+    return true;
+  }
+  if (path == '/fleet/register') {
+    push(const FleetRegisterScreen());
+    return true;
+  }
+  if (path == '/fleet/drivers' || path.startsWith('/fleet/drivers/')) {
+    push(const DriversScreen());
     return true;
   }
   final issue = RegExp(r'^/(?:sheq/cases|issues)/([^/]+)$').firstMatch(path);

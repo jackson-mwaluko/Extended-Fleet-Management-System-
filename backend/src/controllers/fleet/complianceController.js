@@ -467,13 +467,47 @@ export const awareness = asyncHandler(async (req, res) => {
 // Preview the exact route-aware compliance gate before a trip is assigned.
 // This lets the UI explain WHY a truck/trailer is on dispatch hold instead of
 // waiting for the final create/offer call to fail.
+/** The trailer hooked to the truck and the driver assigned to it, unless given. Exported for the tests. */
+export async function withTruck(companyId, { vehicleId = null, trailerId = null, driverId = null } = {}) {
+  let trailer = trailerId || null;
+  let driver = driverId || null;
+  if (vehicleId && !trailer) {
+    trailer = (await prisma.trailer.findFirst({ where: { companyId, assignedVehicleId: vehicleId, deletedAt: null }, select: { id: true } }))?.id || null;
+  }
+  if (vehicleId && !driver) {
+    const truck = await prisma.vehicle.findFirst({ where: { id: vehicleId, companyId }, select: { assignedDriverId: true } });
+    driver = truck?.assignedDriverId || null;
+    // The driver record points at the truck even if the truck has not been told.
+    if (!driver) driver = (await prisma.driverProfile.findFirst({ where: { companyId, assignedVehicleId: vehicleId, deletedAt: null, isActive: true }, select: { id: true } }))?.id || null;
+  }
+  return { trailerId: trailer, driverId: driver };
+}
+
+/** Plate / name of what was checked, for the result screen. */
+async function checkedAssets({ vehicleId, trailerId, driverId }) {
+  const [truck, trailer, driver] = await Promise.all([
+    vehicleId ? prisma.vehicle.findUnique({ where: { id: vehicleId }, select: { id: true, registrationNumber: true } }) : null,
+    trailerId ? prisma.trailer.findUnique({ where: { id: trailerId }, select: { id: true, registrationNumber: true } }) : null,
+    driverId ? prisma.driverProfile.findUnique({ where: { id: driverId }, select: { id: true, operationalName: true, externalName: true, employeeId: true } }) : null,
+  ]);
+  let driverName = driver?.operationalName || driver?.externalName || null;
+  if (driver && !driverName && driver.employeeId) {
+    const e = await prisma.employee.findUnique({ where: { id: driver.employeeId }, select: { firstName: true, lastName: true } });
+    driverName = [e?.firstName, e?.lastName].filter(Boolean).join(' ') || 'Driver';
+  }
+  return {
+    truck: truck ? { id: truck.id, registrationNumber: truck.registrationNumber } : null,
+    trailer: trailer ? { id: trailer.id, registrationNumber: trailer.registrationNumber } : null,
+    driver: driver ? { id: driver.id, name: driverName || 'Driver' } : null,
+  };
+}
+
 export const tripGatePreview = asyncHandler(async (req, res) => {
   const companyId = req.actingCompanyId || req.user.companyId || await resolveFleetCompanyId(req);
   await guard(req, companyId);
-  let trailerId = req.body.trailerId || null;
-  if (!trailerId && req.body.vehicleId) {
-    trailerId = (await prisma.trailer.findFirst({ where: { companyId, assignedVehicleId: req.body.vehicleId, deletedAt: null }, select: { id: true } }))?.id || null;
-  }
+  // The trailer and driver go with the truck, as at real dispatch: when they are
+  // not given, take the trailer hooked to it and the driver assigned to it.
+  const { trailerId, driverId } = await withTruck(companyId, req.body);
   const result = await evaluateTripCompliance({
     companyId,
     tripId: req.body.tripId || null,
@@ -481,11 +515,11 @@ export const tripGatePreview = asyncHandler(async (req, res) => {
     operation: req.body.operation || null,
     vehicleId: req.body.vehicleId || null,
     trailerId,
-    driverId: req.body.driverId || null,
+    driverId,
     expectedArrival: req.body.expectedArrival || null,
     gate: 'PREVIEW', actorId: req.user.id, writeAudit: false,
   });
-  res.json({ success: true, data: result });
+  res.json({ success: true, data: { ...result, assets: await checkedAssets({ vehicleId: req.body.vehicleId, trailerId, driverId }) } });
 });
 
 export const gateEvents = asyncHandler(async (req, res) => {

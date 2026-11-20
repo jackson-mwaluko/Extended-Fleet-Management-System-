@@ -9,6 +9,7 @@ import { signAccessToken, signRefreshToken, verifyRefreshToken, signResetToken, 
 import { logActivity } from '../utils/activity.js';
 import { isLocked, lockRemainingMs, recordFailure, clearAttempts } from '../utils/loginGuard.js';
 import { sendEmail, buildEmail, expiryText } from '../services/email.service.js';
+import { canReceiveEmail, askForPasswordReset } from '../services/passwordHelp.service.js';
 import logger from '../config/logger.js';
 import { env } from '../config/env.js';
 import { permissionsForRole } from '../config/permissions.js';
@@ -327,9 +328,28 @@ export const passwordFingerprint = (passwordHash) =>
 // POST /api/auth/forgot-password — emails a reset link.
 // Always answers the same way, so it never reveals whether an email has an account.
 export const forgotPassword = asyncHandler(async (req, res) => {
-  const email = String(req.body.email || '').trim();
-  const user = email ? await prisma.user.findFirst({ where: { email: { equals: email, mode: 'insensitive' }, isActive: true }, include: { company: { select: { name: true, brandPrimary: true } } } }) : null;
-  const reply = { success: true, message: 'If that email has an account, a reset link is on its way.' };
+  // Email, username or truck number — the same as signing in.
+  const raw = String(req.body.identifier || req.body.email || '').trim();
+  const isEmail = raw.includes('@');
+  const key = isEmail ? raw.toLowerCase() : raw.replace(/\s+/g, '').toUpperCase();
+  const withCompany = { company: { select: { name: true, brandPrimary: true } } };
+  let user = raw ? await prisma.user.findFirst({
+    where: { isActive: true, ...(isEmail ? { email: { equals: key, mode: 'insensitive' } } : { username: { equals: key, mode: 'insensitive' } }) },
+    include: withCompany,
+  }) : null;
+  if (!user && raw && !isEmail) {
+    const driver = await findDriverAccountByTruckNumber(key).catch(() => null);
+    if (driver?.id && driver.isActive !== false) user = await prisma.user.findUnique({ where: { id: driver.id }, include: withCompany });
+  }
+  // The same answer whether or not the account exists, so nobody can probe for accounts.
+  const reply = { success: true, message: 'If that account exists, a reset link is on its way to its email. Accounts without an email (such as drivers): your coordinator or administrator has been asked to reset it.' };
+
+  // No real mailbox (drivers' stand-in addresses): ask the people who can reset it.
+  if (user && !canReceiveEmail(user.email)) {
+    await askForPasswordReset(user).catch((err) => logger.error({ userId: user.id, err: err.message }, 'Password help request failed'));
+    await logActivity({ userId: user.id, action: 'FORGOT_PASSWORD', entity: 'Auth', entityId: user.id, metadata: { channel: 'HELPERS' } }).catch(() => {});
+    return res.json(reply);
+  }
 
   if (user) {
     const token = signResetToken({ sub: user.id, pwv: passwordFingerprint(user.passwordHash) });

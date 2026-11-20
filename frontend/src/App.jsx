@@ -110,6 +110,10 @@ const Compliance = lazyWithRetry(() => import('./pages/fleet/Compliance.jsx'));
 const ComplianceInsuranceReview = lazyWithRetry(() => import('./pages/fleet/ComplianceInsuranceReview.jsx'));
 const ComplianceReports = lazyWithRetry(() => import('./pages/compliance/ComplianceReports.jsx'));
 const CoordinatorTeams = lazyWithRetry(() => import('./pages/fleet/CoordinatorTeams.jsx'));
+const FleetRegister = lazyWithRetry(() => import('./pages/fleet/FleetRegister.jsx'));
+const DriverPool = lazyWithRetry(() => import('./pages/fleet/DriverPool.jsx'));
+const DriverRequests = lazyWithRetry(() => import('./pages/fleet/DriverRequests.jsx'));
+const Trailer360 = lazyWithRetry(() => import('./pages/fleet/Trailer360.jsx'));
 const TripCloseout = lazyWithRetry(() => import('./pages/fleet/TripCloseout.jsx'));
 const TripCloseoutDetail = lazyWithRetry(() => import('./pages/fleet/TripCloseoutDetail.jsx'));
 const VehicleLogbook = lazyWithRetry(() => import('./pages/fleet/VehicleLogbook.jsx'));
@@ -307,6 +311,9 @@ export default function App() {
         <Route path="fleet" element={adminDashboard(<FleetDashboard />)} />
         <Route path="fleet/control-centre" element={<ControlCentreRoute />} />
         <Route path="fleet/coordinator-teams" element={<CoordinatorTeams />} />
+        <Route path="fleet/register" element={<FleetRegister />} />
+        <Route path="fleet/driver-pool" element={<DriverPool />} />
+        <Route path="fleet/driver-requests" element={<DriverRequests />} />
         <Route path="fleet/operations-control-tower" element={<OperationsControlTower />} />
         <Route path="fleet/operations-control-tower/:section" element={<OperationsControlTower />} />
         <Route path="fleet/data-quality" element={<DataQualityCentre />} />
@@ -325,6 +332,7 @@ export default function App() {
         <Route path="fleet/settings" element={<Navigate to="/settings?tab=fleet-settings" replace />} />
         <Route path="fleet/qr-details/:token" element={<FleetQrDetails />} />
         <Route path="fleet/trailers" element={<Trailers />} />
+        <Route path="fleet/trailers/:id" element={<Trailer360 />} />
         <Route path="fleet/drivers" element={<Drivers />} />
         <Route path="fleet/drivers/:id" element={<DriverProfile />} />
         <Route path="fleet/drivers/:id/360" element={<Driver360 />} />

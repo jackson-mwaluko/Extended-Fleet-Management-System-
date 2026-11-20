@@ -64,15 +64,18 @@ describe('new trucks, trailers and drivers for Compliance', () => {
     render(<ThemeProvider theme={buildTheme()}><NewAssetsStripe onOpen={onOpen} /></ThemeProvider>);
     expect(await screen.findByText('1 Truck')).toBeInTheDocument();
     expect(screen.getByText('1 Trailer')).toBeInTheDocument();
-    expect(screen.getByText('0 Drivers')).toBeInTheDocument();
+    expect(screen.queryByText('0 Drivers')).not.toBeInTheDocument(); // kinds with nothing new are left out
     fireEvent.click(screen.getByRole('button', { name: '1 new trailers' }));
     expect(onOpen).toHaveBeenCalledWith('/compliance/trailers?new=1');
     expect(screen.queryByRole('button', { name: '0 new drivers' })).not.toBeInTheDocument();
   });
 
-  it('says so calmly when nothing is waiting', async () => {
+  it('is not shown at all when nothing new is waiting', async () => {
     http.get.mockResolvedValue({ data: { data: { days: 30, trucks: [], trailers: [], drivers: [], total: 0 } } });
-    render(<ThemeProvider theme={buildTheme()}><NewAssetsStripe onOpen={vi.fn()} /></ThemeProvider>);
-    expect(await screen.findByText('Nothing new is waiting for documents.')).toBeInTheDocument();
+    const { container } = render(<ThemeProvider theme={buildTheme()}><NewAssetsStripe onOpen={vi.fn()} /></ThemeProvider>);
+    await waitFor(() => expect(http.get).toHaveBeenCalled());
+    await new Promise((r) => setTimeout(r, 0));
+    expect(screen.queryByText('New in the system')).not.toBeInTheDocument();
+    expect(container.textContent).toBe('');
   });
 });

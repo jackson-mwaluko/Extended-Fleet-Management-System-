@@ -1,7 +1,7 @@
 import prisma from '../../config/prisma.js';
 import asyncHandler from '../../utils/asyncHandler.js';
 import ApiError from '../../utils/ApiError.js';
-import { canAccessFleetCompany } from '../../utils/fleetAccess.js';
+import { canAccessFleetCompany, seesWholeRegister } from '../../utils/fleetAccess.js';
 import { canCoordinatorViewVehicle } from '../../services/fleet/responsibility.service.js';
 import { driverCargoMetrics } from '../../services/fleet/driverCargoMetrics.js';
 
@@ -39,7 +39,7 @@ export const getTruckHistory = asyncHandler(async (req, res) => {
   if (!vehicle || vehicle.deletedAt) throw ApiError.notFound('Truck not found');
   if (req.user.role === 'DRIVER') throw ApiError.forbidden('Use your driver trip history for your own trips');
   if (!(await canAccessFleetCompany(req.user, vehicle.companyId)) || (req.actingCompanyId && req.actingCompanyId !== 'ALL' && req.actingCompanyId !== vehicle.companyId)) throw ApiError.forbidden('No access to this company');
-  if (req.user.role === 'TRANSPORT_COORDINATOR') {
+  if (req.user.role === 'TRANSPORT_COORDINATOR' && !(await seesWholeRegister(req.user, vehicle.companyId))) {
     const employee = await prisma.employee.findFirst({ where: { userId: req.user.id, deletedAt: null, isActive: true }, select: { id: true } });
     if (!employee || !(await canCoordinatorViewVehicle({ companyId: vehicle.companyId, vehicleId: vehicle.id, coordinatorId: employee.id }))) throw ApiError.forbidden('This truck is outside your Fleet responsibility');
   }

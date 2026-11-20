@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import { ThemeProvider } from '@mui/material';
 import { describe, expect, it, vi } from 'vitest';
@@ -76,5 +76,20 @@ describe("a truck's page", () => {
     show('/fleet/vehicles/v1?tab=overview');
     expect(await screen.findByRole('button', { name: /Assignments/ })).toHaveAttribute('aria-pressed', 'true');
     expect(screen.getByText('Vehicle identity and ownership')).toBeInTheDocument();
+  });
+
+  it('opens the truck QR label in a window, without leaving the page', async () => {
+    store.data = {
+      '/fleet/vehicles/v1/maintenance-history': { vehicle, summary: {}, plans: [], duePlans: [], jobs: [], timeline: [] },
+      '/fleet/vehicles/v1/360': ops(),
+      '/fleet/vehicles/v1': { sheqHolds: [] },
+      '/fleet/qr/vehicle/v1': { token: 'tok1', url: 'https://fleet.example/q/tok1' },
+    };
+    show();
+    await screen.findByRole('heading', { name: 'T101EPN' });
+    fireEvent.click(screen.getByRole('button', { name: 'QR Code' }));
+    await waitFor(() => expect(http.get).toHaveBeenCalledWith('/fleet/qr/vehicle/v1'));
+    expect(screen.getByTestId('where')).toHaveTextContent('/fleet/vehicles/v1');
+    expect(await screen.findByRole('dialog')).toBeInTheDocument();
   });
 });

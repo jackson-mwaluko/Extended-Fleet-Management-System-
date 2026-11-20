@@ -35,6 +35,7 @@ import CheckCircleRoundedIcon from '@mui/icons-material/CheckCircleRounded';
 import { useBrand } from '../../theme/brand.js';
 import { useElementWidth } from '../../utils/useElementWidth.js';
 import { TRACTOR_PICTURE } from '../dashboard/TruckPicture.jsx';
+import { PageTitle } from '../dashboard/FigureTile.jsx';
 import { DateRange } from '../../pages/workshop/WorkshopDashboard.jsx';
 import { CardTitle, Delta, Empty, IconTile, card } from '../../pages/GceoDashboard.jsx';
 
@@ -89,39 +90,24 @@ export default function PatrolDashboard({
 
   return (
     <Box sx={{ '@keyframes rpFade': { from: { opacity: 0, transform: 'translateY(8px)' }, to: { opacity: 1, transform: 'none' } }, '@keyframes rpSpin': { to: { transform: 'rotate(360deg)' } }, animation: 'rpFade .35s ease both' }}>
-      {/* Banner */}
-      <Box sx={{ position: 'relative', overflow: 'hidden', mb: 2, borderRadius: '26px', color: '#fff', background: B.banner, boxShadow: `0 24px 48px -32px ${B.deep}` }}>
-        <Box aria-hidden sx={{ position: 'absolute', top: -100, right: '20%', width: 320, height: 320, borderRadius: '50%', background: 'radial-gradient(circle, rgba(255,214,170,.32), transparent 62%)' }} />
-        <Box sx={{ position: 'relative', display: 'grid', alignItems: 'center', gap: 2, p: { xs: 2.25, md: 2.75 }, gridTemplateColumns: { xs: '1fr', md: 'minmax(0,1fr) auto', lg: 'minmax(0,1fr) 260px auto' } }}>
-          <Stack direction="row" spacing={2} alignItems="center" sx={{ minWidth: 0 }}>
-            <Box sx={{ width: { xs: 54, md: 66 }, height: { xs: 54, md: 66 }, borderRadius: '18px', display: 'grid', placeItems: 'center', flexShrink: 0, bgcolor: 'rgba(255,255,255,.18)', border: '1px solid rgba(255,255,255,.28)' }}>
-              <ShieldOutlinedIcon sx={{ fontSize: { xs: 30, md: 38 } }} />
-            </Box>
-            <Box sx={{ minWidth: 0 }}>
-              <Typography component="h1" sx={{ fontSize: { xs: 24, md: 32 }, fontWeight: 900, letterSpacing: '-0.03em', lineHeight: 1.1 }}>Road Patrol Dashboard</Typography>
-              <Typography sx={{ fontSize: { xs: 13, md: 15 }, opacity: 0.9, mt: 0.4 }}>Real-time patrol operation, road safety and fleet coverage.</Typography>
-              <Stack direction="row" spacing={0.75} sx={{ mt: 1 }} flexWrap="wrap" useFlexGap>
-                <Box component="span" sx={{ display: 'inline-flex', alignItems: 'center', gap: 0.6, px: 1.1, py: 0.35, borderRadius: 99, fontSize: 12, fontWeight: 800, bgcolor: 'rgba(255,255,255,.18)', border: '1px solid rgba(255,255,255,.28)' }}>
-                  <Box component="span" sx={{ width: 8, height: 8, borderRadius: '50%', bgcolor: shift ? '#86efac' : '#e2e8f0' }} />{shift ? 'On duty' : 'Not started'}
-                </Box>
-                {shift?.reference && <Box component="span" sx={{ px: 1.1, py: 0.35, borderRadius: 99, fontSize: 12, fontWeight: 700, bgcolor: 'rgba(255,255,255,.12)' }}>{shift.reference}</Box>}
-                {p?.scope && <Box component="span" sx={{ px: 1.1, py: 0.35, borderRadius: 99, fontSize: 12, fontWeight: 700, bgcolor: 'rgba(255,255,255,.12)' }}>{p.scope === 'TEAM' ? 'Whole patrol team' : 'My patrols'}</Box>}
-                {offlineBadge}
-              </Stack>
-            </Box>
-          </Stack>
-          <Box component="img" src={TRACTOR_PICTURE} alt="" aria-hidden sx={{ display: { xs: 'none', lg: 'block' }, height: 104, maxWidth: '100%', objectFit: 'contain', justifySelf: 'center', my: -1, filter: 'drop-shadow(0 16px 16px rgba(20,16,60,.5))' }} />
-          <Stack direction="row" spacing={1} alignItems="center" sx={{ justifySelf: { md: 'end' }, '& [aria-label="Date range"]': { color: 'text.primary' } }}>
-            <DateRange value={range} onChange={onRange} />
-            <Tooltip title="Refresh">
-              <IconButton onClick={onRefresh} disabled={loading} aria-label="Refresh road patrol"
-                sx={{ width: 46, height: 46, borderRadius: '14px', color: '#fff', bgcolor: 'rgba(255,255,255,.16)', '&:hover': { bgcolor: 'rgba(255,255,255,.28)' }, '& svg': loading ? { animation: 'rpSpin 1s linear infinite' } : {} }}>
-                <RefreshRoundedIcon />
-              </IconButton>
-            </Tooltip>
-          </Stack>
+      {/* Title, as on the other dashboards: icon, name, one line; status, dates and refresh on the right */}
+      <PageTitle icon={ShieldOutlinedIcon} title="Road Patrol Dashboard" lede="Real-time patrol operation, road safety and fleet coverage.">
+        <Box component="span" sx={{ display: 'inline-flex', alignItems: 'center', gap: 0.6, px: 1.1, height: 30, borderRadius: 99, fontSize: 12, fontWeight: 800, border: '1px solid', borderColor: 'divider', bgcolor: 'background.paper', color: shift ? GREEN : 'text.secondary' }}>
+          <Box component="span" sx={{ width: 8, height: 8, borderRadius: '50%', bgcolor: shift ? GREEN : '#cbd5e1' }} />{shift ? 'On duty' : 'Not started'}
         </Box>
-      </Box>
+        {shift?.reference && <Box component="span" sx={{ display: 'inline-flex', alignItems: 'center', px: 1.1, height: 30, borderRadius: 99, fontSize: 12, fontWeight: 700, border: '1px solid', borderColor: 'divider', color: 'text.secondary' }}>{shift.reference}</Box>}
+        {p?.scope && <Box component="span" sx={{ display: 'inline-flex', alignItems: 'center', px: 1.1, height: 30, borderRadius: 99, fontSize: 12, fontWeight: 700, border: '1px solid', borderColor: 'divider', color: 'text.secondary' }}>{p.scope === 'TEAM' ? 'Whole patrol team' : 'My patrols'}</Box>}
+        {offlineBadge}
+        <DateRange value={range} onChange={onRange} />
+        <Tooltip title="Refresh">
+          <span>
+            <IconButton onClick={onRefresh} disabled={loading} aria-label="Refresh road patrol"
+              sx={{ width: 38, height: 38, borderRadius: '12px', border: '1px solid', borderColor: 'divider', '& svg': loading ? { animation: 'rpSpin 1s linear infinite' } : {} }}>
+              <RefreshRoundedIcon sx={{ fontSize: 18 }} />
+            </IconButton>
+          </span>
+        </Tooltip>
+      </PageTitle>
 
       {!assignment && (
         <Stack direction="row" spacing={1.25} alignItems="center" sx={{ ...card, p: 1.5, mb: 2, borderColor: alpha(AMBER, 0.45), bgcolor: alpha(AMBER, 0.06) }}>

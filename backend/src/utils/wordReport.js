@@ -1,7 +1,7 @@
 import {
   Document, Packer, Paragraph, TextRun, Table, TableRow, TableCell, WidthType,
   AlignmentType, HeadingLevel, BorderStyle, ImageRun, Header, Footer, PageNumber,
-  ShadingType,
+  ShadingType, PageOrientation,
 } from 'docx';
 import { loadBrand, fetchLogo } from './companyBrand.js';
 
@@ -145,6 +145,15 @@ export async function createWordLetterhead({ companyId, reportTitle = null }) {
  * Builds a branded Word list report using company-level logo, colours, address,
  * contacts and sign-off metadata.
  */
+/** Page size for the widest table: A4 portrait, A4 landscape (> 8 columns) or A3 landscape (> 14). */
+export function wordPageSize(columns = [], sections = []) {
+  const widest = Math.max(columns?.length || 0, ...(sections || []).map((x) => x?.columns?.length || 0));
+  // docx swaps width and height for landscape, so these are the portrait A3 / A4 sizes (twips).
+  if (widest > 14) return { size: { width: 16838, height: 23811, orientation: PageOrientation.LANDSCAPE } };
+  if (widest > 8) return { size: { width: 11906, height: 16838, orientation: PageOrientation.LANDSCAPE } };
+  return {};
+}
+
 export async function buildWordReport({
   companyId, title, columns, rows, summary, reportPeriod, preparedBy,
   approvalInfo, emergencyContacts, chartImages = [], sections = [],
@@ -260,7 +269,8 @@ export async function buildWordReport({
       // header and the branded contact/page block in the footer. This avoids
       // report content touching the letterhead when a company has more address
       // fields than the SSN sample.
-      properties: { page: { margin: { top: 1900, bottom: 1450, left: 900, right: 900 } } },
+      // Wide tables turn the page: landscape past 8 columns, A3 landscape past 14.
+      properties: { page: { margin: { top: 1900, bottom: 1450, left: 900, right: 900 }, ...wordPageSize(columns, sections) } },
       headers: { default: header },
       footers: { default: footer },
       children: body,

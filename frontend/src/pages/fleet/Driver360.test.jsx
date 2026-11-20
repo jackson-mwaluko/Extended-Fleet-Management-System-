@@ -12,9 +12,15 @@ const payload = {
   readiness: { status: 'WARNING', score: 95, blockers: [], warnings: [{ code: 'INSURANCE_EXPIRING', title: 'Insurance expiring', reason: 'Truck insurance expires in 10 days', source: 'VEHICLE' }] },
   history: { trips: [{ id: 't1', number: 'TRIP-2026-000282', status: 'LOADED', origin: 'DAR', destination: 'LUSAKA', createdAt: '2026-10-14' }], sheq: [], training: [], documents: [], restrictions: [] },
 };
-vi.mock('../../api/client.js', () => ({ api: { get: vi.fn(() => Promise.resolve({ data: { data: payload } })), post: vi.fn() } }));
+const pool = { mode: 'REQUEST', canApprove: false, action: 'REQUEST' };
+vi.mock('../../api/client.js', () => ({ api: { get: vi.fn((url) => {
+  if (url === '/fleet/reserve-pool/mode') return Promise.resolve({ data: { data: pool } });
+  if (url === '/fleet/pool-requests') return Promise.resolve({ data: { data: [] } });
+  return Promise.resolve({ data: { data: payload } });
+}), post: vi.fn() } }));
 vi.mock('../../context/ToastContext.jsx', () => ({ useToast: () => ({ toast: { error: vi.fn() } }) }));
 vi.mock('../../components/operations/OperationalThread.jsx', () => ({ default: () => null }));
+vi.mock('../../utils/fleetPermissions.js', () => ({ useFleetPermissions: () => ({ can: () => true }) }));
 
 describe('Driver 360', () => {
   it('shows the phone from any phone field and lists what needs action', async () => {
@@ -25,5 +31,27 @@ describe('Driver 360', () => {
     expect(screen.getByText('Insurance expiring')).toBeInTheDocument();
     expect(screen.getByText('Licence number missing')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Open truck' })).toBeInTheDocument();
+  });
+
+  it('offers Request driver on a reserve-pool driver when the admin chose Request', async () => {
+    const saved = { ...payload.driver };
+    Object.assign(payload.driver, { category: 'RESERVE', assignedVehicleId: null });
+    try {
+      render(<MemoryRouter initialEntries={['/fleet/drivers/d1/360']}><Routes><Route path="/fleet/drivers/:id/360" element={<Driver360 />} /></Routes></MemoryRouter>);
+      expect(await screen.findByRole('button', { name: /Request driver/ })).toBeInTheDocument();
+      // No truck: no chat and no create login.
+      expect(screen.queryByRole('button', { name: /Chat/ })).toBeNull();
+      expect(screen.queryByRole('button', { name: /Create login/ })).toBeNull();
+    } finally { payload.driver = saved; }
+  });
+
+  it('a driver on a truck without a login gets Create login instead of Chat', async () => {
+    const saved = { ...payload.driver };
+    Object.assign(payload.driver, { assignedVehicleId: 'v1' });
+    try {
+      render(<MemoryRouter initialEntries={['/fleet/drivers/d1/360']}><Routes><Route path="/fleet/drivers/:id/360" element={<Driver360 />} /></Routes></MemoryRouter>);
+      expect(await screen.findByRole('button', { name: /Create login/ })).toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: /^Chat$/ })).toBeNull();
+    } finally { payload.driver = saved; }
   });
 });

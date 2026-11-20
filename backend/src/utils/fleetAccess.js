@@ -222,3 +222,15 @@ export default {
   hasFleetPermission, fleetPermissionsForUser, accessibleFleetCompanyIds,
   fleetScopeWhere, fleetPermissionScopeWhere, canAccessFleetCompany, maskPhone, maskDoc,
 };
+
+
+/**
+ * Looks after the whole Fleet Register (the Fleet Asset Officer duty, or adding
+ * trucks / trailers): may VIEW any truck or trailer in the company, even as a
+ * Transport Coordinator. Changing one still needs it to be theirs.
+ */
+export async function seesWholeRegister(user, companyId = null) {
+  return await hasFleetPermission(user, 'fleet.register.view', companyId)
+    || await hasFleetPermission(user, 'fleet.vehicle.create', companyId)
+    || hasFleetPermission(user, 'fleet.trailer.create', companyId);
+}

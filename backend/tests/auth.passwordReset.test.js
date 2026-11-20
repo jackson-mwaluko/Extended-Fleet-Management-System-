@@ -7,6 +7,9 @@ const db = vi.hoisted(() => ({
 const mail = vi.hoisted(() => ({ sent: [], fail: false, skipped: false }));
 vi.mock('../src/config/prisma.js', () => ({ default: db }));
 vi.mock('../src/utils/activity.js', () => ({ logActivity: vi.fn(async () => {}) }));
+const help = vi.hoisted(() => ({ asked: [] }));
+vi.mock('../src/services/passwordHelp.service.js', async (orig) => ({ ...(await orig()), askForPasswordReset: vi.fn(async (u) => { help.asked.push(u.id); return 2; }) }));
+vi.mock('../src/services/fleet/driverIdentity.service.js', async (orig) => ({ ...(await orig()), findDriverAccountByTruckNumber: vi.fn(async (key) => (key === 'T168EQH' ? { id: 'd1', isActive: true } : null)) }));
 vi.mock('../src/services/email.service.js', () => ({
   buildEmail: () => '<html/>',
   expiryText: () => '17 Nov 2026, 10:00 (EAT)',
@@ -25,10 +28,14 @@ const linkToken = (text) => decodeURIComponent(/token=([^\s&]+)/.exec(text)[1]);
 
 let user;
 beforeEach(async () => {
-  mail.sent = []; mail.fail = false; mail.skipped = false;
+  mail.sent = []; mail.fail = false; mail.skipped = false; help.asked = [];
   user = { id: 'u1', email: 'Jane@Fleet.test', firstName: 'Jane', isActive: true, passwordHash: await hashPassword('OldPass123') };
-  db.user.findFirst.mockReset().mockImplementation(async ({ where }) => (where.email.equals.toLowerCase() === user.email.toLowerCase() ? user : null));
-  db.user.findUnique.mockReset().mockImplementation(async () => user);
+  db.user.findFirst.mockReset().mockImplementation(async ({ where }) => {
+    if (where.email) return where.email.equals.toLowerCase() === user.email.toLowerCase() ? user : null;
+    if (where.username) return where.username.equals.toLowerCase() === 'jane.ops' ? { ...user, username: 'JANE.OPS' } : null;
+    return null;
+  });
+  db.user.findUnique.mockReset().mockImplementation(async ({ where } = {}) => (where?.id === 'd1' ? { id: 'd1', role: 'DRIVER', username: 'T168EQH', email: 't168eqh@driver.fleetops.local', isActive: true, passwordHash: user.passwordHash } : user));
   db.user.update.mockReset().mockImplementation(async ({ data }) => { user = { ...user, ...data }; return user; });
   db.refreshToken.updateMany.mockReset();
 });
@@ -44,7 +51,7 @@ describe('forgot password', () => {
 
   it('answers the same for an unknown email and sends nothing', async () => {
     const out = await run(forgotPassword, { email: 'nobody@fleet.test' });
-    expect(out.message).toMatch(/If that email has an account/);
+    expect(out.message).toMatch(/If that account exists/);
     expect(out.devLink).toBeUndefined();
     expect(mail.sent).toHaveLength(0);
   });
@@ -54,6 +61,29 @@ describe('forgot password', () => {
     const out = await run(forgotPassword, { email: 'jane@fleet.test' });
     expect(out.success).toBe(true);
     expect(out.devLink).toMatch(/reset-password\?token=/);
+  });
+});
+
+describe('forgot password: username, truck number and accounts without an email', () => {
+  it('finds the account by username and mails the link', async () => {
+    await run(forgotPassword, { identifier: 'jane.ops' });
+    expect(mail.sent).toHaveLength(1);
+    expect(mail.sent[0].to).toBe('Jane@Fleet.test');
+  });
+
+  it('a driver signing in with their truck number: no email is sent, their TC and managers are asked', async () => {
+    const out = await run(forgotPassword, { identifier: 't 168 eqh' });
+    expect(out.success).toBe(true);
+    expect(out.message).toMatch(/coordinator or administrator/);
+    expect(mail.sent).toHaveLength(0);
+    expect(help.asked).toEqual(['d1']);
+  });
+
+  it('answers the same for an unknown username and asks nobody', async () => {
+    const out = await run(forgotPassword, { identifier: 'nobody' });
+    expect(out.message).toMatch(/If that account exists/);
+    expect(help.asked).toEqual([]);
+    expect(mail.sent).toHaveLength(0);
   });
 });
 

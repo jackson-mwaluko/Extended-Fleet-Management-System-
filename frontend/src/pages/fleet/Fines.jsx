@@ -142,7 +142,7 @@ export default function Fines() {
         })));
       }).catch(() => { setDrivers([]); setVehicles([]); });
     } else {
-      api.get('/fleet/drivers', { _silent: true }).then((r) => setDrivers(r.data.data || [])).catch(() => {});
+      api.get('/fleet/drivers', { params: { includeFormer: 1 }, _silent: true }).then((r) => setDrivers(r.data.data || [])).catch(() => {});
       api.get('/fleet/vehicles', { _silent: true }).then((r) => setVehicles(r.data.data || [])).catch(() => {});
     }
   }, [load, user?.role]);

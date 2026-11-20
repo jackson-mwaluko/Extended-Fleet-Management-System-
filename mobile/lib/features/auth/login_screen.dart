@@ -51,6 +51,71 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
     }
   }
 
+  /// Forgot password: the same as the web sign-in page. An account with an email
+  /// gets a reset link; drivers (no real email) have their TC / managers asked to
+  /// reset it. POST /auth/forgot-password { identifier }.
+  Future<void> _forgot() async {
+    final tr = ref.read(trProvider);
+    final box = TextEditingController(text: _identifier.text.trim());
+    final sent = await showDialog<bool>(
+      context: context,
+      builder: (ctx) {
+        var busy = false;
+        String? error;
+        return StatefulBuilder(builder: (ctx, setLocal) {
+          Future<void> send() async {
+            final value = box.text.trim();
+            if (value.length < 3) {
+              setLocal(() => error = tr('Enter your email, username or truck number'));
+              return;
+            }
+            setLocal(() { busy = true; error = null; });
+            try {
+              await ref.read(apiProvider).post('/auth/forgot-password', {'identifier': value});
+              if (ctx.mounted) Navigator.pop(ctx, true);
+            } catch (e) {
+              setLocal(() { busy = false; error = e.toString(); });
+            }
+          }
+          return AlertDialog(
+            icon: const Icon(Iconsax.key, size: 30),
+            title: Text(tr('Reset your password')),
+            content: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+              Text(tr('Enter the email, username or truck number you sign in with. If the account has an email we send a link to choose a new password; otherwise your coordinator or administrator is asked to reset it for you.'),
+                  style: const TextStyle(fontSize: 13.5)),
+              const SizedBox(height: 14),
+              TextField(
+                controller: box,
+                autofocus: true,
+                keyboardType: TextInputType.emailAddress,
+                autocorrect: false,
+                onSubmitted: (_) => busy ? null : send(),
+                decoration: InputDecoration(labelText: tr('Email, username or truck number'), prefixIcon: const Icon(Iconsax.user, size: 20)),
+              ),
+              if (error != null) Padding(padding: const EdgeInsets.only(top: 10), child: AlertStrip(message: error!, tone: AlertTone.error)),
+            ]),
+            actions: [
+              TextButton(onPressed: busy ? null : () => Navigator.pop(ctx, false), child: Text(tr('Cancel'))),
+              FilledButton(onPressed: busy ? null : send, child: Text(busy ? tr('Sending…') : tr('Reset password'))),
+            ],
+          );
+        });
+      },
+    );
+    box.dispose();
+    if (sent != true || !mounted) return;
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        icon: const Icon(Iconsax.tick_circle, color: Accents.green, size: 30),
+        title: Text(tr('Request sent')),
+        content: Text('${tr('If the account has an email, a reset link is on its way to it. It works once and expires in 30 minutes. Check spam if it does not arrive.')}\n\n'
+            '${tr('Drivers and accounts without an email: your Transport Coordinator (or administrator) has been asked to reset your password. They will give you a temporary password to sign in with.')}'),
+        actions: [FilledButton(onPressed: () => Navigator.pop(ctx), child: Text(tr('Back to sign in')))],
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final tr = ref.watch(trProvider);
@@ -151,6 +216,10 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                             ),
                           ),
                         ).animateIn(3),
+                        Align(
+                          alignment: Alignment.centerRight,
+                          child: TextButton(onPressed: _busy ? null : _forgot, child: Text(tr('Forgot password?'), style: const TextStyle(fontWeight: FontWeight.w700))),
+                        ),
                         AnimatedSize(
                           duration: 260.ms,
                           curve: Curves.easeOutCubic,
@@ -161,13 +230,13 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                                   child: AlertStrip(message: _error!, tone: AlertTone.error).animate().shakeX(hz: 4, amount: 4, duration: 400.ms),
                                 ),
                         ),
-                        const SizedBox(height: 18),
+                        const SizedBox(height: 8),
                         _SignInButton(busy: _busy, label: _busy ? tr('Signing in…') : tr('Sign in'), onPressed: _submit).animateIn(4),
                       ]),
                     ).animateIn(1),
                     const SizedBox(height: 18),
                     Text(
-                      tr('Trouble signing in? Ask your ICT team to reset your password.'),
+                      tr('Forgot your password? Tap "Forgot password?" above.'),
                       textAlign: TextAlign.center,
                       style: TextStyle(fontSize: 12.5, color: scheme.onSurfaceVariant),
                     ).animate().fadeIn(delay: 600.ms),

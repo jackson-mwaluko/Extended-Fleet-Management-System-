@@ -25,11 +25,17 @@ import EditIcon from '@mui/icons-material/EditOutlined';
 import RvHookupIcon from '@mui/icons-material/RvHookupOutlined';
 import HistoryIcon from '@mui/icons-material/HistoryOutlined';
 import QrCode2Icon from '@mui/icons-material/QrCode2';
+import CreditCardIcon from '@mui/icons-material/CreditCardOutlined';
 import SpeedIcon from '@mui/icons-material/SpeedOutlined';
 import SwapIcon from '@mui/icons-material/SwapHorizOutlined';
 import { Glass } from '../dashboard/commandUi.jsx';
 import { TRACTOR_PICTURE, TRAILER_PICTURE } from '../dashboard/TruckPicture.jsx';
 import { ColumnPicker, DRIVER_AVATAR } from '../compliance/TruckComplianceBoard.jsx';
+import DriverPeriod from './DriverPeriod.jsx';
+import SwapHorizIcon from '@mui/icons-material/SwapHorizRounded';
+import PersonRemoveIcon from '@mui/icons-material/PersonRemoveOutlined';
+import EventBusyIcon from '@mui/icons-material/EventBusyOutlined';
+import ManageHistoryIcon from '@mui/icons-material/ManageHistoryOutlined';
 import { useTableColumns } from '../../utils/tableColumns.js';
 
 const pretty = (s) => String(s || '').replace(/_/g, ' ').toLowerCase().replace(/^./, (c) => c.toUpperCase());
@@ -371,10 +377,12 @@ export function TruckRegister({ rows = [], loading, isCoordinator, table = 'flee
                         {row.assignedDriver?.name
                           ? (
                             <Stack direction="row" spacing={1} alignItems="center" sx={{ maxWidth: 240 }}>
-                              <Box component="img" src={DRIVER_AVATAR} alt="" aria-hidden sx={{ width: 32, height: 32, borderRadius: '50%', flexShrink: 0 }} />
+                              <Box component="img" src={row.assignedDriver.photoUrl || DRIVER_AVATAR} alt="" aria-hidden onError={(e) => { e.currentTarget.src = DRIVER_AVATAR; }} sx={{ width: 32, height: 32, borderRadius: '50%', flexShrink: 0, objectFit: 'cover', filter: row.assignedDriver.period ? 'grayscale(.6)' : 'none' }} />
                               <Box sx={{ minWidth: 0 }}>
                                 <Typography sx={{ fontSize: 13.5, fontWeight: 750, lineHeight: 1.25 }} noWrap title={row.assignedDriver.name}>{row.assignedDriver.name}</Typography>
-                                <Typography sx={{ fontSize: 11.5, color: 'text.secondary' }} noWrap>{row.assignedDriver.employeeNo || pretty(row.assignedDriver.status)}</Typography>
+                                {row.assignedDriver.period
+                                  ? <DriverPeriod period={row.assignedDriver.period} />
+                                  : <Typography sx={{ fontSize: 11.5, color: 'text.secondary' }} noWrap>{row.assignedDriver.employeeNo || pretty(row.assignedDriver.status)}</Typography>}
                               </Box>
                             </Stack>
                           )
@@ -434,7 +442,12 @@ export function TruckRegister({ rows = [], loading, isCoordinator, table = 'flee
           ['edit', EditIcon, 'Edit truck', !locked(menu?.row || {})],
           ['hook', RvHookupIcon, 'Hook or swap trailer', !locked(menu?.row || {})],
           ['tc', ManageAccountsIcon, 'Assign Transport Coordinator', !locked(menu?.row || {})],
+          ['driverChange', SwapHorizIcon, menu?.row?.assignedDriver ? 'Change driver' : 'Put a driver on', !locked(menu?.row || {})],
+          ['driverRemove', PersonRemoveIcon, 'Take driver off', !locked(menu?.row || {}) && !!menu?.row?.assignedDriver],
+          ['driverStatus', EventBusyIcon, 'Driver leave, suspension or termination', !!menu?.row?.assignedDriver],
+          ['driverHistory', ManageHistoryIcon, 'Driver history of this truck', true],
           ['history', HistoryIcon, 'Truck history', true],
+          ['card', CreditCardIcon, 'Registration card: view, download or upload', true],
           ['qr', QrCode2Icon, 'Permanent QR', true],
         ].filter(([key, , , allowed]) => actions[key] && allowed).map(([key, Icon, label]) => (
           <MenuItem key={key} onClick={() => { const r = menu.row; setMenu(null); actions[key](r); }}>

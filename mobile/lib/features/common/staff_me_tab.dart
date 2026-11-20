@@ -26,6 +26,7 @@ import '../compliance/dispatch_check_screen.dart';
 import '../compliance/insurance_review_screen.dart';
 import '../compliance/my_compliance_screen.dart';
 import '../sheq/my_sheq_screen.dart';
+import '../ops/duty_dashboards.dart';
 
 final _companiesProvider = FutureProvider.autoDispose<List<Json>>((ref) async {
   final session = ref.watch(sessionProvider);
@@ -125,6 +126,15 @@ class StaffMeTab extends ConsumerWidget {
                 SettingsRow(icon: Iconsax.shield_search, color: Accents.amber, title: tr('Insurance review'), subtitle: tr('Company or insurance — who pays for repairs'), onTap: () => open(const InsuranceReviewScreen())),
               if (canCheckDispatch(session))
                 SettingsRow(icon: Iconsax.truck_tick, color: Accents.green, title: tr('Dispatch check'), subtitle: tr('Can this truck go on this route?'), onTap: () => open(const DispatchCheckScreen())),
+            ]),
+
+          // Special duties: each dashboard only for its holder.
+          if (canSeeFleetRegister(session) || canSeeDriverPoolBoard(session))
+            SettingsGroup(title: tr('My special duties'), index: g++, children: [
+              if (canSeeFleetRegister(session))
+                SettingsRow(icon: Iconsax.box, color: Accents.blue, title: tr('Fleet Register'), subtitle: tr('Trucks and trailers added, and what Compliance still needs'), onTap: () => open(const FleetRegisterScreen())),
+              if (canSeeDriverPoolBoard(session))
+                SettingsRow(icon: Iconsax.people, color: Accents.teal, title: tr('Driver Pool'), subtitle: tr('Reserve pool, new drivers, logins and driver changes'), onTap: () => open(const DriverPoolScreen())),
             ]),
 
           SettingsGroup(title: tr('Personal'), index: g++, children: [

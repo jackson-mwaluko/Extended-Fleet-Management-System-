@@ -62,23 +62,24 @@ function useNewAssets(version) {
 /**
  * One slim line for the dashboard: how many new trucks, trailers and drivers
  * are waiting for documents. Each count opens its register, with the list open.
+ * Shown only while something new is unattended; gone once all have documents.
  */
 export function NewAssetsStripe({ version, onOpen, sx }) {
   const data = useNewAssets(version);
   if (!data) return null;
   const total = data.total || 0;
-  const calm = total === 0;
+  if (!total) return null;
   return (
     <Stack direction="row" alignItems="center" spacing={1.25} flexWrap="wrap" useFlexGap
       sx={{ px: 1.5, py: 1, borderRadius: '14px', border: '1px solid', borderLeft: '4px solid',
-        borderColor: (t) => alpha(calm ? '#16a34a' : t.palette.primary.main, 0.3),
-        borderLeftColor: calm ? '#16a34a' : 'primary.main',
-        bgcolor: (t) => alpha(calm ? '#16a34a' : t.palette.primary.main, 0.05), ...sx }}>
-      <Stack direction="row" spacing={0.75} alignItems="center" sx={{ color: calm ? '#16a34a' : 'primary.main' }}>
+        borderColor: (t) => alpha(t.palette.primary.main, 0.3),
+        borderLeftColor: 'primary.main',
+        bgcolor: (t) => alpha(t.palette.primary.main, 0.05), ...sx }}>
+      <Stack direction="row" spacing={0.75} alignItems="center" sx={{ color: 'primary.main' }}>
         <NewReleasesIcon sx={{ fontSize: 20 }} />
         <Typography sx={{ fontSize: 13.5, fontWeight: 900 }}>New in the system</Typography>
       </Stack>
-      {Object.entries(KIND).map(([type, k]) => {
+      {Object.entries(KIND).filter(([, k]) => (data[k.key] || []).length).map(([type, k]) => {
         const n = (data[k.key] || []).length;
         const Icon = k.icon;
         return (
@@ -94,7 +95,7 @@ export function NewAssetsStripe({ version, onOpen, sx }) {
         );
       })}
       <Typography sx={{ fontSize: 12.5, color: 'text.secondary', flex: 1, minWidth: 180, textAlign: { md: 'right' } }}>
-        {calm ? 'Nothing new is waiting for documents.' : 'Added recently with no compliance documents yet. Tap one to add them.'}
+        Added recently with no compliance documents yet. Tap one to add them.
       </Typography>
     </Stack>
   );

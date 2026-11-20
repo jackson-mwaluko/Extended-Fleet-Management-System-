@@ -45,7 +45,7 @@ export function ConfirmProvider({ children }) {
                 </Box>
                 <Box sx={{ minWidth: 0 }}>
                   <Typography sx={{ fontSize: 18, fontWeight: 900, lineHeight: 1.3 }}>{state.title}</Typography>
-                  {state.message && <Typography sx={{ fontSize: 14, color: 'text.secondary', mt: 0.75 }}>{state.message}</Typography>}
+                  {state.message && <Typography sx={{ fontSize: 14, color: 'text.secondary', mt: 0.75, whiteSpace: 'pre-line' }}>{state.message}</Typography>}
                 </Box>
               </Stack>
             </DialogContent>

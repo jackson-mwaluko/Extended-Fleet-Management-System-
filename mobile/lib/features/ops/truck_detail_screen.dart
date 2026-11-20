@@ -28,6 +28,7 @@ import 'tc_extras.dart';
 import 'fleet_status_board.dart';
 import 'trips_screens.dart';
 import 'truck_report.dart';
+import 'fleet_documents.dart';
 
 /// One truck from the fleet board: driver, live trip progress, readiness
 /// blockers, fuel and location. Coordinators can record journey stages the
@@ -254,6 +255,9 @@ class TruckDetailScreen extends ConsumerWidget {
                 : () => launchUrl(Uri.parse('https://www.google.com/maps/search/?api=1&query=${location['gpsLat']},${location['gpsLng']}'), mode: LaunchMode.externalApplication),
           ).animateIn(i++),
         ],
+        // Registration cards: view, and upload / replace with the camera or a PDF.
+        if (vehicle.str('id') != null) AssetCardSection(trailer: false, id: vehicle.str('id')!, registration: vehicle.str('registrationNumber') ?? ''),
+        if (row.obj('trailer')?.str('id') != null) AssetCardSection(trailer: true, id: row.obj('trailer')!.str('id')!, registration: row.obj('trailer')!.str('registrationNumber') ?? ''),
       ]),
     );
   }

@@ -1,8 +1,9 @@
 import prisma from '../config/prisma.js';
 import asyncHandler from '../utils/asyncHandler.js';
 import ApiError from '../utils/ApiError.js';
-import { canAccessFleetCompany, hasFleetPermission } from '../utils/fleetAccess.js';
+import { canAccessFleetCompany, hasFleetPermission, seesWholeRegister } from '../utils/fleetAccess.js';
 import { canCoordinatorViewVehicle, canCoordinatorOperateVehicle } from '../services/fleet/responsibility.service.js';
+import { coordinatorMayPickDriver } from './fleet/registryController.js';
 import {
   getOperationalReadiness, getJourneyReadiness, getVehicle360, getDriver360,
   getMyDesk, getControlTower, getOperationsIntelligence, getDataQuality,
@@ -20,7 +21,7 @@ async function employeeForUser(userId) {
 }
 
 async function canViewDriverDocuments(user, companyId) {
-  if (['SUPER_ADMIN', 'TRANSPORT_MANAGER', 'OPERATIONS_MANAGER', 'TRANSPORT_COORDINATOR', 'DRIVER', 'COMPLIANCE_OFFICER', 'FLEET_ADMINISTRATOR'].includes(user.role)) return true;
+  if (['SUPER_ADMIN', 'TRANSPORT_MANAGER', 'OPERATIONS_MANAGER', 'TRANSPORT_COORDINATOR', 'DRIVER', 'COMPLIANCE_OFFICER', 'COMPLIANCE_MANAGER', 'FLEET_ADMINISTRATOR'].includes(user.role)) return true;
   return hasFleetPermission(user, 'fleet.driver.documents.view', companyId);
 }
 
@@ -38,7 +39,8 @@ async function vehicleAccess(req, vehicleId, { write = false } = {}) {
     ? await canAccessCompany(req.user, vehicle.companyId)
     : await canAccessFleetCompany(req.user, vehicle.companyId);
   if (!companyAllowed) throw ApiError.forbidden('No access to this company');
-  if (req.user.role === 'TRANSPORT_COORDINATOR') {
+  // A TC who looks after the Fleet Register may look at any truck (not change it).
+  if (req.user.role === 'TRANSPORT_COORDINATOR' && !(!write && await seesWholeRegister(req.user, vehicle.companyId))) {
     const employee = await employeeForUser(req.user.id);
     const allowed = employee && (write
       ? await canCoordinatorOperateVehicle({ companyId: vehicle.companyId, vehicleId, coordinatorId: employee.id })
@@ -262,8 +264,11 @@ export const driver360 = asyncHandler(async (req, res) => {
   if (!(await canAccessFleetCompany(req.user, driver.companyId))) throw ApiError.forbidden('No access to this company');
   if (req.user.role === 'TRANSPORT_COORDINATOR') {
     const employee = await employeeForUser(req.user.id);
+    // Same as the driver profile: their own and their team's drivers, drivers on trucks
+    // they cover, and reserve-pool drivers (any TC may pick them, so may look first).
     if (!employee || driver.assignedCoordinatorId !== employee.id) {
-      if (!driver.assignedVehicleId || !(await canCoordinatorViewVehicle({ companyId: driver.companyId, vehicleId: driver.assignedVehicleId, coordinatorId: employee?.id }))) throw ApiError.forbidden('You can only view drivers attached to your Fleet responsibility');
+      const onTheirTruck = driver.assignedVehicleId && await canCoordinatorViewVehicle({ companyId: driver.companyId, vehicleId: driver.assignedVehicleId, coordinatorId: employee?.id });
+      if (!onTheirTruck && !(employee && await coordinatorMayPickDriver({ driver, coordinatorId: employee.id }))) throw ApiError.forbidden('You can only view drivers attached to your Fleet responsibility');
     }
   }
   if (req.user.role === 'DRIVER') {

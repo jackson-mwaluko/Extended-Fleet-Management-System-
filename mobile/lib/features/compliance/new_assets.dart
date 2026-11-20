@@ -35,6 +35,7 @@ Future<void> openNewAssets(BuildContext context, [String? only]) =>
     Navigator.of(context).push(MaterialPageRoute(builder: (_) => NewAssetsScreen(only: only)));
 
 /// The slim line on the Compliance home: one count per kind; each opens the list.
+/// Shown only while something new is unattended; gone once all have documents.
 class NewAssetsStripe extends ConsumerWidget {
   const NewAssetsStripe({super.key});
 
@@ -44,9 +45,10 @@ class NewAssetsStripe extends ConsumerWidget {
     final data = ref.watch(newAssetsProvider).value;
     if (data == null) return const SizedBox.shrink();
     final total = newAssetKinds.keys.fold<int>(0, (n, k) => n + newAssetsOf(data, k).length);
-    final calm = total == 0;
-    final tone = calm ? Accents.green : Theme.of(context).colorScheme.primary;
+    if (total == 0) return const SizedBox.shrink();
+    final tone = Theme.of(context).colorScheme.primary;
     return Container(
+      margin: const EdgeInsets.only(bottom: 14),
       padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
       decoration: BoxDecoration(
         color: tone.withValues(alpha: .07),
@@ -59,22 +61,23 @@ class NewAssetsStripe extends ConsumerWidget {
           const SizedBox(width: 6),
           Text(tr('New in the system'), style: TextStyle(fontWeight: FontWeight.w900, fontSize: 14, color: tone)),
           const Spacer(),
-          if (!calm) Tag('$total', color: tone),
+          Tag('$total', color: tone),
         ]),
         const SizedBox(height: 8),
         Wrap(spacing: 8, runSpacing: 8, children: [
           for (final MapEntry(key: owner, value: (_, name, icon, color)) in newAssetKinds.entries)
-            _CountChip(
-              count: newAssetsOf(data, owner).length,
-              label: tr(name),
-              icon: icon,
-              color: color,
-              onTap: newAssetsOf(data, owner).isEmpty ? null : () => openNewAssets(context, owner),
-            ),
+            if (newAssetsOf(data, owner).isNotEmpty)
+              _CountChip(
+                count: newAssetsOf(data, owner).length,
+                label: tr(name),
+                icon: icon,
+                color: color,
+                onTap: () => openNewAssets(context, owner),
+              ),
         ]),
         const SizedBox(height: 6),
         Text(
-          calm ? tr('Nothing new is waiting for documents.') : tr('Added recently with no compliance documents yet. Tap one to add them.'),
+          tr('Added recently with no compliance documents yet. Tap one to add them.'),
           style: TextStyle(fontSize: 12, color: Theme.of(context).colorScheme.onSurfaceVariant),
         ),
       ]),

@@ -1,3 +1,4 @@
+import QrAndAppSettings from '../components/settings/QrAndAppSettings.jsx';
 import { useEffect, useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import {
@@ -410,6 +411,12 @@ export default function Settings() {
                     <Button size="small" variant="outlined" onClick={resetAppBrand} disabled={savingAppBrand}>Reset to system defaults</Button>
                   </Stack>
                 </SettingsSection>
+              </Grid>
+            )}
+
+            {isSuperAdmin && (
+              <Grid item xs={12}>
+                <QrAndAppSettings />
               </Grid>
             )}
 

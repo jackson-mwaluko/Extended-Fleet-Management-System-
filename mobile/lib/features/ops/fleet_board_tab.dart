@@ -1,3 +1,4 @@
+import 'duty_dashboards.dart';
 import '../../widgets/trip_route.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -84,6 +85,10 @@ class _FleetBoardTabState extends ConsumerState<FleetBoardTab> {
       if (session.can('fleet.driver.view') &&
           session.role != 'TRANSPORT_COORDINATOR')
         (Iconsax.driving, tr('Drivers'), () => const DriversScreen()),
+      if (canSeeFleetRegister(session))
+        (Iconsax.box, tr('Fleet Register'), () => const FleetRegisterScreen()),
+      if (canSeeDriverPoolBoard(session))
+        (Iconsax.people, tr('Driver Pool'), () => const DriverPoolScreen()),
       if (session.canAny([
         'fleet.cargo.loading.all',
         'fleet.cargo.offloading.all',

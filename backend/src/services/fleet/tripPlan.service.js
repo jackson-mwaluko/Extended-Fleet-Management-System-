@@ -17,6 +17,7 @@ import prisma from '../../config/prisma.js';
 import ApiError from '../../utils/ApiError.js';
 import { buildTripTimeline, TRIP_STAGES } from './tripStages.service.js';
 import { computeTripOverstay } from './overstay.service.js';
+import { listSubRoutes } from './subRoute.service.js';
 
 const num = (v) => (v == null || v === '' ? null : Number(v));
 const sum = (rows, key) => Math.round(rows.reduce((t, r) => t + (Number(r[key]) || 0), 0) * 100) / 100;
@@ -59,11 +60,12 @@ export async function loadTripPlan(trip) {
     prisma.tripExpense.findMany({ where: { tripId: trip.id }, orderBy: { createdAt: 'asc' } }),
     prisma.fine.findMany({ where: { tripId: trip.id }, orderBy: { createdAt: 'asc' } }),
     prisma.fuelTransaction.aggregate({ where: { tripId: trip.id }, _sum: { litres: true, totalAmount: true } }).catch(() => null),
-    trip.vehicleId ? prisma.vehicle.findUnique({ where: { id: trip.vehicleId }, select: { id: true, registrationNumber: true } }) : null,
+    trip.vehicleId ? prisma.vehicle.findUnique({ where: { id: trip.vehicleId }, select: { id: true, registrationNumber: true, kmPerLitre: true } }) : null,
     trip.driverId ? prisma.driverProfile.findUnique({ where: { id: trip.driverId }, select: { id: true, operationalName: true, externalName: true } }) : null,
     trip.trailerId ? prisma.trailer.findUnique({ where: { id: trip.trailerId }, select: { registrationNumber: true } }).catch(() => null) : null,
   ]);
 
+  const subRoutes = await listSubRoutes(trip.id);
   const merged = mergeTargets(routeTargets, tripTargets);
   const timeline = buildTripTimeline(trip, route, merged);
   const plannedOverstay = trip.planOverstayDays ?? route?.overstayDays ?? null;
@@ -109,7 +111,15 @@ export async function loadTripPlan(trip) {
       origin: trip.origin || trip.loadingPoint || null, destination: trip.destination || trip.offloadingPoint || null,
       truck: vehicle?.registrationNumber || null, trailer: trailer?.registrationNumber || null, driver: driver ? driver.operationalName || driver.externalName || null : null,
       currency: trip.currency || route?.currency || 'TZS',
+      expectedRevenue: num(trip.expectedRevenue),
+      expectedArrival: trip.expectedArrival || null,
+      kmPerLitre: num(vehicle?.kmPerLitre),
+      // As sold, before any sub route.
+      originalDestination: subRoutes[0]?.fromPoint ?? null,
+      originalDistanceKm: subRoutes[0]?.previousDistanceKm ?? null,
+      originalRevenue: subRoutes[0]?.previousRevenue ?? null,
     },
+    subRoutes,
     route: route ? { id: route.id, name: route.name, distanceKm: num(route.distanceKm), overstayDays: route.overstayDays, warningDays: route.warningDays, isCrossBorder: !!route.isCrossBorder } : null,
     plan: {
       saved: Boolean(trip.planUpdatedAt),
@@ -227,6 +237,7 @@ const money = (v, cur) => `${cur} ${Number(v || 0).toLocaleString('en-GB', { max
 /** The full trip report: plan against actual, as sections for the branded PDF / Word / Excel. */
 export function tripReportData(data) {
   const { trip, route, plan, actual, totals } = data;
+  const subRoutes = data.subRoutes || [];
   const cur = trip.currency;
   return {
     title: `Trip Report — ${trip.shipmentNumber || trip.number}`,
@@ -242,8 +253,24 @@ export function tripReportData(data) {
       'Charges planned / spent': `${money(totals.plannedCharges, cur)} / ${money(totals.spent, cur)}`,
       Fines: money(totals.fines, cur),
       'Planned nights on the road': totals.plannedNights,
+      ...(subRoutes.length ? {
+        'Original offloading point': trip.originalDestination || '—',
+        'Sub routes': subRoutes.length,
+        'Distance as sold → now (km)': `${trip.originalDistanceKm ?? '—'} → ${plan.distanceKm ?? '—'}`,
+        'Revenue as sold → now': `${money(trip.originalRevenue, cur)} → ${money(trip.expectedRevenue, cur)}`,
+      } : {}),
     },
     sections: [
+      ...(subRoutes.length ? [{
+        title: 'Sub routes (offloading point changed after departure)',
+        columns: [{ header: '#', key: 'sequence', width: 5 }, { header: 'When', key: 'when', width: 13 }, { header: 'From → to', key: 'change', width: 30 }, { header: 'Truck was at', key: 'at', width: 18 }, { header: 'Km before → after', key: 'km', width: 16 }, { header: 'Extra km', key: 'extra', width: 10 }, { header: 'Charge', key: 'charge', width: 22 }, { header: 'Extra fuel (L)', key: 'fuel', width: 12 }, { header: 'Extra days', key: 'days', width: 10 }, { header: 'Client ref / asked by', key: 'ref', width: 22 }],
+        rows: subRoutes.map((s) => ({
+          sequence: s.sequence, when: day(s.changedAt), change: `${s.fromPoint || '—'} → ${s.toPoint}`, at: s.truckLocation || '—',
+          km: `${s.previousDistanceKm ?? '—'} → ${s.newDistanceKm ?? '—'}`, extra: s.extraKm ?? '—',
+          charge: s.chargeMode === 'NONE' ? `No charge${s.reason ? ` (${s.reason})` : ''}` : s.chargeMode === 'RERATE' ? `Re-rated to ${money(s.newRevenue, s.currency)}` : `${money(s.chargeAmount, s.currency)}${s.chargeMode === 'EXTRA_KM' && s.ratePerKm != null ? ` (${s.ratePerKm}/km)` : ''}`,
+          fuel: s.extraFuelLitres ?? '—', days: s.extraDays ?? '—', ref: [s.clientReference, s.requestedBy].filter(Boolean).join(' · ') || '—',
+        })),
+      }] : []),
       {
         title: 'Days per stage: plan against actual',
         columns: [{ header: 'Stage', key: 'label', width: 22 }, { header: 'What it covers', key: 'description', width: 34 }, { header: 'Planned days', key: 'planned', width: 12 }, { header: 'Actual days', key: 'actual', width: 12 }, { header: 'Started', key: 'started', width: 14 }, { header: 'Finished', key: 'ended', width: 14 }, { header: 'Status', key: 'status', width: 14 }],

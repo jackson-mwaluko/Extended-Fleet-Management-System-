@@ -47,6 +47,7 @@ import { blobErrorMessage, downloadBlob } from '../../utils/downloadBlob.js';
 import { pretty } from './_shared.js';
 import { Deck, Eyebrow, Glass, Hero, SlimHeader, StatusPill, useDeck } from '../../components/dashboard/commandUi.jsx';
 import { PageTitle } from '../../components/dashboard/FigureTile.jsx';
+import DispatchReadiness from '../../components/compliance/DispatchReadiness.jsx';
 import PolicyOutlinedIcon from '@mui/icons-material/PolicyOutlined';
 import NotificationsActiveOutlinedIcon from '@mui/icons-material/NotificationsActiveOutlined';
 import EventAvailableOutlinedIcon from '@mui/icons-material/EventAvailableOutlined';
@@ -1571,55 +1572,13 @@ export default function Compliance({ view = 'dashboard' }) {
     )}
 
     {activeView==='dispatch'&&(
-      <Deck label="Dispatch readiness">
-        <Hero
-          kicker="Compliance"
-          title="Dispatch readiness"
-          lede="Check a route and truck with the same rules used at trip assignment and departure."
-          status={simBusy
-            ? <StatusPill label="Checking" tone="info" pulse />
-            : simResult
-              ? <StatusPill label={simResult.eligible ? 'Ready for dispatch' : 'Would be blocked'} tone={simResult.eligible ? 'success' : 'error'} pulse={!simResult.eligible} />
-              : <StatusPill label="Ready to check" tone="info" />}
-          refreshing={loading}
-          onRefresh={load}
-          refreshLabel="Refresh dispatch simulator"
-        />
-        <Grid container spacing={2}>
-          <Grid item xs={12} lg={5}>
-            <Glass sx={{ p: { xs: 2, md: 2.4 }, height: '100%' }}>
-              <Typography sx={{ fontWeight: 700, letterSpacing: '-0.02em' }}>Journey check</Typography>
-              <Typography sx={{ mt: 0.4, mb: 2, fontSize: 13.5, color: 'text.secondary' }}>Pick the route and truck. Trailer and driver follow the truck when they are already hooked.</Typography>
-              <Stack spacing={1.4}>
-                <SearchableRouteSelect routes={routes} value={sim.routeId} onChange={(id)=>setSim({...sim,routeId:id})} pretty={pretty} />
-                <SearchableTruckSelect vehicles={trucks} value={sim.vehicleId} onChange={selectSimVehicle} label="Truck" getSecondaryText={(v)=>{const hooked=trailerByVehicleId.get(v.id);const driver=driverByVehicleId.get(v.id);return [pretty(v.overallStatus),driver?.name,hooked?`Trailer ${hooked.registrationNumber}`:''].filter(Boolean).join(' · ');}} searchFields={[(v)=>v.overallStatus,(v)=>trailerByVehicleId.get(v.id)?.registrationNumber,(v)=>driverByVehicleId.get(v.id)?.name]} />
-                {simHookedTrailer&&<TextField fullWidth size="small" label="Trailer" value={simHookedTrailer.registrationNumber} InputProps={{readOnly:true,startAdornment:<InputAdornment position="start"><RvHookupIcon fontSize="small" color="action"/></InputAdornment>}} helperText="Hooked to selected truck"/>}
-                {simAssignedDriver&&<TextField fullWidth size="small" label="Driver" value={simAssignedDriver.name} InputProps={{readOnly:true,startAdornment:<InputAdornment position="start"><PersonIcon fontSize="small" color="action"/></InputAdornment>}} helperText="Assigned to selected truck"/>}
-                <TextField type="datetime-local" label="Expected arrival" InputLabelProps={{shrink:true}} value={sim.expectedArrival} onChange={e=>setSim({...sim,expectedArrival:e.target.value})}/>
-                <Button variant="contained" disableElevation startIcon={<FactCheckIcon/>} onClick={runSimulator} disabled={simBusy} sx={{ borderRadius: 999, textTransform: 'none', fontWeight: 700, py: 1.1 }}>{simBusy?'Checking…':'Run readiness check'}</Button>
-              </Stack>
-            </Glass>
-          </Grid>
-          <Grid item xs={12} lg={7}>
-            <Glass sx={{ p: { xs: 2, md: 2.4 }, height: '100%' }}>
-              <Typography sx={{ fontWeight: 700, letterSpacing: '-0.02em' }}>Result</Typography>
-              {!simResult ? (
-                <Typography sx={{ mt: 2, color: 'text.secondary', fontWeight: 600 }}>Choose a route and truck to run the compliance gate.</Typography>
-              ) : (
-                <Stack spacing={1.25} sx={{ mt: 1.5 }}>
-                  <Typography sx={{ fontSize: 13.5, color: 'text.secondary' }}>{simResult.operationLabel} · Minimum validity {simResult.minimumValidityDays} days</Typography>
-                  {simResult.blockers?.map((b,i)=><Box key={i} sx={{ p: 1.4, borderRadius: '14px', bgcolor: (t) => alpha(t.palette.error.main, 0.08) }}><Typography sx={{ fontWeight: 700, color: 'error.main' }}>{b.message}</Typography><Typography sx={{ fontSize: 12, color: 'text.secondary' }}>Owner: {pretty(b.ownerType)} · {pretty(b.typeCode||b.kind)}</Typography></Box>)}
-                  <Stack spacing={1}>{(simResult.checked||[]).map((c,i)=>{const ok=c.status==='OK';return <Box key={i} sx={{ px: 1.2, py: 1, borderRadius: '14px', display: 'flex', alignItems: 'center', gap: 1, bgcolor: (t) => alpha(t.palette[ok?'success':'error'].main, 0.08) }}>
-                    <Box sx={{ width: 28, height: 28, borderRadius: '50%', display: 'grid', placeItems: 'center', flexShrink: 0, bgcolor: (t) => alpha(t.palette[ok?'success':'error'].main, 0.16), color: ok ? 'success.main' : 'error.main' }}>{ok?<CheckCircleIcon sx={{fontSize:16}}/>:<CancelIcon sx={{fontSize:16}}/>}</Box>
-                    <Box sx={{ flex: 1, minWidth: 0 }}><Typography sx={{ fontSize: 14, fontWeight: 700 }} noWrap>{pretty(c.typeCode||c.kind)}</Typography><Typography sx={{ fontSize: 12, color: 'text.secondary' }} noWrap>{pretty(c.ownerType)} · {fmtDate(c.expiryDate)} · {pretty(c.verificationStatus||'—')}</Typography></Box>
-                    <Chip size="small" color={ok?'success':'error'} label={c.status} sx={{ height: 22, fontWeight: 700 }} />
-                  </Box>;})}</Stack>
-                </Stack>
-              )}
-            </Glass>
-          </Grid>
-        </Grid>
-      </Deck>
+      <DispatchReadiness
+        routes={routes} trucks={trucks} sim={sim} setSim={setSim} onSelectTruck={selectSimVehicle}
+        trailer={simHookedTrailer} driver={simAssignedDriver} result={simResult} busy={simBusy} onRun={runSimulator}
+        onRefresh={load} refreshing={loading} RouteSelect={SearchableRouteSelect} pretty={pretty} fmtDate={fmtDate}
+        truckSecondary={(v)=>{const hooked=trailerByVehicleId.get(v.id);const driver=driverByVehicleId.get(v.id);return [pretty(v.overallStatus),driver?.name,hooked?`Trailer ${hooked.registrationNumber}`:''].filter(Boolean).join(' · ');}}
+        truckSearch={[(v)=>v.overallStatus,(v)=>trailerByVehicleId.get(v.id)?.registrationNumber,(v)=>driverByVehicleId.get(v.id)?.name]}
+      />
     )}
 
     {activeView==='import'&&(

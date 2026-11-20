@@ -28,6 +28,7 @@ import LockIcon from '@mui/icons-material/LockOutlined';
 import BusinessIcon from '@mui/icons-material/BusinessOutlined';
 import { api } from '../api/client.js';
 import ImportExportBar from '../components/common/ImportExportBar.jsx';
+import ReservePoolAdmin from '../components/users/ReservePoolAdmin.jsx';
 import { Deck, Hero, StatusPill } from '../components/dashboard/commandUi.jsx';
 import { useAuth } from '../context/AuthContext.jsx';
 import { useToast } from '../context/ToastContext.jsx';
@@ -183,6 +184,7 @@ export default function Users() {
   const [rows, setRows] = useState([]);
   const [total, setTotal] = useState(0);
   const [tabCounts, setTabCounts] = useState({ staff: 0, drivers: 0, reserve: 0 });
+  const [poolCount, setPoolCount] = useState(null); // admins: every reserve driver, with or without a login
   const [loading, setLoading] = useState(true);
   const [params, setParams] = useSearchParams();
   const [searchInput, setSearchInput] = useState(params.get('q') || '');
@@ -241,6 +243,11 @@ export default function Users() {
     }
   }, [search, tab, roleFilter, page, pageSize]);
   useEffect(() => { load(); }, [load]);
+  // The Reserve tab count for admins includes pool drivers without a login.
+  useEffect(() => {
+    if (!canManage) return;
+    api.get('/users/reserve-pool', { _silent: true }).then(({ data }) => setPoolCount(data.data?.length || 0)).catch(() => {});
+  }, [canManage]);
 
   const visibleRows = rows;
 
@@ -581,7 +588,7 @@ export default function Users() {
                   <Stack direction="row" spacing={1} alignItems="center">
                     <Icon sx={{ fontSize: 18 }} />
                     <span>{t.label}</span>
-                    <Chip size="small" label={tabCounts[t.value]} sx={{ height: 20, minWidth: 28 }} />
+                    <Chip size="small" label={t.value === 'reserve' && poolCount != null ? poolCount : tabCounts[t.value]} sx={{ height: 20, minWidth: 28 }} />
                   </Stack>
                 )}
               />
@@ -604,13 +611,16 @@ export default function Users() {
         </Stack>
       </Card>
 
-      {tab === 'reserve' && (
+      {tab === 'reserve' && !canManage && (
         <Alert severity="info" sx={{ mb: 2, borderRadius: 2 }}>
           Reserve drivers stay on standby — import or add them with <b>name and phone only</b>. Assign a truck later when they are deployed.
         </Alert>
       )}
 
-      {view === 'cards' ? (
+      {/* Admins see every reserve driver, with or without a login. */}
+      {tab === 'reserve' && canManage ? (
+        <ReservePoolAdmin search={search} view={view} onCount={setPoolCount} />
+      ) : view === 'cards' ? (
         <>
           <UserCardGrid
             rows={visibleRows}

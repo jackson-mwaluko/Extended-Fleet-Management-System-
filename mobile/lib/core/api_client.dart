@@ -1,3 +1,4 @@
+import 'dart:io';
 import 'dart:async';
 import 'dart:convert';
 
@@ -290,9 +291,11 @@ class ApiClient {
 
   /// Uploads a photo to a Fleet upload endpoint and returns `{key, url}`.
   Future<Map<String, dynamic>> upload(XFile file, {String path = '/fleet/uploads', String field = 'file'}) async {
-    final form = FormData.fromMap({
-      field: await MultipartFile.fromFile(file.path, filename: file.name),
-    });
+    // A file picked from Files may have no plain path (Android content URI): send its bytes then.
+    final part = file.path.isNotEmpty && File(file.path).existsSync()
+        ? await MultipartFile.fromFile(file.path, filename: file.name)
+        : MultipartFile.fromBytes(await file.readAsBytes(), filename: file.name);
+    final form = FormData.fromMap({field: part});
     final data = await post(path, form);
     return Map<String, dynamic>.from(data as Map);
   }

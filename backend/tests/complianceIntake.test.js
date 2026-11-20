@@ -5,7 +5,8 @@ const db = vi.hoisted(() => ({
   trailer: { findMany: vi.fn() },
   driverProfile: { findMany: vi.fn() },
   employee: { findMany: vi.fn() },
-  user: { findMany: vi.fn() },
+  user: { findMany: vi.fn(), findUnique: vi.fn(async () => ({ firstName: 'Jared', lastName: 'Mukuyu' })) },
+  fleetBundleAssignment: { findMany: vi.fn() },
   complianceDocument: { findMany: vi.fn() },
 }));
 const notify = vi.hoisted(() => vi.fn(async () => ({})));
@@ -18,7 +19,9 @@ const intake = await import('../src/services/fleet/complianceIntake.service.js')
 beforeEach(() => {
   vi.clearAllMocks();
   for (const m of ['vehicle', 'trailer', 'driverProfile']) db[m].findMany.mockResolvedValue([]);
-  db.user.findMany.mockResolvedValue([{ id: 'cm' }, { id: 'co' }]);
+  // Compliance staff by role; Transport / Operations Managers by role; the duty holders by bundle.
+  db.user.findMany.mockImplementation(async ({ where }) => (where?.role?.in?.includes('COMPLIANCE_MANAGER') ? [{ id: 'cm' }, { id: 'co' }] : where?.role ? [{ id: 'tm' }] : []));
+  db.fleetBundleAssignment.findMany.mockResolvedValue([{ userId: 'ao' }]);
   db.employee.findMany.mockResolvedValue([]);
   db.complianceDocument.findMany.mockResolvedValue([]);
 });
@@ -26,24 +29,28 @@ beforeEach(() => {
 describe('telling Compliance about new trucks, trailers and drivers', () => {
   it('sends one notice per person for a single new truck, linking to its compliance page', async () => {
     await intake.announceNewAssets('VEHICLE', 'c1', [{ id: 'v1', label: 'T123ABC' }]);
-    expect(db.user.findMany.mock.calls[0][0].where.role).toEqual({ in: ['COMPLIANCE_MANAGER', 'COMPLIANCE_OFFICER'] });
-    expect(notify).toHaveBeenCalledTimes(2);
+    expect(db.user.findMany.mock.calls.some(([q]) => JSON.stringify(q.where.role) === JSON.stringify({ in: ['COMPLIANCE_MANAGER', 'COMPLIANCE_OFFICER'] }))).toBe(true);
     expect(notify).toHaveBeenCalledWith(expect.objectContaining({
       userId: 'cm', title: 'New truck added: T123ABC', link: '/compliance/trucks/v1', severity: 'ACTION_REQUIRED',
     }));
+    // The fleet people hear too, with a link to the truck page.
+    expect(notify).toHaveBeenCalledWith(expect.objectContaining({ userId: 'tm', link: '/fleet/vehicles/v1/360' }));
+    expect(notify).toHaveBeenCalledWith(expect.objectContaining({ userId: 'ao', link: '/fleet/vehicles/v1/360' }));
+    expect(notify).toHaveBeenCalledTimes(4);
   });
 
   it('gathers a bulk import into one notice', async () => {
     const items = Array.from({ length: 7 }, (_, i) => ({ id: `t${i}`, label: `T${i}` }));
     await intake.announceNewAssets('TRAILER', 'c1', items);
-    const call = notify.mock.calls[0][0];
+    const call = notify.mock.calls.map(([c]) => c).find((c) => c.userId === 'cm');
     expect(call.title).toBe('7 new trailers added');
     expect(call.message).toContain('and 2 more');
     expect(call.link).toBe('/compliance/trailers?new=1');
   });
 
-  it('sends nothing when the company has no compliance staff', async () => {
+  it('sends nothing when nobody is there to tell', async () => {
     db.user.findMany.mockResolvedValue([]);
+    db.fleetBundleAssignment.findMany.mockResolvedValue([]);
     expect(await intake.announceNewAssets('DRIVER', 'c1', [{ id: 'd1', label: 'Juma' }])).toBe(0);
     expect(notify).not.toHaveBeenCalled();
   });
@@ -86,5 +93,15 @@ describe('the list of new ones still without documents', () => {
     expect(out.trucks[0].path).toBe('/compliance/trucks/v1');
     expect(out.drivers[0].label).toBe('Juma Ali');
     expect(out.total).toBe(2);
+  });
+});
+
+describe('asking Compliance to check an uploaded document', () => {
+  it('tells Compliance, not the person who uploaded it', async () => {
+    db.user.findMany.mockResolvedValue([{ id: 'cm' }, { id: 'u1' }]);
+    await intake.askComplianceToCheck({ companyId: 'c1', ownerType: 'TRAILER', ownerId: 't1', label: 'T538ETQ', document: 'registration card', uploaderId: 'u1' });
+    expect(notify).toHaveBeenCalledTimes(1);
+    expect(notify).toHaveBeenCalledWith(expect.objectContaining({ userId: 'cm', title: 'New registration card to check: T538ETQ', link: '/compliance/trailers/t1', severity: 'ACTION_REQUIRED' }));
+    expect(notify.mock.calls[0][0].message).toContain('by Jared Mukuyu');
   });
 });

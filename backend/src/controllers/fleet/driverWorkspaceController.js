@@ -4,7 +4,7 @@ import asyncHandler from '../../utils/asyncHandler.js';
 import ApiError from '../../utils/ApiError.js';
 import { hashPassword } from '../../utils/password.js';
 import { logActivity } from '../../utils/activity.js';
-import { canAccessFleetCompany, fleetScopeWhere } from '../../utils/fleetAccess.js';
+import { canAccessFleetCompany, fleetScopeWhere, hasFleetPermission } from '../../utils/fleetAccess.js';
 import { canCoordinatorOperateVehicle } from '../../services/fleet/responsibility.service.js';
 import { generateFleetTemporaryPassword, syncDriverUsernameFromVehicle } from '../../services/fleet/driverIdentity.service.js';
 import { notify } from '../../services/notification.service.js';
@@ -156,7 +156,11 @@ export const myDriverWorkspace = asyncHandler(async (req, res) => {
   });
 });
 export const listCoordinators = asyncHandler(async (req, res) => {
-  if (req.user.role === 'TRANSPORT_COORDINATOR') {
+  // A TC sees only themselves, unless they may hand trucks to other TCs (assign coordinators, or the Driver Pool duty).
+  const seesAll = req.user.role !== 'TRANSPORT_COORDINATOR'
+    || await hasFleetPermission(req.user, 'fleet.coordinator.assign', req.actingCompanyId || null)
+    || await hasFleetPermission(req.user, 'fleet.driver.pool.manage', req.actingCompanyId || null);
+  if (!seesAll) {
     const own = await ownEmployee(req.user.id);
     if (!own) return res.json({ success: true, data: [] });
     const row = await prisma.employee.findUnique({ where: { id: own.id }, select: { id: true, employeeNo: true, firstName: true, lastName: true, companyId: true, personalPhone: true, user: { select: { id: true, username: true, email: true, role: true } } } });

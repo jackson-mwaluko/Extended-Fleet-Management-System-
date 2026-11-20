@@ -1,3 +1,4 @@
+import Inventory2RegisterIcon from '@mui/icons-material/Inventory2Outlined';
 import DashboardIcon from '@mui/icons-material/SpaceDashboardOutlined';
 import ChecklistIcon from '@mui/icons-material/ChecklistRounded';
 import ConfirmationNumberIcon from '@mui/icons-material/ConfirmationNumberOutlined';
@@ -211,8 +212,11 @@ export const NAV = [
         { label: 'Fines', path: '/fleet/fines', icon: GavelIcon, fleetAnyPerm: ['fleet.fine.view', 'fleet.fine.create', 'fleet.fine.manage', 'fleet.fine.review', 'fleet.fine.approve'], roles: ['TRANSPORT_COORDINATOR'] },
         { label: 'Overstay', path: '/fleet/my-overstay', icon: HourglassTopIcon, fleetPerm: 'fleet.myfleet.view', roles: ['TRANSPORT_COORDINATOR'] },
         { label: 'My Handovers', path: '/fleet/my-handovers', icon: SwapHorizIcon, fleetPerm: 'fleet.handover.view', roles: ['TRANSPORT_COORDINATOR'] },
-        { label: 'Fleet Reports', path: '/fleet/reports', icon: SummarizeIcon, fleetPerm: 'fleet.report.view', roles: ['TRANSPORT_COORDINATOR'] },
+        { label: 'Fleet Reports', path: '/fleet/reports', icon: SummarizeIcon, fleetAnyPerm: ['fleet.report.view', 'fleet.register.view', 'fleet.driver.pool.manage'], roles: ['TRANSPORT_COORDINATOR'] },
       ]},
+      // Special duties: their own sidebar entries, shown only to the person holding the duty (a TC can hold them too).
+      { label: 'Fleet Register', path: '/fleet/register', icon: Inventory2RegisterIcon, fleetPerm: 'fleet.register.view', hideForRoles: ['DRIVER'] },
+      { label: 'Driver Pool', path: '/fleet/driver-pool', icon: GroupsIcon, fleetPerm: 'fleet.driver.pool.manage', hideForRoles: ['DRIVER'] },
     ]},
     // Trips and cargo, start to finish, in two entries: the daily work, and what is defined once.
     { section: 'Trips & Cargo', items: [
@@ -234,6 +238,8 @@ export const NAV = [
     ]},
     { section: 'Drivers & Assignments', items: [
       { label: 'Drivers and Coordinators', roleLabels: { TRANSPORT_COORDINATOR: 'Drivers' }, path: '/fleet/drivers', icon: BadgeIcon, fleetPerm: 'fleet.driver.view', inside: [
+        // Reserve-driver requests: TCs follow theirs; managers and Driver Pool officers approve.
+        { label: 'Driver requests', path: '/fleet/driver-requests', icon: GroupsIcon, fleetPerm: 'fleet.driver.view' },
         { label: 'TC Capacity and Handovers', path: '/fleet/handovers', icon: SwapHorizIcon, fleetPerm: 'fleet.handover.view', hideForRoles: ['TRANSPORT_COORDINATOR'] },
         // Coordinators who share their trucks; set up by Transport / Operations Managers.
         { label: 'TC Teams', path: '/fleet/coordinator-teams', icon: GroupsIcon, roles: ['SUPER_ADMIN', 'TRANSPORT_MANAGER', 'OPERATIONS_MANAGER'] },
@@ -272,7 +278,7 @@ export const NAV = [
     ]},
     { section: 'Intelligence & Reports', items: [
       { label: 'Fleet Intelligence', path: '/fleet/analytics', icon: QueryStatsIcon, fleetPerm: 'fleet.analytics.view', inside: [
-        { label: 'Fleet Reports', path: '/fleet/reports', icon: SummarizeIcon, fleetPerm: 'fleet.report.view', hideForRoles: ['TRANSPORT_COORDINATOR'] },
+        { label: 'Fleet Reports', path: '/fleet/reports', icon: SummarizeIcon, fleetAnyPerm: ['fleet.report.view', 'fleet.register.view', 'fleet.driver.pool.manage'], hideForRoles: ['TRANSPORT_COORDINATOR'] },
       ]},
     ]},
   ]},

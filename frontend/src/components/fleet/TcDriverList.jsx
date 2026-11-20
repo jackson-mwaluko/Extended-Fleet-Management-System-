@@ -37,7 +37,7 @@ export default function TcDriverList({ L, threads = [], activeThreadId, onOpen }
   const [credentials, setCredentials] = useState(null);
 
   const load = useCallback(async () => {
-    try { const { data } = await api.get('/fleet/drivers', { _silent: true }); setDrivers(data.data || []); }
+    try { const { data } = await api.get('/fleet/drivers', { _silent: true }); setDrivers((data.data || []).filter((d) => !d.inReservePool)); } // reserve pool drivers are for picking on the Drivers page, not chatting
     catch { setDrivers([]); }
   }, []);
   useEffect(() => { load(); }, [load]);

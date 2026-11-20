@@ -1,4 +1,5 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { MemoryRouter } from 'react-router-dom';
 import { ThemeProvider } from '@mui/material';
 import { describe, expect, it, vi } from 'vitest';
 import { buildTheme } from '../../theme/theme.js';
@@ -22,7 +23,7 @@ describe('the trailers page', () => {
   });
 
   it('shows the figures, narrows the list from one and by status', async () => {
-    render(<ThemeProvider theme={buildTheme('light')}><Trailers /></ThemeProvider>);
+    render(<ThemeProvider theme={buildTheme('light')}><MemoryRouter><Trailers /></MemoryRouter></ThemeProvider>);
     expect(await screen.findByText('T109ETQ')).toBeInTheDocument();
     expect(screen.getByText('1 in maintenance')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: /No chassis number/ }));

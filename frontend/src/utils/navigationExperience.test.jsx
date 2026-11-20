@@ -22,6 +22,23 @@ describe('cargo duty', () => {
   });
 });
 
+describe('special duty dashboards', () => {
+  const top = (nav) => nav.flatMap((entry) => (entry.group ? entry.children.flatMap((section) => section.items) : entry.items)).map((item) => item.path);
+  it('a coordinator holding both duties gets Fleet Register and Driver Pool as their own sidebar entries', () => {
+    user.role = 'TRANSPORT_COORDINATOR';
+    user.fleetPermissions = ['fleet.myfleet.view', 'fleet.register.view', 'fleet.driver.pool.manage'];
+    const { result } = renderHook(() => useNavigationExperience());
+    expect(top(result.current.filteredNav)).toEqual(expect.arrayContaining(['/fleet/register', '/fleet/driver-pool']));
+  });
+  it('nobody else sees them', () => {
+    user.role = 'TRANSPORT_COORDINATOR';
+    user.fleetPermissions = ['fleet.myfleet.view', 'fleet.report.view'];
+    const { result } = renderHook(() => useNavigationExperience());
+    expect(paths(result.current.filteredNav)).not.toContain('/fleet/register');
+    expect(paths(result.current.filteredNav)).not.toContain('/fleet/driver-pool');
+  });
+});
+
 describe('explicit executive navigation', () => {
   it.each(['GCEO', 'GCFO', 'GENERAL_MANAGER'])('%s cannot see ungranted operational or administrative links', (role) => {
     user.role = role;

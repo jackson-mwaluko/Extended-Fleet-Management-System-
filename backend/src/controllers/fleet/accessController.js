@@ -5,6 +5,7 @@ import { logActivity } from '../../utils/activity.js';
 import { FLEET_PERMISSIONS, ROLE_MATRIX_PERMISSIONS, FLEET_PERMISSION_KEYS, FLEET_ROLE_BUNDLES, isFleetPermission, hasFleetRoleBundle } from '../../config/fleetPermissions.js';
 import { invalidateUserPermissions } from '../../services/access/permissions.service.js';
 import { fleetPermissionsForUser } from '../../utils/fleetAccess.js';
+import { heldBundleConflict, liveAssignments, revokeAssignment } from '../../services/fleet/bundleAssignment.service.js';
 import {
   getGlobalTcCapacities, setGlobalTcCapacities, getCompanyTcCapacity,
   getComplianceReviewEnabled, setComplianceReviewEnabled,
@@ -64,29 +65,44 @@ export const listGrants = asyncHandler(async (req, res) => {
 // — can find this person again and re-sync them, even though a bundle like
 // WORKSHOP_MANAGER or a custom one is not their actual User.role.
 export const createGrant = asyncHandler(async (req, res) => {
-  const { userId, companyId = null, permission, bundle, reason } = req.body;
+  const { userId, permission, bundle, reason } = req.body;
+  // No company chosen means every company (group-wide): stored as null.
+  const companyId = req.body.companyId || null;
   if (!userId) throw ApiError.badRequest('userId is required');
   let keys = [];
   if (bundle) { if (!hasFleetRoleBundle(bundle)) throw ApiError.badRequest('Unknown bundle'); keys = await effectiveRoleBundle(bundle); }
   else if (permission) { if (!isFleetPermission(permission)) throw ApiError.badRequest('Unknown permission'); keys = [permission]; }
   else throw ApiError.badRequest('Provide a permission or a bundle');
 
+  // One role, once: a person never gets the same role twice.
+  if (bundle) {
+    const held = await liveAssignments({ userId, bundle });
+    const ids = [...new Set([companyId, ...held.map((a) => a.companyId)].filter(Boolean))];
+    const companies = ids.length ? await prisma.company.findMany({ where: { id: { in: ids } }, select: { id: true, name: true } }).catch(() => []) : [];
+    const names = new Map(companies.map((c) => [c.id, c.name]));
+    const why = heldBundleConflict(held, companyId, (id) => names.get(id) || 'that company');
+    if (why) {
+      const who = await prisma.user.findUnique({ where: { id: userId }, select: { firstName: true, lastName: true } }).catch(() => null);
+      const name = [who?.firstName, who?.lastName].filter(Boolean).join(' ') || 'This person';
+      throw ApiError.conflict(`${name} ${why}.`);
+    }
+  }
+
   const created = [];
   for (const key of keys) {
     // eslint-disable-next-line no-await-in-loop
-    const g = await prisma.fleetAccessGrant.upsert({
-      where: { userId_permission_companyId: { userId, permission: key, companyId } },
-      update: { isActive: true, reason: reason || null, grantedById: req.user.id, effectiveTo: null },
-      create: { userId, companyId, permission: key, grantedById: req.user.id, reason: reason || null },
-    });
+    // Find then update or create: an upsert on the (user, permission, company)
+    // key cannot match a group-wide grant, whose company is null.
+    const existing = await prisma.fleetAccessGrant.findFirst({ where: { userId, permission: key, companyId } });
+    const g = existing
+      ? await prisma.fleetAccessGrant.update({ where: { id: existing.id }, data: { isActive: true, reason: reason || null, grantedById: req.user.id, effectiveTo: null } })
+      : await prisma.fleetAccessGrant.create({ data: { userId, companyId, permission: key, grantedById: req.user.id, reason: reason || null } });
     created.push(g);
   }
   if (bundle) {
-    await prisma.fleetBundleAssignment.upsert({
-      where: { userId_bundle_companyId: { userId, bundle, companyId } },
-      update: { assignedById: req.user.id },
-      create: { userId, companyId, bundle, assignedById: req.user.id },
-    });
+    const assigned = await prisma.fleetBundleAssignment.findFirst({ where: { userId, bundle, companyId } });
+    if (assigned) await prisma.fleetBundleAssignment.update({ where: { id: assigned.id }, data: { assignedById: req.user.id } });
+    else await prisma.fleetBundleAssignment.create({ data: { userId, companyId, bundle, assignedById: req.user.id } });
   }
   await logActivity({ userId: req.user.id, action: 'CREATE', entity: 'FleetAccessGrant', entityId: userId, metadata: { count: created.length, bundle: bundle || null }, ipAddress: req.ip });
   res.status(201).json({ success: true, data: created });
@@ -96,7 +112,8 @@ export const revokeGrant = asyncHandler(async (req, res) => {
   const g = await prisma.fleetAccessGrant.findUnique({ where: { id: req.params.id } });
   if (!g) throw ApiError.notFound('Grant not found');
   await prisma.fleetAccessGrant.update({ where: { id: g.id }, data: { isActive: false, effectiveTo: new Date() } });
-  await logActivity({ userId: req.user.id, action: 'DELETE', entity: 'FleetAccessGrant', entityId: g.id, ipAddress: req.ip });
+  invalidateUserPermissions();
+  await logActivity({ userId: req.user.id, action: 'DELETE', entity: 'FleetAccessGrant', entityId: g.id, metadata: { permission: g.permission, reason: req.body?.reason || null }, ipAddress: req.ip });
   res.json({ success: true, data: { id: g.id, revoked: true } });
 });
 
@@ -225,6 +242,10 @@ export const updateConfiguration = asyncHandler(async (req, res) => {
   }
   const data = {};
   for (const k of ['allowExternalDrivers', 'driverPaymentMode', 'fuelReservePercent', 'complianceAlertDays', 'requireSafetyBeforeDeparture']) if (k in b) data[k] = b[k];
+  if ('reservePickMode' in b) {
+    if (!['PICK', 'REQUEST'].includes(b.reservePickMode)) throw ApiError.badRequest('Reserve pool mode must be PICK or REQUEST');
+    data.reservePickMode = b.reservePickMode;
+  }
   const parseOptionalLimit = (value, label) => {
     if (value == null || value === '' || Number(value) === 0) return null;
     const max = Number(value);
@@ -235,7 +256,7 @@ export const updateConfiguration = asyncHandler(async (req, res) => {
   if ('maxHandoverTrucksPerCoordinator' in b) data.maxHandoverTrucksPerCoordinator = parseOptionalLimit(b.maxHandoverTrucksPerCoordinator, 'Company TC handover capacity');
   const setting = await prisma.fleetSetting.upsert({ where: { companyId }, update: data, create: { companyId, ...data } });
   const capacity = await getCompanyTcCapacity(companyId);
-  await logActivity({ userId: req.user.id, action: 'UPDATE', entity: 'FleetSetting', entityId: setting.id, metadata: { maxTrucksPerCoordinator: data.maxTrucksPerCoordinator, maxHandoverTrucksPerCoordinator: data.maxHandoverTrucksPerCoordinator }, ipAddress: req.ip });
+  await logActivity({ userId: req.user.id, action: 'UPDATE', entity: 'FleetSetting', entityId: setting.id, metadata: { maxTrucksPerCoordinator: data.maxTrucksPerCoordinator, maxHandoverTrucksPerCoordinator: data.maxHandoverTrucksPerCoordinator, reservePickMode: data.reservePickMode }, ipAddress: req.ip });
   res.json({ success: true, data: { ...setting, tcCapacity: capacity } });
 });
 
@@ -316,4 +337,55 @@ export const updateGlobalConfiguration = asyncHandler(async (req, res) => {
 // GET /fleet/features — switches that change what people see (any signed-in user; read only).
 export const getFleetFeatures = asyncHandler(async (_req, res) => {
   res.json({ success: true, data: { complianceReviewEnabled: await getComplianceReviewEnabled() } });
+});
+
+const personName = (u) => (u ? [u.firstName, u.lastName].filter(Boolean).join(' ') || u.email : null);
+
+// GET /fleet/bundle-assignments?userId= : the roles people hold, one row per role and scope.
+export const listBundleAssignments = asyncHandler(async (req, res) => {
+  const rows = await liveAssignments(req.query.userId ? { userId: req.query.userId } : {});
+  const userIds = [...new Set(rows.flatMap((r) => [r.userId, r.assignedById]).filter(Boolean))];
+  const companyIds = [...new Set(rows.map((r) => r.companyId).filter(Boolean))];
+  const [users, companies] = await Promise.all([
+    userIds.length ? prisma.user.findMany({ where: { id: { in: userIds } }, select: { id: true, firstName: true, lastName: true, email: true, role: true } }) : [],
+    companyIds.length ? prisma.company.findMany({ where: { id: { in: companyIds } }, select: { id: true, name: true } }) : [],
+  ]);
+  const userBy = new Map(users.map((u) => [u.id, u]));
+  const companyBy = new Map(companies.map((c) => [c.id, c.name]));
+  res.json({
+    success: true,
+    data: rows.map((r) => ({
+      id: r.id, userId: r.userId, bundle: r.bundle, companyId: r.companyId,
+      companyName: r.companyId ? companyBy.get(r.companyId) || null : null,
+      user: userBy.get(r.userId) || null,
+      assignedBy: personName(userBy.get(r.assignedById)),
+      assignedAt: r.updatedAt || r.createdAt,
+      permissionCount: r.permissionCount, activeCount: r.activeCount,
+    })),
+  });
+});
+
+// DELETE /fleet/bundle-assignments/:id { reason } : revoke a whole role at once.
+export const revokeBundleAssignment = asyncHandler(async (req, res) => {
+  const reason = String(req.body?.reason || '').trim();
+  if (reason.length < 3) throw ApiError.badRequest('Say why this role is being revoked');
+  const a = await prisma.fleetBundleAssignment.findUnique({ where: { id: req.params.id } });
+  if (!a) throw ApiError.notFound('This role is no longer assigned');
+  const result = await revokeAssignment(a);
+  invalidateUserPermissions();
+  await logActivity({ userId: req.user.id, action: 'REVOKE_ROLE', entity: 'FleetBundleAssignment', entityId: a.userId, metadata: { bundle: a.bundle, companyId: a.companyId, reason, ...result }, ipAddress: req.ip });
+  res.json({ success: true, data: { id: a.id, bundle: a.bundle, ...result } });
+});
+
+// POST /fleet/grants/revoke-all { userId, reason } : take every extra fleet access off one person.
+export const revokeAllGrants = asyncHandler(async (req, res) => {
+  const { userId } = req.body || {};
+  const reason = String(req.body?.reason || '').trim();
+  if (!userId) throw ApiError.badRequest('userId is required');
+  if (reason.length < 3) throw ApiError.badRequest('Say why all access is being revoked');
+  const { count } = await prisma.fleetAccessGrant.updateMany({ where: { userId, isActive: true }, data: { isActive: false, effectiveTo: new Date() } });
+  const roles = await prisma.fleetBundleAssignment.deleteMany({ where: { userId } });
+  invalidateUserPermissions();
+  await logActivity({ userId: req.user.id, action: 'REVOKE_ALL_FLEET_ACCESS', entity: 'FleetAccessGrant', entityId: userId, metadata: { permissions: count, roles: roles.count, reason }, ipAddress: req.ip });
+  res.json({ success: true, data: { permissions: count, roles: roles.count } });
 });

@@ -231,7 +231,7 @@ export async function ensureDriverProfile(employee, setup = {}, actor = {}) {
     // One active driver per truck and one active truck per driver.
     await prisma.vehicleDriverAssignment.updateMany({
       where: { companyId: employee.companyId, unassignedAt: null, OR: [{ vehicleId: vehicle.id }, { driverId: profile.id }] },
-      data: { unassignedAt: new Date(), reason: 'Reassigned through HR/Fleet' },
+      data: { unassignedAt: new Date(), endReason: 'Reassigned through HR/Fleet', endedById: actor.id || null },
     });
     await prisma.vehicle.updateMany({
       where: { companyId: employee.companyId, assignedDriverId: profile.id, id: { not: vehicle.id } },
@@ -465,7 +465,7 @@ export async function assignDriverToVehicle({ vehicleId, driverId, actorId, reas
   await prisma.$transaction(async (tx) => {
     await tx.vehicleDriverAssignment.updateMany({
       where: { companyId: v.companyId, unassignedAt: null, OR: [{ vehicleId: v.id }, ...(driverId ? [{ driverId }] : [])] },
-      data: { unassignedAt: new Date(), reason: reason || 'Driver/truck reassigned' },
+      data: { unassignedAt: new Date(), endReason: reason || 'Driver/truck reassigned', endedById: actorId || null },
     });
     if (v.assignedDriverId && v.assignedDriverId !== driverId) {
       await tx.driverProfile.updateMany({ where: { id: v.assignedDriverId }, data: { assignedVehicleId: null } });

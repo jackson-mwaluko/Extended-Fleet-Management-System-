@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  Box, Button, ButtonBase, Chip, Grid, IconButton, InputAdornment, MenuItem, Stack, TextField, Tooltip, Typography, Alert,
+  Box, Button, Chip, Grid, InputAdornment, MenuItem, Stack, TextField, ToggleButton, ToggleButtonGroup, Tooltip, Typography, Alert,
   Checkbox, FormControlLabel, Divider, Accordion, AccordionSummary, AccordionDetails,
 } from '@mui/material';
 import AdminPanelSettingsIcon from '@mui/icons-material/AdminPanelSettingsOutlined';
@@ -9,18 +9,22 @@ import VisibilityIcon from '@mui/icons-material/VisibilityOutlined';
 import ScheduleIcon from '@mui/icons-material/ScheduleOutlined';
 import ExpandMoreIcon from '@mui/icons-material/ExpandMore';
 import SearchIcon from '@mui/icons-material/Search';
-import RemoveCircleOutlineIcon from '@mui/icons-material/RemoveCircleOutline';
+import BusinessIcon from '@mui/icons-material/BusinessOutlined';
+import PublicIcon from '@mui/icons-material/PublicOutlined';
 import { alpha } from '@mui/material/styles';
 import { api } from '../../api/client.js';
 import { useToast } from '../../context/ToastContext.jsx';
 import { SearchableUserSelect } from '../../components/fleet/SearchableUserSelect.jsx';
 import { pretty } from './_shared.js';
 import { pageSx } from './_ui.jsx';
-import { SettingsSection, settingsPageSx, settingsPanelGrey } from '../settings/_ui.jsx';
+import { SettingsSection, settingsPageSx } from '../settings/_ui.jsx';
+import { PersonAccessCard, RevokeDialog, RolePicker, fullName, peopleWithAccess, roleLabel } from '../../components/fleet/access/RoleAccess.jsx';
 
 const SPECIAL_CARGO_DUTIES = {
   LOADING_OFFICER: 'Can see every allocated truck in the selected company and record loading.',
   OFFLOADING_OFFICER: 'Can see every loaded or in-transit truck in the selected company and record offloading.',
+  FLEET_ASSET_OFFICER: 'Can add trucks and trailers, one by one or by bulk upload, and sees the Fleet Register (totals, what was added and when). Compliance is told about every new one.',
+  DRIVER_POOL_OFFICER: 'Can add drivers, create their logins, and put drivers in or take them out of the reserve pool that every TC can pick from. Usually given to a TC.',
 };
 
 /**
@@ -40,61 +44,14 @@ export function grantsByPerson(grants, catalogPermissions = []) {
   return [...people.values()].map((p) => ({ ...p, scopes: [...p.scopes] })).sort((a, b) => b.grants.length - a.grants.length);
 }
 
-const fullName = (u) => (u ? [u.firstName, u.lastName].filter(Boolean).join(' ') || u.email : 'Unknown user');
-
-/** One person's access: a row that opens to their permissions, by area. */
-function PersonGrants({ person, onRevoke, defaultOpen = false }) {
-  const [open, setOpen] = useState(defaultOpen);
-  const name = fullName(person.user);
-  const initials = name.split(/\s+/).slice(0, 2).map((w) => w[0]).join('').toUpperCase();
-  const byArea = person.grants.reduce((m, g) => { (m[g.category] = m[g.category] || []).push(g); return m; }, {});
-  return (
-    <Box sx={{ borderRadius: '14px', border: '1px solid', borderColor: open ? (t) => alpha(t.palette.primary.main, 0.4) : 'divider', bgcolor: 'background.paper', overflow: 'hidden', transition: 'border-color .15s' }}>
-      <ButtonBase onClick={() => setOpen((v) => !v)} aria-expanded={open} sx={{ width: '100%', justifyContent: 'flex-start', gap: 1.25, p: 1.25, textAlign: 'left' }}>
-        <Box sx={{ width: 38, height: 38, borderRadius: '50%', display: 'grid', placeItems: 'center', flexShrink: 0, fontSize: 13, fontWeight: 850, color: 'primary.main', bgcolor: (t) => alpha(t.palette.primary.main, 0.1) }}>{initials}</Box>
-        <Box sx={{ flex: 1, minWidth: 0 }}>
-          <Typography sx={{ fontSize: 14, fontWeight: 850 }} noWrap>{name}</Typography>
-          <Typography sx={{ fontSize: 12, color: 'text.secondary' }} noWrap>{[person.user?.role && pretty(person.user.role), person.user?.email].filter(Boolean).join(' · ')}</Typography>
-        </Box>
-        <Stack direction="row" spacing={0.5} alignItems="center" sx={{ flexShrink: 0, display: { xs: 'none', sm: 'flex' } }}>
-          {person.scopes.slice(0, 2).map((sc) => <Box key={sc} component="span" sx={{ px: 0.9, py: 0.25, borderRadius: 99, fontSize: 11.5, fontWeight: 750, bgcolor: (t) => alpha(sc === 'All companies' ? t.palette.primary.main : t.palette.text.primary, 0.07), color: sc === 'All companies' ? 'primary.main' : 'text.secondary' }}>{sc}</Box>)}
-        </Stack>
-        <Box component="span" sx={{ px: 1, py: 0.3, borderRadius: 99, fontSize: 12, fontWeight: 850, color: 'primary.main', bgcolor: (t) => alpha(t.palette.primary.main, 0.1), flexShrink: 0 }}>{person.grants.length}</Box>
-        <ExpandMoreIcon sx={{ color: 'text.disabled', transform: open ? 'rotate(180deg)' : 'none', transition: 'transform .2s' }} />
-      </ButtonBase>
-      {open && (
-        <Box sx={{ px: 1.5, pb: 1.5, pt: 0.25, borderTop: '1px solid', borderColor: 'divider' }}>
-          {Object.entries(byArea).sort(([a], [b]) => a.localeCompare(b)).map(([area, items]) => (
-            <Box key={area} sx={{ mt: 1.25 }}>
-              <Typography sx={{ fontSize: 11, fontWeight: 800, letterSpacing: '.06em', textTransform: 'uppercase', color: 'text.secondary', mb: 0.5 }}>{area} · {items.length}</Typography>
-              <Stack spacing={0.5}>
-                {items.map((g) => (
-                  <Stack key={g.id} direction="row" spacing={1} alignItems="center" sx={{ px: 1, py: 0.6, borderRadius: '10px', '&:hover': { bgcolor: (t) => alpha(t.palette.text.primary, 0.03) } }}>
-                    <Box sx={{ flex: 1, minWidth: 0 }}>
-                      <Typography sx={{ fontSize: 13, fontWeight: 700 }} noWrap title={g.description || g.permission}>{g.description || g.permission}</Typography>
-                      <Typography sx={{ fontSize: 11, color: 'text.disabled', fontFamily: 'ui-monospace, monospace' }} noWrap>{g.permission}</Typography>
-                    </Box>
-                    <Box component="span" sx={{ px: 0.8, py: 0.2, borderRadius: 99, fontSize: 11, fontWeight: 750, flexShrink: 0, bgcolor: (t) => alpha(t.palette.text.primary, 0.06), color: 'text.secondary' }}>{g.companyId ? (g.companyName || 'Company') : 'All companies'}</Box>
-                    <Tooltip title="Revoke this permission">
-                      <IconButton size="small" aria-label={`Revoke ${g.permission} from ${name}`} onClick={() => onRevoke(g.id)} sx={{ color: 'error.main', flexShrink: 0 }}><RemoveCircleOutlineIcon fontSize="small" /></IconButton>
-                    </Tooltip>
-                  </Stack>
-                ))}
-              </Stack>
-            </Box>
-          ))}
-        </Box>
-      )}
-    </Box>
-  );
-}
-
 export default function FleetAccess({ embedded = false } = {}) {
   const { toast } = useToast();
   const [catalog, setCatalog] = useState({ permissions: [], bundles: {} });
   const [users, setUsers] = useState([]);
   const [companies, setCompanies] = useState([]);
   const [grants, setGrants] = useState([]);
+  const [assignments, setAssignments] = useState([]);
+  const [revoking, setRevoking] = useState(null);
   const [form, setForm] = useState({ userId: '', bundle: '', companyId: '' });
   const [branches, setBranches] = useState([]);
   const [delegations, setDelegations] = useState([]);
@@ -104,7 +61,11 @@ export default function FleetAccess({ embedded = false } = {}) {
   const [usersLoading, setUsersLoading] = useState(true);
   const searchTimer = useRef(null);
 
-  const loadGrants = (userId) => api.get('/fleet/grants', { params: userId ? { userId } : {} }).then((r) => setGrants(r.data?.data || [])).catch(() => setGrants([]));
+  // Grants and the roles behind them, always for everyone: the selected person is highlighted, not filtered.
+  const loadGrants = () => Promise.all([
+    api.get('/fleet/grants').then((r) => setGrants(r.data?.data || [])).catch(() => setGrants([])),
+    api.get('/fleet/bundle-assignments', { _silent: true }).then((r) => setAssignments(r.data?.data || [])).catch(() => setAssignments([])),
+  ]);
   const loadDelegations = (userId) => api.get('/fleet/delegations', { params: userId ? { userId } : {} }).then((r) => setDelegations(r.data?.data || [])).catch(() => setDelegations([]));
 
   const loadUsers = useCallback(async (search) => {
@@ -141,29 +102,43 @@ export default function FleetAccess({ embedded = false } = {}) {
 
   const activeGrants = grants.filter((g) => g.isActive);
   const [peopleQuery, setPeopleQuery] = useState('');
-  const people = useMemo(() => grantsByPerson(grants, catalog.permissions || []), [grants, catalog.permissions]);
+  const people = useMemo(() => peopleWithAccess(grants, assignments, catalog.bundles || {}, catalog.permissions || []), [grants, assignments, catalog]);
+  const heldBySelected = useMemo(() => assignments.filter((a) => a.userId === form.userId), [assignments, form.userId]);
   const shownPeople = useMemo(() => {
     const q = peopleQuery.trim().toLowerCase();
-    return q ? people.filter((p) => [fullName(p.user), p.user?.email, p.user?.role, ...p.grants.map((g) => `${g.permission} ${g.description || ''}`)].join(' ').toLowerCase().includes(q)) : people;
-  }, [people, peopleQuery]);
+    let list = q ? people.filter((p) => [fullName(p.user), p.user?.email, p.user?.role, ...p.roles.map((a) => roleLabel(a.bundle)), ...p.extras.map((g) => `${g.permission} ${g.description || ''}`)].join(' ').toLowerCase().includes(q)) : people;
+    // The person picked on the left comes first.
+    if (form.userId) list = [...list.filter((p) => p.userId === form.userId), ...list.filter((p) => p.userId !== form.userId)];
+    return list;
+  }, [people, peopleQuery, form.userId]);
 
   const assign = async () => {
-    if (!form.userId || !form.bundle) return toast.error('Pick a user and a role bundle');
+    if (!form.userId || !form.bundle) return toast.error('Pick a person and a role');
     try {
       await api.post('/fleet/grants', { userId: form.userId, bundle: form.bundle, companyId: form.companyId || null });
-      toast.success('Access granted');
-      loadGrants(form.userId);
+      toast.success(`${roleLabel(form.bundle)} given to ${selectedUser ? fullName(selectedUser) : 'the person'}`);
+      setForm((f) => ({ ...f, bundle: '' }));
+      loadGrants();
     } catch (e) { toast.error(e.response?.data?.message || 'Could not grant access'); }
   };
 
-  const revoke = async (id) => {
+  // Revoke a role, one permission, or everything, after the dialog asks why.
+  const confirmRevoke = async (reason) => {
+    const t = revoking;
     try {
-      await api.delete(`/fleet/grants/${id}`);
-      toast.success('Revoked');
-      loadGrants(form.userId);
-    } catch {
-      toast.error('Could not revoke');
-    }
+      if (t.kind === 'role') {
+        const { data } = await api.delete(`/fleet/bundle-assignments/${t.assignment.id}`, { data: { reason } });
+        toast.success(`${roleLabel(t.assignment.bundle)} revoked${data.data?.kept ? ` · ${data.data.kept} permissions kept by another role` : ''}`);
+      } else if (t.kind === 'permission') {
+        await api.delete(`/fleet/grants/${t.grant.id}`, { data: { reason } });
+        toast.success('Permission revoked');
+      } else {
+        const { data } = await api.post('/fleet/grants/revoke-all', { userId: t.person.userId, reason });
+        toast.success(`All access revoked · ${data.data?.roles || 0} roles, ${data.data?.permissions || 0} permissions`);
+      }
+      setRevoking(null);
+      loadGrants();
+    } catch (e) { toast.error(e.response?.data?.message || 'Could not revoke'); }
   };
 
   const loadBranches = async (companyId) => {
@@ -208,73 +183,98 @@ export default function FleetAccess({ embedded = false } = {}) {
 
       <Grid container spacing={2.5}>
         <Grid item xs={12} md={5}>
-          <SettingsSection title="Assign role or cargo duty" subtitle="Choose a person, what they may do, and the company scope." icon={VpnKeyIcon} dense>
+          <SettingsSection title="Give a role" subtitle="Pick a person, the companies, then the role. Roles they already hold are locked." icon={VpnKeyIcon} dense>
             <Stack spacing={2}>
               <SearchableUserSelect
                 users={users}
                 value={form.userId}
                 onChange={(userId) => {
-                  setForm((f) => ({ ...f, userId }));
-                  loadGrants(userId);
+                  setForm((f) => ({ ...f, userId, bundle: '' }));
                   loadDelegations(userId);
                   setSimulation(null);
                 }}
                 onSearch={handleUserSearch}
                 loading={usersLoading}
-                label="User"
+                label="Person"
                 placeholder="Search by name, email, role, or company…"
-                helperText="Type to search — matches name, email, job title, and company"
               />
-              <TextField select size="small" label="Role or special duty" value={form.bundle} onChange={(e) => setForm((f) => ({ ...f, bundle: e.target.value }))}>
-                <MenuItem value="">— Select bundle —</MenuItem>
-                {bundleNames.map((b) => (
-                  <MenuItem key={b} value={b}>
-                    {pretty(b)}{SPECIAL_CARGO_DUTIES[b] ? ' — all company trucks' : ` (${catalog.bundles[b].length} permissions)`}
-                  </MenuItem>
-                ))}
-              </TextField>
-              {SPECIAL_CARGO_DUTIES[form.bundle] && (
-                <Alert severity="info" >
-                  {SPECIAL_CARGO_DUTIES[form.bundle]} This works even when the person is a Transport Coordinator.
-                </Alert>
-              )}
-              <TextField select size="small" label="Company scope" value={form.companyId} onChange={(e) => setForm((f) => ({ ...f, companyId: e.target.value }))}>
-                <MenuItem value="">All companies (group)</MenuItem>
-                {companies.map((c) => <MenuItem key={c.id} value={c.id}>{c.name}</MenuItem>)}
-              </TextField>
-              <Button variant="contained" onClick={assign} disabled={!form.userId || !form.bundle}>Grant access</Button>
-              <Button variant="outlined" startIcon={<VisibilityIcon />} onClick={simulate} disabled={!form.userId || simulating}>{simulating ? 'Building preview…' : 'Preview effective access'}</Button>
-            </Stack>
-            {form.bundle && (
-              <Box sx={{ mt: 2, p: 1.5, borderRadius: '12px', bgcolor: (t) => settingsPanelGrey(t), border: 1, borderColor: 'divider' }}>
-                <Typography variant="caption" color="text.secondary" fontWeight={700}>Permissions in this bundle</Typography>
-                <Box sx={{ mt: 1, display: 'flex', flexWrap: 'wrap', gap: 0.5 }}>
-                  {(catalog.bundles[form.bundle] || []).map((p) => <Chip key={p} size="small" variant="outlined" label={p} />)}
+              {selectedUser && (
+                <Box sx={{ p: 1.25, borderRadius: '14px', bgcolor: (t) => alpha(t.palette.primary.main, 0.05), border: '1px solid', borderColor: (t) => alpha(t.palette.primary.main, 0.18) }}>
+                  <Typography sx={{ fontSize: 13.5, fontWeight: 850 }}>{fullName(selectedUser)}</Typography>
+                  <Typography sx={{ fontSize: 12, color: 'text.secondary', mb: heldBySelected.length ? 0.75 : 0 }}>
+                    {roleLabel(selectedUser.role)}{heldBySelected.length ? ` · holds ${heldBySelected.length} ${heldBySelected.length === 1 ? 'role' : 'roles'} here` : ' · no extra roles yet'}
+                  </Typography>
+                  {!!heldBySelected.length && (
+                    <Stack direction="row" spacing={0.5} flexWrap="wrap" useFlexGap>
+                      {heldBySelected.map((a) => <Chip key={a.id} size="small" label={`${roleLabel(a.bundle)} · ${a.companyId ? a.companyName || 'One company' : 'All companies'}`} sx={{ fontWeight: 750, bgcolor: 'background.paper' }} />)}
+                    </Stack>
+                  )}
                 </Box>
+              )}
+              <Box>
+                <Typography sx={{ fontSize: 11.5, fontWeight: 850, letterSpacing: '.06em', textTransform: 'uppercase', color: 'text.secondary', mb: 0.75 }}>For which companies</Typography>
+                <ToggleButtonGroup exclusive fullWidth size="small" value={form.companyId ? 'one' : 'all'}
+                  onChange={(_e, v) => v && setForm((f) => ({ ...f, companyId: v === 'all' ? '' : (f.companyId || companies[0]?.id || ''), bundle: '' }))}
+                  sx={{ '& .MuiToggleButton-root': { textTransform: 'none', fontWeight: 800, borderRadius: '12px', gap: 0.75 } }}>
+                  <ToggleButton value="all"><PublicIcon sx={{ fontSize: 17 }} />All companies</ToggleButton>
+                  <ToggleButton value="one"><BusinessIcon sx={{ fontSize: 17 }} />One company</ToggleButton>
+                </ToggleButtonGroup>
+                {!!form.companyId && (
+                  <TextField select fullWidth size="small" label="Company" value={form.companyId} onChange={(e) => setForm((f) => ({ ...f, companyId: e.target.value, bundle: '' }))} sx={{ mt: 1 }}>
+                    {companies.map((c) => <MenuItem key={c.id} value={c.id}>{c.name}</MenuItem>)}
+                  </TextField>
+                )}
               </Box>
-            )}
+              <RolePicker bundleNames={bundleNames} bundles={catalog.bundles || {}} value={form.bundle} onChange={(bundle) => setForm((f) => ({ ...f, bundle }))}
+                held={form.userId ? heldBySelected : null} companyId={form.companyId || null} disabled={!form.userId} />
+              {SPECIAL_CARGO_DUTIES[form.bundle] && (
+                <Alert severity="info" sx={{ borderRadius: 2 }}>{SPECIAL_CARGO_DUTIES[form.bundle]} This works even when the person is a Transport Coordinator.</Alert>
+              )}
+              {form.bundle && !SPECIAL_CARGO_DUTIES[form.bundle] && (
+                <Box sx={{ p: 1.25, borderRadius: '12px', border: 1, borderColor: 'divider' }}>
+                  <Typography variant="caption" color="text.secondary" fontWeight={800}>{(catalog.bundles[form.bundle] || []).length} permissions in {roleLabel(form.bundle)}</Typography>
+                  <Box sx={{ mt: 0.75, display: 'flex', flexWrap: 'wrap', gap: 0.5, maxHeight: 140, overflowY: 'auto' }}>
+                    {(catalog.bundles[form.bundle] || []).map((p) => <Chip key={p} size="small" variant="outlined" label={p} />)}
+                  </Box>
+                </Box>
+              )}
+              <Stack direction="row" spacing={1}>
+                <Button fullWidth variant="contained" disableElevation onClick={assign} disabled={!form.userId || !form.bundle}
+                  sx={{ borderRadius: '12px', textTransform: 'none', fontWeight: 850, height: 42 }}>
+                  {form.bundle && selectedUser ? `Give ${roleLabel(form.bundle)} to ${selectedUser.firstName || fullName(selectedUser)}` : 'Give role'}
+                </Button>
+                <Tooltip title="Preview what this person would see">
+                  <span><Button variant="outlined" onClick={simulate} disabled={!form.userId || simulating} sx={{ borderRadius: '12px', height: 42, minWidth: 48 }} aria-label="Preview effective access"><VisibilityIcon /></Button></span>
+                </Tooltip>
+              </Stack>
+            </Stack>
           </SettingsSection>
         </Grid>
 
         <Grid item xs={12} md={7}>
           <SettingsSection
             title="Who has access"
-            subtitle={selectedUser ? `${selectedUser.firstName} ${selectedUser.lastName}` : 'Everyone with an extra grant, most access first'}
+            subtitle="Each person's roles. Revoke a whole role at once, or everything."
             icon={AdminPanelSettingsIcon}
-            action={<Chip size="small" label={`${people.length} ${people.length === 1 ? 'person' : 'people'} · ${activeGrants.length} grants`} color="primary" variant="outlined" />}
+            action={<Chip size="small" label={`${people.length} ${people.length === 1 ? 'person' : 'people'} · ${assignments.length} roles · ${activeGrants.length} permissions`} color="primary" variant="outlined" />}
             dense
           >
-            {!activeGrants.length ? (
-              <Alert severity="info">No active grants{form.userId ? ' for this user' : ''}.</Alert>
+            {!people.length ? (
+              <Alert severity="info">Nobody has extra fleet access yet.</Alert>
             ) : (
               <>
-                {!form.userId && people.length > 3 && (
-                  <TextField fullWidth size="small" placeholder="Search a person or a permission…" value={peopleQuery} onChange={(e) => setPeopleQuery(e.target.value)} sx={{ mb: 1.25 }}
+                {people.length > 3 && (
+                  <TextField fullWidth size="small" placeholder="Search a person, a role or a permission…" value={peopleQuery} onChange={(e) => setPeopleQuery(e.target.value)} sx={{ mb: 1.25 }}
                     inputProps={{ 'aria-label': 'Search people with access' }}
-                    InputProps={{ startAdornment: <InputAdornment position="start"><SearchIcon fontSize="small" /></InputAdornment> }} />
+                    InputProps={{ startAdornment: <InputAdornment position="start"><SearchIcon fontSize="small" /></InputAdornment>, sx: { borderRadius: '12px' } }} />
                 )}
-                <Stack spacing={0.75} sx={{ maxHeight: 520, overflowY: 'auto', pr: 0.5, '& > *': { flexShrink: 0 } }}>
-                  {shownPeople.map((person) => <PersonGrants key={person.userId || 'unknown'} person={person} onRevoke={revoke} defaultOpen={Boolean(form.userId)} />)}
+                <Stack spacing={1} sx={{ maxHeight: 640, overflowY: 'auto', pr: 0.5, '& > *': { flexShrink: 0 } }}>
+                  {shownPeople.map((person) => (
+                    <PersonAccessCard key={person.userId || 'unknown'} person={person} selected={person.userId === form.userId}
+                      onRevokeRole={(p, assignment) => setRevoking({ kind: 'role', person: p, assignment })}
+                      onRevokePermission={(p, grant) => setRevoking({ kind: 'permission', person: p, grant })}
+                      onRevokeAll={(p) => setRevoking({ kind: 'all', person: p })} />
+                  ))}
                   {!shownPeople.length && <Typography sx={{ py: 3, textAlign: 'center', fontSize: 13, color: 'text.secondary' }}>Nobody matches.</Typography>}
                 </Stack>
               </>
@@ -282,6 +282,7 @@ export default function FleetAccess({ embedded = false } = {}) {
           </SettingsSection>
         </Grid>
       </Grid>
+      <RevokeDialog target={revoking} onClose={() => setRevoking(null)} onConfirm={confirmRevoke} />
 
       <Grid container spacing={2.5} sx={{ mt: 0.25 }}>
         <Grid item xs={12} md={5}>

@@ -8,6 +8,9 @@ import LocalShippingIcon from '@mui/icons-material/LocalShippingOutlined';
 import SwapHorizIcon from '@mui/icons-material/SwapHorizOutlined';
 import PersonAddIcon from '@mui/icons-material/PersonAddAlt1Outlined';
 import GavelIcon from '@mui/icons-material/GavelOutlined';
+import GroupsIcon from '@mui/icons-material/GroupsOutlined';
+import TouchAppIcon from '@mui/icons-material/TouchAppOutlined';
+import HowToRegIcon from '@mui/icons-material/HowToRegOutlined';
 import { api } from '../../api/client.js';
 import { useAuth } from '../../context/AuthContext.jsx';
 import { useToast } from '../../context/ToastContext.jsx';
@@ -57,6 +60,8 @@ export default function FleetSettings({ embedded = false } = {}) {
   const [savingCompliance, setSavingCompliance] = useState(false);
   const [company, setCompany] = useState({ maxTrucksPerCoordinator: '', maxHandoverTrucksPerCoordinator: '' });
   const [allowExternalDrivers, setAllowExternalDrivers] = useState(false);
+  // Reserve pool: a TC picks a driver straight away, or requests one for approval.
+  const [reservePickMode, setReservePickMode] = useState('PICK');
   const [effective, setEffective] = useState({ trucks: 50, handovers: 10 });
   const [coordinators, setCoordinators] = useState([]);
   const [selectedCoordinatorId, setSelectedCoordinatorId] = useState('');
@@ -93,6 +98,7 @@ export default function FleetSettings({ embedded = false } = {}) {
         maxHandoverTrucksPerCoordinator: config.maxHandoverTrucksPerCoordinator ?? '',
       });
       setAllowExternalDrivers(!!config.allowExternalDrivers);
+      setReservePickMode(config.reservePickMode === 'REQUEST' ? 'REQUEST' : 'PICK');
       setEffective({
         trucks: config.tcCapacity?.effectiveMax || global.maxTrucksPerCoordinator,
         handovers: config.tcCapacity?.effectiveHandoverMax || global.maxHandoverTrucksPerCoordinator,
@@ -150,6 +156,20 @@ export default function FleetSettings({ embedded = false } = {}) {
       setComplianceReviewEnabled(!next);
       toast.error(e.response?.data?.message || 'Could not update the Compliance review setting');
     } finally { setSavingCompliance(false); }
+  };
+
+  const saveReservePickMode = async (next) => {
+    if (next === reservePickMode) return;
+    const before = reservePickMode;
+    setReservePickMode(next);
+    setSaving('pool');
+    try {
+      await api.put('/fleet/configuration', { companyId, reservePickMode: next });
+      toast.success(next === 'REQUEST' ? 'TCs now request reserve drivers; a manager approves' : 'TCs now pick reserve drivers straight away');
+    } catch (e) {
+      setReservePickMode(before);
+      toast.error(e.response?.data?.message || 'Could not change the reserve pool setting');
+    } finally { setSaving(''); }
   };
 
   const saveDriverImportSetting = async (next) => {
@@ -265,6 +285,30 @@ export default function FleetSettings({ embedded = false } = {}) {
               Off: a driver typed in or imported is only added when they match an existing employee by name or phone; anyone else is skipped with a note.
               On: a driver record is also created for people who are not employees of this company.
             </ToggleRow>
+          </SettingsSection>
+        </Grid>
+
+        <Grid item xs={12} lg={6}>
+          <SettingsSection title="Reserve pool" subtitle={`How a TC gets a reserve driver in ${companies.find((c) => c.id === companyId)?.name || 'the selected company'}. The button on the driver changes to match.`} icon={GroupsIcon} dense>
+            <Stack spacing={1.25}>
+              {[
+                ['PICK', TouchAppIcon, 'Pick', 'The TC picks a reserve driver straight onto one of their trucks.'],
+                ['REQUEST', HowToRegIcon, 'Request', 'The TC sends a request. A Transport Manager, Operations Manager or Driver Pool officer approves (the driver goes on at once) or rejects with a reason.'],
+              ].map(([value, Icon, title, text]) => {
+                const on = reservePickMode === value;
+                return (
+                  <Box key={value} role="radio" aria-checked={on} tabIndex={0} onClick={() => !saving && companyId && saveReservePickMode(value)} onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') saveReservePickMode(value); }}
+                    sx={{ display: 'flex', gap: 1.5, alignItems: 'flex-start', p: 1.5, borderRadius: '14px', cursor: 'pointer', border: '2px solid', borderColor: on ? 'primary.main' : 'divider', bgcolor: on ? (t) => alpha(t.palette.primary.main, 0.06) : 'background.paper', opacity: saving === 'pool' ? 0.6 : 1 }}>
+                    <Box sx={{ width: 36, height: 36, borderRadius: '10px', display: 'grid', placeItems: 'center', flexShrink: 0, color: on ? 'primary.contrastText' : 'primary.main', bgcolor: on ? 'primary.main' : (t) => alpha(t.palette.primary.main, 0.1) }}><Icon sx={{ fontSize: 20 }} /></Box>
+                    <Box>
+                      <Typography sx={{ fontSize: 14.5, fontWeight: 900 }}>{title}{on ? ' · in use' : ''}</Typography>
+                      <Typography sx={{ fontSize: 12.5, color: 'text.secondary' }}>{text}</Typography>
+                    </Box>
+                  </Box>
+                );
+              })}
+              <Typography sx={{ fontSize: 12, color: 'text.secondary' }}>Every TC follows this choice. Managers allocate reserve drivers directly, and approve requests together with Driver Pool officers.</Typography>
+            </Stack>
           </SettingsSection>
         </Grid>
 

@@ -14,14 +14,18 @@ import RestartAltIcon from '@mui/icons-material/RestartAlt';
 import { api } from '../../api/client.js';
 import { useToast } from '../../context/ToastContext.jsx';
 import { useFleetPermissions } from '../../utils/fleetPermissions.js';
+import { useAuth } from '../../context/AuthContext.jsx';
 import FleetBulkImport from '../../components/fleet/FleetBulkImport.jsx';
 import FleetOpsImport from '../../components/fleet/FleetOpsImport.jsx';
 import FleetQrLabelDialog from '../../components/fleet/FleetQrLabelDialog.jsx';
+import AssetCardPanel from '../../components/fleet/AssetCardPanel.jsx';
 import { SearchableCoordinatorSelect } from '../../components/fleet/SearchableCoordinatorSelect.jsx';
 import { ResponsiveDialog } from '../../components/common/ui.jsx';
 import { pretty } from './_shared.js';
 import { pageSx } from './_ui.jsx';
 import { Kpi, KPI_ICONS, TruckInsights, TruckRegister, truckSummary } from '../../components/fleet/TruckRegister.jsx';
+import TruckDriverDialog from '../../components/fleet/TruckDriverDialog.jsx';
+import DriverExchangeHistory from '../../components/fleet/DriverExchangeHistory.jsx';
 import { Deck, Hero, StatusPill } from '../../components/dashboard/commandUi.jsx';
 import { REASON_SHORT, TripTypeToggle, operationView, useFleetStatus, useReadinessTripType } from '../../components/dashboard/FleetStatusBoard.jsx';
 
@@ -52,6 +56,7 @@ const compactRegistration = (v) => String(v || '').replace(/\s+/g, '').toUpperCa
 
 export default function Vehicles() {
   const navigate = useNavigate();
+  const { user } = useAuth();
   const [searchParams, setSearchParams] = useSearchParams();
   const { toast } = useToast();
   const { can } = useFleetPermissions();
@@ -70,6 +75,7 @@ export default function Vehicles() {
   const [form, setForm] = useState(emptyForm);
   const [saving, setSaving] = useState(false);
   const [qr, setQr] = useState(null);
+  const [cardFor, setCardFor] = useState(null); // the truck whose registration card is open
   const [hook, setHook] = useState(null);
   const [trailers, setTrailers] = useState([]);
   const [tcDialog, setTcDialog] = useState(null);
@@ -146,6 +152,12 @@ export default function Vehicles() {
   // The truck page's "Edit" button lands here with ?edit=<id>: open that
   // truck's form as soon as the list has it, then drop the parameter so a
   // refresh does not reopen it.
+  // The Fleet Register's "Add truck" lands here with ?new=1.
+  useEffect(() => {
+    if (searchParams.get('new') !== '1') return;
+    if (can('fleet.vehicle.create')) openCreate();
+    const next = new URLSearchParams(searchParams); next.delete('new'); setSearchParams(next, { replace: true });
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const editParam = searchParams.get('edit');
   useEffect(() => {
     if (!editParam || loading) return;
@@ -192,7 +204,8 @@ export default function Vehicles() {
 
   const openHook = async (row) => {
     setHook({ vehicle: row, trailerId: '' });
-    try { const { data } = await api.get('/fleet/trailers'); setTrailers(data.data || []); } catch { setTrailers([]); }
+    // A TC sees their own trailers plus the free ones to hook.
+    try { const { data } = await api.get('/fleet/trailers', { params: { forHook: 1 } }); setTrailers(data.data || []); } catch { setTrailers([]); }
   };
   const saveHook = async () => {
     setSaving(true);
@@ -206,14 +219,14 @@ export default function Vehicles() {
   };
 
   const openTc = async (row) => {
-    setTcDialog({ vehicle: row, coordinatorId: row.assignedCoordinatorId || '' });
+    setTcDialog({ vehicle: row, coordinatorId: row.assignedCoordinatorId || '', reason: '' });
     try { const { data } = await api.get('/fleet/coordinators/capacity'); setCapacities(data.data || []); }
     catch { setCapacities([]); }
   };
   const saveTc = async () => {
     setSaving(true);
     try {
-      const { data } = await api.post(`/fleet/vehicles/${tcDialog.vehicle.id}/assign-coordinator`, { coordinatorId: tcDialog.coordinatorId || null }, { _silent: true });
+      const { data } = await api.post(`/fleet/vehicles/${tcDialog.vehicle.id}/assign-coordinator`, { coordinatorId: tcDialog.coordinatorId || null, reason: tcDialog.reason?.trim() || undefined }, { _silent: true });
       const hrSync = data.data?.hrSync;
       if (hrSync && !hrSync.success) toast.error(`TC saved in Fleet, but HR sync failed: ${hrSync.error || 'Unknown HR error'}`);
       else toast.success(tcDialog.coordinatorId ? 'Transport Coordinator assigned and synced to HR' : 'Transport Coordinator removed and synced to HR');
@@ -221,23 +234,34 @@ export default function Vehicles() {
     } catch (e) { toast.error(e.response?.data?.message || 'Could not assign Transport Coordinator'); } finally { setSaving(false); }
   };
 
+  // The truck's driver: change, take off, leave / suspension / termination, history.
+  const [driverDialog, setDriverDialog] = useState(null); // { truck, mode }
+  const [truckHistory, setTruckHistory] = useState(null);
+  const canDriverStatus = registryMeta.isTransportCoordinator || ['SUPER_ADMIN', 'HR_MANAGER', 'TRANSPORT_MANAGER', 'OPERATIONS_MANAGER'].includes(user?.role);
   const truckActions = {
     open: (row) => navigate(`/fleet/vehicles/${row.id}`),
+    ...(can('fleet.driver.assign') ? { driverChange: (row) => setDriverDialog({ truck: row, mode: 'change' }), driverRemove: (row) => setDriverDialog({ truck: row, mode: 'remove' }) } : {}),
+    ...(canDriverStatus && can('fleet.driver.assign') ? { driverStatus: (row) => setDriverDialog({ truck: row, mode: 'status' }) } : {}),
+    ...(can('fleet.driver.view') ? { driverHistory: (row) => setTruckHistory(row) } : {}),
     ...(can('fleet.vehicle.update') ? { edit: openEdit } : {}),
     ...(can('fleet.coordinator.assign') ? { tc: openTc } : {}),
     ...(can('fleet.trailer.assign') ? { hook: openHook } : {}),
     ...((can('fleet.myfleet.view') || can('fleet.report.view')) ? { history: (row) => navigate(`/fleet/truck-history?truck=${row.id}`) } : {}),
+    // The truck's registration card (photo or PDF), as on Trailers.
+    card: (row) => setCardFor(row),
     qr: showQr,
   };
 
   const selectedCapacity = capacities.find((c) => c.id === tcDialog?.coordinatorId);
+  // Replacing or removing a truck's TC needs a reason; a first TC does not.
+  const tcNeedsReason = !!tcDialog?.vehicle?.assignedCoordinatorId && (tcDialog?.coordinatorId || null) !== tcDialog.vehicle.assignedCoordinatorId;
   const isTc = registryMeta.isTransportCoordinator;
   const truckTitle = isTc ? 'My Fleet Trucks' : 'Trucks';
   const quiet = summary.attention === 0 && (isTc || summary.noTc === 0);
   const pillBtn = { borderRadius: 999, textTransform: 'none', fontWeight: 700, height: 32 };
   const pick = (key) => setQuick((q) => (q === key ? 'ALL' : key));
   const imports = [
-    can('fleet.data.import') && ['bulk', 'Bulk add trucks', 'Spreadsheet of new trucks, duplicates protected'],
+    (can('fleet.data.import') || can('fleet.asset.import')) && ['bulk', 'Bulk add trucks', 'Spreadsheet of new trucks, duplicates protected'],
     can('fleet.data.import') && ['ops', 'OPS import', 'Complete sets: truck, trailer, driver and TC'],
     can('fleet.coordinator.assign') && ['tc', 'Bulk assign TCs', 'Hand many trucks to coordinators at once'],
   ].filter(Boolean);
@@ -303,7 +327,7 @@ export default function Vehicles() {
       ))}
     </Menu>
     {/* The import dialogs, opened from the menu above. */}
-    {can('fleet.data.import') && <FleetBulkImport hideTrigger openRequest={importOpen.bulk || 0} buttonLabel="Bulk add trucks" title="Bulk add trucks" description="Import trucks with duplicate protection across truck/trailer registration and chassis numbers." templateUrl="/fleet/import/vehicles/template" previewUrl="/fleet/import/vehicles/preview" importUrl="/fleet/import/vehicles" helpLines={['Registration and chassis numbers are normalized before duplicate checks.', 'Review any changes to existing truck details before confirming the import.']} onDone={load} />}
+    {(can('fleet.data.import') || can('fleet.asset.import')) && <FleetBulkImport hideTrigger openRequest={importOpen.bulk || 0} buttonLabel="Bulk add trucks" title="Bulk add trucks" description="Import trucks with duplicate protection across truck/trailer registration and chassis numbers." templateUrl="/fleet/import/vehicles/template" previewUrl="/fleet/import/vehicles/preview" importUrl="/fleet/import/vehicles" helpLines={['Registration and chassis numbers are normalized before duplicate checks.', 'Review any changes to existing truck details before confirming the import.']} onDone={load} />}
     {can('fleet.data.import') && (
       <FleetOpsImport
         variant="button"
@@ -425,6 +449,7 @@ export default function Vehicles() {
             {!capacities.length && <Grid item xs={12}><Alert severity="warning" sx={{ borderRadius: 2.5 }}>No Transport Coordinator capacity data is available for this company.</Alert></Grid>}
           </Grid>
         </Box>
+        {tcNeedsReason && <TextField fullWidth required size="small" sx={{ mt: 2 }} label={tcDialog?.coordinatorId ? `Why is ${tcDialog.vehicle.registrationNumber} changing TC?` : `Why is ${tcDialog?.vehicle?.registrationNumber} losing its TC?`} value={tcDialog?.reason || ''} onChange={(e) => setTcDialog((d) => ({ ...d, reason: e.target.value }))} helperText="At least 5 characters. Kept in the audit log; the old TC is told." />}
         {selectedCapacity && <Box sx={{ mt: 2, p: 1.8, borderRadius: 3, border: '1px solid', borderColor: (t) => alpha(t.palette.divider, 0.7), bgcolor: (t) => alpha(t.palette.primary.main, 0.05) }}>
           <Stack direction={{ xs: 'column', sm: 'row' }} justifyContent="space-between" spacing={1} alignItems={{ sm: 'center' }}>
             <Box><Typography variant="caption" color="text.secondary">After this assignment</Typography><Typography variant="h6" fontWeight={950}>{tcDialog?.vehicle?.assignedCoordinatorId === selectedCapacity.id ? selectedCapacity.remaining : Math.max(0, selectedCapacity.remaining - 1)} truck slot(s) will remain</Typography></Box>
@@ -432,10 +457,17 @@ export default function Vehicles() {
           </Stack>
         </Box>}
       </DialogContent>
-      <DialogActions sx={{ px: 3, pb: 2 }}><Button onClick={() => setTcDialog(null)} sx={{ borderRadius: 2, textTransform: 'none' }}>Cancel</Button><Button variant="contained" disableElevation disabled={saving || (!!selectedCapacity && selectedCapacity.remaining <= 0 && tcDialog?.vehicle?.assignedCoordinatorId !== selectedCapacity.id)} onClick={saveTc} sx={{ borderRadius: 2, fontWeight: 700, textTransform: 'none' }}>{saving ? 'Saving…' : tcDialog?.coordinatorId ? 'Assign truck' : 'Remove assignment'}</Button></DialogActions>
+      <DialogActions sx={{ px: 3, pb: 2 }}><Button onClick={() => setTcDialog(null)} sx={{ borderRadius: 2, textTransform: 'none' }}>Cancel</Button><Button variant="contained" disableElevation disabled={saving || (tcNeedsReason && String(tcDialog?.reason || '').trim().length < 5) || (!!selectedCapacity && selectedCapacity.remaining <= 0 && tcDialog?.vehicle?.assignedCoordinatorId !== selectedCapacity.id)} onClick={saveTc} sx={{ borderRadius: 2, fontWeight: 700, textTransform: 'none' }}>{saving ? 'Saving…' : tcDialog?.coordinatorId ? 'Assign truck' : 'Remove assignment'}</Button></DialogActions>
     </ResponsiveDialog>
 
     <FleetQrLabelDialog open={!!qr} onClose={() => setQr(null)} qr={qr} />
+    <Dialog open={!!cardFor} onClose={() => setCardFor(null)} maxWidth="sm" fullWidth PaperProps={{ sx: { borderRadius: '20px' } }}>
+      <DialogTitle sx={{ fontWeight: 900 }}>Truck {cardFor?.registrationNumber}</DialogTitle>
+      <DialogContent dividers>{cardFor && <AssetCardPanel ownerType="VEHICLE" assetId={cardFor.id} registration={cardFor.registrationNumber} flat />}</DialogContent>
+      <DialogActions><Button onClick={() => setCardFor(null)} sx={{ textTransform: 'none', fontWeight: 800 }}>Close</Button></DialogActions>
+    </Dialog>
+    <TruckDriverDialog truck={driverDialog?.truck || null} mode={driverDialog?.mode || 'change'} onClose={() => setDriverDialog(null)} onDone={load} canPool={can('fleet.driver.pool.manage') || can('fleet.driver.manage')} />
+    <DriverExchangeHistory open={!!truckHistory} onClose={() => setTruckHistory(null)} vehicleId={truckHistory?.id || null} title={truckHistory?.registrationNumber || ''} />
 
     <Dialog open={!!hook} onClose={() => setHook(null)} maxWidth="xs" fullWidth PaperProps={{ sx: { borderRadius: 4 } }}><DialogTitle sx={{ fontWeight: 900 }}>Hook trailer — {hook?.vehicle?.registrationNumber}</DialogTitle><DialogContent dividers><Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>A trailer can be linked to only one truck at a time.</Typography><TextField select fullWidth size="small" label="Trailer" value={hook?.trailerId || ''} onChange={(e) => setHook((h) => ({ ...h, trailerId: e.target.value }))} InputProps={{ sx: { borderRadius: 2.5 } }}><MenuItem value="">No trailer (unhook)</MenuItem>{trailers.map((t) => <MenuItem key={t.id} value={t.id} disabled={t.assignedVehicleId && t.assignedVehicleId !== hook?.vehicle?.id}>{t.registrationNumber}{t.assignedVehicleId && t.assignedVehicleId !== hook?.vehicle?.id ? ' · hooked elsewhere' : ''}</MenuItem>)}</TextField></DialogContent><DialogActions sx={{ px: 3, pb: 2 }}><Button onClick={() => setHook(null)} sx={{ borderRadius: 2, textTransform: 'none' }}>Cancel</Button><Button variant="contained" disableElevation disabled={saving} onClick={saveHook} sx={{ borderRadius: 2, fontWeight: 700, textTransform: 'none' }}>{saving ? 'Saving…' : 'Save'}</Button></DialogActions></Dialog>
   </Box>;

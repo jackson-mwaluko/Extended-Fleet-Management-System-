@@ -39,7 +39,11 @@ export const registerSchema = {
   }),
 };
 
-export const forgotPasswordSchema = { body: z.object({ email: z.string().email() }) };
+// Email, username or truck number (drivers sign in with their truck number).
+export const forgotPasswordSchema = {
+  body: z.object({ identifier: z.string().trim().max(200).optional(), email: z.string().trim().max(200).optional() })
+    .refine((b) => Boolean((b.identifier || b.email || '').trim()), { message: 'Enter your email or username' }),
+};
 export const resetPasswordSchema = {
   body: z.object({ token: z.string().min(10), password: z.string().min(8, 'Password must be at least 8 characters') }),
 };

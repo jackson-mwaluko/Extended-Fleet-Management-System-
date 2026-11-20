@@ -7,6 +7,7 @@ import {
   runOverstaySweep, runFinePaymentReminder, runStageDelaySweep,
 } from './reminder.service.js';
 import { processExpiredHandovers } from './fleet/handover.service.js';
+import { endExpiredStatusPeriods } from './fleet/driverStatusPeriods.service.js';
 import { runOperationalExceptionSweep } from './operationalFlow.service.js';
 import { runSheqRemindersForUser } from '../controllers/sheq/deepOperationsController.js';
 import { runSheqDayBeforeReminders, EVENT_TZ } from './sheq/sheqEventNotice.service.js';
@@ -27,7 +28,7 @@ export function startScheduler() {
       // runStageDelaySweep asks which LEG is late, not just whether the whole
       // journey is; a truck stuck at the border and one stuck at the
       // offloading site need different calls.
-      await Promise.all([runTonerCheck(), runSubscriptionCheck(), processExpiredHandovers(), runOverstaySweep(), runStageDelaySweep()]);
+      await Promise.all([runTonerCheck(), runSubscriptionCheck(), processExpiredHandovers(), runOverstaySweep(), runStageDelaySweep(), endExpiredStatusPeriods()]);
     } catch (e) { logger.error({ err: e.message }, 'hourly checks failed'); }
   });
 

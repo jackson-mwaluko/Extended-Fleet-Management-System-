@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import {
   Box, Button, ButtonBase, Dialog, DialogTitle, DialogContent, DialogActions, Grid, TextField,
   Stack, Typography, InputAdornment, IconButton, Tooltip, MenuItem,
@@ -22,6 +23,8 @@ import { useToast } from '../../context/ToastContext.jsx';
 import { useFleetPermissions } from '../../utils/fleetPermissions.js';
 import FleetBulkImport from '../../components/fleet/FleetBulkImport.jsx';
 import FleetQrLabelDialog from '../../components/fleet/FleetQrLabelDialog.jsx';
+import AssetCardPanel from '../../components/fleet/AssetCardPanel.jsx';
+import CreditCardIcon from '@mui/icons-material/CreditCardOutlined';
 import { pretty } from './_shared.js';
 import { pageSx } from './_ui.jsx';
 import { Deck, Glass, StatusPill } from '../../components/dashboard/commandUi.jsx';
@@ -44,6 +47,7 @@ export const TRAILER_FILTERS = {
 };
 
 export default function Trailers() {
+  const navigate = useNavigate();
   const { toast } = useToast();
   const { can } = useFleetPermissions();
   const [rows, setRows] = useState([]);
@@ -57,10 +61,12 @@ export default function Trailers() {
   const [show, setShow] = useState('ALL');
   const pick = (key) => () => setShow((v) => (v === key ? 'ALL' : key));
   const [qr, setQr] = useState(null);
+  const [cardFor, setCardFor] = useState(null); // the trailer whose registration card is open
+  const [onlyMine, setOnlyMine] = useState(false); // a TC: only trailers on their trucks
 
   const load = useCallback(async () => {
     setLoading(true);
-    try { const { data } = await api.get('/fleet/trailers'); setRows(data.data || []); } catch { setRows([]); } finally { setLoading(false); }
+    try { const { data } = await api.get('/fleet/trailers'); setRows(data.data || []); setOnlyMine(Boolean(data.meta?.onlyMine)); } catch { setRows([]); } finally { setLoading(false); }
   }, []);
   useEffect(() => { load(); }, [load]);
 
@@ -79,6 +85,13 @@ export default function Trailers() {
   }), [rows]);
 
   const openCreate = () => { setEditingId(null); setForm(empty); setDialog(true); };
+  // The Fleet Register's "Add trailer" lands here with ?new=1.
+  const [searchParams, setSearchParams] = useSearchParams();
+  useEffect(() => {
+    if (searchParams.get('new') !== '1') return;
+    if (can('fleet.trailer.create')) openCreate();
+    const next = new URLSearchParams(searchParams); next.delete('new'); setSearchParams(next, { replace: true });
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const openEdit = (row) => {
     setEditingId(row.id);
     setForm({
@@ -128,6 +141,7 @@ export default function Trailers() {
     { field: 'status', headerName: 'Status', width: 170, renderCell: (p) => <SoftPill label={pretty(p.value)} color={STATUS_COLOUR[p.value] || '#64748b'} /> },
     { field: 'actions', headerName: '', width: 105, sortable: false, filterable: false, renderCell: ({ row }) => <Stack direction="row" onClick={(e) => e.stopPropagation()}>
       {can('fleet.trailer.update') && <Tooltip title="Edit trailer"><IconButton size="small" aria-label={`Edit ${row.registrationNumber}`} onClick={() => openEdit(row)} sx={{ color: 'primary.main' }}><EditIcon fontSize="small" /></IconButton></Tooltip>}
+      <Tooltip title="Registration card: view, download or upload"><IconButton size="small" aria-label={`Card of ${row.registrationNumber}`} onClick={() => setCardFor(row)} sx={{ color: '#0891b2' }}><CreditCardIcon fontSize="small" /></IconButton></Tooltip>
       <Tooltip title="Permanent QR"><IconButton size="small" aria-label={`QR for ${row.registrationNumber}`} onClick={() => showQr(row)}><QrCode2Icon fontSize="small" /></IconButton></Tooltip>
     </Stack> },
   ];
@@ -135,16 +149,16 @@ export default function Trailers() {
   const quiet = summary.maintenance === 0;
   return <Box sx={pageSx}>
     <Deck label="Trailers">
-    <PageTitle icon={RvHookupIcon} title="Trailers" lede={quiet ? 'No trailers are in maintenance or out of service.' : 'Every trailer by registration, with its chassis, owner and state.'}>
+    <PageTitle icon={RvHookupIcon} title={onlyMine ? 'My trailers' : 'Trailers'} lede={onlyMine ? 'The trailers hooked to your trucks and the trucks you are covering.' : quiet ? 'No trailers are in maintenance or out of service.' : 'Every trailer by registration, with its chassis, owner and state.'}>
       {!loading && <StatusPill label={quiet ? 'All clear' : `${summary.maintenance} in maintenance`} tone={quiet ? 'success' : 'warning'} pulse={!quiet} />}
       <Tooltip title="Refresh"><span><IconButton aria-label="Refresh trailers" onClick={load} disabled={loading} sx={{ border: '1px solid', borderColor: 'divider', borderRadius: '12px', width: 38, height: 38 }}><RefreshIcon sx={{ fontSize: 18 }} /></IconButton></span></Tooltip>
-      {can('fleet.data.import') && <FleetBulkImport buttonLabel="Bulk add trailers" buttonSx={{ borderRadius: '12px', textTransform: 'none', fontWeight: 750, height: 38 }} title="Bulk add trailers" description="Import trailers using registration number as the primary key." templateUrl="/fleet/import/trailers/template" previewUrl="/fleet/import/trailers/preview" importUrl="/fleet/import/trailers" helpLines={['Re-importing the same registration updates it.', 'Review any changes to existing trailer details before confirming the import.']} onDone={load} />}
+      {(can('fleet.data.import') || can('fleet.asset.import')) && <FleetBulkImport buttonLabel="Bulk add trailers" buttonSx={{ borderRadius: '12px', textTransform: 'none', fontWeight: 750, height: 38 }} title="Bulk add trailers" description="Import trailers using registration number as the primary key." templateUrl="/fleet/import/trailers/template" previewUrl="/fleet/import/trailers/preview" importUrl="/fleet/import/trailers" helpLines={['Re-importing the same registration updates it.', 'Review any changes to existing trailer details before confirming the import.']} onDone={load} />}
       {can('fleet.trailer.create') && <Button variant="contained" disableElevation startIcon={<AddIcon />} onClick={openCreate} sx={{ borderRadius: '12px', textTransform: 'none', fontWeight: 800, height: 38 }}>Add trailer</Button>}
     </PageTitle>
 
     {/* ── Figures: each narrows the list ── */}
     <Box sx={{ display: 'grid', gap: 1.25, mb: 1.75, gridTemplateColumns: { xs: '1fr 1fr', sm: 'repeat(3, minmax(0, 1fr))', lg: 'repeat(6, minmax(0, 1fr))' } }}>
-      <FigureTile icon={RvHookupIcon} color="#4f46e5" value={loading ? null : summary.total} label="Registered trailers" hint="Every trailer on the fleet" active={show === 'ALL' && !status} onClick={() => { setShow('ALL'); setStatus(''); }} />
+      <FigureTile icon={RvHookupIcon} color="#4f46e5" value={loading ? null : summary.total} label={onlyMine ? 'My trailers' : 'Registered trailers'} hint={onlyMine ? 'Hooked to your trucks' : 'Every trailer on the fleet'} active={show === 'ALL' && !status} onClick={() => { setShow('ALL'); setStatus(''); }} />
       <FigureTile icon={CheckCircleIcon} color="#16a34a" value={loading ? null : summary.available} label="Available" hint="Free to hook" active={show === 'AVAILABLE'} onClick={pick('AVAILABLE')} />
       <FigureTile icon={LinkIcon} color="#0891b2" value={loading ? null : summary.working} label="Hooked or in use" hint="Assigned to a truck or on a trip" active={show === 'WORKING'} onClick={pick('WORKING')} />
       <FigureTile icon={BuildIcon} color="#f59e0b" value={loading ? null : summary.maintenance} label="Maintenance" hint="Under maintenance or out of service" active={show === 'MAINTENANCE'} onClick={pick('MAINTENANCE')} />
@@ -178,12 +192,14 @@ export default function Trailers() {
         <Typography sx={{ fontSize: 12.5, color: 'text.secondary' }}>Showing {filtered.length} of {rows.length} trailers</Typography>
         {(search || status || show !== 'ALL') && <Button size="small" onClick={() => { setSearch(''); setStatus(''); setShow('ALL'); }} sx={{ textTransform: 'none', fontWeight: 750 }}>Show all</Button>}
       </Stack>
-      <Box sx={{ height: 640 }}><DataGrid rows={filtered} columns={columns} loading={loading} getRowId={(r) => r.id} disableRowSelectionOnClick rowHeight={62} columnHeaderHeight={46} pageSizeOptions={[25, 50, 100]} initialState={{ pagination: { paginationModel: { pageSize: 25 } } }}
+      <Box sx={{ height: 640 }}><DataGrid rows={filtered} columns={columns} loading={loading} getRowId={(r) => r.id} disableRowSelectionOnClick
+        onCellClick={(p, e) => { if (p.field === 'actions' || p.field === '__actions' || e.target.closest?.('button, a, input')) return; navigate(`/fleet/trailers/${p.row.id}`); }} rowHeight={62} columnHeaderHeight={46} pageSizeOptions={[25, 50, 100]} initialState={{ pagination: { paginationModel: { pageSize: 25 } } }}
         sx={{
           border: 0, borderTop: '1px solid', borderColor: 'divider', borderRadius: 0,
           '& .MuiDataGrid-columnHeaders, & .MuiDataGrid-columnHeader, & .MuiDataGrid-filler': { bgcolor: (t) => (t.palette.mode === 'light' ? '#f8f9fc' : t.palette.background.paper) },
           '& .MuiDataGrid-columnHeaderTitle': { fontSize: 12.5, fontWeight: 800, color: 'text.secondary', textTransform: 'none', letterSpacing: 0 },
           '& .MuiDataGrid-row:hover': { bgcolor: (t) => alpha(t.palette.primary.main, 0.04) },
+          '& .MuiDataGrid-row': { cursor: 'pointer' },
           // The grid sets each cell's line height to the row height; reset it so two-line cells and pills keep their size.
           '& .MuiDataGrid-cell': { fontSize: 13.5, borderColor: (t) => alpha(t.palette.divider, 0.5), display: 'flex', alignItems: 'center', lineHeight: 'normal !important' },
         }} /></Box>
@@ -208,5 +224,10 @@ export default function Trailers() {
     </Dialog>
 
     <FleetQrLabelDialog open={!!qr} onClose={() => setQr(null)} qr={qr} />
+    <Dialog open={!!cardFor} onClose={() => setCardFor(null)} maxWidth="sm" fullWidth PaperProps={{ sx: { borderRadius: '20px' } }}>
+      <DialogTitle sx={{ fontWeight: 900 }}>Trailer {cardFor?.registrationNumber}</DialogTitle>
+      <DialogContent dividers>{cardFor && <AssetCardPanel ownerType="TRAILER" assetId={cardFor.id} registration={cardFor.registrationNumber} flat />}</DialogContent>
+      <DialogActions><Button onClick={() => setCardFor(null)} sx={{ textTransform: 'none', fontWeight: 800 }}>Close</Button></DialogActions>
+    </Dialog>
   </Box>;
 }

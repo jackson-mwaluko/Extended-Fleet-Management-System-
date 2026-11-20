@@ -5516,6 +5516,29 @@ model FleetAccessDelegationHistory {
 // way to find and re-sync the specific people it was given to — especially
 // for bundles like WORKSHOP_MANAGER or a custom one that aren't anyone's
 // actual Role, so there is no `User.role` to match on.
+// A TC asking for a reserve-pool driver for one of their trucks (when the
+// company's reservePickMode is REQUEST). Approving puts the driver on the truck.
+model DriverPoolRequest {
+  id            String    @id @default(cuid())
+  companyId     String
+  driverId      String
+  vehicleId     String
+  requestedById String // the TC's user
+  coordinatorId String? // the TC's employee record
+  reason        String? // why the truck's current driver comes off (if it has one)
+  note          String?
+  status        String    @default("PENDING") // PENDING | APPROVED | REJECTED | CANCELLED
+  decidedById   String?
+  decidedAt     DateTime?
+  decisionNote  String?
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  @@index([companyId, status])
+  @@index([driverId, status])
+  @@index([requestedById, status])
+}
+
 model FleetBundleAssignment {
   id           String   @id @default(cuid())
   userId       String
@@ -5554,6 +5577,9 @@ model FleetSetting {
   id                           String   @id @default(cuid())
   companyId                    String   @unique
   allowExternalDrivers         Boolean  @default(false)
+  // How a TC gets a reserve-pool driver: PICK (straight onto their truck) or
+  // REQUEST (a TM, OM or Driver Pool officer approves first).
+  reservePickMode              String   @default("PICK")
   driverPaymentMode            String   @default("TREASURY") // TREASURY | PAYROLL | OFFCYCLE | REIMBURSEMENT | TRIP_ADVANCE | CASH_ADVANCE
   fuelReservePercent           Decimal  @default(10) @db.Decimal(5, 2)
   complianceAlertDays          String   @default("90,60,30,14,7,1") // configurable intervals
@@ -5685,6 +5711,10 @@ model DriverProfile {
   employeeId            String?        @unique // links to Employee; null only for authorised external drivers
   externalName          String? // used only when allowExternalDrivers and no employee link
   externalPhone         String?
+  driverCode            String? // Driver ID, given automatically (DRV-0001, DRV-0002 … per company)
+  email                 String?
+  dateOfBirth           DateTime?
+  gender                String? // MALE | FEMALE
   operationalName       String? // Fleet display name; editable by the driver and authorised operations staff
   operationalPhone      String? // Fleet contact number; does not overwrite the HR master record
   profilePhotoUrl       String?
@@ -5721,6 +5751,7 @@ model DriverProfile {
   // half of a merge releases its licence to NULL, and Postgres lets NULLs
   // repeat, so drivers with no licence on file are unaffected.
   @@unique([companyId, licenceNumber])
+  @@unique([companyId, driverCode])
   @@index([companyId, opStatus])
 }
 
@@ -5751,7 +5782,9 @@ model VehicleDriverAssignment {
   assignedById String?
   assignedAt   DateTime  @default(now())
   unassignedAt DateTime?
-  reason       String?
+  reason       String? // why they were put on this truck
+  endReason    String? // why they came off it
+  endedById    String? // who took them off (null = system / HR)
 
   @@index([vehicleId, unassignedAt])
   @@index([driverId])
@@ -10310,6 +10343,45 @@ model TripStop {
 }
 
 // A charge expected on the trip (budget only): compared with TripExpense.
+/// A sub route: the client changed the offloading point after the truck left.
+/// The trip keeps its number; each change is recorded here, in order, with what
+/// it did to distance, revenue, fuel and days. The first one keeps the original
+/// destination. Recorded by the TC (own trucks) or TM/OM; no approval step.
+model TripSubRoute {
+  id                      String    @id @default(cuid())
+  companyId               String
+  tripId                  String
+  sequence                Int
+  fromPoint               String?
+  toPoint                 String
+  changedAt               DateTime
+  truckLocation           String?
+  kmDone                  Decimal?  @db.Decimal(10, 1)
+  kmToNewPoint            Decimal?  @db.Decimal(10, 1)
+  previousDistanceKm      Decimal?  @db.Decimal(10, 1)
+  newDistanceKm           Decimal?  @db.Decimal(10, 1)
+  extraKm                 Decimal?  @db.Decimal(10, 1)
+  // EXTRA_KM (extra km x rate), FIXED, RERATE (new total revenue), NONE
+  chargeMode              String    @default("EXTRA_KM")
+  ratePerKm               Decimal?  @db.Decimal(14, 2)
+  chargeAmount            Decimal?  @db.Decimal(14, 2)
+  previousRevenue         Decimal?  @db.Decimal(14, 2)
+  newRevenue              Decimal?  @db.Decimal(14, 2)
+  currency                String    @default("TZS")
+  extraFuelLitres         Decimal?  @db.Decimal(10, 2)
+  extraDays               Int?
+  previousExpectedArrival DateTime?
+  newExpectedArrival      DateTime?
+  clientReference         String?
+  requestedBy             String?
+  reason                  String?
+  createdById             String?
+  createdAt               DateTime  @default(now())
+
+  @@unique([tripId, sequence])
+  @@index([companyId, tripId])
+}
+
 model TripPlannedCharge {
   id            String          @id @default(cuid())
   companyId     String

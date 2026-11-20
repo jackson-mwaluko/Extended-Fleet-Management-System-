@@ -12,7 +12,7 @@ import tripSvc from '../../services/fleet/trip.service.js';
 import { normalizeFleetIdentifier, syncFleetAssetIdentity } from '../../services/fleet/assetIdentity.service.js';
 import { assertCoordinatorCapacity } from '../../services/fleet/capacity.service.js';
 import { resolveOrCreateCoordinatorFromImport } from '../../services/fleet/driverIdentity.service.js';
-import { pushExternalDriverToHr } from './registryController.js';
+import { pushExternalDriverToHr, nextDriverCode } from './registryController.js';
 import { resolveCoordinatorEmploymentId } from '../../services/fleet/coordinatorImportIdentity.js';
 import { resolveImportClient } from '../../services/fleet/cargoImport.service.js';
 import { loadFleetRegistrationIndex } from '../../services/fleet/opsImport.service.js';
@@ -1433,7 +1433,7 @@ async function runSetsImport(req, res, dryRun, opsMode = false) {
           }
           if (!dryRun) {
             await prisma.$transaction(async (tx) => {
-              await tx.vehicleDriverAssignment.updateMany({ where: { companyId, unassignedAt: null, OR: [{ vehicleId: truck.id }, { driverId: driver.id }] }, data: { unassignedAt: new Date(), reason: 'Complete Set bulk update' } });
+              await tx.vehicleDriverAssignment.updateMany({ where: { companyId, unassignedAt: null, OR: [{ vehicleId: truck.id }, { driverId: driver.id }] }, data: { unassignedAt: new Date(), endReason: 'Complete Set bulk update', endedById: req.user.id } });
               await tx.vehicle.updateMany({ where: { companyId, assignedDriverId: driver.id, NOT: { id: truck.id } }, data: { assignedDriverId: null } });
               await tx.driverProfile.updateMany({ where: { companyId, assignedVehicleId: truck.id, NOT: { id: driver.id } }, data: { assignedVehicleId: null } });
               await tx.vehicleDriverAssignment.create({ data: { companyId, vehicleId: truck.id, driverId: driver.id, assignedById: req.user.id, reason: 'Complete Set bulk update' } });
@@ -1638,6 +1638,9 @@ async function runSetsImport(req, res, dryRun, opsMode = false) {
 // ── Bulk drivers ─────────────────────────────────────────────────────────────
 async function runDriverImport(req, dryRun, onProgress) {
   const companyId = await requireCompany(req);
+  // From the Driver Pool page: new drivers go into the reserve pool (no TC, no truck) for any TC to pick.
+  const toPool = String(req.query?.reservePool || '') === '1';
+  const newDriverExtras = async () => ({ driverCode: await nextDriverCode(companyId), ...(toPool ? { category: 'RESERVE', assignedCoordinatorId: null } : {}) });
   const { rows, errors } = await resolveRows(req, DRIVER_SPEC);
   if (!rows.length && !errors.length) throw ApiError.badRequest('The sheet has no data rows to import');
   const excludeRows = dryRun ? new Set() : parseExcludeRows(req);
@@ -1766,7 +1769,7 @@ async function runDriverImport(req, dryRun, onProgress) {
         preview.push({
           row: r.__row, driverName: r.driverName || null, matchedEmployee: !!employee,
           action: existing ? (changeConfirmations.length ? 'update' : 'unchanged') : 'create', status: 'ready',
-          message: `${existing ? (changeConfirmations.length ? 'Will update supplied driver details; blank cells keep saved values' : 'No changes; existing driver values will be kept') : `Will create ${employee ? 'matched employee driver' : 'external driver'}`}${docCount ? ` + ${docCount} document(s)` : ''}${rowIdentifierConflicts.length ? `; ${rowIdentifierConflicts.length} duplicate licence/passport value(s) will be skipped` : ''}`,
+          message: `${existing ? (changeConfirmations.length ? 'Will update supplied driver details; blank cells keep saved values' : 'No changes; existing driver values will be kept') : `Will create ${employee ? 'matched employee driver' : 'external driver'}${toPool ? ' in the reserve pool' : ''}`}${docCount ? ` + ${docCount} document(s)` : ''}${rowIdentifierConflicts.length ? `; ${rowIdentifierConflicts.length} duplicate licence/passport value(s) will be skipped` : ''}`,
           changeConfirmations, requiresConfirmation: changeConfirmations.length > 0,
           identifierConflicts: rowIdentifierConflicts,
           include: true,
@@ -1792,14 +1795,14 @@ async function runDriverImport(req, dryRun, onProgress) {
           if (!changes.length) { driver = existing; wasUnchanged = true; }
           else { driver = await prisma.driverProfile.update({ where: { id: existing.id }, data: driverUpdateData }); wasUpdate = true; }
         }
-        else driver = await prisma.driverProfile.create({ data: { companyId, employeeId: employee.id, createdById: req.user.id, ...driverData } });
+        else driver = await prisma.driverProfile.create({ data: { companyId, employeeId: employee.id, createdById: req.user.id, ...driverData, ...(await newDriverExtras()) } });
         profileByEmployee.set(employee.id, driver);
       } else {
         // One last look at the live table — see findExistingDriverLive.
         const live = await findExistingDriverLive(companyId, { name: r.driverName, phone: r.driverPhone, licence: r.licenceNumber });
         if (live) { driver = live; wasUnchanged = true; }
         else {
-          driver = await prisma.driverProfile.create({ data: { companyId, externalName: r.driverName || null, externalPhone: r.driverPhone || null, createdById: req.user.id, ...driverData } });
+          driver = await prisma.driverProfile.create({ data: { companyId, externalName: r.driverName || null, externalPhone: r.driverPhone || null, createdById: req.user.id, ...driverData, ...(await newDriverExtras()) } });
           // Push to HR enrollment queue (fire-and-forget)
           pushExternalDriverToHr(driver, companyId, { autoEnroll: true }).catch(() => {});
         }

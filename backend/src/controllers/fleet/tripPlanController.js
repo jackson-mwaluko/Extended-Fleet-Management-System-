@@ -2,6 +2,8 @@
  * GET  /fleet/trips/:id/plan    the trip's plan and how it is going
  * PUT  /fleet/trips/:id/plan    change it (a coordinator: only on their own trucks)
  * GET  /fleet/trips/:id/report  the full trip report, ?format=pdf|docx|xlsx
+ * GET  /fleet/trips/:id/sub-routes   changes of offloading point after departure
+ * POST /fleet/trips/:id/sub-routes   record one (TC on own trucks, TM/OM); updates the trip at once
  */
 import prisma from '../../config/prisma.js';
 import asyncHandler from '../../utils/asyncHandler.js';
@@ -11,6 +13,7 @@ import { canAccessFleetCompany } from '../../utils/fleetAccess.js';
 import { assertCoordinatorTruck } from '../../services/fleet/coordinatorTrucks.js';
 import { resolveDriverProfileId } from '../../services/fleet/dailyUpdate.service.js';
 import { loadTripPlan, saveTripPlan, tripReportData } from '../../services/fleet/tripPlan.service.js';
+import { listSubRoutes, recordSubRoute } from '../../services/fleet/subRoute.service.js';
 import { sendBrandedReport } from './reportController.js';
 import { loadBrand, fetchLogo } from '../../utils/companyBrand.js';
 
@@ -42,6 +45,19 @@ export const updateTripPlan = asyncHandler(async (req, res) => {
   await logActivity({ userId: req.user.id, action: 'UPDATE', entity: 'TripPlan', entityId: trip.id, metadata: { parts: Object.keys(req.body || {}) }, ipAddress: req.ip }).catch(() => {});
   const fresh = await prisma.trip.findUnique({ where: { id: trip.id } });
   res.json({ success: true, data: await loadTripPlan(fresh) });
+});
+
+export const getSubRoutes = asyncHandler(async (req, res) => {
+  const trip = await tripFor(req);
+  res.json({ success: true, data: await listSubRoutes(trip.id) });
+});
+
+export const postSubRoute = asyncHandler(async (req, res) => {
+  const trip = await tripFor(req, { write: true });
+  const row = await recordSubRoute(trip, req.body, req.user);
+  await logActivity({ userId: req.user.id, action: 'CREATE', entity: 'TripSubRoute', entityId: row.id, metadata: { tripId: trip.id, from: row.fromPoint, to: row.toPoint, extraKm: Number(row.extraKm ?? 0), chargeMode: row.chargeMode }, ipAddress: req.ip }).catch(() => {});
+  const fresh = await prisma.trip.findUnique({ where: { id: trip.id } });
+  res.status(201).json({ success: true, data: { subRoute: row, plan: await loadTripPlan(fresh) } });
 });
 
 export const tripReport = asyncHandler(async (req, res) => {

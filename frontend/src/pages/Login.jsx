@@ -96,21 +96,23 @@ export default function Login() {
   };
 
   const openForgot = () => {
-    setForgotEmail(identifier.includes('@') ? identifier.trim() : '');
+    // Whatever they typed to sign in: email, username or truck number.
+    setForgotEmail(identifier.trim());
     setForgotSent(null);
     setForgotError('');
     setForgotOpen(true);
   };
 
-  const forgotValid = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(forgotEmail.trim());
+  const forgotIsEmail = forgotEmail.includes('@');
+  const forgotValid = forgotIsEmail ? /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(forgotEmail.trim()) : forgotEmail.trim().length >= 3;
   const sendReset = async (e) => {
     e?.preventDefault();
     if (!forgotValid || forgotBusy) return;
     setForgotBusy(true);
     setForgotError('');
     try {
-      const { data } = await api.post('/auth/forgot-password', { email: forgotEmail.trim() }, { _silent: true });
-      setForgotSent({ email: forgotEmail.trim(), devLink: data?.devLink || null });
+      const { data } = await api.post('/auth/forgot-password', { identifier: forgotEmail.trim() }, { _silent: true });
+      setForgotSent({ email: forgotEmail.trim(), isEmail: forgotIsEmail, devLink: data?.devLink || null });
     } catch (err) {
       const status = err.response?.status;
       setForgotError(status === 429
@@ -253,8 +255,9 @@ export default function Login() {
             {forgotSent ? (
               <>
                 <span className="fleet-dialog__icon fleet-dialog__icon--ok" aria-hidden="true"><MarkEmailReadOutlinedIcon /></span>
-                <h3 id="forgot-title">Check your email</h3>
-                <p>If <b>{forgotSent.email}</b> has a FleetOps account, a reset link is on its way. It works once and expires in 30 minutes. Check spam if it does not arrive.</p>
+                <h3 id="forgot-title">Request sent</h3>
+                <p>If <b>{forgotSent.email}</b> has a FleetOps account with an email, a reset link is on its way to that email. It works once and expires in 30 minutes. Check spam if it does not arrive.</p>
+                <p>Drivers and accounts without an email: your <b>Transport Coordinator</b> (or administrator) has been asked to reset your password. They will give you a temporary password to sign in with.</p>
                 {forgotSent.devLink && (
                   <div className="fleet-dialog__dev">
                     <b>No email was sent from this machine.</b> Open the link directly:
@@ -262,7 +265,7 @@ export default function Login() {
                   </div>
                 )}
                 <div className="fleet-dialog__actions">
-                  <button type="button" className="fleet-dialog__btn" onClick={() => setForgotSent(null)}>Use another email</button>
+                  <button type="button" className="fleet-dialog__btn" onClick={() => setForgotSent(null)}>Try another</button>
                   <button type="button" className="fleet-dialog__btn fleet-dialog__btn--primary" onClick={() => setForgotOpen(false)}>Back to sign in</button>
                 </div>
               </>
@@ -270,7 +273,7 @@ export default function Login() {
               <form onSubmit={sendReset} noValidate>
                 <span className="fleet-dialog__icon" aria-hidden="true"><LockResetOutlinedIcon /></span>
                 <h3 id="forgot-title">Reset your password</h3>
-                <p>Enter the email you sign in with and we will send you a link to choose a new password. Drivers who sign in with a truck number should ask their coordinator to reset it.</p>
+                <p>Enter the email, username or truck number you sign in with. If the account has an email we send a link to choose a new password; otherwise your coordinator or administrator is asked to reset it for you.</p>
                 {forgotError && (
                   <div className="fleet-login__error" role="alert">
                     <ErrorOutlineOutlinedIcon sx={{ fontSize: 18, flexShrink: 0, mt: 0.1 }} />
@@ -280,19 +283,19 @@ export default function Login() {
                 <div className="fleet-login__input-wrap">
                   <MailOutlineIcon />
                   <input
-                    type="email"
-                    aria-label="Email"
-                    autoComplete="email"
+                    type="text"
+                    aria-label="Email, username or truck number"
+                    autoComplete="username"
                     value={forgotEmail}
                     onChange={(e) => setForgotEmail(e.target.value)}
-                    placeholder="you@company.com"
+                    placeholder="you@company.com or T123ABC"
                     autoFocus
                   />
                 </div>
                 <div className="fleet-dialog__actions">
                   <button type="button" className="fleet-dialog__btn" disabled={forgotBusy} onClick={() => setForgotOpen(false)}>Cancel</button>
                   <button type="submit" className="fleet-dialog__btn fleet-dialog__btn--primary" disabled={forgotBusy || !forgotValid}>
-                    {forgotBusy ? 'Sending…' : 'Send reset link'}
+                    {forgotBusy ? 'Sending…' : 'Reset password'}
                   </button>
                 </div>
               </form>

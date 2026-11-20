@@ -12,6 +12,121 @@ import { buildMaintenanceHistory } from './maintenanceHistoryController.js';
 import { resolveFleetCompanyId } from '../../utils/fleetCompany.js';
 import { drawPdfLetterhead, stampPdfFooters } from '../../utils/pdfLetterhead.js';
 import { coordinatorEmployeeForUser, activeTemporaryAssignmentsForCoordinator, activeOutgoingAssignmentsForCoordinator } from '../../services/fleet/responsibility.service.js';
+import { tripMovementReport, TRIP_MOVEMENT_COLUMNS } from '../../services/fleet/tripMovementReport.service.js';
+import { fleetRegisterSummary } from '../../services/fleet/fleetRegister.service.js';
+import { driverPoolSummary } from '../../services/fleet/driverPoolDashboard.service.js';
+import { listExchanges } from '../../services/fleet/driverExchange.service.js';
+import { hasFleetPermission } from '../../utils/fleetAccess.js';
+
+/*
+ * Reports only for the people holding a special duty (and Super Admin, who holds
+ * every permission). Anyone else, even with fleet.report.export, cannot pull them.
+ */
+export const DUTY_REPORTS = {
+  'fleet-additions': 'fleet.register.view',
+  'driver-pool': 'fleet.driver.pool.manage',
+  'driver-exchanges': 'fleet.driver.pool.manage',
+};
+const stamp = (v) => (v ? new Date(v).toLocaleString('en-GB', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : '—');
+const periodOf = (req, fallbackDays = 30) => {
+  const from = req.query.dateFrom ? new Date(req.query.dateFrom) : null;
+  const to = req.query.dateTo ? new Date(req.query.dateTo) : null;
+  if (to && !Number.isNaN(to.getTime())) to.setHours(23, 59, 59, 999);
+  return {
+    from: from && !Number.isNaN(from.getTime()) ? from : new Date(Date.now() - fallbackDays * 864e5),
+    to: to && !Number.isNaN(to.getTime()) ? to : null,
+    label: req.query.dateFrom || req.query.dateTo ? reportPeriod(req) : `Last ${fallbackDays} days`,
+  };
+};
+
+/** The three duty reports. `where` is the company scope. */
+async function dutyReport(key, req, companyId) {
+  const where = { companyId };
+  const period = periodOf(req);
+  if (key === 'fleet-additions') {
+    const r = await fleetRegisterSummary(where, { from: period.from, to: period.to, take: 5000 });
+    const rows = r.recent;
+    return {
+      title: 'Fleet Additions Report',
+      reportPeriod: `Trucks and trailers added · ${period.label}`,
+      columns: [
+        { header: 'Type', key: 'type', width: 9 }, { header: 'Plate', key: 'plate', width: 13 }, { header: 'Make / model', key: 'description', width: 22 },
+        { header: 'Chassis', key: 'chassis', width: 20 }, { header: 'Company', key: 'company', width: 18 }, { header: 'Added on', key: 'added', width: 17 },
+        { header: 'Added by', key: 'addedBy', width: 18 }, { header: 'TC / hooked to', key: 'link', width: 18 }, { header: 'Driver', key: 'driver', width: 18 },
+        { header: 'Status', key: 'status', width: 13 }, { header: 'Compliance documents', key: 'docs', width: 16 },
+      ],
+      rows: rows.map((x) => ({
+        type: x.kind === 'TRUCK' ? 'Truck' : 'Trailer', plate: x.registrationNumber, description: x.description || '—', chassis: x.chassisNumber || '—',
+        company: x.company || '—', added: stamp(x.createdAt), addedBy: x.addedBy || '—',
+        link: x.kind === 'TRUCK' ? (x.coordinator || 'No TC') : (x.hookedTo ? `On ${x.hookedTo}` : 'Not hooked'),
+        driver: x.kind === 'TRUCK' ? (x.driver?.name || 'No driver') : '—',
+        status: `${pretty(x.status)}${x.isActive ? '' : ' (inactive)'}`, docs: x.complianceDocuments ? String(x.complianceDocuments) : 'Missing',
+      })),
+      summary: {
+        'Trucks added': rows.filter((x) => x.kind === 'TRUCK').length,
+        'Trailers added': rows.filter((x) => x.kind === 'TRAILER').length,
+        'Still without compliance documents': rows.filter((x) => x.isActive && !x.complianceDocuments).length,
+        'Trucks on the books': r.totals.trucks, 'Trailers on the books': r.totals.trailers,
+        'Trucks without a TC': r.gaps.trucksNoTc,
+      },
+    };
+  }
+  if (key === 'driver-pool') {
+    const r = await driverPoolSummary(where, { withAll: true });
+    const inPeriod = r.all.filter((d) => new Date(d.createdAt) >= period.from && (!period.to || new Date(d.createdAt) <= period.to))
+      .sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
+    const driverCols = [
+      { header: 'Driver', key: 'name', width: 22 }, { header: 'Phone', key: 'phone', width: 14 }, { header: 'Licence', key: 'licence', width: 16 },
+      { header: 'Licence expiry', key: 'licenceExpiry', width: 13 }, { header: 'Truck / last truck', key: 'truck', width: 18 }, { header: 'TC', key: 'tc', width: 18 },
+      { header: 'Login', key: 'login', width: 9 }, { header: 'In pool', key: 'pool', width: 8 }, { header: 'Added on', key: 'added', width: 17 }, { header: 'Added by', key: 'addedBy', width: 18 },
+    ];
+    const row = (d) => ({
+      name: d.name, phone: d.phone || '—', licence: d.licenceNumber || '—', licenceExpiry: d.licenceExpiry ? date(d.licenceExpiry) : '—',
+      truck: d.truck ? d.truck.registrationNumber : d.lastTruck?.registrationNumber ? `Last: ${d.lastTruck.registrationNumber}` : 'None',
+      tc: d.coordinator || '—', login: d.hasLogin ? 'Yes' : 'No', pool: d.inPool ? 'Yes' : 'No', added: stamp(d.createdAt), addedBy: d.addedBy || '—',
+    });
+    return {
+      title: 'Driver Pool Report',
+      reportPeriod: `Drivers added · ${period.label}`,
+      summary: {
+        'Active drivers': r.totals.drivers, 'In the reserve pool': r.totals.inPool, 'Without a truck': r.totals.noTruck,
+        'Without a login': r.totals.noLogin, 'Licences expired or ending in 30 days': r.totals.licenceExpiring,
+        'Added in the period': inPeriod.length, 'Former drivers': r.totals.former,
+      },
+      sections: [
+        { title: 'Drivers added in the period', columns: driverCols, rows: inPeriod.map(row) },
+        { title: 'Reserve pool now', columns: driverCols, rows: r.pool.map(row) },
+        { title: 'Drivers who cannot sign in yet', columns: driverCols, rows: r.all.filter((d) => !d.hasLogin).map(row) },
+      ],
+      columns: [], rows: [],
+    };
+  }
+  // driver-exchanges
+  const events = await listExchanges({ companyWhere: where, since: period.from });
+  const rows = events.filter((e) => !period.to || new Date(e.at) <= period.to);
+  return {
+    title: 'Driver Exchange Report',
+    reportPeriod: `Driver changes on trucks · ${period.label}`,
+    columns: [
+      { header: 'When', key: 'when', width: 17 }, { header: 'Truck', key: 'truck', width: 12 }, { header: 'What happened', key: 'what', width: 15 },
+      { header: 'Driver on', key: 'on', width: 20 }, { header: 'Came from', key: 'from', width: 16 }, { header: 'Driver off', key: 'off', width: 20 },
+      { header: 'Went to', key: 'went', width: 16 }, { header: 'Reason', key: 'reason', width: 28 }, { header: 'By', key: 'by', width: 16 },
+    ],
+    rows: rows.map((e) => ({
+      when: stamp(e.at), truck: e.truck, what: { EXCHANGE: 'Driver changed', ASSIGNED: 'Driver put on', REMOVED: 'Driver taken off' }[e.type] || e.type,
+      on: e.incoming?.name || '—', from: e.incoming?.from?.label || '—', off: e.outgoing?.name || '—', went: e.outgoing?.wentTo?.label || '—',
+      reason: e.reason || '—', by: e.by || '—',
+    })),
+    summary: {
+      'Changes': rows.length,
+      'Drivers changed': rows.filter((e) => e.type === 'EXCHANGE').length,
+      'Put on an empty truck': rows.filter((e) => e.type === 'ASSIGNED').length,
+      'Taken off (no replacement)': rows.filter((e) => e.type === 'REMOVED').length,
+      'Went to the reserve pool': rows.filter((e) => e.outgoing?.wentTo?.kind === 'POOL').length,
+      'Terminated / inactive': rows.filter((e) => e.outgoing?.wentTo?.kind === 'FORMER').length,
+    },
+  };
+}
 
 const pretty = (v) => v == null ? '' : String(v).replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
 const date = (v) => v ? new Date(v).toLocaleDateString('en-GB') : '—';
@@ -82,6 +197,13 @@ function scopedVehicleWhere(tcScope, field = 'vehicleId') {
 
 async function reportData(req, companyId) {
   const key = String(req.roadPatrolOnly ? 'road-patrol-findings' : req.query.report || 'vehicle-register');
+  // Duty reports: only for the holder of that duty.
+  if (DUTY_REPORTS[key]) {
+    if (!(await hasFleetPermission(req.user, DUTY_REPORTS[key], companyId))) throw ApiError.forbidden('This report is only for the people holding that special duty');
+    return dutyReport(key, req, companyId);
+  }
+  // Every other report needs Fleet report access (a duty holder alone does not get them).
+  if (!req.roadPatrolOnly && !(await hasFleetPermission(req.user, 'fleet.report.export', companyId))) throw ApiError.forbidden('You do not have access to Fleet reports');
   const tcScope = await tcReportScope(req, companyId);
   if (key === 'coordinator-capacity') {
     const rowsAll = await coordinatorCapacityRows(companyId);
@@ -446,6 +568,20 @@ async function reportData(req, companyId) {
       summary: { 'Workshop jobs': jobs.length, 'Open jobs': jobs.filter((j) => !['COMPLETED', 'RELEASED', 'CANCELLED'].includes(j.status)).length, 'Safety-critical jobs': jobs.filter((j) => j.safetyCritical).length, 'Total maintenance cost': money(jobs.reduce((s, j) => s + Number(j.totalCost || 0), 0), jobs[0]?.currency || 'TZS'), 'Total downtime': `${jobs.reduce((s, j) => s + Number(j.downtimeHours || 0), 0)} hours` },
     };
   }
+  // Every trip with each step's date, client, driver, cargo and where it is now.
+  if (key === 'trip-movement') {
+    const from = req.query.dateFrom ? new Date(req.query.dateFrom) : null;
+    const to = req.query.dateTo ? new Date(req.query.dateTo) : null;
+    if (to && !Number.isNaN(to.getTime())) to.setHours(23, 59, 59, 999);
+    const data = await tripMovementReport({ companyId, vehicleIds: tcScope ? tcScope.vehicleIds : null, from: from && !Number.isNaN(from.getTime()) ? from : null, to: to && !Number.isNaN(to.getTime()) ? to : null });
+    return {
+      title: tcScope ? 'Trip Movement & Status Report — My Trucks' : 'Trip Movement & Status Report',
+      reportPeriod: `All open trips, plus trips created ${req.query.dateFrom || req.query.dateTo ? reportPeriod(req) : 'in the last 30 days'}`,
+      columns: TRIP_MOVEMENT_COLUMNS,
+      rows: data.rows,
+      summary: data.summary,
+    };
+  }
   if (key === 'trips') {
     const trips = await prisma.trip.findMany({ where: { companyId, deletedAt: null, ...dateFilter(req), ...scopedVehicleWhere(tcScope) }, orderBy: { createdAt: 'desc' }, take: 2000 });
     return {
@@ -483,7 +619,9 @@ async function reportData(req, companyId) {
 function streamPdf(res, { title, columns = [], rows = [], summary, reportPeriod, sections = [] }, ctx) {
   const allTables = [...(columns.length ? [{ columns, rows }] : []), ...sections.filter((sec) => sec.layout !== 'fields')];
   const landscape = allTables.some((t) => t.columns.length > 8);
-  const doc = new PDFDocument({ size: 'A4', layout: landscape ? 'landscape' : 'portrait', margin: 42, bufferPages: true });
+  // Very wide tables (e.g. Trip Movement, 20+ columns) get an A3 page so they stay readable.
+  const wide = allTables.some((t) => t.columns.length > 14);
+  const doc = new PDFDocument({ size: wide ? 'A3' : 'A4', layout: landscape ? 'landscape' : 'portrait', margin: 42, bufferPages: true });
   res.setHeader('Content-Type', 'application/pdf');
   res.setHeader('Content-Disposition', `attachment; filename="${title.toLowerCase().replace(/[^a-z0-9]+/g, '-')}-${Date.now()}.pdf"`);
   doc.pipe(res);
