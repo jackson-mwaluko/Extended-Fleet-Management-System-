@@ -8,16 +8,55 @@ const http = vi.hoisted(() => ({
   get: vi.fn(async () => ({ data: { data: { trucks: [], trailers: [], drivers: [] } } })),
   post: vi.fn(async () => ({ data: { data: { id: 'x', shipmentNumber: 'SHP-1' } } })),
 }));
-vi.mock('../../../api/client.js', () => ({ api: http }));
+vi.mock('../../../api/client.js', () => ({ api: http, getActingCompany: () => null }));
 vi.mock('../../../context/ToastContext.jsx', () => ({ useToast: () => ({ toast: { success: vi.fn(), error: vi.fn(), warning: vi.fn() } }) }));
 vi.mock('../../../utils/fleetPermissions.js', () => ({ useFleetPermissions: () => ({ can: () => true }) }));
 vi.mock('./useCargoMasters.js', () => ({ useCargoMasters: () => ({ clients: [], cargoTypes: [], locations: [], rates: [], loading: false, reload: vi.fn() }) }));
 vi.mock('./_shared.js', async (orig) => ({ ...(await orig()), requireCompanyId: () => 'c1' }));
-const { default: CargoAllocate, CONTAINER_LABELS, laneRates, sizeFor } = await import('./CargoAllocate.jsx');
+const { default: CargoAllocate, CONTAINER_LABELS, laneRates, sizeFor, truckNotReady } = await import('./CargoAllocate.jsx');
 
 const show = () => render(<ThemeProvider theme={buildTheme('light')}><MemoryRouter><CargoAllocate embedded /></MemoryRouter></ThemeProvider>);
 
 describe('the new shipment form', () => {
+  it('says why a truck is not ready', () => {
+    const ok = { id: 'v1', assignedTrailerId: 't1', assignedDriverId: 'd1' };
+    expect(truckNotReady(ok, { state: 'READY' })).toBeNull();
+    expect(truckNotReady({ id: 'v2' }, null)).toEqual(['No trailer', 'No driver']);
+    expect(truckNotReady(ok, { state: 'NOT_READY', reasons: ['truckCompliance', 'driverDocuments'] })).toEqual(['Truck docs', 'Driver docs']);
+    expect(truckNotReady({ ...ok, blockingShipment: { shipmentNumber: 'SHP-9' } }, { state: 'ON_TRIP' })).toEqual(['On SHP-9']);
+  });
+
+  it('lists ready trucks first and greys out the ones that are not ready', async () => {
+    const trucks = [
+      { id: 'v1', registrationNumber: 'T100AAA' },
+      { id: 'v2', registrationNumber: 'T200BBB', assignedTrailerId: 't2', assignedDriverId: 'd2', assignedTrailerRegistration: 'T9', assignedDriverName: 'ALI' },
+      { id: 'v3', registrationNumber: 'T300CCC', assignedTrailerId: 't3', assignedDriverId: 'd3' },
+    ];
+    const status = { lists: { ready: [{ id: 'v2' }], notReady: [{ id: 'v3', reasons: ['truckCompliance'] }], onTrip: [] } };
+    http.get.mockImplementation(async (url) => {
+      if (url === '/fleet/status') return { data: { data: status } };
+      if (url.includes('assignment-options')) return { data: { data: { trucks, trailers: [{ id: 't2', registrationNumber: 'T9' }, { id: 't3', registrationNumber: 'T8' }], drivers: [{ id: 'd2', displayName: 'ALI', available: true }, { id: 'd3', displayName: 'OMARI', available: true }] } } };
+      return { data: { data: [] } };
+    });
+    try {
+      show();
+      const input = await screen.findByRole('combobox', { name: /Truck \/ Horse/ });
+      await waitFor(() => expect(input).not.toBeDisabled());
+      fireEvent.mouseDown(input);
+      const options = within(await screen.findByRole('listbox')).getAllByRole('option');
+      expect(options.map((o) => o.textContent)).toEqual([
+        expect.stringContaining('T200BBB'),
+        expect.stringMatching(/T100AAA.*Not ready.*No trailer · No driver/),
+        expect.stringMatching(/T300CCC.*Not ready.*Truck docs/),
+      ]);
+      expect(options[0]).not.toHaveAttribute('aria-disabled', 'true');
+      expect(options[1]).toHaveAttribute('aria-disabled', 'true');
+      expect(options[2]).toHaveAttribute('aria-disabled', 'true');
+    } finally {
+      http.get.mockImplementation(async () => ({ data: { data: { trucks: [], trailers: [], drivers: [] } } }));
+    }
+  });
+
   it('starts the allocation date at now', () => {
     show();
     const value = screen.getByLabelText('Allocation date').value;

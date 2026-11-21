@@ -14,6 +14,7 @@ import {
 import { normalizeMasterText } from './cargoNormalize.js';
 import { detectTripRisks, riskReviewReason } from './tripRisk.service.js';
 import { routeBetween } from './routePlaces.service.js';
+import { evaluateTripCompliance, describeComplianceIssue } from './compliance.service.js';
 
 export const CARGO_KIND = 'CARGO_MOVEMENT';
 export const CARGO_RECORD_SOURCE = 'CARGO_MOVEMENT';
@@ -132,6 +133,9 @@ async function assertCargoResourcesAvailable(tx, { companyId, vehicleId, trailer
   if (vehicleId && !trailerId) {
     throw ApiError.badRequest('A trailer must be assigned to the truck before creating a cargo shipment.');
   }
+  if (vehicleId && !driverId) {
+    throw ApiError.badRequest('A driver must be assigned to the truck before creating a cargo shipment.');
+  }
   if (driverId) await assertDriverEligible(driverId, companyId);
 
   if (vehicleId) {
@@ -227,6 +231,19 @@ export async function allocateCargoTrip(payload, actor, { canOverrideRate = fals
     loadingPoint: loadingLoc?.name || loadingPoint, offloadingPoint: destLoc?.name || offloadingPoint,
   });
 
+  // Same compliance gate as trip assignment: a document set to block trips
+  // (missing, expired or too close to expiry) stops the allocation.
+  if (payload.vehicleId) {
+    const gate = await evaluateTripCompliance({
+      companyId, routeId: route?.id || null, operation: route?.complianceOperation || null,
+      vehicleId: payload.vehicleId, trailerId: payload.trailerId || null, driverId: payload.driverId || null,
+      gate: 'ASSIGNMENT', actorId: actor.id, writeAudit: true, note: 'Cargo allocation',
+    });
+    if (!gate.eligible) {
+      throw ApiError.badRequest(`Truck not ready — compliance hold: ${gate.blockers.map((b) => b.message || describeComplianceIssue(b)).join('; ')}`);
+    }
+  }
+
   return prisma.$transaction(async (tx) => {
     await assertCargoResourcesAvailable(tx, {
       companyId,
@@ -287,9 +304,8 @@ export async function recordCargoLoading(tripId, payload, actor, { canOverrideRa
   assertDateOnOrAfter(loadingDate, trip.allocationDate, 'Loading date');
 
   const actualTonnage = payload.actualTonnage != null ? Number(payload.actualTonnage) : null;
-  if (trip.containerSize === 'LOOSE') {
-    if (!Number.isFinite(actualTonnage) || actualTonnage <= 0) throw ApiError.badRequest('Actual tonnage is required for loose cargo');
-  }
+  // Tonnage is recorded for every shipment (container or loose), for history and variance.
+  if (!Number.isFinite(actualTonnage) || actualTonnage <= 0) throw ApiError.badRequest('Loaded tonnage is required');
 
   const priced = rateForRecording(trip, payload, { canOverrideRate });
   const qty = billableQtyForTrip(trip, actualTonnage, priced.rateBasis);
@@ -318,6 +334,8 @@ export async function recordCargoLoading(tripId, payload, actor, { canOverrideRa
         expectedRevenue,
         currency: expectedRevenue == null ? null : priced.currency,
         sealNumber: payload.sealNumber || null,
+        // The loading document (delivery note, weighbridge ticket, photo…).
+        deliveryNoteKey: payload.loadingDocKey || null,
         remarks: payload.remarks || null,
         location: trip.loadingPoint,
       },
@@ -384,8 +402,8 @@ export async function recordCargoOffload(tripId, payload, actor, { canOverrideRa
   if (loadDate) assertDateOnOrAfter(offloadedDate, loadDate, 'Offloaded date');
 
   const deliveredTonnage = payload.deliveredTonnage != null ? Number(payload.deliveredTonnage) : null;
-  if (trip.containerSize === 'LOOSE' && (!Number.isFinite(deliveredTonnage) || deliveredTonnage <= 0)) {
-    throw ApiError.badRequest('Delivered tonnage is required for loose cargo');
+  if (!Number.isFinite(deliveredTonnage) || deliveredTonnage <= 0) {
+    throw ApiError.badRequest('Delivered tonnage is required');
   }
 
   const loadedTonnage = Number(loadingRec?.actualTonnage ?? trip.loadedTonnes ?? 0);

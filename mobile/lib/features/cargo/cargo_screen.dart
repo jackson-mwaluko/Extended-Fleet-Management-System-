@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../../widgets/document_field.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:iconsax_flutter/iconsax_flutter.dart';
@@ -10,7 +11,6 @@ import '../../core/json.dart';
 import '../../core/session.dart';
 import '../../core/theme.dart';
 import '../../widgets/common.dart';
-import '../../widgets/photo_field.dart';
 import '../../widgets/settings.dart';
 import '../../widgets/ui.dart';
 
@@ -147,7 +147,6 @@ String _rateText(num? rate) {
 
 class _CargoFormState extends ConsumerState<_CargoForm> {
   final _tonnes = TextEditingController();
-  final _seal = TextEditingController();
   final _remarks = TextEditingController();
   late final _rate = TextEditingController(text: _rateText(widget.shipment.number('rate')));
   final _rateReason = TextEditingController();
@@ -180,7 +179,6 @@ class _CargoFormState extends ConsumerState<_CargoForm> {
   @override
   void dispose() {
     _tonnes.dispose();
-    _seal.dispose();
     _remarks.dispose();
     _rate.dispose();
     _rateReason.dispose();
@@ -210,10 +208,11 @@ class _CargoFormState extends ConsumerState<_CargoForm> {
     final id = widget.shipment.str('id');
     try {
       if (_load) {
+        final loadingDocKey = _pod == null ? null : (await api.upload(_pod!))['key'];
         await api.post('/fleet/cargo/shipments/$id/load', {
           'loadingDate': DateTime.now().toUtc().toIso8601String(),
           'actualTonnage': tonnes,
-          if (_seal.text.trim().isNotEmpty) 'sealNumber': _seal.text.trim(),
+          'loadingDocKey': ?loadingDocKey,
           if (_remarks.text.trim().isNotEmpty) 'remarks': _remarks.text.trim(),
           ..._ratePayload(),
         });
@@ -359,13 +358,13 @@ class _CargoFormState extends ConsumerState<_CargoForm> {
             if (expected != null) '${tr('Difference')} ${revenueNow - expected > 0 ? '+' : ''}${fmtNum(revenueNow - expected, decimals: 2)}',
           ].join(' · '),
         ),
-      if (_load) ...[
-        const SizedBox(height: 12),
-        TextField(controller: _seal, decoration: InputDecoration(labelText: tr('Seal number'), prefixIcon: const Icon(Iconsax.lock))),
-      ] else ...[
-        const SizedBox(height: 14),
-        PhotoField(label: 'Proof of Delivery photo', file: _pod, onChanged: (f) => setState(() => _pod = f)),
-      ],
+      const SizedBox(height: 14),
+      // Loading: delivery note / weighbridge ticket. Offloading: proof of delivery.
+      DocumentField(
+        label: _load ? 'Loading document (optional)' : 'Proof of Delivery — POD (optional)',
+        file: _pod,
+        onChanged: (f) => setState(() => _pod = f),
+      ),
       const SizedBox(height: 12),
       TextField(controller: _remarks, minLines: 1, maxLines: 3, decoration: InputDecoration(labelText: tr('Note (optional)'))),
       if (_error != null) ...[const SizedBox(height: 12), AlertStrip(message: _error!, tone: AlertTone.error)],

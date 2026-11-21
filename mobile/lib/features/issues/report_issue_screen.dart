@@ -30,7 +30,8 @@ class ReportIssueScreen extends ConsumerStatefulWidget {
 class _ReportIssueScreenState extends ConsumerState<ReportIssueScreen> {
   late String? _area = widget.initialArea;
   Json? _category;
-  String _severity = 'MODERATE';
+  // Low / Medium / Urgent — the same three choices as the web form.
+  String _severity = 'MINOR';
   late String? _vehicleId = widget.vehicleId;
   final _description = TextEditingController();
   final _location = TextEditingController();
@@ -281,9 +282,9 @@ class _ReportIssueScreenState extends ConsumerState<ReportIssueScreen> {
           ),
           const SizedBox(height: 8),
           FilterPills<String>(
-            options: const ['MINOR', 'MODERATE', 'SERIOUS', 'CRITICAL'],
+            options: const ['MINOR', 'MODERATE', 'CRITICAL'],
             value: _severity,
-            label: tr.code,
+            label: (v) => tr(switch (v) { 'MINOR' => 'Low', 'CRITICAL' => 'Urgent', _ => 'Medium' }),
             onChanged: (v) => setState(() => _severity = v),
           ),
           const SizedBox(height: 18),

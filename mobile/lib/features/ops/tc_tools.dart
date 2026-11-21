@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import '../../widgets/document_field.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -13,7 +14,6 @@ import '../../core/resource.dart';
 import '../../core/session.dart';
 import '../../core/theme.dart';
 import '../../widgets/common.dart';
-import '../../widgets/photo_field.dart';
 import '../../widgets/ui.dart';
 import '../driver/post_trip_inspection_screen.dart';
 import 'ops_data.dart';
@@ -568,7 +568,7 @@ class _CloseForDriverFormState extends ConsumerState<_CloseForDriverForm> {
       if (_loadingPod)
         const LinearProgressIndicator()
       else
-        PhotoField(
+        DocumentField(
           label: 'Proof of delivery',
           file: _pod,
           required: _existingPod == null,

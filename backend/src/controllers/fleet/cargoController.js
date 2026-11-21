@@ -1,4 +1,5 @@
 import prisma from '../../config/prisma.js';
+import { urlForKey } from '../../services/storage.service.js';
 import { coordinatorTruckIds, assertCoordinatorTruck } from '../../services/fleet/coordinatorTrucks.js';
 import { notifyTripCancelled } from '../../services/fleet/tripCancelNotice.service.js';
 import { syncCargoRoutes } from '../../services/fleet/cargoRouteSync.service.js';
@@ -301,7 +302,14 @@ export const listShipmentPoints = asyncHandler(async (req, res) => {
 export const getShipment = asyncHandler(async (req, res) => {
   const trip = await loadCargoShipment(req, req.params.id);
   const crossRoutes = await crossBorderRoutes([trip.routeId]);
-  res.json({ success: true, data: { ...trip, crossBorder: crossesBorder(trip, crossRoutes.has(trip.routeId)) } });
+  // Loading document and POD, with links to open them (kept for the record and history).
+  const loadingDocKey = trip.loadingRecords?.[0]?.deliveryNoteKey || null;
+  const podKey = trip.offloadingRecords?.[0]?.podKey || null;
+  const documents = [
+    loadingDocKey && { kind: 'LOADING', label: 'Loading document', key: loadingDocKey, url: urlForKey(loadingDocKey) },
+    podKey && { kind: 'POD', label: 'Proof of delivery (POD)', key: podKey, url: urlForKey(podKey) },
+  ].filter(Boolean);
+  res.json({ success: true, data: { ...trip, documents, crossBorder: crossesBorder(trip, crossRoutes.has(trip.routeId)) } });
 });
 
 export const allocateShipment = asyncHandler(async (req, res) => {
@@ -467,7 +475,6 @@ export const assignmentOptions = asyncHandler(async (req, res) => {
     where: { ...companyFilter, deletedAt: null, isActive: true, ...(ownTrucks ? { id: { in: ownTrucks } } : {}) },
     select: { id: true, registrationNumber: true, status: true, companyId: true, assignedDriverId: true, make: true, model: true },
     orderBy: { registrationNumber: 'asc' },
-    take: 500,
   });
   const vehicleIds = vehicles.map((v) => v.id);
 
@@ -476,7 +483,6 @@ export const assignmentOptions = asyncHandler(async (req, res) => {
       where: { ...companyFilter, deletedAt: null, isActive: true },
       select: { id: true, registrationNumber: true, status: true, companyId: true, assignedVehicleId: true },
       orderBy: { registrationNumber: 'asc' },
-      take: 500,
     }),
     vehicleIds.length
       ? prisma.vehicleTrailerAssignment.findMany({
@@ -517,8 +523,9 @@ export const assignmentOptions = asyncHandler(async (req, res) => {
       licenceNumber: true, licenceClass: true, operationalPhone: true, externalPhone: true,
       assignedVehicleId: true, companyId: true, employeeId: true, isActive: true,
     },
-    orderBy: { operationalName: 'asc' },
-    take: 500,
+    // Every driver: a cap here cut real drivers off the list (a company has
+    // 570+), so a truck with a driver looked driverless and the form went blank.
+    orderBy: [{ operationalName: 'asc' }, { externalName: 'asc' }],
   });
 
   const busyVehicle = new Map(activeTrips.filter((t) => t.vehicleId).map((t) => [t.vehicleId, t]));

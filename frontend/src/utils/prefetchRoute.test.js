@@ -17,7 +17,7 @@ describe('role-appropriate route prefetching', () => {
     prefetchPriorityRoutes('DRIVER');
     expect(prefetchApi).not.toHaveBeenCalled();
   });
-  it.each(['/', '/fleet/driver', '/fleet/driver/trip-history', '/sheq/observe'])('does not warm parent dashboard data for %s', (path) => {
+  it.each(['/', '/fleet/driver', '/fleet/driver/trip-history'])('does not warm parent dashboard data for %s', (path) => {
     prefetchRoute(path);
     expect(prefetchApi).not.toHaveBeenCalled();
   });

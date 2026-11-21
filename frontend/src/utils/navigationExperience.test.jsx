@@ -93,7 +93,7 @@ describe('driver workspace role matrix', () => {
     const { result } = renderHook(() => useNavigationExperience());
     const workspace = result.current.filteredNav.find((entry) => entry.group === 'My Workspace');
     const paths = workspace.children.flatMap((section) => section.items.map((item) => item.path));
-    expect(paths).toEqual(['/', '/my-desk', '/fleet/driver/trip-history', '/report', '/sheq/observe', '/issues/my', '/assets', '/requests', '/chat', '/notes', '/notifications', '/settings']);
+    expect(paths).toEqual(['/', '/my-desk', '/fleet/driver/trip-history', '/report', '/issues/my', '/assets', '/requests', '/chat', '/notes', '/notifications', '/settings']);
     for (const path of paths) {
       expect(pathBlockedByModulePolicy({ path, user, moduleVisibility: {} })).toBe(false);
     }
@@ -146,7 +146,7 @@ describe('a department manager has one dashboard', () => {
     const visible = paths(result.current.filteredNav);
     // Compliance and SHEQ are other teams' modules, even with a compliance permission.
     expect(visible.some((p) => p.startsWith('/compliance'))).toBe(false);
-    expect(visible.some((p) => p.startsWith('/sheq') && p !== '/sheq/observe')).toBe(false);
+    expect(visible.some((p) => p.startsWith('/sheq'))).toBe(false);
     expect(visible).not.toContain('/fleet'); // their own dashboard lives in My Workspace
     expect(visible).toContain('/fleet/control-centre'); // pages nested under it are kept
   });

@@ -15,6 +15,10 @@ import FlagIcon from '@mui/icons-material/FlagOutlined';
 import EditIcon from '@mui/icons-material/EditOutlined';
 import TimerIcon from '@mui/icons-material/TimerOutlined';
 import UploadIcon from '@mui/icons-material/UploadFileOutlined';
+import DescriptionIcon from '@mui/icons-material/DescriptionOutlined';
+import OpenInNewIcon from '@mui/icons-material/OpenInNewRounded';
+import DownloadIcon from '@mui/icons-material/DownloadRounded';
+import { downloadFile } from '../../../components/fleet/DriverDocumentsCard.jsx';
 import BlockIcon from '@mui/icons-material/BlockOutlined';
 import { api } from '../../../api/client.js';
 import TripMilestones from '../../../components/fleet/TripMilestones.jsx';
@@ -86,6 +90,20 @@ function RouteEnd({ icon: Icon, label, place, when, tone }) {
         <Typography sx={{ fontSize: 11.5, color: 'text.secondary' }} noWrap>{when}</Typography>
       </Box>
     </Stack>
+  );
+}
+
+/** A dashed "pick a file" box: image or PDF, shows the chosen name. */
+function FilePick({ file, onPick, label, hint }) {
+  return (
+    <Button component="label" variant="outlined" startIcon={<UploadIcon />} fullWidth
+      sx={{ justifyContent: 'flex-start', textAlign: 'left', borderRadius: '12px', py: 1.25, px: 2, borderStyle: 'dashed', borderWidth: '1.5px', textTransform: 'none', '&:hover': { borderStyle: 'dashed', borderWidth: '1.5px' } }}>
+      <Box sx={{ minWidth: 0 }}>
+        <Typography sx={{ fontSize: 14, fontWeight: 800 }} noWrap>{file ? file.name : label}</Typography>
+        <Typography sx={{ fontSize: 12, color: 'text.secondary' }} noWrap>{file ? 'Tap to choose another file' : hint}</Typography>
+      </Box>
+      <input hidden type="file" accept="image/*,application/pdf" onChange={(e) => onPick(e.target.files?.[0] || null)} />
+    </Button>
   );
 }
 
@@ -310,6 +328,7 @@ export default function CargoShipmentDetail({
 
   const openAction = (kind) => {
     setAction(kind);
+    setPodFile(null);
     const priced = { rate: trip?.rate != null ? String(Number(trip.rate)) : '', rateBasis: rateBasisOf(trip), currency: trip?.currency || 'USD', rateOverrideReason: '' };
     if (kind === 'load') setForm({ loadingDate: fmtDateInput(new Date()), actualTonnage: '', sealNumber: '', remarks: '', ...priced });
     if (kind === 'offload') {
@@ -326,17 +345,26 @@ export default function CargoShipmentDetail({
     if (kind === 'patch') setForm({ projectNumber: trip?.projectNumber || '', subContractor: trip?.subContractor || '', comment: trip?.comment || '', reason: '' });
   };
 
+  const uploadOne = async (file) => {
+    const body = new FormData();
+    body.append('file', file);
+    const { data: up } = await api.post('/fleet/uploads', body, { headers: { 'Content-Type': 'multipart/form-data' }, _silent: true });
+    return up.data.key;
+  };
+
   const submitAction = async () => {
     if (!trip) return;
+    if (action === 'load' && !(Number(form.actualTonnage) > 0)) return toast.error('Enter the tonnage loaded');
+    if (action === 'offload' && !(Number(form.deliveredTonnage) > 0)) return toast.error('Enter the tonnage delivered');
     setSaving(true);
     try {
       if (action === 'load') {
+        const loadingDocKey = podFile ? await uploadOne(podFile) : undefined;
         await api.post(`/fleet/cargo/shipments/${trip.id}/load`, {
           loadingDate: form.loadingDate ? new Date(form.loadingDate).toISOString() : undefined,
-          actualTonnage: form.actualTonnage ? Number(form.actualTonnage) : undefined,
-          sealNumber: form.sealNumber || undefined,
+          actualTonnage: Number(form.actualTonnage),
+          loadingDocKey,
           remarks: form.remarks || undefined,
-          ...ratePayload(),
         }, { _silent: true });
         toast.success('Loading recorded');
       } else if (action === 'transit') {
@@ -346,16 +374,10 @@ export default function CargoShipmentDetail({
         await api.post(`/fleet/cargo/shipments/${trip.id}/arrive`, { reason: form.reason || undefined }, { _silent: true });
         toast.success('Shipment is awaiting offload');
       } else if (action === 'offload') {
-        let podKey;
-        if (podFile) {
-          const body = new FormData();
-          body.append('file', podFile);
-          const { data: up } = await api.post('/fleet/uploads', body, { headers: { 'Content-Type': 'multipart/form-data' }, _silent: true });
-          podKey = up.data.key;
-        }
+        const podKey = podFile ? await uploadOne(podFile) : undefined;
         await api.post(`/fleet/cargo/shipments/${trip.id}/offload`, {
           offloadedDate: form.offloadedDate ? new Date(form.offloadedDate).toISOString() : undefined,
-          deliveredTonnage: form.deliveredTonnage ? Number(form.deliveredTonnage) : undefined,
+          deliveredTonnage: Number(form.deliveredTonnage),
           offloadingLocationId: form.offloadingLocationId || undefined,
           podKey,
           remarks: form.remarks || undefined,
@@ -467,6 +489,18 @@ export default function CargoShipmentDetail({
                 { label: 'POD', value: pretty(trip.podStatus) || '—' },
               ]}
               />
+              {trip.documents?.length > 0 && (
+                <Section icon={DescriptionIcon} title="Documents">
+                  {trip.documents.map((d) => (
+                    <Stack key={d.kind} direction="row" alignItems="center" spacing={1} sx={{ py: 0.5 }}>
+                      <DescriptionIcon sx={{ fontSize: 18, color: 'primary.main' }} />
+                      <Typography sx={{ fontSize: 13.5, fontWeight: 750, flex: 1, minWidth: 0 }} noWrap>{d.label}</Typography>
+                      <IconButton size="small" aria-label={`Open ${d.label}`} onClick={() => window.open(d.url, '_blank', 'noopener')}><OpenInNewIcon fontSize="small" /></IconButton>
+                      <IconButton size="small" aria-label={`Download ${d.label}`} onClick={() => downloadFile(d.url, `${trip.shipmentNumber || 'shipment'}-${d.kind.toLowerCase()}${(String(d.key).match(/\.[a-z0-9]{2,5}$/i) || [''])[0]}`)}><DownloadIcon fontSize="small" /></IconButton>
+                    </Stack>
+                  ))}
+                </Section>
+              )}
               <Section icon={PersonIcon} title="Truck & driver">
                 <DetailRow label="Truck" value={trip.vehicle?.registrationNumber} />
                 <DetailRow label="Trailer" value={trip.trailer?.registrationNumber} />
@@ -485,7 +519,7 @@ export default function CargoShipmentDetail({
               </Section>
               <Section icon={ScheduleIcon} title="Trip dates">
                 {/* The seven dates with the days each leg took; recordable by whoever may. */}
-                <TripMilestones tripId={trip.id} compact onChanged={() => { load(); onUpdated?.(); }} />
+                <Box sx={{ gridColumn: '1 / -1', minWidth: 0 }}><TripMilestones tripId={trip.id} compact onChanged={() => { load(); onUpdated?.(); }} /></Box>
               </Section>
               {(loadingRec?.remarks || offloadRec?.remarks || trip.comment) && (
                 <Stack spacing={1} sx={{ p: 1.5, borderRadius: '12px', bgcolor: 'action.hover' }}>
@@ -533,16 +567,8 @@ export default function CargoShipmentDetail({
             {action === 'load' && (
               <>
                 <TextField label="Loading date/time" type="datetime-local" value={form.loadingDate} onChange={(e) => setForm({ ...form, loadingDate: e.target.value })} InputLabelProps={{ shrink: true }} fullWidth />
-                {trip?.containerSize === 'LOOSE' && <TextField label="Actual tonnage (MT)" type="number" value={form.actualTonnage} onChange={(e) => setForm({ ...form, actualTonnage: e.target.value })} fullWidth required />}
-                <TextField label="Seal number" value={form.sealNumber} onChange={(e) => setForm({ ...form, sealNumber: e.target.value })} fullWidth />
-                {rateFields}
-                {revenueFor(form.actualTonnage) != null && (
-                  <Alert severity="info">
-                    Expected revenue {money(revenueFor(form.actualTonnage), form.currency || trip.currency || 'USD')}
-                    {perTon ? ` (${form.actualTonnage} MT × ${withCommas(rateValue)})` : isLoose ? ' (flat for the truck)' : ''}
-                  </Alert>
-                )}
-                {rateValue == null && <Alert severity="warning">No rate yet — expected revenue will not be recorded until a rate is entered.</Alert>}
+                <TextField label="Tonnage loaded (MT)" type="number" value={form.actualTonnage} onChange={(e) => setForm({ ...form, actualTonnage: e.target.value })} fullWidth required inputProps={{ min: 0, step: 'any', inputMode: 'decimal' }} />
+                <FilePick file={podFile} onPick={setPodFile} label="Loading document (optional)" hint="Delivery note, weighbridge ticket or a photo — image or PDF" />
                 <TextField label="Remarks" value={form.remarks} onChange={(e) => setForm({ ...form, remarks: e.target.value })} fullWidth multiline rows={2} />
               </>
             )}
@@ -551,7 +577,7 @@ export default function CargoShipmentDetail({
               <>
                 <Typography variant="subtitle2" fontWeight={800}>Delivery information</Typography>
                 <TextField label="Offloaded date/time" type="datetime-local" value={form.offloadedDate} onChange={(e) => setForm({ ...form, offloadedDate: e.target.value })} InputLabelProps={{ shrink: true }} fullWidth required />
-                {trip?.containerSize === 'LOOSE' && <TextField label="Delivered tonnage (MT)" type="number" value={form.deliveredTonnage} onChange={(e) => setForm({ ...form, deliveredTonnage: e.target.value })} fullWidth required />}
+                <TextField label="Tonnage delivered (MT)" type="number" value={form.deliveredTonnage} onChange={(e) => setForm({ ...form, deliveredTonnage: e.target.value })} fullWidth required inputProps={{ min: 0, step: 'any', inputMode: 'decimal' }} />
                 <CargoMasterSelect
                   label="Actual offloading point"
                   options={offloadingPoints}
@@ -561,7 +587,7 @@ export default function CargoShipmentDetail({
                   searchFields={['country']}
                 />
                 <TextField label="Receiving / seal info" value={form.sealNumber} onChange={(e) => setForm({ ...form, sealNumber: e.target.value })} fullWidth />
-                <Button variant="outlined" component="label">{podFile ? podFile.name : 'Attach POD (optional)'}<input hidden type="file" accept="image/*,application/pdf" onChange={(e) => setPodFile(e.target.files?.[0] || null)} /></Button>
+                <FilePick file={podFile} onPick={setPodFile} label="Proof of delivery — POD (optional)" hint="Signed delivery note or a photo — image or PDF" />
                 {rateFields}
                 <TextField label="Offloading remarks" value={form.remarks} onChange={(e) => setForm({ ...form, remarks: e.target.value })} fullWidth multiline rows={2} />
                 {offloadPreview?.delivered != null && (

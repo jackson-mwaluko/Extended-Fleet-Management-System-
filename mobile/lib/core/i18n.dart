@@ -780,6 +780,9 @@ const _syncSw = <String, String>{
   'Categories are not available offline — describe the issue below.':
       'Aina hazipatikani bila mtandao — eleza tatizo hapa chini.',
   'How serious is it?': 'Ni kubwa kiasi gani?',
+  'Low': 'Ndogo',
+  'Medium': 'Wastani',
+  'Urgent': 'Ya dharura',
   'Describe the issue': 'Eleza tatizo',
   'Describe the issue in a few words': 'Eleza tatizo kwa maneno machache',
   'Truck (optional)': 'Lori (si lazima)',

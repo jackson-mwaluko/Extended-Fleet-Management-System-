@@ -104,8 +104,9 @@ export const patchClientSchema = {
 export const loadCargoSchema = {
   body: z.object({
     loadingDate: dateStr.optional(),
-    actualTonnage: z.coerce.number().positive().optional(),
+    actualTonnage: z.coerce.number().positive(),
     sealNumber: z.string().trim().optional().nullable(),
+    loadingDocKey: z.string().trim().optional().nullable(),
     remarks: z.string().trim().optional().nullable(),
     ...rateFields,
   }),
@@ -119,7 +120,7 @@ export const offloadCargoSchema = {
   body: z.object({
     offloadedDate: dateStr.optional(),
     offloadingLocationId: id.optional(),
-    deliveredTonnage: z.coerce.number().positive().optional(),
+    deliveredTonnage: z.coerce.number().positive(),
     podKey: z.string().trim().optional().nullable(),
     remarks: z.string().trim().optional().nullable(),
     ...rateFields,

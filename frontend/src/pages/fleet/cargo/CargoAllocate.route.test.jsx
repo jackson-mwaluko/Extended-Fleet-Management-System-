@@ -9,7 +9,7 @@ const http = vi.hoisted(() => ({
   get: vi.fn(async (url) => ({ data: { data: url === '/fleet/routes' ? undefined : { trucks: [], trailers: [], drivers: [] } } })),
   post: vi.fn(),
 }));
-vi.mock('../../../api/client.js', () => ({ api: http }));
+vi.mock('../../../api/client.js', () => ({ api: http, getActingCompany: () => null }));
 vi.mock('../../../context/ToastContext.jsx', () => ({ useToast: () => ({ toast: { success: vi.fn(), error: vi.fn(), warning: vi.fn() } }) }));
 vi.mock('../../../utils/fleetPermissions.js', () => ({ useFleetPermissions: () => ({ can: () => true }) }));
 vi.mock('./useCargoMasters.js', () => ({

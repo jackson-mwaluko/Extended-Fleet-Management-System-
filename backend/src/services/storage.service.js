@@ -120,3 +120,14 @@ export function keyFromUrl(url) {
 }
 
 export function usingSupabase() { return supaEnabled(); }
+
+/** The link to open a stored file from its key ("bucket/filename"), for either backend. */
+export function urlForKey(key) {
+  if (!key) return null;
+  if (/^https?:\/\//i.test(key) || key.startsWith('/api/')) return key;
+  const [bucket, ...rest] = String(key).split('/');
+  const objectPath = rest.join('/');
+  if (!bucket || !objectPath) return null;
+  if (supaEnabled()) return `${String(env.supabase.url).replace(/\/$/, '')}/storage/v1/object/public/${bucket}/${objectPath}`;
+  return `/api/files/${bucket}/${objectPath}`;
+}

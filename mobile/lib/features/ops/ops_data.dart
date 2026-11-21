@@ -316,7 +316,7 @@ final approvalsCountProvider = Provider.autoDispose<int>((ref) => ref.watch(appr
 
 /// TC on-behalf journey update (driver phoned it in). Queued when offline.
 Future<SubmitResult> postOnBehalf(SyncService sync, String tripId, String status,
-        {required String reason, Map<String, dynamic> extra = const {}, XFile? proofOfDelivery, String? label}) =>
+        {required String reason, Map<String, dynamic> extra = const {}, XFile? proofOfDelivery, XFile? document, String? label}) =>
     sync.submit(
       path: '/fleet/trips/$tripId/updates/on-behalf',
       body: {'status': status, 'onBehalfReason': reason, 'source': 'PHONE_CALL', 'recordedAt': DateTime.now().toUtc().toIso8601String(), ...extra},
@@ -324,8 +324,8 @@ Future<SubmitResult> postOnBehalf(SyncService sync, String tripId, String status
       kind: 'journey',
       refId: tripId,
       code: status,
-      photo: proofOfDelivery,
-      photoField: proofOfDelivery == null ? null : 'proofOfDeliveryKey',
+      photo: proofOfDelivery ?? document,
+      photoField: proofOfDelivery != null ? 'proofOfDeliveryKey' : document != null ? 'documentKey' : null,
     );
 
 // ── Operations manager: control centre, trips and overstay ──────────────────

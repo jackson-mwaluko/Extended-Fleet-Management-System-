@@ -27,7 +27,6 @@ import 'package:fleetops_mobile/features/sheq/env_quality_screens.dart';
 import 'package:fleetops_mobile/features/sheq/fleet_safety_screens.dart';
 import 'package:fleetops_mobile/features/sheq/inspection_run_screen.dart';
 import 'package:fleetops_mobile/features/sheq/observations_screen.dart';
-import 'package:fleetops_mobile/features/sheq/observe_tab.dart';
 import 'package:fleetops_mobile/features/sheq/permit_screens.dart';
 import 'package:fleetops_mobile/features/sheq/risk_screen.dart';
 import 'package:fleetops_mobile/features/sheq/sheq_actions_tab.dart';
@@ -229,8 +228,6 @@ void main() {
       sheqObservationsProvider.overrideWith((ref) async => []),
     ]);
     await _expectText(tester, 'Diesel spill at yard');
-    await _pump(tester, const ObserveTab(), [sheqObservationsProvider.overrideWith((ref) async => [])]);
-    await _expectText(tester, 'What did you see?');
   });
 
   testWidgets('SHEQ field work screens render', (tester) async {

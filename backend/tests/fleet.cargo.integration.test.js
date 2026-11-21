@@ -177,6 +177,12 @@ vi.mock('../src/services/fleet/trip.service.js', () => ({
   })),
 }));
 
+const complianceGate = vi.hoisted(() => ({ result: { eligible: true, blockers: [] } }));
+vi.mock('../src/services/fleet/compliance.service.js', () => ({
+  evaluateTripCompliance: vi.fn(async () => complianceGate.result),
+  describeComplianceIssue: (b) => `${b.ownerType} ${b.kind} ${b.reason}`,
+}));
+
 vi.mock('../src/services/fleet/cargoRate.service.js', () => ({
   resolveRateForTrip: vi.fn(async () => ({
     rate: 95,
@@ -229,6 +235,21 @@ beforeEach(() => {
   store = createStore();
   tx = buildTx(store);
   vi.clearAllMocks();
+});
+
+describe('cargo allocation readiness', () => {
+  it('refuses a truck whose blocking compliance documents are not valid', async () => {
+    complianceGate.result = { eligible: false, blockers: [{ ownerType: 'VEHICLE', kind: 'INSURANCE', reason: 'EXPIRED' }] };
+    try {
+      await expect(allocateCargoTrip(basePayload, actor)).rejects.toThrow(/Truck not ready — compliance hold: VEHICLE INSURANCE EXPIRED/);
+    } finally {
+      complianceGate.result = { eligible: true, blockers: [] };
+    }
+  });
+
+  it('refuses a truck with no driver', async () => {
+    await expect(allocateCargoTrip({ ...basePayload, driverId: null }, actor)).rejects.toThrow(/driver must be assigned/);
+  });
 });
 
 describe('cargo movement lifecycle integration', () => {

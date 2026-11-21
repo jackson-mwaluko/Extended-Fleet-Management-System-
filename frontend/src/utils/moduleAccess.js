@@ -106,7 +106,6 @@ export function isModuleInRoleFocus(user, moduleKey) {
 // subscribed, even if the user's normal navigation focus is another function.
 export const ROLE_FOCUS_SELF_SERVICE_PATHS = new Set([
   '/report', '/issues/my', '/profile', '/notes', '/notifications', '/assets', '/requests',
-  '/sheq/observe',
   // Settings: everyone has General & Appearance (text size…); admin tabs are role-gated inside.
   '/settings',
 ]);

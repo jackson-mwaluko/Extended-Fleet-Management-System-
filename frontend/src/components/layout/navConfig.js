@@ -100,7 +100,6 @@ export const NAV = [
       // 'My Truck' (/fleet/driver) renders the exact same DriverWorkspace page
       // as My Dashboard for a DRIVER — one nav entry only, no duplicate menu item.
       { label: 'Report an Issue', path: '/report', icon: ReportProblemIcon },
-      { label: 'Safety Observation', path: '/sheq/observe', icon: HealthAndSafetyIcon },
       { label: 'My Reported Issues', path: '/issues/my', icon: FactCheckIcon },
     ]},
     { section: 'Self Service', items: [

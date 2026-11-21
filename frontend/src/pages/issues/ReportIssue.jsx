@@ -50,8 +50,15 @@ const MAX_FILE_MB = 10;
 const MAX_FILE_BYTES = MAX_FILE_MB * 1024 * 1024;
 const ALLOWED_FILE_RE = /\.(png|jpe?g|gif|webp|pdf|docx?|xlsx?|pptx?|txt|csv|zip)$/i;
 const LEVEL_HEX = { success: '#16a34a', info: '#0891b2', warning: '#f59e0b', error: '#dc2626' };
-const SEVERITY_COLOR = { MINOR: 'success', MODERATE: 'info', SERIOUS: 'warning', CRITICAL: 'error' };
-const URGENCY_COLOR = { LOW: 'success', MEDIUM: 'info', HIGH: 'warning', CRITICAL: 'error' };
+// One "how serious is it?" choice instead of separate severity and urgency.
+// Each level sets both; SHEQ / the owner can refine them on the case. Exported for the tests.
+export const SERIOUSNESS = {
+  LOW: { label: 'Low', severity: 'MINOR', urgency: 'LOW' },
+  MEDIUM: { label: 'Medium', severity: 'MODERATE', urgency: 'MEDIUM' },
+  URGENT: { label: 'Urgent', severity: 'CRITICAL', urgency: 'CRITICAL' },
+};
+const SERIOUSNESS_COLOR = { LOW: 'success', MEDIUM: 'warning', URGENT: 'error' };
+const seriousnessOf = (f) => Object.keys(SERIOUSNESS).find((k) => SERIOUSNESS[k].severity === f.severity && SERIOUSNESS[k].urgency === f.urgency) || 'LOW';
 
 const softCard = {
   borderRadius: '18px',
@@ -71,7 +78,7 @@ function LevelPicker({ label, value, options, colours, onChange, name }) {
   return (
     <Box sx={{ flex: 1, minWidth: 0 }}>
       <Typography sx={{ fontSize: 12.5, fontWeight: 750, color: 'text.secondary', mb: 0.6 }}>{label}</Typography>
-      <Box role="radiogroup" aria-label={label} sx={{ display: 'grid', gridTemplateColumns: 'repeat(4, minmax(0, 1fr))', gap: 0.6 }}>
+      <Box role="radiogroup" aria-label={label} sx={{ display: 'grid', gridTemplateColumns: `repeat(${options.length}, minmax(0, 1fr))`, gap: 0.6 }}>
         {options.map((o) => {
           const hex = LEVEL_HEX[colours[o]];
           const on = value === o;
@@ -175,7 +182,7 @@ export default function ReportIssue() {
   const [chosen, setChosen] = useState([]);
   const cat = chosen[0] || null;
   const toggleCat = (c) => setChosen((list) => (list.some((x) => x.code === c.code) ? list.filter((x) => x.code !== c.code) : [...list, c]));
-  const [form, setForm] = useState({ description: '', location: '', severity: 'MINOR', urgency: 'MEDIUM', isAnonymous: false, eventAt: '', immediateAction: '', immediateRiskControlled: false, anyoneInjured: false, firstAidGiven: false, medicalTreatment: false, lostTimeCase: false, lostDays: '', fatalityCount: 0, propertyDamaged: false, environmentAffected: false, workStopped: false, emergencyResponse: false, thirdPartyInvolved: false, thirdPartyDetails: '', witnessDetails: '', policeRef: '', regulatorNotified: false, regulatorReference: '', estimatedLoss: '' });
+  const [form, setForm] = useState({ description: '', location: '', severity: 'MINOR', urgency: 'LOW', isAnonymous: false, eventAt: '', immediateAction: '', immediateRiskControlled: false, anyoneInjured: false, firstAidGiven: false, medicalTreatment: false, lostTimeCase: false, lostDays: '', fatalityCount: 0, propertyDamaged: false, environmentAffected: false, workStopped: false, emergencyResponse: false, thirdPartyInvolved: false, thirdPartyDetails: '', witnessDetails: '', policeRef: '', regulatorNotified: false, regulatorReference: '', estimatedLoss: '' });
   const [files, setFiles] = useState([]);
   const [saving, setSaving] = useState(false);
   const [errors, setErrors] = useState({});
@@ -449,10 +456,8 @@ export default function ReportIssue() {
                   onChange={(e) => { setForm((f) => ({ ...f, description: e.target.value })); clearError('description'); }}
                 />
                 <TextField sx={fieldSx} label={L('Location')} value={form.location} onChange={(e) => setForm((f) => ({ ...f, location: e.target.value }))} />
-                <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2}>
-                  <LevelPicker label={L('Severity')} value={form.severity} options={['MINOR', 'MODERATE', 'SERIOUS', 'CRITICAL']} colours={SEVERITY_COLOR} name={C} onChange={(v) => setForm((f) => ({ ...f, severity: v }))} />
-                  <LevelPicker label={L('Urgency')} value={form.urgency} options={['LOW', 'MEDIUM', 'HIGH', 'CRITICAL']} colours={URGENCY_COLOR} name={C} onChange={(v) => setForm((f) => ({ ...f, urgency: v }))} />
-                </Stack>
+                <LevelPicker label={L('How serious is it?')} value={seriousnessOf(form)} options={Object.keys(SERIOUSNESS)} colours={SERIOUSNESS_COLOR} name={(k) => L(SERIOUSNESS[k].label)}
+                  onChange={(k) => setForm((f) => ({ ...f, severity: SERIOUSNESS[k].severity, urgency: SERIOUSNESS[k].urgency }))} />
               </Stack>
             </FormSection>
 
@@ -460,31 +465,16 @@ export default function ReportIssue() {
               <FormSection
                 icon={HealthAndSafetyIcon} color="error"
                 title={L('SHEQ incident details')}
-                subtitle={L('Optional at reporting stage. SHEQ can complete and verify these details from its operational desk.')}
+                subtitle={L('Optional. SHEQ adds the rest (witnesses, police, losses) from its desk.')}
               >
                 <Grid container spacing={1.5}>
-                  <Grid item xs={12} sm={6}><TextField fullWidth size="small" type="datetime-local" InputLabelProps={{ shrink: true }} label={L('Event date / time')} value={form.eventAt} onChange={(e) => setForm((f) => ({ ...f, eventAt: e.target.value }))} /></Grid>
-                  <Grid item xs={12} sm={6}><TextField fullWidth size="small" type="number" label={L('Estimated loss (optional)')} value={form.estimatedLoss} onChange={(e) => setForm((f) => ({ ...f, estimatedLoss: e.target.value }))} /></Grid>
-                  <Grid item xs={12}><TextField fullWidth size="small" multiline minRows={2} label={L('Immediate action already taken')} value={form.immediateAction} onChange={(e) => setForm((f) => ({ ...f, immediateAction: e.target.value }))} /></Grid>
+                  <Grid item xs={12} sm={5}><TextField fullWidth size="small" type="datetime-local" InputLabelProps={{ shrink: true }} label={L('When did it happen?')} value={form.eventAt} onChange={(e) => setForm((f) => ({ ...f, eventAt: e.target.value }))} /></Grid>
+                  <Grid item xs={12} sm={7}><TextField fullWidth size="small" label={L('Immediate action already taken')} value={form.immediateAction} onChange={(e) => setForm((f) => ({ ...f, immediateAction: e.target.value }))} /></Grid>
                   <Grid item xs={12}><Stack direction="row" flexWrap="wrap" sx={{ gap: 0.5 }}>
-                    <FormControlLabel control={<Switch checked={!!form.immediateRiskControlled} onChange={(e) => setForm((f) => ({ ...f, immediateRiskControlled: e.target.checked }))} />} label={L('Immediate risk controlled')} />
                     <FormControlLabel control={<Switch checked={!!form.anyoneInjured} onChange={(e) => setForm((f) => ({ ...f, anyoneInjured: e.target.checked }))} />} label={L('Injury')} />
                     <FormControlLabel control={<Switch checked={!!form.propertyDamaged} onChange={(e) => setForm((f) => ({ ...f, propertyDamaged: e.target.checked }))} />} label={L('Property damage')} />
                     <FormControlLabel control={<Switch checked={!!form.environmentAffected} onChange={(e) => setForm((f) => ({ ...f, environmentAffected: e.target.checked }))} />} label={L('Environment affected')} />
-                    <FormControlLabel control={<Switch checked={!!form.workStopped} onChange={(e) => setForm((f) => ({ ...f, workStopped: e.target.checked }))} />} label={L('Work stopped')} />
-                    <FormControlLabel control={<Switch checked={!!form.emergencyResponse} onChange={(e) => setForm((f) => ({ ...f, emergencyResponse: e.target.checked }))} />} label={L('Emergency response used')} />
-                    <FormControlLabel control={<Switch checked={!!form.thirdPartyInvolved} onChange={(e) => setForm((f) => ({ ...f, thirdPartyInvolved: e.target.checked }))} />} label={L('Third party involved')} />
                   </Stack></Grid>
-                  {form.anyoneInjured && <>
-                    <Grid item xs={12}><Stack direction="row" flexWrap="wrap" sx={{ gap: 0.5 }}><FormControlLabel control={<Switch checked={!!form.firstAidGiven} onChange={(e) => setForm((f) => ({ ...f, firstAidGiven: e.target.checked }))} />} label={L('First aid given')} /><FormControlLabel control={<Switch checked={!!form.medicalTreatment} onChange={(e) => setForm((f) => ({ ...f, medicalTreatment: e.target.checked }))} />} label={L('Medical treatment')} /><FormControlLabel control={<Switch checked={!!form.lostTimeCase} onChange={(e) => setForm((f) => ({ ...f, lostTimeCase: e.target.checked }))} />} label={L('Lost-time case')} /></Stack></Grid>
-                    {form.lostTimeCase && <Grid item xs={12} sm={6}><TextField fullWidth size="small" type="number" label={L('Lost days')} value={form.lostDays} onChange={(e) => setForm((f) => ({ ...f, lostDays: e.target.value }))} /></Grid>}
-                    <Grid item xs={12} sm={6}><TextField fullWidth size="small" type="number" label={L('Fatalities')} inputProps={{ min: 0 }} value={form.fatalityCount} onChange={(e) => setForm((f) => ({ ...f, fatalityCount: e.target.value }))} /></Grid>
-                  </>}
-                  {form.thirdPartyInvolved && <Grid item xs={12}><TextField fullWidth size="small" multiline minRows={2} label={L('Third-party details')} value={form.thirdPartyDetails} onChange={(e) => setForm((f) => ({ ...f, thirdPartyDetails: e.target.value }))} /></Grid>}
-                  <Grid item xs={12}><TextField fullWidth size="small" multiline minRows={2} label={L('Witness details / statements')} value={form.witnessDetails} onChange={(e) => setForm((f) => ({ ...f, witnessDetails: e.target.value }))} /></Grid>
-                  <Grid item xs={12} sm={6}><TextField fullWidth size="small" label={L('Police reference')} value={form.policeRef} onChange={(e) => setForm((f) => ({ ...f, policeRef: e.target.value }))} /></Grid>
-                  <Grid item xs={12} sm={6}><FormControlLabel control={<Switch checked={!!form.regulatorNotified} onChange={(e) => setForm((f) => ({ ...f, regulatorNotified: e.target.checked }))} />} label={L('Regulator / authority notified')} /></Grid>
-                  {form.regulatorNotified && <Grid item xs={12}><TextField fullWidth size="small" label={L('Regulator / authority reference')} value={form.regulatorReference} onChange={(e) => setForm((f) => ({ ...f, regulatorReference: e.target.value }))} /></Grid>}
                 </Grid>
               </FormSection>
             )}

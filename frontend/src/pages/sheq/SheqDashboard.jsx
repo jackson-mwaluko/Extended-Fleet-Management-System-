@@ -250,7 +250,7 @@ export default function SheqDashboard() {
         onRefresh={load}
         refreshLabel="Refresh SHEQ dashboard"
         actions={[
-          ['My desk', '/sheq/desk'], ['Log observation', '/sheq/observe'], ['Report issue', '/report'], ['Reports', '/sheq/reports'],
+          ['My desk', '/sheq/desk'], ['Report issue', '/report'], ['Reports', '/sheq/reports'],
         ].map(([label, to]) => (
           <Button key={label} size="small" onClick={go(to)} onPointerEnter={() => prefetchRoute(to)} sx={{ borderRadius: 999, textTransform: 'none', fontWeight: 700, fontSize: 12.5, px: 1.2, minWidth: 0 }}>
             {label}

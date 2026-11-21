@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../../widgets/document_field.dart';
 import 'package:iconsax_flutter/iconsax_flutter.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:image_picker/image_picker.dart';
@@ -7,7 +8,6 @@ import '../../core/format.dart';
 import '../../core/i18n.dart';
 import '../../core/json.dart';
 import '../../widgets/common.dart';
-import '../../widgets/photo_field.dart';
 import '../ops/ops_data.dart';
 import '../../core/sync.dart';
 import 'driver_data.dart';
@@ -76,6 +76,7 @@ class _StageFormState extends ConsumerState<_StageForm> {
   final _note = TextEditingController();
   final _reason = TextEditingController();
   XFile? _pod;
+  XFile? _doc; // loading / offloading document (delivery note, weighbridge ticket…)
   String? _existingPodKey;
   bool _loadingPod = false;
   bool _saving = false;
@@ -85,6 +86,7 @@ class _StageFormState extends ConsumerState<_StageForm> {
   bool get _needsLoadedTonnes => _code == 'LOADED';
   bool get _needsOffloadedTonnes => _code == 'OFFLOADING' || _code == 'DELIVERY_COMPLETED';
   bool get _needsPod => _code == 'DELIVERY_COMPLETED' || _code == 'TRIP_COMPLETED';
+  bool get _takesDocument => !_needsPod && (_code == 'LOADED' || _code == 'OFFLOADING');
   bool get _asksOdometer => _code != 'TRIP_COMPLETED';
   double? get _loaded => widget.trip.number('loadedTonnes') ?? widget.trip.obj('cargoMetrics')?.number('loadedTonnes');
 
@@ -157,9 +159,9 @@ class _StageFormState extends ConsumerState<_StageForm> {
       final SubmitResult result;
       if (widget.onBehalf) {
         result = await postOnBehalf(ref.read(syncProvider), widget.trip.str('id')!, _code,
-            reason: _reason.text.trim(), extra: extra, proofOfDelivery: _needsPod ? _pod : null, label: label);
+            reason: _reason.text.trim(), extra: extra, proofOfDelivery: _needsPod ? _pod : null, document: _takesDocument ? _doc : null, label: label);
       } else {
-        result = await repo.postJourneyUpdate(widget.trip.str('id')!, _code, extra: extra, proofOfDelivery: _needsPod ? _pod : null, label: label);
+        result = await repo.postJourneyUpdate(widget.trip.str('id')!, _code, extra: extra, proofOfDelivery: _needsPod ? _pod : null, document: _takesDocument ? _doc : null, label: label);
       }
       if (mounted) Navigator.of(context).pop(result);
     } catch (e) {
@@ -225,13 +227,22 @@ class _StageFormState extends ConsumerState<_StageForm> {
         if (_loadingPod)
           const LinearProgressIndicator()
         else
-          PhotoField(
-            label: 'Proof of Delivery photo',
+          DocumentField(
+            label: 'Proof of Delivery — POD',
             file: _pod,
             required: _existingPodKey == null,
             existingLabel: _existingPodKey != null ? tr('Saved Proof of Delivery') : null,
             onChanged: (f) => setState(() => _pod = f),
           ),
+        const SizedBox(height: 14),
+      ],
+      if (_takesDocument) ...[
+        const SizedBox(height: 12),
+        DocumentField(
+          label: _code == 'LOADED' ? 'Loading document (optional)' : 'Offloading document (optional)',
+          file: _doc,
+          onChanged: (f) => setState(() => _doc = f),
+        ),
         const SizedBox(height: 14),
       ],
       if (_asksOdometer) ...[

@@ -82,7 +82,7 @@ class DriverRepository {
 
   /// Records a journey stage or road event. GPS and the time the driver
   /// tapped are attached, so an update queued offline keeps its real time.
-  Future<SubmitResult> postJourneyUpdate(String tripId, String status, {Map<String, dynamic> extra = const {}, XFile? proofOfDelivery, String? label}) async {
+  Future<SubmitResult> postJourneyUpdate(String tripId, String status, {Map<String, dynamic> extra = const {}, XFile? proofOfDelivery, XFile? document, String? label}) async {
     final gps = await gpsPayload();
     return sync.submit(
       path: '/fleet/trips/$tripId/updates',
@@ -91,8 +91,9 @@ class DriverRepository {
       kind: 'journey',
       refId: tripId,
       code: status,
-      photo: proofOfDelivery,
-      photoField: proofOfDelivery == null ? null : 'proofOfDeliveryKey',
+      // POD at delivery; otherwise a loading / offloading document.
+      photo: proofOfDelivery ?? document,
+      photoField: proofOfDelivery != null ? 'proofOfDeliveryKey' : document != null ? 'documentKey' : null,
     );
   }
 

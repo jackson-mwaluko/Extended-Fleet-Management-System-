@@ -20,6 +20,7 @@ export const CONTAINER_LABELS = { C20: '20 ft container', C40: '40 ft container'
 import { useCargoMasters } from './useCargoMasters.js';
 import CargoMasterSelect from './CargoMasterSelect.jsx';
 import RouteMatch from '../../../components/fleet/RouteMatch.jsx';
+import { REASON_SHORT, operationView, useFleetStatus } from '../../../components/dashboard/FleetStatusBoard.jsx';
 
 const empty = {
   clientId: '', cargoTypeId: '', routeId: '', loadingLocationId: '', destinationLocationId: '',
@@ -75,6 +76,24 @@ function resolveRatePreview(rates, form) {
  * The new-shipment form. Embedded in the "New shipment" side panel, it hands the
  * created shipment to onCreated instead of navigating away.
  */
+/**
+ * Why a truck cannot take a shipment, or null when it can: already on a trip,
+ * no trailer hooked, no driver, or what the readiness check found (truck down,
+ * workshop, SHEQ hold, compliance documents set to block trips…).
+ * `ready` is the truck's entry from /fleet/status for the trip type. Exported for the tests.
+ */
+export function truckNotReady(truck, ready) {
+  if (!truck) return null;
+  const why = [];
+  if (truck.blockingShipment) why.push(`On ${truck.blockingShipment.shipmentNumber}`);
+  else if (ready?.state === 'ON_TRIP') why.push('On a trip');
+  if (!truck.assignedTrailerId) why.push(REASON_SHORT.noTrailer);
+  if (!truck.assignedDriverId) why.push(REASON_SHORT.noDriver);
+  if (ready?.state === 'NOT_READY') for (const k of ready.reasons || []) why.push(REASON_SHORT[k] || k);
+  const list = [...new Set(why)];
+  return list.length ? list : null;
+}
+
 export default function CargoAllocate({ embedded = false, onCreated, onCancel }) {
   const { toast } = useToast();
   const { can } = useFleetPermissions();
@@ -128,7 +147,6 @@ export default function CargoAllocate({ embedded = false, onCreated, onCancel })
     if (next !== form.containerSize) setForm((f) => ({ ...f, containerSize: next, containerNumber: next === 'LOOSE' ? '' : f.containerNumber }));
   }, [cargoTypeName, pricedSizes.join(',')]); // eslint-disable-line react-hooks/exhaustive-deps
   const laneReady = form.clientId && form.cargoTypeId && form.loadingLocationId && form.destinationLocationId;
-  const noRate = laneReady && !matchedRate && !form.rate;
 
   const set = (key, value) => setForm((f) => ({ ...f, [key]: value }));
   /** A place on the route: its linked place, else the place with the same name. */
@@ -147,6 +165,24 @@ export default function CargoAllocate({ embedded = false, onCreated, onCancel })
     return { ...f, [key]: id, routeId: fits ? f.routeId : '' };
   });
   const pickedRoute = routes.find((r) => r.id === form.routeId) || null;
+  // Readiness for this kind of trip: compliance documents can apply to Local, Transit or both.
+  const fleetStatus = useFleetStatus();
+  const tripType = pickedRoute?.complianceOperation === 'TRANSIT' || pickedRoute?.isCrossBorder ? 'TRANSIT' : 'LOCAL';
+  const readiness = useMemo(() => {
+    const map = new Map();
+    if (!fleetStatus.data) return map;
+    const { lists } = operationView(fleetStatus.data, tripType);
+    for (const r of lists.ready || []) map.set(r.id, { state: 'READY' });
+    for (const r of lists.onTrip || []) map.set(r.id, { state: 'ON_TRIP' });
+    for (const r of lists.notReady || []) map.set(r.id, { state: 'NOT_READY', reasons: r.reasons || [] });
+    return map;
+  }, [fleetStatus.data, tripType]);
+  // A driver or trailer that is not on the lists (inactive, removed) counts as missing.
+  const notReady = (t) => t && truckNotReady({
+    ...t,
+    assignedDriverId: t.assignedDriverId && options.drivers.some((d) => d.id === t.assignedDriverId) ? t.assignedDriverId : null,
+    assignedTrailerId: t.assignedTrailerId && options.trailers.some((x) => x.id === t.assignedTrailerId) ? t.assignedTrailerId : null,
+  }, readiness.get(t.id));
 
   const resolveDriverForTruck = (truck) => {
     if (!truck) return '';
@@ -217,6 +253,8 @@ export default function CargoAllocate({ embedded = false, onCreated, onCancel })
       return toast.error('Client, cargo type and both locations are required');
     }
     if (!form.vehicleId || !form.trailerId || !form.driverId) return toast.error('Truck, trailer and driver are required');
+    const truckWhy = notReady(selectedTruck);
+    if (truckWhy) return toast.error(`${selectedTruck.registrationNumber} is not ready: ${truckWhy.join(', ')}`);
     if (selectedDriver && !selectedDriver.available) {
       return toast.error(selectedDriver.licenceExpired ? 'Selected driver licence has expired' : `Driver is not available (${selectedDriver.opStatus})`);
     }
@@ -224,16 +262,14 @@ export default function CargoAllocate({ embedded = false, onCreated, onCancel })
     if (driverTouched && truckDefaultDriverId && form.driverId !== truckDefaultDriverId && !driverOverrideReason.trim()) {
       return toast.error('Enter a reason when overriding the truck-assigned driver');
     }
-    if (noRate) {
-      return toast.error(can('fleet.cargo.rate.override')
-        ? 'No rate is set for this client, cargo, route and size. Enter a rate override with a reason, or add the rate in Trip Setup → Rates.'
-        : 'No rate is set for this client, cargo, route and size. Ask for it to be added in Trip Setup → Rates.');
-    }
     const loose = form.containerSize === 'LOOSE';
     if (!loose && !form.containerNumber.trim()) return toast.error('Container number is required for container shipments');
     for (const [i, x] of extras.entries()) {
       const n = i + 2;
       if (!x.vehicleId || !x.trailerId || !x.driverId) return toast.error(`Truck ${n}: truck, trailer and driver are required`);
+      const extraTruck = options.trucks.find((t) => t.id === x.vehicleId);
+      const extraWhy = notReady(extraTruck);
+      if (extraWhy) return toast.error(`Truck ${n} (${extraTruck.registrationNumber}) is not ready: ${extraWhy.join(', ')}`);
       if (!loose && !x.containerNumber.trim()) return toast.error(`Truck ${n}: container number is required`);
       const own = resolveDriverForTruck(options.trucks.find((t) => t.id === x.vehicleId));
       if (own && x.driverId !== own && !x.driverReason.trim()) return toast.error(`Truck ${n}: enter a reason for the different driver`);
@@ -422,11 +458,11 @@ export default function CargoAllocate({ embedded = false, onCreated, onCancel })
                     Rate: <strong>{money(matchedRate.rate, matchedRate.currency || 'USD')}</strong>{matchedRate.rateBasis === 'PER_TON' ? ' per tonne' : ' per container'}
                   </Alert>
                 ) : (
-                  <Alert severity="warning" sx={{ borderRadius: '10px' }}>
+                  <Alert severity="info" sx={{ borderRadius: '10px' }}>
                     {pricedSizes.length
                       ? <>No rate for <strong>{CONTAINER_LABELS[form.containerSize]}</strong> on this route for this client and cargo. Priced: {pricedSizes.map((z) => CONTAINER_LABELS[z] || z).join(', ')}.</>
                       : <>No rate is set for this client, cargo type and route yet.</>}
-                    {' '}{can('fleet.cargo.rate.override') ? 'Enter a rate override below, or add it in Trip Setup → Rates.' : 'It must be added in Trip Setup → Rates before allocating.'}
+                    {' '}You can still allocate; revenue is worked out once a rate is added in Trip Setup → Rates.
                   </Alert>
                 )}
               </Grid>
@@ -451,6 +487,7 @@ export default function CargoAllocate({ embedded = false, onCreated, onCancel })
                 disabled={lookupLoading}
                 required
                 placeholder="Type to search…"
+                getNotReady={notReady}
                 getSecondaryText={(t) => {
                   if (t.blockingShipment) return `On ${t.blockingShipment.shipmentNumber}`;
                   const parts = [t.make, t.model].filter(Boolean);
@@ -496,6 +533,13 @@ export default function CargoAllocate({ embedded = false, onCreated, onCancel })
               />
             </Grid>
 
+            {notReady(selectedTruck) && (
+              <Grid item xs={12}>
+                <Alert severity="error" sx={{ borderRadius: '10px' }}>
+                  <strong>{selectedTruck.registrationNumber} is not ready</strong> for a {tripType === 'TRANSIT' ? 'Transit' : 'Local'} trip: {notReady(selectedTruck).join(', ')}. Pick a ready truck.
+                </Alert>
+              </Grid>
+            )}
             {selectedTruck && (selectedTruck.assignedTrailerId || selectedTruck.assignedDriverId || selectedTruck.assignedDriverName) && (
               <Grid item xs={12}>
                 <Alert severity="info" sx={{ borderRadius: '10px' }}>
@@ -541,7 +585,7 @@ export default function CargoAllocate({ embedded = false, onCreated, onCancel })
                     </Stack>
                     <Grid container spacing={1.5}>
                       <Grid item xs={12} md={4} sx={{ display: 'flex', '& > *': { width: '100%' } }}>
-                        <SearchableTruckSelect sx={cargoFormAutocompleteSx} label="Truck / Horse" vehicles={truckChoices(x.vehicleId)} value={x.vehicleId} onChange={(id) => pickExtraTruck(x.key, id)} disabled={lookupLoading} required placeholder="Type to search…" />
+                        <SearchableTruckSelect sx={cargoFormAutocompleteSx} label="Truck / Horse" vehicles={truckChoices(x.vehicleId)} getNotReady={notReady} value={x.vehicleId} onChange={(id) => pickExtraTruck(x.key, id)} disabled={lookupLoading} required placeholder="Type to search…" />
                       </Grid>
                       <Grid item xs={12} md={4} sx={{ display: 'flex', '& > *': { width: '100%' } }}>
                         <SearchableTrailerSelect sx={cargoFormAutocompleteSx} trailers={options.trailers} value={x.trailerId} onChange={(id) => setExtra(x.key, { trailerId: id })} disabled={lookupLoading} required />

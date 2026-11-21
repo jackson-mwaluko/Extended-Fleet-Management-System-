@@ -10,7 +10,7 @@
  */
 import { useCallback, useEffect, useState } from 'react';
 import {
-  Alert, Box, Button, Dialog, DialogActions, DialogContent, DialogTitle, Skeleton, Stack, TextField, Tooltip, Typography,
+  Alert, Box, Button, Dialog, DialogActions, DialogContent, DialogTitle, Skeleton, Stack, TextField, Tooltip, Typography, useMediaQuery,
 } from '@mui/material';
 import { alpha } from '@mui/material/styles';
 import CheckRoundedIcon from '@mui/icons-material/CheckRounded';
@@ -52,7 +52,26 @@ function Leg({ stage }) {
   );
 }
 
-export default function TripMilestones({ tripId, compact = false, onChanged }) {
+/** The leg on the line between two dots (horizontal view): days and its state, full text on hover. */
+function LegChip({ stage }) {
+  if (!stage) return null;
+  const [label, hex] = LEG_LOOK[stage.status] || LEG_LOOK.NOT_STARTED;
+  const text = stage.startedAt ? `${days(stage.actualDays)}${stage.targetDays != null ? ` / ${days(stage.targetDays)}` : ''}` : label;
+  const full = `${stage.label}: ${stage.startedAt ? `${days(stage.actualDays)}${stage.targetDays != null ? ` of ${days(stage.targetDays)}` : ''} · ` : ''}${label}`;
+  return (
+    <Tooltip title={full}>
+      <Stack alignItems="center" sx={{ minWidth: 0, maxWidth: '100%' }}>
+        <Typography sx={{ fontSize: 10.5, fontWeight: 750, color: 'text.secondary', maxWidth: '100%' }} noWrap>{stage.label}</Typography>
+        <Box component="span" sx={{ mt: 0.25, px: 0.75, py: 0.1, borderRadius: 99, fontSize: 10.5, fontWeight: 850, color: hex, bgcolor: alpha(hex, 0.12), whiteSpace: 'nowrap' }}>{text}</Box>
+      </Stack>
+    </Tooltip>
+  );
+}
+
+export default function TripMilestones({ tripId, compact = false, onChanged, vertical = false }) {
+  // Left to right on a wide screen; a top-to-bottom list on a phone.
+  const narrow = useMediaQuery((t) => t.breakpoints.down('sm'));
+  const across = !vertical && !narrow;
   const { toast } = useToast();
   const [data, setData] = useState(null);
   const [error, setError] = useState('');
@@ -109,7 +128,64 @@ export default function TripMilestones({ tripId, compact = false, onChanged }) {
         </Alert>
       )}
 
-      <Box>
+      {across && (
+        <Box sx={{ overflowX: 'auto', pb: 0.5 }}>
+          <Box sx={{ display: 'grid', gridTemplateColumns: `repeat(${milestones.length}, minmax(118px, 1fr))`, minWidth: milestones.length * 118 }}>
+            {milestones.map((m, i) => {
+              const done = Boolean(m.at);
+              const isNext = m.key === nextKey;
+              const leg = m.closes ? stageOf(m.closes) : null;
+              const canEdit = data.canRecord && (!done || data.canCorrect);
+              const line = (on) => ({ flex: 1, height: 2, bgcolor: on ? alpha('#16a34a', 0.55) : 'divider' });
+              return (
+                <Box key={m.key} sx={{ position: 'relative', minWidth: 0, px: 0.5 }}>
+                  {/* the leg that ends here sits on the line, between this dot and the one before */}
+                  <Box sx={{ height: 38, position: 'relative' }}>
+                    {i > 0 && (
+                      <Box sx={{ position: 'absolute', left: 0, top: 0, width: '100%', transform: 'translateX(-50%)', display: 'flex', justifyContent: 'center', px: 0.5 }}>
+                        <LegChip stage={leg} />
+                      </Box>
+                    )}
+                  </Box>
+                  <Stack direction="row" alignItems="center" sx={{ mx: -0.5 }}>
+                    <Box sx={i > 0 ? line(done) : { flex: 1 }} />
+                    <Box sx={{
+                      width: 28, height: 28, borderRadius: '50%', flexShrink: 0, display: 'grid', placeItems: 'center',
+                      bgcolor: done ? '#16a34a' : isNext ? alpha('#4f46e5', 0.12) : 'background.paper',
+                      border: '2px solid', borderColor: done ? '#16a34a' : isNext ? '#4f46e5' : 'divider', color: '#fff',
+                      boxShadow: isNext ? `0 0 0 4px ${alpha('#4f46e5', 0.12)}` : 'none',
+                    }}>
+                      {done ? <CheckRoundedIcon sx={{ fontSize: 16 }} /> : <Typography sx={{ fontSize: 11, fontWeight: 900, color: isNext ? '#4f46e5' : 'text.disabled' }}>{i + 1}</Typography>}
+                    </Box>
+                    <Box sx={i < milestones.length - 1 ? line(Boolean(milestones[i + 1].at)) : { flex: 1 }} />
+                  </Stack>
+                  <Stack alignItems="center" sx={{ textAlign: 'center', mt: 0.75, minWidth: 0 }}>
+                    <Typography sx={{ fontSize: 12.5, fontWeight: 850, lineHeight: 1.25, color: done || isNext ? 'text.primary' : 'text.secondary' }}>{m.label}</Typography>
+                    <Typography sx={{ fontSize: 11, mt: 0.25, color: done ? 'text.primary' : 'text.disabled', fontWeight: done ? 650 : 500, lineHeight: 1.3 }}>
+                      {done ? when(m.at) : 'Not recorded'}
+                    </Typography>
+                    {m.recorded?.by && (
+                      <Typography sx={{ fontSize: 10.5, color: 'text.secondary', lineHeight: 1.3 }}>
+                        by {m.recorded.by}{m.recorded.as ? ` (${ROLE_NAME[m.recorded.as] || m.recorded.as})` : ''}
+                      </Typography>
+                    )}
+                    {canEdit && (
+                      <Button size="small" variant={isNext ? 'contained' : 'text'} disableElevation onClick={() => open(m)}
+                        aria-label={done ? 'Correct this date' : 'Record this date'}
+                        startIcon={done ? <EditCalendarIcon sx={{ fontSize: '16px !important' }} /> : <EventAvailableIcon sx={{ fontSize: '16px !important' }} />}
+                        sx={{ mt: 0.6, borderRadius: '9px', textTransform: 'none', fontWeight: 800, fontSize: 12, py: 0.25, px: 1, minWidth: 0 }}>
+                        {done ? 'Change' : 'Record'}
+                      </Button>
+                    )}
+                  </Stack>
+                </Box>
+              );
+            })}
+          </Box>
+        </Box>
+      )}
+
+      {!across && <Box>
         {milestones.map((m, i) => {
           const done = Boolean(m.at);
           const isNext = m.key === nextKey;
@@ -152,7 +228,7 @@ export default function TripMilestones({ tripId, compact = false, onChanged }) {
             </Box>
           );
         })}
-      </Box>
+      </Box>}
 
       <Dialog open={Boolean(editing)} onClose={() => !saving && setEditing(null)} fullWidth maxWidth="xs" PaperProps={{ sx: { borderRadius: '20px' } }}>
         {editing && (

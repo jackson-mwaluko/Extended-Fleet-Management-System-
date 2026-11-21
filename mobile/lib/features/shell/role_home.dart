@@ -19,7 +19,6 @@ import '../ops/ops_data.dart';
 import '../ops/ops_overview_tab.dart';
 import '../ops/tc_tasks_tab.dart';
 import '../roadpatrol/roadpatrol.dart';
-import '../sheq/observe_tab.dart';
 import '../sheq/sheq_actions_tab.dart';
 import '../sheq/sheq_data.dart';
 import '../sheq/sheq_desk_tab.dart';
@@ -121,7 +120,6 @@ class RoleHome extends ConsumerWidget {
       Persona.sheq => [
           RoleTab(label: tr('Desk'), icon: Iconsax.shield_tick, builder: (_) => const SheqDeskTab()),
           issues,
-          RoleTab(label: tr('Observe'), icon: Iconsax.add_circle, builder: (_) => const ObserveTab()),
           RoleTab(label: tr('Actions'), icon: Iconsax.clipboard_tick, builder: (_) => const SheqActionsTab()),
           me,
         ],
@@ -143,7 +141,6 @@ class RoleHome extends ConsumerWidget {
           desk,
           RoleTab(label: tr('Chats'), icon: Iconsax.messages_2, builder: (_) => const ChatsTab(), badge: chatUnreadProvider),
           issues,
-          RoleTab(label: tr('Observe'), icon: Iconsax.add_circle, builder: (_) => const ObserveTab()),
           me,
         ],
     };

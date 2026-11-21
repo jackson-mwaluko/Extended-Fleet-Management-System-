@@ -38,7 +38,9 @@ export async function resolveCargoRate({
 
   const matches = candidates.filter((r) => isEffective(r, allocationDate));
   if (!matches.length) {
-    throw ApiError.badRequest('No active cargo rate matches this client, cargo, route and container size on the allocation date');
+    const err = ApiError.badRequest('No active cargo rate matches this client, cargo, route and container size on the allocation date');
+    err.noRate = true;
+    throw err;
   }
   if (matches.length > 1 && matches[0].priority === matches[1].priority && matches[0].effectiveFrom.getTime() === matches[1].effectiveFrom.getTime()) {
     throw ApiError.badRequest('Ambiguous cargo rate configuration — multiple rates match with the same priority and effective date');
@@ -65,6 +67,8 @@ export async function resolveRateForTrip(trip, { overrideRate, overrideReason, a
   }
 
   const settings = await ensureFleetCargoSettings(trip.companyId);
+  // No rate set yet is not a reason to stop: the shipment goes ahead without a
+  // rate, and revenue is worked out once a rate is added.
   const matched = await resolveCargoRate({
     companyId: trip.companyId,
     clientId: trip.clientId,
@@ -73,7 +77,18 @@ export async function resolveRateForTrip(trip, { overrideRate, overrideReason, a
     destinationLocationId: trip.destinationLocationId,
     containerSize: trip.containerSize,
     allocationDate: trip.allocationDate || new Date(),
-  });
+  }).catch((err) => { if (err?.noRate) return null; throw err; });
+
+  if (!matched) {
+    return {
+      rate: null,
+      rateBasis: trip.rateBasis,
+      currency: trip.currency || settings.defaultCurrency || 'USD',
+      cargoRateId: null,
+      rateOverrideReason: null,
+      overridden: false,
+    };
+  }
 
   return {
     rate: matched.rate,
@@ -97,6 +112,7 @@ export async function revenueForTrip(trip, tonnes) {
   if (!snap) {
     try {
       const r = await resolveRateForTrip(trip);
+      if (r.rate == null) return null;
       snap = r;
       // Trip.currency defaults to TZS, so it only reflects a real choice once a
       // rate exists; an unpriced trip takes the rate card's currency.

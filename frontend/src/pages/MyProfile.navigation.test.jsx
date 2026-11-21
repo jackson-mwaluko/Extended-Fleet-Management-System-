@@ -57,7 +57,7 @@ describe('driver password setup navigation', () => {
     expect(await screen.findByText('Incorrect current password')).toBeInTheDocument();
     expect(screen.queryByTestId('destination')).not.toBeInTheDocument();
   });
-  it.each(['/', '/fleet/driver/trip-history', '/report', '/sheq/observe', '/issues/my', '/assets', '/requests', '/notes', '/notifications'])('allows a driver with a changed password to open %s', async (path) => {
+  it.each(['/', '/fleet/driver/trip-history', '/report', '/issues/my', '/assets', '/requests', '/notes', '/notifications'])('allows a driver with a changed password to open %s', async (path) => {
     render(<Harness path={path} required={false} />);
     expect(await screen.findByTestId('destination')).toHaveTextContent(path);
   });

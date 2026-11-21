@@ -23,7 +23,7 @@ vi.mock('../../api/client.js', () => ({ api: { get: (...a) => http.get(...a), pa
 const toastApi = vi.hoisted(() => ({ toast: { success: () => {}, error: () => {}, warning: () => {} } }));
 vi.mock('../../context/ToastContext.jsx', () => ({ useToast: () => toastApi }));
 const { default: TripMilestones } = await import('./TripMilestones.jsx');
-const show = () => render(<ThemeProvider theme={buildTheme('light')}><TripMilestones tripId="t1" /></ThemeProvider>);
+const show = (props = { vertical: true }) => render(<ThemeProvider theme={buildTheme('light')}><TripMilestones tripId="t1" {...props} /></ThemeProvider>);
 
 describe('the trip dates card', () => {
   it('shows each date, who recorded it, and the leg between with its days against the allowance', async () => {
@@ -48,6 +48,15 @@ describe('the trip dates card', () => {
     fireEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(http.patch).toHaveBeenCalledWith('/fleet/trips/t1/milestones', expect.objectContaining({ milestone: 'BORDER_IN' }), expect.anything()));
     await waitFor(() => expect(warning).toHaveBeenCalledWith(expect.stringMatching(/3 people notified/)));
+  });
+
+  it('lays the dates out left to right, with each leg on the line between two dates', async () => {
+    http.get = vi.fn(async () => ({ data: { data: timeline() } }));
+    show({});
+    expect(await screen.findByText('Journey started')).toBeInTheDocument();
+    expect(screen.getByText(/by Asha Mussa \(loading officer\)/)).toBeInTheDocument();
+    expect(screen.getByText('4 d / 3 d')).toBeInTheDocument();
+    expect(screen.getAllByRole('button', { name: 'Record this date' })).toHaveLength(1);
   });
 
   it('shows no record buttons to someone who may not record', async () => {

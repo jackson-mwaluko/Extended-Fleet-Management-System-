@@ -91,7 +91,6 @@ const SheqEnvironment = lazyWithRetry(() => import('./pages/sheq/SheqEnvironment
 const SheqQuality = lazyWithRetry(() => import('./pages/sheq/SheqQuality.jsx'));
 const SheqAssurance = lazyWithRetry(() => import('./pages/sheq/SheqAssurance.jsx'));
 const SheqReports = lazyWithRetry(() => import('./pages/sheq/SheqReports.jsx'));
-const SheqQuickObservation = lazyWithRetry(() => import('./pages/sheq/SheqQuickObservation.jsx'));
 const SheqObservations = lazyWithRetry(() => import('./pages/sheq/SheqObservations.jsx'));
 const SheqPermitToWork = lazyWithRetry(() => import('./pages/sheq/SheqPermitToWork.jsx'));
 const SheqDriverCoaching = lazyWithRetry(() => import('./pages/sheq/SheqDriverCoaching.jsx'));
@@ -381,7 +380,6 @@ export default function App() {
         <Route path="sheq/quality" element={<SheqQuality />} />
         <Route path="sheq/assurance" element={<SheqAssurance />} />
         <Route path="sheq/reports" element={<SheqReports />} />
-        <Route path="sheq/observe" element={<SheqQuickObservation />} />
         <Route path="sheq/observations" element={<SheqObservations />} />
         <Route path="sheq/permits" element={<SheqPermitToWork />} />
         <Route path="sheq/driver-coaching" element={<SheqDriverCoaching />} />

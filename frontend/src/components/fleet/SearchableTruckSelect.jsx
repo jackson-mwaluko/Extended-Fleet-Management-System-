@@ -1,4 +1,4 @@
-import { Autocomplete, Stack, TextField, Typography } from '@mui/material';
+import { Autocomplete, Box, Stack, TextField, Typography } from '@mui/material';
 import LocalShippingIcon from '@mui/icons-material/LocalShippingOutlined';
 
 const ALL_SENTINEL = '__all_trucks__';
@@ -37,9 +37,15 @@ export function SearchableTruckSelect({
   sx,
   getSecondaryText,
   searchFields = [],
+  // (vehicle) => list of reasons it cannot be picked, or null when it is ready.
+  // Not-ready trucks are shown greyed out with "Not ready" and their reasons,
+  // after the ready ones, and cannot be picked.
+  getNotReady,
 }) {
   const allOption = allowAll ? { id: ALL_SENTINEL, registrationNumber: allLabel, _all: true } : null;
-  const options = allOption ? [allOption, ...vehicles] : vehicles;
+  const blocked = (v) => (getNotReady && !v?._all ? getNotReady(v) : null);
+  const ordered = getNotReady ? [...vehicles.filter((v) => !blocked(v)), ...vehicles.filter((v) => blocked(v))] : vehicles;
+  const options = allOption ? [allOption, ...ordered] : ordered;
 
   const selected = (() => {
     if (allowAll && !value) return allOption;
@@ -58,6 +64,7 @@ export function SearchableTruckSelect({
       onChange={(_e, v) => onChange(v?._all ? '' : (v?.id || ''))}
       getOptionLabel={(v) => v?.registrationNumber || ''}
       isOptionEqualToValue={(o, v) => o.id === v.id}
+      getOptionDisabled={getNotReady ? (v) => !!blocked(v) && v.id !== value : undefined}
       ListboxProps={{ sx: listboxSx }}
       filterOptions={(opts, { inputValue }) => {
         const q = inputValue.trim().toLowerCase();
@@ -93,8 +100,12 @@ export function SearchableTruckSelect({
           {v._all ? (
             <Typography variant="body2" fontWeight={700}>{allLabel}</Typography>
           ) : (
-            <Stack sx={{ py: 0.15 }}>
-              <Typography variant="body2" fontWeight={700}>{v.registrationNumber}</Typography>
+            <Stack sx={{ py: 0.15, width: '100%' }}>
+              <Stack direction="row" alignItems="center" spacing={1}>
+                <Typography variant="body2" fontWeight={700}>{v.registrationNumber}</Typography>
+                {blocked(v) && <Box component="span" sx={{ ml: 'auto', px: 0.9, py: 0.1, borderRadius: 99, fontSize: 11, fontWeight: 800, color: '#b91c1c', bgcolor: '#fee2e2' }}>Not ready</Box>}
+              </Stack>
+              {blocked(v) && <Typography variant="caption" sx={{ color: '#b91c1c', fontWeight: 650 }}>{blocked(v).join(' · ')}</Typography>}
               {(getSecondaryText?.(v) || [v.make, v.model].filter(Boolean).join(' ')) && (
                 <Typography variant="caption" color="text.secondary">
                   {getSecondaryText?.(v) || [v.make, v.model].filter(Boolean).join(' ')}
