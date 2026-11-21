@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { ColumnPicker } from '../../components/compliance/TruckComplianceBoard.jsx';
+import { useTableColumns } from '../../utils/tableColumns.js';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import {
   Box, Button, ButtonBase, Dialog, DialogTitle, DialogContent, DialogActions, Grid, TextField,
@@ -120,6 +122,17 @@ export default function Trailers() {
     } catch { toast.error('Could not load trailer QR'); }
   };
 
+  const { hidden, setHidden, status: columnsStatus } = useTableColumns('fleet.trailers');
+  const pickable = [
+    { key: 'registrationNumber', label: 'Trailer', group: 'Details', locked: true },
+    { key: 'chassisNumber', label: 'Chassis number', group: 'Details' },
+    { key: 'ownerName', label: 'Owner', group: 'Details' },
+    { key: 'axles', label: 'Axles', group: 'Details' },
+    { key: 'payloadCapacity', label: 'Payload', group: 'Details' },
+    { key: 'status', label: 'Status', group: 'Status' },
+  ];
+  const columnVisibilityModel = Object.fromEntries(pickable.map((c) => [c.key, c.locked || !hidden.has(c.key)]));
+
   const columns = [
     {
       field: 'registrationNumber', headerName: 'Trailer', minWidth: 205, flex: 1,
@@ -191,8 +204,11 @@ export default function Trailers() {
       <Stack direction="row" spacing={1} alignItems="center" sx={{ px: 1.75, pb: 1 }}>
         <Typography sx={{ fontSize: 12.5, color: 'text.secondary' }}>Showing {filtered.length} of {rows.length} trailers</Typography>
         {(search || status || show !== 'ALL') && <Button size="small" onClick={() => { setSearch(''); setStatus(''); setShow('ALL'); }} sx={{ textTransform: 'none', fontWeight: 750 }}>Show all</Button>}
+        <Box sx={{ flex: 1 }} />
+        <ColumnPicker columns={pickable} hidden={hidden} onChange={setHidden} status={columnsStatus} />
       </Stack>
-      <Box sx={{ height: 640 }}><DataGrid rows={filtered} columns={columns} loading={loading} getRowId={(r) => r.id} disableRowSelectionOnClick
+      <Box sx={{ height: 640 }}><DataGrid rows={filtered} columns={columns} columnVisibilityModel={columnVisibilityModel}
+        onColumnVisibilityModelChange={(m) => setHidden(pickable.filter((c) => !c.locked && m[c.key] === false).map((c) => c.key))} loading={loading} getRowId={(r) => r.id} disableRowSelectionOnClick
         onCellClick={(p, e) => { if (p.field === 'actions' || p.field === '__actions' || e.target.closest?.('button, a, input')) return; navigate(`/fleet/trailers/${p.row.id}`); }} rowHeight={62} columnHeaderHeight={46} pageSizeOptions={[25, 50, 100]} initialState={{ pagination: { paginationModel: { pageSize: 25 } } }}
         sx={{
           border: 0, borderTop: '1px solid', borderColor: 'divider', borderRadius: 0,

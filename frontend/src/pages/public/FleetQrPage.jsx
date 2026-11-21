@@ -354,6 +354,9 @@ export default function FleetQrPage() {
                   <HeroPill bg="#fff" color="#0f172a" icon={<CheckCircleIcon sx={{ fontSize: 17, color: statusOk ? '#16a34a' : '#d97706' }} />} label={pretty(data.operationalStatus) || 'Unknown'} />
                   {data.complianceStatus && <HeroPill bg={compTone} color="#fff" icon={<VerifiedIcon sx={{ fontSize: 16 }} />} label={`Compliance: ${pretty(data.complianceStatus)}`} />}
                   <HeroPill bg="rgba(255,255,255,.16)" color="#fff" icon={<SecurityIcon sx={{ fontSize: 16 }} />} label={`Safety: ${pretty(data.lastSafetyStatus) || 'Unknown'}`} />
+                  {showAuthDetail && !isTrailer && (pTrailer?.id
+                    ? <ButtonBase onClick={() => goStaff(`/fleet/trailers/${pTrailer.id}`)} aria-label={`Open trailer ${pTrailer.registrationNumber}`} sx={{ borderRadius: 99 }}><HeroPill bg="#fff" color="#0f172a" icon={<ViewInArIcon sx={{ fontSize: 17, color: primary }} />} label={`Trailer: ${pTrailer.registrationNumber}`} /></ButtonBase>
+                    : <HeroPill bg="#fff" color="#0f172a" icon={<ViewInArIcon sx={{ fontSize: 17, color: primary }} />} label={pTrailer ? `Trailer: ${pTrailer.registrationNumber}` : 'No trailer hooked'} />)}
                   {showAuthDetail && <HeroPill bg="rgba(255,255,255,.16)" color="#fff" icon={<VisibilityIcon sx={{ fontSize: 16 }} />} label="Staff view" />}
                 </Stack>
               </Box>
