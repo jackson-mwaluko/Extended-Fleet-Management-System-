@@ -322,12 +322,12 @@ export default function FleetQrPage() {
       <Box sx={{ maxWidth: 1100, mx: 'auto', px: { xs: 0, sm: 2.5 }, py: { xs: 0, sm: 3 } }}>
         <Box sx={{ borderRadius: { xs: 0, sm: '30px' }, overflow: 'hidden', bgcolor: '#f7f6fe', boxShadow: { sm: `0 30px 70px -40px ${alpha(deep, 0.7)}` } }}>
           {/* Hero */}
-          <Box sx={{ position: 'relative', overflow: 'hidden', color: '#fff', background: `linear-gradient(115deg, ${deep} 0%, ${primary} 70%, ${alpha(primary, 0.85)} 100%)`, minHeight: { xs: 250, sm: 230 } }}>
+          <Box sx={{ position: 'relative', overflow: 'hidden', color: '#fff', background: `linear-gradient(115deg, ${deep} 0%, ${primary} 70%, ${alpha(primary, 0.85)} 100%)`, minHeight: { xs: 200, sm: 170 } }}>
             <Box sx={{ position: 'absolute', right: -120, bottom: -160, width: 520, height: 260, borderRadius: '50%', bgcolor: 'rgba(255,255,255,.08)' }} />
             <Box sx={{ position: 'absolute', right: 40, top: -120, width: 300, height: 300, borderRadius: '50%', bgcolor: 'rgba(255,255,255,.05)' }} />
             <Box component="img" src={picture} alt={data.registrationNumber}
-              sx={{ position: 'absolute', pointerEvents: 'none', right: { xs: -30, sm: 30 }, bottom: { xs: 6, sm: 4 }, width: { xs: 220, sm: 330 }, maxHeight: { xs: 130, sm: 190 }, objectFit: data.photoUrl ? 'cover' : 'contain', borderRadius: data.photoUrl ? '18px' : 0, filter: 'drop-shadow(0 18px 22px rgba(0,0,0,.35))', opacity: { xs: 0.9, sm: 1 } }} />
-            <Box sx={{ position: 'relative', px: { xs: 2, sm: 3.5 }, pt: { xs: 2, sm: 2.75 }, pb: 3 }}>
+              sx={{ position: 'absolute', pointerEvents: 'none', right: { xs: -24, sm: 36 }, bottom: { xs: 6, sm: 6 }, width: { xs: 180, sm: 240 }, maxHeight: { xs: 105, sm: 140 }, objectFit: data.photoUrl ? 'cover' : 'contain', borderRadius: data.photoUrl ? '18px' : 0, filter: 'drop-shadow(0 18px 22px rgba(0,0,0,.35))', opacity: { xs: 0.9, sm: 1 } }} />
+            <Box sx={{ position: 'relative', px: { xs: 2, sm: 3 }, pt: { xs: 1.5, sm: 1.75 }, pb: { xs: 2, sm: 2.25 } }}>
               <Stack direction="row" alignItems="center" spacing={1.5}>
                 <IconButton aria-label="Back" onClick={() => (window.history.length > 1 ? navigate(-1) : navigate('/'))} sx={{ color: '#fff' }}><ArrowBackIcon /></IconButton>
                 {brand.logoUrl
@@ -347,10 +347,10 @@ export default function FleetQrPage() {
                   <Button onClick={openPrivate} startIcon={<LoginIcon />} sx={{ color: '#fff', textTransform: 'none', fontWeight: 800, borderRadius: 99, px: 1.75, bgcolor: 'rgba(255,255,255,.14)', '&:hover': { bgcolor: 'rgba(255,255,255,.24)' } }}>Sign in</Button>
                 )}
               </Stack>
-              <Box sx={{ mt: { xs: 2, sm: 2.5 }, pr: { sm: 40 } }}>
+              <Box sx={{ mt: { xs: 1.25, sm: 1.25 }, pr: { sm: 32 } }}>
                 <Typography sx={{ fontSize: 12, fontWeight: 800, letterSpacing: '.14em', opacity: 0.85 }}>{isTrailer ? 'TRAILER' : 'TRUCK'} REGISTRATION</Typography>
-                <Typography sx={{ fontSize: { xs: 36, sm: 46 }, fontWeight: 950, lineHeight: 1.05, letterSpacing: '.01em' }}>{data.registrationNumber}</Typography>
-                <Stack direction="row" spacing={0.9} flexWrap="wrap" useFlexGap sx={{ mt: 1.5, maxWidth: { xs: '62%', sm: 'none' } }}>
+                <Typography sx={{ fontSize: { xs: 30, sm: 36 }, fontWeight: 950, lineHeight: 1.05, letterSpacing: '.01em' }}>{data.registrationNumber}</Typography>
+                <Stack direction="row" spacing={0.9} flexWrap="wrap" useFlexGap sx={{ mt: 1.1, maxWidth: { xs: '64%', sm: 'none' } }}>
                   <HeroPill bg="#fff" color="#0f172a" icon={<CheckCircleIcon sx={{ fontSize: 17, color: statusOk ? '#16a34a' : '#d97706' }} />} label={pretty(data.operationalStatus) || 'Unknown'} />
                   {data.complianceStatus && <HeroPill bg={compTone} color="#fff" icon={<VerifiedIcon sx={{ fontSize: 16 }} />} label={`Compliance: ${pretty(data.complianceStatus)}`} />}
                   <HeroPill bg="rgba(255,255,255,.16)" color="#fff" icon={<SecurityIcon sx={{ fontSize: 16 }} />} label={`Safety: ${pretty(data.lastSafetyStatus) || 'Unknown'}`} />
@@ -620,7 +620,7 @@ export default function FleetQrPage() {
 
 function HeroPill({ bg, color, icon, label }) {
   return (
-    <Stack direction="row" spacing={0.6} alignItems="center" sx={{ px: 1.25, py: 0.55, borderRadius: 99, bgcolor: bg, color, border: '1px solid rgba(255,255,255,.25)' }}>
+    <Stack direction="row" spacing={0.6} alignItems="center" sx={{ px: 1.1, py: 0.4, borderRadius: 99, bgcolor: bg, color, border: '1px solid rgba(255,255,255,.25)' }}>
       {icon}<Typography sx={{ fontSize: 13, fontWeight: 850, whiteSpace: 'nowrap' }}>{label}</Typography>
     </Stack>
   );
