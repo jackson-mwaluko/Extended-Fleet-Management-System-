@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import NotificationsActiveIcon from '@mui/icons-material/NotificationsActiveOutlined';
 import {
   Alert, Box, Button, ButtonBase, Card, CardContent, Checkbox, Chip, CircularProgress, Dialog, DialogActions, DialogContent, DialogTitle, LinearProgress,
   Divider, FormControlLabel, Grid, IconButton, InputAdornment, MenuItem, Paper, Skeleton, Stack, Switch,
@@ -102,6 +103,23 @@ const toInputDate = (value) => value ? new Date(value).toISOString().slice(0, 10
 const assetLabel = (type) => type === 'TRAILER' ? 'Trailer' : type === 'DRIVER' ? 'Driver' : 'Truck';
 const ownerIdKey = (type) => type === 'TRAILER' ? 'trailerId' : type === 'DRIVER' ? 'driverId' : 'vehicleId';
 const typeCode = (row) => String(row?.typeCode || row?.code || row?.kind || 'OTHER').toUpperCase();
+// The same document under other codes (as the server reads them).
+const KIND_ALIASES = { LATRA: ['LATRA', 'ROAD_LICENCE'], COMESA: ['COMESA', 'COMESA_YELLOW_CARD'], SAFETY_STICKER: ['SAFETY_STICKER', 'INSPECTION'] };
+const plainName = (v) => String(v || '').toUpperCase().replace(/[_-]/g, ' ').replace(/\bEXPIRY\b/g, '').replace(/[^A-Z0-9]/g, '');
+/**
+ * The requirement a card's "Add" / "Renew" is about, so the form opens on that
+ * type: the same code, a known alias, or the same name ("C40 Expiry" = C40).
+ * Exported for the tests.
+ */
+export function matchRequirement(requirements, code, label) {
+  const want = String(code || '').toUpperCase();
+  const aliases = Object.values(KIND_ALIASES).find((list) => list.includes(want)) || [want];
+  return requirements.find((r) => typeCode(r) === want)
+    || requirements.find((r) => aliases.includes(typeCode(r)))
+    || (label ? requirements.find((r) => plainName(r.displayLabel || r.label) === plainName(label)) : null)
+    || requirements.find((r) => plainName(typeCode(r)) === plainName(want))
+    || null;
+}
 const actionColor = (priority) => priority === 'CRITICAL' ? 'error' : priority === 'HIGH' ? 'warning' : 'default';
 const cardMotion = { transition: 'box-shadow .2s ease, border-color .2s ease' };
 const REGISTER_VIEWS = new Set(['trucks', 'trailers', 'drivers', 'documents']);
@@ -1116,7 +1134,8 @@ export default function Compliance({ view = 'dashboard' }) {
   const pickOverviewCategory=(key,state)=>{const same=overviewRequirement===key&&overviewRequirementStatus===state;setOverviewStatus('');setOverviewRequirement(same?'':key);setOverviewRequirementStatus(same?'':state);};
 
   const openDetail=async(row)=>{setDetailBusy(true);try{const r=await api.get(`/fleet/compliance/assets/${row.ownerType}/${row.id}`);setDetail(r.data.data);setProfileForm({firstRegistrationDate:toInputDate(r.data.data.asset?.firstRegistrationDate),remarks:r.data.data.asset?.complianceRemarks||''});}catch(e){toast.error(e.response?.data?.message||'Could not open compliance record');}finally{setDetailBusy(false);}};
-  const beginDocument=({ownerType='VEHICLE',ownerId='',kind='INSURANCE',old=null}={})=>{const code=typeCode(old)||String(kind).toUpperCase();setRenewFrom(old);setFile(null);setDocForm({ownerType,ownerId,kind:code,typeCode:code,number:old?.number||'',issueDate:'',expiryDate:'',remarks:old?.remarks||'',blocksTrip:old?.blocksTrip??true,verified:false});setDocDialog(true);};
+  const sendUploadReminders=async()=>{try{const r=await api.post('/fleet/compliance/missing-documents/run',{},{_silent:true});const d=r.data?.data||{};toast.success(d.sent?`Upload reminders sent: ${d.sent} message${d.sent===1?'':'s'} about ${d.assets} truck/trailer/driver record${d.assets===1?'':'s'}`:'Nothing new to remind — everyone already has the latest list');}catch(e){toast.error(e.response?.data?.message||'Could not send the reminders');}};
+  const beginDocument=({ownerType='VEHICLE',ownerId='',kind='INSURANCE',label=null,old=null}={})=>{const asked=old?typeCode(old):String(kind).toUpperCase();const req=matchRequirement(reqFor(ownerType),asked,label||old?.label);const code=req?typeCode(req):asked;setRenewFrom(old);setFile(null);setDocForm({ownerType,ownerId,kind:code,typeCode:code,number:old?.number||'',issueDate:'',expiryDate:'',remarks:old?.remarks||'',blocksTrip:old?.blocksTrip??true,verified:false});setDocDialog(true);};
   const saveDocument=async()=>{if(!docForm.ownerId||!docForm.typeCode)return toast.error('Select an owner and compliance category');const req=reqFor(docForm.ownerType).find(r=>typeCode(r)===docForm.typeCode);if(req?.required&&!docForm.expiryDate)return toast.error('Expiry date is required for this required record');setSaving(true);try{let upload={};if(file){const fd=new FormData();fd.append('file',file);const r=await api.post('/fleet/uploads',fd,{headers:{'Content-Type':'multipart/form-data'},_silent:true});upload={fileKey:r.data.data.key,fileUrl:r.data.data.url,fileName:r.data.data.fileName,mimeType:r.data.data.mimeType};}const body={...docForm,kind:docForm.typeCode,typeCode:docForm.typeCode,[ownerIdKey(docForm.ownerType)]:docForm.ownerId,ownerId:undefined,...upload};if(renewFrom)await api.post(`/fleet/compliance/documents/${renewFrom.id}/renew`,body,{_silent:true});else await api.post('/fleet/compliance/documents',body,{_silent:true});toast.success(renewFrom?'Compliance record renewed':'Compliance record saved');setDocDialog(false);await load();}catch(e){toast.error(e.response?.data?.message||'Could not save compliance record');}finally{setSaving(false);}};
   const closeActionDialog=()=>{if(!actionBusy){setActionDialog(null);setActionText('');}};
   const submitActionDialog=async()=>{if(!actionDialog||actionBusy)return;if(actionDialog.required&&!actionText.trim())return toast.error(actionDialog.requiredMessage||'Please fill in the required field');setActionBusy(true);try{await actionDialog.onSubmit(actionText.trim());closeActionDialog();}catch(e){toast.error(e.response?.data?.message||actionDialog.errorMessage||'Action failed');}finally{setActionBusy(false);}};
@@ -1304,7 +1323,7 @@ export default function Compliance({ view = 'dashboard' }) {
   };
 
 
-  const DocumentFilterBar=()=>{const hasFilter=!!search||!!status;const tabSx=(on)=>({minWidth:0,px:1.35,borderRadius:999,textTransform:'none',fontWeight:700,color:on?'primary.main':'text.secondary',bgcolor:(t)=>on?alpha(t.palette.primary.main,0.1):'transparent'});return <Box sx={{px:{xs:1.5,sm:2},py:1.6}}><Stack spacing={1.1}><Stack direction="row" spacing={0.5} alignItems="center"><Button size="small" disableElevation onClick={()=>setDocRegisterTab('current')} sx={tabSx(docRegisterTab==='current')}>Current · {filteredDocuments.length}</Button><Button size="small" disableElevation startIcon={<HistoryIcon sx={{fontSize:16}}/>} onClick={()=>setDocRegisterTab('history')} sx={tabSx(docRegisterTab==='history')}>History · {filteredDocHistory.length}</Button></Stack><Stack direction={{xs:'column',lg:'row'}} spacing={1} alignItems={{lg:'center'}}><TextField fullWidth size="small" placeholder={docRegisterTab==='history'?'Search history, remover, type…':'Search owner, type, number…'} value={search} onChange={e=>setSearch(e.target.value)} InputProps={{startAdornment:<InputAdornment position="start"><SearchIcon fontSize="small"/></InputAdornment>}} sx={{flex:1,'& .MuiOutlinedInput-root':{borderRadius:999}}}/>{docRegisterTab==='current'&&<TextField select size="small" label="Status" value={status} onChange={e=>setStatus(e.target.value)} sx={{minWidth:160,'& .MuiOutlinedInput-root':{borderRadius:999}}}><MenuItem value="">All</MenuItem>{statuses.map(s=><MenuItem key={s} value={s}>{pretty(s)}</MenuItem>)}</TextField>}{hasFilter&&<Button size="small" color="inherit" onClick={()=>{setSearch('');setStatus('');}} sx={{borderRadius:999,textTransform:'none',fontWeight:700}}>Clear</Button>}<Tooltip title="Refresh"><IconButton size="small" onClick={load} aria-label="Refresh document register"><RefreshIcon fontSize="small"/></IconButton></Tooltip></Stack></Stack></Box>;};
+  const DocumentFilterBar=()=>{const hasFilter=!!search||!!status;const tabSx=(on)=>({minWidth:0,px:1.35,borderRadius:999,textTransform:'none',fontWeight:700,color:on?'primary.main':'text.secondary',bgcolor:(t)=>on?alpha(t.palette.primary.main,0.1):'transparent'});return <Box sx={{px:{xs:1.5,sm:2},py:1.6}}><Stack spacing={1.1}><Stack direction="row" spacing={0.5} alignItems="center"><Button size="small" disableElevation onClick={()=>setDocRegisterTab('current')} sx={tabSx(docRegisterTab==='current')}>Current · {filteredDocuments.length}</Button><Button size="small" disableElevation startIcon={<HistoryIcon sx={{fontSize:16}}/>} onClick={()=>setDocRegisterTab('history')} sx={tabSx(docRegisterTab==='history')}>History · {filteredDocHistory.length}</Button></Stack><Stack direction={{xs:'column',lg:'row'}} spacing={1} alignItems={{lg:'center'}}><TextField fullWidth size="small" placeholder={docRegisterTab==='history'?'Search history, remover, type…':'Search owner, type, number…'} value={search} onChange={e=>setSearch(e.target.value)} InputProps={{startAdornment:<InputAdornment position="start"><SearchIcon fontSize="small"/></InputAdornment>}} sx={{flex:1,'& .MuiOutlinedInput-root':{borderRadius:999}}}/>{docRegisterTab==='current'&&<TextField select size="small" label="Status" value={status} onChange={e=>setStatus(e.target.value)} sx={{minWidth:160,'& .MuiOutlinedInput-root':{borderRadius:999}}}><MenuItem value="">All</MenuItem>{statuses.map(s=><MenuItem key={s} value={s}>{pretty(s)}</MenuItem>)}</TextField>}{hasFilter&&<Button size="small" color="inherit" onClick={()=>{setSearch('');setStatus('');}} sx={{borderRadius:999,textTransform:'none',fontWeight:700}}>Clear</Button>}{canManage&&<Tooltip title="Tell each TC and driver which documents to upload, and send Compliance the summary — now instead of the 08:45 run"><Button size="small" variant="outlined" startIcon={<NotificationsActiveIcon fontSize="small"/>} onClick={sendUploadReminders} sx={{borderRadius:999,textTransform:'none',fontWeight:750,whiteSpace:'nowrap'}}>Send upload reminders</Button></Tooltip>}<Tooltip title="Refresh"><IconButton size="small" onClick={load} aria-label="Refresh document register"><RefreshIcon fontSize="small"/></IconButton></Tooltip></Stack></Stack></Box>;};
 
   const DocumentTable = () => (
     <Box>
@@ -1684,8 +1703,8 @@ export default function Compliance({ view = 'dashboard' }) {
                     canManage={canManage}
                     canVerify={canVerify}
                     onVerify={(doc) => verifyDocument(doc, 'VERIFIED')}
-                    onRenew={(it) => beginDocument({ ownerType: detail.asset.ownerType, ownerId: detail.asset.id, kind: typeCode(it), old: it.document?.id && !String(it.document.id).includes(':') ? it.document : null })}
-                    onAdd={(it) => beginDocument({ ownerType: detail.asset.ownerType, ownerId: detail.asset.id, kind: typeCode(it), old: null })}
+                    onRenew={(it) => beginDocument({ ownerType: detail.asset.ownerType, ownerId: detail.asset.id, kind: typeCode(it), label: it.label, old: it.document?.id && !String(it.document.id).includes(':') ? it.document : null })}
+                    onAdd={(it) => beginDocument({ ownerType: detail.asset.ownerType, ownerId: detail.asset.id, kind: typeCode(it), label: it.label, old: null })}
                   />
                 </Grid>
               ))}

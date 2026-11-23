@@ -1,4 +1,5 @@
 import { Suspense, lazy, useEffect, useState } from 'react';
+import TruckBookingBanner from '../../components/fleet/TruckBookingBanner.jsx';
 import TruckDriverHistory from '../../components/fleet/TruckDriverHistory.jsx';
 import { cardShadow } from '../../theme/tokens.js';
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
@@ -282,6 +283,9 @@ export default function VehicleDetail() {
         </Box>
       </Box>
     </Box>
+
+    {/* The truck's booking: client, loading day, the shipment, documents to sort out. */}
+    <TruckBookingBanner vehicleId={id} sx={{ mb: 1.5 }} />
 
     {/* ── Tabs ── */}
     <Stack direction="row" sx={{ mb: 2.5, px: 0.5, overflowX: 'auto', borderBottom: '1px solid', borderColor: (t) => alpha(t.palette.divider, 0.8) }}>

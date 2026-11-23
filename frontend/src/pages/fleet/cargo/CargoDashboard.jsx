@@ -12,6 +12,7 @@
  * delivered, not a live loading clock, so progress here is the shipment's
  * journey (allocated → loaded → in transit → awaiting offload → offloaded).
  */
+import { needsRoute } from '../../../components/fleet/tripSteps.js';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Autocomplete, Box, Button, ButtonBase, CircularProgress, IconButton, InputAdornment, LinearProgress, MenuItem, Pagination, Skeleton, Stack, TextField, Tooltip, Typography,
@@ -252,7 +253,9 @@ function OperationSlide({ row, onOpen, steps }) {
       }}
       >
         <Fact icon={LayersIcon}>Shipment: <b>{shipmentRef(row)}</b></Fact>
-        <Fact icon={PlaceIcon}><b>{row.loadingPoint || '—'}</b> → <b>{row.offloadingPoint || '—'}</b></Fact>
+        {needsRoute(row)
+          ? <Fact icon={PlaceIcon}><Box component="span" sx={{ color: '#b45309', fontWeight: 800 }}>Booked truck — route to be added by the TC</Box></Fact>
+          : <Fact icon={PlaceIcon}><b>{row.loadingPoint || '—'}</b> → <b>{row.offloadingPoint || '—'}</b></Fact>}
         <Fact icon={CategoryIcon}>Cargo: {cargoOf(row) || 'Not recorded'}</Fact>
         <Fact icon={BusinessIcon}>Client: {row.clientName || '—'}</Fact>
         <Fact icon={ScaleIcon}>Loaded: <b>{tonnes(row.loadedTonnes)}</b>{row.offloadedTonnes != null && <> · Delivered: <b>{tonnes(row.offloadedTonnes)}</b></>}</Fact>

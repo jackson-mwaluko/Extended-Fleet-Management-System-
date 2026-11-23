@@ -1,10 +1,12 @@
 import PDFDocument from 'pdfkit';
+import { driverDocAccess } from '../../services/fleet/driverDocuments.service.js';
+import { cardAccess } from '../../services/fleet/assetCard.service.js';
 import prisma from '../../config/prisma.js';
 import asyncHandler from '../../utils/asyncHandler.js';
 import ApiError from '../../utils/ApiError.js';
 import { logActivity } from '../../utils/activity.js';
 import { notify } from '../../services/notification.service.js';
-import { fleetScopeWhere, canAccessFleetCompany } from '../../utils/fleetAccess.js';
+import { fleetScopeWhere, canAccessFleetCompany, hasFleetPermission } from '../../utils/fleetAccess.js';
 import { resolveFleetCompanyId } from '../../utils/fleetCompany.js';
 import { newAssetsAwaitingCompliance } from '../../services/fleet/complianceIntake.service.js';
 import { buildComplianceReport, COMPLIANCE_REPORTS } from '../../services/fleet/complianceReports.service.js';
@@ -549,6 +551,13 @@ export const getAssetCompliance = asyncHandler(async (req, res) => {
   const asset = await assetFor(ownerType, req.params.id);
   if (!asset) throw ApiError.notFound(`${pretty(ownerType)} not found`);
   await guard(req, asset.companyId);
+  // Compliance sees every record. Others (a TC, a manager, the driver) see the
+  // compliance documents of what is theirs — the same rule as the licence and
+  // passport (drivers) and the registration card (trucks, trailers).
+  if (!(await hasFleetPermission(req.user, 'fleet.compliance.view', asset.companyId))) {
+    const access = ownerType === 'DRIVER' ? await driverDocAccess(req.user, asset) : await cardAccess(req.user, ownerType, asset);
+    if (!access?.view) throw ApiError.forbidden(`You can see the compliance documents of your own ${ownerType === 'DRIVER' ? 'drivers' : 'trucks and trailers'} only`);
+  }
   const [requirements, setting, company, history] = await Promise.all([
     ensureDefaultRequirements(asset.companyId, req.user.id),
     prisma.fleetSetting.findUnique({ where: { companyId: asset.companyId } }).catch(() => null),
@@ -772,6 +781,16 @@ export const renewalDesk = asyncHandler(async (req, res) => {
   ]);
   const byId = (list) => new Map(list.map((x) => [x.id, x]));
   const [v, t, d, doc] = [byId(vehicles), byId(trailers), byId(drivers), byId(docs)];
+  // A task on a booked truck (or its trailer or driver): say for whom and when it loads.
+  const bookingRows = rows.length ? await prisma.truckBooking.findMany({
+    where: { companyId, status: { in: ['BOOKED', 'CONFIRMED', 'ALLOCATED'] }, OR: [{ vehicleId: { in: ids('vehicleId') } }, { trailerId: { in: ids('trailerId') } }, { driverId: { in: ids('driverId') } }] },
+    select: { id: true, number: true, clientName: true, eta: true, status: true, tripId: true, tripNumber: true, vehicleId: true, trailerId: true, driverId: true, horseReg: true },
+    orderBy: { eta: 'asc' },
+  }).catch(() => []) : [];
+  const bookingFor = (r) => {
+    const b = bookingRows.find((x) => (r.vehicleId && x.vehicleId === r.vehicleId) || (r.trailerId && x.trailerId === r.trailerId) || (r.driverId && x.driverId === r.driverId));
+    return b ? { id: b.id, number: b.number, clientName: b.clientName, eta: b.eta, status: b.status, tripId: b.tripId, tripNumber: b.tripNumber, truck: b.horseReg } : null;
+  };
   const data = rows.map((r) => {
     const asset = r.vehicleId && v.get(r.vehicleId) ? { ownerType: 'VEHICLE', id: r.vehicleId, label: v.get(r.vehicleId).registrationNumber }
       : r.trailerId && t.get(r.trailerId) ? { ownerType: 'TRAILER', id: r.trailerId, label: t.get(r.trailerId).registrationNumber }
@@ -783,8 +802,13 @@ export const renewalDesk = asyncHandler(async (req, res) => {
       ...r,
       asset,
       document: document ? { id: document.id, typeCode: code, label: COMPLIANCE_LABELS[code] || complianceTypeLabel(code), expiryDate: document.expiryDate, number: document.number } : null,
+      booking: bookingFor(r),
     };
   });
+  // Within a priority, booked trucks first — the soonest loading day first.
+  data.sort((a, b) => (rank[a.priority] ?? 9) - (rank[b.priority] ?? 9)
+    || (a.booking ? 0 : 1) - (b.booking ? 0 : 1)
+    || (a.booking && b.booking ? new Date(a.booking.eta || 0) - new Date(b.booking.eta || 0) : 0));
   res.json({ success: true, data });
 });
 
@@ -1570,4 +1594,12 @@ export const exportComplianceReport = asyncHandler(async (req, res) => {
   const data = buildComplianceReport(report, registers, { days, fresh });
   await logActivity({ userId: req.user.id, action: 'EXPORT', entity: 'ComplianceReport', entityId: report, metadata: { report, format: req.query.format, days }, ipAddress: req.ip }).catch(() => {});
   return sendBrandedReport(req, res, data, ctx);
+});
+
+/** POST /compliance/missing-documents/run — send the "documents to upload" messages now. */
+export const runMissingDocumentsNow = asyncHandler(async (req, res) => {
+  const { runMissingDocumentsSweep } = await import('../../services/fleet/missingDocuments.service.js');
+  const result = await runMissingDocumentsSweep();
+  await logActivity({ userId: req.user.id, action: 'COMPLIANCE_MISSING_DOCS_RUN', entity: 'ComplianceDocument', metadata: result, ipAddress: req.ip });
+  res.json({ success: true, data: result });
 });

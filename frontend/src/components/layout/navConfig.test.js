@@ -78,11 +78,13 @@ describe('consolidated navigation', () => {
     expect(first('Fleet and Transport')).toBe('Fleet Dashboard');
   });
 
-  it('runs trips and cargo from two sidebar entries, right after the fleet overview', () => {
+  it('runs trips and cargo from three sidebar entries, right after the fleet overview', () => {
     const fleet = NAV.find((entry) => entry.group === 'Fleet and Transport');
     expect(fleet.children[1].section).toBe('Trips & Cargo');
-    const [work, setup] = fleet.children[1].items;
-    expect(fleet.children[1].items).toHaveLength(2);
+    const [work, bookings, setup] = fleet.children[1].items;
+    expect(fleet.children[1].items).toHaveLength(3);
+    // Trucks booked for clients sit between the daily work and the setup.
+    expect(bookings).toMatchObject({ label: 'Truck Bookings', path: '/fleet/bookings', fleetAnyPerm: ['fleet.booking.view', 'fleet.booking.manage'] });
     // The daily work: dashboard, trips, overstay, TAT, closeout, reports.
     expect(work.label).toBe('Trips & Cargo');
     // One board (Trips) for dispatch trips and cargo shipments alike.

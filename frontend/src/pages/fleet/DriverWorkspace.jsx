@@ -1,4 +1,5 @@
 import DriverWorkspaceSkeleton from './DriverWorkspaceSkeleton.jsx';
+import TruckBookingBanner from '../../components/fleet/TruckBookingBanner.jsx';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
@@ -429,6 +430,7 @@ export default function DriverWorkspace() {
       </>}
     </SectionCard>
 
+    {vehicle?.id && <TruckBookingBanner vehicleId={vehicle.id} sx={{ mb: 1 }} />}
     {rich?.readiness && <Alert severity={rich.readiness.eligible ? (rich.readiness.status === 'READY' ? 'success' : 'warning') : 'error'} sx={{ mb: 1, ...denseAlertSx }} action={<Button color="inherit" size="small" onClick={() => navigate(`/fleet/vehicles/${vehicle.id}/360`)} sx={{ ...btnSx, fontSize: 11.5 }}>{L('Truck 360')}</Button>}><strong>{L('Operational readiness')}: {readinessMeta(rich.readiness, lang).label} ({rich.readiness.score}/100).</strong> {rich.readiness.blockers?.[0]?.reason || rich.readiness.warnings?.[0]?.reason || L('Truck, driver, trailer and connected controls are clear.')}</Alert>}
     {(workspace?.sheqHolds || []).filter((h) => h.heldVehicleId).slice(0, 1).map((h) => (
       <Alert key={h.id} severity="error" sx={{ mb: 1, ...denseAlertSx }}>

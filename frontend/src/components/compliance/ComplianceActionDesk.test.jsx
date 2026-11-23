@@ -52,4 +52,17 @@ describe('the compliance action desk', () => {
     expect(screen.getByText('Nothing needs doing')).toBeInTheDocument();
     expect(within(screen.getByRole('heading', { name: 'Compliance Action Desk' }).closest('div').parentElement.parentElement).getByText('All clear')).toBeInTheDocument();
   });
+
+  it('shows which tasks are on a booked truck, and filters to them', async () => {
+    const { default: Desk, bookingLine } = await import('./ComplianceActionDesk.jsx');
+    const { render: r, screen: sc, fireEvent: fe } = await import('@testing-library/react');
+    const booked = { id: 'k1', title: 'Renew Latra · expired', priority: 'CRITICAL', status: 'OPEN', dueAt: '2026-11-01', asset: { ownerType: 'VEHICLE', id: 'v1', label: 'T168EQH' }, booking: { number: 'BKG-0002', clientName: 'TEST', eta: '2027-01-26T08:00:00Z', truck: 'T168EQH', tripNumber: 'SHP-202611-0003' } };
+    const plain = { id: 'k2', title: 'Renew Insurance · expired', priority: 'CRITICAL', status: 'OPEN', dueAt: '2026-11-01', asset: { ownerType: 'TRAILER', id: 't1', label: 'T730EEN' } };
+    r(<Desk tasks={[booked, plain]} onTransition={() => {}} />);
+    expect(sc.getByText(/Booked for TEST \(BKG-0002\) · T168EQH · SHP-202611-0003 · loads 26 Jan 2027/)).toBeInTheDocument();
+    fe.click(sc.getByRole('button', { name: /Booked Trucks/ }));
+    expect(sc.queryByText('T730EEN')).not.toBeInTheDocument();
+    expect(bookingLine(null)).toBe('');
+  });
 });
+

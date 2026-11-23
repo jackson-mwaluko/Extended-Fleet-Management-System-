@@ -44,6 +44,8 @@ import BarChartIcon from '@mui/icons-material/BarChartOutlined';
 import ChevronIcon from '@mui/icons-material/ChevronRight';
 import CheckIcon from '@mui/icons-material/CheckCircle';
 import { api } from '../../api/client.js';
+import ComplianceDocumentFiles from './ComplianceDocumentFiles.jsx';
+import DriverDocumentsCard from '../fleet/DriverDocumentsCard.jsx';
 import { Glass } from '../dashboard/commandUi.jsx';
 import { TRACTOR_PICTURE, TRAILER_PICTURE } from '../dashboard/TruckPicture.jsx';
 import { DRIVER_AVATAR } from './TruckComplianceBoard.jsx';
@@ -176,6 +178,7 @@ function AssetCompliance({ kind, link, detail, onRenew, onAdd, onManage, onOpenP
  * @param onOpenProfile (driverId) → the driver's fleet profile, where details are edited
  */
 export default function DriverCompliancePage({ driverId, version, canManage, onBack, onManage, onRenew, onAdd, onOpenPage, onOpenProfile }) {
+  const [reread, setReread] = useState(0);
   const [data, setData] = useState(null);
   const [truck, setTruck] = useState(null);
   const [trailer, setTrailer] = useState(null);
@@ -199,7 +202,7 @@ export default function DriverCompliancePage({ driverId, version, canManage, onB
       })
       .catch((e) => { if (live) setError(e?.response?.data?.message || 'Could not load this driver'); });
     return () => { live = false; };
-  }, [driverId, version]);
+  }, [driverId, version, reread]);
 
   if (error) return <Alert severity="error" action={<Button color="inherit" onClick={onBack}>Back to drivers</Button>}>{error}</Alert>;
   if (!data) return <Stack spacing={2}><Skeleton variant="rounded" height={190} /><Skeleton variant="rounded" height={56} /><Skeleton variant="rounded" height={320} /></Stack>;
@@ -370,8 +373,12 @@ export default function DriverCompliancePage({ driverId, version, canManage, onB
 
       {tab === 'documents' && (
         <Glass sx={{ p: 2.2 }}>
-          <Title action={canManage && <Button size="small" variant="outlined" onClick={() => onManage?.('DRIVER', driverId)} sx={{ textTransform: 'none', fontWeight: 700, borderRadius: 2 }}>Manage Documents</Button>}>Compliance Documents</Title>
-          <DocumentsTable items={items} onRenew={renew} onAdd={add} />
+          <Title action={canManage && <Button size="small" variant="outlined" onClick={() => onManage?.('DRIVER', driverId)} sx={{ textTransform: 'none', fontWeight: 700, borderRadius: 2 }}>Manage Documents</Button>}>Documents</Title>
+          <ComplianceDocumentFiles
+            items={items} history={data.history || []} subject={name} onRenew={renew} onAdd={add} canUpload={!!canManage} onChanged={() => setReread((n) => n + 1)}
+            top={<DriverDocumentsCard driverId={driverId} driverName={name} />}
+          />
+          <Box sx={{ mt: 2.5 }}><Title>All documents in a table</Title><DocumentsTable items={items} onRenew={renew} onAdd={add} /></Box>
           <Box sx={{ mt: 2 }}><Title>Alerts & Actions</Title><AlertsList items={items} subject={name} onRenew={renew} onAdd={add} /></Box>
         </Glass>
       )}

@@ -73,6 +73,8 @@ export const FLEET_PERMISSIONS = [
   { key: 'fleet.cargo.loading.all', category: 'Cargo Movement', description: 'Loading duty: view and record loading for every company truck' },
   { key: 'fleet.cargo.offloading.all', category: 'Cargo Movement', description: 'Offloading duty: view and record offloading for every company truck' },
   { key: 'fleet.cargo.allocate', category: 'Cargo Movement', description: 'Allocate cargo shipments (truck, trailer, driver)' },
+  { key: 'fleet.booking.view', category: 'Bookings', description: 'See truck bookings for clients and the bookings dashboard' },
+  { key: 'fleet.booking.manage', category: 'Bookings', description: 'Book trucks for clients (one truck per booking), bulk upload and export the booking sheet' },
   { key: 'fleet.cargo.load', category: 'Cargo Movement', description: 'Record cargo loading' },
   { key: 'fleet.cargo.transit', category: 'Cargo Movement', description: 'Start cargo shipment transit' },
   { key: 'fleet.cargo.offload', category: 'Cargo Movement', description: 'Record cargo offloading' },
@@ -203,6 +205,7 @@ export const FLEET_ROLE_BUNDLES = {
   // logbook, delay/overstay explanations, closeout sign-off) rests with the
   // Operations Manager. See TM_REMOVED_APPROVAL_KEYS.
   TRANSPORT_MANAGER: [
+    'fleet.booking.view', 'fleet.booking.manage',
     'fleet.dashboard.view', 'fleet.myfleet.view', 'fleet.report.view', 'fleet.report.export',
     'fleet.vehicle.view', 'fleet.vehicle.create', 'fleet.vehicle.update', 'fleet.vehicle.retire', 'fleet.vehicle.operational.manage', 'fleet.vehicle.odometer.update',
     'fleet.trailer.view', 'fleet.trailer.create', 'fleet.trailer.update', 'fleet.trailer.assign',
@@ -237,6 +240,7 @@ export const FLEET_ROLE_BUNDLES = {
   // & trailers, hook, bulk-import) and assigns drivers/coordinators/routes — but
   // does NOT create driver profiles. Driver creation is HR-only.
   OPERATIONS_MANAGER: [
+    'fleet.booking.view', 'fleet.booking.manage',
     'fleet.handover.view', 'fleet.handover.create', 'fleet.handover.manage',
     'fleet.dashboard.view', 'fleet.myfleet.view', 'fleet.report.view', 'fleet.report.export',
     'fleet.vehicle.view', 'fleet.vehicle.create', 'fleet.vehicle.update', 'fleet.vehicle.retire', 'fleet.vehicle.operational.manage', 'fleet.vehicle.odometer.update',
@@ -309,6 +313,9 @@ export const FLEET_ROLE_BUNDLES = {
   // Driver pool duty (usually given to a TC): add drivers, keep the reserve
   // pool that every TC can pick from, and create driver logins.
   DRIVER_POOL_OFFICER: ['fleet.driver.view', 'fleet.driver.pool.manage', 'fleet.driver.password.reset'],
+  // Booking duty: books trucks for clients (truck, trailer, driver and their
+  // documents and compliance fill in), bulk upload and the booking sheet.
+  BOOKING_OFFICER: ['fleet.booking.view', 'fleet.booking.manage'],
   // Fleet asset duty: adds trucks and trailers (one by one or a bulk upload)
   // and watches the Fleet Register. Compliance is told about every new one.
   FLEET_ASSET_OFFICER: [

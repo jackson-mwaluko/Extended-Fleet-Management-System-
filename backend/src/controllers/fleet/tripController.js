@@ -1,4 +1,5 @@
 import { OPEN_TRIP_STATUSES, ALLOCATABLE_TRIP_STATUSES, assertTruckAvailable } from '../../services/fleet/tripAvailability.service.js';
+import { finishEndedBookings, linkBookingToTrip, startWaitingBookings } from '../../services/fleet/booking.service.js';
 import { teamCoordinatorIds } from '../../services/fleet/responsibility.service.js';
 import prisma from '../../config/prisma.js';
 import asyncHandler from '../../utils/asyncHandler.js';
@@ -334,6 +335,8 @@ export const createTrip = asyncHandler(async (req, res) => {
     payload = { ...payload, coordinatorId: employee.id };
   }
   const trip = await tripSvc.createTrip(payload, req.user);
+  // A booked truck put on a trip: its booking becomes Allocated and points at this trip.
+  await linkBookingToTrip(trip).catch(() => null);
   await logActivity({ userId: req.user.id, action: 'CREATE', entity: 'Trip', entityId: trip.id, metadata: { number: trip.number }, ipAddress: req.ip });
   res.status(201).json({ success: true, data: trip });
 });
@@ -480,6 +483,11 @@ export const transitionTrip = asyncHandler(async (req, res) => {
   await logActivity({ userId: req.user.id, action: 'UPDATE', entity: 'Trip', entityId: trip.id, metadata: { toStatus: req.body.toStatus }, ipAddress: req.ip });
   // Driver, TC and Fleet managers hear about a cancellation (web + phone push).
   if (target === 'CANCELLED') await notifyTripCancelled(trip.id, req.user, req.body.reason);
+  // The truck is free again: a booking waiting for it opens its shipment now.
+  if (['COMPLETED', 'CLOSED', 'CANCELLED'].includes(String(updated?.status || ''))) {
+    await finishEndedBookings({ tripId: trip.id }).catch(() => 0);
+    if (trip.vehicleId) await startWaitingBookings({ vehicleId: trip.vehicleId }).catch(() => 0);
+  }
   res.json({ success: true, data: updated });
 });
 

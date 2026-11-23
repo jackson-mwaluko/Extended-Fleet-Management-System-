@@ -1,5 +1,6 @@
 import crypto from 'crypto';
 import prisma from '../../config/prisma.js';
+import ApiError from '../../utils/ApiError.js';
 
 // Sequential human-readable references; DB unique columns make races fail-safe.
 async function nextSeq(model, field, prefix) {
@@ -55,3 +56,25 @@ export function newQrToken() {
 }
 
 export default { nextTripNumber, nextEmergencyRef, nextShipmentNumber, newQrToken };
+
+/**
+ * A shipment number typed by the TC — the same number as in the company's
+ * other system. Trimmed, upper-case, letters / digits / - / _ . only.
+ * Returns null for a blank value.
+ */
+export function cleanShipmentNumber(value) {
+  const v = String(value ?? '').trim().toUpperCase();
+  if (!v) return null;
+  if (v.length > 40) throw ApiError.badRequest('The shipment number is too long (40 characters at most)');
+  if (!/^[A-Z0-9][A-Z0-9\-_/.]*$/.test(v)) throw ApiError.badRequest('The shipment number can have letters, digits and - _ / . only');
+  return v;
+}
+
+/** Throws when another shipment of the company already has this number. */
+export async function assertShipmentNumberFree(companyId, shipmentNumber, exceptTripId = null) {
+  const clash = await prisma.trip.findFirst({
+    where: { companyId, shipmentNumber, deletedAt: null, ...(exceptTripId ? { id: { not: exceptTripId } } : {}) },
+    select: { id: true, number: true, status: true },
+  });
+  if (clash) throw ApiError.conflict(`Shipment number ${shipmentNumber} is already used by another shipment`);
+}

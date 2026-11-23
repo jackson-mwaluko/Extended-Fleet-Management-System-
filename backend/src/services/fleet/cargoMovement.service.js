@@ -3,7 +3,7 @@ import { assertNoSheqHold } from '../sheq/dispatchHold.service.js';
 import prisma from '../../config/prisma.js';
 import ApiError from '../../utils/ApiError.js';
 import { assertDriverEligible } from './trip.service.js';
-import { nextTripNumber, nextShipmentNumber } from './reference.js';
+import { nextTripNumber, nextShipmentNumber, cleanShipmentNumber, assertShipmentNumberFree } from './reference.js';
 import { resolveRateForTrip } from './cargoRate.service.js';
 import { normalizeCurrency, revenueOrNull, revenueVariance } from '../../utils/revenue.js';
 import { getFleetCargoSettings } from './cargoSettings.service.js';
@@ -182,9 +182,12 @@ export async function allocateCargoTrip(payload, actor, { canOverrideRate = fals
   }
 
   const settings = await getFleetCargoSettings(companyId);
+  // The TC types the shipment number from the other system; blank = numbered here.
+  const typedNumber = cleanShipmentNumber(payload.shipmentNumber);
+  if (typedNumber) await assertShipmentNumberFree(companyId, typedNumber);
   const [number, shipmentNumber] = await Promise.all([
     nextTripNumber(),
-    nextShipmentNumber(companyId),
+    typedNumber || nextShipmentNumber(companyId),
   ]);
 
   // Reads first, outside the transaction: on a remote database a long transaction expires.
@@ -299,6 +302,10 @@ export async function allocateCargoTrip(payload, actor, { canOverrideRate = fals
 export async function recordCargoLoading(tripId, payload, actor, { canOverrideRate = false } = {}) {
   const trip = assertCargoTrip(await prisma.trip.findUnique({ where: { id: tripId } }));
   assertCargoTransition(trip.status, 'LOADED');
+  // A booked truck's shipment is allocated before its route is known: the TC adds it first.
+  if (!trip.loadingLocationId || !trip.destinationLocationId || !trip.cargoTypeId) {
+    throw ApiError.badRequest('Add the route details (route, loading point, destination and cargo type) before recording loading');
+  }
 
   const loadingDate = assertDateNotFuture(payload.loadingDate || new Date(), 'Loading date');
   assertDateOnOrAfter(loadingDate, trip.allocationDate, 'Loading date');
@@ -633,4 +640,59 @@ export async function uploadCargoPod(tripId, { podKey }, actor) {
     }
   });
   return { podStatus: podKey ? 'UPLOADED' : 'PENDING' };
+}
+
+/**
+ * Fill in the route details of an allocated shipment that has none yet — a
+ * booked truck's shipment opens with the client, truck, trailer and driver,
+ * and the TC adds the route, places, cargo and size here. The rate is looked
+ * up once the lane is known (no rate is fine).
+ */
+export async function completeCargoRouteDetails(tripId, payload, actor) {
+  const trip = assertCargoTrip(await prisma.trip.findUnique({ where: { id: tripId } }));
+  if (!['ALLOCATED'].includes(trip.status)) throw ApiError.badRequest('Route details can be completed before loading only');
+  const loadingLocationId = payload.loadingLocationId || trip.loadingLocationId;
+  const destinationLocationId = payload.destinationLocationId || trip.destinationLocationId;
+  const cargoTypeId = payload.cargoTypeId || trip.cargoTypeId;
+  if (!loadingLocationId || !destinationLocationId) throw ApiError.badRequest('Pick the loading point and the destination');
+  if (!cargoTypeId) throw ApiError.badRequest('Pick the cargo type');
+  const containerSize = payload.containerSize || trip.containerSize || 'LOOSE';
+  if (containerSize !== 'LOOSE' && !(payload.containerNumber || trip.containerNumber)) throw ApiError.badRequest('Container number is required for container shipments');
+
+  const [loadingLoc, destLoc] = await Promise.all([
+    prisma.location.findUnique({ where: { id: loadingLocationId } }),
+    prisma.location.findUnique({ where: { id: destinationLocationId } }),
+  ]);
+  if (!loadingLoc || !destLoc) throw ApiError.badRequest('That place was not found');
+  const picked = payload.routeId ? await prisma.route.findFirst({ where: { id: payload.routeId, companyId: trip.companyId, isActive: true } }) : null;
+  if (payload.routeId && !picked) throw ApiError.badRequest('That route is not available for this company');
+  const route = picked || await routeBetween(trip.companyId, { loadingLocationId, destinationLocationId, loadingPoint: loadingLoc.name, offloadingPoint: destLoc.name });
+
+  const data = {
+    loadingLocationId, destinationLocationId, cargoTypeId, containerSize,
+    containerNumber: containerSize === 'LOOSE' ? null : (payload.containerNumber || trip.containerNumber),
+    loadingPoint: [loadingLoc.name, loadingLoc.country].filter(Boolean).join(', '),
+    offloadingPoint: [destLoc.name, destLoc.country].filter(Boolean).join(', '),
+    routeId: route?.id || null, standardDistanceKm: route?.distanceKm ?? trip.standardDistanceKm ?? null,
+    rateBasis: containerSize === 'LOOSE' ? 'PER_TON' : 'PER_CONTAINER',
+    billableQuantity: containerSize === 'LOOSE' ? null : 1,
+    updatedById: actor.id,
+  };
+  // The shipment number from the other system, when the TC types it here.
+  const typedNumber = cleanShipmentNumber(payload.shipmentNumber);
+  if (typedNumber && typedNumber !== trip.shipmentNumber) {
+    await assertShipmentNumberFree(trip.companyId, typedNumber, trip.id);
+    data.shipmentNumber = typedNumber;
+  }
+  if (payload.direction) data.direction = payload.direction;
+  if (route?.complianceOperation) data.complianceOperation = route.complianceOperation;
+  // The lane is known now: take its rate if there is one (no rate is fine).
+  if (trip.rate == null && trip.clientId) {
+    const snap = await resolveRateForTrip({ ...trip, ...data }, { actor }).catch(() => null);
+    if (snap?.rate != null) Object.assign(data, { rate: snap.rate, rateBasis: snap.rateBasis || data.rateBasis, currency: snap.currency || trip.currency, cargoRateId: snap.cargoRateId });
+  }
+  const updated = await prisma.trip.update({ where: { id: trip.id }, data });
+  if (data.shipmentNumber) await prisma.truckBooking.updateMany({ where: { tripId: trip.id }, data: { tripNumber: data.shipmentNumber } }).catch(() => null);
+  await prisma.tripStatusHistory.create({ data: { tripId: trip.id, fromStatus: trip.status, toStatus: trip.status, changedById: actor.id, reason: `Route details added: ${data.loadingPoint} → ${data.offloadingPoint}` } }).catch(() => null);
+  return updated;
 }

@@ -1,6 +1,9 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import TruckBookingBanner from '../../components/fleet/TruckBookingBanner.jsx';
 import { useNavigate, useParams } from 'react-router-dom';
 import DriverDocumentsCard from '../../components/fleet/DriverDocumentsCard.jsx';
+import AssetComplianceDocs from '../../components/compliance/AssetComplianceDocs.jsx';
+import DriverTestPanel from '../../components/sheq/DriverTestPanel.jsx';
 import AllocateDriverDialog from '../../components/fleet/AllocateDriverDialog.jsx';
 import { POOL_ACTION, usePoolMode, usePoolRequests } from '../../components/fleet/PoolRequests.jsx';
 import { useAuth } from '../../context/AuthContext.jsx';
@@ -178,6 +181,7 @@ export default function Driver360() {
 
   return (
     <Box sx={pageSx}>
+      <TruckBookingBanner driverId={id} sx={{ mb: 1.5 }} />
       {/* Header: identity, status and quick actions in one band */}
       <Box sx={{ bgcolor: 'background.paper', border: '1px solid', borderColor: 'divider', borderRadius: '14px', p: { xs: 1.5, md: 2 }, mb: 1.5 }}>
         <Stack direction={{ xs: 'column', md: 'row' }} spacing={2} alignItems={{ md: 'center' }} justifyContent="space-between">
@@ -281,6 +285,8 @@ export default function Driver360() {
 
         <Stack spacing={1.5} sx={{ minWidth: 0 }}>
           <DriverDocumentsCard driverId={id} driverName={data?.driver?.displayName || 'driver'} stacked />
+          <AssetComplianceDocs ownerType="DRIVER" id={id} title="Driver compliance documents" />
+          <DriverTestPanel driverId={id} />
           <Panel icon={DescriptionIcon} title="Documents & training">
             {(history.documents || []).length || (history.training || []).length ? (
               <Stack spacing={0.75}>

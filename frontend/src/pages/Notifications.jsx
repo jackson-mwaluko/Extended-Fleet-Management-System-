@@ -5,6 +5,7 @@
  * Each alert says what happened, when, and what you can do with it, without
  * its buttons sitting on top of the text.
  */
+import NotificationDetail from '../components/common/NotificationDetail.jsx';
 import { useEffect, useState, useCallback, useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
@@ -195,7 +196,9 @@ export default function Notifications() {
     }
   };
 
-  const open = (n) => { if (!n.isRead) markRead(n.id); if (n.link) navigate(n.link); };
+  const [detail, setDetail] = useState(null);
+  // Show the notification in full first; "Open" goes to its page.
+  const open = (n) => { if (!n.isRead) markRead(n.id); setDetail(n); };
 
   const withCat = useMemo(() => list.map((n) => ({ ...n, _cat: categorizeNotification(n) })), [list]);
   const counts = { CRITICAL: 0, APPROVAL: 0, INFORMATION: 0, SUCCESS: 0 };
@@ -315,6 +318,7 @@ export default function Notifications() {
             <Button variant="contained" color="error" disableElevation disabled={busy} onClick={() => clearNotifications('all')} sx={{ textTransform: 'none', fontWeight: 800, borderRadius: '10px' }}>{L('Clear all')}</Button>
           </DialogActions>
         </Dialog>
+        <NotificationDetail notification={detail} onClose={() => setDetail(null)} onOpen={(n) => { setDetail(null); navigate(n.link); }} translate={(t) => fleetDriverDynamicText(lang, t)} when={detail ? formatNotificationTime(detail.lastOccurredAt || detail.createdAt, locale) : ''} />
       </Deck>
     </Box>
   );

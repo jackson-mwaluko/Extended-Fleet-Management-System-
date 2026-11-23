@@ -9,7 +9,7 @@ const payload = {
   compliance: { overallStatus: 'NON_COMPLIANT', compliancePercent: 50, items: [{ kind: 'INSURANCE', label: 'INSURANCE', status: 'MISSING' }, { kind: 'REGISTRATION', label: 'Registration', status: 'VALID' }] },
   hooks: [{ id: 'h1', truck: { id: 'v1', registrationNumber: 'T891ETR' }, from: '2026-11-18', until: null, current: true, days: 3, by: 'Super Admin' }],
 };
-vi.mock('../../api/client.js', () => ({ api: { get: vi.fn(async (url) => (url.endsWith('/360') ? { data: { data: payload } } : { data: { data: { canEdit: false, card: null, history: [] } } })), put: vi.fn(), post: vi.fn() } }));
+vi.mock('../../api/client.js', () => ({ api: { get: vi.fn(async (url) => (url.endsWith('/360') ? { data: { data: payload } } : { data: { data: { canEdit: false, card: null, history: [] } } })), put: vi.fn(), post: vi.fn() }, getActingCompany: () => null }));
 const { default: Trailer360, trailerIssues } = await import('./Trailer360.jsx');
 
 describe('Trailer details', () => {

@@ -11,6 +11,7 @@
  * Reads GET /fleet/compliance/renewal-desk (each task with its asset and
  * document). The page owns the transitions and the document dialog.
  */
+import EventAvailableIcon from '@mui/icons-material/EventAvailableOutlined';
 import { useMemo, useState } from 'react';
 import {
   Box, Button, ButtonBase, IconButton, InputAdornment, MenuItem, Stack, TextField, Tooltip, Typography,
@@ -118,6 +119,14 @@ function Pill({ look, solid }) {
   );
 }
 
+/** "Booked for TEST (BKG-0002) · loads 26 Nov 2026" — the load this document must be ready for. Exported for the tests. */
+export function bookingLine(b) {
+  if (!b) return '';
+  const day = b.eta ? new Date(b.eta).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' }) : null;
+  const left = b.eta ? Math.ceil((new Date(b.eta) - Date.now()) / 86400000) : null;
+  return `Booked for ${b.clientName || 'a client'} (${b.number})${b.truck ? ` · ${b.truck}` : ''}${b.tripNumber ? ` · ${b.tripNumber}` : ''}${day ? ` · loads ${day}${left != null && left >= 0 ? ` (in ${left} day${left === 1 ? '' : 's'})` : ''}` : ''}`;
+}
+
 function TaskRow({ task, onTransition, onRenew, onOpenAsset, busy }) {
   const p = PRIORITY[task.priority] || PRIORITY.MEDIUM;
   const s = STATUS[task.status] || STATUS.OPEN;
@@ -161,6 +170,14 @@ function TaskRow({ task, onTransition, onRenew, onOpenAsset, busy }) {
           {task.dueAt && <Typography sx={{ fontSize: 12.5, color: 'text.secondary' }}>· {new Date(task.dueAt).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' })}</Typography>}
           {task.reference && <Typography sx={{ fontSize: 11.5, color: 'text.disabled' }}>{task.reference}</Typography>}
         </Stack>
+        {task.booking && (
+          <Stack direction="row" spacing={0.6} alignItems="center" sx={{ mt: 0.6, px: 0.9, py: 0.35, borderRadius: '9px', display: 'inline-flex', maxWidth: '100%', color: '#be185d', bgcolor: alpha('#db2777', 0.09) }}>
+            <EventAvailableIcon sx={{ fontSize: 15 }} />
+            <Typography sx={{ fontSize: 12.5, fontWeight: 800, color: 'inherit' }} noWrap>
+              {bookingLine(task.booking)}
+            </Typography>
+          </Stack>
+        )}
       </Box>
       {/* what to do */}
       <Stack direction="row" spacing={0.75} alignItems="center" flexWrap="wrap" useFlexGap sx={{ gridColumn: '1 / -1', justifyContent: 'flex-end', '@container (min-width: 760px)': { gridColumn: 'auto' } }}>
@@ -199,8 +216,8 @@ export default function ComplianceActionDesk({ tasks = [], loading, onRefresh, o
     return tasks.filter((t) => (!priority || t.priority === priority)
       && (!assetType || t.asset?.ownerType === assetType)
       && (!status || t.status === status)
-      && (!focus || (focus === 'CRITICAL' ? t.priority === 'CRITICAL' : focus === 'UNDERWAY' ? ['ACKNOWLEDGED', 'IN_PROGRESS', 'WAITING_SOURCE'].includes(t.status) : urgencyOf(t, now) === focus))
-      && (!q || [t.title, t.asset?.label, t.document?.label, t.reference].some((v) => String(v || '').toLowerCase().includes(q))));
+      && (!focus || (focus === 'BOOKED' ? Boolean(t.booking) : focus === 'CRITICAL' ? t.priority === 'CRITICAL' : focus === 'UNDERWAY' ? ['ACKNOWLEDGED', 'IN_PROGRESS', 'WAITING_SOURCE'].includes(t.status) : urgencyOf(t, now) === focus))
+      && (!q || [t.title, t.asset?.label, t.document?.label, t.reference, t.booking?.clientName, t.booking?.number].some((v) => String(v || '').toLowerCase().includes(q))));
   }, [tasks, priority, assetType, status, search, focus, now]);
   const filtered = priority || assetType || status || search || focus;
   const byPriority = Object.keys(PRIORITY).map((k) => [k, tasks.filter((t) => t.priority === k).length]);
@@ -232,13 +249,14 @@ export default function ComplianceActionDesk({ tasks = [], loading, onRefresh, o
       <Box sx={{ containerType: 'inline-size' }}>
         <Box sx={{ display: 'grid', gap: 1.75, alignItems: 'start', gridTemplateColumns: 'minmax(0, 1fr)', '@container (min-width: 1100px)': { gridTemplateColumns: 'minmax(0, 1fr) 320px' } }}>
           <Stack spacing={1.75} sx={{ minWidth: 0, containerType: 'inline-size' }}>
-            {/* ── Five figures ── */}
-            <Box sx={{ display: 'grid', gap: 1.25, gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', '@container (min-width: 560px)': { gridTemplateColumns: 'repeat(3, minmax(0, 1fr))' }, '@container (min-width: 760px)': { gridTemplateColumns: 'repeat(5, minmax(0, 1fr))' } }}>
+            {/* ── Six figures ── */}
+            <Box sx={{ display: 'grid', gap: 1.25, gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', '@container (min-width: 560px)': { gridTemplateColumns: 'repeat(3, minmax(0, 1fr))' }, '@container (min-width: 760px)': { gridTemplateColumns: 'repeat(6, minmax(0, 1fr))' } }}>
               <Kpi icon={AssignmentIcon} color="#4f46e5" value={figures.open} label="Open Tasks" active={!focus} onClick={() => setFocus('')} />
               <Kpi icon={ErrorIcon} color="#dc2626" value={figures.critical} label="Critical" active={focus === 'CRITICAL'} onClick={() => toggle('CRITICAL')} />
               <Kpi icon={EventBusyIcon} color="#ea580c" value={figures.overdue} label="Overdue" active={focus === 'OVERDUE'} onClick={() => toggle('OVERDUE')} />
               <Kpi icon={ScheduleIcon} color="#ca8a04" value={figures.week} label="Due in 7 Days" active={focus === 'WEEK'} onClick={() => toggle('WEEK')} />
               <Kpi icon={PlayCircleIcon} color="#2563eb" value={figures.underWay} label="Under Way" active={focus === 'UNDERWAY'} onClick={() => toggle('UNDERWAY')} />
+              <Kpi icon={EventAvailableIcon} color="#db2777" value={tasks.filter((t) => t.booking).length} label="Booked Trucks" active={focus === 'BOOKED'} onClick={() => toggle('BOOKED')} />
             </Box>
 
             {/* ── Filters ── */}

@@ -6,7 +6,7 @@ vi.mock('../src/config/prisma.js', () => ({ default: Object.fromEntries(
 vi.mock('../src/services/importWorkbook.service.js', () => ({ parseSheetRows: vi.fn() }));
 vi.mock('../src/services/fleet/cargoTruckFrequency.service.js', () => ({ buildTruckActivityIndex: vi.fn(), annotateImportPreview: vi.fn() }));
 vi.mock('../src/services/fleet/cargoSettings.service.js', () => ({ getFleetCargoSettings: vi.fn().mockResolvedValue({ defaultCurrency: 'USD' }) }));
-vi.mock('../src/services/fleet/reference.js', () => ({ nextTripNumber: vi.fn().mockResolvedValue('NEW'), nextShipmentNumber: vi.fn().mockResolvedValue('NEW-SHIP') }));
+vi.mock('../src/services/fleet/reference.js', () => ({ cleanShipmentNumber: (v) => (String(v ?? '').trim().toUpperCase() || null), assertShipmentNumberFree: vi.fn(async () => {}), nextTripNumber: vi.fn().mockResolvedValue('NEW'), nextShipmentNumber: vi.fn().mockResolvedValue('NEW-SHIP') }));
 vi.mock('../src/services/fleet/cargoRate.service.js', () => ({ resolveRateForTrip: vi.fn().mockResolvedValue({ rate: 1, rateBasis: 'PER_TON', currency: 'USD' }) }));
 import prisma from '../src/config/prisma.js';
 import { parseSheetRows } from '../src/services/importWorkbook.service.js';

@@ -25,7 +25,7 @@ import { REASON_SHORT, operationView, useFleetStatus } from '../../../components
 const empty = {
   clientId: '', cargoTypeId: '', routeId: '', loadingLocationId: '', destinationLocationId: '',
   vehicleId: '', trailerId: '', driverId: '', containerSize: 'LOOSE', containerNumber: '',
-  direction: 'NB', projectNumber: '', subContractor: '', comment: '', allocationDate: '',
+  direction: 'NB', shipmentNumber: '', projectNumber: '', subContractor: '', comment: '', allocationDate: '',
   rate: '', rateCurrency: '', rateOverrideReason: '',
 };
 
@@ -203,6 +203,8 @@ export default function CargoAllocate({ embedded = false, onCreated, onCancel })
     syncingFromTruck.current = true;
     setForm((f) => ({
       ...f,
+      // A booked truck goes to the client it was booked for, unless one is already picked.
+      clientId: f.clientId || truck?.booking?.clientId || '',
       vehicleId,
       trailerId: resolveTrailerForTruck(truck),
       driverId: resolveDriverForTruck(truck),
@@ -211,7 +213,7 @@ export default function CargoAllocate({ embedded = false, onCreated, onCancel })
 
   const extraFor = (vehicleId) => {
     const truck = options.trucks.find((t) => t.id === vehicleId);
-    return { key: `${Date.now()}-${Math.random()}`, vehicleId, trailerId: resolveTrailerForTruck(truck), driverId: resolveDriverForTruck(truck), containerNumber: '', driverReason: '' };
+    return { key: `${Date.now()}-${Math.random()}`, vehicleId, trailerId: resolveTrailerForTruck(truck), driverId: resolveDriverForTruck(truck), containerNumber: '', shipmentNumber: '', driverReason: '' };
   };
   const addExtra = () => setExtras((list) => [...list, { ...extraFor(''), vehicleId: '' }]);
   const setExtra = (key, patch) => setExtras((list) => list.map((x) => (x.key === key ? { ...x, ...patch } : x)));
@@ -263,6 +265,12 @@ export default function CargoAllocate({ embedded = false, onCreated, onCancel })
       return toast.error('Enter a reason when overriding the truck-assigned driver');
     }
     const loose = form.containerSize === 'LOOSE';
+    // The shipment number is typed: the same number as in the other system, one per truck.
+    const numbers = [form.shipmentNumber, ...extras.map((x) => x.shipmentNumber)].map((v) => String(v || '').trim().toUpperCase());
+    if (!numbers[0]) return toast.error('Enter the shipment number');
+    const missing = numbers.findIndex((v) => !v);
+    if (missing > 0) return toast.error(`Truck ${missing + 1}: enter its shipment number`);
+    if (new Set(numbers).size !== numbers.length) return toast.error('Each truck needs its own shipment number');
     if (!loose && !form.containerNumber.trim()) return toast.error('Container number is required for container shipments');
     for (const [i, x] of extras.entries()) {
       const n = i + 2;
@@ -288,6 +296,7 @@ export default function CargoAllocate({ embedded = false, onCreated, onCancel })
         currency: form.rate && form.rateCurrency ? form.rateCurrency : undefined,
         rateCurrency: undefined,
         containerNumber: form.containerNumber || null,
+        shipmentNumber: form.shipmentNumber.trim(),
         projectNumber: form.projectNumber || null,
         comment: form.comment || null,
         rateOverrideReason: form.rateOverrideReason || null,
@@ -303,7 +312,7 @@ export default function CargoAllocate({ embedded = false, onCreated, onCancel })
           return {
             label: truck?.registrationNumber || 'Truck',
             body: {
-              ...payload, vehicleId: x.vehicleId, trailerId: x.trailerId, driverId: x.driverId,
+              ...payload, vehicleId: x.vehicleId, trailerId: x.trailerId, driverId: x.driverId, shipmentNumber: x.shipmentNumber.trim(),
               containerNumber: payload.containerNumber === null ? null : x.containerNumber.trim(),
               driverOverrideReason: own && x.driverId !== own ? x.driverReason.trim() : undefined,
             },
@@ -490,7 +499,7 @@ export default function CargoAllocate({ embedded = false, onCreated, onCancel })
                 getNotReady={notReady}
                 getSecondaryText={(t) => {
                   if (t.blockingShipment) return `On ${t.blockingShipment.shipmentNumber}`;
-                  const parts = [t.make, t.model].filter(Boolean);
+                  const parts = [t.booking && `Booked for ${t.booking.clientName || 'a client'} (${t.booking.number})`, t.make, t.model].filter(Boolean);
                   if (t.assignedTrailerRegistration) parts.push(`Trailer ${t.assignedTrailerRegistration}`);
                   if (t.assignedDriverName) parts.push(t.assignedDriverName);
                   return parts.join(' · ') || null;
@@ -533,6 +542,16 @@ export default function CargoAllocate({ embedded = false, onCreated, onCancel })
               />
             </Grid>
 
+            {selectedTruck?.booking && (
+              <Grid item xs={12}>
+                <Alert severity={selectedTruck.booking.clientId && form.clientId && selectedTruck.booking.clientId !== form.clientId ? 'warning' : 'info'} sx={{ borderRadius: '10px' }}>
+                  <strong>{selectedTruck.registrationNumber}</strong> is booked for <strong>{selectedTruck.booking.clientName || 'a client'}</strong> ({selectedTruck.booking.number}).
+                  {selectedTruck.booking.clientId && form.clientId && selectedTruck.booking.clientId !== form.clientId
+                    ? ' This shipment is for another client — the booking will still be marked as on this trip.'
+                    : ' Allocating it links the booking to this shipment.'}
+                </Alert>
+              </Grid>
+            )}
             {notReady(selectedTruck) && (
               <Grid item xs={12}>
                 <Alert severity="error" sx={{ borderRadius: '10px' }}>
@@ -593,6 +612,9 @@ export default function CargoAllocate({ embedded = false, onCreated, onCancel })
                       <Grid item xs={12} md={4} sx={{ display: 'flex', '& > *': { width: '100%' } }}>
                         <SearchableDriverSelect sx={cargoFormAutocompleteSx} label="Driver" drivers={options.drivers} value={x.driverId} onChange={(id) => setExtra(x.key, { driverId: id })} disabled={lookupLoading} required placeholder="Type to search…" />
                       </Grid>
+                      <Grid item xs={12} md={4}>
+                        <TextField {...cargoTextFieldProps} required label={`Shipment No. (truck ${i + 2})`} value={x.shipmentNumber} onChange={(e) => setExtra(x.key, { shipmentNumber: e.target.value.toUpperCase() })} helperText="The number in your other system" />
+                      </Grid>
                       {form.containerSize !== 'LOOSE' && (
                         <Grid item xs={12} md={4}>
                           <TextField {...cargoTextFieldProps} required label={`Container number (truck ${i + 2})`} value={x.containerNumber} onChange={(e) => setExtra(x.key, { containerNumber: e.target.value })} />
@@ -628,6 +650,9 @@ export default function CargoAllocate({ embedded = false, onCreated, onCancel })
             </Grid>
             <Grid item xs={12} md={4}>
               <TextField {...cargoTextFieldProps} label="Allocation date" type="datetime-local" value={form.allocationDate} onChange={(e) => set('allocationDate', e.target.value)} InputLabelProps={{ shrink: true }} />
+            </Grid>
+            <Grid item xs={12} md={4}>
+              <TextField {...cargoTextFieldProps} required label={extras.length ? 'Shipment No. (truck 1)' : 'Shipment No.'} placeholder="e.g. SHP-2611-0042" value={form.shipmentNumber} onChange={(e) => set('shipmentNumber', e.target.value.toUpperCase())} helperText="The number in your other system" />
             </Grid>
             <Grid item xs={12} md={4}>
               <TextField {...cargoTextFieldProps} label="Project number" value={form.projectNumber} onChange={(e) => set('projectNumber', e.target.value)} />

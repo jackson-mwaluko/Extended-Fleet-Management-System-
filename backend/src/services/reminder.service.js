@@ -319,7 +319,7 @@ async function fleetComplianceRecipients(companyId = null) {
   return [...ids].map((id) => ({ id }));
 }
 
-async function fleetAssetAwarenessRecipients(companyId, ownerType, assetId) {
+export async function fleetAssetAwarenessRecipients(companyId, ownerType, assetId) {
   let vehicle = null;
   const employeeIds = new Set();
   if (ownerType === 'VEHICLE') {

@@ -109,6 +109,121 @@ export const TRIP_MILESTONES = [
   { key: 'OFFLOADED', field: 'offloadedAt', label: 'Offloaded', closes: 'OFFLOADING' },
 ];
 export const MILESTONE_BY_KEY = Object.fromEntries(TRIP_MILESTONES.map((m) => [m.key, m]));
+
+// ── Border crossings configured on the route ────────────────────────────────
+// A transit route lists its crossings in order, e.g. Dar → Ndola:
+//   [{ borderIn: 'Tunduma', borderOut: 'Nakonde' }]
+// The first crossing is the trip's borderArrivalAt / borderExitAt (so leg
+// allowances and alerts keep working); each further crossing k (2, 3…) is kept
+// in trip.borderCrossings[k-2] = { inAt, outAt } and read here as the
+// virtual fields border{k}InAt / border{k}OutAt.
+
+const cleanName = (v) => String(v ?? '').trim().slice(0, 80);
+
+/** The route's crossings, tidied: [{ borderIn, borderOut }] (names may be empty). */
+export function routeBorders(route) {
+  const list = Array.isArray(route?.borders) ? route.borders : [];
+  return list
+    .map((b) => ({ borderIn: cleanName(b?.borderIn), borderOut: cleanName(b?.borderOut) }))
+    .filter((b) => b.borderIn || b.borderOut)
+    .slice(0, 6);
+}
+
+/** Validate crossings sent from the route form. Returns the clean list (or null for none). */
+export function parseRouteBorders(value) {
+  if (value == null || value === '') return null;
+  if (!Array.isArray(value)) throw new Error('Borders must be a list');
+  const list = routeBorders({ borders: value });
+  return list.length ? list : null;
+}
+
+const extraField = (k, side) => `border${k}${side === 'in' ? 'In' : 'Out'}At`;
+const EXTRA_FIELD = /^border(\d+)(In|Out)At$/;
+
+/** Is this a field kept in trip.borderCrossings? Returns { index, key } or null. */
+export function borderCrossingSlot(field) {
+  const m = EXTRA_FIELD.exec(String(field || ''));
+  if (!m) return null;
+  return { index: Number(m[1]) - 2, key: m[2] === 'In' ? 'inAt' : 'outAt' };
+}
+
+/** How many crossings this trip has on its route (at least 1 when it crosses a border). */
+function crossingCount(route, trip) {
+  const configured = routeBorders(route).length;
+  const recorded = Array.isArray(trip?.borderCrossings) ? trip.borderCrossings.length + 1 : 1;
+  return Math.max(1, configured, recorded);
+}
+
+/** The trip with each extra crossing as a plain date field (border2InAt…), for the timeline. */
+export function withBorderFields(trip) {
+  if (!trip) return trip;
+  const extra = Array.isArray(trip.borderCrossings) ? trip.borderCrossings : [];
+  if (!extra.length) return trip;
+  const flat = { ...trip };
+  extra.forEach((c, i) => {
+    flat[extraField(i + 2, 'in')] = c?.inAt || null;
+    flat[extraField(i + 2, 'out')] = c?.outAt || null;
+  });
+  return flat;
+}
+
+const borderLabel = (side, name, k, total) => {
+  const base = side === 'in' ? 'Border in' : 'Border out';
+  if (name) return `${base} · ${name}`;
+  return total > 1 ? `${base} ${k}` : base;
+};
+
+/**
+ * The dates for this trip, in order, with each border named from the route
+ * ("Border in · Tunduma", "Border out · Nakonde") and one pair per crossing.
+ */
+export function tripMilestoneDefs(route, trip, crossBorder) {
+  const borders = routeBorders(route);
+  const total = crossBorder ? crossingCount(route, trip) : 0;
+  const out = [];
+  for (const m of TRIP_MILESTONES) {
+    if (m.crossBorderOnly) {
+      if (!crossBorder && !trip?.[m.field]) continue;
+      const side = m.key === 'BORDER_IN' ? 'in' : 'out';
+      const name = side === 'in' ? borders[0]?.borderIn : borders[0]?.borderOut;
+      out.push({ ...m, label: borderLabel(side, name, 1, total), border: 1 });
+      if (m.key === 'BORDER_OUT') {
+        for (let k = 2; k <= total; k++) {
+          const b = borders[k - 1];
+          out.push({ key: `BORDER_IN_${k}`, field: extraField(k, 'in'), label: borderLabel('in', b?.borderIn, k, total), closes: `TO_BORDER_${k}`, crossBorderOnly: true, border: k });
+          out.push({ key: `BORDER_OUT_${k}`, field: extraField(k, 'out'), label: borderLabel('out', b?.borderOut, k, total), closes: `BORDER_${k}`, crossBorderOnly: true, border: k });
+        }
+      }
+      continue;
+    }
+    out.push(m);
+  }
+  return out;
+}
+
+/** The legs for this trip: the standard ones, with a "to the border" and a crossing leg per extra border. */
+function stageDefinitions(route, trip, crossBorder) {
+  const borders = routeBorders(route);
+  const total = crossBorder ? crossingCount(route, trip) : 0;
+  const lastOut = total > 1 ? extraField(total, 'out') : 'borderExitAt';
+  const crossingName = (b) => [b?.borderIn, b?.borderOut].filter(Boolean).join(' → ');
+  const defs = [];
+  for (const d of TRIP_STAGES) {
+    if (d.key === 'TO_BORDER' && borders[0]?.borderIn) defs.push({ ...d, label: `To ${borders[0].borderIn}` });
+    else if (d.key === 'BORDER' && crossingName(borders[0])) defs.push({ ...d, label: `Crossing ${crossingName(borders[0])}` });
+    else if (d.key === 'TO_OFFLOADING' && crossBorder) defs.push({ ...d, start: [lastOut] });
+    else defs.push(d);
+    if (d.key === 'BORDER') {
+      for (let k = 2; k <= total; k++) {
+        const b = borders[k - 1];
+        const prevOut = k === 2 ? 'borderExitAt' : extraField(k - 1, 'out');
+        defs.push({ key: `TO_BORDER_${k}`, label: b?.borderIn ? `To ${b.borderIn}` : `To border ${k}`, description: 'Border exit to the next border', start: [prevOut], end: [extraField(k, 'in')], crossBorderOnly: true });
+        defs.push({ key: `BORDER_${k}`, label: crossingName(b) ? `Crossing ${crossingName(b)}` : `Border ${k} crossing`, description: 'Border arrival to border exit', start: [extraField(k, 'in')], end: [extraField(k, 'out')], crossBorderOnly: true });
+      }
+    }
+  }
+  return defs;
+}
 export const STAGE_LABELS = Object.fromEntries(TRIP_STAGES.map((s) => [s.key, s.label]));
 
 const toDate = (value) => {
@@ -161,16 +276,18 @@ export function stageTargetMap(targets) {
  *   LATE         finished over its allowance
  *   NO_TARGET    the leg happened but nobody configured an allowance for it
  */
-export function buildTripTimeline(trip, route, targets, now = new Date()) {
+export function buildTripTimeline(rawTrip, route, targets, now = new Date()) {
   const at = now instanceof Date ? now : new Date(now);
   const targetsByStage = stageTargetMap(targets);
+  const trip = withBorderFields(rawTrip);
   const crossBorder = Boolean(route?.isCrossBorder)
+    || routeBorders(route).length > 0
     || Boolean(trip?.borderArrivalAt)
     || String(trip?.complianceOperation || '').toUpperCase() === 'CROSS_BORDER';
   const tripDone = DONE_STATUSES.has(String(trip?.status || '').toUpperCase());
 
   const stages = [];
-  for (const definition of TRIP_STAGES) {
+  for (const definition of stageDefinitions(route, trip, crossBorder)) {
     if (definition.crossBorderOnly && !crossBorder) continue;
     if (definition.needsStart && !firstDate(trip, definition.start)) {
       // Not loaded yet: show the leg ahead. Already departed without a loading date: nothing to measure.
@@ -180,7 +297,7 @@ export function buildTripTimeline(trip, route, targets, now = new Date()) {
     const target = targetsByStage.get(definition.key) || null;
     // On a cross-border run the leg to offloading begins at the border exit, not at
     // departure — otherwise it would run alongside the leg to the border.
-    const startFields = definition.key === 'TO_OFFLOADING' && crossBorder ? ['borderExitAt'] : definition.start;
+    const startFields = definition.start;
     const started = firstDate(trip, startFields);
     const ended = firstDate(trip, definition.end);
 

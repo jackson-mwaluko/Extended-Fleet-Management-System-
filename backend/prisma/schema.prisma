@@ -6048,6 +6048,9 @@ model Route {
   distanceKm         Decimal? @db.Decimal(10, 1)
   expectedHours      Decimal? @db.Decimal(8, 2)
   restStops          Json?
+  // Border crossings on a transit route, in order: [{ borderIn: 'Tunduma', borderOut: 'Nakonde' }].
+  // Each shows on a trip as its own Border in / Border out dates.
+  borders            Json?
   // V33 — Trip Time & Route Performance. Per-route overstay policy, in DAYS from
   // trip start. overstayDays is the maximum allowed duration; once exceeded the
   // trip is OVERSTAY. warningDays (optional) flags an APPROACHING state; when
@@ -6239,6 +6242,9 @@ model Trip {
   actualArrival           DateTime?
   borderArrivalAt         DateTime?
   borderExitAt            DateTime?
+  // Border crossings after the first (the first uses borderArrivalAt / borderExitAt):
+  // [{ inAt, outAt }] in route order — e.g. the second border on Dar → Lubumbashi.
+  borderCrossings         Json?
   offloadingSiteArrivalAt DateTime?
   standardDistanceKm      Decimal?     @db.Decimal(10, 1)
   fuelAllocationLitres   Decimal?     @db.Decimal(10, 2)
@@ -10426,3 +10432,85 @@ model CoordinatorTeamMember {
 
   @@index([teamId])
 }
+
+// ── Truck bookings ────────────────────────────────────────────────────────────
+// A truck offered to a client for a coming load. One active booking per truck.
+// The truck, trailer and driver details are kept as they were at booking time
+// (the sheet the client receives); eta = when the truck is expected to be free
+// of its current route.
+model TruckBooking {
+  id              String    @id @default(cuid())
+  companyId       String
+  number          String
+  clientId        String?
+  clientName      String?
+  vehicleId       String
+  trailerId       String?
+  driverId        String?
+  operation       String    @default("TRANSIT") // LOCAL or TRANSIT: which compliance applies
+  transporter     String?
+  horseReg        String
+  trailerReg      String?
+  trailerType     String?
+  driverName      String?
+  driverPhone     String?
+  licenceNumber   String?
+  passportNumber  String?
+  weightKg        Decimal?  @db.Decimal(12, 2)
+  eta             DateTime?
+  currentLocation String?
+  compliance      Json?     // { ready, blockers: [...] } when booked
+  status          String    @default("BOOKED") // BOOKED, CONFIRMED, ALLOCATED (on a trip), COMPLETED, CANCELLED
+  // The trip / shipment the booking became, once the truck is allocated.
+  tripId          String?
+  tripNumber      String?
+  allocatedAt     DateTime?
+  // The compliance problems last told to Compliance, TC, TM, OM and the driver (sent once per change).
+  complianceAlertKey String?
+  complianceAlertedAt DateTime?
+  notes           String?
+  cancelReason    String?
+  source          String    @default("FORM") // FORM or IMPORT
+  createdById     String?
+  updatedById     String?
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+
+  @@unique([companyId, number])
+  @@index([companyId, status])
+  @@index([vehicleId, status])
+  @@index([clientId])
+  @@index([tripId])
+}
+
+// ── Driver tests (SHEQ) ───────────────────────────────────────────────────────
+// A driver assessment: theory, hazard perception, pre-trip vehicle check,
+// practical road test (DVSA-style faults) and coupling / load security. The
+// examiner's raw marks are scored by the server; TC, Compliance and the driver
+// see the result.
+model DriverTest {
+  id               String    @id @default(cuid())
+  companyId        String
+  number           String
+  driverId         String
+  examinerId       String?
+  examinerName     String?
+  testDate         DateTime  @default(now())
+  location         String?
+  vehicleReg       String?   // the truck used for the practical test
+  driverSnapshot   Json?     // name, licence, class, phone, truck, TC at test time
+  modules          Json      // [{ code, label, score, passed, passMark, weight, detail }]
+  overallScore     Decimal   @db.Decimal(5, 1)
+  result           String    // PASS, CONDITIONAL, FAIL
+  grade            String    // A, B, C, D, F
+  recommendations  Json?
+  nextTestDue      DateTime?
+  remarks          String?
+  createdAt        DateTime  @default(now())
+  updatedAt        DateTime  @updatedAt
+
+  @@unique([companyId, number])
+  @@index([companyId, testDate])
+  @@index([driverId, testDate])
+}
+

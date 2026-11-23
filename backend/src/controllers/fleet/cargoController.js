@@ -1,5 +1,7 @@
 import prisma from '../../config/prisma.js';
+import { finishEndedBookings, linkBookingToTrip, startWaitingBookings } from '../../services/fleet/booking.service.js';
 import { urlForKey } from '../../services/storage.service.js';
+import { cleanShipmentNumber, assertShipmentNumberFree } from '../../services/fleet/reference.js';
 import { coordinatorTruckIds, assertCoordinatorTruck } from '../../services/fleet/coordinatorTrucks.js';
 import { notifyTripCancelled } from '../../services/fleet/tripCancelNotice.service.js';
 import { syncCargoRoutes } from '../../services/fleet/cargoRouteSync.service.js';
@@ -9,7 +11,7 @@ import { logActivity } from '../../utils/activity.js';
 import { fleetScopeWhere, fleetPermissionScopeWhere, canAccessFleetCompany, hasFleetPermission } from '../../utils/fleetAccess.js';
 import { resolveWriteCompanyId } from '../../utils/companyScope.js';
 import {
-  CARGO_KIND, CARGO_ACTIVE_STATUSES, allocateCargoTrip, recordCargoLoading, markCargoArrived,
+  CARGO_KIND, CARGO_ACTIVE_STATUSES, allocateCargoTrip, recordCargoLoading, markCargoArrived, completeCargoRouteDetails,
   startCargoTransit, recordCargoOffload, upsertCargoDetention, closeCargoTrip,
   cancelCargoTrip, uploadCargoPod, auditCargoFieldChange, reassignCargoDriver,
 } from '../../services/fleet/cargoMovement.service.js';
@@ -155,6 +157,8 @@ async function applySearchFilter(baseWhere, search, scope) {
     { number: { contains: term, mode: 'insensitive' } },
     { containerNumber: { contains: term, mode: 'insensitive' } },
     { projectNumber: { contains: term, mode: 'insensitive' } },
+    // The client's order number: the TC types it, anyone can find the shipment by it.
+    { referenceNumber: { contains: term, mode: 'insensitive' } },
   ];
   if (vehicles.length) or.push({ vehicleId: { in: vehicles.map((v) => v.id) } });
   if (trailers.length) or.push({ trailerId: { in: trailers.map((t) => t.id) } });
@@ -347,6 +351,8 @@ export const allocateShipment = asyncHandler(async (req, res) => {
     ipAddress: req.ip,
   });
   await syncCargoRoutes({ companyId }, req.user.id).catch(() => null);
+  // A booked truck allocated a shipment: its booking becomes Allocated and points at it.
+  await linkBookingToTrip(trip).catch(() => null);
   res.status(201).json({ success: true, data: trip });
 });
 
@@ -362,11 +368,21 @@ export const patchShipment = asyncHandler(async (req, res) => {
     throw ApiError.forbidden('Open shipments can only be edited by users who can allocate cargo');
   }
 
-  const allowed = ['projectNumber', 'subContractor', 'comment'];
+  const allowed = ['projectNumber', 'subContractor', 'comment', 'referenceNumber'];
   const data = {};
   for (const key of allowed) {
     if (key in req.body) {
       data[key] = key === 'subContractor' ? normalizeMasterText(req.body[key]) : req.body[key];
+    }
+  }
+
+  // The shipment number, typed to match the company's other system.
+  if ('shipmentNumber' in req.body) {
+    const typed = cleanShipmentNumber(req.body.shipmentNumber);
+    if (!typed) throw ApiError.badRequest('Type the shipment number');
+    if (typed !== trip.shipmentNumber) {
+      await assertShipmentNumberFree(trip.companyId, typed, trip.id);
+      data.shipmentNumber = typed;
     }
   }
 
@@ -375,7 +391,7 @@ export const patchShipment = asyncHandler(async (req, res) => {
     await reassignCargoDriver(trip.id, req.body.driverId, req.user, { reason: req.body.reason });
   }
 
-  if (!Object.keys(data).length && !('driverId' in req.body)) {
+  if (!Object.keys(data).length && !('driverId' in req.body) && !('shipmentNumber' in req.body)) {
     throw ApiError.badRequest('No editable fields provided');
   }
 
@@ -403,6 +419,7 @@ export const patchShipment = asyncHandler(async (req, res) => {
       include: shipmentInclude,
     })
     : await prisma.trip.findFirst({ where: { id: trip.id }, include: shipmentInclude });
+  if (data.shipmentNumber) await prisma.truckBooking.updateMany({ where: { tripId: trip.id }, data: { tripNumber: data.shipmentNumber } }).catch(() => null);
 
   await logActivity({ userId: req.user.id, action: 'CARGO_UPDATE', entity: 'Trip', entityId: trip.id, metadata: { ...data, driverId: req.body.driverId }, ipAddress: req.ip });
   res.json({ success: true, data: await enrichCargoShipment(updated) });
@@ -444,10 +461,24 @@ export const saveDetention = asyncHandler(async (req, res) => {
   res.json({ success: true, data: row });
 });
 
+/** PATCH /cargo/shipments/:id/route-details — the TC completes a booked truck's shipment. */
+export const completeRouteDetails = asyncHandler(async (req, res) => {
+  const trip = await loadCargoShipment(req, req.params.id);
+  if (trip.vehicleId) await assertCoordinatorTruck(req.user, trip.vehicleId, 'Only the TC of this truck (or TM / OM) can complete its route');
+  const updated = await completeCargoRouteDetails(trip.id, req.body || {}, req.user);
+  await logActivity({ userId: req.user.id, action: 'CARGO_ROUTE_DETAILS', entity: 'Trip', entityId: trip.id, metadata: { shipmentNumber: trip.shipmentNumber }, ipAddress: req.ip });
+  await syncCargoRoutes({ companyId: trip.companyId }, req.user.id).catch(() => null);
+  res.json({ success: true, data: updated });
+});
+
 export const closeShipment = asyncHandler(async (req, res) => {
   await loadCargoShipment(req, req.params.id);
   const trip = await closeCargoTrip(req.params.id, req.user, req.body);
   await logActivity({ userId: req.user.id, action: 'CARGO_CLOSE', entity: 'Trip', entityId: trip.id, ipAddress: req.ip });
+  // The truck is free: a booking waiting for it opens its shipment now.
+  // Its booking is done; then a booking waiting for this truck can start.
+  await finishEndedBookings({ tripId: trip.id }).catch(() => 0);
+  if (trip.vehicleId) await startWaitingBookings({ vehicleId: trip.vehicleId }).catch(() => 0);
   res.json({ success: true, data: trip });
 });
 
@@ -456,6 +487,10 @@ export const cancelShipment = asyncHandler(async (req, res) => {
   const trip = await cancelCargoTrip(req.params.id, req.user, req.body);
   await logActivity({ userId: req.user.id, action: 'CARGO_CANCEL', entity: 'Trip', entityId: trip.id, metadata: { reason: req.body.reason }, ipAddress: req.ip });
   await notifyTripCancelled(trip.id, req.user, req.body.reason);
+  // A booked shipment cancelled: its booking is cancelled with it.
+  await prisma.truckBooking.updateMany({ where: { tripId: trip.id, status: 'ALLOCATED' }, data: { status: 'CANCELLED', cancelReason: `Shipment ${trip.shipmentNumber || trip.number} cancelled${req.body.reason ? `: ${req.body.reason}` : ''}` } }).catch(() => null);
+  // The truck is free: a booking waiting for it opens its shipment now.
+  if (trip.vehicleId) await startWaitingBookings({ vehicleId: trip.vehicleId }).catch(() => 0);
   res.json({ success: true, data: trip });
 });
 
@@ -528,6 +563,9 @@ export const assignmentOptions = asyncHandler(async (req, res) => {
     orderBy: [{ operationalName: 'asc' }, { externalName: 'asc' }],
   });
 
+  // Trucks booked for a client: the allocate form shows it and fills in that client.
+  const bookings = vehicleIds.length ? await prisma.truckBooking.findMany({ where: { vehicleId: { in: vehicleIds }, status: { in: ['BOOKED', 'CONFIRMED'] } }, select: { vehicleId: true, number: true, clientId: true, clientName: true, eta: true, status: true } }).catch(() => []) : [];
+  const bookingByVehicle = new Map(bookings.map((b) => [b.vehicleId, b]));
   const busyVehicle = new Map(activeTrips.filter((t) => t.vehicleId).map((t) => [t.vehicleId, t]));
   const busyTrailer = new Map(activeTrips.filter((t) => t.trailerId).map((t) => [t.trailerId, t]));
   const busyDriver = new Map(activeTrips.filter((t) => t.driverId).map((t) => [t.driverId, t]));
@@ -571,6 +609,7 @@ export const assignmentOptions = asyncHandler(async (req, res) => {
             : null,
           available: !busyVehicle.has(v.id) && !['UNDER_MAINTENANCE', 'BREAKDOWN', 'ACCIDENT', 'SUSPENDED', 'OUT_OF_SERVICE', 'RETIRED'].includes(v.status),
           blockingShipment: busyVehicle.has(v.id) ? mapBusy(busyVehicle.get(v.id)) : null,
+          booking: bookingByVehicle.get(v.id) || null,
         };
       }),
       trailers: trailers.map((t) => ({
@@ -619,4 +658,50 @@ export const updateSettings = asyncHandler(async (req, res) => {
     data: { ...req.body, updatedById: req.user.id },
   });
   res.json({ success: true, data: updated });
+});
+
+/**
+ * GET /cargo/shipments/:id/activity — what happened to the truck during this
+ * shipment: its fines, expenses and fuel (recorded against the shipment, or
+ * against the truck between allocation and close), and the status changes.
+ * Totals per currency.
+ */
+export const shipmentActivity = asyncHandler(async (req, res) => {
+  const trip = await loadCargoShipment(req, req.params.id);
+  const from = trip.allocationDate || trip.createdAt;
+  const to = trip.closedAt || new Date();
+  const during = (field) => ({ [field]: { gte: from, lte: to } });
+  const onThis = (extra) => (trip.vehicleId ? { OR: [{ tripId: trip.id }, { tripId: null, vehicleId: trip.vehicleId, ...extra }] } : { tripId: trip.id });
+  const [fines, expenses, fuel, history] = await Promise.all([
+    prisma.fine.findMany({ where: { companyId: trip.companyId, ...onThis(during('createdAt')) }, orderBy: { createdAt: 'desc' }, take: 100 }).catch(() => []),
+    prisma.tripExpense.findMany({ where: { companyId: trip.companyId, ...onThis(during('createdAt')) }, orderBy: { createdAt: 'desc' }, take: 100 }).catch(() => []),
+    prisma.fuelTransaction.findMany({ where: { companyId: trip.companyId, ...onThis(during('filledAt')) }, orderBy: { filledAt: 'desc' }, take: 100 }).catch(() => []),
+    prisma.tripStatusHistory.findMany({ where: { tripId: trip.id }, orderBy: { createdAt: 'desc' }, take: 50, select: { id: true, fromStatus: true, toStatus: true, reason: true, createdAt: true, changedById: true } }).catch(() => []),
+  ]);
+  const userIds = [...new Set(history.map((h) => h.changedById).filter(Boolean))];
+  const users = userIds.length ? await prisma.user.findMany({ where: { id: { in: userIds } }, select: { id: true, firstName: true, lastName: true } }).catch(() => []) : [];
+  const nameOf = new Map(users.map((u) => [u.id, [u.firstName, u.lastName].filter(Boolean).join(' ')]));
+  const n = (v) => (v == null ? 0 : Number(v));
+  const items = [
+    ...fines.map((f) => ({ id: `fine:${f.id}`, kind: 'FINE', at: f.fineDate || f.createdAt, title: `Fine · ${String(f.category || 'Fine').replace(/_/g, ' ').toLowerCase()}`, detail: [f.location, f.reference, f.description].filter(Boolean).join(' · '), amount: n(f.amount), currency: f.currency, status: f.status })),
+    ...expenses.map((e) => ({ id: `expense:${e.id}`, kind: 'EXPENSE', at: e.createdAt, title: `Expense · ${String(e.category || 'Other').replace(/_/g, ' ').toLowerCase()}`, detail: e.description || '', amount: n(e.amount), currency: e.currency, status: e.status })),
+    ...fuel.map((t) => ({ id: `fuel:${t.id}`, kind: 'FUEL', at: t.filledAt || t.createdAt, title: `Fuel · ${n(t.litres).toLocaleString('en-US')} L`, detail: [t.stationName, t.pricePerLitre != null ? `${n(t.pricePerLitre).toLocaleString('en-US')} / L` : null].filter(Boolean).join(' · '), amount: n(t.totalAmount), currency: t.currency, status: null })),
+    ...history.map((h) => ({ id: `status:${h.id}`, kind: 'STATUS', at: h.createdAt, title: h.fromStatus && h.fromStatus !== h.toStatus ? `${String(h.fromStatus).replace(/_/g, ' ').toLowerCase()} → ${String(h.toStatus).replace(/_/g, ' ').toLowerCase()}` : String(h.toStatus || '').replace(/_/g, ' ').toLowerCase(), detail: [h.reason, nameOf.get(h.changedById) && `by ${nameOf.get(h.changedById)}`].filter(Boolean).join(' · '), amount: null, currency: null, status: null })),
+  ].sort((a, b) => new Date(b.at) - new Date(a.at));
+  const totals = {};
+  for (const it of items) {
+    if (it.amount == null || !['FINE', 'EXPENSE', 'FUEL'].includes(it.kind)) continue;
+    const key = `${it.kind}:${it.currency || 'TZS'}`;
+    totals[key] = (totals[key] || 0) + it.amount;
+  }
+  res.json({
+    success: true,
+    data: {
+      items,
+      counts: { fines: fines.length, expenses: expenses.length, fuel: fuel.length },
+      totals: Object.entries(totals).map(([k, amount]) => { const [kind, currency] = k.split(':'); return { kind, currency, amount: Math.round(amount * 100) / 100 }; }),
+      litres: Math.round(fuel.reduce((x, t) => x + n(t.litres), 0) * 100) / 100,
+      window: { from, to: trip.closedAt || null },
+    },
+  });
 });

@@ -19,6 +19,7 @@ export function useShipmentStep({ onDone } = {}) {
     canLoad: can('fleet.cargo.loading.all'),
     canOffload: can('fleet.cargo.offloading.all'),
     canTransit: can('fleet.cargo.transit'),
+    canRoute: can('fleet.cargo.allocate'),
   };
   // A row straight from /fleet/cargo/shipments has no tripKind: it is a shipment all the same.
   const stepFor = (row) => (row ? nextStep(isCargo(row) ? row : { ...row, tripKind: 'CARGO_MOVEMENT' }, perms) : null);

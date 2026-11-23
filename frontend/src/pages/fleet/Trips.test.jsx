@@ -16,7 +16,7 @@ vi.mock('../../api/client.js', () => ({ api: http }));
 vi.mock('../../context/ToastContext.jsx', () => ({ useToast: () => ({ toast: { success: vi.fn(), error: vi.fn() } }) }));
 vi.mock('../../utils/fleetPermissions.js', () => ({ useFleetPermissions: () => ({ can: () => true, canAny: () => true }) }));
 globalThis.__trips = trips;
-globalThis.__ships = [{ id: 's1', shipmentNumber: 'SHP-000777', status: 'ALLOCATED', clientName: 'TWIGA CEMENT', loadingPoint: 'Tanga', offloadingPoint: 'Kitwe', truckNumber: 'T555CCC', allocationDate: new Date().toISOString(), loadingRecords: [], durations: {} }];
+globalThis.__ships = [{ id: 's1', shipmentNumber: 'SHP-000777', status: 'ALLOCATED', clientName: 'TWIGA CEMENT', loadingPoint: 'Tanga', offloadingPoint: 'Kitwe', loadingLocationId: 'l1', destinationLocationId: 'l2', cargoTypeId: 'c1', truckNumber: 'T555CCC', allocationDate: new Date().toISOString(), loadingRecords: [], durations: {} }];
 const { default: Trips } = await import('./Trips.jsx');
 
 describe('the trips page', () => {

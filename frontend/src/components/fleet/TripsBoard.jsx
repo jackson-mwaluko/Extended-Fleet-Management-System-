@@ -80,7 +80,10 @@ const GROUP_LOOK = {
 
 /** The trip's dates: when it started (or was created), and when it ends or is due. */
 export const tripDates = (t) => ({ start: t.actualDeparture || t.createdAt, end: t.actualArrival || t.expectedArrival || null });
-const routeOf = (t) => ({ from: t.loadingPoint || t.origin || '—', to: t.offloadingPoint || t.destination || '—' });
+// A booked truck's shipment is allocated before its route is known: say so.
+const routeOf = (t) => (!t.loadingPoint && !t.origin && !t.offloadingPoint && !t.destination && t.status === 'ALLOCATED'
+  ? { from: 'Route to be added', to: 'by the TC' }
+  : { from: t.loadingPoint || t.origin || '—', to: t.offloadingPoint || t.destination || '—' });
 const weightOf = (t) => (t.cargoWeight != null ? `${Number(t.cargoWeight).toLocaleString()} kg` : t.loadedTonnes != null ? `${Number(t.loadedTonnes).toLocaleString()} t` : '—');
 
 /** The headline figures, with this week's starts against last week's. */

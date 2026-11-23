@@ -11,7 +11,7 @@ const { default: NewTripDrawer } = await import('./NewTripDrawer.jsx');
 const now = new Date().toISOString();
 const dispatch = { id: 'd1', number: 'TRP-001', status: 'IN_TRANSIT', clientName: 'NMB', origin: 'Dar', destination: 'Arusha', truckNumber: 'T100AAA', createdAt: now };
 const cargo = shipmentAsTrip({
-  id: 's1', number: 'TRP-002', shipmentNumber: 'SHP-001', status: 'ALLOCATED', clientName: 'TWIGA', loadingPoint: 'Tanga', offloadingPoint: 'Kitwe',
+  id: 's1', number: 'TRP-002', shipmentNumber: 'SHP-001', status: 'ALLOCATED', clientName: 'TWIGA', loadingPoint: 'Tanga', offloadingPoint: 'Kitwe', loadingLocationId: 'l1', destinationLocationId: 'l2', cargoTypeId: 'ct1',
   truckNumber: 'T200BBB', allocationDate: now, loadingRecords: [], durations: {},
 });
 const loaded = shipmentAsTrip({ id: 's2', shipmentNumber: 'SHP-002', status: 'LOADED', clientName: 'TWIGA', loadingPoint: 'Tanga', offloadingPoint: 'Kitwe', allocationDate: now, loadingRecords: [{ actualTonnage: 30 }] });

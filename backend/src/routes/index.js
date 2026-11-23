@@ -40,6 +40,7 @@ import * as sheqFinal from '../controllers/sheq/finalControlsController.js';
 import * as sheqBoard from '../controllers/sheq/boardReportController.js';
 import * as sheqPostTrip from '../controllers/sheq/postTripReviewController.js';
 import * as sheqChecklists from '../controllers/sheq/checklistController.js';
+import * as sheqDriverTests from '../controllers/sheq/driverTestController.js';
 import * as workshop from '../controllers/workshop/bridgeController.js';
 import * as workshopJob from '../controllers/workshop/lifecycleController.js';
 import * as workshopIntake from '../controllers/workshop/intakeController.js';
@@ -186,6 +187,12 @@ sheqRouter.post('/post-trip-reviews/bulk-clear', authorize('SUPER_ADMIN', 'SHEQ_
 // Viewing is open to the ops audience; changing what drivers are asked is
 // restricted to SHEQ and Super Admin.
 const sheqChecklistAuthors = authorize('SUPER_ADMIN', 'SHEQ_MANAGER', 'SHEQ_OFFICER');
+// Driver tests: SHEQ (and TM / OM) conduct them.
+const sheqTesters = authorize('SUPER_ADMIN', 'SHEQ_MANAGER', 'SHEQ_OFFICER', 'TRANSPORT_MANAGER', 'OPERATIONS_MANAGER');
+sheqRouter.get('/driver-tests', sheqOpsAccess, sheqDriverTests.listTests);
+sheqRouter.get('/driver-tests/template', sheqTesters, sheqDriverTests.template);
+sheqRouter.get('/driver-tests/drivers', sheqTesters, sheqDriverTests.testableDrivers);
+sheqRouter.post('/driver-tests', sheqTesters, sheqDriverTests.createTest);
 sheqRouter.get('/checklists', sheqOpsAccess, sheqChecklists.listChecklists);
 sheqRouter.get('/checklists/starter', sheqOpsAccess, sheqChecklists.getStarterChecklist);
 sheqRouter.post('/checklists', sheqChecklistAuthors, sheqChecklists.createChecklist);

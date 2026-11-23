@@ -162,6 +162,7 @@ vi.mock('../src/config/prisma.js', () => ({
 }));
 
 vi.mock('../src/services/fleet/reference.js', () => ({
+  cleanShipmentNumber: (v) => (String(v ?? '').trim().toUpperCase() || null), assertShipmentNumberFree: vi.fn(async () => {}),
   nextTripNumber: vi.fn(async () => 'TRIP-TEST-001'),
   nextShipmentNumber: vi.fn(async () => 'SHP-202609-0001'),
 }));

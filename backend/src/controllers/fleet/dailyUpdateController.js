@@ -1,4 +1,5 @@
 import { CLOSED_TRIP_STATUSES } from '../../services/fleet/tripAvailability.service.js';
+import { finishEndedBookings, startWaitingBookings } from '../../services/fleet/booking.service.js';
 import { computeVariance } from '../../services/fleet/cargoMoney.js';
 import { revenueForTrip } from '../../services/fleet/cargoRate.service.js';
 import { revenueVariance } from '../../utils/revenue.js';
@@ -272,6 +273,12 @@ export async function applyOperationalEffects(trip, row, userId, db = prisma, { 
 
 // GET /fleet/trips/:tripId/updates — timeline visible to the assigned driver,
 // their coordinator, or authorised fleet/workshop/SHEQ managers.
+/** After a trip is closed from a journey update: finish its booking, start the next one for the truck. */
+async function afterTripClosed(trip) {
+  await finishEndedBookings({ tripId: trip.id }).catch(() => 0);
+  if (trip.vehicleId) await startWaitingBookings({ vehicleId: trip.vehicleId }).catch(() => 0);
+}
+
 export const listUpdates = asyncHandler(async (req, res) => {
   const trip = await loadTrip(req.params.tripId);
   if (!(await canAccessFleetCompany(req.user, trip.companyId))) throw ApiError.forbidden('No fleet access');
@@ -306,6 +313,8 @@ export const createUpdate = asyncHandler(async (req, res) => {
     await applyOperationalEffects(current, row, req.user.id, tx);
     return row;
   });
+  // "Trip completed" closes the trip: its booking is done, and a booking waiting for the truck starts.
+  if (row.status === 'TRIP_COMPLETED') await afterTripClosed(trip);
   await logActivity({ userId: req.user.id, action: 'CREATE', entity: 'TripDailyUpdate', entityId: row.id, metadata: { tripId: trip.id, status: row.status }, ipAddress: req.ip });
   res.status(201).json({ success: true, data: row });
 });
@@ -334,6 +343,8 @@ export const createOnBehalf = asyncHandler(async (req, res) => {
     await applyOperationalEffects(current, row, req.user.id, tx);
     return row;
   });
+  // "Trip completed" closes the trip: its booking is done, and a booking waiting for the truck starts.
+  if (row.status === 'TRIP_COMPLETED') await afterTripClosed(trip);
   await logActivity({ userId: req.user.id, action: 'CREATE_ON_BEHALF', entity: 'TripDailyUpdate', entityId: row.id, metadata: { tripId: trip.id, status: row.status, reason: req.body.onBehalfReason }, ipAddress: req.ip });
   res.status(201).json({ success: true, data: row });
 });

@@ -7,7 +7,7 @@ import { buildTheme } from '../../../theme/theme.js';
 const day = (d) => new Date(Date.now() - d * 864e5).toISOString();
 const ship = (n, status, over = {}) => ({
   id: `s${n}`, status, truckNumber: `T${100 + n}EPN`, clientName: n % 2 ? 'DANGOTE' : 'TWIGA', shipmentNumber: `SHP-${n}`,
-  loadingPoint: 'Dar es Salaam', offloadingPoint: 'Tunduma', cargoDescription: n % 3 ? 'Cement' : 'Clinker', allocationDate: day(n % 7), ...over,
+  loadingPoint: 'Dar es Salaam', offloadingPoint: 'Tunduma', loadingLocationId: 'l1', destinationLocationId: 'l2', cargoTypeId: 'c1', cargoDescription: n % 3 ? 'Cement' : 'Clinker', allocationDate: day(n % 7), ...over,
 });
 const db = vi.hoisted(() => ({ rows: [] }));
 const matches = (r, params) => {
@@ -88,11 +88,14 @@ describe('the cargo dashboard', () => {
   });
 
   it('offers each truck its next step: record loading, start journey, mark arrived, record offloading', async () => {
-    db.rows = [ship(1, 'ALLOCATED'), ship(2, 'LOADED'), ship(3, 'IN_TRANSIT'), ship(4, 'ARRIVED'), ship(5, 'OFFLOADED')];
+    db.rows = [ship(1, 'ALLOCATED'), ship(2, 'LOADED'), ship(3, 'IN_TRANSIT'), ship(4, 'ARRIVED'), ship(5, 'OFFLOADED'), ship(6, 'ALLOCATED', { loadingPoint: null, offloadingPoint: null, loadingLocationId: null, destinationLocationId: null, cargoTypeId: null })];
     show();
-    await waitFor(() => expect(screen.getByText('Showing 1 – 5 of 5 shipments')).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByText('Showing 1 – 6 of 6 shipments')).toBeInTheDocument());
     const rowOf = (ref) => screen.getAllByText(ref).find((el) => el.closest('tr')).closest('tr');
     expect(within(rowOf('SHP-1')).getByRole('button', { name: 'Record loading' })).toBeInTheDocument();
+    // A booked truck's shipment without its route: the route comes first, not loading.
+    expect(within(rowOf('SHP-6')).getByRole('button', { name: 'Add route details' })).toBeInTheDocument();
+    expect(within(rowOf('SHP-6')).queryByRole('button', { name: 'Record loading' })).not.toBeInTheDocument();
     expect(within(rowOf('SHP-3')).getByRole('button', { name: 'Mark arrived' })).toBeInTheDocument();
     expect(within(rowOf('SHP-4')).getByRole('button', { name: 'Record offloading' })).toBeInTheDocument();
     expect(within(rowOf('SHP-5')).queryByRole('button', { name: /Record|Start|Mark/ })).not.toBeInTheDocument();

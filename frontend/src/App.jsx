@@ -112,6 +112,8 @@ const CoordinatorTeams = lazyWithRetry(() => import('./pages/fleet/CoordinatorTe
 const FleetRegister = lazyWithRetry(() => import('./pages/fleet/FleetRegister.jsx'));
 const DriverPool = lazyWithRetry(() => import('./pages/fleet/DriverPool.jsx'));
 const DriverRequests = lazyWithRetry(() => import('./pages/fleet/DriverRequests.jsx'));
+const Bookings = lazyWithRetry(() => import('./pages/fleet/Bookings.jsx'));
+const DriverTests = lazyWithRetry(() => import('./pages/sheq/DriverTests.jsx'));
 const Trailer360 = lazyWithRetry(() => import('./pages/fleet/Trailer360.jsx'));
 const TripCloseout = lazyWithRetry(() => import('./pages/fleet/TripCloseout.jsx'));
 const TripCloseoutDetail = lazyWithRetry(() => import('./pages/fleet/TripCloseoutDetail.jsx'));
@@ -313,6 +315,9 @@ export default function App() {
         <Route path="fleet/register" element={<FleetRegister />} />
         <Route path="fleet/driver-pool" element={<DriverPool />} />
         <Route path="fleet/driver-requests" element={<DriverRequests />} />
+        <Route path="fleet/bookings" element={<Bookings />} />
+        <Route path="fleet/driver-tests" element={<DriverTests mode="fleet" />} />
+        <Route path="sheq/driver-tests" element={<DriverTests mode="sheq" />} />
         <Route path="fleet/operations-control-tower" element={<OperationsControlTower />} />
         <Route path="fleet/operations-control-tower/:section" element={<OperationsControlTower />} />
         <Route path="fleet/data-quality" element={<DataQualityCentre />} />

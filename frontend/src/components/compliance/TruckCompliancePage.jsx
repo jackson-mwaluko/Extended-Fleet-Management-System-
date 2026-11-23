@@ -42,6 +42,8 @@ import AutorenewIcon from '@mui/icons-material/AutorenewOutlined';
 import AddIcon from '@mui/icons-material/Add';
 import ThreeSixtyIcon from '@mui/icons-material/ThreeSixty';
 import { api } from '../../api/client.js';
+import ComplianceDocumentFiles from './ComplianceDocumentFiles.jsx';
+import AssetCardPanel from '../fleet/AssetCardPanel.jsx';
 import { Glass } from '../dashboard/commandUi.jsx';
 import { ComplianceTrendSoon } from '../dashboard/complianceDeck.jsx';
 import { TRACTOR_PICTURE, TRAILER_PICTURE } from '../dashboard/TruckPicture.jsx';
@@ -307,6 +309,7 @@ export function KpiRow({ detail }) {
 
 const TABS = [
   { key: 'overview', label: 'Overview', icon: DashboardIcon },
+  { key: 'documents', label: 'Documents', icon: DescriptionIcon },
   { key: 'truck360', label: 'Truck 360', icon: ThreeSixtyIcon },
   { key: 'readiness', label: 'Local & Transit Readiness', icon: VerifiedUserIcon },
   { key: 'timeline', label: 'Expiry Timeline', icon: TimelineIcon },
@@ -332,6 +335,7 @@ export default function TruckCompliancePage({ vehicleId, ownerType = 'VEHICLE', 
   const [parts, setParts] = useState(null);
   const [error, setError] = useState('');
   const [tab, setTab] = useState('overview');
+  const [reread, setReread] = useState(0);
 
   useEffect(() => {
     let live = true;
@@ -357,7 +361,7 @@ export default function TruckCompliancePage({ vehicleId, ownerType = 'VEHICLE', 
       .then((r) => { if (live) setParts(r.data?.data || null); })
       .catch(() => { if (live) setParts(null); });
     return () => { live = false; };
-  }, [vehicleId, ownerType, version]);
+  }, [vehicleId, ownerType, version, reread]);
 
   const asset = truck?.asset || {};
   const links = truck?.links || {};
@@ -502,6 +506,16 @@ export default function TruckCompliancePage({ vehicleId, ownerType = 'VEHICLE', 
             </Glass>
           </Box>
         </>
+      )}
+
+      {tab === 'documents' && (
+        <Glass sx={{ p: 2.2 }}>
+          <ComplianceDocumentFiles
+            items={truck?.items || []} history={truck?.history || []} subject={subject}
+            onRenew={truckRenew} onAdd={truckAdd} canUpload={!!canManage} onChanged={() => setReread((n) => n + 1)}
+            top={<AssetCardPanel ownerType={ownerType} assetId={vehicleId} registration={asset.registrationNumber} />}
+          />
+        </Glass>
       )}
 
       {tab === 'truck360' && !isTrailer && (

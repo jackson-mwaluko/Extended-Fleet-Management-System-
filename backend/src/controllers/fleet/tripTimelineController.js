@@ -19,7 +19,7 @@ import asyncHandler from '../../utils/asyncHandler.js';
 import ApiError from '../../utils/ApiError.js';
 import { canAccessFleetCompany, fleetScopeWhere, hasFleetPermission } from '../../utils/fleetAccess.js';
 import { logActivity } from '../../utils/activity.js';
-import { buildTripTimeline, TRIP_STAGES, TRIP_STAGE_KEYS, STAGE_LABELS, TRIP_MILESTONES, MILESTONE_BY_KEY } from '../../services/fleet/tripStages.service.js';
+import { buildTripTimeline, TRIP_STAGES, TRIP_STAGE_KEYS, STAGE_LABELS, TRIP_MILESTONES, tripMilestoneDefs, withBorderFields, borderCrossingSlot, routeBorders } from '../../services/fleet/tripStages.service.js';
 import { fleetManagerRecipients, tripPeople } from '../../services/reminder.service.js';
 import { notify } from '../../services/notification.service.js';
 import { startCargoTransit, markCargoArrived } from '../../services/fleet/cargoMovement.service.js';
@@ -249,7 +249,7 @@ export const getTripTimeline = asyncHandler(async (req, res) => {
 
   const timeline = buildTripTimeline(trip, route, mergeTargets(targets, await ownStageTargets(trip.id)));
   const fuel = fuelByTrip.get(trip.id) || { transactions: [], requests: [], totalLitres: 0 };
-  const [milestones, rights] = await Promise.all([milestonesOf(trip, timeline.crossBorder), milestoneRights(req.user, trip)]);
+  const [milestones, rights] = await Promise.all([milestonesOf(trip, timeline.crossBorder, route), milestoneRights(req.user, trip)]);
 
   res.json({
     success: true,
@@ -259,7 +259,7 @@ export const getTripTimeline = asyncHandler(async (req, res) => {
         origin: trip.origin, destination: trip.destination,
         loadingPoint: trip.loadingPoint, offloadingPoint: trip.offloadingPoint,
       },
-      route: route ? { id: route.id, name: route.name, isCrossBorder: route.isCrossBorder, overstayDays: route.overstayDays } : null,
+      route: route ? { id: route.id, name: route.name, isCrossBorder: route.isCrossBorder, overstayDays: route.overstayDays, borders: routeBorders(route) } : null,
       truck: vehicle?.registrationNumber || null,
       trailer: trailer?.registrationNumber || null,
       driver: driver ? (driver.operationalName || driver.externalName || driver.licenceName) : null,
@@ -315,13 +315,14 @@ const fmtWhen = (d) => new Date(d).toISOString().replace('T', ' ').slice(0, 16);
  * that happens earlier in a trip, nor after one that happens later.
  * Returns the problem in words, or null.
  */
-export function milestoneOrderProblem(trip, milestone, at) {
-  const index = TRIP_MILESTONES.findIndex((m) => m.key === milestone.key);
-  for (const earlier of TRIP_MILESTONES.slice(0, index)) {
+export function milestoneOrderProblem(rawTrip, milestone, at, list = TRIP_MILESTONES) {
+  const trip = withBorderFields(rawTrip);
+  const index = list.findIndex((m) => m.key === milestone.key);
+  for (const earlier of list.slice(0, index)) {
     const value = trip?.[earlier.field];
     if (value && at < new Date(value)) return `${milestone.label} cannot be before ${earlier.label} (${fmtWhen(value)} UTC).`;
   }
-  for (const later of TRIP_MILESTONES.slice(index + 1)) {
+  for (const later of list.slice(index + 1)) {
     const value = trip?.[later.field];
     if (value && at > new Date(value)) return `${milestone.label} cannot be after ${later.label} (${fmtWhen(value)} UTC).`;
   }
@@ -329,7 +330,8 @@ export function milestoneOrderProblem(trip, milestone, at) {
 }
 
 /** The trip's dates, each with who recorded it last, for the milestones card. */
-async function milestonesOf(trip, crossBorder) {
+async function milestonesOf(rawTrip, crossBorder, route = null) {
+  const trip = withBorderFields(rawTrip);
   const logs = await prisma.activityLog.findMany({
     where: { entity: 'Trip', entityId: trip.id, action: 'MILESTONE' },
     orderBy: { createdAt: 'desc' },
@@ -348,9 +350,8 @@ async function milestonesOf(trip, crossBorder) {
       });
     }
   }
-  return TRIP_MILESTONES
-    .filter((m) => !m.crossBorderOnly || crossBorder || trip[m.field])
-    .map((m) => ({ key: m.key, label: m.label, closes: m.closes, at: trip[m.field] || null, recorded: lastBy.get(m.key) || null }));
+  return tripMilestoneDefs(route, trip, crossBorder)
+    .map((m) => ({ key: m.key, label: m.label, closes: m.closes, border: m.border || null, at: trip[m.field] || null, recorded: lastBy.get(m.key) || null }));
 }
 
 /**
@@ -370,13 +371,21 @@ export const recordTripMilestone = asyncHandler(async (req, res) => {
   if (!trip || trip.deletedAt) throw ApiError.notFound('Trip not found');
   await guard(req, trip.companyId);
 
-  const milestone = MILESTONE_BY_KEY[String(req.body?.milestone || '').toUpperCase()];
-  if (!milestone) throw ApiError.badRequest(`Unknown milestone. Use one of: ${TRIP_MILESTONES.map((m) => m.key).join(', ')}`);
+  const [route, targets] = await Promise.all([
+    trip.routeId ? prisma.route.findUnique({ where: { id: trip.routeId } }) : null,
+    trip.routeId ? prisma.routeStageTarget.findMany({ where: { routeId: trip.routeId } }).catch(() => []) : [],
+  ]);
+  // This trip's dates — one Border in / out pair per crossing on its route.
+  const crossBorder = buildTripTimeline(trip, route, []).crossBorder;
+  const defs = tripMilestoneDefs(route, trip, crossBorder);
+  const milestone = defs.find((m) => m.key === String(req.body?.milestone || '').toUpperCase());
+  if (!milestone) throw ApiError.badRequest(`Unknown milestone. Use one of: ${defs.map((m) => m.key).join(', ')}`);
+  const flat = withBorderFields(trip);
 
   const rights = await milestoneRights(req.user, trip);
   if (!rights.can) throw ApiError.forbidden('Only the trip driver, a loading officer, a Transport Coordinator, TM or OM can record trip dates');
 
-  const before = trip[milestone.field];
+  const before = flat[milestone.field];
   const clearing = req.body.at === null || req.body.at === '';
   if (clearing && !rights.canClear) throw ApiError.forbidden('Only TM or OM can clear a recorded date');
   if (before && !clearing && !rights.canCorrect) {
@@ -388,12 +397,23 @@ export const recordTripMilestone = asyncHandler(async (req, res) => {
     at = new Date(req.body.at ?? Date.now());
     if (Number.isNaN(at.getTime())) throw ApiError.badRequest('Enter a valid date and time');
     if (at.getTime() > Date.now() + FUTURE_SLACK_MS) throw ApiError.badRequest(`${milestone.label} cannot be in the future`);
-    const problem = milestoneOrderProblem(trip, milestone, at);
+    const problem = milestoneOrderProblem(trip, milestone, at, defs);
     if (problem) throw ApiError.badRequest(problem);
   }
   const note = String(req.body?.note || '').trim().slice(0, 500) || null;
 
-  let updated = await prisma.trip.update({ where: { id: trip.id }, data: { [milestone.field]: at, updatedById: req.user.id } });
+  // The first crossing is a trip column; later crossings live in trip.borderCrossings.
+  const slot = borderCrossingSlot(milestone.field);
+  let data;
+  if (slot) {
+    const crossings = Array.isArray(trip.borderCrossings) ? trip.borderCrossings.map((c) => ({ ...c })) : [];
+    while (crossings.length <= slot.index) crossings.push({ inAt: null, outAt: null });
+    crossings[slot.index][slot.key] = at ? at.toISOString() : null;
+    data = { borderCrossings: crossings };
+  } else {
+    data = { [milestone.field]: at };
+  }
+  let updated = await prisma.trip.update({ where: { id: trip.id }, data: { ...data, updatedById: req.user.id } });
   const follow = at && trip.tripKind === 'CARGO_MOVEMENT' ? CARGO_STATUS_FOR[milestone.key] : null;
   let movedTo = null;
   if (follow && follow.from.includes(trip.status)) {
@@ -405,10 +425,6 @@ export const recordTripMilestone = asyncHandler(async (req, res) => {
     metadata: { milestone: milestone.key, field: milestone.field, from: before, to: at, note, recordedAs: rights.as, tripNumber: trip.number },
   });
 
-  const [route, targets] = await Promise.all([
-    trip.routeId ? prisma.route.findUnique({ where: { id: trip.routeId } }) : null,
-    trip.routeId ? prisma.routeStageTarget.findMany({ where: { routeId: trip.routeId } }).catch(() => []) : [],
-  ]);
   const timeline = buildTripTimeline(updated, route, mergeTargets(targets, await ownStageTargets(updated.id)));
 
   // A leg just closed over its allowance: tell the people who answer for it now.
@@ -434,7 +450,7 @@ export const recordTripMilestone = asyncHandler(async (req, res) => {
     success: true,
     data: {
       milestone: milestone.key, at, alerted, movedTo,
-      milestones: await milestonesOf(updated, timeline.crossBorder),
+      milestones: await milestonesOf(updated, timeline.crossBorder, route),
       stages: timeline.stages,
     },
   });

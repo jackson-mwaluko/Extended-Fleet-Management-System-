@@ -53,6 +53,8 @@ export const allocateCargoSchema = {
     destinationLocationId: id,
     // The route picked on the form: the shipment takes its distance, stops, overstay and stage days.
     routeId: id.optional().nullable(),
+    // Typed by the TC (the number in the other system); blank = numbered automatically.
+    shipmentNumber: z.string().trim().max(40).optional().nullable(),
     vehicleId: id,
     trailerId: id,
     driverId: id,
@@ -75,6 +77,10 @@ export const allocateCargoSchema = {
 export const patchCargoSchema = {
   body: z.object({
     projectNumber: z.string().trim().optional().nullable(),
+    // The client's shipment / order number, used to track the load.
+    referenceNumber: z.string().trim().max(80).optional().nullable(),
+    // The shipment number, typed to match the company's other system.
+    shipmentNumber: z.string().trim().min(1).max(40).optional(),
     subContractor: z.string().trim().optional().nullable(),
     comment: z.string().trim().optional().nullable(),
     driverId: id.optional(),

@@ -17,6 +17,7 @@ import CheckCircleIcon from '@mui/icons-material/CheckCircleRounded';
 import LockIcon from '@mui/icons-material/LockOutlined';
 import UploadIcon from '@mui/icons-material/UploadOutlined';
 import DownloadIcon from '@mui/icons-material/DownloadOutlined';
+import EventAvailableIcon from '@mui/icons-material/EventAvailableOutlined';
 import LocalShippingIcon from '@mui/icons-material/LocalShippingOutlined';
 import GroupsIcon from '@mui/icons-material/GroupsOutlined';
 import BadgeIcon from '@mui/icons-material/BadgeOutlined';
@@ -30,6 +31,7 @@ export const SPECIAL_DUTIES = {
   OFFLOADING_OFFICER: { icon: DownloadIcon, colour: '#7c3aed', short: 'Sees every loaded truck and records offloading.' },
   FLEET_ASSET_OFFICER: { icon: LocalShippingIcon, colour: '#0891b2', short: 'Adds trucks and trailers, bulk upload, Fleet Register.' },
   DRIVER_POOL_OFFICER: { icon: GroupsIcon, colour: '#0d9488', short: 'Adds drivers, logins and the reserve pool.' },
+  BOOKING_OFFICER: { icon: EventAvailableIcon, colour: '#db2777', short: 'Books trucks for clients, bulk upload and the booking sheet.' },
 };
 
 /** "DRIVER_POOL_OFFICER" -> "Driver Pool Officer". */

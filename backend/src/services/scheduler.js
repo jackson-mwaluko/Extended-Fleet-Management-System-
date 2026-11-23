@@ -12,9 +12,33 @@ import { runOperationalExceptionSweep } from './operationalFlow.service.js';
 import { runSheqRemindersForUser } from '../controllers/sheq/deepOperationsController.js';
 import { runSheqDayBeforeReminders, EVENT_TZ } from './sheq/sheqEventNotice.service.js';
 import { runSheqSlaEscalations } from './sheq/slaEscalation.service.js';
+import { runBookingSweep, startWaitingBookings } from './fleet/booking.service.js';
+import { runMissingDocumentsSweep } from './fleet/missingDocuments.service.js';
 
 // Registers background jobs. Called once at server start.
 export function startScheduler() {
+  // Hourly — booked trucks whose trip has closed: open their shipments.
+  cron.schedule('20 * * * *', async () => {
+    try { const n = await startWaitingBookings(); if (n) logger.info({ started: n }, 'Booked shipments opened'); }
+    catch (e) { logger.error({ err: e.message }, 'Opening booked shipments failed'); }
+  });
+
+  // Daily 08:45 — documents to upload: missing compliance documents, records
+  // without a scan, registration cards, licence and passport scans → each
+  // TC / driver for their own, a summary to Compliance (sent when it changes,
+  // weekly while still missing).
+  cron.schedule('45 8 * * *', async () => {
+    try { logger.info({ result: await runMissingDocumentsSweep() }, 'Missing documents sweep complete'); }
+    catch (e) { logger.error({ err: e.message }, 'Missing documents sweep failed'); }
+  });
+
+  // Daily 08:15 — truck bookings: link those that became trips, and warn
+  // Compliance, TC, TM / OM and the driver about documents due before loading.
+  cron.schedule('15 8 * * *', async () => {
+    try { logger.info({ result: await runBookingSweep() }, 'Booking sweep complete'); }
+    catch (e) { logger.error({ err: e.message }, 'Booking sweep failed'); }
+  });
+
   // Daily 07:00 — full sweep of alerts and reminders.
   cron.schedule('0 7 * * *', async () => {
     try { logger.info({ result: await runAllChecks() }, 'daily checks complete'); }

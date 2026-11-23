@@ -1,4 +1,6 @@
 import prisma from '../../config/prisma.js';
+import { Prisma } from '@prisma/client';
+import { parseRouteBorders } from '../../services/fleet/tripStages.service.js';
 import { assertCoordinatorRoute } from '../../services/fleet/coordinatorTrucks.js';
 import { coordinatorTruckIds } from '../../services/fleet/coordinatorTrucks.js';
 import asyncHandler from '../../utils/asyncHandler.js';
@@ -57,6 +59,12 @@ export const listRoutes = asyncHandler(async (req, res) => {
   res.json({ success: true, data });
 });
 
+/** The crossings from the form, tidied; a bad shape is a 400, not a crash. */
+function bordersFrom(value) {
+  try { return parseRouteBorders(value) ?? Prisma.JsonNull; }
+  catch (e) { throw ApiError.badRequest(e.message); }
+}
+
 export const createRoute = asyncHandler(async (req, res) => {
   const companyId = req.body.companyId || req.actingCompanyId;
   await guard(req, companyId);
@@ -69,6 +77,8 @@ export const createRoute = asyncHandler(async (req, res) => {
     companyId, name: req.body.name, ...ends,
     distanceKm: req.body.distanceKm ?? null, expectedHours: req.body.expectedHours ?? null,
     restStops: parseRouteRestStops(req.body.restStops ?? []),
+    // Transit routes list their border crossings (Tunduma → Nakonde…); a local route has none.
+    borders: ['CROSS_BORDER', 'TRANSIT'].includes(complianceOperation) ? bordersFrom(req.body.borders) : Prisma.JsonNull,
     overstayDays: req.body.overstayDays ?? null, warningDays: req.body.warningDays ?? null,
     isCrossBorder: ['CROSS_BORDER', 'TRANSIT'].includes(complianceOperation), complianceOperation, fuelStandardKmPerL: req.body.fuelStandardKmPerL ?? null,
     mileageRate: req.body.mileageRate ?? null, allowanceRate: req.body.allowanceRate ?? null,
@@ -88,6 +98,9 @@ export const updateRoute = asyncHandler(async (req, res) => {
   const data = {}; for (const key of allowed) if (key in req.body) data[key] = req.body[key];
   if ('restStops' in req.body) data.restStops = parseRouteRestStops(req.body.restStops);
   if ('complianceOperation' in data) data.isCrossBorder = ['CROSS_BORDER', 'TRANSIT'].includes(data.complianceOperation);
+  if ('borders' in req.body) data.borders = bordersFrom(req.body.borders);
+  // A route made local has no border crossings.
+  if (data.isCrossBorder === false) data.borders = Prisma.JsonNull;
   if ('origin' in data || 'destination' in data) {
     const ends = await routeEnds(existing.companyId, { origin: 'origin' in data ? data.origin : undefined, destination: 'destination' in data ? data.destination : undefined }, { userId: req.user.id });
     for (const [k, v] of Object.entries(ends)) if (v !== undefined) data[k] = v;

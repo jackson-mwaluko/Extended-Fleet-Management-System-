@@ -26,7 +26,9 @@ import RouteStageDialog from '../../components/fleet/RouteStageDialog.jsx';
 import { useAuth } from '../../context/AuthContext.jsx';
 
 const blankPoint = () => ({ locationName: '', stationName: '', expectedLitres: '', distanceFromOriginKm: '', region: '', country: '' });
-const blank = { name: '', origin: '', destination: '', distanceKm: '', expectedHours: '', overstayDays: '', warningDays: '', isCrossBorder: false, complianceOperation: 'LOCAL', refuelPoints: [blankPoint()], restStops: [] };
+const blank = { name: '', origin: '', destination: '', distanceKm: '', expectedHours: '', overstayDays: '', warningDays: '', isCrossBorder: false, complianceOperation: 'LOCAL', refuelPoints: [blankPoint()], restStops: [], borders: [] };
+const blankBorder = () => ({ borderIn: '', borderOut: '' });
+const crosses = (op) => ['CROSS_BORDER', 'TRANSIT'].includes(op);
 const OPS = [
   ['LOCAL', 'Local / domestic'],
   ['CROSS_BORDER', 'Cross-border'],
@@ -87,7 +89,7 @@ export default function Routes() {
   useEffect(() => { load(); }, [load]);
 
   const open = (row = null) => {
-    setForm(row ? { ...row, distanceKm: row.distanceKm || '', expectedHours: row.expectedHours || '', overstayDays: row.overstayDays ?? '', warningDays: row.warningDays ?? '', refuelPoints: row.refuelPoints?.length ? row.refuelPoints.map((p) => ({ ...p, expectedLitres: p.expectedLitres || '', distanceFromOriginKm: p.distanceFromOriginKm || '' })) : [blankPoint()] } : { ...blank, refuelPoints: [blankPoint()] });
+    setForm(row ? { ...row, distanceKm: row.distanceKm || '', expectedHours: row.expectedHours || '', overstayDays: row.overstayDays ?? '', warningDays: row.warningDays ?? '', borders: Array.isArray(row.borders) && row.borders.length ? row.borders.map((b) => ({ borderIn: b.borderIn || '', borderOut: b.borderOut || '' })) : (crosses(row.complianceOperation) || row.isCrossBorder ? [blankBorder()] : []), refuelPoints: row.refuelPoints?.length ? row.refuelPoints.map((p) => ({ ...p, expectedLitres: p.expectedLitres || '', distanceFromOriginKm: p.distanceFromOriginKm || '' })) : [blankPoint()] } : { ...blank, refuelPoints: [blankPoint()] });
     setDialog(true);
   };
   const setPoint = (index, key, value) => setForm((current) => ({ ...current, refuelPoints: current.refuelPoints.map((p, i) => (i === index ? { ...p, [key]: value } : p)) }));
@@ -112,7 +114,8 @@ export default function Routes() {
     if (!name) return toast.error('Route name is required');
     setSaving(true);
     try {
-      const payload = { ...form, name, restStops: form.restStops || [], distanceKm: form.distanceKm ? Number(form.distanceKm) : undefined, expectedHours: form.expectedHours ? Number(form.expectedHours) : undefined, overstayDays: form.overstayDays === '' ? null : Number(form.overstayDays), warningDays: form.warningDays === '' ? null : Number(form.warningDays), refuelPoints: form.refuelPoints.filter((p) => p.locationName).map((p, i) => ({ ...p, sequence: i + 1, expectedLitres: p.expectedLitres ? Number(p.expectedLitres) : undefined, distanceFromOriginKm: p.distanceFromOriginKm ? Number(p.distanceFromOriginKm) : undefined })) };
+      const crossing = crosses(form.complianceOperation) || form.isCrossBorder;
+      const payload = { ...form, name, restStops: form.restStops || [], borders: crossing ? (form.borders || []).filter((b) => b.borderIn.trim() || b.borderOut.trim()).map((b) => ({ borderIn: b.borderIn.trim(), borderOut: b.borderOut.trim() })) : [], distanceKm: form.distanceKm ? Number(form.distanceKm) : undefined, expectedHours: form.expectedHours ? Number(form.expectedHours) : undefined, overstayDays: form.overstayDays === '' ? null : Number(form.overstayDays), warningDays: form.warningDays === '' ? null : Number(form.warningDays), refuelPoints: form.refuelPoints.filter((p) => p.locationName).map((p, i) => ({ ...p, sequence: i + 1, expectedLitres: p.expectedLitres ? Number(p.expectedLitres) : undefined, distanceFromOriginKm: p.distanceFromOriginKm ? Number(p.distanceFromOriginKm) : undefined })) };
       if (form.id) await api.patch(`/fleet/routes/${form.id}`, payload, { _silent: true }); else await api.post('/fleet/routes', payload, { _silent: true });
       toast.success('Route saved'); setDialog(false); forgetPlaces(); load();
     } catch (e) { toast.error(e.response?.data?.message || 'Could not save route'); } finally { setSaving(false); }
@@ -136,7 +139,7 @@ export default function Routes() {
       if (legFilter === 'oneway' && r.hasReturn) return false;
       if (legFilter === 'cargo' && !r.shipmentCount) return false;
       if (!q) return true;
-      const hay = [r.name, r.origin, r.destination, r.complianceOperation, OPS_SHORT[r.complianceOperation], ...(r.refuelPoints || []).map((p) => `${p.locationName} ${p.stationName}`)].join(' ').toLowerCase();
+      const hay = [r.name, r.origin, r.destination, r.complianceOperation, OPS_SHORT[r.complianceOperation], ...(Array.isArray(r.borders) ? r.borders.flatMap((b) => [b.borderIn, b.borderOut]) : []), ...(r.refuelPoints || []).map((p) => `${p.locationName} ${p.stationName}`)].join(' ').toLowerCase();
       return hay.includes(q);
     });
   }, [rows, search, focus, classFilter, legFilter]);
@@ -159,6 +162,7 @@ export default function Routes() {
     { field: 'shipmentCount', headerName: 'Shipments', width: 110, type: 'number', valueGetter: (v) => v || 0 },
     { field: 'distanceKm', headerName: 'Distance', width: 120, valueGetter: (v) => (v ? `${Number(v).toLocaleString()} km` : '—') },
     { field: 'complianceOperation', headerName: 'Class', width: 140, renderCell: (p) => <Chip size="small" color={opsChipColor(p.value)} variant={p.value && p.value !== 'LOCAL' ? 'filled' : 'outlined'} label={OPS_SHORT[p.value] || p.value || 'Local'} sx={{ fontWeight: 700 }} /> },
+    { field: 'borders', headerName: 'Borders', minWidth: 190, flex: 1, sortable: false, renderCell: (p) => (Array.isArray(p.value) && p.value.length ? <Typography sx={{ fontSize: 13 }} noWrap title={p.value.map((b) => [b.borderIn, b.borderOut].filter(Boolean).join(' → ')).join(' · ')}>{p.value.map((b) => [b.borderIn, b.borderOut].filter(Boolean).join(' → ')).join(' · ')}</Typography> : <Typography sx={{ fontSize: 13, color: 'text.disabled' }}>—</Typography>) },
     { field: 'points', headerName: 'Refuel', width: 100, valueGetter: (_v, r) => r.refuelPoints?.length || 0 },
     { field: 'overstayDays', headerName: 'Overstay', width: 170, sortable: false, renderCell: (p) => (
       <Stack direction="row" spacing={0.5} alignItems="center" onClick={(e) => e.stopPropagation()}>
@@ -263,9 +267,35 @@ export default function Routes() {
             <Grid item xs={12} sm={6}><PlaceField label="Destination" value={form.destination} onChange={(v) => setForm((f) => ({ ...f, destination: v }))} /></Grid>
             <Grid item xs={6} sm={3}><TextField fullWidth size="small" type="number" label="Distance (km)" value={form.distanceKm} onChange={(e) => setForm((f) => ({ ...f, distanceKm: e.target.value }))} /></Grid>
             <Grid item xs={6} sm={3}><TextField fullWidth size="small" type="number" label="Expected hours" value={form.expectedHours} onChange={(e) => setForm((f) => ({ ...f, expectedHours: e.target.value }))} /></Grid>
-            <Grid item xs={12} sm={6}><TextField select fullWidth size="small" label="Compliance class" value={form.complianceOperation || (form.isCrossBorder ? 'CROSS_BORDER' : 'LOCAL')} onChange={(e) => setForm((f) => ({ ...f, complianceOperation: e.target.value, isCrossBorder: ['CROSS_BORDER', 'TRANSIT'].includes(e.target.value) }))}>{OPS.map(([value, label]) => <MenuItem key={value} value={value}>{label}</MenuItem>)}</TextField></Grid>
+            <Grid item xs={12} sm={6}><TextField select fullWidth size="small" label="Compliance class" value={form.complianceOperation || (form.isCrossBorder ? 'CROSS_BORDER' : 'LOCAL')} onChange={(e) => setForm((f) => ({ ...f, complianceOperation: e.target.value, isCrossBorder: crosses(e.target.value), borders: crosses(e.target.value) && !(f.borders || []).length ? [blankBorder()] : f.borders }))}>{OPS.map(([value, label]) => <MenuItem key={value} value={value}>{label}</MenuItem>)}</TextField></Grid>
             <Grid item xs={6} sm={3}><TextField fullWidth size="small" type="number" label="Overstay after (days)" value={form.overstayDays} onChange={(e) => setForm((f) => ({ ...f, overstayDays: e.target.value }))} inputProps={{ min: 0, max: 365 }} /></Grid>
             <Grid item xs={6} sm={3}><TextField fullWidth size="small" type="number" label="Warn after (days)" value={form.warningDays} onChange={(e) => setForm((f) => ({ ...f, warningDays: e.target.value }))} inputProps={{ min: 0, max: 365 }} /></Grid>
+            {/* Always on the form: adding a border to a local route makes it cross-border. */}
+            {(
+              <Grid item xs={12}>
+                <Box sx={{ p: 1.5, borderRadius: 2.5, border: '1px solid', borderColor: (t) => alpha(t.palette.warning.main, 0.35), bgcolor: (t) => alpha(t.palette.warning.main, 0.04) }}>
+                  <Typography variant="subtitle2" fontWeight={800}>Border crossings</Typography>
+                  <Typography variant="body2" color="text.secondary" sx={{ mb: 1.25 }}>
+                    In the order the truck crosses them — e.g. Dar → Ndola: border in Tunduma, border out Nakonde. Each one shows on the trip as its own Border in / Border out dates.
+                    {!(crosses(form.complianceOperation) || form.isCrossBorder) && ' Adding one makes this a cross-border route.'}
+                  </Typography>
+                  <Stack spacing={1}>
+                    {(form.borders || []).map((b, index) => {
+                      const change = (field, value) => setForm((f) => ({ ...f, borders: f.borders.map((x, i) => (i === index ? { ...x, [field]: value } : x)) }));
+                      return (
+                        <Stack key={index} direction={{ xs: 'column', sm: 'row' }} spacing={1} alignItems={{ sm: 'center' }}>
+                          <Chip size="small" label={`Border ${index + 1}`} sx={{ fontWeight: 800, alignSelf: { xs: 'flex-start', sm: 'center' } }} />
+                          <TextField fullWidth size="small" label="Border in (post)" placeholder="e.g. Tunduma" value={b.borderIn} onChange={(e) => change('borderIn', e.target.value)} />
+                          <TextField fullWidth size="small" label="Border out (post)" placeholder="e.g. Nakonde" value={b.borderOut} onChange={(e) => change('borderOut', e.target.value)} />
+                          <IconButton aria-label={`Remove border ${index + 1}`} onClick={() => setForm((f) => ({ ...f, borders: f.borders.filter((_x, i) => i !== index) }))}><DeleteIcon /></IconButton>
+                        </Stack>
+                      );
+                    })}
+                  </Stack>
+                  <Button startIcon={<AddIcon />} sx={{ mt: 1 }} disabled={(form.borders || []).length >= 6} onClick={() => setForm((f) => ({ ...f, borders: [...(f.borders || []), blankBorder()], ...(crosses(f.complianceOperation) ? {} : { complianceOperation: 'CROSS_BORDER', isCrossBorder: true }) }))}>Add border crossing</Button>
+                </Box>
+              </Grid>
+            )}
             <Grid item xs={12}><Typography variant="subtitle2" fontWeight={800}>Refuelling points</Typography></Grid>
             {form.refuelPoints.map((point, index) => (
               <Grid item xs={12} key={point.id || index}>

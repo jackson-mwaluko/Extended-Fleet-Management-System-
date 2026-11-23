@@ -1,4 +1,5 @@
 import { useState, useEffect, useRef, useCallback, useMemo } from 'react';
+import NotificationDetail from '../common/NotificationDetail.jsx';
 import { useLocation, useNavigate } from 'react-router-dom';
 import {
   AppBar, Toolbar, IconButton, Box, Badge, Avatar, Menu,
@@ -153,6 +154,8 @@ export default function Topbar({ onMenuClick, onToggleCollapse, collapsed, drawe
   }, [user, toast, lang, loadChatUnread]);
 
   const openNotif = (e) => { setNotifAnchor(e.currentTarget); };
+  // Clicking a notification shows it in full first; "Open" goes to its page.
+  const [detail, setDetail] = useState(null);
   const openItem = async (n) => {
     setNotifAnchor(null);
     if (!n.isRead) {
@@ -160,7 +163,7 @@ export default function Topbar({ onMenuClick, onToggleCollapse, collapsed, drawe
       setUnread((c) => Math.max(0, c - 1));
       api.patch(`/notifications/${n.id}`, { isRead: true }).catch(() => {});
     }
-    if (n.link) navigate(n.link);
+    setDetail(n);
   };
   const markAllRead = async () => {
     const unreadItems = items.filter((n) => !n.isRead);
@@ -310,6 +313,7 @@ export default function Topbar({ onMenuClick, onToggleCollapse, collapsed, drawe
             </Box>
           </MenuItem>
         </Menu>
+      <NotificationDetail notification={detail} onClose={() => setDetail(null)} onOpen={(n) => { setDetail(null); navigate(n.link); }} translate={(t) => fleetDriverDynamicText(lang, t)} when={detail ? formatNotificationTime(detail.lastOccurredAt || detail.createdAt, locale) : ''} />
 
         <Tooltip title={fleetDriverText(lang, 'Account')}>
           <IconButton onClick={(e) => setAnchor(e.currentTarget)} sx={{ ml: 0.5 }}>

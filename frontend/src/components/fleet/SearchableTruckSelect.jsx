@@ -41,6 +41,11 @@ export function SearchableTruckSelect({
   // Not-ready trucks are shown greyed out with "Not ready" and their reasons,
   // after the ready ones, and cannot be picked.
   getNotReady,
+  // Optional: open the list from outside (an "Add" button), and a name when there is no label.
+  open,
+  onOpen,
+  onClose,
+  inputLabel,
 }) {
   const allOption = allowAll ? { id: ALL_SENTINEL, registrationNumber: allLabel, _all: true } : null;
   const blocked = (v) => (getNotReady && !v?._all ? getNotReady(v) : null);
@@ -61,6 +66,7 @@ export function SearchableTruckSelect({
       value={selected}
       autoHighlight
       openOnFocus
+      {...(open !== undefined ? { open, onOpen, onClose } : {})}
       onChange={(_e, v) => onChange(v?._all ? '' : (v?.id || ''))}
       getOptionLabel={(v) => v?.registrationNumber || ''}
       isOptionEqualToValue={(o, v) => o.id === v.id}
@@ -84,6 +90,7 @@ export function SearchableTruckSelect({
           placeholder={placeholder}
           helperText={helperText}
           inputRef={inputRef}
+          inputProps={{ ...params.inputProps, ...(inputLabel ? { 'aria-label': inputLabel } : {}) }}
           InputProps={{
             ...params.InputProps,
             startAdornment: (

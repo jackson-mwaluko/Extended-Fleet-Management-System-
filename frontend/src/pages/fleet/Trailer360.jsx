@@ -29,6 +29,7 @@ import ArrowForwardIcon from '@mui/icons-material/ArrowForwardRounded';
 import OpenInNewIcon from '@mui/icons-material/OpenInNewOutlined';
 import { api } from '../../api/client.js';
 import AssetCardPanel from '../../components/fleet/AssetCardPanel.jsx';
+import AssetComplianceDocs from '../../components/compliance/AssetComplianceDocs.jsx';
 import { TRAILER_PICTURE } from '../../components/dashboard/TruckPicture.jsx';
 import { pageSx } from './_ui.jsx';
 
@@ -171,6 +172,7 @@ export default function Trailer360() {
           </Grid>
 
           <AssetCardPanel ownerType="TRAILER" assetId={t.id} registration={t.registrationNumber} />
+          <AssetComplianceDocs ownerType="TRAILER" id={t.id} title="Trailer compliance documents" sx={{ mt: 1.5 }} />
 
           {!!issues.length && (
             <Card sx={card}><CardContent sx={{ p: { xs: 2, md: 2.5 }, '&:last-child': { pb: { xs: 2, md: 2.5 } } }}>

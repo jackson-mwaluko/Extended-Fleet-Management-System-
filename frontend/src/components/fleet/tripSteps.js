@@ -10,10 +10,15 @@
 export const isCargo = (trip) => trip?.tripKind === 'CARGO_MOVEMENT';
 
 /** The one next step for a shipment, if this person may take it. */
-export function nextStep(trip, { canLoad, canTransit, canOffload } = {}) {
+/** A shipment allocated without its route (a booked truck): places and cargo come first. */
+export const needsRoute = (trip) => Boolean(trip) && trip.status === 'ALLOCATED' && (!trip.loadingLocationId || !trip.destinationLocationId || !trip.cargoTypeId);
+
+export function nextStep(trip, { canLoad, canTransit, canOffload, canRoute } = {}) {
   if (!isCargo(trip)) return null;
   switch (trip.status) {
-    case 'ALLOCATED': return canLoad ? { label: 'Record loading', form: 'load' } : null;
+    case 'ALLOCATED':
+      if (needsRoute(trip)) return canRoute ? { label: 'Add route details', form: 'route' } : null;
+      return canLoad ? { label: 'Record loading', form: 'load' } : null;
     case 'LOADED':
       if (canTransit) return { label: 'Start journey', quick: 'start-transit', done: 'is on the road' };
       return canOffload ? { label: 'Record offloading', form: 'offload' } : null;

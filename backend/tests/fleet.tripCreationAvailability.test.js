@@ -7,7 +7,7 @@ vi.mock('../src/services/fleet/responsibility.service.js', () => ({ operationalC
 vi.mock('../src/services/fleet/tripRisk.service.js', () => ({ detectTripRisks: vi.fn().mockResolvedValue({ blocking: [], warnings: [], risks: [] }), riskReviewReason: vi.fn() }));
 vi.mock('../src/services/fleet/compliance.service.js', () => ({ evaluateTripCompliance: vi.fn().mockResolvedValue({ eligible: true }), describeComplianceIssue: vi.fn() }));
 vi.mock('../src/services/connectedOperations.service.js', () => ({ assertJourneyReady: vi.fn() }));
-vi.mock('../src/services/fleet/reference.js', () => ({ nextTripNumber: vi.fn().mockResolvedValue('NEW') }));
+vi.mock('../src/services/fleet/reference.js', () => ({ cleanShipmentNumber: (v) => (String(v ?? '').trim().toUpperCase() || null), assertShipmentNumberFree: vi.fn(async () => {}), nextTripNumber: vi.fn().mockResolvedValue('NEW') }));
 import prisma from '../src/config/prisma.js';
 import { createTrip } from '../src/services/fleet/trip.service.js';
 

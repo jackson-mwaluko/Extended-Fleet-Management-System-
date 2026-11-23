@@ -156,6 +156,15 @@ export default function Trips() {
     document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 1000);
   };
   const canCreateTrip = can('fleet.trip.create');
+  // ?shipment=<id> (a notification: "add the route for SHP-…") opens that shipment.
+  useEffect(() => {
+    const id = searchParams.get('shipment');
+    if (!id) return;
+    const next = new URLSearchParams(searchParams); next.delete('shipment');
+    setSearchParams(next, { replace: true });
+    setCargoDetail({ id });
+  }, [searchParams]); // eslint-disable-line react-hooks/exhaustive-deps
+
   useEffect(() => {
     const asked = searchParams.get('new');
     if (!asked) return;

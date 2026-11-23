@@ -21,6 +21,8 @@ import * as analytics from '../controllers/fleet/analyticsController.js';
 import * as geofence from '../controllers/fleet/geofenceController.js';
 import * as messaging from '../controllers/fleet/messagingController.js';
 import * as portio from '../controllers/fleet/importExportController.js';
+import * as bookings from '../controllers/fleet/bookingController.js';
+import * as driverTests from '../controllers/sheq/driverTestController.js';
 import { openapiSpec } from '../controllers/fleet/openapiController.js';
 import * as daily from '../controllers/fleet/dailyUpdateController.js';
 import { getTruckHistory, getMyTruckHistory } from '../controllers/fleet/truckHistoryController.js';
@@ -297,11 +299,29 @@ router.put('/trips/:id/fuel-points', ANY('fleet.fuel.allocate', 'fleet.trip.upda
 
 // Cargo movement (Loading & Offloading)
 router.get('/cargo/driver-records', notForCoordinators(), ANY('fleet.cargo.loading.all', 'fleet.cargo.offloading.all'), listDriverCargoRecords);
+// Truck bookings for clients (Booking Officer duty; TM / OM).
+// Driver test results: TC (their drivers), Compliance, TM / OM, the driver (own) — checked in the controller.
+router.get('/driver-tests', ANY('fleet.driver.view', 'fleet.compliance.view', 'fleet.myfleet.view', 'fleet.driver.trip.update'), driverTests.fleetTests);
+router.get('/driver-tests/:id', ANY('fleet.driver.view', 'fleet.compliance.view', 'fleet.myfleet.view', 'fleet.driver.trip.update'), driverTests.fleetTest);
+router.get('/bookings', ANY('fleet.booking.view', 'fleet.booking.manage'), bookings.listBookings);
+router.get('/bookings/trucks', P('fleet.booking.manage'), bookings.bookingTrucks);
+router.get('/bookings/for', ANY('fleet.booking.view', 'fleet.booking.manage', 'fleet.vehicle.view', 'fleet.myfleet.view', 'fleet.driver.view', 'fleet.driver.trip.update', 'fleet.trip.view', 'fleet.cargo.view', 'fleet.compliance.view'), bookings.bookingFor);
+router.get('/bookings/truck/:id', P('fleet.booking.manage'), bookings.bookingTruck);
+router.get('/bookings/export', ANY('fleet.booking.view', 'fleet.booking.manage'), bookings.exportBookings);
+router.get('/bookings/import/template', P('fleet.booking.manage'), bookings.bookingTemplate);
+router.post('/bookings/import/preview', P('fleet.booking.manage'), portio.importUpload.single('file'), bookings.previewBookingImport);
+router.post('/bookings/import', P('fleet.booking.manage'), bookings.importBookings);
+router.post('/bookings', P('fleet.booking.manage'), bookings.createTruckBooking);
+router.patch('/bookings/:id', P('fleet.booking.manage'), bookings.updateTruckBooking);
+// Cancel with a reason: Booking Officers, TM / OM, and the TC of the truck (checked in the controller).
+router.post('/bookings/:id/cancel', ANY('fleet.booking.manage', 'fleet.myfleet.view', 'fleet.trip.cancel', 'fleet.trip.view'), bookings.cancelTruckBooking);
 router.get('/cargo/shipments', ANY('fleet.cargo.view', 'fleet.cargo.loading.all', 'fleet.cargo.offloading.all', 'fleet.myfleet.view'), validateZod(cargoSchemas.cargoListQuerySchema), cargo.listShipments);
 router.get('/cargo/shipments/assignment-options', ANY('fleet.cargo.view', 'fleet.cargo.allocate'), cargo.assignmentOptions);
 router.get('/cargo/shipment-points', ANY('fleet.cargo.view', 'fleet.cargo.loading.all', 'fleet.cargo.offloading.all'), cargo.listShipmentPoints);
+router.get('/cargo/shipments/:id/activity', ANY('fleet.cargo.view', 'fleet.cargo.loading.all', 'fleet.cargo.offloading.all', 'fleet.trip.view'), cargo.shipmentActivity);
 router.get('/cargo/shipments/:id', ANY('fleet.cargo.view', 'fleet.cargo.loading.all', 'fleet.cargo.offloading.all'), cargo.getShipment);
 router.post('/cargo/shipments', P('fleet.cargo.allocate'), validateZod(cargoSchemas.allocateCargoSchema), cargo.allocateShipment);
+router.patch('/cargo/shipments/:id/route-details', ANY('fleet.cargo.allocate', 'fleet.trip.update'), cargo.completeRouteDetails);
 router.patch('/cargo/shipments/:id', ANY('fleet.cargo.allocate', 'fleet.cargo.edit.closed'), validateZod(cargoSchemas.patchCargoSchema), cargo.patchShipment);
 router.post('/cargo/shipments/:id/load', P('fleet.cargo.loading.all'), validateZod(cargoSchemas.loadCargoSchema), cargo.loadShipment);
 router.post('/cargo/shipments/:id/arrive', ANY('fleet.cargo.transit', 'fleet.cargo.offloading.all'), validateZod(cargoSchemas.transitCargoSchema), cargo.markArrived);
@@ -313,8 +333,8 @@ router.post('/cargo/shipments/:id/cancel', P('fleet.cargo.cancel'), validateZod(
 router.post('/cargo/shipments/:id/pod', P('fleet.cargo.pod'), validateZod(cargoSchemas.podCargoSchema), cargo.uploadPod);
 router.get('/cargo/settings', P('fleet.cargo.settings'), cargo.getSettings);
 router.patch('/cargo/settings', P('fleet.cargo.settings'), validateZod(cargoSchemas.cargoSettingsSchema), cargo.updateSettings);
-router.get('/cargo/clients', ANY('fleet.trip.view', 'fleet.trip.create', 'fleet.cargo.view', 'fleet.cargo.allocate', 'fleet.cargo.master', 'fleet.cargo.settings', 'fleet.cargo.loading.all', 'fleet.cargo.offloading.all'), cargoMaster.listClients);
-router.post('/cargo/clients', ANY('fleet.trip.create', 'fleet.cargo.allocate', 'fleet.cargo.master', 'fleet.cargo.settings'), validateZod(cargoSchemas.clientSchema), cargoMaster.createClient);
+router.get('/cargo/clients', ANY('fleet.booking.view', 'fleet.booking.manage', 'fleet.trip.view', 'fleet.trip.create', 'fleet.cargo.view', 'fleet.cargo.allocate', 'fleet.cargo.master', 'fleet.cargo.settings', 'fleet.cargo.loading.all', 'fleet.cargo.offloading.all'), cargoMaster.listClients);
+router.post('/cargo/clients', ANY('fleet.booking.manage', 'fleet.trip.create', 'fleet.cargo.allocate', 'fleet.cargo.master', 'fleet.cargo.settings'), validateZod(cargoSchemas.clientSchema), cargoMaster.createClient);
 router.patch('/cargo/clients/:id', ANY('fleet.cargo.settings', 'fleet.cargo.master'), validateZod(cargoSchemas.patchClientSchema), cargoMaster.updateClient);
 router.get('/cargo/clients/import/template', ANY('fleet.cargo.settings', 'fleet.cargo.master'), cargoMaster.clientImportTemplate);
 router.post('/cargo/clients/import', ANY('fleet.cargo.settings', 'fleet.cargo.master'), portio.importUpload.single('file'), cargoMaster.importClients);
@@ -325,7 +345,7 @@ router.post('/cargo/cargo-types', notForCoordinators('Cargo types are set by you
 router.patch('/cargo/cargo-types/:id', ANY('fleet.cargo.settings', 'fleet.cargo.master'), validateZod(cargoSchemas.patchCargoTypeSchema), cargoMaster.updateCargoType);
 router.get('/cargo/cargo-types/:id/usage', P('fleet.cargo.settings'), cargoMaster.getCargoTypeUsage);
 router.delete('/cargo/cargo-types/:id', P('fleet.cargo.settings'), cargoMaster.deleteCargoType);
-router.get('/cargo/locations', ANY('fleet.cargo.view', 'fleet.cargo.allocate', 'fleet.cargo.master', 'fleet.cargo.loading.all', 'fleet.cargo.offloading.all'), cargoMaster.listLocations);
+router.get('/cargo/locations', ANY('fleet.booking.view', 'fleet.booking.manage', 'fleet.cargo.view', 'fleet.cargo.allocate', 'fleet.cargo.master', 'fleet.cargo.loading.all', 'fleet.cargo.offloading.all'), cargoMaster.listLocations);
 router.post('/cargo/locations', ANY('fleet.cargo.allocate', 'fleet.cargo.master'), validateZod(cargoSchemas.locationSchema), cargoMaster.createLocation);
 router.get('/cargo/locations/import/template', ANY('fleet.cargo.settings', 'fleet.cargo.master'), cargoMaster.locationImportTemplate);
 router.post('/cargo/locations/import', ANY('fleet.cargo.settings', 'fleet.cargo.master'), portio.importUpload.single('file'), cargoMaster.importLocations);
@@ -453,7 +473,8 @@ router.get('/compliance/renewal-desk', P('fleet.compliance.view'), compliance.re
 router.get('/compliance/settings', P('fleet.compliance.view'), compliance.getComplianceSettings);
 router.put('/compliance/settings', P('fleet.compliance.manage'), compliance.saveComplianceSettings);
 router.get('/compliance/assets', P('fleet.compliance.view'), compliance.listAssets);
-router.get('/compliance/assets/:ownerType/:id', P('fleet.compliance.view'), compliance.getAssetCompliance);
+// Compliance, plus TCs / managers / drivers for what is theirs (checked in the controller).
+router.get('/compliance/assets/:ownerType/:id', ANY('fleet.compliance.view', 'fleet.myfleet.view', 'fleet.vehicle.view', 'fleet.trailer.view', 'fleet.driver.view', 'fleet.driver.trip.update'), compliance.getAssetCompliance);
 router.patch('/compliance/assets/:ownerType/:id/profile', P('fleet.compliance.manage'), compliance.updateAssetProfile);
 router.get('/compliance/types', P('fleet.compliance.view'), compliance.listComplianceTypes);
 router.post('/compliance/types', P('fleet.compliance.manage'), compliance.saveComplianceType);
@@ -466,6 +487,7 @@ router.get('/compliance/documents', P('fleet.compliance.view'), compliance.listD
 router.get('/compliance/documents/history', P('fleet.compliance.view'), compliance.documentHistory);
 router.get('/compliance/summary', P('fleet.compliance.view'), compliance.expirySummary);
 router.post('/compliance/documents', P('fleet.compliance.manage'), compliance.createDocument);
+router.post('/compliance/missing-documents/run', P('fleet.compliance.manage'), compliance.runMissingDocumentsNow);
 router.patch('/compliance/documents/:id', P('fleet.compliance.manage'), compliance.updateDocument);
 router.post('/compliance/documents/:id/renew', P('fleet.compliance.manage'), compliance.renewDocument);
 router.post('/compliance/documents/:id/verify', P('fleet.compliance.manage'), compliance.verifyDocument);

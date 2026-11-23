@@ -69,6 +69,7 @@ import DriveFolderUploadIcon from '@mui/icons-material/DriveFolderUploadOutlined
 import ViewKanbanIcon from '@mui/icons-material/ViewKanbanOutlined';
 import SettingsSuggestIcon from '@mui/icons-material/SettingsSuggestOutlined';
 import GroupsIcon from '@mui/icons-material/GroupOutlined';
+import EventAvailableIcon from '@mui/icons-material/EventAvailableOutlined';
 
 // One navigation definition for the consolidated FleetOps app. General employees use
 // My Workspace and one Report an Issue flow. Departmental tools live inside
@@ -158,6 +159,8 @@ export const NAV = [
       ]},
     ]},
     { section: 'Fleet Safety', items: [
+      // Driver tests: theory, hazard perception, vehicle check, road test, load security.
+      { label: 'Driver Tests', path: '/sheq/driver-tests', icon: FactCheckIcon, executivePermission: 'sheq.fleet_safety.view', roles: ['SHEQ_OFFICER', 'SHEQ_MANAGER', 'TRANSPORT_MANAGER', 'OPERATIONS_MANAGER', 'GENERAL_MANAGER', 'GCEO', 'GCFO', 'SUPER_ADMIN'] },
       { label: 'Driver Checklists', path: '/sheq/checklists', icon: ChecklistIcon, roles: ['SHEQ_OFFICER', 'SHEQ_MANAGER', 'SUPER_ADMIN', 'TRANSPORT_MANAGER', 'OPERATIONS_MANAGER', 'GENERAL_MANAGER'] },
       { label: 'Driver & Truck Safety', path: '/sheq/fleet-safety', icon: LocalShippingIcon, executivePermission: 'sheq.fleet_safety.view', roles: ['SHEQ_OFFICER', 'SHEQ_MANAGER', 'TRANSPORT_MANAGER', 'OPERATIONS_MANAGER', 'GENERAL_MANAGER', 'GCEO', 'GCFO', 'SUPER_ADMIN'], inside: [
         { label: 'Workshop Releases', path: '/sheq/workshop-releases', icon: BuildCircleIcon, executivePermission: 'sheq.fleet_safety.view', roles: ['SHEQ_OFFICER', 'SHEQ_MANAGER', 'TRANSPORT_MANAGER', 'OPERATIONS_MANAGER', 'GENERAL_MANAGER', 'GCEO', 'GCFO', 'SUPER_ADMIN'] },
@@ -227,6 +230,8 @@ export const NAV = [
         { label: 'Closeout', path: '/fleet/closeout', icon: FactCheckIcon, fleetAnyPerm: ['fleet.compliance.view', 'fleet.compliance.review', 'fleet.tracking.verify', 'fleet.compliance.close'], hideForRoles: ['TRANSPORT_COORDINATOR'] },
         { label: 'Reports', path: '/fleet/cargo/reports', icon: SummarizeIcon, fleetPerm: 'fleet.cargo.report' },
       ]},
+      // Trucks booked for clients: the Booking Officer duty, TM and OM.
+      { label: 'Truck Bookings', path: '/fleet/bookings', icon: EventAvailableIcon, fleetAnyPerm: ['fleet.booking.view', 'fleet.booking.manage'] },
       { label: 'Trip Setup', tabLabel: 'Clients', path: '/fleet/clients', icon: SettingsSuggestIcon, fleetAnyPerm: ['fleet.trip.create', 'fleet.cargo.master', 'fleet.cargo.settings'], inside: [
         { label: 'Cargo Types', path: '/fleet/setup/cargo-types', icon: CategoryIcon, fleetAnyPerm: ['fleet.cargo.settings', 'fleet.cargo.master'] },
         { label: 'Routes', path: '/fleet/routes', icon: RouteIcon, fleetPerm: 'fleet.route.view' },
@@ -239,6 +244,8 @@ export const NAV = [
       { label: 'Drivers and Coordinators', roleLabels: { TRANSPORT_COORDINATOR: 'Drivers' }, path: '/fleet/drivers', icon: BadgeIcon, fleetPerm: 'fleet.driver.view', inside: [
         // Reserve-driver requests: TCs follow theirs; managers and Driver Pool officers approve.
         { label: 'Driver requests', path: '/fleet/driver-requests', icon: GroupsIcon, fleetPerm: 'fleet.driver.view' },
+        // Their drivers' SHEQ test scores (TC: own drivers; Compliance / TM / OM: all).
+        { label: 'Driver test scores', path: '/fleet/driver-tests', icon: FactCheckIcon, fleetAnyPerm: ['fleet.driver.view', 'fleet.compliance.view'] },
         { label: 'TC Capacity and Handovers', path: '/fleet/handovers', icon: SwapHorizIcon, fleetPerm: 'fleet.handover.view', hideForRoles: ['TRANSPORT_COORDINATOR'] },
         // Coordinators who share their trucks; set up by Transport / Operations Managers.
         { label: 'TC Teams', path: '/fleet/coordinator-teams', icon: GroupsIcon, roles: ['SUPER_ADMIN', 'TRANSPORT_MANAGER', 'OPERATIONS_MANAGER'] },

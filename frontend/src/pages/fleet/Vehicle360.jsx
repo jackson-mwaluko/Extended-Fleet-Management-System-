@@ -4,6 +4,7 @@
  * compliance, workshop, fuel, ICT technology and timeline — plus the truck's
  * operational conversation.
  */
+import TruckBookingBanner from '../../components/fleet/TruckBookingBanner.jsx';
 import { useMemo, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { Alert, Avatar, Box, Button, Card, CardContent, Chip, Grid, Skeleton, Stack, Typography, Dialog, DialogTitle, DialogContent, DialogActions, FormControl, InputLabel, Select, MenuItem, TextField, IconButton, Tooltip } from '@mui/material';
@@ -41,6 +42,7 @@ import HistoryIcon from '@mui/icons-material/HistoryRounded';
 import { ListItemIcon, Menu } from '@mui/material';
 import { TRACTOR_PICTURE } from '../../components/dashboard/TruckPicture.jsx';
 import AssetCardPanel from '../../components/fleet/AssetCardPanel.jsx';
+import AssetComplianceDocs from '../../components/compliance/AssetComplianceDocs.jsx';
 import { api } from '../../api/client.js';
 import { useApiData } from '../../api/useApiData.js';
 import { useAuth } from '../../context/AuthContext.jsx';
@@ -246,6 +248,7 @@ export default function Vehicle360() {
     </Stack>
 
     {tab === 0 && <Stack spacing={1.75}>
+      <TruckBookingBanner vehicleId={id} />
       <Grid container spacing={1.5}>
         {[
           [PersonIcon, '#4f46e5', L('Driver'), driver?.displayName, L('Not assigned'), driver?.id ? () => navigate(`/fleet/drivers/${driver.id}`) : null, driver ? null : ['Assign', `/fleet/vehicles/${id}?tab=assignments`]],
@@ -278,6 +281,9 @@ export default function Vehicle360() {
           ? <AssetCardPanel ownerType="TRAILER" assetId={data.trailer.id} registration={data.trailer.registrationNumber} />
           : <Card sx={{ ...card, height: '100%' }}><CardContent sx={{ p: 2.25, height: '100%', display: 'grid', placeItems: 'center' }}><Typography sx={{ fontSize: 13, color: 'text.secondary' }}>No trailer hooked, so no trailer card to show.</Typography></CardContent></Card>}</Grid>
       </Grid>
+
+      <AssetComplianceDocs ownerType="VEHICLE" id={v.id} title="Truck compliance documents" />
+      {data.trailer?.id && <AssetComplianceDocs ownerType="TRAILER" id={data.trailer.id} title={`Trailer ${data.trailer.registrationNumber || ''} compliance documents`} />}
 
       {!!issues.length && (
         <Card sx={card}><CardContent sx={{ p: { xs: 2, md: 2.5 }, '&:last-child': { pb: { xs: 2, md: 2.5 } } }}>
