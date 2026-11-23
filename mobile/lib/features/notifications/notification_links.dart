@@ -19,6 +19,8 @@ import '../sheq/sheq_actions_tab.dart';
 import '../sheq/sheq_lists.dart';
 import '../sheq/toolbox_screens.dart';
 import '../sheq/workshop_releases_screen.dart';
+import '../ops/bookings.dart';
+import '../sheq/driver_tests.dart';
 
 /// Roles the server lets into the SHEQ operations screens (sheqOpsAccess).
 const _sheqScreenRoles = {
@@ -44,6 +46,20 @@ bool openNotificationLink(BuildContext context, String? link, {required String r
   // Trip cancelled / new trip for a driver: their home shows the current trip.
   if (path == '/fleet/driver') {
     nav.popUntil((r) => r.isFirst);
+    return true;
+  }
+  // A booked truck's shipment (/fleet/trips?shipment=…) opens that trip.
+  if (path == '/fleet/trips' && uri.queryParameters['shipment'] != null) {
+    openTrip(context, uri.queryParameters['shipment']!);
+    return true;
+  }
+  if (path == '/fleet/bookings') {
+    push(const BookingsScreen());
+    return true;
+  }
+  // Driver test results: the list, opening the one in the link.
+  if (path == '/fleet/driver-tests' || path == '/sheq/driver-tests') {
+    push(DriverTestsScreen(openTestId: uri.queryParameters['test']));
     return true;
   }
   final trip = RegExp(r'^/fleet/trips/([^/]+)').firstMatch(path);

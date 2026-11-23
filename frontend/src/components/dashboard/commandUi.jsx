@@ -10,7 +10,7 @@ import { useColorMode } from '../../context/ColorModeContext.jsx';
 export function useDeck() {
   const t = useTheme();
   const { prefs } = useColorMode();
-  const fontScale = prefs?.fontScale ?? 1;
+  const fontScale = prefs?.fontScale ?? 0.8;
   const dark = t.palette.mode === 'dark';
   const border = alpha(t.palette.text.primary, dark ? 0.12 : 0.08);
   // Already scaled, as a pixel string: the theme scales plain numbers in sx,

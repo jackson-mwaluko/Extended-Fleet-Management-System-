@@ -61,12 +61,15 @@ class _CargoAllocateScreenState extends ConsumerState<CargoAllocateScreen> {
   String _size = 'LOOSE';
   String _direction = 'NB';
   final _container = TextEditingController();
+  // The shipment number from the company's other system, typed by the TC.
+  final _shipmentNo = TextEditingController();
   final _comment = TextEditingController();
   bool _saving = false;
 
   @override
   void dispose() {
     _container.dispose();
+    _shipmentNo.dispose();
     _comment.dispose();
     super.dispose();
   }
@@ -84,6 +87,7 @@ class _CargoAllocateScreenState extends ConsumerState<CargoAllocateScreen> {
     final trucks = lookups.obj('options')?.list('trucks') ?? const <Json>[];
     final truck = trucks.where((t) => t.str('id') == _vehicleId).firstOrNull;
     final missing = [
+      if (_shipmentNo.text.trim().isEmpty) tr('shipment number'),
       if (_clientId == null) tr('client'),
       if (_cargoTypeId == null) tr('cargo type'),
       if (_loadingId == null) tr('loading point'),
@@ -110,6 +114,7 @@ class _CargoAllocateScreenState extends ConsumerState<CargoAllocateScreen> {
         'trailerId': _trailerId,
         'driverId': _driverId,
         'containerSize': _size,
+        'shipmentNumber': _shipmentNo.text.trim().toUpperCase(),
         'containerNumber': _size == 'LOOSE' ? null : _container.text.trim(),
         'direction': _direction,
         'comment': _comment.text.trim().isEmpty ? null : _comment.text.trim(),
@@ -239,6 +244,12 @@ class _CargoAllocateScreenState extends ConsumerState<CargoAllocateScreen> {
               const SizedBox(height: 12),
               TextField(controller: _container, decoration: InputDecoration(labelText: '${tr('Container number')} *')),
             ],
+            const SizedBox(height: 12),
+            TextField(
+              controller: _shipmentNo,
+              textCapitalization: TextCapitalization.characters,
+              decoration: InputDecoration(labelText: '${tr('Shipment No.')} *', prefixIcon: const Icon(Iconsax.box), helperText: tr('The number in your other system')),
+            ),
             const SizedBox(height: 16),
             SearchPickerField<String>(
               label: '${tr('Truck')} *', icon: Iconsax.truck, searchHint: tr('Search truck, driver or trailer'), value: _vehicleId,

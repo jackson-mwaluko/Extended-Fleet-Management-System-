@@ -27,6 +27,8 @@ import '../compliance/insurance_review_screen.dart';
 import '../compliance/my_compliance_screen.dart';
 import '../sheq/my_sheq_screen.dart';
 import '../ops/duty_dashboards.dart';
+import '../ops/bookings.dart';
+import '../sheq/driver_tests.dart';
 
 final _companiesProvider = FutureProvider.autoDispose<List<Json>>((ref) async {
   final session = ref.watch(sessionProvider);
@@ -129,12 +131,16 @@ class StaffMeTab extends ConsumerWidget {
             ]),
 
           // Special duties: each dashboard only for its holder.
-          if (canSeeFleetRegister(session) || canSeeDriverPoolBoard(session))
+          if (canSeeFleetRegister(session) || canSeeDriverPoolBoard(session) || canSeeBookings(session) || canSeeDriverTests(session))
             SettingsGroup(title: tr('My special duties'), index: g++, children: [
               if (canSeeFleetRegister(session))
                 SettingsRow(icon: Iconsax.box, color: Accents.blue, title: tr('Fleet Register'), subtitle: tr('Trucks and trailers added, and what Compliance still needs'), onTap: () => open(const FleetRegisterScreen())),
               if (canSeeDriverPoolBoard(session))
                 SettingsRow(icon: Iconsax.people, color: Accents.teal, title: tr('Driver Pool'), subtitle: tr('Reserve pool, new drivers, logins and driver changes'), onTap: () => open(const DriverPoolScreen())),
+              if (canSeeBookings(session))
+                SettingsRow(icon: Iconsax.calendar_tick, color: Accents.blue, title: tr('Truck bookings'), subtitle: tr('Trucks booked for clients, from the day they are free'), onTap: () => open(const BookingsScreen())),
+              if (canSeeDriverTests(session))
+                SettingsRow(icon: Iconsax.clipboard_tick, color: Accents.violet, title: canRunDriverTests(session) ? tr('Driver tests') : tr('Driver test scores'), subtitle: tr('Driving, reversing, parking and manoeuvring'), onTap: () => open(const DriverTestsScreen())),
             ]),
 
           SettingsGroup(title: tr('Personal'), index: g++, children: [

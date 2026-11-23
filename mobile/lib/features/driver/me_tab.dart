@@ -19,6 +19,7 @@ import '../compliance/my_compliance_screen.dart';
 import '../sheq/my_sheq_screen.dart';
 import '../../core/theme.dart';
 import 'my_pay_screen.dart';
+import '../sheq/driver_tests.dart';
 
 final _truckHistoryProvider = FutureProvider.autoDispose<List<Json>>((ref) async {
   final api = ref.watch(apiProvider);
@@ -150,6 +151,15 @@ class DriverMeTab extends ConsumerWidget {
             return n > 0 ? Tag('$n', color: Accents.red) : const Icon(Iconsax.arrow_right_3, size: 18);
           }),
           onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const MySheqScreen())),
+        ),
+        const SizedBox(height: 12),
+        TileCard(
+          icon: Iconsax.clipboard_tick,
+          iconColor: Accents.violet,
+          title: tr('My driver tests'),
+          subtitle: tr('Driving, reversing, parking and manoeuvring scores'),
+          trailing: const Icon(Iconsax.arrow_right_3, size: 18),
+          onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const DriverTestsScreen())),
         ),
         const SizedBox(height: 12),
         TileCard(

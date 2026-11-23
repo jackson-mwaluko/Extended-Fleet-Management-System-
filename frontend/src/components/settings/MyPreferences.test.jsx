@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { buildTheme } from '../../theme/theme.js';
 
 const http = vi.hoisted(() => ({ get: vi.fn(), patch: vi.fn() }));
-const mode = vi.hoisted(() => ({ mode: 'light', toggle: vi.fn(), prefs: { fontScale: 1 }, setPrefs: vi.fn() }));
+const mode = vi.hoisted(() => ({ mode: 'light', toggle: vi.fn(), prefs: { fontScale: 0.8 }, setPrefs: vi.fn() }));
 const i18n = vi.hoisted(() => ({ lang: 'en', setLang: vi.fn(), languages: [{ code: 'en', nativeLabel: 'English' }, { code: 'sw', nativeLabel: 'Kiswahili' }] }));
 vi.mock('../../api/client.js', () => ({ api: http }));
 vi.mock('../../context/ColorModeContext.jsx', () => ({ useColorMode: () => mode }));
@@ -25,13 +25,14 @@ describe('my preferences', () => {
     view();
     fireEvent.click(screen.getByRole('button', { name: 'Dark mode' }));
     expect(mode.toggle).toHaveBeenCalled();
-    expect(screen.getByText('Normal · 100%')).toBeInTheDocument();
-    // The + button: one step up, to 6.
+    // 3 (80%) is the default.
+    expect(screen.getByText('Normal · 80%')).toBeInTheDocument();
+    // The + button: one step up, to 4.
     fireEvent.click(screen.getByRole('button', { name: 'One size bigger' }));
-    expect(mode.setPrefs).toHaveBeenCalledWith({ fontScale: 1.1 });
-    // The "Largest" tile: straight to 9.
+    expect(mode.setPrefs).toHaveBeenCalledWith({ fontScale: 0.9 });
+    // The "Largest" tile: straight to 7.
     fireEvent.click(screen.getByRole('button', { name: 'Largest text' }));
-    expect(mode.setPrefs).toHaveBeenCalledWith({ fontScale: 1.4 });
+    expect(mode.setPrefs).toHaveBeenCalledWith({ fontScale: 1.2 });
     fireEvent.click(screen.getByRole('button', { name: 'Kiswahili' }));
     expect(i18n.setLang).toHaveBeenCalledWith('sw');
   });

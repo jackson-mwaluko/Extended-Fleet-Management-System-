@@ -30,6 +30,12 @@ String fmtDateTime(DateTime? value, {String lang = 'en'}) {
   return DateFormat('d MMM yyyy, HH:mm', lang == 'sw' ? 'sw' : 'en').format(value);
 }
 
+/// A date without the time: "26 Nov 2026".
+String fmtDate(DateTime? value, {String lang = 'en'}) {
+  if (value == null) return '—';
+  return DateFormat('d MMM yyyy', lang == 'sw' ? 'sw' : 'en').format(value.toLocal());
+}
+
 String fmtAgo(DateTime? value) {
   if (value == null) return '';
   final diff = DateTime.now().difference(value);

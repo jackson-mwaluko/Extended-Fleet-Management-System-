@@ -29,6 +29,7 @@ import 'fleet_status_board.dart';
 import 'trips_screens.dart';
 import 'truck_report.dart';
 import 'fleet_documents.dart';
+import 'bookings.dart';
 
 /// One truck from the fleet board: driver, live trip progress, readiness
 /// blockers, fuel and location. Coordinators can record journey stages the
@@ -146,6 +147,8 @@ class TruckDetailScreen extends ConsumerWidget {
           if (operational && session.canAny(['fleet.fine.create', 'fleet.fine.manage']))
             OutlinedButton.icon(onPressed: () => showRecordFine(context, ref, vehicleId: vehicle.str('id')), icon: const Icon(Iconsax.judge, size: 18), label: Text(tr('Record fine'))),
         ]).animateIn(i++),
+        // Booked for a client: who, from when, and the shipment it became.
+        if (vehicle.str('id') != null) BookedTruckBanner(vehicleId: vehicle.str('id')!),
         if (issues.isNotEmpty) ...[
           SectionHeader(tr('Readiness'), count: issues.length),
           for (final issue in issues)

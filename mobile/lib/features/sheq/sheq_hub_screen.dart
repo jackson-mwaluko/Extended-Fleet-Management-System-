@@ -20,6 +20,7 @@ import 'workshop_releases_screen.dart';
 import 'assurance_screens.dart';
 import '../compliance/closeout_screens.dart';
 import '../compliance/compliance_home_tab.dart';
+import 'driver_tests.dart';
 
 /// Every SHEQ area in one place, with the numbers that need attention.
 /// Settings, governance, registers and board reports stay on the web.
@@ -81,6 +82,7 @@ class SheqHubScreen extends ConsumerWidget {
           module(tr('Driver & truck safety'), tr('Scores, violations and open cases'), Iconsax.truck, Accents.blue, const FleetSafetyScreen()),
           module(tr('Post-trip truck reviews'), tr('Clear trucks back to Fleet after a route, or open a job card'), Iconsax.clipboard_tick, Accents.amber, const PostTripReviewsScreen(), alert: d.number('postTripWithDefects')),
           module(tr('Workshop releases'), tr('Test repaired trucks, release or send back'), Iconsax.shield_tick, Accents.green, const WorkshopReleasesScreen()),
+          module(tr('Driver tests'), tr('Driving, reversing, parking and manoeuvring — scored'), Iconsax.clipboard_tick, Accents.blue, const DriverTestsScreen()),
           module(tr('Driver coaching'), tr('Coach, verify and escalate'), Iconsax.teacher, Accents.violet, const CoachingScreen(), alert: c.number('coachingOverdue')),
           module(tr('Environment'), tr('Spills, leaks and clean-up'), Iconsax.tree, Accents.green, const EnvironmentScreen(), alert: m.number('envOpen')),
           module(tr('Quality & NCR'), tr('Nonconformities and complaints'), Iconsax.verify, Accents.amber, const QualityScreen(), alert: m.number('qualityOpen')),

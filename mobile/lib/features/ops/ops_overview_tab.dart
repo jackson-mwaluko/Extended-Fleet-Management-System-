@@ -23,6 +23,8 @@ import 'overstay_screen.dart';
 import 'trips_screens.dart';
 import 'truck_detail_screen.dart';
 import '../common/sync_status.dart';
+import 'bookings.dart';
+import '../sheq/driver_tests.dart';
 
 /// Transport / Operations Manager home: fleet counts, readiness holds and
 /// today's morning brief.
@@ -180,6 +182,8 @@ class _ManagerShortcuts extends ConsumerWidget {
     final items = <(String, IconData, Color, VoidCallback, int)>[
       (tr('Overstay'), Iconsax.timer_1, Accents.red, () => push(const OverstayScreen()), overstay),
       (tr('Issues'), Iconsax.message_question, Accents.blue, () => push(const IssuesTab()), 0),
+      if (canSeeBookings(session)) (tr('Bookings'), Iconsax.calendar_tick, Accents.teal, () => push(const BookingsScreen()), 0),
+      if (canRunDriverTests(session)) (tr('Driver tests'), Iconsax.clipboard_tick, Accents.violet, () => push(const DriverTestsScreen()), 0),
       if (session.can('fleet.handover.view')) (tr('Handovers'), Iconsax.convert_card, Accents.violet, () => push(const HandoverScreen()), 0),
       // Transport and Operations Managers work Fleet and Workshop; Compliance is another team's module.
       if (canViewCompliance(session) && !const {'TRANSPORT_MANAGER', 'OPERATIONS_MANAGER'}.contains(session.role)) (tr('Compliance'), Iconsax.shield_tick, Accents.teal, () => openComplianceHome(context), 0),

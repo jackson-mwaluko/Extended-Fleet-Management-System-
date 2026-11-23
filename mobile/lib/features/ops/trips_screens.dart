@@ -23,6 +23,8 @@ import 'ops_data.dart';
 import 'trip_plan_screen.dart';
 import '../cargo/cargo_allocate_screen.dart';
 import 'tc_tools.dart';
+import 'trip_dates.dart';
+import 'shipment_panel.dart';
 
 enum _TripFilter { active, planning, delayed, done, all }
 
@@ -462,6 +464,16 @@ class TripDetailScreen extends ConsumerWidget {
                     ],
                   ),
                 ).animateIn(i++),
+              ],
+              // A cargo shipment: its number, order number, route and activity.
+              if (trip.str('tripKind') == 'CARGO_MOVEMENT') ...[
+                SectionHeader(tr('Shipment')),
+                ShipmentPanel(trip: trip, onChanged: changed),
+              ],
+              // Loading, departure, border in / out at each post, arrival…
+              if (!planningTripStatuses.contains(status) && status != 'CANCELLED') ...[
+                const SizedBox(height: 12),
+                TripDatesCard(tripId: id, onRecorded: changed),
               ],
               const SizedBox(height: 12),
               Wrap(

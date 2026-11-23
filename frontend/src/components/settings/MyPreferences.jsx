@@ -27,17 +27,17 @@ import { useToast } from '../../context/ToastContext.jsx';
 import { fleetDriverText } from '../../i18n/fleetDriverCopy.js';
 
 /*
- * Text size as a number from 1 to 10: 5 is normal (100%), each step is 10%.
- * 1 = 60%, 10 = 150%. Exported for the tests.
+ * Text size as a number from 1 to 10, each step is 10%: 1 = 60%, 10 = 150%.
+ * 3 (80%) is the default. Exported for the tests.
  */
-export const DEFAULT_LEVEL = 5;
+export const DEFAULT_LEVEL = 3;
 export const scaleForLevel = (level) => Math.round((0.6 + (Math.min(10, Math.max(1, level)) - 1) * 0.1) * 100) / 100;
 /** One-tap shortcuts onto the 1–10 scale. */
 export const QUICK_SIZES = [
-  { level: 3, label: 'Smaller' },
-  { level: 5, label: 'Normal' },
-  { level: 7, label: 'Larger' },
-  { level: 9, label: 'Largest' },
+  { level: 2, label: 'Smaller' },
+  { level: 3, label: 'Normal' },
+  { level: 5, label: 'Larger' },
+  { level: 7, label: 'Largest' },
 ];
 export const levelForScale = (scale = 1) => Math.min(10, Math.max(1, Math.round((Number(scale) - 0.6) / 0.1) + 1));
 
@@ -91,7 +91,7 @@ export default function MyPreferences() {
   const T = (text) => fleetDriverText(lang, text);
   const [profile, setProfile] = useState(null);
   const [busy, setBusy] = useState(false);
-  const level = levelForScale(prefs?.fontScale || 1);
+  const level = levelForScale(prefs?.fontScale || scaleForLevel(DEFAULT_LEVEL));
   const setLevel = (n) => setPrefs({ fontScale: scaleForLevel(n) });
 
   useEffect(() => {
@@ -125,7 +125,7 @@ export default function MyPreferences() {
       </Card>
 
       {/* ── Text size: a number from 1 to 10 ── */}
-      <Card icon={TextFieldsIcon} color="#db2777" title={T('Text size')} sub={T('Tap a size, or pick any number from 1 (smallest) to 10 (largest). 5 is normal.')}>
+      <Card icon={TextFieldsIcon} color="#db2777" title={T('Text size')} sub={T('Tap a size, or pick any number from 1 (smallest) to 10 (largest). 3 is normal.')}>
         {/* Quick sizes: one tap each */}
         <Box sx={{ display: 'grid', gap: 1, gridTemplateColumns: 'repeat(4, minmax(0,1fr))', mb: 1.75 }}>
           {QUICK_SIZES.map((q) => (
@@ -156,7 +156,7 @@ export default function MyPreferences() {
           <Typography sx={{ fontWeight: 850 }}>{T('Truck T123ABC is on its way')}</Typography>
           <Typography sx={{ color: 'text.secondary' }}>{T('This is how text will look across the app.')}</Typography>
         </Box>
-        {level !== DEFAULT_LEVEL && <Button size="small" onClick={() => setLevel(DEFAULT_LEVEL)} sx={{ mt: 1, textTransform: 'none', fontWeight: 800 }}>{T('Back to normal (5)')}</Button>}
+        {level !== DEFAULT_LEVEL && <Button size="small" onClick={() => setLevel(DEFAULT_LEVEL)} sx={{ mt: 1, textTransform: 'none', fontWeight: 800 }}>{T('Back to normal (3)')}</Button>}
       </Card>
 
       {/* ── Language ── */}

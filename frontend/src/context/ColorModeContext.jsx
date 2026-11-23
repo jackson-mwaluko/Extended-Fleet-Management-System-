@@ -35,15 +35,18 @@ const read = (k, fallback = '') => {
   try { return localStorage.getItem(k) ?? fallback; } catch { return fallback; }
 };
 
+/** Default text size: level 3 on the 1–10 scale in Settings (80%). */
+export const DEFAULT_FONT_SCALE = 0.8;
+
 const clampFontScale = (value) => {
   const n = Number(value);
-  return Number.isFinite(n) ? Math.min(1.5, Math.max(0.4, n)) : 1;
+  return Number.isFinite(n) ? Math.min(1.5, Math.max(0.4, n)) : DEFAULT_FONT_SCALE;
 };
 
 export function ColorModeProvider({ children }) {
   const [mode, setMode] = useState(() => read(KEYS.mode, 'light'));
   const [prefs, setPrefsState] = useState(() => ({
-    fontScale: clampFontScale(read(KEYS.fontScale, '1')),
+    fontScale: clampFontScale(read(KEYS.fontScale, String(DEFAULT_FONT_SCALE))),
   }));
   const [companyBrand, setCompanyBrandState] = useState(() => {
     try { return JSON.parse(read(KEYS.companyBrand, 'null')) || null; } catch { return null; }

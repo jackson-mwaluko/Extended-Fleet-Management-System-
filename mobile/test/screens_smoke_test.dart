@@ -38,6 +38,12 @@ import 'package:fleetops_mobile/features/sheq/toolbox_screens.dart';
 import 'package:fleetops_mobile/features/workshop/workshop_data.dart';
 import 'package:fleetops_mobile/features/workshop/workshop_tabs.dart';
 import 'package:fleetops_mobile/widgets/ui.dart';
+import 'package:fleetops_mobile/features/ops/bookings.dart';
+import 'package:fleetops_mobile/features/ops/shipment_panel.dart';
+import 'package:fleetops_mobile/features/ops/trip_dates.dart';
+import 'package:fleetops_mobile/features/ops/trip_timeline_screen.dart' show tripTimelineProvider;
+import 'package:fleetops_mobile/features/sheq/driver_tests.dart';
+import 'package:iconsax_flutter/iconsax_flutter.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -548,5 +554,83 @@ void main() {
     }
     expect(find.byType(ComplianceModuleScreen), findsOneWidget);
     await tester.pump(const Duration(seconds: 2));
+  });
+
+  // ── Bookings, shipments, border dates and driver tests ──────────────────
+  final driverTest = {
+    'id': 'dt1', 'number': 'DT-0001', 'driverId': 'd1', 'testDate': _ago(30), 'overallScore': 88, 'result': 'PASS', 'grade': 'B',
+    'nextTestDue': _now.add(const Duration(days: 20)).toIso8601String(), 'location': 'Kurasini yard', 'vehicleReg': 'T123ABC', 'examinerName': 'Neema SHEQ',
+    'recommendations': ['Reversing coaching: Use of mirrors on both sides'], 'remarks': 'Calm and careful',
+    'driverSnapshot': {'name': 'Husein Kinero', 'driverCode': 'DRV-1', 'licenceNumber': '4007719037', 'truck': 'T123ABC', 'tcName': 'Asha Mwita'},
+    'modules': [
+      {'code': 'DRIVING', 'label': 'Driving', 'score': 88, 'passed': true, 'detail': {'minor': 6, 'serious': 0, 'dangerous': 0, 'maxMinor': 15, 'faulted': ['Use of mirrors', 'Signalling']}},
+      {'code': 'REVERSING', 'label': 'Reversing', 'score': 70, 'passed': false, 'detail': {'minor': 0, 'serious': 2, 'dangerous': 0, 'maxMinor': 5, 'faulted': ['Use of mirrors on both sides']}},
+      {'code': 'PARKING', 'label': 'Parking', 'score': 100, 'passed': true, 'detail': {'minor': 0, 'serious': 0, 'dangerous': 0, 'maxMinor': 5, 'faulted': []}},
+      {'code': 'MANOEUVRING', 'label': 'Manoeuvring', 'score': 96, 'passed': true, 'detail': {'minor': 2, 'serious': 0, 'dangerous': 0, 'maxMinor': 5, 'faulted': ['Allowing for trailer cut-in (off-tracking)']}},
+    ],
+  };
+
+  testWidgets('driver tests: swipe skill cards, results and one result', (tester) async {
+    await _pump(tester, const DriverTestsScreen(), [
+      driverTestsProvider.overrideWith((ref) async => {'rows': [driverTest, {...driverTest, 'id': 'dt2', 'result': 'FAIL', 'grade': 'F', 'overallScore': 52}], 'figures': {'tests': 2, 'passRate': 50, 'average': 70, 'dueRetest': 1}}),
+    ]);
+    expect(find.text('Husein Kinero'), findsWidgets);
+    await _pump(tester, DriverTestResultScreen(test: driverTest), []);
+    await _expectText(tester, 'Recommendations');
+  });
+
+  testWidgets('driver test wizard: the fault sheet and the review', (tester) async {
+    await _pump(tester, const DriverTestWizard(driverId: 'd1'), [
+      driverTestTemplateProvider.overrideWith((ref) async => [
+        {'code': 'DRIVING', 'label': 'Driving', 'short': 'On-road driving', 'weight': 40, 'maxMinor': 15, 'items': [{'code': 'D1', 'label': 'Moving off safely'}, {'code': 'D2', 'label': 'Use of mirrors'}]},
+        {'code': 'PARKING', 'label': 'Parking', 'short': 'Parking the truck', 'weight': 20, 'maxMinor': 5, 'items': [{'code': 'K1', 'label': 'Choosing a safe, legal place'}]},
+      ]),
+      testableDriversProvider.overrideWith((ref) async => [{'id': 'd1', 'name': 'Husein Kinero', 'licenceNumber': '4007719037', 'truck': 'T123ABC'}]),
+    ]);
+    await tester.tap(find.text('Next'));
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(find.text('Moving off safely'), findsOneWidget);
+    await tester.tap(find.byIcon(Iconsax.add).first);
+    await tester.pump();
+    expect(find.text('1/15 driving · 0 serious · 0 dangerous'), findsOneWidget);
+    await tester.tap(find.text('Next'));
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.tap(find.text('Next'));
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(find.text('Score and save'), findsOneWidget);
+    _check(tester);
+  });
+
+  testWidgets('bookings dashboard renders booking cards', (tester) async {
+    final booking = {
+      'id': 'b1', 'number': 'BK-0001', 'status': 'ALLOCATED', 'horseReg': 'T168EQH', 'trailerReg': 'T610EQH', 'clientName': 'TEST', 'driverName': 'Selemani Nondo',
+      'tcName': 'Asha Mwita', 'eta': _now.add(const Duration(days: 3)).toIso8601String(), 'tripId': 't1', 'tripNumber': 'SHP-202611-0003',
+      'compliance': {'ready': false, 'blockers': [{'message': 'Insurance expired'}]},
+    };
+    await _pump(tester, const BookingsScreen(), [
+      bookingsProvider.overrideWith((ref, status) async => {'rows': [booking, {...booking, 'id': 'b2', 'status': 'BOOKED', 'tripId': null, 'tripNumber': null, 'waitingFor': 'TRP-9'}], 'summary': {'active': 2, 'allocated': 1, 'freeNow': 0, 'freeThisWeek': 2, 'notReady': 1, 'clients': 1}}),
+    ]);
+    expect(find.text('Compliance not ready'), findsWidgets);
+  });
+
+  testWidgets('shipment panel and border dates on a booked truck', (tester) async {
+    final trip = {'id': 't1', 'tripKind': 'CARGO_MOVEMENT', 'status': 'ALLOCATED', 'shipmentNumber': 'SHP-202611-0003', 'referenceNumber': null, 'loadingLocationId': null};
+    await _pump(tester, Scaffold(body: ListView(children: [
+      ShipmentPanel(trip: trip, onChanged: () async {}),
+      const TripDatesCard(tripId: 't1'),
+    ])), [
+      tripTimelineProvider.overrideWith((ref, id) async => {
+        'canRecord': true,
+        'route': {'borders': [{'borderIn': 'Tunduma', 'borderOut': 'Nakonde'}]},
+        'milestones': [
+          {'key': 'LOADING_END', 'label': 'Loaded', 'at': _ago(40)},
+          {'key': 'BORDER_IN', 'label': 'Border in · Tunduma', 'border': 1, 'at': null},
+          {'key': 'BORDER_OUT', 'label': 'Border out · Nakonde', 'border': 1, 'at': null},
+        ],
+      }),
+    ]);
+    expect(find.text('Temporary'), findsOneWidget);
+    expect(find.textContaining('Booked truck'), findsOneWidget);
+    await _expectText(tester, 'Border in · Tunduma');
   });
 }

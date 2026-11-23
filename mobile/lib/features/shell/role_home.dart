@@ -30,9 +30,10 @@ import '../compliance/compliance_data.dart';
 import '../compliance/compliance_home_tab.dart';
 import '../compliance/compliance_registers.dart';
 import '../ops/trips_screens.dart';
+import '../ops/bookings.dart';
 
 /// Which experience a signed-in staff member gets.
-enum Persona { compliance, coordinator, opsManager, executive, finance, sheq, roadPatrol, workshop, general }
+enum Persona { compliance, coordinator, opsManager, executive, finance, sheq, booking, roadPatrol, workshop, general }
 
 Persona personaFor(Session s) {
   switch (s.role) {
@@ -52,6 +53,8 @@ Persona personaFor(Session s) {
     case 'SHEQ_MANAGER':
       return Persona.sheq;
   }
+  // Booking Officer: a duty bundle on any staff role — bookings are their work.
+  if (s.can('fleet.booking.manage') && s.role != 'SUPER_ADMIN') return Persona.booking;
   // Compliance Manager, and anyone holding the Compliance Officer bundle.
   if (s.role == 'COMPLIANCE_MANAGER' || s.role == 'COMPLIANCE_OFFICER' || s.can('fleet.compliance.manage')) return Persona.compliance;
   // Road Patrol is a fleet access bundle granted to field officers.
@@ -123,6 +126,13 @@ class RoleHome extends ConsumerWidget {
           RoleTab(label: tr('Actions'), icon: Iconsax.clipboard_tick, builder: (_) => const SheqActionsTab()),
           me,
         ],
+      Persona.booking => [
+          RoleTab(label: tr('Bookings'), icon: Iconsax.calendar_tick, builder: (_) => const BookingsScreen(asTab: true)),
+          fleet,
+          RoleTab(label: tr('Chats'), icon: Iconsax.messages_2, builder: (_) => const ChatsTab(), badge: chatUnreadProvider),
+          issues,
+          me,
+        ],
       Persona.roadPatrol => [
           RoleTab(label: tr('Patrol'), icon: Iconsax.radar_2, builder: (_) => const PatrolHomeTab()),
           RoleTab(label: tr('Trucks'), icon: Iconsax.truck, builder: (_) => const PatrolTrucksTab()),
@@ -161,6 +171,7 @@ class RoleHome extends ConsumerWidget {
         ref.invalidate(sheqDeskProvider);
         ref.invalidate(workshopQueueProvider);
         ref.invalidate(myIssuesProvider);
+        ref.invalidate(bookingsProvider);
       },
     );
   }
