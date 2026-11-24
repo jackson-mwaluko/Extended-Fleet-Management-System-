@@ -13,13 +13,15 @@ import { normalizeFleetIdentifier, syncFleetAssetIdentity } from '../../services
 import { assertCoordinatorCapacity } from '../../services/fleet/capacity.service.js';
 import { resolveOrCreateCoordinatorFromImport } from '../../services/fleet/driverIdentity.service.js';
 import { pushExternalDriverToHr, nextDriverCode } from './registryController.js';
-import { resolveCoordinatorEmploymentId } from '../../services/fleet/coordinatorImportIdentity.js';
+import { resolveCoordinatorById, resolveCoordinatorEmploymentId, resolveCoordinatorFromSheet } from '../../services/fleet/coordinatorImportIdentity.js';
+import { formatPhone } from '../../utils/phone.js';
+import { formatPersonName } from '../../utils/personName.js';
 import { resolveImportClient } from '../../services/fleet/cargoImport.service.js';
 import { loadFleetRegistrationIndex } from '../../services/fleet/opsImport.service.js';
 import { deliverImportResult, wantsImportProgressStream, startImportProgressStream } from '../../services/importProgress.service.js';
 import { acquireImportLock } from '../../services/fleet/importLock.service.js';
 import { describeDriverImportError, describeNameNearMiss, findIndistinguishableDriver, isPlaceholderDriverName } from '../../services/fleet/driverDuplicate.service.js';
-import { buildPlateIndex, buildSimilarityIndex, describeNewPlate, isPlaceholderPlate, normalizePlate } from '../../services/fleet/plateSanity.service.js';
+import { buildPlateIndex, buildSimilarityIndex, describeNewPlate, isPlaceholderPlate, nearbyPlates, normalizePlate } from '../../services/fleet/plateSanity.service.js';
 
 /* ─────────────────────────────────────────────────────────────────────────────
  * Fleet bulk import / export.
@@ -115,13 +117,22 @@ const DRIVER_SPEC = [
   { key: 'documents', header: 'Documents', example: 'DRIVING_LICENCE:DL-4455667:2027-06-30 | MEDICAL_CERTIFICATE::2026-12-31', note: 'Optional. One or more docs separated by " | ", each as TYPE:number:expiry.' },
 ];
 
-// Bulk assign trucks to Transport Coordinators. Trucks must already exist —
-// Match trucks by registration and existing TCs by required Employment ID; phone is an optional cross-check.
+// A TC's truck sheet: TRUCK | TRAILER | DRIVERS NAME | PHONE | COMMENT.
+// The TC is picked on the import screen; every truck in the sheet goes to that
+// TC, its trailer is hooked and its driver matched (like a Complete Set). A
+// TC Employment ID column is optional, to send one row to a different TC.
 const TC_ASSIGN_SPEC = [
-  { key: 'truckRegistration', header: 'Truck ID (Registration)', required: true, example: 'T123ABC', aliases: ['Truck Registration', 'Registration', 'Truck'], note: 'Must match an existing truck registration number.' },
-  { key: 'coordinatorEmployeeNo', header: 'TC Employment ID', required: true, aliases: ['TC Employee No', 'Employment ID', 'Employee ID', 'Employee No', 'TC Employee ID'], example: 'EMP-0231', note: 'Required. Copy Employment ID from My Profile. Name is optional and never used for matching.' },
-  { key: 'coordinatorPhone', header: 'TC Phone', aliases: ['Phone', 'Phone Number', 'TC Phone Number'], example: '', note: 'Optional. When provided, must match the same coordinator as Employment ID. Format phone cells as text.' },
-  { key: 'coordinatorName', header: 'TC Name', example: 'Grace Kimaro', note: 'Optional reference only. Matching uses the required Employment ID.' },
+  { ...SET_SPEC[0], note: 'Truck registration. Matched to the fleet; a new one is flagged in the preview before it is added.' },
+  { ...SET_SPEC[1], note: 'Trailer to hook to this truck. Leave blank to keep the current trailer.' },
+  { ...SET_SPEC[2], aliases: [...SET_SPEC[2].aliases, 'Drivers Name', 'Drivers Names', 'Driver Names'], note: 'Driver of this truck. Matched by name or phone; leave blank to keep the current driver.' },
+  { key: 'driverPhone', header: 'Phone', aliases: ['Phone Number', 'Driver Phone', 'Driver Phone Number', 'Mobile', 'Mobile Number'], example: '0712345678', note: 'Driver phone number. Replaces the one on file. Format the cells as text.' },
+  { ...SET_SPEC[4], aliases: [...SET_SPEC[4].aliases, 'Licence', 'License', 'Licence No', 'Licence No.', 'License No', 'DL Number', 'DL No'], note: 'Driver licence number. Replaces the one on file.' },
+  { ...SET_SPEC[5], aliases: [...SET_SPEC[5].aliases, 'Passport'], note: 'Driver passport number. Replaces the one on file.' },
+  { key: 'comment', header: 'Comment', aliases: ['Comments', 'Remark', 'Remarks', 'Note', 'Notes'], example: 'Gearbox serviced', note: 'Optional. Saved as a note on the truck.' },
+  { key: 'coordinatorName', header: 'TC Name', aliases: ['TC', 'Transport Coordinator', 'TC Names', 'Coordinator', 'Coordinator Name'], example: 'Grace Kimaro', note: 'The TC for this truck, matched to an existing coordinator. Leave the TC columns blank to use the TC picked on the import screen.' },
+  { key: 'coordinatorPhone', header: 'TC Phone', aliases: ['TC Phone Number', 'TC Mobile', 'Coordinator Phone'], example: '0755111222', note: 'Optional. The TC\'s registered phone; checked against TC Name. Format the cells as text.' },
+  { key: 'coordinatorEmail', header: 'TC Email', aliases: ['TC E-mail', 'Coordinator Email'], example: 'grace.kimaro@company.com', note: 'Optional. The TC\'s login or work email; checked against TC Name.' },
+  { key: 'coordinatorEmployeeNo', header: 'TC Employment ID', aliases: ['TC Employee No', 'Employment ID', 'Employee ID', 'TC Employee ID'], example: '', note: 'Optional. Use when two TCs share a name and phone.' },
 ];
 
 // OPS uses the Complete Sets fields and adds a required TC name per truck.
@@ -235,11 +246,16 @@ async function withImportLock(req, kind, run) {
 
 // Accept rows from either an uploaded spreadsheet (multipart file) or a JSON rows[] body.
 async function resolveRows(req, spec) {
-  if (req.file?.buffer) {
-    return parseSheetRows(req.file.buffer, spec, { filename: req.file.originalname });
+  const parsed = req.file?.buffer
+    ? await parseSheetRows(req.file.buffer, spec, { filename: req.file.originalname })
+    : { rows: Array.isArray(req.body.rows) ? req.body.rows.map((r, i) => ({ __row: i + 2, ...r })) : [], errors: [] };
+  // Phones as +255 XXX XXX XXX from the first moment, so matching and previews agree with what is saved.
+  for (const row of parsed.rows) {
+    for (const key of Object.keys(row)) if (/Phone$/.test(key) && row[key] != null && row[key] !== '') row[key] = formatPhone(row[key]);
+    // Driver names tidied to Title Case the same way they are saved.
+    if (typeof row.driverName === 'string' && row.driverName.trim()) row.driverName = formatPersonName(row.driverName);
   }
-  const rows = Array.isArray(req.body.rows) ? req.body.rows.map((r, i) => ({ __row: i + 2, ...r })) : [];
-  return { rows, errors: [] };
+  return parsed;
 }
 
 function tickProgress(onProgress, processed, total) {
@@ -691,10 +707,38 @@ export const importSets = asyncHandler(async (req, res) => withImportLock(req, '
 // array instead of final counts.
 export const previewImportSets = asyncHandler(async (req, res) => runSetsImport(req, res, true));
 
-async function runSetsImport(req, res, dryRun, opsMode = false) {
+const rowNamesTc = (r) => ['coordinatorEmployeeNo', 'coordinatorName', 'coordinatorPhone', 'coordinatorEmail'].some((k) => String(r[k] ?? '').trim());
+
+async function runSetsImport(req, res, dryRun, opsMode = false, tcMode = false) {
+  if (tcMode && req.user.role === 'TRANSPORT_COORDINATOR') throw ApiError.forbidden('Transport Coordinators cannot bulk reassign trucks between coordinators. Transport/Operations management controls this assignment.');
   const companyId = await requireCompany(req);
-  const { rows, errors } = await resolveRows(req, opsMode ? OPS_SPEC : SET_SPEC);
+  const { rows, errors } = await resolveRows(req, tcMode ? TC_ASSIGN_SPEC : opsMode ? OPS_SPEC : SET_SPEC);
   if (!rows.length && !errors.length) throw ApiError.badRequest('The sheet has no data rows to import');
+  /*
+   * Corrections confirmed one by one at preview ("use T611EQH", "use the
+   * driver IDDI RASHID MAHONDE") arrive as { [row]: { field: value } } and
+   * replace the sheet's cell before any matching runs.
+   */
+  let corrections = {};
+  try {
+    const raw = req.body?.corrections;
+    corrections = raw ? (typeof raw === 'string' ? JSON.parse(raw) : raw) : {};
+  } catch { corrections = {}; }
+  for (const r of rows) {
+    for (const key of ['driverPhone', 'coordinatorPhone']) if (r[key] != null && r[key] !== '') r[key] = formatPhone(r[key]);
+    const fix = corrections?.[r.__row];
+    if (!fix || typeof fix !== 'object') continue;
+    for (const field of ['truckRegistration', 'trailerRegistration', 'driverName']) {
+      if (typeof fix[field] === 'string' && fix[field].trim()) r[field] = fix[field].trim();
+    }
+  }
+  // TC sheet: the coordinator picked on the screen, unless a row names another by Employment ID.
+  let pickedCoordinator = null;
+  if (tcMode) {
+    const pickedId = String(req.body?.coordinatorId || '').trim();
+    if (pickedId) pickedCoordinator = await resolveCoordinatorById(companyId, pickedId);
+    else if (!rows.some((r) => rowNamesTc(r))) throw ApiError.badRequest('Pick the Transport Coordinator these trucks belong to, or fill the TC Name / TC Phone columns');
+  }
 
   let excludeRows = new Set();
   if (!dryRun) {
@@ -777,6 +821,9 @@ async function runSetsImport(req, res, dryRun, opsMode = false) {
     drivers.flatMap((d) => [d.externalName, d.licenceName, d.operationalName])
       .filter((name) => name && !isPlaceholderDriverName(name)),
   );
+  // Index key -> the name as written, so the warning can say WHO is close.
+  const driverDisplayNames = new Map(drivers.flatMap((d) => [d.externalName, d.licenceName, d.operationalName])
+    .filter(Boolean).map((name) => [normalizePlate(name), String(name).trim()]));
   const newAssetsByRow = new Map();
   const notePlate = (rowNo, message) => {
     newAssetsByRow.set(rowNo, [...(newAssetsByRow.get(rowNo) || []), message]);
@@ -800,7 +847,7 @@ async function runSetsImport(req, res, dryRun, opsMode = false) {
   const importNamesByPhone = new Map();
   const importNamesByLicence = new Map();
   for (const row of rows) {
-    const phone = String(row.driverPhone || '').trim();
+    const phone = formatPhone(row.driverPhone) || '';
     const name = matchKey(row.driverName);
     const licence = matchKey(row.licenceNumber);
     if (!name) continue;
@@ -815,7 +862,7 @@ async function runSetsImport(req, res, dryRun, opsMode = false) {
       importNamesByLicence.set(licence, names);
     }
   }
-  const hasAmbiguousImportPhone = (phone) => (importNamesByPhone.get(String(phone || '').trim())?.size || 0) > 1;
+  const hasAmbiguousImportPhone = (phone) => (importNamesByPhone.get(formatPhone(phone) || '')?.size || 0) > 1;
   const hasAmbiguousImportLicence = (licence) => (importNamesByLicence.get(matchKey(licence))?.size || 0) > 1;
   const addIndex = (index, key, value) => {
     if (!key) return;
@@ -836,7 +883,7 @@ async function runSetsImport(req, res, dryRun, opsMode = false) {
   const employeeByPhone = new Map();
   const employeeByName = new Map();
   for (const employee of employees) {
-    const phone = String(employee.personalPhone || '').trim();
+    const phone = formatPhone(employee.personalPhone) || '';
     if (phone) addIndex(employeeByPhone, phone, employee);
     for (const name of employeeNameKeys(employee)) addIndex(employeeByName, name, employee);
   }
@@ -852,7 +899,7 @@ async function runSetsImport(req, res, dryRun, opsMode = false) {
     if (driver.employeeId) driverByEmployee.set(driver.employeeId, driver);
     const licence = matchKey(driver.licenceNumber);
     const passport = normalizeDriverIdentifier(driver.passportNumber);
-    const phone = String(driver.externalPhone || '').trim();
+    const phone = formatPhone(driver.externalPhone) || '';
     if (licence) addIndex(driverByLicence, licence, driver);
     if (passport) addIndex(driverByPassport, passport, driver);
     if (phone) addIndex(driverByPhone, phone, driver);
@@ -941,7 +988,7 @@ async function runSetsImport(req, res, dryRun, opsMode = false) {
   };
   const findEmployee = (name, phone) => {
     const byName = chooseByName(employeeByName.get(matchKey(name)), name, employeeNameKeys);
-    const byPhone = employeeByPhone.get(String(phone || '').trim()) || [];
+    const byPhone = employeeByPhone.get(formatPhone(phone) || '') || [];
     if (byName && (hasAmbiguousImportPhone(phone) || !byPhone.length || byPhone.some((candidate) => candidate.id === byName.id))) return byName;
     if (byPhone.length === 1 && !hasAmbiguousImportPhone(phone)) return byPhone[0];
     return byName;
@@ -962,7 +1009,7 @@ async function runSetsImport(req, res, dryRun, opsMode = false) {
     const loose = looseKey(name);
     const byLoose = (driverByLooseName.get(loose) || []).filter((candidate) => driverNameKeys(candidate).some((n) => looseKey(n) === loose));
     if (byLoose.length === 1) return byLoose[0];
-    const byPhone = driverByPhone.get(String(phone || '').trim()) || [];
+    const byPhone = driverByPhone.get(formatPhone(phone) || '') || [];
     const phoneMatch = chooseByName(byPhone, name, driverNameKeys);
     if (phoneMatch) return phoneMatch;
     if (byPhone.length === 1 && !driverNameKeys(byPhone[0]).length) return byPhone[0];
@@ -981,10 +1028,24 @@ async function runSetsImport(req, res, dryRun, opsMode = false) {
     if (!currentDriverByDriver.has(link.driverId)) currentDriverByDriver.set(link.driverId, link);
   }
   const coordinatorCache = new Map();
+  // TC sheet: Employment ID, else the row's TC phone / email / name, else the TC picked on the screen.
+  const resolveRowTc = async (r) => {
+    const employeeNo = String(r.coordinatorEmployeeNo ?? '').trim();
+    const tcDetails = { name: r.coordinatorName, phone: r.coordinatorPhone, email: r.coordinatorEmail };
+    const tcKey = rowNamesTc(r) ? `tc:${JSON.stringify([employeeNo, matchKey(tcDetails.name), String(tcDetails.phone ?? '').trim(), matchKey(tcDetails.email)])}` : 'tc-picked';
+    let resolved = coordinatorCache.get(tcKey);
+    if (!resolved) {
+      resolved = employeeNo ? await resolveCoordinatorEmploymentId(companyId, employeeNo, tcDetails.phone)
+        : rowNamesTc(r) ? await resolveCoordinatorFromSheet(companyId, tcDetails)
+          : pickedCoordinator;
+      coordinatorCache.set(tcKey, resolved);
+    }
+    return resolved;
+  };
   const importDriverIds = new Set();
   for (const row of rows) {
     const name = String(row.driverName || '').trim();
-    const phone = String(row.driverPhone || '').trim();
+    const phone = formatPhone(row.driverPhone) || '';
     const licence = String(row.licenceNumber || '').trim();
     const employee = findEmployee(name, phone);
     const existingDriver = findDriver(name, phone, licence, employee);
@@ -1047,11 +1108,99 @@ async function runSetsImport(req, res, dryRun, opsMode = false) {
     warningsByRow.set(r.__row, rowWarnings);
   };
 
+  /*
+   * "792ERU" in a sheet is trailer T792ERU with the leading T dropped — a
+   * common way plates get typed. When the plate as typed is not on the fleet
+   * but the same plate with "T" in front is (and is the same kind of asset),
+   * use the existing one and say so, instead of creating a phantom.
+   */
+  const withCountryPrefix = (r, plate, assetType, kind) => {
+    if (!plate || /^T/i.test(plate) || fleetIndex.findAssetByRegistration(plate)) return plate;
+    const hit = fleetIndex.findAssetByRegistration(`T${plate}`);
+    if (hit?.assetType !== assetType) return plate;
+    warn(r, `${kind} ${plate} read as T${plate} (already on the fleet).`);
+    return `T${plate}`;
+  };
+
   // Preview never persists a create — these hold "would create" rows in
   // memory so a later row in the SAME file that references one resolves to
   // it instead of preview showing a duplicate second create.
   const simulatedTrucks = new Map();
   const simulatedTrailers = new Map();
+
+  // Near-misses put to the operator one by one at preview: "use T611EQH?".
+  const suggestionsByRow = new Map();
+  const suggest = (rowNo, suggestion) => {
+    if (!suggestion.options?.length) return;
+    suggestionsByRow.set(rowNo, [...(suggestionsByRow.get(rowNo) || []), suggestion]);
+  };
+  // Where each candidate is today, so the operator can tell which one is meant.
+  const personName = (e) => [e?.firstName, e?.middleName, e?.lastName].filter(Boolean).join(' ');
+  const trailerWhere = (plate) => {
+    const hit = fleetIndex.findAssetByRegistration(plate);
+    if (hit?.assetType !== 'TRAILER') return '';
+    const link = currentTrailerByTrailer.get(hit.record.id);
+    const onTruck = link ? fleetIndex.vehicleById.get(link.vehicleId) : null;
+    return onTruck ? `Now hooked to ${onTruck.registrationNumber}` : 'Not hooked to any truck';
+  };
+  const truckWhere = (plate) => {
+    const hit = fleetIndex.findAssetByRegistration(plate);
+    if (hit?.assetType !== 'VEHICLE') return '';
+    const vehicle = hit.record;
+    const link = currentTrailerByVehicle.get(vehicle.id);
+    const trailer = link ? fleetIndex.trailerById.get(link.trailerId) : null;
+    const tc = vehicle.assignedCoordinatorId ? personName(employeeById.get(vehicle.assignedCoordinatorId)) : '';
+    return [tc ? `TC ${tc}` : 'No TC', trailer ? `trailer ${trailer.registrationNumber}` : 'no trailer'].join(' · ');
+  };
+  const driverWhere = (name) => {
+    const found = driverByName.get(matchKey(name)) || [];
+    if (!found.length) return '';
+    const d = found[0];
+    const truckOf = d.assignedVehicleId ? fleetIndex.vehicleById.get(d.assignedVehicleId) : null;
+    return [truckOf ? `Drives ${truckOf.registrationNumber}` : 'Not on a truck', d.licenceNumber ? `licence ${d.licenceNumber}` : '', d.externalPhone || ''].filter(Boolean).join(' · ');
+  };
+  const notesFor = (options, where) => Object.fromEntries(options.map((option) => [option, where(option)]));
+
+  /*
+   * TC sheet = the TC's whole list. A truck the sheet's TCs hold today that is
+   * NOT on the sheet comes off them, so a 54-row sheet leaves the TC with 54
+   * trucks. Shown at preview; done before the rows (so the TC's limit counts
+   * the new list, not old + new) only when the operator keeps it ticked.
+   */
+  const release = { count: 0, trucks: [] };
+  if (tcMode) {
+    const sheetTruckIds = new Set();
+    const sheetTcs = new Map();
+    for (const r of rows) {
+      const plate = normalizeFleetIdentifier(r.truckRegistration);
+      if (!plate) continue;
+      const hit = fleetIndex.findAssetByRegistration(plate) || (/^T/i.test(plate) ? null : fleetIndex.findAssetByRegistration(`T${plate}`));
+      if (hit?.assetType === 'VEHICLE') sheetTruckIds.add(hit.record.id);
+      try {
+        const tc = await resolveRowTc(r);
+        if (tc?.employeeId) sheetTcs.set(tc.employeeId, tc.name);
+      } catch { /* that row reports its own TC problem */ }
+    }
+    for (const vehicle of fleetIndex.vehicleById.values()) {
+      if (!vehicle.assignedCoordinatorId || !sheetTcs.has(vehicle.assignedCoordinatorId) || sheetTruckIds.has(vehicle.id)) continue;
+      release.trucks.push({ id: vehicle.id, registration: vehicle.registrationNumber, tc: sheetTcs.get(vehicle.assignedCoordinatorId) });
+    }
+    release.trucks.sort((a, b) => String(a.registration).localeCompare(String(b.registration)));
+    release.count = release.trucks.length;
+    const doRelease = String(req.body?.releaseMissing ?? '') === '1' || req.body?.releaseMissing === true;
+    if (!dryRun && doRelease && release.count) {
+      const ids = release.trucks.map((t) => t.id);
+      await prisma.$transaction(async (tx) => {
+        await tx.vehicle.updateMany({ where: { companyId, id: { in: ids } }, data: { assignedCoordinatorId: null, updatedById: req.user.id } });
+        await tx.driverProfile.updateMany({ where: { companyId, assignedVehicleId: { in: ids } }, data: { assignedCoordinatorId: null, updatedById: req.user.id } });
+      });
+      for (const id of ids) {
+        const vehicle = fleetIndex.vehicleById.get(id);
+        if (vehicle) fleetIndex.setVehicle({ ...vehicle, assignedCoordinatorId: null });
+      }
+      results.trucksReleased = ids.length;
+    }
+  }
 
   try {
   for (const r of rows) {
@@ -1084,6 +1233,12 @@ async function runSetsImport(req, res, dryRun, opsMode = false) {
       sendProgress(results.rowsProcessed);
       continue;
     }
+    if (tcMode && !pickedCoordinator && !rowNamesTc(r)) {
+      results.skipped++; results.errors.push(`Row ${rowNo}: no TC — pick one on the import screen or fill TC Name / TC Phone`);
+      if (dryRun) preview.push({ row: rowNo, truck: r.truckRegistration, trailer: r.trailerRegistration || null, driver: r.driverName || null, driverPhone: r.driverPhone || null, comment: r.comment || null, coordinatorName: '', status: 'invalid', message: 'No TC for this truck', include: false });
+      sendProgress(results.rowsProcessed);
+      continue;
+    }
     if (!dryRun && excludeRows.has(rowNo)) {
       results.skipped++;
       sendProgress(results.rowsProcessed);
@@ -1099,8 +1254,8 @@ async function runSetsImport(req, res, dryRun, opsMode = false) {
       }
     }
 
-    const truckRegistration = normalizeFleetIdentifier(r.truckRegistration);
-    const trailerRegistration = normalizeFleetIdentifier(r.trailerRegistration);
+    const truckRegistration = withCountryPrefix(r, normalizeFleetIdentifier(r.truckRegistration), 'VEHICLE', 'Truck');
+    const trailerRegistration = withCountryPrefix(r, normalizeFleetIdentifier(r.trailerRegistration), 'TRAILER', 'Trailer');
     let truckChanged = false;
     let relationshipChanged = false;
     let driverChanged = false;
@@ -1109,7 +1264,20 @@ async function runSetsImport(req, res, dryRun, opsMode = false) {
     try {
       // ── 1) Truck: match first, create only when genuinely new. ─────────────
       let truck = simulatedTrucks.get(truckRegistration) || assetFromImportIndex(fleetIndex, truckRegistration, 'VEHICLE');
+      if (!truck && tcMode) {
+        const near = nearbyPlates(truckPlates, truckRegistration);
+        const error = new Error(near.length
+          ? `Truck ${truckRegistration} is not on the fleet — did you mean ${near.join(' or ')}?`
+          : `Truck ${truckRegistration} is not on the fleet. A TC sheet only uses existing trucks — add the truck first.`);
+        error.suggestions = near.length ? [{
+          field: 'truckRegistration', label: 'Truck', typed: truckRegistration, options: near,
+          typedNote: 'Not on your fleet', optionNotes: notesFor(near, truckWhere),
+        }] : [];
+        throw error;
+      }
       if (!truck) {
+        { const near = nearbyPlates(truckPlates, truckRegistration);
+          suggest(rowNo, { field: 'truckRegistration', label: 'Truck', typed: truckRegistration, options: near, typedNote: 'Not on your fleet', optionNotes: notesFor(near, truckWhere) }); }
         const data = {
           companyId, registrationNumber: truckRegistration,
           make: r.truckMake || null, model: r.truckModel || null,
@@ -1174,6 +1342,18 @@ async function runSetsImport(req, res, dryRun, opsMode = false) {
         }
       }
 
+      // TC sheet comment: kept as a note on the truck (added once, never repeated).
+      let commentSaved = false;
+      const comment = tcMode ? String(r.comment ?? '').trim() : '';
+      if (comment && !String(truck.notes || '').includes(comment)) {
+        const notes = truck.notes ? `${truck.notes}\n${comment}` : comment;
+        truck = dryRun ? { ...truck, notes } : await prisma.vehicle.update({ where: { id: truck.id }, data: { notes, updatedById: req.user.id } });
+        simulatedTrucks.set(truckRegistration, truck);
+        if (!dryRun) fleetIndex.setVehicle(truck);
+        results.notesSaved = (results.notesSaved || 0) + 1;
+        commentSaved = true; truckChanged = true;
+      }
+
       // Capture current relationships before changing them so the summary can
       // distinguish a new Complete Set from an updated one.
       const previousTrailerLink = currentTrailerByVehicle.get(truck.id) || null;
@@ -1226,6 +1406,11 @@ async function runSetsImport(req, res, dryRun, opsMode = false) {
           }
           simulatedTrailers.set(trailerRegistration, trailer);
           notePlate(rowNo, describeNewPlate('Trailer', trailerRegistration, trailerPlates, { idle: idleTrailerPlates }));
+          { const near = nearbyPlates(trailerPlates, trailerRegistration);
+            suggest(rowNo, {
+              field: 'trailerRegistration', label: 'Trailer', typed: trailerRegistration, options: near,
+              current: previousTrailerRegistration || null, typedNote: 'Not on your fleet', optionNotes: notesFor(near, trailerWhere),
+            }); }
           results.trailersCreated++;
         } else {
           results.trailersMatched++;
@@ -1322,13 +1507,29 @@ async function runSetsImport(req, res, dryRun, opsMode = false) {
         if (driver) {
           results.driversMatched++;
           const { patch, fields } = fillMissing(driver, incomingDriver, ['licenceNumber', 'licenceClass', 'licenceName', 'licenceExpiry', 'nationality', 'passportNumber', 'passportExpiry', ...(!driver.employeeId ? ['externalPhone'] : [])]);
+          // TC sheet: the sheet is the truth — its phone, licence and passport replace the old ones.
+          if (tcMode) {
+            const digits = (value) => String(value || '').replace(/[^0-9]/g, '').replace(/^0(?=\d{9}$)/, '255');
+            const ident = (value) => String(value || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+            const overrides = [
+              // [field, label, sheet value (null when it clashes with another driver), same()]
+              ['externalPhone', 'Driver phone', !driver.employeeId ? driverPhone : '', digits],
+              ['licenceNumber', 'Licence number', incomingDriver.licenceNumber, ident],
+              ['passportNumber', 'Passport number', incomingDriver.passportNumber, ident],
+            ];
+            for (const [field, label, value, same] of overrides) {
+              if (!value || field in patch || same(driver[field]) === same(value)) continue;
+              if (dryRun) changeConfirmations.push({ type: label, from: driver[field] || '(none)', to: value });
+              patch[field] = value; fields.push(field);
+            }
+          }
           // A driver created by an earlier import with no recognizable Driver
           // Name column falls back to the placeholder "External driver" (or a
           // blank name). fillMissing() would never replace it since the field
           // isn't "empty" — heal it explicitly once a real name is uploaded.
-          if (!driver.employeeId && driverName && (!driver.externalName || driver.externalName === 'External driver')) {
+          if (!driver.employeeId && driverName && (!driver.externalName || /^external driver$/i.test(driver.externalName))) {
             patch.externalName = driverName; fields.push('externalName');
-          } else if (!driver.employeeId && !driverName && (!driver.externalName || driver.externalName === 'External driver')) {
+          } else if (!driver.employeeId && !driverName && (!driver.externalName || /^external driver$/i.test(driver.externalName))) {
             warn(r, `driver ${driverPhone || licenceNumber || 'record'} still has no name — the "Driver Name" column was not recognized in your file (or was left blank).`);
           }
           if (fields.length) {
@@ -1351,7 +1552,7 @@ async function runSetsImport(req, res, dryRun, opsMode = false) {
           }
           results.driversCreated++; driverChanged = true;
         } else {
-          const phone = String(driverPhone || '').trim();
+          const phone = formatPhone(driverPhone) || '';
           const phoneCandidates = [
             ...(employeeByPhone.get(phone) || []),
             ...(driverByPhone.get(phone) || []),
@@ -1388,8 +1589,16 @@ async function runSetsImport(req, res, dryRun, opsMode = false) {
             }
             // One character out is a question, not a refusal — brothers on one
             // fleet can have names that close.
-            const nameWarning = describeNameNearMiss(driverName, driverNameIndex);
-            if (nameWarning) notePlate(rowNo, nameWarning);
+            const nameWarning = describeNameNearMiss(driverName, driverNameIndex, driverDisplayNames);
+            if (nameWarning) {
+              notePlate(rowNo, nameWarning);
+              const close = nearbyPlates(driverNameIndex, normalizePlate(driverName)).map((key) => driverDisplayNames.get(key)).filter(Boolean);
+              const options = [...new Set(close)];
+              suggest(rowNo, {
+                field: 'driverName', label: 'Driver', typed: driverName, options,
+                current: previousDriverName || null, typedNote: 'No driver with this exact name', optionNotes: notesFor(options, driverWhere),
+              });
+            }
 
             // One last look at the live table before creating. The snapshot
             // this import matches against cannot see a driver written after
@@ -1513,27 +1722,41 @@ async function runSetsImport(req, res, dryRun, opsMode = false) {
 
       let coordinatorChanged = false;
       let coordinatorLabel = null;
-      if (opsMode) {
-        coordinatorLabel = String(r.coordinatorName || '').trim();
-        const coordinatorKey = matchKey(coordinatorLabel);
-        let resolved = coordinatorCache.get(coordinatorKey);
-        if (!resolved) {
-          resolved = await resolveOrCreateCoordinatorFromImport({
-            companyId,
-            name: coordinatorLabel,
-            phone: r.coordinatorPhone,
-            email: r.coordinatorEmail,
-            dryRun,
-          }, req.user);
-          if (resolved.created) results.coordinatorsCreated++;
-          coordinatorCache.set(coordinatorKey, { ...resolved, created: false });
+      let coordinatorPhoneLabel = null;
+      if (opsMode || tcMode) {
+        let resolved;
+        if (tcMode) {
+          resolved = await resolveRowTc(r);
+          coordinatorLabel = resolved.name;
+          coordinatorPhoneLabel = resolved.phone || null;
+        } else {
+          coordinatorLabel = String(r.coordinatorName || '').trim();
+          const coordinatorKey = matchKey(coordinatorLabel);
+          resolved = coordinatorCache.get(coordinatorKey);
+          if (!resolved) {
+            resolved = await resolveOrCreateCoordinatorFromImport({
+              companyId,
+              name: coordinatorLabel,
+              phone: r.coordinatorPhone,
+              email: r.coordinatorEmail,
+              dryRun,
+            }, req.user);
+            if (resolved.created) results.coordinatorsCreated++;
+            coordinatorCache.set(coordinatorKey, { ...resolved, created: false });
+          }
         }
         coordinatorChanged = !!resolved.wouldCreate || (!!resolved.employeeId && truck.assignedCoordinatorId !== resolved.employeeId);
         if (dryRun && resolved.employeeId && truck.assignedCoordinatorId && truck.assignedCoordinatorId !== resolved.employeeId) {
           changeConfirmations.push({ type: 'TC', from: previousCoordinatorName, to: coordinatorLabel || 'Uploaded TC' });
         }
         if (resolved.employeeId && truck.assignedCoordinatorId !== resolved.employeeId) {
-          await assertCoordinatorCapacity({ companyId, coordinatorId: resolved.employeeId, additional: 1, excludeVehicleId: truck.id });
+          try {
+            await assertCoordinatorCapacity({ companyId, coordinatorId: resolved.employeeId, additional: 1, excludeVehicleId: truck.id });
+          } catch (e) {
+            const max = e.details?.max;
+            if (max == null) throw e;
+            throw new Error(`${coordinatorLabel || 'This TC'} already has ${max} trucks — the most allowed (${e.details?.limitSource === 'COORDINATOR' ? 'their own limit' : 'the company limit'} in Fleet Settings → TC capacity). Raise the limit, or move trucks they no longer run to another TC, then import again.`);
+          }
           const coordinatorDriverId = driver?.id || truck.assignedDriverId;
           if (!dryRun) {
             await prisma.$transaction(async (tx) => {
@@ -1562,15 +1785,16 @@ async function runSetsImport(req, res, dryRun, opsMode = false) {
       else if (!truckChanged && !relationshipChanged && !coordinatorChanged) results.unchanged++;
 
       if (dryRun) {
-        const externalDriverBlocked = opsMode && (warningsByRow.get(rowNo) || []).some((message) => /was not matched; truck\/trailer set was still updated/i.test(message));
+        const externalDriverBlocked = (opsMode || tcMode) && (warningsByRow.get(rowNo) || []).some((message) => /was not matched; truck\/trailer set was still updated/i.test(message));
         const newAssetRow = newAssetsByRow.get(rowNo) || [];
-        const rowReady = !externalDriverBlocked && (truckChanged || relationshipChanged || driverChanged || docsChanged > 0 || coordinatorChanged || rowIdentifierConflicts.length > 0);
+        const rowReady = !externalDriverBlocked && (truckChanged || commentSaved || relationshipChanged || driverChanged || docsChanged > 0 || coordinatorChanged || rowIdentifierConflicts.length > 0);
         const parts = [];
         if (truckChanged) parts.push('truck details');
         if (relationshipChanged) parts.push('truck/trailer/driver link');
         if (driverChanged) parts.push('driver details');
         if (docsChanged) parts.push(`${docsChanged} document(s)`);
         if (coordinatorChanged) parts.push(`TC ${coordinatorLabel}`);
+        if (commentSaved) parts.push('comment');
         if (rowIdentifierConflicts.length) parts.push(`${rowIdentifierConflicts.length} identifier conflict(s) skipped`);
         preview.push({
           row: rowNo,
@@ -1582,8 +1806,11 @@ async function runSetsImport(req, res, dryRun, opsMode = false) {
           passportNumber: r.passportNumber || null,
           identifierConflicts: rowIdentifierConflicts,
           coordinatorName: coordinatorLabel,
+          coordinatorPhone: coordinatorPhoneLabel,
+          comment: r.comment || null,
           changeConfirmations: [...changeConfirmations, ...newAssetRow.map((message) => ({ type: 'New asset', from: 'not on this fleet', to: message }))],
           newAssets: newAssetRow,
+          suggestions: suggestionsByRow.get(rowNo) || [],
           requiresConfirmation: changeConfirmations.length > 0 || newAssetRow.length > 0,
           status: externalDriverBlocked ? 'invalid' : rowReady ? 'ready' : 'unchanged',
           message: [
@@ -1601,7 +1828,7 @@ async function runSetsImport(req, res, dryRun, opsMode = false) {
       const reason = describeDriverImportError(e) || e.message || 'could not update Complete Set';
       results.skipped++;
       results.errors.push(`Row ${rowNo} (${truckRegistration || r.truckRegistration}): ${reason}`);
-      if (dryRun) preview.push({ row: rowNo, truck: truckRegistration || r.truckRegistration || null, trailer: trailerRegistration || null, driver: driverLabel || r.driverName || null, driverPhone: r.driverPhone || null, licenceNumber: r.licenceNumber || null, passportNumber: r.passportNumber || null, status: 'invalid', message: reason, include: false });
+      if (dryRun) preview.push({ row: rowNo, truck: truckRegistration || r.truckRegistration || null, trailer: trailerRegistration || null, driver: driverLabel || r.driverName || null, driverPhone: r.driverPhone || null, licenceNumber: r.licenceNumber || null, passportNumber: r.passportNumber || null, comment: r.comment || null, suggestions: [...(e.suggestions || []), ...(suggestionsByRow.get(rowNo) || [])], status: 'invalid', message: reason, include: false });
     }
     sendProgress(results.rowsProcessed);
   }
@@ -1620,12 +1847,14 @@ async function runSetsImport(req, res, dryRun, opsMode = false) {
           // sheet, a new truck or trailer is the exception, not the norm.
           newAssetRows: [...newAssetsByRow.keys()].length,
           newAssetWarnings: [...newAssetsByRow.values()].flat(),
+          suggestionCount: preview.reduce((total, row) => total + (row.suggestions?.length || 0), 0),
+          ...(tcMode ? { release } : {}),
         },
         parseErrors: errors,
       },
     });
   } else {
-    await logActivity({ userId: req.user.id, action: 'IMPORT', entity: 'FleetSet', metadata: results, ipAddress: req.ip });
+    await logActivity({ userId: req.user.id, action: 'IMPORT', entity: tcMode ? 'FleetTruckCoordinator' : 'FleetSet', metadata: results, ipAddress: req.ip });
     send({ type: 'done', data: results });
   }
   } catch (e) {
@@ -1712,7 +1941,7 @@ async function runDriverImport(req, dryRun, onProgress) {
   const employeeByPhone = new Map();
   const employeeByName = new Map();
   for (const employee of employees) {
-    const phone = String(employee.personalPhone || '').trim();
+    const phone = formatPhone(employee.personalPhone) || '';
     const name = normalizeName(`${employee.firstName || ''} ${employee.lastName || ''}`);
     if (phone && !employeeByPhone.has(phone)) employeeByPhone.set(phone, employee);
     if (name && !employeeByName.has(name)) employeeByName.set(name, employee);
@@ -1735,7 +1964,7 @@ async function runDriverImport(req, dryRun, onProgress) {
       const nameParts = String(r.driverName || '').trim().split(/\s+/);
       const first = nameParts[0]; const last = nameParts.slice(1).join(' ');
       let employee = null;
-      if (r.driverPhone) employee = employeeByPhone.get(String(r.driverPhone).trim()) || null;
+      if (r.driverPhone) employee = employeeByPhone.get(formatPhone(r.driverPhone)) || null;
       if (!employee && first && last) employee = employeeByName.get(normalizeName(`${first} ${last}`)) || null;
 
       const driverData = {
@@ -1847,103 +2076,11 @@ export const previewDrivers = asyncHandler(async (req, res) => {
   await deliverImportResult(req, res, { dryRun: true, run: (onProgress) => runDriverImport(req, true, onProgress) });
 });
 
-// ── Bulk truck → Transport Coordinator assignment ────────────────────────────
-async function runTruckCoordinatorImport(req, dryRun, onProgress) {
-  if (req.user.role === 'TRANSPORT_COORDINATOR') throw ApiError.forbidden('Transport Coordinators cannot bulk reassign trucks between coordinators. Transport/Operations management controls this assignment.');
-  const companyId = await requireCompany(req);
-  const { rows, errors } = await resolveRows(req, TC_ASSIGN_SPEC);
-  if (!rows.length && !errors.length) throw ApiError.badRequest('The sheet has no data rows to import');
-  const excludeRows = dryRun ? new Set() : parseExcludeRows(req);
-  const fleetIndex = await loadFleetRegistrationIndex(companyId);
-
-  const preview = [];
-  const results = { assigned: 0, unchanged: 0, skipped: 0, coordinatorsCreated: 0, errors: [...errors] };
-  const identities = new Map();
-  tickProgress(onProgress, 0, rows.length);
-  let processed = 0;
-  for (const r of rows) {
-    if (!dryRun && excludeRows.has(r.__row)) { results.skipped++; continue; }
-    if (!r.truckRegistration || !String(r.coordinatorEmployeeNo ?? '').trim()) {
-      const message = !r.truckRegistration ? 'Missing Truck ID (registration)' : 'Missing TC Employment ID';
-      if (dryRun) preview.push({ row: r.__row, truckRegistration: r.truckRegistration || '', coordinatorName: r.coordinatorName || '', coordinatorEmployeeNo: r.coordinatorEmployeeNo || '', status: 'invalid', message, include: false });
-      else { results.skipped++; results.errors.push(`Row ${r.__row}: ${message.toLowerCase()}`); }
-      continue; // eslint-disable-line no-continue
-    }
-    try {
-      const truck = fleetIndex.getVehicle(r.truckRegistration);
-      if (!truck) {
-        const message = `Truck ${r.truckRegistration} not found — import trucks first, then use the registration as Truck ID`;
-        if (dryRun) preview.push({ row: r.__row, truckRegistration: r.truckRegistration, coordinatorName: r.coordinatorName, status: 'not_found', message, include: false });
-        else { results.skipped++; results.errors.push(`Row ${r.__row}: ${message}`); }
-        processed += 1;
-        tickProgress(onProgress, processed, rows.length);
-        continue; // eslint-disable-line no-continue
-      }
-
-      const identityKey = JSON.stringify([r.coordinatorEmployeeNo || '', r.coordinatorPhone || '']);
-      if (!identities.has(identityKey)) identities.set(identityKey, await resolveCoordinatorEmploymentId(companyId, r.coordinatorEmployeeNo, r.coordinatorPhone));
-      const resolved = identities.get(identityKey);
-
-      if (dryRun) {
-        const unchanged = truck.assignedCoordinatorId === resolved.employeeId;
-        let changeConfirmations = [];
-        if (!unchanged && truck.assignedCoordinatorId) {
-          const oldCoordinator = await prisma.employee.findUnique({ where: { id: truck.assignedCoordinatorId }, select: { firstName: true, middleName: true, lastName: true } });
-          const oldName = [oldCoordinator?.firstName, oldCoordinator?.middleName, oldCoordinator?.lastName].filter(Boolean).join(' ') || 'Current TC';
-          changeConfirmations = [{ type: 'TC', from: oldName, to: resolved.name || r.coordinatorName || 'Uploaded TC' }];
-        }
-        preview.push({
-          row: r.__row, truckRegistration: r.truckRegistration, coordinatorName: resolved.name, coordinatorEmployeeNo: resolved.employeeNo, coordinatorPhone: resolved.phone,
-          status: unchanged ? 'unchanged' : 'ready',
-          message: unchanged ? 'Already assigned to this coordinator' : `Will assign to the coordinator matched by ${resolved.matchedBy}`,
-          changeConfirmations, requiresConfirmation: changeConfirmations.length > 0,
-          include: !unchanged,
-        });
-        continue; // eslint-disable-line no-continue
-      }
-      const { employeeId } = resolved;
-
-      if (truck.assignedCoordinatorId === employeeId) { results.unchanged++; continue; } // eslint-disable-line no-continue
-
-      try {
-        await assertCoordinatorCapacity({ companyId, coordinatorId: employeeId, additional: 1, excludeVehicleId: truck.id });
-      } catch (e) {
-        results.skipped++;
-        results.errors.push(`Row ${r.__row}: ${e.message || 'TC capacity exceeded'}`);
-        continue; // eslint-disable-line no-continue
-      }
-
-      await prisma.$transaction(async (tx) => {
-        await tx.vehicle.update({ where: { id: truck.id }, data: { assignedCoordinatorId: employeeId, updatedById: req.user.id } });
-        if (truck.assignedDriverId) await tx.driverProfile.update({ where: { id: truck.assignedDriverId }, data: { assignedCoordinatorId: employeeId, updatedById: req.user.id } });
-        await tx.trip.updateMany({ where: { vehicleId: truck.id, deletedAt: null, status: { notIn: ['COMPLETED', 'CANCELLED'] } }, data: { coordinatorId: employeeId, updatedById: req.user.id } });
-      });
-      results.assigned++;
-    } catch (e) {
-      if (dryRun) preview.push({ row: r.__row, truckRegistration: r.truckRegistration, coordinatorName: r.coordinatorName, status: 'invalid', message: e.message || 'could not assign', include: false });
-      else { results.skipped++; results.errors.push(`Row ${r.__row}: ${e.message || 'could not assign'}`); }
-    }
-    processed += 1;
-    tickProgress(onProgress, processed, rows.length);
-  }
-
-  if (dryRun) {
-    return { preview, summary: { total: rows.length, ready: preview.filter((p) => p.status === 'ready').length, excluded: preview.filter((p) => p.status !== 'ready').length }, parseErrors: errors };
-  }
-  return results;
-}
-
-export const importTruckCoordinators = asyncHandler(async (req, res) => withImportLock(req, 'TC assignment', async () => {
-  await deliverImportResult(req, res, {
-    dryRun: false,
-    run: (onProgress) => runTruckCoordinatorImport(req, false, onProgress),
-    after: (results) => logActivity({ userId: req.user.id, action: 'IMPORT', entity: 'FleetTruckCoordinator', metadata: results, ipAddress: req.ip }),
-  });
-}));
-
-export const previewTruckCoordinators = asyncHandler(async (req, res) => {
-  await deliverImportResult(req, res, { dryRun: true, run: (onProgress) => runTruckCoordinatorImport(req, true, onProgress) });
-});
+// ── TC truck sheet: Truck | Trailer | Driver Name | Phone | Comment ─────────
+// Runs through the Complete Set importer (trailer hooked, driver matched) and
+// gives every truck to the TC picked on the screen.
+export const importTruckCoordinators = asyncHandler(async (req, res) => withImportLock(req, 'TC assignment', () => runSetsImport(req, res, false, false, true)));
+export const previewTruckCoordinators = asyncHandler(async (req, res) => runSetsImport(req, res, true, false, true));
 
 function parseExcludeRows(req) {
   const raw = req.body?.excludeRows;

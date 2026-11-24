@@ -5,9 +5,15 @@ import logger from './config/logger.js';
 import { initSentry, captureException } from './config/sentry.js';
 import { startScheduler } from './services/scheduler.js';
 import { installNewAssetWatch } from './services/fleet/complianceIntake.service.js';
+import { installPhoneFormat } from './services/phoneFormat.middleware.js';
+import { installNameFormat } from './services/nameFormat.middleware.js';
 
 // Compliance hears about every new truck, trailer and driver, however it was added.
 installNewAssetWatch(prisma);
+// Every phone number is saved as +255 XXX XXX XXX, whichever screen sent it.
+installPhoneFormat(prisma);
+// Driver names are saved in Title Case, tidied ("IDDI RASHID  MAHONDI." -> "Iddi Rashid Mahondi").
+installNameFormat(prisma);
 
 await initSentry(app);
 

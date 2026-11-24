@@ -1,4 +1,5 @@
-import { Box, Grid, Alert } from '@mui/material';
+import { useEffect, useState } from 'react';
+import { Box, Grid, Alert, Autocomplete, TextField } from '@mui/material';
 import LocalShippingIcon from '@mui/icons-material/LocalShippingOutlined';
 import RvHookupIcon from '@mui/icons-material/RvHookupOutlined';
 import LinkIcon from '@mui/icons-material/LinkOutlined';
@@ -31,11 +32,17 @@ const DRIVER_COLUMNS = [
   { key: 'driverName', label: 'Driver', bold: true },
   { key: 'action', label: 'Action' },
 ];
+// The TC's truck sheet: Truck | Trailer | Driver Name | Phone | Comment.
 const TC_COLUMNS = [
-  { key: 'truckRegistration', label: 'Truck', bold: true },
-  { key: 'coordinatorEmployeeNo', label: 'Employment ID', bold: true },
-  { key: 'coordinatorName', label: 'TC Name' },
-  { key: 'coordinatorPhone', label: 'Registered Phone' },
+  { key: 'truck', label: 'Truck', bold: true },
+  { key: 'trailer', label: 'Trailer', emptyLabel: 'No change' },
+  { key: 'driver', label: 'Driver' },
+  { key: 'driverPhone', label: 'Phone' },
+  { key: 'licenceNumber', label: 'Licence' },
+  { key: 'passportNumber', label: 'Passport' },
+  { key: 'comment', label: 'Comment' },
+  { key: 'coordinatorName', label: 'TC' },
+  { key: 'coordinatorPhone', label: 'TC phone' },
 ];
 const SET_COLUMNS = [
   { key: 'truck', label: 'Truck', bold: true },
@@ -49,6 +56,7 @@ const OPS_COLUMNS = [
   { key: 'passportNumber', label: 'Passport' },
   { key: 'coordinatorName', label: 'TC' },
 ];
+import { api } from '../../api/client.js';
 import { useFleetPermissions } from '../../utils/fleetPermissions.js';
 import { useToast } from '../../context/ToastContext.jsx';
 import { pageSx } from './_ui.jsx';
@@ -61,6 +69,16 @@ export default function FleetImport() {
   const canImport = can('fleet.data.import');
   const canBulkDrivers = can('fleet.data.import') || can('fleet.driver.operational.manage');
   const canBulkTc = can('fleet.data.import') || can('fleet.coordinator.assign');
+
+  // TC sheet: every truck in it goes to the coordinator picked here.
+  const [coordinators, setCoordinators] = useState([]);
+  const [tc, setTc] = useState(null);
+  useEffect(() => {
+    if (!canBulkTc) return;
+    api.get('/fleet/coordinators/capacity', { _silent: true })
+      .then(({ data }) => setCoordinators(data.data || []))
+      .catch(() => setCoordinators([]));
+  }, [canBulkTc]);
 
   if (!loading && !canImport && !canBulkDrivers && !canBulkTc) {
     return (
@@ -198,12 +216,24 @@ export default function FleetImport() {
               importUrl="/fleet/import/tc-assignments"
               columns={TC_COLUMNS}
               helpLines={[
-                'Required: Truck ID (Registration) + TC Employment ID*. Name and phone are optional.',
-                'Trucks must already exist — use the registration number as the Truck ID.',
-                'Preview shows the matched name, Employment ID and phone before you confirm. No accounts are created.',
-                'Unknown IDs, shared phone numbers and conflicting identifiers are rejected. Employment ID is shown in My Profile.',
+                'Sheet columns: Truck, Trailer, Driver Name, Phone, Licence Number, Passport Number, Comment, TC Name, TC Phone, TC Email.',
+                'The sheet’s driver phone, licence and passport replace the ones on file (you confirm each change). A licence or passport that belongs to another driver is skipped.',
+                'TC Name / TC Phone / TC Email find each truck’s TC among existing coordinators; phone and email are checked against the name. Rows with no TC details go to the TC picked below.',
+                'The trailer is hooked and the driver matched by name or phone. Blank trailer or driver keeps the current one.',
+                'Comments are saved as a note on the truck. No TC accounts are created; TC Employment ID is there if two TCs share a name and phone.',
               ]}
-              onDone={() => toast.success('Trucks assigned to coordinators')}
+              uploadSlot={(
+                <Autocomplete
+                  options={coordinators}
+                  value={tc}
+                  onChange={(_e, v) => setTc(v)}
+                  getOptionLabel={(o) => o?.name || ''}
+                  isOptionEqualToValue={(o, v) => o.id === v.id}
+                  renderInput={(params) => <TextField {...params} label="Transport Coordinator" placeholder="For rows with no TC Name" helperText="Optional when every row has its TC details" size="small" />}
+                />
+              )}
+              formFields={{ coordinatorId: tc?.id }}
+              onDone={() => toast.success('Trucks assigned to the TC')}
             />
           </Grid>
         )}

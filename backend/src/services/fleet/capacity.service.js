@@ -228,7 +228,8 @@ export async function assertCoordinatorCapacity({ companyId, coordinatorId, addi
   const requested = Number(additional || 0);
   const next = assigned + requested;
   if (next > capacity.effectiveMax) {
-    throw ApiError.conflict(
+    throw new ApiError(
+      409,
       `Transport Coordinator truck capacity exceeded: ${assigned}/${capacity.effectiveMax} permanently assigned trucks.`,
       { coordinatorId, assigned, requested, max: capacity.effectiveMax, remaining: Math.max(0, capacity.effectiveMax - assigned), limitSource: capacity.truckLimitSource },
     );

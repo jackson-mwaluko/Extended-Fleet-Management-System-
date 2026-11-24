@@ -220,9 +220,12 @@ export function findIndistinguishableDriver(candidate, existing) {
  * The sentence shown when a new driver's name is one character from somebody
  * already on the fleet, or null when it reads as an ordinary new name.
  */
-export function describeNameNearMiss(name, nameIndex) {
+export function describeNameNearMiss(name, nameIndex, displayNames = null) {
   if (!name || isPlaceholderDriverName(name)) return null;
   const near = nearbyMatches(nameIndex, normalizeDriverName(name));
   if (!near.length) return null;
-  return `Driver "${String(name).trim()}" is new, but ${near.length === 1 ? 'a driver already on this fleet is' : 'drivers already on this fleet are'} one character away. Check the spelling — a typo here creates a second record for the same person.`;
+  // Name who is close, so the operator can check without hunting for them.
+  const who = displayNames ? near.map((key) => displayNames.get(key)).filter(Boolean) : [];
+  const named = who.length ? `: ${who.map((n) => `"${n}"`).join(', ')}` : '';
+  return `Driver "${String(name).trim()}" is new, but ${near.length === 1 ? 'a driver already on this fleet is' : 'drivers already on this fleet are'} one character away${named}. If it is the same person, copy that spelling into your sheet; otherwise it is created as a new driver.`;
 }

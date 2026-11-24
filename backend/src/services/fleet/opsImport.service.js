@@ -23,6 +23,7 @@ export async function loadFleetRegistrationIndex(companyId, { details = false } 
           tankCapacity: true,
           kmPerLitre: true,
           payloadCapacity: true,
+          notes: true,
         } : {}),
       },
     }),

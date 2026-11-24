@@ -15,6 +15,7 @@ import { useToast } from '../../context/ToastContext.jsx';
 import { buildBulkImportSelection, filterBulkImportRows, isBulkImportRowError, isBulkImportRowSelectable } from '../../utils/bulkImport.js';
 import { ImportIssuesPanel, ImportRowMessage, importErrorRowSx } from '../common/BulkImportIssues.jsx';
 import BulkImportChangeConfirmDialog from './BulkImportChangeConfirmDialog.jsx';
+import SuggestionReviewDialog from './SuggestionReviewDialog.jsx';
 
 function authHeaders(extra = {}) {
   const headers = { ...extra };
@@ -104,6 +105,7 @@ const DEFAULT_RESULT_LABELS = {
   identifierConflictCount: 'duplicate identifiers skipped',
   coordinatorsAssigned: 'TC assignments',
   coordinatorsCreated: 'TC accounts created',
+  notesSaved: 'comments saved',
   unchanged: 'unchanged',
   skipped: 'skipped',
 };
@@ -140,6 +142,9 @@ export default function FleetOpsImport({
   onDone,
   // Opened from elsewhere (a menu): bump openRequest to open; hideTrigger drops the button.
   openRequest = 0, hideTrigger = false,
+  // Extra form fields sent with preview and import (e.g. the picked TC), and
+  // what to show above "Choose file"; uploadBlocked disables it with a reason.
+  formFields = null, uploadSlot = null, uploadBlocked = '',
 }) {
   const { toast } = useToast();
   const fileRef = useRef(null);
@@ -156,6 +161,15 @@ export default function FleetOpsImport({
   const [included, setIncluded] = useState({});
   const [result, setResult] = useState(null);
   const [confirmOpen, setConfirmOpen] = useState(false);
+  /*
+   * Near-misses the server asks about ("use T611EQH?"), answered one by one.
+   * decided: "row|field|typed" -> the value chosen, or null for "keep as typed".
+   * The chosen values go back as `corrections` on the next preview and import.
+   */
+  const correctionsRef = useRef({});
+  const [decided, setDecided] = useState({});
+  const [reviewOpen, setReviewOpen] = useState(false);
+  const [releaseMissing, setReleaseMissing] = useState(true);
   // Set when the progress stream dies mid-commit. The import itself keeps
   // running on the server, so this must NOT look like a failure to retry.
   const [interrupted, setInterrupted] = useState(null);
@@ -177,6 +191,10 @@ export default function FleetOpsImport({
     setResult(null);
     setConfirmOpen(false);
     setProgress(null);
+    correctionsRef.current = {};
+    setDecided({});
+    setReviewOpen(false);
+    setReleaseMissing(true);
     if (fileRef.current) fileRef.current.value = '';
   };
 
@@ -190,6 +208,9 @@ export default function FleetOpsImport({
     const fd = new FormData();
     fd.append('file', uploadFile);
     if (excludeRows?.length) fd.append('excludeRows', JSON.stringify(excludeRows));
+    Object.entries(formFields || {}).forEach(([key, value]) => { if (value != null && value !== '') fd.append(key, value); });
+    if (Object.keys(correctionsRef.current).length) fd.append('corrections', JSON.stringify(correctionsRef.current));
+    if (excludeRows && releaseMissing) fd.append('releaseMissing', '1');
     const res = await fetch(`${baseURL}${url}`, {
       method: 'POST',
       body: fd,
@@ -263,6 +284,7 @@ export default function FleetOpsImport({
       setRowFilter('all');
       setIncluded(inc);
       setStep('preview');
+      if (rows.some((p) => p.suggestions?.length)) setReviewOpen(true);
       if (!rows.length) {
         const parseHint = (body.data?.parseErrors || []).slice(0, 2).join(' ');
         toast.warning(parseHint || 'No data rows found — use Download template and ensure the Truck column is filled.');
@@ -290,7 +312,7 @@ export default function FleetOpsImport({
       const body = await postMultipart(importUrl, file, excludeRows, setProgress);
       setResult(body.data || {});
       setStep('done');
-      toast.success('OPS import complete');
+      toast.success(`${title} complete`);
       onDone?.();
     } catch (e) {
       // A dropped stream is not a failed import. The server deliberately keeps
@@ -317,6 +339,21 @@ export default function FleetOpsImport({
     const next = { ...included };
     preview.forEach((p) => { if (isBulkImportRowSelectable(p)) next[p.row] = checked; });
     setIncluded(next);
+  };
+
+  const suggestionKey = (item) => `${item.row}|${item.field}|${item.typed}`;
+  const pendingSuggestions = preview.flatMap((p) => (p.suggestions || []).map((item) => ({ ...item, row: p.row, truck: p.truck })))
+    .filter((item) => !(suggestionKey(item) in decided));
+  const currentSuggestion = pendingSuggestions[0] || null;
+  const answeredCount = Object.keys(decided).length;
+  const answer = (item, value) => {
+    if (value) correctionsRef.current = { ...correctionsRef.current, [item.row]: { ...(correctionsRef.current[item.row] || {}), [item.field]: value } };
+    setDecided((prev) => ({ ...prev, [suggestionKey(item)]: value || null }));
+  };
+  // Every question answered: check the sheet again with the corrections in.
+  const finishReview = () => {
+    setReviewOpen(false);
+    if (Object.keys(correctionsRef.current).length && file) runPreview(file);
   };
 
   const selectedCount = preview.filter((p) => included[p.row]).length;
@@ -382,6 +419,19 @@ export default function FleetOpsImport({
     <>
       {!hideTrigger && trigger}
 
+      <SuggestionReviewDialog
+        open={reviewOpen && open}
+        onClose={() => setReviewOpen(false)}
+        item={currentSuggestion}
+        position={answeredCount + 1}
+        total={answeredCount + pendingSuggestions.length}
+        hasCorrections={Object.keys(correctionsRef.current).length > 0}
+        onAnswer={answer}
+        onFinish={finishReview}
+        busy={busy}
+        color={color}
+      />
+
       <Dialog
         open={open}
         onClose={() => !busy && setOpen(false)}
@@ -421,8 +471,10 @@ export default function FleetOpsImport({
                   ))}
                 </Box>
               )}
+              {uploadSlot}
               <input ref={fileRef} type="file" accept=".xlsx,.xls,.csv" hidden onChange={(e) => runPreview(e.target.files?.[0])} />
-              <Button variant="contained" color={color} startIcon={<UploadFileIcon />} disabled={busy} onClick={() => fileRef.current?.click()} size="medium" sx={{ alignSelf: 'stretch' }}>
+              {uploadBlocked && <Typography variant="caption" color="text.secondary">{uploadBlocked}</Typography>}
+              <Button variant="contained" color={color} startIcon={<UploadFileIcon />} disabled={busy || !!uploadBlocked} onClick={() => fileRef.current?.click()} size="medium" sx={{ alignSelf: 'stretch' }}>
                 {busy ? (progressPercent == null ? 'Uploading…' : `Checking ${progressPercent}%`) : 'Choose file & preview'}
               </Button>
             </Stack>
@@ -444,6 +496,32 @@ export default function FleetOpsImport({
                 <Button size="small" onClick={() => toggleAllReady(true)}>Select all ready</Button>
                 <Button size="small" onClick={() => toggleAllReady(false)}>Clear selection</Button>
               </Stack>
+
+              {pendingSuggestions.length > 0 && (
+                <Alert
+                  severity="info"
+                  sx={{ mb: 2 }}
+                  action={<Button color="inherit" size="small" onClick={() => setReviewOpen(true)}>Check one by one</Button>}
+                >
+                  {pendingSuggestions.length} name(s) or plate(s) are one character from something already on the fleet. Confirm each before importing.
+                </Alert>
+              )}
+
+              {!!summary?.release?.count && (
+                <Alert severity="warning" sx={{ mb: 2 }}>
+                  <Typography variant="subtitle2" fontWeight={800} gutterBottom>
+                    {summary.release.count} truck(s) the TC has today are not on this sheet
+                  </Typography>
+                  <Typography variant="caption" display="block" sx={{ mb: 0.75 }}>
+                    {summary.release.trucks.slice(0, 30).map((t) => `${t.registration} (${t.tc})`).join(' · ')}
+                    {summary.release.count > 30 ? ` …and ${summary.release.count - 30} more` : ''}
+                  </Typography>
+                  <Stack direction="row" alignItems="center" component="label" sx={{ cursor: 'pointer' }}>
+                    <Checkbox size="small" checked={releaseMissing} onChange={(e) => setReleaseMissing(e.target.checked)} inputProps={{ 'aria-label': 'Take trucks not on this sheet off the TC' }} />
+                    <Typography variant="body2" fontWeight={700}>Take them off the TC, so the TC has only the trucks on this sheet</Typography>
+                  </Stack>
+                </Alert>
+              )}
 
               {parseErrors.length > 0 && (
                 <Alert severity="warning" sx={{ mb: 2 }}>
