@@ -189,6 +189,21 @@ it('asks about a trailer or driver one character out, and applies the answer sen
   expect(second.done.summary.newAssetRows).toBe(0);
 });
 
+it('"same person, change the name" renames the existing driver to the sheet\'s spelling instead of adding one', async () => {
+  prisma.fleetSetting.findUnique.mockResolvedValue({ allowExternalDrivers: true });
+  prisma.driverProfile.findMany.mockResolvedValue([{ id: 'd1', companyId: 'c1', externalName: 'IDDI RASHIDI MAHONDI', licenceName: 'IDDI RASHIDI MAHONDI', licenceNumber: 'L1' }]);
+  const row = { truckRegistration: 'T123ABC', driverName: 'IDDI RASHID MAHONDI' };
+  const corrections = JSON.stringify({ 2: { driverName: 'IDDI RASHIDI MAHONDI', driverRename: 'IDDI RASHID MAHONDI' } });
+  const { done } = await run(previewTruckCoordinators, req({ coordinatorId: 'e2', corrections, rows: [{ ...row }] }));
+  expect(done.preview[0].suggestions).toEqual([]);
+  expect(done.preview[0].changeConfirmations).toEqual(expect.arrayContaining([{ type: 'Driver name', from: 'IDDI RASHIDI MAHONDI', to: 'Iddi Rashid Mahondi' }]));
+  await run(importTruckCoordinators, req({ coordinatorId: 'e2', corrections, rows: [{ ...row }] }));
+  expect(prisma.driverProfile.create).not.toHaveBeenCalled();
+  expect(prisma.driverProfile.update).toHaveBeenCalledWith(expect.objectContaining({
+    where: { id: 'd1' }, data: expect.objectContaining({ externalName: 'Iddi Rashid Mahondi', licenceName: 'Iddi Rashid Mahondi' }),
+  }));
+});
+
 it('the TC keeps only the sheet\'s trucks: others are listed, and released when confirmed', async () => {
   prisma.vehicle.findMany.mockResolvedValue([truck, { ...truck, id: 'v8', registrationNumber: 'T888OLD', assignedCoordinatorId: 'e2' }, { ...truck, id: 'v9', registrationNumber: 'T999OTH', assignedCoordinatorId: 'e7' }]);
   const preview = await run(previewTruckCoordinators, req({ coordinatorId: 'e2', rows: [{ truckRegistration: 'T123ABC' }] }));

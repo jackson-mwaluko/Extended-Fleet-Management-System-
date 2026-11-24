@@ -20,7 +20,7 @@ const COPY = {
     noun: 'driver',
     currentLabel: (truck) => `Driver on ${truck || 'this truck'} now`,
     none: 'No driver',
-    why: () => 'A driver with almost the same name is already on the fleet. If it is the same person, use the existing record so they do not end up with two.',
+    why: () => 'A driver with almost the same name is already on the fleet. If it is the same person, use the existing record so they do not end up with two — and pick whether their name should change to your sheet\'s spelling.',
     use: (option, note, current) => (current && option.toLowerCase() === String(current).toLowerCase() ? `Already drives this truck${note ? ` · ${note.replace(/^Drives [^·]+· ?/, '')}` : ''}` : note),
     keep: () => ['Keep the name as typed — add a new driver', 'Only if this is a different person.'],
   },
@@ -63,17 +63,32 @@ export default function SuggestionReviewDialog({ open, onClose, item, position, 
             <Typography variant="body2">{copy.why(item.typed)}</Typography>
             {item.options.map((option) => {
               const note = copy.use(option, item.optionNotes?.[option], item.current);
+              const canRename = item.field === 'driverName' && option.toLowerCase() !== String(item.typed).toLowerCase();
               return (
+                <Stack key={option} spacing={1}>
+                  {canRename && (
+                    <Button
+                      variant="contained"
+                      color={color}
+                      onClick={() => onAnswer(item, option, { driverRename: item.typed })}
+                      sx={{ justifyContent: 'flex-start', textAlign: 'left', textTransform: 'none', flexDirection: 'column', alignItems: 'flex-start', py: 1 }}
+                    >
+                      <Typography component="span" fontWeight={900}>Same person — change the name to {item.typed}</Typography>
+                      <Typography component="span" variant="caption" sx={{ opacity: 0.9 }}>
+                        Updates the existing driver {option}{note ? ` (${note})` : ''}. No new driver is added.
+                      </Typography>
+                    </Button>
+                  )}
                 <Button
-                  key={option}
-                  variant="contained"
+                  variant={canRename ? 'outlined' : 'contained'}
                   color={color}
                   onClick={() => onAnswer(item, option)}
                   sx={{ justifyContent: 'flex-start', textAlign: 'left', textTransform: 'none', flexDirection: 'column', alignItems: 'flex-start', py: 1 }}
                 >
-                  <Typography component="span" fontWeight={900}>Use {option}</Typography>
+                  <Typography component="span" fontWeight={900}>{canRename ? `Same person — keep the name ${option}` : `Use ${option}`}</Typography>
                   {note && <Typography component="span" variant="caption" sx={{ opacity: 0.9 }}>{note}</Typography>}
                 </Button>
+                </Stack>
               );
             })}
             <Button

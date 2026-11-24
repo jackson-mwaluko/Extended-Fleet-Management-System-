@@ -731,6 +731,8 @@ async function runSetsImport(req, res, dryRun, opsMode = false, tcMode = false) 
     for (const field of ['truckRegistration', 'trailerRegistration', 'driverName']) {
       if (typeof fix[field] === 'string' && fix[field].trim()) r[field] = fix[field].trim();
     }
+    // "Same person — rename them to the sheet's spelling": match the existing driver, then rename.
+    if (typeof fix.driverRename === 'string' && fix.driverRename.trim()) r.__driverRename = formatPersonName(fix.driverRename);
   }
   // TC sheet: the coordinator picked on the screen, unless a row names another by Employment ID.
   let pickedCoordinator = null;
@@ -1527,7 +1529,21 @@ async function runSetsImport(req, res, dryRun, opsMode = false, tcMode = false) 
           // Name column falls back to the placeholder "External driver" (or a
           // blank name). fillMissing() would never replace it since the field
           // isn't "empty" — heal it explicitly once a real name is uploaded.
-          if (!driver.employeeId && driverName && (!driver.externalName || /^external driver$/i.test(driver.externalName))) {
+          // Confirmed at preview: same person, the sheet's spelling is the right one.
+          const renameTo = r.__driverRename;
+          if (renameTo && driver.employeeId) {
+            warn(r, `driver ${driverName} is a staff member — change the name on their employee record instead.`);
+          } else if (renameTo) {
+            const oldKey = matchKey(driver.externalName || driver.licenceName || driver.operationalName || '');
+            const renamed = ['externalName', 'licenceName', 'operationalName']
+              .filter((field) => (field === 'externalName' || (driver[field] && matchKey(driver[field]) === oldKey)) && driver[field] !== renameTo);
+            if (renamed.length && dryRun) changeConfirmations.push({ type: 'Driver name', from: driver.externalName || driver.licenceName || driverName, to: renameTo });
+            for (const field of renamed) { patch[field] = renameTo; if (!fields.includes(field)) fields.push(field); }
+            if ('licenceName' in patch) patch.licenceName = renameTo; // filled from the old spelling above
+          }
+          if (renameTo && !driver.employeeId) {
+            // Renamed above; the placeholder check below does not apply.
+          } else if (!driver.employeeId && driverName && (!driver.externalName || /^external driver$/i.test(driver.externalName))) {
             patch.externalName = driverName; fields.push('externalName');
           } else if (!driver.employeeId && !driverName && (!driver.externalName || /^external driver$/i.test(driver.externalName))) {
             warn(r, `driver ${driverPhone || licenceNumber || 'record'} still has no name — the "Driver Name" column was not recognized in your file (or was left blank).`);

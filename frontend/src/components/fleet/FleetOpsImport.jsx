@@ -346,8 +346,9 @@ export default function FleetOpsImport({
     .filter((item) => !(suggestionKey(item) in decided));
   const currentSuggestion = pendingSuggestions[0] || null;
   const answeredCount = Object.keys(decided).length;
-  const answer = (item, value) => {
-    if (value) correctionsRef.current = { ...correctionsRef.current, [item.row]: { ...(correctionsRef.current[item.row] || {}), [item.field]: value } };
+  // extra: more for the same row, e.g. { driverRename: typed } = same driver, renamed to the sheet's spelling.
+  const answer = (item, value, extra = null) => {
+    if (value) correctionsRef.current = { ...correctionsRef.current, [item.row]: { ...(correctionsRef.current[item.row] || {}), [item.field]: value, ...(extra || {}) } };
     setDecided((prev) => ({ ...prev, [suggestionKey(item)]: value || null }));
   };
   // Every question answered: check the sheet again with the corrections in.

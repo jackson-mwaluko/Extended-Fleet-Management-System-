@@ -48,6 +48,21 @@ it('asks about each near-miss one by one, then checks the preview again with the
   expect(JSON.parse(sent[1].corrections)).toEqual({ 2: { trailerRegistration: 'T611EQH' } });
 });
 
+it('can keep the existing driver but change the name to the sheet\'s spelling', async () => {
+  const fetchMock = vi.fn(async (_url, init) => {
+    sent.push(Object.fromEntries(init.body.entries()));
+    return reply({ preview: [sent.length === 1 ? { ...row, suggestions: [row.suggestions[1]] } : { ...row, suggestions: [] }], summary: { total: 1, ready: 1, excluded: 0 } });
+  });
+  vi.stubGlobal('fetch', fetchMock);
+  const { container } = render(<ThemeProvider theme={buildTheme('light')}><FleetOpsImport title="TC assignments" templateUrl="" /></ThemeProvider>);
+  fireEvent.click(screen.getByText('TC assignments'));
+  fireEvent.change(container.ownerDocument.querySelector('input[type="file"]'), { target: { files: [new File(['x'], 'tc.xlsx')] } });
+  fireEvent.click(await screen.findByRole('button', { name: /Same person — change the name to IDDI RASHID MAHONDI/ }));
+  fireEvent.click(await screen.findByRole('button', { name: 'Check preview again' }));
+  await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
+  expect(JSON.parse(sent[1].corrections)).toEqual({ 2: { driverName: 'IDDI RASHID MAHONDE', driverRename: 'IDDI RASHID MAHONDI' } });
+});
+
 it('lists the trucks leaving the TC, ticked to be taken off by default', async () => {
   vi.stubGlobal('fetch', vi.fn(async () => reply({ preview: [{ ...row, suggestions: [] }], summary: { total: 1, ready: 1, excluded: 0, release: { count: 1, trucks: [{ id: 'v8', registration: 'T888OLD', tc: 'Grace Kimaro' }] } } })));
   const { container } = render(<ThemeProvider theme={buildTheme('light')}><FleetOpsImport title="TC assignments" templateUrl="" /></ThemeProvider>);
