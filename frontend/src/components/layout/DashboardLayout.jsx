@@ -5,12 +5,13 @@ import Sidebar, { DRAWER_WIDTH, COLLAPSED_WIDTH } from './Sidebar.jsx';
 import Topbar from './Topbar.jsx';
 import { useNavigationExperience } from '../../utils/navigationExperience.js';
 import { useAuth } from '../../context/AuthContext.jsx';
-import { pathBlockedByModulePolicy } from '../../utils/moduleAccess.js';
+import { moduleForPath, pathBlockedByModulePolicy } from '../../utils/moduleAccess.js';
+import ModuleMaintenance from '../system/ModuleMaintenance.jsx';
 import PageErrorBoundary from '../../navigation/PageErrorBoundary.jsx';
 import RouteFallback from '../../navigation/RouteFallback.jsx';
 import AccessDenied from '../../navigation/AccessDenied.jsx';
 import RelatedPages from './RelatedPages.jsx';
-import { useMaintenance } from '../../context/MaintenanceContext.jsx';
+import { moduleMaintenanceFor, useMaintenance } from '../../context/MaintenanceContext.jsx';
 import MaintenanceScreen from '../system/MaintenanceScreen.jsx';
 import MaintenanceBanner from '../system/MaintenanceBanner.jsx';
 
@@ -42,8 +43,12 @@ export default function DashboardLayout() {
 
   // Maintenance: everyone but Super Admin gets the maintenance screen. When it
   // ends, reload so every page refetches the data it was refused meanwhile.
-  const { status: maintenance } = useMaintenance();
+  const { status: maintenance, refresh: refreshMaintenance } = useMaintenance();
   const blockedByMaintenance = !!maintenance?.active && !!user && user.role !== 'SUPER_ADMIN';
+  // Signed in: re-check, so module / company maintenance for this person is known.
+  useEffect(() => { if (user?.id) refreshMaintenance(); }, [user?.id, refreshMaintenance]);
+  // One module under maintenance: its pages show a notice; every other module works.
+  const moduleDown = user && user.role !== 'SUPER_ADMIN' ? moduleMaintenanceFor(maintenance, moduleForPath(location.pathname)) : null;
   const wasBlocked = useRef(false);
   useEffect(() => {
     if (wasBlocked.current && !blockedByMaintenance) window.location.reload();
@@ -82,6 +87,8 @@ export default function DashboardLayout() {
           {!hiddenByModuleVisibility && <RelatedPages />}
           {hiddenByModuleVisibility ? (
             <AccessDenied title="This module is switched off for your company." />
+          ) : moduleDown ? (
+            <ModuleMaintenance entry={moduleDown} />
           ) : (
             <PageErrorBoundary resetKey={location.key}>
               <Suspense fallback={<RouteFallback />}>

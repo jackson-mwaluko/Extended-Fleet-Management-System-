@@ -4,7 +4,7 @@
  * new name adds it to the places, so it is entered only once.
  */
 import { useEffect, useState } from 'react';
-import { Autocomplete, TextField } from '@mui/material';
+import { Autocomplete, InputAdornment, TextField } from '@mui/material';
 import { api } from '../../api/client.js';
 
 let cache = null; // one load per session; a route save refreshes it
@@ -25,7 +25,7 @@ export function usePlaces() {
   return places;
 }
 
-export default function PlaceField({ label, value, onChange, required, helperText, size = 'small' }) {
+export default function PlaceField({ label, value, onChange, required, helperText, size = 'small', icon: Icon = null, placeholder }) {
   const places = usePlaces();
   const names = [...new Set(places.map((p) => p.name).filter(Boolean))].sort();
   return (
@@ -36,7 +36,12 @@ export default function PlaceField({ label, value, onChange, required, helperTex
       inputValue={value || ''}
       onInputChange={(_e, v) => onChange(v)}
       onChange={(_e, v) => onChange(v || '')}
-      renderInput={(params) => <TextField {...params} fullWidth size={size} label={label} required={required} helperText={helperText} />}
+      renderInput={(params) => (
+        <TextField
+          {...params} fullWidth size={size} label={label} required={required} helperText={helperText} placeholder={placeholder}
+          InputProps={Icon ? { ...params.InputProps, startAdornment: <><InputAdornment position="start"><Icon fontSize="small" sx={{ color: 'text.secondary' }} /></InputAdornment>{params.InputProps.startAdornment}</> } : params.InputProps}
+        />
+      )}
     />
   );
 }

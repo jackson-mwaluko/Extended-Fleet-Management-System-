@@ -1,5 +1,6 @@
 import ApiError from '../utils/ApiError.js';
 import { getModuleVisibility } from '../services/moduleVisibility.service.js';
+import { activeModuleMaintenance, requestCompanyIds, scopedMaintenanceError } from '../services/maintenance.service.js';
 
 function scopedCompanyId(req) {
   const header = req.get?.('X-Acting-Company');
@@ -24,6 +25,13 @@ export const requireSubscribedModule = (moduleOrResolver) => async (req, _res, n
     const modules = await getModuleVisibility(scopedCompanyId(req));
     if (!acceptableModules.some((moduleKey) => modules?.[moduleKey] !== false)) {
       return next(ApiError.forbidden(`${acceptableModules.join(' / ')} module is not enabled for this company`));
+    }
+    // A module under maintenance (everywhere, or for this company) is closed; the rest keeps working.
+    const down = await activeModuleMaintenance([...requestCompanyIds(req), scopedCompanyId(req)], acceptableModules);
+    if (down) {
+      const error = new ApiError(503, down.message, scopedMaintenanceError(down));
+      error.expose = true;
+      return next(error);
     }
     return next();
   } catch (error) { return next(error); }

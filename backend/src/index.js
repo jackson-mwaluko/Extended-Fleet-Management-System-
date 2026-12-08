@@ -7,6 +7,8 @@ import { startScheduler } from './services/scheduler.js';
 import { installNewAssetWatch } from './services/fleet/complianceIntake.service.js';
 import { installPhoneFormat } from './services/phoneFormat.middleware.js';
 import { installNameFormat } from './services/nameFormat.middleware.js';
+import { installTripCalibration } from './services/finance/tripCalibration.service.js';
+import { installTripMileage } from './services/finance/tripMileage.service.js';
 
 // Compliance hears about every new truck, trailer and driver, however it was added.
 installNewAssetWatch(prisma);
@@ -14,6 +16,10 @@ installNewAssetWatch(prisma);
 installPhoneFormat(prisma);
 // Driver names are saved in Title Case, tidied ("IDDI RASHID  MAHONDI." -> "Iddi Rashid Mahondi").
 installNameFormat(prisma);
+// Every trip is costed when it is created (and when its route, truck, distance or sub-route changes).
+installTripCalibration(prisma);
+// Driver mileage becomes a trip cost when the truck offloads (outbound) and when the trip completes (return).
+installTripMileage(prisma);
 
 await initSentry(app);
 

@@ -226,6 +226,10 @@ export const FLEET_ROLE_BUNDLES = {
     'fleet.handover.view', 'fleet.handover.create', 'fleet.handover.respond',
     'fleet.trip.view', 'fleet.route.view', 'fleet.route.overstay.manage', 'fleet.trip.create', 'fleet.trip.assign', 'fleet.trip.offer', 'fleet.trip.update', 'fleet.trip.cancel', 'fleet.trip.complete',
     'fleet.fuel.request', 'fleet.fuel.allocate',
+    // The TC runs the trip on the road: issues fuel and records the trip's
+    // weighbridge, toll, border and other charges (their own trucks only —
+    // approval stays with the OM and Finance).
+    'fleet.fuel.issue', 'fleet.expense.submit',
     'fleet.loading.record', 'fleet.offloading.record', 'fleet.compliance.awareness.view', 'fleet.tc.trip.update', 'fleet.tc.trip.update_on_behalf',
     // Cargo on their own trucks: allocate, load, start transit, arrive, offload; add clients and places.
     // Every one of these is limited to their trucks on the server (services/fleet/coordinatorTrucks.js).

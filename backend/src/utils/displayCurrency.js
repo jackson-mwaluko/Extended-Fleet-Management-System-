@@ -70,17 +70,28 @@ export async function companyRatesToTzs(companyId = null) {
   }
   const toTzs = { TZS: 1 };
   const meta = {};
+  // Every rate on file per currency, newest first, so an amount can convert at
+  // the rate in force on its own date. A company's own rates replace the
+  // group-wide ones for that currency.
+  const history = {};
+  const owner = {};
   for (const r of rows) {
     const rate = Number(r.rate);
     if (!(rate > 0)) continue;
     const base = String(r.baseCurrency).toUpperCase();
     const quote = String(r.quoteCurrency).toUpperCase();
     const ccy = quote === 'TZS' ? base : base === 'TZS' ? quote : null;
-    if (!ccy || toTzs[ccy] != null) continue; // company rows come first, newest first
-    toTzs[ccy] = quote === 'TZS' ? rate : 1 / rate;
-    meta[ccy] = { effectiveFrom: r.effectiveFrom, setById: r.createdById, groupWide: r.companyId == null };
+    if (!ccy) continue;
+    const value = quote === 'TZS' ? rate : 1 / rate;
+    const groupWide = r.companyId == null;
+    if (owner[ccy] == null) owner[ccy] = groupWide;
+    if (owner[ccy] === groupWide) (history[ccy] ||= []).push({ at: new Date(r.effectiveFrom).getTime(), rate: value });
+    if (toTzs[ccy] != null) continue; // company rows come first, newest first
+    toTzs[ccy] = value;
+    meta[ccy] = { effectiveFrom: r.effectiveFrom, setById: r.createdById, groupWide };
   }
-  return Object.keys(toTzs).length > 1 ? { toTzs, meta } : null;
+  for (const list of Object.values(history)) list.sort((a, b) => b.at - a.at);
+  return Object.keys(toTzs).length > 1 ? { toTzs, meta, history } : null;
 }
 
 /**

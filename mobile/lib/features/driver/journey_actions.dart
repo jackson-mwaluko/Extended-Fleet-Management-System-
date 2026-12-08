@@ -8,6 +8,8 @@ import '../../core/format.dart';
 import '../../core/i18n.dart';
 import '../../core/json.dart';
 import '../../widgets/common.dart';
+import '../ops/mileage_paid.dart';
+import '../ops/trip_dates.dart' show diffWords;
 import '../ops/ops_data.dart';
 import '../../core/sync.dart';
 import 'driver_data.dart';
@@ -42,6 +44,12 @@ Future<bool> runOnBehalfStage(BuildContext context, WidgetRef ref, Json trip, Jo
     builder: (_) => _StageForm(trip: trip, stage: stage, onBehalf: true),
   );
   if (saved != null && context.mounted) showMessage(context, savedMessage(tr, tr(stage.label), saved));
+  // The TC just started the journey: ask whether the driver has been paid mileage
+  // (only once it has reached the server; a queued start is asked from the trip later).
+  if (saved == SubmitResult.sent && stage.code == 'STARTED_JOURNEY' && context.mounted) {
+    final id = trip.str('id');
+    if (id != null) await askMileagePaid(context, ref, id);
+  }
   return saved != null;
 }
 
@@ -216,7 +224,7 @@ class _StageFormState extends ConsumerState<_StageForm> {
             label: tr('Loaded at journey start'),
             value: offloadedValue == null
                 ? '${fmtNum(_loaded, decimals: 2)} t'
-                : '${fmtNum(_loaded, decimals: 2)} t · ${tr('difference')} ${(_loaded! - offloadedValue).toStringAsFixed(2)} t',
+                : '${fmtNum(_loaded, decimals: 2)} t · ${diffWords(tr, offloadedValue - _loaded!, _loaded! > 0 ? (offloadedValue - _loaded!) / _loaded! * 100 : null)}',
             icon: Iconsax.weight,
           ),
         ],

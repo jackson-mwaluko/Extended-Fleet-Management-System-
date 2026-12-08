@@ -1,0 +1,256 @@
+/*
+ * Finance → Accounts payable (proposal §9): supplier bills with a three-way
+ * check (purchase order, goods received, supplier invoice), verification,
+ * approval, full / partial payment, reversal, ageing and supplier balances.
+ * Released workshop jobs done by an outside supplier can be turned into a bill
+ * in one step, without counting the repair cost twice.
+ */
+import prisma from '../../config/prisma.js';
+import asyncHandler from '../../utils/asyncHandler.js';
+import ApiError from '../../utils/ApiError.js';
+import { COST_GROUP_KEYS, PAYABLE_BILL_STATUSES, PAYMENT_METHODS } from '../../services/finance/constants.js';
+import { D, ageing, daysOverdue, monthsBetween, periodOf, round2, settledStatus } from '../../services/finance/money.js';
+import { converterFor, getFinanceSettings } from '../../services/finance/ledger.service.js';
+import {
+  assertApprovalAuthority, assertNotSelf, assertPeriodOpen, audit, ccy, dateOr, financeScope, loadOwned, money, nextNumber, withNumberRetry, writeCompany,
+} from '../../services/finance/guards.js';
+import { recordCashMovement } from './cashController.js';
+
+const outstanding = (b) => round2(D(b.amount).minus(D(b.amountPaid)));
+const shape = (b, now = new Date()) => ({ ...b, outstanding: outstanding(b), daysOverdue: PAYABLE_BILL_STATUSES.includes(b.status) ? daysOverdue(b.dueDate, now) : 0 });
+
+export const listBills = asyncHandler(async (req, res) => {
+  const companyWhere = await financeScope(req);
+  const where = { ...companyWhere };
+  if (req.query.status === 'OPEN') where.status = { in: PAYABLE_BILL_STATUSES };
+  else if (req.query.status === 'PENDING') where.status = { in: ['SUBMITTED', 'VERIFIED'] };
+  else if (req.query.status === 'OVERDUE') { where.status = { in: PAYABLE_BILL_STATUSES }; where.dueDate = { lt: new Date() }; }
+  else if (req.query.status) where.status = String(req.query.status);
+  if (req.query.q) where.OR = [{ number: { contains: String(req.query.q), mode: 'insensitive' } }, { supplierName: { contains: String(req.query.q), mode: 'insensitive' } }, { supplierInvoiceNo: { contains: String(req.query.q), mode: 'insensitive' } }];
+  const rows = await prisma.finSupplierBill.findMany({ where, orderBy: { billDate: 'desc' }, take: 500, include: { payments: { orderBy: { paidAt: 'asc' } } } });
+  const now = new Date();
+  res.json({ success: true, data: rows.map((r) => shape(r, now)) });
+});
+
+export const createBill = asyncHandler(async (req, res) => {
+  const body = req.body || {};
+  const companyId = await writeCompany(req, body.companyId);
+  const settings = await getFinanceSettings(companyId);
+  const category = String(body.category || '').toUpperCase();
+  if (!COST_GROUP_KEYS.includes(category)) throw ApiError.badRequest('Choose a cost category');
+  const amount = money(body.amount);
+  const billDate = dateOr(body.billDate);
+  await assertPeriodOpen(companyId, billDate);
+  let supplierName = String(body.supplierName || '').trim();
+  if (body.vendorId) {
+    const vendor = await prisma.vendor.findUnique({ where: { id: body.vendorId } });
+    if (!vendor || (vendor.companyId && vendor.companyId !== companyId && !vendor.allCompanies)) throw ApiError.badRequest('Supplier not found');
+    supplierName = supplierName || vendor.name;
+  }
+  if (!supplierName) throw ApiError.badRequest('Supplier is required');
+  if (body.supplierInvoiceNo) {
+    const dup = await prisma.finSupplierBill.findFirst({ where: { companyId, supplierName, supplierInvoiceNo: String(body.supplierInvoiceNo), status: { notIn: ['CANCELLED', 'REJECTED'] } } });
+    if (dup) throw ApiError.conflict(`Supplier invoice ${body.supplierInvoiceNo} from ${supplierName} is already recorded (${dup.number})`);
+  }
+  if (body.workshopJobId) {
+    const job = await prisma.workshopJob.findFirst({ where: { id: body.workshopJobId, companyId } });
+    if (!job) throw ApiError.badRequest('Workshop job not found in this company');
+    const dup = await prisma.finSupplierBill.findFirst({ where: { workshopJobId: job.id, status: { notIn: ['CANCELLED', 'REJECTED'] } } });
+    if (dup) throw ApiError.conflict(`Workshop job ${job.jobNumber} is already billed (${dup.number})`);
+  }
+  const terms = Number.isInteger(Number(body.paymentTermsDays)) ? Number(body.paymentTermsDays) : Number(settings.defaultPaymentTermsDays || 30);
+  const bill = await withNumberRetry(async () => prisma.finSupplierBill.create({
+    data: {
+      companyId,
+      number: await nextNumber(prisma, 'finSupplierBill', companyId, 'BILL', billDate),
+      vendorId: body.vendorId || null,
+      supplierName,
+      supplierInvoiceNo: body.supplierInvoiceNo || null,
+      purchaseOrderRef: body.purchaseOrderRef || null,
+      goodsReceived: !!body.goodsReceived,
+      category,
+      description: body.description || null,
+      vehicleId: body.vehicleId || null,
+      tripId: body.tripId || null,
+      workshopJobId: body.workshopJobId || null,
+      costCentreId: body.costCentreId || null,
+      isInventory: !!body.isInventory,
+      billDate,
+      dueDate: body.dueDate ? dateOr(body.dueDate) : new Date(billDate.getTime() + terms * 864e5),
+      currency: ccy(body.currency, settings.reportingCurrency),
+      amount,
+      documentKey: body.documentKey || null,
+      createdById: req.user.id,
+    },
+  }));
+  await audit(req, 'CREATE', 'FinSupplierBill', bill.id, { number: bill.number, supplierName, amount, currency: bill.currency });
+  res.status(201).json({ success: true, data: shape(bill) });
+});
+
+/** Finance confirms the bill matches the purchase order and what was received. */
+export const verifyBill = asyncHandler(async (req, res) => {
+  const bill = await loadOwned(req, 'finSupplierBill', req.params.id);
+  if (bill.status !== 'SUBMITTED') throw ApiError.conflict('Only a submitted bill can be verified');
+  if (!bill.goodsReceived && !req.body?.goodsReceived) throw ApiError.badRequest('Confirm the goods or services were received before verifying');
+  const updated = await prisma.finSupplierBill.update({ where: { id: bill.id }, data: { status: 'VERIFIED', goodsReceived: true, verifiedById: req.user.id, verifiedAt: new Date() } });
+  await audit(req, 'VERIFY', 'FinSupplierBill', bill.id, { number: bill.number });
+  res.json({ success: true, data: shape(updated) });
+});
+
+export const approveBill = asyncHandler(async (req, res) => {
+  const bill = await loadOwned(req, 'finSupplierBill', req.params.id);
+  if (bill.status !== 'VERIFIED') throw ApiError.conflict('Verify the bill before approving it');
+  assertNotSelf(bill, req.user);
+  await assertApprovalAuthority(req.user, bill.companyId, bill.amount, bill.currency);
+  await assertPeriodOpen(bill.companyId, bill.billDate);
+  const updated = await prisma.finSupplierBill.update({ where: { id: bill.id }, data: { status: 'APPROVED', approvedById: req.user.id, approvedAt: new Date() } });
+  await audit(req, 'APPROVE', 'FinSupplierBill', bill.id, { number: bill.number });
+  res.json({ success: true, data: shape(updated) });
+});
+
+export const rejectBill = asyncHandler(async (req, res) => {
+  const reason = String(req.body?.reason || '').trim();
+  if (!reason) throw ApiError.badRequest('A reason is required');
+  const bill = await loadOwned(req, 'finSupplierBill', req.params.id);
+  if (!['SUBMITTED', 'VERIFIED'].includes(bill.status)) throw ApiError.conflict('Only a bill awaiting approval can be rejected');
+  const updated = await prisma.finSupplierBill.update({ where: { id: bill.id }, data: { status: 'REJECTED', rejectionReason: reason } });
+  await audit(req, 'REJECT', 'FinSupplierBill', bill.id, { number: bill.number, reason });
+  res.json({ success: true, data: shape(updated) });
+});
+
+export const payBill = asyncHandler(async (req, res) => {
+  const body = req.body || {};
+  const bill = await loadOwned(req, 'finSupplierBill', req.params.id);
+  if (!PAYABLE_BILL_STATUSES.includes(bill.status)) throw ApiError.conflict('Only an approved bill can be paid');
+  const amount = money(body.amount);
+  if (D(amount).gt(outstanding(bill))) throw ApiError.badRequest(`Amount exceeds the unpaid balance of ${outstanding(bill).toLocaleString()} ${bill.currency}`);
+  const paidAt = dateOr(body.paidAt);
+  await assertPeriodOpen(bill.companyId, paidAt);
+  const payment = await withNumberRetry(() => prisma.$transaction(async (tx) => {
+    const created = await tx.finSupplierPayment.create({
+      data: {
+        companyId: bill.companyId,
+        number: await nextNumber(tx, 'finSupplierPayment', bill.companyId, 'PAY', paidAt),
+        billId: bill.id,
+        amount,
+        currency: bill.currency,
+        paidAt,
+        method: PAYMENT_METHODS.includes(body.method) ? body.method : 'BANK',
+        reference: body.reference || null,
+        accountId: body.accountId || null,
+        createdById: req.user.id,
+      },
+    });
+    const paid = round2(D(bill.amountPaid).plus(D(amount)));
+    await tx.finSupplierBill.update({ where: { id: bill.id }, data: { amountPaid: paid, status: settledStatus(bill.amount, paid, { openStatus: 'APPROVED', partStatus: 'PARTIALLY_PAID', paidStatus: 'PAID' }) } });
+    if (body.accountId) {
+      await recordCashMovement(tx, { companyId: bill.companyId, accountId: body.accountId, direction: 'OUT', amount, currency: bill.currency, txnDate: paidAt, description: `Payment ${created.number} · ${bill.supplierName} · ${bill.number}`, reference: body.reference, sourceType: 'SUPPLIER_PAYMENT', sourceId: created.id, userId: req.user.id });
+    }
+    return created;
+  }));
+  await audit(req, 'PAY', 'FinSupplierBill', bill.id, { payment: payment.number, amount });
+  res.status(201).json({ success: true, data: payment });
+});
+
+export const reversePayment = asyncHandler(async (req, res) => {
+  const reason = String(req.body?.reason || '').trim();
+  if (!reason) throw ApiError.badRequest('A reason is required');
+  const payment = await loadOwned(req, 'finSupplierPayment', req.params.paymentId, { bill: true });
+  if (payment.reversedAt) throw ApiError.conflict('This payment is already reversed');
+  const now = new Date();
+  await assertPeriodOpen(payment.companyId, now);
+  await prisma.$transaction(async (tx) => {
+    await tx.finSupplierPayment.update({ where: { id: payment.id }, data: { reversedAt: now, reversedById: req.user.id, reversalReason: reason } });
+    const paid = round2(D(payment.bill.amountPaid).minus(D(payment.amount)));
+    await tx.finSupplierBill.update({ where: { id: payment.billId }, data: { amountPaid: paid, status: settledStatus(payment.bill.amount, paid, { openStatus: 'APPROVED', partStatus: 'PARTIALLY_PAID', paidStatus: 'PAID' }) } });
+    if (payment.accountId) {
+      await recordCashMovement(tx, { companyId: payment.companyId, accountId: payment.accountId, direction: 'IN', amount: Number(payment.amount), currency: payment.currency, txnDate: now, description: `Reversal of ${payment.number}: ${reason}`, reference: payment.reference, sourceType: 'REVERSAL', sourceId: payment.id, userId: req.user.id });
+    }
+  });
+  await audit(req, 'REVERSE', 'FinSupplierPayment', payment.id, { reason });
+  res.json({ success: true });
+});
+
+export const supplierSummary = asyncHandler(async (req, res) => {
+  const companyWhere = await financeScope(req);
+  const { convert, currency } = await converterFor(req.actingCompanyId || req.user.companyId, req.query.currency);
+  const bills = await prisma.finSupplierBill.findMany({ where: { ...companyWhere, status: { notIn: ['CANCELLED', 'REJECTED'] } }, include: { payments: { where: { reversedAt: null }, select: { paidAt: true, amount: true } } } });
+  const now = new Date();
+  const by = new Map();
+  for (const b of bills) {
+    const key = b.vendorId || b.supplierName;
+    const row = by.get(key) || { vendorId: b.vendorId, supplier: b.supplierName, bills: 0, billed: 0, paid: 0, outstanding: 0, overdue: 0, pending: 0 };
+    const total = convert(b.amount, b.currency, b.billDate);
+    if (total == null) continue;
+    const paid = convert(b.amountPaid, b.currency, b.billDate);
+    row.bills += 1; row.billed += total; row.paid += paid;
+    if (PAYABLE_BILL_STATUSES.includes(b.status)) { row.outstanding += total - paid; if (daysOverdue(b.dueDate, now) > 0) row.overdue += total - paid; }
+    if (['SUBMITTED', 'VERIFIED'].includes(b.status)) row.pending += total;
+    by.set(key, row);
+  }
+  const rows = [...by.values()].map((r) => ({ ...r, billed: round2(r.billed), paid: round2(r.paid), outstanding: round2(r.outstanding), overdue: round2(r.overdue), pending: round2(r.pending) })).sort((a, b) => b.outstanding - a.outstanding);
+  const openBills = bills.filter((b) => PAYABLE_BILL_STATUSES.includes(b.status));
+  const open = openBills.map((b) => ({ dueDate: b.dueDate, outstanding: outstanding(b), currency: b.currency, date: b.billDate }));
+
+  // Billed against paid, month by month over the last six months.
+  const start = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - 5, 1));
+  const trendBy = new Map(monthsBetween(start, now).map((m) => [m, { period: m, billed: 0, paid: 0 }]));
+  for (const b of bills) {
+    const bk = trendBy.get(periodOf(b.billDate));
+    if (bk) bk.billed += convert(b.amount, b.currency, b.billDate) || 0;
+    for (const pmt of b.payments || []) {
+      const pk = trendBy.get(periodOf(pmt.paidAt));
+      if (pk) pk.paid += convert(pmt.amount, b.currency, pmt.paidAt) || 0;
+    }
+  }
+  const trend = [...trendBy.values()].map((x) => ({ ...x, billed: round2(x.billed), paid: round2(x.paid) }));
+  const thisMonth = trend[trend.length - 1] || { billed: 0, paid: 0 };
+  const lastMonth = trend[trend.length - 2] || { billed: 0, paid: 0 };
+  const weekAhead = new Date(now.getTime() + 7 * 864e5);
+  const dueSoon = openBills.filter((b) => b.dueDate >= now && b.dueDate <= weekAhead);
+  const pendingBills = bills.filter((b) => ['SUBMITTED', 'VERIFIED'].includes(b.status));
+  const value = (list) => round2(list.reduce((x, b) => x + (convert(outstanding(b), b.currency, b.billDate) || 0), 0));
+  const totals = {
+    openBills: openBills.length,
+    overdueBills: openBills.filter((b) => daysOverdue(b.dueDate, now) > 0).length,
+    suppliers: rows.filter((r) => r.outstanding > 0).length,
+    dueNext7Days: value(dueSoon),
+    dueNext7DaysBills: dueSoon.length,
+    pendingBills: pendingBills.length,
+    pending: round2(rows.reduce((x, r) => x + r.pending, 0)),
+    paidThisMonth: thisMonth.paid,
+    paidLastMonth: lastMonth.paid,
+    billedThisMonth: thisMonth.billed,
+    billedLastMonth: lastMonth.billed,
+  };
+  res.json({ success: true, data: { currency, rows, ageing: ageing(open, convert, now), totals, trend } });
+});
+
+/** Released/completed outside-supplier workshop jobs not yet billed. */
+export const workshopCandidates = asyncHandler(async (req, res) => {
+  const companyWhere = await financeScope(req);
+  const billed = await prisma.finSupplierBill.findMany({ where: { ...companyWhere, workshopJobId: { not: null }, status: { notIn: ['CANCELLED', 'REJECTED'] } }, select: { workshopJobId: true } });
+  const jobs = await prisma.workshopJob.findMany({
+    where: { ...companyWhere, vendorId: { not: null }, totalCost: { gt: 0 }, status: { in: ['COMPLETED', 'RELEASED'] }, id: { notIn: billed.map((b) => b.workshopJobId) }, AND: [{ OR: [{ costResponsibility: null }, { costResponsibility: { not: 'INSURANCE' } }] }] },
+    select: { id: true, jobNumber: true, vehicleId: true, vendorId: true, description: true, totalCost: true, currency: true, releasedAt: true, companyId: true },
+    orderBy: { updatedAt: 'desc' },
+    take: 100,
+  });
+  const [vendors, vehicles] = await Promise.all([
+    prisma.vendor.findMany({ where: { id: { in: [...new Set(jobs.map((j) => j.vendorId))] } }, select: { id: true, name: true } }),
+    prisma.vehicle.findMany({ where: { id: { in: [...new Set(jobs.map((j) => j.vehicleId))] } }, select: { id: true, registrationNumber: true } }),
+  ]);
+  const vendorBy = new Map(vendors.map((v) => [v.id, v.name]));
+  const vehicleBy = new Map(vehicles.map((v) => [v.id, v.registrationNumber]));
+  res.json({ success: true, data: jobs.map((j) => ({ ...j, supplierName: vendorBy.get(j.vendorId) || 'Supplier', vehicle: vehicleBy.get(j.vehicleId) || null })) });
+});
+
+export const suppliers = asyncHandler(async (req, res) => {
+  const companyId = req.actingCompanyId || req.user.companyId || null;
+  const rows = await prisma.vendor.findMany({
+    where: companyId ? { OR: [{ companyId }, { companyId: null }, { allCompanies: true }] } : {},
+    select: { id: true, name: true, category: true },
+    orderBy: { name: 'asc' },
+  });
+  res.json({ success: true, data: rows });
+});

@@ -7,7 +7,6 @@ import {
 import { alpha } from '@mui/material/styles';
 import { DataGrid } from '@mui/x-data-grid';
 import AddIcon from '@mui/icons-material/Add';
-import DeleteIcon from '@mui/icons-material/DeleteOutline';
 import EditIcon from '@mui/icons-material/EditOutlined';
 import TimerIcon from '@mui/icons-material/TimerOutlined';
 import TimelineIcon from '@mui/icons-material/TimelineOutlined';
@@ -24,9 +23,10 @@ import { pageSx } from './_ui.jsx';
 import { Deck, Glass, MiniStat, SlimHeader, StatusPill } from '../../components/dashboard/commandUi.jsx';
 import RouteStageDialog from '../../components/fleet/RouteStageDialog.jsx';
 import { useAuth } from '../../context/AuthContext.jsx';
+import RouteFormDialog from '../../components/fleet/RouteFormDialog.jsx';
 
 const blankPoint = () => ({ locationName: '', stationName: '', expectedLitres: '', distanceFromOriginKm: '', region: '', country: '' });
-const blank = { name: '', origin: '', destination: '', distanceKm: '', expectedHours: '', overstayDays: '', warningDays: '', isCrossBorder: false, complianceOperation: 'LOCAL', refuelPoints: [blankPoint()], restStops: [], borders: [] };
+const blank = { name: '', origin: '', destination: '', distanceKm: '', expectedHours: '', overstayDays: '', warningDays: '', isCrossBorder: false, complianceOperation: 'LOCAL', refuelPoints: [blankPoint()], restStops: [], borders: [], charges: [], mileageRate: '', allowanceRate: '' };
 const blankBorder = () => ({ borderIn: '', borderOut: '' });
 const crosses = (op) => ['CROSS_BORDER', 'TRANSIT'].includes(op);
 const OPS = [
@@ -89,7 +89,13 @@ export default function Routes() {
   useEffect(() => { load(); }, [load]);
 
   const open = (row = null) => {
-    setForm(row ? { ...row, distanceKm: row.distanceKm || '', expectedHours: row.expectedHours || '', overstayDays: row.overstayDays ?? '', warningDays: row.warningDays ?? '', borders: Array.isArray(row.borders) && row.borders.length ? row.borders.map((b) => ({ borderIn: b.borderIn || '', borderOut: b.borderOut || '' })) : (crosses(row.complianceOperation) || row.isCrossBorder ? [blankBorder()] : []), refuelPoints: row.refuelPoints?.length ? row.refuelPoints.map((p) => ({ ...p, expectedLitres: p.expectedLitres || '', distanceFromOriginKm: p.distanceFromOriginKm || '' })) : [blankPoint()] } : { ...blank, refuelPoints: [blankPoint()] });
+    // A saved route's tolls, toll gates and weighbridges load after the dialog opens.
+    if (row?.id) {
+      api.get(`/fleet/routes/${row.id}/charges`, { _silent: true })
+        .then(({ data }) => setForm((f) => (f.id === row.id ? { ...f, charges: (data.data || []).map((c) => ({ ...c, amount: String(c.amount) })) } : f)))
+        .catch(() => {});
+    }
+    setForm(row ? { ...row, charges: [], mileageRate: row.mileageRate ?? '', allowanceRate: row.allowanceRate ?? '', distanceKm: row.distanceKm || '', expectedHours: row.expectedHours || '', overstayDays: row.overstayDays ?? '', warningDays: row.warningDays ?? '', borders: Array.isArray(row.borders) && row.borders.length ? row.borders.map((b) => ({ borderIn: b.borderIn || '', borderOut: b.borderOut || '' })) : (crosses(row.complianceOperation) || row.isCrossBorder ? [blankBorder()] : []), refuelPoints: row.refuelPoints?.length ? row.refuelPoints.map((p) => ({ ...p, expectedLitres: p.expectedLitres || '', distanceFromOriginKm: p.distanceFromOriginKm || '', pricePerLitre: p.pricePerLitre ?? '', currency: p.currency || 'TZS' })) : [blankPoint()] } : { ...blank, refuelPoints: [blankPoint()] });
     setDialog(true);
   };
   const setPoint = (index, key, value) => setForm((current) => ({ ...current, refuelPoints: current.refuelPoints.map((p, i) => (i === index ? { ...p, [key]: value } : p)) }));
@@ -115,7 +121,11 @@ export default function Routes() {
     setSaving(true);
     try {
       const crossing = crosses(form.complianceOperation) || form.isCrossBorder;
-      const payload = { ...form, name, restStops: form.restStops || [], borders: crossing ? (form.borders || []).filter((b) => b.borderIn.trim() || b.borderOut.trim()).map((b) => ({ borderIn: b.borderIn.trim(), borderOut: b.borderOut.trim() })) : [], distanceKm: form.distanceKm ? Number(form.distanceKm) : undefined, expectedHours: form.expectedHours ? Number(form.expectedHours) : undefined, overstayDays: form.overstayDays === '' ? null : Number(form.overstayDays), warningDays: form.warningDays === '' ? null : Number(form.warningDays), refuelPoints: form.refuelPoints.filter((p) => p.locationName).map((p, i) => ({ ...p, sequence: i + 1, expectedLitres: p.expectedLitres ? Number(p.expectedLitres) : undefined, distanceFromOriginKm: p.distanceFromOriginKm ? Number(p.distanceFromOriginKm) : undefined })) };
+      const payload = { ...form, name, restStops: form.restStops || [], borders: crossing ? (form.borders || []).filter((b) => b.borderIn.trim() || b.borderOut.trim()).map((b) => ({ borderIn: b.borderIn.trim(), borderOut: b.borderOut.trim() })) : [], distanceKm: form.distanceKm ? Number(form.distanceKm) : undefined, expectedHours: form.expectedHours ? Number(form.expectedHours) : undefined, overstayDays: form.overstayDays === '' ? null : Number(form.overstayDays), warningDays: form.warningDays === '' ? null : Number(form.warningDays), refuelPoints: form.refuelPoints.filter((p) => p.locationName || p.stationName).map((p, i) => ({ ...p, locationName: p.locationName || p.stationName, sequence: i + 1, expectedLitres: p.expectedLitres ? Number(p.expectedLitres) : undefined, distanceFromOriginKm: p.distanceFromOriginKm ? Number(p.distanceFromOriginKm) : undefined, pricePerLitre: p.pricePerLitre === '' || p.pricePerLitre == null ? null : Number(p.pricePerLitre), currency: p.currency || 'TZS' })),
+        plannedFuelLitres: form.plannedFuelLitres === '' || form.plannedFuelLitres == null ? null : Number(form.plannedFuelLitres),
+        mileageRate: form.mileageRate === '' || form.mileageRate == null ? null : Number(form.mileageRate),
+        allowanceRate: form.allowanceRate === '' || form.allowanceRate == null ? null : Number(form.allowanceRate),
+        charges: (form.charges || []).filter((c) => Number(c.amount) > 0).map((c) => ({ code: c.code, label: c.label || c.location, location: c.location, basis: c.basis, amount: Number(c.amount), currency: c.currency })) };
       if (form.id) await api.patch(`/fleet/routes/${form.id}`, payload, { _silent: true }); else await api.post('/fleet/routes', payload, { _silent: true });
       toast.success('Route saved'); setDialog(false); forgetPlaces(); load();
     } catch (e) { toast.error(e.response?.data?.message || 'Could not save route'); } finally { setSaving(false); }
@@ -257,79 +267,15 @@ export default function Routes() {
 
       </Deck>
 
-      <ResponsiveDialog open={dialog} onClose={() => setDialog(false)} maxWidth="md" fullWidth PaperProps={{ sx: { borderRadius: 4 } }}>
-        <DialogTitle sx={{ fontWeight: 900 }}>{form.id ? 'Edit route' : 'New route'}</DialogTitle>
-        <DialogContent dividers>
-          <Grid container spacing={2}>
-            <Grid item xs={12}><TextField fullWidth size="small" label="Route name" helperText="Leave empty to name it Origin → Destination" value={form.name} onChange={(e) => setForm((f) => ({ ...f, name: e.target.value }))} /></Grid>
-            {/* Picked from the places list; a new town typed here becomes a place when the route is saved. */}
-            <Grid item xs={12} sm={6}><PlaceField label="Origin" value={form.origin} onChange={(v) => setForm((f) => ({ ...f, origin: v }))} helperText="Pick a place or type a new one" /></Grid>
-            <Grid item xs={12} sm={6}><PlaceField label="Destination" value={form.destination} onChange={(v) => setForm((f) => ({ ...f, destination: v }))} /></Grid>
-            <Grid item xs={6} sm={3}><TextField fullWidth size="small" type="number" label="Distance (km)" value={form.distanceKm} onChange={(e) => setForm((f) => ({ ...f, distanceKm: e.target.value }))} /></Grid>
-            <Grid item xs={6} sm={3}><TextField fullWidth size="small" type="number" label="Expected hours" value={form.expectedHours} onChange={(e) => setForm((f) => ({ ...f, expectedHours: e.target.value }))} /></Grid>
-            <Grid item xs={12} sm={6}><TextField select fullWidth size="small" label="Compliance class" value={form.complianceOperation || (form.isCrossBorder ? 'CROSS_BORDER' : 'LOCAL')} onChange={(e) => setForm((f) => ({ ...f, complianceOperation: e.target.value, isCrossBorder: crosses(e.target.value), borders: crosses(e.target.value) && !(f.borders || []).length ? [blankBorder()] : f.borders }))}>{OPS.map(([value, label]) => <MenuItem key={value} value={value}>{label}</MenuItem>)}</TextField></Grid>
-            <Grid item xs={6} sm={3}><TextField fullWidth size="small" type="number" label="Overstay after (days)" value={form.overstayDays} onChange={(e) => setForm((f) => ({ ...f, overstayDays: e.target.value }))} inputProps={{ min: 0, max: 365 }} /></Grid>
-            <Grid item xs={6} sm={3}><TextField fullWidth size="small" type="number" label="Warn after (days)" value={form.warningDays} onChange={(e) => setForm((f) => ({ ...f, warningDays: e.target.value }))} inputProps={{ min: 0, max: 365 }} /></Grid>
-            {/* Always on the form: adding a border to a local route makes it cross-border. */}
-            {(
-              <Grid item xs={12}>
-                <Box sx={{ p: 1.5, borderRadius: 2.5, border: '1px solid', borderColor: (t) => alpha(t.palette.warning.main, 0.35), bgcolor: (t) => alpha(t.palette.warning.main, 0.04) }}>
-                  <Typography variant="subtitle2" fontWeight={800}>Border crossings</Typography>
-                  <Typography variant="body2" color="text.secondary" sx={{ mb: 1.25 }}>
-                    In the order the truck crosses them — e.g. Dar → Ndola: border in Tunduma, border out Nakonde. Each one shows on the trip as its own Border in / Border out dates.
-                    {!(crosses(form.complianceOperation) || form.isCrossBorder) && ' Adding one makes this a cross-border route.'}
-                  </Typography>
-                  <Stack spacing={1}>
-                    {(form.borders || []).map((b, index) => {
-                      const change = (field, value) => setForm((f) => ({ ...f, borders: f.borders.map((x, i) => (i === index ? { ...x, [field]: value } : x)) }));
-                      return (
-                        <Stack key={index} direction={{ xs: 'column', sm: 'row' }} spacing={1} alignItems={{ sm: 'center' }}>
-                          <Chip size="small" label={`Border ${index + 1}`} sx={{ fontWeight: 800, alignSelf: { xs: 'flex-start', sm: 'center' } }} />
-                          <TextField fullWidth size="small" label="Border in (post)" placeholder="e.g. Tunduma" value={b.borderIn} onChange={(e) => change('borderIn', e.target.value)} />
-                          <TextField fullWidth size="small" label="Border out (post)" placeholder="e.g. Nakonde" value={b.borderOut} onChange={(e) => change('borderOut', e.target.value)} />
-                          <IconButton aria-label={`Remove border ${index + 1}`} onClick={() => setForm((f) => ({ ...f, borders: f.borders.filter((_x, i) => i !== index) }))}><DeleteIcon /></IconButton>
-                        </Stack>
-                      );
-                    })}
-                  </Stack>
-                  <Button startIcon={<AddIcon />} sx={{ mt: 1 }} disabled={(form.borders || []).length >= 6} onClick={() => setForm((f) => ({ ...f, borders: [...(f.borders || []), blankBorder()], ...(crosses(f.complianceOperation) ? {} : { complianceOperation: 'CROSS_BORDER', isCrossBorder: true }) }))}>Add border crossing</Button>
-                </Box>
-              </Grid>
-            )}
-            <Grid item xs={12}><Typography variant="subtitle2" fontWeight={800}>Refuelling points</Typography></Grid>
-            {form.refuelPoints.map((point, index) => (
-              <Grid item xs={12} key={point.id || index}>
-                <Box sx={{ p: 1.5, borderRadius: 2.5, border: '1px solid', borderColor: (t) => alpha(t.palette.divider, 0.7) }}>
-                  <Grid container spacing={1.5} alignItems="center">
-                    <Grid item xs={12} sm={3}><TextField fullWidth size="small" label={`Point ${index + 1}`} value={point.locationName} onChange={(e) => setPoint(index, 'locationName', e.target.value)} /></Grid>
-                    <Grid item xs={12} sm={3}><TextField fullWidth size="small" label="Fuel station" value={point.stationName || ''} onChange={(e) => setPoint(index, 'stationName', e.target.value)} /></Grid>
-                    <Grid item xs={6} sm={2}><TextField fullWidth size="small" type="number" label="Litres" value={point.expectedLitres} onChange={(e) => setPoint(index, 'expectedLitres', e.target.value)} /></Grid>
-                    <Grid item xs={6} sm={2}><TextField fullWidth size="small" type="number" label="Distance km" value={point.distanceFromOriginKm} onChange={(e) => setPoint(index, 'distanceFromOriginKm', e.target.value)} /></Grid>
-                    <Grid item xs={10} sm={1}><TextField fullWidth size="small" label="Country" value={point.country || ''} onChange={(e) => setPoint(index, 'country', e.target.value)} /></Grid>
-                    <Grid item xs={2} sm={1}><IconButton disabled={form.refuelPoints.length === 1} onClick={() => setForm((f) => ({ ...f, refuelPoints: f.refuelPoints.filter((_p, i) => i !== index) }))}><DeleteIcon /></IconButton></Grid>
-                  </Grid>
-                </Box>
-              </Grid>
-            ))}
-            <Grid item xs={12}><Button startIcon={<AddIcon />} onClick={() => setForm((f) => ({ ...f, refuelPoints: [...f.refuelPoints, blankPoint()] }))}>Add point</Button></Grid>
-            <Grid item xs={12}><Divider sx={{ my: 1 }} /><Typography fontWeight={800}>Rest & parking stops</Typography><Typography variant="body2" color="text.secondary">Add approved places where drivers can park, rest or stay overnight along this route.</Typography></Grid>
-            {(form.restStops || []).map((stop, index) => {
-              const change = (field, value) => setForm((f) => ({ ...f, restStops: f.restStops.map((s, i) => i === index ? { ...s, [field]: value } : s) }));
-              return <Grid item xs={12} key={index}><Box sx={{ p: 1.5, border: '1px solid', borderColor: 'divider', borderRadius: 2 }}><Grid container spacing={1}>
-                <Grid item xs={12} sm={4}><TextField fullWidth size="small" required label="Rest / parking location" value={stop.locationName} onChange={(e) => change('locationName', e.target.value)} /></Grid>
-                <Grid item xs={6} sm={3}><TextField select fullWidth size="small" label="Stop type" value={stop.type} onChange={(e) => change('type', e.target.value)}><MenuItem value="REST">Rest stop</MenuItem><MenuItem value="PARKING">Parking</MenuItem><MenuItem value="OVERNIGHT">Overnight rest</MenuItem></TextField></Grid>
-                <Grid item xs={3} sm={2}><TextField fullWidth size="small" type="number" label="Journey day" value={stop.dayNumber ?? ''} onChange={(e) => change('dayNumber', e.target.value)} inputProps={{ min: 1 }} /></Grid>
-                <Grid item xs={3} sm={2}><TextField fullWidth size="small" type="number" label="Km from start" value={stop.distanceFromOriginKm ?? ''} onChange={(e) => change('distanceFromOriginKm', e.target.value)} inputProps={{ min: 0 }} /></Grid>
-                <Grid item xs={12} sm={1}><IconButton aria-label="Remove rest stop" onClick={() => setForm((f) => ({ ...f, restStops: f.restStops.filter((_, i) => i !== index) }))}><DeleteIcon /></IconButton></Grid>
-                <Grid item xs={12} sm={3}><TextField fullWidth size="small" label="Country" value={stop.country || ''} onChange={(e) => change('country', e.target.value)} /></Grid>
-                <Grid item xs={12} sm={9}><TextField fullWidth size="small" label="Access, parking & rest instructions" value={stop.notes || ''} onChange={(e) => change('notes', e.target.value)} /></Grid>
-              </Grid></Box></Grid>;
-            })}
-            <Grid item xs={12}><Button startIcon={<AddIcon />} onClick={() => setForm((f) => ({ ...f, restStops: [...(f.restStops || []), { locationName: '', type: 'OVERNIGHT', dayNumber: '', distanceFromOriginKm: '', country: '', notes: '' }] }))}>Add rest / parking stop</Button></Grid>
-          </Grid>
-        </DialogContent>
-        <DialogActions sx={{ px: 3, pb: 2 }}><Button onClick={() => setDialog(false)}>Cancel</Button><Button variant="contained" disabled={saving} onClick={save}>{saving ? 'Saving…' : 'Save route'}</Button></DialogActions>
-      </ResponsiveDialog>
+      <RouteFormDialog
+        open={dialog}
+        form={form}
+        setForm={setForm}
+        saving={saving}
+        onClose={() => setDialog(false)}
+        onSave={save}
+        onOpenRoute={(id) => { const r = rows.find((x) => x.id === id); if (r && canEditRoute(r)) open(r); }}
+      />
 
       <ResponsiveDialog open={!!overstay} onClose={() => setOverstay(null)} maxWidth="xs" fullWidth PaperProps={{ sx: { borderRadius: 4 } }}>
         <DialogTitle sx={{ fontWeight: 900 }}>Overstay{overstay?.name ? ` · ${overstay.name}` : ''}</DialogTitle>

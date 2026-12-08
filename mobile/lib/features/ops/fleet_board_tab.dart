@@ -1,5 +1,6 @@
 import 'duty_dashboards.dart';
 import '../../widgets/trip_route.dart';
+import 'bulk_route_charges.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
@@ -80,6 +81,9 @@ class _FleetBoardTabState extends ConsumerState<FleetBoardTab> {
     // "Fleet" tab keeps a plain top bar.
     final hero = widget.showGreeting;
     final shortcuts = <(IconData, String, Widget Function())>[
+      // Planned route charges for many trucks at once (weighbridges, tolls, borders).
+      if (canPostBulkCharges(session))
+        (Iconsax.receipt_2, tr('Route charges'), () => const BulkRouteChargesScreen()),
       if (session.can('fleet.handover.view'))
         (Iconsax.convert_card, tr('Handovers'), () => const HandoverScreen()),
       if (session.can('fleet.driver.view') &&

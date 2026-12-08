@@ -1,4 +1,5 @@
 import prisma from '../../config/prisma.js';
+import { notifyReadyToBill } from '../../services/finance/billing.service.js';
 import { finishEndedBookings, linkBookingToTrip, startWaitingBookings } from '../../services/fleet/booking.service.js';
 import { urlForKey } from '../../services/storage.service.js';
 import { cleanShipmentNumber, assertShipmentNumberFree } from '../../services/fleet/reference.js';
@@ -452,6 +453,7 @@ export const offloadShipment = asyncHandler(async (req, res) => {
   const canOverrideRate = await hasFleetPermission(req.user, 'fleet.cargo.rate.override', trip?.companyId);
   const rec = await recordCargoOffload(req.params.id, req.body, req.user, { canOverrideRate });
   await logActivity({ userId: req.user.id, action: 'CARGO_OFFLOAD', entity: 'OffloadingRecord', entityId: rec.id, ipAddress: req.ip });
+  notifyReadyToBill(req.params.id); // Finance hears the truck can be billed (never blocks the reply)
   res.status(201).json({ success: true, data: rec });
 });
 

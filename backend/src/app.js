@@ -44,6 +44,9 @@ const allowedOrigins = String(
   .map((origin) => origin.trim().replace(/\/$/, ''))
   .filter(Boolean);
 
+// Add local network frontend
+allowedOrigins.push('http://192.168.3.229:5173');
+
 const LOCAL_DEV_ORIGIN = /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/;
 
 function isAllowedOrigin(origin) {

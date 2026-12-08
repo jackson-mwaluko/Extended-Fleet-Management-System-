@@ -183,6 +183,7 @@ export async function createTrip(data, actor) {
     routeTemplate = await prisma.route.findFirst({ where: { id: resolved.routeId, companyId: resolved.companyId, isActive: true }, include: { refuelPoints: { where: { isActive: true }, orderBy: { sequence: 'asc' } } } });
     if (!routeTemplate) throw ApiError.badRequest('Selected route does not belong to this company or is inactive');
     if (resolved.standardDistanceKm == null && routeTemplate.distanceKm != null) resolved.standardDistanceKm = routeTemplate.distanceKm;
+    if (resolved.fuelAllocationLitres == null && Number(routeTemplate.plannedFuelLitres) > 0) resolved.fuelAllocationLitres = Number(routeTemplate.plannedFuelLitres);
     if (resolved.fuelAllocationLitres == null && routeTemplate.refuelPoints?.length) {
       const planned = routeTemplate.refuelPoints.reduce((sum, p) => sum + Number(p.expectedLitres || 0), 0);
       if (planned > 0) resolved.fuelAllocationLitres = planned;

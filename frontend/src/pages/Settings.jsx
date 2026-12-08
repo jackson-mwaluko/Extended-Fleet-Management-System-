@@ -29,6 +29,7 @@ import { useColorMode } from '../context/ColorModeContext.jsx';
 import { useAuth } from '../context/AuthContext.jsx';
 import FleetSettings from './fleet/FleetSettings.jsx';
 import MaintenanceSettings from './settings/MaintenanceSettings.jsx';
+import ScopedMaintenanceSettings from './settings/ScopedMaintenanceSettings.jsx';
 import FleetAccess from './fleet/FleetAccess.jsx';
 import RolePermissionMatrix from './fleet/RolePermissionMatrix.jsx';
 import DataManagement from './settings/DataManagement.jsx';
@@ -299,6 +300,7 @@ export default function Settings() {
           )}
 
           {isSuperAdmin && <MaintenanceSettings />}
+          {isSuperAdmin && <ScopedMaintenanceSettings />}
 
           {isSuperAdmin && (
             <SettingsSection

@@ -19,13 +19,15 @@ const moves = vi.hoisted(() => []);
 vi.mock('../src/services/fleet/cargoMovement.service.js', () => ({
   startCargoTransit: vi.fn(async (id, actor, opts) => { moves.push(['IN_TRANSIT', opts.at]); return { id, status: 'IN_TRANSIT' }; }),
   markCargoArrived: vi.fn(async (id, actor, opts) => { moves.push(['ARRIVED', opts.at]); return { id, status: 'ARRIVED' }; }),
+  recordCargoOffload: vi.fn(async (id, payload) => { moves.push(['OFFLOADED', payload.offloadedDate, payload.deliveredTonnage]); return { id: 'off1' }; }),
 }));
+vi.mock('../src/services/finance/billing.service.js', () => ({ notifyReadyToBill: vi.fn(async () => 0) }));
 vi.mock('../src/utils/fleetAccess.js', () => ({
   canAccessFleetCompany: vi.fn(async () => true),
   fleetScopeWhere: vi.fn(() => ({})),
   hasFleetPermission: vi.fn(async (user, perm) => user.id === 'loader' && perm === 'fleet.cargo.loading.all'),
 }));
-const { recordTripMilestone, milestoneOrderProblem, milestoneRights } = await import('../src/controllers/fleet/tripTimelineController.js');
+const { recordTripMilestone, milestoneOrderProblem, milestoneRights, cargoDateBlock, cargoDateMismatches, needsOffloadTonnes } = await import('../src/controllers/fleet/tripTimelineController.js');
 const { MILESTONE_BY_KEY } = await import('../src/services/fleet/tripStages.service.js');
 
 const DAY = 864e5;
@@ -98,5 +100,39 @@ describe('recording a trip date', () => {
     // A dispatch trip keeps its own status flow.
     const dispatch = { ...loaded, tripKind: 'DISPATCH' };
     expect((await call({ id: 'tc-user', role: 'TRANSPORT_COORDINATOR' }, { milestone: 'DEPARTED', at: day(2).toISOString() }, dispatch)).movedTo).toBeNull();
+  });
+
+  it('will not record a cargo date ahead of the shipment status', async () => {
+    const allocated = { ...baseTrip, tripKind: 'CARGO_MOVEMENT', status: 'ALLOCATED', loadedAt: null, actualDeparture: null };
+    db.trip.update.mockClear();
+    await expect(call({ id: 'tc-user', role: 'TRANSPORT_COORDINATOR' }, { milestone: 'DEPARTED', at: day(2).toISOString() }, allocated)).rejects.toThrow(/Journey started cannot be recorded yet\. The shipment is not loaded yet/);
+    expect(db.trip.update).not.toHaveBeenCalled(); // nothing saved
+    expect(cargoDateBlock(allocated, 'LOADED')).toMatch(/Record loading on the shipment first/);
+    expect(cargoDateBlock(allocated, 'BORDER_IN_2')).toMatch(/Start the journey first/);
+    expect(cargoDateBlock({ ...allocated, status: 'LOADED' }, 'DEPARTED')).toBeNull(); // recording it starts the journey
+    expect(cargoDateBlock({ ...allocated, status: 'ARRIVED' }, 'OFFLOADED')).toBeNull(); // recording it offloads, with the tonnes
+    expect(cargoDateBlock(allocated, 'OFFLOADED')).toMatch(/Record loading first/);
+    expect(cargoDateBlock({ ...allocated, tripKind: 'DISPATCH' }, 'DEPARTED')).toBeNull(); // dispatch trips keep their own flow
+  });
+
+  it('flags dates already recorded ahead of the status, with the fix', () => {
+    const milestones = [{ key: 'LOADED', label: 'Loaded', at: day(1) }, { key: 'DEPARTED', label: 'Journey started', at: day(2) }, { key: 'AT_OFFLOADING', label: 'Arrived', at: null }];
+    expect(cargoDateMismatches({ tripKind: 'CARGO_MOVEMENT', status: 'LOADED' }, milestones)).toEqual([{ key: 'DEPARTED', label: 'Journey started', at: day(2), status: 'LOADED', fix: 'MOVE' }]);
+    expect(cargoDateMismatches({ tripKind: 'CARGO_MOVEMENT', status: 'ALLOCATED' }, milestones).map((m) => [m.key, m.fix])).toEqual([['LOADED', 'CLEAR'], ['DEPARTED', 'CLEAR']]);
+    expect(cargoDateMismatches({ tripKind: 'CARGO_MOVEMENT', status: 'IN_TRANSIT' }, milestones)).toEqual([]);
+  });
+
+  it('offloads a cargo shipment when Offloaded is recorded with the tonnes, and reports the difference', async () => {
+    const arrived = { ...baseTrip, tripKind: 'CARGO_MOVEMENT', status: 'ARRIVED', loadedTonnes: 30, arrivedAtOffloadingAt: day(4) };
+    expect(needsOffloadTonnes(arrived, 'OFFLOADED')).toBe(true);
+    expect(needsOffloadTonnes({ ...arrived, status: 'OFFLOADED' }, 'OFFLOADED')).toBe(false);
+    await expect(call({ id: 'tc-user', role: 'TRANSPORT_COORDINATOR' }, { milestone: 'OFFLOADED', at: day(5).toISOString() }, arrived)).rejects.toThrow(/Enter the tonnes offloaded/);
+    db.trip.findUnique.mockResolvedValueOnce(arrived).mockResolvedValueOnce({ ...arrived, status: 'OFFLOADED', offloadedTonnes: 29.5, actualRevenue: 1180, currency: 'USD' });
+    db.trip.update.mockClear();
+    let out;
+    await recordTripMilestone({ params: { id: 't1' }, body: { milestone: 'OFFLOADED', at: day(5).toISOString(), offloadedTonnes: '29.5' }, user: { id: 'tc-user', role: 'TRANSPORT_COORDINATOR' } }, { json: (b) => { out = b; } }, (e) => { throw e; });
+    expect(moves).toEqual([['OFFLOADED', day(5).toISOString(), 29.5]]);
+    expect(out.data.movedTo).toBe('OFFLOADED');
+    expect(out.data.offload).toMatchObject({ loadedTonnes: 30, offloadedTonnes: 29.5, differenceTonnes: -0.5, differencePct: -1.67, revenue: 1180, currency: 'USD' });
   });
 });

@@ -14,9 +14,28 @@ import { runSheqDayBeforeReminders, EVENT_TZ } from './sheq/sheqEventNotice.serv
 import { runSheqSlaEscalations } from './sheq/slaEscalation.service.js';
 import { runBookingSweep, startWaitingBookings } from './fleet/booking.service.js';
 import { runMissingDocumentsSweep } from './fleet/missingDocuments.service.js';
+import { calibrateMissing } from './finance/tripCalibration.service.js';
+import { syncRecentMileage } from './finance/tripMileage.service.js';
+import { computeMissingGps } from './finance/gpsDistance.service.js';
 
 // Registers background jobs. Called once at server start.
 export function startScheduler() {
+  // Hourly — GPS distance for delivered trips that have tracker / driver-app pings.
+  cron.schedule('35 * * * *', async () => {
+    try { const n = await computeMissingGps(100); if (n) logger.info({ trips: n }, 'GPS trip distances computed'); }
+    catch (e) { logger.error({ err: e.message }, 'GPS distance sweep failed'); }
+  });
+  // Every 15 minutes — safety net: cost any recent trip that has no estimate yet.
+  cron.schedule('*/15 * * * *', async () => {
+    try { const n = await calibrateMissing({ limit: 50 }); if (n) logger.info({ calibrated: n }, 'Trips costed'); }
+    catch (e) { logger.error({ err: e.message }, 'Trip cost calibration sweep failed'); }
+  });
+  // Hourly — safety net: driver mileage on offloaded / completed trips (also fills earlier trips once).
+  cron.schedule('50 * * * *', async () => {
+    try { const n = await syncRecentMileage(); if (n) logger.info({ changed: n }, 'Trip mileage recorded'); }
+    catch (e) { logger.error({ err: e.message }, 'Trip mileage sweep failed'); }
+  });
+  setTimeout(() => { syncRecentMileage().then((n) => n && logger.info({ changed: n }, 'Trip mileage recorded')).catch(() => {}); }, 20000).unref?.();
   // Hourly — booked trucks whose trip has closed: open their shipments.
   cron.schedule('20 * * * *', async () => {
     try { const n = await startWaitingBookings(); if (n) logger.info({ started: n }, 'Booked shipments opened'); }

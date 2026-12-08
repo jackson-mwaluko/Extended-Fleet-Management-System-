@@ -1321,8 +1321,40 @@ export const updateDocument = asyncHandler(async (req, res) => {
   res.json({ success: true, data: { ...updated, ...docStatus(updated.expiryDate) } });
 });
 
+/**
+ * The document a renewal starts from. Besides real compliance records, the
+ * driver pages show a licence or passport that so far exists only on the
+ * driver's profile ("profile:<driverId>:<TYPE>") or as an older driver
+ * document upload ("driverdoc:<id>"). Renewing one of those records the
+ * driver's first compliance document of that type.
+ */
+async function documentToRenew(id) {
+  const raw = String(id || '');
+  if (raw.startsWith('profile:')) {
+    const [, driverId, type] = raw.split(':');
+    const driver = driverId ? await prisma.driverProfile.findUnique({ where: { id: driverId } }) : null;
+    if (!driver || !['DRIVING_LICENCE', 'PASSPORT'].includes(type)) return null;
+    return {
+      id: null, from: raw, companyId: driver.companyId, ownerType: 'DRIVER', driverId: driver.id, typeCode: type, kind: legacyComplianceKind(type),
+      number: (type === 'PASSPORT' ? driver.passportNumber : driver.licenceNumber) || null, blocksTrip: true, remarks: null,
+    };
+  }
+  if (raw.startsWith('driverdoc:')) {
+    const doc = await prisma.driverDocument.findUnique({ where: { id: raw.slice('driverdoc:'.length) } });
+    if (!doc) return null;
+    const driver = await prisma.driverProfile.findUnique({ where: { id: doc.driverId } });
+    if (!driver) return null;
+    const type = normalizeTypeCode({ MEDICAL_CERTIFICATE: 'MEDICAL' }[doc.type] || doc.type);
+    return {
+      id: null, from: raw, companyId: driver.companyId, ownerType: 'DRIVER', driverId: driver.id, typeCode: type, kind: legacyComplianceKind(type),
+      number: doc.number || null, blocksTrip: true, remarks: null,
+    };
+  }
+  return prisma.complianceDocument.findUnique({ where: { id: raw } });
+}
+
 export const renewDocument = asyncHandler(async (req, res) => {
-  const old = await prisma.complianceDocument.findUnique({ where: { id: req.params.id } });
+  const old = await documentToRenew(req.params.id);
   if (!old) throw ApiError.notFound('Compliance record not found');
   await guard(req, old.companyId);
   const idField = ownerIdField(old.ownerType);
@@ -1346,7 +1378,7 @@ export const renewDocument = asyncHandler(async (req, res) => {
       verifiedById: b.verified ? req.user.id : null, verifiedAt: b.verified ? new Date() : null, createdById: req.user.id,
     } });
   });
-  await logActivity({ userId: req.user.id, action: 'RENEW', entity: 'ComplianceDocument', entityId: renewed.id, metadata: { previousDocumentId: old.id }, ipAddress: req.ip });
+  await logActivity({ userId: req.user.id, action: 'RENEW', entity: 'ComplianceDocument', entityId: renewed.id, metadata: { previousDocumentId: old.id || old.from }, ipAddress: req.ip });
   res.status(201).json({ success: true, data: { ...renewed, ...docStatus(renewed.expiryDate) } });
 });
 

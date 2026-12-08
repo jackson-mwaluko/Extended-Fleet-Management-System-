@@ -10,7 +10,7 @@ export const MODULE_META = {
   sheq: { label: 'SHEQ', description: 'Safety, health, environment, quality, incidents, actions and inspections.' },
   ict: { label: 'ICT Operations', description: 'ICT issues, assets, assignments, inventory, printers, subscriptions and projects.' },
   governance: { label: 'Governance & Audit', description: 'Audit, activity logging and governance workspaces.' },
-  finance: { label: 'Finance', description: 'Financials page and the CFO dashboard: revenue, costs and margins.' },
+  finance: { label: 'Finance', description: 'Financial management: truck profitability, trip costing, receivables, payables, expenses, cash & bank, and the CFO dashboard.' },
   fx: { label: 'Exchange Rates', description: 'USD / TZS revenue currency switch and the company exchange rates Finance sets.' },
 };
 
@@ -19,7 +19,7 @@ const matchPrefix = (path, prefix) => path === prefix || path.startsWith(`${pref
 
 export function moduleForPath(rawPath = '') {
   const path = String(rawPath || '').split('?')[0];
-  if (matchPrefix(path, '/financials')) return 'finance';
+  if (matchPrefix(path, '/financials') || matchPrefix(path, '/finance')) return 'finance';
   if (matchPrefix(path, '/compliance')) return 'compliance';
   if (matchPrefix(path, '/workshop')) return 'workshop';
   if (matchPrefix(path, '/sheq')) return 'sheq';
@@ -61,6 +61,7 @@ export function moduleForNavEntry(entry = {}) {
   if (entry.group === 'SHEQ') return 'sheq';
   if (entry.group === 'ICT Operations') return 'ict';
   if (entry.group === 'Governance') return 'governance';
+  if (entry.group === 'Finance') return 'finance';
   return null;
 }
 
@@ -78,8 +79,9 @@ export function isModuleEnabled(moduleVisibility, moduleKey) {
 export function roleFocusModules(user) {
   const role = user?.role;
   if (!user || ['SUPER_ADMIN', 'GCEO', 'GCFO', 'GENERAL_MANAGER'].includes(role)) return null;
-  // Fleet, plus the Workshop issue queue for their trucks' repairs. Not SHEQ, not Compliance.
-  if (['TRANSPORT_MANAGER', 'OPERATIONS_MANAGER'].includes(role)) return new Set(['fleet', 'workshop']);
+  // Fleet, the Workshop issue queue for their trucks' repairs, and Finance trip
+  // costing / truck profitability (read-only). Not SHEQ, not Compliance.
+  if (['TRANSPORT_MANAGER', 'OPERATIONS_MANAGER'].includes(role)) return new Set(['fleet', 'workshop', 'finance']);
   if (['TRANSPORT_COORDINATOR', 'DRIVER'].includes(role)) return new Set(['fleet']);
   if (['SHEQ_MANAGER', 'SHEQ_OFFICER'].includes(role)) return new Set(['sheq']);
   if (role === 'WORKSHOP_MANAGER') return new Set(['workshop']);

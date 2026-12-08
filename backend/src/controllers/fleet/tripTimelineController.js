@@ -22,7 +22,8 @@ import { logActivity } from '../../utils/activity.js';
 import { buildTripTimeline, TRIP_STAGES, TRIP_STAGE_KEYS, STAGE_LABELS, TRIP_MILESTONES, tripMilestoneDefs, withBorderFields, borderCrossingSlot, routeBorders } from '../../services/fleet/tripStages.service.js';
 import { fleetManagerRecipients, tripPeople } from '../../services/reminder.service.js';
 import { notify } from '../../services/notification.service.js';
-import { startCargoTransit, markCargoArrived } from '../../services/fleet/cargoMovement.service.js';
+import { startCargoTransit, markCargoArrived, recordCargoOffload } from '../../services/fleet/cargoMovement.service.js';
+import { notifyReadyToBill } from '../../services/finance/billing.service.js';
 
 /*
  * A cargo shipment whose date is recorded moves on with it, so the board and the
@@ -33,8 +34,61 @@ import { startCargoTransit, markCargoArrived } from '../../services/fleet/cargoM
  */
 const CARGO_STATUS_FOR = {
   DEPARTED: { from: ['LOADED'], move: (id, actor, at) => startCargoTransit(id, actor, { at, reason: 'Journey start recorded' }) },
-  AT_OFFLOADING: { from: ['IN_TRANSIT'], move: (id, actor, at) => markCargoArrived(id, actor, { at, reason: 'Arrival at offloading site recorded' }) },
+  AT_OFFLOADING: { from: ['IN_TRANSIT', 'AT_BORDER', 'DELAYED'], move: (id, actor, at) => markCargoArrived(id, actor, { at, reason: 'Arrival at offloading site recorded' }) },
 };
+
+/*
+ * A cargo shipment's dates and its status tell one story. A date can be
+ * recorded once the shipment has reached that stage; Journey started and
+ * Arrived may also be recorded from the stage just before (the date moves the
+ * shipment on). Anything further ahead is refused with the step to take
+ * first, so the timeline never says "journey started" while the shipment
+ * still waits to load.
+ */
+const CARGO_RANK = { ALLOCATED: 0, LOADED: 1, IN_TRANSIT: 2, AT_BORDER: 2, DELAYED: 2, ARRIVED: 3, OFFLOADED: 4, CLOSED: 5 };
+const groupOf = (key) => (String(key).startsWith('BORDER_') ? 'BORDER' : key);
+// [lowest status it may be recorded from, status a recorded date means, the step to take first]
+const CARGO_DATE_RULES = {
+  LOADED: [1, 1, 'Record loading on the shipment first: it records the tonnes and moves it to Loaded.'],
+  DEPARTED: [1, 2, 'The shipment is not loaded yet. Record loading first, then start the journey.'],
+  BORDER: [2, 2, 'Start the journey first.'],
+  AT_OFFLOADING: [2, 3, 'Start the journey first.'],
+  // Recorded from Loaded on: the offloaded tonnes come with it and the shipment is offloaded.
+  OFFLOADED: [1, 4, 'Record loading first: offloading compares against the loaded tonnes.'],
+};
+const isCargo = (trip) => trip?.tripKind === 'CARGO_MOVEMENT';
+
+// Statuses a cargo shipment can be offloaded from (the offload records tonnes, revenue and variance).
+const OFFLOADABLE = ['LOADED', 'IN_TRANSIT', 'AT_BORDER', 'DELAYED', 'ARRIVED'];
+/** Recording this date offloads the shipment, so it needs the offloaded tonnes. */
+export const needsOffloadTonnes = (trip, key) => isCargo(trip) && key === 'OFFLOADED' && OFFLOADABLE.includes(trip.status);
+
+/** Why this date cannot be recorded yet for a cargo shipment (null when it can). */
+export function cargoDateBlock(trip, key) {
+  if (!isCargo(trip)) return null;
+  if (trip.status === 'CANCELLED') return 'This shipment is cancelled.';
+  const rank = CARGO_RANK[trip.status];
+  const rule = CARGO_DATE_RULES[groupOf(key)];
+  if (rank == null || !rule) return null;
+  return rank < rule[0] ? rule[2] : null;
+}
+
+/**
+ * Dates already recorded ahead of the shipment's status (recorded before the
+ * check above existed, or moved back since). Each says how to put it right:
+ * move the shipment on from that date when one step is missing, or clear it.
+ */
+export function cargoDateMismatches(trip, milestones) {
+  if (!isCargo(trip)) return [];
+  const rank = CARGO_RANK[trip.status];
+  if (rank == null) return [];
+  return milestones.filter((m) => m.at).flatMap((m) => {
+    const rule = CARGO_DATE_RULES[groupOf(m.key)];
+    if (!rule || rank >= rule[1]) return [];
+    const follow = CARGO_STATUS_FOR[m.key];
+    return [{ key: m.key, label: m.label, at: m.at, status: trip.status, fix: follow && follow.from.includes(trip.status) ? 'MOVE' : 'CLEAR' }];
+  });
+}
 import { computeTripOverstay } from '../../services/fleet/overstay.service.js';
 
 async function guard(req, companyId) {
@@ -190,7 +244,7 @@ async function fuelForTrips(tripIds) {
     }).catch(() => []),
     prisma.fuelRequest.findMany({
       where: { tripId: { in: tripIds } },
-      select: { id: true, tripId: true, requestedLitres: true, approvedLitres: true, expectedLitres: true, status: true, createdAt: true },
+      select: { id: true, tripId: true, requestedLitres: true, approvedLitres: true, expectedLitres: true, status: true, createdAt: true, stationName: true, isEmergency: true },
       orderBy: { createdAt: 'asc' },
     }).catch(() => []),
   ]);
@@ -249,15 +303,24 @@ export const getTripTimeline = asyncHandler(async (req, res) => {
 
   const timeline = buildTripTimeline(trip, route, mergeTargets(targets, await ownStageTargets(trip.id)));
   const fuel = fuelByTrip.get(trip.id) || { transactions: [], requests: [], totalLitres: 0 };
-  const [milestones, rights] = await Promise.all([milestonesOf(trip, timeline.crossBorder, route), milestoneRights(req.user, trip)]);
+  const [milestones, rights, canAssignRoute, canManageRoutes] = await Promise.all([
+    milestonesOf(trip, timeline.crossBorder, route),
+    milestoneRights(req.user, trip),
+    // A trip with no route (or one whose route has no leg allowances) is fixed from here.
+    req.user?.role === 'DRIVER' ? false : hasFleetPermission(req.user, 'fleet.trip.update', trip.companyId).catch(() => false),
+    req.user?.role === 'DRIVER' ? false : hasFleetPermission(req.user, 'fleet.route.manage', trip.companyId).catch(() => false),
+  ]);
 
   res.json({
     success: true,
     data: {
       trip: {
-        id: trip.id, number: trip.number, status: trip.status,
+        id: trip.id, number: trip.number, status: trip.status, companyId: trip.companyId,
         origin: trip.origin, destination: trip.destination,
         loadingPoint: trip.loadingPoint, offloadingPoint: trip.offloadingPoint,
+        tripKind: trip.tripKind,
+        loadedTonnes: trip.loadedTonnes == null ? null : Number(trip.loadedTonnes),
+        offloadedTonnes: trip.offloadedTonnes == null ? null : Number(trip.offloadedTonnes),
       },
       route: route ? { id: route.id, name: route.name, isCrossBorder: route.isCrossBorder, overstayDays: route.overstayDays, borders: routeBorders(route) } : null,
       truck: vehicle?.registrationNumber || null,
@@ -274,9 +337,14 @@ export const getTripTimeline = asyncHandler(async (req, res) => {
       // rather than showing a timeline that can never be late.
       configured: targets.length > 0,
       milestones,
+      status: trip.status,
+      tripKind: trip.tripKind || null,
+      mismatches: cargoDateMismatches(trip, milestones),
       canRecord: rights.can,
       canCorrect: rights.canCorrect,
       canClear: rights.canClear,
+      canAssignRoute,
+      canManageRoutes,
     },
   });
 });
@@ -351,7 +419,10 @@ async function milestonesOf(rawTrip, crossBorder, route = null) {
     }
   }
   return tripMilestoneDefs(route, trip, crossBorder)
-    .map((m) => ({ key: m.key, label: m.label, closes: m.closes, border: m.border || null, at: trip[m.field] || null, recorded: lastBy.get(m.key) || null }));
+    .map((m) => {
+      const at = trip[m.field] || null;
+      return { key: m.key, label: m.label, closes: m.closes, border: m.border || null, at, recorded: lastBy.get(m.key) || null, blocked: at ? null : cargoDateBlock(rawTrip, m.key), needsTonnes: !at && needsOffloadTonnes(rawTrip, m.key) };
+    });
 }
 
 /**
@@ -394,6 +465,8 @@ export const recordTripMilestone = asyncHandler(async (req, res) => {
 
   let at = null;
   if (!clearing) {
+    const blocked = cargoDateBlock(trip, milestone.key);
+    if (blocked) throw ApiError.badRequest(`${milestone.label} cannot be recorded yet. ${blocked}`);
     at = new Date(req.body.at ?? Date.now());
     if (Number.isNaN(at.getTime())) throw ApiError.badRequest('Enter a valid date and time');
     if (at.getTime() > Date.now() + FUTURE_SLACK_MS) throw ApiError.badRequest(`${milestone.label} cannot be in the future`);
@@ -401,6 +474,29 @@ export const recordTripMilestone = asyncHandler(async (req, res) => {
     if (problem) throw ApiError.badRequest(problem);
   }
   const note = String(req.body?.note || '').trim().slice(0, 500) || null;
+
+  if (at && needsOffloadTonnes(trip, milestone.key)) {
+    const tonnes = Number(String(req.body?.offloadedTonnes ?? '').replace(/,/g, ''));
+    if (!(tonnes > 0)) throw ApiError.badRequest('Enter the tonnes offloaded: they are billed and compared with the loaded tonnes');
+    if (tonnes > 200) throw ApiError.badRequest('Enter the offloaded load in tonnes, not kilograms');
+    const canOverrideRate = await hasFleetPermission(req.user, 'fleet.cargo.rate.override', trip.companyId).catch(() => false);
+    const rec = await recordCargoOffload(trip.id, { offloadedDate: at.toISOString(), deliveredTonnage: tonnes, remarks: note }, req.user, { canOverrideRate });
+    await logActivity({ userId: req.user.id, action: 'CARGO_OFFLOAD', entity: 'OffloadingRecord', entityId: rec.id, metadata: { via: 'trip dates', tonnes }, ipAddress: req.ip });
+    notifyReadyToBill(trip.id);
+    const updated = await prisma.trip.findUnique({ where: { id: trip.id } });
+    const loaded = Number(trip.loadedTonnes || 0) || null;
+    const timeline = buildTripTimeline(updated, route, mergeTargets(targets, await ownStageTargets(updated.id)));
+    return res.json({ success: true, data: {
+      ...timeline, movedTo: 'OFFLOADED',
+      offload: {
+        loadedTonnes: loaded, offloadedTonnes: tonnes,
+        differenceTonnes: loaded ? Math.round((tonnes - loaded) * 100) / 100 : null,
+        differencePct: loaded ? Math.round(((tonnes - loaded) / loaded) * 10000) / 100 : null,
+        revenue: updated.actualRevenue == null ? null : Number(updated.actualRevenue), currency: updated.currency,
+        reviewRequired: !!updated.reviewRequired, reviewReason: updated.reviewReason || null,
+      },
+    } });
+  }
 
   // The first crossing is a trip column; later crossings live in trip.borderCrossings.
   const slot = borderCrossingSlot(milestone.field);

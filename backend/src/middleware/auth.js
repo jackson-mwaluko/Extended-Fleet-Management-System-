@@ -3,7 +3,9 @@ import ApiError from '../utils/ApiError.js';
 import prisma from '../config/prisma.js';
 import asyncHandler from '../utils/asyncHandler.js';
 import { cached, invalidate } from '../utils/ttlCache.js';
-import { getMaintenanceStatus, maintenanceBlocks } from '../services/maintenance.service.js';
+import {
+  getMaintenanceStatus, maintenanceBlocks, activeCompanyMaintenance, requestCompanyIds, scopedMaintenanceError,
+} from '../services/maintenance.service.js';
 
 // Every authenticated request re-fetches the same user row. On a remote database
 // that is a full round trip before any real work starts, and a single page load
@@ -49,6 +51,13 @@ export const authenticate = asyncHandler(async (req, _res, next) => {
     const maintenance = await getMaintenanceStatus();
     if (maintenance.active) {
       const error = new ApiError(503, maintenance.message, { code: 'MAINTENANCE', maintenance });
+      error.expose = true;
+      throw error;
+    }
+    // Maintenance for this company only (every module): same full screen.
+    const companyDown = await activeCompanyMaintenance(requestCompanyIds(req));
+    if (companyDown) {
+      const error = new ApiError(503, companyDown.message, scopedMaintenanceError(companyDown));
       error.expose = true;
       throw error;
     }

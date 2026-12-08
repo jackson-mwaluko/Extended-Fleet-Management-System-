@@ -20,6 +20,10 @@ import OpenInNewIcon from '@mui/icons-material/OpenInNewRounded';
 import DownloadIcon from '@mui/icons-material/DownloadRounded';
 import { downloadFile } from '../../../components/fleet/DriverDocumentsCard.jsx';
 import RouteDetailsDialog, { needsRouteDetails } from './RouteDetailsDialog.jsx';
+import ShipmentExpenseDialog from './ShipmentExpenseDialog.jsx';
+import IssueFuelDialog from '../../../components/fleet/IssueFuelDialog.jsx';
+import GasIcon from '@mui/icons-material/LocalGasStationOutlined';
+import ReceiptLongIcon from '@mui/icons-material/ReceiptLongOutlined';
 import BlockIcon from '@mui/icons-material/BlockOutlined';
 import { ShipmentHero, RouteCard, StatCard, InfoCard, Row, ShipmentActivity, ViewLink, OrderNumber, panel } from './ShipmentParts.jsx';
 import { TRACTOR_PICTURE } from '../../../components/dashboard/TruckPicture.jsx';
@@ -38,6 +42,7 @@ import LayersIcon from '@mui/icons-material/LayersOutlined';
 import ExploreIcon from '@mui/icons-material/ExploreOutlined';
 import ChatIcon from '@mui/icons-material/ChatBubbleOutlineRounded';
 import { api } from '../../../api/client.js';
+import { useMileagePrompt } from '../../../components/fleet/MileagePaidDialog.jsx';
 import TripMilestones from '../../../components/fleet/TripMilestones.jsx';
 import { useToast } from '../../../context/ToastContext.jsx';
 import { useFleetPermissions } from '../../../utils/fleetPermissions.js';
@@ -251,6 +256,8 @@ export default function CargoShipmentDetail({
 }) {
   const { toast } = useToast();
   const { can } = useFleetPermissions();
+  // Starting the journey: ask whether the driver has been paid mileage.
+  const mileage = useMileagePrompt();
   const [trip, setTrip] = useState(null);
   const [loading, setLoading] = useState(false);
   const [action, setAction] = useState(null);
@@ -260,6 +267,8 @@ export default function CargoShipmentDetail({
   const [podFile, setPodFile] = useState(null);
   const [routeOpen, setRouteOpen] = useState(false);
   const [activityVersion, setActivityVersion] = useState(0);
+  const [expenseOpen, setExpenseOpen] = useState(false);
+  const [fuelOpen, setFuelOpen] = useState(false);
   // The shipment number, typed to match the company's other system.
   const saveShipmentNumber = async (value) => {
     try {
@@ -409,6 +418,7 @@ export default function CargoShipmentDetail({
       } else if (action === 'transit') {
         await api.post(`/fleet/cargo/shipments/${trip.id}/start-transit`, { reason: form.reason || undefined }, { _silent: true });
         toast.success('Shipment in transit');
+        mileage.ask(trip.id);
       } else if (action === 'arrive') {
         await api.post(`/fleet/cargo/shipments/${trip.id}/arrive`, { reason: form.reason || undefined }, { _silent: true });
         toast.success('Shipment is awaiting offload');
@@ -550,7 +560,15 @@ export default function CargoShipmentDetail({
                 <TripMilestones tripId={trip.id} compact onChanged={() => { load(); onUpdated?.(); setActivityVersion((n) => n + 1); }} />
               </Box>
 
-              <ShipmentActivity tripId={trip.id} version={activityVersion} />
+              <ShipmentActivity
+                tripId={trip.id}
+                version={activityVersion}
+                action={can('fleet.expense.submit') && trip.status !== 'CANCELLED' ? (
+                  <Button size="small" variant="contained" disableElevation startIcon={<ReceiptLongIcon />} onClick={() => setExpenseOpen(true)} sx={{ textTransform: 'none', fontWeight: 800, borderRadius: '10px', whiteSpace: 'nowrap' }}>
+                    Add expense
+                  </Button>
+                ) : null}
+              />
 
               {trip.documents?.length > 0 && (
                 <Box sx={panel}>
@@ -589,6 +607,8 @@ export default function CargoShipmentDetail({
             <MoreActions
               items={[
                 { key: 'patch', label: 'Edit details', icon: EditIcon, show: closed ? can('fleet.cargo.edit.closed') : can('fleet.cargo.allocate'), run: () => openAction('patch') },
+                { key: 'fuel', label: 'Issue fuel', icon: GasIcon, show: can('fleet.fuel.issue') && !['CANCELLED', 'CLOSED'].includes(trip.status), run: () => setFuelOpen(true) },
+                { key: 'expense', label: 'Add trip expenses', icon: ReceiptLongIcon, show: can('fleet.expense.submit') && trip.status !== 'CANCELLED', run: () => setExpenseOpen(true) },
                 { key: 'detention', label: 'Detention', icon: TimerIcon, show: !closed && can('fleet.cargo.detention') && ['LOADED', 'IN_TRANSIT', 'ARRIVED', 'OFFLOADED'].includes(trip.status), run: () => openAction('detention') },
                 { key: 'pod', label: 'Upload POD', icon: UploadIcon, show: can('fleet.cargo.pod') && trip.podStatus !== 'UPLOADED' && ['OFFLOADED', 'CLOSED'].includes(trip.status), run: () => { setAction('pod'); setPodFile(null); } },
                 { key: 'cancel', label: 'Cancel shipment', icon: BlockIcon, danger: true, show: ['ALLOCATED', 'LOADED'].includes(trip.status) && can('fleet.cargo.cancel'), run: () => setCancelAsk(true) },
@@ -677,6 +697,8 @@ export default function CargoShipmentDetail({
       </Dialog>
 
       <RouteDetailsDialog open={routeOpen} trip={trip} locations={locations} onClose={() => setRouteOpen(false)} onSaved={() => { load(); onUpdated?.(); }} />
+      {trip && <IssueFuelDialog open={fuelOpen} trip={trip} truckLabel={trip.vehicle?.registrationNumber || ''} onClose={() => setFuelOpen(false)} onSaved={() => { setActivityVersion((n) => n + 1); onUpdated?.(); }} />}
+      {trip && <ShipmentExpenseDialog open={expenseOpen} trip={trip} onClose={() => setExpenseOpen(false)} onSaved={() => { setActivityVersion((n) => n + 1); onUpdated?.(); }} />}
       <ReasonDialog
         open={cancelAsk}
         title="Cancel shipment"
@@ -686,6 +708,7 @@ export default function CargoShipmentDetail({
         onConfirm={confirmCancel}
         loading={saving}
       />
+      {mileage.prompt}
     </>
   );
 }

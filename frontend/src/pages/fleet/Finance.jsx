@@ -17,6 +17,21 @@ export default function Finance() {
   const [drivers, setDrivers] = useState([]);
   const [dialog, setDialog] = useState(null); // 'earning' | 'expense'
   const [form, setForm] = useState({});
+  const [categories, setCategories] = useState([]);
+  const [trips, setTrips] = useState([]);
+  const [uploading, setUploading] = useState(false);
+  // Receipts are required for most categories before a trip can be reconciled.
+  const attachReceipt = async (file) => {
+    if (!file) return;
+    setUploading(true);
+    try {
+      const fd = new FormData();
+      fd.append('file', file);
+      const { data } = await api.post('/fleet/uploads', fd, { _silent: true });
+      setForm((f) => ({ ...f, receiptKey: data.data.key, receiptName: data.data.fileName }));
+      toast.success('Receipt attached');
+    } catch (e) { toast.error(e.response?.data?.message || 'Could not upload the receipt'); } finally { setUploading(false); }
+  };
 
   const load = useCallback(async () => {
     try {
@@ -24,21 +39,40 @@ export default function Finance() {
       setEarnings(e.data.data || []); setExpenses(x.data.data || []);
     } catch { /* ignore */ }
   }, []);
-  useEffect(() => { load(); api.get('/fleet/drivers', { params: { includeFormer: 1 } }).then((r) => setDrivers(r.data.data || [])).catch(() => {}); }, [load]);
+  useEffect(() => {
+    load();
+    api.get('/fleet/drivers', { params: { includeFormer: 1 } }).then((r) => setDrivers(r.data.data || [])).catch(() => {});
+    // Configurable categories (Finance settings); falls back to the fixed list.
+    api.get('/fleet/expense-categories', { _silent: true }).then((r) => setCategories(r.data.data || [])).catch(() => {});
+    api.get('/fleet/trips', { params: { limit: 200 }, _silent: true }).then((r) => setTrips(Array.isArray(r.data.data) ? r.data.data : (r.data.data?.rows || r.data.data?.items || []))).catch(() => {});
+  }, [load]);
+  const categoryLabel = (r) => categories.find((c) => c.code === (r.categoryCode || r.category))?.label || pretty(r.categoryCode || r.category);
+  const EDITABLE = ['DRAFT', 'SUBMITTED', 'RETURNED'];
 
   const openEarning = () => { setForm({ driverId: '', kind: 'ONGOING_MILEAGE', distanceKm: '', rate: '', amount: '', payVia: 'TREASURY' }); setDialog('earning'); };
-  const openExpense = () => { setForm({ category: 'TOLL', amount: '', description: '', tripId: '' }); setDialog('expense'); };
+  const openExpense = () => { setForm({ categoryCode: 'TOLL', category: 'TOLL', amount: '', description: '', tripId: '', expenseDate: new Date().toISOString().slice(0, 10), payee: '', paymentMethod: 'CASH', notes: '' }); setDialog('expense'); };
+  const editExpense = (r) => { setForm({ id: r.id, receiptKey: r.receiptKey || '', categoryCode: r.categoryCode || r.category, category: r.category, amount: Number(r.amount), description: r.description || '', tripId: r.tripId || '', expenseDate: String(r.expenseDate || r.createdAt || '').slice(0, 10), payee: r.payee || '', paymentMethod: r.paymentMethod || '', notes: r.notes || '' }); setDialog('expense'); };
 
   const save = async () => {
     try {
       if (dialog === 'earning') { await api.post('/fleet/earnings', { ...form, amount: Number(form.amount), distanceKm: form.distanceKm ? Number(form.distanceKm) : undefined, rate: form.rate ? Number(form.rate) : undefined }, { _silent: true }); toast.success('Earning created'); }
-      else { await api.post('/fleet/expenses', { ...form, amount: Number(form.amount) }, { _silent: true }); toast.success('Expense created'); }
+      else {
+        const body = { ...form, amount: Number(form.amount), ...(categories.length ? {} : { categoryCode: undefined }) };
+        if (form.id) { await api.patch(`/fleet/expenses/${form.id}`, body, { _silent: true }); toast.success('Expense updated'); }
+        else { await api.post('/fleet/expenses', body, { _silent: true }); toast.success('Expense created'); }
+      }
       setDialog(null); load();
     } catch (e) { toast.error(e.response?.data?.message || 'Could not save'); }
   };
 
   const transition = async (kind, id, to) => {
-    try { await api.post(`/fleet/${kind}/${id}/transition`, { to }); toast.success(pretty(to)); load(); } catch (e) { toast.error(e.response?.data?.message || 'Not allowed'); }
+    let reason;
+    if (['REJECTED', 'RETURNED'].includes(to)) {
+      // eslint-disable-next-line no-alert
+      reason = window.prompt(to === 'REJECTED' ? 'Reason for rejecting (required)' : 'Reason for returning (optional)');
+      if (reason === null || (to === 'REJECTED' && !reason.trim())) return;
+    }
+    try { await api.post(`/fleet/${kind}/${id}/transition`, { to, reason }); toast.success(pretty(to)); load(); } catch (e) { toast.error(e.response?.data?.message || 'Not allowed'); }
   };
   const pay = async (kind, id) => { try { await api.post(`/fleet/${kind}/${id}/pay`, {}); toast.success('Marked as paid'); load(); } catch (e) { toast.error(e.response?.data?.message || 'Failed'); } };
 
@@ -47,6 +81,7 @@ export default function Finance() {
       {(can(`fleet.${kind === 'earnings' ? 'mileage' : 'expense'}.review`) || can(`fleet.${kind === 'earnings' ? 'mileage' : 'expense'}.approve`)) && nextApproval(row.status).map((s) => <Button key={s} size="small" color={s === 'REJECTED' ? 'error' : 'inherit'} onClick={() => transition(kind, row.id, s)}>{pretty(s)}</Button>)}
       {can(`fleet.${kind === 'earnings' ? 'mileage' : 'expense'}.approve`) && row.status === 'APPROVED' && !row.paymentRequestId && <Button size="small" variant="contained" onClick={() => pay(kind, row.id)}>Pay</Button>}
       {row.paymentRequestId && <Chip size="small" color="success" label="In Treasury" />}
+      {kind === 'expenses' && EDITABLE.includes(row.status) && can('fleet.expense.submit') && <Button size="small" onClick={() => editExpense(row)}>Edit</Button>}
     </Stack>
   );
 
@@ -63,35 +98,42 @@ export default function Finance() {
         <Table size="small">
           {tab === 0 ? (
             <>
-              <TableHead><TableRow><TableCell>Driver</TableCell><TableCell>Kind</TableCell><TableCell>Amount</TableCell><TableCell>Pay via</TableCell><TableCell>Status</TableCell><TableCell align="right">Actions</TableCell></TableRow></TableHead>
+              <TableHead><TableRow><TableCell>Driver</TableCell><TableCell>Kind</TableCell><TableCell>Amount</TableCell><TableCell>Advanced on trip</TableCell><TableCell>To pay</TableCell><TableCell>Pay via</TableCell><TableCell>Status</TableCell><TableCell align="right">Actions</TableCell></TableRow></TableHead>
               <TableBody>
                 {earnings.map((r) => (
                   <TableRow key={r.id}>
                     <TableCell>{drivers.find((d) => d.id === r.driverId)?.displayName || '—'}</TableCell>
-                    <TableCell>{pretty(r.kind)}</TableCell>
+                    <TableCell>
+                      {pretty(r.kind)}
+                      {r.automatic && <Chip size="small" variant="outlined" label="From trip" sx={{ ml: 0.75, height: 20, fontSize: 11 }} title={r.notes || 'Recorded automatically from the trip mileage allowance'} />}
+                    </TableCell>
                     <TableCell>{money(r.amount, r.currency)}</TableCell>
+                    <TableCell>{Number(r.advanceDeducted) > 0 ? money(r.advanceDeducted, r.currency) : '—'}</TableCell>
+                    <TableCell sx={{ fontWeight: 800 }}>{money(r.netPayable ?? r.amount, r.currency)}</TableCell>
                     <TableCell>{pretty(r.payVia)}</TableCell>
                     <TableCell><Chip size="small" color={approvalColor(r.status)} label={pretty(r.status)} /></TableCell>
                     <TableCell align="right"><ApprovalActions kind="earnings" row={r} /></TableCell>
                   </TableRow>
                 ))}
-                {!earnings.length && <TableRow><TableCell colSpan={6}><Typography variant="body2" color="text.secondary" sx={{ p: 2 }}>No earnings yet.</Typography></TableCell></TableRow>}
+                {!earnings.length && <TableRow><TableCell colSpan={8}><Typography variant="body2" color="text.secondary" sx={{ p: 2 }}>No earnings yet.</Typography></TableCell></TableRow>}
               </TableBody>
             </>
           ) : (
             <>
-              <TableHead><TableRow><TableCell>Category</TableCell><TableCell>Description</TableCell><TableCell>Amount</TableCell><TableCell>Status</TableCell><TableCell align="right">Actions</TableCell></TableRow></TableHead>
+              <TableHead><TableRow><TableCell>Date</TableCell><TableCell>Category</TableCell><TableCell>Description</TableCell><TableCell>Trip</TableCell><TableCell>Amount</TableCell><TableCell>Status</TableCell><TableCell align="right">Actions</TableCell></TableRow></TableHead>
               <TableBody>
                 {expenses.map((r) => (
                   <TableRow key={r.id}>
-                    <TableCell>{pretty(r.category)}</TableCell>
-                    <TableCell>{r.description || '—'}</TableCell>
+                    <TableCell>{String(r.expenseDate || r.createdAt || '').slice(0, 10)}</TableCell>
+                    <TableCell>{categoryLabel(r)}</TableCell>
+                    <TableCell>{r.description || '—'}{r.payee ? <Typography variant="caption" display="block" color="text.secondary">to {r.payee}{r.paymentMethod ? ` · ${pretty(r.paymentMethod)}` : ''}</Typography> : null}{r.rejectionReason ? <Typography variant="caption" display="block" color="error.main">{r.rejectionReason}</Typography> : null}</TableCell>
+                    <TableCell>{trips.find((t) => t.id === r.tripId)?.number || (r.tripId ? 'Linked' : '—')}</TableCell>
                     <TableCell>{money(r.amount, r.currency)}</TableCell>
                     <TableCell><Chip size="small" color={approvalColor(r.status)} label={pretty(r.status)} /></TableCell>
                     <TableCell align="right"><ApprovalActions kind="expenses" row={r} /></TableCell>
                   </TableRow>
                 ))}
-                {!expenses.length && <TableRow><TableCell colSpan={5}><Typography variant="body2" color="text.secondary" sx={{ p: 2 }}>No expenses yet.</Typography></TableCell></TableRow>}
+                {!expenses.length && <TableRow><TableCell colSpan={7}><Typography variant="body2" color="text.secondary" sx={{ p: 2 }}>No expenses yet.</Typography></TableCell></TableRow>}
               </TableBody>
             </>
           )}
@@ -99,7 +141,7 @@ export default function Finance() {
       </Card>
 
       <Dialog open={!!dialog} onClose={() => setDialog(null)} maxWidth="sm" fullWidth>
-        <DialogTitle>{dialog === 'earning' ? 'New driver earning' : 'New trip expense'}</DialogTitle>
+        <DialogTitle>{dialog === 'earning' ? 'New driver earning' : form.id ? 'Edit trip expense' : 'New trip expense'}</DialogTitle>
         <DialogContent dividers>
           <Grid container spacing={2} sx={{ mt: 0 }}>
             {dialog === 'earning' ? (
@@ -113,14 +155,39 @@ export default function Finance() {
               </>
             ) : (
               <>
-                <Grid item xs={6}><TextField select fullWidth size="small" label="Category" value={form.category} onChange={(e) => setForm((f) => ({ ...f, category: e.target.value }))}>{EXPENSE_CATEGORIES.map((k) => <MenuItem key={k} value={k}>{pretty(k)}</MenuItem>)}</TextField></Grid>
-                <Grid item xs={6}><TextField fullWidth size="small" type="number" label="Amount" value={form.amount} onChange={(e) => setForm((f) => ({ ...f, amount: e.target.value }))} /></Grid>
+                <Grid item xs={12}>
+                  <TextField select fullWidth size="small" label="Trip" value={form.tripId || ''} onChange={(e) => setForm((f) => ({ ...f, tripId: e.target.value }))} disabled={!!form.id} helperText="Trip-related expenses are linked to the trip, its truck, driver and route">
+                    <MenuItem value="">Not trip-related</MenuItem>
+                    {trips.map((t) => <MenuItem key={t.id} value={t.id}>{t.number}{t.shipmentNumber ? ` · ${t.shipmentNumber}` : ''}</MenuItem>)}
+                  </TextField>
+                </Grid>
+                <Grid item xs={6}>
+                  {categories.length ? (
+                    <TextField select fullWidth size="small" label="Category" value={form.categoryCode || ''} onChange={(e) => setForm((f) => ({ ...f, categoryCode: e.target.value }))}>{categories.map((c) => <MenuItem key={c.code} value={c.code}>{c.label}</MenuItem>)}</TextField>
+                  ) : (
+                    <TextField select fullWidth size="small" label="Category" value={form.category} onChange={(e) => setForm((f) => ({ ...f, category: e.target.value }))}>{EXPENSE_CATEGORIES.map((k) => <MenuItem key={k} value={k}>{pretty(k)}</MenuItem>)}</TextField>
+                  )}
+                </Grid>
+                <Grid item xs={3}><TextField fullWidth size="small" type="number" label="Amount" value={form.amount} onChange={(e) => setForm((f) => ({ ...f, amount: e.target.value }))} /></Grid>
+                <Grid item xs={3}><TextField fullWidth size="small" type="date" label="Date" value={form.expenseDate || ''} onChange={(e) => setForm((f) => ({ ...f, expenseDate: e.target.value }))} InputLabelProps={{ shrink: true }} /></Grid>
                 <Grid item xs={12}><TextField fullWidth size="small" label="Description" value={form.description} onChange={(e) => setForm((f) => ({ ...f, description: e.target.value }))} /></Grid>
+                <Grid item xs={6}><TextField fullWidth size="small" label="Paid to (supplier / recipient)" value={form.payee || ''} onChange={(e) => setForm((f) => ({ ...f, payee: e.target.value }))} /></Grid>
+                <Grid item xs={6}><TextField select fullWidth size="small" label="Payment method" value={form.paymentMethod || ''} onChange={(e) => setForm((f) => ({ ...f, paymentMethod: e.target.value }))}>{['CASH', 'CARD', 'MOBILE_MONEY', 'BANK', 'VOUCHER', 'COMPANY_ACCOUNT'].map((m) => <MenuItem key={m} value={m}>{pretty(m)}</MenuItem>)}</TextField></Grid>
+                <Grid item xs={12}><TextField fullWidth size="small" multiline minRows={2} label="Notes" value={form.notes || ''} onChange={(e) => setForm((f) => ({ ...f, notes: e.target.value }))} /></Grid>
+                <Grid item xs={12}>
+                  <Stack direction="row" spacing={1} alignItems="center">
+                    <Button component="label" size="small" variant="outlined" disabled={uploading}>
+                      {uploading ? 'Uploading…' : form.receiptKey ? 'Replace receipt' : 'Attach receipt'}
+                      <input hidden type="file" accept="image/*,.pdf" onChange={(e) => attachReceipt(e.target.files?.[0])} />
+                    </Button>
+                    <Typography variant="caption" color={form.receiptKey ? 'success.main' : 'text.secondary'}>{form.receiptKey ? (form.receiptName || 'Receipt attached') : 'Photo or PDF of the receipt'}</Typography>
+                  </Stack>
+                </Grid>
               </>
             )}
           </Grid>
         </DialogContent>
-        <DialogActions><Button onClick={() => setDialog(null)}>Cancel</Button><Button variant="contained" disabled={!form.amount || (dialog === 'earning' && !form.driverId)} onClick={save}>Create</Button></DialogActions>
+        <DialogActions><Button onClick={() => setDialog(null)}>Cancel</Button><Button variant="contained" disabled={!form.amount || (dialog === 'earning' && !form.driverId)} onClick={save}>{form.id ? 'Save' : 'Create'}</Button></DialogActions>
       </Dialog>
     </Box>
   );

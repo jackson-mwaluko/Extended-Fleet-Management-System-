@@ -1,4 +1,5 @@
 import prisma from '../../config/prisma.js';
+import { recommendPaths, routeEconomics, saveRouteCharges, ROUTE_CHARGE_KINDS } from '../../services/finance/routeEconomics.service.js';
 import { Prisma } from '@prisma/client';
 import { parseRouteBorders } from '../../services/fleet/tripStages.service.js';
 import { assertCoordinatorRoute } from '../../services/fleet/coordinatorTrucks.js';
@@ -20,6 +21,9 @@ const pointData = (p, companyId, userId, sequence) => ({
   region: p.region || null, country: p.country || null,
   distanceFromOriginKm: p.distanceFromOriginKm ?? null, expectedLitres: p.expectedLitres ?? null,
   stationName: p.stationName || null, notes: p.notes || null, createdById: userId,
+  // The fuel price at this station, so the route's fuel cost is what it really pays.
+  pricePerLitre: p.pricePerLitre === '' || p.pricePerLitre == null ? null : Number(p.pricePerLitre),
+  currency: p.pricePerLitre ? String(p.currency || 'TZS').toUpperCase().slice(0, 3) : null,
 });
 
 async function guard(req, companyId) {
@@ -81,10 +85,14 @@ export const createRoute = asyncHandler(async (req, res) => {
     borders: ['CROSS_BORDER', 'TRANSIT'].includes(complianceOperation) ? bordersFrom(req.body.borders) : Prisma.JsonNull,
     overstayDays: req.body.overstayDays ?? null, warningDays: req.body.warningDays ?? null,
     isCrossBorder: ['CROSS_BORDER', 'TRANSIT'].includes(complianceOperation), complianceOperation, fuelStandardKmPerL: req.body.fuelStandardKmPerL ?? null,
+    plannedFuelLitres: req.body.plannedFuelLitres === '' || req.body.plannedFuelLitres == null ? null : Number(req.body.plannedFuelLitres),
     mileageRate: req.body.mileageRate ?? null, allowanceRate: req.body.allowanceRate ?? null,
     currency: req.body.currency || 'TZS', createdById: req.user.id,
+    isActive: req.body.isActive !== false,
     refuelPoints: { create: points.map((p, i) => pointData(p, companyId, req.user.id, i + 1)) },
   }, include: { refuelPoints: { orderBy: { sequence: 'asc' } } } });
+  // Tolls, toll gates, weighbridges and other charges on the way: they cost every trip on the route.
+  if (Array.isArray(req.body.charges)) await saveRouteCharges(prisma, { companyId, routeId: row.id, charges: req.body.charges, userId: req.user.id });
   await logActivity({ userId: req.user.id, action: 'CREATE', entity: 'Route', entityId: row.id, ipAddress: req.ip });
   res.status(201).json({ success: true, data: row });
 });
@@ -94,7 +102,7 @@ export const updateRoute = asyncHandler(async (req, res) => {
   if (!existing) throw ApiError.notFound('Route not found');
   await guard(req, existing.companyId);
   assertCoordinatorRoute(req.user, existing);
-  const allowed = ['name', 'origin', 'destination', 'distanceKm', 'expectedHours', 'overstayDays', 'warningDays', 'isCrossBorder', 'complianceOperation', 'fuelStandardKmPerL', 'mileageRate', 'allowanceRate', 'currency', 'isActive'];
+  const allowed = ['name', 'origin', 'destination', 'distanceKm', 'expectedHours', 'overstayDays', 'warningDays', 'isCrossBorder', 'complianceOperation', 'fuelStandardKmPerL', 'plannedFuelLitres', 'mileageRate', 'allowanceRate', 'currency', 'isActive'];
   const data = {}; for (const key of allowed) if (key in req.body) data[key] = req.body[key];
   if ('restStops' in req.body) data.restStops = parseRouteRestStops(req.body.restStops);
   if ('complianceOperation' in data) data.isCrossBorder = ['CROSS_BORDER', 'TRANSIT'].includes(data.complianceOperation);
@@ -112,6 +120,7 @@ export const updateRoute = asyncHandler(async (req, res) => {
       await tx.routeRefuelPoint.deleteMany({ where: { routeId: existing.id } });
       if (points.length) await tx.routeRefuelPoint.createMany({ data: points.map((p, i) => ({ ...pointData(p, existing.companyId, req.user.id, i + 1), routeId: existing.id })) });
     }
+    if (Array.isArray(req.body.charges)) await saveRouteCharges(tx, { companyId: existing.companyId, routeId: existing.id, charges: req.body.charges, userId: req.user.id });
     return tx.route.findUnique({ where: { id: existing.id }, include: { refuelPoints: { orderBy: { sequence: 'asc' } } } });
   });
   await logActivity({ userId: req.user.id, action: 'UPDATE', entity: 'Route', entityId: row.id, ipAddress: req.ip });
@@ -364,4 +373,79 @@ export const getRouteBetween = asyncHandler(async (req, res) => {
     prisma.routeStageTarget.count({ where: { routeId: route.id } }).catch(() => 0),
   ]);
   res.json({ success: true, data: { ...route, refuelPointCount: refuelPoints, stageTargetCount: stageTargets, restStopCount: Array.isArray(route.restStops) ? route.restStops.length : 0 } });
+});
+
+/* ── Route economics & path recommendation ─────────────────────────────────── */
+
+// Who may see predicted income and contribution (others see costs only).
+const INCOME_ROLES = ['SUPER_ADMIN', 'GCEO', 'GCFO', 'GENERAL_MANAGER', 'FINANCE_MANAGER', 'FINANCE_ASSISTANT', 'TREASURY', 'OPERATIONS_MANAGER', 'TRANSPORT_MANAGER'];
+function costsOnly(eco) {
+  return { ...eco, income: null, incomeDetail: [], contribution: null, marginPct: null, revenuePerKm: null, history: eco.history ? { ...eco.history, revenuePerTrip: null, contributionPerTrip: null } : null, incomeHidden: true };
+}
+const shape = (req, eco) => (INCOME_ROLES.includes(req.user.role) ? eco : costsOnly(eco));
+
+/** Cost (and, for managers, income) of a route as typed on the form. */
+export const previewRouteEconomics = asyncHandler(async (req, res) => {
+  const companyId = req.body.companyId || req.actingCompanyId || req.user.companyId;
+  await guard(req, companyId);
+  const eco = await routeEconomics({ ...req.body, companyId });
+  res.json({ success: true, data: { ...shape(req, eco), chargeKinds: ROUTE_CHARGE_KINDS } });
+});
+
+/** Every saved path between the two places, ranked, with the recommended one. */
+export const recommendRoute = asyncHandler(async (req, res) => {
+  const companyId = req.body.companyId || req.actingCompanyId || req.user.companyId;
+  await guard(req, companyId);
+  if (!req.body.origin || !req.body.destination) throw ApiError.badRequest('Choose the origin and destination');
+  const result = await recommendPaths({ companyId, origin: req.body.origin, destination: req.body.destination, draft: req.body.draft || null });
+  const canSee = INCOME_ROLES.includes(req.user.role);
+  res.json({
+    success: true,
+    data: {
+      ...result,
+      paths: result.paths.map((p) => ({ ...p, economics: shape(req, p.economics), score: canSee ? p.score : { ...p.score, contribution: null, perDay: null } })),
+      recommended: result.recommended && !canSee ? { ...result.recommended, reasons: result.recommended.reasons.filter((r) => !/contribution|per trip than/i.test(r)) } : result.recommended,
+      incomeHidden: !canSee,
+    },
+  });
+});
+
+/** A route's own standard charges, for the edit form. */
+/** The route's refuelling points with their fuel prices, in order (for issuing fuel on a trip). */
+export const listRouteRefuelPoints = asyncHandler(async (req, res) => {
+  const route = await prisma.route.findUnique({ where: { id: req.params.id } });
+  if (!route) throw ApiError.notFound('Route not found');
+  await guard(req, route.companyId);
+  const rows = await prisma.routeRefuelPoint.findMany({ where: { routeId: route.id, isActive: true }, orderBy: { sequence: 'asc' } });
+  res.json({
+    success: true,
+    data: rows.map((p) => ({
+      id: p.id, sequence: p.sequence, locationName: p.locationName, stationName: p.stationName || null,
+      expectedLitres: p.expectedLitres == null ? null : Number(p.expectedLitres),
+      pricePerLitre: p.pricePerLitre == null ? null : Number(p.pricePerLitre),
+      currency: p.currency || null,
+      distanceFromOriginKm: p.distanceFromOriginKm == null ? null : Number(p.distanceFromOriginKm),
+    })),
+  });
+});
+
+export const listRouteCharges = asyncHandler(async (req, res) => {
+  const route = await prisma.route.findUnique({ where: { id: req.params.id } });
+  if (!route) throw ApiError.notFound('Route not found');
+  await guard(req, route.companyId);
+  const rows = await prisma.routeChargeTemplate.findMany({ where: { routeId: route.id, clientId: null, isActive: true }, orderBy: { sequence: 'asc' } });
+  // With ?tripId, each charge says whether it is already paid on that trip.
+  const recorded = new Map();
+  if (req.query.tripId) {
+    const paid = await prisma.tripExpense.findMany({
+      where: { tripId: String(req.query.tripId), routeChargeId: { in: rows.map((r) => r.id) }, status: { notIn: ['REJECTED'] } },
+      select: { id: true, routeChargeId: true, status: true, amount: true, currency: true, expenseDate: true, createdAt: true },
+    }).catch(() => []);
+    for (const e of paid) recorded.set(e.routeChargeId, { id: e.id, status: e.status, amount: Number(e.amount), currency: e.currency, date: e.expenseDate || e.createdAt });
+  }
+  res.json({ success: true, data: rows.map((r) => ({
+    id: r.id, code: r.code, label: r.label, location: r.location, basis: r.basis, amount: Number(r.amount), currency: r.currency,
+    fixed: ['PER_TRIP', 'PER_CROSSING'].includes(r.basis || 'PER_TRIP'),
+    recorded: recorded.get(r.id) || null,
+  })) });
 });

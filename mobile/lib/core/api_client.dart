@@ -391,7 +391,9 @@ class ApiClient {
     final status = e.response?.statusCode;
     final serverMessage = _messageOf(e.response?.data);
     if (serverMessage != null) {
-      final inMaintenance = status == 503 && _maintenanceOf(e.response?.data) != null;
+      // A module under maintenance: show its message and keep queued writes for later,
+      // but do not close the whole app (that is only for MAINTENANCE).
+      final inMaintenance = status == 503 && (_maintenanceOf(e.response?.data) != null || _isModuleMaintenance(e.response?.data));
       return ApiException(serverMessage, status: status, maintenance: inMaintenance);
     }
     switch (e.type) {
@@ -405,6 +407,9 @@ class ApiClient {
         return ApiException(status == null ? 'Something went wrong. Please try again.' : 'Request failed ($status)', status: status);
     }
   }
+
+  static bool _isModuleMaintenance(dynamic body) =>
+      body is Map && body['details'] is Map && (body['details'] as Map)['code'] == 'MODULE_MAINTENANCE';
 
   static Map<String, dynamic>? _maintenanceOf(dynamic body) {
     if (body is! Map || body['details'] is! Map) return null;

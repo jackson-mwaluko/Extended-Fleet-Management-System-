@@ -1,3 +1,4 @@
+import '../finance/invoices_screen.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_animate/flutter_animate.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -91,7 +92,7 @@ class _ExecutiveBody extends ConsumerWidget {
       children: [
         GreetingHero(
           page: tr('Group pulse'),
-          actions: const [AlertsBell(onHero: true)],
+          actions: const [InvoicesHeroAction(), AlertsBell(onHero: true)],
           bottom: Row(
             children: [
               Container(

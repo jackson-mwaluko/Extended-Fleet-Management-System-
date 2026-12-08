@@ -211,7 +211,7 @@ final approvalsProvider = FutureProvider.autoDispose<List<ApprovalItem>>((ref) a
               at: r.date('createdAt'),
               rejectLabel: 'Return',
               approve: ({litres}) => api.post('/fleet/$path/${r.str('id')}/transition', {'to': _payablesNext[stage]}),
-              reject: (_) => api.post('/fleet/$path/${r.str('id')}/transition', {'to': 'RETURNED'}),
+              reject: (reason) => api.post('/fleet/$path/${r.str('id')}/transition', {'to': 'RETURNED', if (reason.trim().isNotEmpty) 'reason': reason.trim()}),
             ));
           }
         }),

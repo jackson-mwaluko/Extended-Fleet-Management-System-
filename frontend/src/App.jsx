@@ -130,6 +130,19 @@ const DataQualityCentre = lazyWithRetry(() => import('./pages/fleet/DataQualityC
 const Vehicle360 = lazyWithRetry(() => import('./pages/fleet/Vehicle360.jsx'));
 const TruckHistory = lazyWithRetry(() => import('./pages/fleet/TruckHistory.jsx'));
 const Financials = lazyWithRetry(() => import('./pages/Financials.jsx'));
+const FinanceDashboard = lazyWithRetry(() => import('./pages/finance/FinanceDashboard.jsx'));
+const FinanceTrucks = lazyWithRetry(() => import('./pages/finance/TruckProfitability.jsx'));
+const FinanceTrips = lazyWithRetry(() => import('./pages/finance/TripCosting.jsx'));
+const FinanceReceivables = lazyWithRetry(() => import('./pages/finance/Receivables.jsx'));
+const FinancePayables = lazyWithRetry(() => import('./pages/finance/Payables.jsx'));
+const FinanceExpenses = lazyWithRetry(() => import('./pages/finance/Expenses.jsx'));
+const FinanceCash = lazyWithRetry(() => import('./pages/finance/CashBank.jsx'));
+const FinanceSettings = lazyWithRetry(() => import('./pages/finance/FinanceSettings.jsx'));
+const FinanceRoutes = lazyWithRetry(() => import('./pages/finance/RouteProfitability.jsx'));
+const FinanceFuel = lazyWithRetry(() => import('./pages/finance/FuelManagement.jsx'));
+const FinanceReconciliation = lazyWithRetry(() => import('./pages/finance/Reconciliation.jsx'));
+const FinanceRouteCosts = lazyWithRetry(() => import('./pages/finance/RouteCosts.jsx'));
+const FinanceAccounting = lazyWithRetry(() => import('./pages/finance/AccountingExport.jsx'));
 const Driver360 = lazyWithRetry(() => import('./pages/fleet/Driver360.jsx'));
 const DriverProfile = lazyWithRetry(() => import('./pages/fleet/DriverProfile.jsx'));
 const FleetQrDetails = lazyWithRetry(() => import('./pages/fleet/FleetQrDetails.jsx'));
@@ -252,6 +265,14 @@ function FinancialsAccess({ children }) {
   return can('fleet.financials.view') ? children : <Navigate to="/" replace />;
 }
 
+// Finance module pages. The API enforces the same roles (services/finance/constants.js).
+const FINANCE_VIEW_ROLES = ['SUPER_ADMIN', 'GCFO', 'GCEO', 'GENERAL_MANAGER', 'FINANCE_MANAGER', 'FINANCE_ASSISTANT', 'TREASURY'];
+const FINANCE_COSTING_ROLES = [...FINANCE_VIEW_ROLES, 'OPERATIONS_MANAGER', 'TRANSPORT_MANAGER'];
+function FinanceAccess({ roles = FINANCE_VIEW_ROLES, children }) {
+  const { user } = useAuth();
+  return roles.includes(user?.role) ? children : <Navigate to="/" replace />;
+}
+
 export default function App() {
   usePrefetchRoutes();
   return (
@@ -271,6 +292,19 @@ export default function App() {
         <Route index element={<Dashboard />} />
         <Route path="executive" element={<Navigate to="/" replace />} />
         <Route path="financials" element={<FinancialsAccess><Financials /></FinancialsAccess>} />
+        <Route path="finance" element={<FinanceAccess><FinanceDashboard /></FinanceAccess>} />
+        <Route path="finance/trucks" element={<FinanceAccess roles={FINANCE_COSTING_ROLES}><FinanceTrucks /></FinanceAccess>} />
+        <Route path="finance/trips" element={<FinanceAccess roles={FINANCE_COSTING_ROLES}><FinanceTrips /></FinanceAccess>} />
+        <Route path="finance/routes" element={<FinanceAccess roles={FINANCE_COSTING_ROLES}><FinanceRoutes /></FinanceAccess>} />
+        <Route path="finance/route-costs" element={<FinanceAccess roles={FINANCE_COSTING_ROLES}><FinanceRouteCosts /></FinanceAccess>} />
+        <Route path="finance/fuel" element={<FinanceAccess roles={FINANCE_COSTING_ROLES}><FinanceFuel /></FinanceAccess>} />
+        <Route path="finance/reconciliation" element={<FinanceAccess roles={FINANCE_COSTING_ROLES}><FinanceReconciliation /></FinanceAccess>} />
+        <Route path="finance/receivables" element={<FinanceAccess><FinanceReceivables /></FinanceAccess>} />
+        <Route path="finance/payables" element={<FinanceAccess><FinancePayables /></FinanceAccess>} />
+        <Route path="finance/expenses" element={<FinanceAccess><FinanceExpenses /></FinanceAccess>} />
+        <Route path="finance/cash" element={<FinanceAccess><FinanceCash /></FinanceAccess>} />
+        <Route path="finance/settings" element={<FinanceAccess><FinanceSettings /></FinanceAccess>} />
+        <Route path="finance/accounting" element={<FinanceAccess><FinanceAccounting /></FinanceAccess>} />
         {/* Consolidated issue experience. Old bookmarked ICT URLs remain as safe redirects only. */}
         <Route path="tickets" element={<LegacyIssueListRedirect />} />
         <Route path="tickets/:id" element={<LegacyIssueDetailRedirect />} />

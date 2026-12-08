@@ -66,11 +66,13 @@ import * as selfService from '../controllers/selfServiceController.js';
 import * as hrWebhook from '../controllers/hrWebhookController.js';
 import * as search from '../controllers/searchController.js';
 import * as publicAsset from '../controllers/publicController.js';
+import * as financeReceivables from '../controllers/finance/receivablesController.js';
 import * as companies from '../controllers/companyController.js';
 import * as dataMgmt from '../controllers/dataManagementController.js';
 import * as assetCategories from '../controllers/assetCategoryController.js';
 import * as files from '../controllers/filesController.js';
 import fleetRoutes, { fleetPublicRouter } from './fleet.js';
+import financeRoutes from './finance.js';
 
 const router = Router();
 
@@ -86,6 +88,8 @@ publicRouter.get('/assets-by-code/*', (req, res, next) => { req.params.code = re
 publicRouter.use('/fleet', fleetPublicRouter);
 // Maintenance status — read by the login page and polled by every client.
 publicRouter.get('/system-status', settings.systemStatus);
+// The QR code on a customer invoice: a signed link to that invoice's PDF.
+publicRouter.get('/invoices/:token', financeReceivables.publicInvoicePdf);
 // The FleetOps Android app: what is available, and the APK itself (sidebar "Get the mobile app").
 publicRouter.get('/app/android', mobileApp.androidAppInfo);
 publicRouter.get('/app/android/apk', mobileApp.downloadAndroidApp);
@@ -552,6 +556,9 @@ settingsRouter.patch('/app-brand', authorize('SUPER_ADMIN'), settings.updateAppB
 settingsRouter.get('/qr-and-app', settings.qrAndApp);
 settingsRouter.patch('/qr-and-app', authorize('SUPER_ADMIN'), settings.updateQrAndApp);
 settingsRouter.patch('/maintenance', authorize('SUPER_ADMIN'), settings.updateMaintenance);
+// One module and/or one company under maintenance while the rest keeps working.
+settingsRouter.get('/maintenance/scoped', authorize('SUPER_ADMIN'), settings.getScopedMaintenance);
+settingsRouter.put('/maintenance/scoped', authorize('SUPER_ADMIN'), settings.updateScopedMaintenance);
 settingsRouter.get('/dashboard-rotation', settings.dashboardRotation);
 settingsRouter.patch('/dashboard-rotation', authorize('SUPER_ADMIN'), settings.updateDashboardRotation);
 // Outbound HR/Payroll driver exchange — off until a Super Admin turns it on.
@@ -732,5 +739,7 @@ activityRouter.get('/', activityCrud.list);
 router.use('/activity', activityRouter);
 
 router.use('/fleet', fleetRoutes);
+// Financial Management & Trip Costing (the "finance" module).
+router.use('/finance', financeRoutes);
 
 export default router;

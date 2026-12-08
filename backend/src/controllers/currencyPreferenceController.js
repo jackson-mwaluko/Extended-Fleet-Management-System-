@@ -76,7 +76,7 @@ export const listFxRates = asyncHandler(async (req, res) => {
     prisma.companyFxRate.findMany({
       where: { OR: [{ companyId: companyId || null }, { companyId: null }] },
       orderBy: { effectiveFrom: 'desc' },
-      take: 30,
+      take: 60,
     }).catch(() => []),
   ]);
   const setters = [...new Set(history.map((h) => h.createdById).filter(Boolean))];
@@ -93,25 +93,42 @@ export const listFxRates = asyncHandler(async (req, res) => {
   } });
 });
 
-// POST /api/preferences/fx-rates { currency, tzsPerUnit, groupWide?, effectiveFrom?, note? }
+// POST /api/preferences/fx-rates { currency, tzsPerUnit | rate, quoteCurrency?, groupWide?, effectiveFrom?, note? }
 // Finance records how many TZS make 1 unit of a currency (e.g. 1 USD = 2,650).
+// A rate can also be quoted against another currency already on file
+// (1 ZMW = 0.0377 USD): it is stored in TZS through that currency's rate in
+// force on the effective date, and the note keeps what was entered.
 export const createFxRate = asyncHandler(async (req, res) => {
   if (!canManageFx(req.user)) throw ApiError.forbidden('Only Finance (GCFO, Finance Manager) can set company exchange rates');
   const currency = normalizeCurrency(req.body.currency);
   if (!currency || currency === 'TZS') throw ApiError.badRequest('Choose the currency the rate is for (not TZS)');
-  const rate = Number(req.body.tzsPerUnit ?? req.body.rate);
-  if (!Number.isFinite(rate) || rate <= 0) throw ApiError.badRequest('Enter how many TZS make 1 unit of the currency');
-  if (currency === 'USD' && (rate < RATE_MIN || rate > RATE_MAX)) {
-    throw ApiError.badRequest(`USD rate looks wrong — enter how many TZS make 1 USD (between ${RATE_MIN.toLocaleString()} and ${RATE_MAX.toLocaleString()})`);
-  }
+  const quote = normalizeCurrency(req.body.quoteCurrency) || 'TZS';
+  if (quote === currency) throw ApiError.badRequest(`Quote ${currency} against a different currency`);
+  const entered = Number(req.body.tzsPerUnit ?? req.body.rate);
+  if (!Number.isFinite(entered) || entered <= 0) throw ApiError.badRequest(`Enter how many ${quote} make 1 ${currency}`);
   const groupWide = req.body.groupWide === true || req.user.role === 'SUPER_ADMIN' && !req.actingCompanyId && !req.user.companyId;
   const companyId = groupWide ? null : (req.actingCompanyId || req.user.companyId || null);
   const effectiveFrom = req.body.effectiveFrom ? new Date(req.body.effectiveFrom) : new Date();
   if (Number.isNaN(effectiveFrom.getTime())) throw ApiError.badRequest('Effective date is invalid');
+  if (effectiveFrom.getTime() > Date.now() + 864e5) throw ApiError.badRequest('The effective date cannot be in the future');
+  let rate = entered;
+  if (quote !== 'TZS') {
+    const rates = await companyRatesToTzs(companyId);
+    const list = rates?.history?.[quote];
+    const on = list?.length ? (list.find((r) => r.at <= effectiveFrom.getTime()) || list[list.length - 1]).rate : null;
+    if (!(on > 0)) throw ApiError.badRequest(`Set a ${quote} rate first: there is no ${quote} to TZS rate to convert through`);
+    rate = Number((entered * on).toFixed(6));
+  }
+  if (currency === 'USD' && (rate < RATE_MIN || rate > RATE_MAX)) {
+    throw ApiError.badRequest(`USD rate looks wrong — enter how many TZS make 1 USD (between ${RATE_MIN.toLocaleString()} and ${RATE_MAX.toLocaleString()})`);
+  }
+  const typedNote = String(req.body.note || '').trim();
+  const quoted = quote !== 'TZS' ? `Entered as 1 ${currency} = ${entered} ${quote}` : '';
+  const note = [quoted, typedNote].filter(Boolean).join(' · ') || null;
   const row = await prisma.companyFxRate.create({ data: {
     companyId, baseCurrency: currency, quoteCurrency: 'TZS', rate, effectiveFrom,
-    note: String(req.body.note || '').trim() || null, createdById: req.user.id,
+    note, createdById: req.user.id,
   } });
-  await logActivity({ userId: req.user.id, action: 'FX_RATE_SET', entity: 'CompanyFxRate', entityId: row.id, metadata: { currency, rate, companyId }, ipAddress: req.ip });
+  await logActivity({ userId: req.user.id, action: 'FX_RATE_SET', entity: 'CompanyFxRate', entityId: row.id, metadata: { currency, rate, quote, entered, effectiveFrom, companyId }, ipAddress: req.ip });
   res.status(201).json({ success: true, data: { ...row, rate: Number(row.rate) } });
 });

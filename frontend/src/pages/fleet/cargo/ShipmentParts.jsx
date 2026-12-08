@@ -215,7 +215,7 @@ const KIND = {
 };
 
 /** Fines, expenses and fuel during the shipment, and its status changes. Exported for the tests. */
-export function ShipmentActivity({ tripId, version }) {
+export function ShipmentActivity({ tripId, version, action = null }) {
   const [data, setData] = useState(null);
   const [kind, setKind] = useState('ALL');
   useEffect(() => {
@@ -239,6 +239,7 @@ export function ShipmentActivity({ tripId, version }) {
             <Typography sx={{ fontSize: 12.5, color: 'text.secondary' }}>Fines, expenses and fuel on this truck during the shipment</Typography>
           </Box>
         </Stack>
+        {action}
         <Stack direction="row" spacing={0.5} sx={{ overflowX: 'auto' }}>
           {['ALL', 'FINE', 'EXPENSE', 'FUEL', 'STATUS'].map((k) => {
             const on = kind === k;

@@ -25,7 +25,17 @@ export function MaintenanceProvider({ children }) {
   }, []);
 
   useEffect(() => {
-    setMaintenanceHandler((maintenance) => setStatus(maintenance || { active: true }));
+    setMaintenanceHandler((maintenance) => {
+      // A module refused: add it to the module list; the app itself stays open.
+      if (maintenance?.scope === 'module') {
+        setStatus((prev) => {
+          const others = (prev?.scoped || []).filter((entry) => !(entry.module === maintenance.module && entry.active));
+          return { ...(prev || { active: false }), scoped: [...others, { ...maintenance, active: true }] };
+        });
+        return;
+      }
+      setStatus(maintenance || { active: true });
+    });
     refresh();
     const timer = setInterval(refresh, POLL_MS);
     const onFocus = () => { if (document.visibilityState === 'visible') refresh(); };
@@ -38,6 +48,12 @@ export function MaintenanceProvider({ children }) {
   }, [refresh]);
 
   return <MaintenanceContext.Provider value={{ status, refresh }}>{children}</MaintenanceContext.Provider>;
+}
+
+/** The active maintenance window closing this module for the signed-in person, if any. */
+export function moduleMaintenanceFor(status, moduleKey) {
+  if (!moduleKey) return null;
+  return (status?.scoped || []).find((entry) => entry.active && entry.module === moduleKey) || null;
 }
 
 /** "Tue 27 Oct 2026, 20:00 – 22:00", or open-ended when there is no end. */

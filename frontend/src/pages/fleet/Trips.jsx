@@ -44,6 +44,8 @@ import { tripsCsv } from '../../components/fleet/tripExport.js';
 import CargoShipmentDetail from './cargo/CargoShipmentDetail.jsx';
 import DriverCargoRegister from './cargo/DriverCargoRegister.jsx';
 import { useCargoMasters } from './cargo/useCargoMasters.js';
+import BulkRouteCharges from '../../components/fleet/BulkRouteCharges.jsx';
+import PlaylistIcon from '@mui/icons-material/PlaylistAddCheckRounded';
 
 // A trip can be cancelled up to Loaded, never once the journey has started — matches the server.
 const CANCELLABLE_STATUSES = ['DRAFT', 'AWAITING_APPROVAL', 'OFFERED_TO_DRIVER', 'ACCEPTED', 'DECLINED', 'PRE_TRIP_INSPECTION', 'READY_FOR_LOADING', 'LOADING', 'LOADED', 'SUSPENDED'];
@@ -156,6 +158,7 @@ export default function Trips() {
     document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 1000);
   };
   const canCreateTrip = can('fleet.trip.create');
+  const [bulkCharges, setBulkCharges] = useState(false);
   // ?shipment=<id> (a notification: "add the route for SHP-…") opens that shipment.
   useEffect(() => {
     const id = searchParams.get('shipment');
@@ -383,9 +386,12 @@ export default function Trips() {
               onDone={() => { load(); loadTrips(); }}
             />
           )}
+          {can('fleet.expense.submit') && <Button variant="outlined" startIcon={<PlaylistIcon />} onClick={() => setBulkCharges(true)} sx={{ borderRadius: '12px', textTransform: 'none', fontWeight: 750, height: 38 }}>Post route charges</Button>}
           {(canCreateTrip || canCargoNew) && <Button variant="contained" disableElevation startIcon={<AddIcon />} onClick={() => setNewTrip('choose')} sx={{ borderRadius: '12px', textTransform: 'none', fontWeight: 800, height: 38 }}>New Trip</Button>}
         </Stack>
       </Stack>
+
+      <BulkRouteCharges open={bulkCharges} onClose={() => setBulkCharges(false)} onPosted={() => { load(); loadTrips(); }} />
 
       <TripsBoard
         trips={trips}

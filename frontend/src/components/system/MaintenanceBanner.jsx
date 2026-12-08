@@ -31,6 +31,37 @@ export default function MaintenanceBanner() {
     );
   }
 
+  const scoped = status?.scoped || [];
+  const scopeName = (entry) => `${entry.moduleLabel || 'Every module'}${entry.companyId ? '' : ' (all companies)'}`;
+  if (isSuperAdmin && scoped.some((entry) => entry.active)) {
+    return (
+      <Alert
+        severity="warning"
+        sx={{ mb: 2, borderRadius: 2.5 }}
+        action={<Button color="inherit" size="small" component={RouterLink} to="/settings">Manage</Button>}
+      >
+        <b>Maintenance on:</b> {scoped.filter((entry) => entry.active).map(scopeName).join(', ')}. You can still open everything.
+      </Alert>
+    );
+  }
+
+  // A module window coming up for this person's company.
+  const nextScoped = !isSuperAdmin ? scoped.find((entry) => entry.upcoming && entry.startsAt && !wasDismissed(`${entry.id}.${entry.startsAt}`)) : null;
+  if ((!status?.upcoming || !status.startsAt) && nextScoped && dismissed !== `${nextScoped.id}.${nextScoped.startsAt}`) {
+    const key = `${nextScoped.id}.${nextScoped.startsAt}`;
+    const dismissScoped = () => {
+      try { localStorage.setItem(dismissKey(key), '1'); } catch { /* storage blocked */ }
+      setDismissed(key);
+    };
+    return (
+      <Alert severity="info" sx={{ mb: 2, borderRadius: 2.5 }} onClose={dismissScoped}>
+        <b>Scheduled maintenance for {nextScoped.moduleLabel || 'FleetOps'}: {formatMaintenanceWindow(nextScoped.startsAt, nextScoped.endsAt)}.</b>{' '}
+        {nextScoped.module ? `${nextScoped.moduleLabel} will be unavailable during this time; everything else keeps working.` : 'FleetOps will be unavailable during this time.'}
+        {nextScoped.customMessage ? ` ${nextScoped.customMessage}` : ''}
+      </Alert>
+    );
+  }
+
   if (!status?.upcoming || !status.startsAt) return null;
   if (dismissed === status.startsAt || wasDismissed(status.startsAt)) return null;
   const dismiss = () => {

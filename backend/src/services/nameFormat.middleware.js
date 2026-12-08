@@ -9,7 +9,14 @@ import { formatPersonName, isDriverNameField } from '../utils/personName.js';
  */
 
 const WRITE_ACTIONS = new Set(['create', 'createMany', 'update', 'updateMany', 'upsert']);
-const isPlain = (value) => value && typeof value === 'object' && !Array.isArray(value) && !(value instanceof Date);
+// Only plain objects ({...} literals) are walked. A Prisma Decimal, Date, Buffer
+// or any other class instance is a value: copying its fields into a new object
+// would turn it into something Prisma cannot write.
+const isPlain = (value) => {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  const proto = Object.getPrototypeOf(value);
+  return proto === Object.prototype || proto === null;
+};
 
 export function formatNamesInData(model, data) {
   if (Array.isArray(data)) return data.map((row) => formatNamesInData(model, row));

@@ -7,6 +7,7 @@ import PaymentsIcon from '@mui/icons-material/PaymentsOutlined';
 import { api } from '../../api/client.js';
 import { useAuth } from '../../context/AuthContext.jsx';
 import { useToast } from '../../context/ToastContext.jsx';
+import { invalidateFxStatus } from '../../pages/finance/fxRates.jsx';
 
 const CURRENCIES = [
   { code: 'USD', label: 'US Dollar' },
@@ -20,29 +21,53 @@ export const currencyRateExpired = (user) => !!user?.displayCurrency
   && (!!user.currencyRateExpired || !user.usdTzsRateUpdatedAt || eatDay(user.usdTzsRateUpdatedAt) !== eatDay(Date.now()));
 const fmtRate = (n) => (n ? Number(n).toLocaleString('en-US', { maximumFractionDigits: 4 }) : '');
 
-/** Finance only: company exchange rates everyone's figures convert with. */
-function CompanyRates({ onSaved }) {
+const todayIso = () => new Date(Date.now() + 3 * 3600 * 1000).toISOString().slice(0, 10);
+const fmtCross = (n) => (n >= 100 ? Number(n).toLocaleString('en-US', { maximumFractionDigits: 2 }) : Number(n).toLocaleString('en-US', { maximumSignificantDigits: 4 }));
+
+/**
+ * Finance only: company exchange rates everyone's figures convert with.
+ * Every currency is stored as TZS per 1 unit; a rate can be entered against
+ * USD (or any currency already on file) and is converted on save. Each
+ * amount converts at the rate in force on its own date, so past rates can be
+ * entered with the day they applied from.
+ */
+export function CompanyRates({ onSaved }) {
   const { toast } = useToast();
   const { user } = useAuth();
   const [data, setData] = useState(null);
+  const [inUse, setInUse] = useState(null);
   const [ccy, setCcy] = useState('USD');
+  const [quote, setQuote] = useState('TZS');
   const [rate, setRate] = useState('');
+  const [from, setFrom] = useState(todayIso());
   const [groupWide, setGroupWide] = useState(false);
   const [note, setNote] = useState('');
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
 
-  const load = () => api.get('/preferences/fx-rates', { _silent: true }).then((r) => setData(r.data.data)).catch(() => setData({ current: [], history: [] }));
+  const load = () => Promise.all([
+    api.get('/preferences/fx-rates', { _silent: true }).then((r) => setData(r.data.data)).catch(() => setData({ current: [], history: [] })),
+    api.get('/finance/fx-status', { _silent: true }).then((r) => setInUse(r.data.data)).catch(() => setInUse(null)),
+  ]);
   useEffect(() => { load(); }, []);
 
+  const current = data?.current || [];
+  const tzsPer = Object.fromEntries([['TZS', 1], ...current.map((r) => [r.currency, Number(r.tzsPerUnit)])]);
+  const missing = (inUse?.inUse || []).filter((u) => u.currency !== 'TZS' && !tzsPer[u.currency]);
+  const quoteOptions = ['TZS', ...Object.keys(tzsPer).filter((c) => c !== 'TZS' && c !== ccy)];
+  const pickList = [...new Set([...FX_CURRENCIES, ...missing.map((u) => u.currency), ...current.map((r) => r.currency)])].filter((c) => c !== 'TZS');
   const value = Number(rate);
+  const inTzs = value > 0 && tzsPer[quote] ? value * tzsPer[quote] : null;
+  const choose = (c) => { setCcy(c); setRate(''); setError(''); if (quote === c) setQuote('TZS'); };
+
   const save = async () => {
-    if (!(value > 0)) { setError('Enter how many TZS make 1 unit'); return; }
+    if (!(value > 0)) { setError(`Enter how many ${quote} make 1 ${ccy}`); return; }
     setSaving(true); setError('');
     try {
-      await api.post('/preferences/fx-rates', { currency: ccy, tzsPerUnit: value, groupWide, note }, { _silent: true });
-      toast.success(`Company rate saved: 1 ${ccy} = ${fmtRate(value)} TZS`);
+      await api.post('/preferences/fx-rates', { currency: ccy, quoteCurrency: quote, rate: value, effectiveFrom: from, groupWide, note }, { _silent: true });
+      toast.success(`Company rate saved: 1 ${ccy} = ${fmtRate(value)} ${quote}${quote !== 'TZS' && inTzs ? ` (${fmtRate(inTzs)} TZS)` : ''}`);
       setRate(''); setNote('');
+      invalidateFxStatus();
       await load();
       onSaved?.();
     } catch (e) {
@@ -54,35 +79,65 @@ function CompanyRates({ onSaved }) {
     <Stack spacing={1.5}>
       <Typography fontWeight={800}>Company exchange rates</Typography>
       <Typography variant="body2" color="text.secondary">
-        Set by Finance. Every dashboard converts revenue and costs with the latest rate, so figures in USD and TZS add up correctly.
+        Set by Finance for every currency money is paid or earned in: USD, ZMW, KES, CDF and so on. Finance converts each expense, fuel fill and invoice at the rate in force on its date, so costs and revenue add up in one currency.
       </Typography>
-      <Stack direction="row" spacing={0.75} flexWrap="wrap" useFlexGap>
-        {!data ? <CircularProgress size={18} /> : !data.current?.length ? <Chip color="warning" label="No company rate yet" sx={{ fontWeight: 700 }} />
-          : data.current.map((r) => <Chip key={r.currency} variant="outlined" label={`1 ${r.currency} = ${fmtRate(r.tzsPerUnit)} TZS${r.groupWide ? ' · group' : ''}`} sx={{ fontWeight: 700 }} />)}
-      </Stack>
+      {missing.length > 0 && (
+        <Alert severity="warning" sx={{ borderRadius: 2 }}>
+          No rate yet for <b>{missing.map((u) => u.currency).join(', ')}</b>: those amounts are left out of the totals.
+          <Stack direction="row" spacing={0.75} sx={{ mt: 0.75 }} flexWrap="wrap" useFlexGap>
+            {missing.map((u) => <Chip key={u.currency} size="small" color="warning" label={`Set ${u.currency} rate`} onClick={() => choose(u.currency)} sx={{ fontWeight: 700 }} />)}
+          </Stack>
+        </Alert>
+      )}
+      {!data ? <CircularProgress size={18} /> : !current.length ? <Chip color="warning" label="No company rate yet" sx={{ fontWeight: 700, alignSelf: 'flex-start' }} /> : (
+        <Box sx={{ border: '1px solid', borderColor: 'divider', borderRadius: 2, overflow: 'hidden' }}>
+          {current.map((r, i) => (
+            <Stack key={r.currency} direction="row" alignItems="center" spacing={1} sx={{ px: 1.5, py: 0.9, borderTop: i ? '1px solid' : 0, borderColor: 'divider' }}>
+              <Box sx={{ flex: 1, minWidth: 0 }}>
+                <Typography variant="body2" fontWeight={800}>1 {r.currency} = {fmtRate(r.tzsPerUnit)} TZS</Typography>
+                <Typography variant="caption" color="text.secondary">
+                  {r.currency !== 'USD' && tzsPer.USD ? `= ${fmtCross(r.tzsPerUnit / tzsPer.USD)} USD · ` : ''}
+                  {r.currency === 'USD' ? `1 TZS = ${fmtCross(1 / r.tzsPerUnit)} USD · ` : ''}
+                  since {r.effectiveFrom ? new Date(r.effectiveFrom).toLocaleDateString('en-GB') : '—'}{r.groupWide ? ' · group-wide' : ''}
+                </Typography>
+              </Box>
+              <Button size="small" onClick={() => choose(r.currency)} sx={{ textTransform: 'none', fontWeight: 700 }}>Change</Button>
+            </Stack>
+          ))}
+        </Box>
+      )}
       <Stack direction="row" spacing={1}>
-        <TextField select size="small" label="Currency" value={ccy} onChange={(e) => setCcy(e.target.value)} sx={{ width: 110 }}>
-          {FX_CURRENCIES.map((c) => <MenuItem key={c} value={c}>{c}</MenuItem>)}
+        <TextField select size="small" label="Currency" value={ccy} onChange={(e) => choose(e.target.value)} sx={{ width: 110 }}>
+          {pickList.map((c) => <MenuItem key={c} value={c}>{c}</MenuItem>)}
         </TextField>
         <TextField
           size="small" fullWidth label="Rate" value={rate}
           onChange={(e) => { setRate(e.target.value.replace(/[^0-9.]/g, '')); setError(''); }}
           inputProps={{ inputMode: 'decimal' }}
-          InputProps={{ startAdornment: <InputAdornment position="start">1 {ccy} =</InputAdornment>, endAdornment: <InputAdornment position="end">TZS</InputAdornment> }}
+          InputProps={{ startAdornment: <InputAdornment position="start">1 {ccy} =</InputAdornment> }}
         />
+        <TextField select size="small" label="In" value={quote} onChange={(e) => setQuote(e.target.value)} sx={{ width: 96 }}>
+          {quoteOptions.map((c) => <MenuItem key={c} value={c}>{c}</MenuItem>)}
+        </TextField>
       </Stack>
-      <TextField size="small" label="Note (optional)" value={note} onChange={(e) => setNote(e.target.value)} placeholder="e.g. BoT mid-rate 17 Oct" />
+      {quote !== 'TZS' && inTzs && (
+        <Typography variant="caption" color="text.secondary">Saved as 1 {ccy} = {fmtRate(inTzs)} TZS, through 1 {quote} = {fmtRate(tzsPer[quote])} TZS.</Typography>
+      )}
+      <Stack direction="row" spacing={1}>
+        <TextField size="small" type="date" label="Applies from" value={from} onChange={(e) => setFrom(e.target.value)} InputLabelProps={{ shrink: true }} inputProps={{ max: todayIso() }} sx={{ width: 170 }} helperText="Back-date to re-value older amounts" />
+        <TextField size="small" fullWidth label="Note (optional)" value={note} onChange={(e) => setNote(e.target.value)} placeholder="e.g. BoZ mid-rate 17 Oct" />
+      </Stack>
       {['SUPER_ADMIN', 'GCFO'].includes(user?.role) && (
         <FormControlLabel control={<Checkbox checked={groupWide} onChange={(e) => setGroupWide(e.target.checked)} />} label="Group-wide (all companies)" />
       )}
       {error && <Alert severity="error" sx={{ borderRadius: 2 }}>{error}</Alert>}
       <Box><Button variant="outlined" onClick={save} disabled={saving || !(value > 0)} sx={{ borderRadius: 999, fontWeight: 700 }}>
-        {saving ? <CircularProgress size={16} /> : 'Save company rate'}
+        {saving ? <CircularProgress size={16} /> : `Save ${ccy} rate`}
       </Button></Box>
       {data?.history?.length > 0 && (
         <Box>
           <Typography variant="caption" color="text.secondary" fontWeight={700}>Recent changes</Typography>
-          {data.history.slice(0, 5).map((h) => (
+          {data.history.slice(0, 8).map((h) => (
             <Typography key={h.id} variant="caption" display="block" color="text.secondary">
               {new Date(h.effectiveFrom).toLocaleDateString('en-GB')} · 1 {h.baseCurrency} = {fmtRate(h.rate)} {h.quoteCurrency}{h.groupWide ? ' · group' : ''}{h.setBy ? ` · ${h.setBy}` : ''}{h.note ? ` · ${h.note}` : ''}
             </Typography>
@@ -98,7 +153,7 @@ function CompanyRates({ onSaved }) {
  * convert automatically and a personal rate is optional; without one, the
  * user's own rate for today is required.
  */
-export function CurrencyDialog({ open, onClose }) {
+export function CurrencyDialog({ open, onClose, hideCompanyRates = false }) {
   const { user, refreshUser } = useAuth();
   const { toast } = useToast();
   const [currency, setCurrency] = useState('USD');
@@ -137,7 +192,7 @@ export function CurrencyDialog({ open, onClose }) {
   };
 
   return (
-    <Dialog open={open} onClose={saving ? undefined : onClose} maxWidth="xs" fullWidth>
+    <Dialog open={open} onClose={saving ? undefined : onClose} maxWidth="sm" fullWidth>
       <DialogTitle sx={{ fontWeight: 800 }}>Currency & exchange rates</DialogTitle>
       <DialogContent>
         <Stack spacing={2} sx={{ pt: 0.5 }}>
@@ -179,7 +234,7 @@ export function CurrencyDialog({ open, onClose }) {
             error={!!error}
           />
           {error && <Alert severity="error" sx={{ borderRadius: 2 }}>{error}</Alert>}
-          {pref?.canManageFx && (<><Divider /><CompanyRates onSaved={() => api.get('/preferences/currency', { _silent: true }).then((r) => setPref(r.data.data)).catch(() => {})} /></>)}
+          {pref?.canManageFx && !hideCompanyRates && (<><Divider /><CompanyRates onSaved={() => api.get('/preferences/currency', { _silent: true }).then((r) => setPref(r.data.data)).catch(() => {})} /></>)}
         </Stack>
       </DialogContent>
       <DialogActions sx={{ px: 3, pb: 2 }}>
@@ -228,6 +283,8 @@ export function CurrencySwitcher() {
 export function CurrencySettingsBody() {
   const { user } = useAuth();
   const [open, setOpen] = useState(false);
+  const [canManage, setCanManage] = useState(false);
+  useEffect(() => { api.get('/preferences/currency', { _silent: true }).then((r) => setCanManage(!!r.data?.data?.canManageFx)).catch(() => {}); }, []);
   const current = user?.displayCurrency;
   return (
     <Stack spacing={1.5}>
@@ -238,8 +295,9 @@ export function CurrencySettingsBody() {
       <Typography variant="body2" color="text.secondary">
         Applies to Executive and Finance dashboards, Cargo Analytics, the cargo registers and trip profitability. Finance sets the company exchange rates here too.
       </Typography>
-      <Box><Button variant="contained" disableElevation onClick={() => setOpen(true)} sx={{ borderRadius: 999, textTransform: 'none', fontWeight: 700 }}>Currency & rates</Button></Box>
-      <CurrencyDialog open={open} onClose={() => setOpen(false)} />
+      <Box><Button variant="contained" disableElevation onClick={() => setOpen(true)} sx={{ borderRadius: 999, textTransform: 'none', fontWeight: 700 }}>My display currency</Button></Box>
+      {canManage && <><Divider /><CompanyRates /></>}
+      <CurrencyDialog open={open} onClose={() => setOpen(false)} hideCompanyRates={canManage} />
     </Stack>
   );
 }

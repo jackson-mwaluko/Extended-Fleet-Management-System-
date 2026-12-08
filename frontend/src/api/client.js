@@ -172,6 +172,11 @@ api.interceptors.response.use(
       onMaintenance?.(error.response.data.details.maintenance);
       return Promise.reject(error);
     }
+    // One module under maintenance: that module's pages show a notice; the rest works.
+    if (status === 503 && error.response?.data?.details?.code === 'MODULE_MAINTENANCE') {
+      onMaintenance?.({ ...error.response.data.details.maintenance, scope: 'module' });
+      return Promise.reject(error);
+    }
     const msg = error.response?.data?.message;
     const requestId = error.response?.data?.requestId || error.response?.headers?.['x-request-id'];
     // Permission (403) failures from background/incidental fetches are noise —

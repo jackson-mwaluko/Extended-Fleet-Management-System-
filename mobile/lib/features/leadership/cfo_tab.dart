@@ -11,6 +11,7 @@ import '../../core/json.dart';
 import '../../core/theme.dart';
 import '../../widgets/common.dart';
 import '../../widgets/ui.dart';
+import '../finance/invoices_screen.dart';
 import 'leadership_data.dart';
 import '../common/sync_status.dart';
 
@@ -63,6 +64,7 @@ class _CfoBody extends ConsumerWidget {
         page: tr('Finance'),
         actions: [
         HeroAction(icon: Iconsax.chart_2, tooltip: tr('Trends'), onPressed: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const CfoTrendsTab()))),
+        const InvoicesHeroAction(),
         const AlertsBell(onHero: true),
       ],
         bottom: Wrap(spacing: 8, runSpacing: 8, children: [

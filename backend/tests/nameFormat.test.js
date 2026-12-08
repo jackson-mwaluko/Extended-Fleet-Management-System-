@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 
 vi.mock('../src/config/prisma.js', () => ({ default: {} }));
 const { formatPersonName } = await import('../src/utils/personName.js');
-const { nameMiddleware } = await import('../src/services/nameFormat.middleware.js');
+const { nameMiddleware, formatNamesInData } = await import('../src/services/nameFormat.middleware.js');
 
 describe('formatPersonName', () => {
   it.each([
@@ -41,5 +41,15 @@ describe('name middleware', () => {
     expect(client.args.data.name).toBe('INSIGHT FREIGHT');
     const lookup = await run({ model: 'DriverProfile', action: 'findMany', args: { where: { externalName: 'IDDI' } } });
     expect(lookup.args.where.externalName).toBe('IDDI');
+  });
+});
+
+describe('values that are not plain objects pass through untouched', () => {
+  it('keeps a Prisma Decimal as it is', async () => {
+    const { Prisma } = await import('@prisma/client');
+    const km = new Prisma.Decimal('1200');
+    const data = { standardDistanceKm: km };
+    expect(formatNamesInData('Trip', data).standardDistanceKm).toBe(km);
+    expect(formatNamesInData('Trip', km)).toBe(km);
   });
 });

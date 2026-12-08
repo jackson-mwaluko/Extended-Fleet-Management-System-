@@ -25,6 +25,9 @@ export const CARGO_TRANSITIONS = {
   ALLOCATED: ['LOADED', 'CANCELLED'],
   LOADED: ['IN_TRANSIT', 'ARRIVED', 'CANCELLED'],
   IN_TRANSIT: ['ARRIVED', 'OFFLOADED'],
+  // Still on the road: at a border or delayed (set by border dates and delay reports).
+  AT_BORDER: ['IN_TRANSIT', 'ARRIVED', 'OFFLOADED'],
+  DELAYED: ['IN_TRANSIT', 'ARRIVED', 'OFFLOADED'],
   // ARRIVED = at destination, awaiting offload.
   ARRIVED: ['OFFLOADED'],
   OFFLOADED: ['CLOSED'],
@@ -399,7 +402,7 @@ export async function markCargoArrived(tripId, actor, { reason, at } = {}) {
 
 export async function recordCargoOffload(tripId, payload, actor, { canOverrideRate = false } = {}) {
   const trip = assertCargoTrip(await prisma.trip.findUnique({ where: { id: tripId } }));
-  if (!['LOADED', 'IN_TRANSIT', 'ARRIVED'].includes(trip.status)) {
+  if (!['LOADED', 'IN_TRANSIT', 'AT_BORDER', 'DELAYED', 'ARRIVED'].includes(trip.status)) {
     throw ApiError.badRequest('Offloading is only allowed when status is LOADED, IN_TRANSIT or awaiting offload');
   }
 
@@ -443,6 +446,10 @@ export async function recordCargoOffload(tripId, payload, actor, { canOverrideRa
   const podStatus = payload.podKey ? 'UPLOADED' : 'PENDING';
 
   return prisma.$transaction(async (tx) => {
+    // Locked: a second offload of the same shipment waits, then sees this one.
+    if (typeof tx.$queryRaw === 'function') await tx.$queryRaw`SELECT id FROM "Trip" WHERE id = ${tripId} FOR UPDATE`;
+    const fresh = await tx.trip.findUnique({ where: { id: tripId }, select: { status: true } });
+    if (fresh && fresh.status !== trip.status) throw ApiError.conflict(`This shipment just moved to ${fresh.status}: refresh and try again`);
     const existing = await tx.offloadingRecord.findFirst({
       where: { tripId, recordSource: CARGO_RECORD_SOURCE },
     });

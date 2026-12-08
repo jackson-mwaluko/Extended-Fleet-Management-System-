@@ -1,4 +1,5 @@
 import { useEffect, useState, useCallback } from 'react';
+import IssueFuelDialog from '../../components/fleet/IssueFuelDialog.jsx';
 import { Box, Card, CardContent, Button, Stack, TextField, MenuItem, Dialog, DialogTitle, DialogContent, DialogActions, Grid, Chip, Typography, Table, TableHead, TableRow, TableCell, TableBody } from '@mui/material';
 import { alpha } from '@mui/material/styles';
 import AddIcon from '@mui/icons-material/Add';
@@ -42,6 +43,7 @@ export default function Fuel() {
   const [dialog, setDialog] = useState(false);
   const [form, setForm] = useState({ vehicleId: '', tripId: '', fuelPointId: '', loadState: 'UNKNOWN', requestedLitres: '', distanceKm: '', stationName: '', reason: '', isEmergency: false });
   const [variance, setVariance] = useState(null);
+  const [issuing, setIssuing] = useState(null); // the approved request being filled
   const [myTruck, setMyTruck] = useState(null);
   const [vf, setVf] = useState({ vehicleId: '', distanceKm: '' });
 
@@ -108,10 +110,10 @@ export default function Fuel() {
                   <TableCell>{r.requestedLitres ?? '—'} L</TableCell>
                   <TableCell>{r.expectedLitres ?? '—'} L</TableCell>
                   <TableCell>{r.stationName || '—'}<Typography variant="caption" color="text.secondary" display="block">{r.loadState && r.loadState !== 'UNKNOWN' ? C(r.loadState) : ''}</Typography></TableCell>
-                  <TableCell><Chip size="small" label={C(r.status)} sx={chipSx(statusColor(r.status))} /></TableCell>
+                  <TableCell><Chip size="small" label={r.status === 'RECONCILED' ? L('Fuelled') : r.status === 'ISSUED' ? L('Issued, fill not recorded') : C(r.status)} sx={chipSx(statusColor(r.status))} /></TableCell>
                   <TableCell align="right"><Stack direction="row" spacing={0.5} justifyContent="flex-end">
                     {r.status === 'REQUESTED' && can('fleet.fuel.allocate') && <><Button size="small" onClick={() => decide(r.id, 'APPROVE')} sx={btnSx}>{L('Approve')}</Button><Button size="small" color="error" onClick={() => decide(r.id, 'REJECT')} sx={btnSx}>{L('Reject')}</Button></>}
-                    {r.status === 'APPROVED' && can('fleet.fuel.issue') && <Button size="small" onClick={() => decide(r.id, 'ISSUE')} sx={btnSx}>{L('Issue')}</Button>}
+                    {['APPROVED', 'ISSUED'].includes(r.status) && can('fleet.fuel.issue') && <Button size="small" variant="contained" color="warning" disableElevation onClick={() => setIssuing(r)} sx={btnSx}>{r.status === 'ISSUED' ? L('Record fill') : L('Issue')}</Button>}
                   </Stack></TableCell>
                 </TableRow>
               );
@@ -121,6 +123,13 @@ export default function Fuel() {
         </Table></Box>
       </Card>
 
+      <IssueFuelDialog
+        open={!!issuing}
+        request={issuing}
+        truckLabel={vehicles.find((v) => v.id === issuing?.vehicleId)?.registrationNumber || ''}
+        onClose={() => setIssuing(null)}
+        onSaved={load}
+      />
       <Dialog open={dialog} onClose={() => setDialog(false)} maxWidth="sm" fullWidth PaperProps={{ sx: { borderRadius: 4, backgroundImage: 'none' } }}>
         <DialogTitle sx={{ fontWeight: 900 }}>{L('Fuel request')}</DialogTitle>
         <DialogContent dividers>

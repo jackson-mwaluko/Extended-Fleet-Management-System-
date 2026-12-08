@@ -153,7 +153,7 @@ router.post('/drivers/:id/reset-password', P('fleet.driver.password.reset'), wor
 // Driver logins: managers for any driver, TCs for drivers under them (checked per driver).
 router.post('/drivers/bulk-create-login', ANY('fleet.driver.manage', 'fleet.driver.password.reset', 'fleet.driver.pool.manage'), workspace.bulkCreateDriverLogins);
 router.post('/drivers/:id/create-login', ANY('fleet.driver.manage', 'fleet.driver.password.reset', 'fleet.driver.pool.manage'), workspace.createDriverLogin);
-router.post('/uploads', ANY('fleet.cargo.loading.all', 'fleet.cargo.offloading.all', 'fleet.cargo.pod', 'fleet.driver.manage', 'fleet.driver.pool.manage', 'fleet.driver.operational.manage', 'fleet.compliance.manage', 'fleet.driver.trip.update', 'fleet.tc.trip.update', 'fleet.offloading.record', 'fleet.workshop.issue.create', 'fleet.vehicle.create', 'fleet.vehicle.update', 'fleet.trailer.create', 'fleet.trailer.update', 'fleet.compliance.manage', 'fleet.roadpatrol.inspect'), docUpload.single('file'), uploads.uploadFleetDocument);
+router.post('/uploads', ANY('fleet.expense.submit', 'fleet.fuel.issue', 'fleet.fuel.reconcile', 'fleet.cargo.loading.all', 'fleet.cargo.offloading.all', 'fleet.cargo.pod', 'fleet.driver.manage', 'fleet.driver.pool.manage', 'fleet.driver.operational.manage', 'fleet.compliance.manage', 'fleet.driver.trip.update', 'fleet.tc.trip.update', 'fleet.offloading.record', 'fleet.workshop.issue.create', 'fleet.vehicle.create', 'fleet.vehicle.update', 'fleet.trailer.create', 'fleet.trailer.update', 'fleet.compliance.manage', 'fleet.roadpatrol.inspect'), docUpload.single('file'), uploads.uploadFleetDocument);
 router.post('/uploads/vehicle-photo', ANY('fleet.vehicle.create', 'fleet.vehicle.update', 'fleet.vehicle.operational.manage', 'fleet.driver.trip.update', 'fleet.trailer.create', 'fleet.trailer.update'), docUpload.single('file'), uploads.uploadVehiclePhoto);
 router.post('/uploads/driver-photo', ANY('fleet.driver.operational.manage', 'fleet.driver.trip.update', 'fleet.driver.manage', 'fleet.driver.pool.manage'), docUpload.single('file'), uploads.uploadDriverPhoto);
 router.post('/uploads/fine-evidence', ANY('fleet.fine.create', 'fleet.fine.manage', 'fleet.fine.review'), docUpload.single('file'), uploads.uploadFineEvidence);
@@ -236,6 +236,10 @@ router.get('/qr/:entityType/:id', P('fleet.qr.manage'), reg.qrForEntity);
 router.get('/clients', ANY('fleet.trip.view', 'fleet.trip.create', 'fleet.trip.update', 'fleet.cargo.view', 'fleet.cargo.allocate', 'fleet.cargo.master', 'fleet.cargo.loading.all', 'fleet.cargo.offloading.all'), trip.listClients);
 router.get('/routes', P('fleet.route.view'), routes.listRoutes);
 router.get('/routes/between', ANY('fleet.route.view', 'fleet.cargo.allocate', 'fleet.trip.create'), routes.getRouteBetween);
+router.post('/routes/economics', ANY('fleet.route.view', 'fleet.route.manage'), routes.previewRouteEconomics);
+router.post('/routes/recommend', ANY('fleet.route.view', 'fleet.route.manage', 'fleet.trip.create', 'fleet.cargo.allocate'), routes.recommendRoute);
+router.get('/routes/:id/charges', P('fleet.route.view'), routes.listRouteCharges);
+router.get('/routes/:id/refuel-points', ANY('fleet.route.view', 'fleet.fuel.issue', 'fleet.fuel.request', 'fleet.trip.view'), routes.listRouteRefuelPoints);
 router.post('/routes', P('fleet.route.manage'), routes.createRoute);
 router.patch('/routes/:id', P('fleet.route.manage'), routes.updateRoute);
 // V33 — per-route overstay policy (admin/TC/TM/OM) and the live overstay board.
@@ -256,6 +260,8 @@ router.put('/routes/:id/stages', ANY('fleet.route.manage', 'fleet.route.overstay
 // What one trip actually did, leg by leg, with its refuels and overstay state
 // on the same line.
 router.get('/trips/:id/timeline', ANY('fleet.trip.view', 'fleet.dashboard.view'), timeline.getTripTimeline);
+router.get('/trips/:id/mileage', ANY('fleet.trip.view', 'fleet.mileage.review', 'fleet.mileage.approve'), finance.getTripMileage);
+router.post('/trips/:id/mileage/pay', ANY('fleet.trip.update', 'fleet.mileage.approve', 'fleet.expense.submit'), finance.payTripMileageNow);
 // The trip's dates: driver, loading officer, TC, TM and OM — who may do what is checked inside.
 router.patch('/trips/:id/milestones', timeline.recordTripMilestone);
 
@@ -429,7 +435,12 @@ router.post('/earnings/:id/pay', P('fleet.mileage.approve'), finance.payEarning)
 
 // Trip expenses
 router.get('/expenses', ANY('fleet.finance.view', 'fleet.expense.review', 'fleet.expense.approve', 'fleet.expense.submit', 'fleet.dashboard.view'), finance.listExpenses);
+router.get('/expenses/planned-charges', P('fleet.expense.submit'), finance.plannedChargeBoard);
+router.post('/expenses/planned-charges', P('fleet.expense.submit'), finance.postPlannedCharges);
 router.post('/expenses', P('fleet.expense.submit'), finance.createExpense);
+router.get('/expense-categories', ANY('fleet.finance.view', 'fleet.expense.submit', 'fleet.expense.review', 'fleet.expense.approve', 'fleet.dashboard.view'), finance.expenseCategories);
+router.patch('/expenses/:id', ANY('fleet.expense.submit', 'fleet.expense.review'), finance.updateExpense);
+router.get('/expenses/:id/history', ANY('fleet.finance.view', 'fleet.expense.submit', 'fleet.expense.review', 'fleet.expense.approve'), finance.expenseHistory);
 router.post('/expenses/:id/submit', P('fleet.expense.submit'), finance.submitOwnPayable('tripExpense', 'TripExpense'));
 router.post('/expenses/:id/transition', ANY('fleet.expense.review', 'fleet.expense.approve'), finance.transitionExpense);
 router.post('/expenses/:id/pay', P('fleet.expense.approve'), finance.payExpense);

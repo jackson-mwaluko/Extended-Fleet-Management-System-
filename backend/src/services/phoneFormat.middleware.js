@@ -12,7 +12,14 @@ import { formatPhone, isPhoneField, phoneVariants } from '../utils/phone.js';
  */
 
 const WRITE_ACTIONS = new Set(['create', 'createMany', 'update', 'updateMany', 'upsert']);
-const isPlain = (value) => value && typeof value === 'object' && !Array.isArray(value) && !(value instanceof Date) && !Buffer.isBuffer(value);
+// Only plain objects ({...} literals) are walked. A Prisma Decimal, Date, Buffer
+// or any other class instance is a value: copying its fields into a new object
+// would turn it into something Prisma cannot write.
+const isPlain = (value) => {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  const proto = Object.getPrototypeOf(value);
+  return proto === Object.prototype || proto === null;
+};
 
 /** Format phone values in a create/update payload (nested writes too). */
 export function formatPhonesInData(data) {

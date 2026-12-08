@@ -3,7 +3,11 @@ import asyncHandler from '../utils/asyncHandler.js';
 import ApiError from '../utils/ApiError.js';
 import { logActivity } from '../utils/activity.js';
 import { MODULE_KEYS, getModuleVisibility, invalidateModuleVisibilityCache, moduleSettingKey } from '../services/moduleVisibility.service.js';
-import { getMaintenanceStatus, saveMaintenance } from '../services/maintenance.service.js';
+import {
+  getMaintenanceStatus, saveMaintenance, listScopedMaintenance, scopedMaintenanceFor, readScopedForEdit,
+  saveScopedMaintenance, MAINTENANCE_MODULE_LABELS,
+} from '../services/maintenance.service.js';
+import { verifyAccessToken } from '../utils/jwt.js';
 import { getIntegrationSettings, setHrPayrollEnabled, HR_PAYROLL_ENABLED_KEY } from '../services/integrationSettings.service.js';
 
 export { MODULE_KEYS, getModuleVisibility, moduleSettingKey } from '../services/moduleVisibility.service.js';
@@ -232,8 +236,85 @@ export const updateAppBrand = asyncHandler(async (req, res) => {
 });
 
 // GET /api/public/system-status — no auth, so the login page can show it too.
-export const systemStatus = asyncHandler(async (_req, res) => {
-  res.json({ success: true, data: { maintenance: await getMaintenanceStatus() } });
+export const systemStatus = asyncHandler(async (req, res) => {
+  const maintenance = await getMaintenanceStatus();
+  // Signed in: add the module / company maintenance that applies to this person.
+  let scoped = [];
+  let companyDown = null;
+  const header = req.headers.authorization || '';
+  if (header.startsWith('Bearer ')) {
+    try {
+      const payload = verifyAccessToken(header.slice(7));
+      const user = await prisma.user.findUnique({ where: { id: payload.sub }, select: { role: true, companyId: true } });
+      if (user) {
+        const acting = req.get('X-Acting-Company');
+        const companyIds = [user.companyId, acting && acting !== 'ALL' ? acting : null].filter(Boolean);
+        // Super Admin sees every window (for the banner); others only their company's.
+        scoped = user.role === 'SUPER_ADMIN'
+          ? (await listScopedMaintenance()).filter((entry) => entry.live)
+          : await scopedMaintenanceFor(companyIds);
+        if (user.role !== 'SUPER_ADMIN') companyDown = scoped.find((entry) => entry.active && !entry.module) || null;
+      }
+    } catch { /* signed out or expired: system status only */ }
+  }
+  const view = (entry) => ({
+    id: entry.id, companyId: entry.companyId, module: entry.module, moduleLabel: entry.moduleLabel,
+    active: entry.active, upcoming: entry.upcoming, message: entry.message, customMessage: entry.customMessage,
+    startsAt: entry.startsAt, endsAt: entry.endsAt,
+  });
+  // A whole-company window shows the same full maintenance screen as the system switch.
+  const merged = !maintenance.active && companyDown
+    ? { ...maintenance, active: true, upcoming: false, message: companyDown.message, customMessage: companyDown.customMessage, endsAt: companyDown.endsAt, scope: 'company' }
+    : maintenance;
+  res.json({ success: true, data: { maintenance: { ...merged, scoped: scoped.map(view) } } });
+});
+
+// GET /api/settings/maintenance/scoped — super admin: module / company windows, for editing.
+export const getScopedMaintenance = asyncHandler(async (_req, res) => {
+  const entries = await readScopedForEdit();
+  const companies = await prisma.company.findMany({ select: { id: true, name: true }, orderBy: { name: 'asc' } });
+  const described = await listScopedMaintenance();
+  const statusById = new Map(described.map((entry) => [entry.id, entry]));
+  res.json({
+    success: true,
+    data: {
+      entries: entries.map((entry) => ({ ...entry, active: !!statusById.get(entry.id)?.active, upcoming: !!statusById.get(entry.id)?.upcoming })),
+      companies,
+      modules: Object.entries(MAINTENANCE_MODULE_LABELS).map(([key, label]) => ({ key, label })),
+    },
+  });
+});
+
+// PUT /api/settings/maintenance/scoped — super admin: { entries: [...] } replaces the list.
+export const updateScopedMaintenance = asyncHandler(async (req, res) => {
+  const input = Array.isArray(req.body?.entries) ? req.body.entries : null;
+  if (!input) throw ApiError.badRequest('entries must be a list');
+  if (input.length > 100) throw ApiError.badRequest('Keep it under 100 maintenance windows');
+  const companyIds = new Set((await prisma.company.findMany({ select: { id: true } })).map((c) => c.id));
+  const toDate = (value, label) => {
+    if (value == null || value === '') return null;
+    const d = new Date(value);
+    if (Number.isNaN(d.getTime())) throw ApiError.badRequest(`${label} is not a valid date and time`);
+    return d;
+  };
+  const entries = input.map((raw, i) => {
+    const n = i + 1;
+    const module = raw.module || null;
+    const companyId = raw.companyId || null;
+    if (module && !MAINTENANCE_MODULE_LABELS[module]) throw ApiError.badRequest(`Window ${n}: unknown module "${module}"`);
+    if (companyId && !companyIds.has(companyId)) throw ApiError.badRequest(`Window ${n}: that company no longer exists`);
+    if (!module && !companyId) throw ApiError.badRequest(`Window ${n}: pick a module or a company — for everything, use System maintenance above`);
+    const message = String(raw.message || '').trim();
+    if (message.length > 500) throw ApiError.badRequest(`Window ${n}: keep the message under 500 characters`);
+    const startsAt = toDate(raw.startsAt, `Window ${n} start`);
+    const endsAt = toDate(raw.endsAt, `Window ${n} end`);
+    if (startsAt && endsAt && endsAt <= startsAt) throw ApiError.badRequest(`Window ${n}: the end must be after the start`);
+    if (!raw.enabled && !startsAt) throw ApiError.badRequest(`Window ${n}: switch it on now, or give it a start time`);
+    return { id: String(raw.id || `mw_${Date.now().toString(36)}_${i}`), companyId, module, enabled: !!raw.enabled, message, startsAt, endsAt };
+  });
+  await saveScopedMaintenance(entries);
+  await logActivity({ userId: req.user.id, action: 'UPDATE', entity: 'Setting', entityId: 'maintenance.scoped', metadata: { entries } });
+  return getScopedMaintenance(req, res);
 });
 
 // PATCH /api/settings/maintenance — super admin only.

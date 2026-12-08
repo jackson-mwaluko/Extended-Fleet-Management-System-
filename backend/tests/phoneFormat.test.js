@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 
 vi.mock('../src/config/prisma.js', () => ({ default: {} }));
 const { formatPhone, phoneVariants } = await import('../src/utils/phone.js');
-const { phoneMiddleware } = await import('../src/services/phoneFormat.middleware.js');
+const { phoneMiddleware, formatPhonesInData } = await import('../src/services/phoneFormat.middleware.js');
 
 describe('formatPhone', () => {
   it.each([
@@ -56,5 +56,20 @@ describe('phone middleware', () => {
     expect(unique.args.where.phone).toBe('0712345678');
     const other = await run({ model: 'Vehicle', action: 'update', args: { where: { id: 'v1' }, data: { notes: '0712345678' } } });
     expect(other.args.data.notes).toBe('0712345678');
+  });
+});
+
+describe('values that are not plain objects pass through untouched', () => {
+  it('keeps a Prisma Decimal, a Date and a Buffer as they are', async () => {
+    const { Prisma } = await import('@prisma/client');
+    const km = new Prisma.Decimal('1200');
+    const at = new Date('2026-11-28T10:00:00Z');
+    const buf = Buffer.from('x');
+    const out = formatPhonesInData({ standardDistanceKm: km, updatedAt: at, file: buf, driverPhone: '0712345678', nested: { distanceKm: km } });
+    expect(out.standardDistanceKm).toBe(km); // the same Decimal, not a copy of its fields
+    expect(out.updatedAt).toBe(at);
+    expect(out.file).toBe(buf);
+    expect(out.nested.distanceKm).toBe(km);
+    expect(out.driverPhone).not.toBe('0712345678'); // phones are still formatted
   });
 });

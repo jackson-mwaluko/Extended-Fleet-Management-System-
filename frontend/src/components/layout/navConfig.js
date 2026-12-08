@@ -86,6 +86,8 @@ const WORKSHOP_VIEW_ROLES = [
   'SUPER_ADMIN', 'ICT_ADMIN', 'DEPARTMENT_MANAGER', 'WORKSHOP_MANAGER', 'TRANSPORT_MANAGER', 'OPERATIONS_MANAGER',
   'TRANSPORT_COORDINATOR', 'GENERAL_MANAGER', 'GCEO', 'GCFO', 'SHEQ_MANAGER', 'SHEQ_OFFICER', 'COMPLIANCE_MANAGER',
 ];
+const FINANCE_VIEW_ROLES = ['SUPER_ADMIN', 'GCFO', 'GCEO', 'GENERAL_MANAGER', 'FINANCE_MANAGER', 'FINANCE_ASSISTANT', 'TREASURY'];
+const FINANCE_COSTING_ROLES = [...FINANCE_VIEW_ROLES, 'OPERATIONS_MANAGER', 'TRANSPORT_MANAGER'];
 export const NAV = [
   { group: 'My Workspace', icon: DashboardIcon, defaultOpen: true, children: [
     { section: 'Daily Work', items: [
@@ -314,6 +316,29 @@ export const NAV = [
     ]},
     { section: 'Compliance Reports', items: [
       { label: 'Compliance Reports', path: '/compliance/reports', icon: SummarizeIcon, fleetPerm: 'fleet.compliance.view' },
+    ]},
+  ]},
+
+  // Financial Management & Trip Costing. Roles mirror backend/src/services/finance/constants.js.
+  { group: 'Finance', icon: AccountBalanceIcon, defaultOpen: false, children: [
+    { section: 'Performance', items: [
+      { label: 'Finance Dashboard', path: '/finance', icon: InsightsIcon, exact: true, roles: FINANCE_VIEW_ROLES },
+      { label: 'Truck Profitability', path: '/finance/trucks', icon: LocalShippingFleetIcon, roles: FINANCE_COSTING_ROLES },
+      { label: 'Trip Profitability', path: '/finance/trips', icon: RouteIcon, roles: FINANCE_COSTING_ROLES },
+      { label: 'Route Profitability', path: '/finance/routes', icon: TimelineIcon, roles: FINANCE_COSTING_ROLES },
+      { label: 'Route Costs', path: '/finance/route-costs', icon: RequestQuoteIcon, roles: FINANCE_COSTING_ROLES },
+      { label: 'Fuel', path: '/finance/fuel', icon: LocalGasStationIcon, roles: FINANCE_COSTING_ROLES },
+      { label: 'Trip Reconciliation', path: '/finance/reconciliation', icon: RuleIcon, roles: FINANCE_COSTING_ROLES },
+    ]},
+    { section: 'Money In & Out', items: [
+      { label: 'Receivables', path: '/finance/receivables', icon: ReceiptLongIcon, roles: FINANCE_VIEW_ROLES },
+      { label: 'Payables', path: '/finance/payables', icon: RequestQuoteIcon, roles: FINANCE_VIEW_ROLES },
+      { label: 'Expenses', path: '/finance/expenses', icon: PaymentsIcon, roles: FINANCE_VIEW_ROLES },
+      { label: 'Cash & Bank', path: '/finance/cash', icon: SavingsIcon, roles: FINANCE_VIEW_ROLES },
+    ]},
+    { section: 'Control', items: [
+      { label: 'Finance Settings & Periods', path: '/finance/settings', icon: TuneIcon, roles: FINANCE_VIEW_ROLES },
+      { label: 'Accounting Export', path: '/finance/accounting', icon: AccountTreeIcon, roles: FINANCE_VIEW_ROLES },
     ]},
   ]},
 

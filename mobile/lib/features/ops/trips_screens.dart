@@ -23,6 +23,9 @@ import 'ops_data.dart';
 import 'trip_plan_screen.dart';
 import '../cargo/cargo_allocate_screen.dart';
 import 'tc_tools.dart';
+import 'mileage_paid.dart';
+import 'trip_expenses.dart';
+import 'route_charges.dart';
 import 'trip_dates.dart';
 import 'shipment_panel.dart';
 
@@ -474,6 +477,9 @@ class TripDetailScreen extends ConsumerWidget {
               if (!planningTripStatuses.contains(status) && status != 'CANCELLED') ...[
                 const SizedBox(height: 12),
                 TripDatesCard(tripId: id, onRecorded: changed),
+                // Driver mileage (owed or paid) and the route's planned charges, as on the web.
+                TripMileageCard(tripId: id, onChanged: changed),
+                if (trip.str('routeId') != null && canPostRouteCharges(session)) RouteChargesCard(trip: trip, onChanged: changed),
               ],
               const SizedBox(height: 12),
               Wrap(
@@ -489,6 +495,15 @@ class TripDetailScreen extends ConsumerWidget {
                     icon: const Icon(Iconsax.clock, size: 18),
                     label: Text(tr('Timeline')),
                   ),
+                  // Weighbridge, tolls, border fees, police… for this shipment, as on the web.
+                  if (canAddTripExpenses(session) && !planningTripStatuses.contains(status) && status != 'CANCELLED')
+                    FilledButton.tonalIcon(
+                      onPressed: () async {
+                        if (await openTripExpenses(context, trip)) await changed();
+                      },
+                      icon: const Icon(Iconsax.receipt_add, size: 18),
+                      label: Text(tr('Add expenses')),
+                    ),
                   if (session.role != 'DRIVER' && trip.str('id') != null)
                     FilledButton.icon(
                       onPressed: () => openTripPlan(context, trip.str('id')!),

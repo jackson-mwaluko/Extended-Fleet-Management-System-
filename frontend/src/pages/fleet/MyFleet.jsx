@@ -48,6 +48,7 @@ import DownloadIcon from '@mui/icons-material/FileDownloadOutlined';
 import TableChartIcon from '@mui/icons-material/TableChartOutlined';
 import PictureAsPdfIcon from '@mui/icons-material/PictureAsPdfOutlined';
 import { api } from '../../api/client.js';
+import { useMileagePrompt } from '../../components/fleet/MileagePaidDialog.jsx';
 import { peekApiCache, prefetchApi, primeApiCache } from '../../api/useApiData.js';
 import { EmptyState } from '../../components/common/ui.jsx';
 import { useToast } from '../../context/ToastContext.jsx';
@@ -354,6 +355,8 @@ export default function MyFleet() {
   const [searchParams] = useSearchParams();
   const { toast } = useToast();
   const { can } = useFleetPermissions();
+  // Starting the journey: ask whether the driver has been paid mileage.
+  const mileage = useMileagePrompt();
   const theme = useTheme();
   const [data, setData] = useState(() => peekApiCache(BOARD_URL) ?? null);
   const [refreshing, setRefreshing] = useState(false);
@@ -647,6 +650,7 @@ export default function MyFleet() {
           loadedTonnes: kind === 'DEPARTED' ? Number(value) : undefined,
         }, { _silent: true });
         toast.success(`${row.trip.number} moved to ${pretty(kind)}`);
+        if (kind === 'DEPARTED') mileage.ask(row.trip.id);
         await load();
       }
       setStep(null);
@@ -1103,5 +1107,6 @@ export default function MyFleet() {
     <StepDialog step={step} busy={stepBusy} error={stepError(step)} onChange={(value)=>setStep((st)=>({...st,value}))} onClose={()=>!stepBusy&&setStep(null)} onSubmit={submitStep} />
 
     <FleetQrLabelDialog open={!!qr} qr={qr} onClose={() => setQr(null)} />
+    {mileage.prompt}
   </Box>;
 }

@@ -7,6 +7,7 @@ import { useState } from 'react';
 import { Box, Button, Stack, TextField, Typography, alpha } from '@mui/material';
 import ArrowForwardIcon from '@mui/icons-material/ArrowForwardRounded';
 import { api } from '../../api/client.js';
+import { useMileagePrompt } from './MileagePaidDialog.jsx';
 import { useToast } from '../../context/ToastContext.jsx';
 import { useFleetPermissions } from '../../utils/fleetPermissions.js';
 
@@ -33,6 +34,8 @@ export default function TripStatusActions({ trip, onDone }) {
   const [asking, setAsking] = useState(null); // the status waiting for input
   const [tonnes, setTonnes] = useState(trip?.loadedTonnes ? String(trip.loadedTonnes) : '');
   const [busy, setBusy] = useState(false);
+  // Starting the journey: ask whether the driver has been paid mileage.
+  const mileage = useMileagePrompt();
   const options = nextStatuses(trip?.status);
   if (!trip?.id || !can('fleet.trip.update')) return null;
 
@@ -48,6 +51,7 @@ export default function TripStatusActions({ trip, onDone }) {
       await api.post(`/fleet/trips/${trip.id}/transition`, { toStatus, loadedTonnes }, { _silent: true });
       toast.success(`${trip.number || 'Trip'} moved to ${pretty(toStatus)}`);
       setAsking(null);
+      if (toStatus === 'DEPARTED') mileage.ask(trip.id);
       onDone?.(toStatus);
     } catch (e) {
       toast.error(e.response?.data?.message || `Could not move the trip to ${pretty(toStatus)}`);
@@ -83,6 +87,7 @@ export default function TripStatusActions({ trip, onDone }) {
           ))}
         </Stack>
       )}
+      {mileage.prompt}
     </Box>
   );
 }
