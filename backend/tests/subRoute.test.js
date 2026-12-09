@@ -1,8 +1,9 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const tx = vi.hoisted(() => ({
-  tripSubRoute: { create: vi.fn() },
-  trip: { update: vi.fn() },
+  $executeRaw: vi.fn(async () => 1),
+  tripSubRoute: { create: vi.fn(), findFirst: vi.fn(async () => null) },
+  trip: { update: vi.fn(), findUnique: vi.fn() },
 }));
 const db = vi.hoisted(() => ({
   route: { findUnique: vi.fn() },
@@ -63,6 +64,8 @@ describe('recording a sub route', () => {
     db.driverProfile.findUnique.mockResolvedValue({ employeeId: 'e1' });
     db.employee.findUnique.mockResolvedValue({ userId: 'du1' });
     tx.tripSubRoute.create.mockImplementation(async ({ data }) => ({ id: 's1', ...data }));
+    tx.tripSubRoute.findFirst.mockResolvedValue(null);
+    tx.trip.findUnique.mockResolvedValue(trip);
   });
 
   it('keeps where it was going, and moves the trip to the new point with its new distance, revenue, fuel and days', async () => {

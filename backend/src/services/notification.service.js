@@ -13,7 +13,9 @@ import { sendPush } from './push.service.js';
 // recipient's own notification preferences: if they've turned off in-app
 // alerts, nothing is stored/pushed; if they've turned off email, none is sent
 // regardless of what the caller requested.
-export async function notify({ userId, type, title, message, link, email = false, severity = 'INFO', requiresAcknowledgement = false, groupKey = null }) {
+// `onceSince` (internal, used by the reminder sweeps): skip when this user
+// already has a notification of the same type+link since that time.
+export async function notify({ userId, type, title, message, link, email = false, severity = 'INFO', requiresAcknowledgement = false, groupKey = null, onceSince = null }) {
   const user = await prisma.user.findUnique({
     where: { id: userId },
     select: { email: true, notifyInApp: true, notifyEmail: true },
@@ -29,21 +31,32 @@ export async function notify({ userId, type, title, message, link, email = false
     // V23 exception management: callers may supply a stable groupKey. Instead
     // of creating five unread alerts for one operational situation, update the
     // existing alert and increment its occurrence count.
-    const existing = groupKey ? await prisma.notification.findFirst({
-      where: { userId, groupKey, isRead: false, acknowledgedAt: null },
-      orderBy: { createdAt: 'desc' },
-    }).catch(() => null) : null;
-    if (existing) {
-      notification = await prisma.notification.update({ where: { id: existing.id }, data: {
-        title, message, link, severity: String(severity || existing.severity || 'INFO').toUpperCase(),
-        requiresAcknowledgement: !!requiresAcknowledgement || existing.requiresAcknowledgement,
-        occurrenceCount: { increment: 1 }, lastOccurredAt: new Date(),
-      } });
-    } else {
-      notification = await prisma.notification.create({
+    const store = async (db) => {
+      if (onceSince && await db.notification.findFirst({ where: { userId, type, link, createdAt: { gte: onceSince } }, select: { id: true } })) return null;
+      const existing = groupKey ? await db.notification.findFirst({
+        where: { userId, groupKey, isRead: false, acknowledgedAt: null },
+        orderBy: { createdAt: 'desc' },
+      }) : null;
+      if (existing) {
+        return db.notification.update({ where: { id: existing.id }, data: {
+          title, message, link, severity: String(severity || existing.severity || 'INFO').toUpperCase(),
+          requiresAcknowledgement: !!requiresAcknowledgement || existing.requiresAcknowledgement,
+          occurrenceCount: { increment: 1 }, lastOccurredAt: new Date(),
+        } });
+      }
+      return db.notification.create({
         data: { userId, type, title, message, link, severity: String(severity || 'INFO').toUpperCase(), requiresAcknowledgement: !!requiresAcknowledgement, groupKey, lastOccurredAt: new Date() },
       });
-    }
+    };
+    // A dedupe (groupKey / once) is a find-then-write: lock the recipient so
+    // two simultaneous alerts can't both miss each other and store two.
+    notification = (groupKey || onceSince)
+      ? await prisma.$transaction(async (tx) => {
+        await tx.$executeRaw`SELECT id FROM "User" WHERE id = ${userId} FOR UPDATE`;
+        return store(tx);
+      })
+      : await store(prisma);
+    if (!notification) return null; // already sent (onceSince)
     // Real-time push to any connected stream for this user.
     publish(`notification:${userId}`, notification);
     // And to the user's phones (mobile app), without blocking the caller.

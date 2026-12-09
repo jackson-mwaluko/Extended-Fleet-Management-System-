@@ -39,7 +39,15 @@ export async function placeFor(companyId, name, { userId = null, known = null, d
   const map = known || await placesByName(companyId, db);
   const hit = findPlace(map, clean);
   if (hit) return hit;
-  const created = await db.location.create({ data: { companyId, name: clean, type: 'BOTH', createdById: userId }, select: { id: true, name: true, country: true } });
+  // Create under the company's row lock, looking again first: two saves typing
+  // the same new town at once make one place. `db` may already be a transaction.
+  const createLocked = async (tx) => {
+    await tx.$executeRaw`SELECT id FROM "Company" WHERE id = ${companyId} FOR UPDATE`;
+    const fresh = findPlace(await placesByName(companyId, tx), clean);
+    if (fresh) return fresh;
+    return tx.location.create({ data: { companyId, name: clean, type: 'BOTH', createdById: userId }, select: { id: true, name: true, country: true } });
+  };
+  const created = typeof db.$transaction === 'function' ? await db.$transaction(createLocked) : await createLocked(db);
   map.set(masterTextKey(clean), created);
   return created;
 }

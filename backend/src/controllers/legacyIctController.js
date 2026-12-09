@@ -242,10 +242,20 @@ export const updateTicket = asyncHandler(async (req, res) => {
   if (status === 'CLOSED') data.closedAt = new Date();
   if (assigneeId && existing.status === 'OPEN' && !status) data.status = 'ASSIGNED';
 
-  const ticket = await prisma.ticket.update({
-    where: { id: req.params.id },
-    data: { ...data, history: { create: historyRows } },
-    include: ticketInclude,
+  // Lock the ticket and make sure nobody changed the owner or status since it
+  // was read: two technicians picking up the same unassigned issue must not
+  // both pass the reassignment guard above.
+  const ticket = await prisma.$transaction(async (tx) => {
+    await tx.$executeRaw`SELECT id FROM "Ticket" WHERE id = ${existing.id} FOR UPDATE`;
+    const now = await tx.ticket.findUnique({ where: { id: existing.id }, select: { assigneeId: true, status: true } });
+    if (!now || now.assigneeId !== existing.assigneeId || now.status !== existing.status) {
+      throw ApiError.conflict('This ICT issue was just changed by someone else — reload it and try again.');
+    }
+    return tx.ticket.update({
+      where: { id: existing.id },
+      data: { ...data, history: { create: historyRows } },
+      include: ticketInclude,
+    });
   });
 
   // Notify the new assignee
@@ -288,7 +298,8 @@ export const addComment = asyncHandler(async (req, res) => {
 
   // Mark first response for SLA if this is staff replying.
   if (!ticket.firstRespondedAt && isIctStaff) {
-    await prisma.ticket.update({ where: { id: ticket.id }, data: { firstRespondedAt: new Date() } });
+    // Only the first reply sets it, even when two staff reply together.
+    await prisma.ticket.updateMany({ where: { id: ticket.id, firstRespondedAt: null }, data: { firstRespondedAt: new Date() } });
   }
 
   // Notify the other party about the new reply.

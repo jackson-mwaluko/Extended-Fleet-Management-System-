@@ -19,7 +19,7 @@ import { formatPersonName } from '../../utils/personName.js';
 import { resolveImportClient } from '../../services/fleet/cargoImport.service.js';
 import { loadFleetRegistrationIndex } from '../../services/fleet/opsImport.service.js';
 import { deliverImportResult, wantsImportProgressStream, startImportProgressStream } from '../../services/importProgress.service.js';
-import { acquireImportLock } from '../../services/fleet/importLock.service.js';
+import { acquireImportLock, acquireImportLockDb } from '../../services/fleet/importLock.service.js';
 import { describeDriverImportError, describeNameNearMiss, findIndistinguishableDriver, isPlaceholderDriverName } from '../../services/fleet/driverDuplicate.service.js';
 import { buildPlateIndex, buildSimilarityIndex, describeNewPlate, isPlaceholderPlate, nearbyPlates, normalizePlate } from '../../services/fleet/plateSanity.service.js';
 
@@ -237,9 +237,14 @@ async function findExistingDriverLive(companyId, { name, phone, licence }) {
 async function withImportLock(req, kind, run) {
   const companyId = await requireCompany(req);
   const release = acquireImportLock(companyId, kind, req.user?.id);
+  let releaseDb = null;
   try {
+    // The in-process lock above can't see another backend process; the
+    // database lock row (one conditional UPDATE) covers that.
+    releaseDb = await acquireImportLockDb(companyId, kind, req.user?.id);
     return await run(companyId);
   } finally {
+    if (releaseDb) await releaseDb();
     release();
   }
 }

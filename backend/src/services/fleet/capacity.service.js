@@ -188,11 +188,11 @@ async function outgoingTemporaryVehicleIds({ companyId, coordinatorId, excludeVe
   return [...new Set(rows.map((row) => row.vehicleId))];
 }
 
-export async function coordinatorTruckCount({ companyId, coordinatorId, excludeVehicleId = null }) {
+export async function coordinatorTruckCount({ companyId, coordinatorId, excludeVehicleId = null }, db = prisma) {
   // V14 permanent capacity is based only on the truck's permanent TC field.
   // Temporary handovers have their own separate ceiling and never rewrite
   // Vehicle.assignedCoordinatorId.
-  return prisma.vehicle.count({
+  return db.vehicle.count({
     where: {
       companyId,
       assignedCoordinatorId: coordinatorId,
@@ -203,10 +203,10 @@ export async function coordinatorTruckCount({ companyId, coordinatorId, excludeV
   });
 }
 
-export async function coordinatorHandoverCount({ companyId, coordinatorId, includePending = true, excludeInviteId = null }) {
+export async function coordinatorHandoverCount({ companyId, coordinatorId, includePending = true, excludeInviteId = null }, db = prisma) {
   const now = new Date();
   const statuses = includePending ? ['PENDING', 'TEMPORARILY_ASSIGNED'] : ['TEMPORARILY_ASSIGNED'];
-  return prisma.fleetHandoverVehicle.count({
+  return db.fleetHandoverVehicle.count({
     where: {
       temporaryCoordinatorId: coordinatorId,
       status: { in: statuses },
@@ -219,12 +219,13 @@ export async function coordinatorHandoverCount({ companyId, coordinatorId, inclu
   });
 }
 
-export async function assertCoordinatorCapacity({ companyId, coordinatorId, additional = 1, excludeVehicleId = null }) {
+// Pass a transaction as `db` (after row-locking the coordinator's Employee row) so the count is
+// taken under the coordinator lock and two assignments cannot both fit the
+// last free slot.
+export async function assertCoordinatorCapacity({ companyId, coordinatorId, additional = 1, excludeVehicleId = null }, db = prisma) {
   if (!coordinatorId) return null;
-  const [capacity, assigned] = await Promise.all([
-    getCoordinatorCapacity(companyId, coordinatorId),
-    coordinatorTruckCount({ companyId, coordinatorId, excludeVehicleId }),
-  ]);
+  const capacity = await getCoordinatorCapacity(companyId, coordinatorId);
+  const assigned = await coordinatorTruckCount({ companyId, coordinatorId, excludeVehicleId }, db);
   const requested = Number(additional || 0);
   const next = assigned + requested;
   if (next > capacity.effectiveMax) {
@@ -237,12 +238,12 @@ export async function assertCoordinatorCapacity({ companyId, coordinatorId, addi
   return { ...capacity, assigned, remaining: Math.max(0, capacity.effectiveMax - assigned), projected: next };
 }
 
-export async function assertCoordinatorHandoverCapacity({ companyId, coordinatorId, additional = 1, excludeInviteId = null }) {
+// Pass a transaction as `db` (after row-locking the coordinator's Employee row)
+// so the reserved count is taken under the lock.
+export async function assertCoordinatorHandoverCapacity({ companyId, coordinatorId, additional = 1, excludeInviteId = null }, db = prisma) {
   if (!coordinatorId) return null;
-  const [capacity, reserved] = await Promise.all([
-    getCoordinatorCapacity(companyId, coordinatorId),
-    coordinatorHandoverCount({ companyId, coordinatorId, includePending: true, excludeInviteId }),
-  ]);
+  const capacity = await getCoordinatorCapacity(companyId, coordinatorId);
+  const reserved = await coordinatorHandoverCount({ companyId, coordinatorId, includePending: true, excludeInviteId }, db);
   const requested = Number(additional || 0);
   const next = reserved + requested;
   if (next > capacity.effectiveHandoverMax) {

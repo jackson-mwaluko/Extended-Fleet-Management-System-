@@ -7,7 +7,7 @@ import ApiError from '../utils/ApiError.js';
 import { hashPassword, comparePassword } from '../utils/password.js';
 import { signAccessToken, signRefreshToken, verifyRefreshToken, signResetToken, verifyResetToken, signInviteToken, verifyInviteToken } from '../utils/jwt.js';
 import { logActivity } from '../utils/activity.js';
-import { isLocked, lockRemainingMs, recordFailure, clearAttempts } from '../utils/loginGuard.js';
+import { reserveAttempt, lockRemainingMs, clearAttempts } from '../utils/loginGuard.js';
 import { sendEmail, buildEmail, expiryText } from '../services/email.service.js';
 import { canReceiveEmail, askForPasswordReset } from '../services/passwordHelp.service.js';
 import logger from '../config/logger.js';
@@ -171,7 +171,9 @@ export const login = asyncHandler(async (req, res) => {
   // case-insensitive so T123ABC, t123abc and "T 123 ABC" all resolve safely.
   const identifier = isEmail ? rawIdentifier.toLowerCase() : rawIdentifier.replace(/\s+/g, '').toUpperCase();
 
-  if (isLocked(identifier)) {
+  // Counted now (refunded by clearAttempts on success), so parallel guesses
+  // can't all slip past the lock while their password checks are running.
+  if (!reserveAttempt(identifier)) {
     const mins = Math.ceil(lockRemainingMs(identifier) / 60000);
     throw new ApiError(429, `Account temporarily locked. Try again in ${mins} minute(s).`);
   }
@@ -191,13 +193,12 @@ export const login = asyncHandler(async (req, res) => {
   if (!account && !isEmail) {
     account = await findDriverAccountByTruckNumber(identifier);
   }
-  if (!account || !account.isActive) { recordFailure(identifier); throw ApiError.unauthorized('Invalid credentials'); }
+  if (!account || !account.isActive) throw ApiError.unauthorized('Invalid credentials');
   if (account.accountExpiresAt && account.accountExpiresAt < new Date()) throw ApiError.unauthorized('This account has expired. Contact your administrator.');
 
   const ok = await comparePassword(password, account.passwordHash);
   if (!ok) {
-    const rec = recordFailure(identifier);
-    if (rec.lockedUntil) logger.warn({ identifier }, 'Account locked after repeated failures');
+    if (lockRemainingMs(identifier) > 0) logger.warn({ identifier }, 'Account locked after repeated failures');
     throw ApiError.unauthorized('Invalid credentials');
   }
 
@@ -404,7 +405,13 @@ export const resetPassword = asyncHandler(async (req, res) => {
     throw ApiError.badRequest('Choose a password different from your current one.');
   }
 
-  await prisma.user.update({ where: { id: user.id }, data: { passwordHash: await hashPassword(password), mustChangePassword: false } });
+  // Write only if the password is still the one the link was checked
+  // against: two submissions of the same link can't both succeed.
+  const changed = await prisma.user.updateMany({
+    where: { id: user.id, passwordHash: user.passwordHash, isActive: true },
+    data: { passwordHash: await hashPassword(password), mustChangePassword: false },
+  });
+  if (changed.count !== 1) throw ApiError.badRequest(BAD_LINK);
   // Sign out every device that used the old password.
   await prisma.refreshToken.updateMany({ where: { userId: user.id }, data: { revoked: true } });
   clearAttempts(user.email);

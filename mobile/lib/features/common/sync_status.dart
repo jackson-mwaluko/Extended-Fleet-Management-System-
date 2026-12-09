@@ -130,11 +130,26 @@ class _EntryCard extends ConsumerWidget {
     final tr = ref.watch(trProvider);
     final sync = ref.read(syncProvider);
     final failed = entry.status == OutboxStatus.failed;
+    // Someone else changed the record first: resending won't help, so the
+    // change can be dropped in one tap (no confirmation — it is already obsolete).
+    if (failed && entry.isConflict) {
+      return TileCard(
+        icon: Iconsax.info_circle,
+        iconColor: Accents.amber,
+        title: entry.label,
+        subtitle: '${tr('Someone else already changed this.')} ${entry.errorText ?? ''}'.trim(),
+        footer: Row(children: [
+          Expanded(child: OutlinedButton.icon(onPressed: () => sync.retry(entry), icon: const Icon(Iconsax.refresh, size: 18), label: Text(tr('Retry')))),
+          const SizedBox(width: 10),
+          Expanded(child: FilledButton.icon(onPressed: () => sync.discard(entry), icon: const Icon(Iconsax.trash, size: 18), label: Text(tr('Discard')))),
+        ]),
+      );
+    }
     return TileCard(
       icon: failed ? Iconsax.danger : (entry.photoPath != null ? Iconsax.gallery : Iconsax.cloud_change),
       iconColor: failed ? Accents.red : Accents.amber,
       title: entry.label,
-      subtitle: failed ? entry.lastError : '${tr('Saved')} ${fmtDateTime(entry.createdAt, lang: tr.lang)}${entry.photoPath != null ? ' · ${tr('with photo')}' : ''}',
+      subtitle: failed ? entry.errorText : '${tr('Saved')} ${fmtDateTime(entry.createdAt, lang: tr.lang)}${entry.photoPath != null ? ' · ${tr('with photo')}' : ''}',
       footer: failed
           ? Row(children: [
               Expanded(

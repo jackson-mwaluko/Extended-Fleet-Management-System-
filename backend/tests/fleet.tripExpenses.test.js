@@ -15,6 +15,13 @@ vi.mock('../src/config/prisma.js', () => ({
       }),
       create: vi.fn(async ({ data }) => { const row = { id: `e${db.expenses.size + 1}`, createdAt: new Date(), ...data }; db.expenses.set(row.id, row); return row; }),
       update: vi.fn(async ({ where, data }) => { const row = { ...db.expenses.get(where.id), ...data }; db.expenses.set(where.id, row); return row; }),
+      // Status changes are conditional (only if the status is still what was read).
+      updateMany: vi.fn(async ({ where, data }) => {
+        const row = db.expenses.get(where.id);
+        if (!row || (where.status !== undefined && row.status !== where.status)) return { count: 0 };
+        db.expenses.set(where.id, { ...row, ...data });
+        return { count: 1 };
+      }),
     },
     tripExpenseHistory: { create: vi.fn(async ({ data }) => { db.history.push(data); return data; }) },
     activityLog: { create: vi.fn(async () => ({})) },

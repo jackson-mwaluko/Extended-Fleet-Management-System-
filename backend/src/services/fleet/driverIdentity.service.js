@@ -228,27 +228,48 @@ export async function ensureDriverProfile(employee, setup = {}, actor = {}) {
     });
 
   if (vehicle) {
-    // One active driver per truck and one active truck per driver.
-    await prisma.vehicleDriverAssignment.updateMany({
-      where: { companyId: employee.companyId, unassignedAt: null, OR: [{ vehicleId: vehicle.id }, { driverId: profile.id }] },
-      data: { unassignedAt: new Date(), endReason: 'Reassigned through HR/Fleet', endedById: actor.id || null },
+    // One active driver per truck and one active truck per driver. Lock the
+    // truck, then the driver rows (id order), and work from the truck's current
+    // driver so two pairings of the same truck run one after the other.
+    const displacedDriverId = await prisma.$transaction(async (tx) => {
+      await tx.$executeRaw`SELECT id FROM "Vehicle" WHERE id = ${vehicle.id} FOR UPDATE`;
+      const current = await tx.vehicle.findUnique({ where: { id: vehicle.id }, select: { assignedDriverId: true } });
+      const previousDriverId = current?.assignedDriverId || null;
+      for (const id of [...new Set([profile.id, previousDriverId].filter(Boolean))].sort()) {
+        // eslint-disable-next-line no-await-in-loop
+        await tx.$executeRaw`SELECT id FROM "DriverProfile" WHERE id = ${id} FOR UPDATE`;
+      }
+      // Giving the truck to a new TC: lock the TC (Employee, last in the lock
+      // order) and re-count, so two hand-ins can't both fit the last slot.
+      if (coordinatorId) {
+        const truck = await tx.vehicle.findUnique({ where: { id: vehicle.id }, select: { assignedCoordinatorId: true } });
+        if (truck?.assignedCoordinatorId !== coordinatorId) {
+          await tx.$executeRaw`SELECT id FROM "Employee" WHERE id = ${coordinatorId} FOR UPDATE`;
+          await assertCoordinatorCapacity({ companyId: employee.companyId, coordinatorId, additional: 1, excludeVehicleId: vehicle.id }, tx);
+        }
+      }
+      await tx.vehicleDriverAssignment.updateMany({
+        where: { companyId: employee.companyId, unassignedAt: null, OR: [{ vehicleId: vehicle.id }, { driverId: profile.id }] },
+        data: { unassignedAt: new Date(), endReason: 'Reassigned through HR/Fleet', endedById: actor.id || null },
+      });
+      await tx.vehicle.updateMany({
+        where: { companyId: employee.companyId, assignedDriverId: profile.id, id: { not: vehicle.id } },
+        data: { assignedDriverId: null },
+      });
+      if (previousDriverId && previousDriverId !== profile.id) {
+        await tx.driverProfile.updateMany({ where: { id: previousDriverId }, data: { assignedVehicleId: null } });
+      }
+      await tx.vehicle.update({
+        where: { id: vehicle.id },
+        data: { assignedDriverId: profile.id, assignedCoordinatorId: coordinatorId || undefined, updatedById: actor.id || null },
+      });
+      await tx.driverProfile.update({ where: { id: profile.id }, data: { assignedVehicleId: vehicle.id } });
+      await tx.vehicleDriverAssignment.create({
+        data: { companyId: employee.companyId, vehicleId: vehicle.id, driverId: profile.id, assignedById: actor.id || null, reason: 'Assigned through HR/Fleet' },
+      });
+      return previousDriverId && previousDriverId !== profile.id ? previousDriverId : null;
     });
-    await prisma.vehicle.updateMany({
-      where: { companyId: employee.companyId, assignedDriverId: profile.id, id: { not: vehicle.id } },
-      data: { assignedDriverId: null },
-    });
-    if (vehicle.assignedDriverId && vehicle.assignedDriverId !== profile.id) {
-      await prisma.driverProfile.updateMany({ where: { id: vehicle.assignedDriverId }, data: { assignedVehicleId: null } });
-      await releaseDriverUsername(vehicle.assignedDriverId);
-    }
-    await prisma.vehicle.update({
-      where: { id: vehicle.id },
-      data: { assignedDriverId: profile.id, assignedCoordinatorId: coordinatorId || undefined, updatedById: actor.id || null },
-    });
-    await prisma.driverProfile.update({ where: { id: profile.id }, data: { assignedVehicleId: vehicle.id } });
-    await prisma.vehicleDriverAssignment.create({
-      data: { companyId: employee.companyId, vehicleId: vehicle.id, driverId: profile.id, assignedById: actor.id || null, reason: 'Assigned through HR/Fleet' },
-    });
+    if (displacedDriverId) await releaseDriverUsername(displacedDriverId);
     await syncDriverUsernameFromVehicle(profile.id, actor.id).catch((error) => {
       if (error.statusCode === 409) throw error;
       return null;
@@ -462,18 +483,39 @@ export async function assignDriverToVehicle({ vehicleId, driverId, actorId, reas
     }
   }
 
-  await prisma.$transaction(async (tx) => {
+  const previousDriverId = await prisma.$transaction(async (tx) => {
+    // Lock order: the trucks (this one and the driver's current one, id order),
+    // then the driver rows (id order); then re-read and work from fresh rows.
+    const driverTruckId = selectedDriver?.assignedVehicleId && selectedDriver.assignedVehicleId !== v.id ? selectedDriver.assignedVehicleId : null;
+    for (const id of [...new Set([v.id, driverTruckId].filter(Boolean))].sort()) {
+      // eslint-disable-next-line no-await-in-loop
+      await tx.$executeRaw`SELECT id FROM "Vehicle" WHERE id = ${id} FOR UPDATE`;
+    }
+    const current = await tx.vehicle.findUnique({ where: { id: v.id } });
+    if (!current || current.deletedAt) throw ApiError.notFound('Vehicle not found');
+    const prevDriverId = current.assignedDriverId || null;
+    for (const id of [...new Set([driverId, prevDriverId].filter(Boolean))].sort()) {
+      // eslint-disable-next-line no-await-in-loop
+      await tx.$executeRaw`SELECT id FROM "DriverProfile" WHERE id = ${id} FOR UPDATE`;
+    }
+    if (driverId) {
+      const fresh = await tx.driverProfile.findUnique({ where: { id: driverId }, select: { assignedVehicleId: true, opStatus: true, isActive: true, deletedAt: true } });
+      if (!fresh || fresh.deletedAt || !fresh.isActive) throw ApiError.badRequest('The selected driver is invalid');
+      // The driver moved to another truck (or onto a trip) since it was checked.
+      if ((fresh.assignedVehicleId || null) !== (selectedDriver.assignedVehicleId || null) || !['AVAILABLE', 'ASSIGNED'].includes(fresh.opStatus)) {
+        throw ApiError.conflict('This driver was changed by someone else — reload and try again');
+      }
+    }
     await tx.vehicleDriverAssignment.updateMany({
       where: { companyId: v.companyId, unassignedAt: null, OR: [{ vehicleId: v.id }, ...(driverId ? [{ driverId }] : [])] },
       data: { unassignedAt: new Date(), endReason: reason || 'Driver/truck reassigned', endedById: actorId || null },
     });
-    if (v.assignedDriverId && v.assignedDriverId !== driverId) {
-      await tx.driverProfile.updateMany({ where: { id: v.assignedDriverId }, data: { assignedVehicleId: null } });
+    if (prevDriverId && prevDriverId !== driverId) {
+      await tx.driverProfile.updateMany({ where: { id: prevDriverId }, data: { assignedVehicleId: null } });
     }
     if (driverId) {
-      const previous = await tx.driverProfile.findUnique({ where: { id: driverId }, select: { assignedVehicleId: true } });
-      if (previous?.assignedVehicleId && previous.assignedVehicleId !== v.id) {
-        await tx.vehicle.updateMany({ where: { id: previous.assignedVehicleId }, data: { assignedDriverId: null } });
+      if (driverTruckId) {
+        await tx.vehicle.updateMany({ where: { id: driverTruckId }, data: { assignedDriverId: null } });
       }
       await tx.vehicleDriverAssignment.create({
         data: { companyId: v.companyId, vehicleId: v.id, driverId, assignedById: actorId || null, reason: reason || 'Fleet assignment' },
@@ -481,13 +523,14 @@ export async function assignDriverToVehicle({ vehicleId, driverId, actorId, reas
       await tx.driverProfile.update({ where: { id: driverId }, data: { assignedVehicleId: v.id, updatedById: actorId || null } });
     }
     await tx.vehicle.update({ where: { id: v.id }, data: { assignedDriverId: driverId || null, updatedById: actorId || null } });
+    return prevDriverId;
   });
 
-  if (v.assignedDriverId && v.assignedDriverId !== driverId) await releaseDriverUsername(v.assignedDriverId);
+  if (previousDriverId && previousDriverId !== driverId) await releaseDriverUsername(previousDriverId);
   const username = driverId ? await syncDriverUsernameFromVehicle(driverId, actorId) : null;
 
   // Notify Django HR of the assignment change (fire-and-forget — never blocks the response)
-  _notifyHrTruckAssignment({ driverId, previousDriverId: v.assignedDriverId, vehicle: v, reason, actorId }).catch(() => {});
+  _notifyHrTruckAssignment({ driverId, previousDriverId, vehicle: v, reason, actorId }).catch(() => {});
 
   return { vehicleId: v.id, driverId: driverId || null, username, vehicle: v };
 }

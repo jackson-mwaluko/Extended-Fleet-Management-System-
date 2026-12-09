@@ -13,6 +13,7 @@ vi.mock('../src/config/prisma.js', () => {
             target[method] = vi.fn(async (args) => {
               if (/^find(Many)$/.test(method)) return [];
               if (method === 'count') return 0;
+              if (/^(updateMany|deleteMany|createMany)$/.test(method)) return { count: 1 }; // Prisma's real shape
               if (/^(update|create|upsert)$/.test(method)) return { id: args?.where?.id || 'new', ...(args?.data || {}) };
               return null;
             });

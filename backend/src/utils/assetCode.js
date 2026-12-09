@@ -1,4 +1,5 @@
 import prisma from '../config/prisma.js';
+import { reserveSequenceValue, maxNumericSuffix } from './numberSequence.js';
 
 /*
  * Generates human-readable asset codes like:  SCG-HQ-LAP-0001
@@ -48,18 +49,16 @@ export async function generateAssetCode({ company, category, site, location }) {
   const st = sitePart(site, location);
   const prefix = [co, st, cat].filter(Boolean).join('-');
 
-  // How many already share this prefix → a good starting sequence.
-  const existing = await prisma.asset.count({ where: { assetCode: { startsWith: `${prefix}-` } } });
-
-  let n = existing + 1;
-  // Guard against gaps/races: bump until the code is actually free.
-  // Capped so a pathological loop can't run away.
+  // Reserve from an atomic per-prefix counter: count()+1 gave two
+  // simultaneous creates the same code. The probe below only skips codes
+  // someone typed in by hand.
   for (let attempt = 0; attempt < 50; attempt += 1) {
+    // eslint-disable-next-line no-await-in-loop
+    const n = await reserveSequenceValue({ key: `ASSET:${prefix}`, seed: () => maxNumericSuffix('asset', 'assetCode', `${prefix}-`) });
     const code = `${prefix}-${String(n).padStart(4, '0')}`;
     // eslint-disable-next-line no-await-in-loop
     const clash = await prisma.asset.findUnique({ where: { assetCode: code }, select: { id: true } });
     if (!clash) return code;
-    n += 1;
   }
   // Extremely unlikely fallback: timestamp suffix guarantees uniqueness.
   return `${prefix}-${Date.now().toString().slice(-6)}`;

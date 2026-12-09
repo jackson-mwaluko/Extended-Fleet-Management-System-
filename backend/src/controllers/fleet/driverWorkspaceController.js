@@ -208,6 +208,19 @@ export const assignCoordinator = asyncHandler(async (req, res) => {
   }
   const previousCoordinatorId = driver.assignedCoordinatorId;
   const updated = await prisma.$transaction(async (tx) => {
+    // Lock the truck, the driver and the new TC (Vehicle, DriverProfile,
+    // Employee), then re-check the TC's capacity against the locked state.
+    if (driver.assignedVehicleId) await tx.$executeRaw`SELECT id FROM "Vehicle" WHERE id = ${driver.assignedVehicleId} FOR UPDATE`;
+    await tx.$executeRaw`SELECT id FROM "DriverProfile" WHERE id = ${driver.id} FOR UPDATE`;
+    if (coordinatorId) await tx.$executeRaw`SELECT id FROM "Employee" WHERE id = ${coordinatorId} FOR UPDATE`;
+    const fresh = await tx.driverProfile.findUnique({ where: { id: driver.id }, select: { assignedVehicleId: true } });
+    if ((fresh?.assignedVehicleId || null) !== (driver.assignedVehicleId || null)) throw ApiError.conflict('This driver’s truck was just changed by someone else. Refresh and try again.');
+    if (coordinatorId && driver.assignedVehicleId) {
+      const vehicle = await tx.vehicle.findUnique({ where: { id: driver.assignedVehicleId }, select: { assignedCoordinatorId: true } });
+      if (vehicle?.assignedCoordinatorId !== coordinatorId) {
+        await assertCoordinatorCapacity({ companyId: driver.companyId, coordinatorId, additional: 1, excludeVehicleId: driver.assignedVehicleId }, tx);
+      }
+    }
     const profile = await tx.driverProfile.update({ where: { id: driver.id }, data: { assignedCoordinatorId: coordinatorId, updatedById: req.user.id } });
     if (driver.assignedVehicleId) {
       await tx.vehicle.update({ where: { id: driver.assignedVehicleId }, data: { assignedCoordinatorId: coordinatorId, updatedById: req.user.id } });

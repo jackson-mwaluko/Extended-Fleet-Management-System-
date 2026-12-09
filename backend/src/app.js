@@ -47,6 +47,20 @@ const allowedOrigins = String(
 // Add local network frontend
 allowedOrigins.push('http://192.168.3.229:5173');
 
+// The site answers at both https://www.fleetops.africa and https://fleetops.africa:
+// allowing one allows its twin, so either address works whichever one is listed.
+for (const origin of [...allowedOrigins]) {
+  const twin = wwwTwin(origin);
+  if (twin && !allowedOrigins.includes(twin)) allowedOrigins.push(twin);
+}
+
+/** https://www.x.com ⇄ https://x.com (real https domains only; never localhost or an IP). */
+export function wwwTwin(origin) {
+  const m = /^https:\/\/(www\.)?([a-z0-9-]+(\.[a-z0-9-]+)+)(:\d+)?$/i.exec(String(origin || ''));
+  if (!m || /^\d+(\.\d+){3}$/.test(m[2])) return null;
+  return `https://${m[1] ? '' : 'www.'}${m[2]}${m[4] || ''}`;
+}
+
 const LOCAL_DEV_ORIGIN = /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/;
 
 function isAllowedOrigin(origin) {
@@ -193,11 +207,8 @@ app.use('/api/auth/reset-password', authLimiter);
 // ─────────────────────────────────────────────
 
 app.get('/fleet/qr/:token', (req, res) => {
-  const base = String(
-    process.env.PUBLIC_APP_URL ||
-    env.clientUrl ||
-    'http://localhost:5173'
-  ).replace(/\/$/, '');
+  // One address (CLIENT_URL may list several): the same one emails use.
+  const base = String(process.env.PUBLIC_APP_URL || env.appUrl).split(',')[0].trim().replace(/\/$/, '');
 
   res.redirect(
     302,

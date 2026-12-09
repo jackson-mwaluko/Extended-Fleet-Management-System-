@@ -55,19 +55,24 @@ export const recordMovement = asyncHandler(async (req, res) => {
   const qty = Number(quantity);
   if (!qty || qty <= 0) throw ApiError.badRequest('Quantity must be a positive number');
 
-  let newQty = item.quantity;
-  if (type === 'IN') newQty += qty;
-  else if (type === 'OUT') newQty -= qty;
-  else if (type === 'ADJUSTMENT') newQty = qty; // set absolute level
-  else throw ApiError.badRequest('type must be IN, OUT, or ADJUSTMENT');
-
-  if (newQty < 0) throw ApiError.badRequest('Insufficient stock for this movement');
+  if (!['IN', 'OUT', 'ADJUSTMENT'].includes(type)) throw ApiError.badRequest('type must be IN, OUT, or ADJUSTMENT');
 
   const result = await prisma.$transaction(async (tx) => {
+    // Change the stock in the database, not from the value read above: two
+    // simultaneous movements computed from one read lose one of the changes
+    // (and two OUTs could both pass the stock check).
+    if (type === 'IN') {
+      await tx.inventoryItem.update({ where: { id: item.id }, data: { quantity: { increment: qty } } });
+    } else if (type === 'OUT') {
+      const taken = await tx.inventoryItem.updateMany({ where: { id: item.id, quantity: { gte: qty } }, data: { quantity: { decrement: qty } } });
+      if (taken.count !== 1) throw ApiError.badRequest('Insufficient stock for this movement');
+    } else {
+      await tx.inventoryItem.update({ where: { id: item.id }, data: { quantity: qty } }); // set absolute level
+    }
     const movement = await tx.stockMovement.create({
       data: { itemId: item.id, type, quantity: qty, reason, reference, performedBy: req.user.id },
     });
-    const updated = await tx.inventoryItem.update({ where: { id: item.id }, data: { quantity: newQty } });
+    const updated = await tx.inventoryItem.findUnique({ where: { id: item.id } });
     return { movement, item: { ...updated, isLow: updated.quantity <= updated.reorderLevel } };
   });
 

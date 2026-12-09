@@ -15,11 +15,13 @@ class FakeApi extends ApiClient {
   bool offline = false;
   final sent = <(String, String, Map<String, dynamic>)>[];
   final rejectPaths = <String>{};
+  final conflictPaths = <String>{};
 
   @override
   Future<dynamic> post(String path, [Object? body, Map<String, String>? headers]) async {
     if (offline) throw ApiException('No connection to FleetOps.');
     if (rejectPaths.contains(path)) throw ApiException('Rejected by server', status: 400);
+    if (conflictPaths.contains(path)) throw ApiException('This offer has already been answered', status: 409);
     sent.add(('POST', path, Map<String, dynamic>.from(body as Map)));
     return {'id': 'srv-${sent.length}'};
   }
@@ -97,6 +99,31 @@ void main() {
     api.rejectPaths.clear();
     await sync.retry(sync.failed.single);
     expect(await db.outboxEntrys.count(), 0);
+  });
+
+  test('a 409 is kept as a conflict with the clean reason, and the queue moves on', () async {
+    api.offline = true;
+    await sync.submit(path: '/taken', body: {'a': 1}, label: 'Accept offer');
+    await sync.submit(path: '/bad', body: {'b': 2}, label: 'Bad');
+    await sync.submit(path: '/good', body: {'c': 3}, label: 'Good');
+    api
+      ..offline = false
+      ..conflictPaths.add('/taken')
+      ..rejectPaths.add('/bad');
+    await sync.sync();
+
+    expect(api.sent.map((c) => c.$2), ['/good']);
+    final conflict = sync.failed.firstWhere((e) => e.label == 'Accept offer');
+    expect(conflict.isConflict, isTrue);
+    expect(conflict.errorText, 'This offer has already been answered');
+    // An ordinary rejection is not a conflict and shows its reason unchanged.
+    final rejected = sync.failed.firstWhere((e) => e.label == 'Bad');
+    expect(rejected.isConflict, isFalse);
+    expect(rejected.errorText, 'Rejected by server');
+
+    await sync.discard(conflict);
+    await sync.refreshForUser();
+    expect(sync.failed.map((e) => e.label), ['Bad']);
   });
 
   test('queued photo is uploaded first and its key put into the body', () async {

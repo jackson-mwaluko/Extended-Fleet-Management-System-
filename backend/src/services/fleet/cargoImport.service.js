@@ -861,9 +861,13 @@ async function commitLoadingRow(resolved, companyId, actor, settings, importRowI
   }
   if (resolved.existingTripId) {
     return prisma.$transaction(async (tx) => {
+      // The trip first (before the truck), so two imports of the same row run one after the other.
+      await tx.$executeRaw`SELECT id FROM "Trip" WHERE id = ${resolved.existingTripId} FOR UPDATE`;
       await assertTruckAvailable(tx, { vehicleId: resolved.vehicleId, excludeTripId: resolved.existingTripId });
       const trip = await tx.trip.findUnique({ where: { id: resolved.existingTripId } });
       if (!trip || trip.deletedAt || trip.status !== 'ALLOCATED') throw ApiError.conflict('The existing trip is no longer allocated. Refresh the import preview.');
+      const loaded = await tx.loadingRecord.findFirst({ where: { tripId: trip.id, recordSource: CARGO_RECORD_SOURCE } });
+      if (loaded) throw ApiError.conflict('This shipment already has a cargo loading record');
       await assertTruckAvailable(tx, { vehicleId: trip.vehicleId, excludeTripId: trip.id });
       const qty = resolved.containerSize === 'LOOSE' ? resolved.actualTonnage : 1;
       const expectedRevenue = resolveExpectedRevenue({
@@ -1014,12 +1018,16 @@ async function commitOffloadingRow(resolved, companyId, actor, importRowId) {
   const settings = await getFleetCargoSettings(companyId);
 
   return prisma.$transaction(async (tx) => {
+    // Lock the trip so two imports of the same shipment cannot both offload it.
+    await tx.$executeRaw`SELECT id FROM "Trip" WHERE id = ${resolved.tripId} FOR UPDATE`;
     const trip = await tx.trip.findUnique({
       where: { id: resolved.tripId },
       include: { loadingRecords: { where: { recordSource: CARGO_RECORD_SOURCE }, take: 1 } },
     });
 
     if (!trip || !['LOADED', 'IN_TRANSIT', 'ARRIVED', 'OFFLOADED'].includes(trip.status)) throw ApiError.conflict('The trip is no longer open for offloading. Refresh the import preview.');
+    const offloaded = await tx.offloadingRecord.findFirst({ where: { tripId: trip.id, recordSource: CARGO_RECORD_SOURCE } });
+    if (offloaded) throw ApiError.conflict(`Shipment ${trip.shipmentNumber || trip.number} already offloaded`);
     const loadingRec = trip.loadingRecords[0];
     const loadedTonnage = Number(loadingRec?.actualTonnage ?? trip.loadedTonnes ?? 0);
     const qty = resolved.containerSize === 'LOOSE' ? resolved.deliveredTonnage : 1;

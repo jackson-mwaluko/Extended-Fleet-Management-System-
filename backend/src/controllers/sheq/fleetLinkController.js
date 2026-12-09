@@ -51,9 +51,17 @@ async function createJobForReport(report, req, { safetyCritical, severity, opera
   return { updated, result };
 }
 
+// Move a report's workshop review status only if it is still what we read.
+// A second SHEQ/Compliance decision racing the first gets a 409 instead of
+// overwriting it (or raising a job card for a case that was just rejected).
+async function claimWorkshopReview(report, fromStatus, data) {
+  const claimed = await prisma.serviceReport.updateMany({ where: { id: report.id, workshopReviewStatus: fromStatus }, data });
+  if (claimed.count !== 1) throw ApiError.conflict('Someone else has just decided this Workshop referral. Refresh to see the result.');
+}
+
 // Escalate a Fleet record to a SHEQ ServiceReport — idempotent: a second call
 // returns the SAME report (spec §29: no duplicate incident records).
-async function escalate(req, res, sourceType, loader) {
+async function escalate(req, res, sourceType, loader, lockSource) {
   const source = await loader(req.params.id);
   if (!source) throw ApiError.notFound('Fleet record not found');
   if (!(await canAccessCompany(req.user, source.companyId))) throw ApiError.forbidden('No access to this company');
@@ -63,10 +71,20 @@ async function escalate(req, res, sourceType, loader) {
 
   const payload = buildFleetReportPayload({ sourceType, source, actorId: req.user.id });
   const { slaAckBy, slaResolveBy } = slaTargets(payload.severity);
-  const report = await prisma.serviceReport.create({ data: {
-    ...payload, reportNumber: await nextReportNumber(), status: 'SUBMITTED', urgency: 'HIGH', slaAckBy, slaResolveBy,
-  } });
-  await prisma.serviceReportStatusHistory.create({ data: { reportId: report.id, toStatus: 'SUBMITTED', byUserId: req.user.id, reason: `Linked from ${sourceType} ${source.id}` } });
+  const reportNumber = await nextReportNumber();
+  // Lock the Fleet record and re-run the dedupe under the lock, so two
+  // simultaneous escalations of the same record create one SHEQ case.
+  const { report, duplicate } = await prisma.$transaction(async (tx) => {
+    await lockSource(tx, source.id);
+    const dup = await tx.serviceReport.findFirst({ where: dedupeWhere(sourceType, source.id) });
+    if (dup) return { report: dup, duplicate: true };
+    const report = await tx.serviceReport.create({ data: {
+      ...payload, reportNumber, status: 'SUBMITTED', urgency: 'HIGH', slaAckBy, slaResolveBy,
+    } });
+    await tx.serviceReportStatusHistory.create({ data: { reportId: report.id, toStatus: 'SUBMITTED', byUserId: req.user.id, reason: `Linked from ${sourceType} ${source.id}` } });
+    return { report, duplicate: false };
+  });
+  if (duplicate) return res.json({ success: true, data: report, created: false });
   await syncDispatchHold(report.id, req.user.id);
 
   // Workshop-pending items get a WorkshopLink so the future Workshop module
@@ -83,9 +101,11 @@ async function escalate(req, res, sourceType, loader) {
 }
 
 // POST /sheq/from-fleet/emergency/:id
-export const fromEmergency = asyncHandler((req, res) => escalate(req, res, 'EMERGENCY_REPORT', (id) => prisma.emergencyReport.findUnique({ where: { id } })));
+export const fromEmergency = asyncHandler((req, res) => escalate(req, res, 'EMERGENCY_REPORT', (id) => prisma.emergencyReport.findUnique({ where: { id } }),
+  (tx, id) => tx.$executeRaw`SELECT id FROM "EmergencyReport" WHERE id = ${id} FOR UPDATE`));
 // POST /sheq/from-fleet/vehicle-issue/:id
-export const fromVehicleIssue = asyncHandler((req, res) => escalate(req, res, 'VEHICLE_ISSUE', (id) => prisma.vehicleIssue.findUnique({ where: { id } })));
+export const fromVehicleIssue = asyncHandler((req, res) => escalate(req, res, 'VEHICLE_ISSUE', (id) => prisma.vehicleIssue.findUnique({ where: { id } }),
+  (tx, id) => tx.$executeRaw`SELECT id FROM "VehicleIssue" WHERE id = ${id} FOR UPDATE`));
 
 // GET /sheq/workshop-pending — reports awaiting Workshop-module linkage.
 export const listWorkshopPending = asyncHandler(async (req, res) => {
@@ -128,7 +148,8 @@ export const decideWorkshopReferral = asyncHandler(async (req, res) => {
 
   if (action === 'REJECT') {
     if (!String(req.body.reason || '').trim()) throw ApiError.badRequest('A rejection reason is required');
-    const updated = await prisma.serviceReport.update({ where: { id: report.id }, data: { workshopReviewStatus: 'REJECTED', workshopPending: false } });
+    await claimWorkshopReview(report, report.workshopReviewStatus, { workshopReviewStatus: 'REJECTED', workshopPending: false });
+    const updated = await prisma.serviceReport.findUnique({ where: { id: report.id } });
     await prisma.serviceReportComment.create({ data: { reportId: report.id, authorId: req.user.id, body: `Workshop referral rejected by SHEQ: ${String(req.body.reason).trim()}`, isInternal: false } }).catch(() => {});
     await logActivity({ userId: req.user.id, action: 'SHEQ_REJECT_WORKSHOP_REFERRAL', entity: 'ServiceReport', entityId: report.id, metadata: { reason: req.body.reason }, ipAddress: req.ip });
     return res.json({ success: true, data: { report: updated, job: null, decision: 'REJECTED' } });
@@ -139,14 +160,25 @@ export const decideWorkshopReferral = asyncHandler(async (req, res) => {
 
   const complianceEnabled = await getComplianceReviewEnabled();
   if (complianceEnabled && req.body.routeToCompliance) {
-    const updated = await prisma.serviceReport.update({ where: { id: report.id }, data: { workshopReviewStatus: 'PENDING_COMPLIANCE' } });
+    await claimWorkshopReview(report, report.workshopReviewStatus, { workshopReviewStatus: 'PENDING_COMPLIANCE' });
+    const updated = await prisma.serviceReport.findUnique({ where: { id: report.id } });
     await prisma.serviceReportStatusHistory.create({ data: { reportId: report.id, fromStatus: report.status, toStatus: report.status, byUserId: req.user.id, reason: 'SHEQ approved workshop referral — routed to Compliance for insurance/cost review' } }).catch(() => {});
     await prisma.serviceReportComment.create({ data: { reportId: report.id, authorId: req.user.id, body: 'SHEQ approved this case for Workshop, pending Compliance review of insurance/cost responsibility.', isInternal: false } }).catch(() => {});
     await logActivity({ userId: req.user.id, action: 'SHEQ_APPROVE_WORKSHOP_REFERRAL', entity: 'ServiceReport', entityId: report.id, metadata: { routedToCompliance: true }, ipAddress: req.ip });
     return res.json({ success: true, data: { report: updated, job: null, decision: 'PENDING_COMPLIANCE' } });
   }
 
-  const { updated, result } = await createJobForReport(report, req, { ...jobParams, source });
+  // Claim the approval before the job card is raised; put the old status
+  // back if raising it fails, so the case can be decided again.
+  await claimWorkshopReview(report, report.workshopReviewStatus, { workshopReviewStatus: 'APPROVED' });
+  let created;
+  try {
+    created = await createJobForReport(report, req, { ...jobParams, source });
+  } catch (err) {
+    await prisma.serviceReport.updateMany({ where: { id: report.id, workshopReviewStatus: 'APPROVED' }, data: { workshopReviewStatus: report.workshopReviewStatus } }).catch(() => {});
+    throw err;
+  }
+  const { updated, result } = created;
   await prisma.serviceReportComment.create({ data: { reportId: report.id, authorId: req.user.id, body: `SHEQ approved Workshop referral. Job card ${result.job.jobNumber} created.`, isInternal: false } }).catch(() => {});
   await logActivity({ userId: req.user.id, action: 'SHEQ_APPROVE_WORKSHOP_REFERRAL', entity: 'ServiceReport', entityId: report.id, metadata: { jobNumber: result.job.jobNumber, source }, ipAddress: req.ip });
   res.status(result.created ? 201 : 200).json({ success: true, data: { report: updated, job: result.job, decision: 'APPROVED' }, created: result.created });
@@ -181,14 +213,17 @@ export const decideComplianceReview = asyncHandler(async (req, res) => {
     throw ApiError.badRequest('Provide a policy or claim reference for an insurance-covered repair');
   }
 
-  await prisma.serviceReport.update({ where: { id: report.id }, data: {
+  // Only the first Compliance decision wins: the claim moves the case out of
+  // PENDING_COMPLIANCE, so a second click gets a 409 and no second job card.
+  await claimWorkshopReview(report, 'PENDING_COMPLIANCE', {
+    workshopReviewStatus: 'APPROVED',
     complianceDecision: decision,
     complianceDecidedById: req.user.id,
     complianceDecidedAt: new Date(),
     insurancePolicyRef: req.body.policyRef || null,
     insuranceClaimRef: req.body.claimRef || null,
     complianceNotes: req.body.notes || null,
-  } });
+  });
   const paidBy = decision === 'INSURANCE' ? 'insurance' : 'the company';
   await prisma.serviceReportStatusHistory.create({ data: { reportId: report.id, fromStatus: report.status, toStatus: report.status, byUserId: req.user.id, reason: `Compliance decision: repair cost covered by ${paidBy}${req.body.notes ? ` — ${req.body.notes}` : ''}` } }).catch(() => {});
   await prisma.serviceReportComment.create({ data: { reportId: report.id, authorId: req.user.id, body: `Compliance decision: repair cost covered by ${paidBy}.${req.body.claimRef ? ` Claim ref: ${req.body.claimRef}.` : ''}${req.body.notes ? ` ${req.body.notes}` : ''}`, isInternal: false } }).catch(() => {});
@@ -196,7 +231,15 @@ export const decideComplianceReview = asyncHandler(async (req, res) => {
   const refreshed = await prisma.serviceReport.findUnique({ where: { id: report.id } });
   const jobParams = deriveJobParams(refreshed, req.body);
   const source = refreshed.workshopReviewStatus === 'SHEQ_REVIEW' ? 'DRIVER_REPORT' : 'SHEQ';
-  const { updated, result } = await createJobForReport(refreshed, req, { ...jobParams, source, costResponsibility: decision, insuranceClaimRef: req.body.claimRef || null });
+  let created;
+  try {
+    created = await createJobForReport(refreshed, req, { ...jobParams, source, costResponsibility: decision, insuranceClaimRef: req.body.claimRef || null });
+  } catch (err) {
+    // Raising the job card failed: hand the case back to Compliance.
+    await prisma.serviceReport.updateMany({ where: { id: report.id, workshopReviewStatus: 'APPROVED' }, data: { workshopReviewStatus: 'PENDING_COMPLIANCE' } }).catch(() => {});
+    throw err;
+  }
+  const { updated, result } = created;
   await prisma.serviceReportComment.create({ data: { reportId: report.id, authorId: req.user.id, body: `Compliance cleared this case for Workshop. Job card ${result.job.jobNumber} created.`, isInternal: false } }).catch(() => {});
   await logActivity({ userId: req.user.id, action: 'COMPLIANCE_DECIDE_WORKSHOP_REFERRAL', entity: 'ServiceReport', entityId: report.id, metadata: { decision, jobNumber: result.job.jobNumber }, ipAddress: req.ip });
   res.status(result.created ? 201 : 200).json({ success: true, data: { report: updated, job: result.job, decision } });

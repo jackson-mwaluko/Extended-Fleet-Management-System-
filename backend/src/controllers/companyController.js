@@ -220,9 +220,15 @@ export const restoreCompany = asyncHandler(async (req, res) => {
   if (clash) throw ApiError.conflict('An active company already uses that name. Rename it before restoring.');
 
   const snapshot = companySnapshot(archive);
-  const existing = await prisma.company.findUnique({ where: { id: archive.companyId } });
 
   const restored = await prisma.$transaction(async (tx) => {
+    // Claim the archive first so a double restore can't run twice.
+    const claimed = await tx.companyArchive.updateMany({
+      where: { id: archive.id, restoredAt: null },
+      data: { restoredAt: new Date(), restoredById: req.user.id },
+    });
+    if (claimed.count !== 1) throw ApiError.conflict('This company has already been restored');
+    const existing = await tx.company.findUnique({ where: { id: archive.companyId } });
     let company;
     if (existing) {
       company = await tx.company.update({
@@ -238,11 +244,6 @@ export const restoreCompany = asyncHandler(async (req, res) => {
     }
 
     await relinkPreservedRecords(archive.companyId, archive.preservedUserIds, archive.preservedAssetIds, tx);
-
-    await tx.companyArchive.update({
-      where: { id: archive.id },
-      data: { restoredAt: new Date(), restoredById: req.user.id },
-    });
 
     return company;
   });

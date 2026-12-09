@@ -15,6 +15,19 @@ import 'local_db.dart';
 
 enum SubmitResult { sent, queued }
 
+/// Marks a failed entry the server refused with 409 (someone else changed the
+/// record first), kept in [OutboxEntry.lastError] so no schema change is needed.
+const _conflictMark = 'CONFLICT|';
+
+extension OutboxEntryConflict on OutboxEntry {
+  /// Refused because someone else changed the record first: resending the
+  /// same change won't succeed, so the app offers to discard it.
+  bool get isConflict => lastError?.startsWith(_conflictMark) ?? false;
+
+  /// The server's reason, without the internal marker.
+  String? get errorText => isConflict ? lastError!.substring(_conflictMark.length) : lastError;
+}
+
 /// Offline-first writes.
 ///
 /// [submit] sends straight away when the server is reachable. With no signal
@@ -212,7 +225,7 @@ class SyncService extends ChangeNotifier {
             entry
               ..status = OutboxStatus.failed
               ..attempts = entry.attempts + 1
-              ..lastError = e.message;
+              ..lastError = e.isConflict ? '$_conflictMark${e.message}' : e.message;
             await db.writeTxn(() => db.outboxEntrys.put(entry));
           }
         }

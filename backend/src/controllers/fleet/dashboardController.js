@@ -1,21 +1,22 @@
 import prisma from '../../config/prisma.js';
 import asyncHandler from '../../utils/asyncHandler.js';
 import { fleetScopeWhere } from '../../utils/fleetAccess.js';
-import { cached, TTL, DASHBOARD_CACHE } from '../../utils/ttlCache.js';
+import { cached, scopeKey, TTL, DASHBOARD_CACHE } from '../../utils/ttlCache.js';
 
 // Role-aware fleet dashboard counts, scoped to the user's accessible companies.
 // Read-only counts, cached per viewer + acting company; `?fresh=1` recomputes.
 export const dashboard = asyncHandler(async (req, res) => {
   const fresh = req.query?.fresh === '1' || req.query?.fresh === 'true';
-  const build = () => buildFleetDashboard(req.user, req.actingCompanyId);
+  const scope = await fleetScopeWhere(req.user, req.actingCompanyId);
+  const build = () => buildFleetDashboard(scope);
+  // Shared by every viewer with the same fleet scope (a TC's own trucks stay their own).
   const data = fresh
     ? await build()
-    : await cached(`fleet:dash:${req.user.id}:${req.actingCompanyId || 'ALL'}`, TTL.DASHBOARD, build, DASHBOARD_CACHE);
+    : await cached(`fleet:dash:${scopeKey(scope)}`, TTL.DASHBOARD, build, DASHBOARD_CACHE);
   res.json({ success: true, data });
 });
 
-async function buildFleetDashboard(user, actingCompanyId) {
-  const scope = await fleetScopeWhere(user, actingCompanyId);
+async function buildFleetDashboard(scope) {
   const vWhere = { ...scope, deletedAt: null };
   const tWhere = { ...scope, deletedAt: null };
 

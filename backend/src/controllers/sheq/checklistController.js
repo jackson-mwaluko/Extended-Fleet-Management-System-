@@ -147,7 +147,10 @@ export const deleteChecklist = asyncHandler(async (req, res) => {
   }
   // Past inspections keep their own copy of every question and answer, so
   // removing a template never rewrites history.
-  await prisma.safetyChecklistTemplate.delete({ where: { id: template.id } });
+  // Delete only while it is still inactive: an activation racing this
+  // delete can't leave drivers pointed at a removed checklist.
+  const removed = await prisma.safetyChecklistTemplate.deleteMany({ where: { id: template.id, isActive: false } });
+  if (removed.count !== 1) throw ApiError.conflict('This checklist was just activated or removed by someone else. Refresh and try again.');
   await logActivity({
     userId: req.user.id, action: 'DELETE', entity: 'SafetyChecklistTemplate', entityId: template.id,
     metadata: { name: template.name, kind: template.kind }, ipAddress: req.ip,

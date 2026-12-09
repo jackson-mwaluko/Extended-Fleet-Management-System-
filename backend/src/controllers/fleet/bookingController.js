@@ -231,7 +231,15 @@ export const updateTruckBooking = asyncHandler(async (req, res) => {
       });
     }
   }
-  const updated = await prisma.truckBooking.update({ where: { id: row.id }, data });
+  // Lock the truck, then write only if the booking is still at the status read
+  // above; a booking re-activated here re-checks "one truck, one booking" under the lock.
+  const updated = await prisma.$transaction(async (tx) => {
+    await tx.$executeRaw`SELECT id FROM "Vehicle" WHERE id = ${row.vehicleId} FOR UPDATE`;
+    if (data.status && ACTIVE_BOOKING.includes(data.status) && !ACTIVE_BOOKING.includes(row.status)) await assertTruckFree(row.vehicleId, row.id, tx);
+    const result = await tx.truckBooking.updateMany({ where: { id: row.id, status: row.status }, data });
+    if (result.count !== 1) throw ApiError.conflict(`${row.number} was just changed by someone else. Refresh and try again.`);
+    return tx.truckBooking.findUnique({ where: { id: row.id } });
+  });
   if (verb) await announceBooking(updated, { verb });
   // A new ETA or a refresh can change what must be valid on loading day.
   if ('eta' in req.body || req.body.refresh) await checkBookingCompliance(updated).catch(() => null);
@@ -426,20 +434,35 @@ export const cancelTruckBooking = asyncHandler(async (req, res) => {
   if (['COMPLETED', 'CANCELLED'].includes(row.status)) throw ApiError.badRequest(`${row.number} is already ${row.status.toLowerCase()}`);
 
   // Already its shipment: cancel that too, if the truck has not loaded yet.
-  let shipmentCancelled = null;
+  let shipmentTrip = null;
   if (row.status === 'ALLOCATED' && row.tripId) {
     const trip = await prisma.trip.findUnique({ where: { id: row.tripId }, select: { id: true, status: true, shipmentNumber: true, number: true, tripKind: true } });
     if (trip && !['CANCELLED', 'CLOSED', 'COMPLETED'].includes(trip.status)) {
       if (trip.tripKind !== 'CARGO_MOVEMENT' || trip.status !== 'ALLOCATED') {
         throw ApiError.badRequest(`${row.number} is already on ${trip.shipmentNumber || trip.number} (${String(trip.status).toLowerCase().replace(/_/g, ' ')}). Ask TM / OM to cancel the shipment.`);
       }
-      await cancelCargoTrip(trip.id, req.user, { reason: `Booking ${row.number} cancelled: ${reason}` });
-      await notifyTripCancelled(trip.id, req.user, `Booking ${row.number} cancelled: ${reason}`).catch(() => null);
-      shipmentCancelled = trip.shipmentNumber || trip.number;
+      shipmentTrip = trip;
     }
   }
 
-  const updated = await prisma.truckBooking.update({ where: { id: row.id }, data: { status: 'CANCELLED', cancelReason: reason, updatedById: req.user.id } });
+  // Claim the booking first (conditional on the status read above), so two
+  // cancels at once, or a cancel racing an allocation, cascade only once.
+  const claimed = await prisma.truckBooking.updateMany({ where: { id: row.id, status: row.status }, data: { status: 'CANCELLED', cancelReason: reason, updatedById: req.user.id } });
+  if (claimed.count !== 1) throw ApiError.conflict(`${row.number} was just changed by someone else. Refresh and try again.`);
+  let shipmentCancelled = null;
+  if (shipmentTrip) {
+    try {
+      await cancelCargoTrip(shipmentTrip.id, req.user, { reason: `Booking ${row.number} cancelled: ${reason}` });
+    } catch (err) {
+      // The shipment could not be cancelled: hand the booking back as it was.
+      await prisma.truckBooking.updateMany({ where: { id: row.id, status: 'CANCELLED' }, data: { status: row.status, cancelReason: row.cancelReason ?? null, updatedById: row.updatedById ?? null } }).catch(() => null);
+      throw err;
+    }
+    await notifyTripCancelled(shipmentTrip.id, req.user, `Booking ${row.number} cancelled: ${reason}`).catch(() => null);
+    shipmentCancelled = shipmentTrip.shipmentNumber || shipmentTrip.number;
+  }
+
+  const updated = await prisma.truckBooking.findUnique({ where: { id: row.id } });
   // The TC and driver; whoever made the booking; TM / OM.
   await announceBooking(updated, { verb: 'no longer booked' });
   const who = [req.user.firstName, req.user.lastName].filter(Boolean).join(' ') || 'Someone';

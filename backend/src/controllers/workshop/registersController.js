@@ -52,7 +52,11 @@ export const fitTyre = asyncHandler(async (req, res) => {
   await guardCompany(req, tyre.companyId);
   if (!canFitTyre(tyre.status)) throw ApiError.badRequest(`A tyre with status ${tyre.status} cannot be fitted`);
   if (!req.body.vehicleId) throw ApiError.badRequest('vehicleId is required');
-  const updated = await prisma.tyre.update({ where: { id: tyre.id }, data: { status: 'IN_USE', currentVehicleId: req.body.vehicleId, position: req.body.position || null, fittedOdometer: req.body.fittedOdometer != null ? Number(req.body.fittedOdometer) : null, fittedAt: new Date(), removedAt: null } });
+  // Claim the tyre only if it is still in the status we checked, so two
+  // fitters can't put the same tyre on two trucks.
+  const claimed = await prisma.tyre.updateMany({ where: { id: tyre.id, status: tyre.status }, data: { status: 'IN_USE', currentVehicleId: req.body.vehicleId, position: req.body.position || null, fittedOdometer: req.body.fittedOdometer != null ? Number(req.body.fittedOdometer) : null, fittedAt: new Date(), removedAt: null } });
+  if (claimed.count !== 1) throw ApiError.conflict('This tyre was just fitted or changed by someone else. Refresh and try again.');
+  const updated = await prisma.tyre.findUnique({ where: { id: tyre.id } });
   await logActivity({ userId: req.user.id, action: 'TYRE_FIT', entity: 'Tyre', entityId: tyre.id, metadata: { vehicleId: req.body.vehicleId }, ipAddress: req.ip });
   res.json({ success: true, data: updated });
 });
@@ -86,7 +90,9 @@ export const checkoutTool = asyncHandler(async (req, res) => {
   if (!tool) throw ApiError.notFound('Tool not found');
   await guardCompany(req, tool.companyId);
   if (!canCheckOutTool(tool.status)) throw ApiError.badRequest(`Tool is ${tool.status}; only AVAILABLE tools can be checked out`);
-  const updated = await prisma.workshopTool.update({ where: { id: tool.id }, data: { status: 'CHECKED_OUT', assignedToId: req.body.assignedToId || req.user.id, checkedOutAt: new Date() } });
+  const claimed = await prisma.workshopTool.updateMany({ where: { id: tool.id, status: tool.status }, data: { status: 'CHECKED_OUT', assignedToId: req.body.assignedToId || req.user.id, checkedOutAt: new Date() } });
+  if (claimed.count !== 1) throw ApiError.conflict('This tool was just checked out by someone else. Refresh and try again.');
+  const updated = await prisma.workshopTool.findUnique({ where: { id: tool.id } });
   res.json({ success: true, data: updated });
 });
 export const checkinTool = asyncHandler(async (req, res) => {

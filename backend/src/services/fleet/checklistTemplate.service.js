@@ -200,6 +200,10 @@ export async function saveTemplate({ companyId, templateId, name, description, k
   const prepared = prepareItems(items);
 
   return prisma.$transaction(async (tx) => {
+    // Lock order: the company (only when activating — it serializes the
+    // one-active-per-kind switch), then the template being edited.
+    if (activate) await tx.$executeRaw`SELECT id FROM "Company" WHERE id = ${companyId} FOR UPDATE`;
+    if (templateId) await tx.$executeRaw`SELECT id FROM "SafetyChecklistTemplate" WHERE id = ${templateId} FOR UPDATE`;
     let template;
     if (templateId) {
       const existing = await tx.safetyChecklistTemplate.findUnique({ where: { id: templateId } });
@@ -252,8 +256,15 @@ export async function activateTemplate(templateId, companyId) {
     throw ApiError.badRequest('This checklist has no active items, so drivers would be given nothing to fill in');
   }
   return prisma.$transaction(async (tx) => {
+    // Two activations for one company run one after the other, so exactly one
+    // template of the kind ends up active. Global templates (no company) have
+    // no row to lock: they lock the template itself instead.
+    if (companyId) await tx.$executeRaw`SELECT id FROM "Company" WHERE id = ${companyId} FOR UPDATE`;
+    await tx.$executeRaw`SELECT id FROM "SafetyChecklistTemplate" WHERE id = ${templateId} FOR UPDATE`;
+    const fresh = await tx.safetyChecklistTemplate.findUnique({ where: { id: templateId } });
+    if (!fresh) throw ApiError.notFound('Checklist not found');
     await tx.safetyChecklistTemplate.updateMany({
-      where: { companyId, kind: template.kind, isActive: true, NOT: { id: templateId } },
+      where: { companyId, kind: fresh.kind, isActive: true, NOT: { id: templateId } },
       data: { isActive: false },
     });
     return tx.safetyChecklistTemplate.update({ where: { id: templateId }, data: { isActive: true } });

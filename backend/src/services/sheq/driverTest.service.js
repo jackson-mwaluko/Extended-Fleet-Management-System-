@@ -9,6 +9,7 @@
  */
 import prisma from '../../config/prisma.js';
 import ApiError from '../../utils/ApiError.js';
+import { reserveSequenceValue, maxNumericSuffix } from '../../utils/numberSequence.js';
 import { notify } from '../notification.service.js';
 
 // ── The modules ─────────────────────────────────────────────────────────────
@@ -142,10 +143,10 @@ export async function driverSnapshot(driverId) {
   };
 }
 
-/** The next number for a company: DT-0001… */
+/** The next number for a company: DT-0001… (atomic per-company counter, so simultaneous tests never share one). */
 export async function nextTestNumber(companyId) {
-  const last = await prisma.driverTest.findFirst({ where: { companyId, number: { startsWith: 'DT-' } }, orderBy: { number: 'desc' }, select: { number: true } });
-  return `DT-${String((last ? Number(String(last.number).replace(/\D/g, '')) || 0 : 0) + 1).padStart(4, '0')}`;
+  const n = await reserveSequenceValue({ key: `DT:${companyId}`, seed: () => maxNumericSuffix('driverTest', 'number', 'DT-', { where: { companyId } }) });
+  return `DT-${String(n).padStart(4, '0')}`;
 }
 
 const RESULT_WORD = { PASS: 'passed', CONDITIONAL: 'passed with conditions', FAIL: 'did not pass' };

@@ -29,15 +29,31 @@ async function notifySheq(report, rules = DEFAULT_RULES) {
   await Promise.all(users.map((u) => notify({ userId: u.id, type: 'SHEQ', title, message, link: `/sheq/cases/${report.id}`, email: critical && ['SHEQ_MANAGER', 'GENERAL_MANAGER', 'SUPER_ADMIN'].includes(u.role) }).catch(() => {})));
 }
 
+// The source row each escalation type comes from (fixed list: the table name
+// can't be a query parameter).
+const SOURCE_TABLES = { EMERGENCY_REPORT: 'EmergencyReport', ROAD_PATROL_INSPECTION: 'RoadPatrolInspection', TRIP_COMPLIANCE: 'TripCompliance' };
+
 async function createOnce({ sourceType, sourceId, data, rules = DEFAULT_RULES }) {
-  const existing = await prisma.serviceReport.findFirst({ where: { relatedIncidentType: sourceType, relatedIncidentId: sourceId } });
-  if (existing) return { report: existing, created: false };
+  const table = SOURCE_TABLES[sourceType];
+  if (!table) throw new Error(`Unknown escalation source ${sourceType}`);
+  const existingFirst = await prisma.serviceReport.findFirst({ where: { relatedIncidentType: sourceType, relatedIncidentId: sourceId } });
+  if (existingFirst) return { report: existingFirst, created: false };
   const { slaAckBy, slaResolveBy } = slaTargets(data.severity || 'SERIOUS');
-  const report = await prisma.serviceReport.create({ data: { ...data, reportNumber: await nextReportNumber(), status: 'SUBMITTED', urgency: data.severity === 'CRITICAL' ? 'CRITICAL' : 'HIGH', relatedIncidentType: sourceType, relatedIncidentId: sourceId, sheqLinked: true, sheqLinkedAt: new Date(), sheqLinkReason: `Automatic Fleet escalation: ${sourceType}`, slaAckBy, slaResolveBy } });
-  await prisma.serviceReportStatusHistory.create({ data: { reportId: report.id, toStatus: 'SUBMITTED', reason: `Automatically escalated from ${sourceType}` } });
-  await syncDispatchHold(report.id, null);
-  await notifySheq(report, rules);
-  return { report, created: true };
+  const reportNumber = await nextReportNumber();
+  // Lock the source row across the duplicate check and the create: compliance
+  // recomputes run concurrently and would otherwise open two cases (and two
+  // dispatch holds) for one incident.
+  const result = await prisma.$transaction(async (tx) => {
+    await tx.$executeRawUnsafe(`SELECT id FROM "${table}" WHERE id = $1 FOR UPDATE`, sourceId);
+    const existing = await tx.serviceReport.findFirst({ where: { relatedIncidentType: sourceType, relatedIncidentId: sourceId } });
+    if (existing) return { report: existing, created: false };
+    const report = await tx.serviceReport.create({ data: { ...data, reportNumber, status: 'SUBMITTED', urgency: data.severity === 'CRITICAL' ? 'CRITICAL' : 'HIGH', relatedIncidentType: sourceType, relatedIncidentId: sourceId, sheqLinked: true, sheqLinkedAt: new Date(), sheqLinkReason: `Automatic Fleet escalation: ${sourceType}`, slaAckBy, slaResolveBy } });
+    await tx.serviceReportStatusHistory.create({ data: { reportId: report.id, toStatus: 'SUBMITTED', reason: `Automatically escalated from ${sourceType}` } });
+    await syncDispatchHold(report.id, null, tx);
+    return { report, created: true };
+  });
+  if (result.created) await notifySheq(result.report, rules);
+  return result;
 }
 
 export async function autoEscalateEmergencyReport(emergency) {

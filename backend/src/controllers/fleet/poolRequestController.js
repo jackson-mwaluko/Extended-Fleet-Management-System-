@@ -102,12 +102,16 @@ export const createPoolRequest = asyncHandler(async (req, res) => {
   }
   const reason = String(req.body.reason || '').trim() || null;
   if (vehicle.assignedDriverId && String(reason || '').length < MIN_REASON) throw ApiError.badRequest(`Say clearly why the truck's current driver should come off (at least ${MIN_REASON} characters)`);
-  const already = await prisma.driverPoolRequest.findFirst({ where: { driverId: driver.id, requestedById: req.user.id, status: 'PENDING' } });
-  if (already) throw ApiError.conflict('You already asked for this driver; wait for the answer or cancel that request');
-  const row = await prisma.driverPoolRequest.create({ data: {
-    companyId: driver.companyId, driverId: driver.id, vehicleId: vehicle.id, requestedById: req.user.id, coordinatorId: me?.id || null,
-    reason, note: String(req.body.note || '').trim() || null,
-  } });
+  // Lock the driver row so a double submit cannot open two PENDING requests.
+  const row = await prisma.$transaction(async (tx) => {
+    await tx.$executeRaw`SELECT id FROM "DriverProfile" WHERE id = ${driver.id} FOR UPDATE`;
+    const already = await tx.driverPoolRequest.findFirst({ where: { driverId: driver.id, requestedById: req.user.id, status: 'PENDING' } });
+    if (already) throw ApiError.conflict('You already asked for this driver; wait for the answer or cancel that request');
+    return tx.driverPoolRequest.create({ data: {
+      companyId: driver.companyId, driverId: driver.id, vehicleId: vehicle.id, requestedById: req.user.id, coordinatorId: me?.id || null,
+      reason, note: String(req.body.note || '').trim() || null,
+    } });
+  });
   const [decorated] = await decorate([row]);
   const who = fullName(req.user) || req.user.email || 'A Transport Coordinator';
   for (const userId of await approverUserIds(driver.companyId)) {
@@ -124,6 +128,16 @@ async function loadPending(req) {
   if (!(await canAccessFleetCompany(req.user, row.companyId))) throw ApiError.forbidden('No access to this company');
   if (row.status !== 'PENDING') throw ApiError.conflict(`This request was already ${row.status.toLowerCase()}`);
   return row;
+}
+
+// Conditional update: decide the request only while it is still PENDING, so two
+// managers (or a manager and the TC cancelling) cannot both act on it.
+async function decidePending(id, data) {
+  const result = await prisma.driverPoolRequest.updateMany({ where: { id, status: 'PENDING' }, data });
+  if (result.count !== 1) {
+    const now = await prisma.driverPoolRequest.findUnique({ where: { id }, select: { status: true } });
+    throw ApiError.conflict(`This request was already ${String(now?.status || 'decided').toLowerCase()}`);
+  }
 }
 const tellRequester = (row, title, message) => notify({ userId: row.requestedById, type: 'FLEET', title, message, link: '/fleet/driver-requests' }).catch(() => {});
 
@@ -143,17 +157,24 @@ export const approvePoolRequest = asyncHandler(async (req, res) => {
   if (row.requestedById === req.user.id) throw ApiError.forbidden('Someone else has to approve your own request');
   const driver = await prisma.driverProfile.findUnique({ where: { id: row.driverId } });
   if (!inReservePool(driver)) {
-    await prisma.driverPoolRequest.update({ where: { id: row.id }, data: { status: 'REJECTED', decidedById: req.user.id, decidedAt: new Date(), decisionNote: 'The driver is no longer in the reserve pool' } });
+    await decidePending(row.id, { status: 'REJECTED', decidedById: req.user.id, decidedAt: new Date(), decisionNote: 'The driver is no longer in the reserve pool' });
     throw ApiError.conflict('The driver is no longer in the reserve pool; the request was closed');
   }
-  await allocate(req, row);
   const note = String(req.body?.note || '').trim() || null;
-  await prisma.driverPoolRequest.update({ where: { id: row.id }, data: { status: 'APPROVED', decidedById: req.user.id, decidedAt: new Date(), decisionNote: note } });
+  // Claim the request before allocating, so a double approve allocates once.
+  // If the allocation fails the claim is handed back to PENDING.
+  await decidePending(row.id, { status: 'APPROVED', decidedById: req.user.id, decidedAt: new Date(), decisionNote: note });
+  try {
+    await allocate(req, row);
+  } catch (err) {
+    await prisma.driverPoolRequest.updateMany({ where: { id: row.id, status: 'APPROVED' }, data: { status: 'PENDING', decidedById: null, decidedAt: null, decisionNote: null } });
+    throw err;
+  }
   // Anyone else waiting for the same driver is told he has gone.
   const others = await prisma.driverPoolRequest.findMany({ where: { driverId: row.driverId, status: 'PENDING', id: { not: row.id } } });
   for (const o of others) {
-    await prisma.driverPoolRequest.update({ where: { id: o.id }, data: { status: 'REJECTED', decidedById: req.user.id, decidedAt: new Date(), decisionNote: 'Given to another truck' } });
-    await tellRequester(o, 'Reserve driver request closed', 'The driver you asked for was given to another truck.');
+    const closed = await prisma.driverPoolRequest.updateMany({ where: { id: o.id, status: 'PENDING' }, data: { status: 'REJECTED', decidedById: req.user.id, decidedAt: new Date(), decisionNote: 'Given to another truck' } });
+    if (closed.count === 1) await tellRequester(o, 'Reserve driver request closed', 'The driver you asked for was given to another truck.');
   }
   const [d] = await decorate([{ ...row, status: 'APPROVED' }]);
   await tellRequester(row, 'Reserve driver approved', `${d.driver?.name || 'The driver'} is now on ${d.vehicle?.registrationNumber || 'your truck'}.`);
@@ -167,7 +188,7 @@ export const rejectPoolRequest = asyncHandler(async (req, res) => {
   if (!(await canApprovePoolRequests(req.user, row.companyId))) throw ApiError.forbidden('Rejecting needs a Transport Manager, Operations Manager or the Driver Pool duty');
   const note = String(req.body?.note || '').trim();
   if (note.length < 5) throw ApiError.badRequest('Say why the request is rejected (at least 5 characters)');
-  await prisma.driverPoolRequest.update({ where: { id: row.id }, data: { status: 'REJECTED', decidedById: req.user.id, decidedAt: new Date(), decisionNote: note } });
+  await decidePending(row.id, { status: 'REJECTED', decidedById: req.user.id, decidedAt: new Date(), decisionNote: note });
   await tellRequester(row, 'Reserve driver request rejected', note);
   await logActivity({ userId: req.user.id, action: 'REJECT', entity: 'DriverPoolRequest', entityId: row.id, metadata: { note }, ipAddress: req.ip });
   res.json({ success: true });
@@ -177,6 +198,6 @@ export const rejectPoolRequest = asyncHandler(async (req, res) => {
 export const cancelPoolRequest = asyncHandler(async (req, res) => {
   const row = await loadPending(req);
   if (row.requestedById !== req.user.id) throw ApiError.forbidden('Only the person who asked can cancel');
-  await prisma.driverPoolRequest.update({ where: { id: row.id }, data: { status: 'CANCELLED', decidedAt: new Date() } });
+  await decidePending(row.id, { status: 'CANCELLED', decidedAt: new Date() });
   res.json({ success: true });
 });

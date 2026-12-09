@@ -10,6 +10,7 @@ const db = vi.hoisted(() => {
     driverProfile: { findFirst: fn(), findUnique: fn(), update: fn() },
     driverStatusHistory: { create: fn(), findMany: fn(), updateMany: fn() },
     trip: { findUnique: fn() },
+    $executeRaw: fn(), // asset row locks
   };
 });
 vi.mock('../src/config/prisma.js', () => ({ default: db }));

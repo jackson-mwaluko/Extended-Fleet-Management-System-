@@ -7,7 +7,7 @@ import { accessibleCompanyIds, activeCompanyIds } from '../utils/companyScope.js
 import { maintenanceRisk } from './fleet/maintenance.service.js';
 import { loadDriverTrainingContext, driverTrainingGaps } from './sheq/trainingEligibility.service.js';
 import { mapLimit, DASHBOARD_CONCURRENCY } from '../utils/concurrency.js';
-import { cached, TTL, DASHBOARD_CACHE } from '../utils/ttlCache.js';
+import { cached, scopeKey, TTL, DASHBOARD_CACHE } from '../utils/ttlCache.js';
 
 const ACTIVE_TRIP_STATUSES = [
   'DRAFT', 'AWAITING_APPROVAL', 'OFFERED_TO_DRIVER', 'ACCEPTED', 'PRE_TRIP_INSPECTION',
@@ -480,7 +480,8 @@ export async function getControlTowerReadiness(companyId, vehicleIds, {
 
 export async function getControlTower({ user, actingCompanyId = null, fresh = false }) {
   if (fresh) return buildControlTower({ user, actingCompanyId });
-  return cached(`controltower:${user.id}:${actingCompanyId || 'ALL'}`, TTL.DASHBOARD,
+  // Built from the companies in scope only, so shared by everyone with the same ones.
+  return cached(`controltower:${scopeKey(await scopeCompanyIds(user, actingCompanyId))}`, TTL.DASHBOARD,
     () => buildControlTower({ user, actingCompanyId }), DASHBOARD_CACHE);
 }
 

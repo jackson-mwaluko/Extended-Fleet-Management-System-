@@ -3,6 +3,57 @@ import { cached, invalidate, TTL } from '../../utils/ttlCache.js';
 
 const DAY = 24 * 60 * 60 * 1000;
 
+// ── One shared read of a company's current truck and trailer documents ──────
+// The compliance register, the executive and missing-document dashboards,
+// combinations and connected operations all need every current asset
+// document of the company. Each used to read all of them (~2,500 rows) on
+// every page view, which was most of the database's time. Now the first one
+// reads them once and the rest share that copy until a document changes:
+// any write to ComplianceDocument clears it (installComplianceDocCache).
+// Dispatch and audit checks (evaluateTripCompliance without a context) still
+// read live. The copy is shared: callers must not change the documents.
+const DOCS_KEY = 'compliance:docs:';
+
+export function invalidateComplianceDocs() { invalidate(DOCS_KEY); }
+
+/** Map "VEHICLE:<id>" / "TRAILER:<id>" → that asset's current documents, newest first. */
+export function currentAssetDocs(companyId) {
+  return cached(`${DOCS_KEY}${companyId}`, TTL.COMPLIANCE_DOCS, async () => {
+    const rows = await prisma.complianceDocument.findMany({
+      where: { companyId, isCurrent: true, ownerType: { in: ['VEHICLE', 'TRAILER'] } },
+      orderBy: { updatedAt: 'desc' },
+    });
+    const byAsset = new Map();
+    for (const doc of rows) {
+      const key = `${doc.ownerType}:${doc.ownerType === 'VEHICLE' ? doc.vehicleId : doc.trailerId}`;
+      if (!byAsset.has(key)) byAsset.set(key, []);
+      byAsset.get(key).push(doc);
+    }
+    return byAsset;
+  });
+}
+
+const DOC_WRITES = new Set(['create', 'createMany', 'update', 'updateMany', 'upsert', 'delete', 'deleteMany']);
+
+/**
+ * Clear the shared copy on every ComplianceDocument write. Called once at
+ * start-up. It clears again shortly after, so a page that read the old rows
+ * while the write's transaction was still open does not keep them.
+ */
+export function installComplianceDocCache(client = prisma) {
+  if (typeof client?.$use !== 'function' || client.__complianceDocCache) return false;
+  client.__complianceDocCache = true;
+  client.$use(async (params, next) => {
+    const result = await next(params);
+    if (params.model === 'ComplianceDocument' && DOC_WRITES.has(params.action)) {
+      invalidateComplianceDocs();
+      setTimeout(invalidateComplianceDocs, 3000).unref?.();
+    }
+    return result;
+  });
+  return true;
+}
+
 export const COMPLIANCE_LABELS = {
   REGISTRATION: 'Registration',
   INSURANCE: 'Insurance',
@@ -332,7 +383,8 @@ export async function buildComplianceAssetRows({ companyId, ownerType, search = 
       orderBy: { registrationNumber: 'asc' },
       take: 2000,
     }),
-    q || onlyIds ? null : docsQuery({}),
+    // The whole fleet: the shared copy. A search or an id list: just those assets, live.
+    q || onlyIds ? null : currentAssetDocs(companyId),
   ]);
   const reqs = requirements.filter((r) => r.ownerType === ownerType && r.isActive);
   const ids = assets.map((a) => a.id);
@@ -369,14 +421,17 @@ export async function buildComplianceAssetRows({ companyId, ownerType, search = 
     driverIds.length ? prisma.driverProfile.findMany({ where: { id: { in: driverIds } }, select: { id: true, operationalName: true, externalName: true, licenceName: true } }).catch(() => []) : [],
     coordinatorIds.length ? prisma.employee.findMany({ where: { id: { in: coordinatorIds } }, select: { id: true, firstName: true, lastName: true } }).catch(() => []) : [],
   ]);
-  const docs = allDocs || fetchedDocs || [];
   const driverName = new Map(drivers.map((d) => [d.id, d.operationalName || d.externalName || d.licenceName || null]));
   const coordinatorName = new Map(coordinators.map((c) => [c.id, [c.firstName, c.lastName].filter(Boolean).join(' ') || null]));
   const docsBy = new Map();
-  for (const d of docs) {
-    const id = ownerType === 'VEHICLE' ? d.vehicleId : d.trailerId;
-    if (!docsBy.has(id)) docsBy.set(id, []);
-    docsBy.get(id).push(d);
+  if (allDocs) {
+    for (const asset of assets) docsBy.set(asset.id, allDocs.get(`${ownerType}:${asset.id}`) || []);
+  } else {
+    for (const d of fetchedDocs || []) {
+      const id = ownerType === 'VEHICLE' ? d.vehicleId : d.trailerId;
+      if (!docsBy.has(id)) docsBy.set(id, []);
+      docsBy.get(id).push(d);
+    }
   }
   const rows = assets.map((asset) => {
     const hooked = ownerType === 'TRAILER' ? hookedTrucks.get(truckByTrailer.get(asset.id)) || null : null;
@@ -549,20 +604,15 @@ export function describeComplianceIssue(issue) {
 
 // Request-local snapshot; dispatch/audit callers continue using live reads.
 export async function loadComplianceReadinessContext({ companyId, vehicleIds, trailerIds, drivers, setting }) {
-  const [requirements, docs, driverDocs] = await Promise.all([
+  const [requirements, allDocs, driverDocs] = await Promise.all([
     ensureDefaultRequirements(companyId),
-    prisma.complianceDocument.findMany({ where: { companyId, isCurrent: true, OR: [
-      { ownerType: 'VEHICLE', vehicleId: { in: vehicleIds } },
-      { ownerType: 'TRAILER', trailerId: { in: trailerIds } },
-    ] }, orderBy: { updatedAt: 'desc' } }),
+    // The shared copy, cut down to the assets asked for (callers pass the whole fleet).
+    currentAssetDocs(companyId),
     driverComplianceDocs({ companyId, drivers }),
   ]);
   const assetDocs = new Map();
-  for (const doc of docs) {
-    const key = doc.ownerType + ':' + (doc.ownerType === 'VEHICLE' ? doc.vehicleId : doc.trailerId);
-    if (!assetDocs.has(key)) assetDocs.set(key, []);
-    assetDocs.get(key).push(doc);
-  }
+  for (const id of vehicleIds || []) { const docs = allDocs.get(`VEHICLE:${id}`); if (docs) assetDocs.set(`VEHICLE:${id}`, docs); }
+  for (const id of trailerIds || []) { const docs = allDocs.get(`TRAILER:${id}`); if (docs) assetDocs.set(`TRAILER:${id}`, docs); }
   return { companyId, setting, requirements, assetDocs, driverDocs, drivers: new Map(drivers.map(d => [d.id, d])) };
 }
 

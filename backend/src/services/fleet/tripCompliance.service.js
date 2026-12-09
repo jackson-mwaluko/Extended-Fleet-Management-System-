@@ -51,8 +51,6 @@ async function deriveGpsViolations(trip, compliance, rules) {
   }).catch(() => []);
   if (!pings.length) return { created: 0, maxSpeed: null };
 
-  const already = await prisma.tripViolation.count({ where: { tripId: trip.id, source: 'GPS_IMPORT' } });
-  if (already) return { created: 0, maxSpeed: pings.reduce((m, p) => Math.max(m, num(p.speed)), 0) };
 
   const limit = Number(rules.maxSpeedKph || 80);
   const nightStart = Number(rules.nightStartHour ?? 22);
@@ -75,17 +73,26 @@ async function deriveGpsViolations(trip, compliance, rules) {
     rows.push({ type: 'NIGHT_DRIVING', recordedValue: Math.round(nightMinutes), allowedLimit: allowedNight, durationMinutes: Math.round(nightMinutes), recordedAt: pings[pings.length - 1].createdAt });
   }
 
-  if (rows.length) {
-    await prisma.tripViolation.createMany({
-      data: rows.map((r) => ({
-        companyId: trip.companyId, complianceId: compliance.id, tripId: trip.id, vehicleId: trip.vehicleId, driverId: trip.driverId,
-        type: r.type, recordedAt: r.recordedAt || null, gpsLat: r.gpsLat ?? null, gpsLng: r.gpsLng ?? null,
-        recordedValue: r.recordedValue ?? null, allowedLimit: r.allowedLimit ?? null, durationMinutes: r.durationMinutes ?? null,
-        trackingReference: 'GPS', source: 'GPS_IMPORT', status: 'OPEN',
-      })),
-    });
-  }
-  return { created: rows.length };
+  // Lock the compliance record so the "already derived?" check and the insert
+  // happen as one step: two refreshes at once derive the violations once.
+  // (recompute runs after this commits — it reaches the SHEQ escalation, which
+  // locks the same row on its own connection.)
+  return prisma.$transaction(async (tx) => {
+    await tx.$executeRaw`SELECT id FROM "TripCompliance" WHERE id = ${compliance.id} FOR UPDATE`;
+    const already = await tx.tripViolation.count({ where: { tripId: trip.id, source: 'GPS_IMPORT' } });
+    if (already) return { created: 0, maxSpeed: pings.reduce((m, p) => Math.max(m, num(p.speed)), 0) };
+    if (rows.length) {
+      await tx.tripViolation.createMany({
+        data: rows.map((r) => ({
+          companyId: trip.companyId, complianceId: compliance.id, tripId: trip.id, vehicleId: trip.vehicleId, driverId: trip.driverId,
+          type: r.type, recordedAt: r.recordedAt || null, gpsLat: r.gpsLat ?? null, gpsLng: r.gpsLng ?? null,
+          recordedValue: r.recordedValue ?? null, allowedLimit: r.allowedLimit ?? null, durationMinutes: r.durationMinutes ?? null,
+          trackingReference: 'GPS', source: 'GPS_IMPORT', status: 'OPEN',
+        })),
+      });
+    }
+    return { created: rows.length };
+  });
 }
 
 // Create/refresh the compliance record for an eligible trip and recompute score.
@@ -184,15 +191,19 @@ export async function signOff(complianceId, actor, { decision, comment, ip, devi
   const newStatus = returning ? 'RETURNED_FOR_CORRECTION' : step.next;
 
   const updated = await prisma.$transaction(async (tx) => {
+    // Advance only from the status this sign-off was checked against: a second
+    // sign-off of the same stage (or any concurrent change) loses with a 409.
+    const data = { status: newStatus };
+    if (newStatus === 'CLOSED') { data.closedAt = new Date(); data.closedById = actor.id; data.reviewStatus = 'CLEARED'; }
+    const moved = await tx.tripCompliance.updateMany({ where: { id: complianceId, status: compliance.status }, data });
+    if (moved.count !== 1) throw ApiError.conflict('This closeout was signed by someone else — reload and try again');
     await tx.tripSignOff.create({
       data: {
         companyId: compliance.companyId, complianceId, tripId: compliance.tripId, stage: step.stage, decision: decisionValue,
         userId: actor.id, employeeId: employee?.id || null, role, comment: comment || null, ipAddress: ip || null, device: device || null,
       },
     });
-    const data = { status: newStatus };
-    if (newStatus === 'CLOSED') { data.closedAt = new Date(); data.closedById = actor.id; data.reviewStatus = 'CLEARED'; }
-    return tx.tripCompliance.update({ where: { id: complianceId }, data });
+    return tx.tripCompliance.findUnique({ where: { id: complianceId } });
   });
 
   await logActivity({ userId: actor.id, action: returning ? 'RETURN' : 'APPROVE', entity: 'TripCompliance', entityId: complianceId, metadata: { stage: step.stage, status: newStatus }, ipAddress: ip });

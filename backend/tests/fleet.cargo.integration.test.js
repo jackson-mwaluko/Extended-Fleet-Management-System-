@@ -62,6 +62,12 @@ function buildTx(store) {
         store.trips.set(id, next);
         return next;
       }),
+      updateMany: vi.fn(async ({ where, data }) => {
+        const prev = store.trips.get(where.id);
+        if (!prev || (where.status && prev.status !== where.status)) return { count: 0 };
+        store.trips.set(where.id, { ...prev, ...data });
+        return { count: 1 };
+      }),
     },
     loadingRecord: {
       findFirst: vi.fn(async ({ where }) => store.loadingRecords.find((r) =>

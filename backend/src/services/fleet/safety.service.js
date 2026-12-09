@@ -41,7 +41,14 @@ export async function submitResults(inspectionId, results, actor) {
   const byId = new Map((results || []).map((r) => [r.id, r]));
   let criticalFailures = 0;
   await prisma.$transaction(async (tx) => {
-    for (const r of inspection.results) {
+    // Lock the inspection and work from its current rows, so two submissions
+    // run one after the other and the count reflects both.
+    await tx.$executeRaw`SELECT id FROM "SafetyInspection" WHERE id = ${inspectionId} FOR UPDATE`;
+    const fresh = await tx.safetyInspection.findUnique({ where: { id: inspectionId }, include: { results: true } });
+    if (!fresh) throw ApiError.notFound('Inspection not found');
+    if (!['IN_PROGRESS', 'BLOCKED'].includes(fresh.status)) throw ApiError.badRequest('Inspection is already finalised');
+    criticalFailures = 0;
+    for (const r of fresh.results) {
       const upd = byId.get(r.id);
       const value = upd?.value || r.value;
       if (r.critical && value === 'FAIL') criticalFailures++;
@@ -52,8 +59,8 @@ export async function submitResults(inspectionId, results, actor) {
     }
     const status = criticalFailures > 0 ? 'BLOCKED' : 'PASSED';
     await tx.safetyInspection.update({ where: { id: inspectionId }, data: { status, criticalFailures } });
-    if (status === 'PASSED' && inspection.tripId) await tx.trip.update({ where: { id: inspection.tripId }, data: { safetyCleared: true } });
-    if (status === 'BLOCKED' && inspection.tripId) await tx.trip.update({ where: { id: inspection.tripId }, data: { safetyCleared: false } });
+    if (status === 'PASSED' && fresh.tripId) await tx.trip.update({ where: { id: fresh.tripId }, data: { safetyCleared: true } });
+    if (status === 'BLOCKED' && fresh.tripId) await tx.trip.update({ where: { id: fresh.tripId }, data: { safetyCleared: false } });
   });
   return { status: criticalFailures > 0 ? 'BLOCKED' : 'PASSED', criticalFailures };
 }
@@ -65,7 +72,9 @@ export async function overrideBlock(inspectionId, actor, { reason, attachmentKey
   if (!inspection) throw ApiError.notFound('Inspection not found');
   if (inspection.status !== 'BLOCKED') throw ApiError.badRequest('Only a blocked inspection can be overridden');
   await prisma.$transaction(async (tx) => {
-    await tx.safetyInspection.update({ where: { id: inspectionId }, data: { status: 'OVERRIDDEN', overriddenById: actor.id, overrideReason: reason, overrideAttachmentKey: attachmentKey || null, overriddenAt: new Date() } });
+    // Only while still blocked: a concurrent override or re-submission wins once.
+    const r = await tx.safetyInspection.updateMany({ where: { id: inspectionId, status: 'BLOCKED' }, data: { status: 'OVERRIDDEN', overriddenById: actor.id, overrideReason: reason, overrideAttachmentKey: attachmentKey || null, overriddenAt: new Date() } });
+    if (r.count !== 1) throw ApiError.conflict('This inspection was changed by someone else — reload and try again');
     if (inspection.tripId) await tx.trip.update({ where: { id: inspection.tripId }, data: { safetyCleared: true } });
   });
   return { status: 'OVERRIDDEN' };

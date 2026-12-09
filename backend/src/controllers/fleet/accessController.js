@@ -74,36 +74,43 @@ export const createGrant = asyncHandler(async (req, res) => {
   else if (permission) { if (!isFleetPermission(permission)) throw ApiError.badRequest('Unknown permission'); keys = [permission]; }
   else throw ApiError.badRequest('Provide a permission or a bundle');
 
-  // One role, once: a person never gets the same role twice.
-  if (bundle) {
-    const held = await liveAssignments({ userId, bundle });
-    const ids = [...new Set([companyId, ...held.map((a) => a.companyId)].filter(Boolean))];
-    const companies = ids.length ? await prisma.company.findMany({ where: { id: { in: ids } }, select: { id: true, name: true } }).catch(() => []) : [];
-    const names = new Map(companies.map((c) => [c.id, c.name]));
-    const why = heldBundleConflict(held, companyId, (id) => names.get(id) || 'that company');
-    if (why) {
-      const who = await prisma.user.findUnique({ where: { id: userId }, select: { firstName: true, lastName: true } }).catch(() => null);
-      const name = [who?.firstName, who?.lastName].filter(Boolean).join(' ') || 'This person';
-      throw ApiError.conflict(`${name} ${why}.`);
+  // Lock the person's user row for the whole check-and-write, so two grants at
+  // once cannot both pass the "one role, once" check or both create a grant.
+  // The check runs after the lock, so it sees anything a competing grant committed.
+  const created = await prisma.$transaction(async (tx) => {
+    await tx.$executeRaw`SELECT id FROM "User" WHERE id = ${userId} FOR UPDATE`;
+    // One role, once: a person never gets the same role twice.
+    if (bundle) {
+      const held = await liveAssignments({ userId, bundle });
+      const ids = [...new Set([companyId, ...held.map((a) => a.companyId)].filter(Boolean))];
+      const companies = ids.length ? await prisma.company.findMany({ where: { id: { in: ids } }, select: { id: true, name: true } }).catch(() => []) : [];
+      const names = new Map(companies.map((c) => [c.id, c.name]));
+      const why = heldBundleConflict(held, companyId, (id) => names.get(id) || 'that company');
+      if (why) {
+        const who = await prisma.user.findUnique({ where: { id: userId }, select: { firstName: true, lastName: true } }).catch(() => null);
+        const name = [who?.firstName, who?.lastName].filter(Boolean).join(' ') || 'This person';
+        throw ApiError.conflict(`${name} ${why}.`);
+      }
     }
-  }
 
-  const created = [];
-  for (const key of keys) {
-    // eslint-disable-next-line no-await-in-loop
-    // Find then update or create: an upsert on the (user, permission, company)
-    // key cannot match a group-wide grant, whose company is null.
-    const existing = await prisma.fleetAccessGrant.findFirst({ where: { userId, permission: key, companyId } });
-    const g = existing
-      ? await prisma.fleetAccessGrant.update({ where: { id: existing.id }, data: { isActive: true, reason: reason || null, grantedById: req.user.id, effectiveTo: null } })
-      : await prisma.fleetAccessGrant.create({ data: { userId, companyId, permission: key, grantedById: req.user.id, reason: reason || null } });
-    created.push(g);
-  }
-  if (bundle) {
-    const assigned = await prisma.fleetBundleAssignment.findFirst({ where: { userId, bundle, companyId } });
-    if (assigned) await prisma.fleetBundleAssignment.update({ where: { id: assigned.id }, data: { assignedById: req.user.id } });
-    else await prisma.fleetBundleAssignment.create({ data: { userId, companyId, bundle, assignedById: req.user.id } });
-  }
+    const rows = [];
+    for (const key of keys) {
+      // eslint-disable-next-line no-await-in-loop
+      // Find then update or create: an upsert on the (user, permission, company)
+      // key cannot match a group-wide grant, whose company is null.
+      const existing = await tx.fleetAccessGrant.findFirst({ where: { userId, permission: key, companyId } });
+      const g = existing
+        ? await tx.fleetAccessGrant.update({ where: { id: existing.id }, data: { isActive: true, reason: reason || null, grantedById: req.user.id, effectiveTo: null } })
+        : await tx.fleetAccessGrant.create({ data: { userId, companyId, permission: key, grantedById: req.user.id, reason: reason || null } });
+      rows.push(g);
+    }
+    if (bundle) {
+      const assigned = await tx.fleetBundleAssignment.findFirst({ where: { userId, bundle, companyId } });
+      if (assigned) await tx.fleetBundleAssignment.update({ where: { id: assigned.id }, data: { assignedById: req.user.id } });
+      else await tx.fleetBundleAssignment.create({ data: { userId, companyId, bundle, assignedById: req.user.id } });
+    }
+    return rows;
+  });
   await logActivity({ userId: req.user.id, action: 'CREATE', entity: 'FleetAccessGrant', entityId: userId, metadata: { count: created.length, bundle: bundle || null }, ipAddress: req.ip });
   res.status(201).json({ success: true, data: created });
 });
@@ -171,7 +178,10 @@ export const revokeDelegation = asyncHandler(async (req, res) => {
   if (!reason) throw ApiError.badRequest('Revocation reason is required');
   const revokedAt = new Date();
   const row = await prisma.$transaction(async (tx) => {
-    const updated = await tx.fleetAccessDelegation.update({ where: { id: current.id }, data: { revokedAt, revokedById: req.user.id, revocationReason: reason } });
+    // Conditional update: only a delegation not yet revoked is revoked (once).
+    const result = await tx.fleetAccessDelegation.updateMany({ where: { id: current.id, revokedAt: null }, data: { revokedAt, revokedById: req.user.id, revocationReason: reason } });
+    if (result.count !== 1) throw ApiError.conflict('This delegated access is already revoked');
+    const updated = await tx.fleetAccessDelegation.findUnique({ where: { id: current.id } });
     await tx.fleetAccessDelegationHistory.create({ data: { delegationId: current.id, action: 'REVOKED', actorId: req.user.id, reason, snapshot: { revokedAt: revokedAt.toISOString(), previousExpiry: current.effectiveTo.toISOString() } } });
     return updated;
   });
@@ -227,8 +237,8 @@ export const simulatePermissions = asyncHandler(async (req, res) => {
 export const getConfiguration = asyncHandler(async (req, res) => {
   const companyId = req.query.companyId || req.actingCompanyId;
   if (!companyId) throw ApiError.badRequest('companyId required');
-  let setting = await prisma.fleetSetting.findUnique({ where: { companyId } });
-  if (!setting) setting = await prisma.fleetSetting.create({ data: { companyId } });
+  // One statement: two first visits at once cannot both try to create the row.
+  const setting = await prisma.fleetSetting.upsert({ where: { companyId }, update: {}, create: { companyId } });
   const capacity = await getCompanyTcCapacity(companyId);
   res.json({ success: true, data: { ...setting, tcCapacity: capacity } });
 });

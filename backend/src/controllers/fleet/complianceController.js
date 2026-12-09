@@ -49,6 +49,15 @@ async function assetFor(ownerType, id) {
 
 const ownerIdField = (ownerType) => ({ VEHICLE: 'vehicleId', TRAILER: 'trailerId', DRIVER: 'driverId' }[ownerType]);
 
+// Row-lock the document's owner inside a transaction, so two saves of the same
+// document type cannot each leave a current record behind.
+async function lockComplianceOwner(tx, ownerType, ownerId) {
+  if (!ownerId) return;
+  if (ownerType === 'VEHICLE') await tx.$executeRaw`SELECT id FROM "Vehicle" WHERE id = ${ownerId} FOR UPDATE`;
+  else if (ownerType === 'TRAILER') await tx.$executeRaw`SELECT id FROM "Trailer" WHERE id = ${ownerId} FOR UPDATE`;
+  else if (ownerType === 'DRIVER') await tx.$executeRaw`SELECT id FROM "DriverProfile" WHERE id = ${ownerId} FOR UPDATE`;
+}
+
 
 // Spreadsheet layout mirrors the operational truck/trailer control sheets used
 // by the transport team. Aliases make the importer tolerant of the historical
@@ -295,7 +304,7 @@ export const dashboard = asyncHandler(async (req, res) => {
   const fresh = req.query?.fresh === '1' || req.query?.fresh === 'true';
   const data = fresh
     ? await buildComplianceDashboard(companyId)
-    : await cached(`compliance:dash:${req.user.id}:${companyId}`, TTL.DASHBOARD,
+    : await cached(`compliance:dash:${companyId}`, TTL.DASHBOARD,
       () => buildComplianceDashboard(companyId), DASHBOARD_CACHE);
   res.json({ success: true, data });
 });
@@ -1287,6 +1296,7 @@ export const createDocument = asyncHandler(async (req, res) => {
   }
   const aliases = kindAliases(typeCode);
   const result = await prisma.$transaction(async (tx) => {
+    await lockComplianceOwner(tx, ownerType, ownerId);
     await tx.complianceDocument.updateMany({
       where: { companyId, ownerType, [idField]: ownerId, typeCode: { in: aliases }, isCurrent: true },
       data: { isCurrent: false },
@@ -1367,6 +1377,7 @@ export const renewDocument = asyncHandler(async (req, res) => {
   const renewalRequirement = await requirementFor(old.companyId, old.ownerType, renewalTypeCode);
   if (renewalRequirement?.required && !b.expiryDate) throw ApiError.badRequest('New expiry date is required when renewing a required compliance item');
   const renewed = await prisma.$transaction(async (tx) => {
+    await lockComplianceOwner(tx, old.ownerType, ownerId);
     await tx.complianceDocument.updateMany({ where: { companyId: old.companyId, ownerType: old.ownerType, [idField]: ownerId, typeCode: { in: kindAliases(complianceTypeCode(old)) }, isCurrent: true }, data: { isCurrent: false } });
     return tx.complianceDocument.create({ data: {
       companyId: old.companyId, ownerType: old.ownerType, [idField]: ownerId, kind: legacyComplianceKind(renewalTypeCode), typeCode: renewalTypeCode,
@@ -1378,6 +1389,18 @@ export const renewDocument = asyncHandler(async (req, res) => {
       verifiedById: b.verified ? req.user.id : null, verifiedAt: b.verified ? new Date() : null, createdById: req.user.id,
     } });
   });
+  // The driver profile shows the same licence and passport: keep it in step.
+  if (old.ownerType === 'DRIVER' && ownerId && ['DRIVING_LICENCE', 'PASSPORT'].includes(renewalTypeCode)) {
+    const licence = renewalTypeCode === 'DRIVING_LICENCE';
+    const profile = {
+      ...(renewed.number ? { [licence ? 'licenceNumber' : 'passportNumber']: renewed.number } : {}),
+      ...(renewed.expiryDate ? { [licence ? 'licenceExpiry' : 'passportExpiry']: renewed.expiryDate } : {}),
+      ...(licence && b.issueDate ? { licenceIssue: renewed.issueDate } : {}),
+    };
+    if (Object.keys(profile).length) {
+      await prisma.driverProfile.update({ where: { id: ownerId }, data: { ...profile, updatedById: req.user.id } }).catch(() => null);
+    }
+  }
   await logActivity({ userId: req.user.id, action: 'RENEW', entity: 'ComplianceDocument', entityId: renewed.id, metadata: { previousDocumentId: old.id || old.from }, ipAddress: req.ip });
   res.status(201).json({ success: true, data: { ...renewed, ...docStatus(renewed.expiryDate) } });
 });

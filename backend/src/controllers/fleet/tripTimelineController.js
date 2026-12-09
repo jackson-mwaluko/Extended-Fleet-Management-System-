@@ -500,19 +500,37 @@ export const recordTripMilestone = asyncHandler(async (req, res) => {
 
   // The first crossing is a trip column; later crossings live in trip.borderCrossings.
   const slot = borderCrossingSlot(milestone.field);
-  let data;
-  if (slot) {
-    const crossings = Array.isArray(trip.borderCrossings) ? trip.borderCrossings.map((c) => ({ ...c })) : [];
-    while (crossings.length <= slot.index) crossings.push({ inAt: null, outAt: null });
-    crossings[slot.index][slot.key] = at ? at.toISOString() : null;
-    data = { borderCrossings: crossings };
-  } else {
-    data = { [milestone.field]: at };
-  }
-  let updated = await prisma.trip.update({ where: { id: trip.id }, data: { ...data, updatedById: req.user.id } });
+  // Lock the trip and rebuild the write from the row as it is now: the border
+  // crossings are one JSON array, so writing it from the earlier read could
+  // drop a crossing another user just recorded.
+  const { updated: saved, statusNow } = await prisma.$transaction(async (tx) => {
+    await tx.$executeRaw`SELECT id FROM "Trip" WHERE id = ${trip.id} FOR UPDATE`;
+    const current = await tx.trip.findUnique({ where: { id: trip.id } });
+    if (!current || current.deletedAt) throw ApiError.notFound('Trip not found');
+    const recorded = withBorderFields(current)[milestone.field];
+    if (recorded && !clearing && !rights.canCorrect) {
+      throw ApiError.forbidden(`${milestone.label} is already recorded (${fmtWhen(recorded)} UTC). Ask your Transport Coordinator to correct it.`);
+    }
+    if (at) {
+      const problem = milestoneOrderProblem(current, milestone, at, defs);
+      if (problem) throw ApiError.badRequest(problem);
+    }
+    let data;
+    if (slot) {
+      const crossings = Array.isArray(current.borderCrossings) ? current.borderCrossings.map((c) => ({ ...c })) : [];
+      while (crossings.length <= slot.index) crossings.push({ inAt: null, outAt: null });
+      crossings[slot.index][slot.key] = at ? at.toISOString() : null;
+      data = { borderCrossings: crossings };
+    } else {
+      data = { [milestone.field]: at };
+    }
+    const row = await tx.trip.update({ where: { id: trip.id }, data: { ...data, updatedById: req.user.id } });
+    return { updated: row, statusNow: current.status };
+  });
+  let updated = saved;
   const follow = at && trip.tripKind === 'CARGO_MOVEMENT' ? CARGO_STATUS_FOR[milestone.key] : null;
   let movedTo = null;
-  if (follow && follow.from.includes(trip.status)) {
+  if (follow && follow.from.includes(statusNow)) {
     updated = await follow.move(trip.id, req.user, at);
     movedTo = updated.status;
   }

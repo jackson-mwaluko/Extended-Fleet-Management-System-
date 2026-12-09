@@ -9,10 +9,11 @@ vi.mock('../src/config/prisma.js', () => ({
     stockMovement: { create: vi.fn() },
     fleetEarning: { update: vi.fn() },
     $transaction: vi.fn(async (fn) => fn({
-      inventoryItem: { findUnique: vi.fn(async () => ({ id: 'i1', name: 'Brake pad', quantity: 10 })), update: vi.fn() },
+      $executeRaw: vi.fn(),
+      inventoryItem: { findUnique: vi.fn(async () => ({ id: 'i1', name: 'Brake pad', quantity: 10 })), update: vi.fn(), updateMany: vi.fn(async ({ where }) => ({ count: 10 >= where.quantity.gte ? 1 : 0 })) },
       stockMovement: { create: vi.fn() },
       workshopPart: { create: vi.fn(async ({ data }) => ({ id: 'p1', ...data })), findMany: vi.fn(async () => [{ totalCost: '150.00' }]) },
-      workshopJob: { update: vi.fn() },
+      workshopJob: { update: vi.fn(), findUnique: vi.fn(async () => ({ labourCost: '0' })) },
     })),
   },
 }));
@@ -112,8 +113,9 @@ describe('workshop parts → inventory', () => {
   it('rejects issuing more than available stock', async () => {
     prisma.workshopJob.findUnique.mockResolvedValue({ id: 'j1', companyId: 'c1', jobNumber: 'WJ-1', labourCost: '0' });
     prisma.$transaction.mockImplementationOnce(async (fn) => fn({
-      inventoryItem: { findUnique: vi.fn(async () => ({ id: 'i1', name: 'Brake pad', quantity: 1 })), update: vi.fn() },
-      stockMovement: { create: vi.fn() }, workshopPart: { create: vi.fn(), findMany: vi.fn(async () => []) }, workshopJob: { update: vi.fn() },
+      $executeRaw: vi.fn(),
+      inventoryItem: { findUnique: vi.fn(async () => ({ id: 'i1', name: 'Brake pad', quantity: 1 })), update: vi.fn(), updateMany: vi.fn(async ({ where }) => ({ count: 1 >= where.quantity.gte ? 1 : 0 })) },
+      stockMovement: { create: vi.fn() }, workshopPart: { create: vi.fn(), findMany: vi.fn(async () => []) }, workshopJob: { update: vi.fn(), findUnique: vi.fn(async () => ({ labourCost: '0' })) },
     }));
     await expect(issuePart('j1', { name: 'Brake pad', quantity: 5, unitCost: 75, issuedFromStock: true, inventoryItemId: 'i1' }, actor)).rejects.toThrow(/Insufficient stock/);
   });

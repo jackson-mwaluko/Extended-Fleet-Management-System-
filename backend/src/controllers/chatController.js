@@ -117,27 +117,33 @@ export const openDirect = asyncHandler(async (req, res) => {
   const other = await prisma.user.findFirst({ where: { ...reachable, AND: [...(reachable.AND || []), { id: otherId }] }, select: { id: true, firstName: true, lastName: true, companyId: true } });
   if (!other) throw ApiError.forbidden('You cannot start a chat with this person');
   const pair = [req.user.id, otherId];
-  // Reuse any existing two-person thread, including a TC ↔ driver trip chat,
-  // so the same two people never end up with parallel conversations.
-  const shared = await prisma.messageThread.findMany({
-    where: { AND: pair.map((id) => ({ participants: { array_contains: [id] } })) },
-    orderBy: { lastMessageAt: 'desc' },
-    take: 20,
-  });
-  const existing = shared.find((t) => participantCount(t) === 2);
-  if (existing) return res.json({ success: true, data: (await decorate([existing], req.user.id))[0] });
-
   const companyId = req.actingCompanyId || req.user.companyId || other.companyId;
-  if (!companyId) throw ApiError.badRequest('Select a company before starting a chat');
-  const thread = await prisma.messageThread.create({ data: {
-    companyId,
-    scope: 'DIRECT',
-    subject: `${fullName(req.user)} · ${fullName(other)}`,
-    participants: pair,
-    createdById: req.user.id,
-    lastMessageAt: new Date(),
-  } });
-  res.status(201).json({ success: true, data: (await decorate([thread], req.user.id))[0] });
+  // Lock both people (in id order, so two opposite requests can't deadlock)
+  // across the lookup and the create: two people opening a chat with each
+  // other at the same moment would otherwise get two parallel threads.
+  const { thread, created } = await prisma.$transaction(async (tx) => {
+    for (const id of [...pair].sort()) await tx.$executeRaw`SELECT id FROM "User" WHERE id = ${id} FOR UPDATE`;
+    // Reuse any existing two-person thread, including a TC ↔ driver trip chat,
+    // so the same two people never end up with parallel conversations.
+    const shared = await tx.messageThread.findMany({
+      where: { AND: pair.map((id) => ({ participants: { array_contains: [id] } })) },
+      orderBy: { lastMessageAt: 'desc' },
+      take: 20,
+    });
+    const existing = shared.find((t) => participantCount(t) === 2);
+    if (existing) return { thread: existing, created: false };
+    if (!companyId) throw ApiError.badRequest('Select a company before starting a chat');
+    const fresh = await tx.messageThread.create({ data: {
+      companyId,
+      scope: 'DIRECT',
+      subject: `${fullName(req.user)} · ${fullName(other)}`,
+      participants: pair,
+      createdById: req.user.id,
+      lastMessageAt: new Date(),
+    } });
+    return { thread: fresh, created: true };
+  });
+  res.status(created ? 201 : 200).json({ success: true, data: (await decorate([thread], req.user.id))[0] });
 });
 
 function participantCount(thread) {

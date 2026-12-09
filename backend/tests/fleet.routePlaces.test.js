@@ -3,6 +3,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 const db = vi.hoisted(() => ({
   places: [],
   routes: [],
+  $executeRaw: vi.fn(async () => 1),
+  $transaction: vi.fn(async (fn) => fn(db)),
   location: {
     findMany: vi.fn(async () => db.places),
     create: vi.fn(async ({ data }) => { const row = { id: `loc-${data.name}`, ...data }; db.places.push(row); return row; }),

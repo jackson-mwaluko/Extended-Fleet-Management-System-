@@ -107,6 +107,8 @@ export async function saveDriverDocument(driver, type, body, actorId = null) {
   const file = body.fileUrl ? { fileUrl: body.fileUrl, fileKey: body.fileKey || null }
     : body.removeFile ? { fileUrl: null, fileKey: null } : { fileUrl: current?.fileUrl || null, fileKey: current?.fileKey || null };
   return prisma.$transaction(async (tx) => {
+    // Lock the driver: two saves at once leave exactly one current register entry.
+    await tx.$executeRaw`SELECT id FROM "DriverProfile" WHERE id = ${driver.id} FOR UPDATE`;
     const doc = await tx.driverDocument.create({ data: { companyId: driver.companyId, driverId: driver.id, type, number, expiryDate, ...file } });
     await recordInRegister(tx, driver, type, { number, expiryDate, ...file }, actorId);
     await tx.driverProfile.update({ where: { id: driver.id }, data: { [f.number]: number, [f.expiry]: expiryDate } });

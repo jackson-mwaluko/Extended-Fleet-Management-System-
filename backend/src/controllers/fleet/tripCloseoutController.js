@@ -194,13 +194,20 @@ export const addViolation = asyncHandler(async (req, res) => {
   if (compliance.status === 'CLOSED') throw ApiError.badRequest('Cannot add violations to a closed record');
   const trip = await prisma.trip.findUnique({ where: { id: compliance.tripId }, select: { vehicleId: true, driverId: true } });
   const b = req.body;
-  const v = await prisma.tripViolation.create({ data: {
-    companyId: compliance.companyId, complianceId: compliance.id, tripId: compliance.tripId, vehicleId: trip?.vehicleId || null, driverId: trip?.driverId || null,
-    type: b.type || 'OTHER', recordedAt: b.recordedAt ? new Date(b.recordedAt) : new Date(), gpsLat: b.gpsLat ?? null, gpsLng: b.gpsLng ?? null,
-    location: b.location || null, recordedValue: b.recordedValue ?? null, allowedLimit: b.allowedLimit ?? null, durationMinutes: b.durationMinutes ?? null,
-    trackingReference: b.trackingReference || null, trackingOfficerComment: b.trackingOfficerComment || null,
-    source: 'TRACKING_OFFICER', status: 'VERIFIED', verifiedById: req.user.id,
-  } });
+  // Lock the close-out record and re-check CLOSED, so a violation cannot slip
+  // in while the record is being closed.
+  const v = await prisma.$transaction(async (tx) => {
+    await tx.$executeRaw`SELECT id FROM "TripCompliance" WHERE id = ${compliance.id} FOR UPDATE`;
+    const current = await tx.tripCompliance.findUnique({ where: { id: compliance.id }, select: { status: true } });
+    if (current?.status === 'CLOSED') throw ApiError.badRequest('Cannot add violations to a closed record');
+    return tx.tripViolation.create({ data: {
+      companyId: compliance.companyId, complianceId: compliance.id, tripId: compliance.tripId, vehicleId: trip?.vehicleId || null, driverId: trip?.driverId || null,
+      type: b.type || 'OTHER', recordedAt: b.recordedAt ? new Date(b.recordedAt) : new Date(), gpsLat: b.gpsLat ?? null, gpsLng: b.gpsLng ?? null,
+      location: b.location || null, recordedValue: b.recordedValue ?? null, allowedLimit: b.allowedLimit ?? null, durationMinutes: b.durationMinutes ?? null,
+      trackingReference: b.trackingReference || null, trackingOfficerComment: b.trackingOfficerComment || null,
+      source: 'TRACKING_OFFICER', status: 'VERIFIED', verifiedById: req.user.id,
+    } });
+  });
   await svc.recompute(compliance.id);
   await logActivity({ userId: req.user.id, action: 'CREATE', entity: 'TripCompliance', entityId: compliance.id, metadata: { violation: v.type }, ipAddress: req.ip });
   res.status(201).json({ success: true, data: v });
@@ -231,7 +238,12 @@ export const updateViolation = asyncHandler(async (req, res) => {
     }
   }
   if (!Object.keys(data).length) throw ApiError.forbidden('You have no editable fields on this violation');
-  const updated = await prisma.tripViolation.update({ where: { id: v.id }, data });
+  const updated = await prisma.$transaction(async (tx) => {
+    await tx.$executeRaw`SELECT id FROM "TripCompliance" WHERE id = ${v.complianceId} FOR UPDATE`;
+    const current = await tx.tripCompliance.findUnique({ where: { id: v.complianceId }, select: { status: true } });
+    if (current?.status === 'CLOSED') throw ApiError.badRequest('Record is closed');
+    return tx.tripViolation.update({ where: { id: v.id }, data });
+  });
   await svc.recompute(v.complianceId);
   await logActivity({ userId: req.user.id, action: 'UPDATE', entity: 'TripCompliance', entityId: v.complianceId, metadata: { violation: v.id, fields: Object.keys(data) }, ipAddress: req.ip });
   res.json({ success: true, data: updated });

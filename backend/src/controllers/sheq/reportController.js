@@ -541,15 +541,6 @@ export const transitionReport = asyncHandler(async (req, res) => {
   if (!(await canAccessCompany(req.user, report.companyId))) throw ApiError.forbidden('No access to this company');
   const to = req.body.toStatus;
   if (!canTransition(report.status, to)) throw ApiError.badRequest(`Cannot move ${report.status} → ${to}`);
-  // V23 pre-check before a final SHEQ closure: do not let the user discover
-  // missing investigation/CAPA requirements only after clicking Close.
-  if (to === 'CLOSED') {
-    const check = await sheqClosurePrecheck({ companyId: report.companyId, reportId: report.id });
-    if (!check.eligible) {
-      const failed = check.checks.filter((x) => !x.passed).map((x) => `${x.label}: ${x.reason}`).join(' | ');
-      throw ApiError.badRequest(`SHEQ closure readiness ${check.score} passed. ${failed}`);
-    }
-  }
   // Return/reject/close-type transitions require a reason.
   if (['REJECTED', 'REOPENED', 'CANCELLED', 'WAITING_REPORTER'].includes(to) && !req.body.reason) throw ApiError.badRequest('A reason is required for this transition');
   const timeData = {};
@@ -564,8 +555,25 @@ export const transitionReport = asyncHandler(async (req, res) => {
     timeData.slaResolveEscalatedAt = null;
     timeData.slaResolveRemindedAt = null;
   }
-  const updated = await prisma.serviceReport.update({ where: { id: report.id }, data: { status: to, ...timeData } });
-  await prisma.serviceReportStatusHistory.create({ data: { reportId: report.id, fromStatus: report.status, toStatus: to, byUserId: req.user.id, reason: req.body.reason || null } });
+  // Lock the case, confirm nobody moved it since canTransition was checked,
+  // run the closure gate under the lock, then move it with its history.
+  const updated = await prisma.$transaction(async (tx) => {
+    await tx.$executeRaw`SELECT id FROM "ServiceReport" WHERE id = ${report.id} FOR UPDATE`;
+    const current = await tx.serviceReport.findUnique({ where: { id: report.id }, select: { status: true } });
+    if (current?.status !== report.status) throw ApiError.conflict(`This case was just moved to ${current?.status} by someone else. Refresh and try again.`);
+    // V23 pre-check before a final SHEQ closure: do not let the user discover
+    // missing investigation/CAPA requirements only after clicking Close.
+    if (to === 'CLOSED') {
+      const check = await sheqClosurePrecheck({ companyId: report.companyId, reportId: report.id });
+      if (!check.eligible) {
+        const failed = check.checks.filter((x) => !x.passed).map((x) => `${x.label}: ${x.reason}`).join(' | ');
+        throw ApiError.badRequest(`SHEQ closure readiness ${check.score} passed. ${failed}`);
+      }
+    }
+    const updated = await tx.serviceReport.update({ where: { id: report.id }, data: { status: to, ...timeData } });
+    await tx.serviceReportStatusHistory.create({ data: { reportId: report.id, fromStatus: report.status, toStatus: to, byUserId: req.user.id, reason: req.body.reason || null } });
+    return updated;
+  }, { timeout: 20000 });
   await syncDispatchHold(report.id, req.user.id);
   await logActivity({ userId: req.user.id, action: 'STATUS', entity: 'ServiceReport', entityId: report.id, metadata: { from: report.status, to }, ipAddress: req.ip });
 

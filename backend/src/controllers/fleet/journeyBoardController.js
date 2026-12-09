@@ -25,7 +25,7 @@ import {
   coordinatorEmployeeForUser,
 } from '../../services/fleet/responsibility.service.js';
 import { getCoordinatorCapacity } from '../../services/fleet/capacity.service.js';
-import { cached, TTL, DASHBOARD_CACHE } from '../../utils/ttlCache.js';
+import { cached, scopeKey, TTL, DASHBOARD_CACHE } from '../../utils/ttlCache.js';
 import { buildTripTimeline } from '../../services/fleet/tripStages.service.js';
 import {
   ACTIVE_STATUSES, compare, performance, pickFeatured, shapeJourney, summariseCounts,
@@ -52,10 +52,12 @@ const driverName = (d) => d && (d.operationalName || d.externalName || d.licence
  */
 export const journeyBoard = asyncHandler(async (req, res) => {
   const fresh = req.query?.fresh === '1' || req.query?.fresh === 'true';
+  const scope = await fleetScopeWhere(req.user, req.actingCompanyId);
   const build = () => buildJourneyBoard(req.user, req.actingCompanyId);
+  // Shared by every viewer with the same fleet scope.
   const data = fresh
     ? await build()
-    : await cached(`fleet:journeys:${req.user.id}:${req.actingCompanyId || 'ALL'}`, TTL.DASHBOARD, build, DASHBOARD_CACHE);
+    : await cached(`fleet:journeys:${scopeKey(scope)}`, TTL.DASHBOARD, build, DASHBOARD_CACHE);
   res.json({ success: true, data });
 });
 

@@ -27,25 +27,33 @@ export async function findOrCreateDriverThread({ driver, driverUserId, coordinat
       : null,
   ]);
   const participantIds = [coordinatorUserId, driverUserId];
-  const candidates = await prisma.messageThread.findMany({
-    where: { companyId: driver.companyId, ...(trip?.id ? { tripId: trip.id } : {}) },
-    orderBy: { lastMessageAt: 'desc' },
-    take: 100,
+  // Find-or-create under the two participants' user row locks (id order): the
+  // TC and the driver opening the chat at once land in one thread.
+  return prisma.$transaction(async (tx) => {
+    for (const id of [...new Set(participantIds.filter(Boolean))].sort()) {
+      // eslint-disable-next-line no-await-in-loop
+      await tx.$executeRaw`SELECT id FROM "User" WHERE id = ${id} FOR UPDATE`;
+    }
+    const candidates = await tx.messageThread.findMany({
+      where: { companyId: driver.companyId, ...(trip?.id ? { tripId: trip.id } : {}) },
+      orderBy: { lastMessageAt: 'desc' },
+      take: 100,
+    });
+    const existing = candidates.find((t) => {
+      const parts = Array.isArray(t.participants) ? t.participants : [];
+      return participantIds.every((id) => parts.includes(id));
+    });
+    if (existing) return existing;
+    return tx.messageThread.create({ data: {
+      companyId: driver.companyId,
+      scope: trip ? 'TRIP' : 'GENERAL',
+      subject: `${vehicle?.registrationNumber || 'Truck'} · ${driverName(driver, driverEmployee)}${trip?.number ? ` · ${trip.number}` : ''}`,
+      tripId: trip?.id || null,
+      participants: participantIds,
+      createdById,
+      lastMessageAt: new Date(),
+    } });
   });
-  const existing = candidates.find((t) => {
-    const parts = Array.isArray(t.participants) ? t.participants : [];
-    return participantIds.every((id) => parts.includes(id));
-  });
-  if (existing) return existing;
-  return prisma.messageThread.create({ data: {
-    companyId: driver.companyId,
-    scope: trip ? 'TRIP' : 'GENERAL',
-    subject: `${vehicle?.registrationNumber || 'Truck'} · ${driverName(driver, driverEmployee)}${trip?.number ? ` · ${trip.number}` : ''}`,
-    tripId: trip?.id || null,
-    participants: participantIds,
-    createdById,
-    lastMessageAt: new Date(),
-  } });
 }
 
 export default { findOrCreateDriverThread };

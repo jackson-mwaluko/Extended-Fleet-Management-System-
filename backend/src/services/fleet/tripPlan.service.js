@@ -200,6 +200,9 @@ export async function saveTripPlan(trip, body, userId) {
   const base = { companyId, tripId: trip.id };
 
   await prisma.$transaction(async (tx) => {
+    // Lock the trip first: two saves of one plan run one after the other, so
+    // a list is never the delete of one save mixed with the rows of another.
+    await tx.$executeRaw`SELECT id FROM "Trip" WHERE id = ${trip.id} FOR UPDATE`;
     await tx.trip.update({
       where: { id: trip.id },
       data: {

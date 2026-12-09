@@ -130,7 +130,7 @@ class _IssuesTabState extends ConsumerState<IssuesTab> {
                 icon: Iconsax.cloud_change,
                 iconColor: Accents.amber,
                 title: e.label,
-                subtitle: e.lastError ?? tr('Saved on phone — will send when online'),
+                subtitle: e.errorText ?? tr('Saved on phone — will send when online'),
                 trailing: Tag(tr('Waiting'), color: Accents.amber),
                 onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const OutboxScreen())),
               ),

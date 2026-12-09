@@ -1,4 +1,4 @@
-import { OPEN_TRIP_STATUSES, ALLOCATABLE_TRIP_STATUSES, assertTruckAvailable } from '../../services/fleet/tripAvailability.service.js';
+import { OPEN_TRIP_STATUSES, ALLOCATABLE_TRIP_STATUSES, CLOSED_TRIP_STATUSES, assertTruckAvailable } from '../../services/fleet/tripAvailability.service.js';
 import { finishEndedBookings, linkBookingToTrip, startWaitingBookings } from '../../services/fleet/booking.service.js';
 import { teamCoordinatorIds } from '../../services/fleet/responsibility.service.js';
 import prisma from '../../config/prisma.js';
@@ -409,6 +409,20 @@ export const updateTrip = asyncHandler(async (req, res) => {
   const routeChanged = 'routeId' in b && (b.routeId || null) !== (trip.routeId || null);
   const updated = await prisma.$transaction(async (tx) => {
     await assertTruckAvailable(tx, { vehicleId: data.vehicleId || trip.vehicleId, excludeTripId: trip.id });
+    // assertTruckAvailable locked the Vehicle; lock the Trailer, then the
+    // DriverProfile, and re-run the availability check under the locks so the
+    // same driver or trailer cannot be put on two trips at once.
+    const nextTrailerId = 'trailerId' in data ? data.trailerId : trip.trailerId;
+    const nextDriverId = 'driverId' in data ? data.driverId : trip.driverId;
+    if (nextTrailerId) await tx.$executeRaw`SELECT id FROM "Trailer" WHERE id = ${nextTrailerId} FOR UPDATE`;
+    if (nextDriverId) await tx.$executeRaw`SELECT id FROM "DriverProfile" WHERE id = ${nextDriverId} FOR UPDATE`;
+    await tripSvc.assertAssignmentAvailability({
+      companyId: trip.companyId,
+      driverId: nextDriverId,
+      vehicleId: 'vehicleId' in data ? data.vehicleId : trip.vehicleId,
+      trailerId: nextTrailerId,
+      excludeTripId: trip.id,
+    }, tx);
     // Only resources being newly put on the trip must be free of a SHEQ hold.
     await assertNoSheqHold(tx, {
       vehicleId: data.vehicleId && data.vehicleId !== trip.vehicleId ? data.vehicleId : null,
@@ -522,7 +536,7 @@ export const recordOffloading = asyncHandler(async (req, res) => {
   if (offloadedTonnes > 200) throw ApiError.badRequest('Offloaded tonnes looks too high. Enter tonnes, not kilograms.');
   const priced = await revenueForTrip(trip, offloadedTonnes);
   const offloadEnd = b.offloadEnd ? new Date(b.offloadEnd) : new Date();
-  const rec = await prisma.offloadingRecord.create({ data: {
+  const recordData = {
     actualRevenue: priced?.revenue ?? null,
     currency: priced ? (priced.tripPatch.currency || trip.currency) : null,
     ...revenueVariance({ expectedRevenue: trip.expectedRevenue, actualRevenue: priced?.revenue ?? null, loadedTonnage: trip.loadedTonnes, deliveredTonnage: offloadedTonnes }),
@@ -533,15 +547,28 @@ export const recordOffloading = asyncHandler(async (req, res) => {
     odometerPhotoKey: b.odometerPhotoKey || null, quantityDelivered: b.quantityDelivered ?? null, offloadedTonnes, cargoCondition: b.cargoCondition || null, shortage: b.shortage ?? null,
     damageNotes: b.damageNotes || null, customerName: b.customerName || null, customerSignatureKey: b.customerSignatureKey || null, podKey: b.podKey || null,
     photos: b.photos || null, driverComment: b.driverComment || null, verifiedById: b.verified ? req.user.id : null,
-  } });
-  // POD captured → move the trip to its final delivery step (OFFLOADING).
-  await prisma.trip.update({ where: { id: trip.id }, data: {
-    status: 'OFFLOADING', actualArrival: b.arrivedAt ? new Date(b.arrivedAt) : new Date(),
-    offloadedTonnes, offloadedTonnesEnteredAt: new Date(), offloadedTonnesEnteredById: req.user.id, offloadedTonnesEnteredByRole: req.user.role || 'FLEET',
-    ...(priced ? { ...priced.tripPatch, actualRevenue: priced.revenue } : {}),
-    updatedById: req.user.id,
-  } }).catch(() => {});
-  await prisma.tripStatusHistory.create({ data: { tripId: trip.id, fromStatus: trip.status, toStatus: 'OFFLOADING', changedById: req.user.id, reason: 'Offloading recorded with Proof of Delivery' } }).catch(() => {});
+  };
+  // Lock the trip and re-read it so a closed trip is never reopened and two
+  // submissions at once keep one offloading record (the second updates it).
+  const { rec, fromStatus } = await prisma.$transaction(async (tx) => {
+    await tx.$executeRaw`SELECT id FROM "Trip" WHERE id = ${trip.id} FOR UPDATE`;
+    const current = await tx.trip.findUnique({ where: { id: trip.id }, select: { status: true, deletedAt: true } });
+    if (!current || current.deletedAt) throw ApiError.notFound('Trip not found');
+    if (CLOSED_TRIP_STATUSES.includes(current.status)) throw ApiError.conflict('This trip is already closed. Offloading cannot be recorded on it.');
+    const existing = await tx.offloadingRecord.findFirst({ where: { tripId: trip.id }, orderBy: { createdAt: 'desc' }, select: { id: true } });
+    const saved = existing
+      ? await tx.offloadingRecord.update({ where: { id: existing.id }, data: recordData })
+      : await tx.offloadingRecord.create({ data: recordData });
+    // POD captured → move the trip to its final delivery step (OFFLOADING).
+    await tx.trip.update({ where: { id: trip.id }, data: {
+      status: 'OFFLOADING', actualArrival: b.arrivedAt ? new Date(b.arrivedAt) : new Date(),
+      offloadedTonnes, offloadedTonnesEnteredAt: new Date(), offloadedTonnesEnteredById: req.user.id, offloadedTonnesEnteredByRole: req.user.role || 'FLEET',
+      ...(priced ? { ...priced.tripPatch, actualRevenue: priced.revenue } : {}),
+      updatedById: req.user.id,
+    } });
+    return { rec: saved, fromStatus: current.status };
+  });
+  await prisma.tripStatusHistory.create({ data: { tripId: trip.id, fromStatus, toStatus: 'OFFLOADING', changedById: req.user.id, reason: 'Offloading recorded with Proof of Delivery' } }).catch(() => {});
   res.status(201).json({ success: true, data: rec });
 });
 

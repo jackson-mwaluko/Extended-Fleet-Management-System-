@@ -135,11 +135,13 @@ export const replaceToner = asyncHandler(async (req, res) => {
   const existing = await prisma.toner.findUnique({ where: { id: req.params.id } });
   if (!existing) throw ApiError.notFound('Toner not found');
 
-  await prisma.toner.update({ where: { id: req.params.id }, data: { replacedAt: new Date(), isDepleted: true } });
-
-  let replacement = null;
-  if (req.body.installNew) {
-    replacement = await prisma.toner.create({
+  // Replace only once, and together with the successor: two clicks used to
+  // install two active toners of the same colour.
+  const replacement = await prisma.$transaction(async (tx) => {
+    const claimed = await tx.toner.updateMany({ where: { id: req.params.id, replacedAt: null }, data: { replacedAt: new Date(), isDepleted: true } });
+    if (claimed.count !== 1) throw ApiError.conflict('This toner has already been replaced');
+    if (!req.body.installNew) return null;
+    return tx.toner.create({
       data: {
         printerId: existing.printerId,
         partNumber: req.body.partNumber || existing.partNumber,
@@ -151,7 +153,7 @@ export const replaceToner = asyncHandler(async (req, res) => {
         lowThresholdPct: existing.lowThresholdPct,
       },
     });
-  }
+  });
   await logActivity({ userId: req.user.id, action: 'REPLACE', entity: 'Toner', entityId: req.params.id });
   res.json({ success: true, data: { replaced: req.params.id, replacement: replacement ? computeToner(replacement) : null } });
 });

@@ -51,22 +51,30 @@ export function deriveEvents({ lat, lng }, fences, prevInsideIds = new Set()) {
 
 // Ingest a location ping, persist it, evaluate active geofences, and record events.
 export async function ingestPing({ companyId, vehicleId, tripId, driverId, lat, lng }, actor) {
-  await prisma.locationPing.create({ data: { companyId, vehicleId, tripId, driverId, gpsLat: lat, gpsLng: lng } });
   const fences = await prisma.geofence.findMany({ where: { companyId, isActive: true } });
 
-  // Reconstruct prior inside-set from the most recent events for this vehicle/trip.
-  const key = vehicleId || tripId;
-  const prev = new Set();
-  if (key) {
-    const recent = await prisma.geofenceEvent.findMany({ where: { companyId, OR: [{ vehicleId }, { tripId }] }, orderBy: { occurredAt: 'desc' }, take: 50 });
-    const seen = new Set();
-    for (const e of recent) { if (seen.has(e.geofenceId)) continue; seen.add(e.geofenceId); if (e.type === 'ENTER') prev.add(e.geofenceId); }
-  }
-  const { events } = deriveEvents({ lat, lng }, fences, prev);
-  for (const ev of events) {
-    await prisma.geofenceEvent.create({ data: { companyId, geofenceId: ev.geofenceId, vehicleId, tripId, driverId, type: ev.type, gpsLat: lat, gpsLng: lng } });
-  }
-  return { events };
+  return prisma.$transaction(async (tx) => {
+    // Lock the truck (or the trip when there is no truck): two pings at once are
+    // evaluated one after the other, so one crossing records one ENTER / EXIT.
+    if (vehicleId) await tx.$executeRaw`SELECT id FROM "Vehicle" WHERE id = ${vehicleId} FOR UPDATE`;
+    else if (tripId) await tx.$executeRaw`SELECT id FROM "Trip" WHERE id = ${tripId} FOR UPDATE`;
+    await tx.locationPing.create({ data: { companyId, vehicleId, tripId, driverId, gpsLat: lat, gpsLng: lng } });
+
+    // Reconstruct prior inside-set from the most recent events for this vehicle/trip.
+    const key = vehicleId || tripId;
+    const prev = new Set();
+    if (key) {
+      const recent = await tx.geofenceEvent.findMany({ where: { companyId, OR: [{ vehicleId }, { tripId }] }, orderBy: { occurredAt: 'desc' }, take: 50 });
+      const seen = new Set();
+      for (const e of recent) { if (seen.has(e.geofenceId)) continue; seen.add(e.geofenceId); if (e.type === 'ENTER') prev.add(e.geofenceId); }
+    }
+    const { events } = deriveEvents({ lat, lng }, fences, prev);
+    for (const ev of events) {
+      // eslint-disable-next-line no-await-in-loop
+      await tx.geofenceEvent.create({ data: { companyId, geofenceId: ev.geofenceId, vehicleId, tripId, driverId, type: ev.type, gpsLat: lat, gpsLng: lng } });
+    }
+    return { events };
+  });
 }
 
 export default { haversine, pointInCircle, pointInPolygon, isInside, deriveEvents, ingestPing };

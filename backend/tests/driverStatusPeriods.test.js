@@ -1,11 +1,14 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-const db = vi.hoisted(() => ({
-  driverStatusHistory: { findMany: vi.fn(), update: vi.fn(async (x) => x), create: vi.fn(async (x) => x) },
-  driverProfile: { findUnique: vi.fn(), update: vi.fn(async (x) => x) },
-  employee: { findUnique: vi.fn(async () => ({ userId: 'tcUser' })) },
-  $transaction: vi.fn(async (ops) => ops),
-}));
+const db = vi.hoisted(() => {
+  const d = {
+    driverStatusHistory: { findMany: vi.fn(), update: vi.fn(async (x) => x), updateMany: vi.fn(async () => ({ count: 1 })), create: vi.fn(async (x) => x) },
+    driverProfile: { findUnique: vi.fn(), update: vi.fn(async (x) => x), updateMany: vi.fn(async () => ({ count: 1 })) },
+    employee: { findUnique: vi.fn(async () => ({ userId: 'tcUser' })) },
+  };
+  d.$transaction = vi.fn(async (fn) => fn(d));
+  return d;
+});
 const notify = vi.hoisted(() => vi.fn(async () => {}));
 vi.mock('../src/config/prisma.js', () => ({ default: db, prisma: db }));
 vi.mock('../src/services/notification.service.js', () => ({ notify, default: { notify } }));
@@ -28,7 +31,8 @@ describe('when leave or a suspension ends', () => {
     db.driverStatusHistory.findMany.mockResolvedValue([{ id: 'h1', companyId: 'c1', driverId: 'd1', newStatus: 'ON_LEAVE', effectiveTo: new Date('2026-11-19'), createdById: 'u1' }]);
     db.driverProfile.findUnique.mockResolvedValue({ id: 'd1', opStatus: 'ON_LEAVE', assignedCoordinatorId: 'tc1', operationalName: 'Ali' });
     expect(await endExpiredStatusPeriods(NOW)).toBe(1);
-    expect(db.driverProfile.update).toHaveBeenCalledWith({ where: { id: 'd1' }, data: { opStatus: 'AVAILABLE' } });
+    expect(db.driverStatusHistory.updateMany).toHaveBeenCalledWith({ where: { id: 'h1', resolvedAt: null }, data: { resolvedAt: NOW } });
+    expect(db.driverProfile.updateMany).toHaveBeenCalledWith({ where: { id: 'd1', opStatus: 'ON_LEAVE' }, data: { opStatus: 'AVAILABLE' } });
     expect(db.driverStatusHistory.create.mock.calls[0][0].data).toMatchObject({ newStatus: 'AVAILABLE', actionType: 'REINSTATEMENT' });
     await vi.waitFor(() => expect(notify).toHaveBeenCalledWith(expect.objectContaining({ userId: 'tcUser', title: 'Driver available again' })));
     // Only temporary, Fleet-set statuses whose end date has passed.
@@ -40,6 +44,7 @@ describe('when leave or a suspension ends', () => {
     db.driverProfile.findUnique.mockResolvedValue({ id: 'd2', opStatus: 'TERMINATED' });
     expect(await endExpiredStatusPeriods(NOW)).toBe(0);
     expect(db.driverProfile.update).not.toHaveBeenCalled();
+    expect(db.driverProfile.updateMany).not.toHaveBeenCalled();
     expect(db.driverStatusHistory.update).toHaveBeenCalledWith({ where: { id: 'h2' }, data: { resolvedAt: NOW } });
   });
 });

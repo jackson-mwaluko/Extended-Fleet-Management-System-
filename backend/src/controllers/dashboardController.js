@@ -4,7 +4,8 @@ import { runPayrollCutoffReminder, runTreasuryPaymentReminder } from '../service
 import {
   companyScopeWhere, ticketScopeWhere, requestScopeWhere, viaAssetScopeWhere,
 } from '../utils/companyScope.js';
-import { cached, TTL, DASHBOARD_CACHE } from '../utils/ttlCache.js';
+import { cached, cacheStats, TTL, DASHBOARD_CACHE, scopeKey } from '../utils/ttlCache.js';
+import { databaseStats } from '../services/cacheWatch.js';
 
 // GET /api/dashboard/stats — aggregate metrics for the home dashboard.
 // Every figure respects the viewer's company access and the top-bar company
@@ -13,20 +14,27 @@ import { cached, TTL, DASHBOARD_CACHE } from '../utils/ttlCache.js';
 // caller pays for the fan-out. `?fresh=1` (Refresh) recomputes.
 export const dashboardStats = asyncHandler(async (req, res) => {
   const fresh = req.query?.fresh === '1' || req.query?.fresh === 'true';
-  const build = () => buildDashboardStats(req.user, req.actingCompanyId);
+  const scopes = await dashboardScopes(req.user, req.actingCompanyId);
+  const build = () => buildDashboardStats(scopes);
+  // Shared by every viewer whose four scopes are the same (see scopeKey).
   const data = fresh
     ? await build()
-    : await cached(`dashstats:${req.user.id}:${req.actingCompanyId || 'ALL'}`, TTL.DASHBOARD, build, DASHBOARD_CACHE);
+    : await cached(`dashstats:${scopeKey(scopes)}`, TTL.DASHBOARD, build, DASHBOARD_CACHE);
   res.json({ success: true, data });
 });
 
-async function buildDashboardStats(user, acting) {
+/* Everything the home figures depend on: what this viewer may see. */
+async function dashboardScopes(user, acting) {
   const [assetScope, ticketScope, requestScope, maintScope] = await Promise.all([
     companyScopeWhere(user, 'companyId', acting),
     ticketScopeWhere(user, acting),
     requestScopeWhere(user, acting),
     viaAssetScopeWhere(user, acting),
   ]);
+  return { assetScope, ticketScope, requestScope, maintScope };
+}
+
+async function buildDashboardStats({ assetScope, ticketScope, requestScope, maintScope }) {
   // Combine a scope filter with a query's own conditions.
   const S = (scope, extra) => (Object.keys(scope).length ? (extra ? { AND: [scope, extra] } : scope) : (extra || {}));
 
@@ -158,4 +166,24 @@ function mapGroup(rows, key) {
 export const runReminders = asyncHandler(async (req, res) => {
   const [payroll, treasury] = await Promise.all([runPayrollCutoffReminder(new Date()), runTreasuryPaymentReminder()]);
   res.json({ success: true, data: { payroll, treasury } });
+});
+
+// GET /api/dashboard/cache-stats (Super Admin) — since this server started:
+// how often cached data was served (hits, stale) versus rebuilt (waits,
+// rebuilds, writeRefreshes), and how many reads and writes reached the
+// database, per table. Counts are per server process and reset on restart.
+export const cacheStatistics = asyncHandler(async (_req, res) => {
+  const cache = cacheStats();
+  const served = cache.totals.hits + cache.totals.stale;
+  const built = cache.totals.waits + cache.totals.rebuilds + cache.totals.writeRefreshes;
+  res.set('Cache-Control', 'no-store');
+  res.json({ success: true, data: {
+    summary: {
+      servedFromCache: served,
+      rebuiltFromDatabase: built,
+      cacheHitPercent: served + built ? Math.round((served / (served + built)) * 1000) / 10 : null,
+    },
+    cache,
+    database: databaseStats(),
+  } });
 });

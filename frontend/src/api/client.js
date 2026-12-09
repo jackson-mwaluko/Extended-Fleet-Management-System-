@@ -1,6 +1,17 @@
 import axios from 'axios';
 
-export const baseURL = import.meta.env.VITE_API_URL || '/api';
+/**
+ * Every backend route lives under /api. A VITE_API_URL given as just the
+ * server ("https://x.onrender.com") gets /api added, so a build set up that
+ * way still reaches /api/auth/login instead of a 404 on /auth/login.
+ */
+export function apiBase(raw) {
+  const url = String(raw || '').trim().replace(/\/+$/, '');
+  if (!url) return '/api';
+  return /\/api$/i.test(url) ? url : `${url}/api`;
+}
+
+export const baseURL = apiBase(import.meta.env.VITE_API_URL);
 
 export const api = axios.create({ baseURL, withCredentials: true });
 

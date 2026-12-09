@@ -160,18 +160,30 @@ export const escalateObservation = asyncHandler(async (req, res) => {
     return res.json({ success: true, data: { observation, report: existing, reused: true } });
   }
   const reportNumber = await nextReportNumber('SHEQ');
-  const report = await prisma.serviceReport.create({ data: {
-    reportNumber, companyId: observation.companyId, serviceArea: 'SAFETY', responsibleArea: 'SAFETY',
-    categoryCode: observation.type === 'NEAR_MISS' ? 'NEAR_MISS' : 'SAFETY_OBSERVATION', categoryLabel: observation.type.replaceAll('_',' '),
-    location: observation.location, reporterId: observation.observedById, assignedToId: observation.assignedToId,
-    severity: observation.severity, urgency: ['SERIOUS','CRITICAL'].includes(observation.severity) ? 'HIGH' : 'MEDIUM', status: 'SUBMITTED',
-    description: `${observation.title}\n\n${observation.description}`, immediateAction: observation.immediateAction,
-    relatedEmployeeId: observation.relatedEmployeeId, relatedDriverId: observation.relatedDriverId, relatedVehicleId: observation.relatedVehicleId,
-    relatedTripId: observation.relatedTripId, relatedIncidentId: observation.id, relatedIncidentType: 'SHEQ_OBSERVATION',
-    sheqLinked: true, sheqLinkedAt: new Date(), sheqLinkReason: 'Escalated from SHEQ safety observation', createdById: req.user.id,
-  } });
+  // Lock the observation and re-check its link, so two escalations at once
+  // still produce exactly one case.
+  const outcome = await prisma.$transaction(async (tx) => {
+    await tx.$executeRaw`SELECT id FROM "SheqSafetyObservation" WHERE id = ${observation.id} FOR UPDATE`;
+    const current = await tx.sheqSafetyObservation.findUnique({ where: { id: observation.id } });
+    if (current.relatedReportId) {
+      return { observation: current, report: await tx.serviceReport.findUnique({ where: { id: current.relatedReportId } }), reused: true };
+    }
+    const report = await tx.serviceReport.create({ data: {
+      reportNumber, companyId: observation.companyId, serviceArea: 'SAFETY', responsibleArea: 'SAFETY',
+      categoryCode: observation.type === 'NEAR_MISS' ? 'NEAR_MISS' : 'SAFETY_OBSERVATION', categoryLabel: observation.type.replaceAll('_',' '),
+      location: observation.location, reporterId: observation.observedById, assignedToId: observation.assignedToId,
+      severity: observation.severity, urgency: ['SERIOUS','CRITICAL'].includes(observation.severity) ? 'HIGH' : 'MEDIUM', status: 'SUBMITTED',
+      description: `${observation.title}\n\n${observation.description}`, immediateAction: observation.immediateAction,
+      relatedEmployeeId: observation.relatedEmployeeId, relatedDriverId: observation.relatedDriverId, relatedVehicleId: observation.relatedVehicleId,
+      relatedTripId: observation.relatedTripId, relatedIncidentId: observation.id, relatedIncidentType: 'SHEQ_OBSERVATION',
+      sheqLinked: true, sheqLinkedAt: new Date(), sheqLinkReason: 'Escalated from SHEQ safety observation', createdById: req.user.id,
+    } });
+    const updated = await tx.sheqSafetyObservation.update({ where: { id: observation.id }, data: { relatedReportId: report.id, status: current.status === 'OPEN' ? 'ASSIGNED' : current.status } });
+    return { observation: updated, report, reused: false };
+  });
+  if (outcome.reused) return res.json({ success: true, data: outcome });
+  const { report, observation: updated } = outcome;
   await syncDispatchHold(report.id, req.user.id);
-  const updated = await prisma.sheqSafetyObservation.update({ where: { id: observation.id }, data: { relatedReportId: report.id, status: observation.status === 'OPEN' ? 'ASSIGNED' : observation.status } });
   await logActivity({ userId: req.user.id, action: 'SHEQ_OBSERVATION_ESCALATE', entity: 'ServiceReport', entityId: report.id, metadata: { observationId: observation.id }, ipAddress: req.ip });
   res.status(201).json({ success: true, data: { observation: updated, report, reused: false } });
 });
@@ -237,7 +249,10 @@ export const transitionJsa = asyncHandler(async (req, res) => {
     data.reviewedById=req.user.id; data.reviewedAt=new Date(); data.approvedById=req.user.id; data.approvedAt=new Date();
   }
   if (next==='ACTIVE') { if (!row.approvedAt) throw ApiError.badRequest('JSA must be approved before activation'); if (row.validTo && new Date(row.validTo)<new Date()) throw ApiError.badRequest('JSA validity has expired'); }
-  const updated=await prisma.sheqJobSafetyAnalysis.update({ where:{id:row.id}, data, include:{steps:{orderBy:{stepOrder:'asc'}}} });
+  // Only move it if nobody else has moved it since we checked the transition.
+  const moved=await prisma.sheqJobSafetyAnalysis.updateMany({ where:{ id:row.id, status:row.status }, data });
+  if (moved.count!==1) throw ApiError.conflict('This JSA was just changed by someone else. Refresh and try again.');
+  const updated=await prisma.sheqJobSafetyAnalysis.findUnique({ where:{id:row.id}, include:{steps:{orderBy:{stepOrder:'asc'}}} });
   await logActivity({ userId:req.user.id, action:'SHEQ_JSA_TRANSITION', entity:'SheqJobSafetyAnalysis', entityId:row.id, metadata:{from:row.status,to:next}, ipAddress:req.ip });
   res.json({success:true,data:updated});
 });
@@ -285,10 +300,20 @@ export const signPermit = asyncHandler(async (req,res)=>{
   if(type==='RECEIVER'&&permit.issuerId===req.user.id)throw ApiError.badRequest('Work receiver must be different from the permit issuer');
   if(type==='ISSUER'&&permit.receiverId===req.user.id)throw ApiError.badRequest('Permit issuer must be different from the work receiver');
   const prior=await prisma.sheqPermitSignoff.findFirst({where:{permitId:permit.id,type}});if(prior)throw ApiError.badRequest(`${type.replaceAll('_',' ')} sign-off has already been recorded`);
-  const signoff=await prisma.sheqPermitSignoff.create({data:{permitId:permit.id,type,userId:req.user.id,employeeId:req.body.employeeId||null,decision,comment:req.body.comment||null,ipAddress:req.ip,deviceInfo:req.get('user-agent')?.slice(0,240)||null}});
   const data={}; if(type==='SHEQ'&&decision==='APPROVED')data.sheqReviewerId=req.user.id;if(type==='ISSUER'&&decision==='APPROVED')data.issuerId=req.user.id;if(type==='RECEIVER'&&decision==='APPROVED')data.receiverId=req.user.id;if(type==='AREA_OWNER'&&decision==='APPROVED')data.areaOwnerId=req.user.id;
   if(decision==='REJECTED'){data.status='REJECTED';data.rejectionReason=req.body.comment||'Rejected at sign-off';}
-  if(Object.keys(data).length)await prisma.sheqPermitToWork.update({where:{id:permit.id},data});
+  // Lock the permit, re-check its state and the prior sign-off, then record
+  // the sign-off and its effect together: no duplicate sign-offs, no sign-off
+  // landing on a permit that was moved on in the meantime.
+  const signoff=await prisma.$transaction(async (tx)=>{
+    await tx.$executeRaw`SELECT id FROM "SheqPermitToWork" WHERE id = ${permit.id} FOR UPDATE`;
+    const current=await tx.sheqPermitToWork.findUnique({where:{id:permit.id},select:{status:true}});
+    if(!(allowedByState[type]||[]).includes(current?.status))throw ApiError.conflict(`This permit has just moved to ${current?.status}; ${type.replaceAll('_',' ').toLowerCase()} sign-off is no longer allowed`);
+    if(await tx.sheqPermitSignoff.findFirst({where:{permitId:permit.id,type},select:{id:true}}))throw ApiError.conflict(`${type.replaceAll('_',' ')} sign-off has already been recorded`);
+    const signoff=await tx.sheqPermitSignoff.create({data:{permitId:permit.id,type,userId:req.user.id,employeeId:req.body.employeeId||null,decision,comment:req.body.comment||null,ipAddress:req.ip,deviceInfo:req.get('user-agent')?.slice(0,240)||null}});
+    if(Object.keys(data).length)await tx.sheqPermitToWork.update({where:{id:permit.id},data});
+    return signoff;
+  });
   await logActivity({userId:req.user.id,action:'SHEQ_PTW_SIGNOFF',entity:'SheqPermitToWork',entityId:permit.id,metadata:{type,decision},ipAddress:req.ip}); res.status(201).json({success:true,data:signoff});
 });
 
@@ -302,8 +327,15 @@ export const transitionPermit = asyncHandler(async (req,res)=>{
   if(next==='ACTIVE'){if(!approvedTypes.has('ISSUER')||!approvedTypes.has('RECEIVER'))throw ApiError.badRequest('Issuer and work receiver sign-offs are required before activation');if(permit.gasTestRequired&&!approvedTypes.has('GAS_TEST'))throw ApiError.badRequest('Gas-test sign-off is required for this permit');if(permit.validTo&&new Date(permit.validTo)<now)throw ApiError.badRequest('Permit has expired');data.activatedAt=now;}
   if(next==='SUSPENDED')data.suspendedAt=now;
   if(next==='REJECTED')data.rejectionReason=req.body.reason||req.body.comment||'Rejected';
-  if(next==='CLOSED'){if(!String(req.body.handbackCondition||permit.handbackCondition||'').trim())throw ApiError.badRequest('Handback/site condition is required before closeout');data.handbackCondition=req.body.handbackCondition||permit.handbackCondition;data.closedAt=now;await prisma.sheqPermitSignoff.create({data:{permitId:permit.id,type:'CLOSEOUT',userId:req.user.id,decision:'APPROVED',comment:data.handbackCondition,ipAddress:req.ip,deviceInfo:req.get('user-agent')?.slice(0,240)||null}});}
-  const updated=await prisma.sheqPermitToWork.update({where:{id:permit.id},data,include:{signoffs:{orderBy:{signedAt:'asc'}}}}); await logActivity({userId:req.user.id,action:'SHEQ_PTW_TRANSITION',entity:'SheqPermitToWork',entityId:permit.id,metadata:{from:permit.status,to:next},ipAddress:req.ip}); res.json({success:true,data:updated});
+  if(next==='CLOSED'){if(!String(req.body.handbackCondition||permit.handbackCondition||'').trim())throw ApiError.badRequest('Handback/site condition is required before closeout');data.handbackCondition=req.body.handbackCondition||permit.handbackCondition;data.closedAt=now;}
+  // Move the permit only from the status we validated against; the CLOSEOUT
+  // sign-off is written in the same transaction so it can't be duplicated.
+  const updated=await prisma.$transaction(async (tx)=>{
+    const moved=await tx.sheqPermitToWork.updateMany({where:{id:permit.id,status:permit.status},data});
+    if(moved.count!==1)throw ApiError.conflict('This permit was just changed by someone else. Refresh and try again.');
+    if(next==='CLOSED')await tx.sheqPermitSignoff.create({data:{permitId:permit.id,type:'CLOSEOUT',userId:req.user.id,decision:'APPROVED',comment:data.handbackCondition,ipAddress:req.ip,deviceInfo:req.get('user-agent')?.slice(0,240)||null}});
+    return tx.sheqPermitToWork.findUnique({where:{id:permit.id},include:{signoffs:{orderBy:{signedAt:'asc'}}}});
+  }); await logActivity({userId:req.user.id,action:'SHEQ_PTW_TRANSITION',entity:'SheqPermitToWork',entityId:permit.id,metadata:{from:permit.status,to:next},ipAddress:req.ip}); res.json({success:true,data:updated});
 });
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -338,7 +370,8 @@ export const updateCoaching = asyncHandler(async (req,res)=>{
   if('trainingRequirementId' in req.body)await assertCompanyRecord(prisma.sheqTrainingRequirement,req.body.trainingRequirementId,row.companyId,'Training requirement');
   if(req.body.status==='ACKNOWLEDGED')data.acknowledgedAt=new Date();if(req.body.status==='IN_PROGRESS'&&!row.sessionAt)data.sessionAt=new Date();if(req.body.status==='ESCALATED'){data.escalatedAt=new Date();if(!String(req.body.escalationReason||'').trim())throw ApiError.badRequest('Escalation reason is required');}
   if(req.body.status==='COMPLETED'){if(row.coachId===req.user.id)throw ApiError.badRequest('A different SHEQ user must verify coaching completion');if(!String(req.body.verificationNotes||row.verificationNotes||'').trim())throw ApiError.badRequest('Verification notes are required');data.verifiedById=req.user.id;data.verifiedAt=new Date();}
-  const updated=await prisma.sheqDriverCoaching.update({where:{id:row.id},data});await logActivity({userId:req.user.id,action:'SHEQ_COACHING_UPDATE',entity:'SheqDriverCoaching',entityId:row.id,metadata:{status:updated.status},ipAddress:req.ip});res.json({success:true,data:updated});
+  const moved=await prisma.sheqDriverCoaching.updateMany({where:{id:row.id,status:row.status},data});if(moved.count!==1)throw ApiError.conflict('This coaching record was just changed by someone else. Refresh and try again.');
+  const updated=await prisma.sheqDriverCoaching.findUnique({where:{id:row.id}});await logActivity({userId:req.user.id,action:'SHEQ_COACHING_UPDATE',entity:'SheqDriverCoaching',entityId:row.id,metadata:{status:updated.status},ipAddress:req.ip});res.json({success:true,data:updated});
 });
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -370,17 +403,16 @@ export const createMeeting = asyncHandler(async (req, res) => {
   for (const userId of [...new Set([...attendees.map((a) => a.userId), ...rawActions.map((a) => a.responsibleUserId)].filter(Boolean))]) await assertCompanyUser(userId, companyId, 'Meeting participant/action owner');
   for (const employeeId of [...new Set(attendees.map((a) => a.employeeId).filter(Boolean))]) await assertCompanyRecord(prisma.employee, employeeId, companyId, 'Meeting attendee');
   for (const driverId of [...new Set(attendees.map((a) => a.driverId).filter(Boolean))]) await assertCompanyRecord(prisma.driverProfile, driverId, companyId, 'Meeting driver');
+  // Reserve one MTA number per action from the shared counter, so no number
+  // here can collide with another meeting's actions.
   const actionRows = [];
-  if (rawActions.length) {
-    const first = await nextSheqNumber('MTA');
-    const prefix = first.slice(0, first.lastIndexOf('-') + 1);
-    const startNo = parseInt(first.split('-').pop(), 10) || 1;
-    rawActions.forEach((a, idx) => actionRows.push({
-      actionNumber: `${prefix}${String(startNo + idx).padStart(6, '0')}`,
+  for (const a of rawActions) {
+    actionRows.push({
+      actionNumber: await nextSheqNumber('MTA'),
       description: a.description.trim(),
       responsibleUserId: a.responsibleUserId || null,
       dueDate: dt(a.dueDate),
-    }));
+    });
   }
 
   const row = await prisma.sheqSafetyMeeting.create({
@@ -476,7 +508,9 @@ export const updateMeetingAction = asyncHandler(async (req, res) => {
   if ('dueDate' in req.body) data.dueDate = dt(req.body.dueDate);
   if (req.body.status === 'COMPLETED') { if (!String(req.body.completionComment || action.completionComment || '').trim()) throw ApiError.badRequest('Completion comment is required'); data.completedById = req.user.id; data.completedAt = new Date(); }
   if (req.body.status === 'VERIFIED') { if (action.completedById && action.completedById === req.user.id) throw ApiError.badRequest('A different user must verify the completed meeting action'); data.verifiedById = req.user.id; data.verifiedAt = new Date(); }
-  const updated = await prisma.sheqMeetingAction.update({ where: { id: action.id }, data });
+  const moved = await prisma.sheqMeetingAction.updateMany({ where: { id: action.id, status: action.status }, data });
+  if (moved.count !== 1) throw ApiError.conflict('This meeting action was just changed by someone else. Refresh and try again.');
+  const updated = await prisma.sheqMeetingAction.findUnique({ where: { id: action.id } });
   await logActivity({ userId: req.user.id, action: 'SHEQ_MEETING_ACTION_UPDATE', entity: 'SheqMeetingAction', entityId: action.id, metadata: { status: updated.status }, ipAddress: req.ip });
   res.json({ success: true, data: updated });
 });
@@ -539,7 +573,11 @@ export const approveDrillEvaluation = asyncHandler(async (req, res) => {
   await guardCompany(req.user, row.companyId);
   if (row.evaluatedById === req.user.id) throw ApiError.forbidden('The evaluator cannot approve their own drill evaluation');
   if (row.followUpRequired && !row.correctiveActionId) throw ApiError.badRequest('Create and assign the required follow-up action before approval');
-  const updated = await prisma.sheqDrillEvaluation.update({ where: { id: row.id }, data: { approvedById: req.user.id, approvedAt: new Date() } });
+  // Approve the evaluation exactly as it was read: a re-evaluation saved in
+  // the meantime (which clears approval) makes this a 409, not a silent approval.
+  const approved = await prisma.sheqDrillEvaluation.updateMany({ where: { id: row.id, updatedAt: row.updatedAt, approvedAt: null }, data: { approvedById: req.user.id, approvedAt: new Date() } });
+  if (approved.count !== 1) throw ApiError.conflict('This drill evaluation was just changed or approved by someone else. Refresh and try again.');
+  const updated = await prisma.sheqDrillEvaluation.findUnique({ where: { id: row.id } });
   res.json({ success: true, data: updated });
 });
 
@@ -558,21 +596,36 @@ export const createDrillFollowUpAction = asyncHandler(async (req, res) => {
   if (!description) throw ApiError.badRequest('Add a gap or action description before creating follow-up');
   const ownerId = req.body.responsibleUserId || req.user.id;
   await assertCompanyUser(ownerId, evaluation.companyId, 'Action owner');
-  const report = await prisma.serviceReport.create({ data: {
-    reportNumber: await nextReportNumber(), companyId: evaluation.companyId, serviceArea: 'SAFETY', responsibleArea: 'SAFETY',
-    categoryCode: 'EMERGENCY_DRILL_FOLLOW_UP', categoryLabel: `${drill.drillType} drill follow-up`, severity: evaluation.rating === 'CRITICAL' ? 'CRITICAL' : evaluation.rating === 'POOR' ? 'SERIOUS' : 'MODERATE',
-    urgency: evaluation.rating === 'CRITICAL' ? 'HIGH' : 'MEDIUM', status: 'CORRECTIVE_ACTION_REQUIRED', reporterId: req.user.id, assignedToId: ownerId,
-    description, relatedIncidentId: drill.id, relatedIncidentType: 'SHEQ_EMERGENCY_DRILL', sheqLinked: true, sheqLinkedAt: new Date(),
-    sheqLinkReason: `Follow-up from emergency drill evaluation ${evaluation.id}`, createdById: req.user.id,
-  } });
-  const action = await prisma.correctiveAction.create({ data: {
-    actionNumber: await nextSheqNumber('CAPA'), companyId: evaluation.companyId, reportId: report.id,
-    type: 'CORRECTIVE', description, responsibleUserId: ownerId, dueDate: dt(req.body.dueDate) || new Date(Date.now() + 14 * 864e5),
-    priority: evaluation.rating === 'CRITICAL' ? 'CRITICAL' : evaluation.rating === 'POOR' ? 'HIGH' : 'MEDIUM',
-    requiredEvidence: req.body.requiredEvidence || 'Evidence that the drill gap has been corrected', status: 'ASSIGNED', createdById: req.user.id,
-  } });
-  const updated = await prisma.sheqDrillEvaluation.update({ where: { id: evaluation.id }, data: { correctiveActionId: action.id } });
-  await prisma.emergencyDrill.update({ where: { id: drill.id }, data: { correctiveActionId: action.id } });
+  const reportNumber = await nextReportNumber();
+  const actionNumber = await nextSheqNumber('CAPA');
+  // Lock the evaluation and re-check for an existing follow-up, so a double
+  // click raises one case + action, not two.
+  const outcome = await prisma.$transaction(async (tx) => {
+    await tx.$executeRaw`SELECT id FROM "SheqDrillEvaluation" WHERE id = ${evaluation.id} FOR UPDATE`;
+    const current = await tx.sheqDrillEvaluation.findUnique({ where: { id: evaluation.id } });
+    if (current.correctiveActionId) {
+      const existing = await tx.correctiveAction.findFirst({ where: { id: current.correctiveActionId, companyId: evaluation.companyId } });
+      if (existing) return { reused: existing };
+    }
+    const report = await tx.serviceReport.create({ data: {
+      reportNumber, companyId: evaluation.companyId, serviceArea: 'SAFETY', responsibleArea: 'SAFETY',
+      categoryCode: 'EMERGENCY_DRILL_FOLLOW_UP', categoryLabel: `${drill.drillType} drill follow-up`, severity: evaluation.rating === 'CRITICAL' ? 'CRITICAL' : evaluation.rating === 'POOR' ? 'SERIOUS' : 'MODERATE',
+      urgency: evaluation.rating === 'CRITICAL' ? 'HIGH' : 'MEDIUM', status: 'CORRECTIVE_ACTION_REQUIRED', reporterId: req.user.id, assignedToId: ownerId,
+      description, relatedIncidentId: drill.id, relatedIncidentType: 'SHEQ_EMERGENCY_DRILL', sheqLinked: true, sheqLinkedAt: new Date(),
+      sheqLinkReason: `Follow-up from emergency drill evaluation ${evaluation.id}`, createdById: req.user.id,
+    } });
+    const action = await tx.correctiveAction.create({ data: {
+      actionNumber, companyId: evaluation.companyId, reportId: report.id,
+      type: 'CORRECTIVE', description, responsibleUserId: ownerId, dueDate: dt(req.body.dueDate) || new Date(Date.now() + 14 * 864e5),
+      priority: evaluation.rating === 'CRITICAL' ? 'CRITICAL' : evaluation.rating === 'POOR' ? 'HIGH' : 'MEDIUM',
+      requiredEvidence: req.body.requiredEvidence || 'Evidence that the drill gap has been corrected', status: 'ASSIGNED', createdById: req.user.id,
+    } });
+    const updated = await tx.sheqDrillEvaluation.update({ where: { id: evaluation.id }, data: { correctiveActionId: action.id } });
+    await tx.emergencyDrill.update({ where: { id: drill.id }, data: { correctiveActionId: action.id } });
+    return { report, action, updated };
+  });
+  if (outcome.reused) return res.json({ success: true, data: outcome.reused, reused: true });
+  const { report, action, updated } = outcome;
   await logActivity({ userId: req.user.id, action: 'SHEQ_DRILL_FOLLOWUP_CREATE', entity: 'CorrectiveAction', entityId: action.id, metadata: { drillId: drill.id, reportId: report.id }, ipAddress: req.ip });
   await notify({ userId: ownerId, type: 'SHEQ', title: `Drill follow-up ${action.actionNumber}`, message: description, link: `/sheq/cases/${report.id}` }).catch(() => {});
   res.status(201).json({ success: true, data: { action, report, evaluation: updated } });

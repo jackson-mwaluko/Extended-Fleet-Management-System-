@@ -21,6 +21,17 @@ export function invalidateAuthUser(userId = null) {
   invalidate(userId ? `auth:user:${userId}` : 'auth:user:');
 }
 
+/** The signed-in user's identity row, shared with every other request for 15s. */
+export function cachedAuthUser(userId) {
+  return cached(`auth:user:${userId}`, AUTH_TTL_MS, () => prisma.user.findUnique({
+    where: { id: userId },
+    select: {
+      id: true, email: true, firstName: true, lastName: true,
+      role: true, isActive: true, departmentId: true, companyId: true,
+    },
+  }));
+}
+
 // Verifies the Bearer access token and attaches the user to req.user.
 export const authenticate = asyncHandler(async (req, _res, next) => {
   const header = req.headers.authorization || '';
@@ -34,13 +45,7 @@ export const authenticate = asyncHandler(async (req, _res, next) => {
     throw ApiError.unauthorized('Invalid or expired token');
   }
 
-  const user = await cached(`auth:user:${payload.sub}`, AUTH_TTL_MS, () => prisma.user.findUnique({
-    where: { id: payload.sub },
-    select: {
-      id: true, email: true, firstName: true, lastName: true,
-      role: true, isActive: true, departmentId: true, companyId: true,
-    },
-  }));
+  const user = await cachedAuthUser(payload.sub);
   if (!user || !user.isActive) throw ApiError.unauthorized('Account not found or inactive');
 
   req.user = { ...user };

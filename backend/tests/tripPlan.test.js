@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 
 const tx = vi.hoisted(() => ({
+  $executeRaw: vi.fn(async () => 1),
   trip: { update: vi.fn() },
   tripStageTarget: { deleteMany: vi.fn(), createMany: vi.fn() },
   tripStop: { deleteMany: vi.fn(), createMany: vi.fn() },

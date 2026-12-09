@@ -154,14 +154,17 @@ export const create = asyncHandler(async (req, res) => {
     trip = await prisma.trip.findFirst({ where: { companyId: scope.employee.companyId, vehicleId: b.vehicleId, deletedAt: null, status: { in: ACTIVE_TRIP_STATUSES } }, orderBy: { updatedAt: 'desc' } });
   }
   const trailerId = await resolveTrailer(b.vehicleId, trip);
-  const duplicate = await prisma.fleetOverstayRecord.findFirst({ where: { companyId: scope.employee.companyId, vehicleId: b.vehicleId, tripId: trip?.id || null, category, status: 'OPEN' } });
-  if (duplicate) throw ApiError.badRequest('An open overstay record of this type already exists for this truck/safari');
-
-  const row = await prisma.fleetOverstayRecord.create({ data: {
-    companyId: scope.employee.companyId, vehicleId: b.vehicleId, trailerId, tripId: trip?.id || null,
-    coordinatorId: scope.employee.id, category, location: clean(b.location), startedAt, expectedClearAt,
-    reason, notes: clean(b.notes), status: 'OPEN', createdById: req.user.id, updatedById: req.user.id,
-  } });
+  // Lock the truck so two saves at once cannot both pass the duplicate check.
+  const row = await prisma.$transaction(async (tx) => {
+    await tx.$executeRaw`SELECT id FROM "Vehicle" WHERE id = ${b.vehicleId} FOR UPDATE`;
+    const duplicate = await tx.fleetOverstayRecord.findFirst({ where: { companyId: scope.employee.companyId, vehicleId: b.vehicleId, tripId: trip?.id || null, category, status: 'OPEN' } });
+    if (duplicate) throw ApiError.badRequest('An open overstay record of this type already exists for this truck/safari');
+    return tx.fleetOverstayRecord.create({ data: {
+      companyId: scope.employee.companyId, vehicleId: b.vehicleId, trailerId, tripId: trip?.id || null,
+      coordinatorId: scope.employee.id, category, location: clean(b.location), startedAt, expectedClearAt,
+      reason, notes: clean(b.notes), status: 'OPEN', createdById: req.user.id, updatedById: req.user.id,
+    } });
+  });
   await logActivity({ userId: req.user.id, action: 'CREATE', entity: 'FleetOverstayRecord', entityId: row.id, metadata: { vehicleId: row.vehicleId, tripId: row.tripId, category }, ipAddress: req.ip });
   res.status(201).json({ success: true, data: row });
 });
@@ -188,9 +191,12 @@ export const resolve = asyncHandler(async (req, res) => {
   if (!row) throw ApiError.notFound('Overstay record not found');
   await assertVehicle(req, row.vehicleId);
   if (row.status !== 'OPEN') throw ApiError.badRequest('This overstay record is already closed');
-  const updated = await prisma.fleetOverstayRecord.update({ where: { id: row.id }, data: {
+  // Conditional update: only an OPEN record is resolved, so two resolves cannot both win.
+  const result = await prisma.fleetOverstayRecord.updateMany({ where: { id: row.id, status: 'OPEN' }, data: {
     status: 'RESOLVED', resolvedAt: new Date(), resolutionNotes: clean(req.body?.resolutionNotes), updatedById: req.user.id,
   } });
+  if (result.count !== 1) throw ApiError.conflict('This overstay record is already closed');
+  const updated = await prisma.fleetOverstayRecord.findUnique({ where: { id: row.id } });
   await logActivity({ userId: req.user.id, action: 'UPDATE', entity: 'FleetOverstayRecord', entityId: row.id, metadata: { status: 'RESOLVED' }, ipAddress: req.ip });
   res.json({ success: true, data: updated });
 });

@@ -128,8 +128,29 @@ async function lastPrevStatus(db, field, id, prevField) {
   return row?.[prevField] || null;
 }
 
+/**
+ * Lock the held assets (Vehicle, Trailer, DriverProfile — the same order as
+ * trip allocation) around a hold change. Without it, releasing case A while
+ * case B applies a hold to the same truck could count no holds before B
+ * commits and restore the truck to AVAILABLE. Runs in the caller's
+ * transaction when given one, otherwise opens its own.
+ */
+async function withAssetLocks(db, { vehicleId, trailerId, driverId }, fn) {
+  const run = async (tx) => {
+    if (vehicleId) await tx.$executeRaw`SELECT id FROM "Vehicle" WHERE id = ${vehicleId} FOR UPDATE`;
+    if (trailerId) await tx.$executeRaw`SELECT id FROM "Trailer" WHERE id = ${trailerId} FOR UPDATE`;
+    if (driverId) await tx.$executeRaw`SELECT id FROM "DriverProfile" WHERE id = ${driverId} FOR UPDATE`;
+    return fn(tx);
+  };
+  return typeof db.$transaction === 'function' ? db.$transaction(run) : run(db);
+}
+
 async function applyHold(db, report, { mode, reason, trailer, driver, actorId }) {
   const assets = await findAssets(db, report, { trailer, driver });
+  return withAssetLocks(db, assets, (tx) => applyHoldLocked(tx, report, assets, { mode, reason, actorId }));
+}
+
+async function applyHoldLocked(db, report, assets, { mode, reason, actorId }) {
   // Remember what to restore, unless the asset is already held by another case.
   const [v, t, d] = await Promise.all([
     db.vehicle.findUnique({ where: { id: assets.vehicleId }, select: { status: true } }),
@@ -151,12 +172,14 @@ async function applyHold(db, report, { mode, reason, trailer, driver, actorId })
 
 async function releaseHold(db, report, { reason, actorId, manual = false }) {
   const assets = { vehicleId: report.heldVehicleId, trailerId: report.heldTrailerId, driverId: report.heldDriverId };
-  const updated = await db.serviceReport.update({ where: { id: report.id }, data: {
-    dispatchHold: false, dispatchHoldReleasedAt: new Date(), dispatchHoldReleasedById: actorId || null,
-    dispatchHoldReleaseReason: reason || null, ...(manual ? { dispatchHoldManualRelease: true } : {}),
-  } });
-  await refreshAssets(db, assets, actorId);
-  return updated;
+  return withAssetLocks(db, assets, async (tx) => {
+    const updated = await tx.serviceReport.update({ where: { id: report.id }, data: {
+      dispatchHold: false, dispatchHoldReleasedAt: new Date(), dispatchHoldReleasedById: actorId || null,
+      dispatchHoldReleaseReason: reason || null, ...(manual ? { dispatchHoldManualRelease: true } : {}),
+    } });
+    await refreshAssets(tx, assets, actorId);
+    return updated;
+  });
 }
 
 /**
@@ -211,6 +234,10 @@ export async function releaseVehicleFromCaseHold(reportId, { reason, actorId } =
     return releaseHold(db, report, { reason: reason || 'Truck passed SHEQ testing', actorId, manual: true });
   }
   const assets = { vehicleId: report.heldVehicleId, trailerId: report.heldTrailerId };
+  return withAssetLocks(db, assets, (tx) => releaseVehicleLocked(tx, report, assets, reason));
+}
+
+async function releaseVehicleLocked(db, report, assets, reason) {
   const updated = await db.serviceReport.update({ where: { id: report.id }, data: {
     heldVehicleId: null, heldTrailerId: null,
     dispatchHoldReason: `${report.dispatchHoldReason || 'Hold'} · truck released: ${reason || 'passed SHEQ testing'}`,
@@ -236,7 +263,7 @@ export async function releaseVehicleFromCaseHold(reportId, { reason, actorId } =
 /** Put a truck back in its SHEQ hold status if any case still holds it (after another module changed its status). */
 export async function reapplyVehicleHoldStatus(vehicleId, db = prisma) {
   if (!vehicleId) return;
-  try { await refreshAssets(db, { vehicleId }, null); } catch { /* status display only */ }
+  try { await withAssetLocks(db, { vehicleId }, (tx) => refreshAssets(tx, { vehicleId }, null)); } catch { /* status display only */ }
 }
 
 /** Active holds on any of these assets, newest first. */

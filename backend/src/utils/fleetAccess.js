@@ -3,6 +3,29 @@ import { isFleetPermission, FLEET_PERMISSION_KEYS } from '../config/fleetPermiss
 import { mandatoryEffectivePermissionsForRole } from '../services/fleet/roleBundle.service.js';
 import { activeCompanyIds } from './companyScope.js';
 import { resolveCompanyAccess } from '../services/access/permissions.service.js';
+import { cached, TTL } from './ttlCache.js';
+
+/*
+ * A user's Fleet grants and delegations. Every Fleet request and dashboard
+ * works out its scope from these, so they are read once per user for 30s, like
+ * permissions; a write to either table clears them at once (services/cacheWatch.js).
+ */
+export const FLEET_ACCESS_KEY = 'fleetaccess:';
+function grantsAndDelegations(userId) {
+  return cached(`${FLEET_ACCESS_KEY}${userId}`, TTL.PERMISSIONS, async () => {
+    const [grants, delegations] = await Promise.all([
+      prisma.fleetAccessGrant.findMany({
+        where: { userId, isActive: true, effectiveFrom: { lte: now() }, OR: [{ effectiveTo: null }, { effectiveTo: { gte: now() } }] },
+        select: { companyId: true, effectiveTo: true },
+      }),
+      prisma.fleetAccessDelegation.findMany({
+        where: { userId, revokedAt: null, effectiveFrom: { lte: now() }, effectiveTo: { gte: now() } },
+        select: { companyId: true, effectiveTo: true },
+      }),
+    ]);
+    return { grants, delegations };
+  });
+}
 
 const now = () => new Date();
 
@@ -107,17 +130,13 @@ export async function accessibleFleetCompanyIds(user) {
     const access = await resolveCompanyAccess(user.id);
     return access.group ? 'ALL' : access.companyIds;
   }
-  const grants = await prisma.fleetAccessGrant.findMany({
-    where: { userId: user.id, isActive: true, effectiveFrom: { lte: now() }, OR: [{ effectiveTo: null }, { effectiveTo: { gte: now() } }] },
-    select: { companyId: true },
-  });
+  const read = await grantsAndDelegations(user.id);
+  // Read up to 30s ago: drop any that have ended since.
+  const live = (row) => !row.effectiveTo || new Date(row.effectiveTo) >= now();
+  const grants = read.grants.filter(live);
   if (grants.some((g) => g.companyId == null)) return 'ALL';
   const ids = new Set(grants.map((g) => g.companyId).filter(Boolean));
-  const delegations = await prisma.fleetAccessDelegation.findMany({
-    where: { userId: user.id, revokedAt: null, effectiveFrom: { lte: now() }, effectiveTo: { gte: now() } },
-    select: { companyId: true },
-  });
-  for (const delegation of delegations) ids.add(delegation.companyId);
+  for (const delegation of read.delegations.filter(live)) ids.add(delegation.companyId);
 
   // Mandatory self-service Fleet roles must at least be able to reach their own
   // company even if the account was created before FleetAccessGrant existed.

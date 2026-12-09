@@ -226,6 +226,10 @@ async function assignTrailerToVehicle({ companyId, vehicleId, trailerRegistratio
   });
   if (!trailer) throw ApiError.badRequest(`Trailer ${trailerReg} was not found in this company`);
   await prisma.$transaction(async (tx) => {
+    // Lock the truck and the trailer: two hook-ups at once can't see each
+    // other's new open row and would both leave one open.
+    await tx.$executeRaw`SELECT id FROM "Vehicle" WHERE id = ${vehicleId} FOR UPDATE`;
+    await tx.$executeRaw`SELECT id FROM "Trailer" WHERE id = ${trailer.id} FOR UPDATE`;
     await tx.vehicleTrailerAssignment.updateMany({
       where: { companyId, unassignedAt: null, OR: [{ vehicleId }, { trailerId: trailer.id }] },
       data: { unassignedAt: new Date() },
@@ -598,20 +602,12 @@ export const updateUser = asyncHandler(async (req, res) => {
   if (req.body.role !== undefined && req.body.role !== target.role) {
     if (!ROLES.includes(req.body.role)) throw ApiError.badRequest('Invalid role');
     if (isSelf) throw ApiError.badRequest('You cannot change your own role');
-    if (target.role === 'SUPER_ADMIN') {
-      const admins = await prisma.user.count({ where: { role: 'SUPER_ADMIN', isActive: true } });
-      if (admins <= 1) throw ApiError.badRequest('Cannot demote the last active Super Admin');
-    }
     data.role = req.body.role;
   }
 
   // Active/inactive — guard against self-deactivation / removing last admin.
   if (req.body.isActive !== undefined && req.body.isActive !== target.isActive) {
     if (isSelf && req.body.isActive === false) throw ApiError.badRequest('You cannot deactivate your own account');
-    if (target.role === 'SUPER_ADMIN' && req.body.isActive === false) {
-      const admins = await prisma.user.count({ where: { role: 'SUPER_ADMIN', isActive: true } });
-      if (admins <= 1) throw ApiError.badRequest('Cannot deactivate the last active Super Admin');
-    }
     data.isActive = req.body.isActive;
   }
 
@@ -633,7 +629,19 @@ export const updateUser = asyncHandler(async (req, res) => {
   const effectiveCompanyIds = req.body.companyIds !== undefined ? (req.body.companyIds || []) : (target.companies || []).map((c) => c.id);
   assertFleetCompanyScope(effectiveRole, { companyId: effectiveCompanyId, companyIds: effectiveCompanyIds, allCompanies: effectiveAllCompanies });
 
-  const user = await prisma.user.update({ where: { id: req.params.id }, data, select: SAFE_SELECT });
+  // Removing a Super Admin: lock every active Super Admin row, then count,
+  // then write — all in one transaction. Two admins demoting or deactivating
+  // each other at once could otherwise both count 2 and leave none.
+  const demoting = target.role === 'SUPER_ADMIN' && data.role !== undefined && data.role !== 'SUPER_ADMIN';
+  const deactivating = target.role === 'SUPER_ADMIN' && data.isActive === false;
+  const user = await prisma.$transaction(async (tx) => {
+    if (demoting || deactivating) {
+      await tx.$executeRaw`SELECT id FROM "User" WHERE role = 'SUPER_ADMIN' AND "isActive" = true FOR UPDATE`;
+      const admins = await tx.user.count({ where: { role: 'SUPER_ADMIN', isActive: true } });
+      if (admins <= 1) throw ApiError.badRequest(demoting ? 'Cannot demote the last active Super Admin' : 'Cannot deactivate the last active Super Admin');
+    }
+    return tx.user.update({ where: { id: req.params.id }, data, select: SAFE_SELECT });
+  });
   // The employee record Fleet shows takes the same name.
   if ('firstName' in data || 'lastName' in data) await syncEmployeeName(user.id, { firstName: data.firstName, lastName: data.lastName });
   // Role / activation / company changes must take effect on the next request,

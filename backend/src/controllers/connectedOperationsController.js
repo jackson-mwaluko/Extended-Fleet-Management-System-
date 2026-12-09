@@ -379,7 +379,9 @@ export const releaseHold = asyncHandler(async (req, res) => {
   }
   const closureNote = String(req.body.closureNote || '').trim();
   if (!closureNote) throw ApiError.badRequest('A release note is required');
-  const updated = await prisma.operationalHold.update({ where: { id: hold.id }, data: { status: 'RELEASED', closedById: req.user.id, closedAt: new Date(), closureNote } });
+  const released = await prisma.operationalHold.updateMany({ where: { id: hold.id, status: 'ACTIVE' }, data: { status: 'RELEASED', closedById: req.user.id, closedAt: new Date(), closureNote } });
+  if (released.count !== 1) throw ApiError.badRequest('This hold is already closed');
+  const updated = await prisma.operationalHold.findUnique({ where: { id: hold.id } });
   await logActivity({ userId: req.user.id, action: 'RELEASE_OPERATIONAL_HOLD', entity: 'OperationalHold', entityId: hold.id, metadata: { vehicleId: hold.vehicleId }, ipAddress: req.ip });
   res.json({ success: true, data: updated });
 });

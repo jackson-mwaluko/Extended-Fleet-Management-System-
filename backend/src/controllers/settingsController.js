@@ -8,6 +8,7 @@ import {
   saveScopedMaintenance, MAINTENANCE_MODULE_LABELS,
 } from '../services/maintenance.service.js';
 import { verifyAccessToken } from '../utils/jwt.js';
+import { cachedAuthUser } from '../middleware/auth.js';
 import { getIntegrationSettings, setHrPayrollEnabled, HR_PAYROLL_ENABLED_KEY } from '../services/integrationSettings.service.js';
 
 export { MODULE_KEYS, getModuleVisibility, moduleSettingKey } from '../services/moduleVisibility.service.js';
@@ -198,7 +199,11 @@ export const updateModuleVisibility = asyncHandler(async (req, res) => {
     modules[key] = value;
   }
 
-  await prisma.$transaction(MODULE_KEYS.map((key) => {
+  // Write only the keys this request sent. Writing back every key from the
+  // value read above let two admins toggling different modules at once undo
+  // each other's change.
+  const sent = MODULE_KEYS.filter((key) => req.body[key] !== undefined);
+  await prisma.$transaction(sent.map((key) => {
     const settingKey = moduleSettingKey(key, companyId);
     const value = String(modules[key]);
     return prisma.setting.upsert({ where: { key: settingKey }, update: { value }, create: { key: settingKey, value } });
@@ -245,7 +250,8 @@ export const systemStatus = asyncHandler(async (req, res) => {
   if (header.startsWith('Bearer ')) {
     try {
       const payload = verifyAccessToken(header.slice(7));
-      const user = await prisma.user.findUnique({ where: { id: payload.sub }, select: { role: true, companyId: true } });
+      // Polled every minute by every open screen: the same cached identity the API uses, not a fresh query.
+      const user = await cachedAuthUser(payload.sub);
       if (user) {
         const acting = req.get('X-Acting-Company');
         const companyIds = [user.companyId, acting && acting !== 'ALL' ? acting : null].filter(Boolean);
@@ -382,13 +388,23 @@ export const updateQrAndApp = asyncHandler(async (req, res) => {
       if (v !== undefined && v !== null && v !== '' && !HEX_COLOR.test(v)) throw ApiError.badRequest(`${part} ${k} must be a hex colour like #6366f1, or empty for the app colour`);
     }
   }
-  const current = await getQrAndAppSettings();
-  const next = mergeQrApp({
-    fleetQr: { ...current.fleetQr, ...(b.fleetQr || {}) },
-    appQr: { ...current.appQr, ...(b.appQr || {}) },
-    appDownload: { ...current.appDownload, ...(b.appDownload || {}) },
+  // Lock the setting row across read-merge-write so two admins saving
+  // different parts at once don't overwrite each other's part. The row is
+  // created first if missing (there is nothing to lock otherwise).
+  await prisma.setting.upsert({ where: { key: QR_APP_KEY }, update: {}, create: { key: QR_APP_KEY, value: '' } });
+  const next = await prisma.$transaction(async (tx) => {
+    await tx.$executeRaw`SELECT key FROM "Setting" WHERE key = ${QR_APP_KEY} FOR UPDATE`;
+    const raw = (await tx.setting.findUnique({ where: { key: QR_APP_KEY } }))?.value;
+    let current;
+    try { current = mergeQrApp(raw ? JSON.parse(raw) : null); } catch { current = mergeQrApp(null); }
+    const merged = mergeQrApp({
+      fleetQr: { ...current.fleetQr, ...(b.fleetQr || {}) },
+      appQr: { ...current.appQr, ...(b.appQr || {}) },
+      appDownload: { ...current.appDownload, ...(b.appDownload || {}) },
+    });
+    await tx.setting.update({ where: { key: QR_APP_KEY }, data: { value: JSON.stringify(merged) } });
+    return merged;
   });
-  await prisma.setting.upsert({ where: { key: QR_APP_KEY }, update: { value: JSON.stringify(next) }, create: { key: QR_APP_KEY, value: JSON.stringify(next) } });
   await logActivity({ userId: req.user.id, action: 'UPDATE', entity: 'Setting', entityId: QR_APP_KEY, metadata: next });
   res.json({ success: true, data: next });
 });

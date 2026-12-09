@@ -50,10 +50,18 @@ Future<dynamic> loadResource(Ref ref, Resource r) async {
   ref.watch(actingCompanyProvider);
   final api = ref.watch(apiProvider);
   final status = resourceStatus(r);
+  // A change refused with 409 means someone else changed the data: reload.
+  void onConflict() {
+    if (ref.mounted) ref.invalidateSelf();
+  }
+  api.conflicts.addListener(onConflict);
+  ref.onDispose(() => api.conflicts.removeListener(onConflict));
   final saved = await api.peek(r.path, query: r.query);
   if (saved != null) {
     status._set(updatedAt: saved.savedAt);
-    if (DateTime.now().difference(saved.savedAt) > _freshWindow && !status.refreshing) {
+    final lastConflict = api.conflicts.value;
+    final outdated = DateTime.now().difference(saved.savedAt) > _freshWindow || (lastConflict != null && saved.savedAt.isBefore(lastConflict));
+    if (outdated && !status.refreshing) {
       unawaited(_fetch(api, r, fresh: false).then((ok) {
         if (ok && ref.mounted) ref.invalidateSelf();
       }));

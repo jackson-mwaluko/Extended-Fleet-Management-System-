@@ -93,16 +93,32 @@ export const createDocumentRevision = asyncHandler(async (req, res) => {
   await guard(req, document.companyId);
   if (document.status === 'UNDER_REVIEW') throw ApiError.conflict('A revision is already waiting for approval');
   if (!req.body.fileKey) throw ApiError.badRequest('Upload the revised document before submitting it');
-  const latest = await prisma.controlledDocumentRevision.findFirst({ where: { documentId: document.id }, orderBy: { version: 'desc' }, select: { version: true } });
-  const version = Math.max(document.version, latest?.version || 0) + 1;
+  // Lock the document, then re-check and number the revision under the lock:
+  // two simultaneous submissions can't both open a review or share a version.
   const revision = await prisma.$transaction(async (tx) => {
+    await tx.$executeRaw`SELECT id FROM "ControlledDocument" WHERE id = ${document.id} FOR UPDATE`;
+    const current = await tx.controlledDocument.findUnique({ where: { id: document.id } });
+    if (current.status === 'UNDER_REVIEW') throw ApiError.conflict('A revision is already waiting for approval');
+    const latest = await tx.controlledDocumentRevision.findFirst({ where: { documentId: document.id }, orderBy: { version: 'desc' }, select: { version: true } });
+    const version = Math.max(current.version, latest?.version || 0) + 1;
     const created = await tx.controlledDocumentRevision.create({ data: { documentId: document.id, version, fileKey: req.body.fileKey, changeSummary: req.body.changeSummary || null, status: 'UNDER_REVIEW', submittedById: req.user.id } });
     await tx.controlledDocument.update({ where: { id: document.id }, data: { status: 'UNDER_REVIEW' } });
     return created;
   });
-  await logActivity({ userId: req.user.id, action: 'SHEQ_DOCUMENT_REVISION_SUBMIT', entity: 'ControlledDocument', entityId: document.id, metadata: { version }, ipAddress: req.ip });
+  await logActivity({ userId: req.user.id, action: 'SHEQ_DOCUMENT_REVISION_SUBMIT', entity: 'ControlledDocument', entityId: document.id, metadata: { version: revision.version }, ipAddress: req.ip });
   res.status(201).json({ success: true, data: revision });
 });
+
+// Lock the document and confirm the revision is still the one under review.
+// Approve and reject both go through this, so they can't both decide the
+// same revision. Returns the document as it is now, with its revisions.
+async function lockDocumentRevisionUnderReview(tx, documentId, revisionId) {
+  await tx.$executeRaw`SELECT id FROM "ControlledDocument" WHERE id = ${documentId} FOR UPDATE`;
+  const fresh = await tx.controlledDocument.findUnique({ where: { id: documentId }, include: { revisions: true } });
+  const current = fresh?.revisions.find((item) => item.id === revisionId);
+  if (!current || current.status !== 'UNDER_REVIEW') throw ApiError.conflict('This revision was just approved or rejected by someone else. Refresh to see the result.');
+  return fresh;
+}
 
 export const approveDocumentRevision = asyncHandler(async (req, res) => {
   const document = await prisma.controlledDocument.findUnique({ where: { id: req.params.id }, include: { revisions: true } });
@@ -115,6 +131,7 @@ export const approveDocumentRevision = asyncHandler(async (req, res) => {
   if (document.approverId && document.approverId !== req.user.id) throw ApiError.forbidden('Only the assigned approver may approve this revision');
   if (revision.submittedById === req.user.id) throw ApiError.forbidden('The person who submitted a revision cannot approve it');
   await prisma.$transaction(async (tx) => {
+    await lockDocumentRevisionUnderReview(tx, document.id, revision.id);
     await tx.controlledDocumentRevision.updateMany({ where: { documentId: document.id, status: 'ACTIVE' }, data: { status: 'SUPERSEDED' } });
     await tx.controlledDocumentRevision.update({ where: { id: revision.id }, data: { status: 'ACTIVE', approvedById: req.user.id, approvedAt: new Date() } });
     await tx.controlledDocument.update({ where: { id: document.id }, data: { status: 'ACTIVE', version: revision.version, fileKey: revision.fileKey, effectiveDate: date(req.body.effectiveDate) || document.effectiveDate } });
@@ -133,10 +150,12 @@ export const rejectDocumentRevision = asyncHandler(async (req, res) => {
   if (!String(req.body.reason || '').trim()) throw ApiError.badRequest('A rejection reason is required');
   if (document.approverId && document.approverId !== req.user.id) throw ApiError.forbidden('Only the assigned approver may reject this revision');
   if (revision.submittedById === req.user.id) throw ApiError.forbidden('The person who submitted a revision cannot reject it');
-  const active = document.revisions.filter((item) => item.status === 'ACTIVE').sort((a, b) => b.version - a.version)[0];
-  await prisma.$transaction(async (tx) => {
+  const active = await prisma.$transaction(async (tx) => {
+    const fresh = await lockDocumentRevisionUnderReview(tx, document.id, revision.id);
+    const active = fresh.revisions.filter((item) => item.status === 'ACTIVE').sort((a, b) => b.version - a.version)[0];
     await tx.controlledDocumentRevision.update({ where: { id: revision.id }, data: { status: 'REJECTED', changeSummary: `${revision.changeSummary || ''}${revision.changeSummary ? '\n' : ''}Rejected: ${String(req.body.reason).trim()}` } });
-    await tx.controlledDocument.update({ where: { id: document.id }, data: { status: active ? 'ACTIVE' : 'DRAFT', version: active?.version || document.version, fileKey: active?.fileKey || null } });
+    await tx.controlledDocument.update({ where: { id: document.id }, data: { status: active ? 'ACTIVE' : 'DRAFT', version: active?.version || fresh.version, fileKey: active?.fileKey || null } });
+    return active;
   });
   await logActivity({ userId: req.user.id, action: 'SHEQ_DOCUMENT_REJECT', entity: 'ControlledDocument', entityId: document.id, metadata: { version: revision.version }, ipAddress: req.ip });
   res.json({ success: true, data: { id: document.id, status: active ? 'ACTIVE' : 'DRAFT', rejectedVersion: revision.version } });

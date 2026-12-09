@@ -53,8 +53,13 @@ export const convertIssue = asyncHandler(async (req, res) => {
   if (!issue) throw ApiError.notFound('Issue not found');
   await guard(req, issue.companyId);
   const jobNumber = await nextJobNumber();
-  const job = await prisma.workshopJob.create({ data: { companyId: issue.companyId, vehicleId: issue.vehicleId, issueId: issue.id, jobNumber, description: issue.title, status: 'REVIEWED', createdById: req.user.id } });
-  await prisma.vehicleIssue.update({ where: { id: issue.id }, data: { status: 'CONVERTED_TO_JOB' } });
+  // Claim the issue first: only one request can move it to CONVERTED_TO_JOB,
+  // so a double click cannot open two job cards for the same defect.
+  const job = await prisma.$transaction(async (tx) => {
+    const claimed = await tx.vehicleIssue.updateMany({ where: { id: issue.id, status: { in: ['REPORTED', 'REVIEWED'] } }, data: { status: 'CONVERTED_TO_JOB' } });
+    if (claimed.count !== 1) throw ApiError.conflict('This issue has already been converted or closed');
+    return tx.workshopJob.create({ data: { companyId: issue.companyId, vehicleId: issue.vehicleId, issueId: issue.id, jobNumber, description: issue.title, status: 'REVIEWED', createdById: req.user.id } });
+  });
   await prisma.vehicle.update({ where: { id: issue.vehicleId }, data: { status: 'UNDER_MAINTENANCE' } }).catch(() => {});
   res.status(201).json({ success: true, data: job });
 });
@@ -99,13 +104,29 @@ export const updateJob = asyncHandler(async (req, res) => {
   // Testing is SHEQ's decision, not Workshop's.
   delete data.testPassed;
   if (b.approvalStatus) data.approvalStatus = b.approvalStatus;
-  const updated = await prisma.workshopJob.update({ where: { id: job.id }, data });
-  if (data.status === 'COMPLETED' && job.status !== 'COMPLETED') await sendJobToSheq(updated, req.user);
+  // Lock the job and read its status inside the transaction so two saves that
+  // both mark it COMPLETED send it to SHEQ only once.
+  const { updated, previousStatus } = await prisma.$transaction(async (tx) => {
+    await tx.$executeRaw`SELECT id FROM "WorkshopJob" WHERE id = ${job.id} FOR UPDATE`;
+    const current = await tx.workshopJob.findUnique({ where: { id: job.id }, select: { status: true } });
+    if (!current) throw ApiError.notFound('Job not found');
+    const row = await tx.workshopJob.update({ where: { id: job.id }, data });
+    return { updated: row, previousStatus: current.status };
+  });
+  if (data.status === 'COMPLETED' && previousStatus !== 'COMPLETED') await sendJobToSheq(updated, req.user);
   const impact = String(updated.operationalImpact || 'MONITOR').toUpperCase();
-  const mustHold = ['TRIP_BLOCKER', 'GROUNDED'].includes(impact) || (updated.safetyCritical && !updated.testPassed);
-  const existingHold = await prisma.operationalHold.findFirst({ where: { sourceModule: 'WORKSHOP', sourceId: updated.id, status: 'ACTIVE' } }).catch(() => null);
-  if (mustHold && !existingHold) await prisma.operationalHold.create({ data: { companyId: updated.companyId, vehicleId: updated.vehicleId, sourceModule: 'WORKSHOP', sourceId: updated.id, holdType: 'WORKSHOP_HOLD', severity: updated.safetyCritical || impact === 'GROUNDED' ? 'CRITICAL' : 'WARNING', reason: `Workshop ${updated.jobNumber}: ${updated.diagnosis || updated.description || impact}`, blocksTrip: true, openedById: req.user.id } }).catch(() => {});
-  if (!mustHold && existingHold) await prisma.operationalHold.update({ where: { id: existingHold.id }, data: { status: 'RELEASED', closedById: req.user.id, closedAt: new Date(), closureNote: 'Workshop impact reduced below trip-blocking level' } }).catch(() => {});
+  // Hold upkeep stays best-effort, but runs under the job lock against the
+  // latest job row so two saves cannot each open a hold.
+  await prisma.$transaction(async (tx) => {
+    await tx.$executeRaw`SELECT id FROM "WorkshopJob" WHERE id = ${updated.id} FOR UPDATE`;
+    const latest = await tx.workshopJob.findUnique({ where: { id: updated.id } });
+    if (!latest) return;
+    const latestImpact = String(latest.operationalImpact || 'MONITOR').toUpperCase();
+    const mustHold = ['TRIP_BLOCKER', 'GROUNDED'].includes(latestImpact) || (latest.safetyCritical && !latest.testPassed);
+    const existingHold = await tx.operationalHold.findFirst({ where: { sourceModule: 'WORKSHOP', sourceId: latest.id, status: 'ACTIVE' } });
+    if (mustHold && !existingHold) await tx.operationalHold.create({ data: { companyId: latest.companyId, vehicleId: latest.vehicleId, sourceModule: 'WORKSHOP', sourceId: latest.id, holdType: 'WORKSHOP_HOLD', severity: latest.safetyCritical || latestImpact === 'GROUNDED' ? 'CRITICAL' : 'WARNING', reason: `Workshop ${latest.jobNumber}: ${latest.diagnosis || latest.description || latestImpact}`, blocksTrip: true, openedById: req.user.id } });
+    if (!mustHold && existingHold) await tx.operationalHold.update({ where: { id: existingHold.id }, data: { status: 'RELEASED', closedById: req.user.id, closedAt: new Date(), closureNote: 'Workshop impact reduced below trip-blocking level' } });
+  }).catch(() => {});
   if (updated.safetyCritical && ['TRIP_BLOCKER', 'GROUNDED'].includes(impact) && !updated.sheqReleaseRequired) await prisma.workshopJob.update({ where: { id: updated.id }, data: { sheqReleaseRequired: true } }).catch(() => {});
   res.json({ success: true, data: { ...updated, sheqReleaseRequired: updated.sheqReleaseRequired || (updated.safetyCritical && ['TRIP_BLOCKER', 'GROUNDED'].includes(impact)) } });
 });
@@ -198,8 +219,13 @@ export const adjustWorkshopCatalogItem = asyncHandler(async (req, res) => {
   await guard(req, item.companyId);
   const quantity = Number(req.body.quantity);
   if (!Number.isInteger(quantity) || quantity < 0) throw ApiError.badRequest('quantity must be a non-negative whole number');
-  const difference = quantity - item.quantity;
   const updated = await prisma.$transaction(async (tx) => {
+    // Lock the item and measure the adjustment against the quantity on hand
+    // now, not the one read before an issue or another adjustment landed.
+    await tx.$executeRaw`SELECT id FROM "InventoryItem" WHERE id = ${item.id} FOR UPDATE`;
+    const current = await tx.inventoryItem.findUnique({ where: { id: item.id }, select: { quantity: true } });
+    if (!current) throw ApiError.notFound('Workshop stock item not found');
+    const difference = quantity - current.quantity;
     const row = await tx.inventoryItem.update({ where: { id: item.id }, data: {
       quantity,
       ...(req.body.name ? { name: String(req.body.name).trim() } : {}),
@@ -265,39 +291,48 @@ export const decideWorkshopStockRequest = asyncHandler(async (req, res) => {
   await guard(req, existing.companyId);
   const action = String(req.body.action || '').toUpperCase();
   if (!['APPROVE', 'REJECT', 'FULFIL', 'RETURN'].includes(action)) throw ApiError.badRequest('action must be APPROVE, REJECT, FULFIL or RETURN');
-  let row;
-  if (action === 'REJECT') {
-    if (!req.body.note) throw ApiError.badRequest('A rejection reason is required');
-    row = await prisma.workshopStockRequest.update({ where: { id: existing.id }, data: { status: 'REJECTED', workshopNote: req.body.note, reviewedById: req.user.id, reviewedAt: new Date() }, include: { item: true } });
-  } else if (action === 'APPROVE') {
-    const quantityApproved = Math.min(existing.quantityRequested, Math.max(1, Number(req.body.quantityApproved || existing.quantityRequested)));
-    row = await prisma.workshopStockRequest.update({ where: { id: existing.id }, data: { status: 'APPROVED', quantityApproved, workshopNote: req.body.note || null, reviewedById: req.user.id, reviewedAt: new Date() }, include: { item: true } });
-  } else if (action === 'RETURN') {
-    if (!existing.returnRequired || !['FULFILLED', 'PARTIALLY_FULFILLED'].includes(existing.status)) throw ApiError.badRequest('This issued item is not awaiting return');
-    row = await prisma.$transaction(async (tx) => {
-      await tx.inventoryItem.update({ where: { id: existing.itemId }, data: { quantity: { increment: existing.quantityIssued } } });
-      await tx.stockMovement.create({ data: { itemId: existing.itemId, type: 'IN', quantity: existing.quantityIssued, reason: 'Workshop asset returned by driver', reference: existing.id, performedBy: req.user.id } });
-      return tx.workshopStockRequest.update({ where: { id: existing.id }, data: { status: 'RETURNED', returnedAt: new Date(), workshopNote: req.body.note || existing.workshopNote }, include: { item: true } });
-    });
-  } else {
-    if (!['PENDING', 'APPROVED', 'PARTIALLY_FULFILLED'].includes(existing.status)) throw ApiError.badRequest('This request cannot be fulfilled in its current status');
-    const remainingApproved = Number(existing.quantityApproved || existing.quantityRequested) - existing.quantityIssued;
+  if (action === 'REJECT' && !req.body.note) throw ApiError.badRequest('A rejection reason is required');
+  // Lock the request row and re-read it so two managers acting at once cannot
+  // both decide, issue past the approved quantity or credit a return twice.
+  const row = await prisma.$transaction(async (tx) => {
+    await tx.$executeRaw`SELECT id FROM "WorkshopStockRequest" WHERE id = ${existing.id} FOR UPDATE`;
+    const current = await tx.workshopStockRequest.findUnique({ where: { id: existing.id }, include: { item: true } });
+    if (!current) throw ApiError.notFound('Workshop request not found');
+    if (action === 'REJECT') {
+      if (current.status !== 'PENDING') throw ApiError.conflict('This request has already been decided');
+      return tx.workshopStockRequest.update({ where: { id: current.id }, data: { status: 'REJECTED', workshopNote: req.body.note, reviewedById: req.user.id, reviewedAt: new Date() }, include: { item: true } });
+    }
+    if (action === 'APPROVE') {
+      if (current.status !== 'PENDING') throw ApiError.conflict('This request has already been decided');
+      const quantityApproved = Math.min(current.quantityRequested, Math.max(1, Number(req.body.quantityApproved || current.quantityRequested)));
+      return tx.workshopStockRequest.update({ where: { id: current.id }, data: { status: 'APPROVED', quantityApproved, workshopNote: req.body.note || null, reviewedById: req.user.id, reviewedAt: new Date() }, include: { item: true } });
+    }
+    if (action === 'RETURN') {
+      if (!current.returnRequired || !['FULFILLED', 'PARTIALLY_FULFILLED'].includes(current.status)) throw ApiError.badRequest('This issued item is not awaiting return');
+      await tx.inventoryItem.update({ where: { id: current.itemId }, data: { quantity: { increment: current.quantityIssued } } });
+      await tx.stockMovement.create({ data: { itemId: current.itemId, type: 'IN', quantity: current.quantityIssued, reason: 'Workshop asset returned by driver', reference: current.id, performedBy: req.user.id } });
+      return tx.workshopStockRequest.update({ where: { id: current.id }, data: { status: 'RETURNED', returnedAt: new Date(), workshopNote: req.body.note || current.workshopNote }, include: { item: true } });
+    }
+    if (!['PENDING', 'APPROVED', 'PARTIALLY_FULFILLED'].includes(current.status)) throw ApiError.badRequest('This request cannot be fulfilled in its current status');
+    const remainingApproved = Number(current.quantityApproved || current.quantityRequested) - current.quantityIssued;
     const issueQty = Math.min(remainingApproved, Math.max(1, Number(req.body.quantityIssued || remainingApproved)));
     if (issueQty < 1) throw ApiError.badRequest('No quantity remains to be issued');
-    if (existing.item.quantity < issueQty) throw ApiError.conflict(`Insufficient stock. ${existing.item.quantity} ${existing.item.unit} available.`);
-    row = await prisma.$transaction(async (tx) => {
-      await tx.inventoryItem.update({ where: { id: existing.itemId }, data: { quantity: { decrement: issueQty } } });
-      await tx.stockMovement.create({ data: { itemId: existing.itemId, type: 'OUT', quantity: issueQty, reason: `Issued to driver: ${existing.reason}`, reference: existing.id, performedBy: req.user.id } });
-      const totalIssued = existing.quantityIssued + issueQty;
-      const approved = Number(existing.quantityApproved || existing.quantityRequested);
-      return tx.workshopStockRequest.update({ where: { id: existing.id }, data: {
-        quantityApproved: approved, quantityIssued: totalIssued,
-        status: totalIssued >= approved ? 'FULFILLED' : 'PARTIALLY_FULFILLED',
-        workshopNote: req.body.note || existing.workshopNote, reviewedById: existing.reviewedById || req.user.id,
-        reviewedAt: existing.reviewedAt || new Date(), fulfilledById: req.user.id, fulfilledAt: new Date(),
-      }, include: { item: true } });
-    });
-  }
+    // Conditional decrement: only succeeds while enough stock is on hand.
+    const taken = await tx.inventoryItem.updateMany({ where: { id: current.itemId, quantity: { gte: issueQty } }, data: { quantity: { decrement: issueQty } } });
+    if (taken.count !== 1) {
+      const item = await tx.inventoryItem.findUnique({ where: { id: current.itemId }, select: { quantity: true, unit: true } });
+      throw ApiError.conflict(`Insufficient stock. ${item?.quantity ?? 0} ${item?.unit ?? current.item.unit} available.`);
+    }
+    await tx.stockMovement.create({ data: { itemId: current.itemId, type: 'OUT', quantity: issueQty, reason: `Issued to driver: ${current.reason}`, reference: current.id, performedBy: req.user.id } });
+    const totalIssued = current.quantityIssued + issueQty;
+    const approved = Number(current.quantityApproved || current.quantityRequested);
+    return tx.workshopStockRequest.update({ where: { id: current.id }, data: {
+      quantityApproved: approved, quantityIssued: totalIssued,
+      status: totalIssued >= approved ? 'FULFILLED' : 'PARTIALLY_FULFILLED',
+      workshopNote: req.body.note || current.workshopNote, reviewedById: current.reviewedById || req.user.id,
+      reviewedAt: current.reviewedAt || new Date(), fulfilledById: req.user.id, fulfilledAt: new Date(),
+    }, include: { item: true } });
+  });
   const driver = await prisma.driverProfile.findUnique({ where: { id: existing.driverId }, select: { employeeId: true } });
   const employee = driver?.employeeId ? await prisma.employee.findUnique({ where: { id: driver.employeeId }, select: { userId: true } }) : null;
   if (employee?.userId) {

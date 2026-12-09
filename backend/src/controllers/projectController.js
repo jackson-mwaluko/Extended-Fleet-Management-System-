@@ -6,7 +6,10 @@ import { logActivity } from '../utils/activity.js';
 import { notify } from '../services/notification.service.js';
 
 // Recomputes project progress from task completion (% of tasks done).
+// Locks the project first: two task changes recomputing at once could
+// otherwise each read the other's task stale and the last write would win.
 async function recomputeProgress(tx, projectId) {
+  await tx.$executeRaw`SELECT id FROM "Project" WHERE id = ${projectId} FOR UPDATE`;
   const tasks = await tx.projectTask.findMany({ where: { projectId } });
   const done = tasks.filter((t) => t.status === 'DONE').length;
   const progress = tasks.length ? Math.round((done / tasks.length) * 100) : 0;

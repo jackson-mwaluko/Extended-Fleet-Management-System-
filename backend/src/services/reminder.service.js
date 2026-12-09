@@ -2,6 +2,7 @@ import prisma from '../config/prisma.js';
 import { mergeTargets, tripTargetsByTrip } from './fleet/tripPlan.service.js';
 import { notify } from './notification.service.js';
 import { dueStatus, isDue } from './workshop/maintenance.service.js';
+import { raisePlanJobOnce } from './workshop/intake.service.js';
 import { tyreNeedsReplacement } from './workshop/registers.service.js';
 import { buildComplianceAssetRows, buildComplianceDriverRows, ensureDefaultRequirements, parseAlertDays } from './fleet/compliance.service.js';
 import { runOperationalExceptionSweep } from './operationalFlow.service.js';
@@ -20,13 +21,10 @@ async function ictRecipients() {
 }
 
 // Avoid spamming: only notify once per (user, type, link) per day.
+// The check and the insert run under one lock inside notify(), so the
+// overlapping 07:00 scheduler runs can't both send.
 async function notifyOnce({ userId, type, title, message, link, email, severity = 'INFO', requiresAcknowledgement = false }) {
-  const since = new Date(Date.now() - DAY);
-  const existing = await prisma.notification.findFirst({
-    where: { userId, type, link, createdAt: { gte: since } },
-  });
-  if (existing) return null;
-  return notify({ userId, type, title, message, link, email, severity, requiresAcknowledgement });
+  return notify({ userId, type, title, message, link, email, severity, requiresAcknowledgement, onceSince: new Date(Date.now() - DAY) });
 }
 
 // ── Toner: recompute remaining %, depletion date, and raise low-toner alerts ──
@@ -104,7 +102,9 @@ export async function runSubscriptionCheck() {
     else if (daysLeft <= s.reminderDaysBefore) status = 'EXPIRING_SOON';
 
     if (status !== s.status) {
-      await prisma.subscription.update({ where: { id: s.id }, data: { status } });
+      // Only from the status read: don't overwrite one cancelled meanwhile.
+      const moved = await prisma.subscription.updateMany({ where: { id: s.id, status: s.status }, data: { status } });
+      if (moved.count !== 1) continue;
     }
 
     if (status === 'EXPIRING_SOON' || status === 'EXPIRED') {
@@ -132,7 +132,9 @@ export async function runMaintenanceCheck() {
     include: { assignee: true },
   });
   for (const m of overdue) {
-    await prisma.maintenance.update({ where: { id: m.id }, data: { status: 'OVERDUE' } });
+    // Conditional: a task completed since the list was read stays completed.
+    const flagged = await prisma.maintenance.updateMany({ where: { id: m.id, status: { in: ['SCHEDULED', 'IN_PROGRESS'] } }, data: { status: 'OVERDUE' } });
+    if (flagged.count !== 1) continue;
     const targets = m.assigneeId ? [{ id: m.assigneeId }] : recipients;
     for (const r of targets) {
       await notifyOnce({
@@ -219,16 +221,26 @@ export async function runNoteReminders() {
     where: { reminderAt: { lte: now }, reminderSent: false, isDone: false },
   });
 
+  let reminded = 0;
   for (const n of due) {
-    await notify({
-      userId: n.userId, type: 'REMINDER',
-      title: n.type === 'TODO' ? `To-do reminder: ${n.title}` : `Note reminder: ${n.title}`,
-      message: n.body ? n.body.slice(0, 140) : 'You set a reminder for this.',
-      link: '/notes', email: true,
-    });
-    await prisma.note.update({ where: { id: n.id }, data: { reminderSent: true } });
+    // Claim the reminder before sending, so two runs can't both email it.
+    const claimed = await prisma.note.updateMany({ where: { id: n.id, reminderSent: false }, data: { reminderSent: true } });
+    if (claimed.count !== 1) continue;
+    try {
+      await notify({
+        userId: n.userId, type: 'REMINDER',
+        title: n.type === 'TODO' ? `To-do reminder: ${n.title}` : `Note reminder: ${n.title}`,
+        message: n.body ? n.body.slice(0, 140) : 'You set a reminder for this.',
+        link: '/notes', email: true,
+      });
+      reminded += 1;
+    } catch (err) {
+      // Give it back so the next run retries.
+      await prisma.note.updateMany({ where: { id: n.id }, data: { reminderSent: false } }).catch(() => {});
+      throw err;
+    }
   }
-  return { reminded: due.length };
+  return { reminded };
 }
 
 // ── ICT issues: detect SLA breaches, flag, escalate priority, and notify ──
@@ -249,10 +261,12 @@ export async function runSlaCheck() {
 
   for (const t of breached) {
     const escalated = ESCALATE[t.priority] || t.priority;
-    await prisma.ticket.update({
-      where: { id: t.id },
+    // Claim the breach once; an overlapping run skips it.
+    const flagged = await prisma.ticket.updateMany({
+      where: { id: t.id, slaBreached: false },
       data: { slaBreached: true, priority: escalated },
     });
+    if (flagged.count !== 1) continue;
 
     const targets = t.assigneeId ? [{ id: t.assigneeId }, ...recipients] : recipients;
     const seen = new Set();
@@ -493,13 +507,8 @@ export async function runMaintenanceDueScan() {
   const due = plans.filter((p) => isDue(dueStatus(p, { odometer: odo[p.vehicleId] ?? null }).status));
   let raised = 0;
   for (const p of due) {
-    const open = await prisma.workshopJob.findFirst({ where: { maintenancePlanId: p.id, status: { not: 'RELEASED' } } });
-    if (open) continue;
-    const year = new Date().getFullYear();
-    const last = await prisma.workshopJob.findFirst({ where: { jobNumber: { startsWith: `WJ-${year}-` } }, orderBy: { jobNumber: 'desc' }, select: { jobNumber: true } });
-    const n = last?.jobNumber ? (parseInt(last.jobNumber.split('-').pop(), 10) || 0) + 1 : 1;
-    await prisma.workshopJob.create({ data: { companyId: p.companyId, vehicleId: p.vehicleId, jobNumber: `WJ-${year}-${String(n).padStart(6, '0')}`, maintenancePlanId: p.id, description: `Scheduled maintenance: ${p.taskName}`, status: 'REPORTED' } }).catch(() => {});
-    raised++;
+    const job = await raisePlanJobOnce(p, `Scheduled maintenance: ${p.taskName}`).catch(() => null);
+    if (job) raised++;
   }
   if (due.length) {
     const recipients = await fleetComplianceRecipients();
@@ -567,6 +576,9 @@ export async function runCriticalNotificationEscalation() {
       : null;
     const minutes = Math.max(5, Number(setting?.criticalNotificationAckMinutes || 15));
     if (now - new Date(n.createdAt).getTime() < minutes * 60 * 1000) continue;
+    // Claim the escalation before alerting managers: two runs can't both escalate.
+    const claimed = await prisma.notification.updateMany({ where: { id: n.id, escalatedAt: null, acknowledgedAt: null }, data: { escalatedAt: new Date() } }).catch(() => ({ count: 0 }));
+    if (claimed.count !== 1) continue;
 
     const managers = await prisma.user.findMany({
       where: {
@@ -592,7 +604,6 @@ export async function runCriticalNotificationEscalation() {
       if (created) sent += 1;
     }
 
-    await prisma.notification.update({ where: { id: n.id }, data: { escalatedAt: new Date() } }).catch(() => {});
     escalated += 1;
   }
   return { checked: candidates.length, escalated, sent };

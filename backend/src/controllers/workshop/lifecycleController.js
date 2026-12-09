@@ -48,9 +48,19 @@ async function notifyWorkshopOperationalChange(job, { title, message, critical =
   }
 }
 
-async function recompute(job) {
+// Lock the job card row for the rest of the transaction. Everything that
+// changes a job's parts, totals, status or hold goes through this lock, so
+// concurrent edits queue instead of overwriting each other's totals.
+async function lockJob(tx, jobId) {
+  await tx.$executeRaw`SELECT id FROM "WorkshopJob" WHERE id = ${jobId} FOR UPDATE`;
+}
+
+// Re-total the job from its parts as they are now. Call inside a transaction
+// that holds the job lock (lockJob), so the parts read can't be stale.
+async function recompute(tx, jobId) {
+  const job = await tx.workshopJob.findUnique({ where: { id: jobId }, include: { parts: true } });
   const totals = computeTotals(job.labourCost, job.parts || []);
-  return prisma.workshopJob.update({ where: { id: job.id }, data: totals });
+  return tx.workshopJob.update({ where: { id: jobId }, data: totals });
 }
 
 // GET /workshop/jobs/:id — job card with parts + governance flags + the
@@ -139,33 +149,51 @@ export const advanceJob = asyncHandler(async (req, res) => {
     data.status = b.toStatus;
   }
 
-  await prisma.workshopJob.update({ where: { id: job.id }, data });
-  if (b.toStatus) {
-    await prisma.workshopJobStatusHistory.create({ data: {
-      jobId: job.id, fromStatus: job.status, toStatus: b.toStatus, byUserId: req.user.id,
-      reason: b.reason || b.diagnosis || null,
-    } }).catch(() => {});
-  }
+  // Lock the job card, confirm nobody moved it since we validated the
+  // transition, then write the change and its history together.
+  await prisma.$transaction(async (tx) => {
+    await lockJob(tx, job.id);
+    const current = await tx.workshopJob.findUnique({ where: { id: job.id }, select: { status: true } });
+    if (!current) throw ApiError.notFound('Job card not found');
+    if (b.toStatus && current.status !== job.status) throw ApiError.conflict(`This job card was just moved to ${current.status} by someone else. Refresh and try again.`);
+    await tx.workshopJob.update({ where: { id: job.id }, data });
+    if (b.toStatus) {
+      await tx.workshopJobStatusHistory.create({ data: {
+        jobId: job.id, fromStatus: job.status, toStatus: b.toStatus, byUserId: req.user.id,
+        reason: b.reason || b.diagnosis || null,
+      } });
+    }
+  });
   if (b.toStatus === 'COMPLETED') await sendJobToSheq(job, req.user);
-  const refreshed = await recompute(await prisma.workshopJob.findUnique({ where: { id: job.id }, include: { parts: true } }));
-  const impact = String(refreshed.operationalImpact || 'MONITOR').toUpperCase();
-  const mustHold = ['TRIP_BLOCKER', 'GROUNDED'].includes(impact) || (refreshed.safetyCritical && !refreshed.testPassed);
-  const existingHold = await prisma.operationalHold.findFirst({ where: { sourceModule: 'WORKSHOP', sourceId: refreshed.id, status: 'ACTIVE' } }).catch(() => null);
-  if (mustHold && !existingHold) {
-    await prisma.operationalHold.create({ data: {
-      companyId: refreshed.companyId, vehicleId: refreshed.vehicleId, sourceModule: 'WORKSHOP', sourceId: refreshed.id,
-      holdType: 'WORKSHOP_HOLD', severity: refreshed.safetyCritical || impact === 'GROUNDED' ? 'CRITICAL' : 'WARNING',
-      reason: `Workshop ${refreshed.jobNumber}: ${refreshed.diagnosis || refreshed.description || impact}`,
-      blocksTrip: true, openedById: req.user.id,
-      metadata: { jobNumber: refreshed.jobNumber, operationalImpact: impact, safetyCritical: refreshed.safetyCritical },
-    } }).catch(() => {});
+  // Re-total and settle the dispatch hold under the job lock, so two
+  // simultaneous saves can't both open a hold.
+  const { refreshed, impact, holdOpened } = await prisma.$transaction(async (tx) => {
+    await lockJob(tx, job.id);
+    const refreshed = await recompute(tx, job.id);
+    const impact = String(refreshed.operationalImpact || 'MONITOR').toUpperCase();
+    const mustHold = ['TRIP_BLOCKER', 'GROUNDED'].includes(impact) || (refreshed.safetyCritical && !refreshed.testPassed);
+    const existingHold = await tx.operationalHold.findFirst({ where: { sourceModule: 'WORKSHOP', sourceId: refreshed.id, status: 'ACTIVE' } });
+    let holdOpened = false;
+    if (mustHold && !existingHold) {
+      await tx.operationalHold.create({ data: {
+        companyId: refreshed.companyId, vehicleId: refreshed.vehicleId, sourceModule: 'WORKSHOP', sourceId: refreshed.id,
+        holdType: 'WORKSHOP_HOLD', severity: refreshed.safetyCritical || impact === 'GROUNDED' ? 'CRITICAL' : 'WARNING',
+        reason: `Workshop ${refreshed.jobNumber}: ${refreshed.diagnosis || refreshed.description || impact}`,
+        blocksTrip: true, openedById: req.user.id,
+        metadata: { jobNumber: refreshed.jobNumber, operationalImpact: impact, safetyCritical: refreshed.safetyCritical },
+      } });
+      holdOpened = true;
+    } else if (!mustHold && existingHold) {
+      await tx.operationalHold.update({ where: { id: existingHold.id }, data: { status: 'RELEASED', closedById: req.user.id, closedAt: new Date(), closureNote: 'Workshop impact reduced below trip-blocking level' } });
+    }
+    return { refreshed, impact, holdOpened };
+  });
+  if (holdOpened) {
     await notifyWorkshopOperationalChange(refreshed, {
       critical: refreshed.safetyCritical || impact === 'GROUNDED', includeSheq: refreshed.safetyCritical,
       title: `${impact === 'GROUNDED' ? 'Vehicle grounded' : 'Workshop dispatch hold'} · ${refreshed.jobNumber}`,
       message: `${refreshed.jobNumber} placed the truck on ${impact}. ${refreshed.diagnosis || refreshed.description || 'Open Truck 360 for details.'}`,
     });
-  } else if (!mustHold && existingHold) {
-    await prisma.operationalHold.update({ where: { id: existingHold.id }, data: { status: 'RELEASED', closedById: req.user.id, closedAt: new Date(), closureNote: 'Workshop impact reduced below trip-blocking level' } }).catch(() => {});
   }
   if (refreshed.safetyCritical && ['TRIP_BLOCKER', 'GROUNDED'].includes(impact) && !refreshed.sheqReleaseRequired) {
     await prisma.workshopJob.update({ where: { id: refreshed.id }, data: { sheqReleaseRequired: true } }).catch(() => {});
@@ -226,11 +254,22 @@ export const addPart = asyncHandler(async (req, res) => {
   unitCost = unitCost || 0;
 
   const issuedFromStock = !!req.body.issuedFromStock && !!inventoryItem;
+  const outOfStock = (have) => `Only ${have} ${inventoryItem.unit || 'unit(s)'} of ${inventoryItem.name} in stock`;
   if (issuedFromStock && inventoryItem.quantity < quantity) {
-    throw ApiError.badRequest(`Only ${inventoryItem.quantity} ${inventoryItem.unit || 'unit(s)'} of ${inventoryItem.name} in stock`);
+    throw ApiError.badRequest(outOfStock(inventoryItem.quantity));
   }
 
-  const part = await prisma.$transaction(async (tx) => {
+  const { part, refreshed } = await prisma.$transaction(async (tx) => {
+    await lockJob(tx, job.id);
+    if (issuedFromStock) {
+      // Take the stock only if it is still there: two issues racing for the
+      // last units can't both succeed and push the shelf below zero.
+      const taken = await tx.inventoryItem.updateMany({ where: { id: inventoryItem.id, quantity: { gte: quantity } }, data: { quantity: { decrement: quantity } } });
+      if (taken.count !== 1) {
+        const now = await tx.inventoryItem.findUnique({ where: { id: inventoryItem.id }, select: { quantity: true } });
+        throw ApiError.conflict(outOfStock(now?.quantity ?? 0));
+      }
+    }
     const created = await tx.workshopPart.create({ data: {
       companyId: job.companyId, jobId: job.id,
       inventoryItemId: inventoryItem?.id || null,
@@ -238,16 +277,14 @@ export const addPart = asyncHandler(async (req, res) => {
       issuedFromStock,
     } });
     if (issuedFromStock) {
-      await tx.inventoryItem.update({ where: { id: inventoryItem.id }, data: { quantity: { decrement: quantity } } });
       await tx.stockMovement.create({ data: {
         itemId: inventoryItem.id, type: 'OUT', quantity, reason: `Workshop job ${job.jobNumber}`,
         reference: job.jobNumber, performedBy: req.user.id,
-      } }).catch(() => {});
+      } });
     }
-    return created;
+    return { part: created, refreshed: await recompute(tx, job.id) };
   });
 
-  const refreshed = await recompute(await prisma.workshopJob.findUnique({ where: { id: job.id }, include: { parts: true } }));
   await logActivity({ userId: req.user.id, action: 'WORKSHOP_PART_ADD', entity: 'WorkshopJob', entityId: job.id, metadata: { partId: part.id, name, quantity }, ipAddress: req.ip });
   res.status(201).json({ success: true, data: { part, job: refreshed } });
 });
@@ -259,18 +296,21 @@ export const removePart = asyncHandler(async (req, res) => {
   const part = await prisma.workshopPart.findFirst({ where: { id: req.params.partId, jobId: job.id } });
   if (!part) throw ApiError.notFound('Part not found on this job');
 
-  await prisma.$transaction(async (tx) => {
-    await tx.workshopPart.delete({ where: { id: part.id } });
+  const refreshed = await prisma.$transaction(async (tx) => {
+    await lockJob(tx, job.id);
+    // deleteMany + count: a double-click can't return the same stock twice.
+    const gone = await tx.workshopPart.deleteMany({ where: { id: part.id, jobId: job.id } });
+    if (gone.count !== 1) throw ApiError.notFound('Part not found on this job');
     if (part.issuedFromStock && part.inventoryItemId) {
       await tx.inventoryItem.update({ where: { id: part.inventoryItemId }, data: { quantity: { increment: part.quantity } } });
       await tx.stockMovement.create({ data: {
         itemId: part.inventoryItemId, type: 'IN', quantity: part.quantity, reason: `Removed from workshop job ${job.jobNumber}`,
         reference: job.jobNumber, performedBy: req.user.id,
-      } }).catch(() => {});
+      } });
     }
+    return recompute(tx, job.id);
   });
 
-  const refreshed = await recompute(await prisma.workshopJob.findUnique({ where: { id: job.id }, include: { parts: true } }));
   await logActivity({ userId: req.user.id, action: 'WORKSHOP_PART_REMOVE', entity: 'WorkshopJob', entityId: job.id, metadata: { partId: part.id }, ipAddress: req.ip });
   res.json({ success: true, data: refreshed });
 });

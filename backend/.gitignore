@@ -1,0 +1,3 @@
+
+# Built Android app: served from Supabase Storage (scripts/upload-mobile-apk.mjs), never committed.
+downloads/*.apk

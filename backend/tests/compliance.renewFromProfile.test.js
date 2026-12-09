@@ -5,11 +5,11 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 // "profile:<driverId>:PASSPORT". Renewing it must record the first real
 // compliance document instead of failing with "Compliance record not found".
 const db = vi.hoisted(() => {
-  const tx = { complianceDocument: { updateMany: vi.fn(async () => ({ count: 0 })), create: vi.fn(async ({ data }) => ({ id: 'new1', ...data })) } };
+  const tx = { $executeRaw: vi.fn(async () => 1), complianceDocument: { updateMany: vi.fn(async () => ({ count: 0 })), create: vi.fn(async ({ data }) => ({ id: 'new1', ...data })) } };
   return {
     tx,
     complianceDocument: { findUnique: vi.fn(async () => null) },
-    driverProfile: { findUnique: vi.fn() },
+    driverProfile: { findUnique: vi.fn(), update: vi.fn(async ({ data }) => data) },
     driverDocument: { findUnique: vi.fn() },
     fleetComplianceRequirement: { findFirst: vi.fn(async () => ({ required: true })) },
     $transaction: vi.fn(async (fn) => fn(tx)),

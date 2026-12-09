@@ -85,12 +85,13 @@ export const completeMaintenance = asyncHandler(async (req, res) => {
   const now = new Date();
 
   const result = await prisma.$transaction(async (tx) => {
+    // Complete only once: a double click or two technicians completing
+    // together would otherwise log twice and schedule two next occurrences.
+    const claimed = await tx.maintenance.updateMany({ where: { id: item.id, status: { not: 'COMPLETED' } }, data: { status: 'COMPLETED', completedDate: now } });
+    if (claimed.count !== 1) throw ApiError.conflict('This maintenance task is already completed');
     const completed = await tx.maintenance.update({
       where: { id: item.id },
-      data: {
-        status: 'COMPLETED', completedDate: now,
-        logs: { create: { performedBy: req.user.id, outcome: outcome || 'Completed', notes } },
-      },
+      data: { logs: { create: { performedBy: req.user.id, outcome: outcome || 'Completed', notes } } },
       include,
     });
 

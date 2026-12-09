@@ -110,6 +110,19 @@ export async function attachEmployeeUserToExternalDriver(driverProfile, opts = {
     },
   });
 
+  // Claim the driver for this employee before the login is created: only one
+  // of two requests at once links it; the other removes its employee and stops.
+  // (The account set-up below runs helpers that do not take a transaction, so
+  // the claim is a single conditional update rather than a row lock.)
+  const claimed = await prisma.driverProfile.updateMany({
+    where: { id: driverProfile.id, employeeId: null },
+    data: { employeeId: employee.id, updatedById: actor.id || null },
+  });
+  if (claimed.count !== 1) {
+    await prisma.employee.delete({ where: { id: employee.id } }).catch(() => {});
+    throw ApiError.conflict('This driver already has an employee and login linked');
+  }
+
   let account;
   try {
     account = await provisionEmployeeUser(employee, {
@@ -117,14 +130,12 @@ export async function attachEmployeeUserToExternalDriver(driverProfile, opts = {
       assignedVehicleId: opts.assignedVehicleId || driverProfile.assignedVehicleId,
     }, actor);
   } catch (e) {
+    await prisma.driverProfile.updateMany({ where: { id: driverProfile.id, employeeId: employee.id }, data: { employeeId: null } }).catch(() => {});
     await prisma.employee.delete({ where: { id: employee.id } }).catch(() => {});
     throw e;
   }
 
-  const profile = await prisma.driverProfile.update({
-    where: { id: driverProfile.id },
-    data: { employeeId: employee.id, updatedById: actor.id || null },
-  });
+  const profile = await prisma.driverProfile.findUnique({ where: { id: driverProfile.id } });
 
   return { employee, profile, ...account };
 }

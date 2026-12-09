@@ -54,7 +54,6 @@ export async function listRules() {
 
 // Upsert the global (companyId null) or a company rule.
 export async function upsertRule(companyId, data) {
-  const existing = await prisma.fleetSafetyRule.findFirst({ where: { companyId: companyId || null } });
   const payload = {
     maxSpeedKph: data.maxSpeedKph != null ? Math.max(0, Math.round(Number(data.maxSpeedKph))) : undefined,
     maxContinuousHours: data.maxContinuousHours != null ? Number(data.maxContinuousHours) : undefined,
@@ -69,8 +68,16 @@ export async function upsertRule(companyId, data) {
     scoreBase: data.scoreBase != null ? Number(data.scoreBase) : undefined,
     isActive: data.isActive ?? undefined,
   };
-  if (existing) return prisma.fleetSafetyRule.update({ where: { id: existing.id }, data: payload });
-  return prisma.fleetSafetyRule.create({ data: { companyId: companyId || null, ...DEFAULT_RULES, ...payload } });
+  // A company's rule is found-or-created under the company's row lock, so two
+  // saves at once make one rule. The global rule (no company) has no row to
+  // lock and keeps the plain find-then-write.
+  const write = async (db) => {
+    if (companyId) await db.$executeRaw`SELECT id FROM "Company" WHERE id = ${companyId} FOR UPDATE`;
+    const existing = await db.fleetSafetyRule.findFirst({ where: { companyId: companyId || null } });
+    if (existing) return db.fleetSafetyRule.update({ where: { id: existing.id }, data: payload });
+    return db.fleetSafetyRule.create({ data: { companyId: companyId || null, ...DEFAULT_RULES, ...payload } });
+  };
+  return companyId ? prisma.$transaction(write) : write(prisma);
 }
 
 export default { getEffectiveRules, listRules, upsertRule, DEFAULT_WEIGHTS, DEFAULT_RULES };

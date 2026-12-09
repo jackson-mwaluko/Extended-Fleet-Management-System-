@@ -686,6 +686,22 @@ export const assignDriver = asyncHandler(async (req, res) => {
     throw ApiError.badRequest(driverId ? 'Say why you are changing this truck\'s driver (at least 5 characters)' : 'Say why you are taking the driver off this truck (at least 5 characters)');
   }
   await prisma.$transaction(async (tx) => {
+    // Lock the truck(s) and driver(s) involved (fixed order: Vehicle, then
+    // DriverProfile, each by id) and re-check what was read above, so two
+    // assignments at once cannot leave a driver on two trucks.
+    const lockVehicleIds = [...new Set([v.id, selectedDriver?.assignedVehicleId].filter(Boolean))].sort();
+    for (const id of lockVehicleIds) await tx.$executeRaw`SELECT id FROM "Vehicle" WHERE id = ${id} FOR UPDATE`;
+    const lockDriverIds = [...new Set([driverId, v.assignedDriverId].filter(Boolean))].sort();
+    for (const id of lockDriverIds) await tx.$executeRaw`SELECT id FROM "DriverProfile" WHERE id = ${id} FOR UPDATE`;
+    const freshVehicle = await tx.vehicle.findUnique({ where: { id: v.id }, select: { assignedDriverId: true, deletedAt: true } });
+    if (!freshVehicle || freshVehicle.deletedAt) throw ApiError.notFound('Vehicle not found');
+    if ((freshVehicle.assignedDriverId || null) !== (v.assignedDriverId || null)) throw ApiError.conflict('This truck’s driver was just changed by someone else. Refresh and try again.');
+    if (driverId) {
+      const freshDriver = await tx.driverProfile.findFirst({ where: { id: driverId, companyId: v.companyId, deletedAt: null, isActive: true }, select: { assignedVehicleId: true, opStatus: true } });
+      if (!freshDriver) throw ApiError.badRequest('The selected driver is invalid');
+      if ((freshDriver.assignedVehicleId || null) !== (selectedDriver.assignedVehicleId || null)) throw ApiError.conflict('This driver’s truck was just changed by someone else. Refresh and try again.');
+      if (!['AVAILABLE', 'ASSIGNED'].includes(freshDriver.opStatus)) throw ApiError.badRequest(`Driver cannot change truck assignment while ${freshDriver.opStatus}.`);
+    }
     // Close both the truck's previous assignment and this driver's previous assignment.
     const closeReason = assignmentReason || 'Driver/truck reassigned';
     await tx.vehicleDriverAssignment.updateMany({ where: { companyId: v.companyId, unassignedAt: null, OR: [{ vehicleId: v.id }, ...(driverId ? [{ driverId }] : [])] }, data: { unassignedAt: new Date(), endReason: closeReason, endedById: req.user.id } });
@@ -773,6 +789,18 @@ export const assignCoordinator = asyncHandler(async (req, res) => {
   }
   const previousCoordinatorId = vehicle.assignedCoordinatorId;
   await prisma.$transaction(async (tx) => {
+    // Lock the truck, then the TC (Employee), and re-count the TC's trucks under
+    // the lock so two assignments at once cannot both take the last free slot.
+    await tx.$executeRaw`SELECT id FROM "Vehicle" WHERE id = ${vehicle.id} FOR UPDATE`;
+    if (coordinatorId) await tx.$executeRaw`SELECT id FROM "Employee" WHERE id = ${coordinatorId} FOR UPDATE`;
+    const fresh = await tx.vehicle.findUnique({ where: { id: vehicle.id }, select: { assignedCoordinatorId: true, assignedDriverId: true } });
+    if (!fresh) throw ApiError.notFound('Vehicle not found');
+    if ((fresh.assignedCoordinatorId || null) !== (previousCoordinatorId || null) || (fresh.assignedDriverId || null) !== (vehicle.assignedDriverId || null)) {
+      throw ApiError.conflict('This truck was just changed by someone else. Refresh and try again.');
+    }
+    if (coordinatorId && previousCoordinatorId !== coordinatorId) {
+      await assertCoordinatorCapacity({ companyId: vehicle.companyId, coordinatorId, additional: 1, excludeVehicleId: vehicle.id }, tx);
+    }
     await tx.vehicle.update({ where: { id: vehicle.id }, data: { assignedCoordinatorId: coordinatorId, updatedById: req.user.id } });
     if (vehicle.assignedDriverId) await tx.driverProfile.update({ where: { id: vehicle.assignedDriverId }, data: { assignedCoordinatorId: coordinatorId, updatedById: req.user.id } });
     await tx.trip.updateMany({
@@ -915,6 +943,14 @@ export const assignTrailer = asyncHandler(async (req, res) => {
     if (!trailer) throw ApiError.badRequest('The selected trailer is invalid for this company');
   }
   await prisma.$transaction(async (tx) => {
+    // Lock the truck, then the incoming trailer (Vehicle before Trailer), so the
+    // same trailer cannot be hooked to two trucks at once.
+    await tx.$executeRaw`SELECT id FROM "Vehicle" WHERE id = ${v.id} FOR UPDATE`;
+    if (trailerId) {
+      await tx.$executeRaw`SELECT id FROM "Trailer" WHERE id = ${trailerId} FOR UPDATE`;
+      const freshTrailer = await tx.trailer.findFirst({ where: { id: trailerId, companyId: v.companyId, deletedAt: null }, select: { id: true } });
+      if (!freshTrailer) throw ApiError.badRequest('The selected trailer is invalid for this company');
+    }
     // Close any open assignment for this truck or this trailer.
     await tx.vehicleTrailerAssignment.updateMany({
       where: { companyId: v.companyId, unassignedAt: null, OR: [{ vehicleId: v.id }, ...(trailerId ? [{ trailerId }] : [])] },
@@ -1248,11 +1284,21 @@ export const setDriverReserve = asyncHandler(async (req, res) => {
     if (['SUSPENDED', 'TERMINATED', 'INACTIVE'].includes(d.opStatus)) throw ApiError.badRequest(`A ${d.opStatus.toLowerCase()} driver cannot go into the reserve pool`);
   }
   const category = reserve ? 'RESERVE' : (req.body?.category && req.body.category !== 'RESERVE' ? req.body.category : 'GENERAL');
-  const updated = await prisma.driverProfile.update({ where: { id: d.id }, data: {
-    category,
-    ...(reserve ? { assignedCoordinatorId: null } : {}),
-    updatedById: req.user.id,
-  } });
+  const updated = await prisma.$transaction(async (tx) => {
+    // Lock the driver and re-check: a truck assigned in the meantime keeps them out of the pool.
+    await tx.$executeRaw`SELECT id FROM "DriverProfile" WHERE id = ${d.id} FOR UPDATE`;
+    const fresh = await tx.driverProfile.findUnique({ where: { id: d.id }, select: { assignedVehicleId: true, opStatus: true, deletedAt: true } });
+    if (!fresh || fresh.deletedAt) throw ApiError.notFound('Driver not found');
+    if (reserve) {
+      if (fresh.assignedVehicleId) throw ApiError.badRequest('Take the driver off their truck first, then put them in the reserve pool');
+      if (['SUSPENDED', 'TERMINATED', 'INACTIVE'].includes(fresh.opStatus)) throw ApiError.badRequest(`A ${fresh.opStatus.toLowerCase()} driver cannot go into the reserve pool`);
+    }
+    return tx.driverProfile.update({ where: { id: d.id }, data: {
+      category,
+      ...(reserve ? { assignedCoordinatorId: null } : {}),
+      updatedById: req.user.id,
+    } });
+  });
   await logActivity({ userId: req.user.id, action: 'UPDATE', entity: 'DriverProfile', entityId: d.id, metadata: { reservePool: reserve, previousCategory: d.category, reason: req.body?.reason || null }, ipAddress: req.ip });
   res.json({ success: true, data: { ...updated, inReservePool: inReservePool(updated) } });
 });
@@ -1347,6 +1393,21 @@ export const updateDriver = asyncHandler(async (req, res) => {
     }, d.id);
   }
   const updated = await prisma.$transaction(async (tx) => {
+    if (coordinatorChanged && d.assignedVehicleId) {
+      // Lock the truck, the driver and the new TC (Vehicle, DriverProfile,
+      // Employee), then re-check the TC's capacity against the locked state.
+      await tx.$executeRaw`SELECT id FROM "Vehicle" WHERE id = ${d.assignedVehicleId} FOR UPDATE`;
+      await tx.$executeRaw`SELECT id FROM "DriverProfile" WHERE id = ${d.id} FOR UPDATE`;
+      if (data.assignedCoordinatorId) await tx.$executeRaw`SELECT id FROM "Employee" WHERE id = ${data.assignedCoordinatorId} FOR UPDATE`;
+      const freshDriver = await tx.driverProfile.findUnique({ where: { id: d.id }, select: { assignedVehicleId: true } });
+      if ((freshDriver?.assignedVehicleId || null) !== d.assignedVehicleId) throw ApiError.conflict('This driver’s truck was just changed by someone else. Refresh and try again.');
+      if (data.assignedCoordinatorId) {
+        const vehicle = await tx.vehicle.findUnique({ where: { id: d.assignedVehicleId }, select: { assignedCoordinatorId: true } });
+        if (vehicle?.assignedCoordinatorId !== data.assignedCoordinatorId) {
+          await assertCoordinatorCapacity({ companyId: d.companyId, coordinatorId: data.assignedCoordinatorId, additional: 1, excludeVehicleId: d.assignedVehicleId }, tx);
+        }
+      }
+    }
     const profile = await tx.driverProfile.update({ where: { id: d.id }, data });
     if (coordinatorChanged && d.assignedVehicleId) {
       await tx.vehicle.update({ where: { id: d.assignedVehicleId }, data: { assignedCoordinatorId: data.assignedCoordinatorId || null, updatedById: req.user.id } });
@@ -1420,6 +1481,15 @@ export const changeDriverStatus = asyncHandler(async (req, res) => {
   if (driver.opStatus === newStatus && !req.body.progressNote) throw ApiError.badRequest('The driver already has this status');
   const now = new Date();
   const result = await prisma.$transaction(async (tx) => {
+    // Lock the truck (if any), then the driver, and re-check the state read
+    // above so two status changes at once cannot both apply on a stale status.
+    if (driver.assignedVehicleId) await tx.$executeRaw`SELECT id FROM "Vehicle" WHERE id = ${driver.assignedVehicleId} FOR UPDATE`;
+    await tx.$executeRaw`SELECT id FROM "DriverProfile" WHERE id = ${driver.id} FOR UPDATE`;
+    const fresh = await tx.driverProfile.findUnique({ where: { id: driver.id }, select: { opStatus: true, assignedVehicleId: true, category: true, deletedAt: true } });
+    if (!fresh || fresh.deletedAt) throw ApiError.notFound('Driver not found');
+    if (fresh.opStatus !== driver.opStatus || (fresh.assignedVehicleId || null) !== (driver.assignedVehicleId || null) || fresh.category !== driver.category) {
+      throw ApiError.conflict('This driver was just changed by someone else. Refresh and try again.');
+    }
     if (newStatus === 'AVAILABLE' || newStatus === 'ASSIGNED') {
       await tx.driverStatusHistory.updateMany({ where: { driverId: driver.id, resolvedAt: null }, data: { resolvedAt: now, effectiveTo: now } });
     }

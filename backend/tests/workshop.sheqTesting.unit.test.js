@@ -12,6 +12,8 @@ const db = vi.hoisted(() => {
     vehicle: { findUnique: fn(), update: fn() },
     user: { findMany: vi.fn(async () => []) },
     serviceReportComment: { create: fn() },
+    $executeRaw: vi.fn(async () => 1),
+    $transaction: vi.fn(async (work) => work(db)),
   };
 });
 vi.mock('../src/config/prisma.js', () => ({ default: db }));

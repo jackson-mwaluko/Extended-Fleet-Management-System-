@@ -93,6 +93,21 @@ async function writeStatusHistory(tx, tripId, fromStatus, toStatus, actorId, rea
   });
 }
 
+// Locks the trip row for the rest of the transaction and re-reads it, so two
+// requests on the same shipment run one after the other.
+async function lockCargoTrip(tx, tripId) {
+  await tx.$executeRaw`SELECT id FROM "Trip" WHERE id = ${tripId} FOR UPDATE`;
+  return assertCargoTrip(await tx.trip.findUnique({ where: { id: tripId } }));
+}
+
+// Moves the trip on only if it is still in the status it was read in; a
+// concurrent change in between is a lost race (409).
+async function updateTripFromStatus(tx, trip, data) {
+  const r = await tx.trip.updateMany({ where: { id: trip.id, status: trip.status }, data });
+  if (r.count !== 1) throw ApiError.conflict('This shipment was changed by someone else — reload and try again');
+  return tx.trip.findUnique({ where: { id: trip.id } });
+}
+
 async function lockResources(tx, { vehicleId, trailerId, driverId }) {
   if (vehicleId) await tx.$executeRaw`SELECT id FROM "Vehicle" WHERE id = ${vehicleId} FOR UPDATE`;
   if (trailerId) await tx.$executeRaw`SELECT id FROM "Trailer" WHERE id = ${trailerId} FOR UPDATE`;
@@ -328,10 +343,12 @@ export async function recordCargoLoading(tripId, payload, actor, { canOverrideRa
   });
 
   return prisma.$transaction(async (tx) => {
+    const fresh = await lockCargoTrip(tx, tripId);
     const existing = await tx.loadingRecord.findFirst({
       where: { tripId, recordSource: CARGO_RECORD_SOURCE },
     });
     if (existing) throw ApiError.conflict('This shipment already has a cargo loading record');
+    if (fresh.status !== trip.status) throw ApiError.conflict('This shipment was changed by someone else — reload and try again');
 
     const rec = await tx.loadingRecord.create({
       data: {
@@ -351,9 +368,7 @@ export async function recordCargoLoading(tripId, payload, actor, { canOverrideRa
       },
     });
 
-    await tx.trip.update({
-      where: { id: trip.id },
-      data: {
+    await updateTripFromStatus(tx, trip, {
         status: 'LOADED',
         loadedAt: trip.loadedAt || loadingDate,
         loadedTonnes: actualTonnage ?? trip.loadedTonnes,
@@ -361,7 +376,6 @@ export async function recordCargoLoading(tripId, payload, actor, { canOverrideRa
         ...priced.patch,
         billableQuantity: qty,
         updatedById: actor.id,
-      },
     });
     await writeStatusHistory(tx, trip.id, trip.status, 'LOADED', actor.id, payload.remarks || 'Cargo loaded');
     return rec;
@@ -374,11 +388,8 @@ export async function startCargoTransit(tripId, actor, { reason, at } = {}) {
   const when = at ? new Date(at) : new Date();
 
   return prisma.$transaction(async (tx) => {
-    const updated = await tx.trip.update({
-      where: { id: trip.id },
-      // Starting the journey is the "Journey started" date the legs are measured from.
-      data: { status: 'IN_TRANSIT', inTransitAt: when, actualDeparture: trip.actualDeparture || when, updatedById: actor.id },
-    });
+    // Starting the journey is the "Journey started" date the legs are measured from.
+    const updated = await updateTripFromStatus(tx, trip, { status: 'IN_TRANSIT', inTransitAt: when, actualDeparture: trip.actualDeparture || when, updatedById: actor.id });
     await writeStatusHistory(tx, trip.id, trip.status, 'IN_TRANSIT', actor.id, reason || 'Shipment departed');
     return updated;
   });
@@ -390,11 +401,8 @@ export async function markCargoArrived(tripId, actor, { reason, at } = {}) {
   const when = at ? new Date(at) : new Date();
 
   return prisma.$transaction(async (tx) => {
-    const updated = await tx.trip.update({
-      where: { id: trip.id },
-      // Arriving is the "Arrived at offloading site" date: the end of the run, the start of offloading.
-      data: { status: 'ARRIVED', offloadingSiteArrivalAt: trip.offloadingSiteArrivalAt || when, updatedById: actor.id },
-    });
+    // Arriving is the "Arrived at offloading site" date: the end of the run, the start of offloading.
+    const updated = await updateTripFromStatus(tx, trip, { status: 'ARRIVED', offloadingSiteArrivalAt: trip.offloadingSiteArrivalAt || when, updatedById: actor.id });
     await writeStatusHistory(tx, trip.id, trip.status, 'ARRIVED', actor.id, reason || 'Arrived at destination, awaiting offload');
     return updated;
   });
@@ -475,9 +483,7 @@ export async function recordCargoOffload(tripId, payload, actor, { canOverrideRa
       },
     });
 
-    await tx.trip.update({
-      where: { id: trip.id },
-      data: {
+    await updateTripFromStatus(tx, trip, {
         status: 'OFFLOADED',
         offloadedAt: trip.offloadedAt || offloadedDate,
         offloadedTonnes: deliveredTonnage,
@@ -490,7 +496,6 @@ export async function recordCargoOffload(tripId, payload, actor, { canOverrideRa
           : actualRevenue == null ? 'No rate on this shipment — revenue not recorded' : null,
         podStatus,
         updatedById: actor.id,
-      },
     });
     await writeStatusHistory(tx, trip.id, trip.status, 'OFFLOADED', actor.id, payload.remarks || 'Cargo offloaded');
     return rec;
@@ -541,10 +546,7 @@ export async function closeCargoTrip(tripId, actor, { reason } = {}) {
   assertCargoTransition(trip.status, 'CLOSED');
 
   return prisma.$transaction(async (tx) => {
-    const updated = await tx.trip.update({
-      where: { id: trip.id },
-      data: { status: 'CLOSED', closedAt: new Date(), closedById: actor.id, updatedById: actor.id },
-    });
+    const updated = await updateTripFromStatus(tx, trip, { status: 'CLOSED', closedAt: new Date(), closedById: actor.id, updatedById: actor.id });
     await writeStatusHistory(tx, trip.id, trip.status, 'CLOSED', actor.id, reason || 'Shipment closed');
     return updated;
   });
@@ -558,15 +560,12 @@ export async function cancelCargoTrip(tripId, actor, { reason } = {}) {
   if (!String(reason || '').trim()) throw ApiError.badRequest('Cancellation reason is required');
 
   return prisma.$transaction(async (tx) => {
-    const updated = await tx.trip.update({
-      where: { id: trip.id },
-      data: {
-        status: 'CANCELLED',
-        cancellationReason: reason.trim(),
-        cancelledAt: new Date(),
-        cancelledById: actor.id,
-        updatedById: actor.id,
-      },
+    const updated = await updateTripFromStatus(tx, trip, {
+      status: 'CANCELLED',
+      cancellationReason: reason.trim(),
+      cancelledAt: new Date(),
+      cancelledById: actor.id,
+      updatedById: actor.id,
     });
     await writeStatusHistory(tx, trip.id, trip.status, 'CANCELLED', actor.id, reason.trim());
     return updated;
@@ -581,6 +580,11 @@ export async function reassignCargoDriver(tripId, newDriverId, actor, { reason }
   if (!String(reason || '').trim()) throw ApiError.badRequest('A reason is required when changing the driver');
 
   return prisma.$transaction(async (tx) => {
+    // Trip first, then the driver (the same order as allocation).
+    const fresh = await lockCargoTrip(tx, trip.id);
+    if (fresh.status !== trip.status || fresh.driverId !== trip.driverId) {
+      throw ApiError.conflict('This shipment was changed by someone else — reload and try again');
+    }
     await assertCargoResourcesAvailable(tx, {
       companyId: trip.companyId,
       vehicleId: null,
@@ -588,10 +592,7 @@ export async function reassignCargoDriver(tripId, newDriverId, actor, { reason }
       driverId: newDriverId,
       excludeTripId: trip.id,
     });
-    const updated = await tx.trip.update({
-      where: { id: trip.id },
-      data: { driverId: newDriverId, updatedById: actor.id },
-    });
+    const updated = await updateTripFromStatus(tx, trip, { driverId: newDriverId, updatedById: actor.id });
     await auditCargoFieldChange({
       tripId: trip.id,
       companyId: trip.companyId,
@@ -698,7 +699,9 @@ export async function completeCargoRouteDetails(tripId, payload, actor) {
     const snap = await resolveRateForTrip({ ...trip, ...data }, { actor }).catch(() => null);
     if (snap?.rate != null) Object.assign(data, { rate: snap.rate, rateBasis: snap.rateBasis || data.rateBasis, currency: snap.currency || trip.currency, cargoRateId: snap.cargoRateId });
   }
-  const updated = await prisma.trip.update({ where: { id: trip.id }, data });
+  const r = await prisma.trip.updateMany({ where: { id: trip.id, status: trip.status, deletedAt: null }, data });
+  if (r.count !== 1) throw ApiError.conflict('This shipment was changed by someone else — reload and try again');
+  const updated = await prisma.trip.findUnique({ where: { id: trip.id } });
   if (data.shipmentNumber) await prisma.truckBooking.updateMany({ where: { tripId: trip.id }, data: { tripNumber: data.shipmentNumber } }).catch(() => null);
   await prisma.tripStatusHistory.create({ data: { tripId: trip.id, fromStatus: trip.status, toStatus: trip.status, changedById: actor.id, reason: `Route details added: ${data.loadingPoint} → ${data.offloadingPoint}` } }).catch(() => null);
   return updated;

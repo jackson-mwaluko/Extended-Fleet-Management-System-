@@ -13,6 +13,7 @@
  */
 import prisma from '../../config/prisma.js';
 import ApiError from '../../utils/ApiError.js';
+import { reserveSequenceValue, maxNumericSuffix } from '../../utils/numberSequence.js';
 import { OPEN_TRIP_STATUSES, CLOSED_TRIP_STATUSES, assertTruckAvailable } from './tripAvailability.service.js';
 import { nextTripNumber, nextShipmentNumber } from './reference.js';
 import { evaluateTripCompliance, describeComplianceIssue } from './compliance.service.js';
@@ -165,19 +166,33 @@ export async function truckBookingFacts(vehicle, { operation = 'TRANSIT', withDo
   };
 }
 
-/** The next booking number for a company: BKG-0001, BKG-0002… */
-export async function nextBookingNumber(companyId, db = prisma) {
-  const last = await db.truckBooking.findFirst({ where: { companyId, number: { startsWith: 'BKG-' } }, orderBy: { number: 'desc' }, select: { number: true } });
-  const n = last ? Number(String(last.number).replace(/\D/g, '')) || 0 : 0;
-  return `BKG-${String(n + 1).padStart(4, '0')}`;
+/**
+ * The next booking number for a company: BKG-0001, BKG-0002… Reserved from an
+ * atomic per-company counter, so two people booking at once get different
+ * numbers instead of both reading the same last number.
+ */
+export async function nextBookingNumber(companyId) {
+  const n = await reserveSequenceValue({ key: `BKG:${companyId}`, seed: () => maxNumericSuffix('truckBooking', 'number', 'BKG-', { where: { companyId } }) });
+  return `BKG-${String(n).padStart(4, '0')}`;
 }
 
-/** Create one booking (one truck), retrying the number if two people book at once. */
-export async function createBooking(data) {
+/**
+ * Create one booking (one truck). The retry only covers a number typed in by hand elsewhere.
+ * An active booking is checked and created under the truck's row lock, so two
+ * people booking the same truck at once cannot both get it (checkTruckFree:
+ * false skips the check).
+ */
+export async function createBooking(data, { checkTruckFree = true } = {}) {
+  const active = ACTIVE_BOOKING.includes(data.status || 'BOOKED');
   for (let attempt = 0; attempt < 5; attempt++) {
     const number = await nextBookingNumber(data.companyId);
     try {
-      return await prisma.truckBooking.create({ data: { ...data, number } });
+      if (!checkTruckFree || !active || !data.vehicleId) return await prisma.truckBooking.create({ data: { ...data, number } });
+      return await prisma.$transaction(async (tx) => {
+        await tx.$executeRaw`SELECT id FROM "Vehicle" WHERE id = ${data.vehicleId} FOR UPDATE`;
+        await assertTruckFree(data.vehicleId, null, tx);
+        return tx.truckBooking.create({ data: { ...data, number } });
+      });
     } catch (e) {
       if (e?.code !== 'P2002') throw e;
     }
@@ -185,9 +200,13 @@ export async function createBooking(data) {
   throw ApiError.conflict('Could not number the booking; try again');
 }
 
-/** A truck already on an active booking cannot be booked again. */
-export async function assertTruckFree(vehicleId, exceptId = null) {
-  const taken = await prisma.truckBooking.findFirst({ where: { vehicleId, status: { in: ACTIVE_BOOKING }, ...(exceptId ? { id: { not: exceptId } } : {}) }, select: { number: true, clientName: true } });
+/**
+ * A truck already on an active booking cannot be booked again. Pass a
+ * transaction (after locking the truck's Vehicle row) to make the check hold
+ * until that transaction commits.
+ */
+export async function assertTruckFree(vehicleId, exceptId = null, db = prisma) {
+  const taken = await db.truckBooking.findFirst({ where: { vehicleId, status: { in: ACTIVE_BOOKING }, ...(exceptId ? { id: { not: exceptId } } : {}) }, select: { number: true, clientName: true } });
   if (taken) throw ApiError.conflict(`This truck is already booked on ${taken.number}${taken.clientName ? ` for ${taken.clientName}` : ''}. One truck per booking — cancel or complete that one first.`);
 }
 
@@ -403,8 +422,13 @@ export async function checkBookingCompliance(booking, { force = false } = {}) {
   const data = { compliance: { ready: compliance.ready, blockers: compliance.blockers, issues: issues.map((i) => i.text) } };
   let alerted = 0;
   if (key && (force || key !== booking.complianceAlertKey)) {
-    alerted = await alertBookingCompliance(booking, issues);
-    Object.assign(data, { complianceAlertKey: key, complianceAlertedAt: new Date() });
+    // Claim the alert first: only the run that moves the key from what it read
+    // sends it, so two checks at once tell people once.
+    const claimed = await prisma.truckBooking.updateMany({
+      where: { id: booking.id, complianceAlertKey: booking.complianceAlertKey ?? null },
+      data: { complianceAlertKey: key, complianceAlertedAt: new Date() },
+    }).catch(() => ({ count: 0 }));
+    if (claimed.count === 1) alerted = await alertBookingCompliance(booking, issues);
   } else if (!key && booking.complianceAlertKey) {
     data.complianceAlertKey = null;
   }
@@ -419,10 +443,12 @@ export async function linkBookingToTrip(trip) {
   if (!trip?.vehicleId) return null;
   const booking = await prisma.truckBooking.findFirst({ where: { vehicleId: trip.vehicleId, status: { in: ACTIVE_BOOKING } }, orderBy: { createdAt: 'desc' } }).catch(() => null);
   if (!booking) return null;
-  const updated = await prisma.truckBooking.update({
-    where: { id: booking.id },
+  // Only while the booking is still active: two links at once move it once.
+  const moved = await prisma.truckBooking.updateMany({
+    where: { id: booking.id, status: { in: ACTIVE_BOOKING } },
     data: { status: 'ALLOCATED', tripId: trip.id, tripNumber: trip.shipmentNumber || trip.number || null, allocatedAt: new Date() },
-  }).catch(() => null);
+  }).catch(() => ({ count: 0 }));
+  const updated = moved.count === 1 ? await prisma.truckBooking.findUnique({ where: { id: booking.id } }).catch(() => null) : null;
   if (updated && booking.clientId && trip.clientId && booking.clientId !== trip.clientId) {
     // Different client on the trip: say so to whoever booked it.
     if (booking.createdById) {
@@ -475,10 +501,15 @@ async function bookingClientId(booking) {
   if (booking.clientId) return booking.clientId;
   const name = String(booking.clientName || '').trim();
   if (!name) return null;
-  const found = await prisma.client.findFirst({ where: { companyId: booking.companyId, deletedAt: null, name: { equals: name, mode: 'insensitive' } }, select: { id: true } }).catch(() => null);
-  if (found) return found.id;
-  const made = await prisma.client.create({ data: { companyId: booking.companyId, name } }).catch(() => null);
-  return made?.id || null;
+  // Find-or-create under the company's row lock, so two bookings typing the
+  // same new client name make one client.
+  return prisma.$transaction(async (tx) => {
+    await tx.$executeRaw`SELECT id FROM "Company" WHERE id = ${booking.companyId} FOR UPDATE`;
+    const found = await tx.client.findFirst({ where: { companyId: booking.companyId, deletedAt: null, name: { equals: name, mode: 'insensitive' } }, select: { id: true } });
+    if (found) return found.id;
+    const made = await tx.client.create({ data: { companyId: booking.companyId, name } });
+    return made.id;
+  }).catch(() => null);
 }
 
 /** Does a shipment still need its route details? Exported for the tests. */

@@ -35,9 +35,9 @@ async function guardCompany(req, companyId) {
   if (!(await canAccessFleetCompany(req.user, companyId))) throw ApiError.forbidden('No fleet access to this company');
 }
 
-async function findDuplicateClient(companyId, name, excludeId = null) {
+async function findDuplicateClient(companyId, name, excludeId = null, db = prisma) {
   const key = masterTextKey(name);
-  const rows = await prisma.client.findMany({
+  const rows = await db.client.findMany({
     where: { companyId, deletedAt: null },
     select: { id: true, name: true },
     take: 500,
@@ -64,15 +64,22 @@ export const createClient = asyncHandler(async (req, res) => {
   const dup = await findDuplicateClient(companyId, name);
   if (dup) throw ApiError.conflict(`A client named "${dup.name}" already exists`, { existingId: dup.id, existingName: dup.name });
 
-  const row = await prisma.client.create({
-    data: {
-      companyId,
-      name,
-      code: req.body.code ? normalizeMasterText(req.body.code) : null,
-      phone: req.body.phone?.trim() || null,
-      email: req.body.email?.trim() || null,
-      createdById: req.user.id,
-    },
+  // Lock the company row and re-check the name, so two saves of the same
+  // client at once cannot both create it.
+  const row = await prisma.$transaction(async (tx) => {
+    await tx.$executeRaw`SELECT id FROM "Company" WHERE id = ${companyId} FOR UPDATE`;
+    const again = await findDuplicateClient(companyId, name, null, tx);
+    if (again) throw ApiError.conflict(`A client named "${again.name}" already exists`, { existingId: again.id, existingName: again.name });
+    return tx.client.create({
+      data: {
+        companyId,
+        name,
+        code: req.body.code ? normalizeMasterText(req.body.code) : null,
+        phone: req.body.phone?.trim() || null,
+        email: req.body.email?.trim() || null,
+        createdById: req.user.id,
+      },
+    });
   });
   res.status(201).json({ success: true, data: row });
 });

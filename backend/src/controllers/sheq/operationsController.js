@@ -57,10 +57,18 @@ export const takeCase = asyncHandler(async (req, res) => {
   }
   const nextStatus = ['SUBMITTED', 'ACKNOWLEDGED'].includes(report.status) ? 'ASSIGNED' : report.status;
   const assignmentChanged = report.assignedToId !== req.user.id;
-  const updated = await prisma.serviceReport.update({ where: { id: report.id }, data: {
-    assignedToId: req.user.id, managerId: report.managerId || req.user.id, status: nextStatus,
-    ...(report.status === 'SUBMITTED' && !report.acknowledgedAt ? { acknowledgedAt: new Date() } : {}),
-  } });
+  // Take it in one conditional write: an officer only wins an unassigned case
+  // (or one already theirs), and nobody's status change is overwritten.
+  const canReassign = req.user.role === 'SHEQ_MANAGER' || req.user.role === 'SUPER_ADMIN';
+  const taken = await prisma.serviceReport.updateMany({
+    where: { id: report.id, status: report.status, ...(canReassign ? {} : { OR: [{ assignedToId: null }, { assignedToId: req.user.id }] }) },
+    data: {
+      assignedToId: req.user.id, managerId: report.managerId || req.user.id, status: nextStatus,
+      ...(report.status === 'SUBMITTED' && !report.acknowledgedAt ? { acknowledgedAt: new Date() } : {}),
+    },
+  });
+  if (taken.count !== 1) throw ApiError.conflict('This case was just taken or changed by another officer. Refresh and try again.');
+  const updated = await prisma.serviceReport.findUnique({ where: { id: report.id } });
   if (nextStatus !== report.status) await history(report, nextStatus, req.user.id, 'Case taken from SHEQ desk');
   await syncDispatchHold(report.id, req.user.id);
   if ((assignmentChanged || nextStatus !== report.status) && report.reporterId && report.reporterId !== req.user.id) {
@@ -86,13 +94,6 @@ export const respondCase = asyncHandler(async (req, res) => {
   if (!RESPONSE_AUDIENCES.has(audience)) throw ApiError.badRequest('Invalid SHEQ response audience');
   if (!RESPONSE_TYPES.has(type)) throw ApiError.badRequest('Invalid SHEQ response type');
   if (toStatus && !canTransition(report.status, toStatus)) throw ApiError.badRequest(`Cannot move ${report.status} → ${toStatus}`);
-  if (toStatus === 'CLOSED') {
-    const check = await sheqClosurePrecheck({ companyId: report.companyId, reportId: report.id });
-    if (!check.eligible) {
-      const failed = check.checks.filter((item) => !item.passed).map((item) => `${item.label}: ${item.reason}`).join(' | ');
-      throw ApiError.badRequest(`SHEQ closure readiness ${check.score} passed. ${failed}`);
-    }
-  }
   if (['REJECTED', 'REOPENED', 'CANCELLED', 'WAITING_REPORTER'].includes(toStatus) && !req.body.reason) throw ApiError.badRequest('A reason is required for this status');
 
   let effectiveStatus = toStatus || report.status;
@@ -100,6 +101,18 @@ export const respondCase = asyncHandler(async (req, res) => {
   const willTransition = effectiveStatus !== report.status;
 
   const result = await prisma.$transaction(async (tx) => {
+    // Lock the case, confirm nobody moved it since we validated the
+    // transition, and run the closure gate under the lock.
+    await tx.$executeRaw`SELECT id FROM "ServiceReport" WHERE id = ${report.id} FOR UPDATE`;
+    const current = await tx.serviceReport.findUnique({ where: { id: report.id }, select: { status: true } });
+    if (current?.status !== report.status) throw ApiError.conflict(`This case was just moved to ${current?.status} by someone else. Refresh and try again.`);
+    if (toStatus === 'CLOSED') {
+      const check = await sheqClosurePrecheck({ companyId: report.companyId, reportId: report.id });
+      if (!check.eligible) {
+        const failed = check.checks.filter((item) => !item.passed).map((item) => `${item.label}: ${item.reason}`).join(' | ');
+        throw ApiError.badRequest(`SHEQ closure readiness ${check.score} passed. ${failed}`);
+      }
+    }
     const response = await tx.sheqCaseResponse.create({ data: {
       reportId: report.id, type, audience, body, actionTaken: req.body.actionTaken || null,
       authorId: req.user.id, statusAfter: effectiveStatus,
@@ -116,7 +129,7 @@ export const respondCase = asyncHandler(async (req, res) => {
   };
     if (req.body.actionTaken && !report.immediateAction) data.immediateAction = String(req.body.actionTaken).slice(0, 4000);
     return { response, report: await tx.serviceReport.update({ where: { id: report.id }, data }) };
-  });
+  }, { timeout: 20000 });
 
   if (willTransition) await history(report, effectiveStatus, req.user.id, req.body.reason || `SHEQ desk response: ${type}`);
   if (willTransition) await syncDispatchHold(report.id, req.user.id);
@@ -211,14 +224,19 @@ export const runInspectionSchedules = asyncHandler(async (req, res) => {
   const due = await prisma.sheqInspectionSchedule.findMany({ where: { ...scope, isActive: true, nextDueAt: { lte: now } }, take: 200 });
   const created = [];
   for (const s of due) {
-    const inspectionNumber = await nextSheqNumber('INSP');
-    const row = await prisma.inspection.create({ data: {
-      inspectionNumber, companyId: s.companyId, templateId: s.templateId, inspectionType: s.inspectionType,
-      siteId: s.siteId, location: s.location, inspectorId: s.responsibleId, scheduledFor: s.nextDueAt,
-      status: 'SCHEDULED', notes: `Generated from recurring schedule: ${s.name}`, createdById: req.user.id,
-    } });
-    await prisma.sheqInspectionSchedule.update({ where: { id: s.id }, data: { lastGeneratedAt: now, nextDueAt: addFrequency(s.nextDueAt, s.frequency) } });
-    created.push(row);
+    // Claim this due date first: a second run at the same moment finds the
+    // schedule already advanced and generates nothing for it.
+    const row = await prisma.$transaction(async (tx) => {
+      const claimed = await tx.sheqInspectionSchedule.updateMany({ where: { id: s.id, nextDueAt: s.nextDueAt }, data: { lastGeneratedAt: now, nextDueAt: addFrequency(s.nextDueAt, s.frequency) } });
+      if (claimed.count !== 1) return null;
+      const inspectionNumber = await nextSheqNumber('INSP');
+      return tx.inspection.create({ data: {
+        inspectionNumber, companyId: s.companyId, templateId: s.templateId, inspectionType: s.inspectionType,
+        siteId: s.siteId, location: s.location, inspectorId: s.responsibleId, scheduledFor: s.nextDueAt,
+        status: 'SCHEDULED', notes: `Generated from recurring schedule: ${s.name}`, createdById: req.user.id,
+      } });
+    });
+    if (row) created.push(row);
   }
   res.json({ success: true, data: { generated: created.length, inspections: created } });
 });
@@ -275,18 +293,26 @@ export const addToolboxAttendance = asyncHandler(async (req, res) => {
   const talk = await prisma.sheqToolboxTalk.findUnique({ where: { id: req.params.id } });
   if (!talk) throw ApiError.notFound('Toolbox talk not found');
   if (!(await canAccessCompany(req.user, talk.companyId))) throw ApiError.forbidden('No access to this company');
-  const rows = Array.isArray(req.body.attendees) ? req.body.attendees : [req.body];
-  const created = [];
-  for (const a of rows.slice(0, 500)) {
-    if (!a.employeeId && !a.driverId && !a.attendeeName) continue;
+  const rows = (Array.isArray(req.body.attendees) ? req.body.attendees : [req.body]).slice(0, 500)
+    .filter((a) => a.employeeId || a.driverId || a.attendeeName);
+  for (const a of rows) {
     await assertCompanyRecord(prisma.employee, a.employeeId, talk.companyId, 'Attendee');
     await assertCompanyRecord(prisma.driverProfile, a.driverId, talk.companyId, 'Driver attendee');
-    const confirmedAt = a.confirmedAt ? new Date(a.confirmedAt) : new Date();
-    const invited = (a.employeeId || a.driverId) ? await prisma.sheqToolboxAttendance.findFirst({ where: { toolboxTalkId: talk.id, confirmedAt: null, ...(a.employeeId ? { employeeId: a.employeeId } : { driverId: a.driverId }) } }) : null;
-    created.push(invited
-      ? await prisma.sheqToolboxAttendance.update({ where: { id: invited.id }, data: { confirmedAt, signatureKey: a.signatureKey || invited.signatureKey } })
-      : await prisma.sheqToolboxAttendance.create({ data: { toolboxTalkId: talk.id, employeeId: a.employeeId || null, driverId: a.driverId || null, attendeeName: a.attendeeName || null, confirmedAt, signatureKey: a.signatureKey || null } }));
   }
+  // Lock the talk while matching invitations, so two people marking the same
+  // invitee present at once confirm one row instead of adding a duplicate.
+  const created = await prisma.$transaction(async (tx) => {
+    await tx.$executeRaw`SELECT id FROM "SheqToolboxTalk" WHERE id = ${talk.id} FOR UPDATE`;
+    const out = [];
+    for (const a of rows) {
+      const confirmedAt = a.confirmedAt ? new Date(a.confirmedAt) : new Date();
+      const invited = (a.employeeId || a.driverId) ? await tx.sheqToolboxAttendance.findFirst({ where: { toolboxTalkId: talk.id, confirmedAt: null, ...(a.employeeId ? { employeeId: a.employeeId } : { driverId: a.driverId }) } }) : null;
+      out.push(invited
+        ? await tx.sheqToolboxAttendance.update({ where: { id: invited.id }, data: { confirmedAt, signatureKey: a.signatureKey || invited.signatureKey } })
+        : await tx.sheqToolboxAttendance.create({ data: { toolboxTalkId: talk.id, employeeId: a.employeeId || null, driverId: a.driverId || null, attendeeName: a.attendeeName || null, confirmedAt, signatureKey: a.signatureKey || null } }));
+    }
+    return out;
+  }, { timeout: 30000 });
   res.status(201).json({ success: true, data: created });
 });
 
@@ -320,9 +346,16 @@ export const recognizeToolboxAttendees = asyncHandler(async (req, res) => {
   }
   let sent = 0;
   for (const [userId, attendanceIds] of rowsByUser) {
+    // Claim the rows before notifying, so two clicks can't thank someone twice.
+    const sentAt = new Date();
+    const claimed = await prisma.sheqToolboxAttendance.updateMany({ where: { id: { in: attendanceIds }, recognitionSentAt: null }, data: { recognitionSentAt: sentAt } });
+    if (!claimed.count) continue;
     const notification = await notify({ userId, type: 'SHEQ', title: 'Thank you for taking part', message: `Thank you for attending ${talk.topic}. Your participation and commitment to safety are recognized.`, link: '/sheq/toolbox-talks' }).catch(() => null);
-    if (!notification) continue;
-    await prisma.sheqToolboxAttendance.updateMany({ where: { id: { in: attendanceIds }, recognitionSentAt: null }, data: { recognitionSentAt: new Date() } });
+    if (!notification) {
+      // Not delivered: release the claim so a later run can retry.
+      await prisma.sheqToolboxAttendance.updateMany({ where: { id: { in: attendanceIds }, recognitionSentAt: sentAt }, data: { recognitionSentAt: null } }).catch(() => {});
+      continue;
+    }
     sent += 1;
   }
   res.json({ success: true, data: { notified: sent, skipped: attendance.length - [...rowsByUser.values()].flat().length } });

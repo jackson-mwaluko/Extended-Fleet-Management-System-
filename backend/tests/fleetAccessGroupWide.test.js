@@ -3,6 +3,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 const db = vi.hoisted(() => ({
   fleetAccessGrant: { findFirst: vi.fn(), create: vi.fn(), update: vi.fn(), upsert: vi.fn() },
   fleetBundleAssignment: { findFirst: vi.fn(), findMany: vi.fn(async () => []), create: vi.fn(), update: vi.fn(), upsert: vi.fn() },
+  $transaction: vi.fn(async (work) => work(db)),
+  $executeRaw: vi.fn(async () => 0),
 }));
 vi.mock('../src/config/prisma.js', () => ({ default: db, prisma: db }));
 vi.mock('../src/utils/activity.js', () => ({ logActivity: vi.fn(async () => {}) }));

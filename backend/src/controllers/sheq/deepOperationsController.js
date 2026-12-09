@@ -182,9 +182,14 @@ export const issuePpeStock = asyncHandler(async (req, res) => {
   await assertCompanyRecord(prisma.employee, req.body.employeeId, stock.companyId, 'Employee');
   await assertCompanyRecord(prisma.driverProfile, req.body.driverId, stock.companyId, 'Driver');
   const result = await prisma.$transaction(async (tx) => {
-    const fresh = await tx.sheqPpeStockItem.findUnique({ where: { id: stock.id } });
-    if (!fresh?.isActive || fresh.quantityOnHand < qty) throw ApiError.conflict(`Insufficient ${fresh?.itemName || 'PPE'} stock. Available: ${fresh?.quantityOnHand || 0}`);
-    const updatedStock = await tx.sheqPpeStockItem.update({ where: { id: stock.id }, data: { quantityOnHand: { decrement: qty } } });
+    // Take the stock only if it is still there, in one statement: two issues
+    // racing for the last items can't both pass a stale check.
+    const taken = await tx.sheqPpeStockItem.updateMany({ where: { id: stock.id, isActive: true, quantityOnHand: { gte: qty } }, data: { quantityOnHand: { decrement: qty } } });
+    if (taken.count !== 1) {
+      const fresh = await tx.sheqPpeStockItem.findUnique({ where: { id: stock.id } });
+      throw ApiError.conflict(`Insufficient ${fresh?.itemName || 'PPE'} stock. Available: ${fresh?.quantityOnHand || 0}`);
+    }
+    const updatedStock = await tx.sheqPpeStockItem.findUnique({ where: { id: stock.id } });
     const issue = await tx.ppeIssue.create({ data: {
       companyId: stock.companyId, employeeId: req.body.employeeId || null, driverId: req.body.driverId || null, ppeType: stock.ppeType, quantity: qty,
       size: req.body.size || stock.sizeCode || null, condition: 'NEW', replacementDue: dt(req.body.replacementDue), expiryDate: stock.expiryDate,
@@ -323,7 +328,11 @@ export const updateTrainingRecord = asyncHandler(async (req, res) => {
     data.verifiedById = null;
     data.verifiedAt = null;
   }
-  const updated = await prisma.sheqTrainingRequirement.update({ where: { id: row.id }, data });
+  // Everything above was derived from the row as read; write only if it is
+  // still that version, so a concurrent edit isn't silently merged over.
+  const saved = await prisma.sheqTrainingRequirement.updateMany({ where: { id: row.id, updatedAt: row.updatedAt }, data });
+  if (saved.count !== 1) throw ApiError.conflict('This training record was just changed by someone else. Refresh and try again.');
+  const updated = await prisma.sheqTrainingRequirement.findUnique({ where: { id: row.id } });
   await logActivity({ userId: req.user.id, action: 'SHEQ_TRAINING_RECORD_UPDATE', entity: 'SheqTrainingRequirement', entityId: row.id, metadata: { status: updated.status }, ipAddress: req.ip });
   res.json({ success: true, data: updated });
 });
@@ -344,9 +353,23 @@ export const recognizeTrainingAttendee = asyncHandler(async (req, res) => {
     ? await prisma.employee.findUnique({ where: { id: driver.employeeId }, select: { userId: true } })
     : employee;
   if (!linkedEmployee?.userId) throw ApiError.badRequest('This attendee has no linked system account for notifications');
-  const notification = await notify({ userId: linkedEmployee.userId, type: 'SHEQ', title: 'Thank you for completing your training', message: `Thank you for attending ${row.trainingName}. Your participation and commitment to safe work are recognized.`, link: '/sheq/assurance' });
-  if (!notification) throw ApiError.badRequest('The attendee could not receive an in-app or mobile notification');
-  const updated = await prisma.sheqTrainingRequirement.update({ where: { id: row.id }, data: { recognitionSentAt: new Date() } });
+  // Claim the recognition before sending it, so two clicks send one thank-you.
+  const sentAt = new Date();
+  const claimed = await prisma.sheqTrainingRequirement.updateMany({ where: { id: row.id, recognitionSentAt: null, status: 'COMPLETED' }, data: { recognitionSentAt: sentAt } });
+  if (claimed.count !== 1) throw ApiError.conflict('Recognition has already been sent for this training record');
+  const release = () => prisma.sheqTrainingRequirement.updateMany({ where: { id: row.id, recognitionSentAt: sentAt }, data: { recognitionSentAt: null } }).catch(() => {});
+  let notification;
+  try {
+    notification = await notify({ userId: linkedEmployee.userId, type: 'SHEQ', title: 'Thank you for completing your training', message: `Thank you for attending ${row.trainingName}. Your participation and commitment to safe work are recognized.`, link: '/sheq/assurance' });
+  } catch (err) {
+    await release();
+    throw err;
+  }
+  if (!notification) {
+    await release();
+    throw ApiError.badRequest('The attendee could not receive an in-app or mobile notification');
+  }
+  const updated = await prisma.sheqTrainingRequirement.findUnique({ where: { id: row.id } });
   res.json({ success: true, data: updated });
 });
 

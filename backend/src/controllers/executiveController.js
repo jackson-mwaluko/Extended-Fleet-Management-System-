@@ -4,7 +4,7 @@ import { accessibleCompanyIds, canAccessCompany, activeCompanyIds } from '../uti
 import { buildComplianceAssetRows, buildComplianceDriverRows } from '../services/fleet/compliance.service.js';
 import { getControlTowerReadiness } from '../services/connectedOperations.service.js';
 import { mapLimit, DASHBOARD_CONCURRENCY } from '../utils/concurrency.js';
-import { cached, cachedSoon, TTL, DASHBOARD_CACHE } from '../utils/ttlCache.js';
+import { cached, cachedSoon, scopeKey, TTL, DASHBOARD_CACHE } from '../utils/ttlCache.js';
 import { resolveUserPermissions } from '../services/access/permissions.service.js';
 import { fleetPermissionsForUser } from '../utils/fleetAccess.js';
 import { displayCurrencyFor, displayCacheKey, convertAmount } from '../utils/displayCurrency.js';
@@ -371,7 +371,8 @@ export const executiveDashboard = asyncHandler(async (req, res) => {
   const build = () => buildExecutiveDashboard({ user: req.user, actingCompanyId: req.actingCompanyId, flags, display });
   const data = flags.fresh
     ? await build()
-    : await cached(`exec:dash:${req.user.id}:${req.actingCompanyId || 'ALL'}:${panels}:${displayCacheKey(display)}`, TTL.DASHBOARD, build, DASHBOARD_CACHE);
+    // Built from the role and the resolved company scope: shared by viewers who have both the same.
+    : await cached(`exec:dash:${scopeKey(req.user.role, await resolveExecutiveScope(req.user, req.actingCompanyId))}:${panels}:${displayCacheKey(display)}`, TTL.DASHBOARD, build, DASHBOARD_CACHE);
   if (['GCEO', 'GCFO', 'GENERAL_MANAGER'].includes(req.user.role)) {
     const [permissions, fleetPermissions] = await Promise.all([
       resolveUserPermissions(req.user.id, req.actingCompanyId), fleetPermissionsForUser(req.user, req.actingCompanyId),
@@ -760,7 +761,7 @@ export const cfoDashboard = asyncHandler(async (req, res) => {
   const fresh = req.query.fresh === '1' || req.query.fresh === 'true';
   const display = await displayCurrencyFor(req.user);
   const build = () => buildCfoDashboard({ user: req.user, actingCompanyId: req.actingCompanyId, display });
-  const data = fresh ? await build() : await cached(`cfo:dash:${req.user.id}:${req.actingCompanyId || 'ALL'}:${displayCacheKey(display)}`, TTL.DASHBOARD, build, DASHBOARD_CACHE);
+  const data = fresh ? await build() : await cached(`cfo:dash:${scopeKey(await resolveExecutiveScope(req.user, req.actingCompanyId))}:${displayCacheKey(display)}`, TTL.DASHBOARD, build, DASHBOARD_CACHE);
   // GCFO visibility follows the leadership matrix, so a revoked grant hides the
   // figures immediately even while the cached aggregate is still warm.
   if (req.user.role === 'GCFO') {
@@ -916,7 +917,7 @@ export const cfoAnalytics = asyncHandler(async (req, res) => {
   const fresh = req.query.fresh === '1' || req.query.fresh === 'true';
   const display = await displayCurrencyFor(req.user);
   const build = () => buildCfoAnalytics({ user: req.user, actingCompanyId: req.actingCompanyId, months, display });
-  const data = fresh ? await build() : await cached(`cfo:analytics:${req.user.id}:${req.actingCompanyId || 'ALL'}:${months}:${displayCacheKey(display)}`, TTL.DASHBOARD, build, DASHBOARD_CACHE);
+  const data = fresh ? await build() : await cached(`cfo:analytics:${scopeKey(await resolveExecutiveScope(req.user, req.actingCompanyId))}:${months}:${displayCacheKey(display)}`, TTL.DASHBOARD, build, DASHBOARD_CACHE);
   res.json({ success: true, data });
 });
 

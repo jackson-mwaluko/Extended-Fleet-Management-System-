@@ -60,16 +60,22 @@ export async function endExpiredStatusPeriods(now = new Date()) {
       await prisma.driverStatusHistory.update({ where: { id: row.id }, data: { resolvedAt: now } });
       continue;
     }
+    // Each write only from the state read above: a period ended by another
+    // run (or a driver whose status changed meanwhile) is not reinstated twice.
     // eslint-disable-next-line no-await-in-loop
-    await prisma.$transaction([
-      prisma.driverStatusHistory.update({ where: { id: row.id }, data: { resolvedAt: now } }),
-      prisma.driverStatusHistory.create({ data: {
+    const reinstated = await prisma.$transaction(async (tx) => {
+      const closed = await tx.driverStatusHistory.updateMany({ where: { id: row.id, resolvedAt: null }, data: { resolvedAt: now } });
+      if (closed.count !== 1) return false;
+      const freed = await tx.driverProfile.updateMany({ where: { id: row.driverId, opStatus: row.newStatus }, data: { opStatus: 'AVAILABLE' } });
+      if (freed.count !== 1) return false; // status changed meanwhile: only closed off, not reset
+      await tx.driverStatusHistory.create({ data: {
         companyId: row.companyId, driverId: row.driverId, previousStatus: row.newStatus, newStatus: 'AVAILABLE', actionType: 'REINSTATEMENT',
         reason: `${String(row.newStatus).replace(/_/g, ' ').toLowerCase()} ended on ${new Date(row.effectiveTo).toLocaleDateString('en-GB')}`,
         effectiveFrom: now, resolvedAt: now, createdById: row.createdById,
-      } }),
-      prisma.driverProfile.update({ where: { id: row.driverId }, data: { opStatus: 'AVAILABLE' } }),
-    ]);
+      } });
+      return true;
+    });
+    if (!reinstated) continue;
     ended += 1;
     const tc = driver.assignedCoordinatorId ? await prisma.employee.findUnique({ where: { id: driver.assignedCoordinatorId }, select: { userId: true } }).catch(() => null) : null;
     if (tc?.userId) {

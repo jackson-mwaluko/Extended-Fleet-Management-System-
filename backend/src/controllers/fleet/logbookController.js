@@ -142,7 +142,11 @@ export const updateLogbook = asyncHandler(async (req, res) => {
   else if (b.action === 'AUTHORIZE') { data.status = 'AUTHORIZED'; data.authorizedById = req.user.id; data.authorizedAt = new Date(); }
   else if (b.action === 'REJECT') data.status = 'REJECTED';
   for (const k of ['repairDescription', 'partsUsed', 'repairCost', 'workshopJobNumber', 'oilLitres', 'oilType', 'notes']) if (k in b) data[k] = b[k];
-  const updated = await prisma.vehicleLogbookEntry.update({ where: { id: row.id }, data });
+  // Conditional update: a verify/authorize/reject only lands if the entry is
+  // still at the status read above, so two reviewers cannot both act on it.
+  const result = await prisma.vehicleLogbookEntry.updateMany({ where: { id: row.id, ...(b.action ? { status: row.status } : {}) }, data });
+  if (result.count !== 1) throw ApiError.conflict('This logbook entry was just changed by someone else. Refresh and try again.');
+  const updated = await prisma.vehicleLogbookEntry.findUnique({ where: { id: row.id } });
   await logActivity({ userId: req.user.id, action: 'UPDATE', entity: 'VehicleLogbookEntry', entityId: row.id, metadata: { action: b.action || 'edit' }, ipAddress: req.ip });
   res.json({ success: true, data: updated });
 });

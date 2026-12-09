@@ -66,7 +66,7 @@ export function submitOwnPayable(model, entity) {
     await guard(req, row.companyId);
     if (row.createdById !== req.user.id) throw ApiError.forbidden('Only the person who recorded it can submit it');
     assertTransition(row.status, 'SUBMITTED');
-    const updated = await prisma[model].update({ where: { id: row.id }, data: { status: 'SUBMITTED' } });
+    const updated = await updateIfStatus(model, row.id, 'status', row.status, { status: 'SUBMITTED' });
     await logActivity({ userId: req.user.id, action: 'SUBMIT', entity, entityId: row.id, ipAddress: req.ip });
     res.json({ success: true, data: updated });
   });
@@ -75,6 +75,14 @@ export function submitOwnPayable(model, entity) {
 async function guard(req, companyId) {
   if (!companyId) throw ApiError.badRequest('companyId is required');
   if (!(await canAccessFleetCompany(req.user, companyId))) throw ApiError.forbidden('No fleet access to this company');
+}
+
+// Conditional update: the write only lands if the row is still at the status
+// that was checked, so two reviewers acting at once cannot both move it.
+async function updateIfStatus(model, id, field, expected, data) {
+  const result = await prisma[model].updateMany({ where: { id, [field]: expected }, data });
+  if (result.count !== 1) throw ApiError.conflict('This record was changed by someone else. Refresh and try again.');
+  return prisma[model].findUnique({ where: { id } });
 }
 
 // ── Driver earnings (mileage + allowances, unified) ──────────────────────────
@@ -129,7 +137,7 @@ export const transitionEarning = asyncHandler(async (req, res) => {
   await guard(req, row.companyId);
   const to = req.body.to;
   assertTransition(row.status, to);
-  const updated = await prisma.fleetEarning.update({ where: { id: row.id }, data: { status: to, approvedById: req.user.id } });
+  const updated = await updateIfStatus('fleetEarning', row.id, 'status', row.status, { status: to, approvedById: req.user.id });
   await logActivity({ userId: req.user.id, action: 'UPDATE', entity: 'FleetEarning', entityId: row.id, metadata: { to }, ipAddress: req.ip });
   res.json({ success: true, data: updated });
 });
@@ -352,7 +360,7 @@ export const transitionExpense = asyncHandler(async (req, res) => {
   const reason = String(req.body.reason || req.body.note || '').trim() || null;
   // Rejection is final, so it must say why (a return keeps working without one, as the mobile app sends it).
   if (to === 'REJECTED' && !reason) throw ApiError.badRequest('Give a reason when rejecting an expense');
-  const updated = await prisma.tripExpense.update({ where: { id: row.id }, data: { status: to, approvedById: req.user.id, ...(to === 'REJECTED' || to === 'RETURNED' ? { rejectionReason: reason } : {}) } });
+  const updated = await updateIfStatus('tripExpense', row.id, 'status', row.status, { status: to, approvedById: req.user.id, ...(to === 'REJECTED' || to === 'RETURNED' ? { rejectionReason: reason } : {}) });
   await writeHistory(row.id, req.user.id, 'TRANSITION', { fromStatus: row.status, toStatus: to, note: reason });
   await logActivity({ userId: req.user.id, action: 'TRANSITION', entity: 'TripExpense', entityId: row.id, metadata: { from: row.status, to, reason }, ipAddress: req.ip });
   res.json({ success: true, data: updated });
@@ -461,7 +469,7 @@ export const transitionFine = asyncHandler(async (req, res) => {
     throw ApiError.badRequest('action must be APPROVE or REJECT');
   }
 
-  const updated = await prisma.fine.update({ where: { id: row.id }, data });
+  const updated = await updateIfStatus('fine', row.id, 'approvalStatus', stage, data);
   await logActivity({ userId: req.user.id, action: 'UPDATE', entity: 'Fine', entityId: row.id, metadata: { approvalStatus: updated.approvalStatus, action }, ipAddress: req.ip });
   res.json({ success: true, data: updated });
 });

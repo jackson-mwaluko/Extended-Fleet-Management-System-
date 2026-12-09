@@ -22,7 +22,7 @@ import LanguageSwitcher from './LanguageSwitcher.jsx';
 import { CurrencySwitcher } from '../common/CurrencyPreference.jsx';
 import { useAuth } from '../../context/AuthContext.jsx';
 import { useToast } from '../../context/ToastContext.jsx';
-import { api, getAccessToken } from '../../api/client.js';
+import { api, baseURL, getAccessToken } from '../../api/client.js';
 import { DRAWER_WIDTH } from './Sidebar.jsx';
 import GlobalSearch from './GlobalSearch.jsx';
 import CompanySwitcher from './CompanySwitcher.jsx';
@@ -45,7 +45,7 @@ const ROLE_LABELS = {
   TRANSPORT_MANAGER: 'Transport Manager', OPERATIONS_MANAGER: 'Operations Manager', TRANSPORT_COORDINATOR: 'Transport Coordinator',
   DRIVER: 'Driver', EMPLOYEE: 'Employee',
 };
-const API_BASE = import.meta.env.VITE_API_URL || '/api';
+const API_BASE = baseURL;
 
 export default function Topbar({ onMenuClick, onToggleCollapse, collapsed, drawerWidth = DRAWER_WIDTH, allowSidebarCollapse = true, moduleCount = 0 }) {
   const theme = useTheme();

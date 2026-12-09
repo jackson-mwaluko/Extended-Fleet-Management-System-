@@ -252,9 +252,13 @@ export async function applyOperationalEffects(trip, row, userId, db = prisma, { 
   if (preserveStatus) delete tripData.status;
   if (Object.keys(tripData).length > 1) await db.trip.update({ where: { id: trip.id }, data: tripData });
   if (row.odometer && trip.vehicleId) {
-    const vehicle = await db.vehicle.findUnique({ where: { id: trip.vehicleId }, select: { currentOdometer: true } });
-    if (!vehicle?.currentOdometer || Number(row.odometer) >= Number(vehicle.currentOdometer)) {
-      await db.vehicle.update({ where: { id: trip.vehicleId }, data: { currentOdometer: row.odometer, updatedById: userId } });
+    // Conditional update: the odometer only moves forward, checked against the
+    // value in the database at write time.
+    const moved = await db.vehicle.updateMany({
+      where: { id: trip.vehicleId, OR: [{ currentOdometer: null }, { currentOdometer: { lte: row.odometer } }] },
+      data: { currentOdometer: row.odometer, updatedById: userId },
+    });
+    if (moved.count === 1) {
       await db.vehicleOdometerEntry.create({ data: { companyId: trip.companyId, vehicleId: trip.vehicleId, tripId: trip.id, odometer: row.odometer, source: row.onBehalfOfDriver ? 'TC_DAILY_UPDATE' : 'DRIVER_DAILY_UPDATE', note: row.remarks || row.checkNotes || null, photoKey: row.photoKey || null, enteredById: userId } });
     }
   }

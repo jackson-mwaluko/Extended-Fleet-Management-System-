@@ -6,6 +6,7 @@ import { notify } from '../services/notification.service.js';
 import { ROLE_RANK } from '../middleware/rbac.js';
 import { getMaxAssignments } from './settingsController.js';
 import { assignmentScopeWhere, companyScopeWhere } from '../utils/companyScope.js';
+import { nextHandoverNo } from '../utils/numberSequence.js';
 
 const detailInclude = {
   asset: { select: { id: true, serialNumber: true, name: true, type: true, model: true } },
@@ -72,10 +73,20 @@ export const assignAsset = asyncHandler(async (req, res) => {
     }
   }
 
-  const count = await prisma.handover.count();
-  const documentNo = `HND-${String(count + 1).padStart(5, '0')}`;
+  const documentNo = await nextHandoverNo();
 
   const assignment = await prisma.$transaction(async (tx) => {
+    // Claim the asset with one conditional update: of two simultaneous
+    // assignments (or an assignment racing a request approval) only one
+    // finds it unassigned.
+    const claimed = await tx.asset.updateMany({ where: { id: assetId, status: { not: 'ASSIGNED' } }, data: { status: 'ASSIGNED' } });
+    if (claimed.count !== 1) throw ApiError.conflict('Asset is already assigned');
+    // Lock the employee so two assignments can't both pass the capacity check.
+    await tx.$executeRaw`SELECT id FROM "User" WHERE id = ${employeeId} FOR UPDATE`;
+    const held = await tx.assetAssignment.count({ where: { employeeId, status: 'ACTIVE' } });
+    if (held >= max && !(req.user.role === 'SUPER_ADMIN' && overrideCapacity)) {
+      throw ApiError.badRequest(`This person already holds ${held} of ${max} allowed assets (full). A Super Admin can override the limit.`);
+    }
     const a = await tx.assetAssignment.create({
       data: {
         assetId, employeeId, issuedById: req.user.id, conditionOut, notes,
@@ -84,7 +95,6 @@ export const assignAsset = asyncHandler(async (req, res) => {
       },
       include: { employee: { select: { id: true, firstName: true, lastName: true } }, asset: true, handover: true },
     });
-    await tx.asset.update({ where: { id: assetId }, data: { status: 'ASSIGNED' } });
     await tx.assetHistory.create({
       data: { assetId, action: 'ASSIGNED', details: `Assigned (doc ${documentNo})`, performedBy: req.user.id },
     });
@@ -110,10 +120,14 @@ export const returnAsset = asyncHandler(async (req, res) => {
   if (assignment.status !== 'ACTIVE') throw ApiError.badRequest('Assignment is not active');
 
   const updated = await prisma.$transaction(async (tx) => {
-    const a = await tx.assetAssignment.update({
-      where: { id: req.params.id },
+    // Close only if still ACTIVE: a double return, or a return racing a
+    // transfer, must not put an asset someone now holds back in stock.
+    const closed = await tx.assetAssignment.updateMany({
+      where: { id: req.params.id, status: 'ACTIVE' },
       data: { status: 'RETURNED', returnedAt: new Date(), conditionIn, notes },
     });
+    if (closed.count !== 1) throw ApiError.conflict('Assignment is not active');
+    const a = await tx.assetAssignment.findUnique({ where: { id: req.params.id } });
     await tx.asset.update({ where: { id: assignment.assetId }, data: { status: 'IN_STOCK' } });
     await tx.assetHistory.create({
       data: { assetId: assignment.assetId, action: 'RETURNED', details: conditionIn || 'Returned', performedBy: req.user.id },
@@ -132,14 +146,14 @@ export const transferAsset = asyncHandler(async (req, res) => {
   if (!current) throw ApiError.notFound('Assignment not found');
   if (current.status !== 'ACTIVE') throw ApiError.badRequest('Assignment is not active');
 
-  const count = await prisma.handover.count();
-  const documentNo = `HND-${String(count + 1).padStart(5, '0')}`;
+  const documentNo = await nextHandoverNo();
 
   const result = await prisma.$transaction(async (tx) => {
-    await tx.assetAssignment.update({
-      where: { id: req.params.id },
+    const closed = await tx.assetAssignment.updateMany({
+      where: { id: req.params.id, status: 'ACTIVE' },
       data: { status: 'TRANSFERRED', returnedAt: new Date(), conditionIn },
     });
+    if (closed.count !== 1) throw ApiError.conflict('Assignment is not active');
     const a = await tx.assetAssignment.create({
       data: {
         assetId: current.assetId, employeeId: newEmployeeId, issuedById: req.user.id, notes,

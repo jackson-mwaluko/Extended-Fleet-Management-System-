@@ -29,9 +29,31 @@ function validateDates(startDate, endDate) {
   return { start, end };
 }
 
-async function assertNoOverlappingVehicleHandovers({ companyId, vehicleIds, start, end, excludeInviteId = null }) {
+// Lock order for handover work: the handover row first, then its trucks in id order.
+async function lockHandover(tx, handoverId) {
+  await tx.$executeRaw`SELECT id FROM "FleetCoordinatorHandover" WHERE id = ${handoverId} FOR UPDATE`;
+}
+
+async function lockVehicles(tx, vehicleIds) {
+  for (const id of [...new Set(vehicleIds)].sort()) {
+    // eslint-disable-next-line no-await-in-loop
+    await tx.$executeRaw`SELECT id FROM "Vehicle" WHERE id = ${id} FOR UPDATE`;
+  }
+}
+
+// The handover's status follows its invites; computed inside the transaction
+// that holds the handover lock so concurrent answers cannot leave it stale.
+async function refreshHandoverStatus(tx, handoverId) {
+  const invites = await tx.fleetHandoverInvite.findMany({ where: { handoverId }, select: { status: true } });
+  const accepted = invites.filter((x) => x.status === 'ACCEPTED').length;
+  const pending = invites.filter((x) => x.status === 'PENDING').length;
+  const status = accepted && !pending ? 'ACTIVE' : accepted ? 'PARTIALLY_ACCEPTED' : 'INVITED';
+  await tx.fleetCoordinatorHandover.updateMany({ where: { id: handoverId, status: { in: ACTIVE_HANDOVER_STATUSES } }, data: { status } });
+}
+
+async function assertNoOverlappingVehicleHandovers({ companyId, vehicleIds, start, end, excludeInviteId = null }, db = prisma) {
   if (!vehicleIds?.length) return;
-  const conflict = await prisma.fleetHandoverVehicle.findFirst({
+  const conflict = await db.fleetHandoverVehicle.findFirst({
     where: {
       vehicleId: { in: vehicleIds },
       status: { in: ['PENDING', 'TEMPORARILY_ASSIGNED'] },
@@ -53,7 +75,7 @@ async function assertNoOverlappingVehicleHandovers({ companyId, vehicleIds, star
     },
   });
   if (!conflict) return;
-  const vehicle = await prisma.vehicle.findUnique({ where: { id: conflict.vehicleId }, select: { registrationNumber: true } });
+  const vehicle = await db.vehicle.findUnique({ where: { id: conflict.vehicleId }, select: { registrationNumber: true } });
   throw ApiError.conflict(
     `${vehicle?.registrationNumber || 'This truck'} already has a pending or active handover that overlaps the selected dates. Restore, cancel or choose a non-overlapping period first.`,
   );
@@ -121,27 +143,43 @@ export async function createHandover({ companyId, sourceCoordinatorId, reasonTyp
     recipients.push(recipient);
   }
 
-  const handover = await prisma.fleetCoordinatorHandover.create({
-    data: {
-      companyId, sourceCoordinatorId, reasonType, reason: reason || null, leaveRequestId,
-      startDate: start, endDate: end, managerInitiated, createdById: actorId || null,
-      status: cleanInvites.length ? 'INVITED' : 'DRAFT',
-      invites: {
-        create: cleanInvites.map((invite) => ({
-          recipientCoordinatorId: invite.recipientCoordinatorId,
-          message: invite.message,
-          vehicles: {
-            create: invite.vehicleIds.map((vehicleId) => ({
-              vehicleId,
-              originalCoordinatorId: sourceCoordinatorId,
-              temporaryCoordinatorId: invite.recipientCoordinatorId,
-            })),
-          },
-        })),
+  const handover = await prisma.$transaction(async (tx) => {
+    // Lock the trucks (id order) and re-check overlaps: two handovers of the
+    // same truck at once cannot both pass the check above.
+    await lockVehicles(tx, allVehicleIds);
+    await assertNoOverlappingVehicleHandovers({ companyId, vehicleIds: allVehicleIds, start, end }, tx);
+    // Then the receiving TCs (Employee, last in the lock order, id order) and
+    // re-count their capacity: two handovers to the same TC can't both fit.
+    for (const id of [...new Set(cleanInvites.map((i) => i.recipientCoordinatorId))].sort()) {
+      // eslint-disable-next-line no-await-in-loop
+      await tx.$executeRaw`SELECT id FROM "Employee" WHERE id = ${id} FOR UPDATE`;
+    }
+    for (const invite of cleanInvites) {
+      // eslint-disable-next-line no-await-in-loop
+      await assertCoordinatorHandoverCapacity({ companyId, coordinatorId: invite.recipientCoordinatorId, additional: invite.vehicleIds.length }, tx);
+    }
+    return tx.fleetCoordinatorHandover.create({
+      data: {
+        companyId, sourceCoordinatorId, reasonType, reason: reason || null, leaveRequestId,
+        startDate: start, endDate: end, managerInitiated, createdById: actorId || null,
+        status: cleanInvites.length ? 'INVITED' : 'DRAFT',
+        invites: {
+          create: cleanInvites.map((invite) => ({
+            recipientCoordinatorId: invite.recipientCoordinatorId,
+            message: invite.message,
+            vehicles: {
+              create: invite.vehicleIds.map((vehicleId) => ({
+                vehicleId,
+                originalCoordinatorId: sourceCoordinatorId,
+                temporaryCoordinatorId: invite.recipientCoordinatorId,
+              })),
+            },
+          })),
+        },
       },
-    },
-    include: { invites: { include: { vehicles: true } } },
-  });
+      include: { invites: { include: { vehicles: true } } },
+    });
+  }, { timeout: 15000, maxWait: 10000 });
 
   await Promise.all(recipients.map((recipient) => recipient.userId ? notify({
     userId: recipient.userId,
@@ -181,6 +219,27 @@ export async function acceptInvite({ inviteId, recipientEmployeeId, actorId, res
 
   const now = new Date();
   await prisma.$transaction(async (tx) => {
+    // Handover, then trucks. Answer the invite only while it is still pending.
+    await lockHandover(tx, invite.handoverId);
+    await lockVehicles(tx, invite.vehicles.map((v) => v.vehicleId));
+    await tx.$executeRaw`SELECT id FROM "Employee" WHERE id = ${invite.recipientCoordinatorId} FOR UPDATE`;
+    await assertCoordinatorHandoverCapacity({
+      companyId: invite.handover.companyId,
+      coordinatorId: invite.recipientCoordinatorId,
+      additional: invite.vehicles.length,
+      excludeInviteId: invite.id,
+    }, tx);
+    const handoverNow = await tx.fleetCoordinatorHandover.findUnique({ where: { id: invite.handoverId }, select: { status: true } });
+    if (!handoverNow || !ACTIVE_HANDOVER_STATUSES.includes(handoverNow.status)) throw ApiError.conflict('This handover has ended or was cancelled');
+    const answered = await tx.fleetHandoverInvite.updateMany({ where: { id: invite.id, status: 'PENDING' }, data: { status: 'ACCEPTED', respondedAt: now, responseNote: responseNote || null } });
+    if (answered.count !== 1) throw ApiError.conflict('This invitation has already been responded to');
+    await assertNoOverlappingVehicleHandovers({
+      companyId: invite.handover.companyId,
+      vehicleIds: invite.vehicles.map((v) => v.vehicleId),
+      start: invite.handover.startDate,
+      end: invite.handover.endDate,
+      excludeInviteId: invite.id,
+    }, tx);
     // Parallel, not a sequential for-await loop: each round trip to Supabase
     // adds latency, and a multi-truck handover run serially could exceed
     // Prisma's interactive-transaction timeout — the engine then closes the
@@ -199,14 +258,8 @@ export async function acceptInvite({ inviteId, recipientEmployeeId, actorId, res
       // only in FleetHandoverVehicle and is resolved dynamically by Fleet APIs.
       await tx.fleetHandoverVehicle.update({ where: { id: item.id }, data: { status: 'TEMPORARILY_ASSIGNED', assignedAt: now } });
     }));
-    await tx.fleetHandoverInvite.update({ where: { id: invite.id }, data: { status: 'ACCEPTED', respondedAt: now, responseNote: responseNote || null } });
+    await refreshHandoverStatus(tx, invite.handoverId);
   }, { timeout: 15000, maxWait: 10000 });
-
-  const invites = await prisma.fleetHandoverInvite.findMany({ where: { handoverId: invite.handoverId }, select: { status: true } });
-  const accepted = invites.filter((x) => x.status === 'ACCEPTED').length;
-  const pending = invites.filter((x) => x.status === 'PENDING').length;
-  const status = accepted && !pending ? 'ACTIVE' : accepted ? 'PARTIALLY_ACCEPTED' : 'INVITED';
-  await prisma.fleetCoordinatorHandover.update({ where: { id: invite.handoverId }, data: { status } });
 
   const [source, recipient] = await Promise.all([
     prisma.employee.findUnique({ where: { id: invite.handover.sourceCoordinatorId }, select: { userId: true, firstName: true, lastName: true } }),
@@ -239,10 +292,13 @@ export async function declineInvite({ inviteId, recipientEmployeeId, responseNot
   if (!invite) throw ApiError.notFound('Handover invitation not found');
   if (invite.recipientCoordinatorId !== recipientEmployeeId) throw ApiError.forbidden('This handover invitation belongs to another Transport Coordinator');
   if (invite.status !== 'PENDING') throw ApiError.badRequest('This invitation has already been responded to');
-  await prisma.$transaction([
-    prisma.fleetHandoverInvite.update({ where: { id: invite.id }, data: { status: 'DECLINED', respondedAt: new Date(), responseNote: responseNote || null } }),
-    prisma.fleetHandoverVehicle.updateMany({ where: { inviteId: invite.id, status: 'PENDING' }, data: { status: 'CANCELLED' } }),
-  ]);
+  await prisma.$transaction(async (tx) => {
+    await lockHandover(tx, invite.handoverId);
+    const answered = await tx.fleetHandoverInvite.updateMany({ where: { id: invite.id, status: 'PENDING' }, data: { status: 'DECLINED', respondedAt: new Date(), responseNote: responseNote || null } });
+    if (answered.count !== 1) throw ApiError.conflict('This invitation has already been responded to');
+    await tx.fleetHandoverVehicle.updateMany({ where: { inviteId: invite.id, status: 'PENDING' }, data: { status: 'CANCELLED' } });
+    await refreshHandoverStatus(tx, invite.handoverId);
+  });
   const source = await prisma.employee.findUnique({ where: { id: invite.handover.sourceCoordinatorId }, select: { userId: true } });
   if (source?.userId) await notify({ userId: source.userId, type: 'FLEET', title: 'Fleet handover declined', message: 'A Transport Coordinator declined your handover invitation.', link: '/fleet/my-fleet?handover=1' });
   return { id: invite.id, status: 'DECLINED' };
@@ -255,10 +311,17 @@ export async function restoreHandover(handoverId, actorId = null) {
   });
   if (!handover) throw ApiError.notFound('Handover not found');
   if (['COMPLETED', 'CANCELLED', 'EXPIRED'].includes(handover.status)) return handover;
-  const items = handover.invites.flatMap((i) => i.vehicles).filter((v) => v.status === 'TEMPORARILY_ASSIGNED');
   const now = new Date();
-  const affectedVehicles = items.length ? await prisma.vehicle.findMany({ where: { id: { in: items.map((x) => x.vehicleId) } }, select: { id: true, assignedDriverId: true } }) : [];
-  await prisma.$transaction(async (tx) => {
+  // Lock the handover and work from its current invites: an invite accepted
+  // a moment ago is restored too, and a second restore does nothing.
+  const items = await prisma.$transaction(async (tx) => {
+    await lockHandover(tx, handover.id);
+    const fresh = await tx.fleetCoordinatorHandover.findUnique({
+      where: { id: handover.id },
+      include: { invites: { include: { vehicles: true } } },
+    });
+    if (!fresh || ['COMPLETED', 'CANCELLED', 'EXPIRED'].includes(fresh.status)) return null;
+    const items = fresh.invites.flatMap((i) => i.vehicles).filter((v) => v.status === 'TEMPORARILY_ASSIGNED');
     // See acceptInvite: parallelize per-item work instead of a sequential
     // for-await loop so a multi-truck restore can't exceed Prisma's
     // interactive-transaction timeout and get closed mid-loop.
@@ -272,7 +335,10 @@ export async function restoreHandover(handoverId, actorId = null) {
       await tx.fleetHandoverVehicle.update({ where: { id: item.id }, data: { status: 'RESTORED', restoredAt: now } });
     }));
     await tx.fleetCoordinatorHandover.update({ where: { id: handover.id }, data: { status: 'COMPLETED', completedAt: now, completedById: actorId } });
+    return items;
   }, { timeout: 15000, maxWait: 10000 });
+  if (!items) return prisma.fleetCoordinatorHandover.findUnique({ where: { id: handover.id }, include: { invites: { include: { vehicles: true } } } });
+  const affectedVehicles = items.length ? await prisma.vehicle.findMany({ where: { id: { in: items.map((x) => x.vehicleId) } }, select: { id: true, assignedDriverId: true } }) : [];
   const affectedDriverIds = affectedVehicles.map((x) => x.assignedDriverId).filter(Boolean);
   if (affectedDriverIds.length) {
     const affectedDrivers = await prisma.driverProfile.findMany({ where: { id: { in: affectedDriverIds } }, select: { employeeId: true } });

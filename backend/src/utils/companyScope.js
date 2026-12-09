@@ -18,6 +18,8 @@ import { resolveCompanyAccess } from '../services/access/permissions.service.js'
  * The returned value is either the string 'ALL' (no company filter) or an array
  * of company ids to constrain queries by.
  */
+export const USER_ACCESS_KEY = 'useraccess:';
+
 export async function accessibleCompanyIds(user) {
   if (!user) return [];
   if (['GCEO', 'GCFO', 'GENERAL_MANAGER'].includes(user.role)) {
@@ -29,10 +31,11 @@ export async function accessibleCompanyIds(user) {
   // Load the explicit access set if it wasn't included on the user object.
   let ids = Array.isArray(user.companies) ? user.companies.map((c) => c.id) : null;
   if (ids === null) {
-    const full = await prisma.user.findUnique({
+    // Read once per user for 30s; any User write clears it (services/cacheWatch.js).
+    const full = await cached(`${USER_ACCESS_KEY}${user.id}`, TTL.PERMISSIONS, () => prisma.user.findUnique({
       where: { id: user.id },
       select: { companyId: true, allCompanies: true, companies: { select: { id: true } } },
-    });
+    }));
     if (full?.allCompanies) return 'ALL';
     ids = (full?.companies || []).map((c) => c.id);
     if (full?.companyId) ids.push(full.companyId);

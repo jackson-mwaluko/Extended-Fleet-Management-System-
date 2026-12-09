@@ -124,6 +124,7 @@ dashRouter.get('/me', dashboard.myDashboard);
 dashRouter.get('/my-desk', connectedOps.myDesk);
 dashRouter.get('/recent', dashboard.recentActivity);
 dashRouter.post('/run-reminders', authorize('SUPER_ADMIN', 'ICT_ADMIN'), dashboard.runReminders);
+dashRouter.get('/cache-stats', authorize('SUPER_ADMIN'), dashboard.cacheStatistics);
 router.use('/dashboard', dashRouter);
 
 // V23 connected operational flow — exception-first desk, cross-department action

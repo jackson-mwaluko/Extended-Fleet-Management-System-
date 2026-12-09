@@ -764,6 +764,7 @@ const _syncSw = <String, String>{
   'Discard': 'Futa',
   'Discard this change?': 'Futa badiliko hili?',
   'It will not be sent to the server.': 'Halitatumwa kwenye mfumo.',
+  'Someone else already changed this.': 'Mtu mwingine ameshabadilisha hili.',
   'Changes not sent yet': 'Mabadiliko bado hayajatumwa',
   'changes are still saved on this phone. They will be sent the next time you sign in here with a connection.': 'mabadiliko bado yamehifadhiwa kwenye simu hii. Yatatumwa utakapoingia tena hapa ukiwa na mtandao.',
   'Delay explanation': 'Maelezo ya kuchelewa',

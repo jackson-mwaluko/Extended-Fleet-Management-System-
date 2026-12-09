@@ -61,29 +61,32 @@ async function assertTripComplianceGate({
 
 
 // A driver must be operationally eligible before assignment/offer.
-export async function assertDriverEligible(driverId, companyId = null) {
-  const d = await prisma.driverProfile.findUnique({ where: { id: driverId } });
+export async function assertDriverEligible(driverId, companyId = null, db = prisma) {
+  const d = await db.driverProfile.findUnique({ where: { id: driverId } });
   if (!d || d.deletedAt) throw ApiError.badRequest('Driver not found');
   if (companyId && d.companyId !== companyId) throw ApiError.badRequest('Driver belongs to another company');
   if (!d.isActive || ['SUSPENDED', 'TERMINATED', 'INACTIVE', 'ON_LEAVE', 'MEDICAL_RESTRICTION', 'LICENCE_EXPIRED'].includes(d.opStatus)) {
-    const restriction = await prisma.driverStatusHistory.findFirst({ where: { driverId: d.id, resolvedAt: null }, orderBy: { createdAt: 'desc' } }).catch(() => null);
+    const restriction = await db.driverStatusHistory.findFirst({ where: { driverId: d.id, resolvedAt: null }, orderBy: { createdAt: 'desc' } }).catch(() => null);
     throw ApiError.badRequest(`Driver is not available (${d.opStatus})${restriction?.reason ? `: ${restriction.reason}` : ''}`);
   }
   await assertMandatoryDriverTraining(d.id, d.companyId);
   return d;
 }
 
-export async function assertAssignmentAvailability({ companyId, driverId, vehicleId, trailerId, excludeTripId = null }) {
+// Pass a transaction client (as the second argument, or as `db` in the first)
+// to run the checks inside it — after locking the rows, the result holds for
+// the rest of that transaction.
+export async function assertAssignmentAvailability({ companyId, driverId, vehicleId, trailerId, excludeTripId = null, db: dbOption = null }, db = dbOption || prisma) {
   const conflictWhere = { status: { in: ACTIVE_ASSIGNMENT_STATUSES }, deletedAt: null };
   if (excludeTripId) conflictWhere.id = { not: excludeTripId };
 
   const [driver, vehicle, trailer, driverConflict, vehicleConflict, trailerConflict] = await Promise.all([
-    driverId ? assertDriverEligible(driverId, companyId) : null,
-    vehicleId ? prisma.vehicle.findUnique({ where: { id: vehicleId } }) : null,
-    trailerId ? prisma.trailer.findUnique({ where: { id: trailerId } }) : null,
-    driverId ? prisma.trip.findFirst({ where: { ...conflictWhere, driverId }, select: { number: true, status: true } }) : null,
-    vehicleId ? prisma.trip.findFirst({ where: { ...conflictWhere, vehicleId }, select: { number: true, status: true } }) : null,
-    trailerId ? prisma.trip.findFirst({ where: { ...conflictWhere, trailerId }, select: { number: true, status: true } }) : null,
+    driverId ? assertDriverEligible(driverId, companyId, db) : null,
+    vehicleId ? db.vehicle.findUnique({ where: { id: vehicleId } }) : null,
+    trailerId ? db.trailer.findUnique({ where: { id: trailerId } }) : null,
+    driverId ? db.trip.findFirst({ where: { ...conflictWhere, driverId }, select: { number: true, status: true } }) : null,
+    vehicleId ? db.trip.findFirst({ where: { ...conflictWhere, vehicleId }, select: { number: true, status: true } }) : null,
+    trailerId ? db.trip.findFirst({ where: { ...conflictWhere, trailerId }, select: { number: true, status: true } }) : null,
   ]);
 
   if (vehicleId) {
@@ -209,7 +212,17 @@ export async function createTrip(data, actor) {
   }
   const number = await nextTripNumber();
   return prisma.$transaction(async (tx) => {
+    // Lock order: Vehicle (assertTruckAvailable), Trailer, DriverProfile — then
+    // re-check the trailer and driver inside the transaction.
     await assertTruckAvailable(tx, { vehicleId: resolved.vehicleId });
+    if (resolved.trailerId) await tx.$executeRaw`SELECT id FROM "Trailer" WHERE id = ${resolved.trailerId} FOR UPDATE`;
+    if (resolved.driverId) await tx.$executeRaw`SELECT id FROM "DriverProfile" WHERE id = ${resolved.driverId} FOR UPDATE`;
+    await assertAssignmentAvailability({
+      companyId: resolved.companyId,
+      driverId: resolved.driverId || null,
+      vehicleId: resolved.vehicleId || null,
+      trailerId: resolved.trailerId || null,
+    }, tx);
     await assertNoSheqHold(tx, { vehicleId: resolved.vehicleId, trailerId: resolved.trailerId, driverId: resolved.driverId });
     const trip = await tx.trip.create({
       data: {
@@ -320,7 +333,10 @@ export async function transition(tripId, toStatus, actor, { reason, gpsLat, gpsL
   };
 
   const updated = await prisma.$transaction(async (tx) => {
-    const t = await tx.trip.update({ where: { id: tripId }, data: patch });
+    // Only from the status checked above: a concurrent transition loses with a 409.
+    const moved = await tx.trip.updateMany({ where: { id: tripId, status: trip.status }, data: patch });
+    if (moved.count !== 1) throw ApiError.conflict('This trip was changed by someone else — reload and try again');
+    const t = await tx.trip.findUnique({ where: { id: tripId } });
     await tx.tripStatusHistory.create({ data: { tripId, fromStatus: trip.status, toStatus, changedById: actor.id, reason: reason || null, gpsLat: gpsLat ?? null, gpsLng: gpsLng ?? null } });
 
     if (['ACCEPTED', 'PRE_TRIP_INSPECTION', 'READY_FOR_LOADING', 'LOADING', 'LOADED'].includes(toStatus) && t.driverId) {
@@ -387,11 +403,26 @@ export async function offerTrip(tripId, actor, driverId) {
   });
   if (!['DRAFT', 'AWAITING_APPROVAL', 'DECLINED'].includes(trip.status)) throw ApiError.badRequest('Trip cannot be offered from its current status');
 
-  await prisma.tripOffer.updateMany({ where: { tripId, status: 'PENDING' }, data: { status: 'WITHDRAWN' } });
-  const offer = await prisma.tripOffer.create({ data: { companyId: trip.companyId, tripId, driverId: targetDriver, offeredById: actor.id } });
-  await prisma.trip.update({ where: { id: tripId }, data: { driverId: targetDriver, status: 'OFFERED_TO_DRIVER', updatedById: actor.id } });
-  await prisma.tripStatusHistory.create({ data: { tripId, fromStatus: trip.status, toStatus: 'OFFERED_TO_DRIVER', changedById: actor.id } });
-  return offer;
+  return prisma.$transaction(async (tx) => {
+    // Lock the trip and re-read it: two offers at once run one after the other.
+    await tx.$executeRaw`SELECT id FROM "Trip" WHERE id = ${tripId} FOR UPDATE`;
+    const fresh = await tx.trip.findUnique({ where: { id: tripId } });
+    if (!fresh) throw ApiError.notFound('Trip not found');
+    if (fresh.status !== trip.status || fresh.driverId !== trip.driverId || fresh.vehicleId !== trip.vehicleId || fresh.trailerId !== trip.trailerId) {
+      throw ApiError.conflict('This trip was changed by someone else — reload and try again');
+    }
+    // Lock the trailer and driver (Trip → Trailer → DriverProfile) and check
+    // again: the check above ran unlocked, so another trip could have taken
+    // the same driver or trailer meanwhile.
+    if (fresh.trailerId) await tx.$executeRaw`SELECT id FROM "Trailer" WHERE id = ${fresh.trailerId} FOR UPDATE`;
+    await tx.$executeRaw`SELECT id FROM "DriverProfile" WHERE id = ${targetDriver} FOR UPDATE`;
+    await assertAssignmentAvailability({ companyId: trip.companyId, driverId: targetDriver, vehicleId: fresh.vehicleId, trailerId: fresh.trailerId, excludeTripId: trip.id }, tx);
+    await tx.tripOffer.updateMany({ where: { tripId, status: 'PENDING' }, data: { status: 'WITHDRAWN' } });
+    const offer = await tx.tripOffer.create({ data: { companyId: trip.companyId, tripId, driverId: targetDriver, offeredById: actor.id } });
+    await tx.trip.update({ where: { id: tripId }, data: { driverId: targetDriver, status: 'OFFERED_TO_DRIVER', updatedById: actor.id } });
+    await tx.tripStatusHistory.create({ data: { tripId, fromStatus: trip.status, toStatus: 'OFFERED_TO_DRIVER', changedById: actor.id } });
+    return offer;
+  });
 }
 
 // Driver responds. Declining requires a reason.
@@ -406,11 +437,31 @@ export async function respondOffer(offerId, accept, actor, { reason, comment } =
     await assertAssignmentAvailability({ companyId: trip.companyId, driverId: offer.driverId, vehicleId: trip.vehicleId, trailerId: trip.trailerId, excludeTripId: trip.id });
   }
   const offerStatus = accept ? 'ACCEPTED' : 'DECLINED';
-  await prisma.tripOffer.update({ where: { id: offerId }, data: { status: offerStatus, respondedAt: new Date(), declineReason: accept ? null : reason, comment: comment || null } });
   const toStatus = accept ? 'ACCEPTED' : 'DECLINED';
-  await prisma.trip.update({ where: { id: offer.tripId }, data: { driverId: offer.driverId, status: toStatus, updatedById: actor.id } });
-  await prisma.tripStatusHistory.create({ data: { tripId: offer.tripId, fromStatus: trip.status, toStatus, changedById: actor.id, reason: reason || null } });
-  if (accept) await prisma.driverProfile.update({ where: { id: offer.driverId }, data: { opStatus: 'ASSIGNED' } }).catch(() => {});
+  await prisma.$transaction(async (tx) => {
+    if (accept) {
+      // Same lock order as offerTrip (Trip → Trailer → DriverProfile), then
+      // re-check that the driver and trailer are still free.
+      await tx.$executeRaw`SELECT id FROM "Trip" WHERE id = ${offer.tripId} FOR UPDATE`;
+      if (trip.trailerId) await tx.$executeRaw`SELECT id FROM "Trailer" WHERE id = ${trip.trailerId} FOR UPDATE`;
+      await tx.$executeRaw`SELECT id FROM "DriverProfile" WHERE id = ${offer.driverId} FOR UPDATE`;
+      await assertAssignmentAvailability({ companyId: trip.companyId, driverId: offer.driverId, vehicleId: trip.vehicleId, trailerId: trip.trailerId, excludeTripId: trip.id }, tx);
+    }
+    // Answer the offer only while it is still pending, and move the trip only
+    // while it is still offered: a second answer (or a withdrawn offer) loses.
+    const answered = await tx.tripOffer.updateMany({
+      where: { id: offerId, status: 'PENDING' },
+      data: { status: offerStatus, respondedAt: new Date(), declineReason: accept ? null : reason, comment: comment || null },
+    });
+    if (answered.count !== 1) throw ApiError.conflict('This offer has already been answered');
+    const moved = await tx.trip.updateMany({
+      where: { id: offer.tripId, status: 'OFFERED_TO_DRIVER' },
+      data: { driverId: offer.driverId, status: toStatus, updatedById: actor.id },
+    });
+    if (moved.count !== 1) throw ApiError.conflict('This trip is no longer offered to the driver — reload and try again');
+    await tx.tripStatusHistory.create({ data: { tripId: offer.tripId, fromStatus: 'OFFERED_TO_DRIVER', toStatus, changedById: actor.id, reason: reason || null } });
+    if (accept) await tx.driverProfile.updateMany({ where: { id: offer.driverId }, data: { opStatus: 'ASSIGNED' } });
+  });
   return { tripId: offer.tripId, status: toStatus };
 }
 

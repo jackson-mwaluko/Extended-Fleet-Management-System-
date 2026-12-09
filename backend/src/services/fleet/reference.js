@@ -1,19 +1,22 @@
 import crypto from 'crypto';
 import prisma from '../../config/prisma.js';
 import ApiError from '../../utils/ApiError.js';
+import { reserveSequenceValue, maxNumericSuffix } from '../../utils/numberSequence.js';
 
-// Sequential human-readable references; DB unique columns make races fail-safe.
-async function nextSeq(model, field, prefix) {
+// Sequential human-readable references, reserved with one atomic counter
+// UPDATE so simultaneous requests never get the same number. (Reading the
+// last number and adding 1 let two requests pick the same value; the unique
+// column then failed one of them with a 500.)
+async function nextSeq(model, field, prefix, sequenceKey) {
   const year = new Date().getFullYear();
   const like = `${prefix}-${year}-`;
-  const last = await prisma[model].findFirst({ where: { [field]: { startsWith: like } }, orderBy: { [field]: 'desc' }, select: { [field]: true } });
-  let n = 1;
-  if (last?.[field]) n = (parseInt(String(last[field]).split('-').pop(), 10) || 0) + 1;
+  const n = await reserveSequenceValue({ key: sequenceKey, year, seed: () => maxNumericSuffix(model, field, like) });
   return `${like}${String(n).padStart(6, '0')}`;
 }
 
-export const nextTripNumber = () => nextSeq('trip', 'number', 'TRIP');
-export const nextEmergencyRef = () => nextSeq('emergencyReport', 'reference', 'EMG');
+export const nextTripNumber = () => nextSeq('trip', 'number', 'TRIP', 'FLEET_TRIP');
+// Own key: SHEQ emergency equipment already counts under 'EMG'.
+export const nextEmergencyRef = () => nextSeq('emergencyReport', 'reference', 'EMG', 'FLEET_EMG');
 
 /** Company-scoped monthly shipment numbers: SHP-YYYYMM-0001 (concurrency-safe). */
 export async function nextShipmentNumber(companyId) {

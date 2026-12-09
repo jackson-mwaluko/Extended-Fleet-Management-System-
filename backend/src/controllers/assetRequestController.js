@@ -5,6 +5,7 @@ import { logActivity } from '../utils/activity.js';
 import { notify } from '../services/notification.service.js';
 import { ROLE_RANK } from '../middleware/rbac.js';
 import { requestScopeWhere } from '../utils/companyScope.js';
+import { nextHandoverNo } from '../utils/numberSequence.js';
 
 const requestInclude = {
   asset: { select: { id: true, serialNumber: true, name: true, type: true, status: true } },
@@ -45,14 +46,17 @@ export const createRequest = asyncHandler(async (req, res) => {
   if (!asset) throw ApiError.notFound('Asset not found');
   if (asset.status !== 'IN_STOCK') throw ApiError.conflict('That asset is no longer available to request');
 
-  const dup = await prisma.assetRequest.findFirst({
-    where: { assetId, requesterId: req.user.id, status: 'PENDING' },
-  });
-  if (dup) throw ApiError.conflict('You already have a pending request for this asset');
-
-  const request = await prisma.assetRequest.create({
-    data: { assetId, requesterId: req.user.id, reason: reason || null },
-    include: requestInclude,
+  // Lock the requester so a double submit can't pass the duplicate check twice.
+  const request = await prisma.$transaction(async (tx) => {
+    await tx.$executeRaw`SELECT id FROM "User" WHERE id = ${req.user.id} FOR UPDATE`;
+    const dup = await tx.assetRequest.findFirst({
+      where: { assetId, requesterId: req.user.id, status: 'PENDING' },
+    });
+    if (dup) throw ApiError.conflict('You already have a pending request for this asset');
+    return tx.assetRequest.create({
+      data: { assetId, requesterId: req.user.id, reason: reason || null },
+      include: requestInclude,
+    });
   });
 
   // Notify ICT staff that an approval is waiting.
@@ -78,22 +82,26 @@ export const approveRequest = asyncHandler(async (req, res) => {
     throw ApiError.conflict('The requested asset is no longer available — reject this request instead');
   }
 
-  const count = await prisma.handover.count();
-  const documentNo = `HND-${String(count + 1).padStart(5, '0')}`;
+  const documentNo = await nextHandoverNo();
 
   const result = await prisma.$transaction(async (tx) => {
-    const updated = await tx.assetRequest.update({
-      where: { id: request.id },
+    // Decide only a still-PENDING request (no double approve, and no approve
+    // landing after a reject or cancel).
+    const decided = await tx.assetRequest.updateMany({
+      where: { id: request.id, status: 'PENDING' },
       data: { status: 'APPROVED', reviewerId: req.user.id, reviewComment: comment || null, decidedAt: new Date() },
-      include: requestInclude,
     });
+    if (decided.count !== 1) throw ApiError.conflict('This request has already been decided');
+    // Claim the asset: it may have been assigned since it was read.
+    const claimed = await tx.asset.updateMany({ where: { id: request.assetId, status: 'IN_STOCK' }, data: { status: 'ASSIGNED' } });
+    if (claimed.count !== 1) throw ApiError.conflict('The requested asset is no longer available — reject this request instead');
+    const updated = await tx.assetRequest.findUnique({ where: { id: request.id }, include: requestInclude });
     const assignment = await tx.assetAssignment.create({
       data: {
         assetId: request.assetId, employeeId: request.requesterId, issuedById: req.user.id,
         conditionOut: 'Issued via approved request', handover: { create: { documentNo } },
       },
     });
-    await tx.asset.update({ where: { id: request.assetId }, data: { status: 'ASSIGNED' } });
     await tx.assetHistory.create({
       data: { assetId: request.assetId, action: 'ASSIGNED', details: `Assigned via request (doc ${documentNo})`, performedBy: req.user.id },
     });
@@ -119,11 +127,12 @@ export const rejectRequest = asyncHandler(async (req, res) => {
   if (!request) throw ApiError.notFound('Request not found');
   if (request.status !== 'PENDING') throw ApiError.badRequest('This request has already been decided');
 
-  const updated = await prisma.assetRequest.update({
-    where: { id: request.id },
+  const decided = await prisma.assetRequest.updateMany({
+    where: { id: request.id, status: 'PENDING' },
     data: { status: 'REJECTED', reviewerId: req.user.id, reviewComment: comment.trim(), decidedAt: new Date() },
-    include: requestInclude,
   });
+  if (decided.count !== 1) throw ApiError.conflict('This request has already been decided');
+  const updated = await prisma.assetRequest.findUnique({ where: { id: request.id }, include: requestInclude });
 
   await notify({
     userId: request.requesterId, type: 'ASSET',
@@ -142,6 +151,8 @@ export const cancelRequest = asyncHandler(async (req, res) => {
   if (request.requesterId !== req.user.id) throw ApiError.forbidden('You can only cancel your own requests');
   if (request.status !== 'PENDING') throw ApiError.badRequest('Only pending requests can be cancelled');
 
-  const updated = await prisma.assetRequest.update({ where: { id: request.id }, data: { status: 'CANCELLED' }, include: requestInclude });
+  const cancelled = await prisma.assetRequest.updateMany({ where: { id: request.id, requesterId: req.user.id, status: 'PENDING' }, data: { status: 'CANCELLED' } });
+  if (cancelled.count !== 1) throw ApiError.conflict('Only pending requests can be cancelled');
+  const updated = await prisma.assetRequest.findUnique({ where: { id: request.id }, include: requestInclude });
   res.json({ success: true, data: updated });
 });

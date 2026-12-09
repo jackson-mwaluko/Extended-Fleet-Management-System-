@@ -105,34 +105,43 @@ export async function recordSubRoute(trip, body, user) {
   if (!parsed.success) throw ApiError.badRequest(parsed.error.issues[0]?.message || 'The sub route is not valid');
   const p = parsed.data;
 
-  const [route, vehicle, last] = await Promise.all([
+  const [route, vehicle] = await Promise.all([
     trip.routeId ? prisma.route.findUnique({ where: { id: trip.routeId }, select: { distanceKm: true, overstayDays: true } }).catch(() => null) : null,
     trip.vehicleId ? prisma.vehicle.findUnique({ where: { id: trip.vehicleId }, select: { registrationNumber: true, kmPerLitre: true } }).catch(() => null) : null,
-    prisma.tripSubRoute.findFirst({ where: { tripId: trip.id }, orderBy: { sequence: 'desc' }, select: { sequence: true } }),
   ]);
-  const fromPoint = trip.offloadingPoint || trip.destination || null;
-  if (fromPoint && fromPoint.trim().toLowerCase() === p.toPoint.trim().toLowerCase()) throw ApiError.badRequest('The new offloading point is the same as the current one');
-
-  const calc = computeSubRoute({
-    distanceKm: trip.standardDistanceKm ?? route?.distanceKm,
-    revenue: trip.expectedRevenue,
-    kmPerLitre: vehicle?.kmPerLitre,
-  }, p);
-
-  const baseOverstay = trip.planOverstayDays ?? route?.overstayDays ?? null;
-  const fuel = num(trip.fuelAllocationLitres);
-  const sequence = (last?.sequence || 0) + 1;
 
   const row = await prisma.$transaction(async (tx) => {
+    // Lock the trip and work from its current distance, revenue, fuel and last
+    // sub route: two sub routes at once are added one on top of the other.
+    await tx.$executeRaw`SELECT id FROM "Trip" WHERE id = ${trip.id} FOR UPDATE`;
+    const fresh = await tx.trip.findUnique({ where: { id: trip.id } });
+    if (!fresh || fresh.deletedAt) throw ApiError.notFound('Trip not found');
+    if (CLOSED.includes(String(fresh.status || '').toUpperCase())) {
+      throw ApiError.badRequest('This trip has already offloaded; a sub route can only be recorded before offloading');
+    }
+    const last = await tx.tripSubRoute.findFirst({ where: { tripId: trip.id }, orderBy: { sequence: 'desc' }, select: { sequence: true } });
+    const fromPoint = fresh.offloadingPoint || fresh.destination || null;
+    if (fromPoint && fromPoint.trim().toLowerCase() === p.toPoint.trim().toLowerCase()) throw ApiError.badRequest('The new offloading point is the same as the current one');
+
+    const calc = computeSubRoute({
+      distanceKm: fresh.standardDistanceKm ?? route?.distanceKm,
+      revenue: fresh.expectedRevenue,
+      kmPerLitre: vehicle?.kmPerLitre,
+    }, p);
+
+    const baseOverstay = fresh.planOverstayDays ?? route?.overstayDays ?? null;
+    const fuel = num(fresh.fuelAllocationLitres);
+    const sequence = (last?.sequence || 0) + 1;
+
     const created = await tx.tripSubRoute.create({ data: {
       companyId: trip.companyId, tripId: trip.id, sequence,
       fromPoint, toPoint: p.toPoint, changedAt: p.changedAt || new Date(),
       truckLocation: p.truckLocation ?? null, kmDone: p.kmDone ?? null, kmToNewPoint: p.kmToNewPoint ?? null,
       previousDistanceKm: calc.previousDistanceKm, newDistanceKm: calc.newDistanceKm, extraKm: calc.extraKm,
       chargeMode: calc.chargeMode, ratePerKm: p.ratePerKm ?? null, chargeAmount: calc.chargeAmount,
-      previousRevenue: calc.previousRevenue, newRevenue: calc.newRevenue, currency: trip.currency || 'TZS',
+      previousRevenue: calc.previousRevenue, newRevenue: calc.newRevenue, currency: fresh.currency || 'TZS',
       extraFuelLitres: calc.extraFuelLitres, extraDays: p.extraDays ?? null,
-      previousExpectedArrival: trip.expectedArrival || null, newExpectedArrival: p.newExpectedArrival ?? null,
+      previousExpectedArrival: fresh.expectedArrival || null, newExpectedArrival: p.newExpectedArrival ?? null,
       clientReference: p.clientReference ?? null, requestedBy: p.requestedBy ?? null, reason: p.reason ?? null,
       createdById: user.id,
     } });

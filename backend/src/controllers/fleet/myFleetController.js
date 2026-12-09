@@ -1132,9 +1132,11 @@ export const recordOdometer = asyncHandler(async (req, res) => {
     tripId = (await prisma.trip.findFirst({ where: { vehicleId: vehicle.id, deletedAt: null, status: { in: ACTIVE_TRIP_STATUSES } }, orderBy: { updatedAt: 'desc' }, select: { id: true } }))?.id || null;
   }
   const row = await prisma.$transaction(async (tx) => {
-    const entry = await tx.vehicleOdometerEntry.create({ data: { companyId: vehicle.companyId, vehicleId: vehicle.id, tripId, odometer: next, source: req.body.source || (req.user.role === 'DRIVER' ? 'DRIVER_DASHBOARD' : 'FLEET_DASHBOARD'), note: req.body.note || null, photoKey: req.body.photoKey || null, enteredById: req.user.id } });
-    await tx.vehicle.update({ where: { id: vehicle.id }, data: { currentOdometer: next, updatedById: req.user.id } });
-    return entry;
+    // Conditional update: the odometer only moves forward, even when another
+    // reading landed after the check above.
+    const moved = await tx.vehicle.updateMany({ where: { id: vehicle.id, OR: [{ currentOdometer: null }, { currentOdometer: { lte: next } }] }, data: { currentOdometer: next, updatedById: req.user.id } });
+    if (moved.count !== 1) throw ApiError.conflict('Odometer cannot go backwards. A higher reading was just recorded for this truck; refresh and try again.');
+    return tx.vehicleOdometerEntry.create({ data: { companyId: vehicle.companyId, vehicleId: vehicle.id, tripId, odometer: next, source: req.body.source || (req.user.role === 'DRIVER' ? 'DRIVER_DASHBOARD' : 'FLEET_DASHBOARD'), note: req.body.note || null, photoKey: req.body.photoKey || null, enteredById: req.user.id } });
   });
   await logActivity({ userId: req.user.id, action: 'UPDATE_ODOMETER', entity: 'Vehicle', entityId: vehicle.id, metadata: { previous: vehicle.currentOdometer, odometer: next, tripId }, ipAddress: req.ip });
   res.status(201).json({ success: true, data: row });

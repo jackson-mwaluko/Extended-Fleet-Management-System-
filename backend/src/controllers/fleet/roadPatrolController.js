@@ -429,7 +429,14 @@ export const startShift = asyncHandler(async(req,res)=>{
   if(!companyId){const scope=await fleetScopeWhere(req.user,req.actingCompanyId);if(typeof scope.companyId==='string')companyId=scope.companyId;else if(Array.isArray(scope.companyId?.in)&&scope.companyId.in.length===1)companyId=scope.companyId.in[0];}
   if(!companyId)throw ApiError.badRequest('An active patrol coverage assignment is required before starting patrol');
   await ensureRoadPatrolCompany(req,companyId);
-  const row=await prisma.roadPatrolShift.create({data:{reference:shiftReference(),companyId,officerId:req.user.id,assignmentId:assignment?.id||null,status:'ON_DUTY',startedAt:new Date(),startGpsLat:req.body.gpsLat??null,startGpsLng:req.body.gpsLng??null,startLocationText:req.body.locationText||null}});
+  // Lock the officer's user row and re-check, so a double tap cannot open two shifts.
+  const shiftScope=await fleetScopeWhere(req.user,req.actingCompanyId);
+  const row=await prisma.$transaction(async(tx)=>{
+    await tx.$executeRaw`SELECT id FROM "User" WHERE id = ${req.user.id} FOR UPDATE`;
+    const open=await tx.roadPatrolShift.findFirst({where:{AND:[shiftScope,{officerId:req.user.id,status:'ON_DUTY'}]},orderBy:{startedAt:'desc'}});
+    if(open)throw ApiError.badRequest(`Patrol shift ${open.reference} is already active`);
+    return tx.roadPatrolShift.create({data:{reference:shiftReference(),companyId,officerId:req.user.id,assignmentId:assignment?.id||null,status:'ON_DUTY',startedAt:new Date(),startGpsLat:req.body.gpsLat??null,startGpsLng:req.body.gpsLng??null,startLocationText:req.body.locationText||null}});
+  });
   await logActivity({userId:req.user.id,action:'ROAD_PATROL_SHIFT_START',entity:'RoadPatrolShift',entityId:row.id,metadata:{companyId,assignmentId:assignment?.id||null,reference:row.reference},ipAddress:req.ip});
   res.status(201).json({success:true,data:row});
 });
@@ -443,7 +450,10 @@ export const endShift = asyncHandler(async(req,res)=>{
     prisma.roadPatrolInspection.count({where:{patrolShiftId:row.id,followUpRequired:true}}).catch(()=>0),
   ]);
   const summary={inspections,assistance,followUps,durationMinutes:Math.max(0,Math.round((endedAt.getTime()-new Date(row.startedAt).getTime())/60000))};
-  const updated=await prisma.roadPatrolShift.update({where:{id:row.id},data:{status:'COMPLETED',endedAt,endGpsLat:req.body.gpsLat??null,endGpsLng:req.body.gpsLng??null,endLocationText:req.body.locationText||null,endRemarks:req.body.remarks||null,summary}});
+  // Conditional update: only a shift still ON_DUTY is ended, so two taps end it once.
+  const ended=await prisma.roadPatrolShift.updateMany({where:{id:row.id,status:'ON_DUTY'},data:{status:'COMPLETED',endedAt,endGpsLat:req.body.gpsLat??null,endGpsLng:req.body.gpsLng??null,endLocationText:req.body.locationText||null,endRemarks:req.body.remarks||null,summary}});
+  if(ended.count!==1)throw ApiError.conflict('This patrol shift has already ended');
+  const updated=await prisma.roadPatrolShift.findUnique({where:{id:row.id}});
   await logActivity({userId:req.user.id,action:'ROAD_PATROL_SHIFT_END',entity:'RoadPatrolShift',entityId:row.id,metadata:{companyId:row.companyId,reference:row.reference,...summary},ipAddress:req.ip});
   res.json({success:true,data:updated});
 });

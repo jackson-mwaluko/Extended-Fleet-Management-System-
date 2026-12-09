@@ -2,7 +2,7 @@ import prisma from '../../config/prisma.js';
 import asyncHandler from '../../utils/asyncHandler.js';
 import { accessibleCompanyIds } from '../../utils/companyScope.js';
 import { closureRate } from '../../services/sheq/metrics.service.js';
-import { cached, TTL, DASHBOARD_CACHE } from '../../utils/ttlCache.js';
+import { cached, scopeKey, TTL, DASHBOARD_CACHE } from '../../utils/ttlCache.js';
 import { buildRiskMatrix } from '../../services/sheq/riskMatrix.service.js';
 import { buildTruckSpotlight, spotlightSelection } from '../../services/sheq/truckSpotlight.service.js';
 import { checksFromPostTrip, componentStates } from '../../services/fleet/truckComponents.service.js';
@@ -21,9 +21,10 @@ const SHEQ_AREAS = ['SAFETY', 'HEALTH', 'ENVIRONMENT', 'QUALITY', 'SECURITY'];
 export const dashboard = asyncHandler(async (req, res) => {
   const fresh = req.query?.fresh === '1' || req.query?.fresh === 'true';
   const build = () => buildSheqDashboard(req.user);
+  // Built from the companies the viewer may see, so shared by everyone who sees the same ones.
   const data = fresh
     ? await build()
-    : await cached(`sheq:dash:${req.user.id}:${req.actingCompanyId || 'ALL'}`, TTL.DASHBOARD, build, DASHBOARD_CACHE);
+    : await cached(`sheq:dash:${scopeKey(await accessibleCompanyIds(req.user))}`, TTL.DASHBOARD, build, DASHBOARD_CACHE);
   res.json({ success: true, data });
 });
 
@@ -238,7 +239,7 @@ export const truckSpotlight = asyncHandler(async (req, res) => {
   const fresh = req.query?.fresh === '1' || req.query?.fresh === 'true';
   const data = fresh
     ? await build()
-    : await cached(`sheq:spotlight:${req.user.id}:${req.actingCompanyId || 'ALL'}`, TTL.DASHBOARD, build, DASHBOARD_CACHE);
+    : await cached(`sheq:spotlight:${scopeKey(await accessibleCompanyIds(req.user))}`, TTL.DASHBOARD, build, DASHBOARD_CACHE);
   res.json({ success: true, data });
 });
 

@@ -15,7 +15,7 @@ import prisma from '../config/prisma.js';
 import { mergeTargets, tripTargetsByTrip } from '../services/fleet/tripPlan.service.js';
 import asyncHandler from '../utils/asyncHandler.js';
 import { fleetScopeWhere } from '../utils/fleetAccess.js';
-import { cached, TTL, DASHBOARD_CACHE } from '../utils/ttlCache.js';
+import { cached, scopeKey, TTL, DASHBOARD_CACHE } from '../utils/ttlCache.js';
 import { buildTripTimeline } from '../services/fleet/tripStages.service.js';
 import {
   ACTIVE_STATUSES, compare, performance, shapeJourney, summariseCounts,
@@ -37,15 +37,17 @@ const driverName = (d) => d && (d.operationalName || d.externalName || d.licence
 
 export const gmOverview = asyncHandler(async (req, res) => {
   const fresh = req.query?.fresh === '1' || req.query?.fresh === 'true';
-  const build = () => buildGmOverview(req.user, req.actingCompanyId);
+  const scope = await fleetScopeWhere(req.user, req.actingCompanyId);
+  const build = () => buildGmOverview(req.user, req.actingCompanyId, scope);
+  // Shared by every viewer with the same fleet scope.
   const data = fresh
     ? await build()
-    : await cached(`gm:overview:${req.user.id}:${req.actingCompanyId || 'ALL'}`, TTL.DASHBOARD, build, DASHBOARD_CACHE);
+    : await cached(`gm:overview:${scopeKey(scope)}`, TTL.DASHBOARD, build, DASHBOARD_CACHE);
   res.json({ success: true, data });
 });
 
-export async function buildGmOverview(user, actingCompanyId) {
-  const scope = await fleetScopeWhere(user, actingCompanyId);
+export async function buildGmOverview(user, actingCompanyId, resolvedScope = null) {
+  const scope = resolvedScope || await fleetScopeWhere(user, actingCompanyId);
   const now = new Date();
   const thisMonth = monthStart(now);
   const lastMonth = addMonths(thisMonth, -1);

@@ -5,7 +5,7 @@ import { OPEN_TRIP_STATUSES, ALLOCATABLE_TRIP_STATUSES } from './tripAvailabilit
 import { accessibleFleetCompanyIds } from '../../utils/fleetAccess.js';
 import { activeCompanyIds } from '../../utils/companyScope.js';
 import { mapLimit, DASHBOARD_CONCURRENCY } from '../../utils/concurrency.js';
-import { cached, TTL, DASHBOARD_CACHE } from '../../utils/ttlCache.js';
+import { cached, scopeKey, TTL, DASHBOARD_CACHE } from '../../utils/ttlCache.js';
 
 /*
  * One answer to "where is every truck right now?" for the role dashboards.
@@ -250,7 +250,8 @@ async function buildFleetStatus({ user, actingCompanyId }) {
 
 export async function getFleetStatus({ user, actingCompanyId = null, fresh = false }) {
   if (fresh) return buildFleetStatus({ user, actingCompanyId });
-  return cached(`fleetstatus:${user.id}:${actingCompanyId || 'ALL'}`, TTL.DASHBOARD,
+  // Built from the resolved scope only (a TC's own trucks included), so shared by everyone with the same scope.
+  return cached(`fleetstatus:${scopeKey(await scope(user, actingCompanyId))}`, TTL.DASHBOARD,
     () => buildFleetStatus({ user, actingCompanyId }), DASHBOARD_CACHE);
 }
 

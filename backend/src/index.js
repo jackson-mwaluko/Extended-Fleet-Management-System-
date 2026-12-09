@@ -9,7 +9,13 @@ import { installPhoneFormat } from './services/phoneFormat.middleware.js';
 import { installNameFormat } from './services/nameFormat.middleware.js';
 import { installTripCalibration } from './services/finance/tripCalibration.service.js';
 import { installTripMileage } from './services/finance/tripMileage.service.js';
+import { installComplianceDocCache } from './services/fleet/compliance.service.js';
+import { installCacheWatch } from './services/cacheWatch.js';
 
+// The shared copy of each company's compliance documents is cleared on every document write.
+installComplianceDocCache(prisma);
+// Dashboards refresh after writes to the tables they are built from; database calls are counted.
+installCacheWatch(prisma);
 // Compliance hears about every new truck, trailer and driver, however it was added.
 installNewAssetWatch(prisma);
 // Every phone number is saved as +255 XXX XXX XXX, whichever screen sent it.

@@ -20,6 +20,7 @@ const db = vi.hoisted(() => {
     user: { findMany: fn() },
   };
   d.$transaction = vi.fn(async (work) => work(d));
+  d.$executeRaw = vi.fn(async () => 0);
   return d;
 });
 vi.mock('../src/config/prisma.js', () => ({ default: db }));

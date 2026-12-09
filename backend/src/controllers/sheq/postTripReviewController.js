@@ -49,6 +49,10 @@ async function tellFleet(companyId, vehicle, title, message, groupKey) {
    single decision and the bulk clear so both can never drift apart. */
 async function clearToFleet({ inspection, vehicle, trip, req, reviewNotes }) {
   const updated = await prisma.$transaction(async (tx) => {
+    // Lock the truck before counting what still holds it: a job card opened
+    // (or released) at the same moment then waits, so the status written
+    // here can't be computed from stale counts.
+    await tx.$executeRaw`SELECT id FROM "Vehicle" WHERE id = ${vehicle.id} FOR UPDATE`;
     const row = await tx.postTripInspection.update({
       where: { id: inspection.id }, data: { status: 'CLEARED', reviewedById: req.user.id, reviewedAt: new Date(), reviewNotes: reviewNotes || null },
     });

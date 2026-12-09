@@ -1,7 +1,7 @@
 import prisma from '../../config/prisma.js';
 import ApiError from '../../utils/ApiError.js';
 import { notify } from '../notification.service.js';
-import { sheqDecisionCheck } from './job.service.js';
+import { sheqDecisionCheck, AWAITING_SHEQ_STATUSES } from './job.service.js';
 import { releaseVehicleFromCaseHold, reapplyVehicleHoldStatus, activeHoldsFor } from '../sheq/dispatchHold.service.js';
 
 // After Workshop completes a job the truck goes to SHEQ for testing. SHEQ
@@ -50,12 +50,28 @@ export async function sendJobToSheq(job, actor) {
 }
 
 /** Vehicle status once a job is released: inspection and other open jobs still own the truck. */
-async function nextVehicleStatus(job) {
+async function nextVehicleStatus(job, db = prisma) {
   const [pendingInspection, otherOpenJobs] = await Promise.all([
-    prisma.postTripInspection.count({ where: { vehicleId: job.vehicleId, status: { in: ['PENDING', 'SUBMITTED', 'REVIEWING', 'REPAIR_REQUIRED'] } } }).catch(() => 0),
-    prisma.workshopJob.count({ where: { vehicleId: job.vehicleId, id: { not: job.id }, status: { not: 'RELEASED' } } }).catch(() => 0),
+    db.postTripInspection.count({ where: { vehicleId: job.vehicleId, status: { in: ['PENDING', 'SUBMITTED', 'REVIEWING', 'REPAIR_REQUIRED'] } } }),
+    db.workshopJob.count({ where: { vehicleId: job.vehicleId, id: { not: job.id }, status: { not: 'RELEASED' } } }),
   ]);
   return pendingInspection ? 'INSPECTION_PENDING' : otherOpenJobs ? 'UNDER_MAINTENANCE' : 'AVAILABLE';
+}
+
+/**
+ * Lock the job card, confirm it is still waiting for SHEQ, then apply the
+ * decision. Two SHEQ users deciding at once: the second one gets a 409
+ * before any hold, link or truck side effect runs twice.
+ */
+async function claimSheqDecision(job, data) {
+  return prisma.$transaction(async (tx) => {
+    await tx.$executeRaw`SELECT id FROM "WorkshopJob" WHERE id = ${job.id} FOR UPDATE`;
+    const current = await tx.workshopJob.findUnique({ where: { id: job.id } });
+    if (!current || !AWAITING_SHEQ_STATUSES.includes(current.status)) {
+      throw ApiError.conflict('Another SHEQ user has just decided this job card. Refresh to see the result.');
+    }
+    return tx.workshopJob.update({ where: { id: job.id }, data });
+  });
 }
 
 /**
@@ -82,10 +98,10 @@ export async function sheqDecideJob(jobId, { decision, comment, releaseCaseHold 
   if (job.assignedToId) workshopUsers.push(job.assignedToId);
 
   if (d === 'SEND_BACK') {
-    const updated = await prisma.workshopJob.update({ where: { id: job.id }, data: {
+    const updated = await claimSheqDecision(job, {
       status: 'UNDER_REPAIR', testPassed: false, reworkCount: { increment: 1 },
       sheqReturnReason: note, sheqReturnedAt: new Date(), sheqReturnedById: actor.id,
-    } });
+    });
     await prisma.workshopJobStatusHistory.create({ data: {
       jobId: job.id, fromStatus: job.status, toStatus: 'UNDER_REPAIR', byUserId: actor.id, reason: `Sent back by SHEQ: ${note}`,
     } }).catch(() => {});
@@ -97,10 +113,10 @@ export async function sheqDecideJob(jobId, { decision, comment, releaseCaseHold 
     return updated;
   }
 
-  const updated = await prisma.workshopJob.update({ where: { id: job.id }, data: {
+  const updated = await claimSheqDecision(job, {
     status: 'RELEASED', testPassed: true, sheqReleasedById: actor.id, sheqReleasedAt: new Date(),
     releasedById: actor.id, releasedAt: new Date(), releaseNotes: note || job.releaseNotes || null,
-  } });
+  });
   await prisma.workshopJobStatusHistory.create({ data: {
     jobId: job.id, fromStatus: job.status, toStatus: 'RELEASED', byUserId: actor.id,
     reason: `SHEQ tested and released to Fleet${note ? `: ${note}` : ''}`,
@@ -116,7 +132,12 @@ export async function sheqDecideJob(jobId, { decision, comment, releaseCaseHold 
       reviewNotes: note || `Passed SHEQ test after Workshop completed ${job.jobNumber}.`,
     } }).catch(() => {});
   }
-  await prisma.vehicle.update({ where: { id: job.vehicleId }, data: { status: await nextVehicleStatus(job) } }).catch(() => {});
+  // Lock the truck before counting what still owns it, so a job opened or
+  // released at the same moment can't leave a stale status behind.
+  await prisma.$transaction(async (tx) => {
+    await tx.$executeRaw`SELECT id FROM "Vehicle" WHERE id = ${job.vehicleId} FOR UPDATE`;
+    await tx.vehicle.update({ where: { id: job.vehicleId }, data: { status: await nextVehicleStatus(job, tx) } });
+  }).catch(() => {});
   // Another open SHEQ case may still hold the truck: keep that visible.
   await reapplyVehicleHoldStatus(job.vehicleId);
   const stillHeld = await activeHoldsFor({ vehicleId: job.vehicleId });

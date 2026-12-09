@@ -158,9 +158,13 @@ export async function recordInspection(inspection, body, req, { onBehalf = false
     await tx.postTripInspectionItem.deleteMany({ where: { inspectionId: inspection.id } });
     await tx.postTripInspectionItem.createMany({ data: normalized.map((x) => ({ ...x, inspectionId: inspection.id })) });
     const odo = logbook.odometer.end;
+    // Lock the truck and compare against its odometer as it is now, so the
+    // reading only moves forward even if another one landed meanwhile.
+    await tx.$executeRaw`SELECT id FROM "Vehicle" WHERE id = ${inspection.vehicleId} FOR UPDATE`;
+    const truckNow = await tx.vehicle.findUnique({ where: { id: inspection.vehicleId }, select: { currentOdometer: true } });
     await tx.vehicle.update({
       where: { id: inspection.vehicleId },
-      data: { status: 'INSPECTION_PENDING', ...(odo != null && (vehicle.currentOdometer == null || odo > Number(vehicle.currentOdometer)) ? { currentOdometer: odo } : {}) },
+      data: { status: 'INSPECTION_PENDING', ...(odo != null && (truckNow?.currentOdometer == null || odo > Number(truckNow.currentOdometer)) ? { currentOdometer: odo } : {}) },
     });
     // Written once per checklist: a resubmission after a reopen replaces them.
     await tx.vehicleLogbookEntry.deleteMany({ where: { postTripInspectionId: inspection.id } });

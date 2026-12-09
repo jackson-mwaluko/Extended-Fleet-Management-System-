@@ -84,10 +84,11 @@ describe('truck bookings', () => {
   it('links a booked truck to the trip it goes on', async () => {
     db.truckBooking = {
       findFirst: vi.fn(async () => ({ id: 'b1', vehicleId: 'v1', number: 'BKG-0001', clientId: 'c1', clientName: 'ACME', horseReg: 'T525EUC', createdById: 'u1' })),
-      update: vi.fn(async ({ data }) => ({ id: 'b1', ...data })),
+      updateMany: vi.fn(async ({ data }) => { db.truckBooking.row = { id: 'b1', ...data }; return { count: 1 }; }),
+      findUnique: vi.fn(async () => db.truckBooking.row),
     };
     const linked = await linkBookingToTrip({ id: 't9', vehicleId: 'v1', shipmentNumber: 'SHP-202611-0009', clientId: 'c1' });
-    expect(db.truckBooking.update).toHaveBeenCalledWith(expect.objectContaining({ where: { id: 'b1' }, data: expect.objectContaining({ status: 'ALLOCATED', tripId: 't9', tripNumber: 'SHP-202611-0009' }) }));
+    expect(db.truckBooking.updateMany).toHaveBeenCalledWith(expect.objectContaining({ where: { id: 'b1', status: { in: ['BOOKED', 'CONFIRMED'] } }, data: expect.objectContaining({ status: 'ALLOCATED', tripId: 't9', tripNumber: 'SHP-202611-0009' }) }));
     expect(linked.status).toBe('ALLOCATED');
     expect(await linkBookingToTrip({ id: 't0' })).toBeNull();
   });

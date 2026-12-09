@@ -16,14 +16,37 @@ vi.mock('../src/config/prisma.js', () => ({
     tripStatusHistory: { create: vi.fn() },
     tripOffer: { findUnique: vi.fn(), create: vi.fn(), update: vi.fn(), updateMany: vi.fn() },
     fleetSetting: { findUnique: vi.fn() },
-    $transaction: vi.fn(async (fn) => fn({
-      trip: { update: vi.fn(async ({ data }) => ({ id: 't1', ...data })), },
-      tripStatusHistory: { create: vi.fn() },
-      driverProfile: { update: vi.fn() },
-      vehicle: { update: vi.fn() },
-      safetyInspection: { update: vi.fn() },
-      safetyInspectionResult: { update: vi.fn() },
-    })),
+    $transaction: vi.fn(async function run(fn) {
+      // Conditional writes and row locks: the row read inside the transaction
+      // is the one the outer mock returns; updateMany applies to it.
+      let tripRow = null;
+      const outer = (await import('../src/config/prisma.js')).default;
+      return fn({
+        $executeRaw: vi.fn(async () => 1),
+        trip: {
+          update: vi.fn(async ({ data }) => ({ id: 't1', ...data })),
+          updateMany: vi.fn(async ({ where, data }) => {
+            const row = await outer.trip.findUnique({ where: { id: where.id } });
+            if (!row || (where.status && row.status !== where.status)) return { count: 0 };
+            tripRow = { ...row, ...data };
+            return { count: 1 };
+          }),
+          findUnique: vi.fn(async (args) => tripRow || outer.trip.findUnique(args)),
+        },
+        tripStatusHistory: { create: vi.fn() },
+        driverProfile: { update: vi.fn() },
+        vehicle: { update: vi.fn() },
+        safetyInspection: {
+          update: vi.fn(),
+          findUnique: vi.fn((args) => outer.safetyInspection.findUnique(args)),
+          updateMany: vi.fn(async ({ where }) => {
+            const row = await outer.safetyInspection.findUnique({ where: { id: where.id } });
+            return { count: row && (!where.status || row.status === where.status) ? 1 : 0 };
+          }),
+        },
+        safetyInspectionResult: { update: vi.fn() },
+      });
+    }),
   },
 }));
 

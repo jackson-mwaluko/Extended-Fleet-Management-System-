@@ -4,6 +4,7 @@ import ApiError from '../../utils/ApiError.js';
 import { logActivity } from '../../utils/activity.js';
 import { accessibleCompanyIds, canAccessCompany } from '../../utils/companyScope.js';
 import { dueStatus, isDue, rollForward } from '../../services/workshop/maintenance.service.js';
+import { raisePlanJobOnce } from '../../services/workshop/intake.service.js';
 
 async function scope(req) {
   const ids = await accessibleCompanyIds(req.user);
@@ -64,14 +65,7 @@ export const runDueScan = asyncHandler(async (req, res) => {
   const due = (await withStatus(plans)).filter((p) => isDue(p.due.status));
   let raised = 0;
   for (const p of due) {
-    const open = await prisma.workshopJob.findFirst({ where: { maintenancePlanId: p.id, status: { not: 'RELEASED' } } });
-    if (open) continue;
-    const year = new Date().getFullYear();
-    const last = await prisma.workshopJob.findFirst({ where: { jobNumber: { startsWith: `WJ-${year}-` } }, orderBy: { jobNumber: 'desc' }, select: { jobNumber: true } });
-    const n = last?.jobNumber ? (parseInt(last.jobNumber.split('-').pop(), 10) || 0) + 1 : 1;
-    const jobNumber = `WJ-${year}-${String(n).padStart(6, '0')}`;
-    await prisma.workshopJob.create({ data: { companyId: p.companyId, vehicleId: p.vehicleId, jobNumber, maintenancePlanId: p.id, description: `Scheduled maintenance: ${p.taskName} (${p.due.reasons.join('; ')})`, status: 'REPORTED' } });
-    raised++;
+    if (await raisePlanJobOnce(p, `Scheduled maintenance: ${p.taskName} (${p.due.reasons.join('; ')})`)) raised++;
   }
   await logActivity({ userId: req.user.id, action: 'MAINTENANCE_SCAN', entity: 'MaintenancePlan', entityId: null, metadata: { due: due.length, raised }, ipAddress: req.ip });
   res.json({ success: true, data: { due: due.length, raised } });

@@ -120,7 +120,15 @@ export const decideFuelRequest = asyncHandler(async (req, res) => {
   const map = { APPROVE: 'APPROVED', REJECT: 'REJECTED', ISSUE: 'ISSUED' };
   const status = map[action];
   if (!status) throw ApiError.badRequest('Invalid action');
-  const updated = await prisma.fuelRequest.update({ where: { id: row.id }, data: { status, approvedLitres: approvedLitres ?? row.approvedLitres, approvedById: req.user.id } });
+  // Conditional update: each decision only applies from the statuses it is
+  // valid from, so two people deciding at once cannot both win.
+  const allowedFrom = { APPROVE: ['REQUESTED'], REJECT: ['REQUESTED', 'APPROVED'], ISSUE: ['APPROVED'] }[action];
+  const result = await prisma.fuelRequest.updateMany({ where: { id: row.id, status: { in: allowedFrom } }, data: { status, approvedLitres: approvedLitres ?? row.approvedLitres, approvedById: req.user.id } });
+  if (result.count !== 1) {
+    const now = await prisma.fuelRequest.findUnique({ where: { id: row.id }, select: { status: true } });
+    throw ApiError.conflict(`This fuel request is already ${String(now?.status || row.status).toLowerCase()}`);
+  }
+  const updated = await prisma.fuelRequest.findUnique({ where: { id: row.id } });
   await logActivity({ userId: req.user.id, action: 'UPDATE', entity: 'FuelRequest', entityId: row.id, metadata: { status }, ipAddress: req.ip });
   res.json({ success: true, data: updated });
 });
@@ -185,6 +193,17 @@ export const createFuelTransaction = asyncHandler(async (req, res) => {
     const claimed = await prisma.fuelVoucher.updateMany({ where: { id: voucher.id, status: 'ISSUED' }, data: { status: 'REDEEMED', redeemedAt: new Date() } });
     if (!claimed.count) throw ApiError.conflict(`Voucher ${voucher.number} has just been used`);
   }
+  // Claim the fuel request (move it to RECONCILED) the same way, so one request
+  // can only ever be reconciled once, even when two people submit together.
+  let requestClaimed = false;
+  if (b.fuelRequestId) {
+    const claimed = await prisma.fuelRequest.updateMany({ where: { id: b.fuelRequestId, companyId, status: { in: ['REQUESTED', 'APPROVED', 'ISSUED'] } }, data: { status: 'RECONCILED' } });
+    if (claimed.count !== 1) {
+      if (voucher) await prisma.fuelVoucher.update({ where: { id: voucher.id }, data: { status: 'ISSUED', redeemedAt: null } }).catch(() => null);
+      throw ApiError.conflict('This fuel request has already been reconciled or was rejected');
+    }
+    requestClaimed = true;
+  }
   const row = await prisma.fuelTransaction.create({ data: {
     companyId, fuelRequestId: b.fuelRequestId || null, tripId: b.tripId || null, vehicleId: b.vehicleId || null, driverId: b.driverId || null,
     fuelPointId: b.fuelPointId || null, loadState: ['LOADED', 'EMPTY'].includes(String(b.loadState || '').toUpperCase()) ? String(b.loadState).toUpperCase() : 'UNKNOWN',
@@ -197,11 +216,11 @@ export const createFuelTransaction = asyncHandler(async (req, res) => {
     supplierName: b.supplierName || card?.provider || voucher?.provider || null, isAdditional,
   } }).catch(async (err) => {
     if (voucher) await prisma.fuelVoucher.update({ where: { id: voucher.id }, data: { status: 'ISSUED', redeemedAt: null } }).catch(() => null);
+    if (requestClaimed && request) await prisma.fuelRequest.updateMany({ where: { id: request.id, status: 'RECONCILED' }, data: { status: request.status } }).catch(() => null);
     throw err;
   });
   if (voucher) await prisma.fuelVoucher.update({ where: { id: voucher.id }, data: { fuelTransactionId: row.id } }).catch(() => null);
   await logActivity({ userId: req.user.id, action: 'CREATE', entity: 'FuelTransaction', entityId: row.id, metadata: { tripId: row.tripId, litres: Number(row.litres), total: Number(row.totalAmount), paymentMethod: row.paymentMethod }, ipAddress: req.ip });
-  if (b.fuelRequestId) await prisma.fuelRequest.update({ where: { id: b.fuelRequestId }, data: { status: 'RECONCILED' } }).catch(() => {});
   res.status(201).json({ success: true, data: row });
 });
 

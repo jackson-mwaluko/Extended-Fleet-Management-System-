@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const db = vi.hoisted(() => ({
-  user: { findFirst: vi.fn(), findUnique: vi.fn(), update: vi.fn() },
+  user: { findFirst: vi.fn(), findUnique: vi.fn(), update: vi.fn(), updateMany: vi.fn() },
   refreshToken: { updateMany: vi.fn() },
 }));
 const mail = vi.hoisted(() => ({ sent: [], fail: false, skipped: false }));
@@ -37,6 +37,12 @@ beforeEach(async () => {
   });
   db.user.findUnique.mockReset().mockImplementation(async ({ where } = {}) => (where?.id === 'd1' ? { id: 'd1', role: 'DRIVER', username: 'T168EQH', email: 't168eqh@driver.fleetops.local', isActive: true, passwordHash: user.passwordHash } : user));
   db.user.update.mockReset().mockImplementation(async ({ data }) => { user = { ...user, ...data }; return user; });
+  // Conditional write like Postgres: only when the stored hash still matches.
+  db.user.updateMany.mockReset().mockImplementation(async ({ where, data }) => {
+    if (where.id !== user.id || where.passwordHash !== user.passwordHash) return { count: 0 };
+    user = { ...user, ...data };
+    return { count: 1 };
+  });
   db.refreshToken.updateMany.mockReset();
 });
 

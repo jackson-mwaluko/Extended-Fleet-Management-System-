@@ -332,20 +332,33 @@ export async function createEmergencyReport({ token, category, description, repo
       reporterLabel = `${staffName} (${badge})`.slice(0, 120);
     }
   }
+  const tooMany = () => (ApiError.tooMany ? ApiError.tooMany('Too many reports, please try later') : ApiError.badRequest('Too many reports, please try later'));
+  const since = new Date(Date.now() - 10 * 60 * 1000);
   if (ipHash) {
-    const recent = await prisma.emergencyReport.count({ where: { ipHash, createdAt: { gte: new Date(Date.now() - 10 * 60 * 1000) } } });
-    if (recent >= 5) throw ApiError.tooMany ? ApiError.tooMany('Too many reports, please try later') : ApiError.badRequest('Too many reports, please try later');
+    const recent = await prisma.emergencyReport.count({ where: { ipHash, createdAt: { gte: since } } });
+    if (recent >= 5) throw tooMany();
   }
   const reference = await nextEmergencyRef();
   const userDescription = String(description).trim().slice(0, 1800);
 
-  const report = await prisma.emergencyReport.create({
-    data: {
-      reference, companyId: qr.companyId, qrToken: token, vehicleId: qr.vehicleId || null,
-      category, description: userDescription, reporterName: reporterLabel,
-      reporterPhone: phone, gpsLat: lat, gpsLng: lng,
-      photoKeys: photoKeys || null, ipHash: ipHash || null,
-    },
+  const report = await prisma.$transaction(async (tx) => {
+    // Count and create under the QR code's row lock, so a burst of reports from
+    // one address on this code cannot all slip under the cap at once. (The cap
+    // is per address; there is no row for an address, so reports from one
+    // address on different codes are not serialized.)
+    await tx.$executeRaw`SELECT id FROM "QRCodeRecord" WHERE id = ${qr.id} FOR UPDATE`;
+    if (ipHash) {
+      const recent = await tx.emergencyReport.count({ where: { ipHash, createdAt: { gte: since } } });
+      if (recent >= 5) throw tooMany();
+    }
+    return tx.emergencyReport.create({
+      data: {
+        reference, companyId: qr.companyId, qrToken: token, vehicleId: qr.vehicleId || null,
+        category, description: userDescription, reporterName: reporterLabel,
+        reporterPhone: phone, gpsLat: lat, gpsLng: lng,
+        photoKeys: photoKeys || null, ipHash: ipHash || null,
+      },
+    });
   });
   // V15: public QR emergencies automatically enter the SHEQ desk as a linked
   // case. Dynamic import avoids coupling the public QR resolver to SHEQ startup.

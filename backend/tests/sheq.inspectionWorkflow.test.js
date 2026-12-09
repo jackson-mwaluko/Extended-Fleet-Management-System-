@@ -1,11 +1,17 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 
-vi.mock('../src/config/prisma.js', () => ({ default: {
-  inspection: { findUnique: vi.fn(), update: vi.fn() },
-  inspectionFinding: { findUnique: vi.fn(), update: vi.fn() },
-  serviceReport: { findFirst: vi.fn(), findUnique: vi.fn(), create: vi.fn(), update: vi.fn() },
-  correctiveAction: { findFirst: vi.fn(), create: vi.fn() },
-} }));
+vi.mock('../src/config/prisma.js', () => {
+  const db = {
+    inspection: { findUnique: vi.fn(), update: vi.fn() },
+    inspectionFinding: { findUnique: vi.fn(), update: vi.fn() },
+    serviceReport: { findFirst: vi.fn(), findUnique: vi.fn(), create: vi.fn(), update: vi.fn() },
+    correctiveAction: { findFirst: vi.fn(), create: vi.fn() },
+    // Row locks and interactive transactions run against the same mock.
+    $executeRaw: vi.fn(async () => 1),
+    $transaction: vi.fn(async (work) => work(db)),
+  };
+  return { default: db };
+});
 vi.mock('../src/utils/companyScope.js', () => ({ canAccessCompany: vi.fn(), accessibleCompanyIds: vi.fn() }));
 vi.mock('../src/utils/activity.js', () => ({ logActivity: vi.fn() }));
 vi.mock('../src/services/notification.service.js', () => ({ notify: vi.fn(async () => {}) }));

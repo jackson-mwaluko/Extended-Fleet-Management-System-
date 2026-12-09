@@ -7372,6 +7372,8 @@ model ComplianceDocument {
   @@index([companyId, ownerType, kind, isCurrent])
   @@index([companyId, ownerType, typeCode, isCurrent])
   @@index([companyId, verificationStatus, isCurrent])
+  // The shared current-documents read (compliance.service currentAssetDocs): already in date order.
+  @@index([companyId, isCurrent, ownerType, updatedAt(sort: Desc)])
   @@index([vehicleId])
   @@index([trailerId])
   @@index([driverId])

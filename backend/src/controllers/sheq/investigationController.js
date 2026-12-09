@@ -46,18 +46,27 @@ export const getCase = asyncHandler(async (req, res) => {
 export const createInvestigation = asyncHandler(async (req, res) => {
   const report = await loadReport(req.params.id, req.user);
   await assertCompanyUser(req.body.leadInvestigatorId || req.user.id, report.companyId, 'Lead investigator');
-  const existing = await prisma.sheqInvestigation.findFirst({ where: { reportId: report.id, status: { in: ['DRAFT', 'IN_PROGRESS', 'PENDING_APPROVAL'] } } });
+  const openWhere = { reportId: report.id, status: { in: ['DRAFT', 'IN_PROGRESS', 'PENDING_APPROVAL'] } };
+  const existing = await prisma.sheqInvestigation.findFirst({ where: openWhere });
   if (existing) throw ApiError.conflict('An open investigation already exists for this report');
-  const inv = await prisma.sheqInvestigation.create({ data: {
-    investigationNumber: await nextInvestigationNumber(), companyId: report.companyId, reportId: report.id,
-    leadInvestigatorId: req.body.leadInvestigatorId || req.user.id, method: req.body.method || null,
-    scope: req.body.scope || null, summary: req.body.summary || null, status: 'IN_PROGRESS', createdById: req.user.id,
-  } });
-  if (report.status !== 'UNDER_INVESTIGATION') {
-    await prisma.serviceReport.update({ where: { id: report.id }, data: { status: 'UNDER_INVESTIGATION' } }).catch(() => {});
-    await prisma.serviceReportStatusHistory.create({ data: { reportId: report.id, fromStatus: report.status, toStatus: 'UNDER_INVESTIGATION', byUserId: req.user.id, reason: `Investigation ${inv.investigationNumber} opened` } });
-    if (report.reporterId !== req.user.id) await notifyReporterStatus(report, 'UNDER_INVESTIGATION', `Investigation ${inv.investigationNumber} has been opened for your reported issue.`);
-  }
+  const investigationNumber = await nextInvestigationNumber();
+  // Lock the case and re-check under the lock: two officers opening an
+  // investigation at once get one investigation, not two.
+  const { inv, movedFrom } = await prisma.$transaction(async (tx) => {
+    await tx.$executeRaw`SELECT id FROM "ServiceReport" WHERE id = ${report.id} FOR UPDATE`;
+    if (await tx.sheqInvestigation.findFirst({ where: openWhere, select: { id: true } })) throw ApiError.conflict('An open investigation already exists for this report');
+    const current = await tx.serviceReport.findUnique({ where: { id: report.id }, select: { status: true } });
+    const inv = await tx.sheqInvestigation.create({ data: {
+      investigationNumber, companyId: report.companyId, reportId: report.id,
+      leadInvestigatorId: req.body.leadInvestigatorId || req.user.id, method: req.body.method || null,
+      scope: req.body.scope || null, summary: req.body.summary || null, status: 'IN_PROGRESS', createdById: req.user.id,
+    } });
+    if (current.status === 'UNDER_INVESTIGATION') return { inv, movedFrom: null };
+    await tx.serviceReport.update({ where: { id: report.id }, data: { status: 'UNDER_INVESTIGATION' } });
+    await tx.serviceReportStatusHistory.create({ data: { reportId: report.id, fromStatus: current.status, toStatus: 'UNDER_INVESTIGATION', byUserId: req.user.id, reason: `Investigation ${inv.investigationNumber} opened` } });
+    return { inv, movedFrom: current.status };
+  });
+  if (movedFrom && report.reporterId !== req.user.id) await notifyReporterStatus(report, 'UNDER_INVESTIGATION', `Investigation ${inv.investigationNumber} has been opened for your reported issue.`);
   if (inv.leadInvestigatorId && inv.leadInvestigatorId !== req.user.id) await notify({ userId: inv.leadInvestigatorId, type: 'SHEQ', title: `Investigation ${inv.investigationNumber}`, message: `You are lead investigator on ${report.reportNumber}.`, link: `/sheq/cases/${report.id}` }).catch(() => {});
   await logActivity({ userId: req.user.id, action: 'INVESTIGATION_OPEN', entity: 'SheqInvestigation', entityId: inv.id, metadata: { reportId: report.id }, ipAddress: req.ip });
   res.status(201).json({ success: true, data: inv });
@@ -75,7 +84,10 @@ export const updateInvestigation = asyncHandler(async (req, res) => {
     data.status = req.body.status;
     if (req.body.status === 'APPROVED') { data.approvedById = req.user.id; data.approvedAt = new Date(); }
   }
-  const updated = await prisma.sheqInvestigation.update({ where: { id: inv.id }, data });
+  // Write only from the status we validated against.
+  const moved = await prisma.sheqInvestigation.updateMany({ where: { id: inv.id, status: inv.status }, data });
+  if (moved.count !== 1) throw ApiError.conflict('This investigation was just changed by someone else. Refresh and try again.');
+  const updated = await prisma.sheqInvestigation.findUnique({ where: { id: inv.id } });
   await logActivity({ userId: req.user.id, action: 'INVESTIGATION_UPDATE', entity: 'SheqInvestigation', entityId: inv.id, metadata: { status: updated.status }, ipAddress: req.ip });
   res.json({ success: true, data: updated });
 });
@@ -108,8 +120,11 @@ export const createAction = asyncHandler(async (req, res) => {
     verificationRequired: req.body.verificationRequired !== false, status: 'PROPOSED', createdById: req.user.id,
   } });
   // Move the report to CORRECTIVE_ACTION_REQUIRED if it isn't already past it.
-  if (['ASSIGNED', 'IN_PROGRESS', 'UNDER_INVESTIGATION', 'ACKNOWLEDGED'].includes(report.status)) {
-    await prisma.serviceReport.update({ where: { id: report.id }, data: { status: 'CORRECTIVE_ACTION_REQUIRED' } }).catch(() => {});
+  // Conditional on the status we read, so a concurrent move isn't overwritten.
+  const advanced = ['ASSIGNED', 'IN_PROGRESS', 'UNDER_INVESTIGATION', 'ACKNOWLEDGED'].includes(report.status)
+    ? await prisma.serviceReport.updateMany({ where: { id: report.id, status: report.status }, data: { status: 'CORRECTIVE_ACTION_REQUIRED' } }).catch(() => ({ count: 0 }))
+    : { count: 0 };
+  if (advanced.count === 1) {
     await prisma.serviceReportStatusHistory.create({ data: { reportId: report.id, fromStatus: report.status, toStatus: 'CORRECTIVE_ACTION_REQUIRED', byUserId: req.user.id, reason: `Action ${action.actionNumber} created` } }).catch(() => {});
     if (report.reporterId !== req.user.id) await notifyReporterStatus(report, 'CORRECTIVE_ACTION_REQUIRED', `Corrective action ${action.actionNumber} has been opened for your reported issue.`);
   }
@@ -149,7 +164,11 @@ export const updateAction = asyncHandler(async (req, res) => {
     if (to === 'COMPLETED') { data.completedById = req.user.id; data.completedAt = new Date(); data.completionPct = 100; }
     data.status = to;
   }
-  const updated = await prisma.correctiveAction.update({ where: { id: action.id }, data });
+  // Write only from the status we validated against (verification and
+  // closure rules above all depend on it).
+  const moved = await prisma.correctiveAction.updateMany({ where: { id: action.id, status: action.status }, data });
+  if (moved.count !== 1) throw ApiError.conflict('This action was just changed by someone else. Refresh and try again.');
+  const updated = await prisma.correctiveAction.findUnique({ where: { id: action.id } });
   await logActivity({ userId: req.user.id, action: 'CAPA_UPDATE', entity: 'CorrectiveAction', entityId: action.id, metadata: { status: updated.status, pct: updated.completionPct }, ipAddress: req.ip });
   res.json({ success: true, data: updated });
 });

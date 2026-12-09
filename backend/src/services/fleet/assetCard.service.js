@@ -80,6 +80,9 @@ export async function saveCard(user, ownerType, asset, body) {
     ? { fileUrl: body.fileUrl, fileKey: body.fileKey || null, fileName: body.fileName || null, mimeType: body.mimeType || null }
     : { fileUrl: previous?.fileUrl || null, fileKey: previous?.fileKey || null, fileName: previous?.fileName || null, mimeType: previous?.mimeType || null };
   return prisma.$transaction(async (tx) => {
+    // Lock the truck / trailer: two saves at once leave exactly one current card.
+    if (ownerType === 'VEHICLE') await tx.$executeRaw`SELECT id FROM "Vehicle" WHERE id = ${asset.id} FOR UPDATE`;
+    else await tx.$executeRaw`SELECT id FROM "Trailer" WHERE id = ${asset.id} FOR UPDATE`;
     await tx.complianceDocument.updateMany({ where: { companyId: asset.companyId, ownerType, [field]: asset.id, typeCode: { in: kindAliases(TYPE) }, isCurrent: true }, data: { isCurrent: false } });
     return tx.complianceDocument.create({ data: {
       companyId: asset.companyId, ownerType, [field]: asset.id, kind: legacyComplianceKind(TYPE), typeCode: TYPE,

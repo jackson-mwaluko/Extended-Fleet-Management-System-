@@ -32,6 +32,11 @@ class ApiException implements Exception {
   /// Either no connection or a slow server: reads may fall back to saved data.
   bool get isUnreachable => status == null;
 
+  /// 409: someone else changed the record first (approved it, took the stock,
+  /// answered the offer…). The data on screen is out of date; retrying the
+  /// same change won't help.
+  bool get isConflict => status == 409;
+
   @override
   String toString() => message;
 }
@@ -132,6 +137,10 @@ class ApiClient {
   String? userId;
 
   final network = NetworkStatus();
+
+  /// When a change was last refused with 409 because someone else got there
+  /// first. Loaded screens listen to it and fetch the latest copy.
+  final conflicts = ValueNotifier<DateTime?>(null);
 
   /// System maintenance status from the server; null until first checked.
   /// Set by [checkMaintenance] and by any call refused with 503 MAINTENANCE.
@@ -336,6 +345,12 @@ class ApiClient {
     } on DioException catch (e) {
       final error = _toApiException(e);
       if (error.isNetwork) network.markOffline();
+      if (error.isConflict) {
+        // What is on screen is stale: skip the server's caches on the next
+        // reads and tell loaded screens to refetch.
+        forceFresh();
+        conflicts.value = DateTime.now();
+      }
       throw error;
     }
   }

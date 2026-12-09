@@ -27,6 +27,18 @@ export function recordFailure(email) {
   return rec;
 }
 
+/**
+ * Check the lock and count this attempt in one synchronous step, before any
+ * await. Checking first and recording the failure only after the (slow)
+ * password compare let a burst of parallel guesses all pass the check.
+ * Returns false when locked. A successful login calls clearAttempts.
+ */
+export function reserveAttempt(email) {
+  if (isLocked(email)) return false;
+  recordFailure(email);
+  return true;
+}
+
 export function clearAttempts(email) {
   attempts.delete(email);
 }

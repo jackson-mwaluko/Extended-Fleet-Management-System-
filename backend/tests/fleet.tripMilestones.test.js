@@ -6,6 +6,8 @@ const db = vi.hoisted(() => ({
   routeStageTarget: { findMany: vi.fn() },
   vehicle: { findUnique: vi.fn() },
   activityLog: { findMany: vi.fn(async () => []) },
+  $transaction: vi.fn(async (work) => work(db)),
+  $executeRaw: vi.fn(async () => 0),
 }));
 const sent = vi.hoisted(() => []);
 vi.mock('../src/config/prisma.js', () => ({ default: db }));

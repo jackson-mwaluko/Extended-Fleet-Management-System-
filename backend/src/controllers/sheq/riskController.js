@@ -146,12 +146,20 @@ export const completeInspection = asyncHandler(async (req, res) => {
   if (!findings.length) throw ApiError.badRequest('Record at least one checklist item');
   for (const finding of findings) await assertCompanyUser(finding.responsibleUserId, insp.companyId, 'Finding owner');
   const tally = tallyInspection(findings);
-  const updated = await prisma.inspection.update({ where: { id: insp.id }, data: {
-    status: 'COMPLETED', performedAt: new Date(), inspectorId: insp.inspectorId || req.user.id,
-    score: tally.score, passCount: tally.passCount, failCount: tally.failCount, naCount: tally.naCount,
-    location: req.body.location || insp.location, notes: req.body.notes ?? insp.notes,
-    findings: { deleteMany: {}, create: findings },
-  }, include: { findings: true } });
+  // Lock the inspection and re-check it is still open, then replace the
+  // findings and complete it in the same transaction: two people completing
+  // it at once can't interleave their findings.
+  const updated = await prisma.$transaction(async (tx) => {
+    await tx.$executeRaw`SELECT id FROM "Inspection" WHERE id = ${insp.id} FOR UPDATE`;
+    const current = await tx.inspection.findUnique({ where: { id: insp.id } });
+    if (!['SCHEDULED', 'IN_PROGRESS'].includes(current?.status)) throw ApiError.conflict(`Inspection was just ${String(current?.status || 'changed').toLowerCase()} by someone else`);
+    return tx.inspection.update({ where: { id: insp.id }, data: {
+      status: 'COMPLETED', performedAt: new Date(), inspectorId: current.inspectorId || req.user.id,
+      score: tally.score, passCount: tally.passCount, failCount: tally.failCount, naCount: tally.naCount,
+      location: req.body.location || current.location, notes: req.body.notes ?? current.notes,
+      findings: { deleteMany: {}, create: findings },
+    }, include: { findings: true } });
+  });
   await logActivity({ userId: req.user.id, action: 'COMPLETE', entity: 'Inspection', entityId: insp.id, metadata: { score: updated.score, fails: updated.failCount }, ipAddress: req.ip });
   res.json({ success: true, data: updated });
 });
@@ -169,26 +177,37 @@ export const raiseFindingAction = asyncHandler(async (req, res) => {
 
   const severity = req.body.severity || finding.severity || 'MODERATE';
   await assertCompanyUser(req.body.responsibleUserId || finding.responsibleUserId, insp.companyId, 'Corrective action owner');
-  const report = finding.serviceReportId
-    ? await prisma.serviceReport.findFirst({ where: { id: finding.serviceReportId, companyId: insp.companyId } })
-    : await prisma.serviceReport.create({ data: {
-      reportNumber: await nextReportNumber(), companyId: insp.companyId, serviceArea: 'SAFETY', responsibleArea: 'SAFETY',
-      categoryCode: 'INSPECTION_FINDING', categoryLabel: 'Inspection finding', location: insp.location,
-      reporterId: req.user.id, assignedToId: req.user.id, severity, urgency: ['SERIOUS', 'CRITICAL'].includes(severity) ? 'HIGH' : 'MEDIUM', status: 'ASSIGNED',
-      description: `${insp.inspectionNumber} · ${insp.inspectionType} — failed: ${finding.itemText}${finding.comment ? `\n\n${finding.comment}` : ''}`,
-      relatedIncidentId: finding.id, relatedIncidentType: 'SHEQ_INSPECTION_FINDING',
-      sheqLinked: true, sheqLinkedAt: new Date(), sheqLinkReason: 'Raised from a failed inspection item', createdById: req.user.id,
+  const reportNumber = finding.serviceReportId ? null : await nextReportNumber();
+  const actionNumber = await nextActionNumber();
+  // Lock the finding and re-check it under the lock, so a double click
+  // raises one case + action, not two.
+  const { report, action } = await prisma.$transaction(async (tx) => {
+    await tx.$executeRaw`SELECT id FROM "InspectionFinding" WHERE id = ${finding.id} FOR UPDATE`;
+    const current = await tx.inspectionFinding.findUnique({ where: { id: finding.id } });
+    if (current?.correctiveActionId) throw ApiError.conflict('A corrective action was already raised for this finding');
+    const serviceReportId = current?.serviceReportId || finding.serviceReportId;
+    const report = serviceReportId
+      ? await tx.serviceReport.findFirst({ where: { id: serviceReportId, companyId: insp.companyId } })
+      : await tx.serviceReport.create({ data: {
+        reportNumber: reportNumber || await nextReportNumber(), companyId: insp.companyId, serviceArea: 'SAFETY', responsibleArea: 'SAFETY',
+        categoryCode: 'INSPECTION_FINDING', categoryLabel: 'Inspection finding', location: insp.location,
+        reporterId: req.user.id, assignedToId: req.user.id, severity, urgency: ['SERIOUS', 'CRITICAL'].includes(severity) ? 'HIGH' : 'MEDIUM', status: 'ASSIGNED',
+        description: `${insp.inspectionNumber} · ${insp.inspectionType} — failed: ${finding.itemText}${finding.comment ? `\n\n${finding.comment}` : ''}`,
+        relatedIncidentId: finding.id, relatedIncidentType: 'SHEQ_INSPECTION_FINDING',
+        sheqLinked: true, sheqLinkedAt: new Date(), sheqLinkReason: 'Raised from a failed inspection item', createdById: req.user.id,
+      } });
+    if (!report) throw ApiError.badRequest('Linked SHEQ case was not found in this company');
+    const action = await tx.correctiveAction.create({ data: {
+      actionNumber, companyId: insp.companyId, reportId: report.id, type: 'CORRECTIVE',
+      description: String(req.body.description || '').trim() || `Rectify: ${finding.itemText}`,
+      responsibleUserId: req.body.responsibleUserId || finding.responsibleUserId || null, responsibleDept: req.body.responsibleDept || null,
+      dueDate: req.body.dueDate ? new Date(req.body.dueDate) : finding.dueDate, priority: priorityForSeverity(severity),
+      requiredEvidence: req.body.requiredEvidence || 'Photo of the rectified item', status: 'PROPOSED', createdById: req.user.id,
     } });
-  if (!report) throw ApiError.badRequest('Linked SHEQ case was not found in this company');
-  const action = await prisma.correctiveAction.create({ data: {
-    actionNumber: await nextActionNumber(), companyId: insp.companyId, reportId: report.id, type: 'CORRECTIVE',
-    description: String(req.body.description || '').trim() || `Rectify: ${finding.itemText}`,
-    responsibleUserId: req.body.responsibleUserId || finding.responsibleUserId || null, responsibleDept: req.body.responsibleDept || null,
-    dueDate: req.body.dueDate ? new Date(req.body.dueDate) : finding.dueDate, priority: priorityForSeverity(severity),
-    requiredEvidence: req.body.requiredEvidence || 'Photo of the rectified item', status: 'PROPOSED', createdById: req.user.id,
-  } });
-  await prisma.serviceReport.update({ where: { id: report.id }, data: { status: 'CORRECTIVE_ACTION_REQUIRED' } }).catch(() => {});
-  await prisma.inspectionFinding.update({ where: { id: finding.id }, data: { serviceReportId: report.id, correctiveActionId: action.id, severity, dueDate: action.dueDate, responsibleUserId: action.responsibleUserId } });
+    await tx.serviceReport.update({ where: { id: report.id }, data: { status: 'CORRECTIVE_ACTION_REQUIRED' } });
+    await tx.inspectionFinding.update({ where: { id: finding.id }, data: { serviceReportId: report.id, correctiveActionId: action.id, severity, dueDate: action.dueDate, responsibleUserId: action.responsibleUserId } });
+    return { report, action };
+  });
   if (action.responsibleUserId) await notify({ userId: action.responsibleUserId, type: 'SHEQ', title: `Action ${action.actionNumber} assigned`, message: action.description, link: `/sheq/cases/${report.id}` }).catch(() => {});
   await logActivity({ userId: req.user.id, action: 'CAPA_CREATE', entity: 'CorrectiveAction', entityId: action.id, metadata: { inspectionId: insp.id, findingId: finding.id, reportId: report.id }, ipAddress: req.ip });
   res.status(201).json({ success: true, data: { report, action } });

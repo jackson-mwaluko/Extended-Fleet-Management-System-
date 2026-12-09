@@ -14,13 +14,27 @@ for (const key of required) {
   }
 }
 
+/*
+ * Links in emails need one website address. APP_URL wins. Without it,
+ * CLIENT_URL (which may list several origins for CORS, often localhost first)
+ * and PUBLIC_APP_URL are searched for a real, non-local address, so a live
+ * server never mails out a localhost link; localhost is used only when it is
+ * the only address there is (local development).
+ */
+export function emailAppUrl(e = process.env) {
+  const clean = (u) => String(u || '').trim().replace(/\/+$/, '');
+  if (clean(e.APP_URL)) return clean(e.APP_URL);
+  const candidates = [...String(e.CLIENT_URL || '').split(','), e.PUBLIC_APP_URL].map(clean).filter(Boolean);
+  const local = (u) => /^https?:\/\/(localhost|127\.0\.0\.1|0\.0\.0\.0|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/i.test(u);
+  return candidates.find((u) => !local(u)) || candidates[0] || 'http://localhost:5173';
+}
+
 export const env = {
   nodeEnv: process.env.NODE_ENV || 'development',
   port: Number(process.env.PORT) || 4000,
   clientUrl: process.env.CLIENT_URL || 'http://localhost:5173',
-  // CLIENT_URL may list several origins (comma-separated) for CORS. Links in
-  // emails need one address: APP_URL if set, else the first CLIENT_URL entry.
-  appUrl: (process.env.APP_URL || String(process.env.CLIENT_URL || 'http://localhost:5173').split(',')[0]).trim().replace(/\/$/, ''),
+  // The website address put in emails (invitations, password resets). See emailAppUrl.
+  appUrl: emailAppUrl(process.env),
   jwt: {
     accessSecret: process.env.JWT_ACCESS_SECRET || 'dev_access_secret',
     refreshSecret: process.env.JWT_REFRESH_SECRET || 'dev_refresh_secret',

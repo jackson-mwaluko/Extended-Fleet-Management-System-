@@ -1,20 +1,40 @@
 import prisma from '../../config/prisma.js';
 import ApiError from '../../utils/ApiError.js';
+import { reserveSequenceValue, maxNumericSuffix } from '../../utils/numberSequence.js';
 import { notify } from '../notification.service.js';
 
 const IMPACTS = new Set(['INFORMATIONAL', 'MONITOR', 'RESTRICTED', 'TRIP_BLOCKER', 'GROUNDED']);
 const SEVERITIES = new Set(['LOW', 'MEDIUM', 'HIGH', 'CRITICAL']);
 
-export async function nextWorkshopJobNumber() {
+/**
+ * The one generator for WJ-YYYY-NNNNNN job numbers (intake, fleet workshop,
+ * maintenance scans and reminders all share it). Reserved from an atomic
+ * counter so simultaneous requests can't take the same number.
+ */
+export async function nextWorkshopJobNumber({ pad = 6 } = {}) {
   const year = new Date().getFullYear();
   const prefix = `WJ-${year}-`;
-  const last = await prisma.workshopJob.findFirst({
-    where: { jobNumber: { startsWith: prefix } },
-    orderBy: { jobNumber: 'desc' },
-    select: { jobNumber: true },
+  const n = await reserveSequenceValue({ key: 'WORKSHOP_JOB', year, seed: () => maxNumericSuffix('workshopJob', 'jobNumber', prefix) });
+  return `${prefix}${String(n).padStart(pad, '0')}`;
+}
+
+/**
+ * Raise a scheduled-maintenance job for a plan unless one is already open.
+ * The plan row is locked across the check and the insert, so the manual scan
+ * and the reminder sweep running together can't both raise a job.
+ * Returns the new job, or null when an open one already exists.
+ */
+export async function raisePlanJobOnce(plan, description) {
+  const openWhere = { maintenancePlanId: plan.id, status: { not: 'RELEASED' } };
+  // Cheap unlocked pre-check so routine scans don't burn job numbers.
+  if (await prisma.workshopJob.findFirst({ where: openWhere, select: { id: true } })) return null;
+  const jobNumber = await nextWorkshopJobNumber();
+  return prisma.$transaction(async (tx) => {
+    await tx.$executeRaw`SELECT id FROM "MaintenancePlan" WHERE id = ${plan.id} FOR UPDATE`;
+    const open = await tx.workshopJob.findFirst({ where: openWhere, select: { id: true } });
+    if (open) return null;
+    return tx.workshopJob.create({ data: { companyId: plan.companyId, vehicleId: plan.vehicleId, jobNumber, maintenancePlanId: plan.id, description, status: 'REPORTED' } });
   });
-  const n = last?.jobNumber ? (parseInt(last.jobNumber.split('-').pop(), 10) || 0) + 1 : 1;
-  return `${prefix}${String(n).padStart(6, '0')}`;
 }
 
 async function notifyWorkshopIntake(job, vehicle) {
@@ -70,49 +90,71 @@ export async function createWorkshopJob({
   if (!SEVERITIES.has(sev)) throw ApiError.badRequest('Invalid severity');
   const normalizedSource = String(source || 'WORKSHOP').toUpperCase();
 
-  if (sourceReportId) {
-    const existing = await prisma.workshopJob.findFirst({ where: { companyId, sourceReportId } });
-    if (existing) return { job: existing, created: false };
-  }
-  if (sourceRef) {
-    const existing = await prisma.workshopJob.findFirst({ where: { companyId, source: normalizedSource, sourceRef } });
-    if (existing) return { job: existing, created: false };
-  }
+  const findExisting = async (db) => {
+    if (sourceReportId) {
+      const existing = await db.workshopJob.findFirst({ where: { companyId, sourceReportId } });
+      if (existing) return existing;
+    }
+    if (sourceRef) {
+      const existing = await db.workshopJob.findFirst({ where: { companyId, source: normalizedSource, sourceRef } });
+      if (existing) return existing;
+    }
+    return null;
+  };
+  // Cheap unlocked pre-check so a repeat request doesn't burn a job number.
+  const already = await findExisting(prisma);
+  if (already) return { job: already, created: false };
 
   const jobNumber = await nextWorkshopJobNumber();
   const mustSheqRelease = sheqReleaseRequired == null ? !!safetyCritical : !!sheqReleaseRequired;
-  const job = await prisma.workshopJob.create({ data: {
-    companyId,
-    vehicleId,
-    issueId: issueId || null,
-    jobNumber,
-    description: String(description || defect || category || 'Workshop maintenance request').slice(0, 2000),
-    status: 'REPORTED',
-    source: normalizedSource,
-    sourceRef: sourceRef || null,
-    sourceReportId: sourceReportId || null,
-    sourceTripId: sourceTripId || null,
-    sourceDriverId: sourceDriverId || null,
-    category: category || null,
-    defect: defect || null,
-    severity: sev,
-    bulkImportRef: bulkImportRef || null,
-    createdById: createdById || null,
-    createdByRole: createdByRole || null,
-    safetyCritical: !!safetyCritical,
-    operationalImpact: impact,
-    sheqReleaseRequired: mustSheqRelease,
-    costResponsibility: costResponsibility || null,
-    insuranceClaimRef: insuranceClaimRef || null,
-  } });
+  // Lock the truck and the source case (when there is one), re-check for a
+  // job raised from the same source, then create. Two requests for the same
+  // report can't both open a job card, and the truck's status is written
+  // under the same lock that sheqDecideJob / post-trip clearing take.
+  const outcome = await prisma.$transaction(async (tx) => {
+    // Vehicle first, then the case: the same order the dispatch-hold service
+    // uses (it locks Vehicle and then writes the ServiceReport).
+    await tx.$executeRaw`SELECT id FROM "Vehicle" WHERE id = ${vehicleId} FOR UPDATE`;
+    if (sourceReportId) await tx.$executeRaw`SELECT id FROM "ServiceReport" WHERE id = ${sourceReportId} FOR UPDATE`;
+    const existing = await findExisting(tx);
+    if (existing) return { job: existing, created: false };
+    const job = await tx.workshopJob.create({ data: {
+      companyId,
+      vehicleId,
+      issueId: issueId || null,
+      jobNumber,
+      description: String(description || defect || category || 'Workshop maintenance request').slice(0, 2000),
+      status: 'REPORTED',
+      source: normalizedSource,
+      sourceRef: sourceRef || null,
+      sourceReportId: sourceReportId || null,
+      sourceTripId: sourceTripId || null,
+      sourceDriverId: sourceDriverId || null,
+      category: category || null,
+      defect: defect || null,
+      severity: sev,
+      bulkImportRef: bulkImportRef || null,
+      createdById: createdById || null,
+      createdByRole: createdByRole || null,
+      safetyCritical: !!safetyCritical,
+      operationalImpact: impact,
+      sheqReleaseRequired: mustSheqRelease,
+      costResponsibility: costResponsibility || null,
+      insuranceClaimRef: insuranceClaimRef || null,
+    } });
+    // Any actual job card places the truck under Workshop control.
+    await tx.vehicle.update({ where: { id: vehicleId }, data: { status: 'UNDER_MAINTENANCE' } });
+    return { job, created: true };
+  });
+  if (!outcome.created) return outcome;
+  const { job } = outcome;
   await prisma.workshopJobStatusHistory.create({ data: {
     jobId: job.id, fromStatus: null, toStatus: 'REPORTED', byUserId: createdById || null,
     reason: `Job opened from ${normalizedSource}${sourceRef ? ` (${sourceRef})` : ''}`,
   } }).catch(() => {});
 
-  // Any actual job card places the truck under Workshop control. Trip-blocking
-  // impacts also get a formal operational hold so assignment checks fail safely.
-  await prisma.vehicle.update({ where: { id: vehicleId }, data: { status: 'UNDER_MAINTENANCE' } }).catch(() => {});
+  // Trip-blocking impacts also get a formal operational hold so assignment
+  // checks fail safely.
   if (['TRIP_BLOCKER', 'GROUNDED'].includes(impact)) {
     await prisma.operationalHold.create({ data: {
       companyId,
