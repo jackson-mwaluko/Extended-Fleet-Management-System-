@@ -1,3 +1,4 @@
+import { moduleForNavEntry } from '../../utils/moduleAccess.js';
 import { describe, it, expect } from 'vitest';
 import { NAV } from './navConfig.js';
 import { flattenNavItems } from './navItems.js';
@@ -36,18 +37,52 @@ describe('consolidated navigation', () => {
     const workspace = NAV.find((entry) => entry.group === 'My Workspace');
     const workspaceLabels = workspace.children.flatMap((section) => section.items).map((item) => item.label);
     expect(workspaceLabels).toEqual(expect.arrayContaining(['My Dashboard', 'Report an Issue', 'My Reported Issues']));
-    expect(workspaceLabels.some((label) => /attendance|leave|payslip|payroll|advance|loan/i.test(label))).toBe(false);
+    // Own payslips, advances and loans are self-service (the 'hr' module still gates them).
+    expect(workspaceLabels).toEqual(expect.arrayContaining(['My Payslips', 'Salary Advances', 'Staff Loans']));
+    expect(workspaceLabels.some((label) => /payroll run|salary structure/i.test(label))).toBe(false);
 
     const fleet = NAV.find((entry) => entry.group === 'Fleet and Transport');
     const fleetLabels = fleet.children.flatMap((section) => section.items).map((item) => item.label);
     expect(fleet.defaultOpen).toBe(false);
-    expect(fleetLabels).toEqual(expect.arrayContaining(['Fleet Dashboard', 'Drivers and Coordinators', 'Trips & Cargo', 'Trip Setup', 'Fuel']));
+    expect(fleetLabels).toEqual(expect.arrayContaining(['Fleet Dashboard', 'Drivers and Coordinators', 'Trips & Cargo', 'Trip Setup']));
+    expect(fleetLabels.some((label) => /fuel/i.test(label))).toBe(false);
   });
 
-  it('does not expose People & Payroll or Treasury navigation groups', () => {
-    expect(NAV.some((entry) => entry.group === 'People and Payroll')).toBe(false);
+  it('gives Fuel its own module group with its own switch', () => {
+    const fuel = NAV.find((entry) => entry.group === 'Fuel');
+    expect(moduleForNavEntry(fuel)).toBe('fuel');
+    const items = flattenNavItems(fuel.children.flatMap((section) => section.items));
+    // One entry per tab of the Fuel page.
+    expect(items.map((item) => item.path)).toEqual(['/fuel', ...['prep', 'loaded', 'onroute', 'requests', 'stations', 'prices', 'routes', 'costs', 'cards', 'vouchers', 'statements', 'depots', 'efficiency', 'loss', 'settings'].map((t) => `/fuel?tab=${t}`)]);
+    expect(items.every((item) => item.fleetAnyPerm || item.fleetPermOrRole)).toBe(true);
+    const elsewhere = NAV.filter((entry) => entry !== fuel && entry.group).flatMap((entry) => flattenNavItems(entry.children.flatMap((section) => section.items)));
+    expect(elsewhere.some((item) => (item.path || '').startsWith('/fuel'))).toBe(false);
+  });
+
+  it('keeps Treasury retired and puts HR pages only in the opt-in HR & Payroll group', () => {
     expect(NAV.some((entry) => entry.group === 'Treasury')).toBe(false);
-    expect(allItems.some((item) => item.path?.startsWith('/hr/') || item.path?.startsWith('/leave/') || item.path?.startsWith('/attendance') || item.path?.startsWith('/advances') || item.path?.startsWith('/loans') || item.path?.startsWith('/payroll/') || item.path?.startsWith('/treasury/'))).toBe(false);
+    expect(allItems.some((item) => item.path?.startsWith('/treasury'))).toBe(false);
+    const hr = NAV.find((entry) => entry.group === 'HR & Payroll');
+    expect(moduleForNavEntry(hr)).toBe('hr');
+    const hrItems = flattenNavItems(hr.children.flatMap((section) => section.items));
+    expect(hrItems.map((item) => item.path)).toEqual([
+      '/hr', '/hr/employees', '/hr/onboarding', '/hr/offboarding', '/hr/organization',
+      '/leave/reports', '/leave/config', '/attendance/team', '/attendance/dashboard', '/attendance/config',
+      '/payroll', '/payroll/runs', '/payroll/salary', '/payroll/deductions', '/payroll/loans',
+      '/payroll/driver-trips', '/payroll/statutory', '/payroll/reports', '/payroll/config', '/payroll/access',
+    ]);
+    // Every HR page is gated by an HR permission; payroll pages by payroll grants
+    // (Payroll Access, which assigns grants, by admin role).
+    const payroll = hrItems.filter((item) => item.path.startsWith('/payroll'));
+    expect(hrItems.filter((item) => !payroll.includes(item)).every((item) => item.hrPerm || item.hrAnyPerm)).toBe(true);
+    expect(payroll.every((item) => item.payrollAnyPerm?.length || item.path === '/payroll/access')).toBe(true);
+    // Self-service leave/attendance sit in My Workspace (every role reaches its own); nothing else leaks.
+    const workspace = flattenNavItems(NAV.find((entry) => entry.group === 'My Workspace').children.flatMap((section) => section.items));
+    const selfService = workspace.filter((item) => /^\/(leave|attendance)(\/|$)/.test(item.path || ''));
+    expect(selfService.map((item) => item.path)).toEqual(['/leave/my', '/leave/approvals', '/leave/calendar', '/attendance']);
+    expect(selfService.every((item) => item.hrPerm || item.hrAnyPerm)).toBe(true);
+    const outside = NAV.filter((entry) => entry !== hr && entry.group && entry.group !== 'My Workspace').flatMap((entry) => flattenNavItems(entry.children.flatMap((section) => section.items)));
+    expect(outside.some((item) => /^\/(hr|leave|attendance|advances|loans|payroll)(\/|$)/.test(item.path || ''))).toBe(false);
   });
 
   it('keeps governance tools inside one collapsible department group', () => {
@@ -65,7 +100,7 @@ describe('consolidated navigation', () => {
     const sections = (group) => NAV.find((entry) => entry.group === group).children.map((section) => section.section);
     expect(sections('Fleet and Transport')).toEqual([
       'Overview', 'Trips & Cargo', 'Drivers & Assignments', 'Fleet Assets',
-      'Fuel & Costs', 'Operations & Safety', 'Road Patrol', 'Intelligence & Reports',
+      'Costs & Fines', 'Operations & Safety', 'Road Patrol', 'Intelligence & Reports',
     ]);
     expect(NAV.find((entry) => entry.group === 'Fleet and Transport').children.flatMap((section) => section.items).length).toBeLessThan(16);
     expect(sections('ICT Operations')).toEqual(['Overview & Support', 'Assets & Inventory', 'Services & Knowledge', 'Reporting']);

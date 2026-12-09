@@ -20,6 +20,8 @@ import '../sheq/my_sheq_screen.dart';
 import '../../core/theme.dart';
 import 'my_pay_screen.dart';
 import '../sheq/driver_tests.dart';
+import '../fuel/fuel_loss.dart';
+import '../leave/leave_screens.dart';
 
 final _truckHistoryProvider = FutureProvider.autoDispose<List<Json>>((ref) async {
   final api = ref.watch(apiProvider);
@@ -153,6 +155,20 @@ class DriverMeTab extends ConsumerWidget {
           onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const MySheqScreen())),
         ),
         const SizedBox(height: 12),
+        // Leave (in-app HR, where switched on): balance, request, and status.
+        const LeaveTiles(),
+        // Fuel used beyond expected on a trip: the driver reads the case and explains.
+        if (ref.watch(sessionProvider).can('fleet.fuel.loss.explain')) ...[
+          TileCard(
+            icon: Iconsax.gas_station,
+            iconColor: Accents.amber,
+            title: tr('My fuel loss cases'),
+            subtitle: tr('Fuel used above the expected on my trips, and my explanation'),
+            trailing: const Icon(Iconsax.arrow_right_3, size: 18),
+            onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const LossCasesScreen(initial: ''))),
+          ),
+          const SizedBox(height: 12),
+        ],
         TileCard(
           icon: Iconsax.clipboard_tick,
           iconColor: Accents.violet,
@@ -346,7 +362,7 @@ class _DriverProfileFormState extends ConsumerState<DriverProfileForm> with Shee
         );
 
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-      AlertStrip(message: tr("These are your operational Fleet details. Your legal name, job title and employee code come from HR and are managed there. Licence, passport and phone updates here are synced to HR automatically.")),
+      AlertStrip(message: tr("These are your operational Fleet details. Your legal name, job title and employee code come from HR and are managed there. HR sees the licence, passport and phone you update here.")),
       const SizedBox(height: 14),
       TextField(controller: _name, decoration: InputDecoration(labelText: tr('Name shown in Fleet'))),
       const SizedBox(height: 10),

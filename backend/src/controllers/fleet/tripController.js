@@ -371,8 +371,11 @@ export const updateTrip = asyncHandler(async (req, res) => {
     routeTemplate = await prisma.route.findFirst({ where: { id: data.routeId, companyId: trip.companyId, isActive: true }, include: { refuelPoints: { where: { isActive: true }, orderBy: { sequence: 'asc' } } } });
     if (!routeTemplate) throw ApiError.badRequest('Selected route does not belong to this company or is inactive');
     if (!('standardDistanceKm' in b) && routeTemplate.distanceKm != null) data.standardDistanceKm = routeTemplate.distanceKm;
-    if (!('fuelAllocationLitres' in b) && routeTemplate.refuelPoints?.length) {
-      const plannedFuel = routeTemplate.refuelPoints.reduce((sum, point) => sum + Number(point.expectedLitres || 0), 0);
+    // Same rule as trip creation: the route's total fuel, else the sum of its refuel points.
+    if (!('fuelAllocationLitres' in b)) {
+      const plannedFuel = Number(routeTemplate.plannedFuelLitres) > 0
+        ? Number(routeTemplate.plannedFuelLitres)
+        : (routeTemplate.refuelPoints || []).reduce((sum, point) => sum + Number(point.expectedLitres || 0), 0);
       if (plannedFuel > 0) data.fuelAllocationLitres = plannedFuel;
     }
     if (!('complianceOperation' in b)) data.complianceOperation = routeTemplate.complianceOperation || (routeTemplate.isCrossBorder ? 'CROSS_BORDER' : 'LOCAL');
@@ -436,6 +439,7 @@ export const updateTrip = asyncHandler(async (req, res) => {
         await tx.tripFuelPoint.createMany({ data: routeTemplate.refuelPoints.map((point, index) => ({
           companyId: trip.companyId, tripId: trip.id, sequence: index + 1, locationName: point.locationName,
           region: point.region || null, country: point.country || null, stationName: point.stationName || null,
+          stationId: point.stationId || null, routeRefuelPointId: point.id || null,
           expectedLitres: point.expectedLitres ?? null, notes: point.notes || null, createdById: req.user.id,
         })) });
       }

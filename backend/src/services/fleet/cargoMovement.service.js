@@ -545,11 +545,14 @@ export async function closeCargoTrip(tripId, actor, { reason } = {}) {
   const trip = assertCargoTrip(await prisma.trip.findUnique({ where: { id: tripId } }));
   assertCargoTransition(trip.status, 'CLOSED');
 
-  return prisma.$transaction(async (tx) => {
+  const closed = await prisma.$transaction(async (tx) => {
     const updated = await updateTripFromStatus(tx, trip, { status: 'CLOSED', closedAt: new Date(), closedById: actor.id, updatedById: actor.id });
     await writeStatusHistory(tx, trip.id, trip.status, 'CLOSED', actor.id, reason || 'Shipment closed');
     return updated;
   });
+  // Fuel module: check the shipment's fuel against what it should have used.
+  import('../fuel/loss.service.js').then((m) => m.checkTripFuelLater(trip.id)).catch(() => {});
+  return closed;
 }
 
 export async function cancelCargoTrip(tripId, actor, { reason } = {}) {

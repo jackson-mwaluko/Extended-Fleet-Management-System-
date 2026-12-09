@@ -63,7 +63,7 @@ import * as notes from '../controllers/notesController.js';
 import * as profile from '../controllers/profileController.js';
 import * as selfPayroll from '../controllers/selfPayrollController.js';
 import * as selfService from '../controllers/selfServiceController.js';
-import * as hrWebhook from '../controllers/hrWebhookController.js';
+import * as LV from '../validators/leaveSchemas.js';
 import * as search from '../controllers/searchController.js';
 import * as publicAsset from '../controllers/publicController.js';
 import * as financeReceivables from '../controllers/finance/receivablesController.js';
@@ -73,6 +73,12 @@ import * as assetCategories from '../controllers/assetCategoryController.js';
 import * as files from '../controllers/filesController.js';
 import fleetRoutes, { fleetPublicRouter } from './fleet.js';
 import financeRoutes from './finance.js';
+import hrRoutes from './hr.js';
+import leaveRoutes from './leave.js';
+import payrollRoutes from './payroll.js';
+import advanceRoutes from './advance.js';
+import loanRoutes from './loan.js';
+import attendanceRoutes from './attendance.js';
 
 const router = Router();
 
@@ -457,29 +463,22 @@ profileRouter.post('/avatar', profile.uploadAvatar.single('avatar'), profile.set
 profileRouter.delete('/avatar', profile.removeAvatar);
 router.use('/profile', profileRouter);
 
-/* Driver self-service compensation. Identity and company are resolved from
-   the authenticated session; callers cannot select another employee. */
+/* Driver self-service pay, leave, loans and advances, from the in-app HR
+   module (behind the 'hr' module switch). Identity and company come from the
+   session; callers cannot pick another employee. The external Django HR
+   link (hrClient, /hr-webhook) was retired in Phase 5 of docs/hr-module-plan.md. */
+const selfHr = requireSubscribedModule('hr');
+// Reading pay where the company has no HR module is "nothing yet", not an error.
+const selfHrSoft = (req, res, next) => selfHr(req, res, (err) => (err ? res.json({ success: true, data: null }) : next()));
 const selfRouter = Router();
 selfRouter.use(authenticate);
-selfRouter.get('/payroll', authorize('DRIVER'), selfPayroll.myPayroll);
+selfRouter.get('/payroll', authorize('DRIVER'), selfHrSoft, selfPayroll.myPayroll);
 selfRouter.get('/truck-history', authorize('DRIVER'), selfPayroll.myTruckHistory);
-selfRouter.post('/leave-requests', authorize('DRIVER'), selfService.createLeaveRequest);
-selfRouter.post('/advances', authorize('DRIVER'), selfService.createAdvanceRequest);
-selfRouter.post('/loans', authorize('DRIVER'), selfService.createLoanRequest);
-selfRouter.get('/payslips/:id/download', authorize('DRIVER'), selfService.downloadMyPayslip);
+selfRouter.post('/leave-requests', authorize('DRIVER'), selfHr, validateZod(LV.applyLeaveSchema), selfService.createLeaveRequest);
+selfRouter.post('/advances', authorize('DRIVER'), selfHr, selfService.createAdvanceRequest);
+selfRouter.post('/loans', authorize('DRIVER'), selfHr, selfService.createLoanRequest);
+selfRouter.get('/payslips/:id/download', authorize('DRIVER'), selfHr, selfService.downloadMyPayslip);
 router.use('/self', selfRouter);
-
-/* HR system webhook — no user auth, key-authenticated by the controller */
-const hrWebhookRouter = Router();
-hrWebhookRouter.post('/notify', hrWebhook.handleHrWebhook);
-// HR Django calls this (service key, no JWT) to push current truck+trailer for all linked drivers
-hrWebhookRouter.post('/sync-assignments', hrWebhook.syncAssignmentsToHr);
-// HR/admin can trigger a manual payroll days push for a specific driver+period
-// HR/admin can trigger a manual payroll days push for a specific driver+period
-hrWebhookRouter.post('/push-driver-days', authenticate, authorize('HR_MANAGER', 'HR_OFFICER', 'ICT_ADMIN', 'SUPER_ADMIN'), hrWebhook.pushDriverDays);
-// Push payable days for ALL drivers in a company for a period
-hrWebhookRouter.post('/push-all-drivers', authenticate, authorize('HR_MANAGER', 'ICT_ADMIN', 'SUPER_ADMIN'), hrWebhook.pushAllDrivers);
-router.use('/hr-webhook', hrWebhookRouter);
 
 /* Personal notes / to-dos — every signed-in user, strictly scoped to self */
 const notesRouter = Router();
@@ -563,7 +562,6 @@ settingsRouter.put('/maintenance/scoped', authorize('SUPER_ADMIN'), settings.upd
 settingsRouter.get('/dashboard-rotation', settings.dashboardRotation);
 settingsRouter.patch('/dashboard-rotation', authorize('SUPER_ADMIN'), settings.updateDashboardRotation);
 // Outbound HR/Payroll driver exchange — off until a Super Admin turns it on.
-settingsRouter.patch('/integrations', authorize('SUPER_ADMIN'), settings.updateIntegrations);
 router.use('/settings', settingsRouter);
 
 /* Data Management — Super Admin bulk delete */
@@ -742,5 +740,15 @@ router.use('/activity', activityRouter);
 router.use('/fleet', fleetRoutes);
 // Financial Management & Trip Costing (the "finance" module).
 router.use('/finance', financeRoutes);
+
+/* In-app HR & Payroll (docs/hr-module-plan.md). Gated by the 'hr' module, which is
+   off by default — a company sees nothing until an admin switches it on. */
+const hrModule = requireSubscribedModule('hr');
+router.use('/hr', authenticate, hrModule, hrRoutes);
+router.use('/leave', authenticate, hrModule, leaveRoutes);
+router.use('/payroll', authenticate, hrModule, payrollRoutes);
+router.use('/advances', authenticate, hrModule, advanceRoutes);
+router.use('/loans', authenticate, hrModule, loanRoutes);
+router.use('/attendance', authenticate, hrModule, attendanceRoutes);
 
 export default router;

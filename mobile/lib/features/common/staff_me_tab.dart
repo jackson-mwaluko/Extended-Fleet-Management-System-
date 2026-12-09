@@ -11,7 +11,6 @@ import '../../core/theme.dart';
 import '../../widgets/settings.dart';
 import '../../widgets/ui.dart';
 import '../admin/drivers_screen.dart';
-import '../admin/integration_settings.dart';
 import '../admin/users_screen.dart';
 import '../auth/change_password_screen.dart';
 import 'colours_screen.dart';
@@ -19,6 +18,9 @@ import 'currency_setting.dart';
 import 'notes_screen.dart';
 import 'profile_widgets.dart';
 import 'sync_status.dart';
+import '../leave/leave_data.dart';
+import '../leave/leave_config.dart';
+import '../leave/leave_screens.dart';
 import '../compliance/closeout_screens.dart';
 import '../compliance/compliance_data.dart';
 import '../compliance/compliance_home_tab.dart';
@@ -108,12 +110,22 @@ class StaffMeTab extends ConsumerWidget {
 
           if (session.isMultiCompany) const _CompanyGroup(index: 2),
 
+          // In-app HR (only where HR & Payroll is switched on): my leave, and leave to approve.
+          if (session.leaveOn || session.leaveApprove || session.leaveConfigure)
+            SettingsGroup(title: tr('HR'), index: g++, children: [
+              if (session.leaveOn)
+                SettingsRow(icon: Iconsax.calendar_1, color: Accents.teal, title: tr('My leave'), subtitle: tr('Balance, requests and requesting leave'), onTap: () => open(const MyLeaveScreen())),
+              if (session.leaveApprove)
+                SettingsRow(icon: Iconsax.task_square, color: Accents.blue, title: tr('Leave to approve'), subtitle: tr('Requests from my team waiting for my decision'), onTap: () => open(const LeaveApprovalsScreen())),
+              if (session.leaveConfigure)
+                SettingsRow(icon: Iconsax.setting_4, color: Accents.violet, title: tr('Leave Configuration'), subtitle: tr('Leave types, policies, calendars, holidays and delegations'), onTap: () => open(const LeaveConfigScreen())),
+            ]),
+
           if (const {'SUPER_ADMIN', 'ICT_ADMIN'}.contains(session.role))
             SettingsGroup(title: tr('Administration'), index: g++, children: [
               SettingsRow(icon: Iconsax.people, color: Accents.violet, title: tr('Users'), subtitle: tr('See everyone, change roles, activate or deactivate, create users'), onTap: () => open(const UsersScreen())),
               SettingsRow(icon: Iconsax.driving, color: Accents.teal, title: tr('Drivers'), subtitle: tr('All drivers, their trucks, coordinators and status'), onTap: () => open(const DriversScreen())),
               // Install-wide switch — Super Admin only, matching the server route.
-              if (session.role == 'SUPER_ADMIN') const HrIntegrationRow(),
             ]),
 
           if (canSeeMyCompliance(session) || canSeeCloseouts(session) || canDecideInsurance(session))

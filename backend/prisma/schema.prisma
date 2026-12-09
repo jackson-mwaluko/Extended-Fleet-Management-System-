@@ -1507,6 +1507,7 @@ model Employee {
   payrollIdentity          EmployeeIdentityRecord?       @relation("EmpIdentity")
   payrollRunLines          PayrollRunEmployee[]          @relation("EmpRunLines")
   loans                    EmployeeLoan[]                @relation("EmpLoans")
+  deductionAssignments     EmployeeDeductionAssignment[] @relation("EmpDeductionAssignments")
   salaryAdvances           SalaryAdvance[]               @relation("EmpAdvances")
   advanceRequests          SalaryAdvanceRequest[]        @relation("EmpAdvanceRequests")
   guaranteedLoans          LoanGuarantor[]               @relation("EmpGuarantor")
@@ -2687,6 +2688,9 @@ model PayrollConfiguration {
   sdlEmployeeThreshold      Int                 @default(10) // SDL applies at/above this headcount
   insufficientNetRule       InsufficientNetRule @default(DEDUCT_PARTIAL) // advance/loan recovery when net is short
   sdlExempt                 Boolean             @default(false)
+  wcfExempt                 Boolean             @default(false)
+  maxDeductionPercent       Decimal?            @db.Decimal(5, 2) // cap on voluntary deductions as % of gross
+  roundingMode              String              @default("ROUND_2") // ROUND_2 | ROUND_0
   bankFileFormat            String              @default("GENERIC_CSV")
   payslipFooterNote         String?
   createdById               String?
@@ -2724,6 +2728,7 @@ model PayrollStatutoryRule {
   country          String                   @default("TZ")
   region           String?
   type             StatutoryRuleType
+  variant          String? // PAYE: NON_RESIDENT | SECONDARY; NHIF: scheme code
   authorityId      String?
   ruleName         String
   employeeCategory PayrollEmployeeCategory?
@@ -2837,6 +2842,11 @@ model EmployeePayrollProfile {
   tin             String?
   heslbApplicable Boolean                 @default(false)
   heslbBalance    Decimal                 @default(0) @db.Decimal(15, 2)
+  heslbRate       Decimal?                @db.Decimal(9, 4) // authorised rate above the statutory one
+  taxResidency    String                  @default("RESIDENT") // RESIDENT | NON_RESIDENT
+  employmentType  String                  @default("PRIMARY") // PRIMARY | SECONDARY
+  healthInsuranceApplicable Boolean       @default(false)
+  healthInsuranceScheme     String?       // statutory rule variant, e.g. NHIF
   costCentreId    String?
   isActive        Boolean                 @default(true)
   createdById     String?
@@ -2945,6 +2955,40 @@ model EmployeeNameVariation {
   createdAt        DateTime               @default(now())
 
   @@index([identityRecordId])
+}
+
+// ── Non-statutory deductions assigned to an employee ─────────────────────────
+// method FIXED | PERCENT_BASIC | PERCENT_GROSS; frequency RECURRING | ONE_TIME |
+// INSTALMENT (stops once totalAmount is recovered). Applied after PAYE.
+model EmployeeDeductionAssignment {
+  id          String    @id @default(cuid())
+  companyId   String
+  employeeId  String
+  employee    Employee  @relation("EmpDeductionAssignments", fields: [employeeId], references: [id], onDelete: Cascade)
+  componentId String?
+  code        String
+  name        String
+  method      String    @default("FIXED")
+  amount      Decimal   @default(0) @db.Decimal(15, 2)
+  percentage  Decimal   @default(0) @db.Decimal(9, 4)
+  frequency   String    @default("RECURRING")
+  totalAmount Decimal?  @db.Decimal(15, 2)
+  recovered   Decimal   @default(0) @db.Decimal(15, 2)
+  startPeriod String // YYYY-MM
+  endPeriod   String?
+  priority    Int       @default(100)
+  reason      String?
+  isActive    Boolean   @default(true)
+  createdById String?
+  updatedById String?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  sourceType  String? // FINE when raised from a driver fine
+  sourceId    String?
+
+  @@index([sourceType, sourceId])
+  @@index([companyId, employeeId, isActive])
 }
 
 // ── Loans & salary advances (payroll integration sources) ────────────────────
@@ -3235,6 +3279,8 @@ model PayrollRun {
   periodId          String
   reference         String                   @unique
   category          PayrollEmployeeCategory? // optional run split (drivers vs staff)
+  departmentId      String? // optional: one department
+  employeeIds       String[]                 @default([]) // optional: named employees only
   status            PayrollStatus            @default(DRAFT)
   currency          String                   @default("TZS")
   employeeCount     Int                      @default(0)
@@ -3252,6 +3298,8 @@ model PayrollRun {
   calculatedAt      DateTime?
   lockedAt          DateTime?
   lockedById        String?
+  reversedAt        DateTime?
+  reversedById      String?
   taxRuleId         String?
   notes             String?
   createdById       String?
@@ -3327,6 +3375,8 @@ model PayrollDeduction {
   statutory        Boolean            @default(false)
   requiresApproval Boolean            @default(false)
   approved         Boolean            @default(true)
+  sourceType       String? // LOAN | ADVANCE | ASSIGNMENT | HESLB
+  sourceId         String?
 
   @@index([runEmployeeId])
 }
@@ -3412,7 +3462,13 @@ model PayrollPaymentBatch {
   currency     String                      @default("TZS")
   totalAmount  Decimal                     @default(0) @db.Decimal(18, 2)
   count        Int                         @default(0)
-  status       String                      @default("GENERATED") // GENERATED | SUBMITTED | PAID
+  status       String                      @default("GENERATED") // GENERATED | SUBMITTED | PAID | CANCELLED
+  // Paid by Finance from one of its bank / mobile money accounts.
+  accountId         String?
+  paidAt            DateTime?
+  paidById          String?
+  paymentReference  String?
+  cashTransactionId String?
   createdById  String?
   createdAt    DateTime                    @default(now())
   instructions PayrollPaymentInstruction[]
@@ -3449,9 +3505,20 @@ model PayrollLiability {
   authorityId  String?
   amount       Decimal           @db.Decimal(18, 2)
   status       RemittanceStatus  @default(PENDING)
+  // Payable to the authority (TRA, NSSF, WCF, HESLB, health fund), paid by Finance.
+  periodCode        String?
+  payee             String?
+  currency          String    @default("TZS")
+  dueDate           DateTime?
+  paidAt            DateTime?
+  accountId         String? // FinAccount paid from
+  paymentReference  String?
+  paidById          String?
+  cashTransactionId String?
   createdAt    DateTime          @default(now())
 
   @@index([companyId, payrollRunId])
+  @@index([companyId, status, dueDate])
 }
 
 model PayrollRemittance {
@@ -3479,6 +3546,8 @@ model PayrollJournal {
   reference    String               @unique
   totalDebit   Decimal              @default(0) @db.Decimal(18, 2)
   totalCredit  Decimal              @default(0) @db.Decimal(18, 2)
+  currency     String               @default("TZS")
+  postingDate  DateTime? // the period end; the Finance journal export dates it here
   generatedAt  DateTime             @default(now())
   lines        PayrollJournalLine[]
 }
@@ -3494,6 +3563,28 @@ model PayrollJournalLine {
   credit       Decimal        @default(0) @db.Decimal(18, 2)
 
   @@index([journalId])
+}
+
+// A driver's payroll cost shared across the trucks they drove in the period,
+// by days on each truck (VehicleDriverAssignment). Feeds truck profitability.
+model PayrollCostAllocation {
+  id           String   @id @default(cuid())
+  companyId    String
+  payrollRunId String
+  employeeId   String
+  driverId     String? // DriverProfile id
+  vehicleId    String? // null = days on no truck (not allocated to a truck)
+  periodCode   String
+  days         Int
+  periodDays   Int
+  amount       Decimal  @db.Decimal(16, 2)
+  currency     String   @default("TZS")
+  postingDate  DateTime
+  createdAt    DateTime @default(now())
+
+  @@index([companyId, postingDate])
+  @@index([payrollRunId])
+  @@index([vehicleId, postingDate])
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -6138,6 +6229,8 @@ model RouteRefuelPoint {
   pricePerLitre        Decimal? @db.Decimal(12, 2)
   currency             String?
   stationName          String?
+  // Fuel module: the station from the station list (stationName kept for older rows).
+  stationId            String?
   notes                String?
   isActive             Boolean  @default(true)
   createdById          String?
@@ -6146,6 +6239,7 @@ model RouteRefuelPoint {
 
   @@unique([routeId, sequence])
   @@index([companyId, routeId])
+  @@index([stationId])
 }
 
 model TripFuelPoint {
@@ -6157,6 +6251,9 @@ model TripFuelPoint {
   region         String?
   country        String?
   stationName    String?
+  // Fuel module: the station and the route refuel point this stop came from.
+  stationId          String?
+  routeRefuelPointId String?
   expectedLitres Decimal? @db.Decimal(10, 2)
   notes          String?
   createdById    String?
@@ -6838,6 +6935,8 @@ model VehicleLogbookEntry {
   fuelStation       String?
   fuelCost          Decimal?         @db.Decimal(14, 2)
   fuelReceiptKey    String?
+  // Fuel module: the fuel transaction this fill is, so one fill is never counted twice.
+  fuelTransactionId String?          @unique
   odometerPhotoKey  String?
   oilLitres         Decimal?         @db.Decimal(8, 2)
   oilOdometer       Int?
@@ -7152,6 +7251,10 @@ model FuelTransaction {
   fuelCardId    String?
   voucherId     String?
   depotId       String?
+  // Fuel module: the petrol station the fill was at, and the tank gauge before/after.
+  stationId       String?
+  tankLevelBefore Decimal?   @db.Decimal(10, 2)
+  tankLevelAfter  Decimal?   @db.Decimal(10, 2)
   supplierName  String?
   isAdditional  Boolean      @default(false)
   reconciled    Boolean      @default(false)
@@ -7166,6 +7269,7 @@ model FuelTransaction {
 
   @@index([companyId, vehicleId])
   @@index([tripId])
+  @@index([stationId])
 }
 
 model FleetEarning {
@@ -11101,6 +11205,274 @@ model FuelDepotMovement {
 
   @@index([depotId, movedAt])
   @@index([companyId, type, movedAt])
+}
+
+// ── Fuel module: stations, prices, preparation, loss & recovery ──────────────
+
+// A petrol station the company buys fuel from, on credit, cash, card or voucher.
+model FuelStation {
+  id                 String     @id @default(cuid())
+  companyId          String
+  name               String
+  brand              String? // Puma, TotalEnergies, Oryx, Lake Oil…
+  vendorId           String? // the supplier in Finance, for credit bills
+  country            String?
+  region             String?
+  town               String?
+  address            String?
+  gpsLat             Decimal?   @db.Decimal(10, 6)
+  gpsLng             Decimal?   @db.Decimal(10, 6)
+  // CREDIT | CASH | CARD | VOUCHER — every way this station accepts.
+  paymentTerms       String[]   @default(["CASH"])
+  defaultPaymentTerm String     @default("CASH")
+  creditLimit        Decimal?   @db.Decimal(16, 2)
+  creditDays         Int?
+  accountNumber      String? // the company's account number at the station
+  currency           String     @default("TZS")
+  contractRef        String?
+  contractStart      DateTime?
+  contractEnd        DateTime?
+  fuelTypes          FuelKind[] @default([DIESEL])
+  contacts           Json? // [{ name, phone, role, email }]
+  paymentDetails     String? // bank / mobile money for cash payments
+  rating             Int? // 1–5
+  notes              String?
+  isActive           Boolean    @default(true)
+  createdById        String?
+  updatedById        String?
+  createdAt          DateTime   @default(now())
+  updatedAt          DateTime   @updatedAt
+
+  prices FuelPrice[]
+
+  @@unique([companyId, name])
+  @@index([companyId, isActive])
+}
+
+// Price per litre with the date it applies from. The newest row on or before a
+// date is that date's price; a station price beats a region price.
+model FuelPrice {
+  id            String       @id @default(cuid())
+  companyId     String
+  stationId     String?
+  station       FuelStation? @relation(fields: [stationId], references: [id], onDelete: Cascade)
+  depotId       String?
+  region        String?
+  country       String?
+  fuelType      FuelKind     @default(DIESEL)
+  pricePerLitre Decimal      @db.Decimal(12, 2)
+  currency      String       @default("TZS")
+  effectiveFrom DateTime
+  effectiveTo   DateTime?
+  source        String       @default("MANUAL") // MANUAL | STATEMENT | REGULATOR_CAP | DEPOT_AVG | ROUTE_POINT
+  note          String?
+  enteredById   String?
+  createdAt     DateTime     @default(now())
+
+  @@index([companyId, stationId, fuelType, effectiveFrom])
+  @@index([companyId, region, fuelType, effectiveFrom])
+}
+
+// Fuel made ready for a booked or allocated truck before it loads or departs.
+model FuelPrep {
+  id                String   @id @default(cuid())
+  companyId         String
+  bookingId         String?
+  tripId            String?
+  vehicleId         String
+  driverId          String?
+  plannedLitres     Decimal  @db.Decimal(10, 2)
+  tankLitres        Decimal? @db.Decimal(10, 2)
+  litresToIssue     Decimal  @db.Decimal(10, 2)
+  planBasis         Json? // { profile, litresPer100Km, distanceKm, reservePct, source }
+  method            String // DEPOT | VOUCHER | CARD | CREDIT_STATION | CASH
+  stationId         String?
+  depotId           String?
+  voucherId         String?
+  fuelCardId        String?
+  pricePerLitre     Decimal? @db.Decimal(12, 2)
+  estimatedCost     Decimal? @db.Decimal(16, 2)
+  currency          String   @default("TZS")
+  status            String   @default("PREPARED") // PREPARED | ISSUED | CANCELLED
+  fuelTransactionId String?
+  note              String?
+  cancelReason      String?
+  preparedById      String?
+  preparedAt        DateTime @default(now())
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+
+  @@index([companyId, status])
+  @@index([tripId])
+  @@index([bookingId])
+  @@index([vehicleId])
+}
+
+// Fuel used on a trip beyond what the truck should have used. Kept complete
+// (driver, truck, route, litres, money, evidence) so HR can recover it.
+model FuelLossCase {
+  id                String    @id @default(cuid())
+  companyId         String
+  number            String // FLR-2026-0001
+  // DETECTED | UNDER_REVIEW | DRIVER_NOTIFIED | CONFIRMED | READY_FOR_HR | RECOVERING | RECOVERED | WAIVED | WRITTEN_OFF | SENT_TO_WORKSHOP
+  status            String    @default("DETECTED")
+  detectedBy        String    @default("AUTO_TRIP_CLOSE") // AUTO_TRIP_CLOSE | MANUAL | STATEMENT | DIP | GPS
+  readingMissing    Boolean   @default(false)
+  // Who
+  driverId          String?
+  employeeId        String?
+  driverName        String?
+  coordinatorId     String?
+  // What
+  tripId            String?
+  tripNumber        String?
+  vehicleId         String?
+  horseReg          String?
+  trailerReg        String?
+  loadState         String?
+  operation         String? // LOCAL | TRANSIT
+  // Route
+  routeId           String?
+  routeName         String?
+  origin            String?
+  destination       String?
+  tripStart         DateTime?
+  tripEnd           DateTime?
+  // Distance
+  plannedKm         Decimal?  @db.Decimal(10, 1)
+  actualKm          Decimal?  @db.Decimal(10, 1)
+  kmSource          String? // ODOMETER | DAILY_UPDATES | PLANNED
+  // Fuel
+  allocatedLitres   Decimal?  @db.Decimal(10, 2)
+  issuedLitres      Decimal   @default(0) @db.Decimal(10, 2)
+  tankStartLitres   Decimal?  @db.Decimal(10, 2)
+  tankEndLitres     Decimal?  @db.Decimal(10, 2)
+  usedLitres        Decimal?  @db.Decimal(10, 2)
+  expectedLitres    Decimal?  @db.Decimal(10, 2)
+  toleranceLitres   Decimal?  @db.Decimal(10, 2)
+  excessLitres      Decimal   @default(0) @db.Decimal(10, 2)
+  // Ratio
+  expectedLPer100   Decimal?  @db.Decimal(8, 2)
+  actualLPer100     Decimal?  @db.Decimal(8, 2)
+  overRatio         Decimal?  @db.Decimal(8, 3)
+  // Money
+  pricePerLitre     Decimal?  @db.Decimal(12, 2)
+  excessAmount      Decimal   @default(0) @db.Decimal(16, 2)
+  currency          String    @default("TZS")
+  // Cause and evidence
+  cause             String? // OVER_CONSUMPTION | SIPHONING | UNAUTHORISED_FILL | ROUTE_DEVIATION | EXCESS_IDLING | MECHANICAL | DATA_ERROR | OTHER
+  evidence          Json?
+  calculation       Json? // the inputs used, so the figure can be checked later
+  // Driver side
+  driverExplanation String?
+  driverNotifiedAt  DateTime?
+  driverRespondedAt DateTime?
+  // Decision
+  reviewedById      String?
+  reviewedAt        DateTime?
+  confirmedById     String?
+  confirmedAt       DateTime?
+  approvedById      String?
+  approvedAt        DateTime?
+  waivedById        String?
+  waiveReason       String?
+  decisionNote      String?
+  // HR recovery
+  readyForHrAt      DateTime?
+  hrAcceptedById    String?
+  hrAcceptedAt      DateTime?
+  recoveryAmount    Decimal?  @db.Decimal(16, 2)
+  instalments       Int?
+  monthlyAmount     Decimal?  @db.Decimal(16, 2)
+  startPeriod       String? // YYYY-MM
+  recoveredAmount   Decimal   @default(0) @db.Decimal(16, 2)
+  balance           Decimal?  @db.Decimal(16, 2)
+  writtenOffById    String?
+  writeOffReason    String?
+  createdById       String?
+  createdAt         DateTime  @default(now())
+  updatedAt         DateTime  @updatedAt
+
+  transactions FuelLossCaseTransaction[]
+  recoveries   FuelLossRecovery[]
+  events       FuelLossCaseEvent[]
+
+  @@unique([companyId, number])
+  @@index([companyId, status])
+  @@index([driverId])
+  @@index([employeeId])
+  @@index([tripId])
+  @@index([vehicleId])
+}
+
+model FuelLossCaseTransaction {
+  id                String       @id @default(cuid())
+  caseId            String
+  lossCase          FuelLossCase @relation(fields: [caseId], references: [id], onDelete: Cascade)
+  fuelTransactionId String
+  litres            Decimal      @db.Decimal(10, 2)
+  amount            Decimal      @db.Decimal(14, 2)
+  currency          String       @default("TZS")
+  filledAt          DateTime?
+  stationName       String?
+
+  @@unique([caseId, fuelTransactionId])
+  @@index([fuelTransactionId])
+}
+
+// One amount recovered against a case (payroll instalment, cash, manual).
+model FuelLossRecovery {
+  id           String       @id @default(cuid())
+  companyId    String
+  caseId       String
+  lossCase     FuelLossCase @relation(fields: [caseId], references: [id], onDelete: Cascade)
+  period       String // YYYY-MM
+  amount       Decimal      @db.Decimal(16, 2)
+  balanceAfter Decimal      @db.Decimal(16, 2)
+  source       String       @default("PAYROLL") // PAYROLL | CASH | MANUAL
+  reference    String?
+  note         String?
+  recordedById String?
+  createdAt    DateTime     @default(now())
+
+  @@index([caseId, period])
+  @@index([companyId, period])
+}
+
+// What happened to a case and who did it.
+model FuelLossCaseEvent {
+  id         String       @id @default(cuid())
+  caseId     String
+  lossCase   FuelLossCase @relation(fields: [caseId], references: [id], onDelete: Cascade)
+  action     String
+  fromStatus String?
+  toStatus   String?
+  note       String?
+  userId     String?
+  createdAt  DateTime     @default(now())
+
+  @@index([caseId, createdAt])
+}
+
+// Fuel module settings per company.
+model FuelModuleSetting {
+  id                        String   @id @default(cuid())
+  companyId                 String   @unique
+  tolerancePercent          Decimal  @default(5) @db.Decimal(5, 2)
+  minExcessLitres           Decimal  @default(20) @db.Decimal(10, 2)
+  idleAllowanceLitresPerDay Decimal  @default(0) @db.Decimal(10, 2)
+  approvalThresholdAmount   Decimal? @db.Decimal(16, 2)
+  requireEndTankReading     Boolean  @default(false)
+  autoDetectOnClose         Boolean  @default(true)
+  loadedNoFuelAmberHours    Int      @default(4)
+  loadedNoFuelRedHours      Int      @default(12)
+  noUpdateHours             Int      @default(24)
+  creditAlertPercent        Int      @default(80)
+  priceChangeAlertPercent   Decimal  @default(5) @db.Decimal(5, 2)
+  defaultCurrency           String   @default("TZS")
+  updatedById               String?
+  createdAt                 DateTime @default(now())
+  updatedAt                 DateTime @updatedAt
 }
 
 // General-ledger account codes of the company's accounting system, per

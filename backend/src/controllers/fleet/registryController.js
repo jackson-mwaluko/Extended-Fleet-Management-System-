@@ -3,12 +3,10 @@ import { teamCoordinatorIds } from '../../services/fleet/responsibility.service.
 import { activeHoldsFor } from '../../services/sheq/dispatchHold.service.js';
 import asyncHandler from '../../utils/asyncHandler.js';
 import ApiError from '../../utils/ApiError.js';
-import logger from '../../config/logger.js';
 import { logActivity } from '../../utils/activity.js';
 import { fleetScopeWhere, canAccessFleetCompany, hasFleetPermission, seesWholeRegister } from '../../utils/fleetAccess.js';
 import { ensureQr } from '../../services/fleet/qr.service.js';
 import { releaseDriverUsername, syncDriverUsernameFromVehicle } from '../../services/fleet/driverIdentity.service.js';
-import { notifyHrExternalDriver } from '../../services/hrClient.js';
 import { assertCoordinatorCapacity } from '../../services/fleet/capacity.service.js';
 import { notify } from '../../services/notification.service.js';
 import { normalizeFleetIdentifier, syncFleetAssetIdentity } from '../../services/fleet/assetIdentity.service.js';
@@ -24,31 +22,6 @@ import { driverDocAccess, driverDocuments, saveDriverDocument, recordInRegister 
 import { cardAccess, currentCard, loadAsset, saveCard } from '../../services/fleet/assetCard.service.js';
 import { trailerAccess, getTrailer360 } from '../../services/fleet/trailer360.service.js';
 import { askComplianceToCheck } from '../../services/fleet/complianceIntake.service.js';
-
-/** Fire-and-forget: push an external DriverProfile to the HR enrollment queue. */
-export async function pushExternalDriverToHr(driver, companyId, { autoEnroll = false } = {}) {
-  const company = await prisma.company.findUnique({ where: { id: companyId }, select: { name: true } });
-  const vehicle = driver.assignedVehicleId
-    ? await prisma.vehicle.findUnique({ where: { id: driver.assignedVehicleId }, select: { registrationNumber: true, make: true, model: true } }).catch(() => null)
-    : null;
-  return notifyHrExternalDriver({
-    fleet_driver_id: driver.id,
-    company_id: companyId,
-    company_name: company?.name || '',
-    full_name: driver.externalName || driver.licenceName || driver.operationalName || 'Unknown Driver',
-    phone: driver.externalPhone || driver.operationalPhone || '',
-    licence_number: driver.licenceNumber || '',
-    licence_class: driver.licenceClass || '',
-    licence_expiry: driver.licenceExpiry ? driver.licenceExpiry.toISOString().slice(0, 10) : null,
-    passport_number: driver.passportNumber || '',
-    passport_expiry: driver.passportExpiry ? driver.passportExpiry.toISOString().slice(0, 10) : null,
-    nationality: driver.nationality || '',
-    vehicle_reg: vehicle?.registrationNumber || '',
-    vehicle_make: vehicle?.make || '',
-    vehicle_model: vehicle?.model || '',
-    auto_enroll: autoEnroll,
-  });
-}
 
 async function guard(req, companyId) {
   if (!companyId) throw ApiError.badRequest('companyId is required');
@@ -324,190 +297,6 @@ export const listVehicles = asyncHandler(async (req, res) => {
   });
 });
 
-export async function currentHrAssignmentPayloads(drivers, companyName) {
-  const vehicleIds = [...new Set(drivers.map((driver) => driver.assignedVehicleId).filter(Boolean))];
-  const coordinatorIds = [...new Set(drivers.map((driver) => driver.assignedCoordinatorId).filter(Boolean))];
-  const [vehicles, trailers, coordinators] = await Promise.all([
-    vehicleIds.length ? prisma.vehicle.findMany({
-      where: { id: { in: vehicleIds } },
-      select: { id: true, registrationNumber: true, make: true, model: true },
-    }) : [],
-    vehicleIds.length ? prisma.trailer.findMany({
-      where: { assignedVehicleId: { in: vehicleIds }, deletedAt: null },
-      select: { assignedVehicleId: true, registrationNumber: true },
-    }) : [],
-    coordinatorIds.length ? prisma.employee.findMany({
-      where: { id: { in: coordinatorIds } },
-      select: { id: true, employeeNo: true, firstName: true, lastName: true, user: { select: { email: true, username: true } } },
-    }) : [],
-  ]);
-  const vehicleById = new Map(vehicles.map((vehicle) => [vehicle.id, vehicle]));
-  const trailerByVehicleId = new Map(trailers.map((trailer) => [trailer.assignedVehicleId, trailer]));
-  const coordinatorById = new Map(coordinators.map((coordinator) => [coordinator.id, coordinator]));
-
-  // Latest status-change note per driver, so a bulk "Sync from Fleet" carries
-  // the suspension reason and author — not just the status word.
-  const statusByDriverId = new Map();
-  const historyByDriverId = new Map();
-  const driverIds = drivers.map((driver) => driver.id);
-  const HISTORY_PER_DRIVER = 20;
-  if (driverIds.length) {
-    const notes = await prisma.driverStatusHistory.findMany({
-      where: { driverId: { in: driverIds } },
-      orderBy: { createdAt: 'desc' },
-      select: {
-        id: true, driverId: true, newStatus: true, previousStatus: true, actionType: true,
-        reason: true, progressNote: true, createdAt: true, createdById: true,
-        resolvedAt: true, source: true, hrLocked: true,
-      },
-    });
-    const authorIds = [...new Set(notes.map((n) => n.createdById).filter(Boolean))];
-    const authors = authorIds.length ? await prisma.user.findMany({
-      where: { id: { in: authorIds } },
-      select: { id: true, firstName: true, lastName: true, email: true },
-    }) : [];
-    const authorById = new Map(authors.map((a) => [a.id, a]));
-    const nameOf = (id) => {
-      const a = authorById.get(id);
-      if (!a) return id === 'hr-system' ? 'HR' : '';
-      return [a.firstName, a.lastName].filter(Boolean).join(' ') || a.email || '';
-    };
-    // findMany is newest-first, so the first status note per driver is the latest.
-    for (const note of notes) {
-      const list = historyByDriverId.get(note.driverId) || [];
-      if (list.length < HISTORY_PER_DRIVER) {
-        list.push({
-          fleet_event_id: note.id,
-          status: note.newStatus,
-          previous_status: note.previousStatus || '',
-          action: String(note.actionType || 'STATUS_CHANGE').toLowerCase(),
-          reason: note.reason || '',
-          progress_note: note.progressNote || '',
-          by: nameOf(note.createdById),
-          at: note.createdAt ? note.createdAt.toISOString() : '',
-          resolved_at: note.resolvedAt ? note.resolvedAt.toISOString() : '',
-          source: note.source || 'FLEET',
-          hr_locked: !!note.hrLocked,
-        });
-        historyByDriverId.set(note.driverId, list);
-      }
-      if (note.actionType === 'PROGRESS_UPDATE') continue;  // not a status in its own right
-      if (statusByDriverId.has(note.driverId)) continue;
-      statusByDriverId.set(note.driverId, {
-        status: note.newStatus,
-        reason: note.reason || '',
-        by: nameOf(note.createdById),
-        at: note.createdAt ? note.createdAt.toISOString() : '',
-      });
-    }
-  }
-
-  const today = new Date().toISOString().slice(0, 10);
-  return new Map(drivers.map((driver) => {
-    const vehicle = vehicleById.get(driver.assignedVehicleId);
-    const trailer = trailerByVehicleId.get(driver.assignedVehicleId);
-    const coordinator = coordinatorById.get(driver.assignedCoordinatorId);
-    // opStatus is the live truth; the history note supplies reason/author. Only
-    // trust the note's text when it matches the status the driver is in now.
-    const note = statusByDriverId.get(driver.id);
-    const liveStatus = driver.opStatus || '';
-    const noteMatchesLive = note && note.status === liveStatus;
-    return [driver.id, {
-      employee_name: driver.operationalName || driver.externalName || driver.licenceName || '',
-      // Dedicated keys so HR never confuses these with the truck-change reason.
-      driver_status: liveStatus,
-      driver_status_reason: noteMatchesLive ? note.reason : '',
-      driver_status_by: noteMatchesLive ? note.by : '',
-      driver_status_at: noteMatchesLive ? note.at : '',
-      // Full suspend / progress / reinstate timeline, so one Sync rebuilds the
-      // whole story in HR rather than only the latest word.
-      driver_status_history: historyByDriverId.get(driver.id) || [],
-      employee_phone: driver.operationalPhone || driver.externalPhone || '',
-      licence_number: driver.licenceNumber || '',
-      company_name: companyName,
-      fleet_assignment_id: `fleet-current-${driver.id}`,
-      truck_registration: vehicle?.registrationNumber || '',
-      truck_make: vehicle?.make || '',
-      truck_model: vehicle?.model || '',
-      trailer_registration: trailer?.registrationNumber || '',
-      tc_name: coordinator ? [coordinator.firstName, coordinator.lastName].filter(Boolean).join(' ') : '',
-      tc_employee_no: coordinator?.employeeNo || '',
-      tc_email: coordinator?.user?.email || '',
-      tc_username: coordinator?.user?.username || '',
-      assigned_at: today,
-    }];
-  }));
-}
-
-/** Push one driver's current Fleet assignment to HR after a Fleet edit. */
-export async function syncDriverAssignmentToHr(driverId, { action = 'assigned', truckRegistration = null, reason = null, changedBy = null } = {}) {
-  try {
-    const driver = await prisma.driverProfile.findUnique({
-      where: { id: driverId },
-      select: {
-        id: true, companyId: true, hrEmployeeCode: true, externalName: true,
-        operationalName: true, operationalPhone: true, licenceName: true,
-        licenceNumber: true, externalPhone: true, assignedVehicleId: true,
-        assignedCoordinatorId: true, opStatus: true,
-      },
-    });
-    if (!driver) throw new Error('Fleet driver profile was not found.');
-    const company = await prisma.company.findUnique({ where: { id: driver.companyId }, select: { name: true } });
-    if (!company?.name) throw new Error('Fleet company name was not found.');
-    const payload = (await currentHrAssignmentPayloads([driver], company.name)).get(driver.id);
-    payload.action = action;
-    if (truckRegistration !== null) payload.truck_registration = truckRegistration;
-    if (action === 'unassigned') payload.unassigned_at = new Date().toISOString().slice(0, 10);
-    if (reason) payload.reason = reason;
-    if (changedBy) payload.assigned_by = changedBy;
-    const { pushTruckAssignment } = await import('../../services/hrClient.js');
-    const result = await pushTruckAssignment(driver.hrEmployeeCode || '', payload);
-    if (!result) throw new Error('HR assignment endpoint was not found.');
-    // For unassigned events, HR closing the truck DVA by name-match is enough
-    // even when this driver has no hrEmployeeCode yet — don't throw on not_found.
-    if (result.linked === false && action !== 'unassigned') throw new Error(result.detail || 'HR could not match this driver.');
-    if (!driver.hrEmployeeCode && result.employee_code) {
-      await prisma.driverProfile.update({ where: { id: driver.id }, data: { hrEmployeeCode: result.employee_code } });
-    }
-    if (result.tc_not_found && !result.tc_synced) throw new Error('Truck/trailer synced, but HR could not match the transport coordinator.');
-    return { success: true, linked: !driver.hrEmployeeCode && !!result.employee_code, tcSynced: !!result.tc_synced };
-  } catch (err) {
-    logger.warn({ driverId, action, error: err.message }, 'Fleet assignment HR sync failed');
-    return { success: false, error: err.message };
-  }
-}
-
-/** Push a driver status change (suspension / reinstatement) to HR as a history note. */
-async function syncDriverStatusNoteToHr(driverId, { newStatus, reason, changedBy, fleetEventId = '' } = {}) {
-  try {
-    const driver = await prisma.driverProfile.findUnique({
-      where: { id: driverId },
-      select: { hrEmployeeCode: true, companyId: true, assignedVehicleId: true },
-    });
-    if (!driver?.hrEmployeeCode) return;
-    const company = await prisma.company.findUnique({ where: { id: driver.companyId }, select: { name: true } });
-    let currentTruck = null;
-    if (driver.assignedVehicleId) {
-      const v = await prisma.vehicle.findUnique({ where: { id: driver.assignedVehicleId }, select: { registrationNumber: true } });
-      currentTruck = v?.registrationNumber || null;
-    }
-    const { pushTruckAssignment } = await import('../../services/hrClient.js');
-    await pushTruckAssignment(driver.hrEmployeeCode, {
-      action: 'status_note',
-      company_name: company?.name || '',
-      new_status: newStatus,
-      reason: `${newStatus.replace(/_/g, ' ')}: ${reason}`,
-      assigned_by: changedBy || '',
-      truck_registration: currentTruck || '',
-      // The DriverStatusHistory row id, so a later bulk sync recognises this
-      // event instead of recording it a second time.
-      fleet_event_id: fleetEventId || '',
-    });
-  } catch (err) {
-    logger.warn({ driverId, newStatus, error: err.message }, 'HR status note sync failed');
-  }
-}
-
 export const getVehicle = asyncHandler(async (req, res) => {
   const v = await prisma.vehicle.findUnique({ where: { id: req.params.id }, include: { qr: true, driverAssignments: { orderBy: { assignedAt: 'desc' }, take: 10 }, trailerAssignments: { orderBy: { assignedAt: 'desc' }, take: 10 } } });
   if (!v || v.deletedAt) throw ApiError.notFound('Vehicle not found');
@@ -734,14 +523,7 @@ export const assignDriver = asyncHandler(async (req, res) => {
   }
   await logActivity({ userId: req.user.id, action: 'UPDATE', entity: 'Vehicle', entityId: v.id, metadata: { assignedDriverId: driverId, username }, ipAddress: req.ip });
 
-  const changedBy = [req.user.firstName, req.user.lastName].filter(Boolean).join(' ') || req.user.email || '';
-  const hrSync = [];
-  if (v.assignedDriverId && v.assignedDriverId !== driverId) {
-    hrSync.push(await syncDriverAssignmentToHr(v.assignedDriverId, { action: 'unassigned', truckRegistration: v.registrationNumber, reason: assignmentReason, changedBy }));
-  }
-  if (driverId) hrSync.push(await syncDriverAssignmentToHr(driverId, { reason: assignmentReason, changedBy }));
-
-  res.json({ success: true, data: { vehicleId: v.id, driverId: driverId || null, username, hrSync } });
+  res.json({ success: true, data: { vehicleId: v.id, driverId: driverId || null, username } });
 });
 
 
@@ -823,8 +605,7 @@ export const assignCoordinator = asyncHandler(async (req, res) => {
     if (before?.userId) await notify({ userId: before.userId, type: 'FLEET', title: 'Truck moved from you', message: `${vehicle.registrationNumber} is no longer yours${reason ? `: ${reason}` : '.'}`, link: '/fleet/control-centre' }).catch(() => {});
   }
   await logActivity({ userId: req.user.id, action: 'ASSIGN_COORDINATOR', entity: 'Vehicle', entityId: vehicle.id, metadata: { registrationNumber: vehicle.registrationNumber, previousCoordinatorId, coordinatorId, reason, driverId: vehicle.assignedDriverId || null }, ipAddress: req.ip });
-  const hrSync = vehicle.assignedDriverId ? await syncDriverAssignmentToHr(vehicle.assignedDriverId) : null;
-  res.json({ success: true, data: { vehicleId: vehicle.id, coordinatorId, previousCoordinatorId, hrSync } });
+  res.json({ success: true, data: { vehicleId: vehicle.id, coordinatorId, previousCoordinatorId } });
 });
 
 // ── Trailers ─────────────────────────────────────────────────────────────────
@@ -967,8 +748,7 @@ export const assignTrailer = asyncHandler(async (req, res) => {
   });
   await logActivity({ userId: req.user.id, action: 'UPDATE', entity: 'Vehicle', entityId: v.id, metadata: { hookedTrailerId: trailerId || null }, ipAddress: req.ip });
 
-  const hrSync = v.assignedDriverId ? await syncDriverAssignmentToHr(v.assignedDriverId) : null;
-  res.json({ success: true, data: { vehicleId: v.id, trailerId: trailerId || null, hrSync } });
+  res.json({ success: true, data: { vehicleId: v.id, trailerId: trailerId || null } });
 });
 
 // ── Drivers ──────────────────────────────────────────────────────────────────
@@ -1255,10 +1035,6 @@ export const createDriver = asyncHandler(async (req, res) => {
       await prisma.$transaction((tx) => recordInRegister(tx, d, x.type, { number: x.number, expiryDate: x.expiryDate ? new Date(x.expiryDate) : null, fileUrl: x.fileUrl, fileKey: x.fileKey }, req.user.id));
     }
     await logActivity({ userId: req.user.id, action: 'CREATE', entity: 'DriverProfile', entityId: d.id, metadata: { driverCode: d.driverCode, documents: docs.map((x) => x.type) }, ipAddress: req.ip });
-    // If this is an external driver (no HR employee link), push to HR enrollment queue
-    if (!d.employeeId) {
-      pushExternalDriverToHr(d, companyId).catch(() => {});
-    }
     // Tell the TC a new driver is on their team (not when the TC added them).
     if (d.assignedCoordinatorId && d.assignedCoordinatorId !== ownCoordinatorId) {
       const tc = await prisma.employee.findUnique({ where: { id: d.assignedCoordinatorId }, select: { userId: true } }).catch(() => null);
@@ -1519,14 +1295,6 @@ export const changeDriverStatus = asyncHandler(async (req, res) => {
   }
   await logActivity({ userId: req.user.id, action: 'DRIVER_STATUS_CHANGE', entity: 'DriverProfile', entityId: driver.id, metadata: { previousStatus: driver.opStatus, newStatus, reason }, ipAddress: req.ip });
 
-  // Push status event to HR so it appears in the assignment history.
-  if (driver.hrEmployeeCode) {
-    const changedBy = [req.user.firstName, req.user.lastName].filter(Boolean).join(' ') || req.user.email || '';
-    syncDriverStatusNoteToHr(driver.id, {
-      newStatus, reason, changedBy, fleetEventId: result.history?.id || '',
-    }).catch(() => {});
-  }
-
   res.json({ success: true, data: result });
 });
 
@@ -1576,154 +1344,6 @@ export const qrForEntity = asyncHandler(async (req, res) => {
     registrationNumber: ent.registrationNumber,
     company,
   } });
-});
-
-/**
- * GET /fleet/drivers/enrollment-queue
- * List unlinked external Fleet drivers that have been pushed to HR for enrollment.
- * Shows name, truck, licence, and current HR enrollment status fetched from HR.
- * Accessible by TM and OM (fleet.driver.manage).
- */
-export const listEnrollmentQueue = asyncHandler(async (req, res) => {
-  const companyId = req.actingCompanyId || req.user.companyId;
-  if (!companyId || companyId === 'ALL') throw ApiError.badRequest('Select a company first');
-  await guard(req, companyId);
-
-  // Get all unlinked (no hrEmployeeCode) external drivers for this company
-  const externalDrivers = await prisma.driverProfile.findMany({
-    where: {
-      companyId,
-      deletedAt: null,
-      employeeId: null,         // no linked HR employee in Fleet
-      hrEmployeeCode: null,     // not yet enrolled
-    },
-    include: {
-      assignedVehicle: { select: { registrationNumber: true, make: true, model: true } },
-    },
-    orderBy: { createdAt: 'desc' },
-    take: 200,
-  });
-
-  const data = externalDrivers.map((d) => ({
-    id: d.id,
-    name: d.externalName || d.licenceName || d.operationalName || 'Unknown',
-    phone: d.externalPhone || d.operationalPhone || null,
-    licenceNumber: d.licenceNumber || null,
-    licenceClass: d.licenceClass || null,
-    licenceExpiry: d.licenceExpiry || null,
-    passportNumber: d.passportNumber || null,
-    nationality: d.nationality || null,
-    opStatus: d.opStatus,
-    vehicle: d.assignedVehicle ? {
-      registrationNumber: d.assignedVehicle.registrationNumber,
-      make: d.assignedVehicle.make,
-      model: d.assignedVehicle.model,
-    } : null,
-    hrEnrolled: false,
-    createdAt: d.createdAt,
-  }));
-
-  res.json({ success: true, data, meta: { total: data.length, companyId } });
-});
-
-/**
- * POST /fleet/drivers/sync-to-hr
- * Push ALL unlinked external drivers for this company to HR with auto_enroll=true.
- * Use once to retroactively populate HR's Driver → Truck & Trailer page.
- * Accessible by Super Admin and TM.
- */
-export const syncAllDriversToHr = asyncHandler(async (req, res) => {
-  const companyId = req.actingCompanyId || req.user.companyId;
-  if (!companyId || companyId === 'ALL') throw ApiError.badRequest('Select a company first');
-  await guard(req, companyId);
-  const company = await prisma.company.findUnique({ where: { id: companyId }, select: { name: true } });
-  if (!company?.name) throw ApiError.badRequest('Could not resolve the selected Fleet company');
-
-  // Match Fleet-only profiles to existing HR drivers by exact name and
-  // company first. Enroll only profiles HR confirms are genuinely new.
-  const syncProfiles = await prisma.driverProfile.findMany({
-    where: { companyId, deletedAt: null, hrEmployeeCode: null, isActive: true },
-    select: {
-      id: true, externalName: true, operationalName: true, operationalPhone: true,
-      licenceName: true, licenceNumber: true, externalPhone: true,
-      assignedVehicleId: true, assignedCoordinatorId: true, opStatus: true,
-    },
-  });
-  const linkedProfiles = await prisma.driverProfile.findMany({
-    where: { companyId, deletedAt: null, hrEmployeeCode: { not: null }, isActive: true },
-    select: {
-      id: true, hrEmployeeCode: true, externalName: true, operationalName: true,
-      operationalPhone: true, licenceName: true, licenceNumber: true, externalPhone: true,
-      assignedVehicleId: true, assignedCoordinatorId: true, opStatus: true,
-    },
-  });
-  const allProfiles = [...syncProfiles, ...linkedProfiles];
-  const payloadByDriverId = await currentHrAssignmentPayloads(allProfiles, company.name);
-
-  let pushed = 0;
-  let skipped = 0;
-  let ignored = 0;
-  let updated = 0;
-  const errors = [];
-  const handledDriverIds = new Set();
-  const { pushTruckAssignment } = await import('../services/hrClient.js');
-
-  for (const driver of syncProfiles) {
-    try {
-      const payload = payloadByDriverId.get(driver.id);
-      if (/^(tba|shunting|unknown|unknown driver|n\/?a|none)$/i.test(payload.employee_name.trim())) {
-        ignored++;
-        handledDriverIds.add(driver.id);
-        continue;
-      }
-      const match = await pushTruckAssignment('', payload);
-      if (!match) throw new Error('HR assignment endpoint was not found.');
-      if (match.linked && match.employee_code) {
-        await prisma.driverProfile.update({ where: { id: driver.id }, data: { hrEmployeeCode: match.employee_code, updatedById: req.user.id } });
-        updated++;
-        handledDriverIds.add(driver.id);
-        continue;
-      }
-      if (match.match_status === 'ambiguous') {
-        throw new Error(match.detail || 'Several HR employees match this name; link the driver manually to avoid changing the wrong record.');
-      }
-      if (match.match_status !== 'not_found') {
-        throw new Error(match.detail || 'HR could not match this driver.');
-      }
-
-      const enrollment = await pushExternalDriverToHr(driver, companyId, { autoEnroll: true });
-      if (!enrollment?.auto_enrolled || !enrollment.employee_code) {
-        throw new Error(enrollment?.detail || 'HR did not enroll this new driver.');
-      }
-      await prisma.driverProfile.update({ where: { id: driver.id }, data: { hrEmployeeCode: enrollment.employee_code, updatedById: req.user.id } });
-      const assignment = await pushTruckAssignment(enrollment.employee_code, payload);
-      if (assignment?.linked === false) throw new Error(assignment.detail || 'HR enrolled the driver but did not save the current assignment.');
-      if (assignment?.tc_not_found && !assignment?.tc_synced) throw new Error('Driver and truck/trailer synced, but the TC name could not be saved.');
-      pushed++;
-      handledDriverIds.add(driver.id);
-    } catch (err) {
-      skipped++;
-      errors.push({ driverId: driver.id, name: driver.externalName || driver.operationalName, error: err.message });
-    }
-  }
-
-  // 2. Push current truck+trailer for all already-linked drivers
-  for (const driver of linkedProfiles) {
-    if (handledDriverIds.has(driver.id)) continue;
-    if (!driver.hrEmployeeCode) continue;
-    try {
-      const payload = payloadByDriverId.get(driver.id);
-      const hrResult = await pushTruckAssignment(driver.hrEmployeeCode, payload);
-      if (hrResult?.linked === false) throw new Error(hrResult.detail || 'HR employee code is not linked.');
-      if (hrResult?.tc_not_found && !hrResult?.tc_synced) throw new Error('Truck/trailer synced, but the TC name could not be saved.');
-      updated++;
-    } catch (err) {
-      errors.push({ driverId: driver.id, name: driver.externalName || driver.operationalName, error: err.message });
-    }
-  }
-
-  logger.info({ companyId, pushed, skipped, updated }, 'syncAllDriversToHr complete');
-  res.json({ success: true, pushed, skipped, ignored, updated, failed: errors.length, errors: errors.slice(0, 20) });
 });
 
 // GET /fleet/drivers/duplicate-check?licenceNumber=&passportNumber=&phone=&name=&excludeId=

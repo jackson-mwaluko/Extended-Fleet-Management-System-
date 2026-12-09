@@ -29,8 +29,22 @@ class Session extends ChangeNotifier {
   bool get isDriver => role == 'DRIVER';
 
   /// Whether a module (finance, fx, fleet …) is switched on for this user's
-  /// company in Settings; unknown modules count as on.
-  bool moduleOn(String key) => (user?['modules'] as Map?)?[key] != false;
+  /// company in Settings; unknown modules count as on — except opt-in modules
+  /// (HR & Payroll), which are on only when the server says so.
+  bool moduleOn(String key) {
+    final v = (user?['modules'] as Map?)?[key];
+    return optInModules.contains(key) ? v == true : v != false;
+  }
+
+  static const optInModules = {'hr'};
+
+  /// HR, leave, advance and attendance keys (`hr.*`, `leave.*` …) from
+  /// /auth/me hrPermissions. The server enforces everything.
+  bool hrCan(String permission) {
+    if (role == 'SUPER_ADMIN') return true;
+    final hr = user?['hrPermissions'];
+    return hr is List && hr.contains(permission);
+  }
   String get displayName => [user?.str('firstName'), user?.str('lastName')].whereType<String>().join(' ');
 
   /// Fleet permission keys (`fleet.*`) and dynamic RBAC keys from /auth/me.

@@ -8,12 +8,15 @@
  * Posting keys:
  *   REVENUE, AR, AP, TAX_OUTPUT, FLEET_PAYABLE (driver/trip claims owed),
  *   FUEL_INVENTORY, FUEL_PAYABLE (card / voucher / account fuel),
- *   CASH:<FinAccount id>, SUSPENSE, COST:<cost group>, COST:DEPOT_LOSS
+ *   CASH:<FinAccount id>, SUSPENSE, COST:<cost group>, COST:DEPOT_LOSS,
+ *   and the payroll keys (PAYROLL_EXPENSE, PAYE_PAYABLE, NET_PAY_PAYABLE, …)
+ *   from services/payroll/finance.service.js
  */
 import prisma from '../../config/prisma.js';
 import { COST_GROUPS, COST_GROUP_KEYS, groupForExpenseCategory } from './constants.js';
 import { D, round2 } from './money.js';
 import { APPROVED_PAYABLE } from './ledger.service.js';
+import { PAYROLL_POSTING_KEYS, LIABILITY } from '../payroll/finance.service.js';
 
 export const POSTING_KEYS = [
   ['REVENUE', 'Transport revenue'], ['AR', 'Trade receivables (customers)'], ['AP', 'Trade payables (suppliers)'], ['TAX_OUTPUT', 'Output VAT'],
@@ -21,6 +24,7 @@ export const POSTING_KEYS = [
   ['SUSPENSE', 'Suspense (manual cash entries)'],
   ...COST_GROUP_KEYS.map((g) => [`COST:${g}`, `Cost: ${COST_GROUPS[g]}`]),
   ['COST:DEPOT_LOSS', 'Cost: fuel depot shrinkage'],
+  ...PAYROLL_POSTING_KEYS,
 ];
 
 /** Lines for one document; always balanced. */
@@ -101,6 +105,23 @@ export function buildJournal(docs, { from = null, to = null } = {}) {
       { key: 'SUSPENSE', side: c.direction === 'IN' ? 'C' : 'D', amount: c.amount },
     ]));
   }
+  // Payroll: the run's journal on its period end, its reversal on the day it
+  // was reversed, and Finance paying net pay and statutory amounts.
+  for (const j of docs.payrollJournals || []) {
+    const legs = (j.lines || []).flatMap((l) => [
+      ...(Number(l.debit) ? [{ key: l.account, side: 'D', amount: l.debit }] : []),
+      ...(Number(l.credit) ? [{ key: l.account, side: 'C', amount: l.credit }] : []),
+    ]);
+    out.push(...entry(`PAYROLL:${j.payrollRunId}`, j.postingDate || j.generatedAt, `Payroll ${j.runReference || j.reference}`, j.currency || 'TZS', legs));
+    if (j.reversedAt) out.push(...entry(`PAYROLL_REVERSAL:${j.payrollRunId}`, j.reversedAt, `Reversal of payroll ${j.runReference || j.reference}`, j.currency || 'TZS', legs.map((l) => ({ ...l, side: l.side === 'D' ? 'C' : 'D' }))));
+  }
+  for (const l of docs.payrollLiabilities || []) {
+    const key = LIABILITY[l.type]?.key || 'SUSPENSE';
+    out.push(...entry(`PAYROLL_REMIT:${l.id}`, l.paidAt, `${l.type} ${l.periodCode || ''} paid · ${l.payee || ''}`.trim(), l.currency || 'TZS', [{ key, side: 'D', amount: l.amount }, { key: l.accountId ? `CASH:${l.accountId}` : 'SUSPENSE', side: 'C', amount: l.amount }]));
+  }
+  for (const b of docs.payrollBatches || []) {
+    out.push(...entry(`PAYROLL_NETPAY:${b.id}`, b.paidAt, `Net salaries paid · ${b.reference}`, b.currency || 'TZS', [{ key: 'NET_PAY_PAYABLE', side: 'D', amount: b.totalAmount }, { key: b.accountId ? `CASH:${b.accountId}` : 'SUSPENSE', side: 'C', amount: b.totalAmount }]));
+  }
   const inWindow = (d) => (!from || new Date(d) >= new Date(from)) && (!to || new Date(d) <= new Date(to));
   return out.filter((l) => inWindow(l.date)).sort((a, b) => new Date(a.date) - new Date(b.date) || a.doc.localeCompare(b.doc));
 }
@@ -141,6 +162,7 @@ export async function loadJournalDocs(companyWhere, from, to) {
     prisma.fuelDepotMovement.findMany({ where: { ...companyWhere, type: { in: ['RECEIPT', 'DIP_ADJUSTMENT'] }, movedAt: range }, include: { depot: { select: { currency: true } } } }).catch(() => []),
     prisma.finCashTransaction.findMany({ where: { ...companyWhere, sourceType: { in: ['MANUAL', 'TRANSFER'] }, txnDate: range } }),
   ]);
+  const payroll = await loadPayrollDocs(companyWhere, range).catch(() => ({ payrollJournals: [], payrollLiabilities: [], payrollBatches: [] }));
   const [vehicles, trips] = await Promise.all([
     prisma.vehicle.findMany({ where: { id: { in: [...new Set(fuel.map((f) => f.vehicleId).filter(Boolean))] } }, select: { id: true, registrationNumber: true } }),
     prisma.trip.findMany({ where: { id: { in: [...new Set([...fuel, ...tripExpenses].map((f) => f.tripId).filter(Boolean))] } }, select: { id: true, number: true } }),
@@ -162,5 +184,26 @@ export async function loadJournalDocs(companyWhere, from, to) {
     depotAdjustments: depot.filter((d) => d.type === 'DIP_ADJUSTMENT' && Number(d.totalCost) !== 0).map((d) => ({ ...d, currency: d.depot.currency })),
     transfers: [...transfers.values()].filter((t) => t.fromAccountId && t.toAccountId),
     manualCash: cash.filter((x) => x.sourceType === 'MANUAL'),
+    ...payroll,
+  };
+}
+
+/** Payroll journals posted or reversed in the window, and payroll payments made in it. */
+async function loadPayrollDocs(companyWhere, range) {
+  const reversed = await prisma.payrollRun.findMany({ where: { ...companyWhere, reversedAt: range }, select: { id: true } });
+  const journals = await prisma.payrollJournal.findMany({
+    where: { ...companyWhere, OR: [{ postingDate: range }, ...(reversed.length ? [{ payrollRunId: { in: reversed.map((r) => r.id) } }] : [])] },
+    include: { lines: true },
+  });
+  const runs = await prisma.payrollRun.findMany({ where: { id: { in: journals.map((j) => j.payrollRunId) } }, select: { id: true, reference: true, reversedAt: true } });
+  const runOf = new Map(runs.map((r) => [r.id, r]));
+  const [payrollLiabilities, payrollBatches] = await Promise.all([
+    prisma.payrollLiability.findMany({ where: { ...companyWhere, status: { in: ['PAID', 'RECONCILED'] }, paidAt: range } }),
+    prisma.payrollPaymentBatch.findMany({ where: { ...companyWhere, status: 'PAID', paidAt: range } }),
+  ]);
+  return {
+    payrollJournals: journals.map((j) => ({ ...j, runReference: runOf.get(j.payrollRunId)?.reference, reversedAt: runOf.get(j.payrollRunId)?.reversedAt || null })),
+    payrollLiabilities,
+    payrollBatches,
   };
 }

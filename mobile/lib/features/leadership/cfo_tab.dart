@@ -14,6 +14,7 @@ import '../../widgets/ui.dart';
 import '../finance/invoices_screen.dart';
 import 'leadership_data.dart';
 import '../common/sync_status.dart';
+import '../fuel/fuel_boards.dart';
 
 /// GCFO / Finance Manager home (GET /dashboard/cfo). Management figures in
 /// TZS, month-to-date against last month.
@@ -65,6 +66,7 @@ class _CfoBody extends ConsumerWidget {
         actions: [
         HeroAction(icon: Iconsax.chart_2, tooltip: tr('Trends'), onPressed: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const CfoTrendsTab()))),
         const InvoicesHeroAction(),
+        const FuelHeroAction(),
         const AlertsBell(onHero: true),
       ],
         bottom: Wrap(spacing: 8, runSpacing: 8, children: [

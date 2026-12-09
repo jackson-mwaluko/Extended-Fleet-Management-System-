@@ -25,6 +25,7 @@ import 'truck_detail_screen.dart';
 import '../common/sync_status.dart';
 import 'bookings.dart';
 import '../sheq/driver_tests.dart';
+import '../fuel/fuel_boards.dart';
 
 /// Transport / Operations Manager home: fleet counts, readiness holds and
 /// today's morning brief.
@@ -74,7 +75,7 @@ class OpsOverviewTab extends ConsumerWidget {
           return AuroraListView(children: [
             GreetingHero(
               page: tr('Operations'),
-              actions: const [AlertsBell(onHero: true)],
+              actions: const [FuelHeroAction(), AlertsBell(onHero: true)],
               bottom: Wrap(spacing: 8, runSpacing: 8, children: [
                 HeroStat(icon: Iconsax.truck, text: '${fmtNum(ft?.number('fleet') ?? v.number('total'), decimals: 0)} ${tr('trucks')}'),
                 if (ft != null) HeroStat(icon: Iconsax.routing, text: '${fmtNum(ft.number('onTrip'), decimals: 0)} ${tr('on trip')}'),

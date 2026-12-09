@@ -1,7 +1,11 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 
 vi.mock('../src/config/prisma.js', () => ({
-  default: { user: { findUnique: vi.fn() } },
+  default: {
+    user: { findUnique: vi.fn() },
+    // super admins are scoped to active companies (utils/companyScope.js)
+    company: { findMany: vi.fn(async () => [{ id: 'c1' }, { id: 'c2' }]) },
+  },
 }));
 
 import prisma from '../src/config/prisma.js';
@@ -15,8 +19,8 @@ const employee = { id: 'u_emp', role: 'EMPLOYEE', companies: [{ id: 'c1' }] };
 beforeEach(() => prisma.user.findUnique.mockReset());
 
 describe('leaveRequestScopeWhere — multi-tenant isolation', () => {
-  it('super admin is unrestricted', async () => {
-    expect(await leaveRequestScopeWhere(su, null)).toEqual({});
+  it('super admin sees every active company', async () => {
+    expect(await leaveRequestScopeWhere(su, null)).toEqual({ companyId: { in: ['c1', 'c2'] } });
   });
 
   it('company admin is limited to accessible companies (no shared/null leak)', async () => {

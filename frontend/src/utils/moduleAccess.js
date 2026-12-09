@@ -1,10 +1,20 @@
 import { useAuth } from '../context/AuthContext.jsx';
-export const RETIRED_MODULES = new Set(['treasury', 'hr']);
+export const RETIRED_MODULES = new Set(['treasury']);
 
-export const MODULE_KEYS = ['fleet', 'compliance', 'workshop', 'sheq', 'ict', 'governance', 'finance', 'fx'];
+export const MODULE_KEYS = ['fleet', 'fuel', 'compliance', 'workshop', 'sheq', 'ict', 'governance', 'finance', 'fx', 'hr'];
+
+// Opt-in modules are off until switched on (the backend defaults them off too),
+// so they never flash into view before module settings have loaded.
+export const OPT_IN_MODULES = new Set(['hr']);
+
+/** Whether a module flag from /settings or moduleVisibility means "on". */
+export const moduleFlagOn = (flags, moduleKey) => (OPT_IN_MODULES.has(moduleKey)
+  ? flags?.[moduleKey] === true
+  : flags?.[moduleKey] !== false);
 
 export const MODULE_META = {
-  fleet: { label: 'Fleet & Transport', description: 'Vehicles, trailers, trips, drivers, fuel, handovers and Fleet operations.' },
+  fleet: { label: 'Fleet & Transport', description: 'Vehicles, trailers, trips, drivers, handovers and Fleet operations.' },
+  fuel: { label: 'Fuel', description: 'Fuel preparation for booked trucks, loaded trucks with no fuel, on-route refuelling, stations and prices, requests, costs, efficiency, and fuel loss recovery.' },
   compliance: { label: 'Compliance', description: 'Truck, trailer and driver compliance, documents and dispatch readiness.' },
   workshop: { label: 'Workshop', description: 'Workshop queue, maintenance plans, job cards, assets and analytics.' },
   sheq: { label: 'SHEQ', description: 'Safety, health, environment, quality, incidents, actions and inspections.' },
@@ -12,6 +22,7 @@ export const MODULE_META = {
   governance: { label: 'Governance & Audit', description: 'Audit, activity logging and governance workspaces.' },
   finance: { label: 'Finance', description: 'Financial management: truck profitability, trip costing, receivables, payables, expenses, cash & bank, and the CFO dashboard.' },
   fx: { label: 'Exchange Rates', description: 'USD / TZS revenue currency switch and the company exchange rates Finance sets.' },
+  hr: { label: 'HR & Payroll', description: 'Employees, documents, leave, attendance, payroll, loans and advances, and driver self-service pay. Off until you switch it on.' },
 };
 
 const ICT_PATHS = ['/ict', '/assets', '/assignments', '/requests', '/asset-categories', '/inventory', '/printers', '/maintenance', '/subscriptions', '/vendors', '/projects', '/knowledge', '/portal', '/reports'];
@@ -20,12 +31,14 @@ const matchPrefix = (path, prefix) => path === prefix || path.startsWith(`${pref
 export function moduleForPath(rawPath = '') {
   const path = String(rawPath || '').split('?')[0];
   if (matchPrefix(path, '/financials') || matchPrefix(path, '/finance')) return 'finance';
+  if (['/hr', '/leave', '/payroll', '/attendance', '/advances', '/loans'].some((p) => matchPrefix(path, p))) return 'hr';
   if (matchPrefix(path, '/compliance')) return 'compliance';
   if (matchPrefix(path, '/workshop')) return 'workshop';
   if (matchPrefix(path, '/sheq')) return 'sheq';
   if (matchPrefix(path, '/audits') || matchPrefix(path, '/activity')) return 'governance';
   if (matchPrefix(path, '/settings') || matchPrefix(path, '/users') || matchPrefix(path, '/companies')) return 'governance';
   if (matchPrefix(path, '/fleet')) return 'fleet';
+  if (matchPrefix(path, '/fuel')) return 'fuel';
   if (ICT_PATHS.some((prefix) => matchPrefix(path, prefix))) return 'ict';
   return null;
 }
@@ -56,19 +69,21 @@ export function moduleForServiceArea(area = '') {
 
 export function moduleForNavEntry(entry = {}) {
   if (entry.group === 'Fleet and Transport') return 'fleet';
+  if (entry.group === 'Fuel') return 'fuel';
   if (entry.group === 'Compliance') return 'compliance';
   if (entry.group === 'Workshop and Maintenance') return 'workshop';
   if (entry.group === 'SHEQ') return 'sheq';
   if (entry.group === 'ICT Operations') return 'ict';
   if (entry.group === 'Governance') return 'governance';
   if (entry.group === 'Finance') return 'finance';
+  if (entry.group === 'HR & Payroll') return 'hr';
   return null;
 }
 
 export function isModuleEnabled(moduleVisibility, moduleKey) {
   if (!moduleKey) return true;
   if (RETIRED_MODULES.has(moduleKey)) return false;
-  return moduleVisibility?.[moduleKey] !== false;
+  return moduleFlagOn(moduleVisibility, moduleKey);
 }
 
 /**
@@ -81,8 +96,9 @@ export function roleFocusModules(user) {
   if (!user || ['SUPER_ADMIN', 'GCEO', 'GCFO', 'GENERAL_MANAGER'].includes(role)) return null;
   // Fleet, the Workshop issue queue for their trucks' repairs, and Finance trip
   // costing / truck profitability (read-only). Not SHEQ, not Compliance.
-  if (['TRANSPORT_MANAGER', 'OPERATIONS_MANAGER'].includes(role)) return new Set(['fleet', 'workshop', 'finance']);
-  if (['TRANSPORT_COORDINATOR', 'DRIVER'].includes(role)) return new Set(['fleet']);
+  if (['TRANSPORT_MANAGER', 'OPERATIONS_MANAGER'].includes(role)) return new Set(['fleet', 'fuel', 'workshop', 'finance']);
+  if (['TRANSPORT_COORDINATOR', 'DRIVER'].includes(role)) return new Set(['fleet', 'fuel']);
+  if (['FUEL_MANAGER', 'FUEL_OFFICER'].includes(role)) return new Set(['fuel', 'fleet']);
   if (['SHEQ_MANAGER', 'SHEQ_OFFICER'].includes(role)) return new Set(['sheq']);
   if (role === 'WORKSHOP_MANAGER') return new Set(['workshop']);
   // Compliance works only its own module: it has its own truck, trailer and driver pages.
@@ -92,7 +108,8 @@ export function roleFocusModules(user) {
   const text = `${user?.jobTitle || ''} ${user?.department?.name || ''} ${user?.department?.code || ''}`.toLowerCase();
   if (/workshop|maintenance|mechanic/.test(text)) return new Set(['workshop']);
   if (/compliance/.test(text)) return new Set(['compliance']);
-  if (/fleet|transport|fuel|road patrol/.test(text)) return new Set(['fleet']);
+  if (/fuel/.test(text)) return new Set(['fuel', 'fleet']);
+  if (/fleet|transport|road patrol/.test(text)) return new Set(['fleet', 'fuel']);
   if (/sheq|safety|quality|environment/.test(text)) return new Set(['sheq']);
   if (/ict|information technology|it support/.test(text)) return new Set(['ict']);
   return null;
@@ -108,6 +125,11 @@ export function isModuleInRoleFocus(user, moduleKey) {
 // subscribed, even if the user's normal navigation focus is another function.
 export const ROLE_FOCUS_SELF_SERVICE_PATHS = new Set([
   '/report', '/issues/my', '/profile', '/notes', '/notifications', '/assets', '/requests',
+  // In-app HR self-service (still needs the 'hr' module on): own leave and
+  // attendance, and line managers' leave approvals and team calendar.
+  '/leave/my', '/leave/approvals', '/leave/calendar', '/attendance',
+  // Own payslips, salary advances and loans.
+  '/payroll/payslips', '/advances', '/loans',
   // Settings: everyone has General & Appearance (text size…); admin tabs are role-gated inside.
   '/settings',
 ]);

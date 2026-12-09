@@ -31,7 +31,8 @@ const btnSx = { borderRadius: 2, textTransform: 'none', fontWeight: 700 };
 const headSx = { '& th': { fontWeight: 800, color: 'text.secondary', borderColor: (t) => alpha(t.palette.divider, 0.6) } };
 const rowSx = { '& td': { borderColor: (t) => alpha(t.palette.divider, 0.5) } };
 
-export default function Fuel() {
+/** `embedded`: shown as the Requests tab of the Fuel module, which has its own header. */
+export default function Fuel({ embedded = false }) {
   const { toast } = useToast();
   const { lang } = useI18n();
   const L = (text) => fleetDriverText(lang, text);
@@ -79,9 +80,13 @@ export default function Fuel() {
   };
 
   return (
-    <Box sx={pageSx}>
-      <PageHero title={L('Fuel')} subtitle={L('Fuel requests, allocation, and expected-vs-actual variance.')}
-        action={can('fleet.fuel.request') && <Button variant="contained" disableElevation startIcon={<AddIcon />} onClick={() => setDialog(true)} sx={{ borderRadius: 3, fontWeight: 800, textTransform: 'none' }}>{L('Fuel request')}</Button>} />
+    <Box sx={embedded ? undefined : pageSx}>
+      {embedded ? (
+        can('fleet.fuel.request') && <Stack direction="row" justifyContent="flex-end" sx={{ mb: 2 }}><Button variant="contained" disableElevation startIcon={<AddIcon />} onClick={() => setDialog(true)} sx={{ borderRadius: 3, fontWeight: 800, textTransform: 'none' }}>{L('Fuel request')}</Button></Stack>
+      ) : (
+        <PageHero title={L('Fuel')} subtitle={L('Fuel requests, allocation, and expected-vs-actual variance.')}
+          action={can('fleet.fuel.request') && <Button variant="contained" disableElevation startIcon={<AddIcon />} onClick={() => setDialog(true)} sx={{ borderRadius: 3, fontWeight: 800, textTransform: 'none' }}>{L('Fuel request')}</Button>} />
+      )}
 
       <Card sx={{ ...softCard, mb: 2 }}><CardContent>
         <Typography variant="subtitle2" fontWeight={900} gutterBottom>{L('Fuel variance check')}</Typography>

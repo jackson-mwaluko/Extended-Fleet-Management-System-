@@ -1,6 +1,7 @@
 import prisma from '../config/prisma.js';
 import { mergeTargets, tripTargetsByTrip } from './fleet/tripPlan.service.js';
 import { notify } from './notification.service.js';
+import { moduleEnabledResolver } from './moduleVisibility.service.js';
 import { dueStatus, isDue } from './workshop/maintenance.service.js';
 import { raisePlanJobOnce } from './workshop/intake.service.js';
 import { tyreNeedsReplacement } from './workshop/registers.service.js';
@@ -299,11 +300,62 @@ async function fleetFinanceRecipients() {
 // ── Payroll cutoff: remind HR as the month-end approaches ────────────────────
 // Fires in the last few days of the month so HR prepares/submits payroll in time
 // for the FM→GM→GCFO/GCEO chain to clear before pay day.
-export async function runPayrollCutoffReminder() {
-  return { skipped: true, reason: 'Payroll module removed' };
+export async function runPayrollCutoffReminder(now = new Date()) {
+  const y = now.getFullYear(); const m = now.getMonth();
+  const lastDay = new Date(y, m + 1, 0).getDate();
+  const daysToMonthEnd = lastDay - now.getDate();
+  if (daysToMonthEnd > 5) return { skipped: true, daysToMonthEnd };
+  // Only once some company actually runs payroll here (the 'hr' module is opt-in).
+  if (!(await moduleEnabledResolver('hr')).any) return { skipped: true, reason: 'HR module is off' };
+
+  const recipients = await hrRecipients();
+  const monthName = now.toLocaleString('default', { month: 'long' });
+  let sent = 0;
+  for (const u of recipients) {
+    const r = await notifyOnce({
+      userId: u.id, type: 'REMINDER',
+      title: 'Payroll cutoff approaching',
+      message: `${daysToMonthEnd === 0 ? 'Today is the last day of' : `${daysToMonthEnd} day(s) left in`} ${monthName}. Prepare and submit payroll so approvals clear before pay day.`,
+      link: '/payroll', email: true,
+    });
+    if (r) sent++;
+  }
+  return { recipients: recipients.length, sent, daysToMonthEnd };
 }
 
-// ── Treasury: remind of payments awaiting action / overdue ───────────────────
+// ── HR: employee documents (contracts, IDs, permits) expiring or expired ─────
+// One digest per HR recipient per day, only for companies with HR switched on.
+export const EMPLOYEE_DOC_WARNING_DAYS = 30;
+export async function runEmployeeDocumentExpiryReminder(now = new Date()) {
+  const hr = await moduleEnabledResolver('hr');
+  if (!hr.any) return { skipped: true, reason: 'HR module is off' };
+  const horizon = new Date(now.getTime() + EMPLOYEE_DOC_WARNING_DAYS * DAY);
+  const docs = await prisma.employeeDocument.findMany({
+    where: { deletedAt: null, expiresAt: { not: null, lte: horizon }, employee: { deletedAt: null, isActive: true } },
+    select: { id: true, expiresAt: true, employee: { select: { companyId: true } } },
+  });
+  const relevant = docs.filter((d) => hr.isEnabled(d.employee?.companyId));
+  if (!relevant.length) return { skipped: true, expired: 0, expiring: 0 };
+  const expired = relevant.filter((d) => d.expiresAt < now).length;
+  const expiring = relevant.length - expired;
+
+  const recipients = await hrRecipients();
+  const parts = [expired && `${expired} expired`, expiring && `${expiring} expiring within ${EMPLOYEE_DOC_WARNING_DAYS} days`].filter(Boolean);
+  let sent = 0;
+  for (const u of recipients) {
+    const r = await notifyOnce({
+      userId: u.id, type: 'REMINDER',
+      title: 'Employee documents need renewal',
+      message: `Employee documents: ${parts.join(', ')}. Renew them and upload the new copies.`,
+      link: '/hr', email: false,
+      severity: expired ? 'WARNING' : 'INFO',
+    });
+    if (r) sent++;
+  }
+  return { recipients: recipients.length, sent, expired, expiring };
+}
+
+// ── Treasury: removed — salaries are paid through Finance (see docs/hr-module-plan.md).
 export async function runTreasuryPaymentReminder() {
   return { skipped: true, reason: 'Treasury module removed' };
 }
@@ -817,11 +869,11 @@ export async function runFinePaymentReminder() {
 }
 
 export async function runAllChecks() {
-  const [toner, stock, subs, maint, sla, warranty, payroll, treasury, fleetCompliance, maintDue, toolCal, tyreTread, criticalAcks, operationalExceptions, overstay, finePayments, stageDelays] = await Promise.all([
+  const [toner, stock, subs, maint, sla, warranty, payroll, treasury, fleetCompliance, maintDue, toolCal, tyreTread, criticalAcks, operationalExceptions, overstay, finePayments, stageDelays, employeeDocs] = await Promise.all([
     runTonerCheck(), runStockCheck(), runSubscriptionCheck(), runMaintenanceCheck(), runSlaCheck(), runWarrantyCheck(),
     runPayrollCutoffReminder(), runTreasuryPaymentReminder(), runFleetComplianceCheck(),
     runMaintenanceDueScan(), runToolCalibrationCheck(), runTyreTreadCheck(), runCriticalNotificationEscalation(), runOperationalExceptionSweep(),
-    runOverstaySweep(), runFinePaymentReminder(), runStageDelaySweep(),
+    runOverstaySweep(), runFinePaymentReminder(), runStageDelaySweep(), runEmployeeDocumentExpiryReminder(),
   ]);
-  return { toner, stock, subs, maint, sla, warranty, payroll, treasury, fleetCompliance, maintDue, toolCal, tyreTread, criticalAcks, operationalExceptions, overstay, finePayments, stageDelays, ranAt: new Date().toISOString() };
+  return { toner, stock, subs, maint, sla, warranty, payroll, treasury, fleetCompliance, maintDue, toolCal, tyreTread, criticalAcks, operationalExceptions, overstay, finePayments, stageDelays, employeeDocs, ranAt: new Date().toISOString() };
 }

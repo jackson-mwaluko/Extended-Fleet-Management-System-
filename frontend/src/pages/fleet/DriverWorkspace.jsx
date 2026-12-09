@@ -604,7 +604,7 @@ export default function DriverWorkspace() {
           <SectionCard title={L('More actions')}>
             <Grid container spacing={1.4}>
               <Grid item xs={12} sm={6} md={3}><Button fullWidth variant="contained" disableElevation startIcon={<FactCheckIcon />} disabled={!trip || driverBlocked} onClick={() => navigate(`/fleet/trips/${trip.id}/updates`)} sx={{ borderRadius: 3, textTransform: 'none', fontWeight: 800 }}>{L('Journey update / check')}</Button></Grid>
-              <Grid item xs={12} sm={6} md={3}><Button fullWidth variant="outlined" startIcon={<LocalGasStationIcon />} disabled={!trip || driverBlocked} onClick={() => navigate('/fleet/fuel')} sx={btnSx}>{L('Fuel request')}</Button></Grid>
+              <Grid item xs={12} sm={6} md={3}><Button fullWidth variant="outlined" startIcon={<LocalGasStationIcon />} disabled={!trip || driverBlocked} onClick={() => navigate('/fuel?tab=requests')} sx={btnSx}>{L('Fuel request')}</Button></Grid>
               <Grid item xs={12} sm={6} md={3}><Button fullWidth variant="outlined" startIcon={<ReportProblemIcon />} onClick={() => navigate(`/report?serviceArea=WORKSHOP&vehicleId=${vehicle.id}${trip ? `&tripId=${trip.id}` : ''}`)} sx={btnSx}>{L('Report truck issue')}</Button></Grid>
               <Grid item xs={12} sm={6} md={3}><Button fullWidth variant="outlined" startIcon={<InventoryIcon />} disabled={driverBlocked || !catalog.length} onClick={() => setRequestOpen(true)} sx={btnSx}>{L('Request Workshop item')}</Button></Grid>
               <Grid item xs={12} sm={6} md={3}><Button fullWidth variant="outlined" startIcon={<SpeedIcon />} onClick={() => { setOdometer({ value: vehicle.currentOdometer ?? '', note: '' }); setOdometerOpen(true); }} sx={btnSx}>{L('Update dashboard mileage')}</Button></Grid>
@@ -756,14 +756,14 @@ export default function DriverWorkspace() {
               <Avatar src={driver?.profilePhotoUrl || undefined} sx={{ width: 56, height: 56 }}><PersonIcon /></Avatar>
               <Box>
                 <Typography variant="h6" fontWeight={900}>{hrEmployee?.name || driver?.displayName || employee?.firstName || L('Driver')}</Typography>
-                <Typography variant="body2" color="text.secondary">{hrEmployee?.job_title || driver?.jobTitle || L('Driver')}</Typography>
+                <Typography variant="body2" color="text.secondary">{hrEmployee?.jobTitle || driver?.jobTitle || L('Driver')}</Typography>
               </Box>
             </Stack>
             <Grid container spacing={1.5} sx={{ maxWidth: 520 }}>
-              <Grid item xs={6}><Info label={L('Employee code')} value={hrEmployee?.employee_code || L('Not linked')} /></Grid>
+              <Grid item xs={6}><Info label={L('Employee code')} value={hrEmployee?.employeeNo || L('Not linked')} /></Grid>
               <Grid item xs={6}><Info label={L('Coordinator')} value={coordinator ? `${coordinator.firstName} ${coordinator.lastName}` : L('Not assigned')} /></Grid>
             </Grid>
-            {!hrEmployee && <Alert severity="info" sx={{ mt: 1.2, ...denseAlertSx }}>{L('HR record not linked yet. Contact HR to set your employee code.')}</Alert>}
+            {!hrEmployee && <Alert severity="info" sx={{ mt: 1.2, ...denseAlertSx }}>{L('HR record not linked yet. Ask HR to link your employee record.')}</Alert>}
           </Box>
 
           <Divider />

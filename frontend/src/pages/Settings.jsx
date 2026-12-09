@@ -3,11 +3,10 @@ import { useEffect, useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import {
   Box, Button, Stack, Alert, Grid, Chip, Tooltip, Switch,
-  FormControlLabel, MenuItem, TextField, Typography,
+  MenuItem, TextField, Typography,
 } from '@mui/material';
 import { alpha } from '@mui/material/styles';
 import TuneIcon from '@mui/icons-material/TuneOutlined';
-import SyncAltIcon from '@mui/icons-material/SyncAltOutlined';
 import PaletteIcon from '@mui/icons-material/PaletteOutlined';
 import LocalShippingIcon from '@mui/icons-material/LocalShippingOutlined';
 import AdminPanelSettingsIcon from '@mui/icons-material/AdminPanelSettingsOutlined';
@@ -35,7 +34,7 @@ import RolePermissionMatrix from './fleet/RolePermissionMatrix.jsx';
 import DataManagement from './settings/DataManagement.jsx';
 import { useFleetPermissions } from '../utils/fleetPermissions.js';
 import { DEFAULT_ROTATION_SECONDS, loadRotation, publishRotation } from '../utils/dashboardRotation.js';
-import { MODULE_KEYS, MODULE_META } from '../utils/moduleAccess.js';
+import { MODULE_KEYS, MODULE_META, moduleFlagOn } from '../utils/moduleAccess.js';
 import { Deck } from '../components/dashboard/commandUi.jsx';
 import { PageTitle } from '../components/dashboard/FigureTile.jsx';
 import SettingsSuggestIcon from '@mui/icons-material/SettingsSuggestOutlined';
@@ -104,9 +103,10 @@ export default function Settings() {
   const [companies, setCompanies] = useState([]);
   const [moduleCompanyId, setModuleCompanyId] = useState('GLOBAL');
   const [moduleScopeLabel, setModuleScopeLabel] = useState('Group default');
-  const [moduleFlags, setModuleFlags] = useState(() => Object.fromEntries(MODULE_KEYS.map((key) => [key, moduleVisibility?.[key] !== false])));
-  const [integrations, setIntegrations] = useState(null);
-  const [savingIntegration, setSavingIntegration] = useState(false);
+  const [moduleFlags, setModuleFlags] = useState(() => Object.fromEntries(MODULE_KEYS.map((key) => [key, moduleFlagOn(moduleVisibility, key)])));
+  // What the server has, so unsaved switch changes can be shown.
+  const [savedModuleFlags, setSavedModuleFlags] = useState(null);
+  const modulesDirty = savedModuleFlags != null && MODULE_KEYS.some((key) => Boolean(moduleFlags[key]) !== Boolean(savedModuleFlags[key]));
 
   useEffect(() => {
     if (!isSuperAdmin) { setLoading(false); return; }
@@ -117,8 +117,7 @@ export default function Settings() {
       const data = settingsRes.data?.data || {};
       setMaxPerUser(String(data.assignment?.maxPerUser ?? 5));
       setAppBrandForm({ primary: data.appBrand?.primary || '', secondary: data.appBrand?.secondary || '' });
-      setModuleFlags(Object.fromEntries(MODULE_KEYS.map((key) => [key, data.modules?.[key] !== false])));
-      setIntegrations(data.integrations || null);
+      { const flags = Object.fromEntries(MODULE_KEYS.map((key) => [key, moduleFlagOn(data.modules, key)])); setModuleFlags(flags); setSavedModuleFlags(flags); }
       setCompanies(companiesRes.data?.data || []);
     }).catch(() => {}).finally(() => setLoading(false));
   }, [isSuperAdmin]);
@@ -128,7 +127,7 @@ export default function Settings() {
     try {
       const { data } = await api.get('/settings', { params: { companyId } });
       const payload = data?.data || {};
-      setModuleFlags(Object.fromEntries(MODULE_KEYS.map((key) => [key, payload.modules?.[key] !== false])));
+      { const flags = Object.fromEntries(MODULE_KEYS.map((key) => [key, moduleFlagOn(payload.modules, key)])); setModuleFlags(flags); setSavedModuleFlags(flags); }
       setModuleScopeLabel(payload.moduleScope?.company?.name || 'Group default');
     } catch (e) {
       toast.error(e.response?.data?.message || 'Could not load module subscription.');
@@ -139,7 +138,7 @@ export default function Settings() {
     const allOff = Object.fromEntries(MODULE_KEYS.map((key) => [key, false]));
     const presets = {
       full: Object.fromEntries(MODULE_KEYS.map((key) => [key, true])),
-      transport: { ...allOff, fleet: true, compliance: true, workshop: true, sheq: true, ict: true, finance: true, fx: true },
+      transport: { ...allOff, fleet: true, fuel: true, compliance: true, workshop: true, sheq: true, ict: true, finance: true, fx: true },
       ict: { ...allOff, ict: true, governance: true },
     };
     setModuleFlags(presets[preset] || moduleFlags);
@@ -149,26 +148,12 @@ export default function Settings() {
     setSavingModules(true);
     try {
       await api.patch('/settings/module-visibility', { ...moduleFlags, companyId: moduleCompanyId });
+      setSavedModuleFlags(moduleFlags);
       await refreshModuleVisibility();
       toast.success(`${moduleScopeLabel} module subscription updated.`);
     } catch (e) {
       toast.error(e.response?.data?.message || 'Could not update module visibility.');
     } finally { setSavingModules(false); }
-  };
-
-  const setHrIntegration = async (enabled) => {
-    const previous = integrations;
-    // Reflect the switch straight away, then put it back if the server refuses.
-    setIntegrations((v) => ({ ...v, hrPayroll: { ...v?.hrPayroll, enabled } }));
-    setSavingIntegration(true);
-    try {
-      const { data } = await api.patch('/settings/integrations', { hrPayrollEnabled: enabled });
-      setIntegrations(data?.data || null);
-      toast.success(enabled ? 'HR/Payroll integration turned on.' : 'HR/Payroll integration turned off.');
-    } catch (e) {
-      setIntegrations(previous);
-      toast.error(e.response?.data?.message || 'Could not change the HR/Payroll integration.');
-    } finally { setSavingIntegration(false); }
   };
 
   const save = async () => {
@@ -210,14 +195,14 @@ export default function Settings() {
     } finally { setSavingAppBrand(false); }
   };
 
-  const enabledModuleCount = MODULE_KEYS.filter((k) => moduleFlags[k] !== false).length;
+  const enabledModuleCount = MODULE_KEYS.filter((k) => moduleFlags[k] === true).length;
 
   return (
     <Box sx={settingsPageSx}>
       <Deck label="Settings">
       {/* Most people only have their own preferences: call it what it is. */}
       {tabs.length > 1 || isIctAdmin
-        ? <PageTitle icon={SettingsSuggestIcon} title="Settings" lede="Your preferences, and the company's modules, appearance, integrations and fleet administration." />
+        ? <PageTitle icon={SettingsSuggestIcon} title="Settings" lede="Your preferences, and the company's modules, appearance and fleet administration." />
         : <PageTitle icon={SettingsSuggestIcon} title={fleetDriverText(lang, 'My Settings')} lede={fleetDriverText(lang, 'Your own preferences: how FleetOps looks, its language and how it tells you about things.')} />}
 
       {tabs.length > 1 && <SettingsTabShell tabs={tabs} value={activeTab} onChange={changeTab} />}
@@ -263,7 +248,7 @@ export default function Settings() {
               <Grid container spacing={1.5}>
                 {MODULE_KEYS.map((key) => {
                   const meta = MODULE_META[key];
-                  const enabled = moduleFlags[key] !== false;
+                  const enabled = moduleFlags[key] === true;
                   const ModIcon = MODULE_ICONS[key] || TuneIcon;
                   return (
                     <Grid item xs={12} sm={6} lg={3} key={key}>
@@ -292,66 +277,16 @@ export default function Settings() {
               </Grid>
 
               <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.25} alignItems={{ sm: 'center' }} sx={{ mt: 2.25 }}>
-                <Button variant="contained" onClick={saveModules} disabled={savingModules}>
+                <Button variant="contained" color={modulesDirty ? 'warning' : 'primary'} onClick={saveModules} disabled={savingModules}>
                   {savingModules ? 'Saving…' : 'Save module subscription'}
                 </Button>
+                {modulesDirty && <Typography role="status" sx={{ fontSize: 13, fontWeight: 750, color: 'warning.main' }}>Unsaved changes: switches take effect only after you save.</Typography>}
               </Stack>
             </SettingsSection>
           )}
 
           {isSuperAdmin && <MaintenanceSettings />}
           {isSuperAdmin && <ScopedMaintenanceSettings />}
-
-          {isSuperAdmin && (
-            <SettingsSection
-              title="HR & Payroll integration"
-              subtitle="Driver exchange with the external HR/Payroll system."
-              icon={SyncAltIcon}
-              accent="secondary"
-            >
-              <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2} alignItems={{ sm: 'center' }} justifyContent="space-between">
-                <Box sx={{ minWidth: 0 }}>
-                  <Typography sx={{ fontWeight: 700, fontSize: 14.5 }}>
-                    Driver and payroll exchange
-                  </Typography>
-                  <Typography sx={{ fontSize: 13, color: 'text.secondary', maxWidth: 560 }}>
-                    When on, Fleet pushes driver records, truck and trailer assignments and payable days to HR,
-                    and drivers can see their payslips, leave and loans. When off, Fleet keeps working on its
-                    own and every outbound HR call is skipped.
-                  </Typography>
-                </Box>
-                <FormControlLabel
-                  sx={{ m: 0, flexShrink: 0 }}
-                  labelPlacement="start"
-                  label={
-                    <Typography sx={{ fontWeight: 700, fontSize: 13.5, mr: 1 }}>
-                      {integrations?.hrPayroll?.enabled ? 'On' : 'Off'}
-                    </Typography>
-                  }
-                  control={
-                    <Switch
-                      checked={Boolean(integrations?.hrPayroll?.enabled)}
-                      disabled={loading || savingIntegration || !integrations}
-                      onChange={(e) => setHrIntegration(e.target.checked)}
-                      inputProps={{ 'aria-label': 'Turn the HR and Payroll integration on or off' }}
-                    />
-                  }
-                />
-              </Stack>
-
-              {integrations?.hrPayroll?.enabled && !integrations?.hrPayroll?.configured && (
-                <Alert severity="warning" sx={{ mt: 2, borderRadius: '12px' }}>
-                  The switch is on, but this server has no <b>FLEET_HR_API_URL</b> or <b>FLEET_HR_SERVICE_KEY</b>,
-                  so calls to HR will still fail. Set both environment variables and restart the backend.
-                </Alert>
-              )}
-              {integrations && !integrations.hrPayroll?.enabled && (
-                <Alert severity="info" sx={{ mt: 2, borderRadius: '12px' }}>
-                  Fleet is running standalone. Driver records stay in Fleet, and the driver app shows pay, leave and loans as not linked.
-                </Alert>
-              )}
-            </SettingsSection>
-          )}
 
           <Grid container spacing={2.5}>
             {isSuperAdmin && (

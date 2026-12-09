@@ -24,7 +24,6 @@ import UpdateIcon from '@mui/icons-material/UpdateOutlined';
 import CheckCircleIcon from '@mui/icons-material/CheckCircleOutline';
 import LockIcon from '@mui/icons-material/LockOutlined';
 import InventoryIcon from '@mui/icons-material/Inventory2Outlined';
-import SyncIcon from '@mui/icons-material/SyncOutlined';
 import PeopleIcon from '@mui/icons-material/PeopleAltOutlined';
 import DirectionsCarIcon from '@mui/icons-material/DirectionsCarFilledOutlined';
 import RefreshIcon from '@mui/icons-material/RefreshRounded';
@@ -324,26 +323,20 @@ export default function Drivers() {
         throw new Error('Driver is on an active trip. You may change the Transport Coordinator, but end or cancel the trip before changing the assigned truck.');
       }
 
-      const syncResults = [];
       if (coordinatorChanged) {
-        const { data } = await api.post(`/fleet/drivers/${selected.id}/assign-coordinator`, { coordinatorId: nextCoordinatorId || null }, { _silent: true });
-        if (data.data?.hrSync) syncResults.push(data.data.hrSync);
+        await api.post(`/fleet/drivers/${selected.id}/assign-coordinator`, { coordinatorId: nextCoordinatorId || null }, { _silent: true });
       }
       if (vehicleChanged) {
         const reason = String(form.assignmentReason || '').trim();
         if (previousVehicleId) {
-          const { data } = await api.post(`/fleet/vehicles/${previousVehicleId}/assign-driver`, { driverId: null, reason }, { _silent: true });
-          syncResults.push(...(data.data?.hrSync || []));
+          await api.post(`/fleet/vehicles/${previousVehicleId}/assign-driver`, { driverId: null, reason }, { _silent: true });
         }
         if (nextVehicleId) {
-          const { data } = await api.post(`/fleet/vehicles/${nextVehicleId}/assign-driver`, { driverId: selected.id, reason }, { _silent: true });
-          syncResults.push(...(data.data?.hrSync || []));
+          await api.post(`/fleet/vehicles/${nextVehicleId}/assign-driver`, { driverId: selected.id, reason }, { _silent: true });
         }
       }
       if (coordinatorChanged || vehicleChanged) {
-        const syncFailure = syncResults.find((result) => !result.success);
-        if (syncFailure) toast.success('Assignment saved. HR sync will catch up on next sync run.');
-        else toast.success(syncResults.length ? 'Fleet assignment updated and synced to HR' : 'Driver assignment updated');
+        toast.success('Driver assignment updated');
       } else toast.success('No assignment changes were required');
       setDialog(null); await load();
     } catch (e) { toast.error(e.response?.data?.message || e.message || 'Could not update assignment'); }
@@ -408,29 +401,6 @@ export default function Drivers() {
   };
   const copy = async (value) => { await navigator.clipboard.writeText(value || ''); toast.success('Copied'); };
 
-  const [syncing, setSyncing] = useState(false);
-  const syncWithHr = async () => {
-    setSyncing(true);
-    try {
-      const { data } = await api.post('/fleet/drivers/sync-to-hr', {}, { _silent: true });
-      const parts = [];
-      if (data.pushed) parts.push(`${data.pushed} new`);
-      if (data.updated) parts.push(`${data.updated} truck/trailer/TC updated`);
-      if (data.skipped) parts.push(`${data.skipped} skipped`);
-      if (data.ignored) parts.push(`${data.ignored} placeholder profiles ignored`);
-      if (data.failed || data.errors?.length) {
-        const firstError = data.errors?.[0]?.error;
-        toast.error(`HR sync: ${parts.length ? parts.join(', ') : 'no updates'}; ${data.failed || data.errors.length} failed.${firstError ? ` ${firstError}` : ''}`);
-      } else {
-        toast.success(`HR sync: ${parts.length ? parts.join(', ') : 'no linked or new drivers to sync'}`);
-      }
-      await load();
-    } catch (e) {
-      toast.error(e.response?.data?.message || 'HR sync failed');
-    } finally {
-      setSyncing(false);
-    }
-  };
 
   const columns = useMemo(() => [
     {
@@ -540,7 +510,6 @@ export default function Drivers() {
           </Badge>
         )}
         <Button variant="outlined" startIcon={<SwapHorizIcon />} onClick={() => setHistory({})} sx={{ borderRadius: '12px', textTransform: 'none', fontWeight: 750, height: 38, whiteSpace: 'nowrap' }}>Exchange history</Button>
-        {can('fleet.driver.manage') && <Tooltip title="Push all unlinked drivers to HR Payroll"><span><Button variant="outlined" startIcon={<SyncIcon sx={{ animation: syncing ? 'spin 1s linear infinite' : 'none', '@keyframes spin': { from: { transform: 'rotate(0deg)' }, to: { transform: 'rotate(360deg)' } } }} />} onClick={syncWithHr} disabled={syncing} sx={{ borderRadius: '12px', textTransform: 'none', fontWeight: 750, height: 38 }}>{syncing ? 'Syncing…' : 'Sync with HR'}</Button></span></Tooltip>}
         {canPool && <Button variant="contained" disableElevation startIcon={<AddIcon />} onClick={openCreate} sx={{ borderRadius: '12px', textTransform: 'none', fontWeight: 800, height: 38 }}>Add driver</Button>}
       </Stack>
     </Stack>

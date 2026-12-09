@@ -16,6 +16,7 @@ import '../ops/ops_overview_tab.dart' show HoldBars;
 import 'leadership_data.dart';
 import 'module_screens.dart';
 import '../common/sync_status.dart';
+import '../fuel/fuel_boards.dart';
 
 /// GCEO / GM pulse (GET /dashboard/executive). Modules the user may not see
 /// are simply absent from the payload, so every section is optional.
@@ -92,7 +93,7 @@ class _ExecutiveBody extends ConsumerWidget {
       children: [
         GreetingHero(
           page: tr('Group pulse'),
-          actions: const [InvoicesHeroAction(), AlertsBell(onHero: true)],
+          actions: const [InvoicesHeroAction(), FuelHeroAction(), AlertsBell(onHero: true)],
           bottom: Row(
             children: [
               Container(

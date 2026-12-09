@@ -210,10 +210,8 @@ export default function Vehicles() {
   const saveHook = async () => {
     setSaving(true);
     try {
-      const { data } = await api.post(`/fleet/vehicles/${hook.vehicle.id}/assign-trailer`, { trailerId: hook.trailerId || null }, { _silent: true });
-      const hrSync = data.data?.hrSync;
-      if (hrSync && !hrSync.success) toast.error(`Trailer saved in Fleet, but HR sync failed: ${hrSync.error || 'Unknown HR error'}`);
-      else toast.success(hook.trailerId ? 'Trailer hooked to truck and synced to HR' : 'Trailer unhooked and synced to HR');
+      await api.post(`/fleet/vehicles/${hook.vehicle.id}/assign-trailer`, { trailerId: hook.trailerId || null }, { _silent: true });
+      toast.success(hook.trailerId ? 'Trailer hooked to truck' : 'Trailer unhooked');
       setHook(null); load();
     } catch (e) { toast.error(e.response?.data?.message || 'Could not update trailer'); } finally { setSaving(false); }
   };
@@ -226,10 +224,8 @@ export default function Vehicles() {
   const saveTc = async () => {
     setSaving(true);
     try {
-      const { data } = await api.post(`/fleet/vehicles/${tcDialog.vehicle.id}/assign-coordinator`, { coordinatorId: tcDialog.coordinatorId || null, reason: tcDialog.reason?.trim() || undefined }, { _silent: true });
-      const hrSync = data.data?.hrSync;
-      if (hrSync && !hrSync.success) toast.error(`TC saved in Fleet, but HR sync failed: ${hrSync.error || 'Unknown HR error'}`);
-      else toast.success(tcDialog.coordinatorId ? 'Transport Coordinator assigned and synced to HR' : 'Transport Coordinator removed and synced to HR');
+      await api.post(`/fleet/vehicles/${tcDialog.vehicle.id}/assign-coordinator`, { coordinatorId: tcDialog.coordinatorId || null, reason: tcDialog.reason?.trim() || undefined }, { _silent: true });
+      toast.success(tcDialog.coordinatorId ? 'Transport Coordinator assigned' : 'Transport Coordinator removed');
       setTcDialog(null); load();
     } catch (e) { toast.error(e.response?.data?.message || 'Could not assign Transport Coordinator'); } finally { setSaving(false); }
   };

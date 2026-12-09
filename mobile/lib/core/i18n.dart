@@ -4,6 +4,9 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../features/fuel/fuel_sw.dart';
+import '../features/leave/leave_sw.dart';
+
 /// English/Swahili copy for the driver app.
 ///
 /// The Swahili vocabulary is exported from the web app's
@@ -24,11 +27,13 @@ class Strings {
     // Web wording wins where both define a phrase.
     return Strings._(
       {
+        ...leaveSw,
         ..._mobileSw,
         ..._staffSw,
         ..._syncSw,
         ..._fieldSw,
         ..._complianceSw,
+        ...fuelSw,
         ...Map<String, String>.from(raw['text'] as Map),
       },
       {..._mobileCodesSw, ...Map<String, String>.from(raw['codes'] as Map)},
@@ -125,6 +130,19 @@ const _mobileSw = <String, String>{
   'Principal': 'Kiasi cha mkopo',
   'Installment': 'Kiasi cha awamu',
   'Salary advances': 'Posho za mshahara',
+  'Could not open the payslip': 'Imeshindikana kufungua hati ya malipo',
+  'Apply for a loan': 'Omba mkopo',
+  'Request a salary advance': 'Omba posho ya mshahara',
+  'HR and Finance approve it. Repayments come off your salary each month.': 'HR na Fedha wataidhinisha. Marejesho yanakatwa kwenye mshahara wako kila mwezi.',
+  'It is checked against your salary, then sent for approval. It comes off your next salaries.': 'Inakaguliwa dhidi ya mshahara wako, kisha inatumwa kuidhinishwa. Inakatwa kwenye mishahara inayofuata.',
+  'Number of monthly repayments': 'Idadi ya marejesho ya kila mwezi',
+  'Number of months to repay': 'Idadi ya miezi ya kurejesha',
+  'Guarantor name': 'Jina la mdhamini',
+  'Guarantor phone': 'Simu ya mdhamini',
+  'Apply': 'Omba',
+  'Loan application sent': 'Ombi la mkopo limetumwa',
+  'Advance request sent': 'Ombi la posho limetumwa',
+  'HR sees the licence, passport and phone you update here.': 'HR wanaona leseni, pasipoti na simu unazosasisha hapa.',
   'No salary advance records found.': 'Hakuna taarifa za posho ya mshahara.',
   'Requested': 'Kiasi kilichoombwa',
   'Amount': 'Kiasi',

@@ -14,15 +14,18 @@ const num = (v) => Number(v || 0);
  *
  * Totals never count the same thing twice: post-trip fuel litres are left out
  * for a trip that already has fuel fills recorded, and a typed repair is left
- * out when its job number is a workshop job already listed.
+ * out when its job number is a workshop job already listed, and a typed fuel
+ * fill linked to a fuel transaction (Fuel module) is counted as that fill.
  */
 export function mergeLogbook(entries, fills, jobs) {
   const fillTrips = new Set(fills.map((f) => f.tripId).filter(Boolean));
+  const fillIds = new Set(fills.map((f) => f.id));
   const jobNumbers = new Set(jobs.map((j) => j.jobNumber).filter(Boolean));
   const own = entries.map((r) => ({
     ...r,
     source: r.source || 'MANUAL',
     countedElsewhere: (r.type === 'FUEL' && r.source === 'POST_TRIP' && r.tripId && fillTrips.has(r.tripId))
+      || (r.type === 'FUEL' && r.fuelTransactionId && fillIds.has(r.fuelTransactionId))
       || (r.type === 'REPAIR' && r.workshopJobNumber && jobNumbers.has(r.workshopJobNumber)),
   }));
   const fuelRows = fills.map((f) => ({
@@ -119,9 +122,20 @@ export const createLogbook = asyncHandler(async (req, res) => {
   }
 
   const distanceKm = (b.startOdometer != null && b.endOdometer != null) ? Math.max(0, Number(b.endOdometer) - Number(b.startOdometer)) : b.distanceKm ?? null;
+  // A typed fill that is already a fuel transaction (same truck and litres,
+  // within a day, not yet linked) is linked to it, so it is counted once.
+  const entryDate = b.entryDate ? new Date(b.entryDate) : new Date();
+  let fuelTransactionId = null;
+  if ((b.type || 'FUEL') === 'FUEL' && b.fuelLitres) {
+    const fill = await prisma.fuelTransaction.findFirst({
+      where: { vehicleId: b.vehicleId, litres: Number(b.fuelLitres), filledAt: { gte: new Date(entryDate.getTime() - 864e5), lte: new Date(entryDate.getTime() + 864e5) } },
+      orderBy: { filledAt: 'asc' }, select: { id: true },
+    }).catch(() => null);
+    if (fill && !(await prisma.vehicleLogbookEntry.findFirst({ where: { fuelTransactionId: fill.id }, select: { id: true } }).catch(() => null))) fuelTransactionId = fill.id;
+  }
   const row = await prisma.vehicleLogbookEntry.create({ data: {
     companyId, vehicleId: b.vehicleId, tripId: b.tripId || null, driverId: b.driverId || null,
-    entryDate: b.entryDate ? new Date(b.entryDate) : new Date(), type: b.type || 'FUEL',
+    entryDate, type: b.type || 'FUEL', fuelTransactionId,
     startOdometer: b.startOdometer ?? null, endOdometer: b.endOdometer ?? null, distanceKm,
     fuelLitres: b.fuelLitres ?? null, fuelOdometer: b.fuelOdometer ?? null, fuelStation: b.fuelStation || null, fuelCost: b.fuelCost ?? null, fuelReceiptKey: b.fuelReceiptKey || null, odometerPhotoKey: b.odometerPhotoKey || null,
     oilLitres: b.oilLitres ?? null, oilOdometer: b.oilOdometer ?? null, oilType: b.oilType || null, oilReceiptKey: b.oilReceiptKey || null,

@@ -82,7 +82,7 @@ export const PERMISSION_ROLES = {
   'hr.employee.documents.view': ['DEPARTMENT_MANAGER', 'HR_MANAGER', 'ICT_ADMIN'],
   'hr.employee.documents.manage': ['ICT_ADMIN', 'HR_MANAGER'],
   // Bank details: an employee may see their own (scope pins to self); admins manage.
-  'hr.employee.bank.view': ['EMPLOYEE', 'DRIVER', 'TRANSPORT_COORDINATOR', 'TRANSPORT_MANAGER', 'OPERATIONS_MANAGER', 'SHEQ_OFFICER', 'SHEQ_MANAGER', 'WORKSHOP_MANAGER', 'ICT_ADMIN'],
+  'hr.employee.bank.view': ['EMPLOYEE', 'DRIVER', 'TRANSPORT_COORDINATOR', 'TRANSPORT_MANAGER', 'OPERATIONS_MANAGER', 'SHEQ_OFFICER', 'SHEQ_MANAGER', 'WORKSHOP_MANAGER', 'ICT_ADMIN', 'HR_MANAGER'],
   'hr.employee.bank.manage': ['ICT_ADMIN', 'HR_MANAGER'],
   // Salary is admin-only, both view and manage.
   'hr.employee.salary.view': ['ICT_ADMIN'],

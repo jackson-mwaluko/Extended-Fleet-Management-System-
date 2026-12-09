@@ -21,6 +21,10 @@ import '../sheq/toolbox_screens.dart';
 import '../sheq/workshop_releases_screen.dart';
 import '../ops/bookings.dart';
 import '../sheq/driver_tests.dart';
+import '../fuel/fuel_boards.dart';
+import '../fuel/fuel_loss.dart';
+import '../fuel/fuel_stations.dart';
+import '../leave/leave_screens.dart';
 
 /// Roles the server lets into the SHEQ operations screens (sheqOpsAccess).
 const _sheqScreenRoles = {
@@ -104,6 +108,30 @@ bool openNotificationLink(BuildContext context, String? link, {required String r
   }
   if (path == '/fleet/drivers' || path.startsWith('/fleet/drivers/')) {
     push(const DriversScreen());
+    return true;
+  }
+  // Leave (in-app HR): approvals for approvers, otherwise my leave.
+  if (path == '/leave/approvals') {
+    push(const LeaveApprovalsScreen());
+    return true;
+  }
+  if (path == '/leave' || path.startsWith('/leave/')) {
+    push(const MyLeaveScreen());
+    return true;
+  }
+  // Fuel module (/fuel?tab=…&case=…): a loss case, or the tab's board.
+  if (path == '/fuel') {
+    final caseId = uri.queryParameters['case'];
+    push(caseId != null
+        ? LossCaseScreen(id: caseId)
+        : switch (uri.queryParameters['tab']) {
+            'loss' => const LossCasesScreen(),
+            'prep' => const FuelPrepScreen(),
+            'loaded' => const LoadedNoFuelScreen(),
+            'onroute' => const OnRouteScreen(),
+            'stations' || 'prices' => const StationsScreen(),
+            _ => const FuelHomeTab(standalone: true),
+          });
     return true;
   }
   final issue = RegExp(r'^/(?:sheq/cases|issues)/([^/]+)$').firstMatch(path);

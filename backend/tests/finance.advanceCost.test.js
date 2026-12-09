@@ -15,7 +15,7 @@ const db = vi.hoisted(() => ({
 const empty = { findMany: vi.fn(async () => []) };
 vi.mock('../src/config/prisma.js', () => ({
   default: {
-    fuelTransaction: empty, fine: empty, workshopJob: empty, finExpense: empty, finSupplierBill: empty, fuelDepotMovement: empty, setting: empty,
+    fuelTransaction: empty, fine: empty, workshopJob: empty, finExpense: empty, finSupplierBill: empty, fuelDepotMovement: empty, payrollCostAllocation: empty, setting: empty,
     expenseCategoryConfig: empty,
     trip: { findMany: vi.fn(async () => [{ id: 't1', vehicleId: 'v1', driverId: 'd1' }, { id: 't2', vehicleId: 'v2', driverId: 'd2' }]) },
     tripExpense: { findMany: vi.fn(async () => db.expenses) },

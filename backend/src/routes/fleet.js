@@ -13,6 +13,7 @@ import * as dash from '../controllers/fleet/dashboardController.js';
 import * as journeyBoard from '../controllers/fleet/journeyBoardController.js';
 import * as finance from '../controllers/fleet/financeController.js';
 import * as fuel from '../controllers/fleet/fuelController.js';
+import fuelModuleRouter from './fuel.js';
 import * as compliance from '../controllers/fleet/complianceController.js';
 import * as tripPlan from '../controllers/fleet/tripPlanController.js';
 import * as teams from '../controllers/fleet/coordinatorTeamController.js';
@@ -200,8 +201,6 @@ router.post('/trailers', P('fleet.trailer.create'), reg.createTrailer);
 router.patch('/trailers/:id', ANY('fleet.trailer.update', 'fleet.compliance.manage'), reg.updateTrailer);
 
 // Drivers
-router.get('/drivers/enrollment-queue', P('fleet.driver.manage'), reg.listEnrollmentQueue);
-router.post('/drivers/sync-to-hr', P('fleet.driver.manage'), reg.syncAllDriversToHr);
 // Live duplicate warning for the add-driver forms (licence, passport, name + phone).
 router.get('/drivers/duplicate-check', ANY('fleet.driver.manage', 'fleet.driver.pool.manage'), reg.checkDriverDuplicate);
 router.get('/drivers', P('fleet.driver.view'), reg.listDrivers);
@@ -419,6 +418,8 @@ router.get('/emergencies/:id', P('fleet.emergency.manage'), pub.getEmergency);
 router.patch('/emergencies/:id', P('fleet.emergency.manage'), pub.updateEmergency);
 
 // ── Phase 2 ──────────────────────────────────────────────────────────────────
+// Fuel module (stations, prices, prep, loss & recovery): /api/fleet/fuel-module/*
+router.use('/fuel-module', fuelModuleRouter);
 // Fuel
 router.get('/fuel/requests', ANY('fleet.fuel.view', 'fleet.fuel.request', 'fleet.fuel.allocate', 'fleet.dashboard.view'), fuel.listFuelRequests);
 router.post('/fuel/requests', P('fleet.fuel.request'), fuel.createFuelRequest);

@@ -1,121 +1,60 @@
-import { createReadStream } from 'node:fs';
+/*
+ * Driver self-service requests (leave, salary advance, loan) through the
+ * in-app HR module. They used to go to the external Django HR system. Each
+ * request is created and submitted into the normal approval workflow, the
+ * same as from the web /leave, /advances and /loans pages.
+ */
 import prisma from '../config/prisma.js';
 import asyncHandler from '../utils/asyncHandler.js';
 import ApiError from '../utils/ApiError.js';
-import {
-  submitHrLeaveRequest,
-  submitHrAdvance,
-  downloadHrPayslip,
-} from '../services/hrClient.js';
+import { logActivity } from '../utils/activity.js';
+import * as advances from '../services/advance/advance.service.js';
+import * as loans from '../services/advance/loan.service.js';
+import { selfEmployee } from './selfPayrollController.js';
 
-async function hrCodeForUser(userId, companyId) {
-  const profile = await prisma.driverProfile.findFirst({
-    where: {
-      employee: { userId, companyId, deletedAt: null, isActive: true },
-    },
-    select: { hrEmployeeCode: true },
-  });
-  if (!profile?.hrEmployeeCode) {
-    throw ApiError.notFound('Your driver profile has no HR employee code linked. Ask HR to set it up.');
-  }
-  return profile.hrEmployeeCode;
+export { applyLeave as createLeaveRequest } from './leaveRequestController.js';
+export { downloadMyPayslip } from './selfPayrollController.js';
+
+const instalmentsOf = (v) => Math.max(1, Math.min(60, parseInt(v, 10) || 1));
+
+async function requireEmployee(req) {
+  const emp = await selfEmployee(req);
+  if (!emp) throw ApiError.notFound('No employee record is linked to this account. Ask HR to link it.');
+  return emp;
 }
 
-export const createLeaveRequest = asyncHandler(async (req, res) => {
-  const companyId = req.actingCompanyId || req.user.companyId;
-  if (!companyId) throw ApiError.notFound('No employee profile is linked to this account.');
-  const hrCode = await hrCodeForUser(req.user.id, companyId);
-
-  const { leaveTypeId, startDate, endDate, reason } = req.body;
-  if (!leaveTypeId || !startDate || !endDate || !reason)
-    throw ApiError.badRequest('leave_type, start_date, end_date and reason are required.');
-
-  let result;
-  try {
-    result = await submitHrLeaveRequest(hrCode, {
-      leave_type: leaveTypeId,
-      start_date: startDate,
-      end_date: endDate,
-      reason,
-    });
-  } catch (err) {
-    throw ApiError.badRequest(err.message || 'HR system could not process the leave request.');
-  }
-  res.status(201).json({ success: true, data: result });
-});
-
+/** Create a salary advance and submit it; the eligibility check runs on submit. */
 export const createAdvanceRequest = asyncHandler(async (req, res) => {
-  const companyId = req.actingCompanyId || req.user.companyId;
-  if (!companyId) throw ApiError.notFound('No employee profile is linked to this account.');
-  const hrCode = await hrCodeForUser(req.user.id, companyId);
-
-  const { amount, numberOfInstallments, reason } = req.body;
-  if (!amount || !reason)
-    throw ApiError.badRequest('amount and reason are required.');
-
-  let result;
+  const emp = await requireEmployee(req);
+  const amount = Number(req.body?.amount);
+  const reason = String(req.body?.reason || '').trim();
+  if (!(amount > 0) || !reason) throw ApiError.badRequest('amount and reason are required.');
+  const periods = instalmentsOf(req.body.numberOfInstallments);
+  const draft = await advances.createRequest(emp.companyId, emp.id, { amount, reason, recoveryType: periods > 1 ? 'MULTIPLE' : 'ONE_TIME', preferredPeriods: periods }, req.user.id);
+  let submitted;
   try {
-    result = await submitHrAdvance(hrCode, {
-      amount: Number(amount),
-      number_of_installments: Number(numberOfInstallments || 1),
-      reason,
-    });
-  } catch (err) {
-    throw ApiError.badRequest(err.message || 'HR system could not process the advance request.');
+    submitted = await advances.submitRequest(draft.id, req.user.id);
+  } catch (e) {
+    // Not eligible: keep nothing half-made.
+    await prisma.salaryAdvanceRequest.update({ where: { id: draft.id }, data: { status: 'CANCELLED' } }).catch(() => {});
+    throw new ApiError(e.status || 400, e.message);
   }
-  res.status(201).json({ success: true, data: result });
+  await logActivity({ userId: req.user.id, action: 'CREATE', entity: 'SalaryAdvanceRequest', entityId: draft.id, metadata: { amount, via: 'self' } });
+  res.status(201).json({ success: true, data: submitted });
 });
 
-/** Loan requests are advances with category=loan in the Django system. */
+/** Create a staff loan and submit it for approval. */
 export const createLoanRequest = asyncHandler(async (req, res) => {
-  const companyId = req.actingCompanyId || req.user.companyId;
-  if (!companyId) throw ApiError.notFound('No employee profile is linked to this account.');
-  const hrCode = await hrCodeForUser(req.user.id, companyId);
-
-  const { amount, numberOfInstallments, reason, guarantorName, guarantorPhone } = req.body;
-  if (!amount || !reason)
-    throw ApiError.badRequest('amount and reason are required.');
-
-  let result;
-  try {
-    result = await submitHrAdvance(hrCode, {
-      amount: Number(amount),
-      number_of_installments: Number(numberOfInstallments || 1),
-      reason,
-      category: 'loan',
-      guarantor_name: guarantorName || '',
-      guarantor_phone: guarantorPhone || '',
-    });
-  } catch (err) {
-    throw ApiError.badRequest(err.message || 'HR system could not process the loan request.');
-  }
-  res.status(201).json({ success: true, data: result });
-});
-
-export const downloadMyPayslip = asyncHandler(async (req, res) => {
-  const companyId = req.actingCompanyId || req.user.companyId;
-  if (!companyId) throw ApiError.notFound('No employee profile is linked to this account.');
-  const hrCode = await hrCodeForUser(req.user.id, companyId);
-
-  let hrRes;
-  try {
-    hrRes = await downloadHrPayslip(hrCode, req.params.id);
-  } catch (err) {
-    throw ApiError.notFound(err.message || 'Payslip not found.');
-  }
-  if (!hrRes) throw ApiError.notFound('Paid payslip not found.');
-
-  const contentDisposition = hrRes.headers.get('content-disposition') || `attachment; filename="payslip.pdf"`;
-  res.setHeader('Content-Type', 'application/pdf');
-  res.setHeader('Content-Disposition', contentDisposition);
-
-  // Stream the response body directly to the client
-  const reader = hrRes.body.getReader();
-  const pump = async () => {
-    const { done, value } = await reader.read();
-    if (done) { res.end(); return; }
-    res.write(Buffer.from(value));
-    await pump();
-  };
-  await pump();
+  const emp = await requireEmployee(req);
+  const principal = Number(req.body?.amount);
+  const reason = String(req.body?.reason || '').trim();
+  if (!(principal > 0) || !reason) throw ApiError.badRequest('amount and reason are required.');
+  const guarantorName = String(req.body.guarantorName || '').trim();
+  const draft = await loans.createLoan(emp.companyId, emp.id, {
+    principal, reason, numberOfInstallments: instalmentsOf(req.body.numberOfInstallments), loanTypeId: req.body.loanTypeId || null,
+    guarantors: guarantorName ? [{ type: 'EXTERNAL', name: guarantorName, phone: String(req.body.guarantorPhone || '').trim() || null }] : [],
+  }, req.user.id);
+  const submitted = await loans.submitLoan(draft.id);
+  await logActivity({ userId: req.user.id, action: 'CREATE', entity: 'EmployeeLoan', entityId: draft.id, metadata: { principal, via: 'self' } });
+  res.status(201).json({ success: true, data: submitted });
 });

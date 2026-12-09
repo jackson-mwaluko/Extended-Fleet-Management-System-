@@ -10,6 +10,7 @@ import '../../widgets/common.dart';
 import '../../widgets/ui.dart';
 import '../leadership/leadership_data.dart';
 import 'sync_status.dart';
+import '../fuel/fuel_boards.dart';
 
 /// Personal operational desk (GET /operations/desk): what needs me, what is
 /// overdue, what is coming next. Works for every staff role.
@@ -38,7 +39,7 @@ class DeskTab extends ConsumerWidget {
           return AuroraListView(children: [
             GreetingHero(
               page: title ?? tr('My Desk'),
-              actions: const [AlertsBell(onHero: true)],
+              actions: const [FuelHeroAction(), AlertsBell(onHero: true)],
               stat: waiting,
               statLabel: waiting == 0 ? tr('All clear for now') : tr('need your action'),
             ),

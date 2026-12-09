@@ -223,6 +223,14 @@ export async function loadCostLines(companyWhere, { from = null, to = null, trip
     }),
   ]);
 
+  // Driver payroll cost (salary, statutory employer costs) shared across the
+  // trucks they drove, by days on each truck. Trip costing does not take it:
+  // it is a period cost of the truck, not of one trip.
+  const payrollShares = byTrip ? [] : await prisma.payrollCostAllocation.findMany({
+    where: { ...companyWhere, vehicleId: vehicleId ? vehicleId : { not: null }, ...(from ? { postingDate: inRange(from, to) } : {}) },
+    select: { id: true, companyId: true, vehicleId: true, driverId: true, employeeId: true, days: true, periodCode: true, amount: true, currency: true, postingDate: true },
+  }).catch(() => []);
+
   // Depot shrinkage / gains from dip readings: company fuel cost with no truck.
   const depotAdjustments = byTrip || vehicleId ? [] : await prisma.fuelDepotMovement.findMany({
     where: { ...companyWhere, type: 'DIP_ADJUSTMENT', ...(from ? { movedAt: inRange(from, to) } : {}), NOT: { totalCost: 0 } },
@@ -269,6 +277,7 @@ export async function loadCostLines(companyWhere, { from = null, to = null, trip
     ...jobs.map((r) => ({ ...line('WORKSHOP_JOB', r, 'WORKSHOP', r.totalCost, r.currency, r.releasedAt || r.createdAt, `Job ${r.jobNumber}${r.description ? ` · ${r.description}` : ''}`), category: workshopKind(r), tripSpecific: !!r.sourceTripId, hasReceipt: true })),
     ...finExpenses.map((r) => ({ ...line('FIN_EXPENSE', r, r.category, r.amount, r.currency, r.expenseDate, r.description), category: r.subcategory || r.category, pending: r.status !== 'APPROVED', status: r.status, hasReceipt: !!r.documentKey })),
     ...bills.map((r) => ({ ...line('SUPPLIER_BILL', r, r.category, r.amount, r.currency, r.billDate, r.supplierName), category: r.category, hasReceipt: true })),
+    ...payrollShares.map((r) => ({ ...line('PAYROLL', r, 'DRIVER', r.amount, r.currency, r.postingDate, `Driver payroll ${r.periodCode} · ${r.days} day${r.days === 1 ? '' : 's'}`), category: 'DRIVER_SALARY', hasReceipt: true })),
     ...depotAdjustments.map((r) => ({ ...line('DEPOT_LOSS', r, 'FUEL', -Number(r.totalCost), r.depot.currency, r.movedAt, `${r.depot.name}: ${Number(r.litres) < 0 ? 'shortage' : 'gain'} ${Math.abs(Number(r.litres))} L at dip`), category: 'DEPOT_LOSS', hasReceipt: true })),
   ];
 

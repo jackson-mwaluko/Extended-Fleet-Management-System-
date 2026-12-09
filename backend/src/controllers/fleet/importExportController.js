@@ -12,7 +12,7 @@ import tripSvc from '../../services/fleet/trip.service.js';
 import { normalizeFleetIdentifier, syncFleetAssetIdentity } from '../../services/fleet/assetIdentity.service.js';
 import { assertCoordinatorCapacity } from '../../services/fleet/capacity.service.js';
 import { resolveOrCreateCoordinatorFromImport } from '../../services/fleet/driverIdentity.service.js';
-import { pushExternalDriverToHr, nextDriverCode } from './registryController.js';
+import { nextDriverCode } from './registryController.js';
 import { resolveCoordinatorById, resolveCoordinatorEmploymentId, resolveCoordinatorFromSheet } from '../../services/fleet/coordinatorImportIdentity.js';
 import { formatPhone } from '../../utils/phone.js';
 import { formatPersonName } from '../../utils/personName.js';
@@ -1636,8 +1636,6 @@ async function runSetsImport(req, res, dryRun, opsMode = false, tcMode = false) 
             } else {
               driver = await prisma.driverProfile.create({ data: { companyId, externalName: driverName || null, externalPhone: driverPhone || null, createdById: req.user.id, updatedById: req.user.id, ...incomingDriver } });
               cacheDriver(driver);
-              // Push to HR enrollment queue (fire-and-forget)
-              pushExternalDriverToHr(driver, companyId, { autoEnroll: true }).catch(() => {});
               results.driversCreated++;
             }
             driverChanged = true;
@@ -2053,8 +2051,6 @@ async function runDriverImport(req, dryRun, onProgress) {
         if (live) { driver = live; wasUnchanged = true; }
         else {
           driver = await prisma.driverProfile.create({ data: { companyId, externalName: r.driverName || null, externalPhone: r.driverPhone || null, createdById: req.user.id, ...driverData, ...(await newDriverExtras()) } });
-          // Push to HR enrollment queue (fire-and-forget)
-          pushExternalDriverToHr(driver, companyId, { autoEnroll: true }).catch(() => {});
         }
       }
       if (wasUpdate) results.updated++; else if (wasUnchanged) results.skipped++; else results.created++;

@@ -4,6 +4,7 @@ import path from 'path';
 import asyncHandler from '../utils/asyncHandler.js';
 import ApiError from '../utils/ApiError.js';
 import { env } from '../config/env.js';
+import { PRIVATE_BUCKETS } from '../services/storage.service.js';
 
 // Memory storage — files are held in RAM then pushed to Supabase (or written to
 // local disk) by the storage service. Keeps a single code path for both backends.
@@ -29,6 +30,8 @@ export const docUpload = multer({
 // and this route is simply never hit.
 export const serveLocalFile = asyncHandler(async (req, res) => {
   const bucket = path.basename(req.params.bucket);
+  // Confidential buckets are only readable through their own authenticated endpoints.
+  if (PRIVATE_BUCKETS.has(bucket)) throw ApiError.notFound('File not found');
   const filename = path.basename(req.params.filename);
   const filePath = path.join(env.uploadDir || 'uploads', bucket, filename);
   if (!fs.existsSync(filePath)) throw ApiError.notFound('File not found');

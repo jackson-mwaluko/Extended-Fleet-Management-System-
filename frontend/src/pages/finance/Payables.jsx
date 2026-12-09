@@ -25,6 +25,8 @@ import PieIcon from '@mui/icons-material/DonutLargeOutlined';
 import SearchIcon from '@mui/icons-material/SearchRounded';
 import CheckIcon from '@mui/icons-material/CheckCircleRounded';
 import MissingIcon from '@mui/icons-material/RadioButtonUncheckedRounded';
+import PayrollIcon from '@mui/icons-material/BadgeOutlined';
+import PayrollPayables from './PayrollPayables.jsx';
 import {
   Bar, BarChart, CartesianGrid, Legend, ResponsiveContainer, Tooltip as ChartTooltip, XAxis, YAxis,
 } from 'recharts';
@@ -111,7 +113,7 @@ export default function Payables() {
   const needle = q.trim().toLowerCase();
   const shown = allBills.filter((b) => inView(b, view) && (!needle || `${b.number} ${b.supplierName} ${b.supplierInvoiceNo || ''}`.toLowerCase().includes(needle)));
   const views = STATUS_VIEWS.map(([k, label, tone]) => [k, label, tone, allBills.filter((b) => inView(b, k)).length]);
-  const TABS = [['bills', `Bills (${allBills.length})`, BillIcon], ['suppliers', `Suppliers (${s?.rows?.length ?? 0})`, SupplierIcon], ['workshop', `Workshop jobs to bill (${jobs.length})`, WorkshopIcon]];
+  const TABS = [['bills', `Bills (${allBills.length})`, BillIcon], ['suppliers', `Suppliers (${s?.rows?.length ?? 0})`, SupplierIcon], ['workshop', `Workshop jobs to bill (${jobs.length})`, WorkshopIcon], ['payroll', 'Payroll', PayrollIcon]];
   const jobsValue = jobs.reduce((m, j) => ({ ...m, [j.currency]: (m[j.currency] || 0) + Number(j.totalCost || 0) }), {});
 
   const billFields = [
@@ -324,6 +326,8 @@ export default function Payables() {
           />
         </Card>
       )}
+
+      {tab === 'payroll' && <PayrollPayables canPay={RECORD.includes(role)} accounts={accounts.data || []} />}
 
       <FormDialog
         open={!!newBill}

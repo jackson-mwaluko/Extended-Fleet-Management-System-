@@ -16,6 +16,7 @@ import {
 import { alpha } from '@mui/material/styles';
 import UpIcon from '@mui/icons-material/ArrowUpwardRounded';
 import DownIcon from '@mui/icons-material/ArrowDownwardRounded';
+import InfoIcon from '@mui/icons-material/InfoOutlined';
 import { HOWO_PICTURE } from '../../components/dashboard/TruckPicture.jsx';
 import { PRESETS, compact, fmt, fmtDate } from './_ui.jsx';
 import { loadFxStatus } from './fxRates.jsx';
@@ -68,7 +69,7 @@ export function PageHeader({ icon: Icon, title, subtitle, actions, banner = fals
  * used, and warns plainly when a currency in use has none — those amounts
  * would otherwise be left out of totals without anyone noticing.
  */
-export function FxNotice() {
+export function FxNotice({ pill = false }) {
   const [s, setS] = useState(null);
   const inRouter = useInRouterContext();
   useEffect(() => { let live = true; loadFxStatus().then((d) => { if (live) setS(d); }); return () => { live = false; }; }, []);
@@ -97,9 +98,18 @@ export function FxNotice() {
       </Box>
     );
   }
+  const text = `Amounts in ${foreign.map((u) => u.currency).join(', ')} are converted to ${s.reportingCurrency} at Finance's rate on each amount's date${rateText ? `. Latest: ${rateText}` : ''}.`;
+  if (pill) {
+    return (
+      <Stack direction="row" spacing={1} alignItems="center" sx={{ display: 'inline-flex', maxWidth: '100%', px: 1.5, py: 0.75, borderRadius: '10px', border: '1px solid', borderColor: (t) => alpha(t.palette.primary.main, 0.16), bgcolor: (t) => alpha(t.palette.background.paper, 0.75), backdropFilter: 'blur(4px)' }}>
+        <InfoIcon sx={{ fontSize: 17, color: 'primary.main' }} />
+        <Typography variant="caption" color="text.secondary" sx={{ lineHeight: 1.4 }}>{text}</Typography>
+      </Stack>
+    );
+  }
   return (
     <Typography variant="caption" color="text.secondary" display="block" sx={{ mb: 1.5 }}>
-      Amounts in {foreign.map((u) => u.currency).join(', ')} are converted to {s.reportingCurrency} at Finance&apos;s rate on each amount&apos;s date{rateText ? `. Latest: ${rateText}` : ''}.
+      {text}
     </Typography>
   );
 }

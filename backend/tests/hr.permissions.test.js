@@ -40,8 +40,15 @@ describe('roleHasPermission', () => {
     expect(roleHasPermission('ICT_ADMIN', 'hr.employee.bank.manage')).toBe(true);
   });
 
-  it('lets technicians run onboarding but not disciplinary', () => {
-    expect(roleHasPermission('ICT_TECHNICIAN', 'hr.onboarding.manage')).toBe(true);
+  it('lets HR managers see the bank accounts they manage (payroll needs them)', () => {
+    expect(roleHasPermission('HR_MANAGER', 'hr.employee.bank.manage')).toBe(true);
+    expect(roleHasPermission('HR_MANAGER', 'hr.employee.bank.view')).toBe(true);
+    expect(roleHasPermission('DEPARTMENT_MANAGER', 'hr.employee.bank.view')).toBe(false);
+  });
+
+  it('keeps onboarding with HR/ICT admins and disciplinary away from technicians', () => {
+    expect(roleHasPermission('ICT_TECHNICIAN', 'hr.onboarding.manage')).toBe(false);
+    expect(roleHasPermission('HR_MANAGER', 'hr.onboarding.manage')).toBe(true);
     expect(roleHasPermission('ICT_TECHNICIAN', 'hr.disciplinary.manage')).toBe(false);
   });
 

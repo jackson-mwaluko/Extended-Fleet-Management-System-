@@ -46,7 +46,7 @@ describe('explicit executive navigation', () => {
     user.fleetPermissions = ['fleet.dashboard.view', 'fleet.fuel.view', 'fleet.finance.view', 'fleet.fine.view'];
     const { result } = renderHook(() => useNavigationExperience());
     const visible = paths(result.current.filteredNav);
-    expect(visible).toEqual(expect.arrayContaining(['/fleet', '/fleet/fuel', '/fleet/finance', '/fleet/fines', '/ict']));
+    expect(visible).toEqual(expect.arrayContaining(['/fleet', '/fuel', '/fleet/finance', '/fleet/fines', '/ict']));
     for (const path of ['/fleet/cargo/allocate', '/fleet/cargo/settings', '/fleet/import', '/users', '/companies', '/inventory', '/sheq/settings']) expect(visible).not.toContain(path);
   });
 
@@ -66,12 +66,12 @@ describe('explicit executive navigation', () => {
     user.permissions = ['workshop.view', 'system.audit.view'];
     user.fleetPermissions = ['fleet.fuel.view'];
     const { result, rerender } = renderHook(() => useNavigationExperience());
-    expect(paths(result.current.filteredNav)).toContain('/fleet/fuel');
+    expect(paths(result.current.filteredNav)).toContain('/fuel');
     expect(paths(result.current.filteredNav)).toContain('/workshop');
     user.fleetPermissions = [];
     user.permissions = [];
     rerender();
-    expect(paths(result.current.filteredNav)).not.toContain('/fleet/fuel');
+    expect(paths(result.current.filteredNav)).not.toContain('/fuel');
     expect(paths(result.current.filteredNav)).not.toContain('/workshop');
   });
 });

@@ -88,6 +88,55 @@ export async function storeFile({ mediaType, buffer, originalName, mimeType }) {
   return { url: `/api/files/${bucket}/${filename}`, key: `${bucket}/${filename}`, storage: 'local' };
 }
 
+// ── Private files ────────────────────────────────────────────────────────────
+// Confidential records (HR contracts, IDs, payslips) never get a public URL.
+// They live in a private bucket and are read back only through an
+// authenticated, permission-checked endpoint (see readPrivateFile).
+export const PRIVATE_BUCKETS = new Set(['hr-document']);
+
+const ensuredBuckets = new Set();
+async function ensurePrivateBucket(client, bucket) {
+  if (ensuredBuckets.has(bucket)) return;
+  const { error } = await client.storage.createBucket(bucket, { public: false });
+  if (error && !/exist/i.test(error.message || '')) throw new Error(`Could not prepare private bucket ${bucket}: ${error.message}`);
+  ensuredBuckets.add(bucket);
+}
+
+/** Store a confidential file. Returns only the key: there is deliberately no URL. */
+export async function storePrivateFile({ bucket = 'hr-document', buffer, originalName, mimeType }) {
+  if (!PRIVATE_BUCKETS.has(bucket)) throw new Error(`${bucket} is not a private bucket`);
+  const filename = safeName(originalName);
+  if (supaEnabled()) {
+    const client = await getClient();
+    await ensurePrivateBucket(client, bucket);
+    const { error } = await client.storage.from(bucket).upload(filename, buffer, {
+      contentType: mimeType || 'application/octet-stream',
+      upsert: false,
+    });
+    if (error) throw new Error(`Supabase upload failed (${bucket}): ${error.message}`);
+    return { key: `${bucket}/${filename}`, storage: 'supabase' };
+  }
+  const dir = path.join(env.uploadDir || 'uploads', bucket);
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, filename), buffer);
+  return { key: `${bucket}/${filename}`, storage: 'local' };
+}
+
+/** Read a confidential file back as a Buffer. Callers must check access first. */
+export async function readPrivateFile(key) {
+  const [bucket, ...rest] = String(key || '').split('/');
+  const objectPath = path.basename(rest.join('/'));
+  if (!PRIVATE_BUCKETS.has(bucket) || !objectPath) return null;
+  if (supaEnabled()) {
+    const client = await getClient();
+    const { data, error } = await client.storage.from(bucket).download(objectPath);
+    if (error || !data) return null;
+    return Buffer.from(await data.arrayBuffer());
+  }
+  const p = path.join(env.uploadDir || 'uploads', bucket, objectPath);
+  return fs.existsSync(p) ? fs.readFileSync(p) : null;
+}
+
 /** Remove a previously stored file by its key ("bucket/filename"). Best-effort. */
 export async function deleteFile(key) {
   if (!key) return;

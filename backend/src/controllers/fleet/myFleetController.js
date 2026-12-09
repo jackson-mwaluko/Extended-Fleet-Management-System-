@@ -25,8 +25,6 @@ import { sendWorkbook } from '../../utils/exporter.js';
 import { getOperationalReadiness, getControlTowerReadiness } from '../../services/connectedOperations.service.js';
 import { cached, invalidate, TTL, DASHBOARD_CACHE } from '../../utils/ttlCache.js';
 import { mapLimit } from '../../utils/concurrency.js';
-import { notifyHrDriverProfileUpdated } from '../../services/hrClient.js';
-import logger from '../../config/logger.js';
 
 const ACTIVE_TRIP_STATUSES = [
   'DRAFT', 'AWAITING_APPROVAL', 'OFFERED_TO_DRIVER', 'ACCEPTED', 'PRE_TRIP_INSPECTION',
@@ -1037,29 +1035,6 @@ function operationalProfileData(body) {
   return data;
 }
 
-/**
- * Fire-and-forget: notify HR that a driver's profile was updated in Fleet.
- * HR uses this to keep its records in sync (licence, passport, phone, etc.).
- */
-async function _notifyHrDriverProfileUpdate(driverProfileId) {
-  const profile = await prisma.driverProfile.findUnique({
-    where: { id: driverProfileId },
-    include: { employee: { include: { user: { select: { firstName: true, lastName: true, email: true, phone: true } } } } },
-  });
-  if (!profile?.hrEmployeeCode) return; // not linked to HR — nothing to notify
-  const user = profile.employee?.user;
-  notifyHrDriverProfileUpdated(profile.hrEmployeeCode, {
-    first_name: user?.firstName,
-    last_name: user?.lastName,
-    email: user?.email,
-    phone: profile.operationalPhone || user?.phone,
-    licence_number: profile.licenceNumber,
-    licence_expiry: profile.licenceExpiry ? profile.licenceExpiry.toISOString().slice(0, 10) : null,
-    passport_number: profile.passportNumber,
-    passport_expiry: profile.passportExpiry ? profile.passportExpiry.toISOString().slice(0, 10) : null,
-  }).catch((err) => logger.warn({ err: err.message }, 'HR driver profile update notify failed'));
-}
-
 export const updateMyDriverProfile = asyncHandler(async (req, res) => {
   const employee = await employeeForUser(req.user.id);
   const driver = employee ? await prisma.driverProfile.findFirst({ where: { employeeId: employee.id, deletedAt: null, isActive: true } }) : null;
@@ -1067,8 +1042,6 @@ export const updateMyDriverProfile = asyncHandler(async (req, res) => {
   const before = { operationalName: driver.operationalName, operationalPhone: driver.operationalPhone, licenceNumber: driver.licenceNumber, passportNumber: driver.passportNumber, profilePhotoUrl: driver.profilePhotoUrl };
   const updated = await prisma.driverProfile.update({ where: { id: driver.id }, data: { ...operationalProfileData(req.body), updatedById: req.user.id } });
   await logActivity({ userId: req.user.id, action: 'UPDATE_DRIVER_OPERATIONAL_PROFILE', entity: 'DriverProfile', entityId: driver.id, metadata: { self: true, before }, ipAddress: req.ip });
-  // Notify HR so their records stay in sync (fire-and-forget)
-  _notifyHrDriverProfileUpdate(driver.id).catch(() => {});
   res.json({ success: true, data: updated });
 });
 
@@ -1088,8 +1061,6 @@ export const updateDriverOperationalProfile = asyncHandler(async (req, res) => {
   }
   const updated = await prisma.driverProfile.update({ where: { id: driver.id }, data: { ...profileFields, updatedById: req.user.id } });
   await logActivity({ userId: req.user.id, action: 'UPDATE_DRIVER_OPERATIONAL_PROFILE', entity: 'DriverProfile', entityId: driver.id, metadata: { before }, ipAddress: req.ip });
-  // Notify HR so their records stay in sync (fire-and-forget)
-  _notifyHrDriverProfileUpdate(driver.id).catch(() => {});
   res.json({ success: true, data: updated });
 });
 

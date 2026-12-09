@@ -212,7 +212,10 @@ export async function applyOperationalEffects(trip, row, userId, db = prisma, { 
     tripData.closedAt = now;
     tripData.closedById = userId;
     await db.tripStatusHistory.create({ data: { tripId: trip.id, fromStatus: trip.status, toStatus: tripData.status, changedById: userId, reason: row.remarks || 'Closed after delivery by driver/TC' } });
-    if (trip.driverId) await db.driverProfile.update({ where: { id: trip.driverId }, data: { opStatus: 'AVAILABLE' } });
+    // Fuel module: check the trip's fuel once it is closed (runs after this request).
+    import('../../services/fuel/loss.service.js').then((m) => m.checkTripFuelLater(trip.id)).catch(() => {});
+    // A driver HR suspended (or Fleet restricted) during the trip stays restricted.
+    if (trip.driverId) await db.driverProfile.updateMany({ where: { id: trip.driverId, opStatus: { in: ['AVAILABLE', 'ASSIGNED', 'ON_TRIP'] } }, data: { opStatus: 'AVAILABLE' } });
     if (trip.trailerId) await db.trailer.update({ where: { id: trip.trailerId }, data: { status: 'AVAILABLE' } });
     if (trip.vehicleId && trip.driverId) {
       await db.postTripInspection.upsert({ where: { tripId: trip.id },

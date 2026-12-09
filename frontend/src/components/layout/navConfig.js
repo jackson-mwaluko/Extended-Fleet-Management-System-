@@ -1,3 +1,5 @@
+import CreditCardIcon from '@mui/icons-material/CreditCardOutlined';
+import WarehouseIcon from '@mui/icons-material/WarehouseOutlined';
 import Inventory2RegisterIcon from '@mui/icons-material/Inventory2Outlined';
 import DashboardIcon from '@mui/icons-material/SpaceDashboardOutlined';
 import ChecklistIcon from '@mui/icons-material/ChecklistRounded';
@@ -35,6 +37,9 @@ import BusinessIcon from '@mui/icons-material/BusinessOutlined';
 import DeleteSweepIcon from '@mui/icons-material/DeleteSweepOutlined';
 import CategoryIcon from '@mui/icons-material/CategoryOutlined';
 import TuneIcon from '@mui/icons-material/TuneOutlined';
+import PriceChangeIcon from '@mui/icons-material/PriceChangeOutlined';
+import RemoveCircleOutlineIcon from '@mui/icons-material/RemoveCircleOutline';
+import AdminPanelSettingsIcon from '@mui/icons-material/AdminPanelSettingsOutlined';
 import PlaylistAddCheckIcon from '@mui/icons-material/PlaylistAddCheckOutlined';
 import HistoryIcon from '@mui/icons-material/HistoryOutlined';
 import StickyNote2Icon from '@mui/icons-material/StickyNote2Outlined';
@@ -88,6 +93,9 @@ const WORKSHOP_VIEW_ROLES = [
 ];
 const FINANCE_VIEW_ROLES = ['SUPER_ADMIN', 'GCFO', 'GCEO', 'GENERAL_MANAGER', 'FINANCE_MANAGER', 'FINANCE_ASSISTANT', 'TREASURY'];
 const FINANCE_COSTING_ROLES = [...FINANCE_VIEW_ROLES, 'OPERATIONS_MANAGER', 'TRANSPORT_MANAGER'];
+// Fuel module access (mirrors useFuelAccess in pages/fuel/_fuelUi.jsx).
+const FUEL_OPS = ['fleet.fuel.view', 'fleet.fuel.allocate', 'fleet.fuel.approve', 'fleet.fuel.issue', 'fleet.fuel.reconcile', 'fleet.fuel.prep', 'fleet.fuel.station.manage', 'fleet.fuel.price.manage', 'fleet.fuel.loss.open', 'fleet.fuel.loss.decide', 'fleet.fuel.loss.approve', 'fleet.fuel.settings'];
+const FUEL_FINANCE_READ = ['fleet.fuel.view', 'fleet.fuel.prep', 'fleet.fuel.reconcile', 'fleet.fuel.station.manage', 'fleet.fuel.loss.decide'];
 export const NAV = [
   { group: 'My Workspace', icon: DashboardIcon, defaultOpen: true, children: [
     { section: 'Daily Work', items: [
@@ -108,6 +116,16 @@ export const NAV = [
     { section: 'Self Service', items: [
       { label: 'My Assets', path: '/assets', icon: DevicesIcon, hideForStaff: true },
       { label: 'My Requests', path: '/requests', icon: InboxIcon, hideForStaff: true },
+      // In-app HR self-service: shown only where the opt-in 'hr' module is on.
+      // Here (not in HR & Payroll) so every role reaches its own leave, and line
+      // managers reach approvals, whatever their sidebar focus.
+      { label: 'My Leave', path: '/leave/my', icon: BeachAccessIcon, hrPerm: 'leave.self.view' },
+      { label: 'Leave Approvals', path: '/leave/approvals', icon: FactCheckIcon, hrAnyPerm: ['leave.team.approve', 'leave.hr.manage'] },
+      { label: 'Team Calendar', path: '/leave/calendar', icon: CalendarMonthIcon, hrPerm: 'leave.team.view' },
+      { label: 'My Attendance', path: '/attendance', icon: HistoryIcon, exact: true, hrPerm: 'attendance.self.view', hideForRoles: ['DRIVER'] },
+      { label: 'My Payslips', path: '/payroll/payslips', icon: ReceiptLongIcon },
+      { label: 'Salary Advances', path: '/advances', icon: AccountBalanceWalletIcon, exact: true, hrPerm: 'advance.self.view' },
+      { label: 'Staff Loans', path: '/loans', icon: PaymentsIcon, exact: true, hrPerm: 'loan.self.apply' },
     ]},
     { section: 'Personal', items: [
       { label: 'Chats', path: '/chat', icon: ChatBubbleIcon },
@@ -260,9 +278,8 @@ export const NAV = [
         { label: 'Truck History', path: '/fleet/truck-history', icon: HistoryIcon, fleetAnyPerm: ['fleet.myfleet.view', 'fleet.report.view'], hideForRoles: ['DRIVER', 'TRANSPORT_COORDINATOR'] },
       ]},
     ]},
-    { section: 'Fuel & Costs', items: [
-      { label: 'Fuel', path: '/fleet/fuel', icon: LocalGasStationIcon, fleetAnyPerm: ['fleet.fuel.view', 'fleet.fuel.request', 'fleet.fuel.allocate', 'fleet.fuel.approve', 'fleet.fuel.issue', 'fleet.fuel.reconcile'], inside: [
-        { label: 'Mileage and Expenses', path: '/fleet/finance', icon: PaidIcon, fleetAnyPerm: ['fleet.finance.view', 'fleet.mileage.request', 'fleet.mileage.review', 'fleet.mileage.approve', 'fleet.expense.submit', 'fleet.expense.review', 'fleet.expense.approve'] },
+    { section: 'Costs & Fines', items: [
+      { label: 'Mileage and Expenses', path: '/fleet/finance', icon: PaidIcon, fleetAnyPerm: ['fleet.finance.view', 'fleet.mileage.request', 'fleet.mileage.review', 'fleet.mileage.approve', 'fleet.expense.submit', 'fleet.expense.review', 'fleet.expense.approve'], inside: [
         { label: 'Fines', path: '/fleet/fines', icon: GavelIcon, fleetAnyPerm: ['fleet.fine.view', 'fleet.fine.manage', 'fleet.fine.create', 'fleet.fine.review', 'fleet.fine.approve'], hideForRoles: ['TRANSPORT_COORDINATOR'] },
       ]},
     ]},
@@ -293,6 +310,37 @@ export const NAV = [
 
 
   // Every Compliance page is listed here in the sidebar (no in-page tabs).
+  // Fuel is its own module: one page with tabs (?tab=), each tab listed here.
+  // Access mirrors pages/fuel/FuelModule.jsx; the page and API still check.
+  { group: 'Fuel', icon: LocalGasStationIcon, defaultOpen: false, children: [
+    { section: 'Overview', items: [
+      { label: 'Fuel Dashboard', path: '/fuel', icon: InsightsIcon, exact: true, queryExact: true, fleetAnyPerm: FUEL_OPS },
+    ]},
+    { section: 'Daily Operations', items: [
+      { label: 'Fuel Prep', path: '/fuel?tab=prep', icon: LocalGasStationIcon, fleetAnyPerm: FUEL_OPS },
+      { label: 'Loaded, No Fuel', path: '/fuel?tab=loaded', icon: ReportProblemIcon, fleetAnyPerm: FUEL_OPS },
+      { label: 'On Route', path: '/fuel?tab=onroute', icon: RouteIcon, fleetAnyPerm: FUEL_OPS },
+      { label: 'Requests & Issues', path: '/fuel?tab=requests', icon: ChecklistIcon, fleetAnyPerm: ['fleet.fuel.view', 'fleet.fuel.request', 'fleet.fuel.allocate', 'fleet.fuel.approve', 'fleet.fuel.issue', 'fleet.fuel.reconcile'] },
+    ]},
+    { section: 'Stations, Prices & Routes', items: [
+      { label: 'Petrol Stations', path: '/fuel?tab=stations', icon: StorefrontIcon, fleetPermOrRole: { perms: FUEL_OPS, roles: FINANCE_COSTING_ROLES } },
+      { label: 'Fuel Prices', path: '/fuel?tab=prices', icon: PriceChangeIcon, fleetPermOrRole: { perms: FUEL_OPS, roles: FINANCE_COSTING_ROLES } },
+      { label: 'Route Fuel Plans', path: '/fuel?tab=routes', icon: RouteIcon, fleetPermOrRole: { perms: [...FUEL_OPS, 'fleet.fuel.route.manage'], roles: FINANCE_COSTING_ROLES } },
+    ]},
+    { section: 'Costs & Payments', items: [
+      { label: 'Fuel Costs', path: '/fuel?tab=costs', icon: PaidIcon, fleetPermOrRole: { perms: FUEL_FINANCE_READ, roles: FINANCE_COSTING_ROLES }, inside: [
+        { label: 'Fuel Cards', path: '/fuel?tab=cards', icon: CreditCardIcon, fleetPermOrRole: { perms: FUEL_FINANCE_READ, roles: FINANCE_COSTING_ROLES } },
+        { label: 'Vouchers', path: '/fuel?tab=vouchers', icon: ConfirmationNumberIcon, fleetPermOrRole: { perms: FUEL_FINANCE_READ, roles: FINANCE_COSTING_ROLES } },
+        { label: 'Statements', path: '/fuel?tab=statements', icon: ReceiptLongIcon, fleetPermOrRole: { perms: FUEL_FINANCE_READ, roles: FINANCE_COSTING_ROLES } },
+        { label: 'Depots', path: '/fuel?tab=depots', icon: WarehouseIcon, fleetPermOrRole: { perms: FUEL_FINANCE_READ, roles: FINANCE_COSTING_ROLES } },
+      ]},
+    ]},
+    { section: 'Efficiency & Loss', items: [
+      { label: 'Fuel Efficiency', path: '/fuel?tab=efficiency', icon: TimelineIcon, fleetPermOrRole: { perms: FUEL_OPS, roles: FINANCE_COSTING_ROLES } },
+      { label: 'Loss & Recovery', path: '/fuel?tab=loss', icon: GavelIcon, fleetAnyPerm: ['fleet.fuel.view', 'fleet.fuel.loss.open', 'fleet.fuel.loss.decide', 'fleet.fuel.loss.approve', 'fleet.fuel.recovery.manage', 'fleet.fuel.loss.explain'] },
+      { label: 'Fuel Settings', path: '/fuel?tab=settings', icon: TuneIcon, fleetAnyPerm: [...FUEL_OPS, 'fleet.fuel.recovery.manage'] },
+    ]},
+  ]},
   { group: 'Compliance', icon: VerifiedUserIcon, defaultOpen: false, children: [
     { section: 'Compliance Command', items: [
       { label: 'Fleet Compliance Dashboard', path: '/compliance', icon: InsightsIcon, fleetPerm: 'fleet.compliance.view', exact: true, moduleDashboard: true, focusedDashboard: true },
@@ -327,7 +375,6 @@ export const NAV = [
       { label: 'Trip Profitability', path: '/finance/trips', icon: RouteIcon, roles: FINANCE_COSTING_ROLES },
       { label: 'Route Profitability', path: '/finance/routes', icon: TimelineIcon, roles: FINANCE_COSTING_ROLES },
       { label: 'Route Costs', path: '/finance/route-costs', icon: RequestQuoteIcon, roles: FINANCE_COSTING_ROLES },
-      { label: 'Fuel', path: '/finance/fuel', icon: LocalGasStationIcon, roles: FINANCE_COSTING_ROLES },
       { label: 'Trip Reconciliation', path: '/finance/reconciliation', icon: RuleIcon, roles: FINANCE_COSTING_ROLES },
     ]},
     { section: 'Money In & Out', items: [
@@ -339,6 +386,40 @@ export const NAV = [
     { section: 'Control', items: [
       { label: 'Finance Settings & Periods', path: '/finance/settings', icon: TuneIcon, roles: FINANCE_VIEW_ROLES },
       { label: 'Accounting Export', path: '/finance/accounting', icon: AccountTreeIcon, roles: FINANCE_VIEW_ROLES },
+    ]},
+  ]},
+
+  // In-app HR & Payroll (docs/hr-module-plan.md). The whole group follows the
+  // opt-in 'hr' module; items follow HR permissions from /auth/me.
+  { group: 'HR & Payroll', icon: DiversityIcon, defaultOpen: false, children: [
+    { section: 'People', items: [
+      { label: 'HR Dashboard', path: '/hr', icon: InsightsIcon, exact: true, hrPerm: 'hr.employee.view' },
+      { label: 'Employees', path: '/hr/employees', icon: PeopleAltIcon, hrPerm: 'hr.employee.view' },
+      { label: 'Onboarding', path: '/hr/onboarding', icon: PersonAddIcon, hrPerm: 'hr.onboarding.manage' },
+      { label: 'Offboarding', path: '/hr/offboarding', icon: PersonRemoveIcon, hrPerm: 'hr.offboarding.manage' },
+      { label: 'Organisation', path: '/hr/organization', icon: ApartmentIcon, hrPerm: 'hr.organization.manage' },
+    ]},
+    { section: 'Leave', items: [
+      { label: 'Leave Reports', path: '/leave/reports', icon: SummarizeIcon, hrPerm: 'leave.report.view' },
+      { label: 'Leave Configuration', path: '/leave/config', icon: EventNoteIcon, hrPerm: 'leave.policy.manage' },
+    ]},
+    { section: 'Attendance', items: [
+      { label: 'Team Attendance', path: '/attendance/team', icon: EventAvailableIcon, hrPerm: 'attendance.team.view' },
+      { label: 'Attendance Dashboard', path: '/attendance/dashboard', icon: InsightsIcon, hrPerm: 'attendance.report.view' },
+      { label: 'Shift Configuration', path: '/attendance/config', icon: TuneIcon, hrPerm: 'attendance.shift.manage' },
+    ]},
+    // Payroll items follow payroll grants (/payroll/permissions/me), not roles.
+    { section: 'Payroll', items: [
+      { label: 'Payroll Dashboard', path: '/payroll', icon: InsightsIcon, exact: true, payrollAnyPerm: ['payroll.run.review', 'payroll.run.create', 'payroll.salary.view', 'payroll.configure'] },
+      { label: 'Payroll Runs', path: '/payroll/runs', icon: PaymentsIcon, payrollAnyPerm: ['payroll.run.review', 'payroll.run.create'] },
+      { label: 'Salary Structures', path: '/payroll/salary', icon: PriceChangeIcon, payrollAnyPerm: ['payroll.salary.view', 'payroll.salary.manage'] },
+      { label: 'Deductions', path: '/payroll/deductions', icon: RemoveCircleOutlineIcon, payrollAnyPerm: ['payroll.salary.view', 'payroll.salary.manage'] },
+      { label: 'Loans & Advances', path: '/payroll/loans', icon: AccountBalanceWalletIcon, payrollAnyPerm: ['payroll.salary.view'] },
+      { label: 'Driver Trip Pay', path: '/payroll/driver-trips', icon: LocalShippingIcon, payrollAnyPerm: ['payroll.driverinput.manage', 'payroll.tripinput.approve'] },
+      { label: 'Statutory & Bank', path: '/payroll/statutory', icon: AccountBalanceIcon, payrollAnyPerm: ['payroll.statutorystatement.generate', 'payroll.bank.view', 'payroll.statutory.configure'] },
+      { label: 'Payroll Reports', path: '/payroll/reports', icon: InsightsIcon, payrollAnyPerm: ['payroll.report.view'] },
+      { label: 'Statutory Settings', path: '/payroll/config', icon: TuneIcon, payrollAnyPerm: ['payroll.configure', 'payroll.statutory.configure'] },
+      { label: 'Payroll Access', path: '/payroll/access', icon: AdminPanelSettingsIcon, roles: ['SUPER_ADMIN', 'ICT_ADMIN'] },
     ]},
   ]},
 

@@ -403,7 +403,7 @@ function QuickLinks({ onNavigate }) {
   const d = useDeck();
   const links = [
     ['Fleet finance', 'Trip billing, earnings and expenses', '/fleet/finance'],
-    ['Fuel', 'Fuel transactions and spend', '/fleet/fuel'],
+    ['Fuel', 'Fuel transactions and spend', '/fuel?tab=costs'],
     ['Fines', 'Company-responsible fines', '/fleet/fines'],
     ['Fleet analytics', 'Utilisation and profitability', '/fleet/analytics'],
   ];

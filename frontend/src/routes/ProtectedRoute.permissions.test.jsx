@@ -20,7 +20,7 @@ describe('direct URLs use navigation permissions', () => {
   });
   it('allows read-only fuel viewing', () => {
     state.user.fleetPermissions = ['fleet.fuel.view'];
-    open('/fleet/fuel');
+    open('/fuel');
     expect(screen.getByText('Protected page')).toBeInTheDocument();
   });
   it('offers a retry when fleet permissions fail to load', () => {

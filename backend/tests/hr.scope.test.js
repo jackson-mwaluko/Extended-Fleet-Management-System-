@@ -2,7 +2,11 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 
 // Mock the Prisma singleton so these stay pure unit tests (no DB, no generated client).
 vi.mock('../src/config/prisma.js', () => ({
-  default: { user: { findUnique: vi.fn() } },
+  default: {
+    user: { findUnique: vi.fn() },
+    // super admins are scoped to active companies (utils/companyScope.js)
+    company: { findMany: vi.fn(async () => [{ id: 'c1' }, { id: 'c2' }]) },
+  },
 }));
 
 import prisma from '../src/config/prisma.js';
@@ -18,9 +22,9 @@ beforeEach(() => {
 });
 
 describe('employeeScopeWhere — multi-tenant isolation', () => {
-  it('super admin sees everything (no company filter)', async () => {
+  it('super admin sees every active company', async () => {
     const where = await employeeScopeWhere(su, null);
-    expect(where).toEqual({});
+    expect(where).toEqual({ companyId: { in: ['c1', 'c2'] } });
   });
 
   it('company admin is limited to their accessible companies and excludes null-company rows', async () => {

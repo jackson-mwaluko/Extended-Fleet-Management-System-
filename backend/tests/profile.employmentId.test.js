@@ -1,5 +1,9 @@
 import { beforeEach, expect, it, vi } from 'vitest';
-vi.mock('../src/config/prisma.js', () => ({ default: { user: { findUnique: vi.fn(), update: vi.fn() } } }));
+vi.mock('../src/config/prisma.js', () => ({ default: {
+  user: { findUnique: vi.fn(), update: vi.fn() },
+  employee: { findFirst: vi.fn(async () => null), updateMany: vi.fn(async () => ({ count: 0 })) },
+  driverProfile: { updateMany: vi.fn(async () => ({ count: 0 })) },
+} }));
 vi.mock('../src/utils/activity.js', () => ({ logActivity: vi.fn() }));
 vi.mock('../src/services/storage.service.js', () => ({ storeFile: vi.fn(), deleteFile: vi.fn(), keyFromUrl: vi.fn() }));
 import prisma from '../src/config/prisma.js';

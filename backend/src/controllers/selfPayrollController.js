@@ -1,100 +1,96 @@
+/*
+ * Driver self-service pay, leave, loans and advances, from the in-app HR
+ * module (it used to call the external Django HR system). The shape of
+ * GET /self/payroll is what the web driver workspace and the mobile
+ * "My Salary & Loans" screen read.
+ */
 import prisma from '../config/prisma.js';
 import asyncHandler from '../utils/asyncHandler.js';
 import ApiError from '../utils/ApiError.js';
-import { getHrPayrollSummary } from '../services/hrClient.js';
+import { renderPayslipPdf } from '../services/payroll/payslipPdf.service.js';
 
-/**
- * Resolve the driver's HR employee code from their DriverProfile.
- * Returns null (not an error) when the driver has no HR link yet.
- */
-async function hrCodeForUser(userId, companyId) {
-  const profile = await prisma.driverProfile.findFirst({
-    where: {
-      employee: { userId, companyId, deletedAt: null, isActive: true },
-    },
-    select: { hrEmployeeCode: true },
-  });
-  return profile?.hrEmployeeCode || null;
+const num = (v) => (v == null ? 0 : Number(v));
+const DEAD_RUN = ['CANCELLED', 'REVERSED'];
+
+/** The signed-in user's employee record in the acting company, or null. */
+export async function selfEmployee(req) {
+  const companyId = req.actingCompanyId || req.user.companyId;
+  if (!companyId) return null;
+  return prisma.employee.findFirst({ where: { userId: req.user.id, companyId, deletedAt: null }, select: { id: true, companyId: true, employeeNo: true, firstName: true, lastName: true, position: { select: { title: true } } } });
 }
 
-/** GET /self/payroll
- *  Returns the HR payroll summary for the signed-in driver.
- *  Falls back gracefully when the driver has no HR link configured. */
+/** Payslips of runs that still stand (a reversed run's payslips are not shown). */
+async function livePayslips(employeeId, take = 12) {
+  const slips = await prisma.payslip.findMany({ where: { employeeId }, orderBy: { generatedAt: 'desc' }, take: take * 2 });
+  if (!slips.length) return [];
+  const runs = await prisma.payrollRun.findMany({ where: { id: { in: [...new Set(slips.map((s) => s.payrollRunId))] } }, select: { id: true, status: true, periodId: true } });
+  const runOf = new Map(runs.map((r) => [r.id, r]));
+  const periods = await prisma.payrollPeriod.findMany({ where: { id: { in: [...new Set(runs.map((r) => r.periodId))] } }, select: { id: true, name: true, periodCode: true, payDate: true } });
+  const periodOf = new Map(periods.map((p) => [p.id, p]));
+  return slips
+    .filter((s) => runOf.get(s.payrollRunId) && !DEAD_RUN.includes(runOf.get(s.payrollRunId).status))
+    .slice(0, take)
+    .map((s) => {
+      const d = s.data || {};
+      const period = periodOf.get(runOf.get(s.payrollRunId).periodId) || { name: d.period, periodCode: d.periodCode, payDate: null };
+      const deductions = (d.deductions || []).reduce((a, x) => a + num(x.amount), 0);
+      return { id: s.id, number: s.number, netPay: num(s.netPay), grossPay: num(d.gross), totalDeductions: Math.round(deductions * 100) / 100, currency: d.currency || 'TZS', period };
+    });
+}
+
+/** GET /self/payroll: salary, payslips, loans, advances and leave for the signed-in employee. */
 export const myPayroll = asyncHandler(async (req, res) => {
-  const companyId = req.actingCompanyId || req.user.companyId;
-  if (!companyId) throw ApiError.notFound('No employee payroll profile is linked to this account.');
-
-  const hrCode = await hrCodeForUser(req.user.id, companyId);
-  if (!hrCode) {
-    // No HR link — return a shell so the frontend shows the "not linked" state
-    return res.json({ success: true, data: null });
-  }
-
-  let summary;
-  try {
-    summary = await getHrPayrollSummary(hrCode);
-  } catch (err) {
-    if (err.status === 404) return res.json({ success: true, data: null });
-    throw ApiError.internal(err.message || 'HR system unavailable');
-  }
-  if (!summary) return res.json({ success: true, data: null });
-
-  // Normalise the HR response to the shape DriverWorkspace.jsx already expects
-  const hr = summary;
+  const emp = await selfEmployee(req);
+  if (!emp) return res.json({ success: true, data: null });
+  const year = new Date().getFullYear();
+  const now = new Date();
+  const [structure, config, payrollHistory, loans, advances, balances, leaveRequests, leaveTypes, loanTypes] = await Promise.all([
+    prisma.employeeSalaryStructure.findFirst({
+      where: { employeeId: emp.id, isActive: true, effectiveFrom: { lte: now }, OR: [{ effectiveTo: null }, { effectiveTo: { gte: now } }] },
+      include: { components: true }, orderBy: { effectiveFrom: 'desc' },
+    }),
+    prisma.payrollConfiguration.findUnique({ where: { companyId: emp.companyId }, select: { baseCurrency: true } }),
+    livePayslips(emp.id),
+    prisma.employeeLoan.findMany({ where: { employeeId: emp.id, status: { notIn: ['CANCELLED', 'REJECTED'] } }, include: { loanType: { select: { name: true } } }, orderBy: { createdAt: 'desc' }, take: 20 }),
+    prisma.salaryAdvanceRequest.findMany({ where: { employeeId: emp.id, status: { notIn: ['CANCELLED'] } }, orderBy: { createdAt: 'desc' }, take: 20 }),
+    prisma.leaveBalance.findMany({ where: { employeeId: emp.id, year }, include: { leaveType: { select: { id: true, name: true } } } }),
+    prisma.leaveRequest.findMany({ where: { employeeId: emp.id }, include: { leaveType: { select: { id: true, name: true } } }, orderBy: { createdAt: 'desc' }, take: 10 }),
+    prisma.leaveType.findMany({ where: { deletedAt: null, isActive: true, OR: [{ companyId: emp.companyId }, { companyId: null }] }, select: { id: true, name: true }, orderBy: { name: 'asc' } }).catch(() => []),
+    prisma.employeeLoanType.findMany({ where: { isActive: true, OR: [{ companyId: emp.companyId }, { companyId: null }] }, select: { id: true, name: true, maxPrincipal: true, maxInstallments: true, requiresGuarantor: true }, orderBy: { name: 'asc' } }).catch(() => []),
+  ]);
+  const currency = config?.baseCurrency || 'TZS';
   res.json({
     success: true,
     data: {
-      employee: hr.employee,
-      salary: hr.salary
-        ? {
-            basicSalary: hr.salary.basic_salary,
-            currency: hr.salary.currency,
-            housingAllowance: hr.salary.housing_allowance,
-            transportAllowance: hr.salary.transport_allowance,
-          }
-        : null,
-      payrollHistory: (hr.payslips || []).map((p) => ({
-        id: p.id,
-        netPay: p.net_pay,
-        grossPay: p.gross_pay,
-        currency: p.currency,
-        period: { name: p.period_label, periodCode: p.period_label, payDate: null },
-      })),
-      loans: (hr.advances || [])
-        .filter((a) => a.category === 'loan')
-        .map((a) => ({
-          id: a.id,
-          reference: a.application_number,
-          outstanding: a.outstanding_balance,
-          status: a.status,
-        })),
-      leaveBalances: (hr.leave_balances || []).map((b) => ({
-        leaveType: { name: b.leave_type_label || b.leave_type },
-        available: b.available ?? b.balance ?? 0,
-      })),
-      leaveTypes: (hr.leave_types || []).map((t) => ({
-        id: t.value,
-        name: t.label,
-      })),
-      leaveRequests: (hr.leave_requests || []).map((r) => ({
-        id: r.id,
-        leaveType: { name: r.leave_type },
-        startDate: r.start_date,
-        endDate: r.end_date,
-        status: r.status,
-      })),
-      advanceRequests: (hr.advances || [])
-        .filter((a) => a.category !== 'loan')
-        .map((a) => ({
-          id: a.id,
-          reference: a.application_number,
-          requestedAmount: a.amount,
-          approvedAmount: a.approved_amount,
-          outstanding: a.outstanding_balance,
-          status: a.status,
-        })),
+      employee: { id: emp.id, employeeNo: emp.employeeNo, firstName: emp.firstName, name: `${emp.firstName} ${emp.lastName}`, jobTitle: emp.position?.title || null },
+      salary: structure ? {
+        basicSalary: num(structure.basicSalary), currency, effectiveFrom: structure.effectiveFrom,
+        components: structure.components.map((c) => ({ name: c.name, type: c.type, calcBasis: c.calcBasis, amount: num(c.amount), percentage: num(c.percentage) })),
+      } : null,
+      payrollHistory,
+      loans: loans.map((l) => ({ id: l.id, reference: l.reference, loanType: l.loanType ? { name: l.loanType.name } : null, principal: num(l.principal), installment: num(l.installment), outstanding: num(l.outstanding), status: l.status })),
+      advanceRequests: advances.map((a) => ({ id: a.id, reference: a.reference, requestedAmount: num(a.requestedAmount), approvedAmount: a.approvedAmount != null ? num(a.approvedAmount) : null, outstanding: num(a.outstanding), status: a.status })),
+      advances: [],
+      leaveBalances: balances.map((b) => ({ leaveType: { id: b.leaveType?.id, name: b.leaveType?.name }, available: num(b.available), takenDays: num(b.takenDays), year: b.year })),
+      leaveTypes,
+      loanTypes: loanTypes.map((t) => ({ id: t.id, name: t.name, maxPrincipal: t.maxPrincipal != null ? num(t.maxPrincipal) : null, maxInstallments: t.maxInstallments, requiresGuarantor: t.requiresGuarantor })),
+      leaveRequests: leaveRequests.map((r) => ({ id: r.id, leaveType: { name: r.leaveType?.name }, startDate: r.startDate, endDate: r.endDate, totalDays: num(r.totalDays), status: r.status })),
     },
   });
+});
+
+/** GET /self/payslips/:id/download: the employee's own payslip PDF. */
+export const downloadMyPayslip = asyncHandler(async (req, res) => {
+  const emp = await selfEmployee(req);
+  const slip = emp ? await prisma.payslip.findFirst({ where: { id: req.params.id, employeeId: emp.id } }) : null;
+  if (!slip) throw ApiError.notFound('Payslip not found');
+  const run = await prisma.payrollRun.findUnique({ where: { id: slip.payrollRunId }, select: { status: true } });
+  if (!run || DEAD_RUN.includes(run.status)) throw ApiError.notFound('Payslip not found');
+  const pdf = await renderPayslipPdf(slip);
+  res.setHeader('Content-Type', 'application/pdf');
+  res.setHeader('Content-Disposition', `attachment; filename="${slip.number}.pdf"`);
+  res.setHeader('Cache-Control', 'no-store');
+  res.send(pdf);
 });
 
 /**
@@ -102,12 +98,9 @@ export const myPayroll = asyncHandler(async (req, res) => {
  * Returns the signed-in driver's full truck assignment timeline.
  */
 export const myTruckHistory = asyncHandler(async (req, res) => {
-  const companyId = req.actingCompanyId || req.user.companyId;
-
-  const profile = await prisma.driverProfile.findFirst({
-    where: { employee: { userId: req.user.id, companyId, deletedAt: null } },
-    select: { id: true },
-  });
+  // DriverProfile has employeeId but no Prisma relation to Employee.
+  const emp = await selfEmployee(req);
+  const profile = emp ? await prisma.driverProfile.findFirst({ where: { employeeId: emp.id, deletedAt: null }, select: { id: true } }) : null;
   if (!profile) return res.json({ success: true, data: [] });
 
   const assignments = await prisma.vehicleDriverAssignment.findMany({

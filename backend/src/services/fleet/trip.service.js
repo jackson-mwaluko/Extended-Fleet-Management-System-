@@ -254,6 +254,7 @@ export async function createTrip(data, actor) {
       await tx.tripFuelPoint.createMany({ data: routeTemplate.refuelPoints.map((p, i) => ({
         companyId: trip.companyId, tripId: trip.id, sequence: i + 1, locationName: p.locationName,
         region: p.region || null, country: p.country || null, stationName: p.stationName || null,
+        stationId: p.stationId || null, routeRefuelPointId: p.id || null,
         expectedLitres: p.expectedLitres ?? null, notes: p.notes || null, createdById: actor.id,
       })) });
     }
@@ -340,10 +341,11 @@ export async function transition(tripId, toStatus, actor, { reason, gpsLat, gpsL
     await tx.tripStatusHistory.create({ data: { tripId, fromStatus: trip.status, toStatus, changedById: actor.id, reason: reason || null, gpsLat: gpsLat ?? null, gpsLng: gpsLng ?? null } });
 
     if (['ACCEPTED', 'PRE_TRIP_INSPECTION', 'READY_FOR_LOADING', 'LOADING', 'LOADED'].includes(toStatus) && t.driverId) {
-      await tx.driverProfile.update({ where: { id: t.driverId }, data: { opStatus: 'ASSIGNED' } }).catch(() => {});
+      // Trip events move only a free driver: an HR/Fleet restriction (suspended, on leave …) stands.
+      await tx.driverProfile.updateMany({ where: { id: t.driverId, opStatus: { in: ['AVAILABLE', 'ASSIGNED', 'ON_TRIP'] } }, data: { opStatus: 'ASSIGNED' } }).catch(() => {});
     }
     if (['DEPARTED', 'IN_TRANSIT', 'DELAYED', 'AT_BORDER', 'ARRIVED', 'OFFLOADING'].includes(toStatus) && t.driverId) {
-      await tx.driverProfile.update({ where: { id: t.driverId }, data: { opStatus: 'ON_TRIP' } }).catch(() => {});
+      await tx.driverProfile.updateMany({ where: { id: t.driverId, opStatus: { in: ['AVAILABLE', 'ASSIGNED', 'ON_TRIP'] } }, data: { opStatus: 'ON_TRIP' } }).catch(() => {});
     }
     if (vehicleStatusByTrip[toStatus] && t.vehicleId) {
       await tx.vehicle.update({ where: { id: t.vehicleId }, data: { status: vehicleStatusByTrip[toStatus] } }).catch(() => {});
@@ -352,7 +354,7 @@ export async function transition(tripId, toStatus, actor, { reason, gpsLat, gpsL
       await tx.trailer.update({ where: { id: t.trailerId }, data: { status: 'IN_USE' } }).catch(() => {});
     }
     if (['COMPLETED', 'CANCELLED'].includes(toStatus)) {
-      if (t.driverId) await tx.driverProfile.update({ where: { id: t.driverId }, data: { opStatus: 'AVAILABLE' } }).catch(() => {});
+      if (t.driverId) await tx.driverProfile.updateMany({ where: { id: t.driverId, opStatus: { in: ['AVAILABLE', 'ASSIGNED', 'ON_TRIP'] } }, data: { opStatus: 'AVAILABLE' } }).catch(() => {});
       if (t.vehicleId) {
         if (toStatus === 'COMPLETED' && t.driverId) {
           await tx.postTripInspection.upsert({
@@ -379,6 +381,8 @@ export async function transition(tripId, toStatus, actor, { reason, gpsLat, gpsL
       await ensureCompliance(tripId).catch(() => {});
     } catch { /* ignore */ }
   }
+  // Fuel module: check the trip's fuel against what it should have used.
+  if (['DELIVERED', 'COMPLETED', 'CLOSED'].includes(toStatus)) import('../fuel/loss.service.js').then((m) => m.checkTripFuelLater(tripId)).catch(() => {});
   return updated;
 }
 
@@ -460,7 +464,7 @@ export async function respondOffer(offerId, accept, actor, { reason, comment } =
     });
     if (moved.count !== 1) throw ApiError.conflict('This trip is no longer offered to the driver — reload and try again');
     await tx.tripStatusHistory.create({ data: { tripId: offer.tripId, fromStatus: 'OFFERED_TO_DRIVER', toStatus, changedById: actor.id, reason: reason || null } });
-    if (accept) await tx.driverProfile.updateMany({ where: { id: offer.driverId }, data: { opStatus: 'ASSIGNED' } });
+    if (accept) await tx.driverProfile.updateMany({ where: { id: offer.driverId, opStatus: { in: ['AVAILABLE', 'ASSIGNED', 'ON_TRIP'] } }, data: { opStatus: 'ASSIGNED' } });
   });
   return { tripId: offer.tripId, status: toStatus };
 }

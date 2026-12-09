@@ -31,9 +31,12 @@ import '../compliance/compliance_home_tab.dart';
 import '../compliance/compliance_registers.dart';
 import '../ops/trips_screens.dart';
 import '../ops/bookings.dart';
+import '../fuel/fuel_boards.dart';
+import '../fuel/fuel_data.dart';
+import '../fuel/fuel_loss.dart';
 
 /// Which experience a signed-in staff member gets.
-enum Persona { compliance, coordinator, opsManager, executive, finance, sheq, booking, roadPatrol, workshop, general }
+enum Persona { compliance, coordinator, opsManager, executive, finance, sheq, booking, fuel, roadPatrol, workshop, general }
 
 Persona personaFor(Session s) {
   switch (s.role) {
@@ -55,6 +58,8 @@ Persona personaFor(Session s) {
   }
   // Booking Officer: a duty bundle on any staff role — bookings are their work.
   if (s.can('fleet.booking.manage') && s.role != 'SUPER_ADMIN') return Persona.booking;
+  // Fuel Manager / Fuel Officer: preparing fuel and following up losses is their work.
+  if (s.fuelDesk && s.moduleOn('fuel')) return Persona.fuel;
   // Compliance Manager, and anyone holding the Compliance Officer bundle.
   if (s.role == 'COMPLIANCE_MANAGER' || s.role == 'COMPLIANCE_OFFICER' || s.can('fleet.compliance.manage')) return Persona.compliance;
   // Road Patrol is a fleet access bundle granted to field officers.
@@ -133,6 +138,13 @@ class RoleHome extends ConsumerWidget {
           issues,
           me,
         ],
+      Persona.fuel => [
+          RoleTab(label: tr('Fuel'), icon: Iconsax.gas_station, builder: (_) => const FuelHomeTab()),
+          RoleTab(label: tr('Prep'), icon: Iconsax.box_tick, builder: (_) => const FuelPrepScreen(asTab: true)),
+          if (session.fuelLoss) RoleTab(label: tr('Loss'), icon: Iconsax.warning_2, builder: (_) => const LossCasesScreen(asTab: true)),
+          issues,
+          me,
+        ],
       Persona.roadPatrol => [
           RoleTab(label: tr('Patrol'), icon: Iconsax.radar_2, builder: (_) => const PatrolHomeTab()),
           RoleTab(label: tr('Trucks'), icon: Iconsax.truck, builder: (_) => const PatrolTrucksTab()),
@@ -172,6 +184,9 @@ class RoleHome extends ConsumerWidget {
         ref.invalidate(workshopQueueProvider);
         ref.invalidate(myIssuesProvider);
         ref.invalidate(bookingsProvider);
+        ref.invalidate(fuelOverviewProvider);
+        ref.invalidate(fuelPrepProvider);
+        ref.invalidate(lossCasesProvider);
       },
     );
   }

@@ -22,6 +22,23 @@ export const financeRoles = (...roles) => (req, _res, next) => {
   return next(ApiError.forbidden('Your role cannot perform this finance action'));
 };
 
+/**
+ * Fuel endpoints shared with the Fuel module: a finance role, or one of the
+ * Fleet fuel permissions (Fuel Manager / Fuel Officer work here too).
+ */
+export const financeOrFuel = (roles, fuelKeys) => async (req, _res, next) => {
+  try {
+    if (!req.user) return next(ApiError.unauthorized());
+    if (roles.flat().includes(req.user.role)) return next();
+    const { hasFleetPermission } = await import('../../utils/fleetAccess.js');
+    for (const key of fuelKeys) {
+      // eslint-disable-next-line no-await-in-loop
+      if (await hasFleetPermission(req.user, key, req.actingCompanyId || null)) return next();
+    }
+    return next(ApiError.forbidden('Your role cannot perform this fuel action'));
+  } catch (e) { return next(e); }
+};
+
 /** Prisma where-fragment for the companies this user may see (no shared rows). */
 export const financeScope = (req) => companyScopeWhere(req.user, 'companyId', req.actingCompanyId, { includeShared: false });
 

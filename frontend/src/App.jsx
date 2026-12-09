@@ -15,6 +15,7 @@ import RouteFallback from './navigation/RouteFallback.jsx';
 import PageLoadError from './navigation/PageLoadError.jsx';
 import { useFleetPermissions } from './utils/fleetPermissions.js';
 import AccessDenied from './navigation/AccessDenied.jsx';
+import { usePayrollPermissions } from './utils/payrollPermissions.js';
 
 // Every page below is fetched on demand instead of bundled into the app's
 // first download. Login is the only screen most visits ever need, so it stays
@@ -102,7 +103,38 @@ const WorkshopDashboard = lazyWithRetry(() => import('./pages/workshop/WorkshopD
 const WorkshopAssets = lazyWithRetry(() => import('./pages/workshop/WorkshopAssets.jsx'));
 const RoadPatrol = lazyWithRetry(() => import('./pages/fleet/RoadPatrol.jsx'));
 const Emergencies = lazyWithRetry(() => import('./pages/fleet/Emergencies.jsx'));
-const Fuel = lazyWithRetry(() => import('./pages/fleet/Fuel.jsx'));
+const FuelModule = lazyWithRetry(() => import('./pages/fuel/FuelModule.jsx'));
+const HrDashboard = lazyWithRetry(() => import('./pages/hr/HrDashboard.jsx'));
+const HrEmployees = lazyWithRetry(() => import('./pages/hr/Employees.jsx'));
+const HrEmployeeDetail = lazyWithRetry(() => import('./pages/hr/EmployeeDetail.jsx'));
+const HrOnboarding = lazyWithRetry(() => import('./pages/hr/Onboarding.jsx'));
+const HrOffboarding = lazyWithRetry(() => import('./pages/hr/Offboarding.jsx'));
+const HrOrganization = lazyWithRetry(() => import('./pages/hr/Organization.jsx'));
+const MyLeave = lazyWithRetry(() => import('./pages/leave/MyLeave.jsx'));
+const LeaveApprovals = lazyWithRetry(() => import('./pages/leave/LeaveApprovals.jsx'));
+const TeamCalendar = lazyWithRetry(() => import('./pages/leave/TeamCalendar.jsx'));
+const LeaveReports = lazyWithRetry(() => import('./pages/leave/LeaveReports.jsx'));
+const LeaveConfig = lazyWithRetry(() => import('./pages/leave/LeaveConfig.jsx'));
+const MyAttendance = lazyWithRetry(() => import('./pages/attendance/MyAttendance.jsx'));
+const TeamAttendance = lazyWithRetry(() => import('./pages/attendance/TeamAttendance.jsx'));
+const AttendanceDashboard = lazyWithRetry(() => import('./pages/attendance/AttendanceDashboard.jsx'));
+const ShiftConfig = lazyWithRetry(() => import('./pages/attendance/ShiftConfig.jsx'));
+const PayrollDashboard = lazyWithRetry(() => import('./pages/payroll/PayrollDashboard.jsx'));
+const PayrollRuns = lazyWithRetry(() => import('./pages/payroll/PayrollRuns.jsx'));
+const PayrollRunDetail = lazyWithRetry(() => import('./pages/payroll/PayrollRunDetail.jsx'));
+const MyPayslips = lazyWithRetry(() => import('./pages/payroll/MyPayslips.jsx'));
+const SalaryStructures = lazyWithRetry(() => import('./pages/payroll/SalaryStructures.jsx'));
+const PayrollDeductions = lazyWithRetry(() => import('./pages/payroll/Deductions.jsx'));
+const LoansAdvances = lazyWithRetry(() => import('./pages/payroll/LoansAdvances.jsx'));
+const DriverTrips = lazyWithRetry(() => import('./pages/payroll/DriverTrips.jsx'));
+const StatutoryBank = lazyWithRetry(() => import('./pages/payroll/StatutoryBank.jsx'));
+const PayrollConfig = lazyWithRetry(() => import('./pages/payroll/PayrollConfig.jsx'));
+const PayrollAccess = lazyWithRetry(() => import('./pages/payroll/PayrollAccess.jsx'));
+const PayrollReports = lazyWithRetry(() => import('./pages/payroll/PayrollReports.jsx'));
+const MyAdvances = lazyWithRetry(() => import('./pages/advance/MyAdvances.jsx'));
+const AdvanceApprovals = lazyWithRetry(() => import('./pages/advance/AdvanceApprovals.jsx'));
+const AdvancePolicy = lazyWithRetry(() => import('./pages/advance/AdvancePolicy.jsx'));
+const MyLoans = lazyWithRetry(() => import('./pages/advance/MyLoans.jsx'));
 const FleetFinance = lazyWithRetry(() => import('./pages/fleet/Finance.jsx'));
 const Fines = lazyWithRetry(() => import('./pages/fleet/Fines.jsx'));
 const Compliance = lazyWithRetry(() => import('./pages/fleet/Compliance.jsx'));
@@ -139,7 +171,6 @@ const FinanceExpenses = lazyWithRetry(() => import('./pages/finance/Expenses.jsx
 const FinanceCash = lazyWithRetry(() => import('./pages/finance/CashBank.jsx'));
 const FinanceSettings = lazyWithRetry(() => import('./pages/finance/FinanceSettings.jsx'));
 const FinanceRoutes = lazyWithRetry(() => import('./pages/finance/RouteProfitability.jsx'));
-const FinanceFuel = lazyWithRetry(() => import('./pages/finance/FuelManagement.jsx'));
 const FinanceReconciliation = lazyWithRetry(() => import('./pages/finance/Reconciliation.jsx'));
 const FinanceRouteCosts = lazyWithRetry(() => import('./pages/finance/RouteCosts.jsx'));
 const FinanceAccounting = lazyWithRetry(() => import('./pages/finance/AccountingExport.jsx'));
@@ -256,6 +287,15 @@ function SuperAdminDashboardOnly({ children }) {
 
 const adminDashboard = (el) => <SuperAdminDashboardOnly>{el}</SuperAdminDashboardOnly>;
 
+// Payroll access is grant-based on the server; the gate only hides pages the
+// user could not use anyway.
+function PayrollPermissionGate({ any = [], children }) {
+  const { perms, loading } = usePayrollPermissions();
+  if (loading) return null;
+  return any.some((p) => perms.includes(p)) ? children : <AccessDenied />;
+}
+const payrollGate = (permissions, el) => <PayrollPermissionGate any={permissions}>{el}</PayrollPermissionGate>;
+
 // Financials is granted through the Role Permission Matrix
 // (`fleet.financials.view`); the API enforces the same permission.
 function FinancialsAccess({ children }) {
@@ -297,7 +337,7 @@ export default function App() {
         <Route path="finance/trips" element={<FinanceAccess roles={FINANCE_COSTING_ROLES}><FinanceTrips /></FinanceAccess>} />
         <Route path="finance/routes" element={<FinanceAccess roles={FINANCE_COSTING_ROLES}><FinanceRoutes /></FinanceAccess>} />
         <Route path="finance/route-costs" element={<FinanceAccess roles={FINANCE_COSTING_ROLES}><FinanceRouteCosts /></FinanceAccess>} />
-        <Route path="finance/fuel" element={<FinanceAccess roles={FINANCE_COSTING_ROLES}><FinanceFuel /></FinanceAccess>} />
+        <Route path="finance/fuel" element={<Navigate to="/fuel?tab=costs" replace />} />
         <Route path="finance/reconciliation" element={<FinanceAccess roles={FINANCE_COSTING_ROLES}><FinanceReconciliation /></FinanceAccess>} />
         <Route path="finance/receivables" element={<FinanceAccess><FinanceReceivables /></FinanceAccess>} />
         <Route path="finance/payables" element={<FinanceAccess><FinancePayables /></FinanceAccess>} />
@@ -437,7 +477,47 @@ export default function App() {
         <Route path="workshop-maintenance" element={<Navigate to="/workshop/maintenance-plans" replace />} />
         <Route path="workshop-analytics" element={<Navigate to="/workshop/analytics" replace />} />
         <Route path="workshop-assets" element={<Navigate to="/workshop/assets" replace />} />
-        <Route path="fleet/fuel" element={<Fuel />} />
+        {/* One Fuel module; the old fleet and finance fuel pages are its tabs. */}
+        <Route path="fuel" element={<FuelModule />} />
+        {/* In-app HR (Phase 1: people and documents). Gated by the opt-in 'hr' module. */}
+        <Route path="hr" element={<HrDashboard />} />
+        <Route path="hr/employees" element={<HrEmployees />} />
+        <Route path="hr/employees/:id" element={<HrEmployeeDetail />} />
+        <Route path="hr/onboarding" element={<HrOnboarding />} />
+        <Route path="hr/offboarding" element={<HrOffboarding />} />
+        <Route path="hr/organization" element={<HrOrganization />} />
+        {/* Leave and attendance (Phase 2). The nav items carry the permission checks. */}
+        <Route path="leave" element={<Navigate to="/leave/my" replace />} />
+        <Route path="leave/my" element={<MyLeave />} />
+        {/* Leave notifications link to these older paths. */}
+        <Route path="leave/my-requests" element={<Navigate to="/leave/my" replace />} />
+        <Route path="leave/my-balances" element={<Navigate to="/leave/my" replace />} />
+        <Route path="leave/approvals" element={<LeaveApprovals />} />
+        <Route path="leave/calendar" element={<TeamCalendar />} />
+        <Route path="leave/reports" element={<LeaveReports />} />
+        <Route path="leave/config" element={<LeaveConfig />} />
+        <Route path="attendance" element={<MyAttendance />} />
+        <Route path="attendance/team" element={<TeamAttendance />} />
+        <Route path="attendance/dashboard" element={<AttendanceDashboard />} />
+        <Route path="attendance/config" element={<ShiftConfig />} />
+        {/* Payroll (Phase 3). Employees always see their own payslips. */}
+        <Route path="payroll/payslips" element={<MyPayslips />} />
+        <Route path="payroll" element={payrollGate(['payroll.run.review', 'payroll.run.create', 'payroll.salary.view', 'payroll.configure'], <PayrollDashboard />)} />
+        <Route path="payroll/runs" element={payrollGate(['payroll.run.review', 'payroll.run.create'], <PayrollRuns />)} />
+        <Route path="payroll/runs/:id" element={payrollGate(['payroll.run.review'], <PayrollRunDetail />)} />
+        <Route path="payroll/salary" element={payrollGate(['payroll.salary.view', 'payroll.salary.manage'], <SalaryStructures />)} />
+        <Route path="payroll/deductions" element={payrollGate(['payroll.salary.view', 'payroll.salary.manage'], <PayrollDeductions />)} />
+        <Route path="payroll/loans" element={payrollGate(['payroll.salary.view'], <LoansAdvances />)} />
+        <Route path="payroll/driver-trips" element={payrollGate(['payroll.driverinput.manage', 'payroll.tripinput.approve'], <DriverTrips />)} />
+        <Route path="payroll/statutory" element={payrollGate(['payroll.statutorystatement.generate', 'payroll.bank.view', 'payroll.statutory.configure'], <StatutoryBank />)} />
+        <Route path="payroll/reports" element={payrollGate(['payroll.report.view'], <PayrollReports />)} />
+        <Route path="payroll/config" element={payrollGate(['payroll.configure', 'payroll.statutory.configure'], <PayrollConfig />)} />
+        <Route path="payroll/access" element={guard('ICT_ADMIN', <PayrollAccess />)} />
+        <Route path="advances" element={<MyAdvances />} />
+        <Route path="advances/approvals" element={<AdvanceApprovals />} />
+        <Route path="advances/policy" element={guard('DEPARTMENT_MANAGER', <AdvancePolicy />)} />
+        <Route path="loans" element={<MyLoans />} />
+        <Route path="fleet/fuel" element={<Navigate to="/fuel?tab=requests" replace />} />
         <Route path="fleet/finance" element={<FleetFinance />} />
         <Route path="fleet/fines" element={<Fines />} />
         <Route path="fleet/closeout" element={<TripCloseout />} />

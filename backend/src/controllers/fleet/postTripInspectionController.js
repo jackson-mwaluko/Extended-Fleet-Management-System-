@@ -197,6 +197,8 @@ export async function recordInspection(inspection, body, req, { onBehalf = false
     metadata: { tripId: trip.id, vehicleId: vehicle.id, overallRating, maintenanceFindings: failures.length, critical, routedToSheq: true, onBehalf, logbookEntries: logbook.entries.length, odometer: logbook.odometer },
     ipAddress: req.ip,
   });
+  // Fuel module: the post-trip fuel reading is the trip's end tank level; recheck the trip.
+  import('../../services/fuel/loss.service.js').then((m) => m.checkTripFuelLater(inspection.tripId)).catch(() => {});
   return { inspectionId: inspection.id, overallRating, maintenanceRequired: failures.length > 0, critical, findings: failures, vehicleStatus: 'INSPECTION_PENDING', awaitingSheqReview: true, logbook: { entries: logbook.entries.length, ...logbook.odometer } };
 }
 

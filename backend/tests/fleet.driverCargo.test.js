@@ -44,12 +44,14 @@ describe('driver loading and offloading records', () => {
     state.trip.offloadedTonnes = 30;
     state.offloading = { id: 'offloading', podKey: 'pod.pdf', offloadedTonnes: 30 };
     db.tripStatusHistory = { create: vi.fn() };
-    db.driverProfile = { update: vi.fn() };
+    db.driverProfile = { update: vi.fn(), updateMany: vi.fn(async () => ({ count: 1 })) };
     const res = { status: vi.fn().mockReturnThis(), json: vi.fn() }, next = vi.fn();
     await createUpdate({ params: { tripId: 't1' }, user: { id: 'u1', role: 'DRIVER' }, body: { status: 'TRIP_COMPLETED', proofOfDeliveryKey: 'pod.pdf' } }, res, next);
     expect(next).not.toHaveBeenCalled();
     expect(state.trip).toMatchObject({ status: 'COMPLETED', closedById: 'u1' });
     expect(db.tripStatusHistory.create).toHaveBeenCalled();
+    // Only a driver still on the trip is freed: an HR suspension made meanwhile stands.
+    expect(db.driverProfile.updateMany).toHaveBeenCalledWith(expect.objectContaining({ where: expect.objectContaining({ opStatus: { in: ['AVAILABLE', 'ASSIGNED', 'ON_TRIP'] } }), data: { opStatus: 'AVAILABLE' } }));
   });
 
   it('blocks closure before delivery and refuses to reopen completed trips', async () => {

@@ -25,11 +25,12 @@ export async function markPayablePaid({ model, record }, actor) {
   if (record.status !== 'APPROVED' && record.approvalStatus !== 'APPROVED' && record.approvalStatus !== 'SENT_TO_TREASURY') {
     throw ApiError.badRequest('Only an approved payable can be marked paid');
   }
+  if (record.payrollExported && model === 'fleetEarning') throw ApiError.conflict('This earning is being paid through payroll');
   const statusField = 'approvalStatus' in record ? 'approvalStatus' : 'status';
   // Conditional update: only a row still awaiting payment moves to PAID, so a
   // second click (or a stale record) cannot pay it twice.
   const result = await prisma[model].updateMany({
-    where: { id: record.id, [statusField]: { in: ['APPROVED', 'SENT_TO_TREASURY'] } },
+    where: { id: record.id, [statusField]: { in: ['APPROVED', 'SENT_TO_TREASURY'] }, ...(model === 'fleetEarning' ? { payrollExported: false } : {}) },
     data: {
       paymentRequestId: null,
       payrollExported: false,

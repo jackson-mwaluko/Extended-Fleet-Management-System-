@@ -1,0 +1,142 @@
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { ThemeProvider } from '@mui/material';
+import { MemoryRouter, Route, Routes } from 'react-router-dom';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { buildTheme } from '../../theme/theme.js';
+import { isModuleEnabled, moduleFlagOn, moduleForPath, pathBlockedByModulePolicy } from '../../utils/moduleAccess.js';
+import { canOpenNavItem } from '../../utils/navAccess.js';
+
+globalThis.ResizeObserver = globalThis.ResizeObserver || class { observe() {} unobserve() {} disconnect() {} };
+
+const state = vi.hoisted(() => ({ user: null, employee: null, docs: [], toast: { success: () => {}, error: () => {}, info: () => {} } }));
+
+const driver = {
+  id: 'e1', employeeNo: 'EMP-0007', firstName: 'Juma', lastName: 'Ali', status: 'ACTIVE', staffType: 'DRIVER',
+  company: { name: 'Six Continental' }, user: null,
+  fleet: {
+    driverProfileId: 'dp1', driverCode: 'DRV-0001', opStatus: 'ASSIGNED', category: 'LONG_HAUL',
+    truck: { id: 'v1', registrationNumber: 'T 123 ABC', status: 'IN_TRANSIT' }, trailer: { id: 't1', registrationNumber: 'T 100 TRL' },
+    coordinator: { id: 'c1', name: 'Neema Joseph' },
+    licence: { number: 'L-77', class: 'E', expiry: '2026-12-20', status: 'EXPIRING' },
+  },
+};
+
+vi.mock('../../api/client.js', () => ({
+  api: {
+    get: vi.fn(async (url) => {
+      if (url === '/hr/employees/e1') return { data: { data: state.employee } };
+      if (url === '/hr/employees/e1/documents') return { data: { data: state.docs } };
+      if (url === '/hr/employees') return { data: { data: [driver], meta: { total: 1 } } };
+      return { data: { data: [] } };
+    }),
+    post: vi.fn(async () => ({ data: { data: { loginIdentifier: 'T123ABC', tempPassword: 'Temp-123' } } })),
+    delete: vi.fn(async () => ({ data: {} })),
+  },
+  getActingCompany: () => null,
+}));
+vi.mock('../../context/AuthContext.jsx', () => ({ useAuth: () => ({ user: state.user }) }));
+// Stable like the real (memoised) toast, so effects that depend on it don't loop.
+vi.mock('../../context/ToastContext.jsx', () => ({ useToast: () => ({ toast: state.toast }) }));
+
+const { default: EmployeeDetail } = await import('./EmployeeDetail.jsx');
+const { default: Employees } = await import('./Employees.jsx');
+const { api } = await import('../../api/client.js');
+
+const HR_MANAGER = { id: 'u1', role: 'HR_MANAGER', hrPermissions: ['hr.employee.view', 'hr.employee.edit', 'hr.employee.create', 'hr.employee.documents.view', 'hr.employee.documents.manage', 'hr.disciplinary.manage'] };
+const DEPT_MANAGER = { id: 'u2', role: 'DEPARTMENT_MANAGER', hrPermissions: ['hr.employee.view', 'hr.employee.documents.view'] };
+
+const show = (path, element) => render(
+  <ThemeProvider theme={buildTheme('light')}>
+    <MemoryRouter initialEntries={[path]}>
+      <Routes><Route path="/hr/employees/:id" element={element} /><Route path="/hr/employees" element={element} /></Routes>
+    </MemoryRouter>
+  </ThemeProvider>,
+);
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  state.user = HR_MANAGER;
+  state.employee = driver;
+  state.docs = [];
+});
+
+describe('HR module switch', () => {
+  it('is opt-in: off until the setting is explicitly true', () => {
+    expect(moduleForPath('/hr/employees/e1')).toBe('hr');
+    expect(moduleFlagOn(undefined, 'hr')).toBe(false);
+    expect(moduleFlagOn({}, 'hr')).toBe(false);
+    expect(moduleFlagOn({ hr: true }, 'hr')).toBe(true);
+    expect(moduleFlagOn({}, 'fleet')).toBe(true); // other modules keep their on-by-default rule
+    expect(isModuleEnabled({}, 'hr')).toBe(false);
+    expect(pathBlockedByModulePolicy({ path: '/hr', user: { role: 'SUPER_ADMIN' }, moduleVisibility: {} })).toBe(true);
+    expect(pathBlockedByModulePolicy({ path: '/hr', user: { role: 'SUPER_ADMIN' }, moduleVisibility: { hr: true } })).toBe(false);
+  });
+
+  it('gates HR nav items by the HR permissions sent with the user', () => {
+    const ctx = (user) => ({ user, can: () => false, canAny: () => false, canFleet: () => false });
+    expect(canOpenNavItem({ hrPerm: 'hr.onboarding.manage' }, ctx(DEPT_MANAGER))).toBe(false);
+    expect(canOpenNavItem({ hrPerm: 'hr.employee.view' }, ctx(DEPT_MANAGER))).toBe(true);
+    expect(canOpenNavItem({ hrAnyPerm: ['hr.organization.manage', 'hr.employee.view'] }, ctx(DEPT_MANAGER))).toBe(true);
+  });
+});
+
+describe('Employee page', () => {
+  it('shows a driver’s truck, trailer, coordinator and licence from Fleet', async () => {
+    show('/hr/employees/e1?tab=fleet', <EmployeeDetail />);
+    expect(await screen.findByText('T 123 ABC (IN TRANSIT)')).toBeInTheDocument();
+    expect(screen.getByText('T 100 TRL')).toBeInTheDocument();
+    expect(screen.getByText('Neema Joseph')).toBeInTheDocument();
+    expect(screen.getByText('Licence expiring')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Open in Fleet' })).toBeInTheDocument();
+  });
+
+  it('addresses tabs by name, so a hidden tab never opens the wrong panel', async () => {
+    state.user = DEPT_MANAGER; // no bank or disciplinary access
+    state.employee = { ...driver, fleet: null };
+    show('/hr/employees/e1?tab=bank', <EmployeeDetail />);
+    expect(await screen.findByRole('tab', { name: 'Overview', selected: true })).toBeInTheDocument();
+    expect(screen.queryByRole('tab', { name: 'Bank' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('tab', { name: 'Fleet' })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('tab', { name: 'Documents' }));
+    await waitFor(() => expect(api.get).toHaveBeenCalledWith('/hr/employees/e1/documents'));
+    expect(screen.queryByRole('button', { name: 'Upload document' })).not.toBeInTheDocument(); // view only
+  });
+
+  it('uploads a document file with its expiry date', async () => {
+    show('/hr/employees/e1?tab=documents', <EmployeeDetail />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Upload document' }));
+    const file = new File(['%PDF'], 'contract-2026.pdf', { type: 'application/pdf' });
+    fireEvent.change(screen.getByLabelText('Document file'), { target: { files: [file] } });
+    fireEvent.change(screen.getByLabelText('Expires'), { target: { value: '2027-01-31' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(api.post).toHaveBeenCalled());
+    const [url, body] = api.post.mock.calls[0];
+    expect(url).toBe('/hr/employees/e1/documents');
+    expect(body.get('file')).toBe(file);
+    expect(body.get('title')).toBe('contract-2026');
+    expect(body.get('expiresAt')).toBe('2027-01-31');
+  });
+
+  it('flags expired documents', async () => {
+    state.docs = [{ id: 'd1', title: 'Work permit', type: 'OTHER', expiresAt: '2020-01-01', hasFile: true, fileUrl: '/hr/employees/e1/documents/d1/file' }];
+    show('/hr/employees/e1?tab=documents', <EmployeeDetail />);
+    expect(await screen.findByText(/^Expired /)).toBeInTheDocument();
+  });
+
+  it('creates a login for an employee without one and shows the temporary password once', async () => {
+    show('/hr/employees/e1', <EmployeeDetail />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Create login' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(api.post).toHaveBeenCalledWith('/hr/employees/e1/provision-user', { role: 'DRIVER', username: undefined }, { _silent: true }));
+    expect(await screen.findByText('Temp-123')).toBeInTheDocument();
+  });
+});
+
+describe('Employee list', () => {
+  it('opens on drivers from ?staffType=DRIVER and shows code, truck and licence', async () => {
+    show('/hr/employees?staffType=DRIVER', <Employees />);
+    await waitFor(() => expect(api.get).toHaveBeenCalledWith('/hr/employees', expect.objectContaining({ params: expect.objectContaining({ staffType: 'DRIVER' }) })));
+    expect(await screen.findByText('DRV-0001 · T 123 ABC')).toBeInTheDocument();
+    expect(screen.getByText('Licence expiring')).toBeInTheDocument();
+  });
+});

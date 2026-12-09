@@ -3,11 +3,13 @@ import logger from '../config/logger.js';
 import {
   runAllChecks, runTonerCheck, runStockCheck, runSubscriptionCheck,
   runMaintenanceCheck, runSlaCheck, runNoteReminders, runWarrantyCheck,
-  runPayrollCutoffReminder, runTreasuryPaymentReminder, runCriticalNotificationEscalation,
+  runPayrollCutoffReminder, runTreasuryPaymentReminder, runCriticalNotificationEscalation, runEmployeeDocumentExpiryReminder,
   runOverstaySweep, runFinePaymentReminder, runStageDelaySweep,
 } from './reminder.service.js';
 import { processExpiredHandovers } from './fleet/handover.service.js';
 import { endExpiredStatusPeriods } from './fleet/driverStatusPeriods.service.js';
+import { syncDriverLeave } from './hr/leaveFleetSync.service.js';
+import { syncAllEmployeeDriverStatuses } from './hr/employeeDriverStatus.service.js';
 import { runOperationalExceptionSweep } from './operationalFlow.service.js';
 import { runSheqRemindersForUser } from '../controllers/sheq/deepOperationsController.js';
 import { runSheqDayBeforeReminders, EVENT_TZ } from './sheq/sheqEventNotice.service.js';
@@ -75,6 +77,21 @@ export function startScheduler() {
     } catch (e) { logger.error({ err: e.message }, 'hourly checks failed'); }
   });
 
+  // Hourly — approved leave → Fleet driver status (start, end, cancel, recall,
+  // and leave deferred until a trip ended). Separate so a failure here never
+  // stops the other hourly checks, and theirs never stops this.
+  cron.schedule('5 * * * *', async () => {
+    try {
+      const r = await syncDriverLeave();
+      if (r.started || r.ended || r.deferred) logger.info(r, 'leave → Fleet driver status sync');
+    } catch (e) { logger.error({ err: e.message }, 'leave → Fleet driver status sync failed'); }
+    // HR suspensions / exits / reinstatements → Fleet driver status (catch-up).
+    try {
+      const r = await syncAllEmployeeDriverStatuses();
+      if (r.restricted || r.reinstated) logger.info(r, 'HR employee status → Fleet driver status sync');
+    } catch (e) { logger.error({ err: e.message }, 'HR employee status → Fleet driver status sync failed'); }
+  });
+
   // Every 15 min — ICT SLA breach detection + operational exception sweep.
   cron.schedule('*/15 * * * *', async () => {
     try { await Promise.all([runSlaCheck(), runCriticalNotificationEscalation(), runOperationalExceptionSweep()]); }
@@ -90,8 +107,8 @@ export function startScheduler() {
   // Daily 08:00 — payroll cutoff reminder to HR + treasury payment reminder + fines.
   cron.schedule('0 8 * * *', async () => {
     try {
-      const [payroll, treasury, fines] = await Promise.all([runPayrollCutoffReminder(), runTreasuryPaymentReminder(), runFinePaymentReminder()]);
-      logger.info({ payroll, treasury, fines }, 'payroll/treasury/fine reminders complete');
+      const [payroll, treasury, fines, employeeDocs] = await Promise.all([runPayrollCutoffReminder(), runTreasuryPaymentReminder(), runFinePaymentReminder(), runEmployeeDocumentExpiryReminder()]);
+      logger.info({ payroll, treasury, fines, employeeDocs }, 'payroll/treasury/fine/HR document reminders complete');
     } catch (e) { logger.error({ err: e.message }, 'payroll/treasury reminders failed'); }
   });
 

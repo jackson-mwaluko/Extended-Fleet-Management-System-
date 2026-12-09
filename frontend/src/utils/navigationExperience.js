@@ -5,6 +5,7 @@ import { useAuth } from '../context/AuthContext.jsx';
 import { usePermissions } from './permissions.js';
 import { useFleetPermissions } from './fleetPermissions.js';
 import { canOpenNavItem } from './navAccess.js';
+import { usePayrollPermissions } from './payrollPermissions.js';
 import { isModuleEnabled, isModuleInRoleFocus, moduleForNavEntry, moduleForPath } from './moduleAccess.js';
 
 export const COMPLEX_NAV_MODULE_THRESHOLD = 3;
@@ -39,6 +40,9 @@ export function useNavigationExperience() {
   const { user, moduleVisibility } = useAuth();
   const { can, canAny } = usePermissions();
   const { can: canFleet, loading: fleetPermLoading } = useFleetPermissions(user);
+  const hrOn = Boolean(user) && isModuleEnabled(moduleVisibility, 'hr');
+  const { perms: payrollGrants, loading: payrollLoading } = usePayrollPermissions({ enabled: hrOn });
+  const payrollPerms = payrollLoading ? null : payrollGrants;
   // Switches like the Compliance review stage: an item tied to one shows only while it is on.
   const features = useFleetFeatures(Boolean(user));
 
@@ -62,7 +66,7 @@ export function useNavigationExperience() {
       && (!it.hideForStaff || !isStaff)
       && (!it.hideForRoles || !it.hideForRoles.includes(user?.role))
       && (!it.feature || features?.[it.feature] !== false)
-      && canOpenNavItem(it, { user, can, canAny, canFleet });
+      && canOpenNavItem(it, { user, can, canAny, canFleet, payrollPerms });
 
     const entryEnabled = (entry) => {
       if (entry.group === 'My Workspace') return true;
@@ -74,8 +78,9 @@ export function useNavigationExperience() {
     };
 
     const filteredNav = NAV.map((entry) => {
-      if (isTransportCoordinator && entry.group && !['My Workspace', 'Workshop and Maintenance', 'Fleet and Transport', 'Settings'].includes(entry.group)) return null;
-      if (user?.role === 'DRIVER' && entry.group === 'Fleet and Transport') return null;
+      if (isTransportCoordinator && entry.group && !['My Workspace', 'Workshop and Maintenance', 'Fleet and Transport', 'Fuel', 'Settings'].includes(entry.group)) return null;
+      // Drivers work from their own workspace (and the mobile app), not the Fleet or Fuel desks.
+      if (user?.role === 'DRIVER' && ['Fleet and Transport', 'Fuel'].includes(entry.group)) return null;
       if (!entryEnabled(entry)) return null;
       if (entry.group) {
         const restrictToCargoDuty = entry.group === 'Fleet and Transport' && hasCargoDuty
@@ -127,7 +132,7 @@ export function useNavigationExperience() {
       isSuperAdmin,
       isStaff,
     };
-  }, [user, moduleVisibility, can, canAny, canFleet, fleetPermLoading, features]);
+  }, [user, moduleVisibility, can, canAny, canFleet, fleetPermLoading, features, payrollPerms]);
 }
 
 export default useNavigationExperience;

@@ -14,6 +14,8 @@ import { importStatement, normReg } from '../../services/finance/fuelStatement.s
 import { issueFuel, receiveFuel, recordDip } from '../../services/finance/fuelDepot.service.js';
 import { computeMissingGps, computeTripGps } from '../../services/finance/gpsDistance.service.js';
 import { POSTING_KEYS, applyGl, buildJournal, loadJournalDocs, unbalanced } from '../../services/finance/journal.service.js';
+import { linkIssue } from '../../services/fuel/issue.service.js';
+import { stationByName } from '../../services/fuel/station.service.js';
 
 const toUpper = (v) => (v == null || v === '' ? null : String(v).trim().toUpperCase());
 const dateOrNull = (v) => { if (!v) return null; const d = new Date(v); if (Number.isNaN(d.getTime())) throw ApiError.badRequest('Invalid date'); return d; };
@@ -172,17 +174,19 @@ export const resolveLine = asyncHandler(async (req, res) => {
     const trip = req.body?.tripId
       ? await prisma.trip.findFirst({ where: { id: req.body.tripId, companyId: line.companyId }, select: { id: true, driverId: true } })
       : await prisma.trip.findFirst({ where: { vehicleId, deletedAt: null, status: { notIn: ['CANCELLED', 'DRAFT'] }, createdAt: { lte: line.txnDate } }, orderBy: { createdAt: 'desc' }, select: { id: true, driverId: true } });
+    const station = await stationByName(line.companyId, line.station);
     const card = line.cardLast4 ? await prisma.fuelCard.findFirst({ where: { companyId: line.companyId, cardLast4: line.cardLast4, provider: { equals: line.statement.provider, mode: 'insensitive' } } }) : null;
     const txn = await prisma.fuelTransaction.create({
       data: {
         companyId: line.companyId, vehicleId, tripId: trip?.id || null, driverId: trip?.driverId || null, litres: Number(line.litres),
-        pricePerLitre: round2(D(line.amount).div(D(line.litres))), totalAmount: Number(line.amount), currency: line.currency, stationName: line.station,
+        pricePerLitre: round2(D(line.amount).div(D(line.litres))), totalAmount: Number(line.amount), currency: line.currency, stationName: line.station, stationId: station?.id || null,
         voucherNumber: line.voucherNumber || line.reference || null, filledAt: line.txnDate, paymentMethod: card ? 'FUEL_CARD' : line.voucherNumber ? 'VOUCHER' : 'ACCOUNT',
         fuelCardId: card?.id || null, fuelCardNumber: line.cardLast4 ? `****${line.cardLast4}` : null, supplierName: line.statement.provider,
         reconciled: true, reconciledAt: new Date(), reconciledById: req.user.id, reconcileNote: `Created from ${line.statement.provider} statement${note ? `: ${note}` : ''}`, createdById: req.user.id,
       },
     });
     txnId = txn.id;
+    await linkIssue(txn);
   } else if (action === 'ACCEPT') {
     if (line.matchStatus !== 'MISMATCH' || !txnId) throw ApiError.badRequest('Only a mismatched line can be accepted');
     if (!note) throw ApiError.badRequest('Explain why the provider’s figure stands');
@@ -249,6 +253,7 @@ export const depotIssue = asyncHandler(async (req, res) => {
   const depot = await loadOwned(req, 'fuelDepot', req.params.id);
   const b = req.body || {};
   const row = await issueFuel({ companyId: depot.companyId, depotId: depot.id, litres: Number(b.litres), vehicleId: b.vehicleId, tripId: b.tripId || null, odometer: b.odometer ? Number(b.odometer) : null, movedAt: dateOrNull(b.movedAt) || new Date(), reference: b.reference, note: b.note, userId: req.user.id });
+  await linkIssue(row.transaction, { prepId: b.prepId || null });
   await audit(req, 'DEPOT_ISSUE', 'FuelDepot', depot.id, { litres: Number(b.litres), vehicleId: b.vehicleId, transactionId: row.transaction.id });
   res.status(201).json({ success: true, data: row });
 });

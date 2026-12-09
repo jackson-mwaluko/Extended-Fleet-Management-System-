@@ -1,13 +1,14 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:iconsax_flutter/iconsax_flutter.dart';
+import 'package:printing/printing.dart';
 
 import '../../core/format.dart';
 import '../../core/i18n.dart';
 import '../../core/json.dart';
 import '../../core/session.dart';
 import '../../widgets/common.dart';
-import '../../widgets/ui.dart';
+import '../fuel/fuel_form.dart';
 
 final myPayrollProvider = FutureProvider.autoDispose<Json>((ref) async {
   final data = await ref.watch(apiProvider).get('/self/payroll');
@@ -63,6 +64,34 @@ class _PayBody extends ConsumerWidget {
     final leaveBalances = data.list('leaveBalances');
     final leaveRequests = data.list('leaveRequests');
     final currency = salary?.str('currency') ?? (history.isNotEmpty ? history.first.str('currency') : null) ?? 'TZS';
+
+    Future<void> openPayslip(Json row) async {
+      try {
+        final bytes = await ref.read(apiProvider).getBytes('/self/payslips/${row.str('id')}/download');
+        await Printing.layoutPdf(name: '${row.str('number') ?? 'payslip'}.pdf', onLayout: (_) async => bytes);
+      } catch (e) {
+        if (context.mounted) showMessage(context, '${tr('Could not open the payslip')}: $e', error: true);
+      }
+    }
+
+    Future<void> request({required bool loan}) async {
+      final done = await openFuelForm(
+        context, ref,
+        title: loan ? 'Apply for a loan' : 'Request a salary advance',
+        intro: tr(loan ? 'HR and Finance approve it. Repayments come off your salary each month.' : 'It is checked against your salary, then sent for approval. It comes off your next salaries.'),
+        fields: [
+          const FuelField('amount', 'Amount', kind: FuelFieldKind.number, required: true, suffix: 'TZS'),
+          FuelField('numberOfInstallments', loan ? 'Number of monthly repayments' : 'Number of months to repay', kind: FuelFieldKind.number, initial: loan ? 6 : 1),
+          const FuelField('reason', 'Reason', kind: FuelFieldKind.multiline, required: true),
+          if (loan) const FuelField('guarantorName', 'Guarantor name'),
+          if (loan) const FuelField('guarantorPhone', 'Guarantor phone'),
+        ],
+        submitLabel: loan ? 'Apply' : 'Send request',
+        successMessage: loan ? 'Loan application sent' : 'Advance request sent',
+        onSubmit: (v) => ref.read(apiProvider).post(loan ? '/self/loans' : '/self/advances', v),
+      );
+      if (done) ref.invalidate(myPayrollProvider);
+    }
 
     return ListView(
       physics: const AlwaysScrollableScrollPhysics(),
@@ -120,37 +149,40 @@ class _PayBody extends ConsumerWidget {
               ? Text(tr('No paid payslips are available yet.'), style: TextStyle(color: Theme.of(context).colorScheme.onSurfaceVariant))
               : Column(children: [
                   for (final row in history)
-                    ListTile(
+                    Material(type: MaterialType.transparency, child: ListTile(
                       contentPadding: EdgeInsets.zero,
+                      onTap: () => openPayslip(row),
                       title: Text(row.obj('period')?.str('name') ?? row.obj('period')?.str('periodCode') ?? row.str('periodId') ?? tr('Payroll period')),
                       subtitle: Text('${tr('Gross')} ${fmtMoney(row.number('grossPay'), row.str('currency'))}  ·  ${tr('Deductions')} ${fmtMoney(row.number('totalDeductions'), row.str('currency'))}'),
                       trailing: Column(mainAxisAlignment: MainAxisAlignment.center, crossAxisAlignment: CrossAxisAlignment.end, children: [
                         Text(fmtMoney(row.number('netPay'), row.str('currency')), style: const TextStyle(fontWeight: FontWeight.w900)),
                         Text(tr('Net pay'), style: Theme.of(context).textTheme.labelSmall),
                       ]),
-                    ),
+                    )),
                 ]),
         ),
         const SizedBox(height: 12),
         SectionCard(
           title: tr('Loans'),
           icon: Iconsax.money_send,
-          child: loans.isEmpty
-              ? Text(tr('No loan records found.'), style: TextStyle(color: Theme.of(context).colorScheme.onSurfaceVariant))
-              : Column(children: [for (final loan in loans) _RecordTile(
+          child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            if (loans.isEmpty) Text(tr('No loan records found.'), style: TextStyle(color: Theme.of(context).colorScheme.onSurfaceVariant)),
+            for (final loan in loans) _RecordTile(
                   title: loan.obj('loanType')?.str('name') ?? loan.str('reference') ?? tr('Employee loan'),
                   status: loan.str('status'),
                   amountLabel: tr('Outstanding'), amount: loan.number('outstanding'),
                   currency: currency, detail: '${tr('Principal')} ${fmtMoney(loan.number('principal'), currency)}  ·  ${tr('Installment')} ${fmtMoney(loan.number('installment'), currency)}',
-                )]),
+                ),
+            const SizedBox(height: 8),
+            OutlinedButton.icon(key: const Key('apply-loan'), icon: const Icon(Iconsax.add), label: Text(tr('Apply for a loan')), onPressed: () => request(loan: true)),
+          ]),
         ),
         const SizedBox(height: 12),
         SectionCard(
           title: tr('Salary advances'),
           icon: Iconsax.money_recive,
-          child: requests.isEmpty && advances.isEmpty
-              ? Text(tr('No salary advance records found.'), style: TextStyle(color: Theme.of(context).colorScheme.onSurfaceVariant))
-              : Column(children: [
+          child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                  if (requests.isEmpty && advances.isEmpty) Text(tr('No salary advance records found.'), style: TextStyle(color: Theme.of(context).colorScheme.onSurfaceVariant)),
                   for (final request in requests) _RecordTile(
                     title: request.str('reference') ?? tr('Advance request'), status: request.str('status'),
                     amountLabel: tr('Requested'), amount: request.number('requestedAmount'), currency: currency,
@@ -161,6 +193,8 @@ class _PayBody extends ConsumerWidget {
                     amountLabel: tr('Amount'), amount: advance.number('amount'), currency: currency,
                     detail: '${tr('Outstanding')} ${fmtMoney(advance.number('outstanding'), currency)}',
                   ),
+                  const SizedBox(height: 8),
+                  OutlinedButton.icon(key: const Key('request-advance'), icon: const Icon(Iconsax.add), label: Text(tr('Request a salary advance')), onPressed: () => request(loan: false)),
                 ]),
         ),
       ],

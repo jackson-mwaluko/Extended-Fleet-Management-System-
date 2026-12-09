@@ -46,6 +46,10 @@ export const fleetApiModule = (req) => {
   if (path === '/permissions' || path.startsWith('/permissions/')) return ['fleet', 'compliance', 'workshop'];
   if (path === '/uploads' || path.startsWith('/uploads/')) return ['fleet', 'compliance', 'workshop'];
   if (path === '/routes' || path.startsWith('/routes/')) return ['fleet', 'compliance'];
+  // The Fuel module has its own switch; the older fuel request/transaction
+  // endpoints serve both Fleet screens and the Fuel module.
+  if (path === '/fuel-module' || path.startsWith('/fuel-module/')) return 'fuel';
+  if (path === '/fuel' || path.startsWith('/fuel/')) return ['fleet', 'fuel'];
   return 'fleet';
 };
 

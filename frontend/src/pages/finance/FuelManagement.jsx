@@ -121,7 +121,12 @@ function TripCalculator({ trips, canManage }) {
   );
 }
 
-export default function FuelManagement() {
+/**
+ * `embedded`: shown inside the Fuel module (/fuel), which has its own header
+ * and its own Cards / Vouchers / Statements / Depots tabs; the override props
+ * carry the module's Fleet fuel permissions.
+ */
+export default function FuelManagement({ embedded = false, canManageOverride = null, canVerifyOverride = null }) {
   const { toast } = useToast();
   const { user } = useAuth();
   const role = user?.role;
@@ -138,7 +143,8 @@ export default function FuelManagement() {
   const lookups = useApiData('/finance/lookups');
   const s = summary.data;
   const c = s?.currency;
-  const canManage = FUEL_MANAGE.includes(role);
+  const canManage = canManageOverride ?? FUEL_MANAGE.includes(role);
+  const canVerify = canVerifyOverride ?? VERIFY.includes(role);
 
   const reconcile = async (ids, note) => {
     try {
@@ -166,11 +172,20 @@ export default function FuelManagement() {
   const methodTotal = methods.reduce((x, m) => x + m.cost, 0);
   const TABS = [
     ['By truck', GasIcon], ['Transactions', ReceiptIcon], ['Trip requirement', CalcIcon], [`Profiles (${profiles.data?.length ?? 0})`, TuneIcon],
-    ['Cards', CardIcon], ['Vouchers', VoucherIcon], ['Statements', StatementIcon], ['Depots', DepotIcon],
+    ...(embedded ? [] : [['Cards', CardIcon], ['Vouchers', VoucherIcon], ['Statements', StatementIcon], ['Depots', DepotIcon]]),
   ];
 
+  // Inside the Fuel module the page frame (Deck) is already there.
+  const Wrap = embedded ? Box : Deck;
+
   return (
-    <Deck label="Fuel">
+    <Wrap label="Fuel">
+      {embedded ? (
+        <Stack direction="row" spacing={1.25} justifyContent="flex-end" sx={{ mb: 2 }}>
+          <Tooltip title="Refresh"><IconButton onClick={() => { summary.refresh(); profiles.refresh(); }} disabled={summary.refreshing} sx={{ ...cardSx, borderRadius: '10px', bgcolor: 'background.paper', width: 40, height: 40 }}><RefreshIcon /></IconButton></Tooltip>
+          <Button variant="contained" startIcon={<DownloadIcon />} onClick={() => downloadExport('fuel', { ...params, ...(vehicleId ? { vehicleId } : {}) }, toast)} sx={{ borderRadius: '10px', textTransform: 'none', fontWeight: 800, height: 40, px: 2, whiteSpace: 'nowrap', boxShadow: 'none' }}>Fuel expense report</Button>
+        </Stack>
+      ) : (
       <PageHeader
         icon={GasIcon}
         title="Fuel"
@@ -182,6 +197,7 @@ export default function FuelManagement() {
           </>
         )}
       />
+      )}
 
       {/* Period, currency, truck */}
       <Stack direction={{ xs: 'column', lg: 'row' }} spacing={1.5} alignItems={{ lg: 'center' }} sx={{ mb: 2.5 }} useFlexGap flexWrap="wrap">
@@ -310,7 +326,7 @@ export default function FuelManagement() {
               <MenuItem value="true">Reconciled</MenuItem>
               <MenuItem value="">All</MenuItem>
             </TextField>
-            {VERIFY.includes(role) && picked.length > 0 && <Button variant="contained" onClick={() => reconcile(picked)} sx={{ borderRadius: '10px', textTransform: 'none', fontWeight: 800, boxShadow: 'none' }}>Reconcile {picked.length}</Button>}
+            {canVerify && picked.length > 0 && <Button variant="contained" onClick={() => reconcile(picked)} sx={{ borderRadius: '10px', textTransform: 'none', fontWeight: 800, boxShadow: 'none' }}>Reconcile {picked.length}</Button>}
           </Stack>
           <Typography variant="caption" color="text.secondary" display="block" sx={{ mb: 1.5 }}>Fuel is recorded by Fleet (fuel requests → issue). Reconcile each transaction against its receipt, voucher or fuel-card statement.</Typography>
           <ModernTable
@@ -318,7 +334,7 @@ export default function FuelManagement() {
             noun="transactions"
             empty="No transactions."
             columns={[
-              ...(VERIFY.includes(role) ? [{ key: 'pick', label: '', render: (r) => (!r.reconciled ? <Checkbox size="small" checked={picked.includes(r.id)} onChange={() => setPicked((x) => (x.includes(r.id) ? x.filter((y) => y !== r.id) : [...x, r.id]))} /> : null) }] : []),
+              ...(canVerify ? [{ key: 'pick', label: '', render: (r) => (!r.reconciled ? <Checkbox size="small" checked={picked.includes(r.id)} onChange={() => setPicked((x) => (x.includes(r.id) ? x.filter((y) => y !== r.id) : [...x, r.id]))} /> : null) }] : []),
               { key: 'filledAt', label: 'Date', render: (r) => fmtDate(r.filledAt) },
               { key: 'vehicle', label: 'Truck', render: (r) => <Typography fontWeight={800} fontSize="inherit">{r.vehicle || '—'}</Typography> },
               { key: 'trip', label: 'Trip' },
@@ -338,7 +354,7 @@ export default function FuelManagement() {
 
       {tab === 4 && <CardsTab vehicles={options.data?.vehicles || []} canManage={canManage} />}
       {tab === 5 && <VouchersTab vehicles={options.data?.vehicles || []} trips={lookups.data?.trips || []} canManage={canManage} />}
-      {tab === 6 && <StatementsTab vehicles={options.data?.vehicles || []} canVerify={VERIFY.includes(role)} />}
+      {tab === 6 && <StatementsTab vehicles={options.data?.vehicles || []} canVerify={canVerify} />}
       {tab === 7 && <DepotsTab vehicles={options.data?.vehicles || []} trips={lookups.data?.trips || []} canManage={canManage} />}
       {tab === 3 && (
         <Card sx={{ ...cardSx, p: { xs: 1.5, sm: 2.25 } }}>
@@ -392,6 +408,6 @@ export default function FuelManagement() {
         onClose={() => setNoteFor(null)}
         onSubmit={(v) => reconcile(noteFor, v.note)}
       />
-    </Deck>
+    </Wrap>
   );
 }
