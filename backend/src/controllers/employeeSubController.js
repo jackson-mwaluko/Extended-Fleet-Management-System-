@@ -175,3 +175,40 @@ export const addDisciplinary = asyncHandler(async (req, res) => {
   await logActivity({ userId: req.user.id, action: 'CREATE', entity: 'EmployeeDisciplinaryRecord', entityId: record.id, metadata: { employeeId: employee.id } });
   res.status(201).json({ success: true, data: record });
 });
+
+// ── Hiring background: education, work experience, certifications ──
+// (hr.employee.view to read; hr.employee.edit to change)
+const BACKGROUND = {
+  qualifications: { model: 'employeeQualification', entity: 'EmployeeQualification', orderBy: [{ endYear: 'desc' }, { createdAt: 'desc' }], dates: [] },
+  experiences: { model: 'employeeExperience', entity: 'EmployeeExperience', orderBy: [{ startDate: 'desc' }, { createdAt: 'desc' }], dates: ['startDate', 'endDate'] },
+  certifications: { model: 'employeeCertification', entity: 'EmployeeCertification', orderBy: [{ issuedAt: 'desc' }, { createdAt: 'desc' }], dates: ['issuedAt', 'expiresAt'] },
+};
+
+function backgroundHandlers(kind) {
+  const cfg = BACKGROUND[kind];
+  return {
+    list: asyncHandler(async (req, res) => {
+      const employee = await loadEmployee(req);
+      res.json({ success: true, data: await prisma[cfg.model].findMany({ where: { employeeId: employee.id }, orderBy: cfg.orderBy }) });
+    }),
+    add: asyncHandler(async (req, res) => {
+      const employee = await loadEmployee(req);
+      const data = Object.fromEntries(Object.entries(req.body).map(([k, v]) => [k, v === '' ? null : v]));
+      for (const f of cfg.dates) data[f] = data[f] ? new Date(data[f]) : null;
+      const row = await prisma[cfg.model].create({ data: { ...data, employeeId: employee.id, createdById: req.user.id, updatedById: req.user.id } });
+      await logActivity({ userId: req.user.id, action: 'CREATE', entity: cfg.entity, entityId: row.id, metadata: { employeeId: employee.id } });
+      res.status(201).json({ success: true, data: row });
+    }),
+    remove: asyncHandler(async (req, res) => {
+      const employee = await loadEmployee(req);
+      const row = await prisma[cfg.model].findUnique({ where: { id: req.params.itemId } });
+      if (!row || row.employeeId !== employee.id) throw ApiError.notFound('Record not found');
+      await prisma[cfg.model].delete({ where: { id: row.id } });
+      await logActivity({ userId: req.user.id, action: 'DELETE', entity: cfg.entity, entityId: row.id, metadata: { employeeId: employee.id } });
+      res.json({ success: true, message: 'Removed' });
+    }),
+  };
+}
+export const qualifications = backgroundHandlers('qualifications');
+export const experiences = backgroundHandlers('experiences');
+export const certifications = backgroundHandlers('certifications');

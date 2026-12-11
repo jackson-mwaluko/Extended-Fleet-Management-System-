@@ -406,7 +406,7 @@ export const NAV = [
     { section: 'Attendance', items: [
       { label: 'Team Attendance', path: '/attendance/team', icon: EventAvailableIcon, hrPerm: 'attendance.team.view' },
       { label: 'Attendance Dashboard', path: '/attendance/dashboard', icon: InsightsIcon, hrPerm: 'attendance.report.view' },
-      { label: 'Shift Configuration', path: '/attendance/config', icon: TuneIcon, hrPerm: 'attendance.shift.manage' },
+      { label: 'Attendance Setup', path: '/attendance/config', icon: TuneIcon, hrPerm: 'attendance.shift.manage' },
     ]},
     // Payroll items follow payroll grants (/payroll/permissions/me), not roles.
     { section: 'Payroll', items: [

@@ -5,6 +5,7 @@ import { logActivity } from '../../utils/activity.js';
 import { notify } from '../../services/notification.service.js';
 import { buildListWorkbook, firstCompanyName, sendWorkbook } from '../../utils/exporter.js';
 import * as svc from '../../services/advance/advance.service.js';
+import * as privacy from '../../services/advance/salaryPrivacy.service.js';
 
 const ok = (res, data, meta) => res.json({ success: true, data, ...(meta ? { meta } : {}) });
 const num = (v) => (v == null ? 0 : Number(v));
@@ -44,13 +45,67 @@ export const policy = {
 export const preview = asyncHandler(async (req, res) => {
   const emp = await selfEmployee(req);
   const result = await svc.previewAdvance(emp.companyId, emp.id, req.body);
-  ok(res, result);
+  ok(res, privacy.maskPreview(result, privacy.isRevealed(req)));
 });
 
 export const myRequests = asyncHandler(async (req, res) => {
   const emp = await selfEmployee(req);
-  ok(res, await prisma.salaryAdvanceRequest.findMany({ where: { employeeId: emp.id }, include: requestInclude, orderBy: { createdAt: 'desc' } }));
+  const rows = await prisma.salaryAdvanceRequest.findMany({ where: { employeeId: emp.id }, include: requestInclude, orderBy: { createdAt: 'desc' } });
+  const revealed = privacy.isRevealed(req);
+  ok(res, rows.map((r) => privacy.maskRequest(r, revealed)));
 });
+
+/* ── Salary privacy: PIN or app password ──────────────── */
+export const privacyStatus = asyncHandler(async (req, res) => {
+  ok(res, { hasPin: await privacy.hasPin(req.user.id), revealed: privacy.isRevealed(req), revealMinutes: privacy.REVEAL_MINUTES });
+});
+
+export const revealSalary = asyncHandler(async (req, res) => {
+  const { pin, password } = req.body || {};
+  const out = await privacy.reveal(req.user.id, { pin, password });
+  await logActivity({ userId: req.user.id, action: 'SALARY_REVEAL', entity: 'User', entityId: req.user.id, metadata: { method: pin ? 'PIN' : 'PASSWORD' } });
+  ok(res, out);
+});
+
+export const setSalaryPin = asyncHandler(async (req, res) => {
+  await privacy.setPin(req.user.id, req.body || {});
+  await logActivity({ userId: req.user.id, action: 'SALARY_PIN_SET', entity: 'User', entityId: req.user.id });
+  ok(res, { hasPin: true });
+});
+
+export const removeSalaryPin = asyncHandler(async (req, res) => {
+  await privacy.removePin(req.user.id, req.body || {});
+  await logActivity({ userId: req.user.id, action: 'SALARY_PIN_REMOVED', entity: 'User', entityId: req.user.id });
+  ok(res, { hasPin: false });
+});
+
+/* ── HR: a percentage of salary per employee ──────────── */
+export const employeeLimits = {
+  list: asyncHandler(async (req, res) => {
+    const map = await privacy.allEmployeeLimits();
+    const ids = Object.keys(map);
+    const company = companyOf(req);
+    const people = ids.length ? await prisma.employee.findMany({
+      where: { id: { in: ids }, deletedAt: null, ...(company ? { companyId: company } : {}) },
+      select: { id: true, employeeNo: true, firstName: true, lastName: true, department: { select: { name: true } } },
+    }) : [];
+    ok(res, people.map((e) => ({ employeeId: e.id, employeeNo: e.employeeNo, name: `${e.firstName || ''} ${e.lastName || ''}`.trim(), department: e.department?.name || null, ...map[e.id] }))
+      .sort((a, b) => a.name.localeCompare(b.name)));
+  }),
+  save: asyncHandler(async (req, res) => {
+    const company = companyOf(req);
+    const emp = await prisma.employee.findFirst({ where: { id: req.params.employeeId, deletedAt: null, ...(company ? { companyId: company } : {}) }, select: { id: true } });
+    if (!emp) throw ApiError.notFound('Employee not found');
+    const limit = await privacy.saveEmployeeLimit(emp.id, { percent: req.body?.percent, note: req.body?.note }, req.user.id);
+    await logActivity({ userId: req.user.id, action: limit ? 'ADVANCE_LIMIT_SET' : 'ADVANCE_LIMIT_REMOVED', entity: 'Employee', entityId: emp.id, metadata: limit ? { percent: limit.percent } : {} });
+    ok(res, limit);
+  }),
+  remove: asyncHandler(async (req, res) => {
+    await privacy.saveEmployeeLimit(req.params.employeeId, { percent: null }, req.user.id);
+    await logActivity({ userId: req.user.id, action: 'ADVANCE_LIMIT_REMOVED', entity: 'Employee', entityId: req.params.employeeId });
+    ok(res, null);
+  }),
+};
 
 export const getRequest = asyncHandler(async (req, res) => {
   const r = await prisma.salaryAdvanceRequest.findUnique({ where: { id: req.params.id }, include: requestInclude });
@@ -72,8 +127,15 @@ export const submitRequest = asyncHandler(async (req, res) => {
   ok(res, r);
 });
 
+// Still waiting on someone: the applicant can withdraw it.
+export const SELF_CANCELLABLE = ['DRAFT', 'SUBMITTED', 'RETURNED', 'PENDING_MANAGER', 'PENDING_HR', 'PENDING_FINANCE', 'PENDING_FINAL_APPROVAL'];
+
 export const cancelRequest = asyncHandler(async (req, res) => {
-  const r = await prisma.salaryAdvanceRequest.update({ where: { id: req.params.id }, data: { status: 'CANCELLED' } });
+  const emp = await selfEmployee(req);
+  const found = await prisma.salaryAdvanceRequest.findUnique({ where: { id: req.params.id }, select: { id: true, employeeId: true, status: true } });
+  if (!found || found.employeeId !== emp.id) throw ApiError.notFound('Request not found');
+  if (!SELF_CANCELLABLE.includes(found.status)) throw ApiError.badRequest('This request can no longer be cancelled.');
+  const r = await prisma.salaryAdvanceRequest.update({ where: { id: found.id }, data: { status: 'CANCELLED' } });
   await logActivity({ userId: req.user.id, action: 'CANCEL', entity: 'SalaryAdvanceRequest', entityId: r.id });
   ok(res, r);
 });

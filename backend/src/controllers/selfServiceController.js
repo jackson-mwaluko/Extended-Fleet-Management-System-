@@ -11,11 +11,11 @@ import { logActivity } from '../utils/activity.js';
 import * as advances from '../services/advance/advance.service.js';
 import * as loans from '../services/advance/loan.service.js';
 import { selfEmployee } from './selfPayrollController.js';
+import { snapTerm } from '../services/advance/terms.js';
 
 export { applyLeave as createLeaveRequest } from './leaveRequestController.js';
 export { downloadMyPayslip } from './selfPayrollController.js';
 
-const instalmentsOf = (v) => Math.max(1, Math.min(60, parseInt(v, 10) || 1));
 
 async function requireEmployee(req) {
   const emp = await selfEmployee(req);
@@ -29,7 +29,9 @@ export const createAdvanceRequest = asyncHandler(async (req, res) => {
   const amount = Number(req.body?.amount);
   const reason = String(req.body?.reason || '').trim();
   if (!(amount > 0) || !reason) throw ApiError.badRequest('amount and reason are required.');
-  const periods = instalmentsOf(req.body.numberOfInstallments);
+  // Next payroll, 3, 6, 9 months … up to the advance policy's longest recovery.
+  const policy = await advances.resolvePolicy(emp.companyId);
+  const periods = snapTerm(req.body.numberOfInstallments, policy?.maxRecoveryPeriods || 6);
   const draft = await advances.createRequest(emp.companyId, emp.id, { amount, reason, recoveryType: periods > 1 ? 'MULTIPLE' : 'ONE_TIME', preferredPeriods: periods }, req.user.id);
   let submitted;
   try {
@@ -50,8 +52,12 @@ export const createLoanRequest = asyncHandler(async (req, res) => {
   const reason = String(req.body?.reason || '').trim();
   if (!(principal > 0) || !reason) throw ApiError.badRequest('amount and reason are required.');
   const guarantorName = String(req.body.guarantorName || '').trim();
+  const loanType = req.body.loanTypeId ? await prisma.employeeLoanType.findUnique({ where: { id: req.body.loanTypeId }, select: { maxInstallments: true, maxPrincipal: true } }) : null;
+  if (loanType?.maxPrincipal != null && principal > Number(loanType.maxPrincipal)) throw ApiError.badRequest(`The most this loan type lends is ${Number(loanType.maxPrincipal).toLocaleString('en-US')}.`);
+  // Next payroll, 3, 6, 9 months, 1–5 years: never past what the loan type allows.
+  const term = snapTerm(req.body.numberOfInstallments, loanType?.maxInstallments);
   const draft = await loans.createLoan(emp.companyId, emp.id, {
-    principal, reason, numberOfInstallments: instalmentsOf(req.body.numberOfInstallments), loanTypeId: req.body.loanTypeId || null,
+    principal, reason, numberOfInstallments: term, loanTypeId: req.body.loanTypeId || null,
     guarantors: guarantorName ? [{ type: 'EXTERNAL', name: guarantorName, phone: String(req.body.guarantorPhone || '').trim() || null }] : [],
   }, req.user.id);
   const submitted = await loans.submitLoan(draft.id);

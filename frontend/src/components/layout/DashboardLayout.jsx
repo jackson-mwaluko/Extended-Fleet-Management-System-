@@ -18,7 +18,7 @@ import MaintenanceBanner from '../system/MaintenanceBanner.jsx';
 export default function DashboardLayout() {
   const theme = useTheme();
   const location = useLocation();
-  const { user, moduleVisibility } = useAuth();
+  const { user, moduleVisibility, modulesReady } = useAuth();
   const { moduleCount } = useNavigationExperience();
   const [mobileOpen, setMobileOpen] = useState(false);
   const [collapsed, setCollapsed] = useState(() => {
@@ -39,7 +39,11 @@ export default function DashboardLayout() {
   const isCollapsed = collapsed;
   const drawerWidth = isCollapsed ? COLLAPSED_WIDTH : DRAWER_WIDTH;
 
-  const hiddenByModuleVisibility = pathBlockedByModulePolicy({ path: location.pathname, user, moduleVisibility });
+  const blockedByModules = pathBlockedByModulePolicy({ path: location.pathname, user, moduleVisibility });
+  // Until the company's module switches arrive, a blocked page waits instead of
+  // showing "switched off" for a moment and then opening.
+  const waitingForModules = blockedByModules && !modulesReady;
+  const hiddenByModuleVisibility = blockedByModules && modulesReady;
 
   // Maintenance: everyone but Super Admin gets the maintenance screen. When it
   // ends, reload so every page refetches the data it was refused meanwhile.
@@ -84,8 +88,10 @@ export default function DashboardLayout() {
         <Toolbar />
         <Box sx={{ p: { xs: 2, md: 3 }, width: '100%', maxWidth: (t) => t.fleetops?.layout?.contentMaxWidth || 1760, mx: 'auto' }}>
           <MaintenanceBanner />
-          {!hiddenByModuleVisibility && <RelatedPages />}
-          {hiddenByModuleVisibility ? (
+          {!blockedByModules && <RelatedPages />}
+          {waitingForModules ? (
+            <RouteFallback />
+          ) : hiddenByModuleVisibility ? (
             <AccessDenied title="This module is switched off for your company." />
           ) : moduleDown ? (
             <ModuleMaintenance entry={moduleDown} />

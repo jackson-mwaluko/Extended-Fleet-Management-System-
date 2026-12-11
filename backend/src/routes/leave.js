@@ -11,6 +11,7 @@ import * as approvals from '../controllers/leaveApprovalController.js';
 import * as balances from '../controllers/leaveBalanceController.js';
 import * as reports from '../controllers/leaveReportController.js';
 import { teamCalendar } from '../controllers/teamCalendarController.js';
+import { docUpload } from '../controllers/filesController.js';
 
 const router = Router();
 router.use(authenticate);
@@ -24,6 +25,9 @@ router.get('/type-icons', requirePermission('leave.self.view'), config.getTypeIc
 router.put('/type-icons', requirePermission('leave.policy.manage'), config.setTypeIcon);
 router.get('/types', requirePermission('leave.self.view'), config.leaveTypes.list);
 router.get('/types/:id', requirePermission('leave.self.view'), config.leaveTypes.get);
+router.put('/types/:id/entitlement', requirePermission('leave.policy.manage'), balances.saveTypeEntitlement);
+router.get('/entitlement-rules', requirePermission('leave.self.view'), balances.entitlementRules);
+router.post('/accruals/run', requirePermission('leave.hr.manage'), balances.runAccrualsNow);
 router.post('/types', requirePermission('leave.policy.manage'), validateZod(LV.createLeaveTypeSchema), config.leaveTypes.create);
 router.patch('/types/:id', requirePermission('leave.policy.manage'), config.leaveTypes.update);
 router.delete('/types/:id', requirePermission('leave.policy.manage'), config.leaveTypes.remove);
@@ -67,6 +71,7 @@ router.get('/calendar', requirePermission('leave.self.view'), teamCalendar);
 
 /* ── Approvals ─────────────────────────────────────── */
 router.get('/approvals', requireAnyPermission('leave.team.approve', 'leave.hr.manage'), approvals.myApprovals);
+router.get('/approvals/history', requireAnyPermission('leave.team.approve', 'leave.hr.manage'), approvals.myDecisions);
 router.post('/approvals/escalate-overdue', requirePermission('leave.hr.manage'), approvals.escalateOverdue);
 
 /* ── Reports (specific routes before generic list) ─── */
@@ -84,6 +89,9 @@ router.get('/reports/carry-forward', requirePermission('leave.report.view'), rep
 
 /* ── Requests (self-service) ───────────────────────── */
 router.post('/requests/complete-due', requirePermission('leave.hr.manage'), approvals.completeDueLeaves);
+router.post('/requests/preview', requirePermission('leave.self.apply'), requests.previewLeave);
+router.post('/attachments', requirePermission('leave.self.apply'), docUpload.single('file'), requests.uploadAttachment);
+router.get('/requests/:id/attachment', requirePermission('leave.self.view'), requests.downloadAttachment);
 router.get('/requests', requirePermission('leave.self.view'), requests.listRequests);
 router.post('/requests', requirePermission('leave.self.apply'), validateZod(LV.applyLeaveSchema), requests.applyLeave);
 router.get('/requests/:id', requirePermission('leave.self.view'), requests.getRequest);

@@ -43,6 +43,8 @@ import { useI18n } from '../../context/I18nContext.jsx';
 import { fleetDriverCode, fleetDriverText } from '../../i18n/fleetDriverCopy.js';
 import DriverDashboardTop from '../../components/fleet/DriverDashboardTop.jsx';
 import { pageSx, PageHero } from './_ui.jsx';
+import { termOptions, fitTerm } from '../../utils/repaymentTerms.js';
+import { todayEat, isPastDay, PAST_LEAVE_MESSAGE } from '../../utils/leaveDates.js';
 
 const n = (value, decimals = 1) => Number(value || 0).toLocaleString(undefined, { maximumFractionDigits: decimals });
 const money = (value, currency = 'TZS') => `${currency} ${Number(value || 0).toLocaleString(undefined, { maximumFractionDigits: 0 })}`;
@@ -196,6 +198,11 @@ export default function DriverWorkspace() {
   const [truckHistory, setTruckHistory] = useState([]);
   const [selfDialog, setSelfDialog] = useState('');
   const [selfForm, setSelfForm] = useState({ leaveTypeId: '', startDate: '', endDate: '', amount: '', numberOfInstallments: 1, loanTypeId: '', guarantorName: '', guarantorPhone: '', reason: '' });
+  // Repayment choices: next payroll, 3/6/9 months, 1–5 years (loan type / advance policy may cap them).
+  const selfLoanType = selfPayroll?.loanTypes?.find((x) => x.id === selfForm.loanTypeId);
+  const selfTerms = selfDialog === 'loan'
+    ? termOptions(selfLoanType?.maxInstallments, selfLoanType?.terms || (selfLoanType ? null : selfPayroll?.loanTerms))
+    : termOptions(6, selfPayroll?.advanceTerms);
   const [selfBusy, setSelfBusy] = useState(false);
   const [myCompliance, setMyCompliance] = useState(null);
 
@@ -238,8 +245,8 @@ export default function DriverWorkspace() {
     const payload = selfDialog === 'leave'
       ? { leaveTypeId: selfForm.leaveTypeId, startDate: selfForm.startDate, endDate: selfForm.endDate, reason: selfForm.reason }
       : selfDialog === 'advance'
-        ? { amount: Number(selfForm.amount), numberOfInstallments: Number(selfForm.numberOfInstallments), reason: selfForm.reason }
-        : { loanTypeId: selfForm.loanTypeId, amount: Number(selfForm.amount), numberOfInstallments: Number(selfForm.numberOfInstallments), guarantorName: selfForm.guarantorName, guarantorPhone: selfForm.guarantorPhone, reason: selfForm.reason };
+        ? { amount: Number(selfForm.amount), numberOfInstallments: fitTerm(selfForm.numberOfInstallments, selfTerms), reason: selfForm.reason }
+        : { loanTypeId: selfForm.loanTypeId, amount: Number(selfForm.amount), numberOfInstallments: fitTerm(selfForm.numberOfInstallments, selfTerms), guarantorName: selfForm.guarantorName, guarantorPhone: selfForm.guarantorPhone, reason: selfForm.reason };
     try {
       await api.post(endpoints[selfDialog], payload, { _silent: true });
       toast.success(L('Request submitted'));
@@ -836,18 +843,21 @@ export default function DriverWorkspace() {
           <TextField select required fullWidth label={L('Leave type')} value={selfForm.leaveTypeId} onChange={(e) => setSelfForm((f) => ({ ...f, leaveTypeId: e.target.value }))}>
             {(selfPayroll?.leaveTypes || []).map((x) => <MenuItem key={x.id} value={x.id}>{x.name}</MenuItem>)}
           </TextField>
-          <TextField type="date" required InputLabelProps={{ shrink: true }} fullWidth label={L('Start date')} value={selfForm.startDate} onChange={(e) => setSelfForm((f) => ({ ...f, startDate: e.target.value }))} />
-          <TextField type="date" required InputLabelProps={{ shrink: true }} fullWidth label={L('End date')} value={selfForm.endDate} onChange={(e) => setSelfForm((f) => ({ ...f, endDate: e.target.value }))} />
+          <TextField type="date" required InputLabelProps={{ shrink: true }} inputProps={{ min: todayEat() }} error={isPastDay(selfForm.startDate)} helperText={isPastDay(selfForm.startDate) ? L(PAST_LEAVE_MESSAGE) : undefined} fullWidth label={L('Start date')} value={selfForm.startDate} onChange={(e) => setSelfForm((f) => ({ ...f, startDate: e.target.value }))} />
+          <TextField type="date" required InputLabelProps={{ shrink: true }} inputProps={{ min: selfForm.startDate && !isPastDay(selfForm.startDate) ? selfForm.startDate : todayEat() }} fullWidth label={L('End date')} value={selfForm.endDate} onChange={(e) => setSelfForm((f) => ({ ...f, endDate: e.target.value }))} />
         </> : <>
           {selfDialog === 'loan' && <TextField select required fullWidth label={L('Loan type')} value={selfForm.loanTypeId} onChange={(e) => setSelfForm((f) => ({ ...f, loanTypeId: e.target.value }))}>{(selfPayroll?.loanTypes || []).map((x) => <MenuItem key={x.id} value={x.id}>{x.name}{x.requiresGuarantor ? ` · ${L('Guarantor required')}` : ''}</MenuItem>)}</TextField>}
           <TextField required type="number" inputProps={{ min: 1 }} fullWidth label={L('Amount')} value={selfForm.amount} onChange={(e) => setSelfForm((f) => ({ ...f, amount: e.target.value }))} />
-          <TextField select fullWidth label={L('Recovery periods')} value={selfForm.numberOfInstallments} onChange={(e) => setSelfForm((f) => ({ ...f, numberOfInstallments: e.target.value }))}>{Array.from({ length: selfDialog === 'loan' ? Math.min(Number(selfPayroll?.loanTypes?.find((x) => x.id === selfForm.loanTypeId)?.maxInstallments || 24), 48) : 24 }, (_, i) => i + 1).map((x) => <MenuItem key={x} value={x}>{x}</MenuItem>)}</TextField>
+          <TextField select fullWidth label={L('Repay over')} value={fitTerm(selfForm.numberOfInstallments, selfTerms)} onChange={(e) => setSelfForm((f) => ({ ...f, numberOfInstallments: Number(e.target.value) }))}
+            helperText={Number(selfForm.amount) > 0 ? `${L('About per payroll')}: ${money(Number(selfForm.amount) / fitTerm(selfForm.numberOfInstallments, selfTerms))} · ${L('Each instalment is cut from your payroll.')}` : L('Each instalment is cut from your payroll.')}>
+            {selfTerms.map((t) => <MenuItem key={t.months} value={t.months}>{L(t.label)}</MenuItem>)}
+          </TextField>
           {selfDialog === 'loan' && selfPayroll?.loanTypes?.find((x) => x.id === selfForm.loanTypeId)?.requiresGuarantor && <><TextField required fullWidth label={L('Guarantor name')} value={selfForm.guarantorName} onChange={(e) => setSelfForm((f) => ({ ...f, guarantorName: e.target.value }))} /><TextField required fullWidth label={L('Guarantor phone')} value={selfForm.guarantorPhone} onChange={(e) => setSelfForm((f) => ({ ...f, guarantorPhone: e.target.value }))} /></>}
         </>}
         <TextField required multiline minRows={3} fullWidth label={L('Reason')} value={selfForm.reason} onChange={(e) => setSelfForm((f) => ({ ...f, reason: e.target.value }))} />
         {selfDialog === 'leave' && selfPayroll?.leaveRequests?.length > 0 && <Alert severity="info" sx={{ borderRadius: 3 }}>{L('Recent request')}: {selfPayroll.leaveRequests[0].status}</Alert>}
       </Stack></DialogContent>
-      <DialogActions sx={{ px: 3, py: 2 }}><Button onClick={() => setSelfDialog('')} disabled={selfBusy} sx={btnSx}>{L('Cancel')}</Button><Button variant="contained" disableElevation disabled={selfBusy || !selfForm.reason.trim() || (selfDialog === 'leave' && (!selfForm.leaveTypeId || !selfForm.startDate || !selfForm.endDate)) || (selfDialog !== 'leave' && (!selfForm.amount || (selfDialog === 'loan' && !selfForm.loanTypeId)))} onClick={submitSelfRequest} sx={btnSx}>{selfBusy ? L('Sending…') : L('Submit request')}</Button></DialogActions>
+      <DialogActions sx={{ px: 3, py: 2 }}><Button onClick={() => setSelfDialog('')} disabled={selfBusy} sx={btnSx}>{L('Cancel')}</Button><Button variant="contained" disableElevation disabled={selfBusy || !selfForm.reason.trim() || (selfDialog === 'leave' && (!selfForm.leaveTypeId || !selfForm.startDate || !selfForm.endDate || isPastDay(selfForm.startDate))) || (selfDialog !== 'leave' && (!selfForm.amount || (selfDialog === 'loan' && !selfForm.loanTypeId)))} onClick={submitSelfRequest} sx={btnSx}>{selfBusy ? L('Sending…') : L('Submit request')}</Button></DialogActions>
     </Dialog>
 
     {/* Profile dialog */}

@@ -121,6 +121,7 @@ export const applyLeaveSchema = {
     supportingDocName: optStr(200),
     supportingDocUrl: optStr(1000),
     supportingDocKey: optStr(400),
+    supportingDocToken: optStr(128), // returned by POST /leave/attachments with the key
     submit: z.boolean().optional(), // true → submit immediately; false → save as draft
   }),
 };

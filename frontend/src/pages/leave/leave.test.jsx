@@ -19,6 +19,10 @@ vi.mock('../../api/client.js', () => ({
     get: vi.fn(async (url) => {
       if (url === '/leave/balances/me') return { data: { data: [{ id: 'b1', available: '14.5', takenDays: '4', approvedDays: '2', leaveType: { name: 'Annual' } }] } };
       if (url === '/leave/approvals') return { data: { data: [pending] } };
+      if (url === '/leave/approvals/history') return { data: { data: [
+        { ...pending, id: 'r1', number: 'LV-0001', employee: { firstName: 'Juma', lastName: 'Ali' }, myDecision: { status: 'APPROVED', decidedAt: '2026-12-02', comment: 'Enjoy' } },
+        { ...pending, id: 'r2', number: 'LV-0002', employee: { firstName: 'Neema', lastName: 'Joseph' }, myDecision: { status: 'REJECTED', decidedAt: '2026-12-03', comment: 'Busy week' } },
+      ] } };
       return { data: { data: [] } };
     }),
     post: vi.fn(async () => ({ data: { data: {} } })),
@@ -48,6 +52,26 @@ describe('leave pages', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Approve' }));
     fireEvent.click(screen.getByRole('button', { name: 'Confirm' }));
     await waitFor(() => expect(api.post).toHaveBeenCalledWith('/leave/requests/r9/approve', expect.anything(), expect.anything()));
+  });
+});
+
+describe('leave approvals page', () => {
+  it('shimmers while loading, then counts pending, approved and rejected', async () => {
+    show(<LeaveApprovals />);
+    expect(screen.getByLabelText('Loading requests')).toBeInTheDocument();
+    expect(await screen.findByRole('tab', { name: 'Pending (1)' })).toBeInTheDocument();
+    expect(await screen.findByRole('tab', { name: 'Approved (1)' })).toBeInTheDocument();
+    expect(screen.getByRole('tab', { name: 'Rejected (1)' })).toBeInTheDocument();
+    expect(api.get).toHaveBeenCalledWith('/leave/approvals/history', { params: expect.objectContaining({ from: expect.any(String), to: expect.any(String) }) });
+  });
+
+  it('shows what I decided on the Approved and Rejected tabs', async () => {
+    show(<LeaveApprovals />);
+    fireEvent.click(await screen.findByRole('tab', { name: 'Approved (1)' }));
+    expect(await screen.findByText('Juma Ali')).toBeInTheDocument();
+    expect(screen.getByText('Your note: Enjoy')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('tab', { name: 'Rejected (1)' }));
+    expect(await screen.findByText('Neema Joseph')).toBeInTheDocument();
   });
 });
 

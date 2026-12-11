@@ -16,6 +16,7 @@ import { provisionEmployeeUser } from '../services/hr/userProvisioning.service.j
 import { parseSheetRows, buildTemplateWorkbook } from '../services/hr/bulkImport.service.js';
 import { ensureDriverProfile } from '../services/fleet/driverIdentity.service.js';
 import { fleetSummaries, fleetSummary } from '../services/hr/employeeFleet.service.js';
+import { storeFile, deleteFile, keyFromUrl } from '../services/storage.service.js';
 
 const DATE_FIELDS = [
   'dateOfBirth', 'employmentStartDate', 'contractStartDate', 'contractEndDate',
@@ -38,7 +39,7 @@ const detailInclude = {
   employmentType: { select: { id: true, name: true } },
   workLocation: { select: { id: true, name: true } },
   manager: { select: { id: true, firstName: true, lastName: true, employeeNo: true } },
-  user: { select: { id: true, email: true, username: true, role: true, mustChangePassword: true, isActive: true } },
+  user: { select: { id: true, email: true, username: true, role: true, mustChangePassword: true, isActive: true, avatarUrl: true } },
   emergencyContacts: true,
   addresses: true,
   personalInformation: true,
@@ -49,6 +50,21 @@ const toData = (body) => {
   for (const f of DATE_FIELDS) if (data[f]) data[f] = new Date(data[f]);
   return data;
 };
+
+const dateOrNull = (v) => (v ? new Date(v) : null);
+const blankToNull = (o) => Object.fromEntries(Object.entries(o).map(([k, v]) => [k, v === '' ? null : v]));
+
+/** Education, work experience and certifications sent with a new hire → nested creates. */
+export function hiringBackground(body, userId) {
+  const q = (body.qualifications || []).map((x) => blankToNull({ ...x, createdById: userId, updatedById: userId }));
+  const e = (body.experiences || []).map((x) => blankToNull({ ...x, startDate: dateOrNull(x.startDate), endDate: dateOrNull(x.endDate), createdById: userId, updatedById: userId }));
+  const c = (body.certifications || []).map((x) => blankToNull({ ...x, issuedAt: dateOrNull(x.issuedAt), expiresAt: dateOrNull(x.expiresAt), createdById: userId, updatedById: userId }));
+  return {
+    ...(q.length ? { qualifications: { create: q } } : {}),
+    ...(e.length ? { experiences: { create: e } } : {}),
+    ...(c.length ? { certifications: { create: c } } : {}),
+  };
+}
 
 // Hide statutory IDs from viewers who aren't HR staff and aren't the employee themselves.
 const redactEmployee = (emp, user) => {
@@ -64,7 +80,7 @@ const redactEmployee = (emp, user) => {
 
 // GET /api/hr/employees
 export const listEmployees = asyncHandler(async (req, res) => {
-  const { search, status, departmentId, branchId, staffType, page = 1, limit = 25 } = req.query;
+  const { search, status, departmentId, branchId, staffType, hiredFrom, hiredTo, page = 1, limit = 25 } = req.query;
   const scope = await employeeScopeWhere(req.user, req.actingCompanyId);
 
   const filters = {
@@ -72,12 +88,14 @@ export const listEmployees = asyncHandler(async (req, res) => {
     ...(departmentId && { departmentId }),
     ...(branchId && { branchId }),
     ...(staffType && { staffType }),
+    // Hire date window (YYYY-MM-DD, inclusive).
+    ...((hiredFrom || hiredTo) && { employmentStartDate: { ...(hiredFrom && { gte: new Date(hiredFrom) }), ...(hiredTo && { lte: new Date(`${String(hiredTo).slice(0, 10)}T23:59:59.999Z`) }) } }),
     deletedAt: null,
   };
   const and = [scope, filters];
   if (search) {
     and.push({
-      OR: ['firstName', 'lastName', 'middleName', 'preferredName', 'employeeNo', 'companyEmail', 'personalEmail']
+      OR: ['firstName', 'lastName', 'middleName', 'preferredName', 'employeeNo', 'companyEmail', 'personalEmail', 'personalPhone']
         .map((f) => ({ [f]: { contains: search, mode: 'insensitive' } })),
     });
   }
@@ -92,6 +110,62 @@ export const listEmployees = asyncHandler(async (req, res) => {
   const fleet = await fleetSummaries(items.map((e) => e.id));
   const data = items.map((e) => ({ ...redactEmployee(e, req.user), fleet: fleet.get(e.id) || null }));
   res.json({ success: true, data, meta: { total, page: Number(page), limit: Number(limit) } });
+});
+
+const EXITED = ['RESIGNED', 'TERMINATED', 'RETIRED', 'DECEASED'];
+
+/**
+ * GET /api/hr/employees/stats — the directory's summary cards.
+ * total = every record in scope; active = ACTIVE + PROBATION; inactive =
+ * suspended or left; change = this month's headcount against the 1st.
+ */
+export const employeeStats = asyncHandler(async (req, res) => {
+  const scope = await employeeScopeWhere(req.user, req.actingCompanyId);
+  const where = { AND: [scope, { deletedAt: null }] };
+  const now = new Date();
+  const monthStart = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1));
+  const [byStatus, byType, joined, atMonthStart] = await Promise.all([
+    prisma.employee.groupBy({ by: ['status'], where, _count: { _all: true } }),
+    prisma.employee.groupBy({ by: ['staffType'], where: { AND: [...where.AND, { status: { notIn: EXITED } }] }, _count: { _all: true } }),
+    prisma.employee.count({ where: { AND: [...where.AND, { createdAt: { gte: monthStart } }] } }),
+    prisma.employee.count({ where: { AND: [...where.AND, { createdAt: { lt: monthStart } }, { OR: [{ status: { notIn: EXITED } }, { terminationDate: { gte: monthStart } }] }] } }),
+  ]);
+  const count = Object.fromEntries(byStatus.map((r) => [r.status, r._count._all]));
+  const n = (...keys) => keys.reduce((a, k) => a + (count[k] || 0), 0);
+  const total = byStatus.reduce((a, r) => a + r._count._all, 0);
+  const current = total - n(...EXITED);
+  const types = Object.fromEntries(byType.map((r) => [r.staffType, r._count._all]));
+  res.json({
+    success: true,
+    data: {
+      total,
+      current,
+      active: n('ACTIVE', 'PROBATION'),
+      onLeave: n('ON_LEAVE'),
+      inactive: n('SUSPENDED', ...EXITED),
+      onboarding: n('DRAFT', 'ONBOARDING'),
+      drivers: types.DRIVER || 0,
+      staff: current - (types.DRIVER || 0),
+      joinedThisMonth: joined,
+      change: atMonthStart > 0 ? Math.round(((current - atMonthStart) / atMonthStart) * 1000) / 10 : null,
+      byStatus: count,
+    },
+  });
+});
+
+/** GET /api/hr/employees/org-chart — everyone still employed, with who they report to. */
+export const orgChart = asyncHandler(async (req, res) => {
+  const scope = await employeeScopeWhere(req.user, req.actingCompanyId);
+  const rows = await prisma.employee.findMany({
+    where: { AND: [scope, { deletedAt: null, status: { notIn: EXITED } }] },
+    select: {
+      id: true, employeeNo: true, firstName: true, lastName: true, staffType: true, status: true, managerId: true, profilePhotoUrl: true,
+      position: { select: { title: true } }, department: { select: { id: true, name: true } },
+    },
+    orderBy: [{ firstName: 'asc' }, { lastName: 'asc' }],
+    take: 3000,
+  });
+  res.json({ success: true, data: rows });
 });
 
 // GET /api/hr/employees/:id
@@ -112,8 +186,12 @@ export const createEmployee = asyncHandler(async (req, res) => {
   // Driver setup and login provisioning are orchestration inputs, not Employee columns.
   const driverSetup = body.driverSetup || {};
   const provision = body.provisionUser;
+  const background = hiringBackground(body, req.user.id);
   delete body.driverSetup;
   delete body.provisionUser;
+  delete body.qualifications;
+  delete body.experiences;
+  delete body.certifications;
 
   // Resolve + validate the target company. A stale acting-company (from a
   // reseeded DB) is ignored gracefully instead of crashing with a raw FK error.
@@ -126,7 +204,7 @@ export const createEmployee = asyncHandler(async (req, res) => {
   body.updatedById = req.user.id;
 
   try {
-    const employee = await prisma.employee.create({ data: body, include: listInclude });
+    const employee = await prisma.employee.create({ data: { ...body, ...background }, include: listInclude });
     await prisma.employmentHistory.create({
       data: { employeeId: employee.id, event: 'CREATED', title: 'Employee record created', createdById: req.user.id },
     });
@@ -180,6 +258,10 @@ export const updateEmployee = asyncHandler(async (req, res) => {
   delete body.driverSetup;
   delete body.provisionUser;
   delete body.statusReason; // why HR changed the status: goes to the Fleet status row, not the employee
+  // Background is managed on the profile (its own endpoints), not by this update.
+  delete body.qualifications;
+  delete body.experiences;
+  delete body.certifications;
   if (body.companyId && body.companyId !== existing.companyId && !(await canAccessCompany(req.user, body.companyId))) {
     throw ApiError.forbidden('You cannot move an employee to that company');
   }
@@ -350,3 +432,43 @@ export const importEmployees = asyncHandler(async (req, res) => {
 
 // In-memory upload for the bulk-import spreadsheet (<= 5 MB).
 export const uploadImport = multer({ storage: multer.memoryStorage(), limits: { fileSize: 5 * 1024 * 1024 } });
+
+// ── Photo ────────────────────────────────────────────────────────────────────
+// HR's photo of the employee. Without one, screens fall back to the photo the
+// employee set on their own login (user.avatarUrl).
+export const uploadPhoto = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: 5 * 1024 * 1024 },
+  fileFilter: (_req, file, cb) => {
+    if (/\.(png|jpe?g|webp)$/i.test(file.originalname)) cb(null, true);
+    else cb(new ApiError(400, 'The photo must be a PNG, JPG or WEBP image.'));
+  },
+});
+
+async function employeeForPhoto(req) {
+  const employee = await prisma.employee.findFirst({ where: { id: req.params.id, deletedAt: null }, select: { id: true, companyId: true, departmentId: true, userId: true, profilePhotoUrl: true, profilePhotoKey: true } });
+  if (!employee || !(await canAccessEmployee(req.user, employee))) throw ApiError.notFound('Employee not found');
+  return employee;
+}
+
+// POST /api/hr/employees/:id/photo (field "photo")
+export const setPhoto = asyncHandler(async (req, res) => {
+  if (!req.file) throw ApiError.badRequest('Choose a photo to upload.');
+  const employee = await employeeForPhoto(req);
+  const { url, key } = await storeFile({ mediaType: 'user-avatar', buffer: req.file.buffer, originalName: req.file.originalname, mimeType: req.file.mimetype });
+  await prisma.employee.update({ where: { id: employee.id }, data: { profilePhotoUrl: url, profilePhotoKey: key } });
+  if (employee.profilePhotoUrl) await deleteFile(employee.profilePhotoKey || keyFromUrl(employee.profilePhotoUrl)).catch(() => {});
+  await logActivity({ userId: req.user.id, action: 'UPDATE', entity: 'Employee', entityId: employee.id, metadata: { photo: true } });
+  res.status(201).json({ success: true, data: { profilePhotoUrl: url } });
+});
+
+// DELETE /api/hr/employees/:id/photo
+export const removePhoto = asyncHandler(async (req, res) => {
+  const employee = await employeeForPhoto(req);
+  if (employee.profilePhotoUrl) {
+    await prisma.employee.update({ where: { id: employee.id }, data: { profilePhotoUrl: null, profilePhotoKey: null } });
+    await deleteFile(employee.profilePhotoKey || keyFromUrl(employee.profilePhotoUrl)).catch(() => {});
+    await logActivity({ userId: req.user.id, action: 'UPDATE', entity: 'Employee', entityId: employee.id, metadata: { photo: 'removed' } });
+  }
+  res.json({ success: true, data: { profilePhotoUrl: null } });
+});

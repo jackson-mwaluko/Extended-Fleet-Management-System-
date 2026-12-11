@@ -1,5 +1,5 @@
 /*
- * Approved leave → Fleet driver status.
+ * Approved leave → Fleet driver status (and HR employee status, below).
  *
  * While a driver's approved leave runs, Fleet sees them ON_LEAVE, so trip
  * assignment, offers and dispatch refuse them (trip.service, connectedOperations).
@@ -182,14 +182,94 @@ async function endLeave(now, leaveRequestId) {
   return { ended };
 }
 
+/*
+ * Approved leave → HR employment status.
+ *
+ * HR screens (the employee list and profile, dashboards, the executive view)
+ * read Employee.status, so while approved leave runs the employee shows
+ * ON_LEAVE there too, the same as Fleet shows the driver. Only ACTIVE and
+ * PROBATION are moved; the status they had is kept in a Setting row
+ * (hr.leaveStatus.<employeeId>) and put back when no approved leave covers
+ * today any more. A status HR changes meanwhile (suspension, exit …) stands.
+ */
+export const LEAVE_STATUS_KEY = 'hr.leaveStatus.';
+const MOVABLE = ['ACTIVE', 'PROBATION'];
+
+function runningLeaveWhere(now, extra = {}) {
+  return { status: 'APPROVED', deletedAt: null, startDate: { lte: now }, endDate: { gte: new Date(now.getTime() - DAY) }, ...extra };
+}
+
+export async function syncEmployeeLeaveStatus({ now = new Date(), employeeId = null } = {}) {
+  const hr = await moduleEnabledResolver('hr');
+  if (!hr.any) return { onLeave: 0, returned: 0 };
+
+  // Who is on approved leave right now (endDate is the last whole day).
+  const leaves = await prisma.leaveRequest.findMany({
+    where: runningLeaveWhere(now, employeeId ? { employeeId } : {}),
+    select: { id: true, companyId: true, employeeId: true, endDate: true },
+  });
+  const running = leaves.filter((l) => leaveEndsAt(l.endDate) > now && hr.isEnabled(l.companyId));
+  const away = new Map(running.map((l) => [l.employeeId, l]));
+
+  const marks = await prisma.setting.findMany({
+    where: employeeId ? { key: `${LEAVE_STATUS_KEY}${employeeId}` } : { key: { startsWith: LEAVE_STATUS_KEY } },
+  });
+  const marked = new Map(marks.map((m) => [m.key.slice(LEAVE_STATUS_KEY.length), m]));
+
+  let onLeave = 0; let returned = 0;
+
+  // Back from leave: restore what they had, unless HR changed it meanwhile.
+  for (const [empId, mark] of marked) {
+    if (away.has(empId)) continue;
+    let previous = 'ACTIVE';
+    try { previous = JSON.parse(mark.value).previous || 'ACTIVE'; } catch { /* keep ACTIVE */ }
+    if (!MOVABLE.includes(previous)) previous = 'ACTIVE';
+    // eslint-disable-next-line no-await-in-loop
+    const done = await prisma.$transaction(async (tx) => {
+      const moved = await tx.employee.updateMany({ where: { id: empId, status: 'ON_LEAVE' }, data: { status: previous } });
+      await tx.setting.deleteMany({ where: { key: mark.key } });
+      return moved.count;
+    });
+    returned += done;
+  }
+
+  // Leave has started: ACTIVE / PROBATION → ON_LEAVE, remembering which.
+  const startIds = [...away.keys()].filter((id) => !marked.has(id));
+  if (startIds.length) {
+    const emps = await prisma.employee.findMany({ where: { id: { in: startIds }, status: { in: MOVABLE }, deletedAt: null }, select: { id: true, status: true } });
+    for (const emp of emps) {
+      const leave = away.get(emp.id);
+      try {
+        // eslint-disable-next-line no-await-in-loop
+        const done = await prisma.$transaction(async (tx) => {
+          const moved = await tx.employee.updateMany({ where: { id: emp.id, status: emp.status }, data: { status: 'ON_LEAVE' } });
+          if (moved.count !== 1) return 0;
+          await tx.setting.create({ data: { key: `${LEAVE_STATUS_KEY}${emp.id}`, value: JSON.stringify({ previous: emp.status, leaveRequestId: leave.id, since: now.toISOString() }) } });
+          return 1;
+        });
+        onLeave += done;
+      } catch (e) {
+        if (e?.code !== 'P2002') throw e; // another run marked them first
+      }
+    }
+  }
+  return { onLeave, returned };
+}
+
 /**
- * Bring Fleet in line with approved leave. Pass leaveRequestId to sync one
- * request straight after a decision; omit it for the scheduled sweep.
+ * Bring Fleet and HR in line with approved leave. Pass leaveRequestId to sync
+ * one request straight after a decision; omit it for the scheduled sweep.
  */
 export async function syncDriverLeave({ now = new Date(), leaveRequestId = null } = {}) {
   const ended = await endLeave(now, leaveRequestId);
   const started = await startLeave(now, leaveRequestId);
-  return { ...started, ...ended };
+  let employeeId = null;
+  if (leaveRequestId) {
+    const one = await prisma.leaveRequest.findUnique({ where: { id: leaveRequestId }, select: { employeeId: true } });
+    employeeId = one?.employeeId || null;
+  }
+  const hrStatus = leaveRequestId && !employeeId ? { onLeave: 0, returned: 0 } : await syncEmployeeLeaveStatus({ now, employeeId });
+  return { ...started, ...ended, ...hrStatus };
 }
 
 /** Fire-and-forget form for controllers: a Fleet hiccup never fails a leave decision. */
@@ -200,4 +280,4 @@ export function syncDriverLeaveSoon(leaveRequestId) {
   });
 }
 
-export default { syncDriverLeave, syncDriverLeaveSoon, leaveEventId, leaveEndsAt };
+export default { syncDriverLeave, syncDriverLeaveSoon, syncEmployeeLeaveStatus, leaveEventId, leaveEndsAt };

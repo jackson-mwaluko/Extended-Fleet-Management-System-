@@ -5,8 +5,8 @@ vi.mock('../src/config/prisma.js', () => {
     leaveRequest: { findMany: vi.fn() },
     driverProfile: { findMany: vi.fn(), updateMany: vi.fn(), findUnique: vi.fn() },
     driverStatusHistory: { findMany: vi.fn(), create: vi.fn(), updateMany: vi.fn() },
-    employee: { findUnique: vi.fn() },
-    setting: { findMany: vi.fn() },
+    employee: { findUnique: vi.fn(), findMany: vi.fn(), updateMany: vi.fn() },
+    setting: { findMany: vi.fn(), create: vi.fn(), deleteMany: vi.fn() },
   };
   db.$transaction = vi.fn(async (fn) => fn(db));
   return { default: db };
@@ -16,7 +16,7 @@ vi.mock('../src/config/logger.js', () => ({ default: { error: vi.fn(), info: vi.
 
 import prisma from '../src/config/prisma.js';
 import { notify } from '../src/services/notification.service.js';
-import { syncDriverLeave, leaveEventId } from '../src/services/hr/leaveFleetSync.service.js';
+import { syncDriverLeave, syncEmployeeLeaveStatus, leaveEventId, LEAVE_STATUS_KEY } from '../src/services/hr/leaveFleetSync.service.js';
 
 const now = new Date('2026-12-09T10:00:00Z');
 const leave = (over = {}) => ({
@@ -24,11 +24,20 @@ const leave = (over = {}) => ({
   startDate: new Date('2026-12-08'), endDate: new Date('2026-12-12'),
   leaveType: { name: 'Annual' }, employee: { firstName: 'Juma', lastName: 'Ali', companyId: 'c1' }, ...over,
 });
+let marks = [];
 const driver = (over = {}) => ({ id: 'dp1', companyId: 'c1', employeeId: 'e1', opStatus: 'AVAILABLE', assignedCoordinatorId: 'tc1', operationalName: null, driverCode: 'DRV-0001', ...over });
 
 beforeEach(() => {
   vi.clearAllMocks();
-  prisma.setting.findMany.mockResolvedValue([{ key: 'company.c1.module.hr.enabled', value: 'true' }]);
+  // Module switches for the HR check; leave-status marks (hr.leaveStatus.*) from `marks`.
+  marks = [];
+  prisma.setting.findMany.mockImplementation(async ({ where } = {}) => {
+    const k = where?.key;
+    if (typeof k === 'string' || k?.startsWith === LEAVE_STATUS_KEY) return marks.filter((m) => (typeof k === 'string' ? m.key === k : true));
+    return [{ key: 'company.c1.module.hr.enabled', value: 'true' }];
+  });
+  prisma.employee.findMany.mockResolvedValue([]);
+  prisma.employee.updateMany.mockResolvedValue({ count: 1 });
   prisma.employee.findUnique.mockResolvedValue({ userId: 'tc-user' });
   prisma.driverStatusHistory.updateMany.mockResolvedValue({ count: 1 });
   prisma.driverProfile.updateMany.mockResolvedValue({ count: 1 });
@@ -148,5 +157,51 @@ describe('leave ends', () => {
     expect((await syncDriverLeave({ now })).ended).toBe(0);
     expect(prisma.driverStatusHistory.updateMany).toHaveBeenCalled();
     expect(prisma.driverStatusHistory.create).not.toHaveBeenCalled();
+  });
+});
+
+describe('approved leave → HR employee status', () => {
+  const running = { id: 'L1', companyId: 'c1', employeeId: 'e1', endDate: new Date('2026-12-12') };
+
+  it('shows an active employee ON_LEAVE in HR and remembers what they were', async () => {
+    prisma.leaveRequest.findMany.mockResolvedValueOnce([running]);
+    prisma.employee.findMany.mockResolvedValueOnce([{ id: 'e1', status: 'PROBATION' }]);
+    const r = await syncEmployeeLeaveStatus({ now });
+    expect(r).toEqual({ onLeave: 1, returned: 0 });
+    expect(prisma.employee.updateMany).toHaveBeenCalledWith({ where: { id: 'e1', status: 'PROBATION' }, data: { status: 'ON_LEAVE' } });
+    const mark = prisma.setting.create.mock.calls[0][0].data;
+    expect(mark.key).toBe(`${LEAVE_STATUS_KEY}e1`);
+    expect(JSON.parse(mark.value)).toMatchObject({ previous: 'PROBATION', leaveRequestId: 'L1' });
+  });
+
+  it('only moves ACTIVE or PROBATION staff, and does nothing twice', async () => {
+    prisma.leaveRequest.findMany.mockResolvedValueOnce([running]);
+    marks = [{ key: `${LEAVE_STATUS_KEY}e1`, value: JSON.stringify({ previous: 'ACTIVE' }) }];
+    expect(await syncEmployeeLeaveStatus({ now })).toEqual({ onLeave: 0, returned: 0 });
+    expect(prisma.employee.findMany).not.toHaveBeenCalled();
+    expect(prisma.employee.updateMany).not.toHaveBeenCalled();
+  });
+
+  it('puts back the previous status when the leave is over', async () => {
+    marks = [{ key: `${LEAVE_STATUS_KEY}e1`, value: JSON.stringify({ previous: 'PROBATION' }) }];
+    const r = await syncEmployeeLeaveStatus({ now });
+    expect(r).toEqual({ onLeave: 0, returned: 1 });
+    expect(prisma.employee.updateMany).toHaveBeenCalledWith({ where: { id: 'e1', status: 'ON_LEAVE' }, data: { status: 'PROBATION' } });
+    expect(prisma.setting.deleteMany).toHaveBeenCalledWith({ where: { key: `${LEAVE_STATUS_KEY}e1` } });
+  });
+
+  it('leaves a status HR changed during the leave (e.g. suspended) alone', async () => {
+    marks = [{ key: `${LEAVE_STATUS_KEY}e1`, value: JSON.stringify({ previous: 'ACTIVE' }) }];
+    prisma.employee.updateMany.mockResolvedValueOnce({ count: 0 });
+    expect((await syncEmployeeLeaveStatus({ now })).returned).toBe(0);
+    expect(prisma.setting.deleteMany).toHaveBeenCalled();
+  });
+
+  it('runs with every Fleet sync, for the one employee after a decision', async () => {
+    prisma.leaveRequest.findUnique = vi.fn(async () => ({ employeeId: 'e1' }));
+    await syncDriverLeave({ now, leaveRequestId: 'L1' });
+    const hrQuery = prisma.leaveRequest.findMany.mock.calls.at(-1)[0];
+    expect(hrQuery.where).toMatchObject({ status: 'APPROVED', employeeId: 'e1' });
+    delete prisma.leaveRequest.findUnique;
   });
 });

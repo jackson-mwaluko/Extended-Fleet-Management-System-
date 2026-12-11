@@ -29,6 +29,9 @@ import { useApiData } from '../../api/useApiData.js';
 import { useToast } from '../../context/ToastContext.jsx';
 import { useAuth } from '../../context/AuthContext.jsx';
 import { can } from '../../utils/attendancePermissions.js';
+import { Link as RouterLink } from 'react-router-dom';
+import SetupIcon from '@mui/icons-material/TuneRounded';
+import { TYPE } from '../../theme/typeScale.js';
 
 const PRESENT = ['PRESENT', 'LATE', 'EARLY_DEPARTURE'];
 const BREAKDOWN = [
@@ -77,8 +80,8 @@ function DayCard({ label, value, icon: Icon, badge: Badge, color }) {
       <Stack direction="row" spacing={2} alignItems="flex-start" sx={{ position: 'relative' }}>
         <Box sx={{ width: 52, height: 52, flexShrink: 0, borderRadius: '14px', display: 'grid', placeItems: 'center', color, bgcolor: alpha(color, 0.13) }}><Icon /></Box>
         <Box sx={{ flex: 1, minWidth: 0 }}>
-          <Typography fontWeight={750} noWrap>{label}</Typography>
-          <Typography sx={{ fontSize: 30, fontWeight: 900, letterSpacing: '-0.03em', lineHeight: 1.2, fontVariantNumeric: 'tabular-nums' }}>{value}</Typography>
+          <Typography sx={{ fontSize: TYPE.body, fontWeight: 750 }} noWrap>{label}</Typography>
+          <Typography sx={{ fontSize: TYPE.figure, fontWeight: 900, letterSpacing: '-0.03em', lineHeight: 1.2, fontVariantNumeric: 'tabular-nums' }}>{value}</Typography>
         </Box>
         {Badge && <Box sx={{ width: 36, height: 36, flexShrink: 0, borderRadius: '50%', display: 'grid', placeItems: 'center', color, bgcolor: alpha(color, 0.12) }}><Badge fontSize="small" /></Box>}
       </Stack>
@@ -91,7 +94,7 @@ function Title({ icon: Icon, title, subtitle, action }) {
     <Stack direction="row" spacing={1.5} alignItems="flex-start" sx={{ mb: 2 }}>
       <Icon sx={{ color: 'primary.main', fontSize: 28, mt: 0.25 }} />
       <Box sx={{ flex: 1, minWidth: 0 }}>
-        <Typography sx={{ fontWeight: 850, fontSize: 18 }}>{title}</Typography>
+        <Typography sx={{ fontWeight: 850, fontSize: TYPE.section }}>{title}</Typography>
         {subtitle && <Typography variant="body2" color="text.secondary">{subtitle}</Typography>}
       </Box>
       {action}
@@ -118,8 +121,8 @@ function StatusDonut({ parts, date }) {
           </ResponsiveContainer>
           <Box sx={{ position: 'absolute', inset: 0, display: 'grid', placeItems: 'center', textAlign: 'center', pointerEvents: 'none' }}>
             <Box>
-              <Typography sx={{ fontSize: 32, fontWeight: 900, lineHeight: 1 }}>{parts.total}</Typography>
-              <Typography color="text.secondary" fontWeight={650}>Employees</Typography>
+              <Typography sx={{ fontSize: TYPE.figure, fontWeight: 900, lineHeight: 1 }}>{parts.total}</Typography>
+              <Typography color="text.secondary" sx={{ fontSize: TYPE.small, fontWeight: 650 }}>Employees</Typography>
             </Box>
           </Box>
         </Box>
@@ -127,8 +130,8 @@ function StatusDonut({ parts, date }) {
           {BREAKDOWN.map(([key, label, color]) => (
             <Stack key={key} direction="row" alignItems="center" spacing={1.5} sx={{ py: 1.25 }}>
               <Box sx={{ width: 12, height: 12, borderRadius: '50%', bgcolor: color, flexShrink: 0 }} />
-              <Typography fontWeight={650} sx={{ flex: 1 }}>{label}</Typography>
-              <Typography fontWeight={800} sx={{ fontVariantNumeric: 'tabular-nums' }}>{`${parts[key]} (${pct(parts[key])}%)`}</Typography>
+              <Typography sx={{ flex: 1, fontSize: TYPE.body, fontWeight: 650 }}>{label}</Typography>
+              <Typography sx={{ fontSize: TYPE.body, fontWeight: 800, fontVariantNumeric: 'tabular-nums' }}>{`${parts[key]} (${pct(parts[key])}%)`}</Typography>
             </Stack>
           ))}
         </Stack>
@@ -153,7 +156,7 @@ function Exceptions({ rows, onExport }) {
               <ScheduleIcon fontSize="small" />
             </Box>
           </Box>
-          <Typography color="text.secondary" fontWeight={650}>No open exceptions.</Typography>
+          <Typography color="text.secondary" sx={{ fontSize: TYPE.body, fontWeight: 650 }}>No open exceptions.</Typography>
         </Stack>
       ) : (
         <Stack spacing={1} sx={{ overflowY: 'auto', maxHeight: 300 }}>
@@ -227,10 +230,15 @@ export default function AttendanceDashboard() {
               <EventIcon sx={{ fontSize: 34 }} />
             </Box>
             <Box sx={{ minWidth: 0 }}>
-              <Typography component="h1" sx={{ fontSize: { xs: 22, md: 28 }, fontWeight: 900, letterSpacing: '-0.025em', lineHeight: 1.15 }}>Attendance Dashboard</Typography>
-              <Typography color="text.secondary">Daily status, exceptions and payroll integration</Typography>
+              <Typography component="h1" sx={{ fontSize: TYPE.pageTitle, fontWeight: 900, letterSpacing: '-0.025em', lineHeight: 1.15 }}>Attendance Dashboard</Typography>
+              <Typography color="text.secondary" sx={{ fontSize: TYPE.lede }}>Daily status, exceptions and payroll integration</Typography>
             </Box>
           </Stack>
+          {can(user, 'attendance.shift.manage') && (
+            <Button component={RouterLink} to="/attendance/config?tab=locations" variant="outlined" startIcon={<SetupIcon />} sx={{ borderRadius: '12px', textTransform: 'none', fontWeight: 800, height: 48, bgcolor: 'background.paper', flexShrink: 0 }}>
+              Locations &amp; hours
+            </Button>
+          )}
           <TextField
             type="date"
             size="small"
@@ -238,7 +246,7 @@ export default function AttendanceDashboard() {
             onChange={(e) => setDate(e.target.value || today())}
             inputProps={{ 'aria-label': 'Day' }}
             InputProps={{ startAdornment: <InputAdornment position="start"><CalendarIcon fontSize="small" /></InputAdornment> }}
-            sx={{ ...pill, width: { xs: '100%', md: 220 }, '& .MuiOutlinedInput-root': { ...pill['& .MuiOutlinedInput-root'], height: 48, boxShadow: '0 4px 14px rgba(16,24,40,.06)' } }}
+            sx={{ ...pill, width: { xs: '100%', md: 220 }, '& .MuiInputBase-input': { fontSize: TYPE.body }, '& .MuiOutlinedInput-root': { ...pill['& .MuiOutlinedInput-root'], height: 48, boxShadow: '0 4px 14px rgba(16,24,40,.06)' } }}
           />
         </Stack>
       </Box>
@@ -286,7 +294,7 @@ export default function AttendanceDashboard() {
                 onChange={(e) => setPeriod(e.target.value || today().slice(0, 7))}
                 inputProps={{ 'aria-label': 'Period' }}
                 InputProps={{ startAdornment: <InputAdornment position="start"><CalendarIcon fontSize="small" /></InputAdornment> }}
-                sx={{ ...pill, width: 210, '& .MuiOutlinedInput-root': { ...pill['& .MuiOutlinedInput-root'], height: 44 } }}
+                sx={{ ...pill, width: 210, '& .MuiInputBase-input': { fontSize: TYPE.body }, '& .MuiOutlinedInput-root': { ...pill['& .MuiOutlinedInput-root'], height: 44 } }}
               />
             </Box>
             <Button variant="contained" disabled={busy || !/^\d{4}-\d{2}$/.test(period)} onClick={runSync} startIcon={<SyncIcon />} sx={btn}>Sync to payroll</Button>

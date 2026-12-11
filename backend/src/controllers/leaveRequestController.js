@@ -6,7 +6,7 @@ import { notify } from '../services/notification.service.js';
 import { ROLE_RANK } from '../middleware/rbac.js';
 import { roleHasPermission } from '../config/permissions.js';
 import { canAccessEmployee } from '../utils/hrScope.js';
-import { leaveRequestScopeWhere, rangesOverlap } from '../utils/leaveScope.js';
+import { leaveRequestScopeWhere, rangesOverlap, startsInThePast, PAST_LEAVE_MESSAGE } from '../utils/leaveScope.js';
 import { calculateLeave } from '../services/leaveCalc.service.js';
 import { resolvePolicy, checkStaticEligibility } from '../services/leavePolicy.service.js';
 import { recomputeBalance, leaveYearOf } from '../services/leaveBalance.service.js';
@@ -15,6 +15,24 @@ import { notifyPendingApprover } from '../services/leaveNotify.service.js';
 import { createLeaveHandoverDraft } from '../services/fleet/handover.service.js';
 import { syncDriverLeaveSoon } from '../services/hr/leaveFleetSync.service.js';
 import { buildListWorkbook, firstCompanyName, sendWorkbook } from '../utils/exporter.js';
+import crypto from 'node:crypto';
+import { env } from '../config/env.js';
+import { storePrivateFile, readPrivateFile } from '../services/storage.service.js';
+
+/* ── Supporting documents ──────────────────────────────────────────────────
+ * The file is uploaded first (private storage) and the request then names it.
+ * The upload hands back a token bound to the uploader, so a request can only
+ * attach a file its own applicant (or the HR user acting for them) uploaded.
+ */
+const ATTACHMENT_MAX = 10 * 1024 * 1024;
+export const attachmentToken = (userId, key) => crypto.createHmac('sha256', String(env.jwt?.accessSecret || 'leave')).update(`leave-attachment:${userId}:${key}`).digest('hex');
+const tokenOk = (userId, key, token) => {
+  if (!key || !token) return false;
+  const want = Buffer.from(attachmentToken(userId, key));
+  const got = Buffer.from(String(token));
+  return want.length === got.length && crypto.timingSafeEqual(want, got);
+};
+export const attachmentPath = (requestId) => `/leave/requests/${requestId}/attachment`;
 
 const ACTIVE_STATUSES = ['SUBMITTED', 'PENDING_MANAGER', 'PENDING_HR', 'PENDING_FINAL_APPROVAL', 'APPROVED'];
 
@@ -88,6 +106,7 @@ export const applyLeave = asyncHandler(async (req, res) => {
   const { leaveTypeId, startDate, endDate, startPeriod = 'FULL_DAY', endPeriod = 'FULL_DAY', submit = true } = req.body;
 
   if (new Date(endDate) < new Date(startDate)) throw ApiError.badRequest('End date cannot be before start date.');
+  if (startsInThePast(startDate)) throw ApiError.badRequest(PAST_LEAVE_MESSAGE);
 
   const leaveType = await prisma.leaveType.findFirst({ where: { id: leaveTypeId, deletedAt: null } });
   if (!leaveType) throw ApiError.notFound('Leave type not found');
@@ -107,10 +126,14 @@ export const applyLeave = asyncHandler(async (req, res) => {
   if (policy?.minRequestDays && totalDays < Number(policy.minRequestDays)) violations.push(`Minimum request is ${policy.minRequestDays} day(s).`);
   if (policy?.maxConsecutiveDays && totalDays > policy.maxConsecutiveDays) violations.push(`Maximum is ${policy.maxConsecutiveDays} consecutive day(s).`);
 
+  // An uploaded file must come with the token its upload returned.
+  const attachedKey = req.body.supportingDocKey || null;
+  if (attachedKey && !tokenOk(req.user.id, attachedKey, req.body.supportingDocToken)) throw ApiError.badRequest('The attachment could not be verified. Upload it again.');
+
   // Supporting document requirement.
   if (policy?.requiresDocument) {
     const threshold = policy.documentRequiredAfterDays || 0;
-    if (totalDays > threshold && !req.body.supportingDocUrl) violations.push('A supporting document is required for this leave.');
+    if (totalDays > threshold && !req.body.supportingDocUrl && !attachedKey) violations.push('A supporting document is required for this leave.');
   }
 
   // Overlap prevention.
@@ -145,8 +168,8 @@ export const applyLeave = asyncHandler(async (req, res) => {
       handoverNotes: req.body.handoverNotes,
       actingEmployeeId: req.body.actingEmployeeId || null,
       supportingDocName: req.body.supportingDocName,
-      supportingDocUrl: req.body.supportingDocUrl,
-      supportingDocKey: req.body.supportingDocKey,
+      supportingDocUrl: attachedKey ? null : req.body.supportingDocUrl,
+      supportingDocKey: attachedKey,
       status: 'DRAFT',
       createdById: req.user.id,
       updatedById: req.user.id,
@@ -154,6 +177,7 @@ export const applyLeave = asyncHandler(async (req, res) => {
     },
     include: requestInclude,
   });
+  if (attachedKey) await prisma.leaveRequest.update({ where: { id: created.id }, data: { supportingDocUrl: attachmentPath(created.id) } });
 
   let finalStatus = 'DRAFT';
   if (submit) {
@@ -209,6 +233,8 @@ export const submitRequest = asyncHandler(async (req, res) => {
   const ownedByCaller = request.employee.userId === req.user.id;
   if (!ownedByCaller && !roleHasPermission(req.user.role, 'leave.hr.manage')) throw ApiError.forbidden('Not permitted');
   if (!['DRAFT', 'RETURNED'].includes(request.status)) throw ApiError.badRequest('Only draft or returned requests can be submitted.');
+  // A draft kept until its first day has gone by cannot be sent any more.
+  if (startsInThePast(request.startDate)) throw ApiError.badRequest(PAST_LEAVE_MESSAGE);
 
   const policy = request.policyId ? await prisma.leavePolicy.findUnique({ where: { id: request.policyId } }) : await resolvePolicy(request.employee, request.leaveTypeId);
   const status = await prisma.$transaction((tx) => runSubmission(tx, request, request.employee, policy));
@@ -269,3 +295,52 @@ export const downloadForm = asyncHandler(async (req, res) => {
 });
 
 export { ACTIVE_STATUSES, requestInclude, runSubmission };
+
+
+// POST /api/leave/attachments  (multipart "file") → { key, name, token }
+export const uploadAttachment = asyncHandler(async (req, res) => {
+  if (!req.file) throw ApiError.badRequest('Choose a file to attach.');
+  if (req.file.size > ATTACHMENT_MAX) throw ApiError.badRequest('The attachment must be 10 MB or smaller.');
+  if (!/\.(pdf|png|jpe?g|webp)$/i.test(req.file.originalname)) throw ApiError.badRequest('Attach a PDF, JPG or PNG file.');
+  const stored = await storePrivateFile({ bucket: 'hr-document', buffer: req.file.buffer, originalName: req.file.originalname, mimeType: req.file.mimetype });
+  res.status(201).json({ success: true, data: { key: stored.key, name: req.file.originalname, size: req.file.size, token: attachmentToken(req.user.id, stored.key) } });
+});
+
+// GET /api/leave/requests/:id/attachment — anyone who can see the request.
+export const downloadAttachment = asyncHandler(async (req, res) => {
+  const scope = await leaveRequestScopeWhere(req.user, req.actingCompanyId);
+  const r = await prisma.leaveRequest.findFirst({ where: { AND: [scope, { id: req.params.id, deletedAt: null }] }, select: { id: true, supportingDocKey: true, supportingDocName: true } });
+  if (!r || !r.supportingDocKey) throw ApiError.notFound('No attachment on this request');
+  const buffer = await readPrivateFile(r.supportingDocKey);
+  if (!buffer) throw ApiError.notFound('The stored file could not be found');
+  const name = String(r.supportingDocName || 'attachment').replace(/[^\w.\- ]+/g, '_');
+  const ext = name.split('.').pop().toLowerCase();
+  res.setHeader('Content-Type', { pdf: 'application/pdf', png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', webp: 'image/webp' }[ext] || 'application/octet-stream');
+  res.setHeader('Content-Disposition', `inline; filename="${name}"`);
+  res.setHeader('Cache-Control', 'private, no-store');
+  res.send(buffer);
+});
+
+// POST /api/leave/requests/preview { leaveTypeId?, startDate, endDate, startPeriod?, endPeriod? }
+// Working days the request would count (weekends and public holidays left out),
+// and the balance left for that type — the same calculation applying uses.
+export const previewLeave = asyncHandler(async (req, res) => {
+  const employee = await resolveTargetEmployee(req);
+  const { leaveTypeId, startDate, endDate, startPeriod = 'FULL_DAY', endPeriod = 'FULL_DAY' } = req.body || {};
+  if (!startDate || !endDate) throw ApiError.badRequest('startDate and endDate are required.');
+  if (new Date(endDate) < new Date(startDate)) throw ApiError.badRequest('End date cannot be before start date.');
+  const policy = leaveTypeId ? await resolvePolicy(employee, leaveTypeId) : null;
+  const { days, totalDays } = await calculateLeave({ companyId: employee.companyId, start: startDate, end: endDate, startPeriod, endPeriod, policy });
+  let available = null;
+  if (leaveTypeId) {
+    const bal = await prisma.leaveBalance.findUnique({ where: { employeeId_leaveTypeId_year: { employeeId: employee.id, leaveTypeId, year: leaveYearOf(startDate) } } }).catch(() => null);
+    available = bal ? Number(bal.available) : null;
+  }
+  res.json({
+    success: true,
+    data: {
+      totalDays: Number(totalDays), available, pastStart: startsInThePast(startDate),
+      holidays: days.filter((d) => d.isHoliday).map((d) => ({ date: d.date, name: d.holidayName })),
+    },
+  });
+});

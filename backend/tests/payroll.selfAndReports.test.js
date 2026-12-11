@@ -16,7 +16,7 @@ vi.mock('../src/config/prisma.js', () => {
     leaveBalance: { findMany: fn() },
     leaveRequest: { findMany: fn() },
     leaveType: { findMany: fn() },
-    employeeLoanType: { findMany: fn() },
+    employeeLoanType: { findMany: fn(), findUnique: fn() },
     payrollRunEmployee: { findMany: fn() },
   };
   db.$transaction = vi.fn(async (cb) => cb(db));
@@ -24,7 +24,7 @@ vi.mock('../src/config/prisma.js', () => {
 });
 vi.mock('../src/utils/activity.js', () => ({ logActivity: vi.fn() }));
 vi.mock('../src/services/payroll/payslipPdf.service.js', () => ({ renderPayslipPdf: vi.fn(async () => Buffer.from('%PDF')) }));
-vi.mock('../src/services/advance/advance.service.js', () => ({ createRequest: vi.fn(), submitRequest: vi.fn() }));
+vi.mock('../src/services/advance/advance.service.js', () => ({ createRequest: vi.fn(), submitRequest: vi.fn(), resolvePolicy: vi.fn(async () => null) }));
 vi.mock('../src/services/advance/loan.service.js', () => ({ createLoan: vi.fn(), submitLoan: vi.fn() }));
 
 import prisma from '../src/config/prisma.js';
@@ -118,7 +118,19 @@ describe('self advance and loan requests', () => {
     const { res, err } = await call(createAdvanceRequest, { user, body: { amount: 50000, reason: 'School fees', numberOfInstallments: 2 } });
     expect(err).toBeNull();
     expect(res.statusCode).toBe(201);
-    expect(advances.createRequest).toHaveBeenCalledWith('c1', 'e1', expect.objectContaining({ amount: 50000, recoveryType: 'MULTIPLE', preferredPeriods: 2 }), 'u1');
+    // 2 is not a choice: it becomes the next term on the list (3 months).
+    expect(advances.createRequest).toHaveBeenCalledWith('c1', 'e1', expect.objectContaining({ amount: 50000, recoveryType: 'MULTIPLE', preferredPeriods: 3 }), 'u1');
+  });
+
+  it('recovers an advance at the next payroll, and never past the policy limit', async () => {
+    prisma.employee.findFirst.mockResolvedValue(EMP);
+    advances.createRequest.mockResolvedValue({ id: 'a1' });
+    advances.submitRequest.mockResolvedValue({ id: 'a1' });
+    await call(createAdvanceRequest, { user, body: { amount: 50000, reason: 'Fees', numberOfInstallments: 1 } });
+    expect(advances.createRequest.mock.calls[0][2]).toMatchObject({ recoveryType: 'ONE_TIME', preferredPeriods: 1 });
+    advances.resolvePolicy.mockResolvedValueOnce({ maxRecoveryPeriods: 6 });
+    await call(createAdvanceRequest, { user, body: { amount: 50000, reason: 'Fees', numberOfInstallments: 24 } });
+    expect(advances.createRequest.mock.calls[1][2]).toMatchObject({ preferredPeriods: 6 });
   });
 
   it('cancels the draft when the advance is not eligible', async () => {
@@ -145,8 +157,27 @@ describe('self advance and loan requests', () => {
     const { res, err } = await call(createLoanRequest, { user, body: { amount: 200000, reason: 'Rent', numberOfInstallments: 4, guarantorName: 'Guarantor One' } });
     expect(err).toBeNull();
     expect(res.statusCode).toBe(201);
-    expect(loans.createLoan.mock.calls[0][2]).toMatchObject({ principal: 200000, numberOfInstallments: 4, guarantors: [{ type: 'EXTERNAL', name: 'Guarantor One' }] });
+    expect(loans.createLoan.mock.calls[0][2]).toMatchObject({ principal: 200000, numberOfInstallments: 6, guarantors: [{ type: 'EXTERNAL', name: 'Guarantor One' }] });
     expect(loans.submitLoan).toHaveBeenCalledWith('l1');
+  });
+
+  it('lets a driver repay a loan over up to 5 years, within the loan type', async () => {
+    prisma.employee.findFirst.mockResolvedValue(EMP);
+    loans.createLoan.mockResolvedValue({ id: 'l1' });
+    loans.submitLoan.mockResolvedValue({ id: 'l1' });
+    await call(createLoanRequest, { user, body: { amount: 900000, reason: 'Plot', numberOfInstallments: 60 } });
+    expect(loans.createLoan.mock.calls[0][2].numberOfInstallments).toBe(60);
+    prisma.employeeLoanType.findUnique.mockResolvedValueOnce({ maxInstallments: 24, maxPrincipal: null });
+    await call(createLoanRequest, { user, body: { amount: 900000, reason: 'Plot', numberOfInstallments: 36, loanTypeId: 't1' } });
+    expect(loans.createLoan.mock.calls[1][2].numberOfInstallments).toBe(24);
+  });
+
+  it('refuses more than the loan type lends', async () => {
+    prisma.employee.findFirst.mockResolvedValue(EMP);
+    prisma.employeeLoanType.findUnique.mockResolvedValueOnce({ maxInstallments: null, maxPrincipal: 100000 });
+    const { err } = await call(createLoanRequest, { user, body: { amount: 200000, reason: 'Rent', numberOfInstallments: 3, loanTypeId: 't1' } });
+    expect(err?.statusCode || err?.status).toBe(400);
+    expect(loans.createLoan).not.toHaveBeenCalled();
   });
 });
 

@@ -20,6 +20,8 @@ import 'profile_widgets.dart';
 import 'sync_status.dart';
 import '../leave/leave_data.dart';
 import '../leave/leave_config.dart';
+import '../attendance/attendance_data.dart';
+import '../attendance/attendance_screens.dart';
 import '../leave/leave_screens.dart';
 import '../compliance/closeout_screens.dart';
 import '../compliance/compliance_data.dart';
@@ -111,8 +113,10 @@ class StaffMeTab extends ConsumerWidget {
           if (session.isMultiCompany) const _CompanyGroup(index: 2),
 
           // In-app HR (only where HR & Payroll is switched on): my leave, and leave to approve.
-          if (session.leaveOn || session.leaveApprove || session.leaveConfigure)
+          if (session.leaveOn || session.leaveApprove || session.leaveConfigure || session.attendanceOn)
             SettingsGroup(title: tr('HR'), index: g++, children: [
+              if (session.attendanceOn)
+                SettingsRow(icon: Iconsax.finger_scan, color: Accents.violet, title: tr('My attendance'), subtitle: tr('Clock in and out with a selfie at an approved location'), onTap: () => open(const MyAttendanceScreen())),
               if (session.leaveOn)
                 SettingsRow(icon: Iconsax.calendar_1, color: Accents.teal, title: tr('My leave'), subtitle: tr('Balance, requests and requesting leave'), onTap: () => open(const MyLeaveScreen())),
               if (session.leaveApprove)

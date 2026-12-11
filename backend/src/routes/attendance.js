@@ -9,16 +9,21 @@ const router = Router();
 
 /* Self-service — available to all staff */
 router.get('/mine', requirePermission('attendance.self.view'), att.myRecords);
+router.get('/locations/mine', requirePermission('attendance.self.view'), att.myLocations);
+router.get('/network/mine', requirePermission('attendance.shift.manage'), att.myNetwork);
+router.get('/mine/summary', requirePermission('attendance.self.view'), att.mySummary);
+router.get('/mine/export', requirePermission('attendance.self.view'), att.myExport);
 router.get('/timesheet/mine', requirePermission('attendance.self.view'), att.myTimesheet);
 router.post('/timesheet/build', requirePermission('attendance.self.view'), att.buildMyTimesheet);
 router.post('/timesheet/:id/submit', requirePermission('attendance.self.view'), att.submitTimesheet);
-router.post('/punch', requirePermission('attendance.self.view'), att.punch);
+router.post('/punch', requirePermission('attendance.self.view'), att.selfieUpload.single('selfie'), att.punch);
 router.get('/permissions/me', (req, res) => {
   const keys = ['attendance.self.view', 'attendance.self.correct', 'attendance.team.view', 'attendance.team.manage', 'attendance.hr.manage', 'attendance.shift.manage', 'attendance.overtime.approve', 'attendance.report.view'];
   res.json({ success: true, data: Object.fromEntries(keys.map((k) => [k, roleHasPermission(req.user.role, k) || (req.user.hrPermissions || []).includes(k)])) });
 });
 
 /* Corrections */
+router.get('/corrections/mine', requirePermission('attendance.self.view'), att.myCorrections);
 router.post('/:id/corrections', requirePermission('attendance.self.correct'), att.createCorrection);
 router.get('/corrections/queue', requireAnyPermission('attendance.team.manage', 'attendance.hr.manage'), att.correctionQueue);
 router.post('/corrections/:id/decide', requireAnyPermission('attendance.team.manage', 'attendance.hr.manage'), att.decideCorrection);
@@ -28,6 +33,8 @@ router.get('/corrections/:id/audit', requireAnyPermission('attendance.self.corre
 router.post('/timesheet/:id/approve', requireAnyPermission('attendance.team.manage', 'attendance.hr.manage'), att.approveTimesheet);
 
 /* Team / HR entry & views */
+router.get('/punches/:id/selfie', requireAnyPermission('attendance.team.view', 'attendance.team.manage', 'attendance.hr.manage'), att.punchSelfie);
+router.get('/:id/punches', requireAnyPermission('attendance.team.view', 'attendance.team.manage', 'attendance.hr.manage'), att.recordPunches);
 router.get('/day', requireAnyPermission('attendance.team.view', 'attendance.hr.manage', 'attendance.report.view'), att.dayView);
 router.post('/entry', requireAnyPermission('attendance.team.manage', 'attendance.hr.manage'), att.entry);
 router.post('/:id/recompute', requireAnyPermission('attendance.team.manage', 'attendance.hr.manage'), att.recompute);

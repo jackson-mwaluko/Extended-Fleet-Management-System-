@@ -5,11 +5,17 @@ import asyncHandler from '../../utils/asyncHandler.js';
 import ApiError from '../../utils/ApiError.js';
 import { logActivity } from '../../utils/activity.js';
 import { buildListWorkbook, firstCompanyName, sendWorkbook } from '../../utils/exporter.js';
-import { computeAndUpsert, startOfDay } from '../../services/attendance/attendance.service.js';
+import { computeAndUpsert, startOfDay, resolveShift } from '../../services/attendance/attendance.service.js';
+import { roleHasPermission } from '../../config/permissions.js';
 import * as corr from '../../services/attendance/correction.service.js';
+import {
+  GUARDED_PUNCHES, ClockRefused, checkSelfie, checkLocation, checkLiveness, companyLocations, locationNetworks, networkLocation, normalizeIp,
+} from '../../services/attendance/clockGuard.service.js';
+import { storePrivateFile, readPrivateFile } from '../../services/storage.service.js';
 import { syncAttendanceToPayroll, buildTimesheet } from '../../services/attendance/payrollSync.service.js';
 
 export const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 8 * 1024 * 1024 } });
+export const selfieUpload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 6 * 1024 * 1024, files: 1 } });
 const ok = (res, data, meta) => res.json({ success: true, data, ...(meta ? { meta } : {}) });
 const num = (v) => (v == null ? 0 : Number(v));
 const companyOf = (req, fallback) => req.actingCompanyId || req.body?.companyId || req.query?.companyId || fallback;
@@ -36,17 +42,169 @@ export const myTimesheet = asyncHandler(async (req, res) => {
   ok(res, await prisma.timesheet.findMany({ where: { companyId: emp.companyId, employeeId: emp.id }, include: { entries: { orderBy: { workDate: 'asc' } } }, orderBy: { periodStart: 'desc' } }));
 });
 
-/** Web / mobile check-in or check-out — records a punch then recomputes the day. */
+/* ── My month: working days, export and my correction requests ── */
+const EAT_MS = 3 * 3600000;
+const eatTime = (t) => (t ? new Date(new Date(t).getTime() + EAT_MS).toISOString().slice(11, 16) : '');
+const WEEKDAY_NAMES = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+
+/** "2026-12" (or this month in East Africa) → its first and last day. */
+export function monthRange(month, now = new Date()) {
+  const m = /^\d{4}-(0[1-9]|1[0-2])$/.test(month || '') ? month : new Date(now.getTime() + EAT_MS).toISOString().slice(0, 7);
+  const [y, mo] = m.split('-').map(Number);
+  return { month: m, from: new Date(Date.UTC(y, mo - 1, 1)), to: new Date(Date.UTC(y, mo, 0)) };
+}
+
+/** Working days in a month: days on the working weekdays (Mon=1..Sun=7) that are not public holidays. */
+export function workingDaysInMonth(month, workingWeekdays = [1, 2, 3, 4, 5], holidays = []) {
+  const { from, to } = monthRange(month);
+  let count = 0;
+  for (let d = new Date(from); d <= to; d = new Date(d.getTime() + 86400000)) {
+    const wd = d.getUTCDay() === 0 ? 7 : d.getUTCDay();
+    if (!workingWeekdays.includes(wd)) continue;
+    const holiday = holidays.some((h) => {
+      const hd = new Date(h.date);
+      return h.isRecurring
+        ? hd.getUTCMonth() === d.getUTCMonth() && hd.getUTCDate() === d.getUTCDate()
+        : startOfDay(hd).getTime() === d.getTime();
+    });
+    if (!holiday) count += 1;
+  }
+  return count;
+}
+
+// GET /attendance/mine/summary?month=YYYY-MM
+export const mySummary = asyncHandler(async (req, res) => {
+  const emp = await selfEmployee(req);
+  const { month, from } = monthRange(req.query.month);
+  const assignment = await resolveShift(emp.companyId, emp.id, from);
+  let weekdays = assignment?.schedule?.workDays?.length ? assignment.schedule.workDays.filter((d) => d.isWorking).map((d) => d.weekday) : null;
+  if (!weekdays) {
+    const cal = await prisma.workCalendar.findFirst({ where: { OR: [{ companyId: emp.companyId }, { companyId: null }], isActive: true }, orderBy: { isDefault: 'desc' } });
+    weekdays = cal?.workingDays?.length ? cal.workingDays : [1, 2, 3, 4, 5];
+  }
+  const holidays = await prisma.holiday.findMany({ where: { isActive: true, OR: [{ companyId: emp.companyId }, { companyId: null }] }, select: { date: true, isRecurring: true } });
+  ok(res, { month, workingDays: workingDaysInMonth(month, weekdays, holidays) });
+});
+
+// GET /attendance/mine/export?month=YYYY-MM
+export const myExport = asyncHandler(async (req, res) => {
+  const emp = await selfEmployee(req);
+  const { month, from, to } = monthRange(req.query.month);
+  const rows = await prisma.attendanceRecord.findMany({ where: { companyId: emp.companyId, employeeId: emp.id, workDate: { gte: from, lte: to } }, orderBy: { workDate: 'asc' } });
+  const wb = await buildListWorkbook({
+    title: `My attendance ${month}`, subtitle: `${emp.firstName} ${emp.lastName}`.trim(), companyName: await firstCompanyName(),
+    columns: ['Date', 'Day', 'Clock in', 'Break out', 'Break in', 'Clock out', 'Worked (h)', 'Overtime (h)', 'Status'],
+    rows: rows.map((r) => [
+      new Date(r.workDate).toISOString().slice(0, 10), WEEKDAY_NAMES[new Date(r.workDate).getUTCDay()],
+      eatTime(r.clockIn), eatTime(r.breakStart), eatTime(r.breakEnd), eatTime(r.clockOut),
+      num(r.workedHours), num(r.overtimeHours) + num(r.weekendOvertimeHours) + num(r.holidayOvertimeHours), r.status,
+    ]),
+  });
+  await sendWorkbook(res, wb, `my-attendance-${month}.xlsx`);
+});
+
+// GET /attendance/corrections/mine
+export const myCorrections = asyncHandler(async (req, res) => {
+  const emp = await selfEmployee(req);
+  ok(res, await prisma.attendanceCorrectionRequest.findMany({
+    where: { employeeId: emp.id },
+    include: { record: { select: { workDate: true } }, approvals: { orderBy: { sequence: 'asc' } } },
+    orderBy: { createdAt: 'desc' }, take: 100,
+  }));
+});
+
+/**
+ * Web / mobile check-in or check-out — records a punch then recomputes the day.
+ * Clock in and clock out need a live selfie (multipart field "selfie") and a GPS
+ * position inside an attendance location HR has set up; otherwise nothing is
+ * recorded and the attempt is logged for HR.
+ */
 export const punch = asyncHandler(async (req, res) => {
   const emp = await selfEmployee(req);
-  const { type, source = 'WEB', gpsLat, gpsLng, deviceId, locationId } = req.body;
+  const { type, deviceId } = req.body;
+  const source = ['WEB', 'MOBILE'].includes(req.body.source) ? req.body.source : 'WEB';
   if (!['CLOCK_IN', 'CLOCK_OUT', 'BREAK_START', 'BREAK_END'].includes(type)) throw ApiError.badRequest('Invalid punch type');
   const now = new Date();
-  const workDate = startOfDay(req.body.workDate || now);
-  await prisma.attendancePunch.create({ data: { companyId: emp.companyId, employeeId: emp.id, workDate, type, timestamp: now, source, deviceId: deviceId || null, locationId: locationId || null, gpsLat: gpsLat ?? null, gpsLng: gpsLng ?? null } });
-  const { record, computed } = await computeAndUpsert(emp.companyId, emp.id, workDate, { source, gpsLat, gpsLng, deviceId, locationId }, req.user.id);
-  await logActivity({ userId: req.user.id, action: `ATTENDANCE_${type}`, entity: 'AttendanceRecord', entityId: record.id });
-  ok(res, { record, computed });
+  // A person clocks in for today only; the date is the server's, never the client's.
+  const workDate = startOfDay(now);
+
+  let guard = null;
+  let selfieKey = null;
+  if (GUARDED_PUNCHES.includes(type)) {
+    try {
+      const ext = checkSelfie(req.file);
+      guard = await checkLocation(emp.companyId, req.body, { ip: req.ip });
+      guard.liveness = checkLiveness(req.body.liveness);
+      const stored = await storePrivateFile({ bucket: 'hr-document', buffer: req.file.buffer, originalName: `selfie-${emp.id}-${type.toLowerCase()}.${ext}`, mimeType: req.file.mimetype || `image/${ext === 'jpg' ? 'jpeg' : ext}` });
+      selfieKey = stored.key;
+    } catch (e) {
+      if (!(e instanceof ClockRefused)) throw e;
+      await logActivity({ userId: req.user.id, action: 'ATTENDANCE_PUNCH_REFUSED', entity: 'Employee', entityId: emp.id, metadata: { type, source, code: e.code, ...e.details } });
+      throw new ApiError(e.code === 'OUTSIDE_LOCATION' || e.code === 'NO_LOCATIONS' ? 403 : 400, e.message, { code: e.code, ...e.details });
+    }
+  } else {
+    const open = await prisma.attendanceRecord.findFirst({ where: { companyId: emp.companyId, employeeId: emp.id, workDate }, select: { clockIn: true, clockOut: true } });
+    if (!open?.clockIn || open.clockOut) throw ApiError.badRequest('Clock in before taking a break.');
+  }
+
+  const gpsLat = guard ? guard.lat : null;
+  const gpsLng = guard ? guard.lng : null;
+  const locationId = guard?.location.id || null;
+  await prisma.attendancePunch.create({
+    data: {
+      companyId: emp.companyId, employeeId: emp.id, workDate, type, timestamp: now, source, deviceId: deviceId || null, locationId, gpsLat, gpsLng,
+      raw: guard ? {
+        selfieKey, distanceMeters: guard.distance, accuracy: guard.accuracy, locationName: guard.location.name,
+        faceScore: req.body.faceScore != null ? Number(req.body.faceScore) : null,
+        method: guard.method, liveness: guard.liveness, ...(guard.method === 'NETWORK' ? { ip: normalizeIp(req.ip) } : {}),
+      } : undefined,
+    },
+  });
+  const { record, computed } = await computeAndUpsert(emp.companyId, emp.id, workDate, { source, gpsLat: gpsLat ?? undefined, gpsLng: gpsLng ?? undefined, deviceId, locationId: locationId ?? undefined }, req.user.id);
+  await logActivity({ userId: req.user.id, action: `ATTENDANCE_${type}`, entity: 'AttendanceRecord', entityId: record.id, metadata: guard ? { location: guard.location.name, distance: guard.distance } : undefined });
+  ok(res, { record, computed, location: guard ? { id: guard.location.id, name: guard.location.name, distance: guard.distance, method: guard.method } : null });
+});
+
+// GET /attendance/locations/mine — where I may clock in and out.
+export const myLocations = asyncHandler(async (req, res) => {
+  const emp = await selfEmployee(req);
+  const all = await companyLocations(emp.companyId);
+  // `network` says whether this connection is one of the office networks, so a computer without GPS can still clock in there.
+  const onNetwork = networkLocation(all, await locationNetworks(), normalizeIp(req.ip));
+  res.json({
+    success: true,
+    data: all.filter((l) => l.gpsLat != null && l.gpsLng != null),
+    network: onNetwork ? { locationId: onNetwork.id, locationName: onNetwork.name } : null,
+  });
+});
+
+// GET /attendance/network/mine — this connection's address, for HR to register an office network.
+export const myNetwork = asyncHandler(async (req, res) => {
+  ok(res, { ip: normalizeIp(req.ip) || null });
+});
+
+/* ── Punches and selfies (supervisors / HR) ───────────── */
+// GET /attendance/:id/punches — the punches behind one day, with where and whether a selfie was taken.
+export const recordPunches = asyncHandler(async (req, res) => {
+  const record = await prisma.attendanceRecord.findUnique({ where: { id: req.params.id }, select: { companyId: true, employeeId: true, workDate: true } });
+  if (!record || (companyOf(req) && record.companyId !== companyOf(req))) throw ApiError.notFound('Attendance record not found');
+  const punches = await prisma.attendancePunch.findMany({ where: { employeeId: record.employeeId, workDate: record.workDate }, orderBy: { timestamp: 'asc' } });
+  ok(res, punches.map(({ raw, ...p }) => ({
+    ...p, hasSelfie: !!raw?.selfieKey, distanceMeters: raw?.distanceMeters ?? null, accuracy: raw?.accuracy ?? null, locationName: raw?.locationName ?? null,
+    method: raw?.method ?? null, livenessPassed: raw?.liveness?.passed === true,
+  })));
+});
+
+// GET /attendance/punches/:id/selfie
+export const punchSelfie = asyncHandler(async (req, res) => {
+  const p = await prisma.attendancePunch.findUnique({ where: { id: req.params.id } });
+  if (!p || !p.raw?.selfieKey || (companyOf(req) && p.companyId !== companyOf(req))) throw ApiError.notFound('Selfie not found');
+  const buf = await readPrivateFile(p.raw.selfieKey);
+  if (!buf) throw ApiError.notFound('Selfie not found');
+  const ext = String(p.raw.selfieKey).split('.').pop().toLowerCase();
+  res.setHeader('Content-Type', ext === 'png' ? 'image/png' : ext === 'webp' ? 'image/webp' : 'image/jpeg');
+  res.setHeader('Cache-Control', 'private, no-store');
+  res.send(buf);
 });
 
 /* ── Team / HR / supervisor entry ─────────────────────── */
@@ -79,7 +237,18 @@ export const recompute = asyncHandler(async (req, res) => {
 });
 
 /* ── Corrections ──────────────────────────────────────── */
+const canManageAttendance = (user) => ['attendance.team.manage', 'attendance.hr.manage']
+  .some((k) => roleHasPermission(user.role, k) || (user.hrPermissions || []).includes(k));
+
 export const createCorrection = asyncHandler(async (req, res) => {
+  if (!String(req.body?.reason || '').trim()) throw ApiError.badRequest('Give a reason for the correction.');
+  const record = await prisma.attendanceRecord.findUnique({ where: { id: req.params.id }, select: { employeeId: true } });
+  if (!record) throw ApiError.notFound('Attendance record not found');
+  // Staff correct their own days; supervisors and HR may raise one for anyone.
+  if (!canManageAttendance(req.user)) {
+    const emp = await selfEmployee(req);
+    if (emp.id !== record.employeeId) throw ApiError.forbidden('You can only ask to correct your own attendance.');
+  }
   const c = await corr.createCorrection(req.params.id, req.user.id, req.body);
   await logActivity({ userId: req.user.id, action: 'ATTENDANCE_CORRECTION_REQUEST', entity: 'AttendanceCorrectionRequest', entityId: c.id });
   ok(res, c);

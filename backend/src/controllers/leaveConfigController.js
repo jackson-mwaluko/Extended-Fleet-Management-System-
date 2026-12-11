@@ -7,7 +7,33 @@ import { hrCrud } from './hrOrgController.js';
 import { leaveCompanyScopeWhere } from '../utils/leaveScope.js';
 
 // Soft-deletable, fully-audited config models reuse the shared HR CRUD factory.
-export const leaveTypes = hrCrud('leaveType', { searchFields: ['name', 'code'], entity: 'LeaveType' });
+const leaveTypeCrud = hrCrud('leaveType', { searchFields: ['name', 'code'], entity: 'LeaveType' });
+
+/**
+ * Leave types the caller can use or manage: their HR company scope, plus the
+ * company on their own employee record and types shared with every company.
+ * (Employees and drivers often have no company on their login account, which
+ * used to leave their "Request Leave" form with no types to choose from.)
+ */
+export async function leaveTypeScope(user, actingCompanyId) {
+  const [scope, emp] = await Promise.all([
+    leaveCompanyScopeWhere(user, actingCompanyId),
+    prisma.employee.findFirst({ where: { userId: user.id, deletedAt: null }, select: { companyId: true } }),
+  ]);
+  const own = [{ companyId: null }];
+  if (emp?.companyId) own.push({ companyId: emp.companyId });
+  return { OR: [scope, ...own] };
+}
+
+export const leaveTypes = {
+  ...leaveTypeCrud,
+  list: asyncHandler(async (req, res) => {
+    const and = [await leaveTypeScope(req.user, req.actingCompanyId), { deletedAt: null }];
+    if (req.query.search) and.push({ OR: ['name', 'code'].map((f) => ({ [f]: { contains: req.query.search, mode: 'insensitive' } })) });
+    const data = await prisma.leaveType.findMany({ where: { AND: and }, orderBy: { createdAt: 'desc' }, take: 500 });
+    res.json({ success: true, data });
+  }),
+};
 export const leavePolicies = hrCrud('leavePolicy', { searchFields: ['name'], include: { leaveType: { select: { id: true, name: true } } }, entity: 'LeavePolicy' });
 export const workCalendars = hrCrud('workCalendar', { searchFields: ['name'], include: { holidays: true }, entity: 'WorkCalendar' });
 

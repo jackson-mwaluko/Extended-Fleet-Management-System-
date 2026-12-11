@@ -2,7 +2,11 @@ import { useEffect, useState, useCallback } from 'react';
 import {
   Box, Card, CardContent, Grid, Typography, TextField, MenuItem, Button, Table, TableHead, TableRow,
   TableCell, TableBody, Dialog, DialogTitle, DialogContent, DialogActions, Switch, FormControlLabel, Divider, Stack,
+  Autocomplete, InputAdornment, IconButton, Tooltip,
 } from '@mui/material';
+import EditIcon from '@mui/icons-material/EditOutlined';
+import DeleteIcon from '@mui/icons-material/DeleteOutline';
+import { useEmployeeOptions, empName } from '../payroll/payrollLookups.js';
 import { api } from '../../api/client.js';
 import { PageHeader, EmptyState } from '../../components/common/ui.jsx';
 import { useToast } from '../../context/ToastContext.jsx';
@@ -17,6 +21,103 @@ const BLANK = {
 };
 const NUM = ['maxPercentBasic', 'maxPercentNet', 'maxFixedAmount', 'minServiceMonths', 'maxAdvancesPerYear', 'waitingPeriodDays', 'minRemainingNet', 'maxRecoveryPeriods', 'adminFeePercent', 'adminFeeFixed', 'gceoThreshold'];
 const BOOL = ['isActive', 'allowDuringProbation', 'allowWithOutstanding', 'allowDuringNotice', 'allowOneTimeRecovery', 'allowMultiPeriodRecovery', 'requireManager', 'requireHr', 'requireFinance'];
+
+/**
+ * HR's percentage of salary for one employee. It replaces the policy's
+ * "% of basic" and "% of net" for that person; the fixed maximum still applies.
+ */
+export function EmployeeLimits() {
+  const { toast } = useToast();
+  const employees = useEmployeeOptions();
+  const [rows, setRows] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [dlg, setDlg] = useState(null); // { employee, percent, note, editing }
+  const [saving, setSaving] = useState(false);
+
+  const load = useCallback(() => {
+    setLoading(true);
+    api.get('/advances/employee-limits', { _silent: true }).then((r) => setRows(r.data?.data || [])).catch(() => setRows([])).finally(() => setLoading(false));
+  }, []);
+  useEffect(load, [load]);
+
+  const save = async () => {
+    setSaving(true);
+    try {
+      await api.put(`/advances/employee-limits/${dlg.employee.id}`, { percent: Number(dlg.percent), note: dlg.note }, { _silent: true });
+      toast.success('Limit saved'); setDlg(null); load();
+    } catch (e) { toast.error(e.response?.data?.message || 'Could not save the limit'); } finally { setSaving(false); }
+  };
+  const remove = async (row) => {
+    try { await api.delete(`/advances/employee-limits/${row.employeeId}`, { _silent: true }); toast.success(`${row.name} now follows the policy`); load(); }
+    catch (e) { toast.error(e.response?.data?.message || 'Could not remove the limit'); }
+  };
+
+  const taken = new Set(rows.map((r) => r.employeeId));
+  const pct = Number(dlg?.percent);
+  const ready = dlg?.employee && pct > 0 && pct <= 100;
+
+  return (
+    <Card variant="outlined" sx={{ mt: 2 }}>
+      <CardContent>
+        <Stack direction={{ xs: 'column', sm: 'row' }} justifyContent="space-between" alignItems={{ sm: 'center' }} spacing={1} sx={{ mb: 1.5 }}>
+          <Box>
+            <Typography variant="subtitle1" fontWeight={800}>Limit per employee</Typography>
+            <Typography variant="body2" color="text.secondary">How much of their salary one person may take as an advance. This replaces the policy's percentages for them; the policy's fixed maximum still applies.</Typography>
+          </Box>
+          <Button variant="contained" onClick={() => setDlg({ employee: null, percent: '', note: '' })}>Set a limit</Button>
+        </Stack>
+        {loading ? <Typography color="text.secondary">Loading…</Typography>
+          : rows.length === 0 ? <EmptyState title="Everyone follows the policy" subtitle="Set a limit to give one employee a different percentage." />
+            : (
+              <Table size="small">
+                <TableHead><TableRow>
+                  <TableCell>Employee</TableCell><TableCell>Department</TableCell><TableCell align="right">% of salary</TableCell><TableCell>Note</TableCell><TableCell>Set on</TableCell><TableCell align="right" />
+                </TableRow></TableHead>
+                <TableBody>
+                  {rows.map((r) => (
+                    <TableRow key={r.employeeId} hover>
+                      <TableCell>{r.name}{r.employeeNo ? ` · ${r.employeeNo}` : ''}</TableCell>
+                      <TableCell>{r.department || '—'}</TableCell>
+                      <TableCell align="right"><b>{r.percent}%</b></TableCell>
+                      <TableCell>{r.note || '—'}</TableCell>
+                      <TableCell>{r.setAt ? new Date(r.setAt).toLocaleDateString() : '—'}</TableCell>
+                      <TableCell align="right" sx={{ whiteSpace: 'nowrap' }}>
+                        <Tooltip title="Change"><IconButton size="small" aria-label={`Change limit for ${r.name}`} onClick={() => setDlg({ employee: { id: r.employeeId, firstName: r.name, lastName: '', employeeNo: r.employeeNo }, percent: r.percent, note: r.note || '', editing: true })}><EditIcon fontSize="small" /></IconButton></Tooltip>
+                        <Tooltip title="Follow the policy again"><IconButton size="small" aria-label={`Remove limit for ${r.name}`} onClick={() => remove(r)}><DeleteIcon fontSize="small" /></IconButton></Tooltip>
+                      </TableCell>
+                    </TableRow>
+                  ))}
+                </TableBody>
+              </Table>
+            )}
+      </CardContent>
+
+      <Dialog open={!!dlg} onClose={() => setDlg(null)} maxWidth="xs" fullWidth>
+        <DialogTitle>{dlg?.editing ? 'Change limit' : 'Set a limit for an employee'}</DialogTitle>
+        <DialogContent dividers>
+          {dlg && (
+            <Stack spacing={2}>
+              <Autocomplete
+                options={employees.filter((e) => !taken.has(e.id) || e.id === dlg.employee?.id)} value={dlg.employee} disabled={dlg.editing}
+                getOptionLabel={(e) => `${empName(e)}${e.employeeNo ? ` · ${e.employeeNo}` : ''}`} isOptionEqualToValue={(a, b) => a.id === b.id}
+                onChange={(_e, v) => setDlg({ ...dlg, employee: v })}
+                renderInput={(params) => <TextField {...params} label="Employee" size="small" />}
+              />
+              <TextField label="Most they can take" type="number" size="small" value={dlg.percent} onChange={(e) => setDlg({ ...dlg, percent: e.target.value })}
+                inputProps={{ min: 1, max: 100, step: 1 }} InputProps={{ endAdornment: <InputAdornment position="end">% of salary</InputAdornment> }}
+                error={dlg.percent !== '' && !(pct > 0 && pct <= 100)} helperText={dlg.percent !== '' && !(pct > 0 && pct <= 100) ? 'Between 1 and 100.' : ' '} />
+              <TextField label="Note (optional)" size="small" value={dlg.note} onChange={(e) => setDlg({ ...dlg, note: e.target.value.slice(0, 200) })} placeholder="e.g. Approved by HR committee" />
+            </Stack>
+          )}
+        </DialogContent>
+        <DialogActions>
+          <Button onClick={() => setDlg(null)}>Cancel</Button>
+          <Button variant="contained" disabled={!ready || saving} onClick={save}>{saving ? 'Saving…' : 'Save'}</Button>
+        </DialogActions>
+      </Dialog>
+    </Card>
+  );
+}
 
 export default function AdvancePolicy() {
   const { toast } = useToast();
@@ -83,6 +184,8 @@ export default function AdvancePolicy() {
               )}
         </CardContent>
       </Card>
+
+      <EmployeeLimits />
 
       <Dialog open={!!dlg} onClose={() => setDlg(null)} maxWidth="md" fullWidth>
         <DialogTitle>{dlg?.id ? 'Edit' : 'New'} advance policy</DialogTitle>

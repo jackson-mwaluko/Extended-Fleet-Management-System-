@@ -69,6 +69,29 @@ export const myApprovals = asyncHandler(async (req, res) => {
   res.json({ success: true, data: items });
 });
 
+// GET /api/leave/approvals/history?from=&to= — requests this user decided in
+// the period (approved, rejected or returned), with their own decision.
+export const myDecisions = asyncHandler(async (req, res) => {
+  const now = new Date();
+  const from = req.query.from ? new Date(req.query.from) : new Date(now.getFullYear(), now.getMonth(), 1);
+  const to = req.query.to ? new Date(req.query.to) : now;
+  if (Number.isNaN(from.getTime()) || Number.isNaN(to.getTime()) || from > to) throw ApiError.badRequest('Choose a valid period.');
+  const scope = await leaveRequestScopeWhere(req.user, req.actingCompanyId);
+  const mine = { decidedById: req.user.id, decidedAt: { gte: from, lte: to }, status: { in: ['APPROVED', 'REJECTED', 'RETURNED'] } };
+  const items = await prisma.leaveRequest.findMany({
+    where: { AND: [{ deletedAt: null }, scope, { approvals: { some: mine } }] },
+    include: {
+      leaveType: { select: { id: true, name: true, colorHex: true } },
+      employee: { select: { id: true, employeeNo: true, firstName: true, lastName: true } },
+      approvals: { where: mine, orderBy: { decidedAt: 'desc' }, take: 1, select: { status: true, decidedAt: true, comment: true, stage: true } },
+    },
+    orderBy: { updatedAt: 'desc' },
+    take: 500,
+  });
+  const data = items.map(({ approvals, ...r }) => ({ ...r, myDecision: approvals[0] || null }));
+  res.json({ success: true, data });
+});
+
 async function decide(req, res, decision) {
   const { request, current } = await loadCurrentApproval(req.params.id);
   if (!current) throw ApiError.badRequest('There is no pending approval on this request.');

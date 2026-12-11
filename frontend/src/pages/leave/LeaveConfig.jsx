@@ -41,8 +41,11 @@ import HeroIcon from '@mui/icons-material/EventAvailableOutlined';
 import LeafIcon from '@mui/icons-material/SpaOutlined';
 import PrevIcon from '@mui/icons-material/ChevronLeftRounded';
 import NextIcon from '@mui/icons-material/ChevronRightRounded';
+import RefreshIcon from '@mui/icons-material/AutorenewRounded';
+import InfoIcon from '@mui/icons-material/InfoOutlined';
 import { api } from '../../api/client.js';
 import { useToast } from '../../context/ToastContext.jsx';
+import { TYPE } from '../../theme/typeScale.js';
 
 /* ── Look ───────────────────────────────────────────────────────────────── */
 
@@ -78,6 +81,38 @@ export function guessIcon(name = '') {
   return 'calendar';
 }
 
+/* ── Days per year ─────────────────────────────────────────────────────── */
+
+export const EARN_OPTIONS = [
+  ['MONTHLY', 'Every month worked, from the start date'],
+  ['ANNUAL', 'Full amount each year, from day one'],
+];
+const round2 = (n) => Math.round(n * 100) / 100;
+
+/** "28 days" / "2.33 a month from start date" for a leave type's rule. */
+export function ruleText(rule) {
+  if (!rule || !(Number(rule.perYear) > 0)) return { days: '—', earned: 'Not set' };
+  const perYear = Number(rule.perYear);
+  const days = `${round2(perYear)} ${perYear === 1 ? 'day' : 'days'}`;
+  const who = rule.genderEligibility === 'FEMALE' ? ' · women' : rule.genderEligibility === 'MALE' ? ' · men' : '';
+  if (rule.frequency === 'MONTHLY') return { days, earned: `${round2(perYear / 12)} a month from start date${who}` };
+  return { days, earned: `Full amount each year${who}` };
+}
+
+/**
+ * Tanzania's legal minimums (Employment and Labour Relations Act, 2004), offered
+ * as a starting point when a type's name matches. HR decides what applies.
+ */
+export function legalSuggestion(name = '') {
+  const n = name.toLowerCase();
+  if (/annual|vacation/.test(n)) return { entitledDays: 28, accrualFrequency: 'MONTHLY', genderEligibility: '', note: '28 days a year, earned monthly (2.33 a month).' };
+  if (/sick|medical/.test(n)) return { entitledDays: 126, accrualFrequency: 'ANNUAL', genderEligibility: '', note: '126 days in each 36-month cycle: 63 on full pay, 63 on half pay.' };
+  if (/matern/.test(n)) return { entitledDays: 84, accrualFrequency: 'ANNUAL', genderEligibility: 'FEMALE', note: '84 days (100 for more than one child).' };
+  if (/patern/.test(n)) return { entitledDays: 3, accrualFrequency: 'ANNUAL', genderEligibility: 'MALE', note: '3 days, within 7 days of the birth.' };
+  if (/compassion|bereave|funeral/.test(n)) return { entitledDays: 4, accrualFrequency: 'ANNUAL', genderEligibility: '', note: '4 days a year.' };
+  return null;
+}
+
 /** "Compassionate Leave" → "CL". */
 export const suggestCode = (name = '') => name.trim().split(/\s+/).filter(Boolean).map((w) => w[0]).join('').toUpperCase().slice(0, 6);
 
@@ -89,7 +124,7 @@ function TypeBadge({ icon, color, size = 40 }) {
 
 function Status({ active }) {
   return (
-    <Box component="span" sx={{ px: 1.25, py: 0.4, borderRadius: '8px', fontSize: 13, fontWeight: 800, color: active ? 'success.dark' : 'text.secondary', bgcolor: (t) => alpha(active ? t.palette.success.main : t.palette.text.primary, active ? 0.13 : 0.07) }}>
+    <Box component="span" sx={{ px: 1.25, py: 0.4, borderRadius: '8px', fontSize: TYPE.lede, fontWeight: 800, color: active ? 'success.dark' : 'text.secondary', bgcolor: (t) => alpha(active ? t.palette.success.main : t.palette.text.primary, active ? 0.13 : 0.07) }}>
       {active ? 'Active' : 'Inactive'}
     </Box>
   );
@@ -105,7 +140,7 @@ function YesNo({ value }) {
 }
 
 const Pill = ({ children, tone = 'primary' }) => (
-  <Box component="span" sx={{ display: 'inline-block', px: 1, py: 0.25, mr: 0.5, mb: 0.25, borderRadius: '8px', fontSize: 12.5, fontWeight: 750, color: `${tone}.dark`, bgcolor: (t) => alpha(t.palette[tone].main, 0.12) }}>{children}</Box>
+  <Box component="span" sx={{ display: 'inline-block', px: 1, py: 0.25, mr: 0.5, mb: 0.25, borderRadius: '8px', fontSize: TYPE.small, fontWeight: 750, color: `${tone}.dark`, bgcolor: (t) => alpha(t.palette[tone].main, 0.12) }}>{children}</Box>
 );
 
 /* ── What each tab holds ───────────────────────────────────────────────── */
@@ -128,12 +163,12 @@ const RESOURCES = [
     columns: [
       ['Policy', (r, x) => <Stack direction="row" spacing={1.5} alignItems="center"><TypeBadge icon={x.iconOf(r.leaveTypeId, r.leaveType?.name)} color={x.colorOf(r.leaveTypeId)} size={36} /><Box><Typography fontWeight={750}>{r.name}</Typography><Typography variant="caption" color="text.secondary">{r.leaveType?.name || '—'}</Typography></Box></Stack>],
       ['Entitled', (r) => (r.entitledDays != null ? `${r.entitledDays} days / year` : '—')],
-      ['Accrual', (r) => cap(r.accrualFrequency)],
+      ['Earned', (r) => ruleText({ perYear: r.entitledDays, frequency: r.accrualFrequency, genderEligibility: r.genderEligibility }).earned],
       ['Approvals', (r) => <>{r.requiresManagerApproval && <Pill>Manager</Pill>}{r.requiresHrApproval && <Pill tone="secondary">HR</Pill>}{r.requiresFinalApproval && <Pill tone="warning">Final</Pill>}{!r.requiresManagerApproval && !r.requiresHrApproval && !r.requiresFinalApproval && '—'}</>],
     ],
     sections: [
       ['Policy', [f('name', 'Policy name', 'text', { required: true }), f('leaveTypeId', 'Leave type', 'select', { required: true, source: 'leaveTypes' })]],
-      ['Entitlement', [f('entitledDays', 'Entitled days per year', 'number'), f('accrualFrequency', 'Accrual', 'select', { options: [['NONE', 'None'], ['MONTHLY', 'Monthly'], ['ANNUAL', 'Annual']] }), f('carryForwardLimit', 'Carry-forward limit (days)', 'number'), f('carryForwardExpiryMonths', 'Carry-forward expires after (months)', 'number')]],
+      ['Entitlement', [f('entitledDays', 'Entitled days per year', 'number'), f('accrualFrequency', 'How the days are earned', 'select', { options: [['MONTHLY', 'Every month worked, from the start date'], ['ANNUAL', 'Full amount each year, from day one']] }), f('carryForwardLimit', 'Carry-forward limit (days)', 'number'), f('carryForwardExpiryMonths', 'Carry-forward expires after (months)', 'number')]],
       ['Request rules', [f('minNoticeDays', 'Minimum notice (days)', 'number'), f('maxConsecutiveDays', 'Maximum consecutive days', 'number'), f('minRequestDays', 'Minimum request (days)', 'number'), f('genderEligibility', 'Only for', 'select', { options: [['', 'Everyone'], ['MALE', 'Men'], ['FEMALE', 'Women']] }), f('approvalSlaHours', 'Approval deadline (hours)', 'number')]],
       ['Options', [f('allowHalfDay', 'Allow half days', 'switch'), f('requiresDocument', 'Needs a supporting document', 'switch'), f('probationRestricted', 'Not during probation', 'switch'), f('includeWeekends', 'Count weekends', 'switch'), f('includePublicHolidays', 'Count public holidays', 'switch'), f('allowNegativeBalance', 'Allow a negative balance', 'switch'), f('encashable', 'Can be paid out', 'switch')]],
       ['Approvals', [f('requiresManagerApproval', 'Manager approves', 'switch'), f('requiresHrApproval', 'HR approves', 'switch'), f('requiresFinalApproval', 'Final approval', 'switch')]],
@@ -146,7 +181,7 @@ const RESOURCES = [
     search: (r) => r.name,
     columns: [
       ['Calendar', (r) => <Typography fontWeight={750}>{r.name}</Typography>],
-      ['Working days', (r) => <Stack direction="row" spacing={0.5}>{WEEKDAYS.map(([n, l]) => <Box key={n} sx={{ width: 34, py: 0.4, textAlign: 'center', borderRadius: '8px', fontSize: 12, fontWeight: 800, color: (r.workingDays || []).includes(n) ? 'primary.contrastText' : 'text.disabled', bgcolor: (t) => ((r.workingDays || []).includes(n) ? t.palette.primary.main : alpha(t.palette.text.primary, 0.05)) }}>{l}</Box>)}</Stack>],
+      ['Working days', (r) => <Stack direction="row" spacing={0.5}>{WEEKDAYS.map(([n, l]) => <Box key={n} sx={{ width: 34, py: 0.4, textAlign: 'center', borderRadius: '8px', fontSize: TYPE.small, fontWeight: 800, color: (r.workingDays || []).includes(n) ? 'primary.contrastText' : 'text.disabled', bgcolor: (t) => ((r.workingDays || []).includes(n) ? t.palette.primary.main : alpha(t.palette.text.primary, 0.05)) }}>{l}</Box>)}</Stack>],
       ['Default', (r) => <YesNo value={r.isDefault} />],
     ],
     sections: [['Calendar', [f('name', 'Calendar name', 'text', { required: true }), f('workingDays', 'Working days', 'weekdays'), f('isDefault', 'Default calendar', 'switch')]]],
@@ -188,7 +223,7 @@ function DialogHead({ icon: Icon, title, subtitle, onClose }) {
     <Stack direction="row" spacing={2} alignItems="flex-start" sx={{ p: 3, pb: 2 }}>
       <Box sx={{ width: 56, height: 56, flexShrink: 0, borderRadius: '16px', display: 'grid', placeItems: 'center', color: 'primary.main', bgcolor: (t) => alpha(t.palette.primary.main, 0.1) }}><Icon sx={{ fontSize: 30 }} /></Box>
       <Box sx={{ flex: 1, minWidth: 0 }}>
-        <Typography id="config-dialog-title" sx={{ fontWeight: 850, fontSize: 21 }}>{title}</Typography>
+        <Typography id="config-dialog-title" sx={{ fontWeight: 850, fontSize: TYPE.section }}>{title}</Typography>
         <Typography variant="body2" color="text.secondary">{subtitle}</Typography>
       </Box>
       <IconButton aria-label="Close" onClick={onClose}><CloseIcon /></IconButton>
@@ -206,12 +241,17 @@ function DialogFoot({ onClose, onSave, saving, label }) {
 }
 
 /** Create or edit a leave type: name, code, icon, colour, paid, description. */
-function LeaveTypeDialog({ initial, onClose, onSaved }) {
+function LeaveTypeDialog({ initial, rule, onClose, onSaved }) {
   const { toast } = useToast();
   const editing = Boolean(initial?.id);
   const [form, setForm] = useState({
     name: initial?.name || '', code: initial?.code || '', description: initial?.description || '',
     colorHex: initial?.colorHex || COLOURS[0][1], isPaid: initial?.isPaid ?? true, icon: initial?.icon || 'calendar',
+  });
+  const [days, setDays] = useState({
+    entitledDays: rule?.perYear != null ? String(rule.perYear) : '',
+    accrualFrequency: rule?.frequency === 'MONTHLY' ? 'MONTHLY' : rule ? 'ANNUAL' : 'MONTHLY',
+    genderEligibility: rule?.genderEligibility || '',
   });
   const [codeTouched, setCodeTouched] = useState(editing);
   const [allIcons, setAllIcons] = useState(!FIRST_ICONS.includes(form.icon));
@@ -224,10 +264,15 @@ function LeaveTypeDialog({ initial, onClose, onSaved }) {
     if (!form.name.trim() || !form.code.trim()) { toast.error('Give the leave type a name and a code'); return; }
     setSaving(true);
     try {
+      const perYear = days.entitledDays === '' ? null : Number(days.entitledDays);
+      if (perYear != null && (!Number.isFinite(perYear) || perYear < 0 || perYear > 366)) { toast.error('Days per year must be between 0 and 366'); setSaving(false); return; }
       const body = { name: form.name.trim(), code: form.code.trim().toUpperCase(), colorHex: form.colorHex, isPaid: form.isPaid, description: form.description.trim() || null };
       const r = editing ? await api.patch(`/leave/types/${initial.id}`, body, { _silent: true }) : await api.post('/leave/types', body, { _silent: true });
       const id = editing ? initial.id : r.data?.data?.id;
       if (id) await api.put('/leave/type-icons', { leaveTypeId: id, icon: form.icon }, { _silent: true }).catch(() => {});
+      if (id && days.entitledDays !== '') {
+        await api.put(`/leave/types/${id}/entitlement`, { entitledDays: Number(days.entitledDays), accrualFrequency: days.accrualFrequency, genderEligibility: days.genderEligibility || null }, { _silent: true });
+      }
       toast.success(editing ? 'Leave type saved' : 'Leave type created');
       onSaved();
     } catch (e) {
@@ -238,7 +283,7 @@ function LeaveTypeDialog({ initial, onClose, onSaved }) {
   return (
     <Dialog open onClose={onClose} fullWidth maxWidth="sm" aria-labelledby="config-dialog-title" PaperProps={{ sx: { borderRadius: '22px' } }}>
       <DialogHead icon={HeroIcon} title={editing ? 'Edit Leave Type' : 'Create New Leave Type'} subtitle={editing ? 'Change how this leave category works.' : 'Add a new leave category to your organisation.'} onClose={onClose} />
-      <DialogContent sx={{ px: 3, pt: 0 }}>
+      <DialogContent sx={{ px: 3, pt: '10px !important' }}>
         <Stack spacing={2.5}>
           <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2}>
             <TextField label="Leave name" required fullWidth value={form.name} sx={field}
@@ -281,11 +326,54 @@ function LeaveTypeDialog({ initial, onClose, onSaved }) {
               <Typography variant="body2" color="text.secondary">Switch on when this leave is paid.</Typography>
             </Box>
           </Stack>
+          <DaysSection name={form.name} days={days} setDays={setDays} />
           <TextField label="Description (optional)" multiline minRows={3} value={form.description} onChange={(e) => set('description', e.target.value)} placeholder="e.g. Leave granted for bereavement or family emergencies." inputProps={{ maxLength: 500 }} sx={field} />
         </Stack>
       </DialogContent>
       <DialogFoot onClose={onClose} onSave={save} saving={saving} label="Save Leave Type" />
     </Dialog>
+  );
+}
+
+/** Days per year, how they are earned and who can take the leave. */
+function DaysSection({ name, days, setDays }) {
+  const perYear = Number(days.entitledDays);
+  const hint = legalSuggestion(name);
+  const set = (k, v) => setDays((d) => ({ ...d, [k]: v }));
+  const valid = days.entitledDays === '' || (Number.isFinite(perYear) && perYear >= 0 && perYear <= 366);
+  return (
+    <Box sx={{ p: 2, borderRadius: '14px', border: '1px solid', borderColor: 'divider', bgcolor: (t) => alpha(t.palette.primary.main, 0.025) }}>
+      <Stack direction="row" justifyContent="space-between" alignItems="center" sx={{ mb: 1.5 }}>
+        <Typography sx={{ fontSize: TYPE.cardTitle, fontWeight: 850 }}>Days</Typography>
+        {hint && (
+          <Button size="small" onClick={() => setDays({ entitledDays: String(hint.entitledDays), accrualFrequency: hint.accrualFrequency, genderEligibility: hint.genderEligibility })} sx={{ textTransform: 'none', fontWeight: 750, fontSize: TYPE.small }}>
+            Use the legal minimum
+          </Button>
+        )}
+      </Stack>
+      <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2}>
+        <TextField label="Days per year" type="number" value={days.entitledDays} onChange={(e) => set('entitledDays', e.target.value)} sx={{ ...field, width: { sm: 150 } }}
+          inputProps={{ min: 0, max: 366, step: 0.5 }} error={!valid} />
+        <TextField select fullWidth label="How the days are earned" value={days.accrualFrequency} onChange={(e) => set('accrualFrequency', e.target.value)} sx={field}>
+          {EARN_OPTIONS.map(([v, l]) => <MenuItem key={v} value={v}>{l}</MenuItem>)}
+        </TextField>
+      </Stack>
+      <TextField select fullWidth label="Who can take it" value={days.genderEligibility} onChange={(e) => set('genderEligibility', e.target.value)} sx={{ ...field, mt: 2 }} SelectProps={{ displayEmpty: true }} InputLabelProps={{ shrink: true }}>
+        <MenuItem value="">Everyone</MenuItem>
+        <MenuItem value="FEMALE">Women only</MenuItem>
+        <MenuItem value="MALE">Men only</MenuItem>
+      </TextField>
+      <Stack direction="row" spacing={0.75} alignItems="flex-start" sx={{ mt: 1.5, color: 'text.secondary' }}>
+        <InfoIcon sx={{ fontSize: 17, mt: '2px' }} />
+        <Typography sx={{ fontSize: TYPE.small }}>
+          {days.entitledDays === '' ? 'Leave empty if this leave has no yearly allowance (it is only granted by HR).'
+            : days.accrualFrequency === 'MONTHLY'
+              ? `${round2(perYear / 12)} days for each full month worked, counted from the employee's start date. ${round2(perYear)} days after 12 months.`
+              : `The full ${round2(perYear)} days each year, available from the employee's start date. No share for joining mid-year.`}
+          {hint && <><br />Law: {hint.note}</>}
+        </Typography>
+      </Stack>
+    </Box>
   );
 }
 
@@ -361,7 +449,7 @@ function ResourceDialog({ resource, initial, sources, onClose, onSaved }) {
   return (
     <Dialog open onClose={onClose} fullWidth maxWidth="sm" aria-labelledby="config-dialog-title" PaperProps={{ sx: { borderRadius: '22px' } }}>
       <DialogHead icon={resource.icon} title={editing ? `Edit ${resource.one}` : `New ${resource.one}`} subtitle={resource.subtitle} onClose={onClose} />
-      <DialogContent sx={{ px: 3, pt: 0 }}>
+      <DialogContent sx={{ px: 3, pt: '10px !important' }}>
         <Stack spacing={2.5}>
           {resource.sections.map(([title, list]) => (
             <Box key={title}>
@@ -389,10 +477,24 @@ function ResourceCard({ resource, sources, icons, onIconsChanged, onTypesChanged
   const [page, setPage] = useState(0);
   const [editing, setEditing] = useState(null);
   const [menu, setMenu] = useState(null);
+  const [rules, setRules] = useState({});
+  const [recalculating, setRecalculating] = useState(false);
+  const isTypes = resource.key === 'types';
 
   const load = useCallback(async () => {
     try { setRows((await api.get(resource.endpoint)).data.data || []); } catch { setRows([]); }
-  }, [resource.endpoint]);
+    if (isTypes) api.get('/leave/entitlement-rules', { _silent: true }).then((r) => setRules(r.data.data || {})).catch(() => setRules({}));
+  }, [resource.endpoint, isTypes]);
+
+  const recalculate = async () => {
+    setRecalculating(true);
+    try {
+      const r = (await api.post('/leave/accruals/run', {}, { _silent: true })).data.data;
+      const missing = r.noStartDate ? ` ${r.noStartDate} without a start date were skipped.` : '';
+      toast.success(`Balances checked for ${r.employees} employees; ${r.updated} updated.${missing}`);
+    } catch (e) { toast.error(e.response?.data?.message || 'Could not recalculate balances'); }
+    finally { setRecalculating(false); }
+  };
   useEffect(() => { setRows(null); setQ(''); setPage(0); load(); }, [load]);
 
   const typeById = useMemo(() => new Map((sources.leaveTypesFull || []).map((t) => [t.id, t])), [sources.leaveTypesFull]);
@@ -416,6 +518,8 @@ function ResourceCard({ resource, sources, icons, onIconsChanged, onTypesChanged
   const typeColumns = [
     ['Type', (r) => <Stack direction="row" spacing={1.5} alignItems="center"><TypeBadge icon={x.iconOf(r.id, r.name)} color={r.colorHex} /><Box sx={{ minWidth: 0 }}><Typography fontWeight={750}>{r.name}</Typography>{r.description && <Typography variant="caption" color="text.secondary" display="block" noWrap sx={{ maxWidth: 320 }} title={r.description}>{r.description}</Typography>}</Box></Stack>],
     ['Code', (r) => <Typography fontWeight={700}>{r.code || '—'}</Typography>],
+    ['Days / Year', (r) => <Typography sx={{ fontSize: TYPE.body, fontWeight: 800, whiteSpace: 'nowrap', color: rules[r.id]?.perYear > 0 ? 'text.primary' : 'text.secondary' }}>{ruleText(rules[r.id]).days}</Typography>],
+    ['How It Is Earned', (r) => <Typography sx={{ fontSize: TYPE.small, color: rules[r.id]?.perYear > 0 ? 'text.primary' : 'warning.dark', fontWeight: rules[r.id]?.perYear > 0 ? 500 : 750 }}>{ruleText(rules[r.id]).earned}</Typography>],
     ['Paid', (r) => <YesNo value={r.isPaid} />],
   ];
   const columns = [...(resource.key === 'types' ? typeColumns : resource.columns), ...(resource.noStatus ? [] : [['Status', (r) => <Status active={r.isActive !== false} />]])];
@@ -425,11 +529,16 @@ function ResourceCard({ resource, sources, icons, onIconsChanged, onTypesChanged
     <Card sx={{ ...card, p: { xs: 2, md: 2.5 } }}>
       <Stack direction={{ xs: 'column', md: 'row' }} spacing={2} alignItems={{ md: 'center' }} sx={{ mb: 2 }}>
         <Box sx={{ flex: 1, minWidth: 0 }}>
-          <Typography component="h2" sx={{ fontWeight: 850, fontSize: 19 }}>{`${resource.label}${rows ? ` (${rows.length})` : ''}`}</Typography>
+          <Typography component="h2" sx={{ fontWeight: 850, fontSize: TYPE.section }}>{`${resource.label}${rows ? ` (${rows.length})` : ''}`}</Typography>
           <Typography variant="body2" color="text.secondary">{resource.subtitle}</Typography>
         </Box>
         <TextField size="small" placeholder={`Search ${resource.noun}…`} value={q} onChange={(e) => { setQ(e.target.value); setPage(0); }} inputProps={{ 'aria-label': `Search ${resource.noun}` }}
           InputProps={{ startAdornment: <InputAdornment position="start"><SearchIcon fontSize="small" /></InputAdornment> }} sx={{ ...field, width: { xs: '100%', md: 240 }, '& .MuiOutlinedInput-root': { borderRadius: '12px', height: 44 } }} />
+        {isTypes && (
+          <Tooltip title="Work out everyone's earned days again from their start date">
+            <span><Button variant="outlined" startIcon={<RefreshIcon sx={recalculating ? { animation: 'spin 1s linear infinite', '@keyframes spin': { to: { transform: 'rotate(360deg)' } } } : undefined} />} onClick={recalculate} disabled={recalculating} sx={btn}>{recalculating ? 'Recalculating…' : 'Recalculate balances'}</Button></span>
+          </Tooltip>
+        )}
         <Button variant="contained" startIcon={<AddIcon />} onClick={() => setEditing({})} sx={btn}>{`New ${resource.one}`}</Button>
       </Stack>
 
@@ -449,9 +558,11 @@ function ResourceCard({ resource, sources, icons, onIconsChanged, onTypesChanged
             </TableHead>
             <TableBody>
               {slice.map((r) => (
-                <TableRow key={r.id} hover sx={{ '& td': { py: 1.5 } }}>
+                <TableRow key={r.id} hover
+                  {...(!resource.noEdit ? { onClick: () => setEditing(r), title: 'Click to edit' } : {})}
+                  sx={{ '& td': { py: 1.5 }, ...(!resource.noEdit ? { cursor: 'pointer' } : {}) }}>
                   {columns.map(([h, render]) => <TableCell key={h}>{render(r, x)}</TableCell>)}
-                  <TableCell align="right"><IconButton aria-label={`Actions for ${r.name || x.userName(r.delegateId)}`} onClick={(e) => setMenu({ el: e.currentTarget, row: r })}><MoreVIcon /></IconButton></TableCell>
+                  <TableCell align="right"><IconButton aria-label={`Actions for ${r.name || x.userName(r.delegateId)}`} onClick={(e) => { e.stopPropagation(); setMenu({ el: e.currentTarget, row: r }); }}><MoreVIcon /></IconButton></TableCell>
                 </TableRow>
               ))}
             </TableBody>
@@ -478,7 +589,7 @@ function ResourceCard({ resource, sources, icons, onIconsChanged, onTypesChanged
         <MenuItem onClick={() => { remove(menu.row); setMenu(null); }} sx={{ color: 'error.main' }}><ListItemIcon><DeleteIcon fontSize="small" color="error" /></ListItemIcon><ListItemText>Remove</ListItemText></MenuItem>
       </Menu>
 
-      {editing && resource.key === 'types' && <LeaveTypeDialog initial={editing.id ? { ...editing, icon: x.iconOf(editing.id, editing.name) } : null} onClose={() => setEditing(null)} onSaved={saved} />}
+      {editing && resource.key === 'types' && <LeaveTypeDialog initial={editing.id ? { ...editing, icon: x.iconOf(editing.id, editing.name) } : null} rule={editing.id ? rules[editing.id] : null} onClose={() => setEditing(null)} onSaved={saved} />}
       {editing && resource.key !== 'types' && <ResourceDialog resource={resource} initial={editing} sources={sources} onClose={() => setEditing(null)} onSaved={saved} />}
     </Card>
   );
@@ -513,8 +624,8 @@ function Hero() {
           <HeroIcon sx={{ fontSize: 34 }} />
         </Box>
         <Box sx={{ minWidth: 0 }}>
-          <Typography component="h1" sx={{ fontSize: { xs: 22, md: 28 }, fontWeight: 900, letterSpacing: '-0.025em', lineHeight: 1.15 }}>Leave Configuration</Typography>
-          <Typography color="text.secondary">Manage leave types, policies, work calendars, holidays and delegations.</Typography>
+          <Typography component="h1" sx={{ fontSize: TYPE.pageTitle, fontWeight: 900, letterSpacing: '-0.025em', lineHeight: 1.15 }}>Leave Configuration</Typography>
+          <Typography color="text.secondary" sx={{ fontSize: TYPE.lede }}>Manage leave types, policies, work calendars, holidays and delegations.</Typography>
         </Box>
       </Stack>
     </Box>
@@ -545,7 +656,7 @@ export default function LeaveConfig() {
   return (
     <Box>
       <Hero />
-      <Tabs value={tab} onChange={(_, v) => setTab(v)} variant="scrollable" scrollButtons="auto" allowScrollButtonsMobile sx={{ mb: 2, borderBottom: '1px solid', borderColor: 'divider', '& .MuiTab-root': { textTransform: 'none', fontWeight: 750, minHeight: 52, gap: 0.75, fontSize: 15 }, '& .MuiTabs-indicator': { height: 3, borderRadius: '3px 3px 0 0' } }}>
+      <Tabs value={tab} onChange={(_, v) => setTab(v)} variant="scrollable" scrollButtons="auto" allowScrollButtonsMobile sx={{ mb: 2, borderBottom: '1px solid', borderColor: 'divider', '& .MuiTab-root': { textTransform: 'none', fontWeight: 750, minHeight: 52, gap: 0.75, fontSize: TYPE.body }, '& .MuiTabs-indicator': { height: 3, borderRadius: '3px 3px 0 0' } }}>
         {RESOURCES.map((r) => { const Icon = r.key === 'types' ? CalendarIcon : r.icon; return <Tab key={r.key} value={r.key} iconPosition="start" icon={<Icon fontSize="small" />} label={r.label} />; })}
       </Tabs>
       <ResourceCard key={resource.key} resource={resource} sources={sources} icons={icons} onIconsChanged={loadIcons} onTypesChanged={loadTypes} />

@@ -18,6 +18,15 @@ router.patch('/policies/:id', requirePermission('advance.configure'), ctrl.polic
 
 /* Self-service */
 router.post('/preview', requirePermission('advance.self.apply'), ctrl.preview);
+/* Salary privacy: figures stay hidden until a PIN or the app password is given */
+router.get('/privacy', requireAnyPermission('advance.self.view', 'loan.self.apply'), ctrl.privacyStatus);
+router.post('/privacy/reveal', requireAnyPermission('advance.self.view', 'loan.self.apply'), ctrl.revealSalary);
+router.put('/privacy/pin', requireAnyPermission('advance.self.view', 'loan.self.apply'), ctrl.setSalaryPin);
+router.delete('/privacy/pin', requireAnyPermission('advance.self.view', 'loan.self.apply'), ctrl.removeSalaryPin);
+/* HR: a percentage of salary per employee */
+router.get('/employee-limits', requirePermission('advance.configure'), ctrl.employeeLimits.list);
+router.put('/employee-limits/:employeeId', requirePermission('advance.configure'), ctrl.employeeLimits.save);
+router.delete('/employee-limits/:employeeId', requirePermission('advance.configure'), ctrl.employeeLimits.remove);
 router.get('/mine', requirePermission('advance.self.view'), ctrl.myRequests);
 router.post('/', requirePermission('advance.self.apply'), ctrl.createRequest);
 router.post('/:id/submit', requirePermission('advance.self.apply'), ctrl.submitRequest);

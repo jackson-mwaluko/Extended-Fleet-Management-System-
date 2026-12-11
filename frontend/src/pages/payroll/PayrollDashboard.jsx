@@ -15,7 +15,7 @@
  * company's display setting, changed under Customize.
  */
 import { useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import {
   Alert, Badge, Box, Button, ButtonBase, Card, Chip, Dialog, DialogActions, DialogContent, DialogTitle, Divider, FormControlLabel, Grid, IconButton,
   LinearProgress, MenuItem, Select, Stack, Switch, Tab, Table, TableBody, TableCell, TableHead, TableRow, Tabs, TextField, Tooltip, Typography,
@@ -55,6 +55,7 @@ import { HOWO_PICTURE, TRACTOR_PICTURE } from '../../components/dashboard/TruckP
 import { useToast } from '../../context/ToastContext.jsx';
 import { usePayrollPermissions } from '../../utils/payrollPermissions.js';
 import { NameCell, Pill, REGISTERED } from './payrollNames.jsx';
+import { TYPE } from '../../theme/typeScale.js';
 
 const card = {
   borderRadius: '16px', border: '1px solid', borderColor: (t) => alpha(t.palette.text.primary, 0.07), backgroundImage: 'none',
@@ -101,7 +102,7 @@ function Kpi({ icon: Icon, color, label, value, children }) {
         <Box sx={{ width: 52, height: 52, flexShrink: 0, borderRadius: '14px', display: 'grid', placeItems: 'center', color, bgcolor: alpha(color, 0.12) }}><Icon /></Box>
         <Box sx={{ minWidth: 0, flex: 1 }}>
           <Typography variant="body2" color="text.secondary" fontWeight={650} noWrap>{label}</Typography>
-          <Typography sx={{ fontSize: { xs: 21, xl: 25 }, fontWeight: 900, letterSpacing: '-0.025em', fontVariantNumeric: 'tabular-nums', lineHeight: 1.25, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{value}</Typography>
+          <Typography sx={{ fontSize: TYPE.figure, fontWeight: 900, letterSpacing: '-0.025em', fontVariantNumeric: 'tabular-nums', lineHeight: 1.25, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{value}</Typography>
           <Box sx={{ mt: 0.75 }}>{children}</Box>
         </Box>
       </Stack>
@@ -114,7 +115,7 @@ function SectionTitle({ icon: Icon, title, subtitle, action }) {
     <Stack direction="row" spacing={1.25} alignItems="flex-start" sx={{ mb: 1.5, minHeight: 36 }}>
       {Icon && <Icon sx={{ color: 'primary.main', mt: 0.25 }} />}
       <Box sx={{ flex: 1, minWidth: 0 }}>
-        <Typography sx={{ fontWeight: 850, fontSize: 17 }}>{title}</Typography>
+        <Typography sx={{ fontWeight: 850, fontSize: TYPE.section }}>{title}</Typography>
         {subtitle && <Typography variant="body2" color="text.secondary">{subtitle}</Typography>}
       </Box>
       {action}
@@ -123,7 +124,7 @@ function SectionTitle({ icon: Icon, title, subtitle, action }) {
 }
 
 const ViewAll = ({ onClick, children = 'View all' }) => (
-  <ButtonBase onClick={onClick} sx={{ gap: 0.5, color: 'primary.main', fontWeight: 800, fontSize: 14, borderRadius: '6px', px: 0.5 }}>{children} <ArrowIcon sx={{ fontSize: 17 }} /></ButtonBase>
+  <ButtonBase onClick={onClick} sx={{ gap: 0.5, color: 'primary.main', fontWeight: 800, fontSize: TYPE.body, borderRadius: '6px', px: 0.5 }}>{children} <ArrowIcon sx={{ fontSize: 17 }} /></ButtonBase>
 );
 
 
@@ -150,14 +151,14 @@ function Hero({ population, setPopulation, onCustomize }) {
             <WalletIcon sx={{ fontSize: 32 }} />
           </Box>
           <Box sx={{ minWidth: 0 }}>
-            <Typography component="h1" sx={{ fontSize: { xs: 22, md: 28 }, fontWeight: 900, letterSpacing: '-0.025em', lineHeight: 1.15 }}>Payroll Management</Typography>
-            <Typography color="text.secondary">Driver and staff payroll, compliance and payments for fleet operations.</Typography>
+            <Typography component="h1" sx={{ fontSize: TYPE.pageTitle, fontWeight: 900, letterSpacing: '-0.025em', lineHeight: 1.15 }}>Payroll Management</Typography>
+            <Typography color="text.secondary" sx={{ fontSize: TYPE.lede }}>Driver and staff payroll, compliance and payments for fleet operations.</Typography>
           </Box>
         </Stack>
         <Stack direction="row" spacing={1} alignItems="center">
           <Stack direction="row" role="group" aria-label="Who to show" sx={{ p: 0.5, borderRadius: '12px', bgcolor: (t) => alpha(t.palette.background.paper, 0.85), boxShadow: '0 4px 14px rgba(16,24,40,.06)' }}>
             {POPULATION.map(([key, label]) => (
-              <ButtonBase key={key} aria-pressed={population === key} onClick={() => setPopulation(key)} sx={{ px: 1.75, py: 0.85, borderRadius: '9px', fontWeight: 800, fontSize: 14, color: population === key ? 'primary.contrastText' : 'text.secondary', bgcolor: population === key ? 'primary.main' : 'transparent' }}>{label}</ButtonBase>
+              <ButtonBase key={key} aria-pressed={population === key} onClick={() => setPopulation(key)} sx={{ px: 1.75, py: 0.85, borderRadius: '9px', fontWeight: 800, fontSize: TYPE.body, color: population === key ? 'primary.contrastText' : 'text.secondary', bgcolor: population === key ? 'primary.main' : 'transparent' }}>{label}</ButtonBase>
             ))}
           </Stack>
           {onCustomize && <Tooltip title="Customize"><IconButton aria-label="Customize" onClick={onCustomize} sx={{ bgcolor: (t) => alpha(t.palette.background.paper, 0.85), borderRadius: '12px' }}><TuneIcon /></IconButton></Tooltip>}
@@ -178,7 +179,7 @@ function TrendCard({ d, months, setMonths }) {
         title="Payroll trend"
         subtitle="Gross pay by month, drivers and staff"
         action={(
-          <Select size="small" value={months} onChange={(e) => setMonths(e.target.value)} inputProps={{ 'aria-label': 'Trend months' }} sx={{ borderRadius: '10px', fontSize: 14, minWidth: 150 }}>
+          <Select size="small" value={months} onChange={(e) => setMonths(e.target.value)} inputProps={{ 'aria-label': 'Trend months' }} sx={{ borderRadius: '10px', fontSize: TYPE.body, minWidth: 150 }}>
             {[3, 6, 12].map((m) => <MenuItem key={m} value={m}>{`Last ${m} months`}</MenuItem>)}
           </Select>
         )}
@@ -192,10 +193,10 @@ function TrendCard({ d, months, setMonths }) {
               <linearGradient id="payStaff" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stopColor={STAFF} stopOpacity={0.35} /><stop offset="100%" stopColor={STAFF} stopOpacity={0.04} /></linearGradient>
             </defs>
             <CartesianGrid vertical={false} stroke={alpha(theme.palette.text.primary, 0.08)} />
-            <XAxis dataKey="label" tickLine={false} axisLine={false} tick={{ fontSize: 12, fill: theme.palette.text.secondary }} />
-            <YAxis tickLine={false} axisLine={false} width={52} tickFormatter={compact} tick={{ fontSize: 12, fill: theme.palette.text.secondary }} />
+            <XAxis dataKey="label" tickLine={false} axisLine={false} tick={{ fontSize: TYPE.small, fill: theme.palette.text.secondary }} />
+            <YAxis tickLine={false} axisLine={false} width={52} tickFormatter={compact} tick={{ fontSize: TYPE.small, fill: theme.palette.text.secondary }} />
             <RTooltip formatter={(v, name) => [money(v, d.currency), name]} />
-            <Legend iconType="circle" wrapperStyle={{ fontSize: 13 }} />
+            <Legend iconType="circle" wrapperStyle={{ fontSize: TYPE.lede }} />
             {d.population !== 'STAFF' && <Area type="monotone" stackId="g" dataKey="driversGross" name="Drivers" stroke={DRIVER} strokeWidth={2.5} fill="url(#payDrivers)" isAnimationActive={false} />}
             {d.population !== 'DRIVERS' && <Area type="monotone" stackId="g" dataKey="staffGross" name="Staff" stroke={STAFF} strokeWidth={2.5} fill="url(#payStaff)" isAnimationActive={false} />}
           </AreaChart>
@@ -221,7 +222,7 @@ function PersonnelCard({ personnel }) {
             </PieChart>
           </ResponsiveContainer>
           <Box sx={{ position: 'absolute', inset: 0, display: 'grid', placeItems: 'center', textAlign: 'center', pointerEvents: 'none' }}>
-            <Box><Typography sx={{ fontSize: 28, fontWeight: 900, lineHeight: 1 }}>{personnel.total}</Typography><Typography color="text.secondary" fontWeight={650}>Total</Typography></Box>
+            <Box><Typography sx={{ fontSize: TYPE.figure, fontWeight: 900, lineHeight: 1 }}>{personnel.total}</Typography><Typography color="text.secondary" fontWeight={650}>Total</Typography></Box>
           </Box>
         </Box>
         <Stack spacing={1.5} sx={{ flex: 1, width: '100%' }}>
@@ -239,8 +240,8 @@ function PersonnelCard({ personnel }) {
   );
 }
 
-const head = { fontWeight: 800, color: 'text.secondary', fontSize: 13, py: 1, whiteSpace: 'nowrap' };
-const cell = { py: 1, fontSize: 14 };
+const head = { fontWeight: 800, color: 'text.secondary', fontSize: TYPE.lede, py: 1, whiteSpace: 'nowrap' };
+const cell = { py: 1, fontSize: TYPE.body };
 
 function RecentRuns({ rows, currency, onOpen, onAll }) {
   return (
@@ -316,7 +317,7 @@ function QuickActions({ can, nav, openNames, names }) {
       <Stack direction="row" spacing={1.5} sx={{ flexWrap: 'wrap', rowGap: 1.5 }}>
         {actions.map(([label, Icon, onClick, , primary, count]) => (
           <Button key={label} onClick={onClick} variant={primary ? 'contained' : 'outlined'} startIcon={<Icon />} sx={{ ...btn, height: 44, px: 2.25, bgcolor: primary ? undefined : 'background.paper' }}
-            endIcon={count ? <Box component="span" sx={{ minWidth: 22, height: 22, px: 0.5, borderRadius: '11px', bgcolor: 'error.main', color: '#fff', fontSize: 12, fontWeight: 900, display: 'grid', placeItems: 'center' }}>{count}</Box> : null}
+            endIcon={count ? <Box component="span" sx={{ minWidth: 22, height: 22, px: 0.5, borderRadius: '11px', bgcolor: 'error.main', color: '#fff', fontSize: TYPE.small, fontWeight: 900, display: 'grid', placeItems: 'center' }}>{count}</Box> : null}
           >
             {label}
           </Button>
@@ -365,7 +366,7 @@ function Movement({ d, display }) {
           {steps.map(([label, value, sub, tone], i) => (
             <Box key={label} sx={{ p: 1.75, borderRadius: '12px', border: '1px solid', borderColor: (t) => alpha(tone === 'default' ? t.palette.text.primary : t.palette[tone].main, 0.18), bgcolor: (t) => alpha(tone === 'default' ? t.palette.text.primary : t.palette[tone].main, 0.05), position: 'relative' }}>
               <Typography variant="body2" color="text.secondary" fontWeight={700}>{label}</Typography>
-              <Typography sx={{ fontWeight: 900, fontSize: 18, fontVariantNumeric: 'tabular-nums', color: tone === 'default' || tone === 'primary' ? 'text.primary' : `${tone}.dark` }}>{value}</Typography>
+              <Typography sx={{ fontWeight: 900, fontSize: TYPE.section, fontVariantNumeric: 'tabular-nums', color: tone === 'default' || tone === 'primary' ? 'text.primary' : `${tone}.dark` }}>{value}</Typography>
               <Typography variant="caption" color="text.secondary">{sub}</Typography>
               {i < steps.length - 1 && <ArrowIcon sx={{ display: { xs: 'none', lg: 'block' }, position: 'absolute', right: -16, top: '50%', mt: '-10px', fontSize: 20, color: 'text.disabled', zIndex: 1 }} />}
             </Box>
@@ -494,7 +495,9 @@ export default function PayrollDashboard() {
   const { can } = usePayrollPermissions();
   const [population, setPopulation] = useState(null);
   const [months, setMonths] = useState(null);
-  const [tab, setTab] = useState('overview');
+  // ?tab=names (the HR dashboard's discrepancy alert) opens that tab.
+  const [searchParams] = useSearchParams();
+  const [tab, setTab] = useState(['overview', 'movement', 'names'].includes(searchParams.get('tab')) ? searchParams.get('tab') : 'overview');
   const [customize, setCustomize] = useState(false);
   const [accepting, setAccepting] = useState(null);
   const params = { ...(population ? { population } : {}), ...(months ? { months } : {}) };

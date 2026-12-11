@@ -19,6 +19,36 @@ const optStr = (max = 200) => z.string().max(max).nullable().optional();
 const optDate = z.string().datetime().or(z.string().min(1)).nullable().optional();
 const optId = z.string().min(1).nullable().optional();
 
+// ── Hiring background: education, work experience, certifications ──
+const QUAL_LEVEL = ['CERTIFICATE', 'DIPLOMA', 'BACHELOR', 'MASTER', 'DOCTORATE', 'OTHER'];
+const optYear = z.coerce.number().int().min(1950).max(2100).nullable().optional();
+export const qualificationItem = z.object({
+  institution: z.string().min(1, 'School or institution is required').max(200),
+  qualification: z.string().min(1, 'Qualification is required').max(200),
+  level: z.enum(QUAL_LEVEL).nullable().optional(),
+  fieldOfStudy: optStr(160),
+  startYear: optYear,
+  endYear: optYear,
+  grade: optStr(60),
+});
+export const experienceItem = z.object({
+  company: z.string().min(1, 'Employer is required').max(200),
+  jobTitle: z.string().min(1, 'Job title is required').max(160),
+  startDate: optDate,
+  endDate: optDate,
+  description: optStr(1000),
+});
+export const certificationItem = z.object({
+  name: z.string().min(1, 'Certificate name is required').max(200),
+  issuingBody: optStr(200),
+  credentialId: optStr(120),
+  issuedAt: optDate,
+  expiresAt: optDate,
+});
+export const qualificationSchema = { body: qualificationItem };
+export const experienceSchema = { body: experienceItem };
+export const certificationSchema = { body: certificationItem };
+
 // ── Employee ──────────────────────────────────────────
 export const createEmployeeSchema = {
   body: z.object({
@@ -74,8 +104,15 @@ export const createEmployeeSchema = {
       assignedCoordinatorId: optId,
       licenceNumber: optStr(80),
       licenceClass: optStr(40),
+      licenceIssue: optDate,
+      licenceExpiry: optDate,
+      category: z.enum(['LOCAL', 'LONG_HAUL', 'CROSS_BORDER', 'DANGEROUS_GOODS', 'HEAVY_MACHINERY', 'GENERAL', 'RESERVE']).optional(),
       username: z.string().min(3).max(80).regex(/^[A-Za-z0-9._-]+$/).optional(),
     }).optional(),
+    // Hiring background, saved with a new employee (managed on the profile afterwards).
+    qualifications: z.array(qualificationItem).max(30).optional(),
+    experiences: z.array(experienceItem).max(30).optional(),
+    certifications: z.array(certificationItem).max(30).optional(),
     provisionUser: z.union([
       z.boolean(),
       z.object({
@@ -92,7 +129,7 @@ export const createEmployeeSchema = {
 };
 
 // Update: every field optional (partial), same shape.
-export const updateEmployeeSchema = { body: createEmployeeSchema.body.partial() };
+export const updateEmployeeSchema = { body: createEmployeeSchema.body.partial().extend({ statusReason: z.string().max(500).optional() }) };
 
 export const employeeQuerySchema = {
   query: z.object({
@@ -102,6 +139,8 @@ export const employeeQuerySchema = {
     branchId: z.string().optional(),
     companyId: z.string().optional(),
     staffType: z.enum(['STAFF', 'DRIVER', 'CONTRACTOR', 'INTERN', 'CASUAL']).optional(),
+    hiredFrom: z.string().optional(),
+    hiredTo: z.string().optional(),
     page: z.coerce.number().int().positive().optional(),
     limit: z.coerce.number().int().positive().max(200).optional(),
   }).partial(),
@@ -227,6 +266,8 @@ export const contractSchema = {
 };
 
 // ── Workflows ─────────────────────────────────────────
+// The checklist picked in the Start wizard; left out, the defaults are used.
+const checklist = z.array(z.object({ key: z.string().max(60).optional(), title: z.string().trim().min(1).max(200) })).max(40).optional();
 export const createOnboardingSchema = {
   body: z.object({
     employeeId: z.string().min(1),
@@ -234,6 +275,7 @@ export const createOnboardingSchema = {
     targetCompletionDate: optDate,
     assignedToId: optId,
     notes: optStr(1000),
+    tasks: checklist,
   }),
 };
 export const createOffboardingSchema = {
@@ -245,6 +287,7 @@ export const createOffboardingSchema = {
     exitDate: optDate,
     assignedToId: optId,
     notes: optStr(1000),
+    tasks: checklist,
   }),
 };
 export const updateWorkflowTaskSchema = {

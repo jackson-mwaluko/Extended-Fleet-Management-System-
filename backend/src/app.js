@@ -102,6 +102,7 @@ app.use(
       'Authorization',
       'X-Acting-Company',
       'X-Request-ID',
+      'X-Salary-Reveal',
     ],
 
     exposedHeaders: ['X-Request-ID'],

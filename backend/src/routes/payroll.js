@@ -5,6 +5,7 @@ import * as run from '../controllers/payroll/runController.js';
 import * as emp from '../controllers/payroll/employeeController.js';
 import * as ded from '../controllers/payroll/deductionController.js';
 import * as dash from '../controllers/payroll/dashboardController.js';
+import { TALK_PERMISSIONS } from '../services/payroll/talk.service.js';
 
 const router = Router();
 
@@ -90,6 +91,7 @@ router.post('/trip-inputs/:tripId/approve', requirePayrollPermission('payroll.tr
 // ── Periods ────────────────────────────────────────────────────────────────────
 router.get('/periods', requireAnyPayrollPermission('payroll.run.create', 'payroll.run.review'), run.listPeriods);
 router.post('/periods', requirePayrollPermission('payroll.run.create'), run.createPeriod);
+router.patch('/periods/:id', requirePayrollPermission('payroll.lock'), run.setPeriodClosed);
 
 // ── Payslips (self is ownership-based; listing all needs grant) ──────────────
 router.get('/payslips/me', emp.myPayslips);
@@ -100,6 +102,7 @@ router.get('/payslips/:payslipId/pdf', emp.payslipPdf);
 // ── Runs (specific paths before :id) ─────────────────────────────────────────
 router.get('/runs', requireAnyPayrollPermission('payroll.run.review', 'payroll.run.create'), run.listRuns);
 router.post('/runs', requirePayrollPermission('payroll.run.create'), run.createRun);
+router.get('/runs/export.xlsx', requireAnyPayrollPermission('payroll.run.review', 'payroll.run.create'), run.exportRuns);
 router.post('/preview-employee', requireAnyPayrollPermission('payroll.run.calculate', 'payroll.salary.view'), run.previewEmployeePay);
 router.get('/runs/:id', requirePayrollPermission('payroll.run.review'), run.getRun);
 router.get('/runs/:id/preview', requirePayrollPermission('payroll.run.review'), run.preview);
@@ -107,10 +110,13 @@ router.post('/runs/:id/calculate', requirePayrollPermission('payroll.run.calcula
 router.get('/runs/:id/lines/:lineId', requirePayrollPermission('payroll.run.review'), run.getRunEmployee);
 router.get('/runs/:id/exceptions', requirePayrollPermission('payroll.run.review'), run.listExceptions);
 router.post('/runs/:id/exceptions/:exId/resolve', requirePayrollPermission('payroll.run.review'), run.resolveException);
+router.get('/runs/:id/notes', requireAnyPayrollPermission(...TALK_PERMISSIONS), run.listRunNotes);
+router.post('/runs/:id/notes', requireAnyPayrollPermission(...TALK_PERMISSIONS), run.addRunNote);
 router.post('/runs/:id/submit', requirePayrollPermission('payroll.run.review'), run.submit);
 router.post('/runs/:id/decide', requireAnyPayrollPermission('payroll.hr.approve', 'payroll.finance.approve', 'payroll.gm.approve', 'payroll.final.approve'), run.decide);
 router.post('/runs/:id/lock', requirePayrollPermission('payroll.lock'), run.lock);
 router.post('/runs/:id/reverse', requirePayrollPermission('payroll.reverse'), run.reverse);
+router.post('/runs/:id/cancel', requirePayrollPermission('payroll.run.create'), run.cancelRun);
 router.post('/runs/:id/payslips', requirePayrollPermission('payroll.run.review'), run.doPayslips);
 router.post('/runs/:id/bank-file', requirePayrollPermission('payroll.bankfile.generate'), run.doBankFile);
 router.get('/bank-batches/:batchId/download', requirePayrollPermission('payroll.bankfile.generate'), run.downloadBankFile);

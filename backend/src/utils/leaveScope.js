@@ -44,4 +44,24 @@ export function rangesOverlap(aStart, aEnd, bStart, bEnd) {
   return new Date(aStart) <= new Date(bEnd) && new Date(bStart) <= new Date(aEnd);
 }
 
-export default { leaveRequestScopeWhere, leaveCompanyScopeWhere, rangesOverlap };
+const EAT_OFFSET_MS = 3 * 60 * 60 * 1000;
+
+/** The calendar day a leave date names: a "YYYY-MM-DD…" string as written, anything else on the EAT clock. */
+export function leaveDay(value) {
+  if (typeof value === 'string' && /^\d{4}-\d{2}-\d{2}/.test(value)) return value.slice(0, 10);
+  const d = new Date(value);
+  return Number.isNaN(d.getTime()) ? null : new Date(d.getTime() + EAT_OFFSET_MS).toISOString().slice(0, 10);
+}
+
+/** Today's date in East Africa (UTC+3), "YYYY-MM-DD". */
+export const todayEat = (now = new Date()) => new Date(now.getTime() + EAT_OFFSET_MS).toISOString().slice(0, 10);
+
+/** Leave cannot be applied for days that have already passed (today is fine). */
+export function startsInThePast(startDate, now = new Date()) {
+  const day = leaveDay(startDate);
+  return !!day && day < todayEat(now);
+}
+
+export const PAST_LEAVE_MESSAGE = 'Leave cannot be applied for days that have already passed. Choose today or a later date.';
+
+export default { leaveRequestScopeWhere, leaveCompanyScopeWhere, rangesOverlap, leaveDay, todayEat, startsInThePast };

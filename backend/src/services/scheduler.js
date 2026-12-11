@@ -9,6 +9,7 @@ import {
 import { processExpiredHandovers } from './fleet/handover.service.js';
 import { endExpiredStatusPeriods } from './fleet/driverStatusPeriods.service.js';
 import { syncDriverLeave } from './hr/leaveFleetSync.service.js';
+import { runAccruals } from './leaveAccrual.service.js';
 import { syncAllEmployeeDriverStatuses } from './hr/employeeDriverStatus.service.js';
 import { runOperationalExceptionSweep } from './operationalFlow.service.js';
 import { runSheqRemindersForUser } from '../controllers/sheq/deepOperationsController.js';
@@ -68,6 +69,15 @@ export function startScheduler() {
 
   // Hourly — keep toner depletion + subscription status fresh, and sweep for
   // trip overstays (exception-based, deduped per person per day).
+  // Daily 00:30 — leave earned from each employee's start date (monthly
+  // anniversaries, or the yearly grant on 1 January).
+  cron.schedule('30 0 * * *', async () => {
+    try {
+      const r = await runAccruals();
+      logger.info(r, 'leave accruals brought up to date');
+    } catch (e) { logger.error({ err: e.message }, 'leave accrual run failed'); }
+  });
+
   cron.schedule('0 * * * *', async () => {
     try {
       // runStageDelaySweep asks which LEG is late, not just whether the whole
@@ -83,7 +93,7 @@ export function startScheduler() {
   cron.schedule('5 * * * *', async () => {
     try {
       const r = await syncDriverLeave();
-      if (r.started || r.ended || r.deferred) logger.info(r, 'leave → Fleet driver status sync');
+      if (r.started || r.ended || r.deferred || r.onLeave || r.returned) logger.info(r, 'leave → Fleet driver / HR employee status sync');
     } catch (e) { logger.error({ err: e.message }, 'leave → Fleet driver status sync failed'); }
     // HR suspensions / exits / reinstatements → Fleet driver status (catch-up).
     try {

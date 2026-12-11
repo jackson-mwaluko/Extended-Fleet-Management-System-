@@ -188,14 +188,17 @@ class _LeaveRequestSheetState extends ConsumerState<_LeaveRequestSheet> with She
     super.dispose();
   }
 
+  static DateTime _notBefore(DateTime d, DateTime first) => d.isBefore(first) ? first : d;
+
   Future<void> _pick({required bool start}) async {
     final today = DateUtils.dateOnly(DateTime.now());
-    final first = start ? today.subtract(const Duration(days: 30)) : (_from ?? today);
+    // Leave cannot be applied for days that have passed (the server refuses it too).
+    final first = start ? today : (_from ?? today);
     final picked = await showDatePicker(
       context: context,
       firstDate: first,
       lastDate: today.add(const Duration(days: 366)),
-      initialDate: (start ? _from : _to) ?? (start ? today : (_from ?? today)),
+      initialDate: _notBefore((start ? _from : _to) ?? (start ? today : (_from ?? today)), first),
     );
     if (picked == null) return;
     setState(() {

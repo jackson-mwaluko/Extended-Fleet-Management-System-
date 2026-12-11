@@ -6,6 +6,8 @@ import { PageHeader } from '../../components/common/ui.jsx';
 import { useToast } from '../../context/ToastContext.jsx';
 import { usePayrollPermissions } from '../../utils/payrollPermissions.js';
 import RunFinance from './RunFinance.jsx';
+import RunNotes from './RunNotes.jsx';
+import { useAuth } from '../../context/AuthContext.jsx';
 import { NameCell } from './payrollNames.jsx';
 import { useApiData } from '../../api/useApiData.js';
 
@@ -16,6 +18,7 @@ export default function PayrollRunDetail() {
   const { id } = useParams();
   const { toast } = useToast();
   const { can, perms } = usePayrollPermissions();
+  const { user } = useAuth() || {};
   const canSlips = perms.includes('payroll.payslip.view.all');
   // Which names show beside each person (payroll, licence/NIDA, account): the company's choice.
   const display = useApiData('/payroll/display-settings');
@@ -115,6 +118,7 @@ export default function PayrollRunDetail() {
           <Tab value="exceptions" label={`Exceptions (${exceptions.length})`} />
           {canSlips && <Tab value="payslips" label={`Payslips (${slips.length})`} />}
           <Tab value="finance" label="Finance" />
+          <Tab value="notes" label="HR & Finance notes" />
         </Tabs>
         <CardContent>
           {tab === 'employees' && (
@@ -163,6 +167,7 @@ export default function PayrollRunDetail() {
               )
           )}
           {tab === 'finance' && <RunFinance runId={id} status={run.status} />}
+          {tab === 'notes' && <RunNotes runId={id} meId={user?.id} />}
           {tab === 'payslips' && (
             slips.length === 0 ? <Typography color="text.secondary">No payslips yet. They are generated after the payroll is locked.</Typography>
               : (

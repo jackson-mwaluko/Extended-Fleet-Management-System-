@@ -1,5 +1,6 @@
 import prisma from '../../config/prisma.js';
 import { generateSchedule } from './amortization.service.js';
+import { MAX_TERM, termLabel } from './terms.js';
 
 const num = (v) => (v == null ? 0 : Number(v));
 const LOAN_STAGES = ['MANAGER', 'FINANCE', 'FINAL'];
@@ -14,6 +15,11 @@ export function quoteLoan({ principal, interestMethod, interestRate, numberOfIns
 export async function createLoan(companyId, employeeId, body, userId) {
   let loanType = null;
   if (body.loanTypeId) loanType = await prisma.employeeLoanType.findUnique({ where: { id: body.loanTypeId } });
+  const installments = parseInt(body.numberOfInstallments, 10) || 1;
+  const maxInstallments = Math.min(loanType?.maxInstallments || MAX_TERM, MAX_TERM);
+  if (installments < 1 || installments > maxInstallments) {
+    throw Object.assign(new Error(`Repayment can run for at most ${termLabel(maxInstallments)} (${maxInstallments} payrolls).`), { status: 400 });
+  }
   const interestMethod = body.interestMethod || loanType?.interestMethod || 'INTEREST_FREE';
   const interestRate = body.interestRate != null ? num(body.interestRate) : num(loanType?.defaultInterestRate);
   const processingFee = body.processingFee != null ? num(body.processingFee)

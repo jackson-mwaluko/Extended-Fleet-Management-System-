@@ -12,6 +12,7 @@ import { useApiData } from '../../api/useApiData.js';
 import { useToast } from '../../context/ToastContext.jsx';
 import { FormDialog, StatusChip, fmt, fmtDate, isoDay } from './_ui.jsx';
 import { ModernTable, cardSx } from './modernUi.jsx';
+import PayrollInsights from './PayrollInsights.jsx';
 
 const LABEL = { PAYE: 'PAYE', SDL: 'SDL', NSSF: 'NSSF', WCF: 'WCF', HESLB: 'HESLB', NHIF: 'Health insurance' };
 
@@ -30,6 +31,7 @@ export default function PayrollPayables({ canPay, accounts = [] }) {
 
   return (
     <Stack spacing={2}>
+      <PayrollInsights />
       {data.error && <Alert severity="error">Could not load payroll payables.</Alert>}
       <Card sx={{ ...cardSx, p: 2.25 }}>
         <Stack direction="row" alignItems="center" spacing={1.25} sx={{ mb: 1.5 }}>

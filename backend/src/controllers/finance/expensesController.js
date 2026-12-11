@@ -15,6 +15,7 @@ import {
   assertApprovalAuthority, assertNotSelf, assertPeriodOpen, audit, ccy, dateOr, financeScope, loadOwned, money, nextNumber, withNumberRetry, writeCompany,
 } from '../../services/finance/guards.js';
 import { recordCashMovement } from './cashController.js';
+import { costLinesFor } from '../../services/finance/payrollPrivacy.service.js';
 
 export const listExpenses = asyncHandler(async (req, res) => {
   const companyWhere = await financeScope(req);
@@ -137,6 +138,7 @@ export const operationalFeed = asyncHandler(async (req, res) => {
   let lines = await loadCostLines(companyWhere, { from, to });
   if (req.query.group) lines = lines.filter((l) => l.group === req.query.group);
   if (req.query.source) lines = lines.filter((l) => l.source === req.query.source);
+  lines = await costLinesFor(req.user, lines, req.actingCompanyId || null);
   const vehicleIds = [...new Set(lines.map((l) => l.vehicleId).filter(Boolean))];
   const vehicles = await prisma.vehicle.findMany({ where: { id: { in: vehicleIds } }, select: { id: true, registrationNumber: true } });
   const vehicleBy = new Map(vehicles.map((v) => [v.id, v.registrationNumber]));

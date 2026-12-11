@@ -10,6 +10,25 @@ import '../../core/session.dart';
 import '../../widgets/common.dart';
 import '../fuel/fuel_form.dart';
 
+/// Repayment choices for a loan or salary advance: all at the next payroll,
+/// or 3, 6, 9 months, 1–5 years. Each instalment is cut from payroll.
+const repaymentTerms = [1, 3, 6, 9, 12, 24, 36, 48, 60];
+
+String termLabel(int months) {
+  if (months == 1) return 'Next payroll';
+  if (months % 12 == 0) return months == 12 ? '1 year' : '${months ~/ 12} years';
+  return '$months months';
+}
+
+/// (value, label) choices: the list the server sent (it knows the policy and
+/// loan-type limits), else every term up to [max].
+List<(String, String)> termChoices(List<Json> fromServer, {int max = 60}) {
+  if (fromServer.isNotEmpty) {
+    return [for (final t in fromServer) ('${(t.number('months') ?? 1).round()}', t.str('label') ?? termLabel((t.number('months') ?? 1).round()))];
+  }
+  return [for (final m in repaymentTerms.where((m) => m <= max)) ('$m', termLabel(m))];
+}
+
 final myPayrollProvider = FutureProvider.autoDispose<Json>((ref) async {
   final data = await ref.watch(apiProvider).get('/self/payroll');
   return asJson(data);
@@ -81,7 +100,12 @@ class _PayBody extends ConsumerWidget {
         intro: tr(loan ? 'HR and Finance approve it. Repayments come off your salary each month.' : 'It is checked against your salary, then sent for approval. It comes off your next salaries.'),
         fields: [
           const FuelField('amount', 'Amount', kind: FuelFieldKind.number, required: true, suffix: 'TZS'),
-          FuelField('numberOfInstallments', loan ? 'Number of monthly repayments' : 'Number of months to repay', kind: FuelFieldKind.number, initial: loan ? 6 : 1),
+          FuelField('numberOfInstallments', 'Repay over',
+              kind: FuelFieldKind.choice,
+              required: true,
+              options: loan ? termChoices(data.list('loanTerms')) : termChoices(data.list('advanceTerms'), max: 6),
+              initial: loan ? '6' : '1',
+              help: 'Each instalment is cut from your payroll.'),
           const FuelField('reason', 'Reason', kind: FuelFieldKind.multiline, required: true),
           if (loan) const FuelField('guarantorName', 'Guarantor name'),
           if (loan) const FuelField('guarantorPhone', 'Guarantor phone'),

@@ -7,7 +7,9 @@ import { api } from '../../api/client.js';
 import { PageHeader, EmptyState, StatusChip } from '../../components/common/ui.jsx';
 import { useToast } from '../../context/ToastContext.jsx';
 import { useAuth } from '../../context/AuthContext.jsx';
+import { Link as RouterLink } from 'react-router-dom';
 import { can, canApproveOvertime } from '../../utils/attendancePermissions.js';
+import PunchProofDialog from '../../components/attendance/PunchProofDialog.jsx';
 
 const hrs = (n) => Number(n || 0).toFixed(2);
 const tm = (t) => (t ? new Date(t).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '—');
@@ -26,6 +28,7 @@ export default function TeamAttendance() {
   const [loading, setLoading] = useState(true);
   const [entry, setEntry] = useState(null);
   const [review, setReview] = useState(null); // { kind:'correction'|'overtime', item }
+  const [proof, setProof] = useState(null); // the record whose selfies are open
 
   const label = tabs[tab];
 
@@ -59,7 +62,7 @@ export default function TeamAttendance() {
 
   return (
     <Box>
-      <PageHeader title="Team Attendance" subtitle="Daily board, supervisor entry, corrections and overtime approvals" />
+      <PageHeader title="Team Attendance" subtitle="Daily board, supervisor entry, corrections and overtime approvals" action={can(user, 'attendance.shift.manage') ? <Button component={RouterLink} to="/attendance/config?tab=locations" variant="outlined" sx={{ textTransform: 'none', fontWeight: 800 }}>Locations &amp; hours</Button> : null} />
       <Card variant="outlined">
         <Tabs value={tab} onChange={(_, v) => setTab(v)} sx={{ borderBottom: 1, borderColor: 'divider' }}>{tabs.map((t) => <Tab key={t} label={t} />)}</Tabs>
         <CardContent>
@@ -73,7 +76,7 @@ export default function TeamAttendance() {
                 : rows.length === 0 ? <EmptyState title="No records for this day" subtitle="Use manual entry or wait for punches to sync." />
                   : (
                     <Table size="small">
-                      <TableHead><TableRow><TableCell>Employee</TableCell><TableCell>Status</TableCell><TableCell>In</TableCell><TableCell>Out</TableCell><TableCell align="right">Worked</TableCell><TableCell align="right">Late</TableCell><TableCell align="right">OT</TableCell></TableRow></TableHead>
+                      <TableHead><TableRow><TableCell>Employee</TableCell><TableCell>Status</TableCell><TableCell>In</TableCell><TableCell>Out</TableCell><TableCell align="right">Worked</TableCell><TableCell align="right">Late</TableCell><TableCell align="right">OT</TableCell><TableCell align="right">Proof</TableCell></TableRow></TableHead>
                       <TableBody>
                         {rows.map((r) => (
                           <TableRow key={r.id} hover>
@@ -82,6 +85,7 @@ export default function TeamAttendance() {
                             <TableCell>{tm(r.clockIn)}</TableCell><TableCell>{tm(r.clockOut)}</TableCell>
                             <TableCell align="right">{hrs(r.workedHours)}</TableCell><TableCell align="right">{r.lateMinutes || 0}m</TableCell>
                             <TableCell align="right">{hrs(Number(r.overtimeHours) + Number(r.weekendOvertimeHours) + Number(r.holidayOvertimeHours))}</TableCell>
+                            <TableCell align="right"><Button size="small" onClick={() => setProof(r)}>Selfies</Button></TableCell>
                           </TableRow>
                         ))}
                       </TableBody>
@@ -142,6 +146,7 @@ export default function TeamAttendance() {
         </DialogContent>
         <DialogActions><Button onClick={() => setEntry(null)}>Cancel</Button><Button variant="contained" disabled={!entry?.employeeId} onClick={saveEntry}>Save</Button></DialogActions>
       </Dialog>
+      <PunchProofDialog record={proof} onClose={() => setProof(null)} />
     </Box>
   );
 }

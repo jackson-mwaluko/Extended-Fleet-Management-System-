@@ -40,15 +40,18 @@ const isHex = (v) => /^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/.test(v || '');
  * @param {object} [opts]
  * @param {string} [opts.primary]   brand primary (company or user preference)
  * @param {string} [opts.secondary] brand secondary
- * @param {number} [opts.fontScale] 0.4–1.3 multiplier for all text
+ * @param {number} [opts.fontScale] 0.4–1.5 multiplier for all text
  */
 export const buildTheme = (mode, opts = {}) => {
   const light = mode === 'light';
   const primary = isHex(opts.primary) ? opts.primary : BRAND.primary;
   const secondary = isHex(opts.secondary) ? opts.secondary : BRAND.accent;
   const rawScale = Number(opts.fontScale);
-  const scale = Number.isFinite(rawScale) ? Math.min(1.3, Math.max(0.4, rawScale)) : 1;
+  // Same range as the Text size setting (levels 1–10 = 60%–150%), so the biggest levels still grow.
+  const scale = Number.isFinite(rawScale) ? Math.min(1.5, Math.max(0.4, rawScale)) : 1;
   const px = (n) => `${(n * scale).toFixed(3)}rem`;
+  // Pixel sizes in the component styles below follow the Text size setting too.
+  const fz = (n) => `${Number((n * scale).toFixed(2))}px`;
   // Pick black or white text depending on how light the brand colour is, so
   // pale brand colours don't end up with unreadable white-on-white labels.
   const onColor = (hex) => {
@@ -182,7 +185,7 @@ export const buildTheme = (mode, opts = {}) => {
         defaultProps: { disableElevation: true },
         styleOverrides: {
           root: { borderRadius: 10, paddingInline: 16, paddingBlock: 8, letterSpacing: '-0.005em' },
-          sizeLarge: { paddingBlock: 11, fontSize: 15 },
+          sizeLarge: { paddingBlock: 11, fontSize: fz(15) },
           containedPrimary: ({ theme }) => ({
             backgroundColor: theme.palette.primary.main,
             backgroundImage: 'none',
@@ -247,7 +250,7 @@ export const buildTheme = (mode, opts = {}) => {
       },
       MuiTooltip: {
         styleOverrides: {
-          tooltip: ({ theme }) => ({ borderRadius: 8, fontSize: 12, paddingBlock: 7, paddingInline: 11, backgroundColor: alpha(theme.palette.grey[900], 0.96), boxShadow: shadows.medium }),
+          tooltip: ({ theme }) => ({ borderRadius: 8, fontSize: fz(12), paddingBlock: 7, paddingInline: 11, backgroundColor: alpha(theme.palette.grey[900], 0.96), boxShadow: shadows.medium }),
         },
       },
       MuiMenu: { styleOverrides: { paper: ({ theme }) => ({ borderRadius: 14, boxShadow: shadows.high, border: `1px solid ${alpha(theme.palette.text.primary, 0.1)}`, marginTop: 6 }) } },
@@ -260,7 +263,7 @@ export const buildTheme = (mode, opts = {}) => {
       MuiTableCell: {
         styleOverrides: {
           root: ({ theme }) => ({ borderBottomColor: alpha(theme.palette.text.primary, light ? 0.075 : 0.11), padding: '13px 16px' }),
-          head: ({ theme }) => ({ fontWeight: 800, fontSize: 11.5, textTransform: 'uppercase', letterSpacing: '0.055em', color: theme.palette.text.secondary, backgroundColor: alpha(theme.palette.primary.main, light ? 0.035 : 0.085), whiteSpace: 'nowrap' }),
+          head: ({ theme }) => ({ fontWeight: 800, fontSize: fz(11.5), textTransform: 'uppercase', letterSpacing: '0.055em', color: theme.palette.text.secondary, backgroundColor: alpha(theme.palette.primary.main, light ? 0.035 : 0.085), whiteSpace: 'nowrap' }),
         },
       },
       MuiTableRow: { styleOverrides: { root: ({ theme }) => ({ transition: 'background-color .14s ease', '&.MuiTableRow-hover:hover': { backgroundColor: alpha(theme.palette.primary.main, 0.045) } }) } },
@@ -271,7 +274,7 @@ export const buildTheme = (mode, opts = {}) => {
             '--DataGrid-rowBorderColor': theme.palette.divider,
             color: theme.palette.text.primary,
             '& .MuiDataGrid-columnHeaders': { backgroundColor: alpha(theme.palette.primary.main, light ? 0.05 : 0.12), borderRadius: 0, borderBottom: `1px solid ${theme.palette.divider}` },
-            '& .MuiDataGrid-columnHeaderTitle': { fontWeight: 800, fontSize: 11.5, textTransform: 'uppercase', letterSpacing: '0.055em', color: theme.palette.text.secondary },
+            '& .MuiDataGrid-columnHeaderTitle': { fontWeight: 800, fontSize: fz(11.5), textTransform: 'uppercase', letterSpacing: '0.055em', color: theme.palette.text.secondary },
             '& .MuiDataGrid-columnSeparator': { color: alpha(theme.palette.text.secondary, 0.15) },
             '& .MuiDataGrid-cell': { display: 'flex', alignItems: 'center', borderColor: alpha(theme.palette.text.primary, light ? 0.065 : 0.1) },
             '& .MuiDataGrid-cell:focus, & .MuiDataGrid-cell:focus-within, & .MuiDataGrid-columnHeader:focus, & .MuiDataGrid-columnHeader:focus-within': { outline: 'none' },

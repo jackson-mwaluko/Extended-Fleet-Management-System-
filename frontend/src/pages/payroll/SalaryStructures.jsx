@@ -6,15 +6,52 @@ import { api } from '../../api/client.js';
 import { PageHeader, EmptyState } from '../../components/common/ui.jsx';
 import { useToast } from '../../context/ToastContext.jsx';
 import { usePayrollPermissions } from '../../utils/payrollPermissions.js';
+import dayjs from 'dayjs';
+import { DatePicker } from '@mui/x-date-pickers';
 import { money, label, empName, useEmployeeOptions } from './payrollLookups.js';
+
+/** "1000000.5" → "1,000,000.5" while typing; keeps a trailing dot. */
+export function withCommas(raw) {
+  const clean = String(raw ?? '').replace(/[^\d.]/g, '');
+  if (!clean) return '';
+  const [whole, ...rest] = clean.split('.');
+  const dec = rest.join('').slice(0, 2);
+  return `${(whole || '0').replace(/^0+(?=\d)/, '').replace(/\B(?=(\d{3})+(?!\d))/g, ',')}${clean.includes('.') ? `.${dec}` : ''}`;
+}
+/** An amount box that shows thousands separators; the value stays plain digits. */
+export function MoneyField({ value, onChange, currency = 'TZS', ...props }) {
+  return (
+    <TextField {...props} value={withCommas(value)} inputProps={{ inputMode: 'decimal', ...(props.inputProps || {}) }}
+      onChange={(e) => onChange(withCommas(e.target.value).replace(/,/g, ''))}
+      InputProps={{ startAdornment: currency ? <Typography component="span" sx={{ color: 'text.secondary', fontWeight: 700, mr: 1, fontSize: 'inherit' }}>{currency}</Typography> : undefined, ...(props.InputProps || {}) }} />
+  );
+}
+/** A date box that opens the calendar when clicked anywhere; value is 'YYYY-MM-DD'. */
+export function PickDate({ label: text, value, onChange, required }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <DatePicker label={text} value={value ? dayjs(value) : null} format="DD/MM/YYYY" open={open} onOpen={() => setOpen(true)} onClose={() => setOpen(false)}
+      onChange={(d) => onChange(d && d.isValid() ? d.format('YYYY-MM-DD') : '')}
+      slotProps={{ textField: { fullWidth: true, required, onClick: () => setOpen(true) } }} />
+  );
+}
+const firstOfMonth = () => dayjs().startOf('month').format('YYYY-MM-DD');
 
 const CATEGORIES = ['NORMAL_STAFF', 'DRIVER', 'TRANSPORT_COORDINATOR', 'WORKSHOP_STAFF', 'MECHANIC', 'CASUAL_WORKER', 'TEMPORARY_EMPLOYEE', 'CONTRACT_EMPLOYEE', 'INTERN', 'CONSULTANT', 'MANAGEMENT', 'EXECUTIVE'];
 const BASES = ['FIXED', 'PERCENT_BASIC', 'PERCENT_GROSS'];
 
-function StructureDialog({ open, employees, onClose, onDone }) {
+/**
+ * New salary structure. `employee` fixes who it is for (no picker), and
+ * `current` prefills the basic pay and allowances from their structure in force.
+ */
+export function StructureDialog({ open, employees = [], employee = null, current = null, onClose, onDone }) {
   const { toast } = useToast();
-  const blank = { employee: null, basicSalary: '', effectiveFrom: '', components: [] };
+  const blank = useMemo(() => ({
+    employee, basicSalary: current ? String(Number(current.basicSalary)) : '', effectiveFrom: current ? dayjs().add(1, 'month').startOf('month').format('YYYY-MM-DD') : firstOfMonth(),
+    components: (current?.components || []).map((c) => ({ name: c.name, type: c.type || 'EARNING', calcBasis: c.calcBasis || 'FIXED', amount: c.calcBasis === 'FIXED' ? String(Number(c.amount)) : '', percentage: c.calcBasis === 'FIXED' ? '' : String(Number(c.percentage)), isTaxable: c.isTaxable !== false, isPensionable: !!c.isPensionable })),
+  }), [employee, current]);
   const [form, setForm] = useState(blank);
+  useEffect(() => { if (open) setForm(blank); }, [open, blank]);
   const setComp = (i, k, v) => setForm({ ...form, components: form.components.map((c, j) => (j === i ? { ...c, [k]: v } : c)) });
   const save = async () => {
     try {
@@ -27,16 +64,16 @@ function StructureDialog({ open, employees, onClose, onDone }) {
   };
   return (
     <Dialog open={open} onClose={onClose} fullWidth maxWidth="md">
-      <DialogTitle>New salary structure</DialogTitle>
-      <DialogContent>
+      <DialogTitle>{employee ? `${current ? 'Change' : 'Set'} salary: ${empName(employee)}` : 'New salary structure'}</DialogTitle>
+      <DialogContent sx={{ pt: '10px !important' }}>
         <Grid container spacing={2} sx={{ mt: 0 }}>
-          <Grid item xs={12} md={6}>
+          <Grid item xs={12} md={6} sx={{ display: employee ? 'none' : undefined }}>
             <Autocomplete options={employees} value={form.employee} onChange={(_e, v) => setForm({ ...form, employee: v })}
               getOptionLabel={(o) => `${empName(o)} (${o.employeeNo || ''})`} isOptionEqualToValue={(a, b) => a.id === b.id}
               renderInput={(params) => <TextField {...params} label="Employee" />} />
           </Grid>
-          <Grid item xs={6} md={3}><TextField fullWidth type="number" label="Basic salary (monthly)" value={form.basicSalary} onChange={(e) => setForm({ ...form, basicSalary: e.target.value })} /></Grid>
-          <Grid item xs={6} md={3}><TextField fullWidth type="date" label="Effective from" InputLabelProps={{ shrink: true }} value={form.effectiveFrom} onChange={(e) => setForm({ ...form, effectiveFrom: e.target.value })} /></Grid>
+          <Grid item xs={6} md={employee ? 6 : 3}><MoneyField fullWidth label="Basic salary (monthly)" value={form.basicSalary} onChange={(v) => setForm({ ...form, basicSalary: v })} /></Grid>
+          <Grid item xs={6} md={employee ? 6 : 3}><PickDate label="Effective from" value={form.effectiveFrom} onChange={(v) => setForm({ ...form, effectiveFrom: v })} /></Grid>
         </Grid>
         <Typography variant="subtitle2" sx={{ mt: 2 }}>Allowances</Typography>
         {form.components.map((c, i) => (
@@ -44,7 +81,7 @@ function StructureDialog({ open, employees, onClose, onDone }) {
             <TextField size="small" label="Name" value={c.name} onChange={(e) => setComp(i, 'name', e.target.value)} sx={{ flex: 2 }} />
             <TextField size="small" select label="Basis" value={c.calcBasis} onChange={(e) => setComp(i, 'calcBasis', e.target.value)} sx={{ flex: 1.3 }}>{BASES.map((b) => <MenuItem key={b} value={b}>{label(b)}</MenuItem>)}</TextField>
             {c.calcBasis === 'FIXED'
-              ? <TextField size="small" type="number" label="Amount" value={c.amount} onChange={(e) => setComp(i, 'amount', e.target.value)} sx={{ flex: 1 }} />
+              ? <MoneyField size="small" currency="" label="Amount" value={c.amount} onChange={(v) => setComp(i, 'amount', v)} sx={{ flex: 1 }} />
               : <TextField size="small" type="number" label="%" value={c.percentage} onChange={(e) => setComp(i, 'percentage', e.target.value)} sx={{ flex: 1 }} />}
             <FormControlLabel control={<Switch size="small" checked={c.isTaxable} onChange={(e) => setComp(i, 'isTaxable', e.target.checked)} />} label="Taxable" />
             <FormControlLabel control={<Switch size="small" checked={c.isPensionable} onChange={(e) => setComp(i, 'isPensionable', e.target.checked)} />} label="NSSF" />
@@ -59,7 +96,7 @@ function StructureDialog({ open, employees, onClose, onDone }) {
   );
 }
 
-function ProfileDialog({ employee, onClose, onDone }) {
+export function ProfileDialog({ employee, onClose, onDone }) {
   const { toast } = useToast();
   const [p, setP] = useState(null);
   useEffect(() => {
@@ -110,7 +147,7 @@ function ProfileDialog({ employee, onClose, onDone }) {
   );
 }
 
-function PreviewDialog({ employee, onClose }) {
+export function PreviewDialog({ employee, onClose }) {
   const [periods, setPeriods] = useState([]);
   const [periodId, setPeriodId] = useState('');
   const [data, setData] = useState(null);

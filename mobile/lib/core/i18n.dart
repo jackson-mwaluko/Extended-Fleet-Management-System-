@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../features/attendance/attendance_sw.dart';
 import '../features/fuel/fuel_sw.dart';
 import '../features/leave/leave_sw.dart';
 
@@ -28,6 +29,7 @@ class Strings {
     return Strings._(
       {
         ...leaveSw,
+        ...attendanceSw,
         ..._mobileSw,
         ..._staffSw,
         ..._syncSw,
@@ -137,6 +139,17 @@ const _mobileSw = <String, String>{
   'It is checked against your salary, then sent for approval. It comes off your next salaries.': 'Inakaguliwa dhidi ya mshahara wako, kisha inatumwa kuidhinishwa. Inakatwa kwenye mishahara inayofuata.',
   'Number of monthly repayments': 'Idadi ya marejesho ya kila mwezi',
   'Number of months to repay': 'Idadi ya miezi ya kurejesha',
+  'Repay over': 'Lipa kwa muda wa',
+  'Next payroll': 'Mshahara ujao',
+  '3 months': 'Miezi 3',
+  '6 months': 'Miezi 6',
+  '9 months': 'Miezi 9',
+  '1 year': 'Mwaka 1',
+  '2 years': 'Miaka 2',
+  '3 years': 'Miaka 3',
+  '4 years': 'Miaka 4',
+  '5 years': 'Miaka 5',
+  'Each instalment is cut from your payroll.': 'Kila kiasi cha marejesho kinakatwa kwenye mshahara wako.',
   'Guarantor name': 'Jina la mdhamini',
   'Guarantor phone': 'Simu ya mdhamini',
   'Apply': 'Omba',

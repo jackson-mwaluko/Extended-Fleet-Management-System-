@@ -21,6 +21,7 @@ import '../../core/theme.dart';
 import 'my_pay_screen.dart';
 import '../sheq/driver_tests.dart';
 import '../fuel/fuel_loss.dart';
+import '../attendance/attendance_screens.dart';
 import '../leave/leave_screens.dart';
 
 final _truckHistoryProvider = FutureProvider.autoDispose<List<Json>>((ref) async {
@@ -156,6 +157,7 @@ class DriverMeTab extends ConsumerWidget {
         ),
         const SizedBox(height: 12),
         // Leave (in-app HR, where switched on): balance, request, and status.
+        const AttendanceTile(),
         const LeaveTiles(),
         // Fuel used beyond expected on a trip: the driver reads the case and explains.
         if (ref.watch(sessionProvider).can('fleet.fuel.loss.explain')) ...[

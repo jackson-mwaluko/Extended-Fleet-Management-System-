@@ -15,6 +15,7 @@ const EMPTY_AUTH = {
   refreshUser: async () => null,
   moduleVisibility: DEFAULT_MODULE_VISIBILITY,
   refreshModuleVisibility: async () => DEFAULT_MODULE_VISIBILITY,
+  modulesReady: true,
 };
 const AuthContext = createContext(EMPTY_AUTH);
 export const useAuth = () => useContext(AuthContext) ?? EMPTY_AUTH;
@@ -26,7 +27,13 @@ const ROLE_RANK = {
 export function AuthProvider({ children }) {
   const [user, setUser] = useState(null);
   const [moduleVisibility, setModuleVisibility] = useState(DEFAULT_MODULE_VISIBILITY);
+  // False until the company's own module switches have arrived: the defaults
+  // keep HR off, so deciding before then flashes "switched off" on HR pages.
+  const [modulesReady, setModulesReady] = useState(false);
   const [loading, setLoading] = useState(true);
+  // False while only the short /login profile is known: it has the role but not
+  // the permission lists, so route guards wait instead of showing "no permission".
+  const [profileReady, setProfileReady] = useState(true);
 
   const refreshModuleVisibility = useCallback(async () => {
     try {
@@ -38,6 +45,8 @@ export function AuthProvider({ children }) {
     } catch {
       setModuleVisibility(DEFAULT_MODULE_VISIBILITY);
       return DEFAULT_MODULE_VISIBILITY;
+    } finally {
+      setModulesReady(true);
     }
   }, []);
 
@@ -83,6 +92,7 @@ export function AuthProvider({ children }) {
     // password feel slow on high-latency database connections.
     const focusRequest = syncActingCompanyFocus();
     const moduleRequest = refreshModuleVisibility();
+    setProfileReady(false);
     setUser(signedInUser);
     prefetchPriorityRoutes(signedInUser?.role);
     void api.get('/auth/me', { _silent: true })
@@ -92,7 +102,8 @@ export function AuthProvider({ children }) {
         applyDefaultActingCompany(completeUser);
         setUser(completeUser);
       })
-      .catch(() => {}); // protected APIs remain the source of enforcement
+      .catch(() => {}) // protected APIs remain the source of enforcement
+      .finally(() => setProfileReady(true));
     // These refine navigation/company selection but must never delay entry to
     // the dashboard. Single-company users are already focused synchronously
     // by applyDefaultActingCompany above.
@@ -108,7 +119,9 @@ export function AuthProvider({ children }) {
     clearFleetPermissionCache();
     clearApiCache();
     setUser(null);
+    setProfileReady(true);
     setModuleVisibility(DEFAULT_MODULE_VISIBILITY);
+    setModulesReady(false);
     try { window.dispatchEvent(new Event('fleetops:clear-toasts')); } catch { /* ignore */ }
   }, []);
 
@@ -139,7 +152,7 @@ export function AuthProvider({ children }) {
   );
 
   return (
-    <AuthContext.Provider value={{ user, loading, login, logout, hasRole, updateUser, refreshUser, moduleVisibility, refreshModuleVisibility }}>
+    <AuthContext.Provider value={{ user, loading, login, logout, hasRole, updateUser, refreshUser, moduleVisibility, refreshModuleVisibility, modulesReady, profileReady }}>
       {children}
     </AuthContext.Provider>
   );

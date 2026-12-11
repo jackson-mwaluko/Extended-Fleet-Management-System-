@@ -57,6 +57,9 @@ void main() {
       await tester.pump(const Duration(milliseconds: 150));
     }
     expect(find.text('Request a salary advance'), findsWidgets);
-    expect(find.text('Number of months to repay'), findsOneWidget);
+    // Repayment is a choice: next payroll or a set term, each cut from payroll.
+    expect(find.text('Repay over *'), findsOneWidget);
+    expect(find.text('Next payroll'), findsWidgets);
+    expect(find.text('Each instalment is cut from your payroll.'), findsOneWidget);
   });
 }

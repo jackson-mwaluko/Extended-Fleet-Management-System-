@@ -20,6 +20,7 @@ import {
 import { allocateMaintenance, driverNames, rollup, tripFinancials } from '../../services/finance/tripFinance.service.js';
 import { tripFuelPlan } from '../../services/finance/fuelPlan.service.js';
 import { audit, financeScope } from '../../services/finance/guards.js';
+import { costLinesFor } from '../../services/finance/payrollPrivacy.service.js';
 
 const focusCompany = (req) => req.actingCompanyId || req.user?.companyId || null;
 const OPEN_TRIP_EXCLUDE = ['CANCELLED', 'DRAFT', 'DECLINED'];
@@ -297,6 +298,7 @@ export const truckStatement = asyncHandler(async (req, res) => {
     loadCostLines(companyWhere, { from, to, vehicleId: vehicle.id }),
   ]);
   const { rows } = truckStatements([vehicle], revenue, costs, convert);
+  const shownCosts = await costLinesFor(req.user, costs, vehicle.companyId);
   const months = monthsBetween(from, to).map((m) => {
     const rev = convertedSum(revenue.filter((r) => periodOf(r.date) === m), convert).total;
     const monthCosts = costs.filter((c) => periodOf(c.date) === m);
@@ -309,7 +311,7 @@ export const truckStatement = asyncHandler(async (req, res) => {
     data: {
       currency, from, to, vehicle, statement: rows[0], months,
       trips: revenue.map((r) => ({ ...r, value: convert(r.amount, r.currency, r.date) })).sort((a, b) => new Date(b.date) - new Date(a.date)),
-      costs: costs.map((c) => ({ ...c, groupLabel: COST_GROUPS[c.group] || c.group, value: convert(c.amount, c.currency, c.date) })).sort((a, b) => new Date(b.date) - new Date(a.date)),
+      costs: shownCosts.map((c) => ({ ...c, groupLabel: COST_GROUPS[c.group] || c.group, value: convert(c.amount, c.currency, c.date) })).sort((a, b) => new Date(b.date) - new Date(a.date)),
     },
   });
 });
@@ -642,6 +644,7 @@ export const exportReport = asyncHandler(async (req, res) => {
     if (kind === 'workshop') costs = costs.filter((c) => c.group === 'WORKSHOP');
     if (kind === 'trip-expenses') costs = costs.filter((c) => c.tripId);
     if (kind === 'driver-expenses') costs = costs.filter((c) => c.driverId && ['DRIVER_EARNING', 'TRIP_EXPENSE', 'FINE'].includes(c.source));
+    costs = await costLinesFor(req.user, costs, req.actingCompanyId || null);
     const [vehicles, names, trips] = await Promise.all([
       vehiclesIn(ctx.companyWhere),
       driverNames(costs.map((c) => c.driverId)),

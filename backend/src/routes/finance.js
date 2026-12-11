@@ -132,6 +132,7 @@ router.post('/payments/:paymentId/reverse', APPROVE, ap.reversePayment);
 
 // Payroll payables (statutory remittances, net salaries) from locked payroll runs
 router.get('/payroll/payables', VIEW, payroll.listPayrollPayables);
+router.get('/payroll/insights', VIEW, payroll.payrollInsightsReport);
 router.post('/payroll/liabilities/:id/pay', RECORD, payroll.payPayrollLiability);
 router.post('/payroll/batches/:id/pay', RECORD, payroll.payPayrollBatch);
 

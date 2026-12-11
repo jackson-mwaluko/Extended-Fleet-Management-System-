@@ -8,6 +8,8 @@ import prisma from '../config/prisma.js';
 import asyncHandler from '../utils/asyncHandler.js';
 import ApiError from '../utils/ApiError.js';
 import { renderPayslipPdf } from '../services/payroll/payslipPdf.service.js';
+import { resolvePolicy as resolveAdvancePolicy } from '../services/advance/advance.service.js';
+import { termOptions, termLabel } from '../services/advance/terms.js';
 
 const num = (v) => (v == null ? 0 : Number(v));
 const DEAD_RUN = ['CANCELLED', 'REVERSED'];
@@ -44,7 +46,7 @@ export const myPayroll = asyncHandler(async (req, res) => {
   if (!emp) return res.json({ success: true, data: null });
   const year = new Date().getFullYear();
   const now = new Date();
-  const [structure, config, payrollHistory, loans, advances, balances, leaveRequests, leaveTypes, loanTypes] = await Promise.all([
+  const [structure, config, payrollHistory, loans, advances, balances, leaveRequests, leaveTypes, loanTypes, advancePolicy] = await Promise.all([
     prisma.employeeSalaryStructure.findFirst({
       where: { employeeId: emp.id, isActive: true, effectiveFrom: { lte: now }, OR: [{ effectiveTo: null }, { effectiveTo: { gte: now } }] },
       include: { components: true }, orderBy: { effectiveFrom: 'desc' },
@@ -57,6 +59,7 @@ export const myPayroll = asyncHandler(async (req, res) => {
     prisma.leaveRequest.findMany({ where: { employeeId: emp.id }, include: { leaveType: { select: { id: true, name: true } } }, orderBy: { createdAt: 'desc' }, take: 10 }),
     prisma.leaveType.findMany({ where: { deletedAt: null, isActive: true, OR: [{ companyId: emp.companyId }, { companyId: null }] }, select: { id: true, name: true }, orderBy: { name: 'asc' } }).catch(() => []),
     prisma.employeeLoanType.findMany({ where: { isActive: true, OR: [{ companyId: emp.companyId }, { companyId: null }] }, select: { id: true, name: true, maxPrincipal: true, maxInstallments: true, requiresGuarantor: true }, orderBy: { name: 'asc' } }).catch(() => []),
+    Promise.resolve().then(() => resolveAdvancePolicy(emp.companyId)).catch(() => null),
   ]);
   const currency = config?.baseCurrency || 'TZS';
   res.json({
@@ -68,12 +71,15 @@ export const myPayroll = asyncHandler(async (req, res) => {
         components: structure.components.map((c) => ({ name: c.name, type: c.type, calcBasis: c.calcBasis, amount: num(c.amount), percentage: num(c.percentage) })),
       } : null,
       payrollHistory,
-      loans: loans.map((l) => ({ id: l.id, reference: l.reference, loanType: l.loanType ? { name: l.loanType.name } : null, principal: num(l.principal), installment: num(l.installment), outstanding: num(l.outstanding), status: l.status })),
-      advanceRequests: advances.map((a) => ({ id: a.id, reference: a.reference, requestedAmount: num(a.requestedAmount), approvedAmount: a.approvedAmount != null ? num(a.approvedAmount) : null, outstanding: num(a.outstanding), status: a.status })),
+      loans: loans.map((l) => ({ id: l.id, reference: l.reference, loanType: l.loanType ? { name: l.loanType.name } : null, principal: num(l.principal), installment: num(l.installment), outstanding: num(l.outstanding), numberOfInstallments: l.numberOfInstallments, term: termLabel(l.numberOfInstallments), status: l.status })),
+      advanceRequests: advances.map((a) => ({ id: a.id, reference: a.reference, requestedAmount: num(a.requestedAmount), approvedAmount: a.approvedAmount != null ? num(a.approvedAmount) : null, outstanding: num(a.outstanding), installment: num(a.installment), numberOfInstallments: a.numberOfInstallments, term: termLabel(a.numberOfInstallments), firstRecoveryPeriod: a.firstRecoveryPeriod, status: a.status })),
       advances: [],
+      // Repayment choices: next payroll, 3, 6, 9 months … each cut from payroll.
+      advanceTerms: termOptions(advancePolicy?.maxRecoveryPeriods || 6),
       leaveBalances: balances.map((b) => ({ leaveType: { id: b.leaveType?.id, name: b.leaveType?.name }, available: num(b.available), takenDays: num(b.takenDays), year: b.year })),
       leaveTypes,
-      loanTypes: loanTypes.map((t) => ({ id: t.id, name: t.name, maxPrincipal: t.maxPrincipal != null ? num(t.maxPrincipal) : null, maxInstallments: t.maxInstallments, requiresGuarantor: t.requiresGuarantor })),
+      loanTypes: loanTypes.map((t) => ({ id: t.id, name: t.name, maxPrincipal: t.maxPrincipal != null ? num(t.maxPrincipal) : null, maxInstallments: t.maxInstallments, requiresGuarantor: t.requiresGuarantor, terms: termOptions(t.maxInstallments) })),
+      loanTerms: termOptions(),
       leaveRequests: leaveRequests.map((r) => ({ id: r.id, leaveType: { name: r.leaveType?.name }, startDate: r.startDate, endDate: r.endDate, totalDays: num(r.totalDays), status: r.status })),
     },
   });

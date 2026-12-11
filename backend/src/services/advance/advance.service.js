@@ -1,7 +1,8 @@
 import prisma from '../../config/prisma.js';
 import { calculateEmployee } from '../payroll/calcEngine.js';
 import { resolveStatutorySet } from '../payroll/statutory.service.js';
-import { assessAdvance, buildAdvanceStages, D, round2 } from './eligibility.service.js';
+import { assessAdvance, buildAdvanceStages, limitPercent, D, round2 } from './eligibility.service.js';
+import { employeeLimit as findEmployeeLimit } from './salaryPrivacy.service.js';
 
 const num = (v) => (v == null ? 0 : Number(v));
 const monthsBetween = (a, b) => (a ? Math.max(0, Math.round((b - new Date(a)) / (30.4375 * 86400000))) : null);
@@ -19,13 +20,40 @@ export async function resolvePolicy(companyId, date = new Date()) {
 }
 
 /** Estimate an employee's net pay from their current structure + statutory + existing recoveries. */
+// Payroll runs whose lines are final enough to show what someone really earns.
+const SETTLED_RUNS = ['APPROVED', 'LOCKED', 'PAYSLIPS_GENERATED', 'PAYMENT_FILE_GENERATED', 'PAYMENT_SUBMITTED', 'PARTIALLY_PAID', 'PAID', 'STATUTORY_REMITTANCE_PENDING', 'COMPLETED'];
+
+/**
+ * Pay from the last three settled payslips: drivers paid by trip often have
+ * no salary structure (or a basic of 0), and without this their advance limit
+ * would be 0. Net is taken before past loan/advance recoveries, then today's
+ * instalments come off it, the same as the structure-based estimate.
+ */
+export async function payFromPayslips(employeeId, monthlyRecoveries = 0) {
+  const lines = await prisma.payrollRunEmployee.findMany({
+    where: { employeeId, payrollRun: { status: { in: SETTLED_RUNS } } },
+    orderBy: { createdAt: 'desc' }, take: 3,
+    select: { grossPay: true, netPay: true, loanDeduction: true, advanceDeduction: true },
+  }).catch(() => []);
+  if (!lines.length) return null;
+  const avg = (f) => lines.reduce((s, l) => s + f(l), 0) / lines.length;
+  const gross = avg((l) => num(l.grossPay));
+  const netBefore = avg((l) => num(l.netPay) + num(l.loanDeduction) + num(l.advanceDeduction));
+  return { basicSalary: Math.round(gross * 100) / 100, grossPay: Math.round(gross * 100) / 100, net: Math.max(0, Math.round((netBefore - monthlyRecoveries) * 100) / 100), months: lines.length };
+}
+
 export async function estimateNet(companyId, employeeId, { includeAdvanceId = null } = {}) {
   const structure = await prisma.employeeSalaryStructure.findFirst({ where: { employeeId, isActive: true }, include: { components: true }, orderBy: { effectiveFrom: 'desc' } });
-  if (!structure) return { basicSalary: 0, grossPay: 0, net: 0, hasStructure: false };
-  const profile = await prisma.employeePayrollProfile.findUnique({ where: { employeeId } });
-  const statutory = await resolveStatutorySet(companyId, new Date(), profile?.category);
   const loans = await prisma.employeeLoan.findMany({ where: { companyId, employeeId, status: { in: ['ACTIVE', 'DISBURSED', 'PARTIALLY_REPAID'] }, outstanding: { gt: 0 } } });
   const advances = await prisma.salaryAdvanceRequest.findMany({ where: { companyId, employeeId, status: { in: ['DISBURSED', 'PARTIALLY_RECOVERED'] }, outstanding: { gt: 0 }, ...(includeAdvanceId ? {} : {}) } });
+  if (!structure || !(num(structure.basicSalary) > 0)) {
+    const recoveries = [...loans, ...advances].reduce((s, x) => s + Math.min(num(x.installment), num(x.outstanding)), 0);
+    const fromPayslips = await payFromPayslips(employeeId, recoveries);
+    if (fromPayslips) return { ...fromPayslips, hasStructure: !!structure, basis: 'PAYSLIPS' };
+    if (!structure) return { basicSalary: 0, grossPay: 0, net: 0, hasStructure: false };
+  }
+  const profile = await prisma.employeePayrollProfile.findUnique({ where: { employeeId } });
+  const statutory = await resolveStatutorySet(companyId, new Date(), profile?.category);
   const result = calculateEmployee({
     basicSalary: num(structure.basicSalary),
     components: (structure.components || []).map((c) => ({ code: c.name.toUpperCase().slice(0, 12), name: c.name, type: c.type, calcBasis: c.calcBasis, amount: num(c.amount), percentage: num(c.percentage), isTaxable: c.isTaxable, isPensionable: c.isPensionable })),
@@ -51,9 +79,11 @@ export async function buildAdvanceContext(companyId, employeeId) {
   const yearStart = new Date(new Date().getUTCFullYear(), 0, 1);
   const advancesThisYear = await prisma.salaryAdvanceRequest.count({ where: { companyId, employeeId, createdAt: { gte: yearStart }, status: { notIn: ['DRAFT', 'REJECTED', 'CANCELLED'] } } });
   const lastDisbursed = await prisma.salaryAdvanceRequest.findFirst({ where: { companyId, employeeId, disbursedAt: { not: null } }, orderBy: { disbursedAt: 'desc' }, select: { disbursedAt: true } });
+  const employeeLimit = await findEmployeeLimit(employeeId);
 
   return {
     employee, policy, basicSalary, estimatedNet: net,
+    employeeLimit, limitPercent: limitPercent(policy, employeeLimit),
     existingOutstanding: num(outstandingAdvances._sum.outstanding),
     outstandingLoans: num(outstandingLoans._sum.outstanding),
     serviceMonths: monthsBetween(employee?.employmentStartDate, new Date()),

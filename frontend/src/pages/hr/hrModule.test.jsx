@@ -1,6 +1,8 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { ThemeProvider } from '@mui/material';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
+import { LocalizationProvider } from '@mui/x-date-pickers';
+import { AdapterDayjs } from '@mui/x-date-pickers/AdapterDayjs';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { buildTheme } from '../../theme/theme.js';
 import { isModuleEnabled, moduleFlagOn, moduleForPath, pathBlockedByModulePolicy } from '../../utils/moduleAccess.js';
@@ -27,9 +29,12 @@ vi.mock('../../api/client.js', () => ({
       if (url === '/hr/employees/e1') return { data: { data: state.employee } };
       if (url === '/hr/employees/e1/documents') return { data: { data: state.docs } };
       if (url === '/hr/employees') return { data: { data: [driver], meta: { total: 1 } } };
+      if (url === '/payroll/permissions/me') return { data: { data: { permissions: state.payroll || [] } } };
+      if (url === '/payroll/salary-structures') return { data: { data: state.structures || [] } };
       return { data: { data: [] } };
     }),
-    post: vi.fn(async () => ({ data: { data: { loginIdentifier: 'T123ABC', tempPassword: 'Temp-123' } } })),
+    post: vi.fn(async (url) => (url.endsWith('/photo') ? { data: { data: { profilePhotoUrl: 'https://cdn.test/p.jpg' } } } : { data: { data: { loginIdentifier: 'T123ABC', tempPassword: 'Temp-123' } } })),
+    patch: vi.fn(async () => ({ data: { data: {} } })),
     delete: vi.fn(async () => ({ data: {} })),
   },
   getActingCompany: () => null,
@@ -41,15 +46,18 @@ vi.mock('../../context/ToastContext.jsx', () => ({ useToast: () => ({ toast: sta
 const { default: EmployeeDetail } = await import('./EmployeeDetail.jsx');
 const { default: Employees } = await import('./Employees.jsx');
 const { api } = await import('../../api/client.js');
+const { clearPayrollPermissionCache } = await import('../../utils/payrollPermissions.js');
 
 const HR_MANAGER = { id: 'u1', role: 'HR_MANAGER', hrPermissions: ['hr.employee.view', 'hr.employee.edit', 'hr.employee.create', 'hr.employee.documents.view', 'hr.employee.documents.manage', 'hr.disciplinary.manage'] };
 const DEPT_MANAGER = { id: 'u2', role: 'DEPARTMENT_MANAGER', hrPermissions: ['hr.employee.view', 'hr.employee.documents.view'] };
 
 const show = (path, element) => render(
   <ThemeProvider theme={buildTheme('light')}>
-    <MemoryRouter initialEntries={[path]}>
-      <Routes><Route path="/hr/employees/:id" element={element} /><Route path="/hr/employees" element={element} /></Routes>
-    </MemoryRouter>
+    <LocalizationProvider dateAdapter={AdapterDayjs}>
+      <MemoryRouter initialEntries={[path]}>
+        <Routes><Route path="/hr/employees/:id" element={element} /><Route path="/hr/employees" element={element} /></Routes>
+      </MemoryRouter>
+    </LocalizationProvider>
   </ThemeProvider>,
 );
 
@@ -58,6 +66,9 @@ beforeEach(() => {
   state.user = HR_MANAGER;
   state.employee = driver;
   state.docs = [];
+  state.payroll = [];
+  state.structures = [];
+  clearPayrollPermissionCache();
 });
 
 describe('HR module switch', () => {
@@ -129,6 +140,50 @@ describe('Employee page', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(api.post).toHaveBeenCalledWith('/hr/employees/e1/provision-user', { role: 'DRIVER', username: undefined }, { _silent: true }));
     expect(await screen.findByText('Temp-123')).toBeInTheDocument();
+  });
+});
+
+describe('Employee page actions', () => {
+  it('shows the employee’s own login photo, and lets HR upload one', async () => {
+    state.employee = { ...driver, user: { id: 'u9', username: 'juma', role: 'DRIVER', avatarUrl: 'https://cdn.test/own.jpg' } };
+    show('/hr/employees/e1', <EmployeeDetail />);
+    expect(await screen.findByRole('img', { name: 'Juma Ali' })).toHaveAttribute('src', 'https://cdn.test/own.jpg');
+    const file = new File(['x'], 'face.jpg', { type: 'image/jpeg' });
+    fireEvent.change(screen.getByLabelText('Photo file'), { target: { files: [file] } });
+    await waitFor(() => expect(api.post).toHaveBeenCalledWith('/hr/employees/e1/photo', expect.any(FormData), { _silent: true }));
+    await waitFor(() => expect(screen.getByRole('img', { name: 'Juma Ali' })).toHaveAttribute('src', 'https://cdn.test/p.jpg'));
+  });
+
+  it('changes the status from the Actions menu', async () => {
+    show('/hr/employees/e1', <EmployeeDetail />);
+    fireEvent.click(await screen.findByRole('button', { name: 'More actions' }));
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Change status' }));
+    fireEvent.mouseDown(screen.getByLabelText('New status'));
+    fireEvent.click(await screen.findByRole('option', { name: 'Suspended' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(api.patch).toHaveBeenCalledWith('/hr/employees/e1', { status: 'SUSPENDED' }, { _silent: true }));
+  });
+
+  it('sets the salary from the Pay tab when payroll allows it', async () => {
+    state.payroll = ['payroll.salary.view', 'payroll.salary.manage'];
+    show('/hr/employees/e1?tab=pay', <EmployeeDetail />);
+    expect(await screen.findByText('No salary set')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Set salary' }));
+    expect(await screen.findByText('Set salary: Juma Ali')).toBeInTheDocument();
+    const basic = screen.getByLabelText('Basic salary (monthly)');
+    fireEvent.change(basic, { target: { value: '1000000' } });
+    expect(basic).toHaveValue('1,000,000');
+    expect(screen.getByRole('button', { name: 'Save' })).toBeEnabled(); // effective date defaults to the 1st of this month
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(api.post).toHaveBeenCalledWith('/payroll/salary-structures', expect.objectContaining({ employeeId: 'e1', basicSalary: 1000000, effectiveFrom: expect.stringMatching(/^\d{4}-\d{2}-01$/) })));
+  });
+
+  it('formats amounts with commas', async () => {
+    const { withCommas } = await import('../payroll/SalaryStructures.jsx');
+    expect(withCommas('1000000')).toBe('1,000,000');
+    expect(withCommas('1,234,567.891')).toBe('1,234,567.89');
+    expect(withCommas('2500.')).toBe('2,500.');
+    expect(withCommas('')).toBe('');
   });
 });
 

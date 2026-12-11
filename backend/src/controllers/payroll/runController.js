@@ -10,6 +10,7 @@ import { submitForReview, decideStage, lockRun, reverseRun } from '../../service
 import { generatePayslips, generateBankFile, bankBatchToCsv, statutoryRows, generateJournal } from '../../services/payroll/generators.service.js';
 import { payLiability, payBatch } from '../../services/payroll/finance.service.js';
 import { importFleetEarnings } from '../../services/payroll/fleetInputs.service.js';
+import { listNotes, addNote, announceStatus, announcePosted } from '../../services/payroll/talk.service.js';
 
 const num = (v) => (v == null ? 0 : Number(v));
 
@@ -24,7 +25,32 @@ const assertNotLocked = (run) => { if (['LOCKED', 'PAYSLIPS_GENERATED', 'PAYMENT
 // ── Periods ─────────────────────────────────────────────────────────────────
 export const listPeriods = asyncHandler(async (req, res) => {
   const scope = await payrollScopeWhere(req.user, req.actingCompanyId);
-  res.json({ success: true, data: await prisma.payrollPeriod.findMany({ where: scope, orderBy: { startDate: 'desc' }, take: 100 }) });
+  const periods = await prisma.payrollPeriod.findMany({ where: scope, orderBy: { startDate: 'desc' }, take: 100 });
+  // How many live runs each period has, and what they add up to.
+  const grouped = periods.length
+    ? await prisma.payrollRun.groupBy({
+      by: ['periodId'], where: { periodId: { in: periods.map((p) => p.id) }, status: { notIn: ['CANCELLED', 'REVERSED'] } },
+      _count: { _all: true }, _sum: { totalGross: true, totalNet: true, employeeCount: true },
+    }).catch(() => [])
+    : [];
+  const by = new Map(grouped.map((g) => [g.periodId, g]));
+  res.json({
+    success: true,
+    data: periods.map((p) => {
+      const g = by.get(p.id);
+      return { ...p, runCount: g?._count?._all || 0, employees: g?._sum?.employeeCount || 0, totalGross: num(g?._sum?.totalGross), totalNet: num(g?._sum?.totalNet) };
+    }),
+  });
+});
+
+// PATCH /payroll/periods/:id { isClosed } — close a period so no new run can be started in it, or open it again.
+export const setPeriodClosed = asyncHandler(async (req, res) => {
+  const period = await prisma.payrollPeriod.findUnique({ where: { id: req.params.id } });
+  if (!period || !(await canAccessPayrollCompany(req.user, period.companyId))) throw ApiError.notFound('Payroll period not found');
+  if (typeof req.body?.isClosed !== 'boolean') throw ApiError.badRequest('Say whether the period is closed');
+  const updated = await prisma.payrollPeriod.update({ where: { id: period.id }, data: { isClosed: req.body.isClosed } });
+  await logActivity({ userId: req.user.id, action: 'UPDATE', entity: 'PayrollPeriod', entityId: period.id, metadata: { isClosed: req.body.isClosed } });
+  res.json({ success: true, data: updated });
 });
 export const createPeriod = asyncHandler(async (req, res) => {
   const companyId = req.actingCompanyId || req.body.companyId;
@@ -34,10 +60,74 @@ export const createPeriod = asyncHandler(async (req, res) => {
 });
 
 // ── Runs ────────────────────────────────────────────────────────────────────
-export const listRuns = asyncHandler(async (req, res) => {
+/** What a run covers, in words. */
+export function coversText(run, departmentName) {
+  if (run.employeeIds?.length) return `${run.employeeIds.length} named employee${run.employeeIds.length === 1 ? '' : 's'}`;
+  if (run.departmentId) return departmentName || 'One department';
+  if (run.category) return `${run.category.charAt(0)}${run.category.slice(1).toLowerCase().replaceAll('_', ' ')} only`;
+  return 'Whole company';
+}
+
+/** Runs with their period, what they cover and who started them. */
+async function runsForList(req, extraWhere = {}) {
   const scope = await payrollScopeWhere(req.user, req.actingCompanyId);
-  const runs = await prisma.payrollRun.findMany({ where: scope, orderBy: { createdAt: 'desc' }, take: 100 });
-  res.json({ success: true, data: runs });
+  const runs = await prisma.payrollRun.findMany({ where: { AND: [scope, extraWhere] }, orderBy: { createdAt: 'desc' }, take: 500 });
+  const ids = (key) => [...new Set(runs.map((r) => r[key]).filter(Boolean))];
+  const [periods, departments, users] = await Promise.all([
+    ids('periodId').length ? prisma.payrollPeriod.findMany({ where: { id: { in: ids('periodId') } }, select: { id: true, name: true, periodCode: true, startDate: true, endDate: true, payDate: true, isClosed: true } }) : [],
+    ids('departmentId').length ? prisma.department.findMany({ where: { id: { in: ids('departmentId') } }, select: { id: true, name: true } }) : [],
+    ids('createdById').length ? prisma.user.findMany({ where: { id: { in: ids('createdById') } }, select: { id: true, firstName: true, lastName: true } }) : [],
+  ]);
+  const P = new Map(periods.map((x) => [x.id, x]));
+  const D = new Map(departments.map((x) => [x.id, x.name]));
+  const U = new Map(users.map((x) => [x.id, `${x.firstName || ''} ${x.lastName || ''}`.trim()]));
+  return runs.map((r) => ({
+    ...r,
+    period: P.get(r.periodId) || null,
+    departmentName: r.departmentId ? D.get(r.departmentId) || null : null,
+    covers: coversText(r, D.get(r.departmentId)),
+    createdByName: U.get(r.createdById) || null,
+  }));
+}
+
+export const listRuns = asyncHandler(async (req, res) => {
+  res.json({ success: true, data: await runsForList(req) });
+});
+
+// GET /payroll/runs/export.xlsx?status=&periodId= — the runs list as a spreadsheet.
+export const exportRuns = asyncHandler(async (req, res) => {
+  const where = {};
+  if (req.query.status) where.status = String(req.query.status);
+  if (req.query.periodId) where.periodId = String(req.query.periodId);
+  const rows = await runsForList(req, where);
+  const wb = await buildListWorkbook({
+    title: 'Payroll Runs', companyName: await firstCompanyName(),
+    columns: ['Reference', 'Covers', 'Period', 'Employees', 'Gross', 'Net', 'Employer cost', 'Currency', 'Status', 'Created by', 'Created on'],
+    rows: rows.map((r) => [
+      r.reference, r.covers, r.period?.name || r.period?.periodCode || '', r.employeeCount, num(r.totalGross), num(r.totalNet), num(r.totalEmployerCost),
+      r.currency, r.status.replaceAll('_', ' '), r.createdByName || '', r.createdAt.toISOString().slice(0, 10),
+    ]),
+  });
+  await sendWorkbook(res, wb, 'payroll-runs.xlsx');
+});
+
+/** Runs that can still be dropped: nothing approved, locked or paid yet. */
+export const CANCELLABLE = ['DRAFT', 'IMPORTING_INPUTS', 'CALCULATED', 'REVIEW_REQUIRED'];
+
+// POST /payroll/runs/:id/cancel { reason } — drop a run before it is approved (its period can then be run again).
+export const cancelRun = asyncHandler(async (req, res) => {
+  const run = await loadRun(req);
+  if (!CANCELLABLE.includes(run.status)) {
+    throw ApiError.badRequest(`A ${run.status.replaceAll('_', ' ').toLowerCase()} payroll cannot be cancelled. Once it is approved or locked, use reversal.`);
+  }
+  const reason = String(req.body?.reason || '').trim();
+  if (!reason) throw ApiError.badRequest('Give a reason for cancelling');
+  const updated = await prisma.payrollRun.update({
+    where: { id: run.id },
+    data: { status: 'CANCELLED', notes: [run.notes, `Cancelled: ${reason.slice(0, 300)}`].filter(Boolean).join('\n') },
+  });
+  await logActivity({ userId: req.user.id, action: 'UPDATE', entity: 'PayrollRun', entityId: run.id, metadata: { cancelled: true, reason, from: run.status } });
+  res.json({ success: true, data: updated });
 });
 
 export const getRun = asyncHandler(async (req, res) => {
@@ -150,6 +240,7 @@ export const submit = asyncHandler(async (req, res) => {
   const blocking = await prisma.payrollException.count({ where: { payrollRunId: run.id, severity: 'BLOCKING', status: 'OPEN' } });
   if (blocking > 0) throw ApiError.badRequest('Resolve blocking exceptions before submitting');
   const stages = await submitForReview(run.id);
+  announceStatus(run.id, req.user.id).catch(() => {});
   res.json({ success: true, data: { stages } });
 });
 
@@ -169,13 +260,14 @@ export const decide = asyncHandler(async (req, res) => {
   try {
     const result = await decideStage(run.id, req.body.stage, req.user.id, req.body.decision, req.body.comment);
     await logActivity({ userId: req.user.id, action: 'UPDATE', entity: 'PayrollRun', entityId: run.id, metadata: { stage: req.body.stage, decision: req.body.decision } });
+    announceStatus(run.id, req.user.id, { decision: req.body.decision, comment: req.body.comment }).catch(() => {});
     res.json({ success: true, data: result });
   } catch (e) { throw new ApiError(e.status || 400, e.message); }
 });
 
 export const lock = asyncHandler(async (req, res) => {
   const run = await loadRun(req);
-  try { const result = await lockRun(run.id, req.user.id, req.body.reason); await logActivity({ userId: req.user.id, action: 'UPDATE', entity: 'PayrollRun', entityId: run.id, metadata: { action: 'lock' } }); res.json({ success: true, data: result }); }
+  try { const result = await lockRun(run.id, req.user.id, req.body.reason); await logActivity({ userId: req.user.id, action: 'UPDATE', entity: 'PayrollRun', entityId: run.id, metadata: { action: 'lock' } }); announcePosted(run.id, req.user.id).catch(() => {}); res.json({ success: true, data: result }); }
   catch (e) { throw new ApiError(e.status || 400, e.message); }
 });
 
@@ -299,3 +391,15 @@ export const importFleetTripInputs = asyncHandler(async (req, res) => {
   res.json({ success: true, data: result });
 });
 
+
+// ── HR ↔ Finance discussion on a run ────────────────────────────────────────
+export const listRunNotes = asyncHandler(async (req, res) => {
+  const run = await loadRun(req);
+  res.json({ success: true, data: await listNotes(run) });
+});
+
+export const addRunNote = asyncHandler(async (req, res) => {
+  const run = await loadRun(req);
+  try { res.status(201).json({ success: true, data: await addNote(run, req.user, req.body?.body) }); }
+  catch (e) { throw new ApiError(e.status || 400, e.message); }
+});

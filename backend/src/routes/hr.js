@@ -27,9 +27,13 @@ router.get('/employees', requirePermission('hr.employee.view'), validateZod(HV.e
 router.get('/employees/export.xlsx', requirePermission('hr.employee.export'), employees.exportEmployees);
 router.get('/employees/import-template.xlsx', requirePermission('hr.employee.create'), employees.importTemplate);
 router.post('/employees/import', requirePermission('hr.employee.create'), employees.uploadImport.single('file'), employees.importEmployees);
+router.get('/employees/stats', requirePermission('hr.employee.view'), employees.employeeStats);
+router.get('/employees/org-chart', requirePermission('hr.employee.view'), employees.orgChart);
 router.get('/employees/lookups/managers', requirePermission('hr.employee.view'), employees.listManagers);
 router.get('/employees/lookups/fleet-setup', requireAnyPermission('hr.employee.view', 'hr.employee.create', 'hr.employee.edit'), employees.fleetSetupLookups);
 router.post('/employees', requirePermission('hr.employee.create'), validateZod(HV.createEmployeeSchema), employees.createEmployee);
+router.post('/employees/:id/photo', requirePermission('hr.employee.edit'), employees.uploadPhoto.single('photo'), employees.setPhoto);
+router.delete('/employees/:id/photo', requirePermission('hr.employee.edit'), employees.removePhoto);
 router.post('/employees/:id/provision-user', requirePermission('hr.employee.edit'), employees.provisionUser);
 router.get('/employees/:id', requirePermission('hr.employee.view'), employees.getEmployee);
 router.patch('/employees/:id', requirePermission('hr.employee.edit'), validateZod(HV.updateEmployeeSchema), employees.updateEmployee);
@@ -47,6 +51,13 @@ router.get('/documents/expiring', requirePermission('hr.employee.documents.view'
 router.get('/employees/:id/documents/:docId/file', requirePermission('hr.employee.documents.view'), sub.downloadDocument);
 router.delete('/employees/:id/documents/:docId', requirePermission('hr.employee.documents.manage'), sub.deleteDocument);
 
+/* Hiring background — education, work experience, certifications */
+for (const [path, schema] of [['qualifications', HV.qualificationSchema], ['experiences', HV.experienceSchema], ['certifications', HV.certificationSchema]]) {
+  router.get(`/employees/:id/${path}`, requirePermission('hr.employee.view'), sub[path].list);
+  router.post(`/employees/:id/${path}`, requirePermission('hr.employee.edit'), validateZod(schema), sub[path].add);
+  router.delete(`/employees/:id/${path}/:itemId`, requirePermission('hr.employee.edit'), sub[path].remove);
+}
+
 /* Disciplinary — sensitive */
 router.get('/employees/:id/disciplinary', requirePermission('hr.disciplinary.manage'), sub.listDisciplinary);
 router.post('/employees/:id/disciplinary', requirePermission('hr.disciplinary.manage'), validateZod(HV.disciplinarySchema), sub.addDisciplinary);
@@ -54,13 +65,16 @@ router.post('/employees/:id/disciplinary', requirePermission('hr.disciplinary.ma
 /* ── Onboarding ────────────────────────────────────── */
 router.get('/onboarding', requirePermission('hr.onboarding.manage'), wf.listOnboarding);
 router.post('/onboarding', requirePermission('hr.onboarding.manage'), validateZod(HV.createOnboardingSchema), wf.createOnboarding);
+router.get('/onboarding/template', requirePermission('hr.onboarding.manage'), wf.onboardingTemplate);
 router.get('/onboarding/:id', requirePermission('hr.onboarding.manage'), wf.getOnboarding);
 router.patch('/onboarding/:id/tasks/:taskId', requirePermission('hr.onboarding.manage'), validateZod(HV.updateWorkflowTaskSchema), wf.updateOnboardingTask);
+router.post('/onboarding/:id/tasks/:taskId/document', requirePermission('hr.onboarding.manage'), docUpload.single('file'), wf.uploadOnboardingDocument);
 router.post('/onboarding/:id/cancel', requirePermission('hr.onboarding.manage'), wf.cancelOnboarding);
 
 /* ── Offboarding ───────────────────────────────────── */
 router.get('/offboarding', requirePermission('hr.offboarding.manage'), wf.listOffboarding);
 router.post('/offboarding', requirePermission('hr.offboarding.manage'), validateZod(HV.createOffboardingSchema), wf.createOffboarding);
+router.get('/offboarding/template', requirePermission('hr.offboarding.manage'), wf.offboardingTemplate);
 router.get('/offboarding/:id', requirePermission('hr.offboarding.manage'), wf.getOffboarding);
 router.patch('/offboarding/:id/tasks/:taskId', requirePermission('hr.offboarding.manage'), validateZod(HV.updateWorkflowTaskSchema), wf.updateOffboardingTask);
 router.post('/offboarding/:id/cancel', requirePermission('hr.offboarding.manage'), wf.cancelOffboarding);

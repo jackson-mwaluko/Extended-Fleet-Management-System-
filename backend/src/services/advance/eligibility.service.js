@@ -1,4 +1,5 @@
 import Decimal from 'decimal.js';
+import { REPAYMENT_TERMS, nextTerm } from './terms.js';
 
 Decimal.set({ precision: 30, rounding: Decimal.ROUND_HALF_UP });
 const D = (v) => new Decimal(v == null || v === '' ? 0 : v);
@@ -54,14 +55,25 @@ export function checkEligibility(policy, ctx) {
   return { eligible: reasons.length === 0, reasons };
 }
 
+/** The percentage of salary an employee may borrow, for the page's "up to N%" line. */
+export function limitPercent(policy, employeeLimit) {
+  if (employeeLimit?.percent != null) return Number(employeeLimit.percent);
+  return policy?.maxPercentBasic != null ? Number(policy.maxPercentBasic) : null;
+}
+
 /**
  * Maximum eligible advance amount given ceilings and existing exposure.
  * Returns a Decimal.
  */
-export function computeMaxEligibleAmount(policy, { basicSalary, estimatedNet, existingOutstanding = 0 }) {
+export function computeMaxEligibleAmount(policy, { basicSalary, estimatedNet, existingOutstanding = 0, employeePercent = null }) {
   const caps = [];
-  if (policy?.maxPercentBasic != null) caps.push(pct(basicSalary, policy.maxPercentBasic));
-  if (policy?.maxPercentNet != null) caps.push(pct(estimatedNet, policy.maxPercentNet));
+  // HR's percentage for this one employee replaces the policy's percentage
+  // ceilings; the policy's fixed maximum still applies.
+  if (employeePercent != null) caps.push(pct(basicSalary, employeePercent));
+  else {
+    if (policy?.maxPercentBasic != null) caps.push(pct(basicSalary, policy.maxPercentBasic));
+    if (policy?.maxPercentNet != null) caps.push(pct(estimatedNet, policy.maxPercentNet));
+  }
   if (policy?.maxFixedAmount != null) caps.push(D(policy.maxFixedAmount));
   let max = caps.length ? Decimal.min(...caps) : D(basicSalary); // default: one month basic
   // Cap total exposure: reduce by any existing outstanding balance.
@@ -86,9 +98,14 @@ export function computeInstallmentPlan(policy, { amount, recoveryType, preferred
   const affordCap = D(estimatedNet).minus(minRemaining); // max installment that still leaves min net
 
   // Grow the number of periods until the installment fits the affordability cap.
+  // A term picked from the list (3, 6, 9 months …) grows to the next term on it.
+  const onList = REPAYMENT_TERMS.includes(periods);
   let installment = round2(recoveryTotal.div(periods));
   if (affordCap.gt(0) && recoveryType !== 'ONE_TIME') {
-    while (installment.gt(affordCap) && periods < maxPeriods) { periods += 1; installment = round2(recoveryTotal.div(periods)); }
+    while (installment.gt(affordCap) && periods < maxPeriods) {
+      periods = (onList && nextTerm(periods, maxPeriods)) || periods + 1;
+      installment = round2(recoveryTotal.div(periods));
+    }
   }
   const affordable = installment.lte(affordCap.gt(0) ? affordCap : D(estimatedNet));
 
@@ -105,7 +122,7 @@ export function computeInstallmentPlan(policy, { amount, recoveryType, preferred
 /** Full assessment used by the request preview / self-service page. */
 export function assessAdvance(policy, ctx, request) {
   const eligibility = checkEligibility(policy, ctx);
-  const maxEligible = computeMaxEligibleAmount(policy, { basicSalary: ctx.basicSalary, estimatedNet: ctx.estimatedNet, existingOutstanding: ctx.existingOutstanding });
+  const maxEligible = computeMaxEligibleAmount(policy, { basicSalary: ctx.basicSalary, estimatedNet: ctx.estimatedNet, existingOutstanding: ctx.existingOutstanding, employeePercent: ctx.employeeLimit?.percent ?? null });
   const requested = D(request.amount || 0);
   const cappedAmount = round2(Decimal.min(requested.gt(0) ? requested : maxEligible, maxEligible));
   const plan = computeInstallmentPlan(policy, { amount: cappedAmount, recoveryType: request.recoveryType, preferredPeriods: request.preferredPeriods, estimatedNet: ctx.estimatedNet, firstPeriod: request.firstPeriod });

@@ -6,6 +6,7 @@ import { hrCompanyScopeWhere } from '../utils/hrScope.js';
 import { canAccessCompany, resolveWriteCompanyId } from '../utils/companyScope.js';
 import { employeeScopeWhere } from '../utils/hrScope.js';
 import { cached, TTL, DASHBOARD_CACHE } from '../utils/ttlCache.js';
+import { buildHrDashboard } from '../services/hr/dashboard.service.js';
 
 /**
  * CRUD factory for HR organizational-config models (Branch, Site, CostCentre,
@@ -83,36 +84,7 @@ export const hrDashboard = asyncHandler(async (req, res) => {
   const build = () => buildHrDashboard(req.user, req.actingCompanyId);
   const data = fresh
     ? await build()
-    : await cached(`hr:dash:${req.user.id}:${req.actingCompanyId || 'ALL'}`, TTL.DASHBOARD, build, DASHBOARD_CACHE);
+    : await cached(`hr:dash2:${req.user.id}:${req.actingCompanyId || 'ALL'}`, TTL.DASHBOARD, build, DASHBOARD_CACHE);
   res.json({ success: true, data });
 });
 
-async function buildHrDashboard(user, actingCompanyId) {
-  const scope = await employeeScopeWhere(user, actingCompanyId);
-  const base = { AND: [scope, { deletedAt: null }] };
-
-  const companyScope = await hrCompanyScopeWhere(user, actingCompanyId);
-  const today = new Date(); today.setHours(0, 0, 0, 0);
-  const [total, active, onboardingCount, byStatusRaw, openOnboarding, openOffboarding, totalDrivers, activeDrivers, pendingLeave, attendanceToday, payrollAwaiting, latestPayroll] = await Promise.all([
-    prisma.employee.count({ where: base }),
-    prisma.employee.count({ where: { AND: [scope, { deletedAt: null, status: 'ACTIVE' }] } }),
-    prisma.employee.count({ where: { AND: [scope, { deletedAt: null, status: 'ONBOARDING' }] } }),
-    prisma.employee.groupBy({ by: ['status'], where: base, _count: { _all: true } }),
-    prisma.onboardingWorkflow.count({ where: { AND: [companyScope, { deletedAt: null, status: 'IN_PROGRESS' }] } }),
-    prisma.offboardingWorkflow.count({ where: { AND: [companyScope, { deletedAt: null, status: 'IN_PROGRESS' }] } }),
-    prisma.driverProfile.count({ where: { AND: [companyScope, { deletedAt: null }] } }).catch(() => 0),
-    prisma.driverProfile.count({ where: { AND: [companyScope, { deletedAt: null, isActive: true, opStatus: { not: 'SUSPENDED' } }] } }).catch(() => 0),
-    prisma.leaveRequest.count({ where: { AND: [companyScope, { status: { in: ['SUBMITTED','PENDING_MANAGER','PENDING_HR','PENDING_FINAL_APPROVAL'] } }] } }).catch(() => 0),
-    prisma.attendanceRecord.count({ where: { AND: [companyScope, { workDate: { gte: today } }] } }).catch(() => 0),
-    prisma.payrollRun.count({ where: { AND: [companyScope, { status: { in: ['PENDING_HR_REVIEW','PENDING_FINANCE_REVIEW','PENDING_GENERAL_MANAGER_REVIEW','PENDING_FINAL_APPROVAL'] } }] } }).catch(() => 0),
-    prisma.payrollRun.findFirst({ where: companyScope, orderBy: { createdAt: 'desc' }, select: { id: true, reference: true, status: true, employeeCount: true, createdAt: true } }).catch(() => null),
-  ]);
-
-  const byStatus = byStatusRaw.map((r) => ({ status: r.status, count: r._count._all }));
-  const activeDriverPercent = totalDrivers ? Math.round((activeDrivers / totalDrivers) * 100) : 0;
-  return {
-    total, active, onboarding: onboardingCount, byStatus, openOnboarding, openOffboarding,
-    drivers: { total: totalDrivers, active: activeDrivers, activePercent: activeDriverPercent },
-    pendingLeave, attendanceToday, payroll: { awaiting: payrollAwaiting, latest: latestPayroll },
-  };
-}
