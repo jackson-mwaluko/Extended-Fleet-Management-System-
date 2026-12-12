@@ -11,7 +11,7 @@
 import { ViewCurrencySelect } from './fxRates.jsx';
 import { useState } from 'react';
 import {
-  Alert, Box, Button, Card, Checkbox, Chip, Grid, IconButton, LinearProgress, MenuItem, Stack, TextField, ToggleButton, ToggleButtonGroup, Tooltip, Typography, useTheme,
+  Alert, Box, Button, Card, Checkbox, Chip, Grid, IconButton, MenuItem, Stack, TextField, ToggleButton, ToggleButtonGroup, Tooltip, Typography, useTheme,
 } from '@mui/material';
 import { alpha } from '@mui/material/styles';
 import AddIcon from '@mui/icons-material/AddRounded';
@@ -47,9 +47,10 @@ import {
 import {
   DateField, Delta, FilterSelect, KpiCard, ModernTable, PageHeader, Pill, PresetPills, cardSx, pctChange,
 } from './modernUi.jsx';
+import { DetailShimmer, KpiShimmer } from '../../components/common/Shimmer.jsx';
 
-const VERIFY = ['SUPER_ADMIN', 'FINANCE_MANAGER', 'FINANCE_ASSISTANT', 'TREASURY', 'GCFO'];
-const FUEL_MANAGE = ['SUPER_ADMIN', 'FINANCE_MANAGER', 'FINANCE_ASSISTANT', 'TREASURY', 'OPERATIONS_MANAGER', 'TRANSPORT_MANAGER'];
+const VERIFY = ['SUPER_ADMIN', 'FINANCE_MANAGER', 'FINANCE_OFFICER', 'TREASURY', 'GCFO'];
+const FUEL_MANAGE = ['SUPER_ADMIN', 'FINANCE_MANAGER', 'FINANCE_OFFICER', 'FINANCE_ASSISTANT', 'TREASURY', 'OPERATIONS_MANAGER', 'TRANSPORT_MANAGER'];
 const METHOD = { FUEL_CARD: 'Fuel card', VOUCHER: 'Voucher', CASH: 'Cash', DEPOT: 'Company depot', ACCOUNT: 'Supplier account' };
 const METHOD_COLOURS = { FUEL_CARD: '#8b5cf6', VOUCHER: '#3b82f6', CASH: '#22c55e', DEPOT: '#f59e0b', ACCOUNT: '#f472b6' };
 
@@ -93,7 +94,7 @@ function TripCalculator({ trips, canManage }) {
           <MenuItem value="EMPTY">Empty</MenuItem>
         </TextField>
       </Stack>
-      {loading && <LinearProgress />}
+      {loading && !plan && <DetailShimmer />}
       {plan && (
         <Box sx={{ px: 2, pb: 2 }}>
           <Typography variant="body2" color="text.secondary" sx={{ mb: 1.5 }}>
@@ -126,6 +127,9 @@ function TripCalculator({ trips, canManage }) {
  * and its own Cards / Vouchers / Statements / Depots tabs; the override props
  * carry the module's Fleet fuel permissions.
  */
+/** Whole amounts without decimals; anything with cents shows them, so a converted total is never silently rounded. */
+const withCents = (v) => fmt(v, Math.round(Number(v || 0) * 100) % 100 ? 2 : 0);
+
 export default function FuelManagement({ embedded = false, canManageOverride = null, canVerifyOverride = null }) {
   const { toast } = useToast();
   const { user } = useAuth();
@@ -211,19 +215,19 @@ export default function FuelManagement({ embedded = false, canManageOverride = n
       </Stack>
 
       {summary.error && <Alert severity="error" sx={{ mb: 2 }}>{summary.error}</Alert>}
-      {summary.loading && <LinearProgress sx={{ mb: 2, borderRadius: 1 }} />}
-
       {/* KPIs */}
+      {summary.loading && !s ? <Box sx={{ mb: 2.5 }}><KpiShimmer n={6} /></Box> : (
       <Grid container spacing={1.5} sx={{ mb: 2.5 }}>
         {[
           { icon: GasIcon, color: '#f59e0b', label: 'Litres issued', value: fmt(t.litres), foot: <Delta value={pctChange(t.litres, pv.litres)} goodWhenUp={false} suffix={t.additionalLitres ? `${fmt(t.additionalLitres)} L additional` : ''} /> },
-          { icon: CostIcon, color: theme.palette.error.main, label: `Fuel cost (${c})`, value: fmt(t.cost), foot: <Delta value={pctChange(t.cost, pv.cost)} goodWhenUp={false} /> },
+          { icon: CostIcon, color: theme.palette.error.main, label: `Fuel cost (${c})`, value: withCents(t.cost), foot: <Delta value={pctChange(t.cost, pv.cost)} goodWhenUp={false} /> },
           { icon: PriceIcon, color: '#7c3aed', label: 'Average price / L', value: fmt(t.pricePerLitre, 2), prefix: c, foot: <Delta value={pctChange(t.pricePerLitre, pv.pricePerLitre)} goodWhenUp={false} /> },
           { icon: KmIcon, color: theme.palette.info.main, label: 'Fleet consumption', value: t.litresPer100Km != null ? `${t.litresPer100Km}` : '—', foot: <Typography variant="caption" color="text.secondary">L/100 km over {fmt(t.km)} km</Typography> },
           { icon: ReceiptIcon, color: theme.palette.success.main, label: 'Fills', value: fmt(t.transactions), foot: <Delta value={pv.transactions == null ? null : t.transactions - pv.transactions} absolute suffix={`${fmt(t.trucks)} trucks`} /> },
           { icon: WarnIcon, color: theme.palette.warning.main, label: 'Not yet reconciled', value: fmt(t.unreconciled), foot: <Typography variant="caption" fontWeight={700} color={t.unreconciled ? 'warning.main' : 'success.main'}>{t.transactions ? `${(((t.transactions - t.unreconciled) / t.transactions) * 100).toFixed(0)}% matched` : '—'}</Typography> },
         ].map((k) => <Grid item xs={6} sm={4} lg={2} key={k.label}><KpiCard {...k} /></Grid>)}
       </Grid>
+      )}
 
       {/* Charts */}
       <Grid container spacing={2} sx={{ mb: 2.5 }}>
@@ -297,6 +301,7 @@ export default function FuelManagement({ embedded = false, canManageOverride = n
         <Card sx={{ ...cardSx, p: { xs: 1.5, sm: 2.25 } }}>
           <Typography sx={{ fontSize: 17, fontWeight: 850, mb: 2 }}>Fuel consumption and cost by truck</Typography>
           <ModernTable
+            loading={summary.loading}
             rowKey="registrationNumber"
             rows={s?.trucks || []}
             noun="trucks"
@@ -330,6 +335,7 @@ export default function FuelManagement({ embedded = false, canManageOverride = n
           </Stack>
           <Typography variant="caption" color="text.secondary" display="block" sx={{ mb: 1.5 }}>Fuel is recorded by Fleet (fuel requests → issue). Reconcile each transaction against its receipt, voucher or fuel-card statement.</Typography>
           <ModernTable
+            loading={summary.loading}
             rows={s?.transactions || []}
             noun="transactions"
             empty="No transactions."
@@ -364,6 +370,7 @@ export default function FuelManagement({ embedded = false, canManageOverride = n
           </Stack>
           <Typography variant="caption" color="text.secondary" display="block" sx={{ mb: 1.5 }}>The most specific active profile wins: truck, then route, then local/transit, loaded/empty and fuel type. Without one, the truck’s km per litre (or the route standard) is used, with the Fleet reserve %.</Typography>
           <ModernTable
+            loading={profiles.loading}
             rows={profiles.data || []}
             noun="profiles"
             onRowClick={canManage ? (r) => setProfile({ ...r, litresPer100Km: Number(r.litresPer100Km), reservePct: Number(r.reservePct), tankCapacityL: r.tankCapacityL == null ? '' : Number(r.tankCapacityL), vehicleId: r.vehicleId || '', routeId: r.routeId || '', operation: r.operation || '', loadState: r.loadState || '', fuelType: r.fuelType || '' }) : undefined}

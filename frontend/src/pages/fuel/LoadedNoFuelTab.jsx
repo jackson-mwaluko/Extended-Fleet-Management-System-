@@ -4,7 +4,7 @@
  */
 import { useState } from 'react';
 import {
-  Alert, Card, LinearProgress, Stack, Typography,
+  Alert, Card, Stack, Typography,
 } from '@mui/material';
 import { useApiData } from '../../api/useApiData.js';
 import { useToast } from '../../context/ToastContext.jsx';
@@ -34,12 +34,12 @@ export default function LoadedNoFuelTab() {
         {view === 'nofuel' && <ExportButton kind="loaded-no-fuel" toast={toast} />}
       </Stack>
       {error && <Alert severity="error">{error}</Alert>}
-      {loading && <LinearProgress sx={{ borderRadius: 1 }} />}
       {view === 'nofuel' && (
         <>
           <CountPills value={level} onChange={setLevel} items={[['all', 'All', 'primary', c.noFuel], ['RED', 'Overdue', 'error', c.red], ['AMBER', 'Late', 'warning', c.amber]]} />
           <Card sx={{ ...cardSx, p: { xs: 1.5, sm: 2 } }}>
             <ModernTable
+              loading={loading}
               rows={noFuel}
               rowKey="tripId"
               noun="trucks"

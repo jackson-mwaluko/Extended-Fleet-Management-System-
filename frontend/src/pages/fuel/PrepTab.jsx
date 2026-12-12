@@ -4,16 +4,58 @@
  */
 import { useMemo, useState } from 'react';
 import {
-  Alert, Button, Card, LinearProgress, Stack, Tooltip, Typography,
+  Alert, Box, Button, Card, Stack, Tooltip, Typography,
 } from '@mui/material';
+import { alpha } from '@mui/material/styles';
+import CalendarIcon from '@mui/icons-material/CalendarMonthOutlined';
+import PumpIcon from '@mui/icons-material/LocalGasStationOutlined';
+import DownloadIcon from '@mui/icons-material/FileDownloadOutlined';
 import { api } from '../../api/client.js';
 import { useApiData } from '../../api/useApiData.js';
 import { useToast } from '../../context/ToastContext.jsx';
 import { FormDialog, ReasonDialog } from '../finance/_ui.jsx';
-import { CountPills, ModernTable, cardSx } from '../finance/modernUi.jsx';
+import { CountPills, FxNotice, ModernTable, cardSx } from '../finance/modernUi.jsx';
 import {
-  ExportButton, PREP_METHODS, Tag, btnSx, cap, fmt, fmtDate, litres, money,
+  PREP_METHODS, Tag, btnSx, cap, exportFuel, fmt, fmtDate, litres, money,
 } from './_fuelUi.jsx';
+
+/** Trip or booking number on a small calendar tile. */
+function TripCell({ r }) {
+  return (
+    <Stack direction="row" spacing={1.25} alignItems="center">
+      <Box sx={{ width: 36, height: 36, flexShrink: 0, borderRadius: '10px', display: 'grid', placeItems: 'center', color: 'primary.main', bgcolor: (t) => alpha(t.palette.primary.main, 0.09) }}>
+        <CalendarIcon sx={{ fontSize: 19 }} />
+      </Box>
+      <Stack sx={{ minWidth: 0 }}>
+        <Typography fontWeight={800} fontSize="inherit">{r.number}</Typography>
+        <Typography variant="caption" color="text.secondary">{r.kind === 'BOOKING' ? `Booking · ${cap(r.status)}` : cap(r.status)}</Typography>
+      </Stack>
+    </Stack>
+  );
+}
+
+/** The truck plate as a soft purple chip. */
+function Plate({ reg }) {
+  if (!reg) return '—';
+  return <Box component="span" sx={{ px: 1, py: 0.5, borderRadius: '8px', fontWeight: 850, fontSize: 13.5, letterSpacing: '0.02em', color: 'primary.main', bgcolor: (t) => alpha(t.palette.primary.main, 0.1) }}>{reg}</Box>;
+}
+
+/** Fuel status, with a count of warnings that lists them on hover. */
+function FuelState({ r }) {
+  const flags = r.flags || [];
+  return (
+    <Stack direction="row" spacing={0.5} alignItems="center">
+      <Tag tone={STATUS_TONE[r.fuelStatus]}>{cap(r.fuelStatus)}</Tag>
+      {flags.length > 0 && (
+        <Tooltip title={flags.map((f) => FLAG[f] || cap(f)).join(' · ')}>
+          <Box component="span" aria-label={`${flags.length} warning${flags.length === 1 ? '' : 's'}: ${flags.map((f) => FLAG[f] || cap(f)).join(', ')}`} sx={{ minWidth: 22, height: 22, px: 0.5, borderRadius: '7px', display: 'inline-grid', placeItems: 'center', fontSize: 12, fontWeight: 850, color: 'warning.dark', bgcolor: (t) => alpha(t.palette.warning.main, 0.14) }}>{flags.length}</Box>
+        </Tooltip>
+      )}
+    </Stack>
+  );
+}
+
+const bigBtn = { ...btnSx, height: 40, px: 2, borderRadius: '12px' };
 
 const FLAG = { NO_ROUTE: 'No route set', NO_CONSUMPTION_RATE: 'No consumption rate', EXCEEDS_TANK: 'Needs more than one tank: refuel on the way', ROUTE_NOT_KNOWN_YET: 'Booked: route not known yet' };
 const STATUS_TONE = { TO_PREPARE: 'warning', PREPARED: 'info', ISSUED: 'success' };
@@ -31,32 +73,33 @@ export default function PrepTab({ access }) {
   const rows = board.data?.rows || [];
   const shown = useMemo(() => (filter === 'all' ? rows : rows.filter((r) => r.fuelStatus === filter)), [rows, filter]);
   const c = board.data?.counts || {};
-  const stationOpts = (stations.data || []).map((s) => ({ value: s.id, label: `${s.name}${s.paymentTerms?.includes('CREDIT') ? ' · credit' : ''}${s.currentPrice ? ` · ${fmt(s.currentPrice.pricePerLitre)} ${s.currentPrice.currency}/L` : ''}` }));
+  const stationOpts = (stations.data || []).map((s) => ({ value: s.id, label: `${s.name}${s.paymentTerms?.includes('CREDIT') ? (s.creditAvailable != null ? ` · credit left ${fmt(Math.max(0, s.creditAvailable))} ${s.currency}` : ' · credit') : ''}${s.contractExpired ? ' · contract ended' : ''}${s.currentPrice ? ` · ${fmt(s.currentPrice.pricePerLitre)} ${s.currentPrice.currency}/L` : ''}` }));
   const depotList = Array.isArray(depots.data) ? depots.data.filter((d) => d.isActive !== false) : [];
   const depotOpts = depotList.map((d) => ({ value: d.id, label: `${d.name} · ${fmt(d.balanceL)} L` }));
   const done = (msg) => { toast.success(msg); board.refresh(); };
 
   return (
     <Stack spacing={2}>
-      <Stack direction={{ xs: 'column', md: 'row' }} spacing={1.5} alignItems={{ md: 'center' }}>
+      <Stack direction={{ xs: 'column', lg: 'row' }} spacing={1.5} alignItems={{ lg: 'center' }}>
         <CountPills
           value={filter}
           onChange={setFilter}
           items={[['TO_PREPARE', 'To prepare', 'warning', c.toPrepare], ['PREPARED', 'Prepared', 'info', c.prepared], ['ISSUED', 'Issued', 'success', c.issued], ['all', 'All', 'primary', c.total]]}
         />
-        <Typography variant="body2" color="text.secondary" sx={{ flex: 1 }}>{litres(c.litresToIssue)} still to issue</Typography>
-        <ExportButton kind="prep" toast={toast} />
+        {c.litresToIssue > 0 && <Tag tone="warning">{litres(c.litresToIssue)} still to issue</Tag>}
+        <Box sx={{ flex: 1, minWidth: 0, display: 'flex', justifyContent: { lg: 'flex-end' } }}><FxNotice pill /></Box>
+        <Button variant="outlined" startIcon={<DownloadIcon />} onClick={() => exportFuel('prep', undefined, toast)} sx={{ ...bigBtn, bgcolor: 'background.paper', alignSelf: { xs: 'flex-start', lg: 'center' }, flexShrink: 0 }}>Export</Button>
       </Stack>
       {board.error && <Alert severity="error">{board.error}</Alert>}
-      {board.loading && <LinearProgress sx={{ borderRadius: 1 }} />}
-      <Card sx={{ ...cardSx, p: { xs: 1.5, sm: 2 } }}>
+      <Card sx={{ ...cardSx, borderRadius: '18px', p: { xs: 1.5, sm: 2.5 } }}>
         <ModernTable
+          loading={board.loading}
           rows={shown}
           noun="trucks"
           empty={filter === 'TO_PREPARE' ? 'Every booked and allocated truck has its fuel prepared.' : 'Nothing here.'}
           columns={[
-            { key: 'number', label: 'Trip / booking', render: (r) => <Stack><Typography fontWeight={800} fontSize="inherit">{r.number}</Typography><Typography variant="caption" color="text.secondary">{r.kind === 'BOOKING' ? `Booking · ${cap(r.status)}` : cap(r.status)}</Typography></Stack> },
-            { key: 'horseReg', label: 'Truck', render: (r) => <Typography fontWeight={800} fontSize="inherit">{r.horseReg || '—'}</Typography> },
+            { key: 'number', label: 'Trip / booking', render: (r) => <TripCell r={r} /> },
+            { key: 'horseReg', label: 'Truck', render: (r) => <Plate reg={r.horseReg} /> },
             { key: 'driverName', label: 'Driver' },
             { key: 'routeName', label: 'Route', render: (r) => r.routeName || (r.clientName ? `Client: ${r.clientName}` : '—') },
             { key: 'when', label: 'Departs / ETA', render: (r) => fmtDate(r.when) },
@@ -65,13 +108,13 @@ export default function PrepTab({ access }) {
             { key: 'issuedLitres', label: 'Issued', align: 'right', render: (r) => litres(r.issuedLitres) },
             { key: 'litresToIssue', label: 'To issue', align: 'right', render: (r) => <Typography fontWeight={850} fontSize="inherit">{litres(r.litresToIssue)}</Typography> },
             { key: 'station', label: 'Where', render: (r) => (r.prep ? <Stack><span>{PREP_METHODS.find(([k]) => k === r.prep.method)?.[1]}</span><Typography variant="caption" color="text.secondary">{money(r.prep.estimatedCost, r.prep.currency)}</Typography></Stack> : r.suggestedStation ? <Stack><span>{r.suggestedStation.name}</span><Typography variant="caption" color="text.secondary">{r.pricePerLitre ? `${fmt(r.pricePerLitre)} ${r.currency}/L · ≈ ${money(r.estimatedCost, r.currency)}` : 'no price'}</Typography></Stack> : '—') },
-            { key: 'fuelStatus', label: 'Fuel', render: (r) => <Stack direction="row" spacing={0.5} flexWrap="wrap" useFlexGap><Tag tone={STATUS_TONE[r.fuelStatus]}>{cap(r.fuelStatus)}</Tag>{r.flags?.map((f) => <Tag key={f} tone="warning" title={FLAG[f]}>!</Tag>)}</Stack> },
+            { key: 'fuelStatus', label: 'Fuel', render: (r) => <FuelState r={r} /> },
             {
               key: 'act', label: '', render: (r) => canPrep && (
                 <Stack direction="row" spacing={0.75}>
-                  {r.fuelStatus === 'TO_PREPARE' && <Button size="small" variant="contained" sx={btnSx} onClick={() => setPreparing(r)}>Prepare</Button>}
-                  {r.fuelStatus === 'PREPARED' && r.tripId && <Button size="small" variant="contained" color="success" sx={btnSx} onClick={() => setIssuing(r)}>Issue</Button>}
-                  {r.fuelStatus === 'PREPARED' && <Button size="small" sx={btnSx} onClick={() => setCancelling(r)}>Cancel</Button>}
+                  {r.fuelStatus === 'TO_PREPARE' && <Button variant="contained" startIcon={<PumpIcon />} sx={bigBtn} onClick={() => setPreparing(r)}>Prepare</Button>}
+                  {r.fuelStatus === 'PREPARED' && r.tripId && <Button variant="contained" color="success" startIcon={<PumpIcon />} sx={bigBtn} onClick={() => setIssuing(r)}>Issue</Button>}
+                  {r.fuelStatus === 'PREPARED' && <Button sx={bigBtn} onClick={() => setCancelling(r)}>Cancel</Button>}
                 </Stack>
               ),
             },

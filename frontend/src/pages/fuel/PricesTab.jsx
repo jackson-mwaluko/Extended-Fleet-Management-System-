@@ -4,7 +4,7 @@
  */
 import { useState } from 'react';
 import {
-  Alert, Button, Card, Grid, LinearProgress, MenuItem, Stack, TextField, Typography,
+  Alert, Button, Card, Grid, MenuItem, Stack, TextField, Typography,
 } from '@mui/material';
 import AddIcon from '@mui/icons-material/AddRounded';
 import PriceIcon from '@mui/icons-material/SellOutlined';
@@ -38,11 +38,11 @@ export default function PricesTab({ access }) {
         {canEdit && <Button variant="contained" startIcon={<AddIcon />} onClick={() => setAdding(true)} sx={btnSx}>New price</Button>}
       </Stack>
       {prices.error && <Alert severity="error">{prices.error}</Alert>}
-      {prices.loading && <LinearProgress sx={{ borderRadius: 1 }} />}
       <Grid container spacing={2}>
         <Grid item xs={12} lg={6}>
           <Panel icon={PriceIcon} title="Current prices" hint={`${d?.current?.length ?? 0} places`}>
             <ModernTable
+              loading={prices.loading}
               rows={d?.current || []}
               dense
               noun="prices"

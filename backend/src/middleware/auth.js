@@ -11,17 +11,19 @@ import {
 // that is a full round trip before any real work starts, and a single page load
 // makes a dozen such requests. A short TTL removes that fixed cost.
 //
-// Security note: deactivating or re-roling a user through the API calls
-// invalidateAuthUser() below, so the cache is bypassed immediately in the normal
-// path. The window only applies to changes made directly in the database.
-const AUTH_TTL_MS = 15_000;
+// Security note: every write to a User row through Prisma drops that user's
+// cached copy (services/cacheWatch.js), and the API also calls
+// invalidateAuthUser() below, so a deactivation or role change applies on the
+// next request. The TTL only bounds changes made outside this server (another
+// instance, or directly in the database).
+const AUTH_TTL_MS = 60_000;
 
 /** Drop the cached identity for a user (or all users). */
 export function invalidateAuthUser(userId = null) {
   invalidate(userId ? `auth:user:${userId}` : 'auth:user:');
 }
 
-/** The signed-in user's identity row, shared with every other request for 15s. */
+/** The signed-in user's identity row, shared with every other request for 60s. */
 export function cachedAuthUser(userId) {
   return cached(`auth:user:${userId}`, AUTH_TTL_MS, () => prisma.user.findUnique({
     where: { id: userId },

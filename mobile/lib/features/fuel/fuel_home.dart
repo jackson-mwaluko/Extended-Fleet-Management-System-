@@ -46,11 +46,12 @@ class FuelHomeTab extends ConsumerWidget {
     final tr = ref.watch(trProvider);
     final s = ref.watch(sessionProvider);
     final overview = ref.watch(fuelOverviewProvider).value;
+    final currency = ref.watch(fuelCurrencyProvider);
     final body = AsyncBody<Json>(
       immersive: true,
-      value: ref.watch(fuelDashboardProvider(30)),
-      resource: fuelDashboardResource(30),
-      provider: fuelDashboardProvider(30),
+      value: ref.watch(fuelDashboardProvider((30, currency))),
+      resource: fuelDashboardResource(30, currency),
+      provider: fuelDashboardProvider((30, currency)),
       onRefresh: () async {
         ref.invalidate(fuelDashboardProvider);
         ref.invalidate(fuelOverviewProvider);
@@ -69,13 +70,17 @@ class FuelHomeTab extends ConsumerWidget {
         return AuroraListView(children: [
           GreetingHero(
             page: tr('Fuel'),
-            actions: [if (standalone) HeroAction(icon: Iconsax.arrow_left, tooltip: tr('Back'), onPressed: () => Navigator.of(context).maybePop()), const AlertsBell(onHero: true)],
+            actions: [
+              if (standalone) HeroAction(icon: Iconsax.arrow_left, tooltip: tr('Back'), onPressed: () => Navigator.of(context).maybePop()),
+              HeroAction(icon: Iconsax.dollar_circle, tooltip: '${tr('Currency')}: $ccy', onPressed: () => pickFuelCurrency(context, ref, shown: ccy)),
+              const AlertsBell(onHero: true),
+            ],
             kicker: tr('Total fuel (this month)'),
             stat: month.number('litres') ?? 0,
             statLabel: '${tr('litres')} · ${fmtNum(month.number('fills'), decimals: 0)} ${tr('fills')}',
             bottom: Wrap(spacing: 8, runSpacing: 8, children: [
               HeroStat(icon: fuelChange == null || fuelChange >= 0 ? Iconsax.arrow_up_3 : Iconsax.arrow_down, text: changeText(tr, fuelChange) ?? tr('no figure for last month yet')),
-              HeroStat(icon: Iconsax.money_4, text: '$ccy ${fmtNum(month.number('cost'), decimals: 0)}'),
+              HeroStat(icon: Iconsax.money_4, text: fmtMoneyCents(month.number('cost'), ccy)),
             ]),
           ),
           const SizedBox(height: 14),
@@ -202,7 +207,7 @@ class _TrendCardState extends ConsumerState<_TrendCard> {
   @override
   Widget build(BuildContext context) {
     final tr = ref.watch(trProvider);
-    final value = ref.watch(fuelDashboardProvider(_days));
+    final value = ref.watch(fuelDashboardProvider((_days, ref.watch(fuelCurrencyProvider))));
     final points = value.value?.obj('trend')?.list('points') ?? const <Json>[];
     return SectionCard(
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
@@ -438,4 +443,27 @@ class QuickActions extends ConsumerWidget {
       ],
     );
   }
+}
+
+/// Currency for the Fuel figures, like the Currency box on the web Fuel
+/// Dashboard: the company's reporting currency, or TZS / USD at Finance's rates.
+Future<void> pickFuelCurrency(BuildContext context, WidgetRef ref, {required String shown}) async {
+  final tr = ref.read(trProvider);
+  final current = ref.read(fuelCurrencyProvider);
+  final picked = await showActionSheet<String>(
+    context,
+    title: tr('Show fuel money in'),
+    builder: (ctx) => Column(mainAxisSize: MainAxisSize.min, children: [
+      for (final (value, label) in [('', tr('Company currency')), ('TZS', 'TZS'), ('USD', 'USD')])
+        ListTile(
+          title: Text(label),
+          trailing: (current ?? '') == value ? const Icon(Iconsax.tick_circle) : null,
+          onTap: () => Navigator.of(ctx).pop(value),
+        ),
+      const SizedBox(height: 4),
+      Text(tr('Converted at Finance\'s rate on each fill\'s date.'), style: TextStyle(fontSize: 12, color: Theme.of(ctx).colorScheme.onSurfaceVariant)),
+    ]),
+  );
+  if (picked == null) return;
+  ref.read(fuelCurrencyProvider.notifier).set(picked.isEmpty ? null : picked);
 }

@@ -49,6 +49,21 @@ describe('route fuel plans', () => {
     expect(prisma.routeRefuelPoint.updateMany).toHaveBeenCalledWith({ where: { routeId: 'r1', id: { notIn: ['pNew', 'p1'] }, isActive: true }, data: { isActive: false } });
   });
 
+  it('shares one station list with Fleet: a typed known name links, a new name is kept with its price', async () => {
+    await saveRoutePlan('c1', 'r1', { plannedFuelLitres: null, refuelPoints: [
+      { stationName: '  station   ONE ', expectedLitres: 300, pricePerLitre: 3100, currency: 'tzs' },
+      { stationName: 'Roadside Fuel', expectedLitres: 200, pricePerLitre: '3150' },
+    ] }, 'u1');
+    const [first, second] = prisma.routeRefuelPoint.create.mock.calls.map((c) => c[0].data);
+    expect(first).toMatchObject({ stationId: 's1', stationName: 'Station One', locationName: 'Mbeya', region: 'Mbeya', pricePerLitre: 3100, currency: 'TZS' });
+    expect(second).toMatchObject({ stationId: null, stationName: 'Roadside Fuel', locationName: 'Roadside Fuel', pricePerLitre: 3150, currency: 'TZS' });
+  });
+
+  it('leaves a point price alone when the plan does not send one', async () => {
+    await saveRoutePlan('c1', 'r1', { refuelPoints: [{ id: 'p1', locationName: 'Mbeya', expectedLitres: 100 }] }, 'u1');
+    expect(prisma.routeRefuelPoint.update.mock.calls.at(-1)[0].data).not.toHaveProperty('pricePerLitre');
+  });
+
   it('refuses points that add up to more than the total', async () => {
     await expect(saveRoutePlan('c1', 'r1', { plannedFuelLitres: 500, refuelPoints: [{ locationName: 'A', expectedLitres: 300 }, { locationName: 'B', expectedLitres: 300 }] }, 'u1'))
       .rejects.toThrow('more than the route total');

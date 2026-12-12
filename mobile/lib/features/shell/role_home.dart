@@ -10,6 +10,8 @@ import '../common/desk_tab.dart';
 import '../common/staff_me_tab.dart';
 import '../issues/issues_data.dart';
 import '../issues/issues_tab.dart';
+import '../approvals/approvals_data.dart';
+import '../finance/finance_home.dart';
 import '../leadership/cfo_tab.dart';
 import '../leadership/executive_tab.dart';
 import '../leadership/leadership_data.dart';
@@ -51,6 +53,9 @@ Persona personaFor(Session s) {
       return Persona.executive;
     case 'GCFO':
     case 'FINANCE_MANAGER':
+    case 'FINANCE_OFFICER':
+    case 'FINANCE_ASSISTANT':
+    case 'TREASURY':
       return Persona.finance;
     case 'SHEQ_OFFICER':
     case 'SHEQ_MANAGER':
@@ -106,22 +111,32 @@ class RoleHome extends ConsumerWidget {
           RoleTab(label: tr('Overview'), icon: Iconsax.home_2, builder: (_) => const OpsOverviewTab()),
           if (session.can('fleet.trip.view')) RoleTab(label: tr('Trips'), icon: Iconsax.routing, builder: (_) => const TripsTab()) else issues,
           fleet,
-          // Approvals rest with the Operations Manager; a TM has none.
-          if (session.role != 'TRANSPORT_MANAGER') approvals else if (session.can('fleet.trip.view')) issues,
+          // Approvals: the OM's fleet decisions, and expense approval-chain
+          // levels (Super Admin can put a TM on a chain).
+          approvals,
           me,
         ],
       Persona.executive => [
           RoleTab(label: tr('Pulse'), icon: Iconsax.activity, builder: (_) => const ExecutiveTab()),
           if (session.can('fleet.myfleet.view')) fleet,
-          if (session.canAny(['fleet.expense.approve', 'fleet.expense.review', 'fleet.mileage.approve', 'fleet.fine.approve'])) approvals else desk,
+          // GM / GCEO sit on expense approval chains, whatever their fleet permissions.
+          approvals,
           issues,
           me,
         ],
       Persona.finance => [
           // The Finance module can be switched off in Settings.
-          if ((session.user?['modules'] as Map?)?['finance'] != false) RoleTab(label: tr('Finance'), icon: Iconsax.wallet_money, builder: (_) => const CfoTab()),
+          // GCFO / Finance Manager get the CFO dashboard; Finance Officers,
+          // Assistants and Treasury the Financial Overview (/dashboard/cfo is theirs only).
+          if ((session.user?['modules'] as Map?)?['finance'] != false)
+            RoleTab(
+              label: tr('Finance'),
+              icon: Iconsax.wallet_money,
+              builder: (_) => const {'GCFO', 'FINANCE_MANAGER'}.contains(session.role) ? const CfoTab() : const FinanceDeskTab(),
+            ),
           if (session.role == 'GCFO') RoleTab(label: tr('Pulse'), icon: Iconsax.activity, builder: (_) => const ExecutiveTab()),
-          if (session.canAny(['fleet.expense.approve', 'fleet.expense.review', 'fleet.mileage.approve', 'fleet.mileage.review', 'fleet.fine.approve'])) approvals,
+          // Expense approval chains (FM, GCFO, named people), mileage and fines.
+          approvals,
           issues,
           me,
         ],
@@ -173,6 +188,8 @@ class RoleHome extends ConsumerWidget {
       tabs: tabs,
       onResume: (ref) {
         ref.invalidate(approvalsProvider);
+        ref.invalidate(chainInboxProvider);
+        ref.invalidate(financeDashboardProvider);
         ref.invalidate(complianceDashboardProvider);
         ref.invalidate(complianceDeskProvider);
         ref.invalidate(controlCentreProvider);

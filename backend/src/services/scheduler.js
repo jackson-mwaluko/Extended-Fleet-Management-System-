@@ -20,27 +20,58 @@ import { runMissingDocumentsSweep } from './fleet/missingDocuments.service.js';
 import { calibrateMissing } from './finance/tripCalibration.service.js';
 import { syncRecentMileage } from './finance/tripMileage.service.js';
 import { computeMissingGps } from './finance/gpsDistance.service.js';
+import { runStationAlerts } from './fuel/stationAlerts.service.js';
+import { claimTick } from './jobLease.js';
+
+/*
+ * cron.schedule with two guards:
+ *  - a tick claim (jobLease.js), so when several servers share the database
+ *    only one of them runs each tick;
+ *  - no overlap, so a run that outlasts its interval is not joined by the next.
+ * The claim name is the expression plus the job's place in this file, which is
+ * the same on every instance running this code.
+ */
+let jobCount = 0;
+function every(expression, task) {
+  const name = `${expression.replace(/\s+/g, '_')}#${jobCount++}`;
+  let busy = false;
+  return cron.schedule(expression, async () => {
+    if (busy) { logger.warn({ job: name }, 'Previous run still going; skipping this tick'); return; }
+    busy = true;
+    try {
+      if (await claimTick(name)) await task();
+    } finally {
+      busy = false;
+    }
+  });
+}
 
 // Registers background jobs. Called once at server start.
+// DISABLE_SCHEDULER=true turns them off on this instance (e.g. a dev machine).
 export function startScheduler() {
+  if (String(process.env.DISABLE_SCHEDULER || '').toLowerCase() === 'true') {
+    logger.info('Background jobs disabled on this instance (DISABLE_SCHEDULER)');
+    return;
+  }
+  jobCount = 0;
   // Hourly — GPS distance for delivered trips that have tracker / driver-app pings.
-  cron.schedule('35 * * * *', async () => {
+  every('35 * * * *', async () => {
     try { const n = await computeMissingGps(100); if (n) logger.info({ trips: n }, 'GPS trip distances computed'); }
     catch (e) { logger.error({ err: e.message }, 'GPS distance sweep failed'); }
   });
   // Every 15 minutes — safety net: cost any recent trip that has no estimate yet.
-  cron.schedule('*/15 * * * *', async () => {
+  every('*/15 * * * *', async () => {
     try { const n = await calibrateMissing({ limit: 50 }); if (n) logger.info({ calibrated: n }, 'Trips costed'); }
     catch (e) { logger.error({ err: e.message }, 'Trip cost calibration sweep failed'); }
   });
   // Hourly — safety net: driver mileage on offloaded / completed trips (also fills earlier trips once).
-  cron.schedule('50 * * * *', async () => {
+  every('50 * * * *', async () => {
     try { const n = await syncRecentMileage(); if (n) logger.info({ changed: n }, 'Trip mileage recorded'); }
     catch (e) { logger.error({ err: e.message }, 'Trip mileage sweep failed'); }
   });
   setTimeout(() => { syncRecentMileage().then((n) => n && logger.info({ changed: n }, 'Trip mileage recorded')).catch(() => {}); }, 20000).unref?.();
   // Hourly — booked trucks whose trip has closed: open their shipments.
-  cron.schedule('20 * * * *', async () => {
+  every('20 * * * *', async () => {
     try { const n = await startWaitingBookings(); if (n) logger.info({ started: n }, 'Booked shipments opened'); }
     catch (e) { logger.error({ err: e.message }, 'Opening booked shipments failed'); }
   });
@@ -49,20 +80,20 @@ export function startScheduler() {
   // without a scan, registration cards, licence and passport scans → each
   // TC / driver for their own, a summary to Compliance (sent when it changes,
   // weekly while still missing).
-  cron.schedule('45 8 * * *', async () => {
+  every('45 8 * * *', async () => {
     try { logger.info({ result: await runMissingDocumentsSweep() }, 'Missing documents sweep complete'); }
     catch (e) { logger.error({ err: e.message }, 'Missing documents sweep failed'); }
   });
 
   // Daily 08:15 — truck bookings: link those that became trips, and warn
   // Compliance, TC, TM / OM and the driver about documents due before loading.
-  cron.schedule('15 8 * * *', async () => {
+  every('15 8 * * *', async () => {
     try { logger.info({ result: await runBookingSweep() }, 'Booking sweep complete'); }
     catch (e) { logger.error({ err: e.message }, 'Booking sweep failed'); }
   });
 
   // Daily 07:00 — full sweep of alerts and reminders.
-  cron.schedule('0 7 * * *', async () => {
+  every('0 7 * * *', async () => {
     try { logger.info({ result: await runAllChecks() }, 'daily checks complete'); }
     catch (e) { logger.error({ err: e.message }, 'daily checks failed'); }
   });
@@ -71,14 +102,14 @@ export function startScheduler() {
   // trip overstays (exception-based, deduped per person per day).
   // Daily 00:30 — leave earned from each employee's start date (monthly
   // anniversaries, or the yearly grant on 1 January).
-  cron.schedule('30 0 * * *', async () => {
+  every('30 0 * * *', async () => {
     try {
       const r = await runAccruals();
       logger.info(r, 'leave accruals brought up to date');
     } catch (e) { logger.error({ err: e.message }, 'leave accrual run failed'); }
   });
 
-  cron.schedule('0 * * * *', async () => {
+  every('0 * * * *', async () => {
     try {
       // runStageDelaySweep asks which LEG is late, not just whether the whole
       // journey is; a truck stuck at the border and one stuck at the
@@ -90,7 +121,7 @@ export function startScheduler() {
   // Hourly — approved leave → Fleet driver status (start, end, cancel, recall,
   // and leave deferred until a trip ended). Separate so a failure here never
   // stops the other hourly checks, and theirs never stops this.
-  cron.schedule('5 * * * *', async () => {
+  every('5 * * * *', async () => {
     try {
       const r = await syncDriverLeave();
       if (r.started || r.ended || r.deferred || r.onLeave || r.returned) logger.info(r, 'leave → Fleet driver / HR employee status sync');
@@ -103,19 +134,25 @@ export function startScheduler() {
   });
 
   // Every 15 min — ICT SLA breach detection + operational exception sweep.
-  cron.schedule('*/15 * * * *', async () => {
+  every('*/15 * * * *', async () => {
     try { await Promise.all([runSlaCheck(), runCriticalNotificationEscalation(), runOperationalExceptionSweep()]); }
     catch (e) { logger.error({ err: e.message }, 'SLA/critical acknowledgement check failed'); }
   });
 
   // Every minute — SHEQ acknowledgement and resolution reminders/escalations.
-  cron.schedule('* * * * *', async () => {
+  every('* * * * *', async () => {
     try { await runSheqSlaEscalations(); }
     catch (e) { logger.error({ err: e.message }, 'SHEQ SLA reminder/escalation check failed'); }
   });
 
+  // Daily 07:45 — petrol stations: contract ending (30/20/10/5/3/1 days) and credit running low.
+  every('45 7 * * *', async () => {
+    try { logger.info({ result: await runStationAlerts() }, 'fuel station alerts complete'); }
+    catch (e) { logger.error({ err: e.message }, 'fuel station alerts failed'); }
+  });
+
   // Daily 08:00 — payroll cutoff reminder to HR + treasury payment reminder + fines.
-  cron.schedule('0 8 * * *', async () => {
+  every('0 8 * * *', async () => {
     try {
       const [payroll, treasury, fines, employeeDocs] = await Promise.all([runPayrollCutoffReminder(), runTreasuryPaymentReminder(), runFinePaymentReminder(), runEmployeeDocumentExpiryReminder()]);
       logger.info({ payroll, treasury, fines, employeeDocs }, 'payroll/treasury/fine/HR document reminders complete');
@@ -124,19 +161,19 @@ export function startScheduler() {
 
   // Daily 09:00 East Africa time — remind invitees of SHEQ training sessions,
   // toolbox talks, meetings, drills and audits scheduled for tomorrow.
-  cron.schedule('0 9 * * *', async () => {
+  every('0 9 * * *', async () => {
     try { logger.info({ result: await runSheqDayBeforeReminders() }, 'SHEQ day-before reminders complete'); }
     catch (e) { logger.error({ err: e.message }, 'SHEQ day-before reminders failed'); }
   }, { timezone: EVENT_TZ });
 
   // Daily 07:30 — SHEQ due/overdue controls, grouped to avoid duplicate alerts.
-  cron.schedule('30 7 * * *', async () => {
+  every('30 7 * * *', async () => {
     try { logger.info({ result: await runSheqRemindersForUser({ role: 'SUPER_ADMIN', allCompanies: true }) }, 'SHEQ reminders complete'); }
     catch (e) { logger.error({ err: e.message }, 'SHEQ reminders failed'); }
   });
 
   // Every minute — personal note/to-do reminders, so date+time alerts are prompt.
-  cron.schedule('* * * * *', async () => {
+  every('* * * * *', async () => {
     try { await runNoteReminders(); }
     catch (e) { logger.error({ err: e.message }, 'note reminder check failed'); }
   });

@@ -143,7 +143,7 @@ export default function RouteProfitability() {
   ];
 
   return (
-    <Deck label="Route profitability">
+    <Deck label="Route profitability" loading={loading && !data}>
       <PageHeader
         icon={RouteIcon}
         title="Route Profitability"
@@ -181,7 +181,6 @@ export default function RouteProfitability() {
       </Grid>
 
       {error && <Alert severity="error" sx={{ mb: 2 }}>{error}</Alert>}
-      {loading && <LinearProgress sx={{ mb: 2, borderRadius: 1 }} />}
 
       {/* KPIs */}
       <Grid container spacing={1.5} sx={{ mb: 2.5 }}>

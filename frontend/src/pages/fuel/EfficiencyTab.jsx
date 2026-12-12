@@ -4,7 +4,7 @@
  */
 import { useState } from 'react';
 import {
-  Alert, Card, Grid, LinearProgress, Stack, Typography,
+  Alert, Card, Grid, Stack, Typography,
 } from '@mui/material';
 import GasIcon from '@mui/icons-material/LocalGasStationOutlined';
 import RouteIcon from '@mui/icons-material/AltRouteRounded';
@@ -19,6 +19,7 @@ import {
 import {
   ExportButton, Ratio, fmt, litres, money,
 } from './_fuelUi.jsx';
+import { KpiShimmer } from '../../components/common/Shimmer.jsx';
 
 const ninetyDaysAgo = () => isoDay(new Date(Date.now() - 90 * 864e5));
 
@@ -40,7 +41,7 @@ export default function EfficiencyTab() {
         <ExportButton kind="efficiency" params={params} toast={toast} />
       </Stack>
       {error && <Alert severity="error">{error}</Alert>}
-      {loading && <LinearProgress sx={{ borderRadius: 1 }} />}
+      {loading && !t && <KpiShimmer n={4} />}
       {t && (
         <Grid container spacing={2}>
           <Grid item xs={6} md={3}><KpiCard icon={RouteIcon} color="#3b82f6" label="Trips · km" value={`${fmt(t.trips)} · ${fmt(t.km)}`} /></Grid>
@@ -51,6 +52,7 @@ export default function EfficiencyTab() {
       )}
       <Card sx={{ ...cardSx, p: { xs: 1.5, sm: 2 } }}>
         <ModernTable
+          loading={loading}
           rows={data?.rows || []}
           rowKey="key"
           noun={groupBy === 'driver' ? 'drivers' : groupBy === 'route' ? 'routes' : 'trucks'}

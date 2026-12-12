@@ -14,6 +14,7 @@ import { Deck, Hero } from '../../components/dashboard/commandUi.jsx';
 import { api } from '../../api/client.js';
 import { useToast } from '../../context/ToastContext.jsx';
 import { settingsHeaderGrey } from '../settings/_ui.jsx';
+import { Bone, useShimmer } from '../../components/common/Shimmer.jsx';
 
 export const COST_GROUPS = {
   FUEL: 'Fuel',
@@ -101,7 +102,16 @@ export function Section({ title, action, children, sx }) {
   );
 }
 
-export function Kpi({ label, value, hint, tone }) {
+export function Kpi({ label, value, hint, tone, loading = false }) {
+  const shimmer = useShimmer(loading);
+  if (shimmer) {
+    return (
+      <Card sx={{ p: 2, height: '100%', boxSizing: 'border-box', borderRadius: 3, border: '1px solid', borderColor: (t) => alpha(t.palette.text.primary, 0.08), boxShadow: 'none' }}>
+        <Typography variant="caption" color="text.secondary" fontWeight={700}>{label}</Typography>
+        <Bone w="60%" h={26} sx={{ mt: 0.75 }} /><Bone w="45%" h={12} sx={{ mt: 0.75 }} />
+      </Card>
+    );
+  }
   return (
     <Card sx={{ p: 2, height: '100%', boxSizing: 'border-box', borderRadius: 3, border: '1px solid', borderColor: (t) => alpha(t.palette.text.primary, 0.08), boxShadow: 'none' }}>
       <Typography variant="caption" color="text.secondary" fontWeight={700}>{label}</Typography>
@@ -159,7 +169,8 @@ export function PeriodBar({ period, setPeriod, showCurrency = true, children }) 
 /**
  * columns: [{ key, label, align, render(row) }]
  */
-export function DataTable({ columns, rows, onRowClick, empty = 'Nothing to show for this period.', maxHeight = 560, rowKey = 'id', footer }) {
+export function DataTable({ columns, rows, onRowClick, empty = 'Nothing to show for this period.', maxHeight = 560, rowKey = 'id', footer, loading = false }) {
+  const shimmer = useShimmer(loading) && !rows.length;
   return (
     <TableContainer sx={{ maxHeight }}>
       <Table stickyHeader size="small" sx={{
@@ -176,7 +187,10 @@ export function DataTable({ columns, rows, onRowClick, empty = 'Nothing to show 
               {columns.map((c) => <TableCell key={c.key} align={c.align || 'left'}>{c.render ? c.render(row) : (row[c.key] ?? '—')}</TableCell>)}
             </TableRow>
           ))}
-          {!rows.length && (
+          {shimmer && Array.from({ length: 5 }, (_, i) => (
+            <TableRow key={`shimmer-${i}`}>{columns.map((c, k) => <TableCell key={c.key} align={c.align || 'left'}><Bone w={['70%', '55%', '80%', '45%', '65%'][(i + k) % 5]} h={16} sx={{ display: 'inline-block', minWidth: 40 }} /></TableCell>)}</TableRow>
+          ))}
+          {!rows.length && !shimmer && (
             <TableRow><TableCell colSpan={columns.length}><Typography variant="body2" color="text.secondary" sx={{ py: 3, textAlign: 'center' }}>{empty}</Typography></TableCell></TableRow>
           )}
           {footer}

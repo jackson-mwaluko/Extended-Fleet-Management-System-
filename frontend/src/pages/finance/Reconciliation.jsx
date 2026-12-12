@@ -40,7 +40,7 @@ import {
 } from './modernUi.jsx';
 import { TripDetail } from './TripCosting.jsx';
 
-const VERIFY = ['SUPER_ADMIN', 'FINANCE_MANAGER', 'FINANCE_ASSISTANT', 'TREASURY', 'GCFO'];
+const VERIFY = ['SUPER_ADMIN', 'FINANCE_MANAGER', 'FINANCE_OFFICER', 'TREASURY', 'GCFO'];
 const APPROVE = ['SUPER_ADMIN', 'FINANCE_MANAGER', 'GCFO', 'GCEO'];
 const SEVERITY = { block: 'error', variance: 'warning', review: 'info' };
 
@@ -195,7 +195,7 @@ export default function Reconciliation() {
   const ageing = (data?.ageing || []).map((a, i) => ({ ...a, label: `${a.bucket} days`, color: AGE_COLOURS[i] }));
 
   return (
-    <Deck label="Trip reconciliation">
+    <Deck label="Trip reconciliation" loading={loading && !data}>
       <PageHeader
         icon={FactCheckIcon}
         title="Trip Reconciliation"
@@ -223,7 +223,6 @@ export default function Reconciliation() {
       </Stack>
 
       {error && <Alert severity="error" sx={{ mb: 2 }}>{error}</Alert>}
-      {loading && <LinearProgress sx={{ mb: 2, borderRadius: 1 }} />}
 
       {/* KPIs */}
       <Grid container spacing={1.5} sx={{ mb: 2.5 }}>

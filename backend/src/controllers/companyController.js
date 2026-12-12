@@ -4,6 +4,7 @@ import asyncHandler from '../utils/asyncHandler.js';
 import ApiError from '../utils/ApiError.js';
 import { accessibleCompanyIds, invalidateCompanyCache } from '../utils/companyScope.js';
 import { logActivity } from '../utils/activity.js';
+import { cached, TTL } from '../utils/ttlCache.js';
 import { storeFile, deleteFile, keyFromUrl } from '../services/storage.service.js';
 import {
   archiveAsCompanyRow,
@@ -78,12 +79,18 @@ export const listCompanies = asyncHandler(async (req, res) => {
   // active company; everyone else only sees the companies they're actually
   // assigned to — otherwise this dropdown leaked the whole group's company
   // list to any role, including ones with no cross-company business at all.
+  //
+  // Every page that shows a company picker asks for this, so the whole active
+  // list (with its user/asset counts) is read once and shared; each caller gets
+  // its own slice. Writes to Company, User or Asset clear it (cacheWatch.js).
   const ids = await accessibleCompanyIds(req.user);
-  const companies = await prisma.company.findMany({
-    where: ids === 'ALL' ? activeCompanyWhere : { ...activeCompanyWhere, id: { in: ids } },
+  const all = await cached('companies:list:full', TTL.COMPANY_LIST, () => prisma.company.findMany({
+    where: activeCompanyWhere,
     orderBy: { name: 'asc' },
     include: companyInclude,
-  });
+  }));
+  const allowed = ids === 'ALL' ? null : new Set(ids);
+  const companies = allowed ? all.filter((c) => allowed.has(c.id)) : all;
   res.json({ success: true, data: companies });
 });
 

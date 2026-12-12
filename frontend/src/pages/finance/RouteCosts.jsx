@@ -32,8 +32,9 @@ import {
 import {
   CountPills, FilterSelect, KpiCard, ModernTable, PageHeader, Panel, actionButtonSx, cardSx, iconButtonSx, pageFieldSx,
 } from './modernUi.jsx';
+import { ChartShimmer } from '../../components/common/Shimmer.jsx';
 
-const MANAGE = ['SUPER_ADMIN', 'FINANCE_MANAGER', 'FINANCE_ASSISTANT', 'TREASURY', 'OPERATIONS_MANAGER', 'TRANSPORT_MANAGER'];
+const MANAGE = ['SUPER_ADMIN', 'FINANCE_MANAGER', 'FINANCE_OFFICER', 'FINANCE_ASSISTANT', 'TREASURY', 'OPERATIONS_MANAGER', 'TRANSPORT_MANAGER'];
 export const BASIS_OPTIONS = [
   { value: 'PER_TRIP', label: 'Per trip' }, { value: 'PER_KM', label: 'Per km' }, { value: 'PER_TONNE', label: 'Per tonne' },
   { value: 'PER_DAY', label: 'Per day' }, { value: 'PER_CROSSING', label: 'Per border crossing' },
@@ -110,7 +111,7 @@ export default function RouteCosts() {
   const histMax = Math.max(1, ...history.map((r) => Math.max(Number(r.perTrip || 0), Number(r.standard || 0))));
 
   return (
-    <Deck label="Route costs">
+    <Deck label="Route costs" loading={charges.loading && !charges.data}>
       <PageHeader
         icon={TollIcon}
         title="Route Costs"
@@ -140,7 +141,6 @@ export default function RouteCosts() {
         <Typography variant="caption">Fuel and driver mileage are costed separately (fuel profiles / truck history and the route’s mileage rate). A client-specific charge replaces the route one; a manual line in a trip plan always wins.</Typography>
       </Stack>
 
-      {charges.loading && <LinearProgress sx={{ mb: 2, borderRadius: 1 }} />}
 
       {/* KPIs */}
       <Grid container spacing={1.5} sx={{ mb: 2.5 }}>
@@ -221,7 +221,7 @@ export default function RouteCosts() {
         {routeId && (
           <Grid item xs={12} lg={5}>
             <Panel icon={HistoryIcon} title="What Trips Actually Spent" hint={s ? `${s.trips} trips · ${s.days} days` : undefined}>
-              {suggest.loading && <LinearProgress sx={{ mb: 1 }} />}
+              {suggest.loading && !s && <ChartShimmer h={180} />}
               {s && s.trips < 3 && <Alert severity="warning" sx={{ mb: 1.5 }}>Fewer than 3 delivered trips on this route: too few to calibrate from history yet.</Alert>}
               {s && !history.length && <Typography variant="body2" color="text.secondary" sx={{ py: 3, textAlign: 'center' }}>No approved costs recorded on this route yet.</Typography>}
               <Stack direction="row" spacing={2} sx={{ mb: 1 }}>

@@ -25,12 +25,18 @@ import '../fuel/fuel_boards.dart';
 import '../fuel/fuel_loss.dart';
 import '../fuel/fuel_stations.dart';
 import '../leave/leave_screens.dart';
+import '../finance/journals_screen.dart';
+import '../finance/invoices_screen.dart';
+import '../ops/approvals_tab.dart';
 
 /// Roles the server lets into the SHEQ operations screens (sheqOpsAccess).
 const _sheqScreenRoles = {
   'SUPER_ADMIN', 'SHEQ_MANAGER', 'SHEQ_OFFICER', 'DEPARTMENT_MANAGER', 'GENERAL_MANAGER',
   'GCEO', 'GCFO',
 };
+
+/// Roles that read Finance lists (FINANCE_VIEW_ROLES on the server).
+const _financeRoles = {'SUPER_ADMIN', 'GCFO', 'GCEO', 'GENERAL_MANAGER', 'FINANCE_MANAGER', 'FINANCE_OFFICER', 'FINANCE_ASSISTANT', 'TREASURY'};
 
 /// Opens the screen a notification's web `link` points to. Returns false when
 /// the phone has no screen for it (or the user may not open it) — the caller
@@ -108,6 +114,22 @@ bool openNotificationLink(BuildContext context, String? link, {required String r
   }
   if (path == '/fleet/drivers' || path.startsWith('/fleet/drivers/')) {
     push(const DriversScreen());
+    return true;
+  }
+  // Expense approval chain: "your turn" and decisions (link /approvals?case=…).
+  if (path == '/approvals') {
+    push(const ApprovalsTab());
+    return true;
+  }
+  // Finance lists: only for the roles the server lets read them.
+  if ((path == '/finance/journals' || path == '/finance/receivables') && !_financeRoles.contains(role)) return false;
+  // Manual journals waiting to be posted, rejected or reversed.
+  if (path == '/finance/journals') {
+    push(const JournalsScreen(initialView: ''));
+    return true;
+  }
+  if (path == '/finance/receivables') {
+    push(InvoicesScreen(initialView: uri.queryParameters['view'] == 'OVERDUE' ? 'OVERDUE' : 'OPEN'));
     return true;
   }
   // Leave (in-app HR): approvals for approvers, otherwise my leave.

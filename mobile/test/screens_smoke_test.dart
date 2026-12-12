@@ -13,6 +13,9 @@ import 'package:fleetops_mobile/features/leadership/executive_tab.dart';
 import 'package:fleetops_mobile/features/leadership/leadership_data.dart';
 import 'package:fleetops_mobile/features/notifications/notifications.dart';
 import 'package:fleetops_mobile/features/ops/approvals_tab.dart';
+import 'package:fleetops_mobile/features/approvals/approvals_data.dart';
+import 'package:fleetops_mobile/features/finance/finance_home.dart';
+import 'package:fleetops_mobile/features/finance/journals_screen.dart';
 import 'package:fleetops_mobile/features/ops/fleet_board_tab.dart';
 import 'package:fleetops_mobile/features/ops/fleet_status_board.dart';
 import 'package:fleetops_mobile/features/ops/ops_data.dart';
@@ -174,6 +177,68 @@ void main() {
           ]),
     ]);
     await _expectText(tester, 'Border fees');
+  });
+
+  // One /approvals/inbox item: level 1 of 3 done, waiting on the Finance Manager.
+  final chainItem = {
+    'id': 'x1', 'tripId': 't1', 'tripNumber': 'TRP-0001', 'description': 'Weighbridge fine', 'category': 'FINES',
+    'amount': 250000, 'currency': 'TZS', 'status': 'SUBMITTED', 'createdAt': _ago(30),
+    'createdBy': {'id': 'u1', 'name': 'Neema Joseph'},
+    'levels': [{'step': 1, 'label': 'Transport Manager', 'done': true}, {'step': 2, 'label': 'Finance Manager', 'done': false}, {'step': 3, 'label': 'GCFO', 'done': false}],
+    'done': 1, 'total': 3,
+    'approvals': [{'step': 1, 'level': 'Transport Manager', 'by': {'id': 'u2', 'name': 'Baraka Said', 'role': 'TRANSPORT_MANAGER'}, 'at': _ago(20), 'emergency': false}],
+    'waitingFor': {'step': 2, 'label': 'Finance Manager', 'people': [{'id': 'u3', 'name': 'Rehema Ally', 'role': 'FINANCE_MANAGER'}]},
+    'waitingSince': _ago(20), 'yourTurn': true, 'canAct': true, 'actsAsEmergency': false,
+  };
+
+  testWidgets('approvals inbox shows chain expenses and the chain case', (tester) async {
+    await _pump(tester, const ApprovalsTab(), [
+      approvalsProvider.overrideWith((ref) async => [
+            ApprovalItem(kind: ApprovalKind.expense, id: 'expenses:x1', title: 'Weighbridge fine', subtitle: 'TRP-0001 · ${chainLevelText(chainItem)}', amount: 250000, currency: 'TZS', status: 'SUBMITTED', rejectLabel: 'Return', chain: chainItem, approve: ({litres}) async {}, reject: (_) async {}),
+          ]),
+      chainOthersProvider.overrideWith((ref) async => [
+            {...chainItem, 'id': 'x2', 'description': 'Toll gate', 'yourTurn': false, 'canAct': false},
+          ]),
+      chainInboxProvider.overrideWith((ref) async => {'mine': [chainItem], 'others': []}),
+    ]);
+    expect(chainLevelText(chainItem), 'Level 2 of 3 · Finance Manager');
+    expect(find.text('Waiting for you'), findsOneWidget);
+    expect(find.text('Over 2 days'), findsOneWidget);
+    await _expectText(tester, 'Where they are waiting');
+    await _expectText(tester, 'Weighbridge fine');
+    await tester.scrollUntilVisible(find.textContaining('Toll gate'), 300, scrollable: find.byType(Scrollable).first);
+    expect(find.textContaining('Rehema Ally'), findsWidgets); // who the other case waits for
+    await tester.scrollUntilVisible(find.text('Weighbridge fine'), -300, scrollable: find.byType(Scrollable).first);
+    await tester.tap(find.text('Approval chain · reject').first);
+    await tester.pump(const Duration(seconds: 1));
+    expect(find.text('2. Finance Manager'), findsWidgets);
+    expect(find.textContaining('Baraka Said'), findsWidgets);
+    expect(find.text('Reject outright'), findsOneWidget);
+  });
+
+  final financeDash = {
+    'currency': 'TZS',
+    'kpis': {'revenue': 900000000, 'operatingCost': 600000000, 'contribution': 300000000, 'marginPct': 33.3, 'receivable': 120000000, 'payable': 80000000, 'cash': 50000000, 'fuelCost': 250000000},
+    'attention': {
+      'openInvoices': {'count': 7, 'amount': 120000000},
+      'overdueReceivables': {'count': 3, 'amount': 40000000},
+      'supplierPaymentsDue': {'count': 4, 'amount': 30000000},
+      'unreconciledTransactions': {'count': 11},
+    },
+  };
+
+  testWidgets('finance desk shows KPIs and requires attention', (tester) async {
+    await _pump(tester, const FinanceDeskTab(), [
+      financeDashboardProvider.overrideWith((ref) async => financeDash),
+      chainInboxProvider.overrideWith((ref) async => {'mine': [chainItem], 'others': [chainItem, chainItem]}),
+      journalsToPostProvider.overrideWith((ref) async => 2),
+    ]);
+    await _expectText(tester, 'Pending approvals');
+    expect(find.text('3'), findsWidgets);
+    await _expectText(tester, 'Journals to post');
+    await _expectText(tester, 'Unreconciled transactions');
+    expect(find.text('11'), findsOneWidget);
+    await _expectText(tester, 'Cash & money owed');
   });
 
   testWidgets('executive pulse renders all sections', (tester) async {

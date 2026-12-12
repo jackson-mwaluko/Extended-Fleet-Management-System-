@@ -103,6 +103,7 @@ app.use(
       'X-Acting-Company',
       'X-Request-ID',
       'X-Salary-Reveal',
+      'Cache-Control', // an explicit refresh asks server-side caches for a rebuild
     ],
 
     exposedHeaders: ['X-Request-ID'],

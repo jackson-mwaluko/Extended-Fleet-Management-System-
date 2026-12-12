@@ -6,6 +6,8 @@
  */
 import { ViewCurrencySelect } from './fxRates.jsx';
 import { useState } from 'react';
+import { useNavigate } from 'react-router-dom';
+import ReconcileIcon from '@mui/icons-material/FactCheckOutlined';
 import {
   Alert, Box, Button, Card, Checkbox, Grid, IconButton, InputAdornment, LinearProgress, MenuItem, Stack, TextField, Tooltip, Typography, useTheme,
 } from '@mui/material';
@@ -42,7 +44,7 @@ import {
   CountPills, DateField, Delta, KpiCard, ModernTable, PageHeader, Panel, PresetPills, ProgressCell, actionButtonSx, cardSx, iconButtonSx, pageFieldSx, pctChange,
 } from './modernUi.jsx';
 
-const RECORD = ['SUPER_ADMIN', 'FINANCE_MANAGER', 'FINANCE_ASSISTANT', 'TREASURY'];
+const RECORD = ['SUPER_ADMIN', 'FINANCE_MANAGER', 'FINANCE_OFFICER', 'FINANCE_ASSISTANT', 'TREASURY'];
 const APPROVE = ['SUPER_ADMIN', 'FINANCE_MANAGER', 'GCFO', 'GCEO'];
 const KIND_OPTIONS = [{ value: 'BANK', label: 'Bank account' }, { value: 'CASH', label: 'Cash / petty cash' }, { value: 'MOBILE_MONEY', label: 'Mobile money' }];
 const KIND = {
@@ -50,7 +52,7 @@ const KIND = {
   CASH: { label: 'Cash', icon: CashIcon, color: '#22c55e' },
   MOBILE_MONEY: { label: 'Mobile money', icon: MobileIcon, color: '#f59e0b' },
 };
-const SOURCE_LABEL = { RECEIPT: 'Customer receipt', SUPPLIER_PAYMENT: 'Supplier payment', EXPENSE: 'Expense', TRANSFER: 'Transfer', MANUAL: 'Manual', REVERSAL: 'Reversal' };
+const SOURCE_LABEL = { RECEIPT: 'Customer receipt', SUPPLIER_PAYMENT: 'Supplier payment', EXPENSE: 'Expense', TRANSFER: 'Transfer', MANUAL: 'Manual', JOURNAL: 'Manual journal', REVERSAL: 'Reversal' };
 const SOURCE_COLOUR = { RECEIPT: '#22c55e', SUPPLIER_PAYMENT: '#f97316', EXPENSE: '#ef4444', TRANSFER: '#64748b', MANUAL: '#8b5cf6', REVERSAL: '#94a3b8' };
 
 function AccountCard({ a, selected, onClick }) {
@@ -91,8 +93,9 @@ export default function CashBank() {
   const { user } = useAuth();
   const theme = useTheme();
   const role = user?.role;
-  const [accountId, setAccountId] = useState('');
-  const [view, setView] = useState('all');
+  const navigate = useNavigate();
+  const [accountId, setAccountId] = useState(() => { try { return new URLSearchParams(window.location.search).get('account') || ''; } catch { return ''; } });
+  const [view, setView] = useState(() => { const v = (() => { try { return new URLSearchParams(window.location.search).get('view'); } catch { return null; } })(); return ['all', 'true', 'false'].includes(v) ? v : 'all'; });
   const [q, setQ] = useState('');
   const [picked, setPicked] = useState([]);
   const [dialog, setDialog] = useState(null); // 'account' | 'txn' | 'transfer'
@@ -130,7 +133,7 @@ export default function CashBank() {
   const togglePick = (id) => setPicked((p) => (p.includes(id) ? p.filter((x) => x !== id) : [...p, id]));
 
   return (
-    <Deck label="Cash & bank">
+    <Deck label="Cash & bank" loading={(summary.loading && !summary.data) || (accounts.loading && !accounts.data)}>
       <PageHeader
         icon={BankIcon}
         title="Cash & Bank"
@@ -138,6 +141,7 @@ export default function CashBank() {
         actions={(
           <>
             <Tooltip title="Refresh"><IconButton onClick={refreshAll} disabled={txns.refreshing || summary.refreshing} sx={iconButtonSx}><RefreshIcon /></IconButton></Tooltip>
+            <Button variant="outlined" startIcon={<ReconcileIcon />} onClick={() => navigate(`/finance/bank-reconciliation${accountId ? `?account=${accountId}` : ''}`)} disabled={!list.length} sx={{ ...actionButtonSx, bgcolor: 'background.paper' }}>Reconcile</Button>
             {canRecord && <Button variant="outlined" startIcon={<AddIcon />} onClick={() => setDialog('account')} sx={{ ...actionButtonSx, bgcolor: 'background.paper' }}>New account</Button>}
             {canRecord && <Button variant="outlined" startIcon={<SwapIcon />} onClick={() => setDialog('transfer')} disabled={list.length < 2} sx={{ ...actionButtonSx, bgcolor: 'background.paper' }}>Transfer</Button>}
             {canRecord && <Button variant="contained" startIcon={<AddIcon />} onClick={() => setDialog('txn')} disabled={!list.length} sx={actionButtonSx}>Record movement</Button>}
@@ -158,7 +162,6 @@ export default function CashBank() {
       </Stack>
 
       {summary.error && <Alert severity="error" sx={{ mb: 2 }}>{summary.error}</Alert>}
-      {(summary.loading || accounts.loading) && <LinearProgress sx={{ mb: 2, borderRadius: 1 }} />}
 
       {/* KPIs */}
       <Grid container spacing={1.5} sx={{ mb: 2.5 }}>
@@ -268,8 +271,8 @@ export default function CashBank() {
           />
         </Stack>
         {view === 'false' && <Typography variant="caption" color="text.secondary" display="block" sx={{ mb: 1 }}>Showing every unmatched movement, whatever its date.</Typography>}
-        {txns.loading && <LinearProgress sx={{ mb: 1 }} />}
         <ModernTable
+          loading={txns.loading}
           rows={shown}
           noun="movements"
           onRowClick={canRecord ? (r) => togglePick(r.id) : undefined}

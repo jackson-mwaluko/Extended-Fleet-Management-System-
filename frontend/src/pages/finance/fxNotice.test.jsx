@@ -35,6 +35,15 @@ describe('exchange rates on the Finance pages', () => {
     expect(await screen.findByText("Amounts in USD, ZMW are converted to TZS at Finance's rate on each amount's date. Latest: 1 USD = 2,560.00 TZS · 1 ZMW = 96.50 TZS.")).toBeInTheDocument();
   });
 
+  it('shows the viewing currency rate when TZS is converted into USD, never TZS against itself', async () => {
+    await show({
+      reportingCurrency: 'USD', rates: [{ currency: 'TZS', tzsPerUnit: 1 }, { currency: 'USD', tzsPerUnit: 2700 }],
+      inUse: [{ currency: 'TZS', records: 40, where: ['Fuel'] }, { currency: 'USD', records: 2, where: ['Fuel'] }],
+      missing: [],
+    });
+    expect(await screen.findByText("Amounts in TZS are converted to USD at Finance's rate on each amount's date. Latest: 1 USD = 2,700.00 TZS.")).toBeInTheDocument();
+  });
+
   it('stays out of the way when everything is in one currency', async () => {
     const { container } = await show({ reportingCurrency: 'TZS', rates: [], inUse: [{ currency: 'TZS', records: 5, where: ['Fuel'] }], missing: [] });
     await new Promise((r) => setTimeout(r, 20));

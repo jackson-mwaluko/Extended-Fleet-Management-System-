@@ -5,6 +5,7 @@
  */
 import { Router } from 'express';
 import { authenticate } from '../middleware/auth.js';
+import { financeReadCache } from '../middleware/financeReadCache.js';
 import { requireSubscribedModule } from '../middleware/moduleSubscription.js';
 import { financeOrFuel, financeRoles } from '../services/finance/guards.js';
 import {
@@ -15,6 +16,7 @@ import * as reports from '../controllers/finance/reportsController.js';
 import * as ar from '../controllers/finance/receivablesController.js';
 import * as ap from '../controllers/finance/payablesController.js';
 import * as exp from '../controllers/finance/expensesController.js';
+import * as jv from '../controllers/finance/journalsController.js';
 import * as cash from '../controllers/finance/cashController.js';
 import * as admin from '../controllers/finance/adminController.js';
 import * as fuel from '../controllers/finance/fuelController.js';
@@ -22,10 +24,15 @@ import * as recon from '../controllers/finance/reconciliationController.js';
 import * as calib from '../controllers/finance/calibrationController.js';
 import * as integ from '../controllers/finance/integrationsController.js';
 import * as payroll from '../controllers/finance/payrollController.js';
+import * as stm from '../controllers/finance/statementsController.js';
 import { docUpload } from '../controllers/filesController.js';
 
 const router = Router();
 router.use(authenticate, requireSubscribedModule('finance'));
+
+// Report reads (dashboards, profitability, statements, ledgers, summaries) are cached per user
+// and dropped on any write; plain record lists are not. See middleware/financeReadCache.js.
+const CACHED = financeReadCache();
 
 const VIEW = financeRoles(FINANCE_VIEW_ROLES);
 const COSTING = financeRoles(COSTING_VIEW_ROLES);
@@ -43,30 +50,31 @@ const FUEL_VOUCHER = financeOrFuel(FUEL_MANAGE_ROLES, ['fleet.fuel.station.manag
 const FUEL_VERIFY = financeOrFuel(FINANCE_VERIFY_ROLES, ['fleet.fuel.reconcile']);
 
 // Management reporting
-router.get('/dashboard', VIEW, reports.dashboard);
-router.get('/alerts', COSTING, reports.alerts);
-router.get('/trucks', COSTING, reports.truckProfitability);
-router.get('/trucks/:vehicleId', COSTING, reports.truckStatement);
-router.get('/trips', COSTING, reports.tripCosting);
-router.get('/trips/:tripId', COSTING, reports.tripCostDetail);
-router.get('/routes', COSTING, reports.routeProfitability);
+router.get('/dashboard', VIEW, CACHED, reports.dashboard);
+router.get('/transactions', VIEW, CACHED, reports.transactions);
+router.get('/alerts', COSTING, CACHED, reports.alerts);
+router.get('/trucks', COSTING, CACHED, reports.truckProfitability);
+router.get('/trucks/:vehicleId', COSTING, CACHED, reports.truckStatement);
+router.get('/trips', COSTING, CACHED, reports.tripCosting);
+router.get('/trips/:tripId', COSTING, CACHED, reports.tripCostDetail);
+router.get('/routes', COSTING, CACHED, reports.routeProfitability);
 
 // Trip cost calibration (estimate on creation) and route standard charges
-router.get('/trips/:tripId/estimate', COSTING, calib.tripEstimate);
+router.get('/trips/:tripId/estimate', COSTING, CACHED, calib.tripEstimate);
 router.post('/trips/:tripId/calibrate', FUEL_MANAGE, calib.recalibrateTrip);
 router.post('/calibrate-missing', FUEL_MANAGE, calib.recalibrateMissing);
 router.get('/route-charges', COSTING, calib.listRouteCharges);
-router.get('/route-charges/suggest', COSTING, calib.suggestRouteCharges);
+router.get('/route-charges/suggest', COSTING, CACHED, calib.suggestRouteCharges);
 router.post('/route-charges', FUEL_MANAGE, calib.createRouteCharge);
 router.patch('/route-charges/:id', FUEL_MANAGE, calib.updateRouteCharge);
 router.get('/filters', FUEL_READ, reports.filterOptions);
 
 // Fuel (on top of Fleet fuel requests / transactions / trip fuel points)
-router.get('/fuel', FUEL_READ, fuel.fuelSummary);
+router.get('/fuel', FUEL_READ, CACHED, fuel.fuelSummary);
 router.get('/fuel/profiles', FUEL_READ, fuel.listProfiles);
 router.post('/fuel/profiles', FUEL_SETUP, fuel.createProfile);
 router.patch('/fuel/profiles/:id', FUEL_SETUP, fuel.updateProfile);
-router.get('/fuel/trips/:tripId', FUEL_READ, fuel.tripPlan);
+router.get('/fuel/trips/:tripId', FUEL_READ, CACHED, fuel.tripPlan);
 router.post('/fuel/trips/:tripId/allocate', financeOrFuel(FUEL_MANAGE_ROLES, ['fleet.fuel.allocate', 'fleet.fuel.prep']), fuel.applyAllocation);
 router.post('/fuel/reconcile', FUEL_VERIFY, fuel.reconcileTransactions);
 
@@ -92,21 +100,21 @@ router.post('/trips/:tripId/gps', COSTING, integ.tripGps);
 router.post('/gps/sweep', FUEL_MANAGE, integ.gpsSweep);
 router.get('/gl-mappings', VIEW, integ.getGl);
 router.put('/gl-mappings', financeRoles(SETTINGS_ROLES), integ.saveGl);
-router.get('/journal', VIEW, integ.journalPreview);
+router.get('/journal', VIEW, CACHED, integ.journalPreview);
 router.get('/journal/export', financeRoles(SETTINGS_ROLES), integ.journalExport);
 router.get('/journal/batches', VIEW, integ.exportBatches);
 
 // Trip financial reconciliation (separate from the trip's operational status)
-router.get('/reconciliation', COSTING, recon.listReconciliation);
+router.get('/reconciliation', COSTING, CACHED, recon.listReconciliation);
 router.post('/reconciliation/:tripId/status', VERIFY, recon.setStatus);
 router.post('/reconciliation/:tripId/reconcile', APPROVE, recon.reconcile);
 router.post('/reconciliation/:tripId/reopen', APPROVE, recon.reopen);
 router.get('/export/:kind', VIEW, reports.exportReport);
 
 // Accounts receivable
-router.get('/customers', VIEW, ar.customers);
-router.get('/receivables/summary', VIEW, ar.customerSummary);
-router.get('/receivables/billable-trips', VIEW, ar.billableTrips);
+router.get('/customers', VIEW, CACHED, ar.customers);
+router.get('/receivables/summary', VIEW, CACHED, ar.customerSummary);
+router.get('/receivables/billable-trips', VIEW, CACHED, ar.billableTrips);
 router.patch('/receivables/trips/:id/rate', RECORD, ar.setTripRate);
 router.get('/invoices', VIEW, ar.listInvoices);
 router.post('/invoices', RECORD, ar.createInvoice);
@@ -119,9 +127,9 @@ router.post('/invoices/:id/receipts', RECORD, ar.recordReceipt);
 router.post('/receipts/:receiptId/reverse', APPROVE, ar.reverseReceipt);
 
 // Accounts payable
-router.get('/suppliers', VIEW, ap.suppliers);
-router.get('/payables/summary', VIEW, ap.supplierSummary);
-router.get('/payables/workshop-candidates', VIEW, ap.workshopCandidates);
+router.get('/suppliers', VIEW, CACHED, ap.suppliers);
+router.get('/payables/summary', VIEW, CACHED, ap.supplierSummary);
+router.get('/payables/workshop-candidates', VIEW, CACHED, ap.workshopCandidates);
 router.get('/bills', VIEW, ap.listBills);
 router.post('/bills', RECORD, ap.createBill);
 router.post('/bills/:id/verify', VERIFY, ap.verifyBill);
@@ -131,16 +139,23 @@ router.post('/bills/:id/payments', RECORD, ap.payBill);
 router.post('/payments/:paymentId/reverse', APPROVE, ap.reversePayment);
 
 // Payroll payables (statutory remittances, net salaries) from locked payroll runs
-router.get('/payroll/payables', VIEW, payroll.listPayrollPayables);
-router.get('/payroll/insights', VIEW, payroll.payrollInsightsReport);
+router.get('/payroll/payables', VIEW, CACHED, payroll.listPayrollPayables);
+router.get('/payroll/insights', VIEW, CACHED, payroll.payrollInsightsReport);
 router.post('/payroll/liabilities/:id/pay', RECORD, payroll.payPayrollLiability);
 router.post('/payroll/batches/:id/pay', RECORD, payroll.payPayrollBatch);
 
 // Expenses
 router.get('/expenses', VIEW, exp.listExpenses);
-router.get('/expenses/feed', VIEW, exp.operationalFeed);
-router.get('/expenses/summary', VIEW, exp.expenseSummary);
+router.get('/expenses/feed', VIEW, CACHED, exp.operationalFeed);
+router.get('/expenses/summary', VIEW, CACHED, exp.expenseSummary);
 router.post('/expenses', RECORD, exp.createExpense);
+// Manual journals: an Assistant/Officer prepares, a Manager/GCFO posts (never their own).
+router.get('/journals', VIEW, jv.listJournals);
+router.get('/journals/accounts', RECORD, jv.listAccounts);
+router.post('/journals', RECORD, jv.createJournal);
+router.post('/journals/:id/post', APPROVE, jv.postJournal);
+router.post('/journals/:id/reject', APPROVE, jv.rejectJournal);
+router.post('/journals/:id/reverse', APPROVE, jv.reverseJournal);
 router.post('/expenses/:id/verify', VERIFY, exp.verifyExpense);
 router.post('/expenses/:id/approve', APPROVE, exp.approveExpense);
 router.post('/expenses/:id/reject', APPROVE, exp.rejectExpense);
@@ -150,7 +165,7 @@ router.post('/expenses/:id/reverse', APPROVE, exp.reverseExpense);
 router.get('/accounts', VIEW, cash.listAccounts);
 router.post('/accounts', RECORD, cash.createAccount);
 router.patch('/accounts/:id', RECORD, cash.updateAccount);
-router.get('/cash/summary', VIEW, cash.cashSummary);
+router.get('/cash/summary', VIEW, CACHED, cash.cashSummary);
 router.get('/cash', VIEW, cash.listTransactions);
 router.post('/cash', RECORD, cash.createTransaction);
 router.post('/cash/transfer', RECORD, cash.transfer);
@@ -158,6 +173,16 @@ router.post('/cash/reconcile', RECORD, cash.reconcile);
 router.post('/cash/:id/reverse', APPROVE, cash.reverseTransaction);
 
 // Administration
+// Ledgers, bank reconciliation, financial statements and the business overview
+router.get('/ledgers/:side', VIEW, CACHED, stm.ledgerSummary);
+router.get('/ledgers/:side/:key', VIEW, CACHED, stm.ledgerDetail);
+router.get('/statements/:kind', VIEW, CACHED, stm.statement);
+router.get('/overview', VIEW, CACHED, stm.businessOverview);
+router.get('/bank-rec/:accountId', VIEW, CACHED, stm.bankRecSheet);
+router.get('/bank-rec/:accountId/history/:recId', VIEW, stm.bankRecDetail);
+router.post('/bank-rec/:accountId', RECORD, stm.bankRecFinish);
+router.post('/bank-rec/:accountId/undo', APPROVE, stm.bankRecUndo);
+
 router.get('/lookups', FUEL_READ, admin.lookups);
 router.get('/settings', COSTING, admin.getSettings);
 router.get('/fx-status', COSTING, admin.fxStatus);

@@ -17,6 +17,7 @@ const LOSS_READ = allow(LOSS_KEYS);
 router.get('/access', fm.myAccess);
 router.get('/overview', OPS_OR_FINANCE, fm.overview);
 router.get('/dashboard', OPS_OR_FINANCE, fm.dashboard);
+router.get('/insights', OPS_OR_FINANCE, fm.insights);
 
 // Operations boards
 router.get('/prep', OPS, fm.prep);
@@ -28,7 +29,13 @@ router.get('/on-route', OPS, fm.onRoute);
 
 // Stations and prices
 router.get('/stations', OPS_OR_FINANCE, fm.listStations);
+// Station picker for requests, prep and issuing anywhere in Fleet.
+router.get('/fx-rates', allow([...fm.FUEL_KEYS, 'fleet.route.view', 'fleet.route.manage'], { finance: true }), fm.fxRates);
+router.get('/stations/options', allow([...fm.FUEL_KEYS, 'fleet.route.view', 'fleet.route.manage'], { finance: true }), fm.stationOptions);
 router.get('/stations/:id', OPS_OR_FINANCE, fm.getStation);
+router.get('/stations/:id/contract', OPS_OR_FINANCE, fm.getContract);
+router.post('/stations/:id/contract', allow(['fleet.fuel.station.manage']), fm.uploadContract.single('file'), fm.setContract);
+router.delete('/stations/:id/contract', allow(['fleet.fuel.station.manage']), fm.deleteContract);
 router.post('/stations', allow(['fleet.fuel.station.manage']), fm.saveStation);
 router.patch('/stations/:id', allow(['fleet.fuel.station.manage']), fm.saveStation);
 // Route fuel plans: total fuel per route and its refuelling points (fuel team or route managers).

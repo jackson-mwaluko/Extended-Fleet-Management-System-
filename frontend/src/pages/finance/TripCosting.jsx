@@ -44,7 +44,9 @@ import {
   DateField, Delta, FilterSelect, KpiCard, ModernTable, PageHeader, Pill, PresetPills, cardSx, pctChange,
 } from './modernUi.jsx';
 import { ReconcilePanel } from './Reconciliation.jsx';
+import { ApprovalsList } from '../../components/approvals/ApprovalChain.jsx';
 import TripEstimate from './TripEstimate.jsx';
+import { DetailShimmer } from '../../components/common/Shimmer.jsx';
 
 function VarianceChip({ row }) {
   if (row.noBudget) return <Chip size="small" variant="outlined" label="No budget" />;
@@ -76,7 +78,7 @@ export function TripDetail({ tripId, currency, onClose, onChanged }) {
         <IconButton onClick={onClose}><CloseIcon /></IconButton>
       </DialogTitle>
       <DialogContent dividers>
-        {loading && <LinearProgress />}
+        {loading && !data && <DetailShimmer />}
         {data && (
           <>
             <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
@@ -149,6 +151,13 @@ export function TripDetail({ tripId, currency, onClose, onChanged }) {
                     </Section>
                   </Grid>
                 </Grid>
+                {(data.pendingLines || []).some((l) => l.source === 'TRIP_EXPENSE') && (
+                  <Section title="Approval chain (pending expenses)">
+                    <Box sx={{ p: 1.5 }}>
+                      <ApprovalsList tripId={tripId} title={null} onChanged={() => { refresh(); onChanged?.(); }} />
+                    </Box>
+                  </Section>
+                )}
                 <Section title="Budget lines">
                   <DataTable
                     rows={data.budgetLines}
@@ -312,7 +321,7 @@ export default function TripCosting() {
   ];
 
   return (
-    <Deck label="Trip profitability">
+    <Deck label="Trip profitability" loading={loading && !data}>
       <PageHeader
         icon={RouteIcon}
         title="Trip Profitability"
@@ -374,7 +383,6 @@ export default function TripCosting() {
       </Stack>
 
       {error && <Alert severity="error" sx={{ mb: 2 }}>{error}</Alert>}
-      {loading && <LinearProgress sx={{ mb: 2, borderRadius: 1 }} />}
       {data?.workshopAllocation === 'DISTANCE' && <Alert severity="info" sx={{ mb: 2 }}>General truck maintenance is being spread over trips by distance (Finance settings).</Alert>}
 
       {/* KPIs */}

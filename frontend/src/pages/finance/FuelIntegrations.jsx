@@ -5,7 +5,7 @@
  */
 import { useRef, useState } from 'react';
 import {
-  Box, Button, ButtonBase, Card, Dialog, DialogContent, DialogTitle, Grid, IconButton, LinearProgress, MenuItem, Stack, TextField, Tooltip, Typography, useTheme,
+  Box, Button, ButtonBase, Card, Dialog, DialogContent, DialogTitle, Grid, IconButton, MenuItem, Stack, TextField, Tooltip, Typography, useTheme,
 } from '@mui/material';
 import { alpha } from '@mui/material/styles';
 import AddIcon from '@mui/icons-material/AddRounded';
@@ -38,6 +38,7 @@ import {
 import {
   CountPills, KpiCard, ModernTable, Panel, ProgressCell, cardSx, pageFieldSx,
 } from './modernUi.jsx';
+import { DetailShimmer } from '../../components/common/Shimmer.jsx';
 
 const pretty = (s) => String(s || '').replace(/_/g, ' ').toLowerCase();
 const cap = (s) => pretty(s).replace(/^\w/, (x) => x.toUpperCase());
@@ -122,8 +123,8 @@ export function CardsTab({ vehicles, canManage }) {
       >
         <Note>Only the last 4 digits are stored. Fuel recorded with a card is checked against it (blocked or lost cards are refused) and against its monthly limit.</Note>
         <Box sx={{ mb: 2 }}><CountPills items={views} value={view} onChange={setView} /></Box>
-        {cards.loading && <LinearProgress sx={{ mb: 1 }} />}
         <ModernTable
+          loading={cards.loading}
           rows={rows}
           noun="cards"
           onRowClick={canManage ? (r) => setEditing({ ...r, monthlyLimit: r.monthlyLimit == null ? '' : Number(r.monthlyLimit), monthlyLimitLitres: r.monthlyLimitLitres == null ? '' : Number(r.monthlyLimitLitres), expiresAt: r.expiresAt ? r.expiresAt.slice(0, 10) : '', vehicleId: r.vehicleId || '' }) : undefined}
@@ -230,8 +231,8 @@ export function VouchersTab({ vehicles, trips, canManage }) {
       >
         <Note>A voucher is redeemed by the fuel transaction that quotes its number, once only. Expired or cancelled vouchers are refused.</Note>
         <Box sx={{ mb: 2 }}><CountPills items={views} value={view} onChange={setView} /></Box>
-        {vouchers.loading && <LinearProgress sx={{ mb: 1 }} />}
         <ModernTable
+          loading={vouchers.loading}
           rows={rows}
           noun="vouchers"
           empty="No vouchers."
@@ -299,7 +300,7 @@ function StatementDialog({ id, vehicles, onClose, onChanged }) {
         <IconButton onClick={onClose}><CloseIcon /></IconButton>
       </DialogTitle>
       <DialogContent dividers>
-        {data.loading && <LinearProgress sx={{ mb: 1 }} />}
+        {data.loading && !s && <DetailShimmer />}
         {s && (
           <Grid container spacing={1.5} sx={{ mb: 2 }}>
             {[
@@ -429,8 +430,8 @@ export function StatementsTab({ vehicles, canVerify }) {
         </Card>
       )}
       <Panel icon={StatementIcon} title="Provider statements" hint="Click a statement to settle its lines">
-        {statements.loading && <LinearProgress sx={{ mb: 1 }} />}
         <ModernTable
+          loading={statements.loading}
           rows={all}
           noun="statements"
           onRowClick={(r) => setOpen(r.id)}
@@ -548,8 +549,8 @@ export function DepotsTab({ vehicles, trips, canManage }) {
               </Stack>
             ))}
           </Stack>
-          {moves.loading && <LinearProgress sx={{ mb: 1 }} />}
           <ModernTable
+            loading={moves.loading}
             rows={mv}
             noun="movements"
             empty="No movements yet."

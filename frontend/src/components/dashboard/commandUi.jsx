@@ -4,6 +4,7 @@ import {
 import RefreshRoundedIcon from '@mui/icons-material/RefreshRounded';
 import ArrowOutwardRoundedIcon from '@mui/icons-material/ArrowOutwardRounded';
 import { useColorMode } from '../../context/ColorModeContext.jsx';
+import { ShimmerContext } from '../common/Shimmer.jsx';
 
 /* Shared command-deck surfaces for the leadership dashboards. */
 
@@ -48,7 +49,7 @@ export function signalTone(severity) {
   return 'success';
 }
 
-export function Deck({ children, label }) {
+export function Deck({ children, label, loading = false }) {
   const d = useDeck();
   return (
     <Box aria-label={label} sx={{
@@ -60,7 +61,9 @@ export function Deck({ children, label }) {
       '@keyframes deckSpin': { to: { transform: 'rotate(360deg)' } },
       '@keyframes deckPulse': { '0%': { transform: 'scale(1)', opacity: 0.55 }, '100%': { transform: 'scale(2.4)', opacity: 0 } },
     }}>
-      <Box sx={{ maxWidth: 1480, mx: 'auto' }}>{children}</Box>
+      <Box sx={{ maxWidth: 1480, mx: 'auto' }} aria-busy={loading || undefined}>
+        <ShimmerContext.Provider value={!!loading}>{children}</ShimmerContext.Provider>
+      </Box>
     </Box>
   );
 }

@@ -62,7 +62,7 @@ export async function tripFinancials(trips, { convert, settings }) {
   const routeIds = [...new Set(trips.map((t) => t.routeId).filter(Boolean))];
   const clientIds = [...new Set(trips.map((t) => t.clientId).filter(Boolean))];
   const companyIds = [...new Set(trips.map((t) => t.companyId))];
-  const [planned, lines, revenue, vehicles, routes, clients, compliance, reviews, profiles, fleetSettings, drivers, estimates, categoryOf] = await Promise.all([
+  const [planned, lines, revenue, vehicles, routes, clients, compliance, reviews, profiles, fleetSettings, drivers, estimates, categoryOf, gpsBy] = await Promise.all([
     prisma.tripPlannedCharge.findMany({ where: { tripId: { in: ids } } }),
     loadCostLines({}, { tripIds: ids, includePending: true }),
     revenueForTrips(trips),
@@ -76,6 +76,7 @@ export async function tripFinancials(trips, { convert, settings }) {
     driverNames(trips.map((t) => t.driverId)),
     prisma.tripCostEstimate.findMany({ where: { tripId: { in: ids } } }).catch(() => []),
     categoryIndex(companyIds),
+    gpsKmByTrip(ids), // read alongside the rest, not after it
   ]);
   const estimateBy = new Map(estimates.map((e) => [e.tripId, e]));
   const group = (rows, key) => rows.reduce((m, r) => m.set(r[key], [...(m.get(r[key]) || []), r]), new Map());
@@ -86,7 +87,6 @@ export async function tripFinancials(trips, { convert, settings }) {
   const routeBy = new Map(routes.map((r) => [r.id, r]));
   const clientBy = new Map(clients.map((c) => [c.id, c.name]));
   const kmBy = new Map(compliance.map((c) => [c.tripId, Number(c.distanceKm || 0) || null]));
-  const gpsBy = await gpsKmByTrip(ids);
   const reviewBy = new Map(reviews.map((r) => [r.tripId, r]));
   const reserveBy = new Map(fleetSettings.map((s) => [s.companyId, Number(s.fuelReservePercent ?? 10)]));
   const tolerance = Number(settings.budgetTolerancePct || 0);

@@ -5,6 +5,7 @@ import '../../core/json.dart';
 import '../../core/resource.dart';
 import '../../core/session.dart';
 import '../../core/sync.dart';
+import '../approvals/approvals_data.dart';
 import 'package:image_picker/image_picker.dart';
 
 /// GET /fleet/my-fleet — TCs see their own trucks (plus accepted handovers);
@@ -97,6 +98,7 @@ class ApprovalItem {
     this.approveLabel,
     this.rejectLabel,
     this.askLitres,
+    this.chain,
   });
   final ApprovalKind kind;
   final String id;
@@ -112,6 +114,10 @@ class ApprovalItem {
 
   /// Fuel only: requested litres, so the approver can adjust before approving.
   final num? askLitres;
+
+  /// Trip expenses only: the item from the approval chain (levels, who
+  /// approved, who it waits for). Tap the card for the full case.
+  final Json? chain;
   final Future<void> Function({num? litres}) approve;
   final Future<void> Function(String reason)? reject;
 }
@@ -128,7 +134,7 @@ const _payablesNext = {
 List<String> payableStagesFor(String role) => switch (role) {
       // Transport Managers do not approve: every Fleet approval rests with the OM.
       'OPERATIONS_MANAGER' => const ['SUBMITTED', 'COORDINATOR_APPROVED'],
-      'GCFO' || 'FINANCE_MANAGER' || 'FINANCE_ASSISTANT' => const ['MANAGER_APPROVED', 'FINANCE_APPROVED'],
+      'GCFO' || 'FINANCE_MANAGER' || 'FINANCE_OFFICER' || 'FINANCE_ASSISTANT' => const ['MANAGER_APPROVED', 'FINANCE_APPROVED'],
       'GENERAL_MANAGER' || 'GCEO' || 'SUPER_ADMIN' => const ['MANAGER_APPROVED', 'FINANCE_APPROVED'],
       _ => const [],
     };
@@ -192,9 +198,31 @@ final approvalsProvider = FutureProvider.autoDispose<List<ApprovalItem>>((ref) a
         ));
       }
     }),
-    // Trip expenses and driver mileage on the payables ladder.
+    // Trip expenses: the configurable approval chain (Settings → Approval
+    // Chains). Only the ones whose level is waiting on this user are here;
+    // anyone on a chain (named people included) gets them, whatever their role.
+    source(true, () async {
+      final inbox = asJson(await api.get('/approvals/inbox', cache: false));
+      for (final r in inbox.list('mine')) {
+        final id = r.str('id') ?? '';
+        items.add(ApprovalItem(
+          kind: ApprovalKind.expense,
+          id: 'expenses:$id',
+          title: r.str('description') ?? (r.str('category') ?? 'Trip expense').replaceAll('_', ' '),
+          subtitle: join([r.str('tripNumber') ?? index.rowForTrip(r.str('tripId'))?.obj('trip')?.str('number'), truckOf(r), chainLevelText(r), r.obj('createdBy')?.str('name')]),
+          amount: r.number('amount'),
+          currency: r.str('currency'),
+          at: r.date('waitingSince') ?? r.date('createdAt'),
+          urgent: r['actsAsEmergency'] == true,
+          rejectLabel: 'Return',
+          chain: r,
+          approve: ({litres}) => approveChainItem(api, id),
+          reject: (reason) => returnChainItem(api, id, reason),
+        ));
+      }
+    }),
+    // Driver mileage on the payables ladder.
     for (final (kind, path, perms) in [
-      (ApprovalKind.expense, 'expenses', ['fleet.expense.review', 'fleet.expense.approve']),
       (ApprovalKind.mileage, 'earnings', ['fleet.mileage.review', 'fleet.mileage.approve']),
     ])
       for (final stage in payableStagesFor(role))
@@ -310,6 +338,16 @@ final approvalsProvider = FutureProvider.autoDispose<List<ApprovalItem>>((ref) a
     return (b.at ?? DateTime(2000)).compareTo(a.at ?? DateTime(2000));
   });
   return items;
+});
+
+/// Expense approvals in progress with someone else (read-only, for oversight).
+final chainOthersProvider = FutureProvider.autoDispose<List<Json>>((ref) async {
+  ref.watch(actingCompanyProvider);
+  try {
+    return asJson(await ref.watch(apiProvider).get('/approvals/inbox')).list('others');
+  } on ApiException {
+    return const [];
+  }
 });
 
 final approvalsCountProvider = Provider.autoDispose<int>((ref) => ref.watch(approvalsProvider).value?.length ?? 0);

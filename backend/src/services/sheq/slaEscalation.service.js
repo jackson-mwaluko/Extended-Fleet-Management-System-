@@ -72,25 +72,62 @@ async function notifyEvent(report, stage, reminder = false) {
   }).catch(() => null)));
 }
 
+// Only what the checks, the claim and the notification read — not the whole case.
+const SLA_SELECT = {
+  id: true, reportNumber: true, companyId: true, assignedToId: true, severity: true, status: true, acknowledgedAt: true,
+  slaAckBy: true, slaResolveBy: true,
+  slaAckRemindedAt: true, slaAckEscalatedAt: true, slaResolveRemindedAt: true, slaResolveEscalatedAt: true,
+};
+
+/**
+ * Cases needing a reminder or an escalation, split four ways. One query a
+ * minute instead of four (the job runs every minute, so this was ~4 of every
+ * 5 SHEQ reads); the split is done here with the same conditions.
+ */
+async function dueCases(now) {
+  const ackSoon = new Date(now.getTime() + 60 * 60000);
+  const resolveSoon = new Date(now.getTime() + 12 * 3600000);
+  const ackOpen = { status: 'SUBMITTED', acknowledgedAt: null };
+  const resolveOpen = { status: { in: OPEN_STATUSES } };
+  const rows = await prisma.serviceReport.findMany({
+    where: {
+      AND: [SHEQ_SCOPE, {
+        OR: [
+          { ...ackOpen, slaAckBy: { gt: now, lte: ackSoon }, slaAckRemindedAt: null },
+          { ...resolveOpen, slaResolveBy: { gt: now, lte: resolveSoon }, slaResolveRemindedAt: null },
+          { ...ackOpen, slaAckBy: { lte: now }, slaAckEscalatedAt: null },
+          { ...resolveOpen, slaResolveBy: { lte: now }, slaResolveEscalatedAt: null },
+        ],
+      }],
+    },
+    select: SLA_SELECT,
+    take: 2000,
+  });
+  const at = (d) => (d ? new Date(d).getTime() : null);
+  const t = now.getTime();
+  const isAckOpen = (r) => r.status === 'SUBMITTED' && !r.acknowledgedAt;
+  const isResolveOpen = (r) => OPEN_STATUSES.includes(r.status);
+  const byAck = (a, b) => at(a.slaAckBy) - at(b.slaAckBy);
+  const byResolve = (a, b) => at(a.slaResolveBy) - at(b.slaResolveBy);
+  return {
+    acknowledgementDueSoon: rows.filter((r) => isAckOpen(r) && !r.slaAckRemindedAt && at(r.slaAckBy) > t && at(r.slaAckBy) <= ackSoon.getTime()).sort(byAck),
+    resolutionDueSoon: rows.filter((r) => isResolveOpen(r) && !r.slaResolveRemindedAt && at(r.slaResolveBy) > t && at(r.slaResolveBy) <= resolveSoon.getTime()).sort(byResolve),
+    acknowledgementDue: rows.filter((r) => isAckOpen(r) && !r.slaAckEscalatedAt && r.slaAckBy && at(r.slaAckBy) <= t).sort(byAck),
+    resolutionDue: rows.filter((r) => isResolveOpen(r) && !r.slaResolveEscalatedAt && r.slaResolveBy && at(r.slaResolveBy) <= t).sort(byResolve),
+  };
+}
+
+// A run that outlasts the minute must not start a second one beside it.
+let running = null;
+
 export async function runSheqSlaEscalations(now = new Date()) {
-  const [acknowledgementDueSoon, resolutionDueSoon, acknowledgementDue, resolutionDue] = await Promise.all([
-    prisma.serviceReport.findMany({
-      where: { ...SHEQ_SCOPE, status: 'SUBMITTED', acknowledgedAt: null, slaAckBy: { gt: now, lte: new Date(now.getTime() + 60 * 60000) }, slaAckRemindedAt: null },
-      orderBy: { slaAckBy: 'asc' }, take: 500,
-    }),
-    prisma.serviceReport.findMany({
-      where: { ...SHEQ_SCOPE, status: { in: OPEN_STATUSES }, slaResolveBy: { gt: now, lte: new Date(now.getTime() + 12 * 3600000) }, slaResolveRemindedAt: null },
-      orderBy: { slaResolveBy: 'asc' }, take: 500,
-    }),
-    prisma.serviceReport.findMany({
-      where: { ...SHEQ_SCOPE, status: 'SUBMITTED', acknowledgedAt: null, slaAckBy: { lte: now }, slaAckEscalatedAt: null },
-      orderBy: { slaAckBy: 'asc' }, take: 500,
-    }),
-    prisma.serviceReport.findMany({
-      where: { ...SHEQ_SCOPE, status: { in: OPEN_STATUSES }, slaResolveBy: { lte: now }, slaResolveEscalatedAt: null },
-      orderBy: { slaResolveBy: 'asc' }, take: 500,
-    }),
-  ]);
+  if (running) return { skipped: true, reason: 'previous run still going' };
+  running = runOnce(now).finally(() => { running = null; });
+  return running;
+}
+
+async function runOnce(now) {
+  const { acknowledgementDueSoon, resolutionDueSoon, acknowledgementDue, resolutionDue } = await dueCases(now);
   let acknowledgementReminded = 0;
   let resolutionReminded = 0;
   let acknowledgementEscalated = 0;

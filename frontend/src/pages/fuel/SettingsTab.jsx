@@ -4,7 +4,7 @@
  */
 import { useEffect, useState } from 'react';
 import {
-  Alert, Button, Card, FormControlLabel, Grid, LinearProgress, MenuItem, Stack, Switch, TextField, Typography,
+  Alert, Button, Card, FormControlLabel, Grid, MenuItem, Stack, Switch, TextField, Typography,
 } from '@mui/material';
 import { api } from '../../api/client.js';
 import { useApiData } from '../../api/useApiData.js';
@@ -12,6 +12,8 @@ import { useToast } from '../../context/ToastContext.jsx';
 import { CURRENCY_OPTIONS } from '../finance/_ui.jsx';
 import { cardSx } from '../finance/modernUi.jsx';
 import { btnSx, errorText } from './_fuelUi.jsx';
+import { FormShimmer } from '../../components/common/Shimmer.jsx';
+import { MoneyField } from '../../components/common/MoneyField.jsx';
 
 const GROUPS = [
   {
@@ -39,6 +41,12 @@ const GROUPS = [
     ],
   },
   {
+    title: 'Fuel budget',
+    intro: 'The monthly budget the Fuel Dashboard compares spend with. A shorter or longer date range gets its share by days.',
+    fields: [],
+    budget: true,
+  },
+  {
     title: 'Board alerts',
     intro: 'When loaded trucks with no fuel issue, silent trucks and station credit raise alerts.',
     fields: [
@@ -56,20 +64,20 @@ export default function SettingsTab({ access }) {
   const { data, loading, error, refresh } = useApiData('/fleet/fuel-module/settings');
   const [v, setV] = useState(null);
   const [saving, setSaving] = useState(false);
-  useEffect(() => { if (data) setV({ ...data, approvalThresholdAmount: data.approvalThresholdAmount ?? '' }); }, [data]);
+  useEffect(() => { if (data) setV({ ...data, approvalThresholdAmount: data.approvalThresholdAmount ?? '', monthlyFuelBudget: data.monthlyFuelBudget ?? '' }); }, [data]);
   const canEdit = access.has('fleet.fuel.settings');
   const set = (k, x) => setV((s) => ({ ...s, [k]: x }));
   const save = async () => {
     setSaving(true);
     try {
-      const body = { ...v, approvalThresholdAmount: v.approvalThresholdAmount === '' ? null : Number(v.approvalThresholdAmount) };
+      const body = { ...v, approvalThresholdAmount: v.approvalThresholdAmount === '' ? null : Number(v.approvalThresholdAmount), monthlyFuelBudget: v.monthlyFuelBudget === '' || v.monthlyFuelBudget == null ? null : Number(v.monthlyFuelBudget), fuelBudgetCurrency: v.fuelBudgetCurrency || v.defaultCurrency || 'TZS' };
       await api.put('/fleet/fuel-module/settings', body, { _silent: true });
       toast.success('Settings saved');
       refresh();
     } catch (e) { toast.error(errorText(e, 'Could not save settings')); } finally { setSaving(false); }
   };
   if (error) return <Alert severity="error">{error}</Alert>;
-  if (loading || !v) return <LinearProgress sx={{ borderRadius: 1 }} />;
+  if (loading || !v) return <FormShimmer />;
   return (
     <Stack spacing={2}>
       {!canEdit && <Alert severity="info">You can see these settings. Changing them needs the fuel settings permission.</Alert>}
@@ -83,6 +91,18 @@ export default function SettingsTab({ access }) {
                 <TextField fullWidth size="small" type="number" label={label} helperText={help} disabled={!canEdit} value={v[k] ?? ''} onChange={(e) => set(k, optional && e.target.value === '' ? '' : e.target.value)} inputProps={{ min: 0 }} />
               </Grid>
             ))}
+            {g.budget && (
+              <>
+                <Grid item xs={12} sm={6} md={4}>
+                  <MoneyField fullWidth size="small" label="Monthly fuel budget" helperText="Empty = no budget." currency={v.fuelBudgetCurrency || v.defaultCurrency || 'TZS'} disabled={!canEdit} value={v.monthlyFuelBudget ?? ''} onChange={(x) => set('monthlyFuelBudget', x)} />
+                </Grid>
+                <Grid item xs={12} sm={6} md={4}>
+                  <TextField fullWidth select size="small" label="Budget currency" helperText="Spend in other currencies is converted at Finance's rates." disabled={!canEdit} value={v.fuelBudgetCurrency || v.defaultCurrency || 'TZS'} onChange={(e) => set('fuelBudgetCurrency', e.target.value)}>
+                    {CURRENCY_OPTIONS.map((o) => <MenuItem key={o.value} value={o.value}>{o.label}</MenuItem>)}
+                  </TextField>
+                </Grid>
+              </>
+            )}
             {g.title === 'Fuel loss' && (
               <Grid item xs={12} sm={6} md={4}>
                 <TextField fullWidth select size="small" label="Default currency" helperText="Used for loss amounts when a trip's fuel has no currency." disabled={!canEdit} value={v.defaultCurrency || 'TZS'} onChange={(e) => set('defaultCurrency', e.target.value)}>

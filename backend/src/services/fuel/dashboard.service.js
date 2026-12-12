@@ -34,7 +34,8 @@ export function dashboardWindows(now = new Date(), days = 30) {
   return { monthStart, prevStart, prevEnd, trendStart, days: span };
 }
 
-export async function dashboard(companyId, { days = 30, now = new Date() } = {}) {
+/** `currency` (optional) shows money in that currency instead of the company's reporting one. */
+export async function dashboard(companyId, { days = 30, now = new Date(), currency } = {}) {
   const w = dashboardWindows(now, days);
   const since = new Date(Math.min(w.prevStart.getTime(), w.trendStart.getTime()));
   const [fills, activeTrucks, openRequests, raisedNow, raisedBefore, recentRows, fx] = await Promise.all([
@@ -52,7 +53,7 @@ export async function dashboard(companyId, { days = 30, now = new Date() } = {})
       take: 6,
       select: { id: true, vehicleId: true, driverId: true, routeId: true, tripId: true, requestedLitres: true, approvedLitres: true, status: true, isEmergency: true, createdAt: true },
     }),
-    converterFor(companyId),
+    converterFor(companyId, currency),
   ]);
 
   const at = (f) => new Date(f.filledAt).getTime();

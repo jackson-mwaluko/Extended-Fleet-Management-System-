@@ -5,6 +5,7 @@ import ApiError from '../../utils/ApiError.js';
 import { logActivity } from '../../utils/activity.js';
 import { fleetScopeWhere, canAccessFleetCompany } from '../../utils/fleetAccess.js';
 import { assertTransition, markPayablePaid } from '../../services/fleet/payables.service.js';
+import { approveExpense, onSubmitted, returnExpense, statesFor } from '../../services/approvals/chain.service.js';
 import { loadExpenseCategories, resolveCategory } from '../../services/finance/expenseCategories.js';
 import { resolveDriverProfileId } from '../../services/fleet/dailyUpdate.service.js';
 import { assertCoordinatorTruck, isCoordinator } from '../../services/fleet/coordinatorTrucks.js';
@@ -67,6 +68,8 @@ export function submitOwnPayable(model, entity) {
     if (row.createdById !== req.user.id) throw ApiError.forbidden('Only the person who recorded it can submit it');
     assertTransition(row.status, 'SUBMITTED');
     const updated = await updateIfStatus(model, row.id, 'status', row.status, { status: 'SUBMITTED' });
+    // A trip expense now follows its company's approval chain from here.
+    if (model === 'tripExpense') await onSubmitted(updated, req.user.id);
     await logActivity({ userId: req.user.id, action: 'SUBMIT', entity, entityId: row.id, ipAddress: req.ip });
     res.json({ success: true, data: updated });
   });
@@ -185,7 +188,10 @@ export const listExpenses = asyncHandler(async (req, res) => {
     }
   }
   const rows = await prisma.tripExpense.findMany({ where, orderBy: { createdAt: 'desc' }, take: 300 });
-  res.json({ success: true, data: rows });
+  // Where each one stands in its approval chain: who approved, who is next, and whether this user may act.
+  const inChain = rows.filter((r) => ['SUBMITTED', 'COORDINATOR_APPROVED', 'MANAGER_APPROVED', 'FINANCE_APPROVED'].includes(r.status));
+  const states = await statesFor(inChain, req.user).catch(() => new Map());
+  res.json({ success: true, data: rows.map((r) => (states.has(r.id) ? { ...r, chain: states.get(r.id) } : r)) });
 });
 
 // Trip expense fields a creator may set (and edit until it is approved).
@@ -312,6 +318,7 @@ export const createExpense = asyncHandler(async (req, res) => {
       return tx.tripExpense.create({ data });
     })
     : await prisma.tripExpense.create({ data });
+  if (row.status === 'SUBMITTED') await onSubmitted(row, req.user.id);
   await writeHistory(row.id, req.user.id, 'CREATE', { toStatus: row.status, note: asPlanned ? `Planned route charge "${charge.label}" paid at the planned amount: posted without approval` : null });
   await logActivity({ userId: req.user.id, action: 'CREATE', entity: 'TripExpense', entityId: row.id, metadata: { amount: row.amount, category: row.categoryCode || row.category, tripId: row.tripId }, ipAddress: req.ip });
   res.status(201).json({ success: true, data: row });
@@ -350,18 +357,21 @@ export const expenseHistory = asyncHandler(async (req, res) => {
 export const transitionExpense = asyncHandler(async (req, res) => {
   const row = await prisma.tripExpense.findUnique({ where: { id: req.params.id } });
   if (!row) throw ApiError.notFound('Expense not found');
-  await guard(req, row.companyId);
   const to = req.body.to;
-  assertTransition(row.status, to);
-  // Segregation of duties: nobody approves an expense they recorded.
-  if (!['RETURNED', 'REJECTED'].includes(to) && row.createdById === req.user.id && req.user.role !== 'SUPER_ADMIN') {
-    throw ApiError.forbidden('You cannot approve an expense you recorded yourself');
-  }
   const reason = String(req.body.reason || req.body.note || '').trim() || null;
-  // Rejection is final, so it must say why (a return keeps working without one, as the mobile app sends it).
-  if (to === 'REJECTED' && !reason) throw ApiError.badRequest('Give a reason when rejecting an expense');
-  const updated = await updateIfStatus('tripExpense', row.id, 'status', row.status, { status: to, approvedById: req.user.id, ...(to === 'REJECTED' || to === 'RETURNED' ? { rejectionReason: reason } : {}) });
-  await writeHistory(row.id, req.user.id, 'TRANSITION', { fromStatus: row.status, toStatus: to, note: reason });
+  // Approving, returning and rejecting follow the company's approval chain:
+  // only the level it waits for (or an emergency approver) may act, one step at a time.
+  if (to === 'RETURNED' || to === 'REJECTED') {
+    return res.json({ success: true, data: await returnExpense(row.id, req.user, { reject: to === 'REJECTED', reason, ip: req.ip }) });
+  }
+  if (['COORDINATOR_APPROVED', 'MANAGER_APPROVED', 'FINANCE_APPROVED', 'APPROVED'].includes(to)) {
+    return res.json({ success: true, data: await approveExpense(row.id, req.user, { note: reason, ip: req.ip }) });
+  }
+  await guard(req, row.companyId);
+  assertTransition(row.status, to);
+  const updated = await updateIfStatus('tripExpense', row.id, 'status', row.status, { status: to });
+  if (to === 'SUBMITTED') await onSubmitted(updated, req.user.id);
+  else await writeHistory(row.id, req.user.id, 'TRANSITION', { fromStatus: row.status, toStatus: to, note: reason });
   await logActivity({ userId: req.user.id, action: 'TRANSITION', entity: 'TripExpense', entityId: row.id, metadata: { from: row.status, to, reason }, ipAddress: req.ip });
   res.json({ success: true, data: updated });
 });

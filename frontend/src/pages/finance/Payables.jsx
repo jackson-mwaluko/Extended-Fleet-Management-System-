@@ -5,6 +5,9 @@
  */
 import { ViewCurrencySelect } from './fxRates.jsx';
 import { useState } from 'react';
+import { useNavigate } from 'react-router-dom';
+import LedgerIcon from '@mui/icons-material/MenuBookOutlined';
+import { ledgerFor } from './_books.jsx';
 import {
   Alert, Box, Button, Card, Grid, IconButton, InputAdornment, LinearProgress, MenuItem, Stack, TextField, Tooltip, Typography, useTheme,
 } from '@mui/material';
@@ -43,8 +46,8 @@ import {
   pctChange,
 } from './modernUi.jsx';
 
-const RECORD = ['SUPER_ADMIN', 'FINANCE_MANAGER', 'FINANCE_ASSISTANT', 'TREASURY'];
-const VERIFY = ['SUPER_ADMIN', 'FINANCE_MANAGER', 'FINANCE_ASSISTANT', 'TREASURY', 'GCFO'];
+const RECORD = ['SUPER_ADMIN', 'FINANCE_MANAGER', 'FINANCE_OFFICER', 'FINANCE_ASSISTANT', 'TREASURY'];
+const VERIFY = ['SUPER_ADMIN', 'FINANCE_MANAGER', 'FINANCE_OFFICER', 'TREASURY', 'GCFO'];
 const APPROVE = ['SUPER_ADMIN', 'FINANCE_MANAGER', 'GCFO', 'GCEO'];
 const OPEN_STATUSES = ['APPROVED', 'PARTIALLY_PAID'];
 const PENDING_STATUSES = ['SUBMITTED', 'VERIFIED'];
@@ -82,9 +85,11 @@ export default function Payables() {
   const { toast } = useToast();
   const { user } = useAuth();
   const theme = useTheme();
+  const navigate = useNavigate();
+  const initialQ = (() => { try { return new URLSearchParams(window.location.search).get('q') || ''; } catch { return ''; } })();
   const [tab, setTab] = useState('bills');
-  const [view, setView] = useState('PENDING');
-  const [q, setQ] = useState('');
+  const [view, setView] = useState(() => { const v = (() => { try { return new URLSearchParams(window.location.search).get('view'); } catch { return null; } })(); return STATUS_VIEWS.some(([k]) => k === v) ? v : (initialQ ? 'all' : 'PENDING'); });
+  const [q, setQ] = useState(initialQ);
   const [currency, setCurrency] = useState('');
   const [newBill, setNewBill] = useState(null);
   const [paying, setPaying] = useState(null);
@@ -134,7 +139,7 @@ export default function Payables() {
   ];
 
   return (
-    <Deck label="Payables">
+    <Deck label="Payables" loading={(summary.loading && !summary.data) || (bills.loading && !bills.data)}>
       <PageHeader
         icon={PayableIcon}
         title="Payables"
@@ -142,6 +147,7 @@ export default function Payables() {
         actions={(
           <>
             <Tooltip title="Refresh"><IconButton onClick={refreshAll} disabled={bills.refreshing} sx={iconButtonSx}><RefreshIcon /></IconButton></Tooltip>
+            <Button variant="outlined" startIcon={<LedgerIcon />} onClick={() => navigate('/finance/ledgers/vendors')} sx={{ ...actionButtonSx, bgcolor: 'background.paper' }}>Vendor ledger</Button>
             <Button variant="outlined" startIcon={<DownloadIcon />} onClick={() => downloadExport('suppliers', {}, toast)} sx={{ ...actionButtonSx, bgcolor: 'background.paper' }}>Supplier report</Button>
             {RECORD.includes(role) && <Button variant="contained" startIcon={<AddIcon />} onClick={() => setNewBill({ billDate: isoDay(), currency: 'TZS', category: 'PROCUREMENT' })} sx={actionButtonSx}>New bill</Button>}
           </>
@@ -149,7 +155,6 @@ export default function Payables() {
       />
 
       {summary.error && <Alert severity="error" sx={{ mb: 2 }}>{summary.error}</Alert>}
-      {(summary.loading || bills.loading) && <LinearProgress sx={{ mb: 2, borderRadius: 1 }} />}
 
       {/* KPIs */}
       <Grid container spacing={1.5} sx={{ mb: 2.5 }}>
@@ -276,6 +281,7 @@ export default function Payables() {
           </Stack>
           <ModernTable
             rowKey="supplier"
+            onRowClick={(r) => r.supplier && navigate(ledgerFor('vendors', r.supplier))}
             rows={s?.rows || []}
             noun="suppliers"
             empty="No supplier bills yet."

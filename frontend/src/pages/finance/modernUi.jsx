@@ -7,7 +7,7 @@ import { useEffect, useState } from 'react';
 import { api } from '../../api/client.js';
 import { Link as RouterLink, useInRouterContext } from 'react-router-dom';
 import {
-  Autocomplete, Box, Card, Chip, InputAdornment, LinearProgress, MenuItem, Pagination, Stack, Table, TableBody, TableCell, TableHead, TableRow, TextField, ToggleButton, ToggleButtonGroup,
+  Autocomplete, Box, Card, Chip, InputAdornment, LinearProgress, MenuItem, Pagination, Skeleton, Stack, Table, TableBody, TableCell, TableHead, TableRow, TextField, ToggleButton, ToggleButtonGroup,
   Tooltip, Typography,
 } from '@mui/material';
 import {
@@ -20,6 +20,7 @@ import InfoIcon from '@mui/icons-material/InfoOutlined';
 import { HOWO_PICTURE } from '../../components/dashboard/TruckPicture.jsx';
 import { PRESETS, compact, fmt, fmtDate } from './_ui.jsx';
 import { loadFxStatus } from './fxRates.jsx';
+import { Bone, ChartShimmer, useShimmer } from '../../components/common/Shimmer.jsx';
 
 export { ViewCurrencySelect } from './fxRates.jsx';
 
@@ -69,14 +70,18 @@ export function PageHeader({ icon: Icon, title, subtitle, actions, banner = fals
  * used, and warns plainly when a currency in use has none — those amounts
  * would otherwise be left out of totals without anyone noticing.
  */
-export function FxNotice({ pill = false }) {
+/** `currency`: the currency the page is showing figures in (defaults to the reporting currency). */
+export function FxNotice({ pill = false, currency }) {
   const [s, setS] = useState(null);
   const inRouter = useInRouterContext();
   useEffect(() => { let live = true; loadFxStatus().then((d) => { if (live) setS(d); }); return () => { live = false; }; }, []);
   if (!s) return null;
-  const foreign = (s.inUse || []).filter((u) => u.currency !== s.reportingCurrency);
+  const target = currency || s.reportingCurrency;
+  const foreign = (s.inUse || []).filter((u) => u.currency !== target);
   if (!foreign.length && !(s.missing || []).length) return null;
-  const rateText = (s.rates || []).filter((r) => foreign.some((u) => u.currency === r.currency)).map((r) => `1 ${r.currency} = ${fmt(r.tzsPerUnit, r.tzsPerUnit < 10 ? 4 : 2)} TZS`).join(' · ');
+  // Rates are quoted in TZS, so TZS itself has none to show; the viewing currency's own rate always matters.
+  const quoted = new Set([...foreign.map((u) => u.currency), target].filter((c) => c && c !== 'TZS'));
+  const rateText = (s.rates || []).filter((r) => quoted.has(r.currency)).map((r) => `1 ${r.currency} = ${fmt(r.tzsPerUnit, r.tzsPerUnit < 10 ? 4 : 2)} TZS`).join(' · ');
   const linkProps = inRouter ? { component: RouterLink, to: '/settings' } : { component: 'a', href: '/settings' };
   if ((s.missing || []).length) {
     const where = (s.inUse || []).filter((u) => s.missing.includes(u.currency));
@@ -98,7 +103,7 @@ export function FxNotice({ pill = false }) {
       </Box>
     );
   }
-  const text = `Amounts in ${foreign.map((u) => u.currency).join(', ')} are converted to ${s.reportingCurrency} at Finance's rate on each amount's date${rateText ? `. Latest: ${rateText}` : ''}.`;
+  const text = `Amounts in ${foreign.map((u) => u.currency).join(', ')} are converted to ${target} at Finance's rate on each amount's date${rateText ? `. Latest: ${rateText}` : ''}.`;
   if (pill) {
     return (
       <Stack direction="row" spacing={1} alignItems="center" sx={{ display: 'inline-flex', maxWidth: '100%', px: 1.5, py: 0.75, borderRadius: '10px', border: '1px solid', borderColor: (t) => alpha(t.palette.primary.main, 0.16), bgcolor: (t) => alpha(t.palette.background.paper, 0.75), backdropFilter: 'blur(4px)' }}>
@@ -130,17 +135,28 @@ export function Delta({ value, unit = '%', goodWhenUp = true, suffix = '', absol
   );
 }
 
-export function KpiCard({ icon: Icon, color, label, value, prefix, foot, tooltip }) {
+export function KpiCard({ icon: Icon, color, label, value, prefix, foot, tooltip, onClick, loading = false }) {
+  const shimmer = useShimmer(loading);
+  const clickable = onClick ? {
+    role: 'link', tabIndex: 0, 'aria-label': `Open ${label}`, onClick,
+    onKeyDown: (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onClick(); } },
+  } : {};
   const card = (
-    <Card sx={{ ...cardSx, p: 1.75, height: '100%', boxSizing: 'border-box', bgcolor: (t) => alpha(color, t.palette.mode === 'light' ? 0.045 : 0.1), borderColor: (t) => alpha(color, 0.16) }}>
+    <Card {...clickable} sx={{ ...cardSx, p: 1.75, height: '100%', boxSizing: 'border-box', bgcolor: (t) => alpha(color, t.palette.mode === 'light' ? 0.045 : 0.1), borderColor: (t) => alpha(color, 0.16), ...(onClick ? { cursor: 'pointer', transition: 'border-color .15s, transform .15s', '&:hover, &:focus-visible': { borderColor: color, transform: 'translateY(-1px)', outline: 'none' } } : {}) }}>
       <Stack direction="row" spacing={1.25} alignItems="flex-start">
         <Box sx={{ width: 40, height: 40, flexShrink: 0, borderRadius: '10px', display: 'grid', placeItems: 'center', color, bgcolor: alpha(color, 0.14) }}><Icon fontSize="small" /></Box>
         <Box sx={{ minWidth: 0 }}>
           <Typography variant="caption" color="text.secondary" fontWeight={700} noWrap display="block">{label}</Typography>
-          <Typography sx={{ fontSize: { xs: 18, xl: 22 }, fontWeight: 850, letterSpacing: '-0.02em', fontVariantNumeric: 'tabular-nums', lineHeight: 1.25, whiteSpace: 'nowrap' }}>
-            {prefix && <Box component="span" sx={{ fontSize: '0.8em', fontWeight: 850, mr: 0.5 }}>{prefix}</Box>}{value}
-          </Typography>
-          <Box sx={{ mt: 0.5 }}>{foot}</Box>
+          {shimmer ? (
+            <><Bone w={110} h={24} sx={{ my: 0.25 }} /><Bone w={140} h={12} sx={{ mt: 0.75 }} /></>
+          ) : (
+            <>
+              <Typography sx={{ fontSize: { xs: 18, xl: 22 }, fontWeight: 850, letterSpacing: '-0.02em', fontVariantNumeric: 'tabular-nums', lineHeight: 1.25, whiteSpace: 'nowrap' }}>
+                {prefix && <Box component="span" sx={{ fontSize: '0.8em', fontWeight: 850, mr: 0.5 }}>{prefix}</Box>}{value}
+              </Typography>
+              <Box sx={{ mt: 0.5 }}>{foot}</Box>
+            </>
+          )}
         </Box>
       </Stack>
     </Card>
@@ -230,14 +246,17 @@ export function DateField({ label, value, onChange }) {
  * A table with sticky uppercase headers, optional row click, density and
  * client-side pagination ("Showing 1 – 10 of 42").
  */
-export function ModernTable({ columns, rows, rowKey = 'id', onRowClick, empty = 'Nothing to show.', dense = false, noun = 'rows', pageSizes = [5, 10, 25, 50], defaultPageSize = 10 }) {
+/** `loading`: before the first rows arrive, the real header shows over shimmering rows. */
+export function ModernTable({ columns, rows, rowKey = 'id', onRowClick, empty = 'Nothing to show.', dense = false, noun = 'rows', pageSizes = [5, 10, 25, 50], defaultPageSize = 10, loading: own = false }) {
+  const loading = useShimmer(own);
   const [size, setSize] = useState(defaultPageSize);
   const [page, setPage] = useState(1);
   const pages = Math.max(1, Math.ceil(rows.length / size));
   useEffect(() => { if (page > pages) setPage(1); }, [pages, page]);
   const shown = rows.slice((page - 1) * size, page * size);
+  const shimmer = loading && !rows.length;
   return (
-    <Box>
+    <Box aria-busy={shimmer || undefined}>
       <Box sx={{ overflowX: 'auto' }}>
         <Table size="small" sx={{
           '& th': { fontSize: 11.5, fontWeight: 800, letterSpacing: '0.05em', textTransform: 'uppercase', color: 'text.secondary', bgcolor: (t) => alpha(t.palette.text.primary, 0.035), borderBottom: 0, py: 1.4, whiteSpace: 'nowrap' },
@@ -253,7 +272,12 @@ export function ModernTable({ columns, rows, rowKey = 'id', onRowClick, empty = 
                 {columns.map((c) => <TableCell key={c.key} align={c.align}>{c.render ? c.render(r) : (r[c.key] ?? '—')}</TableCell>)}
               </TableRow>
             ))}
-            {!rows.length && <TableRow><TableCell colSpan={columns.length}><Typography variant="body2" color="text.secondary" sx={{ py: 3, textAlign: 'center' }}>{empty}</Typography></TableCell></TableRow>}
+            {shimmer && Array.from({ length: Math.min(defaultPageSize, 6) }, (_, i) => (
+              <TableRow key={`shimmer-${i}`}>
+                {columns.map((c, k) => <TableCell key={c.key} align={c.align}><Skeleton variant="rounded" animation="wave" height={k === 0 ? 20 : 16} width={['70%', '55%', '80%', '45%', '65%'][(i + k) % 5]} sx={{ borderRadius: '8px', minWidth: 40, display: 'inline-block' }} /></TableCell>)}
+              </TableRow>
+            ))}
+            {!rows.length && !shimmer && <TableRow><TableCell colSpan={columns.length}><Typography variant="body2" color="text.secondary" sx={{ py: 3, textAlign: 'center' }}>{empty}</Typography></TableCell></TableRow>}
           </TableBody>
         </Table>
       </Box>
@@ -276,7 +300,8 @@ export function ModernTable({ columns, rows, rowKey = 'id', onRowClick, empty = 
 }
 
 /** A card with an icon title, an optional hint and an optional action. */
-export function Panel({ icon: Icon, title, hint, action, children, sx }) {
+export function Panel({ icon: Icon, title, hint, action, children, sx, loading = false }) {
+  const shimmer = useShimmer(loading);
   return (
     <Card sx={{ ...cardSx, p: 2.25, height: '100%', boxSizing: 'border-box', ...sx }}>
       <Stack direction="row" alignItems="center" spacing={1.25} sx={{ mb: 1.5, minHeight: 32 }}>
@@ -285,7 +310,7 @@ export function Panel({ icon: Icon, title, hint, action, children, sx }) {
         {hint && <Typography variant="caption" color="text.secondary">{hint}</Typography>}
         {action}
       </Stack>
-      {children}
+      {shimmer ? <ChartShimmer h={200} /> : children}
     </Card>
   );
 }

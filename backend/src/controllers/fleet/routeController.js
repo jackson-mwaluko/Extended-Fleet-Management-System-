@@ -15,12 +15,13 @@ import { parseRouteRestStops } from '../../services/fleet/routeRestStops.js';
 import { syncCargoRoutes } from '../../services/fleet/cargoRouteSync.service.js';
 import { CARGO_KIND } from '../../services/fleet/cargoMovement.service.js';
 import { routeBetween, routeEnds } from '../../services/fleet/routePlaces.service.js';
+import { linkPointStations } from '../../services/fuel/station.service.js';
 
 const pointData = (p, companyId, userId, sequence) => ({
   companyId, sequence: Number(p.sequence ?? sequence), locationName: p.locationName,
   region: p.region || null, country: p.country || null,
   distanceFromOriginKm: p.distanceFromOriginKm ?? null, expectedLitres: p.expectedLitres ?? null,
-  stationName: p.stationName || null, notes: p.notes || null, createdById: userId,
+  stationName: p.stationName || null, stationId: p.stationId || null, notes: p.notes || null, createdById: userId,
   // The fuel price at this station, so the route's fuel cost is what it really pays.
   pricePerLitre: p.pricePerLitre === '' || p.pricePerLitre == null ? null : Number(p.pricePerLitre),
   currency: p.pricePerLitre ? String(p.currency || 'TZS').toUpperCase().slice(0, 3) : null,
@@ -73,7 +74,8 @@ export const createRoute = asyncHandler(async (req, res) => {
   const companyId = req.body.companyId || req.actingCompanyId;
   await guard(req, companyId);
   if (!req.body.name) throw ApiError.badRequest('Route name is required');
-  const points = Array.isArray(req.body.refuelPoints) ? req.body.refuelPoints.filter((p) => p.locationName) : [];
+  // Stations typed here and in the Fuel module share one list: a known name links to it.
+  const points = Array.isArray(req.body.refuelPoints) ? (await linkPointStations(companyId, req.body.refuelPoints.filter((p) => p.locationName || p.stationName))).filter((p) => p.locationName) : [];
   const complianceOperation = req.body.complianceOperation || (req.body.isCrossBorder ? 'CROSS_BORDER' : 'LOCAL');
   // The two ends become places (created if new), so shipments and rates find this route.
   const ends = await routeEnds(companyId, { origin: req.body.origin || null, destination: req.body.destination || null }, { userId: req.user.id });
@@ -113,7 +115,7 @@ export const updateRoute = asyncHandler(async (req, res) => {
     const ends = await routeEnds(existing.companyId, { origin: 'origin' in data ? data.origin : undefined, destination: 'destination' in data ? data.destination : undefined }, { userId: req.user.id });
     for (const [k, v] of Object.entries(ends)) if (v !== undefined) data[k] = v;
   }
-  const points = Array.isArray(req.body.refuelPoints) ? req.body.refuelPoints.filter((p) => p.locationName) : null;
+  const points = Array.isArray(req.body.refuelPoints) ? (await linkPointStations(existing.companyId, req.body.refuelPoints.filter((p) => p.locationName || p.stationName))).filter((p) => p.locationName) : null;
   const row = await prisma.$transaction(async (tx) => {
     await tx.route.update({ where: { id: existing.id }, data });
     if (points) {
@@ -378,7 +380,7 @@ export const getRouteBetween = asyncHandler(async (req, res) => {
 /* ── Route economics & path recommendation ─────────────────────────────────── */
 
 // Who may see predicted income and contribution (others see costs only).
-const INCOME_ROLES = ['SUPER_ADMIN', 'GCEO', 'GCFO', 'GENERAL_MANAGER', 'FINANCE_MANAGER', 'FINANCE_ASSISTANT', 'TREASURY', 'OPERATIONS_MANAGER', 'TRANSPORT_MANAGER'];
+const INCOME_ROLES = ['SUPER_ADMIN', 'GCEO', 'GCFO', 'GENERAL_MANAGER', 'FINANCE_MANAGER', 'FINANCE_OFFICER', 'FINANCE_ASSISTANT', 'TREASURY', 'OPERATIONS_MANAGER', 'TRANSPORT_MANAGER'];
 function costsOnly(eco) {
   return { ...eco, income: null, incomeDetail: [], contribution: null, marginPct: null, revenuePerKm: null, history: eco.history ? { ...eco.history, revenuePerTrip: null, contributionPerTrip: null } : null, incomeHidden: true };
 }
@@ -420,7 +422,7 @@ export const listRouteRefuelPoints = asyncHandler(async (req, res) => {
   res.json({
     success: true,
     data: rows.map((p) => ({
-      id: p.id, sequence: p.sequence, locationName: p.locationName, stationName: p.stationName || null,
+      id: p.id, sequence: p.sequence, locationName: p.locationName, stationName: p.stationName || null, stationId: p.stationId || null,
       expectedLitres: p.expectedLitres == null ? null : Number(p.expectedLitres),
       pricePerLitre: p.pricePerLitre == null ? null : Number(p.pricePerLitre),
       currency: p.currency || null,

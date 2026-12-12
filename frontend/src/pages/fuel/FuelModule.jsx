@@ -1,25 +1,22 @@
 /*
  * Fuel Management: one module for the Fuel Manager, Fuel Officers, finance
- * and HR. Each tab shows only for users whose access includes it; the tab is
- * kept in the address (?tab=) so links and notifications open the right one.
+ * and HR. Each page shows only for users whose access includes it; the page is
+ * kept in the address (?tab=) so sidebar links and notifications open it.
  */
 import { Suspense, lazy } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { Alert, Box, LinearProgress, Stack, Tab, Tabs, Typography } from '@mui/material';
+import { Alert, Box, Stack, Typography } from '@mui/material';
 import { alpha } from '@mui/material/styles';
 import LocalGasStationIcon from '@mui/icons-material/LocalGasStationRounded';
-import OverviewIcon from '@mui/icons-material/GridViewRounded';
-import OpsIcon from '@mui/icons-material/LocalShippingOutlined';
-import StationIcon from '@mui/icons-material/StorefrontOutlined';
-import CostIcon from '@mui/icons-material/PaymentsOutlined';
-import EfficiencyIcon from '@mui/icons-material/InsightsOutlined';
-import SettingsIcon from '@mui/icons-material/SettingsOutlined';
 import { useApiData } from '../../api/useApiData.js';
 import { useAuth } from '../../context/AuthContext.jsx';
 import { Deck } from '../../components/dashboard/commandUi.jsx';
-import { HOWO_PICTURE } from '../../components/dashboard/TruckPicture.jsx';
-import { FxNotice, SegmentTabs } from '../finance/modernUi.jsx';
+import { FxNotice } from '../finance/modernUi.jsx';
 import { useFuelAccess } from './_fuelUi.jsx';
+import { TYPE } from '../../theme/typeScale.js';
+import { PageShimmer } from '../../components/common/Shimmer.jsx';
+import SparkleIcon from '@mui/icons-material/AutoAwesomeRounded';
+import FuelScene from './FuelScene.jsx';
 
 const OverviewTab = lazy(() => import('./OverviewTab.jsx'));
 const PrepTab = lazy(() => import('./PrepTab.jsx'));
@@ -41,54 +38,79 @@ const Integrations = {
 };
 
 // Mirrors backend/src/routes/finance.js (FUEL_MANAGE_ROLES, FINANCE_VERIFY_ROLES).
-const FINANCE_MANAGE = ['SUPER_ADMIN', 'FINANCE_MANAGER', 'FINANCE_ASSISTANT', 'TREASURY', 'OPERATIONS_MANAGER', 'TRANSPORT_MANAGER'];
-const FINANCE_VERIFY = ['SUPER_ADMIN', 'FINANCE_MANAGER', 'FINANCE_ASSISTANT', 'TREASURY', 'GCFO'];
+const FINANCE_MANAGE = ['SUPER_ADMIN', 'FINANCE_MANAGER', 'FINANCE_OFFICER', 'FINANCE_ASSISTANT', 'TREASURY', 'OPERATIONS_MANAGER', 'TRANSPORT_MANAGER'];
+const FINANCE_VERIFY = ['SUPER_ADMIN', 'FINANCE_MANAGER', 'FINANCE_OFFICER', 'TREASURY', 'GCFO'];
 
 /*
- * Six top tabs, each holding related pages as sub-tabs. The address keeps the
- * page's own key (?tab=prep, ?tab=vouchers…), so sidebar links still land on
- * the exact page and the top tab follows from it.
+ * Every page is listed in the sidebar (navConfig.js, Fuel group), so the page
+ * shows no tab bars of its own: just a heading for the page that is open.
  */
-export const FUEL_GROUPS = [
-  ['overview', 'Overview', OverviewIcon, ['overview']],
-  ['operations', 'Operations', OpsIcon, ['prep', 'loaded', 'onroute', 'requests']],
-  ['network', 'Stations & routes', StationIcon, ['stations', 'prices', 'routes']],
-  ['costs', 'Costs & payments', CostIcon, ['costs', 'cards', 'vouchers', 'statements', 'depots']],
-  ['control', 'Efficiency & loss', EfficiencyIcon, ['efficiency', 'loss']],
-  ['settings', 'Settings', SettingsIcon, ['settings']],
-];
+const PAGE_BLURB = {
+  overview: 'Prepare fuel for booked trucks, follow trucks on route, manage stations and prices, track costs, and recover fuel losses.',
+  prep: 'Fuel to issue for trucks booked on trips.',
+  loaded: 'Trucks loaded with cargo that have not been fuelled yet.',
+  onroute: 'Trucks on the road and their fuel along the route.',
+  requests: 'Fuel requests waiting for approval or issue.',
+  costs: 'Fuel transactions, spend and reconciliation.',
+  stations: 'Petrol stations, contracts, credit and agreed prices.',
+  prices: 'Fuel prices per station and region.',
+  routes: 'Refuelling points and fuel cost for each route.',
+  cards: 'Fuel cards and their limits.',
+  vouchers: 'Fuel vouchers issued and redeemed.',
+  statements: 'Station and card statements to reconcile.',
+  depots: 'Company fuel depots and stock.',
+  efficiency: 'Fuel use per truck, driver and route.',
+  loss: 'Fuel loss cases and recovery from pay.',
+  settings: 'Fuel rules, limits and alerts.',
+};
 
-/** The page title on a soft banner with the truck, and the exchange-rate note. */
-function FuelHero() {
+/*
+ * Pages with the illustrated heading. They show the exchange-rate note in
+ * their own toolbar, so the heading leaves it out.
+ */
+const SCENE_PAGES = new Set(['prep']);
+
+/** A larger heading with the station and truck scene on the right. */
+function SceneHeading({ title, blurb }) {
   return (
-    <Box sx={{
-      position: 'relative', overflow: 'hidden', mb: 2, borderRadius: '18px', px: { xs: 2, md: 3 }, py: { xs: 2, md: 2.5 }, minHeight: { md: 150 },
-      border: '1px solid', borderColor: (t) => alpha(t.palette.primary.main, 0.1),
-      background: (t) => (t.palette.mode === 'light'
-        ? `linear-gradient(100deg, ${alpha(t.palette.primary.main, 0.07)} 0%, ${alpha('#c7d2fe', 0.35)} 45%, ${alpha('#93c5fd', 0.45)} 100%)`
-        : `linear-gradient(100deg, ${alpha(t.palette.primary.main, 0.16)} 0%, ${alpha('#1e3a8a', 0.35)} 100%)`),
-    }}
-    >
-      <Box aria-hidden sx={{
-        position: 'absolute', right: 0, top: 0, bottom: 0, width: { md: '42%', lg: '38%' }, display: { xs: 'none', md: 'block' }, pointerEvents: 'none',
-        background: (t) => `linear-gradient(180deg, transparent 55%, ${alpha(t.palette.text.primary, t.palette.mode === 'light' ? 0.08 : 0.2)} 56%, transparent 100%), radial-gradient(ellipse at 70% 35%, ${alpha('#ffffff', t.palette.mode === 'light' ? 0.7 : 0.08)}, transparent 65%)`,
+    <Stack direction="row" alignItems="center" spacing={2.5} sx={{ mb: 2.5, minHeight: { md: 132 } }}>
+      <Box sx={{
+        width: 76, height: 76, flexShrink: 0, borderRadius: '20px', display: 'grid', placeItems: 'center', color: 'primary.main',
+        background: (t) => `linear-gradient(145deg, ${alpha(t.palette.primary.main, 0.08)}, ${alpha(t.palette.primary.main, 0.18)})`,
+        boxShadow: (t) => `0 8px 22px ${alpha(t.palette.primary.main, 0.14)}`,
       }}
       >
-        <Box component="img" src={HOWO_PICTURE} alt="" sx={{ position: 'absolute', right: { md: 24, lg: 48 }, bottom: 6, height: { md: 132, lg: 146 }, filter: 'drop-shadow(0 10px 14px rgba(15,23,42,.25))' }} />
+        <LocalGasStationIcon sx={{ fontSize: 38 }} />
       </Box>
-      <Stack spacing={1.5} sx={{ position: 'relative', maxWidth: { md: '62%', lg: '66%' } }}>
-        <Stack direction="row" spacing={2} alignItems="center">
-          <Box sx={{ width: 56, height: 56, flexShrink: 0, borderRadius: '14px', display: 'grid', placeItems: 'center', color: 'primary.main', bgcolor: (t) => alpha(t.palette.background.paper, 0.8), boxShadow: '0 4px 14px rgba(79,70,229,.15)' }}>
-            <LocalGasStationIcon sx={{ fontSize: 30 }} />
-          </Box>
-          <Box sx={{ minWidth: 0 }}>
-            <Typography component="h1" sx={{ fontSize: { xs: 22, md: 28 }, fontWeight: 900, letterSpacing: '-0.025em', lineHeight: 1.15 }}>Fuel Management</Typography>
-            <Typography variant="body2" color="text.secondary" sx={{ mt: 0.25 }}>Prepare fuel for booked trucks, follow trucks on route, manage stations and prices, track costs, and recover fuel losses.</Typography>
-          </Box>
+      <Box sx={{ minWidth: 0, flex: { xs: 1, md: '0 1 auto' } }}>
+        <Typography sx={{ fontSize: TYPE.section, fontWeight: 700 }}>Fuel Management</Typography>
+        <Stack direction="row" spacing={0.75} alignItems="flex-start">
+          <Typography component="h1" sx={{ fontSize: 30, fontWeight: 900, letterSpacing: '-0.03em', lineHeight: 1.15 }}>{title}</Typography>
+          <SparkleIcon aria-hidden sx={{ fontSize: 26, color: '#f5b544', mt: -0.5 }} />
         </Stack>
-        <Box><FxNotice pill /></Box>
-      </Stack>
-    </Box>
+        {blurb && <Typography color="text.secondary" sx={{ fontSize: TYPE.body, mt: 0.5 }}>{blurb}</Typography>}
+      </Box>
+      <Box sx={{ flex: 1, display: { xs: 'none', md: 'block' }, height: 132, minWidth: 0, ml: 'auto !important', maxWidth: 560 }}>
+        <FuelScene />
+      </Box>
+    </Stack>
+  );
+}
+
+/** Any other page: a slim heading with the page name. */
+function PageHeading({ title, blurb }) {
+  return (
+    <Stack direction="row" spacing={1.5} alignItems="center" sx={{ mb: 2 }}>
+      <Box sx={{ width: 40, height: 40, flexShrink: 0, borderRadius: '12px', display: 'grid', placeItems: 'center', color: 'primary.main', bgcolor: (t) => alpha(t.palette.primary.main, 0.1) }}>
+        <LocalGasStationIcon fontSize="small" />
+      </Box>
+      <Box sx={{ minWidth: 0, flex: 1 }}>
+        <Typography variant="caption" color="text.secondary" sx={{ fontWeight: 700 }}>Fuel Management</Typography>
+        <Typography component="h1" sx={{ fontSize: TYPE.pageTitle, fontWeight: 850, letterSpacing: '-0.02em', lineHeight: 1.2 }}>{title}</Typography>
+        {blurb && <Typography variant="body2" color="text.secondary">{blurb}</Typography>}
+      </Box>
+      <Box sx={{ display: { xs: 'none', sm: 'block' } }}><FxNotice pill /></Box>
+    </Stack>
   );
 }
 
@@ -116,7 +138,7 @@ export default function FuelModule() {
 
   const tabs = [
     ['overview', 'Overview', ops || finance],
-    ['prep', 'Fuel prep', ops],
+    ['prep', 'Fuel Prep', ops],
     ['loaded', 'Loaded, no fuel', ops],
     ['onroute', 'On route', ops],
     ['requests', 'Requests & issues', has('fleet.fuel.view', 'fleet.fuel.request', 'fleet.fuel.allocate', 'fleet.fuel.approve', 'fleet.fuel.issue', 'fleet.fuel.reconcile')],
@@ -137,10 +159,6 @@ export default function FuelModule() {
   const tab = tabs.find(([k]) => k === wanted)?.[0] || tabs[0]?.[0];
   const go = (key) => { const next = new URLSearchParams(); next.set('tab', key); setParams(next); };
   const label = Object.fromEntries(tabs.map(([k, l]) => [k, l]));
-  const groups = FUEL_GROUPS
-    .map(([key, title, Icon, keys]) => [key, title, Icon, keys.filter((k) => label[k])])
-    .filter(([, , , keys]) => keys.length);
-  const group = groups.find(([, , , keys]) => keys.includes(tab));
   const can = (key) => Boolean(label[key]);
 
   let body = null;
@@ -160,26 +178,11 @@ export default function FuelModule() {
 
   return (
     <Deck label="Fuel management">
-      <FuelHero />
-      {access.loading && <LinearProgress sx={{ borderRadius: 1 }} />}
+      {tab && tab !== 'overview' && (SCENE_PAGES.has(tab) ? <SceneHeading title={label[tab]} blurb={PAGE_BLURB[tab]} /> : <PageHeading title={label[tab]} blurb={PAGE_BLURB[tab]} />)}
+      {access.loading && <PageShimmer page={params.get('tab') || 'overview'} />}
       {access.error && <Alert severity="error">{access.error}</Alert>}
       {!access.loading && !access.error && !tabs.length && <Alert severity="info">Your access does not include any part of fuel management.</Alert>}
-      {tab && group && (
-        <>
-          <Tabs
-            value={group[0]}
-            onChange={(_, key) => go(groups.find(([k]) => k === key)[3][0])}
-            variant="scrollable"
-            scrollButtons="auto"
-            allowScrollButtonsMobile
-            sx={{ mb: 2, borderBottom: '1px solid', borderColor: 'divider', '& .MuiTab-root': { textTransform: 'none', fontWeight: 750, minHeight: 48, gap: 0.75 }, '& .MuiTabs-indicator': { height: 3, borderRadius: '3px 3px 0 0' } }}
-          >
-            {groups.map(([key, title, Icon]) => <Tab key={key} value={key} icon={<Icon fontSize="small" />} iconPosition="start" label={title} />)}
-          </Tabs>
-          {group[3].length > 1 && <SegmentTabs tabs={group[3].map((k) => [k, label[k]])} value={tab} onChange={go} />}
-          <Suspense fallback={<LinearProgress sx={{ borderRadius: 1 }} />}>{body}</Suspense>
-        </>
-      )}
+      {tab && <Suspense fallback={<PageShimmer page={tab} />}>{body}</Suspense>}
     </Deck>
   );
 }

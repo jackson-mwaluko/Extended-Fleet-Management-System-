@@ -92,7 +92,7 @@ export async function storeFile({ mediaType, buffer, originalName, mimeType }) {
 // Confidential records (HR contracts, IDs, payslips) never get a public URL.
 // They live in a private bucket and are read back only through an
 // authenticated, permission-checked endpoint (see readPrivateFile).
-export const PRIVATE_BUCKETS = new Set(['hr-document']);
+export const PRIVATE_BUCKETS = new Set(['hr-document', 'fuel-contract']);
 
 const ensuredBuckets = new Set();
 async function ensurePrivateBucket(client, bucket) {

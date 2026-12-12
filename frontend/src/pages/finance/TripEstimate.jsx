@@ -33,8 +33,9 @@ import {
   compact, errorText, fmt, fmtDate, perKm,
 } from './_ui.jsx';
 import { KpiCard, ModernTable, cardSx } from './modernUi.jsx';
+import { DetailShimmer } from '../../components/common/Shimmer.jsx';
 
-const MANAGE = ['SUPER_ADMIN', 'FINANCE_MANAGER', 'FINANCE_ASSISTANT', 'TREASURY', 'OPERATIONS_MANAGER', 'TRANSPORT_MANAGER'];
+const MANAGE = ['SUPER_ADMIN', 'FINANCE_MANAGER', 'FINANCE_OFFICER', 'FINANCE_ASSISTANT', 'TREASURY', 'OPERATIONS_MANAGER', 'TRANSPORT_MANAGER'];
 const SOURCE = {
   FUEL: ['Fuel', '#8b5cf6'],
   DRIVER_RATE: ['Driver', '#3b82f6'],
@@ -75,7 +76,7 @@ export default function TripEstimate({ tripId, actual, onChanged }) {
       onChanged?.();
     } catch (e) { toast.error(errorText(e, 'Could not recost the trip')); }
   };
-  if (loading && !data) return <LinearProgress />;
+  if (loading && !data) return <DetailShimmer />;
   if (!shown) return <Alert severity="info">No estimate yet.</Alert>;
   const changed = saved && preview && Math.abs(Number(saved.totalCost) - Number(preview.totalCost)) > 1;
   const c = shown.currency;

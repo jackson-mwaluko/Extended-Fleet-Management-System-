@@ -15,6 +15,7 @@
  *    GET /api/dashboard/cache-stats, so the effect of caching can be seen.
  */
 import { invalidate, markDashboardsStale } from '../utils/ttlCache.js';
+import { invalidateFinanceReads } from '../middleware/financeReadCache.js';
 
 /*
  * Who-may-see-what lookups cached per user (fleetAccess.js, companyScope.js).
@@ -23,7 +24,9 @@ import { invalidate, markDashboardsStale } from '../utils/ttlCache.js';
 const ACCESS_CACHES = {
   FleetAccessGrant: ['fleetaccess:'],
   FleetAccessDelegation: ['fleetaccess:'],
-  User: ['useraccess:', 'fleetaccess:'],
+  User: ['useraccess:', 'fleetaccess:', 'companies:list:'],
+  Company: ['companies:'],
+  Asset: ['companies:list:'],
   UserCompanyAccess: ['useraccess:'],
   Employee: ['fleetaccess:'],
 };
@@ -41,6 +44,18 @@ const startedAt = Date.now();
 const tables = new Map(); // model -> { reads, writes, ms }
 let raw = 0;
 let followUp = null;
+
+/*
+ * Finance report reads (middleware/financeReadCache.js) are dropped outright on
+ * a write, not served stale. Settings are "quiet" for dashboards but hold
+ * finance settings and exchange rates, so they count here — except the
+ * scheduler's own tick claims, written every minute.
+ */
+export function affectsFinanceReads(params) {
+  if (params?.model !== 'Setting' || !WRITES.has(params.action)) return false;
+  const key = params.args?.where?.key;
+  return !(typeof key === 'string' && key.startsWith('job.tick.'));
+}
 
 export function shouldRefreshDashboards(model, action) {
   return Boolean(model) && WRITES.has(action) && !QUIET_TABLES.has(model);
@@ -71,7 +86,15 @@ export function installCacheWatch(client) {
     const result = await next(params);
     tally(params.model, params.action, Date.now() - started);
     if (WRITES.has(params.action) && ACCESS_CACHES[params.model]) for (const prefix of ACCESS_CACHES[params.model]) invalidate(prefix);
-    if (shouldRefreshDashboards(params.model, params.action)) dataChanged();
+    // The signed-in identity (middleware/auth.js): drop that user's copy, or
+    // everyone's when the write is not by id, so a role change or deactivation
+    // takes effect on the next request however it was made.
+    if (WRITES.has(params.action) && params.model === 'User') {
+      const id = params.args?.where?.id;
+      invalidate(typeof id === 'string' ? `auth:user:${id}` : 'auth:user:');
+    }
+    if (shouldRefreshDashboards(params.model, params.action)) { dataChanged(); invalidateFinanceReads(); }
+    else if (affectsFinanceReads(params)) invalidateFinanceReads();
     return result;
   });
   return true;

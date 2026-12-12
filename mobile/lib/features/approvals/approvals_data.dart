@@ -1,0 +1,50 @@
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+import '../../core/api_client.dart';
+import '../../core/json.dart';
+import '../../core/resource.dart';
+import '../../core/session.dart';
+
+/// Expense approval chain (GET /approvals/inbox), the same as the web
+/// Approvals page: `mine` are the items waiting for this user now; `others`
+/// are in progress with someone else (shown to people overseeing them, to
+/// whoever raised them and to anyone who already approved a level).
+///
+/// Each item carries the chain: `levels` [{step, label, done}], `done`,
+/// `total`, `approvals` [{step, level, by{name,role}, at, emergency, note}],
+/// `waitingFor` {step, label, people[{name, role}]}, `waitingSince`,
+/// `canAct`, `actsAsEmergency`.
+const chainInboxResource = Resource('/approvals/inbox');
+
+final chainInboxProvider = FutureProvider.autoDispose<Json>((ref) async {
+  ref.watch(actingCompanyProvider);
+  return asJson(await loadResource(ref, chainInboxResource));
+});
+
+/// Approve the level waiting on this user (POST /approvals/expense/:id/approve).
+Future<void> approveChainItem(ApiClient api, String id, {String? note}) => api.post('/approvals/expense/$id/approve', {'note': ?note});
+
+/// Send it back to whoever raised it, to fix and resubmit.
+Future<void> returnChainItem(ApiClient api, String id, String reason) => api.post('/approvals/expense/$id/return', {'reason': reason});
+
+/// Refuse it outright (needs a reason).
+Future<void> rejectChainItem(ApiClient api, String id, String reason) => api.post('/approvals/expense/$id/reject', {'reason': reason});
+
+/// The oldest "waiting since" across a list of chain items.
+DateTime? oldestWaiting(Iterable<Json> items) {
+  DateTime? oldest;
+  for (final x in items) {
+    final at = x.date('waitingSince');
+    if (at != null && (oldest == null || at.isBefore(oldest))) oldest = at;
+  }
+  return oldest;
+}
+
+/// "Level 2 of 3 · Operations Manager".
+String chainLevelText(Json item) {
+  final total = item.number('total')?.toInt() ?? 0;
+  final done = item.number('done')?.toInt() ?? 0;
+  final label = item.obj('waitingFor')?.str('label');
+  if (total == 0) return label ?? '';
+  return 'Level ${done + 1} of $total${label != null ? ' · $label' : ''}';
+}

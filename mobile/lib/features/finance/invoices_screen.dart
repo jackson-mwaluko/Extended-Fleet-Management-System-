@@ -18,7 +18,7 @@ import '../../widgets/ui.dart';
 /// signature and stamp), to print / save or share on WhatsApp or email.
 /// GET /finance/invoices · GET /finance/invoices/:id/pdf
 
-const _financeViewRoles = {'SUPER_ADMIN', 'GCFO', 'GCEO', 'GENERAL_MANAGER', 'FINANCE_MANAGER', 'FINANCE_ASSISTANT', 'TREASURY'};
+const _financeViewRoles = {'SUPER_ADMIN', 'GCFO', 'GCEO', 'GENERAL_MANAGER', 'FINANCE_MANAGER', 'FINANCE_OFFICER', 'FINANCE_ASSISTANT', 'TREASURY'};
 
 bool canSeeInvoices(Session s) => _financeViewRoles.contains(s.role) && (s.user?['modules'] as Map?)?['finance'] != false;
 
@@ -40,14 +40,17 @@ class InvoicesHeroAction extends ConsumerWidget {
 const _views = [('OPEN', 'Unpaid'), ('OVERDUE', 'Overdue'), ('DRAFT', 'Draft'), ('', 'All')];
 
 class InvoicesScreen extends ConsumerStatefulWidget {
-  const InvoicesScreen({super.key});
+  const InvoicesScreen({super.key, this.initialView = 'OPEN'});
+
+  /// OPEN (unpaid), OVERDUE, DRAFT, or '' for all.
+  final String initialView;
 
   @override
   ConsumerState<InvoicesScreen> createState() => _InvoicesScreenState();
 }
 
 class _InvoicesScreenState extends ConsumerState<InvoicesScreen> {
-  String _view = 'OPEN';
+  late String _view = widget.initialView;
   String _q = '';
   List<Json>? _rows;
   String? _error;

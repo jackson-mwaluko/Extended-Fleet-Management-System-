@@ -23,14 +23,16 @@ export function normaliseSettings(row) {
  * company), so they needed no new column on FuelModuleSetting.
  */
 const recoveryKey = (companyId, k) => `company.${companyId}.fuel.${k}`;
-const RECOVERY_KEYS = ['autoRecoverInPayroll', 'recoveryInstalments'];
+// The monthly fuel budget (Fuel Dashboard) is kept the same way.
+const RECOVERY_KEYS = ['autoRecoverInPayroll', 'recoveryInstalments', 'monthlyFuelBudget', 'fuelBudgetCurrency'];
 
 async function withRecovery(companyId, out) {
   const rows = await prisma.setting.findMany({ where: { key: { in: RECOVERY_KEYS.map((k) => recoveryKey(companyId, k)) } }, select: { key: true, value: true } }).catch(() => []);
   const v = new Map(rows.map((r) => [r.key, r.value]));
   const auto = v.get(recoveryKey(companyId, 'autoRecoverInPayroll'));
   const inst = Number(v.get(recoveryKey(companyId, 'recoveryInstalments')));
-  return { ...out, autoRecoverInPayroll: auto == null ? DEFAULT_SETTINGS.autoRecoverInPayroll : auto !== 'false', recoveryInstalments: Number.isInteger(inst) && inst >= 1 ? inst : DEFAULT_SETTINGS.recoveryInstalments };
+  const budget = Number(v.get(recoveryKey(companyId, 'monthlyFuelBudget')));
+  return { ...out, monthlyFuelBudget: budget > 0 ? budget : null, fuelBudgetCurrency: v.get(recoveryKey(companyId, 'fuelBudgetCurrency')) || null, autoRecoverInPayroll: auto == null ? DEFAULT_SETTINGS.autoRecoverInPayroll : auto !== 'false', recoveryInstalments: Number.isInteger(inst) && inst >= 1 ? inst : DEFAULT_SETTINGS.recoveryInstalments };
 }
 
 export async function getFuelSettings(companyId) {
@@ -75,6 +77,13 @@ export async function saveFuelSettings(companyId, body, userId) {
     if (!(Number.isInteger(n) && n >= 1 && n <= 36)) throw ApiError.badRequest('Recovery instalments must be 1 to 36 months');
     recovery.push(['recoveryInstalments', String(n)]);
   }
+  if (body.monthlyFuelBudget !== undefined) {
+    const raw = body.monthlyFuelBudget;
+    const n = raw === null || raw === '' ? 0 : Number(raw);
+    if (!Number.isFinite(n) || n < 0) throw ApiError.badRequest('The monthly fuel budget must be zero or more, or empty for none');
+    recovery.push(['monthlyFuelBudget', String(n)]);
+  }
+  if (body.fuelBudgetCurrency) recovery.push(['fuelBudgetCurrency', String(body.fuelBudgetCurrency).toUpperCase().slice(0, 3)]);
   for (const [k, value] of recovery) {
     const key = recoveryKey(companyId, k);
     // eslint-disable-next-line no-await-in-loop

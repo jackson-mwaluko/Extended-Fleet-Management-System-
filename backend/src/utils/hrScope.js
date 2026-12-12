@@ -39,7 +39,7 @@ export async function employeeScopeWhere(user, actingCompanyId = null) {
   // Finance/Treasury authority must not inherit HR visibility merely because its
   // organisational rank is high. Payroll has its own confidential grant layer;
   // ordinary HR records remain self-only for these finance personas.
-  if (['FINANCE_MANAGER', 'FINANCE_ASSISTANT', 'TREASURY'].includes(user.role)) return { userId: user.id };
+  if (['FINANCE_MANAGER', 'FINANCE_OFFICER', 'FINANCE_ASSISTANT', 'TREASURY'].includes(user.role)) return { userId: user.id };
 
   // Company Admin and above: company scope is the only constraint.
   if (rank >= ROLE_RANK.ICT_ADMIN) return company;
@@ -66,7 +66,7 @@ export async function canAccessEmployee(user, employee) {
 
   // Finance/Treasury roles use payroll/treasury grants for confidential finance
   // data and do not receive general HR directory access through role rank.
-  if (['FINANCE_MANAGER', 'FINANCE_ASSISTANT', 'TREASURY'].includes(user.role)) {
+  if (['FINANCE_MANAGER', 'FINANCE_OFFICER', 'FINANCE_ASSISTANT', 'TREASURY'].includes(user.role)) {
     return !!employee.userId && employee.userId === user.id;
   }
 

@@ -8,6 +8,7 @@ import { buildTheme } from '../../theme/theme.js';
 globalThis.ResizeObserver = globalThis.ResizeObserver || class { observe() {} unobserve() {} disconnect() {} };
 
 const dashboard = {
+  attention: { openInvoices: { count: 4, amount: 15000000 }, overdueReceivables: { count: 2, amount: 8000000 }, supplierPaymentsDue: { count: 0, amount: 0 }, unreconciledTransactions: { count: 7 } },
   currency: 'TZS',
   from: '2026-11-01', to: '2026-11-25',
   kpis: { revenue: 24000000, operatingCost: 12500000, contribution: 11500000, marginPct: 47.9, completedTrips: 8, receivable: 15000000, overdueReceivable: 8000000, payable: 3000000, cash: 9000000, tripsOverBudget: 1, activeTrips: 5, fuelCost: 8000000, fuelSharePct: 64, costPerKm: 4120, revenuePerKm: 5420 },
@@ -27,6 +28,10 @@ const dashboard = {
   receivableAgeing: { current: 7000000, d1_30: 8000000, d31_60: 0, d61_90: 0, d90_plus: 0, total: 15000000 },
   payableAgeing: { total: 0 },
   accounts: [{ id: 'a1', name: 'CRDB Operations', currency: 'TZS', balance: 9000000 }],
+  recentTransactions: [
+    { key: 'cost:FUEL:f1', date: '2026-12-12T07:24:00Z', description: 'Fuel · 300 L · T 1187', category: 'Fuel', type: 'COST', direction: 'OUT', amount: 1011, status: 'COMPLETED', link: '/finance/trips?trip=t1' },
+    { key: 'receipt:r1', date: '2026-12-11T08:05:00Z', description: 'Customer payment · INV-0321 · Copper Co', category: 'Receivable', type: 'RECEIPT', direction: 'IN', amount: 3650, status: 'RECEIVED', link: '/finance/receivables' },
+  ],
   alerts: [{ type: 'TRIP_OVER_BUDGET', severity: 'high', tripId: 't1', title: 'Trip TR-001 is over budget', detail: '6.56% over' }],
   unconverted: {},
 };
@@ -75,6 +80,7 @@ const trucks = {
   rows: Array.from({ length: 12 }, (_, i) => truckRow(i)),
 };
 const PAYLOADS = {
+  '/approvals/inbox': { mine: [{ id: 'x1', waitingSince: new Date(Date.now() - 26 * 3600000).toISOString() }], others: [{ id: 'x2' }, { id: 'x3' }] },
   '/finance/trucks': trucks,
   '/finance/journal': { documents: 2, alreadyExported: 1, missing: ['TAX_OUTPUT'], unbalanced: [], totals: { debit: 1180, credit: 1180 }, lines: [
     { doc: 'INVOICE:i1', date: '2026-11-05', memo: 'Invoice INV-1 · A', key: 'AR', glCode: '1200', glName: 'Debtors', debit: 1180, credit: 0, currency: 'USD' },
@@ -106,6 +112,15 @@ const PAYLOADS = {
   '/finance/fuel': fuel,
   '/finance/fuel/profiles': [],
   '/finance/routes': routes,
+  '/finance/transactions': {
+    currency: 'USD', count: 3,
+    totals: { in: 6500, out: 1011, net: 5489, unconverted: 0, byType: { COST: 1, REVENUE: 1, RECEIPT: 1, PAYMENT: 0 } },
+    rows: [
+      { key: 'cost:FUEL:f1', date: '2026-12-12T07:24:00Z', description: 'Fuel · 300 L · T 1187', category: 'Fuel', type: 'COST', direction: 'OUT', amount: 1011, status: 'COMPLETED', link: '/finance/trips?trip=t1' },
+      { key: 'revenue:t2', date: '2026-12-12T06:17:00Z', description: 'Trip revenue · TRP-0456', category: 'Revenue', type: 'REVENUE', direction: 'IN', amount: 2850, status: 'NOT_BILLED', link: '/finance/trips?trip=t2' },
+      { key: 'receipt:r1', date: '2026-12-11T08:05:00Z', description: 'Customer payment · INV-0321 · Copper Co', category: 'Receivable', type: 'RECEIPT', direction: 'IN', amount: 3650, status: 'RECEIVED', link: '/finance/receivables' },
+    ],
+  },
   '/finance/filters': { vehicles: [{ id: 'v1', label: 'T001ABC' }, { id: 'v2', label: 'T555XYZ' }], routes: [], clients: [], drivers: [] },
   '/finance/lookups': { trips: [], vehicles: [] },
   '/finance/invoices': [
@@ -188,6 +203,7 @@ const { default: Receivables } = await import('./Receivables.jsx');
 const { default: Payables } = await import('./Payables.jsx');
 const { default: CashBank } = await import('./CashBank.jsx');
 const { default: Expenses } = await import('./Expenses.jsx');
+const { default: Transactions } = await import('./Transactions.jsx');
 const { default: FinanceSettings } = await import('./FinanceSettings.jsx');
 const { DepotsTab, CardsTab, VouchersTab, StatementsTab } = await import('./FuelIntegrations.jsx');
 const { moduleForPath, moduleForNavEntry } = await import('../../utils/moduleAccess.js');
@@ -205,7 +221,13 @@ describe('Finance module', () => {
     expect(screen.getByText('64% of total cost')).toBeInTheDocument();
     expect(screen.getByText('Cost Breakdown')).toBeInTheDocument();
     expect(screen.getByText('Trip TR-001 is over budget')).toBeInTheDocument();
-    expect(screen.getByText('CRDB Operations')).toBeInTheDocument();
+    // Recent Financial Transactions, with the cash and bank total in its header.
+    expect(screen.getByText('Recent Financial Transactions')).toBeInTheDocument();
+    expect(screen.getByText(/Cash & bank .* across 1 account$/)).toBeInTheDocument();
+    expect(screen.getByText('Customer payment · INV-0321 · Copper Co')).toBeInTheDocument();
+    expect(screen.getByText('+3,650.00')).toBeInTheDocument();
+    expect(screen.getByText('−1,011.00')).toBeInTheDocument();
+    expect(screen.getByText('Received')).toBeInTheDocument();
     expect(screen.getAllByText('T001ABC').length).toBeGreaterThan(0);
     // Offloaded trucks waiting for an invoice.
     expect(screen.getByText('Offloaded, not billed yet · 3 trucks')).toBeInTheDocument();
@@ -216,6 +238,17 @@ describe('Finance module', () => {
     expect(screen.getByText('Add rate')).toBeInTheDocument();
     expect(screen.getByText('Showing the 2 waiting longest of 3. Bill them from Receivables → Ready to bill.')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Bill them' })).toBeInTheDocument();
+  });
+
+  it('gathers pending approvals and open documents under Requires Attention', async () => {
+    show(<FinanceDashboard />);
+    const approvals = await screen.findByRole('link', { name: 'Open pending approvals' });
+    await waitFor(() => expect(approvals).toHaveTextContent('3'));
+    expect(approvals).toHaveTextContent('1 waiting for you · oldest 26 h');
+    expect(screen.getByRole('link', { name: 'Open Outstanding Customer Invoices' })).toHaveTextContent('TZS 15,000,000');
+    expect(screen.getByRole('link', { name: 'Open Supplier Payments Due' })).toHaveTextContent('—');
+    expect(screen.getByRole('link', { name: 'Open Unreconciled Transactions' })).toHaveTextContent('7');
+    expect(screen.getByRole('button', { name: 'Business Overview' })).toBeInTheDocument();
   });
 
   it('lets every filter be searched by typing', async () => {
@@ -231,7 +264,10 @@ describe('Finance module', () => {
     expect(opts[0].querySelector('b')).toHaveTextContent('555'); // the match is highlighted
     fireEvent.click(opts[0]);
     expect(truck).toHaveValue('T555XYZ');
-    expect(screen.getByRole('combobox', { name: 'Trip status' })).toBeInTheDocument();
+    // Driver and trip status sit behind More Filters, keeping the bar on one row.
+    fireEvent.click(screen.getByRole('button', { name: /More Filters/ }));
+    expect(await screen.findByRole('combobox', { name: 'Trip status' })).toBeInTheDocument();
+    expect(screen.getByRole('combobox', { name: 'Driver' })).toBeInTheDocument();
   });
 
   it('flags over-budget trips in trip costing', async () => {
@@ -438,5 +474,21 @@ describe('Finance module', () => {
     expect(trucks.roles).toContain('OPERATIONS_MANAGER');
     const cash = group.children.flatMap((s) => s.items).find((i) => i.path === '/finance/cash');
     expect(cash.roles).not.toContain('OPERATIONS_MANAGER');
+  });
+
+  it('lists all transactions with money in and out, filtered by kind and search', async () => {
+    show(<Transactions />);
+    await waitFor(() => expect(screen.getByText('Customer payment · INV-0321 · Copper Co')).toBeInTheDocument());
+    expect(screen.getByText('6,500.00')).toBeInTheDocument(); // money in
+    expect(screen.getByText('5,489.00')).toBeInTheDocument(); // net
+    expect(screen.getByText('−1,011.00')).toBeInTheDocument();
+    expect(screen.getByText('Not billed')).toBeInTheDocument();
+    fireEvent.click(screen.getByText('Costs'));
+    expect(screen.queryByText('Trip revenue · TRP-0456')).not.toBeInTheDocument();
+    expect(screen.getByText('Fuel · 300 L · T 1187')).toBeInTheDocument();
+    fireEvent.click(screen.getByText('All'));
+    fireEvent.change(screen.getByLabelText('Search transactions'), { target: { value: 'copper' } });
+    expect(screen.getByText('Customer payment · INV-0321 · Copper Co')).toBeInTheDocument();
+    expect(screen.queryByText('Fuel · 300 L · T 1187')).not.toBeInTheDocument();
   });
 });

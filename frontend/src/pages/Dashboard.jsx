@@ -1,5 +1,7 @@
 import { Suspense } from 'react';
 import { useSearchParams } from 'react-router-dom';
+import { Box } from '@mui/material';
+import { PendingApprovalsCard } from '../components/approvals/ApprovalChain.jsx';
 import { useAuth } from '../context/AuthContext.jsx';
 import { lazyWithRetry } from '../navigation/lazyWithRetry.js';
 import RouteFallback from '../navigation/RouteFallback.jsx';
@@ -19,6 +21,11 @@ const TcHomeDashboard = lazyWithRetry(() => import('./TcHomeDashboard.jsx'));
 const FleetDashboard = lazyWithRetry(() => import('./fleet/FleetDashboard.jsx'));
 const Compliance = lazyWithRetry(() => import('./fleet/Compliance.jsx'));
 const SheqDashboard = lazyWithRetry(() => import('./sheq/SheqDashboard.jsx'));
+
+function DashboardApprovals() {
+  // A small card; the cases themselves are on the Approvals page.
+  return <Box sx={{ mb: 2.5, maxWidth: 420 }}><PendingApprovalsCard hideWhenEmpty /></Box>;
+}
 
 export default function Dashboard({ forceIct = false }) {
   const { user, moduleVisibility } = useAuth();
@@ -53,8 +60,11 @@ export default function Dashboard({ forceIct = false }) {
   else if (!forceIct && user?.role === 'WORKSHOP_MANAGER') Page = WorkshopHomeDashboard;
   if (forceIct) Page = IctDashboard;
 
+  // Pending approvals (trip expenses): a small card that opens the Approvals page. Hidden when empty.
+  const showApprovals = !forceIct && user && user.role !== 'DRIVER';
   return (
     <Suspense fallback={<RouteFallback />}>
+      {showApprovals && <DashboardApprovals />}
       <Page />
     </Suspense>
   );

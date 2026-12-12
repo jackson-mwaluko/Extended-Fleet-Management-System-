@@ -127,7 +127,7 @@ export default function AccountingExport() {
   ];
 
   return (
-    <Deck label="Accounting export">
+    <Deck label="Accounting export" loading={journal.loading && !journal.data}>
       <PageHeader
         icon={BookIcon}
         title="Accounting Export"
@@ -153,7 +153,6 @@ export default function AccountingExport() {
       </Stack>
 
       {journal.error && <Alert severity="error" sx={{ mb: 2 }}>{journal.error}</Alert>}
-      {journal.loading && <LinearProgress sx={{ mb: 2, borderRadius: 1 }} />}
 
       {/* KPIs */}
       <Grid container spacing={1.5} sx={{ mb: 2.5 }}>

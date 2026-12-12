@@ -14,6 +14,7 @@ import prisma from '../../config/prisma.js';
 import ApiError from '../../utils/ApiError.js';
 import { round2 } from '../finance/money.js';
 import { currentPrices } from './price.service.js';
+import { linkPointStations } from './station.service.js';
 
 /** Trips that have not left yet: their plan can still change. */
 export const UPCOMING_TRIP_STATUSES = ['DRAFT', 'AWAITING_APPROVAL', 'OFFERED_TO_DRIVER', 'ACCEPTED', 'PRE_TRIP_INSPECTION', 'READY_FOR_LOADING', 'ALLOCATED', 'LOADING', 'LOADED'];
@@ -47,7 +48,10 @@ export async function listRoutePlans(companyId) {
         id: p.id, sequence: p.sequence, locationName: p.locationName, region: p.region, country: p.country,
         stationId: p.stationId, stationName: station?.name || p.stationName || null,
         distanceFromOriginKm: num(p.distanceFromOriginKm), expectedLitres: num(p.expectedLitres), notes: p.notes,
-        pricePerLitre: price ? Number(price.pricePerLitre) : num(p.pricePerLitre), currency: price?.currency || p.currency || r.currency,
+        // The point's own price (what Fleet entered), else the station's current price.
+        pricePerLitre: num(p.pricePerLitre) ?? (price ? Number(price.pricePerLitre) : null),
+        currency: (num(p.pricePerLitre) != null ? p.currency : price?.currency) || r.currency,
+        stationPrice: price ? { pricePerLitre: Number(price.pricePerLitre), currency: price.currency } : null,
       };
     });
     const pointsLitres = sumLitres(points);
@@ -70,13 +74,17 @@ export async function listRoutePlans(companyId) {
 }
 
 function cleanPoint(p, i) {
+  const stationName = p.stationName ? String(p.stationName).trim().slice(0, 200) : null;
   const locationName = String(p.locationName || '').trim();
-  if (!locationName) throw ApiError.badRequest(`Refuel point ${i + 1}: give the place`);
+  if (!locationName && !stationName) throw ApiError.badRequest(`Refuel point ${i + 1}: give the place or the station`);
   const expectedLitres = num(p.expectedLitres);
   if (expectedLitres != null && !(expectedLitres >= 0)) throw ApiError.badRequest(`Refuel point ${i + 1}: litres must be zero or more`);
   const km = num(p.distanceFromOriginKm);
   if (km != null && !(km >= 0)) throw ApiError.badRequest(`Refuel point ${i + 1}: distance must be zero or more`);
+  const price = p.pricePerLitre === undefined ? undefined : num(p.pricePerLitre);
+  if (price != null && !(price > 0)) throw ApiError.badRequest(`Refuel point ${i + 1}: price per litre must be above zero`);
   return {
+    stationName, pricePerLitre: price, currency: p.currency ? String(p.currency).toUpperCase().slice(0, 3) : undefined,
     id: p.id || null, locationName: locationName.slice(0, 200), region: p.region ? String(p.region).slice(0, 100) : null, country: p.country ? String(p.country).slice(0, 100) : null,
     stationId: p.stationId || null, distanceFromOriginKm: km, expectedLitres, notes: p.notes ? String(p.notes).slice(0, 500) : null,
   };
@@ -91,7 +99,15 @@ export async function saveRoutePlan(companyId, routeId, body, userId) {
   if (!route) throw ApiError.notFound('Route not found');
   const planned = body.plannedFuelLitres === '' || body.plannedFuelLitres == null ? null : Number(body.plannedFuelLitres);
   if (planned != null && !(planned > 0)) throw ApiError.badRequest('Total fuel must be above zero, or empty to use the sum of the refuel points');
-  const points = (Array.isArray(body.refuelPoints) ? body.refuelPoints : []).map(cleanPoint);
+  // Same station list as Fleet: a typed name that is already a station links to it; a new name is kept as typed.
+  const cleaned = (Array.isArray(body.refuelPoints) ? body.refuelPoints : []).map(cleanPoint);
+  const given = [...new Set(cleaned.map((p) => p.stationId).filter(Boolean))];
+  if (given.length) {
+    const mine = await prisma.fuelStation.findMany({ where: { id: { in: given }, companyId }, select: { id: true } });
+    const ok = new Set(mine.map((m) => m.id));
+    if (given.some((id) => !ok.has(id))) throw ApiError.badRequest('A refuel point uses a station that is not in this company’s list');
+  }
+  const points = (await linkPointStations(companyId, cleaned)).map((p) => ({ ...p, locationName: String(p.locationName || '').slice(0, 200) }));
   const pointsLitres = sumLitres(points);
   if (planned != null && pointsLitres > planned + 0.01) throw ApiError.badRequest(`The refuel points add up to ${pointsLitres} L, more than the route total of ${planned} L`);
 
@@ -118,12 +134,14 @@ export async function saveRoutePlan(companyId, routeId, body, userId) {
       const station = p.stationId ? stationBy.get(p.stationId) : null;
       const data = {
         sequence: i + 1, locationName: p.locationName, region: p.region ?? station?.region ?? null, country: p.country ?? station?.country ?? null,
-        stationId: p.stationId, stationName: station?.name || null, distanceFromOriginKm: p.distanceFromOriginKm, expectedLitres: p.expectedLitres, notes: p.notes, isActive: true,
+        stationId: p.stationId, stationName: station?.name || p.stationName || null, distanceFromOriginKm: p.distanceFromOriginKm, expectedLitres: p.expectedLitres, notes: p.notes, isActive: true,
+        // The price at this point, as Fleet keeps it (left alone when the plan does not send one).
+        ...(p.pricePerLitre !== undefined ? { pricePerLitre: p.pricePerLitre, currency: p.pricePerLitre == null ? null : (p.currency || route.currency || 'TZS') } : {}),
       };
       // eslint-disable-next-line no-await-in-loop
       const row = p.id
         ? await tx.routeRefuelPoint.update({ where: { id: p.id }, data })
-        : await tx.routeRefuelPoint.create({ data: { ...data, companyId, routeId, currency: route.currency, createdById: userId } });
+        : await tx.routeRefuelPoint.create({ data: { currency: route.currency, ...data, companyId, routeId, createdById: userId } });
       kept.add(row.id);
       saved.push(row);
     }

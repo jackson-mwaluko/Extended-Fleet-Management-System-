@@ -21,6 +21,13 @@ function withPoolTuning(url) {
     if (!parsed.searchParams.has('pool_timeout')) {
       parsed.searchParams.set('pool_timeout', process.env.DATABASE_POOL_TIMEOUT || '20');
     }
+    // Prisma closes a pooled connection after 5 idle minutes by default. Through
+    // the Supabase pooler every reopen costs a login lookup (pgbouncer.get_auth)
+    // and a server reset (DISCARD ALL) — together the largest share of database
+    // time in the query stats. Keep idle connections for 30 minutes instead.
+    if (!parsed.searchParams.has('max_idle_connection_lifetime')) {
+      parsed.searchParams.set('max_idle_connection_lifetime', process.env.DATABASE_IDLE_LIFETIME || '1800');
+    }
     return parsed.toString();
   } catch {
     return url; // Not a standard URL (e.g. a test double) — leave it untouched.

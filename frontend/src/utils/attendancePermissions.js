@@ -1,8 +1,8 @@
 // UI-side mirror of the backend attendance permissions. The backend enforces
 // every check; this only decides which buttons/tabs to show.
 const ATTENDANCE_PERMISSION_ROLES = {
-  'attendance.self.view': ['EMPLOYEE', 'DEPARTMENT_MANAGER', 'ICT_TECHNICIAN', 'ICT_ADMIN', 'HR_MANAGER', 'FINANCE_MANAGER', 'FINANCE_ASSISTANT', 'GENERAL_MANAGER', 'TREASURY', 'GCFO', 'GCEO'],
-  'attendance.self.correct': ['EMPLOYEE', 'DEPARTMENT_MANAGER', 'ICT_TECHNICIAN', 'ICT_ADMIN', 'HR_MANAGER', 'FINANCE_MANAGER', 'FINANCE_ASSISTANT', 'GENERAL_MANAGER', 'TREASURY', 'GCFO', 'GCEO'],
+  'attendance.self.view': ['EMPLOYEE', 'DEPARTMENT_MANAGER', 'ICT_TECHNICIAN', 'ICT_ADMIN', 'HR_MANAGER', 'FINANCE_MANAGER', 'FINANCE_OFFICER', 'FINANCE_ASSISTANT', 'GENERAL_MANAGER', 'TREASURY', 'GCFO', 'GCEO'],
+  'attendance.self.correct': ['EMPLOYEE', 'DEPARTMENT_MANAGER', 'ICT_TECHNICIAN', 'ICT_ADMIN', 'HR_MANAGER', 'FINANCE_MANAGER', 'FINANCE_OFFICER', 'FINANCE_ASSISTANT', 'GENERAL_MANAGER', 'TREASURY', 'GCFO', 'GCEO'],
   'attendance.team.view': ['DEPARTMENT_MANAGER', 'GENERAL_MANAGER', 'HR_MANAGER'],
   'attendance.team.manage': ['DEPARTMENT_MANAGER', 'GENERAL_MANAGER'],
   'attendance.hr.manage': ['HR_MANAGER', 'ICT_ADMIN'],

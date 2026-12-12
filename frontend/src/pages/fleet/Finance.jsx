@@ -7,6 +7,7 @@ import { useToast } from '../../context/ToastContext.jsx';
 import { useFleetPermissions } from '../../utils/fleetPermissions.js';
 import { pretty, money, approvalColor, nextApproval, EARNING_KINDS, EXPENSE_CATEGORIES } from './_shared.js';
 import { pageSx, PageHero } from './_ui.jsx';
+import { ApprovalButtons, stamp } from '../../components/approvals/ApprovalChain.jsx';
 
 export default function Finance() {
   const { toast } = useToast();
@@ -78,7 +79,9 @@ export default function Finance() {
 
   const ApprovalActions = ({ kind, row }) => (
     <Stack direction="row" spacing={0.5} justifyContent="flex-end" flexWrap="wrap">
-      {(can(`fleet.${kind === 'earnings' ? 'mileage' : 'expense'}.review`) || can(`fleet.${kind === 'earnings' ? 'mileage' : 'expense'}.approve`)) && nextApproval(row.status).map((s) => <Button key={s} size="small" color={s === 'REJECTED' ? 'error' : 'inherit'} onClick={() => transition(kind, row.id, s)}>{pretty(s)}</Button>)}
+      {/* Trip expenses follow their approval chain: only the level it waits for (or an emergency approver) sees the buttons. */}
+      {kind === 'expenses' && row.chain && <ApprovalButtons item={{ ...row.chain, id: row.id }} onDone={load} />}
+      {kind === 'earnings' && (can('fleet.mileage.review') || can('fleet.mileage.approve')) && nextApproval(row.status).map((s) => <Button key={s} size="small" color={s === 'REJECTED' ? 'error' : 'inherit'} onClick={() => transition(kind, row.id, s)}>{pretty(s)}</Button>)}
       {can(`fleet.${kind === 'earnings' ? 'mileage' : 'expense'}.approve`) && row.status === 'APPROVED' && !row.paymentRequestId && <Button size="small" variant="contained" onClick={() => pay(kind, row.id)}>Pay</Button>}
       {row.paymentRequestId && <Chip size="small" color="success" label="In Treasury" />}
       {kind === 'expenses' && EDITABLE.includes(row.status) && can('fleet.expense.submit') && <Button size="small" onClick={() => editExpense(row)}>Edit</Button>}
@@ -129,7 +132,11 @@ export default function Finance() {
                     <TableCell>{r.description || '—'}{r.payee ? <Typography variant="caption" display="block" color="text.secondary">to {r.payee}{r.paymentMethod ? ` · ${pretty(r.paymentMethod)}` : ''}</Typography> : null}{r.rejectionReason ? <Typography variant="caption" display="block" color="error.main">{r.rejectionReason}</Typography> : null}</TableCell>
                     <TableCell>{trips.find((t) => t.id === r.tripId)?.number || (r.tripId ? 'Linked' : '—')}</TableCell>
                     <TableCell>{money(r.amount, r.currency)}</TableCell>
-                    <TableCell><Chip size="small" color={approvalColor(r.status)} label={pretty(r.status)} /></TableCell>
+                    <TableCell>
+                      <Chip size="small" color={approvalColor(r.status)} label={r.chain ? `Level ${Math.min(r.chain.done + 1, r.chain.total)} of ${r.chain.total}` : pretty(r.status)} />
+                      {r.chain?.approvals?.map((a) => <Typography key={a.step} variant="caption" display="block" color="text.secondary">{`✓ ${a.level}: ${a.by?.name || '—'} · ${stamp(a.at)}`}</Typography>)}
+                      {r.chain?.waitingFor && <Typography variant="caption" display="block" color="warning.dark" fontWeight={700}>{`Waiting for ${(r.chain.waitingFor.people || []).map((p) => p.name).join(', ') || r.chain.waitingFor.label} (${r.chain.waitingFor.label})`}</Typography>}
+                    </TableCell>
                     <TableCell align="right"><ApprovalActions kind="expenses" row={r} /></TableCell>
                   </TableRow>
                 ))}

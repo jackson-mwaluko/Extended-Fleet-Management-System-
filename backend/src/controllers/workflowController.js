@@ -99,14 +99,40 @@ async function finishOnboarding(workflow, userId) {
   return data;
 }
 
-/** Recompute a workflow's status from its steps and save it. */
+const WORKFLOW_TABLE = { onboardingWorkflow: 'OnboardingWorkflow', offboardingWorkflow: 'OffboardingWorkflow' };
+
+/** Hold the workflow row until this transaction ends (no-op where raw SQL is unavailable, e.g. tests). */
+/** Hold the employee row, so two "start onboarding" clicks cannot both pass the duplicate check. */
+async function lockEmployee(tx, employeeId) {
+  if (typeof tx.$queryRaw !== 'function') return;
+  await tx.$queryRaw`SELECT id FROM "Employee" WHERE id = ${employeeId} FOR UPDATE`;
+}
+
+async function lockWorkflow(tx, delegate, workflowId) {
+  if (typeof tx.$queryRawUnsafe !== 'function') return;
+  await tx.$queryRawUnsafe(`SELECT id FROM "${WORKFLOW_TABLE[delegate]}" WHERE id = $1 FOR UPDATE`, workflowId);
+}
+
+/**
+ * Recompute a workflow's status from its steps and save it.
+ *
+ * Two steps ticked at the same moment used to race here: each read the steps
+ * before the other's tick was visible, so the last writer could leave a fully
+ * ticked workflow IN_PROGRESS, or both could see "just completed" and finish
+ * the onboarding twice. The workflow row is now locked while the steps are
+ * read and the status written, so the second request waits and sees both.
+ */
 async function rollUp(delegate, taskDelegate, workflowId, userId) {
-  const tasks = await prisma[taskDelegate].findMany({ where: { workflowId } });
-  const status = deriveWorkflowStatus(tasks);
-  const before = await prisma[delegate].findUnique({ where: { id: workflowId }, select: { status: true } });
-  const patch = { status, updatedById: userId };
-  if (status === 'COMPLETED') patch.completedAt = new Date();
-  const wf = await prisma[delegate].update({ where: { id: workflowId }, data: patch, include: workflowInclude });
+  const { wf, before, status } = await prisma.$transaction(async (tx) => {
+    await lockWorkflow(tx, delegate, workflowId);
+    const before = await tx[delegate].findUnique({ where: { id: workflowId }, select: { status: true } });
+    const tasks = await tx[taskDelegate].findMany({ where: { workflowId } });
+    const status = deriveWorkflowStatus(tasks);
+    const patch = { status, updatedById: userId };
+    if (status === 'COMPLETED' && before?.status !== 'COMPLETED') patch.completedAt = new Date();
+    const wf = await tx[delegate].update({ where: { id: workflowId }, data: patch, include: workflowInclude });
+    return { wf, before, status };
+  });
   if (delegate === 'onboardingWorkflow' && status === 'COMPLETED' && before?.status !== 'COMPLETED') {
     const changed = await finishOnboarding(wf, userId);
     if (changed?.status && wf.employee) wf.employee = { ...wf.employee, status: changed.status };
@@ -237,11 +263,6 @@ export const createOnboarding = asyncHandler(async (req, res) => {
   const companyId = employee.companyId || req.actingCompanyId || null;
   if (companyId && !(await canAccessCompany(req.user, companyId))) throw ApiError.forbidden('Company not accessible');
 
-  const open = await prisma.onboardingWorkflow.findFirst({
-    where: { employeeId: employee.id, deletedAt: null, status: { in: ['NOT_STARTED', 'IN_PROGRESS'] } }, select: { id: true },
-  });
-  if (open) throw ApiError.conflict('This employee already has an onboarding in progress');
-
   const startDate = req.body.startDate ? new Date(req.body.startDate) : new Date();
   const targetCompletionDate = req.body.targetCompletionDate
     ? new Date(req.body.targetCompletionDate)
@@ -249,6 +270,12 @@ export const createOnboarding = asyncHandler(async (req, res) => {
   if (targetCompletionDate < startDate) throw ApiError.badRequest('The target date cannot be before the start date');
 
   const wf = await prisma.$transaction(async (tx) => {
+    // Checked under the employee lock, so a double submit cannot open two.
+    await lockEmployee(tx, employee.id);
+    const open = await tx.onboardingWorkflow.findFirst({
+      where: { employeeId: employee.id, deletedAt: null, status: { in: ['NOT_STARTED', 'IN_PROGRESS'] } }, select: { id: true },
+    });
+    if (open) throw ApiError.conflict('This employee already has an onboarding in progress');
     const created = await tx.onboardingWorkflow.create({
       data: {
         employeeId: employee.id, companyId,
@@ -365,27 +392,30 @@ export const createOffboarding = asyncHandler(async (req, res) => {
   const companyId = employee.companyId || req.actingCompanyId || null;
   if (companyId && !(await canAccessCompany(req.user, companyId))) throw ApiError.forbidden('Company not accessible');
 
-  const open = await prisma.offboardingWorkflow.findFirst({
-    where: { employeeId: employee.id, deletedAt: null, status: { in: ['NOT_STARTED', 'IN_PROGRESS'] } }, select: { id: true },
-  });
-  if (open) throw ApiError.conflict('This employee already has an offboarding in progress');
   if (req.body.noticeDate && req.body.lastWorkingDay && new Date(req.body.lastWorkingDay) < new Date(req.body.noticeDate)) {
     throw ApiError.badRequest('The last working day cannot be before the notice date');
   }
 
-  const wf = await prisma.offboardingWorkflow.create({
-    data: {
-      employeeId: employee.id, companyId,
-      status: 'IN_PROGRESS',
-      reason: req.body.reason || 'RESIGNATION',
-      noticeDate: req.body.noticeDate ? new Date(req.body.noticeDate) : undefined,
-      lastWorkingDay: req.body.lastWorkingDay ? new Date(req.body.lastWorkingDay) : undefined,
-      exitDate: req.body.exitDate ? new Date(req.body.exitDate) : undefined,
-      assignedToId: req.body.assignedToId, notes: req.body.notes,
-      createdById: req.user.id, updatedById: req.user.id,
-      tasks: { create: checklistSeed(req.body.tasks, OFFBOARDING_TASKS) },
-    },
-    include: workflowInclude,
+  const wf = await prisma.$transaction(async (tx) => {
+    await lockEmployee(tx, employee.id);
+    const open = await tx.offboardingWorkflow.findFirst({
+      where: { employeeId: employee.id, deletedAt: null, status: { in: ['NOT_STARTED', 'IN_PROGRESS'] } }, select: { id: true },
+    });
+    if (open) throw ApiError.conflict('This employee already has an offboarding in progress');
+    return tx.offboardingWorkflow.create({
+      data: {
+        employeeId: employee.id, companyId,
+        status: 'IN_PROGRESS',
+        reason: req.body.reason || 'RESIGNATION',
+        noticeDate: req.body.noticeDate ? new Date(req.body.noticeDate) : undefined,
+        lastWorkingDay: req.body.lastWorkingDay ? new Date(req.body.lastWorkingDay) : undefined,
+        exitDate: req.body.exitDate ? new Date(req.body.exitDate) : undefined,
+        assignedToId: req.body.assignedToId, notes: req.body.notes,
+        createdById: req.user.id, updatedById: req.user.id,
+        tasks: { create: checklistSeed(req.body.tasks, OFFBOARDING_TASKS) },
+      },
+      include: workflowInclude,
+    });
   });
   await logActivity({ userId: req.user.id, action: 'CREATE', entity: 'OffboardingWorkflow', entityId: wf.id, metadata: { employeeId: employee.id } });
   res.status(201).json({ success: true, data: decorate(wf) });

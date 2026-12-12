@@ -7,34 +7,12 @@ import { PageHeader, EmptyState } from '../../components/common/ui.jsx';
 import { useToast } from '../../context/ToastContext.jsx';
 import { usePayrollPermissions } from '../../utils/payrollPermissions.js';
 import dayjs from 'dayjs';
-import { DatePicker } from '@mui/x-date-pickers';
 import { money, label, empName, useEmployeeOptions } from './payrollLookups.js';
+import { MoneyField } from '../../components/common/MoneyField.jsx';
+import { PickDate } from '../../components/common/DatePickers.jsx';
 
-/** "1000000.5" → "1,000,000.5" while typing; keeps a trailing dot. */
-export function withCommas(raw) {
-  const clean = String(raw ?? '').replace(/[^\d.]/g, '');
-  if (!clean) return '';
-  const [whole, ...rest] = clean.split('.');
-  const dec = rest.join('').slice(0, 2);
-  return `${(whole || '0').replace(/^0+(?=\d)/, '').replace(/\B(?=(\d{3})+(?!\d))/g, ',')}${clean.includes('.') ? `.${dec}` : ''}`;
-}
-/** An amount box that shows thousands separators; the value stays plain digits. */
-export function MoneyField({ value, onChange, currency = 'TZS', ...props }) {
-  return (
-    <TextField {...props} value={withCommas(value)} inputProps={{ inputMode: 'decimal', ...(props.inputProps || {}) }}
-      onChange={(e) => onChange(withCommas(e.target.value).replace(/,/g, ''))}
-      InputProps={{ startAdornment: currency ? <Typography component="span" sx={{ color: 'text.secondary', fontWeight: 700, mr: 1, fontSize: 'inherit' }}>{currency}</Typography> : undefined, ...(props.InputProps || {}) }} />
-  );
-}
-/** A date box that opens the calendar when clicked anywhere; value is 'YYYY-MM-DD'. */
-export function PickDate({ label: text, value, onChange, required }) {
-  const [open, setOpen] = useState(false);
-  return (
-    <DatePicker label={text} value={value ? dayjs(value) : null} format="DD/MM/YYYY" open={open} onOpen={() => setOpen(true)} onClose={() => setOpen(false)}
-      onChange={(d) => onChange(d && d.isValid() ? d.format('YYYY-MM-DD') : '')}
-      slotProps={{ textField: { fullWidth: true, required, onClick: () => setOpen(true) } }} />
-  );
-}
+export { withCommas, MoneyField } from '../../components/common/MoneyField.jsx';
+export { PickDate } from '../../components/common/DatePickers.jsx';
 const firstOfMonth = () => dayjs().startOf('month').format('YYYY-MM-DD');
 
 const CATEGORIES = ['NORMAL_STAFF', 'DRIVER', 'TRANSPORT_COORDINATOR', 'WORKSHOP_STAFF', 'MECHANIC', 'CASUAL_WORKER', 'TEMPORARY_EMPLOYEE', 'CONTRACT_EMPLOYEE', 'INTERN', 'CONSULTANT', 'MANAGEMENT', 'EXECUTIVE'];

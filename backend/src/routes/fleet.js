@@ -444,7 +444,8 @@ router.patch('/expenses/:id', ANY('fleet.expense.submit', 'fleet.expense.review'
 router.get('/expenses/:id/history', ANY('fleet.finance.view', 'fleet.expense.submit', 'fleet.expense.review', 'fleet.expense.approve'), finance.expenseHistory);
 router.post('/expenses/:id/submit', P('fleet.expense.submit'), finance.submitOwnPayable('tripExpense', 'TripExpense'));
 router.post('/expenses/:id/transition', ANY('fleet.expense.review', 'fleet.expense.approve'), finance.transitionExpense);
-router.post('/expenses/:id/pay', P('fleet.expense.approve'), finance.payExpense);
+// Finance (Finance Manager, GCFO, Treasury) can also mark an approved expense paid.
+router.post('/expenses/:id/pay', (req, res, next) => (['FINANCE_MANAGER', 'GCFO', 'TREASURY'].includes(req.user?.role) ? next() : P('fleet.expense.approve')(req, res, next)), finance.payExpense);
 
 // Trip Closeout & Compliance
 router.get('/closeout', ANY('fleet.compliance.view', 'fleet.compliance.review', 'fleet.tracking.verify', 'fleet.trip.view'), closeout.listCloseouts);

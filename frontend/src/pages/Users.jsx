@@ -56,6 +56,7 @@ const ROLES = [
   { value: 'ICT_ADMIN', label: 'ICT Administrator', color: 'secondary' },
   { value: 'HR_MANAGER', label: 'HR Manager', color: 'success' },
   { value: 'FINANCE_MANAGER', label: 'Finance Manager', color: 'warning' },
+  { value: 'FINANCE_OFFICER', label: 'Finance Officer', color: 'info' },
   { value: 'FINANCE_ASSISTANT', label: 'Finance Assistant', color: 'info' },
   { value: 'GENERAL_MANAGER', label: 'General Manager', color: 'info' },
   { value: 'TREASURY', label: 'Treasury', color: 'primary' },
@@ -123,7 +124,8 @@ const ROLE_INFO = {
     sees: 'The full HR suite — Employees, HR Dashboard, Onboarding/Offboarding, Organization — plus Leave and Attendance oversight.',
     adds: 'Create and manage employee records and organization structure (branches, sites, positions), provision login accounts, and run onboarding/offboarding workflows.',
   },
-  FINANCE_ASSISTANT: { label: 'Finance Assistant', summary: 'Finance preparation and support without approval authority.', color: 'info' },
+  FINANCE_OFFICER: { label: 'Finance Officer', summary: 'Records and verifies finance work (bills, expenses, cash, bank reconciliation, manual journals); the Finance Manager approves.', color: 'info' },
+  FINANCE_ASSISTANT: { label: 'Finance Assistant', summary: 'Prepares finance entries (bills, expenses, cash, manual journals) for an Officer to verify; no verify or approval authority.', color: 'info' },
   FINANCE_MANAGER: {
     sees: 'Payroll and finance dashboards, salary structures, loans & advances, statutory reports, and company-wide financial reporting.',
     adds: 'Manage payroll runs, salary structures, loans/advances, and approve finance-related requests.',
@@ -166,7 +168,7 @@ const CAPABILITIES = [
   { label: 'Manage organization structure', min: 'ICT_ADMIN' },
   { label: 'User management (create, assign roles)', min: 'ICT_ADMIN' },
 ];
-const RANK = { WORKSHOP_MANAGER: 4, EMPLOYEE: 1, DRIVER: 1, DEPARTMENT_MANAGER: 2, SHEQ_OFFICER: 2, COMPLIANCE_OFFICER: 2, ICT_TECHNICIAN: 3, TREASURY: 3, TRANSPORT_COORDINATOR: 1, HR_MANAGER: 4, FINANCE_MANAGER: 4, FINANCE_ASSISTANT: 3, GENERAL_MANAGER: 4, SHEQ_MANAGER: 4, COMPLIANCE_MANAGER: 4, ICT_ADMIN: 4, TRANSPORT_MANAGER: 1, OPERATIONS_MANAGER: 1, GCFO: 5, GCEO: 5, SUPER_ADMIN: 6 };
+const RANK = { WORKSHOP_MANAGER: 4, EMPLOYEE: 1, DRIVER: 1, DEPARTMENT_MANAGER: 2, SHEQ_OFFICER: 2, COMPLIANCE_OFFICER: 2, ICT_TECHNICIAN: 3, TREASURY: 3, TRANSPORT_COORDINATOR: 1, HR_MANAGER: 4, FINANCE_MANAGER: 4, FINANCE_OFFICER: 3, FINANCE_ASSISTANT: 3, GENERAL_MANAGER: 4, SHEQ_MANAGER: 4, COMPLIANCE_MANAGER: 4, ICT_ADMIN: 4, TRANSPORT_MANAGER: 1, OPERATIONS_MANAGER: 1, GCFO: 5, GCEO: 5, SUPER_ADMIN: 6 };
 
 const USER_TABS = [
   { value: 'staff', label: 'Staff', icon: PeopleIcon },

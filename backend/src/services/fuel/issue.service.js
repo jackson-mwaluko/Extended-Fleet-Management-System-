@@ -7,7 +7,9 @@
 import prisma from '../../config/prisma.js';
 import ApiError from '../../utils/ApiError.js';
 import { assertCoordinatorTruck, isCoordinator } from '../fleet/coordinatorTrucks.js';
-import { stationByName } from './station.service.js';
+import { creditLeft, moneyConverter, stationByName } from './station.service.js';
+import { checkStationCredit } from './stationAlerts.service.js';
+import { assertPriceCurrent } from './monthlyPrice.service.js';
 
 export const FUEL_PAYMENT_METHODS = ['FUEL_CARD', 'VOUCHER', 'CASH', 'DEPOT', 'ACCOUNT'];
 export const paymentMethodOf = (v) => { const m = String(v || '').toUpperCase(); return FUEL_PAYMENT_METHODS.includes(m) ? m : null; };
@@ -71,6 +73,8 @@ export async function recordFuelIssue({ companyId, input, user }) {
   if ((before != null && before < 0) || (after != null && after < 0)) throw ApiError.badRequest('Tank readings cannot be negative');
   const station = await resolveStation(companyId, b);
   if (station && !b.stationName) b.stationName = station.name;
+  // A monthly-price station whose new price is overdue (7-day grace over) takes no fuel.
+  await assertPriceCurrent(station);
   // Duplicate prevention: the same voucher or receipt, or the same truck,
   // litres and time (within 10 minutes), is not recorded twice.
   const filledAt = b.filledAt ? new Date(b.filledAt) : new Date();
@@ -99,6 +103,25 @@ export async function recordFuelIssue({ companyId, input, user }) {
   const pos = await tripFuelPosition(b.tripId);
   const isAdditional = b.isAdditional === true || !!request?.isAdditional || !!(pos && pos.allocation > 0 && pos.issued >= pos.allocation);
   const total = Number(b.litres) * Number(b.pricePerLitre);
+  // Fuel on a station's credit account comes off its credit: refuse a fill the credit left cannot cover.
+  const onAccount = (paymentMethodOf(b.paymentMethod) || request?.paymentMethod) === 'ACCOUNT';
+  const fillCcy = String(b.currency || station?.currency || 'TZS').toUpperCase();
+  if (onAccount && station?.creditLimit != null) {
+    const stationCcy = String(station.currency || 'TZS').toUpperCase();
+    const f = (n) => Number(n).toLocaleString('en-US', { maximumFractionDigits: 2 });
+    // A fill in another currency comes off the credit at Finance's rate on the fill date.
+    let charge = total;
+    if (fillCcy !== stationCcy) {
+      const convert = await moneyConverter(companyId)(stationCcy);
+      charge = convert(total, fillCcy, filledAt);
+      if (charge == null) throw ApiError.badRequest(`No exchange rate from ${fillCcy} to ${stationCcy}, so this fill cannot come off ${station.name}'s credit (kept in ${stationCcy}). Finance sets rates under Settings → Revenue currency, or issue in ${stationCcy}.`);
+    }
+    const left = await creditLeft(station);
+    if (left != null && charge > left + 0.005) {
+      const also = fillCcy !== stationCcy ? ` (${f(total)} ${fillCcy})` : '';
+      throw ApiError.badRequest(`Not enough credit at ${station.name}: ${f(Math.max(0, left))} ${stationCcy} left, this fill is ${f(charge)} ${stationCcy}${also}. Pay the station or use another payment method.`);
+    }
+  }
   // Claim the voucher first, atomically, so two fills can never use it.
   if (voucher) {
     const claimed = await prisma.fuelVoucher.updateMany({ where: { id: voucher.id, status: 'ISSUED' }, data: { status: 'REDEEMED', redeemedAt: new Date() } });
@@ -118,7 +141,7 @@ export async function recordFuelIssue({ companyId, input, user }) {
   const row = await prisma.fuelTransaction.create({ data: {
     companyId, fuelRequestId: b.fuelRequestId || null, tripId: b.tripId || null, vehicleId: b.vehicleId || null, driverId: b.driverId || null,
     fuelPointId: b.fuelPointId || null, loadState: loadStateOf(b.loadState),
-    litres: b.litres, pricePerLitre: b.pricePerLitre, totalAmount: total.toFixed(2), currency: b.currency || station?.currency || 'TZS',
+    litres: b.litres, pricePerLitre: b.pricePerLitre, totalAmount: total.toFixed(2), currency: fillCcy,
     stationName: b.stationName || null, stationId: station?.id || null, tankLevelBefore: before, tankLevelAfter: after,
     odometer: b.odometer ?? null, receiptKey: b.receiptKey || null, voucherNumber: b.voucherNumber || null,
     gpsLat: b.gpsLat ?? null, gpsLng: b.gpsLng ?? null, createdById: user.id,
@@ -133,6 +156,7 @@ export async function recordFuelIssue({ companyId, input, user }) {
   });
   if (voucher) await prisma.fuelVoucher.update({ where: { id: voucher.id }, data: { fuelTransactionId: row.id } }).catch(() => null);
   await linkIssue(row, { prepId: b.prepId || null });
+  if (onAccount && station?.creditLimit != null) checkStationCredit(station.id).catch(() => null);
   return row;
 }
 

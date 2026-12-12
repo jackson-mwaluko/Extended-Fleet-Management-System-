@@ -80,7 +80,10 @@ function refreshBehind(key, hit, ttlMs, fn, staleWhileRevalidate, watch) {
   hit.refreshing = true;
   const started = Date.now();
   Promise.resolve().then(fn).then(
-    (value) => { store.set(key, entryFor(value, ttlMs, staleWhileRevalidate, watch, started, hit)); },
+    (value) => {
+      // Dropped (invalidate) while rebuilding: the result may predate that change.
+      if (store.get(key) === hit) store.set(key, entryFor(value, ttlMs, staleWhileRevalidate, watch, started, hit));
+    },
     () => { hit.refreshing = false; },
   );
 }
@@ -130,11 +133,13 @@ export async function cached(key, ttlMs, fn, { staleWhileRevalidate = 0, refresh
   store.set(key, pending);
   try {
     const value = await promise;
-    store.set(key, entryFor(value, ttlMs, staleWhileRevalidate, refreshOnWrites, now, pending));
+    // Only keep it if nobody invalidated this key while it was being built —
+    // otherwise a write that landed mid-build would be hidden behind it.
+    if (store.get(key) === pending) store.set(key, entryFor(value, ttlMs, staleWhileRevalidate, refreshOnWrites, now, pending));
     if (store.size > MAX_ENTRIES) prune();
     return value;
   } catch (error) {
-    store.delete(key); // never cache a failure
+    if (store.get(key) === pending) store.delete(key); // never cache a failure
     throw error;
   }
 }

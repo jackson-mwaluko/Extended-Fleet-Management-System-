@@ -21,17 +21,27 @@ import {
 } from '../../services/fuel/constants.js';
 import { getFuelSettings, saveFuelSettings } from '../../services/fuel/settings.service.js';
 import { currentPrices, getPrice, priceChangePct } from '../../services/fuel/price.service.js';
-import { creditPositions, stationData, withCredit } from '../../services/fuel/station.service.js';
+import {
+  agreedPricesOf, contractFileOf, contractFileView, contractFilesOf, creditPositions, saveAgreedPrices, setContractFile, stationData, withCredit,
+} from '../../services/fuel/station.service.js';
+import { checkStation, contractMilestones } from '../../services/fuel/stationAlerts.service.js';
+import {
+  cleanPriceMode, contractLengthDays, longerThanMonth, pricingOf, priceStatuses, setPricing,
+} from '../../services/fuel/monthlyPrice.service.js';
+import { deleteFile, readPrivateFile, storePrivateFile } from '../../services/storage.service.js';
+import multer from 'multer';
 import {
   loadedNoFuelBoard, onRouteBoard, overview as overviewData, prepBoard,
 } from '../../services/fuel/boards.service.js';
 import { efficiency as efficiencyData } from '../../services/fuel/efficiency.service.js';
 import { dashboard as dashboardData } from '../../services/fuel/dashboard.service.js';
+import { insights as insightsData } from '../../services/fuel/insights.service.js';
 import {
   applyLossAction, detectForTrip, detectRecent, hrSchedule, openManualCase, recordRecovery,
 } from '../../services/fuel/loss.service.js';
 import { linkIssue, recordFuelIssue } from '../../services/fuel/issue.service.js';
 import { listRoutePlans, saveRoutePlan } from '../../services/fuel/routePlan.service.js';
+import { companyRatesToTzs } from '../../utils/displayCurrency.js';
 
 /* ── Access ───────────────────────────────────────────────────────────────── */
 
@@ -95,7 +105,14 @@ export const myAccess = asyncHandler(async (req, res) => {
 /** The Overview tab's dashboard: month figures, trend, fuel by route, latest requests. */
 export const dashboard = asyncHandler(async (req, res) => {
   const companyId = await companyOf(req);
-  res.json({ success: true, data: await dashboardData(companyId, { days: req.query.days }) });
+  const currency = req.query.currency ? String(req.query.currency).toUpperCase().slice(0, 3) : undefined;
+  res.json({ success: true, data: await dashboardData(companyId, { days: req.query.days, currency }) });
+});
+
+/** The Fuel Dashboard for a date range: figures, trend, budget, stations, alerts, trucks, drivers, latest fills. */
+export const insights = asyncHandler(async (req, res) => {
+  const companyId = await companyOf(req);
+  res.json({ success: true, data: await insightsData(companyId, { from: req.query.from, to: req.query.to, granularity: req.query.granularity, currency: req.query.currency ? String(req.query.currency).toUpperCase().slice(0, 3) : undefined }) });
 });
 
 export const overview = asyncHandler(async (req, res) => {
@@ -234,11 +251,15 @@ export const listStations = asyncHandler(async (req, res) => {
   const settings = await getFuelSettings(companyId);
   const where = { companyId, ...(req.query.active === 'false' ? {} : { isActive: true }) };
   const stations = await prisma.fuelStation.findMany({ where, orderBy: { name: 'asc' } });
-  const [credit, prices, routes] = await Promise.all([
-    creditPositions(companyId, stations.map((s) => s.id)),
+  const ids = stations.map((s) => s.id);
+  const [credit, prices, routes, agreed, files] = await Promise.all([
+    creditPositions(companyId, ids),
     currentPrices(companyId),
     prisma.routeRefuelPoint.findMany({ where: { companyId, stationId: { in: stations.map((s) => s.id) }, isActive: true }, select: { stationId: true, route: { select: { id: true, name: true } } } }),
+    agreedPricesOf(companyId, ids),
+    contractFilesOf(ids),
   ]);
+  const [modes, priceStates] = await Promise.all([pricingOf(ids), priceStatuses(companyId, stations)]);
   const priceBy = new Map(prices.filter((p) => p.stationId).map((p) => [p.stationId, p]));
   const routesBy = new Map();
   for (const r of routes) routesBy.set(r.stationId, [...(routesBy.get(r.stationId) || []), r.route]);
@@ -248,6 +269,9 @@ export const listStations = asyncHandler(async (req, res) => {
       ...withCredit(s, credit.get(s.id), settings.creditAlertPercent),
       gpsLat: s.gpsLat == null ? null : Number(s.gpsLat), gpsLng: s.gpsLng == null ? null : Number(s.gpsLng),
       currentPrice: priceBy.get(s.id) || null,
+      agreedPrices: agreed.get(s.id) || {},
+      contractFile: contractFileView(files.get(s.id)),
+      ...pricingView(s, modes, priceStates),
       routes: [...new Map((routesBy.get(s.id) || []).map((r) => [r.id, r])).values()],
     })),
   });
@@ -257,11 +281,14 @@ export const getStation = asyncHandler(async (req, res) => {
   const s = await prisma.fuelStation.findUnique({ where: { id: req.params.id }, include: { prices: { orderBy: { effectiveFrom: 'desc' }, take: 50 } } });
   if (!s || !(await canAccessFleetCompany(req.user, s.companyId) || (isFinance(req.user) && await canAccessCompany(req.user, s.companyId)))) throw ApiError.notFound('Station not found');
   const settings = await getFuelSettings(s.companyId);
-  const [credit, fills] = await Promise.all([
+  const [credit, fills, agreed, file] = await Promise.all([
     creditPositions(s.companyId, [s.id]),
     prisma.fuelTransaction.findMany({ where: { stationId: s.id }, orderBy: { filledAt: 'desc' }, take: 100, select: { id: true, tripId: true, vehicleId: true, litres: true, pricePerLitre: true, totalAmount: true, currency: true, paymentMethod: true, filledAt: true, reconciled: true } }),
+    agreedPricesOf(s.companyId, [s.id]),
+    contractFileOf(s.id),
   ]);
-  res.json({ success: true, data: { ...withCredit(s, credit.get(s.id), settings.creditAlertPercent), fills } });
+  const [modes, priceStates] = await Promise.all([pricingOf([s.id]), priceStatuses(s.companyId, [s])]);
+  res.json({ success: true, data: { ...withCredit(s, credit.get(s.id), settings.creditAlertPercent), fills, agreedPrices: agreed.get(s.id) || {}, contractFile: contractFileView(file), ...pricingView(s, modes, priceStates) } });
 });
 
 export const saveStation = asyncHandler(async (req, res) => {
@@ -274,11 +301,159 @@ export const saveStation = asyncHandler(async (req, res) => {
     const clash = await prisma.fuelStation.findFirst({ where: { companyId, name: { equals: data.name, mode: 'insensitive' }, ...(editing ? { id: { not: editing.id } } : {}) }, select: { id: true } });
     if (clash) throw ApiError.conflict(`A station called ${data.name} already exists`);
   }
+  const dates = { contractStart: data.contractStart !== undefined ? data.contractStart : editing?.contractStart, contractEnd: data.contractEnd !== undefined ? data.contractEnd : editing?.contractEnd };
+  const priceMode = req.body?.priceMode !== undefined || !editing ? cleanPriceMode(req.body?.priceMode, dates) : null;
   const row = editing
     ? await prisma.fuelStation.update({ where: { id: editing.id }, data: { ...data, updatedById: req.user.id } })
     : await prisma.fuelStation.create({ data: { ...data, companyId, createdById: req.user.id } });
-  await logActivity({ userId: req.user.id, action: editing ? 'UPDATE' : 'CREATE', entity: 'FuelStation', entityId: row.id, metadata: { name: row.name }, ipAddress: req.ip });
+  // Fixed or monthly price: only a contract longer than a month can change monthly.
+  if (priceMode) await setPricing(row.id, priceMode, req.user.id);
+  else if ((await pricingOf([row.id])).get(row.id)?.priceMode === 'MONTHLY' && !longerThanMonth(row.contractStart, row.contractEnd)) {
+    // The contract was shortened to a month or less: the price is fixed again.
+    await setPricing(row.id, 'FIXED', req.user.id);
+  }
+  const monthlyDue = req.body?.agreedPrices ? ['DUE', 'BLOCKED'].includes((await priceStatuses(companyId, [row])).get(row.id)?.state) : false;
+  const pricesAdded = req.body?.agreedPrices ? await saveAgreedPrices(row, req.body.agreedPrices, req.user.id, { always: monthlyDue }) : 0;
+  await logActivity({ userId: req.user.id, action: editing ? 'UPDATE' : 'CREATE', entity: 'FuelStation', entityId: row.id, metadata: { name: row.name, pricesAdded }, ipAddress: req.ip });
+  // A new contract end date or credit limit may already be inside an alert step.
+  if (row.isActive) {
+    creditPositions(companyId, [row.id]).then((c) => checkStation(row, { position: c.get(row.id) })).catch(() => null);
+  }
   res.status(editing ? 200 : 201).json({ success: true, data: row });
+});
+
+/**
+ * Stations to pick from when fuel is requested, prepared or issued anywhere in
+ * Fleet: payment terms, credit left, agreed and current price per fuel type.
+ */
+/**
+ * GET /fx-rates: Finance's exchange rates (TZS per 1 unit, latest first), so
+ * fuel officers can convert a station price into the currency they pay in.
+ * The rates only, none of Finance's figures.
+ */
+export const fxRates = asyncHandler(async (req, res) => {
+  const companyId = await companyOf(req);
+  const fx = await companyRatesToTzs(companyId);
+  const rates = Object.entries(fx?.toTzs || {}).filter(([c]) => c !== 'TZS').map(([currency, tzsPerUnit]) => ({
+    currency, tzsPerUnit, effectiveFrom: fx.meta?.[currency]?.effectiveFrom || null,
+  })).sort((a, b) => a.currency.localeCompare(b.currency));
+  res.json({ success: true, data: { rates } });
+});
+
+export const stationOptions = asyncHandler(async (req, res) => {
+  const companyId = await companyOf(req);
+  const settings = await getFuelSettings(companyId);
+  const stations = await prisma.fuelStation.findMany({ where: { companyId, isActive: true }, orderBy: { name: 'asc' } });
+  const ids = stations.map((s) => s.id);
+  const [credit, agreed, current, modes, priceStates] = await Promise.all([
+    creditPositions(companyId, ids),
+    agreedPricesOf(companyId, ids),
+    pricingOf(ids),
+    priceStatuses(companyId, stations),
+    Promise.all(['DIESEL', 'PETROL', 'GAS'].map((fuelType) => currentPrices(companyId, { fuelType }).then((rows) => [fuelType, rows]))),
+  ]);
+  const currentBy = new Map();
+  for (const [fuelType, rows] of current) {
+    for (const p of rows.filter((x) => x.stationId)) currentBy.set(`${p.stationId}:${fuelType}`, p);
+  }
+  // Stations typed on routes (Fleet or the Fuel module) that are not in the list yet,
+  // so the fuel team sees them too. Newest price first.
+  const typed = await prisma.routeRefuelPoint.findMany({
+    where: { companyId, isActive: true, stationId: null, stationName: { not: null } },
+    orderBy: { updatedAt: 'desc' },
+    select: { stationName: true, locationName: true, region: true, country: true, pricePerLitre: true, currency: true, route: { select: { name: true } } },
+  }).catch(() => []);
+  const listed = new Set(stations.map((s) => s.name.trim().toLowerCase()));
+  const fromRoutes = new Map();
+  for (const p of typed) {
+    const k = p.stationName.trim().toLowerCase();
+    if (!k || listed.has(k)) continue;
+    const e = fromRoutes.get(k) || { id: null, fromRoute: true, name: p.stationName.trim(), town: p.locationName, region: p.region, country: p.country, paymentTerms: [], prices: {}, routes: [] };
+    if (!e.prices.DIESEL && p.pricePerLitre != null) e.prices.DIESEL = { pricePerLitre: Number(p.pricePerLitre), currency: p.currency || 'TZS', source: 'ROUTE_POINT' };
+    if (p.route?.name && !e.routes.includes(p.route.name)) e.routes.push(p.route.name);
+    fromRoutes.set(k, e);
+  }
+  res.json({
+    success: true,
+    data: [...stations.map((s) => {
+      const c = withCredit(s, credit.get(s.id), settings.creditAlertPercent);
+      const prices = {};
+      for (const k of s.fuelTypes || ['DIESEL']) {
+        const a = agreed.get(s.id)?.[k];
+        const p = currentBy.get(`${s.id}:${k}`);
+        const use = p || a;
+        if (use) prices[k] = { pricePerLitre: Number(use.pricePerLitre), currency: use.currency, agreed: a ? a.pricePerLitre : null, source: p?.source || 'CONTRACT' };
+      }
+      return {
+        id: s.id, name: s.name, brand: s.brand, town: s.town, region: s.region, country: s.country,
+        paymentTerms: s.paymentTerms, defaultPaymentTerm: s.defaultPaymentTerm, currency: s.currency, fuelTypes: s.fuelTypes,
+        accountNumber: s.accountNumber, creditLimit: c.creditLimit, creditUsed: c.creditUsed, creditAvailable: c.creditAvailable,
+        creditUsedPct: c.creditUsedPct, creditAlert: c.creditAlert, contractEnd: s.contractEnd, contractExpired: c.contractExpired, prices,
+        ...pricingView(s, modes, priceStates),
+      };
+    }), ...fromRoutes.values()],
+  });
+});
+
+/** Fixed or monthly price, this month's price status, and the contract alert steps. */
+function pricingView(s, modes, priceStates) {
+  return {
+    priceMode: modes.get(s.id)?.priceMode || 'FIXED',
+    priceStatus: priceStates.get(s.id) || null,
+    contractAlertDays: s.contractEnd ? contractMilestones(contractLengthDays(s.contractStart, s.contractEnd)) : [],
+  };
+}
+
+/* ── Signed contract ──────────────────────────────────────────────────────── */
+
+export const uploadContract = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: 10 * 1024 * 1024 },
+  fileFilter: (_req, file, cb) => {
+    if (/\.(pdf|png|jpe?g|webp|docx?)$/i.test(file.originalname)) cb(null, true);
+    else cb(new ApiError(400, 'The contract must be a PDF, Word file or a photo (PNG, JPG, WEBP).'));
+  },
+});
+
+async function stationForContract(req) {
+  const s = await prisma.fuelStation.findUnique({ where: { id: req.params.id } });
+  if (!s || !(await canAccessFleetCompany(req.user, s.companyId) || (isFinance(req.user) && await canAccessCompany(req.user, s.companyId)))) throw ApiError.notFound('Station not found');
+  return s;
+}
+
+// POST /fleet/fuel-module/stations/:id/contract (field "file")
+export const setContract = asyncHandler(async (req, res) => {
+  if (!req.file) throw ApiError.badRequest('Choose the signed contract to upload.');
+  const s = await stationForContract(req);
+  const stored = await storePrivateFile({ bucket: 'fuel-contract', buffer: req.file.buffer, originalName: req.file.originalname, mimeType: req.file.mimetype });
+  const before = await contractFileOf(s.id);
+  const file = await setContractFile(s.id, { key: stored.key, fileName: req.file.originalname.slice(0, 200), mimeType: req.file.mimetype, sizeBytes: req.file.size, uploadedAt: new Date().toISOString(), uploadedById: req.user.id });
+  if (before?.key && before.key !== stored.key) await deleteFile(before.key).catch(() => null);
+  await logActivity({ userId: req.user.id, action: 'UPDATE', entity: 'FuelStation', entityId: s.id, metadata: { contractFile: file.fileName }, ipAddress: req.ip });
+  res.status(201).json({ success: true, data: contractFileView(file) });
+});
+
+// GET /fleet/fuel-module/stations/:id/contract — streams the private file.
+export const getContract = asyncHandler(async (req, res) => {
+  const s = await stationForContract(req);
+  const file = await contractFileOf(s.id);
+  if (!file?.key) throw ApiError.notFound('No signed contract uploaded');
+  const buffer = await readPrivateFile(file.key);
+  if (!buffer) throw ApiError.notFound('The stored file could not be found');
+  const safe = String(file.fileName || 'contract').replace(/[^\w.\- ]+/g, '_');
+  res.setHeader('Content-Type', file.mimeType || 'application/octet-stream');
+  res.setHeader('Content-Disposition', `${req.query.download ? 'attachment' : 'inline'}; filename="${safe}"`);
+  res.setHeader('Cache-Control', 'private, no-store');
+  res.send(buffer);
+});
+
+export const deleteContract = asyncHandler(async (req, res) => {
+  const s = await stationForContract(req);
+  const file = await contractFileOf(s.id);
+  await setContractFile(s.id, null);
+  if (file?.key) await deleteFile(file.key).catch(() => null);
+  await logActivity({ userId: req.user.id, action: 'UPDATE', entity: 'FuelStation', entityId: s.id, metadata: { contractFile: null }, ipAddress: req.ip });
+  res.json({ success: true });
 });
 
 /* ── Route fuel plans ─────────────────────────────────────────────────────── */

@@ -37,6 +37,7 @@ enum Role {
   GCFO
   GENERAL_MANAGER
   FINANCE_MANAGER
+  FINANCE_OFFICER
   FINANCE_ASSISTANT
   HR_MANAGER
   TREASURY
@@ -10929,6 +10930,37 @@ model FinPeriod {
   updatedAt  DateTime  @updatedAt
 
   @@unique([companyId, period])
+}
+
+// A manual journal: Finance's own double-entry adjustment (accruals,
+// depreciation, opening balances, loans, capital, corrections). Prepared by a
+// Finance Assistant or Officer, posted to the ledgers once a Finance Manager
+// (or GCFO) approves it. Lines: [{ key, description, debit, credit }].
+model FinJournalEntry {
+  id              String    @id @default(cuid())
+  companyId       String
+  number          String
+  entryDate       DateTime
+  memo            String
+  reference       String?
+  currency        String    @default("TZS")
+  lines           Json
+  total           Decimal   @db.Decimal(16, 2)
+  documentKey     String?
+  status          String    @default("SUBMITTED") // SUBMITTED | POSTED | REJECTED | REVERSED
+  rejectionReason String?
+  reversalReason  String?
+  createdById     String?
+  approvedById    String?
+  approvedAt      DateTime?
+  reversedById    String?
+  reversedAt      DateTime?
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+
+  @@unique([companyId, number])
+  @@index([companyId, status])
+  @@index([companyId, entryDate])
 }
 
 // Fuel consumption profiles. The most specific active profile matching a trip

@@ -73,6 +73,7 @@ import * as assetCategories from '../controllers/assetCategoryController.js';
 import * as files from '../controllers/filesController.js';
 import fleetRoutes, { fleetPublicRouter } from './fleet.js';
 import financeRoutes from './finance.js';
+import approvalsRoutes from './approvals.js';
 import hrRoutes from './hr.js';
 import leaveRoutes from './leave.js';
 import payrollRoutes from './payroll.js';
@@ -740,6 +741,8 @@ router.use('/activity', activityRouter);
 router.use('/fleet', fleetRoutes);
 // Financial Management & Trip Costing (the "finance" module).
 router.use('/finance', financeRoutes);
+// Configurable approval chains (trip expenses) and each user's approvals inbox.
+router.use('/approvals', approvalsRoutes);
 
 /* In-app HR & Payroll (docs/hr-module-plan.md). Gated by the 'hr' module, which is
    off by default — a company sees nothing until an admin switches it on. */

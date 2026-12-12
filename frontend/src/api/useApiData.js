@@ -69,7 +69,7 @@ function writeCache(key, value) {
  *   `loading` is true only when there is nothing at all to show — a revisit
  *   starts with `data` already populated and `refreshing` true instead.
  */
-export function useApiData(url, { params = null, enabled = true } = {}) {
+export function useApiData(url, { params = null, enabled = true, timeout = undefined } = {}) {
   const paramKey = params ? JSON.stringify(params) : '';
   const key = keyFor(url, paramKey);
   const cachedEntry = enabled ? store.get(key) : undefined;
@@ -92,7 +92,7 @@ export function useApiData(url, { params = null, enabled = true } = {}) {
     return () => { aliveRef.current = false; };
   }, []);
 
-  const load = useCallback(async (query = null) => {
+  const load = useCallback(async (query = null, fresh = false) => {
     if (!aliveRef.current) return undefined;
     const loadId = ++loadIdRef.current;
     setRefreshing(true);
@@ -107,7 +107,13 @@ export function useApiData(url, { params = null, enabled = true } = {}) {
       // failed, the mounted page gets one normal attempt so failures are
       // reported accurately instead of being mistaken for empty data.
       if (!prefetched || value === undefined) {
-        value = await api.get(url, { params: { ...(params || {}), ...(query || {}) }, _silent: true })
+        value = await api.get(url, {
+          params: { ...(params || {}), ...(query || {}) },
+          _silent: true,
+          ...(timeout ? { timeout } : {}),
+          // An explicit refresh asks server-side caches (e.g. Finance reports) to rebuild.
+          ...(fresh ? { headers: { 'Cache-Control': 'no-cache' } } : {}),
+        })
           .then((res) => res.data?.data ?? null);
       }
       writeCache(key, value);
@@ -115,7 +121,7 @@ export function useApiData(url, { params = null, enabled = true } = {}) {
       if (aliveRef.current && loadId === loadIdRef.current) { setData(value); setError(''); }
       return value;
     } catch (e) {
-      if (aliveRef.current && loadId === loadIdRef.current) setError(e.response?.data?.message || 'This view is temporarily unavailable.');
+      if (aliveRef.current && loadId === loadIdRef.current) setError(e.response?.data?.message || (e.code === 'ECONNABORTED' ? 'This view took too long to load. Try again, or choose a shorter period.' : 'This view is temporarily unavailable.'));
       return undefined;
     } finally {
       if (aliveRef.current && loadId === loadIdRef.current) { setLoading(false); setRefreshing(false); }
@@ -149,13 +155,16 @@ export function useApiData(url, { params = null, enabled = true } = {}) {
     });
   }, [key]);
 
+  /** Re-read now, past any server-side cache (refresh buttons, after a save). */
+  const refresh = useCallback((query = null) => load(query, true), [load]);
+
   // During the render in which a parameterised route changes, never expose
   // the previous key's payload (for example Truck A under Truck B's URL).
   const keyChanged = stateKeyRef.current !== key;
   const visibleData = keyChanged ? cachedEntry?.value : data;
   const visibleLoading = keyChanged ? enabled && !cachedEntry : loading;
 
-  return { data: visibleData, loading: visibleLoading, refreshing, error: keyChanged ? '' : error, refresh: load, merge };
+  return { data: visibleData, loading: visibleLoading, refreshing, error: keyChanged ? '' : error, refresh, merge };
 }
 
 export default useApiData;

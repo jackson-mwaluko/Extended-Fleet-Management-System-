@@ -4,7 +4,7 @@
  */
 import { useMemo, useState } from 'react';
 import {
-  Alert, Box, Card, Collapse, IconButton, LinearProgress, Stack, TextField, Typography,
+  Alert, Box, Card, Collapse, IconButton, Stack, TextField, Typography,
 } from '@mui/material';
 import { alpha } from '@mui/material/styles';
 import ExpandIcon from '@mui/icons-material/ExpandMoreRounded';
@@ -16,6 +16,7 @@ import { CountPills, cardSx } from '../finance/modernUi.jsx';
 import {
   TERM_LABEL, TERM_TONE, Tag, cap, fmt, fmtDate, litres, money,
 } from './_fuelUi.jsx';
+import { TripCardsShimmer } from '../../components/common/Shimmer.jsx';
 
 function Stop({ s, next }) {
   const Icon = s.done ? DoneIcon : next ? NextIcon : TodoIcon;
@@ -112,7 +113,7 @@ export default function OnRouteTab() {
         <TextField size="small" placeholder="Truck, trip, driver, route" value={q} onChange={(e) => setQ(e.target.value)} sx={{ minWidth: 240, '& .MuiOutlinedInput-root': { borderRadius: '10px', bgcolor: 'background.paper' } }} />
       </Stack>
       {error && <Alert severity="error">{error}</Alert>}
-      {loading && <LinearProgress sx={{ borderRadius: 1 }} />}
+      {loading && !rows.length && <TripCardsShimmer />}
       {!loading && rows.length === 0 && <Typography variant="body2" color="text.secondary" sx={{ py: 4, textAlign: 'center' }}>No trucks to show.</Typography>}
       {rows.map((r) => <TripCard key={r.tripId} r={r} />)}
     </Stack>

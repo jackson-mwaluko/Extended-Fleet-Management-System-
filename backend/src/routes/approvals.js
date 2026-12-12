@@ -1,0 +1,18 @@
+// Approval chains (configured by the Super Admin) and the approvals inbox.
+// Every signed-in user may call these: who may act is decided per expense by
+// its chain, not by a module permission.
+import { Router } from 'express';
+import { authenticate } from '../middleware/auth.js';
+import * as ap from '../controllers/approvalsController.js';
+
+const router = Router();
+router.use(authenticate);
+router.get('/chains', ap.getChains);
+router.put('/chains', ap.putChains);
+router.get('/people', ap.people);
+router.get('/inbox', ap.inbox);
+router.get('/expense/:id', ap.expenseChain);
+router.post('/expense/:id/approve', ap.approve);
+router.post('/expense/:id/return', ap.sendBack);
+router.post('/expense/:id/reject', ap.reject);
+export default router;

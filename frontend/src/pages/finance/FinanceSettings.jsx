@@ -41,6 +41,7 @@ import {
 import {
   DateField, GROUP_COLOUR, KpiCard, ModernTable, PageHeader, Panel, PresetPills, SegmentTabs, actionButtonSx, cardSx, iconButtonSx, pageFieldSx,
 } from './modernUi.jsx';
+import { TableRowsShimmer } from '../../components/common/Shimmer.jsx';
 
 const REPORTS = [
   ['trips', 'Trip profitability', 'Revenue, cost and contribution per trip'],
@@ -233,7 +234,7 @@ export default function FinanceSettings() {
   ];
 
   return (
-    <Deck label="Finance settings">
+    <Deck label="Finance settings" loading={settings.loading && !settings.data}>
       <PageHeader
         icon={SettingsIcon}
         title="Finance Settings"
@@ -247,7 +248,6 @@ export default function FinanceSettings() {
       />
 
       {settings.error && <Alert severity="error" sx={{ mb: 2 }}>{settings.error}</Alert>}
-      {settings.loading && <LinearProgress sx={{ mb: 2, borderRadius: 1 }} />}
       {!canEdit && <Alert severity="info" sx={{ mb: 2 }}>You can view these settings. Only the Finance Manager or CFO can change them.</Alert>}
 
       {/* At a glance */}
@@ -438,7 +438,7 @@ export default function FinanceSettings() {
             <Typography variant="caption">A closed month accepts no new or changed entries. Corrections go into an open month; only the CFO can reopen a closed one.</Typography>
           </Stack>
           {periods.error && <Alert severity="warning" sx={{ mb: 2 }}>{periods.error}</Alert>}
-          {periods.loading && <LinearProgress sx={{ mb: 2, borderRadius: 1 }} />}
+          {periods.loading && !periods.data && <TableRowsShimmer cols={4} rows={4} />}
           <Grid container spacing={1.5}>
             {plist.map((p, i) => {
               const closed = p.status === 'CLOSED';

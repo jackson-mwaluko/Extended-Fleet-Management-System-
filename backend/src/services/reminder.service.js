@@ -292,7 +292,7 @@ async function hrRecipients() {
 
 async function fleetFinanceRecipients() {
   return prisma.user.findMany({
-    where: { isActive: true, role: { in: ['SUPER_ADMIN', 'FINANCE_MANAGER', 'FINANCE_ASSISTANT', 'GCFO', 'GENERAL_MANAGER'] } },
+    where: { isActive: true, role: { in: ['SUPER_ADMIN', 'FINANCE_MANAGER', 'FINANCE_OFFICER', 'FINANCE_ASSISTANT', 'GCFO', 'GENERAL_MANAGER'] } },
     select: { id: true },
   });
 }

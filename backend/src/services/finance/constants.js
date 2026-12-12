@@ -56,11 +56,12 @@ export const PAYMENT_METHODS = ['BANK', 'CASH', 'MOBILE_MONEY', 'CHEQUE'];
 export const ACCOUNT_KINDS = ['BANK', 'CASH', 'MOBILE_MONEY'];
 
 // Who may do what (proposal §11.1). GCEO is view-only except management approval.
-export const FINANCE_VIEW_ROLES = ['SUPER_ADMIN', 'GCFO', 'GCEO', 'GENERAL_MANAGER', 'FINANCE_MANAGER', 'FINANCE_ASSISTANT', 'TREASURY'];
+export const FINANCE_VIEW_ROLES = ['SUPER_ADMIN', 'GCFO', 'GCEO', 'GENERAL_MANAGER', 'FINANCE_MANAGER', 'FINANCE_OFFICER', 'FINANCE_ASSISTANT', 'TREASURY'];
 // Operations leaders review trip budgets and truck costs (no AR/AP/cash).
 export const COSTING_VIEW_ROLES = [...FINANCE_VIEW_ROLES, 'OPERATIONS_MANAGER', 'TRANSPORT_MANAGER'];
-export const FINANCE_RECORD_ROLES = ['SUPER_ADMIN', 'FINANCE_MANAGER', 'FINANCE_ASSISTANT', 'TREASURY'];
-export const FINANCE_VERIFY_ROLES = ['SUPER_ADMIN', 'FINANCE_MANAGER', 'FINANCE_ASSISTANT', 'TREASURY', 'GCFO'];
+export const FINANCE_RECORD_ROLES = ['SUPER_ADMIN', 'FINANCE_MANAGER', 'FINANCE_OFFICER', 'FINANCE_ASSISTANT', 'TREASURY'];
+// Finance Assistants prepare (record); Finance Officers and above also verify.
+export const FINANCE_VERIFY_ROLES = ['SUPER_ADMIN', 'FINANCE_MANAGER', 'FINANCE_OFFICER', 'TREASURY', 'GCFO'];
 export const FINANCE_APPROVE_ROLES = ['SUPER_ADMIN', 'FINANCE_MANAGER', 'GCFO', 'GCEO'];
 // Above the approval threshold, management must approve.
 export const SENIOR_APPROVE_ROLES = ['SUPER_ADMIN', 'GCFO', 'GCEO'];

@@ -11,6 +11,7 @@ import '../../core/json.dart';
 import '../../core/theme.dart';
 import '../../widgets/common.dart';
 import '../../widgets/ui.dart';
+import '../finance/finance_home.dart';
 import '../finance/invoices_screen.dart';
 import 'leadership_data.dart';
 import '../common/sync_status.dart';
@@ -66,6 +67,7 @@ class _CfoBody extends ConsumerWidget {
         actions: [
         HeroAction(icon: Iconsax.chart_2, tooltip: tr('Trends'), onPressed: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const CfoTrendsTab()))),
         const InvoicesHeroAction(),
+        const JournalsHeroAction(),
         const FuelHeroAction(),
         const AlertsBell(onHero: true),
       ],
@@ -78,6 +80,8 @@ class _CfoBody extends ConsumerWidget {
         const SizedBox(height: 16),
         AlertStrip(tone: AlertTone.warning, icon: Iconsax.lock, message: tr('Finance figures are restricted for your account.')),
       ] else ...[
+        // Approvals and open documents first: they are what needs doing today.
+        const FinanceAttention(),
         SectionHeader(tr('Month to date')),
         KpiGrid(children: [
           _DeltaTile(label: tr('Revenue'), value: mtd?.number('revenue'), before: prev?.number('revenue'), icon: Iconsax.money_recive, color: Accents.green, currency: revenueCurrency),

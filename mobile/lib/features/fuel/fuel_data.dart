@@ -22,7 +22,7 @@ const fuelOpsKeys = [
 const fuelLossKeys = ['fleet.fuel.view', 'fleet.fuel.loss.open', 'fleet.fuel.loss.decide', 'fleet.fuel.loss.approve', 'fleet.fuel.recovery.manage', 'fleet.fuel.loss.explain'];
 
 /// Finance roles that see fuel figures (COSTING_VIEW_ROLES on the server).
-const _financeRoles = {'SUPER_ADMIN', 'GCFO', 'GCEO', 'GENERAL_MANAGER', 'FINANCE_MANAGER', 'FINANCE_ASSISTANT', 'TREASURY', 'OPERATIONS_MANAGER', 'TRANSPORT_MANAGER'};
+const _financeRoles = {'SUPER_ADMIN', 'GCFO', 'GCEO', 'GENERAL_MANAGER', 'FINANCE_MANAGER', 'FINANCE_OFFICER', 'FINANCE_ASSISTANT', 'TREASURY', 'OPERATIONS_MANAGER', 'TRANSPORT_MANAGER'};
 
 extension FuelAccess on Session {
   bool get fuelOps => canAny(fuelOpsKeys);
@@ -44,10 +44,23 @@ extension FuelAccess on Session {
 const fuelOverviewResource = Resource('$_base/overview');
 final fuelOverviewProvider = FutureProvider.autoDispose<Json>((ref) async => asJson(await loadResource(ref, fuelOverviewResource)));
 
+/// Currency the Fuel dashboard shows money in: null = the company's reporting
+/// currency (as on the web, where the Currency box starts empty).
+class FuelCurrencyNotifier extends Notifier<String?> {
+  @override
+  String? build() => null;
+  void set(String? currency) => state = currency;
+}
+
+final fuelCurrencyProvider = NotifierProvider<FuelCurrencyNotifier, String?>(FuelCurrencyNotifier.new);
+
 /// The Fuel dashboard: this month against the same days of last month, the
-/// daily trend over [days] (7, 30 or 90), fuel by route and the latest requests.
-Resource fuelDashboardResource(int days) => Resource('$_base/dashboard', query: {'days': days});
-final fuelDashboardProvider = FutureProvider.autoDispose.family<Json, int>((ref, days) async => asJson(await loadResource(ref, fuelDashboardResource(days))));
+/// daily trend over [days] (7, 30 or 90), fuel by route and the latest
+/// requests, with money in [currency] (null = company currency).
+Resource fuelDashboardResource(int days, [String? currency]) => Resource('$_base/dashboard', query: {'days': days, 'currency': ?currency});
+final fuelDashboardProvider = FutureProvider.autoDispose.family<Json, (int, String?)>(
+  (ref, key) async => asJson(await loadResource(ref, fuelDashboardResource(key.$1, key.$2))),
+);
 
 /// Change against last month in percent, or null when there is nothing to compare.
 double? pctChange(num? now, num? before) => now == null || before == null || before == 0 ? null : (now - before) / before.abs() * 100;

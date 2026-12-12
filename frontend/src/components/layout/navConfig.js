@@ -1,3 +1,4 @@
+import TransactionsIcon from '@mui/icons-material/HistoryRounded';
 import CreditCardIcon from '@mui/icons-material/CreditCardOutlined';
 import WarehouseIcon from '@mui/icons-material/WarehouseOutlined';
 import Inventory2RegisterIcon from '@mui/icons-material/Inventory2Outlined';
@@ -91,7 +92,7 @@ const WORKSHOP_VIEW_ROLES = [
   'SUPER_ADMIN', 'ICT_ADMIN', 'DEPARTMENT_MANAGER', 'WORKSHOP_MANAGER', 'TRANSPORT_MANAGER', 'OPERATIONS_MANAGER',
   'TRANSPORT_COORDINATOR', 'GENERAL_MANAGER', 'GCEO', 'GCFO', 'SHEQ_MANAGER', 'SHEQ_OFFICER', 'COMPLIANCE_MANAGER',
 ];
-const FINANCE_VIEW_ROLES = ['SUPER_ADMIN', 'GCFO', 'GCEO', 'GENERAL_MANAGER', 'FINANCE_MANAGER', 'FINANCE_ASSISTANT', 'TREASURY'];
+const FINANCE_VIEW_ROLES = ['SUPER_ADMIN', 'GCFO', 'GCEO', 'GENERAL_MANAGER', 'FINANCE_MANAGER', 'FINANCE_OFFICER', 'FINANCE_ASSISTANT', 'TREASURY'];
 const FINANCE_COSTING_ROLES = [...FINANCE_VIEW_ROLES, 'OPERATIONS_MANAGER', 'TRANSPORT_MANAGER'];
 // Fuel module access (mirrors useFuelAccess in pages/fuel/_fuelUi.jsx).
 const FUEL_OPS = ['fleet.fuel.view', 'fleet.fuel.allocate', 'fleet.fuel.approve', 'fleet.fuel.issue', 'fleet.fuel.reconcile', 'fleet.fuel.prep', 'fleet.fuel.station.manage', 'fleet.fuel.price.manage', 'fleet.fuel.loss.open', 'fleet.fuel.loss.decide', 'fleet.fuel.loss.approve', 'fleet.fuel.settings'];
@@ -121,6 +122,8 @@ export const NAV = [
       // managers reach approvals, whatever their sidebar focus.
       { label: 'My Leave', path: '/leave/my', icon: BeachAccessIcon, hrPerm: 'leave.self.view' },
       { label: 'Leave Approvals', path: '/leave/approvals', icon: FactCheckIcon, hrAnyPerm: ['leave.team.approve', 'leave.hr.manage'] },
+      // Trip expenses on their approval chain (who approved, who is next). Not for drivers.
+      { label: 'Expense Approvals', path: '/approvals', icon: FactCheckIcon, hideForRoles: ['DRIVER'] },
       { label: 'Team Calendar', path: '/leave/calendar', icon: CalendarMonthIcon, hrPerm: 'leave.team.view' },
       { label: 'My Attendance', path: '/attendance', icon: HistoryIcon, exact: true, hrPerm: 'attendance.self.view', hideForRoles: ['DRIVER'] },
       { label: 'My Payslips', path: '/payroll/payslips', icon: ReceiptLongIcon },
@@ -310,7 +313,7 @@ export const NAV = [
 
 
   // Every Compliance page is listed here in the sidebar (no in-page tabs).
-  // Fuel is its own module: one page with tabs (?tab=), each tab listed here.
+  // Fuel is its own module: one page (?tab=) with no in-page tabs, every page listed here.
   // Access mirrors pages/fuel/FuelModule.jsx; the page and API still check.
   { group: 'Fuel', icon: LocalGasStationIcon, defaultOpen: false, children: [
     { section: 'Overview', items: [
@@ -382,6 +385,15 @@ export const NAV = [
       { label: 'Payables', path: '/finance/payables', icon: RequestQuoteIcon, roles: FINANCE_VIEW_ROLES },
       { label: 'Expenses', path: '/finance/expenses', icon: PaymentsIcon, roles: FINANCE_VIEW_ROLES },
       { label: 'Cash & Bank', path: '/finance/cash', icon: SavingsIcon, roles: FINANCE_VIEW_ROLES },
+      { label: 'All Transactions', path: '/finance/transactions', icon: TransactionsIcon, roles: FINANCE_VIEW_ROLES },
+    ]},
+    { section: 'Accounting', items: [
+      { label: 'Business Overview', path: '/finance/overview', icon: InsightsIcon, roles: FINANCE_VIEW_ROLES },
+      { label: 'Financial Statements', path: '/finance/statements', icon: SummarizeIcon, roles: FINANCE_VIEW_ROLES },
+      { label: 'Manual Journals', path: '/finance/journals', icon: AccountTreeIcon, roles: FINANCE_VIEW_ROLES },
+      { label: 'Customer Ledger', path: '/finance/ledgers/customers', icon: PeopleAltIcon, roles: FINANCE_VIEW_ROLES },
+      { label: 'Vendor Ledger', path: '/finance/ledgers/vendors', icon: StorefrontIcon, roles: FINANCE_VIEW_ROLES },
+      { label: 'Bank Reconciliation', path: '/finance/bank-reconciliation', icon: AccountBalanceIcon, roles: FINANCE_VIEW_ROLES },
     ]},
     { section: 'Control', items: [
       { label: 'Finance Settings & Periods', path: '/finance/settings', icon: TuneIcon, roles: FINANCE_VIEW_ROLES },
@@ -448,6 +460,7 @@ export const NAV = [
       { label: 'Role Permission Matrix', path: '/settings?tab=role-matrix', icon: GavelIcon, fleetPerm: 'fleet.configuration.manage', queryExact: true },
       // Super Admin bulk delete — same guard as the Settings tab it opens.
       { label: 'Data Management', path: '/settings?tab=data-management', icon: DeleteSweepIcon, roles: ['SUPER_ADMIN'], queryExact: true },
+      { label: 'Approval Chains', path: '/settings/approval-chains', icon: GavelIcon, roles: ['SUPER_ADMIN'] },
     ]},
   ]},
 ];

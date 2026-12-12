@@ -10,6 +10,14 @@ String fmtNum(num? value, {int decimals = 1}) {
 
 String fmtMoney(num? value, [String? currency]) => '${currency ?? 'TZS'} ${fmtNum(value ?? 0, decimals: 0)}';
 
+/// Money with cents (always two decimals), e.g. fuel costs: "TZS 1,250,400.50".
+String fmtMoneyCents(num? value, [String? currency]) {
+  final f = NumberFormat.decimalPattern()
+    ..minimumFractionDigits = 2
+    ..maximumFractionDigits = 2;
+  return '${currency ?? 'TZS'} ${f.format(value ?? 0)}';
+}
+
 /// Same compact rule as the web CFO dashboard: 1.25B, 12.5M, 950K, with a
 /// true minus sign for losses.
 String fmtCompact(num? value) {

@@ -11,6 +11,7 @@ import '../../widgets/ui.dart';
 import '../leadership/leadership_data.dart';
 import 'sync_status.dart';
 import '../fuel/fuel_boards.dart';
+import '../approvals/chain_widgets.dart';
 
 /// Personal operational desk (GET /operations/desk): what needs me, what is
 /// overdue, what is coming next. Works for every staff role.
@@ -50,6 +51,8 @@ class DeskTab extends ConsumerWidget {
               KpiTile(label: tr('Today'), value: summary.number('today'), icon: Iconsax.calendar_1, color: Accents.teal),
               KpiTile(label: tr('Blocked by my team'), value: summary.number('blockedByMyDepartment') ?? blocked.length, icon: Iconsax.danger, color: Accents.amber),
             ]),
+            // Someone named on an expense approval chain approves from here.
+            const Padding(padding: EdgeInsets.only(top: 12), child: PendingApprovalsCard(hideWhenEmpty: true)),
             if (needs.isEmpty && overdue.isEmpty && next.isEmpty && blocked.isEmpty)
               EmptyView(title: tr('All clear'), subtitle: tr('Nothing needs you right now.'), icon: Iconsax.like_1).animateIn(4),
             for (final (label, rows) in [(tr('Overdue'), overdue), (tr('Needs action'), needs), (tr('Blocked by my team'), blocked), (tr('Coming next'), next)])

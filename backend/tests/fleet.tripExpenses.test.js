@@ -27,6 +27,17 @@ vi.mock('../src/config/prisma.js', () => ({
     activityLog: { create: vi.fn(async () => ({})) },
   },
 }));
+// The approval chain has its own tests (approvals.chain.test.js); here we check the controller hands over to it.
+const chain = vi.hoisted(() => ({
+  onSubmitted: vi.fn(async () => {}),
+  statesFor: vi.fn(async () => new Map()),
+  approveExpense: vi.fn(async (id) => ({ id, status: 'COORDINATOR_APPROVED' })),
+  returnExpense: vi.fn(async (id, user, { reject, reason }) => {
+    if (reject && !reason) { const e = new Error('Give a reason when rejecting an expense'); e.statusCode = 400; throw e; }
+    return { id, status: reject ? 'REJECTED' : 'RETURNED' };
+  }),
+}));
+vi.mock('../src/services/approvals/chain.service.js', () => chain);
 vi.mock('../src/utils/fleetAccess.js', () => ({ canAccessFleetCompany: vi.fn(async () => true), fleetScopeWhere: vi.fn(async () => ({})) }));
 
 const fleet = await import('../src/controllers/fleet/financeController.js');
@@ -45,6 +56,7 @@ describe('trip expenses (extended)', () => {
     expect(status).toBe(201);
     expect(body.data).toMatchObject({ category: 'OTHER', categoryCode: 'LASHING', vehicleId: 'v1', driverId: 'd1', routeId: 'r1', paymentMethod: 'CASH', status: 'SUBMITTED', payee: 'Port gang' });
     expect(db.history).toEqual([expect.objectContaining({ action: 'CREATE', toStatus: 'SUBMITTED' })]);
+    expect(chain.onSubmitted).toHaveBeenCalledWith(expect.objectContaining({ id: body.data.id }), 'u1');
   });
 
   it('refuses a duplicate of the same trip, category, amount and day', async () => {
@@ -63,15 +75,15 @@ describe('trip expenses (extended)', () => {
     expect(locked.error.statusCode).toBe(409);
   });
 
-  it('enforces segregation of duties and asks why on rejection', async () => {
+  it('hands approve, return and reject to the approval chain', async () => {
     const { body } = await run(fleet.createExpense, { user: tm('creator'), body: { tripId: 't1', categoryCode: 'PARKING', amount: 5000, submit: true } });
-    const self = await run(fleet.transitionExpense, { user: tm('creator'), params: { id: body.data.id }, body: { to: 'COORDINATOR_APPROVED' } });
-    expect(self.error.statusCode).toBe(403);
+    const ok = await run(fleet.transitionExpense, { user: tm('reviewer'), params: { id: body.data.id }, body: { to: 'MANAGER_APPROVED', note: 'fine' } });
+    expect(chain.approveExpense).toHaveBeenCalledWith(body.data.id, expect.objectContaining({ id: 'reviewer' }), expect.objectContaining({ note: 'fine' }));
+    expect(ok.body.data.status).toBe('COORDINATOR_APPROVED');
     const noReason = await run(fleet.transitionExpense, { user: tm('reviewer'), params: { id: body.data.id }, body: { to: 'REJECTED' } });
     expect(noReason.error.statusCode).toBe(400);
     const returned = await run(fleet.transitionExpense, { user: tm('reviewer'), params: { id: body.data.id }, body: { to: 'RETURNED' } });
     expect(returned.body.data.status).toBe('RETURNED');
-    expect(db.history.at(-1)).toMatchObject({ action: 'TRANSITION', fromStatus: 'SUBMITTED', toStatus: 'RETURNED' });
   });
 
   it('rejects inactive or unknown categories', async () => {

@@ -116,9 +116,9 @@ void main() {
           'recent': [{'id': 'q1', 'trip': 'TR-1482', 'truck': 'T945DMT', 'driver': 'A. Mrema', 'route': 'DSM – Dodoma', 'litres': 500, 'status': 'APPROVED', 'isEmergency': false, 'createdAt': _ago(3)}],
         };
     await _pump(tester, _sessionFor('FUEL_MANAGER', _manager), const FuelHomeTab(), [
-      fuelDashboardProvider.overrideWith((ref, days) async {
-        asked.add(days);
-        return dash(days);
+      fuelDashboardProvider.overrideWith((ref, key) async {
+        asked.add(key.$1);
+        return dash(key.$1);
       }),
       fuelOverviewProvider.overrideWith((ref) async => {
             'prep': {'toPrepare': 4, 'litresToIssue': 3600},
@@ -131,7 +131,7 @@ void main() {
     ]);
     expect(find.text('Total fuel (this month)'), findsOneWidget);
     expect(find.text('↑ +6.2% vs last month'), findsOneWidget);
-    expect(find.text('USD 89,540'), findsOneWidget);
+    expect(find.text('USD 89,540.00'), findsOneWidget);
     expect(find.text('↑ +4.7% vs last month'), findsOneWidget); // cost
     expect(find.text('of 134 active trucks · 96%'), findsOneWidget);
     expect(find.text('↓ -36.4% vs last month'), findsOneWidget); // requests

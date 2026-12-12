@@ -163,17 +163,26 @@ const Vehicle360 = lazyWithRetry(() => import('./pages/fleet/Vehicle360.jsx'));
 const TruckHistory = lazyWithRetry(() => import('./pages/fleet/TruckHistory.jsx'));
 const Financials = lazyWithRetry(() => import('./pages/Financials.jsx'));
 const FinanceDashboard = lazyWithRetry(() => import('./pages/finance/FinanceDashboard.jsx'));
+const ManualJournals = lazyWithRetry(() => import('./pages/finance/ManualJournals.jsx'));
+const Approvals = lazyWithRetry(() => import('./pages/approvals/Approvals.jsx'));
+const ApprovalChains = lazyWithRetry(() => import('./pages/approvals/ApprovalChains.jsx'));
 const FinanceTrucks = lazyWithRetry(() => import('./pages/finance/TruckProfitability.jsx'));
 const FinanceTrips = lazyWithRetry(() => import('./pages/finance/TripCosting.jsx'));
 const FinanceReceivables = lazyWithRetry(() => import('./pages/finance/Receivables.jsx'));
 const FinancePayables = lazyWithRetry(() => import('./pages/finance/Payables.jsx'));
 const FinanceExpenses = lazyWithRetry(() => import('./pages/finance/Expenses.jsx'));
 const FinanceCash = lazyWithRetry(() => import('./pages/finance/CashBank.jsx'));
+const FinanceTransactions = lazyWithRetry(() => import('./pages/finance/Transactions.jsx'));
 const FinanceSettings = lazyWithRetry(() => import('./pages/finance/FinanceSettings.jsx'));
 const FinanceRoutes = lazyWithRetry(() => import('./pages/finance/RouteProfitability.jsx'));
 const FinanceReconciliation = lazyWithRetry(() => import('./pages/finance/Reconciliation.jsx'));
 const FinanceRouteCosts = lazyWithRetry(() => import('./pages/finance/RouteCosts.jsx'));
 const FinanceAccounting = lazyWithRetry(() => import('./pages/finance/AccountingExport.jsx'));
+const FinanceOverview = lazyWithRetry(() => import('./pages/finance/BusinessOverview.jsx'));
+const FinanceStatements = lazyWithRetry(() => import('./pages/finance/FinancialStatements.jsx'));
+const FinanceCustomerLedger = lazyWithRetry(() => import('./pages/finance/Ledgers.jsx').then((m) => ({ default: m.CustomerLedger })));
+const FinanceVendorLedger = lazyWithRetry(() => import('./pages/finance/Ledgers.jsx').then((m) => ({ default: m.VendorLedger })));
+const FinanceBankRec = lazyWithRetry(() => import('./pages/finance/BankReconciliation.jsx'));
 const Driver360 = lazyWithRetry(() => import('./pages/fleet/Driver360.jsx'));
 const DriverProfile = lazyWithRetry(() => import('./pages/fleet/DriverProfile.jsx'));
 const FleetQrDetails = lazyWithRetry(() => import('./pages/fleet/FleetQrDetails.jsx'));
@@ -306,7 +315,7 @@ function FinancialsAccess({ children }) {
 }
 
 // Finance module pages. The API enforces the same roles (services/finance/constants.js).
-const FINANCE_VIEW_ROLES = ['SUPER_ADMIN', 'GCFO', 'GCEO', 'GENERAL_MANAGER', 'FINANCE_MANAGER', 'FINANCE_ASSISTANT', 'TREASURY'];
+const FINANCE_VIEW_ROLES = ['SUPER_ADMIN', 'GCFO', 'GCEO', 'GENERAL_MANAGER', 'FINANCE_MANAGER', 'FINANCE_OFFICER', 'FINANCE_ASSISTANT', 'TREASURY'];
 const FINANCE_COSTING_ROLES = [...FINANCE_VIEW_ROLES, 'OPERATIONS_MANAGER', 'TRANSPORT_MANAGER'];
 function FinanceAccess({ roles = FINANCE_VIEW_ROLES, children }) {
   const { user } = useAuth();
@@ -333,6 +342,7 @@ export default function App() {
         <Route path="executive" element={<Navigate to="/" replace />} />
         <Route path="financials" element={<FinancialsAccess><Financials /></FinancialsAccess>} />
         <Route path="finance" element={<FinanceAccess><FinanceDashboard /></FinanceAccess>} />
+        <Route path="finance/journals" element={<FinanceAccess><ManualJournals /></FinanceAccess>} />
         <Route path="finance/trucks" element={<FinanceAccess roles={FINANCE_COSTING_ROLES}><FinanceTrucks /></FinanceAccess>} />
         <Route path="finance/trips" element={<FinanceAccess roles={FINANCE_COSTING_ROLES}><FinanceTrips /></FinanceAccess>} />
         <Route path="finance/routes" element={<FinanceAccess roles={FINANCE_COSTING_ROLES}><FinanceRoutes /></FinanceAccess>} />
@@ -343,8 +353,14 @@ export default function App() {
         <Route path="finance/payables" element={<FinanceAccess><FinancePayables /></FinanceAccess>} />
         <Route path="finance/expenses" element={<FinanceAccess><FinanceExpenses /></FinanceAccess>} />
         <Route path="finance/cash" element={<FinanceAccess><FinanceCash /></FinanceAccess>} />
+        <Route path="finance/transactions" element={<FinanceAccess><FinanceTransactions /></FinanceAccess>} />
         <Route path="finance/settings" element={<FinanceAccess><FinanceSettings /></FinanceAccess>} />
         <Route path="finance/accounting" element={<FinanceAccess><FinanceAccounting /></FinanceAccess>} />
+        <Route path="finance/overview" element={<FinanceAccess><FinanceOverview /></FinanceAccess>} />
+        <Route path="finance/statements" element={<FinanceAccess><FinanceStatements /></FinanceAccess>} />
+        <Route path="finance/ledgers/customers" element={<FinanceAccess><FinanceCustomerLedger /></FinanceAccess>} />
+        <Route path="finance/ledgers/vendors" element={<FinanceAccess><FinanceVendorLedger /></FinanceAccess>} />
+        <Route path="finance/bank-reconciliation" element={<FinanceAccess><FinanceBankRec /></FinanceAccess>} />
         {/* Consolidated issue experience. Old bookmarked ICT URLs remain as safe redirects only. */}
         <Route path="tickets" element={<LegacyIssueListRedirect />} />
         <Route path="tickets/:id" element={<LegacyIssueDetailRedirect />} />
@@ -364,6 +380,8 @@ export default function App() {
         <Route path="notes" element={<MyNotes />} />
         <Route path="profile" element={<MyProfile />} />
         <Route path="notifications" element={<Notifications />} />
+        <Route path="approvals" element={<Approvals />} />
+        <Route path="settings/approval-chains" element={<ApprovalChains />} />
         <Route path="chat" element={<Chats />} />
         <Route path="my-desk" element={<MyDeskRoute />} />
 

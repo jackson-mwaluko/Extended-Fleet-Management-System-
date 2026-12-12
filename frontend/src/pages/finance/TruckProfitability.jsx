@@ -38,6 +38,7 @@ import {
 import {
   DateField, Delta, FilterSelect, KpiCard, ModernTable, PageHeader, Pill, PresetPills, cardSx, pctChange,
 } from './modernUi.jsx';
+import { DetailShimmer } from '../../components/common/Shimmer.jsx';
 
 function TruckStatement({ vehicleId, params, onClose }) {
   const theme = useTheme();
@@ -53,7 +54,7 @@ function TruckStatement({ vehicleId, params, onClose }) {
         <IconButton onClick={onClose}><CloseIcon /></IconButton>
       </DialogTitle>
       <DialogContent dividers>
-        {loading && <LinearProgress />}
+        {loading && !s && <DetailShimmer />}
         {s && (
           <>
             <Grid container spacing={2}>
@@ -242,7 +243,7 @@ export default function TruckProfitability() {
   ];
 
   return (
-    <Deck label="Truck profitability">
+    <Deck label="Truck profitability" loading={loading && !data}>
       <PageHeader
         icon={BarChartIcon}
         title="Truck Profitability"
@@ -287,7 +288,6 @@ export default function TruckProfitability() {
 
       {filtered && <Alert severity="info" sx={{ mb: 2 }}>With a route, customer, driver or status filter, only costs of the matching trips are counted (general truck costs are left out).</Alert>}
       {error && <Alert severity="error" sx={{ mb: 2 }}>{error}</Alert>}
-      {loading && <LinearProgress sx={{ mb: 2, borderRadius: 1 }} />}
 
       {/* KPIs */}
       <Grid container spacing={1.5} sx={{ mb: 2.5 }}>
@@ -335,8 +335,8 @@ export default function TruckProfitability() {
           />
         ) : (
           <>
-            {routes.loading && <LinearProgress sx={{ mb: 1 }} />}
             <ModernTable
+              loading={routes.loading}
               rowKey="key"
               rows={routes.data?.rows || []}
               columns={routeColumns}

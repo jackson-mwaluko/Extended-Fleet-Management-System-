@@ -42,8 +42,8 @@ import {
   CountPills, DateField, Delta, GROUP_COLOUR, KpiCard, ModernTable, PageHeader, Panel, PresetPills, SegmentTabs, actionButtonSx, cardSx, iconButtonSx, pageFieldSx, pctChange,
 } from './modernUi.jsx';
 
-const RECORD = ['SUPER_ADMIN', 'FINANCE_MANAGER', 'FINANCE_ASSISTANT', 'TREASURY'];
-const VERIFY = ['SUPER_ADMIN', 'FINANCE_MANAGER', 'FINANCE_ASSISTANT', 'TREASURY', 'GCFO'];
+const RECORD = ['SUPER_ADMIN', 'FINANCE_MANAGER', 'FINANCE_OFFICER', 'FINANCE_ASSISTANT', 'TREASURY'];
+const VERIFY = ['SUPER_ADMIN', 'FINANCE_MANAGER', 'FINANCE_OFFICER', 'TREASURY', 'GCFO'];
 const APPROVE = ['SUPER_ADMIN', 'FINANCE_MANAGER', 'GCFO', 'GCEO'];
 const SOURCES = { FUEL: 'Fuel issued', DRIVER_EARNING: 'Driver mileage', TRIP_EXPENSE: 'Trip expense', FINE: 'Fine', WORKSHOP_JOB: 'Workshop job', FIN_EXPENSE: 'Finance expense', SUPPLIER_BILL: 'Supplier bill', DEPOT_LOSS: 'Depot loss' };
 const SOURCE_COLOUR = { FUEL: '#8b5cf6', DRIVER_EARNING: '#3b82f6', TRIP_EXPENSE: '#14b8a6', FINE: '#ef4444', WORKSHOP_JOB: '#eab308', FIN_EXPENSE: '#f97316', SUPPLIER_BILL: '#64748b', DEPOT_LOSS: '#a855f7' };
@@ -130,7 +130,7 @@ export default function Expenses() {
   const TABS = [['company', 'Company expenses', OfficeIcon], ['feed', 'Operational feed', FeedIcon]];
 
   return (
-    <Deck label="Expenses">
+    <Deck label="Expenses" loading={summary.loading && !summary.data}>
       <PageHeader
         icon={ExpenseIcon}
         title="Expenses"
@@ -153,7 +153,6 @@ export default function Expenses() {
       </Stack>
 
       {summary.error && <Alert severity="error" sx={{ mb: 2 }}>{summary.error}</Alert>}
-      {summary.loading && <LinearProgress sx={{ mb: 2, borderRadius: 1 }} />}
 
       {/* KPIs */}
       <Grid container spacing={1.5} sx={{ mb: 2.5 }}>
@@ -250,8 +249,8 @@ export default function Expenses() {
             />
           </Stack>
           {pendingView && <Typography variant="caption" color="text.secondary" display="block" sx={{ mb: 1 }}>Showing every expense still waiting, whenever it was submitted.</Typography>}
-          {expenses.loading && <LinearProgress sx={{ mb: 1 }} />}
           <ModernTable
+            loading={expenses.loading}
             rows={shown}
             noun="expenses"
             empty={pendingView ? 'Nothing waiting for verification or approval.' : 'No company expenses in this period.'}
@@ -322,8 +321,8 @@ export default function Expenses() {
               InputProps={{ startAdornment: <InputAdornment position="start"><SearchIcon fontSize="small" sx={{ color: 'text.secondary' }} /></InputAdornment> }}
             />
           </Stack>
-          {feed.loading && <LinearProgress sx={{ mb: 1 }} />}
           <ModernTable
+            loading={feed.loading}
             rowKey="sourceId"
             rows={feedShown}
             noun="costs"

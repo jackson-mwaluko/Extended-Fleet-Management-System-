@@ -32,11 +32,11 @@ import TollIcon from '@mui/icons-material/TollOutlined';
 import InfoIcon from '@mui/icons-material/InfoOutlined';
 import GlobeIcon from '@mui/icons-material/PublicOutlined';
 import NotesIcon from '@mui/icons-material/DescriptionOutlined';
-import StationIcon from '@mui/icons-material/LocalGasStationOutlined';
 import ParkingIcon from '@mui/icons-material/LocalParkingOutlined';
 import PlaceField from './PlaceField.jsx';
 import { CHARGE_KINDS, EconomicsPanel, PathRecommendation, blankCharge } from './RouteEconomics.jsx';
 import { HOWO_PICTURE } from '../dashboard/TruckPicture.jsx';
+import StationPicker, { stationPrice } from './StationPicker.jsx';
 
 export const blankPoint = () => ({ locationName: '', stationName: '', expectedLitres: '', distanceFromOriginKm: '', pricePerLitre: '', currency: 'TZS', region: '', country: '' });
 const COUNTRIES = ['Tanzania (TZ)', 'Zambia (ZM)', 'DR Congo (CD)', 'Malawi (MW)', 'Kenya (KE)', 'Uganda (UG)', 'Rwanda (RW)', 'Burundi (BI)', 'Mozambique (MZ)', 'Zimbabwe (ZW)', 'South Africa (ZA)'];
@@ -361,7 +361,24 @@ export default function RouteFormDialog({ open, form, setForm, onClose, onSave, 
                     <Stack key={pt.id || i} direction="row" spacing={1.5} alignItems="center">
                       <Num n={n + 1} color={C.fuel} />
                       <Grid container spacing={1.5} sx={field}>
-                        <Grid item xs={12} sm={6} md={3}><TextField fullWidth label="Fuel station *" placeholder="e.g. Lake Oil – Chalinze" value={pt.stationName || ''} onChange={(e) => listSet('refuelPoints', i, 'stationName', e.target.value)} InputProps={iconAdorn(StationIcon)} /></Grid>
+                        <Grid item xs={12} sm={6} md={3}>
+                          <StationPicker
+                            size="medium" label="Fuel station *" placeholder="e.g. Lake Oil – Chalinze" value={pt.stationName || ''} stationId={pt.stationId || null}
+                            onChange={(st, name) => setForm((f) => ({
+                              ...f,
+                              refuelPoints: f.refuelPoints.map((x, j) => {
+                                if (j !== i) return x;
+                                if (!st) return { ...x, stationId: null, stationName: name };
+                                const price = stationPrice(st);
+                                return {
+                                  ...x, stationId: st.id, stationName: st.name,
+                                  locationName: x.locationName || st.town || st.region || '', region: x.region || st.region || '', country: x.country || st.country || '',
+                                  pricePerLitre: price ? String(price.pricePerLitre) : x.pricePerLitre, currency: price?.currency || st.currency || x.currency,
+                                };
+                              }),
+                            }))}
+                          />
+                        </Grid>
                         <Grid item xs={12} sm={6} md={2}><TextField fullWidth label="Place" placeholder="e.g. Chalinze" value={pt.locationName} onChange={(e) => listSet('refuelPoints', i, 'locationName', e.target.value)} /></Grid>
                         <Grid item xs={4} md={1.5}><TextField fullWidth type="number" label="Litres" placeholder="e.g. 400" value={pt.expectedLitres ?? ''} onChange={(e) => listSet('refuelPoints', i, 'expectedLitres', e.target.value)} /></Grid>
                         <Grid item xs={4} md={1.5}><TextField fullWidth type="number" label="Distance (km)" placeholder="e.g. 120" value={pt.distanceFromOriginKm ?? ''} onChange={(e) => listSet('refuelPoints', i, 'distanceFromOriginKm', e.target.value)} /></Grid>

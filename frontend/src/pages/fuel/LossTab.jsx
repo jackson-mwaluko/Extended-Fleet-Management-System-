@@ -6,7 +6,7 @@
 import { useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import {
-  Alert, Box, Button, Card, Divider, Drawer, Grid, IconButton, LinearProgress, Stack, TextField, Typography,
+  Alert, Box, Button, Card, Divider, Drawer, Grid, IconButton, Stack, TextField, Typography,
 } from '@mui/material';
 import CloseIcon from '@mui/icons-material/CloseRounded';
 import SearchIcon from '@mui/icons-material/ManageSearchRounded';
@@ -19,6 +19,7 @@ import { CountPills, ModernTable, SegmentTabs, cardSx } from '../finance/modernU
 import {
   ExportButton, Fact, LOSS_CAUSES, LOSS_STATUS, LossStatus, Ratio, btnSx, cap, causeLabel, errorText, fmt, fmtDate, litres, money,
 } from './_fuelUi.jsx';
+import { DetailShimmer } from '../../components/common/Shimmer.jsx';
 
 const SOURCE = { DAILY_UPDATE: 'daily update', FUEL_REQUEST: 'fuel request', FILL_GAUGE: 'gauge at fill', POST_TRIP: 'post-trip check' };
 const thisMonth = () => new Date().toISOString().slice(0, 7);
@@ -86,7 +87,7 @@ function CaseDrawer({ id, access, onClose, onChanged }) {
         {c && <LossStatus status={c.status} />}
         <IconButton onClick={onClose}><CloseIcon /></IconButton>
       </Stack>
-      {res.loading && <LinearProgress />}
+      {res.loading && !c && <DetailShimmer />}
       {c && (
         <Box sx={{ p: 2, overflowY: 'auto' }}>
           {c.readingMissing && <Alert severity="warning" sx={{ mb: 2 }}>A tank reading at the start or end of the trip is missing, so the tank is taken as ending where it started. Check before confirming.</Alert>}
@@ -215,9 +216,9 @@ function HrSchedule() {
         <ExportButton kind="hr" params={{ period }} toast={toast} label="Export for payroll" />
       </Stack>
       {error && <Alert severity="error">{error}</Alert>}
-      {loading && <LinearProgress sx={{ borderRadius: 1 }} />}
       <Card sx={{ ...cardSx, p: { xs: 1.5, sm: 2 } }}>
         <ModernTable
+          loading={loading}
           rows={rows}
           rowKey="caseId"
           noun="deductions"
@@ -288,9 +289,9 @@ export default function LossTab({ access }) {
             <TextField size="small" placeholder="Case, trip, truck, driver" value={q} onChange={(e) => setQ(e.target.value)} sx={{ minWidth: 240, '& .MuiOutlinedInput-root': { borderRadius: '10px', bgcolor: 'background.paper' } }} />
           </Stack>
           {list.error && <Alert severity="error">{list.error}</Alert>}
-          {list.loading && <LinearProgress sx={{ borderRadius: 1 }} />}
           <Card sx={{ ...cardSx, p: { xs: 1.5, sm: 2 } }}>
             <ModernTable
+              loading={list.loading}
               rows={rows}
               noun="cases"
               onRowClick={(r) => setOpenId(r.id)}

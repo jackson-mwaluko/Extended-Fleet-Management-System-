@@ -5,6 +5,9 @@
 import { ViewCurrencySelect } from './fxRates.jsx';
 import TripInvoiceDialog from './TripInvoiceDialog.jsx';
 import { useMemo, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
+import LedgerIcon from '@mui/icons-material/MenuBookOutlined';
+import { ledgerFor } from './_books.jsx';
 import {
   Alert, Box, Button, Card, Checkbox, Dialog, DialogActions, DialogContent, DialogTitle, Grid, IconButton, InputAdornment, LinearProgress, MenuItem, Stack, TextField,
   Tooltip, Typography, useTheme,
@@ -41,8 +44,9 @@ import {
   AgeingDonut, CountPills, Delta, DueDate, KpiCard, ModernTable, PageHeader, Panel, Pill, ProgressCell, SegmentTabs, actionButtonSx, cardSx, iconButtonSx, monthLabel, pageFieldSx,
   pctChange,
 } from './modernUi.jsx';
+import { DetailShimmer } from '../../components/common/Shimmer.jsx';
 
-const RECORD = ['SUPER_ADMIN', 'FINANCE_MANAGER', 'FINANCE_ASSISTANT', 'TREASURY'];
+const RECORD = ['SUPER_ADMIN', 'FINANCE_MANAGER', 'FINANCE_OFFICER', 'FINANCE_ASSISTANT', 'TREASURY'];
 const APPROVE = ['SUPER_ADMIN', 'FINANCE_MANAGER', 'GCFO', 'GCEO'];
 
 function InvoiceDialog({ id, accounts, onClose, onChanged }) {
@@ -77,7 +81,7 @@ function InvoiceDialog({ id, accounts, onClose, onChanged }) {
         <IconButton onClick={onClose}><CloseIcon /></IconButton>
       </DialogTitle>
       <DialogContent dividers>
-        {loading && <LinearProgress />}
+        {loading && !inv && <DetailShimmer />}
         {inv?.status === 'DRAFT' && (
           <Alert severity="info" sx={{ mb: 2, borderRadius: '10px' }}>
             This invoice is a draft: the PDF is marked &ldquo;Draft · not approved&rdquo;. Have it approved, then download it again to send to the customer.
@@ -244,9 +248,11 @@ export default function Receivables() {
   const { user } = useAuth();
   const theme = useTheme();
   // ?tab=ready comes from the "Ready to bill" notice and the dashboard.
-  const [tab, setTab] = useState(() => { try { return new URLSearchParams(window.location.search).get('tab') === 'ready' ? 'ready' : 'invoices'; } catch { return 'invoices'; } });
-  const [view, setView] = useState('OPEN');
-  const [q, setQ] = useState('');
+  const navigate = useNavigate();
+  const initialQ = (() => { try { return new URLSearchParams(window.location.search).get('q') || ''; } catch { return ''; } })();
+  const [tab, setTab] = useState(() => { try { return new URLSearchParams(window.location.search).get('tab') === 'ready' && !initialQ ? 'ready' : 'invoices'; } catch { return 'invoices'; } });
+  const [view, setView] = useState(() => { const v = (() => { try { return new URLSearchParams(window.location.search).get('view'); } catch { return null; } })(); return STATUS_VIEWS.some(([k]) => k === v) ? v : (initialQ ? 'all' : 'OPEN'); });
+  const [q, setQ] = useState(initialQ);
   const [currency, setCurrency] = useState('');
   const [openId, setOpenId] = useState(null);
   const [selected, setSelected] = useState([]);
@@ -279,7 +285,7 @@ export default function Receivables() {
   const TABS = [['invoices', `Invoices (${allInvoices.length})`, InvoiceIcon], ['ready', `Ready to bill (${ready.length})`, TruckIcon], ['customers', `Customers (${s?.rows?.length ?? 0})`, PeopleIcon]];
 
   return (
-    <Deck label="Receivables">
+    <Deck label="Receivables" loading={(summary.loading && !summary.data) || (invoices.loading && !invoices.data)}>
       <PageHeader
         icon={ReceivableIcon}
         title="Receivables"
@@ -287,6 +293,7 @@ export default function Receivables() {
         actions={(
           <>
             <Tooltip title="Refresh"><IconButton onClick={refreshAll} disabled={invoices.refreshing} sx={iconButtonSx}><RefreshIcon /></IconButton></Tooltip>
+            <Button variant="outlined" startIcon={<LedgerIcon />} onClick={() => navigate('/finance/ledgers/customers')} sx={{ ...actionButtonSx, bgcolor: 'background.paper' }}>Customer ledger</Button>
             <Button variant="outlined" startIcon={<DownloadIcon />} onClick={() => downloadExport('customers', {}, toast)} sx={{ ...actionButtonSx, bgcolor: 'background.paper' }}>Customer report</Button>
             {canRecord && <Button variant="contained" startIcon={<AddIcon />} onClick={() => { setSelected([]); if (ready.length) setBilling(true); else setCreating(true); }} sx={actionButtonSx}>New invoice</Button>}
           </>
@@ -294,7 +301,6 @@ export default function Receivables() {
       />
 
       {summary.error && <Alert severity="error" sx={{ mb: 2 }}>{summary.error}</Alert>}
-      {(summary.loading || invoices.loading) && <LinearProgress sx={{ mb: 2, borderRadius: 1 }} />}
 
       {/* KPIs */}
       <Grid container spacing={1.5} sx={{ mb: 2.5 }}>
@@ -391,8 +397,8 @@ export default function Receivables() {
               </Button>
             )}
           </Stack>
-          {billable.loading && <LinearProgress />}
           <ModernTable
+            loading={billable.loading}
             rowKey="tripId"
             rows={ready}
             noun="trips"
@@ -431,6 +437,7 @@ export default function Receivables() {
           </Stack>
           <ModernTable
             rowKey="customer"
+            onRowClick={(r) => r.customer && navigate(ledgerFor('customers', r.customer))}
             rows={s?.rows || []}
             noun="customers"
             empty="No invoiced customers yet."
