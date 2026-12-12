@@ -26,7 +26,7 @@ import { api } from '../../api/client.js';
 import { bestPosition, nearestLocation, formatDistance, MAX_ACCURACY_M } from '../../utils/geo.js';
 import { TYPE } from '../../theme/typeScale.js';
 
-const btn = { borderRadius: '12px', textTransform: 'none', fontWeight: 800, boxShadow: 'none', height: 44, px: 2.25 };
+const btn = { borderRadius: '10px', textTransform: 'none', fontWeight: 800, fontSize: TYPE.body, boxShadow: 'none', height: 42, px: 2.25, whiteSpace: 'nowrap' };
 const MODEL_URL = `${import.meta.env.BASE_URL || '/'}models/face`;
 const MIN_FACE_SHARE = 0.18; // the face must fill this much of the frame width
 const LIVE_LIMIT_MS = 30000; // the head turns must be done within this time
@@ -248,9 +248,10 @@ export default function ClockDialog({ open, type, onClose, onDone }) {
   const liveHint = !face.ok && face.hint ? face.hint : null;
 
   return (
-    <Dialog open={open} onClose={step === 'sending' ? undefined : onClose} maxWidth="xs" fullWidth PaperProps={{ sx: { borderRadius: '20px' } }}>
-      <Stack direction="row" alignItems="flex-start" justifyContent="space-between" sx={{ px: 3, pt: 2.5 }}>
-        <Box>
+    <Dialog open={open} onClose={step === 'sending' ? undefined : onClose} maxWidth="xs" fullWidth PaperProps={{ sx: { borderRadius: '16px' } }}>
+      <Stack direction="row" spacing={1.5} alignItems="center" sx={{ px: 3, pt: 2.5 }}>
+        <Box sx={{ width: 40, height: 40, flexShrink: 0, borderRadius: '12px', display: 'grid', placeItems: 'center', color: 'primary.main', bgcolor: (t) => alpha(t.palette.primary.main, 0.12) }}><CameraIcon sx={{ fontSize: 22 }} /></Box>
+        <Box sx={{ flex: 1, minWidth: 0 }}>
           <Typography component="h2" sx={{ fontSize: TYPE.section, fontWeight: 900 }}>{title}</Typography>
           <Typography color="text.secondary" sx={{ fontSize: TYPE.small }}>A live selfie and your location are needed to record attendance.</Typography>
         </Box>
@@ -263,7 +264,7 @@ export default function ClockDialog({ open, type, onClose, onDone }) {
           <Typography sx={{ fontSize: TYPE.body, fontWeight: 700 }} data-testid="clock-location">{where}</Typography>
         </Stack>
 
-        {problem && <Alert severity="error" sx={{ mb: 2, borderRadius: '12px' }}>{problem}</Alert>}
+        {problem && <Alert severity="error" sx={{ mb: 2, borderRadius: '12px', fontSize: TYPE.body }}>{problem}</Alert>}
 
         {(step === 'camera' || step === 'review' || step === 'sending') && (
           <Box sx={{ position: 'relative', borderRadius: '16px', overflow: 'hidden', bgcolor: '#0f172a', aspectRatio: '4 / 3' }}>

@@ -6,24 +6,23 @@
  */
 import { useCallback, useEffect, useState, useSyncExternalStore } from 'react';
 import {
-  Alert, Box, Button, Card, Dialog, DialogActions, DialogContent, DialogTitle, IconButton, Stack, Tab, Tabs, TextField, Tooltip, Typography,
+  Alert, Box, Button, Dialog, DialogActions, DialogContent, DialogTitle, IconButton, Stack, Tab, Tabs, TextField, Tooltip, Typography,
 } from '@mui/material';
 import { alpha } from '@mui/material/styles';
 import LockIcon from '@mui/icons-material/LockOutlined';
 import VisibleIcon from '@mui/icons-material/VisibilityOutlined';
 import HiddenIcon from '@mui/icons-material/VisibilityOffOutlined';
-import TruckIcon from '@mui/icons-material/LocalShippingOutlined';
 import { api } from '../../api/client.js';
 import { TYPE } from '../../theme/typeScale.js';
+import {
+  Foot, HR, HrPageHeader, IconTile, Kpi, hrButtonSx, hrCard,
+} from '../hr/hrUi.jsx';
 
 /* ── Look ───────────────────────────────────────────────────────────────── */
 
-export const card = {
-  borderRadius: '18px', border: '1px solid', borderColor: (t) => alpha(t.palette.text.primary, 0.07), backgroundImage: 'none',
-  boxShadow: (t) => (t.palette.mode === 'light' ? '0 1px 2px rgba(16,24,40,.04), 0 8px 24px rgba(16,24,40,.05)' : 'none'),
-};
-export const btn = { borderRadius: '12px', textTransform: 'none', fontWeight: 800, boxShadow: 'none', height: 44, px: 2.25, fontSize: TYPE.body };
-export const field = { '& .MuiOutlinedInput-root': { borderRadius: '12px' }, '& .MuiInputBase-input': { fontSize: TYPE.body }, '& .MuiInputLabel-root': { fontSize: TYPE.body } };
+export const card = hrCard;
+export const btn = { ...hrButtonSx, height: 42 };
+export const field = { '& .MuiOutlinedInput-root': { borderRadius: '10px' }, '& .MuiInputBase-input': { fontSize: TYPE.body }, '& .MuiInputLabel-root': { fontSize: TYPE.body } };
 export const labelSx = { fontSize: TYPE.body };
 export const money = (n) => Number(n || 0).toLocaleString('en-US', { maximumFractionDigits: 0 });
 export const MASK = '••••••';
@@ -52,78 +51,47 @@ export function inWindow(date, win, now = new Date()) {
 }
 export const WINDOWS = [['', 'All periods'], ['MONTH', 'This month'], ['3M', 'Last 3 months'], ['YEAR', 'This year']];
 
+/** A tinted status pill with an icon (or a dot), in a given colour. */
 export function Pill({ label, color, icon: Icon, title }) {
   const body = (
-    <Box component="span" sx={{ display: 'inline-flex', alignItems: 'center', gap: 0.6, px: 1.1, py: 0.35, borderRadius: '8px', fontSize: TYPE.small, fontWeight: 800, whiteSpace: 'nowrap', color, bgcolor: alpha(color, 0.1) }}>
-      {Icon ? <Icon sx={{ fontSize: 15 }} /> : <Box component="span" sx={{ width: 7, height: 7, borderRadius: '50%', bgcolor: color }} />}{label}
+    <Box component="span" sx={{ display: 'inline-flex', alignItems: 'center', gap: 0.5, px: 1, py: 0.25, borderRadius: '7px', fontSize: TYPE.small, fontWeight: 800, whiteSpace: 'nowrap', color, bgcolor: alpha(color, 0.12) }}>
+      {Icon ? <Icon sx={{ fontSize: TYPE.body }} /> : <Box component="span" sx={{ width: 7, height: 7, borderRadius: '50%', bgcolor: color }} />}{label}
     </Box>
   );
   return title ? <Tooltip title={title}>{body}</Tooltip> : body;
 }
 
-export function Hero({ icon: Icon, title, lede, children }) {
-  return (
-    <Card sx={{
-      ...card, position: 'relative', overflow: 'hidden', p: { xs: 2.25, md: 2.75 }, mb: 2.5,
-      background: (t) => `linear-gradient(100deg, ${alpha(t.palette.primary.main, t.palette.mode === 'dark' ? 0.18 : 0.08)} 0%, ${alpha('#a855f7', 0.06)} 55%, transparent 100%)`,
-    }}
-    >
-      <Box component="svg" viewBox="0 0 600 120" preserveAspectRatio="none" aria-hidden sx={{ position: 'absolute', right: 0, bottom: 0, width: { xs: '100%', md: '60%' }, height: '100%', pointerEvents: 'none' }}>
-        <path d="M0 120 C 120 110, 200 40, 330 50 S 520 20, 600 0 L 600 120 Z" fill={alpha('#7c3aed', 0.08)} />
-        <path d="M120 120 C 240 112, 320 70, 430 76 S 560 60, 600 46 L 600 120 Z" fill={alpha('#a855f7', 0.1)} />
-      </Box>
-      <Stack aria-hidden direction="row" spacing={-1} sx={{ position: 'absolute', right: { md: 32 }, bottom: 6, display: { xs: 'none', md: 'flex' }, color: (t) => alpha(t.palette.primary.main, 0.55) }}>
-        {[44, 52, 60, 70].map((s) => <TruckIcon key={s} sx={{ fontSize: s }} />)}
-      </Stack>
-      <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2} alignItems={{ sm: 'center' }} justifyContent="space-between" sx={{ position: 'relative' }}>
-        <Stack direction="row" spacing={2} alignItems="center">
-          <Box sx={{ width: 64, height: 64, flexShrink: 0, borderRadius: '16px', display: 'grid', placeItems: 'center', color: 'primary.main', bgcolor: (t) => alpha(t.palette.background.paper, 0.85), boxShadow: '0 4px 14px rgba(79,70,229,.15)' }}>
-            <Icon sx={{ fontSize: 34 }} />
-          </Box>
-          <Box sx={{ minWidth: 0 }}>
-            <Typography component="h1" sx={{ fontSize: TYPE.pageTitle, fontWeight: 900, letterSpacing: '-0.025em', lineHeight: 1.15 }}>{title}</Typography>
-            <Typography color="text.secondary" sx={{ fontSize: TYPE.lede }}>{lede}</Typography>
-          </Box>
-        </Stack>
-        {children && <Box sx={{ position: 'relative', mr: { md: 36 } }}>{children}</Box>}
-      </Stack>
-    </Card>
-  );
+/** The page header (HR look): icon tile, title, lede, and actions on the right. */
+export function Hero({ icon, title, lede, children }) {
+  return <HrPageHeader icon={icon} title={title} subtitle={lede} actions={children} />;
 }
 
-export function Figure({ icon: Icon, color, label, value, hint }) {
-  return (
-    <Card sx={{ ...card, p: 2, display: 'flex', alignItems: 'center', gap: 1.75, minWidth: 0, background: (t) => `linear-gradient(135deg, ${alpha(color, t.palette.mode === 'dark' ? 0.14 : 0.07)}, transparent 70%)` }}>
-      <Box sx={{ width: 52, height: 52, borderRadius: '14px', display: 'grid', placeItems: 'center', flexShrink: 0, color, bgcolor: alpha(color, 0.13) }}><Icon /></Box>
-      <Box sx={{ minWidth: 0, flex: 1 }}>
-        <Typography sx={{ fontSize: TYPE.body, fontWeight: 750 }} noWrap>{label}</Typography>
-        <Typography sx={{ fontSize: TYPE.figure, fontWeight: 900, lineHeight: 1.15, letterSpacing: '-0.02em', fontVariantNumeric: 'tabular-nums' }} noWrap>{value}</Typography>
-        {hint && <Typography sx={{ fontSize: TYPE.tiny, color: 'text.secondary' }} noWrap>{hint}</Typography>}
-      </Box>
-    </Card>
-  );
+/** A figure card (HR Kpi look). */
+export function Figure({ icon, color = HR.primary, label, value, hint }) {
+  return <Kpi icon={icon} color={color} label={label} value={value}>{hint ? <Foot>{hint}</Foot> : null}</Kpi>;
 }
 
 /** A small figure tile inside a card (Current Salary, Existing Balance …). */
-export function Tile({ icon: Icon, label, value, hint, color = '#4f46e5' }) {
+export function Tile({ icon, label, value, hint, color = HR.primary }) {
   return (
-    <Box sx={{ p: 1.75, borderRadius: '14px', border: '1px solid', borderColor: (t) => alpha(t.palette.text.primary, 0.08), display: 'flex', alignItems: 'center', gap: 1.5, minWidth: 0 }}>
-      <Box sx={{ width: 44, height: 44, borderRadius: '12px', display: 'grid', placeItems: 'center', flexShrink: 0, color, bgcolor: alpha(color, 0.1) }}><Icon /></Box>
+    <Box sx={{ p: 1.5, borderRadius: '14px', border: '1px solid', borderColor: alpha(color, 0.16), bgcolor: alpha(color, 0.04), display: 'flex', alignItems: 'center', gap: 1.25, minWidth: 0 }}>
+      <IconTile icon={icon} color={color} size={38} />
       <Box sx={{ minWidth: 0 }}>
-        <Typography sx={{ fontSize: TYPE.small, color: 'text.secondary' }} noWrap>{label}</Typography>
-        <Typography sx={{ fontSize: TYPE.section, fontWeight: 850, fontVariantNumeric: 'tabular-nums' }} noWrap>{value}</Typography>
-        {hint && <Typography sx={{ fontSize: TYPE.tiny, color: 'text.secondary' }} noWrap>{hint}</Typography>}
+        <Typography sx={{ fontSize: TYPE.small, fontWeight: 700, color: 'text.secondary', lineHeight: 1.25 }}>{label}</Typography>
+        <Typography sx={{ fontSize: TYPE.section, fontWeight: 850, fontVariantNumeric: 'tabular-nums', wordBreak: 'break-word' }}>{value}</Typography>
+        {hint && <Typography sx={{ fontSize: TYPE.tiny, color: 'text.secondary' }}>{hint}</Typography>}
       </Box>
     </Box>
   );
 }
 
-export function SectionTitle({ icon: Icon, title, children }) {
+/** A card heading: icon tile and title, with controls on the right (wrapping under when narrow). */
+export function SectionTitle({ icon, title, children }) {
   return (
-    <Stack direction={{ xs: 'column', md: 'row' }} spacing={1.5} alignItems={{ md: 'center' }} justifyContent="space-between" sx={{ mb: 2 }}>
-      <Stack direction="row" spacing={1.5} alignItems="center">
-        <Box sx={{ width: 44, height: 44, borderRadius: '12px', display: 'grid', placeItems: 'center', color: 'primary.main', bgcolor: (t) => alpha(t.palette.primary.main, 0.1) }}><Icon /></Box>
-        <Typography component="h2" sx={{ fontSize: TYPE.section, fontWeight: 850 }}>{title}</Typography>
+    <Stack direction="row" spacing={1.5} alignItems="center" justifyContent="space-between" flexWrap="wrap" useFlexGap sx={{ mb: 2, rowGap: 1.5 }}>
+      <Stack direction="row" spacing={1.25} alignItems="center" sx={{ minWidth: 0 }}>
+        <IconTile icon={icon} size={32} />
+        <Typography component="h2" sx={{ fontSize: TYPE.section, fontWeight: 850, lineHeight: 1.3 }}>{title}</Typography>
       </Stack>
       {children}
     </Stack>
@@ -232,7 +200,7 @@ function RevealDialog({ open, onClose }) {
   const ready = mode === 'PIN' ? form.pin.length >= 4 : mode === 'PASSWORD' ? !!form.password : form.password && form.newPin.length >= 4 && form.confirm.length >= 4;
 
   return (
-    <Dialog open={open} onClose={onClose} maxWidth="xs" fullWidth PaperProps={{ sx: { borderRadius: '18px' } }}>
+    <Dialog open={open} onClose={onClose} maxWidth="xs" fullWidth PaperProps={{ sx: { borderRadius: '16px' } }}>
       <DialogTitle sx={{ fontSize: TYPE.section, fontWeight: 900, display: 'flex', alignItems: 'center', gap: 1 }}><LockIcon color="primary" />Show salary figures</DialogTitle>
       <DialogContent>
         <Typography sx={{ fontSize: TYPE.small, color: 'text.secondary', mb: 1.5 }}>

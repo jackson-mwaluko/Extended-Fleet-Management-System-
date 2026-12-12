@@ -1,16 +1,20 @@
 /*
  * Employee Management: directory and organisation chart.
  *
- * Banner; summary cards (total with the month's change, active, drivers,
- * on leave, inactive); filters (search, department, status, staff type,
- * hire date); the directory table; and the step-by-step Add Employee form,
- * which collects a new hire's education, experience and documents.
+ * Page header with the bulk tools and Add Employee; figure cards (total with
+ * the month's change, active, drivers, on leave, inactive) that double as
+ * quick filters; filters (search, department, status, staff type, hire date);
+ * the directory table; and the step-by-step Add Employee form, which collects
+ * a new hire's education, experience and documents.
+ *
+ * Every text size is a plain number from the shared TYPE scale, so the page
+ * follows the person's Text size setting.
  */
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import {
-  Avatar, Box, Button, ButtonBase, Card, Chip, IconButton, InputAdornment, LinearProgress, ListItemIcon, Menu, MenuItem, Pagination,
-  Skeleton, Stack, Tab, Table, TableBody, TableCell, TableHead, TableRow, Tabs, TextField, Tooltip, Typography,
+  Avatar, Box, Button, Card, Chip, IconButton, InputAdornment, LinearProgress, ListItemIcon, Menu, MenuItem, Pagination,
+  Skeleton, Stack, Tab, Table, TableBody, TableCell, TableHead, TableRow, Tabs, TextField, Typography,
 } from '@mui/material';
 import { alpha } from '@mui/material/styles';
 import AddIcon from '@mui/icons-material/AddRounded';
@@ -27,23 +31,19 @@ import MoreIcon from '@mui/icons-material/MoreHorizRounded';
 import ViewIcon from '@mui/icons-material/VisibilityOutlined';
 import EditIcon from '@mui/icons-material/EditOutlined';
 import DocIcon from '@mui/icons-material/DescriptionOutlined';
-import UpIcon from '@mui/icons-material/ArrowUpwardRounded';
-import DownIcon from '@mui/icons-material/ArrowDownwardRounded';
 import { api, getActingCompany } from '../../api/client.js';
 import { useApiData } from '../../api/useApiData.js';
-import { HOWO_PICTURE, TRACTOR_PICTURE } from '../../components/dashboard/TruckPicture.jsx';
 import { useAuth } from '../../context/AuthContext.jsx';
 import { useToast } from '../../context/ToastContext.jsx';
 import { hasHrPermission } from '../../utils/hrPermissions.js';
 import BulkTools from '../../components/common/BulkTools.jsx';
 import EmployeeFormDialog, { STAFF_TYPES, EMPLOYEE_STATUSES, STATUS_COLOR, formFromEmployee } from '../../components/hr/EmployeeFormDialog.jsx';
+import {
+  Change, Foot, HR, HrPageHeader, Kpi, fit, hrButtonSx, hrCard, hrFieldSx, hrTableSx,
+} from '../../components/hr/hrUi.jsx';
 import OrgChart from './OrgChart.jsx';
 import { TYPE } from '../../theme/typeScale.js';
 
-const card = {
-  borderRadius: '18px', border: '1px solid', borderColor: (t) => alpha(t.palette.text.primary, 0.07), backgroundImage: 'none',
-  boxShadow: (t) => (t.palette.mode === 'light' ? '0 1px 2px rgba(16,24,40,.04), 0 8px 24px rgba(16,24,40,.05)' : 'none'),
-};
 const pretty = (v) => String(v || '').replace(/_/g, ' ').toLowerCase().replace(/^\w/, (c) => c.toUpperCase());
 const fullName = (r) => [r.firstName, r.middleName, r.lastName].filter(Boolean).join(' ');
 const initials = (r) => `${r.firstName?.[0] || ''}${r.lastName?.[0] || ''}`.toUpperCase();
@@ -72,64 +72,22 @@ export const LICENCE_CHIP = {
 
 /* ── Pieces ─────────────────────────────────────────────────────────────── */
 
-function Hero() {
-  const convoy = [[TRACTOR_PICTURE, 46, 0.6], [HOWO_PICTURE, 56, 0.75], [HOWO_PICTURE, 70, 0.9], [TRACTOR_PICTURE, 86, 1]];
+/** A figure card that also filters the directory; a ring shows it is on. */
+function FilterKpi({ active, color, ...props }) {
   return (
-    <Box sx={{
-      ...card, position: 'relative', overflow: 'hidden', px: { xs: 2, md: 3 }, py: 2.25,
-      background: (t) => (t.palette.mode === 'light' ? `linear-gradient(100deg, ${t.palette.background.paper} 0%, ${t.palette.background.paper} 45%, ${alpha('#dbeafe', 0.9)} 100%)` : t.palette.background.paper),
-    }}>
-      <Box component="svg" viewBox="0 0 600 100" preserveAspectRatio="none" aria-hidden sx={{ position: 'absolute', right: 0, bottom: 0, width: { xs: '100%', md: '55%' }, height: '80%', pointerEvents: 'none' }}>
-        <path d="M0 100 C 140 88, 240 34, 380 44 S 540 22, 600 14 L 600 100 Z" fill={alpha('#3b82f6', 0.1)} />
-        <path d="M120 100 C 250 92, 340 62, 460 68 S 570 52, 600 46 L 600 100 Z" fill={alpha('#6366f1', 0.1)} />
-      </Box>
-      <Stack aria-hidden direction="row" alignItems="flex-end" spacing={-1.5} sx={{ position: 'absolute', right: 20, bottom: 4, display: { xs: 'none', md: 'flex' }, pointerEvents: 'none' }}>
-        {convoy.map(([src, h, o], i) => <Box key={i} component="img" src={src} alt="" sx={{ height: h, opacity: o, filter: 'drop-shadow(0 6px 10px rgba(15,23,42,.2))' }} />)}
-      </Stack>
-      <Stack direction="row" spacing={2} alignItems="center" sx={{ position: 'relative', maxWidth: { md: '60%' } }}>
-        <Box sx={{ width: 58, height: 58, borderRadius: '16px', display: 'grid', placeItems: 'center', color: 'primary.main', bgcolor: (t) => alpha(t.palette.primary.main, 0.1), flexShrink: 0 }}>
-          <PeopleIcon sx={{ fontSize: 30 }} />
-        </Box>
-        <Box>
-          <Typography component="h1" sx={{ fontSize: TYPE.pageTitle, fontWeight: 900, letterSpacing: '-0.02em' }}>Employee Management</Typography>
-          <Typography color="text.secondary" sx={{ fontSize: TYPE.lede }}>Maintain employee records, profiles, and employment details</Typography>
-        </Box>
-      </Stack>
+    <Box sx={{ borderRadius: '16px', outline: active ? `2px solid ${color}` : 'none', outlineOffset: 2, '& > *': { height: '100%' } }} aria-pressed={active}>
+      <Kpi color={color} {...props} />
     </Box>
   );
 }
 
-function Stat({ icon: Icon, label, value, color, extra, onClick, active }) {
-  return (
-    <ButtonBase onClick={onClick} aria-pressed={active} sx={{ ...card, p: 2, gap: 1.75, justifyContent: 'flex-start', textAlign: 'left', width: '100%', outline: active ? '2px solid' : 'none', outlineColor: color }}>
-      <Box sx={{ width: 50, height: 50, borderRadius: '14px', display: 'grid', placeItems: 'center', color, bgcolor: alpha(color, 0.12), flexShrink: 0 }}><Icon /></Box>
-      <Box sx={{ minWidth: 0 }}>
-        <Typography sx={{ fontSize: TYPE.lede, fontWeight: 600 }} color="text.secondary">{label}</Typography>
-        <Stack direction="row" spacing={1} alignItems="center">
-          <Typography sx={{ fontSize: TYPE.figure, fontWeight: 900, lineHeight: 1.2 }}>{value ?? <Skeleton width={40} />}</Typography>
-          {extra}
-        </Stack>
-      </Box>
-    </ButtonBase>
-  );
-}
-
-function Change({ value }) {
-  if (value == null) return null;
-  const up = value >= 0;
-  return (
-    <Tooltip title="Change in headcount since the 1st of this month">
-      <Chip size="small" icon={up ? <UpIcon /> : <DownIcon />} label={`${up ? '+' : ''}${value}%`}
-        sx={{ height: 22, fontWeight: 700, color: up ? 'success.dark' : 'error.dark', bgcolor: (t) => alpha(up ? t.palette.success.main : t.palette.error.main, 0.12), '& .MuiChip-icon': { color: 'inherit', fontSize: TYPE.body } }} />
-    </Tooltip>
-  );
-}
-
 export function StatusPill({ status }) {
-  const color = STATUS_COLOR[status] || '#94a3b8';
+  const color = STATUS_COLOR[status] || HR.grey;
   return (
-    <Chip size="small" label={pretty(status)} icon={<Box component="span" sx={{ width: 7, height: 7, borderRadius: '50%', bgcolor: color, ml: '8px !important' }} />}
-      sx={{ fontWeight: 700, color, bgcolor: alpha(color, 0.12), height: 24 }} />
+    <Box component="span" sx={{ display: 'inline-flex', alignItems: 'center', gap: 0.75, px: 1, py: 0.3, borderRadius: '7px', fontSize: TYPE.small, fontWeight: 800, whiteSpace: 'nowrap', color, bgcolor: alpha(color, 0.12) }}>
+      <Box component="span" sx={{ width: 7, height: 7, borderRadius: '50%', bgcolor: color, flexShrink: 0 }} />
+      {pretty(status)}
+    </Box>
   );
 }
 
@@ -137,14 +95,14 @@ function DriverLine({ fleet }) {
   if (!fleet) return null;
   const licence = LICENCE_CHIP[fleet.licence?.status];
   return (
-    <Stack direction="row" spacing={0.75} alignItems="center" sx={{ mt: 0.25 }}>
-      <Typography variant="caption" color="text.secondary" noWrap>{fleet.driverCode || 'Driver'}{fleet.truck ? ` · ${fleet.truck.registrationNumber}` : ' · no truck'}</Typography>
-      {licence && <Chip size="small" variant="outlined" color={licence.color} label={licence.label} sx={{ height: 18, fontSize: TYPE.tiny }} />}
+    <Stack direction="row" spacing={0.75} alignItems="center" useFlexGap flexWrap="wrap" sx={{ mt: 0.25, rowGap: 0.5 }}>
+      <Typography color="text.secondary" sx={{ fontSize: TYPE.small }}>{fleet.driverCode || 'Driver'}{fleet.truck ? ` · ${fleet.truck.registrationNumber}` : ' · no truck'}</Typography>
+      {licence && <Chip size="small" variant="outlined" color={licence.color} label={licence.label} sx={{ height: 20, fontSize: TYPE.tiny, fontWeight: 750 }} />}
     </Stack>
   );
 }
 
-const filterSx = { minWidth: 150, '& .MuiOutlinedInput-root': { borderRadius: '10px', bgcolor: 'background.paper' } };
+const filterSx = { ...hrFieldSx, minWidth: 170, flex: '1 1 170px', '& .MuiInputBase-input': { fontSize: TYPE.body } };
 
 /* ── Page ───────────────────────────────────────────────────────────────── */
 
@@ -248,27 +206,44 @@ export default function Employees() {
   const statusCard = (value) => () => setStatus((cur) => (cur === value ? '' : value));
   const deptOptions = useMemo(() => [...lookups.departments].sort((a, b) => a.name.localeCompare(b.name)), [lookups.departments]);
 
-  return (
-    <Box sx={{ display: 'grid', gap: 2 }}>
-      <Hero />
+  const kpiValue = (v) => (v ?? <Skeleton width={48} />);
 
-      <Tabs value={view} onChange={(_e, v) => setParam('view', v === 'org' ? 'org' : '')} sx={{ '& .MuiTab-root': { textTransform: 'none', fontWeight: 700, fontSize: TYPE.body, minHeight: 48 } }}>
+  return (
+    <Box>
+      <HrPageHeader
+        icon={PeopleIcon}
+        title="Employee Management"
+        subtitle="Maintain employee records, profiles, and employment details"
+        actions={(<>
+          <BulkTools label="employees" exportUrl={canExport ? '/hr/employees/export.xlsx' : undefined} templateUrl="/hr/employees/import-template.xlsx" importUrl="/hr/employees/import" canExport={canExport} canImport={canCreate} onDone={() => { load(); stats.refresh?.(); }} />
+          {canCreate && <Button variant="contained" disableElevation startIcon={<AddIcon />} onClick={openCreate} sx={hrButtonSx}>Add Employee</Button>}
+        </>)}
+      />
+
+      <Tabs value={view} onChange={(_e, v) => setParam('view', v === 'org' ? 'org' : '')} variant="scrollable" allowScrollButtonsMobile
+        sx={{ mb: 2, borderBottom: 1, borderColor: 'divider', '& .MuiTab-root': { textTransform: 'none', fontWeight: 750, fontSize: TYPE.body, minHeight: 48 }, '& .MuiTabs-indicator': { height: 3, borderRadius: '3px 3px 0 0' } }}>
         <Tab value="directory" icon={<DirectoryIcon fontSize="small" />} iconPosition="start" label="Employee Directory" />
         <Tab value="org" icon={<OrgIcon fontSize="small" />} iconPosition="start" label="Organisation Chart" />
       </Tabs>
 
-      {view === 'org' ? <Card sx={{ ...card, p: 2.5 }}><OrgChart /></Card> : (<>
-        <Box sx={{ display: 'grid', gap: 2, gridTemplateColumns: { xs: '1fr', sm: '1fr 1fr', lg: 'repeat(5, 1fr)' } }}>
-          <Stat icon={PeopleIcon} label="Total Employees" value={s?.total} color="#2563eb" extra={<Change value={s?.change} />} onClick={reset} active={false} />
-          <Stat icon={ActiveIcon} label="Active" value={s?.active} color="#16a34a" onClick={statusCard('ACTIVE')} active={status === 'ACTIVE'} />
-          <Stat icon={DriverIcon} label="Drivers" value={s?.drivers} color="#6d28d9" extra={s ? <Typography variant="caption" color="text.secondary">Staff: {s.staff}</Typography> : null} onClick={() => setParam('staffType', staffType === 'DRIVER' ? '' : 'DRIVER')} active={staffType === 'DRIVER'} />
-          <Stat icon={LeaveIcon} label="On Leave" value={s?.onLeave} color="#f59e0b" onClick={statusCard('ON_LEAVE')} active={status === 'ON_LEAVE'} />
-          <Stat icon={InactiveIcon} label="Inactive" value={s?.inactive} color="#ef4444" onClick={statusCard('SUSPENDED')} active={status === 'SUSPENDED'} />
+      {view === 'org' ? <Card sx={{ ...hrCard, p: 2.25 }}><OrgChart /></Card> : (<>
+        <Box sx={fit(200)}>
+          <FilterKpi icon={PeopleIcon} color={HR.blue} label="Total Employees" value={kpiValue(s?.total)} onClick={reset} ariaLabel="Show all employees" active={false}>
+            <Change value={s?.change} suffix="this month" />
+          </FilterKpi>
+          <FilterKpi icon={ActiveIcon} color={HR.green} label="Active" value={kpiValue(s?.active)} onClick={statusCard('ACTIVE')} ariaLabel="Show active employees" active={status === 'ACTIVE'}>
+            {s && s.total ? <Foot>{`${Math.round((s.active / s.total) * 100)}% of everyone`}</Foot> : null}
+          </FilterKpi>
+          <FilterKpi icon={DriverIcon} color={HR.primary} label="Drivers" value={kpiValue(s?.drivers)} onClick={() => setParam('staffType', staffType === 'DRIVER' ? '' : 'DRIVER')} ariaLabel="Show drivers" active={staffType === 'DRIVER'}>
+            {s ? <Foot>{`Staff: ${s.staff}`}</Foot> : null}
+          </FilterKpi>
+          <FilterKpi icon={LeaveIcon} color={HR.orange} label="On Leave" value={kpiValue(s?.onLeave)} onClick={statusCard('ON_LEAVE')} ariaLabel="Show employees on leave" active={status === 'ON_LEAVE'} />
+          <FilterKpi icon={InactiveIcon} color={HR.red} label="Inactive" value={kpiValue(s?.inactive)} onClick={statusCard('SUSPENDED')} ariaLabel="Show suspended employees" active={status === 'SUSPENDED'} />
         </Box>
 
-        <Card sx={{ ...card, overflow: 'hidden' }}>
-          <Stack direction={{ xs: 'column', lg: 'row' }} spacing={1.25} sx={{ p: 2 }} alignItems={{ lg: 'center' }}>
-            <TextField size="small" placeholder="Search by name, employee ID, email, phone…" value={search} onChange={(e) => setSearch(e.target.value)} sx={{ ...filterSx, flex: 1, minWidth: 240 }}
+        <Card sx={{ ...hrCard, overflow: 'hidden' }}>
+          <Stack direction="row" spacing={1.25} useFlexGap flexWrap="wrap" alignItems="center" sx={{ p: 2, rowGap: 1.25 }}>
+            <TextField size="small" placeholder="Search by name, employee ID, email, phone…" value={search} onChange={(e) => setSearch(e.target.value)} sx={{ ...filterSx, flex: '3 1 260px' }}
               InputProps={{ startAdornment: <InputAdornment position="start"><SearchIcon fontSize="small" /></InputAdornment> }} inputProps={{ 'aria-label': 'Search employees' }} />
             <TextField select size="small" value={departmentId} onChange={(e) => setDepartmentId(e.target.value)} sx={filterSx} SelectProps={{ displayEmpty: true }} inputProps={{ 'aria-label': 'Department' }}>
               <MenuItem value="">All departments</MenuItem>
@@ -286,16 +261,12 @@ export default function Employees() {
               InputProps={{ startAdornment: <InputAdornment position="start"><CalendarIcon fontSize="small" /></InputAdornment> }}>
               {HIRE_WINDOWS.map(([v, label]) => <MenuItem key={v} value={v}>{v ? label : 'Hire Date'}</MenuItem>)}
             </TextField>
-            {filtered && <Button onClick={reset} sx={{ fontWeight: 700 }}>Reset</Button>}
-            <Stack direction="row" spacing={1} sx={{ ml: { lg: 'auto' } }}>
-              <BulkTools label="employees" exportUrl={canExport ? '/hr/employees/export.xlsx' : undefined} templateUrl="/hr/employees/import-template.xlsx" importUrl="/hr/employees/import" canExport={canExport} canImport={canCreate} onDone={() => { load(); stats.refresh?.(); }} />
-              {canCreate && <Button variant="contained" disableElevation startIcon={<AddIcon />} onClick={openCreate} sx={{ borderRadius: '10px', fontWeight: 700, whiteSpace: 'nowrap', px: 2.5 }}>Add Employee</Button>}
-            </Stack>
+            {filtered && <Button onClick={reset} sx={{ ...hrButtonSx, px: 1.5 }}>Reset</Button>}
           </Stack>
           {loading && <LinearProgress sx={{ height: 2 }} />}
 
-          <Box sx={{ overflowX: 'auto' }}>
-            <Table size="small" sx={{ minWidth: 900, '& th': { fontWeight: 700, color: 'text.secondary', bgcolor: (t) => alpha(t.palette.text.primary, 0.025), borderBottom: 0, py: 1.5 }, '& td': { py: 1.25 } }}>
+          <Box sx={{ overflowX: 'auto', px: 1.5 }}>
+            <Table size="small" sx={{ ...hrTableSx, minWidth: 900 }}>
               <TableHead>
                 <TableRow>
                   <TableCell>Employee ID</TableCell><TableCell>Name</TableCell><TableCell>Department</TableCell><TableCell>Job Title</TableCell>
@@ -305,13 +276,13 @@ export default function Employees() {
               <TableBody>
                 {rows.map((r) => (
                   <TableRow key={r.id} hover sx={{ cursor: 'pointer' }} onClick={() => navigate(`/hr/employees/${r.id}`)}>
-                    <TableCell sx={{ fontWeight: 600, whiteSpace: 'nowrap' }}>{r.employeeNo}</TableCell>
+                    <TableCell sx={{ fontWeight: 700, whiteSpace: 'nowrap' }}>{r.employeeNo}</TableCell>
                     <TableCell>
                       <Stack direction="row" spacing={1.25} alignItems="center">
-                        <Avatar src={r.profilePhotoUrl || undefined} sx={{ width: 34, height: 34, fontSize: TYPE.lede, fontWeight: 700, bgcolor: (t) => alpha(t.palette.primary.main, 0.12), color: 'primary.main' }}>{initials(r)}</Avatar>
+                        <Avatar src={r.profilePhotoUrl || undefined} sx={{ width: 34, height: 34, fontSize: TYPE.small, fontWeight: 800, bgcolor: (t) => alpha(t.palette.primary.main, 0.12), color: 'primary.main' }}>{initials(r)}</Avatar>
                         <Box sx={{ minWidth: 0 }}>
-                          <Typography sx={{ fontSize: TYPE.body, fontWeight: 600 }} noWrap>{fullName(r)}</Typography>
-                          {r.fleet ? <DriverLine fleet={r.fleet} /> : r.companyEmail && <Typography variant="caption" color="text.secondary" noWrap display="block">{r.companyEmail}</Typography>}
+                          <Typography sx={{ fontSize: TYPE.body, fontWeight: 700 }}>{fullName(r)}</Typography>
+                          {r.fleet ? <DriverLine fleet={r.fleet} /> : r.companyEmail && <Typography color="text.secondary" sx={{ fontSize: TYPE.small, wordBreak: 'break-word' }}>{r.companyEmail}</Typography>}
                         </Box>
                       </Stack>
                     </TableCell>
@@ -327,25 +298,26 @@ export default function Employees() {
                 ))}
                 {!loading && !rows.length && (
                   <TableRow><TableCell colSpan={8} sx={{ py: 6, textAlign: 'center' }}>
-                    <Typography color="text.secondary">{filtered ? 'No employees match these filters.' : 'No employees yet.'}</Typography>
-                    {filtered && <Button onClick={reset} sx={{ mt: 1 }}>Clear filters</Button>}
+                    <Typography color="text.secondary" sx={{ fontSize: TYPE.body }}>{filtered ? 'No employees match these filters.' : 'No employees yet.'}</Typography>
+                    {filtered && <Button onClick={reset} sx={{ ...hrButtonSx, mt: 1 }}>Clear filters</Button>}
                   </TableCell></TableRow>
                 )}
               </TableBody>
             </Table>
           </Box>
 
-          <Stack direction={{ xs: 'column', sm: 'row' }} justifyContent="space-between" alignItems="center" spacing={1} sx={{ px: 2, py: 1.5 }}>
-            <Typography variant="body2" color="text.secondary">Showing <b>{from} – {to}</b> of <b>{total}</b> employees</Typography>
+          <Stack direction={{ xs: 'column', sm: 'row' }} justifyContent="space-between" alignItems="center" spacing={1} sx={{ px: 2, py: 1.5, borderTop: '1px solid', borderColor: 'divider' }}>
+            <Typography variant="body2" color="text.secondary" sx={{ fontSize: TYPE.small }}>Showing <b>{from} – {to}</b> of <b>{total}</b> employees</Typography>
             <Pagination count={pages} page={page} onChange={(_e, p) => setPage(p)} color="primary" shape="rounded" />
           </Stack>
         </Card>
       </>)}
 
-      <Menu anchorEl={menu?.anchor} open={!!menu} onClose={() => setMenu(null)} anchorOrigin={{ vertical: 'bottom', horizontal: 'right' }} transformOrigin={{ vertical: 'top', horizontal: 'right' }}>
-        <MenuItem onClick={() => { navigate(`/hr/employees/${menu.row.id}`); setMenu(null); }}><ListItemIcon><ViewIcon fontSize="small" /></ListItemIcon>View profile</MenuItem>
-        {canEdit && <MenuItem onClick={() => { const r = menu.row; setMenu(null); openEdit(r); }}><ListItemIcon><EditIcon fontSize="small" /></ListItemIcon>Edit</MenuItem>}
-        <MenuItem onClick={() => { navigate(`/hr/employees/${menu.row.id}?tab=documents`); setMenu(null); }}><ListItemIcon><DocIcon fontSize="small" /></ListItemIcon>Documents</MenuItem>
+      <Menu anchorEl={menu?.anchor} open={!!menu} onClose={() => setMenu(null)} anchorOrigin={{ vertical: 'bottom', horizontal: 'right' }} transformOrigin={{ vertical: 'top', horizontal: 'right' }}
+        PaperProps={{ sx: { borderRadius: '12px', minWidth: 190 } }}>
+        <MenuItem sx={{ fontSize: TYPE.body }} onClick={() => { navigate(`/hr/employees/${menu.row.id}`); setMenu(null); }}><ListItemIcon><ViewIcon fontSize="small" /></ListItemIcon>View profile</MenuItem>
+        {canEdit && <MenuItem sx={{ fontSize: TYPE.body }} onClick={() => { const r = menu.row; setMenu(null); openEdit(r); }}><ListItemIcon><EditIcon fontSize="small" /></ListItemIcon>Edit</MenuItem>}
+        <MenuItem sx={{ fontSize: TYPE.body }} onClick={() => { navigate(`/hr/employees/${menu.row.id}?tab=documents`); setMenu(null); }}><ListItemIcon><DocIcon fontSize="small" /></ListItemIcon>Documents</MenuItem>
       </Menu>
 
       <EmployeeFormDialog open={!!dialog} mode={dialog?.mode} initial={dialog?.initial} lookups={lookups} canDocs={canDocs} toast={toast} onClose={() => setDialog(null)} onSaved={onSaved} />

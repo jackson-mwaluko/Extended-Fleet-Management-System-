@@ -1,8 +1,16 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Box, Card, CardContent, Stack, TextField, MenuItem, Button, Table, TableHead, TableRow, TableCell, TableBody, Typography, Chip } from '@mui/material';
+import { Box, Stack, TextField, MenuItem, Button, Table, TableHead, TableRow, TableCell, TableBody } from '@mui/material';
+import { alpha } from '@mui/material/styles';
 import FileDownloadIcon from '@mui/icons-material/FileDownload';
+import ReportIcon from '@mui/icons-material/AssessmentOutlined';
+import FilterIcon from '@mui/icons-material/TuneRounded';
+import RunIcon from '@mui/icons-material/LockOutlined';
+import RowsIcon from '@mui/icons-material/FormatListNumberedRounded';
+import TableIcon from '@mui/icons-material/TableChartOutlined';
 import { api, downloadFile } from '../../api/client.js';
-import { PageHeader, EmptyState } from '../../components/common/ui.jsx';
+import { Foot, HR, HrPageHeader, HrPanel, Kpi, Pill, fit, hrButtonSx, hrFieldSx, hrTableSx } from '../../components/hr/hrUi.jsx';
+import { TYPE } from '../../theme/typeScale.js';
+import { PayEmpty, periodLabel } from './payrollUi.jsx';
 import { useToast } from '../../context/ToastContext.jsx';
 import { money } from './payrollLookups.js';
 
@@ -73,41 +81,46 @@ export default function PayrollReports() {
     try { await downloadFile(`/payroll/reports/${kind}?${p}`, `payroll-${kind}.xlsx`); } catch { toast.error('Export failed'); }
   };
 
+  const lines = report ? report.rows.filter((row) => row.name !== 'TOTAL' && row.department !== 'TOTAL').length : 0;
+  const kindLabel = REPORT_KINDS.find((k) => k.value === kind)?.label || kind;
+
   return (
     <Box>
-      <PageHeader title="Payroll Reports" subtitle="Monthly statutory returns and payroll cost, from locked runs only (reversed runs are left out)" />
-      <Card variant="outlined" sx={{ mb: 2 }}>
-        <CardContent>
-          <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2} alignItems={{ sm: 'center' }}>
-            <TextField select size="small" label="Report" value={kind} onChange={(e) => { setKind(e.target.value); setReport(null); }} sx={{ minWidth: 220 }}>
-              {REPORT_KINDS.map((k) => <MenuItem key={k.value} value={k.value}>{k.label}</MenuItem>)}
+      <HrPageHeader icon={ReportIcon} title="Payroll Reports" subtitle="Monthly statutory returns and payroll cost, from locked runs only (reversed runs are left out)" />
+      <HrPanel icon={FilterIcon} title="Choose a report" subtitle={kind === 'loanBalances' ? 'Balances as they stand today' : 'One month at a time'} sx={{ height: 'auto', mb: 2 }}>
+        <Box sx={{ display: 'grid', gap: 1.5, alignItems: 'center', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 200px), 1fr))' }}>
+          <TextField select size="small" label="Report" value={kind} onChange={(e) => { setKind(e.target.value); setReport(null); }} sx={hrFieldSx}>
+            {REPORT_KINDS.map((k) => <MenuItem key={k.value} value={k.value} sx={{ fontSize: TYPE.body }}>{k.label}</MenuItem>)}
+          </TextField>
+          {kind !== 'loanBalances' && (
+            <TextField size="small" type="month" label="Month" value={periodCode} onChange={(e) => { setPeriodCode(e.target.value); setReport(null); }} InputLabelProps={{ shrink: true }} sx={hrFieldSx} />
+          )}
+          {companies.length > 1 && (
+            <TextField select size="small" label="Company" value={companyId} onChange={(e) => { setCompanyId(e.target.value); setReport(null); }} sx={hrFieldSx}>
+              {companies.map((c) => <MenuItem key={c.id} value={c.id} sx={{ fontSize: TYPE.body }}>{c.name}</MenuItem>)}
             </TextField>
-            {kind !== 'loanBalances' && (
-              <TextField size="small" type="month" label="Month" value={periodCode} onChange={(e) => { setPeriodCode(e.target.value); setReport(null); }} InputLabelProps={{ shrink: true }} />
-            )}
-            {companies.length > 1 && (
-              <TextField select size="small" label="Company" value={companyId} onChange={(e) => { setCompanyId(e.target.value); setReport(null); }} sx={{ minWidth: 200 }}>
-                {companies.map((c) => <MenuItem key={c.id} value={c.id}>{c.name}</MenuItem>)}
-              </TextField>
-            )}
-            <Button variant="contained" onClick={run} disabled={loading || (kind !== 'loanBalances' && !periodCode)}>Show</Button>
-            <Button startIcon={<FileDownloadIcon />} onClick={exportXlsx} disabled={!report || !report.rows.length}>Excel</Button>
+          )}
+          <Stack direction="row" spacing={1}>
+            <Button variant="contained" sx={{ ...hrButtonSx, flex: 1 }} onClick={run} disabled={loading || (kind !== 'loanBalances' && !periodCode)}>Show</Button>
+            <Button variant="outlined" startIcon={<FileDownloadIcon />} sx={{ ...hrButtonSx, flex: 1 }} onClick={exportXlsx} disabled={!report || !report.rows.length}>Excel</Button>
           </Stack>
-        </CardContent>
-      </Card>
+        </Box>
+      </HrPanel>
 
       {report && (
-        <Card variant="outlined">
-          <CardContent>
-            <Stack direction="row" spacing={1} alignItems="center" sx={{ mb: 1, flexWrap: 'wrap' }}>
-              <Typography variant="subtitle1" fontWeight={600}>{report.title}</Typography>
-              {(report.runs || []).map((r) => <Chip key={r} size="small" label={r} />)}
-            </Stack>
+        <>
+          <Box sx={fit(220)}>
+            <Kpi icon={ReportIcon} color={HR.primary} label="Report" value={kindLabel}><Foot>{kind === 'loanBalances' ? 'As of today' : periodLabel(periodCode, { long: true })}</Foot></Kpi>
+            <Kpi icon={RunIcon} color={HR.blue} label="Locked runs included" value={(report.runs || []).length}><Foot>Reversed runs are left out</Foot></Kpi>
+            <Kpi icon={RowsIcon} color={HR.green} label="Lines" value={lines}><Foot>Totals row not counted</Foot></Kpi>
+          </Box>
+          <HrPanel icon={TableIcon} title={report.title} sx={{ height: 'auto' }}
+            action={(report.runs || []).length > 0 && <Stack direction="row" spacing={0.5} useFlexGap sx={{ flexWrap: 'wrap', justifyContent: 'flex-end', maxWidth: '50%' }}>{report.runs.map((r) => <Pill key={r} tone="primary">{r}</Pill>)}</Stack>}>
             {report.rows.length === 0 ? (
-              <EmptyState title="Nothing to report" subtitle={kind === 'loanBalances' ? 'No loans are being repaid.' : 'No locked payroll run for this month.'} />
+              <PayEmpty icon={TableIcon} title="Nothing to report" subtitle={kind === 'loanBalances' ? 'No loans are being repaid.' : 'No locked payroll run for this month.'} />
             ) : (
               <Box sx={{ overflowX: 'auto' }}>
-                <Table size="small">
+                <Table size="small" sx={hrTableSx}>
                   <TableHead>
                     <TableRow>{report.columns.map((c) => <TableCell key={c.key} align={TEXT_KEYS.has(c.key) ? 'left' : 'right'}>{c.header}</TableCell>)}</TableRow>
                   </TableHead>
@@ -115,9 +128,9 @@ export default function PayrollReports() {
                     {report.rows.map((row, i) => {
                       const total = row.name === 'TOTAL' || row.department === 'TOTAL';
                       return (
-                        <TableRow key={i} sx={total ? { '& td': { fontWeight: 700 } } : undefined}>
+                        <TableRow key={i} hover={!total} sx={total ? { '& td': { fontWeight: 850, bgcolor: (t) => alpha(t.palette.primary.main, 0.05) } } : undefined}>
                           {report.columns.map((c) => (
-                            <TableCell key={c.key} align={TEXT_KEYS.has(c.key) ? 'left' : 'right'}>
+                            <TableCell key={c.key} align={TEXT_KEYS.has(c.key) ? 'left' : 'right'} sx={{ whiteSpace: TEXT_KEYS.has(c.key) ? undefined : 'nowrap' }}>
                               {TEXT_KEYS.has(c.key) || c.key === 'headcount' || (c.key === 'amount' && ['Runs', 'Employees'].includes(row.metric)) ? (row[c.key] ?? '—') : money(row[c.key])}
                             </TableCell>
                           ))}
@@ -128,8 +141,8 @@ export default function PayrollReports() {
                 </Table>
               </Box>
             )}
-          </CardContent>
-        </Card>
+          </HrPanel>
+        </>
       )}
     </Box>
   );

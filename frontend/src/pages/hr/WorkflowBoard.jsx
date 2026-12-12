@@ -3,12 +3,15 @@
  * a table with each person's checklist progress, a three-step "Start" panel
  * and a details panel to tick the checklist off.
  * `kind` is the API segment ('onboarding' | 'offboarding'); `config` carries the words and the extra fields.
+ *
+ * The look is the shared HR kit (components/hr/hrUi.jsx); every text size is
+ * a plain number from the TYPE scale, so the board follows the Text size setting.
  */
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import {
   Autocomplete, Box, Button, ButtonBase, Card, Checkbox, CircularProgress, Divider, Drawer, IconButton, InputAdornment, LinearProgress,
-  Menu, MenuItem, Pagination, Stack, Step, StepLabel, Stepper, Tab, Table, TableBody, TableCell, TableContainer, TableHead,
+  Menu, MenuItem, Pagination, Stack, Step, StepLabel, Stepper, Tab, Table, TableBody, TableCell, TableHead,
   TableRow, Tabs, TextField, Tooltip, Typography,
 } from '@mui/material';
 import { alpha } from '@mui/material/styles';
@@ -30,15 +33,16 @@ import { api } from '../../api/client.js';
 import StepDocumentDialog from '../../components/hr/StepDocumentDialog.jsx';
 import { useToast } from '../../context/ToastContext.jsx';
 import { TYPE } from '../../theme/typeScale.js';
+import {
+  Foot, HR, HrPageHeader, Kpi, Ring, fit, hrButtonSx, hrCard, hrFieldSx, hrTableSx,
+} from '../../components/hr/hrUi.jsx';
 
 /* ── Look ───────────────────────────────────────────────────────────────── */
 
-const card = {
-  borderRadius: '18px', border: '1px solid', borderColor: (t) => alpha(t.palette.text.primary, 0.07), backgroundImage: 'none',
-  boxShadow: (t) => (t.palette.mode === 'light' ? '0 1px 2px rgba(16,24,40,.04), 0 8px 24px rgba(16,24,40,.05)' : 'none'),
-};
-const btn = { borderRadius: '12px', textTransform: 'none', fontWeight: 800, boxShadow: 'none', height: 44, px: 2.25 };
-const field = { '& .MuiOutlinedInput-root': { borderRadius: '12px' } };
+const btn = hrButtonSx;
+const field = { ...hrFieldSx, '& .MuiInputBase-input': { fontSize: TYPE.body }, '& .MuiFormHelperText-root': { fontSize: TYPE.tiny } };
+/** Sized on the label itself, so it wins over the label's own body size. */
+const labelProps = { sx: { fontSize: TYPE.body } };
 const AVATAR_COLOURS = ['#4f46e5', '#16a34a', '#db2777', '#d97706', '#0d9488', '#7c3aed', '#2563eb', '#dc2626'];
 const PAGE_SIZE = 10;
 const NOTES_MAX = 500;
@@ -101,7 +105,7 @@ const toIso = (day) => (day ? new Date(day).toISOString() : undefined);
 
 function Pill({ label, color }) {
   return (
-    <Box component="span" sx={{ display: 'inline-flex', alignItems: 'center', gap: 0.6, px: 1.1, py: 0.35, borderRadius: 999, fontSize: TYPE.small, fontWeight: 800, whiteSpace: 'nowrap', color, bgcolor: alpha(color, 0.12) }}>
+    <Box component="span" sx={{ display: 'inline-flex', alignItems: 'center', gap: 0.6, px: 1, py: 0.3, borderRadius: '7px', fontSize: TYPE.small, fontWeight: 800, whiteSpace: 'nowrap', color, bgcolor: alpha(color, 0.12) }}>
       <Box component="span" sx={{ width: 7, height: 7, borderRadius: '50%', bgcolor: color }} />{label}
     </Box>
   );
@@ -113,32 +117,6 @@ function Initials({ employee, size = 38 }) {
     <Box aria-hidden sx={{ width: size, height: size, borderRadius: '50%', flexShrink: 0, display: 'grid', placeItems: 'center', fontSize: TYPE.small, fontWeight: 850, color: c, bgcolor: alpha(c, 0.14) }}>
       {initials(employee)}
     </Box>
-  );
-}
-
-function Ring({ value, color, size = 54 }) {
-  return (
-    <Box sx={{ position: 'relative', width: size, height: size, flexShrink: 0 }}>
-      <CircularProgress variant="determinate" value={100} size={size} thickness={5} sx={{ position: 'absolute', color: alpha(color, 0.15) }} />
-      <CircularProgress variant="determinate" value={value} size={size} thickness={5} sx={{ position: 'absolute', color, '& circle': { strokeLinecap: 'round' } }} />
-      <Box sx={{ position: 'absolute', inset: 0, display: 'grid', placeItems: 'center' }}>
-        <Typography sx={{ fontSize: TYPE.tiny, fontWeight: 850 }}>{value}%</Typography>
-      </Box>
-    </Box>
-  );
-}
-
-function Figure({ icon: Icon, color, value, label, hint, ring }) {
-  return (
-    <Card sx={{ ...card, p: 2, display: 'flex', alignItems: 'center', gap: 1.5, minWidth: 0 }}>
-      <Box sx={{ width: 46, height: 46, borderRadius: '14px', display: 'grid', placeItems: 'center', flexShrink: 0, color, bgcolor: alpha(color, 0.12) }}><Icon /></Box>
-      <Box sx={{ minWidth: 0, flex: 1 }}>
-        <Typography sx={{ fontSize: TYPE.small, fontWeight: 750, color: 'text.secondary' }} noWrap>{label}</Typography>
-        <Typography sx={{ fontSize: TYPE.figure, fontWeight: 900, lineHeight: 1.1, letterSpacing: '-0.02em', fontVariantNumeric: 'tabular-nums' }}>{value}</Typography>
-        {hint && <Typography sx={{ fontSize: TYPE.tiny, color: 'text.secondary' }} noWrap>{hint}</Typography>}
-      </Box>
-      {ring != null && <Ring value={ring} color={color} />}
-    </Card>
   );
 }
 
@@ -373,8 +351,8 @@ function DetailsPanel({ wf, kind, config, onClose, onChanged, onCancel }) {
           <Stack direction="row" spacing={1.5} alignItems="center" sx={{ minWidth: 0 }}>
             <Initials employee={wf.employee} size={48} />
             <Box sx={{ minWidth: 0 }}>
-              <Typography component="h2" sx={{ fontSize: TYPE.section, fontWeight: 900 }} noWrap>{fullName(wf.employee)}</Typography>
-              <Typography sx={{ fontSize: TYPE.small, color: 'text.secondary' }} noWrap>
+              <Typography component="h2" sx={{ fontSize: TYPE.section, fontWeight: 900 }}>{fullName(wf.employee)}</Typography>
+              <Typography sx={{ fontSize: TYPE.small, color: 'text.secondary' }}>
                 {[wf.employee?.position?.title, wf.employee?.department?.name, wf.employee?.employeeNo].filter(Boolean).join(' · ')}
               </Typography>
             </Box>
@@ -567,63 +545,57 @@ export default function WorkflowBoard({ kind, config }) {
 
   return (
     <Box>
-      {/* Hero */}
-      <Card sx={{ ...card, p: { xs: 2.5, md: 3 }, mb: 2.5, position: 'relative', overflow: 'hidden', background: (t) => `linear-gradient(120deg, ${alpha(t.palette.primary.main, 0.1)}, ${alpha(t.palette.primary.main, 0.02)} 60%)` }}>
-        <Stack direction={{ xs: 'column', md: 'row' }} spacing={2} alignItems={{ md: 'center' }} justifyContent="space-between">
-          <Stack direction="row" spacing={2} alignItems="center">
-            <Box sx={{ width: 64, height: 64, flexShrink: 0, borderRadius: '16px', display: 'grid', placeItems: 'center', color: 'primary.main', bgcolor: (t) => alpha(t.palette.background.paper, 0.85), boxShadow: '0 4px 14px rgba(79,70,229,.15)' }}>
-              <HeroIcon sx={{ fontSize: 34 }} />
-            </Box>
-            <Box sx={{ minWidth: 0 }}>
-              <Typography component="h1" sx={{ fontSize: TYPE.pageTitle, fontWeight: 900, letterSpacing: '-0.025em', lineHeight: 1.15 }}>{config.title}</Typography>
-              <Typography color="text.secondary" sx={{ fontSize: TYPE.lede }}>{config.lede}</Typography>
-            </Box>
-          </Stack>
-          <Button variant="contained" startIcon={<AddIcon />} onClick={() => { setPreset(null); setStartOpen(true); }} sx={{ ...btn, alignSelf: { xs: 'flex-start', md: 'center' } }}>Start {config.noun}</Button>
-        </Stack>
-      </Card>
+      <HrPageHeader
+        icon={HeroIcon}
+        title={config.title}
+        subtitle={config.lede}
+        actions={<Button variant="contained" startIcon={<AddIcon />} onClick={() => { setPreset(null); setStartOpen(true); }} sx={btn}>Start {config.noun}</Button>}
+      />
 
       {/* Figures */}
-      <Box sx={{ display: 'grid', gap: 2, mb: 2.5, gridTemplateColumns: { xs: '1fr', sm: 'repeat(2, 1fr)', lg: 'repeat(4, 1fr)' } }}>
-        <Figure icon={ProgressIcon} color="#2563eb" label="In Progress" value={counts.IN_PROGRESS} hint={`of ${live.length} active`} ring={inProgressShare} />
-        <Figure icon={DoneIcon} color="#16a34a" label="Completed" value={counts.COMPLETED} hint="Checklist finished" />
-        <Figure icon={LateIcon} color="#dc2626" label="Overdue" value={counts.overdue} hint={config.overdueHint} />
-        <Figure icon={MonthIcon} color="#7c3aed" label="This Month" value={thisMonth} hint={config.monthHint} />
+      <Box sx={fit(220)}>
+        <Kpi icon={ProgressIcon} color={HR.blue} label="In Progress" value={counts.IN_PROGRESS} ring={<Ring value={inProgressShare} color={HR.blue} />}>
+          <Foot>{`of ${live.length} active`}</Foot>
+        </Kpi>
+        <Kpi icon={DoneIcon} color={HR.green} label="Completed" value={counts.COMPLETED}><Foot>Checklist finished</Foot></Kpi>
+        <Kpi icon={LateIcon} color={HR.red} label="Overdue" value={counts.overdue}><Foot color={counts.overdue ? 'error.main' : 'text.secondary'} strong={counts.overdue > 0}>{config.overdueHint}</Foot></Kpi>
+        <Kpi icon={MonthIcon} color={HR.primary} label="This Month" value={thisMonth}><Foot>{config.monthHint}</Foot></Kpi>
       </Box>
 
-      <Card sx={{ ...card }}>
-        <Tabs value={tab} onChange={(_e, v) => setTab(v)} variant="scrollable" allowScrollButtonsMobile sx={{ px: 2, borderBottom: '1px solid', borderColor: 'divider' }}>
+      <Card sx={{ ...hrCard, overflow: 'hidden' }}>
+        <Tabs value={tab} onChange={(_e, v) => setTab(v)} variant="scrollable" allowScrollButtonsMobile
+          sx={{ px: 2, borderBottom: '1px solid', borderColor: 'divider', '& .MuiTabs-indicator': { height: 3, borderRadius: '3px 3px 0 0' } }}>
           {TABS.map((t) => (
-            <Tab key={t.key} value={t.key} sx={{ textTransform: 'none', fontWeight: 800, fontSize: TYPE.body }}
+            <Tab key={t.key} value={t.key} sx={{ textTransform: 'none', fontWeight: 800, fontSize: TYPE.body, minHeight: 52 }}
               label={(
                 <Stack direction="row" spacing={1} alignItems="center">
                   <span>{t.key === 'all' ? `All ${config.plural}` : t.label}</span>
-                  <Box component="span" sx={{ px: 0.9, borderRadius: 999, fontSize: TYPE.tiny, fontWeight: 850, bgcolor: (th) => alpha(th.palette.text.primary, 0.07) }}>{counts[t.key]}</Box>
+                  <Box component="span" sx={{ px: 0.8, py: 0.1, borderRadius: '7px', fontSize: TYPE.tiny, fontWeight: 850, color: t.key === 'overdue' && counts.overdue ? 'error.dark' : 'primary.main', bgcolor: (th) => alpha(t.key === 'overdue' && counts.overdue ? th.palette.error.main : th.palette.primary.main, 0.1) }}>{counts[t.key]}</Box>
                 </Stack>
               )} />
           ))}
         </Tabs>
 
         {/* Filters */}
-        <Box sx={{ p: 2, display: 'grid', gap: 1.5, gridTemplateColumns: { xs: '1fr', md: '2fr 1fr 1fr 1fr' } }}>
-          <TextField size="small" placeholder="Search employee, job title or checklist…" value={search} onChange={(e) => setSearch(e.target.value)} sx={field}
+        <Box sx={{ p: 2, display: 'grid', gap: 1.5, gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 190px), 1fr))' }}>
+          <TextField size="small" placeholder="Search employee, job title or checklist…" value={search} onChange={(e) => setSearch(e.target.value)} sx={{ ...field, gridColumn: { md: 'span 2' } }}
             inputProps={{ 'aria-label': 'Search' }} InputProps={{ startAdornment: <InputAdornment position="start"><SearchIcon fontSize="small" /></InputAdornment> }} />
-          <TextField select size="small" label="Department" value={dept} onChange={(e) => setDept(e.target.value)} sx={field}>
+          <TextField select size="small" label="Department" value={dept} onChange={(e) => setDept(e.target.value)} sx={field} InputLabelProps={labelProps}>
             <MenuItem value="">All departments</MenuItem>
             {departments.map((d) => <MenuItem key={d} value={d}>{d}</MenuItem>)}
           </TextField>
-          <TextField select size="small" label="Status" value={status} onChange={(e) => setStatus(e.target.value)} sx={field}>
+          <TextField select size="small" label="Status" value={status} onChange={(e) => setStatus(e.target.value)} sx={field} InputLabelProps={labelProps}>
             <MenuItem value="">All statuses</MenuItem>
             {Object.entries(STATUS).map(([k, v]) => <MenuItem key={k} value={k}>{v.label}</MenuItem>)}
           </TextField>
-          <TextField select size="small" label="Period" value={period} onChange={(e) => setPeriod(e.target.value)} sx={field}>
+          <TextField select size="small" label="Period" value={period} onChange={(e) => setPeriod(e.target.value)} sx={field} InputLabelProps={labelProps}>
             {PERIODS.map((p) => <MenuItem key={p.key} value={p.key}>{p.label}</MenuItem>)}
           </TextField>
         </Box>
 
         {/* Table */}
-        <TableContainer>
-          <Table sx={{ minWidth: 820, '& th': { fontSize: TYPE.small, fontWeight: 800, color: 'text.secondary', whiteSpace: 'nowrap' }, '& td': { fontSize: TYPE.body } }}>
+        <Box sx={{ overflowX: 'auto', px: 1.5 }}>
+          <Table sx={{ ...hrTableSx, minWidth: 820 }}>
             <TableHead>
               <TableRow>
                 <TableCell>Employee</TableCell>
@@ -654,8 +626,8 @@ export default function WorkflowBoard({ kind, config }) {
                       <Stack direction="row" spacing={1.25} alignItems="center">
                         <Initials employee={wf.employee} />
                         <Box sx={{ minWidth: 0 }}>
-                          <Typography sx={{ fontSize: TYPE.body, fontWeight: 800 }} noWrap>{fullName(wf.employee)}</Typography>
-                          <Typography sx={{ fontSize: TYPE.tiny, color: 'text.secondary' }} noWrap>{[wf.employee?.employeeNo, wf.employee?.department?.name].filter(Boolean).join(' · ')}</Typography>
+                          <Typography sx={{ fontSize: TYPE.body, fontWeight: 800 }}>{fullName(wf.employee)}</Typography>
+                          <Typography sx={{ fontSize: TYPE.small, color: 'text.secondary' }}>{[wf.employee?.employeeNo, wf.employee?.department?.name].filter(Boolean).join(' · ')}</Typography>
                         </Box>
                       </Stack>
                     </TableCell>
@@ -663,7 +635,7 @@ export default function WorkflowBoard({ kind, config }) {
                     <TableCell sx={{ whiteSpace: 'nowrap' }}>{fmtDate(config.dateOf(wf))}</TableCell>
                     <TableCell><ProgressCell wf={wf} /></TableCell>
                     <TableCell>
-                      <Stack direction="row" spacing={0.75} alignItems="center">
+                      <Stack direction="row" spacing={0.75} alignItems="center" useFlexGap flexWrap="wrap" sx={{ rowGap: 0.5 }}>
                         <Pill {...st} />
                         {wf.overdue && <Pill label="Overdue" color="#dc2626" />}
                       </Stack>
@@ -677,7 +649,7 @@ export default function WorkflowBoard({ kind, config }) {
               })}
             </TableBody>
           </Table>
-        </TableContainer>
+        </Box>
 
         <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.5} alignItems="center" justifyContent="space-between" sx={{ px: 2, py: 1.75, borderTop: '1px solid', borderColor: 'divider' }}>
           <Typography sx={{ fontSize: TYPE.small, color: 'text.secondary' }}>
@@ -687,10 +659,10 @@ export default function WorkflowBoard({ kind, config }) {
         </Stack>
       </Card>
 
-      <Menu anchorEl={menu?.anchor} open={Boolean(menu)} onClose={() => setMenu(null)}>
-        <MenuItem onClick={() => { const { wf } = menu; setMenu(null); openWorkflow(wf); }}>View checklist</MenuItem>
+      <Menu anchorEl={menu?.anchor} open={Boolean(menu)} onClose={() => setMenu(null)} PaperProps={{ sx: { borderRadius: '12px', minWidth: 190 } }}>
+        <MenuItem sx={{ fontSize: TYPE.body }} onClick={() => { const { wf } = menu; setMenu(null); openWorkflow(wf); }}>View checklist</MenuItem>
         {menu && menu.wf.status !== 'COMPLETED' && menu.wf.status !== 'CANCELLED' && (
-          <MenuItem sx={{ color: 'error.main' }} onClick={() => { const { wf } = menu; setMenu(null); cancel(wf); }}>Cancel {config.noun.toLowerCase()}</MenuItem>
+          <MenuItem sx={{ color: 'error.main', fontSize: TYPE.body }} onClick={() => { const { wf } = menu; setMenu(null); cancel(wf); }}>Cancel {config.noun.toLowerCase()}</MenuItem>
         )}
       </Menu>
 

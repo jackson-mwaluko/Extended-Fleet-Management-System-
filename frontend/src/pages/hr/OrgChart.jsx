@@ -12,6 +12,7 @@ import ExpandIcon from '@mui/icons-material/ExpandMoreRounded';
 import CollapseIcon from '@mui/icons-material/ChevronRightRounded';
 import { useApiData } from '../../api/useApiData.js';
 import { TYPE } from '../../theme/typeScale.js';
+import { Empty, hrFieldSx } from '../../components/hr/hrUi.jsx';
 
 const initials = (p) => `${p.firstName?.[0] || ''}${p.lastName?.[0] || ''}`.toUpperCase();
 const nameOf = (p) => `${p.firstName} ${p.lastName}`;
@@ -48,18 +49,18 @@ function PersonCard({ person, reports, open, onToggle, highlight }) {
         {open ? <ExpandIcon fontSize="small" /> : <CollapseIcon fontSize="small" />}
       </IconButton>
       <ButtonBase onClick={() => navigate(`/hr/employees/${person.id}`)} sx={{
-        justifyContent: 'flex-start', textAlign: 'left', borderRadius: '12px', px: 1.25, py: 0.9, minWidth: 260, border: '1px solid',
-        borderColor: highlight ? 'primary.main' : 'divider', bgcolor: highlight ? (t) => alpha(t.palette.primary.main, 0.06) : 'background.paper',
+        justifyContent: 'flex-start', textAlign: 'left', borderRadius: '12px', px: 1.25, py: 0.9, minWidth: 'min(100%, 260px)', maxWidth: '100%', border: '1px solid',
+        borderColor: highlight ? 'primary.main' : (t) => alpha(t.palette.text.primary, 0.09), bgcolor: highlight ? (t) => alpha(t.palette.primary.main, 0.06) : 'background.paper', boxShadow: (t) => (t.palette.mode === 'light' ? '0 1px 2px rgba(16,24,40,.04)' : 'none'),
         '&:hover': { borderColor: 'primary.light' },
       }}>
         <Avatar src={person.profilePhotoUrl || undefined} sx={{ width: 34, height: 34, mr: 1.25, fontSize: TYPE.lede, fontWeight: 700, bgcolor: (t) => alpha(t.palette.primary.main, 0.12), color: 'primary.main' }}>{initials(person)}</Avatar>
         <Box sx={{ minWidth: 0 }}>
-          <Typography sx={{ fontSize: TYPE.body, fontWeight: 700 }} noWrap>{nameOf(person)}</Typography>
-          <Typography variant="caption" color="text.secondary" noWrap display="block">
+          <Typography sx={{ fontSize: TYPE.body, fontWeight: 750, lineHeight: 1.3 }}>{nameOf(person)}</Typography>
+          <Typography color="text.secondary" sx={{ fontSize: TYPE.small, lineHeight: 1.35 }}>
             {[person.position?.title || (person.staffType === 'DRIVER' ? 'Driver' : null), person.department?.name].filter(Boolean).join(' · ') || person.employeeNo}
           </Typography>
         </Box>
-        {reports > 0 && <Chip size="small" label={reports} sx={{ ml: 1.5, fontWeight: 700, height: 22 }} aria-label={`${reports} people report here`} />}
+        {reports > 0 && <Chip size="small" label={reports} sx={{ ml: 1.5, fontWeight: 800, height: 22, fontSize: TYPE.tiny, color: 'primary.main', bgcolor: (t) => alpha(t.palette.primary.main, 0.1) }} aria-label={`${reports} people report here`} />}
       </ButtonBase>
     </Stack>
   );
@@ -109,21 +110,21 @@ export default function OrgChart() {
   return (
     <Box>
       <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.5} alignItems={{ sm: 'center' }} sx={{ mb: 2 }}>
-        <TextField size="small" placeholder="Find someone…" value={q} onChange={(e) => setQ(e.target.value)} sx={{ minWidth: 280, '& .MuiOutlinedInput-root': { borderRadius: '10px' } }}
+        <TextField size="small" placeholder="Find someone…" value={q} onChange={(e) => setQ(e.target.value)} sx={{ ...hrFieldSx, minWidth: { sm: 280 }, '& .MuiInputBase-input': { fontSize: TYPE.body } }}
           InputProps={{ startAdornment: <InputAdornment position="start"><SearchIcon fontSize="small" /></InputAdornment> }} inputProps={{ 'aria-label': 'Find someone in the chart' }} />
-        <Typography variant="body2" color="text.secondary">{people.length} people · {tree.roots.length} team lead{tree.roots.length === 1 ? '' : 's'} at the top</Typography>
+        <Typography variant="body2" color="text.secondary" sx={{ fontSize: TYPE.small }}>{people.length} people · {tree.roots.length} team lead{tree.roots.length === 1 ? '' : 's'} at the top</Typography>
         <Box sx={{ flex: 1 }} />
-        <ButtonBase onClick={() => setExpanded(new Set(tree.children.keys()))} sx={{ fontSize: TYPE.lede, fontWeight: 700, color: 'primary.main', px: 1, py: 0.5, borderRadius: 1 }}>Expand all</ButtonBase>
-        <ButtonBase onClick={() => setExpanded(new Set())} sx={{ fontSize: TYPE.lede, fontWeight: 700, color: 'primary.main', px: 1, py: 0.5, borderRadius: 1 }}>Collapse all</ButtonBase>
+        <ButtonBase onClick={() => setExpanded(new Set(tree.children.keys()))} sx={{ fontSize: TYPE.small, fontWeight: 800, color: 'primary.main', px: 1, py: 0.5, borderRadius: '8px', '&:hover': { bgcolor: (t) => alpha(t.palette.primary.main, 0.08) } }}>Expand all</ButtonBase>
+        <ButtonBase onClick={() => setExpanded(new Set())} sx={{ fontSize: TYPE.small, fontWeight: 800, color: 'primary.main', px: 1, py: 0.5, borderRadius: '8px', '&:hover': { bgcolor: (t) => alpha(t.palette.primary.main, 0.08) } }}>Collapse all</ButtonBase>
       </Stack>
 
-      {!people.length && <Typography color="text.secondary">No employees yet.</Typography>}
+      {!people.length && <Empty>No employees yet.</Empty>}
       {tree.roots.map((r) => <Branch key={r.id} person={r} children={tree.children} depth={0} expanded={shown} toggle={toggle} match={match} />)}
 
       {tree.unplaced.length > 0 && (
         <Box sx={{ mt: 3 }}>
-          <Typography sx={{ fontWeight: 800, mb: 0.5 }}>No manager on file</Typography>
-          <Typography variant="body2" color="text.secondary" sx={{ mb: 1.5 }}>Set “Reports To” on these people to place them in the chart.</Typography>
+          <Typography component="h2" sx={{ fontSize: TYPE.section, fontWeight: 850, mb: 0.25 }}>No manager on file</Typography>
+          <Typography color="text.secondary" sx={{ fontSize: TYPE.small, mb: 1.5 }}>Set “Reports To” on these people to place them in the chart.</Typography>
           {tree.unplaced.map(([dept, list]) => {
             const open = openGroups.has(dept) || (query && list.some(match));
             return (
@@ -131,11 +132,11 @@ export default function OrgChart() {
                 <ButtonBase onClick={() => setOpenGroups((s) => { const n = new Set(s); if (n.has(dept)) n.delete(dept); else n.add(dept); return n; })} aria-expanded={!!open}
                   sx={{ width: '100%', justifyContent: 'flex-start', gap: 1, px: 1, py: 0.75, borderRadius: '10px', '&:hover': { bgcolor: 'action.hover' } }}>
                   {open ? <ExpandIcon fontSize="small" /> : <CollapseIcon fontSize="small" />}
-                  <Typography sx={{ fontWeight: 700 }}>{dept}</Typography>
-                  <Chip size="small" label={list.length} sx={{ height: 20, fontWeight: 700 }} />
+                  <Typography sx={{ fontSize: TYPE.body, fontWeight: 750 }}>{dept}</Typography>
+                  <Chip size="small" label={list.length} sx={{ height: 20, fontWeight: 800, fontSize: TYPE.tiny }} />
                 </ButtonBase>
                 <Collapse in={!!open} unmountOnExit>
-                  <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', md: '1fr 1fr', lg: '1fr 1fr 1fr' }, gap: 0.5, pl: 3, pt: 0.5 }}>
+                  <Box sx={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(min(100%, 300px), 1fr))', gap: 0.75, pl: { xs: 0, sm: 3 }, pt: 0.5 }}>
                     {list.map((p) => <PersonCard key={p.id} person={p} reports={0} open={false} onToggle={() => {}} highlight={match(p)} />)}
                   </Box>
                 </Collapse>

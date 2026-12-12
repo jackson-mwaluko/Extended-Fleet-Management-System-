@@ -34,6 +34,7 @@ import { useToast } from '../../context/ToastContext.jsx';
 import { useAuth } from '../../context/AuthContext.jsx';
 import { can, canManageLoans } from '../../utils/advancePermissions.js';
 import { TYPE } from '../../theme/typeScale.js';
+import { fit, hrTableSx } from '../../components/hr/hrUi.jsx';
 import { card, btn, field, labelSx, money, fmtDate, monthText, inWindow, WINDOWS, Pill, Hero, Figure, Tile, SectionTitle } from '../../components/advance/advanceUi.jsx';
 
 const CURRENCY = 'TZS';
@@ -193,7 +194,7 @@ export default function MyLoans() {
     <Box>
       <Hero icon={LoanIcon} title="Employee Loans" lede="Apply for a loan, view your repayment schedule and balance" />
 
-      <Box sx={{ display: 'grid', gap: 2, mb: 2.5, gridTemplateColumns: { xs: '1fr', sm: 'repeat(2, 1fr)', lg: 'repeat(4, 1fr)' } }}>
+      <Box sx={{ ...fit(220), mb: 2.5 }}>
         <Figure icon={ListIcon} color="#4f46e5" label={mine ? 'My Loans' : 'All Loans'} value={counts.ALL} />
         <Figure icon={ActiveIcon} color="#2563eb" label="Active" value={counts.ACTIVE} />
         <Figure icon={BalanceIcon} color="#dc2626" label="Outstanding" value={`${CURRENCY} ${money(counts.outstanding)}`} />
@@ -255,7 +256,7 @@ export default function MyLoans() {
               <Typography sx={{ fontSize: TYPE.body, color: 'text.secondary' }}>Enter an amount to see each month's repayment and the full schedule.</Typography>
             ) : (
               <>
-                <Box sx={{ display: 'grid', gap: 1.5, gridTemplateColumns: { xs: '1fr', sm: 'repeat(3, 1fr)' }, mb: 2 }}>
+                <Box sx={fit(170, 1.5)}>
                   <Tile icon={PaymentsIcon} label="Each Month" value={`${CURRENCY} ${money(quote.installment)}`} hint={termLabel(term)} />
                   <Tile icon={PercentIcon} label="Total Interest" value={`${CURRENCY} ${money(quote.totalInterest)}`} color="#d97706" />
                   <Tile icon={WalletIcon} label="You Receive" value={`${CURRENCY} ${money(quote.netDisbursed)}`} color="#16a34a" />
@@ -285,7 +286,7 @@ export default function MyLoans() {
         </SectionTitle>
 
         <TableContainer>
-          <Table size="small" sx={{ minWidth: 900, '& td, & th': { fontSize: TYPE.body, py: 1.25 } }}>
+          <Table size="small" sx={{ ...hrTableSx, minWidth: 900, '& td': { ...hrTableSx['& td'], py: 1.25 } }}>
             <TableHead>
               <TableRow sx={{ '& th': { fontWeight: 800, bgcolor: (t) => alpha(t.palette.primary.main, 0.04) } }}>
                 <TableCell>Date</TableCell>{!mine && <TableCell>Employee</TableCell>}<TableCell>Amount</TableCell><TableCell>Repayment</TableCell>

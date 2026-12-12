@@ -26,7 +26,8 @@ vi.mock('../../context/ToastContext.jsx', () => ({ useToast: () => ({ toast: { s
 vi.mock('../../utils/hrPermissions.js', () => ({ hasHrPermission: () => true }));
 vi.mock('../../utils/payrollPermissions.js', () => ({ usePayrollPermissions: () => ({ can: () => state.payroll }) }));
 
-const { default: HrDashboard, greeting } = await import('./HrDashboard.jsx');
+const { default: HrDashboard, greeting, monthName } = await import('./HrDashboard.jsx');
+const { textAtScales, textSizeProblems, unsizedText } = await import('../../theme/textScaleProbe.jsx');
 const show = () => render(<ThemeProvider theme={buildTheme('light')}><MemoryRouter><HrDashboard /></MemoryRouter></ThemeProvider>);
 
 describe('HR dashboard', () => {
@@ -75,5 +76,26 @@ describe('HR dashboard', () => {
     expect(screen.queryByText('TZS 1,034,200,000')).not.toBeInTheDocument();
     expect(screen.queryByText('Run Payroll')).not.toBeInTheDocument();
     expect(screen.queryByText(/name discrepanc/)).not.toBeInTheDocument();
+  });
+  it('names a payroll period without a month code by its name, never "Invalid Date"', () => {
+    expect(monthName('2026-12', { month: 'short', year: 'numeric' })).toMatch(/2026/);
+    expect(monthName('PAY-W49', { month: 'short' }, 'Week 49 payroll')).toBe('Week 49 payroll');
+    expect(monthName(undefined, { month: 'short' }, 'Latest payroll')).toBe('Latest payroll');
+    const code = DASH.payroll.summary.periodCode;
+    DASH.payroll.summary.periodCode = 'W49-2026';
+    DASH.payroll.summary.periodName = 'Week 49';
+    try {
+      show();
+      expect(screen.queryByText(/Invalid Date/)).not.toBeInTheDocument();
+      expect(screen.getByText('Payroll · Week 49')).toBeInTheDocument();
+    } finally { DASH.payroll.summary.periodCode = code; delete DASH.payroll.summary.periodName; }
+  });
+
+  it('follows the Text size setting everywhere, with the shared sizes', async () => {
+    const ready = async () => { await screen.findAllByText('Attendance Overview'); };
+    const lists = await textAtScales(<HrDashboard />, ready);
+    expect(textSizeProblems(lists)).toEqual([]);
+    const [normal] = await textAtScales(<HrDashboard />, ready, [1]);
+    expect(unsizedText(normal)).toEqual([]);
   });
 });

@@ -28,26 +28,16 @@ import { api } from '../../api/client.js';
 import { useToast } from '../../context/ToastContext.jsx';
 import { useAuth } from '../../context/AuthContext.jsx';
 import ClockDialog from '../../components/attendance/ClockDialog.jsx';
+import { StatusPill as Pill } from '../../components/attendance/attendanceUi.jsx';
+import {
+  FIGURE, Foot, HR, Kpi, PanelTitle, fit, hrButtonSx, hrCard as card, hrFieldSx, hrTableSx,
+} from '../../components/hr/hrUi.jsx';
 import { TYPE } from '../../theme/typeScale.js';
 
 /* ── Look ───────────────────────────────────────────────────────────────── */
 
-const card = {
-  borderRadius: '18px', border: '1px solid', borderColor: (t) => alpha(t.palette.text.primary, 0.07), backgroundImage: 'none',
-  boxShadow: (t) => (t.palette.mode === 'light' ? '0 1px 2px rgba(16,24,40,.04), 0 8px 24px rgba(16,24,40,.05)' : 'none'),
-};
-const btn = { borderRadius: '12px', textTransform: 'none', fontWeight: 800, boxShadow: 'none', height: 46, px: 2.5 };
-const field = { '& .MuiOutlinedInput-root': { borderRadius: '12px' }, '& .MuiInputBase-input': { fontSize: TYPE.body }, '& .MuiInputLabel-root': { fontSize: TYPE.body } };
-
-const STATUS = {
-  PRESENT: ['Present', 'success'], LATE: ['Late', 'warning'], EARLY_DEPARTURE: ['Left early', 'warning'], ABSENT: ['Absent', 'error'],
-  HALF_DAY: ['Half day', 'warning'], ON_LEAVE: ['On leave', 'info'], SICK: ['Sick', 'info'], HOLIDAY: ['Holiday', 'secondary'],
-  WEEKEND: ['Weekend', 'grey'], OFF_DAY: ['Off day', 'grey'], FIELD_WORK: ['Field work', 'primary'], BUSINESS_TRIP: ['Business trip', 'primary'],
-  NOT_IN: ['Not Clocked In', 'grey'],
-  // Overtime and correction requests
-  DRAFT: ['Draft', 'grey'], SUBMITTED: ['Pending', 'warning'], PENDING_SUPERVISOR: ['Pending supervisor', 'warning'], PENDING_HR: ['Pending HR', 'warning'],
-  PENDING_MANAGER: ['Pending manager', 'warning'], APPROVED: ['Approved', 'success'], REJECTED: ['Rejected', 'error'], CANCELLED: ['Cancelled', 'grey'],
-};
+const btn = { ...hrButtonSx, height: 44, px: 2.25 };
+const field = { ...hrFieldSx, '& .MuiInputBase-input': { fontSize: TYPE.body } };
 const CLOSED = ['APPROVED', 'REJECTED', 'CANCELLED'];
 const PRESENT = ['PRESENT', 'LATE', 'EARLY_DEPARTURE', 'HALF_DAY', 'FIELD_WORK', 'BUSINESS_TRIP'];
 const OT_TYPES = [['NORMAL', 'Normal'], ['WEEKEND', 'Weekend'], ['PUBLIC_HOLIDAY', 'Public holiday'], ['NIGHT', 'Night']];
@@ -80,6 +70,7 @@ function stateOf(rec) {
   return 'WORKING';
 }
 const STATE_LABEL = { OUT_OF_DAY: 'Not Clocked In', WORKING: 'Clocked In', ON_BREAK: 'On Break', DONE: 'Clocked Out' };
+const STATE_COLOR = { OUT_OF_DAY: HR.grey, WORKING: HR.green, ON_BREAK: HR.orange, DONE: HR.primary };
 
 /** Hours worked so far today (the server's figure once the day is closed). */
 function workedSoFar(rec, now) {
@@ -99,42 +90,15 @@ async function downloadBlob(url, params, filename) {
   a.remove(); URL.revokeObjectURL(href);
 }
 
-function Pill({ status }) {
-  const [label, tone] = STATUS[status] || [String(status || '').replace(/_/g, ' '), 'grey'];
-  return (
-    <Box component="span" sx={{
-      display: 'inline-block', px: 1.25, py: 0.4, borderRadius: '8px', fontSize: TYPE.small, fontWeight: 800, whiteSpace: 'nowrap',
-      color: (t) => (tone === 'grey' ? t.palette.text.secondary : t.palette[tone].dark),
-      bgcolor: (t) => alpha(tone === 'grey' ? t.palette.text.primary : t.palette[tone].main, tone === 'grey' ? 0.07 : 0.13),
-    }}
-    >{label}</Box>
-  );
-}
-
-function Ring({ value, color = '#16a34a', size = 56 }) {
+/** A progress ring with a whole percentage in the middle. */
+function Ring({ value, color = HR.green, size = 52 }) {
   const pct = Math.max(0, Math.min(100, value));
   return (
     <Box sx={{ position: 'relative', width: size, height: size, flexShrink: 0 }}>
       <CircularProgress variant="determinate" value={100} size={size} thickness={5} sx={{ position: 'absolute', color: alpha(color, 0.15) }} />
       <CircularProgress variant="determinate" value={pct} size={size} thickness={5} sx={{ position: 'absolute', color, '& circle': { strokeLinecap: 'round' } }} />
-      <Box sx={{ position: 'absolute', inset: 0, display: 'grid', placeItems: 'center' }}><Typography sx={{ fontSize: TYPE.lede, fontWeight: 850 }}>{Math.round(pct)}%</Typography></Box>
+      <Box sx={{ position: 'absolute', inset: 0, display: 'grid', placeItems: 'center' }}><Typography sx={{ fontSize: TYPE.small, fontWeight: 850 }}>{Math.round(pct)}%</Typography></Box>
     </Box>
-  );
-}
-
-function Stat({ icon: Icon, color, label, value, hint, ring }) {
-  return (
-    <Card sx={{ ...card, p: 2.25, background: (t) => (t.palette.mode === 'light' ? `linear-gradient(135deg, ${alpha(color, 0.07)}, ${t.palette.background.paper} 70%)` : undefined) }}>
-      <Stack direction="row" spacing={1.75} alignItems="flex-start">
-        <Box sx={{ width: 48, height: 48, flexShrink: 0, borderRadius: '14px', display: 'grid', placeItems: 'center', color, bgcolor: alpha(color, 0.14) }}><Icon /></Box>
-        <Box sx={{ flex: 1, minWidth: 0 }}>
-          <Typography variant="body2" fontWeight={750}>{label}</Typography>
-          <Typography sx={{ fontSize: TYPE.figure, fontWeight: 900, lineHeight: 1.2 }}>{value}</Typography>
-          <Typography variant="body2" color="text.secondary">{hint}</Typography>
-        </Box>
-        {ring != null && <Ring value={ring} color={color} />}
-      </Stack>
-    </Card>
   );
 }
 
@@ -144,10 +108,10 @@ function Hero({ user }) {
   const name = user?.firstName || (user?.name || '').split(' ')[0];
   return (
     <Box sx={{
-      ...card, position: 'relative', overflow: 'hidden', mb: 2, px: { xs: 2, md: 3 }, py: { xs: 2, md: 2.5 },
+      ...card, position: 'relative', overflow: 'hidden', mb: 2, px: { xs: 2, md: 2.5 }, py: { xs: 1.75, md: 2 }, minHeight: { md: 92 }, display: 'flex', alignItems: 'center',
       background: (t) => (t.palette.mode === 'light'
-        ? `linear-gradient(100deg, ${alpha(t.palette.primary.main, 0.05)} 0%, ${alpha('#ddd6fe', 0.45)} 60%, ${alpha('#c4b5fd', 0.5)} 100%)`
-        : `linear-gradient(100deg, ${alpha(t.palette.primary.main, 0.14)}, ${alpha('#4c1d95', 0.35)})`),
+        ? `linear-gradient(100deg, ${alpha('#ede9fe', 0.95)} 0%, ${alpha('#e0e7ff', 0.85)} 55%, ${alpha('#c7d2fe', 0.9)} 100%)`
+        : `linear-gradient(100deg, ${alpha(HR.primary, 0.18)}, ${alpha('#312e81', 0.45)})`),
     }}
     >
       <Box component="svg" viewBox="0 0 600 120" preserveAspectRatio="none" aria-hidden sx={{ position: 'absolute', right: 0, bottom: 0, width: { xs: '100%', md: '60%' }, height: '100%', pointerEvents: 'none' }}>
@@ -157,10 +121,10 @@ function Hero({ user }) {
       <Stack aria-hidden direction="row" spacing={-1} sx={{ position: 'absolute', right: { md: 32 }, bottom: 6, display: { xs: 'none', md: 'flex' }, color: (t) => alpha(t.palette.primary.main, 0.55) }}>
         {[44, 52, 60, 70].map((s) => <TruckIcon key={s} sx={{ fontSize: s }} />)}
       </Stack>
-      <Stack direction="row" spacing={2} alignItems="center" sx={{ position: 'relative' }}>
-        <Box sx={{ width: 64, height: 64, flexShrink: 0, borderRadius: '16px', display: 'grid', placeItems: 'center', fontSize: 22, fontWeight: 900, color: 'primary.main', bgcolor: (t) => alpha(t.palette.background.paper, 0.85), boxShadow: '0 4px 14px rgba(79,70,229,.15)' }}>{initials(user)}</Box>
+      <Stack direction="row" spacing={1.75} alignItems="center" sx={{ position: 'relative', maxWidth: { md: '70%' } }}>
+        <Box sx={{ width: 50, height: 50, flexShrink: 0, borderRadius: '14px', display: 'grid', placeItems: 'center', fontSize: TYPE.section + 2, fontWeight: 900, color: 'primary.main', bgcolor: (t) => alpha(t.palette.background.paper, 0.85), boxShadow: '0 4px 14px rgba(79,70,229,.15)' }}>{initials(user)}</Box>
         <Box sx={{ minWidth: 0 }}>
-          <Typography component="h1" sx={{ fontSize: TYPE.pageTitle, fontWeight: 900, letterSpacing: '-0.025em', lineHeight: 1.15 }}>{greeting}{name ? `, ${name}` : ''} <span aria-hidden>👋</span></Typography>
+          <Typography component="h1" sx={{ fontSize: TYPE.pageTitle, fontWeight: 900, letterSpacing: '-0.02em', lineHeight: 1.2 }}>{greeting}{name ? `, ${name}` : ''} <span aria-hidden>👋</span></Typography>
           <Typography color="text.secondary" sx={{ fontSize: TYPE.lede }}>Clock in and out with a selfie at an approved location, review your attendance and request overtime.</Typography>
         </Box>
       </Stack>
@@ -181,11 +145,8 @@ function Timeline({ rec }) {
       : { icon: ClockOutIcon, title: 'No Clock Out', sub: '—' },
   ];
   return (
-    <Card sx={{ ...card, p: 2.5, height: '100%' }}>
-      <Stack direction="row" spacing={1.25} alignItems="center" sx={{ mb: 2 }}>
-        <CalendarIcon color="primary" />
-        <Typography component="h2" sx={{ fontSize: TYPE.section, fontWeight: 850 }}>Today’s Timeline</Typography>
-      </Stack>
+    <Card sx={{ ...card, p: 2.25, height: '100%', boxSizing: 'border-box' }}>
+      <PanelTitle icon={CalendarIcon} title="Today’s Timeline" subtitle="Your punches so far today." />
       <Stack spacing={1.5}>
         {steps.map((s, i) => (
           <Stack key={i} direction="row" spacing={1.5} alignItems="stretch">
@@ -194,15 +155,15 @@ function Timeline({ rec }) {
               {i < steps.length - 1 && <Box sx={{ flex: 1, width: 2, mt: 0.5, mb: -2, bgcolor: (t) => alpha(t.palette.text.primary, 0.1) }} />}
             </Stack>
             <Stack direction="row" spacing={1.5} alignItems="center" sx={{
-              flex: 1, p: 1.75, borderRadius: '14px', border: '1px solid',
+              flex: 1, minWidth: 0, p: 1.5, borderRadius: '12px', border: '1px solid',
               borderColor: (t) => (s.active ? alpha(t.palette.primary.main, 0.25) : alpha(t.palette.text.primary, 0.07)),
               bgcolor: (t) => (s.active ? alpha(t.palette.primary.main, 0.06) : 'transparent'),
             }}
             >
-              <Box sx={{ width: 40, height: 40, borderRadius: '50%', flexShrink: 0, display: 'grid', placeItems: 'center', color: s.done ? 'success.main' : s.active ? 'primary.main' : 'text.secondary', bgcolor: 'background.paper', boxShadow: '0 1px 4px rgba(16,24,40,.08)' }}><s.icon fontSize="small" /></Box>
-              <Box>
+              <Box sx={{ width: 36, height: 36, borderRadius: '10px', flexShrink: 0, display: 'grid', placeItems: 'center', color: s.done ? 'success.main' : s.active ? 'primary.main' : 'text.secondary', bgcolor: (t) => alpha(s.done ? t.palette.success.main : s.active ? t.palette.primary.main : t.palette.text.primary, s.done || s.active ? 0.12 : 0.06) }}><s.icon sx={{ fontSize: 19 }} /></Box>
+              <Box sx={{ minWidth: 0 }}>
                 <Typography sx={{ fontSize: TYPE.body, fontWeight: 800 }} color={s.active ? 'primary.main' : 'text.primary'}>{s.title}</Typography>
-                <Typography variant="body2" color="text.secondary">{s.sub}</Typography>
+                <Typography color="text.secondary" sx={{ fontSize: TYPE.small }}>{s.sub}</Typography>
               </Box>
             </Stack>
           </Stack>
@@ -318,21 +279,21 @@ export default function MyAttendance() {
   const shown = tab === 'attendance' ? tableRows : tab === 'overtime' ? ot : corrections;
   const pages = Math.max(1, Math.ceil(shown.length / PER));
   const slice = shown.slice((page - 1) * PER, page * PER);
-  const th = { '& th': { fontWeight: 800, color: 'text.secondary', bgcolor: (t) => alpha(t.palette.text.primary, 0.03), borderBottom: 'none', whiteSpace: 'nowrap' }, '& td': { py: 1.4, whiteSpace: 'nowrap' } };
+  const th = { ...hrTableSx, '& td': { ...hrTableSx['& td'], py: 1.25, whiteSpace: 'nowrap' } };
 
   return (
     <Box>
       <Hero user={user} />
 
       {/* Today */}
-      <Card sx={{ ...card, p: { xs: 2, md: 2.5 }, mb: 2 }}>
+      <Card sx={{ ...card, p: { xs: 2, md: 2.25 }, mb: 2 }}>
         <Stack direction={{ xs: 'column', lg: 'row' }} spacing={2} alignItems={{ lg: 'center' }} justifyContent="space-between">
           <Stack direction="row" spacing={2} alignItems="center">
-            <Box sx={{ width: 56, height: 56, borderRadius: '14px', flexShrink: 0, display: 'grid', placeItems: 'center', color: 'text.secondary', bgcolor: (t) => alpha(t.palette.text.primary, 0.05) }}><CalendarIcon /></Box>
-            <Box>
-              <Typography variant="body2" color="text.secondary" fontWeight={650}>Today, {longDay(now)}</Typography>
-              <Typography sx={{ fontSize: TYPE.figure, fontWeight: 900, lineHeight: 1.25 }} data-testid="today-state">{STATE_LABEL[state]}</Typography>
-              <Typography variant="body2" color="text.secondary">
+            <Box sx={{ width: 52, height: 52, borderRadius: '14px', flexShrink: 0, display: 'grid', placeItems: 'center', color: STATE_COLOR[state], bgcolor: alpha(STATE_COLOR[state], 0.13) }}><CalendarIcon /></Box>
+            <Box sx={{ minWidth: 0 }}>
+              <Typography color="text.secondary" sx={{ fontSize: TYPE.small, fontWeight: 700 }}>Today, {longDay(now)}</Typography>
+              <Typography sx={{ fontSize: FIGURE, fontWeight: 900, letterSpacing: '-0.02em', lineHeight: 1.25 }} data-testid="today-state">{STATE_LABEL[state]}</Typography>
+              <Typography color="text.secondary" sx={{ fontSize: TYPE.small }}>
                 In {clock(today?.clockIn)}&nbsp;&nbsp;·&nbsp;&nbsp;Out {clock(today?.clockOut)}&nbsp;&nbsp;·&nbsp;&nbsp;Worked {hm(workedSoFar(today, now))}
               </Typography>
             </Box>
@@ -347,31 +308,32 @@ export default function MyAttendance() {
       </Card>
 
       {/* Figures */}
-      <Box sx={{ display: 'grid', gap: 2, gridTemplateColumns: { xs: '1fr', sm: 'repeat(2, 1fr)', lg: 'repeat(4, 1fr)' }, mb: 2 }}>
-        <Stat icon={PresentIcon} color="#16a34a" label={`Days Present (${isThisMonth ? 'This Month' : monthLabel(month)})`} value={present}
-          hint={workingDays != null ? `of ${workingDays} working days` : 'days present'} ring={workingDays ? (present / workingDays) * 100 : null} />
-        <Stat icon={OvertimeIcon} color="#ea580c" label="Overtime Hours" value={`${monthOt.toFixed(2)} h`} hint={isThisMonth ? 'This month' : monthLabel(month)} />
-        <Stat icon={PendingIcon} color="#2563eb" label="Open OT Requests" value={openOt} hint="Pending approval" />
-        <Stat icon={RecordsIcon} color="#7c3aed" label="Attendance Records" value={rows.length} hint="Total this period" />
+      <Box sx={fit(220)}>
+        <Kpi icon={PresentIcon} color={HR.green} label={`Days Present (${isThisMonth ? 'This Month' : monthLabel(month)})`} value={present}
+          ring={workingDays ? <Ring value={(present / workingDays) * 100} color={HR.green} /> : null}
+        ><Foot>{workingDays != null ? `of ${workingDays} working days` : 'days present'}</Foot></Kpi>
+        <Kpi icon={OvertimeIcon} color="#ea580c" label="Overtime Hours" value={`${monthOt.toFixed(2)} h`}><Foot>{isThisMonth ? 'This month' : monthLabel(month)}</Foot></Kpi>
+        <Kpi icon={PendingIcon} color={HR.blue} label="Open OT Requests" value={openOt}><Foot>Pending approval</Foot></Kpi>
+        <Kpi icon={RecordsIcon} color={HR.primary} label="Attendance Records" value={rows.length}><Foot>Total this period</Foot></Kpi>
       </Box>
 
-      <Box sx={{ display: 'grid', gap: 2, gridTemplateColumns: { xs: '1fr', lg: 'minmax(0, 1fr) 360px' } }}>
-        <Card sx={{ ...card, p: 2.5, minWidth: 0 }}>
+      <Box sx={{ display: 'grid', gap: 2, gridTemplateColumns: { xs: '1fr', lg: 'minmax(0, 1fr) 340px' } }}>
+        <Card sx={{ ...card, p: 2.25, minWidth: 0 }}>
           <Stack direction={{ xs: 'column', md: 'row' }} spacing={1.5} justifyContent="space-between" alignItems={{ md: 'center' }} sx={{ mb: 2 }}>
             <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap role="tablist">
               {TABS.map(([k, l, Icon]) => (
                 <ButtonBase key={k} role="tab" aria-selected={tab === k} onClick={() => { setTab(k); setPage(1); }} sx={{
-                  px: 2, height: 42, borderRadius: '12px', gap: 1, fontWeight: 800, fontSize: TYPE.body,
+                  px: 1.75, height: 40, borderRadius: '10px', gap: 1, fontWeight: 800, fontSize: TYPE.body,
                   color: tab === k ? '#fff' : 'text.primary', bgcolor: (t) => (tab === k ? t.palette.primary.main : alpha(t.palette.text.primary, 0.04)),
                 }}
                 ><Icon fontSize="small" />{l}</ButtonBase>
               ))}
             </Stack>
-            <Stack direction="row" spacing={1}>
+            <Stack direction="row" spacing={1} useFlexGap flexWrap="wrap">
               {tab === 'attendance' && (
                 <>
                   <TextField select size="small" value={month} onChange={(e) => setMonth(e.target.value)} sx={{ ...field, minWidth: 140 }} SelectProps={{ inputProps: { 'aria-label': 'Month' } }}>
-                    {months.map((m) => <MenuItem key={m} value={m}>{monthLabel(m)}</MenuItem>)}
+                    {months.map((m) => <MenuItem key={m} value={m} sx={{ fontSize: TYPE.body }}>{monthLabel(m)}</MenuItem>)}
                   </TextField>
                   <Button variant="outlined" startIcon={<ExportIcon />} onClick={exportMonth} sx={{ ...btn, height: 40 }}>Export</Button>
                 </>
@@ -441,8 +403,8 @@ export default function MyAttendance() {
           </Box>
 
           {shown.length > 0 && (
-            <Stack direction="row" justifyContent="space-between" alignItems="center" sx={{ mt: 2 }}>
-              <Typography variant="body2" color="text.secondary">Showing {(page - 1) * PER + 1} – {Math.min(page * PER, shown.length)} of {shown.length} records</Typography>
+            <Stack direction="row" justifyContent="space-between" alignItems="center" useFlexGap flexWrap="wrap" sx={{ mt: 2, rowGap: 1 }}>
+              <Typography color="text.secondary" sx={{ fontSize: TYPE.small }}>Showing {(page - 1) * PER + 1} – {Math.min(page * PER, shown.length)} of {shown.length} records</Typography>
               <Pagination count={pages} page={page} onChange={(_e, p) => setPage(p)} shape="rounded" color="primary" />
             </Stack>
           )}
@@ -453,14 +415,14 @@ export default function MyAttendance() {
 
       <ClockDialog open={!!clockType} type={clockType || 'CLOCK_IN'} onClose={() => setClockType(null)} onDone={clocked} />
 
-      <Dialog open={!!otDlg} onClose={() => setOtDlg(null)} maxWidth="xs" fullWidth PaperProps={{ sx: { borderRadius: '18px' } }}>
-        <DialogTitle sx={{ fontWeight: 850 }}>Request Overtime</DialogTitle>
+      <Dialog open={!!otDlg} onClose={() => setOtDlg(null)} maxWidth="xs" fullWidth PaperProps={{ sx: { borderRadius: '16px' } }}>
+        <DialogTitle sx={{ fontSize: TYPE.section, fontWeight: 850 }}>Request Overtime</DialogTitle>
         <DialogContent>
           {otDlg && (
             <Stack spacing={2} sx={{ mt: 1 }}>
               <TextField label="Work date" type="date" size="small" sx={field} value={otDlg.workDate} onChange={(e) => setOtDlg({ ...otDlg, workDate: e.target.value })} InputLabelProps={{ shrink: true }} inputProps={{ max: todayKey() }} fullWidth />
               <TextField label="Type" select size="small" sx={field} value={otDlg.type} onChange={(e) => setOtDlg({ ...otDlg, type: e.target.value })} fullWidth>
-                {OT_TYPES.map(([v, l]) => <MenuItem key={v} value={v}>{l}</MenuItem>)}
+                {OT_TYPES.map(([v, l]) => <MenuItem key={v} value={v} sx={{ fontSize: TYPE.body }}>{l}</MenuItem>)}
               </TextField>
               <TextField label="Hours" type="number" size="small" sx={field} value={otDlg.hours} onChange={(e) => setOtDlg({ ...otDlg, hours: e.target.value })} inputProps={{ min: 0.25, step: 0.25 }} fullWidth />
               <TextField label="Reason" size="small" sx={field} value={otDlg.reason} onChange={(e) => setOtDlg({ ...otDlg, reason: e.target.value })} fullWidth multiline minRows={2} />
@@ -470,12 +432,12 @@ export default function MyAttendance() {
         <DialogActions sx={{ px: 3, pb: 2 }}><Button onClick={() => setOtDlg(null)}>Cancel</Button><Button variant="contained" disabled={!(num(otDlg?.hours) > 0)} onClick={applyOvertime} sx={{ ...btn, height: 40 }}>Submit</Button></DialogActions>
       </Dialog>
 
-      <Dialog open={!!fixDlg} onClose={() => setFixDlg(null)} maxWidth="xs" fullWidth PaperProps={{ sx: { borderRadius: '18px' } }}>
-        <DialogTitle sx={{ fontWeight: 850 }}>Correct {fixDlg ? dayLabel(fixDlg.record.workDate) : ''}</DialogTitle>
+      <Dialog open={!!fixDlg} onClose={() => setFixDlg(null)} maxWidth="xs" fullWidth PaperProps={{ sx: { borderRadius: '16px' } }}>
+        <DialogTitle sx={{ fontSize: TYPE.section, fontWeight: 850 }}>Correct {fixDlg ? dayLabel(fixDlg.record.workDate) : ''}</DialogTitle>
         <DialogContent>
           {fixDlg && (
             <Stack spacing={2} sx={{ mt: 1 }}>
-              <Typography variant="body2" color="text.secondary">Recorded: in {clock(fixDlg.record.clockIn)}, out {clock(fixDlg.record.clockOut)}. Your supervisor and HR approve the change.</Typography>
+              <Typography color="text.secondary" sx={{ fontSize: TYPE.small }}>Recorded: in {clock(fixDlg.record.clockIn)}, out {clock(fixDlg.record.clockOut)}. Your supervisor and HR approve the change.</Typography>
               <Stack direction="row" spacing={1.5}>
                 <TextField label="Clock in" type="time" size="small" sx={field} fullWidth InputLabelProps={{ shrink: true }} value={fixDlg.clockIn} onChange={(e) => setFixDlg({ ...fixDlg, clockIn: e.target.value })} />
                 <TextField label="Clock out" type="time" size="small" sx={field} fullWidth InputLabelProps={{ shrink: true }} value={fixDlg.clockOut} onChange={(e) => setFixDlg({ ...fixDlg, clockOut: e.target.value })} />

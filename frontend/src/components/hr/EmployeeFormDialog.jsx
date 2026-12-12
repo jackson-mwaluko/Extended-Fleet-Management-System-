@@ -193,7 +193,7 @@ export function buildEmployeePayload(form, { creating }) {
 
 /* ── Small building blocks ──────────────────────────────────────────────── */
 
-const fieldSx = { '& .MuiOutlinedInput-root': { borderRadius: '10px' } };
+const fieldSx = { '& .MuiOutlinedInput-root': { borderRadius: '10px', bgcolor: 'background.paper', fontSize: TYPE.body }, '& .MuiInputLabel-root': { fontSize: TYPE.body } };
 const Label = ({ children, required, hint }) => (
   <Stack direction="row" spacing={0.5} alignItems="center" sx={{ mb: 0.75 }}>
     <Typography sx={{ fontSize: TYPE.lede, fontWeight: 600 }}>{children}{required && <Box component="span" sx={{ color: 'error.main' }}> *</Box>}</Typography>
@@ -210,7 +210,7 @@ const Section = ({ children }) => (
 function Select({ value, onChange, options, placeholder = 'Select…', allowNone = true, ...rest }) {
   return (
     <TextField select fullWidth size="small" sx={fieldSx} value={value} onChange={(e) => onChange(e.target.value)} SelectProps={{ displayEmpty: true }} {...rest}>
-      {allowNone && <MenuItem value=""><Typography color="text.secondary" component="span">{placeholder}</Typography></MenuItem>}
+      {allowNone && <MenuItem value=""><Typography color="text.secondary" component="span" sx={{ fontSize: TYPE.body }}>{placeholder}</Typography></MenuItem>}
       {options.map((o) => <MenuItem key={o.value} value={o.value}>{o.label}</MenuItem>)}
     </TextField>
   );
@@ -220,7 +220,7 @@ function Rows({ title, items, onChange, make, render, addLabel, empty }) {
   return (
     <Box>
       <Stack direction="row" justifyContent="space-between" alignItems="center" sx={{ mb: 1 }}>
-        <Typography sx={{ fontWeight: 700 }}>{title}</Typography>
+        <Typography sx={{ fontSize: TYPE.cardTitle, fontWeight: 800 }}>{title}</Typography>
         <Button size="small" startIcon={<AddIcon />} onClick={() => onChange([...items, { id: uid(), ...make() }])}>{addLabel}</Button>
       </Stack>
       {!items.length && <Typography variant="body2" color="text.secondary" sx={{ mb: 1 }}>{empty}</Typography>}
@@ -326,7 +326,7 @@ export default function EmployeeFormDialog({ open, mode = 'create', initial, loo
   const showErr = (key) => (tried || key !== step) && errors[key];
 
   return (
-    <Dialog open={open} onClose={saving ? undefined : onClose} maxWidth="md" fullWidth PaperProps={{ sx: { borderRadius: '20px' } }} aria-labelledby="employee-form-title">
+    <Dialog open={open} onClose={saving ? undefined : onClose} maxWidth="md" fullWidth PaperProps={{ sx: { borderRadius: '16px' } }} aria-labelledby="employee-form-title">
       <Box sx={{ px: 3, pt: 2.5, pb: 1 }}>
         <Stack direction="row" spacing={2} alignItems="center">
           <Box sx={{ width: 52, height: 52, borderRadius: '14px', display: 'grid', placeItems: 'center', color: 'primary.main', bgcolor: (t) => alpha(t.palette.primary.main, 0.1) }}>
@@ -338,7 +338,7 @@ export default function EmployeeFormDialog({ open, mode = 'create', initial, loo
           </Box>
           <IconButton aria-label="Close" onClick={onClose} disabled={saving}><CloseIcon /></IconButton>
         </Stack>
-        <Tabs value={steps[at].key} onChange={(_e, v) => setStep(v)} variant="scrollable" scrollButtons="auto" sx={{ mt: 1.5, borderBottom: 1, borderColor: 'divider', '& .MuiTab-root': { textTransform: 'none', fontWeight: 600, minHeight: 48 } }}>
+        <Tabs value={steps[at].key} onChange={(_e, v) => setStep(v)} variant="scrollable" scrollButtons="auto" sx={{ mt: 1.5, borderBottom: 1, borderColor: 'divider', '& .MuiTab-root': { textTransform: 'none', fontWeight: 700, fontSize: TYPE.body, minHeight: 48 } }}>
           {steps.map((s) => (
             <Tab key={s.key} value={s.key} iconPosition="start"
               icon={showErr(s.key) && tried ? <Box component="span" aria-label="has problems" sx={{ width: 8, height: 8, borderRadius: '50%', bgcolor: 'error.main', mr: 1 }} /> : s.icon}
@@ -503,7 +503,7 @@ export default function EmployeeFormDialog({ open, mode = 'create', initial, loo
           <Stack spacing={2}>
             {!canDocs && <Alert severity="warning" sx={{ borderRadius: '12px' }}>You cannot upload employee documents. Save the employee, then ask HR to add the documents on the profile.</Alert>}
             {canDocs && (<>
-              <Typography sx={{ fontWeight: 700 }}>Hiring checklist <Typography component="span" variant="caption" color="text.secondary">· {driver ? 'driver' : 'staff'}</Typography></Typography>
+              <Typography sx={{ fontSize: TYPE.cardTitle, fontWeight: 800 }}>Hiring checklist <Typography component="span" variant="caption" color="text.secondary">· {driver ? 'driver' : 'staff'}</Typography></Typography>
               <Stack spacing={1}>
                 {checklist.map((item) => {
                   const file = form.files.find((f) => f.checklistKey === item.key);
@@ -526,7 +526,7 @@ export default function EmployeeFormDialog({ open, mode = 'create', initial, loo
                 onDrop={(e) => { e.preventDefault(); setDragOver(false); addFiles(e.dataTransfer.files); }}
                 sx={{ p: 3, textAlign: 'center', cursor: 'pointer', borderRadius: '14px', border: '2px dashed', borderColor: dragOver ? 'primary.main' : 'divider', bgcolor: dragOver ? (t) => alpha(t.palette.primary.main, 0.05) : 'transparent', transition: '150ms' }}>
                 <UploadIcon color="primary" sx={{ fontSize: 34 }} />
-                <Typography sx={{ fontWeight: 700 }}>Upload Documents</Typography>
+                <Typography sx={{ fontSize: TYPE.cardTitle, fontWeight: 800 }}>Upload Documents</Typography>
                 <Typography variant="body2" color="text.secondary">Drag &amp; drop other files here, or click to browse</Typography>
                 <Typography variant="caption" color="text.secondary">Supported files: PDF, JPG, PNG, Word (max 10 MB per file)</Typography>
               </Box>
@@ -550,10 +550,10 @@ export default function EmployeeFormDialog({ open, mode = 'create', initial, loo
         {creating && tried && Object.keys(errors).length > 0 && (
           <Chip size="small" color="error" variant="outlined" label={`${Object.values(errors).flat().length} item(s) to complete`} sx={{ mr: 'auto' }} />
         )}
-        <Button variant="outlined" onClick={at > 0 ? () => setStep(steps[at - 1].key) : onClose} disabled={saving} sx={{ borderRadius: '10px', px: 3 }}>{at > 0 ? 'Back' : 'Cancel'}</Button>
-        {at < steps.length - 1 && <Button variant="outlined" onClick={() => setStep(steps[at + 1].key)} disabled={saving} sx={{ borderRadius: '10px', px: 3 }}>Next</Button>}
+        <Button variant="outlined" onClick={at > 0 ? () => setStep(steps[at - 1].key) : onClose} disabled={saving} sx={{ borderRadius: '10px', px: 3, height: 40, textTransform: 'none', fontWeight: 800, fontSize: TYPE.body }}>{at > 0 ? 'Back' : 'Cancel'}</Button>
+        {at < steps.length - 1 && <Button variant="outlined" onClick={() => setStep(steps[at + 1].key)} disabled={saving} sx={{ borderRadius: '10px', px: 3, height: 40, textTransform: 'none', fontWeight: 800, fontSize: TYPE.body }}>Next</Button>}
         {(!creating || at === steps.length - 1) && (
-          <Button variant="contained" disableElevation onClick={save} disabled={saving} startIcon={saving ? <CircularProgress size={16} color="inherit" /> : <CheckIcon />} sx={{ borderRadius: '10px', px: 3 }}>
+          <Button variant="contained" disableElevation onClick={save} disabled={saving} startIcon={saving ? <CircularProgress size={16} color="inherit" /> : <CheckIcon />} sx={{ borderRadius: '10px', px: 3, height: 40, textTransform: 'none', fontWeight: 800, fontSize: TYPE.body }}>
             {saving ? 'Saving…' : 'Save Employee'}
           </Button>
         )}

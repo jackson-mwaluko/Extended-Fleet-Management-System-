@@ -209,7 +209,10 @@ export async function loadJournalDocs(companyWhere, from, to) {
     prisma.fine.findMany({ where: { ...companyWhere, createdAt: range, status: { not: 'CANCELLED' }, approvalStatus: { notIn: ['REJECTED', 'DRAFT'] }, OR: [{ responsibleParty: 'COMPANY' }, ...(recoveredFineIds.length ? [{ id: { in: recoveredFineIds } }] : [])] } }).catch(() => []),
     prisma.fuelLossRecovery.findMany({ where: { ...companyWhere, createdAt: range, source: { not: 'PAYROLL' } }, include: { lossCase: { select: { number: true, currency: true } } } }).catch(() => []),
   ]);
-  const manualJournals = await prisma.finJournalEntry.findMany({ where: { ...companyWhere, status: { in: ['POSTED', 'REVERSED'] }, OR: [{ entryDate: range }, { reversedAt: range }] } }).catch(() => []);
+  // Read through an async wrapper: a server whose Prisma client predates the
+  // manual-journals table has no prisma.finJournalEntry, and that must cost
+  // only the journals, never the whole report.
+  const manualJournals = await (async () => prisma.finJournalEntry.findMany({ where: { ...companyWhere, status: { in: ['POSTED', 'REVERSED'] }, OR: [{ entryDate: range }, { reversedAt: range }] } }))().catch(() => []);
   const payroll = await loadPayrollDocs(companyWhere, range).catch(() => ({ payrollJournals: [], payrollLiabilities: [], payrollBatches: [] }));
   const [vehicles, trips] = await Promise.all([
     prisma.vehicle.findMany({ where: { id: { in: [...new Set([...fuel, ...fines].map((f) => f.vehicleId).filter(Boolean))] } }, select: { id: true, registrationNumber: true } }),

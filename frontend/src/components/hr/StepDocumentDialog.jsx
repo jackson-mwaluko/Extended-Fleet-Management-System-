@@ -16,8 +16,8 @@ import { TYPE } from '../../theme/typeScale.js';
 export const MAX_BYTES = 10 * 1024 * 1024;
 const ACCEPT = 'application/pdf,image/jpeg,image/png,image/webp';
 const OK_TYPES = new Set(ACCEPT.split(','));
-const btn = { borderRadius: '12px', textTransform: 'none', fontWeight: 800, boxShadow: 'none', height: 42, px: 2.25 };
-const field = { '& .MuiOutlinedInput-root': { borderRadius: '12px' } };
+const btn = { borderRadius: '10px', textTransform: 'none', fontWeight: 800, fontSize: TYPE.body, boxShadow: 'none', height: 40, px: 2.25 };
+const field = { '& .MuiOutlinedInput-root': { borderRadius: '10px', bgcolor: 'background.paper', fontSize: TYPE.body }, '& .MuiInputLabel-root': { fontSize: TYPE.body } };
 const todayIso = () => new Date().toISOString().slice(0, 10);
 
 export function fileProblem(file) {
@@ -64,7 +64,7 @@ export default function StepDocumentDialog({ open, onClose, task, uploadUrl, isD
   };
 
   return (
-    <Dialog open={open} onClose={saving ? undefined : onClose} maxWidth="xs" fullWidth PaperProps={{ sx: { borderRadius: '18px' } }}>
+    <Dialog open={open} onClose={saving ? undefined : onClose} maxWidth="xs" fullWidth PaperProps={{ sx: { borderRadius: '16px' } }}>
       <DialogTitle sx={{ fontSize: TYPE.section, fontWeight: 900, pb: 0.5 }}>Upload {need.title.toLowerCase()}</DialogTitle>
       <DialogContent>
         <Typography sx={{ fontSize: TYPE.small, color: 'text.secondary', mb: 2 }}>{need.hint}</Typography>

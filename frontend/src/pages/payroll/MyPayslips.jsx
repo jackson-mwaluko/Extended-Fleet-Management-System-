@@ -1,10 +1,16 @@
 import { useEffect, useState } from 'react';
-import { Box, Card, CardContent, Typography, Table, TableHead, TableRow, TableCell, TableBody, Dialog, DialogTitle, DialogContent, DialogActions, Button, Divider, Chip } from '@mui/material';
+import { Box, Card, Typography, Table, TableHead, TableRow, TableCell, TableBody, Dialog, DialogTitle, DialogContent, DialogActions, Button, Divider, Stack } from '@mui/material';
+import SlipIcon from '@mui/icons-material/ReceiptLongOutlined';
+import NetIcon from '@mui/icons-material/PaymentsOutlined';
+import CountIcon from '@mui/icons-material/FolderCopyOutlined';
 import { api, fetchBlobUrl, downloadFile } from '../../api/client.js';
 import { useToast } from '../../context/ToastContext.jsx';
-import { PageHeader, EmptyState } from '../../components/common/ui.jsx';
+import { Empty, Foot, HR, HrPageHeader, Kpi, Pill, fit, hrButtonSx, hrPanel, hrTableSx } from '../../components/hr/hrUi.jsx';
+import { TYPE } from '../../theme/typeScale.js';
+import { AmountRow, PayEmpty, SubHead, dialogPaper, dialogTitleSx } from './payrollUi.jsx';
 
 const money = (n) => Number(n || 0).toLocaleString();
+const small = { ...hrButtonSx, height: 32, px: 1.25, fontSize: TYPE.small };
 
 export default function MyPayslips() {
   const [payslips, setPayslips] = useState([]);
@@ -18,65 +24,71 @@ export default function MyPayslips() {
 
   useEffect(() => { api.get('/payroll/payslips/me').then((r) => setPayslips(r.data?.data || [])).catch(() => setPayslips([])).finally(() => setLoading(false)); }, []);
 
+  const latest = payslips[0];
+
   return (
     <Box>
-      <PageHeader title="My Payslips" subtitle="Your payslip history" />
-      <Card variant="outlined">
-        <CardContent>
-          {loading ? <Typography color="text.secondary">Loading…</Typography>
-            : payslips.length === 0 ? <EmptyState title="No payslips yet" subtitle="Payslips appear here once payroll is processed." />
-              : (
-                <Table size="small">
+      <HrPageHeader icon={SlipIcon} title="My Payslips" subtitle="Your payslip history" />
+      {payslips.length > 0 && (
+        <Box sx={fit(220)}>
+          <Kpi icon={NetIcon} color={HR.green} label="Latest net pay" value={money(latest.netPay)}><Foot>{latest.data?.period || latest.number}</Foot></Kpi>
+          <Kpi icon={CountIcon} color={HR.primary} label="Payslips" value={payslips.length}><Foot>Open any of them as a PDF</Foot></Kpi>
+        </Box>
+      )}
+      <Card sx={{ ...hrPanel, height: 'auto' }}>
+        {loading ? <Empty>Loading…</Empty>
+          : payslips.length === 0 ? <PayEmpty icon={SlipIcon} title="No payslips yet" subtitle="Payslips appear here once payroll is processed." />
+            : (
+              <Box sx={{ overflowX: 'auto' }}>
+                <Table size="small" sx={hrTableSx}>
                   <TableHead><TableRow><TableCell>Number</TableCell><TableCell>Period</TableCell><TableCell align="right">Net pay</TableCell><TableCell /></TableRow></TableHead>
                   <TableBody>
                     {payslips.map((p) => (
                       <TableRow key={p.id} hover>
-                        <TableCell>{p.number}</TableCell>
+                        <TableCell sx={{ fontWeight: 700, whiteSpace: 'nowrap' }}>{p.number}</TableCell>
                         <TableCell>{p.data?.period || '—'}</TableCell>
-                        <TableCell align="right"><b>{money(p.netPay)}</b></TableCell>
-                        <TableCell align="right"><Button size="small" onClick={() => setOpen(p)}>View</Button><Button size="small" onClick={() => openPdf(p)}>PDF</Button></TableCell>
+                        <TableCell align="right" sx={{ fontWeight: 850 }}>{money(p.netPay)}</TableCell>
+                        <TableCell align="right" sx={{ whiteSpace: 'nowrap' }}>
+                          <Stack direction="row" spacing={0.5} justifyContent="flex-end">
+                            <Button size="small" sx={small} onClick={() => setOpen(p)}>View</Button>
+                            <Button size="small" variant="outlined" sx={small} onClick={() => openPdf(p)}>PDF</Button>
+                          </Stack>
+                        </TableCell>
                       </TableRow>
                     ))}
                   </TableBody>
                 </Table>
-              )}
-        </CardContent>
+              </Box>
+            )}
       </Card>
 
-      <Dialog open={!!open} onClose={() => setOpen(null)} fullWidth maxWidth="sm">
+      <Dialog open={!!open} onClose={() => setOpen(null)} fullWidth maxWidth="sm" PaperProps={dialogPaper}>
         {open && <>
-          <DialogTitle>Payslip {open.number} <Chip size="small" label={open.data?.period} sx={{ ml: 1 }} /></DialogTitle>
+          <DialogTitle sx={{ ...dialogTitleSx, display: 'flex', alignItems: 'center', gap: 1, flexWrap: 'wrap' }}>Payslip {open.number} {open.data?.period && <Pill tone="primary">{open.data.period}</Pill>}</DialogTitle>
           <DialogContent>
-            <Typography variant="subtitle2" sx={{ mt: 1 }}>Earnings</Typography>
-            {(open.data?.earnings || []).map((e, i) => <Line key={i} label={e.name} value={e.amount} />)}
+            <SubHead sx={{ mt: 0.5 }}>Earnings</SubHead>
+            {(open.data?.earnings || []).map((e, i) => <AmountRow key={i} label={e.name} value={e.amount} />)}
             <Divider sx={{ my: 1 }} />
-            <Typography variant="subtitle2">Deductions</Typography>
-            {(open.data?.deductions || []).map((d, i) => <Line key={i} label={d.name} value={d.amount} />)}
+            <SubHead>Deductions</SubHead>
+            {(open.data?.deductions || []).map((d, i) => <AmountRow key={i} label={d.name} value={d.amount} />)}
             <Divider sx={{ my: 1 }} />
-            <Line label="Gross" value={open.data?.gross} />
-            <Line label="Taxable income" value={open.data?.taxableIncome} />
-            <Line label="Net pay" value={open.data?.net} strong />
+            <AmountRow label="Gross" value={open.data?.gross} />
+            <AmountRow label="Taxable income" value={open.data?.taxableIncome} />
+            <AmountRow label="Net pay" value={open.data?.net} strong />
             {open.data?.ytd && <>
               <Divider sx={{ my: 1 }} />
-              <Typography variant="caption" color="text.secondary">Year to date</Typography>
-              <Line label="YTD gross" value={open.data.ytd.gross} />
-              <Line label="YTD PAYE" value={open.data.ytd.paye} />
-              <Line label="YTD net" value={open.data.ytd.net} />
+              <Typography color="text.secondary" sx={{ fontSize: TYPE.small, fontWeight: 700 }}>Year to date</Typography>
+              <AmountRow label="YTD gross" value={open.data.ytd.gross} />
+              <AmountRow label="YTD PAYE" value={open.data.ytd.paye} />
+              <AmountRow label="YTD net" value={open.data.ytd.net} />
             </>}
           </DialogContent>
-          <DialogActions>
-            <Button onClick={() => downloadFile(`/payroll/payslips/${open.id}/pdf?download=1`, `${open.number}.pdf`).catch(() => toast.error('Download failed'))}>Download PDF</Button>
-            <Button onClick={() => setOpen(null)}>Close</Button>
+          <DialogActions sx={{ px: 3, py: 2 }}>
+            <Button variant="outlined" sx={hrButtonSx} onClick={() => downloadFile(`/payroll/payslips/${open.id}/pdf?download=1`, `${open.number}.pdf`).catch(() => toast.error('Download failed'))}>Download PDF</Button>
+            <Button variant="contained" sx={hrButtonSx} onClick={() => setOpen(null)}>Close</Button>
           </DialogActions>
         </>}
       </Dialog>
     </Box>
   );
-}
-
-function Line({ label, value, strong }) {
-  return <Box sx={{ display: 'flex', justifyContent: 'space-between', py: 0.25 }}>
-    <Typography variant="body2" fontWeight={strong ? 700 : 400}>{label}</Typography>
-    <Typography variant="body2" fontWeight={strong ? 700 : 400}>{Number(value || 0).toLocaleString()}</Typography>
-  </Box>;
 }

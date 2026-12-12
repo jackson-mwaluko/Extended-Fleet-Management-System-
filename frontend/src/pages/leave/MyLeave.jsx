@@ -8,6 +8,10 @@
  * slides in over the page. The panel asks the server how many days a range
  * counts (the same sum the request will use) and uploads the attachment
  * privately before submitting.
+ *
+ * Figure cards on top sum up the balances and requests the page loads.
+ * Every text size is a plain number from the shared TYPE scale, so the page
+ * follows the person's Text size setting.
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
@@ -42,15 +46,15 @@ import { useToast } from '../../context/ToastContext.jsx';
 import { useAuth } from '../../context/AuthContext.jsx';
 import { ICONS, guessIcon } from './LeaveConfig.jsx';
 import { TYPE } from '../../theme/typeScale.js';
+import {
+  FIGURE, Foot, HR, HrPageHeader, IconTile, Kpi, fit, hrButtonSx, hrCard, hrTableSx,
+} from '../../components/hr/hrUi.jsx';
 
 /* ── Look ───────────────────────────────────────────────────────────────── */
 
-const card = {
-  borderRadius: '18px', border: '1px solid', borderColor: (t) => alpha(t.palette.text.primary, 0.07), backgroundImage: 'none',
-  boxShadow: (t) => (t.palette.mode === 'light' ? '0 1px 2px rgba(16,24,40,.04), 0 8px 24px rgba(16,24,40,.05)' : 'none'),
-};
-const btn = { borderRadius: '12px', textTransform: 'none', fontWeight: 800, boxShadow: 'none', height: 44, px: 2.25, fontSize: TYPE.body };
-const field = { '& .MuiOutlinedInput-root': { borderRadius: '12px' }, '& .MuiInputBase-input': { fontSize: TYPE.body }, '& .MuiInputLabel-root': { fontSize: TYPE.body } };
+const card = hrCard;
+const btn = { ...hrButtonSx, height: 42 };
+const field = { '& .MuiOutlinedInput-root': { borderRadius: '10px' }, '& .MuiInputBase-input': { fontSize: TYPE.body }, '& .MuiInputLabel-root': { fontSize: TYPE.body } };
 const fieldLabel = { fontSize: TYPE.body, fontWeight: 750, mb: 0.75 };
 const FALLBACK_COLOURS = ['#4f46e5', '#db2777', '#d97706', '#2563eb', '#16a34a', '#0d9488', '#7c3aed', '#dc2626'];
 const PANEL_WIDTH = 420;
@@ -111,8 +115,8 @@ function TypeBadge({ icon, color, size = 40 }) {
 function StatusPill({ status }) {
   const [label, color, Icon] = STATUS_LOOK[status] || [String(status || '').replace(/_/g, ' '), '#64748b', null];
   return (
-    <Box component="span" sx={{ display: 'inline-flex', alignItems: 'center', gap: 0.5, px: 1.1, py: 0.35, borderRadius: '8px', fontSize: TYPE.small, fontWeight: 800, whiteSpace: 'nowrap', color, bgcolor: alpha(color, 0.12) }}>
-      {Icon && <Icon sx={{ fontSize: 15 }} />}{label}
+    <Box component="span" sx={{ display: 'inline-flex', alignItems: 'center', gap: 0.5, px: 1.1, py: 0.35, borderRadius: '7px', fontSize: TYPE.small, fontWeight: 800, whiteSpace: 'nowrap', color, bgcolor: alpha(color, 0.12) }}>
+      {Icon && <Icon sx={{ fontSize: TYPE.body }} />}{label}
     </Box>
   );
 }
@@ -133,8 +137,8 @@ function Ring({ value, color, size = 64 }) {
 function SectionHead({ icon: Icon, title, subtitle, action }) {
   return (
     <Stack direction="row" spacing={1.5} justifyContent="space-between" alignItems="center" flexWrap="wrap" useFlexGap sx={{ mb: 2 }}>
-      <Stack direction="row" spacing={1.5} alignItems="center" sx={{ minWidth: 0 }}>
-        {Icon && <Icon sx={{ color: 'primary.main', fontSize: 30, flexShrink: 0 }} />}
+      <Stack direction="row" spacing={1.25} alignItems="center" sx={{ minWidth: 0 }}>
+        {Icon && <IconTile icon={Icon} size={32} />}
         <Box sx={{ minWidth: 0 }}>
           <Typography component="h2" sx={{ fontSize: TYPE.section, fontWeight: 850 }}>{title}</Typography>
           {subtitle && <Typography sx={{ fontSize: TYPE.small, color: 'text.secondary' }}>{subtitle}</Typography>}
@@ -145,52 +149,16 @@ function SectionHead({ icon: Icon, title, subtitle, action }) {
   );
 }
 
-/* ── Hero ───────────────────────────────────────────────────────────────── */
-
-/** A small desk calendar drawn with boxes, for the hero. */
-function DeskCalendar() {
-  return (
-    <Box aria-hidden sx={{ position: 'absolute', right: { md: 36 }, bottom: -6, display: { xs: 'none', md: 'block' }, width: 120, height: 104, transform: 'rotate(-6deg)' }}>
-      <Box sx={{ position: 'absolute', inset: '14px 0 0 0', borderRadius: '10px', bgcolor: 'background.paper', boxShadow: '0 12px 26px rgba(79,70,229,.25)', overflow: 'hidden' }}>
-        <Box sx={{ height: 22, bgcolor: (t) => alpha(t.palette.primary.main, 0.85) }} />
-        <Box sx={{ display: 'grid', gridTemplateColumns: 'repeat(5, 1fr)', gap: '5px', p: '8px' }}>
-          {Array.from({ length: 15 }, (_, i) => <Box key={i} sx={{ height: 9, borderRadius: '2px', bgcolor: (t) => alpha(t.palette.primary.main, i === 7 ? 0.7 : 0.14) }} />)}
-        </Box>
-      </Box>
-      <Stack direction="row" justifyContent="space-around" sx={{ position: 'absolute', top: 4, left: 12, right: 12 }}>
-        {Array.from({ length: 6 }, (_, i) => <Box key={i} sx={{ width: 6, height: 20, borderRadius: 3, border: '2px solid', borderColor: (t) => alpha(t.palette.text.primary, 0.45) }} />)}
-      </Stack>
-    </Box>
-  );
-}
+/* ── Header ─────────────────────────────────────────────────────────────── */
 
 function Hero({ onRequest }) {
   return (
-    <Box sx={{
-      ...card, position: 'relative', overflow: 'hidden', mb: 2.5, px: { xs: 2, md: 3 }, py: { xs: 2, md: 2.5 }, minHeight: { md: 104 },
-      background: (t) => (t.palette.mode === 'light'
-        ? `linear-gradient(100deg, ${alpha(t.palette.primary.main, 0.05)} 0%, ${alpha('#ddd6fe', 0.45)} 60%, ${alpha('#c4b5fd', 0.5)} 100%)`
-        : `linear-gradient(100deg, ${alpha(t.palette.primary.main, 0.14)}, ${alpha('#4c1d95', 0.35)})`),
-    }}
-    >
-      <Box component="svg" viewBox="0 0 600 120" preserveAspectRatio="none" aria-hidden sx={{ position: 'absolute', right: 0, bottom: 0, width: { xs: '100%', md: '60%' }, height: '100%', pointerEvents: 'none' }}>
-        <path d="M0 120 C 120 110, 200 40, 330 50 S 520 20, 600 0 L 600 120 Z" fill={alpha('#7c3aed', 0.08)} />
-        <path d="M120 120 C 240 112, 320 70, 430 76 S 560 60, 600 46 L 600 120 Z" fill={alpha('#a855f7', 0.1)} />
-      </Box>
-      <DeskCalendar />
-      <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2} alignItems={{ sm: 'center' }} justifyContent="space-between" sx={{ position: 'relative', pr: { md: onRequest ? 0 : 18 } }}>
-        <Stack direction="row" spacing={2} alignItems="center" sx={{ minWidth: 0 }}>
-          <Box sx={{ width: 64, height: 64, flexShrink: 0, borderRadius: '16px', display: 'grid', placeItems: 'center', color: 'primary.main', bgcolor: (t) => alpha(t.palette.background.paper, 0.85), boxShadow: '0 4px 14px rgba(79,70,229,.15)' }}>
-            <HeroIcon sx={{ fontSize: 34 }} />
-          </Box>
-          <Box sx={{ minWidth: 0 }}>
-            <Typography component="h1" sx={{ fontSize: TYPE.pageTitle, fontWeight: 900, letterSpacing: '-0.025em', lineHeight: 1.15 }}>My Leave</Typography>
-            <Typography color="text.secondary" sx={{ fontSize: TYPE.lede }}>Manage your leave requests, view balances, and track history.</Typography>
-          </Box>
-        </Stack>
-        {onRequest && <Button variant="contained" startIcon={<AddIcon />} onClick={onRequest} sx={{ ...btn, alignSelf: { xs: 'flex-start', sm: 'center' }, mr: { md: 18 } }}>Request Leave</Button>}
-      </Stack>
-    </Box>
+    <HrPageHeader
+      icon={HeroIcon}
+      title="My Leave"
+      subtitle="Manage your leave requests, view balances, and track history."
+      actions={onRequest ? <Button variant="contained" startIcon={<AddIcon />} onClick={onRequest} sx={btn}>Request Leave</Button> : null}
+    />
   );
 }
 
@@ -587,12 +555,24 @@ export default function MyLeave() {
 
   const PER = 5;
   const side = wide && panel;
+  const available = balances.reduce((n, b) => n + num(b.available), 0);
+  const pendingCount = requests.filter((r) => isPending(r.status)).length;
+  const takenDays = requests
+    .filter((r) => ['APPROVED', 'COMPLETED'].includes(r.status) && ymd(r.startDate).startsWith(String(year)))
+    .reduce((n, r) => n + num(r.totalDays), 0);
   const form = <RequestForm key={formKey} onClose={() => setPanel(false)} onDone={done} types={types} looks={looks} />;
 
   return (
     <Box sx={{ display: 'grid', gap: 2.5, alignItems: 'start', gridTemplateColumns: side ? `minmax(0, 1fr) ${PANEL_WIDTH}px` : 'minmax(0, 1fr)' }}>
       <Box sx={{ minWidth: 0 }}>
         <Hero onRequest={side ? null : openPanel} />
+
+        <Box sx={{ ...fit(220), mb: 2.5 }}>
+          <Kpi icon={BalanceIcon} color={HR.primary} label="Days Available" value={fmtNum(available)}><Foot>{`Across ${balances.length} leave ${balances.length === 1 ? 'type' : 'types'} · ${year}`}</Foot></Kpi>
+          <Kpi icon={EventIcon} color={HR.blue} label="Coming Up" value={upcoming.length}><Foot>{upcoming[0] ? `Next: ${fmtShort(upcoming[0].startDate)}` : 'Nothing booked'}</Foot></Kpi>
+          <Kpi icon={PendingIcon} color={HR.orange} label="Awaiting Approval" value={pendingCount}><Foot>Requests in progress</Foot></Kpi>
+          <Kpi icon={CheckIcon} color={HR.green} label="Days Taken" value={fmtNum(takenDays)}><Foot>{`Approved leave in ${year}`}</Foot></Kpi>
+        </Box>
 
         {/* Balances */}
         <Card sx={{ ...card, p: 2.5, mb: 2.5 }}>
@@ -620,8 +600,8 @@ export default function MyLeave() {
                     <Stack direction="row" spacing={1.25} alignItems="center">
                       <TypeBadge icon={l.icon} color={l.color} size={38} />
                       <Box sx={{ minWidth: 0, flex: 1 }}>
-                        <Typography sx={{ fontSize: TYPE.body, fontWeight: 800 }} noWrap>{b.leaveType?.name || 'Leave'}</Typography>
-                        <Typography sx={{ fontSize: TYPE.pageTitle, fontWeight: 900, lineHeight: 1.2 }} noWrap>
+                        <Typography sx={{ fontSize: TYPE.body, fontWeight: 800, lineHeight: 1.3 }}>{b.leaveType?.name || 'Leave'}</Typography>
+                        <Typography sx={{ fontSize: FIGURE, fontWeight: 900, lineHeight: 1.2 }}>
                           {fmtNum(b.available)}{' '}
                           <Box component="span" sx={{ fontSize: TYPE.body, fontWeight: 700 }}>{num(b.available) === 1 ? 'day' : 'days'}</Box>
                           {total > 0 && <Box component="span" sx={{ fontSize: TYPE.small, fontWeight: 600, color: 'text.secondary' }}> of {fmtNum(total)}</Box>}
@@ -630,7 +610,7 @@ export default function MyLeave() {
                       <Ring value={pct} color={l.color} size={54} />
                     </Stack>
                     {b.rule?.perYear > 0 && (
-                      <Typography sx={{ fontSize: TYPE.small, color: 'text.secondary', mt: 1 }} noWrap>
+                      <Typography sx={{ fontSize: TYPE.small, color: 'text.secondary', mt: 1 }}>
                         {b.rule.frequency === 'MONTHLY' ? `Earns ${fmtNum(Math.round((b.rule.perYear / 12) * 100) / 100)} a month · ${fmtNum(b.rule.perYear)}/yr`
                           : `${fmtNum(b.rule.perYear)} days in full each year`}
                       </Typography>
@@ -657,7 +637,7 @@ export default function MyLeave() {
                       <Stack direction="row" spacing={1.5} alignItems="center" sx={{ width: '100%' }}>
                         <TypeBadge icon={l.icon} color={l.color} size={44} />
                         <Box sx={{ minWidth: 0, flex: 1 }}>
-                          <Typography sx={{ fontSize: TYPE.body, fontWeight: 800 }} noWrap>{r.leaveType?.name || 'Leave'}</Typography>
+                          <Typography sx={{ fontSize: TYPE.body, fontWeight: 800 }}>{r.leaveType?.name || 'Leave'}</Typography>
                           <Typography sx={{ fontSize: TYPE.small, color: 'text.secondary' }}>{fmtDay(r.startDate)} – {fmtDay(r.endDate)} ({days(r.totalDays)})</Typography>
                         </Box>
                         <StatusPill status={r.status} />
@@ -697,7 +677,7 @@ export default function MyLeave() {
           {history.length ? (
             <>
               <Box sx={{ overflowX: 'auto' }}>
-                <Table size="small" sx={{ minWidth: 720, '& th': { fontWeight: 800, fontSize: TYPE.body, color: 'text.primary', bgcolor: (t) => alpha(t.palette.primary.main, 0.04), borderBottom: 'none' }, '& td': { py: 1.25, fontSize: TYPE.body } }}>
+                <Table size="small" sx={{ ...hrTableSx, minWidth: 720, '& td': { ...hrTableSx['& td'], py: 1.25 } }}>
                   <TableHead>
                     <TableRow>
                       <TableCell>Request No.</TableCell><TableCell>Leave Type</TableCell><TableCell>Date Range</TableCell><TableCell>Duration</TableCell>
@@ -751,7 +731,7 @@ export default function MyLeave() {
       )}
 
       {/* Detail / tracking */}
-      <Dialog open={!!detail} onClose={() => setDetail(null)} maxWidth="sm" fullWidth PaperProps={{ sx: { borderRadius: '18px' } }}>
+      <Dialog open={!!detail} onClose={() => setDetail(null)} maxWidth="sm" fullWidth PaperProps={{ sx: { borderRadius: '16px' } }}>
         {detail && (
           <>
             <DialogTitle sx={{ fontSize: TYPE.section, fontWeight: 900 }}>

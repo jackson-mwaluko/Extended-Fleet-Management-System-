@@ -7,7 +7,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import {
-  Autocomplete, Box, Button, Card, Chip, CircularProgress, Dialog, DialogActions, DialogContent, DialogTitle, FormControlLabel, IconButton,
+  Autocomplete, Box, Button, Card, Chip, Skeleton, Dialog, DialogActions, DialogContent, DialogTitle, FormControlLabel, IconButton,
   MenuItem, Stack, Switch, Tab, Table, TableBody, TableCell, TableHead, TableRow, Tabs, TextField, Tooltip, Typography,
 } from '@mui/material';
 import { alpha } from '@mui/material/styles';
@@ -26,15 +26,19 @@ import MapIcon from '@mui/icons-material/MapOutlined';
 import { api } from '../../api/client.js';
 import { useToast } from '../../context/ToastContext.jsx';
 import { bestPosition } from '../../utils/geo.js';
-import { PageTitle } from '../../components/dashboard/FigureTile.jsx';
 import { TYPE } from '../../theme/typeScale.js';
+import {
+  Empty, HrPageHeader, IconTile, Pill, hrButtonSx, hrCard as card, hrTableSx as th,
+} from '../../components/hr/hrUi.jsx';
 
-const card = {
-  borderRadius: '18px', border: '1px solid', borderColor: (t) => alpha(t.palette.text.primary, 0.07), backgroundImage: 'none',
-  boxShadow: (t) => (t.palette.mode === 'light' ? '0 1px 2px rgba(16,24,40,.04), 0 8px 24px rgba(16,24,40,.05)' : 'none'),
+const btn = { ...hrButtonSx, height: 'auto', minHeight: 36 };
+/** Every field, switch label and helper line in the dialog at the shared sizes. */
+const dialogText = {
+  '& .MuiInputBase-root': { fontSize: TYPE.body }, '& .MuiInputLabel-root': { fontSize: TYPE.body },
+  '& .MuiFormHelperText-root': { fontSize: TYPE.small }, '& .MuiFormControlLabel-label': { fontSize: TYPE.body },
+  '& .MuiOutlinedInput-root': { borderRadius: '10px' }, '& .MuiChip-label': { fontSize: TYPE.small },
 };
-const btn = { borderRadius: '12px', textTransform: 'none', fontWeight: 800, boxShadow: 'none' };
-const th = { '& th': { fontWeight: 800, color: 'text.secondary', bgcolor: (t) => alpha(t.palette.text.primary, 0.03), borderBottom: 'none', whiteSpace: 'nowrap' } };
+const GREY = { color: 'text.secondary', bgcolor: (t) => alpha(t.palette.text.primary, 0.07) };
 
 const DAYS = [[1, 'Mon'], [2, 'Tue'], [3, 'Wed'], [4, 'Thu'], [5, 'Fri'], [6, 'Sat'], [7, 'Sun']];
 const mapLink = (lat, lng) => `https://www.google.com/maps?q=${lat},${lng}`;
@@ -66,7 +70,7 @@ const blank = {
 };
 
 function Active({ on }) {
-  return <Chip size="small" color={on === false ? 'default' : 'success'} label={on === false ? 'Inactive' : 'Active'} sx={{ fontWeight: 750 }} />;
+  return on === false ? <Pill sx={GREY}>Inactive</Pill> : <Pill tone="success">Active</Pill>;
 }
 
 /** Employee search for "Who Works When". */
@@ -209,121 +213,126 @@ export default function ShiftConfig() {
 
   return (
     <Box>
-      <PageTitle icon={SetupIcon} title="Attendance Setup" lede="Where staff may clock in, the working hours and work week, who works when, and the attendance rules." />
+      <HrPageHeader icon={SetupIcon} title="Attendance Setup" subtitle="Where staff may clock in, the working hours and work week, who works when, and the attendance rules." />
 
-      <Tabs
-        value={tabKey} onChange={(_e, v) => setParams({ tab: v }, { replace: true })} variant="scrollable" allowScrollButtonsMobile
-        sx={{ mb: 2, minHeight: 44, '& .MuiTab-root': { minHeight: 44, textTransform: 'none', fontWeight: 800, fontSize: TYPE.body } }}
-      >
-        {TABS.map((t) => <Tab key={t.key} value={t.key} label={t.label} icon={<t.icon fontSize="small" />} iconPosition="start" />)}
-      </Tabs>
+      <Card sx={{ ...card, p: 0, overflow: 'hidden' }}>
+        <Tabs
+          value={tabKey} onChange={(_e, v) => setParams({ tab: v }, { replace: true })} variant="scrollable" allowScrollButtonsMobile
+          sx={{ px: 1.5, borderBottom: 1, borderColor: 'divider', '& .MuiTab-root': { minHeight: 50, textTransform: 'none', fontWeight: 800, fontSize: TYPE.body } }}
+        >
+          {TABS.map((t) => <Tab key={t.key} value={t.key} label={t.label} icon={<t.icon fontSize="small" />} iconPosition="start" />)}
+        </Tabs>
 
-      <Card sx={{ ...card, p: 2.5 }}>
-        <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.5} justifyContent="space-between" alignItems={{ sm: 'center' }} sx={{ mb: 2 }}>
-          <Box sx={{ maxWidth: 720 }}>
-            <Typography component="h2" sx={{ fontSize: TYPE.section, fontWeight: 850 }}>{tab.label}</Typography>
-            <Typography sx={{ fontSize: TYPE.lede, color: 'text.secondary' }}>{tab.help}</Typography>
-          </Box>
-          <Button variant="contained" startIcon={<AddIcon />} onClick={() => setDlg(blank[tabKey]())} sx={{ ...btn, flexShrink: 0 }}>{tab.add}</Button>
-        </Stack>
-
-        {loading ? <Box sx={{ display: 'grid', placeItems: 'center', py: 5 }}><CircularProgress /></Box>
-          : !data.length ? (
-            <Stack alignItems="center" spacing={1} sx={{ py: 5, color: 'text.secondary' }}>
-              <tab.icon sx={{ fontSize: 40, opacity: 0.5 }} />
-              <Typography sx={{ fontSize: TYPE.body }}>Nothing here yet. Use “{tab.add}” to start.</Typography>
+        <Box sx={{ p: { xs: 2, md: 2.5 } }}>
+          <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.5} justifyContent="space-between" alignItems={{ sm: 'center' }} sx={{ mb: 2 }}>
+            <Stack direction="row" spacing={1.25} alignItems="flex-start" sx={{ maxWidth: 760, minWidth: 0 }}>
+              <IconTile icon={tab.icon} size={32} />
+              <Box sx={{ minWidth: 0 }}>
+                <Typography component="h2" sx={{ fontSize: TYPE.section, fontWeight: 850, lineHeight: 1.3 }}>{tab.label}</Typography>
+                <Typography sx={{ fontSize: TYPE.small, color: 'text.secondary' }}>{tab.help}</Typography>
+              </Box>
             </Stack>
-          ) : (
-            <Box sx={{ overflowX: 'auto' }}>
-              <Table size="small" sx={{ minWidth: 720, ...th }}>
-                {tabKey === 'locations' && (
-                  <>
-                    <TableHead><TableRow><TableCell>Name</TableCell><TableCell>Address</TableCell><TableCell>Position</TableCell><TableCell>Allowed radius</TableCell><TableCell>Office networks</TableCell><TableCell>Status</TableCell><TableCell /></TableRow></TableHead>
-                    <TableBody>{data.map((l) => (
-                      <TableRow key={l.id} hover>
-                        <TableCell sx={{ fontWeight: 750 }}>{l.name}</TableCell>
-                        <TableCell>{l.address || '—'}</TableCell>
-                        <TableCell>{l.gpsLat != null ? <a href={mapLink(l.gpsLat, l.gpsLng)} target="_blank" rel="noopener noreferrer">{Number(l.gpsLat).toFixed(5)}, {Number(l.gpsLng).toFixed(5)}</a> : <Chip size="small" color="warning" label="Not set" />}</TableCell>
-                        <TableCell>{l.radiusMeters} m</TableCell>
-                        <TableCell>{l.networks?.length ? l.networks.join(', ') : '—'}</TableCell>
-                        <TableCell><Active on={l.isActive} /></TableCell>
-                        <TableCell align="right"><Tooltip title="Edit"><IconButton size="small" aria-label={`Edit ${l.name}`} onClick={() => openEdit(l)}><EditIcon fontSize="small" /></IconButton></Tooltip></TableCell>
-                      </TableRow>
-                    ))}</TableBody>
-                  </>
-                )}
-                {tabKey === 'hours' && (
-                  <>
-                    <TableHead><TableRow><TableCell>Name</TableCell><TableCell>Hours</TableCell><TableCell>Break</TableCell><TableCell>Late after</TableCell><TableCell>Status</TableCell><TableCell /></TableRow></TableHead>
-                    <TableBody>{data.map((s) => (
-                      <TableRow key={s.id} hover>
-                        <TableCell sx={{ fontWeight: 750 }}>{s.name}{s.isNight && <Chip size="small" label="Night" sx={{ ml: 1 }} />}</TableCell>
-                        <TableCell>{s.startTime} – {s.endTime}{s.crossesMidnight && <Chip size="small" label="next day" sx={{ ml: 0.75 }} />}</TableCell>
-                        <TableCell>{s.breakMinutes} min</TableCell>
-                        <TableCell>{s.graceInMinutes} min</TableCell>
-                        <TableCell><Active on={s.isActive} /></TableCell>
-                        <TableCell align="right"><Tooltip title="Edit"><IconButton size="small" aria-label={`Edit ${s.name}`} onClick={() => openEdit(s)}><EditIcon fontSize="small" /></IconButton></Tooltip></TableCell>
-                      </TableRow>
-                    ))}</TableBody>
-                  </>
-                )}
-                {tabKey === 'week' && (
-                  <>
-                    <TableHead><TableRow><TableCell>Name</TableCell><TableCell>Working days</TableCell><TableCell>Hours a day</TableCell><TableCell>Status</TableCell><TableCell /></TableRow></TableHead>
-                    <TableBody>{data.map((w) => (
-                      <TableRow key={w.id} hover>
-                        <TableCell sx={{ fontWeight: 750 }}>{w.name}</TableCell>
-                        <TableCell>
-                          <Stack direction="row" spacing={0.5}>
-                            {DAYS.map(([d, l]) => { const on = (w.workDays || []).some((x) => x.weekday === d && x.isWorking); return <Chip key={d} size="small" label={l} color={on ? 'primary' : 'default'} variant={on ? 'filled' : 'outlined'} />; })}
-                          </Stack>
-                        </TableCell>
-                        <TableCell>{Number(w.dailyHours)} h</TableCell>
-                        <TableCell><Active on={w.isActive} /></TableCell>
-                        <TableCell align="right"><Tooltip title="Edit"><IconButton size="small" aria-label={`Edit ${w.name}`} onClick={() => openEdit(w)}><EditIcon fontSize="small" /></IconButton></Tooltip></TableCell>
-                      </TableRow>
-                    ))}</TableBody>
-                  </>
-                )}
-                {tabKey === 'people' && (
-                  <>
-                    <TableHead><TableRow><TableCell>Employee</TableCell><TableCell>Working hours</TableCell><TableCell>Work week</TableCell><TableCell>From</TableCell><TableCell>To</TableCell><TableCell>Status</TableCell><TableCell /></TableRow></TableHead>
-                    <TableBody>{data.map((a) => (
-                      <TableRow key={a.id} hover>
-                        <TableCell sx={{ fontWeight: 750 }}>{a.employee?.firstName} {a.employee?.lastName}{a.employee?.employeeNo ? <Typography component="span" sx={{ fontSize: TYPE.small, color: 'text.secondary', ml: 0.75 }}>{a.employee.employeeNo}</Typography> : null}</TableCell>
-                        <TableCell>{a.shift ? `${a.shift.name} (${a.shift.startTime} – ${a.shift.endTime})` : '—'}</TableCell>
-                        <TableCell>{a.schedule?.name || 'Company calendar'}</TableCell>
-                        <TableCell>{dateOnly(a.startDate)}</TableCell>
-                        <TableCell>{dateOnly(a.endDate) || '—'}</TableCell>
-                        <TableCell><Active on={a.isActive} /></TableCell>
-                        <TableCell align="right">{a.isActive && <Tooltip title="End this assignment"><IconButton size="small" aria-label={`End assignment for ${a.employee?.firstName}`} onClick={() => endAssignment(a)}><EndIcon fontSize="small" /></IconButton></Tooltip>}</TableCell>
-                      </TableRow>
-                    ))}</TableBody>
-                  </>
-                )}
-                {tabKey === 'rules' && (
-                  <>
-                    <TableHead><TableRow><TableCell>Name</TableCell><TableCell>Late allowance</TableCell><TableCell>Overtime after</TableCell><TableCell>Weekend ×</TableCell><TableCell>Holiday ×</TableCell><TableCell /></TableRow></TableHead>
-                    <TableBody>{data.map((p) => (
-                      <TableRow key={p.id} hover>
-                        <TableCell sx={{ fontWeight: 750 }}>{p.name}{p.companyId ? '' : ' (all companies)'}</TableCell>
-                        <TableCell>{p.graceInMinutes} min</TableCell>
-                        <TableCell>{Number(p.overtimeThresholdDailyHours)} h</TableCell>
-                        <TableCell>{Number(p.weekendOvertimeMultiplier)}</TableCell>
-                        <TableCell>{Number(p.holidayOvertimeMultiplier)}</TableCell>
-                        <TableCell align="right"><Tooltip title="Edit"><IconButton size="small" aria-label={`Edit ${p.name}`} onClick={() => openEdit(p)}><EditIcon fontSize="small" /></IconButton></Tooltip></TableCell>
-                      </TableRow>
-                    ))}</TableBody>
-                  </>
-                )}
-              </Table>
-            </Box>
-          )}
+            <Button variant="contained" startIcon={<AddIcon />} onClick={() => setDlg(blank[tabKey]())} sx={{ ...btn, flexShrink: 0, alignSelf: { xs: 'flex-start', sm: 'center' } }}>{tab.add}</Button>
+          </Stack>
+
+          {loading ? <Stack spacing={1}>{Array.from({ length: 3 }).map((_, i) => <Skeleton key={i} variant="rounded" height={40} sx={{ borderRadius: '10px' }} />)}</Stack>
+            : !data.length ? (
+              <Stack alignItems="center" spacing={0.5} sx={{ pt: 3 }}>
+                <IconTile icon={tab.icon} size={52} />
+                <Empty>Nothing here yet. Use “{tab.add}” to start.</Empty>
+              </Stack>
+            ) : (
+              <Box sx={{ overflowX: 'auto' }}>
+                <Table size="small" sx={{ minWidth: 720, ...th }}>
+                  {tabKey === 'locations' && (
+                    <>
+                      <TableHead><TableRow><TableCell>Name</TableCell><TableCell>Address</TableCell><TableCell>Position</TableCell><TableCell>Allowed radius</TableCell><TableCell>Office networks</TableCell><TableCell>Status</TableCell><TableCell /></TableRow></TableHead>
+                      <TableBody>{data.map((l) => (
+                        <TableRow key={l.id} hover>
+                          <TableCell sx={{ fontWeight: 750 }}>{l.name}</TableCell>
+                          <TableCell>{l.address || '—'}</TableCell>
+                          <TableCell>{l.gpsLat != null ? <a href={mapLink(l.gpsLat, l.gpsLng)} target="_blank" rel="noopener noreferrer">{Number(l.gpsLat).toFixed(5)}, {Number(l.gpsLng).toFixed(5)}</a> : <Pill tone="warning">Not set</Pill>}</TableCell>
+                          <TableCell>{l.radiusMeters} m</TableCell>
+                          <TableCell>{l.networks?.length ? l.networks.join(', ') : '—'}</TableCell>
+                          <TableCell><Active on={l.isActive} /></TableCell>
+                          <TableCell align="right"><Tooltip title="Edit"><IconButton size="small" aria-label={`Edit ${l.name}`} onClick={() => openEdit(l)}><EditIcon fontSize="small" /></IconButton></Tooltip></TableCell>
+                        </TableRow>
+                      ))}</TableBody>
+                    </>
+                  )}
+                  {tabKey === 'hours' && (
+                    <>
+                      <TableHead><TableRow><TableCell>Name</TableCell><TableCell>Hours</TableCell><TableCell>Break</TableCell><TableCell>Late after</TableCell><TableCell>Status</TableCell><TableCell /></TableRow></TableHead>
+                      <TableBody>{data.map((s) => (
+                        <TableRow key={s.id} hover>
+                          <TableCell sx={{ fontWeight: 750 }}>{s.name}{s.isNight && <Pill tone="primary" sx={{ ml: 1 }}>Night</Pill>}</TableCell>
+                          <TableCell>{s.startTime} – {s.endTime}{s.crossesMidnight && <Pill sx={{ ...GREY, ml: 0.75 }}>next day</Pill>}</TableCell>
+                          <TableCell>{s.breakMinutes} min</TableCell>
+                          <TableCell>{s.graceInMinutes} min</TableCell>
+                          <TableCell><Active on={s.isActive} /></TableCell>
+                          <TableCell align="right"><Tooltip title="Edit"><IconButton size="small" aria-label={`Edit ${s.name}`} onClick={() => openEdit(s)}><EditIcon fontSize="small" /></IconButton></Tooltip></TableCell>
+                        </TableRow>
+                      ))}</TableBody>
+                    </>
+                  )}
+                  {tabKey === 'week' && (
+                    <>
+                      <TableHead><TableRow><TableCell>Name</TableCell><TableCell>Working days</TableCell><TableCell>Hours a day</TableCell><TableCell>Status</TableCell><TableCell /></TableRow></TableHead>
+                      <TableBody>{data.map((w) => (
+                        <TableRow key={w.id} hover>
+                          <TableCell sx={{ fontWeight: 750 }}>{w.name}</TableCell>
+                          <TableCell>
+                            <Stack direction="row" spacing={0.5} useFlexGap flexWrap="wrap">
+                              {DAYS.map(([d, l]) => { const on = (w.workDays || []).some((x) => x.weekday === d && x.isWorking); return on ? <Pill key={d} tone="primary">{l}</Pill> : <Pill key={d} sx={{ ...GREY, bgcolor: 'transparent', border: '1px solid', borderColor: 'divider' }}>{l}</Pill>; })}
+                            </Stack>
+                          </TableCell>
+                          <TableCell>{Number(w.dailyHours)} h</TableCell>
+                          <TableCell><Active on={w.isActive} /></TableCell>
+                          <TableCell align="right"><Tooltip title="Edit"><IconButton size="small" aria-label={`Edit ${w.name}`} onClick={() => openEdit(w)}><EditIcon fontSize="small" /></IconButton></Tooltip></TableCell>
+                        </TableRow>
+                      ))}</TableBody>
+                    </>
+                  )}
+                  {tabKey === 'people' && (
+                    <>
+                      <TableHead><TableRow><TableCell>Employee</TableCell><TableCell>Working hours</TableCell><TableCell>Work week</TableCell><TableCell>From</TableCell><TableCell>To</TableCell><TableCell>Status</TableCell><TableCell /></TableRow></TableHead>
+                      <TableBody>{data.map((a) => (
+                        <TableRow key={a.id} hover>
+                          <TableCell sx={{ fontWeight: 750 }}>{a.employee?.firstName} {a.employee?.lastName}{a.employee?.employeeNo ? <Typography component="span" sx={{ fontSize: TYPE.small, color: 'text.secondary', ml: 0.75 }}>{a.employee.employeeNo}</Typography> : null}</TableCell>
+                          <TableCell>{a.shift ? `${a.shift.name} (${a.shift.startTime} – ${a.shift.endTime})` : '—'}</TableCell>
+                          <TableCell>{a.schedule?.name || 'Company calendar'}</TableCell>
+                          <TableCell>{dateOnly(a.startDate)}</TableCell>
+                          <TableCell>{dateOnly(a.endDate) || '—'}</TableCell>
+                          <TableCell><Active on={a.isActive} /></TableCell>
+                          <TableCell align="right">{a.isActive && <Tooltip title="End this assignment"><IconButton size="small" aria-label={`End assignment for ${a.employee?.firstName}`} onClick={() => endAssignment(a)}><EndIcon fontSize="small" /></IconButton></Tooltip>}</TableCell>
+                        </TableRow>
+                      ))}</TableBody>
+                    </>
+                  )}
+                  {tabKey === 'rules' && (
+                    <>
+                      <TableHead><TableRow><TableCell>Name</TableCell><TableCell>Late allowance</TableCell><TableCell>Overtime after</TableCell><TableCell>Weekend ×</TableCell><TableCell>Holiday ×</TableCell><TableCell /></TableRow></TableHead>
+                      <TableBody>{data.map((p) => (
+                        <TableRow key={p.id} hover>
+                          <TableCell sx={{ fontWeight: 750 }}>{p.name}{p.companyId ? '' : ' (all companies)'}</TableCell>
+                          <TableCell>{p.graceInMinutes} min</TableCell>
+                          <TableCell>{Number(p.overtimeThresholdDailyHours)} h</TableCell>
+                          <TableCell>{Number(p.weekendOvertimeMultiplier)}</TableCell>
+                          <TableCell>{Number(p.holidayOvertimeMultiplier)}</TableCell>
+                          <TableCell align="right"><Tooltip title="Edit"><IconButton size="small" aria-label={`Edit ${p.name}`} onClick={() => openEdit(p)}><EditIcon fontSize="small" /></IconButton></Tooltip></TableCell>
+                        </TableRow>
+                      ))}</TableBody>
+                    </>
+                  )}
+                </Table>
+              </Box>
+            )}
+        </Box>
       </Card>
 
-      <Dialog open={!!dlg} onClose={() => setDlg(null)} maxWidth="sm" fullWidth PaperProps={{ sx: { borderRadius: '18px' } }}>
+      <Dialog open={!!dlg} onClose={() => setDlg(null)} maxWidth="sm" fullWidth PaperProps={{ sx: { borderRadius: '16px' } }}>
         <DialogTitle sx={{ fontSize: TYPE.section, fontWeight: 850 }}>{dlg?.id ? 'Edit' : tab.add}</DialogTitle>
-        <DialogContent dividers>
+        <DialogContent dividers sx={dialogText}>
           {dlg && tabKey === 'locations' && (
             <Stack spacing={2}>
               <TextField label="Name" required size="small" value={dlg.name} onChange={set('name')} fullWidth placeholder="e.g. Head Office" />
@@ -406,11 +415,11 @@ export default function ShiftConfig() {
             <Stack spacing={2}>
               <EmployeePicker value={dlg.employees} onChange={(v) => setDlg((x) => ({ ...x, employees: v }))} />
               <TextField select required label="Working hours" size="small" value={dlg.shiftId} onChange={set('shiftId')} fullWidth helperText={!shifts.length ? 'Add working hours first, in the Working Hours tab.' : ' '}>
-                {shifts.filter((s) => s.isActive !== false).map((s) => <MenuItem key={s.id} value={s.id}>{s.name} ({s.startTime} – {s.endTime})</MenuItem>)}
+                {shifts.filter((s) => s.isActive !== false).map((s) => <MenuItem key={s.id} value={s.id} sx={{ fontSize: TYPE.body }}>{s.name} ({s.startTime} – {s.endTime})</MenuItem>)}
               </TextField>
               <TextField select label="Work week" size="small" value={dlg.scheduleId} onChange={set('scheduleId')} fullWidth SelectProps={{ displayEmpty: true }} InputLabelProps={{ shrink: true }}>
-                <MenuItem value="">Company work calendar</MenuItem>
-                {weeks.filter((w) => w.isActive !== false).map((w) => <MenuItem key={w.id} value={w.id}>{w.name}</MenuItem>)}
+                <MenuItem value="" sx={{ fontSize: TYPE.body }}>Company work calendar</MenuItem>
+                {weeks.filter((w) => w.isActive !== false).map((w) => <MenuItem key={w.id} value={w.id} sx={{ fontSize: TYPE.body }}>{w.name}</MenuItem>)}
               </TextField>
               <Stack direction="row" spacing={2}>
                 <TextField label="From" type="date" required size="small" value={dlg.startDate} onChange={set('startDate')} InputLabelProps={{ shrink: true }} fullWidth />

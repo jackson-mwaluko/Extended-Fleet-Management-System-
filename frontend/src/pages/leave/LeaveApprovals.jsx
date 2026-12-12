@@ -1,7 +1,11 @@
 /*
  * Leave Approvals: the requests waiting for this person's decision, plus the
  * ones they approved or rejected in a chosen period. Shimmer placeholders
- * stand in while the lists load.
+ * stand in while the lists load. Figure cards count pending, approved and
+ * rejected requests from the lists the page already loads.
+ *
+ * Every text size is a plain number from the shared TYPE scale, so the page
+ * follows the person's Text size setting.
  */
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
@@ -17,14 +21,14 @@ import CalendarIcon from '@mui/icons-material/CalendarMonthOutlined';
 import { api } from '../../api/client.js';
 import { useToast } from '../../context/ToastContext.jsx';
 import { TYPE } from '../../theme/typeScale.js';
+import {
+  Foot, HrPageHeader, Kpi, fit, hrButtonSx, hrCard, hrFieldSx,
+} from '../../components/hr/hrUi.jsx';
 
 /* ── Look ───────────────────────────────────────────────────────────────── */
 
-const card = {
-  borderRadius: '18px', border: '1px solid', borderColor: (t) => alpha(t.palette.text.primary, 0.07), bgcolor: 'background.paper',
-  boxShadow: (t) => (t.palette.mode === 'light' ? '0 1px 2px rgba(16,24,40,.04), 0 8px 24px rgba(16,24,40,.05)' : 'none'),
-};
-const btn = { borderRadius: '12px', textTransform: 'none', fontWeight: 800, boxShadow: 'none', fontSize: TYPE.body };
+const card = { ...hrCard, bgcolor: 'background.paper' };
+const btn = { ...hrButtonSx, px: 1.75 };
 const GREEN = '#16a34a';
 const RED = '#dc2626';
 const AMBER = '#d97706';
@@ -65,73 +69,9 @@ const DECISION_LOOK = { APPROVED: ['Approved', GREEN, CheckIcon], REJECTED: ['Re
 
 /* ── Pieces ─────────────────────────────────────────────────────────────── */
 
-function Hero() {
-  return (
-    <Box sx={{
-      ...card, position: 'relative', overflow: 'hidden', mb: 2.5, px: { xs: 2, md: 3 }, py: { xs: 2, md: 2.5 }, minHeight: { md: 112 },
-      background: (t) => (t.palette.mode === 'light'
-        ? `linear-gradient(100deg, ${alpha(t.palette.primary.main, 0.05)} 0%, ${alpha('#ddd6fe', 0.45)} 60%, ${alpha('#c4b5fd', 0.5)} 100%)`
-        : `linear-gradient(100deg, ${alpha(t.palette.primary.main, 0.14)}, ${alpha('#4c1d95', 0.35)})`),
-    }}
-    >
-      <Box component="svg" viewBox="0 0 600 120" preserveAspectRatio="none" aria-hidden sx={{ position: 'absolute', right: 0, bottom: 0, width: { xs: '100%', md: '65%' }, height: '100%', pointerEvents: 'none' }}>
-        <path d="M0 120 C 120 110, 200 40, 330 50 S 520 20, 600 0 L 600 120 Z" fill={alpha('#7c3aed', 0.08)} />
-        <path d="M120 120 C 240 112, 320 70, 430 76 S 560 60, 600 46 L 600 120 Z" fill={alpha('#a855f7', 0.1)} />
-      </Box>
-      <ApprovedCalendar />
-      <Stack direction="row" spacing={2} alignItems="center" sx={{ position: 'relative', pr: { md: 20 } }}>
-        <Box sx={{ width: 64, height: 64, flexShrink: 0, borderRadius: '16px', display: 'grid', placeItems: 'center', color: 'primary.main', bgcolor: (t) => alpha(t.palette.background.paper, 0.85), boxShadow: '0 4px 14px rgba(79,70,229,.15)' }}>
-          <HeroIcon sx={{ fontSize: 34 }} />
-        </Box>
-        <Box sx={{ minWidth: 0 }}>
-          <Typography component="h1" sx={{ fontSize: TYPE.pageTitle, fontWeight: 900, letterSpacing: '-0.025em', lineHeight: 1.15 }}>Leave Approvals</Typography>
-          <Typography color="text.secondary" sx={{ fontSize: TYPE.lede }}>Requests awaiting your decision</Typography>
-        </Box>
-      </Stack>
-    </Box>
-  );
-}
-
-/** A desk calendar with a tick and two leaves, drawn with boxes. */
-function ApprovedCalendar() {
-  const leaf = (side) => ({ position: 'absolute', bottom: 0, [side]: -18, width: 34, height: 58, borderRadius: '50% 50% 50% 50% / 70% 70% 30% 30%', bgcolor: alpha('#8b5cf6', 0.35), transform: `rotate(${side === 'left' ? -28 : 28}deg)`, transformOrigin: 'bottom center' });
-  return (
-    <Box aria-hidden sx={{ position: 'absolute', right: { md: 48 }, bottom: -4, display: { xs: 'none', md: 'block' }, width: 128, height: 104 }}>
-      <Box sx={leaf('left')} />
-      <Box sx={leaf('right')} />
-      <Box sx={{ position: 'absolute', inset: '14px 0 0 0', borderRadius: '10px', bgcolor: 'background.paper', boxShadow: '0 12px 26px rgba(79,70,229,.25)', overflow: 'hidden' }}>
-        <Box sx={{ height: 22, bgcolor: (t) => alpha(t.palette.primary.main, 0.85) }} />
-        <Box sx={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: '6px', p: '9px' }}>
-          {Array.from({ length: 12 }, (_, i) => <Box key={i} sx={{ height: 9, borderRadius: '2px', bgcolor: (t) => alpha(t.palette.primary.main, 0.14) }} />)}
-        </Box>
-      </Box>
-      <Stack direction="row" justifyContent="space-around" sx={{ position: 'absolute', top: 4, left: 14, right: 14 }}>
-        {Array.from({ length: 5 }, (_, i) => <Box key={i} sx={{ width: 6, height: 20, borderRadius: 3, border: '2px solid', borderColor: (t) => alpha(t.palette.text.primary, 0.45) }} />)}
-      </Stack>
-      <Box sx={{ position: 'absolute', right: -8, bottom: 6, width: 34, height: 34, borderRadius: '50%', display: 'grid', placeItems: 'center', color: '#fff', bgcolor: 'primary.main', border: '3px solid', borderColor: 'background.paper' }}>
-        <CheckIcon sx={{ fontSize: 20 }} />
-      </Box>
-    </Box>
-  );
-}
-
-function StatCard({ icon: Icon, label, note, value, color, loading }) {
-  return (
-    <Box sx={{ ...card, p: 2, display: 'flex', alignItems: 'center', gap: 1.75, background: (t) => `linear-gradient(135deg, ${alpha(color, t.palette.mode === 'light' ? 0.07 : 0.16)}, ${alpha(color, 0.01)} 80%)` }}>
-      <Box sx={{ width: 52, height: 52, flexShrink: 0, borderRadius: '50%', display: 'grid', placeItems: 'center', color, bgcolor: alpha(color, 0.13) }}><Icon sx={{ fontSize: 28 }} /></Box>
-      <Box sx={{ minWidth: 0 }}>
-        <Typography sx={{ fontSize: TYPE.body, fontWeight: 800 }} noWrap>
-          {label}{note && <Box component="span" sx={{ fontWeight: 500, color: 'text.secondary' }}> ({note})</Box>}
-        </Typography>
-        {loading ? <Skeleton animation="wave" width={46} height={38} /> : <Typography sx={{ fontSize: TYPE.figure, fontWeight: 900, lineHeight: 1.2 }}>{value}</Typography>}
-      </Box>
-    </Box>
-  );
-}
-
 function TypePill({ type }) {
   const color = type?.colorHex || '#4f46e5';
-  return <Box component="span" sx={{ display: 'inline-block', px: 1.1, py: 0.3, borderRadius: '8px', fontSize: TYPE.small, fontWeight: 800, whiteSpace: 'nowrap', color, bgcolor: alpha(color, 0.12) }}>{type?.name || 'Leave'}</Box>;
+  return <Box component="span" sx={{ display: 'inline-block', px: 1.1, py: 0.3, borderRadius: '7px', fontSize: TYPE.small, fontWeight: 800, whiteSpace: 'nowrap', color, bgcolor: alpha(color, 0.12) }}>{type?.name || 'Leave'}</Box>;
 }
 
 function DecisionPill({ status }) {
@@ -150,8 +90,8 @@ function RequestRow({ r, onAct }) {
       <Stack direction="row" spacing={1.5} alignItems="center" sx={{ minWidth: 0 }}>
         <Avatar sx={{ width: 42, height: 42, fontSize: TYPE.body, fontWeight: 800, bgcolor: (t) => alpha(t.palette.primary.main, 0.12), color: 'primary.main' }}>{initials(r.employee)}</Avatar>
         <Box sx={{ minWidth: 0 }}>
-          <Typography sx={{ fontSize: TYPE.cardTitle, fontWeight: 800 }} noWrap>{nameOf(r.employee)}</Typography>
-          <Typography sx={{ fontSize: TYPE.small, color: 'text.secondary' }} noWrap>{[r.employee?.employeeNo, r.number].filter(Boolean).join(' · ')}</Typography>
+          <Typography sx={{ fontSize: TYPE.cardTitle, fontWeight: 800, overflowWrap: 'anywhere' }}>{nameOf(r.employee)}</Typography>
+          <Typography sx={{ fontSize: TYPE.small, color: 'text.secondary' }}>{[r.employee?.employeeNo, r.number].filter(Boolean).join(' · ')}</Typography>
         </Box>
       </Stack>
       <Box sx={{ minWidth: 0 }}>
@@ -241,7 +181,7 @@ function DecisionDialog({ dialog, onClose, onDone }) {
     } catch (e) { toast.error(e.response?.data?.message || 'Action failed'); } finally { setSaving(false); }
   };
   return (
-    <Dialog open onClose={onClose} maxWidth="xs" fullWidth aria-labelledby="decision-title" PaperProps={{ sx: { borderRadius: '20px' } }}>
+    <Dialog open onClose={onClose} maxWidth="xs" fullWidth aria-labelledby="decision-title" PaperProps={{ sx: { borderRadius: '16px' } }}>
       <DialogContent sx={{ p: 3 }}>
         <Stack direction="row" spacing={1.5} alignItems="center" sx={{ mb: 2 }}>
           <Box sx={{ width: 46, height: 46, borderRadius: '14px', display: 'grid', placeItems: 'center', color: a.color, bgcolor: alpha(a.color, 0.12) }}><a.Icon /></Box>
@@ -259,7 +199,7 @@ function DecisionDialog({ dialog, onClose, onDone }) {
           {r.reason && <Typography sx={{ fontSize: TYPE.small, color: 'text.secondary', mt: 0.75 }}>{r.reason}</Typography>}
         </Box>
         <TextField label={a.label} fullWidth multiline minRows={2} value={comment} onChange={(e) => setComment(e.target.value)} inputProps={{ maxLength: 500 }}
-          InputLabelProps={{ sx: { fontSize: TYPE.body } }} sx={{ '& .MuiOutlinedInput-root': { borderRadius: '12px' }, '& .MuiInputBase-input': { fontSize: TYPE.body } }} />
+          InputLabelProps={{ sx: { fontSize: TYPE.body } }} sx={{ ...hrFieldSx, '& .MuiInputBase-input': { fontSize: TYPE.body } }} />
         <Stack direction="row" spacing={1.25} justifyContent="flex-end" sx={{ mt: 2.5 }}>
           <Button variant="outlined" onClick={onClose} sx={{ ...btn, height: 42, color: 'text.primary', borderColor: 'divider' }}>Cancel</Button>
           <Button variant="contained" onClick={submit} disabled={saving} sx={{ ...btn, height: 42, bgcolor: a.color, '&:hover': { bgcolor: a.color, filter: 'brightness(.92)', boxShadow: 'none' } }}>
@@ -300,15 +240,19 @@ export default function LeaveApprovals() {
   const loading = tab === 'pending' ? loadingPending : loadingDecided;
   const rows = lists[tab];
   const note = PERIODS.find(([k]) => k === period)?.[2];
+  const pendingDays = pending.reduce((sum, r) => sum + num(r.totalDays), 0);
+  const fig = (busy, v) => (busy ? <Skeleton animation="wave" width={46} /> : v);
 
   return (
     <Box>
-      <Hero />
-      <Box sx={{ display: 'grid', gap: 2, mb: 2.5, gridTemplateColumns: { xs: '1fr', sm: 'repeat(2, 1fr)', lg: 'repeat(4, 1fr)' } }}>
-        <StatCard icon={PendingIcon} label="Pending Approvals" value={pending.length} color="#4f46e5" loading={loadingPending} />
-        <StatCard icon={CheckIcon} label="Approved" note={note} value={approved.length} color={GREEN} loading={loadingDecided} />
-        <StatCard icon={CrossIcon} label="Rejected" note={note} value={rejected.length} color={RED} loading={loadingDecided} />
-        <StatCard icon={CalendarIcon} label="Total Requests" note={note} value={pending.length + decided.length} color="#2563eb" loading={loadingPending || loadingDecided} />
+      <HrPageHeader icon={HeroIcon} title="Leave Approvals" subtitle="Requests awaiting your decision" />
+      <Box sx={{ ...fit(220), mb: 2.5 }}>
+        <Kpi icon={PendingIcon} color="#7c3aed" label="Pending Approvals" value={fig(loadingPending, pending.length)}>
+          <Foot>{loadingPending ? 'Waiting for you' : `${fmtNum(pendingDays)} ${pendingDays === 1 ? 'day' : 'days'} requested`}</Foot>
+        </Kpi>
+        <Kpi icon={CheckIcon} color={GREEN} label="Approved" value={fig(loadingDecided, approved.length)}><Foot>{note}</Foot></Kpi>
+        <Kpi icon={CrossIcon} color={RED} label="Rejected" value={fig(loadingDecided, rejected.length)}><Foot>{`${note} · incl. returned`}</Foot></Kpi>
+        <Kpi icon={CalendarIcon} color="#2563eb" label="Total Requests" value={fig(loadingPending || loadingDecided, pending.length + decided.length)}><Foot>{note}</Foot></Kpi>
       </Box>
 
       <Box sx={{ ...card, overflow: 'hidden' }}>
@@ -321,7 +265,7 @@ export default function LeaveApprovals() {
           </Tabs>
           <TextField select size="small" value={period} onChange={(e) => setPeriod(e.target.value)} aria-label="Period"
             SelectProps={{ renderValue: (v) => <Stack direction="row" spacing={1} alignItems="center"><CalendarIcon sx={{ fontSize: 18, color: 'text.secondary' }} /><span>{PERIODS.find(([k]) => k === v)?.[1]}</span></Stack> }}
-            sx={{ minWidth: 180, my: 1, '& .MuiOutlinedInput-root': { borderRadius: '12px' }, '& .MuiInputBase-input': { fontSize: TYPE.body, fontWeight: 650 } }}>
+            sx={{ ...hrFieldSx, minWidth: 180, my: 1, '& .MuiInputBase-input': { fontSize: TYPE.body, fontWeight: 650 } }}>
             {PERIODS.map(([k, l]) => <MenuItem key={k} value={k} sx={{ fontSize: TYPE.body }}>{l}</MenuItem>)}
           </TextField>
         </Stack>
@@ -333,7 +277,7 @@ export default function LeaveApprovals() {
           ) : (
             <Box sx={{ textAlign: 'center', py: 5 }}>
               <EmptyClipboard />
-              <Typography component="h2" sx={{ fontSize: TYPE.pageTitle, fontWeight: 850, mt: 2.5 }}>{EMPTY[tab][0]}</Typography>
+              <Typography component="h2" sx={{ fontSize: TYPE.section + 2, fontWeight: 850, mt: 2.5 }}>{EMPTY[tab][0]}</Typography>
               <Typography sx={{ fontSize: TYPE.body, color: 'text.secondary', mt: 0.75 }}>{EMPTY[tab][1]}</Typography>
             </Box>
           )}

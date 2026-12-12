@@ -1,11 +1,18 @@
 import { useEffect, useState } from 'react';
-import { Box, Card, CardContent, Typography, Table, TableHead, TableRow, TableCell, TableBody, Button, Chip, Tabs, Tab } from '@mui/material';
+import { Box, Card, Table, TableHead, TableRow, TableCell, TableBody, Button, Tabs, Tab, Typography } from '@mui/material';
+import BankIcon from '@mui/icons-material/AccountBalanceOutlined';
+import RuleIcon from '@mui/icons-material/GavelOutlined';
+import VerifiedIcon from '@mui/icons-material/VerifiedOutlined';
+import PendingIcon from '@mui/icons-material/HourglassTopOutlined';
 import { api } from '../../api/client.js';
-import { PageHeader, EmptyState } from '../../components/common/ui.jsx';
 import { useToast } from '../../context/ToastContext.jsx';
 import { usePayrollPermissions } from '../../utils/payrollPermissions.js';
+import { Foot, HR, HrPageHeader, Kpi, Pill, fit, hrButtonSx, hrCard, hrTableSx } from '../../components/hr/hrUi.jsx';
+import { TYPE } from '../../theme/typeScale.js';
+import { PayEmpty, dayText, tabsSx } from './payrollUi.jsx';
 
-const BANK_COLOR = { VERIFIED: 'success', UNVERIFIED: 'default', PENDING: 'warning', REJECTED: 'error' };
+const BANK_TONE = { VERIFIED: 'success', UNVERIFIED: 'info', PENDING: 'warning', REJECTED: 'error' };
+const words = (s) => String(s || '').replaceAll('_', ' ').toLowerCase().replace(/^\w/, (c) => c.toUpperCase());
 
 export default function StatutoryBank() {
   const { toast } = useToast();
@@ -22,44 +29,59 @@ export default function StatutoryBank() {
 
   const verify = async (accountId, decision) => { try { await api.post(`/payroll/bank-accounts/${accountId}/verify`, { decision }); toast.success('Updated'); load(); } catch (e) { toast.error(e.response?.data?.message || 'Failed'); } };
 
+  const verified = accounts.filter((a) => a.verificationStatus === 'VERIFIED').length;
+
   return (
     <Box>
-      <PageHeader title="Statutory & Bank" subtitle="Statutory rules and bank-account verification" />
-      <Card variant="outlined">
-        <Tabs value={tab} onChange={(_e, v) => setTab(v)} sx={{ px: 2, borderBottom: (t) => `1px solid ${t.palette.divider}` }}>
+      <HrPageHeader icon={BankIcon} title="Statutory & Bank" subtitle="Statutory rules and bank-account verification" />
+      <Box sx={fit(220)}>
+        <Kpi icon={RuleIcon} color={HR.primary} label="Statutory rules" value={rules.length}><Foot>{`${rules.filter((r) => r.companyId).length} set by the company`}</Foot></Kpi>
+        <Kpi icon={VerifiedIcon} color={HR.green} label="Verified accounts" value={verified}><Foot>{`of ${accounts.length} bank accounts`}</Foot></Kpi>
+        <Kpi icon={PendingIcon} color={HR.orange} label="Awaiting verification" value={accounts.length - verified}><Foot>Checked before any bank file</Foot></Kpi>
+      </Box>
+      <Card sx={hrCard}>
+        <Tabs value={tab} onChange={(_e, v) => setTab(v)} variant="scrollable" scrollButtons="auto" sx={tabsSx}>
           <Tab label={`Statutory rules (${rules.length})`} /><Tab label={`Bank accounts (${accounts.length})`} />
         </Tabs>
-        <CardContent>
+        <Box sx={{ p: 2.25, overflowX: 'auto' }}>
           {tab === 0 ? (
-            rules.length === 0 ? <EmptyState title="No statutory rules" subtitle="Run the payroll seed to load NSSF, SDL, WCF and HESLB." />
+            rules.length === 0 ? <PayEmpty icon={RuleIcon} title="No statutory rules" subtitle="Run the payroll seed to load NSSF, SDL, WCF and HESLB." />
               : (
-                <Table size="small">
+                <Table size="small" sx={hrTableSx}>
                   <TableHead><TableRow><TableCell>Type</TableCell><TableCell>Rule</TableCell><TableCell align="right">Employee %</TableCell><TableCell align="right">Employer %</TableCell><TableCell>Scope</TableCell><TableCell>From</TableCell></TableRow></TableHead>
                   <TableBody>
                     {rules.map((r) => (
-                      <TableRow key={r.id}><TableCell>{r.type}</TableCell><TableCell>{r.ruleName}</TableCell><TableCell align="right">{Number(r.employeeRate || 0)}</TableCell><TableCell align="right">{Number(r.employerRate || 0)}</TableCell><TableCell>{r.companyId ? 'Company' : <Chip size="small" label="Global" />}</TableCell><TableCell>{new Date(r.effectiveFrom).toLocaleDateString()}</TableCell></TableRow>
+                      <TableRow key={r.id} hover>
+                        <TableCell><Pill tone="primary">{r.type}</Pill></TableCell>
+                        <TableCell sx={{ fontWeight: 650 }}>{r.ruleName}</TableCell>
+                        <TableCell align="right">{Number(r.employeeRate || 0)}</TableCell>
+                        <TableCell align="right">{Number(r.employerRate || 0)}</TableCell>
+                        <TableCell>{r.companyId ? 'Company' : <Pill tone="info">Global</Pill>}</TableCell>
+                        <TableCell sx={{ whiteSpace: 'nowrap' }}>{dayText(r.effectiveFrom)}</TableCell>
+                      </TableRow>
                     ))}
                   </TableBody>
                 </Table>
               )
           ) : (
-            accounts.length === 0 ? <EmptyState title="No bank accounts" />
+            accounts.length === 0 ? <PayEmpty icon={BankIcon} title="No bank accounts" />
               : (
-                <Table size="small">
+                <Table size="small" sx={hrTableSx}>
                   <TableHead><TableRow><TableCell>Account name</TableCell><TableCell>Bank</TableCell><TableCell>Account no.</TableCell><TableCell>Status</TableCell><TableCell /></TableRow></TableHead>
                   <TableBody>
                     {accounts.map((a) => (
-                      <TableRow key={a.id}>
-                        <TableCell>{a.accountName}</TableCell><TableCell>{a.bankName}</TableCell><TableCell>{a.accountNumber}</TableCell>
-                        <TableCell><Chip size="small" color={BANK_COLOR[a.verificationStatus] || 'default'} label={a.verificationStatus} /></TableCell>
-                        <TableCell align="right">{a.verificationStatus !== 'VERIFIED' && can('payroll.bank.manage') && <Button size="small" onClick={() => verify(a.id, 'APPROVE')}>Verify</Button>}</TableCell>
+                      <TableRow key={a.id} hover>
+                        <TableCell sx={{ fontWeight: 650 }}>{a.accountName}</TableCell><TableCell>{a.bankName}</TableCell>
+                        <TableCell><Typography component="span" sx={{ fontSize: TYPE.body, fontVariantNumeric: 'tabular-nums' }}>{a.accountNumber}</Typography></TableCell>
+                        <TableCell><Pill tone={BANK_TONE[a.verificationStatus] || 'info'}>{words(a.verificationStatus)}</Pill></TableCell>
+                        <TableCell align="right">{a.verificationStatus !== 'VERIFIED' && can('payroll.bank.manage') && <Button size="small" variant="outlined" sx={{ ...hrButtonSx, height: 32, fontSize: TYPE.small }} onClick={() => verify(a.id, 'APPROVE')}>Verify</Button>}</TableCell>
                       </TableRow>
                     ))}
                   </TableBody>
                 </Table>
               )
           )}
-        </CardContent>
+        </Box>
       </Card>
     </Box>
   );

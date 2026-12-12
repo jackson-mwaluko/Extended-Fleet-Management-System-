@@ -5,6 +5,7 @@
  */
 import { Box, Tooltip, Typography } from '@mui/material';
 import { alpha, useTheme } from '@mui/material/styles';
+import { TYPE } from '../../theme/typeScale.js';
 
 export const REGISTERED = { LICENCE: 'Licence', NIDA: 'NIDA', LEGAL: 'Legal name' };
 export const ALL_NAMES = { payroll: true, registered: true, account: true };
@@ -12,7 +13,7 @@ export const ALL_NAMES = { payroll: true, registered: true, account: true };
 export function Pill({ tone = 'default', children }) {
   const theme = useTheme();
   const c = tone === 'default' ? theme.palette.text.secondary : theme.palette[tone].main;
-  return <Box component="span" sx={{ display: 'inline-block', px: 1, py: 0.25, borderRadius: '8px', fontSize: 12.5, fontWeight: 800, whiteSpace: 'nowrap', color: tone === 'default' ? 'text.secondary' : `${tone}.dark`, bgcolor: alpha(c, 0.13) }}>{children}</Box>;
+  return <Box component="span" sx={{ display: 'inline-block', px: 1, py: 0.25, borderRadius: '7px', fontSize: TYPE.small, fontWeight: 800, whiteSpace: 'nowrap', color: tone === 'default' ? 'text.secondary' : `${tone}.dark`, bgcolor: alpha(c, 0.13) }}>{children}</Box>;
 }
 
 /**
@@ -31,13 +32,13 @@ export function NameCell({ person, names, display }) {
   const flagged = n && n.accountName && !n.same && !n.accepted;
   return (
     <Box sx={{ minWidth: 0 }}>
-      {main && <Typography variant="body2" fontWeight={750} noWrap title={main}>{main}</Typography>}
+      {main && <Typography fontWeight={750} title={main} sx={{ fontSize: TYPE.body }}>{main}</Typography>}
       {lines.map(([label, value], i) => (
-        <Typography key={label} variant={!main && i === 0 ? 'body2' : 'caption'} fontWeight={!main && i === 0 ? 750 : 400} color={!main && i === 0 ? 'text.primary' : 'text.secondary'} display="block" noWrap title={`${label}: ${value}`}>
+        <Typography key={label} fontWeight={!main && i === 0 ? 750 : 400} color={!main && i === 0 ? 'text.primary' : 'text.secondary'} display="block" title={`${label}: ${value}`} sx={{ fontSize: !main && i === 0 ? TYPE.body : TYPE.small }}>
           <Box component="span" sx={{ color: 'text.disabled' }}>{`${label}: `}</Box>{value}
         </Typography>
       ))}
-      {!main && !lines.length && <Typography variant="body2" fontWeight={750}>{person?.name || '—'}</Typography>}
+      {!main && !lines.length && <Typography fontWeight={750} sx={{ fontSize: TYPE.body }}>{person?.name || '—'}</Typography>}
       {flagged && (show.registered || show.account) && <Tooltip title={n.issue || 'Names differ'}><Box component="span" sx={{ display: 'inline-block', mt: 0.25 }}><Pill tone="warning">{n.issue}</Pill></Box></Tooltip>}
     </Box>
   );

@@ -30,6 +30,7 @@ import { api } from '../../api/client.js';
 import { termOptions, fitTerm, termLabel } from '../../utils/repaymentTerms.js';
 import { useToast } from '../../context/ToastContext.jsx';
 import { TYPE } from '../../theme/typeScale.js';
+import { fit, hrTableSx } from '../../components/hr/hrUi.jsx';
 import {
   card, btn, field, labelSx, money, fmtDate, monthText, inWindow, WINDOWS, Pill, Hero, Figure, Tile, SectionTitle,
   useSalaryReveal, RevealButton, Secret, revealHeaders,
@@ -225,7 +226,7 @@ export default function MyAdvances() {
         <RevealButton revealed={revealed} ask={ask} hide={hide} />
       </Hero>
 
-      <Box sx={{ display: 'grid', gap: 2, mb: 2.5, gridTemplateColumns: { xs: '1fr', sm: 'repeat(2, 1fr)', lg: 'repeat(4, 1fr)' } }}>
+      <Box sx={{ ...fit(220), mb: 2.5 }}>
         <Figure icon={SendIcon} color="#4f46e5" label="My Requests" value={counts.ALL} />
         <Figure icon={CheckIcon} color="#16a34a" label="Approved" value={counts.APPROVED} />
         <Figure icon={ClockIcon} color="#d97706" label="Pending" value={counts.PENDING} />
@@ -280,7 +281,7 @@ export default function MyAdvances() {
           )}
           {a && eligible && amount > 0 && a.requiresGceo && <Alert severity="info" sx={{ mb: 2, fontSize: TYPE.small }}>This amount also needs GCEO approval.</Alert>}
 
-          <Box sx={{ display: 'grid', gap: 1.5, gridTemplateColumns: { xs: '1fr', sm: 'repeat(3, 1fr)' }, mb: 2 }}>
+          <Box sx={fit(170, 1.5)}>
             <Tile icon={WalletIcon} label="Current Salary" value={<Secret revealed={revealed} value={ctx?.basicSalary} ask={ask} />} />
             <Tile icon={LayersIcon} label="Existing Balance" value={`${CURRENCY} ${money(existing)}`} hint={Number(ctx?.outstandingLoans) > 0 ? `Loans: ${CURRENCY} ${money(ctx.outstandingLoans)}` : null} />
             <Tile icon={PieIcon} label="Max. You Can Borrow" value={<Secret revealed={revealed} value={maxBorrow} ask={ask} />} />
@@ -336,7 +337,7 @@ export default function MyAdvances() {
         </SectionTitle>
 
         <TableContainer>
-          <Table size="small" sx={{ minWidth: 860, '& td, & th': { fontSize: TYPE.body, py: 1.25 } }}>
+          <Table size="small" sx={{ ...hrTableSx, minWidth: 860, '& td': { ...hrTableSx['& td'], py: 1.25 } }}>
             <TableHead>
               <TableRow sx={{ '& th': { fontWeight: 800, bgcolor: (t) => alpha(t.palette.primary.main, 0.04) } }}>
                 <TableCell>Request Date</TableCell><TableCell>Amount</TableCell><TableCell>Repayment Period</TableCell><TableCell>Reason</TableCell>

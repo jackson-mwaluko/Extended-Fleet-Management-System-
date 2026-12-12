@@ -1,15 +1,25 @@
 import { useEffect, useState, useCallback } from 'react';
 import {
-  Box, Card, CardContent, Grid, Typography, TextField, MenuItem, Button, Table, TableHead, TableRow,
+  Box, Grid, Typography, TextField, Button, Table, TableHead, TableRow,
   TableCell, TableBody, Dialog, DialogTitle, DialogContent, DialogActions, Switch, FormControlLabel, Divider, Stack,
   Autocomplete, InputAdornment, IconButton, Tooltip,
 } from '@mui/material';
 import EditIcon from '@mui/icons-material/EditOutlined';
+import PolicyIcon from '@mui/icons-material/GavelRounded';
+import RuleIcon from '@mui/icons-material/RuleRounded';
+import ActiveIcon from '@mui/icons-material/CheckCircleOutline';
+import PercentIcon from '@mui/icons-material/PercentRounded';
+import CeilingIcon from '@mui/icons-material/PaymentsOutlined';
+import PersonIcon from '@mui/icons-material/PersonOutline';
+import AddIcon from '@mui/icons-material/AddRounded';
 import DeleteIcon from '@mui/icons-material/DeleteOutline';
 import { useEmployeeOptions, empName } from '../payroll/payrollLookups.js';
 import { api } from '../../api/client.js';
-import { PageHeader, EmptyState } from '../../components/common/ui.jsx';
 import { useToast } from '../../context/ToastContext.jsx';
+import { TYPE } from '../../theme/typeScale.js';
+import {
+  Empty, Foot, HR, HrPageHeader, HrPanel, Kpi, PanelTitle, Pill, fit, hrButtonSx, hrFieldSx, hrTableSx,
+} from '../../components/hr/hrUi.jsx';
 
 const BLANK = {
   name: 'Default advance policy', isActive: true,
@@ -20,6 +30,18 @@ const BLANK = {
   adminFeePercent: 0, adminFeeFixed: 0, requireManager: true, requireHr: true, requireFinance: true, gceoThreshold: 5000000,
 };
 const NUM = ['maxPercentBasic', 'maxPercentNet', 'maxFixedAmount', 'minServiceMonths', 'maxAdvancesPerYear', 'waitingPeriodDays', 'minRemainingNet', 'maxRecoveryPeriods', 'adminFeePercent', 'adminFeeFixed', 'gceoThreshold'];
+const body = { fontSize: TYPE.body };
+const groupSx = { fontSize: TYPE.tiny, fontWeight: 800, letterSpacing: '0.06em', textTransform: 'uppercase', color: 'text.secondary' };
+const dialogPaper = { sx: { borderRadius: '16px' } };
+/** A quiet empty card: a title and a line under it. */
+function Nothing({ title, subtitle }) {
+  return (
+    <Box sx={{ py: 2, textAlign: 'center' }}>
+      <Typography component="h3" sx={{ fontSize: TYPE.cardTitle, fontWeight: 800 }}>{title}</Typography>
+      <Empty>{subtitle}</Empty>
+    </Box>
+  );
+}
 const BOOL = ['isActive', 'allowDuringProbation', 'allowWithOutstanding', 'allowDuringNotice', 'allowOneTimeRecovery', 'allowMultiPeriodRecovery', 'requireManager', 'requireHr', 'requireFinance'];
 
 /**
@@ -57,19 +79,18 @@ export function EmployeeLimits() {
   const ready = dlg?.employee && pct > 0 && pct <= 100;
 
   return (
-    <Card variant="outlined" sx={{ mt: 2 }}>
-      <CardContent>
-        <Stack direction={{ xs: 'column', sm: 'row' }} justifyContent="space-between" alignItems={{ sm: 'center' }} spacing={1} sx={{ mb: 1.5 }}>
-          <Box>
-            <Typography variant="subtitle1" fontWeight={800}>Limit per employee</Typography>
-            <Typography variant="body2" color="text.secondary">How much of their salary one person may take as an advance. This replaces the policy's percentages for them; the policy's fixed maximum still applies.</Typography>
-          </Box>
-          <Button variant="contained" onClick={() => setDlg({ employee: null, percent: '', note: '' })}>Set a limit</Button>
-        </Stack>
-        {loading ? <Typography color="text.secondary">Loading…</Typography>
-          : rows.length === 0 ? <EmptyState title="Everyone follows the policy" subtitle="Set a limit to give one employee a different percentage." />
+    <HrPanel
+      icon={PersonIcon}
+      title="Limit per employee"
+      subtitle="How much of their salary one person may take as an advance. This replaces the policy's percentages for them; the policy's fixed maximum still applies."
+      action={<Button variant="contained" startIcon={<AddIcon />} sx={hrButtonSx} onClick={() => setDlg({ employee: null, percent: '', note: '' })}>Set a limit</Button>}
+      sx={{ mt: 2, height: 'auto' }}
+    >
+        {loading ? <Typography color="text.secondary" sx={body}>Loading…</Typography>
+          : rows.length === 0 ? <Nothing title="Everyone follows the policy" subtitle="Set a limit to give one employee a different percentage." />
             : (
-              <Table size="small">
+              <Box sx={{ overflowX: 'auto' }}>
+              <Table size="small" sx={{ ...hrTableSx, minWidth: 640 }}>
                 <TableHead><TableRow>
                   <TableCell>Employee</TableCell><TableCell>Department</TableCell><TableCell align="right">% of salary</TableCell><TableCell>Note</TableCell><TableCell>Set on</TableCell><TableCell align="right" />
                 </TableRow></TableHead>
@@ -78,7 +99,7 @@ export function EmployeeLimits() {
                     <TableRow key={r.employeeId} hover>
                       <TableCell>{r.name}{r.employeeNo ? ` · ${r.employeeNo}` : ''}</TableCell>
                       <TableCell>{r.department || '—'}</TableCell>
-                      <TableCell align="right"><b>{r.percent}%</b></TableCell>
+                      <TableCell align="right"><Pill tone="primary">{`${r.percent}%`}</Pill></TableCell>
                       <TableCell>{r.note || '—'}</TableCell>
                       <TableCell>{r.setAt ? new Date(r.setAt).toLocaleDateString() : '—'}</TableCell>
                       <TableCell align="right" sx={{ whiteSpace: 'nowrap' }}>
@@ -89,11 +110,11 @@ export function EmployeeLimits() {
                   ))}
                 </TableBody>
               </Table>
+              </Box>
             )}
-      </CardContent>
 
-      <Dialog open={!!dlg} onClose={() => setDlg(null)} maxWidth="xs" fullWidth>
-        <DialogTitle>{dlg?.editing ? 'Change limit' : 'Set a limit for an employee'}</DialogTitle>
+      <Dialog open={!!dlg} onClose={() => setDlg(null)} maxWidth="xs" fullWidth PaperProps={dialogPaper}>
+        <DialogTitle sx={{ fontSize: TYPE.section, fontWeight: 850 }}>{dlg?.editing ? 'Change limit' : 'Set a limit for an employee'}</DialogTitle>
         <DialogContent dividers>
           {dlg && (
             <Stack spacing={2}>
@@ -101,21 +122,21 @@ export function EmployeeLimits() {
                 options={employees.filter((e) => !taken.has(e.id) || e.id === dlg.employee?.id)} value={dlg.employee} disabled={dlg.editing}
                 getOptionLabel={(e) => `${empName(e)}${e.employeeNo ? ` · ${e.employeeNo}` : ''}`} isOptionEqualToValue={(a, b) => a.id === b.id}
                 onChange={(_e, v) => setDlg({ ...dlg, employee: v })}
-                renderInput={(params) => <TextField {...params} label="Employee" size="small" />}
+                renderInput={(params) => <TextField {...params} label="Employee" size="small" sx={hrFieldSx} />}
               />
-              <TextField label="Most they can take" type="number" size="small" value={dlg.percent} onChange={(e) => setDlg({ ...dlg, percent: e.target.value })}
-                inputProps={{ min: 1, max: 100, step: 1 }} InputProps={{ endAdornment: <InputAdornment position="end">% of salary</InputAdornment> }}
+              <TextField label="Most they can take" type="number" size="small" sx={hrFieldSx} value={dlg.percent} onChange={(e) => setDlg({ ...dlg, percent: e.target.value })}
+                inputProps={{ min: 1, max: 100, step: 1 }} InputProps={{ endAdornment: <InputAdornment position="end" disableTypography sx={{ fontSize: TYPE.body, color: 'text.secondary' }}>% of salary</InputAdornment> }}
                 error={dlg.percent !== '' && !(pct > 0 && pct <= 100)} helperText={dlg.percent !== '' && !(pct > 0 && pct <= 100) ? 'Between 1 and 100.' : ' '} />
-              <TextField label="Note (optional)" size="small" value={dlg.note} onChange={(e) => setDlg({ ...dlg, note: e.target.value.slice(0, 200) })} placeholder="e.g. Approved by HR committee" />
+              <TextField label="Note (optional)" size="small" sx={hrFieldSx} value={dlg.note} onChange={(e) => setDlg({ ...dlg, note: e.target.value.slice(0, 200) })} placeholder="e.g. Approved by HR committee" />
             </Stack>
           )}
         </DialogContent>
-        <DialogActions>
-          <Button onClick={() => setDlg(null)}>Cancel</Button>
-          <Button variant="contained" disabled={!ready || saving} onClick={save}>{saving ? 'Saving…' : 'Save'}</Button>
+        <DialogActions sx={{ px: 3, py: 2 }}>
+          <Button sx={hrButtonSx} onClick={() => setDlg(null)}>Cancel</Button>
+          <Button variant="contained" sx={hrButtonSx} disabled={!ready || saving} onClick={save}>{saving ? 'Saving…' : 'Save'}</Button>
         </DialogActions>
       </Dialog>
-    </Card>
+    </HrPanel>
   );
 }
 
@@ -143,24 +164,48 @@ export default function AdvancePolicy() {
 
   const field = (k, label, props = {}) => (
     <Grid item xs={12} sm={6} md={4}>
-      <TextField label={label} size="small" type={NUM.includes(k) ? 'number' : 'text'} value={dlg[k] ?? ''} onChange={(e) => setDlg({ ...dlg, [k]: e.target.value })} fullWidth {...props} />
+      <TextField label={label} size="small" sx={hrFieldSx} type={NUM.includes(k) ? 'number' : 'text'} value={dlg[k] ?? ''} onChange={(e) => setDlg({ ...dlg, [k]: e.target.value })} fullWidth {...props} />
     </Grid>
   );
   const toggle = (k, label) => (
     <Grid item xs={12} sm={6} md={4}>
-      <FormControlLabel control={<Switch checked={!!dlg[k]} onChange={(e) => setDlg({ ...dlg, [k]: e.target.checked })} />} label={label} />
+      <FormControlLabel control={<Switch checked={!!dlg[k]} onChange={(e) => setDlg({ ...dlg, [k]: e.target.checked })} />} label={label} componentsProps={{ typography: { sx: body } }} />
     </Grid>
   );
 
+  const active = rows.filter((p) => p.isActive);
+  const most = (k) => Math.max(0, ...active.map((p) => Number(p[k]) || 0));
+
   return (
     <Box>
-      <PageHeader title="Advance Policy" subtitle="Ceilings, eligibility gates, recovery and workflow rules" action={<Button variant="contained" onClick={() => setDlg({ ...BLANK })}>New policy</Button>} />
-      <Card variant="outlined">
-        <CardContent>
-          {loading ? <Typography color="text.secondary">Loading…</Typography>
-            : rows.length === 0 ? <EmptyState title="No policies yet" subtitle="Create a policy to enable salary advances." />
+      <HrPageHeader
+        icon={PolicyIcon}
+        title="Advance Policy"
+        subtitle="Ceilings, eligibility gates, recovery and workflow rules"
+        actions={<Button variant="contained" startIcon={<AddIcon />} sx={hrButtonSx} onClick={() => setDlg({ ...BLANK })}>New policy</Button>}
+      />
+
+      {!loading && rows.length > 0 && (
+        <Box sx={fit(220)}>
+          <Kpi icon={RuleIcon} color={HR.primary} label="Policies" value={rows.length} />
+          <Kpi icon={ActiveIcon} color={HR.green} label="Active Policies" value={active.length}>
+            <Foot>{rows.length - active.length ? `${rows.length - active.length} switched off` : 'All switched on'}</Foot>
+          </Kpi>
+          <Kpi icon={PercentIcon} color={HR.blue} label="Highest % of Basic" value={`${most('maxPercentBasic')}%`}>
+            <Foot>Across active policies</Foot>
+          </Kpi>
+          <Kpi icon={CeilingIcon} color={HR.orange} label="Highest Fixed Ceiling" value={most('maxFixedAmount').toLocaleString()}>
+            <Foot>{`Up to ${most('maxRecoveryPeriods')} recovery periods`}</Foot>
+          </Kpi>
+        </Box>
+      )}
+
+      <HrPanel icon={RuleIcon} title="All Policies" subtitle="The rule set used when an employee asks for an advance." sx={{ height: 'auto' }}>
+          {loading ? <Typography color="text.secondary" sx={body}>Loading…</Typography>
+            : rows.length === 0 ? <Nothing title="No policies yet" subtitle="Create a policy to enable salary advances." />
               : (
-                <Table size="small">
+                <Box sx={{ overflowX: 'auto' }}>
+                <Table size="small" sx={{ ...hrTableSx, minWidth: 720 }}>
                   <TableHead><TableRow>
                     <TableCell>Name</TableCell><TableCell align="right">% Basic</TableCell><TableCell align="right">% Net</TableCell>
                     <TableCell align="right">Max fixed</TableCell><TableCell align="right">Min service</TableCell><TableCell align="right">Max recov.</TableCell>
@@ -169,47 +214,47 @@ export default function AdvancePolicy() {
                   <TableBody>
                     {rows.map((p) => (
                       <TableRow key={p.id} hover>
-                        <TableCell>{p.name}{p.companyId ? '' : ' (global)'}</TableCell>
+                        <TableCell sx={{ fontWeight: 750 }}>{p.name}{p.companyId ? '' : ' (global)'}</TableCell>
                         <TableCell align="right">{p.maxPercentBasic ?? '—'}</TableCell>
                         <TableCell align="right">{p.maxPercentNet ?? '—'}</TableCell>
                         <TableCell align="right">{Number(p.maxFixedAmount || 0).toLocaleString()}</TableCell>
                         <TableCell align="right">{p.minServiceMonths}m</TableCell>
                         <TableCell align="right">{p.maxRecoveryPeriods}</TableCell>
-                        <TableCell>{p.isActive ? 'Yes' : 'No'}</TableCell>
-                        <TableCell align="right"><Button size="small" onClick={() => setDlg({ ...p })}>Edit</Button></TableCell>
+                        <TableCell><Pill tone={p.isActive ? 'success' : 'info'}>{p.isActive ? 'Yes' : 'No'}</Pill></TableCell>
+                        <TableCell align="right"><Button size="small" startIcon={<EditIcon />} sx={{ ...hrButtonSx, height: 32 }} onClick={() => setDlg({ ...p })}>Edit</Button></TableCell>
                       </TableRow>
                     ))}
                   </TableBody>
                 </Table>
+                </Box>
               )}
-        </CardContent>
-      </Card>
+      </HrPanel>
 
       <EmployeeLimits />
 
-      <Dialog open={!!dlg} onClose={() => setDlg(null)} maxWidth="md" fullWidth>
-        <DialogTitle>{dlg?.id ? 'Edit' : 'New'} advance policy</DialogTitle>
+      <Dialog open={!!dlg} onClose={() => setDlg(null)} maxWidth="md" fullWidth PaperProps={dialogPaper}>
+        <DialogTitle component="div" sx={{ pb: 1 }}><PanelTitle icon={PolicyIcon} title={`${dlg?.id ? 'Edit' : 'New'} advance policy`} /></DialogTitle>
         <DialogContent dividers>
           {dlg && (
             <Stack spacing={2}>
               <Grid container spacing={2}>{field('name', 'Policy name', { sm: 12, md: 6 })}{toggle('isActive', 'Active')}</Grid>
-              <Typography variant="overline" color="text.secondary">Ceilings</Typography>
+              <Typography sx={groupSx}>Ceilings</Typography>
               <Grid container spacing={2}>{field('maxPercentBasic', 'Max % of basic')}{field('maxPercentNet', 'Max % of net')}{field('maxFixedAmount', 'Max fixed amount')}</Grid>
               <Divider />
-              <Typography variant="overline" color="text.secondary">Eligibility gates</Typography>
+              <Typography sx={groupSx}>Eligibility gates</Typography>
               <Grid container spacing={2}>
                 {field('minServiceMonths', 'Min service (months)')}{field('maxAdvancesPerYear', 'Max advances / year')}{field('waitingPeriodDays', 'Waiting period (days)')}
                 {field('minRemainingNet', 'Min remaining net')}
                 {toggle('allowDuringProbation', 'Allow during probation')}{toggle('allowWithOutstanding', 'Allow with outstanding')}{toggle('allowDuringNotice', 'Allow during notice')}
               </Grid>
               <Divider />
-              <Typography variant="overline" color="text.secondary">Recovery & fees</Typography>
+              <Typography sx={groupSx}>Recovery & fees</Typography>
               <Grid container spacing={2}>
                 {field('maxRecoveryPeriods', 'Max recovery periods')}{field('adminFeePercent', 'Admin fee %')}{field('adminFeeFixed', 'Admin fee fixed')}
                 {toggle('allowOneTimeRecovery', 'Allow one-time')}{toggle('allowMultiPeriodRecovery', 'Allow multi-period')}
               </Grid>
               <Divider />
-              <Typography variant="overline" color="text.secondary">Workflow</Typography>
+              <Typography sx={groupSx}>Workflow</Typography>
               <Grid container spacing={2}>
                 {toggle('requireManager', 'Require manager')}{toggle('requireHr', 'Require HR')}{toggle('requireFinance', 'Require finance')}
                 {field('gceoThreshold', 'GCEO threshold (amount)')}
@@ -217,9 +262,9 @@ export default function AdvancePolicy() {
             </Stack>
           )}
         </DialogContent>
-        <DialogActions>
-          <Button onClick={() => setDlg(null)}>Cancel</Button>
-          <Button variant="contained" onClick={save}>Save</Button>
+        <DialogActions sx={{ px: 3, py: 2 }}>
+          <Button sx={hrButtonSx} onClick={() => setDlg(null)}>Cancel</Button>
+          <Button variant="contained" sx={hrButtonSx} onClick={save}>Save</Button>
         </DialogActions>
       </Dialog>
     </Box>

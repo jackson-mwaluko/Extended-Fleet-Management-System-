@@ -45,15 +45,15 @@ import { LICENCE_CHIP } from './Employees.jsx';
 import EmployeeFormDialog, { EDU_LEVELS, EMPLOYEE_STATUSES, STATUS_COLOR, formFromEmployee } from '../../components/hr/EmployeeFormDialog.jsx';
 import { StructureDialog, ProfileDialog, PreviewDialog } from '../payroll/SalaryStructures.jsx';
 import { TYPE } from '../../theme/typeScale.js';
+import {
+  FIGURE, IconTile, fit, hrButtonSx, hrCard, hrFieldSx,
+} from '../../components/hr/hrUi.jsx';
 
 /* ── Look ───────────────────────────────────────────────────────────────── */
 
-const card = {
-  borderRadius: '18px', border: '1px solid', borderColor: (t) => alpha(t.palette.text.primary, 0.07), bgcolor: 'background.paper',
-  boxShadow: (t) => (t.palette.mode === 'light' ? '0 1px 2px rgba(16,24,40,.04), 0 8px 24px rgba(16,24,40,.05)' : 'none'),
-};
-const btn = { borderRadius: '12px', textTransform: 'none', fontWeight: 800, boxShadow: 'none', fontSize: TYPE.body, height: 42, px: 2 };
-const fieldSx = { '& .MuiOutlinedInput-root': { borderRadius: '12px' }, '& .MuiInputBase-input': { fontSize: TYPE.body } };
+const card = { ...hrCard, bgcolor: 'background.paper' };
+const btn = hrButtonSx;
+const fieldSx = { ...hrFieldSx, '& .MuiInputBase-input': { fontSize: TYPE.body } };
 const labelProps = { sx: { fontSize: TYPE.body } };
 
 // Education, work experience and certificates.
@@ -90,18 +90,21 @@ export const photoOf = (emp) => emp?.profilePhotoUrl || emp?.user?.avatarUrl || 
 
 function Pill({ color = '#64748b', icon: Icon, children, outlined }) {
   return (
-    <Box component="span" sx={{ display: 'inline-flex', alignItems: 'center', gap: 0.6, px: 1.25, py: 0.45, borderRadius: '9px', fontSize: TYPE.small, fontWeight: 800, whiteSpace: 'nowrap', color, bgcolor: outlined ? 'transparent' : alpha(color, 0.12), border: outlined ? '1px solid' : 0, borderColor: alpha(color, 0.35) }}>
+    <Box component="span" sx={{ display: 'inline-flex', alignItems: 'center', gap: 0.6, px: 1.1, py: 0.35, borderRadius: '7px', fontSize: TYPE.small, fontWeight: 800, whiteSpace: 'nowrap', color, bgcolor: outlined ? 'transparent' : alpha(color, 0.12), border: outlined ? '1px solid' : 0, borderColor: alpha(color, 0.35) }}>
       {Icon && <Icon sx={{ fontSize: 16 }} />}{children}
     </Box>
   );
 }
 
-function Panel({ title: heading, action, children, sx }) {
+function Panel({ icon, title: heading, action, children, sx }) {
   return (
-    <Box sx={{ ...card, p: { xs: 2, md: 2.5 }, ...sx }}>
+    <Box sx={{ ...card, p: { xs: 2, md: 2.25 }, ...sx }}>
       {(heading || action) && (
-        <Stack direction="row" alignItems="center" justifyContent="space-between" spacing={1} sx={{ mb: 2, pb: 1.75, borderBottom: 1, borderColor: 'divider' }}>
-          <Typography component="h2" sx={{ fontSize: TYPE.section, fontWeight: 850 }}>{heading}</Typography>
+        <Stack direction="row" alignItems="center" justifyContent="space-between" spacing={1} useFlexGap flexWrap="wrap" sx={{ mb: 2, pb: 1.75, rowGap: 1.25, borderBottom: 1, borderColor: 'divider' }}>
+          <Stack direction="row" spacing={1.25} alignItems="center" sx={{ minWidth: 0 }}>
+            {icon && <IconTile icon={icon} size={32} />}
+            <Typography component="h2" sx={{ fontSize: TYPE.section, fontWeight: 850 }}>{heading}</Typography>
+          </Stack>
           {action}
         </Stack>
       )}
@@ -123,8 +126,8 @@ function FieldGroup({ icon: Icon, heading, children }) {
   return (
     <Box sx={{ ...card, p: 2.25 }}>
       <Stack direction="row" spacing={1.25} alignItems="center" sx={{ mb: 2 }}>
-        <Box sx={{ width: 34, height: 34, borderRadius: '10px', display: 'grid', placeItems: 'center', color: 'primary.main', bgcolor: (t) => alpha(t.palette.primary.main, 0.1) }}><Icon sx={{ fontSize: 20 }} /></Box>
-        <Typography sx={{ fontSize: TYPE.cardTitle, fontWeight: 850 }}>{heading}</Typography>
+        <IconTile icon={Icon} size={32} />
+        <Typography component="h2" sx={{ fontSize: TYPE.section, fontWeight: 850 }}>{heading}</Typography>
       </Stack>
       <Box sx={{ display: 'grid', gap: 2, gridTemplateColumns: 'repeat(auto-fill, minmax(170px, 1fr))' }}>{children}</Box>
     </Box>
@@ -159,8 +162,8 @@ function Empty({ icon, heading, text, action }) {
 
 function Row({ icon: Icon, primary, secondary, extra, actions }) {
   return (
-    <Stack direction="row" spacing={1.75} alignItems="center" sx={{ px: 2, py: 1.5, borderRadius: '14px', border: '1px solid', borderColor: (t) => alpha(t.palette.text.primary, 0.07), '&:hover': { bgcolor: (t) => alpha(t.palette.primary.main, 0.02) } }}>
-      {Icon && <Box sx={{ width: 40, height: 40, flexShrink: 0, borderRadius: '12px', display: 'grid', placeItems: 'center', color: 'primary.main', bgcolor: (t) => alpha(t.palette.primary.main, 0.1) }}><Icon sx={{ fontSize: 22 }} /></Box>}
+    <Stack direction="row" spacing={1.75} alignItems="center" sx={{ px: 2, py: 1.5, borderRadius: '12px', border: '1px solid', borderColor: (t) => alpha(t.palette.text.primary, 0.07), '&:hover': { bgcolor: (t) => alpha(t.palette.primary.main, 0.02) } }}>
+      {Icon && <IconTile icon={Icon} size={38} />}
       <Box sx={{ flex: 1, minWidth: 0 }}>
         <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap" useFlexGap>
           <Typography sx={{ fontSize: TYPE.cardTitle, fontWeight: 800 }}>{primary}</Typography>
@@ -168,7 +171,7 @@ function Row({ icon: Icon, primary, secondary, extra, actions }) {
         </Stack>
         {secondary && <Typography sx={{ fontSize: TYPE.small, color: 'text.secondary' }}>{secondary}</Typography>}
       </Box>
-      {actions && <Stack direction="row" spacing={0.5}>{actions}</Stack>}
+      {actions && <Stack direction="row" spacing={0.5} sx={{ flexShrink: 0 }}>{actions}</Stack>}
     </Stack>
   );
 }
@@ -177,10 +180,10 @@ function PageShimmer() {
   return (
     <Box aria-label="Loading employee">
       <Skeleton animation="wave" width={160} height={30} sx={{ mb: 1.5 }} />
-      <Skeleton animation="wave" variant="rounded" height={150} sx={{ borderRadius: '18px', mb: 2.5 }} />
+      <Skeleton animation="wave" variant="rounded" height={150} sx={{ borderRadius: '16px', mb: 2.5 }} />
       <Skeleton animation="wave" width="60%" height={48} sx={{ mb: 2 }} />
       <Box sx={{ display: 'grid', gap: 2, gridTemplateColumns: { xs: '1fr', md: '1fr 1fr' } }}>
-        {[0, 1, 2, 3].map((i) => <Skeleton key={i} animation="wave" variant="rounded" height={170} sx={{ borderRadius: '18px' }} />)}
+        {[0, 1, 2, 3].map((i) => <Skeleton key={i} animation="wave" variant="rounded" height={170} sx={{ borderRadius: '16px' }} />)}
       </Box>
     </Box>
   );
@@ -235,7 +238,7 @@ function Hero({ emp, canEdit, onPhoto, onRemovePhoto, uploading, children }) {
             </Stack>
           </Box>
         </Stack>
-        <Stack direction="row" spacing={1.25} sx={{ flexShrink: 0 }}>{children}</Stack>
+        <Stack direction="row" spacing={1.25} useFlexGap flexWrap="wrap" sx={{ flexShrink: 0, rowGap: 1 }}>{children}</Stack>
       </Stack>
     </Box>
   );
@@ -253,11 +256,11 @@ function PayTab({ emp, payroll, onSet, onProfile, onPreview, reloadKey }) {
   const fixed = (current?.components || []).filter((c) => c.calcBasis === 'FIXED').reduce((s, c) => s + Number(c.amount || 0), 0);
   const pctBasic = (current?.components || []).filter((c) => c.calcBasis === 'PERCENT_BASIC').reduce((s, c) => s + (Number(current.basicSalary) * Number(c.percentage || 0)) / 100, 0);
   const manage = payroll.can('payroll.salary.manage');
-  if (!list) return <Skeleton animation="wave" variant="rounded" height={220} sx={{ borderRadius: '18px' }} />;
+  if (!list) return <Skeleton animation="wave" variant="rounded" height={220} sx={{ borderRadius: '16px' }} />;
   return (
     <Stack spacing={2.5}>
-      <Panel title="Salary" action={(
-        <Stack direction="row" spacing={1}>
+      <Panel icon={PayIcon} title="Salary" action={(
+        <Stack direction="row" spacing={1} useFlexGap flexWrap="wrap" sx={{ rowGap: 1 }}>
           {current && <Button variant="outlined" startIcon={<PreviewIcon />} onClick={onPreview} sx={{ ...btn, height: 38 }}>Preview pay</Button>}
           {payroll.can('payroll.configure') && <Button variant="outlined" startIcon={<TaxIcon />} onClick={onProfile} sx={{ ...btn, height: 38 }}>Tax & statutory</Button>}
           {manage && current && <Button variant="contained" startIcon={<EditIcon />} onClick={() => onSet(current)} sx={{ ...btn, height: 38 }}>Change salary</Button>}
@@ -266,11 +269,11 @@ function PayTab({ emp, payroll, onSet, onProfile, onPreview, reloadKey }) {
       >
         {current ? (
           <>
-            <Box sx={{ display: 'grid', gap: 2, gridTemplateColumns: { xs: '1fr', sm: 'repeat(3, 1fr)' }, mb: 2 }}>
+            <Box sx={fit(200)}>
               {[['Basic salary (monthly)', `${current.currency || 'TZS'} ${money(current.basicSalary)}`], ['Allowances', `${current.currency || 'TZS'} ${money(fixed + pctBasic)}`], ['In force since', fmtDate(current.effectiveFrom)]].map(([l, v], i) => (
                 <Box key={l} sx={{ p: 2, borderRadius: '14px', bgcolor: (t) => alpha(i === 0 ? t.palette.primary.main : t.palette.text.primary, i === 0 ? 0.06 : 0.03) }}>
                   <Typography sx={{ fontSize: TYPE.small, color: 'text.secondary', fontWeight: 650 }}>{l}</Typography>
-                  <Typography sx={{ fontSize: TYPE.section, fontWeight: 900 }}>{v}</Typography>
+                  <Typography sx={{ fontSize: TYPE.section + 2, fontWeight: 900, fontVariantNumeric: 'tabular-nums', wordBreak: 'break-word' }}>{v}</Typography>
                 </Box>
               ))}
             </Box>
@@ -286,7 +289,7 @@ function PayTab({ emp, payroll, onSet, onProfile, onPreview, reloadKey }) {
         )}
       </Panel>
       {list.length > 1 && (
-        <Panel title="Salary history">
+        <Panel icon={PayIcon} title="Salary history">
           <Stack spacing={1}>
             {list.filter((s) => !s.isActive).map((s) => (
               <Row key={s.id} icon={PayIcon} primary={`${s.currency || 'TZS'} ${money(s.basicSalary)}`} secondary={`${fmtDate(s.effectiveFrom)} – ${s.effectiveTo ? fmtDate(s.effectiveTo) : 'now'}${(s.components || []).length ? ` · ${s.components.length} allowance${s.components.length === 1 ? '' : 's'}` : ''}`} />
@@ -305,18 +308,18 @@ function LeaveTab({ emp }) {
   useEffect(() => {
     api.get('/leave/balances', { params: { employeeId: emp.id }, _silent: true }).then((r) => setList(r.data?.data || [])).catch(() => setList([]));
   }, [emp.id]);
-  if (!list) return <Skeleton animation="wave" variant="rounded" height={180} sx={{ borderRadius: '18px' }} />;
+  if (!list) return <Skeleton animation="wave" variant="rounded" height={180} sx={{ borderRadius: '16px' }} />;
   return (
-    <Panel title={`Leave balances ${new Date().getFullYear()}`}>
+    <Panel icon={LeaveIcon} title={`Leave balances ${new Date().getFullYear()}`}>
       {list.length ? (
         <Box sx={{ display: 'grid', gap: 1.5, gridTemplateColumns: 'repeat(auto-fill, minmax(220px, 1fr))' }}>
           {list.map((b) => {
             const color = b.leaveType?.colorHex || '#4f46e5';
             const total = ['openingBalance', 'accrued', 'adjustments', 'carriedForward'].reduce((s, k) => s + Number(b[k] || 0), 0);
             return (
-              <Box key={b.id} sx={{ p: 2, borderRadius: '14px', border: '1px solid', borderColor: (t) => alpha(t.palette.text.primary, 0.07), background: `linear-gradient(135deg, ${alpha(color, 0.08)}, ${alpha(color, 0.01)} 80%)` }}>
+              <Box key={b.id} sx={{ p: 2, borderRadius: '14px', border: '1px solid', borderColor: (t) => alpha(t.palette.text.primary, 0.07), borderLeft: `4px solid ${color}`, background: `linear-gradient(135deg, ${alpha(color, 0.08)}, ${alpha(color, 0.01)} 80%)` }}>
                 <Typography sx={{ fontSize: TYPE.body, fontWeight: 800 }}>{b.leaveType?.name || 'Leave'}</Typography>
-                <Typography sx={{ fontSize: TYPE.pageTitle, fontWeight: 900 }}>{Number(b.available || 0)} <Box component="span" sx={{ fontSize: TYPE.body, fontWeight: 700 }}>days</Box></Typography>
+                <Typography sx={{ fontSize: FIGURE, fontWeight: 900, fontVariantNumeric: 'tabular-nums' }}>{Number(b.available || 0)} <Box component="span" sx={{ fontSize: TYPE.body, fontWeight: 700 }}>days</Box></Typography>
                 <Typography sx={{ fontSize: TYPE.small, color: 'text.secondary' }}>of {total} · {Number(b.takenDays || 0)} taken</Typography>
               </Box>
             );
@@ -604,7 +607,7 @@ export default function EmployeeDetail() {
       </Tabs>
 
       {tab === 'overview' && (
-        <Box sx={{ display: 'grid', gap: 2, gridTemplateColumns: { xs: '1fr', lg: '1fr 1fr' } }}>
+        <Box sx={{ ...fit(380), mb: 0 }}>
           <FieldGroup icon={WorkIcon} heading="Employment">
             <Field label="Staff type" value={title(emp.staffType)} />
             <Field label="Department" value={emp.department?.name} />
@@ -636,8 +639,8 @@ export default function EmployeeDetail() {
       )}
 
       {tab === 'fleet' && fleet && (
-        <Panel title="Fleet" action={(
-          <Stack direction="row" spacing={1}>
+        <Panel icon={FleetIcon} title="Fleet" action={(
+          <Stack direction="row" spacing={1} useFlexGap flexWrap="wrap" sx={{ rowGap: 1 }}>
             <Button endIcon={<OpenInNewIcon />} onClick={() => navigate(`/fleet/drivers/${fleet.driverProfileId}`)} sx={{ ...btn, height: 38 }}>Open in Fleet</Button>
             {fleet.truck && <Button endIcon={<OpenInNewIcon />} onClick={() => navigate(`/fleet/vehicles/${fleet.truck.id}`)} sx={{ ...btn, height: 38 }}>Open truck</Button>}
           </Stack>
@@ -673,7 +676,7 @@ export default function EmployeeDetail() {
       {tab === 'background' && (
         <Stack spacing={2.5}>
           {BACKGROUND.map((b) => (
-            <Panel key={b.key} title={b.title} action={canEdit && <Button startIcon={<AddIcon />} onClick={() => openDialog(b.dialog, b.key === 'qualifications' ? { levelKey: 'BACHELOR' } : {})} sx={{ ...btn, height: 36 }}>{b.add}</Button>}>
+            <Panel key={b.key} icon={BackgroundIcon} title={b.title} action={canEdit && <Button startIcon={<AddIcon />} onClick={() => openDialog(b.dialog, b.key === 'qualifications' ? { levelKey: 'BACHELOR' } : {})} sx={{ ...btn, height: 36 }}>{b.add}</Button>}>
               <Stack spacing={1}>
                 {background[b.key].map((r) => {
                   const d = describe(b.key, r);
@@ -692,7 +695,7 @@ export default function EmployeeDetail() {
       )}
 
       {tab === 'documents' && canDocsView && (
-        <Panel title="Documents" action={canDocsManage && docs.length > 0 && <Button variant="contained" startIcon={<AddIcon />} onClick={openers.doc} sx={btn}>Upload document</Button>}>
+        <Panel icon={DocsIcon} title="Documents" action={canDocsManage && docs.length > 0 && <Button variant="contained" startIcon={<AddIcon />} onClick={openers.doc} sx={btn}>Upload document</Button>}>
           {docs.length ? (
             <Stack spacing={1}>
               {docs.map((d) => {
@@ -715,7 +718,7 @@ export default function EmployeeDetail() {
       )}
 
       {tab === 'bank' && canBankView && (
-        <Panel title="Bank accounts" action={canBankManage && banks.length > 0 && <Button variant="contained" startIcon={<AddIcon />} onClick={openers.bank} sx={btn}>Add account</Button>}>
+        <Panel icon={BankIcon} title="Bank accounts" action={canBankManage && banks.length > 0 && <Button variant="contained" startIcon={<AddIcon />} onClick={openers.bank} sx={btn}>Add account</Button>}>
           {banks.length ? (
             <Stack spacing={1}>
               {banks.map((b) => (
@@ -732,7 +735,7 @@ export default function EmployeeDetail() {
       )}
 
       {tab === 'disciplinary' && canDisc && (
-        <Panel title="Disciplinary records" action={discs.length > 0 && <Button variant="contained" startIcon={<AddIcon />} onClick={openers.disc} sx={btn}>Add record</Button>}>
+        <Panel icon={DiscIcon} title="Disciplinary records" action={discs.length > 0 && <Button variant="contained" startIcon={<AddIcon />} onClick={openers.disc} sx={btn}>Add record</Button>}>
           {discs.length ? (
             <Stack spacing={1}>
               {discs.map((r) => <Row key={r.id} icon={DiscIcon} primary={r.title} extra={<Chip size="small" label={title(r.type)} />} secondary={`${title(r.status)}${r.incidentDate ? ` · ${fmtDate(r.incidentDate)}` : ''}`} />)}
@@ -744,7 +747,7 @@ export default function EmployeeDetail() {
         </Panel>
       )}
 
-      <Dialog open={!!dialog} onClose={() => setDialog(null)} maxWidth="sm" fullWidth aria-labelledby="emp-dialog-title" PaperProps={{ sx: { borderRadius: '20px' } }}>
+      <Dialog open={!!dialog} onClose={() => setDialog(null)} maxWidth="sm" fullWidth aria-labelledby="emp-dialog-title" PaperProps={{ sx: { borderRadius: '16px' } }}>
         <DialogContent sx={{ p: 3 }}>
           <Typography id="emp-dialog-title" sx={{ fontSize: TYPE.section, fontWeight: 850, mb: 2.5 }}>{DIALOG_TITLES[dialog] || ''}</Typography>
           <Stack spacing={2}>

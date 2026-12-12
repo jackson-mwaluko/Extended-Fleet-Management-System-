@@ -4,6 +4,10 @@
  * and a table whose rows have a menu (edit, activate / deactivate, remove).
  * Leave types get their own dialog with an icon picker, a colour, the paid
  * switch and a description; the icon is kept per company (/leave/type-icons).
+ * Figure cards on top count the leave types the page already loads.
+ *
+ * Every text size is a plain number from the shared TYPE scale, so the page
+ * follows the person's Text size setting.
  */
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
@@ -38,23 +42,26 @@ import HolidayIcon from '@mui/icons-material/UmbrellaOutlined';
 import DelegateIcon from '@mui/icons-material/SupervisorAccountOutlined';
 import TypeIcon from '@mui/icons-material/CategoryOutlined';
 import HeroIcon from '@mui/icons-material/EventAvailableOutlined';
-import LeafIcon from '@mui/icons-material/SpaOutlined';
 import PrevIcon from '@mui/icons-material/ChevronLeftRounded';
 import NextIcon from '@mui/icons-material/ChevronRightRounded';
 import RefreshIcon from '@mui/icons-material/AutorenewRounded';
 import InfoIcon from '@mui/icons-material/InfoOutlined';
+import PaidIcon from '@mui/icons-material/PaymentsOutlined';
+import UnpaidIcon from '@mui/icons-material/MoneyOffOutlined';
 import { api } from '../../api/client.js';
 import { useToast } from '../../context/ToastContext.jsx';
 import { TYPE } from '../../theme/typeScale.js';
+import {
+  Foot, HR, HrPageHeader, IconTile, Kpi, fit, hrButtonSx, hrCard, hrFieldSx, hrTableSx,
+} from '../../components/hr/hrUi.jsx';
 
 /* ── Look ───────────────────────────────────────────────────────────────── */
 
-const card = {
-  borderRadius: '18px', border: '1px solid', borderColor: (t) => alpha(t.palette.text.primary, 0.07), backgroundImage: 'none',
-  boxShadow: (t) => (t.palette.mode === 'light' ? '0 1px 2px rgba(16,24,40,.04), 0 8px 24px rgba(16,24,40,.05)' : 'none'),
-};
-const btn = { borderRadius: '12px', textTransform: 'none', fontWeight: 800, boxShadow: 'none', height: 44, px: 2.25 };
-const field = { '& .MuiOutlinedInput-root': { borderRadius: '12px' } };
+const card = hrCard;
+const btn = { ...hrButtonSx, height: 42 };
+const field = { ...hrFieldSx, '& .MuiInputBase-input': { fontSize: TYPE.body } };
+const strong = { fontSize: TYPE.body, fontWeight: 750 };
+const groupSx = { fontSize: TYPE.tiny, fontWeight: 800, letterSpacing: '0.06em', textTransform: 'uppercase', color: 'text.secondary' };
 
 export const ICONS = {
   calendar: ['Calendar', CalendarIcon], medical: ['Medical', MedicalIcon], mother: ['Maternity', MotherIcon], family: ['Family', FamilyIcon], heart: ['Compassion', HeartIcon],
@@ -124,7 +131,7 @@ function TypeBadge({ icon, color, size = 40 }) {
 
 function Status({ active }) {
   return (
-    <Box component="span" sx={{ px: 1.25, py: 0.4, borderRadius: '8px', fontSize: TYPE.lede, fontWeight: 800, color: active ? 'success.dark' : 'text.secondary', bgcolor: (t) => alpha(active ? t.palette.success.main : t.palette.text.primary, active ? 0.13 : 0.07) }}>
+    <Box component="span" sx={{ display: 'inline-block', px: 1, py: 0.25, borderRadius: '7px', fontSize: TYPE.small, whiteSpace: 'nowrap', fontWeight: 800, color: active ? 'success.dark' : 'text.secondary', bgcolor: (t) => alpha(active ? t.palette.success.main : t.palette.text.primary, active ? 0.13 : 0.07) }}>
       {active ? 'Active' : 'Inactive'}
     </Box>
   );
@@ -140,7 +147,7 @@ function YesNo({ value }) {
 }
 
 const Pill = ({ children, tone = 'primary' }) => (
-  <Box component="span" sx={{ display: 'inline-block', px: 1, py: 0.25, mr: 0.5, mb: 0.25, borderRadius: '8px', fontSize: TYPE.small, fontWeight: 750, color: `${tone}.dark`, bgcolor: (t) => alpha(t.palette[tone].main, 0.12) }}>{children}</Box>
+  <Box component="span" sx={{ display: 'inline-block', px: 1, py: 0.25, mr: 0.5, mb: 0.25, borderRadius: '7px', fontSize: TYPE.small, fontWeight: 750, color: `${tone}.dark`, bgcolor: (t) => alpha(t.palette[tone].main, 0.12) }}>{children}</Box>
 );
 
 /* ── What each tab holds ───────────────────────────────────────────────── */
@@ -161,7 +168,7 @@ const RESOURCES = [
     subtitle: 'Entitlement, notice, carry-forward and approval rules for each leave type.',
     search: (r) => `${r.name} ${r.leaveType?.name || ''}`,
     columns: [
-      ['Policy', (r, x) => <Stack direction="row" spacing={1.5} alignItems="center"><TypeBadge icon={x.iconOf(r.leaveTypeId, r.leaveType?.name)} color={x.colorOf(r.leaveTypeId)} size={36} /><Box><Typography fontWeight={750}>{r.name}</Typography><Typography variant="caption" color="text.secondary">{r.leaveType?.name || '—'}</Typography></Box></Stack>],
+      ['Policy', (r, x) => <Stack direction="row" spacing={1.5} alignItems="center"><TypeBadge icon={x.iconOf(r.leaveTypeId, r.leaveType?.name)} color={x.colorOf(r.leaveTypeId)} size={36} /><Box><Typography sx={strong}>{r.name}</Typography><Typography color="text.secondary" sx={{ fontSize: TYPE.small }}>{r.leaveType?.name || '—'}</Typography></Box></Stack>],
       ['Entitled', (r) => (r.entitledDays != null ? `${r.entitledDays} days / year` : '—')],
       ['Earned', (r) => ruleText({ perYear: r.entitledDays, frequency: r.accrualFrequency, genderEligibility: r.genderEligibility }).earned],
       ['Approvals', (r) => <>{r.requiresManagerApproval && <Pill>Manager</Pill>}{r.requiresHrApproval && <Pill tone="secondary">HR</Pill>}{r.requiresFinalApproval && <Pill tone="warning">Final</Pill>}{!r.requiresManagerApproval && !r.requiresHrApproval && !r.requiresFinalApproval && '—'}</>],
@@ -180,7 +187,7 @@ const RESOURCES = [
     subtitle: 'Which days count as working days when leave is calculated.',
     search: (r) => r.name,
     columns: [
-      ['Calendar', (r) => <Typography fontWeight={750}>{r.name}</Typography>],
+      ['Calendar', (r) => <Typography sx={strong}>{r.name}</Typography>],
       ['Working days', (r) => <Stack direction="row" spacing={0.5}>{WEEKDAYS.map(([n, l]) => <Box key={n} sx={{ width: 34, py: 0.4, textAlign: 'center', borderRadius: '8px', fontSize: TYPE.small, fontWeight: 800, color: (r.workingDays || []).includes(n) ? 'primary.contrastText' : 'text.disabled', bgcolor: (t) => ((r.workingDays || []).includes(n) ? t.palette.primary.main : alpha(t.palette.text.primary, 0.05)) }}>{l}</Box>)}</Stack>],
       ['Default', (r) => <YesNo value={r.isDefault} />],
     ],
@@ -192,7 +199,7 @@ const RESOURCES = [
     subtitle: 'Public and company holidays that are not counted as leave.',
     search: (r) => `${r.name} ${r.type || ''}`,
     columns: [
-      ['Holiday', (r) => <Typography fontWeight={750}>{r.name}</Typography>],
+      ['Holiday', (r) => <Typography sx={strong}>{r.name}</Typography>],
       ['Date', (r) => day(r.date)],
       ['Type', (r) => <Pill tone={r.type === 'PUBLIC' ? 'primary' : r.type === 'COMPANY' ? 'success' : 'warning'}>{cap(r.type)}</Pill>],
       ['Repeats yearly', (r) => <YesNo value={r.isRecurring} />],
@@ -205,7 +212,7 @@ const RESOURCES = [
     subtitle: 'Who approves leave on your behalf while you are away.',
     search: (r, x) => `${x.userName(r.delegateId)} ${r.reason || ''}`,
     columns: [
-      ['Delegate', (r, x) => <Typography fontWeight={750}>{x.userName(r.delegateId)}</Typography>],
+      ['Delegate', (r, x) => <Typography sx={strong}>{x.userName(r.delegateId)}</Typography>],
       ['From', (r) => day(r.startDate)],
       ['To', (r) => day(r.endDate)],
       ['Reason', (r) => r.reason || '—'],
@@ -221,10 +228,10 @@ const RESOURCES = [
 function DialogHead({ icon: Icon, title, subtitle, onClose }) {
   return (
     <Stack direction="row" spacing={2} alignItems="flex-start" sx={{ p: 3, pb: 2 }}>
-      <Box sx={{ width: 56, height: 56, flexShrink: 0, borderRadius: '16px', display: 'grid', placeItems: 'center', color: 'primary.main', bgcolor: (t) => alpha(t.palette.primary.main, 0.1) }}><Icon sx={{ fontSize: 30 }} /></Box>
+      <IconTile icon={Icon} size={46} />
       <Box sx={{ flex: 1, minWidth: 0 }}>
         <Typography id="config-dialog-title" sx={{ fontWeight: 850, fontSize: TYPE.section }}>{title}</Typography>
-        <Typography variant="body2" color="text.secondary">{subtitle}</Typography>
+        <Typography color="text.secondary" sx={{ fontSize: TYPE.small }}>{subtitle}</Typography>
       </Box>
       <IconButton aria-label="Close" onClick={onClose}><CloseIcon /></IconButton>
     </Stack>
@@ -281,7 +288,7 @@ function LeaveTypeDialog({ initial, rule, onClose, onSaved }) {
   };
 
   return (
-    <Dialog open onClose={onClose} fullWidth maxWidth="sm" aria-labelledby="config-dialog-title" PaperProps={{ sx: { borderRadius: '22px' } }}>
+    <Dialog open onClose={onClose} fullWidth maxWidth="sm" aria-labelledby="config-dialog-title" PaperProps={{ sx: { borderRadius: '16px' } }}>
       <DialogHead icon={HeroIcon} title={editing ? 'Edit Leave Type' : 'Create New Leave Type'} subtitle={editing ? 'Change how this leave category works.' : 'Add a new leave category to your organisation.'} onClose={onClose} />
       <DialogContent sx={{ px: 3, pt: '10px !important' }}>
         <Stack spacing={2.5}>
@@ -293,7 +300,7 @@ function LeaveTypeDialog({ initial, rule, onClose, onSaved }) {
           </Stack>
           <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2} alignItems={{ sm: 'flex-start' }}>
             <Box sx={{ flex: 1 }}>
-              <Typography variant="body2" fontWeight={700} sx={{ mb: 1 }}>Leave icon</Typography>
+              <Typography sx={{ fontSize: TYPE.body, fontWeight: 700, mb: 1 }}>Leave icon</Typography>
               <Stack direction="row" spacing={1} sx={{ flexWrap: 'wrap', rowGap: 1 }} role="radiogroup" aria-label="Leave icon">
                 {icons.map((key) => {
                   const [label, Icon] = ICONS[key];
@@ -322,8 +329,8 @@ function LeaveTypeDialog({ initial, rule, onClose, onSaved }) {
           <Stack direction="row" spacing={1.5} alignItems="flex-start">
             <Switch checked={form.isPaid} onChange={(e) => set('isPaid', e.target.checked)} inputProps={{ 'aria-label': 'Paid leave' }} />
             <Box sx={{ pt: 0.75 }}>
-              <Typography fontWeight={750}>Paid leave</Typography>
-              <Typography variant="body2" color="text.secondary">Switch on when this leave is paid.</Typography>
+              <Typography sx={strong}>Paid leave</Typography>
+              <Typography color="text.secondary" sx={{ fontSize: TYPE.small }}>Switch on when this leave is paid.</Typography>
             </Box>
           </Stack>
           <DaysSection name={form.name} days={days} setDays={setDays} />
@@ -419,17 +426,17 @@ function ResourceDialog({ resource, initial, sources, onClose, onSaved }) {
 
   const input = (fl) => {
     if (fl.type === 'switch') {
-      return <Stack key={fl.name} direction="row" alignItems="center" justifyContent="space-between" sx={{ py: 0.25 }}><Typography variant="body2" fontWeight={650}>{fl.label}</Typography><Switch checked={Boolean(form[fl.name])} onChange={(e) => set(fl.name, e.target.checked)} inputProps={{ 'aria-label': fl.label }} /></Stack>;
+      return <Stack key={fl.name} direction="row" alignItems="center" justifyContent="space-between" sx={{ py: 0.25 }}><Typography sx={{ fontSize: TYPE.body, fontWeight: 650 }}>{fl.label}</Typography><Switch checked={Boolean(form[fl.name])} onChange={(e) => set(fl.name, e.target.checked)} inputProps={{ 'aria-label': fl.label }} /></Stack>;
     }
     if (fl.type === 'weekdays') {
       const chosen = form[fl.name] || [];
       return (
         <Box key={fl.name}>
-          <Typography variant="body2" fontWeight={700} sx={{ mb: 1 }}>{fl.label}</Typography>
+          <Typography sx={{ fontSize: TYPE.body, fontWeight: 700, mb: 1 }}>{fl.label}</Typography>
           <Stack direction="row" spacing={1} sx={{ flexWrap: 'wrap', rowGap: 1 }}>
             {WEEKDAYS.map(([n, l]) => {
               const on = chosen.includes(n);
-              return <ButtonBase key={n} aria-pressed={on} onClick={() => set(fl.name, on ? chosen.filter((x) => x !== n) : [...chosen, n].sort())} sx={{ width: 52, height: 40, borderRadius: '10px', fontWeight: 800, border: '1.5px solid', borderColor: on ? 'primary.main' : 'divider', color: on ? 'primary.contrastText' : 'text.secondary', bgcolor: on ? 'primary.main' : 'background.paper' }}>{l}</ButtonBase>;
+              return <ButtonBase key={n} aria-pressed={on} onClick={() => set(fl.name, on ? chosen.filter((x) => x !== n) : [...chosen, n].sort())} sx={{ width: 52, height: 40, borderRadius: '10px', fontWeight: 800, fontSize: TYPE.body, border: '1.5px solid', borderColor: on ? 'primary.main' : 'divider', color: on ? 'primary.contrastText' : 'text.secondary', bgcolor: on ? 'primary.main' : 'background.paper' }}>{l}</ButtonBase>;
             })}
           </Stack>
         </Box>
@@ -447,13 +454,13 @@ function ResourceDialog({ resource, initial, sources, onClose, onSaved }) {
   };
 
   return (
-    <Dialog open onClose={onClose} fullWidth maxWidth="sm" aria-labelledby="config-dialog-title" PaperProps={{ sx: { borderRadius: '22px' } }}>
+    <Dialog open onClose={onClose} fullWidth maxWidth="sm" aria-labelledby="config-dialog-title" PaperProps={{ sx: { borderRadius: '16px' } }}>
       <DialogHead icon={resource.icon} title={editing ? `Edit ${resource.one}` : `New ${resource.one}`} subtitle={resource.subtitle} onClose={onClose} />
       <DialogContent sx={{ px: 3, pt: '10px !important' }}>
         <Stack spacing={2.5}>
           {resource.sections.map(([title, list]) => (
             <Box key={title}>
-              {resource.sections.length > 1 && <Typography variant="overline" color="text.secondary" fontWeight={800}>{title}</Typography>}
+              {resource.sections.length > 1 && <Typography sx={{ ...groupSx, mb: 1 }}>{title}</Typography>}
               <Box sx={{ display: 'grid', gap: list.every((fl) => fl.type === 'switch') ? 0 : 2, gridTemplateColumns: { xs: '1fr', sm: list.some((fl) => fl.type === 'switch' || fl.type === 'weekdays') ? '1fr' : 'repeat(2, 1fr)' }, ...(list.every((fl) => fl.type === 'switch') ? { px: 1.5, py: 0.5, borderRadius: '12px', border: '1px solid', borderColor: 'divider' } : {}) }}>
                 {list.map(input)}
               </Box>
@@ -516,8 +523,8 @@ function ResourceCard({ resource, sources, icons, onIconsChanged, onTypesChanged
   };
 
   const typeColumns = [
-    ['Type', (r) => <Stack direction="row" spacing={1.5} alignItems="center"><TypeBadge icon={x.iconOf(r.id, r.name)} color={r.colorHex} /><Box sx={{ minWidth: 0 }}><Typography fontWeight={750}>{r.name}</Typography>{r.description && <Typography variant="caption" color="text.secondary" display="block" noWrap sx={{ maxWidth: 320 }} title={r.description}>{r.description}</Typography>}</Box></Stack>],
-    ['Code', (r) => <Typography fontWeight={700}>{r.code || '—'}</Typography>],
+    ['Type', (r) => <Stack direction="row" spacing={1.5} alignItems="center"><TypeBadge icon={x.iconOf(r.id, r.name)} color={r.colorHex} /><Box sx={{ minWidth: 0 }}><Typography sx={strong}>{r.name}</Typography>{r.description && <Typography color="text.secondary" display="block" noWrap sx={{ fontSize: TYPE.small, maxWidth: 320 }} title={r.description}>{r.description}</Typography>}</Box></Stack>],
+    ['Code', (r) => <Typography sx={{ fontSize: TYPE.body, fontWeight: 700 }}>{r.code || '—'}</Typography>],
     ['Days / Year', (r) => <Typography sx={{ fontSize: TYPE.body, fontWeight: 800, whiteSpace: 'nowrap', color: rules[r.id]?.perYear > 0 ? 'text.primary' : 'text.secondary' }}>{ruleText(rules[r.id]).days}</Typography>],
     ['How It Is Earned', (r) => <Typography sx={{ fontSize: TYPE.small, color: rules[r.id]?.perYear > 0 ? 'text.primary' : 'warning.dark', fontWeight: rules[r.id]?.perYear > 0 ? 500 : 750 }}>{ruleText(rules[r.id]).earned}</Typography>],
     ['Paid', (r) => <YesNo value={r.isPaid} />],
@@ -527,13 +534,16 @@ function ResourceCard({ resource, sources, icons, onIconsChanged, onTypesChanged
 
   return (
     <Card sx={{ ...card, p: { xs: 2, md: 2.5 } }}>
-      <Stack direction={{ xs: 'column', md: 'row' }} spacing={2} alignItems={{ md: 'center' }} sx={{ mb: 2 }}>
-        <Box sx={{ flex: 1, minWidth: 0 }}>
-          <Typography component="h2" sx={{ fontWeight: 850, fontSize: TYPE.section }}>{`${resource.label}${rows ? ` (${rows.length})` : ''}`}</Typography>
-          <Typography variant="body2" color="text.secondary">{resource.subtitle}</Typography>
-        </Box>
+      <Stack direction={{ xs: 'column', md: 'row' }} spacing={2} alignItems={{ md: 'center' }} useFlexGap flexWrap="wrap" sx={{ mb: 2 }}>
+        <Stack direction="row" spacing={1.25} alignItems="flex-start" sx={{ flex: 1, minWidth: { md: 260 } }}>
+          <IconTile icon={Icon} size={32} />
+          <Box sx={{ minWidth: 0 }}>
+            <Typography component="h2" sx={{ fontWeight: 850, fontSize: TYPE.section, lineHeight: 1.3 }}>{`${resource.label}${rows ? ` (${rows.length})` : ''}`}</Typography>
+            <Typography color="text.secondary" sx={{ fontSize: TYPE.small }}>{resource.subtitle}</Typography>
+          </Box>
+        </Stack>
         <TextField size="small" placeholder={`Search ${resource.noun}…`} value={q} onChange={(e) => { setQ(e.target.value); setPage(0); }} inputProps={{ 'aria-label': `Search ${resource.noun}` }}
-          InputProps={{ startAdornment: <InputAdornment position="start"><SearchIcon fontSize="small" /></InputAdornment> }} sx={{ ...field, width: { xs: '100%', md: 240 }, '& .MuiOutlinedInput-root': { borderRadius: '12px', height: 44 } }} />
+          InputProps={{ startAdornment: <InputAdornment position="start"><SearchIcon fontSize="small" /></InputAdornment> }} sx={{ ...field, width: { xs: '100%', md: 240 }, '& .MuiOutlinedInput-root': { borderRadius: '10px', height: 42, fontSize: TYPE.body } }} />
         {isTypes && (
           <Tooltip title="Work out everyone's earned days again from their start date">
             <span><Button variant="outlined" startIcon={<RefreshIcon sx={recalculating ? { animation: 'spin 1s linear infinite', '@keyframes spin': { to: { transform: 'rotate(360deg)' } } } : undefined} />} onClick={recalculate} disabled={recalculating} sx={btn}>{recalculating ? 'Recalculating…' : 'Recalculate balances'}</Button></span>
@@ -545,13 +555,13 @@ function ResourceCard({ resource, sources, icons, onIconsChanged, onTypesChanged
       {!rows ? <LinearProgress sx={{ borderRadius: 1 }} /> : !shown.length ? (
         <Stack alignItems="center" spacing={1} sx={{ py: 6, color: 'text.secondary' }}>
           <Icon sx={{ fontSize: 44, opacity: 0.5 }} />
-          <Typography fontWeight={700}>{q ? `No ${resource.noun} match "${q}".` : `No ${resource.noun} yet.`}</Typography>
+          <Typography sx={{ fontSize: TYPE.body, fontWeight: 700 }}>{q ? `No ${resource.noun} match "${q}".` : `No ${resource.noun} yet.`}</Typography>
         </Stack>
       ) : (
         <Box sx={{ overflowX: 'auto' }}>
-          <Table>
+          <Table sx={hrTableSx}>
             <TableHead>
-              <TableRow sx={{ '& th': { bgcolor: (t) => alpha(t.palette.primary.main, 0.04), fontWeight: 800, color: 'text.secondary', borderBottom: 0, py: 1.25 }, '& th:first-of-type': { borderRadius: '12px 0 0 12px' }, '& th:last-of-type': { borderRadius: '0 12px 12px 0' } }}>
+              <TableRow>
                 {columns.map(([h]) => <TableCell key={h}>{h}</TableCell>)}
                 <TableCell width={56} />
               </TableRow>
@@ -572,11 +582,11 @@ function ResourceCard({ resource, sources, icons, onIconsChanged, onTypesChanged
 
       {rows && shown.length > 0 && (
         <Stack direction="row" alignItems="center" justifyContent="space-between" sx={{ mt: 2 }}>
-          <Typography variant="body2" color="text.secondary">{`Showing ${page * PAGE + 1} – ${Math.min(shown.length, (page + 1) * PAGE)} of ${shown.length} ${resource.noun}`}</Typography>
+          <Typography color="text.secondary" sx={{ fontSize: TYPE.small }}>{`Showing ${page * PAGE + 1} – ${Math.min(shown.length, (page + 1) * PAGE)} of ${shown.length} ${resource.noun}`}</Typography>
           <Stack direction="row" spacing={0.5} alignItems="center">
             <IconButton aria-label="Previous page" disabled={page === 0} onClick={() => setPage((p) => p - 1)}><PrevIcon /></IconButton>
             {Array.from({ length: pages }, (_, i) => (
-              <ButtonBase key={i} onClick={() => setPage(i)} aria-current={i === page ? 'page' : undefined} sx={{ minWidth: 36, height: 36, borderRadius: '10px', fontWeight: 800, color: i === page ? 'primary.contrastText' : 'text.secondary', bgcolor: i === page ? 'primary.main' : 'transparent' }}>{i + 1}</ButtonBase>
+              <ButtonBase key={i} onClick={() => setPage(i)} aria-current={i === page ? 'page' : undefined} sx={{ minWidth: 36, height: 36, borderRadius: '10px', fontWeight: 800, fontSize: TYPE.body, color: i === page ? 'primary.contrastText' : 'text.secondary', bgcolor: i === page ? 'primary.main' : 'transparent' }}>{i + 1}</ButtonBase>
             ))}
             <IconButton aria-label="Next page" disabled={page >= pages - 1} onClick={() => setPage((p) => p + 1)}><NextIcon /></IconButton>
           </Stack>
@@ -596,41 +606,6 @@ function ResourceCard({ resource, sources, icons, onIconsChanged, onTypesChanged
 }
 
 /* ── Page ───────────────────────────────────────────────────────────────── */
-
-function Hero() {
-  return (
-    <Box sx={{
-      ...card, position: 'relative', overflow: 'hidden', mb: 2, px: { xs: 2, md: 3 }, py: { xs: 2, md: 2.5 }, minHeight: { md: 112 },
-      background: (t) => (t.palette.mode === 'light'
-        ? `linear-gradient(100deg, ${alpha(t.palette.primary.main, 0.05)} 0%, ${alpha('#ddd6fe', 0.45)} 60%, ${alpha('#c4b5fd', 0.5)} 100%)`
-        : `linear-gradient(100deg, ${alpha(t.palette.primary.main, 0.14)}, ${alpha('#4c1d95', 0.35)})`),
-    }}
-    >
-      <Box component="svg" viewBox="0 0 600 120" preserveAspectRatio="none" aria-hidden sx={{ position: 'absolute', right: 0, bottom: 0, width: { xs: '100%', md: '60%' }, height: '100%', pointerEvents: 'none' }}>
-        <path d="M0 120 C 120 110, 200 40, 330 50 S 520 20, 600 0 L 600 120 Z" fill={alpha('#7c3aed', 0.08)} />
-        <path d="M120 120 C 240 112, 320 70, 430 76 S 560 60, 600 46 L 600 120 Z" fill={alpha('#a855f7', 0.1)} />
-      </Box>
-      {/* Calendar with a tick between two leaves. */}
-      <Box aria-hidden sx={{ position: 'absolute', right: { md: 40, lg: 64 }, top: '50%', transform: 'translateY(-50%)', display: { xs: 'none', md: 'block' }, width: 150, height: 96 }}>
-        <LeafIcon sx={{ position: 'absolute', left: 0, bottom: 0, fontSize: 52, color: '#22c55e', transform: 'rotate(-25deg)', opacity: 0.85 }} />
-        <LeafIcon sx={{ position: 'absolute', right: 0, bottom: 0, fontSize: 52, color: '#16a34a', transform: 'rotate(25deg)', opacity: 0.85 }} />
-        <Box sx={{ position: 'absolute', left: 32, top: 0, width: 86, height: 86, borderRadius: '18px', display: 'grid', placeItems: 'center', bgcolor: 'background.paper', color: 'primary.main', boxShadow: '0 10px 24px rgba(79,70,229,.22)' }}>
-          <HeroIcon sx={{ fontSize: 52 }} />
-        </Box>
-        <Box sx={{ position: 'absolute', left: 96, top: 58, width: 30, height: 30, borderRadius: '50%', bgcolor: 'primary.main', color: '#fff', display: 'grid', placeItems: 'center', border: '3px solid #fff' }}><CheckIcon sx={{ fontSize: 18 }} /></Box>
-      </Box>
-      <Stack direction="row" spacing={2} alignItems="center" sx={{ position: 'relative', maxWidth: { md: '70%' } }}>
-        <Box sx={{ width: 64, height: 64, flexShrink: 0, borderRadius: '16px', display: 'grid', placeItems: 'center', color: 'primary.main', bgcolor: (t) => alpha(t.palette.background.paper, 0.85), boxShadow: '0 4px 14px rgba(79,70,229,.15)' }}>
-          <HeroIcon sx={{ fontSize: 34 }} />
-        </Box>
-        <Box sx={{ minWidth: 0 }}>
-          <Typography component="h1" sx={{ fontSize: TYPE.pageTitle, fontWeight: 900, letterSpacing: '-0.025em', lineHeight: 1.15 }}>Leave Configuration</Typography>
-          <Typography color="text.secondary" sx={{ fontSize: TYPE.lede }}>Manage leave types, policies, work calendars, holidays and delegations.</Typography>
-        </Box>
-      </Stack>
-    </Box>
-  );
-}
 
 export default function LeaveConfig() {
   const [tab, setTab] = useState(RESOURCES[0].key);
@@ -653,9 +628,20 @@ export default function LeaveConfig() {
   }, [loadTypes, loadIcons]);
 
   const resource = RESOURCES.find((r) => r.key === tab);
+  const allTypes = sources.leaveTypesFull;
+  const activeTypes = allTypes.filter((t) => t.isActive !== false).length;
+  const paidTypes = allTypes.filter((t) => t.isPaid).length;
   return (
     <Box>
-      <Hero />
+      <HrPageHeader icon={HeroIcon} title="Leave Configuration" subtitle="Manage leave types, policies, work calendars, holidays and delegations." />
+      <Box sx={fit(220)}>
+        <Kpi icon={TypeIcon} color={HR.primary} label="Leave Categories" value={allTypes.length}><Foot>Set up for your organisation</Foot></Kpi>
+        <Kpi icon={YesIcon} color={HR.green} label="Active Types" value={activeTypes}>
+          <Foot>{allTypes.length - activeTypes ? `${allTypes.length - activeTypes} switched off` : 'All in use'}</Foot>
+        </Kpi>
+        <Kpi icon={PaidIcon} color={HR.blue} label="Paid Types" value={paidTypes}><Foot>Paid while on leave</Foot></Kpi>
+        <Kpi icon={UnpaidIcon} color={HR.orange} label="Unpaid Types" value={allTypes.length - paidTypes}><Foot>Taken without pay</Foot></Kpi>
+      </Box>
       <Tabs value={tab} onChange={(_, v) => setTab(v)} variant="scrollable" scrollButtons="auto" allowScrollButtonsMobile sx={{ mb: 2, borderBottom: '1px solid', borderColor: 'divider', '& .MuiTab-root': { textTransform: 'none', fontWeight: 750, minHeight: 52, gap: 0.75, fontSize: TYPE.body }, '& .MuiTabs-indicator': { height: 3, borderRadius: '3px 3px 0 0' } }}>
         {RESOURCES.map((r) => { const Icon = r.key === 'types' ? CalendarIcon : r.icon; return <Tab key={r.key} value={r.key} iconPosition="start" icon={<Icon fontSize="small" />} label={r.label} />; })}
       </Tabs>
