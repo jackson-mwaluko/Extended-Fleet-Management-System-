@@ -77,7 +77,6 @@ export function moduleForNavEntry(entry = {}) {
   if (entry.group === 'Stores & Procurement') return 'stores';
   if (entry.group === 'SHEQ') return 'sheq';
   if (entry.group === 'ICT Operations') return 'ict';
-  if (entry.group === 'Governance') return 'governance';
   if (entry.group === 'Finance') return 'finance';
   if (entry.group === 'HR & Payroll') return 'hr';
   return null;

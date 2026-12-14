@@ -14,6 +14,7 @@ import {
 } from '../../services/finance/budgets.service.js';
 import { applyBuild, cachedBaseline, calculateBudget, cleanDrivers, defaultDrivers, diffAgainst } from '../../services/finance/budgetBuilder.service.js';
 import { aiEnabled, previewOperations, proposeChanges } from '../../services/finance/budgetAi.service.js';
+import { BUDGET_AI_ACTION, aiPolicyFor, assertAiAllowed } from '../../services/ai/aiSettings.service.js';
 
 async function owned(req) {
   const b = await loadBudget(String(req.params.id));
@@ -123,7 +124,7 @@ export const builderStart = asyncHandler(async (req, res) => {
   const { companyId, year, budget } = await builderScope(req, req.query);
   const baseline = await cachedBaseline(companyId, year, { refresh: req.query.refresh === '1' });
   const saved = budget?.builderInputs || null;
-  res.json({ success: true, data: { baseline, drivers: saved || defaultDrivers(baseline), savedDrivers: !!saved, builtAt: budget?.builtAt || null, aiEnabled: aiEnabled() } });
+  res.json({ success: true, data: { baseline, drivers: saved || defaultDrivers(baseline), savedDrivers: !!saved, builtAt: budget?.builtAt || null, aiEnabled: aiEnabled() && (await aiPolicyFor(req, 'finance')).enabled } });
 });
 
 /** POST /finance/budgets/builder/calculate — the budget the drivers give, against the draft's lines. */
@@ -139,9 +140,11 @@ export const builderCalculate = asyncHandler(async (req, res) => {
 export const builderAiPropose = asyncHandler(async (req, res) => {
   const body = req.body || {};
   const { companyId, year, budget } = await builderScope(req, body);
-  const out = await proposeChanges(await cachedBaseline(companyId, year), body.drivers, body.request);
+  // The Finance AI switch and daily limit cover the Budget Builder too.
+  const { model } = await assertAiAllowed(req, 'finance');
+  const out = await proposeChanges(await cachedBaseline(companyId, year), body.drivers, body.request, { model });
   await logActivity({
-    userId: req.user.id, action: 'BUDGET_AI_PROPOSE', entity: 'FinBudget', entityId: budget?.id || null, ipAddress: req.ip,
+    userId: req.user.id, action: BUDGET_AI_ACTION, entity: 'FinBudget', entityId: budget?.id || null, ipAddress: req.ip,
     metadata: { companyId, fiscalYear: year, request: String(body.request).slice(0, 500), operations: out.results.length, valid: out.results.filter((r) => r.ok).length, model: out.model, usage: out.usage },
   });
   res.json({ success: true, data: out });

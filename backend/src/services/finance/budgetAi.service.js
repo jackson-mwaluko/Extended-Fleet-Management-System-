@@ -27,6 +27,8 @@ import { budgetAccounts } from './budgets.service.js';
 import { calculateBudget, cleanDrivers } from './budgetBuilder.service.js';
 
 const MODEL = () => process.env.BUDGET_AI_MODEL || 'claude-opus-5-5';
+// Opus and Sonnet fall back on a safety decline; Haiku has no server-side fallback.
+const fallbackOptions = (model) => (model === 'claude-haiku-5-5' ? {} : { betas: ['server-side-fallback-2026-07-01'], fallbacks: 'default' });
 const MONTH_NAMES = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 export const OPERATION_TYPES = ['FUEL_PRICE_CHANGE', 'FUEL_PRICE_SET', 'ROUTE_VOLUME', 'ROUTE_TRIPS', 'ROUTE_RATE', 'ROUTE_COST', 'ROUTE_INCLUDE', 'ACCOUNT_CHANGE', 'EXCLUDE_MONTH', 'SCENARIO'];
 export const TARGETS = ['NONE', 'DRIVER', 'BORDER', 'LOADING', 'DOWNSIDE_VOLUME', 'DOWNSIDE_FUEL', 'DOWNSIDE_RATE', 'UPSIDE_VOLUME', 'UPSIDE_FUEL', 'UPSIDE_RATE'];
@@ -301,7 +303,8 @@ function parseProposal(text) {
  * Returns the proposal, a result per operation, the new drivers (valid
  * operations applied) and the per-account difference.
  */
-export async function proposeChanges(baseline, drivers, request) {
+/** `model`: the Finance model from the Super Admin's AI settings; BUDGET_AI_MODEL, then Opus 5.5, when none is given. */
+export async function proposeChanges(baseline, drivers, request, { model = MODEL() } = {}) {
   if (!aiEnabled()) throw new ApiError(503, 'AI proposals are not set up: add ANTHROPIC_API_KEY to the backend settings');
   const text = String(request || '').trim();
   if (!text) throw ApiError.badRequest('Say what to change or ask a question');
@@ -313,10 +316,9 @@ export async function proposeChanges(baseline, drivers, request) {
   let response;
   try {
     response = await getClient().beta.messages.create({
-      model: MODEL(),
+      model,
       max_tokens: 16000,
-      betas: ['server-side-fallback-2026-07-01'],
-      fallbacks: 'default',
+      ...fallbackOptions(model),
       output_config: { effort: 'medium', format: { type: 'json_schema', schema: PROPOSAL_SCHEMA } },
       system: SYSTEM,
       messages: [{

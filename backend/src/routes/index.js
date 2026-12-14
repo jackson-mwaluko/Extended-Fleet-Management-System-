@@ -719,6 +719,8 @@ settingsRouter.patch('/maintenance', authorize('SUPER_ADMIN'), settings.updateMa
 // One module and/or one company under maintenance while the rest keeps working.
 settingsRouter.get('/maintenance/scoped', authorize('SUPER_ADMIN'), settings.getScopedMaintenance);
 settingsRouter.put('/maintenance/scoped', authorize('SUPER_ADMIN'), settings.updateScopedMaintenance);
+settingsRouter.get('/ai', authorize('SUPER_ADMIN'), settings.getAiSettings);
+settingsRouter.put('/ai', authorize('SUPER_ADMIN'), settings.updateAiSettings);
 settingsRouter.get('/dashboard-rotation', settings.dashboardRotation);
 settingsRouter.patch('/dashboard-rotation', authorize('SUPER_ADMIN'), settings.updateDashboardRotation);
 // Outbound HR/Payroll driver exchange — off until a Super Admin turns it on.

@@ -10,6 +10,7 @@ import { randomUUID } from 'node:crypto';
 import { env } from './config/env.js';
 import logger from './config/logger.js';
 import routes from './routes/index.js';
+import { ASK_BODY_LIMIT } from './services/ai/attachments.js';
 import { actingCompany } from './middleware/actingCompany.js';
 import { notFound, errorHandler } from './middleware/errorHandler.js';
 
@@ -123,6 +124,9 @@ app.use(
 // Request parsers
 // ─────────────────────────────────────────────
 
+// An AI question can carry a few files (base64): a larger limit on that route
+// only. It parses first, and the general parser then leaves the body alone.
+app.use('/api/ai/assistant/ask', express.json({ limit: ASK_BODY_LIMIT }));
 app.use(express.json({ limit: '2mb' }));
 app.use(express.urlencoded({ extended: true }));
 app.use(cookieParser());

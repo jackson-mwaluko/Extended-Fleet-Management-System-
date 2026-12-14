@@ -32,6 +32,8 @@ import ScopedMaintenanceSettings from './settings/ScopedMaintenanceSettings.jsx'
 import FleetAccess from './fleet/FleetAccess.jsx';
 import RolePermissionMatrix from './fleet/RolePermissionMatrix.jsx';
 import DataManagement from './settings/DataManagement.jsx';
+import AiSettings from './settings/AiSettings.jsx';
+import AutoAwesomeIcon from '@mui/icons-material/AutoAwesomeOutlined';
 import { useFleetPermissions } from '../utils/fleetPermissions.js';
 import { DEFAULT_ROTATION_SECONDS, loadRotation, publishRotation } from '../utils/dashboardRotation.js';
 import { MODULE_KEYS, MODULE_META, moduleFlagOn } from '../utils/moduleAccess.js';
@@ -83,7 +85,10 @@ export default function Settings() {
       { key: 'fleet-access', label: 'Fleet Access', icon: AdminPanelSettingsIcon },
       { key: 'role-matrix', label: 'Role Permission Matrix', icon: GavelIcon },
     ] : []),
-    ...(isSuperAdmin ? [{ key: 'data-management', label: 'Data Management', icon: DeleteForeverIcon }] : []),
+    ...(isSuperAdmin ? [
+      { key: 'ai', label: 'AI Assistant', icon: AutoAwesomeIcon },
+      { key: 'data-management', label: 'Data Management', icon: DeleteForeverIcon },
+    ] : []),
   ], [fleetAdmin, fleetPermsLoading, isSuperAdmin]);
   const requestedTab = params.get('tab') || 'general';
   const activeTab = tabs.some((x) => x.key === requestedTab) ? requestedTab : 'general';
@@ -382,6 +387,7 @@ export default function Settings() {
           ? <Alert severity="info" sx={{ borderRadius: '12px' }}>Loading role permission matrix…</Alert>
           : fleetAdmin ? <RolePermissionMatrix embedded /> : null
       )}
+      {activeTab === 'ai' && isSuperAdmin && <AiSettings />}
       {activeTab === 'data-management' && isSuperAdmin && <DataManagement />}
       </Deck>
     </Box>

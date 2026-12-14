@@ -39,6 +39,7 @@ import BarChartIcon from '@mui/icons-material/BarChartOutlined';
 import NotificationsIcon from '@mui/icons-material/NotificationsOutlined';
 import BusinessIcon from '@mui/icons-material/BusinessOutlined';
 import DeleteSweepIcon from '@mui/icons-material/DeleteSweepOutlined';
+import AutoAwesomeIcon from '@mui/icons-material/AutoAwesomeOutlined';
 import CategoryIcon from '@mui/icons-material/CategoryOutlined';
 import TuneIcon from '@mui/icons-material/TuneOutlined';
 import PriceChangeIcon from '@mui/icons-material/PriceChangeOutlined';
@@ -477,32 +478,30 @@ export const NAV = [
     ]},
   ]},
 
-  { group: 'Governance', icon: GavelIcon, defaultOpen: false, children: [
-    { section: 'Oversight', items: [
-      { label: 'Audit and Compliance', path: '/audits', icon: ContentPasteSearchIcon, permission: 'system.audit.view', executiveGroupOnly: true, inside: [
-        { label: 'Activity Log', path: '/activity', icon: HistoryIcon, permission: 'system.audit.view', executiveGroupOnly: true },
-        { label: 'Fleet Data Quality', path: '/fleet/data-quality', icon: RuleIcon, fleetPerm: 'fleet.dataquality.view' },
-      ]},
-    ]},
-    { section: 'Administration', items: [
-      // Each of these stands on its own — none of them is a sub-page of another,
-      // so nothing is nested behind an item you have to open first.
-      { label: 'Users and Roles', path: '/users', icon: ManageAccountsIcon, roles: ['ICT_ADMIN', 'SUPER_ADMIN'], anyPermission: ['access.user.view', 'access.user.manage'] },
-      { label: 'Companies', path: '/companies', icon: BusinessIcon, roles: ['ICT_ADMIN', 'SUPER_ADMIN'], permission: 'access.company.manage' },
-    ]},
-  ]},
-
   // Settings, last, for everyone: their own preferences (text size, appearance…);
-  // the admin tabs show only to the people allowed to use them.
+  // the admin pages show only to the people allowed to use them. Governance
+  // (audits, users, companies) lives here too; `module: 'governance'` keeps
+  // those rows behind the Governance module switch and role focus.
   { group: 'Settings', icon: SettingsOutlinedIcon, defaultOpen: false, children: [
-    { section: 'Settings', items: [
+    { section: 'General', items: [
       { label: 'General & Appearance', path: '/settings', icon: SettingsOutlinedIcon, exact: true, queryExact: true },
       { label: 'Fleet Settings', path: '/settings?tab=fleet-settings', icon: LocalShippingFleetIcon, fleetPerm: 'fleet.configuration.manage', queryExact: true },
+      { label: 'AI Assistant', path: '/settings?tab=ai', icon: AutoAwesomeIcon, roles: ['SUPER_ADMIN'], queryExact: true },
+    ]},
+    { section: 'Users & Access', items: [
+      { label: 'Users and Roles', path: '/users', icon: ManageAccountsIcon, module: 'governance', roles: ['ICT_ADMIN', 'SUPER_ADMIN'], anyPermission: ['access.user.view', 'access.user.manage'] },
+      { label: 'Companies', path: '/companies', icon: BusinessIcon, module: 'governance', roles: ['ICT_ADMIN', 'SUPER_ADMIN'], permission: 'access.company.manage' },
       { label: 'Fleet Access', path: '/settings?tab=fleet-access', icon: ManageAccountsIcon, fleetPerm: 'fleet.configuration.manage', queryExact: true },
       { label: 'Role Permission Matrix', path: '/settings?tab=role-matrix', icon: GavelIcon, fleetPerm: 'fleet.configuration.manage', queryExact: true },
+      { label: 'Approval Chains', path: '/settings/approval-chains', icon: GavelIcon, roles: ['SUPER_ADMIN'] },
+    ]},
+    { section: 'Oversight & Data', items: [
+      { label: 'Audit and Compliance', path: '/audits', icon: ContentPasteSearchIcon, module: 'governance', permission: 'system.audit.view', executiveGroupOnly: true, inside: [
+        { label: 'Activity Log', path: '/activity', icon: HistoryIcon, module: 'governance', permission: 'system.audit.view', executiveGroupOnly: true },
+        { label: 'Fleet Data Quality', path: '/fleet/data-quality', icon: RuleIcon, fleetPerm: 'fleet.dataquality.view' },
+      ]},
       // Super Admin bulk delete — same guard as the Settings tab it opens.
       { label: 'Data Management', path: '/settings?tab=data-management', icon: DeleteSweepIcon, roles: ['SUPER_ADMIN'], queryExact: true },
-      { label: 'Approval Chains', path: '/settings/approval-chains', icon: GavelIcon, roles: ['SUPER_ADMIN'] },
     ]},
   ]},
 ];

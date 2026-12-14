@@ -170,6 +170,13 @@ describe('proposeChanges', () => {
     expect(out.assumptionsNote).toMatch(/Diesel up 8%/);
   });
 
+  it('uses the Finance model chosen in the AI settings; Haiku goes without the fallback', async () => {
+    create.mockResolvedValue(answer({ summary: 's', operations: [], assumptionsNote: '', questions: [], varianceNotes: [] }));
+    await AI.proposeChanges(baseline, drivers(), 'x', { model: 'claude-haiku-5-5' });
+    expect(create.mock.calls[0][0].model).toBe('claude-haiku-5-5');
+    expect(create.mock.calls[0][0]).not.toHaveProperty('fallbacks');
+  });
+
   it('turns refusals, cut-off and unreadable answers into clear errors', async () => {
     create.mockResolvedValueOnce(answer({}, { stop_reason: 'refusal' }));
     await expect(AI.proposeChanges(baseline, drivers(), 'x')).rejects.toMatchObject({ statusCode: 422 });

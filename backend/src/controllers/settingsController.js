@@ -2,6 +2,8 @@ import prisma from '../config/prisma.js';
 import asyncHandler from '../utils/asyncHandler.js';
 import ApiError from '../utils/ApiError.js';
 import { logActivity } from '../utils/activity.js';
+import { AI_MODELS, AI_MODULES, MAX_DAILY_LIMIT, MODEL_PRICES, aiUsageThisMonth, cleanAiSettings, envDailyLimit, envModel, readAiSettings, saveAiSettings } from '../services/ai/aiSettings.service.js';
+import { aiEnabled } from '../services/finance/budgetAi.service.js';
 import { MODULE_KEYS, getModuleVisibility, invalidateModuleVisibilityCache, moduleSettingKey } from '../services/moduleVisibility.service.js';
 import {
   getMaintenanceStatus, saveMaintenance, listScopedMaintenance, scopedMaintenanceFor, readScopedForEdit,
@@ -389,4 +391,39 @@ export const updateQrAndApp = asyncHandler(async (req, res) => {
   });
   await logActivity({ userId: req.user.id, action: 'UPDATE', entity: 'Setting', entityId: QR_APP_KEY, metadata: next });
   res.json({ success: true, data: next });
+});
+
+// ── AI assistant switches and limits (Super Admin) ───────────────────────────
+
+async function aiSettingsPayload() {
+  const [settings, companies, usage] = await Promise.all([
+    readAiSettings(),
+    prisma.company.findMany({ select: { id: true, name: true }, orderBy: { name: 'asc' } }),
+    aiUsageThisMonth(),
+  ]);
+  return {
+    settings,
+    keySet: aiEnabled(),
+    defaultLimit: envDailyLimit(),
+    defaultModel: envModel(),
+    models: AI_MODELS.map((m) => ({ ...m, price: MODEL_PRICES[m.id] })),
+    maxLimit: MAX_DAILY_LIMIT,
+    modules: AI_MODULES,
+    companies,
+    usage,
+  };
+}
+
+// GET /api/settings/ai — Super Admin: the switches, limits, companies and this month's use.
+export const getAiSettings = asyncHandler(async (_req, res) => {
+  res.json({ success: true, data: await aiSettingsPayload() });
+});
+
+// PUT /api/settings/ai — Super Admin: { settings } replaces the AI switches and limits.
+export const updateAiSettings = asyncHandler(async (req, res) => {
+  const companies = await prisma.company.findMany({ select: { id: true, name: true } });
+  const value = cleanAiSettings(req.body?.settings, new Map(companies.map((c) => [c.id, c.name])));
+  await saveAiSettings(value);
+  await logActivity({ userId: req.user.id, action: 'UPDATE', entity: 'Setting', entityId: 'ai.settings', ipAddress: req.ip, metadata: { settings: value } });
+  res.json({ success: true, data: await aiSettingsPayload() });
 });

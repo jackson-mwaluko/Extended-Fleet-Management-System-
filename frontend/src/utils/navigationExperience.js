@@ -71,6 +71,11 @@ export function useNavigationExperience() {
       && (!it.feature || features?.[it.feature] !== false)
       && canOpenNavItem(it, { user, can, canAny, canFleet, payrollPerms });
 
+    // A row can belong to a module its group does not (Governance rows under Settings).
+    const moduleAllowed = (moduleKey) => (isSuperAdmin
+      ? isModuleEnabled(moduleVisibility, moduleKey)
+      : isModuleEnabled(moduleVisibility, moduleKey) && isModuleInRoleFocus(user, moduleKey));
+
     const entryEnabled = (entry) => {
       if (entry.group === 'My Workspace') return true;
       const moduleKey = moduleForNavEntry(entry);
@@ -89,6 +94,7 @@ export function useNavigationExperience() {
         const restrictToCargoDuty = entry.group === 'Fleet and Transport' && hasCargoDuty
           && !isTransportCoordinator && !isModuleInRoleFocus(user, moduleForNavEntry(entry));
         const keepItem = (item) => visible(item)
+          && (!item.module || moduleAllowed(item.module))
           && (!isTransportCoordinator || entry.group !== 'Workshop and Maintenance' || item.path === '/workshop/issues')
           && (!restrictToCargoDuty
             // Loading and offloading are both done from the one Trips board.

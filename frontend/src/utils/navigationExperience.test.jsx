@@ -4,10 +4,11 @@ import { useNavigationExperience } from './navigationExperience.js';
 import { pathBlockedByModulePolicy } from './moduleAccess.js';
 
 const user = { role: 'DRIVER', permissions: [], fleetPermissions: [] };
-vi.mock('../context/AuthContext.jsx', () => ({ useAuth: () => ({ user: { ...user }, moduleVisibility: {} }) }));
+const modules = {};
+vi.mock('../context/AuthContext.jsx', () => ({ useAuth: () => ({ user: { ...user }, moduleVisibility: { ...modules } }) }));
 vi.mock('./fleetPermissions.js', () => ({ useFleetPermissions: () => ({ can: (key) => user.fleetPermissions.includes(key), loading: false }) }));
 
-beforeEach(() => { user.role = 'DRIVER'; user.permissions = []; user.fleetPermissions = []; });
+beforeEach(() => { user.role = 'DRIVER'; user.permissions = []; user.fleetPermissions = []; for (const k of Object.keys(modules)) delete modules[k]; });
 
 const pages = (items) => items.flatMap((item) => [item, ...(item.inside || [])]);
 const paths = (nav) => nav.flatMap((entry) => pages(entry.group ? entry.children.flatMap((section) => section.items) : entry.items).map((item) => item.path));
@@ -170,5 +171,22 @@ describe('the procurement team', () => {
       expect(pathBlockedByModulePolicy({ path: '/fleet/trips', user, moduleVisibility: {} })).toBe(true);
       expect(pathBlockedByModulePolicy({ path: '/compliance', user, moduleVisibility: {} })).toBe(true);
     }
+  });
+});
+
+describe('governance pages under Settings', () => {
+  const settingsPaths = (nav) => paths(nav.filter((entry) => entry.group === 'Settings'));
+  it('shows users, companies and audits in Settings to a Super Admin', () => {
+    user.role = 'SUPER_ADMIN';
+    const { result } = renderHook(() => useNavigationExperience());
+    expect(result.current.filteredNav.some((entry) => entry.group === 'Governance')).toBe(false);
+    expect(settingsPaths(result.current.filteredNav)).toEqual(expect.arrayContaining(['/settings', '/users', '/companies', '/audits', '/settings/approval-chains']));
+  });
+  it('hides them when the Governance module is off', () => {
+    user.role = 'SUPER_ADMIN';
+    modules.governance = false;
+    const { result } = renderHook(() => useNavigationExperience());
+    const visible = settingsPaths(result.current.filteredNav);
+    for (const path of ['/users', '/companies', '/audits', '/activity']) expect(visible).not.toContain(path);
   });
 });

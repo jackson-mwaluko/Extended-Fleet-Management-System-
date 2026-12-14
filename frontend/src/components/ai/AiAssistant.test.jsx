@@ -8,7 +8,7 @@ const http = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn() }));
 vi.mock('../../api/client.js', () => ({ api: http, getActingCompany: () => null }));
 vi.mock('../../context/AuthContext.jsx', () => ({ useAuth: () => ({ user: { firstName: 'Asha', role: 'SUPER_ADMIN' } }) }));
 
-const { default: AiAssistant, citations, askAi, answerBlocks, assistantModule } = await import('./AiAssistant.jsx');
+const { default: AiAssistant, citations, askAi, answerBlocks, assistantModule, pickFiles, fileType } = await import('./AiAssistant.jsx');
 
 let go;
 function Where() { const l = useLocation(); go = useNavigate(); return <div data-testid="where">{l.pathname}</div>; }
@@ -26,7 +26,7 @@ const sources = [
 ];
 const statusFor = (module) => ({
   finance: { enabled: true, module: 'finance', moduleLabel: 'Finance', reports: ['Finance overview', 'Receivables'], suggestions: ['Which customers are most overdue?'] },
-  fuel: { enabled: true, module: 'fuel', moduleLabel: 'Fuel', reports: ['Fuel · Losses'], suggestions: ['Summarise the open fuel losses and what evidence is missing'] },
+  fuel: { enabled: true, dailyLimit: 5, usedToday: 1, module: 'fuel', moduleLabel: 'Fuel', reports: ['Fuel · Losses'], suggestions: ['Summarise the open fuel losses and what evidence is missing'] },
 }[module] || { enabled: false, module: null, reports: [], suggestions: [] });
 
 beforeEach(() => {
@@ -104,10 +104,39 @@ describe('AI assistant', () => {
     await screen.findByRole('button', { name: 'Ask AI' });
     askAi('Summarise the open fuel losses');
     expect(await screen.findByText(/Open losses: 1 case/)).toBeInTheDocument();
+    // The day's limit counts down as questions are answered.
+    expect(screen.getByText('3 of 5 questions left today')).toBeInTheDocument();
     expect(http.post).toHaveBeenCalledWith('/ai/assistant/ask', { question: 'Summarise the open fuel losses', history: [], module: 'fuel' }, { _silent: true });
     fireEvent.keyDown(window, { key: 'j', ctrlKey: true });
     await waitFor(() => expect(screen.queryByRole('dialog', { name: 'FleetOps AI' })).not.toBeInTheDocument());
     fireEvent.keyDown(window, { key: 'j', ctrlKey: true });
     expect(await screen.findByRole('dialog', { name: 'FleetOps AI' })).toBeInTheDocument();
+  });
+
+  it('checks files before attaching: type, size and how many', () => {
+    const file = (name, type, size = 1000) => ({ name, type, size });
+    expect(fileType(file('trips.csv', ''))).toBe('text/csv');
+    expect(fileType(file('scan.PDF', 'application/pdf'))).toBe('application/pdf');
+    expect(fileType(file('book.xlsx', 'application/vnd.ms-excel'))).toBeNull();
+    const { ok, problems } = pickFiles([file('a.png', 'image/png'), file('b.xlsx', ''), file('c.jpg', 'image/jpeg', 6 * 1024 * 1024)], []);
+    expect(ok.map((f) => f.name)).toEqual(['a.png']);
+    expect(problems).toEqual(['b.xlsx: attach a photo, a PDF, or a text or CSV file.', 'c.jpg is over 5 MB.']);
+    expect(pickFiles([file('d.png', 'image/png')], [{}, {}, {}]).problems).toEqual(['Attach at most 3 files to one question.']);
+  });
+
+  it('sends an attached file with the question, shows it in the conversation, and clears it', async () => {
+    http.post.mockResolvedValueOnce({ data: { data: { answer: 'The receipt is for 200 L.', sources: [], caveats: [] } } });
+    show('/fuel');
+    fireEvent.click(await screen.findByRole('button', { name: 'Ask AI' }));
+    const csv = new File(['truck,litres\nT1,200'], 'receipt.csv', { type: 'text/csv' });
+    fireEvent.change(screen.getByTestId('ai-file-input'), { target: { files: [csv] } });
+    expect(await screen.findByRole('button', { name: 'Remove receipt.csv' })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+    expect(await screen.findByText('The receipt is for 200 L.')).toBeInTheDocument();
+    const body = http.post.mock.calls[0][1];
+    expect(body.question).toBe('What does this show, and how does it compare with our records?');
+    expect(body.attachments).toEqual([{ name: 'receipt.csv', type: 'text/csv', data: expect.stringMatching(/^data:text\/csv;base64,/) }]);
+    expect(screen.getByText('receipt.csv')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Remove receipt.csv' })).not.toBeInTheDocument();
   });
 });

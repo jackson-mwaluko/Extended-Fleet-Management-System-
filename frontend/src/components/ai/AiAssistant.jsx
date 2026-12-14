@@ -8,11 +8,15 @@
  * can be widened. Every figure cites a numbered source that opens the report
  * it came from; data caveats show under the answer. Each module keeps its own
  * conversation. Any page can open it with a question: askAi('…').
+ *
+ * A question can carry up to three files (photos and screenshots, PDFs, text
+ * or CSV): picked, dropped on the window or pasted. They go with that one
+ * question and are not kept.
  */
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import {
-  Alert, Avatar, Box, Button, Chip, Collapse, Fab, Fade, IconButton, InputBase, Link, Paper, Stack, Tooltip, Typography,
+  Alert, Box, Button, ButtonBase, Chip, Collapse, Fab, Fade, IconButton, InputBase, Paper, Stack, Tooltip, Typography,
   useMediaQuery,
 } from '@mui/material';
 import { alpha, keyframes, useTheme } from '@mui/material/styles';
@@ -26,13 +30,30 @@ import CopyIcon from '@mui/icons-material/ContentCopyRounded';
 import ArrowIcon from '@mui/icons-material/ArrowForwardRounded';
 import WarningIcon from '@mui/icons-material/ReportProblemOutlined';
 import OpenIcon from '@mui/icons-material/NorthEastRounded';
+import DoneIcon from '@mui/icons-material/DoneRounded';
+import AttachIcon from '@mui/icons-material/AttachFileRounded';
+import UploadIcon from '@mui/icons-material/CloudUploadOutlined';
+import PdfIcon from '@mui/icons-material/PictureAsPdfOutlined';
+import TableIcon from '@mui/icons-material/TableChartOutlined';
+import DocIcon from '@mui/icons-material/DescriptionOutlined';
+import ReportsIcon from '@mui/icons-material/LibraryBooksOutlined';
+import InsightIcon from '@mui/icons-material/InsightsRounded';
+import PeopleIcon from '@mui/icons-material/GroupsOutlined';
+import CashIcon from '@mui/icons-material/PaymentsOutlined';
+import RouteIcon from '@mui/icons-material/RouteOutlined';
+import BudgetIcon from '@mui/icons-material/PieChartOutlineRounded';
+import TruckIcon from '@mui/icons-material/LocalShippingOutlined';
 import { api } from '../../api/client.js';
 import { useAuth } from '../../context/AuthContext.jsx';
 import { moduleForPath } from '../../utils/moduleAccess.js';
+import { TYPE } from '../../theme/typeScale.js';
 
 const OPEN_EVENT = 'fleetops:ask-ai';
 const errText = (e, f) => e?.response?.data?.message || f;
 const bounce = keyframes`0%, 80%, 100% { transform: scale(0.6); opacity: .4 } 40% { transform: scale(1); opacity: 1 }`;
+const breathe = keyframes`0%, 100% { transform: scale(1) } 50% { transform: scale(1.05) }`;
+const rise = keyframes`from { opacity: 0; transform: translateY(6px) } to { opacity: 1; transform: none }`;
+const shimmer = keyframes`from { background-position: 200% 0 } to { background-position: -200% 0 }`;
 
 /** Open the assistant from anywhere, optionally asking a question straight away. */
 export function askAi(question = '') {
@@ -68,18 +89,107 @@ export function answerBlocks(text) {
   return blocks;
 }
 
+// ── Files ────────────────────────────────────────────────────────────────────
+
+export const MAX_FILES = 3;
+export const MAX_FILE_MB = 5;
+const BY_EXTENSION = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', webp: 'image/webp', gif: 'image/gif', pdf: 'application/pdf', csv: 'text/csv', txt: 'text/plain' };
+export const ACCEPT = Object.keys(BY_EXTENSION).map((e) => `.${e}`).join(',');
+
+/** A file's type for the server: its own, or from the extension when the browser gives none (pure). */
+export function fileType(file) {
+  const ext = String(file?.name || '').split('.').pop().toLowerCase();
+  const own = String(file?.type || '').toLowerCase();
+  if (Object.values(BY_EXTENSION).includes(own)) return own;
+  return BY_EXTENSION[ext] || null;
+}
+
+/** Which files can be added to the ones already attached, and why any were left out (pure). */
+export function pickFiles(files, attached = []) {
+  const ok = [];
+  const problems = [];
+  for (const file of files) {
+    if (attached.length + ok.length >= MAX_FILES) { problems.push(`Attach at most ${MAX_FILES} files to one question.`); break; }
+    if (!fileType(file)) { problems.push(`${file.name}: attach a photo, a PDF, or a text or CSV file.`); continue; }
+    if (file.size > MAX_FILE_MB * 1024 * 1024) { problems.push(`${file.name} is over ${MAX_FILE_MB} MB.`); continue; }
+    ok.push(file);
+  }
+  return { ok, problems };
+}
+
+const readFile = (file) => new Promise((resolve, reject) => {
+  const reader = new FileReader();
+  reader.onload = () => resolve(String(reader.result || ''));
+  reader.onerror = () => reject(new Error(`${file.name} could not be read`));
+  reader.readAsDataURL(file);
+});
+const isImage = (type) => String(type).startsWith('image/');
+const sizeText = (n) => (n >= 1024 * 1024 ? `${(n / 1024 / 1024).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1024))} KB`);
+const FILE_ICON = { 'application/pdf': PdfIcon, 'text/csv': TableIcon, 'text/plain': DocIcon };
+
+/** A thumbnail for a photo, or an icon and name for a PDF or text file. */
+function FileTile({ file, onRemove, small = false }) {
+  const Icon = FILE_ICON[file.type] || DocIcon;
+  const h = small ? 44 : 52;
+  if (isImage(file.type)) {
+    return (
+      <Box sx={{ position: 'relative', width: h, height: h, borderRadius: '12px', overflow: 'hidden', border: 1, borderColor: 'divider', flexShrink: 0 }}>
+        <Box component="img" src={file.preview} alt={file.name} sx={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }} />
+        {onRemove && <RemoveButton name={file.name} onClick={onRemove} />}
+      </Box>
+    );
+  }
+  return (
+    <Stack direction="row" spacing={1} alignItems="center" sx={{ position: 'relative', height: h, pl: 1, pr: onRemove ? 3.5 : 1.5, borderRadius: '12px', border: 1, borderColor: 'divider', bgcolor: 'background.paper', maxWidth: 220, flexShrink: 0 }}>
+      <Box sx={{ width: 32, height: 32, borderRadius: '9px', display: 'grid', placeItems: 'center', color: file.type === 'application/pdf' ? 'error.main' : 'success.main', bgcolor: (t) => alpha(file.type === 'application/pdf' ? t.palette.error.main : t.palette.success.main, 0.1), flexShrink: 0 }}>
+        <Icon sx={{ fontSize: 18 }} />
+      </Box>
+      <Box sx={{ minWidth: 0 }}>
+        <Typography noWrap sx={{ fontSize: TYPE.small, fontWeight: 700 }}>{file.name}</Typography>
+        {file.size != null && <Typography sx={{ fontSize: TYPE.tiny, color: 'text.secondary' }}>{sizeText(file.size)}</Typography>}
+      </Box>
+      {onRemove && <RemoveButton name={file.name} onClick={onRemove} />}
+    </Stack>
+  );
+}
+
+function RemoveButton({ name, onClick }) {
+  return (
+    <IconButton size="small" onClick={onClick} aria-label={`Remove ${name}`}
+      sx={{ position: 'absolute', top: 3, right: 3, width: 20, height: 20, bgcolor: (t) => alpha(t.palette.common.black, 0.55), color: '#fff', '&:hover': { bgcolor: (t) => alpha(t.palette.common.black, 0.75) } }}>
+      <CloseIcon sx={{ fontSize: 13 }} />
+    </IconButton>
+  );
+}
+
+// ── Answers ──────────────────────────────────────────────────────────────────
+
 function Cited({ text, sources, onOpen }) {
   const by = new Map(sources.map((s) => [s.n, s]));
   return citations(text, sources).map((p, i) => (p.n
     ? (
       <Tooltip key={i} title={`${by.get(p.n).page} · ${by.get(p.n).period}`}>
         <Box component="button" type="button" onClick={() => onOpen(by.get(p.n).link)} aria-label={`Source ${p.n}: ${by.get(p.n).page}`}
-          sx={{ border: 0, cursor: 'pointer', font: 'inherit', fontSize: 11, fontWeight: 800, lineHeight: '16px', minWidth: 16, height: 16, px: 0.5, mx: 0.25, borderRadius: '8px', verticalAlign: 'text-top', color: 'primary.main', bgcolor: (t) => alpha(t.palette.primary.main, 0.12) }}>
+          sx={{ border: 0, cursor: 'pointer', font: 'inherit', fontSize: TYPE.tiny, fontWeight: 800, lineHeight: '17px', minWidth: 17, height: 17, px: 0.5, mx: 0.25, borderRadius: '6px', verticalAlign: 'text-top', color: 'primary.main', bgcolor: (t) => alpha(t.palette.primary.main, 0.12), '&:hover': { bgcolor: (t) => alpha(t.palette.primary.main, 0.22) } }}>
           {p.n}
         </Box>
       </Tooltip>
     )
     : <Fragment key={i}>{p.text}</Fragment>));
+}
+
+/** The assistant's mark: a gradient orb with the spark. */
+function Orb({ size = 28, glow = false }) {
+  return (
+    <Box aria-hidden sx={(t) => ({
+      width: size, height: size, borderRadius: '50%', flexShrink: 0, display: 'grid', placeItems: 'center', color: '#fff',
+      backgroundImage: `radial-gradient(circle at 30% 25%, ${t.palette.primary.light}, ${t.palette.primary.main} 55%, ${t.palette.primary.dark})`,
+      boxShadow: glow ? `0 0 0 6px ${alpha(t.palette.primary.main, 0.10)}, 0 10px 30px ${alpha(t.palette.primary.main, 0.40)}` : `0 4px 12px ${alpha(t.palette.primary.main, 0.30)}`,
+      animation: glow ? `${breathe} 3.2s ease-in-out infinite` : 'none',
+    })}>
+      <SparkIcon sx={{ fontSize: size * 0.52 }} />
+    </Box>
+  );
 }
 
 function Answer({ msg, onOpen }) {
@@ -88,32 +198,50 @@ function Answer({ msg, onOpen }) {
     try { await navigator.clipboard.writeText(msg.content); setCopied(true); setTimeout(() => setCopied(false), 1500); } catch { /* clipboard blocked */ }
   };
   return (
-    <Stack direction="row" spacing={1.25} alignItems="flex-start">
-      <Avatar sx={{ width: 28, height: 28, bgcolor: (t) => alpha(t.palette.primary.main, 0.12), color: 'primary.main' }}><SparkIcon sx={{ fontSize: 16 }} /></Avatar>
-      <Box sx={{ flex: 1, minWidth: 0 }}>
-        <Box sx={{ typography: 'body2', lineHeight: 1.6, '& p': { m: 0, mb: 1 }, '& ul': { m: 0, mb: 1, pl: 2.5 }, '& li': { mb: 0.25 } }}>
+    <Stack direction="row" spacing={1.5} alignItems="flex-start" sx={{ animation: `${rise} .25s ease-out` }}>
+      <Orb size={30} />
+      <Box sx={{ flex: 1, minWidth: 0, pt: 0.25 }}>
+        <Box sx={{ fontSize: TYPE.body, lineHeight: 1.65, '& p': { m: 0, mb: 1.1 }, '& ul': { m: 0, mb: 1.1, pl: 2.5 }, '& li': { mb: 0.4 } }}>
           {answerBlocks(msg.content).map((b, i) => (b.type === 'list'
             ? <ul key={i}>{b.items.map((it, j) => <li key={j}><Cited text={it} sources={msg.sources} onOpen={onOpen} /></li>)}</ul>
             : <p key={i}><Cited text={b.text} sources={msg.sources} onOpen={onOpen} /></p>))}
         </Box>
         {msg.caveats.length > 0 && (
-          <Box sx={{ mt: 0.5, p: 1, borderRadius: '10px', bgcolor: (t) => alpha(t.palette.warning.main, 0.08) }}>
+          <Stack spacing={0.5} sx={{ mt: 0.5, p: 1.25, borderRadius: '12px', border: 1, borderColor: (t) => alpha(t.palette.warning.main, 0.25), bgcolor: (t) => alpha(t.palette.warning.main, 0.07) }}>
             {msg.caveats.map((c) => (
               <Stack key={c} direction="row" spacing={0.75} alignItems="flex-start">
-                <WarningIcon sx={{ fontSize: 14, mt: '2px', color: 'warning.main' }} />
-                <Typography variant="caption" color="text.secondary">{c}</Typography>
+                <WarningIcon sx={{ fontSize: 15, mt: '2px', color: 'warning.main' }} />
+                <Typography sx={{ fontSize: TYPE.small, color: 'text.secondary' }}>{c}</Typography>
               </Stack>
             ))}
-          </Box>
+          </Stack>
         )}
-        <Stack direction="row" spacing={0.75} alignItems="center" flexWrap="wrap" useFlexGap sx={{ mt: 1 }}>
+        <Stack direction="row" spacing={0.75} alignItems="center" flexWrap="wrap" useFlexGap sx={{ mt: 1.25 }}>
           {msg.sources.map((s) => (
             <Chip key={s.n} size="small" variant="outlined" onClick={() => onOpen(s.link)} icon={<OpenIcon sx={{ fontSize: '14px !important' }} />}
-              label={`${s.n} · ${s.page}`} title={s.period} sx={{ height: 24, fontSize: 12, borderRadius: '8px' }} />
+              label={`${s.n} · ${s.page}`} title={s.period}
+              sx={{ height: 26, fontSize: TYPE.small, fontWeight: 600, borderRadius: '9px', borderColor: 'divider', '&:hover': { borderColor: 'primary.main' } }} />
           ))}
           <Box sx={{ flex: 1 }} />
-          <Tooltip title={copied ? 'Copied' : 'Copy answer'}><IconButton size="small" onClick={copy} aria-label="Copy answer"><CopyIcon sx={{ fontSize: 16 }} /></IconButton></Tooltip>
+          <Tooltip title={copied ? 'Copied' : 'Copy answer'}>
+            <IconButton size="small" onClick={copy} aria-label="Copy answer" sx={{ color: 'text.secondary' }}>{copied ? <DoneIcon sx={{ fontSize: 16 }} /> : <CopyIcon sx={{ fontSize: 16 }} />}</IconButton>
+          </Tooltip>
         </Stack>
+      </Box>
+    </Stack>
+  );
+}
+
+function Question({ msg }) {
+  return (
+    <Stack spacing={0.75} alignItems="flex-end" sx={{ alignSelf: 'flex-end', maxWidth: '85%', animation: `${rise} .2s ease-out` }}>
+      {msg.files?.length > 0 && (
+        <Stack direction="row" spacing={0.75} flexWrap="wrap" useFlexGap justifyContent="flex-end">
+          {msg.files.map((f, i) => <FileTile key={i} file={f} small />)}
+        </Stack>
+      )}
+      <Box sx={(t) => ({ color: 'primary.contrastText', borderRadius: '18px 18px 6px 18px', px: 1.75, py: 1.1, backgroundImage: `linear-gradient(135deg, ${t.palette.primary.main}, ${t.palette.primary.dark})`, boxShadow: `0 6px 18px ${alpha(t.palette.primary.main, 0.25)}` })}>
+        <Typography sx={{ fontSize: TYPE.body, whiteSpace: 'pre-line', lineHeight: 1.5 }}>{msg.content}</Typography>
       </Box>
     </Stack>
   );
@@ -121,13 +249,28 @@ function Answer({ msg, onOpen }) {
 
 function Thinking({ label }) {
   return (
-    <Stack direction="row" spacing={1.25} alignItems="center">
-      <Avatar sx={{ width: 28, height: 28, bgcolor: (t) => alpha(t.palette.primary.main, 0.12), color: 'primary.main' }}><SparkIcon sx={{ fontSize: 16 }} /></Avatar>
+    <Stack direction="row" spacing={1.5} alignItems="center">
+      <Orb size={30} />
       <Stack direction="row" spacing={0.5} aria-hidden>
         {[0, 1, 2].map((i) => <Box key={i} sx={{ width: 6, height: 6, borderRadius: '50%', bgcolor: 'primary.main', animation: `${bounce} 1.2s ${i * 0.16}s infinite ease-in-out` }} />)}
       </Stack>
-      <Typography variant="caption" color="text.secondary">{label}</Typography>
+      <Typography sx={(t) => ({ fontSize: TYPE.small, fontWeight: 600, color: 'transparent', backgroundClip: 'text', WebkitBackgroundClip: 'text', backgroundSize: '200% 100%', animation: `${shimmer} 2s linear infinite`, backgroundImage: `linear-gradient(90deg, ${t.palette.text.secondary} 0%, ${t.palette.primary.main} 50%, ${t.palette.text.secondary} 100%)` })}>{label}</Typography>
     </Stack>
+  );
+}
+
+const SUGGESTION_ICONS = [InsightIcon, PeopleIcon, CashIcon, RouteIcon, BudgetIcon, TruckIcon];
+
+function HeaderButton({ title, label, onClick, disabled, children }) {
+  return (
+    <Tooltip title={title}>
+      <span>
+        <IconButton onClick={onClick} disabled={disabled} aria-label={label}
+          sx={{ width: 34, height: 34, borderRadius: '11px', color: 'text.secondary', '&:hover': { color: 'text.primary', bgcolor: (t) => alpha(t.palette.text.primary, 0.06) } }}>
+          {children}
+        </IconButton>
+      </span>
+    </Tooltip>
   );
 }
 
@@ -142,12 +285,15 @@ export default function AiAssistant() {
   const [open, setOpen] = useState(false);
   const [wide, setWide] = useState(false);
   const [question, setQuestion] = useState('');
+  const [files, setFiles] = useState([]);
+  const [dragging, setDragging] = useState(false);
   const [convos, setConvos] = useState({});
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(null);
   const [showReports, setShowReports] = useState(false);
   const endRef = useRef(null);
   const inputRef = useRef(null);
+  const fileRef = useRef(null);
   const askRef = useRef(null);
 
   const status = statuses[module];
@@ -167,17 +313,35 @@ export default function AiAssistant() {
   useEffect(() => { endRef.current?.scrollIntoView?.({ block: 'end' }); }, [messages, busy]);
   useEffect(() => { if (open) setTimeout(() => inputRef.current?.focus?.(), 50); }, [open, module]);
 
+  const addFiles = async (list) => {
+    const { ok, problems } = pickFiles(Array.from(list || []), files);
+    if (problems.length) setError({ message: problems.join(' ') });
+    try {
+      const read = await Promise.all(ok.map(async (file) => {
+        const data = await readFile(file);
+        const type = fileType(file);
+        return { name: file.name, type, size: file.size, data, preview: isImage(type) ? data : null };
+      }));
+      if (read.length) { setFiles((f) => [...f, ...read].slice(0, MAX_FILES)); if (!problems.length) setError(null); }
+    } catch (e) { setError({ message: e.message }); }
+  };
+
   const ask = async (text = question) => {
-    const q = String(text || '').trim();
+    const attached = files;
+    const q = String(text || '').trim() || (attached.length ? 'What does this show, and how does it compare with our records?' : '');
     if (!q || busy) return;
     const history = messages.map((m) => ({ role: m.role, content: m.content }));
-    setMessages((ms) => [...ms, { role: 'user', content: q }]);
-    setQuestion(''); setBusy(true); setError(null);
+    setMessages((ms) => [...ms, { role: 'user', content: q, files: attached.map(({ name, type, size, preview }) => ({ name, type, size, preview })) }]);
+    setQuestion(''); setFiles([]); setBusy(true); setError(null);
     try {
-      const { data } = await api.post('/ai/assistant/ask', { question: q, history, module }, { _silent: true });
+      const body = { question: q, history, module };
+      if (attached.length) body.attachments = attached.map(({ name, type, data }) => ({ name, type, data }));
+      const { data } = await api.post('/ai/assistant/ask', body, { _silent: true });
       setMessages((ms) => [...ms, { role: 'assistant', content: data.data.answer, sources: data.data.sources || [], caveats: data.data.caveats || [] }]);
+      setStatuses((all) => (all[module] ? { ...all, [module]: { ...all[module], usedToday: (all[module].usedToday || 0) + 1 } } : all));
     } catch (e) {
       setError({ message: errText(e, 'Could not get an answer'), question: q });
+      setFiles(attached);
       setMessages((ms) => ms.slice(0, -1));
     } finally { setBusy(false); }
   };
@@ -196,93 +360,159 @@ export default function AiAssistant() {
   const openSource = (link) => { if (phone || wide) setOpen(false); navigate(link); };
   const firstName = user?.firstName || '';
   const where = status.moduleLabel === 'the whole business' ? 'the business' : status.moduleLabel;
+  const left = status.dailyLimit ? Math.max(0, status.dailyLimit - (status.usedToday || 0)) : null;
+  const canSend = !busy && (question.trim() || files.length > 0);
+  const p = theme.palette.primary;
 
   const size = phone
     ? { inset: 0, width: '100%', height: '100%', borderRadius: 0 }
     : wide
-      ? { right: 24, bottom: 24, width: 'min(880px, calc(100vw - 48px))', height: 'calc(100vh - 96px)', borderRadius: '18px' }
-      : { right: 24, bottom: 24, width: 420, height: 'min(660px, calc(100vh - 112px))', borderRadius: '18px' };
+      ? { right: 24, bottom: 24, width: 'min(920px, calc(100vw - 48px))', height: 'calc(100vh - 96px)', borderRadius: '24px' }
+      : { right: 24, bottom: 24, width: 440, height: 'min(700px, calc(100vh - 112px))', borderRadius: '24px' };
+
+  const onDrop = (e) => { e.preventDefault(); setDragging(false); addFiles(e.dataTransfer?.files); };
+  const onPaste = (e) => {
+    const pasted = Array.from(e.clipboardData?.files || []);
+    if (pasted.length) { e.preventDefault(); addFiles(pasted); }
+  };
 
   return (
     <>
       <Fade in={!open} unmountOnExit>
         <Tooltip title="Ask AI (Ctrl+J)" placement="left">
           <Fab variant="extended" color="primary" onClick={() => setOpen(true)} aria-label="Ask AI"
-            sx={{ position: 'fixed', right: { xs: 16, sm: 24 }, bottom: { xs: 16, sm: 24 }, zIndex: theme.zIndex.speedDial, textTransform: 'none', fontWeight: 800, gap: 1, pl: 2, pr: 2.5, boxShadow: `0 8px 24px ${alpha(theme.palette.primary.main, 0.35)}`, backgroundImage: `linear-gradient(135deg, ${theme.palette.primary.main}, ${theme.palette.primary.dark})` }}>
-            <SparkIcon fontSize="small" />Ask AI
+            sx={{ position: 'fixed', right: { xs: 16, sm: 24 }, bottom: { xs: 16, sm: 24 }, zIndex: theme.zIndex.speedDial, textTransform: 'none', fontWeight: 800, fontSize: TYPE.body, gap: 1, pl: 1, pr: 2.25, height: 48, borderRadius: '24px', boxShadow: `0 10px 30px ${alpha(p.main, 0.40)}`, backgroundImage: `linear-gradient(135deg, ${p.main}, ${p.dark})`, transition: 'transform .15s ease, box-shadow .15s ease', '&:hover': { transform: 'translateY(-2px)', boxShadow: `0 14px 36px ${alpha(p.main, 0.50)}` } }}>
+            <Box sx={{ width: 32, height: 32, borderRadius: '50%', display: 'grid', placeItems: 'center', bgcolor: alpha('#fff', 0.18) }}><SparkIcon sx={{ fontSize: 18 }} /></Box>
+            Ask AI
           </Fab>
         </Tooltip>
       </Fade>
       <Fade in={open} unmountOnExit>
-        <Paper role="dialog" aria-label="FleetOps AI" elevation={16}
-          sx={{ position: 'fixed', ...size, zIndex: theme.zIndex.modal + 50, display: 'flex', flexDirection: 'column', overflow: 'hidden', border: phone ? 0 : `1px solid ${theme.palette.divider}` }}>
+        <Paper role="dialog" aria-label="FleetOps AI" elevation={0}
+          onDragOver={(e) => { e.preventDefault(); if (!dragging) setDragging(true); }}
+          onDragLeave={(e) => { if (!e.currentTarget.contains(e.relatedTarget)) setDragging(false); }}
+          onDrop={onDrop}
+          sx={{
+            position: 'fixed', ...size, zIndex: theme.zIndex.modal + 50, display: 'flex', flexDirection: 'column', overflow: 'hidden',
+            border: phone ? 0 : `1px solid ${alpha(theme.palette.text.primary, 0.08)}`,
+            boxShadow: `0 30px 80px ${alpha(theme.palette.common.black, theme.palette.mode === 'dark' ? 0.55 : 0.22)}`,
+            backgroundImage: `radial-gradient(120% 60% at 100% 0%, ${alpha(p.main, 0.10)}, transparent 60%), radial-gradient(90% 50% at 0% 100%, ${alpha(p.main, 0.06)}, transparent 60%)`,
+          }}>
           {/* Header */}
-          <Stack direction="row" alignItems="center" spacing={1.25} sx={{ px: 2, py: 1.5, borderBottom: 1, borderColor: 'divider', backgroundImage: `linear-gradient(135deg, ${alpha(theme.palette.primary.main, 0.10)}, ${alpha(theme.palette.primary.main, 0.02)})` }}>
-            <Avatar sx={{ width: 34, height: 34, bgcolor: 'primary.main' }}><SparkIcon sx={{ fontSize: 19 }} /></Avatar>
+          <Stack direction="row" alignItems="center" spacing={1.5} sx={{ px: 2.25, py: 1.75, borderBottom: 1, borderColor: alpha(theme.palette.text.primary, 0.07), backdropFilter: 'blur(8px)' }}>
+            <Orb size={40} />
             <Box sx={{ flex: 1, minWidth: 0 }}>
-              <Typography fontWeight={850} lineHeight={1.2}>FleetOps AI</Typography>
-              <Typography variant="caption" color="text.secondary" noWrap>{`${status.moduleLabel === 'the whole business' ? 'Whole business' : status.moduleLabel} · read-only`}</Typography>
+              <Typography sx={{ fontSize: TYPE.section, fontWeight: 900, lineHeight: 1.2, letterSpacing: '-0.01em' }}>FleetOps AI</Typography>
+              <Stack direction="row" spacing={0.75} alignItems="center" sx={{ mt: 0.4, minWidth: 0 }}>
+                <Typography noWrap sx={{ fontSize: TYPE.small, color: 'text.secondary', fontWeight: 600 }}>
+                  {`${status.moduleLabel === 'the whole business' ? 'Whole business' : status.moduleLabel} · read-only`}
+                </Typography>
+                {left != null && (
+                  <Box component="span" sx={{ flexShrink: 0, fontSize: TYPE.tiny, fontWeight: 800, px: 0.9, py: 0.15, borderRadius: '999px', color: left ? 'primary.main' : 'error.main', bgcolor: alpha(left ? p.main : theme.palette.error.main, 0.10) }}>
+                    {`${left} of ${status.dailyLimit} questions left today`}
+                  </Box>
+                )}
+              </Stack>
             </Box>
-            {messages.length > 0 && <Tooltip title="New conversation"><span><IconButton size="small" onClick={() => { setMessages(() => []); setError(null); }} disabled={busy} aria-label="New conversation"><NewChatIcon fontSize="small" /></IconButton></span></Tooltip>}
-            {!phone && <Tooltip title={wide ? 'Smaller' : 'Wider'}><IconButton size="small" onClick={() => setWide((w) => !w)} aria-label={wide ? 'Smaller window' : 'Wider window'}>{wide ? <ShrinkIcon fontSize="small" /> : <ExpandIcon fontSize="small" />}</IconButton></Tooltip>}
-            <Tooltip title="Close (Ctrl+J)"><IconButton size="small" onClick={() => setOpen(false)} aria-label="Close assistant"><CloseIcon fontSize="small" /></IconButton></Tooltip>
+            {messages.length > 0 && <HeaderButton title="New conversation" label="New conversation" disabled={busy} onClick={() => { setMessages(() => []); setError(null); setFiles([]); }}><NewChatIcon sx={{ fontSize: 19 }} /></HeaderButton>}
+            {!phone && <HeaderButton title={wide ? 'Smaller' : 'Wider'} label={wide ? 'Smaller window' : 'Wider window'} onClick={() => setWide((w) => !w)}>{wide ? <ShrinkIcon sx={{ fontSize: 18 }} /> : <ExpandIcon sx={{ fontSize: 18 }} />}</HeaderButton>}
+            <HeaderButton title="Close (Ctrl+J)" label="Close assistant" onClick={() => setOpen(false)}><CloseIcon sx={{ fontSize: 20 }} /></HeaderButton>
           </Stack>
 
           {/* Conversation */}
-          <Box sx={{ flex: 1, overflowY: 'auto', px: 2, py: 2 }}>
+          <Box sx={{ flex: 1, overflowY: 'auto', px: { xs: 2, sm: 2.5 }, py: 2.5 }}>
             {messages.length === 0 && (
-              <Stack spacing={2} sx={{ maxWidth: 640, mx: 'auto' }}>
-                <Box>
-                  <Typography variant="h6" fontWeight={850}>{`Hi${firstName ? ` ${firstName}` : ''}, what would you like to know about ${where}?`}</Typography>
-                  <Typography variant="body2" color="text.secondary">I read the FleetOps reports you can open here and show where each figure comes from. I can&apos;t change anything.</Typography>
-                </Box>
-                <Stack spacing={1}>
-                  {(status.suggestions || []).map((x) => (
-                    <Button key={x} onClick={() => ask(x)} endIcon={<ArrowIcon />} variant="outlined" color="inherit"
-                      sx={{ justifyContent: 'space-between', textAlign: 'left', textTransform: 'none', fontWeight: 600, borderRadius: '12px', borderColor: 'divider', py: 1, px: 1.5, '&:hover': { borderColor: 'primary.main', bgcolor: alpha(theme.palette.primary.main, 0.04) } }}>
-                      {x}
-                    </Button>
-                  ))}
+              <Stack spacing={2.5} sx={{ maxWidth: 680, mx: 'auto', pt: wide ? 3 : 0.5 }}>
+                <Stack spacing={1.5} alignItems={wide ? 'center' : 'flex-start'} textAlign={wide ? 'center' : 'left'}>
+                  <Orb size={56} glow />
+                  <Box>
+                    <Typography sx={{ fontSize: TYPE.section + 4, fontWeight: 900, lineHeight: 1.25, letterSpacing: '-0.02em' }}>{`Hi${firstName ? ` ${firstName}` : ''}, what would you like to know about ${where}?`}</Typography>
+                    <Typography sx={{ fontSize: TYPE.lede, color: 'text.secondary', mt: 0.75 }}>
+                      I read the FleetOps reports you can open here and show where each figure comes from. You can also attach a photo, PDF or CSV. I can&apos;t change anything.
+                    </Typography>
+                  </Box>
                 </Stack>
+                <Box sx={{ display: 'grid', gap: 1, gridTemplateColumns: { xs: '1fr', sm: wide ? '1fr 1fr' : '1fr' } }}>
+                  {(status.suggestions || []).map((x, i) => {
+                    const Icon = SUGGESTION_ICONS[i % SUGGESTION_ICONS.length];
+                    return (
+                      <ButtonBase key={x} onClick={() => ask(x)}
+                        sx={{ justifyContent: 'flex-start', textAlign: 'left', gap: 1.25, p: 1.25, borderRadius: '14px', border: 1, borderColor: alpha(theme.palette.text.primary, 0.09), bgcolor: 'background.paper', transition: 'all .15s ease', '& .go': { opacity: 0, transform: 'translateX(-4px)', transition: 'all .15s ease' }, '&:hover': { borderColor: alpha(p.main, 0.5), bgcolor: alpha(p.main, 0.04), transform: 'translateY(-1px)', boxShadow: `0 6px 18px ${alpha(p.main, 0.12)}`, '& .go': { opacity: 1, transform: 'none' } } }}>
+                        <Box sx={{ width: 34, height: 34, borderRadius: '10px', display: 'grid', placeItems: 'center', flexShrink: 0, color: 'primary.main', bgcolor: alpha(p.main, 0.10) }}><Icon sx={{ fontSize: 18 }} /></Box>
+                        <Typography sx={{ flex: 1, fontSize: TYPE.body, fontWeight: 650, lineHeight: 1.35 }}>{x}</Typography>
+                        <ArrowIcon className="go" sx={{ fontSize: 18, color: 'primary.main' }} />
+                      </ButtonBase>
+                    );
+                  })}
+                </Box>
                 <Box>
-                  <Link component="button" variant="caption" onClick={() => setShowReports((v) => !v)}>{showReports ? 'Hide what I can read' : 'What can I read here?'}</Link>
+                  <ButtonBase onClick={() => setShowReports((v) => !v)} sx={{ gap: 0.5, borderRadius: '8px', px: 0.5, fontSize: TYPE.small, fontWeight: 700, color: 'primary.main' }}>
+                    <ReportsIcon sx={{ fontSize: 16 }} />{showReports ? 'Hide what I can read' : 'What can I read here?'}
+                  </ButtonBase>
                   <Collapse in={showReports}>
                     <Stack direction="row" spacing={0.5} flexWrap="wrap" useFlexGap sx={{ mt: 1 }}>
-                      {status.reports.map((r) => <Chip key={r} size="small" label={r} sx={{ borderRadius: '8px' }} />)}
+                      {status.reports.map((r) => <Chip key={r} size="small" label={r} sx={{ borderRadius: '8px', fontSize: TYPE.small }} />)}
                     </Stack>
                   </Collapse>
                 </Box>
               </Stack>
             )}
-            <Stack spacing={2.5} sx={{ maxWidth: 720, mx: 'auto' }}>
-              {messages.map((m, i) => (m.role === 'user'
-                ? <Box key={i} sx={{ alignSelf: 'flex-end', maxWidth: '85%', bgcolor: 'primary.main', color: 'primary.contrastText', borderRadius: '16px 16px 4px 16px', px: 1.75, py: 1 }}><Typography variant="body2" sx={{ whiteSpace: 'pre-line' }}>{m.content}</Typography></Box>
-                : <Answer key={i} msg={m} onOpen={openSource} />))}
+            <Stack spacing={2.75} sx={{ maxWidth: 760, mx: 'auto' }}>
+              {messages.map((m, i) => (m.role === 'user' ? <Question key={i} msg={m} /> : <Answer key={i} msg={m} onOpen={openSource} />))}
               {busy && <Thinking label={`Reading ${where} reports…`} />}
               {error && (
-                <Alert severity="error" action={error.question ? <Button color="inherit" size="small" onClick={() => ask(error.question)}>Retry</Button> : null}>{error.message}</Alert>
+                <Alert severity="error" sx={{ borderRadius: '12px' }} action={error.question ? <Button color="inherit" size="small" onClick={() => ask(error.question)}>Retry</Button> : null}>{error.message}</Alert>
               )}
               <div ref={endRef} />
             </Stack>
           </Box>
 
           {/* Composer */}
-          <Box sx={{ px: 2, pt: 1, pb: 1.5, borderTop: 1, borderColor: 'divider' }}>
-            <Paper variant="outlined" sx={{ display: 'flex', alignItems: 'flex-end', gap: 1, pl: 1.75, pr: 0.75, py: 0.75, borderRadius: '14px', maxWidth: 720, mx: 'auto', '&:focus-within': { borderColor: 'primary.main', boxShadow: `0 0 0 3px ${alpha(theme.palette.primary.main, 0.12)}` } }}>
+          <Box sx={{ px: { xs: 1.5, sm: 2.25 }, pt: 1.25, pb: 1.5 }}>
+            <Box sx={{ maxWidth: 760, mx: 'auto', borderRadius: '20px', border: 1, borderColor: alpha(theme.palette.text.primary, 0.12), bgcolor: 'background.paper', boxShadow: `0 6px 24px ${alpha(theme.palette.common.black, 0.06)}`, transition: 'border-color .15s, box-shadow .15s', '&:focus-within': { borderColor: p.main, boxShadow: `0 0 0 4px ${alpha(p.main, 0.12)}` } }}>
+              {files.length > 0 && (
+                <Stack direction="row" spacing={1} sx={{ px: 1.5, pt: 1.25, overflowX: 'auto' }}>
+                  {files.map((f, i) => <FileTile key={`${f.name}-${i}`} file={f} onRemove={() => setFiles((all) => all.filter((_, j) => j !== i))} />)}
+                </Stack>
+              )}
               <InputBase
-                inputRef={inputRef} fullWidth multiline maxRows={5} value={question} placeholder={`Ask about ${where}…`}
-                onChange={(e) => setQuestion(e.target.value)}
+                inputRef={inputRef} fullWidth multiline maxRows={6} value={question}
+                placeholder={files.length ? 'Ask about the file, or send to have it read…' : `Ask about ${where}…`}
+                onChange={(e) => setQuestion(e.target.value)} onPaste={onPaste}
                 onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); ask(); } }}
                 inputProps={{ 'aria-label': 'Question', maxLength: 1500 }}
-                sx={{ py: 0.5, fontSize: 14 }}
+                sx={{ px: 2, pt: 1.5, pb: 0.5, fontSize: TYPE.body }}
               />
-              <IconButton color="primary" onClick={() => ask()} disabled={busy || !question.trim()} aria-label="Send"
-                sx={{ bgcolor: 'primary.main', color: 'primary.contrastText', width: 32, height: 32, '&:hover': { bgcolor: 'primary.dark' }, '&.Mui-disabled': { bgcolor: 'action.disabledBackground' } }}>
-                <SendIcon sx={{ fontSize: 18 }} />
-              </IconButton>
-            </Paper>
-            <Typography variant="caption" color="text.secondary" display="block" textAlign="center" sx={{ mt: 0.75 }}>Answers can be wrong: open the numbered source before relying on a figure.</Typography>
+              <Stack direction="row" alignItems="center" spacing={0.5} sx={{ px: 1, pb: 1 }}>
+                <Tooltip title={`Attach a photo, PDF or CSV (up to ${MAX_FILES}, ${MAX_FILE_MB} MB each)`}>
+                  <span>
+                    <IconButton onClick={() => fileRef.current?.click()} disabled={busy || files.length >= MAX_FILES} aria-label="Attach files"
+                      sx={{ width: 34, height: 34, borderRadius: '11px', color: 'text.secondary', '&:hover': { color: 'primary.main', bgcolor: alpha(p.main, 0.08) } }}>
+                      <AttachIcon sx={{ fontSize: 20 }} />
+                    </IconButton>
+                  </span>
+                </Tooltip>
+                <input ref={fileRef} type="file" hidden multiple accept={ACCEPT} data-testid="ai-file-input"
+                  onChange={(e) => { addFiles(e.target.files); e.target.value = ''; }} />
+                <Typography sx={{ flex: 1, fontSize: TYPE.tiny, color: 'text.disabled', display: { xs: 'none', sm: 'block' } }}>Enter to send · Shift+Enter for a new line</Typography>
+                <IconButton onClick={() => ask()} disabled={!canSend} aria-label="Send"
+                  sx={{ ml: 'auto', width: 36, height: 36, borderRadius: '12px', color: '#fff', backgroundImage: `linear-gradient(135deg, ${p.main}, ${p.dark})`, boxShadow: `0 4px 12px ${alpha(p.main, 0.35)}`, '&:hover': { filter: 'brightness(1.08)' }, '&.Mui-disabled': { backgroundImage: 'none', bgcolor: 'action.disabledBackground', boxShadow: 'none', color: 'action.disabled' } }}>
+                  <SendIcon sx={{ fontSize: 19 }} />
+                </IconButton>
+              </Stack>
+            </Box>
+            <Typography sx={{ display: 'block', textAlign: 'center', mt: 0.9, fontSize: TYPE.tiny, color: 'text.secondary' }}>Answers can be wrong: open the numbered source before relying on a figure.</Typography>
           </Box>
+
+          {dragging && (
+            <Box sx={{ position: 'absolute', inset: 10, borderRadius: '20px', border: `2px dashed ${p.main}`, bgcolor: alpha(theme.palette.background.paper, 0.92), display: 'grid', placeItems: 'center', pointerEvents: 'none', zIndex: 2 }}>
+              <Stack alignItems="center" spacing={1}>
+                <Box sx={{ width: 52, height: 52, borderRadius: '16px', display: 'grid', placeItems: 'center', color: 'primary.main', bgcolor: alpha(p.main, 0.10) }}><UploadIcon /></Box>
+                <Typography sx={{ fontSize: TYPE.cardTitle, fontWeight: 800 }}>Drop to attach</Typography>
+                <Typography sx={{ fontSize: TYPE.small, color: 'text.secondary' }}>{`Photos, PDFs or CSV, up to ${MAX_FILES} files`}</Typography>
+              </Stack>
+            </Box>
+          )}
         </Paper>
       </Fade>
     </>

@@ -102,12 +102,16 @@ describe('consolidated navigation', () => {
     expect(outside.some((item) => /^\/(hr|leave|attendance|advances|loans|payroll)(\/|$)/.test(item.path || ''))).toBe(false);
   });
 
-  it('keeps governance tools inside one collapsible department group', () => {
-    const governance = NAV.find((entry) => entry.group === 'Governance');
-    expect(governance).toBeTruthy();
-    expect(governance.defaultOpen).toBe(false);
-    expect(flattenNavItems(governance.children.flatMap((section) => section.items)).map((item) => item.label))
-      .toEqual(expect.arrayContaining(['Audit and Compliance', 'Activity Log', 'Fleet Data Quality', 'Users and Roles', 'Companies']));
+  it('keeps governance tools in Settings, behind the Governance module', () => {
+    expect(NAV.find((entry) => entry.group === 'Governance')).toBeUndefined();
+    const settings = NAV.find((entry) => entry.group === 'Settings');
+    expect(settings.defaultOpen).toBe(false);
+    expect(settings.children.map((section) => section.section)).toEqual(['General', 'Users & Access', 'Oversight & Data']);
+    const items = flattenNavItems(settings.children.flatMap((section) => section.items));
+    expect(items.map((item) => item.label))
+      .toEqual(expect.arrayContaining(['Audit and Compliance', 'Activity Log', 'Fleet Data Quality', 'Users and Roles', 'Companies', 'Approval Chains']));
+    const governed = items.filter((item) => item.module === 'governance').map((item) => item.path);
+    expect(governed).toEqual(['/users', '/companies', '/audits', '/activity']);
     // Settings is everyone's (text size, appearance), so it lives in My Workspace.
     const workspace = NAV.find((entry) => entry.group === 'My Workspace');
     expect(flattenNavItems(workspace.children.flatMap((section) => section.items)).map((item) => item.label)).toContain('Settings');

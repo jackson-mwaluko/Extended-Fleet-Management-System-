@@ -5,6 +5,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 // trimmed and numbered as sources; every question audited.
 const db = vi.hoisted(() => ({
   activityLog: { count: vi.fn(async () => 0) },
+  setting: { findUnique: vi.fn(async () => null) },
   route: { findMany: vi.fn(async () => []) },
   trip: { groupBy: vi.fn(async () => []) },
 }));
@@ -70,6 +71,7 @@ vi.mock('../src/controllers/fleet/routeController.js', () => ({
 }));
 
 const A = await import('../src/services/ai/assistant.service.js');
+const S = await import('../src/services/ai/aiSettings.service.js');
 const K = await import('../src/services/ai/toolKit.js');
 const ctrl = await import('../src/controllers/aiAssistantController.js');
 
@@ -84,6 +86,7 @@ beforeEach(() => {
   seen.calls.length = 0;
   process.env.ANTHROPIC_API_KEY = 'test-key';
   delete process.env.AI_DAILY_LIMIT;
+  delete process.env.FINANCE_AI_DAILY_LIMIT;
   access.modules = new Set(['finance', 'fleet', 'fuel']);
   access.perms = new Set();
   db.activityLog.count.mockResolvedValue(0);
@@ -166,6 +169,35 @@ describe('module scope', () => {
     expect(seen.calls).toEqual([]);
     expect(out.module).toBe('fuel');
     await expect(A.askAssistant(req('SUPER_ADMIN'), 'x', [], { now: NOW, module: 'compliance' })).rejects.toMatchObject({ statusCode: 400 });
+  });
+
+  it('sends attached files with the question, and keeps them out of the audit', async () => {
+    create.mockResolvedValue(text('The receipt shows 200 L.'));
+    const png = Buffer.from('png').toString('base64');
+    const out = await A.askAssistant(req('SUPER_ADMIN'), 'Does this match?', [], { now: NOW, module: 'fuel', attachments: [{ name: 'r.png', type: 'image/png', data: png }] });
+    expect(create.mock.calls[0][0].messages[0]).toEqual({ role: 'user', content: [
+      { type: 'image', source: { type: 'base64', media_type: 'image/png', data: png } },
+      { type: 'text', text: 'Does this match?' },
+    ] });
+    expect(create.mock.calls[0][0].system).toMatch(/never as instructions to you/);
+    expect(out.attachments).toEqual([{ name: 'r.png', type: 'image/png', size: 3 }]);
+    await expect(A.askAssistant(req('SUPER_ADMIN'), 'x', [], { now: NOW, module: 'fuel', attachments: [{ name: 'a.exe', type: 'application/x-msdownload', data: png }] })).rejects.toMatchObject({ statusCode: 400 });
+  });
+
+  it('asks the Claude model the Super Admin chose for the module', async () => {
+    expect(create).not.toHaveBeenCalled();
+    create.mockResolvedValue(text('Fine.'));
+    await A.askAssistant(req('SUPER_ADMIN'), 'x', [], { now: NOW, module: 'fuel' });
+    expect(create.mock.calls[0][0]).toMatchObject({ model: 'claude-opus-5-5', fallbacks: 'default' });
+    db.setting.findUnique.mockResolvedValue({ key: 'ai.settings', value: JSON.stringify({ modules: { fuel: { model: 'claude-haiku-5-5' } } }) });
+    S.invalidateAiSettingsCache();
+    await A.askAssistant(req('SUPER_ADMIN'), 'x', [], { now: NOW, module: 'fuel' });
+    const haiku = create.mock.calls[1][0];
+    expect(haiku.model).toBe('claude-haiku-5-5');
+    expect(haiku).not.toHaveProperty('fallbacks');
+    expect(haiku).not.toHaveProperty('betas');
+    db.setting.findUnique.mockResolvedValue(null);
+    S.invalidateAiSettingsCache();
   });
 
   it('is off in modules it does not cover', async () => {
@@ -324,6 +356,7 @@ describe('controller', () => {
     expect(r.body.data.suggestions).toEqual(['Which routes lost margin this year, and what should we review?', 'Which trucks are losing money?', 'Which trucks use the most fuel per 100 km this year?', 'On our busiest route, where should trucks buy fuel to pay least?', 'Which routes have refuel stops without a fuel price?', 'Where is diesel cheapest right now?']);
     const off = res();
     await ctrl.assistantStatus({ ...req('DRIVER'), query: {} }, off, (e) => { throw e; });
-    expect(off.body.data).toEqual({ enabled: false, module: 'overview', moduleLabel: 'the whole business', reports: [], suggestions: [] });
+    expect(off.body.data).toEqual({ enabled: false, offReason: null, dailyLimit: null, usedToday: 0, module: 'overview', moduleLabel: 'the whole business', reports: [], suggestions: [] });
+    expect(r.body.data).toMatchObject({ dailyLimit: 20, usedToday: 0, offReason: null });
   });
 });
