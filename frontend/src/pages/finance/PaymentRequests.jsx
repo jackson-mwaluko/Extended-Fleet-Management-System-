@@ -207,6 +207,18 @@ function RequestDrawer({ id, onClose, onChanged }) {
   );
 }
 
+/** Every month with renewals or approved unpaid requests, in order (pure). */
+export function forecastMonths(f) {
+  const byMonth = new Map((f?.months || []).map((m) => [m.month, { ...m }]));
+  for (const c of f?.committed || []) {
+    const m = byMonth.get(c.month) || { month: c.month, documents: 0, estimated: {}, unpriced: 0 };
+    m.committed = c.outstanding;
+    m.committedCount = c.requests || 0;
+    byMonth.set(c.month, m);
+  }
+  return [...byMonth.values()].sort((a, b) => a.month.localeCompare(b.month));
+}
+
 /** Documents due for renewal, what they are expected to cost, and what is already committed. */
 function Forecast() {
   const [days, setDays] = useState(120);
@@ -225,14 +237,18 @@ function Forecast() {
       >
         {res.error && <Alert severity="error">{res.error}</Alert>}
         <Grid container spacing={1.5} sx={{ mb: 2 }}>
-          {(f?.months || []).map((m) => (
+          {forecastMonths(f).map((m) => (
             <Grid item xs={6} md={3} key={m.month}>
               <Box sx={{ p: 1.5, borderRadius: '12px', bgcolor: 'action.hover' }}>
                 <Typography variant="caption" color="text.secondary" fontWeight={800}>{new Date(`${m.month}-01T00:00:00`).toLocaleDateString(undefined, { month: 'long', year: 'numeric' })}</Typography>
-                <Typography fontWeight={850}>{outstandingText(m.estimated)}</Typography>
-                <Typography variant="caption" color="text.secondary">{`${m.documents} document${m.documents === 1 ? '' : 's'}${m.unpriced ? ` · ${m.unpriced} not priced` : ''}`}</Typography>
-                {(f.committed || []).find((c) => c.month === m.month) && (
-                  <Typography variant="caption" color="info.main" display="block" fontWeight={700}>{`Approved, unpaid: ${outstandingText(f.committed.find((c) => c.month === m.month).outstanding)}`}</Typography>
+                {m.documents > 0 ? (
+                  <>
+                    <Typography fontWeight={850}>{outstandingText(m.estimated)}</Typography>
+                    <Typography variant="caption" color="text.secondary">{`${m.documents} renewal${m.documents === 1 ? '' : 's'}${m.unpriced ? ` · ${m.unpriced} not priced` : ''}`}</Typography>
+                  </>
+                ) : <Typography variant="caption" color="text.secondary" display="block">No renewals</Typography>}
+                {m.committed && (
+                  <Typography variant="caption" color="info.main" display="block" fontWeight={700}>{`Approved, unpaid: ${outstandingText(m.committed)}`}</Typography>
                 )}
               </Box>
             </Grid>

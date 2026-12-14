@@ -6,7 +6,8 @@
  *              each priced at what the same document type cost the company
  *              over the last year (paid renewal requests), or at the amount
  *              already requested for it
- *   committed  approved payment requests not yet fully paid, by due month
+ *   committed  approved payment requests not yet fully paid, by due month,
+ *              inside the same window (overdue or undated ones count now)
  */
 import prisma from '../../config/prisma.js';
 
@@ -68,8 +69,11 @@ export async function renewalForecast(companyWhere, { days = 120, now = new Date
   const committedRows = await prisma.paymentRequest.findMany({ where: { ...companyWhere, status: { in: ['APPROVED', 'READY_FOR_PAYMENT', 'PARTIALLY_PAID'] }, deletedAt: null }, select: { dueDate: true, createdAt: true, outstandingAmount: true, currency: true } });
   const committed = new Map();
   for (const r of committedRows) {
+    // Beyond the window it is not part of this forecast.
+    if (r.dueDate && new Date(r.dueDate) > until) continue;
     const m = monthOf(r.dueDate && new Date(r.dueDate) > now ? r.dueDate : now);
-    const c = committed.get(m) || { month: m, outstanding: {} };
+    const c = committed.get(m) || { month: m, outstanding: {}, requests: 0 };
+    c.requests = (c.requests || 0) + 1;
     c.outstanding[r.currency] = round2((c.outstanding[r.currency] || 0) + Number(r.outstandingAmount));
     committed.set(m, c);
   }
