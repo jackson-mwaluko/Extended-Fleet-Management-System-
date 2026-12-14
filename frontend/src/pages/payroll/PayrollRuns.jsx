@@ -6,10 +6,9 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import {
-  Autocomplete, Box, Button, Card, CircularProgress, Dialog, DialogActions, DialogContent, DialogTitle, Divider, Drawer, IconButton,
-  InputAdornment, Menu, MenuItem, Pagination, Stack, Tab, Table, TableBody, TableCell, TableContainer, TableHead, TableRow, Tabs,
-  TextField, Tooltip, Typography,
+  Autocomplete, Box, Button, Card, CircularProgress, DialogContent, Divider, Drawer, IconButton, InputAdornment, Menu, MenuItem, Pagination, Stack, Tab, Table, TableBody, TableCell, TableContainer, TableHead, TableRow, Tabs, TextField, Tooltip, Typography,
 } from '@mui/material';
+import { Dialog, DialogActions, DialogTitle } from '../../components/common/ModernDialog.jsx';
 import { alpha } from '@mui/material/styles';
 import AddIcon from '@mui/icons-material/AddRounded';
 import SearchIcon from '@mui/icons-material/Search';

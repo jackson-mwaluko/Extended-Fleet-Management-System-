@@ -50,6 +50,7 @@ function buildTx(store) {
 
   return {
     $executeRaw: vi.fn(),
+    tripFuelPoint: { createMany: vi.fn(async () => ({ count: 0 })) },
     trip: {
       findFirst: vi.fn(async (args) => tripFindFirst(args.where)),
       findUnique: vi.fn(async ({ where: { id } }) => store.trips.get(id) || null),
@@ -169,6 +170,7 @@ vi.mock('../src/config/prisma.js', () => ({
       findFirst: vi.fn(async () => null),
       findMany: vi.fn(async () => []),
     },
+    routeRefuelPoint: { findMany: vi.fn(async () => []) },
     $transaction: vi.fn(async (fn) => fn(tx)),
   },
 }));
@@ -179,7 +181,10 @@ vi.mock('../src/services/fleet/reference.js', () => ({
   nextShipmentNumber: vi.fn(async () => 'SHP-202609-0001'),
 }));
 
-vi.mock('../src/services/fleet/trip.service.js', () => ({
+vi.mock('../src/services/fleet/trip.service.js', async (importOriginal) => ({
+  // The real fuel-plan helpers (pure), so allocation copies the route's plan as it does live.
+  routeFuelLitres: (await importOriginal()).routeFuelLitres,
+  tripFuelPointRows: (await importOriginal()).tripFuelPointRows,
   assertDriverEligible: vi.fn(async (driverId) => ({
     id: driverId,
     companyId: 'co1',
@@ -266,6 +271,34 @@ describe('cargo allocation readiness', () => {
 
   it('refuses a truck with no driver', async () => {
     await expect(allocateCargoTrip({ ...basePayload, driverId: null }, actor)).rejects.toThrow(/driver must be assigned/);
+  });
+});
+
+// Smart routing assessment 2026-12-13: new shipments had the right route but no
+// fuel allocation and no refuel stops.
+describe('cargo allocation fuel plan', () => {
+  const route = { id: 'r1', companyId: 'co1', isActive: true, distanceKm: 1900, plannedFuelLitres: null, complianceOperation: 'LOCAL' };
+  const stops = [
+    { id: 'p1', sequence: 1, locationName: 'Chalinze', stationName: 'Lake Oil', stationId: 's1', expectedLitres: 50, region: null, country: 'TZ', notes: null },
+    { id: 'p2', sequence: 2, locationName: 'Mbeya', stationName: null, stationId: null, expectedLitres: 35, region: 'Mbeya', country: 'TZ', notes: null },
+  ];
+
+  it("copies the route's refuel stops and their litres onto the new shipment", async () => {
+    const { default: prisma } = await import('../src/config/prisma.js');
+    prisma.route.findFirst.mockResolvedValueOnce(route);
+    prisma.routeRefuelPoint.findMany.mockResolvedValueOnce(stops);
+    const trip = await allocateCargoTrip({ ...basePayload, routeId: 'r1' }, actor);
+    expect(trip.fuelAllocationLitres).toBe(85);
+    const rows = tx.tripFuelPoint.createMany.mock.calls.at(-1)[0].data;
+    expect(rows.map((r) => [r.sequence, r.locationName, r.expectedLitres, r.routeRefuelPointId, r.tripId])).toEqual([[1, 'Chalinze', 50, 'p1', trip.id], [2, 'Mbeya', 35, 'p2', trip.id]]);
+  });
+
+  it("keeps litres typed on the form over the route's", async () => {
+    const { default: prisma } = await import('../src/config/prisma.js');
+    prisma.route.findFirst.mockResolvedValueOnce({ ...route, plannedFuelLitres: 88 });
+    prisma.routeRefuelPoint.findMany.mockResolvedValueOnce(stops);
+    const trip = await allocateCargoTrip({ ...basePayload, routeId: 'r1', fuelAllocationLitres: 90 }, actor);
+    expect(trip.fuelAllocationLitres).toBe(90);
   });
 });
 

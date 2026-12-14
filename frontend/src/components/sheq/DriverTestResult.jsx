@@ -3,7 +3,8 @@
  * score ring, grade and result, every module with its score and what failed,
  * recommendations and the next test date. Printable.
  */
-import { Avatar, Box, Button, Chip, Dialog, DialogActions, DialogContent, Divider, IconButton, LinearProgress, Stack, Typography } from '@mui/material';
+import { Avatar, Box, Button, Chip, DialogContent, Divider, IconButton, LinearProgress, Stack, Typography } from '@mui/material';
+import { Dialog, DialogActions } from '../common/ModernDialog.jsx';
 import { alpha } from '@mui/material/styles';
 import CloseIcon from '@mui/icons-material/CloseRounded';
 import PrintIcon from '@mui/icons-material/PrintOutlined';

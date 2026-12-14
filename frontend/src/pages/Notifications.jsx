@@ -9,9 +9,9 @@ import NotificationDetail from '../components/common/NotificationDetail.jsx';
 import { useEffect, useState, useCallback, useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
-  Box, Typography, Button, Stack, IconButton, Tooltip, TextField, InputAdornment, Skeleton,
-  Dialog, DialogTitle, DialogContent, DialogActions, useTheme,
+  Box, Typography, Button, Stack, IconButton, Tooltip, TextField, InputAdornment, Skeleton, DialogContent, useTheme,
 } from '@mui/material';
+import { Dialog, DialogTitle, DialogActions } from '../components/common/ModernDialog.jsx';
 import { alpha } from '@mui/material/styles';
 import NotificationsIcon from '@mui/icons-material/NotificationsNoneOutlined';
 import SearchIcon from '@mui/icons-material/SearchOutlined';

@@ -6,8 +6,9 @@
  */
 import { useState } from 'react';
 import {
-  Alert, Box, Button, Chip, Dialog, DialogActions, DialogContent, DialogTitle, Grid, Stack, Table, TableBody, TableCell, TableHead, TableRow, TextField, Typography,
+  Alert, Box, Button, Chip, DialogContent, Grid, Stack, Table, TableBody, TableCell, TableHead, TableRow, TextField, Typography,
 } from '@mui/material';
+import { Dialog, DialogActions, DialogTitle } from '../../components/common/ModernDialog.jsx';
 import AutorenewIcon from '@mui/icons-material/AutorenewOutlined';
 import PaidIcon from '@mui/icons-material/PaidOutlined';
 import DevicesIcon from '@mui/icons-material/DevicesOutlined';
@@ -17,8 +18,8 @@ import { api } from '../../api/client.js';
 import { useApiData } from '../../api/useApiData.js';
 import { useToast } from '../../context/ToastContext.jsx';
 import { day, money } from '../../components/payments/PaymentRequestParts.jsx';
-import { PageTitle } from '../../components/dashboard/FigureTile.jsx';
-import { KpiCard, ModernTable, Panel } from '../finance/modernUi.jsx';
+import { ModernTable } from '../finance/modernUi.jsx';
+import { IctCard as Panel, IctMiniCard, IctPageHeader, IctStatRow, ictPageSx } from './_ui.jsx';
 
 const BASE = '/ict/finance';
 const btn = { textTransform: 'none', fontWeight: 800, borderRadius: '10px' };
@@ -130,14 +131,14 @@ export default function IctRenewals() {
   const refresh = () => { renewals.refresh?.(); spend.refresh?.(); budgetMeta.refresh?.(); };
 
   return (
-    <Box>
-      <PageTitle icon={AutorenewIcon} title="ICT Renewals & Spend" lede="Subscriptions and licences renew through Finance; ICT spend this year against the budget." />
-      <Grid container spacing={1.5} sx={{ mb: 2 }}>
-        <Grid item xs={12} sm={6} lg={3}><KpiCard icon={PaidIcon} color="#4f46e5" label="ICT spend this year" value={money(s.spent)} loading={spend.loading} /></Grid>
-        <Grid item xs={12} sm={6} lg={3}><KpiCard icon={DevicesIcon} color="#0891b2" label="Equipment capitalised" value={money(s.capitalised)} loading={spend.loading} /></Grid>
-        <Grid item xs={12} sm={6} lg={3}><KpiCard icon={HourglassIcon} color="#d97706" label="Committed (on order + to pay)" value={money((s.onOrder || 0) + (s.renewalsToPay || 0))} loading={spend.loading} /></Grid>
-        <Grid item xs={12} sm={6} lg={3}><KpiCard icon={AutorenewIcon} color="#dc2626" label="Renewals due in 90 days (not yet approved)" value={money(s.renewalsDue90)} loading={spend.loading} /></Grid>
-      </Grid>
+    <Box sx={ictPageSx}>
+      <IctPageHeader icon={AutorenewIcon} title="ICT Renewals & Spend" subtitle="Subscriptions and licences renew through Finance; ICT spend this year against the budget" />
+      <IctStatRow>
+        <IctMiniCard icon={PaidIcon} color="primary" label="ICT spend this year" value={spend.loading ? '—' : money(s.spent)} />
+        <IctMiniCard icon={DevicesIcon} color="info" label="Equipment capitalised" value={spend.loading ? '—' : money(s.capitalised)} />
+        <IctMiniCard icon={HourglassIcon} color="warning" label="Committed (on order + to pay)" value={spend.loading ? '—' : money((s.onOrder || 0) + (s.renewalsToPay || 0))} />
+        <IctMiniCard icon={AutorenewIcon} color="error" label="Renewals due in 90 days" sub="Not yet approved" value={spend.loading ? '—' : money(s.renewalsDue90)} />
+      </IctStatRow>
 
       <Stack spacing={2}>
         <Panel icon={AutorenewIcon} title="Renewals due" hint="Next 90 days and overdue. Auto-renewing subscriptions are requested automatically when their reminder window opens.">

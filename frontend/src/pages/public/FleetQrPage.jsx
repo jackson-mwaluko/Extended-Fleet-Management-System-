@@ -1,10 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import {
-  Box, Card, CardContent, Typography, Chip, Stack, Button, Dialog, DialogTitle,
-  DialogContent, DialogActions, TextField, MenuItem, Alert, CircularProgress, Divider,
-  Grid, Avatar, Paper, IconButton, Tooltip, InputAdornment, ButtonBase,
+  Box, Card, CardContent, Typography, Chip, Stack, Button, DialogContent, TextField, MenuItem, Alert, CircularProgress, Divider, Grid, Avatar, Paper, IconButton, Tooltip, InputAdornment, ButtonBase,
 } from '@mui/material';
+import { Dialog, DialogTitle, DialogActions } from '../../components/common/ModernDialog.jsx';
 import VerifiedIcon from '@mui/icons-material/VerifiedOutlined';
 import PhoneIcon from '@mui/icons-material/PhoneOutlined';
 import PhoneInTalkIcon from '@mui/icons-material/PhoneInTalk';

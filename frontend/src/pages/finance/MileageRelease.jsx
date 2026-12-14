@@ -8,8 +8,9 @@
  */
 import { useEffect, useRef, useState } from 'react';
 import {
-  Box, Button, Card, Chip, Dialog, DialogActions, DialogContent, DialogTitle, MenuItem, Stack, TextField, Typography,
+  Box, Button, Card, Chip, DialogContent, MenuItem, Stack, TextField, Typography,
 } from '@mui/material';
+import { Dialog, DialogActions, DialogTitle } from '../../components/common/ModernDialog.jsx';
 import { alpha } from '@mui/material/styles';
 import WalletIcon from '@mui/icons-material/AccountBalanceWalletOutlined';
 import { api } from '../../api/client.js';

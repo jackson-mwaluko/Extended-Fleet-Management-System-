@@ -7,9 +7,9 @@
  */
 import { useEffect, useMemo, useState } from 'react';
 import {
-  Alert, Autocomplete, Avatar, Box, Button, ButtonBase, Checkbox, Chip, Dialog, DialogActions, DialogContent, IconButton, LinearProgress,
-  Stack, TextField, Tooltip, Typography,
+  Alert, Autocomplete, Avatar, Box, Button, ButtonBase, Checkbox, Chip, DialogContent, IconButton, LinearProgress, Stack, TextField, Tooltip, Typography,
 } from '@mui/material';
+import { Dialog, DialogActions } from '../common/ModernDialog.jsx';
 import { alpha } from '@mui/material/styles';
 import CloseIcon from '@mui/icons-material/CloseRounded';
 import RouteIcon from '@mui/icons-material/AltRouteRounded';

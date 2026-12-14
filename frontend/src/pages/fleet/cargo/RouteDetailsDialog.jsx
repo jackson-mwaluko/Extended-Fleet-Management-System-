@@ -6,8 +6,9 @@
  */
 import { useEffect, useMemo, useState } from 'react';
 import {
-  Alert, Autocomplete, Button, Dialog, DialogActions, DialogContent, DialogTitle, Grid, MenuItem, TextField, Typography,
+  Alert, Autocomplete, Button, DialogContent, Grid, MenuItem, TextField, Typography,
 } from '@mui/material';
+import { Dialog, DialogActions, DialogTitle } from '../../../components/common/ModernDialog.jsx';
 import { api } from '../../../api/client.js';
 import { useToast } from '../../../context/ToastContext.jsx';
 import { CONTAINER_SIZES, DIRECTIONS, DIRECTION_LABELS } from './_shared.js';

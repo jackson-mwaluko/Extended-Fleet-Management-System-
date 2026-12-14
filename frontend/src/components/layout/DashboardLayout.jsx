@@ -1,3 +1,4 @@
+import AiAssistant from '../ai/AiAssistant.jsx';
 import { Suspense, useEffect, useRef, useState } from 'react';
 import { Outlet, useLocation } from 'react-router-dom';
 import { Box, Toolbar, useTheme } from '@mui/material';
@@ -104,6 +105,8 @@ export default function DashboardLayout() {
           )}
         </Box>
       </Box>
+      {/* FleetOps AI: floating, scoped to the module of the page (hidden where it has no reports). */}
+      {!blockedByModules && !moduleDown && <AiAssistant />}
     </Box>
   );
 }

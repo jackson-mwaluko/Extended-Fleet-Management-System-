@@ -7,7 +7,8 @@
 import TruckBookingBanner from '../../components/fleet/TruckBookingBanner.jsx';
 import { useMemo, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
-import { Alert, Avatar, Box, Button, Card, CardContent, Chip, Grid, Skeleton, Stack, Typography, Dialog, DialogTitle, DialogContent, DialogActions, FormControl, InputLabel, Select, MenuItem, TextField, IconButton, Tooltip } from '@mui/material';
+import { Alert, Avatar, Box, Button, Card, CardContent, Chip, Grid, Skeleton, Stack, Typography, DialogContent, FormControl, InputLabel, Select, MenuItem, TextField, IconButton, Tooltip } from '@mui/material';
+import { Dialog, DialogTitle, DialogActions } from '../../components/common/ModernDialog.jsx';
 import LocalShippingIcon from '@mui/icons-material/LocalShippingOutlined';
 import BuildIcon from '@mui/icons-material/BuildOutlined';
 import HealthAndSafetyIcon from '@mui/icons-material/HealthAndSafetyOutlined';

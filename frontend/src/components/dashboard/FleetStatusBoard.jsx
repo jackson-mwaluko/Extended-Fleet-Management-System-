@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useState } from 'react';
 import {
-  Box, Button, ButtonBase, Chip, Dialog, DialogContent, DialogTitle, IconButton, InputAdornment, LinearProgress, Skeleton, Stack, TextField, ToggleButton, ToggleButtonGroup, Tooltip, Typography, alpha,
+  Box, Button, ButtonBase, Chip, DialogContent, IconButton, InputAdornment, LinearProgress, Skeleton, Stack, TextField, ToggleButton, ToggleButtonGroup, Tooltip, Typography, alpha,
 } from '@mui/material';
+import { Dialog, DialogTitle } from '../common/ModernDialog.jsx';
 import { useNavigate } from 'react-router-dom';
 import LocalShippingRoundedIcon from '@mui/icons-material/LocalShippingRounded';
 import AltRouteRoundedIcon from '@mui/icons-material/AltRouteRounded';

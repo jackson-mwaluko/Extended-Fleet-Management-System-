@@ -12,20 +12,21 @@ import { useApiData } from '../../api/useApiData.js';
 import { useAuth } from '../../context/AuthContext.jsx';
 import { useToast } from '../../context/ToastContext.jsx';
 import { ReqStatus, RequisitionDialog, RequisitionDrawer, errText, qty } from './StoresParts.jsx';
+import { PurchaseProgress } from '../procurement/RequestParts.jsx';
 
 export default function JobStoresPanel({ job, Panel, onChanged }) {
   const { user } = useAuth();
   const { toast } = useToast();
-  const meta = useApiData('/workshop/stores/meta');
-  const reqs = useApiData('/workshop/stores/requisitions', { params: { jobId: job.id } });
+  const meta = useApiData('/stores/meta');
+  const reqs = useApiData('/stores/requisitions', { params: { jobId: job.id } });
   const [asking, setAsking] = useState(false);
-  const stock = useApiData('/workshop/stores/stock', { enabled: asking });
+  const stock = useApiData('/stores/stock', { enabled: asking });
   const [open, setOpen] = useState(null);
   const can = meta.data?.can || {};
   const rows = reqs.data || [];
   const closed = ['COMPLETED', 'RELEASED'].includes(job.status);
   const show = async (id) => {
-    try { const { data } = await api.get(`/workshop/stores/requisitions/${id}`); setOpen(data.data); } catch (e) { toast.error(errText(e, 'Could not open the requisition')); }
+    try { const { data } = await api.get(`/stores/requisitions/${id}`); setOpen(data.data); } catch (e) { toast.error(errText(e, 'Could not open the requisition')); }
   };
   if (meta.error && !rows.length) return null; // no Stores access: the parts list above still shows what was used
   return (
@@ -47,6 +48,8 @@ export default function JobStoresPanel({ job, Panel, onChanged }) {
         ))}
         {!rows.length && <Typography sx={{ fontSize: 13, color: 'text.secondary' }}>{reqs.loading ? 'Loading…' : 'Nothing requested from Stores for this job.'}</Typography>}
       </Stack>
+      {/* Parts the store did not have: Procurement is buying them. */}
+      <PurchaseProgress params={{ jobId: job.id }} title="Being bought for this job" />
       {asking && (
         <RequisitionDialog
           warehouses={meta.data?.warehouses || []} items={stock.data || []} fixedJob={job}

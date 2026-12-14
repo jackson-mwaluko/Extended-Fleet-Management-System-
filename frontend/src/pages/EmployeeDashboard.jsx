@@ -1,10 +1,9 @@
 import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
-  Grid, Card, CardContent, Typography, Box, Stack, List, ListItem, ListItemText,
-  ListItemIcon, Button, Divider, Skeleton, Avatar, Dialog, DialogTitle, DialogContent, Chip,
-  DialogActions, IconButton,
+  Grid, Card, CardContent, Typography, Box, Stack, List, ListItem, ListItemText, ListItemIcon, Button, Divider, Skeleton, Avatar, DialogContent, Chip, IconButton,
 } from '@mui/material';
+import { Dialog, DialogTitle, DialogActions } from '../components/common/ModernDialog.jsx';
 import LaptopIcon from '@mui/icons-material/LaptopMacOutlined';
 import ConfirmationNumberIcon from '@mui/icons-material/ConfirmationNumberOutlined';
 import TaskAltIcon from '@mui/icons-material/TaskAltOutlined';

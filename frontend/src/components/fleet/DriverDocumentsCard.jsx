@@ -5,7 +5,8 @@
  * /fleet/drivers/:id/documents. Earlier versions stay as history.
  */
 import { useCallback, useEffect, useState } from 'react';
-import { Box, Button, Card, CardContent, Chip, Dialog, DialogActions, DialogContent, DialogTitle, Grid, IconButton, ListItemIcon, Menu, MenuItem, Skeleton, Stack, TextField, Tooltip, Typography } from '@mui/material';
+import { Box, Button, Card, CardContent, Chip, DialogContent, Grid, IconButton, ListItemIcon, Menu, MenuItem, Skeleton, Stack, TextField, Tooltip, Typography } from '@mui/material';
+import { Dialog, DialogActions, DialogTitle } from '../common/ModernDialog.jsx';
 import MoreVertIcon from '@mui/icons-material/MoreVertRounded';
 import UploadIcon from '@mui/icons-material/FileUploadOutlined';
 import { alpha } from '@mui/material/styles';

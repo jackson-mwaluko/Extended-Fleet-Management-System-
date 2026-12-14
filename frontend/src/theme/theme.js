@@ -255,10 +255,56 @@ export const buildTheme = (mode, opts = {}) => {
       },
       MuiMenu: { styleOverrides: { paper: ({ theme }) => ({ borderRadius: 14, boxShadow: shadows.high, border: `1px solid ${alpha(theme.palette.text.primary, 0.1)}`, marginTop: 6 }) } },
       MuiMenuItem: { styleOverrides: { root: ({ theme }) => ({ minHeight: 38, marginInline: 6, borderRadius: 8, '&.Mui-selected': { backgroundColor: alpha(theme.palette.primary.main, 0.1) } }) } },
-      MuiDialog: { styleOverrides: { paper: ({ theme }) => ({ borderRadius: designTokens.radius.lg, overflow: 'hidden', border: `1px solid ${alpha(theme.palette.text.primary, 0.1)}`, boxShadow: shadows.high }) } },
-      MuiDialogTitle: { styleOverrides: { root: ({ theme }) => ({ fontWeight: 800, letterSpacing: '-0.015em', padding: '20px 24px 16px', borderBottom: `1px solid ${alpha(theme.palette.text.primary, 0.07)}` }) } },
-      MuiDialogContent: { styleOverrides: { root: { padding: '22px 24px' } } },
-      MuiDialogActions: { styleOverrides: { root: ({ theme }) => ({ padding: '14px 24px 18px', gap: 8, borderTop: `1px solid ${alpha(theme.palette.text.primary, 0.07)}` }) } },
+      // Every dialog in the FormShell design language: a soft blurred backdrop, a
+      // generously rounded card, a tinted title band, roomy content and a button row.
+      MuiDialog: {
+        styleOverrides: {
+          root: ({ theme }) => ({
+            '& .MuiBackdrop-root:not(.MuiBackdrop-invisible)': { backgroundColor: alpha('#0b1020', theme.palette.mode === 'light' ? 0.42 : 0.62), backdropFilter: 'blur(3px)' },
+          }),
+          paper: ({ theme }) => ({
+            borderRadius: 24,
+            overflow: 'hidden',
+            border: `1px solid ${alpha(theme.palette.text.primary, 0.1)}`,
+            boxShadow: shadows.high,
+            backgroundImage: 'none',
+            '& .MuiDialogTitle-root + .MuiDialogContent-root': { paddingTop: 20 },
+            '& .MuiOutlinedInput-root': { borderRadius: 12 },
+            '& .MuiInputLabel-root': { fontSize: fz(14) },
+            '& .MuiFormHelperText-root': { fontSize: fz(12) },
+          }),
+          paperWidthXs: { borderRadius: 20 },
+          paperFullScreen: { borderRadius: 0, border: 0 },
+        },
+      },
+      MuiDialogTitle: {
+        styleOverrides: {
+          root: ({ theme }) => ({
+            fontSize: fz(19),
+            fontWeight: 900,
+            letterSpacing: '-0.02em',
+            lineHeight: 1.3,
+            padding: '20px 28px 18px',
+            backgroundImage: `linear-gradient(110deg, ${alpha(theme.palette.primary.main, 0.12)} 0%, ${alpha(theme.palette.primary.main, 0.04)} 55%, ${alpha(theme.palette.primary.main, 0.16)} 100%)`,
+            borderBottom: `1px solid ${alpha(theme.palette.text.primary, 0.07)}`,
+          }),
+        },
+      },
+      MuiDialogContent: { styleOverrides: { root: { padding: '20px 28px' } } },
+      MuiDialogActions: {
+        styleOverrides: {
+          root: ({ theme }) => ({
+            padding: '14px 28px 18px',
+            gap: 8,
+            borderTop: `1px solid ${alpha(theme.palette.text.primary, 0.07)}`,
+            backgroundColor: alpha(theme.palette.text.primary, theme.palette.mode === 'light' ? 0.015 : 0.03),
+            '& > :not(style) ~ :not(style)': { marginLeft: 0 },
+            '& .MuiButton-root': { borderRadius: 12, fontWeight: 800, textTransform: 'none', paddingInline: 18, minHeight: 38, boxShadow: 'none' },
+          }),
+        },
+      },
+      MuiPopover: { styleOverrides: { paper: ({ theme }) => ({ borderRadius: 14, boxShadow: shadows.high, border: `1px solid ${alpha(theme.palette.text.primary, 0.1)}`, backgroundImage: 'none' }) } },
+      MuiAutocomplete: { styleOverrides: { paper: ({ theme }) => ({ borderRadius: 14, boxShadow: shadows.high, border: `1px solid ${alpha(theme.palette.text.primary, 0.1)}`, marginTop: 4 }) } },
       MuiDivider: { styleOverrides: { root: ({ theme }) => ({ borderColor: alpha(theme.palette.text.primary, light ? 0.075 : 0.11) }) } },
       MuiTableCell: {
         styleOverrides: {

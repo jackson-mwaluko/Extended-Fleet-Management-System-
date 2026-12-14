@@ -161,6 +161,27 @@ export async function resolveVehicleTripBundle({ companyId, vehicleId, excludeTr
   };
 }
 
+/**
+ * A route's fuel plan for a new trip (pure): its planned litres, else the
+ * litres of its refuel stops. Null when the route has no plan.
+ */
+export function routeFuelLitres(route) {
+  if (!route) return null;
+  if (Number(route.plannedFuelLitres) > 0) return Number(route.plannedFuelLitres);
+  const planned = (route.refuelPoints || []).reduce((sum, p) => sum + Number(p.expectedLitres || 0), 0);
+  return planned > 0 ? planned : null;
+}
+
+/** The route's refuel stops as the trip's own fuel points (pure). */
+export function tripFuelPointRows(route, trip, actorId) {
+  return (route?.refuelPoints || []).map((p, i) => ({
+    companyId: trip.companyId, tripId: trip.id, sequence: i + 1, locationName: p.locationName,
+    region: p.region || null, country: p.country || null, stationName: p.stationName || null,
+    stationId: p.stationId || null, routeRefuelPointId: p.id || null,
+    expectedLitres: p.expectedLitres ?? null, notes: p.notes || null, createdById: actorId,
+  }));
+}
+
 export async function createTrip(data, actor) {
   let resolved = { ...data };
   if (!resolved.clientId) throw ApiError.badRequest('Select a client before creating a trip');
@@ -187,11 +208,7 @@ export async function createTrip(data, actor) {
     routeTemplate = await prisma.route.findFirst({ where: { id: resolved.routeId, companyId: resolved.companyId, isActive: true }, include: { refuelPoints: { where: { isActive: true }, orderBy: { sequence: 'asc' } } } });
     if (!routeTemplate) throw ApiError.badRequest('Selected route does not belong to this company or is inactive');
     if (resolved.standardDistanceKm == null && routeTemplate.distanceKm != null) resolved.standardDistanceKm = routeTemplate.distanceKm;
-    if (resolved.fuelAllocationLitres == null && Number(routeTemplate.plannedFuelLitres) > 0) resolved.fuelAllocationLitres = Number(routeTemplate.plannedFuelLitres);
-    if (resolved.fuelAllocationLitres == null && routeTemplate.refuelPoints?.length) {
-      const planned = routeTemplate.refuelPoints.reduce((sum, p) => sum + Number(p.expectedLitres || 0), 0);
-      if (planned > 0) resolved.fuelAllocationLitres = planned;
-    }
+    if (resolved.fuelAllocationLitres == null) resolved.fuelAllocationLitres = routeFuelLitres(routeTemplate);
     if (!resolved.origin) resolved.origin = routeTemplate.origin || null;
     if (!resolved.destination) resolved.destination = routeTemplate.destination || null;
   }
@@ -258,14 +275,8 @@ export async function createTrip(data, actor) {
       },
     });
     await tx.tripStatusHistory.create({ data: { tripId: trip.id, toStatus: 'DRAFT', changedById: actor.id } });
-    if (routeTemplate?.refuelPoints?.length) {
-      await tx.tripFuelPoint.createMany({ data: routeTemplate.refuelPoints.map((p, i) => ({
-        companyId: trip.companyId, tripId: trip.id, sequence: i + 1, locationName: p.locationName,
-        region: p.region || null, country: p.country || null, stationName: p.stationName || null,
-        stationId: p.stationId || null, routeRefuelPointId: p.id || null,
-        expectedLitres: p.expectedLitres ?? null, notes: p.notes || null, createdById: actor.id,
-      })) });
-    }
+    const points = tripFuelPointRows(routeTemplate, trip, actor.id);
+    if (points.length) await tx.tripFuelPoint.createMany({ data: points });
     return trip;
   });
 }

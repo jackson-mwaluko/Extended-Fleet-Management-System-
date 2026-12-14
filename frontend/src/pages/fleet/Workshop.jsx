@@ -1,5 +1,6 @@
 import { useEffect, useState, useCallback } from 'react';
-import { Box, Card, Tabs, Tab, Button, Dialog, DialogTitle, DialogContent, DialogActions, Grid, TextField, MenuItem, Chip, Table, TableHead, TableRow, TableCell, TableBody, Stack, Typography } from '@mui/material';
+import { Box, Card, Tabs, Tab, Button, DialogContent, Grid, TextField, MenuItem, Chip, Table, TableHead, TableRow, TableCell, TableBody, Stack, Typography } from '@mui/material';
+import { Dialog, DialogTitle, DialogActions } from '../../components/common/ModernDialog.jsx';
 import AddIcon from '@mui/icons-material/Add';
 import { api } from '../../api/client.js';
 import { SearchableTruckSelect } from '../../components/fleet/SearchableTruckSelect.jsx';

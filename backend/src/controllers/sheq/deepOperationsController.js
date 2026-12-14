@@ -150,11 +150,43 @@ export const updateQualityNcr = asyncHandler(async (req, res) => {
 });
 
 // ── PPE store: stock + controlled issue ────────────────────────────────────
+/**
+ * PPE stock as SHEQ sees it: one balance, the one Stores keeps (items of category PPE,
+ * on hand and free in each store), so SHEQ and Stores never disagree. Issuing goes
+ * through a Stores PPE requisition, which records the issue in the SHEQ register.
+ * Stock still held in the old SHEQ-only list is shown apart, labelled, until used up.
+ */
+export async function ppeStockRows(where, { includeInactive = false } = {}) {
+  const companyIds = where.companyId?.in || null;
+  const items = await prisma.inventoryItem.findMany({
+    where: { category: 'PPE', ...(companyIds ? { OR: [{ companyId: { in: companyIds } }, { allCompanies: true }, { companyId: null }] } : {}) },
+    select: { id: true, sku: true, name: true, unit: true, reorderLevel: true, companyId: true },
+    orderBy: { name: 'asc' }, take: 1000,
+  });
+  const balances = items.length ? await prisma.stockBalance.findMany({
+    where: { itemId: { in: items.map((i) => i.id) }, ...(companyIds ? { companyId: { in: companyIds } } : {}) },
+    select: { itemId: true, companyId: true, quantity: true, reserved: true, minLevel: true, warehouse: { select: { id: true, name: true } } },
+  }) : [];
+  const stores = items.map((i) => {
+    const mine = balances.filter((b) => b.itemId === i.id);
+    const onHand = mine.reduce((t, b) => t + Number(b.quantity), 0);
+    const reserved = mine.reduce((t, b) => t + Number(b.reserved || 0), 0);
+    const free = Math.max(0, Math.round((onHand - reserved) * 1000) / 1000);
+    const reorderLevel = mine.length ? mine.reduce((t, b) => t + Number(b.minLevel ?? i.reorderLevel ?? 0), 0) : Number(i.reorderLevel || 0);
+    return {
+      id: `stores:${i.id}`, source: 'STORES', itemId: i.id, itemCode: i.sku, itemName: i.name, unitOfIssue: i.unit, companyId: mine[0]?.companyId || i.companyId,
+      quantityOnHand: free, onHand, reserved, reorderLevel, lowStock: free <= reorderLevel, isActive: true,
+      warehouses: mine.filter((b) => Number(b.quantity) > 0).map((b) => ({ id: b.warehouse.id, name: b.warehouse.name, onHand: Number(b.quantity), free: Math.max(0, Number(b.quantity) - Number(b.reserved || 0)) })),
+    };
+  });
+  const legacyWhere = { ...where, ...(includeInactive ? {} : { isActive: true }), quantityOnHand: { gt: 0 } };
+  const legacy = await prisma.sheqPpeStockItem.findMany({ where: legacyWhere, orderBy: [{ ppeType: 'asc' }, { itemName: 'asc' }], take: 1000 }).catch(() => []);
+  return [...stores, ...legacy.map((r) => ({ ...r, source: 'SHEQ', heldOutsideStores: true, lowStock: r.quantityOnHand <= r.reorderLevel }))];
+}
+
 export const listPpeStock = asyncHandler(async (req, res) => {
   const where = await readScope(req.user);
-  if (req.query.active !== '0') where.isActive = true;
-  const rows = await prisma.sheqPpeStockItem.findMany({ where, orderBy: [{ ppeType: 'asc' }, { itemName: 'asc' }], take: 1000 });
-  res.json({ success: true, data: rows.map((r) => ({ ...r, lowStock: r.quantityOnHand <= r.reorderLevel })) });
+  res.json({ success: true, data: await ppeStockRows(where, { includeInactive: req.query.active === '0' }) });
 });
 
 export const listPpeIssues = asyncHandler(async (req, res) => {
@@ -174,6 +206,8 @@ export const listPpeIssues = asyncHandler(async (req, res) => {
 });
 
 export const createPpeStock = asyncHandler(async (req, res) => {
+  // One PPE balance: new PPE stock is received into Stores (Stores → Goods Received, or a stock receipt).
+  throw ApiError.conflict('PPE stock is kept in Stores so there is one balance: receive it in Stores & Procurement (a purchase, or a stock receipt of a PPE item), then issue it from here or from Stores.');
   const companyId = await writeCompany(req);
   if (!req.body.ppeType || !req.body.itemName) throw ApiError.badRequest('ppeType and itemName are required');
   const itemCode = String(req.body.itemCode || await nextSheqNumber('PPE')).trim().toUpperCase();

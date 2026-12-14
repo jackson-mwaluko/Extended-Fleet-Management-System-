@@ -1,8 +1,8 @@
 import { useRef, useState } from 'react';
 import {
-  Button, Stack, Dialog, DialogTitle, DialogContent, DialogActions, Typography,
-  Box, Alert, LinearProgress, Chip, Checkbox, Table, TableBody, TableCell, TableContainer, TableHead, TableRow,
+  Button, Stack, DialogContent, Typography, Box, Alert, LinearProgress, Chip, Checkbox, Table, TableBody, TableCell, TableContainer, TableHead, TableRow,
 } from '@mui/material';
+import { Dialog, DialogTitle, DialogActions } from './ModernDialog.jsx';
 import DownloadIcon from '@mui/icons-material/FileDownloadOutlined';
 import UploadIcon from '@mui/icons-material/FileUploadOutlined';
 import CheckCircleIcon from '@mui/icons-material/CheckCircleOutline';

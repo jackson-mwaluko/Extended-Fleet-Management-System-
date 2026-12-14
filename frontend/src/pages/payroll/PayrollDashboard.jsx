@@ -21,9 +21,9 @@
 import { useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import {
-  Alert, Badge, Box, Button, ButtonBase, Dialog, DialogActions, DialogContent, DialogTitle, Divider, FormControlLabel, IconButton,
-  LinearProgress, MenuItem, Select, Stack, Switch, Tab, Table, TableBody, TableCell, TableHead, TableRow, Tabs, TextField, Tooltip, Typography,
+  Alert, Badge, Box, Button, ButtonBase, DialogContent, Divider, FormControlLabel, IconButton, LinearProgress, MenuItem, Select, Stack, Switch, Tab, Table, TableBody, TableCell, TableHead, TableRow, Tabs, TextField, Tooltip, Typography,
 } from '@mui/material';
+import { Dialog, DialogActions, DialogTitle } from '../../components/common/ModernDialog.jsx';
 import { alpha, useTheme } from '@mui/material/styles';
 import {
   Area, AreaChart, CartesianGrid, Legend, ResponsiveContainer, Tooltip as RTooltip, XAxis, YAxis,

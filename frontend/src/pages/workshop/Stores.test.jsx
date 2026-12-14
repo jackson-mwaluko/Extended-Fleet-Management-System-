@@ -1,8 +1,11 @@
-import { fireEvent, render, screen, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { ThemeProvider } from '@mui/material';
-import { MemoryRouter } from 'react-router-dom';
+import { MemoryRouter, Route, Routes, useNavigate } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { buildTheme } from '../../theme/theme.js';
+
+// The dashboard's charts measure their box; jsdom has no ResizeObserver.
+globalThis.ResizeObserver = globalThis.ResizeObserver || class { observe() {} unobserve() {} disconnect() {} };
 
 const pad = {
   id: 'pad', sku: 'BP-1', name: 'Brake pad', category: 'SPARE_PART', categoryLabel: 'Spare parts', unit: 'pcs',
@@ -35,34 +38,55 @@ vi.mock('../../context/ToastContext.jsx', () => ({ useToast: () => toast }));
 vi.mock('../../context/AuthContext.jsx', () => ({ useAuth: () => ({ user: { id: 'u-keeper', role: 'WORKSHOP_MANAGER' } }) }));
 
 Object.assign(data.byUrl, {
-  '/workshop/stores/meta': {
+  '/stores/meta': {
     categories: [{ value: 'SPARE_PART', label: 'Spare parts' }, { value: 'LUBRICANT', label: 'Lubricants & oils' }],
     warehouses: [{ id: 'w1', code: 'MAIN', name: 'Main store', kind: 'MAIN', isActive: true }],
     can: { operate: true, operateAll: true, keeperOf: [], request: true, approve: true, manage: true, postCount: true },
   },
-  '/workshop/stores/overview': {
+  '/stores/overview': {
     totalValue: 600, byWarehouse: [{ warehouseId: 'w1', name: 'Main store', value: 600 }], byCategory: [{ category: 'SPARE_PART', label: 'Spare parts', value: 600 }],
     lowCount: 1, slowCount: 0, low: [{ itemId: 'pad', name: 'Brake pad', unit: 'pcs', free: 2, reorderLevel: 4 }], slowMoving: [],
     pendingApproval: 2, toIssue: 1, waitingStock: 1, unbilledReceipts: 1, unbilledValue: 1000,
   },
-  '/workshop/stores/stock': [pad],
-  '/workshop/stores/requisitions': [req],
-  '/workshop/stores/procurement/overview': {
+  '/stores/stock': [pad],
+  '/stores/requisitions': [req],
+  '/stores/procurement/overview': {
     awaitingApproval: 1, returned: 0, toOrder: 1, emergencies: 0, openOrders: 1, committedValue: 4000, receivedNotBilled: 1, receivedNotBilledValue: 9000, priceTolerancePct: 10,
     serviceAccounts: [{ value: 'COST:WORKSHOP', label: 'Workshop' }], suppliers: [{ id: 'v1', name: 'Parts Ltd' }], can: { request: true, buy: true, receive: true },
   },
-  '/workshop/stores/purchase-requisitions': [prq],
-  '/workshop/stores/purchase-orders': [po],
+  '/stores/purchase-requisitions': [prq],
+  '/stores/purchase-orders': [po],
 });
 
-const { default: Stores } = await import('./Stores.jsx');
-const show = () => render(<ThemeProvider theme={buildTheme('light')}><MemoryRouter><Stores /></MemoryRouter></ThemeProvider>);
+const { default: Stores, storesTab, storesPath } = await import('./Stores.jsx');
+// Each section is its own page (/stores/<section>), opened from the Stores & Procurement menu.
+let go;
+function Nav() { go = useNavigate(); return null; }
+const openSection = (path) => act(() => { go(path); });
+const show = (path = '/stores') => render(
+  <ThemeProvider theme={buildTheme('light')}>
+    <MemoryRouter initialEntries={[path]}>
+      <Nav />
+      <Routes><Route path="/stores" element={<Stores />} /><Route path="/stores/:section" element={<Stores />} /></Routes>
+    </MemoryRouter>
+  </ThemeProvider>,
+);
 beforeEach(() => { http.post.mockClear(); http.get.mockReset(); });
 
 describe('Stores', () => {
-  it('shows the stock value, what to reorder and the work waiting', () => {
+  it('opens the section the address names', () => {
+    expect([storesTab(undefined), storesTab('stock'), storesTab('warehouses'), storesTab('nonsense')]).toEqual(['overview', 'stock', 'stores', 'overview']);
+    expect([storesPath('overview'), storesPath('purchasing'), storesPath('stores')]).toEqual(['/stores', '/stores/purchasing', '/stores/warehouses']);
+  });
+
+  it('shows the dashboard, what to reorder and the work waiting', () => {
     show();
-    expect(screen.getByText('Stock value')).toBeInTheDocument();
+    expect(screen.getByText('Procurement & Stores')).toBeInTheDocument();
+    expect(screen.getByText('Needs attention')).toBeInTheDocument();
+    // The page's actions sit inside the dashboard banner, not in a row above it.
+    const banner = screen.getByText('Procurement & Stores').closest('.MuiCard-root');
+    expect(within(banner).getByRole('button', { name: 'Receive goods' })).toBeInTheDocument();
+    expect(within(banner).getByRole('button', { name: 'New requisition' })).toBeInTheDocument();
     expect(screen.getByText('Requisitions to approve')).toBeInTheDocument();
     expect(screen.getByText(/1 ready to issue · 1 waiting for stock/)).toBeInTheDocument();
     expect(screen.getByText(/2 pcs free · reorder at 4/)).toBeInTheDocument();
@@ -71,11 +95,11 @@ describe('Stores', () => {
 
   it('lists stock per store, flags low items, and the store keeper issues a requisition\'s reserved items', async () => {
     show();
-    fireEvent.click(screen.getByRole('button', { name: 'Stock' }));
+    openSection('/stores/stock');
     expect(screen.getByText('MAIN/A1: 6')).toBeInTheDocument();
     expect(screen.getByText('BP-1 · Spare parts')).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole('button', { name: 'Requisitions' }));
+    openSection('/stores/requisitions');
     expect(screen.getByText('4 × Brake pad, 10 × Engine oil')).toBeInTheDocument();
     expect(screen.getByText('1 short')).toBeInTheDocument();
     http.get.mockResolvedValueOnce({ data: { data: { ...req, movements: [] } } });
@@ -86,14 +110,14 @@ describe('Stores', () => {
     http.post.mockResolvedValueOnce({ data: { data: { ...req, status: 'PARTIALLY_ISSUED' } } });
     http.get.mockResolvedValue({ data: { data: { ...req, status: 'PARTIALLY_ISSUED', movements: [] } } });
     fireEvent.click(within(drawer).getByRole('button', { name: 'Issue' }));
-    expect(http.post).toHaveBeenCalledWith('/workshop/stores/requisitions/r1/issue', { lines: [{ lineId: 'l1', quantity: 4 }] });
+    expect(http.post).toHaveBeenCalledWith('/stores/requisitions/r1/issue', { lines: [{ lineId: 'l1', quantity: 4 }] });
   });
 
   it('shows purchasing at a glance, orders an approved purchase requisition and receives the goods', async () => {
     show();
     expect(screen.getByText('Purchases to approve')).toBeInTheDocument();
     expect(screen.getByText('TZS 9,000')).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'Purchasing' }));
+    openSection('/stores/purchasing');
     expect(screen.getByText('10 × Engine oil')).toBeInTheDocument();
     http.get.mockResolvedValueOnce({ data: { data: prq } });
     fireEvent.click(screen.getByText('PRQ-2026-00001'));
@@ -104,7 +128,7 @@ describe('Stores', () => {
     http.post.mockResolvedValueOnce({ data: { data: { id: 'o2', number: 'PO-2026-00002' } } });
     http.get.mockResolvedValue({ data: { data: po } });
     fireEvent.click(within(dialog).getByRole('button', { name: 'Raise order' }));
-    expect(http.post).toHaveBeenCalledWith('/workshop/stores/purchase-orders', expect.objectContaining({
+    expect(http.post).toHaveBeenCalledWith('/stores/purchase-orders', expect.objectContaining({
       requisitionId: 'q1', supplierName: 'Oil Co', lines: [{ requisitionLineId: 'ql1', quantity: 10, unitCost: 1000, postingKey: null }],
     }), { _silent: true });
 
@@ -114,6 +138,17 @@ describe('Stores', () => {
     fireEvent.change(within(pane).getByLabelText('Delivery note / supplier invoice no.'), { target: { value: 'DN-1' } });
     http.post.mockResolvedValueOnce({ data: { data: {} } });
     fireEvent.click(within(pane).getByRole('button', { name: 'Record goods received' }));
-    expect(http.post).toHaveBeenCalledWith('/workshop/stores/purchase-orders/o1/receive', { lines: [{ orderLineId: 'ol1', quantity: 4 }], supplierRef: 'DN-1', notes: null });
+    expect(http.post).toHaveBeenCalledWith('/stores/purchase-orders/o1/receive', { lines: [{ orderLineId: 'ol1', quantity: 4 }], supplierRef: 'DN-1', notes: null, inspectionNotes: null });
+  });
+
+  it('opens every page with its banner and filters stock from the cards', () => {
+    show('/stores/stock');
+    expect(screen.getByRole('heading', { level: 1, name: 'Stock' })).toBeInTheDocument();
+    expect(screen.getByText('Every item in every store: on hand, reserved and free, at what cost.')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Open Stock items' })).toHaveAttribute('aria-pressed', 'true');
+    fireEvent.click(screen.getByRole('button', { name: 'Open Out of stock' }));
+    expect(screen.queryByText('BP-1 · Spare parts')).not.toBeInTheDocument(); // the brake pads are in stock
+    fireEvent.click(screen.getByRole('button', { name: 'Open To reorder' }));
+    expect(screen.getByText('BP-1 · Spare parts')).toBeInTheDocument();
   });
 });

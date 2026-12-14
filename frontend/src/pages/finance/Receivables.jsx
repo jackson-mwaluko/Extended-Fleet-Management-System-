@@ -9,9 +9,9 @@ import { useNavigate } from 'react-router-dom';
 import LedgerIcon from '@mui/icons-material/MenuBookOutlined';
 import { ledgerFor } from './_books.jsx';
 import {
-  Alert, Box, Button, Card, Checkbox, Dialog, DialogActions, DialogContent, DialogTitle, Grid, IconButton, InputAdornment, LinearProgress, MenuItem, Stack, TextField,
-  Tooltip, Typography, useTheme,
+  Alert, Box, Button, Card, Checkbox, DialogContent, Grid, IconButton, InputAdornment, LinearProgress, MenuItem, Stack, TextField, Tooltip, Typography, useTheme,
 } from '@mui/material';
+import { Dialog, DialogActions, DialogTitle } from '../../components/common/ModernDialog.jsx';
 import { alpha } from '@mui/material/styles';
 import CloseIcon from '@mui/icons-material/CloseRounded';
 import AddIcon from '@mui/icons-material/AddRounded';

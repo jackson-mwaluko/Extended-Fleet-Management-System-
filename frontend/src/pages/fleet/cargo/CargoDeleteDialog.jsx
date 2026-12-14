@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react';
 import {
-  Alert, Box, Button, CircularProgress, Dialog, DialogActions, DialogContent, DialogTitle, Stack, Typography,
+  Alert, Box, Button, CircularProgress, DialogContent, Stack, Typography,
 } from '@mui/material';
+import { Dialog, DialogActions, DialogTitle } from '../../../components/common/ModernDialog.jsx';
 import WarningAmberOutlinedIcon from '@mui/icons-material/WarningAmberOutlined';
 import { api } from '../../../api/client.js';
 

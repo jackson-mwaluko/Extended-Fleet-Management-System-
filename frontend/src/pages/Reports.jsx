@@ -184,20 +184,20 @@ export default function Reports() {
 
   if (!report) {
     return (
-      <IctShell icon={AssessmentIcon} title="ICT Reports" action={headerAction}>
-        <Skeleton variant="rectangular" height={44} sx={{ borderRadius: '6px', mb: 1.25 }} />
+      <IctShell icon={AssessmentIcon} title="ICT Reports" subtitle="This month's ICT figures, ready to print or export" action={headerAction}>
+        <Skeleton variant="rectangular" height={44} sx={{ borderRadius: '14px', mb: 1.25 }} />
         <Grid container spacing={1.25}>
-          {Array.from({ length: 4 }).map((_, i) => <Grid item xs={6} md={3} key={i}><Skeleton variant="rectangular" height={200} sx={{ borderRadius: '6px' }} /></Grid>)}
+          {Array.from({ length: 4 }).map((_, i) => <Grid item xs={6} md={3} key={i}><Skeleton variant="rectangular" height={200} sx={{ borderRadius: '14px' }} /></Grid>)}
         </Grid>
       </IctShell>
     );
   }
 
   return (
-    <IctShell icon={AssessmentIcon} title="ICT Reports" action={headerAction}>
+    <IctShell icon={AssessmentIcon} title="ICT Reports" subtitle="This month's ICT figures, ready to print or export" action={headerAction}>
       <Box className="ict-report-print" sx={{ '@media print': { '& .no-print': { display: 'none !important' } } }}>
       {report.period && (
-        <Chip size="small" label={report.period} sx={{ mb: 1.25, fontWeight: 700, borderRadius: '4px', bgcolor: (t) => alpha(t.palette.text.primary, 0.06) }} />
+        <Chip size="small" label={report.period} sx={{ mb: 1.25, fontWeight: 700, borderRadius: '8px', bgcolor: (t) => alpha(t.palette.text.primary, 0.06) }} />
       )}
 
       <IctStatStrip items={[
@@ -242,7 +242,7 @@ export default function Reports() {
             { label: 'Follow-ups', value: actionNeeded, icon: WarningAmberIcon, alert: !!actionNeeded },
           ].map(({ label, value, icon: Icon, alert }) => (
             <Stack key={label} direction="row" spacing={0.75} alignItems="center" sx={{ minWidth: 140 }}>
-              <Box sx={{ width: 24, height: 24, borderRadius: '6px', display: 'grid', placeItems: 'center', color: alert ? 'error.main' : 'primary.main', bgcolor: (t) => alpha(alert ? t.palette.error.main : t.palette.primary.main, 0.1) }}>
+              <Box sx={{ width: 24, height: 24, borderRadius: '10px', display: 'grid', placeItems: 'center', color: alert ? 'error.main' : 'primary.main', bgcolor: (t) => alpha(alert ? t.palette.error.main : t.palette.primary.main, 0.1) }}>
                 <Icon sx={{ fontSize: 14 }} />
               </Box>
               <Box>

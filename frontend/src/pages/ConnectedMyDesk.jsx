@@ -1,9 +1,9 @@
 import { useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
-  Alert, Box, Button, ButtonBase, Dialog, DialogActions, DialogContent, DialogTitle, IconButton, Skeleton, Stack,
-  TextField, Tooltip, Typography,
+  Alert, Box, Button, ButtonBase, DialogContent, IconButton, Skeleton, Stack, TextField, Tooltip, Typography,
 } from '@mui/material';
+import { Dialog, DialogActions, DialogTitle } from '../components/common/ModernDialog.jsx';
 import { alpha } from '@mui/material/styles';
 import InboxIcon from '@mui/icons-material/MoveToInboxOutlined';
 import WarningIcon from '@mui/icons-material/WarningAmberOutlined';
@@ -33,6 +33,7 @@ import { api } from '../api/client.js';
 import { Deck } from '../components/dashboard/commandUi.jsx';
 import { useApiData } from '../api/useApiData.js';
 import { useToast } from '../context/ToastContext.jsx';
+import { usePrompt } from '../context/ConfirmContext.jsx';
 import { useAuth } from '../context/AuthContext.jsx';
 import { useI18n } from '../context/I18nContext.jsx';
 import { fleetDriverCode, fleetDriverText } from '../i18n/fleetDriverCopy.js';
@@ -161,6 +162,7 @@ function FocusTile({ icon: Icon, color, label, hint, value, active, onClick }) {
 export default function ConnectedMyDesk() {
   const B = useBrand();
   const navigate = useNavigate(); const { toast } = useToast(); const { lang } = useI18n(); const { user } = useAuth();
+  const ask = usePrompt();
   const L = (text, fallback) => fleetDriverText(lang, text, fallback); const C = (code, fallback) => fleetDriverCode(lang, code, fallback);
   const [tab, setTab] = useState(0), [requestOpen, setRequestOpen] = useState(false), [moduleFilter, setModuleFilter] = useState('');
   const [form, setForm] = useState({ targetModule: 'FLEET', priority: 'MEDIUM', title: '', description: '', dueAt: '' });
@@ -178,7 +180,7 @@ export default function ConnectedMyDesk() {
   // shown in the reader's own language rather than the fetch layer's default.
   const error = primary.error && legacy.error ? L('Could not load My Desk.') : '';
   const load = () => { primary.refresh({ fresh: 1 }); if (primary.error) legacy.refresh({ fresh: 1 }); };
-  const transition = async (id, action, needsNote = false) => { let note = ''; if (needsNote) { note = window.prompt(action === 'RETURN' ? L('Reason for return / what must be corrected') : L('Completion note / evidence summary')); if (!note) return; } try { await api.patch(`/operations/actions/${id}`, { action, note }, { _silent: true }); toast.success(action === 'COMPLETE' ? L('Action completed') : L('Action updated')); load() } catch (e) { toast.error(e.response?.data?.message || L('Could not update action')) } };
+  const transition = async (id, action, needsNote = false) => { let note = ''; if (needsNote) { note = await ask({ title: action === 'RETURN' ? L('Return this action') : L('Complete this action'), label: action === 'RETURN' ? L('Reason for return / what must be corrected') : L('Completion note / evidence summary'), required: true, confirmLabel: action === 'RETURN' ? L('Return') : L('Complete') }); if (!note) return; } try { await api.patch(`/operations/actions/${id}`, { action, note }, { _silent: true }); toast.success(action === 'COMPLETE' ? L('Action completed') : L('Action updated')); load() } catch (e) { toast.error(e.response?.data?.message || L('Could not update action')) } };
   const create = async () => { try { await api.post('/operations/actions', { ...form, sourceModule: 'USER', dueAt: form.dueAt || null }, { _silent: true }); toast.success(L('Action request sent')); setRequestOpen(false); setForm({ targetModule: 'FLEET', priority: 'MEDIUM', title: '', description: '', dueAt: '' }); load() } catch (e) { toast.error(e.response?.data?.message || L('Could not request action')) } };
   const tabs = useMemo(() => [
     { label: L('Requires My Action'), short: L('Requires my action'), hint: L('Waiting on you'), icon: InboxIcon, color: B.main, items: data?.needsAction || [], empty: L('Nothing requires your action right now.') },

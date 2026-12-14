@@ -270,6 +270,54 @@ describe('purchase orders and goods received', () => {
     await expect(svc.receiveGoods(po.id, { lines: [{ orderLineId: padLine.id, quantity: 1 }] }, keeper)).rejects.toThrow(/closed/);
   });
 
+  it('inspects a delivery: only accepted goods go into stock; the rejected stay due and wait to go back', async () => {
+    const pr = await approved();
+    const po = await svc.createPurchaseOrder({ requisitionId: pr.id, supplierName: 'Parts Ltd', lines: pr.lines.map((l) => ({ requisitionLineId: l.id, quantity: l.quantity, ...(l.itemId ? {} : { postingKey: 'COST:WORKSHOP' }) })) }, wsm);
+    const padLine = po.lines.find((l) => l.itemId);
+    await expect(svc.receiveGoods(po.id, { lines: [{ orderLineId: padLine.id, quantity: 10, rejectedQty: 2 }] }, keeper)).rejects.toThrow(/say why it was rejected/);
+    await expect(svc.receiveGoods(po.id, { lines: [{ orderLineId: padLine.id, quantity: 4, rejectedQty: 5, rejectReason: 'DAMAGED' }] }, keeper)).rejects.toThrow(/between 0 and what was delivered/);
+    const grn = await svc.receiveGoods(po.id, { inspectionNotes: 'Two boxes crushed', lines: [{ orderLineId: padLine.id, quantity: 10, rejectedQty: 2, rejectReason: 'DAMAGED', rejectNote: 'crushed boxes' }] }, keeper);
+    expect(grn).toMatchObject({ value: 8000, inspectionStatus: 'PARTIAL', inspectedById: 'u-keeper', inspectionNotes: 'Two boxes crushed' });
+    expect(grn.lines[0]).toMatchObject({ quantity: 8, deliveredQty: 10, rejectedQty: 2, rejectReason: 'Damaged: crushed boxes', returnStatus: 'TO_RETURN' });
+    expect(db.balances.find((b) => b.itemId === 'pad')).toMatchObject({ quantity: 8 });
+    expect(db.poLines.find((l) => l.id === padLine.id).receivedQty).toBe(8); // 2 still due: the replacement
+    expect(notify.mock.calls.some((c) => /goods rejected on/.test(c[0].title) && /Return to Parts Ltd: 2 .*Brake pad.*Damaged: crushed boxes/i.test(c[0].message))).toBe(true);
+    // A delivery rejected in full changes nothing in stock and leaves the order as it was.
+    const before = db.pos.find((o) => o.id === po.id).status;
+    const all = await svc.receiveGoods(po.id, { lines: [{ orderLineId: padLine.id, quantity: 2, rejectedQty: 2, rejectReason: 'WRONG_ITEM' }] }, keeper);
+    expect(all).toMatchObject({ value: 0, inspectionStatus: 'REJECTED' });
+    expect(db.balances.find((b) => b.itemId === 'pad').quantity).toBe(8);
+    expect(db.pos.find((o) => o.id === po.id).status).toBe(before);
+    expect(db.events.some((e) => e.action === 'REJECTED_ON_DELIVERY')).toBe(true);
+  });
+
+  it('reserves stock bought for a department and raises its requisition for Stores to issue', async () => {
+    const pr = await approved({ sourceModule: 'SHEQ', requestingDepartment: 'SHEQ', department: 'SHEQ' });
+    const po = await svc.createPurchaseOrder({ requisitionId: pr.id, supplierName: 'Parts Ltd', lines: [{ requisitionLineId: pr.lines.find((l) => l.itemId).id, quantity: 10 }] }, wsm);
+    await svc.receiveGoods(po.id, { lines: [{ orderLineId: po.lines[0].id, quantity: 6 }] }, keeper);
+    const mr = db.reqs.find((r) => r.purpose === 'DEPARTMENT');
+    expect(mr).toMatchObject({ status: 'APPROVED', department: 'SHEQ', requestedById: 'u-keeper', approvedById: 'u-keeper', warehouseId: 'wh-main' });
+    expect(db.reqLines.find((l) => l.requisitionId === mr.id)).toMatchObject({ itemId: 'pad', quantity: 10, reservedQty: 6 });
+    expect(db.prs.find((r) => r.id === pr.id).materialRequisitionId).toBe(mr.id);
+    // The next delivery tops the same requisition up; no second one.
+    await svc.receiveGoods(po.id, { lines: [{ orderLineId: po.lines[0].id, quantity: 4 }] }, keeper);
+    expect(db.reqs.filter((r) => r.purpose === 'DEPARTMENT')).toHaveLength(1);
+    expect(db.reqLines.find((l) => l.requisitionId === mr.id).reservedQty).toBe(10);
+  });
+
+  it('saves the printed order’s LPO validity and conditions, keeping the other settings', async () => {
+    const admin = { id: 'u-admin', role: 'SUPER_ADMIN' };
+    expect(await svc.procurementSettings('c1')).toMatchObject({ lpoValidDays: 30, poConditions: null, priceTolerancePct: 10 });
+    await svc.saveProcurementSettings('c1', { priceTolerancePct: 5 }, admin);
+    const saved = await svc.saveProcurementSettings('c1', { lpoValidDays: 14, poConditions: ['  Deliver to the main gate only. ', '', 'Quote this order number on the invoice.'] }, admin);
+    expect(saved).toMatchObject({ priceTolerancePct: 5, lpoValidDays: 14, poConditions: ['Deliver to the main gate only.', 'Quote this order number on the invoice.'] });
+    expect(await svc.procurementSettings('c1')).toMatchObject({ priceTolerancePct: 5, lpoValidDays: 14 });
+    expect((await svc.saveProcurementSettings('c1', { poConditions: null }, admin)).poConditions).toBeNull(); // back to the standard wording
+    await expect(svc.saveProcurementSettings('c1', { lpoValidDays: 0 }, admin)).rejects.toThrow(/1 to 365 days/);
+    await expect(svc.saveProcurementSettings('c1', { lpoValidDays: 7.5 }, admin)).rejects.toThrow(/1 to 365 days/);
+    await expect(svc.saveProcurementSettings('c1', { poConditions: Array.from({ length: 16 }, (_, i) => `Condition ${i}`) }, admin)).rejects.toThrow(/At most 15/);
+  });
+
   it('cancels an order nothing was received on', async () => {
     const pr = await approved();
     const po = await svc.createPurchaseOrder({ requisitionId: pr.id, supplierName: 'Parts Ltd', lines: [{ requisitionLineId: pr.lines[0].id, quantity: 10 }] }, wsm);

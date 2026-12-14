@@ -1,9 +1,8 @@
 import { useEffect, useState, useCallback } from 'react';
 import {
-  Box, Grid, Typography, TextField, Button, Table, TableHead, TableRow,
-  TableCell, TableBody, Dialog, DialogTitle, DialogContent, DialogActions, Switch, FormControlLabel, Divider, Stack,
-  Autocomplete, InputAdornment, IconButton, Tooltip,
+  Box, Grid, Typography, TextField, Button, Table, TableHead, TableRow, TableCell, TableBody, DialogContent, Switch, FormControlLabel, Divider, Stack, Autocomplete, InputAdornment, IconButton, Tooltip,
 } from '@mui/material';
+import { Dialog, DialogTitle, DialogActions } from '../../components/common/ModernDialog.jsx';
 import EditIcon from '@mui/icons-material/EditOutlined';
 import PolicyIcon from '@mui/icons-material/GavelRounded';
 import RuleIcon from '@mui/icons-material/RuleRounded';

@@ -1,13 +1,14 @@
 import { useEffect, useState, useCallback } from 'react';
 import {
-  Box, Card, Tabs, Tab, Table, TableHead, TableRow, TableCell, TableBody, Chip, Button, Stack,
-  Dialog, DialogTitle, DialogContent, DialogActions, TextField, MenuItem, Typography,
+  Box, Card, Tabs, Tab, Table, TableHead, TableRow, TableCell, TableBody, Chip, Button, Stack, DialogContent, TextField, MenuItem, Typography,
 } from '@mui/material';
+import { Dialog, DialogTitle, DialogActions } from '../../components/common/ModernDialog.jsx';
 import AddIcon from '@mui/icons-material/Add';
 import FactCheckIcon from '@mui/icons-material/FactCheckOutlined';
 import { api } from '../../api/client.js';
 import { EmptyState } from '../../components/common/ui.jsx';
 import { useToast } from '../../context/ToastContext.jsx';
+import { usePrompt } from '../../context/ConfirmContext.jsx';
 import { pretty } from '../fleet/_shared.js';
 import { SheqShell } from './_ui.jsx';
 
@@ -29,6 +30,7 @@ const REGISTERS = [
 
 export default function SheqRegisters() {
   const { toast } = useToast();
+  const ask = usePrompt();
   const [tab, setTab] = useState('compliance');
   const [rows, setRows] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -84,7 +86,7 @@ export default function SheqRegisters() {
   };
   const rejectRevision = async (doc) => {
     const revision = doc.revisions?.[0]; if (!revision) return;
-    const reason = window.prompt('Why is this document revision being rejected?');
+    const reason = await ask({ title: 'Reject this revision?', label: 'Why is it being rejected?', required: true, confirmLabel: 'Reject', tone: 'danger' });
     if (!reason?.trim()) return;
     try { await api.post(`/sheq/documents/${doc.id}/revisions/${revision.id}/reject`, { reason: reason.trim() }, { _silent: true }); toast.success('Revision rejected'); load(); }
     catch (e) { toast.error(e.response?.data?.message || 'Could not reject revision'); }

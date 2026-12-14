@@ -5,7 +5,8 @@
  * ones stay as history. Reads and saves /fleet/{vehicles|trailers}/:id/card.
  */
 import { useCallback, useEffect, useState } from 'react';
-import { Box, Button, Card, CardContent, Chip, Dialog, DialogActions, DialogContent, DialogTitle, Skeleton, Stack, TextField, Typography } from '@mui/material';
+import { Box, Button, Card, CardContent, Chip, DialogContent, Skeleton, Stack, TextField, Typography } from '@mui/material';
+import { Dialog, DialogActions, DialogTitle } from '../common/ModernDialog.jsx';
 import { alpha } from '@mui/material/styles';
 import CreditCardIcon from '@mui/icons-material/CreditCardOutlined';
 import VisibilityIcon from '@mui/icons-material/VisibilityOutlined';

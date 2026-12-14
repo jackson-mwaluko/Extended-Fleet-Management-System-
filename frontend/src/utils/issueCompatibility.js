@@ -41,6 +41,8 @@ export function normalizeServiceReport(report) {
     asset: null,
     createdAt: report.createdAt,
     updatedAt: report.updatedAt,
+    resolvedAt: report.resolvedAt || null,
+    closedAt: report.closedAt || null,
     raw: report,
   };
 }

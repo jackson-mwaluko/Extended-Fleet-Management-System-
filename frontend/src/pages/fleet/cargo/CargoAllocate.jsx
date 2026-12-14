@@ -20,6 +20,7 @@ export const CONTAINER_LABELS = { C20: '20 ft container', C40: '40 ft container'
 import { useCargoMasters } from './useCargoMasters.js';
 import CargoMasterSelect from './CargoMasterSelect.jsx';
 import RouteMatch from '../../../components/fleet/RouteMatch.jsx';
+import RouteOptions from '../../../components/fleet/RouteOptions.jsx';
 import { REASON_SHORT, operationView, useFleetStatus } from '../../../components/dashboard/FleetStatusBoard.jsx';
 
 const empty = {
@@ -460,6 +461,19 @@ export default function CargoAllocate({ embedded = false, onCreated, onCancel })
                 searchFields={['country']}
               />
             </Grid>
+            {form.loadingLocationId && form.destinationLocationId && (
+              <Grid item xs={12}>
+                <RouteOptions
+                  origin={locations.find((l) => l.id === form.loadingLocationId)?.name}
+                  destination={locations.find((l) => l.id === form.destinationLocationId)?.name}
+                  companyId={companyId}
+                  clientId={form.clientId || null}
+                  clientName={clients.find((c) => c.id === form.clientId)?.name}
+                  selectedRouteId={form.routeId}
+                  onPick={pickRoute}
+                />
+              </Grid>
+            )}
             {laneReady && !form.rate && (
               <Grid item xs={12}>
                 {matchedRate ? (

@@ -9,9 +9,9 @@
  */
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
-  Box, Button, ButtonBase, Dialog, DialogActions, DialogContent, DialogTitle, IconButton, InputAdornment, ListItemIcon, ListItemText,
-  Menu, MenuItem, Skeleton, Stack, TextField, Tooltip, Typography,
+  Box, Button, ButtonBase, DialogContent, IconButton, InputAdornment, ListItemIcon, ListItemText, Menu, MenuItem, Skeleton, Stack, TextField, Tooltip, Typography,
 } from '@mui/material';
+import { Dialog, DialogActions, DialogTitle } from '../../components/common/ModernDialog.jsx';
 import { alpha } from '@mui/material/styles';
 import { DataGrid } from '@mui/x-data-grid';
 import AddIcon from '@mui/icons-material/Add';

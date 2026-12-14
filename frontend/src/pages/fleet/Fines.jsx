@@ -8,9 +8,9 @@
  */
 import { useEffect, useState, useCallback, useMemo } from 'react';
 import {
-  Avatar, Box, Button, ButtonBase, Dialog, DialogActions, DialogContent, Stack, Typography, Alert, Autocomplete, IconButton,
-  InputAdornment, Skeleton, TextField, Tooltip, CircularProgress,
+  Avatar, Box, Button, ButtonBase, DialogContent, Stack, Typography, Alert, Autocomplete, IconButton, InputAdornment, Skeleton, TextField, Tooltip, CircularProgress,
 } from '@mui/material';
+import { Dialog, DialogActions } from '../../components/common/ModernDialog.jsx';
 import { alpha } from '@mui/material/styles';
 import AddIcon from '@mui/icons-material/Add';
 import GavelIcon from '@mui/icons-material/GavelOutlined';

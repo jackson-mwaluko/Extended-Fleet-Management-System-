@@ -1,8 +1,8 @@
 import { useState } from 'react';
 import {
-  Dialog, DialogTitle, DialogContent, DialogActions, Button, Box, Typography,
-  Stack, LinearProgress, ToggleButton, ToggleButtonGroup, Alert,
+  DialogContent, Button, Box, Typography, Stack, LinearProgress, ToggleButton, ToggleButtonGroup, Alert,
 } from '@mui/material';
+import { Dialog, DialogTitle, DialogActions } from './ModernDialog.jsx';
 import PrintIcon from '@mui/icons-material/PrintOutlined';
 import QRCode from 'qrcode';
 

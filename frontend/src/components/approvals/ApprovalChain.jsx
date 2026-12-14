@@ -1,8 +1,8 @@
 import { useMemo, useState } from 'react';
 import {
-  Alert, Avatar, Box, Button, Card, Chip, Dialog, DialogActions, DialogContent, DialogTitle, Grid, IconButton, InputAdornment, Stack,
-  TextField, Tooltip, Typography, alpha,
+  Alert, Avatar, Box, Button, Card, Chip, DialogContent, Grid, IconButton, InputAdornment, Stack, TextField, Tooltip, Typography, alpha,
 } from '@mui/material';
+import { Dialog, DialogActions, DialogTitle } from '../common/ModernDialog.jsx';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import ChevronRightIcon from '@mui/icons-material/ChevronRight';
 import CloseIcon from '@mui/icons-material/Close';
@@ -42,18 +42,20 @@ export function since(d) {
 
 const initials = (name) => String(name || '?').split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0].toUpperCase()).join('');
 const isPayment = (x) => x?.kind === 'PAYMENT_REQUEST';
-const isPurchase = (x) => x?.kind === 'PURCHASE_REQUISITION';
+// A purchase requisition, or the second approval of the supplier chosen for one.
+const isAward = (x) => x?.kind === 'PURCHASE_AWARD';
+const isPurchase = (x) => x?.kind === 'PURCHASE_REQUISITION' || isAward(x);
 /** A numbered document (payment request, purchase requisition) rather than a trip expense. */
 const isDoc = (x) => isPayment(x) || isPurchase(x);
 const DEPT = { COMPLIANCE: 'Compliance', INSURANCE: 'Insurance', GENERAL: 'General', WORKSHOP_STORES: 'Workshop & Stores' };
-const kindNoun = (x) => (isPayment(x) ? 'payment request' : isPurchase(x) ? 'purchase requisition' : 'expense');
+const kindNoun = (x) => (isPayment(x) ? 'payment request' : isAward(x) ? 'supplier choice' : isPurchase(x) ? 'purchase requisition' : 'expense');
 const KindIcon = ({ item }) => (isPayment(item) ? <PaymentsIcon /> : isPurchase(item) ? <StoresIcon /> : <ReceiptIcon />);
 const whatOf = (x) => (isDoc(x)
   ? [x.number, x.description].filter(Boolean).join(' · ')
   : x.description || String(x.category || '').replace(/_/g, ' ').toLowerCase());
 /** Where a case comes from: the trip of an expense, the department and record of a payment request. */
 function SourceChip({ item: x }) {
-  if (isPurchase(x)) return <Chip size="small" icon={<StoresIcon />} label={['Workshop & Stores', x.categoryLabel].filter(Boolean).join(' · ')} variant="outlined" color="secondary" sx={{ borderRadius: '8px', fontWeight: 700, maxWidth: 260 }} />;
+  if (isPurchase(x)) return <Chip size="small" icon={<StoresIcon />} label={[isAward(x) ? 'Supplier choice' : 'Workshop & Stores', x.categoryLabel].filter(Boolean).join(' · ')} variant="outlined" color="secondary" sx={{ borderRadius: '8px', fontWeight: 700, maxWidth: 260 }} />;
   if (isPayment(x)) return <Chip size="small" icon={<PaymentsIcon />} label={[DEPT[x.department] || x.department, x.source?.label].filter(Boolean).join(' · ') || 'Payment request'} variant="outlined" color="secondary" sx={{ borderRadius: '8px', fontWeight: 700, maxWidth: 260 }} />;
   return x.tripNumber ? <Chip size="small" icon={<TripIcon />} label={x.tripNumber} variant="outlined" sx={{ borderRadius: '8px', fontWeight: 700 }} /> : '—';
 }
@@ -316,7 +318,14 @@ function CaseDialog({ item, onClose, onDone }) {
           <Alert severity="warning" icon={<BoltIcon />} sx={{ mb: 2, borderRadius: '12px' }}>You are approving as an emergency approver, on behalf of this level.</Alert>
         )}
         <Grid container spacing={1.25} sx={{ mb: 2.5 }}>
-          {isPurchase(item) ? (
+          {isAward(item) ? (
+            <>
+              <Grid item xs={6}><InfoTile icon={StoresIcon} label="Recommended supplier" value={item.supplierName || '—'} hint={item.requisition?.number ? `for ${item.requisition.number}` : null} /></Grid>
+              <Grid item xs={6}><InfoTile icon={PersonIcon} label="Recommended by" value={item.createdBy?.name || '—'} hint={stamp(item.createdAt)} /></Grid>
+              <Grid item xs={12}><InfoTile icon={ReceiptIcon} label="Why approval is needed" value={(item.reasonText || []).join(' and ') || '—'} hint={item.approvedAmount ? `Requisition approved at ${money(item.approvedAmount, item.currency)}` : null} /></Grid>
+              <Grid item xs={12}><InfoTile icon={ReceiptIcon} label="Why this supplier" value={item.justification || '—'} /></Grid>
+            </>
+          ) : isPurchase(item) ? (
             <>
               <Grid item xs={6}><InfoTile icon={StoresIcon} label="Workshop & Stores" value={item.categoryLabel || '—'} hint={item.urgency && item.urgency !== 'NORMAL' ? item.urgency.toLowerCase() : null} /></Grid>
               <Grid item xs={6}><InfoTile icon={PersonIcon} label="Requested by" value={item.createdBy?.name || '—'} hint={stamp(item.createdAt)} /></Grid>

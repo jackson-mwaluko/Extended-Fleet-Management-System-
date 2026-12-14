@@ -9,9 +9,9 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import {
-  Autocomplete, Avatar, Box, Button, ButtonBase, CircularProgress, Dialog, DialogActions, DialogContent, IconButton, InputAdornment,
-  Skeleton, Stack, TextField, Tooltip, Typography,
+  Autocomplete, Avatar, Box, Button, ButtonBase, CircularProgress, DialogContent, IconButton, InputAdornment, Skeleton, Stack, TextField, Tooltip, Typography,
 } from '@mui/material';
+import { Dialog, DialogActions } from '../../components/common/ModernDialog.jsx';
 import { alpha } from '@mui/material/styles';
 import AssessmentIcon from '@mui/icons-material/AssessmentOutlined';
 import GavelIcon from '@mui/icons-material/GavelOutlined';

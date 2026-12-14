@@ -10,8 +10,9 @@
  */
 import { useCallback, useEffect, useState } from 'react';
 import {
-  Alert, Autocomplete, Box, Button, Dialog, DialogActions, DialogContent, DialogTitle, InputAdornment, Skeleton, Stack, TextField, Tooltip, Typography, useMediaQuery,
+  Alert, Autocomplete, Box, Button, DialogContent, InputAdornment, Skeleton, Stack, TextField, Tooltip, Typography, useMediaQuery,
 } from '@mui/material';
+import { Dialog, DialogActions, DialogTitle } from '../common/ModernDialog.jsx';
 import { Link as RouterLink, useInRouterContext } from 'react-router-dom';
 import { alpha } from '@mui/material/styles';
 import CheckRoundedIcon from '@mui/icons-material/CheckRounded';

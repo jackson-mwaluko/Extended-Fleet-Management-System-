@@ -5,7 +5,8 @@
  * goes into the truck's driver history and the driver exchange history.
  */
 import { useState } from 'react';
-import { Alert, Avatar, Box, Button, Dialog, DialogActions, DialogContent, Stack, TextField, Typography } from '@mui/material';
+import { Alert, Avatar, Box, Button, DialogContent, Stack, TextField, Typography } from '@mui/material';
+import { Dialog, DialogActions } from '../common/ModernDialog.jsx';
 import { alpha } from '@mui/material/styles';
 import LocalShippingIcon from '@mui/icons-material/LocalShippingOutlined';
 import { api } from '../../api/client.js';

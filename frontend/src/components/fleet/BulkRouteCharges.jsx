@@ -8,9 +8,9 @@
  */
 import { useEffect, useMemo, useState } from 'react';
 import {
-  Alert, Box, Button, ButtonBase, Checkbox, CircularProgress, Dialog, DialogActions, DialogContent, DialogTitle, IconButton,
-  InputAdornment, MenuItem, Stack, TextField, Tooltip, Typography,
+  Alert, Box, Button, ButtonBase, Checkbox, CircularProgress, DialogContent, IconButton, InputAdornment, MenuItem, Stack, TextField, Tooltip, Typography,
 } from '@mui/material';
+import { Dialog, DialogActions, DialogTitle } from '../common/ModernDialog.jsx';
 import { alpha } from '@mui/material/styles';
 import CloseIcon from '@mui/icons-material/CloseRounded';
 import SearchIcon from '@mui/icons-material/SearchRounded';
@@ -208,7 +208,7 @@ export default function BulkRouteCharges({ open, onClose, onPosted }) {
         </Button>
       </DialogActions>
 
-      <Dialog open={confirm} onClose={() => !posting && setConfirm(false)} maxWidth="xs" fullWidth PaperProps={{ sx: { borderRadius: '14px' } }}>
+      <Dialog open={confirm} onClose={() => !posting && setConfirm(false)} maxWidth="xs" fullWidth PaperProps={{ sx: { borderRadius: '20px' } }}>
         <DialogTitle sx={{ fontWeight: 850, pb: 0.5 }}>Post {selection.length} charge{selection.length === 1 ? '' : 's'} as paid?</DialogTitle>
         <DialogContent>
           <Box sx={{ p: 1.5, my: 1, borderRadius: '10px', bgcolor: (t) => alpha(t.palette.success.main, 0.07), border: '1px solid', borderColor: (t) => alpha(t.palette.success.main, 0.3) }}>

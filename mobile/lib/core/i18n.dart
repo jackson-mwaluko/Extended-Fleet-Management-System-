@@ -11,6 +11,7 @@ import '../features/fuel/fuel_sw.dart';
 import '../features/hr/hr_sw.dart';
 import '../features/hr/self_service_sw.dart';
 import '../features/leave/leave_sw.dart';
+import '../features/procurement/procurement_sw.dart';
 
 /// English/Swahili copy for the driver app.
 ///
@@ -38,6 +39,8 @@ class Strings {
         ...hrSelfServiceSw,
         ...hrSw,
         ...leaveSw,
+        // Procurement screens (purchase requests, the queue, supplier choices).
+        ...procurementSw,
         ...attendanceSw,
         ..._mobileSw,
         ..._staffSw,

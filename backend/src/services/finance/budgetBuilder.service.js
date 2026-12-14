@@ -327,7 +327,16 @@ export function cleanDrivers(input = {}) {
     fuel: { price: nonNeg(input.fuel?.price, 'Fuel price', 1e6), changes },
     accounts, manual, exclusions,
     scenarios: { downside: scen(input.scenarios?.downside, 'Downside'), upside: scen(input.scenarios?.upside, 'Upside') },
+    notes: input.notes ? String(input.notes).slice(0, 4000) : '',
   };
+}
+
+/** The draft's assumptions with the builder's note added once (pure). */
+export function withBuilderNote(assumptions, note) {
+  const cur = assumptions || '';
+  const add = (note || '').trim();
+  if (!add || cur.includes(add)) return assumptions ?? null;
+  return [cur.trim(), add].filter(Boolean).join('\n\n').slice(0, 8000);
 }
 
 /** Fuel price for each month after the changes (pure). */
@@ -467,7 +476,7 @@ export async function applyBuild(budget, { drivers, accounts = null, baseUpdated
   const updated = await prisma.$transaction(async (tx) => {
     const claimed = await tx.finBudget.updateMany({
       where: { id: budget.id, status: 'DRAFT', ...(base ? { updatedAt: base } : {}) },
-      data: { updatedAt: new Date(), builderInputs: clean, builtAt: new Date(), builtById: user.id },
+      data: { updatedAt: new Date(), builderInputs: clean, builtAt: new Date(), builtById: user.id, assumptions: withBuilderNote(budget.assumptions, clean.notes) },
     });
     if (claimed.count !== 1) {
       const cur = await tx.finBudget.findUnique({ where: { id: budget.id }, select: { status: true } });

@@ -4,7 +4,8 @@
  * the bell and the Notifications page, so clicking a notification always shows
  * what it says before (or instead of) leaving the page you are on.
  */
-import { Box, Button, Dialog, DialogActions, DialogContent, Stack, Typography } from '@mui/material';
+import { Box, Button, DialogContent, Stack, Typography } from '@mui/material';
+import { Dialog, DialogActions } from './ModernDialog.jsx';
 import { alpha } from '@mui/material/styles';
 import NotificationsIcon from '@mui/icons-material/NotificationsActiveOutlined';
 import OpenInNewIcon from '@mui/icons-material/OpenInNewRounded';

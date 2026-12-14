@@ -41,6 +41,7 @@ import {
 } from '../../services/fuel/loss.service.js';
 import { linkIssue, recordFuelIssue } from '../../services/fuel/issue.service.js';
 import { listRoutePlans, saveRoutePlan } from '../../services/fuel/routePlan.service.js';
+import { routeFuelAdvice } from '../../services/fuel/fuelAdvice.service.js';
 import { companyRatesToTzs } from '../../utils/displayCurrency.js';
 
 /* ── Access ───────────────────────────────────────────────────────────────── */
@@ -565,6 +566,12 @@ async function loadCase(req) {
   if (ownDriver && c.driverId !== ownDriver) throw ApiError.notFound('Fuel loss case not found');
   return { c, ownDriver };
 }
+
+/** GET /routes/:id/advice?vehicleId=&startLitres= — litres to buy at each refuel stop for the least cost. */
+export const routeAdvice = asyncHandler(async (req, res) => {
+  const companyId = await companyOf(req);
+  res.json({ success: true, data: await routeFuelAdvice(companyId, req.params.id, { vehicleId: req.query.vehicleId || null, startLitres: req.query.startLitres ?? null }) });
+});
 
 export const getLoss = asyncHandler(async (req, res) => {
   const { c } = await loadCase(req);

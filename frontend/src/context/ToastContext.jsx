@@ -1,6 +1,8 @@
 import { createContext, useContext, useState, useCallback, useEffect, useMemo } from 'react';
 import { Snackbar, Alert, Slide } from '@mui/material';
+import { alpha } from '@mui/material/styles';
 import { setApiErrorHandler } from '../api/client.js';
+import { TYPE } from '../theme/typeScale.js';
 
 const ToastContext = createContext({ toast: () => {} });
 export const useToast = () => useContext(ToastContext);
@@ -62,7 +64,24 @@ export function ToastProvider({ children }) {
         TransitionProps={{ onExited: () => setCurrent(null) }}
         anchorOrigin={{ vertical: 'bottom', horizontal: 'right' }}
       >
-        <Alert onClose={handleClose} severity={current?.severity || 'info'} variant="filled" sx={{ boxShadow: 6, borderRadius: 2 }}>
+        <Alert
+          onClose={handleClose}
+          severity={current?.severity || 'info'}
+          variant="outlined"
+          sx={(t) => {
+            // A card in the app's style: the severity colour on the icon tile and the left edge.
+            const c = t.palette[current?.severity || 'info']?.main || t.palette.info.main;
+            return {
+              minWidth: { sm: 340 }, maxWidth: 480, alignItems: 'center', py: 1, pl: 1.25, pr: 1.5,
+              borderRadius: '16px', border: 1, borderColor: alpha(c, 0.3), borderLeft: `4px solid ${c}`,
+              bgcolor: 'background.paper', color: 'text.primary', fontWeight: 600, fontSize: TYPE.body,
+              boxShadow: t.fleetops?.shadow?.high || 6,
+              '& .MuiAlert-icon': { color: c, opacity: 1, mr: 1.25, p: 0.75, borderRadius: '10px', bgcolor: alpha(c, 0.12), alignSelf: 'center' },
+              '& .MuiAlert-message': { py: 0.5 },
+              '& .MuiAlert-action': { pt: 0, alignSelf: 'center' },
+            };
+          }}
+        >
           {current?.message}
         </Alert>
       </Snackbar>

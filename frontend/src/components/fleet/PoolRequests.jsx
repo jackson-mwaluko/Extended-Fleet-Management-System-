@@ -4,7 +4,8 @@
  * rejects TCs' requests — and where a TC sees and cancels their own.
  */
 import { useCallback, useEffect, useState } from 'react';
-import { Avatar, Box, Button, Chip, CircularProgress, Dialog, DialogContent, IconButton, Stack, Tab, Tabs, TextField, Typography } from '@mui/material';
+import { Avatar, Box, Button, Chip, CircularProgress, DialogContent, IconButton, Stack, Tab, Tabs, TextField, Typography } from '@mui/material';
+import { Dialog } from '../common/ModernDialog.jsx';
 import { alpha } from '@mui/material/styles';
 import CloseIcon from '@mui/icons-material/CloseRounded';
 import CheckIcon from '@mui/icons-material/CheckRounded';

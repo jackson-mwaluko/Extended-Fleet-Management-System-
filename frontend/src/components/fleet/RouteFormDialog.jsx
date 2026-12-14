@@ -6,9 +6,9 @@
  */
 import { useRef, useState } from 'react';
 import {
-  Autocomplete, Box, Button, Chip, Dialog, DialogActions, DialogContent, FormControlLabel, Grid, IconButton, InputAdornment, MenuItem, Stack, Switch,
-  TextField, Tooltip, Typography, useMediaQuery,
+  Autocomplete, Box, Button, Chip, DialogContent, FormControlLabel, Grid, IconButton, InputAdornment, MenuItem, Stack, Switch, TextField, Tooltip, Typography, useMediaQuery,
 } from '@mui/material';
+import { Dialog, DialogActions } from '../common/ModernDialog.jsx';
 import { alpha, useTheme } from '@mui/material/styles';
 import AddIcon from '@mui/icons-material/AddRounded';
 import CloseIcon from '@mui/icons-material/CloseRounded';

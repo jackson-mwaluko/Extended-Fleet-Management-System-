@@ -7,7 +7,8 @@
  * `items` and `history` come from GET /fleet/compliance/assets/:ownerType/:id.
  */
 import { useState } from 'react';
-import { Alert, Box, Button, ButtonBase, Chip, Collapse, Dialog, DialogActions, DialogContent, DialogTitle, IconButton, Stack, TextField, Tooltip, Typography } from '@mui/material';
+import { Alert, Box, Button, ButtonBase, Chip, Collapse, DialogContent, IconButton, Stack, TextField, Tooltip, Typography } from '@mui/material';
+import { Dialog, DialogActions, DialogTitle } from '../common/ModernDialog.jsx';
 import { alpha } from '@mui/material/styles';
 import DescriptionIcon from '@mui/icons-material/DescriptionOutlined';
 import PictureAsPdfIcon from '@mui/icons-material/PictureAsPdfOutlined';

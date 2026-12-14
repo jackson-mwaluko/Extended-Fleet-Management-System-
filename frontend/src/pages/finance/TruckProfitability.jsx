@@ -8,9 +8,9 @@ import { ViewCurrencySelect } from './fxRates.jsx';
 import { useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import {
-  Alert, Box, Button, Card, Dialog, DialogContent, DialogTitle, FormControlLabel, Grid, IconButton, LinearProgress, MenuItem, Stack, Switch, Tab, Tabs,
-  TextField, ToggleButton, ToggleButtonGroup, Tooltip, Typography, useTheme,
+  Alert, Box, Button, Card, DialogContent, FormControlLabel, Grid, IconButton, LinearProgress, MenuItem, Stack, Switch, Tab, Tabs, TextField, ToggleButton, ToggleButtonGroup, Tooltip, Typography, useTheme,
 } from '@mui/material';
+import { Dialog, DialogTitle } from '../../components/common/ModernDialog.jsx';
 import { alpha } from '@mui/material/styles';
 import CloseIcon from '@mui/icons-material/CloseRounded';
 import DownloadIcon from '@mui/icons-material/FileDownloadOutlined';

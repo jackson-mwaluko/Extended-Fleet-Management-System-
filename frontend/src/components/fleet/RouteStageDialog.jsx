@@ -12,9 +12,9 @@
  */
 import { useCallback, useEffect, useState } from 'react';
 import {
-  Alert, Box, Button, Chip, DialogActions, DialogContent, DialogTitle,
-  InputAdornment, Stack, TextField, Typography,
+  Alert, Box, Button, Chip, DialogContent, InputAdornment, Stack, TextField, Typography,
 } from '@mui/material';
+import { DialogActions, DialogTitle } from '../common/ModernDialog.jsx';
 import { alpha } from '@mui/material/styles';
 import TimerIcon from '@mui/icons-material/TimerOutlined';
 import { api } from '../../api/client.js';

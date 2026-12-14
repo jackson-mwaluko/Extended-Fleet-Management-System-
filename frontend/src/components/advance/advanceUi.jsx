@@ -6,8 +6,9 @@
  */
 import { useCallback, useEffect, useState, useSyncExternalStore } from 'react';
 import {
-  Alert, Box, Button, Dialog, DialogActions, DialogContent, DialogTitle, IconButton, Stack, Tab, Tabs, TextField, Tooltip, Typography,
+  Alert, Box, Button, DialogContent, IconButton, Stack, Tab, Tabs, TextField, Tooltip, Typography,
 } from '@mui/material';
+import { Dialog, DialogActions, DialogTitle } from '../common/ModernDialog.jsx';
 import { alpha } from '@mui/material/styles';
 import LockIcon from '@mui/icons-material/LockOutlined';
 import VisibleIcon from '@mui/icons-material/VisibilityOutlined';

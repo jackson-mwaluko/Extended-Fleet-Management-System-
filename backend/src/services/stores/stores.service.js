@@ -122,7 +122,7 @@ export function stockPicture(balances, items, warehouses, now = new Date()) {
     return {
       itemId: it.itemId, sku: it.sku, name: it.name, unit: it.unit, category: it.category,
       quantity: q3(it.quantity), reserved: q3(it.reserved), free: q3(it.free), value: m2(it.value),
-      averageCost: it.quantity.gt(0) ? m2(it.value.div(it.quantity)) : 0, reorderLevel,
+      averageCost: it.quantity.gt(0) ? m2(it.value.div(it.quantity)) : 0, reorderLevel, levelFromStores: it.hasMin,
       low: q3(it.free) <= reorderLevel, idleDays,
       slowMoving: it.quantity.gt(0) && (idleDays == null || idleDays >= SLOW_MOVING_DAYS),
     };
@@ -172,7 +172,7 @@ export async function runStoresReorderAlerts({ now = new Date(), companyIds = nu
       const people = new Set([...(await companyUsers(companyId, REORDER_AUDIENCE).catch(() => [])).map((u) => u.id), ...keepers]);
       const top = pic.low.slice(0, 5).map((r) => `${r.name} (${r.free} ${r.unit || ''} free, reorder at ${r.reorderLevel})`.replace(/ {2}/g, ' ')).join('; ');
       for (const userId of people) {
-        await notify({ userId, type: 'FLEET', severity: 'ACTION_REQUIRED', title: `Stores: ${pic.low.length} item${pic.low.length === 1 ? '' : 's'} to reorder`, message: `${top}${pic.low.length > 5 ? '; …' : ''}`, link: '/workshop/stores' }).then(() => { sent += 1; }).catch(() => null);
+        await notify({ userId, type: 'FLEET', severity: 'ACTION_REQUIRED', title: `Stores: ${pic.low.length} item${pic.low.length === 1 ? '' : 's'} to reorder`, message: `${top}${pic.low.length > 5 ? '; …' : ''}`, link: '/stores/stock' }).then(() => { sent += 1; }).catch(() => null);
       }
       const value = JSON.stringify({ fp, sentAt: now.toISOString() });
       await prisma.setting.upsert({ where: { key: sentKey(companyId) }, create: { key: sentKey(companyId), value }, update: { value } }).catch(() => null);

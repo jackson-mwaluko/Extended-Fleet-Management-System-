@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Autocomplete, Box, Button, Dialog, DialogActions, DialogContent, DialogTitle, FormControlLabel, Grid, LinearProgress, MenuItem, Switch, Table, TableBody, TableCell, TableHead, TableRow, TextField, Typography } from '@mui/material';
+import { Autocomplete, Box, Button, DialogContent, FormControlLabel, Grid, LinearProgress, MenuItem, Switch, Table, TableBody, TableCell, TableHead, TableRow, TextField, Typography } from '@mui/material';
+import { Dialog, DialogActions, DialogTitle } from '../../components/common/ModernDialog.jsx';
 import AddIcon from '@mui/icons-material/Add';
 import DedIcon from '@mui/icons-material/RemoveCircleOutline';
 import ListIcon from '@mui/icons-material/PlaylistAddCheckOutlined';
@@ -11,6 +12,7 @@ import { Foot, HR, HrPageHeader, HrPanel, Kpi, Pill, fit, hrButtonSx, hrFieldSx,
 import { TYPE } from '../../theme/typeScale.js';
 import { Note, PayEmpty, Person, dialogPaper, dialogTitleSx, labelProps } from './payrollUi.jsx';
 import { useToast } from '../../context/ToastContext.jsx';
+import { useConfirm } from '../../context/ConfirmContext.jsx';
 import { usePayrollPermissions } from '../../utils/payrollPermissions.js';
 import { money, label, empName, useEmployeeOptions } from './payrollLookups.js';
 import { dayText } from './payrollUi.jsx';
@@ -111,6 +113,7 @@ function DriverFines({ manage, onRaised }) {
 
 export default function Deductions() {
   const { toast } = useToast();
+  const confirmBox = useConfirm();
   const { can } = usePayrollPermissions();
   const employees = useEmployeeOptions();
   const [rows, setRows] = useState([]);
@@ -119,7 +122,7 @@ export default function Deductions() {
   const load = useCallback(() => { api.get('/payroll/deductions', { params: { active: activeOnly ? 1 : undefined } }).then((r) => setRows(r.data?.data || [])).catch(() => setRows([])); }, [activeOnly]);
   useEffect(load, [load]);
   const stop = async (d) => {
-    if (!window.confirm(`Stop ${d.name} for ${empName(d.employee)}?`)) return;
+    if (!(await confirmBox({ title: `Stop ${d.name} for ${empName(d.employee)}?`, message: 'It is no longer taken from their pay.', confirmLabel: 'Stop deduction', tone: 'danger' }))) return;
     try { await api.delete(`/payroll/deductions/${d.id}`); toast.success('Deduction stopped'); load(); } catch (e) { toast.error(e.response?.data?.message || 'Could not stop it'); }
   };
   const manage = can('payroll.salary.manage');

@@ -12,8 +12,9 @@
  */
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
-  Box, Button, ButtonBase, Dialog, DialogActions, DialogContent, DialogTitle, Grid, IconButton, InputAdornment, MenuItem, Pagination, Stack, TextField, Tooltip, Typography,
+  Box, Button, ButtonBase, DialogContent, Grid, IconButton, InputAdornment, MenuItem, Pagination, Stack, TextField, Tooltip, Typography,
 } from '@mui/material';
+import { Dialog, DialogActions, DialogTitle, fieldIcon } from '../common/ModernDialog.jsx';
 import { alpha } from '@mui/material/styles';
 import AddIcon from '@mui/icons-material/Add';
 import SearchIcon from '@mui/icons-material/SearchRounded';
@@ -27,6 +28,7 @@ import MailIcon from '@mui/icons-material/MailOutline';
 import EditIcon from '@mui/icons-material/EditOutlined';
 import DeleteIcon from '@mui/icons-material/DeleteOutline';
 import BusinessIcon from '@mui/icons-material/BusinessOutlined';
+import TagIcon from '@mui/icons-material/TagRounded';
 import DownloadIcon from '@mui/icons-material/FileDownloadOutlined';
 import { api } from '../../api/client.js';
 import { useToast } from '../../context/ToastContext.jsx';
@@ -369,14 +371,16 @@ export default function ClientsBoard({ onOpenTrips }) {
       </Box>
       </Box>
 
-      <Dialog open={dialog} onClose={() => !saving && setDialog(false)} maxWidth="sm" fullWidth PaperProps={{ sx: { borderRadius: '16px' } }}>
-        <DialogTitle sx={{ fontWeight: 850 }}>{editingId ? 'Edit client' : 'New client'}</DialogTitle>
-        <DialogContent dividers>
+      <Dialog open={dialog} onClose={() => !saving && setDialog(false)} maxWidth="sm" fullWidth>
+        <DialogTitle icon={editingId ? EditIcon : BusinessIcon} subtitle={editingId ? 'Change the client\u2019s name or contact details.' : 'Add a client you carry cargo for, with how to reach them.'}>
+          {editingId ? 'Edit client' : 'New client'}
+        </DialogTitle>
+        <DialogContent>
           <Grid container spacing={2} sx={{ pt: 0.5 }}>
-            <Grid item xs={12}><TextField label="Name" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} onBlur={(e) => setForm({ ...form, name: normalizeMasterText(e.target.value) })} fullWidth required placeholder="INSIGHT FREIGHT" /></Grid>
-            <Grid item xs={12} sm={6}><TextField label="Code" value={form.code} onChange={(e) => setForm({ ...form, code: e.target.value })} fullWidth /></Grid>
-            <Grid item xs={12} sm={6}><TextField label="Phone" value={form.phone} onChange={(e) => setForm({ ...form, phone: e.target.value })} fullWidth /></Grid>
-            <Grid item xs={12}><TextField label="Email" value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} fullWidth /></Grid>
+            <Grid item xs={12}><TextField label="Name" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} onBlur={(e) => setForm({ ...form, name: normalizeMasterText(e.target.value) })} fullWidth required placeholder="e.g. Insight Freight" InputProps={{ startAdornment: fieldIcon(BusinessIcon) }} /></Grid>
+            <Grid item xs={12} sm={6}><TextField label="Code" value={form.code} onChange={(e) => setForm({ ...form, code: e.target.value })} fullWidth placeholder="e.g. INS" InputProps={{ startAdornment: fieldIcon(TagIcon) }} /></Grid>
+            <Grid item xs={12} sm={6}><TextField label="Phone" value={form.phone} onChange={(e) => setForm({ ...form, phone: e.target.value })} fullWidth type="tel" InputProps={{ startAdornment: fieldIcon(PhoneIcon) }} /></Grid>
+            <Grid item xs={12}><TextField label="Email" value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} fullWidth type="email" InputProps={{ startAdornment: fieldIcon(MailIcon) }} /></Grid>
           </Grid>
         </DialogContent>
         <DialogActions>

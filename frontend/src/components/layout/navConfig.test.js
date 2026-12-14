@@ -26,6 +26,23 @@ describe('consolidated navigation', () => {
     expect(allItems.some((item) => item.label === 'My Reported Issues')).toBe(true);
   });
 
+  it('gives Stores & Procurement its own menu group, one link per page, and takes Stores out of Workshop', () => {
+    const stores = NAV.find((entry) => entry.group === 'Stores & Procurement');
+    const sections = Object.fromEntries(stores.children.map((sec) => [sec.section, sec.items.map((i) => i.path)]));
+    expect(sections).toEqual({
+      Overview: ['/stores', '/stores/analytics'],
+      Inventory: ['/stores/stock', '/stores/movements', '/stores/counts', '/stores/warehouses'],
+      'Requests & Issues': ['/stores/requisitions'],
+      Procurement: ['/stores/requests', '/stores/purchasing', '/stores/quotations', '/stores/receipts', '/stores/suppliers'],
+    });
+    // Every department follows its own purchase requests from My Workspace.
+    const self = NAV.find((entry) => entry.group === 'My Workspace').children.flatMap((sec) => sec.items);
+    expect(self.find((i) => i.path === '/procurement/requests')).toMatchObject({ label: 'My Purchase Requests', hideForRoles: ['DRIVER'] });
+    expect(stores.children.flatMap((sec) => sec.items).every((i) => i.storeKeepers === true)).toBe(true);
+    const workshop = NAV.find((entry) => entry.group === 'Workshop and Maintenance');
+    expect(workshop.children.flatMap((sec) => sec.items).some((i) => i.path.includes('stores'))).toBe(false);
+  });
+
   it('does not duplicate Workshop inside Fleet', () => {
     const fleet = NAV.find((entry) => entry.group === 'Fleet and Transport');
     const workshop = NAV.find((entry) => entry.group === 'Workshop and Maintenance');

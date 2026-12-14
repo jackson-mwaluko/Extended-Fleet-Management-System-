@@ -6,9 +6,9 @@
  */
 import { useState } from 'react';
 import {
-  Alert, Autocomplete, Box, Button, Checkbox, Chip, Dialog, DialogActions, DialogContent, DialogTitle, FormControlLabel, IconButton, LinearProgress,
-  MenuItem, Stack, Switch, TextField, Typography, alpha,
+  Alert, Autocomplete, Box, Button, Checkbox, Chip, DialogContent, FormControlLabel, IconButton, LinearProgress, MenuItem, Stack, Switch, TextField, Typography, alpha,
 } from '@mui/material';
+import { Dialog, DialogActions, DialogTitle } from '../../components/common/ModernDialog.jsx';
 import EngineeringIcon from '@mui/icons-material/EngineeringOutlined';
 import CalculateIcon from '@mui/icons-material/CalculateOutlined';
 import FactCheckIcon from '@mui/icons-material/FactCheckOutlined';

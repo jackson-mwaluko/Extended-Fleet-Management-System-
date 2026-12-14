@@ -1,6 +1,7 @@
 import { useEffect, useState, useCallback, useMemo, Suspense, lazy } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
-import { Box, Chip, Button, Typography, Stack, Dialog, DialogTitle, DialogContent, DialogActions, TextField, FormControlLabel, Switch, FormControl, InputLabel, Select, MenuItem, Alert, Autocomplete, IconButton, Table, TableHead, TableRow, TableCell, TableBody, TableContainer, Checkbox, Skeleton } from '@mui/material';
+import { Box, Chip, Button, Typography, Stack, DialogContent, TextField, FormControlLabel, Switch, FormControl, InputLabel, Select, MenuItem, Alert, Autocomplete, IconButton, Table, TableHead, TableRow, TableCell, TableBody, TableContainer, Checkbox, Skeleton } from '@mui/material';
+import { Dialog, DialogTitle, DialogActions } from '../../components/common/ModernDialog.jsx';
 import { alpha } from '@mui/material/styles';
 import BuildIcon from '@mui/icons-material/BuildOutlined';
 import CheckCircleIcon from '@mui/icons-material/CheckCircleOutline';

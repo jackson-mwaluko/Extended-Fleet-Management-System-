@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react';
 import {
-  Alert, Button, Dialog, DialogActions, DialogContent, DialogTitle, TextField,
+  Alert, Button, DialogContent, TextField,
 } from '@mui/material';
+import { Dialog, DialogActions, DialogTitle } from './ModernDialog.jsx';
 
 /*
  * A proper in-app replacement for window.prompt() when a reason/comment is

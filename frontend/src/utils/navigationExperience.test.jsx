@@ -151,3 +151,24 @@ describe('a department manager has one dashboard', () => {
     expect(visible).toContain('/fleet/control-centre'); // pages nested under it are kept
   });
 });
+
+describe('purchase requests', () => {
+  it('are open to every department while Stores & Procurement is on, and closed with it', () => {
+    const user = { role: 'HR_MANAGER' };
+    expect(pathBlockedByModulePolicy({ path: '/procurement/requests', user, moduleVisibility: {} })).toBe(false);
+    expect(pathBlockedByModulePolicy({ path: '/procurement/requests', user, moduleVisibility: { stores: false } })).toBe(true);
+  });
+});
+
+describe('the procurement team', () => {
+  it('works Stores & Procurement, not other modules', () => {
+    for (const role of ['PROCUREMENT_MANAGER', 'PROCUREMENT_OFFICER', 'PROCUREMENT_TRAINEE']) {
+      const user = { role };
+      expect(pathBlockedByModulePolicy({ path: '/stores/requests', user, moduleVisibility: {} })).toBe(false);
+      expect(pathBlockedByModulePolicy({ path: '/stores/quotations', user, moduleVisibility: {} })).toBe(false);
+      expect(pathBlockedByModulePolicy({ path: '/procurement/requests', user, moduleVisibility: {} })).toBe(false);
+      expect(pathBlockedByModulePolicy({ path: '/fleet/trips', user, moduleVisibility: {} })).toBe(true);
+      expect(pathBlockedByModulePolicy({ path: '/compliance', user, moduleVisibility: {} })).toBe(true);
+    }
+  });
+});

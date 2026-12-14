@@ -9,8 +9,9 @@
  */
 import { useEffect, useRef, useState } from 'react';
 import {
-  Avatar, Box, Button, Chip, CircularProgress, Dialog, Grid, IconButton, InputAdornment, MenuItem, Stack, TextField, ToggleButton, ToggleButtonGroup, Typography,
+  Avatar, Box, Button, Chip, CircularProgress, Grid, IconButton, InputAdornment, MenuItem, Stack, TextField, ToggleButton, ToggleButtonGroup, Typography,
 } from '@mui/material';
+import { Dialog } from '../common/ModernDialog.jsx';
 import { alpha } from '@mui/material/styles';
 import CloseIcon from '@mui/icons-material/CloseRounded';
 import ArrowForwardIcon from '@mui/icons-material/ArrowForwardRounded';

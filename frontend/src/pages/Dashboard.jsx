@@ -17,6 +17,7 @@ const DriverWorkspace = lazyWithRetry(() => import('./fleet/DriverWorkspace.jsx'
 const IctDashboard = lazyWithRetry(() => import('./ict/IctDashboard.jsx'));
 const SheqHomeDashboard = lazyWithRetry(() => import('./SheqHomeDashboard.jsx'));
 const WorkshopHomeDashboard = lazyWithRetry(() => import('./WorkshopHomeDashboard.jsx'));
+const StoresHome = lazyWithRetry(() => import('./workshop/Stores.jsx'));
 const TcHomeDashboard = lazyWithRetry(() => import('./TcHomeDashboard.jsx'));
 const FleetDashboard = lazyWithRetry(() => import('./fleet/FleetDashboard.jsx'));
 const Compliance = lazyWithRetry(() => import('./fleet/Compliance.jsx'));
@@ -58,6 +59,8 @@ export default function Dashboard({ forceIct = false }) {
   else if (!forceIct && user?.role === 'SHEQ_MANAGER') Page = SheqDashboard;
   else if (!forceIct && user?.role === 'SHEQ_OFFICER') Page = SheqHomeDashboard;
   else if (!forceIct && user?.role === 'WORKSHOP_MANAGER') Page = WorkshopHomeDashboard;
+  // The procurement team's home is the Stores & Procurement dashboard.
+  else if (!forceIct && ['PROCUREMENT_MANAGER', 'PROCUREMENT_OFFICER', 'PROCUREMENT_TRAINEE'].includes(user?.role)) Page = StoresHome;
   if (forceIct) Page = IctDashboard;
 
   // Pending approvals (trip expenses): a small card that opens the Approvals page. Hidden when empty.

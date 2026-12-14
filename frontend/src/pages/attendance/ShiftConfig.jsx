@@ -7,9 +7,9 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import {
-  Autocomplete, Box, Button, Card, Chip, Skeleton, Dialog, DialogActions, DialogContent, DialogTitle, FormControlLabel, IconButton,
-  MenuItem, Stack, Switch, Tab, Table, TableBody, TableCell, TableHead, TableRow, Tabs, TextField, Tooltip, Typography,
+  Autocomplete, Box, Button, Card, Chip, Skeleton, DialogContent, FormControlLabel, IconButton, MenuItem, Stack, Switch, Tab, Table, TableBody, TableCell, TableHead, TableRow, Tabs, TextField, Tooltip, Typography,
 } from '@mui/material';
+import { Dialog, DialogActions, DialogTitle } from '../../components/common/ModernDialog.jsx';
 import { alpha } from '@mui/material/styles';
 import SetupIcon from '@mui/icons-material/TuneRounded';
 import PlaceIcon from '@mui/icons-material/PlaceOutlined';

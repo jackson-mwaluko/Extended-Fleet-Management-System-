@@ -1,4 +1,5 @@
-import { Box, Card, CardContent, Typography, Chip, Stack, alpha, useTheme, LinearProgress, Dialog, useMediaQuery } from '@mui/material';
+import { Box, Card, CardContent, Typography, Chip, Stack, alpha, useTheme, LinearProgress, useMediaQuery } from '@mui/material';
+import { Dialog } from './ModernDialog.jsx';
 import { useNavigate } from 'react-router-dom';
 import TrendingUpIcon from '@mui/icons-material/TrendingUp';
 import TrendingDownIcon from '@mui/icons-material/TrendingDown';

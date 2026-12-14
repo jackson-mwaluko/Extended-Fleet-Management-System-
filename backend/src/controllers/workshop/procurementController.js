@@ -4,6 +4,8 @@
  * purchase requisition is in the approvals inbox (/api/approvals/purchase/…),
  * so Finance can approve it too. The rules live in services/procurement.
  */
+import { STANDARD_CONDITIONS, purchaseOrderPdf } from '../../services/procurement/purchaseOrderPdf.service.js';
+import { REJECT_REASONS, markReturned } from '../../services/procurement/inspection.service.js';
 import prisma from '../../config/prisma.js';
 import asyncHandler from '../../utils/asyncHandler.js';
 import ApiError from '../../utils/ApiError.js';
@@ -12,7 +14,7 @@ import { PURCHASE_CATEGORIES } from '../../services/approvals/chain.service.js';
 import { loadStockPicture } from '../../services/stores/stores.service.js';
 import { unbilledReceipts } from '../../services/stores/accounting.js';
 import {
-  BUYER_ROLES, ICT_ACCOUNTS, OPEN_PO, OPEN_PR, SERVICE_ACCOUNTS, buyerRolesFor, URGENCIES, cancelPurchaseOrder, cancelPurchaseRequisition, createPurchaseOrder,
+  BUYER_ROLES, QUOTE_ROLES, ICT_ACCOUNTS, OPEN_PO, OPEN_PR, SERVICE_ACCOUNTS, buyerRolesFor, URGENCIES, cancelPurchaseOrder, cancelPurchaseRequisition, createPurchaseOrder,
   createPurchaseRequisition, procurementSettings, purchaseStates, receiveGoods, resubmitPurchaseRequisition, saveProcurementSettings, shortagePrefill,
 } from '../../services/procurement/procurement.service.js';
 import { STORES_REQUEST_ROLES, STORES_VIEW_ROLES } from './storesController.js';
@@ -48,6 +50,8 @@ async function assertView(req) {
 }
 async function assertRequest(req, companyId) {
   if (STORES_REQUEST_ROLES.includes(req.user.role) || (ictScope(req) && ICT_PURCHASE_ROLES.includes(req.user.role))) return;
+  // The Procurement Manager and Officers raise restocking requisitions (not material requests).
+  if (!ictScope(req) && ['PROCUREMENT_MANAGER', 'PROCUREMENT_OFFICER'].includes(req.user.role)) return;
   if ((await keeperOf(req.user, companyId)).size) return;
   throw ApiError.forbidden('You cannot raise purchase requisitions');
 }
@@ -145,13 +149,19 @@ export const procurementOverview = asyncHandler(async (req, res) => {
     receivedNotBilled: grns.length,
     receivedNotBilledValue: Math.round(grns.reduce((s, r) => s + r.value, 0) * 100) / 100,
     priceTolerancePct: settings.priceTolerancePct,
+    // The full settings for the Super Admin's settings dialog, and the printed order's wording.
+    settings: { priceTolerancePct: settings.priceTolerancePct, evaluationWeights: settings.evaluationWeights, lpoValidDays: settings.lpoValidDays ?? 30, poConditions: settings.poConditions || null },
+    standardConditions: STANDARD_CONDITIONS,
+    rejectReasons: Object.entries(REJECT_REASONS).map(([value, label]) => ({ value, label })),
     suppliers: await prisma.vendor.findMany({ where: { OR: [{ companyId: req.actingCompanyId || req.user.companyId || undefined }, { allCompanies: true }, { companyId: null }] }, select: { id: true, name: true }, orderBy: { name: 'asc' }, take: 1000 }).catch(() => []),
     categories: Object.entries(PURCHASE_CATEGORIES).map(([value, label]) => ({ value, label })),
     serviceAccounts: Object.entries(SERVICE_ACCOUNTS).map(([value, label]) => ({ value, label })),
     urgencies: URGENCIES,
     can: {
-      request: STORES_REQUEST_ROLES.includes(req.user.role) || (await keeperOf(req.user)).size > 0,
+      request: STORES_REQUEST_ROLES.includes(req.user.role) || ['PROCUREMENT_MANAGER', 'PROCUREMENT_OFFICER'].includes(req.user.role) || (await keeperOf(req.user)).size > 0,
       buy: BUYER_ROLES.includes(req.user.role),
+      // The Procurement Trainee records quotes too, without buying.
+      quote: QUOTE_ROLES.includes(req.user.role),
       receive: BUYER_ROLES.includes(req.user.role) || (await keeperOf(req.user)).size > 0,
       settings: req.user.role === 'SUPER_ADMIN',
     },
@@ -237,6 +247,23 @@ export const listPurchaseOrders = asyncHandler(async (req, res) => {
   res.json({ success: true, data: rows.map((o) => shapePo(o, n)) });
 });
 
+/**
+ * GET /purchase-orders/:id/pdf?kind=PO|LPO&download=1: the order on the company letterhead,
+ * as a Purchase Order or a Local Purchase Order.
+ */
+export const purchaseOrderPdfHandler = asyncHandler(async (req, res) => {
+  await assertView(req);
+  const po = await inScope(req, await prisma.purchaseOrder.findUnique({ where: { id: req.params.id }, include: { requisition: { select: { category: true } } } }), 'Purchase order');
+  inPurchaseScope(req, po.requisition?.category || null, 'Purchase order');
+  const kind = String(req.query.kind || 'PO').toUpperCase() === 'LPO' ? 'LPO' : 'PO';
+  const out = await purchaseOrderPdf(po.id, kind);
+  if (!out) throw ApiError.notFound('Purchase order not found');
+  res.setHeader('Content-Type', 'application/pdf');
+  res.setHeader('Content-Disposition', `${req.query.download ? 'attachment' : 'inline'}; filename="${out.number}.pdf"`);
+  res.setHeader('Cache-Control', 'private, no-store');
+  res.send(out.buffer);
+});
+
 export const getPurchaseOrder = asyncHandler(async (req, res) => {
   await assertView(req);
   res.json({ success: true, data: await onePo(req, req.params.id) });
@@ -264,6 +291,13 @@ export const cancelPurchaseOrderHandler = asyncHandler(async (req, res) => {
   await assertBuyer(req, po.companyId, null, po.requisition?.category || null);
   await cancelPurchaseOrder(po.id, req.user, { reason: req.body?.reason });
   res.json({ success: true, data: await onePo(req, po.id) });
+});
+
+/** POST /goods-receipts/:id/returned { reference, lineIds?, notes? }: rejected goods sent back to the supplier. */
+export const returnedToSupplier = asyncHandler(async (req, res) => {
+  const grn = await inScope(req, await prisma.goodsReceipt.findUnique({ where: { id: req.params.id }, include: { order: { select: { warehouseId: true, requisition: { select: { category: true } } } } } }), 'Goods received note');
+  await assertBuyer(req, grn.companyId, grn.order?.warehouseId || null, grn.order?.requisition?.category || null);
+  res.json({ success: true, data: await markReturned(grn.id, req.body || {}, req.user) });
 });
 
 export const listGoodsReceipts = asyncHandler(async (req, res) => {

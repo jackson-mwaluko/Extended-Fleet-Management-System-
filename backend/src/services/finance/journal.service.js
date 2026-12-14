@@ -17,6 +17,11 @@
  * Cr its payable (accounts set per category by Finance, payments/categories.js);
  * each payment → Dr the payable, Cr the bank/cash account it was paid from.
  *
+ * Supplier advances (procurement payment terms): an advance is a payment request
+ * of category SUPPLIER_ADVANCE (Dr Supplier advances, Cr AP; paid Dr AP, Cr bank);
+ * when the order's bill is approved the advance is applied as a supplier payment
+ * of method ADVANCE: Dr AP, Cr Supplier advances.
+ *
  * Insurance policies (services/insurance/accounting.js): the premium is
  * prepaid insurance when the policy goes live, spread monthly to expense.
  */
@@ -36,6 +41,8 @@ export const MANUAL_ACCOUNTS = [
   { key: 'IT_EQUIPMENT', label: 'IT equipment (laptops, desktops, network, phones)', type: 'ASSET', group: 'Fixed assets' },
   { key: 'ACCUM_DEPRECIATION', label: 'Accumulated depreciation', type: 'ASSET', group: 'Fixed assets' },
   { key: 'PREPAYMENTS', label: 'Prepayments & deposits', type: 'ASSET', group: 'Other receivables' },
+  // Money paid to suppliers before their bill (procurement payment terms), cleared against the bill.
+  { key: 'SUPPLIER_ADVANCES', label: 'Supplier advances', type: 'ASSET', group: 'Other receivables' },
   { key: 'OTHER_RECEIVABLE', label: 'Other receivables', type: 'ASSET', group: 'Other receivables' },
   { key: 'ACCRUED_EXPENSES', label: 'Accrued expenses', type: 'LIABILITY', group: 'Other payables' },
   { key: 'OTHER_PAYABLE', label: 'Other payables', type: 'LIABILITY', group: 'Other payables' },
@@ -129,7 +136,8 @@ export function buildJournal(docs, { from = null, to = null } = {}) {
     out.push(...entry(`GRN_SERVICE:${l.id}`, l.receipt?.receivedAt, `Goods received ${l.receipt?.number || ''} · ${l.orderLine?.description || 'service'}`, l.receipt?.currency || 'TZS', serviceLegs(l)));
   }
   for (const p of docs.payments || []) {
-    const cash = p.accountId ? `CASH:${p.accountId}` : 'SUSPENSE';
+    // An advance applied to the bill clears Supplier advances, not the bank.
+    const cash = p.method === 'ADVANCE' ? 'SUPPLIER_ADVANCES' : p.accountId ? `CASH:${p.accountId}` : 'SUSPENSE';
     out.push(...entry(`PAYMENT:${p.id}`, p.paidAt, `Payment ${p.number}`, p.currency, [{ key: 'AP', side: 'D', amount: p.amount }, { key: cash, side: 'C', amount: p.amount }]));
     if (p.reversedAt) out.push(...entry(`PAYMENT_REVERSAL:${p.id}`, p.reversedAt, `Reversal of ${p.number}`, p.currency, [{ key: cash, side: 'D', amount: p.amount }, { key: 'AP', side: 'C', amount: p.amount }]));
   }

@@ -8,7 +8,7 @@ vi.mock('@google/model-viewer', () => ({}));
 const vehicle = { id: 'v1', registrationNumber: 'T101EPN', make: 'HOWO', model: 'T7H 430', year: 2023, status: 'AVAILABLE', currentOdometer: 128540, ownerName: 'SSN LIMITED' };
 const store = vi.hoisted(() => ({ data: {} }));
 const http = vi.hoisted(() => ({ get: vi.fn(async (url) => ({ data: { data: url.startsWith('/preferences') ? { hidden: [] } : store.data[url] ?? [] } })), post: vi.fn(), put: vi.fn() }));
-vi.mock('../../api/client.js', () => ({ api: http }));
+vi.mock('../../api/client.js', () => ({ api: http, getActingCompany: () => null }));
 vi.mock('../../context/ToastContext.jsx', () => ({ useToast: () => ({ toast: { success: vi.fn(), error: vi.fn() } }) }));
 vi.mock('../../utils/fleetPermissions.js', () => ({ useFleetPermissions: () => ({ can: () => true }) }));
 const { default: VehicleDetail } = await import('./VehicleDetail.jsx');

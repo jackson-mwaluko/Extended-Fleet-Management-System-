@@ -10,8 +10,9 @@
  */
 import { useState } from 'react';
 import {
-  Alert, Box, Button, ButtonBase, Collapse, Dialog, DialogActions, DialogContent, IconButton, Stack, TextField, Tooltip, Typography,
+  Alert, Box, Button, ButtonBase, Collapse, DialogContent, IconButton, Stack, TextField, Tooltip, Typography,
 } from '@mui/material';
+import { Dialog, DialogActions } from '../../common/ModernDialog.jsx';
 import { alpha } from '@mui/material/styles';
 import CheckCircleIcon from '@mui/icons-material/CheckCircleRounded';
 import LockIcon from '@mui/icons-material/LockOutlined';

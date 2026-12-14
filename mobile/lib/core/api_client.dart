@@ -299,12 +299,13 @@ class ApiClient {
   }
 
   /// Uploads a photo to a Fleet upload endpoint and returns `{key, url}`.
-  Future<Map<String, dynamic>> upload(XFile file, {String path = '/fleet/uploads', String field = 'file'}) async {
+  /// [fields] go with the file (e.g. a document type).
+  Future<Map<String, dynamic>> upload(XFile file, {String path = '/fleet/uploads', String field = 'file', Map<String, dynamic> fields = const {}}) async {
     // A file picked from Files may have no plain path (Android content URI): send its bytes then.
     final part = file.path.isNotEmpty && File(file.path).existsSync()
         ? await MultipartFile.fromFile(file.path, filename: file.name)
         : MultipartFile.fromBytes(await file.readAsBytes(), filename: file.name);
-    final form = FormData.fromMap({field: part});
+    final form = FormData.fromMap({...fields, field: part});
     final data = await post(path, form);
     return Map<String, dynamic>.from(data as Map);
   }

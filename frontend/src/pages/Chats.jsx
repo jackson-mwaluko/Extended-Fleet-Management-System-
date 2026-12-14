@@ -1,9 +1,9 @@
 import { useEffect, useLayoutEffect, useState, useCallback, useRef, useMemo } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import {
-  Box, Card, List, ListItemButton, ListItemAvatar, ListItemText, Avatar, Typography, TextField,
-  Button, IconButton, Stack, Divider, Dialog, DialogTitle, DialogContent, InputAdornment, CircularProgress, Tooltip, useMediaQuery,
+  Box, Card, List, ListItemButton, ListItemAvatar, ListItemText, Avatar, Typography, TextField, Button, IconButton, Stack, Divider, DialogContent, InputAdornment, CircularProgress, Tooltip, useMediaQuery,
 } from '@mui/material';
+import { Dialog, DialogTitle } from '../components/common/ModernDialog.jsx';
 import { alpha, useTheme } from '@mui/material/styles';
 import SendRoundedIcon from '@mui/icons-material/SendRounded';
 import EditSquareIcon from '@mui/icons-material/EditNoteRounded';

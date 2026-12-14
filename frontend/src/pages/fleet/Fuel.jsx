@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState, useCallback } from 'react';
 import IssueFuelDialog from '../../components/fleet/IssueFuelDialog.jsx';
-import { Box, Card, Button, Stack, TextField, MenuItem, Dialog, DialogTitle, DialogContent, DialogActions, Grid, Typography, Skeleton } from '@mui/material';
+import { Box, Card, Button, Stack, TextField, MenuItem, DialogContent, Grid, Typography, Skeleton } from '@mui/material';
+import { Dialog, DialogTitle, DialogActions } from '../../components/common/ModernDialog.jsx';
 import AddIcon from '@mui/icons-material/Add';
 import PendingIcon from '@mui/icons-material/HourglassTopRounded';
 import IssueIcon from '@mui/icons-material/LocalGasStationOutlined';

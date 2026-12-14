@@ -27,7 +27,10 @@ final chainInboxProvider = FutureProvider.autoDispose<Json>((ref) async {
 /// /approvals/payment/:id, trip expenses at /approvals/expense/:id; an item
 /// that names its own actionPath (purchase requisitions) is decided there.
 bool isPaymentItem(Json item) => item.str('kind') == 'PAYMENT_REQUEST';
-bool isPurchaseItem(Json item) => item.str('kind') == 'PURCHASE_REQUISITION';
+bool isPurchaseItem(Json item) => item.str('kind') == 'PURCHASE_REQUISITION' || isAwardItem(item);
+
+/// The second approval: the supplier Procurement recommends after comparing quotes.
+bool isAwardItem(Json item) => item.str('kind') == 'PURCHASE_AWARD';
 String _base(String id, bool payment, String? actionPath) => actionPath ?? '/approvals/${payment ? 'payment' : 'expense'}/$id';
 
 /// Approve the level waiting on this user (POST …/:id/approve).

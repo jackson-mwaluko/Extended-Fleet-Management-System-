@@ -9,9 +9,9 @@
  */
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
-  Autocomplete, Box, Button, ButtonBase, CircularProgress, Dialog, DialogActions, DialogContent, IconButton, InputAdornment,
-  Skeleton, Stack, TextField, Tooltip, Typography,
+  Autocomplete, Box, Button, ButtonBase, CircularProgress, DialogContent, IconButton, InputAdornment, Skeleton, Stack, TextField, Tooltip, Typography,
 } from '@mui/material';
+import { Dialog, DialogActions } from '../../components/common/ModernDialog.jsx';
 import { alpha } from '@mui/material/styles';
 import HourglassTopIcon from '@mui/icons-material/HourglassTopOutlined';
 import AddIcon from '@mui/icons-material/AddOutlined';

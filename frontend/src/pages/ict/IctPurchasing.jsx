@@ -18,8 +18,8 @@ import { useApiData } from '../../api/useApiData.js';
 import { useAuth } from '../../context/AuthContext.jsx';
 import { useToast } from '../../context/ToastContext.jsx';
 import { day, money } from '../../components/payments/PaymentRequestParts.jsx';
-import { PageTitle } from '../../components/dashboard/FigureTile.jsx';
-import { CountPills, KpiCard, ModernTable, Panel } from '../finance/modernUi.jsx';
+import { CountPills, ModernTable } from '../finance/modernUi.jsx';
+import { IctCard, IctMiniCard, IctPageHeader, IctStatRow, ictActionBtnSx, ictPageSx } from './_ui.jsx';
 import {
   PO_STATUS, PR_STATUS, PurchaseOrderDialog, PurchaseOrderDrawer, PurchaseRequisitionDialog, PurchaseRequisitionDrawer, StatusChip, UrgencyChip,
 } from '../workshop/ProcurementParts.jsx';
@@ -62,19 +62,18 @@ export default function IctPurchasing() {
   const onOrder = (pos.data || []).filter((o) => PO_FILTERS.OPEN.includes(o.status)).reduce((s, o) => s + Number(o.outstandingValue || 0), 0);
 
   return (
-    <Box>
-      <PageTitle icon={CartIcon} title="ICT Purchasing" lede="Laptops, network equipment, licences and ICT services: requested, approved by ICT and Finance, ordered, received and billed.">
-        {can.request && <Button variant="contained" disableElevation startIcon={<AddIcon />} onClick={() => setDialog({ type: 'pr' })} sx={{ textTransform: 'none', fontWeight: 800, borderRadius: '12px' }}>New purchase request</Button>}
-      </PageTitle>
+    <Box sx={ictPageSx}>
+      <IctPageHeader icon={CartIcon} title="ICT Purchasing" subtitle="Laptops, network equipment, licences and ICT services: requested, approved by ICT and Finance, ordered, received and billed"
+        action={can.request ? <Button variant="contained" disableElevation startIcon={<AddIcon />} onClick={() => setDialog({ type: 'pr' })} sx={ictActionBtnSx}>New purchase request</Button> : null} />
 
-      <Grid container spacing={1.5} sx={{ mb: 2 }}>
-        <Grid item xs={12} sm={6} lg={3}><KpiCard icon={HourglassIcon} color="#d97706" label="Waiting for approval" value={prCount('SUBMITTED')} loading={prs.loading} onClick={() => { setView('prs'); setPrFilter('SUBMITTED'); }} /></Grid>
-        <Grid item xs={12} sm={6} lg={3}><KpiCard icon={AssignmentIcon} color="#4f46e5" label="Approved, to order" value={prCount('TO_ORDER')} loading={prs.loading} onClick={() => { setView('prs'); setPrFilter('TO_ORDER'); }} /></Grid>
-        <Grid item xs={12} sm={6} lg={3}><KpiCard icon={PaidIcon} color="#0891b2" label="On order (still due)" value={money(onOrder)} loading={pos.loading} onClick={() => { setView('pos'); setPoFilter('OPEN'); }} /></Grid>
-        <Grid item xs={12} sm={6} lg={3}><KpiCard icon={ReceiptIcon} color="#16a34a" label="Receipts not yet billed" value={(grns.data || []).filter((g) => !g.bill).length} loading={grns.loading} onClick={() => setView('grns')} /></Grid>
-      </Grid>
+      <IctStatRow>
+        <IctMiniCard icon={HourglassIcon} color="warning" label="Waiting for approval" value={prs.loading ? '—' : prCount('SUBMITTED')} selected={view === 'prs' && prFilter === 'SUBMITTED'} onClick={() => { setView('prs'); setPrFilter('SUBMITTED'); }} />
+        <IctMiniCard icon={AssignmentIcon} color="primary" label="Approved, to order" value={prs.loading ? '—' : prCount('TO_ORDER')} selected={view === 'prs' && prFilter === 'TO_ORDER'} onClick={() => { setView('prs'); setPrFilter('TO_ORDER'); }} />
+        <IctMiniCard icon={PaidIcon} color="info" label="On order (still due)" value={pos.loading ? '—' : money(onOrder)} selected={view === 'pos' && poFilter === 'OPEN'} onClick={() => { setView('pos'); setPoFilter('OPEN'); }} />
+        <IctMiniCard icon={ReceiptIcon} color="success" label="Receipts not yet billed" value={grns.loading ? '—' : (grns.data || []).filter((g) => !g.bill).length} selected={view === 'grns'} onClick={() => setView('grns')} />
+      </IctStatRow>
 
-      <Panel icon={CartIcon} title="Purchases" hint="Request → ICT purchase approval chain → order → goods received → Finance bills it. Equipment received is added to the asset register (capitalised); software and services are expensed.">
+      <IctCard icon={CartIcon} title="Purchases" hint="Request → ICT purchase approval chain → order → goods received → Finance bills it. Equipment received is added to the asset register (capitalised); software and services are expensed.">
         <Stack direction={{ xs: 'column', md: 'row' }} spacing={1.5} sx={{ mb: 2 }} alignItems={{ md: 'center' }}>
           <CountPills value={view} onChange={setView} items={[['prs', 'Purchase requests', 'primary', (prs.data || []).length], ['pos', 'Purchase orders', 'info', (pos.data || []).length], ['grns', 'Goods received', 'success', (grns.data || []).length]]} />
           <Box sx={{ flex: 1 }} />
@@ -112,7 +111,7 @@ export default function IctPurchasing() {
             { key: 'bill', label: 'Supplier bill', render: (r) => (r.bill ? <Chip size="small" color="success" variant="outlined" label={`${r.bill.number} · ${String(r.bill.status).toLowerCase().replace(/_/g, ' ')}`} /> : <Chip size="small" color="warning" variant="outlined" label="Not billed yet" />) },
           ]} />
         )}
-      </Panel>
+      </IctCard>
 
       {dialog?.type === 'pr' && <PurchaseRequisitionDialog ict base={BASE} items={[]} warehouses={[]} onClose={() => setDialog(null)} onDone={(r) => { setDialog(null); refreshAll(); setView('prs'); showPr(r.id); }} />}
       {dialog?.type === 'po' && <PurchaseOrderDialog base={BASE} pr={dialog.pr} suppliers={m.suppliers || []} serviceAccounts={accounts} onClose={() => setDialog(null)} onDone={(o) => { setDialog(null); setOpenPr(null); refreshAll(); setView('pos'); showPo(o.id); }} />}

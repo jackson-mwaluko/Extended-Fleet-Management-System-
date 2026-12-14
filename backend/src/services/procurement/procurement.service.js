@@ -25,8 +25,10 @@ import {
   companyUsers, emergencyPeople, getChain, isEmergency, levelLabel, levelPeople, levelsFor, nameOf, PURCHASE_CATEGORIES,
 } from '../approvals/chain.service.js';
 import { approvalProgress } from '../payments/paymentRequest.service.js';
-import { defaultWarehouse, nextStoresNumber, receiveStock, storeItem, warehouseOf } from '../stores/stock.service.js';
-import { topUpWaiting, lineState } from '../stores/requisitions.service.js';
+import { describePlan, normalisePlan, raiseAdvanceRequests, tellFinanceOfTerms } from './paymentTerms.service.js';
+import { defaultWarehouse, nextStoresNumber, receiveStock, reserveStock, storeItem, warehouseOf } from '../stores/stock.service.js';
+import { createRequisition, topUpWaiting, lineState } from '../stores/requisitions.service.js';
+import { inspectLines, inspectionStatusOf, issueToDepartment, tellRejected } from './inspection.service.js';
 import { generateAssetCode } from '../../utils/assetCode.js';
 
 const D = (n) => new Decimal(n == null || n === '' ? 0 : n);
@@ -39,12 +41,25 @@ export const ORDERABLE_PR = ['APPROVED', 'PARTIALLY_ORDERED'];
 export const OPEN_PO = ['ISSUED', 'PARTIALLY_RECEIVED'];
 export const URGENCIES = ['NORMAL', 'URGENT', 'EMERGENCY'];
 // Who raises orders and receives goods (a store keeper receives into their own store).
-export const BUYER_ROLES = ['SUPER_ADMIN', 'WORKSHOP_MANAGER', 'DEPARTMENT_MANAGER'];
+/*
+ * The procurement team. Workshop and Department Managers keep buying as before.
+ *   Procurement Manager  everything a buyer does, assigns requests to the team, can sit on approval chains
+ *   Procurement Officer  takes requests, sends for quotes, recommends suppliers, raises orders, receives goods
+ *   Procurement Trainee  sees the queue, records supplier quotes and documents, comments; nothing that commits money
+ */
+export const PROCUREMENT_TEAM = ['PROCUREMENT_MANAGER', 'PROCUREMENT_OFFICER', 'PROCUREMENT_TRAINEE'];
+export const BUYER_ROLES = ['SUPER_ADMIN', 'WORKSHOP_MANAGER', 'DEPARTMENT_MANAGER', 'PROCUREMENT_MANAGER', 'PROCUREMENT_OFFICER'];
+/** Who records supplier quotes and their documents (buyers, and the trainee). */
+export const QUOTE_ROLES = [...BUYER_ROLES, 'PROCUREMENT_TRAINEE'];
+/** Who may put another buyer in charge of a request (anyone in BUYER_ROLES may take one themselves). */
+export const ASSIGN_OTHERS_ROLES = ['SUPER_ADMIN', 'PROCUREMENT_MANAGER', 'WORKSHOP_MANAGER', 'DEPARTMENT_MANAGER'];
+/** Who records quotes for a category (pure). */
+export const quoteRolesFor = (category) => (category === 'ICT' ? ICT_BUYER_ROLES : QUOTE_ROLES);
 // ICT buys its own equipment, licences and services (category ICT).
 export const ICT_BUYER_ROLES = ['SUPER_ADMIN', 'ICT_ADMIN'];
 export const buyerRolesFor = (category) => (category === 'ICT' ? ICT_BUYER_ROLES : BUYER_ROLES);
 /** Where a purchase's notices point: ICT purchasing for ICT, else Workshop Stores. */
-export const purchasingLink = (category) => (category === 'ICT' ? '/ict/purchasing' : '/workshop/stores?tab=purchasing');
+export const purchasingLink = (category) => (category === 'ICT' ? '/ict/purchasing' : '/stores/purchasing');
 const FINANCE_TELL = ['FINANCE_MANAGER', 'FINANCE_OFFICER'];
 
 // Item category → purchase category (for the approval chain override).
@@ -79,7 +94,10 @@ const DEFAULT_SERVICE_ACCOUNT = {
 
 /* ── Settings ─────────────────────────────────────────────────────────── */
 
-export const DEFAULT_PROCUREMENT_SETTINGS = { priceTolerancePct: 10 };
+// evaluationWeights: how quotes are scored (services/procurement/award.service.js), in per cent.
+// lpoValidDays / poConditions: the printed PO and LPO (purchaseOrderPdf.service.js); no conditions = the standard wording.
+export const DEFAULT_PROCUREMENT_SETTINGS = { priceTolerancePct: 10, evaluationWeights: { price: 50, quality: 20, delivery: 15, warranty: 10, terms: 5 }, lpoValidDays: 30, poConditions: null };
+export const MAX_PO_CONDITIONS = 15;
 const settingsKey = (companyId) => `procurement.settings.${companyId}`;
 export async function procurementSettings(companyId) {
   const row = companyId ? await prisma.setting.findUnique({ where: { key: settingsKey(companyId) } }).catch(() => null) : null;
@@ -88,12 +106,41 @@ export async function procurementSettings(companyId) {
   return { ...DEFAULT_PROCUREMENT_SETTINGS, ...saved };
 }
 export async function saveProcurementSettings(companyId, input, actor) {
-  const pct = Number(input?.priceTolerancePct);
+  const current = await procurementSettings(companyId);
+  const pct = input?.priceTolerancePct === undefined ? current.priceTolerancePct : Number(input.priceTolerancePct);
   if (!Number.isFinite(pct) || pct < 0 || pct > 100) throw ApiError.badRequest('Price tolerance must be between 0 and 100 per cent');
-  const value = JSON.stringify({ priceTolerancePct: pct });
+  let weights = current.evaluationWeights;
+  if (input?.evaluationWeights !== undefined) {
+    const w = input.evaluationWeights || {};
+    weights = {};
+    for (const k of Object.keys(DEFAULT_PROCUREMENT_SETTINGS.evaluationWeights)) {
+      const v = Number(w[k] ?? 0);
+      if (!Number.isFinite(v) || v < 0 || v > 100) throw ApiError.badRequest('Each evaluation weight is between 0 and 100');
+      weights[k] = v;
+    }
+    if (Object.values(weights).reduce((a, b) => a + b, 0) <= 0) throw ApiError.badRequest('Give at least one evaluation criterion a weight');
+  }
+  // The printed order: how long an LPO stays valid, and its conditions (none = the standard wording).
+  let lpoValidDays = current.lpoValidDays ?? DEFAULT_PROCUREMENT_SETTINGS.lpoValidDays;
+  if (input?.lpoValidDays !== undefined) {
+    lpoValidDays = Number(input.lpoValidDays);
+    if (!Number.isInteger(lpoValidDays) || lpoValidDays < 1 || lpoValidDays > 365) throw ApiError.badRequest('An LPO is valid for 1 to 365 days');
+  }
+  let poConditions = current.poConditions ?? null;
+  if (input?.poConditions !== undefined) {
+    if (input.poConditions === null) poConditions = null;
+    else {
+      if (!Array.isArray(input.poConditions)) throw ApiError.badRequest('Conditions are a list');
+      const list = input.poConditions.map((c) => String(c ?? '').trim()).filter(Boolean);
+      if (list.length > MAX_PO_CONDITIONS) throw ApiError.badRequest(`At most ${MAX_PO_CONDITIONS} conditions`);
+      if (list.some((c) => c.length > 400)) throw ApiError.badRequest('Keep each condition under 400 characters');
+      poConditions = list.length ? list : null;
+    }
+  }
+  const value = JSON.stringify({ priceTolerancePct: pct, evaluationWeights: weights, lpoValidDays, poConditions });
   await prisma.setting.upsert({ where: { key: settingsKey(companyId) }, create: { key: settingsKey(companyId), value }, update: { value } });
-  await logActivity({ userId: actor.id, action: 'UPDATE', entity: 'ProcurementSettings', entityId: companyId, metadata: { priceTolerancePct: pct } }).catch(() => null);
-  return { priceTolerancePct: pct };
+  await logActivity({ userId: actor.id, action: 'UPDATE', entity: 'ProcurementSettings', entityId: companyId, metadata: { priceTolerancePct: pct, evaluationWeights: weights, lpoValidDays, poConditions } }).catch(() => null);
+  return { priceTolerancePct: pct, evaluationWeights: weights, lpoValidDays, poConditions };
 }
 
 /** Over the approved amount by more than the tolerance (pure). */
@@ -113,9 +160,12 @@ async function event(client, { companyId, requisitionId = null, orderId = null }
   return client.purchaseEvent.create({ data: { companyId, requisitionId, orderId, action, fromStatus: from, toStatus: to, userId: user?.id || null, userRole: user?.role || null, comment } });
 }
 
+/** Where a requester follows their purchase: their own request, open to every department. */
+const requestLink = (pr) => `/procurement/requests?open=${pr.id}`;
+
 async function tell(userIds, { title, message, severity = 'INFO', category = null, link = purchasingLink(category) }) {
   for (const userId of [...new Set(userIds.filter(Boolean))]) {
-    await notify({ userId, type: 'FLEET', severity, title, message, link }).catch(() => null);
+    await notify({ userId, type: 'PROCUREMENT', severity, title, message, link }).catch(() => null);
   }
 }
 
@@ -267,6 +317,13 @@ export async function createPurchaseRequisition(input, actor) {
       department: input.department || null, justification, currency: String(input.currency || 'TZS').toUpperCase().slice(0, 3), estimatedTotal: total,
       preferredVendorId: input.preferredVendorId || null, preferredSupplier: input.preferredSupplier || null,
       neededBy: input.neededBy ? new Date(input.neededBy) : null, requestedById: actor.id,
+      // Centralized procurement: the requesting department and the record in its module.
+      requestingDepartment: input.requestingDepartment || (String(input.category || '').toUpperCase() === 'ICT' ? 'ICT' : (mr?.jobId || input.jobId) ? 'WORKSHOP' : mr || String(input.source || '').toUpperCase() === 'REORDER' ? 'STORES' : 'OTHER'),
+      sourceModule: input.sourceModule ? String(input.sourceModule).slice(0, 40) : null,
+      sourceRecordType: input.sourceRecordType ? String(input.sourceRecordType).slice(0, 60) : (mr ? 'MaterialRequisition' : null),
+      sourceRecordId: input.sourceRecordId ? String(input.sourceRecordId).slice(0, 60) : (mr ? mr.id : null),
+      sourceLabel: input.sourceLabel ? String(input.sourceLabel).slice(0, 200) : (mr ? `Stores requisition ${mr.number}` : null),
+      sourceLink: input.sourceLink && String(input.sourceLink).startsWith('/') ? String(input.sourceLink).slice(0, 300) : null,
       lines: { create: lines },
     }, include: { lines: true } });
     return (await submit(tx, created, actor)).fresh;
@@ -299,7 +356,7 @@ export async function approvePurchaseRequisition(id, user, { note = null, ip = n
   await logActivity({ userId: user.id, action: 'APPROVE', entity: 'PurchaseRequisition', entityId: pr.id, metadata: { step: st.done + 1, of: st.total, to, emergency: !!st.actsAsEmergency }, ipAddress: ip }).catch(() => null);
   const fresh = await loadPr(prisma, pr.id);
   if (last) {
-    await tell(requesters(fresh), { category: fresh.category, title: `Purchase approved: ${fresh.number}`, message: `${titleOf(fresh)} ${completesEmergency ? 'was approved as an emergency' : 'passed every approval level'}. A purchase order can now be raised.` });
+    await tell(requesters(fresh), { category: fresh.category, link: requestLink(fresh), title: `Purchase approved: ${fresh.number}`, message: `${titleOf(fresh)} ${completesEmergency ? 'was approved as an emergency' : 'passed every approval level'}. A purchase order can now be raised.` });
     await tell((await buyersOf(fresh.companyId, fresh.warehouseId, fresh.category)).filter((x) => x !== user.id), { category: fresh.category, severity: 'ACTION_REQUIRED', title: `Raise a purchase order: ${fresh.number}`, message: `${titleOf(fresh)} · ${fresh.justification}${fresh.urgency !== 'NORMAL' ? ` · ${fresh.urgency}` : ''}` });
     if (completesEmergency) {
       for (const l of st.levels.slice(st.done)) {
@@ -332,7 +389,7 @@ export async function returnPurchaseRequisition(id, user, { reject = false, reas
   if (!res.count) throw ApiError.conflict('Someone else acted on this requisition just now; refresh and try again');
   await event(prisma, { companyId: pr.companyId, requisitionId: pr.id }, reject ? 'REJECT' : 'RETURN', { from: 'SUBMITTED', to, user, comment: why });
   await logActivity({ userId: user.id, action: reject ? 'REJECT' : 'RETURN', entity: 'PurchaseRequisition', entityId: pr.id, metadata: { reason: why }, ipAddress: ip }).catch(() => null);
-  await tell(requesters(pr), { category: pr.category, severity: 'ACTION_REQUIRED', title: `Purchase requisition ${reject ? 'rejected' : 'returned'}: ${pr.number}`, message: `${titleOf(pr)}: ${why}` });
+  await tell(requesters(pr), { category: pr.category, link: requestLink(pr), severity: 'ACTION_REQUIRED', title: `Purchase requisition ${reject ? 'rejected' : 'returned'}: ${pr.number}`, message: `${titleOf(pr)}: ${why}` });
   return loadPr(prisma, pr.id);
 }
 
@@ -454,7 +511,13 @@ async function orderedValue(tx, requisitionId) {
 }
 
 /** Order (some of) an approved requisition from a supplier. */
-export async function createPurchaseOrder(input, actor) {
+/**
+ * Raise a purchase order on an approved requisition. `approvedAmount` (internal, never
+ * from a request body) is a higher total management approved in the award approval.
+ */
+export async function createPurchaseOrder(input, actor, { approvedAmount = null } = {}) {
+  // Structured payment terms (full / part advance, on delivery, credit, instalments, custom).
+  const paymentPlan = normalisePlan(input.paymentPlan);
   const po = await prisma.$transaction(async (tx) => {
     await lockRow(tx, 'PurchaseRequisition', input.requisitionId);
     const pr = await loadPr(tx, input.requisitionId);
@@ -463,6 +526,9 @@ export async function createPurchaseOrder(input, actor) {
     if (input.vendorId) {
       const v = await tx.vendor.findUnique({ where: { id: input.vendorId } });
       if (!v || (v.companyId && v.companyId !== pr.companyId && !v.allCompanies)) throw ApiError.badRequest('Supplier not found');
+      // The supplier register can block a supplier: no new orders from it.
+      const profile = tx.supplierProfile ? await tx.supplierProfile.findUnique({ where: { companyId_vendorId: { companyId: pr.companyId, vendorId: v.id } } }) : null;
+      if (profile?.status === 'BLOCKED') throw ApiError.badRequest(`${v.name} is blocked${profile.statusReason ? `: ${profile.statusReason}` : ''}`);
       supplierName = supplierName || v.name;
     }
     if (!supplierName) throw ApiError.badRequest('Choose or enter the supplier');
@@ -485,7 +551,8 @@ export async function createPurchaseOrder(input, actor) {
     const total = m2(lines.reduce((s, l) => s.plus(D(l.data.quantity).mul(l.data.unitCost)), D(0)));
     const { priceTolerancePct } = await procurementSettings(pr.companyId);
     const before = await orderedValue(tx, pr.id);
-    if (overApproved(pr.estimatedTotal, before.plus(total), priceTolerancePct)) {
+    const ceiling = approvedAmount != null && D(approvedAmount).gt(D(pr.estimatedTotal)) ? approvedAmount : pr.estimatedTotal;
+    if (overApproved(ceiling, before.plus(total), priceTolerancePct)) {
       throw ApiError.badRequest(`Orders would total ${money(m2(before.plus(total)), pr.currency)}, more than ${priceTolerancePct}% over the approved ${money(pr.estimatedTotal, pr.currency)}: raise a new requisition for the difference`);
     }
     const needsStore = lines.some((l) => l.data.itemId);
@@ -494,7 +561,7 @@ export async function createPurchaseOrder(input, actor) {
     const order = await tx.purchaseOrder.create({ data: {
       companyId: pr.companyId, number, requisitionId: pr.id, vendorId: input.vendorId || null, supplierName, warehouseId,
       status: 'ISSUED', currency: pr.currency, total, expectedAt: input.expectedAt ? new Date(input.expectedAt) : null,
-      paymentTerms: input.paymentTerms || null, notes: input.notes || null, createdById: actor.id,
+      paymentTerms: describePlan(paymentPlan) || input.paymentTerms || null, paymentPlan: paymentPlan || undefined, notes: input.notes || null, createdById: actor.id,
       lines: { create: lines.map((l) => l.data) },
     }, include: { lines: true } });
     for (const l of lines) await tx.purchaseRequisitionLine.update({ where: { id: l.pl.id }, data: { orderedQty: q3(D(l.pl.orderedQty).plus(l.data.quantity)) } });
@@ -505,7 +572,15 @@ export async function createPurchaseOrder(input, actor) {
     return { order, pr };
   });
   await logActivity({ userId: actor.id, action: 'CREATE', entity: 'PurchaseOrder', entityId: po.order.id, metadata: { number: po.order.number, total: Number(po.order.total), requisition: po.pr.number } }).catch(() => null);
-  await tell(requesters(po.pr), { category: po.pr.category, title: `Ordered: ${po.order.number}`, message: `${po.pr.number} ordered from ${po.order.supplierName} · ${money(po.order.total, po.order.currency)}${po.order.expectedAt ? ` · expected ${po.order.expectedAt.toISOString().slice(0, 10)}` : ''}` });
+  // Finance gets the agreed terms, and a payment request for each advance.
+  const advances = paymentPlan ? await raiseAdvanceRequests(po.order, actor).catch((e) => ({ raised: [], errors: [e.message] })) : { raised: [], errors: [] };
+  await tellFinanceOfTerms(po.order, advances).catch(() => null);
+  if (advances.raised.length) {
+    await event(prisma, { companyId: po.pr.companyId, requisitionId: po.pr.id, orderId: po.order.id }, 'ADVANCE_REQUESTED', { user: actor, comment: advances.raised.map((r) => `${r.number} ${money(r.amount, po.order.currency)}`).join(', ') }).catch(() => null);
+  }
+  po.order.advanceRequests = advances.raised;
+  po.order.advanceErrors = advances.errors;
+  await tell(requesters(po.pr), { category: po.pr.category, link: requestLink(po.pr), title: `Ordered: ${po.order.number}`, message: `${po.pr.number} ordered from ${po.order.supplierName} · ${money(po.order.total, po.order.currency)}${po.order.expectedAt ? ` · expected ${po.order.expectedAt.toISOString().slice(0, 10)}` : ''}` });
   return po.order;
 }
 
@@ -570,19 +645,15 @@ export async function receiveGoods(orderId, input, actor) {
     if (!po) throw ApiError.notFound('Purchase order not found');
     if (!OPEN_PO.includes(po.status)) throw ApiError.conflict(`This order is ${po.status.toLowerCase().replace(/_/g, ' ')}`);
     const wanted = (input.lines || []).filter((l) => Number(l.quantity) > 0);
-    if (!wanted.length) throw ApiError.badRequest('Enter what was received');
-    const plan = wanted.map((w) => {
-      const ol = po.lines.find((l) => l.id === w.orderLineId);
-      if (!ol) throw ApiError.badRequest('Line not found on the order');
-      const left = q3(D(ol.quantity).minus(D(ol.receivedQty)));
-      const qty = q3(w.quantity);
-      if (qty > left + 1e-9) throw ApiError.badRequest(`Only ${left} more of ${ol.description} is due on ${po.number}`);
-      return { ol, qty };
-    });
+    // Quality inspection: delivered, rejected (with the reason) and accepted per line.
+    // Only what was accepted goes into stock, counts as received and can be billed.
+    const inspected = inspectLines(po.lines, wanted);
+    const plan = inspected.filter((p) => p.qty > 0);
     // ICT hardware: check units and serial numbers before anything is written.
     await checkIctAssets(tx, po, plan, wanted);
     const number = await nextStoresNumber(tx, 'goodsReceipt', po.companyId, 'GRN');
     const stock = plan.filter((p) => p.ol.itemId);
+    const inspection = inspectionStatusOf(inspected);
     const movements = stock.length ? await receiveStock(tx, {
       companyId: po.companyId, warehouseId: po.warehouseId, actor, mode: 'SUPPLIER', receiptNo: number,
       lines: stock.map((p) => ({ itemId: p.ol.itemId, quantity: p.qty, unitCost: Number(p.ol.unitCost) })),
@@ -590,33 +661,45 @@ export async function receiveGoods(orderId, input, actor) {
       reason: `Received on ${po.number}`,
     }) : [];
     const movementOf = new Map(stock.map((p, i) => [p.ol.id, movements[i]?.id || null]));
-    const lines = plan.map((p) => ({
+    const lines = inspected.map((p) => ({
       orderLineId: p.ol.id, itemId: p.ol.itemId, quantity: p.qty, unitCost: Number(p.ol.unitCost), totalCost: m2(D(p.qty).mul(D(p.ol.unitCost))),
       movementId: movementOf.get(p.ol.id) || null, postingKey: p.ol.itemId ? null : p.ol.postingKey || 'COST:OTHER',
+      deliveredQty: p.delivered, rejectedQty: p.rejected, rejectReason: p.rejectReason, returnStatus: p.rejected > 0 ? 'TO_RETURN' : null,
     }));
     const value = m2(lines.reduce((s, l) => s.plus(l.totalCost), D(0)));
     const grn = await tx.goodsReceipt.create({ data: {
       companyId: po.companyId, number, orderId: po.id, warehouseId: po.warehouseId, supplierRef: input.supplierRef || null,
       currency: po.currency, value, notes: input.notes || null, receivedById: actor.id, lines: { create: lines },
+      inspectionStatus: inspection, inspectedById: actor.id, inspectionNotes: input.inspectionNotes ? String(input.inspectionNotes).slice(0, 1000) : null,
     }, include: { lines: true } });
     for (const p of plan) await tx.purchaseOrderLine.update({ where: { id: p.ol.id }, data: { receivedQty: q3(D(p.ol.receivedQty).plus(p.qty)) } });
     const assets = await registerIctAssets(tx, { po, grn, plan, wanted, actor });
     const fresh = await tx.purchaseOrder.findUnique({ where: { id: po.id }, include: { lines: true } });
     const all = fresh.lines.every((l) => D(l.receivedQty).gte(D(l.quantity)));
-    await tx.purchaseOrder.update({ where: { id: po.id }, data: { status: all ? 'RECEIVED' : 'PARTIALLY_RECEIVED' } });
-    await event(tx, { companyId: po.companyId, requisitionId: po.requisitionId, orderId: po.id }, 'RECEIVED', { from: po.status, to: all ? 'RECEIVED' : 'PARTIALLY_RECEIVED', user: actor, comment: `${number} · ${money(value, po.currency)}` });
+    // A delivery rejected in full leaves a fresh order as it was.
+    const to = all ? 'RECEIVED' : po.status === 'ISSUED' && !plan.length ? 'ISSUED' : 'PARTIALLY_RECEIVED';
+    await tx.purchaseOrder.update({ where: { id: po.id }, data: { status: to } });
+    const rejectedNote = inspected.filter((p) => p.rejected > 0).map((p) => `${p.rejected} ${p.ol.description} rejected (${p.rejectReason})`).join('; ');
+    await event(tx, { companyId: po.companyId, requisitionId: po.requisitionId, orderId: po.id }, inspection === 'REJECTED' ? 'REJECTED_ON_DELIVERY' : 'RECEIVED', { from: po.status, to, user: actor, comment: `${number} · ${money(value, po.currency)}${rejectedNote ? ` · ${rejectedNote}` : ''}` });
+    // Stock bought for a department: an approved requisition for it, with the stock reserved, for Stores to issue.
+    const prFull = po.requisitionId ? await tx.purchaseRequisition.findUnique({ where: { id: po.requisitionId }, include: { lines: true } }) : null;
+    const issued = await issueToDepartment(tx, {
+      pr: prFull, po, stockLines: stock, actor,
+      deps: { createRequisition, reserveStock, departmentLabel: (p) => p.department || String(p.requestingDepartment || 'Department').replace(/_/g, ' ').toLowerCase().replace(/^./, (c) => c.toUpperCase()) },
+    });
     const topped = stock.length && po.warehouseId ? await topUpWaiting(tx, { companyId: po.companyId, warehouseId: po.warehouseId, itemIds: stock.map((p) => p.ol.itemId) }) : [];
-    return { grn, po, topped, assets };
+    return { grn, po, topped, assets, inspected, issued };
   });
   await logActivity({ userId: actor.id, action: 'GOODS_RECEIVED', entity: 'GoodsReceipt', entityId: out.grn.id, metadata: { number: out.grn.number, order: out.po.number, value: Number(out.grn.value) } }).catch(() => null);
   const pr = out.po.requisitionId ? await prisma.purchaseRequisition.findUnique({ where: { id: out.po.requisitionId } }) : null;
-  if (pr) await tell(requesters(pr), { category: pr.category, title: `Goods received: ${out.po.number}`, message: `${out.grn.number} · ${money(out.grn.value, out.grn.currency)} from ${out.po.supplierName}` });
+  if (pr && Number(out.grn.value) > 0) await tell(requesters(pr), { category: pr.category, title: `Goods received: ${out.po.number}`, message: `${out.grn.number} · ${money(out.grn.value, out.grn.currency)} from ${out.po.supplierName}${out.issued ? `. Stores will issue it to you (${out.issued.number}).` : ''}`, link: `/procurement/requests?open=${pr.id}` });
+  await tellRejected({ po: out.po, grn: out.grn, lines: out.inspected, pr, buyerIds: (await buyersOf(out.po.companyId, out.po.warehouseId, pr?.category).catch(() => [])).filter((x) => x !== actor.id) }).catch(() => null);
   const finance = (await companyUsers(out.po.companyId, FINANCE_TELL).catch(() => [])).map((u) => u.id);
-  await tell(finance, { title: `Supplier bill to record: ${out.grn.number}`, message: `${out.po.supplierName} · ${money(out.grn.value, out.grn.currency)} received on ${out.po.number}`, link: '/finance/payables?tab=stores' });
+  if (Number(out.grn.value) > 0) await tell(finance, { title: `Supplier bill to record: ${out.grn.number}`, message: `${out.po.supplierName} · ${money(out.grn.value, out.grn.currency)} received on ${out.po.number}`, link: '/finance/payables?tab=stores' });
   if (out.assets.length) {
     await tell([actor.id, ...(pr ? requesters(pr) : [])], { category: 'ICT', title: `${out.assets.length} asset${out.assets.length === 1 ? '' : 's'} registered from ${out.grn.number}`, message: out.assets.slice(0, 5).map((a) => `${a.assetCode}${a.serialNumber ? ` (${a.serialNumber})` : ''}`).join(', ') + (out.assets.length > 5 ? '…' : ''), link: '/assets' });
   }
-  for (const r of out.topped) await tell([r.requestedById], { title: `Stock arrived for ${r.number}`, message: 'Items you were waiting for are now reserved and can be issued.', link: '/workshop/stores' });
+  for (const r of out.topped) await tell([r.requestedById], { title: `Stock arrived for ${r.number}`, message: 'Items you were waiting for are now reserved and can be issued.', link: '/stores/requisitions' });
   return out.grn;
 }
 

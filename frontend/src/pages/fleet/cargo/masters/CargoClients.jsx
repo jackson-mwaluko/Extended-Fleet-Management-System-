@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useState } from 'react';
 import {
-  Alert, Box, Button, Dialog, DialogActions, DialogContent, DialogTitle, Grid, Stack, TextField, Typography,
+  Alert, Box, Button, DialogContent, Grid, Stack, TextField, Typography,
 } from '@mui/material';
+import { Dialog, DialogActions, DialogTitle } from '../../../../components/common/ModernDialog.jsx';
 import AddIcon from '@mui/icons-material/Add';
 import WarningAmberOutlinedIcon from '@mui/icons-material/WarningAmberOutlined';
 import { DataGrid } from '@mui/x-data-grid';

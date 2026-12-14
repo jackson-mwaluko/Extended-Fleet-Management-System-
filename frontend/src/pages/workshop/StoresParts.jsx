@@ -5,8 +5,16 @@
  */
 import { useMemo, useState } from 'react';
 import {
-  Alert, Autocomplete, Box, Button, Chip, Dialog, DialogActions, DialogContent, DialogTitle, Divider, Drawer, IconButton, MenuItem, Stack, TextField, Typography,
+  Alert, Autocomplete, Box, Button, Chip, DialogContent, Divider, IconButton, MenuItem, Stack, TextField, Typography,
 } from '@mui/material';
+import { Dialog, DialogActions } from '../../components/common/ModernDialog.jsx';
+import { FormShell, PanelShell } from '../../components/common/FormShell.jsx';
+import ReceiveFormIcon from '@mui/icons-material/ReceiptLongOutlined';
+import RequestFormIcon from '@mui/icons-material/AssignmentOutlined';
+import TransferFormIcon from '@mui/icons-material/SwapHorizOutlined';
+import AdjustFormIcon from '@mui/icons-material/TuneOutlined';
+import RejectFormIcon from '@mui/icons-material/BlockOutlined';
+import ReturnFormIcon from '@mui/icons-material/UndoRounded';
 import AddIcon from '@mui/icons-material/Add';
 import CloseIcon from '@mui/icons-material/Close';
 import DeleteIcon from '@mui/icons-material/DeleteOutline';
@@ -102,15 +110,14 @@ export function ReceiveDialog({ warehouses, items, onClose, onDone }) {
   const go = async () => {
     setBusy(true);
     try {
-      const { data } = await api.post('/workshop/stores/receipts', { ...v, lines: ok.map((l) => ({ itemId: l.itemId, quantity: Number(l.quantity), unitCost: Number(l.unitCost) })) });
+      const { data } = await api.post('/stores/receipts', { ...v, lines: ok.map((l) => ({ itemId: l.itemId, quantity: Number(l.quantity), unitCost: Number(l.unitCost) })) });
       const topped = data.data.requisitionsTopped || [];
       toast.success(`Received as ${data.data.receiptNo}${topped.length ? `; reserved for ${topped.join(', ')}` : ''}`);
       onDone();
     } catch (e) { toast.error(errText(e, 'Could not receive the goods')); } finally { setBusy(false); }
   };
   return (
-    <Dialog open onClose={onClose} maxWidth="md" fullWidth PaperProps={dialogPaper}>
-      <DialogTitle sx={{ fontWeight: 850 }}>Receive goods</DialogTitle>
+    <FormShell onClose={onClose} maxWidth="md" icon={ReceiveFormIcon} title={<>Receive goods</>} subtitle="Put delivered goods into a store, at their cost.">
       <DialogContent>
         <Typography variant="body2" color="text.secondary" sx={{ mb: 1.5 }}>
           Stock is added at the cost you enter and re-averaged. Finance then raises the supplier&apos;s bill against this receipt, so the goods are paid for once.
@@ -130,31 +137,30 @@ export function ReceiveDialog({ warehouses, items, onClose, onDone }) {
         <Button onClick={onClose} sx={{ textTransform: 'none' }}>Cancel</Button>
         <Button variant="contained" disableElevation disabled={busy || !ok.length || !storeReady(warehouses, v.warehouseId) || !v.supplierName.trim()} onClick={go} sx={btn}>Receive</Button>
       </DialogActions>
-    </Dialog>
+    </FormShell>
   );
 }
 
 /** Ask Stores for items: for a job card, a truck or a department. */
-export function RequisitionDialog({ warehouses, items, jobs = [], vehicles = [], fixedJob = null, initialPurpose = 'JOB', onClose, onDone }) {
+export function RequisitionDialog({ warehouses, items, jobs = [], vehicles = [], fixedJob = null, initialPurpose = 'JOB', initialLines = null, onClose, onDone }) {
   const { toast } = useToast();
   const people = useApiData('/workshop/technicians');
   const [recipient, setRecipient] = useState(null);
   const [v, setV] = useState({ purpose: initialPurpose, jobId: fixedJob?.id || '', vehicleId: '', department: '', warehouseId: warehouses.find((w) => w.isActive)?.id || '', priority: 'NORMAL', notes: '' });
-  const [lines, setLines] = useState([{ itemId: '', quantity: '' }]);
+  const [lines, setLines] = useState(() => (initialLines?.length ? initialLines.map((l) => ({ itemId: l.itemId, quantity: String(l.quantity ?? 1) })) : [{ itemId: '', quantity: '' }]));
   const [busy, setBusy] = useState(false);
   const ok = goodLines(lines, false);
   const ready = ok.length && storeReady(warehouses, v.warehouseId) && (v.purpose !== 'JOB' || v.jobId) && (v.purpose !== 'DEPARTMENT' || v.department.trim()) && (v.purpose !== 'VEHICLE' || v.vehicleId) && (v.purpose !== 'PPE' || recipient);
   const go = async () => {
     setBusy(true);
     try {
-      const { data } = await api.post('/workshop/stores/requisitions', { ...v, recipientEmployeeId: v.purpose === 'PPE' ? recipient?.id : undefined, lines: ok.map((l) => ({ itemId: l.itemId, quantity: Number(l.quantity) })) });
+      const { data } = await api.post('/stores/requisitions', { ...v, recipientEmployeeId: v.purpose === 'PPE' ? recipient?.id : undefined, lines: ok.map((l) => ({ itemId: l.itemId, quantity: Number(l.quantity) })) });
       toast.success(`Requisition ${data.data.number} sent for approval`);
       onDone(data.data);
     } catch (e) { toast.error(errText(e, 'Could not raise the requisition')); } finally { setBusy(false); }
   };
   return (
-    <Dialog open onClose={onClose} maxWidth="md" fullWidth PaperProps={dialogPaper}>
-      <DialogTitle sx={{ fontWeight: 850 }}>{fixedJob ? `Request parts for ${fixedJob.jobNumber}` : 'New requisition'}</DialogTitle>
+    <FormShell onClose={onClose} maxWidth="md" icon={RequestFormIcon} title={<>{fixedJob ? `Request parts for ${fixedJob.jobNumber}` : 'New requisition'}</>} subtitle="Ask the store for items for a job card, a truck, a department or PPE.">
       <DialogContent>
         <Typography variant="body2" color="text.secondary" sx={{ mb: 1.5 }}>
           A manager approves it; Stores reserves what it has and issues it. Anything the store is short of is reserved when stock arrives.
@@ -201,7 +207,7 @@ export function RequisitionDialog({ warehouses, items, jobs = [], vehicles = [],
         <Button onClick={onClose} sx={{ textTransform: 'none' }}>Cancel</Button>
         <Button variant="contained" disableElevation disabled={busy || !ready} onClick={go} sx={btn}>Send for approval</Button>
       </DialogActions>
-    </Dialog>
+    </FormShell>
   );
 }
 
@@ -215,11 +221,10 @@ export function TransferDialog({ warehouses, items, onClose, onDone }) {
   const ok = goodLines(lines, false);
   const go = async () => {
     setBusy(true);
-    try { await api.post('/workshop/stores/transfers', { ...v, lines: ok.map((l) => ({ itemId: l.itemId, quantity: Number(l.quantity) })) }); toast.success('Stock moved'); onDone(); } catch (e) { toast.error(errText(e, 'Could not move the stock')); } finally { setBusy(false); }
+    try { await api.post('/stores/transfers', { ...v, lines: ok.map((l) => ({ itemId: l.itemId, quantity: Number(l.quantity) })) }); toast.success('Stock moved'); onDone(); } catch (e) { toast.error(errText(e, 'Could not move the stock')); } finally { setBusy(false); }
   };
   return (
-    <Dialog open onClose={onClose} maxWidth="md" fullWidth PaperProps={dialogPaper}>
-      <DialogTitle sx={{ fontWeight: 850 }}>Move stock between stores</DialogTitle>
+    <FormShell onClose={onClose} maxWidth="md" icon={TransferFormIcon} title={<>Move stock between stores</>} subtitle="Move items from one store to another, at their average cost.">
       <DialogContent>
         <Stack spacing={1.5} sx={{ pt: 1 }}>
           <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1}>
@@ -234,7 +239,7 @@ export function TransferDialog({ warehouses, items, onClose, onDone }) {
         <Button onClick={onClose} sx={{ textTransform: 'none' }}>Cancel</Button>
         <Button variant="contained" disableElevation disabled={busy || !ok.length || !v.fromWarehouseId || !v.toWarehouseId || v.fromWarehouseId === v.toWarehouseId} onClick={go} sx={btn}>Move</Button>
       </DialogActions>
-    </Dialog>
+    </FormShell>
   );
 }
 
@@ -247,11 +252,10 @@ export function AdjustDialog({ item, warehouses, onClose, onDone }) {
   const bal = held.find((b) => b.warehouseId === v.warehouseId);
   const go = async () => {
     setBusy(true);
-    try { await api.post('/workshop/stores/adjustments', { ...v, itemId: item.id, newQuantity: Number(v.newQuantity) }); toast.success('Stock corrected'); onDone(); } catch (e) { toast.error(errText(e, 'Could not adjust the stock')); } finally { setBusy(false); }
+    try { await api.post('/stores/adjustments', { ...v, itemId: item.id, newQuantity: Number(v.newQuantity) }); toast.success('Stock corrected'); onDone(); } catch (e) { toast.error(errText(e, 'Could not adjust the stock')); } finally { setBusy(false); }
   };
   return (
-    <Dialog open onClose={onClose} maxWidth="xs" fullWidth PaperProps={dialogPaper}>
-      <DialogTitle sx={{ fontWeight: 850 }}>Correct stock · {item.name}</DialogTitle>
+    <FormShell onClose={onClose} maxWidth="xs" icon={AdjustFormIcon} title={<>Correct stock · {item.name}</>} subtitle="Set what is really on the shelf; the difference is posted at average cost.">
       <DialogContent>
         <Stack spacing={1.5} sx={{ pt: 1 }}>
           <TextField select size="small" label="Store" value={v.warehouseId} onChange={(e) => setV({ ...v, warehouseId: e.target.value })}>
@@ -267,7 +271,7 @@ export function AdjustDialog({ item, warehouses, onClose, onDone }) {
         <Button onClick={onClose} sx={{ textTransform: 'none' }}>Cancel</Button>
         <Button variant="contained" disableElevation disabled={busy || v.newQuantity === '' || v.reason.trim().length < 3} onClick={go} sx={btn}>Save</Button>
       </DialogActions>
-    </Dialog>
+    </FormShell>
   );
 }
 
@@ -289,7 +293,7 @@ export function RequisitionDrawer({ requisition: r, can, userId, onClose, onChan
   can = { ...can, approve: r.purpose === 'PPE' ? (can.approvePpe ?? can.approve) : can.approve };
   const issueLines = useMemo(() => r.lines.map((l) => ({ lineId: l.id, quantity: Number(issueQty[l.id] ?? l.reserved) })).filter((x) => x.quantity > 0), [r.lines, issueQty]);
   return (
-    <Drawer anchor="right" open onClose={onClose} PaperProps={{ sx: { width: { xs: '100%', sm: 620 }, p: 2.5 } }}>
+    <PanelShell onClose={onClose} width={{ xs: '100%', sm: 620 }}>
       <Stack direction="row" alignItems="center" spacing={1} sx={{ mb: 1 }}>
         <Typography variant="h6" fontWeight={850} sx={{ flex: 1 }}>{r.number}</Typography>
         <ReqStatus status={r.status} />
@@ -325,13 +329,13 @@ export function RequisitionDrawer({ requisition: r, can, userId, onClose, onChan
       </Stack>
 
       <Stack direction="row" spacing={1} sx={{ mt: 2.5, flexWrap: 'wrap', rowGap: 1 }}>
-        {r.status === 'SUBMITTED' && can.approve && !mine && <Button variant="contained" disableElevation disabled={!!busy} onClick={() => run('approve', () => api.post(`/workshop/stores/requisitions/${r.id}/approve`, {}), 'Approved and reserved')} sx={btn}>Approve</Button>}
+        {r.status === 'SUBMITTED' && can.approve && !mine && <Button variant="contained" disableElevation disabled={!!busy} onClick={() => run('approve', () => api.post(`/stores/requisitions/${r.id}/approve`, {}), 'Approved and reserved')} sx={btn}>Approve</Button>}
         {r.status === 'SUBMITTED' && can.approve && !mine && <Button color="error" disabled={!!busy} onClick={() => setReject('')} sx={btn}>Reject</Button>}
-        {open && canIssue && <Button variant="contained" disableElevation disabled={!!busy || !issueLines.length} onClick={() => run('issue', () => api.post(`/workshop/stores/requisitions/${r.id}/issue`, { lines: issueLines }), 'Issued')} sx={btn}>Issue</Button>}
+        {open && canIssue && <Button variant="contained" disableElevation disabled={!!busy || !issueLines.length} onClick={() => run('issue', () => api.post(`/stores/requisitions/${r.id}/issue`, { lines: issueLines }), 'Issued')} sx={btn}>Issue</Button>}
         {open && r.shortLines > 0 && onBuyShortage && <Button variant="outlined" disabled={!!busy} onClick={() => onBuyShortage(r)} sx={btn}>Buy the shortage</Button>}
-        {open && canIssue && r.shortLines > 0 && <Button disabled={!!busy} onClick={() => run('reserve', () => api.post(`/workshop/stores/requisitions/${r.id}/reserve`, {}), 'Checked the store again')} sx={btn}>Reserve again</Button>}
+        {open && canIssue && r.shortLines > 0 && <Button disabled={!!busy} onClick={() => run('reserve', () => api.post(`/stores/requisitions/${r.id}/reserve`, {}), 'Checked the store again')} sx={btn}>Reserve again</Button>}
         {['SUBMITTED', 'APPROVED', 'PARTIALLY_ISSUED'].includes(r.status) && (mine || can.approve) && (
-          <Button color="inherit" disabled={!!busy} onClick={() => run('close', () => api.post(`/workshop/stores/requisitions/${r.id}/close`, {}), 'Closed')} sx={{ textTransform: 'none' }}>{r.lines.some((l) => Number(l.issuedQty) > 0) ? 'Close (nothing more needed)' : 'Cancel requisition'}</Button>
+          <Button color="inherit" disabled={!!busy} onClick={() => run('close', () => api.post(`/stores/requisitions/${r.id}/close`, {}), 'Closed')} sx={{ textTransform: 'none' }}>{r.lines.some((l) => Number(l.issuedQty) > 0) ? 'Close (nothing more needed)' : 'Cancel requisition'}</Button>
         )}
         {r.status === 'SUBMITTED' && mine && !can.approve && <Typography variant="caption" color="text.secondary" sx={{ alignSelf: 'center' }}>Waiting for a Workshop or Department Manager to approve.</Typography>}
       </Stack>
@@ -346,18 +350,16 @@ export function RequisitionDrawer({ requisition: r, can, userId, onClose, onChan
       )}
 
       {reject !== null && (
-        <Dialog open onClose={() => setReject(null)} maxWidth="xs" fullWidth PaperProps={dialogPaper}>
-          <DialogTitle sx={{ fontWeight: 850 }}>Reject {r.number}</DialogTitle>
+        <FormShell onClose={() => setReject(null)} maxWidth="xs" icon={RejectFormIcon} title={<>Reject {r.number}</>}>
           <DialogContent><TextField autoFocus fullWidth size="small" label="Reason" value={reject} onChange={(e) => setReject(e.target.value)} sx={{ mt: 1 }} /></DialogContent>
           <DialogActions sx={{ px: 3, pb: 2 }}>
             <Button onClick={() => setReject(null)} sx={{ textTransform: 'none' }}>Cancel</Button>
-            <Button color="error" variant="contained" disableElevation disabled={reject.trim().length < 3 || !!busy} onClick={() => { const reason = reject; setReject(null); run('reject', () => api.post(`/workshop/stores/requisitions/${r.id}/reject`, { reason }), 'Rejected'); }} sx={btn}>Reject</Button>
+            <Button color="error" variant="contained" disableElevation disabled={reject.trim().length < 3 || !!busy} onClick={() => { const reason = reject; setReject(null); run('reject', () => api.post(`/stores/requisitions/${r.id}/reject`, { reason }), 'Rejected'); }} sx={btn}>Reject</Button>
           </DialogActions>
-        </Dialog>
+        </FormShell>
       )}
       {ret && (
-        <Dialog open onClose={() => setRet(null)} maxWidth="xs" fullWidth PaperProps={dialogPaper}>
-          <DialogTitle sx={{ fontWeight: 850 }}>Return to the store</DialogTitle>
+        <FormShell onClose={() => setRet(null)} maxWidth="xs" icon={ReturnFormIcon} title={<>Return to the store</>}>
           <DialogContent>
             <Stack spacing={1.5} sx={{ pt: 1 }}>
               <TextField size="small" type="number" label={`Quantity (up to ${ret.max})`} value={ret.quantity} onChange={(e) => setRet({ ...ret, quantity: e.target.value })} inputProps={{ min: 0, max: ret.max, step: 'any' }} />
@@ -366,11 +368,11 @@ export function RequisitionDrawer({ requisition: r, can, userId, onClose, onChan
           </DialogContent>
           <DialogActions sx={{ px: 3, pb: 2 }}>
             <Button onClick={() => setRet(null)} sx={{ textTransform: 'none' }}>Cancel</Button>
-            <Button variant="contained" disableElevation disabled={!(Number(ret.quantity) > 0) || Number(ret.quantity) > ret.max || !!busy} onClick={() => { const body = { lineId: ret.lineId, quantity: Number(ret.quantity), reason: ret.reason || null }; setRet(null); run('return', () => api.post(`/workshop/stores/requisitions/${r.id}/return`, body), 'Returned to the store'); }} sx={btn}>Return</Button>
+            <Button variant="contained" disableElevation disabled={!(Number(ret.quantity) > 0) || Number(ret.quantity) > ret.max || !!busy} onClick={() => { const body = { lineId: ret.lineId, quantity: Number(ret.quantity), reason: ret.reason || null }; setRet(null); run('return', () => api.post(`/stores/requisitions/${r.id}/return`, body), 'Returned to the store'); }} sx={btn}>Return</Button>
           </DialogActions>
-        </Dialog>
+        </FormShell>
       )}
-    </Drawer>
+    </PanelShell>
   );
 }
 
@@ -383,19 +385,19 @@ export function CountDrawer({ count: c, can, userId, onClose, onChanged }) {
   const save = async (post = false) => {
     setBusy(true);
     try {
-      let res = await api.patch(`/workshop/stores/counts/${c.id}`, { lines: c.lines.map((l) => ({ lineId: l.id, countedQty: counted[l.id] })) });
-      if (post) res = await api.post(`/workshop/stores/counts/${c.id}/post`);
+      let res = await api.patch(`/stores/counts/${c.id}`, { lines: c.lines.map((l) => ({ lineId: l.id, countedQty: counted[l.id] })) });
+      if (post) res = await api.post(`/stores/counts/${c.id}/post`);
       toast.success(post ? 'Stocktake posted: differences adjusted' : 'Counts saved');
       onChanged(res.data.data);
     } catch (e) { toast.error(errText(e, 'Could not save the count')); } finally { setBusy(false); }
   };
   const cancel = async () => {
     setBusy(true);
-    try { await api.post(`/workshop/stores/counts/${c.id}/cancel`); toast.success('Stocktake cancelled'); onChanged(null); } catch (e) { toast.error(errText(e, 'Could not cancel')); } finally { setBusy(false); }
+    try { await api.post(`/stores/counts/${c.id}/cancel`); toast.success('Stocktake cancelled'); onChanged(null); } catch (e) { toast.error(errText(e, 'Could not cancel')); } finally { setBusy(false); }
   };
   const diffValue = c.lines.reduce((s, l) => (counted[l.id] === '' ? s : s + (Number(counted[l.id]) - Number(l.systemQty)) * Number(l.unitCost)), 0);
   return (
-    <Drawer anchor="right" open onClose={onClose} PaperProps={{ sx: { width: { xs: '100%', sm: 640 }, p: 2.5 } }}>
+    <PanelShell onClose={onClose} width={{ xs: '100%', sm: 640 }}>
       <Stack direction="row" alignItems="center" spacing={1} sx={{ mb: 1 }}>
         <Typography variant="h6" fontWeight={850} sx={{ flex: 1 }}>Stocktake {c.number}</Typography>
         <Chip size="small" label={c.status === 'OPEN' ? 'Counting' : c.status === 'POSTED' ? 'Posted' : 'Cancelled'} color={c.status === 'POSTED' ? 'success' : c.status === 'OPEN' ? 'info' : 'default'} />
@@ -426,6 +428,6 @@ export function CountDrawer({ count: c, can, userId, onClose, onChanged }) {
           {can.operate && <Button color="inherit" disabled={busy} onClick={cancel} sx={{ textTransform: 'none' }}>Cancel count</Button>}
         </Stack>
       )}
-    </Drawer>
+    </PanelShell>
   );
 }

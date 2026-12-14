@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useState } from 'react';
 import {
-  Box, Button, Dialog, DialogActions, DialogContent, DialogTitle, Grid, Stack, TextField,
+  Box, Button, DialogContent, Grid, Stack, TextField,
 } from '@mui/material';
+import { Dialog, DialogActions, DialogTitle } from '../../../../components/common/ModernDialog.jsx';
 import AddIcon from '@mui/icons-material/Add';
 import { DataGrid } from '@mui/x-data-grid';
 import { api } from '../../../../api/client.js';

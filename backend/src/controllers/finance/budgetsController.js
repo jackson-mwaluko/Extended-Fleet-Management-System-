@@ -13,6 +13,7 @@ import {
   annualByAccount, budgetAccounts, budgetVsActual, createBudget, deleteBudget, loadBudget, transitionBudget, updateBudget,
 } from '../../services/finance/budgets.service.js';
 import { applyBuild, cachedBaseline, calculateBudget, cleanDrivers, defaultDrivers, diffAgainst } from '../../services/finance/budgetBuilder.service.js';
+import { aiEnabled, previewOperations, proposeChanges } from '../../services/finance/budgetAi.service.js';
 
 async function owned(req) {
   const b = await loadBudget(String(req.params.id));
@@ -122,7 +123,7 @@ export const builderStart = asyncHandler(async (req, res) => {
   const { companyId, year, budget } = await builderScope(req, req.query);
   const baseline = await cachedBaseline(companyId, year, { refresh: req.query.refresh === '1' });
   const saved = budget?.builderInputs || null;
-  res.json({ success: true, data: { baseline, drivers: saved || defaultDrivers(baseline), savedDrivers: !!saved, builtAt: budget?.builtAt || null } });
+  res.json({ success: true, data: { baseline, drivers: saved || defaultDrivers(baseline), savedDrivers: !!saved, builtAt: budget?.builtAt || null, aiEnabled: aiEnabled() } });
 });
 
 /** POST /finance/budgets/builder/calculate — the budget the drivers give, against the draft's lines. */
@@ -132,6 +133,26 @@ export const builderCalculate = asyncHandler(async (req, res) => {
   const drivers = cleanDrivers(body.drivers);
   const calc = calculateBudget(await cachedBaseline(companyId, year), drivers);
   res.json({ success: true, data: { ...calc, diff: diffAgainst(calc.rows, budget?.lines || []) } });
+});
+
+/** POST /finance/budgets/builder/ai/propose — Claude proposes driver changes; FleetOps validates and previews them. */
+export const builderAiPropose = asyncHandler(async (req, res) => {
+  const body = req.body || {};
+  const { companyId, year, budget } = await builderScope(req, body);
+  const out = await proposeChanges(await cachedBaseline(companyId, year), body.drivers, body.request);
+  await logActivity({
+    userId: req.user.id, action: 'BUDGET_AI_PROPOSE', entity: 'FinBudget', entityId: budget?.id || null, ipAddress: req.ip,
+    metadata: { companyId, fiscalYear: year, request: String(body.request).slice(0, 500), operations: out.results.length, valid: out.results.filter((r) => r.ok).length, model: out.model, usage: out.usage },
+  });
+  res.json({ success: true, data: out });
+});
+
+/** POST /finance/budgets/builder/ai/preview — re-check a chosen subset of proposed operations (no AI call). */
+export const builderAiPreview = asyncHandler(async (req, res) => {
+  const body = req.body || {};
+  const { companyId, year } = await builderScope(req, body);
+  if (!Array.isArray(body.operations)) throw ApiError.badRequest('operations must be a list');
+  res.json({ success: true, data: previewOperations(await cachedBaseline(companyId, year), cleanDrivers(body.drivers), body.operations) });
 });
 
 /** POST /finance/budgets/:id/build — apply chosen accounts to the draft. */

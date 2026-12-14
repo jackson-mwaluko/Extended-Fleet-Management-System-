@@ -5,8 +5,9 @@
  */
 import { useRef, useState } from 'react';
 import {
-  Box, Button, ButtonBase, Card, Dialog, DialogContent, DialogTitle, Grid, IconButton, MenuItem, Stack, TextField, Tooltip, Typography, useTheme,
+  Box, Button, ButtonBase, Card, DialogContent, Grid, IconButton, MenuItem, Stack, TextField, Tooltip, Typography, useTheme,
 } from '@mui/material';
+import { Dialog, DialogTitle } from '../../components/common/ModernDialog.jsx';
 import { alpha } from '@mui/material/styles';
 import AddIcon from '@mui/icons-material/AddRounded';
 import CloseIcon from '@mui/icons-material/CloseRounded';
@@ -290,7 +291,7 @@ function StatementDialog({ id, vehicles, onClose, onChanged }) {
     onChanged?.();
   };
   return (
-    <Dialog open={!!id} onClose={onClose} fullWidth maxWidth="lg" PaperProps={{ sx: { borderRadius: '14px' } }}>
+    <Dialog open={!!id} onClose={onClose} fullWidth maxWidth="lg" PaperProps={{ sx: { borderRadius: '24px' } }}>
       <DialogTitle sx={{ fontWeight: 850, display: 'flex', alignItems: 'center', gap: 1.25 }}>
         <Box sx={{ width: 36, height: 36, borderRadius: '10px', display: 'grid', placeItems: 'center', color: 'primary.main', bgcolor: (t) => alpha(t.palette.primary.main, 0.12) }}><StatementIcon fontSize="small" /></Box>
         <Box sx={{ flex: 1, minWidth: 0 }}>

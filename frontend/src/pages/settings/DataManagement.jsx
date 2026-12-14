@@ -7,9 +7,9 @@
  */
 import { useState, useEffect, useCallback, useMemo } from 'react';
 import {
-  Box, ButtonBase, Stack, Typography, Button, Checkbox, CircularProgress, Skeleton, TextField, InputAdornment,
-  Dialog, DialogTitle, DialogContent, DialogActions, alpha,
+  Box, ButtonBase, Stack, Typography, Button, Checkbox, CircularProgress, Skeleton, TextField, InputAdornment, DialogContent, alpha,
 } from '@mui/material';
+import { Dialog, DialogTitle, DialogActions } from '../../components/common/ModernDialog.jsx';
 import DeleteForeverIcon from '@mui/icons-material/DeleteForeverOutlined';
 import LocalShippingIcon from '@mui/icons-material/LocalShippingOutlined';
 import RvHookupIcon from '@mui/icons-material/RvHookupOutlined';

@@ -34,6 +34,9 @@ export const MANAGER_HOME_DASHBOARD = {
   COMPLIANCE_MANAGER: '/compliance',
   COMPLIANCE_OFFICER: '/compliance',
   SHEQ_MANAGER: '/sheq',
+  PROCUREMENT_MANAGER: '/stores',
+  PROCUREMENT_OFFICER: '/stores',
+  PROCUREMENT_TRAINEE: '/stores',
 };
 
 export function useNavigationExperience() {

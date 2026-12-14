@@ -288,8 +288,8 @@ export function ModernTable({ columns, rows, rowKey = 'id', onRowClick, empty = 
           </Typography>
           <Stack direction="row" spacing={1} alignItems="center">
             <Typography variant="body2" color="text.secondary">Rows per page</Typography>
-            <TextField select size="small" value={size} onChange={(e) => { setSize(Number(e.target.value)); setPage(1); }} sx={{ ...fieldSx, width: 80 }}>
-              {pageSizes.map((n) => <MenuItem key={n} value={n}>{n}</MenuItem>)}
+            <TextField select size="small" value={size} onChange={(e) => { setSize(Number(e.target.value)); setPage(1); }} sx={{ ...fieldSx, width: 80, '& .MuiInputBase-input': { fontSize: 12 } }}>
+              {pageSizes.map((n) => <MenuItem key={n} value={n} sx={{ fontSize: 13 }}>{n}</MenuItem>)}
             </TextField>
           </Stack>
           <Pagination count={pages} page={page} onChange={(_, v) => setPage(v)} color="primary" shape="circular" siblingCount={1} />

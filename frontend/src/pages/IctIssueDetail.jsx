@@ -19,6 +19,7 @@ import { useAuth } from '../context/AuthContext.jsx';
 import { usePermissions } from '../utils/permissions.js';
 import { useToast } from '../context/ToastContext.jsx';
 import { IctShell, ictPanelSx, ictActionBtnSx, ictChipSx } from './ict/_ui.jsx';
+import { PurchasesForRecord } from './procurement/RequestParts.jsx';
 
 const STATUSES = ['OPEN', 'ASSIGNED', 'IN_PROGRESS', 'WAITING_USER', 'RESOLVED', 'CLOSED'];
 const PRIORITIES = ['CRITICAL', 'HIGH', 'MEDIUM', 'LOW'];
@@ -115,14 +116,14 @@ export default function IctIssueDetail() {
   if (loading || !ticket) {
     return (
       <IctShell icon={ConfirmationNumberIcon} title="ICT Issue">
-        <Skeleton variant="rectangular" height={400} sx={{ borderRadius: '6px' }} />
+        <Skeleton variant="rectangular" height={400} sx={{ borderRadius: '14px' }} />
       </IctShell>
     );
   }
 
   const headerAction = (
     <Stack direction="row" spacing={0.75} alignItems="center">
-      <IconButton size="small" onClick={() => navigate(backPath)} sx={{ borderRadius: '6px', border: 1, borderColor: 'divider' }}><ArrowBackIcon fontSize="small" /></IconButton>
+      <IconButton size="small" onClick={() => navigate(backPath)} sx={{ borderRadius: '10px', border: 1, borderColor: 'divider' }}><ArrowBackIcon fontSize="small" /></IconButton>
       <SlaBadge resolutionDueAt={ticket.resolutionDueAt} slaBreached={ticket.slaBreached} status={ticket.status} size="medium" />
     </Stack>
   );
@@ -154,7 +155,7 @@ export default function IctIssueDetail() {
                     direction="row"
                     spacing={1}
                     alignItems="flex-start"
-                    sx={{ p: 1, borderRadius: '6px', bgcolor: (t) => alpha(t.palette.text.primary, 0.02), border: 1, borderColor: 'divider' }}
+                    sx={{ p: 1, borderRadius: '10px', bgcolor: (t) => alpha(t.palette.text.primary, 0.02), border: 1, borderColor: 'divider' }}
                   >
                     <Avatar sx={{ width: 30, height: 30, fontSize: 11, fontWeight: 800, color: 'primary.main', bgcolor: (t) => alpha(t.palette.primary.main, 0.12) }}>
                       {cm.author?.firstName?.[0]}{cm.author?.lastName?.[0]}
@@ -201,15 +202,15 @@ export default function IctIssueDetail() {
               )}
               <Stack spacing={0.5}>
                 {ticket.attachments?.filter((a) => !isPreviewable(a)).map((att) => (
-                  <Stack key={att.id} direction="row" alignItems="center" spacing={1} sx={{ p: 0.85, borderRadius: '6px', border: 1, borderColor: 'divider' }}>
-                    <Box sx={{ width: 30, height: 30, borderRadius: '6px', display: 'grid', placeItems: 'center', color: 'primary.main', bgcolor: (t) => alpha(t.palette.primary.main, 0.1), flexShrink: 0 }}>
+                  <Stack key={att.id} direction="row" alignItems="center" spacing={1} sx={{ p: 0.85, borderRadius: '10px', border: 1, borderColor: 'divider' }}>
+                    <Box sx={{ width: 30, height: 30, borderRadius: '10px', display: 'grid', placeItems: 'center', color: 'primary.main', bgcolor: (t) => alpha(t.palette.primary.main, 0.1), flexShrink: 0 }}>
                       <InsertDriveFileIcon sx={{ fontSize: 16 }} />
                     </Box>
                     <Box sx={{ flex: 1, minWidth: 0 }}>
                       <Typography variant="body2" fontWeight={700} sx={{ fontSize: 12.5, wordBreak: 'break-word' }}>{att.fileName}</Typography>
                       <Typography variant="caption" color="text.secondary">{fmtSize(att.sizeBytes)}</Typography>
                     </Box>
-                    <IconButton size="small" onClick={() => downloadFile(att.fileUrl.replace(/^\/api/, ''), att.fileName)} sx={{ borderRadius: '6px' }}>
+                    <IconButton size="small" onClick={() => downloadFile(att.fileUrl.replace(/^\/api/, ''), att.fileName)} sx={{ borderRadius: '10px' }}>
                       <DownloadIcon fontSize="small" />
                     </IconButton>
                   </Stack>
@@ -236,6 +237,11 @@ export default function IctIssueDetail() {
                   ))}
                 </Stack>
               )}
+            </Section>
+
+            {/* Hardware, licences or services Procurement is buying to resolve this issue. */}
+            <Section title="Purchases">
+              <PurchasesForRecord source={{ type: 'ICT_TICKET', id: ticket.id, label: `ICT issue ${ticket.ticketNo || ticket.reportNumber || ''}`.trim(), department: 'ICT' }} title="" />
             </Section>
           </Box>
         </Grid>

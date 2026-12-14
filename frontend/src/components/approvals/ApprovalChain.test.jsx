@@ -105,4 +105,16 @@ describe('purchase requisitions in the approvals inbox', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Approve' }));
     await waitFor(() => expect(http.post).toHaveBeenCalledWith('/approvals/purchase/q1/approve', { note: null }, { _silent: true }));
   });
+
+  it('shows the supplier choice to approve: the supplier, why approval is needed, and the justification', async () => {
+    http.inbox = { mine: [item({ id: 'rfq1', kind: 'PURCHASE_AWARD', actionPath: '/approvals/award/rfq1', number: 'RFQ-2026-00001', description: 'Supplier for PRQ-2026-00001: Spares Co', tripNumber: undefined, categoryLabel: 'Spare parts',
+      supplierName: 'Spares Co', requisition: { number: 'PRQ-2026-00001' }, reasonText: ['above the approved amount'], approvedAmount: 2000, justification: 'Only one with warranty', amount: 2120, canAct: true, yourTurn: true })], others: [] };
+    show(<ApprovalCases />);
+    expect(await screen.findByText('Supplier choice · Spare parts')).toBeInTheDocument();
+    fireEvent.click(screen.getByText('RFQ-2026-00001 · Supplier for PRQ-2026-00001: Spares Co'));
+    expect(await screen.findByText('Only one with warranty')).toBeInTheDocument();
+    expect(screen.getByText('above the approved amount')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Approve' }));
+    await waitFor(() => expect(http.post).toHaveBeenCalledWith('/approvals/award/rfq1/approve', { note: null }, { _silent: true }));
+  });
 });

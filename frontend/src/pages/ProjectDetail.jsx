@@ -1,10 +1,9 @@
 import { useEffect, useState, useCallback } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import {
-  Box, Card, CardContent, Grid, Typography, Stack, Button, IconButton, Chip,
-  Dialog, DialogTitle, DialogContent, DialogActions, TextField, MenuItem,
-  Checkbox, List, ListItem, ListItemText, LinearProgress, Skeleton, Avatar, Tooltip,
+  Box, Card, CardContent, Grid, Typography, Stack, Button, IconButton, Chip, DialogContent, TextField, MenuItem, Checkbox, List, ListItem, ListItemText, LinearProgress, Skeleton, Avatar, Tooltip,
 } from '@mui/material';
+import { Dialog, DialogTitle, DialogActions } from '../components/common/ModernDialog.jsx';
 import ArrowBackIcon from '@mui/icons-material/ArrowBack';
 import AddIcon from '@mui/icons-material/Add';
 import DeleteIcon from '@mui/icons-material/DeleteOutline';
@@ -14,6 +13,8 @@ import { AppDatePicker } from '../components/common/DatePickers.jsx';
 import { StatusChip } from '../components/common/ui.jsx';
 import { useAuth } from '../context/AuthContext.jsx';
 import { useToast } from '../context/ToastContext.jsx';
+import { IctPageHeader, ictPageSx, ictActionBtnSx } from './ict/_ui.jsx';
+import AccountTreeIcon from '@mui/icons-material/AccountTreeOutlined';
 
 const COLUMNS = [
   { key: 'TODO', label: 'To Do' },
@@ -66,21 +67,20 @@ export default function ProjectDetail() {
   if (loading || !project) return <Skeleton variant="rounded" height={400} />;
 
   return (
-    <Box>
-      <Stack direction="row" alignItems="center" spacing={1} sx={{ mb: 2 }}>
-        <IconButton onClick={() => navigate('/projects')}><ArrowBackIcon /></IconButton>
-        <Box sx={{ flex: 1 }}>
-          <Stack direction="row" spacing={1.5} alignItems="center">
-            <Typography variant="h5">{project.name}</Typography>
+    <Box sx={ictPageSx}>
+      <IctPageHeader
+        icon={AccountTreeIcon}
+        title={project.name}
+        subtitle={`${project.code || 'No code'}${project.lead ? ` · Lead: ${project.lead.firstName} ${project.lead.lastName}` : ''}`}
+        action={(
+          <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap" useFlexGap>
             <StatusChip value={project.status} />
+            <Button variant="outlined" startIcon={<ArrowBackIcon />} onClick={() => navigate('/projects')} sx={ictActionBtnSx}>All projects</Button>
+            {canManage && <Button variant="contained" disableElevation startIcon={<AddIcon />} onClick={openTask} sx={ictActionBtnSx}>Add Task</Button>}
+            {canDelete && <Button color="error" variant="outlined" startIcon={<DeleteIcon />} onClick={() => setConfirmDel(true)} sx={ictActionBtnSx}>Delete</Button>}
           </Stack>
-          <Typography variant="body2" color="text.secondary">
-            {project.code || '—'}{project.lead ? ` · Lead: ${project.lead.firstName} ${project.lead.lastName}` : ''}
-          </Typography>
-        </Box>
-        {canManage && <Button variant="contained" startIcon={<AddIcon />} onClick={openTask}>Add Task</Button>}
-        {canDelete && <Button color="error" variant="outlined" startIcon={<DeleteIcon />} onClick={() => setConfirmDel(true)} sx={{ ml: 1 }}>Delete</Button>}
-      </Stack>
+        )}
+      />
 
       <Card sx={{ mb: 2.5 }}>
         <CardContent>

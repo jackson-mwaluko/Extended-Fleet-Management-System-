@@ -7,9 +7,9 @@
 import { ViewCurrencySelect } from './fxRates.jsx';
 import { useMemo, useState } from 'react';
 import {
-  Alert, Box, Button, Card, Dialog, DialogContent, DialogTitle, Grid, IconButton, LinearProgress, MenuItem, Stack, TextField, ToggleButton,
-  ToggleButtonGroup, Tooltip, Typography, useTheme,
+  Alert, Box, Button, Card, DialogContent, Grid, IconButton, LinearProgress, MenuItem, Stack, TextField, ToggleButton, ToggleButtonGroup, Tooltip, Typography, useTheme,
 } from '@mui/material';
+import { Dialog, DialogTitle } from '../../components/common/ModernDialog.jsx';
 import { alpha } from '@mui/material/styles';
 import CloseIcon from '@mui/icons-material/CloseRounded';
 import DownloadIcon from '@mui/icons-material/FileDownloadOutlined';
@@ -43,7 +43,7 @@ const monthLabel = (m) => new Date(`${m}-01T00:00:00`).toLocaleDateString(undefi
 function RouteTrend({ route, currency, onClose }) {
   const theme = useTheme();
   return (
-    <Dialog open={!!route} onClose={onClose} fullWidth maxWidth="md" PaperProps={{ sx: { borderRadius: '14px' } }}>
+    <Dialog open={!!route} onClose={onClose} fullWidth maxWidth="md" PaperProps={{ sx: { borderRadius: '24px' } }}>
       <DialogTitle sx={{ fontWeight: 850, display: 'flex', alignItems: 'center' }}>
         {route?.label}
         <Box sx={{ flex: 1 }} />

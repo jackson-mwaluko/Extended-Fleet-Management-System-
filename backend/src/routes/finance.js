@@ -80,6 +80,8 @@ router.post('/budgets', VERIFY, budgets.postBudget);
 // Budget Builder (before /budgets/:id so 'builder' is not read as an id).
 router.get('/budgets/builder/start', VERIFY, budgets.builderStart);
 router.post('/budgets/builder/calculate', VERIFY, budgets.builderCalculate);
+router.post('/budgets/builder/ai/propose', VERIFY, budgets.builderAiPropose);
+router.post('/budgets/builder/ai/preview', VERIFY, budgets.builderAiPreview);
 router.post('/budgets/:id/build', VERIFY, budgets.builderApply);
 router.get('/budgets/:id', VIEW, budgets.getBudget);
 router.put('/budgets/:id', VERIFY, budgets.putBudget);
@@ -171,8 +173,11 @@ router.get('/suppliers', VIEW, CACHED, ap.suppliers);
 router.get('/payables/summary', VIEW, CACHED, ap.supplierSummary);
 router.get('/payables/workshop-candidates', VIEW, CACHED, ap.workshopCandidates);
 router.get('/payables/stock-receipts', VIEW, CACHED, ap.stockReceiptCandidates);
+// Purchase orders still owing their supplier, by the agreed payment terms (advances, credit, instalments).
+router.get('/payables/supplier-obligations', VIEW, ap.supplierObligationsList);
 router.get('/bills', VIEW, ap.listBills);
 router.post('/bills', RECORD, ap.createBill);
+router.get('/bills/:id/match', VIEW, ap.billMatchCheck);
 router.post('/bills/:id/verify', VERIFY, ap.verifyBill);
 router.post('/bills/:id/approve', APPROVE, ap.approveBill);
 router.post('/bills/:id/reject', APPROVE, ap.rejectBill);

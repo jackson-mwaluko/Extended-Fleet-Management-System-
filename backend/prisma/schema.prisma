@@ -44,6 +44,10 @@ enum Role {
   COMPLIANCE_MANAGER
   WORKSHOP_MANAGER
   COMPLIANCE_OFFICER
+  // Procurement team (services/procurement): manager, officer, trainee (intern).
+  PROCUREMENT_MANAGER
+  PROCUREMENT_OFFICER
+  PROCUREMENT_TRAINEE
 }
 
 enum TicketCategory {
@@ -4787,6 +4791,7 @@ model PaymentRequest {
 
   @@index([companyId, status])
   @@index([companyId, sourceModule])
+  @@index([companyId, purchaseOrderNumber])
   @@index([beneficiaryId])
   @@index([dueDate])
 }
@@ -10871,6 +10876,11 @@ model FinSupplierBill {
   status            String    @default("SUBMITTED") // SUBMITTED | VERIFIED | APPROVED | PARTIALLY_PAID | PAID | REJECTED | CANCELLED
   documentKey       String?
   rejectionReason   String?
+  // Three-way match (order, goods received, bill), checked when the bill is verified.
+  matchStatus         String? // MATCHED | VARIANCE | NOT_APPLICABLE
+  matchResult         Json?
+  matchOverrideReason String?
+  matchCheckedAt      DateTime?
   createdById       String?
   verifiedById      String?
   verifiedAt        DateTime?
@@ -10887,6 +10897,7 @@ model FinSupplierBill {
   @@index([vendorId])
   @@index([workshopJobId])
   @@index([stockReceiptNo])
+  @@index([companyId, purchaseOrderRef])
 }
 
 model FinSupplierPayment {
@@ -12037,6 +12048,19 @@ model PurchaseRequisition {
   preferredSupplier     String?
   neededBy              DateTime?
   approvalChain         Json? // levels snapshot at submission, band, escalated steps
+  // Centralized procurement: who asked (department and the record in their module), who in Procurement
+  // handles it, and the department's confirmation that it received what it asked for.
+  requestingDepartment  String? // WORKSHOP | STORES | ICT | SHEQ | FLEET | FUEL | HR | FINANCE | OPERATIONS | COMPLIANCE | ADMINISTRATION | OTHER
+  sourceModule          String?
+  sourceRecordType      String?
+  sourceRecordId        String?
+  sourceLabel           String?
+  sourceLink            String?
+  officerId             String?
+  officerAssignedAt     DateTime?
+  receiptConfirmedAt    DateTime?
+  receiptConfirmedById  String?
+  receiptNote           String?
   requestedById         String
   approvedAt            DateTime?
   rejectionReason       String?
@@ -12049,6 +12073,8 @@ model PurchaseRequisition {
   @@unique([companyId, number])
   @@index([companyId, status])
   @@index([materialRequisitionId])
+  @@index([companyId, requestingDepartment])
+  @@index([requestedById])
 }
 
 model PurchaseRequisitionLine {
@@ -12080,6 +12106,7 @@ model PurchaseOrder {
   total         Decimal             @default(0) @db.Decimal(16, 2)
   expectedAt    DateTime?
   paymentTerms  String?
+  paymentPlan   Json? // structured terms (services/procurement/paymentTerms.service.js)
   notes         String?
   createdById   String?
   issuedAt      DateTime            @default(now())
@@ -12125,6 +12152,9 @@ model GoodsReceipt {
   notes        String?
   receivedById String?
   receivedAt   DateTime           @default(now())
+  inspectionStatus String? // ACCEPTED | PARTIAL | REJECTED
+  inspectedById    String?
+  inspectionNotes  String?
   createdAt    DateTime           @default(now())
   lines        GoodsReceiptLine[]
 
@@ -12144,8 +12174,128 @@ model GoodsReceiptLine {
   totalCost   Decimal      @db.Decimal(16, 2)
   movementId  String? // the Stores receipt movement (stock lines)
   postingKey  String? // service / non-stock line: the expense account
+  // Quality inspection: quantity is what was ACCEPTED; what was rejected goes back to the supplier.
+  deliveredQty Decimal? @db.Decimal(14, 3)
+  rejectedQty  Decimal  @default(0) @db.Decimal(14, 3)
+  rejectReason String?
+  returnStatus String? // TO_RETURN | RETURNED
+  returnedAt   DateTime?
+  returnRef    String?
 
   @@index([receiptId])
+}
+
+// Stores & Procurement phase B: a supplier's buying terms with one company. The shared
+// Vendor keeps the name and contacts; status BLOCKED stops new orders and awards.
+model SupplierProfile {
+  id           String   @id @default(cuid())
+  companyId    String
+  vendorId     String
+  status       String   @default("ACTIVE") // ACTIVE | ON_HOLD | BLOCKED
+  statusReason String?
+  categories   Json? // purchase categories they supply (PARTS, TYRES, …)
+  paymentTerms String?
+  leadTimeDays Int?
+  taxNumber    String?
+  notes        String?
+  createdById  String?
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  @@unique([companyId, vendorId])
+  @@index([companyId, status])
+}
+
+// A request for quotation: an approved purchase requisition's lines sent to several
+// suppliers; awarding a quote raises the purchase order at its prices.
+model PurchaseRfq {
+  id             String            @id @default(cuid())
+  companyId      String
+  number         String
+  requisitionId  String
+  title          String
+  status         String            @default("OPEN") // OPEN | PENDING_APPROVAL | AWARDED | CANCELLED
+  currency       String            @default("TZS")
+  dueAt          DateTime?
+  notes          String?
+  awardedQuoteId String?
+  awardReason    String? // required when the award is not the lowest complete quote
+  awardedAt      DateTime?
+  awardedById    String?
+  orderId        String?
+  cancelReason   String?
+  // Recommendation and the second (award) approval
+  recommendedQuoteId String?
+  recommendation     String? // the justification
+  evaluation         Json? // the scores it was based on
+  recommendedAt      DateTime?
+  recommendedById    String?
+  approvalChain      Json? // levels snapshot when sent for approval
+  awardExpectedAt    DateTime?
+  awardWarehouseId   String?
+  awardApprovedAt    DateTime?
+  createdById    String
+  createdAt      DateTime          @default(now())
+  updatedAt      DateTime          @updatedAt
+  lines          PurchaseRfqLine[]
+  quotes         PurchaseQuote[]
+
+  @@unique([companyId, number])
+  @@index([companyId, status])
+  @@index([requisitionId])
+}
+
+model PurchaseRfqLine {
+  id                String      @id @default(cuid())
+  rfqId             String
+  rfq               PurchaseRfq @relation(fields: [rfqId], references: [id], onDelete: Cascade)
+  requisitionLineId String
+  itemId            String?
+  description       String
+  unit              String?
+  quantity          Decimal     @db.Decimal(14, 3)
+
+  @@index([rfqId])
+}
+
+model PurchaseQuote {
+  id           String              @id @default(cuid())
+  rfqId        String
+  rfq          PurchaseRfq         @relation(fields: [rfqId], references: [id], onDelete: Cascade)
+  vendorId     String?
+  supplierName String
+  status       String              @default("INVITED") // INVITED | RECEIVED | DECLINED | AWARDED | LOST
+  currency     String              @default("TZS")
+  total        Decimal             @default(0) @db.Decimal(16, 2)
+  deliveryDays Int?
+  validUntil   DateTime?
+  paymentTerms String?
+  reference    String? // the supplier's quotation number
+  warrantyMonths Int?
+  qualityScore   Int? // 1-5, the buyer's judgement of quality
+  qualityNotes   String?
+  documents      Json? // [{ name, url, docType, at, by }]: quotations, proformas
+  paymentPlan    Json? // the supplier's structured payment terms
+  notes        String?
+  receivedAt   DateTime?
+  createdAt    DateTime            @default(now())
+  updatedAt    DateTime            @updatedAt
+  lines        PurchaseQuoteLine[]
+
+  @@index([rfqId])
+}
+
+model PurchaseQuoteLine {
+  id        String        @id @default(cuid())
+  quoteId   String
+  quote     PurchaseQuote @relation(fields: [quoteId], references: [id], onDelete: Cascade)
+  rfqLineId String
+  unitCost  Decimal?      @db.Decimal(16, 4)
+  available Boolean       @default(true)
+  notes     String?
+
+  @@unique([quoteId, rfqLineId])
+  @@index([quoteId])
 }
 
 model PurchaseEvent {
@@ -12153,6 +12303,7 @@ model PurchaseEvent {
   companyId     String
   requisitionId String?
   orderId       String?
+  rfqId         String? // the award (second) approval of an RFQ
   action        String // SUBMIT | APPROVE_STEP | APPROVE_EMERGENCY | APPROVED | RETURN | REJECT | RESUBMIT | CANCEL | ESCALATED | ORDERED | RECEIVED | CLOSED
   fromStatus    String?
   toStatus      String?
@@ -12163,6 +12314,7 @@ model PurchaseEvent {
 
   @@index([requisitionId, createdAt])
   @@index([orderId, createdAt])
+  @@index([rfqId])
 }
 
 // ═════════════════════════════════════════════════════════════════════════════

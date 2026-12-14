@@ -1,10 +1,8 @@
 import { useEffect, useState, useCallback } from 'react';
 import {
-  Box, Card, CardContent, Button, Stack, TextField, InputAdornment, Dialog, DialogTitle,
-  DialogContent, DialogActions, MenuItem, Chip, FormControlLabel, Switch,
-  IconButton, Tooltip, Typography, Grid,
-  ToggleButton, ToggleButtonGroup, Collapse,
+  Box, Card, CardContent, Button, Stack, TextField, InputAdornment, DialogContent, MenuItem, Chip, FormControlLabel, Switch, IconButton, Tooltip, Typography, Grid, ToggleButton, ToggleButtonGroup, Collapse,
 } from '@mui/material';
+import { Dialog, DialogTitle, DialogActions } from '../components/common/ModernDialog.jsx';
 import { alpha } from '@mui/material/styles';
 import { DataGrid } from '@mui/x-data-grid';
 import AddIcon from '@mui/icons-material/Add';
@@ -21,6 +19,7 @@ import ExpandLessIcon from '@mui/icons-material/ExpandLessOutlined';
 import { api } from '../api/client.js';
 import { useAuth } from '../context/AuthContext.jsx';
 import { useToast } from '../context/ToastContext.jsx';
+import { IctPageHeader, ictPageSx, ictActionBtnSx } from './ict/_ui.jsx';
 
 const softCard = {
   borderRadius: 4,
@@ -290,65 +289,18 @@ export default function Inventory() {
   };
 
   return (
-    <Box sx={{ '@keyframes fleetopsFadeUp': { from: { opacity: 0, transform: 'translateY(10px)' }, to: { opacity: 1, transform: 'none' } }, animation: 'fleetopsFadeUp .42s ease both' }}>
-      {/* Hero */}
-      <Card sx={{
-        mb: 2.5, position: 'relative', overflow: 'hidden', borderRadius: 5, color: 'primary.contrastText',
-        background: (t) => `linear-gradient(125deg, ${t.palette.primary.main}, ${t.palette.primary.dark} 55%, ${t.palette.secondary.main})`,
-        boxShadow: (t) => `0 20px 45px -22px ${alpha(t.palette.primary.main, 0.75)}`,
-      }}>
-        <Box sx={{ position: 'absolute', top: -60, right: -30, width: 200, height: 200, borderRadius: '50%', bgcolor: (t) => alpha(t.palette.common.white, 0.14), filter: 'blur(4px)' }} />
-        <CardContent sx={{ position: 'relative', px: { xs: 2, md: 2.75 }, py: { xs: 2, md: 2.25 } }}>
-          <Stack direction={{ xs: 'column', md: 'row' }} spacing={2} alignItems={{ md: 'center' }} justifyContent="space-between">
-            <Stack direction="row" spacing={1.75} alignItems="center">
-              <Box sx={{ width: 48, height: 48, borderRadius: 3, display: 'grid', placeItems: 'center', bgcolor: (t) => alpha(t.palette.common.white, 0.2), backdropFilter: 'blur(6px)', flexShrink: 0 }}><Inventory2Icon /></Box>
-              <Box>
-                <Typography variant="h5" fontWeight={950} lineHeight={1.1} letterSpacing="-0.02em">Inventory</Typography>
-                <Typography variant="body2" sx={{ opacity: 0.88, mt: 0.25, maxWidth: 560 }}>ICT consumables and spare parts with stock movements and low-stock alerts.</Typography>
-              </Box>
-            </Stack>
-            {canManage && (
-              <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
-                <Button 
-                  variant="outlined" 
-                  startIcon={<NotificationsActiveIcon />} 
-                  onClick={runCheck} 
-                  sx={{ 
-                    ...btnSx, 
-                    bgcolor: (t) => alpha(t.palette.common.white, 0.16), 
-                    color: 'common.white', 
-                    borderColor: (t) => alpha(t.palette.common.white, 0.4), 
-                    '&:hover': { 
-                      bgcolor: (t) => alpha(t.palette.common.white, 0.26), 
-                      borderColor: 'common.white' 
-                    } 
-                  }}
-                >
-                  Low-stock check
-                </Button>
-                <Button 
-                  variant="contained" 
-                  disableElevation 
-                  startIcon={<AddIcon />} 
-                  onClick={openCreate} 
-                  sx={{ 
-                    borderRadius: 2, 
-                    textTransform: 'none', 
-                    fontWeight: 800, 
-                    bgcolor: 'common.white', 
-                    color: 'common.white',
-                    '&:hover': { 
-                      bgcolor: (t) => alpha(t.palette.common.white, 0.9) 
-                    } 
-                  }}
-                >
-                  New Item
-                </Button>
-              </Stack>
-            )}
+    <Box sx={ictPageSx}>
+      <IctPageHeader
+        icon={Inventory2Icon}
+        title="Inventory"
+        subtitle="ICT consumables and spare parts, with stock movements and low-stock alerts"
+        action={canManage ? (
+          <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
+            <Button variant="outlined" startIcon={<NotificationsActiveIcon />} onClick={runCheck} sx={ictActionBtnSx}>Low-stock check</Button>
+            <Button variant="contained" disableElevation startIcon={<AddIcon />} onClick={openCreate} sx={ictActionBtnSx}>New Item</Button>
           </Stack>
-        </CardContent>
-      </Card>
+        ) : null}
+      />
 
       {/* Filters with view toggle */}
       <Card sx={{ ...softCard, p: 2, mb: 2.5 }}>

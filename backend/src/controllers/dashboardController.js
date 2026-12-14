@@ -6,6 +6,7 @@ import {
 } from '../utils/companyScope.js';
 import { cached, cacheStats, TTL, DASHBOARD_CACHE, scopeKey } from '../utils/ttlCache.js';
 import { databaseStats } from '../services/cacheWatch.js';
+import { ictDashboard as buildIctDashboard } from '../services/ict/dashboard.service.js';
 
 // GET /api/dashboard/stats — aggregate metrics for the home dashboard.
 // Every figure respects the viewer's company access and the top-bar company
@@ -20,6 +21,20 @@ export const dashboardStats = asyncHandler(async (req, res) => {
   const data = fresh
     ? await build()
     : await cached(`dashstats:${scopeKey(scopes)}`, TTL.DASHBOARD, build, DASHBOARD_CACHE);
+  res.json({ success: true, data });
+});
+
+/**
+ * GET /api/dashboard/ict?days=7|30|90 — the ICT operations dashboard: legacy tickets and
+ * unified ICT issues together (services/ict/dashboard.service.js).
+ */
+export const ictDashboard = asyncHandler(async (req, res) => {
+  const fresh = req.query?.fresh === '1' || req.query?.fresh === 'true';
+  const days = [7, 30, 90].includes(Number(req.query?.days)) ? Number(req.query.days) : 30;
+  const [ticketScope, companyScope] = await Promise.all([ticketScopeWhere(req.user, req.actingCompanyId), companyScopeWhere(req.user, 'companyId', req.actingCompanyId)]);
+  const scopes = { ticketScope, companyScope, assetScope: companyScope, userScope: companyScope };
+  const build = () => buildIctDashboard(scopes, { days });
+  const data = fresh ? await build() : await cached(`ictdash:${days}:${scopeKey({ ticketScope, companyScope })}`, TTL.DASHBOARD, build, DASHBOARD_CACHE);
   res.json({ success: true, data });
 });
 

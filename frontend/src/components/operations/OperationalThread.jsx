@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
-import { Alert, Avatar, Box, Button, Card, CardContent, Chip, Dialog, DialogActions, DialogContent, DialogTitle, Divider, MenuItem, Stack, TextField, Typography } from '@mui/material';
+import { Alert, Avatar, Box, Button, Card, CardContent, Chip, DialogContent, Divider, MenuItem, Stack, TextField, Typography } from '@mui/material';
+import { Dialog, DialogActions, DialogTitle } from '../common/ModernDialog.jsx';
 import ForumIcon from '@mui/icons-material/ForumOutlined';
 import AddTaskIcon from '@mui/icons-material/AddTaskOutlined';
 import SendIcon from '@mui/icons-material/SendOutlined';

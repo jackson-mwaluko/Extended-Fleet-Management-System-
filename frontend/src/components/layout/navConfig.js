@@ -1,6 +1,7 @@
 import TransactionsIcon from '@mui/icons-material/HistoryRounded';
 import AutorenewIcon from '@mui/icons-material/AutorenewOutlined';
 import ShoppingCartIcon from '@mui/icons-material/ShoppingCartOutlined';
+import AssignmentIcon from '@mui/icons-material/AssignmentOutlined';
 import CreditCardIcon from '@mui/icons-material/CreditCardOutlined';
 import WarehouseIcon from '@mui/icons-material/WarehouseOutlined';
 import Inventory2RegisterIcon from '@mui/icons-material/Inventory2Outlined';
@@ -91,7 +92,7 @@ import EventAvailableIcon from '@mui/icons-material/EventAvailableOutlined';
 // backend/src/routes/index.js) plus every role that can legitimately end up
 // with a workshop referral routed to or through them (SHEQ, Compliance).
 // Stores (Workshop & Stores): Workshop, Finance and managers; a store keeper of any role reaches it by link.
-const STORES_VIEW_ROLES = ['SUPER_ADMIN', 'WORKSHOP_MANAGER', 'DEPARTMENT_MANAGER', 'GENERAL_MANAGER', 'GCEO', 'GCFO', 'FINANCE_MANAGER', 'FINANCE_OFFICER', 'OPERATIONS_MANAGER', 'TRANSPORT_MANAGER', 'SHEQ_MANAGER', 'SHEQ_OFFICER', 'COMPLIANCE_MANAGER'];
+const STORES_VIEW_ROLES = ['SUPER_ADMIN', 'WORKSHOP_MANAGER', 'DEPARTMENT_MANAGER', 'GENERAL_MANAGER', 'GCEO', 'GCFO', 'FINANCE_MANAGER', 'FINANCE_OFFICER', 'OPERATIONS_MANAGER', 'TRANSPORT_MANAGER', 'SHEQ_MANAGER', 'SHEQ_OFFICER', 'COMPLIANCE_MANAGER', 'PROCUREMENT_MANAGER', 'PROCUREMENT_OFFICER', 'PROCUREMENT_TRAINEE'];
 const WORKSHOP_VIEW_ROLES = [
   'SUPER_ADMIN', 'ICT_ADMIN', 'DEPARTMENT_MANAGER', 'WORKSHOP_MANAGER', 'TRANSPORT_MANAGER', 'OPERATIONS_MANAGER',
   'TRANSPORT_COORDINATOR', 'GENERAL_MANAGER', 'GCEO', 'GCFO', 'SHEQ_MANAGER', 'SHEQ_OFFICER', 'COMPLIANCE_MANAGER',
@@ -121,6 +122,7 @@ export const NAV = [
     { section: 'Self Service', items: [
       { label: 'My Assets', path: '/assets', icon: DevicesIcon, hideForStaff: true },
       { label: 'My Requests', path: '/requests', icon: InboxIcon, hideForStaff: true },
+      { label: 'My Purchase Requests', path: '/procurement/requests', icon: ShoppingCartIcon, hideForRoles: ['DRIVER'] },
       // In-app HR self-service: shown only where the opt-in 'hr' module is on.
       // Here (not in HR & Payroll) so every role reaches its own leave, and line
       // managers reach approvals, whatever their sidebar focus.
@@ -145,30 +147,27 @@ export const NAV = [
 
   { group: 'ICT Operations', icon: DevicesIcon, defaultOpen: false, children: [
     { section: 'Overview & Support', items: [
-      { label: 'ICT Dashboard', path: '/ict', icon: InsightsIcon, permission: 'ict.dashboard.view', exact: true, inside: [
-        { label: 'ICT Issue Queue', path: '/ict/issues', icon: ConfirmationNumberIcon, permission: 'ict.ticket.view' },
-        { label: 'My ICT Queue', path: '/ict/my-queue', icon: PlaylistAddCheckIcon, permission: 'ict.ticket.view' },
-      ]},
+      { label: 'ICT Dashboard', path: '/ict', icon: InsightsIcon, permission: 'ict.dashboard.view', exact: true },
+      { label: 'ICT Issue Queue', path: '/ict/issues', icon: ConfirmationNumberIcon, permission: 'ict.ticket.view' },
+      { label: 'My ICT Queue', path: '/ict/my-queue', icon: PlaylistAddCheckIcon, permission: 'ict.ticket.view' },
     ]},
     { section: 'Assets & Inventory', items: [
-      { label: 'Asset Management', path: '/assets', icon: DevicesIcon, permission: 'ict.asset.view', inside: [
-        { label: 'Asset Assignments', path: '/assignments', icon: AssignmentIndIcon, permission: 'ict.asset.manage' },
-        { label: 'ICT Purchasing', path: '/ict/purchasing', icon: ShoppingCartIcon, anyPermission: ['ict.asset.view', 'ict.asset.manage'] },
-        { label: 'Asset Requests', path: '/requests', icon: InboxIcon, anyPermission: ['ict.asset.view', 'ict.asset.manage'] },
-        { label: 'Asset Categories', path: '/asset-categories', icon: CategoryIcon, permission: 'ict.category.manage' },
-        { label: 'Inventory', path: '/inventory', icon: Inventory2Icon, permission: 'ict.inventory.manage' },
-        { label: 'Printers and Toners', path: '/printers', icon: PrintIcon, anyPermission: ['ict.asset.manage', 'ict.inventory.manage'] },
-        { label: 'Preventive Maintenance', path: '/maintenance', icon: BuildIcon, anyPermission: ['ict.asset.manage', 'ict.dashboard.view'] },
-      ]},
+      { label: 'Asset Management', path: '/assets', icon: DevicesIcon, permission: 'ict.asset.view' },
+      { label: 'Asset Assignments', path: '/assignments', icon: AssignmentIndIcon, permission: 'ict.asset.manage' },
+      { label: 'ICT Purchasing', path: '/ict/purchasing', icon: ShoppingCartIcon, anyPermission: ['ict.asset.view', 'ict.asset.manage'] },
+      { label: 'Asset Requests', path: '/requests', icon: InboxIcon, anyPermission: ['ict.asset.view', 'ict.asset.manage'] },
+      { label: 'Asset Categories', path: '/asset-categories', icon: CategoryIcon, permission: 'ict.category.manage' },
+      { label: 'Inventory', path: '/inventory', icon: Inventory2Icon, permission: 'ict.inventory.manage' },
+      { label: 'Printers and Toners', path: '/printers', icon: PrintIcon, anyPermission: ['ict.asset.manage', 'ict.inventory.manage'] },
+      { label: 'Preventive Maintenance', path: '/maintenance', icon: BuildIcon, anyPermission: ['ict.asset.manage', 'ict.dashboard.view'] },
     ]},
     { section: 'Services & Knowledge', items: [
-      { label: 'Subscriptions and Licences', path: '/subscriptions', icon: CardMembershipIcon, permission: 'ict.dashboard.view', inside: [
-        { label: 'Renewals & Spend', path: '/ict/renewals', icon: AutorenewIcon, permission: 'ict.dashboard.view' },
-        { label: 'Vendors', path: '/vendors', icon: StorefrontIcon, permission: 'ict.dashboard.view' },
-        { label: 'ICT Projects', path: '/projects', icon: AccountTreeIcon, permission: 'ict.dashboard.view' },
-        { label: 'Knowledge Base', path: '/knowledge', icon: MenuBookIcon, permission: 'ict.dashboard.view' },
-        { label: 'ICT Documents', path: '/portal', icon: StickyNote2Icon, permission: 'ict.dashboard.view' },
-      ]},
+      { label: 'Subscriptions and Licences', path: '/subscriptions', icon: CardMembershipIcon, permission: 'ict.dashboard.view' },
+      { label: 'Renewals & Spend', path: '/ict/renewals', icon: AutorenewIcon, permission: 'ict.dashboard.view' },
+      { label: 'Vendors', path: '/vendors', icon: StorefrontIcon, permission: 'ict.dashboard.view' },
+      { label: 'ICT Projects', path: '/projects', icon: AccountTreeIcon, permission: 'ict.dashboard.view' },
+      { label: 'Knowledge Base', path: '/knowledge', icon: MenuBookIcon, permission: 'ict.dashboard.view' },
+      { label: 'ICT Documents', path: '/portal', icon: StickyNote2Icon, permission: 'ict.dashboard.view' },
     ]},
     { section: 'Reporting', items: [
       { label: 'ICT Reports', path: '/reports', icon: BarChartIcon, permission: 'ict.dashboard.view' },
@@ -220,15 +219,42 @@ export const NAV = [
   ]},
 
   { group: 'Workshop and Maintenance', icon: BuildIcon, defaultOpen: false, children: [
+    // Every Workshop page is its own sidebar link (not tabs on the dashboard).
     { section: 'Overview & Control', items: [
-      { label: 'Workshop Dashboard', path: '/workshop', icon: DashboardIcon, roles: WORKSHOP_VIEW_ROLES, executivePermission: 'workshop.view', inside: [
-        { label: 'Maintenance Plans', path: '/workshop/maintenance-plans', icon: CalendarMonthIcon, roles: WORKSHOP_VIEW_ROLES, executivePermission: 'workshop.view' },
-        { label: 'Workshop Assets', path: '/workshop/assets', icon: Inventory2Icon, roles: WORKSHOP_VIEW_ROLES, executivePermission: 'workshop.view', fleetAnyPerm: ['fleet.workshop.view', 'fleet.workshop.issue.create', 'fleet.workshop.job.manage', 'fleet.driver.trip.update'] },
-        { label: 'Stores', path: '/workshop/stores', icon: WarehouseIcon, roles: STORES_VIEW_ROLES, executivePermission: 'workshop.view' },
-        { label: 'Workshop Analytics', path: '/workshop/analytics', icon: QueryStatsIcon, roles: WORKSHOP_VIEW_ROLES, executivePermission: 'workshop.view' },
-        { label: 'Workshop Reports', path: '/workshop/reports', icon: SummarizeIcon, roles: [...new Set([...WORKSHOP_VIEW_ROLES, 'FINANCE_MANAGER', 'FINANCE_OFFICER'])], executivePermission: 'workshop.view' },
-      ]},
+      { label: 'Workshop Dashboard', path: '/workshop', icon: DashboardIcon, roles: WORKSHOP_VIEW_ROLES, executivePermission: 'workshop.view', exact: true },
       { label: 'Workshop Issue Queue', path: '/workshop/issues', icon: PlaylistAddCheckIcon, roles: WORKSHOP_VIEW_ROLES, executivePermission: 'workshop.view' },
+    ]},
+    { section: 'Maintenance', items: [
+      { label: 'Maintenance Plans', path: '/workshop/maintenance-plans', icon: CalendarMonthIcon, roles: WORKSHOP_VIEW_ROLES, executivePermission: 'workshop.view' },
+      { label: 'Workshop Assets', path: '/workshop/assets', icon: Inventory2Icon, roles: WORKSHOP_VIEW_ROLES, executivePermission: 'workshop.view', fleetAnyPerm: ['fleet.workshop.view', 'fleet.workshop.issue.create', 'fleet.workshop.job.manage', 'fleet.driver.trip.update'] },
+    ]},
+    { section: 'Insights', items: [
+      { label: 'Workshop Analytics', path: '/workshop/analytics', icon: QueryStatsIcon, roles: WORKSHOP_VIEW_ROLES, executivePermission: 'workshop.view' },
+      { label: 'Workshop Reports', path: '/workshop/reports', icon: SummarizeIcon, roles: [...new Set([...WORKSHOP_VIEW_ROLES, 'FINANCE_MANAGER', 'FINANCE_OFFICER'])], executivePermission: 'workshop.view' },
+    ]},
+  ]},
+
+  // Stores & Procurement: its own module (it used to be a Workshop page).
+  { group: 'Stores & Procurement', icon: WarehouseIcon, defaultOpen: false, children: [
+    { section: 'Overview', items: [
+      { label: 'Stores Dashboard', path: '/stores', icon: DashboardIcon, roles: STORES_VIEW_ROLES, storeKeepers: true, executivePermission: 'workshop.view', exact: true },
+      { label: 'Usage & Control', path: '/stores/analytics', icon: QueryStatsIcon, roles: STORES_VIEW_ROLES, storeKeepers: true, executivePermission: 'workshop.view' },
+    ]},
+    { section: 'Inventory', items: [
+      { label: 'Stock', path: '/stores/stock', icon: Inventory2Icon, roles: STORES_VIEW_ROLES, storeKeepers: true, executivePermission: 'workshop.view' },
+      { label: 'Stock Movements', path: '/stores/movements', icon: SwapHorizIcon, roles: STORES_VIEW_ROLES, storeKeepers: true, executivePermission: 'workshop.view' },
+      { label: 'Stocktakes', path: '/stores/counts', icon: FactCheckIcon, roles: STORES_VIEW_ROLES, storeKeepers: true, executivePermission: 'workshop.view' },
+      { label: 'Warehouses', path: '/stores/warehouses', icon: WarehouseIcon, roles: STORES_VIEW_ROLES, storeKeepers: true, executivePermission: 'workshop.view' },
+    ]},
+    { section: 'Requests & Issues', items: [
+      { label: 'Requisitions', path: '/stores/requisitions', icon: AssignmentIcon, roles: STORES_VIEW_ROLES, storeKeepers: true, executivePermission: 'workshop.view' },
+    ]},
+    { section: 'Procurement', items: [
+      { label: 'Request Queue', path: '/stores/requests', icon: InboxIcon, roles: STORES_VIEW_ROLES, storeKeepers: true, executivePermission: 'workshop.view' },
+      { label: 'Purchasing', path: '/stores/purchasing', icon: ShoppingCartIcon, roles: STORES_VIEW_ROLES, storeKeepers: true, executivePermission: 'workshop.view' },
+      { label: 'Requests for Quotation', path: '/stores/quotations', icon: RequestQuoteIcon, roles: STORES_VIEW_ROLES, storeKeepers: true, executivePermission: 'workshop.view' },
+      { label: 'Goods Received', path: '/stores/receipts', icon: ReceiptLongIcon, roles: STORES_VIEW_ROLES, storeKeepers: true, executivePermission: 'workshop.view' },
+      { label: 'Suppliers', path: '/stores/suppliers', icon: StorefrontIcon, roles: STORES_VIEW_ROLES, storeKeepers: true, executivePermission: 'workshop.view' },
     ]},
   ]},
 
@@ -392,6 +418,7 @@ export const NAV = [
     { section: 'Money In & Out', items: [
       { label: 'Receivables', path: '/finance/receivables', icon: ReceiptLongIcon, roles: FINANCE_VIEW_ROLES },
       { label: 'Payables', path: '/finance/payables', icon: RequestQuoteIcon, roles: FINANCE_VIEW_ROLES },
+      { label: 'Supplier Obligations', path: '/finance/supplier-obligations', icon: SavingsIcon, roles: FINANCE_VIEW_ROLES },
       { label: 'Payment Requests', path: '/finance/payment-requests', icon: PlaylistAddCheckIcon, roles: FINANCE_VIEW_ROLES },
       { label: 'Insurance Policies', path: '/compliance/insurance', icon: FactCheckIcon, roles: FINANCE_VIEW_ROLES },
       { label: 'Expenses', path: '/finance/expenses', icon: PaymentsIcon, roles: FINANCE_VIEW_ROLES },

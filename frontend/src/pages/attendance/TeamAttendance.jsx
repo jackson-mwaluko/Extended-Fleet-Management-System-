@@ -8,9 +8,9 @@
  */
 import { useEffect, useState, useCallback } from 'react';
 import {
-  Box, Card, Tabs, Tab, Table, TableHead, TableRow, TableCell, TableBody, Button, Stack,
-  TextField, Dialog, DialogTitle, DialogContent, DialogActions, MenuItem, Skeleton,
+  Box, Card, Tabs, Tab, Table, TableHead, TableRow, TableCell, TableBody, Button, Stack, TextField, DialogContent, MenuItem, Skeleton,
 } from '@mui/material';
+import { Dialog, DialogTitle, DialogActions } from '../../components/common/ModernDialog.jsx';
 import { alpha } from '@mui/material/styles';
 import { Link as RouterLink } from 'react-router-dom';
 import TeamIcon from '@mui/icons-material/GroupsOutlined';

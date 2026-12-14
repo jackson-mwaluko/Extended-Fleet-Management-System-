@@ -1,8 +1,8 @@
 import { useEffect, useState, useCallback } from 'react';
 import {
-  Box, Card, Button, Stack, TextField, InputAdornment, Dialog, DialogTitle,
-  DialogContent, DialogActions, Grid, MenuItem, IconButton, Tooltip, Typography, Avatar,
+  Box, Card, Button, Stack, TextField, InputAdornment, DialogContent, Grid, MenuItem, IconButton, Tooltip, Typography, Avatar,
 } from '@mui/material';
+import { Dialog, DialogTitle, DialogActions } from '../components/common/ModernDialog.jsx';
 import { DataGrid } from '@mui/x-data-grid';
 import AddIcon from '@mui/icons-material/Add';
 import AddPhotoIcon from '@mui/icons-material/AddPhotoAlternateOutlined';
@@ -15,6 +15,7 @@ import { useAuth } from '../context/AuthContext.jsx';
 import { useToast } from '../context/ToastContext.jsx';
 import { pageSx } from './fleet/_ui.jsx';
 import { Deck, Hero, StatusPill } from '../components/dashboard/commandUi.jsx';
+import { IctMiniCard, IctPageHeader, IctStatRow, ictActionBtnSx, ictPageSx, ictPanelSx } from './ict/_ui.jsx';
 
 /**
  * Drives a standard list + create + edit + delete experience for any CRUD module.
@@ -137,12 +138,21 @@ export default function ResourcePage({ config }) {
   const createButton = canEdit && hasForm ? (
     config.command
       ? <Button size="small" variant="contained" disableElevation startIcon={<AddIcon />} onClick={openCreate} sx={{ borderRadius: 999, textTransform: 'none', fontWeight: 700, height: 32 }}>{config.createLabel || 'New'}</Button>
-      : <Button variant="contained" startIcon={<AddIcon />} onClick={openCreate}>{config.createLabel || 'New'}</Button>
+      : <Button variant="contained" disableElevation startIcon={<AddIcon />} onClick={openCreate} sx={config.ict ? ictActionBtnSx : undefined}>{config.createLabel || 'New'}</Button>
   ) : null;
 
   return (
-    <Box sx={config.command ? pageSx : undefined}>
-      {config.command ? (
+    <Box sx={config.command ? pageSx : config.ict ? ictPageSx : undefined}>
+      {config.ict ? (
+        <>
+          <IctPageHeader icon={config.icon} title={config.title} subtitle={config.subtitle} action={createButton} />
+          {config.tiles && (
+            <IctStatRow columns={config.tiles(rows).length}>
+              {config.tiles(rows).map((t) => <IctMiniCard key={t.label} {...t} value={loading && !rows.length ? '—' : t.value} />)}
+            </IctStatRow>
+          )}
+        </>
+      ) : config.command ? (
         <Deck label={config.title}>
           <Hero
             compact
@@ -164,13 +174,13 @@ export default function ResourcePage({ config }) {
       />
       )}
 
-      <Card sx={{ p: 2, mb: 2 }}>
+      <Card sx={config.ict ? { ...ictPanelSx, p: 1.5, mb: 1.5 } : { p: 2, mb: 2 }}>
         <TextField size="small" placeholder={`Search ${config.title.toLowerCase()}…`} value={search}
           onChange={(e) => setSearch(e.target.value)} fullWidth
           InputProps={{ startAdornment: <InputAdornment position="start"><SearchIcon fontSize="small" /></InputAdornment> }} />
       </Card>
 
-      <Card sx={{ height: 600 }}>
+      <Card sx={config.ict ? { ...ictPanelSx, height: 600 } : { height: 600 }}>
         <DataGrid rows={rows} columns={columns} loading={loading} disableRowSelectionOnClick
           getRowId={(r) => r.id} pageSizeOptions={[10, 25, 50]}
           initialState={{ pagination: { paginationModel: { pageSize: 25 } } }} sx={{ border: 0 }} />

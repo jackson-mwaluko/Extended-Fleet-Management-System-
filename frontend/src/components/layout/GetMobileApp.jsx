@@ -5,7 +5,8 @@
  * slim row (remembered on this device). In the narrow sidebar: one icon.
  */
 import { useEffect, useState } from 'react';
-import { Box, Button, Dialog, DialogContent, IconButton, Stack, Tooltip, Typography } from '@mui/material';
+import { Box, Button, DialogContent, IconButton, Stack, Tooltip, Typography } from '@mui/material';
+import { Dialog } from '../common/ModernDialog.jsx';
 import { alpha } from '@mui/material/styles';
 import AndroidIcon from '@mui/icons-material/Android';
 import DownloadIcon from '@mui/icons-material/DownloadRounded';

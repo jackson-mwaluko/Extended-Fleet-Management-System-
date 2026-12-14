@@ -9,8 +9,9 @@
  */
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
-  Box, Button, ButtonBase, Dialog, DialogContent, IconButton, InputAdornment, Skeleton, Stack, TextField, Tooltip, Typography, useTheme,
+  Box, Button, ButtonBase, DialogContent, IconButton, InputAdornment, Skeleton, Stack, TextField, Tooltip, Typography, useTheme,
 } from '@mui/material';
+import { Dialog } from '../../components/common/ModernDialog.jsx';
 import { alpha } from '@mui/material/styles';
 import QueryStatsIcon from '@mui/icons-material/QueryStatsOutlined';
 import HandymanIcon from '@mui/icons-material/HandymanOutlined';

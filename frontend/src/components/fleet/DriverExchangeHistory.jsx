@@ -6,8 +6,9 @@
  */
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
-  Box, Button, Dialog, DialogContent, IconButton, InputAdornment, MenuItem, Skeleton, Stack, TextField, Typography,
+  Box, Button, DialogContent, IconButton, InputAdornment, MenuItem, Skeleton, Stack, TextField, Typography,
 } from '@mui/material';
+import { Dialog } from '../common/ModernDialog.jsx';
 import { alpha } from '@mui/material/styles';
 import CloseIcon from '@mui/icons-material/Close';
 import SearchIcon from '@mui/icons-material/Search';

@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react';
 import {
-  Alert, Box, Button, Chip, Dialog, DialogActions, DialogContent, DialogTitle, Grid, MenuItem, Stack, TextField, Typography,
+  Alert, Box, Button, Chip, DialogContent, Grid, MenuItem, Stack, TextField, Typography,
 } from '@mui/material';
+import { Dialog, DialogActions, DialogTitle } from '../common/ModernDialog.jsx';
 import LocalShippingIcon from '@mui/icons-material/LocalShippingOutlined';
 import RouteIcon from '@mui/icons-material/RouteOutlined';
 import PersonIcon from '@mui/icons-material/PersonOutline';

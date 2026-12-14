@@ -6,9 +6,9 @@
  */
 import { useEffect, useState } from 'react';
 import {
-  Alert, Box, Button, ButtonBase, Card, Dialog, DialogActions, DialogContent, DialogTitle, FormControlLabel, Grid, IconButton, InputAdornment, LinearProgress, MenuItem, Stack, Switch, TextField, Tooltip,
-  Typography, useTheme,
+  Alert, Box, Button, ButtonBase, Card, DialogContent, FormControlLabel, Grid, IconButton, InputAdornment, LinearProgress, MenuItem, Stack, Switch, TextField, Tooltip, Typography, useTheme,
 } from '@mui/material';
+import { Dialog, DialogActions, DialogTitle } from '../../components/common/ModernDialog.jsx';
 import { alpha } from '@mui/material/styles';
 import SettingsIcon from '@mui/icons-material/TuneRounded';
 import RefreshIcon from '@mui/icons-material/RefreshRounded';
@@ -665,7 +665,7 @@ export default function FinanceSettings() {
         onClose={() => setCategory(null)}
         onSubmit={async (v) => { await api.put(`/finance/expense-categories/${encodeURIComponent(v.code)}`, v, { _silent: true }); toast.success('Category saved'); categories.refresh(); }}
       />
-      <Dialog open={!!closing} onClose={() => setClosing(null)} fullWidth maxWidth="xs" PaperProps={{ sx: { borderRadius: '14px' } }}>
+      <Dialog open={!!closing} onClose={() => setClosing(null)} fullWidth maxWidth="xs" PaperProps={{ sx: { borderRadius: '20px' } }}>
         <DialogTitle sx={{ fontWeight: 850 }}>Close {closing ? monthName(closing.period) : ''}?</DialogTitle>
         <DialogContent>
           <Typography variant="body2" color="text.secondary" sx={{ mb: 1.5 }}>These items in the month are still pending. Settle them first, or close anyway: they can then only be posted to an open month.</Typography>

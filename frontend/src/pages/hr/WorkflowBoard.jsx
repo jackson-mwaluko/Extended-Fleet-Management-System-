@@ -32,6 +32,7 @@ import LockIcon from '@mui/icons-material/LockOutlined';
 import { api } from '../../api/client.js';
 import StepDocumentDialog from '../../components/hr/StepDocumentDialog.jsx';
 import { useToast } from '../../context/ToastContext.jsx';
+import { useConfirm } from '../../context/ConfirmContext.jsx';
 import { TYPE } from '../../theme/typeScale.js';
 import {
   Foot, HR, HrPageHeader, Kpi, Ring, fit, hrButtonSx, hrCard, hrFieldSx, hrTableSx,
@@ -466,6 +467,7 @@ function DetailsPanel({ wf, kind, config, onClose, onChanged, onCancel }) {
 
 export default function WorkflowBoard({ kind, config }) {
   const { toast } = useToast();
+  const confirmBox = useConfirm();
   const [items, setItems] = useState([]);
   const [loading, setLoading] = useState(true);
   const [tab, setTab] = useState('all');
@@ -505,7 +507,7 @@ export default function WorkflowBoard({ kind, config }) {
     setItems((list) => list.map((w) => (w.id === wf.id ? wf : w)));
   };
   const cancel = async (wf) => {
-    if (!window.confirm(`Cancel the ${config.noun.toLowerCase()} for ${fullName(wf.employee)}?`)) return;
+    if (!(await confirmBox({ title: `Cancel the ${config.noun.toLowerCase()} for ${fullName(wf.employee)}?`, confirmLabel: 'Cancel it', cancelLabel: 'Keep it', tone: 'danger' }))) return;
     try {
       await api.post(`/hr/${kind}/${wf.id}/cancel`, {}, { _silent: true });
       toast.success(`${config.noun} cancelled`);

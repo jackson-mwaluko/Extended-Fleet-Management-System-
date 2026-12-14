@@ -4,6 +4,8 @@
  * the stock picture. The stock rules live in services/stores/*.
  */
 import prisma from '../../config/prisma.js';
+import { storesAnalytics } from '../../services/stores/analytics.service.js';
+import { storesDashboard } from '../../services/stores/dashboard.service.js';
 import asyncHandler from '../../utils/asyncHandler.js';
 import ApiError from '../../utils/ApiError.js';
 import { logActivity } from '../../utils/activity.js';
@@ -20,7 +22,7 @@ import { countVariances, loadStockPicture, openCount, postCount, saveCount } fro
 import { groupReceipts, unbilledReceipts } from '../../services/stores/accounting.js';
 
 // Who works in Stores. A store's keeper may run that store whatever their role.
-export const STORES_VIEW_ROLES = ['SUPER_ADMIN', 'WORKSHOP_MANAGER', 'DEPARTMENT_MANAGER', 'GENERAL_MANAGER', 'GCEO', 'GCFO', 'FINANCE_MANAGER', 'FINANCE_OFFICER', 'OPERATIONS_MANAGER', 'TRANSPORT_MANAGER', 'SHEQ_MANAGER', 'SHEQ_OFFICER', 'COMPLIANCE_MANAGER'];
+export const STORES_VIEW_ROLES = ['SUPER_ADMIN', 'WORKSHOP_MANAGER', 'DEPARTMENT_MANAGER', 'GENERAL_MANAGER', 'GCEO', 'GCFO', 'FINANCE_MANAGER', 'FINANCE_OFFICER', 'OPERATIONS_MANAGER', 'TRANSPORT_MANAGER', 'SHEQ_MANAGER', 'SHEQ_OFFICER', 'COMPLIANCE_MANAGER', 'PROCUREMENT_MANAGER', 'PROCUREMENT_OFFICER', 'PROCUREMENT_TRAINEE'];
 export const STORES_REQUEST_ROLES = ['SUPER_ADMIN', 'WORKSHOP_MANAGER', 'DEPARTMENT_MANAGER', 'SHEQ_MANAGER', 'SHEQ_OFFICER', 'OPERATIONS_MANAGER', 'TRANSPORT_MANAGER'];
 export const STORES_OPERATE_ROLES = ['SUPER_ADMIN', 'WORKSHOP_MANAGER', 'DEPARTMENT_MANAGER'];
 
@@ -55,7 +57,7 @@ async function assertRequest(req, companyId) {
   throw ApiError.forbidden('You cannot raise Stores requisitions');
 }
 const audit = (req, action, entity, entityId, metadata = {}) => logActivity({ userId: req.user.id, action, entity, entityId, metadata, ipAddress: req.ip }).catch(() => null);
-const tell = (userIds, payload) => Promise.all([...new Set(userIds.filter(Boolean))].map((userId) => notify({ userId, type: 'FLEET', link: '/workshop/stores', ...payload }).catch(() => null)));
+const tell = (userIds, payload) => Promise.all([...new Set(userIds.filter(Boolean))].map((userId) => notify({ userId, type: 'FLEET', link: '/stores/requisitions', ...payload }).catch(() => null)));
 
 async function nameMaps(rows) {
   const itemIds = new Set(); const whIds = new Set(); const userIds = new Set(); const jobIds = new Set(); const vehIds = new Set(); const empIds = new Set();
@@ -358,6 +360,19 @@ export const adjust = asyncHandler(async (req, res) => {
 });
 
 // GET /movements?itemId&warehouseId&kind&jobId&vehicleId&from&to
+/** GET /stores/dashboard?months=6|12 — the Stores & Procurement dashboard. */
+export const dashboard = asyncHandler(async (req, res) => {
+  await assertView(req);
+  res.json({ success: true, data: await storesDashboard(await scope(req), { companyId: req.actingCompanyId || req.user.companyId || null, months: req.query.months }) });
+});
+
+/** GET /stores/analytics?from=&to= — usage, slow and dead stock, stock-outs, ABC and reorder suggestions. */
+export const analytics = asyncHandler(async (req, res) => {
+  await assertView(req);
+  const day = (v) => (/^\d{4}-\d{2}-\d{2}$/.test(String(v || '')) ? String(v) : undefined);
+  res.json({ success: true, data: await storesAnalytics(await scope(req), { from: day(req.query.from), to: day(req.query.to) }) });
+});
+
 export const listMovements = asyncHandler(async (req, res) => {
   await assertView(req);
   const where = { ...(await scope(req)), kind: { not: null } };

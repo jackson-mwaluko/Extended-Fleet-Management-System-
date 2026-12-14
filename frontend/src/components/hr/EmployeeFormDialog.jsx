@@ -14,9 +14,9 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import useMediaQuery from '@mui/material/useMediaQuery';
 import Autocomplete from '@mui/material/Autocomplete';
 import {
-  Alert, Box, Button, Chip, CircularProgress, Dialog, DialogActions, DialogContent, Divider, FormControlLabel, Grid, IconButton,
-  InputAdornment, MenuItem, Stack, Switch, Tab, Tabs, TextField, Tooltip, Typography,
+  Alert, Box, Button, Chip, CircularProgress, DialogContent, Divider, FormControlLabel, Grid, IconButton, InputAdornment, MenuItem, Stack, Switch, Tab, Tabs, TextField, Tooltip, Typography,
 } from '@mui/material';
+import { Dialog, DialogActions } from '../common/ModernDialog.jsx';
 import { alpha } from '@mui/material/styles';
 import CloseIcon from '@mui/icons-material/CloseRounded';
 import PersonAddIcon from '@mui/icons-material/PersonAddAlt1Outlined';

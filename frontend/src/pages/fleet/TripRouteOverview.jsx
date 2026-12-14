@@ -1,5 +1,6 @@
 import { useState } from 'react';
-import { Box, Button, Card, Chip, Dialog, DialogTitle, DialogContent, DialogActions, Grid, Stack, Typography, Tabs, Tab, Alert, Divider } from '@mui/material';
+import { Box, Button, Card, Chip, DialogContent, Grid, Stack, Typography, Tabs, Tab, Alert, Divider } from '@mui/material';
+import { Dialog, DialogTitle, DialogActions } from '../../components/common/ModernDialog.jsx';
 import { DataGrid } from '@mui/x-data-grid';
 import { alpha } from '@mui/material/styles';
 import LocalShippingIcon from '@mui/icons-material/LocalShippingOutlined';

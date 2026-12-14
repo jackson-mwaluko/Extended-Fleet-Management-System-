@@ -222,13 +222,17 @@ class _ChainCase extends ConsumerWidget {
       const SizedBox(height: 14),
       if (payment) ...[
         Row(children: [
-          Expanded(child: tile(Iconsax.building, tr('Pay to'), item.str('payee') ?? '—', item.str('number'))),
+          Expanded(child: tile(Iconsax.building, isAwardItem(item) ? tr('Supplier') : tr('Pay to'), item.str('payee') ?? item.str('supplierName') ?? '—', item.str('number'))),
           const SizedBox(width: 10),
           Expanded(child: tile(Iconsax.document_text, tr('For'), item.obj('source')?.str('label') ?? item.str('justification') ?? paymentDepartmentLabel(item) ?? '—', item.date('dueDate') != null ? '${tr('Due')} ${fmtDate(item.date('dueDate'), lang: tr.lang)}' : paymentDepartmentLabel(item))),
         ]),
+        if (isAwardItem(item) && item['reasonText'] is List && (item['reasonText'] as List).isNotEmpty) ...[
+          const SizedBox(height: 10),
+          AlertStrip(tone: AlertTone.warning, icon: Iconsax.info_circle, message: '${tr('Needs approval')}: ${(item['reasonText'] as List).map((x) => tr('$x')).join(', ')}'),
+        ],
         if ((item.str('justification') ?? '').isNotEmpty) ...[
           const SizedBox(height: 10),
-          tile(Iconsax.message_text, tr('Why'), item.str('justification')!),
+          tile(Iconsax.message_text, isAwardItem(item) ? tr('Why this supplier') : tr('Why'), item.str('justification')!),
         ],
         const SizedBox(height: 10),
       ],

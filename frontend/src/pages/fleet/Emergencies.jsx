@@ -1,8 +1,8 @@
 import { useEffect, useState, useCallback, useMemo } from 'react';
 import {
-  Box, Button, Card, CardContent, Chip, Skeleton, TextField, Stack, Typography,
-  Dialog, DialogTitle, DialogContent, DialogActions, Divider, Grid, Alert, InputAdornment,
+  Box, Button, Card, CardContent, Chip, Skeleton, TextField, Stack, Typography, DialogContent, Divider, Grid, Alert, InputAdornment,
 } from '@mui/material';
+import { Dialog, DialogTitle, DialogActions } from '../../components/common/ModernDialog.jsx';
 import { alpha } from '@mui/material/styles';
 import VisibilityIcon from '@mui/icons-material/VisibilityOutlined';
 import LocalShippingIcon from '@mui/icons-material/LocalShippingOutlined';

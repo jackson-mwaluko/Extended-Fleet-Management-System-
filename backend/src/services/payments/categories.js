@@ -36,6 +36,8 @@ export const PAYMENT_CATEGORIES = [
   // ICT renewals (services/ict/renewals.service.js): software and licences, and internet.
   { code: 'ICT_SUBSCRIPTION', label: 'ICT software, licence & subscription renewal', department: 'ICT', debit: 'IT_SOFTWARE_EXPENSE', credit: 'AP' },
   { code: 'ICT_COMMUNICATIONS', label: 'Internet & communications renewal', department: 'ICT', debit: 'IT_COMMUNICATIONS_EXPENSE', credit: 'AP' },
+  // Procurement payment terms: a supplier paid before its bill (services/procurement/paymentTerms.service.js).
+  { code: 'SUPPLIER_ADVANCE', label: 'Advance to a supplier (purchase order)', department: null, debit: 'SUPPLIER_ADVANCES', credit: 'AP' },
   { code: 'GENERAL', label: 'Other payment', department: null, debit: 'COST:OTHER', credit: 'AP' },
   {
     code: 'INSURANCE_CLAIM', label: 'Insurance claims (accounts only, not a payment request)', department: 'INSURANCE', postingOnly: true,

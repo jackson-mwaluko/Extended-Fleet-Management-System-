@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Box, Button, Card, Chip, Dialog, DialogActions, DialogContent, DialogTitle, Grid, MenuItem, Stack, TextField, Typography } from '@mui/material';
+import { Box, Button, Card, Chip, DialogContent, Grid, MenuItem, Stack, TextField, Typography } from '@mui/material';
+import { Dialog, DialogActions, DialogTitle } from '../../components/common/ModernDialog.jsx';
 import AddIcon from '@mui/icons-material/AddOutlined';
 import WaterDropIcon from '@mui/icons-material/WaterDropOutlined';
 import RecyclingIcon from '@mui/icons-material/RecyclingOutlined';

@@ -8,9 +8,9 @@
  */
 import { useEffect, useState, useCallback } from 'react';
 import {
-  Box, Card, Tabs, Tab, Table, TableHead, TableRow, TableCell, TableBody, Button, Stack,
-  Dialog, DialogTitle, DialogContent, DialogActions, TextField, Typography, Divider, Skeleton,
+  Box, Card, Tabs, Tab, Table, TableHead, TableRow, TableCell, TableBody, Button, Stack, DialogContent, TextField, Typography, Divider, Skeleton,
 } from '@mui/material';
+import { Dialog, DialogTitle, DialogActions } from '../../components/common/ModernDialog.jsx';
 import ApprovalIcon from '@mui/icons-material/FactCheckOutlined';
 import QueueIcon from '@mui/icons-material/PendingActionsOutlined';
 import MoneyIcon from '@mui/icons-material/PaymentsOutlined';

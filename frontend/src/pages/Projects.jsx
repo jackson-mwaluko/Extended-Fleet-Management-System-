@@ -1,10 +1,9 @@
 import { useEffect, useState, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
-  Box, Typography, Stack, LinearProgress, Chip, Avatar,
-  Button, Dialog, DialogTitle, DialogContent, DialogActions, TextField, MenuItem,
-  Skeleton, ToggleButton, ToggleButtonGroup, Tooltip,
+  Box, Typography, Stack, LinearProgress, Chip, Avatar, Button, DialogContent, TextField, MenuItem, Skeleton, ToggleButton, ToggleButtonGroup, Tooltip,
 } from '@mui/material';
+import { Dialog, DialogTitle, DialogActions } from '../components/common/ModernDialog.jsx';
 import { alpha } from '@mui/material/styles';
 import AddIcon from '@mui/icons-material/Add';
 import ViewKanbanIcon from '@mui/icons-material/ViewKanbanOutlined';
@@ -27,7 +26,7 @@ const COLUMNS = [
 ];
 const STATUS_LIST = COLUMNS.map((c) => c.key);
 const initials = (u) => (u ? `${u.firstName?.[0] || ''}${u.lastName?.[0] || ''}`.toUpperCase() : '');
-const btnSx = { borderRadius: '6px', textTransform: 'none', fontWeight: 700 };
+const btnSx = { borderRadius: '10px', textTransform: 'none', fontWeight: 700 };
 const boardHeight = { height: 'calc(100vh - 188px)', minHeight: 360 };
 
 export default function Projects() {
@@ -83,7 +82,7 @@ export default function Projects() {
   const headerAction = (
     <Stack direction="row" spacing={0.75} alignItems="center">
       <ToggleButtonGroup size="small" exclusive value={view} onChange={(_e, v) => setViewPref(v)}
-        sx={{ '& .MuiToggleButton-root': { borderRadius: '6px !important', px: 1.15 } }}>
+        sx={{ '& .MuiToggleButton-root': { px: 1.15 } }}>
         <ToggleButton value="board" aria-label="Board"><Tooltip title="Board"><ViewKanbanIcon fontSize="small" /></Tooltip></ToggleButton>
         <ToggleButton value="table" aria-label="Table"><Tooltip title="Table"><ViewListIcon fontSize="small" /></Tooltip></ToggleButton>
       </ToggleButtonGroup>
@@ -96,7 +95,7 @@ export default function Projects() {
   );
 
   return (
-    <IctShell icon={AccountTreeIcon} title="ICT Projects" action={headerAction}>
+    <IctShell icon={AccountTreeIcon} title="ICT Projects" subtitle="ICT improvement and rollout projects, from planning to done" action={headerAction}>
       <IctStatStrip items={[
         { label: 'Planning', value: countBy('PLANNING') },
         { label: 'Active', value: countBy('ACTIVE') },
@@ -107,7 +106,7 @@ export default function Projects() {
 
       {loading ? (
         <Stack direction="row" spacing={1} sx={{ overflowX: 'auto', ...boardHeight }}>
-          {COLUMNS.map((c) => <Skeleton key={c.key} variant="rectangular" width={232} height="100%" sx={{ flexShrink: 0, borderRadius: '6px' }} />)}
+          {COLUMNS.map((c) => <Skeleton key={c.key} variant="rectangular" width={232} height="100%" sx={{ flexShrink: 0, borderRadius: '14px' }} />)}
         </Stack>
       ) : projects.length === 0 ? (
         <Box sx={{ ...ictPanelSx, p: 3 }}>
@@ -135,7 +134,7 @@ export default function Projects() {
                 <Stack direction="row" alignItems="center" spacing={0.5} sx={{ px: 1, py: 0.65, borderBottom: 1, borderColor: 'divider', flexShrink: 0 }}>
                   <Box sx={{ width: 6, height: 6, borderRadius: '2px', bgcolor: col.color }} />
                   <Typography fontWeight={800} variant="body2" sx={{ fontSize: 11.5, flex: 1 }}>{col.label}</Typography>
-                  <Chip size="small" label={items.length} sx={{ height: 16, borderRadius: '4px', fontWeight: 700, fontSize: 10, bgcolor: alpha(col.color, 0.12), color: col.color }} />
+                  <Chip size="small" label={items.length} sx={{ height: 16, borderRadius: '8px', fontWeight: 700, fontSize: 10, bgcolor: alpha(col.color, 0.12), color: col.color }} />
                 </Stack>
 
                 <Stack spacing={0.5} sx={{ flex: 1, overflowY: 'auto', p: 0.5 }}>
@@ -147,7 +146,7 @@ export default function Projects() {
                       onDragEnd={() => { setDragId(null); setOverCol(null); }}
                       onClick={() => navigate(`/projects/${p.id}`)}
                       sx={{
-                        px: 0.85, py: 0.65, borderRadius: '6px', cursor: canManage ? 'grab' : 'pointer',
+                        px: 0.85, py: 0.65, borderRadius: '10px', cursor: canManage ? 'grab' : 'pointer',
                         border: '1px solid', borderColor: (t) => alpha(t.palette.divider, 0.85),
                         borderLeft: '2px solid', borderLeftColor: col.color,
                         bgcolor: 'background.paper',
@@ -208,7 +207,7 @@ export default function Projects() {
         </Box>
       )}
 
-      <Dialog open={open} onClose={() => setOpen(false)} maxWidth="sm" fullWidth PaperProps={{ sx: { borderRadius: '6px', backgroundImage: 'none' } }}>
+      <Dialog open={open} onClose={() => setOpen(false)} maxWidth="sm" fullWidth PaperProps={{ sx: { borderRadius: '18px', backgroundImage: 'none' } }}>
         <DialogTitle sx={{ fontWeight: 900 }}>New Project</DialogTitle>
         <DialogContent>
           <Box sx={{ display: 'grid', gridTemplateColumns: '2fr 1fr', gap: 2, mt: 0.5 }}>

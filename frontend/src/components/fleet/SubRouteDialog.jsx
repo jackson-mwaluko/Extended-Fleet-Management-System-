@@ -6,8 +6,9 @@
  */
 import { useEffect, useMemo, useState } from 'react';
 import {
-  Alert, Box, Button, ButtonBase, Dialog, DialogActions, DialogContent, DialogTitle, Stack, TextField, Typography,
+  Alert, Box, Button, ButtonBase, DialogContent, Stack, TextField, Typography,
 } from '@mui/material';
+import { Dialog, DialogActions, DialogTitle } from '../common/ModernDialog.jsx';
 import { alpha } from '@mui/material/styles';
 import { api } from '../../api/client.js';
 import { useToast } from '../../context/ToastContext.jsx';

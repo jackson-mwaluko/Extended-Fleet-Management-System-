@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Box, Button, Dialog, DialogActions, DialogContent, DialogTitle, FormControlLabel, Grid, InputAdornment, MenuItem, Stack, Switch, TextField, Typography } from '@mui/material';
+import { Box, Button, DialogContent, FormControlLabel, Grid, InputAdornment, MenuItem, Stack, Switch, TextField, Typography } from '@mui/material';
+import { Dialog, DialogActions, DialogTitle } from '../../components/common/ModernDialog.jsx';
 import AddIcon from '@mui/icons-material/AddOutlined';
 import ApprovalIcon from '@mui/icons-material/ApprovalOutlined';
 import PlayArrowIcon from '@mui/icons-material/PlayArrowOutlined';

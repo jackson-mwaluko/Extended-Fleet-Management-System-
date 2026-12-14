@@ -6,9 +6,9 @@
  */
 import { useState } from 'react';
 import {
-  Alert, Box, Button, Checkbox, Collapse, Dialog, DialogActions, DialogContent, DialogTitle, Divider, FormControlLabel, Grid,
-  MenuItem, Stack, TextField, Typography,
+  Alert, Box, Button, Checkbox, Collapse, DialogContent, Divider, FormControlLabel, Grid, MenuItem, Stack, TextField, Typography,
 } from '@mui/material';
+import { Dialog, DialogActions, DialogTitle } from '../common/ModernDialog.jsx';
 import { api } from '../../api/client.js';
 import { useApiData } from '../../api/useApiData.js';
 import { useToast } from '../../context/ToastContext.jsx';

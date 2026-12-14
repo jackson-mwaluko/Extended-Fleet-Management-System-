@@ -3,15 +3,24 @@
  */
 import { useState } from 'react';
 import {
-  Box, Button, Checkbox, Dialog, DialogActions, DialogContent, DialogTitle, FormControlLabel, MenuItem, Stack, TextField, Typography,
+  Box, Button, Checkbox, DialogContent, FormControlLabel, MenuItem, Stack, TextField, Typography,
 } from '@mui/material';
+import { Dialog, DialogActions, DialogTitle } from '../../components/common/ModernDialog.jsx';
+import { FormShell } from '../../components/common/FormShell.jsx';
 import { useToast } from '../../context/ToastContext.jsx';
 import { UploadButton } from '../../components/payments/PaymentRequestParts.jsx';
 
 export const errText = (e, fallback) => e?.response?.data?.message || fallback;
 
 /** A small dialog form: text, number, date, select, checkbox and upload fields. */
-export function SimpleForm({ title, fields, submit, onClose, onDone, submitLabel = 'Save', intro }) {
+/** The frame of a SimpleForm (stable at module level, so fields keep their focus while typing). */
+function SimpleShell({ icon, title, subtitle, onClose, children }) {
+  if (icon) return <FormShell onClose={onClose} maxWidth="sm" icon={icon} title={title} subtitle={subtitle}>{children}</FormShell>;
+  return <Dialog open onClose={onClose} maxWidth="sm" fullWidth PaperProps={{ sx: { borderRadius: '18px' } }}><DialogTitle sx={{ fontWeight: 850 }}>{title}</DialogTitle>{children}</Dialog>;
+}
+
+/** A small form. With an icon it uses the modern form shell (Stores & Procurement); without, the plain dialog. */
+export function SimpleForm({ title, fields, submit, onClose, onDone, submitLabel = 'Save', intro, icon = null, subtitle = null }) {
   const { toast } = useToast();
   const [v, setV] = useState(() => Object.fromEntries(fields.map((f) => [f.name, f.initial ?? ''])));
   const [busy, setBusy] = useState(false);
@@ -21,8 +30,7 @@ export function SimpleForm({ title, fields, submit, onClose, onDone, submitLabel
     try { await submit(v); onDone(); } catch (e) { toast.error(errText(e, 'Could not save')); } finally { setBusy(false); }
   };
   return (
-    <Dialog open onClose={onClose} maxWidth="sm" fullWidth PaperProps={{ sx: { borderRadius: '18px' } }}>
-      <DialogTitle sx={{ fontWeight: 850 }}>{title}</DialogTitle>
+    <SimpleShell icon={icon} title={title} subtitle={subtitle} onClose={onClose}>
       <DialogContent>
         {intro && <Typography variant="body2" color="text.secondary" sx={{ mb: 1.5 }}>{intro}</Typography>}
         <Stack spacing={1.5} sx={{ pt: 1 }}>
@@ -45,7 +53,7 @@ export function SimpleForm({ title, fields, submit, onClose, onDone, submitLabel
         <Button onClick={onClose} sx={{ textTransform: 'none' }}>Cancel</Button>
         <Button variant="contained" disableElevation disabled={busy || missing} onClick={go} sx={{ textTransform: 'none', fontWeight: 800 }}>{submitLabel}</Button>
       </DialogActions>
-    </Dialog>
+    </SimpleShell>
   );
 }
 

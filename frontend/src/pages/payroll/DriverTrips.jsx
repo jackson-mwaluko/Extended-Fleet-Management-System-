@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
-import { Alert, Box, Card, Table, TableHead, TableRow, TableCell, TableBody, Button, Dialog, DialogTitle, DialogContent, DialogActions, TextField, MenuItem, Typography } from '@mui/material';
+import { Alert, Box, Card, Table, TableHead, TableRow, TableCell, TableBody, Button, DialogContent, TextField, MenuItem, Typography } from '@mui/material';
+import { Dialog, DialogTitle, DialogActions } from '../../components/common/ModernDialog.jsx';
 import AddIcon from '@mui/icons-material/Add';
 import ImportIcon from '@mui/icons-material/LocalShippingOutlined';
 import RouteIcon from '@mui/icons-material/AltRouteOutlined';

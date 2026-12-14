@@ -3,9 +3,9 @@ import TruckBookingBanner from '../../components/fleet/TruckBookingBanner.jsx';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
-  Alert, Avatar, Box, Button, Card, CardContent, Chip, Dialog, DialogActions, DialogContent, DialogTitle,
-  Divider, Grid, MenuItem, Stack, Tab, Tabs, TextField, Typography,
+  Alert, Avatar, Box, Button, Card, CardContent, Chip, DialogContent, Divider, Grid, MenuItem, Stack, Tab, Tabs, TextField, Typography,
 } from '@mui/material';
+import { Dialog, DialogActions, DialogTitle } from '../../components/common/ModernDialog.jsx';
 import { alpha, useTheme } from '@mui/material/styles';
 import { ResponsiveContainer, PieChart, Pie, Cell, Tooltip as ChartTooltip, BarChart, Bar, XAxis, YAxis, CartesianGrid } from 'recharts';
 import LocalShippingIcon from '@mui/icons-material/LocalShippingOutlined';

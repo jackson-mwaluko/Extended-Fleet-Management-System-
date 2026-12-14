@@ -1,7 +1,7 @@
 import { useAuth } from '../context/AuthContext.jsx';
 export const RETIRED_MODULES = new Set(['treasury']);
 
-export const MODULE_KEYS = ['fleet', 'fuel', 'compliance', 'workshop', 'sheq', 'ict', 'governance', 'finance', 'fx', 'hr'];
+export const MODULE_KEYS = ['fleet', 'fuel', 'compliance', 'workshop', 'stores', 'sheq', 'ict', 'governance', 'finance', 'fx', 'hr'];
 
 // Opt-in modules are off until switched on (the backend defaults them off too),
 // so they never flash into view before module settings have loaded.
@@ -17,6 +17,7 @@ export const MODULE_META = {
   fuel: { label: 'Fuel', description: 'Fuel preparation for booked trucks, loaded trucks with no fuel, on-route refuelling, stations and prices, requests, costs, efficiency, and fuel loss recovery.' },
   compliance: { label: 'Compliance', description: 'Truck, trailer and driver compliance, documents and dispatch readiness.' },
   workshop: { label: 'Workshop', description: 'Workshop queue, maintenance plans, job cards, assets and analytics.' },
+  stores: { label: 'Stores & Procurement', description: 'Stock of spare parts, tyres, lubricants, PPE and consumables in each store, requisitions and issues, stocktakes, purchase requisitions, purchase orders and goods received. Follows Workshop until you set it.' },
   sheq: { label: 'SHEQ', description: 'Safety, health, environment, quality, incidents, actions and inspections.' },
   ict: { label: 'ICT Operations', description: 'ICT issues, assets, assignments, inventory, printers, subscriptions and projects.' },
   governance: { label: 'Governance & Audit', description: 'Audit, activity logging and governance workspaces.' },
@@ -33,6 +34,7 @@ export function moduleForPath(rawPath = '') {
   if (matchPrefix(path, '/financials') || matchPrefix(path, '/finance')) return 'finance';
   if (['/hr', '/leave', '/payroll', '/attendance', '/advances', '/loans'].some((p) => matchPrefix(path, p))) return 'hr';
   if (matchPrefix(path, '/compliance')) return 'compliance';
+  if (matchPrefix(path, '/stores') || matchPrefix(path, '/procurement')) return 'stores';
   if (matchPrefix(path, '/workshop')) return 'workshop';
   if (matchPrefix(path, '/sheq')) return 'sheq';
   if (matchPrefix(path, '/audits') || matchPrefix(path, '/activity')) return 'governance';
@@ -72,6 +74,7 @@ export function moduleForNavEntry(entry = {}) {
   if (entry.group === 'Fuel') return 'fuel';
   if (entry.group === 'Compliance') return 'compliance';
   if (entry.group === 'Workshop and Maintenance') return 'workshop';
+  if (entry.group === 'Stores & Procurement') return 'stores';
   if (entry.group === 'SHEQ') return 'sheq';
   if (entry.group === 'ICT Operations') return 'ict';
   if (entry.group === 'Governance') return 'governance';
@@ -92,21 +95,32 @@ export function isModuleEnabled(moduleVisibility, moduleKey) {
  * everyday navigation so Workshop does not become a Fleet/SHEQ/Compliance app.
  */
 export function roleFocusModules(user) {
+  const focus = baseFocusModules(user);
+  // Whoever keeps a store works in Stores, whatever their role.
+  if (focus && user?.storeKeeper) focus.add('stores');
+  return focus;
+}
+
+function baseFocusModules(user) {
   const role = user?.role;
   if (!user || ['SUPER_ADMIN', 'GCEO', 'GCFO', 'GENERAL_MANAGER'].includes(role)) return null;
   // Fleet, the Workshop issue queue for their trucks' repairs, and Finance trip
   // costing / truck profitability (read-only). Not SHEQ, not Compliance.
-  if (['TRANSPORT_MANAGER', 'OPERATIONS_MANAGER'].includes(role)) return new Set(['fleet', 'fuel', 'workshop', 'finance']);
+  if (['TRANSPORT_MANAGER', 'OPERATIONS_MANAGER'].includes(role)) return new Set(['fleet', 'fuel', 'workshop', 'stores', 'finance']);
   if (['TRANSPORT_COORDINATOR', 'DRIVER'].includes(role)) return new Set(['fleet', 'fuel']);
   if (['FUEL_MANAGER', 'FUEL_OFFICER'].includes(role)) return new Set(['fuel', 'fleet']);
-  if (['SHEQ_MANAGER', 'SHEQ_OFFICER'].includes(role)) return new Set(['sheq']);
-  if (role === 'WORKSHOP_MANAGER') return new Set(['workshop']);
+  // SHEQ raises PPE requisitions in Stores.
+  if (['SHEQ_MANAGER', 'SHEQ_OFFICER'].includes(role)) return new Set(['sheq', 'stores']);
+  if (role === 'WORKSHOP_MANAGER') return new Set(['workshop', 'stores']);
+  // The procurement team works Stores & Procurement.
+  if (['PROCUREMENT_MANAGER', 'PROCUREMENT_OFFICER', 'PROCUREMENT_TRAINEE'].includes(role)) return new Set(['stores']);
   // Compliance works only its own module: it has its own truck, trailer and driver pages.
   if (['COMPLIANCE_MANAGER', 'COMPLIANCE_OFFICER'].includes(role)) return new Set(['compliance']);
   if (['ICT_ADMIN', 'ICT_TECHNICIAN'].includes(role)) return new Set(['ict', 'governance']);
 
   const text = `${user?.jobTitle || ''} ${user?.department?.name || ''} ${user?.department?.code || ''}`.toLowerCase();
-  if (/workshop|maintenance|mechanic/.test(text)) return new Set(['workshop']);
+  if (/store|procure|purchas|warehouse|inventory/.test(text)) return new Set(['stores']);
+  if (/workshop|maintenance|mechanic/.test(text)) return new Set(['workshop', 'stores']);
   if (/compliance/.test(text)) return new Set(['compliance']);
   if (/fuel/.test(text)) return new Set(['fuel', 'fleet']);
   if (/fleet|transport|road patrol/.test(text)) return new Set(['fleet', 'fuel']);
@@ -132,6 +146,8 @@ export const ROLE_FOCUS_SELF_SERVICE_PATHS = new Set([
   '/payroll/payslips', '/advances', '/loans',
   // Settings: everyone has General & Appearance (text size…); admin tabs are role-gated inside.
   '/settings',
+  // Every department asks Procurement to buy things and follows its requests.
+  '/procurement/requests',
 ]);
 
 export function pathBlockedByModulePolicy({ path, user, moduleVisibility }) {

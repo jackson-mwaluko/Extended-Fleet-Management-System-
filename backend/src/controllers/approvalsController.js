@@ -8,9 +8,10 @@ import { approvePaymentRequest, describeRequests, paymentInbox, returnPaymentReq
 import { canSeeRequest } from './paymentRequestsController.js';
 import { accessibleCompanyIds, canAccessCompany } from '../utils/companyScope.js';
 import { approvePurchaseRequisition, purchaseInbox, purchaseStates, returnPurchaseRequisition } from '../services/procurement/procurement.service.js';
+import { approveAward, awardInbox, awardStates, returnAward } from '../services/procurement/award.service.js';
 
 // Who sees every purchase requisition waiting for approval, not only their own turn.
-const PURCHASE_OVERSIGHT = ['SUPER_ADMIN', 'GCEO', 'GCFO', 'GENERAL_MANAGER', 'FINANCE_MANAGER', 'WORKSHOP_MANAGER'];
+const PURCHASE_OVERSIGHT = ['SUPER_ADMIN', 'GCEO', 'GCFO', 'GENERAL_MANAGER', 'FINANCE_MANAGER', 'WORKSHOP_MANAGER', 'PROCUREMENT_MANAGER'];
 
 // Who sees every payment request waiting for approval, not only their own turn.
 const PAYMENT_OVERSIGHT = ['SUPER_ADMIN', 'GCEO', 'GCFO', 'GENERAL_MANAGER', 'FINANCE_MANAGER'];
@@ -83,7 +84,11 @@ export const inbox = asyncHandler(async (req, res) => {
   const oversees = PAYMENT_OVERSIGHT.includes(req.user.role);
   const seen = payments.filter((x) => !x.yourTurn && (x.canAct || (oversees && inScope(x)) || x.createdBy?.id === req.user.id || x.approvals.some((ap) => ap.by?.id === req.user.id)));
   // Workshop & Stores purchase requisitions, on the purchase chain.
-  const purchases = (await purchaseInbox(req.user, { companyId }).catch(() => [])).filter(inScope);
+  // ...and the second approval: the supplier chosen after comparing quotes.
+  const purchases = [
+    ...(await purchaseInbox(req.user, { companyId }).catch(() => [])),
+    ...(await awardInbox(req.user, { companyId }).catch(() => [])),
+  ].filter(inScope);
   const overseesPurchases = PURCHASE_OVERSIGHT.includes(req.user.role);
   const seenPurchases = purchases.filter((x) => !x.yourTurn && (x.canAct || overseesPurchases || x.createdBy?.id === req.user.id || x.approvals.some((ap) => ap.by?.id === req.user.id)));
   res.json({ success: true, data: {
@@ -113,6 +118,32 @@ export const returnPurchase = asyncHandler(async (req, res) => {
 export const rejectPurchase = asyncHandler(async (req, res) => {
   await purchaseInScope(req);
   res.json({ success: true, data: await returnPurchaseRequisition(req.params.id, req.user, { reject: true, reason: req.body?.reason, ip: req.ip }) });
+});
+
+/** GET /approvals/award/:id and its actions: the supplier recommended after comparing quotes. */
+async function awardInScope(req) {
+  const r = await prisma.purchaseRfq.findUnique({ where: { id: req.params.id } });
+  if (!r || !(await canAccessCompany(req.user, r.companyId))) throw ApiError.notFound('Supplier choice not found');
+  return r;
+}
+export const awardChain = asyncHandler(async (req, res) => {
+  const r = await awardInScope(req);
+  res.json({ success: true, data: { id: r.id, number: r.number, status: r.status, ...(await awardStates([r], req.user)).get(r.id) } });
+});
+export const approveAwardStep = asyncHandler(async (req, res) => {
+  await awardInScope(req);
+  const out = await approveAward(req.params.id, req.user, { note: req.body?.note || null, ip: req.ip });
+  res.json({ success: true, data: { id: out.rfq.id, status: out.rfq.status, order: out.order ? { id: out.order.id, number: out.order.number } : null } });
+});
+export const returnAwardStep = asyncHandler(async (req, res) => {
+  await awardInScope(req);
+  const out = await returnAward(req.params.id, req.user, { reason: req.body?.reason, ip: req.ip });
+  res.json({ success: true, data: { id: out.rfq.id, status: out.rfq.status } });
+});
+export const rejectAwardStep = asyncHandler(async (req, res) => {
+  await awardInScope(req);
+  const out = await returnAward(req.params.id, req.user, { reject: true, reason: req.body?.reason, ip: req.ip });
+  res.json({ success: true, data: { id: out.rfq.id, status: out.rfq.status } });
 });
 
 /** GET /approvals/payment/:id */

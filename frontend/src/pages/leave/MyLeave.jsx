@@ -15,10 +15,9 @@
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  Box, Button, ButtonBase, Card, Chip, CircularProgress, Collapse, Dialog, DialogActions, DialogContent, DialogTitle, Divider, Drawer,
-  IconButton, InputBase, LinearProgress, MenuItem, Stack, Step, StepLabel, Stepper, Table, TableBody, TableCell, TableHead, TablePagination,
-  TableRow, TextField, Tooltip, Typography, useMediaQuery,
+  Box, Button, ButtonBase, Card, Chip, CircularProgress, Collapse, DialogContent, Divider, Drawer, IconButton, InputBase, LinearProgress, MenuItem, Stack, Step, StepLabel, Stepper, Table, TableBody, TableCell, TableHead, TablePagination, TableRow, TextField, Tooltip, Typography, useMediaQuery,
 } from '@mui/material';
+import { Dialog, DialogActions, DialogTitle } from '../../components/common/ModernDialog.jsx';
 import { alpha, useTheme } from '@mui/material/styles';
 import AddIcon from '@mui/icons-material/AddRounded';
 import CloseIcon from '@mui/icons-material/CloseRounded';

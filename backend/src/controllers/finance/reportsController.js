@@ -543,7 +543,8 @@ export const dashboard = asyncHandler(async (req, res) => {
       select: { id: true, number: true, amount: true, currency: true, receivedAt: true, invoice: { select: { number: true, customerName: true } } },
     }),
     prisma.finSupplierPayment.findMany({
-      where: { ...companyWhere, reversedAt: null, paidAt: { gte: from, lte: to } },
+      // An advance applied to a bill is not money paid out (that was the advance itself).
+      where: { ...companyWhere, reversedAt: null, method: { not: 'ADVANCE' }, paidAt: { gte: from, lte: to } },
       orderBy: { paidAt: 'desc' }, take: RECENT_TRANSACTIONS,
       select: { id: true, number: true, amount: true, currency: true, paidAt: true, bill: { select: { supplierName: true } } },
     }),
@@ -735,7 +736,7 @@ export const transactions = asyncHandler(async (req, res) => {
       select: { id: true, number: true, amount: true, currency: true, receivedAt: true, invoice: { select: { number: true, customerName: true } } },
     }),
     vehicleId ? [] : prisma.finSupplierPayment.findMany({
-      where: { ...companyWhere, reversedAt: null, paidAt: { gte: from, lte: to } },
+      where: { ...companyWhere, reversedAt: null, method: { not: 'ADVANCE' }, paidAt: { gte: from, lte: to } },
       orderBy: { paidAt: 'desc' }, take: MAX_TRANSACTIONS,
       select: { id: true, number: true, amount: true, currency: true, paidAt: true, bill: { select: { supplierName: true } } },
     }),
@@ -944,7 +945,7 @@ export const exportReport = asyncHandler(async (req, res) => {
       ...invoices.map((i) => ({ date: d(i.issueDate), type: 'SALES_INVOICE', reference: i.number, party: i.customerName, category: 'Transport revenue', amount: Number(i.total), currency: i.currency, status: i.status })),
       ...receipts.map((r) => ({ date: d(r.receivedAt), type: r.reversedAt ? 'CUSTOMER_RECEIPT_REVERSED' : 'CUSTOMER_RECEIPT', reference: r.number, party: r.invoice.customerName, category: `Against ${r.invoice.number}`, amount: Number(r.amount), currency: r.currency, status: r.method })),
       ...bills.map((b) => ({ date: d(b.billDate), type: 'PURCHASE_INVOICE', reference: b.supplierInvoiceNo || b.number, party: b.supplierName, category: COST_GROUPS[b.category] || b.category, amount: Number(b.amount), currency: b.currency, status: b.status })),
-      ...payments.map((p) => ({ date: d(p.paidAt), type: p.reversedAt ? 'SUPPLIER_PAYMENT_REVERSED' : 'SUPPLIER_PAYMENT', reference: p.number, party: p.bill.supplierName, category: `Against ${p.bill.number}`, amount: Number(p.amount), currency: p.currency, status: p.method })),
+      ...payments.map((p) => ({ date: d(p.paidAt), type: p.method === 'ADVANCE' ? (p.reversedAt ? 'SUPPLIER_ADVANCE_APPLIED_REVERSED' : 'SUPPLIER_ADVANCE_APPLIED') : p.reversedAt ? 'SUPPLIER_PAYMENT_REVERSED' : 'SUPPLIER_PAYMENT', reference: p.number, party: p.bill.supplierName, category: `Against ${p.bill.number}`, amount: Number(p.amount), currency: p.currency, status: p.method })),
       ...expenses.map((e) => ({ date: d(e.expenseDate), type: e.status === 'REVERSED' ? 'EXPENSE_REVERSED' : 'EXPENSE', reference: e.number, party: e.payee || '', category: COST_GROUPS[e.category] || e.category, amount: Number(e.amount), currency: e.currency, status: e.status })),
     ].sort((a, b) => a.date.localeCompare(b.date));
     return exportWith(req, res, {

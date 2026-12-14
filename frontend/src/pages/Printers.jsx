@@ -1,9 +1,8 @@
 import { useEffect, useState, useCallback } from 'react';
 import {
-  Box, Card, CardContent, Grid, Typography, Stack, Button, LinearProgress,
-  Chip, Dialog, DialogTitle, DialogContent, DialogActions, TextField, MenuItem,
-  Divider, Tooltip, Skeleton,
+  Box, Card, CardContent, Grid, Typography, Stack, Button, LinearProgress, Chip, DialogContent, TextField, MenuItem, Divider, Tooltip, Skeleton,
 } from '@mui/material';
+import { Dialog, DialogTitle, DialogActions } from '../components/common/ModernDialog.jsx';
 import { alpha } from '@mui/material/styles';
 import PrintIcon from '@mui/icons-material/PrintOutlined';
 import WaterDropIcon from '@mui/icons-material/WaterDropOutlined';
@@ -13,6 +12,7 @@ import { api } from '../api/client.js';
 import { EmptyState } from '../components/common/ui.jsx';
 import { useAuth } from '../context/AuthContext.jsx';
 import { useToast } from '../context/ToastContext.jsx';
+import { IctPageHeader, ictPageSx, ictActionBtnSx } from './ict/_ui.jsx';
 
 const COLORS = ['BLACK', 'CYAN', 'MAGENTA', 'YELLOW'];
 const barColor = (pct) => (pct <= 15 ? 'error' : pct <= 35 ? 'warning' : 'success');
@@ -108,32 +108,18 @@ export default function Printers() {
   };
 
   return (
-    <Box sx={{ '@keyframes fleetopsFadeUp': { from: { opacity: 0, transform: 'translateY(10px)' }, to: { opacity: 1, transform: 'none' } }, animation: 'fleetopsFadeUp .42s ease both' }}>
-      {/* Hero */}
-      <Card sx={{
-        mb: 2.5, position: 'relative', overflow: 'hidden', borderRadius: 5, color: 'primary.contrastText',
-        background: (t) => `linear-gradient(125deg, ${t.palette.primary.main}, ${t.palette.primary.dark} 55%, ${t.palette.secondary.main})`,
-        boxShadow: (t) => `0 20px 45px -22px ${alpha(t.palette.primary.main, 0.75)}`,
-      }}>
-        <Box sx={{ position: 'absolute', top: -60, right: -30, width: 200, height: 200, borderRadius: '50%', bgcolor: (t) => alpha(t.palette.common.white, 0.14), filter: 'blur(4px)' }} />
-        <CardContent sx={{ position: 'relative', px: { xs: 2, md: 2.75 }, py: { xs: 2, md: 2.25 } }}>
-          <Stack direction={{ xs: 'column', md: 'row' }} spacing={2} alignItems={{ md: 'center' }} justifyContent="space-between">
-            <Stack direction="row" spacing={1.75} alignItems="center">
-              <Box sx={{ width: 48, height: 48, borderRadius: 3, display: 'grid', placeItems: 'center', bgcolor: (t) => alpha(t.palette.common.white, 0.2), backdropFilter: 'blur(6px)', flexShrink: 0 }}><PrintIcon /></Box>
-              <Box>
-                <Typography variant="h5" fontWeight={950} lineHeight={1.1} letterSpacing="-0.02em">Printer & Toner</Typography>
-                <Typography variant="body2" sx={{ opacity: 0.88, mt: 0.25, maxWidth: 560 }}>Track toner levels, expected yield, and estimated depletion — with low-toner alerts.</Typography>
-              </Box>
-            </Stack>
-            {canManage && (
-              <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
-                <Button variant="outlined" startIcon={<NotificationsActiveIcon />} onClick={runCheck} sx={{ ...btnSx, bgcolor: (t) => alpha(t.palette.common.white, 0.16), color: 'primary.contrastText', borderColor: (t) => alpha(t.palette.common.white, 0.4), '&:hover': { bgcolor: (t) => alpha(t.palette.common.white, 0.26), borderColor: 'common.white' } }}>Run low-toner check</Button>
-                <Button variant="contained" disableElevation startIcon={<AddIcon />} onClick={openRegister} sx={{ borderRadius: 2, textTransform: 'none', fontWeight: 800, bgcolor: 'common.white', color: 'primary.main', '&:hover': { bgcolor: (t) => alpha(t.palette.common.white, 0.9) } }}>Register Printer</Button>
-              </Stack>
-            )}
+    <Box sx={ictPageSx}>
+      <IctPageHeader
+        icon={PrintIcon}
+        title="Printers and Toners"
+        subtitle="Toner levels, expected yield and estimated depletion, with low-toner alerts"
+        action={canManage ? (
+          <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
+            <Button variant="outlined" startIcon={<NotificationsActiveIcon />} onClick={runCheck} sx={ictActionBtnSx}>Run low-toner check</Button>
+            <Button variant="contained" disableElevation startIcon={<AddIcon />} onClick={openRegister} sx={ictActionBtnSx}>Register Printer</Button>
           </Stack>
-        </CardContent>
-      </Card>
+        ) : null}
+      />
 
       {loading ? (
         <Grid container spacing={2.5}>{[1, 2].map((i) => <Grid item xs={12} md={6} key={i}><Skeleton variant="rounded" height={220} sx={{ borderRadius: 4 }} /></Grid>)}</Grid>

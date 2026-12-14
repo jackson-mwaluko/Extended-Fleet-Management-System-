@@ -1,4 +1,5 @@
-import { Box, Button, Chip, Dialog, DialogActions, DialogContent, DialogTitle, Stack, Typography, alpha } from '@mui/material';
+import { Box, Button, Chip, DialogContent, Stack, Typography, alpha } from '@mui/material';
+import { Dialog, DialogActions, DialogTitle } from '../common/ModernDialog.jsx';
 
 /*
  * One near-miss at a time: "your sheet says T917EPC, which is not on the

@@ -292,12 +292,14 @@ export const me = asyncHandler(async (req, res) => {
     // the database is remote (~145ms per round trip), so running any of them in
     // sequence is directly felt at sign-in. One wave, not three.
     // Dynamic RBAC (Phase 1): unified permission set, company access, authorities.
-    const [fleetPermissions, permsSet, companyAccess, authorities, modules] = await Promise.all([
+    const [fleetPermissions, permsSet, companyAccess, authorities, modules, keptStores] = await Promise.all([
       fleetPermissionsForUser(user),
       resolveUserPermissions(user.id, req.actingCompanyId || user.companyId),
       resolveCompanyAccess(user.id),
       listAuthorities({ userId: user.id }),
       getModuleVisibility(user.companyId || null).catch(() => ({})),
+      // Store keepers (of any role) get Stores & Procurement in their menu.
+      prisma.storeWarehouse.count({ where: { keeperId: user.id, isActive: true } }).catch(() => 0),
     ]);
     return {
       ...publicUser(user),
@@ -315,6 +317,7 @@ export const me = asyncHandler(async (req, res) => {
       canChooseCurrency: modules.fx !== false && canChooseCurrencyFrom(user, fleetPermissions),
       // Company module subscription, so the mobile app can hide switched-off modules.
       modules,
+      storeKeeper: keptStores > 0,
     };
   }, { label: 'GET /api/auth/me' });
 

@@ -2,9 +2,9 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import useDriverDuplicateCheck from '../../components/fleet/useDriverDuplicateCheck.js';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import {
-  Alert, Box, Button, ButtonBase, Card, Chip, Dialog, DialogActions, DialogContent, DialogTitle,
-  Checkbox, Divider, FormControlLabel, Grid, IconButton, InputAdornment, ListItemText, Menu, MenuItem, Stack, Switch, TextField, Tooltip, Typography,
+  Alert, Box, Button, ButtonBase, Card, Chip, DialogContent, Checkbox, Divider, FormControlLabel, Grid, IconButton, InputAdornment, ListItemText, Menu, MenuItem, Stack, Switch, TextField, Tooltip, Typography,
 } from '@mui/material';
+import { Dialog, DialogActions, DialogTitle } from '../../components/common/ModernDialog.jsx';
 import ViewColumnIcon from '@mui/icons-material/ViewColumnOutlined';
 import DriverLoginsDialog from '../../components/fleet/DriverLoginsDialog.jsx';
 import { DataGrid } from '@mui/x-data-grid';

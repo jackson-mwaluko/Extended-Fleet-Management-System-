@@ -31,6 +31,7 @@ import CheckIcon from '@mui/icons-material/CheckCircleRounded';
 import MissingIcon from '@mui/icons-material/RadioButtonUncheckedRounded';
 import PayrollIcon from '@mui/icons-material/BadgeOutlined';
 import PayrollPayables from './PayrollPayables.jsx';
+import BillMatchDialog from './BillMatchDialog.jsx';
 import {
   Bar, BarChart, CartesianGrid, Legend, ResponsiveContainer, Tooltip as ChartTooltip, XAxis, YAxis,
 } from 'recharts';
@@ -95,6 +96,7 @@ export default function Payables() {
   const [newBill, setNewBill] = useState(null);
   const [paying, setPaying] = useState(null);
   const [rejecting, setRejecting] = useState(null);
+  const [verifying, setVerifying] = useState(null);
   const [reversing, setReversing] = useState(null);
   const bills = useApiData('/finance/bills');
   const summary = useApiData('/finance/payables/summary', { params: currency ? { currency } : null });
@@ -253,7 +255,13 @@ export default function Payables() {
                 ),
               },
               { key: 'dueDate', label: 'Due', render: (r) => <DueDate date={r.dueDate} daysLate={r.daysOverdue} late={OPEN_STATUSES.includes(r.status)} /> },
-              { key: 'status', label: 'Status', render: (r) => <StatusChip status={r.status} overdue={OPEN_STATUSES.includes(r.status) && r.daysOverdue > 0} /> },
+              { key: 'status', label: 'Status', render: (r) => (
+                <Box>
+                  <StatusChip status={r.status} overdue={OPEN_STATUSES.includes(r.status) && r.daysOverdue > 0} />
+                  {r.matchStatus === 'MATCHED' && <Typography sx={{ fontSize: 11, display: 'block' }} color="success.main">3-way matched</Typography>}
+                  {r.matchStatus === 'VARIANCE' && <Typography sx={{ fontSize: 11, display: 'block' }} color="warning.main" title={r.matchOverrideReason || ''}>Verified with a variance</Typography>}
+                </Box>
+              ) },
               { key: 'amount', label: 'Amount', align: 'right', render: (r) => `${r.currency} ${fmt(r.amount)}` },
               { key: 'paid', label: 'Paid', render: (r) => <ProgressCell pct={Number(r.amount) > 0 ? (Number(r.amountPaid || 0) / Number(r.amount)) * 100 : 0} minWidth={110} /> },
               { key: 'outstanding', label: 'Unpaid', align: 'right', render: (r) => (r.outstanding > 0 && OPEN_STATUSES.includes(r.status) ? <Pill value={r.outstanding} tone={r.daysOverdue > 0 ? 'error' : 'warning'} /> : <Typography variant="caption" color="text.secondary">—</Typography>) },
@@ -263,7 +271,7 @@ export default function Payables() {
                 align: 'right',
                 render: (r) => (
                   <Stack direction="row" spacing={0.5} justifyContent="flex-end" onClick={(e) => e.stopPropagation()}>
-                    {r.status === 'SUBMITTED' && VERIFY.includes(role) && <Button size="small" variant="outlined" sx={{ borderRadius: '8px', textTransform: 'none', fontWeight: 700 }} onClick={() => act(`/finance/bills/${r.id}/verify`, { goodsReceived: true }, 'Bill verified')}>Verify</Button>}
+                    {r.status === 'SUBMITTED' && VERIFY.includes(role) && <Button size="small" variant="outlined" sx={{ borderRadius: '8px', textTransform: 'none', fontWeight: 700 }} onClick={() => setVerifying(r)}>Verify</Button>}
                     {r.status === 'VERIFIED' && APPROVE.includes(role) && <Button size="small" variant="contained" sx={{ borderRadius: '8px', textTransform: 'none', fontWeight: 700, boxShadow: 'none' }} onClick={() => act(`/finance/bills/${r.id}/approve`, {}, 'Bill approved')}>Approve</Button>}
                     {PENDING_STATUSES.includes(r.status) && APPROVE.includes(role) && <Button size="small" color="error" sx={{ borderRadius: '8px', textTransform: 'none', fontWeight: 700 }} onClick={() => setRejecting(r)}>Reject</Button>}
                     {OPEN_STATUSES.includes(r.status) && RECORD.includes(role) && <Button size="small" variant="contained" color="success" sx={{ borderRadius: '8px', textTransform: 'none', fontWeight: 700, boxShadow: 'none' }} onClick={() => setPaying(r)}>Pay</Button>}
@@ -404,6 +412,7 @@ export default function Payables() {
         onClose={() => setPaying(null)}
         onSubmit={async (v) => { await api.post(`/finance/bills/${paying.id}/payments`, v, { _silent: true }); toast.success('Payment recorded'); refreshAll(); }}
       />
+      {verifying && <BillMatchDialog bill={verifying} onClose={() => setVerifying(null)} onDone={() => { setVerifying(null); refreshAll(); }} />}
       <ReasonDialog open={!!rejecting} title={`Reject ${rejecting?.number || ''}`} confirmLabel="Reject" onClose={() => setRejecting(null)} onConfirm={(reason) => api.post(`/finance/bills/${rejecting.id}/reject`, { reason }, { _silent: true }).then(refreshAll)} />
       <ReasonDialog open={!!reversing} title={`Reverse payment ${reversing?.number || ''}`} confirmLabel="Reverse" onClose={() => setReversing(null)} onConfirm={(reason) => api.post(`/finance/payments/${reversing.id}/reverse`, { reason }, { _silent: true }).then(refreshAll)} />
     </Deck>

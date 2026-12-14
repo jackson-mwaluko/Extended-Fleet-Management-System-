@@ -15,7 +15,7 @@
  * hooked, and the truck's parts for the 3D model. Changing a document is done
  * through the Compliance page's own dialogs, handed in as callbacks.
  */
-import { Suspense, lazy, useEffect, useMemo, useState } from 'react';
+import { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react';
 import { Alert, Box, Button, ButtonBase, Chip, IconButton, Skeleton, Stack, Typography } from '@mui/material';
 import { alpha } from '@mui/material/styles';
 import ArrowBackIcon from '@mui/icons-material/ArrowBack';
@@ -189,7 +189,22 @@ export function ScoreCard({ detail, subject }) {
   );
 }
 
+/**
+ * The row a link points at (?doc=<id>&type=<code>, e.g. from a purchase for that document):
+ * the document itself, else the row of its type (it may have been renewed since) (pure).
+ */
+export function highlightedRow(items = [], search = '') {
+  const q = new URLSearchParams(search);
+  const doc = q.get('doc');
+  const type = q.get('type');
+  if (!doc && !type) return null;
+  return items.find((i) => doc && i.document?.id === doc)?.typeCode || items.find((i) => type && i.typeCode === type)?.typeCode || null;
+}
+
 export function DocumentsTable({ items = [], onRenew, onAdd, compact = false }) {
+  const highlight = highlightedRow(items, typeof window === 'undefined' ? '' : window.location.search);
+  const rowRef = useRef(null);
+  useEffect(() => { if (highlight && rowRef.current?.scrollIntoView) rowRef.current.scrollIntoView({ block: 'center', behavior: 'smooth' }); }, [highlight]);
   return (
     <Box sx={{ overflowX: 'auto' }}>
       <Box component="table" sx={{
@@ -203,7 +218,8 @@ export function DocumentsTable({ items = [], onRenew, onAdd, compact = false }) 
         </thead>
         <tbody>
           {items.map((item, i) => (
-            <tr key={item.typeCode}>
+            <tr key={item.typeCode} ref={item.typeCode === highlight ? rowRef : undefined} aria-current={item.typeCode === highlight ? 'true' : undefined}
+              style={item.typeCode === highlight ? { outline: '2px solid', outlineColor: 'var(--mui-palette-primary-main, #0A3AA9)', background: 'rgba(10, 58, 169, 0.06)' } : undefined}>
               <td style={{ color: 'inherit', opacity: 0.6 }}>{i + 1}</td>
               <td>
                 <Stack direction="row" spacing={1} alignItems="center">

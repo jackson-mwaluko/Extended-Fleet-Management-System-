@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import {
-  Alert, Avatar, Box, Button, Card, CardContent, Chip, Dialog, DialogActions, DialogContent, DialogTitle,
-  ButtonBase, Divider, Grid, IconButton, InputAdornment, LinearProgress, MenuItem, Skeleton, Stack, TextField, Tooltip, Typography,
+  Alert, Avatar, Box, Button, Card, CardContent, Chip, DialogContent, ButtonBase, Divider, Grid, IconButton, InputAdornment, LinearProgress, MenuItem, Skeleton, Stack, TextField, Tooltip, Typography,
 } from '@mui/material';
+import { Dialog, DialogActions, DialogTitle } from '../../components/common/ModernDialog.jsx';
 import PersonIcon from '@mui/icons-material/PersonOutline';
 import BadgeOutlinedIcon from '@mui/icons-material/AssignmentIndOutlined';
 import ClearIcon from '@mui/icons-material/Clear';
@@ -39,6 +39,7 @@ import { EmptyState } from '../../components/common/ui.jsx';
 import { FigureTile, PageTitle, SoftPill } from '../../components/dashboard/FigureTile.jsx';
 import { TRACTOR_PICTURE } from '../../components/dashboard/TruckPicture.jsx';
 import { useToast } from '../../context/ToastContext.jsx';
+import { usePrompt } from '../../context/ConfirmContext.jsx';
 import { pretty } from './_shared.js';
 import { pageSx, softCard } from './_ui.jsx';
 import PatrolDashboard from '../../components/fleet/PatrolDashboard.jsx';
@@ -284,6 +285,7 @@ function saveQueue(q){localStorage.setItem(QUEUE_KEY,JSON.stringify(q))}
 
 export default function RoadPatrol({ view='dashboard' }) {
   const {toast}=useToast(); const navigate=useNavigate(); const [params]=useSearchParams();
+  const ask = usePrompt();
   const [loading,setLoading]=useState(true); const [loadedView,setLoadedView]=useState(null); const [data,setData]=useState(null); const [rows,setRows]=useState([]); const [q,setQ]=useState(''); const [stateFilter,setStateFilter]=useState(params.get('state')||'');
   const [listSearch,setListSearch]=useState(''); const [listFilter,setListFilter]=useState(''); const [listFocus,setListFocus]=useState('');
   const [detail,setDetail]=useState(null); const [detailOpen,setDetailOpen]=useState(false); const [inspectOpen,setInspectOpen]=useState(false); const [assistOpen,setAssistOpen]=useState(false); const [costOpen,setCostOpen]=useState(false); const [activeAssistance,setActiveAssistance]=useState(null);
@@ -350,7 +352,7 @@ export default function RoadPatrol({ view='dashboard' }) {
   const transitionAssistance=async(row,status)=>{try{await api.patch(`/fleet/roadpatrol/assistance/${row.id}`,{status},{_silent:true});toast.success(`${pretty(status)} recorded`);await load()}catch(e){toast.error(e.response?.data?.message||'Could not update assistance')}};
   const acknowledgeEmergency=async(row,status='ACKNOWLEDGED')=>{try{await api.patch(`/fleet/roadpatrol/emergencies/${row.id}`,{status},{_silent:true});toast.success(`Emergency marked ${pretty(status)}`);await load()}catch(e){toast.error(e.response?.data?.message||'Could not update emergency')}};
   const submitCost=async()=>{if(!activeAssistance)return;try{await api.post(`/fleet/roadpatrol/assistance/${activeAssistance.id}/cost-request`,{...cost,amount:Number(cost.amount)},{_silent:true});toast.success('Emergency support request sent for approval');setCostOpen(false);setCost({amount:'',currency:'TZS',recipient:'',phone:'',reason:''})}catch(e){toast.error(e.response?.data?.message||'Could not send emergency cost request')}};
-  const followUp=async(row,status)=>{const note=window.prompt(status==='VERIFIED_FIXED'?'What did you verify?':'Add a short follow-up note');if(note===null)return;try{await api.post(`/fleet/roadpatrol/inspections/${row.id}/follow-up`,{status,note},{_silent:true});toast.success(`Follow-up marked ${pretty(status)}`);await load()}catch(e){toast.error(e.response?.data?.message||'Could not update follow-up')}};
+  const followUp=async(row,status)=>{const note=await ask({title:status==='VERIFIED_FIXED'?'Verify the fix':'Add a follow-up',label:status==='VERIFIED_FIXED'?'What did you verify?':'Short follow-up note',confirmLabel:'Save'});if(note===null)return;try{await api.post(`/fleet/roadpatrol/inspections/${row.id}/follow-up`,{status,note},{_silent:true});toast.success(`Follow-up marked ${pretty(status)}`);await load()}catch(e){toast.error(e.response?.data?.message||'Could not update follow-up')}};
   const saveAssignment=async()=>{if(!assignmentForm.officerId||!assignmentForm.title)return toast.error('Select an officer and enter a coverage title');const officer=officerCatalog.officers.find(o=>o.id===assignmentForm.officerId);const body={...assignmentForm,companyId:assignmentForm.companyId||officer?.companyId,routeId:assignmentForm.routeId||null};try{await api.post('/fleet/roadpatrol/assignments',body,{_silent:true});toast.success('Road Patrol coverage assigned');setAssignmentOpen(false);await load()}catch(e){toast.error(e.response?.data?.message||'Could not assign patrol coverage')}};
   const exportPatrolReport=(format)=>{const qs=new URLSearchParams({format,dateFrom:reportDate,dateTo:reportDate});window.open(`/api/fleet/roadpatrol/reports/export?${qs.toString()}`,'_blank','noopener,noreferrer')};
   const startPatrol=async()=>{if(!selectedAssignmentId&&!data?.assignments?.length)return toast.error('You need an active Road Patrol coverage assignment before starting patrol');setShiftBusy(true);try{const gps=await getGps();await api.post('/fleet/roadpatrol/shift/start',{assignmentId:selectedAssignmentId||data?.assignments?.[0]?.id||null,...(gps||{})},{_silent:true});toast.success('Patrol shift started');await load()}catch(e){toast.error(e.response?.data?.message||'Could not start patrol shift')}finally{setShiftBusy(false)}};

@@ -7,9 +7,9 @@
  */
 import { useCallback, useEffect, useState } from 'react';
 import {
-  Alert, Box, Button, Dialog, DialogActions, DialogContent, DialogTitle, Divider, IconButton,
-  Skeleton, Stack, Tooltip, Typography,
+  Alert, Box, Button, DialogContent, Divider, IconButton, Skeleton, Stack, Tooltip, Typography,
 } from '@mui/material';
+import { Dialog, DialogActions, DialogTitle } from '../common/ModernDialog.jsx';
 import { alpha } from '@mui/material/styles';
 import PersonAddIcon from '@mui/icons-material/PersonAddAlt1Outlined';
 import PhoneIcon from '@mui/icons-material/PhoneOutlined';

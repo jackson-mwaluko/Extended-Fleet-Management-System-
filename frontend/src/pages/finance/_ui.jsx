@@ -6,9 +6,9 @@
 import { ViewCurrencySelect } from './fxRates.jsx';
 import { useMemo, useState } from 'react';
 import {
-  Box, Button, Card, Chip, Dialog, DialogActions, DialogContent, DialogTitle, FormControlLabel, Grid, MenuItem, Stack, Switch,
-  Table, TableBody, TableCell, TableContainer, TableHead, TableRow, TextField, ToggleButton, ToggleButtonGroup, Typography,
+  Box, Button, Card, Chip, DialogContent, FormControlLabel, Grid, MenuItem, Stack, Switch, Table, TableBody, TableCell, TableContainer, TableHead, TableRow, TextField, ToggleButton, ToggleButtonGroup, Typography,
 } from '@mui/material';
+import { Dialog, DialogActions, DialogTitle } from '../../components/common/ModernDialog.jsx';
 import { alpha } from '@mui/material/styles';
 import { Deck, Hero } from '../../components/dashboard/commandUi.jsx';
 import { api } from '../../api/client.js';

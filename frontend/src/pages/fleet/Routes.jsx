@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import {
-  Box, Button, DialogTitle, DialogContent, DialogActions, Grid, TextField,
-  IconButton, Stack, Typography, MenuItem, Chip, Tooltip, InputAdornment, Divider,
+  Box, Button, DialogContent, Grid, TextField, IconButton, Stack, Typography, MenuItem, Chip, Tooltip, InputAdornment, Divider,
 } from '@mui/material';
+import { DialogTitle, DialogActions } from '../../components/common/ModernDialog.jsx';
 import { alpha } from '@mui/material/styles';
 import { DataGrid } from '@mui/x-data-grid';
 import AddIcon from '@mui/icons-material/Add';

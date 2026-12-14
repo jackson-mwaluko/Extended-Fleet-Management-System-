@@ -5,19 +5,21 @@
  *   3 Other accounts last year's months ±%, by hand, or left out
  *   4 Scenarios      base / downside / upside, what changes, apply chosen accounts
  * The server recalculates everything when applying; nothing typed here is saved
- * until Apply.
+ * until Apply. Ask AI (when the backend has a key) proposes driver changes the
+ * user reviews before they reach the drivers.
  */
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  Alert, Box, Button, Checkbox, Chip, Dialog, DialogContent, DialogTitle, IconButton, MenuItem, Stack,
-  Switch, Tab, Table, TableBody, TableCell, TableContainer, TableHead, TableRow, Tabs, TextField, Tooltip, Typography,
+  Alert, Box, Button, Checkbox, Chip, DialogContent, IconButton, MenuItem, Stack, Switch, Tab, Table, TableBody, TableCell, TableContainer, TableHead, TableRow, Tabs, TextField, Tooltip, Typography,
 } from '@mui/material';
+import { Dialog, DialogTitle } from '../../components/common/ModernDialog.jsx';
 import CloseIcon from '@mui/icons-material/Close';
 import AddIcon from '@mui/icons-material/AddRounded';
 import DeleteIcon from '@mui/icons-material/DeleteOutlineRounded';
 import { api } from '../../api/client.js';
 import { useToast } from '../../context/ToastContext.jsx';
 import { fmt } from './_ui.jsx';
+import BudgetAiPanel from './BudgetAiPanel.jsx';
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 const METHOD_LABEL = { ROUTES: 'From routes', BASELINE: 'Last 12 months ±%', MANUAL: 'By hand', NONE: 'Leave out' };
@@ -316,6 +318,7 @@ export default function BudgetBuilder({ open, onClose, budget, accounts, onAppli
   const [calcError, setCalcError] = useState('');
   const [picked, setPicked] = useState(new Set());
   const [busy, setBusy] = useState(false);
+  const [aiOpen, setAiOpen] = useState(false);
   const pickedFor = useRef(null);
 
   const load = async (refresh = false) => {
@@ -359,6 +362,7 @@ export default function BudgetBuilder({ open, onClose, budget, accounts, onAppli
           <Typography variant="h6" fontWeight={850}>{`Build from FleetOps data · ${budget?.fiscalYear} v${budget?.version}`}</Typography>
           <Typography variant="caption" color="text.secondary">{start?.savedDrivers ? `Continuing from the drivers saved${start.builtAt ? ` on ${new Date(start.builtAt).toLocaleDateString()}` : ''}` : 'Starting from the last 12 months'}</Typography>
         </Box>
+        {ready && start.aiEnabled && <Button size="small" variant="outlined" onClick={() => setAiOpen(true)}>Ask AI</Button>}
         {ready && <Button size="small" onClick={() => load(true)}>Re-read data</Button>}
         <IconButton aria-label="Close builder" onClick={onClose}><CloseIcon /></IconButton>
       </DialogTitle>
@@ -373,6 +377,7 @@ export default function BudgetBuilder({ open, onClose, budget, accounts, onAppli
             {step === 0 && <BaselineStep baseline={start.baseline} drivers={drivers} setDrivers={setDrivers} />}
             {step === 1 && <RoutesStep drivers={drivers} setDrivers={setDrivers} currency={start.baseline.currency} />}
             {step === 2 && <AccountsStep baseline={start.baseline} accounts={accounts} drivers={drivers} setDrivers={setDrivers} />}
+            {drivers.notes && <Alert severity="info" sx={{ mb: 2, whiteSpace: 'pre-line' }}>{`Note for the draft's assumptions: ${drivers.notes}`}</Alert>}
             {step === 3 && <ScenarioStep calc={calc} calcError={calcError} drivers={drivers} setDrivers={setDrivers} picked={picked} setPicked={setPicked} currency={start.baseline.currency} />}
             <Stack direction="row" spacing={1} justifyContent="flex-end" sx={{ mt: 3 }}>
               {step > 0 && <Button onClick={() => setStep(step - 1)}>Back</Button>}
@@ -382,6 +387,12 @@ export default function BudgetBuilder({ open, onClose, budget, accounts, onAppli
           </>
         )}
       </DialogContent>
+      {ready && (
+        <BudgetAiPanel
+          open={aiOpen} onClose={() => setAiOpen(false)} budgetId={budget.id} drivers={drivers} currency={start.baseline.currency}
+          onUse={(next, n) => { setDrivers(next); setAiOpen(false); setStep(3); toast.success(`Added ${n} change${n === 1 ? '' : 's'} to the builder: check them, then apply`); }}
+        />
+      )}
     </Dialog>
   );
 }

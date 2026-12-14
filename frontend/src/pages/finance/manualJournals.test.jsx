@@ -38,12 +38,16 @@ describe('manual journals page', () => {
     show();
     fireEvent.click(await screen.findByRole('button', { name: 'New journal' }));
     const dialog = await screen.findByRole('dialog');
+    expect(within(dialog).getByText('Enter the amounts')).toBeInTheDocument();
     fireEvent.click(within(dialog).getByText('Loan received'));
+    expect(within(dialog).getByRole('button', { name: 'Loan received' })).toHaveAttribute('aria-pressed', 'true');
+    expect(within(dialog).getByLabelText('What it is for')).toHaveValue('Loan received into the bank');
     fireEvent.change(within(dialog).getAllByLabelText('Debit')[0], { target: { value: '5,000,000' } });
     const save = within(dialog).getByRole('button', { name: 'Save for posting' });
     expect(save).toBeDisabled();
+    expect(within(dialog).getByText('Difference 5,000,000.00')).toBeInTheDocument();
     fireEvent.change(within(dialog).getAllByLabelText('Credit')[1], { target: { value: '5000000' } });
-    expect(within(dialog).getByText(/balanced/)).toBeInTheDocument();
+    expect(within(dialog).getByText('Balanced')).toBeInTheDocument();
     fireEvent.click(save);
     await waitFor(() => expect(http.post).toHaveBeenCalledWith('/finance/journals', expect.objectContaining({
       memo: 'Loan received into the bank',

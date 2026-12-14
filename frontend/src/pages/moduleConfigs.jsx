@@ -1,6 +1,25 @@
 import { useState } from 'react';
 import { Avatar, IconButton, Tooltip, Box } from '@mui/material';
 import AddPhotoIcon from '@mui/icons-material/AddPhotoAlternateOutlined';
+import CardMembershipIcon from '@mui/icons-material/CardMembershipOutlined';
+import StorefrontIcon from '@mui/icons-material/StorefrontOutlined';
+import CheckCircleIcon from '@mui/icons-material/CheckCircleOutlined';
+import EventIcon from '@mui/icons-material/EventOutlined';
+import EventBusyIcon from '@mui/icons-material/EventBusyOutlined';
+import GroupsIcon from '@mui/icons-material/GroupsOutlined';
+
+const DAY = 86400000;
+/** Subscription figures from the loaded rows: active, renewing within 30 days, expired, and seats. */
+export function subscriptionTiles(rows, now = Date.now()) {
+  const live = rows.filter((r) => r.status !== 'CANCELLED' && r.status !== 'EXPIRED');
+  const soon = live.filter((r) => r.renewalDate && new Date(r.renewalDate).getTime() - now <= 30 * DAY);
+  return [
+    { label: 'Active', value: live.length, icon: CheckCircleIcon, color: 'success', sub: 'Subscriptions and licences' },
+    { label: 'Renewing in 30 days', value: soon.length, icon: EventIcon, color: 'warning', sub: 'Or overdue' },
+    { label: 'Expired', value: rows.filter((r) => r.status === 'EXPIRED').length, icon: EventBusyIcon, color: 'error' },
+    { label: 'Seats', value: live.reduce((n, r) => n + (Number(r.seats) || 0), 0).toLocaleString(), icon: GroupsIcon, color: 'info', sub: 'Across active licences' },
+  ];
+}
 import { api } from '../api/client.js';
 import { StatusChip } from '../components/common/ui.jsx';
 
@@ -55,8 +74,9 @@ function LogoCell({ row }) {
 // Each entry maps a route to a ResourcePage config.
 export const MODULE_CONFIGS = {
   subscriptions: {
-    endpoint: 'subscriptions', title: 'Subscriptions & Licenses', createLabel: 'New Subscription',
-    subtitle: 'WiFi, internet, domains, hosting, Microsoft 365, Google Workspace, antivirus — with renewal reminders.',
+    endpoint: 'subscriptions', title: 'Subscriptions and Licences', createLabel: 'New Subscription',
+    subtitle: 'WiFi, internet, domains, hosting, Microsoft 365, Google Workspace and antivirus, with renewal reminders',
+    ict: true, icon: CardMembershipIcon, tiles: (rows) => subscriptionTiles(rows),
     columns: [
       nameCol(),
       chipCol('type', 'Type', { width: 160 }),
@@ -148,7 +168,8 @@ export const MODULE_CONFIGS = {
 
   vendors: {
     endpoint: 'vendors', title: 'Vendors', createLabel: 'New Vendor',
-    subtitle: 'Supplier records, contracts, contacts, and service agreements.',
+    subtitle: 'ICT suppliers: contacts, contracts and service agreements',
+    ict: true, icon: StorefrontIcon,
     columns: [
       nameCol(),
       { field: 'category', headerName: 'Category', width: 150 },

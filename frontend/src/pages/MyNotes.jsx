@@ -1,9 +1,8 @@
 import { useEffect, useState, useCallback } from 'react';
 import {
-  Box, Card, CardContent, Grid, Typography, Stack, Button, TextField, Chip,
-  Dialog, DialogTitle, DialogContent, DialogActions, IconButton, Tooltip,
-  Checkbox, Tabs, Tab, Skeleton, InputAdornment,
+  Box, Card, CardContent, Grid, Typography, Stack, Button, TextField, Chip, DialogContent, IconButton, Tooltip, Checkbox, Tabs, Tab, Skeleton, InputAdornment,
 } from '@mui/material';
+import { Dialog, DialogTitle, DialogActions } from '../components/common/ModernDialog.jsx';
 import { alpha } from '@mui/material/styles';
 import AddIcon from '@mui/icons-material/Add';
 import EditIcon from '@mui/icons-material/EditOutlined';

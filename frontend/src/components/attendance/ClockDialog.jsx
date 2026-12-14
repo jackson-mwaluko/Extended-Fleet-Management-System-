@@ -12,8 +12,9 @@
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
-  Alert, Box, Button, CircularProgress, Dialog, DialogActions, DialogContent, IconButton, Stack, Typography,
+  Alert, Box, Button, CircularProgress, DialogContent, IconButton, Stack, Typography,
 } from '@mui/material';
+import { Dialog, DialogActions } from '../common/ModernDialog.jsx';
 import { alpha } from '@mui/material/styles';
 import CloseIcon from '@mui/icons-material/CloseRounded';
 import PlaceIcon from '@mui/icons-material/PlaceOutlined';

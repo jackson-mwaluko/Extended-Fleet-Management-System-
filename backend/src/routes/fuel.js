@@ -40,6 +40,7 @@ router.post('/stations', allow(['fleet.fuel.station.manage']), fm.saveStation);
 router.patch('/stations/:id', allow(['fleet.fuel.station.manage']), fm.saveStation);
 // Route fuel plans: total fuel per route and its refuelling points (fuel team or route managers).
 router.get('/routes', allow([...OPS_KEYS, 'fleet.route.view'], { finance: true }), fm.listRoutes);
+router.get('/routes/:id/advice', allow([...OPS_KEYS, 'fleet.route.view'], { finance: true }), fm.routeAdvice);
 router.put('/routes/:id', allow(['fleet.fuel.route.manage', 'fleet.route.manage']), fm.saveRoute);
 router.get('/prices', OPS_OR_FINANCE, fm.listPrices);
 router.post('/prices', allow(['fleet.fuel.price.manage']), fm.addPrice);

@@ -7,9 +7,9 @@
  */
 import { useEffect, useState, useCallback, useMemo } from 'react';
 import {
-  Box, Button, ButtonBase, Typography, Stack, Skeleton, TextField, InputAdornment, Tooltip, IconButton,
-  Dialog, DialogTitle, DialogContent, DialogActions, CircularProgress,
+  Box, Button, ButtonBase, Typography, Stack, Skeleton, TextField, InputAdornment, Tooltip, IconButton, DialogContent, CircularProgress,
 } from '@mui/material';
+import { Dialog, DialogTitle, DialogActions } from '../../components/common/ModernDialog.jsx';
 import { alpha } from '@mui/material/styles';
 import AddIcon from '@mui/icons-material/Add';
 import PlayArrowIcon from '@mui/icons-material/PlayArrowRounded';

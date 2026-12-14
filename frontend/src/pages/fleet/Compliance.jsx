@@ -3,10 +3,9 @@ import BuildOutlinedIcon from '@mui/icons-material/BuildOutlined';
 import SendToWorkshopDialog from '../workshop/SendToWorkshop.jsx';
 import NotificationsActiveIcon from '@mui/icons-material/NotificationsActiveOutlined';
 import {
-  Alert, Box, Button, ButtonBase, Card, CardContent, Checkbox, Chip, CircularProgress, Dialog, DialogActions, DialogContent, DialogTitle, LinearProgress,
-  Divider, FormControlLabel, Grid, IconButton, InputAdornment, MenuItem, Paper, Skeleton, Stack, Switch,
-  Table, TableBody, TableCell, TableContainer, TableHead, TableRow, TextField, Tooltip, Typography,
+  Alert, Box, Button, ButtonBase, Card, CardContent, Checkbox, Chip, CircularProgress, DialogContent, LinearProgress, Divider, FormControlLabel, Grid, IconButton, InputAdornment, MenuItem, Paper, Skeleton, Stack, Switch, Table, TableBody, TableCell, TableContainer, TableHead, TableRow, TextField, Tooltip, Typography,
 } from '@mui/material';
+import { Dialog, DialogActions, DialogTitle } from '../../components/common/ModernDialog.jsx';
 import AddIcon from '@mui/icons-material/Add';
 import SearchIcon from '@mui/icons-material/Search';
 import DownloadIcon from '@mui/icons-material/DownloadOutlined';

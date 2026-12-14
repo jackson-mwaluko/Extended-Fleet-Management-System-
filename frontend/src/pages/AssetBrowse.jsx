@@ -1,9 +1,9 @@
 import { useEffect, useState, useCallback } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import {
-  Box, Card, CardContent, Grid, Typography, Stack, Button, TextField, InputAdornment,
-  Dialog, DialogTitle, DialogContent, DialogActions, Skeleton, Avatar, Chip,
+  Box, Card, CardContent, Grid, Typography, Stack, Button, TextField, InputAdornment, DialogContent, Skeleton, Avatar, Chip,
 } from '@mui/material';
+import { Dialog, DialogTitle, DialogActions } from '../components/common/ModernDialog.jsx';
 import SearchIcon from '@mui/icons-material/Search';
 import SendIcon from '@mui/icons-material/SendOutlined';
 import DevicesIcon from '@mui/icons-material/DevicesOutlined';

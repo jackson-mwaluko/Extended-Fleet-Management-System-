@@ -38,6 +38,9 @@ import '../sheq/my_sheq_screen.dart';
 import '../ops/duty_dashboards.dart';
 import '../ops/bookings.dart';
 import '../sheq/driver_tests.dart';
+import '../procurement/procurement_data.dart';
+import '../procurement/procurement_screens.dart';
+import '../procurement/receiving_screens.dart';
 
 final _companiesProvider = FutureProvider.autoDispose<List<Json>>((ref) async {
   final session = ref.watch(sessionProvider);
@@ -116,6 +119,16 @@ class StaffMeTab extends ConsumerWidget {
           ).animateIn(1),
 
           if (session.isMultiCompany) const _CompanyGroup(index: 2),
+
+          // Procurement: every department asks for purchases and follows them; buyers and Stores work the queue.
+          if (session.procurementOn)
+            SettingsGroup(title: tr('Procurement'), index: g++, children: [
+              SettingsRow(icon: Iconsax.shopping_cart, color: Accents.blue, title: tr('My purchase requests'), subtitle: tr('Ask Procurement to buy something and follow it to handover'), onTap: () => open(const MyPurchaseRequestsScreen())),
+              if (session.goodsReceiving)
+                SettingsRow(icon: Iconsax.box_tick, color: Accents.green, title: tr('Receive goods'), subtitle: tr('Inspect deliveries at the store: accept, reject and return'), onTap: () => open(const GoodsReceivingScreen())),
+              if (session.procurementQueue)
+                SettingsRow(icon: Iconsax.box, color: Accents.teal, title: tr('Procurement queue'), subtitle: tr("Every department's purchase requests and where each one stands"), onTap: () => open(const PurchaseQueueScreen())),
+            ]),
 
           // In-app HR (only where HR & Payroll is switched on): my leave, my pay, and leave to approve.
           if (session.leaveOn || session.leaveApprove || session.leaveConfigure || session.attendanceOn || session.payslipsOn || session.selfPayOn || session.advanceReview)

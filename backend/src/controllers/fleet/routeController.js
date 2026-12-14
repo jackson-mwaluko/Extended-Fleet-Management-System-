@@ -399,7 +399,8 @@ export const recommendRoute = asyncHandler(async (req, res) => {
   const companyId = req.body.companyId || req.actingCompanyId || req.user.companyId;
   await guard(req, companyId);
   if (!req.body.origin || !req.body.destination) throw ApiError.badRequest('Choose the origin and destination');
-  const result = await recommendPaths({ companyId, origin: req.body.origin, destination: req.body.destination, draft: req.body.draft || null });
+  // For a shipment: its client's rate and its payload (tonnes) price the options.
+  const result = await recommendPaths({ companyId, origin: req.body.origin, destination: req.body.destination, draft: req.body.draft || null, clientId: req.body.clientId || null, tonnes: req.body.tonnes || null });
   const canSee = INCOME_ROLES.includes(req.user.role);
   res.json({
     success: true,

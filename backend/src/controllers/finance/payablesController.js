@@ -5,6 +5,8 @@
  * Released workshop jobs done by an outside supplier can be turned into a bill
  * in one step, without counting the repair cost twice.
  */
+import { applyAdvancesToBill, billDueDate, supplierObligations } from '../../services/procurement/paymentTerms.service.js';
+import { MATCH_OVERRIDE_ROLES, billMatch } from '../../services/procurement/inspection.service.js';
 import prisma from '../../config/prisma.js';
 import asyncHandler from '../../utils/asyncHandler.js';
 import ApiError from '../../utils/ApiError.js';
@@ -74,6 +76,12 @@ export const createBill = asyncHandler(async (req, res) => {
     if (dup) throw ApiError.conflict(`Stores receipt ${stockReceiptNo} is already billed (${dup.number})`);
   }
   const terms = Number.isInteger(Number(body.paymentTermsDays)) ? Number(body.paymentTermsDays) : Number(settings.defaultPaymentTermsDays || 30);
+  // A bill for a purchase order with agreed terms falls due by those terms.
+  let planDue = null;
+  if (!body.dueDate && body.purchaseOrderRef) {
+    const po = await prisma.purchaseOrder.findFirst({ where: { companyId, number: String(body.purchaseOrderRef) }, select: { paymentPlan: true, issuedAt: true, expectedAt: true, receipts: { select: { receivedAt: true }, orderBy: { receivedAt: 'desc' }, take: 1 } } }).catch(() => null);
+    if (po?.paymentPlan) planDue = billDueDate(po.paymentPlan, { issuedAt: po.issuedAt, expectedAt: po.expectedAt, receivedAt: po.receipts?.[0]?.receivedAt || null, billDate });
+  }
   const bill = await withNumberRetry(async () => prisma.finSupplierBill.create({
     data: {
       companyId,
@@ -92,7 +100,7 @@ export const createBill = asyncHandler(async (req, res) => {
       isInventory: !!body.isInventory || !!stockReceiptNo,
       stockReceiptNo,
       billDate,
-      dueDate: body.dueDate ? dateOr(body.dueDate) : new Date(billDate.getTime() + terms * 864e5),
+      dueDate: body.dueDate ? dateOr(body.dueDate) : planDue || new Date(billDate.getTime() + terms * 864e5),
       currency: ccy(body.currency, settings.reportingCurrency),
       amount,
       documentKey: body.documentKey || null,
@@ -101,6 +109,23 @@ export const createBill = asyncHandler(async (req, res) => {
   }));
   await audit(req, 'CREATE', 'FinSupplierBill', bill.id, { number: bill.number, supplierName, amount, currency: bill.currency });
   res.status(201).json({ success: true, data: shape(bill) });
+});
+
+/**
+ * GET /finance/payables/supplier-obligations: every purchase order still owing its
+ * supplier, with its terms and schedule (advances requested and paid, billed,
+ * outstanding, next due, overdue), until settled; cancelled orders with an advance to recover.
+ */
+export const supplierObligationsList = asyncHandler(async (req, res) => {
+  const companyWhere = await financeScope(req);
+  const rows = await supplierObligations(companyWhere);
+  const totals = {};
+  for (const r of rows) {
+    const t = totals[r.currency] || (totals[r.currency] = { outstanding: 0, overdue: 0, advancePaid: 0, toRecover: 0, orders: 0 });
+    t.outstanding += r.outstanding; t.overdue += r.overdue; t.advancePaid += r.advancePaid - r.advanceApplied; t.toRecover += r.toRecover; t.orders += 1;
+  }
+  for (const t of Object.values(totals)) for (const k of ['outstanding', 'overdue', 'advancePaid', 'toRecover']) t[k] = round2(t[k]);
+  res.json({ success: true, data: { rows, totals } });
 });
 
 /** Stores receipts no live bill covers yet: Finance turns each into the supplier's bill. */
@@ -112,13 +137,33 @@ export const stockReceiptCandidates = asyncHandler(async (req, res) => {
   res.json({ success: true, data: rows.slice(0, 200).map((r) => ({ ...r, supplierName: r.supplierName || vendorBy.get(r.vendorId) || 'Supplier' })) });
 });
 
-/** Finance confirms the bill matches the purchase order and what was received. */
+/** GET /finance/bills/:id/match: the three-way match (purchase order, goods accepted, bill). */
+export const billMatchCheck = asyncHandler(async (req, res) => {
+  const bill = await loadOwned(req, 'finSupplierBill', req.params.id);
+  res.json({ success: true, data: { ...(await billMatch(bill)), canOverride: MATCH_OVERRIDE_ROLES.includes(req.user.role) } });
+});
+
+/**
+ * Finance confirms the bill matches the purchase order and what was received.
+ * A purchase order bill must pass the three-way match; one that does not needs a
+ * Finance Manager (or Group CFO / Super Admin) to verify it with a reason.
+ */
 export const verifyBill = asyncHandler(async (req, res) => {
   const bill = await loadOwned(req, 'finSupplierBill', req.params.id);
   if (bill.status !== 'SUBMITTED') throw ApiError.conflict('Only a submitted bill can be verified');
   if (!bill.goodsReceived && !req.body?.goodsReceived) throw ApiError.badRequest('Confirm the goods or services were received before verifying');
-  const updated = await prisma.finSupplierBill.update({ where: { id: bill.id }, data: { status: 'VERIFIED', goodsReceived: true, verifiedById: req.user.id, verifiedAt: new Date() } });
-  await audit(req, 'VERIFY', 'FinSupplierBill', bill.id, { number: bill.number });
+  const match = await billMatch(bill);
+  const override = String(req.body?.matchOverrideReason || '').trim();
+  if (match.status === 'VARIANCE') {
+    const why = match.checks.filter((c) => !c.ok).map((c) => c.text).join('; ');
+    if (!override) throw ApiError.conflict(`The bill does not match: ${why}. Correct it, or a Finance Manager verifies it with a reason.`);
+    if (!MATCH_OVERRIDE_ROLES.includes(req.user.role)) throw ApiError.forbidden(`The bill does not match (${why}): only a Finance Manager can verify it anyway`);
+  }
+  const updated = await prisma.finSupplierBill.update({ where: { id: bill.id }, data: {
+    status: 'VERIFIED', goodsReceived: true, verifiedById: req.user.id, verifiedAt: new Date(),
+    matchStatus: match.status, matchResult: match, matchCheckedAt: new Date(), matchOverrideReason: match.status === 'VARIANCE' ? override.slice(0, 500) : null,
+  } });
+  await audit(req, 'VERIFY', 'FinSupplierBill', bill.id, { number: bill.number, match: match.status, ...(match.status === 'VARIANCE' ? { override } : {}) });
   res.json({ success: true, data: shape(updated) });
 });
 
@@ -128,9 +173,12 @@ export const approveBill = asyncHandler(async (req, res) => {
   assertNotSelf(bill, req.user);
   await assertApprovalAuthority(req.user, bill.companyId, bill.amount, bill.currency);
   await assertPeriodOpen(bill.companyId, bill.billDate);
-  const updated = await prisma.finSupplierBill.update({ where: { id: bill.id }, data: { status: 'APPROVED', approvedById: req.user.id, approvedAt: new Date() } });
-  await audit(req, 'APPROVE', 'FinSupplierBill', bill.id, { number: bill.number });
-  res.json({ success: true, data: shape(updated) });
+  let updated = await prisma.finSupplierBill.update({ where: { id: bill.id }, data: { status: 'APPROVED', approvedById: req.user.id, approvedAt: new Date() } });
+  // Advances already paid on the bill's purchase order are applied to it (Dr AP, Cr Supplier advances).
+  const advance = await applyAdvancesToBill(updated, req.user, { nextNumber, settledStatus }).catch(() => 0);
+  if (advance > 0) updated = await prisma.finSupplierBill.findUnique({ where: { id: bill.id } });
+  await audit(req, 'APPROVE', 'FinSupplierBill', bill.id, { number: bill.number, ...(advance > 0 ? { advanceApplied: advance } : {}) });
+  res.json({ success: true, data: { ...shape(updated), advanceApplied: advance } });
 });
 
 export const rejectBill = asyncHandler(async (req, res) => {

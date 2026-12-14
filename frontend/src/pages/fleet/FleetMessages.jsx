@@ -8,8 +8,9 @@
 import { useEffect, useState, useCallback, useRef, useMemo } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import {
-  Box, ButtonBase, Typography, TextField, Button, Stack, Dialog, DialogTitle, DialogContent, DialogActions, IconButton, InputAdornment, Skeleton, Tooltip,
+  Box, ButtonBase, Typography, TextField, Button, Stack, DialogContent, IconButton, InputAdornment, Skeleton, Tooltip,
 } from '@mui/material';
+import { Dialog, DialogTitle, DialogActions } from '../../components/common/ModernDialog.jsx';
 import { alpha } from '@mui/material/styles';
 import SendRoundedIcon from '@mui/icons-material/SendRounded';
 import AddIcon from '@mui/icons-material/Add';

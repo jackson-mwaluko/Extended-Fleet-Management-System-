@@ -8,9 +8,9 @@
  */
 import { useEffect, useMemo, useState } from 'react';
 import {
-  Autocomplete, Avatar, Box, Button, ButtonBase, CircularProgress, Dialog, DialogActions, DialogContent, IconButton, InputAdornment,
-  Skeleton, Stack, TextField, Typography,
+  Autocomplete, Avatar, Box, Button, ButtonBase, CircularProgress, DialogContent, IconButton, InputAdornment, Skeleton, Stack, TextField, Typography,
 } from '@mui/material';
+import { Dialog, DialogActions } from '../common/ModernDialog.jsx';
 import { alpha } from '@mui/material/styles';
 import SwapHorizIcon from '@mui/icons-material/SwapHorizOutlined';
 import CloseIcon from '@mui/icons-material/Close';

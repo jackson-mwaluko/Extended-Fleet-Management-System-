@@ -9,8 +9,9 @@
  */
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
-  Avatar, Box, Button, Dialog, DialogContent, IconButton, MenuItem, Skeleton, Stack, Tab, Tabs, TextField, Tooltip, Typography,
+  Avatar, Box, Button, DialogContent, IconButton, MenuItem, Skeleton, Stack, Tab, Tabs, TextField, Tooltip, Typography,
 } from '@mui/material';
+import { Dialog } from '../../components/common/ModernDialog.jsx';
 import { alpha } from '@mui/material/styles';
 import HeroIcon from '@mui/icons-material/EventAvailableOutlined';
 import PendingIcon from '@mui/icons-material/AccessTimeRounded';

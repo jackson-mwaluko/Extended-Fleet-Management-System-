@@ -1,9 +1,8 @@
 import { useEffect, useState } from 'react';
 import {
-  Box, Typography, Stack, Button, Chip, Alert, TextField, MenuItem,
-  Dialog, DialogTitle, DialogContent, DialogActions,
-  Table, TableHead, TableRow, TableCell, TableBody, TableContainer,
+  Box, Typography, Stack, Button, Chip, Alert, TextField, MenuItem, DialogContent, Table, TableHead, TableRow, TableCell, TableBody, TableContainer,
 } from '@mui/material';
+import { Dialog, DialogTitle, DialogActions } from '../../components/common/ModernDialog.jsx';
 import { api } from '../../api/client.js';
 import { useToast } from '../../context/ToastContext.jsx';
 import { useFleetPermissions } from '../../utils/fleetPermissions.js';

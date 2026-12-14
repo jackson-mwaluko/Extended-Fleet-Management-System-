@@ -23,4 +23,9 @@ router.get('/purchase/:id', ap.purchaseChain);
 router.post('/purchase/:id/approve', ap.approvePurchase);
 router.post('/purchase/:id/return', ap.returnPurchase);
 router.post('/purchase/:id/reject', ap.rejectPurchase);
+// The second approval: the supplier Procurement recommends after comparing quotes.
+router.get('/award/:id', ap.awardChain);
+router.post('/award/:id/approve', ap.approveAwardStep);
+router.post('/award/:id/return', ap.returnAwardStep);
+router.post('/award/:id/reject', ap.rejectAwardStep);
 export default router;

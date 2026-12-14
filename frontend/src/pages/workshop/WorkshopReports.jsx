@@ -7,9 +7,9 @@
  */
 import { useMemo, useState } from 'react';
 import {
-  Alert, Box, Button, Dialog, DialogActions, DialogContent, DialogTitle, LinearProgress, Skeleton, Stack, Table, TableBody, TableCell,
-  TableContainer, TableHead, TableRow, TextField, Typography,
+  Alert, Box, Button, DialogContent, LinearProgress, Skeleton, Stack, Table, TableBody, TableCell, TableContainer, TableHead, TableRow, TextField, Typography,
 } from '@mui/material';
+import { Dialog, DialogActions, DialogTitle } from '../../components/common/ModernDialog.jsx';
 import AssessmentIcon from '@mui/icons-material/AssessmentOutlined';
 import PaidIcon from '@mui/icons-material/PaidOutlined';
 import RouteIcon from '@mui/icons-material/RouteOutlined';

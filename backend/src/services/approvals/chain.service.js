@@ -47,6 +47,7 @@ export const LEVEL_ROLES = {
   WORKSHOP_MANAGER: 'Workshop Manager',
   DEPARTMENT_MANAGER: 'Department Manager',
   ICT_ADMIN: 'ICT Admin',
+  PROCUREMENT_MANAGER: 'Procurement Manager',
   DIRECTOR: 'Director', // not a login role: a Director level names its people
 };
 const GROUP_ROLES = ['GCEO', 'GCFO', 'GENERAL_MANAGER'];

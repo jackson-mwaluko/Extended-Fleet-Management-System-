@@ -28,13 +28,16 @@ function texts(container) {
   return out;
 }
 
-/** Renders `element` at each scale after `ready()` resolves; returns the lists. */
-export async function textAtScales(element, ready, scales = [0.6, 1.5]) {
+/**
+ * Renders `element` at each scale after `ready()` resolves; returns the lists.
+ * { portals: true } also reads drawers, dialogs and menus (rendered outside the container).
+ */
+export async function textAtScales(element, ready, scales = [0.6, 1.5], { portals = false } = {}) {
   const lists = [];
   for (const fontScale of scales) {
     const { container, unmount } = render(<ThemeProvider theme={buildTheme('light', { fontScale })}><MemoryRouter>{element}</MemoryRouter></ThemeProvider>);
     await ready();
-    lists.push(texts(container));
+    lists.push(texts(portals ? document.body : container));
     unmount();
   }
   return lists;

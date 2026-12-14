@@ -1,9 +1,8 @@
 import { Fragment, useEffect, useMemo, useState } from 'react';
 import {
-  Box, Typography, Stack, Button, Checkbox, Tooltip, Alert, Switch, FormControlLabel, Chip,
-  Table, TableHead, TableRow, TableCell, TableBody, TableContainer,
-  Dialog, DialogTitle, DialogContent, DialogActions, TextField, MenuItem, ToggleButton, ToggleButtonGroup,
+  Box, Typography, Stack, Button, Checkbox, Tooltip, Alert, Switch, FormControlLabel, Chip, Table, TableHead, TableRow, TableCell, TableBody, TableContainer, DialogContent, TextField, MenuItem, ToggleButton, ToggleButtonGroup,
 } from '@mui/material';
+import { Dialog, DialogTitle, DialogActions } from '../../components/common/ModernDialog.jsx';
 import GavelIcon from '@mui/icons-material/GavelOutlined';
 import SyncIcon from '@mui/icons-material/SyncOutlined';
 import WarningAmberIcon from '@mui/icons-material/WarningAmberOutlined';

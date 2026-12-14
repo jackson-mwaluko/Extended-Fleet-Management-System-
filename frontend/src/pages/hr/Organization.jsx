@@ -5,9 +5,9 @@
  */
 import { useEffect, useState, useCallback } from 'react';
 import {
-  Box, Card, Tabs, Tab, Button, Stack, Dialog, DialogTitle, DialogContent,
-  DialogActions, TextField, IconButton, Tooltip,
+  Box, Card, Tabs, Tab, Button, Stack, DialogContent, TextField, IconButton, Tooltip,
 } from '@mui/material';
+import { Dialog, DialogTitle, DialogActions } from '../../components/common/ModernDialog.jsx';
 import { DataGrid } from '@mui/x-data-grid';
 import AddIcon from '@mui/icons-material/Add';
 import EditIcon from '@mui/icons-material/EditOutlined';

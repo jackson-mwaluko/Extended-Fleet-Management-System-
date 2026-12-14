@@ -11,7 +11,9 @@
  *         (expected), on their due date
  *         approved payment requests not yet paid, on the scheduled payment date,
  *         else the due date
- *         open purchase orders not yet billed, on delivery plus supplier terms
+ *         open purchase orders not yet billed, by their payment terms (advances on
+ *         the order date, the rest on delivery plus the agreed days); an order
+ *         without structured terms on delivery plus 30 days
  *         unpaid locked payroll: net pay and statutory amounts (NSSF, PAYE, ...)
  *         manual entries Finance adds (one-off or weekly)
  *
@@ -29,6 +31,7 @@ import { D, round2 } from './money.js';
 import { converterFor } from './ledger.service.js';
 import { OPEN_INVOICE_STATUSES, PAYABLE_BILL_STATUSES } from './constants.js';
 import { payrollItems } from '../payments/forecast.service.js';
+import { poForecastParts } from '../procurement/paymentTerms.service.js';
 
 export const WEEKS = 13;
 export const DOWNSIDE_DELAY_DAYS = 30;
@@ -125,7 +128,7 @@ async function collectLines(companyWhere, now) {
     prisma.finInvoice.findMany({ where: { ...companyWhere, status: { in: OPEN_INVOICE_STATUSES } }, select: { id: true, number: true, customerName: true, total: true, amountPaid: true, currency: true, dueDate: true } }),
     prisma.finSupplierBill.findMany({ where: { ...companyWhere, status: { in: [...PAYABLE_BILL_STATUSES, ...PENDING_BILL_STATUSES] } }, select: { id: true, number: true, supplierName: true, amount: true, amountPaid: true, currency: true, dueDate: true, status: true } }),
     prisma.paymentRequest.findMany({ where: { ...companyWhere, status: { in: COMMITTED_REQUEST_STATUSES }, deletedAt: null }, select: { id: true, number: true, description: true, beneficiary: { select: { name: true } }, outstandingAmount: true, currency: true, dueDate: true, paymentDate: true, purchaseOrderNumber: true } }),
-    prisma.purchaseOrder.findMany({ where: { ...companyWhere, status: { in: OPEN_PO_STATUSES } }, select: { id: true, number: true, supplierName: true, total: true, currency: true, expectedAt: true, createdAt: true } }).catch(() => []),
+    prisma.purchaseOrder.findMany({ where: { ...companyWhere, status: { in: OPEN_PO_STATUSES } }, select: { id: true, companyId: true, number: true, supplierName: true, total: true, currency: true, expectedAt: true, createdAt: true, issuedAt: true, paymentPlan: true, receipts: { select: { receivedAt: true }, orderBy: { receivedAt: 'desc' }, take: 1 } } }).catch(() => []),
     payrollItems(companyWhere),
     prisma.cashFlowEntry.findMany({ where: { ...companyWhere, forecast: { name: FORECAST_NAME, isActive: true }, entryDate: { gte: addDays(today, -7), lt: horizonEnd } }, include: { forecast: { select: { currency: true } } }, orderBy: { entryDate: 'asc' } }).catch(() => []),
   ]);
@@ -136,8 +139,11 @@ async function collectLines(companyWhere, now) {
     : [];
   const billedBy = new Map();
   for (const b of billed) billedBy.set(b.purchaseOrderRef, D(billedBy.get(b.purchaseOrderRef) || 0).plus(D(b.amount)));
-  // So do approved payment requests raised for it (they are counted on their own).
-  for (const r of requests) if (r.purchaseOrderNumber && poNumbers.includes(r.purchaseOrderNumber)) billedBy.set(r.purchaseOrderNumber, D(billedBy.get(r.purchaseOrderNumber) || 0).plus(D(r.outstandingAmount)));
+  // Advance payment requests raised for an order (any status): the schedule decides
+  // which of them the order still has to count (approved ones are counted on their own).
+  const advanceReqs = poNumbers.length
+    ? await prisma.paymentRequest.findMany({ where: { ...companyWhere, purchaseOrderNumber: { in: poNumbers }, deletedAt: null, status: { notIn: ['CANCELLED', 'REJECTED'] } }, select: { number: true, status: true, paidAmount: true, purchaseOrderNumber: true } }).catch(() => [])
+    : [];
 
   const lines = [];
   for (const i of invoices) {
@@ -157,10 +163,16 @@ async function collectLines(companyWhere, now) {
     if (!(amount > 0)) continue;
     lines.push({ id: `pr:${r.id}`, source: 'PAYMENT_REQUEST', category: 'PAYMENT_REQUESTS', direction: 'OUT', ref: r.number, label: r.beneficiary?.name || r.description || 'Payment request', date: r.paymentDate || r.dueDate || null, amount, currency: r.currency, certainty: 'CONFIRMED', note: r.paymentDate ? 'Scheduled' : null, link: `/finance/payment-requests?id=${r.id}` });
   }
+  // Open orders, by their payment terms: each part not already a bill or an approved payment request.
   for (const o of orders) {
-    const amount = round2(D(o.total).minus(billedBy.get(o.number) || 0));
-    if (!(amount > 0)) continue;
-    lines.push({ id: `po:${o.id}`, source: 'PURCHASE_ORDER', category: 'PURCHASE_ORDERS', direction: 'OUT', ref: o.number, label: o.supplierName || 'Supplier', date: addDays(o.expectedAt || today, PO_TERMS_DAYS), amount, currency: o.currency, certainty: 'EXPECTED', note: 'Not yet billed' });
+    // Without structured terms: on delivery (or today) plus 30 days, less bills and any approved request raised for it, as before.
+    const reqCover = o.paymentPlan ? D(0) : requests.filter((r) => r.purchaseOrderNumber === o.number).reduce((t, r) => t.plus(D(r.outstandingAmount)), D(0));
+    const parts = poForecastParts(o.paymentPlan ? o : { ...o, expectedAt: o.expectedAt || today }, {
+      requests: o.paymentPlan ? advanceReqs.filter((r) => r.purchaseOrderNumber === o.number) : [], billed: D(billedBy.get(o.number) || 0).plus(reqCover), receivedAt: o.receipts?.[0]?.receivedAt || null,
+    });
+    parts.forEach((p, i) => {
+      lines.push({ id: `po:${o.id}:${i}`, source: 'PURCHASE_ORDER', category: 'PURCHASE_ORDERS', direction: 'OUT', ref: o.number, label: o.supplierName || 'Supplier', date: p.date || addDays(o.expectedAt || today, PO_TERMS_DAYS), amount: round2(p.amount), currency: o.currency, certainty: 'EXPECTED', note: o.paymentPlan ? `${p.label}: ${p.note}` : p.note, link: '/finance/supplier-obligations' });
+    });
   }
   for (const p of payroll) {
     lines.push({ id: `pay:${p.kind}:${iso(p.dueDate || today)}:${lines.length}`, source: 'PAYROLL', category: p.kind === 'NET_PAY' ? 'NET_PAY' : 'STATUTORY', direction: 'OUT', ref: STATUTORY_LABEL[p.kind] || p.kind, label: p.kind === 'NET_PAY' ? 'Net salaries' : `${STATUTORY_LABEL[p.kind] || p.kind} remittance`, date: p.dueDate || null, amount: round2(p.amount), currency: p.currency, certainty: 'CONFIRMED', link: '/finance/payroll' });

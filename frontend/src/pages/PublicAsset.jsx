@@ -1,10 +1,9 @@
 import { useEffect, useState, useCallback, useRef } from 'react';
 import { useParams, useNavigate, useLocation } from 'react-router-dom';
 import {
-  Box, Container, Card, CardContent, Grid, Typography, Stack, Button, Chip,
-  Avatar, Divider, Skeleton, Dialog, DialogTitle, DialogContent, DialogActions,
-  TextField, MenuItem, IconButton, Alert, Tooltip,
+  Box, Container, Card, CardContent, Grid, Typography, Stack, Button, Chip, Avatar, Divider, Skeleton, DialogContent, TextField, MenuItem, IconButton, Alert, Tooltip,
 } from '@mui/material';
+import { Dialog, DialogTitle, DialogActions } from '../components/common/ModernDialog.jsx';
 import QrCode2Icon from '@mui/icons-material/QrCode2';
 import PrintIcon from '@mui/icons-material/PrintOutlined';
 import LockIcon from '@mui/icons-material/LockOutlined';

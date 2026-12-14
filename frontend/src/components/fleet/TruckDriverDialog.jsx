@@ -13,8 +13,9 @@
  */
 import { useEffect, useMemo, useState } from 'react';
 import {
-  Alert, Box, Button, ButtonBase, Dialog, DialogContent, IconButton, InputAdornment, Stack, TextField, Typography,
+  Alert, Box, Button, ButtonBase, DialogContent, IconButton, InputAdornment, Stack, TextField, Typography,
 } from '@mui/material';
+import { Dialog } from '../common/ModernDialog.jsx';
 import { alpha } from '@mui/material/styles';
 import SearchIcon from '@mui/icons-material/Search';
 import CloseIcon from '@mui/icons-material/Close';

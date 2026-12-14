@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import {
-  Dialog, DialogTitle, DialogContent, DialogActions, Button, Box, Typography,
-  Stack, IconButton, CircularProgress,
+  DialogContent, Button, Box, Typography, Stack, IconButton, CircularProgress,
 } from '@mui/material';
+import { Dialog, DialogTitle, DialogActions } from './ModernDialog.jsx';
 import CloseIcon from '@mui/icons-material/Close';
 import PrintIcon from '@mui/icons-material/PrintOutlined';
 import DownloadIcon from '@mui/icons-material/FileDownloadOutlined';

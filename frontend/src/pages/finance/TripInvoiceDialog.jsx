@@ -7,8 +7,9 @@
  */
 import { useEffect, useMemo, useState } from 'react';
 import {
-  Alert, Box, Button, Checkbox, Chip, CircularProgress, Dialog, DialogContent, Grid, IconButton, InputAdornment, MenuItem, Stack, TextField, Typography,
+  Alert, Box, Button, Checkbox, Chip, CircularProgress, DialogContent, Grid, IconButton, InputAdornment, MenuItem, Stack, TextField, Typography,
 } from '@mui/material';
+import { Dialog } from '../../components/common/ModernDialog.jsx';
 import PeopleIcon from '@mui/icons-material/PeopleAltOutlined';
 import CoinsIcon from '@mui/icons-material/PaymentsOutlined';
 import CalendarIcon from '@mui/icons-material/CalendarMonthOutlined';

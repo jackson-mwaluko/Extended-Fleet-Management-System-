@@ -1,10 +1,9 @@
 import { useEffect, useState, useCallback } from 'react';
 import { useLocation } from 'react-router-dom';
 import {
-  Box, Button, Stack, Dialog, DialogTitle, DialogContent, DialogActions,
-  Grid, TextField, MenuItem, Autocomplete, IconButton, Tooltip, Typography,
-  List, ListItem, ListItemText, Chip, Alert, Checkbox, FormControlLabel, LinearProgress,
+  Box, Button, Stack, DialogContent, Grid, TextField, MenuItem, Autocomplete, IconButton, Tooltip, Typography, List, ListItem, ListItemText, Chip, Alert, Checkbox, FormControlLabel, LinearProgress,
 } from '@mui/material';
+import { Dialog, DialogTitle, DialogActions } from '../components/common/ModernDialog.jsx';
 import { alpha } from '@mui/material/styles';
 import AssignmentIcon from '@mui/icons-material/AssignmentTurnedIn';
 import AssignmentIndIcon from '@mui/icons-material/AssignmentIndOutlined';
@@ -19,11 +18,11 @@ import { AttachmentThumb, AttachmentLightbox, isPreviewable } from '../component
 import { AppDatePicker } from '../components/common/DatePickers.jsx';
 import { useAuth } from '../context/AuthContext.jsx';
 import { useToast } from '../context/ToastContext.jsx';
-import { IctShell, IctMiniCard, IctDeskTable, ictPanelSx, ictActionBtnSx } from './ict/_ui.jsx';
+import { IctShell, IctMiniCard, IctStatRow, IctDeskTable, ictPanelSx, ictActionBtnSx } from './ict/_ui.jsx';
 
 const apiPath = (u) => (u || '').replace(/^\/api/, '');
 const fmtSize = (b) => (!b ? '' : b < 1024 ? `${b} B` : b < 1048576 ? `${(b / 1024).toFixed(0)} KB` : `${(b / 1048576).toFixed(1)} MB`);
-const btnSx = { borderRadius: '6px', textTransform: 'none', fontWeight: 700 };
+const btnSx = { borderRadius: '10px', textTransform: 'none', fontWeight: 700 };
 const tablePanelHeight = { height: 'calc(100vh - 240px)', minHeight: 380, display: 'flex', flexDirection: 'column' };
 
 const assetLabel = (a) => {
@@ -145,13 +144,15 @@ export default function Assignments() {
     }
   };
 
+  const [statusFilter, setStatusFilter] = useState('');
+  const shownRows = statusFilter ? rows.filter((r) => r.status === statusFilter) : rows;
   const activeCount = rows.filter((r) => r.status === 'ACTIVE').length;
   const returnedCount = rows.filter((r) => r.status === 'RETURNED').length;
   const selectedUserFull = users.find((u) => u.id === form.employeeId)?.isFull;
 
   const rowActions = (r) => (
     <Stack direction="row" spacing={0.35} justifyContent="flex-end" alignItems="center">
-      <Tooltip title="Documents"><IconButton size="small" onClick={(e) => { e.stopPropagation(); openDocs(r); }} sx={{ borderRadius: '6px' }}><AttachFileIcon fontSize="small" /></IconButton></Tooltip>
+      <Tooltip title="Documents"><IconButton size="small" onClick={(e) => { e.stopPropagation(); openDocs(r); }} sx={{ borderRadius: '10px' }}><AttachFileIcon fontSize="small" /></IconButton></Tooltip>
       {r.status === 'ACTIVE' && <Button size="small" variant="outlined" onClick={(e) => { e.stopPropagation(); doReturn(r.id); }} sx={ictActionBtnSx}>Return</Button>}
     </Stack>
   );
@@ -160,19 +161,20 @@ export default function Assignments() {
     <IctShell
       icon={AssignmentIndIcon}
       title="Asset Assignments"
+      subtitle="Who holds which device, with the handover and return documents"
       action={<Button variant="contained" disableElevation size="small" startIcon={<AssignmentIcon />} onClick={() => openAssign()} sx={ictActionBtnSx}>Assign Device</Button>}
     >
-      <Stack direction="row" spacing={1.25} sx={{ mb: 1.25 }}>
-        <Box sx={{ flex: 1 }}><IctMiniCard label="Active" value={activeCount} icon={AssignmentIcon} color="success" /></Box>
-        <Box sx={{ flex: 1 }}><IctMiniCard label="Returned" value={returnedCount} icon={InsertDriveFileIcon} color="info" /></Box>
-        <Box sx={{ flex: 1 }}><IctMiniCard label="Total" value={rows.length} icon={AttachFileIcon} color="primary" /></Box>
-      </Stack>
+      <IctStatRow columns={3}>
+        <IctMiniCard label="Active" value={activeCount} icon={AssignmentIcon} color="success" sub="Devices with people now" selected={statusFilter === 'ACTIVE'} onClick={() => setStatusFilter((f) => (f === 'ACTIVE' ? '' : 'ACTIVE'))} />
+        <IctMiniCard label="Returned" value={returnedCount} icon={InsertDriveFileIcon} color="info" sub="Handed back" selected={statusFilter === 'RETURNED'} onClick={() => setStatusFilter((f) => (f === 'RETURNED' ? '' : 'RETURNED'))} />
+        <IctMiniCard label="All assignments" value={rows.length} icon={AttachFileIcon} color="primary" sub="Every handover" selected={!statusFilter} onClick={() => setStatusFilter('')} />
+      </IctStatRow>
 
       <Box sx={{ ...ictPanelSx, ...tablePanelHeight }}>
         <IctDeskTable
           headers={['Asset', 'Employee', 'Handover', 'Status', 'Assigned', 'Actions']}
           columnWidths={['28%', '18%', '12%', '12%', '12%', '18%']}
-          rows={rows}
+          rows={shownRows}
           wrapCells
           maxHeight="100%"
           renderRow={(r) => [
@@ -186,7 +188,7 @@ export default function Assignments() {
         />
       </Box>
 
-      <Dialog open={open} onClose={() => setOpen(false)} maxWidth="sm" fullWidth PaperProps={{ sx: { borderRadius: '6px' } }}>
+      <Dialog open={open} onClose={() => setOpen(false)} maxWidth="sm" fullWidth PaperProps={{ sx: { borderRadius: '18px' } }}>
         <DialogTitle sx={{ fontWeight: 900 }}>Assign Device</DialogTitle>
         <DialogContent>
           <Grid container spacing={2} sx={{ mt: 0 }}>
@@ -230,7 +232,7 @@ export default function Assignments() {
             </Grid>
             {selectedUserFull && (
               <Grid item xs={12}>
-                <Alert severity={isSuperAdmin ? 'warning' : 'error'} sx={{ borderRadius: '6px' }}>
+                <Alert severity={isSuperAdmin ? 'warning' : 'error'} sx={{ borderRadius: '10px' }}>
                   {isSuperAdmin ? (
                     <FormControlLabel
                       control={<Checkbox checked={overrideCapacity} onChange={(e) => setOverrideCapacity(e.target.checked)} />}
@@ -264,7 +266,7 @@ export default function Assignments() {
         </DialogActions>
       </Dialog>
 
-      <Dialog open={!!docsFor} onClose={() => { setDocsFor(null); setDetail(null); }} maxWidth="sm" fullWidth PaperProps={{ sx: { borderRadius: '6px' } }}>
+      <Dialog open={!!docsFor} onClose={() => { setDocsFor(null); setDetail(null); }} maxWidth="sm" fullWidth PaperProps={{ sx: { borderRadius: '18px' } }}>
         <DialogTitle sx={{ fontWeight: 900 }}>
           Documents — {assetLabel(docsFor?.asset)} · {docsFor?.employee?.firstName} {docsFor?.employee?.lastName}
         </DialogTitle>
@@ -296,14 +298,14 @@ export default function Assignments() {
               <List dense disablePadding>
                 {detail.handover.attachments.map((att) => (
                   <ListItem key={att.id} disableGutters
-                    sx={{ borderRadius: '6px', px: 1, '&:hover': { bgcolor: (t) => alpha(t.palette.text.primary, 0.03) } }}
+                    sx={{ borderRadius: '10px', px: 1, '&:hover': { bgcolor: (t) => alpha(t.palette.text.primary, 0.03) } }}
                     secondaryAction={
                       <Stack direction="row">
                         <IconButton size="small" onClick={() => downloadFile(apiPath(att.fileUrl), att.fileName)}><DownloadIcon fontSize="small" /></IconButton>
                         {canDeleteDoc && <IconButton size="small" color="error" onClick={() => deleteDoc(att)}><DeleteIcon fontSize="small" /></IconButton>}
                       </Stack>
                     }>
-                    <Box sx={{ width: 30, height: 30, borderRadius: '6px', mr: 1.25, display: 'grid', placeItems: 'center', color: 'primary.main', bgcolor: (t) => alpha(t.palette.primary.main, 0.1), flexShrink: 0 }}><InsertDriveFileIcon sx={{ fontSize: 16 }} /></Box>
+                    <Box sx={{ width: 30, height: 30, borderRadius: '10px', mr: 1.25, display: 'grid', placeItems: 'center', color: 'primary.main', bgcolor: (t) => alpha(t.palette.primary.main, 0.1), flexShrink: 0 }}><InsertDriveFileIcon sx={{ fontSize: 16 }} /></Box>
                     <ListItemText primary={att.fileName} secondary={fmtSize(att.sizeBytes)} primaryTypographyProps={{ fontSize: 13, fontWeight: 600 }} />
                   </ListItem>
                 ))}
@@ -327,7 +329,7 @@ function OccupancyChip({ active, max, full }) {
   return (
     <Box sx={{ minWidth: 88, flexShrink: 0 }}>
       <Chip size="small" label={full ? 'Full' : `${active}/${max}`}
-        sx={{ borderRadius: '4px', fontWeight: 700, height: 20, fontSize: 10.5, bgcolor: (t) => alpha(t.palette[color].main, full ? 0.18 : 0.12), color: `${color}.main` }} />
+        sx={{ borderRadius: '8px', fontWeight: 700, height: 20, fontSize: 10.5, bgcolor: (t) => alpha(t.palette[color].main, full ? 0.18 : 0.12), color: `${color}.main` }} />
       <LinearProgress variant="determinate" value={Math.min(100, ratio * 100)} color={color}
         sx={{ mt: 0.35, height: 3, borderRadius: 1, bgcolor: (t) => alpha(t.palette.text.primary, 0.08) }} />
     </Box>

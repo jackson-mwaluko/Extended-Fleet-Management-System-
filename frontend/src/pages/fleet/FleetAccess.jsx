@@ -14,6 +14,7 @@ import PublicIcon from '@mui/icons-material/PublicOutlined';
 import { alpha } from '@mui/material/styles';
 import { api } from '../../api/client.js';
 import { useToast } from '../../context/ToastContext.jsx';
+import { usePrompt } from '../../context/ConfirmContext.jsx';
 import { SearchableUserSelect } from '../../components/fleet/SearchableUserSelect.jsx';
 import { pretty } from './_shared.js';
 import { pageSx } from './_ui.jsx';
@@ -46,6 +47,7 @@ export function grantsByPerson(grants, catalogPermissions = []) {
 
 export default function FleetAccess({ embedded = false } = {}) {
   const { toast } = useToast();
+  const ask = usePrompt();
   const [catalog, setCatalog] = useState({ permissions: [], bundles: {} });
   const [users, setUsers] = useState([]);
   const [companies, setCompanies] = useState([]);
@@ -159,8 +161,8 @@ export default function FleetAccess({ embedded = false } = {}) {
   };
 
   const revokeDelegation = async (id) => {
-    const reason = window.prompt('Why is this delegated access being revoked?');
-    if (!reason?.trim()) return;
+    const reason = await ask({ title: 'Revoke delegated access?', label: 'Why is it being revoked?', required: true, confirmLabel: 'Revoke', tone: 'danger' });
+    if (!reason) return;
     try { await api.post(`/fleet/delegations/${id}/revoke`, { reason }); toast.success('Delegated access revoked'); loadDelegations(form.userId); setSimulation(null); }
     catch (e) { toast.error(e.response?.data?.message || 'Could not revoke delegated access'); }
   };

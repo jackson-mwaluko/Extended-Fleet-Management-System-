@@ -9,8 +9,9 @@
 import { useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
-  Alert, Box, Button, ButtonBase, Skeleton, Dialog, DialogContent, DialogTitle, IconButton, InputAdornment, Stack, TextField, Tooltip, Typography,
+  Alert, Box, Button, ButtonBase, Skeleton, DialogContent, IconButton, InputAdornment, Stack, TextField, Tooltip, Typography,
 } from '@mui/material';
+import { Dialog, DialogTitle } from '../../components/common/ModernDialog.jsx';
 import { alpha } from '@mui/material/styles';
 import SearchIcon from '@mui/icons-material/Search';
 import CloseIcon from '@mui/icons-material/Close';

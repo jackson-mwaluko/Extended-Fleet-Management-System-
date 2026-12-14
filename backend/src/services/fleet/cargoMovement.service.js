@@ -3,7 +3,7 @@ import { OPEN_TRIP_STATUSES, assertTruckAvailable, truckTripConflict } from './t
 import { assertNoSheqHold } from '../sheq/dispatchHold.service.js';
 import prisma from '../../config/prisma.js';
 import ApiError from '../../utils/ApiError.js';
-import { assertDriverEligible } from './trip.service.js';
+import { assertDriverEligible, routeFuelLitres, tripFuelPointRows } from './trip.service.js';
 import { nextTripNumber, nextShipmentNumber, cleanShipmentNumber, assertShipmentNumberFree } from './reference.js';
 import { resolveRateForTrip } from './cargoRate.service.js';
 import { normalizeCurrency, revenueOrNull, revenueVariance } from '../../utils/revenue.js';
@@ -252,6 +252,14 @@ export async function allocateCargoTrip(payload, actor, { canOverrideRate = fals
     loadingLocationId: payload.loadingLocationId, destinationLocationId: payload.destinationLocationId,
     loadingPoint: loadingLoc?.name || loadingPoint, offloadingPoint: destLoc?.name || offloadingPoint,
   });
+  // The route's fuel plan travels with the shipment (as on a regular trip), so
+  // Fuel sees the allocation and refuel stops from the start. A litre figure
+  // typed on the form wins over the route's.
+  const refuelPoints = route?.id
+    ? await prisma.routeRefuelPoint.findMany({ where: { routeId: route.id, isActive: true }, orderBy: { sequence: 'asc' } })
+    : [];
+  const typedLitres = Number(payload.fuelAllocationLitres) > 0 ? Number(payload.fuelAllocationLitres) : null;
+  const fuelLitres = typedLitres ?? routeFuelLitres({ ...route, refuelPoints });
 
   // Same compliance gate as trip assignment: a document set to block trips
   // (missing, expired or too close to expiry) stops the allocation.
@@ -284,6 +292,7 @@ export async function allocateCargoTrip(payload, actor, { canOverrideRate = fals
         routeId: route?.id || null,
         // This trip's distance starts as its route's (the Trip Plan can change it).
         standardDistanceKm: route?.distanceKm ?? null,
+        fuelAllocationLitres: fuelLitres,
         clientId: payload.clientId,
         cargoTypeId: payload.cargoTypeId,
         loadingLocationId: payload.loadingLocationId,
@@ -313,7 +322,10 @@ export async function allocateCargoTrip(payload, actor, { canOverrideRate = fals
       },
     });
 
-    await writeStatusHistory(tx, trip.id, null, 'ALLOCATED', actor.id, 'Cargo shipment allocated');
+    const points = tripFuelPointRows({ refuelPoints }, trip, actor.id);
+    if (points.length) await tx.tripFuelPoint.createMany({ data: points });
+    const fuelNote = fuelLitres ? `; fuel plan ${fuelLitres} L${typedLitres ? ' (entered)' : ' from the route'}${points.length ? `, ${points.length} refuel stop${points.length === 1 ? '' : 's'}` : ''}` : '';
+    await writeStatusHistory(tx, trip.id, null, 'ALLOCATED', actor.id, `Cargo shipment allocated${fuelNote}`);
     return trip;
   }, { maxWait: 10000, timeout: 20000 });
 }

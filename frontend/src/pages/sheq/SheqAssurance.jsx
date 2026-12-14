@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Alert, Autocomplete, Box, Button, Card, CardContent, Chip, Dialog, DialogActions, DialogContent, DialogTitle, Grid, MenuItem, Stack, Tab, Tabs, Table, TableBody, TableCell, TableHead, TableRow, TextField, Typography } from '@mui/material';
+import { Alert, Autocomplete, Box, Button, Card, CardContent, Chip, DialogContent, Grid, MenuItem, Stack, Tab, Tabs, Table, TableBody, TableCell, TableHead, TableRow, TextField, Typography } from '@mui/material';
+import { Dialog, DialogActions, DialogTitle } from '../../components/common/ModernDialog.jsx';
 import { alpha } from '@mui/material/styles';
 import AddIcon from '@mui/icons-material/Add';
 import Inventory2Icon from '@mui/icons-material/Inventory2Outlined';
@@ -163,9 +164,9 @@ export default function SheqAssurance() {
           <>
           {tab === 0 && (
             // PPE held in Stores: a PPE requisition for a person; issuing it is recorded in the PPE issues below.
-            <Button size="small" variant="outlined" href="/workshop/stores?new=ppe" sx={{ borderRadius: 999, textTransform: "none", fontWeight: 700, height: 32, mr: 1 }}>Request PPE from Stores</Button>
+            <Button size="small" variant="outlined" href="/stores/requisitions?new=ppe" sx={{ borderRadius: 999, textTransform: "none", fontWeight: 700, height: 32, mr: 1 }}>Request PPE from Stores</Button>
           )}
-          <Button
+          {tab !== 0 && <Button
             size="small"
             variant="contained"
             disableElevation
@@ -174,7 +175,7 @@ export default function SheqAssurance() {
             sx={{ borderRadius: 999, textTransform: 'none', fontWeight: 700, height: 32 }}
           >
             Add {addLabel}
-          </Button>
+          </Button>}
           </>
         )}
       />
@@ -198,19 +199,27 @@ export default function SheqAssurance() {
       {tab === 0 && (
         <Stack spacing={2}>
         <Card sx={{ ...softCard, overflow: 'hidden' }}>
-          {!ppe.length ? <EmptyState title="No PPE stock configured" /> : (
+          <Alert severity="info" sx={{ m: 1.5, borderRadius: 3 }}>PPE stock is kept in Stores, so there is one balance. Receive PPE in Stores & Procurement; issue it from here (a Stores PPE requisition for the person), and the issue is recorded below.</Alert>
+          {!ppe.length ? <EmptyState title="No PPE items in Stores yet" /> : (
             <Box sx={{ overflowX: 'auto' }}><Table size="small">
               <TableHead><TableRow sx={headSx}><TableCell>Item</TableCell><TableCell>Type / Size</TableCell><TableCell>On Hand</TableCell><TableCell>Reorder</TableCell><TableCell>Store / Batch</TableCell><TableCell>Expiry</TableCell><TableCell>Status</TableCell><TableCell align="right">Action</TableCell></TableRow></TableHead>
               <TableBody>{ppe.map((r) => (
                 <TableRow key={r.id} hover sx={rowSx}>
                   <TableCell><Typography variant="body2" fontWeight={800}>{r.itemCode}</Typography><Typography variant="caption" display="block" color="text.secondary">{r.itemName}</Typography></TableCell>
-                  <TableCell>{pretty(r.ppeType)} {r.sizeCode ? `· ${r.sizeCode}` : ''}</TableCell>
+                  <TableCell>{r.source === 'STORES' ? 'Stores item' : `${pretty(r.ppeType)}${r.sizeCode ? ` · ${r.sizeCode}` : ''}`}</TableCell>
                   <TableCell><b>{r.quantityOnHand}</b> {r.unitOfIssue}</TableCell>
                   <TableCell>{r.reorderLevel}</TableCell>
-                  <TableCell>{r.storageLocation || '—'}<Typography variant="caption" display="block" color="text.secondary">{r.batchRef || ''}</Typography></TableCell>
+                  <TableCell>{r.source === 'STORES'
+                    ? (r.warehouses?.length ? r.warehouses.map((w) => `${w.name}: ${w.free}`).join(' · ') : '—')
+                    : r.storageLocation || '—'}<Typography variant="caption" display="block" color="text.secondary">{r.source === 'STORES' ? (r.reserved ? `${r.reserved} reserved for requisitions` : '') : r.batchRef || ''}</Typography></TableCell>
                   <TableCell>{r.expiryDate ? new Date(r.expiryDate).toLocaleDateString() : '—'}</TableCell>
-                  <TableCell><Chip size="small" label={r.lowStock ? 'Reorder' : 'Available'} sx={chipSx(r.lowStock ? 'warning' : 'success')} /></TableCell>
-                  <TableCell align="right"><Button size="small" disabled={!r.quantityOnHand} onClick={() => { setIssue(r); setForm({ quantity: 1, employeeId: '', driverId: '', issuedFor: '' }); }} sx={btnSx}>Issue</Button></TableCell>
+                  <TableCell>
+                    <Chip size="small" label={r.lowStock ? 'Reorder' : 'Available'} sx={chipSx(r.lowStock ? 'warning' : 'success')} />
+                    {r.heldOutsideStores && <Chip size="small" label="Held outside Stores" sx={{ ...chipSx('warning'), ml: 0.5 }} />}
+                  </TableCell>
+                  <TableCell align="right">{r.source === 'STORES'
+                    ? <Button size="small" disabled={!r.quantityOnHand} href={`/stores/requisitions?new=ppe&item=${r.itemId}`} sx={btnSx}>Issue</Button>
+                    : <Button size="small" disabled={!r.quantityOnHand} onClick={() => { setIssue(r); setForm({ quantity: 1, employeeId: '', driverId: '', issuedFor: '' }); }} sx={btnSx}>Issue</Button>}</TableCell>
                 </TableRow>
               ))}</TableBody>
             </Table></Box>

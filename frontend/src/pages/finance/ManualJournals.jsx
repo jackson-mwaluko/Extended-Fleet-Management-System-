@@ -1,7 +1,31 @@
 import { useMemo, useState } from 'react';
 import {
-  Alert, Autocomplete, Box, Button, Chip, Dialog, DialogActions, DialogContent, DialogTitle, Grid, IconButton, MenuItem, Stack, TextField, Typography,
+  Alert, Autocomplete, Box, Button, ButtonBase, Chip, DialogContent, Grid, IconButton, InputAdornment, MenuItem, Stack, TextField, Typography,
 } from '@mui/material';
+import { Dialog, DialogActions, DialogTitle } from '../../components/common/ModernDialog.jsx';
+import { alpha, useTheme } from '@mui/material/styles';
+import CalcIcon from '@mui/icons-material/CalculateOutlined';
+import CloseIcon from '@mui/icons-material/CloseRounded';
+import CalendarIcon from '@mui/icons-material/CalendarMonthOutlined';
+import LayersIcon from '@mui/icons-material/LayersOutlined';
+import CardIcon from '@mui/icons-material/CreditCardOutlined';
+import InIcon from '@mui/icons-material/FileDownloadOutlined';
+import OutIcon from '@mui/icons-material/NorthRounded';
+import CapitalIcon from '@mui/icons-material/AddchartOutlined';
+import TruckIcon from '@mui/icons-material/LocalShippingOutlined';
+import CurrencyIcon from '@mui/icons-material/PaymentsOutlined';
+import TagIcon from '@mui/icons-material/LocalOfferOutlined';
+import DocIcon from '@mui/icons-material/DescriptionOutlined';
+import LinesIcon from '@mui/icons-material/FormatListBulletedRounded';
+import AccountIcon from '@mui/icons-material/AccountBalanceOutlined';
+import NoteIcon from '@mui/icons-material/StickyNote2Outlined';
+import CheckIcon from '@mui/icons-material/CheckCircleRounded';
+import WarnIcon from '@mui/icons-material/ErrorOutlineRounded';
+import InfoIcon from '@mui/icons-material/InfoOutlined';
+import SaveIcon from '@mui/icons-material/SaveOutlined';
+import CoinsIcon from '@mui/icons-material/SavingsOutlined';
+import ChartIcon from '@mui/icons-material/BarChartRounded';
+import { TYPE } from '../../theme/typeScale.js';
 import AddIcon from '@mui/icons-material/AddRounded';
 import DeleteIcon from '@mui/icons-material/DeleteOutline';
 import JournalIcon from '@mui/icons-material/MenuBookOutlined';
@@ -21,32 +45,44 @@ const RECORD = ['SUPER_ADMIN', 'FINANCE_MANAGER', 'FINANCE_OFFICER', 'FINANCE_AS
 const APPROVE = ['SUPER_ADMIN', 'FINANCE_MANAGER', 'GCFO', 'GCEO'];
 const STATUS = { SUBMITTED: ['Waiting to post', 'warning'], POSTED: ['Posted', 'success'], REJECTED: ['Rejected', 'error'], REVERSED: ['Reversed', 'default'] };
 const TYPE_LABEL = { ASSET: 'Assets', LIABILITY: 'Liabilities', EQUITY: 'Equity', INCOME: 'Income', EXPENSE: 'Expenses' };
-// Common entries, to start from.
+// Common entries, to start from (each with its icon on the form).
 const TEMPLATES = [
-  { label: 'Depreciation', memo: 'Depreciation for the month', lines: [['DEPRECIATION', 'D'], ['ACCUM_DEPRECIATION', 'C']] },
-  { label: 'Accrued expense', memo: 'Expense incurred, not yet billed', lines: [['COST:ADMINISTRATION', 'D'], ['ACCRUED_EXPENSES', 'C']] },
-  { label: 'Prepayment', memo: 'Paid in advance', lines: [['PREPAYMENTS', 'D'], ['CASH:', 'C']] },
-  { label: 'Loan received', memo: 'Loan received into the bank', lines: [['CASH:', 'D'], ['LOANS_PAYABLE', 'C']] },
-  { label: 'Loan repayment', memo: 'Loan instalment', lines: [['LOANS_PAYABLE', 'D'], ['FINANCE_COSTS', 'D'], ['CASH:', 'C']] },
-  { label: 'Capital introduced', memo: 'Capital from the owners', lines: [['CASH:', 'D'], ['SHARE_CAPITAL', 'C']] },
-  { label: 'Truck bought', memo: 'Truck purchase', lines: [['FIXED_ASSETS', 'D'], ['CASH:', 'C']] },
+  { label: 'Depreciation', icon: CalendarIcon, memo: 'Depreciation for the month', lines: [['DEPRECIATION', 'D'], ['ACCUM_DEPRECIATION', 'C']] },
+  { label: 'Accrued expense', icon: LayersIcon, memo: 'Expense incurred, not yet billed', lines: [['COST:ADMINISTRATION', 'D'], ['ACCRUED_EXPENSES', 'C']] },
+  { label: 'Prepayment', icon: CardIcon, memo: 'Paid in advance', lines: [['PREPAYMENTS', 'D'], ['CASH:', 'C']] },
+  { label: 'Loan received', icon: InIcon, memo: 'Loan received into the bank', lines: [['CASH:', 'D'], ['LOANS_PAYABLE', 'C']] },
+  { label: 'Loan repayment', icon: OutIcon, memo: 'Loan instalment', lines: [['LOANS_PAYABLE', 'D'], ['FINANCE_COSTS', 'D'], ['CASH:', 'C']] },
+  { label: 'Capital introduced', icon: CapitalIcon, memo: 'Capital from the owners', lines: [['CASH:', 'D'], ['SHARE_CAPITAL', 'C']] },
+  { label: 'Truck bought', icon: TruckIcon, memo: 'Truck purchase', lines: [['FIXED_ASSETS', 'D'], ['CASH:', 'C']] },
 ];
 const blank = () => ({ key: '', description: '', debit: '', credit: '' });
 const num = (v) => Number(String(v ?? '').replace(/,/g, '')) || 0;
 
+/** A label above a field, as on the rest of the form. */
+function FieldLabel({ children, required }) {
+  return <Typography sx={{ fontSize: TYPE.body, fontWeight: 600, mb: 0.75 }}>{children}{required && <Box component="span" sx={{ color: 'error.main', ml: 0.25 }}>*</Box>}</Typography>;
+}
+const adorn = (Icon) => ({ startAdornment: <InputAdornment position="start"><Icon fontSize="small" sx={{ color: 'text.secondary' }} /></InputAdornment> });
+
 function JournalDialog({ open, onClose, onSaved }) {
+  const theme = useTheme();
   const { toast } = useToast();
   const accounts = useApiData('/finance/journals/accounts', { enabled: open });
   const list = accounts.data || [];
   const [form, setForm] = useState({ entryDate: isoDay(), memo: '', reference: '', currency: 'TZS', lines: [blank(), blank()] });
+  const [picked, setPicked] = useState(null);
   const [saving, setSaving] = useState(false);
   const set = (k, v) => setForm((f) => ({ ...f, [k]: v }));
   const setLine = (i, patch) => setForm((f) => ({ ...f, lines: f.lines.map((l, j) => (j === i ? { ...l, ...patch } : l)) }));
   const dr = form.lines.reduce((s, l) => s + num(l.debit), 0);
   const cr = form.lines.reduce((s, l) => s + num(l.credit), 0);
   const balanced = dr > 0 && Math.abs(dr - cr) < 0.005;
+  const empty = dr === 0 && cr === 0;
   const firstCash = list.find((a) => a.key.startsWith('CASH:'))?.key || '';
-  const useTemplate = (t) => setForm((f) => ({ ...f, memo: t.memo, lines: t.lines.map(([key, side]) => ({ ...blank(), key: key === 'CASH:' ? firstCash : key, _side: side })) }));
+  const useTemplate = (t) => {
+    setPicked(t.label);
+    setForm((f) => ({ ...f, memo: t.memo, lines: t.lines.map(([key, side]) => ({ ...blank(), key: key === 'CASH:' ? firstCash : key, _side: side })) }));
+  };
   const save = async () => {
     setSaving(true);
     try {
@@ -54,52 +90,117 @@ function JournalDialog({ open, onClose, onSaved }) {
       toast.success('Journal saved: waiting for a Finance Manager to post it');
       onSaved();
       onClose();
+      setPicked(null);
       setForm({ entryDate: isoDay(), memo: '', reference: '', currency: form.currency, lines: [blank(), blank()] });
     } catch (e) { toast.error(e.response?.data?.message || 'Could not save'); } finally { setSaving(false); }
   };
+  const field = { '& .MuiInputBase-input': { fontSize: TYPE.body }, '& .MuiOutlinedInput-root': { borderRadius: '12px', bgcolor: 'background.paper' } };
+  const amount = { ...field, '& .MuiInputBase-input': { fontSize: TYPE.body, textAlign: 'right', fontVariantNumeric: 'tabular-nums' } };
+  const p = theme.palette.primary.main;
+  const statusTone = empty ? 'info' : balanced ? 'success' : 'warning';
+  const tone = theme.palette[statusTone].main;
+
   return (
-    <Dialog open={open} onClose={onClose} fullWidth maxWidth="md">
-      <DialogTitle sx={{ fontWeight: 850 }}>New manual journal</DialogTitle>
-      <DialogContent dividers>
-        <Stack direction="row" spacing={0.75} flexWrap="wrap" useFlexGap sx={{ mb: 2 }}>
-          <Typography variant="caption" color="text.secondary" sx={{ alignSelf: 'center', mr: 0.5 }}>Start from:</Typography>
-          {TEMPLATES.map((t) => <Chip key={t.label} size="small" label={t.label} onClick={() => useTemplate(t)} variant="outlined" />)}
+    <Dialog open={open} onClose={onClose} fullWidth maxWidth="lg" PaperProps={{ sx: { borderRadius: '24px', overflow: 'hidden' } }}>
+      {/* Header */}
+      <Box sx={{ position: 'relative', px: { xs: 2.5, md: 3.5 }, py: 2.5, backgroundImage: `linear-gradient(110deg, ${alpha(p, 0.12)} 0%, ${alpha(p, 0.04)} 55%, ${alpha(p, 0.16)} 100%)` }}>
+        <Stack direction="row" spacing={2} alignItems="center" sx={{ position: 'relative', zIndex: 1, pr: 6 }}>
+          <Box sx={{ width: 56, height: 56, borderRadius: '16px', display: 'grid', placeItems: 'center', color: '#fff', backgroundImage: `linear-gradient(135deg, ${p}, ${theme.palette.primary.dark})`, boxShadow: `0 8px 18px ${alpha(p, 0.3)}`, flexShrink: 0 }}><CalcIcon sx={{ fontSize: 30 }} /></Box>
+          <Box>
+            <Typography color="text.secondary" sx={{ fontSize: TYPE.body }}>Manual journals</Typography>
+            <Typography component="h2" sx={{ fontSize: TYPE.pageTitle + 4, fontWeight: 900, letterSpacing: '-0.02em', lineHeight: 1.15 }}>New manual journal</Typography>
+            <Typography color="text.secondary" sx={{ fontSize: TYPE.body }}>Record an accounting entry for the general ledger.</Typography>
+          </Box>
         </Stack>
-        <Grid container spacing={1.5} sx={{ mb: 2 }}>
-          <Grid item xs={6} sm={3}><TextField fullWidth size="small" type="date" label="Date" value={form.entryDate} onChange={(e) => set('entryDate', e.target.value)} InputLabelProps={{ shrink: true }} /></Grid>
-          <Grid item xs={6} sm={2}><TextField fullWidth select size="small" label="Currency" value={form.currency} onChange={(e) => set('currency', e.target.value)}>{CURRENCY_OPTIONS.map((c) => <MenuItem key={c.value} value={c.value}>{c.label}</MenuItem>)}</TextField></Grid>
-          <Grid item xs={12} sm={4}><TextField fullWidth size="small" label="What it is for" required value={form.memo} onChange={(e) => set('memo', e.target.value)} /></Grid>
-          <Grid item xs={12} sm={3}><TextField fullWidth size="small" label="Reference (optional)" value={form.reference} onChange={(e) => set('reference', e.target.value)} /></Grid>
-        </Grid>
-        <Stack spacing={1}>
-          {form.lines.map((l, i) => (
-            <Stack key={i} direction={{ xs: 'column', md: 'row' }} spacing={1} alignItems={{ md: 'center' }}>
-              <Autocomplete
-                size="small" sx={{ flex: 2, minWidth: 240 }} options={list} loading={accounts.loading}
-                groupBy={(a) => `${TYPE_LABEL[a.type] || a.type} · ${a.group}`}
-                getOptionLabel={(a) => a.label} isOptionEqualToValue={(a, b) => a.key === b.key}
-                value={list.find((a) => a.key === l.key) || null}
-                onChange={(_, a) => setLine(i, { key: a?.key || '' })}
-                renderInput={(p) => <TextField {...p} label={`Account ${i + 1}`} />}
-              />
-              <TextField size="small" label="Line note" value={l.description} onChange={(e) => setLine(i, { description: e.target.value })} sx={{ flex: 1.2 }} />
-              <TextField size="small" label="Debit" value={l.debit} onChange={(e) => setLine(i, { debit: e.target.value, credit: e.target.value ? '' : l.credit })} sx={{ width: { md: 140 } }} inputProps={{ inputMode: 'decimal' }} focused={l._side === 'D' && !l.debit ? true : undefined} />
-              <TextField size="small" label="Credit" value={l.credit} onChange={(e) => setLine(i, { credit: e.target.value, debit: e.target.value ? '' : l.debit })} sx={{ width: { md: 140 } }} inputProps={{ inputMode: 'decimal' }} focused={l._side === 'C' && !l.credit ? true : undefined} />
-              <IconButton aria-label="Remove line" disabled={form.lines.length <= 2} onClick={() => set('lines', form.lines.filter((_, j) => j !== i))}><DeleteIcon fontSize="small" /></IconButton>
+        <Box aria-hidden sx={{ position: 'absolute', right: 88, bottom: -6, display: { xs: 'none', md: 'flex' }, alignItems: 'flex-end', gap: 1, color: alpha(p, 0.22), pointerEvents: 'none' }}>
+          <CoinsIcon sx={{ fontSize: 44 }} /><CalcIcon sx={{ fontSize: 72 }} /><ChartIcon sx={{ fontSize: 60 }} />
+        </Box>
+        <IconButton aria-label="Close" onClick={onClose} sx={{ position: 'absolute', top: 16, right: 16, bgcolor: 'background.paper', boxShadow: 1, zIndex: 2, '&:hover': { bgcolor: 'background.paper' } }}><CloseIcon /></IconButton>
+      </Box>
+
+      <DialogContent sx={{ px: { xs: 2, md: 3.5 }, pt: 2.5 }}>
+        {/* Transaction type */}
+        <Stack direction={{ xs: 'column', md: 'row' }} spacing={1.5} alignItems={{ md: 'center' }} sx={{ mb: 2.5 }}>
+          <Typography sx={{ fontSize: TYPE.cardTitle + 1, fontWeight: 800, minWidth: 140 }}>Transaction type</Typography>
+          <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
+            {TEMPLATES.map((t) => {
+              const on = picked === t.label;
+              const Icon = t.icon;
+              return (
+                <ButtonBase key={t.label} onClick={() => useTemplate(t)} aria-pressed={on}
+                  sx={{ gap: 1, px: 1.75, py: 1, borderRadius: '999px', border: 1, fontSize: TYPE.body, fontWeight: on ? 800 : 600, borderColor: on ? p : 'divider', bgcolor: on ? p : 'background.paper', color: on ? theme.palette.primary.contrastText : 'text.primary', boxShadow: on ? `0 6px 14px ${alpha(p, 0.3)}` : 'none', '&:hover': { borderColor: p } }}>
+                  <Icon fontSize="small" />{t.label}
+                </ButtonBase>
+              );
+            })}
+          </Stack>
+        </Stack>
+
+        {/* The entry */}
+        <Box sx={{ display: 'grid', gap: 2, gridTemplateColumns: { xs: '1fr', sm: '1fr 1fr', md: '1.1fr 0.8fr 1.6fr 1.4fr' }, mb: 2.5 }}>
+          <Box><FieldLabel required>Date</FieldLabel><TextField fullWidth size="small" type="date" value={form.entryDate} onChange={(e) => set('entryDate', e.target.value)} inputProps={{ 'aria-label': 'Date' }} sx={field} /></Box>
+          <Box><FieldLabel required>Currency</FieldLabel>
+            <TextField fullWidth select size="small" value={form.currency} onChange={(e) => set('currency', e.target.value)} inputProps={{ 'aria-label': 'Currency' }} InputProps={adorn(CurrencyIcon)} sx={field}>
+              {CURRENCY_OPTIONS.map((c) => <MenuItem key={c.value} value={c.value} sx={{ fontSize: TYPE.body }}>{c.label}</MenuItem>)}
+            </TextField>
+          </Box>
+          <Box><FieldLabel required>What it is for</FieldLabel><TextField fullWidth size="small" placeholder="e.g. Depreciation for November" value={form.memo} onChange={(e) => set('memo', e.target.value)} inputProps={{ 'aria-label': 'What it is for' }} InputProps={adorn(TagIcon)} sx={field} /></Box>
+          <Box><FieldLabel>Reference (optional)</FieldLabel><TextField fullWidth size="small" placeholder="e.g. INV-2026-001" value={form.reference} onChange={(e) => set('reference', e.target.value)} inputProps={{ 'aria-label': 'Reference' }} InputProps={adorn(DocIcon)} sx={field} /></Box>
+        </Box>
+
+        {/* Journal lines */}
+        <Box sx={{ border: 1, borderColor: 'divider', borderRadius: '18px', p: { xs: 1.5, md: 2 } }}>
+          <Stack direction="row" spacing={1.25} alignItems="center" sx={{ mb: 1.5 }}>
+            <Box sx={{ width: 34, height: 34, borderRadius: '10px', display: 'grid', placeItems: 'center', bgcolor: alpha(p, 0.1), color: 'primary.main' }}><LinesIcon fontSize="small" /></Box>
+            <Typography sx={{ fontSize: TYPE.section + 2, fontWeight: 850 }}>Journal lines</Typography>
+          </Stack>
+          <Box sx={{ display: { xs: 'none', md: 'grid' }, gridTemplateColumns: '2fr 1.6fr 1fr 1fr 40px', gap: 1.5, px: 2, py: 1.25, mb: 1, borderRadius: '12px', bgcolor: alpha(p, 0.1) }}>
+            {[['Account', true], ['Line note'], [`Debit (${form.currency})`], [`Credit (${form.currency})`], ['']].map(([h, req], i) => (
+              <Typography key={i} sx={{ fontSize: TYPE.body, fontWeight: 800, textAlign: i >= 2 && i < 4 ? 'right' : 'left' }}>{h}{req && <Box component="span" sx={{ color: 'error.main', ml: 0.25 }}>*</Box>}</Typography>
+            ))}
+          </Box>
+          <Stack spacing={1}>
+            {form.lines.map((l, i) => (
+              <Box key={i} sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', md: '2fr 1.6fr 1fr 1fr 40px' }, gap: 1.5, alignItems: 'center' }}>
+                <Autocomplete
+                  size="small" options={list} loading={accounts.loading}
+                  groupBy={(a) => `${TYPE_LABEL[a.type] || a.type} · ${a.group}`}
+                  getOptionLabel={(a) => a.label} isOptionEqualToValue={(a, b) => a.key === b.key}
+                  value={list.find((a) => a.key === l.key) || null}
+                  onChange={(_, a) => setLine(i, { key: a?.key || '' })}
+                  renderInput={(params) => <TextField {...params} placeholder="Select account…" inputProps={{ ...params.inputProps, 'aria-label': `Account ${i + 1}` }} InputProps={{ ...params.InputProps, startAdornment: <><InputAdornment position="start"><AccountIcon fontSize="small" sx={{ color: 'text.secondary' }} /></InputAdornment>{params.InputProps.startAdornment}</> }} sx={field} />}
+                  ListboxProps={{ sx: { fontSize: TYPE.body } }}
+                />
+                <TextField size="small" placeholder="Add line note…" value={l.description} onChange={(e) => setLine(i, { description: e.target.value })} inputProps={{ 'aria-label': `Line note ${i + 1}` }} InputProps={adorn(NoteIcon)} sx={field} />
+                <TextField size="small" placeholder="0.00" value={l.debit} onChange={(e) => setLine(i, { debit: e.target.value, credit: e.target.value ? '' : l.credit })} inputProps={{ inputMode: 'decimal', 'aria-label': 'Debit' }} focused={l._side === 'D' && !l.debit ? true : undefined} sx={amount} />
+                <TextField size="small" placeholder="0.00" value={l.credit} onChange={(e) => setLine(i, { credit: e.target.value, debit: e.target.value ? '' : l.debit })} inputProps={{ inputMode: 'decimal', 'aria-label': 'Credit' }} focused={l._side === 'C' && !l.credit ? true : undefined} sx={amount} />
+                <IconButton aria-label="Remove line" disabled={form.lines.length <= 2} onClick={() => set('lines', form.lines.filter((_, j) => j !== i))}><DeleteIcon fontSize="small" /></IconButton>
+              </Box>
+            ))}
+          </Stack>
+          <Stack direction={{ xs: 'column', md: 'row' }} spacing={1.5} alignItems={{ md: 'center' }} justifyContent="space-between" sx={{ mt: 2 }}>
+            <Button variant="outlined" startIcon={<AddIcon />} onClick={() => set('lines', [...form.lines, blank()])} sx={{ textTransform: 'none', fontWeight: 800, fontSize: TYPE.body, borderRadius: '12px', px: 2.25, bgcolor: alpha(p, 0.05) }}>Add line</Button>
+            <Stack direction="row" spacing={2} alignItems="center" divider={<Box sx={{ width: '1px', alignSelf: 'stretch', bgcolor: 'divider' }} />}
+              sx={{ px: 2, py: 1, borderRadius: '12px', bgcolor: alpha(tone, 0.1), border: 1, borderColor: alpha(tone, 0.25) }} role="status">
+              <Stack direction="row" spacing={0.75} alignItems="center">
+                {balanced ? <CheckIcon sx={{ color: tone }} fontSize="small" /> : <WarnIcon sx={{ color: tone }} fontSize="small" />}
+                <Typography sx={{ fontSize: TYPE.body, fontWeight: 700 }}>{empty ? 'Enter the amounts' : balanced ? 'Balanced' : `Difference ${fmt(Math.abs(dr - cr), 2)}`}</Typography>
+              </Stack>
+              <Typography sx={{ fontSize: TYPE.body }}>Debits: <b>{fmt(dr, 2)}</b></Typography>
+              <Typography sx={{ fontSize: TYPE.body }}>Credits: <b>{fmt(cr, 2)}</b></Typography>
             </Stack>
-          ))}
+          </Stack>
+        </Box>
+
+        <Stack direction="row" spacing={1.25} alignItems="flex-start" sx={{ mt: 2, px: 2, py: 1.5, borderRadius: '14px', bgcolor: alpha(p, 0.07), border: 1, borderColor: alpha(p, 0.18) }}>
+          <InfoIcon sx={{ color: 'primary.main', mt: '1px' }} fontSize="small" />
+          <Typography sx={{ fontSize: TYPE.body }}>Debits and credits must be equal before saving. The journal reaches the ledgers and statements once a Finance Manager (not you) posts it; lines on a bank or cash account also move that account in Cash &amp; Bank.</Typography>
         </Stack>
-        <Button size="small" startIcon={<AddIcon />} onClick={() => set('lines', [...form.lines, blank()])} sx={{ mt: 1, textTransform: 'none' }}>Add line</Button>
-        <Alert severity={balanced ? 'success' : 'warning'} sx={{ mt: 2 }}>
-          {`Debits ${fmt(dr, 2)} · Credits ${fmt(cr, 2)}`}{balanced ? ' · balanced' : ` · difference ${fmt(Math.abs(dr - cr), 2)}: debits must equal credits`}
-        </Alert>
-        <Typography variant="caption" color="text.secondary" display="block" sx={{ mt: 1 }}>
-          It reaches the ledgers and statements once a Finance Manager (not you) posts it. Lines on a bank or cash account also move that account in Cash &amp; Bank.
-        </Typography>
       </DialogContent>
-      <DialogActions sx={{ px: 3, py: 1.5 }}>
-        <Button onClick={onClose}>Cancel</Button>
-        <Button variant="contained" disableElevation disabled={!balanced || !form.memo.trim() || saving} onClick={save}>Save for posting</Button>
+      <DialogActions sx={{ px: { xs: 2, md: 3.5 }, py: 2, borderTop: 1, borderColor: 'divider' }}>
+        <Button variant="outlined" onClick={onClose} sx={{ textTransform: 'none', fontWeight: 800, fontSize: TYPE.body, borderRadius: '12px', px: 3 }}>Cancel</Button>
+        <Button variant="contained" disableElevation startIcon={<SaveIcon />} disabled={!balanced || !form.memo.trim() || saving} onClick={save}
+          sx={{ textTransform: 'none', fontWeight: 800, fontSize: TYPE.body, borderRadius: '12px', px: 3, py: 1.1 }}>Save for posting</Button>
       </DialogActions>
     </Dialog>
   );

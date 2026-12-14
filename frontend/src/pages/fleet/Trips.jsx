@@ -1,9 +1,8 @@
 import { useEffect, useState, useCallback, useMemo, useRef } from 'react';
 import {
-  Box, Card, CardContent, Button, Stack, TextField, MenuItem, Dialog, DialogTitle,
-  DialogContent, DialogActions, Grid, Chip, Typography, Alert, Divider, Avatar, IconButton, Tooltip,
-  Accordion, AccordionSummary, AccordionDetails,
+  Box, Card, CardContent, Button, Stack, TextField, MenuItem, DialogContent, Grid, Chip, Typography, Alert, Divider, Avatar, IconButton, Tooltip, Accordion, AccordionSummary, AccordionDetails,
 } from '@mui/material';
+import { Dialog, DialogTitle, DialogActions } from '../../components/common/ModernDialog.jsx';
 import ExpandMoreIcon from '@mui/icons-material/ExpandMoreRounded';
 import { alpha } from '@mui/material/styles';
 import AddIcon from '@mui/icons-material/Add';
@@ -23,6 +22,7 @@ import { mileageBlock, nextStatuses, readTonnes } from '../../components/fleet/T
 import FleetBulkImport from '../../components/fleet/FleetBulkImport.jsx';
 import { SearchableTruckSelect } from '../../components/fleet/SearchableTruckSelect.jsx';
 import { useToast } from '../../context/ToastContext.jsx';
+import { usePrompt } from '../../context/ConfirmContext.jsx';
 import { useFleetPermissions } from '../../utils/fleetPermissions.js';
 import { useAuth } from '../../context/AuthContext.jsx';
 import { useNavigate, useSearchParams } from 'react-router-dom';
@@ -73,6 +73,7 @@ const emptyForm = {
 
 export default function Trips() {
   const { toast } = useToast();
+  const ask = usePrompt();
   const [searchParams, setSearchParams] = useSearchParams();
   const { can } = useFleetPermissions();
   const { user } = useAuth();
@@ -297,7 +298,7 @@ export default function Trips() {
     const offerId = trip.offers?.find((o) => o.status === 'PENDING')?.id;
     if (!offerId) return toast.error('No pending offer');
     let reason;
-    if (!accept) { reason = window.prompt('Reason for declining?'); if (!reason) return; }
+    if (!accept) { reason = await ask({ title: 'Decline this trip?', label: 'Reason for declining', required: true, confirmLabel: 'Decline', tone: 'danger' }); if (!reason) return; }
     try { await api.post(`/fleet/trips/offers/${offerId}/respond`, { accept, reason }); toast.success(accept ? 'Trip accepted' : 'Trip declined'); openDetail(trip.id); load(); loadTrips(); }
     catch (e) { toast.error(e.response?.data?.message || 'Could not respond'); }
   };
@@ -308,7 +309,7 @@ export default function Trips() {
     if (toStatus === 'CANCELLED') { setCancelTrip(trip); return; }
     // Loaded needs the tonnes: the expected costs, revenue and profit come from them.
     if (toStatus === 'LOADED') {
-      const entered = window.prompt(`Tonnes loaded on ${trip.number}:`, trip.loadedTonnes ? String(trip.loadedTonnes) : '');
+      const entered = await ask({ title: `Tonnes loaded on ${trip.number}`, message: 'The expected costs, revenue and profit come from this.', label: 'Tonnes', type: 'number', multiline: false, required: true, defaultValue: trip.loadedTonnes ?? '', confirmLabel: 'Mark loaded' });
       if (entered === null) return;
       const t = readTonnes(entered);
       if (t.error) return toast.error(t.error);
@@ -321,7 +322,7 @@ export default function Trips() {
       // Departing waits for Finance to release the driver's mileage; a Super Admin may override with a reason.
       const gate = mileageBlock(e);
       if (gate?.canOverride) {
-        const why = window.prompt(`${gate.message}\n\nEmergency: give a reason to let the truck leave anyway.`);
+        const why = await ask({ title: 'Let the truck leave anyway?', message: `${gate.message}\n\nEmergency only: give a reason to let the truck leave.`, label: 'Reason', required: true, confirmLabel: 'Let it leave', tone: 'danger' });
         if (!why?.trim()) return;
         try { await send({ mileageOverride: why.trim() }); done(); } catch (e2) { toast.error(e2.response?.data?.message || 'Transition not allowed'); }
         return;

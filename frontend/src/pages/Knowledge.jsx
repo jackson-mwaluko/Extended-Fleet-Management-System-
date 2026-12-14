@@ -1,18 +1,18 @@
 import { useEffect, useState, useCallback } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import {
-  Box, Card, CardContent, CardActionArea, Grid, Typography, Stack, Chip, TextField,
-  InputAdornment, Button, Dialog, DialogTitle, DialogContent, DialogActions, MenuItem,
-  Divider, List, ListItemButton, ListItemText, Skeleton,
+  Box, Card, CardContent, CardActionArea, Grid, Typography, Stack, Chip, TextField, InputAdornment, Button, DialogContent, MenuItem, Divider, List, ListItemButton, ListItemText, Skeleton,
 } from '@mui/material';
+import { Dialog, DialogTitle, DialogActions } from '../components/common/ModernDialog.jsx';
 import SearchIcon from '@mui/icons-material/Search';
 import AddIcon from '@mui/icons-material/Add';
 import EditIcon from '@mui/icons-material/EditOutlined';
 import DeleteIcon from '@mui/icons-material/DeleteOutline';
 import VisibilityIcon from '@mui/icons-material/VisibilityOutlined';
 import { api } from '../api/client.js';
-import { PageHeader } from '../components/common/ui.jsx';
 import { useAuth } from '../context/AuthContext.jsx';
+import { IctPageHeader, ictPageSx } from './ict/_ui.jsx';
+import MenuBookIcon from '@mui/icons-material/MenuBookOutlined';
 import { useToast } from '../context/ToastContext.jsx';
 
 export default function Knowledge() {
@@ -79,10 +79,11 @@ export default function Knowledge() {
   };
 
   return (
-    <Box>
-      <PageHeader
+    <Box sx={ictPageSx}>
+      <IctPageHeader
+        icon={MenuBookIcon}
         title="Knowledge Base"
-        subtitle="Searchable solutions and troubleshooting guides, organized by category and tags."
+        subtitle="Searchable solutions and troubleshooting guides, by category and tag"
         action={canWrite && <Button variant="contained" startIcon={<AddIcon />} onClick={() => { setForm({ title: '', category: '', tags: '', body: '' }); setCreateOpen(true); }}>New Article</Button>}
       />
 

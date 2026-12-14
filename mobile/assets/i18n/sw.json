@@ -1290,6 +1290,9 @@
   "EXPIRED": "Imeisha",
   "MISSING": "Haipo",
   "UNVERIFIED": "Haijahakikiwa",
-  "NOT_RECORDED": "Haijarekodiwa"
+  "NOT_RECORDED": "Haijarekodiwa",
+  "PROCUREMENT_MANAGER": "Meneja wa Ununuzi",
+  "PROCUREMENT_OFFICER": "Afisa Ununuzi",
+  "PROCUREMENT_TRAINEE": "Mwanafunzi wa Ununuzi (Intern)"
  }
 }

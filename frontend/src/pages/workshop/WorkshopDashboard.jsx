@@ -10,8 +10,9 @@
  */
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
-  Box, Button, ButtonBase, Dialog, DialogActions, DialogContent, DialogTitle, IconButton, Popover, Skeleton, Stack, TextField, Tooltip, Typography, useTheme,
+  Box, Button, ButtonBase, DialogContent, IconButton, Popover, Skeleton, Stack, TextField, Tooltip, Typography, useTheme,
 } from '@mui/material';
+import { Dialog, DialogActions, DialogTitle } from '../../components/common/ModernDialog.jsx';
 import StorageIcon from '@mui/icons-material/StorageOutlined';
 import ExpandMoreIcon from '@mui/icons-material/ExpandMoreRounded';
 import EditCalendarIcon from '@mui/icons-material/EditCalendarOutlined';

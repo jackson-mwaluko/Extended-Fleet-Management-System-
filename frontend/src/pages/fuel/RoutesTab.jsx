@@ -8,9 +8,9 @@ import StationPicker, { stationPrice } from '../../components/fleet/StationPicke
 import { MoneyField } from '../../components/common/MoneyField.jsx';
 import { useMemo, useState } from 'react';
 import {
-  Alert, Box, Button, Card, Dialog, DialogActions, DialogContent, DialogTitle, Grid, IconButton, MenuItem,
-  Stack, TextField, Tooltip, Typography,
+  Alert, Box, Button, Card, DialogContent, Grid, IconButton, MenuItem, Stack, TextField, Tooltip, Typography,
 } from '@mui/material';
+import { Dialog, DialogActions, DialogTitle } from '../../components/common/ModernDialog.jsx';
 import AddIcon from '@mui/icons-material/AddRounded';
 import DeleteIcon from '@mui/icons-material/DeleteOutlineRounded';
 import UpIcon from '@mui/icons-material/ArrowUpwardRounded';
@@ -22,6 +22,8 @@ import { ModernTable, cardSx } from '../finance/modernUi.jsx';
 import { Tag, btnSx, errorText, fmt, litres, money } from './_fuelUi.jsx';
 import { RouteCardsShimmer } from '../../components/common/Shimmer.jsx';
 import { fuelCurrencies, sumIn, useFuelRates } from '../../components/fleet/fuelFx.js';
+import { useSearchParams } from 'react-router-dom';
+import FuelAdviceDialog from './FuelAdviceDialog.jsx';
 
 /** A route's fuel cost in its own currency; points priced in another one convert at Finance's rate. */
 const pointsCost = (points, ccy, rates) => sumIn(points.map((p) => ({ amount: (Number(p.expectedLitres) || 0) * (Number(p.pricePerLitre) || 0), currency: p.currency || ccy })), ccy, rates);
@@ -168,6 +170,10 @@ export default function RoutesTab({ access }) {
   const rates = useFuelRates();
   const [editing, setEditing] = useState(null);
   const [q, setQ] = useState('');
+  // Fuel stop advice opens from the button, or from a link (?advice=routeId) such as an AI answer's source.
+  const [searchParams, setSearchParams] = useSearchParams();
+  const adviceId = searchParams.get('advice');
+  const setAdviceId = (id) => { const next = new URLSearchParams(searchParams); if (id) next.set('advice', id); else next.delete('advice'); setSearchParams(next, { replace: true }); };
   const canEdit = access?.has?.('fleet.fuel.route.manage');
   const routes = data || [];
   const stations = (Array.isArray(stationsRes.data) ? stationsRes.data : stationsRes.data?.rows || []).filter((s) => s.isActive !== false);
@@ -204,11 +210,13 @@ export default function RoutesTab({ access }) {
             { key: 'gap', label: 'Not at a point', align: 'right', render: (r) => (r.unassignedLitres == null ? '—' : r.unassignedLitres > 0 ? <Tag tone="warning">{litres(r.unassignedLitres)}</Tag> : litres(0)) },
             { key: 'cost', label: 'Fuel cost', align: 'right', render: (r) => { const { total: c, missing: m } = pointsCost(r.refuelPoints, r.currency || 'TZS', rates); return c > 0 ? <Tooltip title={m.length ? `No exchange rate for ${m.join(', ')}: left out` : ''}><span>{money(Math.round(c), r.currency || 'TZS')}{m.length ? ' *' : ''}</span></Tooltip> : '—'; } },
             { key: 'upcoming', label: 'Upcoming trips', align: 'right', render: (r) => r.upcomingTrips || '—' },
+            { key: 'advice', label: '', align: 'right', render: (r) => (r.refuelPoints.length ? <Button size="small" onClick={(e) => { e.stopPropagation(); setAdviceId(r.id); }} sx={btnSx}>Fuel advice</Button> : null) },
             ...(canEdit ? [{ key: 'edit', label: '', align: 'right', render: (r) => <Button size="small" onClick={(e) => { e.stopPropagation(); setEditing(r); }} sx={btnSx}>Edit plan</Button> }] : []),
           ]}
         />
       </Card>
       {editing && <RoutePlanDialog route={editing} stations={stations} onClose={() => setEditing(null)} onSaved={refresh} />}
+      {adviceId && routes.find((r) => r.id === adviceId) && <FuelAdviceDialog route={routes.find((r) => r.id === adviceId)} canEdit={canEdit} onClose={() => setAdviceId(null)} onSaved={refresh} />}
     </Stack>
   );
 }

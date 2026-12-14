@@ -1,5 +1,5 @@
 import { Suspense, useEffect } from 'react';
-import { Routes, Route, Navigate, useParams } from 'react-router-dom';
+import { Routes, Route, Navigate, useParams, useLocation } from 'react-router-dom';
 import DashboardLayout from './components/layout/DashboardLayout.jsx';
 import ProtectedRoute from './routes/ProtectedRoute.jsx';
 import Login from './pages/Login.jsx';
@@ -101,6 +101,7 @@ const SheqGovernance = lazyWithRetry(() => import('./pages/sheq/SheqGovernance.j
 const WorkshopQueue = lazyWithRetry(() => import('./pages/workshop/WorkshopQueue.jsx'));
 const MaintenancePlans = lazyWithRetry(() => import('./pages/workshop/MaintenancePlans.jsx'));
 const WorkshopStores = lazyWithRetry(() => import('./pages/workshop/Stores.jsx'));
+const MyPurchaseRequests = lazyWithRetry(() => import('./pages/procurement/MyPurchaseRequests.jsx'));
 const WorkshopAnalytics = lazyWithRetry(() => import('./pages/workshop/WorkshopAnalytics.jsx'));
 const WorkshopDashboard = lazyWithRetry(() => import('./pages/workshop/WorkshopDashboard.jsx'));
 const WorkshopAssets = lazyWithRetry(() => import('./pages/workshop/WorkshopAssets.jsx'));
@@ -174,6 +175,7 @@ const FinanceTrucks = lazyWithRetry(() => import('./pages/finance/TruckProfitabi
 const FinanceTrips = lazyWithRetry(() => import('./pages/finance/TripCosting.jsx'));
 const FinanceReceivables = lazyWithRetry(() => import('./pages/finance/Receivables.jsx'));
 const FinancePayables = lazyWithRetry(() => import('./pages/finance/Payables.jsx'));
+const FinanceSupplierObligations = lazyWithRetry(() => import('./pages/finance/SupplierObligations.jsx'));
 const FinanceExpenses = lazyWithRetry(() => import('./pages/finance/Expenses.jsx'));
 const FinanceCash = lazyWithRetry(() => import('./pages/finance/CashBank.jsx'));
 const FinanceTransactions = lazyWithRetry(() => import('./pages/finance/Transactions.jsx'));
@@ -264,6 +266,12 @@ const guardPermission = (permission, el) => <ProtectedRoute permission={permissi
 const guardAnyPermission = (permissions, el) => <ProtectedRoute anyPermission={permissions}>{el}</ProtectedRoute>;
 
 const publicPage = (el) => <Suspense fallback={<RouteFallback fullPage />}>{el}</Suspense>;
+
+/** Stores moved out of Workshop into its own module: old links (and notifications) keep working. */
+function LegacyStoresRedirect() {
+  const { search } = useLocation();
+  return <Navigate to={`/stores${search}`} replace />;
+}
 
 function LegacyIssueListRedirect() {
   const { hasRole } = useAuth();
@@ -358,6 +366,7 @@ export default function App() {
         <Route path="finance/reconciliation" element={<FinanceAccess roles={FINANCE_COSTING_ROLES}><FinanceReconciliation /></FinanceAccess>} />
         <Route path="finance/receivables" element={<FinanceAccess><FinanceReceivables /></FinanceAccess>} />
         <Route path="finance/payables" element={<FinanceAccess><FinancePayables /></FinanceAccess>} />
+        <Route path="finance/supplier-obligations" element={<FinanceAccess><FinanceSupplierObligations /></FinanceAccess>} />
         <Route path="finance/payment-requests" element={<FinanceAccess><FinancePaymentRequests /></FinanceAccess>} />
         <Route path="finance/cash-forecast" element={<FinanceAccess><FinanceCashForecast /></FinanceAccess>} />
         <Route path="finance/budgets" element={<FinanceAccess><FinanceBudgets /></FinanceAccess>} />
@@ -389,6 +398,7 @@ export default function App() {
         <Route path="knowledge" element={<Knowledge />} />
         <Route path="assets" element={<Assets />} />
         <Route path="requests" element={<Requests />} />
+        <Route path="procurement/requests" element={<MyPurchaseRequests />} />
         <Route path="notes" element={<MyNotes />} />
         <Route path="profile" element={<MyProfile />} />
         <Route path="notifications" element={<Notifications />} />
@@ -501,7 +511,9 @@ export default function App() {
         <Route path="workshop" element={<WorkshopDashboard />} />
         <Route path="workshop/issues" element={<WorkshopQueue />} />
         <Route path="workshop/maintenance-plans" element={<MaintenancePlans />} />
-        <Route path="workshop/stores" element={<WorkshopStores />} />
+        <Route path="workshop/stores" element={<LegacyStoresRedirect />} />
+        <Route path="stores" element={<WorkshopStores />} />
+        <Route path="stores/:section" element={<WorkshopStores />} />
         <Route path="workshop/analytics" element={<WorkshopAnalytics />} />
         <Route path="workshop/assets" element={<WorkshopAssets />} />
         <Route path="workshop/reports" element={<WorkshopReports />} />

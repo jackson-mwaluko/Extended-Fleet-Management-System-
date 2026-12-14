@@ -41,9 +41,12 @@ import '../hr/hr_data.dart';
 import '../hr/hr_home_tab.dart';
 import '../hr/hr_people_tab.dart';
 import '../leave/leave_data.dart';
+import '../procurement/procurement_data.dart';
+import '../procurement/procurement_screens.dart';
+import '../procurement/receiving_screens.dart';
 
 /// Which experience a signed-in staff member gets.
-enum Persona { compliance, coordinator, opsManager, executive, finance, sheq, booking, fuel, roadPatrol, workshop, hr, general }
+enum Persona { compliance, coordinator, opsManager, executive, finance, sheq, booking, fuel, roadPatrol, workshop, hr, procurement, general }
 
 Persona personaFor(Session s) {
   switch (s.role) {
@@ -65,6 +68,11 @@ Persona personaFor(Session s) {
     case 'SHEQ_OFFICER':
     case 'SHEQ_MANAGER':
       return Persona.sheq;
+    // The procurement team: the request queue, receiving at the store, and (manager) approvals.
+    case 'PROCUREMENT_MANAGER':
+    case 'PROCUREMENT_OFFICER':
+    case 'PROCUREMENT_TRAINEE':
+      if (s.procurementOn) return Persona.procurement;
   }
   // HR Manager: the HR workspace, when the company has HR & Payroll on.
   if (s.role == 'HR_MANAGER' && s.moduleOn('hr')) return Persona.hr;
@@ -188,6 +196,14 @@ class RoleHome extends ConsumerWidget {
           RoleTab(label: tr('Chats'), icon: Iconsax.messages_2, builder: (_) => const ChatsTab(), badge: chatUnreadProvider),
           me,
         ],
+      Persona.procurement => [
+          RoleTab(label: tr('Queue'), icon: Iconsax.box, builder: (_) => const PurchaseQueueScreen(asTab: true)),
+          if (session.goodsReceiving) RoleTab(label: tr('Receive'), icon: Iconsax.box_tick, builder: (_) => const GoodsReceivingScreen(asTab: true)),
+          // The Procurement Manager can sit on purchase approval chains.
+          if (session.role == 'PROCUREMENT_MANAGER') approvals else RoleTab(label: tr('Requests'), icon: Iconsax.shopping_cart, builder: (_) => const MyPurchaseRequestsScreen(asTab: true)),
+          issues,
+          me,
+        ],
       Persona.general => [
           desk,
           RoleTab(label: tr('Chats'), icon: Iconsax.messages_2, builder: (_) => const ChatsTab(), badge: chatUnreadProvider),
@@ -222,6 +238,8 @@ class RoleHome extends ConsumerWidget {
         ref.invalidate(hrPayrollProvider);
         ref.invalidate(leaveApprovalsProvider);
         ref.invalidate(advanceApprovalsProvider);
+        ref.invalidate(procurementQueueProvider);
+        ref.invalidate(openOrdersProvider);
       },
     );
   }

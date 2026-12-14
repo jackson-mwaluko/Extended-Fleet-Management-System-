@@ -24,6 +24,7 @@ import { runStationAlerts } from './fuel/stationAlerts.service.js';
 import { claimTick } from './jobLease.js';
 import { runPaymentRequestSweep } from './payments/paymentRequest.service.js';
 import { runPurchaseSweep } from './procurement/procurement.service.js';
+import { runDeliveryDelaySweep } from './procurement/requests.service.js';
 import { runFuelAbnormalSweep, runWorkshopEtaSweep, runStageEscalationSweep } from './workshop/integrations.service.js';
 import { runIctRenewalSweep } from './ict/renewals.service.js';
 import { runInsuranceSweep } from './insurance/insurance.service.js';
@@ -170,6 +171,9 @@ export function startScheduler() {
   every('10 * * * *', async () => {
     try { logger.info({ result: await runPurchaseSweep() }, 'purchase requisition sweep complete'); }
     catch (e) { logger.error({ err: e.message }, 'purchase requisition sweep failed'); }
+    // Late deliveries: tell the requester and the Procurement officer (once a week per order).
+    try { logger.info({ result: await runDeliveryDelaySweep() }, 'late delivery sweep complete'); }
+    catch (e) { logger.error({ err: e.message }, 'late delivery sweep failed'); }
   });
 
   // Hourly — workshop: job cards past their stage limit (Workshop → job card settings) are escalated.

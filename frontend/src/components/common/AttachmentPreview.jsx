@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react';
 import {
-  Box, Dialog, IconButton, CircularProgress, Typography, Stack, Tooltip,
+  Box, IconButton, CircularProgress, Typography, Stack, Tooltip,
 } from '@mui/material';
+import { Dialog } from './ModernDialog.jsx';
 import CloseIcon from '@mui/icons-material/Close';
 import DownloadIcon from '@mui/icons-material/Download';
 import ZoomInIcon from '@mui/icons-material/ZoomInOutlined';

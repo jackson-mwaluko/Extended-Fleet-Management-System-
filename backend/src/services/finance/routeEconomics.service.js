@@ -21,6 +21,7 @@ import { REVENUE_TRIP_STATUSES } from './constants.js';
 import { converterFor, loadCostLines, revenueForTrips, TRIP_SELECT } from './ledger.service.js';
 import { chargeLines, recentFuelPrice } from './tripCalibration.service.js';
 import { sameEnd } from '../fleet/routePlaces.service.js';
+import { pickPrice } from '../fuel/price.service.js';
 
 const MIN_HISTORY = 3;
 const median = (xs) => { const s = [...xs].sort((a, b) => a - b); const m = Math.floor(s.length / 2); return s.length ? (s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2) : null; };
@@ -66,20 +67,23 @@ export async function fleetConsumption(companyId, operation) {
 }
 
 /** Predicted income per trip from client rate cards between the two places. */
-export async function rateCardIncome(companyId, originId, destinationId, tonnes, convert) {
+export async function rateCardIncome(companyId, originId, destinationId, tonnes, convert, clientId = null) {
   if (!originId || !destinationId) return null;
   const now = new Date();
-  const rates = await prisma.cargoRate.findMany({
+  const all = await prisma.cargoRate.findMany({
     where: { companyId, loadingLocationId: originId, destinationLocationId: destinationId, isActive: true, effectiveFrom: { lte: now }, OR: [{ effectiveTo: null }, { effectiveTo: { gte: now } }] },
     include: { client: { select: { name: true } } },
   });
+  // For a shipment: the shipment's own client's rate when it has one.
+  const own = clientId ? all.filter((r) => r.clientId === clientId) : [];
+  const rates = own.length ? own : all;
   const values = rates.map((r) => {
     const perTrip = r.rateBasis === 'PER_TON' ? Number(r.rate) * tonnes : Number(r.rate);
     return { client: r.client?.name, value: convert(perTrip, r.currency), basis: r.rateBasis, rate: Number(r.rate), currency: r.currency };
   }).filter((v) => v.value != null);
   if (!values.length) return null;
   const xs = values.map((v) => v.value);
-  return { expected: round2(median(xs)), low: round2(Math.min(...xs)), high: round2(Math.max(...xs)), rates: values.length, clients: [...new Set(values.map((v) => v.client))].length, detail: values };
+  return { expected: round2(median(xs)), low: round2(Math.min(...xs)), high: round2(Math.max(...xs)), rates: values.length, clients: [...new Set(values.map((v) => v.client))].length, detail: values, forClient: own.length > 0 };
 }
 
 /** What delivered trips actually earned and cost (per trip), and how long they took. */
@@ -156,8 +160,10 @@ export function summarize({ distanceKm, fuel, driver, charges, income, history, 
   const chargesCost = charges.reduce((s, c) => s + (c.value || 0), 0);
   const totalCost = round2(fuelCost + driverCost + chargesCost);
   // Income: what trips actually earned when there is enough history, otherwise the rate cards.
-  const expectedIncome = history?.trips >= MIN_HISTORY && history.revenuePerTrip ? history.revenuePerTrip : income?.expected ?? history?.revenuePerTrip ?? null;
-  const incomeSource = history?.trips >= MIN_HISTORY && history.revenuePerTrip ? `average of ${history.trips} past trips` : income ? `median of ${income.rates} client rate(s)` : history?.revenuePerTrip ? `${history.trips} past trip(s)` : null;
+  // The shipment's own client rate first, then what trips earned, then all rate cards.
+  const fromHistory = history?.trips >= MIN_HISTORY && history.revenuePerTrip;
+  const expectedIncome = income?.forClient ? income.expected : fromHistory ? history.revenuePerTrip : income?.expected ?? history?.revenuePerTrip ?? null;
+  const incomeSource = income?.forClient ? `this client's rate${income.rates > 1 ? ` (median of ${income.rates})` : ''}` : fromHistory ? `average of ${history.trips} past trips` : income ? `median of ${income.rates} client rate(s)` : history?.revenuePerTrip ? `${history.trips} past trip(s)` : null;
   const contribution = expectedIncome != null ? round2(expectedIncome - totalCost) : null;
   return {
     currency,
@@ -193,12 +199,13 @@ export async function routeEconomics(input) {
     ? { routeId: input.routeId }
     : origin && destination ? { loadingLocationId: origin.id, destinationLocationId: destination.id } : null;
   const history = endsWhere ? await tripHistory(companyId, endsWhere, convert) : { trips: 0 };
-  const tonnes = history.tonnesPerTrip || Number(input.tonnes) || 30;
+  // A shipment's own payload wins; otherwise what past trips carried, else the typed figure.
+  const tonnes = Number(input.shipmentTonnes) || history.tonnesPerTrip || Number(input.tonnes) || 30;
 
   const [consumption, recent, income] = await Promise.all([
     fleetConsumption(companyId, operation),
     settings.fuelPriceSource === 'SETTING' ? null : recentFuelPrice(companyId),
-    rateCardIncome(companyId, origin?.id, destination?.id, tonnes, convert),
+    rateCardIncome(companyId, origin?.id, destination?.id, tonnes, convert, input.clientId || null),
   ]);
   const price = recent?.pricePerLitre ? { value: recent.pricePerLitre, currency: recent.currency, source: `average paid, last 30 days (${recent.transactions} fills)` } : { value: Number(settings.fuelPricePerLitre || 0), currency: settings.fuelPriceCurrency || 'TZS', source: 'approved fuel rate' };
   const fuel = fuelPlan({
@@ -234,27 +241,56 @@ export async function routeEconomics(input) {
  * is the path with the best expected contribution per trip (actual history
  * when there are at least 3 trips, the model otherwise); faster trips break ties.
  */
-export async function recommendPaths({ companyId, origin, destination, draft = null }) {
-  const routes = await prisma.route.findMany({ where: { companyId, isActive: true }, orderBy: { createdAt: 'asc' } });
+export async function recommendPaths({ companyId, origin, destination, draft = null, clientId = null, tonnes = null }) {
+  const routes = await prisma.route.findMany({ where: { companyId, isActive: true }, orderBy: { createdAt: 'asc' }, include: { refuelPoints: { where: { isActive: true }, orderBy: { sequence: 'asc' } } } });
   const [o, d] = await findPlaces(companyId, [origin, destination]);
   const matches = routes.filter((r) => ((o && r.originLocationId === o.id) || sameEnd(r.origin, origin))
     && ((d && r.destinationLocationId === d.id) || sameEnd(r.destination, destination)));
-  const templates = matches.length ? await prisma.routeChargeTemplate.findMany({ where: { companyId, isActive: true, clientId: null, OR: [{ routeId: { in: matches.map((r) => r.id) } }, { routeId: null }] } }) : [];
+  const [templates, prices] = matches.length ? await Promise.all([
+    prisma.routeChargeTemplate.findMany({ where: { companyId, isActive: true, clientId: null, OR: [{ routeId: { in: matches.map((r) => r.id) } }, { routeId: null }] } }),
+    prisma.fuelPrice.findMany({ where: { companyId, fuelType: 'DIESEL', effectiveFrom: { lte: new Date() } }, orderBy: { effectiveFrom: 'desc' }, take: 3000 }).catch(() => []),
+  ]) : [[], []];
+  const shipment = { clientId, shipmentTonnes: Number(tonnes) || null };
 
   const candidates = [];
   for (const r of matches) {
+    const { points, missing } = pricedRefuelPoints(r.refuelPoints || [], prices);
     const eco = await routeEconomics({
       companyId, origin: r.origin, destination: r.destination, distanceKm: r.distanceKm, expectedHours: r.expectedHours, complianceOperation: r.complianceOperation,
       borders: r.borders, mileageRate: r.mileageRate, allowanceRate: r.allowanceRate, currency: r.currency, routeId: r.id,
       charges: templates.filter((t) => !t.routeId || t.routeId === r.id).map((t) => ({ ...t, amount: Number(t.amount) })),
+      // The route's own fuel plan: its total litres and its refuel stops at their prices.
+      plannedFuelLitres: r.plannedFuelLitres, refuelPoints: points,
+      ...shipment,
     });
-    candidates.push({ routeId: r.id, name: r.name, borders: Array.isArray(r.borders) ? r.borders : [], expectedHours: r.expectedHours == null ? null : Number(r.expectedHours), economics: eco });
+    if (missing.length) eco.warnings = [...(eco.warnings || []), `No fuel price for ${missing.join(', ')}: priced at the average instead`];
+    candidates.push({ routeId: r.id, name: r.name, borders: Array.isArray(r.borders) ? r.borders : [], expectedHours: r.expectedHours == null ? null : Number(r.expectedHours), refuelStops: points.length, economics: eco });
   }
   if (draft && Number(draft.distanceKm) > 0) {
-    const eco = await routeEconomics({ ...draft, companyId });
+    const eco = await routeEconomics({ ...draft, companyId, ...shipment });
     candidates.push({ routeId: null, name: 'This route (as entered)', draft: true, borders: draft.borders || [], expectedHours: Number(draft.expectedHours) || null, economics: eco });
   }
   return rankPaths(candidates);
+}
+
+/**
+ * Each refuel stop with the price FleetOps would pay there (pure): the price
+ * typed on the stop, else the station's (or its region's) current price.
+ * Returns the stops and the names of those with no price at all.
+ */
+export function pricedRefuelPoints(points, prices, date = new Date()) {
+  const missing = [];
+  const out = points.map((p) => {
+    const own = Number(p.pricePerLitre) > 0 ? { pricePerLitre: Number(p.pricePerLitre), currency: p.currency || 'TZS', source: 'route' } : null;
+    const found = own || (() => {
+      const hit = pickPrice(prices, { stationId: p.stationId || null, region: p.region || null, country: p.country || null, date });
+      return hit ? { pricePerLitre: Number(hit.pricePerLitre), currency: hit.currency, source: String(hit.level || 'region').toLowerCase() } : null;
+    })();
+    const name = p.stationName || p.locationName || `Stop ${p.sequence}`;
+    if (!found && Number(p.expectedLitres) > 0) missing.push(name);
+    return { stationName: name, locationName: p.locationName, expectedLitres: p.expectedLitres == null ? null : Number(p.expectedLitres), pricePerLitre: found?.pricePerLitre ?? null, currency: found?.currency || p.currency || 'TZS', priceSource: found?.source || null };
+  });
+  return { points: out, missing };
 }
 
 /** Score and order candidate paths (pure). */
@@ -278,7 +314,16 @@ export function rankPaths(candidates) {
     if (next && best.score.days != null && next.score.days != null && best.score.days < next.score.days) reasons.push(`Faster (${best.score.days} vs ${next.score.days} days)`);
     if (next && best.borders.length < next.borders.length) reasons.push(`Fewer border crossings (${best.borders.length} vs ${next.borders.length})`);
   }
-  return { paths: scored, recommended: best ? { routeId: best.routeId, name: best.name, draft: !!best.draft, reasons } : null };
+  // The two other ways dispatch looks at it: lowest direct cost, earliest arrival.
+  const costOf = (c) => c.economics?.costs?.total;
+  const cheapest = scored.filter((c) => costOf(c) > 0).sort((a, b) => costOf(a) - costOf(b))[0] || null;
+  const fastest = scored.filter((c) => c.score.days != null).sort((a, b) => a.score.days - b.score.days)[0] || null;
+  return {
+    paths: scored,
+    recommended: best ? { routeId: best.routeId, name: best.name, draft: !!best.draft, reasons } : null,
+    cheapest: cheapest ? { routeId: cheapest.routeId, name: cheapest.name, cost: costOf(cheapest) } : null,
+    fastest: fastest ? { routeId: fastest.routeId, name: fastest.name, days: fastest.score.days } : null,
+  };
 }
 
 /** Replace a route's own standard charges (company-wide and client ones are untouched). */

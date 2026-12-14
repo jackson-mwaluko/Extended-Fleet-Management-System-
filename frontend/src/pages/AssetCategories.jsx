@@ -1,9 +1,8 @@
 import { useEffect, useState, useCallback } from 'react';
 import {
-  Box, Card, CardActionArea, Button, Stack, Typography, Grid, IconButton,
-  Dialog, DialogTitle, DialogContent, DialogActions, TextField, Chip, Tooltip,
-  InputAdornment, CardContent,
+  Box, Card, CardActionArea, Button, Stack, Typography, Grid, IconButton, DialogContent, TextField, Chip, Tooltip, InputAdornment, CardContent,
 } from '@mui/material';
+import { Dialog, DialogTitle, DialogActions } from '../components/common/ModernDialog.jsx';
 import { alpha } from '@mui/material/styles';
 import AddIcon from '@mui/icons-material/Add';
 import EditIcon from '@mui/icons-material/EditOutlined';
@@ -15,6 +14,7 @@ import { api } from '../api/client.js';
 import { CATEGORY_SVGS, svgFor } from '../assets/categoryIcons.js';
 import { useToast } from '../context/ToastContext.jsx';
 import { useAuth } from '../context/AuthContext.jsx';
+import { IctPageHeader, ictPageSx, ictActionBtnSx } from './ict/_ui.jsx';
 
 const ICON_KEYS = Object.keys(CATEGORY_SVGS);
 const emptyForm = { name: '', abbr: '', icon: 'other' };
@@ -88,27 +88,13 @@ export default function AssetCategories() {
   const filtered = rows.filter((r) => !search || r.name.toLowerCase().includes(search.toLowerCase()) || (r.abbr || '').toLowerCase().includes(search.toLowerCase()));
 
   return (
-    <Box sx={{ '@keyframes fleetopsFadeUp': { from: { opacity: 0, transform: 'translateY(10px)' }, to: { opacity: 1, transform: 'none' } }, animation: 'fleetopsFadeUp .42s ease both' }}>
-      {/* Hero */}
-      <Card sx={{
-        mb: 2.5, position: 'relative', overflow: 'hidden', borderRadius: 5, color: 'primary.contrastText',
-        background: (t) => `linear-gradient(125deg, ${t.palette.primary.main}, ${t.palette.primary.dark} 55%, ${t.palette.secondary.main})`,
-        boxShadow: (t) => `0 20px 45px -22px ${alpha(t.palette.primary.main, 0.75)}`,
-      }}>
-        <Box sx={{ position: 'absolute', top: -60, right: -30, width: 200, height: 200, borderRadius: '50%', bgcolor: (t) => alpha(t.palette.common.white, 0.14), filter: 'blur(4px)' }} />
-        <CardContent sx={{ position: 'relative', px: { xs: 2, md: 2.75 }, py: { xs: 2, md: 2.25 } }}>
-          <Stack direction={{ xs: 'column', md: 'row' }} spacing={1.75} alignItems={{ md: 'center' }} justifyContent="space-between">
-            <Stack direction="row" spacing={1.75} alignItems="center">
-              <Box sx={{ width: 48, height: 48, borderRadius: 3, display: 'grid', placeItems: 'center', bgcolor: (t) => alpha(t.palette.common.white, 0.2), backdropFilter: 'blur(6px)', flexShrink: 0 }}><CategoryIcon /></Box>
-              <Box>
-                <Typography variant="h5" fontWeight={950} lineHeight={1.1} letterSpacing="-0.02em">Asset Categories</Typography>
-                <Typography variant="body2" sx={{ opacity: 0.88, mt: 0.25, maxWidth: 580 }}>The kinds of asset you track. Each carries an icon (used as a default image) and a short code used when generating asset codes.</Typography>
-              </Box>
-            </Stack>
-            {canManage && <Button variant="contained" disableElevation startIcon={<AddIcon />} onClick={openCreate} sx={{ borderRadius: 3, fontWeight: 800, textTransform: 'none', whiteSpace: 'nowrap', bgcolor: 'common.white', color: 'primary.main', '&:hover': { bgcolor: (t) => alpha(t.palette.common.white, 0.9) } }}>New Category</Button>}
-          </Stack>
-        </CardContent>
-      </Card>
+    <Box sx={ictPageSx}>
+      <IctPageHeader
+        icon={CategoryIcon}
+        title="Asset Categories"
+        subtitle="The kinds of asset you track: each has an icon (the default image) and a short code used in asset codes"
+        action={canManage ? <Button variant="contained" disableElevation startIcon={<AddIcon />} onClick={openCreate} sx={ictActionBtnSx}>New Category</Button> : null}
+      />
 
       <Card sx={{ ...softCard, p: 2, mb: 2.5 }}>
         <TextField size="small" fullWidth placeholder="Search categories…" value={search} onChange={(e) => setSearch(e.target.value)}

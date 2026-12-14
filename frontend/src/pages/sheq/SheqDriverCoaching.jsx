@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Box, Button, Dialog, DialogActions, DialogContent, DialogTitle, Grid, InputAdornment, MenuItem, Stack, TextField, Typography } from '@mui/material';
+import { Box, Button, DialogContent, Grid, InputAdornment, MenuItem, Stack, TextField, Typography } from '@mui/material';
+import { Dialog, DialogActions, DialogTitle } from '../../components/common/ModernDialog.jsx';
 import AddIcon from '@mui/icons-material/AddRounded';
 import VerifiedRoundedIcon from '@mui/icons-material/VerifiedRounded';
 import WarningAmberRoundedIcon from '@mui/icons-material/WarningAmberRounded';

@@ -31,7 +31,7 @@ export const executiveModuleAccess = (module) => asyncHandler(async (req, _res, 
   };
   const permission = module === 'ict' ? (ictPermissions[resource] || ['ict.dashboard.view'])
     : module === 'governance' ? 'system.audit.view'
-    : module === 'workshop' ? 'workshop.view'
+    : module === 'workshop' || module === 'stores' ? 'workshop.view'
     : path.startsWith('/settings') ? 'sheq.settings.manage'
       : /\.(pdf|docx|xlsx)$/.test(path) || path.startsWith('/management-report') ? 'sheq.report.export'
         : path.startsWith('/fleet-safety') || path.startsWith('/driver-coaching') ? 'sheq.fleet_safety.view'

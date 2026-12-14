@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
-import { Button, Dialog, DialogTitle, DialogContent, DialogActions, Stack, Typography, Alert, List, ListItem, ListItemText, Box, LinearProgress } from '@mui/material';
+import { Button, DialogContent, Stack, Typography, Alert, List, ListItem, ListItemText, Box, LinearProgress } from '@mui/material';
+import { Dialog, DialogTitle, DialogActions } from './ModernDialog.jsx';
 import UploadFileIcon from '@mui/icons-material/UploadFileOutlined';
 import DescriptionIcon from '@mui/icons-material/DescriptionOutlined';
 import DownloadIcon from '@mui/icons-material/FileDownloadOutlined';

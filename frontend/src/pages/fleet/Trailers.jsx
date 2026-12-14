@@ -3,9 +3,9 @@ import { ColumnPicker } from '../../components/compliance/TruckComplianceBoard.j
 import { useTableColumns } from '../../utils/tableColumns.js';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import {
-  Box, Button, ButtonBase, Dialog, DialogTitle, DialogContent, DialogActions, Grid, TextField,
-  Stack, Typography, InputAdornment, IconButton, Tooltip, MenuItem,
+  Box, Button, ButtonBase, DialogContent, Grid, TextField, Stack, Typography, InputAdornment, IconButton, Tooltip, MenuItem,
 } from '@mui/material';
+import { Dialog, DialogTitle, DialogActions } from '../../components/common/ModernDialog.jsx';
 import { alpha } from '@mui/material/styles';
 import { DataGrid } from '@mui/x-data-grid';
 import AddIcon from '@mui/icons-material/Add';

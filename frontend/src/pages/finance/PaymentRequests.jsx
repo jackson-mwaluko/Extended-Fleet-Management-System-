@@ -7,9 +7,9 @@
  */
 import { useEffect, useMemo, useState } from 'react';
 import {
-  Alert, Box, Button, Dialog, DialogActions, DialogContent, DialogTitle, Drawer, Grid, IconButton, InputAdornment, MenuItem,
-  Stack, TextField, Typography,
+  Alert, Box, Button, DialogContent, Drawer, Grid, IconButton, InputAdornment, MenuItem, Stack, TextField, Typography,
 } from '@mui/material';
+import { Dialog, DialogActions, DialogTitle } from '../../components/common/ModernDialog.jsx';
 import { useSearchParams } from 'react-router-dom';
 import CloseIcon from '@mui/icons-material/Close';
 import QueueIcon from '@mui/icons-material/PlaylistAddCheckRounded';

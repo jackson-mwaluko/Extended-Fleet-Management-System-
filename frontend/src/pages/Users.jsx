@@ -1,12 +1,9 @@
 import { useEffect, useState, useCallback, useMemo } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import {
-  Box, Card, Button, Stack, TextField, InputAdornment, Dialog, DialogTitle,
-  DialogContent, DialogActions, MenuItem, Chip, IconButton, Switch,
-  Typography, Alert, Grid, Divider, Tooltip, Table, TableHead, TableBody, TableRow,
-  TableCell, useTheme, Select, OutlinedInput, Checkbox, ListItemText, InputLabel, FormControl,
-  Avatar, CardActionArea, ToggleButton, ToggleButtonGroup, Tabs, Tab, Pagination,
+  Box, Card, Button, Stack, TextField, InputAdornment, DialogContent, MenuItem, Chip, IconButton, Switch, Typography, Alert, Grid, Divider, Tooltip, Table, TableHead, TableBody, TableRow, TableCell, useTheme, Select, OutlinedInput, Checkbox, ListItemText, InputLabel, FormControl, Avatar, CardActionArea, ToggleButton, ToggleButtonGroup, Tabs, Tab, Pagination,
 } from '@mui/material';
+import { Dialog, DialogTitle, DialogActions } from '../components/common/ModernDialog.jsx';
 import LocalShippingIcon from '@mui/icons-material/LocalShippingOutlined';
 import EmergencyIcon from '@mui/icons-material/EmergencyOutlined';
 import PeopleIcon from '@mui/icons-material/PeopleAltOutlined';
@@ -52,6 +49,9 @@ const ROLES = [
   { value: 'COMPLIANCE_MANAGER', label: 'Compliance Manager', color: 'warning' },
   { value: 'WORKSHOP_MANAGER', label: 'Workshop Manager', color: 'secondary' },
   { value: 'DEPARTMENT_MANAGER', label: 'Department Manager', color: 'info' },
+  { value: 'PROCUREMENT_MANAGER', label: 'Procurement Manager', color: 'secondary' },
+  { value: 'PROCUREMENT_OFFICER', label: 'Procurement Officer', color: 'info' },
+  { value: 'PROCUREMENT_TRAINEE', label: 'Procurement Trainee (Intern)', color: 'default' },
   { value: 'ICT_TECHNICIAN', label: 'ICT Technician', color: 'primary' },
   { value: 'ICT_ADMIN', label: 'ICT Administrator', color: 'secondary' },
   { value: 'HR_MANAGER', label: 'HR Manager', color: 'success' },
@@ -107,6 +107,18 @@ const ROLE_INFO = {
   WORKSHOP_MANAGER: {
     sees: 'The Workshop dashboard, issue queue, job cards, maintenance plans, workshop assets and analytics, plus the trucks under repair.',
     adds: 'Open and run job cards (diagnosis, parts, labour), mark repairs done for SHEQ testing, manage maintenance plans and workshop assets.',
+  },
+  PROCUREMENT_MANAGER: {
+    sees: 'Stores & Procurement: the request queue from every department, requests for quotation, purchasing, goods received, suppliers and stock, plus My Purchase Requests.',
+    adds: 'Everything a Procurement Officer does, plus assigning requests to the team. Can be put on purchase approval chains by the Super Admin; never approves a supplier they recommended.',
+  },
+  PROCUREMENT_OFFICER: {
+    sees: 'Stores & Procurement: the request queue, requests for quotation, purchasing, goods received, suppliers and stock.',
+    adds: 'Take requests, send them out for quotes, record and compare quotes, recommend suppliers, raise purchase orders (and print PO/LPO), receive and inspect goods, and raise restocking requisitions.',
+  },
+  PROCUREMENT_TRAINEE: {
+    sees: 'Stores & Procurement: the request queue, requests for quotation, purchasing and goods received, read-only where money is committed.',
+    adds: 'Record what suppliers quoted (prices, terms, warranty) and attach quotations and proformas, and comment on requests. Cannot take or assign requests, recommend a supplier, raise orders or receive goods.',
   },
   DEPARTMENT_MANAGER: {
     sees: 'Everything an Employee sees, plus Risk & Safety, SHEQ dashboards/registers, Workshop, Audit & Compliance, the Activity Log, and team-level Leave / Payroll / Attendance views.',
@@ -168,7 +180,7 @@ const CAPABILITIES = [
   { label: 'Manage organization structure', min: 'ICT_ADMIN' },
   { label: 'User management (create, assign roles)', min: 'ICT_ADMIN' },
 ];
-const RANK = { WORKSHOP_MANAGER: 4, EMPLOYEE: 1, DRIVER: 1, DEPARTMENT_MANAGER: 2, SHEQ_OFFICER: 2, COMPLIANCE_OFFICER: 2, ICT_TECHNICIAN: 3, TREASURY: 3, TRANSPORT_COORDINATOR: 1, HR_MANAGER: 4, FINANCE_MANAGER: 4, FINANCE_OFFICER: 3, FINANCE_ASSISTANT: 3, GENERAL_MANAGER: 4, SHEQ_MANAGER: 4, COMPLIANCE_MANAGER: 4, ICT_ADMIN: 4, TRANSPORT_MANAGER: 1, OPERATIONS_MANAGER: 1, GCFO: 5, GCEO: 5, SUPER_ADMIN: 6 };
+const RANK = { WORKSHOP_MANAGER: 4, EMPLOYEE: 1, DRIVER: 1, DEPARTMENT_MANAGER: 2, PROCUREMENT_MANAGER: 2, PROCUREMENT_OFFICER: 2, PROCUREMENT_TRAINEE: 1, SHEQ_OFFICER: 2, COMPLIANCE_OFFICER: 2, ICT_TECHNICIAN: 3, TREASURY: 3, TRANSPORT_COORDINATOR: 1, HR_MANAGER: 4, FINANCE_MANAGER: 4, FINANCE_OFFICER: 3, FINANCE_ASSISTANT: 3, GENERAL_MANAGER: 4, SHEQ_MANAGER: 4, COMPLIANCE_MANAGER: 4, ICT_ADMIN: 4, TRANSPORT_MANAGER: 1, OPERATIONS_MANAGER: 1, GCFO: 5, GCEO: 5, SUPER_ADMIN: 6 };
 
 const USER_TABS = [
   { value: 'staff', label: 'Staff', icon: PeopleIcon },
@@ -307,6 +319,13 @@ export default function Users() {
     });
     setDialog('create');
   };
+
+  // The ICT dashboard's "Create user account" opens the form straight away.
+  useEffect(() => {
+    if (params.get('new') !== '1' || !canManage) return;
+    openCreate();
+    const next = new URLSearchParams(params); next.delete('new'); setParams(next, { replace: true });
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   const openEdit = async (row) => {
     await loadDepartments();

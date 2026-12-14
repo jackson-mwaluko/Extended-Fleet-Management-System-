@@ -17,6 +17,9 @@ export function notificationModule(notification = {}) {
   // My Assets (/assets with no sub-path) is every employee's own page: an asset handed to
   // someone is a personal notice, not an ICT-module one.
   if (link === '/assets' || link.startsWith('/assets?')) return null;
+  // Procurement is everyone's: a department follows its own purchase requests whatever its
+  // module focus, and Stores / approvals notices go only to the people chosen for them.
+  if (['/procurement', '/stores', '/approvals'].some((p) => link === p || link.startsWith(`${p}/`) || link.startsWith(`${p}?`))) return null;
   if (link.startsWith('/compliance')) return 'compliance';
   if (link.startsWith('/workshop')) return 'workshop';
   if (link.startsWith('/fleet')) return 'fleet';

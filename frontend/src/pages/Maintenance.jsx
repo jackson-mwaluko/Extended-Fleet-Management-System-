@@ -1,8 +1,8 @@
 import { useEffect, useState, useCallback } from 'react';
 import {
-  Box, Card, Button, Stack, Dialog, DialogTitle, DialogContent, DialogActions,
-  TextField, MenuItem, Grid,
+  Box, Card, Button, Stack, DialogContent, TextField, MenuItem, Grid,
 } from '@mui/material';
+import { Dialog, DialogTitle, DialogActions } from '../components/common/ModernDialog.jsx';
 import { DataGrid } from '@mui/x-data-grid';
 import AddIcon from '@mui/icons-material/Add';
 import EditIcon from '@mui/icons-material/EditOutlined';
@@ -11,7 +11,9 @@ import { IconButton, Tooltip, Typography } from '@mui/material';
 import EventRepeatIcon from '@mui/icons-material/EventRepeat';
 import { api } from '../api/client.js';
 import { AppDatePicker } from '../components/common/DatePickers.jsx';
-import { PageHeader, StatusChip } from '../components/common/ui.jsx';
+import { StatusChip } from '../components/common/ui.jsx';
+import { IctPageHeader, ictPageSx } from './ict/_ui.jsx';
+import BuildIcon from '@mui/icons-material/BuildOutlined';
 import { useAuth } from '../context/AuthContext.jsx';
 import { useToast } from '../context/ToastContext.jsx';
 
@@ -105,10 +107,11 @@ export default function Maintenance() {
   ];
 
   return (
-    <Box>
-      <PageHeader
+    <Box sx={ictPageSx}>
+      <IctPageHeader
+        icon={BuildIcon}
         title="Preventive Maintenance"
-        subtitle="Schedule recurring maintenance, track completion, and get automated reminders. Completing a recurring task auto-schedules the next one."
+        subtitle="Recurring maintenance with reminders: completing a recurring task schedules the next one"
         action={canManage && (
           <Stack direction="row" spacing={1}>
             <Button variant="outlined" startIcon={<EventRepeatIcon />} onClick={runCheck}>Run reminder check</Button>

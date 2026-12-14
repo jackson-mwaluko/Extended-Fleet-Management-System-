@@ -1,10 +1,9 @@
 import { useEffect, useState, useCallback } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import {
-  Box, Card, CardContent, Grid, Typography, Stack, Button, TextField, InputAdornment,
-  Dialog, DialogTitle, DialogContent, DialogActions, MenuItem, Chip, IconButton,
-  Tooltip, Avatar, Skeleton, Divider,
+  Box, Card, CardContent, Grid, Typography, Stack, Button, TextField, InputAdornment, DialogContent, MenuItem, Chip, IconButton, Tooltip, Avatar, Skeleton, Divider,
 } from '@mui/material';
+import { Dialog, DialogTitle, DialogActions } from '../components/common/ModernDialog.jsx';
 import SearchIcon from '@mui/icons-material/Search';
 import UploadFileIcon from '@mui/icons-material/UploadFileOutlined';
 import DownloadIcon from '@mui/icons-material/Download';
@@ -17,7 +16,8 @@ import TableChartIcon from '@mui/icons-material/TableChartOutlined';
 import ImageIcon from '@mui/icons-material/ImageOutlined';
 import FolderIcon from '@mui/icons-material/FolderOutlined';
 import { api, downloadFile } from '../api/client.js';
-import { PageHeader, EmptyState } from '../components/common/ui.jsx';
+import { EmptyState } from '../components/common/ui.jsx';
+import { IctPageHeader, ictPageSx } from './ict/_ui.jsx';
 import { AttachmentLightbox, isPreviewable } from '../components/common/AttachmentPreview.jsx';
 import { useAuth } from '../context/AuthContext.jsx';
 import { useToast } from '../context/ToastContext.jsx';
@@ -96,10 +96,11 @@ export default function Portal() {
 
 
   return (
-    <Box>
-      <PageHeader
+    <Box sx={ictPageSx}>
+      <IctPageHeader
+        icon={FolderIcon}
         title="ICT Documents"
-        subtitle="A private space for the ICT team — store and share meeting presentations, notes, policies, templates and reference files."
+        subtitle="The ICT team's private space for presentations, notes, policies, templates and reference files"
         action={<Button variant="contained" startIcon={<UploadFileIcon />} onClick={() => setUploadOpen(true)}>Upload</Button>}
       />
 

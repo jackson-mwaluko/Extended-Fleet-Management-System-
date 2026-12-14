@@ -1,9 +1,9 @@
 import { useEffect, useState, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
-  Box, Card, CardContent, Stack, Button, Typography, Chip, Tabs, Tab, Avatar,
-  Dialog, DialogTitle, DialogContent, DialogActions, TextField, Skeleton, Divider, Grid, alpha,
+  Box, Card, CardContent, Stack, Button, Typography, Chip, Tabs, Tab, Avatar, DialogContent, TextField, Skeleton, Divider, Grid, alpha,
 } from '@mui/material';
+import { Dialog, DialogTitle, DialogActions } from '../components/common/ModernDialog.jsx';
 import CheckCircleIcon from '@mui/icons-material/CheckCircleOutline';
 import CancelIcon from '@mui/icons-material/CancelOutlined';
 import DevicesIcon from '@mui/icons-material/DevicesOutlined';
@@ -13,9 +13,10 @@ import ThumbUpIcon from '@mui/icons-material/ThumbUpAltOutlined';
 import ThumbDownIcon from '@mui/icons-material/ThumbDownAltOutlined';
 import AssignmentTurnedInIcon from '@mui/icons-material/AssignmentTurnedInOutlined';
 import { api } from '../api/client.js';
-import { StatusChip, EmptyState, StatCard } from '../components/common/ui.jsx';
+import { StatusChip, EmptyState } from '../components/common/ui.jsx';
 import { useAuth } from '../context/AuthContext.jsx';
 import { useToast } from '../context/ToastContext.jsx';
+import { IctPageHeader, IctMiniCard, IctStatRow, ictPageSx, ictActionBtnSx } from './ict/_ui.jsx';
 
 const STATUS_TABS = ['PENDING', 'APPROVED', 'REJECTED', 'ALL'];
 
@@ -82,35 +83,21 @@ export default function Requests() {
   const counts = rows.reduce((a, r) => { a[r.status] = (a[r.status] || 0) + 1; return a; }, {});
 
   return (
-    <Box sx={{ '@keyframes fleetopsFadeUp': { from: { opacity: 0, transform: 'translateY(10px)' }, to: { opacity: 1, transform: 'none' } }, animation: 'fleetopsFadeUp .42s ease both' }}>
-      {/* Hero */}
-      <Card sx={{
-        mb: 2.5, position: 'relative', overflow: 'hidden', borderRadius: 5, color: 'primary.contrastText',
-        background: (t) => `linear-gradient(125deg, ${t.palette.primary.main}, ${t.palette.primary.dark} 55%, ${t.palette.secondary.main})`,
-        boxShadow: (t) => `0 20px 45px -22px ${alpha(t.palette.primary.main, 0.75)}`,
-      }}>
-        <Box sx={{ position: 'absolute', top: -60, right: -30, width: 200, height: 200, borderRadius: '50%', bgcolor: (t) => alpha(t.palette.common.white, 0.14), filter: 'blur(4px)' }} />
-        <CardContent sx={{ position: 'relative', px: { xs: 2, md: 2.75 }, py: { xs: 2, md: 2.25 } }}>
-          <Stack direction={{ xs: 'column', md: 'row' }} spacing={1.75} alignItems={{ md: 'center' }} justifyContent="space-between">
-            <Stack direction="row" spacing={1.75} alignItems="center">
-              <Box sx={{ width: 48, height: 48, borderRadius: 3, display: 'grid', placeItems: 'center', bgcolor: (t) => alpha(t.palette.common.white, 0.2), backdropFilter: 'blur(6px)', flexShrink: 0 }}><AssignmentTurnedInIcon /></Box>
-              <Box>
-                <Typography variant="h5" fontWeight={950} lineHeight={1.1} letterSpacing="-0.02em">{isStaff ? 'Asset Request Approvals' : 'My Asset Requests'}</Typography>
-                <Typography variant="body2" sx={{ opacity: 0.88, mt: 0.25, maxWidth: 560 }}>{isStaff ? 'Review device requests from staff. Approving a request assigns the device automatically.' : 'Track the devices you have requested and their status.'}</Typography>
-              </Box>
-            </Stack>
-            {!isStaff && <Button variant="contained" disableElevation startIcon={<DevicesIcon />} onClick={() => navigate('/assets')} sx={{ borderRadius: 3, fontWeight: 800, textTransform: 'none', whiteSpace: 'nowrap', bgcolor: 'common.white', color: 'primary.main', '&:hover': { bgcolor: (t) => alpha(t.palette.common.white, 0.9) } }}>Request a device</Button>}
-          </Stack>
-        </CardContent>
-      </Card>
+    <Box sx={ictPageSx}>
+      <IctPageHeader
+        icon={AssignmentTurnedInIcon}
+        title={isStaff ? 'Asset Request Approvals' : 'My Asset Requests'}
+        subtitle={isStaff ? 'Review device requests from staff. Approving a request assigns the device automatically.' : 'Track the devices you have requested and their status.'}
+        action={!isStaff ? <Button variant="contained" disableElevation startIcon={<DevicesIcon />} onClick={() => navigate('/assets')} sx={ictActionBtnSx}>Request a device</Button> : null}
+      />
 
       {isStaff && (
-        <Grid container spacing={2} sx={{ mb: 2.5 }}>
-          <Grid item xs={6} md={3}><StatCard label="Pending" value={counts.PENDING || 0} icon={HourglassIcon} color="warning" onClick={() => setTab('PENDING')} /></Grid>
-          <Grid item xs={6} md={3}><StatCard label="Approved" value={counts.APPROVED || 0} icon={ThumbUpIcon} color="success" onClick={() => setTab('APPROVED')} /></Grid>
-          <Grid item xs={6} md={3}><StatCard label="Rejected" value={counts.REJECTED || 0} icon={ThumbDownIcon} color="error" onClick={() => setTab('REJECTED')} /></Grid>
-          <Grid item xs={6} md={3}><StatCard label="Total shown" value={rows.length} icon={InboxIcon} color="primary" onClick={() => setTab('ALL')} /></Grid>
-        </Grid>
+        <IctStatRow>
+          <IctMiniCard label="Pending" value={counts.PENDING || 0} icon={HourglassIcon} color="warning" sub="Waiting for a decision" selected={tab === 'PENDING'} onClick={() => setTab('PENDING')} />
+          <IctMiniCard label="Approved" value={counts.APPROVED || 0} icon={ThumbUpIcon} color="success" sub="Device assigned" selected={tab === 'APPROVED'} onClick={() => setTab('APPROVED')} />
+          <IctMiniCard label="Rejected" value={counts.REJECTED || 0} icon={ThumbDownIcon} color="error" selected={tab === 'REJECTED'} onClick={() => setTab('REJECTED')} />
+          <IctMiniCard label="Total shown" value={rows.length} icon={InboxIcon} color="primary" selected={tab === 'ALL'} onClick={() => setTab('ALL')} />
+        </IctStatRow>
       )}
 
       {isStaff && (

@@ -64,7 +64,7 @@ export default function MyIctQueue() {
   const shown = filter === 'ALL' ? tickets : tickets.filter((t) => t.status === filter);
 
   return (
-    <IctShell icon={InboxIcon} title="My ICT Queue">
+    <IctShell icon={InboxIcon} title="My ICT Queue" subtitle="ICT issues assigned to you, with their SLA">
       <Grid container spacing={1.25} sx={{ mb: 1.5 }}>
         <Grid item xs={6} md={3}><IctMiniCard label="Open Assigned" value={loading ? '—' : meta.openCount} icon={ConfirmationNumberIcon} color="primary" /></Grid>
         <Grid item xs={6} md={3}><IctMiniCard label="Overdue SLA" value={loading ? '—' : meta.overdue} icon={WarningIcon} color="error" alert={!!meta.overdue} sub="Past target" /></Grid>

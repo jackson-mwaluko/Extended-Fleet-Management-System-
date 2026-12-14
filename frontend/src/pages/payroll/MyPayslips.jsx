@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
-import { Box, Card, Typography, Table, TableHead, TableRow, TableCell, TableBody, Dialog, DialogTitle, DialogContent, DialogActions, Button, Divider, Stack } from '@mui/material';
+import { Box, Card, Typography, Table, TableHead, TableRow, TableCell, TableBody, DialogContent, Button, Divider, Stack } from '@mui/material';
+import { Dialog, DialogTitle, DialogActions } from '../../components/common/ModernDialog.jsx';
 import SlipIcon from '@mui/icons-material/ReceiptLongOutlined';
 import NetIcon from '@mui/icons-material/PaymentsOutlined';
 import CountIcon from '@mui/icons-material/FolderCopyOutlined';

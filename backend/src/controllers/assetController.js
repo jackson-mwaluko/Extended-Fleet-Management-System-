@@ -61,35 +61,42 @@ export const listAssets = asyncHandler(async (req, res) => {
   // visible to all-access users and to anyone (they're unscoped).
   const scope = await publishableScopeWhere(req.user, req.actingCompanyId);
 
-  const where = {
+  // type may be one type or a comma-separated list (the ICT dashboard groups routers and switches).
+  const types = String(type || '').split(',').map((t) => t.trim()).filter(Boolean);
+  const base = {
     ...scope,
-    ...(type && { type }),
+    ...(types.length === 1 && { type: types[0] }),
+    ...(types.length > 1 && { type: { in: types } }),
     ...(categoryId && { categoryId }),
-    // Non-staff can only ever see free (in-stock) assets — never who has what.
-    ...(isStaff ? (status && { status }) : { status: 'IN_STOCK' }),
     // Drivers must not see the ICT device catalogue: they only browse assets that
     // the Workshop or SHEQ teams have provisioned for the field.
     ...(req.user.role === 'DRIVER' ? { sourceModule: { in: ['WORKSHOP', 'SHEQ'] } } : {}),
+    // Under AND so the search does not replace the company scope's own OR.
     ...(search && {
-      OR: [
+      AND: [{ OR: [
         { name: { contains: search, mode: 'insensitive' } },
         { assetCode: { contains: search, mode: 'insensitive' } },
         { serialNumber: { contains: search, mode: 'insensitive' } },
         { model: { contains: search, mode: 'insensitive' } },
         { manufacturer: { contains: search, mode: 'insensitive' } },
-      ],
+      ] }],
     }),
   };
+  // Non-staff can only ever see free (in-stock) assets — never who has what.
+  const where = { ...base, ...(isStaff ? (status && { status }) : { status: 'IN_STOCK' }) };
 
   // Staff see vendor + current assignee; everyone else gets a lean, anonymised list.
   const include = isStaff ? assetInclude : { vendor: { select: { id: true, name: true } } };
 
-  const [items, total] = await Promise.all([
+  const [items, total, statusGroups] = await Promise.all([
     prisma.asset.findMany({ where, include, orderBy: { createdAt: 'desc' }, skip, take: Number(limit) }),
     prisma.asset.count({ where }),
+    // Staff get counts by status for the other filters, for the status tiles.
+    isStaff ? prisma.asset.groupBy({ by: ['status'], where: base, _count: { _all: true } }) : Promise.resolve([]),
   ]);
+  const byStatus = Object.fromEntries(statusGroups.map((g) => [g.status, g._count._all]));
 
-  res.json({ success: true, data: items, meta: { total, page: Number(page), limit: Number(limit) } });
+  res.json({ success: true, data: items, meta: { total, page: Number(page), limit: Number(limit), ...(isStaff && { byStatus }) } });
 });
 
 // GET /api/assets/:id

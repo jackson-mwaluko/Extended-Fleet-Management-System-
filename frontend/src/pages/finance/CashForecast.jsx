@@ -6,9 +6,9 @@
  */
 import { useMemo, useState } from 'react';
 import {
-  Alert, Box, Button, Chip, Dialog, DialogActions, DialogContent, DialogTitle, Grid, IconButton, MenuItem,
-  Stack, TextField, Tooltip, Typography, useTheme,
+  Alert, Box, Button, Chip, DialogContent, Grid, IconButton, MenuItem, Stack, TextField, Tooltip, Typography, useTheme,
 } from '@mui/material';
+import { Dialog, DialogActions, DialogTitle } from '../../components/common/ModernDialog.jsx';
 import {
   CartesianGrid, Legend, Line, LineChart, ReferenceLine, ResponsiveContainer, Tooltip as ChartTooltip, XAxis, YAxis,
 } from 'recharts';

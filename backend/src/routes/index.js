@@ -50,6 +50,9 @@ import * as wsAnalytics from '../controllers/workshop/analyticsController.js';
 import * as wsReg from '../controllers/workshop/registersController.js';
 import * as stores from '../controllers/workshop/storesController.js';
 import * as procurement from '../controllers/workshop/procurementController.js';
+import * as sourcing from '../controllers/workshop/sourcingController.js';
+import * as procurementRequests from '../controllers/procurement/requestsController.js';
+import { docUpload } from '../controllers/filesController.js';
 import * as ictFinance from '../controllers/ictFinanceController.js';
 import * as toner from '../controllers/tonerController.js';
 import * as inventory from '../controllers/inventoryController.js';
@@ -77,6 +80,7 @@ import * as assetCategories from '../controllers/assetCategoryController.js';
 import * as files from '../controllers/filesController.js';
 import fleetRoutes, { fleetPublicRouter } from './fleet.js';
 import financeRoutes from './finance.js';
+import aiRoutes from './ai.js';
 import approvalsRoutes from './approvals.js';
 import paymentRequestRoutes from './paymentRequests.js';
 import insuranceRoutes from './insurance.js';
@@ -126,6 +130,8 @@ router.use('/auth', authRouter);
 const dashRouter = Router();
 dashRouter.use(authenticate);
 dashRouter.get('/stats', requireSubscribedModule('ict'), executiveModuleAccess('ict'), dashboard.dashboardStats);
+// The ICT operations dashboard (legacy tickets and unified ICT issues together).
+dashRouter.get('/ict', requireSubscribedModule('ict'), executiveModuleAccess('ict'), dashboard.ictDashboard);
 dashRouter.get('/gm', authorize('SUPER_ADMIN', 'GENERAL_MANAGER'), gmOverview.gmOverview);
 dashRouter.get('/super-admin', authorize('SUPER_ADMIN'), platformOverview.superAdminOverview);
 dashRouter.get('/executive/period', authorize('SUPER_ADMIN','GCEO','GCFO','GENERAL_MANAGER'), executive.executivePeriod);
@@ -444,52 +450,6 @@ workshopRouter.post('/removed-parts', workshopManage, wsReg.createRemovedPart);
 workshopRouter.patch('/removed-parts/:id', workshopManage, wsReg.dispositionPart);
 workshopRouter.get('/garages', wsReg.listGarages);
 workshopRouter.post('/garages', workshopManage, wsReg.createGarage);
-// Stores (Workshop & Stores phase 1): roles are checked in the controller (store keepers act on their own store).
-workshopRouter.get('/stores/meta', stores.meta);
-workshopRouter.get('/stores/overview', stores.overview);
-workshopRouter.get('/stores/valuation', stores.valuation);
-workshopRouter.post('/stores/warehouses', stores.createWarehouse);
-workshopRouter.patch('/stores/warehouses/:id', stores.updateWarehouse);
-workshopRouter.get('/stores/stock', stores.listStock);
-workshopRouter.post('/stores/items', stores.createItem);
-workshopRouter.patch('/stores/items/:id', stores.updateItem);
-workshopRouter.patch('/stores/balances/:id', stores.updateBalance);
-workshopRouter.get('/stores/receipts', stores.listReceipts);
-workshopRouter.post('/stores/receipts', stores.receive);
-workshopRouter.post('/stores/transfers', stores.transfer);
-workshopRouter.post('/stores/adjustments', stores.adjust);
-workshopRouter.get('/stores/movements', stores.listMovements);
-workshopRouter.get('/stores/requisitions', stores.listRequisitions);
-workshopRouter.post('/stores/requisitions', stores.createRequisitionHandler);
-workshopRouter.get('/stores/requisitions/:id', stores.getRequisition);
-workshopRouter.post('/stores/requisitions/:id/approve', stores.approveRequisitionHandler);
-workshopRouter.post('/stores/requisitions/:id/reject', stores.rejectRequisitionHandler);
-workshopRouter.post('/stores/requisitions/:id/issue', stores.issueRequisitionHandler);
-workshopRouter.post('/stores/requisitions/:id/return', stores.returnRequisitionHandler);
-workshopRouter.post('/stores/requisitions/:id/close', stores.closeRequisitionHandler);
-workshopRouter.post('/stores/requisitions/:id/reserve', stores.reserveRequisitionHandler);
-workshopRouter.get('/stores/counts', stores.listCounts);
-workshopRouter.post('/stores/counts', stores.openCountHandler);
-workshopRouter.get('/stores/counts/:id', stores.getCount);
-workshopRouter.patch('/stores/counts/:id', stores.saveCountHandler);
-workshopRouter.post('/stores/counts/:id/post', stores.postCountHandler);
-workshopRouter.post('/stores/counts/:id/cancel', stores.cancelCountHandler);
-// Procurement: purchase requisition → purchase order → goods received (approval is in /approvals/purchase).
-workshopRouter.get('/stores/procurement/overview', procurement.procurementOverview);
-workshopRouter.put('/stores/procurement/settings', procurement.putProcurementSettings);
-workshopRouter.get('/stores/purchase-requisitions', procurement.listPurchaseRequisitions);
-workshopRouter.post('/stores/purchase-requisitions', procurement.createPurchaseRequisitionHandler);
-workshopRouter.get('/stores/purchase-requisitions/prefill/shortage', procurement.shortagePrefillHandler);
-workshopRouter.get('/stores/purchase-requisitions/prefill/reorder', procurement.reorderPrefillHandler);
-workshopRouter.get('/stores/purchase-requisitions/:id', procurement.getPurchaseRequisition);
-workshopRouter.post('/stores/purchase-requisitions/:id/resubmit', procurement.resubmitPurchaseRequisitionHandler);
-workshopRouter.post('/stores/purchase-requisitions/:id/cancel', procurement.cancelPurchaseRequisitionHandler);
-workshopRouter.get('/stores/purchase-orders', procurement.listPurchaseOrders);
-workshopRouter.post('/stores/purchase-orders', procurement.createPurchaseOrderHandler);
-workshopRouter.get('/stores/purchase-orders/:id', procurement.getPurchaseOrder);
-workshopRouter.post('/stores/purchase-orders/:id/receive', procurement.receiveGoodsHandler);
-workshopRouter.post('/stores/purchase-orders/:id/cancel', procurement.cancelPurchaseOrderHandler);
-workshopRouter.get('/stores/goods-receipts', procurement.listGoodsReceipts);
 
 // ICT purchasing: the same requisitions, orders and receipts, for ICT equipment, licences and services
 // (category ICT, its own approval chain). Open to ICT on an ICT subscription, not Workshop's.
@@ -503,10 +463,12 @@ ictPurchasingRouter.post('/purchase-requisitions/:id/resubmit', procurement.resu
 ictPurchasingRouter.post('/purchase-requisitions/:id/cancel', procurement.cancelPurchaseRequisitionHandler);
 ictPurchasingRouter.get('/purchase-orders', procurement.listPurchaseOrders);
 ictPurchasingRouter.post('/purchase-orders', procurement.createPurchaseOrderHandler);
+ictPurchasingRouter.get('/purchase-orders/:id/pdf', procurement.purchaseOrderPdfHandler);
 ictPurchasingRouter.get('/purchase-orders/:id', procurement.getPurchaseOrder);
 ictPurchasingRouter.post('/purchase-orders/:id/receive', procurement.receiveGoodsHandler);
 ictPurchasingRouter.post('/purchase-orders/:id/cancel', procurement.cancelPurchaseOrderHandler);
 ictPurchasingRouter.get('/goods-receipts', procurement.listGoodsReceipts);
+ictPurchasingRouter.post('/goods-receipts/:id/returned', procurement.returnedToSupplier);
 router.use('/ict/purchasing', ictPurchasingRouter);
 // ICT renewals, spend and budget (ICT ↔ Finance phase 2): renewals go to Finance as payment requests.
 const ictFinanceRouter = Router();
@@ -518,6 +480,94 @@ ictFinanceRouter.get('/spend', ictFinance.spend);
 ictFinanceRouter.get('/budget', ictFinance.getBudgetHandler);
 ictFinanceRouter.put('/budget', ictFinance.putBudgetHandler);
 router.use('/ict/finance', ictFinanceRouter);
+// Stores & Procurement: its own module (stock, requisitions, counts, purchase requisitions,
+// orders and goods received), separate from Workshop. Roles are checked in the controllers
+// (store keepers act on their own store). /workshop/stores stays as the old address of the same API.
+const storesRouter = Router();
+storesRouter.use(authenticate, requireSubscribedModule('stores'), executiveModuleAccess('stores'));
+storesRouter.get('/meta', stores.meta);
+storesRouter.get('/overview', stores.overview);
+storesRouter.get('/valuation', stores.valuation);
+storesRouter.post('/warehouses', stores.createWarehouse);
+storesRouter.patch('/warehouses/:id', stores.updateWarehouse);
+storesRouter.get('/stock', stores.listStock);
+storesRouter.post('/items', stores.createItem);
+storesRouter.patch('/items/:id', stores.updateItem);
+storesRouter.patch('/balances/:id', stores.updateBalance);
+storesRouter.get('/receipts', stores.listReceipts);
+storesRouter.post('/receipts', stores.receive);
+storesRouter.post('/transfers', stores.transfer);
+storesRouter.post('/adjustments', stores.adjust);
+storesRouter.get('/movements', stores.listMovements);
+storesRouter.get('/analytics', stores.analytics);
+storesRouter.get('/dashboard', stores.dashboard);
+storesRouter.get('/requisitions', stores.listRequisitions);
+storesRouter.post('/requisitions', stores.createRequisitionHandler);
+storesRouter.get('/requisitions/:id', stores.getRequisition);
+storesRouter.post('/requisitions/:id/approve', stores.approveRequisitionHandler);
+storesRouter.post('/requisitions/:id/reject', stores.rejectRequisitionHandler);
+storesRouter.post('/requisitions/:id/issue', stores.issueRequisitionHandler);
+storesRouter.post('/requisitions/:id/return', stores.returnRequisitionHandler);
+storesRouter.post('/requisitions/:id/close', stores.closeRequisitionHandler);
+storesRouter.post('/requisitions/:id/reserve', stores.reserveRequisitionHandler);
+storesRouter.get('/counts', stores.listCounts);
+storesRouter.post('/counts', stores.openCountHandler);
+storesRouter.get('/counts/:id', stores.getCount);
+storesRouter.patch('/counts/:id', stores.saveCountHandler);
+storesRouter.post('/counts/:id/post', stores.postCountHandler);
+storesRouter.post('/counts/:id/cancel', stores.cancelCountHandler);
+// Procurement: purchase requisition → purchase order → goods received (approval is in /approvals/purchase).
+storesRouter.get('/procurement/overview', procurement.procurementOverview);
+storesRouter.put('/procurement/settings', procurement.putProcurementSettings);
+storesRouter.get('/purchase-requisitions', procurement.listPurchaseRequisitions);
+storesRouter.post('/purchase-requisitions', procurement.createPurchaseRequisitionHandler);
+storesRouter.get('/purchase-requisitions/prefill/shortage', procurement.shortagePrefillHandler);
+storesRouter.get('/purchase-requisitions/prefill/reorder', procurement.reorderPrefillHandler);
+storesRouter.get('/purchase-requisitions/:id', procurement.getPurchaseRequisition);
+storesRouter.post('/purchase-requisitions/:id/resubmit', procurement.resubmitPurchaseRequisitionHandler);
+storesRouter.post('/purchase-requisitions/:id/cancel', procurement.cancelPurchaseRequisitionHandler);
+storesRouter.get('/purchase-orders', procurement.listPurchaseOrders);
+storesRouter.post('/purchase-orders', procurement.createPurchaseOrderHandler);
+storesRouter.get('/purchase-orders/:id/pdf', procurement.purchaseOrderPdfHandler);
+storesRouter.get('/purchase-orders/:id', procurement.getPurchaseOrder);
+storesRouter.post('/purchase-orders/:id/receive', procurement.receiveGoodsHandler);
+storesRouter.post('/purchase-orders/:id/cancel', procurement.cancelPurchaseOrderHandler);
+storesRouter.get('/goods-receipts', procurement.listGoodsReceipts);
+storesRouter.post('/goods-receipts/:id/returned', procurement.returnedToSupplier);
+// Suppliers and sourcing (Stores & Procurement phase B).
+storesRouter.get('/suppliers', sourcing.suppliers);
+storesRouter.post('/suppliers', sourcing.createSupplier);
+storesRouter.patch('/suppliers/:vendorId', sourcing.updateSupplier);
+storesRouter.get('/items/:id/prices', sourcing.itemPrices);
+storesRouter.post('/price-check', sourcing.checkPrices);
+storesRouter.get('/rfqs', sourcing.listRfqs);
+storesRouter.post('/rfqs', sourcing.postRfq);
+storesRouter.get('/rfqs/:id', sourcing.getRfq);
+storesRouter.post('/rfqs/:id/quotes', sourcing.postQuote);
+storesRouter.put('/rfqs/:id/quotes/:quoteId', sourcing.putQuote);
+storesRouter.post('/rfqs/:id/quotes/:quoteId/decline', sourcing.postDecline);
+storesRouter.post('/rfqs/:id/award', sourcing.postAward);
+storesRouter.post('/rfqs/:id/recommend', sourcing.postRecommend);
+storesRouter.post('/rfqs/:id/quotes/:quoteId/documents', docUpload.single('file'), sourcing.postQuoteDocument);
+storesRouter.post('/rfqs/:id/cancel', sourcing.postCancel);
+router.use('/stores', storesRouter);
+
+// Centralized procurement: every department raises requests here; Procurement works one queue.
+// Open to every signed-in user (each request checks who may see or act on it), on the Stores module.
+const procurementRouter = Router();
+procurementRouter.use(authenticate, requireSubscribedModule('stores'));
+procurementRouter.get('/meta', procurementRequests.meta);
+procurementRouter.get('/queue', procurementRequests.queue);
+procurementRouter.get('/requests/mine', procurementRequests.mine);
+procurementRouter.get('/requests/linked', procurementRequests.linked);
+procurementRouter.post('/requests', procurementRequests.create);
+procurementRouter.get('/requests/:id', procurementRequests.detail);
+procurementRouter.post('/requests/:id/assign', procurementRequests.assign);
+procurementRouter.post('/requests/:id/confirm-receipt', procurementRequests.confirm);
+procurementRouter.post('/requests/:id/comments', procurementRequests.comment);
+procurementRouter.post('/requests/:id/documents', docUpload.single('file'), procurementRequests.document);
+router.use('/procurement', procurementRouter);
+router.use('/workshop/stores', storesRouter);
 router.use('/workshop', workshopRouter);
 
 /* ICT Document Portal — staff only */
@@ -850,6 +900,7 @@ router.use('/activity', activityRouter);
 router.use('/fleet', fleetRoutes);
 // Financial Management & Trip Costing (the "finance" module).
 router.use('/finance', financeRoutes);
+router.use('/ai', aiRoutes);
 // Configurable approval chains (trip expenses) and each user's approvals inbox.
 router.use('/approvals', approvalsRoutes);
 router.use('/payment-requests', paymentRequestRoutes);

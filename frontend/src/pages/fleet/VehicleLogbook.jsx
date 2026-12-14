@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useState, useCallback } from 'react';
 import {
-  Box, ButtonBase, Grid, IconButton, Skeleton, Tooltip, Typography, Stack, TextField, MenuItem, Button,
-  Dialog, DialogTitle, DialogContent, DialogActions, Alert,
+  Box, ButtonBase, Grid, IconButton, Skeleton, Tooltip, Typography, Stack, TextField, MenuItem, Button, DialogContent, Alert,
 } from '@mui/material';
+import { Dialog, DialogTitle, DialogActions } from '../../components/common/ModernDialog.jsx';
 import { alpha } from '@mui/material/styles';
 import AddIcon from '@mui/icons-material/Add';
 import RouteIcon from '@mui/icons-material/RouteOutlined';

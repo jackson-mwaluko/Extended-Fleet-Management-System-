@@ -20,6 +20,8 @@ import {
   ExportButton, Fact, LOSS_CAUSES, LOSS_STATUS, LossStatus, Ratio, btnSx, cap, causeLabel, errorText, fmt, fmtDate, litres, money,
 } from './_fuelUi.jsx';
 import { DetailShimmer } from '../../components/common/Shimmer.jsx';
+import AssistantIcon from '@mui/icons-material/AutoAwesomeOutlined';
+import { askAi } from '../../components/ai/AiAssistant.jsx';
 
 const SOURCE = { DAILY_UPDATE: 'daily update', FUEL_REQUEST: 'fuel request', FILL_GAUGE: 'gauge at fill', POST_TRIP: 'post-trip check' };
 const thisMonth = () => new Date().toISOString().slice(0, 7);
@@ -78,12 +80,17 @@ function CaseDrawer({ id, access, onClose, onChanged }) {
   };
   const calc = c?.calculation || {};
   return (
-    <Drawer anchor="right" open={!!id} onClose={onClose} PaperProps={{ sx: { width: { xs: '100%', md: 680 } } }}>
+    <Drawer anchor="right" open={!!id} onClose={onClose} disableEnforceFocus PaperProps={{ sx: { width: { xs: '100%', md: 680 } } }}>
       <Stack direction="row" alignItems="center" spacing={1} sx={{ p: 2, borderBottom: '1px solid', borderColor: 'divider' }}>
         <Box sx={{ flex: 1 }}>
           <Typography fontWeight={850}>{c?.number || 'Fuel loss case'}</Typography>
           {c && <Typography variant="caption" color="text.secondary">Trip {c.tripNumber} · {c.horseReg} · opened {fmtDate(c.createdAt)} ({cap(c.detectedBy)})</Typography>}
         </Box>
+        {c && !isDriver && (
+          <Button size="small" startIcon={<AssistantIcon />} sx={btnSx}
+            onClick={() => askAi(`Summarise fuel loss case ${c.number}: what most likely explains the excess fuel, what evidence is missing (tank readings, receipts, GPS km, fills), and what should be checked before a decision. Do not decide who is at fault.`)}
+          >Ask AI</Button>
+        )}
         {c && <LossStatus status={c.status} />}
         <IconButton onClick={onClose}><CloseIcon /></IconButton>
       </Stack>

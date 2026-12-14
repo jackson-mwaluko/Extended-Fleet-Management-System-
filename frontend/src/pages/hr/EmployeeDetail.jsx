@@ -6,9 +6,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import {
-  Alert, Avatar, Box, Button, ButtonBase, Chip, Dialog, DialogContent, Divider, IconButton, ListItemIcon, ListItemText,
-  Menu, MenuItem, Skeleton, Stack, Tab, Tabs, TextField, Tooltip, Typography,
+  Alert, Avatar, Box, Button, ButtonBase, Chip, DialogContent, Divider, IconButton, ListItemIcon, ListItemText, Menu, MenuItem, Skeleton, Stack, Tab, Tabs, TextField, Tooltip, Typography,
 } from '@mui/material';
+import { Dialog } from '../../components/common/ModernDialog.jsx';
 import { alpha } from '@mui/material/styles';
 import ArrowBackIcon from '@mui/icons-material/ArrowBackRounded';
 import AddIcon from '@mui/icons-material/AddRounded';
@@ -42,6 +42,7 @@ import StepDocumentDialog, { fileProblem } from '../../components/hr/StepDocumen
 import { api } from '../../api/client.js';
 import { useAuth } from '../../context/AuthContext.jsx';
 import { useToast } from '../../context/ToastContext.jsx';
+import { useConfirm } from '../../context/ConfirmContext.jsx';
 import { hasHrPermission } from '../../utils/hrPermissions.js';
 import { usePayrollPermissions } from '../../utils/payrollPermissions.js';
 import { LICENCE_CHIP } from './Employees.jsx';
@@ -51,6 +52,7 @@ import { TYPE } from '../../theme/typeScale.js';
 import {
   FIGURE, IconTile, fit, hrButtonSx, hrCard, hrFieldSx,
 } from '../../components/hr/hrUi.jsx';
+import { PurchasesForRecord } from '../procurement/RequestParts.jsx';
 
 /* ── Look ───────────────────────────────────────────────────────────────── */
 
@@ -364,6 +366,7 @@ export default function EmployeeDetail() {
   const [searchParams, setSearchParams] = useSearchParams();
   const { user } = useAuth();
   const { toast } = useToast();
+  const confirmBox = useConfirm();
   const payroll = usePayrollPermissions();
 
   const canEdit = hasHrPermission(user, 'hr.employee.edit');
@@ -577,7 +580,7 @@ export default function EmployeeDetail() {
 
   const removeEmployee = async () => {
     setMenu(null);
-    if (!window.confirm(`Delete ${emp.firstName} ${emp.lastName}? Their record is archived and hidden from HR lists.`)) return;
+    if (!(await confirmBox({ title: `Delete ${emp.firstName} ${emp.lastName}?`, message: 'Their record is archived and hidden from HR lists.', confirmLabel: 'Delete', tone: 'danger' }))) return;
     try { await api.delete(`/hr/employees/${id}`, { _silent: true }); toast.success('Employee deleted'); navigate('/hr/employees'); } catch (e) { toast.error(e.response?.data?.message || 'Could not delete'); }
   };
 
@@ -693,6 +696,15 @@ export default function EmployeeDetail() {
             <Field label="Login" value={emp.user ? `${emp.user.username || emp.user.email} · ${title(emp.user.role)}${emp.user.isActive === false ? ' (disabled)' : ''}` : 'No login'} />
             <Field label="Password" value={emp.user ? (emp.user.mustChangePassword ? 'Must change at next sign-in' : 'Set by the employee') : '—'} />
           </FieldGroup>
+        </Box>
+      )}
+
+      {/* Equipment and kit bought for this employee (onboarding, uniforms, tools). */}
+      {tab === 'overview' && (
+        <Box sx={{ mt: 2 }}>
+          <Panel icon={WorkIcon} title="Purchases">
+            <PurchasesForRecord source={{ type: 'EMPLOYEE', id: emp.id, label: `Employee ${emp.firstName} ${emp.lastName} (${emp.employeeNo})`, department: 'HR' }} title="Bought for this employee" />
+          </Panel>
         </Box>
       )}
 

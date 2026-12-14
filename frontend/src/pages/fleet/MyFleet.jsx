@@ -1,10 +1,9 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import {
-  Alert, Avatar, Box, Button, ButtonBase, Card, CardContent, Checkbox, Chip, Collapse,
-  Dialog, DialogActions, DialogContent, DialogTitle, Divider, Grid, IconButton, InputAdornment, LinearProgress,
-  ListItemIcon, ListItemText, Menu, MenuItem, Pagination, Stack, Tab, Tabs, TextField, Tooltip, Typography,
+  Alert, Avatar, Box, Button, ButtonBase, Card, CardContent, Checkbox, Chip, Collapse, DialogContent, Divider, Grid, IconButton, InputAdornment, LinearProgress, ListItemIcon, ListItemText, Menu, MenuItem, Pagination, Stack, Tab, Tabs, TextField, Tooltip, Typography,
 } from '@mui/material';
+import { Dialog, DialogActions, DialogTitle } from '../../components/common/ModernDialog.jsx';
 import { alpha, useTheme } from '@mui/material/styles';
 import ExpandMoreIcon from '@mui/icons-material/ExpandMore';
 import LocalShippingIcon from '@mui/icons-material/LocalShippingOutlined';

@@ -12,8 +12,9 @@ import PersonAddIcon from '@mui/icons-material/PersonAddAlt1Outlined';
 import { useFleetPermissions } from '../../utils/fleetPermissions.js';
 import HourglassIcon from '@mui/icons-material/HourglassTopRounded';
 import {
-  Alert, Avatar, Box, Button, Chip, CircularProgress, Dialog, DialogActions, DialogContent, DialogTitle, Divider, IconButton, LinearProgress, Stack, Tooltip, Typography,
+  Alert, Avatar, Box, Button, Chip, CircularProgress, DialogContent, Divider, IconButton, LinearProgress, Stack, Tooltip, Typography,
 } from '@mui/material';
+import { Dialog, DialogActions, DialogTitle } from '../../components/common/ModernDialog.jsx';
 import { alpha } from '@mui/material/styles';
 import PersonIcon from '@mui/icons-material/PersonOutline';
 import LocalShippingIcon from '@mui/icons-material/LocalShippingOutlined';

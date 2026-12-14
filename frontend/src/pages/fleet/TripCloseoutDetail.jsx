@@ -1,14 +1,15 @@
 import { useEffect, useState, useCallback } from 'react';
 import {
-  Box, Card, CardContent, Grid, Chip, Typography, Stack, Button, Tabs, Tab, Divider, Avatar,
-  Table, TableHead, TableRow, TableCell, TableBody, TextField, MenuItem, Alert, Tooltip, LinearProgress, Paper, Dialog, DialogTitle, DialogContent, DialogActions,
+  Box, Card, CardContent, Grid, Chip, Typography, Stack, Button, Tabs, Tab, Divider, Avatar, Table, TableHead, TableRow, TableCell, TableBody, TextField, MenuItem, Alert, Tooltip, LinearProgress, Paper, DialogContent,
 } from '@mui/material';
+import { Dialog, DialogTitle, DialogActions } from '../../components/common/ModernDialog.jsx';
 import ArrowBackIcon from '@mui/icons-material/ArrowBackOutlined';
 import AddIcon from '@mui/icons-material/Add';
 import LockOpenIcon from '@mui/icons-material/LockOpenOutlined';
 import { useParams, useNavigate } from 'react-router-dom';
 import { api } from '../../api/client.js';
 import { useToast } from '../../context/ToastContext.jsx';
+import { usePrompt } from '../../context/ConfirmContext.jsx';
 import { pretty, money } from './_shared.js';
 import { scoreColor, statusColor } from './TripCloseout.jsx';
 import { blobErrorMessage, downloadBlob } from '../../utils/downloadBlob.js';
@@ -30,6 +31,7 @@ export default function TripCloseoutDetail() {
   const { id } = useParams();
   const nav = useNavigate();
   const { toast } = useToast();
+  const ask = usePrompt();
   const [data, setData] = useState(null);
   const [tab, setTab] = useState(0);
   const [busy, setBusy] = useState(false);
@@ -50,14 +52,14 @@ export default function TripCloseoutDetail() {
 
   const signoff = async (decision) => {
     let comment;
-    if (decision === 'RETURNED') { comment = window.prompt('Reason to return for correction?'); if (!comment) return; }
+    if (decision === 'RETURNED') { comment = await ask({ title: 'Return for correction?', label: 'What must be corrected?', required: true, confirmLabel: 'Return' }); if (!comment) return; }
     setBusy(true);
     try { await api.post(`/fleet/closeout/${id}/signoff`, { decision, comment }, { _silent: true }); toast.success('Sign-off recorded'); load(); }
     catch (e) { toast.error(e.response?.data?.message || 'Sign-off failed'); }
     finally { setBusy(false); }
   };
   const reopen = async () => {
-    const reason = window.prompt('Reason to reopen this closed record?'); if (!reason) return;
+    const reason = await ask({ title: 'Reopen this closed record?', label: 'Reason to reopen', required: true, confirmLabel: 'Reopen' }); if (!reason) return;
     try { await api.post(`/fleet/closeout/${id}/reopen`, { reason }, { _silent: true }); toast.success('Record reopened'); load(); }
     catch (e) { toast.error(e.response?.data?.message || 'Could not reopen'); }
   };

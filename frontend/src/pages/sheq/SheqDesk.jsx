@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
-  Box, Button, ButtonBase, Dialog, DialogActions,
-  DialogContent, DialogTitle, InputAdornment, MenuItem, Skeleton, Stack, TextField, Typography,
+  Box, Button, ButtonBase, DialogContent, InputAdornment, MenuItem, Skeleton, Stack, TextField, Typography,
 } from '@mui/material';
+import { Dialog, DialogActions, DialogTitle } from '../../components/common/ModernDialog.jsx';
 import { alpha } from '@mui/material/styles';
 import AssignmentIndIcon from '@mui/icons-material/AssignmentIndRounded';
 import InboxIcon from '@mui/icons-material/MoveToInboxRounded';

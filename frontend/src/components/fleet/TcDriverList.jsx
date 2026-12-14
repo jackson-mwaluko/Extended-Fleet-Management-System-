@@ -8,8 +8,9 @@
  */
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
-  Alert, Box, Button, ButtonBase, Dialog, DialogActions, DialogContent, DialogTitle, Divider, IconButton, InputAdornment, Skeleton, Stack, TextField, Tooltip, Typography,
+  Alert, Box, Button, ButtonBase, DialogContent, Divider, IconButton, InputAdornment, Skeleton, Stack, TextField, Tooltip, Typography,
 } from '@mui/material';
+import { Dialog, DialogActions, DialogTitle } from '../common/ModernDialog.jsx';
 import { alpha } from '@mui/material/styles';
 import SearchIcon from '@mui/icons-material/Search';
 import PersonAddIcon from '@mui/icons-material/PersonAddAlt1Outlined';

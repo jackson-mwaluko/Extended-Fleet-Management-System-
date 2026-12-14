@@ -13,6 +13,10 @@ export const ROLE_RANK = {
   SHEQ_OFFICER: 2,
   COMPLIANCE_OFFICER: 2,
   DEPARTMENT_MANAGER: 2,
+  // Procurement team: kept below ICT staff (3) so rank gates give them nothing outside procurement.
+  PROCUREMENT_MANAGER: 2,
+  PROCUREMENT_OFFICER: 2,
+  PROCUREMENT_TRAINEE: 1,
   SHEQ_MANAGER: 4,
   COMPLIANCE_MANAGER: 4,
   WORKSHOP_MANAGER: 4,

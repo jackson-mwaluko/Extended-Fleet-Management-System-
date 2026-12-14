@@ -5,8 +5,9 @@
  */
 import { useEffect, useState } from 'react';
 import {
-  Box, Button, CircularProgress, Dialog, DialogActions, DialogContent, DialogTitle, Stack, Typography,
+  Box, Button, CircularProgress, DialogContent, Stack, Typography,
 } from '@mui/material';
+import { Dialog, DialogActions, DialogTitle } from '../common/ModernDialog.jsx';
 import { alpha } from '@mui/material/styles';
 import NoPhotoIcon from '@mui/icons-material/NoPhotographyOutlined';
 import { api } from '../../api/client.js';

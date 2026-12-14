@@ -29,6 +29,9 @@ import '../leave/leave_screens.dart';
 import '../finance/journals_screen.dart';
 import '../finance/invoices_screen.dart';
 import '../ops/approvals_tab.dart';
+import '../procurement/procurement_data.dart';
+import '../procurement/procurement_screens.dart';
+import '../procurement/receiving_screens.dart';
 
 /// Roles the server lets into the SHEQ operations screens (sheqOpsAccess).
 const _sheqScreenRoles = {
@@ -139,6 +142,21 @@ bool openNotificationLink(BuildContext context, String? link, {required String r
   }
   if (path == '/finance/receivables') {
     push(InvoicesScreen(initialView: uri.queryParameters['view'] == 'OVERDUE' ? 'OVERDUE' : 'OPEN'));
+    return true;
+  }
+  // Procurement: a request's notices open it (every department), the queue opens for buyers and Stores.
+  if (path == '/procurement/requests' || path.startsWith('/procurement/requests/')) {
+    final open = uri.queryParameters['open'];
+    push(open != null ? PurchaseRequestScreen(id: open) : const MyPurchaseRequestsScreen());
+    return true;
+  }
+  // Goods to receive, or rejected goods to send back: the receiving screen at the store.
+  if ((path == '/stores/receipts' || path == '/stores/purchasing') && goodsReceivingRoles.contains(role)) {
+    push(const GoodsReceivingScreen());
+    return true;
+  }
+  if (path == '/stores/requests' && procurementQueueRoles.contains(role)) {
+    push(const PurchaseQueueScreen());
     return true;
   }
   // Leave (in-app HR): approvals for approvers, otherwise my leave.

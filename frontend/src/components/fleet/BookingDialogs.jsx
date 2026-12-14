@@ -10,9 +10,9 @@
  */
 import { useEffect, useMemo, useState } from 'react';
 import {
-  Alert, Autocomplete, Box, Button, Chip, CircularProgress, Dialog, DialogActions, DialogContent, DialogTitle, Grid,
-  IconButton, Stack, TextField, ToggleButton, ToggleButtonGroup, Tooltip, Typography,
+  Alert, Autocomplete, Box, Button, Chip, CircularProgress, DialogContent, Grid, IconButton, Stack, TextField, ToggleButton, ToggleButtonGroup, Tooltip, Typography,
 } from '@mui/material';
+import { Dialog, DialogActions, DialogTitle } from '../common/ModernDialog.jsx';
 import { alpha } from '@mui/material/styles';
 import LocalShippingIcon from '@mui/icons-material/LocalShippingOutlined';
 import RvHookupIcon from '@mui/icons-material/RvHookupOutlined';

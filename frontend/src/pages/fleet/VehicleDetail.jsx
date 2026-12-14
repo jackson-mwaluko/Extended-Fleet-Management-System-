@@ -58,6 +58,7 @@ import { useCanOpenPath } from '../../utils/moduleAccess.js';
 import AssetCardPanel from '../../components/fleet/AssetCardPanel.jsx';
 import FleetQrLabelDialog from '../../components/fleet/FleetQrLabelDialog.jsx';
 import { useFleetPermissions } from '../../utils/fleetPermissions.js';
+import { PurchasesForRecord } from '../procurement/RequestParts.jsx';
 
 const TruckShowcase = lazy(() => import('../../components/fleet/TruckShowcase.jsx'));
 
@@ -421,6 +422,14 @@ export default function VehicleDetail() {
                 <Button variant="outlined" onClick={() => navigate('/fleet/trips')} sx={btnSx}>View trips</Button>
                 {v.qr?.token && <Button variant="contained" disableElevation onClick={() => navigate(`/fleet/qr-details/${encodeURIComponent(v.qr.token)}`)} sx={btnSx}>Open QR details</Button>}
               </Stack>
+            </CardContent>
+          </Card>
+        </Grid>
+        {/* Parts and repairs Procurement is buying for this truck. */}
+        <Grid item xs={12}>
+          <Card sx={softCard}>
+            <CardContent sx={{ p: { xs: 2, md: 2.5 } }}>
+              <PurchasesForRecord source={{ type: 'VEHICLE', id: v.id, label: `Truck ${v.registrationNumber}`, department: 'FLEET' }} title="Purchases for this truck" />
             </CardContent>
           </Card>
         </Grid>

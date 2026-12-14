@@ -1,6 +1,7 @@
 import { useEffect, useState, useCallback } from 'react';
 import { useParams } from 'react-router-dom';
-import { Box, Card, Typography, Button, Stack, Table, TableHead, TableRow, TableCell, TableBody, Dialog, DialogTitle, DialogContent, DialogActions, Divider, Alert, MenuItem, TextField, Tabs, Tab, InputAdornment } from '@mui/material';
+import { Box, Card, Typography, Button, Stack, Table, TableHead, TableRow, TableCell, TableBody, DialogContent, Divider, Alert, MenuItem, TextField, Tabs, Tab, InputAdornment } from '@mui/material';
+import { Dialog, DialogTitle, DialogActions } from '../../components/common/ModernDialog.jsx';
 import { alpha } from '@mui/material/styles';
 import RunIcon from '@mui/icons-material/ReceiptLongOutlined';
 import GrossIcon from '@mui/icons-material/AccountBalanceWalletOutlined';
@@ -14,6 +15,7 @@ import { Foot, HR, HrPageHeader, HrPanel, Kpi, Empty, Pill, fit, hrButtonSx, hrC
 import { TYPE } from '../../theme/typeScale.js';
 import { AmountRow, SubHead, dialogPaper, dialogTitleSx, tabsSx, toneOf } from './payrollUi.jsx';
 import { useToast } from '../../context/ToastContext.jsx';
+import { usePrompt } from '../../context/ConfirmContext.jsx';
 import { usePayrollPermissions } from '../../utils/payrollPermissions.js';
 import RunFinance from './RunFinance.jsx';
 import RunNotes from './RunNotes.jsx';
@@ -30,6 +32,7 @@ const RUN_TONE = { APPROVED: 'success', PAID: 'success', COMPLETED: 'success', R
 export default function PayrollRunDetail() {
   const { id } = useParams();
   const { toast } = useToast();
+  const ask = usePrompt();
   const { can, perms } = usePayrollPermissions();
   const { user } = useAuth() || {};
   const canSlips = perms.includes('payroll.payslip.view.all');
@@ -60,8 +63,8 @@ export default function PayrollRunDetail() {
   const payslips = () => act(() => api.post(`/payroll/runs/${id}/payslips`), 'Payslips generated');
   const bankFile = () => act(async () => { const r = await api.post(`/payroll/runs/${id}/bank-file`, { method: 'BANK_TRANSFER' }); await downloadFile(`/payroll/bank-batches/${r.data.data.id}/download`, `${r.data.data.reference}.csv`); }, 'Bank file generated');
   const decide = () => act(() => api.post(`/payroll/runs/${id}/decide`, decision).then(() => setDecideOpen(false)), 'Decision recorded');
-  const resolveEx = (exId) => {
-    const reason = window.prompt('Why is it safe to pay despite this exception?');
+  const resolveEx = async (exId) => {
+    const reason = await ask({ title: 'Override this exception?', label: 'Why is it safe to pay despite it?', required: true, confirmLabel: 'Override', tone: 'danger' });
     if (reason && reason.trim()) act(() => api.post(`/payroll/runs/${id}/exceptions/${exId}/resolve`, { status: 'OVERRIDDEN', reason }), 'Exception overridden');
   };
   const openSlip = async (slipId) => {

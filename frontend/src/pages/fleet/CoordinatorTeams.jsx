@@ -8,8 +8,9 @@
  */
 import { useCallback, useEffect, useState } from 'react';
 import {
-  Alert, Autocomplete, Box, Button, Chip, Dialog, DialogActions, DialogContent, DialogTitle, IconButton, Stack, Switch, TextField, Tooltip, Typography, FormControlLabel,
+  Alert, Autocomplete, Box, Button, Chip, DialogContent, IconButton, Stack, Switch, TextField, Tooltip, Typography, FormControlLabel,
 } from '@mui/material';
+import { Dialog, DialogActions, DialogTitle } from '../../components/common/ModernDialog.jsx';
 import { alpha } from '@mui/material/styles';
 import GroupsIcon from '@mui/icons-material/GroupsOutlined';
 import AddIcon from '@mui/icons-material/Add';

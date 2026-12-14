@@ -4,8 +4,9 @@
  */
 import { useState } from 'react';
 import {
-  Autocomplete, Box, Button, ButtonBase, Dialog, IconButton, InputAdornment, MenuItem, Radio, RadioGroup, FormControlLabel, Rating, Stack, Switch, TextField, Typography,
+  Autocomplete, Box, Button, ButtonBase, IconButton, InputAdornment, MenuItem, Radio, RadioGroup, FormControlLabel, Rating, Stack, Switch, TextField, Typography,
 } from '@mui/material';
+import { Dialog } from '../../components/common/ModernDialog.jsx';
 import { alpha } from '@mui/material/styles';
 import CloseIcon from '@mui/icons-material/CloseRounded';
 import GasIcon from '@mui/icons-material/LocalGasStationRounded';

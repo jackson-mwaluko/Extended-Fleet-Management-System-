@@ -6,8 +6,9 @@
  */
 import { useEffect, useState } from 'react';
 import {
-  Alert, Box, Button, ButtonBase, Dialog, DialogActions, DialogContent, DialogTitle, Grid, IconButton, MenuItem, Stack, TextField, Typography,
+  Alert, Box, Button, ButtonBase, DialogContent, Grid, IconButton, MenuItem, Stack, TextField, Typography,
 } from '@mui/material';
+import { Dialog, DialogActions, DialogTitle } from '../common/ModernDialog.jsx';
 import { alpha } from '@mui/material/styles';
 import CloseIcon from '@mui/icons-material/CloseRounded';
 import GasIcon from '@mui/icons-material/LocalGasStationOutlined';

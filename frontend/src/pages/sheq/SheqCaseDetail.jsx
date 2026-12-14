@@ -1,9 +1,9 @@
 import { Suspense, lazy, useCallback, useEffect, useMemo, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import {
-  Alert, Box, Button, Card, CardContent, Checkbox, Chip, Dialog, DialogActions, DialogContent, DialogTitle, Divider,
-  FormControlLabel, Grid, MenuItem, Stack, TextField, Typography,
+  Alert, Box, Button, Card, CardContent, Checkbox, Chip, DialogContent, Divider, FormControlLabel, Grid, MenuItem, Stack, TextField, Typography,
 } from '@mui/material';
+import { Dialog, DialogActions, DialogTitle } from '../../components/common/ModernDialog.jsx';
 import { alpha } from '@mui/material/styles';
 import LocalShippingIcon from '@mui/icons-material/LocalShippingOutlined';
 import PersonIcon from '@mui/icons-material/PersonOutline';
@@ -26,6 +26,7 @@ import { useAuth } from '../../context/AuthContext.jsx';
 import { pretty } from '../fleet/_shared.js';
 import { SheqCaseActionMenu, SheqCaseTabs, SheqFormDialog, SheqInvestigationStatusSelect, SheqWorkflowStepSelect, ROOT_CAUSE_CATEGORIES } from './_ui.jsx';
 import { cleanSheqIssueDescription, sheqCaseHeadline, sheqCategoryShort } from '../../utils/sheqCaseDisplay.js';
+import { PurchasesForRecord } from '../procurement/RequestParts.jsx';
 
 // The reported truck in 3D; downloads only when the tab is opened.
 const TruckTwinWorkspace = lazy(() => import('../../components/fleet/TruckTwinWorkspace.jsx'));
@@ -378,6 +379,8 @@ export default function SheqCaseDetail() {
         <Grid item xs={12} md={4}><Card><CardContent><Stack direction="row" spacing={1} alignItems="center"><LocalShippingIcon color="primary"/><Typography fontWeight={800}>Vehicle</Typography></Stack><Divider sx={{ my: 1.5 }} /><SummaryRow label="Registration" value={vehicle?.registrationNumber} /><SummaryRow label="Make / model" value={[vehicle?.make, vehicle?.model].filter(Boolean).join(' ') || '—'} /><SummaryRow label="Status" value={vehicle?.status} /><SummaryRow label="Odometer" value={vehicle?.currentOdometer ? `${Number(vehicle.currentOdometer).toLocaleString()} km` : '—'} />{vehicle?.id && <Button fullWidth sx={{ mt: 1.5 }} variant="outlined" onClick={() => navigate(`/fleet/vehicles/${vehicle.id}`)}>Open Fleet Profile</Button>}</CardContent></Card></Grid>
         <Grid item xs={12} md={4}><Card><CardContent><Stack direction="row" spacing={1} alignItems="center"><PersonIcon color="primary"/><Typography fontWeight={800}>Driver</Typography></Stack><Divider sx={{ my: 1.5 }} /><SummaryRow label="Name" value={driver?.displayName || 'Not linked'} /><SummaryRow label="Employee no" value={driver?.employee?.employeeNo || '—'} /><SummaryRow label="Phone" value={driver?.phone || '—'} /><SummaryRow label="Email" value={driver?.employee?.companyEmail || '—'} /><SummaryRow label="Licence" value={driver?.licenceNumber ? `${driver.licenceNumber}${driver.licenceClass ? ` (${driver.licenceClass})` : ''}` : '—'} /><SummaryRow label="Licence expiry" value={driver?.licenceExpiry ? new Date(driver.licenceExpiry).toLocaleDateString() : '—'} /><SummaryRow label="Safety score" value={driver?.safetyScore != null ? `${driver.safetyScore}/100` : '—'} /><SummaryRow label="Risk rating" value={driver?.riskRating ?? '—'} />{driver?.phone && <Button fullWidth sx={{ mt: 1.5 }} startIcon={<PhoneIcon />} href={`tel:${driver.phone}`}>Call driver</Button>}</CardContent></Card></Grid>
         <Grid item xs={12} md={4}><Card><CardContent><Stack direction="row" spacing={1} alignItems="center"><TimelineIcon color="primary"/><Typography fontWeight={800}>Trip safety</Typography></Stack><Divider sx={{ my: 1.5 }} /><SummaryRow label="Trip" value={trip?.number} /><SummaryRow label="Route" value={trip ? `${trip.origin || '—'} → ${trip.destination || '—'}` : '—'} /><SummaryRow label="Safety score" value={compliance?.safetyScore != null ? `${compliance.safetyScore}/100` : '—'} /><SummaryRow label="Violations" value={compliance?.totalViolations ?? 0} />{compliance?.id && <Button fullWidth sx={{ mt: 1.5 }} variant="outlined" onClick={() => navigate(`/fleet/closeout/${compliance.id}`)}>Open Trip Closeout</Button>}</CardContent></Card></Grid>
+        {/* What Procurement is buying for this case (PPE, repairs, signage…), and asking for more. */}
+        <Grid item xs={12}><Card><CardContent><PurchasesForRecord source={{ type: 'SHEQ_REPORT', id: report.id, label: `SHEQ case ${report.reportNumber}`, department: 'SHEQ' }} title="Purchases for this case" /></CardContent></Card></Grid>
         <Grid item xs={12}><Card><CardContent><Typography variant="subtitle1" fontWeight={800} gutterBottom>Linked safety events</Typography>{(compliance?.violations || []).slice(0,10).map((v) => <Alert key={v.id} severity={v.status === 'DISMISSED' ? 'info' : v.type === 'NO_GO_ZONE' ? 'error' : 'warning'} sx={{ mb: 1 }}><b>{pretty(v.type)}</b> · {v.location || 'Location not recorded'} · {v.recordedValue ?? '—'} / limit {v.allowedLimit ?? '—'} · {pretty(v.status)}</Alert>)}{!(compliance?.violations || []).length && <Typography color="text.secondary">No linked trip violations.</Typography>}</CardContent></Card></Grid>
       </Grid>}
 

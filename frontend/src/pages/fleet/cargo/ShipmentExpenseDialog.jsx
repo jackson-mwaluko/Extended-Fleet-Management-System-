@@ -11,8 +11,9 @@
  */
 import { useEffect, useMemo, useState } from 'react';
 import {
-  Alert, Box, Button, ButtonBase, Dialog, DialogActions, DialogContent, DialogTitle, Grid, IconButton, MenuItem, Stack, TextField, Tooltip, Typography,
+  Alert, Box, Button, ButtonBase, DialogContent, Grid, IconButton, MenuItem, Stack, TextField, Tooltip, Typography,
 } from '@mui/material';
+import { Dialog, DialogActions, DialogTitle } from '../../../components/common/ModernDialog.jsx';
 import { alpha } from '@mui/material/styles';
 import CloseIcon from '@mui/icons-material/CloseRounded';
 import AddIcon from '@mui/icons-material/AddRounded';
@@ -278,7 +279,7 @@ export default function ShipmentExpenseDialog({ open, trip, onClose, onSaved }) 
       </DialogActions>
 
       {/* A planned charge: confirm it was paid, nothing else to fill in */}
-      <Dialog open={!!confirm} onClose={() => !paying && setConfirm(null)} maxWidth="xs" fullWidth PaperProps={{ sx: { borderRadius: '14px' } }}>
+      <Dialog open={!!confirm} onClose={() => !paying && setConfirm(null)} maxWidth="xs" fullWidth PaperProps={{ sx: { borderRadius: '20px' } }}>
         {confirm && (<>
           <DialogTitle sx={{ fontWeight: 850, pb: 0.5 }}>Mark as paid?</DialogTitle>
           <DialogContent>

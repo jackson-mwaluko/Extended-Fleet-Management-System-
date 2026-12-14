@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
-import { Box, Card, Table, TableHead, TableRow, TableCell, TableBody, Button, Dialog, DialogTitle, DialogContent, DialogActions, TextField, MenuItem, Alert } from '@mui/material';
+import { Box, Card, Table, TableHead, TableRow, TableCell, TableBody, Button, DialogContent, TextField, MenuItem, Alert } from '@mui/material';
+import { Dialog, DialogTitle, DialogActions } from '../../components/common/ModernDialog.jsx';
 import AddIcon from '@mui/icons-material/Add';
 import LockPersonIcon from '@mui/icons-material/LockPersonOutlined';
 import ActiveIcon from '@mui/icons-material/VerifiedUserOutlined';

@@ -1,9 +1,8 @@
 import { useEffect, useState, useCallback } from 'react';
 import {
-  Box, Card, CardActionArea, Button, Stack, Typography, Grid, Avatar, IconButton,
-  Dialog, DialogTitle, DialogContent, DialogActions, TextField, Drawer, Divider,
-  ToggleButton, ToggleButtonGroup, Tooltip, Chip,
+  Box, Card, CardActionArea, Button, Stack, Typography, Grid, Avatar, IconButton, DialogContent, TextField, Drawer, Divider, ToggleButton, ToggleButtonGroup, Tooltip, Chip,
 } from '@mui/material';
+import { Dialog, DialogTitle, DialogActions } from '../components/common/ModernDialog.jsx';
 import { DataGrid } from '@mui/x-data-grid';
 import AddIcon from '@mui/icons-material/Add';
 import EditIcon from '@mui/icons-material/EditOutlined';

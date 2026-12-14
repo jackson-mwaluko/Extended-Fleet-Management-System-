@@ -11,9 +11,9 @@
  */
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
-  Box, Button, ButtonBase, Card, Dialog, DialogActions, DialogContent, IconButton, InputAdornment, LinearProgress, ListItemIcon, ListItemText, Menu, MenuItem,
-  Stack, Switch, Tab, Table, TableBody, TableCell, TableHead, TableRow, Tabs, TextField, Tooltip, Typography,
+  Box, Button, ButtonBase, Card, DialogContent, IconButton, InputAdornment, LinearProgress, ListItemIcon, ListItemText, Menu, MenuItem, Stack, Switch, Tab, Table, TableBody, TableCell, TableHead, TableRow, Tabs, TextField, Tooltip, Typography,
 } from '@mui/material';
+import { Dialog, DialogActions } from '../../components/common/ModernDialog.jsx';
 import { alpha } from '@mui/material/styles';
 import CalendarIcon from '@mui/icons-material/EventNoteOutlined';
 import MedicalIcon from '@mui/icons-material/MedicalServicesOutlined';

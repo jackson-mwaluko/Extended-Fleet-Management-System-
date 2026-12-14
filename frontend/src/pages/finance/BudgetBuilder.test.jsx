@@ -107,3 +107,76 @@ describe('Budget Builder', () => {
     expect(await screen.findByText('Choose a year')).toBeInTheDocument();
   });
 });
+
+describe('Budget Builder · Ask AI', () => {
+  const op = (o) => ({ routeId: '', account: '', fromMonth: 0, toMonth: 0, pct: 0, value: 0, target: 'NONE', reason: '', ...o });
+  const fuelOp = op({ type: 'FUEL_PRICE_CHANGE', fromMonth: 4, pct: 8, reason: 'Finance request' });
+  const volOp = op({ type: 'ROUTE_VOLUME', fromMonth: 5, toMonth: 5, pct: -10 });
+  const nextDrivers = { ...structuredClone(drivers), fuel: { price: 3050, changes: [{ fromMonth: 4, pct: 8 }] } };
+  const preview = (accountsChanged) => ({
+    drivers: nextDrivers,
+    accounts: accountsChanged,
+    scenarios: { base: { before: { net: -100 }, after: { net: -200 } }, downside: { before: { net: -300 }, after: { net: -400 } }, upside: { before: { net: 0 }, after: { net: -50 } } },
+  });
+  const proposal = {
+    summary: 'Diesel +8% from April and May trips -10%.',
+    questions: ['What rate should Dar – Moshi use?'],
+    varianceNotes: [{ account: 'COST:FUEL', label: 'Fuel', note: 'Higher diesel price from April.' }],
+    assumptionsNote: 'Diesel up 8% from April (Finance request).',
+    results: [
+      { index: 0, op: fuelOp, ok: true, description: 'Fuel price +8% from Apr' },
+      { index: 1, op: volOp, ok: true, description: 'Trips -10% in May on every included route' },
+      { index: 2, op: op({ type: 'ACCOUNT_CHANGE', account: 'REVENUE', pct: 5 }), ok: false, error: 'Transport revenue is built from routes: change the route drivers instead' },
+    ],
+    ...preview([{ key: 'COST:FUEL', label: 'Fuel', type: 'EXPENSE', beforeTotal: 1000, afterTotal: 1080, change: 80 }]),
+  };
+
+  it('hides Ask AI when the backend has no key', async () => {
+    show();
+    await screen.findByText('Dar – Moshi: only 2 trips in the baseline.');
+    expect(screen.queryByRole('button', { name: 'Ask AI' })).not.toBeInTheDocument();
+  });
+
+  it('proposes, lets the user untick a change, and adds the rest to the builder', async () => {
+    http.get.mockResolvedValue({ data: { data: { baseline, drivers: structuredClone(drivers), savedDrivers: false, aiEnabled: true } } });
+    http.post.mockImplementation(async (url, body) => {
+      if (url.endsWith('/ai/propose')) return { data: { data: proposal } };
+      if (url.endsWith('/ai/preview')) return { data: { data: preview(body.operations.length ? [{ key: 'COST:FUEL', label: 'Fuel', type: 'EXPENSE', beforeTotal: 1000, afterTotal: 1080, change: 80 }] : []) } };
+      if (url.endsWith('/calculate')) return { data: { data: calc } };
+      return { data: { data: { applied: ['REVENUE'], lines: 12 } } };
+    });
+    show();
+    fireEvent.click(await screen.findByRole('button', { name: 'Ask AI' }));
+    fireEvent.change(await screen.findByLabelText('Request'), { target: { value: 'Diesel up 8% from April, reduce May volumes by 10%' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Propose' }));
+
+    expect(await screen.findByText('Fuel price +8% from Apr')).toBeInTheDocument();
+    expect(http.post).toHaveBeenCalledWith('/finance/budgets/builder/ai/propose', expect.objectContaining({ budgetId: 'b2', request: 'Diesel up 8% from April, reduce May volumes by 10%' }));
+    expect(screen.getByText('• What rate should Dar – Moshi use?')).toBeInTheDocument();
+    expect(screen.getByText(/Not used: Transport revenue is built from routes/)).toBeInTheDocument();
+    expect(screen.getByText('Higher diesel price from April.', { exact: false })).toBeInTheDocument();
+    expect(screen.getByLabelText('Assumptions note')).toHaveValue('Diesel up 8% from April (Finance request).');
+
+    fireEvent.click(screen.getByLabelText('Use: Trips -10% in May on every included route'));
+    await waitFor(() => expect(http.post).toHaveBeenCalledWith('/finance/budgets/builder/ai/preview', expect.objectContaining({ operations: [fuelOp] })));
+    const useBtn = await screen.findByRole('button', { name: 'Use 1 change' });
+    await waitFor(() => expect(useBtn).toBeEnabled());
+    fireEvent.click(useBtn);
+
+    expect(toast.toast.success).toHaveBeenCalledWith('Added 1 change to the builder: check them, then apply');
+    expect(await screen.findByText(/Note for the draft's assumptions: Diesel up 8% from April/)).toBeInTheDocument();
+    await waitFor(() => expect(http.post).toHaveBeenCalledWith('/finance/budgets/builder/calculate', expect.objectContaining({ drivers: expect.objectContaining({ fuel: { price: 3050, changes: [{ fromMonth: 4, pct: 8 }] }, notes: 'Diesel up 8% from April (Finance request).' }) })));
+  });
+
+  it('shows the server message when AI is not available', async () => {
+    http.get.mockResolvedValue({ data: { data: { baseline, drivers: structuredClone(drivers), savedDrivers: false, aiEnabled: true } } });
+    http.post.mockImplementation(async (url) => {
+      if (url.endsWith('/ai/propose')) throw Object.assign(new Error('x'), { response: { data: { message: 'The AI service is busy: try again in a minute' } } });
+      return { data: { data: calc } };
+    });
+    show();
+    fireEvent.click(await screen.findByRole('button', { name: 'Ask AI' }));
+    fireEvent.click(await screen.findByText('What inputs are missing or weak?'));
+    expect(await screen.findByText('The AI service is busy: try again in a minute')).toBeInTheDocument();
+  });
+});

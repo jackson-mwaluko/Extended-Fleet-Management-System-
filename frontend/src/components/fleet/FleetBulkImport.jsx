@@ -1,9 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import {
-  Button, Dialog, DialogTitle, DialogContent, DialogActions, Stack, Typography, Alert,
-  List, ListItem, ListItemText, Box, LinearProgress, Chip, Card, alpha,
-  Checkbox, Table, TableBody, TableCell, TableContainer, TableHead, TableRow,
+  Button, DialogContent, Stack, Typography, Alert, List, ListItem, ListItemText, Box, LinearProgress, Chip, Card, alpha, Checkbox, Table, TableBody, TableCell, TableContainer, TableHead, TableRow,
 } from '@mui/material';
+import { Dialog, DialogTitle, DialogActions } from '../common/ModernDialog.jsx';
 import UploadFileIcon from '@mui/icons-material/UploadFileOutlined';
 import DescriptionIcon from '@mui/icons-material/DescriptionOutlined';
 import CloudUploadIcon from '@mui/icons-material/CloudUploadOutlined';

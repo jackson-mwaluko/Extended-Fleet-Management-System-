@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useState } from 'react';
 import {
-  Alert, Box, Button, Chip, Dialog, DialogActions, DialogContent, DialogTitle,
-  IconButton, ListItemIcon, ListItemText, Menu, Select, Stack, TextField, MenuItem, ToggleButton, ToggleButtonGroup, Typography,
+  Alert, Box, Button, Chip, DialogContent, IconButton, ListItemIcon, ListItemText, Menu, Select, Stack, TextField, MenuItem, ToggleButton, ToggleButtonGroup, Typography,
 } from '@mui/material';
+import { Dialog, DialogActions, DialogTitle } from '../../../components/common/ModernDialog.jsx';
 import { alpha, useTheme } from '@mui/material/styles';
 import CloseIcon from '@mui/icons-material/CloseRounded';
 import MoreIcon from '@mui/icons-material/MoreHorizRounded';

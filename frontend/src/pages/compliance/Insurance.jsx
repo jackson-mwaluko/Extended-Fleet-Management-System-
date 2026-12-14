@@ -7,9 +7,9 @@
  */
 import { useEffect, useMemo, useState } from 'react';
 import {
-  Alert, Autocomplete, Box, Button, Chip, Dialog, DialogActions, DialogContent, DialogTitle, Drawer,
-  Grid, IconButton, InputAdornment, Link, MenuItem, Stack, TextField, Typography,
+  Alert, Autocomplete, Box, Button, Chip, DialogContent, Drawer, Grid, IconButton, InputAdornment, Link, MenuItem, Stack, TextField, Typography,
 } from '@mui/material';
+import { Dialog, DialogActions, DialogTitle } from '../../components/common/ModernDialog.jsx';
 import { useSearchParams } from 'react-router-dom';
 import CloseIcon from '@mui/icons-material/Close';
 import ClaimIcon from '@mui/icons-material/CarCrashOutlined';

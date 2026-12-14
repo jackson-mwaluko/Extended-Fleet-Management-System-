@@ -214,7 +214,7 @@ final approvalsProvider = FutureProvider.autoDispose<List<ApprovalItem>>((ref) a
             kind: ApprovalKind.payment,
             id: purchase ? 'purchases:$id' : 'payments:$id',
             title: r.str('description') ?? r.str('number') ?? (purchase ? 'Purchase requisition' : 'Payment request'),
-            subtitle: join([r.str('number'), paymentDepartmentLabel(r), r.str('categoryLabel'), r.str('payee'), r.obj('source')?.str('label'), chainLevelText(r), r.obj('createdBy')?.str('name')]),
+            subtitle: join([r.str('number'), paymentDepartmentLabel(r), r.str('categoryLabel'), r.str('payee') ?? r.str('supplierName'), r.obj('source')?.str('label'), chainLevelText(r), r.obj('createdBy')?.str('name')]),
             amount: r.number('amount'),
             currency: r.str('currency'),
             at: r.date('waitingSince') ?? r.date('createdAt'),

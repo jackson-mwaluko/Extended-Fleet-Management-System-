@@ -1,9 +1,11 @@
 import { useEffect, useState, useCallback } from 'react';
-import { Box, Card, Checkbox, FormControlLabel, Tabs, Tab, Button, Stack, TextField, MenuItem, Dialog, DialogTitle, DialogContent, DialogActions, Grid, Chip, Table, TableHead, TableRow, TableCell, TableBody, Typography } from '@mui/material';
+import { Box, Card, Checkbox, FormControlLabel, Tabs, Tab, Button, Stack, TextField, MenuItem, DialogContent, Grid, Chip, Table, TableHead, TableRow, TableCell, TableBody, Typography } from '@mui/material';
+import { Dialog, DialogTitle, DialogActions } from '../../components/common/ModernDialog.jsx';
 import AddIcon from '@mui/icons-material/Add';
 import { api } from '../../api/client.js';
 
 import { useToast } from '../../context/ToastContext.jsx';
+import { usePrompt } from '../../context/ConfirmContext.jsx';
 import { useFleetPermissions } from '../../utils/fleetPermissions.js';
 import { pretty, money, approvalColor, nextApproval, EARNING_KINDS, EXPENSE_CATEGORIES } from './_shared.js';
 import { pageSx, PageHero } from './_ui.jsx';
@@ -11,6 +13,7 @@ import { ApprovalButtons, stamp } from '../../components/approvals/ApprovalChain
 
 export default function Finance() {
   const { toast } = useToast();
+  const ask = usePrompt();
   const { can } = useFleetPermissions();
   const [tab, setTab] = useState(0);
   const [earnings, setEarnings] = useState([]);
@@ -69,9 +72,8 @@ export default function Finance() {
   const transition = async (kind, id, to) => {
     let reason;
     if (['REJECTED', 'RETURNED'].includes(to)) {
-      // eslint-disable-next-line no-alert
-      reason = window.prompt(to === 'REJECTED' ? 'Reason for rejecting (required)' : 'Reason for returning (optional)');
-      if (reason === null || (to === 'REJECTED' && !reason.trim())) return;
+      reason = await ask({ title: to === 'REJECTED' ? 'Reject this request?' : 'Return this request?', label: to === 'REJECTED' ? 'Reason for rejecting' : 'Reason for returning (optional)', required: to === 'REJECTED', confirmLabel: to === 'REJECTED' ? 'Reject' : 'Return', tone: to === 'REJECTED' ? 'danger' : 'primary' });
+      if (reason === null) return;
     }
     try { await api.post(`/fleet/${kind}/${id}/transition`, { to, reason }); toast.success(pretty(to)); load(); } catch (e) { toast.error(e.response?.data?.message || 'Not allowed'); }
   };

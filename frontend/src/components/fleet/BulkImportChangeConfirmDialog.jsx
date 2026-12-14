@@ -1,6 +1,7 @@
 import {
-  Box, Button, Dialog, DialogActions, DialogContent, DialogTitle, Stack, Typography,
+  Box, Button, DialogContent, Stack, Typography,
 } from '@mui/material';
+import { Dialog, DialogActions, DialogTitle } from '../common/ModernDialog.jsx';
 
 export default function BulkImportChangeConfirmDialog({ open, rows = [], busy = false, onCancel, onConfirm }) {
   return (

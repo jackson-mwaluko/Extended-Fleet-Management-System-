@@ -1,10 +1,9 @@
 import { useEffect, useState, useCallback } from 'react';
 import { useSearchParams, useNavigate } from 'react-router-dom';
 import {
-  Box, Button, Stack, TextField, MenuItem, Dialog, DialogTitle,
-  DialogContent, DialogActions, Grid, InputAdornment, IconButton, Tooltip, Typography,
-  Drawer, Chip, ToggleButton, ToggleButtonGroup, Skeleton,
+  Box, Button, Stack, TextField, MenuItem, DialogContent, Grid, InputAdornment, IconButton, Tooltip, Typography, Drawer, Chip, ToggleButton, ToggleButtonGroup, Skeleton,
 } from '@mui/material';
+import { Dialog, DialogTitle, DialogActions } from '../components/common/ModernDialog.jsx';
 import { alpha } from '@mui/material/styles';
 import { DataGrid } from '@mui/x-data-grid';
 import AddIcon from '@mui/icons-material/Add';
@@ -18,6 +17,9 @@ import DeleteIcon from '@mui/icons-material/DeleteOutline';
 import QrCode2Icon from '@mui/icons-material/QrCode2';
 import ImageIcon from '@mui/icons-material/ImageOutlined';
 import DevicesOtherIcon from '@mui/icons-material/DevicesOtherOutlined';
+import Inventory2Icon from '@mui/icons-material/Inventory2Outlined';
+import BuildIcon from '@mui/icons-material/BuildOutlined';
+import ArchiveIcon from '@mui/icons-material/ArchiveOutlined';
 import { AppDatePicker } from '../components/common/DatePickers.jsx';
 import { api } from '../api/client.js';
 import { StatusChip } from '../components/common/ui.jsx';
@@ -29,14 +31,24 @@ import { useToast } from '../context/ToastContext.jsx';
 import { useAuth } from '../context/AuthContext.jsx';
 import { usePermissions } from '../utils/permissions.js';
 import AssetBrowse from './AssetBrowse.jsx';
-import { IctShell, ictPanelSx, ictActionBtnSx } from './ict/_ui.jsx';
+import { IctShell, IctMiniCard, IctStatRow, ictPanelSx, ictActionBtnSx } from './ict/_ui.jsx';
 
 const TYPES = ['LAPTOP', 'DESKTOP', 'PRINTER', 'ROUTER', 'SWITCH', 'UPS', 'MOBILE_PHONE', 'CCTV_DEVICE', 'OTHER'];
 const STATUSES = ['IN_STOCK', 'ASSIGNED', 'IN_REPAIR', 'RETIRED', 'DISPOSED', 'LOST'];
 const emptyForm = { assetCode: '', serialNumber: '', site: '', name: '', type: 'OTHER', model: '', manufacturer: '', location: '', status: 'IN_STOCK', companyId: '', categoryId: '', purchaseDate: '', warrantyStart: '', warrantyEnd: '' };
 
-const btnSx = { borderRadius: '6px', textTransform: 'none', fontWeight: 700 };
-const tablePanelHeight = { height: 'calc(100vh - 200px)', minHeight: 420, display: 'flex', flexDirection: 'column' };
+const btnSx = { borderRadius: '10px', textTransform: 'none', fontWeight: 800 };
+const dialogPaper = { sx: { borderRadius: '18px', backgroundImage: 'none' } };
+const TYPE_LABEL = { LAPTOP: 'Laptops', DESKTOP: 'Desktops', PRINTER: 'Printers', ROUTER: 'Routers', SWITCH: 'Switches', UPS: 'UPS', MOBILE_PHONE: 'Mobile phones', CCTV_DEVICE: 'CCTV devices', OTHER: 'Other' };
+const typeLabel = (v) => v.split(',').map((t) => TYPE_LABEL[t] || t).join(' & ');
+// The status tiles: each filters the list; Retired also stands for disposed and lost in the count.
+const STATUS_TILES = [
+  { key: 'IN_STOCK', label: 'In stock', tone: 'info', icon: Inventory2Icon, sub: 'Free to assign' },
+  { key: 'ASSIGNED', label: 'Assigned', tone: 'success', icon: AssignmentIndIcon, sub: 'With a person' },
+  { key: 'IN_REPAIR', label: 'In repair', tone: 'warning', icon: BuildIcon, sub: 'Out of service' },
+  { key: 'RETIRED', label: 'Retired', tone: 'secondary', icon: ArchiveIcon, sub: 'Disposed and lost too', also: ['DISPOSED', 'LOST'] },
+];
+const tablePanelHeight = { height: 'calc(100vh - 320px)', minHeight: 420, display: 'flex', flexDirection: 'column' };
 
 // Role-aware: staff get full management, everyone else gets the request catalog.
 export default function Assets() {
@@ -65,7 +77,8 @@ function StaffAssets() {
   });
   useEffect(() => { localStorage.setItem('fleetops.assetView', view === 'list' ? 'list' : 'table'); }, [view]);
   const [loading, setLoading] = useState(true);
-  const [filters, setFilters] = useState({ search: params.get('q') || '', categoryId: '', status: '' });
+  const [filters, setFilters] = useState({ search: params.get('q') || '', categoryId: '', status: params.get('status') || '', type: params.get('type') || '' });
+  const [byStatus, setByStatus] = useState({});
   const [dialog, setDialog] = useState(null); // 'create' | 'edit'
   const [form, setForm] = useState(emptyForm);
   const [imageFile, setImageFile] = useState(null);
@@ -78,12 +91,15 @@ function StaffAssets() {
       const params = Object.fromEntries(Object.entries(filters).filter(([, v]) => v));
       const { data } = await api.get('/assets', { params: { ...params, limit: 100 } });
       setRows(data.data);
+      setByStatus(data.meta?.byStatus || {});
     } finally {
       setLoading(false);
     }
   }, [filters]);
 
   useEffect(() => { load(); }, [load]);
+  // The ICT dashboard's "Register new asset" opens the form straight away.
+  useEffect(() => { if (params.get('new') === '1' && canManage) openCreate(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     api.get('/companies', { _silent: true }).then(({ data }) => setCompanies(data.data)).catch(() => {});
     api.get('/asset-categories', { _silent: true }).then(({ data }) => setCategories(data.data)).catch(() => {});
@@ -171,6 +187,8 @@ function StaffAssets() {
     }] : []),
   ];
 
+  const totalAssets = Object.values(byStatus).reduce((n, v) => n + v, 0);
+
   const openPublic = (row) => {
     const url = `${window.location.origin}/a/${encodeURIComponent(row.assetCode)}`;
     // Copy the shareable link, and open the public page in a new tab.
@@ -187,6 +205,7 @@ function StaffAssets() {
     <IctShell
       icon={DevicesOtherIcon}
       title="Asset Management"
+      subtitle="Every ICT device: who has it, where it is and what state it is in"
       action={(
         <Stack direction="row" spacing={0.75} flexWrap="wrap" useFlexGap alignItems="center">
           <ImportExportBar exportUrl="/assets/export.xlsx" importUrl={canDelete ? '/assets/import' : undefined} entity="assets" sampleColumns={['assetCode', 'serialNumber', 'name', 'type', 'status', 'site', 'model', 'manufacturer', 'location']} onImported={load} />
@@ -195,8 +214,18 @@ function StaffAssets() {
         </Stack>
       )}
     >
-      <Box sx={{ ...ictPanelSx, mb: 1.25 }}>
-        <Stack direction={{ xs: 'column', md: 'row' }} spacing={1} sx={{ p: 1.25 }}>
+      <IctStatRow columns={5}>
+        <IctMiniCard icon={DevicesOtherIcon} color="primary" label="All assets" value={totalAssets} sub={filters.type ? typeLabel(filters.type) : 'In your companies'}
+          selected={!filters.status} onClick={() => setFilters((f) => ({ ...f, status: '' }))} />
+        {STATUS_TILES.map((t) => (
+          <IctMiniCard key={t.key} icon={t.icon} color={t.tone} label={t.label} sub={t.sub}
+            value={[t.key, ...(t.also || [])].reduce((n, k) => n + (byStatus[k] || 0), 0)}
+            selected={filters.status === t.key} onClick={() => setFilters((f) => ({ ...f, status: f.status === t.key ? '' : t.key }))} />
+        ))}
+      </IctStatRow>
+
+      <Box sx={{ ...ictPanelSx, mb: 1.5 }}>
+        <Stack direction={{ xs: 'column', md: 'row' }} spacing={1} sx={{ p: 1.5 }}>
           <TextField size="small" placeholder="Search by code, name, serial, model…" value={filters.search}
             onChange={(e) => setFilters((f) => ({ ...f, search: e.target.value }))} sx={{ flex: 1 }}
             InputProps={{ startAdornment: <InputAdornment position="start"><SearchIcon fontSize="small" /></InputAdornment> }} />
@@ -204,17 +233,22 @@ function StaffAssets() {
             <MenuItem value="">All categories</MenuItem>
             {categories.map((c) => <MenuItem key={c.id} value={c.id}>{c.name}</MenuItem>)}
           </TextField>
+          <TextField select size="small" label="Type" value={filters.type} onChange={(e) => setFilters((f) => ({ ...f, type: e.target.value }))} sx={{ minWidth: 150 }}>
+            <MenuItem value="">All types</MenuItem>
+            {filters.type.includes(',') && <MenuItem value={filters.type}>{typeLabel(filters.type)}</MenuItem>}
+            {TYPES.map((t) => <MenuItem key={t} value={t}>{TYPE_LABEL[t]}</MenuItem>)}
+          </TextField>
           <TextField select size="small" label="Status" value={filters.status} onChange={(e) => setFilters((f) => ({ ...f, status: e.target.value }))} sx={{ minWidth: 140 }}>
             <MenuItem value="">All</MenuItem>
             {STATUSES.map((s) => <MenuItem key={s} value={s}>{s.replace(/_/g, ' ')}</MenuItem>)}
           </TextField>
-          <ToggleButtonGroup size="small" exclusive value={view} onChange={(_e, v) => v && setView(v)} sx={{ flexShrink: 0, '& .MuiToggleButton-root': { borderRadius: '6px !important', px: 1.15 } }}>
+          <ToggleButtonGroup size="small" exclusive value={view} onChange={(_e, v) => v && setView(v)} sx={{ flexShrink: 0, '& .MuiToggleButton-root': { px: 1.25 } }}>
             <ToggleButton value="list" aria-label="List view"><ViewModuleIcon fontSize="small" /></ToggleButton>
             <ToggleButton value="table" aria-label="Table view"><ViewListIcon fontSize="small" /></ToggleButton>
           </ToggleButtonGroup>
         </Stack>
-        <Box sx={{ px: 1.25, pb: 0.85, borderTop: 1, borderColor: 'divider' }}>
-          <Chip size="small" label={`${rows.length} asset${rows.length === 1 ? '' : 's'}`} sx={{ fontWeight: 700, borderRadius: '4px' }} />
+        <Box sx={{ px: 1.5, py: 1, borderTop: 1, borderColor: 'divider' }}>
+          <Chip size="small" label={`${rows.length} asset${rows.length === 1 ? '' : 's'}`} sx={{ fontWeight: 700 }} />
         </Box>
       </Box>
 
@@ -250,7 +284,7 @@ function StaffAssets() {
       <BulkQrDialog open={bulkQr} assets={rows} onClose={() => setBulkQr(false)} />
 
       {/* Create / Edit */}
-      <Dialog open={!!dialog} onClose={() => setDialog(null)} maxWidth="sm" fullWidth PaperProps={{ sx: { borderRadius: '6px', backgroundImage: 'none' } }}>
+      <Dialog open={!!dialog} onClose={() => setDialog(null)} maxWidth="sm" fullWidth PaperProps={dialogPaper}>
         <DialogTitle sx={{ fontWeight: 900 }}>{dialog === 'create' ? 'New Asset' : `Edit — ${form.assetCode || form.name}`}</DialogTitle>
         <DialogContent>
           <Grid container spacing={2} sx={{ mt: 0 }}>
@@ -323,7 +357,7 @@ function StaffAssets() {
       </Dialog>
 
       {/* Delete confirm */}
-      <Dialog open={!!confirmDel} onClose={() => setConfirmDel(null)} maxWidth="xs" fullWidth PaperProps={{ sx: { borderRadius: '6px', backgroundImage: 'none' } }}>
+      <Dialog open={!!confirmDel} onClose={() => setConfirmDel(null)} maxWidth="xs" fullWidth PaperProps={dialogPaper}>
         <DialogTitle sx={{ fontWeight: 900 }}>Delete asset?</DialogTitle>
         <DialogContent>
           <Typography variant="body2">
@@ -420,7 +454,7 @@ function AssetDetailDrawer({ asset, open, onClose, canManage, onEdit, onAssign, 
 // Compact flat list — one panel, divider rows (no round cards).
 function AssetFlatList({ rows, loading, onOpen, embedded = false }) {
   if (loading) {
-    return <Stack spacing={0.75}>{Array.from({ length: 8 }).map((_, i) => <Skeleton key={i} variant="rectangular" height={56} sx={{ borderRadius: '6px' }} />)}</Stack>;
+    return <Stack spacing={0.75}>{Array.from({ length: 8 }).map((_, i) => <Skeleton key={i} variant="rectangular" height={56} sx={{ borderRadius: '14px' }} />)}</Stack>;
   }
   if (!rows.length) {
     return <Box sx={{ ...(embedded ? {} : ictPanelSx), p: 3, textAlign: 'center' }}><Typography color="text.secondary">No assets match your filters.</Typography></Box>;

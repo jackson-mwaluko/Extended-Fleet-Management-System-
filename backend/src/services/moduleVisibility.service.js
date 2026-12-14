@@ -3,7 +3,11 @@ import prisma from '../config/prisma.js';
 // Retired product modules — kept for route/API guards but never enabled in UI.
 export const RETIRED_MODULE_KEYS = ['treasury'];
 
-export const MODULE_KEYS = ['fleet', 'fuel', 'compliance', 'workshop', 'sheq', 'ict', 'governance', 'finance', 'fx', 'hr'];
+export const MODULE_KEYS = ['fleet', 'fuel', 'compliance', 'workshop', 'stores', 'sheq', 'ict', 'governance', 'finance', 'fx', 'hr'];
+
+// Stores & Procurement used to be part of Workshop: until a company (or the product
+// default) sets it, it follows Workshop, so nobody loses Stores when it became a module.
+export const FOLLOWS_MODULE = { stores: 'workshop' };
 
 // Modules a company must opt into: missing settings mean OFF, not on.
 // 'hr' is the in-app HR & Payroll module, still being rolled out.
@@ -38,12 +42,19 @@ export async function getModuleVisibility(companyId = null) {
     select: { key: true, value: true },
   });
   const map = new Map(rows.map((row) => [row.key, row.value]));
-  const value = Object.fromEntries(MODULE_KEYS.map((key) => {
-    const fallback = OPT_IN_MODULE_KEYS.has(key) ? 'false' : 'true';
-    const globalValue = map.get(moduleSettingKey(key)) ?? fallback;
+  const own = (key) => {
     const companyValue = companyId ? map.get(moduleSettingKey(key, companyId)) : null;
-    return [key, settingBoolean(companyValue ?? globalValue, true)];
-  }));
+    return companyValue ?? map.get(moduleSettingKey(key)) ?? null;
+  };
+  const value = {};
+  for (const key of MODULE_KEYS.filter((k) => !FOLLOWS_MODULE[k])) {
+    const fallback = OPT_IN_MODULE_KEYS.has(key) ? 'false' : 'true';
+    value[key] = settingBoolean(own(key) ?? fallback, true);
+  }
+  for (const [key, parent] of Object.entries(FOLLOWS_MODULE)) {
+    const set = own(key);
+    value[key] = set == null ? value[parent] : settingBoolean(set, true);
+  }
   for (const key of RETIRED_MODULE_KEYS) value[key] = false;
   cache.set(cacheKey, { at: Date.now(), value });
   return value;

@@ -4,7 +4,8 @@ import { hasHrPermission } from './hrPermissions.js';
 // payrollPerms: the caller's payroll grants; null while loading hides payroll
 // items. Route guards leave it out: payroll pages carry their own grant gate.
 export function canOpenNavItem(item, { user, can, canAny, canFleet, payrollPerms }) {
-  return (!item.roles || item.roles.includes(user?.role))
+  // storeKeepers: a page also open to whoever keeps a store, whatever their role.
+  return (!item.roles || item.roles.includes(user?.role) || (item.storeKeepers && user?.storeKeeper === true))
     && (!item.executiveGroupOnly || !['GCEO', 'GCFO', 'GENERAL_MANAGER'].includes(user?.role) || user?.companyAccess?.group === true)
     && (!item.permission || can(item.permission))
     && (!item.anyPermission || canAny(...item.anyPermission))

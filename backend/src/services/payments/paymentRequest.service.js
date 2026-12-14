@@ -253,7 +253,7 @@ async function submitToChain(client, r, user) {
  */
 export async function createPaymentRequest({
   companyId, category, source = {}, description, justification = null, amount, currency = 'TZS', dueDate = null,
-  payee = null, isEmergency: emergency = false, additional = false, documents = [], actor, idempotencyKey = null,
+  payee = null, isEmergency: emergency = false, additional = false, documents = [], actor, idempotencyKey = null, purchaseOrderNumber = null,
 }) {
   if (!companyId) throw ApiError.badRequest('Choose a company');
   const cat = categoryOf(category);
@@ -275,9 +275,10 @@ export async function createPaymentRequest({
           number: await nextRequestNumber(tx), companyId, sourceModule: department === 'COMPLIANCE' ? 'FLEET' : department === 'ICT' ? 'ICT' : 'OTHER',
           sourceRecordType: source.type || null, sourceRecordId: source.id || null, idempotencyKey,
           requesterId: actor.id, categoryId: categoryRec?.id || null,
-          beneficiaryType: department === 'COMPLIANCE' ? 'GOVERNMENT_AUTHORITY' : department === 'INSURANCE' ? 'INSURANCE_COMPANY' : department === 'ICT' ? 'SUPPLIER' : 'OTHER',
+          beneficiaryType: department === 'COMPLIANCE' ? 'GOVERNMENT_AUTHORITY' : department === 'INSURANCE' ? 'INSURANCE_COMPANY' : department === 'ICT' || cat.code === 'SUPPLIER_ADVANCE' ? 'SUPPLIER' : 'OTHER',
           description: text.slice(0, 500), businessJustification: justification ? String(justification).slice(0, 2000) : null,
           currency: ccy, baseCurrency: ccy, amountBeforeTax: value, totalAmount: value, baseAmount: value, outstandingAmount: value,
+          purchaseOrderNumber: purchaseOrderNumber ? String(purchaseOrderNumber).slice(0, 60) : null,
           dueDate: due, priority, status: 'DRAFT', documentStatus: documents.length ? 'UPLOADED' : 'MISSING',
           riskFlags: { department, category: cat.code, payee: payee ? String(payee).slice(0, 200) : null, sourceType: source.type || null, sourceLabel: source.label || null, emergency: !!emergency, additional: !!additional },
           createdById: actor.id,

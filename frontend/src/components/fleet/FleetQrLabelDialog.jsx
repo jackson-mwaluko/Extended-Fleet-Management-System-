@@ -8,7 +8,8 @@
  * registration as a plate at the bottom.
  */
 import { useEffect, useRef, useState } from 'react';
-import { Dialog, DialogContent, Button, Box, Typography, Stack, CircularProgress, IconButton } from '@mui/material';
+import { DialogContent, Button, Box, Typography, Stack, CircularProgress, IconButton } from '@mui/material';
+import { Dialog } from '../common/ModernDialog.jsx';
 import { alpha, useTheme } from '@mui/material/styles';
 import PrintIcon from '@mui/icons-material/PrintOutlined';
 import DownloadIcon from '@mui/icons-material/FileDownloadOutlined';
