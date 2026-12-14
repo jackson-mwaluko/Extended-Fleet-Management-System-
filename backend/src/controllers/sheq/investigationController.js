@@ -7,6 +7,15 @@ import { notify } from '../../services/notification.service.js';
 import { nextInvestigationNumber, nextActionNumber, canActionTransition, canInvestigationTransition, canVerifyAction } from '../../services/sheq/investigation.service.js';
 import { assertCompanyUser, assertCompanyRecord } from '../../services/sheq/referenceValidation.service.js';
 
+// Mirrors the RootCauseCategory enum in schema.prisma.
+export const ROOT_CAUSE_CATEGORIES = [
+  'HUMAN_ERROR', 'INSUFFICIENT_TRAINING', 'FATIGUE', 'POOR_SUPERVISION', 'PROCEDURE_NOT_AVAILABLE',
+  'PROCEDURE_NOT_FOLLOWED', 'INADEQUATE_RISK_ASSESSMENT', 'EQUIPMENT_FAILURE', 'POOR_MAINTENANCE',
+  'DESIGN_PROBLEM', 'COMMUNICATION_FAILURE', 'INCORRECT_PLANNING', 'ENVIRONMENTAL_CONDITION',
+  'SUPPLIER_FAILURE', 'CONTRACTOR_FAILURE', 'MANAGEMENT_SYSTEM_WEAKNESS', 'INADEQUATE_PPE',
+  'INADEQUATE_EMERGENCY_RESPONSE', 'OTHER',
+];
+
 async function loadReport(reportId, user) {
   const report = await prisma.serviceReport.findUnique({ where: { id: reportId } });
   if (!report) throw ApiError.notFound('Report not found');
@@ -96,6 +105,7 @@ export const updateInvestigation = asyncHandler(async (req, res) => {
 export const addRootCause = asyncHandler(async (req, res) => {
   const report = await loadReport(req.params.id, req.user);
   if (!req.body.category || !req.body.description) throw ApiError.badRequest('category and description are required');
+  if (!ROOT_CAUSE_CATEGORIES.includes(req.body.category)) throw ApiError.badRequest(`Unknown root-cause category. Use one of: ${ROOT_CAUSE_CATEGORIES.join(', ')}`);
   const inv = await prisma.sheqInvestigation.findFirst({ where: { reportId: report.id }, orderBy: { createdAt: 'desc' } });
   const rc = await prisma.rootCause.create({ data: {
     companyId: report.companyId, reportId: report.id, investigationId: inv?.id || null,

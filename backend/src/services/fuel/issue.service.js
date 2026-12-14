@@ -75,13 +75,16 @@ export async function recordFuelIssue({ companyId, input, user }) {
   if (station && !b.stationName) b.stationName = station.name;
   // A monthly-price station whose new price is overdue (7-day grace over) takes no fuel.
   await assertPriceCurrent(station);
-  // Duplicate prevention: the same voucher or receipt, or the same truck,
-  // litres and time (within 10 minutes), is not recorded twice.
+  // Duplicate prevention: the same voucher or receipt is never recorded twice.
+  // A fill with no voucher or receipt to identify it is a duplicate when the
+  // same truck took the same litres within 10 minutes on the same trip; a fill
+  // that carries its own voucher or receipt is judged by that alone, so a new
+  // voucher on a later trip is never mistaken for the last trip's fill.
   const filledAt = b.filledAt ? new Date(b.filledAt) : new Date();
   const dupOr = [];
   if (b.voucherNumber) dupOr.push({ voucherNumber: String(b.voucherNumber) });
   if (b.receiptKey) dupOr.push({ receiptKey: String(b.receiptKey) });
-  if (b.vehicleId) dupOr.push({ vehicleId: b.vehicleId, litres: Number(b.litres), filledAt: { gte: new Date(filledAt.getTime() - 6e5), lte: new Date(filledAt.getTime() + 6e5) } });
+  if (b.vehicleId && !b.voucherNumber && !b.receiptKey) dupOr.push({ vehicleId: b.vehicleId, tripId: b.tripId || null, litres: Number(b.litres), filledAt: { gte: new Date(filledAt.getTime() - 6e5), lte: new Date(filledAt.getTime() + 6e5) } });
   if (dupOr.length) {
     const dup = await prisma.fuelTransaction.findFirst({ where: { companyId, OR: dupOr }, select: { id: true } });
     if (dup) throw ApiError.conflict('This fuel transaction is already recorded (same voucher/receipt, or same truck, litres and time)');
