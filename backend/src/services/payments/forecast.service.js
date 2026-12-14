@@ -8,11 +8,72 @@
  *              already requested for it
  *   committed  approved payment requests not yet fully paid, by due month,
  *              inside the same window (overdue or undated ones count now)
+ *   payroll    locked payroll not yet paid, by due month: net salaries (on the
+ *              period's pay date) and statutory amounts owed to TRA, NSSF, WCF,
+ *              HESLB and the health fund (on their remittance due dates).
+ *              Company totals only, never per employee. Payroll is not raised
+ *              as payment requests, so nothing here is also in committed.
  */
 import prisma from '../../config/prisma.js';
 
 const monthOf = (d) => new Date(d).toISOString().slice(0, 7);
 const round2 = (n) => Math.round(Number(n || 0) * 100) / 100;
+
+/** Locked payroll whose net pay may still be owed (reversed, cancelled and fully paid runs are not). */
+export const UNPAID_PAYROLL_RUN = ['LOCKED', 'PAYSLIPS_GENERATED', 'PAYMENT_FILE_GENERATED', 'PAYMENT_SUBMITTED', 'PARTIALLY_PAID', 'STATUTORY_REMITTANCE_PENDING'];
+const NET_PAY_RUN = ['LOCKED', 'PAYSLIPS_GENERATED', 'PAYMENT_FILE_GENERATED', 'PAYMENT_SUBMITTED', 'PARTIALLY_PAID'];
+
+/**
+ * Group unpaid payroll into months (pure).
+ * items: { kind: 'NET_PAY' | <statutory type>, amount, currency, dueDate }
+ * Due after the window: left out. Overdue or undated: this month.
+ */
+export function payrollMonths(items, { now, until }) {
+  const months = new Map();
+  for (const it of items) {
+    const amount = round2(it.amount);
+    if (!(amount > 0)) continue;
+    if (it.dueDate && new Date(it.dueDate) > until) continue;
+    const m = monthOf(it.dueDate && new Date(it.dueDate) > now ? it.dueDate : now);
+    const row = months.get(m) || { month: m, netPay: {}, statutory: {}, byType: {}, total: {} };
+    const ccy = it.currency || 'TZS';
+    if (it.kind === 'NET_PAY') row.netPay[ccy] = round2((row.netPay[ccy] || 0) + amount);
+    else {
+      row.statutory[ccy] = round2((row.statutory[ccy] || 0) + amount);
+      row.byType[it.kind] = round2((row.byType[it.kind] || 0) + amount);
+    }
+    row.total[ccy] = round2((row.total[ccy] || 0) + amount);
+    months.set(m, row);
+  }
+  return [...months.values()].sort((a, b) => a.month.localeCompare(b.month));
+}
+
+/** Unpaid net pay and statutory liabilities of locked payroll, as forecast items. */
+async function payrollItems(companyWhere) {
+  const runs = await prisma.payrollRun.findMany({
+    where: { ...companyWhere, status: { in: UNPAID_PAYROLL_RUN } },
+    select: { id: true, periodId: true, status: true, totalNet: true, currency: true },
+  }).catch(() => []);
+  if (!runs.length) return [];
+  const ids = runs.map((r) => r.id);
+  const [periods, paidBatches, liabilities] = await Promise.all([
+    prisma.payrollPeriod.findMany({ where: { id: { in: [...new Set(runs.map((r) => r.periodId))] } }, select: { id: true, payDate: true, endDate: true } }),
+    prisma.payrollPaymentBatch.findMany({ where: { payrollRunId: { in: ids }, status: 'PAID' }, select: { payrollRunId: true, totalAmount: true } }),
+    prisma.payrollLiability.findMany({ where: { payrollRunId: { in: ids }, status: { in: ['PENDING', 'FILED'] } }, select: { type: true, amount: true, currency: true, dueDate: true } }),
+  ]);
+  const period = new Map(periods.map((p) => [p.id, p]));
+  const paid = new Map();
+  for (const b of paidBatches) paid.set(b.payrollRunId, (paid.get(b.payrollRunId) || 0) + Number(b.totalAmount));
+  const items = [];
+  for (const r of runs) {
+    if (!NET_PAY_RUN.includes(r.status)) continue;
+    const owed = Number(r.totalNet) - (paid.get(r.id) || 0);
+    const p = period.get(r.periodId);
+    if (owed > 0.005) items.push({ kind: 'NET_PAY', amount: owed, currency: r.currency || 'TZS', dueDate: p?.payDate || p?.endDate || null });
+  }
+  for (const l of liabilities) items.push({ kind: l.type, amount: Number(l.amount), currency: l.currency || 'TZS', dueDate: l.dueDate });
+  return items;
+}
 
 /** Average paid amount per (company, document type, currency) from paid renewal requests (pure). */
 export function averageCosts(paid, docsById) {
@@ -77,8 +138,9 @@ export async function renewalForecast(companyWhere, { days = 120, now = new Date
     c.outstanding[r.currency] = round2((c.outstanding[r.currency] || 0) + Number(r.outstandingAmount));
     committed.set(m, c);
   }
+  const payroll = payrollMonths(await payrollItems(companyWhere), { now, until });
   return {
-    days, rows,
+    days, rows, payroll,
     months: [...months.values()].sort((a, b) => a.month.localeCompare(b.month)),
     committed: [...committed.values()].sort((a, b) => a.month.localeCompare(b.month)),
   };

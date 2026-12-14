@@ -207,16 +207,44 @@ function RequestDrawer({ id, onClose, onChanged }) {
   );
 }
 
-/** Every month with renewals or approved unpaid requests, in order (pure). */
+/** Every month with renewals, approved unpaid requests or unpaid payroll, in order (pure). */
 export function forecastMonths(f) {
   const byMonth = new Map((f?.months || []).map((m) => [m.month, { ...m }]));
+  const monthRow = (month) => byMonth.get(month) || { month, documents: 0, estimated: {}, unpriced: 0 };
   for (const c of f?.committed || []) {
-    const m = byMonth.get(c.month) || { month: c.month, documents: 0, estimated: {}, unpriced: 0 };
+    const m = monthRow(c.month);
     m.committed = c.outstanding;
     m.committedCount = c.requests || 0;
     byMonth.set(c.month, m);
   }
+  for (const p of f?.payroll || []) {
+    const m = monthRow(p.month);
+    m.payroll = p.total;
+    byMonth.set(p.month, m);
+  }
   return [...byMonth.values()].sort((a, b) => a.month.localeCompare(b.month));
+}
+
+const STATUTORY_LABEL = { PAYE: 'PAYE', SDL: 'SDL', NSSF: 'NSSF', WCF: 'WCF', HESLB: 'HESLB', NHIF: 'Health insurance', PSSF: 'PSSF' };
+const monthName = (m) => new Date(`${m}-01T00:00:00`).toLocaleDateString(undefined, { month: 'long', year: 'numeric' });
+
+/** Unpaid net salaries and statutory amounts by due month (company totals only). */
+function PayrollForecast({ months }) {
+  if (!months?.length) return null;
+  return (
+    <Panel icon={PaymentsIcon} title="Payroll to pay" hint="Locked payroll not yet paid: net salaries on the pay date, and statutory amounts on their remittance due dates.">
+      <ModernTable
+        rows={months} rowKey="month" noun="months" empty="No unpaid payroll in this window."
+        columns={[
+          { key: 'month', label: 'Month', render: (r) => <Typography variant="body2" fontWeight={750}>{monthName(r.month)}</Typography> },
+          { key: 'net', label: 'Net salaries', align: 'right', render: (r) => outstandingText(r.netPay) },
+          { key: 'statutory', label: 'Statutory', align: 'right', render: (r) => outstandingText(r.statutory) },
+          { key: 'types', label: 'Owed to', render: (r) => <Typography variant="caption" color="text.secondary">{Object.entries(r.byType || {}).map(([t, v]) => `${STATUTORY_LABEL[t] || t} ${money(v, Object.keys(r.statutory || {})[0] || 'TZS')}`).join(' · ') || '—'}</Typography> },
+          { key: 'total', label: 'Total', align: 'right', render: (r) => <Typography variant="body2" fontWeight={800}>{outstandingText(r.total)}</Typography> },
+        ]}
+      />
+    </Panel>
+  );
 }
 
 /** Documents due for renewal, what they are expected to cost, and what is already committed. */
@@ -240,7 +268,7 @@ function Forecast() {
           {forecastMonths(f).map((m) => (
             <Grid item xs={6} md={3} key={m.month}>
               <Box sx={{ p: 1.5, borderRadius: '12px', bgcolor: 'action.hover' }}>
-                <Typography variant="caption" color="text.secondary" fontWeight={800}>{new Date(`${m.month}-01T00:00:00`).toLocaleDateString(undefined, { month: 'long', year: 'numeric' })}</Typography>
+                <Typography variant="caption" color="text.secondary" fontWeight={800}>{monthName(m.month)}</Typography>
                 {m.documents > 0 ? (
                   <>
                     <Typography fontWeight={850}>{outstandingText(m.estimated)}</Typography>
@@ -249,6 +277,9 @@ function Forecast() {
                 ) : <Typography variant="caption" color="text.secondary" display="block">No renewals</Typography>}
                 {m.committed && (
                   <Typography variant="caption" color="info.main" display="block" fontWeight={700}>{`Approved, unpaid: ${outstandingText(m.committed)}`}</Typography>
+                )}
+                {m.payroll && (
+                  <Typography variant="caption" color="warning.main" display="block" fontWeight={700}>{`Payroll: ${outstandingText(m.payroll)}`}</Typography>
                 )}
               </Box>
             </Grid>
@@ -264,6 +295,7 @@ function Forecast() {
           ]}
         />
       </Panel>
+      <PayrollForecast months={f?.payroll} />
     </Stack>
   );
 }
@@ -362,7 +394,7 @@ export default function PaymentRequests() {
         <Grid item xs={6} md={3}><KpiCard icon={DoneIcon} color="#059669" label="Paid" value={String(s.paid?.count ?? '—')} loading={summary.loading} foot={<Typography variant="caption" color="text.secondary">all time</Typography>} onClick={() => { setView('queue'); setQueue('paid'); }} /></Grid>
       </Grid>
       <Box sx={{ mb: 2 }}>
-        <SegmentTabs tabs={[['queue', 'Queue', QueueIcon], ['forecast', 'Renewal forecast', ForecastIcon]]} value={view} onChange={setView} />
+        <SegmentTabs tabs={[['queue', 'Queue', QueueIcon], ['forecast', 'Forecast', ForecastIcon]]} value={view} onChange={setView} />
       </Box>
       {view === 'forecast' ? <Forecast /> : (
         <Panel

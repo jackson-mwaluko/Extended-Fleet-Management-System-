@@ -32,6 +32,20 @@ const { default: PaymentRequests } = await import('./PaymentRequests.jsx');
 const show = (path = '/finance/payment-requests') => render(<ThemeProvider theme={buildTheme('light')}><MemoryRouter initialEntries={[path]}><PaymentRequests /></MemoryRouter></ThemeProvider>);
 
 describe('Finance payment requests', () => {
+  it('shows unpaid payroll and NSSF in the forecast, including a month with no renewals', () => {
+    data.byUrl['/finance/payment-requests/forecast'] = {
+      days: 120, rows: [], months: [],
+      committed: [{ month: '2027-02', outstanding: { TZS: 120000 }, requests: 1 }],
+      payroll: [{ month: '2026-12', netPay: { TZS: 400000 }, statutory: { TZS: 200000 }, byType: { NSSF: 200000 }, total: { TZS: 600000 } }],
+    };
+    show('/finance/payment-requests?view=forecast');
+    expect(screen.getByText('Payroll to pay')).toBeInTheDocument();
+    expect(screen.getByText(/NSSF/)).toBeInTheDocument();
+    expect(screen.getByText(/^Payroll: /)).toBeInTheDocument();
+    expect(screen.getByText(/^Approved, unpaid: /)).toBeInTheDocument();
+    expect(screen.getAllByText('No renewals')).toHaveLength(2);
+  });
+
   it('lists the queue with where each request stands', () => {
     show();
     expect(screen.getByText('PR-2026-00001')).toBeInTheDocument();

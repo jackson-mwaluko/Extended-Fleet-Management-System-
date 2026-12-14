@@ -22,4 +22,18 @@ describe('forecast month cards', () => {
     expect(out[1]).toMatchObject({ documents: 2, committed: { TZS: 90000 }, committedCount: 2 });
     expect(out[0].committed).toBeUndefined();
   });
+  it('puts unpaid payroll on its due month, with or without renewals', () => {
+    const out = forecastMonths({
+      months: [{ month: '2026-12', documents: 1, estimated: { TZS: 300000 }, unpriced: 0 }],
+      committed: [],
+      payroll: [
+        { month: '2026-12', netPay: { TZS: 400000 }, statutory: { TZS: 200000 }, byType: { NSSF: 200000 }, total: { TZS: 600000 } },
+        { month: '2027-01', netPay: {}, statutory: { TZS: 150000 }, byType: { PAYE: 150000 }, total: { TZS: 150000 } },
+      ],
+    });
+    expect(out.map((m) => [m.month, m.payroll, m.documents])).toEqual([
+      ['2026-12', { TZS: 600000 }, 1],
+      ['2027-01', { TZS: 150000 }, 0],
+    ]);
+  });
 });
