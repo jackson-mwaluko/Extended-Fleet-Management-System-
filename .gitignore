@@ -47,3 +47,6 @@ repair-trailers-*.json
 frontend/public/Tuck 3D.glb
 frontend/public/Tuck 3D1.glb
 frontend/public/3D Model/
+
+# Local QA run logs (contain test logins and tokens)
+.runlogs/

@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 
-vi.mock('../src/config/prisma.js', () => ({ default: { serviceReport: { findFirst: vi.fn() } } }));
+vi.mock('../src/config/prisma.js', () => ({ default: { serviceReport: { findFirst: vi.fn(), findMany: vi.fn() } } }));
+import { sequenceRaw, thisYear } from './helpers/sheqSequence.js';
 
 import prisma from '../src/config/prisma.js';
 import { CATEGORY_CATALOGUE, resolveRouting } from '../src/config/sheqCategories.js';
@@ -42,14 +43,17 @@ describe('category catalogue integrity', () => {
 });
 
 describe('report numbering', () => {
+  // Numbers come from a per-year sequence, seeded from the highest number already used.
   it('starts at 000001 for the year when none exist', async () => {
-    prisma.serviceReport.findFirst.mockResolvedValue(null);
-    const n = await nextReportNumber();
-    expect(n).toMatch(/^SR-\d{4}-000001$/);
+    prisma.$queryRaw = sequenceRaw();
+    prisma.serviceReport.findMany.mockResolvedValue([]);
+    expect(await nextReportNumber()).toBe(`SR-${thisYear()}-000001`);
+    expect(await nextReportNumber()).toBe(`SR-${thisYear()}-000002`);
   });
   it('increments from the last number', async () => {
-    prisma.serviceReport.findFirst.mockResolvedValue({ reportNumber: 'SR-2026-000041' });
-    expect(await nextReportNumber()).toBe('SR-2026-000042');
+    prisma.$queryRaw = sequenceRaw();
+    prisma.serviceReport.findMany.mockResolvedValue([{ reportNumber: `SR-${thisYear()}-000041` }, { reportNumber: `SR-${thisYear()}-000007` }]);
+    expect(await nextReportNumber()).toBe(`SR-${thisYear()}-000042`);
   });
 });
 

@@ -80,7 +80,7 @@ bool rowNeedsAttention(Json row) {
 
 // ── Approvals inbox ─────────────────────────────────────────────────────────
 
-enum ApprovalKind { trip, fuel, expense, mileage, fine, logbook, overstay, handover }
+enum ApprovalKind { trip, fuel, expense, payment, mileage, fine, logbook, overstay, handover }
 
 class ApprovalItem {
   ApprovalItem({
@@ -115,7 +115,7 @@ class ApprovalItem {
   /// Fuel only: requested litres, so the approver can adjust before approving.
   final num? askLitres;
 
-  /// Trip expenses only: the item from the approval chain (levels, who
+  /// Trip expenses and payment requests: the item from the approval chain (levels, who
   /// approved, who it waits for). Tap the card for the full case.
   final Json? chain;
   final Future<void> Function({num? litres}) approve;
@@ -205,6 +205,27 @@ final approvalsProvider = FutureProvider.autoDispose<List<ApprovalItem>>((ref) a
       final inbox = asJson(await api.get('/approvals/inbox', cache: false));
       for (final r in inbox.list('mine')) {
         final id = r.str('id') ?? '';
+        // Payment requests (Compliance, Insurance, other departments) and Workshop & Stores
+        // purchase requisitions share the chain inbox.
+        if (isPaymentItem(r) || isPurchaseItem(r)) {
+          final purchase = isPurchaseItem(r);
+          final actionPath = r.str('actionPath');
+          items.add(ApprovalItem(
+            kind: ApprovalKind.payment,
+            id: purchase ? 'purchases:$id' : 'payments:$id',
+            title: r.str('description') ?? r.str('number') ?? (purchase ? 'Purchase requisition' : 'Payment request'),
+            subtitle: join([r.str('number'), paymentDepartmentLabel(r), r.str('categoryLabel'), r.str('payee'), r.obj('source')?.str('label'), chainLevelText(r), r.obj('createdBy')?.str('name')]),
+            amount: r.number('amount'),
+            currency: r.str('currency'),
+            at: r.date('waitingSince') ?? r.date('createdAt'),
+            urgent: r['actsAsEmergency'] == true || r['isEmergency'] == true,
+            rejectLabel: 'Return',
+            chain: r,
+            approve: ({litres}) => approveChainItem(api, id, payment: true, actionPath: actionPath),
+            reject: (reason) => returnChainItem(api, id, reason, payment: true, actionPath: actionPath),
+          ));
+          continue;
+        }
         items.add(ApprovalItem(
           kind: ApprovalKind.expense,
           id: 'expenses:$id',

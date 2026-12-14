@@ -4,7 +4,7 @@ vi.mock('../src/config/prisma.js', () => ({ default: {} }));
 vi.mock('../src/utils/companyBrand.js', () => ({ loadBrand: vi.fn(), fetchLogo: vi.fn(async () => null) }));
 vi.mock('../src/services/finance/ledger.service.js', () => ({ getFinanceSettings: vi.fn(async () => ({})) }));
 
-const { renderInvoicePdf, invoiceViewToken, invoiceIdFromToken, invoiceViewUrl } = await import('../src/services/finance/invoicePdf.service.js');
+const { renderInvoicePdf, invoiceViewToken, invoiceIdFromToken, invoiceViewUrl, invoicePreviewPdf, INVOICE_DESIGNS } = await import('../src/services/finance/invoicePdf.service.js');
 const QRCode = (await import('qrcode')).default;
 
 // The text of an uncompressed PDFKit file: each run is a TJ array of hex
@@ -99,4 +99,55 @@ describe('the customer invoice PDF', () => {
     const named = textOf(await renderInvoicePdf({ ...base(), settings: { invoiceSignatoryName: 'Asha Mussa', invoiceSignatoryTitle: 'Finance Manager' } }, { compress: false }));
     expect(named).toContain('Asha Mussa, Finance Manager');
   });
+
+  describe('the Ribbon design', () => {
+    const must = ['MWB Logistics', 'finance@mwb.example', 'TIN: 123-456-789', 'INV-2026-00001', 'TEST', 'TIN: 987-654-321', 'T146EQH', 'Shipment 22343', 'AAA - ZZZ', 'Loaded 30 t', '29.2', 'USD 310.00', 'USD 9,052.00', '23,987,800.00', 'NMB Bank PLC', '1234567890', 'Authorized by', 'Finance Department', 'This invoice is for 29.2 tonnes of offloaded cargo.'];
+
+    it('prints everything the invoice must show', async () => {
+      const t = textOf(await renderInvoicePdf(base(), { compress: false, design: 'RIBBON' }));
+      for (const s of must) expect(t).toContain(s);
+      expect(t).toContain('Trucks on this invoice');
+      expect(t).toContain('Thank you!');
+    });
+
+    it("follows the company's chosen design, Airy unless set", async () => {
+      expect(INVOICE_DESIGNS).toEqual(['AIRY', 'RIBBON']);
+      const chosen = textOf(await renderInvoicePdf({ ...base(), settings: { ...base().settings, invoiceDesign: 'RIBBON' } }, { compress: false }));
+      expect(chosen).toContain('Trucks on this invoice');
+      const plainAiry = textOf(await renderInvoicePdf(base(), { compress: false }));
+      expect(plainAiry).not.toContain('Trucks on this invoice');
+      expect(plainAiry).toContain('Thank you for your business!');
+    });
+
+    it('leaves the signature and stamp off a draft and marks it', async () => {
+      const png = await QRCode.toBuffer('x', { type: 'png' });
+      const images = (b) => (b.toString('latin1').match(/\/Subtype \/Image/g) || []).length;
+      const draft = await renderInvoicePdf({ ...base({ status: 'DRAFT', approvedAt: null, discountType: 'PERCENT', discountValue: 5, discountAmount: 1199390, total: 22788410 }), qr: png, signature: png, stamp: png }, { compress: false, design: 'RIBBON' });
+      const plainDraft = await renderInvoicePdf({ ...base({ status: 'DRAFT', approvedAt: null }), qr: png }, { compress: false, design: 'RIBBON' });
+      expect(images(draft)).toBe(images(plainDraft));
+      const t = textOf(draft);
+      expect(t).toContain('DRAFT');
+      expect(t).toContain('Awaiting approval');
+      expect(t).toContain('Discount (5%)');
+    });
+
+    it('fits a normal invoice on one page and pages a long one', async () => {
+      const pages = (b) => (b.toString('latin1').match(/\/Type \/Page\b/g) || []).length;
+      expect(pages(await renderInvoicePdf(base(), { compress: false, design: 'RIBBON' }))).toBe(1);
+      const many = Array.from({ length: 30 }, (_, i) => ({ tripId: 't1', quantity: 29.2, unitPrice: 821500, amount: 23987800, discount: 0, i }));
+      const long = await renderInvoicePdf(base({ lines: many }), { compress: false, design: 'RIBBON' });
+      expect(pages(long)).toBeGreaterThan(1);
+      expect(textOf(long)).toMatch(/Page 2 of \d/);
+    });
+  });
+
+  it('previews a design with sample data in the company colours', async () => {
+    const { loadBrand } = await import('../src/utils/companyBrand.js');
+    loadBrand.mockResolvedValue({ company: { name: 'MWB Logistics', brandPrimary: '0EA5E9' } });
+    for (const design of ['AIRY', 'RIBBON']) {
+      const buf = await invoicePreviewPdf('c1', design);
+      expect(buf.subarray(0, 5).toString()).toBe('%PDF-');
+    }
+  });
 });
+

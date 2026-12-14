@@ -20,7 +20,7 @@ vi.mock('../../api/client.js', () => ({ api: {
         : [] } })),
   post: (...a) => http.post(...a),
   patch: vi.fn(),
-} }));
+}, getActingCompany: () => null }));
 const who = vi.hoisted(() => ({ role: 'WORKSHOP_MANAGER' }));
 vi.mock('../../context/AuthContext.jsx', () => ({ useAuth: () => ({ user: { role: who.role } }) }));
 const toastApi = vi.hoisted(() => ({ toast: { success: () => {}, error: () => {}, warning: () => {} } }));

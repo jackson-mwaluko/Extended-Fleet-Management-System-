@@ -67,7 +67,7 @@ describe('consolidated navigation', () => {
     const hrItems = flattenNavItems(hr.children.flatMap((section) => section.items));
     expect(hrItems.map((item) => item.path)).toEqual([
       '/hr', '/hr/employees', '/hr/onboarding', '/hr/offboarding', '/hr/organization',
-      '/leave/reports', '/leave/config', '/attendance/team', '/attendance/dashboard', '/attendance/config',
+      '/leave/reports', '/leave/config', '/attendance/dashboard', '/attendance/team', '/attendance/config',
       '/payroll', '/payroll/runs', '/payroll/salary', '/payroll/deductions', '/payroll/loans',
       '/payroll/driver-trips', '/payroll/statutory', '/payroll/reports', '/payroll/config', '/payroll/access',
     ]);

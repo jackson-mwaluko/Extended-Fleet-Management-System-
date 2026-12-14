@@ -1,4 +1,5 @@
 import prisma from '../config/prisma.js';
+import { STORE_CATEGORIES } from '../services/stores/stock.service.js';
 import asyncHandler from '../utils/asyncHandler.js';
 import { companyScopeWhere } from '../utils/companyScope.js';
 import ApiError from '../utils/ApiError.js';
@@ -51,6 +52,10 @@ export const recordMovement = asyncHandler(async (req, res) => {
   const { type, quantity, reason, reference } = req.body;
   const item = await prisma.inventoryItem.findUnique({ where: { id: req.params.id } });
   if (!item) throw ApiError.notFound('Item not found');
+  // Workshop & Stores items are counted per store at a cost: change them in Stores, not here.
+  if (STORE_CATEGORIES.includes(item.category) && (await prisma.stockBalance.findFirst({ where: { itemId: item.id } }).catch(() => null))) {
+    throw ApiError.badRequest('This item is managed in Workshop → Stores: receive, issue or adjust it there');
+  }
 
   const qty = Number(quantity);
   if (!qty || qty <= 0) throw ApiError.badRequest('Quantity must be a positive number');
@@ -99,6 +104,10 @@ export const updateInventoryItem = asyncHandler(async (req, res) => {
 export const deleteInventoryItem = asyncHandler(async (req, res) => {
   const existing = await prisma.inventoryItem.findUnique({ where: { id: req.params.id } });
   if (!existing) throw ApiError.notFound('Item not found');
+  // Costed Stores movements are in the books: an item that has them can't be deleted.
+  if (await prisma.stockMovement.findFirst({ where: { itemId: existing.id, kind: { not: null } } }).catch(() => null)) {
+    throw ApiError.conflict('This item has Stores movements in the books and cannot be deleted');
+  }
   await prisma.stockMovement.deleteMany({ where: { itemId: req.params.id } });
   await prisma.inventoryItem.delete({ where: { id: req.params.id } });
   await logActivity({ userId: req.user.id, action: 'DELETE', entity: 'InventoryItem', entityId: req.params.id, metadata: { name: existing.name } });

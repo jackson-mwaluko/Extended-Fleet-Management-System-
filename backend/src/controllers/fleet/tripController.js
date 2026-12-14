@@ -496,7 +496,7 @@ export const transitionTrip = asyncHandler(async (req, res) => {
   }
 
   const updated = await tripSvc.transition(trip.id, target, req.user, {
-    reason: req.body.reason, gpsLat: req.body.gpsLat, gpsLng: req.body.gpsLng, loadedTonnes: req.body.loadedTonnes,
+    reason: req.body.reason, gpsLat: req.body.gpsLat, gpsLng: req.body.gpsLng, loadedTonnes: req.body.loadedTonnes, mileageOverride: req.body.mileageOverride,
   });
   await logActivity({ userId: req.user.id, action: 'UPDATE', entity: 'Trip', entityId: trip.id, metadata: { toStatus: req.body.toStatus }, ipAddress: req.ip });
   // Driver, TC and Fleet managers hear about a cancellation (web + phone push).

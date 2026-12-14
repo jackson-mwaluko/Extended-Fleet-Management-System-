@@ -118,7 +118,7 @@ class _ApprovalsTabState extends ConsumerState<ApprovalsTab> {
                   },
                 ).animateIn(i),
               ),
-            if (_filter == null || _filter == ApprovalKind.expense) const _WithOthers(),
+            if (_filter == null || _filter == ApprovalKind.expense || _filter == ApprovalKind.payment) const _WithOthers(),
           ]);
         },
       ),
@@ -193,6 +193,7 @@ String _kindLabel(ApprovalKind k) => switch (k) {
       ApprovalKind.trip => 'Trips',
       ApprovalKind.fuel => 'Fuel',
       ApprovalKind.expense => 'Expenses',
+      ApprovalKind.payment => 'Payments',
       ApprovalKind.mileage => 'Mileage',
       ApprovalKind.fine => 'Fines',
       ApprovalKind.logbook => 'Logbook',
@@ -204,6 +205,7 @@ String _kindLabel(ApprovalKind k) => switch (k) {
       ApprovalKind.trip => (Iconsax.routing, Accents.blue),
       ApprovalKind.fuel => (Iconsax.gas_station, Accents.amber),
       ApprovalKind.expense => (Iconsax.receipt_2, Accents.violet),
+      ApprovalKind.payment => (Iconsax.money_send, Accents.green),
       ApprovalKind.mileage => (Iconsax.money_send, Accents.teal),
       ApprovalKind.fine => (Iconsax.judge, Accents.red),
       ApprovalKind.logbook => (Iconsax.book, Accents.teal),
@@ -372,7 +374,7 @@ class _OtherCase extends ConsumerWidget {
                   Text(fmtMoney(item.number('amount'), item.str('currency')), style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 16)),
                   const SizedBox(height: 2),
                   Text(
-                    [item.str('description') ?? (item.str('category') ?? '').replaceAll('_', ' ').toLowerCase(), ?item.str('tripNumber')].join(' · '),
+                    [item.str('description') ?? (item.str('category') ?? '').replaceAll('_', ' ').toLowerCase(), ?item.str('tripNumber'), if (isPaymentItem(item) || isPurchaseItem(item)) ?item.str('number')].join(' · '),
                     maxLines: 2,
                     overflow: TextOverflow.ellipsis,
                     style: TextStyle(fontSize: 13, color: scheme.onSurfaceVariant),

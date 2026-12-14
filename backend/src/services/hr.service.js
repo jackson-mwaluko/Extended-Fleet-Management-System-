@@ -4,21 +4,17 @@ import { nextEmployeeNo } from './fleet/employeeReference.service.js';
 
 export { nextEmployeeNo };
 
-// Default onboarding checklist — mirrors the spec. Reused when a workflow is created.
+// Default onboarding checklist, kept short: related jobs share a step, and the
+// department and manager are already set on the employee record. Reused when
+// a workflow is created; HR can still add their own steps in the wizard.
+// Workflows started earlier keep the steps they were given.
 export const ONBOARDING_TASKS = [
-  { key: 'INFO_COLLECTION', title: 'Employee information collection' },
-  { key: 'CONTRACT_UPLOAD', title: 'Contract upload' },
-  { key: 'COMPANY_EMAIL', title: 'Company email creation' },
-  { key: 'ICT_ACCOUNT', title: 'ICT account creation' },
-  { key: 'ASSET_REQUEST', title: 'Laptop / asset request' },
-  { key: 'ID_CARD', title: 'ID card request' },
-  { key: 'PAYROLL_SETUP', title: 'Payroll setup' },
-  { key: 'BANK_DETAILS', title: 'Bank-details confirmation' },
+  { key: 'INFO_COLLECTION', title: 'Personal details & ID' },
+  { key: 'CONTRACT_UPLOAD', title: 'Signed contract' },
+  { key: 'BANK_DETAILS', title: 'Payroll & bank details' },
+  { key: 'ICT_ACCOUNT', title: 'Accounts, email & equipment' },
   { key: 'POLICY_ACK', title: 'Policy acknowledgement' },
-  { key: 'DEPARTMENT_ASSIGN', title: 'Department assignment' },
-  { key: 'MANAGER_ASSIGN', title: 'Manager assignment' },
-  { key: 'BIOMETRIC', title: 'Biometric attendance registration' },
-  { key: 'ORIENTATION', title: 'Orientation checklist' },
+  { key: 'ORIENTATION', title: 'Orientation & attendance registration' },
 ];
 
 // Default offboarding checklist — mirrors the spec.

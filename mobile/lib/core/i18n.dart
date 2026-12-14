@@ -5,7 +5,11 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../features/attendance/attendance_sw.dart';
+import '../features/finance/finance_reports_sw.dart';
+import '../features/finance/trip_money_sw.dart';
 import '../features/fuel/fuel_sw.dart';
+import '../features/hr/hr_sw.dart';
+import '../features/hr/self_service_sw.dart';
 import '../features/leave/leave_sw.dart';
 
 /// English/Swahili copy for the driver app.
@@ -28,6 +32,11 @@ class Strings {
     // Web wording wins where both define a phrase.
     return Strings._(
       {
+        // Trip money first: any existing wording of a shared phrase wins.
+        ...tripMoneySw,
+        // Self-service first: the existing wording wins for shared phrases.
+        ...hrSelfServiceSw,
+        ...hrSw,
         ...leaveSw,
         ...attendanceSw,
         ..._mobileSw,
@@ -36,9 +45,10 @@ class Strings {
         ..._fieldSw,
         ..._complianceSw,
         ...fuelSw,
+        ...financeReportsSw,
         ...Map<String, String>.from(raw['text'] as Map),
       },
-      {..._mobileCodesSw, ...Map<String, String>.from(raw['codes'] as Map)},
+      {...tripMoneyCodesSw, ..._mobileCodesSw, ...Map<String, String>.from(raw['codes'] as Map)},
     );
   }
 }

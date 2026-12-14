@@ -448,6 +448,9 @@ model Asset {
   // request catalogue; the ICT device catalogue is hidden from them.
   sourceModule AssetSourceModule @default(ICT)
   allCompanies Boolean        @default(false) // visible to every company
+  // Bought through ICT purchasing: the purchase order and goods-receipt line it came from.
+  purchaseOrderId    String?
+  goodsReceiptLineId String?
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -462,6 +465,7 @@ model Asset {
   @@index([type])
   @@index([status])
   @@index([linkedVehicleId])
+  @@index([purchaseOrderId])
   @@index([sourceModule])
 }
 
@@ -660,7 +664,32 @@ model StockMovement {
   performedBy String?
   createdAt   DateTime          @default(now())
 
+  // Stores (Workshop & Stores phase 1). Rows written before Stores have these empty.
+  companyId         String?
+  warehouseId       String?
+  toWarehouseId     String? // TRANSFER: the receiving store
+  kind              String? // OPENING | RECEIPT | ISSUE | RETURN | TRANSFER | ADJUSTMENT | STOCKTAKE
+  qty               Decimal? @db.Decimal(14, 3) // exact quantity (quantity above is whole units)
+  unitCost          Decimal? @db.Decimal(16, 4)
+  totalCost         Decimal? @db.Decimal(16, 2)
+  currency          String?
+  postingKey        String? // the expense account an ISSUE was charged to
+  jobId             String?
+  vehicleId         String?
+  tripId            String?
+  requisitionId     String?
+  requisitionLineId String?
+  countId           String?
+  vendorId          String?
+  supplierName      String?
+  receiptNo         String? // groups the lines of one stock receipt
+  supplierRef       String? // delivery note / supplier invoice number
+
   @@index([itemId])
+  @@index([companyId, createdAt])
+  @@index([receiptNo])
+  @@index([jobId])
+  @@index([requisitionId])
 }
 
 // ----------------------------------------------------------------------------
@@ -5739,6 +5768,8 @@ model Vehicle {
   firstRegistrationDate DateTime?
   complianceRemarks     String?
   currentOdometer       Decimal?      @db.Decimal(12, 1)
+  engineHours           Decimal?      @db.Decimal(12, 1) // hour meter, for engine-hours maintenance plans
+  engineHoursAt         DateTime?
   status                VehicleStatus @default(AVAILABLE)
   assignedCoordinatorId String? // employeeId
   assignedDriverId      String? // driverProfileId
@@ -7189,6 +7220,7 @@ enum WorkshopJobStatus {
   TESTING
   COMPLETED
   RELEASED
+  AWAITING_PAYMENT // an outside garage holds the truck until it is paid
 }
 
 model FuelRequest {
@@ -7258,6 +7290,9 @@ model FuelTransaction {
   tankLevelAfter  Decimal?   @db.Decimal(10, 2)
   supplierName  String?
   isAdditional  Boolean      @default(false)
+  // TRIP (operational) or WORKSHOP (road tests, engine runs on a job card): workshop fuel stays out of trip consumption.
+  purpose       String       @default("TRIP")
+  workshopJobId String?
   reconciled    Boolean      @default(false)
   reconciledAt  DateTime?
   reconciledById String?
@@ -7271,6 +7306,7 @@ model FuelTransaction {
   @@index([companyId, vehicleId])
   @@index([tripId])
   @@index([stationId])
+  @@index([workshopJobId])
 }
 
 model FleetEarning {
@@ -7324,6 +7360,10 @@ model TripExpense {
   routeId          String?
   workshopJobId    String? // a trip repair also tracked as a workshop job
   routeChargeId    String? // a planned route charge (RouteChargeTemplate) this pays; posted as paid without approval
+  // Raised as an emergency on the road: the emergency approvers are told at once and may approve it alone.
+  isEmergency      Boolean             @default(false)
+  // What the trip plan still had for this category when it was submitted (0 = not planned).
+  plannedAmount    Decimal?            @db.Decimal(14, 2)
   notes            String?
   rejectionReason  String?
   createdById      String?
@@ -7606,9 +7646,15 @@ model WorkshopJob {
   // without joining back to the SHEQ case.
   costResponsibility String? // COMPANY | INSURANCE
   insuranceClaimRef  String?
+  // Job card upgrade (Workshop & Stores phase 3).
+  estimate           Json? // { labourHours, labourCost, partsCost, outsideCost, total, notes, byId, at, overrunNotifiedAt }
+  finalInspection    Json? // { items: [{ code, label, ok, note }], roadTest, odometer, engineHours, notes, passed, byId, at }
+  breakdown          Json? // { location, reportedAt, tripId, roadside, garage, estimatedCost, purchaseRequisitionId }
+  awaitingPayment    Json? // { since, resumeStatus, note, byId, paidAt }
 
   parts   WorkshopPart[]
   history WorkshopJobStatusHistory[]
+  labour  WorkshopLabour[]
 
   @@index([companyId, status])
   @@index([vehicleId])
@@ -7629,6 +7675,30 @@ model WorkshopJobStatusHistory {
   createdAt  DateTime           @default(now())
 
   @@index([jobId])
+}
+
+// Labour on a job card: each technician's hours at a rate. When a job has
+// labour lines, its labour cost is their total. Internal technicians'
+// labour is a cost allocation (already paid through payroll), never billed
+// by an outside garage.
+model WorkshopLabour {
+  id             String      @id @default(cuid())
+  companyId      String
+  jobId          String
+  job            WorkshopJob @relation(fields: [jobId], references: [id], onDelete: Cascade)
+  technicianId   String? // Employee id (internal) or empty for an outside garage's labour
+  technicianName String
+  internal       Boolean     @default(true)
+  hours          Decimal     @db.Decimal(8, 2)
+  rate           Decimal     @default(0) @db.Decimal(14, 2)
+  cost           Decimal     @default(0) @db.Decimal(14, 2)
+  workDate       DateTime    @default(now())
+  notes          String?
+  createdById    String?
+  createdAt      DateTime    @default(now())
+
+  @@index([jobId])
+  @@index([companyId, technicianId])
 }
 
 model WorkshopPart {
@@ -10160,6 +10230,9 @@ model MaintenancePlan {
   lastServiceDate DateTime?
   leadKm          Int? // "due soon" window before the interval (km)
   leadDays        Int? // "due soon" window before the interval (days)
+  intervalHours    Int? // engine-hours interval
+  lastServiceHours Decimal?  @db.Decimal(12, 1)
+  leadHours        Int? // "due soon" window before the interval (engine hours)
   isActive        Boolean   @default(true)
   notes           String?
   createdById     String?
@@ -10788,6 +10861,8 @@ model FinSupplierBill {
   costCentreId      String?
   // Bulk stock (e.g. depot fuel) is inventory, not a truck expense: it is counted when issued.
   isInventory       Boolean   @default(false)
+  // Stores receipt this bill pays for (StockMovement.receiptNo): posts against goods received, not an expense.
+  stockReceiptNo    String?
   billDate          DateTime
   dueDate           DateTime
   currency          String    @default("TZS")
@@ -10811,6 +10886,7 @@ model FinSupplierBill {
   @@index([companyId, dueDate])
   @@index([vendorId])
   @@index([workshopJobId])
+  @@index([stockReceiptNo])
 }
 
 model FinSupplierPayment {
@@ -11552,4 +11628,594 @@ model TripGpsDistance {
   computedAt DateTime @default(now())
 
   @@index([companyId])
+}
+
+// ── Insurance ──────────────────────────────────────────────────────────────
+// Providers, policies (one vehicle or a whole fleet: trucks, trailers, cargo,
+// other assets), the quotations they came from, premium instalments (each paid
+// through a payment request, services/payments) and endorsements. The premium
+// is prepaid insurance spread monthly over the cover (finance/journal.service).
+
+model InsuranceProvider {
+  id          String   @id @default(cuid())
+  companyId   String
+  name        String
+  contactName String?
+  phone       String?
+  email       String?
+  address     String?
+  notes       String?
+  isActive    Boolean  @default(true)
+  createdById String?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  policies   InsurancePolicy[]
+  quotations InsuranceQuotation[]
+
+  @@unique([companyId, name])
+  @@index([companyId, isActive])
+}
+
+model InsurancePolicy {
+  id             String            @id @default(cuid())
+  companyId      String
+  reference      String            @unique // INS-2026-00001
+  providerId     String
+  provider       InsuranceProvider @relation(fields: [providerId], references: [id])
+  policyNumber   String?
+  policyType     String // MOTOR_COMPREHENSIVE, MOTOR_THIRD_PARTY, GOODS_IN_TRANSIT, ASSET, LIABILITY, OTHER
+  scope          String            @default("FLEET") // INDIVIDUAL | FLEET
+  status         String            @default("DRAFT") // DRAFT, ACTIVE, EXPIRED, CANCELLED, RENEWED
+  coverage       String?
+  conditions     String?
+  sumInsured     Decimal?          @db.Decimal(16, 2)
+  premium        Decimal           @default(0) @db.Decimal(16, 2)
+  deductible     Decimal?          @db.Decimal(16, 2)
+  deductibleNote String?
+  currency       String            @default("TZS")
+  startDate      DateTime
+  endDate        DateTime
+  paymentPlan    String            @default("SINGLE") // SINGLE | INSTALMENTS
+  renewedFromId  String?
+  activatedAt    DateTime?
+  activatedById  String?
+  cancelledAt    DateTime?
+  cancelledById  String?
+  cancelReason   String?
+  fileKey        String?
+  fileUrl        String?
+  fileName       String?
+  notes          String?
+  lastAlertDays  Int?
+  createdById    String?
+  createdAt      DateTime          @default(now())
+  updatedAt      DateTime          @updatedAt
+  deletedAt      DateTime?
+
+  assets       InsurancePolicyAsset[]
+  instalments  InsuranceInstalment[]
+  endorsements InsuranceEndorsement[]
+  quotations   InsuranceQuotation[]
+
+  @@index([companyId, status, endDate])
+  @@index([providerId])
+  @@index([renewedFromId])
+}
+
+model InsurancePolicyAsset {
+  id                     String          @id @default(cuid())
+  policyId               String
+  policy                 InsurancePolicy @relation(fields: [policyId], references: [id], onDelete: Cascade)
+  assetType              String // VEHICLE, TRAILER, CARGO, ASSET
+  vehicleId              String?
+  trailerId              String?
+  description            String?
+  sumInsured             Decimal?        @db.Decimal(16, 2)
+  addedByEndorsementId   String?
+  removedByEndorsementId String?
+  removedAt              DateTime?
+  complianceDocumentId   String? // the register entry made when the policy went live
+  createdAt              DateTime        @default(now())
+
+  @@index([policyId])
+  @@index([vehicleId])
+  @@index([trailerId])
+}
+
+model InsuranceQuotation {
+  id          String            @id @default(cuid())
+  companyId   String
+  policyId    String?
+  policy      InsurancePolicy?  @relation(fields: [policyId], references: [id], onDelete: Cascade)
+  providerId  String
+  provider    InsuranceProvider @relation(fields: [providerId], references: [id])
+  premium     Decimal           @db.Decimal(16, 2)
+  currency    String            @default("TZS")
+  deductible  Decimal?          @db.Decimal(16, 2)
+  coverage    String?
+  validUntil  DateTime?
+  status      String            @default("RECEIVED") // RECEIVED, ACCEPTED, DECLINED
+  fileKey     String?
+  fileUrl     String?
+  fileName    String?
+  notes       String?
+  createdById String?
+  createdAt   DateTime          @default(now())
+  updatedAt   DateTime          @updatedAt
+
+  @@index([policyId])
+  @@index([providerId])
+}
+
+model InsuranceInstalment {
+  id               String          @id @default(cuid())
+  companyId        String
+  policyId         String
+  policy           InsurancePolicy @relation(fields: [policyId], references: [id], onDelete: Cascade)
+  sequence         Int
+  dueDate          DateTime
+  amount           Decimal         @db.Decimal(16, 2)
+  paymentRequestId String?
+  createdAt        DateTime        @default(now())
+  updatedAt        DateTime        @updatedAt
+
+  @@unique([policyId, sequence])
+  @@index([companyId, dueDate])
+}
+
+model InsuranceEndorsement {
+  id               String          @id @default(cuid())
+  companyId        String
+  policyId         String
+  policy           InsurancePolicy @relation(fields: [policyId], references: [id], onDelete: Cascade)
+  number           String?
+  effectiveDate    DateTime
+  description      String
+  premiumChange    Decimal         @default(0) @db.Decimal(16, 2)
+  paymentRequestId String?
+  recordedAt       DateTime        @default(now())
+  createdById      String?
+  createdAt        DateTime        @default(now())
+  updatedAt        DateTime        @updatedAt
+
+  @@index([policyId])
+}
+
+// ── Insurance claims ───────────────────────────────────────────────────────
+// A claim on a policy for a loss: usually a SHEQ incident (ServiceReport) whose
+// repair Compliance decided insurance covers, repaired on a Workshop job card.
+// It carries the repair cost, the excess, the insurer's assessment and approved
+// compensation, its settlements, and the company's own payments (payment
+// requests). Accounting: insurance/accounting.js.
+
+model InsuranceClaim {
+  id               String    @id @default(cuid())
+  companyId        String
+  number           String    @unique // CLM-2027-00001
+  policyId         String?
+  policyRef        String? // when the policy is not on the system
+  serviceReportId  String? // the SHEQ incident
+  workshopJobId    String? // the repair
+  vehicleId        String?
+  trailerId        String?
+  tripId           String?
+  claimType        String // ACCIDENT_DAMAGE, THEFT, CARGO_LOSS, THIRD_PARTY, FIRE, OTHER
+  incidentDate     DateTime
+  location         String?
+  description      String
+  status           String    @default("DRAFT") // DRAFT, SUBMITTED, UNDER_ASSESSMENT, APPROVED, PARTIALLY_SETTLED, SETTLED, REJECTED, WITHDRAWN, CLOSED
+  settlementMode   String    @default("COMPANY") // COMPANY: the insurer pays us | REPAIRER: the insurer pays the repairer
+  currency         String    @default("TZS")
+  estimatedLoss    Decimal?  @db.Decimal(16, 2)
+  repairCost       Decimal?  @db.Decimal(16, 2)
+  excess           Decimal?  @db.Decimal(16, 2)
+  insurerClaimRef  String?
+  submittedAt      DateTime?
+  assessorName     String?
+  assessmentDate   DateTime?
+  assessedAmount   Decimal?  @db.Decimal(16, 2)
+  assessmentNotes  String?
+  approvedAmount   Decimal?  @db.Decimal(16, 2)
+  approvedAt       DateTime?
+  approvedById     String?
+  rejectedAt       DateTime?
+  rejectionReason  String?
+  closedAt         DateTime?
+  closedById       String?
+  writeOffAmount   Decimal?  @db.Decimal(16, 2)
+  notes            String?
+  lastReminderAt   DateTime?
+  createdById      String?
+  createdAt        DateTime  @default(now())
+  updatedAt        DateTime  @updatedAt
+  deletedAt        DateTime?
+
+  settlements InsuranceClaimSettlement[]
+  events      InsuranceClaimEvent[]
+  documents   InsuranceClaimDocument[]
+
+  @@index([companyId, status])
+  @@index([policyId])
+  @@index([serviceReportId])
+  @@index([workshopJobId])
+  @@index([vehicleId])
+}
+
+model InsuranceClaimSettlement {
+  id             String         @id @default(cuid())
+  companyId      String
+  claimId        String
+  claim          InsuranceClaim @relation(fields: [claimId], references: [id], onDelete: Cascade)
+  amount         Decimal        @db.Decimal(16, 2)
+  receivedAt     DateTime
+  mode           String // COMPANY (into our account) | REPAIRER (paid to the repairer)
+  accountId      String?
+  reference      String?
+  status         String         @default("RECORDED") // RECORDED | REVERSED
+  reversedAt     DateTime?
+  reversalReason String?
+  recordedById   String?
+  createdAt      DateTime       @default(now())
+
+  @@index([claimId])
+  @@index([companyId, receivedAt])
+}
+
+model InsuranceClaimEvent {
+  id         String         @id @default(cuid())
+  claimId    String
+  claim      InsuranceClaim @relation(fields: [claimId], references: [id], onDelete: Cascade)
+  action     String
+  fromStatus String?
+  toStatus   String?
+  userId     String?
+  comment    String?
+  createdAt  DateTime       @default(now())
+
+  @@index([claimId, createdAt])
+}
+
+model InsuranceClaimDocument {
+  id           String         @id @default(cuid())
+  claimId      String
+  claim        InsuranceClaim @relation(fields: [claimId], references: [id], onDelete: Cascade)
+  docType      String // PHOTO, POLICE_REPORT, ASSESSOR_REPORT, QUOTATION, INVOICE, CLAIM_FORM, OTHER
+  fileKey      String?
+  fileUrl      String?
+  fileName     String
+  uploadedById String?
+  createdAt    DateTime       @default(now())
+
+  @@index([claimId])
+}
+
+// ── Workshop & Stores (phase 1) ─────────────────────────────────────────────
+// InventoryItem stays the one item list; these hold where it is, how much and
+// at what average cost. InventoryItem.quantity is kept equal to the total held.
+
+model StoreWarehouse {
+  id          String         @id @default(cuid())
+  companyId   String
+  code        String
+  name        String
+  kind        String         @default("MAIN") // MAIN | WORKSHOP | SITE | MOBILE
+  location    String?
+  keeperId    String? // User who runs this store
+  isActive    Boolean        @default(true)
+  notes       String?
+  createdById String?
+  createdAt   DateTime       @default(now())
+  updatedAt   DateTime       @updatedAt
+  balances    StockBalance[]
+
+  @@unique([companyId, code])
+  @@index([companyId, isActive])
+}
+
+model StockBalance {
+  id             String         @id @default(cuid())
+  companyId      String
+  warehouseId    String
+  warehouse      StoreWarehouse @relation(fields: [warehouseId], references: [id])
+  itemId         String
+  bin            String? // shelf / bin location inside the store
+  quantity       Decimal        @default(0) @db.Decimal(14, 3)
+  reserved       Decimal        @default(0) @db.Decimal(14, 3) // held for approved requisitions
+  avgCost        Decimal        @default(0) @db.Decimal(16, 4) // weighted average unit cost
+  minLevel       Decimal?       @db.Decimal(14, 3) // reorder level for this store (else the item's)
+  lastReceivedAt DateTime?
+  lastIssuedAt   DateTime?
+  createdAt      DateTime       @default(now())
+  updatedAt      DateTime       @updatedAt
+
+  @@unique([warehouseId, itemId])
+  @@index([companyId, itemId])
+}
+
+model MaterialRequisition {
+  id              String                    @id @default(cuid())
+  companyId       String
+  number          String
+  warehouseId     String
+  purpose         String                    @default("JOB") // JOB | VEHICLE | DEPARTMENT
+  jobId           String?
+  vehicleId       String?
+  tripId          String?
+  department      String?
+  // PPE requisitions: who receives the PPE (an employee or a driver); issuing records it in the SHEQ PPE register.
+  recipientEmployeeId String?
+  recipientDriverId   String?
+  priority        String                    @default("NORMAL") // NORMAL | URGENT
+  status          String                    @default("SUBMITTED") // SUBMITTED | APPROVED | PARTIALLY_ISSUED | ISSUED | REJECTED | CANCELLED
+  notes           String?
+  requestedById   String
+  approvedById    String?
+  approvedAt      DateTime?
+  rejectedById    String?
+  rejectionReason String?
+  closedAt        DateTime?
+  createdAt       DateTime                  @default(now())
+  updatedAt       DateTime                  @updatedAt
+  lines           MaterialRequisitionLine[]
+
+  @@unique([companyId, number])
+  @@index([companyId, status])
+  @@index([jobId])
+}
+
+model MaterialRequisitionLine {
+  id            String              @id @default(cuid())
+  requisitionId String
+  requisition   MaterialRequisition @relation(fields: [requisitionId], references: [id], onDelete: Cascade)
+  itemId        String
+  quantity      Decimal             @db.Decimal(14, 3)
+  reservedQty   Decimal             @default(0) @db.Decimal(14, 3)
+  issuedQty     Decimal             @default(0) @db.Decimal(14, 3)
+  returnedQty   Decimal             @default(0) @db.Decimal(14, 3)
+  notes         String?
+
+  @@index([requisitionId])
+  @@index([itemId])
+}
+
+model StockCount {
+  id          String           @id @default(cuid())
+  companyId   String
+  number      String
+  warehouseId String
+  status      String           @default("OPEN") // OPEN | POSTED | CANCELLED
+  notes       String?
+  createdById String?
+  postedById  String?
+  postedAt    DateTime?
+  createdAt   DateTime         @default(now())
+  updatedAt   DateTime         @updatedAt
+  lines       StockCountLine[]
+
+  @@unique([companyId, number])
+  @@index([companyId, status])
+}
+
+model StockCountLine {
+  id         String     @id @default(cuid())
+  countId    String
+  count      StockCount @relation(fields: [countId], references: [id], onDelete: Cascade)
+  itemId     String
+  systemQty  Decimal    @db.Decimal(14, 3) // on hand when the count was opened
+  countedQty Decimal?   @db.Decimal(14, 3)
+  unitCost   Decimal    @default(0) @db.Decimal(16, 4)
+  notes      String?
+
+  @@unique([countId, itemId])
+}
+
+// ── Workshop & Stores (phase 2): procurement ────────────────────────────────
+// Purchase requisition (approved on the shared approval engine, chain kind
+// "purchase") → purchase order → goods received note (GRN). A GRN's stock
+// lines are Stores receipts numbered with the GRN number; Finance bills the
+// GRN through FinSupplierBill.stockReceiptNo (three-way: order, receipt, bill).
+
+model PurchaseRequisition {
+  id                    String                    @id @default(cuid())
+  companyId             String
+  number                String
+  status                String                    @default("SUBMITTED") // SUBMITTED | RETURNED | REJECTED | APPROVED | PARTIALLY_ORDERED | ORDERED | CANCELLED | CLOSED
+  source                String                    @default("MANUAL") // MANUAL | STORES_SHORTAGE | REORDER
+  category              String                    @default("PARTS") // PARTS | TYRES | LUBRICANTS | PPE | TOOLS | CONSUMABLES | SERVICES | OTHER
+  urgency               String                    @default("NORMAL") // NORMAL | URGENT | EMERGENCY
+  warehouseId           String?
+  materialRequisitionId String?
+  jobId                 String?
+  vehicleId             String?
+  tripId                String?
+  department            String?
+  justification         String
+  currency              String                    @default("TZS")
+  estimatedTotal        Decimal                   @default(0) @db.Decimal(16, 2)
+  preferredVendorId     String?
+  preferredSupplier     String?
+  neededBy              DateTime?
+  approvalChain         Json? // levels snapshot at submission, band, escalated steps
+  requestedById         String
+  approvedAt            DateTime?
+  rejectionReason       String?
+  closedAt              DateTime?
+  createdAt             DateTime                  @default(now())
+  updatedAt             DateTime                  @updatedAt
+  lines                 PurchaseRequisitionLine[]
+  orders                PurchaseOrder[]
+
+  @@unique([companyId, number])
+  @@index([companyId, status])
+  @@index([materialRequisitionId])
+}
+
+model PurchaseRequisitionLine {
+  id                String              @id @default(cuid())
+  requisitionId     String
+  requisition       PurchaseRequisition @relation(fields: [requisitionId], references: [id], onDelete: Cascade)
+  itemId            String? // a Stores item; empty for a service or a non-stock purchase
+  description       String
+  unit              String?
+  quantity          Decimal             @db.Decimal(14, 3)
+  estUnitCost       Decimal             @default(0) @db.Decimal(16, 4)
+  orderedQty        Decimal             @default(0) @db.Decimal(14, 3)
+  materialLineId    String? // the Stores requisition line it covers
+
+  @@index([requisitionId])
+}
+
+model PurchaseOrder {
+  id            String              @id @default(cuid())
+  companyId     String
+  number        String
+  requisitionId String?
+  requisition   PurchaseRequisition? @relation(fields: [requisitionId], references: [id], onDelete: SetNull)
+  vendorId      String?
+  supplierName  String
+  warehouseId   String?
+  status        String              @default("ISSUED") // ISSUED | PARTIALLY_RECEIVED | RECEIVED | CANCELLED | CLOSED
+  currency      String              @default("TZS")
+  total         Decimal             @default(0) @db.Decimal(16, 2)
+  expectedAt    DateTime?
+  paymentTerms  String?
+  notes         String?
+  createdById   String?
+  issuedAt      DateTime            @default(now())
+  cancelledAt   DateTime?
+  cancelReason  String?
+  closedAt      DateTime?
+  createdAt     DateTime            @default(now())
+  updatedAt     DateTime            @updatedAt
+  lines         PurchaseOrderLine[]
+  receipts      GoodsReceipt[]
+
+  @@unique([companyId, number])
+  @@index([companyId, status])
+  @@index([requisitionId])
+}
+
+model PurchaseOrderLine {
+  id                String        @id @default(cuid())
+  orderId           String
+  order             PurchaseOrder @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  requisitionLineId String?
+  itemId            String?
+  description       String
+  unit              String?
+  quantity          Decimal       @db.Decimal(14, 3)
+  unitCost          Decimal       @db.Decimal(16, 4)
+  receivedQty       Decimal       @default(0) @db.Decimal(14, 3)
+  postingKey        String? // service / non-stock line: the expense account
+
+  @@index([orderId])
+}
+
+model GoodsReceipt {
+  id           String             @id @default(cuid())
+  companyId    String
+  number       String
+  orderId      String
+  order        PurchaseOrder      @relation(fields: [orderId], references: [id], onDelete: Restrict)
+  warehouseId  String?
+  supplierRef  String? // delivery note / supplier invoice number
+  currency     String             @default("TZS")
+  value        Decimal            @default(0) @db.Decimal(16, 2)
+  notes        String?
+  receivedById String?
+  receivedAt   DateTime           @default(now())
+  createdAt    DateTime           @default(now())
+  lines        GoodsReceiptLine[]
+
+  @@unique([companyId, number])
+  @@index([orderId])
+  @@index([companyId, receivedAt])
+}
+
+model GoodsReceiptLine {
+  id          String       @id @default(cuid())
+  receiptId   String
+  receipt     GoodsReceipt @relation(fields: [receiptId], references: [id], onDelete: Cascade)
+  orderLineId String
+  itemId      String?
+  quantity    Decimal      @db.Decimal(14, 3)
+  unitCost    Decimal      @db.Decimal(16, 4)
+  totalCost   Decimal      @db.Decimal(16, 2)
+  movementId  String? // the Stores receipt movement (stock lines)
+  postingKey  String? // service / non-stock line: the expense account
+
+  @@index([receiptId])
+}
+
+model PurchaseEvent {
+  id            String   @id @default(cuid())
+  companyId     String
+  requisitionId String?
+  orderId       String?
+  action        String // SUBMIT | APPROVE_STEP | APPROVE_EMERGENCY | APPROVED | RETURN | REJECT | RESUBMIT | CANCEL | ESCALATED | ORDERED | RECEIVED | CLOSED
+  fromStatus    String?
+  toStatus      String?
+  userId        String?
+  userRole      String?
+  comment       String?
+  createdAt     DateTime @default(now())
+
+  @@index([requisitionId, createdAt])
+  @@index([orderId, createdAt])
+}
+
+// ═════════════════════════════════════════════════════════════════════════════
+// Workshop & Stores phase 3: serialized batteries and the history of every
+// serialized component (tyres and batteries): fitted, removed, inspected,
+// retreaded, scrapped, with the truck, position, meter reading and job card.
+// ═════════════════════════════════════════════════════════════════════════════
+
+model Battery {
+  id               String    @id @default(cuid())
+  companyId        String
+  serialNumber     String
+  brand            String?
+  model            String?
+  voltage          Int? // 12, 24
+  capacityAh       Int?
+  status           String    @default("NEW") // NEW | IN_USE | SPARE | CHARGING | SCRAP
+  currentVehicleId String?
+  position         String? // e.g. LEFT, RIGHT, AUX
+  fittedOdometer   Decimal?  @db.Decimal(12, 1)
+  fittedAt         DateTime?
+  removedAt        DateTime?
+  purchaseDate     DateTime?
+  warrantyUntil    DateTime?
+  cost             Decimal?  @db.Decimal(14, 2)
+  notes            String?
+  createdById      String?
+  createdAt        DateTime  @default(now())
+  updatedAt        DateTime  @updatedAt
+
+  @@unique([companyId, serialNumber])
+  @@index([companyId, status])
+  @@index([currentVehicleId])
+}
+
+model ComponentEvent {
+  id            String   @id @default(cuid())
+  companyId     String
+  componentType String // TYRE | BATTERY
+  componentId   String
+  serialNumber  String
+  action        String // REGISTERED | FITTED | REMOVED | INSPECTED | RETREADED | SCRAPPED
+  vehicleId     String?
+  position      String?
+  odometer      Decimal? @db.Decimal(12, 1)
+  jobId         String?
+  treadDepthMm  Decimal? @db.Decimal(5, 1)
+  toStatus      String?
+  notes         String?
+  userId        String?
+  createdAt     DateTime @default(now())
+
+  @@index([componentType, componentId, createdAt])
+  @@index([vehicleId, createdAt])
+  @@index([jobId])
 }

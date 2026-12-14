@@ -1,3 +1,4 @@
+import { assertMileageReleased } from './tripStart.service.js';
 import { OPEN_TRIP_STATUSES, assertTruckAvailable, truckTripConflict } from './tripAvailability.service.js';
 import { assertNoSheqHold } from '../sheq/dispatchHold.service.js';
 import prisma from '../../config/prisma.js';
@@ -382,9 +383,11 @@ export async function recordCargoLoading(tripId, payload, actor, { canOverrideRa
   });
 }
 
-export async function startCargoTransit(tripId, actor, { reason, at } = {}) {
+export async function startCargoTransit(tripId, actor, { reason, at, mileageOverride } = {}) {
   const trip = assertCargoTrip(await prisma.trip.findUnique({ where: { id: tripId } }));
   assertCargoTransition(trip.status, 'IN_TRANSIT');
+  // Finance releases the driver's mileage before the truck may leave.
+  if (trip.status === 'LOADED') await assertMileageReleased(trip, actor, { override: mileageOverride });
   const when = at ? new Date(at) : new Date();
 
   return prisma.$transaction(async (tx) => {

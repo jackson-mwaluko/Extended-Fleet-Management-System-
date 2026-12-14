@@ -16,6 +16,7 @@ import { deliverImportResult } from '../services/importProgress.service.js';
 import { loadBrand } from '../utils/companyBrand.js';
 import { invalidateUserPermissions } from '../services/access/permissions.service.js';
 import { revokeOtherRoleGrants } from '../services/fleet/roleBundle.service.js';
+import { assertMayGrantRole, assertMayManageUser } from '../services/access/userAdmin.js';
 import { invalidateAuthUser } from '../middleware/auth.js';
 import { createLoginForDriver, assertStartingPassword } from '../services/fleet/userProvisioning.service.js';
 
@@ -488,6 +489,7 @@ async function runUserImport(req, dryRun, onProgress) {
 
     let role = pickRowField(r, 'role', 'Role', 'EMPLOYEE').toUpperCase().replace(/\s+/g, '_') || 'EMPLOYEE';
     if (!ROLES.includes(role)) role = 'EMPLOYEE';
+    if (role === 'SUPER_ADMIN' && req.user.role !== 'SUPER_ADMIN') { fail('Only a Super Admin can create Super Admin accounts'); continue; } // eslint-disable-line no-continue
 
     let departmentId = null;
     const departmentName = pickRowField(r, 'department', 'Department');
@@ -571,6 +573,9 @@ export const updateUser = asyncHandler(async (req, res) => {
   if (!target) throw ApiError.notFound('User not found');
 
   const isSelf = req.user.id === target.id;
+  // A Super Admin's account, and the Super Admin role, are for Super Admins to change.
+  assertMayManageUser(req.user, target);
+  if (req.body.role !== undefined) assertMayGrantRole(req.user, req.body.role);
   const data = {};
 
   // Editable profile fields.

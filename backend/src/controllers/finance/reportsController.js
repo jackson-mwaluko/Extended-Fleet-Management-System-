@@ -22,6 +22,7 @@ import { allocateMaintenance, driverNames, rollup, tripFinancials } from '../../
 import { tripFuelPlan } from '../../services/finance/fuelPlan.service.js';
 import { audit, financeScope } from '../../services/finance/guards.js';
 import { costLinesFor } from '../../services/finance/payrollPrivacy.service.js';
+import { cachedFinanceData } from '../../middleware/financeReadCache.js';
 import { cached, scopeKey, TTL } from '../../utils/ttlCache.js';
 
 const focusCompany = (req) => req.actingCompanyId || req.user?.companyId || null;
@@ -29,8 +30,7 @@ const OPEN_TRIP_EXCLUDE = ['CANCELLED', 'DRAFT', 'DECLINED'];
 const ACTIVE_TRIP_STATUSES = ['ACCEPTED', 'PRE_TRIP_INSPECTION', 'READY_FOR_LOADING', 'ALLOCATED', 'LOADING', 'LOADED', 'DEPARTED', 'IN_TRANSIT', 'DELAYED', 'AT_BORDER', 'ARRIVED', 'OFFLOADING'];
 
 async function context(req) {
-  const companyWhere = await financeScope(req);
-  const fx = await converterFor(focusCompany(req), req.query.currency);
+  const [companyWhere, fx] = await Promise.all([financeScope(req), converterFor(focusCompany(req), req.query.currency)]);
   const { from, to } = rangeFromQuery(req.query);
   return { companyWhere, from, to, ...fx };
 }
@@ -219,19 +219,27 @@ export const tripCostDetail = asyncHandler(async (req, res) => {
 
 /* ── Truck profitability ──────────────────────────────────────────────────── */
 
-async function truckData(req, ctxIn = null) {
-  const ctx = ctxIn || await context(req);
-  const filtered = hasTripFilter(req.query);
-  const [vehicles, trips, costs, allTrips] = await Promise.all([
-    vehiclesIn(ctx.companyWhere, req.query.vehicleId),
-    loadRevenueLines(ctx.companyWhere, ctx.from, ctx.to, tripFilters(req.query)),
+async function reportPeriod(ctx, query) {
+  const [revenue, costs] = await Promise.all([
+    loadRevenueLines(ctx.companyWhere, ctx.from, ctx.to, tripFilters(query)),
     loadCostLines(ctx.companyWhere, { from: ctx.from, to: ctx.to }),
-    prisma.trip.groupBy({ by: ['vehicleId'], where: { ...ctx.companyWhere, deletedAt: null, status: { notIn: OPEN_TRIP_EXCLUDE }, ...tripFilters(req.query), OR: [{ allocationDate: { gte: ctx.from, lte: ctx.to } }, { allocationDate: null, createdAt: { gte: ctx.from, lte: ctx.to } }] }, _count: { _all: true } }),
   ]);
-  // With a route / customer / driver / status filter, only costs of the matching trips count.
-  const tripIds = new Set(trips.map((t) => t.tripId));
-  const scopedCosts = filtered ? costs.filter((c) => c.tripId && tripIds.has(c.tripId)) : costs;
+  // Route, customer, driver and status filters count costs of the matching trips.
+  if (!hasTripFilter(query)) return { revenue, costs };
+  const tripIds = new Set(revenue.map((line) => line.tripId));
+  return { revenue, costs: costs.filter((line) => line.tripId && tripIds.has(line.tripId)) };
+}
+
+async function truckData(req, ctxIn = null, { period = null, includeEstimates = true } = {}) {
+  const ctx = ctxIn || await context(req);
+  const [vehicles, { revenue: trips, costs: scopedCosts }, allTrips] = await Promise.all([
+    vehiclesIn(ctx.companyWhere, req.query.vehicleId),
+    period ?? reportPeriod(ctx, req.query),
+    includeEstimates ? prisma.trip.groupBy({ by: ['vehicleId'], where: { ...ctx.companyWhere, deletedAt: null, status: { notIn: OPEN_TRIP_EXCLUDE }, ...tripFilters(req.query), OR: [{ allocationDate: { gte: ctx.from, lte: ctx.to } }, { allocationDate: null, createdAt: { gte: ctx.from, lte: ctx.to } }] }, _count: { _all: true } }) : [],
+  ]);
   const { rows, unassigned } = truckStatements(vehicles, trips, scopedCosts, ctx.convert);
+  const data = { ...ctx, rows, unassigned, revenue: trips, costs: scopedCosts };
+  if (!includeEstimates) return data;
   const totalTrips = new Map(allTrips.map((g) => [g.vehicleId, g._count._all]));
   // Planned (calibrated at trip creation) vs actual, for the delivered trips.
   const estimates = trips.length ? await prisma.tripCostEstimate.findMany({ where: { tripId: { in: trips.map((t) => t.tripId) } } }).catch(() => []) : [];
@@ -260,7 +268,7 @@ async function truckData(req, ctxIn = null) {
     r.plannedTrips = p?.trips || 0;
     r.tripExpenses = round2(scopedCosts.filter((c) => c.vehicleId === r.vehicleId && c.source === 'TRIP_EXPENSE').reduce((s, c) => s.plus(D(ctx.convert(c.amount, c.currency, c.date) || 0)), D(0)));
   }
-  return { ...ctx, rows, unassigned, revenue: trips, costs: scopedCosts };
+  return data;
 }
 
 function truckTotals(active) {
@@ -429,25 +437,95 @@ export const alerts = asyncHandler(async (req, res) => {
 
 /* ── Dashboard ────────────────────────────────────────────────────────────── */
 
+const tripIdsForCosts = (revenue, costs) => [...new Set([...revenue, ...costs].map((line) => line.tripId).filter(Boolean))];
+
+async function dashboardPeriod(req, ctx) {
+  const { companyWhere, from, to, currency } = ctx;
+  const filters = tripFilters(req.query);
+  const scope = [companyWhere, from.toISOString(), to.toISOString(), currency, focusCompany(req), filters];
+  return cachedFinanceData(req, 'dashboard-period', scope, async () => {
+    const [period, activeTrips] = await Promise.all([
+      reportPeriod(ctx, req.query),
+      prisma.trip.count({ where: { ...companyWhere, deletedAt: null, status: { in: ACTIVE_TRIP_STATUSES }, ...filters } }),
+    ]);
+    const overview = await dashboardOverview(ctx, period, activeTrips);
+    return { ...period, overview };
+  });
+}
+
+async function dashboardOverview({ currency, from, to, convert }, data, activeTrips) {
+  const revenue = convertedSum(data.revenue, convert);
+  const costs = sumByGroup(data.costs, convert);
+  const contribution = round2(D(revenue.total).minus(D(costs.total)));
+  const km = round2(data.revenue.reduce((sum, line) => sum.plus(D(line.distanceKm || 0)), D(0)));
+  // Include every trip with costs, even when it hasn't delivered yet.
+  const knownDistances = new Map(data.revenue.filter((line) => line.distanceKm).map((line) => [line.tripId, line.distanceKm]));
+  const remainingDistances = await distanceForTrips(tripIdsForCosts(data.revenue, data.costs).filter((id) => !knownDistances.has(id)));
+  const costKm = round2([...knownDistances.values(), ...remainingDistances.values()].reduce((sum, distance) => sum + distance, 0));
+  const tripCost = round2(sumByGroup(data.costs.filter((line) => line.tripId), convert).total);
+  const span = to.getTime() - from.getTime();
+  // Day by day within the period (month by month beyond ~2 months), for the trend chart.
+  const daily = span <= 62 * 864e5;
+  const bucketOf = (d) => (daily ? new Date(new Date(d).getTime() + 3 * 36e5).toISOString().slice(0, 10) : periodOf(d));
+  const buckets = [];
+  if (daily) {
+    for (let t = new Date(from.getTime() + 3 * 36e5); t <= new Date(to.getTime() + 3 * 36e5); t = new Date(t.getTime() + 864e5)) buckets.push(t.toISOString().slice(0, 10));
+  } else buckets.push(...monthsBetween(from, to));
+  const series = buckets.map((b) => {
+    const rev = convertedSum(data.revenue.filter((r) => bucketOf(r.date) === b), convert).total;
+    const cost = sumByGroup(data.costs.filter((x) => bucketOf(x.date) === b), convert);
+    return { bucket: b, revenue: rev, cost: cost.total, fuel: cost.groups.FUEL, profit: round2(D(rev).minus(D(cost.total))) };
+  });
+  return {
+    currency, from, to,
+    kpis: {
+      revenue: revenue.total,
+      operatingCost: costs.total,
+      fuelCost: costs.groups.FUEL,
+      otherCost: round2(D(costs.total).minus(D(costs.groups.FUEL))),
+      contribution,
+      marginPct: revenue.total > 0 ? round2(D(contribution).div(D(revenue.total)).mul(100)) : null,
+      completedTrips: data.revenue.length,
+      activeTrips,
+      distanceKm: km,
+      costDistanceKm: costKm,
+      costTrips: knownDistances.size + remainingDistances.size,
+      costPerKm: costKm > 0 ? round2(D(tripCost).div(D(costKm))) : null,
+      revenuePerKm: km > 0 && revenue.total > 0 ? round2(D(revenue.total).div(D(km))) : null,
+      fuelSharePct: costs.total > 0 ? round2(D(costs.groups.FUEL).div(D(costs.total)).mul(100)) : null,
+    },
+    series: { granularity: daily ? 'DAY' : 'MONTH', points: series },
+    costMix: COST_GROUP_KEYS.map((g) => ({ group: g, label: COST_GROUPS[g], amount: costs.groups[g] })).filter((g) => g.amount > 0),
+    unconverted: { ...revenue.unconverted, ...costs.unconverted },
+  };
+}
+
 export const dashboard = asyncHandler(async (req, res) => {
   // Everything that does not depend on the period's figures starts at once
   // (trend, open documents, the period before): one after another they took
   // longer than the browser waits on a slow database connection.
   const ctx = await context(req);
   const { companyWhere, from, to, convert, currency } = ctx;
+  const period = dashboardPeriod(req, ctx);
+  if (req.query.view === 'summary') {
+    const { overview } = await period;
+    return res.json({ success: true, data: overview });
+  }
+  const includeTrend = req.query.view !== 'web';
   const now = new Date();
   const trendFrom = new Date(Date.UTC(to.getUTCFullYear(), to.getUTCMonth() - 5, 1));
   const span = to.getTime() - from.getTime();
   const prevTo = new Date(from.getTime() - 1);
   const prevFrom = new Date(prevTo.getTime() - span);
   const unbilledP = unbilledSummary(companyWhere);
+  // This month's maintenance budget against actual (Workshop & Stores).
+  const maintenanceP = import('../../services/workshop/reports.service.js').then((m) => m.maintenanceBudgetSummary(focusCompany(req), now)).catch(() => null);
   const sideP = Promise.all([
-    loadRevenueLines(companyWhere, trendFrom, to, tripFilters(req.query)),
-    loadCostLines(companyWhere, { from: trendFrom, to, vehicleId: req.query.vehicleId || null }),
+    includeTrend ? loadRevenueLines(companyWhere, trendFrom, to, tripFilters(req.query)) : [],
+    includeTrend ? loadCostLines(companyWhere, { from: trendFrom, to, vehicleId: req.query.vehicleId || null }) : [],
     prisma.finInvoice.findMany({ where: { ...companyWhere, status: { in: OPEN_INVOICE_STATUSES } }, select: { total: true, amountPaid: true, currency: true, dueDate: true } }),
     prisma.finSupplierBill.findMany({ where: { ...companyWhere, status: { in: PAYABLE_BILL_STATUSES } }, select: { amount: true, amountPaid: true, currency: true, dueDate: true } }),
     prisma.finAccount.findMany({ where: { ...companyWhere, isActive: true }, include: { transactions: { select: { direction: true, amount: true } } } }),
-    prisma.trip.count({ where: { ...companyWhere, deletedAt: null, status: { in: ACTIVE_TRIP_STATUSES }, ...tripFilters(req.query) } }),
   ]);
   const prevP = Promise.all([
     loadRevenueLines(companyWhere, prevFrom, prevTo, tripFilters(req.query)),
@@ -470,33 +548,27 @@ export const dashboard = asyncHandler(async (req, res) => {
       select: { id: true, number: true, amount: true, currency: true, paidAt: true, bill: { select: { supplierName: true } } },
     }),
   ]))().catch(() => [[], []]);
-  sideP.catch(() => {}); prevP.catch(() => {}); unbilledP.catch?.(() => {});
-  const data = await truckData(req, ctx);
-  const { rows } = data;
-  const [[trendRevenue, trendCosts, openInvoices, openBills, accounts, activeTrips], deliveredTrips, allocated, [prevRevenue, prevCosts]] = await Promise.all([
+  unbilledP.catch(() => {});
+  const tripRowsP = Promise.all([tripsDeliveredIn(ctx, req.query), tripsAllocatedIn(ctx, req.query, 300)])
+    .then(async ([delivered, allocated]) => {
+      const unique = [...new Map([...delivered, ...allocated].map((trip) => [trip.id, trip])).values()];
+      const byId = new Map((await tripFinancials(unique, ctx)).map((row) => [row.tripId, row]));
+      return [delivered.map((trip) => byId.get(trip.id)), allocated.map((trip) => byId.get(trip.id))];
+    });
+  const [data, { overview }, [trendRevenue, trendCosts, openInvoices, openBills, accounts], [deliveredRows, allocatedRows], [prevRevenue, prevCosts, pKmByTrip]] = await Promise.all([
+    truckData(req, ctx, { period, includeEstimates: includeTrend }),
+    period,
     sideP,
-    tripsDeliveredIn(data, req.query),
-    tripsAllocatedIn(data, req.query, 300),
-    prevP,
+    tripRowsP,
+    prevP.then(async ([revenue, costs]) => [revenue, costs, await distanceForTrips(tripIdsForCosts(revenue, costs))]),
   ]);
-  const revenue = convertedSum(data.revenue, convert);
-  const costs = sumByGroup(data.costs, convert);
-  const contribution = round2(D(revenue.total).minus(D(costs.total)));
-  const km = round2(data.revenue.reduce((s, r) => s.plus(D(r.distanceKm || 0)), D(0)));
-  // Cost per km covers every trip that spent money in the period, not only
-  // delivered ones (trips on the road use their planned or route distance).
-  const costTripIds = [...new Set([...data.costs.map((l) => l.tripId), ...data.revenue.map((r) => r.tripId)].filter(Boolean))];
-  const prevTripIds = [...new Set([...prevCosts.map((l) => l.tripId), ...prevRevenue.map((r) => r.tripId)].filter(Boolean))];
-  const [kmByTrip, pKmByTrip] = await Promise.all([distanceForTrips(costTripIds), distanceForTrips(prevTripIds)]);
-  const costKm = round2([...kmByTrip.values()].reduce((s, v) => s + v, 0));
-  const tripCost = round2(sumByGroup(data.costs.filter((l) => l.tripId), convert).total);
+  const { rows } = data;
 
-  const trend = monthsBetween(trendFrom, to).map((m) => {
+  const trend = includeTrend ? monthsBetween(trendFrom, to).map((m) => {
     const rev = convertedSum(trendRevenue.filter((r) => periodOf(r.date) === m), convert).total;
     const c = sumByGroup(trendCosts.filter((x) => periodOf(x.date) === m), convert);
     return { month: m, revenue: rev, cost: c.total, fuel: c.groups.FUEL, other: round2(D(c.total).minus(D(c.groups.FUEL))), contribution: round2(D(rev).minus(D(c.total))) };
-  });
-  const [deliveredRows, allocatedRows] = await Promise.all([tripFinancials(deliveredTrips, data), tripFinancials(allocated, data)]);
+  }) : [];
   const routes = rollup(deliveredRows, (r) => r.routeId || (r.route ? `adhoc:${r.route}` : null), (r) => r.route || 'No route');
   const receivable = ageing(openInvoices.map((i) => ({ dueDate: i.dueDate, outstanding: D(i.total).minus(D(i.amountPaid)).toNumber(), currency: i.currency })), convert, now);
   const payable = ageing(openBills.map((b) => ({ dueDate: b.dueDate, outstanding: D(b.amount).minus(D(b.amountPaid)).toNumber(), currency: b.currency })), convert, now);
@@ -526,54 +598,29 @@ export const dashboard = asyncHandler(async (req, res) => {
     revenuePerKm: pKm > 0 && pRev > 0 ? round2(D(pRev).div(D(pKm))) : null,
   };
 
-  // Day by day within the period (month by month beyond ~2 months), for the trend chart.
-  const daily = span <= 62 * 864e5;
-  const bucketOf = (d) => (daily ? new Date(new Date(d).getTime() + 3 * 36e5).toISOString().slice(0, 10) : periodOf(d));
-  const buckets = [];
-  if (daily) {
-    for (let t = new Date(from.getTime() + 3 * 36e5); t <= new Date(to.getTime() + 3 * 36e5); t = new Date(t.getTime() + 864e5)) buckets.push(t.toISOString().slice(0, 10));
-  } else buckets.push(...monthsBetween(from, to));
-  const series = buckets.map((b) => {
-    const rev = convertedSum(data.revenue.filter((r) => bucketOf(r.date) === b), convert).total;
-    const cost = sumByGroup(data.costs.filter((x) => bucketOf(x.date) === b), convert);
-    return { bucket: b, revenue: rev, cost: cost.total, fuel: cost.groups.FUEL, profit: round2(D(rev).minus(D(cost.total))) };
-  });
-
   res.json({
     success: true,
     data: {
       currency, from, to,
       kpis: {
-        revenue: revenue.total,
-        operatingCost: costs.total,
-        fuelCost: costs.groups.FUEL,
-        otherCost: round2(D(costs.total).minus(D(costs.groups.FUEL))),
-        contribution,
-        marginPct: revenue.total > 0 ? round2(D(contribution).div(D(revenue.total)).mul(100)) : null,
-        completedTrips: data.revenue.length,
-        activeTrips,
+        ...overview.kpis,
         pendingReconciliation: deliveredRows.filter((r) => r.reconciliation.status !== 'RECONCILED').length,
         pendingReview: deliveredRows.filter((r) => ['VARIANCE_IDENTIFIED', 'REQUIRES_REVIEW'].includes(r.reconciliation.status)).length,
         pendingExpenses: sum(allocatedRows, 'pendingAmount'),
-        distanceKm: km,
-        costDistanceKm: costKm,
-        costTrips: kmByTrip.size,
-        costPerKm: costKm > 0 ? round2(D(tripCost).div(D(costKm))) : null,
-        revenuePerKm: km > 0 && revenue.total > 0 ? round2(D(revenue.total).div(D(km))) : null,
         receivable: receivable.total,
         overdueReceivable: round2(D(receivable.total).minus(D(receivable.current))),
         payable: payable.total,
         cash: round2(balances.reduce((s, b) => s.plus(D(b.converted || 0)), D(0))),
         tripsOverBudget: allocatedRows.filter((r) => r.overBudget).length,
-        fuelSharePct: costs.total > 0 ? round2(D(costs.groups.FUEL).div(D(costs.total)).mul(100)) : null,
       },
       previous,
       // Offloaded trucks still waiting for an invoice (whenever they offloaded).
       unbilled: await unbilledP,
       // Fuel lost and recovered, and fines (company and drivers'), for the period.
       losses: await lossesP,
-      series: { granularity: daily ? 'DAY' : 'MONTH', points: series },
-      costMix: COST_GROUP_KEYS.map((g) => ({ group: g, label: COST_GROUPS[g], amount: costs.groups[g] })).filter((g) => g.amount > 0),
+      maintenance: await maintenanceP,
+      series: overview.series,
+      costMix: overview.costMix,
       trend,
       topTrucks: rows.filter((r) => r.revenue || r.totalCost).slice(0, 5),
       costliestTrucks: [...rows].sort((a, b) => b.totalCost - a.totalCost).filter((r) => r.totalCost > 0).slice(0, 5),
@@ -584,7 +631,7 @@ export const dashboard = asyncHandler(async (req, res) => {
       accounts: balances,
       alerts: alertList.slice(0, 25),
       recentTransactions: recentTransactions({ costs: shownCosts, revenue: data.revenue, receipts, supplierPayments, rows, convert }),
-      unconverted: { ...revenue.unconverted, ...costs.unconverted },
+      unconverted: overview.unconverted,
       // Counts for the Requires Attention panel (open documents, whatever the period).
       attention: (() => {
         const dueSoon = new Date(now.getTime() + 7 * 86400000);

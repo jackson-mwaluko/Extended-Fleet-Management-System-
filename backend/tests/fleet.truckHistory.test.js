@@ -1,9 +1,10 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 vi.mock('../src/config/prisma.js', () => ({ default: {} }));
-vi.mock('../src/utils/fleetAccess.js', () => ({ canAccessFleetCompany: vi.fn() }));
+// A coordinator with whole-register access is not limited to their own trucks (fleetAccess.seesWholeRegister).
+vi.mock('../src/utils/fleetAccess.js', () => ({ canAccessFleetCompany: vi.fn(), seesWholeRegister: vi.fn(async () => false) }));
 vi.mock('../src/services/fleet/responsibility.service.js', () => ({ canCoordinatorViewVehicle: vi.fn() }));
 import prisma from '../src/config/prisma.js';
-import { canAccessFleetCompany } from '../src/utils/fleetAccess.js';
+import { canAccessFleetCompany, seesWholeRegister } from '../src/utils/fleetAccess.js';
 import { canCoordinatorViewVehicle } from '../src/services/fleet/responsibility.service.js';
 import { getTruckHistory, historyRange, mergeHistoryPages } from '../src/controllers/fleet/truckHistoryController.js';
 
@@ -25,6 +26,14 @@ describe('truck history access and completeness', () => {
     await getTruckHistory(request(), {}, next);
     expect(next).toHaveBeenCalledWith(expect.objectContaining({ message: 'This truck is outside your Fleet responsibility' }));
     expect(prisma.trip.findMany).not.toHaveBeenCalled();
+  });
+  it('lets a coordinator with whole-register access read any truck in the company', async () => {
+    canCoordinatorViewVehicle.mockResolvedValue(false);
+    seesWholeRegister.mockResolvedValueOnce(true);
+    const next = vi.fn();
+    await getTruckHistory(request(), { json: vi.fn() }, next);
+    expect(next).not.toHaveBeenCalledWith(expect.objectContaining({ message: 'This truck is outside your Fleet responsibility' }));
+    expect(canCoordinatorViewVehicle).not.toHaveBeenCalled();
   });
   it('rejects a truck outside the focused company', async () => {
     const next = vi.fn();

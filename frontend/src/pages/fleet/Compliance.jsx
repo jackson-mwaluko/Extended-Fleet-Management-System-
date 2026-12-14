@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import BuildOutlinedIcon from '@mui/icons-material/BuildOutlined';
+import SendToWorkshopDialog from '../workshop/SendToWorkshop.jsx';
 import NotificationsActiveIcon from '@mui/icons-material/NotificationsActiveOutlined';
 import {
   Alert, Box, Button, ButtonBase, Card, CardContent, Checkbox, Chip, CircularProgress, Dialog, DialogActions, DialogContent, DialogTitle, LinearProgress,
@@ -53,6 +55,7 @@ import PolicyOutlinedIcon from '@mui/icons-material/PolicyOutlined';
 import NotificationsActiveOutlinedIcon from '@mui/icons-material/NotificationsActiveOutlined';
 import EventAvailableOutlinedIcon from '@mui/icons-material/EventAvailableOutlined';
 import VerifiedUserOutlinedIcon from '@mui/icons-material/VerifiedUserOutlined';
+import CampaignOutlinedIcon from '@mui/icons-material/CampaignOutlined';
 import LocalShippingOutlinedIcon from '@mui/icons-material/LocalShippingOutlined';
 import RvHookupOutlinedIcon from '@mui/icons-material/RvHookupOutlined';
 import BadgeOutlinedIcon from '@mui/icons-material/BadgeOutlined';
@@ -67,6 +70,7 @@ import TruckCompliancePage from '../../components/compliance/TruckCompliancePage
 import DriverCompliancePage from '../../components/compliance/DriverCompliancePage.jsx';
 import FullComplianceBoard from '../../components/compliance/FullComplianceBoard.jsx';
 import NewAssetsCard, { NewAssetsStripe } from '../../components/compliance/NewAssetsCard.jsx';
+import { DocumentPaymentDialog } from '../../components/payments/DocumentPayments.jsx';
 
 // Which trip types a compliance document is checked for. Local / Transit /
 // Both cover almost every case; the rest stay so existing settings still show.
@@ -522,7 +526,7 @@ function PolicyEditor({ policy, setPolicy, requirements, setRequirements, loadin
       </PageTitle>
 
       {/* ── The rules every document follows ── */}
-      <Box sx={{ display: 'grid', gap: 1.25, mb: 1.75, gridTemplateColumns: { xs: '1fr', md: '1.4fr 1fr 1fr' } }}>
+      <Box sx={{ display: 'grid', gap: 1.25, mb: 1.75, gridTemplateColumns: { xs: '1fr', md: '1fr 1fr', lg: '1.3fr 1fr 1fr 1.3fr' } }}>
         <Glass sx={{ p: 1.75 }}>
           <Stack direction="row" spacing={1} alignItems="center" sx={{ mb: 1 }}>
             <Box sx={{ width: 32, height: 32, borderRadius: '10px', display: 'grid', placeItems: 'center', color: '#f59e0b', bgcolor: alpha('#f59e0b', 0.12) }}><NotificationsActiveOutlinedIcon sx={{ fontSize: 18 }} /></Box>
@@ -553,6 +557,21 @@ function PolicyEditor({ policy, setPolicy, requirements, setRequirements, loadin
           </Stack>
           <Typography sx={{ fontSize: 12, color: policy.requireVerifiedDocuments ? '#15803d' : 'text.secondary', fontWeight: policy.requireVerifiedDocuments ? 700 : 500 }}>
             {policy.requireVerifiedDocuments ? 'On — an uploaded document must be verified before it counts.' : 'Off — an uploaded document counts as soon as it is in.'}
+          </Typography>
+        </Glass>
+        <Glass sx={{ p: 1.75 }}>
+          <Stack direction="row" spacing={1} alignItems="center" sx={{ mb: 1 }}>
+            <Box sx={{ width: 32, height: 32, borderRadius: '10px', display: 'grid', placeItems: 'center', color: '#7c3aed', bgcolor: alpha('#7c3aed', 0.12) }}><CampaignOutlinedIcon sx={{ fontSize: 18 }} /></Box>
+            <Box><Typography sx={{ fontSize: 14, fontWeight: 850 }}>Operations & HR alerts</Typography><Typography sx={{ fontSize: 12, color: 'text.secondary' }}>Documents blocking dispatch</Typography></Box>
+          </Stack>
+          <Stack direction="row" spacing={1}>
+            <TextField fullWidth size="small" type="number" label="Repeat every" value={policy.alertRepeatDays ?? 7} onChange={(e) => setPolicy({ ...policy, alertRepeatDays: e.target.value })} inputProps={{ 'aria-label': 'Repeat alerts every days', min: 1 }}
+              InputProps={{ sx: { borderRadius: '10px' }, endAdornment: <InputAdornment position="end">days</InputAdornment> }} />
+            <TextField fullWidth size="small" type="number" label="Escalate after" value={policy.escalateAfterDays ?? 3} onChange={(e) => setPolicy({ ...policy, escalateAfterDays: e.target.value })} inputProps={{ 'aria-label': 'Escalate expired documents after days', min: 0 }}
+              InputProps={{ sx: { borderRadius: '10px' }, endAdornment: <InputAdornment position="end">days</InputAdornment> }} />
+          </Stack>
+          <Typography sx={{ fontSize: 11.5, color: 'text.secondary', mt: 1 }}>
+            Transport / Operations Managers get trucks, trailers and drivers; HR Managers get drivers; sent when the list changes. Expired past the escalation days goes to the General, Compliance and Operations Managers{Number(policy.escalateAfterDays) === 0 ? ' (0: off)' : ''}.
           </Typography>
         </Glass>
       </Box>
@@ -640,7 +659,7 @@ export function ExpiryCell({ item, compact = false }) {
   </Stack>;
 }
 
-function ComplianceReqCard({ item, canManage, canVerify, onVerify, onRenew, onAdd }) {
+function ComplianceReqCard({ item, canManage, canVerify, onVerify, onRenew, onAdd, onPay }) {
   const tone = statusColor(item.status);
   const hasDoc = item.document?.id && !String(item.document.id).includes(':');
   return (
@@ -682,6 +701,7 @@ function ComplianceReqCard({ item, canManage, canVerify, onVerify, onRenew, onAd
       <Stack direction="row" spacing={0.35} flexWrap="wrap" useFlexGap sx={{ mt: 0.55 }}>
         {item.document?.fileUrl && <Button size="small" variant="outlined" color="inherit" href={item.document.fileUrl} target="_blank" sx={{ fontSize: 10.5, py: 0, px: 0.85, minHeight: 24, borderColor: detailBorderGrey }}>File</Button>}
         {canVerify && hasDoc && item.verificationStatus !== 'VERIFIED' && <Button size="small" color="success" variant="outlined" onClick={() => onVerify(item.document)} sx={{ fontSize: 10.5, py: 0, px: 0.85, minHeight: 24 }}>Verify</Button>}
+        {canManage && hasDoc && onPay && <Button size="small" variant="outlined" color="primary" onClick={() => onPay(item.document)} sx={{ fontSize: 10.5, py: 0, px: 0.85, minHeight: 24, fontWeight: 700 }}>Payment</Button>}
         {canManage && <Button size="small" variant="outlined" color="inherit" onClick={() => (hasDoc ? onRenew(item) : onAdd(item))} sx={{ fontSize: 10.5, py: 0, px: 0.85, minHeight: 24, borderColor: detailBorderGrey, fontWeight: 700 }}>{hasDoc ? 'Renew' : 'Add'}</Button>}
       </Stack>
     </Paper>
@@ -1010,6 +1030,7 @@ function ComplianceBoard({ dashboard, gateEvents, loading, onRefresh, onOpen, on
 }
 
 export default function Compliance({ view = 'dashboard' }) {
+  const [workshopFor,setWorkshopFor]=useState(null);
   const nav = useNavigate();
   const { id: routeAssetId } = useParams();
   const { toast } = useToast();
@@ -1020,10 +1041,10 @@ export default function Compliance({ view = 'dashboard' }) {
   const activeView = VIEW_META[view] ? view : 'dashboard';
   const [dashboard,setDashboard]=useState(null); const [trucks,setTrucks]=useState([]); const [trailers,setTrailers]=useState([]); const [drivers,setDrivers]=useState([]);
   const [documents,setDocuments]=useState([]); const [docHistory,setDocHistory]=useState([]); const [docRegisterTab,setDocRegisterTab]=useState('current'); const [requirements,setRequirements]=useState([]); const [types,setTypes]=useState([]); const [gateEvents,setGateEvents]=useState([]); const [renewalDesk,setRenewalDesk]=useState([]); const [routes,setRoutes]=useState([]);
-  const [policy,setPolicy]=useState({alertDays:'90,60,30,14,7,1',dispatchMinValidityDays:30,requireVerifiedDocuments:false}); const [search,setSearch]=useState(''); const [status,setStatus]=useState(''); const [requirementTypeFilter,setRequirementTypeFilter]=useState(''); const [requirementStatusFilter,setRequirementStatusFilter]=useState(''); const [loading,setLoading]=useState(false);
+  const [policy,setPolicy]=useState({alertDays:'90,60,30,14,7,1',dispatchMinValidityDays:30,requireVerifiedDocuments:false,alertRepeatDays:7,escalateAfterDays:3}); const [search,setSearch]=useState(''); const [status,setStatus]=useState(''); const [requirementTypeFilter,setRequirementTypeFilter]=useState(''); const [requirementStatusFilter,setRequirementStatusFilter]=useState(''); const [loading,setLoading]=useState(false);
   const [overviewTypes,setOverviewTypes]=useState(['VEHICLE','TRAILER','DRIVER']); const [overviewSearch,setOverviewSearch]=useState(''); const [overviewStatus,setOverviewStatus]=useState(''); const [overviewRequirement,setOverviewRequirement]=useState(''); const [overviewRequirementStatus,setOverviewRequirementStatus]=useState('');
   const [detail,setDetail]=useState(null); const [detailBusy,setDetailBusy]=useState(false); const [profileForm,setProfileForm]=useState({firstRegistrationDate:'',remarks:''});
-  const [docDialog,setDocDialog]=useState(false); const [renewFrom,setRenewFrom]=useState(null); const [docForm,setDocForm]=useState({ownerType:'VEHICLE',ownerId:'',kind:'INSURANCE',typeCode:'INSURANCE',number:'',issueDate:'',expiryDate:'',remarks:'',blocksTrip:true,verified:false}); const [file,setFile]=useState(null); const [saving,setSaving]=useState(false); const [exporting,setExporting]=useState('');
+  const [docDialog,setDocDialog]=useState(false); const [payDoc,setPayDoc]=useState(null); const [renewFrom,setRenewFrom]=useState(null); const [docForm,setDocForm]=useState({ownerType:'VEHICLE',ownerId:'',kind:'INSURANCE',typeCode:'INSURANCE',number:'',issueDate:'',expiryDate:'',remarks:'',blocksTrip:true,verified:false}); const [file,setFile]=useState(null); const [saving,setSaving]=useState(false); const [exporting,setExporting]=useState('');
   const [sim,setSim]=useState({routeId:'',vehicleId:'',trailerId:'',driverId:'',expectedArrival:''}); const [simResult,setSimResult]=useState(null); const [simBusy,setSimBusy]=useState(false);
   const [typeDialog,setTypeDialog]=useState(false); const [typeForm,setTypeForm]=useState({code:'',label:'',description:'',appliesTo:'ALL',requiresExpiry:true,requiredByDefault:false,blocksTripByDefault:false,operationScopes:'ALL',minimumValidityDays:30,alertDays:'90,60,30,14,7,1',isActive:true});
   const [actionDialog,setActionDialog]=useState(null); const [actionText,setActionText]=useState(''); const [actionBusy,setActionBusy]=useState(false);
@@ -1395,6 +1416,7 @@ export default function Compliance({ view = 'dashboard' }) {
                     <Stack direction="row" spacing={0.25} justifyContent="flex-end">
                       {canVerify && d.verificationStatus !== 'VERIFIED' && <Tooltip title="Verify"><IconButton size="small" color="success" onClick={() => verifyDocument(d, 'VERIFIED')}><VerifiedIcon sx={{ fontSize: 17 }} /></IconButton></Tooltip>}
                       {canVerify && d.verificationStatus !== 'REJECTED' && <Tooltip title="Reject"><IconButton size="small" color="error" onClick={() => verifyDocument(d, 'REJECTED')}><CancelIcon sx={{ fontSize: 17 }} /></IconButton></Tooltip>}
+                      {canManage && <Button size="small" onClick={() => setPayDoc(d)} sx={{ fontSize: 11, py: 0, minHeight: 24, fontWeight: 700 }}>Payment</Button>}
                       {canManage && <Button size="small" onClick={() => beginDocument({ ownerType: d.ownerType, ownerId: id, kind: typeCode(d), old: d })} sx={{ fontSize: 11, py: 0, minHeight: 24, fontWeight: 700 }}>Renew</Button>}
                       {canManage && <Tooltip title="Remove from register"><IconButton size="small" color="inherit" onClick={() => archiveDocument(d)}><DeleteOutlineIcon sx={{ fontSize: 17 }} /></IconButton></Tooltip>}
                     </Stack>
@@ -1429,6 +1451,16 @@ export default function Compliance({ view = 'dashboard' }) {
     )}
 
     {/* One truck's compliance page: its documents, expiries, history and its trailer. */}
+    {activeView==='truck'&&routeAssetId&&canManage&&(
+      // A failed inspection or roadworthiness check: open the repair; Compliance hears when it is released.
+      <Stack direction="row" justifyContent="flex-end" sx={{mb:1}}>
+        <Button size="small" variant="outlined" startIcon={<BuildOutlinedIcon/>} onClick={()=>setWorkshopFor(routeAssetId)} sx={{textTransform:'none',fontWeight:800,borderRadius:'10px'}}>Send to workshop</Button>
+      </Stack>
+    )}
+    {workshopFor&&(
+      <SendToWorkshopDialog kind="COMPLIANCE" vehicleId={workshopFor} label="A failed inspection or roadworthiness check. The workshop opens a repair; you are told when the truck is released."
+        onClose={()=>setWorkshopFor(null)} onDone={()=>setWorkshopFor(null)}/>
+    )}
     {activeView==='truck'&&routeAssetId&&(
       <TruckCompliancePage
         vehicleId={routeAssetId}
@@ -1705,6 +1737,7 @@ export default function Compliance({ view = 'dashboard' }) {
                     onVerify={(doc) => verifyDocument(doc, 'VERIFIED')}
                     onRenew={(it) => beginDocument({ ownerType: detail.asset.ownerType, ownerId: detail.asset.id, kind: typeCode(it), label: it.label, old: it.document?.id && !String(it.document.id).includes(':') ? it.document : null })}
                     onAdd={(it) => beginDocument({ ownerType: detail.asset.ownerType, ownerId: detail.asset.id, kind: typeCode(it), label: it.label, old: null })}
+                    onPay={(doc) => setPayDoc({ ...doc, displayLabel: doc.displayLabel || item.label })}
                   />
                 </Grid>
               ))}
@@ -1741,6 +1774,7 @@ export default function Compliance({ view = 'dashboard' }) {
       busy={actionBusy}
     />
 
+    {payDoc && <DocumentPaymentDialog document={payDoc} canManage={canManage} onClose={()=>setPayDoc(null)} />}
     <Dialog open={docDialog} onClose={()=>!saving&&setDocDialog(false)} maxWidth="sm" fullWidth PaperProps={{ sx: { borderRadius: 3, overflow: 'hidden', border: '1px solid', borderColor: detailBorderGrey } }}>
       <Box sx={{ px: 2, py: 1.35, background: detailHeaderGrey, borderBottom: '1px solid', borderColor: detailBorderGrey }}>
         <Stack direction="row" spacing={1} alignItems="center">

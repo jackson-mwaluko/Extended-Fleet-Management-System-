@@ -19,7 +19,7 @@ import { D, round2 } from '../../services/finance/money.js';
 import {
   CLOSED_LOSS_STATUSES, FUEL_KINDS, LOSS_ACTIONS, PREP_METHODS, PREP_METHOD_TO_PAYMENT, PRICE_SOURCES,
 } from '../../services/fuel/constants.js';
-import { getFuelSettings, saveFuelSettings } from '../../services/fuel/settings.service.js';
+import { getFuelOperationalSettings, getFuelSettings, saveFuelSettings } from '../../services/fuel/settings.service.js';
 import { currentPrices, getPrice, priceChangePct } from '../../services/fuel/price.service.js';
 import {
   agreedPricesOf, contractFileOf, contractFileView, contractFilesOf, creditPositions, saveAgreedPrices, setContractFile, stationData, withCredit,
@@ -248,7 +248,7 @@ export const issuePrep = asyncHandler(async (req, res) => {
 
 export const listStations = asyncHandler(async (req, res) => {
   const companyId = await companyOf(req);
-  const settings = await getFuelSettings(companyId);
+  const settings = await getFuelOperationalSettings(companyId);
   const where = { companyId, ...(req.query.active === 'false' ? {} : { isActive: true }) };
   const stations = await prisma.fuelStation.findMany({ where, orderBy: { name: 'asc' } });
   const ids = stations.map((s) => s.id);
@@ -280,7 +280,7 @@ export const listStations = asyncHandler(async (req, res) => {
 export const getStation = asyncHandler(async (req, res) => {
   const s = await prisma.fuelStation.findUnique({ where: { id: req.params.id }, include: { prices: { orderBy: { effectiveFrom: 'desc' }, take: 50 } } });
   if (!s || !(await canAccessFleetCompany(req.user, s.companyId) || (isFinance(req.user) && await canAccessCompany(req.user, s.companyId)))) throw ApiError.notFound('Station not found');
-  const settings = await getFuelSettings(s.companyId);
+  const settings = await getFuelOperationalSettings(s.companyId);
   const [credit, fills, agreed, file] = await Promise.all([
     creditPositions(s.companyId, [s.id]),
     prisma.fuelTransaction.findMany({ where: { stationId: s.id }, orderBy: { filledAt: 'desc' }, take: 100, select: { id: true, tripId: true, vehicleId: true, litres: true, pricePerLitre: true, totalAmount: true, currency: true, paymentMethod: true, filledAt: true, reconciled: true } }),
@@ -342,7 +342,7 @@ export const fxRates = asyncHandler(async (req, res) => {
 
 export const stationOptions = asyncHandler(async (req, res) => {
   const companyId = await companyOf(req);
-  const settings = await getFuelSettings(companyId);
+  const settings = await getFuelOperationalSettings(companyId);
   const stations = await prisma.fuelStation.findMany({ where: { companyId, isActive: true }, orderBy: { name: 'asc' } });
   const ids = stations.map((s) => s.id);
   const [credit, agreed, current, modes, priceStates] = await Promise.all([

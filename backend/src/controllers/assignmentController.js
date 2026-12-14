@@ -55,8 +55,23 @@ export const getAssignment = asyncHandler(async (req, res) => {
 });
 
 // POST /api/assignments  — assign an asset to an employee (+ handover record)
+/**
+ * The person receiving an asset is a login account (AssetAssignment.employeeId is a User id).
+ * An HR employee record id is accepted too and mapped to its account.
+ */
+export async function resolveAssignee(id) {
+  if (!id) throw ApiError.badRequest('Choose who receives the asset');
+  const user = await prisma.user.findUnique({ where: { id }, select: { id: true } });
+  if (user) return user.id;
+  const employee = await prisma.employee.findUnique({ where: { id }, select: { userId: true } }).catch(() => null);
+  if (employee?.userId) return employee.userId;
+  if (employee) throw ApiError.badRequest('This employee has no login account yet: create their account before assigning an asset');
+  throw ApiError.notFound('Person not found');
+}
+
 export const assignAsset = asyncHandler(async (req, res) => {
-  const { assetId, employeeId, conditionOut, notes, assignedAt, overrideCapacity } = req.body;
+  const { assetId, conditionOut, notes, assignedAt, overrideCapacity } = req.body;
+  const employeeId = await resolveAssignee(req.body.employeeId);
 
   const asset = await prisma.asset.findUnique({ where: { id: assetId } });
   if (!asset) throw ApiError.notFound('Asset not found');
@@ -105,7 +120,8 @@ export const assignAsset = asyncHandler(async (req, res) => {
     userId: employeeId, type: 'ASSET',
     title: `Asset assigned: ${asset.name}`,
     message: `${asset.name} (${asset.serialNumber}) has been assigned to you. Handover ${assignment.handover.documentNo}.`,
-    link: `/assignments/${assignment.id}`, email: true,
+    // My Assets, which every employee can open (the assignments register is ICT-only).
+    link: '/assets', email: true,
   });
 
   await logActivity({ userId: req.user.id, action: 'ASSIGN', entity: 'AssetAssignment', entityId: assignment.id });
@@ -141,7 +157,8 @@ export const returnAsset = asyncHandler(async (req, res) => {
 
 // POST /api/assignments/:id/transfer  — return current + reassign to a new employee
 export const transferAsset = asyncHandler(async (req, res) => {
-  const { newEmployeeId, conditionIn, notes } = req.body;
+  const { conditionIn, notes } = req.body;
+  const newEmployeeId = await resolveAssignee(req.body.newEmployeeId);
   const current = await prisma.assetAssignment.findUnique({ where: { id: req.params.id } });
   if (!current) throw ApiError.notFound('Assignment not found');
   if (current.status !== 'ACTIVE') throw ApiError.badRequest('Assignment is not active');

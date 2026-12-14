@@ -80,7 +80,7 @@ const redactEmployee = (emp, user) => {
 
 // GET /api/hr/employees
 export const listEmployees = asyncHandler(async (req, res) => {
-  const { search, status, departmentId, branchId, staffType, hiredFrom, hiredTo, page = 1, limit = 25 } = req.query;
+  const { search, status, departmentId, branchId, staffType, hiredFrom, hiredTo, withoutOnboarding, page = 1, limit = 25 } = req.query;
   const scope = await employeeScopeWhere(req.user, req.actingCompanyId);
 
   const filters = {
@@ -90,6 +90,7 @@ export const listEmployees = asyncHandler(async (req, res) => {
     ...(staffType && { staffType }),
     // Hire date window (YYYY-MM-DD, inclusive).
     ...((hiredFrom || hiredTo) && { employmentStartDate: { ...(hiredFrom && { gte: new Date(hiredFrom) }), ...(hiredTo && { lte: new Date(`${String(hiredTo).slice(0, 10)}T23:59:59.999Z`) }) } }),
+    ...(withoutOnboarding && { onboardings: { none: { deletedAt: null, status: { not: 'CANCELLED' } } } }),
     deletedAt: null,
   };
   const and = [scope, filters];

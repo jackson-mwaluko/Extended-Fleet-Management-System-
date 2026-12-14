@@ -1,4 +1,6 @@
 import TransactionsIcon from '@mui/icons-material/HistoryRounded';
+import AutorenewIcon from '@mui/icons-material/AutorenewOutlined';
+import ShoppingCartIcon from '@mui/icons-material/ShoppingCartOutlined';
 import CreditCardIcon from '@mui/icons-material/CreditCardOutlined';
 import WarehouseIcon from '@mui/icons-material/WarehouseOutlined';
 import Inventory2RegisterIcon from '@mui/icons-material/Inventory2Outlined';
@@ -88,6 +90,8 @@ import EventAvailableIcon from '@mui/icons-material/EventAvailableOutlined';
 // can act on a job server-side (workshopCreate/workshopManage in
 // backend/src/routes/index.js) plus every role that can legitimately end up
 // with a workshop referral routed to or through them (SHEQ, Compliance).
+// Stores (Workshop & Stores): Workshop, Finance and managers; a store keeper of any role reaches it by link.
+const STORES_VIEW_ROLES = ['SUPER_ADMIN', 'WORKSHOP_MANAGER', 'DEPARTMENT_MANAGER', 'GENERAL_MANAGER', 'GCEO', 'GCFO', 'FINANCE_MANAGER', 'FINANCE_OFFICER', 'OPERATIONS_MANAGER', 'TRANSPORT_MANAGER', 'SHEQ_MANAGER', 'SHEQ_OFFICER', 'COMPLIANCE_MANAGER'];
 const WORKSHOP_VIEW_ROLES = [
   'SUPER_ADMIN', 'ICT_ADMIN', 'DEPARTMENT_MANAGER', 'WORKSHOP_MANAGER', 'TRANSPORT_MANAGER', 'OPERATIONS_MANAGER',
   'TRANSPORT_COORDINATOR', 'GENERAL_MANAGER', 'GCEO', 'GCFO', 'SHEQ_MANAGER', 'SHEQ_OFFICER', 'COMPLIANCE_MANAGER',
@@ -149,8 +153,9 @@ export const NAV = [
     { section: 'Assets & Inventory', items: [
       { label: 'Asset Management', path: '/assets', icon: DevicesIcon, permission: 'ict.asset.view', inside: [
         { label: 'Asset Assignments', path: '/assignments', icon: AssignmentIndIcon, permission: 'ict.asset.manage' },
+        { label: 'ICT Purchasing', path: '/ict/purchasing', icon: ShoppingCartIcon, anyPermission: ['ict.asset.view', 'ict.asset.manage'] },
         { label: 'Asset Requests', path: '/requests', icon: InboxIcon, anyPermission: ['ict.asset.view', 'ict.asset.manage'] },
-        { label: 'Asset Categories', path: '/asset-categories', icon: CategoryIcon, permission: 'ict.asset.manage' },
+        { label: 'Asset Categories', path: '/asset-categories', icon: CategoryIcon, permission: 'ict.category.manage' },
         { label: 'Inventory', path: '/inventory', icon: Inventory2Icon, permission: 'ict.inventory.manage' },
         { label: 'Printers and Toners', path: '/printers', icon: PrintIcon, anyPermission: ['ict.asset.manage', 'ict.inventory.manage'] },
         { label: 'Preventive Maintenance', path: '/maintenance', icon: BuildIcon, anyPermission: ['ict.asset.manage', 'ict.dashboard.view'] },
@@ -158,6 +163,7 @@ export const NAV = [
     ]},
     { section: 'Services & Knowledge', items: [
       { label: 'Subscriptions and Licences', path: '/subscriptions', icon: CardMembershipIcon, permission: 'ict.dashboard.view', inside: [
+        { label: 'Renewals & Spend', path: '/ict/renewals', icon: AutorenewIcon, permission: 'ict.dashboard.view' },
         { label: 'Vendors', path: '/vendors', icon: StorefrontIcon, permission: 'ict.dashboard.view' },
         { label: 'ICT Projects', path: '/projects', icon: AccountTreeIcon, permission: 'ict.dashboard.view' },
         { label: 'Knowledge Base', path: '/knowledge', icon: MenuBookIcon, permission: 'ict.dashboard.view' },
@@ -218,7 +224,9 @@ export const NAV = [
       { label: 'Workshop Dashboard', path: '/workshop', icon: DashboardIcon, roles: WORKSHOP_VIEW_ROLES, executivePermission: 'workshop.view', inside: [
         { label: 'Maintenance Plans', path: '/workshop/maintenance-plans', icon: CalendarMonthIcon, roles: WORKSHOP_VIEW_ROLES, executivePermission: 'workshop.view' },
         { label: 'Workshop Assets', path: '/workshop/assets', icon: Inventory2Icon, roles: WORKSHOP_VIEW_ROLES, executivePermission: 'workshop.view', fleetAnyPerm: ['fleet.workshop.view', 'fleet.workshop.issue.create', 'fleet.workshop.job.manage', 'fleet.driver.trip.update'] },
+        { label: 'Stores', path: '/workshop/stores', icon: WarehouseIcon, roles: STORES_VIEW_ROLES, executivePermission: 'workshop.view' },
         { label: 'Workshop Analytics', path: '/workshop/analytics', icon: QueryStatsIcon, roles: WORKSHOP_VIEW_ROLES, executivePermission: 'workshop.view' },
+        { label: 'Workshop Reports', path: '/workshop/reports', icon: SummarizeIcon, roles: [...new Set([...WORKSHOP_VIEW_ROLES, 'FINANCE_MANAGER', 'FINANCE_OFFICER'])], executivePermission: 'workshop.view' },
       ]},
       { label: 'Workshop Issue Queue', path: '/workshop/issues', icon: PlaylistAddCheckIcon, roles: WORKSHOP_VIEW_ROLES, executivePermission: 'workshop.view' },
     ]},
@@ -349,6 +357,7 @@ export const NAV = [
       { label: 'Fleet Compliance Dashboard', path: '/compliance', icon: InsightsIcon, fleetPerm: 'fleet.compliance.view', exact: true, moduleDashboard: true, focusedDashboard: true },
       { label: 'Compliance Action Desk', path: '/compliance/actions', icon: PlaylistAddCheckIcon, fleetPerm: 'fleet.compliance.view' },
       { label: 'Dispatch Readiness', path: '/compliance/dispatch', icon: RouteIcon, fleetPerm: 'fleet.compliance.view' },
+      { label: 'Insurance', path: '/compliance/insurance', icon: FactCheckIcon, fleetPerm: 'fleet.compliance.view' },
       // Only while the Compliance review stage is switched on (Fleet Settings).
       { label: 'Insurance Review', path: '/compliance/insurance-review', icon: FactCheckIcon, fleetAnyPerm: ['fleet.compliance.insurance.review', 'fleet.compliance.insurance.decide'], feature: 'complianceReviewEnabled' },
     ]},
@@ -383,6 +392,8 @@ export const NAV = [
     { section: 'Money In & Out', items: [
       { label: 'Receivables', path: '/finance/receivables', icon: ReceiptLongIcon, roles: FINANCE_VIEW_ROLES },
       { label: 'Payables', path: '/finance/payables', icon: RequestQuoteIcon, roles: FINANCE_VIEW_ROLES },
+      { label: 'Payment Requests', path: '/finance/payment-requests', icon: PlaylistAddCheckIcon, roles: FINANCE_VIEW_ROLES },
+      { label: 'Insurance Policies', path: '/compliance/insurance', icon: FactCheckIcon, roles: FINANCE_VIEW_ROLES },
       { label: 'Expenses', path: '/finance/expenses', icon: PaymentsIcon, roles: FINANCE_VIEW_ROLES },
       { label: 'Cash & Bank', path: '/finance/cash', icon: SavingsIcon, roles: FINANCE_VIEW_ROLES },
       { label: 'All Transactions', path: '/finance/transactions', icon: TransactionsIcon, roles: FINANCE_VIEW_ROLES },
@@ -416,9 +427,11 @@ export const NAV = [
       { label: 'Leave Configuration', path: '/leave/config', icon: EventNoteIcon, hrPerm: 'leave.policy.manage' },
     ]},
     { section: 'Attendance', items: [
-      { label: 'Team Attendance', path: '/attendance/team', icon: EventAvailableIcon, hrPerm: 'attendance.team.view' },
-      { label: 'Attendance Dashboard', path: '/attendance/dashboard', icon: InsightsIcon, hrPerm: 'attendance.report.view' },
-      { label: 'Attendance Setup', path: '/attendance/config', icon: TuneIcon, hrPerm: 'attendance.shift.manage' },
+      // One entry: Team and Setup are tabs inside the Attendance Dashboard.
+      { label: 'Attendance Dashboard', path: '/attendance/dashboard', icon: InsightsIcon, hrAnyPerm: ['attendance.report.view', 'attendance.team.view', 'attendance.shift.manage'], inside: [
+        { label: 'Team Attendance', path: '/attendance/team', icon: EventAvailableIcon, hrPerm: 'attendance.team.view' },
+        { label: 'Attendance Setup', path: '/attendance/config', icon: TuneIcon, hrPerm: 'attendance.shift.manage' },
+      ]},
     ]},
     // Payroll items follow payroll grants (/payroll/permissions/me), not roles.
     { section: 'Payroll', items: [

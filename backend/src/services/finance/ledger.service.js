@@ -104,7 +104,7 @@ export async function distanceForTrips(tripIds) {
 export async function revenueForTrips(trips) {
   const ids = trips.map((t) => t.id);
   if (!ids.length) return [];
-  const [billings, invoiceLines, odometer] = await Promise.all([
+  const [billings, invoiceLines, odometer, gps] = await Promise.all([
     prisma.tripBilling.findMany({ where: { tripId: { in: ids } } }),
     prisma.finInvoiceLine.findMany({
       where: { tripId: { in: ids }, invoice: { status: { notIn: ['DRAFT', 'CANCELLED'] } } },
@@ -112,10 +112,10 @@ export async function revenueForTrips(trips) {
     }),
     // Actual distance from the trip close-out odometer readings, when recorded.
     prisma.tripCompliance.findMany({ where: { tripId: { in: ids } }, select: { tripId: true, distanceKm: true } }).catch(() => []),
+    gpsKmByTrip(ids),
   ]);
   // Actual km: odometer, else GPS, else planned.
-  const gps = await gpsKmByTrip(ids);
-  const kmBy = new Map(ids.map((id) => [id, Number(odometer.find((o) => o.tripId === id)?.distanceKm || 0) || gps.get(id) || null]));
+  const odometerByTrip = new Map(odometer.map((row) => [row.tripId, Number(row.distanceKm || 0)]));
   const billingBy = new Map(billings.map((b) => [b.tripId, b]));
   const lineBy = new Map();
   for (const l of invoiceLines) {
@@ -136,7 +136,7 @@ export async function revenueForTrips(trips) {
       currency: rev.currency,
       source: rev.source,
       invoiceNumber: lineBy.get(t.id)?.invoiceNumber || billingBy.get(t.id)?.invoiceNumber || null,
-      distanceKm: kmBy.get(t.id) || Number(t.standardDistanceKm || 0),
+      distanceKm: odometerByTrip.get(t.id) || gps.get(t.id) || Number(t.standardDistanceKm || 0),
       routeId: t.routeId || null,
       driverId: t.driverId || null,
       status: t.status,
@@ -187,7 +187,7 @@ export async function loadCostLines(companyWhere, { from = null, to = null, trip
   const [fuel, earnings, expenses, fines, jobs, finExpenses, bills] = await Promise.all([
     prisma.fuelTransaction.findMany({
       where: { ...companyWhere, ...tripFilter, ...dated('filledAt') },
-      select: { id: true, companyId: true, tripId: true, vehicleId: true, driverId: true, litres: true, totalAmount: true, currency: true, filledAt: true, stationName: true, receiptKey: true, voucherNumber: true, reconciled: true, isAdditional: true },
+      select: { id: true, companyId: true, tripId: true, vehicleId: true, driverId: true, purpose: true, litres: true, totalAmount: true, currency: true, filledAt: true, stationName: true, receiptKey: true, voucherNumber: true, reconciled: true, isAdditional: true },
     }),
     prisma.fleetEarning.findMany({
       where: { ...companyWhere, ...tripFilter, ...dated('createdAt'), status: { notIn: NOT_A_COST_APPROVAL } },
@@ -259,7 +259,7 @@ export async function loadCostLines(companyWhere, { from = null, to = null, trip
   const pretty = (v) => String(v || '').replace(/_/g, ' ').toLowerCase();
 
   const lines = [
-    ...fuel.map((r) => ({ ...line('FUEL', r, 'FUEL', r.totalAmount, r.currency, r.filledAt, `${Number(r.litres)} L${r.stationName ? ` · ${r.stationName}` : ''}`), category: 'FUEL', litres: Number(r.litres), hasReceipt: !!(r.receiptKey || r.voucherNumber), reconciled: r.reconciled, isAdditional: r.isAdditional })),
+    ...fuel.map((r) => ({ ...line('FUEL', r, r.purpose === 'WORKSHOP' ? 'WORKSHOP' : 'FUEL', r.totalAmount, r.currency, r.filledAt, `${Number(r.litres)} L${r.stationName ? ` · ${r.stationName}` : ''}`), category: r.purpose === 'WORKSHOP' ? 'WORKSHOP' : 'FUEL', litres: Number(r.litres), hasReceipt: !!(r.receiptKey || r.voucherNumber), reconciled: r.reconciled, isAdditional: r.isAdditional })),
     ...earnings.map((r) => ({ ...line('DRIVER_EARNING', r, 'DRIVER', r.amount, r.currency, r.createdAt, pretty(r.kind)), category: 'DRIVER_ALLOWANCE', pending: !APPROVED_PAYABLE.includes(r.status), status: r.status, hasReceipt: true })),
     // A trip expense linked to a workshop job is counted on the job, not twice.
     ...expenses.filter((r) => !r.workshopJobId && !advanceCovered(r)).map((r) => (advanceShare.has(r.id) ? { ...r, amount: advanceShare.get(r.id) } : r)).map((r) => {
@@ -325,9 +325,8 @@ export async function getFinanceSettings(companyId) {
 
 /** Converter into the reporting currency with the company's rates, dated when a date is given. */
 export async function converterFor(companyId, currency) {
-  const settings = await getFinanceSettings(companyId);
+  const [settings, rates] = await Promise.all([getFinanceSettings(companyId), companyRatesToTzs(companyId || null)]);
   const target = String(currency || settings.reportingCurrency || 'TZS').toUpperCase();
-  const rates = await companyRatesToTzs(companyId || null);
   // Each amount converts at the rate in force on its own date (when the caller
   // passes one), so a past expense keeps the value it had when it was paid.
   return { convert: makeConverter(target, rates?.toTzs || { TZS: 1 }, rates?.history || null), currency: target, settings, ratesAvailable: !!rates };

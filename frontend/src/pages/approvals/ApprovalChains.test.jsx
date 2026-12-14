@@ -5,12 +5,13 @@ import { describe, expect, it, vi } from 'vitest';
 import { buildTheme } from '../../theme/theme.js';
 
 const chain = { currency: null, bands: [{ upTo: null, levels: [{ roles: ['OPERATIONS_MANAGER'], userIds: [] }, { roles: ['DIRECTOR'], userIds: ['d1'] }] }], emergency: { roles: [], userIds: [] } };
-const http = vi.hoisted(() => ({ put: vi.fn(async (_u, body) => ({ data: { data: { expense: body.expense } } })) }));
+const http = vi.hoisted(() => ({ depts: { COMPLIANCE: null, INSURANCE: null }, put: null }));
+http.put = vi.fn(async (_u, body) => { if (body.paymentDepartments) Object.assign(http.depts, body.paymentDepartments); return { data: { data: { expense: body.expense } } }; });
 vi.mock('../../api/client.js', () => ({
   api: {
     get: vi.fn(async (url) => ({ data: { data: url === '/approvals/people'
       ? [{ id: 'd1', name: 'Grace Director', role: 'EMPLOYEE' }, { id: 'o1', name: 'Peter Ops', role: 'OPERATIONS_MANAGER' }]
-      : { companyId: 'cA', expense: chain, roles: { OPERATIONS_MANAGER: 'Operations Manager', DIRECTOR: 'Director' }, companies: [{ id: 'cA', name: 'Alpha' }] } } })),
+      : { companyId: 'cA', expense: chain, payment: chain, paymentDepartments: { ...http.depts }, roles: { OPERATIONS_MANAGER: 'Operations Manager', DIRECTOR: 'Director' }, companies: [{ id: 'cA', name: 'Alpha' }] } } })),
     put: (...a) => http.put(...a),
   },
   getActingCompany: () => null,
@@ -32,5 +33,20 @@ describe('approval chains (Super Admin)', () => {
     const body = http.put.mock.calls[0][1];
     expect(body.companyId).toBe('cA');
     expect(body.expense.bands.map((b) => b.upTo)).toEqual([100000, null]);
+  });
+
+  it('gives Compliance its own payment chain, or sends it back to the shared one', async () => {
+    http.put.mockClear();
+    render(<ThemeProvider theme={buildTheme('light')}><MemoryRouter><ApprovalChains /></MemoryRouter></ThemeProvider>);
+    fireEvent.click(await screen.findByRole('tab', { name: 'Compliance' }));
+    expect(screen.getByText('Compliance payment requests follow the Payment requests chain.')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Give Compliance its own chain' }));
+    expect(screen.getByLabelText('Escalate after (hours)')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(http.put).toHaveBeenCalled());
+    expect(Object.keys(http.put.mock.calls[0][1].paymentDepartments)).toEqual(['COMPLIANCE']);
+    fireEvent.click(screen.getByRole('button', { name: 'Use the Payment requests chain' }));
+    await waitFor(() => expect(http.put).toHaveBeenCalledTimes(2));
+    expect(http.put.mock.calls[1][1].paymentDepartments).toEqual({ COMPLIANCE: null });
   });
 });

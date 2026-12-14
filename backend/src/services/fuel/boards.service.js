@@ -10,7 +10,7 @@ import { driverNames } from '../finance/tripFinance.service.js';
 import {
   LOADED_STATUSES, ON_ROUTE_STATUSES, OPEN_LOSS_STATUSES, PRE_DEPARTURE_STATUSES,
 } from './constants.js';
-import { getFuelSettings } from './settings.service.js';
+import { getFuelOperationalSettings } from './settings.service.js';
 import { pickPrice } from './price.service.js';
 import { creditPositions, withCredit } from './station.service.js';
 
@@ -134,8 +134,8 @@ export async function prepBoard(companyId) {
 }
 
 /** Trucks loaded or on the road with no fuel issued or prepared, and trucks with no recent fuel update. */
-export async function loadedNoFuelBoard(companyId) {
-  const settings = await getFuelSettings(companyId);
+export async function loadedNoFuelBoard(companyId, settingsOverride) {
+  const settings = settingsOverride ?? await getFuelOperationalSettings(companyId);
   const trips = await prisma.trip.findMany({
     where: { companyId, deletedAt: null, status: { in: LOADED_STATUSES }, OR: [{ loadedAt: { not: null } }, { actualDeparture: { not: null } }] },
     select: { id: true, number: true, status: true, vehicleId: true, driverId: true, coordinatorId: true, routeId: true, origin: true, destination: true, loadedAt: true, actualDeparture: true, fuelAllocationLitres: true },
@@ -192,7 +192,7 @@ export async function loadedNoFuelBoard(companyId) {
 
 /** Every trip on the road, its refuel stops, price at each, and credit or cash. */
 export async function onRouteBoard(companyId) {
-  const settings = await getFuelSettings(companyId);
+  const settings = await getFuelOperationalSettings(companyId);
   const trips = await prisma.trip.findMany({
     where: { companyId, deletedAt: null, status: { in: ON_ROUTE_STATUSES } },
     select: { id: true, number: true, status: true, vehicleId: true, driverId: true, routeId: true, origin: true, destination: true, actualDeparture: true, fuelAllocationLitres: true, currency: true },
@@ -261,7 +261,7 @@ export async function onRouteBoard(companyId) {
 export async function overview(companyId, { from, to } = {}) {
   const end = to ? new Date(to) : new Date();
   const start = from ? new Date(from) : new Date(end.getFullYear(), end.getMonth(), 1);
-  const settings = await getFuelSettings(companyId);
+  const settings = await getFuelOperationalSettings(companyId);
   const [byCurrency, byMethod, requests, lossOpen, lossHr, lossRecovering, depots, stations, recentPrices, prep, noFuel] = await Promise.all([
     prisma.fuelTransaction.groupBy({ by: ['currency'], where: { companyId, filledAt: { gte: start, lte: end } }, _sum: { litres: true, totalAmount: true }, _count: { _all: true } }),
     prisma.fuelTransaction.groupBy({ by: ['paymentMethod'], where: { companyId, filledAt: { gte: start, lte: end } }, _sum: { litres: true } }),
@@ -273,7 +273,7 @@ export async function overview(companyId, { from, to } = {}) {
     prisma.fuelStation.findMany({ where: { companyId, isActive: true } }),
     prisma.fuelPrice.findMany({ where: { companyId, createdAt: { gte: new Date(Date.now() - 14 * 864e5) } }, orderBy: { effectiveFrom: 'desc' }, take: 200 }),
     prepBoard(companyId).then((b) => b.counts).catch(() => null),
-    loadedNoFuelBoard(companyId).then((b) => b.counts).catch(() => null),
+    loadedNoFuelBoard(companyId, settings).then((b) => b.counts).catch(() => null),
   ]);
   const credit = await creditPositions(companyId, stations.map((s) => s.id));
   const creditAlerts = stations.map((s) => withCredit(s, credit.get(s.id), settings.creditAlertPercent)).filter((s) => s.creditAlert).map((s) => ({ id: s.id, name: s.name, creditUsedPct: s.creditUsedPct, creditAlert: s.creditAlert, creditAvailable: s.creditAvailable, currency: s.currency }));

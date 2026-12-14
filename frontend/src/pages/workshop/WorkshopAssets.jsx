@@ -1,8 +1,8 @@
 /*
  * Workshop → Assets: the stores and the registers.
  *
- * Five tabs: stock & spares, drivers' requests for stock, tyres, tools, and
- * parts taken off trucks. Each tab has tiles that count and filter it, a
+ * Six tabs: stock & spares, drivers' requests for stock, tyres, batteries,
+ * tools, and parts taken off trucks. Tyres and batteries open their full history. Each tab has tiles that count and filter it, a
  * search, and rows that say what each item is and what can be done with it.
  * Rejecting and issuing a driver's request use proper dialogs, not browser prompts.
  */
@@ -42,6 +42,9 @@ import { pretty } from '../fleet/_shared.js';
 import { Deck } from '../../components/dashboard/commandUi.jsx';
 import { FigureTile, PageTitle, SoftPill } from '../../components/dashboard/FigureTile.jsx';
 import { useBrand } from '../../theme/brand.js';
+import { ComponentHistoryDialog } from './JobCardParts.jsx';
+import BatteryIcon from '@mui/icons-material/BatteryChargingFullOutlined';
+import HistoryIcon from '@mui/icons-material/HistoryOutlined';
 
 const CATEGORY = {
   SPARE_PART: { label: 'Spare part', icon: HandymanIcon, color: '#4f46e5' },
@@ -50,12 +53,16 @@ const CATEGORY = {
   SAFETY_ITEM: { label: 'Safety item', icon: HealthAndSafetyIcon, color: '#16a34a' },
   TOOL: { label: 'Tool', icon: ConstructionIcon, color: '#d97706' },
   TYRE: { label: 'Tyre', icon: TireRepairIcon, color: '#7c3aed' },
+  LUBRICANT: { label: 'Lubricant', icon: WaterDropIcon, color: '#b45309' },
+  BATTERY: { label: 'Battery', icon: Inventory2Icon, color: '#0f766e' },
+  PPE: { label: 'PPE', icon: HealthAndSafetyIcon, color: '#15803d' },
   OTHER_WORKSHOP: { label: 'Other', icon: CategoryIcon, color: '#64748b' },
 };
 const CATEGORIES = Object.keys(CATEGORY);
 
 const REQUEST_LOOK = { PENDING: '#d97706', APPROVED: '#2563eb', PARTIALLY_FULFILLED: '#7c3aed', FULFILLED: '#16a34a', REJECTED: '#dc2626', RETURNED: '#64748b' };
 const TYRE_LOOK = { NEW: '#16a34a', IN_USE: '#4f46e5', SPARE: '#0891b2', RETREAD: '#d97706', SCRAP: '#64748b' };
+const BATTERY_LOOK = { NEW: '#16a34a', IN_USE: '#4f46e5', SPARE: '#0891b2', CHARGING: '#d97706', SCRAP: '#64748b' };
 const TOOL_LOOK = { AVAILABLE: '#16a34a', CHECKED_OUT: '#d97706', IN_MAINTENANCE: '#2563eb', LOST: '#dc2626', RETIRED: '#64748b' };
 const PART_LOOK = { AWAITING_DECISION: '#d97706', RETURNED_TO_STORE: '#16a34a', SCRAPPED: '#64748b', WARRANTY_RETURN: '#2563eb', QUARANTINE: '#dc2626' };
 
@@ -63,6 +70,7 @@ const TABS = [
   { value: 'stock', label: 'Stock & Spares', icon: Inventory2Icon, lede: 'Parts and consumables in the workshop store.' },
   { value: 'requests', label: 'Driver Requests', icon: AssignmentIcon, lede: 'What drivers have asked the store for.' },
   { value: 'tyres', label: 'Tyres', icon: TireRepairIcon, lede: 'Every tyre by serial, where it is and its state.' },
+  { value: 'batteries', label: 'Batteries', icon: BatteryIcon, lede: 'Every battery by serial, where it is fitted and its warranty.' },
   { value: 'tools', label: 'Tools', icon: ConstructionIcon, lede: 'Workshop tools and who holds them.' },
   { value: 'removed-parts', label: 'Removed Parts', icon: RecyclingIcon, lede: 'Parts taken off trucks and what happens to them.' },
 ];
@@ -158,6 +166,7 @@ export default function WorkshopAssets() {
   const [selected, setSelected] = useState(null);
   const [form, setForm] = useState({});
   const [saving, setSaving] = useState(false);
+  const [history, setHistory] = useState(null);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -211,6 +220,7 @@ export default function WorkshopAssets() {
   // ── Registers ──
   const openRegister = () => {
     if (tab === 'tyres') setForm({ serialNumber: '', brand: '', size: '', treadDepthMm: '', status: 'NEW' });
+    if (tab === 'batteries') setForm({ serialNumber: '', brand: '', model: '', voltage: '', capacityAh: '', warrantyUntil: '', cost: '', status: 'NEW' });
     if (tab === 'tools') setForm({ name: '', code: '', category: '', calibrationDue: '' });
     if (tab === 'removed-parts') setForm({ partName: '', partNumber: '', quantity: 1, reason: '', disposition: 'AWAITING_DECISION' });
     setDialog('register');
@@ -225,8 +235,8 @@ export default function WorkshopAssets() {
   const meta = TABS.find((t) => t.value === tab);
   const addButton = tab === 'stock' && canStock
     ? <Button variant="contained" disableElevation startIcon={<AddIcon />} onClick={openStock} sx={{ borderRadius: '12px', textTransform: 'none', fontWeight: 800, height: 40 }}>Add stock / spare</Button>
-    : canRegister && ['tyres', 'tools', 'removed-parts'].includes(tab)
-      ? <Button variant="contained" disableElevation startIcon={<AddIcon />} onClick={openRegister} sx={{ borderRadius: '12px', textTransform: 'none', fontWeight: 800, height: 40 }}>Add {tab === 'tyres' ? 'tyre' : tab === 'tools' ? 'tool' : 'removed part'}</Button>
+    : canRegister && ['tyres', 'batteries', 'tools', 'removed-parts'].includes(tab)
+      ? <Button variant="contained" disableElevation startIcon={<AddIcon />} onClick={openRegister} sx={{ borderRadius: '12px', textTransform: 'none', fontWeight: 800, height: 40 }}>Add {tab === 'tyres' ? 'tyre' : tab === 'batteries' ? 'battery' : tab === 'tools' ? 'tool' : 'removed part'}</Button>
       : null;
 
   // What each tab shows, after the tiles and search.
@@ -235,7 +245,7 @@ export default function WorkshopAssets() {
   const reqCounts = countBy(requests, 'status');
   const requestRows = requests.filter((r) => (!filter || r.status === filter) && has(`${nameOfDriver(r)} ${r.item?.name} ${r.reason}`));
   const regKey = tab === 'removed-parts' ? 'disposition' : 'status';
-  const regLook = tab === 'tyres' ? TYRE_LOOK : tab === 'tools' ? TOOL_LOOK : PART_LOOK;
+  const regLook = tab === 'tyres' ? TYRE_LOOK : tab === 'batteries' ? BATTERY_LOOK : tab === 'tools' ? TOOL_LOOK : PART_LOOK;
   const regCounts = countBy(registerRows, regKey);
   const regRows = registerRows.filter((r) => (!filter || r[regKey] === filter) && has(Object.values(r).filter((v) => typeof v === 'string').join(' ')));
   const usedCategories = [...new Set(stock.map((x) => x.category))];
@@ -267,7 +277,7 @@ export default function WorkshopAssets() {
           <FigureTile icon={BlockIcon} color={REQUEST_LOOK.REJECTED} value={loading ? null : reqCounts.REJECTED || 0} label="Rejected" active={filter === 'REJECTED'} onClick={() => pick('REJECTED')} />
         </Box>
       )}
-      {['tyres', 'tools', 'removed-parts'].includes(tab) && (
+      {['tyres', 'batteries', 'tools', 'removed-parts'].includes(tab) && (
         <Box sx={{ display: 'grid', gap: 1.25, gridTemplateColumns: { xs: '1fr 1fr', sm: 'repeat(3, minmax(0,1fr))', lg: `repeat(${Object.keys(regLook).length + 1}, minmax(0,1fr))` }, mb: 1.5 }}>
           <FigureTile icon={meta.icon} color={B.main} value={loading ? null : registerRows.length} label="All" active={!filter} onClick={() => setFilter(null)} />
           {Object.entries(regLook).map(([k, c]) => <FigureTile key={k} icon={meta.icon} color={c} value={loading ? null : regCounts[k] || 0} label={pretty(k)} active={filter === k} onClick={() => pick(k)} />)}
@@ -383,6 +393,8 @@ export default function WorkshopAssets() {
               const c = regLook[status] || '#64748b';
               const [title, sub, where] = tab === 'tyres'
                 ? [r.serialNumber, [r.brand, r.size].filter(Boolean).join(' · ') || '—', ['Position', r.position || '—']]
+                : tab === 'batteries'
+                  ? [r.serialNumber, [r.brand, r.model, r.voltage && `${r.voltage} V`, r.capacityAh && `${r.capacityAh} Ah`].filter(Boolean).join(' · ') || '—', ['Warranty until', r.warrantyUntil ? new Date(r.warrantyUntil).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' }) : '—']]
                 : tab === 'tools'
                   ? [r.name, [r.code, r.category].filter(Boolean).join(' · ') || '—', ['Calibration due', r.calibrationDue ? new Date(r.calibrationDue).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' }) : '—']]
                   : [r.partName, r.partNumber || '—', ['Quantity', r.quantity]];
@@ -398,8 +410,11 @@ export default function WorkshopAssets() {
                     <SoftPill label={pretty(status)} color={c} />
                     {tab === 'removed-parts' && r.reason && <Typography sx={{ fontSize: 12, color: 'text.secondary', mt: 0.4 }} noWrap title={r.reason}>{r.reason}</Typography>}
                     {tab === 'tyres' && r.treadDepthMm != null && <Typography sx={{ fontSize: 12, color: 'text.secondary', mt: 0.4 }}>Tread {r.treadDepthMm} mm</Typography>}
+                    {tab === 'batteries' && r.underWarranty === false && <Typography sx={{ fontSize: 12, color: 'text.secondary', mt: 0.4 }}>Out of warranty</Typography>}
                   </Cell>
-                  <span />
+                  {['tyres', 'batteries'].includes(tab)
+                    ? <Tooltip title="History"><IconButton size="small" aria-label={`History of ${r.serialNumber}`} onClick={() => setHistory({ type: tab === 'tyres' ? 'tyre' : 'battery', id: r.id })}><HistoryIcon fontSize="small" /></IconButton></Tooltip>
+                    : <span />}
                 </Row>
               );
             })}
@@ -493,7 +508,7 @@ export default function WorkshopAssets() {
 
       {/* ── Add a tyre, tool or removed part ── */}
       <Dialog open={dialog === 'register'} onClose={() => !saving && setDialog(null)} maxWidth="xs" fullWidth PaperProps={{ sx: { borderRadius: '22px' } }}>
-        <DialogTitle sx={{ fontWeight: 900 }}>Add {tab === 'tyres' ? 'a tyre' : tab === 'tools' ? 'a tool' : 'a removed part'}</DialogTitle>
+        <DialogTitle sx={{ fontWeight: 900 }}>Add {tab === 'tyres' ? 'a tyre' : tab === 'batteries' ? 'a battery' : tab === 'tools' ? 'a tool' : 'a removed part'}</DialogTitle>
         <DialogContent>
           <Stack spacing={2} sx={{ mt: 0.5 }}>
             {tab === 'tyres' && <>
@@ -506,6 +521,22 @@ export default function WorkshopAssets() {
                 <TextField sx={fieldSx} fullWidth type="number" label="Tread depth" value={form.treadDepthMm || ''} onChange={(e) => set({ treadDepthMm: e.target.value })} InputProps={{ endAdornment: <InputAdornment position="end">mm</InputAdornment> }} />
                 <TextField sx={fieldSx} fullWidth select label="State" value={form.status || 'NEW'} onChange={(e) => set({ status: e.target.value })}>{Object.keys(TYRE_LOOK).map((k) => <MenuItem key={k} value={k}>{pretty(k)}</MenuItem>)}</TextField>
               </Stack>
+            </>}
+            {tab === 'batteries' && <>
+              <TextField sx={fieldSx} label="Serial number" value={form.serialNumber || ''} onChange={(e) => set({ serialNumber: e.target.value })} />
+              <Stack direction="row" spacing={1.5}>
+                <TextField sx={fieldSx} fullWidth label="Brand" value={form.brand || ''} onChange={(e) => set({ brand: e.target.value })} />
+                <TextField sx={fieldSx} fullWidth label="Model" value={form.model || ''} onChange={(e) => set({ model: e.target.value })} />
+              </Stack>
+              <Stack direction="row" spacing={1.5}>
+                <TextField sx={fieldSx} fullWidth type="number" label="Voltage" value={form.voltage || ''} onChange={(e) => set({ voltage: e.target.value })} InputProps={{ endAdornment: <InputAdornment position="end">V</InputAdornment> }} />
+                <TextField sx={fieldSx} fullWidth type="number" label="Capacity" value={form.capacityAh || ''} onChange={(e) => set({ capacityAh: e.target.value })} InputProps={{ endAdornment: <InputAdornment position="end">Ah</InputAdornment> }} />
+              </Stack>
+              <Stack direction="row" spacing={1.5}>
+                <TextField sx={fieldSx} fullWidth type="date" label="Warranty until" InputLabelProps={{ shrink: true }} value={form.warrantyUntil || ''} onChange={(e) => set({ warrantyUntil: e.target.value })} />
+                <TextField sx={fieldSx} fullWidth type="number" label="Cost" value={form.cost || ''} onChange={(e) => set({ cost: e.target.value })} />
+              </Stack>
+              <TextField sx={fieldSx} select label="State" value={form.status || 'NEW'} onChange={(e) => set({ status: e.target.value })}>{Object.keys(BATTERY_LOOK).filter((k) => k !== 'IN_USE').map((k) => <MenuItem key={k} value={k}>{pretty(k)}</MenuItem>)}</TextField>
             </>}
             {tab === 'tools' && <>
               <TextField sx={fieldSx} label="Tool name" value={form.name || ''} onChange={(e) => set({ name: e.target.value })} />
@@ -531,6 +562,7 @@ export default function WorkshopAssets() {
           <Button variant="contained" disableElevation disabled={saving} onClick={createRegister} sx={{ textTransform: 'none', fontWeight: 800, borderRadius: '10px' }}>Save</Button>
         </DialogActions>
       </Dialog>
+      {history && <ComponentHistoryDialog type={history.type} id={history.id} onClose={() => setHistory(null)} />}
     </Deck>
   );
 }

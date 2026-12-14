@@ -308,6 +308,33 @@ function LossesPanels({ losses, currency, navigate }) {
   );
 }
 
+/** This month's maintenance budget against what the workshop spent (job cards and workshop fuel). */
+function MaintenanceBudgetPanel({ m, navigate }) {
+  if (!m) return null;
+  const money = (v) => fmtMoney(v, m.currency);
+  const over = m.variance != null && m.variance > 0;
+  return (
+    <Grid item xs={12} md={6}>
+      <Panel title={`Maintenance budget · ${m.month}`} action={<Button size="small" onClick={() => navigate('/workshop/reports')}>Open</Button>}>
+        <Stack spacing={1}>
+          <Figure label="Spent this month" value={money(m.actual)} tone={over ? 'error.main' : undefined} bold />
+          <Figure label="Budget" value={m.budget == null ? 'Not set' : money(m.budget)} />
+          {m.budget != null && (
+            <Box>
+              <LinearProgress variant="determinate" value={Math.min(100, m.usedPct || 0)} aria-label="Share of the maintenance budget used"
+                sx={{ height: 8, borderRadius: '4px', bgcolor: (t) => alpha(t.palette.primary.main, 0.12), '& .MuiLinearProgress-bar': { bgcolor: over ? 'error.main' : (m.usedPct || 0) > 90 ? 'warning.main' : 'success.main', borderRadius: '4px' } }} />
+              <Typography variant="caption" color={over ? 'error.main' : 'text.secondary'}>{over ? `${money(m.variance)} over budget` : `${m.usedPct || 0}% used · ${money(-(m.variance || 0))} left`}</Typography>
+            </Box>
+          )}
+          <Figure label="Open job cards" value={String(m.openJobs)} />
+          <Figure label="Garages waiting for payment" value={String(m.awaitingGaragePayment)} tone={m.awaitingGaragePayment ? 'warning.main' : undefined} />
+          {!m.budgetSet && <Typography variant="caption" color="text.secondary">Set the maintenance budget in Workshop → Reports.</Typography>}
+        </Stack>
+      </Panel>
+    </Grid>
+  );
+}
+
 export default function FinanceDashboard() {
   const theme = useTheme();
   const navigate = useNavigate();
@@ -320,7 +347,16 @@ export default function FinanceDashboard() {
   const [allAlerts, setAllAlerts] = useState(false);
   const [moreEl, setMoreEl] = useState(null);
   const options = useApiData('/finance/filters');
-  const { data, loading, error } = useApiData('/finance/dashboard', { params: { ...params, ...filterParams }, timeout: 90_000 });
+  const dashboardParams = { ...params, ...filterParams };
+  const summary = useApiData('/finance/dashboard', { params: { ...dashboardParams, view: 'summary' }, timeout: 90_000 });
+  const needsDetails = Boolean(summary.data && !summary.data.previous);
+  const details = useApiData('/finance/dashboard', {
+    params: { ...dashboardParams, view: 'web' }, enabled: needsDetails, timeout: 90_000,
+  });
+  // Older API deployments already return the complete dashboard to the first request.
+  const data = needsDetails ? (details.data ?? summary.data) : summary.data;
+  const detailReady = Boolean(data?.previous);
+  const loading = summary.loading || details.loading;
   const c = data?.currency || '';
   const k = data?.kpis || {};
   const p = data?.previous || {};
@@ -449,7 +485,11 @@ export default function FinanceDashboard() {
 
       <FxNotice currency={data?.currency} />
       {data?.unbilled?.trucks > 0 && <UnbilledTrucks unbilled={data.unbilled} onBill={() => navigate('/finance/receivables?tab=ready')} />}
-      {error && <Alert severity="error" sx={{ mb: 2 }}>{error}</Alert>}
+      {summary.error && !data && (
+        <Alert severity="error" sx={{ mb: 2 }} action={<Button color="inherit" size="small" onClick={() => summary.refresh()}>Retry</Button>}>
+          {summary.error}
+        </Alert>
+      )}
       {data && Object.keys(data.unconverted || {}).length > 0 && (
         <Alert severity="warning" sx={{ mb: 2 }}>
           Some amounts have no exchange rate to {c} and are left out: {Object.entries(data.unconverted).map(([cc, v]) => `${cc} ${fmt(v)}`).join(', ')}.
@@ -459,10 +499,10 @@ export default function FinanceDashboard() {
       {/* KPIs */}
       <Grid container spacing={1.5} sx={{ mb: 2.5 }}>
         {[
-          { icon: RevenueIcon, color: palette.revenue, to: '/finance/receivables', label: `Revenue (${c})`, value: fmt(k.revenue), foot: <Delta value={pctChange(k.revenue, p.revenue)} suffix="vs last period" /> },
-          { icon: CostIcon, color: palette.cost, to: '/finance/trips', label: `Total Costs (${c})`, value: fmt(k.operatingCost), foot: <Delta value={pctChange(k.operatingCost, p.operatingCost)} goodWhenUp={false} /> },
-          { icon: ProfitIcon, color: palette.profit, to: '/finance/statements', label: 'Gross Profit', value: fmt(k.contribution), foot: <Delta value={pctChange(k.contribution, p.contribution)} />, tooltip: 'Revenue less operating costs (fuel, driver, tolls, maintenance and other trip costs). Overheads, depreciation, finance costs and tax are not included.' },
-          { icon: MarginIcon, color: palette.margin, to: '/finance/trucks', label: 'Profit Margin', value: k.marginPct != null ? `${k.marginPct}%` : '—', foot: <Delta value={k.marginPct != null && p.marginPct != null ? k.marginPct - p.marginPct : null} unit="pp" /> },
+          { icon: RevenueIcon, color: palette.revenue, to: '/finance/receivables', label: `Revenue (${c})`, value: fmt(k.revenue), foot: detailReady && <Delta value={pctChange(k.revenue, p.revenue)} suffix="vs last period" /> },
+          { icon: CostIcon, color: palette.cost, to: '/finance/trips', label: `Total Costs (${c})`, value: fmt(k.operatingCost), foot: detailReady && <Delta value={pctChange(k.operatingCost, p.operatingCost)} goodWhenUp={false} /> },
+          { icon: ProfitIcon, color: palette.profit, to: '/finance/statements', label: 'Gross Profit', value: fmt(k.contribution), foot: detailReady && <Delta value={pctChange(k.contribution, p.contribution)} />, tooltip: 'Revenue less operating costs (fuel, driver, tolls, maintenance and other trip costs). Overheads, depreciation, finance costs and tax are not included.' },
+          { icon: MarginIcon, color: palette.margin, to: '/finance/trucks', label: 'Profit Margin', value: k.marginPct != null ? `${k.marginPct}%` : '—', foot: detailReady && <Delta value={k.marginPct != null && p.marginPct != null ? k.marginPct - p.marginPct : null} unit="pp" /> },
           { icon: TripIcon, color: palette.trips, to: '/finance/trips', label: 'Active Trips', value: fmt(k.activeTrips), foot: <Typography variant="caption" color="text.secondary">{fmt(k.completedTrips)} delivered</Typography> },
           {
             icon: KmIcon, color: palette.km, to: '/finance/route-costs', label: 'Cost per KM', value: fmt(k.costPerKm), prefix: c,
@@ -475,7 +515,7 @@ export default function FinanceDashboard() {
           {
             icon: RevKmIcon, color: palette.revKm, to: '/finance/routes', label: 'Revenue per KM', value: fmt(k.revenuePerKm), prefix: c,
             foot: k.revenuePerKm != null
-              ? <Delta value={pctChange(k.revenuePerKm, p.revenuePerKm)} />
+              ? (detailReady && <Delta value={pctChange(k.revenuePerKm, p.revenuePerKm)} />)
               : <Typography variant="caption" color="text.secondary">{!k.completedTrips ? 'shows once a trip is offloaded' : !k.revenue ? 'delivered trips have no rate yet' : 'no distance on delivered trips'}</Typography>,
           },
         ].map(({ to, ...kpi }) => <Grid item xs={6} md={3} key={kpi.label}><KpiCard {...kpi} onClick={() => navigate(to)} /></Grid>)}
@@ -627,6 +667,14 @@ export default function FinanceDashboard() {
       </Box>
 
       {/* Trucks and routes */}
+      {data && !detailReady && (details.error ? (
+        <Alert severity="warning" action={<Button color="inherit" size="small" onClick={() => details.refresh()}>Retry</Button>}>
+          Dashboard details could not be loaded. {details.error}
+        </Alert>
+      ) : (
+        <Typography role="status" variant="body2" color="text.secondary">Loading dashboard details…</Typography>
+      ))}
+      {detailReady && <>
       <Grid container spacing={2} sx={{ mb: 2.5 }}>
         <Grid item xs={12} lg={6}>
           <Panel icon={TrophyIcon} title="Most Profitable Trucks" action={<Button size="small" onClick={() => navigate('/finance/trucks')}>View All</Button>}>
@@ -725,11 +773,13 @@ export default function FinanceDashboard() {
       </Grid>
 
       {/* Losses and recoveries */}
-      {data?.losses && (
+      {(data?.losses || data?.maintenance) && (
         <Grid container spacing={2} sx={{ mt: 0 }}>
-          <LossesPanels losses={data.losses} currency={c} navigate={navigate} />
+          {data?.losses && <LossesPanels losses={data.losses} currency={c} navigate={navigate} />}
+          <MaintenanceBudgetPanel m={data?.maintenance} navigate={navigate} />
         </Grid>
       )}
+      </>}
     </Deck>
   );
 }

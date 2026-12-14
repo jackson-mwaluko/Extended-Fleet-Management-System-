@@ -30,6 +30,10 @@ const companyInclude = {
   _count: { select: { users: true, assets: true } },
   deletedBy: { select: { id: true, firstName: true, lastName: true, email: true } },
 };
+const switcherSelect = {
+  id: true, name: true, shortName: true, logoUrl: true,
+  brandPrimary: true, brandSecondary: true,
+};
 
 export const uploadLogo = multer({
   storage: multer.memoryStorage(),
@@ -84,10 +88,12 @@ export const listCompanies = asyncHandler(async (req, res) => {
   // list (with its user/asset counts) is read once and shared; each caller gets
   // its own slice. Writes to Company, User or Asset clear it (cacheWatch.js).
   const ids = await accessibleCompanyIds(req.user);
-  const all = await cached('companies:list:full', TTL.COMPANY_LIST, () => prisma.company.findMany({
+  const switcher = req.query.view === 'switcher';
+  const key = switcher ? 'companies:switcher' : 'companies:list:full';
+  const all = await cached(key, TTL.COMPANY_LIST, () => prisma.company.findMany({
     where: activeCompanyWhere,
     orderBy: { name: 'asc' },
-    include: companyInclude,
+    ...(switcher ? { select: switcherSelect } : { include: companyInclude }),
   }));
   const allowed = ids === 'ALL' ? null : new Set(ids);
   const companies = allowed ? all.filter((c) => allowed.has(c.id)) : all;

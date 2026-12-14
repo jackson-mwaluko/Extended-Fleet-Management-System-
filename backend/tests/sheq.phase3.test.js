@@ -1,11 +1,12 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 
 vi.mock('../src/config/prisma.js', () => ({ default: {
-  riskAssessment: { findFirst: vi.fn() },
+  riskAssessment: { findFirst: vi.fn(), findMany: vi.fn() },
   inspection: { findFirst: vi.fn() },
 } }));
 
 import prisma from '../src/config/prisma.js';
+import { sequenceRaw, thisYear } from './helpers/sheqSequence.js';
 import { riskScore, riskRating, assessRisk, tallyInspection, nextAssessmentNumber } from '../src/services/sheq/risk.service.js';
 
 beforeEach(() => vi.clearAllMocks());
@@ -61,7 +62,8 @@ describe('inspection tally (§19)', () => {
 
 describe('numbering', () => {
   it('assessment number starts at 000001', async () => {
-    prisma.riskAssessment.findFirst.mockResolvedValue(null);
-    expect(await nextAssessmentNumber()).toMatch(/^RA-\d{4}-000001$/);
+    prisma.$queryRaw = sequenceRaw();
+    prisma.riskAssessment.findMany.mockResolvedValue([]);
+    expect(await nextAssessmentNumber()).toBe(`RA-${thisYear()}-000001`);
   });
 });

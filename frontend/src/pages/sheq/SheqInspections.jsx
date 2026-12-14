@@ -15,6 +15,7 @@ import { api } from '../../api/client.js';
 import { useToast } from '../../context/ToastContext.jsx';
 import { pretty } from '../fleet/_shared.js';
 import { SheqShell, sheqDialogTitleSx } from './_ui.jsx';
+import SendToWorkshopDialog, { WorkshopJobChip } from '../workshop/SendToWorkshop.jsx';
 import { Glass, StatusPill, useDeck } from '../../components/dashboard/commandUi.jsx';
 import { EmptyQueue, Kpi, Pill, PillTabs, RecordCard, pillBtnSx } from './sheqDeck.jsx';
 
@@ -33,6 +34,8 @@ export default function SheqInspections() {
   const [completeTarget, setCompleteTarget] = useState(null);
   const [checklist, setChecklist] = useState([]);
   const [detail, setDetail] = useState(null);
+  const [toWorkshop, setToWorkshop] = useState(null);
+  const [findingJobs, setFindingJobs] = useState({});
   const [open, setOpen] = useState(false);
   const [form, setForm] = useState({ name: '', inspectionType: 'Workshop safety inspection', frequency: 'WEEKLY', nextDueAt: '', location: '', templateId: '' });
 
@@ -84,7 +87,12 @@ export default function SheqInspections() {
   };
 
   const openDetail = async (inspection) => {
-    try { const result = await api.get(`/sheq/inspections/${inspection.id}`); setDetail(result.data.data); }
+    try {
+      const result = await api.get(`/sheq/inspections/${inspection.id}`); setDetail(result.data.data);
+      const failed = (result.data.data.findings || []).filter((x) => x.result === 'FAIL').map((x) => x.id);
+      if (failed.length) api.get('/workshop/sheq-requests/links', { params: { kind: 'INSPECTION_FINDING', refs: failed.join(',') }, _silent: true }).then((l) => setFindingJobs(l.data.data || {})).catch(() => setFindingJobs({}));
+      else setFindingJobs({});
+    }
     catch (e) { toast.error(e.response?.data?.message || 'Could not load inspection'); }
   };
 
@@ -253,10 +261,15 @@ export default function SheqInspections() {
         <DialogTitle>Inspection findings · {detail?.inspectionNumber}</DialogTitle>
         <DialogContent dividers><Stack spacing={1}>{(detail?.findings || []).map((finding) => <Card key={finding.id} variant="outlined" sx={{ p: 1.5 }}>
           <Stack direction="row" justifyContent="space-between" gap={1}><Box><Typography fontWeight={800}>{finding.itemText}</Typography><Typography variant="body2" color="text.secondary">{pretty(finding.result)} · {finding.comment || 'No notes'}</Typography></Box>
-          {finding.result === 'FAIL' && <Button size="small" disabled={!!finding.correctiveActionId} onClick={() => raiseAction(finding)}>{finding.correctiveActionId ? 'Action raised' : 'Raise action'}</Button>}</Stack>
+          {finding.result === 'FAIL' && <Button size="small" disabled={!!finding.correctiveActionId} onClick={() => raiseAction(finding)}>{finding.correctiveActionId ? 'Action raised' : 'Raise action'}</Button>}
+          {finding.result === 'FAIL' && (findingJobs[finding.id] ? <WorkshopJobChip job={findingJobs[finding.id]} /> : <Button size="small" onClick={() => setToWorkshop(finding)}>Send to workshop</Button>)}</Stack>
         </Card>)}</Stack></DialogContent>
         <DialogActions><Button onClick={() => setDetail(null)}>Close</Button></DialogActions>
       </Dialog>
+      {toWorkshop && detail && (
+        <SendToWorkshopDialog kind="INSPECTION_FINDING" recordId={toWorkshop.id} label={`${detail.inspectionNumber}: ${toWorkshop.itemText}${toWorkshop.comment ? ` · ${toWorkshop.comment}` : ''}`}
+          onClose={() => setToWorkshop(null)} onDone={() => { setToWorkshop(null); openDetail(detail); }} />
+      )}
     </SheqShell>
   );
 }

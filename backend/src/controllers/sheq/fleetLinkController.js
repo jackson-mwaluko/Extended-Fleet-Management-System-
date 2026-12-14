@@ -9,6 +9,7 @@ import { buildFleetReportPayload, dedupeWhere, FLEET_SOURCES } from '../../servi
 import { createWorkshopJob } from '../../services/workshop/intake.service.js';
 import { enrichReportsWithFleetContext } from '../../services/sheq/reportFleetContext.service.js';
 import { getComplianceReviewEnabled } from '../../services/fleet/capacity.service.js';
+import { claimFromSheqDecision } from '../../services/insurance/claims.service.js';
 
 async function scopeWhere(req) {
   const ids = await accessibleCompanyIds(req.user);
@@ -241,7 +242,11 @@ export const decideComplianceReview = asyncHandler(async (req, res) => {
   }
   const { updated, result } = created;
   await prisma.serviceReportComment.create({ data: { reportId: report.id, authorId: req.user.id, body: `Compliance cleared this case for Workshop. Job card ${result.job.jobNumber} created.`, isInternal: false } }).catch(() => {});
+  // Insured repair: draft the insurance claim, linked to the case and the job card.
+  const claim = decision === 'INSURANCE'
+    ? await claimFromSheqDecision(refreshed, result.job, req.user, { policyRef: req.body.policyRef || null, claimRef: req.body.claimRef || null, notes: req.body.notes || null })
+    : null;
   await logActivity({ userId: req.user.id, action: 'COMPLIANCE_DECIDE_WORKSHOP_REFERRAL', entity: 'ServiceReport', entityId: report.id, metadata: { decision, jobNumber: result.job.jobNumber }, ipAddress: req.ip });
-  res.status(result.created ? 201 : 200).json({ success: true, data: { report: updated, job: result.job, decision } });
+  res.status(result.created ? 201 : 200).json({ success: true, data: { report: updated, job: result.job, decision, claim: claim ? { id: claim.id, number: claim.number, status: claim.status } : null } });
 });
 

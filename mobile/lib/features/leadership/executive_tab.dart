@@ -1,3 +1,4 @@
+import '../finance/finance_reports_screen.dart';
 import '../finance/invoices_screen.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_animate/flutter_animate.dart';
@@ -93,7 +94,7 @@ class _ExecutiveBody extends ConsumerWidget {
       children: [
         GreetingHero(
           page: tr('Group pulse'),
-          actions: const [InvoicesHeroAction(), FuelHeroAction(), AlertsBell(onHero: true)],
+          actions: const [ReportsHeroAction(), InvoicesHeroAction(), FuelHeroAction(), AlertsBell(onHero: true)],
           bottom: Row(
             children: [
               Container(

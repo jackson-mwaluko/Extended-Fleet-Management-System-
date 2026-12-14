@@ -9,9 +9,17 @@ import { notify } from '../../services/notification.service.js';
 import { partsForItem } from '../../services/fleet/truckComponents.service.js';
 import { resolveChecklist } from '../../services/fleet/checklistTemplate.service.js';
 import { coordinatorVehicleIds } from '../../services/workshop/coordinatorScope.js';
+import { defaultWarehouse, issueStock, returnStock, warehouseOf } from '../../services/stores/stock.service.js';
+import {
+  addLabour, breakdownJobInput, completionCheck, estimateVariance, jobCardSettings, labourTotals, notifyPaymentHold, onJobCompleted,
+  paymentHoldData, recordFinalInspection, removeLabour, retotalWithLabour, saveEstimate, saveJobCardSettings,
+} from '../../services/workshop/jobCard.service.js';
+import { etaMessage } from '../../services/workshop/integrations.service.js';
+import { createWorkshopJob } from '../../services/workshop/intake.service.js';
+import { createPurchaseRequisition } from '../../services/procurement/procurement.service.js';
 
 async function loadJob(id, user) {
-  const job = await prisma.workshopJob.findUnique({ where: { id }, include: { parts: true } });
+  const job = await prisma.workshopJob.findUnique({ where: { id }, include: { parts: true, labour: { orderBy: { workDate: 'asc' } } } });
   if (!job) throw ApiError.notFound('Job card not found');
   if (!(await canAccessCompany(user, job.companyId))) throw ApiError.forbidden('No access to this company');
   // A Transport Coordinator opens job cards only for their own trucks.
@@ -58,9 +66,8 @@ async function lockJob(tx, jobId) {
 // Re-total the job from its parts as they are now. Call inside a transaction
 // that holds the job lock (lockJob), so the parts read can't be stale.
 async function recompute(tx, jobId) {
-  const job = await tx.workshopJob.findUnique({ where: { id: jobId }, include: { parts: true } });
-  const totals = computeTotals(job.labourCost, job.parts || []);
-  return tx.workshopJob.update({ where: { id: jobId }, data: totals });
+  // Parts plus labour: the technicians' labour lines when there are any, else the labour cost entered.
+  return retotalWithLabour(tx, jobId);
 }
 
 // GET /workshop/jobs/:id — job card with parts + governance flags + the
@@ -76,10 +83,32 @@ export const getJob = asyncHandler(async (req, res) => {
     job.sourceReportId ? prisma.serviceReport.findUnique({ where: { id: job.sourceReportId }, select: { id: true, reportNumber: true } }).catch(() => null) : null,
   ]);
   const components = await jobComponents(job);
+  const settings = await jobCardSettings(job.companyId);
+  const [fitted, breakdownPr] = await Promise.all([
+    prisma.componentEvent.findMany({ where: { jobId: job.id }, orderBy: { createdAt: 'asc' } }).catch(() => []),
+    job.breakdown?.purchaseRequisitionId ? prisma.purchaseRequisition.findUnique({ where: { id: job.breakdown.purchaseRequisitionId }, select: { id: true, number: true, status: true, estimatedTotal: true, currency: true } }).catch(() => null) : null,
+  ]);
+  const [purchases, workshopFuel, insuranceClaim, fuelDepots] = await Promise.all([
+    prisma.purchaseRequisition.findMany({ where: { jobId: job.id }, select: { id: true, number: true, status: true, estimatedTotal: true, currency: true, urgency: true }, orderBy: { createdAt: 'desc' } }).catch(() => []),
+    prisma.fuelTransaction.findMany({ where: { workshopJobId: job.id, purpose: 'WORKSHOP' }, select: { id: true, litres: true, pricePerLitre: true, totalAmount: true, currency: true, odometer: true, stationName: true, filledAt: true, reconciled: true }, orderBy: { filledAt: 'asc' } }).catch(() => []),
+    prisma.insuranceClaim.findFirst({ where: { workshopJobId: job.id, deletedAt: null }, orderBy: { createdAt: 'desc' }, select: { id: true, number: true, status: true, insurerClaimRef: true, excess: true, approvedAmount: true, assessedAmount: true, currency: true } }).catch(() => null),
+    prisma.fuelDepot.findMany({ where: { companyId: job.companyId, isActive: true }, select: { id: true, name: true, balanceL: true, avgCost: true, currency: true }, orderBy: { name: 'asc' } }).catch(() => []),
+  ]);
   res.json({ success: true, data: {
     ...job,
     requiresSecondApprover: requiresSecondApprover(job),
-    nextStatuses: nextJobStatuses(job.status),
+    // Waiting for payment is only for an outside garage's job.
+    nextStatuses: nextJobStatuses(job.status).filter((st) => st !== 'AWAITING_PAYMENT' || job.vendorId),
+    labourSummary: labourTotals(job.labour || []),
+    variance: estimateVariance(job.estimate, job, settings.estimateTolerancePct),
+    completion: completionCheck(job, settings),
+    jobCardSettings: { labourRate: settings.labourRate, estimateTolerancePct: settings.estimateTolerancePct, requireFinalInspection: settings.requireFinalInspection, inspectionItems: settings.inspectionItems },
+    componentEvents: fitted,
+    breakdownPurchase: breakdownPr,
+    purchases,
+    workshopFuel,
+    insuranceClaim,
+    fuelDepots,
     awaitingSheq: AWAITING_SHEQ_STATUSES.includes(job.status),
     canSheqDecide: SHEQ_DECISION_ROLES.includes(req.user.role),
     vehicle,
@@ -122,7 +151,11 @@ export const advanceJob = asyncHandler(async (req, res) => {
   const b = req.body;
   const data = {};
   for (const k of ['diagnosis', 'assignedToId', 'vendorId', 'releaseNotes']) if (k in b) data[k] = b[k];
-  if ('labourCost' in b) data.labourCost = Number(b.labourCost) || 0;
+  if ('labourCost' in b) {
+    // With technicians' labour lines, the labour cost is their total.
+    if ((job.labour || []).length) throw ApiError.badRequest('Labour is recorded per technician on this job: change the labour lines instead');
+    data.labourCost = Number(b.labourCost) || 0;
+  }
   if ('safetyCritical' in b) data.safetyCritical = !!b.safetyCritical;
   if ('operationalImpact' in b) {
     const impact = String(b.operationalImpact || 'MONITOR').toUpperCase();
@@ -145,7 +178,12 @@ export const advanceJob = asyncHandler(async (req, res) => {
     if (!canJobTransition(job.status, b.toStatus)) throw ApiError.badRequest(`Cannot move ${job.status} → ${b.toStatus}`);
     if (b.toStatus === 'ASSIGNED' && !(b.assignedToId || job.assignedToId)) throw ApiError.badRequest('Assign a mechanic before moving to ASSIGNED');
     if (b.toStatus === 'RELEASED') throw ApiError.badRequest('SHEQ releases the truck after testing');
-    if (b.toStatus === 'COMPLETED') data.completedById = req.user.id;
+    if (b.toStatus === 'COMPLETED') {
+      const done = completionCheck(job, await jobCardSettings(job.companyId));
+      if (!done.ok) throw ApiError.badRequest(done.reason);
+      data.completedById = req.user.id;
+    }
+    if (b.toStatus === 'AWAITING_PAYMENT') Object.assign(data, paymentHoldData({ ...job, ...data }, req.user, b.reason || null));
     data.status = b.toStatus;
   }
 
@@ -165,6 +203,8 @@ export const advanceJob = asyncHandler(async (req, res) => {
     }
   });
   if (b.toStatus === 'COMPLETED') await sendJobToSheq(job, req.user);
+  if (b.toStatus === 'COMPLETED') await onJobCompleted(job).catch(() => null);
+  if (b.toStatus === 'AWAITING_PAYMENT') await notifyPaymentHold({ ...job, ...data }).catch(() => null);
   // Re-total and settle the dispatch hold under the job lock, so two
   // simultaneous saves can't both open a hold.
   const { refreshed, impact, holdOpened } = await prisma.$transaction(async (tx) => {
@@ -188,6 +228,11 @@ export const advanceJob = asyncHandler(async (req, res) => {
     }
     return { refreshed, impact, holdOpened };
   });
+  // Tell Operations when the expected-ready date is set, moved or cleared.
+  if ('expectedReadyAt' in b && String(job.expectedReadyAt ? new Date(job.expectedReadyAt).toISOString() : '') !== String(refreshed.expectedReadyAt ? new Date(refreshed.expectedReadyAt).toISOString() : '')) {
+    const reg = (await prisma.vehicle.findUnique({ where: { id: refreshed.vehicleId }, select: { registrationNumber: true } }).catch(() => null))?.registrationNumber;
+    await notifyWorkshopOperationalChange(refreshed, etaMessage(refreshed, job.expectedReadyAt, refreshed.expectedReadyAt, reg)).catch(() => null);
+  }
   if (holdOpened) {
     await notifyWorkshopOperationalChange(refreshed, {
       critical: refreshed.safetyCritical || impact === 'GROUNDED', includeSheq: refreshed.safetyCritical,
@@ -224,11 +269,13 @@ export const sheqReleaseJob = releaseJob;
 // when recording what was used on a job. Freeform entry still works if
 // nothing matches or Inventory isn't set up for this company.
 export const partsCatalog = asyncHandler(async (req, res) => {
-  const where = { category: 'SPARE_PART' };
+  // Anything Stores holds that goes onto a truck (PPE, tools and equipment are requisitioned instead).
+  const where = { category: { in: ['SPARE_PART', 'TYRE', 'LUBRICANT', 'BATTERY', 'WORKSHOP_CONSUMABLE', 'OTHER_WORKSHOP'] } };
   if (req.query.search) where.name = { contains: req.query.search, mode: 'insensitive' };
+  if (req.query.companyId) where.OR = [{ companyId: String(req.query.companyId) }, { companyId: null }];
   const items = await prisma.inventoryItem.findMany({
     where, orderBy: { name: 'asc' }, take: 100,
-    select: { id: true, sku: true, name: true, unit: true, quantity: true, unitCost: true },
+    select: { id: true, sku: true, name: true, unit: true, quantity: true, unitCost: true, category: true },
   });
   res.json({ success: true, data: items });
 });
@@ -254,21 +301,19 @@ export const addPart = asyncHandler(async (req, res) => {
   unitCost = unitCost || 0;
 
   const issuedFromStock = !!req.body.issuedFromStock && !!inventoryItem;
-  const outOfStock = (have) => `Only ${have} ${inventoryItem.unit || 'unit(s)'} of ${inventoryItem.name} in stock`;
-  if (issuedFromStock && inventoryItem.quantity < quantity) {
-    throw ApiError.badRequest(outOfStock(inventoryItem.quantity));
-  }
 
   const { part, refreshed } = await prisma.$transaction(async (tx) => {
     await lockJob(tx, job.id);
     if (issuedFromStock) {
-      // Take the stock only if it is still there: two issues racing for the
-      // last units can't both succeed and push the shelf below zero.
-      const taken = await tx.inventoryItem.updateMany({ where: { id: inventoryItem.id, quantity: { gte: quantity } }, data: { quantity: { decrement: quantity } } });
-      if (taken.count !== 1) {
-        const now = await tx.inventoryItem.findUnique({ where: { id: inventoryItem.id }, select: { quantity: true } });
-        throw ApiError.conflict(outOfStock(now?.quantity ?? 0));
-      }
+      // Out of Stores at the average cost: a costed ISSUE movement tied to
+      // this job card, truck and trip (services/stores/stock.service.js).
+      // The balance row is locked, so two issues can't both take the last units.
+      const wh = req.body.warehouseId ? await warehouseOf(tx, job.companyId, req.body.warehouseId) : await defaultWarehouse(tx, job.companyId);
+      const out = await issueStock(tx, {
+        companyId: job.companyId, warehouseId: wh.id, itemId: inventoryItem.id, quantity, actor: req.user,
+        reason: `Workshop job ${job.jobNumber}`, reference: job.jobNumber, jobId: job.id, vehicleId: job.vehicleId, tripId: job.sourceTripId || null,
+      });
+      unitCost = out.unitCost;
     }
     const created = await tx.workshopPart.create({ data: {
       companyId: job.companyId, jobId: job.id,
@@ -276,12 +321,6 @@ export const addPart = asyncHandler(async (req, res) => {
       name, quantity, unitCost, totalCost: unitCost * quantity,
       issuedFromStock,
     } });
-    if (issuedFromStock) {
-      await tx.stockMovement.create({ data: {
-        itemId: inventoryItem.id, type: 'OUT', quantity, reason: `Workshop job ${job.jobNumber}`,
-        reference: job.jobNumber, performedBy: req.user.id,
-      } });
-    }
     return { part: created, refreshed: await recompute(tx, job.id) };
   });
 
@@ -295,22 +334,124 @@ export const removePart = asyncHandler(async (req, res) => {
   const job = await loadJob(req.params.id, req.user);
   const part = await prisma.workshopPart.findFirst({ where: { id: req.params.partId, jobId: job.id } });
   if (!part) throw ApiError.notFound('Part not found on this job');
+  if (part.issuedFromStock && part.inventoryItemId) {
+    // Parts issued on a Stores requisition go back through that requisition, so its lines stay right.
+    if (Number(part.quantity) < 0) throw ApiError.badRequest('A return to Stores cannot be removed');
+    const viaReq = await prisma.stockMovement.findFirst({ where: { jobId: job.id, itemId: part.inventoryItemId, kind: 'ISSUE', requisitionId: { not: null } } });
+    if (viaReq) {
+      const r = await prisma.materialRequisition.findUnique({ where: { id: viaReq.requisitionId }, select: { number: true } });
+      throw ApiError.badRequest(`This part was issued on requisition ${r?.number || ''}: return it to Stores from the requisition`.replace('  ', ' '));
+    }
+  }
 
   const refreshed = await prisma.$transaction(async (tx) => {
     await lockJob(tx, job.id);
     // deleteMany + count: a double-click can't return the same stock twice.
     const gone = await tx.workshopPart.deleteMany({ where: { id: part.id, jobId: job.id } });
     if (gone.count !== 1) throw ApiError.notFound('Part not found on this job');
-    if (part.issuedFromStock && part.inventoryItemId) {
-      await tx.inventoryItem.update({ where: { id: part.inventoryItemId }, data: { quantity: { increment: part.quantity } } });
-      await tx.stockMovement.create({ data: {
-        itemId: part.inventoryItemId, type: 'IN', quantity: part.quantity, reason: `Removed from workshop job ${job.jobNumber}`,
-        reference: job.jobNumber, performedBy: req.user.id,
-      } });
+    if (part.issuedFromStock && part.inventoryItemId && Number(part.quantity) > 0) {
+      // Back to the store it came from, at the cost it went out at.
+      const out = await tx.stockMovement.findFirst({ where: { jobId: job.id, itemId: part.inventoryItemId, kind: 'ISSUE' }, orderBy: { createdAt: 'desc' } });
+      const warehouseId = out?.warehouseId || (await defaultWarehouse(tx, job.companyId)).id;
+      await returnStock(tx, {
+        companyId: job.companyId, warehouseId, itemId: part.inventoryItemId, quantity: Number(part.quantity), unitCost: Number(part.unitCost), postingKey: out?.postingKey || null,
+        actor: req.user, reason: `Removed from workshop job ${job.jobNumber}`, reference: job.jobNumber, jobId: job.id, vehicleId: job.vehicleId, tripId: job.sourceTripId || null,
+      });
     }
     return recompute(tx, job.id);
   });
 
   await logActivity({ userId: req.user.id, action: 'WORKSHOP_PART_REMOVE', entity: 'WorkshopJob', entityId: job.id, metadata: { partId: part.id }, ipAddress: req.ip });
   res.json({ success: true, data: refreshed });
+});
+
+/* ── Job card upgrade: labour, estimate, final inspection, breakdowns ──── */
+
+const REQUESTERS = ['SUPER_ADMIN', 'WORKSHOP_MANAGER', 'DEPARTMENT_MANAGER'];
+
+// POST /workshop/jobs/:id/labour { technicianId? | technicianName, internal?, hours, rate?, workDate?, notes? }
+export const addLabourHandler = asyncHandler(async (req, res) => {
+  const job = await loadJob(req.params.id, req.user);
+  res.status(201).json({ success: true, data: await addLabour(job, req.body || {}, req.user) });
+});
+// DELETE /workshop/jobs/:id/labour/:lineId
+export const removeLabourHandler = asyncHandler(async (req, res) => {
+  const job = await loadJob(req.params.id, req.user);
+  res.json({ success: true, data: await removeLabour(job, req.params.lineId, req.user) });
+});
+// PUT /workshop/jobs/:id/estimate { labourHours, labourCost?, partsCost, outsideCost, notes }
+export const estimateHandler = asyncHandler(async (req, res) => {
+  const job = await loadJob(req.params.id, req.user);
+  res.json({ success: true, data: await saveEstimate(job, req.body || {}, req.user) });
+});
+// POST /workshop/jobs/:id/final-inspection { items: [{ code, ok, note }], roadTest, odometer, engineHours, notes }
+export const finalInspectionHandler = asyncHandler(async (req, res) => {
+  const job = await loadJob(req.params.id, req.user);
+  const updated = await recordFinalInspection(job, req.body || {}, req.user);
+  res.json({ success: true, data: { ...updated, completion: completionCheck(updated, await jobCardSettings(job.companyId)) } });
+});
+
+// GET /workshop/technicians?companyId= — the company's active people to book labour to,
+// workshop staff (department or job title) first.
+export const technicians = asyncHandler(async (req, res) => {
+  const companyId = String(req.query.companyId || req.actingCompanyId || req.user.companyId || '');
+  if (!companyId) throw ApiError.badRequest('Choose the company');
+  if (!(await canAccessCompany(req.user, companyId))) throw ApiError.forbidden('No access to this company');
+  const rows = await prisma.employee.findMany({
+    where: { companyId, isActive: true, status: { notIn: ['TERMINATED', 'RESIGNED', 'RETIRED', 'DECEASED', 'DRAFT'] } },
+    select: { id: true, firstName: true, lastName: true, department: { select: { name: true } }, position: { select: { title: true } } },
+    orderBy: [{ firstName: 'asc' }], take: 2000,
+  }).catch(() => []);
+  const workshop = (e) => /workshop|mechanic|technician|fitter|electrician|garage|maintenance|auto/i.test(`${e.department?.name || ''} ${e.position?.title || ''}`);
+  const list = rows.map((e) => ({ id: e.id, name: `${e.firstName} ${e.lastName}`.trim(), department: e.department?.name || null, position: e.position?.title || null, workshop: workshop(e) }));
+  list.sort((a, b) => Number(b.workshop) - Number(a.workshop) || a.name.localeCompare(b.name));
+  res.json({ success: true, data: list });
+});
+
+// GET/PUT /workshop/settings/job-card — labour rate, estimate tolerance, the final inspection checklist.
+export const getJobCardSettings = asyncHandler(async (req, res) => {
+  const companyId = String(req.query.companyId || req.actingCompanyId || req.user.companyId || '');
+  if (!companyId) throw ApiError.badRequest('Choose the company');
+  res.json({ success: true, data: await jobCardSettings(companyId) });
+});
+export const putJobCardSettings = asyncHandler(async (req, res) => {
+  if (!['SUPER_ADMIN', 'WORKSHOP_MANAGER'].includes(req.user.role)) throw ApiError.forbidden('Only the Super Admin or the Workshop Manager sets job card rules');
+  const companyId = req.body?.companyId || req.actingCompanyId || req.user.companyId;
+  if (!companyId || !(await canAccessCompany(req.user, companyId))) throw ApiError.forbidden('No access to this company');
+  res.json({ success: true, data: await saveJobCardSettings(companyId, req.body || {}, req.user) });
+});
+
+// POST /workshop/breakdowns { tripId? | vehicleId, companyId?, location, description, severity?, safetyCritical?,
+//   roadside?, garage?, estimatedCost?, currency? }
+// A grounded job card tied to the trip; a roadside repair with a cost becomes an
+// EMERGENCY purchase requisition for the job, approved on the purchase chain.
+export const reportBreakdown = asyncHandler(async (req, res) => {
+  const { trip, job: input, breakdown } = await breakdownJobInput(req.body || {}, req.user);
+  const companyId = input.companyId || req.actingCompanyId || req.user.companyId;
+  if (!companyId || !(await canAccessCompany(req.user, companyId))) throw ApiError.forbidden('No access to this company');
+  const { job, created } = await createWorkshopJob({ ...input, companyId });
+  if (!created) throw ApiError.conflict(`A breakdown job card is already open for this truck: ${job.jobNumber}`);
+  await prisma.vehicle.update({ where: { id: job.vehicleId }, data: { status: 'BREAKDOWN' } }).catch(() => null);
+  let purchase = null;
+  if (breakdown.roadside && breakdown.estimatedCost > 0) {
+    if (!REQUESTERS.includes(req.user.role) && !['OPERATIONS_MANAGER', 'TRANSPORT_MANAGER', 'SHEQ_MANAGER', 'SHEQ_OFFICER'].includes(req.user.role)) {
+      breakdown.note = 'Roadside repair cost recorded; a Workshop Manager raises the purchase requisition';
+    } else {
+      purchase = await createPurchaseRequisition({
+        companyId, category: 'SERVICES', urgency: 'EMERGENCY', jobId: job.id, vehicleId: job.vehicleId, tripId: trip?.id || null,
+        justification: `Roadside repair after a breakdown at ${breakdown.location}${trip ? ` on trip ${trip.number}` : ''}: ${input.defect}`,
+        currency: breakdown.currency, preferredSupplier: breakdown.garage,
+        lines: [{ description: `Roadside repair · ${job.jobNumber}${breakdown.garage ? ` · ${breakdown.garage}` : ''}`, quantity: 1, estUnitCost: breakdown.estimatedCost }],
+      }, req.user).catch((e) => { breakdown.note = `Purchase requisition not raised: ${e.message}`; return null; });
+      if (purchase) breakdown.purchaseRequisitionId = purchase.id;
+    }
+  }
+  const updated = await prisma.workshopJob.update({ where: { id: job.id }, data: { breakdown } });
+  await logActivity({ userId: req.user.id, action: 'WORKSHOP_BREAKDOWN', entity: 'WorkshopJob', entityId: job.id, metadata: { tripId: trip?.id || null, location: breakdown.location, purchase: purchase?.number || null }, ipAddress: req.ip });
+  await notifyWorkshopOperationalChange(updated, {
+    critical: true, includeWorkshop: true,
+    title: `Breakdown · ${job.jobNumber}`,
+    message: `${breakdown.location}${trip ? ` · trip ${trip.number}` : ''}: ${input.defect}${purchase ? ` · emergency purchase ${purchase.number} waiting for approval` : ''}`,
+  }).catch(() => null);
+  res.status(201).json({ success: true, data: { job: updated, purchase } });
 });

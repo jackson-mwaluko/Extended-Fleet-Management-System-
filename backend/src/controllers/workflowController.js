@@ -6,12 +6,10 @@ import { canAccessEmployee, hrCompanyScopeWhere } from '../utils/hrScope.js';
 import { canAccessCompany } from '../utils/companyScope.js';
 import { ONBOARDING_TASKS, OFFBOARDING_TASKS, buildTaskSeed, deriveWorkflowStatus } from '../services/hr.service.js';
 import {
-  TASK_DOCUMENTS, DRIVER_ONBOARDING_TASKS, MAX_DOCUMENT_BYTES, requirementFor, templateWithDocuments, withDriverTasks,
-  missingDriverTasks, canSkip, documentsByTask, documentFileType,
+  TASK_DOCUMENTS, DRIVER_ONBOARDING_TASKS, requirementFor, templateWithDocuments, withDriverTasks,
+  missingDriverTasks, canSkip, documentsByTask,
 } from '../services/hr/onboardingDocs.service.js';
-import { storeFile, storePrivateFile, deleteFile } from '../services/storage.service.js';
-import { saveDriverDocument } from '../services/fleet/driverDocuments.service.js';
-import { assertNoDuplicateDriver } from '../services/fleet/driverDuplicate.service.js';
+import { saveEmployeePaper } from '../services/hr/employeePaper.service.js';
 import { syncEmployeeDriverStatus } from '../services/hr/employeeDriverStatus.service.js';
 
 const workflowInclude = {
@@ -63,8 +61,8 @@ async function withDocuments(wf) {
     ...wf,
     tasks: wf.tasks.map((t) => ({
       ...t,
-      requirement: requirementFor(t.key),
-      canSkip: canSkip(t.key),
+      requirement: requirementFor(t.key, wf.employee?.staffType),
+      canSkip: canSkip(t.key, wf.employee?.staffType),
       document: byTask[t.id] ? documentOut(employeeId, byTask[t.id]) : null,
     })),
   };
@@ -218,7 +216,7 @@ function makeUpdateTask(delegate, taskDelegate, entity) {
     const { status, assigneeId, dueDate, notes } = req.body;
     if (taskDelegate === 'onboardingTask') {
       if (!OPEN(task.workflow.status)) throw ApiError.badRequest('This onboarding is closed');
-      if (status === 'SKIPPED' && !canSkip(task.key)) throw ApiError.badRequest(`${task.title} cannot be skipped`);
+      if (status === 'SKIPPED' && !canSkip(task.key, task.workflow.employee?.staffType)) throw ApiError.badRequest(`${task.title} cannot be skipped`);
       const need = TASK_DOCUMENTS[task.key];
       if (status === 'COMPLETED' && need) {
         const docs = await prisma.employeeDocument.findMany({ where: { employeeId: task.workflow.employeeId, deletedAt: null, type: need.type } });
@@ -272,10 +270,13 @@ export const createOnboarding = asyncHandler(async (req, res) => {
   const wf = await prisma.$transaction(async (tx) => {
     // Checked under the employee lock, so a double submit cannot open two.
     await lockEmployee(tx, employee.id);
-    const open = await tx.onboardingWorkflow.findFirst({
-      where: { employeeId: employee.id, deletedAt: null, status: { in: ['NOT_STARTED', 'IN_PROGRESS'] } }, select: { id: true },
+    // One onboarding per person: a running or finished one blocks another (a cancelled one does not).
+    const existing = await tx.onboardingWorkflow.findFirst({
+      where: { employeeId: employee.id, deletedAt: null, status: { in: ['NOT_STARTED', 'IN_PROGRESS', 'COMPLETED'] } },
+      select: { id: true, status: true },
     });
-    if (open) throw ApiError.conflict('This employee already has an onboarding in progress');
+    if (existing?.status === 'COMPLETED') throw ApiError.conflict('This employee has already completed onboarding');
+    if (existing) throw ApiError.conflict('This employee already has an onboarding in progress');
     const created = await tx.onboardingWorkflow.create({
       data: {
         employeeId: employee.id, companyId,
@@ -296,9 +297,13 @@ export const createOnboarding = asyncHandler(async (req, res) => {
   res.status(201).json({ success: true, data: decorate(await withDocuments(wf)) });
 });
 
-/** The picked steps (or the defaults), with a driver's licence and passport steps always on the end. */
+/**
+ * The picked steps (or the defaults), with a driver's licence and passport steps always on the end.
+ * Other staff get the licence and passport steps only when HR picks them.
+ */
 export function onboardingSeed(picked, staffType) {
-  const chosen = checklistSeed(picked, [...ONBOARDING_TASKS, ...DRIVER_ONBOARDING_TASKS]).map(({ key, title }) => ({ key, title }));
+  const nothingPicked = !Array.isArray(picked) || !picked.some((p) => String(p?.title || '').trim());
+  const chosen = (nothingPicked ? buildTaskSeed(ONBOARDING_TASKS) : checklistSeed(picked, [...ONBOARDING_TASKS, ...DRIVER_ONBOARDING_TASKS])).map(({ key, title }) => ({ key, title }));
   return buildTaskSeed(withDriverTasks(chosen, staffType));
 }
 
@@ -319,50 +324,7 @@ export const uploadOnboardingDocument = asyncHandler(async (req, res) => {
   const need = TASK_DOCUMENTS[task.key];
   if (!need) throw ApiError.badRequest('This step has no document to upload');
 
-  if (!req.file?.buffer?.length) throw ApiError.badRequest(`Attach the ${need.title.toLowerCase()}`);
-  if (req.file.size > MAX_DOCUMENT_BYTES) throw ApiError.badRequest('The file is larger than 10 MB');
-  const kind = documentFileType(req.file.buffer);
-  if (!kind) throw ApiError.badRequest('Upload a PDF or a photo (JPG, PNG or WEBP)');
-
-  const number = String(req.body.number ?? '').trim().slice(0, 60) || null;
-  if (need.numberRequired && !number) throw ApiError.badRequest(`Type the ${need.title.toLowerCase()} number`);
-  const expiresAt = req.body.expiryDate ? new Date(req.body.expiryDate) : null;
-  if (expiresAt && Number.isNaN(expiresAt.getTime())) throw ApiError.badRequest('The expiry date is not a date');
-  if (need.expiryRequired && !expiresAt) throw ApiError.badRequest(`Pick the ${need.title.toLowerCase()} expiry date`);
-  const today = new Date(); today.setHours(0, 0, 0, 0);
-  if (expiresAt && expiresAt < today) throw ApiError.badRequest(`This ${need.title.toLowerCase()} has expired`);
-
-  const driver = need.driverDoc ? await prisma.driverProfile.findUnique({ where: { employeeId: employee.id } }) : null;
-  const usable = driver && !driver.deletedAt ? driver : null;
-  // Refuse a licence or passport already on another driver before anything is stored.
-  if (usable && number) {
-    const field = need.driverDoc === 'DRIVING_LICENCE' ? 'licenceNumber' : 'passportNumber';
-    if (number !== usable[field]) await assertNoDuplicateDriver(usable.companyId, { [field]: number }, usable.id);
-  }
-
-  const originalName = `${need.title.replace(/\s+/g, '-').toLowerCase()}.${kind.ext}`;
-  // Licence and passport live where Fleet keeps them; everything else in the private HR bucket.
-  const stored = need.driverDoc
-    ? await storeFile({ mediaType: 'fleet-document', buffer: req.file.buffer, originalName, mimeType: kind.mime })
-    : await storePrivateFile({ bucket: 'hr-document', buffer: req.file.buffer, originalName, mimeType: kind.mime });
-
-  let doc;
-  try {
-    if (usable) await saveDriverDocument(usable, need.driverDoc, { number, expiryDate: expiresAt, fileUrl: stored.url, fileKey: stored.key }, req.user.id);
-    doc = await prisma.employeeDocument.create({
-      data: {
-        employeeId: employee.id, type: need.type, title: need.title,
-        description: number ? `No. ${number}` : null,
-        fileName: req.file.originalname || originalName,
-        fileUrl: need.driverDoc ? stored.url : '', storageKey: need.driverDoc ? null : stored.key,
-        mimeType: kind.mime, sizeBytes: req.file.size, expiresAt,
-        isConfidential: true, createdById: req.user.id, updatedById: req.user.id,
-      },
-    });
-  } catch (e) {
-    await deleteFile(stored.key);
-    throw e;
-  }
+  const { doc, fleetSynced: usable } = await saveEmployeePaper({ employee, need, file: req.file, body: req.body, userId: req.user.id });
 
   await prisma.onboardingTask.update({ where: { id: task.id }, data: { status: 'COMPLETED', completedAt: new Date(), completedById: req.user.id } });
   const wf = await withDocuments(await rollUp('onboardingWorkflow', 'onboardingTask', task.workflowId, req.user.id));

@@ -21,6 +21,7 @@ import SoonIcon from '@mui/icons-material/EventOutlined';
 import ApprovalIcon from '@mui/icons-material/PendingActionsOutlined';
 import PaidIcon from '@mui/icons-material/PaymentsOutlined';
 import WorkshopIcon from '@mui/icons-material/BuildOutlined';
+import StoresIcon from '@mui/icons-material/WarehouseOutlined';
 import BillIcon from '@mui/icons-material/ReceiptLongOutlined';
 import SupplierIcon from '@mui/icons-material/StorefrontOutlined';
 import TrendIcon from '@mui/icons-material/BarChartRounded';
@@ -98,10 +99,11 @@ export default function Payables() {
   const bills = useApiData('/finance/bills');
   const summary = useApiData('/finance/payables/summary', { params: currency ? { currency } : null });
   const workshop = useApiData('/finance/payables/workshop-candidates');
+  const storesReceipts = useApiData('/finance/payables/stock-receipts');
   const suppliers = useApiData('/finance/suppliers');
   const lookups = useApiData('/finance/lookups');
   const accounts = useApiData('/finance/accounts');
-  const refreshAll = () => { bills.refresh(); summary.refresh(); workshop.refresh(); };
+  const refreshAll = () => { bills.refresh(); summary.refresh(); workshop.refresh(); storesReceipts.refresh(); };
   const act = useFinanceAction(refreshAll);
   const role = user?.role;
   const s = summary.data;
@@ -110,6 +112,7 @@ export default function Payables() {
   const t = s?.totals || {};
   const allBills = bills.data || [];
   const jobs = workshop.data || [];
+  const receipts = storesReceipts.data || [];
   const pastDue = (ag.total || 0) - (ag.current || 0);
   // Older payloads had no totals: count what is awaiting approval from the rows.
   const pending = t.pending ?? (s?.rows || []).reduce((a, r) => a + r.pending, 0);
@@ -118,8 +121,8 @@ export default function Payables() {
   const needle = q.trim().toLowerCase();
   const shown = allBills.filter((b) => inView(b, view) && (!needle || `${b.number} ${b.supplierName} ${b.supplierInvoiceNo || ''}`.toLowerCase().includes(needle)));
   const views = STATUS_VIEWS.map(([k, label, tone]) => [k, label, tone, allBills.filter((b) => inView(b, k)).length]);
-  const TABS = [['bills', `Bills (${allBills.length})`, BillIcon], ['suppliers', `Suppliers (${s?.rows?.length ?? 0})`, SupplierIcon], ['workshop', `Workshop jobs to bill (${jobs.length})`, WorkshopIcon], ['payroll', 'Payroll', PayrollIcon]];
-  const jobsValue = jobs.reduce((m, j) => ({ ...m, [j.currency]: (m[j.currency] || 0) + Number(j.totalCost || 0) }), {});
+  const TABS = [['bills', `Bills (${allBills.length})`, BillIcon], ['suppliers', `Suppliers (${s?.rows?.length ?? 0})`, SupplierIcon], ['workshop', `Workshop jobs to bill (${jobs.length})`, WorkshopIcon], ['stores', `Stores receipts to bill (${receipts.length})`, StoresIcon], ['payroll', 'Payroll', PayrollIcon]];
+  const jobsValue = jobs.reduce((m, j) => ({ ...m, [j.currency]: (m[j.currency] || 0) + Number(j.amountToBill ?? j.totalCost ?? 0) }), {});
 
   const billFields = [
     { name: 'vendorId', label: 'Supplier', type: 'select', options: (suppliers.data || []).map((v) => ({ value: v.id, label: v.name })), xs: 6 },
@@ -317,13 +320,55 @@ export default function Payables() {
               { key: 'supplierName', label: 'Supplier' },
               { key: 'description', label: 'Work', render: (r) => <Typography fontSize="inherit" noWrap sx={{ maxWidth: 260 }} title={r.description || ''}>{r.description || '—'}</Typography> },
               { key: 'releasedAt', label: 'Released', render: (r) => fmtDate(r.releasedAt) },
-              { key: 'totalCost', label: 'Cost', align: 'right', render: (r) => <Typography fontWeight={800} fontSize="inherit">{r.currency} {fmt(r.totalCost)}</Typography> },
+              { key: 'totalCost', label: 'Cost', align: 'right', render: (r) => (
+                <Box>
+                  <Typography fontWeight={800} fontSize="inherit">{r.currency} {fmt(r.amountToBill ?? r.totalCost)}</Typography>
+                  {r.claim && <Typography variant="caption" color="text.secondary" display="block">{r.claim.settlementMode === 'REPAIRER' ? `Company share · repair ${fmt(r.totalCost)} · claim ${r.claim.number}` : `Insured repair · claim ${r.claim.number}`}</Typography>}
+                </Box>
+              ) },
               {
                 key: 'go',
                 label: '',
                 align: 'right',
                 render: (r) => RECORD.includes(role) && (
-                  <Button size="small" variant="outlined" sx={{ borderRadius: '8px', textTransform: 'none', fontWeight: 700 }} onClick={() => setNewBill({ workshopJobId: r.id, vendorId: r.vendorId, category: 'WORKSHOP', amount: Number(r.totalCost), currency: r.currency, vehicleId: r.vehicleId, billDate: isoDay(), goodsReceived: true, description: `Workshop job ${r.jobNumber}${r.description ? ` — ${r.description}` : ''}` })}>
+                  <Button size="small" variant="outlined" sx={{ borderRadius: '8px', textTransform: 'none', fontWeight: 700 }} onClick={() => setNewBill({ workshopJobId: r.id, vendorId: r.vendorId, category: 'WORKSHOP', amount: Number(r.amountToBill ?? r.totalCost), currency: r.currency, vehicleId: r.vehicleId, billDate: isoDay(), goodsReceived: true, description: `Workshop job ${r.jobNumber}${r.claim ? ` (insurance claim ${r.claim.number})` : ''}${r.description ? ` — ${r.description}` : ''}` })}>
+                    Create bill
+                  </Button>
+                ),
+              },
+            ]}
+          />
+        </Card>
+      )}
+
+      {tab === 'stores' && (
+        <Card sx={{ ...cardSx, p: 2.25 }}>
+          <Stack direction="row" alignItems="center" spacing={1.25} sx={{ mb: 1.5 }}>
+            <StoresIcon sx={{ color: 'primary.main' }} />
+            <Box sx={{ flex: 1 }}>
+              <Typography fontWeight={850} sx={{ fontSize: 16 }}>Goods received into Stores with no bill</Typography>
+              <Typography variant="caption" color="text.secondary">The goods are already stock (goods received, not yet billed). A bill raised here clears that against the supplier; any price difference goes to stock adjustments. It is never a second expense.</Typography>
+            </Box>
+          </Stack>
+          <ModernTable
+            rows={receipts}
+            rowKey="receiptNo"
+            noun="receipts"
+            empty="Every Stores receipt and goods received note has a bill."
+            columns={[
+              { key: 'receiptNo', label: 'Receipt', render: (r) => <Typography fontWeight={800} fontSize="inherit">{r.receiptNo}</Typography> },
+              { key: 'receivedAt', label: 'Received', render: (r) => fmtDate(r.receivedAt) },
+              { key: 'supplierName', label: 'Supplier' },
+              { key: 'supplierRef', label: 'Delivery note / invoice', render: (r) => r.supplierRef || '—' },
+              { key: 'po', label: 'Purchase order', render: (r) => (r.purchaseOrderNo ? `${r.purchaseOrderNo}${r.purchaseOrderTotal != null ? ` · ordered ${r.currency} ${fmt(r.purchaseOrderTotal)}` : ''}` : '—') },
+              { key: 'lines', label: 'Lines', align: 'right' },
+              { key: 'value', label: 'Value received', align: 'right', render: (r) => <Typography fontWeight={800} fontSize="inherit">{r.currency} {fmt(r.value)}</Typography> },
+              {
+                key: 'go',
+                label: '',
+                align: 'right',
+                render: (r) => RECORD.includes(role) && (
+                  <Button size="small" variant="outlined" sx={{ borderRadius: '8px', textTransform: 'none', fontWeight: 700 }} onClick={() => setNewBill({ stockReceiptNo: r.receiptNo, purchaseOrderRef: r.purchaseOrderNo || '', vendorId: r.vendorId || '', supplierName: r.vendorId ? '' : r.supplierName, supplierInvoiceNo: r.supplierRef || '', category: 'WORKSHOP', amount: r.value, currency: r.currency, billDate: isoDay(), goodsReceived: true, isInventory: true, description: r.isGrn ? `Goods received ${r.receiptNo} on ${r.purchaseOrderNo}` : `Stores receipt ${r.receiptNo}` })}>
                     Create bill
                   </Button>
                 ),
@@ -337,7 +382,7 @@ export default function Payables() {
 
       <FormDialog
         open={!!newBill}
-        title={newBill?.workshopJobId ? 'Bill a workshop job' : 'New supplier bill'}
+        title={newBill?.workshopJobId ? 'Bill a workshop job' : newBill?.stockReceiptNo ? `Bill Stores receipt ${newBill.stockReceiptNo}` : 'New supplier bill'}
         initial={newBill || {}}
         fields={billFields}
         submitLabel="Save bill"

@@ -11,6 +11,7 @@ import '../../core/theme.dart';
 import '../../widgets/common.dart';
 import '../../widgets/ui.dart';
 import 'sub_route_form.dart';
+import 'trip_budget.dart';
 
 /// The Trip Plan, as on the web: one trip's own plan beside how it is going.
 /// Route & allowance, days per stage (from loading), refuel stops, rest points
@@ -251,6 +252,7 @@ class _TripPlanScreenState extends ConsumerState<TripPlanScreen> {
                   const SizedBox(height: 10),
                   if (!plan.flag('saved') && edit)
                     Padding(padding: const EdgeInsets.only(bottom: 12), child: AlertStrip(message: tr("This plan comes from the route. Change anything for this trip and save; the route itself stays as it is."))),
+                  if (data.obj('budget')?.number('totalCost') != null) Padding(padding: const EdgeInsets.only(bottom: 12), child: TripBudgetCard(budget: data.obj('budget')!)),
 
                   _section(Iconsax.routing, Accents.violet, tr('Route and allowance'), data.obj('route') == null ? tr('Custom route') : '${tr('Route')} ${data.obj('route')!.str('name')}', [
                     Row(children: [

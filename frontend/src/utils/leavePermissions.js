@@ -4,12 +4,12 @@
 const LEAVE_PERMISSION_ROLES = {
   'leave.self.view': ['EMPLOYEE', 'DEPARTMENT_MANAGER', 'ICT_TECHNICIAN', 'ICT_ADMIN'],
   'leave.self.apply': ['EMPLOYEE', 'DEPARTMENT_MANAGER', 'ICT_TECHNICIAN', 'ICT_ADMIN'],
-  'leave.team.view': ['DEPARTMENT_MANAGER', 'ICT_TECHNICIAN', 'ICT_ADMIN'],
+  'leave.team.view': ['DEPARTMENT_MANAGER', 'ICT_TECHNICIAN', 'ICT_ADMIN', 'HR_MANAGER'],
   'leave.team.approve': ['DEPARTMENT_MANAGER', 'ICT_ADMIN'],
-  'leave.hr.manage': ['ICT_TECHNICIAN', 'ICT_ADMIN'],
-  'leave.policy.manage': ['ICT_ADMIN'],
-  'leave.balance.adjust': ['ICT_ADMIN'],
-  'leave.report.view': ['DEPARTMENT_MANAGER', 'ICT_TECHNICIAN', 'ICT_ADMIN'],
+  'leave.hr.manage': ['HR_MANAGER', 'ICT_ADMIN'],
+  'leave.policy.manage': ['ICT_ADMIN', 'HR_MANAGER'],
+  'leave.balance.adjust': ['ICT_ADMIN', 'HR_MANAGER'],
+  'leave.report.view': ['DEPARTMENT_MANAGER', 'ICT_TECHNICIAN', 'ICT_ADMIN', 'HR_MANAGER'],
 };
 
 export function hasLeavePermission(user, key) {

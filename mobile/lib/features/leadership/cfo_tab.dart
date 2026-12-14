@@ -13,6 +13,7 @@ import '../../widgets/common.dart';
 import '../../widgets/ui.dart';
 import '../finance/finance_home.dart';
 import '../finance/invoices_screen.dart';
+import '../finance/finance_reports_screen.dart';
 import 'leadership_data.dart';
 import '../common/sync_status.dart';
 import '../fuel/fuel_boards.dart';
@@ -65,7 +66,7 @@ class _CfoBody extends ConsumerWidget {
       GreetingHero(
         page: tr('Finance'),
         actions: [
-        HeroAction(icon: Iconsax.chart_2, tooltip: tr('Trends'), onPressed: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const CfoTrendsTab()))),
+        const ReportsHeroAction(),
         const InvoicesHeroAction(),
         const JournalsHeroAction(),
         const FuelHeroAction(),
@@ -98,7 +99,8 @@ class _CfoBody extends ConsumerWidget {
           ),
         ]),
         if (finance.list('trend').isNotEmpty) ...[
-          SectionHeader(tr('Revenue vs operating cost')),
+          // Trends (6 to 24 months) opens from here; the header keeps room for Profitability & statements.
+          SectionHeader(tr('Revenue vs operating cost'), action: tr('Trends'), onAction: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const CfoTrendsTab()))),
           SectionCard(child: RevenueCostChart(rows: finance.list('trend'))).animateIn(i++),
         ],
         if ((mtd?.list('breakdown') ?? const []).isNotEmpty) ...[

@@ -16,6 +16,9 @@ vi.mock('../src/config/prisma.js', () => ({
     tripStatusHistory: { create: vi.fn() },
     tripOffer: { findUnique: vi.fn(), create: vi.fn(), update: vi.fn(), updateMany: vi.fn() },
     fleetSetting: { findUnique: vi.fn() },
+    // The public QR page shows a document status (valid / expiring / attention), never the documents.
+    complianceDocument: { findMany: vi.fn(async () => []) },
+    driverStatusHistory: { findFirst: vi.fn(async () => null) },
     $transaction: vi.fn(async function run(fn) {
       // Conditional writes and row locks: the row read inside the transaction
       // is the one the outer mock returns; updateMany applies to it.
@@ -34,8 +37,9 @@ vi.mock('../src/config/prisma.js', () => ({
           findUnique: vi.fn(async (args) => tripRow || outer.trip.findUnique(args)),
         },
         tripStatusHistory: { create: vi.fn() },
-        driverProfile: { update: vi.fn() },
-        vehicle: { update: vi.fn() },
+        driverProfile: { update: vi.fn(), updateMany: vi.fn(async () => ({ count: 1 })) },
+        vehicle: { update: vi.fn(async () => ({})) },
+        trailer: { update: vi.fn(async () => ({})) },
         safetyInspection: {
           update: vi.fn(),
           findUnique: vi.fn((args) => outer.safetyInspection.findUnique(args)),
@@ -50,11 +54,19 @@ vi.mock('../src/config/prisma.js', () => ({
   },
 }));
 
+// Checks these tests are not about: Finance's mileage release, the document compliance
+// gate and cross-module journey readiness (each has its own tests).
+vi.mock('../src/services/fleet/tripStart.service.js', async (orig) => ({ ...(await orig()), assertMileageReleased: vi.fn(async () => null) }));
+vi.mock('../src/services/fleet/compliance.service.js', async (orig) => ({ ...(await orig()), evaluateTripCompliance: vi.fn(async () => ({ eligible: true, decision: 'PASSED', blockers: [], checked: [] })) }));
+vi.mock('../src/services/connectedOperations.service.js', () => ({ assertJourneyReady: vi.fn(async () => ({ eligible: true })) }));
+vi.mock('../src/services/sheq/trainingEligibility.service.js', () => ({ assertMandatoryDriverTraining: vi.fn(async () => null) }));
+
 import prisma from '../src/config/prisma.js';
 import { fleetScopeWhere, fleetPermissionScopeWhere, accessibleFleetCompanyIds, maskPhone, maskDoc } from '../src/utils/fleetAccess.js';
 import { newQrToken } from '../src/services/fleet/reference.js';
 import { resolvePublic } from '../src/services/fleet/qr.service.js';
 import tripSvc from '../src/services/fleet/trip.service.js';
+import { evaluateTripCompliance } from '../src/services/fleet/compliance.service.js';
 import safetySvc from '../src/services/fleet/safety.service.js';
 
 const superUser = { id: 'u-super', role: 'SUPER_ADMIN' };
@@ -117,6 +129,7 @@ describe('QR tokens & public payload', () => {
     const data = await resolvePublic('tok');
     expect(data.registrationNumber).toBe('T123ABC');
     expect(data.company.name).toBe('Demo Transport');
+    expect(data.complianceStatus).toBe('NOT_RECORDED');
     // The sensitive keys must never appear in a public payload.
     const keys = Object.keys(data);
     for (const forbidden of ['driver', 'driverId', 'route', 'cargo', 'client', 'gpsLat', 'fuelAllocation', 'mileageAllowance']) {
@@ -144,29 +157,34 @@ describe('trip lifecycle state machine', () => {
   });
 
   it('blocks DEPARTED when safety is not cleared', async () => {
-    prisma.trip.findUnique.mockResolvedValue({ id: 't1', status: 'LOADED', companyId: 'c-A', safetyCleared: false });
+    prisma.trip.findUnique.mockResolvedValue({ id: 't1', status: 'LOADED', companyId: 'c-A', safetyCleared: false, loadedTonnes: 28 });
     prisma.fleetSetting.findUnique.mockResolvedValue({ requireSafetyBeforeDeparture: true });
     await expect(tripSvc.transition('t1', 'DEPARTED', actor)).rejects.toThrow(/safety/i);
   });
 
   it('allows DEPARTED when safety is cleared', async () => {
-    prisma.trip.findUnique.mockResolvedValue({ id: 't1', status: 'LOADED', companyId: 'c-A', safetyCleared: true });
+    prisma.trip.findUnique.mockResolvedValue({ id: 't1', status: 'LOADED', companyId: 'c-A', safetyCleared: true, loadedTonnes: 28 });
     prisma.fleetSetting.findUnique.mockResolvedValue({ requireSafetyBeforeDeparture: true });
     const t = await tripSvc.transition('t1', 'DEPARTED', actor);
     expect(t.status).toBe('DEPARTED');
+    expect(t.actualDeparture).toBeInstanceOf(Date);
   });
 });
 
 describe('trip offers & driver eligibility', () => {
+  // An offer needs a driver and a truck; the driver's own eligibility is what is under test.
+  beforeEach(() => { prisma.vehicle.findUnique.mockResolvedValue({ id: 'v1', companyId: 'c-A', isActive: true, status: 'AVAILABLE' }); });
   it('blocks offering to a driver with an expired licence', async () => {
-    prisma.trip.findUnique.mockResolvedValue({ id: 't1', status: 'DRAFT', companyId: 'c-A', driverId: 'd1' });
-    prisma.driverProfile.findUnique.mockResolvedValue({ id: 'd1', isActive: true, opStatus: 'AVAILABLE', licenceExpiry: new Date('2020-01-01') });
-    await expect(tripSvc.offerTrip('t1', plainUser)).rejects.toThrow(/licence/i);
+    // The licence is a driver compliance document: the compliance gate refuses the offer.
+    prisma.trip.findUnique.mockResolvedValue({ id: 't1', status: 'DRAFT', companyId: 'c-A', driverId: 'd1', vehicleId: 'v1' });
+    prisma.driverProfile.findUnique.mockResolvedValue({ id: 'd1', companyId: 'c-A', isActive: true, opStatus: 'AVAILABLE' });
+    evaluateTripCompliance.mockResolvedValueOnce({ eligible: false, decision: 'BLOCKED', checked: [], blockers: [{ ownerType: 'DRIVER', kind: 'DRIVING_LICENCE', typeCode: 'DRIVING_LICENCE', status: 'NOT_DISPATCHABLE', reason: 'EXPIRED', blocksTrip: true, message: 'Driver driving licence expired' }] });
+    await expect(tripSvc.offerTrip('t1', plainUser)).rejects.toThrow(/licen/i);
   });
 
   it('blocks offering to a suspended driver', async () => {
-    prisma.trip.findUnique.mockResolvedValue({ id: 't1', status: 'DRAFT', companyId: 'c-A', driverId: 'd1' });
-    prisma.driverProfile.findUnique.mockResolvedValue({ id: 'd1', isActive: true, opStatus: 'SUSPENDED', licenceExpiry: null });
+    prisma.trip.findUnique.mockResolvedValue({ id: 't1', status: 'DRAFT', companyId: 'c-A', driverId: 'd1', vehicleId: 'v1' });
+    prisma.driverProfile.findUnique.mockResolvedValue({ id: 'd1', companyId: 'c-A', isActive: true, opStatus: 'SUSPENDED', licenceExpiry: null });
     await expect(tripSvc.offerTrip('t1', plainUser)).rejects.toThrow(/not available/i);
   });
 

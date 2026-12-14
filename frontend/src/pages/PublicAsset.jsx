@@ -30,6 +30,7 @@ import { useToast } from '../context/ToastContext.jsx';
 const STATUS_COLOR = { IN_STOCK: 'info', ASSIGNED: 'success', IN_REPAIR: 'warning', RETIRED: 'default', DISPOSED: 'default' };
 const label = (s) => (s ? String(s).replace(/_/g, ' ').toLowerCase().replace(/\b\w/g, (c) => c.toUpperCase()) : '—');
 const fmtDate = (d) => (d ? new Date(d).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' }) : '—');
+const escapeHtml = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
 export default function PublicAsset() {
   const { code } = useParams();
@@ -149,7 +150,7 @@ export default function PublicAsset() {
       h2{margin:0 0 4px}.sub{color:#555;font-size:13px;margin-bottom:14px}
       .code{font-family:monospace;font-weight:700;letter-spacing:1px;margin-top:14px;font-size:16px}
       img,canvas{width:220px;height:220px}</style></head><body>
-      <div class="tag"><h2>Six Continental Group</h2><div class="sub">ICT Asset Management</div>
+      <div class="tag"><h2>${escapeHtml(asset?.company?.name || 'Company asset')}</h2><div class="sub">ICT Asset Management</div>
       ${inner}<div class="code">${asset.code}</div>
       <div class="sub" style="margin-top:8px">${asset.name} · ${label(asset.type)}</div></div>
       <scr${''}ipt>window.onload=function(){setTimeout(function(){window.print()},300)}</scr${''}ipt>
@@ -181,7 +182,7 @@ export default function PublicAsset() {
               {(asset?.company?.shortName || 'SCG').slice(0, 3).toUpperCase()}
             </Avatar>
             <Box sx={{ flex: 1 }}>
-              <Typography fontWeight={800} lineHeight={1.1}>{asset?.company?.name || 'Six Continental Group'}</Typography>
+              <Typography fontWeight={800} lineHeight={1.1}>{asset?.company?.name || 'Company asset'}</Typography>
               <Typography variant="caption" sx={{ opacity: 0.85, letterSpacing: 0.5 }}>ICT ASSET MANAGEMENT</Typography>
             </Box>
             {user ? (
@@ -403,7 +404,7 @@ export default function PublicAsset() {
                         )}
                         <Box>
                           <Typography fontWeight={700} variant="body2">Verified asset</Typography>
-                          <Typography variant="caption" sx={{ opacity: 0.85 }}>Property of {asset.company?.name || 'Six Continental Group'}</Typography>
+                          <Typography variant="caption" sx={{ opacity: 0.85 }}>Property of {asset.company?.name || 'the company'}</Typography>
                         </Box>
                       </Stack>
                     </CardContent>

@@ -7,8 +7,8 @@ import 'package:fleetops_mobile/core/theme.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-Session _session(String role, {List<String> fleet = const []}) =>
-    Session(ApiClient(TokenStore()))..user = {'role': role, 'fleetPermissions': fleet, 'permissions': <String>[]};
+Session _session(String role, {List<String> fleet = const [], bool hrOn = false}) => Session(ApiClient(TokenStore()))
+  ..user = {'role': role, 'fleetPermissions': fleet, 'permissions': <String>[], 'modules': {'fleet': true, if (hrOn) 'hr': true}};
 
 void main() {
   test('each role lands on its own experience', () {
@@ -23,7 +23,13 @@ void main() {
     expect(personaFor(_session('SHEQ_MANAGER')), Persona.sheq);
     expect(personaFor(_session('DEPARTMENT_MANAGER')), Persona.workshop);
     expect(personaFor(_session('EMPLOYEE', fleet: ['fleet.workshop.job.manage'])), Persona.workshop);
+    // HR Manager gets the HR workspace only where HR & Payroll is switched on.
     expect(personaFor(_session('HR_MANAGER')), Persona.general);
+    expect(personaFor(_session('HR_MANAGER', hrOn: true)), Persona.hr);
+    // HR on does not move anyone else.
+    expect(personaFor(_session('DEPARTMENT_MANAGER', hrOn: true)), Persona.workshop);
+    expect(personaFor(_session('SUPER_ADMIN', hrOn: true)), Persona.executive);
+    expect(personaFor(_session('EMPLOYEE', hrOn: true)), Persona.general);
   });
 
   test('permission checks read fleet and RBAC keys', () {
@@ -34,7 +40,9 @@ void main() {
   });
 
   test('payables stages split between managers and finance', () {
-    expect(payableStagesFor('TRANSPORT_MANAGER'), ['SUBMITTED', 'COORDINATOR_APPROVED']);
+    // Since 2026-10-06 every Fleet approval rests with the Operations Manager; the Transport Manager approves nothing.
+    expect(payableStagesFor('OPERATIONS_MANAGER'), ['SUBMITTED', 'COORDINATOR_APPROVED']);
+    expect(payableStagesFor('TRANSPORT_MANAGER'), isEmpty);
     expect(payableStagesFor('GCFO'), ['MANAGER_APPROVED', 'FINANCE_APPROVED']);
     expect(payableStagesFor('TRANSPORT_COORDINATOR'), isEmpty);
   });

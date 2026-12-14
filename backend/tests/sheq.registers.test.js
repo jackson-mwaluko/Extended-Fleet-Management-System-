@@ -1,9 +1,10 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 
 vi.mock('../src/config/prisma.js', () => ({ default: {
-  sheqAudit: { findFirst: vi.fn() },
-  controlledDocument: { findFirst: vi.fn() },
+  sheqAudit: { findFirst: vi.fn(), findMany: vi.fn() },
+  controlledDocument: { findFirst: vi.fn(), findMany: vi.fn() },
 } }));
+import { sequenceRaw, thisYear } from './helpers/sheqSequence.js';
 
 import prisma from '../src/config/prisma.js';
 import { expiryStatus, isNonconformity, nextAuditNumber, nextDocumentNumber } from '../src/services/sheq/registers.service.js';
@@ -36,11 +37,13 @@ describe('audit finding classification (§20)', () => {
 
 describe('numbering', () => {
   it('audit number starts at 000001', async () => {
-    prisma.sheqAudit.findFirst.mockResolvedValue(null);
-    expect(await nextAuditNumber()).toMatch(/^AUD-\d{4}-000001$/);
+    prisma.$queryRaw = sequenceRaw();
+    prisma.sheqAudit.findMany.mockResolvedValue([]);
+    expect(await nextAuditNumber()).toBe(`AUD-${thisYear()}-000001`);
   });
   it('document number increments', async () => {
-    prisma.controlledDocument.findFirst.mockResolvedValue({ documentNumber: 'DOC-2026-000009' });
-    expect(await nextDocumentNumber()).toBe('DOC-2026-000010');
+    prisma.$queryRaw = sequenceRaw();
+    prisma.controlledDocument.findMany.mockResolvedValue([{ documentNumber: `DOC-${thisYear()}-000009` }]);
+    expect(await nextDocumentNumber()).toBe(`DOC-${thisYear()}-000010`);
   });
 });

@@ -1,11 +1,11 @@
 // Preventive-maintenance due detection (spec §13). Pure → unit-tested.
-// A plan can be km-based, time-based, or both; the worst of the two wins.
+// A plan can be km-based, time-based, engine-hours-based, or any mix; the worst dimension wins.
 
 const DAY = 864e5;
 
-// Returns { status, dueInKm, dueInDays, nextDueKm, nextDueDate, reasons[] }.
+// Returns { status, dueInKm, dueInDays, dueInHours, nextDueKm, nextDueDate, nextDueHours, reasons[] }.
 // status: OVERDUE > DUE > DUE_SOON > OK (worst dimension wins).
-export function dueStatus(plan, { odometer = null, now = new Date() } = {}) {
+export function dueStatus(plan, { odometer = null, engineHours = null, now = new Date() } = {}) {
   const reasons = [];
   let kmStatus = null, dueInKm = null, nextDueKm = null;
   let timeStatus = null, dueInDays = null, nextDueDate = null;
@@ -36,9 +36,22 @@ export function dueStatus(plan, { odometer = null, now = new Date() } = {}) {
     timeStatus = 'DUE'; reasons.push('No recorded service date yet');
   }
 
+  // Engine-hours dimension (hour meter).
+  let hoursStatus = null, dueInHours = null, nextDueHours = null;
+  if (plan.intervalHours && engineHours != null && plan.lastServiceHours != null) {
+    nextDueHours = Number(plan.lastServiceHours) + plan.intervalHours;
+    dueInHours = Math.round(nextDueHours - Number(engineHours));
+    const lead = plan.leadHours ?? Math.round(plan.intervalHours * 0.1);
+    if (dueInHours <= 0) { hoursStatus = 'OVERDUE'; reasons.push(`Overdue by ${Math.abs(dueInHours)} engine hours`); }
+    else if (dueInHours <= lead) { hoursStatus = 'DUE_SOON'; reasons.push(`Due in ${dueInHours} engine hours`); }
+    else hoursStatus = 'OK';
+  } else if (plan.intervalHours && engineHours != null && plan.lastServiceHours == null) {
+    hoursStatus = 'DUE'; reasons.push('No recorded service hours yet');
+  }
+
   const rank = { OVERDUE: 3, DUE: 2, DUE_SOON: 1, OK: 0, null: -1 };
-  const worst = [kmStatus, timeStatus].reduce((a, b) => (rank[b] > rank[a] ? b : a), 'OK');
-  return { status: worst, dueInKm, dueInDays, nextDueKm, nextDueDate, reasons };
+  const worst = [kmStatus, timeStatus, hoursStatus].reduce((a, b) => (rank[b] > rank[a] ? b : a), 'OK');
+  return { status: worst, dueInKm, dueInDays, dueInHours, nextDueKm, nextDueDate, nextDueHours, reasons };
 }
 
 export function isDue(status) {
@@ -46,8 +59,11 @@ export function isDue(status) {
 }
 
 // Roll a plan forward after a service is completed.
-export function rollForward(plan, { odometer = null, date = new Date() } = {}) {
-  return { lastServiceKm: odometer != null ? Number(odometer) : plan.lastServiceKm, lastServiceDate: date };
+export function rollForward(plan, { odometer = null, engineHours = null, date = new Date() } = {}) {
+  return {
+    lastServiceKm: odometer != null ? Number(odometer) : plan.lastServiceKm, lastServiceDate: date,
+    ...(plan.intervalHours || engineHours != null ? { lastServiceHours: engineHours != null ? Number(engineHours) : plan.lastServiceHours ?? null } : {}),
+  };
 }
 
 export default { dueStatus, isDue, rollForward };

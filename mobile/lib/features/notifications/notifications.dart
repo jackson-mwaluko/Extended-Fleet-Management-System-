@@ -251,7 +251,7 @@ class _NotificationCardState extends ConsumerState<_NotificationCard> {
       onTap: () {
         widget.onRead();
         // Chats, trips (cancelled / allocated) and SHEQ items open their screen.
-        if (openNotificationLink(context, n.str('link'), role: ref.read(sessionProvider).role)) return;
+        if (openNotificationLink(context, n.str('link'), role: ref.read(sessionProvider).role, can: ref.read(sessionProvider).can)) return;
         setState(() => _expanded = !_expanded);
       },
       child: AnimatedContainer(

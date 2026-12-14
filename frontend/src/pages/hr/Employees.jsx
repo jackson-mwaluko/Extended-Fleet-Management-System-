@@ -114,6 +114,7 @@ export default function Employees() {
   const canEdit = hasHrPermission(user, 'hr.employee.edit');
   const canExport = hasHrPermission(user, 'hr.employee.export');
   const canDocs = hasHrPermission(user, 'hr.employee.documents.manage');
+  const canBank = hasHrPermission(user, 'hr.employee.bank.manage');
 
   const [searchParams, setSearchParams] = useSearchParams();
   const view = searchParams.get('view') === 'org' ? 'org' : 'directory';
@@ -320,7 +321,7 @@ export default function Employees() {
         <MenuItem sx={{ fontSize: TYPE.body }} onClick={() => { navigate(`/hr/employees/${menu.row.id}?tab=documents`); setMenu(null); }}><ListItemIcon><DocIcon fontSize="small" /></ListItemIcon>Documents</MenuItem>
       </Menu>
 
-      <EmployeeFormDialog open={!!dialog} mode={dialog?.mode} initial={dialog?.initial} lookups={lookups} canDocs={canDocs} toast={toast} onClose={() => setDialog(null)} onSaved={onSaved} />
+      <EmployeeFormDialog open={!!dialog} mode={dialog?.mode} initial={dialog?.initial} lookups={lookups} canDocs={canDocs} canBank={canBank} toast={toast} onClose={() => setDialog(null)} onSaved={onSaved} />
     </Box>
   );
 }

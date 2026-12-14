@@ -114,11 +114,11 @@ const ROLE_INFO = {
   },
   ICT_TECHNICIAN: {
     sees: 'All operational ICT modules including Device Assignment, plus SHEQ reports routed to ICT.',
-    adds: 'Create and manage ICT issues, assets, assignments, printers/toner, inventory, maintenance, knowledge, and projects; run alert checks. Cannot delete records or manage users.',
+    adds: 'Create and manage ICT issues, assets, assignments, printers/toner, inventory, maintenance and knowledge; raise ICT purchase requests and see renewals and spend; run alert checks. Cannot delete records, order purchases or manage users.',
   },
   ICT_ADMIN: {
     sees: 'Full visibility across every module.',
-    adds: 'Everything a Technician can, plus delete records, manage the Organization structure, and full user management (create users, assign roles).',
+    adds: 'Everything a Technician can, plus delete records, approve, order and receive ICT purchases, request and decline renewals, manage companies and the Organization structure, view the audit trail, and full user management (create users, reset passwords, assign roles — except the Super Admin role and Super Admin accounts).',
   },
   HR_MANAGER: {
     sees: 'The full HR suite — Employees, HR Dashboard, Onboarding/Offboarding, Organization — plus Leave and Attendance oversight.',
@@ -783,8 +783,8 @@ export default function Users() {
                   }}
                   disabled={dialog === 'edit' && form.id === me?.id}
                   helperText={dialog === 'edit' && form.id === me?.id ? 'You cannot change your own role' : undefined}>
-                  {ROLES.map((r) => (
-                    <MenuItem key={r.value} value={r.value}>
+                  {ROLES.filter((r) => r.value !== 'SUPER_ADMIN' || me?.role === 'SUPER_ADMIN' || form.role === 'SUPER_ADMIN').map((r) => (
+                    <MenuItem key={r.value} value={r.value} disabled={r.value === 'SUPER_ADMIN' && me?.role !== 'SUPER_ADMIN'}>
                       <Chip size="small" color={r.color} label={r.label} sx={{ height: 22, fontSize: 11.5, fontWeight: 800, borderRadius: '8px' }} />
                     </MenuItem>
                   ))}

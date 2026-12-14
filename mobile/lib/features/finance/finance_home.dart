@@ -15,6 +15,8 @@ import '../common/sync_status.dart';
 import '../fuel/fuel_boards.dart';
 import 'invoices_screen.dart';
 import 'journals_screen.dart';
+import 'finance_reports_screen.dart';
+import 'mileage_release.dart';
 
 /// GET /finance/dashboard — the web Financial Overview (month to date by
 /// default): KPIs plus the `attention` counts behind Requires Attention.
@@ -124,7 +126,7 @@ class FinanceDeskTab extends ConsumerWidget {
           return AuroraListView(children: [
             GreetingHero(
               page: tr('Finance'),
-              actions: const [InvoicesHeroAction(), JournalsHeroAction(), FuelHeroAction(), AlertsBell(onHero: true)],
+              actions: const [ReportsHeroAction(), InvoicesHeroAction(), JournalsHeroAction(), FuelHeroAction(), AlertsBell(onHero: true)],
               bottom: Wrap(spacing: 8, runSpacing: 8, children: [
                 HeroStat(icon: Iconsax.calendar_1, text: tr('This month')),
                 HeroStat(icon: Iconsax.dollar_circle, text: ccy),
@@ -138,6 +140,8 @@ class FinanceDeskTab extends ConsumerWidget {
               KpiTile(label: tr('Margin'), value: k.number('marginPct'), decimals: 1, suffix: '%', icon: Iconsax.percentage_circle, color: Accents.violet),
             ]).animateIn(i++),
             FinanceAttention(dashboard: d).animateIn(i++),
+            // Loaded trucks waiting for Finance to release the driver's mileage.
+            const MileageReleaseBanner(),
             SectionHeader(tr('Cash & money owed')),
             KpiGrid(children: [
               KpiTile(label: tr('Receivable'), value: k.number('receivable'), compact: true, prefix: '$ccy ', icon: Iconsax.receive_square, color: Accents.blue),

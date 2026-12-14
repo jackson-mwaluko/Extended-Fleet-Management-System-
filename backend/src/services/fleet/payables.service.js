@@ -31,11 +31,12 @@ export async function markPayablePaid({ model, record }, actor) {
   // second click (or a stale record) cannot pay it twice.
   const result = await prisma[model].updateMany({
     where: { id: record.id, [statusField]: { in: ['APPROVED', 'SENT_TO_TREASURY'] }, ...(model === 'fleetEarning' ? { payrollExported: false } : {}) },
+    // Only the fields each model has: payrollExported is a driver earning's alone, and a
+    // workshop job's status is its repair stage (payment is its approvalStatus).
     data: {
       paymentRequestId: null,
-      payrollExported: false,
+      ...(model === 'fleetEarning' ? { payrollExported: false } : {}),
       [statusField]: 'PAID',
-      ...(statusField === 'status' ? {} : { status: 'PAID' }),
     },
   });
   if (result.count !== 1) throw ApiError.conflict('This payable has already been paid or changed. Refresh and try again.');

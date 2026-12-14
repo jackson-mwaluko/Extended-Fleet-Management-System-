@@ -25,6 +25,9 @@ import * as calib from '../controllers/finance/calibrationController.js';
 import * as integ from '../controllers/finance/integrationsController.js';
 import * as payroll from '../controllers/finance/payrollController.js';
 import * as stm from '../controllers/finance/statementsController.js';
+import * as mileage from '../controllers/finance/mileageController.js';
+import * as payreq from '../controllers/paymentRequestsController.js';
+import { MILEAGE_RELEASE_ROLES } from '../services/fleet/tripStart.service.js';
 import { docUpload } from '../controllers/filesController.js';
 
 const router = Router();
@@ -58,6 +61,24 @@ router.get('/trucks/:vehicleId', COSTING, CACHED, reports.truckStatement);
 router.get('/trips', COSTING, CACHED, reports.tripCosting);
 router.get('/trips/:tripId', COSTING, CACHED, reports.tripCostDetail);
 router.get('/routes', COSTING, CACHED, reports.routeProfitability);
+
+// Payment requests from Compliance, Insurance and other departments: one queue.
+// Approval follows the Super Admin's chain (/approvals); Finance checks,
+// schedules, pays (in parts if needed) and reverses here.
+router.get('/payment-requests', VIEW, payreq.queue);
+router.get('/payment-requests/summary', VIEW, payreq.summary);
+router.get('/payment-requests/forecast', VIEW, payreq.forecast);
+router.get('/payment-requests/:id', VIEW, payreq.financeDetail);
+router.post('/payment-requests/:id/schedule', VERIFY, payreq.schedule);
+router.post('/payment-requests/:id/pay', RECORD, payreq.pay);
+router.post('/payment-requests/executions/:executionId/reverse', APPROVE, payreq.reverse);
+router.get('/payment-posting', VIEW, payreq.getPosting);
+router.put('/payment-posting', financeRoles(SETTINGS_ROLES), payreq.putPosting);
+
+// Driver mileage: Finance releases it once a trip is loaded; the truck cannot leave before.
+const RELEASE = financeRoles(MILEAGE_RELEASE_ROLES);
+router.get('/mileage/pending', COSTING, mileage.pendingMileage);
+router.post('/mileage/:tripId/release', RELEASE, mileage.releaseMileage);
 
 // Trip cost calibration (estimate on creation) and route standard charges
 router.get('/trips/:tripId/estimate', COSTING, CACHED, calib.tripEstimate);
@@ -130,6 +151,7 @@ router.post('/receipts/:receiptId/reverse', APPROVE, ar.reverseReceipt);
 router.get('/suppliers', VIEW, CACHED, ap.suppliers);
 router.get('/payables/summary', VIEW, CACHED, ap.supplierSummary);
 router.get('/payables/workshop-candidates', VIEW, CACHED, ap.workshopCandidates);
+router.get('/payables/stock-receipts', VIEW, CACHED, ap.stockReceiptCandidates);
 router.get('/bills', VIEW, ap.listBills);
 router.post('/bills', RECORD, ap.createBill);
 router.post('/bills/:id/verify', VERIFY, ap.verifyBill);
@@ -188,6 +210,7 @@ router.get('/settings', COSTING, admin.getSettings);
 router.get('/fx-status', COSTING, admin.fxStatus);
 router.put('/settings', financeRoles(SETTINGS_ROLES), admin.saveSettings);
 router.post('/settings/invoice-image', financeRoles(SETTINGS_ROLES), docUpload.single('file'), admin.uploadInvoiceImage);
+router.get('/settings/invoice-preview', financeRoles(SETTINGS_ROLES), admin.previewInvoice);
 router.get('/expense-categories', COSTING, admin.listExpenseCategories);
 router.put('/expense-categories/:code', financeRoles(SETTINGS_ROLES), admin.saveExpenseCategory);
 router.get('/periods', VIEW, admin.listPeriods);

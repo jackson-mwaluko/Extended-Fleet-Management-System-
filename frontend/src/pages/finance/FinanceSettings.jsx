@@ -115,6 +115,117 @@ function Field({ form, setForm, name, label, help, unit, type = 'number', select
 const imageSrc = (url) => (!url ? null : /^https?:/i.test(url) ? url : `${String(baseURL).replace(/\/api\/?$/, '')}${url}`);
 
 /** Upload, preview, replace or remove the signature / stamp printed on invoices. */
+/* ── Invoice design: Airy or Ribbon, with small mock-ups and a sample PDF ── */
+const INVOICE_DESIGNS = [
+  { key: 'AIRY', name: 'Airy', blurb: 'White and light: a slim colour strip, the amount due in a soft card, thin lines.' },
+  { key: 'RIBBON', name: 'Ribbon', blurb: 'Bold and playful: a colour header with bubbles, floating cards, pill rows and a wave.' },
+];
+
+function DesignMock({ design, color }) {
+  const line = (w, o = 0.14) => <Box sx={{ height: 4, width: w, borderRadius: 2, bgcolor: alpha('#111827', o) }} />;
+  if (design === 'RIBBON') {
+    return (
+      <Box sx={{ position: 'relative', height: 132, p: 0.75, bgcolor: '#fff', borderRadius: '10px', overflow: 'hidden' }}>
+        <Box sx={{ position: 'relative', height: 40, borderRadius: '9px', bgcolor: color, overflow: 'hidden' }}>
+          <Box sx={{ position: 'absolute', right: -10, top: -14, width: 40, height: 40, borderRadius: '50%', bgcolor: alpha('#fff', 0.14) }} />
+          <Box sx={{ position: 'absolute', left: 8, top: 9, height: 5, width: 42, borderRadius: 2, bgcolor: alpha('#fff', 0.9) }} />
+          <Box sx={{ position: 'absolute', left: 8, top: 19, height: 3, width: 30, borderRadius: 2, bgcolor: alpha('#fff', 0.5) }} />
+        </Box>
+        <Stack direction="row" spacing={0.5} sx={{ mt: -1.25, px: 0.5, position: 'relative' }}>
+          {[1.6, 1, 1].map((f, i) => <Box key={i} sx={{ flex: f, height: 18, borderRadius: '6px', bgcolor: '#fff', boxShadow: `0 2px 0 ${alpha(color, 0.18)}`, border: `1px solid ${alpha(color, 0.15)}` }} />)}
+        </Stack>
+        <Stack spacing={0.5} sx={{ mt: 0.75 }}>
+          {[0, 1, 2].map((i) => (
+            <Stack key={i} direction="row" alignItems="center" spacing={0.5} sx={{ height: 11, px: 0.5, borderRadius: '6px', bgcolor: i % 2 ? '#fff' : alpha(color, 0.08), border: i % 2 ? `1px solid ${alpha(color, 0.12)}` : 0 }}>
+              <Box sx={{ width: 6, height: 6, borderRadius: '50%', bgcolor: color }} />{line('40%')}
+            </Stack>
+          ))}
+        </Stack>
+        <Box sx={{ position: 'absolute', left: 0, right: 0, bottom: 0, height: 12, bgcolor: color, borderTopLeftRadius: '60% 10px', borderTopRightRadius: '40% 8px' }} />
+      </Box>
+    );
+  }
+  return (
+    <Box sx={{ position: 'relative', height: 132, bgcolor: '#fff', borderRadius: '10px', overflow: 'hidden', borderTop: `4px solid ${color}`, p: 1 }}>
+      <Stack direction="row" justifyContent="space-between">
+        <Stack spacing={0.5}>{line(42, 0.5)}{line(30)}{line(36)}</Stack>
+        <Stack spacing={0.5} alignItems="flex-end">{line(34, 0.6)}<Box sx={{ height: 4, width: 26, borderRadius: 2, bgcolor: color }} /></Stack>
+      </Stack>
+      <Stack direction="row" spacing={0.75} sx={{ mt: 1 }}>
+        <Stack spacing={0.5} sx={{ flex: 1 }}>{line('60%', 0.35)}{line('70%')}</Stack>
+        <Box sx={{ flex: 1, height: 22, borderRadius: '6px', bgcolor: alpha(color, 0.08), borderLeft: `3px solid ${color}` }} />
+      </Stack>
+      <Stack spacing={0.6} sx={{ mt: 1 }}>
+        {[0, 1, 2].map((i) => <Box key={i} sx={{ pb: 0.5, borderBottom: '1px solid', borderColor: alpha('#111827', 0.08) }}>{line(`${70 - i * 8}%`)}</Box>)}
+      </Stack>
+      <Box sx={{ position: 'absolute', right: 8, bottom: 8, height: 9, width: 54, borderRadius: 5, bgcolor: color }} />
+    </Box>
+  );
+}
+
+function InvoiceDesignPicker({ value, onChange, disabled }) {
+  const theme = useTheme();
+  const { toast } = useToast();
+  const [busy, setBusy] = useState(null);
+  const chosen = value || 'AIRY';
+  const preview = async (design) => {
+    setBusy(design);
+    // Open the tab now (a later window.open after the download is treated as a pop-up).
+    const tab = window.open('', '_blank');
+    try {
+      const { data } = await api.get('/finance/settings/invoice-preview', { params: { design }, responseType: 'blob', _silent: true });
+      const url = URL.createObjectURL(new Blob([data], { type: 'application/pdf' }));
+      if (tab) tab.location.href = url; else window.open(url, '_blank');
+      setTimeout(() => URL.revokeObjectURL(url), 60_000);
+    } catch (e) {
+      tab?.close();
+      toast.error(errorText(e, 'Could not build the sample invoice'));
+    } finally { setBusy(null); }
+  };
+  return (
+    <Box sx={{ mb: 2 }}>
+      <Typography variant="body2" sx={{ fontWeight: 800, mb: 0.25 }}>Invoice design</Typography>
+      <Typography variant="caption" color="text.secondary" display="block" sx={{ mb: 1.25 }}>
+        How every customer invoice PDF looks. Both use your company colour, logo, bank details, signature and stamp.
+      </Typography>
+      <Grid container spacing={1.5}>
+        {INVOICE_DESIGNS.map((d) => {
+          const on = chosen === d.key;
+          return (
+            <Grid item xs={12} sm={6} key={d.key}>
+              <Card variant="outlined" sx={{ borderRadius: '14px', borderWidth: on ? 2 : 1, borderColor: on ? 'primary.main' : 'divider', bgcolor: on ? alpha(theme.palette.primary.main, 0.04) : 'background.paper', transition: 'border-color .15s' }}>
+                <ButtonBase
+                  disabled={disabled}
+                  onClick={() => onChange(d.key)}
+                  aria-pressed={on}
+                  aria-label={`Use the ${d.name} invoice design`}
+                  sx={{ display: 'flex', alignItems: 'stretch', gap: 1.5, p: 1.25, width: '100%', textAlign: 'left', borderRadius: '14px' }}
+                >
+                  <Box sx={{ width: 104, flexShrink: 0, p: 0.5, borderRadius: '12px', bgcolor: alpha(theme.palette.text.primary, 0.05) }}>
+                    <DesignMock design={d.key} color={theme.palette.primary.main} />
+                  </Box>
+                  <Box sx={{ minWidth: 0, flex: 1 }}>
+                    <Stack direction="row" alignItems="center" spacing={0.75}>
+                      <Typography variant="body2" sx={{ fontWeight: 800 }}>{d.name}</Typography>
+                      {on && <CheckIcon color="primary" sx={{ fontSize: 18 }} />}
+                    </Stack>
+                    <Typography variant="caption" color="text.secondary" display="block" sx={{ mt: 0.25 }}>{d.blurb}</Typography>
+                  </Box>
+                </ButtonBase>
+                <Box sx={{ px: 1.25, pb: 1.25, display: 'flex', justifyContent: 'flex-end' }}>
+                  <Button size="small" variant="text" onClick={() => preview(d.key)} disabled={busy === d.key} sx={{ textTransform: 'none', fontWeight: 700 }}>
+                    {busy === d.key ? 'Building…' : 'Preview PDF'}
+                  </Button>
+                </Box>
+              </Card>
+            </Grid>
+          );
+        })}
+      </Grid>
+    </Box>
+  );
+}
+
 function InvoiceImage({ kind, label, hint, url, disabled, onChange }) {
   const { toast } = useToast();
   const [busy, setBusy] = useState(false);
@@ -279,6 +390,7 @@ export default function FinanceSettings() {
               <Typography variant="caption" color="text.secondary" display="block" sx={{ mb: 1.5 }}>
                 Printed on every customer invoice PDF. The company name, logo, address, phone, email and website come from the company record (Settings → Company).
               </Typography>
+              <InvoiceDesignPicker value={form.invoiceDesign} disabled={!canEdit} onChange={(invoiceDesign) => setForm((st) => ({ ...st, invoiceDesign }))} />
               <Grid container spacing={1.75}>
                 <Field {...fieldProps} name="invoiceTin" label="Company TIN / VAT number" type="text" sm={4} />
                 <Field {...fieldProps} name="invoiceBankName" label="Bank" type="text" sm={4} help="e.g. NMB Bank PLC" />

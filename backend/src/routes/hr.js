@@ -42,6 +42,7 @@ router.delete('/employees/:id', requirePermission('hr.employee.delete'), employe
 /* Bank accounts — sensitive */
 router.get('/employees/:id/bank-accounts', requirePermission('hr.employee.bank.view'), sub.listBankAccounts);
 router.post('/employees/:id/bank-accounts', requirePermission('hr.employee.bank.manage'), validateZod(HV.bankAccountSchema), sub.addBankAccount);
+router.patch('/employees/:id/bank-accounts/:accountId', requirePermission('hr.employee.bank.manage'), validateZod(HV.bankAccountUpdateSchema), sub.updateBankAccount);
 router.delete('/employees/:id/bank-accounts/:accountId', requirePermission('hr.employee.bank.manage'), sub.deleteBankAccount);
 
 /* Documents — sensitive */
@@ -57,6 +58,13 @@ for (const [path, schema] of [['qualifications', HV.qualificationSchema], ['expe
   router.post(`/employees/:id/${path}`, requirePermission('hr.employee.edit'), validateZod(schema), sub[path].add);
   router.delete(`/employees/:id/${path}/:itemId`, requirePermission('hr.employee.edit'), sub[path].remove);
 }
+
+router.post('/employees/:id/qualifications/:itemId/document', requirePermission('hr.employee.edit'), docUpload.single('file'), sub.qualificationProof);
+router.post('/employees/:id/certifications/:itemId/document', requirePermission('hr.employee.edit'), docUpload.single('file'), sub.certificationProof);
+
+/* Driving licence and passport — on every employee, drivers or not */
+router.get('/employees/:id/id-papers', requirePermission('hr.employee.documents.view'), sub.listIdPapers);
+router.post('/employees/:id/id-papers/:key', requirePermission('hr.employee.documents.manage'), docUpload.single('file'), sub.uploadIdPaper);
 
 /* Disciplinary — sensitive */
 router.get('/employees/:id/disciplinary', requirePermission('hr.disciplinary.manage'), sub.listDisciplinary);

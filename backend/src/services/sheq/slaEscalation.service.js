@@ -79,22 +79,29 @@ const SLA_SELECT = {
   slaAckRemindedAt: true, slaAckEscalatedAt: true, slaResolveRemindedAt: true, slaResolveEscalatedAt: true,
 };
 
+function reminderWindow(now, field, minutesBySeverity) {
+  return Object.entries(minutesBySeverity).map(([severity, minutes]) => ({
+    severity,
+    [field]: { gt: now, lte: new Date(now.getTime() + minutes * 60_000) },
+  }));
+}
+
 /**
  * Cases needing a reminder or an escalation, split four ways. One query a
  * minute instead of four (the job runs every minute, so this was ~4 of every
  * 5 SHEQ reads); the split is done here with the same conditions.
  */
 async function dueCases(now) {
-  const ackSoon = new Date(now.getTime() + 60 * 60000);
-  const resolveSoon = new Date(now.getTime() + 12 * 3600000);
+  const ackWindows = reminderWindow(now, 'slaAckBy', ACK_REMINDER_MINUTES);
+  const resolveWindows = reminderWindow(now, 'slaResolveBy', RESOLVE_REMINDER_MINUTES);
   const ackOpen = { status: 'SUBMITTED', acknowledgedAt: null };
   const resolveOpen = { status: { in: OPEN_STATUSES } };
   const rows = await prisma.serviceReport.findMany({
     where: {
       AND: [SHEQ_SCOPE, {
         OR: [
-          { ...ackOpen, slaAckBy: { gt: now, lte: ackSoon }, slaAckRemindedAt: null },
-          { ...resolveOpen, slaResolveBy: { gt: now, lte: resolveSoon }, slaResolveRemindedAt: null },
+          { ...ackOpen, OR: ackWindows, slaAckRemindedAt: null },
+          { ...resolveOpen, OR: resolveWindows, slaResolveRemindedAt: null },
           { ...ackOpen, slaAckBy: { lte: now }, slaAckEscalatedAt: null },
           { ...resolveOpen, slaResolveBy: { lte: now }, slaResolveEscalatedAt: null },
         ],
@@ -109,9 +116,13 @@ async function dueCases(now) {
   const isResolveOpen = (r) => OPEN_STATUSES.includes(r.status);
   const byAck = (a, b) => at(a.slaAckBy) - at(b.slaAckBy);
   const byResolve = (a, b) => at(a.slaResolveBy) - at(b.slaResolveBy);
+  const withinReminder = (deadline, minutes) => {
+    const remaining = at(deadline) - t;
+    return remaining > 0 && remaining <= minutes * 60_000;
+  };
   return {
-    acknowledgementDueSoon: rows.filter((r) => isAckOpen(r) && !r.slaAckRemindedAt && at(r.slaAckBy) > t && at(r.slaAckBy) <= ackSoon.getTime()).sort(byAck),
-    resolutionDueSoon: rows.filter((r) => isResolveOpen(r) && !r.slaResolveRemindedAt && at(r.slaResolveBy) > t && at(r.slaResolveBy) <= resolveSoon.getTime()).sort(byResolve),
+    acknowledgementDueSoon: rows.filter((r) => isAckOpen(r) && !r.slaAckRemindedAt && withinReminder(r.slaAckBy, ACK_REMINDER_MINUTES[r.severity])).sort(byAck),
+    resolutionDueSoon: rows.filter((r) => isResolveOpen(r) && !r.slaResolveRemindedAt && withinReminder(r.slaResolveBy, RESOLVE_REMINDER_MINUTES[r.severity])).sort(byResolve),
     acknowledgementDue: rows.filter((r) => isAckOpen(r) && !r.slaAckEscalatedAt && r.slaAckBy && at(r.slaAckBy) <= t).sort(byAck),
     resolutionDue: rows.filter((r) => isResolveOpen(r) && !r.slaResolveEscalatedAt && r.slaResolveBy && at(r.slaResolveBy) <= t).sort(byResolve),
   };
@@ -133,16 +144,12 @@ async function runOnce(now) {
   let acknowledgementEscalated = 0;
   let resolutionEscalated = 0;
   for (const report of acknowledgementDueSoon) {
-    const remainingMinutes = (new Date(report.slaAckBy) - now) / 60000;
-    if (remainingMinutes > (ACK_REMINDER_MINUTES[report.severity] || 6)) continue;
     if (await claimEvent(report, 'ACKNOWLEDGEMENT', now, true)) {
       acknowledgementReminded++;
       await notifyEvent(report, 'ACKNOWLEDGEMENT', true);
     }
   }
   for (const report of resolutionDueSoon) {
-    const remainingMinutes = (new Date(report.slaResolveBy) - now) / 60000;
-    if (remainingMinutes > (RESOLVE_REMINDER_MINUTES[report.severity] || 120)) continue;
     if (await claimEvent(report, 'RESOLUTION', now, true)) {
       resolutionReminded++;
       await notifyEvent(report, 'RESOLUTION', true);

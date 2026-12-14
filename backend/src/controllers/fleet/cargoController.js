@@ -1,3 +1,4 @@
+import { onTripLoaded } from '../../services/fleet/tripStart.service.js';
 import prisma from '../../config/prisma.js';
 import { notifyReadyToBill } from '../../services/finance/billing.service.js';
 import { finishEndedBookings, linkBookingToTrip, startWaitingBookings } from '../../services/fleet/booking.service.js';
@@ -430,6 +431,8 @@ export const loadShipment = asyncHandler(async (req, res) => {
   const trip = await loadCargoShipment(req, req.params.id);
   const canOverrideRate = await hasFleetPermission(req.user, 'fleet.cargo.rate.override', trip?.companyId);
   const rec = await recordCargoLoading(req.params.id, req.body, req.user, { canOverrideRate });
+  // Plan the shipment's money on the loaded tonnes and tell Finance, fuel and the driver.
+  await onTripLoaded(req.params.id, req.user);
   await logActivity({ userId: req.user.id, action: 'CARGO_LOAD', entity: 'LoadingRecord', entityId: rec.id, ipAddress: req.ip });
   res.status(201).json({ success: true, data: rec });
 });

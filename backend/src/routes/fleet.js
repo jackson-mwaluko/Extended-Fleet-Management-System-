@@ -34,6 +34,7 @@ import * as routes from '../controllers/fleet/routeController.js';
 import * as timeline from '../controllers/fleet/tripTimelineController.js';
 import * as checklists from '../controllers/sheq/checklistController.js';
 import * as uploads from '../controllers/fleet/uploadController.js';
+import * as compliancePay from '../controllers/fleet/compliancePaymentsController.js';
 import * as operations from '../controllers/fleet/operationsController.js';
 import * as handover from '../controllers/fleet/handoverController.js';
 import * as maintenanceHistory from '../controllers/fleet/maintenanceHistoryController.js';
@@ -503,6 +504,10 @@ router.post('/compliance/documents', P('fleet.compliance.manage'), compliance.cr
 router.post('/compliance/missing-documents/run', P('fleet.compliance.manage'), compliance.runMissingDocumentsNow);
 router.patch('/compliance/documents/:id', P('fleet.compliance.manage'), compliance.updateDocument);
 router.post('/compliance/documents/:id/renew', P('fleet.compliance.manage'), compliance.renewDocument);
+// Money for renewals: a payment request to Finance from the document (approval chain → Finance queue).
+router.get('/compliance/payment-requests', P('fleet.compliance.view'), compliancePay.compliancePaymentRequests);
+router.get('/compliance/documents/:id/payment-requests', P('fleet.compliance.view'), compliancePay.documentPaymentRequests);
+router.post('/compliance/documents/:id/payment-requests', P('fleet.compliance.manage'), compliancePay.createDocumentPaymentRequest);
 router.post('/compliance/documents/:id/verify', P('fleet.compliance.manage'), compliance.verifyDocument);
 router.post('/compliance/documents/verify-bulk', P('fleet.compliance.manage'), compliance.verifyDocumentsBulk);
 router.post('/compliance/documents/:id/archive', P('fleet.compliance.manage'), compliance.archiveDocument);

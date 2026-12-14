@@ -188,7 +188,8 @@ async function notifyResponsible(report, supportingAreas = []) {
 
   await Promise.all(recipients.map((u) => {
     const link = reportHandlerLink(report, u.role);
-    return notify({ userId: u.id, type: reportNotificationType(report), title, message, link, email: critical }).catch(() => {});
+    // The alert carries the report's own severity (a critical report is no longer an INFO alert).
+    return notify({ userId: u.id, type: reportNotificationType(report), title, message, link, email: critical, severity: critical ? 'CRITICAL' : report.severity === 'SERIOUS' ? 'WARNING' : 'ACTION_REQUIRED', requiresAcknowledgement: critical }).catch(() => {});
   }));
 }
 
@@ -539,6 +540,10 @@ export const transitionReport = asyncHandler(async (req, res) => {
   const report = await prisma.serviceReport.findUnique({ where: { id: req.params.id } });
   if (!report) throw ApiError.notFound('Report not found');
   if (!(await canAccessCompany(req.user, report.companyId))) throw ApiError.forbidden('No access to this company');
+  // ICT staff may move ICT issues only.
+  if (['ICT_ADMIN', 'ICT_TECHNICIAN'].includes(req.user.role) && report.serviceArea !== 'ICT' && report.responsibleArea !== 'ICT') {
+    throw ApiError.forbidden('ICT staff can only change the status of ICT issues');
+  }
   const to = req.body.toStatus;
   if (!canTransition(report.status, to)) throw ApiError.badRequest(`Cannot move ${report.status} → ${to}`);
   // Return/reject/close-type transitions require a reason.

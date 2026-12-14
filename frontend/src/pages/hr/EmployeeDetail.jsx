@@ -36,6 +36,9 @@ import WorkIcon from '@mui/icons-material/BusinessCenterOutlined';
 import ContactIcon from '@mui/icons-material/ContactMailOutlined';
 import IdIcon from '@mui/icons-material/BadgeOutlined';
 import LoginIcon from '@mui/icons-material/LockPersonOutlined';
+import AttachIcon from '@mui/icons-material/AttachFileRounded';
+import PassportIcon from '@mui/icons-material/CardTravelOutlined';
+import StepDocumentDialog, { fileProblem } from '../../components/hr/StepDocumentDialog.jsx';
 import { api } from '../../api/client.js';
 import { useAuth } from '../../context/AuthContext.jsx';
 import { useToast } from '../../context/ToastContext.jsx';
@@ -156,6 +159,27 @@ function Empty({ icon, heading, text, action }) {
       <Typography sx={{ fontSize: TYPE.section, fontWeight: 850, mt: 2 }}>{heading}</Typography>
       {text && <Typography sx={{ fontSize: TYPE.body, color: 'text.secondary', mt: 0.75, maxWidth: 520, mx: 'auto' }}>{text}</Typography>}
       {action && <Box sx={{ mt: 2.5 }}>{action}</Box>}
+    </Box>
+  );
+}
+
+// Optional certificate scan picked in the add-education / add-certificate dialogs.
+function ProofField({ file, onChange }) {
+  const input = useRef(null);
+  const problem = file ? fileProblem(file) : null;
+  return (
+    <Box>
+      <input ref={input} type="file" hidden accept="application/pdf,image/jpeg,image/png,image/webp" data-testid="proof-file"
+        onChange={(e) => { onChange(e.target.files?.[0] || null); e.target.value = ''; }} />
+      <Stack direction="row" spacing={1.25} alignItems="center" sx={{ p: 1.5, borderRadius: '12px', border: '1.5px dashed', borderColor: (t) => alpha(t.palette.primary.main, file ? 0.55 : 0.28), bgcolor: (t) => alpha(t.palette.primary.main, 0.03) }}>
+        <AttachIcon color="primary" />
+        <Box sx={{ flex: 1, minWidth: 0 }}>
+          <Typography sx={{ fontSize: TYPE.body, fontWeight: 800 }} noWrap>{file ? file.name : 'Certificate scan (optional)'}</Typography>
+          <Typography sx={{ fontSize: TYPE.tiny, color: problem ? 'error.main' : 'text.secondary' }}>{problem || 'PDF or photo, up to 10 MB'}</Typography>
+        </Box>
+        {file && <Button size="small" color="inherit" onClick={() => onChange(null)} sx={{ textTransform: 'none', fontWeight: 700 }}>Remove</Button>}
+        <Button size="small" variant="outlined" onClick={() => input.current?.click()} sx={{ textTransform: 'none', fontWeight: 800, borderRadius: '10px' }}>{file ? 'Change' : 'Attach'}</Button>
+      </Stack>
     </Box>
   );
 }
@@ -360,6 +384,10 @@ export default function EmployeeDetail() {
   const [banks, setBanks] = useState([]);
   const [discs, setDiscs] = useState([]);
   const [background, setBackground] = useState({ qualifications: [], experiences: [], certifications: [] });
+  const [idPapers, setIdPapers] = useState([]);
+  const [paperUpload, setPaperUpload] = useState(null); // the licence/passport row being uploaded
+  const [proofFor, setProofFor] = useState(null); // { kind, id } waiting for a certificate file
+  const proofInput = useRef(null);
   const [dialog, setDialog] = useState(null);
   const [form, setForm] = useState({});
   const [saving, setSaving] = useState(false);
@@ -411,6 +439,7 @@ export default function EmployeeDetail() {
       if (tab === 'background') {
         const [qualifications, experiences, certifications] = await Promise.all(BACKGROUND.map((b) => api.get(`/hr/employees/${id}/${b.key}`).then((r) => r.data.data || []).catch(() => [])));
         setBackground({ qualifications, experiences, certifications });
+        if (canDocsView) setIdPapers((await api.get(`/hr/employees/${id}/id-papers`).catch(() => ({ data: { data: [] } }))).data.data || []);
       }
     } catch { /* handled globally */ }
   }, [tab, emp, id, canDocsView, canBankView, canDisc]);
@@ -443,11 +472,16 @@ export default function EmployeeDetail() {
       if (dialog === 'qualification') {
         const lvl = EDU_LEVELS.find((l) => l.key === form.levelKey);
         const { levelKey, ...rest } = form; // eslint-disable-line no-unused-vars
-        await api.post(`/hr/employees/${id}/qualifications`, { ...rest, level: lvl?.level || 'OTHER', startYear: form.startYear || null, endYear: form.endYear || null }, { _silent: true });
-        toast.success('Education added');
+        const { file, ...fields } = rest;
+        const { data } = await api.post(`/hr/employees/${id}/qualifications`, { ...fields, level: lvl?.level || 'OTHER', startYear: form.startYear || null, endYear: form.endYear || null }, { _silent: true });
+        if (await attachProof('qualifications', data?.data?.id, file)) toast.success('Education added');
       }
       if (dialog === 'experience') { await api.post(`/hr/employees/${id}/experiences`, form, { _silent: true }); toast.success('Experience added'); }
-      if (dialog === 'certification') { await api.post(`/hr/employees/${id}/certifications`, form, { _silent: true }); toast.success('Certificate added'); }
+      if (dialog === 'certification') {
+        const { file, ...fields } = form;
+        const { data } = await api.post(`/hr/employees/${id}/certifications`, fields, { _silent: true });
+        if (await attachProof('certifications', data?.data?.id, file)) toast.success('Certificate added');
+      }
       if (dialog === 'login') {
         const { data } = await api.post(`/hr/employees/${id}/provision-user`, { role: form.role, username: form.username || undefined }, { _silent: true });
         setAccount(data.data);
@@ -464,6 +498,27 @@ export default function EmployeeDetail() {
     } finally { setSaving(false); }
   };
 
+  // Upload a certificate scan for an education or certificate record. False when the record saved but the file did not.
+  const attachProof = async (kind, itemId, file) => {
+    if (!file || !itemId) return true;
+    try {
+      const body = new FormData(); body.append('file', file);
+      await api.post(`/hr/employees/${id}/${kind}/${itemId}/document`, body, { _silent: true });
+      return true;
+    } catch (e) {
+      toast.error(`Saved, but the certificate did not upload: ${e.response?.data?.message || 'try again'}`);
+      return false;
+    }
+  };
+  const pickProof = (kind, itemId) => { setProofFor({ kind, id: itemId }); proofInput.current?.click(); };
+  const onProofPicked = async (file) => {
+    const target = proofFor; setProofFor(null);
+    if (!file || !target) return;
+    const problem = fileProblem(file);
+    if (problem) { toast.error(problem); return; }
+    if (await attachProof(target.kind, target.id, file)) { toast.success('Certificate attached'); loadTab(); }
+  };
+
   const removeItem = async (kind, itemId) => {
     try {
       if (kind === 'doc') await api.delete(`/hr/employees/${id}/documents/${itemId}`);
@@ -475,6 +530,8 @@ export default function EmployeeDetail() {
 
   // Files are private: fetch with the signed-in session, then open the bytes locally.
   const openDocument = async (doc) => {
+    // A driver's licence or passport lives in the fleet file store, at an address of its own.
+    if (/^https?:\/\//i.test(doc.fileUrl || '')) { window.open(doc.fileUrl, '_blank', 'noopener'); return; }
     try {
       const res = await api.get(doc.fileUrl, { responseType: 'blob' });
       const url = URL.createObjectURL(res.data);
@@ -511,7 +568,8 @@ export default function EmployeeDetail() {
     const fleet = Array.isArray(fleetSetup) ? {} : fleetSetup;
     setEditing({ initial: formFromEmployee(emp), lookups: { companies, departments, branches, positions, jobGrades, employmentTypes, managers, vehicles: fleet.vehicles || [], coordinators: fleet.coordinators || [] } });
   };
-  const onEdited = ({ account: acct, fleetStatus }) => {
+  const onEdited = ({ account: acct, fleetStatus, failedUploads = [] }) => {
+    if (failedUploads.length) toast.error(`Saved, but not: ${failedUploads.join(', ')}`);
     toast.success(fleetStatus === 'restricted' ? 'Employee updated. Fleet now shows the driver as restricted.' : fleetStatus === 'reinstated' ? 'Employee updated. The driver is available in Fleet again.' : 'Employee updated');
     if (acct) setAccount(acct);
     setEditing(null); load();
@@ -563,8 +621,8 @@ export default function EmployeeDetail() {
   const fleet = emp.fleet;
   const set = (k) => (e) => setForm((f) => ({ ...f, [k]: e.target.value }));
   const canSubmit = dialog === 'doc' ? !!(form.file && form.title) : dialog === 'login' ? !!form.role
-    : dialog === 'qualification' ? !!(form.institution && form.qualification) : dialog === 'experience' ? !!(form.company && form.jobTitle)
-      : dialog === 'certification' ? !!form.name : dialog === 'status' ? !!form.status && form.status !== emp.status : true;
+    : dialog === 'qualification' ? !!(form.institution && form.qualification) && !(form.file && fileProblem(form.file)) : dialog === 'experience' ? !!(form.company && form.jobTitle)
+      : dialog === 'certification' ? !!form.name && !(form.file && fileProblem(form.file)) : dialog === 'status' ? !!form.status && form.status !== emp.status : true;
   const describe = (kind, r) => ({
     qualifications: { primary: `${r.qualification}${r.fieldOfStudy ? ` · ${r.fieldOfStudy}` : ''}`, secondary: [r.institution, LEVEL_LABEL[r.level], yearSpan(r.startYear, r.endYear), r.grade && `Grade ${r.grade}`].filter(Boolean).join(' · ') },
     experiences: { primary: `${r.jobTitle} · ${r.company}`, secondary: [r.startDate || r.endDate ? `${fmtDate(r.startDate)} – ${r.endDate ? fmtDate(r.endDate) : 'now'}` : '', r.description].filter(Boolean).join(' · ') },
@@ -675,6 +733,32 @@ export default function EmployeeDetail() {
 
       {tab === 'background' && (
         <Stack spacing={2.5}>
+          <input ref={proofInput} type="file" hidden accept="application/pdf,image/jpeg,image/png,image/webp" data-testid="row-proof-file"
+            onChange={(e) => { onProofPicked(e.target.files?.[0] || null); e.target.value = ''; }} />
+          {canDocsView && (
+            <Panel icon={PassportIcon} title="Driving licence & passport">
+              <Stack spacing={1}>
+                {idPapers.map((p) => {
+                  const d = p.document;
+                  const expiry = d ? expiryState(d.expiresAt) : null;
+                  const required = p.requirement?.required;
+                  return (
+                    <Row key={p.key} icon={PassportIcon} primary={p.title}
+                      secondary={d ? [d.description, d.expiresAt && `Expires ${fmtDate(d.expiresAt)}`, d.fileName].filter(Boolean).join(' · ') : (required ? 'Required for drivers. Not uploaded yet.' : 'Optional. Not uploaded yet.')}
+                      extra={<>
+                        {d ? <Chip size="small" color="success" variant="outlined" label="On file" /> : required && <Chip size="small" color="warning" variant="outlined" label="Missing" />}
+                        {expiry && <Chip size="small" variant="outlined" color={expiry.color} label={expiry.label} />}
+                      </>}
+                      actions={<>
+                        {d?.fileUrl && <Tooltip title="Open"><IconButton size="small" aria-label={`Open ${p.title}`} onClick={() => openDocument(d)}><OpenInNewIcon fontSize="small" /></IconButton></Tooltip>}
+                        {canDocsManage && <Button size="small" startIcon={<UploadIcon />} onClick={() => setPaperUpload({ id: p.key, requirement: p.requirement })} sx={{ ...btn, height: 34 }}>{d ? 'Replace' : 'Upload'}</Button>}
+                      </>} />
+                  );
+                })}
+                {!idPapers.length && <Typography sx={{ fontSize: TYPE.body, color: 'text.secondary' }}>Loading…</Typography>}
+              </Stack>
+            </Panel>
+          )}
           {BACKGROUND.map((b) => (
             <Panel key={b.key} icon={BackgroundIcon} title={b.title} action={canEdit && <Button startIcon={<AddIcon />} onClick={() => openDialog(b.dialog, b.key === 'qualifications' ? { levelKey: 'BACHELOR' } : {})} sx={{ ...btn, height: 36 }}>{b.add}</Button>}>
               <Stack spacing={1}>
@@ -683,8 +767,15 @@ export default function EmployeeDetail() {
                   const expiry = b.key === 'certifications' ? expiryState(r.expiresAt) : null;
                   return (
                     <Row key={r.id} icon={BackgroundIcon} primary={d.primary} secondary={d.secondary || null}
-                      extra={expiry && <Chip size="small" variant="outlined" color={expiry.color} label={expiry.label} />}
-                      actions={canEdit && <Tooltip title="Remove"><IconButton size="small" color="error" aria-label={`Remove ${d.primary}`} onClick={() => removeItem(b.key, r.id)}><DeleteIcon fontSize="small" /></IconButton></Tooltip>} />
+                      extra={<>
+                        {expiry && <Chip size="small" variant="outlined" color={expiry.color} label={expiry.label} />}
+                        {r.document && <Chip size="small" icon={<AttachIcon />} variant="outlined" color="primary" label="Certificate attached" />}
+                      </>}
+                      actions={<>
+                        {r.document?.fileUrl && canDocsView && <Tooltip title="Open certificate"><IconButton size="small" aria-label={`Open certificate for ${d.primary}`} onClick={() => openDocument(r.document)}><OpenInNewIcon fontSize="small" /></IconButton></Tooltip>}
+                        {canEdit && b.key !== 'experiences' && <Tooltip title={r.document ? 'Replace certificate' : 'Attach certificate'}><IconButton size="small" aria-label={`Attach certificate for ${d.primary}`} onClick={() => pickProof(b.key, r.id)}><AttachIcon fontSize="small" /></IconButton></Tooltip>}
+                        {canEdit && <Tooltip title="Remove"><IconButton size="small" color="error" aria-label={`Remove ${d.primary}`} onClick={() => removeItem(b.key, r.id)}><DeleteIcon fontSize="small" /></IconButton></Tooltip>}
+                      </>} />
                   );
                 })}
                 {!background[b.key].length && <Typography sx={{ fontSize: TYPE.body, color: 'text.secondary' }}>Nothing recorded yet.</Typography>}
@@ -790,6 +881,7 @@ export default function EmployeeDetail() {
                 <TextField {...tf({ label: 'To (year)', type: 'number', value: form.endYear || '', onChange: set('endYear') })} />
                 <TextField {...tf({ label: 'Grade', value: form.grade || '', onChange: set('grade') })} />
               </Stack>
+              <ProofField file={form.file || null} onChange={(file) => setForm((f) => ({ ...f, file }))} />
             </>)}
             {dialog === 'experience' && (<>
               <TextField {...tf({ label: 'Employer', required: true, value: form.company || '', onChange: set('company') })} />
@@ -808,6 +900,7 @@ export default function EmployeeDetail() {
                 <TextField {...tf({ label: 'Issued', type: 'date', value: form.issuedAt || '', onChange: set('issuedAt') })} />
                 <TextField {...tf({ label: 'Expires', type: 'date', value: form.expiresAt || '', onChange: set('expiresAt') })} />
               </Stack>
+              <ProofField file={form.file || null} onChange={(file) => setForm((f) => ({ ...f, file }))} />
             </>)}
             {dialog === 'login' && (<>
               <TextField select {...tf({ label: 'Role', value: form.role || 'EMPLOYEE', onChange: set('role') })}>
@@ -834,7 +927,10 @@ export default function EmployeeDetail() {
         </DialogContent>
       </Dialog>
 
-      {editing && <EmployeeFormDialog open mode="edit" initial={editing.initial} lookups={editing.lookups} canDocs={canDocsManage} toast={toast} onClose={() => setEditing(null)} onSaved={onEdited} />}
+      <StepDocumentDialog open={Boolean(paperUpload)} task={paperUpload} isDriver={emp.staffType === 'DRIVER'}
+        uploadUrl={paperUpload ? `/hr/employees/${id}/id-papers/${paperUpload.id}` : ''} onClose={() => setPaperUpload(null)}
+        onUploaded={(_doc, fleetSynced) => { setPaperUpload(null); toast.success(fleetSynced ? 'Saved, and sent to the driver’s fleet profile' : 'Saved on the employee file'); loadTab(); }} />
+      {editing && <EmployeeFormDialog open mode="edit" initial={editing.initial} lookups={editing.lookups} canDocs={canDocsManage} canBank={canBankManage} toast={toast} onClose={() => setEditing(null)} onSaved={onEdited} />}
       <StructureDialog open={!!salary} employee={pickEmployee} current={salary?.current || null} onClose={() => setSalary(null)} onDone={() => { setSalary(null); setPayKey((k) => k + 1); }} />
       {taxOpen && <ProfileDialog employee={pickEmployee} onClose={() => setTaxOpen(false)} onDone={() => setTaxOpen(false)} />}
       {previewOpen && <PreviewDialog employee={pickEmployee} onClose={() => setPreviewOpen(false)} />}

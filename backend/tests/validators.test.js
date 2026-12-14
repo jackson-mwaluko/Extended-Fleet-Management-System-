@@ -8,8 +8,16 @@ describe('validation schemas', () => {
     expect(loginSchema.body.safeParse({ email: 'a@b.com', password: 'x' }).success).toBe(true);
   });
 
-  it('rejects an invalid email', () => {
-    expect(loginSchema.body.safeParse({ email: 'not-an-email', password: 'x' }).success).toBe(false);
+  // Login takes an email or a fleet username (e.g. the driver's truck registration), but needs one.
+  it('login accepts a username but requires some identifier', () => {
+    expect(loginSchema.body.safeParse({ email: 'T123ABC', password: 'x' }).success).toBe(true);
+    expect(loginSchema.body.safeParse({ username: 'driver.one', password: 'x' }).success).toBe(true);
+    expect(loginSchema.body.safeParse({ password: 'x' }).success).toBe(false);
+    expect(loginSchema.body.safeParse({ email: '', password: 'x' }).success).toBe(false);
+  });
+
+  it('rejects an invalid email on register', () => {
+    expect(registerSchema.body.safeParse({ email: 'not-an-email', password: 'longenough', firstName: 'A', lastName: 'B' }).success).toBe(false);
   });
 
   it('requires an 8+ character password on register', () => {

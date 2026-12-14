@@ -1,9 +1,10 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 
 vi.mock('../src/config/prisma.js', () => ({ default: {
-  sheqInvestigation: { findFirst: vi.fn() },
-  correctiveAction: { findFirst: vi.fn() },
+  sheqInvestigation: { findFirst: vi.fn(), findMany: vi.fn() },
+  correctiveAction: { findFirst: vi.fn(), findMany: vi.fn() },
 } }));
+import { sequenceRaw, thisYear } from './helpers/sheqSequence.js';
 
 import prisma from '../src/config/prisma.js';
 import { nextInvestigationNumber, nextActionNumber, canActionTransition, canInvestigationTransition, canVerifyAction } from '../src/services/sheq/investigation.service.js';
@@ -12,12 +13,14 @@ beforeEach(() => vi.clearAllMocks());
 
 describe('numbering', () => {
   it('investigation number starts at 000001', async () => {
-    prisma.sheqInvestigation.findFirst.mockResolvedValue(null);
-    expect(await nextInvestigationNumber()).toMatch(/^INV-\d{4}-000001$/);
+    prisma.$queryRaw = sequenceRaw();
+    prisma.sheqInvestigation.findMany.mockResolvedValue([]);
+    expect(await nextInvestigationNumber()).toBe(`INV-${thisYear()}-000001`);
   });
   it('action number increments from the last', async () => {
-    prisma.correctiveAction.findFirst.mockResolvedValue({ actionNumber: 'CA-2026-000007' });
-    expect(await nextActionNumber()).toBe('CA-2026-000008');
+    prisma.$queryRaw = sequenceRaw();
+    prisma.correctiveAction.findMany.mockResolvedValue([{ actionNumber: `CA-${thisYear()}-000007` }]);
+    expect(await nextActionNumber()).toBe(`CA-${thisYear()}-000008`);
   });
 });
 

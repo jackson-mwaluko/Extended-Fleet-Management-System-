@@ -6,6 +6,7 @@ import '../ops/duty_dashboards.dart';
 import '../ops/pool_requests.dart';
 import '../ops/truck_link_screen.dart';
 import '../compliance/compliance_asset_screen.dart';
+import '../compliance/compliance_registers.dart';
 import '../compliance/new_assets.dart';
 import '../issues/issue_detail_screen.dart';
 import '../ops/trips_screens.dart';
@@ -40,8 +41,8 @@ const _financeRoles = {'SUPER_ADMIN', 'GCFO', 'GCEO', 'GENERAL_MANAGER', 'FINANC
 
 /// Opens the screen a notification's web `link` points to. Returns false when
 /// the phone has no screen for it (or the user may not open it) — the caller
-/// then just shows the message.
-bool openNotificationLink(BuildContext context, String? link, {required String role}) {
+/// then just shows the message. [can] checks a Fleet permission, when given.
+bool openNotificationLink(BuildContext context, String? link, {required String role, bool Function(String permission)? can}) {
   final uri = Uri.tryParse(link ?? '');
   if (uri == null) return false;
   final nav = Navigator.of(context);
@@ -84,6 +85,14 @@ bool openNotificationLink(BuildContext context, String? link, {required String r
     openComplianceAsset(context, complianceOwner[complianceAsset.group(1)]!, complianceAsset.group(2)!);
     return true;
   }
+  // Operations / HR document alerts: the documents blocking dispatch, or the
+  // driver register. The message itself lists every document, so someone
+  // without Compliance access just reads it.
+  if (path == '/compliance/dispatch' || (path == '/compliance/drivers' && uri.queryParameters['new'] != '1')) {
+    if (can == null || !can('fleet.compliance.view')) return false;
+    push(ComplianceRegistersScreen(initialOwner: path == '/compliance/drivers' ? 'DRIVER' : 'VEHICLE'));
+    return true;
+  }
   final complianceList = RegExp(r'^/compliance/(trucks|trailers|drivers)$').firstMatch(path);
   if (complianceList != null && uri.queryParameters['new'] == '1') {
     openNewAssets(context, complianceOwner[complianceList.group(1)]);
@@ -116,7 +125,7 @@ bool openNotificationLink(BuildContext context, String? link, {required String r
     push(const DriversScreen());
     return true;
   }
-  // Expense approval chain: "your turn" and decisions (link /approvals?case=…).
+  // Approval chain (trip expenses and payment requests): "your turn" and decisions (link /approvals?case=…).
   if (path == '/approvals') {
     push(const ApprovalsTab());
     return true;

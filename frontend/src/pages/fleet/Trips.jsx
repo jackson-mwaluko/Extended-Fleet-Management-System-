@@ -19,7 +19,7 @@ import Inventory2Icon from '@mui/icons-material/Inventory2Outlined';
 import HistoryIcon from '@mui/icons-material/HistoryOutlined';
 import UploadFileIcon from '@mui/icons-material/UploadFileOutlined';
 import { api } from '../../api/client.js';
-import { nextStatuses } from '../../components/fleet/TripStatusActions.jsx';
+import { mileageBlock, nextStatuses, readTonnes } from '../../components/fleet/TripStatusActions.jsx';
 import FleetBulkImport from '../../components/fleet/FleetBulkImport.jsx';
 import { SearchableTruckSelect } from '../../components/fleet/SearchableTruckSelect.jsx';
 import { useToast } from '../../context/ToastContext.jsx';
@@ -306,15 +306,28 @@ export default function Trips() {
     let reason;
     let loadedTonnes;
     if (toStatus === 'CANCELLED') { setCancelTrip(trip); return; }
-    if (toStatus === 'DEPARTED') {
-      const entered = window.prompt(`Loaded tonnes for ${trip.number}:`, trip.loadedTonnes ? String(trip.loadedTonnes) : '');
+    // Loaded needs the tonnes: the expected costs, revenue and profit come from them.
+    if (toStatus === 'LOADED') {
+      const entered = window.prompt(`Tonnes loaded on ${trip.number}:`, trip.loadedTonnes ? String(trip.loadedTonnes) : '');
       if (entered === null) return;
-      loadedTonnes = Number(entered);
-      if (!Number.isFinite(loadedTonnes) || loadedTonnes <= 0) return toast.error('Enter the actual loaded tonnes before starting the journey');
-      if (loadedTonnes > 200) return toast.error('Enter the load in tonnes, not kilograms');
+      const t = readTonnes(entered);
+      if (t.error) return toast.error(t.error);
+      loadedTonnes = t.tonnes;
     }
-    try { await api.post(`/fleet/trips/${trip.id}/transition`, { toStatus, reason: reason || undefined, loadedTonnes }); toast.success(`Moved to ${pretty(toStatus)}`); openDetail(trip.id); load(); loadTrips(); }
-    catch (e) { toast.error(e.response?.data?.message || 'Transition not allowed'); }
+    const send = (extra = {}) => api.post(`/fleet/trips/${trip.id}/transition`, { toStatus, reason: reason || undefined, loadedTonnes, ...extra }, { _silent: true });
+    const done = () => { toast.success(`Moved to ${pretty(toStatus)}`); openDetail(trip.id); load(); loadTrips(); };
+    try { await send(); done(); }
+    catch (e) {
+      // Departing waits for Finance to release the driver's mileage; a Super Admin may override with a reason.
+      const gate = mileageBlock(e);
+      if (gate?.canOverride) {
+        const why = window.prompt(`${gate.message}\n\nEmergency: give a reason to let the truck leave anyway.`);
+        if (!why?.trim()) return;
+        try { await send({ mileageOverride: why.trim() }); done(); } catch (e2) { toast.error(e2.response?.data?.message || 'Transition not allowed'); }
+        return;
+      }
+      toast.error(e.response?.data?.message || 'Transition not allowed');
+    }
   };
 
   const confirmCancel = async (reason) => {

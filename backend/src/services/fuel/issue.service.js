@@ -155,6 +155,10 @@ export async function recordFuelIssue({ companyId, input, user }) {
     throw err;
   });
   if (voucher) await prisma.fuelVoucher.update({ where: { id: voucher.id }, data: { fuelTransactionId: row.id } }).catch(() => null);
+  // Share the reading with the workshop: the truck's odometer only ever moves forward.
+  if (row.vehicleId && row.odometer != null && Number(row.odometer) > 0) {
+    await prisma.vehicle.updateMany({ where: { id: row.vehicleId, OR: [{ currentOdometer: null }, { currentOdometer: { lt: row.odometer } }] }, data: { currentOdometer: row.odometer } }).catch(() => null);
+  }
   await linkIssue(row, { prepId: b.prepId || null });
   if (onAccount && station?.creditLimit != null) checkStationCredit(station.id).catch(() => null);
   return row;

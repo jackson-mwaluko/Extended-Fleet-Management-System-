@@ -12,17 +12,28 @@
  *   FINES_PAYABLE (company fines owed to the authority),
  *   and the payroll keys (PAYROLL_EXPENSE, PAYE_PAYABLE, NET_PAY_PAYABLE, …)
  *   from services/payroll/finance.service.js
+ *
+ * Payment requests (services/payments): approved → Dr the category's account,
+ * Cr its payable (accounts set per category by Finance, payments/categories.js);
+ * each payment → Dr the payable, Cr the bank/cash account it was paid from.
+ *
+ * Insurance policies (services/insurance/accounting.js): the premium is
+ * prepaid insurance when the policy goes live, spread monthly to expense.
  */
 import prisma from '../../config/prisma.js';
 import { COST_GROUPS, COST_GROUP_KEYS, groupForExpenseCategory } from './constants.js';
 import { D, round2 } from './money.js';
 import { APPROVED_PAYABLE } from './ledger.service.js';
 import { PAYROLL_POSTING_KEYS, LIABILITY } from '../payroll/finance.service.js';
+import { postingMap } from '../payments/categories.js';
+import { applyClaimAccounts, loadClaimDocs, loadInsuranceDocs } from '../insurance/accounting.js';
+import { applyStockReceiptAccounts, loadStockDocs, serviceLegs, stockLegs } from '../stores/accounting.js';
 
 // Accounts only manual journals use (fixed assets, loans, capital, accruals…),
 // with where each sits in the statements.
 export const MANUAL_ACCOUNTS = [
   { key: 'FIXED_ASSETS', label: 'Property, plant & equipment (trucks, trailers, equipment)', type: 'ASSET', group: 'Fixed assets' },
+  { key: 'IT_EQUIPMENT', label: 'IT equipment (laptops, desktops, network, phones)', type: 'ASSET', group: 'Fixed assets' },
   { key: 'ACCUM_DEPRECIATION', label: 'Accumulated depreciation', type: 'ASSET', group: 'Fixed assets' },
   { key: 'PREPAYMENTS', label: 'Prepayments & deposits', type: 'ASSET', group: 'Other receivables' },
   { key: 'OTHER_RECEIVABLE', label: 'Other receivables', type: 'ASSET', group: 'Other receivables' },
@@ -34,6 +45,29 @@ export const MANUAL_ACCOUNTS = [
   { key: 'RETAINED_EARNINGS', label: 'Retained earnings (prior years)', type: 'EQUITY', group: 'Equity' },
   { key: 'OTHER_INCOME', label: 'Other income', type: 'INCOME', group: 'Other income' },
   { key: 'DEPRECIATION', label: 'Depreciation', type: 'EXPENSE', group: 'Overheads', overhead: true },
+  // Payment requests (services/payments): Compliance renewals and insurance.
+  { key: 'LICENSING_EXPENSE', label: 'Licensing & regulatory expenses', type: 'EXPENSE', group: 'Overheads', overhead: true },
+  { key: 'IT_SOFTWARE_EXPENSE', label: 'Software, licences & subscriptions', type: 'EXPENSE', group: 'Overheads', overhead: true },
+  { key: 'IT_COMMUNICATIONS_EXPENSE', label: 'Internet & communications', type: 'EXPENSE', group: 'Overheads', overhead: true },
+  { key: 'IT_SUPPLIES_EXPENSE', label: 'IT supplies, accessories & repairs', type: 'EXPENSE', group: 'Overheads', overhead: true },
+  { key: 'INSURANCE_EXPENSE', label: 'Insurance premium expense', type: 'EXPENSE', group: 'Overheads', overhead: true },
+  // Insurance policies (services/insurance): the premium is prepaid and spread monthly.
+  { key: 'PREPAID_INSURANCE', label: 'Prepaid insurance', type: 'ASSET', group: 'Other receivables' },
+  { key: 'INSURANCE_PAYABLE', label: 'Insurance premiums payable (insurers)', type: 'LIABILITY', group: 'Other payables' },
+  // Insurance claims (services/insurance/claims.service.js): insured repairs, the excess, and what the insurer owes.
+  { key: 'ACCIDENT_REPAIR_EXPENSE', label: 'Accident repairs', type: 'EXPENSE', group: 'Direct trip costs' },
+  { key: 'INSURANCE_EXCESS_EXPENSE', label: 'Insurance excess (company share of claims)', type: 'EXPENSE', group: 'Direct trip costs' },
+  { key: 'CLAIMS_RECEIVABLE', label: 'Insurance claims receivable', type: 'ASSET', group: 'Other receivables' },
+  { key: 'INSURANCE_RECOVERIES', label: 'Insurance claim recoveries', type: 'INCOME', group: 'Other income' },
+  // Stores (services/stores): stock held, goods received before the supplier bills, and what issued stock is charged to.
+  { key: 'STORES_INVENTORY', label: 'Stores stock (spare parts, tyres, lubricants, PPE)', type: 'ASSET', group: 'Inventory' },
+  { key: 'GOODS_RECEIVED_NOT_BILLED', label: 'Goods received, not yet billed', type: 'LIABILITY', group: 'Other payables' },
+  { key: 'MAINTENANCE_PARTS_EXPENSE', label: 'Maintenance: spare parts', type: 'EXPENSE', group: 'Direct trip costs' },
+  { key: 'TYRE_EXPENSE', label: 'Tyres', type: 'EXPENSE', group: 'Direct trip costs' },
+  { key: 'LUBRICANT_EXPENSE', label: 'Lubricants & oils', type: 'EXPENSE', group: 'Direct trip costs' },
+  { key: 'WORKSHOP_CONSUMABLES_EXPENSE', label: 'Workshop consumables & tools', type: 'EXPENSE', group: 'Direct trip costs' },
+  { key: 'PPE_EXPENSE', label: 'PPE & safety equipment', type: 'EXPENSE', group: 'Overheads', overhead: true },
+  { key: 'STOCK_ADJUSTMENT', label: 'Stock adjustments & write-offs', type: 'EXPENSE', group: 'Overheads', overhead: true },
   { key: 'FINANCE_COSTS', label: 'Interest & bank charges', type: 'EXPENSE', group: 'Overheads', overhead: true },
   { key: 'INCOME_TAX_EXPENSE', label: 'Corporate income tax', type: 'EXPENSE', group: 'Overheads', overhead: true },
 ];
@@ -81,9 +115,18 @@ export function buildJournal(docs, { from = null, to = null } = {}) {
   }
   for (const b of docs.bills || []) {
     out.push(...entry(`BILL:${b.id}`, b.billDate, `Bill ${b.supplierInvoiceNo || b.number} · ${b.supplierName}`, b.currency, [
-      { key: b.isInventory ? 'FUEL_INVENTORY' : `COST:${b.category}`, side: 'D', amount: b.amount },
+      // A repairer's bill for an insured repair goes to the claim accounts (insurance/accounting.js).
+      // A bill for a stores receipt clears goods received (stores/accounting.js); a negative leg is a credit.
+      ...(b.claimLegs || b.debitLegs || [{ key: b.isInventory ? 'FUEL_INVENTORY' : `COST:${b.category}`, amount: b.amount }]).map((l) => ({ key: l.key, side: Number(l.amount) < 0 ? 'C' : 'D', amount: l.amount })),
       { key: 'AP', side: 'C', amount: b.amount },
     ]));
+  }
+  for (const m of docs.stockMovements || []) {
+    const where = [m.item?.name, m.receiptNo || m.reference].filter(Boolean).join(' · ');
+    out.push(...entry(`STOCK:${m.id}`, m.createdAt, `Stores ${String(m.kind).toLowerCase()} · ${where}`, m.currency || 'TZS', stockLegs(m)));
+  }
+  for (const l of docs.grnServiceLines || []) {
+    out.push(...entry(`GRN_SERVICE:${l.id}`, l.receipt?.receivedAt, `Goods received ${l.receipt?.number || ''} · ${l.orderLine?.description || 'service'}`, l.receipt?.currency || 'TZS', serviceLegs(l)));
   }
   for (const p of docs.payments || []) {
     const cash = p.accountId ? `CASH:${p.accountId}` : 'SUSPENSE';
@@ -98,7 +141,8 @@ export function buildJournal(docs, { from = null, to = null } = {}) {
   for (const f of docs.fuel || []) {
     // Depot fuel comes out of stock; card / voucher / cash fuel is owed to the provider.
     const credit = f.paymentMethod === 'DEPOT' ? 'FUEL_INVENTORY' : f.paymentMethod === 'CASH' ? 'FLEET_PAYABLE' : 'FUEL_PAYABLE';
-    out.push(...entry(`FUEL:${f.id}`, f.filledAt, `Fuel ${Number(f.litres)} L${f.vehicle ? ` · ${f.vehicle}` : ''}${f.trip ? ` · ${f.trip}` : ''}`, f.currency, [{ key: 'COST:FUEL', side: 'D', amount: f.totalAmount }, { key: credit, side: 'C', amount: f.totalAmount }]));
+    // Workshop fuel (road tests, engine runs on a job card) is a maintenance cost, not trip fuel.
+    out.push(...entry(`FUEL:${f.id}`, f.filledAt, `${f.purpose === 'WORKSHOP' ? 'Workshop fuel' : 'Fuel'} ${Number(f.litres)} L${f.vehicle ? ` · ${f.vehicle}` : ''}${f.trip ? ` · ${f.trip}` : ''}`, f.currency, [{ key: f.purpose === 'WORKSHOP' ? 'COST:WORKSHOP' : 'COST:FUEL', side: 'D', amount: f.totalAmount }, { key: credit, side: 'C', amount: f.totalAmount }]));
   }
   for (const x of docs.tripExpenses || []) {
     out.push(...entry(`TRIP_EXPENSE:${x.id}`, x.expenseDate || x.createdAt, `Trip expense ${x.categoryCode || x.category}${x.trip ? ` · ${x.trip}` : ''}`, x.currency, [{ key: `COST:${x.group}`, side: 'D', amount: x.amount }, { key: 'FLEET_PAYABLE', side: 'C', amount: x.amount }]));
@@ -162,6 +206,46 @@ export function buildJournal(docs, { from = null, to = null } = {}) {
   for (const b of docs.payrollBatches || []) {
     out.push(...entry(`PAYROLL_NETPAY:${b.id}`, b.paidAt, `Net salaries paid · ${b.reference}`, b.currency || 'TZS', [{ key: 'NET_PAY_PAYABLE', side: 'D', amount: b.totalAmount }, { key: b.accountId ? `CASH:${b.accountId}` : 'SUSPENSE', side: 'C', amount: b.totalAmount }]));
   }
+  // Payment requests: the cost (or prepayment) and the payable when approved;
+  // taken back if an approved request is cancelled before payment.
+  for (const r of docs.paymentRequests || []) {
+    const legs = [{ key: r.debit, side: 'D', amount: r.amount }, { key: r.credit, side: 'C', amount: r.amount }];
+    const memo = `Payment request ${r.number} · ${r.description}`;
+    if (r.approvedAt) out.push(...entry(`PAYREQ:${r.id}`, r.approvedAt, memo, r.currency, legs));
+    if (r.cancelledAt) out.push(...entry(`PAYREQ_CANCEL:${r.id}`, r.cancelledAt, `Cancelled · ${memo}`, r.currency, legs.map((l) => ({ ...l, side: l.side === 'D' ? 'C' : 'D' }))));
+  }
+  for (const x of docs.paymentExecutions || []) {
+    const cash = x.accountId ? `CASH:${x.accountId}` : 'SUSPENSE';
+    const legs = [
+      { key: x.credit, side: 'D', amount: x.amount }, { key: cash, side: 'C', amount: x.amount },
+      { key: 'FINANCE_COSTS', side: 'D', amount: x.charges || 0 }, { key: cash, side: 'C', amount: x.charges || 0 },
+    ];
+    if (x.paidAt) out.push(...entry(`PAYEXEC:${x.id}`, x.paidAt, `Paid ${x.number}${x.reference ? ` · ${x.reference}` : ''}`, x.currency, legs));
+    if (x.reversedAt) out.push(...entry(`PAYEXEC_REVERSAL:${x.id}`, x.reversedAt, `Reversal of payment · ${x.number}`, x.currency, legs.map((l) => ({ ...l, side: l.side === 'D' ? 'C' : 'D' }))));
+  }
+  // Insurance policies: prepaid premium when live, spread monthly, the rest on cancellation.
+  const flip = (legs, amount) => (Number(amount) < 0 ? legs.map((l) => ({ ...l, side: l.side === 'D' ? 'C' : 'D' })) : legs);
+  for (const a of docs.insuranceAccruals || []) {
+    out.push(...entry(a.doc, a.date, a.memo, a.currency, flip([{ key: a.prepaid, side: 'D', amount: a.amount }, { key: a.payable, side: 'C', amount: a.amount }], a.amount)));
+  }
+  for (const r of docs.insuranceRecognitions || []) {
+    out.push(...entry(r.doc, r.date, r.memo, r.currency, flip([{ key: r.expense, side: 'D', amount: r.amount }, { key: r.prepaid, side: 'C', amount: r.amount }], r.amount)));
+  }
+  for (const c of docs.insuranceCancellations || []) {
+    out.push(...entry(c.doc, c.date, c.memo, c.currency, [{ key: c.payable, side: 'D', amount: c.amount }, { key: c.expense, side: 'C', amount: c.amount }]));
+  }
+  // Insurance claims: the insurer's approved compensation is owed to us, settlements
+  // clear it into the bank, and what is never paid is written off when the claim closes.
+  for (const c of docs.claimApprovals || []) {
+    out.push(...entry(c.doc, c.date, c.memo, c.currency, [{ key: c.receivable, side: 'D', amount: c.amount }, { key: c.recovery, side: 'C', amount: c.amount }]));
+  }
+  for (const st of docs.claimSettlements || []) {
+    const legs = [{ key: st.cash, side: 'D', amount: st.amount }, { key: st.receivable, side: 'C', amount: st.amount }];
+    out.push(...entry(st.doc, st.date, st.memo, st.currency, st.reversal ? legs.map((l) => ({ ...l, side: l.side === 'D' ? 'C' : 'D' })) : legs));
+  }
+  for (const w of docs.claimWriteOffs || []) {
+    out.push(...entry(w.doc, w.date, w.memo, w.currency, flip([{ key: w.recovery, side: 'D', amount: w.amount }, { key: w.receivable, side: 'C', amount: w.amount }], w.amount)));
+  }
   const inWindow = (d) => (!from || new Date(d) >= new Date(from)) && (!to || new Date(d) <= new Date(to));
   return out.filter((l) => inWindow(l.date)).sort((a, b) => new Date(a.date) - new Date(b.date) || a.doc.localeCompare(b.doc));
 }
@@ -214,6 +298,12 @@ export async function loadJournalDocs(companyWhere, from, to) {
   // only the journals, never the whole report.
   const manualJournals = await (async () => prisma.finJournalEntry.findMany({ where: { ...companyWhere, status: { in: ['POSTED', 'REVERSED'] }, OR: [{ entryDate: range }, { reversedAt: range }] } }))().catch(() => []);
   const payroll = await loadPayrollDocs(companyWhere, range).catch(() => ({ payrollJournals: [], payrollLiabilities: [], payrollBatches: [] }));
+  const paymentDocs = await loadPaymentRequestDocs(companyWhere, range).catch(() => ({ paymentRequests: [], paymentExecutions: [] }));
+  const insuranceDocs = await loadInsuranceDocs(companyWhere, range).catch(() => ({ insuranceAccruals: [], insuranceRecognitions: [], insuranceCancellations: [] }));
+  const claimDocs = await loadClaimDocs(companyWhere, range).catch(() => ({ claimApprovals: [], claimSettlements: [], claimWriteOffs: [] }));
+  const insuredBills = await applyClaimAccounts(bills).catch(() => bills);
+  const claimBills = await applyStockReceiptAccounts(insuredBills).catch(() => insuredBills);
+  const stockDocs = await loadStockDocs(companyWhere, range).catch(() => ({ stockMovements: [], grnServiceLines: [] }));
   const [vehicles, trips] = await Promise.all([
     prisma.vehicle.findMany({ where: { id: { in: [...new Set([...fuel, ...fines].map((f) => f.vehicleId).filter(Boolean))] } }, select: { id: true, registrationNumber: true } }),
     prisma.trip.findMany({ where: { id: { in: [...new Set([...fuel, ...tripExpenses].map((f) => f.tripId).filter(Boolean))] } }, select: { id: true, number: true } }),
@@ -227,7 +317,7 @@ export async function loadJournalDocs(companyWhere, from, to) {
     transfers.set(t.transferGroup, row);
   }
   return {
-    invoices, receipts, bills, payments, expenses,
+    invoices, receipts, bills: claimBills, payments, expenses,
     fuel: fuel.map((f) => ({ ...f, vehicle: reg.get(f.vehicleId), trip: tno.get(f.tripId) })),
     tripExpenses: tripExpenses.filter((x) => !x.workshopJobId).map((x) => ({ ...x, trip: tno.get(x.tripId), group: groupForExpenseCategory(x.category) })),
     earnings,
@@ -239,6 +329,51 @@ export async function loadJournalDocs(companyWhere, from, to) {
     manualJournals,
     lossRecoveries: recoveries.map((x) => ({ ...x, caseNumber: x.lossCase?.number, currency: x.lossCase?.currency || 'TZS' })),
     ...payroll,
+    ...paymentDocs,
+    ...insuranceDocs,
+    ...claimDocs,
+    ...stockDocs,
+  };
+}
+
+/**
+ * Payment requests approved or cancelled in the window, and payments made or
+ * reversed in it, with each category's accounts for its company.
+ */
+export async function loadPaymentRequestDocs(companyWhere, range) {
+  const steps = await prisma.paymentStatusHistory.findMany({ where: { ...companyWhere, action: { in: ['APPROVED', 'CANCEL'] }, createdAt: range }, include: { request: true } });
+  const [executions, reversals] = await Promise.all([
+    prisma.paymentExecution.findMany({ where: { ...companyWhere, paymentDate: range }, include: { request: true } }),
+    prisma.paymentReversal.findMany({ where: { ...companyWhere, reversalDate: range, executionId: { not: null } } }),
+  ]);
+  const reversedExec = reversals.length ? await prisma.paymentExecution.findMany({ where: { id: { in: reversals.map((r) => r.executionId) } }, include: { request: true } }) : [];
+  const companies = [...new Set([...steps.map((s) => s.request.companyId), ...executions.map((e) => e.companyId), ...reversedExec.map((e) => e.companyId)])];
+  const maps = new Map(await Promise.all(companies.map(async (c) => [c, await postingMap(c)])));
+  const accountsOf = (req) => {
+    const code = req?.riskFlags?.category || 'GENERAL';
+    return maps.get(req.companyId)?.[code] || maps.get(req.companyId)?.GENERAL || { debit: 'COST:OTHER', credit: 'AP' };
+  };
+  const byRequest = new Map();
+  for (const s of steps) {
+    const r = s.request;
+    // A cancellation only reverses a request that had been approved (posted).
+    if (s.action === 'CANCEL' && !['APPROVED', 'READY_FOR_PAYMENT', 'PARTIALLY_PAID', 'PAID'].includes(s.previousStatus)) continue;
+    const row = byRequest.get(r.id) || { id: r.id, number: r.number, description: r.description, amount: Number(r.totalAmount), currency: r.currency, ...accountsOf(r) };
+    if (s.action === 'APPROVED') row.approvedAt = s.createdAt; else row.cancelledAt = s.createdAt;
+    byRequest.set(r.id, row);
+  }
+  const allExec = [...new Map([...executions, ...reversedExec].map((e) => [e.id, e])).values()];
+  const cash = allExec.length ? await prisma.finCashTransaction.findMany({ where: { sourceType: 'PAYMENT_REQUEST', sourceId: { in: allExec.map((e) => e.id) } }, select: { sourceId: true, accountId: true } }) : [];
+  const accountOf = new Map(cash.map((c) => [c.sourceId, c.accountId]));
+  const reversedAt = new Map(reversals.map((r) => [r.executionId, r.reversalDate]));
+  const inRange = (d) => d && new Date(d) >= new Date(range.gte) && new Date(d) <= new Date(range.lte);
+  return {
+    paymentRequests: [...byRequest.values()],
+    paymentExecutions: allExec.map((e) => ({
+      id: e.id, number: e.request.number, reference: e.bankReference, amount: Number(e.paidAmount), charges: Number(e.bankCharges || 0), currency: e.request.currency,
+      accountId: accountOf.get(e.id) || null, credit: accountsOf(e.request).credit,
+      paidAt: inRange(e.paymentDate) ? e.paymentDate : null, reversedAt: reversedAt.get(e.id) || null,
+    })),
   };
 }
 

@@ -7,7 +7,7 @@ vi.mock('../src/config/prisma.js', () => ({
     workshopPart: { findMany: vi.fn(), create: vi.fn() },
     inventoryItem: { findUnique: vi.fn(), update: vi.fn() },
     stockMovement: { create: vi.fn() },
-    fleetEarning: { update: vi.fn() },
+    fleetEarning: { update: vi.fn(), updateMany: vi.fn() },
     $transaction: vi.fn(async (fn) => fn({
       $executeRaw: vi.fn(),
       inventoryItem: { findUnique: vi.fn(async () => ({ id: 'i1', name: 'Brake pad', quantity: 10 })), update: vi.fn(), updateMany: vi.fn(async ({ where }) => ({ count: 10 >= where.quantity.gte ? 1 : 0 })) },
@@ -18,17 +18,19 @@ vi.mock('../src/config/prisma.js', () => ({
   },
 }));
 
-// Mock the treasury bridge so pushToTreasury doesn't hit the real integration.
-vi.mock('../src/services/treasury/integration.service.js', () => ({
-  createFromSource: vi.fn(async () => ({ request: { id: 'PR-1' }, created: true })),
+// Stores does the stock work for a part issued from stock.
+vi.mock('../src/services/stores/stock.service.js', () => ({
+  issueStock: vi.fn(),
+  defaultWarehouse: vi.fn(async () => ({ id: 'wh-main' })),
+  warehouseOf: vi.fn(async (_tx, _c, id) => ({ id })),
 }));
 
 import prisma from '../src/config/prisma.js';
 import { expectedFuelLitres, fuelVariance } from '../src/services/fleet/fuel.service.js';
-import { assertTransition, pushToTreasury } from '../src/services/fleet/payables.service.js';
+import { assertTransition, markPayablePaid } from '../src/services/fleet/payables.service.js';
 import { docStatus, blockingExpiredDocs, parseAlertDays } from '../src/services/fleet/compliance.service.js';
 import { issuePart } from '../src/services/fleet/workshop.service.js';
-import { createFromSource } from '../src/services/treasury/integration.service.js';
+import * as stores from '../src/services/stores/stock.service.js';
 
 const actor = { id: 'u1', role: 'FINANCE_MANAGER' };
 beforeEach(() => vi.clearAllMocks());
@@ -61,20 +63,20 @@ describe('payables approval ladder', () => {
     expect(() => assertTransition('SUBMITTED', 'APPROVED')).toThrow(/Cannot move/);
     expect(() => assertTransition('DRAFT', 'MANAGER_APPROVED')).toThrow();
   });
-  it('pushToTreasury requires APPROVED', async () => {
-    await expect(pushToTreasury({ model: 'fleetEarning', record: { id: 'e1', companyId: 'c1', status: 'MANAGER_APPROVED', amount: '100' }, sourceRecordType: 'FleetEarning', description: 'x', amount: '100' }, actor)).rejects.toThrow(/approved/i);
+  // Treasury was removed: an approved payable is marked paid in place (payables.service.js).
+  it('only an approved payable can be marked paid', async () => {
+    await expect(markPayablePaid({ model: 'fleetEarning', record: { id: 'e1', status: 'MANAGER_APPROVED' } }, actor)).rejects.toThrow(/Only an approved payable/);
+    expect(prisma.fleetEarning.updateMany).not.toHaveBeenCalled();
   });
-  it('pushToTreasury is idempotent when already linked', async () => {
-    const res = await pushToTreasury({ model: 'fleetEarning', record: { id: 'e1', companyId: 'c1', status: 'APPROVED', amount: '100', paymentRequestId: 'PR-existing' }, sourceRecordType: 'FleetEarning', description: 'x', amount: '100' }, actor);
-    expect(res.created).toBe(false);
-    expect(createFromSource).not.toHaveBeenCalled();
+  it('marks an approved earning paid once; a second payment is refused', async () => {
+    prisma.fleetEarning.updateMany.mockResolvedValueOnce({ count: 1 }).mockResolvedValueOnce({ count: 0 });
+    const record = { id: 'e1', status: 'APPROVED', payrollExported: false };
+    expect(await markPayablePaid({ model: 'fleetEarning', record }, actor)).toMatchObject({ paid: true, id: 'e1' });
+    expect(prisma.fleetEarning.updateMany).toHaveBeenCalledWith(expect.objectContaining({ where: expect.objectContaining({ id: 'e1', status: { in: ['APPROVED', 'SENT_TO_TREASURY'] }, payrollExported: false }), data: expect.objectContaining({ status: 'PAID' }) }));
+    await expect(markPayablePaid({ model: 'fleetEarning', record }, actor)).rejects.toThrow(/already been paid/);
   });
-  it('pushToTreasury creates a payment once and stores the id', async () => {
-    const res = await pushToTreasury({ model: 'fleetEarning', record: { id: 'e1', companyId: 'c1', status: 'APPROVED', amount: '100' }, sourceRecordType: 'FleetEarning', description: 'x', amount: '100', driverId: 'd1' }, actor);
-    expect(res.created).toBe(true);
-    expect(res.paymentRequestId).toBe('PR-1');
-    expect(createFromSource).toHaveBeenCalledOnce();
-    expect(prisma.fleetEarning.update).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ paymentRequestId: 'PR-1', status: 'SENT_TO_TREASURY' }) }));
+  it('an earning being paid through payroll cannot also be paid here', async () => {
+    await expect(markPayablePaid({ model: 'fleetEarning', record: { id: 'e1', status: 'APPROVED', payrollExported: true } }, actor)).rejects.toThrow(/through payroll/);
   });
 });
 
@@ -90,13 +92,24 @@ describe('compliance status & blocking', () => {
   it('parses and sorts alert-day thresholds descending', () => {
     expect(parseAlertDays('7,30,1,90')).toEqual([90, 30, 7, 1]);
   });
-  it('blockingExpiredDocs only returns blocksTrip expired docs', async () => {
-    prisma.complianceDocument.findMany.mockResolvedValue([{ id: 'cd1', kind: 'INSURANCE', blocksTrip: true }]);
-    const docs = await blockingExpiredDocs({ driverId: 'd1', vehicleId: 'v1' });
-    expect(docs).toHaveLength(1);
-    const arg = prisma.complianceDocument.findMany.mock.calls[0][0];
-    expect(arg.where.blocksTrip).toBe(true);
-    expect(arg.where.expiryDate.lt).toBeInstanceOf(Date);
+  // Blocking is decided by the company's requirements: an expired document only blocks a
+  // trip when its requirement does (compliance.service.js evaluateTripCompliance).
+  it('blockingExpiredDocs returns only expired documents whose requirement blocks trips', async () => {
+    const expired = new Date(Date.now() - 5 * 864e5);
+    const context = {
+      companyId: 'c1', setting: null, drivers: new Map(), driverDocs: new Map(),
+      requirements: [
+        { ownerType: 'VEHICLE', typeCode: 'INSURANCE', kind: 'INSURANCE', isActive: true, required: true, blocksTrip: true, operationScopes: 'ALL' },
+        { ownerType: 'VEHICLE', typeCode: 'FIRE_EXTINGUISHER', kind: 'FIRE_EXTINGUISHER', isActive: true, required: true, blocksTrip: false, operationScopes: 'ALL' },
+      ],
+      assetDocs: new Map([['VEHICLE:v1', [
+        { id: 'cd1', typeCode: 'INSURANCE', kind: 'INSURANCE', expiryDate: expired, isCurrent: true, verificationStatus: 'VERIFIED' },
+        { id: 'cd2', typeCode: 'FIRE_EXTINGUISHER', kind: 'FIRE_EXTINGUISHER', expiryDate: expired, isCurrent: true, verificationStatus: 'VERIFIED' },
+      ]]]),
+    };
+    const docs = await blockingExpiredDocs({ companyId: 'c1', vehicleId: 'v1', operation: 'LOCAL', context });
+    expect(docs.map((d) => d.documentId)).toEqual(['cd1']);
+    expect(docs[0]).toMatchObject({ ownerType: 'VEHICLE', blocksTrip: true, status: 'NOT_DISPATCHABLE' });
   });
   it('returns nothing when neither driver nor vehicle supplied', async () => {
     const docs = await blockingExpiredDocs({});
@@ -104,19 +117,17 @@ describe('compliance status & blocking', () => {
   });
 });
 
-describe('workshop parts → inventory', () => {
-  it('issuing from stock decrements inventory, records an OUT movement, and recomputes totals', async () => {
-    prisma.workshopJob.findUnique.mockResolvedValue({ id: 'j1', companyId: 'c1', jobNumber: 'WJ-1', labourCost: '0' });
+describe('workshop parts → Stores', () => {
+  it('a part from stock goes out of Stores at the average cost, tied to the job, truck and trip', async () => {
+    prisma.workshopJob.findUnique.mockResolvedValue({ id: 'j1', companyId: 'c1', jobNumber: 'WJ-1', labourCost: '0', vehicleId: 'v1', sourceTripId: 't1' });
+    stores.issueStock.mockResolvedValueOnce({ unitCost: 80, item: { name: 'Brake pad' } });
     const part = await issuePart('j1', { name: 'Brake pad', quantity: 2, unitCost: 75, issuedFromStock: true, inventoryItemId: 'i1' }, actor);
-    expect(part.totalCost).toBe('150.00');
+    expect(stores.issueStock).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ companyId: 'c1', warehouseId: 'wh-main', itemId: 'i1', quantity: 2, jobId: 'j1', vehicleId: 'v1', tripId: 't1' }));
+    expect(part.totalCost).toBe('160.00');
   });
-  it('rejects issuing more than available stock', async () => {
+  it('rejects issuing more than the store holds', async () => {
     prisma.workshopJob.findUnique.mockResolvedValue({ id: 'j1', companyId: 'c1', jobNumber: 'WJ-1', labourCost: '0' });
-    prisma.$transaction.mockImplementationOnce(async (fn) => fn({
-      $executeRaw: vi.fn(),
-      inventoryItem: { findUnique: vi.fn(async () => ({ id: 'i1', name: 'Brake pad', quantity: 1 })), update: vi.fn(), updateMany: vi.fn(async ({ where }) => ({ count: 1 >= where.quantity.gte ? 1 : 0 })) },
-      stockMovement: { create: vi.fn() }, workshopPart: { create: vi.fn(), findMany: vi.fn(async () => []) }, workshopJob: { update: vi.fn(), findUnique: vi.fn(async () => ({ labourCost: '0' })) },
-    }));
-    await expect(issuePart('j1', { name: 'Brake pad', quantity: 5, unitCost: 75, issuedFromStock: true, inventoryItemId: 'i1' }, actor)).rejects.toThrow(/Insufficient stock/);
+    stores.issueStock.mockRejectedValueOnce(new Error('Not enough Brake pad in stock: 1 pcs free to issue'));
+    await expect(issuePart('j1', { name: 'Brake pad', quantity: 5, unitCost: 75, issuedFromStock: true, inventoryItemId: 'i1' }, actor)).rejects.toThrow(/Not enough Brake pad/);
   });
 });

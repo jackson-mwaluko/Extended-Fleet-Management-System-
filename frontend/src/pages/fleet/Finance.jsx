@@ -1,5 +1,5 @@
 import { useEffect, useState, useCallback } from 'react';
-import { Box, Card, Tabs, Tab, Button, Stack, TextField, MenuItem, Dialog, DialogTitle, DialogContent, DialogActions, Grid, Chip, Table, TableHead, TableRow, TableCell, TableBody, Typography } from '@mui/material';
+import { Box, Card, Checkbox, FormControlLabel, Tabs, Tab, Button, Stack, TextField, MenuItem, Dialog, DialogTitle, DialogContent, DialogActions, Grid, Chip, Table, TableHead, TableRow, TableCell, TableBody, Typography } from '@mui/material';
 import AddIcon from '@mui/icons-material/Add';
 import { api } from '../../api/client.js';
 
@@ -131,7 +131,11 @@ export default function Finance() {
                     <TableCell>{categoryLabel(r)}</TableCell>
                     <TableCell>{r.description || '—'}{r.payee ? <Typography variant="caption" display="block" color="text.secondary">to {r.payee}{r.paymentMethod ? ` · ${pretty(r.paymentMethod)}` : ''}</Typography> : null}{r.rejectionReason ? <Typography variant="caption" display="block" color="error.main">{r.rejectionReason}</Typography> : null}</TableCell>
                     <TableCell>{trips.find((t) => t.id === r.tripId)?.number || (r.tripId ? 'Linked' : '—')}</TableCell>
-                    <TableCell>{money(r.amount, r.currency)}</TableCell>
+                    <TableCell>
+                      {money(r.amount, r.currency)}
+                      {r.isEmergency && <Chip size="small" color="error" label="Emergency" sx={{ ml: 0.75, height: 20, fontSize: 11, fontWeight: 800 }} />}
+                      {r.plannedAmount != null && <Typography variant="caption" display="block" color={Number(r.amount) > Number(r.plannedAmount) ? 'error.main' : 'text.secondary'}>{`Plan left ${money(r.plannedAmount, r.currency)}`}</Typography>}
+                    </TableCell>
                     <TableCell>
                       <Chip size="small" color={approvalColor(r.status)} label={r.chain ? `Level ${Math.min(r.chain.done + 1, r.chain.total)} of ${r.chain.total}` : pretty(r.status)} />
                       {r.chain?.approvals?.map((a) => <Typography key={a.step} variant="caption" display="block" color="text.secondary">{`✓ ${a.level}: ${a.by?.name || '—'} · ${stamp(a.at)}`}</Typography>)}
@@ -181,6 +185,14 @@ export default function Finance() {
                 <Grid item xs={6}><TextField fullWidth size="small" label="Paid to (supplier / recipient)" value={form.payee || ''} onChange={(e) => setForm((f) => ({ ...f, payee: e.target.value }))} /></Grid>
                 <Grid item xs={6}><TextField select fullWidth size="small" label="Payment method" value={form.paymentMethod || ''} onChange={(e) => setForm((f) => ({ ...f, paymentMethod: e.target.value }))}>{['CASH', 'CARD', 'MOBILE_MONEY', 'BANK', 'VOUCHER', 'COMPANY_ACCOUNT'].map((m) => <MenuItem key={m} value={m}>{pretty(m)}</MenuItem>)}</TextField></Grid>
                 <Grid item xs={12}><TextField fullWidth size="small" multiline minRows={2} label="Notes" value={form.notes || ''} onChange={(e) => setForm((f) => ({ ...f, notes: e.target.value }))} /></Grid>
+                {!form.id && (
+                  <Grid item xs={12}>
+                    <FormControlLabel
+                      control={<Checkbox checked={!!form.isEmergency} onChange={(e) => setForm((f) => ({ ...f, isEmergency: e.target.checked }))} color="error" />}
+                      label={<Box><Typography fontWeight={700} fontSize={14}>Emergency</Typography><Typography variant="caption" color="text.secondary">Goes straight to the emergency approvers as well; one of them can approve it at once.</Typography></Box>}
+                    />
+                  </Grid>
+                )}
                 <Grid item xs={12}>
                   <Stack direction="row" spacing={1} alignItems="center">
                     <Button component="label" size="small" variant="outlined" disabled={uploading}>

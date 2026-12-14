@@ -121,6 +121,49 @@ describe('approval chain', () => {
     await expect(svc.approveExpense('x2', people.om)).rejects.toMatchObject({ statusCode: 403 });
   });
 
+  it('sends an expense over its plan one band up, and shows planned vs asked in the inbox', async () => {
+    await svc.saveChain('cA', {
+      bands: [
+        { upTo: 1000, levels: [{ roles: ['OPERATIONS_MANAGER'] }] },
+        { upTo: null, levels: [{ roles: ['OPERATIONS_MANAGER'] }, { roles: ['FINANCE_MANAGER'] }] },
+      ],
+    }, people.sa);
+    const within = { ...expense('p1', 800), plannedAmount: 900 };
+    db.expenses.set('p1', within);
+    await svc.onSubmitted(within, 'driver');
+    expect((await svc.approveExpense('p1', people.om)).status).toBe('APPROVED');
+
+    const over = { ...expense('p2', 800), plannedAmount: 500 };
+    db.expenses.set('p2', over);
+    await svc.onSubmitted(over, 'driver');
+    expect(db.history.at(-1).changes).toMatchObject({ overPlan: true, plannedAmount: 500, escalated: true });
+    const { others, mine } = await svc.approvalsInbox(people.om);
+    expect([...mine, ...others].find((x) => x.id === 'p2')).toMatchObject({ plannedAmount: 500, overPlan: true, isEmergency: false, total: 2 });
+    expect((await svc.approveExpense('p2', people.om)).status).toBe('COORDINATOR_APPROVED');
+    expect((await svc.approveExpense('p2', people.fm)).status).toBe('APPROVED');
+    expect(svc.overPlan({ amount: 500, plannedAmount: 500 })).toBe(false);
+    expect(svc.overPlan({ amount: 500, plannedAmount: null })).toBe(false);
+  });
+
+  it('an emergency goes to the emergency approvers at once; their approval completes it and the skipped levels are told', async () => {
+    await svc.saveChain('cA', { bands: [{ upTo: null, levels: [{ roles: ['TRANSPORT_COORDINATOR'] }, { roles: ['OPERATIONS_MANAGER'] }, { roles: ['FINANCE_MANAGER'] }] }], emergency: { userIds: ['boss'] } }, people.sa);
+    const e = { ...expense('em1', 250000), isEmergency: true, description: 'Tyre burst' };
+    db.expenses.set('em1', e);
+    await svc.onSubmitted(e, 'driver');
+    expect(db.notes.some((n) => n.userId === 'boss' && /Emergency/.test(n.title))).toBe(true);
+    db.notes.length = 0;
+    expect((await svc.approveExpense('em1', people.boss)).status).toBe('APPROVED');
+    expect(db.history.at(-1).changes).toMatchObject({ emergency: true, completesEmergency: true });
+    const told = db.notes.filter((n) => /for your review/.test(n.title)).map((n) => n.userId).sort();
+    expect(told).toEqual(['fm', 'om', 'tc']);
+    expect(db.notes.find((n) => n.userId === 'driver').message).toMatch(/emergency/);
+
+    // Not marked emergency: the emergency approver still moves it one level only.
+    const plain = expense('em2', 250000);
+    await svc.onSubmitted(plain, 'driver');
+    expect((await svc.approveExpense('em2', people.boss)).status).toBe('COORDINATOR_APPROVED');
+  });
+
   it('returns only from the level it waits at, and rejecting needs a reason', async () => {
     const e = expense('r1', 5000);
     await svc.onSubmitted(e, 'driver');

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import BuildIcon from '@mui/icons-material/BuildOutlined';
 import { Box, Button, Card, Chip, Dialog, DialogActions, DialogContent, DialogTitle, Grid, MenuItem, Stack, Table, TableBody, TableCell, TableHead, TableRow, TextField, Typography } from '@mui/material';
 import { alpha } from '@mui/material/styles';
 import AddIcon from '@mui/icons-material/Add';
@@ -13,6 +14,7 @@ import { useToast } from '../../context/ToastContext.jsx';
 import { pretty } from '../fleet/_shared.js';
 import { softCard } from '../fleet/_ui.jsx';
 import { SheqShell, SheqKpiCard, SheqFormDialog, SheqQueueTabs } from './_ui.jsx';
+import SendToWorkshopDialog, { WorkshopJobChip } from '../workshop/SendToWorkshop.jsx';
 
 const TYPES = ['NON_CONFORMITY', 'CUSTOMER_COMPLAINT', 'CARGO_DAMAGE', 'SERVICE_FAILURE', 'SUPPLIER_NONCONFORMITY', 'PROCESS_DEVIATION', 'DOCUMENT_CONTROL', 'OTHER'];
 const SEV = ['MINOR', 'MODERATE', 'SERIOUS', 'CRITICAL'];
@@ -49,7 +51,14 @@ export default function SheqQuality() {
   const [closeTarget, setCloseTarget] = useState(null);
   const [closeComment, setCloseComment] = useState('');
 
-  const load = useCallback(() => api.get('/sheq/quality/ncrs').then((r) => setRows(r.data.data || [])).catch(() => setRows([])), []);
+  const [toWorkshop, setToWorkshop] = useState(null);
+  const [jobs, setJobs] = useState({});
+  const load = useCallback(() => api.get('/sheq/quality/ncrs').then((r) => {
+    const list = r.data.data || [];
+    setRows(list);
+    // Which NCRs already have a workshop job card.
+    if (list.length) api.get('/workshop/sheq-requests/links', { params: { kind: 'NCR', refs: list.map((x) => x.ncrNumber).join(',') }, _silent: true }).then((l) => setJobs(l.data.data || {})).catch(() => setJobs({}));
+  }).catch(() => setRows([])), []);
   useEffect(() => { load(); }, [load]);
 
   const shown = useMemo(() => (filter ? rows.filter((x) => x.status === filter) : rows), [rows, filter]);
@@ -110,6 +119,7 @@ export default function SheqQuality() {
                   <TableCell><Chip size="small" label={pretty(x.status)} sx={chipSx(statusColor(x.status))} /></TableCell>
                   <TableCell align="right"><Stack direction="row" spacing={0.5} justifyContent="flex-end" flexWrap="wrap" useFlexGap>
                     {(NEXT_STATUS[x.status] || []).map((s) => <Button key={s} size="small" onClick={() => patch(x.id, { status: s })} sx={btnSx}>{pretty(s)}</Button>)}
+                    {jobs[x.ncrNumber] ? <WorkshopJobChip job={jobs[x.ncrNumber]} /> : x.status !== 'CLOSED' && <Button size="small" startIcon={<BuildIcon />} onClick={() => setToWorkshop(x)} sx={btnSx}>Send to workshop</Button>}
                     {x.status !== 'CLOSED' && <Button size="small" color="success" startIcon={<TaskAltIcon />} onClick={() => { setCloseTarget(x); setCloseComment(''); }} sx={btnSx}>Close</Button>}
                   </Stack></TableCell>
                 </TableRow>
@@ -140,6 +150,11 @@ export default function SheqQuality() {
         </Stack></DialogContent>
         <DialogActions sx={{ px: 3, py: 2 }}><Button onClick={() => setDialog(false)} disabled={saving} sx={btnSx}>Cancel</Button><Button variant="contained" disableElevation disabled={saving} onClick={save} sx={{ borderRadius: 3, textTransform: 'none', fontWeight: 800 }}>{saving ? 'Saving…' : 'Save'}</Button></DialogActions>
       </Dialog>
+
+      {toWorkshop && (
+        <SendToWorkshopDialog kind="NCR" recordId={toWorkshop.id} vehicleId={toWorkshop.relatedVehicleId} label={`${toWorkshop.ncrNumber}: ${toWorkshop.nonconformity}`}
+          onClose={() => setToWorkshop(null)} onDone={() => { setToWorkshop(null); load(); }} />
+      )}
 
       <SheqFormDialog
         open={!!closeTarget}

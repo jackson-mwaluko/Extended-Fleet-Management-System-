@@ -244,7 +244,7 @@ export default function Login() {
             </button>
           </form>
 
-          <p className="fleet-login__foot">Six Continental Group · Fleet Management System</p>
+          <p className="fleet-login__foot">Fleet Management System</p>
         </div>
       </main>
       </div>

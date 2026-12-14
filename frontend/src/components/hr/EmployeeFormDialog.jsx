@@ -11,6 +11,8 @@
  * employee's profile.
  */
 import { useEffect, useMemo, useRef, useState } from 'react';
+import useMediaQuery from '@mui/material/useMediaQuery';
+import Autocomplete from '@mui/material/Autocomplete';
 import {
   Alert, Box, Button, Chip, CircularProgress, Dialog, DialogActions, DialogContent, Divider, FormControlLabel, Grid, IconButton,
   InputAdornment, MenuItem, Stack, Switch, Tab, Tabs, TextField, Tooltip, Typography,
@@ -33,6 +35,7 @@ import CheckCircleIcon from '@mui/icons-material/CheckCircleRounded';
 import PendingIcon from '@mui/icons-material/RadioButtonUncheckedRounded';
 import DeleteIcon from '@mui/icons-material/DeleteOutlineRounded';
 import AddIcon from '@mui/icons-material/AddRounded';
+import BankIcon from '@mui/icons-material/AccountBalanceOutlined';
 import { api } from '../../api/client.js';
 import { TYPE } from '../../theme/typeScale.js';
 
@@ -108,7 +111,24 @@ const blank = {
   employmentStartDate: today(), status: 'ACTIVE', staffType: 'STAFF', makeUser: true, userRole: 'EMPLOYEE',
   assignedVehicleId: '', assignedCoordinatorId: '', licenceNumber: '', licenceClass: '', licenceIssue: '', licenceExpiry: '', category: 'GENERAL',
   qualifications: [], experiences: [], certifications: [], files: [],
+  bank: { bankName: '', branchName: '', accountName: '', accountNumber: '', swiftCode: '', currency: 'TZS' }, bankId: null, bankSaved: null, bankStatus: null,
 };
+
+/** Banks people usually pick; any other name can be typed. */
+export const COMMON_BANKS = ['CRDB Bank', 'NMB Bank', 'NBC Bank', 'Stanbic Bank', 'Absa Bank', 'Exim Bank', 'Diamond Trust Bank (DTB)', 'Equity Bank', 'KCB Bank', 'Azania Bank', 'TCB Bank', 'Standard Chartered', 'I&M Bank', 'Access Bank', 'Akiba Commercial Bank', 'Amana Bank', 'Mwalimu Commercial Bank'];
+const BANK_FIELDS = ['bankName', 'branchName', 'accountName', 'accountNumber', 'swiftCode', 'currency'];
+const bankStarted = (b) => Boolean(b && (b.bankName.trim() || b.accountNumber.trim()));
+/** The bank fields that differ from what is saved (all of them for a new account). */
+export function bankChanges(form) {
+  const b = form.bank;
+  const out = {};
+  for (const k of BANK_FIELDS) {
+    const v = String(b[k] ?? '').trim();
+    if (!form.bankSaved || v !== String(form.bankSaved[k] ?? '').trim()) out[k] = v;
+  }
+  if (!out.accountName && !form.bankSaved) out.accountName = form.fullName.trim();
+  return out;
+}
 
 export function formFromEmployee(row) {
   return {
@@ -125,8 +145,8 @@ export function formFromEmployee(row) {
 }
 
 /** Problems per step; empty object when the form can be saved. */
-export function validateEmployee(form, { creating, positions = [], canDocs = true }) {
-  const errors = { basic: [], employment: [], driver: [], background: [], documents: [] };
+export function validateEmployee(form, { creating, positions = [], canDocs = true, canBank = false }) {
+  const errors = { basic: [], employment: [], driver: [], bank: [], background: [], documents: [] };
   const name = splitName(form.fullName);
   const driver = form.staffType === 'DRIVER';
   if (!name.firstName || !name.lastName) errors.basic.push('Enter the full name (at least first and last name).');
@@ -143,6 +163,11 @@ export function validateEmployee(form, { creating, positions = [], canDocs = tru
   if (driver && creating) {
     if (!form.licenceNumber.trim()) errors.driver.push('Enter the driving licence number.');
     if (!form.licenceExpiry) errors.driver.push('Enter the licence expiry date.');
+  }
+  if (canBank && form.bank && (bankStarted(form.bank) || form.bankId)) {
+    if (!form.bank.bankName.trim()) errors.bank.push('Enter the bank name.');
+    if (!form.bank.accountNumber.trim()) errors.bank.push('Enter the account number.');
+    else if (!/^[0-9A-Za-z -]{5,40}$/.test(form.bank.accountNumber.trim())) errors.bank.push('The account number should be 5 to 40 digits or letters.');
   }
   if (creating) {
     if (!form.qualifications.length) errors.background.push('Add at least one education record.');
@@ -240,7 +265,8 @@ const small = (props) => ({ fullWidth: true, size: 'small', sx: fieldSx, ...prop
 
 /* ── Dialog ─────────────────────────────────────────────────────────────── */
 
-export default function EmployeeFormDialog({ open, mode = 'create', initial, lookups, canDocs = true, onClose, onSaved, toast }) {
+export default function EmployeeFormDialog({ open, mode = 'create', initial, lookups, canDocs = true, canBank = false, onClose, onSaved, toast }) {
+  const phone = useMediaQuery((t) => t.breakpoints.down('sm'));
   const creating = mode === 'create';
   const [form, setForm] = useState(blank);
   const [step, setStep] = useState('basic');
@@ -256,16 +282,31 @@ export default function EmployeeFormDialog({ open, mode = 'create', initial, loo
     setStep('basic'); setTried(false); setSaving(false);
   }, [open, initial]);
 
+  // Editing: show the primary bank account already on file.
+  useEffect(() => {
+    if (!open || creating || !canBank || !initial?.id) return undefined;
+    let live = true;
+    api.get(`/hr/employees/${initial.id}/bank-accounts`).then((r) => {
+      const list = r.data?.data || [];
+      const acct = list.find((a) => a.isPrimary) || list[0];
+      if (!live || !acct) return;
+      const bank = Object.fromEntries(BANK_FIELDS.map((k) => [k, acct[k] || (k === 'currency' ? 'TZS' : '')]));
+      setForm((f) => ({ ...f, bank, bankSaved: bank, bankId: acct.id, bankStatus: acct.verificationStatus || null }));
+    }).catch(() => {});
+    return () => { live = false; };
+  }, [open, creating, canBank, initial?.id]);
+
   const set = (patch) => setForm((f) => ({ ...f, ...(typeof patch === 'function' ? patch(f) : patch) }));
   const driver = form.staffType === 'DRIVER';
   const steps = [
     { key: 'basic', label: 'Basic Information', icon: <PersonIcon fontSize="small" /> },
     { key: 'employment', label: 'Employment Details', icon: <WorkIcon fontSize="small" /> },
     ...(driver ? [{ key: 'driver', label: 'Driver Details', icon: <DriverIcon fontSize="small" /> }] : []),
+    ...(canBank ? [{ key: 'bank', label: 'Bank Details', icon: <BankIcon fontSize="small" /> }] : []),
     ...(creating ? [{ key: 'background', label: 'Qualifications', icon: <SchoolIcon fontSize="small" /> }, { key: 'documents', label: 'Documents', icon: <DocIcon fontSize="small" /> }] : []),
   ];
   const at = Math.max(0, steps.findIndex((s) => s.key === step));
-  const errors = useMemo(() => validateEmployee(form, { creating, positions: lookups.positions, canDocs }), [form, creating, lookups.positions, canDocs]);
+  const errors = useMemo(() => validateEmployee(form, { creating, positions: lookups.positions, canDocs, canBank }), [form, creating, lookups.positions, canDocs, canBank]);
   const checklist = hiringChecklist(form.staffType);
   const companyMatch = (x) => !form.companyId || !x.companyId || x.companyId === form.companyId;
 
@@ -315,6 +356,14 @@ export default function EmployeeFormDialog({ open, mode = 'create', initial, loo
           try { await api.post(`/hr/employees/${employee.id}/documents`, body, { _silent: true }); } catch { failed.push(f.title || f.file.name); }
         }
       }
+      // Bank details: a new account, or only the fields that changed on the one on file.
+      if (canBank && employee?.id && bankStarted(form.bank)) {
+        const changes = bankChanges(form);
+        try {
+          if (form.bankId && Object.keys(changes).length) await api.patch(`/hr/employees/${employee.id}/bank-accounts/${form.bankId}`, changes, { _silent: true });
+          else if (!form.bankId) await api.post(`/hr/employees/${employee.id}/bank-accounts`, { ...changes, isPrimary: true }, { _silent: true });
+        } catch (e) { failed = [...failed, `bank details (${e.response?.data?.message || 'not saved'})`]; }
+      }
       onSaved?.({ employee, account: data.account, fleetStatus: data.fleetStatus, failedUploads: failed });
     } catch (e) {
       toast?.error?.(e.response?.data?.message || 'Could not save the employee');
@@ -326,8 +375,9 @@ export default function EmployeeFormDialog({ open, mode = 'create', initial, loo
   const showErr = (key) => (tried || key !== step) && errors[key];
 
   return (
-    <Dialog open={open} onClose={saving ? undefined : onClose} maxWidth="md" fullWidth PaperProps={{ sx: { borderRadius: '16px' } }} aria-labelledby="employee-form-title">
-      <Box sx={{ px: 3, pt: 2.5, pb: 1 }}>
+    <Dialog open={open} onClose={saving ? undefined : onClose} maxWidth="md" fullWidth fullScreen={phone} aria-labelledby="employee-form-title"
+      PaperProps={{ sx: { borderRadius: phone ? 0 : '16px', display: 'flex', flexDirection: 'column', maxHeight: phone ? '100dvh' : 'calc(100dvh - 48px)', m: phone ? 0 : 3 } }}>
+      <Box sx={{ px: { xs: 2, sm: 3 }, pt: 2.5, pb: 1, flexShrink: 0 }}>
         <Stack direction="row" spacing={2} alignItems="center">
           <Box sx={{ width: 52, height: 52, borderRadius: '14px', display: 'grid', placeItems: 'center', color: 'primary.main', bgcolor: (t) => alpha(t.palette.primary.main, 0.1) }}>
             {creating ? <PersonAddIcon /> : <EditIcon />}
@@ -347,7 +397,8 @@ export default function EmployeeFormDialog({ open, mode = 'create', initial, loo
         </Tabs>
       </Box>
 
-      <DialogContent sx={{ px: 3, pt: 2, minHeight: 420 }}>
+      {/* Only the fields scroll; the title, steps and buttons stay in view. */}
+      <DialogContent sx={{ px: { xs: 2, sm: 3 }, pt: 2, flex: '1 1 auto', minHeight: 0, overflowY: 'auto' }}>
         {tried && errors[steps[at].key] && (
           <Alert severity="error" sx={{ mb: 2, borderRadius: '12px' }}>
             {errors[steps[at].key].map((e) => <div key={e}>{e}</div>)}
@@ -458,6 +509,29 @@ export default function EmployeeFormDialog({ open, mode = 'create', initial, loo
           </Grid>
         )}
 
+        {steps[at].key === 'bank' && (
+          <Grid container spacing={2}>
+            <Grid item xs={12}>
+              <Alert severity="info" icon={<BankIcon fontSize="small" />} sx={{ borderRadius: '12px', fontSize: TYPE.small }}>
+                Salary is paid into this account. {form.bankId ? 'Changing the bank or account number sends it back to payroll to be checked.' : 'Optional now: you can add it later from the Bank tab.'}
+              </Alert>
+            </Grid>
+            {form.bankId && form.bankStatus && (
+              <Grid item xs={12}><Chip size="small" variant="outlined" color={form.bankStatus === 'VERIFIED' ? 'success' : form.bankStatus === 'REJECTED' ? 'error' : 'warning'} label={`Payroll check: ${pretty(form.bankStatus)}`} /></Grid>
+            )}
+            <F label="Bank Name" required={bankStarted(form.bank)}>
+              <Autocomplete freeSolo options={COMMON_BANKS} value={form.bank.bankName} inputValue={form.bank.bankName}
+                onInputChange={(_e, v) => set((f) => ({ bank: { ...f.bank, bankName: v || '' } }))}
+                renderInput={(params) => <TextField {...params} {...small({ placeholder: 'e.g. CRDB Bank', inputProps: { ...params.inputProps, 'aria-label': 'Bank name' } })} />} />
+            </F>
+            <F label="Branch"><TextField {...small({ placeholder: 'e.g. Kariakoo', value: form.bank.branchName, onChange: (e) => set((f) => ({ bank: { ...f.bank, branchName: e.target.value } })), inputProps: { 'aria-label': 'Branch' } })} /></F>
+            <F label="Account Number" required={bankStarted(form.bank)}><TextField {...small({ value: form.bank.accountNumber, onChange: (e) => set((f) => ({ bank: { ...f.bank, accountNumber: e.target.value.replace(/[^0-9A-Za-z -]/g, '') } })), inputProps: { 'aria-label': 'Account number', inputMode: 'numeric' } })} /></F>
+            <F label="Account Name" hint="As the bank has it. Leave empty to use the employee’s full name."><TextField {...small({ placeholder: form.fullName || 'Name on the account', value: form.bank.accountName, onChange: (e) => set((f) => ({ bank: { ...f.bank, accountName: e.target.value } })), inputProps: { 'aria-label': 'Account name' } })} /></F>
+            <F label="SWIFT / BIC" hint="Only needed for some transfers."><TextField {...small({ value: form.bank.swiftCode, onChange: (e) => set((f) => ({ bank: { ...f.bank, swiftCode: e.target.value.toUpperCase() } })), inputProps: { 'aria-label': 'SWIFT code' } })} /></F>
+            <F label="Currency"><Select allowNone={false} value={form.bank.currency || 'TZS'} onChange={(currency) => set((f) => ({ bank: { ...f.bank, currency } }))} options={['TZS', 'USD', 'KES', 'UGX', 'EUR'].map((c) => ({ value: c, label: c }))} inputProps={{ 'aria-label': 'Currency' }} /></F>
+          </Grid>
+        )}
+
         {steps[at].key === 'background' && (
           <Stack spacing={3}>
             <Alert severity="info" icon={<SchoolIcon />} sx={{ borderRadius: '12px' }}>
@@ -546,7 +620,7 @@ export default function EmployeeFormDialog({ open, mode = 'create', initial, loo
         )}
       </DialogContent>
 
-      <DialogActions sx={{ px: 3, py: 2, gap: 1 }}>
+      <DialogActions sx={{ px: { xs: 2, sm: 3 }, py: 2, gap: 1, flexShrink: 0, flexWrap: 'wrap' }}>
         {creating && tried && Object.keys(errors).length > 0 && (
           <Chip size="small" color="error" variant="outlined" label={`${Object.values(errors).flat().length} item(s) to complete`} sx={{ mr: 'auto' }} />
         )}

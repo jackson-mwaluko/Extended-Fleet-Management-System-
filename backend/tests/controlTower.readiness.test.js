@@ -4,6 +4,8 @@ vi.mock('../src/config/prisma.js', () => ({ default: Object.fromEntries([
   'vehicle', 'vehicleTrailerAssignment', 'trailer', 'driverProfile', 'fleetSetting',
   'workshopJob', 'serviceReport', 'operationalHold', 'complianceDocument',
   'driverDocument', 'fleetComplianceType', 'fleetComplianceRequirement', 'asset', 'route',
+  // Readiness also checks the driver's mandatory SHEQ training (sheq/trainingEligibility.service).
+  'sheqTrainingCourse', 'sheqTrainingRequirement',
 ].map(name => [name, Object.fromEntries(['findMany', 'findFirst', 'findUnique', 'createMany'].map(method => [method, vi.fn()]))])) }));
 
 import prisma from '../src/config/prisma.js';

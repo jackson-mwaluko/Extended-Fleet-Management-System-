@@ -22,7 +22,7 @@ final vehicleIssuesProvider = FutureProvider.autoDispose<List<Json>>((ref) async
 });
 
 final workshopInboxCountProvider = Provider.autoDispose<int>((ref) =>
-    (ref.watch(stockRequestsProvider).value?.length ?? 0) + (ref.watch(vehicleIssuesProvider).value?.length ?? 0));
+    (ref.watch(stockRequestsProvider).value?.length ?? 0) + (ref.watch(vehicleIssuesProvider).value?.length ?? 0) + (ref.watch(storeRequisitionsProvider).value?.length ?? 0));
 
 /// Job card lifecycle (services/workshop/job.service.js). First entry is the
 /// usual next step; RELEASED goes through the release endpoint instead.
@@ -36,8 +36,23 @@ const jobNext = <String, List<String>>{
   'AWAITING_APPROVAL': ['UNDER_REPAIR', 'WAITING_FOR_PARTS'],
   'WAITING_FOR_PARTS': ['UNDER_REPAIR'],
   'UNDER_REPAIR': ['COMPLETED', 'WAITING_FOR_PARTS'],
+  // An outside garage holding the truck until Finance pays (set on the web job card).
+  'AWAITING_PAYMENT': ['COMPLETED', 'UNDER_REPAIR'],
   'TESTING': ['COMPLETED', 'UNDER_REPAIR'],
 };
 const awaitingSheqStatuses = {'COMPLETED', 'TESTING'};
 
-const jobStages = ['REPORTED', 'DIAGNOSIS', 'WAITING_FOR_PARTS', 'UNDER_REPAIR', 'COMPLETED', 'RELEASED'];
+const jobStages = ['REPORTED', 'DIAGNOSIS', 'WAITING_FOR_PARTS', 'UNDER_REPAIR', 'AWAITING_PAYMENT', 'COMPLETED', 'RELEASED'];
+
+/// Roles that approve Stores requisitions (services/stores/requisitions.service.js); SHEQ Manager only for PPE.
+const requisitionApprovers = {'SUPER_ADMIN', 'WORKSHOP_MANAGER', 'DEPARTMENT_MANAGER'};
+bool canApproveRequisition(String role, Json r) =>
+    requisitionApprovers.contains(role) || (role == 'SHEQ_MANAGER' && r.str('purpose') == 'PPE');
+
+/// Stores requisitions waiting for approval (GET /workshop/stores/requisitions?status=SUBMITTED).
+final storeRequisitionsProvider = FutureProvider.autoDispose<List<Json>>((ref) async {
+  ref.watch(actingCompanyProvider);
+  final role = ref.watch(sessionProvider).role;
+  if (!requisitionApprovers.contains(role) && role != 'SHEQ_MANAGER') return const [];
+  return asJsonList(await ref.watch(apiProvider).get('/workshop/stores/requisitions', query: {'status': 'SUBMITTED'}));
+});

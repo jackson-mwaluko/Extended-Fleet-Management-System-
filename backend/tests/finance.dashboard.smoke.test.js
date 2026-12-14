@@ -8,6 +8,7 @@ vi.mock('../src/config/prisma.js', () => {
 });
 vi.mock('../src/utils/companyScope.js', async (orig) => ({ ...(await orig()), canAccessCompany: () => true }));
 const { dashboard, routeProfitability, filterOptions, recentTransactions, transactions } = await import('../src/controllers/finance/reportsController.js');
+const { default: prisma } = await import('../src/config/prisma.js');
 it('builds the dashboard on an empty database', async () => {
   const req = { user: { id: 'u1', role: 'SUPER_ADMIN', companyId: 'c1' }, query: { from: '2026-12-01', to: '2026-12-12' }, headers: { 'x-acting-company': 'c1' }, get: () => 'c1' };
   let out; let err;
@@ -19,6 +20,38 @@ it('builds the dashboard on an empty database', async () => {
   expect(out.data.kpis.revenue).toBe(0);
   expect(out.data.losses.fuel).toMatchObject({ lost: 0, recovered: 0, outstanding: 0 });
   expect(out.data.recentTransactions).toEqual([]);
+  expect(out.data.trend).toHaveLength(6);
+});
+
+it('returns the headline figures before loading dashboard details', async () => {
+  vi.clearAllMocks();
+  const date = new Date('2026-12-04T08:00:00Z');
+  prisma.trip.findMany.mockResolvedValueOnce([{ id: 't1', vehicleId: 'v1', status: 'DELIVERED', offloadedAt: date, actualRevenue: 6500, currency: 'TZS', standardDistanceKm: 3900 }]);
+  prisma.fuelTransaction.findMany.mockResolvedValueOnce([{ id: 'f1', tripId: 't1', vehicleId: 'v1', driverId: 'd1', filledAt: date, totalAmount: 1324, currency: 'TZS', litres: 300 }]);
+  const req = { user: { id: 'u1', role: 'SUPER_ADMIN', companyId: 'c1' }, query: { from: '2026-12-01', to: '2026-12-12', currency: 'TZS', view: 'summary' }, headers: {}, get: () => null };
+  const res = { json: vi.fn() };
+  const next = vi.fn();
+  await dashboard(req, res, next);
+  expect(next).not.toHaveBeenCalled();
+  const { data } = res.json.mock.calls[0][0];
+  expect(data.kpis).toMatchObject({ revenue: 6500, operatingCost: 1324, contribution: 5176, costDistanceKm: 3900, costTrips: 1 });
+  expect(data.series.points.find((point) => point.bucket === '2026-12-04')).toMatchObject({ revenue: 6500, cost: 1324 });
+  expect(prisma.fuelTransaction.findMany).toHaveBeenCalledTimes(1);
+  expect(prisma.trip.findMany.mock.calls.filter(([query]) => query.select.standardDistanceKm)).toHaveLength(1);
+  expect(prisma.finAccount.findMany).not.toHaveBeenCalled();
+  expect(prisma.tripFinancialReview.findMany).not.toHaveBeenCalled();
+});
+
+it('loads the web details without the extra six-month ledger or truck estimates', async () => {
+  vi.clearAllMocks();
+  const req = { user: { id: 'u1', role: 'SUPER_ADMIN', companyId: 'c1' }, query: { from: '2026-12-01', to: '2026-12-12', view: 'web' }, headers: {}, get: () => null };
+  const res = { json: vi.fn() };
+  const next = vi.fn();
+  await dashboard(req, res, next);
+  expect(next).not.toHaveBeenCalled();
+  expect(res.json.mock.calls[0][0].data).toMatchObject({ previous: { revenue: 0 }, trend: [], topRoutes: [], accounts: [] });
+  expect(prisma.fuelTransaction.findMany).toHaveBeenCalledTimes(2);
+  expect(prisma.trip.groupBy).not.toHaveBeenCalled();
 });
 
 it('lists the latest costs, revenue, receipts and supplier payments newest first', () => {

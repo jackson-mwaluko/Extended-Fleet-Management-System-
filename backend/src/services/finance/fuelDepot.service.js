@@ -63,7 +63,8 @@ export function receiveFuel({ companyId, depotId, litres, unitCost, currency, mo
 }
 
 /** Fill a truck from the depot: stock out, and the truck's fuel transaction at average cost. */
-export function issueFuel({ companyId, depotId, litres, vehicleId, tripId = null, driverId = null, odometer = null, movedAt = new Date(), reference, note, userId }) {
+// purpose WORKSHOP (with workshopJobId): fuel for a job card's road test or engine run, kept apart from trip fuel.
+export function issueFuel({ companyId, depotId, litres, vehicleId, tripId = null, driverId = null, odometer = null, movedAt = new Date(), reference, note, userId, purpose = 'TRIP', workshopJobId = null }) {
   if (!(Number(litres) > 0)) throw ApiError.badRequest('Litres must be greater than zero');
   if (!vehicleId) throw ApiError.badRequest('Choose the truck being filled');
   return withRetry(() => prisma.$transaction(async (tx) => {
@@ -83,6 +84,7 @@ export function issueFuel({ companyId, depotId, litres, vehicleId, tripId = null
         litres: Number(litres), pricePerLitre: round2(depot.avgCost), totalAmount: next.cost, currency: depot.currency,
         stationName: depot.name, odometer: odometer ?? null, voucherNumber: reference || null, filledAt: movedAt,
         paymentMethod: 'DEPOT', depotId: depot.id, supplierName: depot.name,
+        purpose: purpose === 'WORKSHOP' ? 'WORKSHOP' : 'TRIP', workshopJobId: purpose === 'WORKSHOP' ? workshopJobId : null,
         // Issued from the company's own stock: the issue note is the evidence.
         reconciled: true, reconciledAt: new Date(), reconciledById: userId, reconcileNote: 'Issued from depot stock',
         createdById: userId,

@@ -38,6 +38,10 @@ it('rejects multiple rows for the same truck even with the same driver', async (
 });
 
 it('rechecks at commit and reports the trip created after preview', async () => {
+  // A new shipment needs a trailer and a driver; this row has both, so it passes preview and meets the commit re-check.
+  parseSheetRows.mockResolvedValue({ rows: [{ ...row, trailerRegistration: 'TR123', driverName: 'Juma Ali' }], errors: [] });
+  prisma.trailer.findMany.mockResolvedValue([{ id: 'tr1', registrationNumber: 'TR123' }]);
+  prisma.driverProfile.findMany.mockResolvedValue([{ id: 'd1', operationalName: 'Juma Ali' }]);
   const tx = { $executeRaw: vi.fn(), trip: { findFirst: vi.fn().mockResolvedValue({ id: 'other', number: 'ABC', status: 'LOADED', vehicleId: 'v1' }), create: vi.fn() } };
   prisma.$transaction = vi.fn(fn => fn(tx));
   prisma.cargoImportBatch.create.mockResolvedValue({ id: 'batch1', rows: [{ id: 'row1', rowNumber: 2 }] });

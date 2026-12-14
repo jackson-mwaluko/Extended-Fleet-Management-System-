@@ -298,6 +298,34 @@ describe('finance dashboard losses', () => {
 });
 
 describe('finance dashboard cards', () => {
+  it('shows headline figures while the detailed panels are waiting', async () => {
+    const { api } = await import('../../api/client.js');
+    const { clearApiCache } = await import('../../api/useApiData.js');
+    clearApiCache();
+    const { previous: _previous, ...summary } = financeDash;
+    const originalGet = api.get.getMockImplementation();
+    let finishDetails;
+    const pendingDetails = new Promise((resolve) => { finishDetails = resolve; });
+    api.get.mockImplementation((url, options) => {
+      if (url === '/finance/dashboard' && options.params.view === 'summary') {
+        return Promise.resolve({ data: { data: { ...summary, kpis: { ...summary.kpis, revenue: 6500 } } } });
+      }
+      if (url === '/finance/dashboard' && options.params.view === 'web') return pendingDetails;
+      return originalGet(url, options);
+    });
+    try {
+      show(<FinanceDashboard />, '/finance');
+      expect(await screen.findByText('6,500')).toBeInTheDocument();
+      expect(screen.getByText('Loading dashboard details…')).toBeInTheDocument();
+      expect(screen.queryByText('Most Profitable Trucks')).not.toBeInTheDocument();
+      finishDetails({ data: { data: financeDash } });
+      expect(await screen.findByText('Most Profitable Trucks')).toBeInTheDocument();
+    } finally {
+      api.get.mockImplementation(originalGet);
+      clearApiCache();
+    }
+  });
+
   it('opens the page behind a figure, and offers the currency on the page', async () => {
     showRouted(<FinanceDashboard />, '/finance');
     expect(await screen.findByLabelText('Currency', {}, { timeout: 5000 })).toBeInTheDocument();

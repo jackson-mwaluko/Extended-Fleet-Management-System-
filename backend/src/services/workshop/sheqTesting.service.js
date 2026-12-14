@@ -146,11 +146,13 @@ export async function sheqDecideJob(jobId, { decision, comment, releaseCaseHold 
   await tell([...fleet, ...workshopUsers], {
     type: 'FLEET', severity: 'INFO', link: `/fleet/vehicles/${job.vehicleId}`,
     title: `${reg} released to Fleet · ${job.jobNumber}`,
-    message: stillHeld.length
+    message: (stillHeld.length
       ? `${job.jobNumber} passed SHEQ testing, but ${stillHeld[0].reportNumber} still holds the truck.`
-      : `${job.jobNumber} passed SHEQ testing. The truck can be allocated to trips again.`,
+      : `${job.jobNumber} passed SHEQ testing. The truck can be allocated to trips again.`) + ` In the workshop ${Math.max(0, Math.round((Date.now() - new Date(job.createdAt)) / 864e5 * 10) / 10)} days.`,
   });
   await noteOnCase(job, `SHEQ tested ${reg} and released ${job.jobNumber} to Fleet${note ? `: ${note}` : ''}.`, actor.id);
+  // Compliance (re-inspection, certificates) and insurance (final repair cost) follow-ups.
+  await import('./integrations.service.js').then((m) => m.onJobReleased({ ...job, ...updated })).catch(() => null);
   return { ...updated, stillHeldBy: stillHeld.map((h) => h.reportNumber) };
 }
 

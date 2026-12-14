@@ -65,6 +65,7 @@ describe('employee directory', () => {
     const dialog = await screen.findByRole('dialog');
     expect(within(dialog).getByRole('tab', { name: /Basic Information/ })).toBeInTheDocument();
     expect(within(dialog).getByRole('tab', { name: /Qualifications/ })).toBeInTheDocument();
+    expect(within(dialog).getByRole('tab', { name: /Bank Details/ })).toBeInTheDocument();
     fireEvent.change(within(dialog).getByLabelText('Full name'), { target: { value: 'John Alfred Mnyonge' } });
     expect(within(dialog).getByLabelText('Account name')).toHaveValue('j.mnyonge');
     fireEvent.click(within(dialog).getByRole('tab', { name: /Documents/ }));
@@ -95,6 +96,19 @@ describe('hiring rules', () => {
     expect(errs.driver).toEqual(['Enter the driving licence number.', 'Enter the licence expiry date.']);
     expect(errs.documents).toEqual(['Attach: CV / résumé.', 'Attach: Driving licence (copy).']);
     expect(form.hiringChecklist('DRIVER').filter((c) => c.required).map((c) => c.key)).toEqual(['cv', 'licence']);
+  });
+
+  it('bank details are optional, but complete once started, and only changes are sent', () => {
+    const bank = (b) => ({ ...base, bank: { ...base.bank, ...b } });
+    expect(form.validateEmployee(base, { canBank: true }).bank).toBeUndefined();
+    expect(form.validateEmployee(bank({ bankName: 'CRDB Bank' }), { canBank: true }).bank).toEqual(['Enter the account number.']);
+    expect(form.validateEmployee(bank({ accountNumber: '12' }), { canBank: true }).bank).toEqual(['Enter the bank name.', 'The account number should be 5 to 40 digits or letters.']);
+    expect(form.validateEmployee(bank({ bankName: 'NMB Bank', accountNumber: '0152 1234 5678' }), { canBank: true }).bank).toBeUndefined();
+    // New account: the account name falls back to the full name.
+    expect(form.bankChanges(bank({ bankName: 'NMB Bank', accountNumber: '01521234' }))).toMatchObject({ bankName: 'NMB Bank', accountNumber: '01521234', accountName: 'Asha M. Mwinyi', currency: 'TZS' });
+    // Existing account: only what changed.
+    const saved = { bankName: 'NMB Bank', branchName: '', accountName: 'Asha Mwinyi', accountNumber: '01521234', swiftCode: '', currency: 'TZS' };
+    expect(form.bankChanges({ ...base, bankId: 'b1', bankSaved: saved, bank: { ...saved, accountNumber: '09998888' } })).toEqual({ accountNumber: '09998888' });
   });
 
   it('builds the payload: names split, background mapped, login and licence for drivers', () => {

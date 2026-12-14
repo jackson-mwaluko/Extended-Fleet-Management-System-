@@ -23,6 +23,11 @@ import '../leave/leave_config.dart';
 import '../attendance/attendance_data.dart';
 import '../attendance/attendance_screens.dart';
 import '../leave/leave_screens.dart';
+import '../hr/hr_approvals_tab.dart';
+import '../hr/hr_data.dart';
+import '../hr/my_advances_screen.dart';
+import '../hr/my_payslips_screen.dart';
+import '../hr/self_service_data.dart';
 import '../compliance/closeout_screens.dart';
 import '../compliance/compliance_data.dart';
 import '../compliance/compliance_home_tab.dart';
@@ -112,15 +117,21 @@ class StaffMeTab extends ConsumerWidget {
 
           if (session.isMultiCompany) const _CompanyGroup(index: 2),
 
-          // In-app HR (only where HR & Payroll is switched on): my leave, and leave to approve.
-          if (session.leaveOn || session.leaveApprove || session.leaveConfigure || session.attendanceOn)
+          // In-app HR (only where HR & Payroll is switched on): my leave, my pay, and leave to approve.
+          if (session.leaveOn || session.leaveApprove || session.leaveConfigure || session.attendanceOn || session.payslipsOn || session.selfPayOn || session.advanceReview)
             SettingsGroup(title: tr('HR'), index: g++, children: [
               if (session.attendanceOn)
                 SettingsRow(icon: Iconsax.finger_scan, color: Accents.violet, title: tr('My attendance'), subtitle: tr('Clock in and out with a selfie at an approved location'), onTap: () => open(const MyAttendanceScreen())),
               if (session.leaveOn)
                 SettingsRow(icon: Iconsax.calendar_1, color: Accents.teal, title: tr('My leave'), subtitle: tr('Balance, requests and requesting leave'), onTap: () => open(const MyLeaveScreen())),
+              if (session.payslipsOn)
+                SettingsRow(icon: Iconsax.receipt_2, color: Accents.green, title: tr('My payslips'), subtitle: tr('Earnings, deductions and net pay, with the PDF'), onTap: () => open(const MyPayslipsScreen())),
+              if (session.selfPayOn)
+                SettingsRow(icon: Iconsax.money_send, color: Accents.amber, title: tr('My advances & loans'), subtitle: tr('Balances, status and requesting an advance or loan'), onTap: () => open(const MyAdvancesScreen())),
               if (session.leaveApprove)
                 SettingsRow(icon: Iconsax.task_square, color: Accents.blue, title: tr('Leave to approve'), subtitle: tr('Requests from my team waiting for my decision'), onTap: () => open(const LeaveApprovalsScreen())),
+              if (session.advanceReview)
+                SettingsRow(icon: Iconsax.money_tick, color: Accents.green, title: tr('Advances to approve'), subtitle: tr('Salary advance requests waiting for my decision'), onTap: () => open(const AdvanceApprovalsScreen())),
               if (session.leaveConfigure)
                 SettingsRow(icon: Iconsax.setting_4, color: Accents.violet, title: tr('Leave Configuration'), subtitle: tr('Leave types, policies, calendars, holidays and delegations'), onTap: () => open(const LeaveConfigScreen())),
             ]),

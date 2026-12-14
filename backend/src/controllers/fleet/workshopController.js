@@ -5,8 +5,10 @@ import ApiError from '../../utils/ApiError.js';
 import { logActivity } from '../../utils/activity.js';
 import { fleetScopeWhere, canAccessFleetCompany } from '../../utils/fleetAccess.js';
 import { nextJobNumber, issuePart } from '../../services/fleet/workshop.service.js';
+import { STORE_CATEGORIES, adjustStock, defaultWarehouse, issueStock, nextStoresNumber, receiveStock, returnStock } from '../../services/stores/stock.service.js';
 import { markPayablePaid } from '../../services/fleet/payables.service.js';
 import { resolveDriverProfileId } from '../../services/fleet/dailyUpdate.service.js';
+import { completionCheck, jobCardSettings, notifyPaymentHold, onJobCompleted, paymentHoldData } from '../../services/workshop/jobCard.service.js';
 
 async function guard(req, companyId) {
   if (!companyId) throw ApiError.badRequest('companyId is required');
@@ -85,7 +87,7 @@ export const createJob = asyncHandler(async (req, res) => {
   res.status(201).json({ success: true, data: job });
 });
 
-const JOB_FLOW = ['REPORTED', 'REVIEWED', 'ASSIGNED', 'DIAGNOSIS', 'AWAITING_APPROVAL', 'WAITING_FOR_PARTS', 'UNDER_REPAIR', 'TESTING', 'COMPLETED', 'RELEASED'];
+const JOB_FLOW = ['REPORTED', 'REVIEWED', 'ASSIGNED', 'DIAGNOSIS', 'AWAITING_APPROVAL', 'WAITING_FOR_PARTS', 'UNDER_REPAIR', 'AWAITING_PAYMENT', 'TESTING', 'COMPLETED', 'RELEASED'];
 export const updateJob = asyncHandler(async (req, res) => {
   const job = await prisma.workshopJob.findUnique({ where: { id: req.params.id } });
   if (!job) throw ApiError.notFound('Job not found');
@@ -99,6 +101,13 @@ export const updateJob = asyncHandler(async (req, res) => {
   if (b.status) {
     if (!JOB_FLOW.includes(b.status)) throw ApiError.badRequest('Invalid status');
     if (b.status === 'RELEASED') throw ApiError.badRequest('SHEQ releases the truck after testing');
+    // The same rules as the job card: a passed final inspection before completing,
+    // and only an outside garage's job waits for payment.
+    if (b.status === 'COMPLETED' && job.status !== 'COMPLETED') {
+      const done = completionCheck(job, await jobCardSettings(job.companyId));
+      if (!done.ok) throw ApiError.badRequest(done.reason);
+    }
+    if (b.status === 'AWAITING_PAYMENT' && job.status !== 'AWAITING_PAYMENT') Object.assign(data, paymentHoldData({ ...job, ...data }, req.user));
     data.status = b.status;
   }
   // Testing is SHEQ's decision, not Workshop's.
@@ -114,6 +123,8 @@ export const updateJob = asyncHandler(async (req, res) => {
     return { updated: row, previousStatus: current.status };
   });
   if (data.status === 'COMPLETED' && previousStatus !== 'COMPLETED') await sendJobToSheq(updated, req.user);
+  if (data.status === 'COMPLETED' && previousStatus !== 'COMPLETED') await onJobCompleted(updated).catch(() => null);
+  if (data.status === 'AWAITING_PAYMENT' && previousStatus !== 'AWAITING_PAYMENT') await notifyPaymentHold(updated).catch(() => null);
   const impact = String(updated.operationalImpact || 'MONITOR').toUpperCase();
   // Hold upkeep stays best-effort, but runs under the job lock against the
   // latest job row so two saves cannot each open a hold.
@@ -155,7 +166,8 @@ export const releaseJob = asyncHandler(async (req, res) => {
 });
 
 // ── Workshop stock catalogue & driver requests (Fleet V7) ───────────────────
-const WORKSHOP_ITEM_CATEGORIES = ['SPARE_PART', 'WORKSHOP_ASSET', 'WORKSHOP_CONSUMABLE', 'SAFETY_ITEM', 'TOOL', 'TYRE', 'OTHER_WORKSHOP'];
+// The Workshop catalogue is the Stores item list (services/stores/stock.service.js).
+const WORKSHOP_ITEM_CATEGORIES = STORE_CATEGORIES;
 
 async function ownDriverForRequest(req) {
   const employee = await prisma.employee.findFirst({ where: { userId: req.user.id, deletedAt: null }, select: { id: true, companyId: true } });
@@ -203,12 +215,25 @@ export const createWorkshopCatalogItem = asyncHandler(async (req, res) => {
   const category = String(req.body.category || 'SPARE_PART').toUpperCase();
   if (!WORKSHOP_ITEM_CATEGORIES.includes(category)) throw ApiError.badRequest('Invalid Workshop item category');
   if (!req.body.name || !req.body.sku) throw ApiError.badRequest('name and sku are required');
-  const row = await prisma.inventoryItem.create({ data: {
-    companyId, allCompanies: false, sku: String(req.body.sku).trim(), name: String(req.body.name).trim(), category,
-    unit: req.body.unit || 'pcs', quantity: Math.max(0, Number(req.body.quantity || 0)),
-    reorderLevel: Math.max(0, Number(req.body.reorderLevel || 5)), unitCost: req.body.unitCost != null ? Number(req.body.unitCost) : null,
-    location: req.body.location || null,
-  } }).catch((e) => { if (e.code === 'P2002') throw ApiError.conflict('A stock item with this SKU already exists'); throw e; });
+  const opening = Math.max(0, Number(req.body.quantity || 0));
+  const unitCost = req.body.unitCost != null && req.body.unitCost !== '' ? Number(req.body.unitCost) : null;
+  // Opening stock goes into the company's main store as a Stores opening receipt.
+  const row = await prisma.$transaction(async (tx) => {
+    const item = await tx.inventoryItem.create({ data: {
+      companyId, allCompanies: false, sku: String(req.body.sku).trim(), name: String(req.body.name).trim(), category,
+      unit: req.body.unit || 'pcs', quantity: 0,
+      reorderLevel: Math.max(0, Number(req.body.reorderLevel || 5)), unitCost,
+      location: req.body.location || null,
+    } }).catch((e) => { if (e.code === 'P2002') throw ApiError.conflict('A stock item with this SKU already exists'); throw e; });
+    const wh = await defaultWarehouse(tx, companyId);
+    if (opening > 0) {
+      const receiptNo = await nextStoresNumber(tx, 'stockMovement', companyId, 'SR', 'receiptNo');
+      await receiveStock(tx, { companyId, warehouseId: wh.id, lines: [{ itemId: item.id, quantity: opening, unitCost: unitCost || 0 }], actor: req.user, mode: 'OPENING', receiptNo });
+    } else {
+      await tx.stockBalance.create({ data: { companyId, warehouseId: wh.id, itemId: item.id, bin: req.body.location || null } });
+    }
+    return tx.inventoryItem.findUnique({ where: { id: item.id } });
+  });
   await logActivity({ userId: req.user.id, action: 'CREATE', entity: 'InventoryItem', entityId: row.id, metadata: { module: 'WORKSHOP', category }, ipAddress: req.ip });
   res.status(201).json({ success: true, data: row });
 });
@@ -226,14 +251,16 @@ export const adjustWorkshopCatalogItem = asyncHandler(async (req, res) => {
     const current = await tx.inventoryItem.findUnique({ where: { id: item.id }, select: { quantity: true } });
     if (!current) throw ApiError.notFound('Workshop stock item not found');
     const difference = quantity - current.quantity;
+    // A quantity change is a Stores adjustment in the main store (valued, in the books).
+    if (difference !== 0) {
+      const wh = await defaultWarehouse(tx, item.companyId);
+      await adjustStock(tx, { companyId: item.companyId, warehouseId: wh.id, itemId: item.id, delta: difference, unitCost: req.body.unitCost != null && req.body.unitCost !== '' ? Number(req.body.unitCost) : null, actor: req.user, reason: req.body.reason || 'Workshop stock adjustment', reference: 'WORKSHOP-STOCK' });
+    }
     const row = await tx.inventoryItem.update({ where: { id: item.id }, data: {
-      quantity,
       ...(req.body.name ? { name: String(req.body.name).trim() } : {}),
       ...(req.body.location !== undefined ? { location: req.body.location || null } : {}),
       ...(req.body.reorderLevel !== undefined ? { reorderLevel: Math.max(0, Number(req.body.reorderLevel || 0)) } : {}),
-      ...(req.body.unitCost !== undefined ? { unitCost: req.body.unitCost === '' ? null : Number(req.body.unitCost) } : {}),
     } });
-    if (difference !== 0) await tx.stockMovement.create({ data: { itemId: item.id, type: 'ADJUSTMENT', quantity: Math.abs(difference), reason: req.body.reason || 'Workshop stock adjustment', reference: 'WORKSHOP-STOCK', performedBy: req.user.id } });
     return row;
   });
   res.json({ success: true, data: updated });
@@ -309,21 +336,24 @@ export const decideWorkshopStockRequest = asyncHandler(async (req, res) => {
     }
     if (action === 'RETURN') {
       if (!current.returnRequired || !['FULFILLED', 'PARTIALLY_FULFILLED'].includes(current.status)) throw ApiError.badRequest('This issued item is not awaiting return');
-      await tx.inventoryItem.update({ where: { id: current.itemId }, data: { quantity: { increment: current.quantityIssued } } });
-      await tx.stockMovement.create({ data: { itemId: current.itemId, type: 'IN', quantity: current.quantityIssued, reason: 'Workshop asset returned by driver', reference: current.id, performedBy: req.user.id } });
+      const out = await tx.stockMovement.findFirst({ where: { reference: current.id, itemId: current.itemId, kind: 'ISSUE' }, orderBy: { createdAt: 'desc' } });
+      await returnStock(tx, {
+        companyId: current.companyId, warehouseId: out?.warehouseId || (await defaultWarehouse(tx, current.companyId)).id, itemId: current.itemId, quantity: current.quantityIssued,
+        unitCost: out ? Number(out.unitCost) : null, postingKey: out?.postingKey || null, actor: req.user, reason: 'Workshop asset returned by driver', reference: current.id,
+        vehicleId: current.vehicleId, tripId: current.tripId,
+      });
       return tx.workshopStockRequest.update({ where: { id: current.id }, data: { status: 'RETURNED', returnedAt: new Date(), workshopNote: req.body.note || current.workshopNote }, include: { item: true } });
     }
     if (!['PENDING', 'APPROVED', 'PARTIALLY_FULFILLED'].includes(current.status)) throw ApiError.badRequest('This request cannot be fulfilled in its current status');
     const remainingApproved = Number(current.quantityApproved || current.quantityRequested) - current.quantityIssued;
     const issueQty = Math.min(remainingApproved, Math.max(1, Number(req.body.quantityIssued || remainingApproved)));
     if (issueQty < 1) throw ApiError.badRequest('No quantity remains to be issued');
-    // Conditional decrement: only succeeds while enough stock is on hand.
-    const taken = await tx.inventoryItem.updateMany({ where: { id: current.itemId, quantity: { gte: issueQty } }, data: { quantity: { decrement: issueQty } } });
-    if (taken.count !== 1) {
-      const item = await tx.inventoryItem.findUnique({ where: { id: current.itemId }, select: { quantity: true, unit: true } });
-      throw ApiError.conflict(`Insufficient stock. ${item?.quantity ?? 0} ${item?.unit ?? current.item.unit} available.`);
-    }
-    await tx.stockMovement.create({ data: { itemId: current.itemId, type: 'OUT', quantity: issueQty, reason: `Issued to driver: ${current.reason}`, reference: current.id, performedBy: req.user.id } });
+    // Out of the main store at the average cost, charged to the driver's truck and trip.
+    const wh = await defaultWarehouse(tx, current.companyId);
+    await issueStock(tx, {
+      companyId: current.companyId, warehouseId: wh.id, itemId: current.itemId, quantity: issueQty, actor: req.user,
+      reason: `Issued to driver: ${current.reason}`, reference: current.id, vehicleId: current.vehicleId, tripId: current.tripId,
+    });
     const totalIssued = current.quantityIssued + issueQty;
     const approved = Number(current.quantityApproved || current.quantityRequested);
     return tx.workshopStockRequest.update({ where: { id: current.id }, data: {

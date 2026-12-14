@@ -13,6 +13,7 @@ import '../../core/resource.dart';
 import '../../widgets/common.dart';
 import '../../widgets/ui.dart';
 import 'workshop_data.dart';
+import 'workshop_breakdown.dart';
 import '../common/sync_status.dart';
 
 /// Workshop overview (GET /workshop/analytics).
@@ -119,8 +120,16 @@ class _WorkshopJobsTabState extends ConsumerState<WorkshopJobsTab> {
   @override
   Widget build(BuildContext context) {
     final tr = ref.watch(trProvider);
+    final canReport = breakdownRoles.contains(ref.watch(sessionProvider).role);
     return Scaffold(
       appBar: AppBar(title: Text(tr('Job cards'))),
+      floatingActionButton: canReport
+          ? FloatingActionButton.extended(
+              onPressed: () => showActionSheet<void>(context, title: tr('Report a breakdown'), builder: (_) => const BreakdownSheet()),
+              icon: const Icon(Iconsax.danger),
+              label: Text(tr('Breakdown')),
+            )
+          : null,
       body: AsyncBody<Json>(
         value: ref.watch(workshopQueueProvider),
         resource: workshopQueueResource,
@@ -214,6 +223,9 @@ class JobCard extends ConsumerWidget {
           if (impact != null && impact != 'INFORMATIONAL') Tag(tr.code(impact), color: impact == 'GROUNDED' || impact == 'TRIP_BLOCKER' ? Accents.red : Accents.amber, icon: Iconsax.truck),
           if ((job.number('totalCost') ?? 0) > 0) Tag(fmtMoneyCompact(job.number('totalCost'), job.str('currency')), color: Accents.slate, icon: Iconsax.wallet_money),
           Tag(fmtAgo(job.date('updatedAt') ?? job.date('createdAt')), color: Accents.slate, icon: Iconsax.clock),
+          if (job.date('expectedReadyAt') != null)
+            Tag('${tr('ETA')} ${fmtDate(job.date('expectedReadyAt'))}',
+                color: job.str('status') != 'RELEASED' && job.date('expectedReadyAt')!.isBefore(DateTime.now()) ? Accents.red : Accents.teal, icon: Iconsax.calendar_1),
         ]),
         const SizedBox(height: 10),
         ClipRRect(
@@ -346,6 +358,7 @@ class WorkshopRequestsTab extends ConsumerWidget {
     final session = ref.watch(sessionProvider);
     final requests = ref.watch(stockRequestsProvider);
     final issues = ref.watch(vehicleIssuesProvider);
+    final requisitions = ref.watch(storeRequisitionsProvider);
     final canDecide = session.can('fleet.workshop.job.manage');
     var i = 0;
     return Scaffold(
@@ -353,6 +366,7 @@ class WorkshopRequestsTab extends ConsumerWidget {
       body: RefreshIndicator(
         onRefresh: () async {
           ref.invalidate(vehicleIssuesProvider);
+          ref.invalidate(storeRequisitionsProvider);
           await ref.refresh(stockRequestsProvider.future).then((_) {});
         },
         child: ListView(padding: const EdgeInsets.fromLTRB(16, 4, 16, 120), children: [
@@ -386,6 +400,40 @@ class WorkshopRequestsTab extends ConsumerWidget {
                       ),
                   ],
           ),
+          if ((requisitions.value ?? const []).isNotEmpty) ...[
+            SectionHeader(tr('Stores requisitions to approve'), count: requisitions.value!.length),
+            for (final r in requisitions.value!)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 10),
+                child: TileCard(
+                  icon: r.str('purpose') == 'PPE' ? Iconsax.shield_tick : Iconsax.box_1,
+                  iconColor: r.str('priority') == 'URGENT' ? Accents.red : Accents.teal,
+                  title: '${r.str('number') ?? ''} · ${tr.code(r.str('purpose'))}',
+                  subtitle: [
+                    r.obj('job')?.str('jobNumber'),
+                    r.obj('vehicle')?.str('registrationNumber'),
+                    r.str('recipientName'),
+                    r.str('department'),
+                    r.list('lines').map((l) => '${l.obj('item')?.str('name') ?? ''} × ${l.number('quantity') ?? ''}').join(', '),
+                    r.str('requestedByName'),
+                  ].whereType<String>().where((s) => s.isNotEmpty).join(' · '),
+                  trailing: r.str('priority') == 'URGENT' ? Tag(tr('Urgent'), color: Accents.red) : null,
+                  footer: canApproveRequisition(session.role, r) && r.str('requestedById') != session.user?.str('id')
+                      ? DecisionButtons(
+                          approveLabel: tr('Approve & reserve'),
+                          onApprove: () async {
+                            await ref.read(apiProvider).post('/workshop/stores/requisitions/${r.str('id')}/approve', {});
+                            ref.invalidate(storeRequisitionsProvider);
+                          },
+                          onReject: (reason) async {
+                            await ref.read(apiProvider).post('/workshop/stores/requisitions/${r.str('id')}/reject', {'reason': reason});
+                            ref.invalidate(storeRequisitionsProvider);
+                          },
+                        )
+                      : null,
+                ),
+              ),
+          ],
           SectionHeader(tr('Parts & item requests'), count: requests.value?.length),
           ...requests.when(
             loading: () => [const LinearProgressIndicator()],

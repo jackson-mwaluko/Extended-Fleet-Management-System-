@@ -134,7 +134,7 @@ function ProgressCell({ wf }) {
 }
 
 /** Search the people HR may start a workflow for. */
-function EmployeePicker({ value, onChange, status }) {
+function EmployeePicker({ value, onChange, status, onboarding = false }) {
   const [input, setInput] = useState('');
   const [options, setOptions] = useState([]);
   const [loading, setLoading] = useState(false);
@@ -142,13 +142,14 @@ function EmployeePicker({ value, onChange, status }) {
     let live = true;
     setLoading(true);
     const t = setTimeout(() => {
-      api.get('/hr/employees', { params: { search: input || undefined, status, limit: 30 } })
+      // Onboarding: only people who have not been onboarded already (or whose onboarding was cancelled).
+      api.get('/hr/employees', { params: { search: input || undefined, status, limit: 30, ...(onboarding && { withoutOnboarding: '1' }) } })
         .then((r) => live && setOptions(r.data?.data || []))
         .catch(() => live && setOptions([]))
         .finally(() => live && setLoading(false));
     }, 250);
     return () => { live = false; clearTimeout(t); };
-  }, [input, status]);
+  }, [input, status, onboarding]);
   return (
     <Autocomplete
       options={options} value={value} loading={loading} filterOptions={(x) => x}
@@ -180,15 +181,17 @@ function StartPanel({ open, onClose, kind, config, onStarted, preset = null }) {
     api.get(`/hr/${kind}/template`).then((r) => {
       const list = r.data?.data || [];
       setTemplate(list);
-      setPicked(list.map((t) => ({ ...t, on: true })));
+      // Licence and passport start off: drivers get them locked on, other staff may tick them.
+      setPicked(list.map((t) => ({ ...t, on: !t.driverOnly })));
     }).catch(() => { setTemplate([]); setPicked([]); });
   }, [open, kind, config, preset]);
 
   const set = (k) => (e) => setForm((f) => ({ ...f, [k]: e.target.value }));
   const isDriver = employee?.staffType === 'DRIVER';
-  // Driver-only steps (licence, passport) show, locked on, only for drivers.
-  const visible = picked.map((t, i) => ({ ...t, i })).filter((t) => !t.driverOnly || isDriver);
-  const chosen = visible.filter((t) => t.on || t.driverOnly);
+  // Licence and passport: locked on for drivers, optional for everyone else.
+  const locked = (t) => t.driverOnly && isDriver;
+  const visible = picked.map((t, i) => ({ ...t, i }));
+  const chosen = visible.filter((t) => t.on || locked(t));
   const detailsOk = Boolean(employee && config.detailsComplete(form));
 
   const addCustom = () => {
@@ -224,7 +227,7 @@ function StartPanel({ open, onClose, kind, config, onStarted, preset = null }) {
         <Box sx={{ flex: 1, overflow: 'auto', px: 3, py: 2.5 }}>
           {step === 0 && (
             <Stack spacing={2.25}>
-              <EmployeePicker value={employee} onChange={setEmployee} status={config.employeeStatus} />
+              <EmployeePicker value={employee} onChange={setEmployee} status={config.employeeStatus} onboarding={kind === 'onboarding'} />
               {config.renderDetails(form, set, field)}
               <TextField
                 label="Notes (Optional)" multiline minRows={4} value={form.notes || ''} sx={field}
@@ -241,17 +244,17 @@ function StartPanel({ open, onClose, kind, config, onStarted, preset = null }) {
               <Box>
                 {visible.map(({ i, ...t }) => (
                   <Stack key={`${t.key || 'c'}-${i}`} direction="row" alignItems="center" sx={{ py: 0.25, borderBottom: '1px solid', borderColor: 'divider' }}>
-                    <Checkbox checked={t.on || t.driverOnly} disabled={t.driverOnly} inputProps={{ 'aria-label': t.title }}
+                    <Checkbox checked={t.on || locked(t)} disabled={locked(t)} inputProps={{ 'aria-label': t.title }}
                       onChange={() => setPicked((list) => list.map((x, j) => (j === i ? { ...x, on: !x.on } : x)))} />
                     <Box sx={{ flex: 1, minWidth: 0 }}>
-                      <Typography sx={{ fontSize: TYPE.body, color: t.on || t.driverOnly ? 'text.primary' : 'text.disabled' }}>{t.title}</Typography>
+                      <Typography sx={{ fontSize: TYPE.body, color: t.on || locked(t) ? 'text.primary' : 'text.disabled' }}>{t.title}</Typography>
                       {(t.document || t.driverOnly) && (
                         <Typography sx={{ fontSize: TYPE.tiny, color: 'text.secondary' }}>
-                          {[t.document && `Needs ${t.document.title.toLowerCase()} upload`, t.driverOnly && 'Required for drivers'].filter(Boolean).join(' · ')}
+                          {[t.document && `Needs ${t.document.title.toLowerCase()} upload`, t.driverOnly && (isDriver ? 'Required for drivers' : 'Optional')].filter(Boolean).join(' · ')}
                         </Typography>
                       )}
                     </Box>
-                    {t.driverOnly && <LockIcon fontSize="small" sx={{ color: 'text.disabled', mr: 1 }} />}
+                    {locked(t) && <LockIcon fontSize="small" sx={{ color: 'text.disabled', mr: 1 }} />}
                     {t.custom && (
                       <IconButton size="small" aria-label={`Remove ${t.title}`} onClick={() => setPicked((list) => list.filter((_x, j) => j !== i))}><DeleteIcon fontSize="small" /></IconButton>
                     )}

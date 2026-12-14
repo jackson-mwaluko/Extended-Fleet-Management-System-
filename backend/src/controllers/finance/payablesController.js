@@ -15,6 +15,9 @@ import {
   assertApprovalAuthority, assertNotSelf, assertPeriodOpen, audit, ccy, dateOr, financeScope, loadOwned, money, nextNumber, withNumberRetry, writeCompany,
 } from '../../services/finance/guards.js';
 import { recordCashMovement } from './cashController.js';
+import { claimFigures } from '../../services/insurance/accounting.js';
+import { unbilledReceipts } from '../../services/stores/accounting.js';
+import { onWorkshopBillPaid } from '../../services/workshop/jobCard.service.js';
 
 const outstanding = (b) => round2(D(b.amount).minus(D(b.amountPaid)));
 const shape = (b, now = new Date()) => ({ ...b, outstanding: outstanding(b), daysOverdue: PAYABLE_BILL_STATUSES.includes(b.status) ? daysOverdue(b.dueDate, now) : 0 });
@@ -58,6 +61,18 @@ export const createBill = asyncHandler(async (req, res) => {
     const dup = await prisma.finSupplierBill.findFirst({ where: { workshopJobId: job.id, status: { notIn: ['CANCELLED', 'REJECTED'] } } });
     if (dup) throw ApiError.conflict(`Workshop job ${job.jobNumber} is already billed (${dup.number})`);
   }
+  // A bill for goods received into Stores: it clears goods received, never a second expense.
+  let stockReceiptNo = null;
+  if (body.stockReceiptNo) {
+    stockReceiptNo = String(body.stockReceiptNo).trim();
+    const lines = await prisma.stockMovement.findMany({ where: { companyId, receiptNo: stockReceiptNo, kind: 'RECEIPT' }, select: { id: true } });
+    // A goods received note (procurement) may hold only services: it has no stock lines.
+    const grn = stockReceiptNo.startsWith('GRN-') ? await prisma.goodsReceipt.findFirst({ where: { companyId, number: stockReceiptNo }, include: { order: { select: { number: true } } } }) : null;
+    if (!lines.length && !grn) throw ApiError.badRequest(`Stores receipt ${stockReceiptNo} not found in this company`);
+    if (grn?.order?.number && !body.purchaseOrderRef) body.purchaseOrderRef = grn.order.number;
+    const dup = await prisma.finSupplierBill.findFirst({ where: { companyId, stockReceiptNo, status: { notIn: ['CANCELLED', 'REJECTED'] } } });
+    if (dup) throw ApiError.conflict(`Stores receipt ${stockReceiptNo} is already billed (${dup.number})`);
+  }
   const terms = Number.isInteger(Number(body.paymentTermsDays)) ? Number(body.paymentTermsDays) : Number(settings.defaultPaymentTermsDays || 30);
   const bill = await withNumberRetry(async () => prisma.finSupplierBill.create({
     data: {
@@ -67,14 +82,15 @@ export const createBill = asyncHandler(async (req, res) => {
       supplierName,
       supplierInvoiceNo: body.supplierInvoiceNo || null,
       purchaseOrderRef: body.purchaseOrderRef || null,
-      goodsReceived: !!body.goodsReceived,
+      goodsReceived: !!body.goodsReceived || !!body.stockReceiptNo,
       category,
       description: body.description || null,
       vehicleId: body.vehicleId || null,
       tripId: body.tripId || null,
       workshopJobId: body.workshopJobId || null,
       costCentreId: body.costCentreId || null,
-      isInventory: !!body.isInventory,
+      isInventory: !!body.isInventory || !!stockReceiptNo,
+      stockReceiptNo,
       billDate,
       dueDate: body.dueDate ? dateOr(body.dueDate) : new Date(billDate.getTime() + terms * 864e5),
       currency: ccy(body.currency, settings.reportingCurrency),
@@ -85,6 +101,15 @@ export const createBill = asyncHandler(async (req, res) => {
   }));
   await audit(req, 'CREATE', 'FinSupplierBill', bill.id, { number: bill.number, supplierName, amount, currency: bill.currency });
   res.status(201).json({ success: true, data: shape(bill) });
+});
+
+/** Stores receipts no live bill covers yet: Finance turns each into the supplier's bill. */
+export const stockReceiptCandidates = asyncHandler(async (req, res) => {
+  const companyWhere = await financeScope(req);
+  const rows = await unbilledReceipts(companyWhere);
+  const vendors = await prisma.vendor.findMany({ where: { id: { in: [...new Set(rows.map((r) => r.vendorId).filter(Boolean))] } }, select: { id: true, name: true } });
+  const vendorBy = new Map(vendors.map((v) => [v.id, v.name]));
+  res.json({ success: true, data: rows.slice(0, 200).map((r) => ({ ...r, supplierName: r.supplierName || vendorBy.get(r.vendorId) || 'Supplier' })) });
 });
 
 /** Finance confirms the bill matches the purchase order and what was received. */
@@ -149,6 +174,11 @@ export const payBill = asyncHandler(async (req, res) => {
     return created;
   }));
   await audit(req, 'PAY', 'FinSupplierBill', bill.id, { payment: payment.number, amount });
+  // A garage holding a truck until paid: tell the workshop once the bill is settled.
+  if (bill.workshopJobId) {
+    const fresh = await prisma.finSupplierBill.findUnique({ where: { id: bill.id } }).catch(() => null);
+    await onWorkshopBillPaid(fresh).catch(() => null);
+  }
   res.status(201).json({ success: true, data: payment });
 });
 
@@ -226,23 +256,57 @@ export const supplierSummary = asyncHandler(async (req, res) => {
   res.json({ success: true, data: { currency, rows, ageing: ageing(open, convert, now), totals, trend } });
 });
 
-/** Released/completed outside-supplier workshop jobs not yet billed. */
+/**
+ * Released/completed outside-supplier workshop jobs not yet billed. An insured
+ * repair is billed once it has an insurance claim: in full when the insurer
+ * pays the company, only the company's share when the insurer pays the repairer
+ * (known once the insurer approves). amountToBill is what the bill should be.
+ */
 export const workshopCandidates = asyncHandler(async (req, res) => {
   const companyWhere = await financeScope(req);
   const billed = await prisma.finSupplierBill.findMany({ where: { ...companyWhere, workshopJobId: { not: null }, status: { notIn: ['CANCELLED', 'REJECTED'] } }, select: { workshopJobId: true } });
   const jobs = await prisma.workshopJob.findMany({
-    where: { ...companyWhere, vendorId: { not: null }, totalCost: { gt: 0 }, status: { in: ['COMPLETED', 'RELEASED'] }, id: { notIn: billed.map((b) => b.workshopJobId) }, AND: [{ OR: [{ costResponsibility: null }, { costResponsibility: { not: 'INSURANCE' } }] }] },
+    where: { ...companyWhere, vendorId: { not: null }, totalCost: { gt: 0 }, status: { in: ['AWAITING_PAYMENT', 'COMPLETED', 'RELEASED'] }, id: { notIn: billed.map((b) => b.workshopJobId) }, AND: [{ OR: [{ costResponsibility: null }, { costResponsibility: { not: 'INSURANCE' } }] }] },
     select: { id: true, jobNumber: true, vehicleId: true, vendorId: true, description: true, totalCost: true, currency: true, releasedAt: true, companyId: true },
     orderBy: { updatedAt: 'desc' },
     take: 100,
   });
+  const insured = await prisma.workshopJob.findMany({
+    where: { ...companyWhere, vendorId: { not: null }, totalCost: { gt: 0 }, status: { in: ['AWAITING_PAYMENT', 'COMPLETED', 'RELEASED'] }, id: { notIn: billed.map((b) => b.workshopJobId) }, costResponsibility: 'INSURANCE' },
+    select: { id: true, jobNumber: true, vehicleId: true, vendorId: true, description: true, totalCost: true, currency: true, releasedAt: true, companyId: true },
+    orderBy: { updatedAt: 'desc' },
+    take: 100,
+  });
+  // Parts the job drew from Stores are already costed when issued: the repairer bills only the rest.
+  const allJobIds = [...jobs, ...insured].map((j) => j.id);
+  const stockParts = allJobIds.length ? await prisma.workshopPart.findMany({ where: { jobId: { in: allJobIds }, issuedFromStock: true }, select: { jobId: true, totalCost: true } }) : [];
+  const fromStores = new Map();
+  for (const p of stockParts) fromStores.set(p.jobId, (fromStores.get(p.jobId) || 0) + Number(p.totalCost || 0));
+  // So is the company's own technicians' labour (paid through payroll).
+  const ownLabour = allJobIds.length ? await prisma.workshopLabour.findMany({ where: { jobId: { in: allJobIds }, internal: true }, select: { jobId: true, cost: true } }).catch(() => []) : [];
+  for (const l of ownLabour) fromStores.set(l.jobId, (fromStores.get(l.jobId) || 0) + Number(l.cost || 0));
+  const outside = (j) => Math.round((Number(j.totalCost) - (fromStores.get(j.id) || 0)) * 100) / 100;
+  for (let i = jobs.length - 1; i >= 0; i -= 1) {
+    const due = outside(jobs[i]);
+    if (due > 0) jobs[i] = { ...jobs[i], amountToBill: due, storesParts: fromStores.get(jobs[i].id) || 0 };
+    else jobs.splice(i, 1);
+  }
+  const claims = insured.length ? await prisma.insuranceClaim.findMany({ where: { workshopJobId: { in: insured.map((j) => j.id) }, deletedAt: null }, orderBy: { createdAt: 'asc' } }) : [];
+  const claimByJob = new Map(claims.map((c) => [c.workshopJobId, c]));
+  for (const j of insured) {
+    const claim = claimByJob.get(j.id);
+    if (!claim) continue;
+    const due = claimFigures(claim, { jobCost: outside(j) }).companyBill;
+    if (!(due > 0)) continue; // waiting for the insurer's decision, or the insurer pays it all
+    jobs.push({ ...j, amountToBill: due, claim: { id: claim.id, number: claim.number, status: claim.status, settlementMode: claim.settlementMode } });
+  }
   const [vendors, vehicles] = await Promise.all([
     prisma.vendor.findMany({ where: { id: { in: [...new Set(jobs.map((j) => j.vendorId))] } }, select: { id: true, name: true } }),
     prisma.vehicle.findMany({ where: { id: { in: [...new Set(jobs.map((j) => j.vehicleId))] } }, select: { id: true, registrationNumber: true } }),
   ]);
   const vendorBy = new Map(vendors.map((v) => [v.id, v.name]));
   const vehicleBy = new Map(vehicles.map((v) => [v.id, v.registrationNumber]));
-  res.json({ success: true, data: jobs.map((j) => ({ ...j, supplierName: vendorBy.get(j.vendorId) || 'Supplier', vehicle: vehicleBy.get(j.vehicleId) || null })) });
+  res.json({ success: true, data: jobs.map((j) => ({ amountToBill: Number(j.totalCost), ...j, supplierName: vendorBy.get(j.vendorId) || 'Supplier', vehicle: vehicleBy.get(j.vehicleId) || null })) });
 });
 
 export const suppliers = asyncHandler(async (req, res) => {

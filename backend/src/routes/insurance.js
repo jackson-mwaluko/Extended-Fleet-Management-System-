@@ -1,0 +1,48 @@
+// Insurance: providers, policies, quotations, instalments, endorsements and claims.
+// Who may read or change what is checked in controllers/insuranceController.js.
+import { Router } from 'express';
+import { authenticate } from '../middleware/auth.js';
+import { docUpload } from '../controllers/filesController.js';
+import { uploadFleetDocument } from '../controllers/fleet/uploadController.js';
+import * as c from '../controllers/insuranceController.js';
+
+const router = Router();
+router.use(authenticate);
+router.get('/meta', c.meta);
+router.get('/summary', c.summary);
+router.post('/uploads', docUpload.single('file'), uploadFleetDocument);
+router.get('/providers', c.providers);
+router.post('/providers', c.createProvider);
+router.put('/providers/:id', c.updateProvider);
+router.get('/policies', c.policies);
+router.post('/policies', c.createPolicy);
+router.get('/policies/:id', c.policy);
+router.put('/policies/:id', c.updatePolicy);
+router.delete('/policies/:id', c.deletePolicy);
+router.post('/policies/:id/activate', c.activate);
+router.post('/policies/:id/cancel', c.cancel);
+router.post('/policies/:id/renew', c.renew);
+router.post('/policies/:id/quotations', c.addQuotation);
+router.post('/policies/:id/endorsements', c.addEndorsement);
+router.post('/quotations/:id/accept', c.decideQuotation);
+router.post('/quotations/:id/decline', c.decideQuotation);
+router.get('/instalments', c.instalmentsDue);
+router.post('/instalments/:id/payment-request', c.requestInstalment);
+router.post('/endorsements/:id/payment-request', c.requestEndorsement);
+router.get('/claims/meta', c.claimMeta);
+router.get('/claims/summary', c.claimSummary);
+router.get('/claims/candidates', c.claimCandidates);
+router.get('/claims', c.claimList);
+router.post('/claims', c.createClaim);
+router.get('/claims/:id', c.claim);
+router.put('/claims/:id', c.updateClaim);
+router.post('/claims/:id/submit', c.submitClaim);
+router.post('/claims/:id/assessment', c.assessClaim);
+router.post('/claims/:id/approve', c.approveClaim);
+router.post('/claims/:id/reject', c.rejectClaim);
+router.post('/claims/:id/withdraw', c.withdrawClaim);
+router.post('/claims/:id/documents', c.addClaimDocument);
+router.post('/claims/:id/settlements', c.settleClaim);
+router.post('/claims/:id/close', c.closeClaim);
+router.post('/claim-settlements/:id/reverse', c.reverseSettlement);
+export default router;

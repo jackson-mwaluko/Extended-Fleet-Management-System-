@@ -141,6 +141,8 @@ export const employeeQuerySchema = {
     staffType: z.enum(['STAFF', 'DRIVER', 'CONTRACTOR', 'INTERN', 'CASUAL']).optional(),
     hiredFrom: z.string().optional(),
     hiredTo: z.string().optional(),
+    // Leave out people who already have an onboarding (open or completed): the Start Onboarding picker.
+    withoutOnboarding: z.enum(['1', 'true']).optional(),
     page: z.coerce.number().int().positive().optional(),
     limit: z.coerce.number().int().positive().max(200).optional(),
   }).partial(),
@@ -230,6 +232,17 @@ export const bankAccountSchema = {
     currency: optStr(8),
     isPrimary: z.boolean().optional(),
   }),
+};
+
+export const bankAccountUpdateSchema = {
+  body: z.object({
+    bankName: z.string().min(1).max(120).optional(),
+    branchName: optStr(120),
+    accountName: z.string().min(1).max(160).optional(),
+    accountNumber: z.string().min(1).max(60).optional(),
+    swiftCode: optStr(40),
+    currency: optStr(8),
+  }).strict(),
 };
 export const employeeDocumentSchema = {
   body: z.object({

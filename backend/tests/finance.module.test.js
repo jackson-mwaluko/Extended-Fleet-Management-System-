@@ -24,6 +24,10 @@ vi.mock('../src/config/prisma.js', () => {
     finReceipt: {
       findFirst: vi.fn(async () => null),
       create: vi.fn(async ({ data }) => { const row = { id: `r${db.receipts.length + 1}`, ...data }; db.receipts.push(row); return row; }),
+      findUnique: vi.fn(async ({ where, include }) => { const x = db.receipts.find((y) => y.id === where.id); return x ? { ...x, ...(include?.invoice ? { invoice: db.invoices.get(x.invoiceId) } : {}) } : null; }),
+      updateMany: vi.fn(async ({ where, data }) => { const x = db.receipts.find((y) => y.id === where.id && (where.reversedAt !== null || !y.reversedAt)); if (!x) return { count: 0 }; Object.assign(x, data); return { count: 1 }; }),
+      // The invoice's paid total is the sum of its receipts that are not reversed.
+      aggregate: vi.fn(async ({ where }) => ({ _sum: { amount: db.receipts.filter((x) => x.invoiceId === where.invoiceId && !x.reversedAt).reduce((t, x) => t + Number(x.amount), 0) } })),
     },
     finExpense: {
       findUnique: vi.fn(async ({ where }) => db.expenses.get(where.id) || null),
@@ -46,6 +50,7 @@ vi.mock('../src/config/prisma.js', () => {
     activityLog: { create: vi.fn(async () => ({})) },
   };
   prisma.$queryRaw = vi.fn(async () => []);
+  prisma.$executeRaw = vi.fn(async () => 0); // row locks
   prisma.$transaction = vi.fn(async (fn) => { await db.beforeTx?.(); return fn(prisma); });
   return { default: prisma };
 });
@@ -201,6 +206,28 @@ describe('finance controls', () => {
     expect(over.error.statusCode).toBe(400);
     await run(ar.recordReceipt, { user: finance(), params: { id: 'i3' }, body: { amount: 600, receivedAt: '2026-11-21' } });
     expect(db.invoices.get('i3')).toMatchObject({ status: 'PAID', amountPaid: 1000 });
+  });
+
+  it('takes two receipts sent at once one after the other, and reversals never take the invoice below zero', async () => {
+    db.invoices.set('i9', { id: 'i9', companyId: 'cA', status: 'ISSUED', total: 100000, amountPaid: 0, currency: 'TZS', customerName: 'A', number: 'INV-9' });
+    // The other receipt lands between this request's first check and its transaction.
+    db.beforeTx = async () => {
+      db.beforeTx = null;
+      db.receipts.push({ id: 'rx', companyId: 'cA', invoiceId: 'i9', amount: 60000, currency: 'TZS', number: 'RCT-X' });
+      db.invoices.set('i9', { ...db.invoices.get('i9'), amountPaid: 60000, status: 'PARTIALLY_PAID' });
+    };
+    const second = await run(ar.recordReceipt, { user: finance(), params: { id: 'i9' }, body: { amount: 60000, receivedAt: '2026-11-20' } });
+    expect(second.error.statusCode).toBe(409);
+    expect(second.error.message).toMatch(/exceeds the outstanding balance of 40,000/);
+    expect(db.receipts.filter((x) => x.invoiceId === 'i9')).toHaveLength(1);
+    expect(db.invoices.get('i9').amountPaid).toBe(60000);
+    // Reversing the receipt twice: the second is refused; the invoice goes back to zero, not below.
+    const rev = await run(ar.reverseReceipt, { user: finance(), params: { receiptId: 'rx' }, body: { reason: 'Bounced' } });
+    expect(rev.error).toBeFalsy();
+    expect(db.invoices.get('i9')).toMatchObject({ amountPaid: 0, status: 'ISSUED' });
+    const again = await run(ar.reverseReceipt, { user: finance(), params: { receiptId: 'rx' }, body: { reason: 'Bounced' } });
+    expect(again.error.statusCode).toBe(409);
+    expect(db.invoices.get('i9').amountPaid).toBe(0);
   });
 
   it('refuses entries dated in a closed period', async () => {

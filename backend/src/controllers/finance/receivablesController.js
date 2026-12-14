@@ -360,6 +360,23 @@ export const cancelInvoice = asyncHandler(async (req, res) => {
   res.json({ success: true, data: shape(updated) });
 });
 
+/*
+ * Receipts and their invoice are written under a lock on the invoice row, and the
+ * invoice's amountPaid is always the sum of its receipts that are not reversed. Two
+ * receipts sent at the same moment are taken one after the other: the second is
+ * checked against what the first left outstanding.
+ */
+async function lockInvoice(tx, invoiceId) {
+  await tx.$executeRaw`SELECT id FROM "FinInvoice" WHERE id = ${invoiceId} FOR UPDATE`;
+  return tx.finInvoice.findUnique({ where: { id: invoiceId } });
+}
+async function settleFromReceipts(tx, inv) {
+  const sum = await tx.finReceipt.aggregate({ where: { invoiceId: inv.id, reversedAt: null }, _sum: { amount: true } });
+  const paid = round2(D(sum._sum.amount || 0));
+  await tx.finInvoice.update({ where: { id: inv.id }, data: { amountPaid: paid, status: settledStatus(inv.total, paid, { openStatus: 'ISSUED', partStatus: 'PARTIALLY_PAID', paidStatus: 'PAID' }) } });
+  return paid;
+}
+
 /** Record a customer payment against an issued invoice (full or partial). */
 export const recordReceipt = asyncHandler(async (req, res) => {
   const body = req.body || {};
@@ -376,6 +393,12 @@ export const recordReceipt = asyncHandler(async (req, res) => {
   }
 
   const receipt = await withNumberRetry(() => prisma.$transaction(async (tx) => {
+    const fresh = await lockInvoice(tx, inv.id);
+    if (!OPEN_INVOICE_STATUSES.includes(fresh.status)) throw ApiError.conflict('Payments can only be recorded on an issued invoice');
+    if (D(amount).gt(outstanding(fresh))) throw ApiError.conflict(`Amount exceeds the outstanding balance of ${outstanding(fresh).toLocaleString()} ${fresh.currency}`);
+    if (body.reference && await tx.finReceipt.findFirst({ where: { companyId: inv.companyId, reference: String(body.reference), reversedAt: null }, select: { id: true } })) {
+      throw ApiError.conflict(`Payment reference ${body.reference} is already recorded`);
+    }
     const created = await tx.finReceipt.create({
       data: {
         companyId: inv.companyId,
@@ -391,8 +414,7 @@ export const recordReceipt = asyncHandler(async (req, res) => {
         createdById: req.user.id,
       },
     });
-    const paid = round2(D(inv.amountPaid).plus(D(amount)));
-    await tx.finInvoice.update({ where: { id: inv.id }, data: { amountPaid: paid, status: settledStatus(inv.total, paid, { openStatus: 'ISSUED', partStatus: 'PARTIALLY_PAID', paidStatus: 'PAID' }) } });
+    await settleFromReceipts(tx, fresh);
     if (body.accountId) {
       await recordCashMovement(tx, { companyId: inv.companyId, accountId: body.accountId, direction: 'IN', amount, currency: inv.currency, txnDate: receivedAt, description: `Receipt ${created.number} · ${inv.customerName} · ${inv.number}`, reference: body.reference, sourceType: 'RECEIPT', sourceId: created.id, userId: req.user.id });
     }
@@ -411,9 +433,11 @@ export const reverseReceipt = asyncHandler(async (req, res) => {
   const now = new Date();
   await assertPeriodOpen(receipt.companyId, now);
   await prisma.$transaction(async (tx) => {
-    await tx.finReceipt.update({ where: { id: receipt.id }, data: { reversedAt: now, reversedById: req.user.id, reversalReason: reason } });
-    const paid = round2(D(receipt.invoice.amountPaid).minus(D(receipt.amount)));
-    await tx.finInvoice.update({ where: { id: receipt.invoiceId }, data: { amountPaid: paid, status: settledStatus(receipt.invoice.total, paid, { openStatus: 'ISSUED', partStatus: 'PARTIALLY_PAID', paidStatus: 'PAID' }) } });
+    const fresh = await lockInvoice(tx, receipt.invoiceId);
+    // Only one reversal of a receipt can win, however many are sent at once.
+    const claimed = await tx.finReceipt.updateMany({ where: { id: receipt.id, reversedAt: null }, data: { reversedAt: now, reversedById: req.user.id, reversalReason: reason } });
+    if (claimed.count !== 1) throw ApiError.conflict('This receipt is already reversed');
+    await settleFromReceipts(tx, fresh);
     if (receipt.accountId) {
       await recordCashMovement(tx, { companyId: receipt.companyId, accountId: receipt.accountId, direction: 'OUT', amount: Number(receipt.amount), currency: receipt.currency, txnDate: now, description: `Reversal of ${receipt.number}: ${reason}`, reference: receipt.reference, sourceType: 'REVERSAL', sourceId: receipt.id, userId: req.user.id });
     }

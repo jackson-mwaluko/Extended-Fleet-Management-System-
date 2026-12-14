@@ -6,6 +6,8 @@ vi.mock('../src/config/prisma.js', () => {
     inspectionFinding: { findUnique: vi.fn(), update: vi.fn() },
     serviceReport: { findFirst: vi.fn(), findUnique: vi.fn(), create: vi.fn(), update: vi.fn() },
     correctiveAction: { findFirst: vi.fn(), create: vi.fn() },
+    // The action's owner must be an active user of the company (referenceValidation.service).
+    user: { findFirst: vi.fn(async ({ where }) => (where.id === 'outsider' ? null : { id: where.id })) },
     // Row locks and interactive transactions run against the same mock.
     $executeRaw: vi.fn(async () => 1),
     $transaction: vi.fn(async (work) => work(db)),
@@ -106,6 +108,12 @@ describe('POST /sheq/inspections/:id/findings/:findingId/action', () => {
     expect(prisma.serviceReport.create.mock.calls[0][0].data).toMatchObject({ companyId: 'c1', relatedIncidentId: 'f1', relatedIncidentType: 'SHEQ_INSPECTION_FINDING', urgency: 'HIGH' });
     expect(prisma.correctiveAction.create.mock.calls[0][0].data).toMatchObject({ reportId: 'r1', priority: 'HIGH', responsibleUserId: 'u2', description: 'Rectify: Guard missing' });
     expect(prisma.inspectionFinding.update.mock.calls[0][0].data).toMatchObject({ serviceReportId: 'r1', correctiveActionId: 'a1' });
+  });
+  it('refuses an owner who is not an active user of the company', async () => {
+    prisma.inspectionFinding.findUnique.mockResolvedValue({ id: 'f1', inspectionId: 'i1', result: 'FAIL', itemText: 'Guard missing', severity: 'SERIOUS', inspection });
+    const { error } = await call(raiseFindingAction, { params: { id: 'i1', findingId: 'f1' }, body: { responsibleUserId: 'outsider' } });
+    expect(error?.statusCode).toBe(400);
+    expect(prisma.correctiveAction.create).not.toHaveBeenCalled();
   });
   it('refuses passed items and duplicates', async () => {
     prisma.inspectionFinding.findUnique.mockResolvedValue({ id: 'f1', inspectionId: 'i1', result: 'PASS', inspection });

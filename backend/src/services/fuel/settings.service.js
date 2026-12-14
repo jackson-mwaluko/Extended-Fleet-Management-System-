@@ -26,18 +26,26 @@ const recoveryKey = (companyId, k) => `company.${companyId}.fuel.${k}`;
 // The monthly fuel budget (Fuel Dashboard) is kept the same way.
 const RECOVERY_KEYS = ['autoRecoverInPayroll', 'recoveryInstalments', 'monthlyFuelBudget', 'fuelBudgetCurrency'];
 
-async function withRecovery(companyId, out) {
+async function readRecoverySettings(companyId) {
   const rows = await prisma.setting.findMany({ where: { key: { in: RECOVERY_KEYS.map((k) => recoveryKey(companyId, k)) } }, select: { key: true, value: true } }).catch(() => []);
   const v = new Map(rows.map((r) => [r.key, r.value]));
   const auto = v.get(recoveryKey(companyId, 'autoRecoverInPayroll'));
   const inst = Number(v.get(recoveryKey(companyId, 'recoveryInstalments')));
   const budget = Number(v.get(recoveryKey(companyId, 'monthlyFuelBudget')));
-  return { ...out, monthlyFuelBudget: budget > 0 ? budget : null, fuelBudgetCurrency: v.get(recoveryKey(companyId, 'fuelBudgetCurrency')) || null, autoRecoverInPayroll: auto == null ? DEFAULT_SETTINGS.autoRecoverInPayroll : auto !== 'false', recoveryInstalments: Number.isInteger(inst) && inst >= 1 ? inst : DEFAULT_SETTINGS.recoveryInstalments };
+  return { monthlyFuelBudget: budget > 0 ? budget : null, fuelBudgetCurrency: v.get(recoveryKey(companyId, 'fuelBudgetCurrency')) || null, autoRecoverInPayroll: auto == null ? DEFAULT_SETTINGS.autoRecoverInPayroll : auto !== 'false', recoveryInstalments: Number.isInteger(inst) && inst >= 1 ? inst : DEFAULT_SETTINGS.recoveryInstalments };
+}
+
+export async function getFuelOperationalSettings(companyId) {
+  const row = await prisma.fuelModuleSetting.findUnique({ where: { companyId } }).catch(() => null);
+  return normaliseSettings(row);
 }
 
 export async function getFuelSettings(companyId) {
-  const row = await prisma.fuelModuleSetting.findUnique({ where: { companyId } }).catch(() => null);
-  return withRecovery(companyId, normaliseSettings(row));
+  const [settings, recovery] = await Promise.all([
+    getFuelOperationalSettings(companyId),
+    readRecoverySettings(companyId),
+  ]);
+  return { ...settings, ...recovery };
 }
 
 /** Validate and save. Unknown keys are ignored. */
@@ -65,7 +73,7 @@ export async function saveFuelSettings(companyId, body, userId) {
   if (data.tolerancePercent != null && data.tolerancePercent > 50) throw ApiError.badRequest('Tolerance above 50% would hide real losses');
   if (data.creditAlertPercent != null && data.creditAlertPercent > 100) throw ApiError.badRequest('The credit alert is a percentage of the limit (0–100)');
   if (data.loadedNoFuelAmberHours != null || data.loadedNoFuelRedHours != null) {
-    const cur = await getFuelSettings(companyId);
+    const cur = await getFuelOperationalSettings(companyId);
     const amber = data.loadedNoFuelAmberHours ?? cur.loadedNoFuelAmberHours;
     const red = data.loadedNoFuelRedHours ?? cur.loadedNoFuelRedHours;
     if (red < amber) throw ApiError.badRequest('The red alert must come at or after the amber alert');
@@ -94,5 +102,5 @@ export async function saveFuelSettings(companyId, body, userId) {
     create: { companyId, ...data, updatedById: userId },
     update: { ...data, updatedById: userId },
   });
-  return withRecovery(companyId, normaliseSettings(row));
+  return { ...normaliseSettings(row), ...await readRecoverySettings(companyId) };
 }

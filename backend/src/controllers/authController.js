@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import { assertMayGrantRole } from '../services/access/userAdmin.js';
 import { canChooseCurrencyFrom, currencyRateExpired } from '../utils/displayCurrency.js';
 import { getModuleVisibility } from '../services/moduleVisibility.service.js';
 import prisma from '../config/prisma.js';
@@ -81,6 +82,7 @@ export const register = asyncHandler(async (req, res) => {
   if (existing) throw ApiError.conflict('A user with that email already exists');
 
   const effectiveRole = role || 'EMPLOYEE';
+  assertMayGrantRole(req.user, effectiveRole);
   assertFleetCompanyScope(effectiveRole, { companyId, companyIds, allCompanies });
   const resolvedDepartmentId = await departmentIdForRole(effectiveRole, departmentId || null);
 

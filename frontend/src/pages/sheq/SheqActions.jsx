@@ -12,6 +12,7 @@ import { pretty } from '../fleet/_shared.js';
 import { Glass, StatusPill, useDeck } from '../../components/dashboard/commandUi.jsx';
 import { SheqShell } from './_ui.jsx';
 import { EmptyQueue, Kpi, Pill, PillTabs, RecordCard, pillBtnSx } from './sheqDeck.jsx';
+import SendToWorkshopDialog, { WorkshopJobChip } from '../workshop/SendToWorkshop.jsx';
 
 const NEXT = {
   PROPOSED: ['APPROVED', 'REJECTED'], APPROVED: ['ASSIGNED', 'IN_PROGRESS'], ASSIGNED: ['IN_PROGRESS'],
@@ -31,8 +32,15 @@ export default function SheqActions() {
   const [loaded, setLoaded] = useState(false);
   const [view, setView] = useState('all');
   const [search, setSearch] = useState('');
+  const [toWorkshop, setToWorkshop] = useState(null);
+  const [jobs, setJobs] = useState({});
   const load = useCallback(() => api.get('/sheq/actions', { params: { scope } })
-    .then((r) => setRows(r.data.data || [])).catch(() => setRows([])).finally(() => setLoaded(true)), [scope]);
+    .then((r) => {
+      const list = r.data.data || [];
+      setRows(list);
+      // Which actions already have a workshop job card.
+      if (list.length) api.get('/workshop/sheq-requests/links', { params: { kind: 'CORRECTIVE_ACTION', refs: list.map((x) => x.actionNumber).join(',') }, _silent: true }).then((l) => setJobs(l.data.data || {})).catch(() => setJobs({}));
+    }).catch(() => setRows([])).finally(() => setLoaded(true)), [scope]);
   useEffect(() => { load(); }, [load]);
 
   const advance = async (a, status) => {
@@ -114,12 +122,14 @@ export default function SheqActions() {
                     </Stack>
                   </>
                 )}
-                actions={(NEXT[a.status] || []).length > 0 && (NEXT[a.status] || []).map((s, k) => (
+                actions={((list) => (list.length ? list : null))([...(jobs[a.actionNumber] ? [<WorkshopJobChip key="ws" job={jobs[a.actionNumber]} />] : !['COMPLETED', 'VERIFIED', 'CLOSED', 'REJECTED', 'CANCELLED'].includes(a.status) ? [
+                  <Button key="ws" size="small" variant="outlined" onClick={() => setToWorkshop(a)} sx={{ ...pillBtnSx, bgcolor: alpha(d.navy, 0.02) }}>Send to workshop</Button>,
+                ] : []), ...(NEXT[a.status] || []).map((s, k) => (
                   <Button key={s} size="small" disableElevation variant={k === 0 ? 'contained' : 'outlined'} color={s === 'REJECTED' ? 'error' : 'primary'} onClick={() => advance(a, s)}
                     sx={{ ...pillBtnSx, ...(k === 0 ? {} : { bgcolor: alpha(d.navy, 0.02) }) }}>
                     {pretty(s)}
                   </Button>
-                ))}
+                ))])}
               />
             );
           }) : (
@@ -131,6 +141,10 @@ export default function SheqActions() {
           )}
         </Stack>
       </Glass>
+      {toWorkshop && (
+        <SendToWorkshopDialog kind="CORRECTIVE_ACTION" recordId={toWorkshop.id} label={`${toWorkshop.actionNumber}: ${toWorkshop.description}`}
+          onClose={() => setToWorkshop(null)} onDone={() => { setToWorkshop(null); load(); }} />
+      )}
     </SheqShell>
   );
 }

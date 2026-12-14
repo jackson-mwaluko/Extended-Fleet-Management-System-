@@ -1,5 +1,14 @@
 /*
- * Configurable approval chains for trip expenses.
+ * Configurable approval chains: one engine for every kind of approval.
+ *
+ *   expense   trip expenses (TripExpense), Setting `company.<id>.approvalChain.expense`
+ *   purchase  Workshop & Stores purchase requisitions (services/procurement), Setting
+ *             `company.<id>.approvalChain.purchase`, with an optional override per
+ *             purchase category: `company.<id>.approvalChain.purchase.<CATEGORY>`
+ *   payment   payment requests to Finance from Compliance, Insurance and other
+ *             departments (PaymentRequest, services/payments), Setting
+ *             `company.<id>.approvalChain.payment`, with an optional override
+ *             per department: `company.<id>.approvalChain.payment.<DEPARTMENT>`
  *
  * The Super Admin sets, per company, amount bands and for each band the levels
  * an expense must pass (by role, or by named people), plus emergency approvers
@@ -10,6 +19,13 @@
  * snapshot of the levels that applied (so a later settings change does not
  * move an expense that is already on its way), and each APPROVE_STEP after it
  * is one level done, with who and when.
+ *
+ * Planned and emergency spending:
+ *   - an expense over what the trip's plan left for its category goes one band
+ *     up (one more level of scrutiny), and the approvers see planned vs asked;
+ *   - an expense marked emergency also goes straight to the emergency approvers;
+ *     one of them approving it completes the chain at once, and the levels it
+ *     skipped are told so they can review it after.
  */
 import prisma from '../../config/prisma.js';
 import ApiError from '../../utils/ApiError.js';
@@ -26,6 +42,11 @@ export const LEVEL_ROLES = {
   GENERAL_MANAGER: 'General Manager',
   GCFO: 'Group CFO',
   GCEO: 'Group CEO',
+  COMPLIANCE_MANAGER: 'Compliance Manager',
+  SHEQ_MANAGER: 'SHEQ Manager',
+  WORKSHOP_MANAGER: 'Workshop Manager',
+  DEPARTMENT_MANAGER: 'Department Manager',
+  ICT_ADMIN: 'ICT Admin',
   DIRECTOR: 'Director', // not a login role: a Director level names its people
 };
 const GROUP_ROLES = ['GCEO', 'GCFO', 'GENERAL_MANAGER'];
@@ -41,9 +62,51 @@ export const DEFAULT_CHAIN = {
     ],
   }],
   emergency: { roles: [], userIds: [] },
+  escalateAfterHours: null,
 };
 
-const keyFor = (companyId) => `company.${companyId}.approvalChain.expense`;
+/** Payment requests until the Super Admin sets their chain: Finance Manager, then the Group CFO. */
+export const DEFAULT_PAYMENT_CHAIN = {
+  currency: null,
+  bands: [{ upTo: null, levels: [{ roles: ['FINANCE_MANAGER'], userIds: [] }, { roles: ['GCFO'], userIds: [] }] }],
+  emergency: { roles: [], userIds: [] },
+  escalateAfterHours: 24,
+};
+
+/** Purchase requisitions until the Super Admin sets their chain: Workshop (or Department) Manager, then the Finance Manager. */
+export const DEFAULT_PURCHASE_CHAIN = {
+  currency: null,
+  bands: [{ upTo: null, levels: [{ roles: ['WORKSHOP_MANAGER', 'DEPARTMENT_MANAGER'], userIds: [] }, { roles: ['FINANCE_MANAGER'], userIds: [] }] }],
+  emergency: { roles: [], userIds: [] },
+  escalateAfterHours: 24,
+};
+
+/**
+ * ICT purchases until the Super Admin sets their chain: ICT Admin, then the Finance Manager;
+ * above 5,000,000 (company currency) the Group CFO as well.
+ */
+export const DEFAULT_ICT_PURCHASE_CHAIN = {
+  currency: null,
+  bands: [
+    { upTo: 5000000, levels: [{ roles: ['ICT_ADMIN'], userIds: [] }, { roles: ['FINANCE_MANAGER'], userIds: [] }] },
+    { upTo: null, levels: [{ roles: ['ICT_ADMIN'], userIds: [] }, { roles: ['FINANCE_MANAGER'], userIds: [] }, { roles: ['GCFO'], userIds: [] }] },
+  ],
+  emergency: { roles: [], userIds: [] },
+  escalateAfterHours: 24,
+};
+
+export const CHAIN_KINDS = ['expense', 'payment', 'purchase'];
+/** Purchase categories that may have their own chain. */
+export const PURCHASE_CATEGORIES = {
+  PARTS: 'Spare parts', TYRES: 'Tyres', LUBRICANTS: 'Lubricants', PPE: 'PPE & safety', TOOLS: 'Tools & equipment',
+  CONSUMABLES: 'Consumables', SERVICES: 'Services & outside repairs', ICT: 'ICT equipment & software', OTHER: 'Other',
+};
+/** Departments that may have their own payment-request chain. */
+export const PAYMENT_DEPARTMENTS = { COMPLIANCE: 'Compliance', INSURANCE: 'Insurance', ICT: 'ICT' };
+
+const keyFor = (companyId, kind = 'expense', department = null) => `company.${companyId}.approvalChain.${kind}${department ? `.${department}` : ''}`;
+const defaultFor = (kind) => (kind === 'payment' ? DEFAULT_PAYMENT_CHAIN : kind === 'purchase' ? DEFAULT_PURCHASE_CHAIN : DEFAULT_CHAIN);
+const overridesOf = (kind) => (kind === 'payment' ? PAYMENT_DEPARTMENTS : kind === 'purchase' ? PURCHASE_CATEGORIES : null);
 const uniq = (a) => [...new Set((a || []).filter(Boolean).map(String))];
 
 /** Clean and check a chain sent by the settings page. */
@@ -68,21 +131,52 @@ export function normaliseChain(input) {
   if (bands[bands.length - 1].upTo !== null) bands[bands.length - 1].upTo = null; // the top band takes everything above
   const currency = c.currency ? String(c.currency).toUpperCase().slice(0, 3) : null;
   const emergency = { roles: uniq(c.emergency?.roles).filter((r) => LEVEL_ROLES[r] || r === 'SUPER_ADMIN'), userIds: uniq(c.emergency?.userIds) };
-  return { currency, bands, emergency };
+  // Hours a level may sit on an item before the escalation sweep reminds it and tells the emergency approvers.
+  const hours = c.escalateAfterHours === null || c.escalateAfterHours === '' || c.escalateAfterHours === undefined ? null : Number(c.escalateAfterHours);
+  if (hours !== null && (!Number.isFinite(hours) || hours <= 0 || hours > 24 * 30)) throw ApiError.badRequest('Escalate after: enter hours between 1 and 720, or leave it empty');
+  return { currency, bands, emergency, escalateAfterHours: hours };
 }
 
-export async function getChain(companyId) {
-  if (!companyId) return DEFAULT_CHAIN;
-  const row = await prisma.setting.findUnique({ where: { key: keyFor(companyId) } }).catch(() => null);
-  if (!row) return DEFAULT_CHAIN;
-  try { return normaliseChain(JSON.parse(row.value)); } catch { return DEFAULT_CHAIN; }
+async function readChain(key) {
+  const row = await prisma.setting.findUnique({ where: { key } }).catch(() => null);
+  if (!row) return null;
+  try { return normaliseChain(JSON.parse(row.value)); } catch { return null; }
 }
 
-export async function saveChain(companyId, input, actor) {
+/**
+ * The chain that applies. For a payment request: the department's own chain
+ * if the Super Admin set one, else the payment-request chain, else the default.
+ */
+export async function getChain(companyId, { kind = 'expense', department = null } = {}) {
+  return (await chainWithSource(companyId, { kind, department })).chain;
+}
+
+export async function chainWithSource(companyId, { kind = 'expense', department = null } = {}) {
+  if (!companyId) return { chain: defaultFor(kind), source: 'default' };
+  if (department && overridesOf(kind)?.[department]) {
+    const own = await readChain(keyFor(companyId, kind, department));
+    if (own) return { chain: own, source: 'department' };
+    // ICT buys through ICT and Finance, not through the general (Workshop) purchase chain.
+    if (kind === 'purchase' && department === 'ICT') return { chain: DEFAULT_ICT_PURCHASE_CHAIN, source: 'default' };
+  }
+  const chain = await readChain(keyFor(companyId, kind));
+  return chain ? { chain, source: 'company' } : { chain: defaultFor(kind), source: 'default' };
+}
+
+/** Save a chain; for a department, `input: null` removes its override (it follows the payment-request chain again). */
+export async function saveChain(companyId, input, actor, { kind = 'expense', department = null } = {}) {
   if (!companyId) throw ApiError.badRequest('Choose a company');
+  if (!CHAIN_KINDS.includes(kind)) throw ApiError.badRequest('Unknown approval chain');
+  if (department && !overridesOf(kind)?.[department]) throw ApiError.badRequest(kind === 'purchase' ? 'Unknown purchase category' : 'Unknown department');
+  const key = keyFor(companyId, kind, department);
+  if (department && input === null) {
+    await prisma.setting.deleteMany({ where: { key } });
+    await logActivity({ userId: actor.id, action: 'DELETE', entity: 'ApprovalChain', entityId: companyId, metadata: { kind, department } }).catch(() => null);
+    return null;
+  }
   const chain = normaliseChain(input);
-  await prisma.setting.upsert({ where: { key: keyFor(companyId) }, create: { key: keyFor(companyId), value: JSON.stringify(chain) }, update: { value: JSON.stringify(chain) } });
-  await logActivity({ userId: actor.id, action: 'UPDATE', entity: 'ApprovalChain', entityId: companyId, metadata: { bands: chain.bands.length } }).catch(() => null);
+  await prisma.setting.upsert({ where: { key }, create: { key, value: JSON.stringify(chain) }, update: { value: JSON.stringify(chain) } });
+  await logActivity({ userId: actor.id, action: 'UPDATE', entity: 'ApprovalChain', entityId: companyId, metadata: { kind, department, bands: chain.bands.length } }).catch(() => null);
   return chain;
 }
 
@@ -117,11 +211,24 @@ export async function levelsFor(chain, companyId, amount, currency, date) {
   return { levels: band.levels, band, converted: value };
 }
 
+/** Over plan: the band above the one the amount falls in (the top band stays the top). */
+export function escalate(chain, band) {
+  const i = chain.bands.indexOf(band);
+  const next = i >= 0 && i < chain.bands.length - 1 ? chain.bands[i + 1] : band;
+  return { levels: next.levels, band: next, escalated: next !== band };
+}
+
+/** Over the plan when a plan exists for its category and the amount is above what was left. */
+export function overPlan(expense) {
+  if (expense?.plannedAmount == null) return false;
+  return Number(expense.amount) > Number(expense.plannedAmount) + 0.005;
+}
+
 /* ── People ─────────────────────────────────────────────────────────────── */
-const nameOf = (u) => (u ? `${u.firstName || ''} ${u.lastName || ''}`.trim() || u.email : null);
+export const nameOf = (u) => (u ? `${u.firstName || ''} ${u.lastName || ''}`.trim() || u.email : null);
 
 /** Active users who belong to (or can see) a company. */
-async function companyUsers(companyId, roles = null) {
+export async function companyUsers(companyId, roles = null) {
   return prisma.user.findMany({
     where: {
       isActive: true,
@@ -139,7 +246,7 @@ export async function peopleFor(companyId) {
 }
 
 /** Who a level is waiting for: named people, else everyone holding its roles. */
-async function levelPeople(level, companyId) {
+export async function levelPeople(level, companyId) {
   if (level.userIds?.length) {
     return prisma.user.findMany({ where: { id: { in: level.userIds }, isActive: true }, select: { id: true, firstName: true, lastName: true, email: true, role: true } });
   }
@@ -147,10 +254,20 @@ async function levelPeople(level, companyId) {
   return roles.length ? companyUsers(companyId, roles) : [];
 }
 
+/** The chain's emergency approvers (named people and role holders together). */
+export async function emergencyPeople(chain, companyId) {
+  const named = chain.emergency.userIds.length
+    ? await prisma.user.findMany({ where: { id: { in: chain.emergency.userIds }, isActive: true }, select: { id: true, firstName: true, lastName: true, email: true, role: true } })
+    : [];
+  const byRole = chain.emergency.roles.length ? await companyUsers(companyId, chain.emergency.roles) : [];
+  const seen = new Set();
+  return [...named, ...byRole].filter((u) => (seen.has(u.id) ? false : seen.add(u.id)));
+}
+
 export const levelLabel = (level) => level.label
   || (level.roles?.length ? level.roles.map((r) => LEVEL_ROLES[r] || r).join(' or ') : 'Named approver');
 
-function isEmergency(user, chain) {
+export function isEmergency(user, chain) {
   return chain.emergency.userIds.includes(user.id) || chain.emergency.roles.includes(user.role);
 }
 
@@ -261,12 +378,33 @@ export async function onSubmitted(expense, userId) {
 }
 async function snapshotAndNotify(expense, userId) {
   const chain = await getChain(expense.companyId);
-  const { levels, band } = await levelsFor(chain, expense.companyId, expense.amount, expense.currency, expense.expenseDate || expense.createdAt);
+  const base = await levelsFor(chain, expense.companyId, expense.amount, expense.currency, expense.expenseDate || expense.createdAt);
+  const over = overPlan(expense);
+  const { levels, band, escalated } = over ? escalate(chain, base.band) : { ...base, escalated: false };
+  const emergency = !!expense.isEmergency;
   await prisma.tripExpenseHistory.create({ data: {
     expenseId: expense.id, byUserId: userId, action: 'SUBMIT', fromStatus: null, toStatus: 'SUBMITTED',
-    changes: { chain: levels, bandUpTo: band.upTo, chainCurrency: chain.currency },
+    changes: {
+      chain: levels, bandUpTo: band.upTo, chainCurrency: chain.currency,
+      ...(over ? { overPlan: true, plannedAmount: Number(expense.plannedAmount), escalated } : {}),
+      ...(emergency ? { emergency: true } : {}),
+    },
   } }).catch(() => null);
   await notifyLevel(expense, levels[0], 1, levels.length).catch(() => null);
+  if (emergency) await notifyEmergency(expense, chain).catch(() => null);
+}
+
+/** An emergency expense: every emergency approver hears at once, whatever level it is at. */
+async function notifyEmergency(expense, chain) {
+  const people = [...await emergencyPeople(chain, expense.companyId), ...await companyUsers(expense.companyId, ['SUPER_ADMIN'])];
+  const what = await describe(expense);
+  const seen = new Set();
+  await Promise.all(people.filter((u) => u.id !== expense.createdById && !seen.has(u.id) && seen.add(u.id)).map((u) => notify({
+    userId: u.id, type: 'SYSTEM', severity: 'ACTION_REQUIRED',
+    title: 'Emergency trip expense: your approval',
+    message: `${what} is marked emergency. As an emergency approver you can approve it now; that completes its approval.`,
+    link: '/approvals', groupKey: `approval:expense:${expense.id}`,
+  }).catch(() => null)));
 }
 
 async function assertCompany(user, companyId) {
@@ -303,21 +441,24 @@ export async function approveExpense(id, user, { note = null, ip = null } = {}) 
       ? 'You have already approved an earlier level of this expense; the next level needs someone else'
       : `This expense is waiting for ${st.waitingFor.label}${st.waitingFor.people.length ? ` (${st.waitingFor.people.map((p) => p.name).join(', ')})` : ''}`);
   }
-  const last = st.done + 1 >= st.total;
+  // An emergency expense approved by an emergency approver is done; the levels it skipped review it after.
+  const completesEmergency = !!e.isEmergency && !!st.actsAsEmergency;
+  const last = completesEmergency || st.done + 1 >= st.total;
   const to = last ? 'APPROVED' : st.done === 0 ? 'COORDINATOR_APPROVED' : 'MANAGER_APPROVED';
   // Guard on updatedAt as well: two approvers at the same level cannot both land.
   const res = await prisma.tripExpense.updateMany({ where: { id: e.id, status: e.status, updatedAt: e.updatedAt }, data: { status: to, approvedById: user.id } });
   if (!res.count) throw ApiError.conflict('Someone else acted on this expense just now; refresh and try again');
   await prisma.tripExpenseHistory.create({ data: {
     expenseId: e.id, byUserId: user.id, action: 'APPROVE_STEP', fromStatus: e.status, toStatus: to, note: note || null,
-    changes: { step: st.done + 1, of: st.total, level: st.waitingFor.label, emergency: !!st.actsAsEmergency },
+    changes: { step: st.done + 1, of: st.total, level: st.waitingFor.label, emergency: !!st.actsAsEmergency, ...(completesEmergency ? { completesEmergency: true } : {}) },
   } });
   await logActivity({ userId: user.id, action: 'APPROVE', entity: 'TripExpense', entityId: e.id, metadata: { step: st.done + 1, of: st.total, to, emergency: !!st.actsAsEmergency }, ipAddress: ip }).catch(() => null);
   const fresh = await prisma.tripExpense.findUnique({ where: { id: e.id } });
   if (last) {
     if (e.createdById) {
-      await notify({ userId: e.createdById, type: 'SYSTEM', title: 'Trip expense approved', message: `${await describe(e)} passed every approval level.`, link: '/approvals', groupKey: `approval:expense:${e.id}` }).catch(() => null);
+      await notify({ userId: e.createdById, type: 'SYSTEM', title: 'Trip expense approved', message: completesEmergency ? `${await describe(e)} was approved as an emergency.` : `${await describe(e)} passed every approval level.`, link: '/approvals', groupKey: `approval:expense:${e.id}` }).catch(() => null);
     }
+    if (completesEmergency) await notifySkipped(fresh, st, user).catch(() => null);
   } else {
     const next = (await statesFor([fresh])).get(e.id);
     const snapLevels = next.levels;
@@ -325,6 +466,25 @@ export async function approveExpense(id, user, { note = null, ip = null } = {}) 
     if (lvl) await notifyLevel(fresh, { roles: lvl.roles, userIds: lvl.userIds }, st.done + 2, st.total);
   }
   return fresh;
+}
+
+/** After an emergency approval: the levels that were skipped are told, for review. */
+async function notifySkipped(expense, st, by) {
+  const what = await describe(expense);
+  const skipped = st.levels.slice(st.done);
+  const told = new Set([by.id, expense.createdById]);
+  for (const l of skipped) {
+    for (const u of await levelPeople({ roles: l.roles, userIds: l.userIds }, expense.companyId)) {
+      if (told.has(u.id)) continue;
+      told.add(u.id);
+      await notify({
+        userId: u.id, type: 'SYSTEM', severity: 'INFO',
+        title: 'Emergency expense approved: for your review',
+        message: `${what} was approved as an emergency by ${nameOf(by) || 'an emergency approver'} before it reached ${l.label}.`,
+        link: '/approvals', groupKey: `approval:expense:${expense.id}`,
+      }).catch(() => null);
+    }
+  }
 }
 
 /** Send back (RETURNED) or refuse (REJECTED) at the current level. */
@@ -378,6 +538,7 @@ export async function approvalsInbox(user, { tripId = null, companyId = null } =
     return {
       id: r.id, kind: 'TRIP_EXPENSE', companyId: r.companyId, tripId: r.tripId, tripNumber: tripNo.get(r.tripId) || null,
       description: r.description, category: r.categoryCode || r.category, amount: Number(r.amount), currency: r.currency,
+      isEmergency: !!r.isEmergency, plannedAmount: r.plannedAmount == null ? null : Number(r.plannedAmount), overPlan: overPlan(r),
       status: r.status, createdAt: r.createdAt, createdBy: r.createdById ? { id: r.createdById, name: creatorName.get(r.createdById) || null } : null,
       ...st,
     };

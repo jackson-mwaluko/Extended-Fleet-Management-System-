@@ -78,3 +78,31 @@ describe('approvals list', () => {
     expect(screen.queryByText('Peter Ops')).not.toBeInTheDocument();
   });
 });
+
+describe('payment requests in the approvals inbox', () => {
+  it('shows the department and record, and approves through the payment route', async () => {
+    http.post.mockClear();
+    http.inbox = { mine: [item({ id: 'p1', kind: 'PAYMENT_REQUEST', number: 'PR-2026-00001', description: 'Road licence renewal', tripNumber: undefined, department: 'COMPLIANCE', source: { label: 'T 123 ABC · Road licence' }, payee: 'TRA', amount: 500000, canAct: true, yourTurn: true, isEmergency: true })], others: [] };
+    show(<ApprovalCases />);
+    expect(await screen.findByText('Compliance · T 123 ABC · Road licence')).toBeInTheDocument();
+    expect(screen.getByText('PR-2026-00001 · Road licence renewal')).toBeInTheDocument();
+    fireEvent.click(screen.getByText('PR-2026-00001 · Road licence renewal'));
+    expect(await screen.findByText('Pay to TRA')).toBeInTheDocument();
+    expect(screen.getAllByText('Emergency').length).toBeGreaterThan(0);
+    fireEvent.click(screen.getByRole('button', { name: 'Approve' }));
+    await waitFor(() => expect(http.post).toHaveBeenCalledWith('/approvals/payment/p1/approve', { note: null }, { _silent: true }));
+  });
+});
+
+describe('purchase requisitions in the approvals inbox', () => {
+  it('shows Workshop & Stores and the reason, and approves through its own route', async () => {
+    http.post.mockClear();
+    http.inbox = { mine: [item({ id: 'q1', kind: 'PURCHASE_REQUISITION', actionPath: '/approvals/purchase/q1', number: 'PRQ-2026-00001', description: 'Purchase: 10 × Brake pad', tripNumber: undefined, categoryLabel: 'Spare parts', justification: 'Fleet service', amount: 15000, canAct: true, yourTurn: true })], others: [] };
+    show(<ApprovalCases />);
+    expect(await screen.findByText('Workshop & Stores · Spare parts')).toBeInTheDocument();
+    fireEvent.click(screen.getByText('PRQ-2026-00001 · Purchase: 10 × Brake pad'));
+    expect(await screen.findByText('Fleet service')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Approve' }));
+    await waitFor(() => expect(http.post).toHaveBeenCalledWith('/approvals/purchase/q1/approve', { note: null }, { _silent: true }));
+  });
+});

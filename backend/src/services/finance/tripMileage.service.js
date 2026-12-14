@@ -3,7 +3,8 @@
  * from its route's leg allowances when it was set up) is recorded as a driver
  * earning, already approved:
  *
- *   outbound (ONGOING_MILEAGE) when the journey starts,
+ *   outbound (ONGOING_MILEAGE) when the trip is loaded (Finance releases it
+ *                              before the journey may start: tripStart.service),
  *   return   (RETURN_MILEAGE)  when the trip is completed or closed.
  *
  * When the journey starts the TC confirms whether the driver has been paid:
@@ -24,8 +25,8 @@ import logger from '../../config/logger.js';
 export const MILEAGE_SOURCE = 'TRIP_MILEAGE';
 // Trip expense categories that are cash advanced to the driver against mileage.
 export const ADVANCE_CODES = ['DRIVER_ADVANCE', 'DRIVER_ALLOWANCE'];
-// From departure on, the outbound mileage is due (and normally paid at the start).
-export const OUTBOUND_DONE = ['DEPARTED', 'IN_TRANSIT', 'DELAYED', 'AT_BORDER', 'ARRIVED', 'OFFLOADING', 'OFFLOADED', 'DELIVERED', 'RETURN_JOURNEY', 'COMPLETED', 'CLOSED'];
+// From loading on, the outbound mileage is due: Finance releases it before the truck may leave.
+export const OUTBOUND_DONE = ['LOADED', 'DEPARTED', 'IN_TRANSIT', 'DELAYED', 'AT_BORDER', 'ARRIVED', 'OFFLOADING', 'OFFLOADED', 'DELIVERED', 'RETURN_JOURNEY', 'COMPLETED', 'CLOSED'];
 export const RETURN_DONE = ['COMPLETED', 'CLOSED'];
 const SETTLED = ['PAID', 'SENT_TO_TREASURY'];
 const NOT_AN_ADVANCE = ['DRAFT', 'REJECTED', 'RETURNED'];
@@ -206,7 +207,7 @@ export async function payTripMileage(tripId, { kinds = ['ONGOING_MILEAGE'], paym
   const { trip, legs } = status;
   const when = paidOn ? new Date(paidOn) : new Date();
   const how = METHOD_LABEL[String(paymentMethod).toUpperCase()] || 'cash';
-  const by = actor?.role === 'TRANSPORT_COORDINATOR' ? 'the TC' : 'Fleet';
+  const by = actor?.role === 'TRANSPORT_COORDINATOR' ? 'the TC' : ['FINANCE_MANAGER', 'FINANCE_OFFICER', 'FINANCE_ASSISTANT', 'TREASURY', 'GCFO'].includes(actor?.role) ? 'Finance' : 'Fleet';
   const paid = [];
   const skipped = [];
   for (const kind of [...new Set(kinds)]) {

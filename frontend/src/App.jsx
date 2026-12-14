@@ -30,6 +30,8 @@ const Dashboard = lazyWithRetry(() => import('./pages/Dashboard.jsx'));
 const IctIssueQueue = lazyWithRetry(() => import('./pages/IctIssueQueue.jsx'));
 const IctIssueDetail = lazyWithRetry(() => import('./pages/IctIssueDetail.jsx'));
 const MyIctQueue = lazyWithRetry(() => import('./pages/MyIctQueue.jsx'));
+const IctPurchasing = lazyWithRetry(() => import('./pages/ict/IctPurchasing.jsx'));
+const IctRenewals = lazyWithRetry(() => import('./pages/ict/IctRenewals.jsx'));
 const Settings = lazyWithRetry(() => import('./pages/Settings.jsx'));
 const Companies = lazyWithRetry(() => import('./pages/Companies.jsx'));
 const AssetCategories = lazyWithRetry(() => import('./pages/AssetCategories.jsx'));
@@ -98,9 +100,11 @@ const SheqDriverCoaching = lazyWithRetry(() => import('./pages/sheq/SheqDriverCo
 const SheqGovernance = lazyWithRetry(() => import('./pages/sheq/SheqGovernance.jsx'));
 const WorkshopQueue = lazyWithRetry(() => import('./pages/workshop/WorkshopQueue.jsx'));
 const MaintenancePlans = lazyWithRetry(() => import('./pages/workshop/MaintenancePlans.jsx'));
+const WorkshopStores = lazyWithRetry(() => import('./pages/workshop/Stores.jsx'));
 const WorkshopAnalytics = lazyWithRetry(() => import('./pages/workshop/WorkshopAnalytics.jsx'));
 const WorkshopDashboard = lazyWithRetry(() => import('./pages/workshop/WorkshopDashboard.jsx'));
 const WorkshopAssets = lazyWithRetry(() => import('./pages/workshop/WorkshopAssets.jsx'));
+const WorkshopReports = lazyWithRetry(() => import('./pages/workshop/WorkshopReports.jsx'));
 const RoadPatrol = lazyWithRetry(() => import('./pages/fleet/RoadPatrol.jsx'));
 const Emergencies = lazyWithRetry(() => import('./pages/fleet/Emergencies.jsx'));
 const FuelModule = lazyWithRetry(() => import('./pages/fuel/FuelModule.jsx'));
@@ -116,9 +120,8 @@ const TeamCalendar = lazyWithRetry(() => import('./pages/leave/TeamCalendar.jsx'
 const LeaveReports = lazyWithRetry(() => import('./pages/leave/LeaveReports.jsx'));
 const LeaveConfig = lazyWithRetry(() => import('./pages/leave/LeaveConfig.jsx'));
 const MyAttendance = lazyWithRetry(() => import('./pages/attendance/MyAttendance.jsx'));
-const TeamAttendance = lazyWithRetry(() => import('./pages/attendance/TeamAttendance.jsx'));
-const AttendanceDashboard = lazyWithRetry(() => import('./pages/attendance/AttendanceDashboard.jsx'));
-const ShiftConfig = lazyWithRetry(() => import('./pages/attendance/ShiftConfig.jsx'));
+// Dashboard, Team and Setup are tabs of one Attendance page.
+const AttendanceHub = lazyWithRetry(() => import('./pages/attendance/AttendanceHub.jsx'));
 const PayrollDashboard = lazyWithRetry(() => import('./pages/payroll/PayrollDashboard.jsx'));
 const PayrollRuns = lazyWithRetry(() => import('./pages/payroll/PayrollRuns.jsx'));
 const PayrollRunDetail = lazyWithRetry(() => import('./pages/payroll/PayrollRunDetail.jsx'));
@@ -139,6 +142,7 @@ const FleetFinance = lazyWithRetry(() => import('./pages/fleet/Finance.jsx'));
 const Fines = lazyWithRetry(() => import('./pages/fleet/Fines.jsx'));
 const Compliance = lazyWithRetry(() => import('./pages/fleet/Compliance.jsx'));
 const ComplianceInsuranceReview = lazyWithRetry(() => import('./pages/fleet/ComplianceInsuranceReview.jsx'));
+const InsurancePolicies = lazyWithRetry(() => import('./pages/compliance/Insurance.jsx'));
 const ComplianceReports = lazyWithRetry(() => import('./pages/compliance/ComplianceReports.jsx'));
 const CoordinatorTeams = lazyWithRetry(() => import('./pages/fleet/CoordinatorTeams.jsx'));
 const FleetRegister = lazyWithRetry(() => import('./pages/fleet/FleetRegister.jsx'));
@@ -183,6 +187,7 @@ const FinanceStatements = lazyWithRetry(() => import('./pages/finance/FinancialS
 const FinanceCustomerLedger = lazyWithRetry(() => import('./pages/finance/Ledgers.jsx').then((m) => ({ default: m.CustomerLedger })));
 const FinanceVendorLedger = lazyWithRetry(() => import('./pages/finance/Ledgers.jsx').then((m) => ({ default: m.VendorLedger })));
 const FinanceBankRec = lazyWithRetry(() => import('./pages/finance/BankReconciliation.jsx'));
+const FinancePaymentRequests = lazyWithRetry(() => import('./pages/finance/PaymentRequests.jsx'));
 const Driver360 = lazyWithRetry(() => import('./pages/fleet/Driver360.jsx'));
 const DriverProfile = lazyWithRetry(() => import('./pages/fleet/DriverProfile.jsx'));
 const FleetQrDetails = lazyWithRetry(() => import('./pages/fleet/FleetQrDetails.jsx'));
@@ -351,6 +356,7 @@ export default function App() {
         <Route path="finance/reconciliation" element={<FinanceAccess roles={FINANCE_COSTING_ROLES}><FinanceReconciliation /></FinanceAccess>} />
         <Route path="finance/receivables" element={<FinanceAccess><FinanceReceivables /></FinanceAccess>} />
         <Route path="finance/payables" element={<FinanceAccess><FinancePayables /></FinanceAccess>} />
+        <Route path="finance/payment-requests" element={<FinanceAccess><FinancePaymentRequests /></FinanceAccess>} />
         <Route path="finance/expenses" element={<FinanceAccess><FinanceExpenses /></FinanceAccess>} />
         <Route path="finance/cash" element={<FinanceAccess><FinanceCash /></FinanceAccess>} />
         <Route path="finance/transactions" element={<FinanceAccess><FinanceTransactions /></FinanceAccess>} />
@@ -374,6 +380,8 @@ export default function App() {
         <Route path="ict/issues" element={guardPermission('ict.ticket.view', <IctIssueQueue />)} />
         <Route path="ict/issues/:id" element={guardPermission('ict.ticket.view', <IctIssueDetail />)} />
         <Route path="ict/my-queue" element={guardPermission('ict.ticket.view', <MyIctQueue />)} />
+        <Route path="ict/purchasing" element={guardPermission('ict.asset.view', <IctPurchasing />)} />
+        <Route path="ict/renewals" element={guardPermission('ict.dashboard.view', <IctRenewals />)} />
         <Route path="knowledge" element={<Knowledge />} />
         <Route path="assets" element={<Assets />} />
         <Route path="requests" element={<Requests />} />
@@ -397,7 +405,7 @@ export default function App() {
         <Route path="users" element={guardAnyPermission(['access.user.view', 'access.user.manage'], <Users />)} />
         <Route path="settings" element={<Settings />} />
         <Route path="companies" element={guardPermission('access.company.manage', <Companies />)} />
-        <Route path="asset-categories" element={guardPermission('ict.asset.manage', <AssetCategories />)} />
+        <Route path="asset-categories" element={guardPermission('ict.category.manage', <AssetCategories />)} />
         <Route path="activity" element={guardPermission('system.audit.view', <ActivityLog />)} />
 
         {/* Fleet & Transport — pages self-gate by fleet permission; API enforces */}
@@ -489,8 +497,10 @@ export default function App() {
         <Route path="workshop" element={<WorkshopDashboard />} />
         <Route path="workshop/issues" element={<WorkshopQueue />} />
         <Route path="workshop/maintenance-plans" element={<MaintenancePlans />} />
+        <Route path="workshop/stores" element={<WorkshopStores />} />
         <Route path="workshop/analytics" element={<WorkshopAnalytics />} />
         <Route path="workshop/assets" element={<WorkshopAssets />} />
+        <Route path="workshop/reports" element={<WorkshopReports />} />
         <Route path="workshop-queue" element={<Navigate to="/workshop/issues" replace />} />
         <Route path="workshop-maintenance" element={<Navigate to="/workshop/maintenance-plans" replace />} />
         <Route path="workshop-analytics" element={<Navigate to="/workshop/analytics" replace />} />
@@ -515,9 +525,9 @@ export default function App() {
         <Route path="leave/reports" element={<LeaveReports />} />
         <Route path="leave/config" element={<LeaveConfig />} />
         <Route path="attendance" element={<MyAttendance />} />
-        <Route path="attendance/team" element={<TeamAttendance />} />
-        <Route path="attendance/dashboard" element={<AttendanceDashboard />} />
-        <Route path="attendance/config" element={<ShiftConfig />} />
+        <Route path="attendance/team" element={<AttendanceHub tab="team" />} />
+        <Route path="attendance/dashboard" element={<AttendanceHub tab="dashboard" />} />
+        <Route path="attendance/config" element={<AttendanceHub tab="setup" />} />
         {/* Payroll (Phase 3). Employees always see their own payslips. */}
         <Route path="payroll/payslips" element={<MyPayslips />} />
         <Route path="payroll" element={payrollGate(['payroll.run.review', 'payroll.run.create', 'payroll.salary.view', 'payroll.configure'], <PayrollDashboard />)} />
@@ -548,6 +558,7 @@ export default function App() {
         <Route path="compliance/actions" element={<Compliance view="actions" />} />
         <Route path="compliance/dispatch" element={<Compliance view="dispatch" />} />
         <Route path="compliance/insurance-review" element={<ComplianceInsuranceReview />} />
+        <Route path="compliance/insurance" element={<InsurancePolicies />} />
         <Route path="compliance/reports" element={<ComplianceReports />} />
         <Route path="compliance/trucks" element={<Compliance view="trucks" />} />
         <Route path="compliance/trucks/:id" element={<Compliance view="truck" />} />

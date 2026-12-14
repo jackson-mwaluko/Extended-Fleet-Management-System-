@@ -69,5 +69,5 @@ describe('cargo route module wiring', () => {
     expect(paths.some((p) => p.includes('/cargo/clients/:id/usage'))).toBe(true);
     expect(paths.some((p) => p.includes('/cargo/cargo-types/:id'))).toBe(true);
     expect(paths.some((p) => p.includes('/cargo/reports/:kind/export'))).toBe(true);
-  });
+  }, 30000); // importing the whole fleet router takes several seconds when the suite runs in parallel
 });

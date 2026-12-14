@@ -142,9 +142,11 @@ describe('leadership command dashboards', () => {
     const { unmount } = show(<OpsManagerDashboard />);
     expect(screen.getByRole('heading', { name: 'Transport' })).toBeInTheDocument();
     expect(screen.getByText(/Good (morning|afternoon|evening), Juma/)).toBeInTheDocument();
-    expect(screen.getByText('Needs you')).toBeInTheDocument();
+    // Today's work in one panel: how many things need the manager, then the department signals.
+    expect(screen.getByText('Today · 2 need you')).toBeInTheDocument();
     expect(screen.getByText('Department blockers')).toBeInTheDocument();
-    expect(screen.getByText('Personal desk')).toBeInTheDocument();
+    expect(screen.getByText('Coming next')).toBeInTheDocument();
+    expect(screen.getByText('Changed since yesterday')).toBeInTheDocument();
     unmount();
 
     auth.user = { role: 'OPERATIONS_MANAGER', firstName: 'Amina' };

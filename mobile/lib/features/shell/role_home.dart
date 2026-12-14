@@ -36,9 +36,14 @@ import '../ops/bookings.dart';
 import '../fuel/fuel_boards.dart';
 import '../fuel/fuel_data.dart';
 import '../fuel/fuel_loss.dart';
+import '../hr/hr_approvals_tab.dart';
+import '../hr/hr_data.dart';
+import '../hr/hr_home_tab.dart';
+import '../hr/hr_people_tab.dart';
+import '../leave/leave_data.dart';
 
 /// Which experience a signed-in staff member gets.
-enum Persona { compliance, coordinator, opsManager, executive, finance, sheq, booking, fuel, roadPatrol, workshop, general }
+enum Persona { compliance, coordinator, opsManager, executive, finance, sheq, booking, fuel, roadPatrol, workshop, hr, general }
 
 Persona personaFor(Session s) {
   switch (s.role) {
@@ -61,6 +66,8 @@ Persona personaFor(Session s) {
     case 'SHEQ_MANAGER':
       return Persona.sheq;
   }
+  // HR Manager: the HR workspace, when the company has HR & Payroll on.
+  if (s.role == 'HR_MANAGER' && s.moduleOn('hr')) return Persona.hr;
   // Booking Officer: a duty bundle on any staff role — bookings are their work.
   if (s.can('fleet.booking.manage') && s.role != 'SUPER_ADMIN') return Persona.booking;
   // Fuel Manager / Fuel Officer: preparing fuel and following up losses is their work.
@@ -174,6 +181,13 @@ class RoleHome extends ConsumerWidget {
           issues,
           me,
         ],
+      Persona.hr => [
+          RoleTab(label: tr('HR'), icon: Iconsax.home_2, builder: (_) => const HrHomeTab()),
+          if (session.hrPeople) RoleTab(label: tr('People'), icon: Iconsax.people, builder: (_) => const HrPeopleTab()),
+          RoleTab(label: tr('Approvals'), icon: Iconsax.task_square, builder: (_) => const HrApprovalsTab(), badge: hrPendingCountProvider),
+          RoleTab(label: tr('Chats'), icon: Iconsax.messages_2, builder: (_) => const ChatsTab(), badge: chatUnreadProvider),
+          me,
+        ],
       Persona.general => [
           desk,
           RoleTab(label: tr('Chats'), icon: Iconsax.messages_2, builder: (_) => const ChatsTab(), badge: chatUnreadProvider),
@@ -204,6 +218,10 @@ class RoleHome extends ConsumerWidget {
         ref.invalidate(fuelOverviewProvider);
         ref.invalidate(fuelPrepProvider);
         ref.invalidate(lossCasesProvider);
+        ref.invalidate(hrDashboardProvider);
+        ref.invalidate(hrPayrollProvider);
+        ref.invalidate(leaveApprovalsProvider);
+        ref.invalidate(advanceApprovalsProvider);
       },
     );
   }

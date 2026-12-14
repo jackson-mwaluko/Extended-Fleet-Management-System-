@@ -1,4 +1,5 @@
 import prisma from '../config/prisma.js';
+import { STORE_CATEGORIES } from './stores/stock.service.js';
 import { mergeTargets, tripTargetsByTrip } from './fleet/tripPlan.service.js';
 import { notify } from './notification.service.js';
 import { moduleEnabledResolver } from './moduleVisibility.service.js';
@@ -70,7 +71,8 @@ export async function runTonerCheck() {
 
 // ── Inventory: raise low-stock alerts when quantity <= reorder level ──
 export async function runStockCheck() {
-  const items = await prisma.inventoryItem.findMany();
+  // Workshop & Stores items have their own reorder alert (services/stores/stores.service.js).
+  const items = await prisma.inventoryItem.findMany({ where: { category: { notIn: STORE_CATEGORIES } } });
   const low = items.filter((i) => i.quantity <= i.reorderLevel);
   const recipients = await ictRecipients();
 
@@ -113,8 +115,8 @@ export async function runSubscriptionCheck() {
         await notifyOnce({
           userId: r.id, type: 'SUBSCRIPTION_RENEWAL',
           title: status === 'EXPIRED' ? `Expired: ${s.name}` : `Renewal due: ${s.name}`,
-          message: `${s.name} (${s.provider || s.type}) ${daysLeft < 0 ? `expired ${-daysLeft} day(s) ago` : `renews in ${daysLeft} day(s)`}.`,
-          link: `/subscriptions`, email: true,
+          message: `${s.name} (${s.provider || s.type}) ${daysLeft < 0 ? `expired ${-daysLeft} day(s) ago` : `renews in ${daysLeft} day(s)`}. ${s.autoRenew ? 'Its renewal payment request is raised automatically.' : 'Request the renewal payment from ICT Renewals & Spend.'}`,
+          link: '/ict/renewals', email: true,
         });
       }
     }
@@ -360,13 +362,15 @@ export async function runTreasuryPaymentReminder() {
   return { skipped: true, reason: 'Treasury module removed' };
 }
 
+// Compliance's daily summary. Operations and HR get their own itemised list of
+// the documents blocking dispatch (fleet/documentAlerts.service.js), not this.
 async function fleetComplianceRecipients(companyId = null) {
   const now = new Date();
   const [supers, managers, grantees] = await Promise.all([
     prisma.user.findMany({ where: { isActive: true, role: 'SUPER_ADMIN' }, select: { id: true } }),
     prisma.user.findMany({ where: {
       isActive: true,
-      role: { in: ['TRANSPORT_MANAGER', 'OPERATIONS_MANAGER', 'COMPLIANCE_OFFICER'] },
+      role: { in: ['COMPLIANCE_MANAGER', 'COMPLIANCE_OFFICER'] },
       ...(companyId ? { OR: [{ companyId }, { employee: { is: { companyId } } }] } : {}),
     }, select: { id: true } }).catch(() => []),
     prisma.fleetAccessGrant.findMany({

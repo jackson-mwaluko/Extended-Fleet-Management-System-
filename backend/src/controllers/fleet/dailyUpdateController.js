@@ -1,3 +1,4 @@
+import { assertMileageReleased, assertDepartureSafety, assertSafetyCleared, onTripLoaded } from '../../services/fleet/tripStart.service.js';
 import { CLOSED_TRIP_STATUSES } from '../../services/fleet/tripAvailability.service.js';
 import { finishEndedBookings, startWaitingBookings } from '../../services/fleet/booking.service.js';
 import { computeVariance } from '../../services/fleet/cargoMoney.js';
@@ -71,7 +72,9 @@ async function requireForwardStage(trip, body, db = prisma) {
 async function loadTrip(tripId, db = prisma) {
   const trip = await db.trip.findUnique({
     where: { id: tripId },
-    select: { id: true, tripKind: true, trailerId: true, companyId: true, driverId: true, vehicleId: true, coordinatorId: true, status: true, number: true, actualDeparture: true, actualArrival: true, borderArrivalAt: true, borderExitAt: true, offloadingSiteArrivalAt: true, loadedAt: true, offloadedAt: true, loadedTonnes: true, offloadedTonnes: true,
+    select: { id: true, tripKind: true, trailerId: true, companyId: true, driverId: true, vehicleId: true, coordinatorId: true, status: true,
+      // The departure gate (safety inspection and journey readiness) reads these.
+      safetyCleared: true, routeId: true, complianceOperation: true, expectedArrival: true, fuelAllocationLitres: true, standardDistanceKm: true, number: true, actualDeparture: true, actualArrival: true, borderArrivalAt: true, borderExitAt: true, offloadingSiteArrivalAt: true, loadedAt: true, offloadedAt: true, loadedTonnes: true, offloadedTonnes: true,
       // Rate snapshot and rate-card keys: without these revenueForTrip cannot
       // price the load (expected revenue) or the delivery (actual revenue).
       rate: true, rateBasis: true, currency: true, containerSize: true, billableQuantity: true, cargoRateId: true,
@@ -305,6 +308,12 @@ export const createUpdate = asyncHandler(async (req, res) => {
 
   const myDriverId = await resolveDriverProfileId(req.user.id);
   if (!myDriverId || myDriverId !== trip.driverId) throw ApiError.forbidden('You can only post updates for your own assigned trip');
+  // The journey cannot start until Finance has released the driver's mileage, the pre-trip
+  // safety inspection is cleared and nothing holds the truck (the same gate as a staff departure).
+  if (req.body.status === 'STARTED_JOURNEY') {
+    await assertMileageReleased(trip, req.user);
+    await assertDepartureSafety(trip);
+  }
 
   const row = await prisma.$transaction(async (tx) => {
     await tx.$executeRaw`SELECT id FROM "Trip" WHERE id = ${trip.id} FOR UPDATE`;
@@ -312,6 +321,7 @@ export const createUpdate = asyncHandler(async (req, res) => {
     if (req.user.role === 'DRIVER' && current.driverId !== trip.driverId) throw ApiError.forbidden('The trip assignment has changed. Refresh your dashboard.');
     requireOffloadingTonnage(req.body, current);
     await requireForwardStage(current, req.body, tx);
+    if (req.body.status === 'STARTED_JOURNEY') await assertSafetyCleared(current, tx);
     const row = await tx.tripDailyUpdate.create({ data: {
       ...pickFields(req.body), companyId: trip.companyId, tripId: trip.id, driverId: trip.driverId,
       enteredById: req.user.id, enteredByRole: 'DRIVER', onBehalfOfDriver: false, source: req.body.source || 'APP',
@@ -322,6 +332,8 @@ export const createUpdate = asyncHandler(async (req, res) => {
   });
   // "Trip completed" closes the trip: its booking is done, and a booking waiting for the truck starts.
   if (row.status === 'TRIP_COMPLETED') await afterTripClosed(trip);
+  // Loaded: plan the trip's money on the tonnes, open the mileage for Finance, tell Finance, fuel and the driver.
+  if (row.status === 'LOADED') await onTripLoaded(trip.id, req.user);
   await logActivity({ userId: req.user.id, action: 'CREATE', entity: 'TripDailyUpdate', entityId: row.id, metadata: { tripId: trip.id, status: row.status }, ipAddress: req.ip });
   res.status(201).json({ success: true, data: row });
 });
@@ -335,12 +347,17 @@ export const createOnBehalf = asyncHandler(async (req, res) => {
   requireJourneyTonnage(req.body);
   requireOffloadingTonnage(req.body, trip);
   await ensureTimelineAccess(req, trip, { write: true });
+  if (req.body.status === 'STARTED_JOURNEY') {
+    await assertMileageReleased(trip, req.user, { override: req.body.mileageOverride });
+    await assertDepartureSafety(trip);
+  }
 
   const row = await prisma.$transaction(async (tx) => {
     await tx.$executeRaw`SELECT id FROM "Trip" WHERE id = ${trip.id} FOR UPDATE`;
     const current = await loadTrip(trip.id, tx);
     requireOffloadingTonnage(req.body, current);
     await requireForwardStage(current, req.body, tx);
+    if (req.body.status === 'STARTED_JOURNEY') await assertSafetyCleared(current, tx);
     const row = await tx.tripDailyUpdate.create({ data: {
       ...pickFields(req.body), companyId: current.companyId, tripId: current.id, driverId: current.driverId,
       enteredById: req.user.id, enteredByRole: req.user.role || 'TRANSPORT_COORDINATOR', onBehalfOfDriver: true,
@@ -352,6 +369,8 @@ export const createOnBehalf = asyncHandler(async (req, res) => {
   });
   // "Trip completed" closes the trip: its booking is done, and a booking waiting for the truck starts.
   if (row.status === 'TRIP_COMPLETED') await afterTripClosed(trip);
+  // Loaded: plan the trip's money on the tonnes, open the mileage for Finance, tell Finance, fuel and the driver.
+  if (row.status === 'LOADED') await onTripLoaded(trip.id, req.user);
   await logActivity({ userId: req.user.id, action: 'CREATE_ON_BEHALF', entity: 'TripDailyUpdate', entityId: row.id, metadata: { tripId: trip.id, status: row.status, reason: req.body.onBehalfReason }, ipAddress: req.ip });
   res.status(201).json({ success: true, data: row });
 });

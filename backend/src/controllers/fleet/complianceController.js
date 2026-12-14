@@ -24,8 +24,10 @@ import {
   complianceTypeCode, complianceTypeLabel, legacyComplianceKind, invalidateComplianceRequirements,
 } from '../../services/fleet/compliance.service.js';
 import { resolveDriverProfileId } from '../../services/fleet/dailyUpdate.service.js';
+import { onRenewalVerified, recordRenewal } from '../../services/payments/paymentRequest.service.js';
 import { buildComplianceCombinations } from '../../services/fleet/complianceCombinations.service.js';
 import { activeTemporaryAssignmentsForCoordinator, activeOutgoingAssignmentsForCoordinator } from '../../services/fleet/responsibility.service.js';
+import { DEFAULT_DEPARTMENT_ALERTS, departmentAlertSettings, saveDepartmentAlertSettings } from '../../services/fleet/documentAlerts.service.js';
 
 async function optionalCompanyId(req) {
   return resolveFleetCompanyId(req, { required: false });
@@ -73,7 +75,7 @@ const TRUCK_COMPLIANCE_IMPORT_SPEC = [
   { key: 'safetyStickerExpiry', header: 'SAFETY STICKER', example: '2027-05-31', aliases: ['SEFTY STICKER', 'SAFETY STICKER EXP', 'SEFTY STICKER EXP'], note: 'Safety inspection/sticker expiry date.' },
   { key: 'remarks', header: 'REMARKS', example: 'All documents verified', note: 'Compliance remarks stored on the truck profile.' },
   { key: 'status', header: 'STATUS', example: 'COMPLIANT', note: 'Ignored on import. FleetOps calculates status automatically from required records and expiry dates.' },
-  { key: 'companyName', header: 'COMPANY NAME', example: 'SIX CONTINENTAL TRADING LTD', aliases: ['COMPANY'], note: 'Purchasing or legal owner. Optional. Does not have to match the selected operating company — trucks still import into the company currently selected in FleetOps.' },
+  { key: 'companyName', header: 'COMPANY NAME', example: 'ABC LOGISTICS LTD', aliases: ['COMPANY'], note: 'Purchasing or legal owner. Optional. Does not have to match the selected operating company — trucks still import into the company currently selected in FleetOps.' },
   { key: 'chassisNumber', header: 'CHASSIS NO', example: 'LZZ1CLSD0MA123456', aliases: ['CHASSIS NUMBER', 'VIN'], note: 'Optional. If supplied, duplicate chassis protection across trucks and trailers is enforced.' },
 ];
 
@@ -747,14 +749,20 @@ export const getComplianceSettings = asyncHandler(async (req, res) => {
       data: {
         companyId: null, alertDays: '90,60,30,14,7,1',
         dispatchMinValidityDays: 30, requireVerifiedDocuments: false, needsCompany: true,
+        alertRepeatDays: DEFAULT_DEPARTMENT_ALERTS.repeatDays, escalateAfterDays: DEFAULT_DEPARTMENT_ALERTS.escalateAfterDays,
       },
     });
   }
-  const setting = await prisma.fleetSetting.findUnique({ where: { companyId } }).catch(() => null);
+  const [setting, departments] = await Promise.all([
+    prisma.fleetSetting.findUnique({ where: { companyId } }).catch(() => null),
+    departmentAlertSettings(companyId),
+  ]);
   res.json({ success: true, data: {
     companyId, alertDays: setting?.complianceAlertDays || '90,60,30,14,7,1',
     dispatchMinValidityDays: setting?.complianceDispatchMinValidityDays ?? 30,
     requireVerifiedDocuments: !!setting?.complianceRequireVerifiedDocuments,
+    // Operations / HR document alerts (fleet/documentAlerts.service.js).
+    alertRepeatDays: departments.repeatDays, escalateAfterDays: departments.escalateAfterDays,
   } });
 });
 
@@ -766,8 +774,9 @@ export const saveComplianceSettings = asyncHandler(async (req, res) => {
     complianceRequireVerifiedDocuments: !!req.body.requireVerifiedDocuments,
   };
   const row = await prisma.fleetSetting.upsert({ where: { companyId }, update: data, create: { companyId, ...data } });
-  await logActivity({ userId: req.user.id, action: 'UPDATE', entity: 'FleetCompliancePolicy', entityId: companyId, metadata: data, ipAddress: req.ip });
-  res.json({ success: true, data: row });
+  const departments = await saveDepartmentAlertSettings(companyId, req.body);
+  await logActivity({ userId: req.user.id, action: 'UPDATE', entity: 'FleetCompliancePolicy', entityId: companyId, metadata: { ...data, departmentAlerts: departments }, ipAddress: req.ip });
+  res.json({ success: true, data: { ...row, alertRepeatDays: departments.repeatDays, escalateAfterDays: departments.escalateAfterDays } });
 });
 
 export const renewalDesk = asyncHandler(async (req, res) => {
@@ -1023,12 +1032,12 @@ async function complianceImportSpec(companyId, ownerType, actorId = null) {
   }));
   const tail = ownerType === 'DRIVER' ? [
     { key: 'remarks', header: 'Remarks', width: 14, example: 'Checked' },
-    { key: 'companyName', header: 'Company', width: 18, example: 'SIX CONTINENTAL TRADING LTD', aliases: ['COMPANY NAME', 'COMPANY'], note: 'Purchasing or legal owner. Does not have to match the selected operating company.' },
+    { key: 'companyName', header: 'Company', width: 18, example: 'ABC LOGISTICS LTD', aliases: ['COMPANY NAME', 'COMPANY'], note: 'Purchasing or legal owner. Does not have to match the selected operating company.' },
   ] : [
     { key: 'chassisNumber', header: 'Chassis', width: 14, example: 'LZZ1CLSD0MA123456', aliases: ['CHASSIS NO', 'CHASSIS NUMBER', 'VIN'] },
     { key: 'remarks', header: 'Remarks', width: 14, example: 'Checked' },
     { key: 'status', header: 'Status', width: 10, example: 'COMPLIANT', aliases: ['STATUS'] },
-    { key: 'companyName', header: 'Company', width: 18, example: 'SIX CONTINENTAL TRADING LTD', aliases: ['COMPANY NAME', 'COMPANY'], note: 'Purchasing or legal owner. Does not have to match the selected operating company.' },
+    { key: 'companyName', header: 'Company', width: 18, example: 'ABC LOGISTICS LTD', aliases: ['COMPANY NAME', 'COMPANY'], note: 'Purchasing or legal owner. Does not have to match the selected operating company.' },
   ];
   return { spec: [...base, ...dynamic, ...tail], requirements };
 }
@@ -1402,6 +1411,8 @@ export const renewDocument = asyncHandler(async (req, res) => {
     }
   }
   await logActivity({ userId: req.user.id, action: 'RENEW', entity: 'ComplianceDocument', entityId: renewed.id, metadata: { previousDocumentId: old.id || old.from }, ipAddress: req.ip });
+  // A renewal paid through a payment request: the request now points at the renewed document (renewal stage → pending verification).
+  if (old.id) await recordRenewal('COMPLIANCE_DOCUMENT', old.id, renewed.id, req.user).catch(() => 0);
   res.status(201).json({ success: true, data: { ...renewed, ...docStatus(renewed.expiryDate) } });
 });
 
@@ -1423,6 +1434,7 @@ export const verifyDocument = asyncHandler(async (req, res) => {
     verificationStatus: 'REJECTED', verificationComment: comment, rejectedById: req.user.id, rejectedAt: now, verifiedById: null, verifiedAt: null,
   } });
   await logActivity({ userId: req.user.id, action: decision === 'VERIFIED' ? 'VERIFY' : 'REJECT', entity: 'ComplianceDocument', entityId: row.id, metadata: { comment }, ipAddress: req.ip });
+  await onRenewalVerified(row.id, decision, req.user).catch(() => 0);
   res.json({ success: true, data: { ...updated, ...docStatus(updated.expiryDate), verificationStatus: verificationStatusOf(updated) } });
 });
 

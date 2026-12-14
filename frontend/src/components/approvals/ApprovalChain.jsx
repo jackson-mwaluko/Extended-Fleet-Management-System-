@@ -18,6 +18,7 @@ import ReceiptIcon from '@mui/icons-material/ReceiptLongOutlined';
 import SearchIcon from '@mui/icons-material/SearchRounded';
 import TripIcon from '@mui/icons-material/LocalShippingOutlined';
 import CalendarIcon from '@mui/icons-material/EventOutlined';
+import StoresIcon from '@mui/icons-material/Inventory2Outlined';
 import { api } from '../../api/client.js';
 import { useApiData } from '../../api/useApiData.js';
 import { useToast } from '../../context/ToastContext.jsx';
@@ -40,7 +41,22 @@ export function since(d) {
 }
 
 const initials = (name) => String(name || '?').split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0].toUpperCase()).join('');
-const whatOf = (x) => x.description || String(x.category || '').replace(/_/g, ' ').toLowerCase();
+const isPayment = (x) => x?.kind === 'PAYMENT_REQUEST';
+const isPurchase = (x) => x?.kind === 'PURCHASE_REQUISITION';
+/** A numbered document (payment request, purchase requisition) rather than a trip expense. */
+const isDoc = (x) => isPayment(x) || isPurchase(x);
+const DEPT = { COMPLIANCE: 'Compliance', INSURANCE: 'Insurance', GENERAL: 'General', WORKSHOP_STORES: 'Workshop & Stores' };
+const kindNoun = (x) => (isPayment(x) ? 'payment request' : isPurchase(x) ? 'purchase requisition' : 'expense');
+const KindIcon = ({ item }) => (isPayment(item) ? <PaymentsIcon /> : isPurchase(item) ? <StoresIcon /> : <ReceiptIcon />);
+const whatOf = (x) => (isDoc(x)
+  ? [x.number, x.description].filter(Boolean).join(' · ')
+  : x.description || String(x.category || '').replace(/_/g, ' ').toLowerCase());
+/** Where a case comes from: the trip of an expense, the department and record of a payment request. */
+function SourceChip({ item: x }) {
+  if (isPurchase(x)) return <Chip size="small" icon={<StoresIcon />} label={['Workshop & Stores', x.categoryLabel].filter(Boolean).join(' · ')} variant="outlined" color="secondary" sx={{ borderRadius: '8px', fontWeight: 700, maxWidth: 260 }} />;
+  if (isPayment(x)) return <Chip size="small" icon={<PaymentsIcon />} label={[DEPT[x.department] || x.department, x.source?.label].filter(Boolean).join(' · ') || 'Payment request'} variant="outlined" color="secondary" sx={{ borderRadius: '8px', fontWeight: 700, maxWidth: 260 }} />;
+  return x.tripNumber ? <Chip size="small" icon={<TripIcon />} label={x.tripNumber} variant="outlined" sx={{ borderRadius: '8px', fontWeight: 700 }} /> : '—';
+}
 const hoursSince = (d) => (d ? (Date.now() - new Date(d).getTime()) / 36e5 : 0);
 /** How long a case has waited, as a tone: under a day calm, a day amber, two days red. */
 const ageTone = (d) => (hoursSince(d) >= 48 ? 'error' : hoursSince(d) >= 24 ? 'warning' : 'info');
@@ -102,7 +118,7 @@ export function ApprovalButtons({ item, onDone, size = 'small' }) {
   const act = async (what, reason) => {
     setBusy(true);
     try {
-      await api.post(`/approvals/expense/${item.id}/${what}`, what === 'approve' ? { note: reason || null } : { reason }, { _silent: true });
+      await api.post(`${item.actionPath || `/approvals/${isPayment(item) ? 'payment' : 'expense'}/${item.id}`}/${what}`, what === 'approve' ? { note: reason || null } : { reason }, { _silent: true });
       toast.success(what === 'approve' ? (item.done + 1 >= item.total ? 'Approved: every level done' : 'Approved: sent to the next level') : what === 'reject' ? 'Rejected' : 'Returned');
       onDone?.();
     } catch (e) { toast.error(e.response?.data?.message || 'Not allowed'); } finally { setBusy(false); }
@@ -120,7 +136,7 @@ export function ApprovalButtons({ item, onDone, size = 'small' }) {
       </Stack>
       <ReasonDialog
         open={!!ask}
-        title={ask === 'reject' ? 'Reject expense' : 'Return expense'}
+        title={`${ask === 'reject' ? 'Reject' : 'Return'} ${kindNoun(item)}`}
         label={ask === 'reject' ? 'Reason for rejecting' : 'What needs fixing'}
         required={ask === 'reject'}
         minLength={ask === 'reject' ? 3 : 0}
@@ -132,14 +148,34 @@ export function ApprovalButtons({ item, onDone, size = 'small' }) {
   );
 }
 
+/**
+ * Emergency and planned-vs-asked, beside an expense's amount: what the trip's
+ * plan had left for its category, and whether it asks for more.
+ */
+export function PlanFlags({ item }) {
+  if (!item?.isEmergency && item?.plannedAmount == null) return null;
+  const over = item.overPlan;
+  return (
+    <Stack direction="row" spacing={0.5} alignItems="center" flexWrap="wrap" useFlexGap sx={{ mt: 0.25 }}>
+      {item.isEmergency && <Chip size="small" color="error" label="Emergency" sx={{ height: 20, fontSize: 11, fontWeight: 800, borderRadius: '6px' }} />}
+      {item.plannedAmount != null && (
+        <Chip size="small" variant="outlined" color={over ? 'error' : 'success'}
+          label={over ? `Over plan: planned ${money(item.plannedAmount, item.currency)}` : `Within plan (${money(item.plannedAmount, item.currency)} left)`}
+          sx={{ height: 20, fontSize: 11, fontWeight: 700, borderRadius: '6px' }} />
+      )}
+    </Stack>
+  );
+}
+
 function ItemCard({ item, onDone, mine }) {
   return (
     <Card variant="outlined" sx={{ p: 1.75, borderRadius: '12px', borderColor: (t) => (mine ? alpha(t.palette.warning.main, 0.5) : t.palette.divider), bgcolor: (t) => (mine ? alpha(t.palette.warning.main, 0.05) : 'background.paper') }}>
       <Stack direction={{ xs: 'column', md: 'row' }} spacing={2} justifyContent="space-between">
         <Box sx={{ minWidth: 0, flex: '1 1 260px' }}>
           <Typography sx={{ fontWeight: 850, fontSize: TYPE.cardTitle }}>{money(item.amount, item.currency)}</Typography>
+          <PlanFlags item={item} />
           <Typography variant="body2" color="text.secondary">
-            {[item.description || String(item.category || '').replace(/_/g, ' ').toLowerCase(), item.tripNumber && `Trip ${item.tripNumber}`].filter(Boolean).join(' · ')}
+            {[whatOf(item), item.tripNumber && `Trip ${item.tripNumber}`, isPayment(item) && item.source?.label, isPurchase(item) && item.justification].filter(Boolean).join(' · ')}
           </Typography>
           <Typography variant="caption" color="text.secondary" display="block">
             {`Recorded by ${item.createdBy?.name || '—'} · ${stamp(item.createdAt)}`}
@@ -264,13 +300,14 @@ function CaseDialog({ item, onClose, onDone }) {
   return (
     <Dialog open onClose={onClose} fullWidth maxWidth="sm" PaperProps={{ sx: { borderRadius: '20px' } }}>
       <DialogTitle sx={{ display: 'flex', alignItems: 'flex-start', gap: 1.5, pb: 1.5 }}>
-        <Box sx={{ width: 46, height: 46, flexShrink: 0, borderRadius: '14px', display: 'grid', placeItems: 'center', color: 'warning.dark', bgcolor: (t) => alpha(t.palette.warning.main, 0.14) }}><ReceiptIcon /></Box>
+        <Box sx={{ width: 46, height: 46, flexShrink: 0, borderRadius: '14px', display: 'grid', placeItems: 'center', color: 'warning.dark', bgcolor: (t) => alpha(t.palette.warning.main, 0.14) }}><KindIcon item={item} /></Box>
         <Box sx={{ flex: 1, minWidth: 0 }}>
           <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap" useFlexGap>
             <Typography sx={{ fontSize: 22, fontWeight: 900, letterSpacing: '-0.01em' }}>{money(item.amount, item.currency)}</Typography>
             <Chip size="small" label={`Level ${item.done + 1} of ${item.total}`} sx={{ fontWeight: 800, borderRadius: '8px', color: 'warning.dark', bgcolor: (t) => alpha(t.palette.warning.main, 0.14) }} />
           </Stack>
-          <Typography variant="body2" color="text.secondary" sx={{ textTransform: 'capitalize' }}>{whatOf(item)}</Typography>
+          <Typography variant="body2" color="text.secondary" sx={{ textTransform: isDoc(item) ? 'none' : 'capitalize' }}>{whatOf(item)}</Typography>
+          <PlanFlags item={item} />
         </Box>
         <IconButton aria-label="Close" onClick={onClose} sx={{ mt: -0.5 }}><CloseIcon /></IconButton>
       </DialogTitle>
@@ -279,8 +316,24 @@ function CaseDialog({ item, onClose, onDone }) {
           <Alert severity="warning" icon={<BoltIcon />} sx={{ mb: 2, borderRadius: '12px' }}>You are approving as an emergency approver, on behalf of this level.</Alert>
         )}
         <Grid container spacing={1.25} sx={{ mb: 2.5 }}>
-          <Grid item xs={6}><InfoTile icon={TripIcon} label="Trip" value={item.tripNumber || '—'} /></Grid>
-          <Grid item xs={6}><InfoTile icon={PersonIcon} label="Recorded by" value={item.createdBy?.name || '—'} hint={stamp(item.createdAt)} /></Grid>
+          {isPurchase(item) ? (
+            <>
+              <Grid item xs={6}><InfoTile icon={StoresIcon} label="Workshop & Stores" value={item.categoryLabel || '—'} hint={item.urgency && item.urgency !== 'NORMAL' ? item.urgency.toLowerCase() : null} /></Grid>
+              <Grid item xs={6}><InfoTile icon={PersonIcon} label="Requested by" value={item.createdBy?.name || '—'} hint={stamp(item.createdAt)} /></Grid>
+              <Grid item xs={12}><InfoTile icon={ReceiptIcon} label="Why" value={item.justification || '—'} /></Grid>
+            </>
+          ) : isPayment(item) ? (
+            <>
+              <Grid item xs={6}><InfoTile icon={PaymentsIcon} label={DEPT[item.department] || 'Department'} value={item.source?.label || '—'} hint={item.payee ? `Pay to ${item.payee}` : null} /></Grid>
+              <Grid item xs={6}><InfoTile icon={PersonIcon} label="Requested by" value={item.createdBy?.name || '—'} hint={stamp(item.createdAt)} /></Grid>
+              <Grid item xs={12}><InfoTile icon={CalendarIcon} label="Pay by" value={item.dueDate ? new Date(item.dueDate).toLocaleDateString() : 'No date'} hint={[item.additional && 'Additional funds on a record already paid for', item.justification].filter(Boolean).join(' · ') || null} /></Grid>
+            </>
+          ) : (
+            <>
+              <Grid item xs={6}><InfoTile icon={TripIcon} label="Trip" value={item.tripNumber || '—'} /></Grid>
+              <Grid item xs={6}><InfoTile icon={PersonIcon} label="Recorded by" value={item.createdBy?.name || '—'} hint={stamp(item.createdAt)} /></Grid>
+            </>
+          )}
           <Grid item xs={6}><InfoTile icon={CalendarIcon} label="Submitted" value={stamp(item.submittedAt || item.createdAt)} /></Grid>
           <Grid item xs={6}><InfoTile icon={AlarmIcon} label="Waiting" value={since(item.waitingSince) || '—'} hint={item.waitingFor ? `on ${item.waitingFor.label}` : null} /></Grid>
         </Grid>
@@ -344,7 +397,7 @@ export function ApprovalCases({ tripId = null, onChanged, summary = true }) {
     const base = view === 'mine' ? mine : view === 'others' ? others : view === 'overdue' ? overdue : everything;
     return base
       .filter((x) => !level || (x.waitingFor?.label || 'Unassigned') === level)
-      .filter((x) => !needle || [whatOf(x), x.tripNumber, x.createdBy?.name, x.waitingFor?.label, ...names(x.waitingFor?.people)].filter(Boolean).join(' ').toLowerCase().includes(needle));
+      .filter((x) => !needle || [whatOf(x), x.tripNumber, x.source?.label, x.payee, x.createdBy?.name, x.waitingFor?.label, ...names(x.waitingFor?.people)].filter(Boolean).join(' ').toLowerCase().includes(needle));
   }, [view, mine, others, overdue, everything, level, q]);
 
   const table = (
@@ -353,7 +406,7 @@ export function ApprovalCases({ tripId = null, onChanged, summary = true }) {
       title="Cases"
       action={(
         <TextField
-          size="small" placeholder="Search expense, trip or person" value={q} onChange={(e) => setQ(e.target.value)}
+          size="small" placeholder="Search expense, request, trip or person" value={q} onChange={(e) => setQ(e.target.value)}
           InputProps={{ startAdornment: <InputAdornment position="start"><SearchIcon fontSize="small" /></InputAdornment> }}
           inputProps={{ 'aria-label': 'Search approvals' }}
           sx={{ minWidth: { xs: '100%', sm: 260 }, '& .MuiOutlinedInput-root': { borderRadius: '10px' } }}
@@ -374,15 +427,16 @@ export function ApprovalCases({ tripId = null, onChanged, summary = true }) {
         onRowClick={(x) => setOpen(x.id)}
         columns={[
           {
-            key: 'amount', label: 'Expense',
+            key: 'amount', label: 'Amount',
             render: (x) => (
               <Box>
                 <Typography fontWeight={850} fontSize="inherit">{money(x.amount, x.currency)}</Typography>
-                <Typography variant="caption" color="text.secondary" sx={{ textTransform: 'capitalize' }}>{whatOf(x)}</Typography>
+                <Typography variant="caption" color="text.secondary" sx={{ textTransform: isDoc(x) ? 'none' : 'capitalize' }}>{whatOf(x)}</Typography>
+                <PlanFlags item={x} />
               </Box>
             ),
           },
-          { key: 'trip', label: 'Trip', render: (x) => (x.tripNumber ? <Chip size="small" icon={<TripIcon />} label={x.tripNumber} variant="outlined" sx={{ borderRadius: '8px', fontWeight: 700 }} /> : '—') },
+          { key: 'trip', label: 'Trip / source', render: (x) => <SourceChip item={x} /> },
           {
             key: 'by', label: 'Recorded by',
             render: (x) => <Box><Typography variant="body2" fontWeight={600}>{x.createdBy?.name || '—'}</Typography><Typography variant="caption" color="text.secondary">{stamp(x.createdAt)}</Typography></Box>,

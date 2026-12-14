@@ -5,10 +5,11 @@
  * that document is on the employee's file, whether it was uploaded from the
  * onboarding panel or earlier on the employee page.
  *
- * Drivers also owe a driving licence and a passport. Those two are saved the
- * way the fleet driver page saves them (fleet-document bucket, the driver's
- * profile numbers, and the Compliance register waiting to be checked), so Fleet
- * and Compliance see the same scan HR collected.
+ * Drivers must hand in a driving licence and a passport; other staff may add
+ * them as optional steps. A driver's copies are saved the way the fleet driver
+ * page saves them (fleet-document bucket, the driver's profile numbers, and the
+ * Compliance register waiting to be checked), so Fleet and Compliance see the
+ * same scan HR collected. Other staff's copies stay in the private HR bucket.
  */
 
 export const TASK_DOCUMENTS = {
@@ -26,28 +27,33 @@ export const TASK_DOCUMENTS = {
   },
 };
 
-/** Steps every driver's onboarding must have. */
+/** Steps every driver's onboarding must have (optional for other staff). */
 export const DRIVER_ONBOARDING_TASKS = [
   { key: 'DRIVING_LICENCE', title: 'Driving licence upload' },
   { key: 'PASSPORT', title: 'Passport upload' },
 ];
-const DRIVER_KEYS = new Set(DRIVER_ONBOARDING_TASKS.map((t) => t.key));
 
 export const MAX_DOCUMENT_BYTES = 10 * 1024 * 1024;
 
-/** What a step asks for, as the screens need it (or null). */
-export function requirementFor(key) {
+/** What a step asks for, as the screens need it (or null). Licence and passport are required of drivers only. */
+export function requirementFor(key, staffType) {
   const need = TASK_DOCUMENTS[key];
   if (!need) return null;
   return {
     title: need.title, hint: need.hint,
     number: Boolean(need.number), numberRequired: Boolean(need.numberRequired),
     expiry: Boolean(need.expiry), expiryRequired: Boolean(need.expiryRequired),
-    required: Boolean(need.required), fleet: Boolean(need.driverDoc),
+    required: isRequired(key, staffType), fleet: Boolean(need.driverDoc),
   };
 }
 
-/** The checklist template, with what each step asks for. Driver steps are flagged. */
+/** Is this paper compulsory? Without a staff type (the template), "required of drivers". */
+function isRequired(key, staffType) {
+  if (!TASK_DOCUMENTS[key]?.required) return false;
+  return staffType == null || staffType === 'DRIVER';
+}
+
+/** The checklist template, with what each step asks for. Steps required of drivers are flagged driverOnly. */
 export function templateWithDocuments(defaults) {
   return [
     ...defaults.map((t) => ({ key: t.key, title: t.title, document: requirementFor(t.key), driverOnly: false })),
@@ -55,9 +61,9 @@ export function templateWithDocuments(defaults) {
   ];
 }
 
-/** A driver's checklist always ends with the licence and passport steps; nobody else gets them. */
+/** A driver's checklist always ends with the licence and passport steps; other staff keep them only if picked. */
 export function withDriverTasks(tasks, staffType) {
-  const kept = tasks.filter((t) => staffType === 'DRIVER' || !DRIVER_KEYS.has(t.key));
+  const kept = tasks;
   if (staffType !== 'DRIVER') return kept;
   const have = new Set(kept.map((t) => t.key));
   return [...kept, ...DRIVER_ONBOARDING_TASKS.filter((t) => !have.has(t.key))];
@@ -70,10 +76,13 @@ export function missingDriverTasks(tasks, staffType) {
   return DRIVER_ONBOARDING_TASKS.filter((t) => !have.has(t.key));
 }
 
-/** May this step be skipped? Drivers cannot skip the licence or passport. */
-export function canSkip(key) {
-  return !TASK_DOCUMENTS[key]?.required;
+/** May this step be skipped? Drivers cannot skip the licence or passport; other staff can. */
+export function canSkip(key, staffType) {
+  return !isRequired(key, staffType);
 }
+
+/** The identity papers shown on every employee's page: driving licence and passport. */
+export const ID_PAPERS = DRIVER_ONBOARDING_TASKS.map((t) => t.key);
 
 /** Does this employee document answer this step? */
 export function documentMatches(key, doc) {

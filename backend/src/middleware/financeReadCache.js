@@ -30,6 +30,12 @@ export function invalidateFinanceReads() {
 const wantsFresh = (req) => /no-cache|no-store/i.test(String(req.headers?.['cache-control'] || ''))
   || req.query?.fresh === '1' || req.query?.fresh === 'true';
 
+export function cachedFinanceData(req, name, scope, load) {
+  const key = `${PREFIX}data:${name}:${scopeKey(scope)}`;
+  if (wantsFresh(req)) invalidate(key);
+  return cached(key, FINANCE_READ_TTL_MS, load);
+}
+
 export function financeReadCache(ttlMs = FINANCE_READ_TTL_MS) {
   return async (req, res, next) => {
     if (req.method !== 'GET' || !req.user) return next();

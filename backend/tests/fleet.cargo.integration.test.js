@@ -9,6 +9,8 @@ function createStore() {
     statusHistory: [],
     detentions: new Map(),
     audits: [],
+    // SHEQ cases holding a truck, trailer or driver (sheq/dispatchHold.service).
+    sheqHolds: [],
     vehicles: new Map([
       ['v1', { id: 'v1', companyId: 'co1', isActive: true, deletedAt: null }],
       ['v2', { id: 'v2', companyId: 'co1', isActive: true, deletedAt: null }],
@@ -131,6 +133,10 @@ function buildTx(store) {
     location: {
       findUnique: vi.fn(async ({ where: { id } }) => store.locations.get(id) || null),
     },
+    serviceReport: {
+      findMany: vi.fn(async ({ where }) => store.sheqHolds.filter((h) => h.dispatchHold && (where.OR || []).some((o) =>
+        (o.heldVehicleId && o.heldVehicleId === h.heldVehicleId) || (o.heldTrailerId && o.heldTrailerId === h.heldTrailerId) || (o.heldDriverId && o.heldDriverId === h.heldDriverId)))),
+    },
   };
 }
 
@@ -189,6 +195,10 @@ vi.mock('../src/services/fleet/compliance.service.js', () => ({
   evaluateTripCompliance: vi.fn(async () => complianceGate.result),
   describeComplianceIssue: (b) => `${b.ownerType} ${b.kind} ${b.reason}`,
 }));
+
+// Starting transit waits for Finance to release the driver's mileage (tripStart.service, tested on its own).
+const mileage = vi.hoisted(() => ({ assertMileageReleased: vi.fn(async () => null) }));
+vi.mock('../src/services/fleet/tripStart.service.js', () => mileage);
 
 vi.mock('../src/services/fleet/cargoRate.service.js', () => ({
   resolveRateForTrip: vi.fn(async () => ({
@@ -310,6 +320,23 @@ describe('cargo movement lifecycle integration', () => {
     await recordCargoLoading(trip.id, { loadingDate: '2026-09-10', actualTonnage: 32 }, actor);
     await recordCargoOffload(trip.id, { offloadedDate: '2026-09-12', deliveredTonnage: 30 }, actor);
     expect(store.trips.get(trip.id).reviewRequired).toBe(true);
+  });
+});
+
+describe('cargo departure and SHEQ holds', () => {
+  it('a SHEQ hold on the truck blocks a new allocation', async () => {
+    store.sheqHolds.push({ id: 'sr1', reportNumber: 'SR-1', dispatchHold: true, heldVehicleId: 'v1', categoryLabel: 'Accident', dispatchHoldReason: 'Investigation' });
+    await expect(allocateCargoTrip(basePayload, actor)).rejects.toThrow(/Truck is on SHEQ hold/);
+    expect(store.trips.size).toBe(0);
+  });
+
+  it('transit waits for Finance to release the driver\'s mileage', async () => {
+    const trip = await allocateCargoTrip(basePayload, actor);
+    await recordCargoLoading(trip.id, { loadingDate: '2026-09-10', actualTonnage: 32, sealNumber: 'SEAL-1' }, actor);
+    mileage.assertMileageReleased.mockRejectedValueOnce(Object.assign(new Error('Departure blocked: the driver\'s mileage is not released yet'), { statusCode: 400 }));
+    await expect(startCargoTransit(trip.id, actor)).rejects.toThrow(/mileage is not released/);
+    expect(store.trips.get(trip.id).status).toBe('LOADED');
+    expect(mileage.assertMileageReleased).toHaveBeenCalledWith(expect.objectContaining({ id: trip.id }), actor, expect.anything());
   });
 });
 

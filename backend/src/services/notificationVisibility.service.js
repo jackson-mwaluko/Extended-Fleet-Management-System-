@@ -14,6 +14,9 @@ const MODULE_FROM_TYPE = {
 
 export function notificationModule(notification = {}) {
   const link = String(notification.link || '').toLowerCase();
+  // My Assets (/assets with no sub-path) is every employee's own page: an asset handed to
+  // someone is a personal notice, not an ICT-module one.
+  if (link === '/assets' || link.startsWith('/assets?')) return null;
   if (link.startsWith('/compliance')) return 'compliance';
   if (link.startsWith('/workshop')) return 'workshop';
   if (link.startsWith('/fleet')) return 'fleet';

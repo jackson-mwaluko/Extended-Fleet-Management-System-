@@ -18,9 +18,12 @@ describe('leave permissions — role mapping', () => {
     expect(roleHasPermission('DEPARTMENT_MANAGER', 'leave.team.view')).toBe(true);
   });
 
-  it('gives HR-stage management to HR officers and admins', () => {
-    expect(roleHasPermission('ICT_TECHNICIAN', 'leave.hr.manage')).toBe(true);
+  it('gives HR-stage management to HR and the system admin, not ICT technicians', () => {
+    expect(roleHasPermission('HR_MANAGER', 'leave.hr.manage')).toBe(true);
     expect(roleHasPermission('ICT_ADMIN', 'leave.hr.manage')).toBe(true);
+    expect(roleHasPermission('ICT_TECHNICIAN', 'leave.hr.manage')).toBe(false);
+    expect(roleHasPermission('HR_MANAGER', 'leave.policy.manage')).toBe(true);
+    expect(roleHasPermission('HR_MANAGER', 'leave.balance.adjust')).toBe(true);
   });
 
   it('restricts policy management and balance adjustment to admins', () => {

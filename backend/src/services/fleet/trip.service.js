@@ -1,3 +1,4 @@
+import { assertMileageReleased, assertSafetyCleared, checkTonnes, onTripLoaded } from './tripStart.service.js';
 import { OPEN_TRIP_STATUSES, assertTruckAvailable, truckTripConflict } from './tripAvailability.service.js';
 import { assertNoSheqHold } from '../sheq/dispatchHold.service.js';
 import prisma from '../../config/prisma.js';
@@ -197,6 +198,13 @@ export async function createTrip(data, actor) {
   const client = await prisma.client.findFirst({ where: { id: resolved.clientId, companyId: resolved.companyId, deletedAt: null, isActive: true }, select: { id: true } });
   if (!client) throw ApiError.badRequest('Selected client does not belong to this company or is inactive');
   resolved.complianceOperation = resolved.complianceOperation || routeTemplate?.complianceOperation || (routeTemplate?.isCrossBorder ? 'CROSS_BORDER' : 'LOCAL');
+  if (resolved.driverId && !resolved.vehicleId && !resolved.trailerId) {
+    // A driver put on a trip before its truck is chosen: their own documents still gate it.
+    await assertTripComplianceGate({
+      companyId: resolved.companyId, routeId: resolved.routeId || null, operation: resolved.complianceOperation,
+      driverId: resolved.driverId, expectedArrival: resolved.expectedArrival || null, note: 'Trip creation / driver assignment',
+    });
+  }
   if (resolved.vehicleId || resolved.trailerId) {
     await assertTripComplianceGate({
       companyId: resolved.companyId, routeId: resolved.routeId || null, operation: resolved.complianceOperation,
@@ -262,7 +270,7 @@ export async function createTrip(data, actor) {
   });
 }
 
-export async function transition(tripId, toStatus, actor, { reason, gpsLat, gpsLng, loadedTonnes } = {}) {
+export async function transition(tripId, toStatus, actor, { reason, gpsLat, gpsLng, loadedTonnes, mileageOverride } = {}) {
   const trip = await prisma.trip.findUnique({ where: { id: tripId } });
   if (!trip) throw ApiError.notFound('Trip not found');
   const allowed = TRANSITIONS[trip.status] || [];
@@ -279,10 +287,10 @@ export async function transition(tripId, toStatus, actor, { reason, gpsLat, gpsL
       throw ApiError.badRequest('Loaded tonnes is required when starting the journey');
     }
     if (departureTonnes > 200) throw ApiError.badRequest('Loaded tonnes looks too high. Enter tonnes, not kilograms.');
+    // Finance releases the driver's mileage before the truck may leave.
+    await assertMileageReleased(trip, actor, { override: mileageOverride });
     await assertAssignmentAvailability({ companyId: trip.companyId, driverId: trip.driverId, vehicleId: trip.vehicleId, trailerId: trip.trailerId, excludeTripId: trip.id });
-    const setting = await prisma.fleetSetting.findUnique({ where: { companyId: trip.companyId } }).catch(() => null);
-    const mustClear = setting ? setting.requireSafetyBeforeDeparture : true;
-    if (mustClear && !trip.safetyCleared) throw ApiError.badRequest('Departure blocked: pre-trip safety inspection not cleared');
+    await assertSafetyCleared(trip);
     await assertTripComplianceGate({
       companyId: trip.companyId, tripId: trip.id, routeId: trip.routeId, operation: trip.complianceOperation,
       driverId: trip.driverId, vehicleId: trip.vehicleId, trailerId: trip.trailerId,
@@ -298,6 +306,9 @@ export async function transition(tripId, toStatus, actor, { reason, gpsLat, gpsL
 
   // Offloading and completion are evidence-gated. A trip cannot move into
   // offloading (its final delivery step) or be completed without a POD.
+  // Loaded: the tonnes on the truck are what the trip's costs and revenue are planned on.
+  const tonnesAtLoading = toStatus === 'LOADED' ? checkTonnes(loadedTonnes ?? (Number(trip.loadedTonnes) > 0 ? trip.loadedTonnes : null)) : null;
+
   if (['OFFLOADING', 'COMPLETED'].includes(toStatus)) {
     const pod = await prisma.offloadingRecord.findFirst({ where: { tripId: trip.id, podKey: { not: null } }, select: { id: true } });
     if (!pod) throw ApiError.badRequest('Proof of Delivery is required before offloading or completing the trip');
@@ -319,7 +330,13 @@ export async function transition(tripId, toStatus, actor, { reason, gpsLat, gpsL
     patch.loadedTonnesEnteredById = actor.id;
     patch.loadedTonnesEnteredByRole = actor.role || 'FLEET';
   }
-  if (toStatus === 'LOADED') patch.loadedAt = trip.loadedAt || now;
+  if (toStatus === 'LOADED') {
+    patch.loadedAt = trip.loadedAt || now;
+    patch.loadedTonnes = tonnesAtLoading;
+    patch.loadedTonnesEnteredAt = now;
+    patch.loadedTonnesEnteredById = actor.id;
+    patch.loadedTonnesEnteredByRole = actor.role || 'FLEET';
+  }
   if (['DELIVERED', 'COMPLETED'].includes(toStatus)) patch.offloadedAt = trip.offloadedAt || now;
   if (toStatus === 'AT_BORDER') patch.borderArrivalAt = trip.borderArrivalAt || now;
   if (trip.status === 'AT_BORDER' && toStatus === 'IN_TRANSIT') patch.borderExitAt = trip.borderExitAt || now;
@@ -381,6 +398,8 @@ export async function transition(tripId, toStatus, actor, { reason, gpsLat, gpsL
       await ensureCompliance(tripId).catch(() => {});
     } catch { /* ignore */ }
   }
+  // Loaded: plan the trip's money on the tonnes, open the mileage for Finance, tell Finance, fuel and the driver.
+  if (toStatus === 'LOADED') await onTripLoaded(tripId, actor);
   // Fuel module: check the trip's fuel against what it should have used.
   if (['DELIVERED', 'COMPLETED', 'CLOSED'].includes(toStatus)) import('../fuel/loss.service.js').then((m) => m.checkTripFuelLater(tripId)).catch(() => {});
   return updated;

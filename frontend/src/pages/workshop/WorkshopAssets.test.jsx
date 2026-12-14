@@ -9,9 +9,10 @@ const stock = [
   { id: 's3', sku: 'GL-01', name: 'Gloves', category: 'SAFETY_ITEM', unit: 'pair', quantity: 0, reorderLevel: 10 },
 ];
 const requests = [{ id: 'r1', status: 'PENDING', quantityRequested: 2, reason: 'Torn gloves', item: { name: 'Gloves', unit: 'pair', quantity: 0 }, driver: { externalName: 'Juma Ali' } }];
+const batteries = [{ id: 'b1', serialNumber: 'BAT-77', brand: 'Exide', voltage: 12, capacityAh: 200, status: 'SPARE', warrantyUntil: '2027-06-30', underWarranty: true }];
 const http = vi.hoisted(() => ({ post: vi.fn(async () => ({ data: {} })), patch: vi.fn(async () => ({ data: {} })) }));
 vi.mock('../../api/client.js', () => ({ api: {
-  get: vi.fn(async (url) => ({ data: { data: url.endsWith('/catalog') ? stock : url.endsWith('/stock-requests') ? requests : [] } })),
+  get: vi.fn(async (url) => ({ data: { data: url.endsWith('/catalog') ? stock : url.endsWith('/stock-requests') ? requests : url.endsWith('/batteries') ? batteries : [] } })),
   post: (...a) => http.post(...a),
   patch: (...a) => http.patch(...a),
 } }));
@@ -61,5 +62,17 @@ describe('workshop assets', () => {
     fireEvent.change(within(dialog).getByLabelText('Reason'), { target: { value: 'None in stock' } });
     fireEvent.click(go);
     await waitFor(() => expect(http.post).toHaveBeenCalledWith('/fleet/workshop/stock-requests/r1/decide', { action: 'REJECT', note: 'None in stock' }, { _silent: true }));
+  });
+  it('lists batteries and registers a new one', async () => {
+    show();
+    fireEvent.click(await screen.findByRole('tab', { name: /Batteries/ }));
+    expect(await screen.findByText('BAT-77')).toBeInTheDocument();
+    expect(screen.getByText(/Exide · 12 V · 200 Ah/)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'History of BAT-77' })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Add battery' }));
+    const dialog = screen.getByRole('dialog');
+    fireEvent.change(within(dialog).getByLabelText('Serial number'), { target: { value: 'BAT-78' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(http.post).toHaveBeenCalledWith('/workshop/batteries', expect.objectContaining({ serialNumber: 'BAT-78', status: 'NEW' }), { _silent: true }));
   });
 });

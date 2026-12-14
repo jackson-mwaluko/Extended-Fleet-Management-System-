@@ -22,9 +22,12 @@ const trip = (over = {}) => ({ id: 't1', number: 'TR-1', companyId: 'c1', driver
 beforeEach(() => { db.earnings = []; db.advances = []; db.seq = 0; });
 
 describe("driver mileage as a trip cost", () => {
-  it('records nothing before the journey starts', async () => {
-    db.trip = trip({ status: 'LOADED' });
+  it('records nothing before loading; outbound mileage is due (for Finance to release) once loaded', async () => {
+    db.trip = trip({ status: 'LOADING' });
     expect(await syncTripMileage('t1')).toEqual({ created: 0, updated: 0, removed: 0 });
+    db.trip = trip({ status: 'LOADED' });
+    expect((await syncTripMileage('t1')).created).toBe(1);
+    expect(db.earnings.map((e) => e.kind)).toEqual(['ONGOING_MILEAGE']);
   });
 
   it('records outbound mileage, approved, when the journey starts, and return mileage when the trip completes', async () => {

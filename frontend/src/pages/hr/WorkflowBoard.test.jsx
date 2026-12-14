@@ -134,9 +134,13 @@ describe('Onboarding board', () => {
       tasks: [{ key: 'PAYROLL_SETUP', title: 'Payroll setup' }, { title: 'Site safety induction' }],
     });
     expect(body.startDate).toMatch(/^\d{4}-\d{2}-\d{2}T/);
+    // The picker only offers people who have not been onboarded already.
+    const searches = api.get.mock.calls.filter(([u]) => u === '/hr/employees');
+    expect(searches.length).toBeGreaterThan(0);
+    expect(searches.every(([, cfg]) => cfg.params.withoutOnboarding === '1')).toBe(true);
   });
 
-  it('locks the licence step on for a driver and hides it for others', async () => {
+  it('locks the licence step on for a driver', async () => {
     renderPage();
     await screen.findByText('Ada Tester');
     fireEvent.click(screen.getByRole('button', { name: 'Start Onboarding' }));
@@ -148,6 +152,22 @@ describe('Onboarding board', () => {
     expect(box).toBeChecked();
     expect(box).toBeDisabled();
     expect(within(panel).getByText(/Required for drivers/)).toBeInTheDocument();
+  });
+
+  it('offers the licence step to other staff as an optional, unticked step', async () => {
+    renderPage();
+    await screen.findByText('Ada Tester');
+    fireEvent.click(screen.getByRole('button', { name: 'Start Onboarding' }));
+    const panel = await screen.findByRole('presentation');
+    fireEvent.change(within(panel).getByLabelText('Employee *'), { target: { value: 'Cleo' } });
+    fireEvent.click(await screen.findByText('Cleo Newhire · EMP-9'));
+    fireEvent.click(within(panel).getByRole('button', { name: 'Next' }));
+    const box = await within(panel).findByRole('checkbox', { name: 'Driving licence upload' });
+    expect(box).not.toBeChecked();
+    expect(box).toBeEnabled();
+    expect(within(panel).getByText(/Optional/)).toBeInTheDocument();
+    fireEvent.click(box);
+    expect(box).toBeChecked();
   });
 
   it('uploads a driver licence with its number and expiry', async () => {

@@ -63,6 +63,7 @@ describe('SHEQ SLA sweep — one query a minute', () => {
       { ...base, id: 'ackSoon', status: 'SUBMITTED', severity: 'CRITICAL', slaAckBy: min(1), slaResolveBy: min(600) },
       { ...base, id: 'ackLate', status: 'SUBMITTED', severity: 'MINOR', slaAckBy: min(-5), slaResolveBy: min(2000), slaAckEscalatedAt: null },
       { ...base, id: 'resLate', status: 'IN_PROGRESS', severity: 'MINOR', acknowledgedAt: min(-100), slaAckBy: min(-200), slaResolveBy: min(-1) },
+      { ...base, id: 'resTooEarly', status: 'IN_PROGRESS', severity: 'CRITICAL', slaResolveBy: min(61) },
       { ...base, id: 'done', status: 'IN_PROGRESS', severity: 'MINOR', acknowledgedAt: min(-100), slaAckBy: min(-200), slaResolveBy: min(-1), slaResolveEscalatedAt: min(-1) },
     ]);
     prisma.serviceReport.updateMany.mockResolvedValue({ count: 1 });
@@ -73,8 +74,13 @@ describe('SHEQ SLA sweep — one query a minute', () => {
     const args = prisma.serviceReport.findMany.mock.calls[0][0];
     expect(args.select.id).toBe(true);
     expect(args.where.AND[1].OR).toHaveLength(4);
+    expect(args.where.AND[1].OR[1].OR).toEqual(expect.arrayContaining([
+      { severity: 'CRITICAL', slaResolveBy: { gt: now, lte: min(60) } },
+      { severity: 'MINOR', slaResolveBy: { gt: now, lte: min(720) } },
+    ]));
     expect(out).toMatchObject({ acknowledgementReminded: 1, acknowledgementEscalated: 1, resolutionEscalated: 1, resolutionReminded: 0 });
     const claimed = prisma.serviceReport.updateMany.mock.calls.map((c) => c[0].where.id);
     expect(claimed).not.toContain('done');
+    expect(claimed).not.toContain('resTooEarly');
   });
 });

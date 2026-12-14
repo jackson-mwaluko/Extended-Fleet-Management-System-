@@ -104,6 +104,13 @@ describe('GPS distance', () => {
 });
 
 describe('accounting journal', () => {
+  it('posts workshop fuel to maintenance, out of depot stock when it came from the depot', () => {
+    const lines = J.buildJournal({ fuel: [{ id: 'w1', litres: 20, filledAt: '2026-11-14', currency: 'TZS', totalAmount: 62000, paymentMethod: 'DEPOT', purpose: 'WORKSHOP' }] }, { from: '2026-11-01', to: '2026-11-30T23:59:59Z' });
+    expect(J.unbalanced(lines)).toEqual([]);
+    expect(lines.map((l) => [l.key, l.debit, l.credit])).toEqual([['COST:WORKSHOP', 62000, 0], ['FUEL_INVENTORY', 0, 62000]]);
+  });
+
+
   const docs = {
     invoices: [{ id: 'i1', number: 'INV-1', customerName: 'A', issueDate: '2026-11-05', currency: 'USD', total: 1180, subtotal: 1000, taxAmount: 180 }],
     receipts: [{ id: 'r1', number: 'RCT-1', receivedAt: '2026-11-10', currency: 'USD', amount: 500, accountId: 'bank1', reversedAt: '2026-12-02' }],
@@ -121,6 +128,7 @@ describe('accounting journal', () => {
     expect(lines.find((l) => l.doc === 'BILL:b1' && l.debit).key).toBe('FUEL_INVENTORY');
     expect(lines.find((l) => l.doc === 'FUEL:f1' && l.credit).key).toBe('FUEL_INVENTORY');
     expect(lines.find((l) => l.doc === 'FUEL:f2' && l.credit).key).toBe('FUEL_PAYABLE');
+    expect(lines.find((l) => l.doc === 'FUEL:f1' && l.debit).key).toBe('COST:FUEL');
     expect(lines.find((l) => l.doc === 'DEPOT_DIP:d1' && l.debit)).toMatchObject({ key: 'COST:DEPOT_LOSS', debit: 465000 });
     // A billed delivery is posted with the bill, not again from the depot.
     expect(lines.some((l) => l.doc === 'DEPOT_RECEIPT:dr1')).toBe(false);

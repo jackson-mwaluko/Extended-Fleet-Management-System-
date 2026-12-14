@@ -1,4 +1,5 @@
 import { PrismaClient } from '@prisma/client';
+import logger from './logger.js';
 
 const globalForPrisma = globalThis;
 
@@ -34,12 +35,39 @@ function withPoolTuning(url) {
   }
 }
 
-export const prisma =
-  globalForPrisma.prisma ??
-  new PrismaClient({
-    log: process.env.NODE_ENV === 'development' ? ['warn', 'error'] : ['error'],
+// DB_SLOW_QUERY_MS=500 logs every query slower than that, twice over: "Slow
+// database query" is what the caller waited (connection pool + network +
+// database), "Slow at the database" the database's own time. Many of the first
+// and few of the second means requests are queueing for a connection.
+const SLOW_MS = Number(process.env.DB_SLOW_QUERY_MS || 0);
+
+function createClient() {
+  const client = new PrismaClient({
+    log: [
+      ...(process.env.NODE_ENV === 'development' ? ['warn', 'error'] : ['error']),
+      ...(SLOW_MS > 0 ? [{ emit: 'event', level: 'query' }] : []),
+    ],
     ...(process.env.DATABASE_URL ? { datasources: { db: { url: withPoolTuning(process.env.DATABASE_URL) } } } : {}),
   });
+  if (SLOW_MS > 0) {
+    // The database's own time (network round trip + execution), without the pool wait.
+    client.$on('query', (e) => {
+      const dbMs = Number(e.duration);
+      if (dbMs >= SLOW_MS) logger.warn({ dbMs, sql: String(e.query).slice(0, 140) }, 'Slow at the database');
+    });
+    // What the caller waited, pool wait included.
+    client.$use(async (params, next) => {
+      const start = Date.now();
+      try { return await next(params); } finally {
+        const totalMs = Date.now() - start;
+        if (totalMs >= SLOW_MS) logger.warn({ query: `${params.model || 'raw'}.${params.action}`, totalMs }, 'Slow database query');
+      }
+    });
+  }
+  return client;
+}
+
+export const prisma = globalForPrisma.prisma ?? createClient();
 
 if (process.env.NODE_ENV !== 'production') globalForPrisma.prisma = prisma;
 

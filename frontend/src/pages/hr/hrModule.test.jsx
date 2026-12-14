@@ -28,6 +28,8 @@ vi.mock('../../api/client.js', () => ({
     get: vi.fn(async (url) => {
       if (url === '/hr/employees/e1') return { data: { data: state.employee } };
       if (url === '/hr/employees/e1/documents') return { data: { data: state.docs } };
+      if (url === '/hr/employees/e1/id-papers') return { data: { data: state.idPapers || [] } };
+      if (url === '/hr/employees/e1/qualifications') return { data: { data: state.qualifications || [] } };
       if (url === '/hr/employees') return { data: { data: [driver], meta: { total: 1 } } };
       if (url === '/payroll/permissions/me') return { data: { data: { permissions: state.payroll || [] } } };
       if (url === '/payroll/salary-structures') return { data: { data: state.structures || [] } };
@@ -66,6 +68,8 @@ beforeEach(() => {
   state.user = HR_MANAGER;
   state.employee = driver;
   state.docs = [];
+  state.idPapers = [];
+  state.qualifications = [];
   state.payroll = [];
   state.structures = [];
   clearPayrollPermissionCache();
@@ -132,6 +136,43 @@ describe('Employee page', () => {
     state.docs = [{ id: 'd1', title: 'Work permit', type: 'OTHER', expiresAt: '2020-01-01', hasFile: true, fileUrl: '/hr/employees/e1/documents/d1/file' }];
     show('/hr/employees/e1?tab=documents', <EmployeeDetail />);
     expect(await screen.findByText(/^Expired /)).toBeInTheDocument();
+  });
+
+  it('adds education with its certificate scan', async () => {
+    api.post.mockImplementationOnce(async () => ({ data: { data: { id: 'q1' } } }));
+    show('/hr/employees/e1?tab=background', <EmployeeDetail />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Add education' }));
+    fireEvent.change(screen.getByLabelText(/School \/ institution/), { target: { value: 'University of Dar es Salaam' } });
+    fireEvent.change(screen.getByLabelText(/^Qualification/), { target: { value: 'BSc Logistics' } });
+    const file = new File(['%PDF'], 'degree.pdf', { type: 'application/pdf' });
+    fireEvent.change(screen.getByTestId('proof-file'), { target: { files: [file] } });
+    expect(screen.getByText('degree.pdf')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(api.post).toHaveBeenCalledTimes(2));
+    const [url, body] = api.post.mock.calls[0];
+    expect(url).toBe('/hr/employees/e1/qualifications');
+    expect(body).toMatchObject({ institution: 'University of Dar es Salaam', qualification: 'BSc Logistics' });
+    expect(body).not.toHaveProperty('file');
+    const [proofUrl, proof] = api.post.mock.calls[1];
+    expect(proofUrl).toBe('/hr/employees/e1/qualifications/q1/document');
+    expect(proof.get('file')).toBe(file);
+  });
+
+  it('shows the driving licence and passport for every employee, with upload', async () => {
+    state.employee = { ...driver, staffType: 'STAFF', fleet: null };
+    state.idPapers = [
+      { key: 'DRIVING_LICENCE', title: 'Driving licence', requirement: { title: 'Driving licence', hint: 'Both sides', number: true, numberRequired: true, expiry: true, expiryRequired: true, required: false, fleet: true },
+        document: { id: 'd9', description: 'No. DL-1', expiresAt: '2030-01-01', fileName: 'dl.jpg', fileUrl: '/hr/employees/e1/documents/d9/file' } },
+      { key: 'PASSPORT', title: 'Passport', requirement: { title: 'Passport', hint: 'Photo page', number: true, numberRequired: true, expiry: true, expiryRequired: true, required: false, fleet: true }, document: null },
+    ];
+    state.qualifications = [{ id: 'q1', qualification: 'BSc Logistics', institution: 'UDSM', level: 'BACHELOR', document: { id: 'd2', fileUrl: '/hr/employees/e1/documents/d2/file' } }];
+    show('/hr/employees/e1?tab=background', <EmployeeDetail />);
+    expect(await screen.findByText('Driving licence & passport')).toBeInTheDocument();
+    expect(await screen.findByText('On file')).toBeInTheDocument();
+    expect(screen.getByText('Optional. Not uploaded yet.')).toBeInTheDocument();
+    expect(await screen.findByText('Certificate attached')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Upload' }));
+    expect(await screen.findByText('Upload passport')).toBeInTheDocument();
   });
 
   it('creates a login for an employee without one and shows the temporary password once', async () => {

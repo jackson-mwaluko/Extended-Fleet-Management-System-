@@ -160,6 +160,11 @@ export default function SheqAssurance() {
         onRefresh={load}
         refreshLabel="Refresh assurance"
         actions={(
+          <>
+          {tab === 0 && (
+            // PPE held in Stores: a PPE requisition for a person; issuing it is recorded in the PPE issues below.
+            <Button size="small" variant="outlined" href="/workshop/stores?new=ppe" sx={{ borderRadius: 999, textTransform: "none", fontWeight: 700, height: 32, mr: 1 }}>Request PPE from Stores</Button>
+          )}
           <Button
             size="small"
             variant="contained"
@@ -170,6 +175,7 @@ export default function SheqAssurance() {
           >
             Add {addLabel}
           </Button>
+          </>
         )}
       />
 

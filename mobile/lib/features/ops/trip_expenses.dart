@@ -65,6 +65,7 @@ class _TripExpensesScreenState extends ConsumerState<TripExpensesScreen> {
   DateTime _paidOn = DateTime.now();
   String _method = 'CASH';
   final _payee = TextEditingController();
+  bool _emergency = false;
   bool _saving = false;
   bool _savedAny = false;
 
@@ -128,6 +129,7 @@ class _TripExpensesScreenState extends ConsumerState<TripExpensesScreen> {
           'paymentMethod': _method,
           if (_payee.text.trim().isNotEmpty) 'payee': _payee.text.trim(),
           'receiptKey': ?receiptKey,
+          if (_emergency) 'isEmergency': true,
           'submit': submit,
         });
         done++;
@@ -211,6 +213,13 @@ class _TripExpensesScreenState extends ConsumerState<TripExpensesScreen> {
             ]),
             const SizedBox(height: 10),
             TextField(controller: _payee, decoration: InputDecoration(labelText: tr('Paid to (optional)'))),
+            SwitchListTile.adaptive(
+              contentPadding: EdgeInsets.zero,
+              value: _emergency,
+              onChanged: (v) => setState(() => _emergency = v),
+              title: Text(tr('Emergency'), style: const TextStyle(fontWeight: FontWeight.w800)),
+              subtitle: Text(tr('Sent straight to the emergency approvers, who can approve it at once.')),
+            ),
             const SizedBox(height: 10),
             Text(tr('Each line is linked to this shipment, its truck and driver, and counts as a cost once Finance approves it.'), style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant)),
           ],

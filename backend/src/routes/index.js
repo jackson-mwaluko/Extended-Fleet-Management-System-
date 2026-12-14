@@ -43,10 +43,14 @@ import * as sheqChecklists from '../controllers/sheq/checklistController.js';
 import * as sheqDriverTests from '../controllers/sheq/driverTestController.js';
 import * as workshop from '../controllers/workshop/bridgeController.js';
 import * as workshopJob from '../controllers/workshop/lifecycleController.js';
+import * as wsLinks from '../controllers/workshop/integrationsController.js';
 import * as workshopIntake from '../controllers/workshop/intakeController.js';
 import * as wsMaint from '../controllers/workshop/maintenanceController.js';
 import * as wsAnalytics from '../controllers/workshop/analyticsController.js';
 import * as wsReg from '../controllers/workshop/registersController.js';
+import * as stores from '../controllers/workshop/storesController.js';
+import * as procurement from '../controllers/workshop/procurementController.js';
+import * as ictFinance from '../controllers/ictFinanceController.js';
 import * as toner from '../controllers/tonerController.js';
 import * as inventory from '../controllers/inventoryController.js';
 import * as maintenance from '../controllers/maintenanceController.js';
@@ -74,6 +78,8 @@ import * as files from '../controllers/filesController.js';
 import fleetRoutes, { fleetPublicRouter } from './fleet.js';
 import financeRoutes from './finance.js';
 import approvalsRoutes from './approvals.js';
+import paymentRequestRoutes from './paymentRequests.js';
+import insuranceRoutes from './insurance.js';
 import hrRoutes from './hr.js';
 import leaveRoutes from './leave.js';
 import payrollRoutes from './payroll.js';
@@ -224,7 +230,9 @@ sheqRouter.post('/reports/:id/attachments', sheq.reportUpload.single('file'), sh
 sheqRouter.post('/uploads', sheqOpsAccess, sheq.reportUpload.single('file'), sheq.uploadSheqFile);
 sheqRouter.post('/reports/:id/comments', sheq.addComment);
 sheqRouter.patch('/reports/:id/assign', sheqManage, sheq.assignReport);
-sheqRouter.patch('/reports/:id/transition', sheqManage, sheq.transitionReport);
+// ICT staff progress ICT issues (checked per case in transitionReport); SHEQ and managers the rest.
+const reportTransitioners = authorize('SUPER_ADMIN', 'SHEQ_MANAGER', 'SHEQ_OFFICER', 'DEPARTMENT_MANAGER', 'GENERAL_MANAGER', 'GCEO', 'ICT_ADMIN', 'ICT_TECHNICIAN');
+sheqRouter.patch('/reports/:id/transition', reportTransitioners, sheq.transitionReport);
 sheqRouter.post('/reports/:id/take', sheqOpsAccess, sheqOps.takeCase);
 sheqRouter.post('/reports/:id/respond', sheqOpsAccess, sheqOps.respondCase);
 sheqRouter.post('/reports/:id/escalate', sheqOpsAccess, sheqOps.escalateCase);
@@ -385,6 +393,25 @@ workshopRouter.post('/jobs/:id/sheq-release', authorize('SUPER_ADMIN', 'SHEQ_MAN
 workshopRouter.get('/parts-catalog', workshopJob.partsCatalog);
 workshopRouter.post('/jobs/:id/parts', workshopManage, workshopJob.addPart);
 workshopRouter.delete('/jobs/:id/parts/:partId', workshopManage, workshopJob.removePart);
+// Job card upgrade: labour per technician, estimate vs actual, final inspection, breakdowns.
+workshopRouter.post('/jobs/:id/labour', workshopManage, workshopJob.addLabourHandler);
+workshopRouter.delete('/jobs/:id/labour/:lineId', workshopManage, workshopJob.removeLabourHandler);
+workshopRouter.put('/jobs/:id/estimate', workshopManage, workshopJob.estimateHandler);
+workshopRouter.post('/jobs/:id/final-inspection', workshopManage, workshopJob.finalInspectionHandler);
+workshopRouter.get('/technicians', workshopJob.technicians);
+workshopRouter.get('/settings/job-card', workshopJob.getJobCardSettings);
+workshopRouter.put('/settings/job-card', workshopManage, workshopJob.putJobCardSettings);
+workshopRouter.post('/breakdowns', workshopCreate, workshopJob.reportBreakdown);
+// Links to the other departments (phase 4): SHEQ and Compliance requests, workshop fuel, reports, budget.
+const workshopFromCompliance = authorize('SUPER_ADMIN', 'COMPLIANCE_MANAGER', 'COMPLIANCE_OFFICER', 'DEPARTMENT_MANAGER', 'WORKSHOP_MANAGER', 'TRANSPORT_MANAGER', 'OPERATIONS_MANAGER');
+workshopRouter.post('/sheq-requests', workshopCreate, wsLinks.sheqRequest);
+workshopRouter.get('/sheq-requests/links', wsLinks.sheqLinks);
+workshopRouter.post('/compliance-requests', workshopFromCompliance, wsLinks.complianceRequest);
+workshopRouter.post('/jobs/:id/fuel', workshopManage, wsLinks.addFuel);
+workshopRouter.delete('/jobs/:id/fuel/:fuelId', workshopManage, wsLinks.removeFuel);
+workshopRouter.get('/reports', wsLinks.reports);
+workshopRouter.get('/settings/budget', wsLinks.getBudgetHandler);
+workshopRouter.put('/settings/budget', wsLinks.putBudgetHandler);
 // Preventive maintenance (§12–13)
 workshopRouter.get('/maintenance/plans', wsMaint.listPlans);
 workshopRouter.post('/maintenance/plans', workshopManage, wsMaint.createPlan);
@@ -400,6 +427,14 @@ workshopRouter.get('/tyres', wsReg.listTyres);
 workshopRouter.post('/tyres', workshopManage, wsReg.createTyre);
 workshopRouter.post('/tyres/:id/fit', workshopManage, wsReg.fitTyre);
 workshopRouter.post('/tyres/:id/remove', workshopManage, wsReg.removeTyre);
+workshopRouter.post('/tyres/:id/inspect', workshopManage, wsReg.inspectTyre);
+workshopRouter.get('/batteries', wsReg.listBatteries);
+workshopRouter.post('/batteries', workshopManage, wsReg.createBattery);
+workshopRouter.post('/batteries/:id/fit', workshopManage, wsReg.fitBattery);
+workshopRouter.post('/batteries/:id/remove', workshopManage, wsReg.removeBattery);
+workshopRouter.get('/components/:type/:id/history', wsReg.componentHistory);
+workshopRouter.get('/vehicles/:vehicleId/components', wsReg.vehicleComponents);
+workshopRouter.patch('/vehicles/:vehicleId/meters', workshopManage, wsMaint.recordMeters);
 workshopRouter.get('/tools', wsReg.listTools);
 workshopRouter.post('/tools', workshopManage, wsReg.createTool);
 workshopRouter.post('/tools/:id/checkout', workshopManage, wsReg.checkoutTool);
@@ -409,6 +444,80 @@ workshopRouter.post('/removed-parts', workshopManage, wsReg.createRemovedPart);
 workshopRouter.patch('/removed-parts/:id', workshopManage, wsReg.dispositionPart);
 workshopRouter.get('/garages', wsReg.listGarages);
 workshopRouter.post('/garages', workshopManage, wsReg.createGarage);
+// Stores (Workshop & Stores phase 1): roles are checked in the controller (store keepers act on their own store).
+workshopRouter.get('/stores/meta', stores.meta);
+workshopRouter.get('/stores/overview', stores.overview);
+workshopRouter.get('/stores/valuation', stores.valuation);
+workshopRouter.post('/stores/warehouses', stores.createWarehouse);
+workshopRouter.patch('/stores/warehouses/:id', stores.updateWarehouse);
+workshopRouter.get('/stores/stock', stores.listStock);
+workshopRouter.post('/stores/items', stores.createItem);
+workshopRouter.patch('/stores/items/:id', stores.updateItem);
+workshopRouter.patch('/stores/balances/:id', stores.updateBalance);
+workshopRouter.get('/stores/receipts', stores.listReceipts);
+workshopRouter.post('/stores/receipts', stores.receive);
+workshopRouter.post('/stores/transfers', stores.transfer);
+workshopRouter.post('/stores/adjustments', stores.adjust);
+workshopRouter.get('/stores/movements', stores.listMovements);
+workshopRouter.get('/stores/requisitions', stores.listRequisitions);
+workshopRouter.post('/stores/requisitions', stores.createRequisitionHandler);
+workshopRouter.get('/stores/requisitions/:id', stores.getRequisition);
+workshopRouter.post('/stores/requisitions/:id/approve', stores.approveRequisitionHandler);
+workshopRouter.post('/stores/requisitions/:id/reject', stores.rejectRequisitionHandler);
+workshopRouter.post('/stores/requisitions/:id/issue', stores.issueRequisitionHandler);
+workshopRouter.post('/stores/requisitions/:id/return', stores.returnRequisitionHandler);
+workshopRouter.post('/stores/requisitions/:id/close', stores.closeRequisitionHandler);
+workshopRouter.post('/stores/requisitions/:id/reserve', stores.reserveRequisitionHandler);
+workshopRouter.get('/stores/counts', stores.listCounts);
+workshopRouter.post('/stores/counts', stores.openCountHandler);
+workshopRouter.get('/stores/counts/:id', stores.getCount);
+workshopRouter.patch('/stores/counts/:id', stores.saveCountHandler);
+workshopRouter.post('/stores/counts/:id/post', stores.postCountHandler);
+workshopRouter.post('/stores/counts/:id/cancel', stores.cancelCountHandler);
+// Procurement: purchase requisition → purchase order → goods received (approval is in /approvals/purchase).
+workshopRouter.get('/stores/procurement/overview', procurement.procurementOverview);
+workshopRouter.put('/stores/procurement/settings', procurement.putProcurementSettings);
+workshopRouter.get('/stores/purchase-requisitions', procurement.listPurchaseRequisitions);
+workshopRouter.post('/stores/purchase-requisitions', procurement.createPurchaseRequisitionHandler);
+workshopRouter.get('/stores/purchase-requisitions/prefill/shortage', procurement.shortagePrefillHandler);
+workshopRouter.get('/stores/purchase-requisitions/prefill/reorder', procurement.reorderPrefillHandler);
+workshopRouter.get('/stores/purchase-requisitions/:id', procurement.getPurchaseRequisition);
+workshopRouter.post('/stores/purchase-requisitions/:id/resubmit', procurement.resubmitPurchaseRequisitionHandler);
+workshopRouter.post('/stores/purchase-requisitions/:id/cancel', procurement.cancelPurchaseRequisitionHandler);
+workshopRouter.get('/stores/purchase-orders', procurement.listPurchaseOrders);
+workshopRouter.post('/stores/purchase-orders', procurement.createPurchaseOrderHandler);
+workshopRouter.get('/stores/purchase-orders/:id', procurement.getPurchaseOrder);
+workshopRouter.post('/stores/purchase-orders/:id/receive', procurement.receiveGoodsHandler);
+workshopRouter.post('/stores/purchase-orders/:id/cancel', procurement.cancelPurchaseOrderHandler);
+workshopRouter.get('/stores/goods-receipts', procurement.listGoodsReceipts);
+
+// ICT purchasing: the same requisitions, orders and receipts, for ICT equipment, licences and services
+// (category ICT, its own approval chain). Open to ICT on an ICT subscription, not Workshop's.
+const ictPurchasingRouter = Router();
+ictPurchasingRouter.use(authenticate, requireSubscribedModule('ict'), executiveModuleAccess('ict'), procurement.ictPurchasing);
+ictPurchasingRouter.get('/meta', procurement.ictPurchasingMeta);
+ictPurchasingRouter.get('/purchase-requisitions', procurement.listPurchaseRequisitions);
+ictPurchasingRouter.post('/purchase-requisitions', procurement.createPurchaseRequisitionHandler);
+ictPurchasingRouter.get('/purchase-requisitions/:id', procurement.getPurchaseRequisition);
+ictPurchasingRouter.post('/purchase-requisitions/:id/resubmit', procurement.resubmitPurchaseRequisitionHandler);
+ictPurchasingRouter.post('/purchase-requisitions/:id/cancel', procurement.cancelPurchaseRequisitionHandler);
+ictPurchasingRouter.get('/purchase-orders', procurement.listPurchaseOrders);
+ictPurchasingRouter.post('/purchase-orders', procurement.createPurchaseOrderHandler);
+ictPurchasingRouter.get('/purchase-orders/:id', procurement.getPurchaseOrder);
+ictPurchasingRouter.post('/purchase-orders/:id/receive', procurement.receiveGoodsHandler);
+ictPurchasingRouter.post('/purchase-orders/:id/cancel', procurement.cancelPurchaseOrderHandler);
+ictPurchasingRouter.get('/goods-receipts', procurement.listGoodsReceipts);
+router.use('/ict/purchasing', ictPurchasingRouter);
+// ICT renewals, spend and budget (ICT ↔ Finance phase 2): renewals go to Finance as payment requests.
+const ictFinanceRouter = Router();
+ictFinanceRouter.use(authenticate, requireSubscribedModule('ict'), executiveModuleAccess('ict'));
+ictFinanceRouter.get('/renewals', ictFinance.renewals);
+ictFinanceRouter.post('/subscriptions/:id/request-renewal', ictFinance.requestRenewalHandler);
+ictFinanceRouter.post('/subscriptions/:id/decline', ictFinance.declineRenewalHandler);
+ictFinanceRouter.get('/spend', ictFinance.spend);
+ictFinanceRouter.get('/budget', ictFinance.getBudgetHandler);
+ictFinanceRouter.put('/budget', ictFinance.putBudgetHandler);
+router.use('/ict/finance', ictFinanceRouter);
 router.use('/workshop', workshopRouter);
 
 /* ICT Document Portal — staff only */
@@ -743,6 +852,8 @@ router.use('/fleet', fleetRoutes);
 router.use('/finance', financeRoutes);
 // Configurable approval chains (trip expenses) and each user's approvals inbox.
 router.use('/approvals', approvalsRoutes);
+router.use('/payment-requests', paymentRequestRoutes);
+router.use('/insurance', insuranceRoutes);
 
 /* In-app HR & Payroll (docs/hr-module-plan.md). Gated by the 'hr' module, which is
    off by default — a company sees nothing until an admin switches it on. */

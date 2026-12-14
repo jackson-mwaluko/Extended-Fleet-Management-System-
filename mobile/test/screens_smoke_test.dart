@@ -216,6 +216,40 @@ void main() {
     expect(find.text('Reject outright'), findsOneWidget);
   });
 
+  // A Compliance renewal payment request in the same inbox (kind PAYMENT_REQUEST).
+  final paymentItem = {
+    ...chainItem, 'id': 'pr1', 'kind': 'PAYMENT_REQUEST', 'number': 'PR-2027-00012', 'description': 'Road licence renewal T 100 AAA',
+    'department': 'COMPLIANCE', 'category': 'COMPLIANCE_RENEWAL', 'payee': 'TRA', 'isEmergency': true,
+    'source': {'type': 'COMPLIANCE_DOCUMENT', 'id': 'doc1', 'label': 'T 100 AAA · Road licence'}, 'dueDate': _ago(-48),
+    'justification': 'Licence expires on Friday',
+  };
+
+  test('payment requests are told apart from trip expenses', () {
+    expect(isPaymentItem(paymentItem), isTrue);
+    expect(isPaymentItem(chainItem), isFalse);
+    expect(paymentDepartmentLabel(paymentItem), 'Compliance');
+    expect(paymentDepartmentLabel({...paymentItem, 'department': 'FLEET'}), 'Fleet');
+    expect(paymentDepartmentLabel({...paymentItem, 'department': ''}), isNull);
+  });
+
+  testWidgets('approvals inbox shows a payment request and its case', (tester) async {
+    await _pump(tester, const ApprovalsTab(), [
+      approvalsProvider.overrideWith((ref) async => [
+            ApprovalItem(kind: ApprovalKind.payment, id: 'payments:pr1', title: 'Road licence renewal T 100 AAA', subtitle: 'PR-2027-00012 · Compliance · TRA', amount: 250000, currency: 'TZS', urgent: true, rejectLabel: 'Return', chain: paymentItem, approve: ({litres}) async {}, reject: (_) async {}),
+          ]),
+      chainOthersProvider.overrideWith((ref) async => []),
+      chainInboxProvider.overrideWith((ref) async => {'mine': [paymentItem], 'others': []}),
+    ]);
+    await _expectText(tester, 'Road licence renewal T 100 AAA');
+    await tester.tap(find.text('Approval chain · reject').first);
+    await tester.pump(const Duration(seconds: 1));
+    expect(find.text('TRA'), findsWidgets);
+    expect(find.text('T 100 AAA · Road licence'), findsWidgets);
+    expect(find.text('Licence expires on Friday'), findsWidgets);
+    expect(find.textContaining('Emergency request'), findsOneWidget);
+    expect(find.text('Trip'), findsNothing);
+  });
+
   final financeDash = {
     'currency': 'TZS',
     'kpis': {'revenue': 900000000, 'operatingCost': 600000000, 'contribution': 300000000, 'marginPct': 33.3, 'receivable': 120000000, 'payable': 80000000, 'cash': 50000000, 'fuelCost': 250000000},

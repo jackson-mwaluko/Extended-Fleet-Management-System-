@@ -64,6 +64,10 @@ const prevMonthName = (code) => {
   return d.toLocaleDateString(undefined, { month: 'short' });
 };
 
+// The headline cards stay on one line: they share the width and the row
+// scrolls sideways on a narrow screen instead of wrapping.
+const kpiRow = { display: 'grid', gap: 2, gridAutoFlow: 'column', gridAutoColumns: 'minmax(190px, 1fr)', overflowX: 'auto', pt: '2px', pb: 1, px: 0.5, mx: -0.5, mb: 1 };
+
 export function greeting(date = new Date()) {
   const h = date.getHours();
   return h < 12 ? 'Good Morning' : h < 17 ? 'Good Afternoon' : 'Good Evening';
@@ -327,7 +331,7 @@ export default function HrDashboard() {
     return (
       <Box>
         <Skeleton variant="rounded" height={92} sx={{ mb: 2, borderRadius: '16px' }} />
-        <Box sx={fit(220)}>{Array.from({ length: 5 }).map((_, i) => <Skeleton key={i} variant="rounded" height={104} sx={{ borderRadius: '16px' }} />)}</Box>
+        <Box sx={kpiRow}>{Array.from({ length: 5 }).map((_, i) => <Skeleton key={i} variant="rounded" height={104} sx={{ borderRadius: '16px' }} />)}</Box>
         <Box sx={fit(340)}>{Array.from({ length: 3 }).map((_, i) => <Skeleton key={i} variant="rounded" height={260} sx={{ borderRadius: '16px' }} />)}</Box>
       </Box>
     );
@@ -364,7 +368,7 @@ export default function HrDashboard() {
   return (
     <Box>
       <Hero name={user?.firstName} />
-      <Box sx={fit(220)}>
+      <Box sx={kpiRow} data-testid="hr-kpi-row">
         <Kpi icon={PeopleIcon} color={C.primary} label="Total Employees" value={headcount.total.toLocaleString('en-US')} onClick={() => go('/hr/employees')}>
           <Typography color="text.secondary" sx={{ fontSize: TYPE.small }}>{`Drivers: ${headcount.drivers} | Staff: ${headcount.staff}`}</Typography>
           {headcount.change != null && <Box sx={{ mt: 0.5 }}><Change value={headcount.change} suffix="vs last month" /></Box>}

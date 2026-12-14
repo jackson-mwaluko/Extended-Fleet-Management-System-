@@ -5,7 +5,7 @@ import '../../core/json.dart';
 import '../../core/resource.dart';
 import '../../core/session.dart';
 
-/// Expense approval chain (GET /approvals/inbox), the same as the web
+/// Approval chain inbox (GET /approvals/inbox), the same as the web
 /// Approvals page: `mine` are the items waiting for this user now; `others`
 /// are in progress with someone else (shown to people overseeing them, to
 /// whoever raised them and to anyone who already approved a level).
@@ -21,14 +21,32 @@ final chainInboxProvider = FutureProvider.autoDispose<Json>((ref) async {
   return asJson(await loadResource(ref, chainInboxResource));
 });
 
-/// Approve the level waiting on this user (POST /approvals/expense/:id/approve).
-Future<void> approveChainItem(ApiClient api, String id, {String? note}) => api.post('/approvals/expense/$id/approve', {'note': ?note});
+/// The inbox holds trip expenses, payment requests (Compliance renewals,
+/// insurance premiums, other departments' payments) and Workshop & Stores
+/// purchase requisitions. Payment requests are decided at
+/// /approvals/payment/:id, trip expenses at /approvals/expense/:id; an item
+/// that names its own actionPath (purchase requisitions) is decided there.
+bool isPaymentItem(Json item) => item.str('kind') == 'PAYMENT_REQUEST';
+bool isPurchaseItem(Json item) => item.str('kind') == 'PURCHASE_REQUISITION';
+String _base(String id, bool payment, String? actionPath) => actionPath ?? '/approvals/${payment ? 'payment' : 'expense'}/$id';
+
+/// Approve the level waiting on this user (POST …/:id/approve).
+Future<void> approveChainItem(ApiClient api, String id, {String? note, bool payment = false, String? actionPath}) => api.post('${_base(id, payment, actionPath)}/approve', {'note': ?note});
 
 /// Send it back to whoever raised it, to fix and resubmit.
-Future<void> returnChainItem(ApiClient api, String id, String reason) => api.post('/approvals/expense/$id/return', {'reason': reason});
+Future<void> returnChainItem(ApiClient api, String id, String reason, {bool payment = false, String? actionPath}) => api.post('${_base(id, payment, actionPath)}/return', {'reason': reason});
 
 /// Refuse it outright (needs a reason).
-Future<void> rejectChainItem(ApiClient api, String id, String reason) => api.post('/approvals/expense/$id/reject', {'reason': reason});
+Future<void> rejectChainItem(ApiClient api, String id, String reason, {bool payment = false, String? actionPath}) => api.post('${_base(id, payment, actionPath)}/reject', {'reason': reason});
+
+/// The department that raised a payment request: "Compliance", "Insurance", …
+String? paymentDepartmentLabel(Json item) => switch (item.str('department')) {
+      'COMPLIANCE' => 'Compliance',
+      'INSURANCE' => 'Insurance',
+      'WORKSHOP_STORES' => 'Workshop & Stores',
+      final String d when d.isNotEmpty => d[0] + d.substring(1).toLowerCase(),
+      _ => null,
+    };
 
 /// The oldest "waiting since" across a list of chain items.
 DateTime? oldestWaiting(Iterable<Json> items) {

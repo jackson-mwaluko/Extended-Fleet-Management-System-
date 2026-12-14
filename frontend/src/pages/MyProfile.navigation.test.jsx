@@ -11,6 +11,9 @@ vi.mock('../api/client.js', () => ({ getActingCompany: () => 'ALL', api: { get: 
 vi.mock('../context/ToastContext.jsx', () => ({ useToast: () => ({ toast: { success: vi.fn() } }) }));
 vi.mock('../context/I18nContext.jsx', () => ({ useI18n: () => ({ lang: 'sw' }) }));
 vi.mock('../utils/permissions.js', () => ({ usePermissions: () => ({ can: () => true, canAny: () => true }) }));
+// Fleet pages check the driver's fleet permissions (Trip History needs fleet.trip.view).
+const DRIVER_FLEET = ['fleet.trip.view', 'fleet.driver.trip.update', 'fleet.workshop.issue.create'];
+vi.mock('../utils/fleetPermissions.js', () => ({ useFleetPermissions: () => ({ perms: DRIVER_FLEET, can: (x) => DRIVER_FLEET.includes(x), canAny: (...x) => x.flat().some((y) => DRIVER_FLEET.includes(y)), loading: false, error: null, reload: () => {} }) }));
 
 function Destination() {
   const location = useLocation();

@@ -167,6 +167,17 @@ export const completeInspection = asyncHandler(async (req, res) => {
 // POST /sheq/inspections/:id/findings/:findingId/action — a failed checklist
 // item becomes a SHEQ case plus a corrective action (every CAPA belongs to a
 // case). The finding links to both, so raising it twice is refused.
+// A SHEQ record that needs a repair on a truck opens a workshop request (phase 4).
+// The record is saved either way; a failure here comes back as workshopError.
+async function toWorkshop(kind, id, body, user) {
+  if (!body?.sendToWorkshop) return {};
+  try {
+    const { sheqWorkshopRequest } = await import('../../services/workshop/integrations.service.js');
+    const out = await sheqWorkshopRequest(kind, id, { vehicleId: body.vehicleId || null, operationalImpact: body.operationalImpact || undefined }, user);
+    return { workshopJob: { id: out.job.id, jobNumber: out.job.jobNumber, status: out.job.status, created: out.created } };
+  } catch (err) { return { workshopError: err.message }; }
+}
+
 export const raiseFindingAction = asyncHandler(async (req, res) => {
   const finding = await prisma.inspectionFinding.findUnique({ where: { id: req.params.findingId }, include: { inspection: true } });
   if (!finding || finding.inspectionId !== req.params.id) throw ApiError.notFound('Finding not found');
@@ -210,7 +221,8 @@ export const raiseFindingAction = asyncHandler(async (req, res) => {
   });
   if (action.responsibleUserId) await notify({ userId: action.responsibleUserId, type: 'SHEQ', title: `Action ${action.actionNumber} assigned`, message: action.description, link: `/sheq/cases/${report.id}` }).catch(() => {});
   await logActivity({ userId: req.user.id, action: 'CAPA_CREATE', entity: 'CorrectiveAction', entityId: action.id, metadata: { inspectionId: insp.id, findingId: finding.id, reportId: report.id }, ipAddress: req.ip });
-  res.status(201).json({ success: true, data: { report, action } });
+  const workshop = await toWorkshop('INSPECTION_FINDING', finding.id, req.body, req.user);
+  res.status(201).json({ success: true, data: { report, action, ...workshop } });
 });
 
 export const getInspection = asyncHandler(async (req, res) => {

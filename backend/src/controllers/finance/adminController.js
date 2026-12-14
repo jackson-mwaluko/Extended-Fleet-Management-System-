@@ -11,6 +11,7 @@ import { monthRange, periodOf } from '../../services/finance/money.js';
 import { getFinanceSettings, settingsKey } from '../../services/finance/ledger.service.js';
 import { companyRatesToTzs } from '../../utils/displayCurrency.js';
 import { storeFile } from '../../services/storage.service.js';
+import { INVOICE_DESIGNS, invoicePreviewPdf } from '../../services/finance/invoicePdf.service.js';
 import { audit, financeScope, writeCompany } from '../../services/finance/guards.js';
 import { BASE_CATEGORIES, loadExpenseCategories } from '../../services/finance/expenseCategories.js';
 import { COST_GROUP_KEYS } from '../../services/finance/constants.js';
@@ -105,6 +106,11 @@ export const saveSettings = asyncHandler(async (req, res) => {
   }
   if (body.invoiceTerms !== undefined) next.invoiceTerms = String(body.invoiceTerms || '').trim().slice(0, 1500);
   if (body.invoiceAutoStamp !== undefined) next.invoiceAutoStamp = body.invoiceAutoStamp === true || body.invoiceAutoStamp === 'true';
+  if (body.invoiceDesign !== undefined) {
+    const design = String(body.invoiceDesign || '').toUpperCase();
+    if (!INVOICE_DESIGNS.includes(design)) throw ApiError.badRequest(`invoiceDesign must be one of ${INVOICE_DESIGNS.join(', ')}`);
+    next.invoiceDesign = design;
+  }
   for (const k of ['invoiceSignatoryName', 'invoiceSignatoryTitle']) if (body[k] !== undefined) next[k] = String(body[k] || '').trim().slice(0, 80);
   // Signature and stamp images are set through their own upload (below); clearing is allowed here.
   for (const k of ['invoiceSignatureUrl', 'invoiceStampUrl']) if (body[k] === null || body[k] === '') next[k] = null;
@@ -216,6 +222,16 @@ export const fxStatus = asyncHandler(async (req, res) => {
  * The signature and company stamp printed on approved invoices. PNG (with a
  * transparent background, ideally) or JPG.
  */
+/** GET /finance/settings/invoice-preview?design=RIBBON — a sample invoice in that design, as a PDF. */
+export const previewInvoice = asyncHandler(async (req, res) => {
+  const companyId = req.actingCompanyId || req.user.companyId || null;
+  const design = String(req.query.design || '').toUpperCase();
+  const buffer = await invoicePreviewPdf(companyId, INVOICE_DESIGNS.includes(design) ? design : null);
+  res.setHeader('Content-Type', 'application/pdf');
+  res.setHeader('Content-Disposition', 'inline; filename="invoice-sample.pdf"');
+  res.send(buffer);
+});
+
 export const uploadInvoiceImage = asyncHandler(async (req, res) => {
   const kind = String(req.query.kind || req.body?.kind || '').toLowerCase();
   if (!['signature', 'stamp'].includes(kind)) throw ApiError.badRequest('Upload a signature or a stamp');

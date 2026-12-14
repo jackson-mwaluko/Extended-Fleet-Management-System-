@@ -30,7 +30,7 @@ import {
   isOverdue, checklistSeed, createOnboarding, createOffboarding, listOnboarding, onboardingTemplate, ONBOARDING_TARGET_DAYS,
   onboardingSeed, uploadOnboardingDocument, updateOnboardingTask, statusAfterOnboarding,
 } from '../src/controllers/workflowController.js';
-import { documentFileType, documentsByTask } from '../src/services/hr/onboardingDocs.service.js';
+import { documentFileType, documentsByTask, canSkip, requirementFor } from '../src/services/hr/onboardingDocs.service.js';
 import { ONBOARDING_TASKS } from '../src/services/hr.service.js';
 import { createOnboardingSchema } from '../src/validators/hrSchemas.js';
 
@@ -71,8 +71,8 @@ describe('checklist', () => {
   });
 
   it('keeps known keys, numbers custom items, drops blanks', () => {
-    const seed = checklistSeed([{ key: 'PAYROLL_SETUP', title: 'Payroll setup' }, { title: '  ' }, { title: 'Safety induction' }, { key: 'HACK', title: 'Other' }], ONBOARDING_TASKS);
-    expect(seed.map((t) => t.key)).toEqual(['PAYROLL_SETUP', 'CUSTOM_3', 'CUSTOM_4']);
+    const seed = checklistSeed([{ key: 'BANK_DETAILS', title: 'Payroll & bank details' }, { title: '  ' }, { title: 'Safety induction' }, { key: 'HACK', title: 'Other' }], ONBOARDING_TASKS);
+    expect(seed.map((t) => t.key)).toEqual(['BANK_DETAILS', 'CUSTOM_3', 'CUSTOM_4']);
     expect(seed.map((t) => t.sequence)).toEqual([0, 1, 2]);
   });
 
@@ -100,6 +100,22 @@ describe('starting an onboarding', () => {
     const { error } = await run(createOnboarding, { body: { employeeId: 'e1' } });
     expect(error?.statusCode).toBe(409);
     expect(prisma.onboardingWorkflow.create).not.toHaveBeenCalled();
+  });
+
+  it('refuses a new onboarding for someone already onboarded, but allows one after a cancelled run', async () => {
+    prisma.onboardingWorkflow.findFirst.mockResolvedValue({ id: 'done', status: 'COMPLETED' });
+    const { error } = await run(createOnboarding, { body: { employeeId: 'e1' } });
+    expect(error?.statusCode).toBe(409);
+    expect(error.message).toMatch(/already completed onboarding/);
+    const { where } = prisma.onboardingWorkflow.findFirst.mock.calls[0][0];
+    expect(where.status.in).toEqual(expect.arrayContaining(['NOT_STARTED', 'IN_PROGRESS', 'COMPLETED']));
+    expect(where.status.in).not.toContain('CANCELLED');
+    expect(prisma.onboardingWorkflow.create).not.toHaveBeenCalled();
+  });
+
+  it('keeps the default checklist short', () => {
+    expect(ONBOARDING_TASKS).toHaveLength(6);
+    expect(new Set(ONBOARDING_TASKS.map((t) => t.key)).size).toBe(6);
   });
 
   it('refuses a target before the start', async () => {
@@ -136,7 +152,7 @@ describe('list and template', () => {
   it('serves the default checklist', async () => {
     const { res } = await run(onboardingTemplate, {});
     expect(res.body.data).toHaveLength(ONBOARDING_TASKS.length + 2);
-    expect(res.body.data[0]).toMatchObject({ key: 'INFO_COLLECTION', title: 'Employee information collection', driverOnly: false, document: { title: 'National ID' } });
+    expect(res.body.data[0]).toMatchObject({ key: 'INFO_COLLECTION', title: 'Personal details & ID', driverOnly: false, document: { title: 'National ID' } });
     expect(res.body.data.filter((t) => t.driverOnly).map((t) => t.key)).toEqual(['DRIVING_LICENCE', 'PASSPORT']);
   });
 });
@@ -168,6 +184,15 @@ describe('documents a step asks for', () => {
     expect(onboardingSeed([{ title: 'Induction' }], 'DRIVER').map((t) => t.key)).toEqual(['CUSTOM_1', 'DRIVING_LICENCE', 'PASSPORT']);
     expect(onboardingSeed(undefined, 'STAFF').some((t) => t.key === 'PASSPORT')).toBe(false);
     expect(onboardingSeed(undefined, 'STAFF')).toHaveLength(ONBOARDING_TASKS.length);
+  });
+
+  it('lets other staff hand in a licence or passport as optional steps', () => {
+    const seed = onboardingSeed([{ key: 'CONTRACT_UPLOAD', title: 'Signed contract' }, { key: 'PASSPORT', title: 'Passport upload' }], 'STAFF');
+    expect(seed.map((t) => t.key)).toEqual(['CONTRACT_UPLOAD', 'PASSPORT']);
+    expect(canSkip('PASSPORT', 'STAFF')).toBe(true);
+    expect(canSkip('PASSPORT', 'DRIVER')).toBe(false);
+    expect(requirementFor('DRIVING_LICENCE', 'STAFF')).toMatchObject({ required: false, numberRequired: true, expiryRequired: true });
+    expect(requirementFor('DRIVING_LICENCE', 'DRIVER').required).toBe(true);
   });
 });
 

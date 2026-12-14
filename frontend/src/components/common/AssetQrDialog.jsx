@@ -74,7 +74,7 @@ export default function AssetQrDialog({ open, onClose, asset }) {
         ctx.textAlign = 'center';
         ctx.fillStyle = '#0f1729';
         ctx.font = 'bold 30px Inter, sans-serif';
-        ctx.fillText(clip(company?.name || 'Six Continental Group', 34), size / 2, size + 44);
+        ctx.fillText(clip(company?.name || 'Company asset', 34), size / 2, size + 44);
         ctx.fillStyle = '#5b6478';
         ctx.font = '24px Inter, sans-serif';
         ctx.fillText(clip(asset.name, 40), size / 2, size + 82);

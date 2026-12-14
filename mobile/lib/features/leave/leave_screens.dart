@@ -270,23 +270,8 @@ class LeaveApprovalsScreen extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final tr = ref.watch(trProvider);
-    final lang = tr.lang;
     final value = ref.watch(leaveApprovalsProvider);
     Future<void> refresh() async => ref.invalidate(leaveApprovalsProvider);
-
-    Future<void> decide(Json r, String decision) async {
-      final done = await openFuelForm(
-        context, ref,
-        title: decision == 'approve' ? 'Approve leave' : 'Reject leave',
-        intro: '${leaveEmployeeName(r)} · ${r.obj('leaveType')?.str('name') ?? ''} · ${_dates(r, lang)}',
-        fields: [FuelField('comment', decision == 'approve' ? 'Comment' : 'Reason', kind: FuelFieldKind.multiline, required: decision == 'reject')],
-        submitLabel: decision == 'approve' ? 'Approve' : 'Reject',
-        successMessage: decision == 'approve' ? 'Leave approved' : 'Leave rejected',
-        danger: decision == 'reject',
-        onSubmit: (v) => ref.read(apiProvider).post('/leave/requests/${r.str('id')}/$decision', {if (v['comment'] != null) 'comment': v['comment']}),
-      );
-      if (done) await refresh();
-    }
 
     return Scaffold(
       appBar: AppBar(title: Text(tr('Leave to approve'))),
@@ -298,23 +283,51 @@ class LeaveApprovalsScreen extends ConsumerWidget {
           data: (rows) => ListView(padding: const EdgeInsets.fromLTRB(16, 8, 16, 24), children: [
             if (rows.isEmpty) EmptyView(title: tr('Nothing waiting for you'), icon: Iconsax.tick_circle),
             for (final (i, r) in rows.indexed)
-              Padding(
-                padding: const EdgeInsets.only(bottom: 8),
-                child: TileCard(
-                  icon: Iconsax.calendar_1,
-                  iconColor: Accents.blue,
-                  title: '${leaveEmployeeName(r)} · ${fmtNum(r.number('totalDays'), decimals: 1)} ${tr('days')}',
-                  subtitle: '${r.obj('leaveType')?.str('name') ?? ''} · ${_dates(r, lang)}${r.str('reason') == null ? '' : '\n${r.str('reason')}'}',
-                  footer: Row(children: [
-                    Expanded(child: OutlinedButton(onPressed: () => decide(r, 'reject'), style: OutlinedButton.styleFrom(foregroundColor: Accents.red), child: Text(tr('Reject')))),
-                    const SizedBox(width: 8),
-                    Expanded(child: FilledButton(onPressed: () => decide(r, 'approve'), child: Text(tr('Approve')))),
-                  ]),
-                ).animateIn(i),
-              ),
+              Padding(padding: const EdgeInsets.only(bottom: 8), child: LeaveApprovalCard(row: r, onDecided: refresh).animateIn(i)),
           ]),
         ),
       ),
+    );
+  }
+}
+
+/// One leave request waiting for the caller, with approve / reject (a reason
+/// is required to reject). Shared by [LeaveApprovalsScreen] and the HR inbox.
+class LeaveApprovalCard extends ConsumerWidget {
+  const LeaveApprovalCard({super.key, required this.row, required this.onDecided});
+  final Json row;
+  final Future<void> Function() onDecided;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final tr = ref.watch(trProvider);
+    final lang = tr.lang;
+    final r = row;
+
+    Future<void> decide(String decision) async {
+      final done = await openFuelForm(
+        context, ref,
+        title: decision == 'approve' ? 'Approve leave' : 'Reject leave',
+        intro: '${leaveEmployeeName(r)} · ${r.obj('leaveType')?.str('name') ?? ''} · ${_dates(r, lang)}',
+        fields: [FuelField('comment', decision == 'approve' ? 'Comment' : 'Reason', kind: FuelFieldKind.multiline, required: decision == 'reject')],
+        submitLabel: decision == 'approve' ? 'Approve' : 'Reject',
+        successMessage: decision == 'approve' ? 'Leave approved' : 'Leave rejected',
+        danger: decision == 'reject',
+        onSubmit: (v) => ref.read(apiProvider).post('/leave/requests/${r.str('id')}/$decision', {if (v['comment'] != null) 'comment': v['comment']}),
+      );
+      if (done) await onDecided();
+    }
+
+    return TileCard(
+      icon: Iconsax.calendar_1,
+      iconColor: Accents.blue,
+      title: '${leaveEmployeeName(r)} · ${fmtNum(r.number('totalDays'), decimals: 1)} ${tr('days')}',
+      subtitle: '${r.obj('leaveType')?.str('name') ?? ''} · ${_dates(r, lang)}${r.str('reason') == null ? '' : '\n${r.str('reason')}'}',
+      footer: Row(children: [
+        Expanded(child: OutlinedButton(onPressed: () => decide('reject'), style: OutlinedButton.styleFrom(foregroundColor: Accents.red), child: Text(tr('Reject')))),
+        const SizedBox(width: 8),
+        Expanded(child: FilledButton(onPressed: () => decide('approve'), child: Text(tr('Approve')))),
+      ]),
     );
   }
 }

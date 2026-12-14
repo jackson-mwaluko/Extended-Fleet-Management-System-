@@ -72,6 +72,7 @@ export function intervalUsed(plan) {
   const due = plan.due || {};
   const parts = [];
   if (plan.intervalKm && due.dueInKm != null) parts.push(((plan.intervalKm - due.dueInKm) / plan.intervalKm) * 100);
+  if (plan.intervalHours && due.dueInHours != null) parts.push(((plan.intervalHours - due.dueInHours) / plan.intervalHours) * 100);
   if (plan.intervalDays && due.dueInDays != null) parts.push(((plan.intervalDays - due.dueInDays) / plan.intervalDays) * 100);
   if (!parts.length) return null;
   return Math.max(0, Math.round(Math.max(...parts)));
@@ -83,11 +84,12 @@ export function nextDueText(plan) {
   const bits = [];
   if (due.nextDueDate) bits.push(new Date(due.nextDueDate).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' }));
   if (due.dueInKm != null) bits.push(due.dueInKm >= 0 ? `in ${due.dueInKm.toLocaleString()} km` : `${Math.abs(due.dueInKm).toLocaleString()} km over`);
-  else if (due.dueInDays != null) bits.push(due.dueInDays >= 0 ? `in ${due.dueInDays} day${due.dueInDays === 1 ? '' : 's'}` : `${Math.abs(due.dueInDays)} days over`);
+  if (due.dueInHours != null) bits.push(due.dueInHours >= 0 ? `in ${due.dueInHours.toLocaleString()} engine h` : `${Math.abs(due.dueInHours).toLocaleString()} engine h over`);
+  if (due.dueInKm == null && due.dueInDays != null) bits.push(due.dueInDays >= 0 ? `in ${due.dueInDays} day${due.dueInDays === 1 ? '' : 's'}` : `${Math.abs(due.dueInDays)} days over`);
   return bits.length ? bits.join(' · ') : 'No service on record yet';
 }
 
-const interval = (p) => [p.intervalKm ? `${Number(p.intervalKm).toLocaleString()} km` : null, p.intervalDays ? `${p.intervalDays} days` : null].filter(Boolean).join(' or ');
+const interval = (p) => [p.intervalKm ? `${Number(p.intervalKm).toLocaleString()} km` : null, p.intervalHours ? `${Number(p.intervalHours).toLocaleString()} engine h` : null, p.intervalDays ? `${p.intervalDays} days` : null].filter(Boolean).join(' or ');
 
 function StatusPill({ status }) {
   const look = DUE_LOOK[status] || DUE_LOOK.OK;
@@ -184,7 +186,7 @@ export default function MaintenancePlans() {
 
   const save = async () => {
     if (!form.vehicleId || !form.taskName?.trim()) { toast.error('Pick a truck and name the task'); return; }
-    if (!form.intervalKm && !form.intervalDays) { toast.error('Set an interval in km, days, or both'); return; }
+    if (!form.intervalKm && !form.intervalDays && !form.intervalHours) { toast.error('Set an interval in km, engine hours or days'); return; }
     setSaving(true);
     const vehicle = vehicles.find((v) => v.id === form.vehicleId);
     try {
@@ -206,13 +208,14 @@ export default function MaintenancePlans() {
   const complete = async (plan) => {
     setBusyId(plan.id);
     try {
-      await api.post(`/workshop/maintenance/plans/${plan.id}/complete`, {}, { _silent: true });
+      await api.post(`/workshop/maintenance/plans/${plan.id}/complete`, servicedHours !== '' ? { engineHours: Number(servicedHours) } : {}, { _silent: true });
       toast.success(`${plan.taskName} recorded for ${plan.vehicle?.registrationNumber || 'the truck'}`);
       setServiced(null);
       load();
     } catch (e) { toast.error(e.response?.data?.message || 'Could not record the service'); } finally { setBusyId(null); }
   };
   const pick = (status) => setFilter((f) => (f === status ? null : status));
+  const [servicedHours, setServicedHours] = useState('');
   const set = (patch) => setForm((s) => ({ ...s, ...patch }));
   const needsAttention = (counts.OVERDUE || 0) + (counts.DUE || 0);
 
@@ -269,7 +272,7 @@ export default function MaintenancePlans() {
             inputProps={{ 'aria-label': 'Search plans' }}
             InputProps={{ startAdornment: <InputAdornment position="start"><SearchIcon fontSize="small" /></InputAdornment>, sx: { borderRadius: '12px', bgcolor: 'background.paper', height: 42 } }} />
           <Stack spacing={1}>
-            {shown.map((p) => <PlanRow key={p.id} plan={p} canManage={canManage} busy={busyId === p.id} onServiced={setServiced} />)}
+            {shown.map((p) => <PlanRow key={p.id} plan={p} canManage={canManage} busy={busyId === p.id} onServiced={(pl) => { setServicedHours(''); setServiced(pl); }} />)}
             {!shown.length && <Typography sx={{ py: 5, textAlign: 'center', color: 'text.secondary', fontSize: 13 }}>No plan matches.</Typography>}
           </Stack>
         </>
@@ -311,6 +314,7 @@ export default function MaintenancePlans() {
               <Typography sx={{ fontSize: 12, fontWeight: 800, color: 'text.secondary', mb: 0.75 }}>Service every… (whichever comes first)</Typography>
               <Stack direction="row" spacing={1.5}>
                 <TextField fullWidth type="number" label="Kilometres" value={form.intervalKm || ''} onChange={(e) => set({ intervalKm: e.target.value })} InputProps={{ endAdornment: <InputAdornment position="end">km</InputAdornment>, sx: { borderRadius: '12px' } }} />
+                <TextField fullWidth type="number" label="Engine hours" value={form.intervalHours || ''} onChange={(e) => set({ intervalHours: e.target.value })} InputProps={{ endAdornment: <InputAdornment position="end">h</InputAdornment>, sx: { borderRadius: '12px' } }} />
                 <TextField fullWidth type="number" label="Days" value={form.intervalDays || ''} onChange={(e) => set({ intervalDays: e.target.value })} InputProps={{ endAdornment: <InputAdornment position="end">days</InputAdornment>, sx: { borderRadius: '12px' } }} />
               </Stack>
             </Box>
@@ -318,6 +322,7 @@ export default function MaintenancePlans() {
               <Typography sx={{ fontSize: 12, fontWeight: 800, color: 'text.secondary', mb: 0.75 }}>Last done (starts the clock; leave blank if unknown)</Typography>
               <Stack direction="row" spacing={1.5}>
                 <TextField fullWidth type="number" label="At odometer" value={form.lastServiceKm || ''} onChange={(e) => set({ lastServiceKm: e.target.value })} InputProps={{ endAdornment: <InputAdornment position="end">km</InputAdornment>, sx: { borderRadius: '12px' } }} />
+                {form.intervalHours ? <TextField fullWidth type="number" label="At engine hours" value={form.lastServiceHours || ''} onChange={(e) => set({ lastServiceHours: e.target.value })} InputProps={{ endAdornment: <InputAdornment position="end">h</InputAdornment>, sx: { borderRadius: '12px' } }} /> : null}
                 <TextField fullWidth type="date" label="On" InputLabelProps={{ shrink: true }} value={form.lastServiceDate || ''} onChange={(e) => set({ lastServiceDate: e.target.value })} InputProps={{ sx: { borderRadius: '12px' } }} />
               </Stack>
             </Box>
@@ -336,6 +341,11 @@ export default function MaintenancePlans() {
           <Typography sx={{ fontSize: 13.5, color: 'text.secondary' }}>
             Records <b>{serviced?.taskName}</b> on <b>{serviced?.vehicle?.registrationNumber || 'this truck'}</b> as done today, at its current odometer. The next service is counted from now.
           </Typography>
+          {serviced?.intervalHours ? (
+            <TextField fullWidth size="small" type="number" label="Engine hours now (optional)" value={servicedHours} onChange={(e) => setServicedHours(e.target.value)} sx={{ mt: 2 }}
+              helperText={serviced?.vehicle?.engineHours != null ? `Last reading ${Number(serviced.vehicle.engineHours).toLocaleString()} h` : 'Leave blank to use the last reading'}
+              InputProps={{ endAdornment: <InputAdornment position="end">h</InputAdornment>, sx: { borderRadius: '12px' } }} />
+          ) : null}
         </DialogContent>
         <DialogActions sx={{ px: 3, pb: 2 }}>
           <Button onClick={() => setServiced(null)} sx={{ textTransform: 'none', fontWeight: 700 }}>Cancel</Button>

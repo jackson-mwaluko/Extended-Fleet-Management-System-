@@ -21,6 +21,11 @@ export const PERMISSIONS = [
   // ICT
   ['ict.dashboard.view', 'ict', 'view'], ['ict.ticket.view', 'ict', 'view'], ['ict.ticket.manage', 'ict', 'manage'],
   ['ict.asset.view', 'asset', 'view'], ['ict.asset.manage', 'asset', 'manage'], ['ict.inventory.manage', 'inventory', 'manage'],
+  // The rest of ICT, each on its own (the ICT Admin holds every ict.* permission as module manager).
+  ['ict.category.manage', 'asset', 'manage'], ['ict.printer.manage', 'ict', 'manage'], ['ict.maintenance.manage', 'ict', 'manage'],
+  ['ict.knowledge.manage', 'ict', 'manage'], ['ict.subscription.manage', 'ict', 'manage'], ['ict.vendor.manage', 'ict', 'manage'],
+  ['ict.project.manage', 'ict', 'manage'], ['ict.purchase.request', 'ict', 'request'], ['ict.purchase.order', 'ict', 'manage', 'SENSITIVE'],
+  ['ict.renewal.view', 'ict', 'view'], ['ict.renewal.manage', 'ict', 'manage'], ['ict.report.view', 'ict', 'view'],
   // Finance / Treasury
   ['finance.dashboard.view', 'finance', 'view'], ['finance.payment.review', 'finance', 'review'],
   ['treasury.dashboard.view', 'treasury', 'view'], ['treasury.payment.prepare', 'treasury', 'prepare'],
@@ -55,8 +60,19 @@ export const ROLES = [
   { code: 'DRIVER', name: 'Driver', category: 'OPERATIONAL', system: false, hr: true, authority: false, perms: ['self.profile.view', 'self.payslip.view', 'self.leave.request', 'self.advance.request', 'fleet.dashboard.view', 'self.ticket.create'] },
   { code: 'HR_OFFICER', name: 'HR Officer', category: 'OPERATIONAL', system: false, hr: true, authority: false, perms: ['hr.dashboard.view', 'hr.employee.view', 'hr.employee.create', 'hr.employee.update', 'hr.employee.document', 'hr.driver.view'] },
   { code: 'HR_MANAGER', name: 'HR Manager', category: 'OPERATIONAL', system: false, hr: false, authority: false, perms: ['hr.dashboard.view', 'hr.employee.view', 'hr.employee.create', 'hr.employee.update', 'hr.employee.document', 'hr.employee.provision', 'hr.driver.view', 'hr.payroll.prepare', 'access.authority.manage'] },
-  { code: 'ICT_SUPPORT', name: 'ICT Support Officer', category: 'OPERATIONAL', system: false, hr: true, authority: false, perms: ['ict.dashboard.view', 'ict.ticket.view', 'ict.ticket.manage', 'ict.asset.view'] },
-  { code: 'ICT_ADMIN', name: 'ICT Administrator', category: 'OPERATIONAL', system: false, hr: false, authority: false, perms: ['ict.dashboard.view', 'ict.ticket.view', 'ict.ticket.manage', 'ict.asset.view', 'ict.asset.manage', 'ict.inventory.manage', 'access.user.view'] },
+  { code: 'ICT_SUPPORT', name: 'ICT Support Officer', category: 'OPERATIONAL', system: false, hr: true, authority: false, perms: [
+    // Issues, assets (register, edit, assign and take back: deleting and bulk import stay with the ICT Admin),
+    // stock, printers and toners, maintenance, the knowledge base; raising ICT purchases and seeing renewals.
+    'ict.dashboard.view', 'ict.ticket.view', 'ict.ticket.manage', 'ict.asset.view', 'ict.asset.manage', 'ict.inventory.manage',
+    'ict.printer.manage', 'ict.maintenance.manage', 'ict.knowledge.manage', 'ict.purchase.request', 'ict.renewal.view', 'ict.report.view',
+  ] },
+  { code: 'ICT_ADMIN', name: 'ICT Administrator', category: 'OPERATIONAL', system: false, hr: false, authority: false, perms: [
+    // All of ICT (module manager: every ict.* permission), plus user accounts and their roles,
+    // companies and the audit trail. Super Admin accounts and the Super Admin role stay with Super Admins
+    // (services/access/userAdmin.js).
+    'ict.dashboard.view', 'ict.ticket.view', 'ict.ticket.manage', 'ict.asset.view', 'ict.asset.manage', 'ict.inventory.manage',
+    'access.user.view', 'access.user.manage', 'access.role.manage', 'access.company.manage', 'system.audit.view',
+  ] },
   { code: 'ASSET_OFFICER', name: 'Asset Officer', category: 'OPERATIONAL', system: false, hr: true, authority: false, perms: ['ict.asset.view', 'ict.asset.manage', 'ict.inventory.manage'] },
   { code: 'FINANCE_OFFICER', name: 'Finance Officer', category: 'OPERATIONAL', system: false, hr: true, authority: false, perms: ['finance.dashboard.view', 'finance.payment.review'] },
   { code: 'FINANCE_MANAGER', name: 'Finance Manager', category: 'OPERATIONAL', system: false, hr: false, authority: false, perms: ['finance.dashboard.view', 'finance.payment.review', 'treasury.dashboard.view'] },

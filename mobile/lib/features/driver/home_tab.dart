@@ -29,6 +29,7 @@ import 'post_trip_inspection_screen.dart';
 import 'trip_timeline_screen.dart';
 import '../ops/trip_plan_screen.dart';
 import '../ops/trip_dates.dart';
+import '../ops/trip_budget.dart';
 import '../../core/theme.dart';
 
 class DriverHomeTab extends ConsumerWidget {
@@ -124,6 +125,8 @@ class _HomeBody extends ConsumerWidget {
         _TripCard(trip: trip),
         gap,
         if (!home.driverBlocked) _JourneyCard(trip: trip),
+        // What the trip is planned to cost on the road, and whether Finance has released the mileage.
+        if (trip.str('id') != null) TripBudgetLoader(tripId: trip.str('id')!),
         // Border in / out at each post on the route (Tunduma, Nakonde…); hidden on a local trip.
         if (!home.driverBlocked && trip.str('id') != null) ...[gap, TripDatesCard(tripId: trip.str('id')!, bordersOnly: true)],
       ],

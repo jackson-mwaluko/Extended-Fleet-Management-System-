@@ -46,6 +46,7 @@ import {
 import { ReconcilePanel } from './Reconciliation.jsx';
 import { ApprovalsList } from '../../components/approvals/ApprovalChain.jsx';
 import TripEstimate from './TripEstimate.jsx';
+import MileageRelease from './MileageRelease.jsx';
 import { DetailShimmer } from '../../components/common/Shimmer.jsx';
 
 function VarianceChip({ row }) {
@@ -334,6 +335,9 @@ export default function TripCosting() {
           </>
         )}
       />
+
+      {/* Loaded trucks waiting for the driver's mileage (opened from the "Release mileage" notice). */}
+      <MileageRelease focus={search.get('tab') === 'mileage'} />
 
       {/* Period and currency */}
       <Stack direction={{ xs: 'column', lg: 'row' }} spacing={1.5} alignItems={{ lg: 'center' }} sx={{ mb: 2 }} useFlexGap flexWrap="wrap">

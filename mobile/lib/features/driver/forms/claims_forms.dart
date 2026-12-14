@@ -150,6 +150,8 @@ class _ExpenseFormState extends ConsumerState<_ExpenseForm> with SheetSubmit {
   final _amount = TextEditingController();
   final _desc = TextEditingController();
   XFile? _receipt;
+  // An emergency on the road (breakdown, accident…): the emergency approvers hear at once.
+  bool _emergency = false;
 
   @override
   void dispose() {
@@ -175,7 +177,16 @@ class _ExpenseFormState extends ConsumerState<_ExpenseForm> with SheetSubmit {
       TextField(controller: _desc, minLines: 1, maxLines: 3, decoration: InputDecoration(labelText: tr('Where / what for'))),
       const SizedBox(height: 12),
       PhotoField(label: 'Receipt photo', file: _receipt, onChanged: (f) => setState(() => _receipt = f)),
-      const SizedBox(height: 14),
+      const SizedBox(height: 4),
+      SwitchListTile.adaptive(
+        key: const ValueKey('expense-emergency'),
+        contentPadding: EdgeInsets.zero,
+        value: _emergency,
+        onChanged: (v) => setState(() => _emergency = v),
+        title: Text(tr('Emergency'), style: const TextStyle(fontWeight: FontWeight.w800)),
+        subtitle: Text(tr('Sent straight to the emergency approvers, who can approve it at once.')),
+      ),
+      const SizedBox(height: 10),
       submitArea(tr('Send expense'), () {
         final amount = _amountOf(_amount);
         if (amount == null || amount <= 0) return fail(tr('Enter the amount'));
@@ -186,6 +197,7 @@ class _ExpenseFormState extends ConsumerState<_ExpenseForm> with SheetSubmit {
             'amount': amount,
             'currency': 'TZS',
             if (_desc.text.trim().isNotEmpty) 'description': _desc.text.trim(),
+            if (_emergency) 'isEmergency': true,
           }, receipt: _receipt),
           successMessage: tr('Expense sent for approval'),
         );

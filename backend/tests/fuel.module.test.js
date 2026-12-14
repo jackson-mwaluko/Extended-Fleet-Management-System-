@@ -20,7 +20,7 @@ const {
 } = await import('../src/services/fuel/loss.service.js');
 const { pickPrice, priceChangePct } = await import('../src/services/fuel/price.service.js');
 const { stationData, withCredit } = await import('../src/services/fuel/station.service.js');
-const { normaliseSettings, saveFuelSettings } = await import('../src/services/fuel/settings.service.js');
+const { getFuelOperationalSettings, normaliseSettings, saveFuelSettings } = await import('../src/services/fuel/settings.service.js');
 const { DEFAULT_SETTINGS } = await import('../src/services/fuel/constants.js');
 const { addTrip, finishGroup } = await import('../src/services/fuel/efficiency.service.js');
 const { notify } = await import('../src/services/notification.service.js');
@@ -30,6 +30,12 @@ const S = { ...DEFAULT_SETTINGS };
 const fill = (litres, price, currency = 'TZS') => ({ litres, totalAmount: litres * price, currency });
 
 beforeEach(() => { vi.clearAllMocks(); });
+
+it('loads operational fuel settings without querying payroll recovery or budget settings', async () => {
+  db.fuelModuleSetting.findUnique.mockResolvedValueOnce({ noUpdateHours: 12 });
+  await expect(getFuelOperationalSettings('c1')).resolves.toMatchObject({ noUpdateHours: 12 });
+  expect(db.setting.findMany).not.toHaveBeenCalled();
+});
 
 describe('computeLoss', () => {
   it('finds the excess beyond expected plus tolerance, and its value', () => {

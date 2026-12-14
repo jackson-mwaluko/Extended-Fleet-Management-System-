@@ -5,16 +5,19 @@ import { Decimal } from 'decimal.js';
 //   Reported → Diagnosis → (Waiting for parts ⇄) Under repair → Completed.
 // "Completed" hands the truck to SHEQ for testing. Only SHEQ moves it on:
 // RELEASED (back to Fleet) or back to UNDER_REPAIR on the same job card.
+// An outside garage may hold the truck until it is paid: AWAITING_PAYMENT,
+// then back to the repair or on to Completed.
 // REVIEWED / ASSIGNED / AWAITING_APPROVAL / TESTING remain only so older job
 // cards sitting in those statuses can still move forward.
 const NEXT = {
   REPORTED: ['DIAGNOSIS', 'UNDER_REPAIR'],
   REVIEWED: ['DIAGNOSIS', 'UNDER_REPAIR'],
   ASSIGNED: ['DIAGNOSIS', 'UNDER_REPAIR'],
-  DIAGNOSIS: ['WAITING_FOR_PARTS', 'UNDER_REPAIR'],
+  DIAGNOSIS: ['WAITING_FOR_PARTS', 'UNDER_REPAIR', 'AWAITING_PAYMENT'],
   AWAITING_APPROVAL: ['WAITING_FOR_PARTS', 'UNDER_REPAIR'],
-  WAITING_FOR_PARTS: ['UNDER_REPAIR'],
-  UNDER_REPAIR: ['WAITING_FOR_PARTS', 'COMPLETED'],
+  WAITING_FOR_PARTS: ['UNDER_REPAIR', 'AWAITING_PAYMENT'],
+  UNDER_REPAIR: ['WAITING_FOR_PARTS', 'AWAITING_PAYMENT', 'COMPLETED'],
+  AWAITING_PAYMENT: ['UNDER_REPAIR', 'COMPLETED'],
   TESTING: ['COMPLETED', 'UNDER_REPAIR'],
   COMPLETED: [],
   RELEASED: [],

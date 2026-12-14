@@ -4,6 +4,10 @@ vi.mock('../src/utils/activity.js', () => ({ logActivity: vi.fn() }));
 vi.mock('../src/utils/fleetAccess.js', () => ({ canAccessFleetCompany: vi.fn(), hasFleetPermission: vi.fn() }));
 vi.mock('../src/services/fleet/dailyUpdate.service.js', () => ({ resolveDriverProfileId: vi.fn(), canEditDailyUpdate: vi.fn() }));
 vi.mock('../src/services/fleet/responsibility.service.js', () => ({ canCoordinatorOperateVehicle: vi.fn(), canCoordinatorViewVehicle: vi.fn() }));
+// The departure gate: mileage is not under test here; journey readiness is switched per test.
+const gate = vi.hoisted(() => ({ ready: vi.fn(async () => ({ eligible: true })) }));
+vi.mock('../src/services/fleet/tripStart.service.js', async (orig) => ({ ...(await orig()), assertMileageReleased: vi.fn(async () => null) }));
+vi.mock('../src/services/connectedOperations.service.js', () => ({ assertJourneyReady: gate.ready }));
 
 import { applyOperationalEffects, createUpdate } from '../src/controllers/fleet/dailyUpdateController.js';
 import { driverCargoMetrics } from '../src/services/fleet/driverCargoMetrics.js';
@@ -37,6 +41,38 @@ beforeEach(() => {
   resolveDriverProfileId.mockResolvedValue('d1');
 });
 const apply = (row, options) => applyOperationalEffects(state.trip, row, 'u1', db, options);
+
+describe('driver journey start uses the same safety gate as a staff departure', () => {
+  const start = async () => {
+    const next = vi.fn(); const res = { status: vi.fn().mockReturnThis(), json: vi.fn() };
+    await createUpdate({ params: { tripId: 't1' }, user: { id: 'u1', role: 'DRIVER' }, body: { status: 'STARTED_JOURNEY' } }, res, next);
+    return next.mock.calls[0]?.[0] || null;
+  };
+  beforeEach(() => { db.fleetSetting = { findUnique: vi.fn(async () => null) }; prisma.fleetSetting = { findUnique: (...x) => db.fleetSetting.findUnique(...x) }; gate.ready.mockReset(); gate.ready.mockResolvedValue({ eligible: true }); });
+
+  it('refuses to start the journey while the pre-trip safety inspection is not cleared', async () => {
+    Object.assign(state.trip, { status: 'LOADED', safetyCleared: false, loadedTonnes: 30 });
+    const err = await start();
+    expect(err?.message).toMatch(/pre-trip safety inspection not cleared/);
+    expect(state.trip.status).toBe('LOADED');
+    expect(state.trip.actualDeparture).toBeUndefined();
+    expect(state.updates).toHaveLength(0);
+  });
+
+  it('refuses when something holds the truck, even with safety cleared', async () => {
+    Object.assign(state.trip, { status: 'LOADED', safetyCleared: true, loadedTonnes: 30 });
+    gate.ready.mockRejectedValue(Object.assign(new Error('Journey readiness hold — WORKSHOP: grounded'), { statusCode: 400 }));
+    expect((await start())?.message).toMatch(/readiness hold/);
+    expect(state.trip.status).toBe('LOADED');
+  });
+
+  it('respects a company that switched the safety rule off', async () => {
+    Object.assign(state.trip, { status: 'LOADED', safetyCleared: false, loadedTonnes: 30 });
+    db.fleetSetting.findUnique = vi.fn(async () => ({ requireSafetyBeforeDeparture: false }));
+    expect(await start()).toBeNull();
+    expect(state.trip.status).toBe('IN_TRANSIT');
+  });
+});
 
 describe('driver loading and offloading records', () => {
   it('lets the assigned driver explicitly close a delivered trip', async () => {

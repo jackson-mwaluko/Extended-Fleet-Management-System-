@@ -3,7 +3,8 @@ import asyncHandler from '../../utils/asyncHandler.js';
 import ApiError from '../../utils/ApiError.js';
 import { logActivity } from '../../utils/activity.js';
 import { accessibleCompanyIds, canAccessCompany } from '../../utils/companyScope.js';
-import { tyreNeedsReplacement, canFitTyre, canCheckOutTool, tyreCostPerKm } from '../../services/workshop/registers.service.js';
+import { tyreNeedsReplacement, canCheckOutTool, tyreCostPerKm } from '../../services/workshop/registers.service.js';
+import { BATTERY_STATUSES, fitComponent, inspectTyre as inspectTyreService, lifeSummary, logComponentEvent, removeComponent } from '../../services/workshop/components.service.js';
 
 async function scope(req) {
   const ids = await accessibleCompanyIds(req.user);
@@ -43,33 +44,119 @@ export const createTyre = asyncHandler(async (req, res) => {
     status: req.body.status || 'NEW', treadDepthMm: req.body.treadDepthMm != null ? Number(req.body.treadDepthMm) : null,
     purchaseDate: date(req.body.purchaseDate), cost: req.body.cost != null ? Number(req.body.cost) : null, createdById: req.user.id,
   } }).catch((e) => { if (String(e.message).includes('Unique')) throw ApiError.conflict('A tyre with that serial already exists'); throw e; });
+  await logComponentEvent(prisma, { companyId, componentType: 'TYRE', componentId: t.id, serialNumber: t.serialNumber, action: 'REGISTERED', treadDepthMm: t.treadDepthMm, toStatus: t.status, userId: req.user.id }).catch(() => null);
   res.status(201).json({ success: true, data: t });
 });
-// POST /workshop/tyres/:id/fit { vehicleId, position, fittedOdometer }
+// POST /workshop/tyres/:id/fit { vehicleId, position, odometer|fittedOdometer, jobId? }
 export const fitTyre = asyncHandler(async (req, res) => {
   const tyre = await prisma.tyre.findUnique({ where: { id: req.params.id } });
   if (!tyre) throw ApiError.notFound('Tyre not found');
   await guardCompany(req, tyre.companyId);
-  if (!canFitTyre(tyre.status)) throw ApiError.badRequest(`A tyre with status ${tyre.status} cannot be fitted`);
-  if (!req.body.vehicleId) throw ApiError.badRequest('vehicleId is required');
-  // Claim the tyre only if it is still in the status we checked, so two
-  // fitters can't put the same tyre on two trucks.
-  const claimed = await prisma.tyre.updateMany({ where: { id: tyre.id, status: tyre.status }, data: { status: 'IN_USE', currentVehicleId: req.body.vehicleId, position: req.body.position || null, fittedOdometer: req.body.fittedOdometer != null ? Number(req.body.fittedOdometer) : null, fittedAt: new Date(), removedAt: null } });
-  if (claimed.count !== 1) throw ApiError.conflict('This tyre was just fitted or changed by someone else. Refresh and try again.');
-  const updated = await prisma.tyre.findUnique({ where: { id: tyre.id } });
-  await logActivity({ userId: req.user.id, action: 'TYRE_FIT', entity: 'Tyre', entityId: tyre.id, metadata: { vehicleId: req.body.vehicleId }, ipAddress: req.ip });
+  const updated = await fitComponent('TYRE', tyre.id, req.body || {}, req.user);
+  await logActivity({ userId: req.user.id, action: 'TYRE_FIT', entity: 'Tyre', entityId: tyre.id, metadata: { vehicleId: req.body.vehicleId, jobId: req.body.jobId || null }, ipAddress: req.ip });
   res.json({ success: true, data: updated });
 });
-// POST /workshop/tyres/:id/remove { toStatus }
+// POST /workshop/tyres/:id/remove { toStatus, odometer?, treadDepthMm?, jobId?, notes? }
 export const removeTyre = asyncHandler(async (req, res) => {
   const tyre = await prisma.tyre.findUnique({ where: { id: req.params.id } });
   if (!tyre) throw ApiError.notFound('Tyre not found');
   await guardCompany(req, tyre.companyId);
-  const toStatus = ['SPARE', 'RETREAD', 'SCRAP'].includes(req.body.toStatus) ? req.body.toStatus : 'SPARE';
-  const updated = await prisma.tyre.update({ where: { id: tyre.id }, data: { status: toStatus, currentVehicleId: null, position: null, removedAt: new Date() } });
-  await logActivity({ userId: req.user.id, action: 'TYRE_REMOVE', entity: 'Tyre', entityId: tyre.id, metadata: { toStatus }, ipAddress: req.ip });
+  const updated = await removeComponent('TYRE', tyre.id, req.body || {}, req.user);
+  if (req.body?.treadDepthMm != null && req.body.treadDepthMm !== '') await prisma.tyre.update({ where: { id: tyre.id }, data: { treadDepthMm: Number(req.body.treadDepthMm) } }).catch(() => null);
+  await logActivity({ userId: req.user.id, action: 'TYRE_REMOVE', entity: 'Tyre', entityId: tyre.id, metadata: { toStatus: updated.status }, ipAddress: req.ip });
   res.json({ success: true, data: updated });
 });
+// POST /workshop/tyres/:id/inspect { treadDepthMm, odometer?, jobId?, notes? }
+export const inspectTyre = asyncHandler(async (req, res) => {
+  const tyre = await prisma.tyre.findUnique({ where: { id: req.params.id } });
+  if (!tyre) throw ApiError.notFound('Tyre not found');
+  await guardCompany(req, tyre.companyId);
+  const updated = await inspectTyreService(tyre.id, req.body || {}, req.user);
+  res.json({ success: true, data: { ...updated, needsReplacement: tyreNeedsReplacement(updated.treadDepthMm) } });
+});
+
+// ── Batteries ────────────────────────────────────────────────────────────────
+export const listBatteries = asyncHandler(async (req, res) => {
+  const where = await scope(req);
+  if (req.query.status) where.status = req.query.status;
+  if (req.query.vehicleId) where.currentVehicleId = req.query.vehicleId;
+  const rows = await prisma.battery.findMany({ where, orderBy: { createdAt: 'desc' }, take: 500 });
+  const now = new Date();
+  res.json({ success: true, data: rows.map((b) => ({ ...b, underWarranty: b.warrantyUntil ? new Date(b.warrantyUntil) >= now : null })) });
+});
+export const createBattery = asyncHandler(async (req, res) => {
+  const companyId = company(req); await guardCompany(req, companyId);
+  const serialNumber = String(req.body.serialNumber || '').trim();
+  if (!serialNumber) throw ApiError.badRequest('Enter the serial number');
+  const status = BATTERY_STATUSES.includes(String(req.body.status || '').toUpperCase()) ? String(req.body.status).toUpperCase() : 'NEW';
+  if (status === 'IN_USE') throw ApiError.badRequest('Register the battery first, then fit it to a truck');
+  const b = await prisma.battery.create({ data: {
+    companyId, serialNumber, brand: req.body.brand || null, model: req.body.model || null,
+    voltage: req.body.voltage ? Number(req.body.voltage) : null, capacityAh: req.body.capacityAh ? Number(req.body.capacityAh) : null, status,
+    purchaseDate: date(req.body.purchaseDate), warrantyUntil: date(req.body.warrantyUntil), cost: req.body.cost != null && req.body.cost !== '' ? Number(req.body.cost) : null,
+    notes: req.body.notes || null, createdById: req.user.id,
+  } }).catch((e) => { if (String(e.message).includes('Unique')) throw ApiError.conflict('A battery with that serial already exists'); throw e; });
+  await logComponentEvent(prisma, { companyId, componentType: 'BATTERY', componentId: b.id, serialNumber, action: 'REGISTERED', toStatus: status, userId: req.user.id }).catch(() => null);
+  res.status(201).json({ success: true, data: b });
+});
+export const fitBattery = asyncHandler(async (req, res) => {
+  const b = await prisma.battery.findUnique({ where: { id: req.params.id } });
+  if (!b) throw ApiError.notFound('Battery not found');
+  await guardCompany(req, b.companyId);
+  const updated = await fitComponent('BATTERY', b.id, req.body || {}, req.user);
+  await logActivity({ userId: req.user.id, action: 'BATTERY_FIT', entity: 'Battery', entityId: b.id, metadata: { vehicleId: req.body.vehicleId, jobId: req.body.jobId || null }, ipAddress: req.ip });
+  res.json({ success: true, data: updated });
+});
+export const removeBattery = asyncHandler(async (req, res) => {
+  const b = await prisma.battery.findUnique({ where: { id: req.params.id } });
+  if (!b) throw ApiError.notFound('Battery not found');
+  await guardCompany(req, b.companyId);
+  const updated = await removeComponent('BATTERY', b.id, req.body || {}, req.user);
+  await logActivity({ userId: req.user.id, action: 'BATTERY_REMOVE', entity: 'Battery', entityId: b.id, metadata: { toStatus: updated.status }, ipAddress: req.ip });
+  res.json({ success: true, data: updated });
+});
+
+// ── Component history ────────────────────────────────────────────────────────
+// GET /workshop/components/:type/:id/history — one serial number's whole life.
+export const componentHistory = asyncHandler(async (req, res) => {
+  const type = String(req.params.type || '').toUpperCase();
+  if (!['TYRE', 'BATTERY'].includes(type)) throw ApiError.badRequest('Unknown component type');
+  const row = await prisma[type === 'TYRE' ? 'tyre' : 'battery'].findUnique({ where: { id: req.params.id } });
+  if (!row) throw ApiError.notFound('Not found');
+  await guardCompany(req, row.companyId);
+  const events = await prisma.componentEvent.findMany({ where: { componentType: type, componentId: row.id }, orderBy: { createdAt: 'desc' }, take: 500 });
+  res.json({ success: true, data: { component: row, events: await withNames(events), ...lifeSummary(events) } });
+});
+// GET /workshop/vehicles/:vehicleId/components — what is fitted now, and every change.
+export const vehicleComponents = asyncHandler(async (req, res) => {
+  const v = await prisma.vehicle.findUnique({ where: { id: req.params.vehicleId }, select: { id: true, companyId: true, registrationNumber: true, currentOdometer: true, engineHours: true } });
+  if (!v) throw ApiError.notFound('Truck not found');
+  await guardCompany(req, v.companyId);
+  const [tyres, batteries, events] = await Promise.all([
+    prisma.tyre.findMany({ where: { currentVehicleId: v.id, status: 'IN_USE' }, orderBy: { position: 'asc' } }),
+    prisma.battery.findMany({ where: { currentVehicleId: v.id, status: 'IN_USE' }, orderBy: { position: 'asc' } }),
+    prisma.componentEvent.findMany({ where: { vehicleId: v.id }, orderBy: { createdAt: 'desc' }, take: 300 }),
+  ]);
+  res.json({ success: true, data: {
+    vehicle: v,
+    tyres: tyres.map((t) => ({ ...t, needsReplacement: tyreNeedsReplacement(t.treadDepthMm), kmUsed: v.currentOdometer != null && t.fittedOdometer != null ? Number(v.currentOdometer) - Number(t.fittedOdometer) : null })),
+    batteries, events: await withNames(events),
+  } });
+});
+async function withNames(events) {
+  const users = [...new Set(events.map((e) => e.userId).filter(Boolean))];
+  const jobs = [...new Set(events.map((e) => e.jobId).filter(Boolean))];
+  const vehs = [...new Set(events.map((e) => e.vehicleId).filter(Boolean))];
+  const [us, js, vs] = await Promise.all([
+    users.length ? prisma.user.findMany({ where: { id: { in: users } }, select: { id: true, firstName: true, lastName: true } }) : [],
+    jobs.length ? prisma.workshopJob.findMany({ where: { id: { in: jobs } }, select: { id: true, jobNumber: true } }) : [],
+    vehs.length ? prisma.vehicle.findMany({ where: { id: { in: vehs } }, select: { id: true, registrationNumber: true } }) : [],
+  ]);
+  const u = new Map(us.map((x) => [x.id, `${x.firstName || ''} ${x.lastName || ''}`.trim()]));
+  const j = new Map(js.map((x) => [x.id, x.jobNumber]));
+  const vv = new Map(vs.map((x) => [x.id, x.registrationNumber]));
+  return events.map((e) => ({ ...e, userName: u.get(e.userId) || null, jobNumber: j.get(e.jobId) || null, registrationNumber: vv.get(e.vehicleId) || null }));
+}
 
 // ── Tools (§23) ──────────────────────────────────────────────────────────────
 export const listTools = asyncHandler(async (req, res) => {

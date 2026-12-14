@@ -22,6 +22,9 @@ import { pretty } from '../fleet/_shared.js';
 import { useAuth } from '../../context/AuthContext.jsx';
 import OperationalThread from '../../components/operations/OperationalThread.jsx';
 import { jobParts } from '../../components/fleet/JobTruckParts.jsx';
+import JobStoresPanel from './JobStoresPanel.jsx';
+import { LabourPanel, EstimatePanel, InspectionPanel, ComponentsPanel, BreakdownBanner, BreakdownDialog, WorkshopFuelPanel, InsuranceClaimBanner, JobCardSettingsDialog } from './JobCardParts.jsx';
+import CarCrashIcon from '@mui/icons-material/CarCrashOutlined';
 import { TRACTOR_PICTURE, HOWO_PICTURE } from '../../components/dashboard/TruckPicture.jsx';
 import VisibilityIcon from '@mui/icons-material/VisibilityOutlined';
 import CalendarMonthIcon from '@mui/icons-material/CalendarMonthOutlined';
@@ -66,11 +69,12 @@ import { useBrand } from '../../theme/brand.js';
 // Straight path: Workshop repairs, SHEQ tests and releases (or sends the same job card back).
 const JOB_NEXT = {
   REPORTED: ['DIAGNOSIS', 'UNDER_REPAIR'], REVIEWED: ['DIAGNOSIS', 'UNDER_REPAIR'], ASSIGNED: ['DIAGNOSIS', 'UNDER_REPAIR'],
-  DIAGNOSIS: ['WAITING_FOR_PARTS', 'UNDER_REPAIR'], AWAITING_APPROVAL: ['WAITING_FOR_PARTS', 'UNDER_REPAIR'],
-  WAITING_FOR_PARTS: ['UNDER_REPAIR'], UNDER_REPAIR: ['WAITING_FOR_PARTS', 'COMPLETED'], TESTING: ['COMPLETED', 'UNDER_REPAIR'],
+  DIAGNOSIS: ['WAITING_FOR_PARTS', 'UNDER_REPAIR', 'AWAITING_PAYMENT'], AWAITING_APPROVAL: ['WAITING_FOR_PARTS', 'UNDER_REPAIR'],
+  WAITING_FOR_PARTS: ['UNDER_REPAIR', 'AWAITING_PAYMENT'], UNDER_REPAIR: ['WAITING_FOR_PARTS', 'AWAITING_PAYMENT', 'COMPLETED'],
+  AWAITING_PAYMENT: ['UNDER_REPAIR', 'COMPLETED'], TESTING: ['COMPLETED', 'UNDER_REPAIR'],
 };
 const AWAITING_SHEQ = ['COMPLETED', 'TESTING'];
-const NEXT_LABEL = { DIAGNOSIS: 'Start diagnosis', WAITING_FOR_PARTS: 'Waiting for parts', UNDER_REPAIR: 'Start repair', COMPLETED: 'Repair done — send to SHEQ for testing' };
+const NEXT_LABEL = { DIAGNOSIS: 'Start diagnosis', WAITING_FOR_PARTS: 'Waiting for parts', UNDER_REPAIR: 'Start repair', AWAITING_PAYMENT: 'Garage waiting for payment', COMPLETED: 'Repair done — send to SHEQ for testing' };
 const stageOf = (s) => (s === 'RELEASED' ? 2 : AWAITING_SHEQ.includes(s) ? 1 : 0);
 
 function JobProgress({ job }) {
@@ -133,7 +137,7 @@ function Panel({ icon: Icon, title, action, children, tone }) {
 export const QUEUE_STATUS = {
   REPORTED: ['Reported', '#7c3aed'], REVIEWED: ['Reviewed', '#7c3aed'], ASSIGNED: ['Assigned', '#7c3aed'],
   DIAGNOSIS: ['Diagnosis', '#0284c7'], AWAITING_APPROVAL: ['Awaiting approval', '#d97706'],
-  WAITING_FOR_PARTS: ['Waiting for parts', '#ea580c'], UNDER_REPAIR: ['Under repair', '#16a34a'],
+  WAITING_FOR_PARTS: ['Waiting for parts', '#ea580c'], UNDER_REPAIR: ['Under repair', '#16a34a'], AWAITING_PAYMENT: ['Waiting for garage payment', '#b45309'],
   TESTING: ['SHEQ testing', '#2563eb'], COMPLETED: ['Awaiting SHEQ test', '#0d9488'], RELEASED: ['Released to Fleet', '#64748b'],
 };
 export const IMPACT = {
@@ -171,7 +175,7 @@ export function filterJobs(jobs = [], { tile = null, query = '' } = {}) {
 
 
 /** How far a job is through the workshop, by its status. Exported for the tests. */
-export const PROGRESS = { REPORTED: 5, REVIEWED: 10, ASSIGNED: 15, DIAGNOSIS: 30, AWAITING_APPROVAL: 40, WAITING_FOR_PARTS: 50, UNDER_REPAIR: 65, TESTING: 85, COMPLETED: 90, RELEASED: 100 };
+export const PROGRESS = { REPORTED: 5, REVIEWED: 10, ASSIGNED: 15, DIAGNOSIS: 30, AWAITING_APPROVAL: 40, WAITING_FOR_PARTS: 50, UNDER_REPAIR: 65, AWAITING_PAYMENT: 75, TESTING: 85, COMPLETED: 90, RELEASED: 100 };
 
 /** Each issue sits in exactly one group, so the tiles and the ring add up to the total. */
 export const GROUPS = {
@@ -561,7 +565,7 @@ function TcView({ issues, counts, loading, onOpen, onReport, canCreate }) {
  * is wrong, where the repair is and when it should be ready; then the work
  * (diagnosis, parts, next step), the settings and the history, and the thread.
  */
-function JobCard({ job, canEditParts, canSheqDecide, busy, partsCatalog, partForm, setPartForm, searchPartsCatalog, submitPart, deletePart, advance, navigate, onClose }) {
+function JobCard({ job, canEditParts, canSheqDecide, busy, partsCatalog, partForm, setPartForm, searchPartsCatalog, submitPart, deletePart, advance, navigate, onClose, onRefresh }) {
   const B = useBrand();
   const [label, c] = QUEUE_STATUS[job.status] || [pretty(job.status), '#64748b'];
   const impact = IMPACT[job.operationalImpact] || IMPACT.MONITOR;
@@ -657,6 +661,8 @@ function JobCard({ job, canEditParts, canSheqDecide, busy, partsCatalog, partFor
           <Alert severity="error" icon={<HealthAndSafetyIcon />} sx={{ mb: 2, borderRadius: '14px' }}>This truck is on an operational hold. Dispatch stays blocked until SHEQ tests and releases it.</Alert>
         )}
 
+        <BreakdownBanner job={job} />
+        <InsuranceClaimBanner job={job} />
         <Box sx={{ display: 'grid', gap: 2, gridTemplateColumns: { xs: '1fr', md: 'minmax(0, 1.5fr) minmax(0, 1fr)' }, alignItems: 'start' }}>
           {/* ── The work ── */}
           <Stack spacing={2}>
@@ -668,6 +674,14 @@ function JobCard({ job, canEditParts, canSheqDecide, busy, partsCatalog, partFor
                     <Button key={st} disableElevation variant={st === 'COMPLETED' ? 'contained' : 'outlined'} color={st === 'COMPLETED' ? 'success' : 'primary'}
                       onClick={() => advance({ toStatus: st })} sx={{ borderRadius: '11px', textTransform: 'none', fontWeight: 800 }}>{NEXT_LABEL[st] || pretty(st)}</Button>
                   ))}
+                  {canEditParts && job.completion && !job.completion.ok && (job.nextStatuses || JOB_NEXT[job.status] || []).includes('COMPLETED') && (
+                    <Typography sx={{ width: '100%', fontSize: 12.5, color: 'warning.main', fontWeight: 700 }}>Before sending to SHEQ: {job.completion.reason}</Typography>
+                  )}
+                  {job.status === 'AWAITING_PAYMENT' && (
+                    <Typography sx={{ width: '100%', fontSize: 12.5, color: 'text.secondary' }}>
+                      The garage holds the truck until it is paid. {job.awaitingPayment?.paidAt ? `Finance paid${job.awaitingPayment.billNumber ? ` bill ${job.awaitingPayment.billNumber}` : ''} — collect the truck.` : 'Finance has been told; you will be notified when the bill is paid.'}
+                    </Typography>
+                  )}
                   {!canEditParts && <Typography sx={{ fontSize: 13.5, color: 'text.secondary' }}>Workshop is working on this truck. You will be told when SHEQ releases it.</Typography>}
                 </Stack>
               </Panel>
@@ -722,13 +736,20 @@ function JobCard({ job, canEditParts, canSheqDecide, busy, partsCatalog, partFor
                   />
                   <TextField size="small" type="number" label="Qty" sx={{ width: 80, '& .MuiOutlinedInput-root': { borderRadius: '11px' } }} value={partForm.quantity} onChange={(e) => setPartForm((f) => ({ ...f, quantity: e.target.value }))} />
                   <TextField size="small" type="number" label="Unit cost" sx={{ width: 120, '& .MuiOutlinedInput-root': { borderRadius: '11px' } }} value={partForm.unitCost} onChange={(e) => setPartForm((f) => ({ ...f, unitCost: e.target.value }))} />
-                  <Tooltip title={partForm.inventoryItemId ? 'Take it off the store shelf' : 'Pick a part from stock to deduct it'}>
+                  <Tooltip title={partForm.inventoryItemId ? 'Take it off the main store shelf at its average cost (the unit cost entered is not used)' : 'Pick a part from stock to deduct it'}>
                     <FormControlLabel sx={{ whiteSpace: 'nowrap', mr: 0 }} control={<Switch size="small" checked={partForm.issuedFromStock} disabled={!partForm.inventoryItemId} onChange={(e) => setPartForm((f) => ({ ...f, issuedFromStock: e.target.checked }))} />} label={<Typography sx={{ fontSize: 12.5 }}>From stock</Typography>} />
                   </Tooltip>
                   <Button variant="contained" disableElevation disabled={busy === 'add-part'} onClick={submitPart} sx={{ borderRadius: '11px', textTransform: 'none', fontWeight: 800 }}>Add</Button>
                 </Stack>
               )}
             </Panel>
+
+            <JobStoresPanel job={job} Panel={Panel} onChanged={onRefresh} />
+            <LabourPanel job={job} Panel={Panel} canEdit={canEditParts} onChanged={onRefresh} />
+            <EstimatePanel job={job} Panel={Panel} canEdit={canEditParts} onChanged={onRefresh} />
+            <InspectionPanel job={job} Panel={Panel} canEdit={canEditParts} onChanged={onRefresh} />
+            <ComponentsPanel job={job} Panel={Panel} />
+            <WorkshopFuelPanel job={job} Panel={Panel} canEdit={canEditParts} onChanged={onRefresh} />
           </Stack>
 
           {/* ── Settings, the truck's record and the history ── */}
@@ -745,7 +766,7 @@ function JobCard({ job, canEditParts, canSheqDecide, busy, partsCatalog, partFor
                 {canEditParts && (
                   <Stack direction="row" spacing={1}>
                     <TextField fullWidth size="small" label="Mechanic" defaultValue={job.assignedToId || ''} onBlur={(e) => e.target.value !== (job.assignedToId || '') && advance({ assignedToId: e.target.value })} sx={{ '& .MuiOutlinedInput-root': { borderRadius: '11px' } }} />
-                    <TextField fullWidth size="small" type="number" label="Labour cost" defaultValue={job.labourCost ?? 0} onBlur={(e) => Number(e.target.value) !== Number(job.labourCost) && advance({ labourCost: Number(e.target.value) })} sx={{ '& .MuiOutlinedInput-root': { borderRadius: '11px' } }} />
+                    {!(job.labour || []).length && <TextField fullWidth size="small" type="number" label="Labour cost" defaultValue={job.labourCost ?? 0} onBlur={(e) => Number(e.target.value) !== Number(job.labourCost) && advance({ labourCost: Number(e.target.value) })} sx={{ '& .MuiOutlinedInput-root': { borderRadius: '11px' } }} />}
                   </Stack>
                 )}
               </Stack>
@@ -811,6 +832,8 @@ export default function WorkshopQueue() {
   const [busy, setBusy] = useState(null);
   const [job, setJob] = useState(null);
   const [createOpen, setCreateOpen] = useState(false);
+  const [breakdownOpen, setBreakdownOpen] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
   const [vehicles, setVehicles] = useState([]);
   const [createForm, setCreateForm] = useState({ vehicleId: '', category: 'GENERAL', defect: '', description: '', severity: 'MEDIUM', operationalImpact: 'MONITOR', safetyCritical: false });
   const [bulkOpen, setBulkOpen] = useState(false);
@@ -883,6 +906,13 @@ export default function WorkshopQueue() {
 
   const openCreate = async () => {
     setCreateOpen(true);
+    if (!vehicles.length) {
+      try { const { data: v } = await api.get('/workshop/vehicles', { _silent: true }); setVehicles(v.data || []); }
+      catch (e) { toast.error(e.response?.data?.message || 'Could not load trucks'); }
+    }
+  };
+  const openBreakdown = async () => {
+    setBreakdownOpen(true);
     if (!vehicles.length) {
       try { const { data: v } = await api.get('/workshop/vehicles', { _silent: true }); setVehicles(v.data || []); }
       catch (e) { toast.error(e.response?.data?.message || 'Could not load trucks'); }
@@ -984,6 +1014,7 @@ export default function WorkshopQueue() {
   const quick = [
     ['Report Issue', AddCircleIcon, B.main, () => navigate('/report')],
     canCreateJob && ['Create Work Order', PostAddIcon, '#2563eb', openCreate],
+    canCreateJob && ['Report a Breakdown', CarCrashIcon, '#dc2626', openBreakdown],
     canCreateJob && ['Bulk Upload', UploadFileIcon, '#0d9488', () => { resetBulk(); setBulkOpen(true); }],
     ['Schedule Service', EventAvailableIcon, '#ea580c', () => navigate('/workshop/maintenance-plans')],
   ].filter(Boolean);
@@ -1106,6 +1137,7 @@ export default function WorkshopQueue() {
               <IconButton key={v} size="small" aria-label={`${v} view`} aria-pressed={view === v} onClick={() => setView(v)} sx={{ borderRadius: '9px', color: view === v ? '#fff' : 'text.secondary', bgcolor: view === v ? B.main : 'transparent', '&:hover': { bgcolor: view === v ? B.dark : 'action.hover' } }}><Icon fontSize="small" /></IconButton>
             ))}
           </Stack>
+          {['SUPER_ADMIN', 'WORKSHOP_MANAGER'].includes(user?.role) && <Tooltip title="Job card settings"><IconButton aria-label="Job card settings" onClick={() => setSettingsOpen(true)} sx={{ borderRadius: '12px', border: '1px solid', borderColor: 'divider', bgcolor: 'background.paper', width: 44, height: 44 }}><TuneIcon fontSize="small" /></IconButton></Tooltip>}
           {canCreateJob && <Button variant="contained" disableElevation startIcon={<AddIcon />} onClick={openCreate} sx={{ borderRadius: '12px', textTransform: 'none', fontWeight: 800, height: 44, px: 2, bgcolor: B.main, '&:hover': { bgcolor: B.dark }, whiteSpace: 'nowrap' }}>Report a Truck Problem</Button>}
         </Stack>
       </Stack>
@@ -1316,9 +1348,12 @@ export default function WorkshopQueue() {
           deletePart={deletePart}
           advance={advance}
           navigate={navigate}
+          onRefresh={() => openJob(job.id)}
           onClose={() => { setJob(null); setReleaseCheck(null); }}
         />}
       </Dialog>
+      {settingsOpen && <JobCardSettingsDialog onClose={() => setSettingsOpen(false)} />}
+      {breakdownOpen && <BreakdownDialog vehicles={vehicles} onClose={() => setBreakdownOpen(false)} onDone={(j) => { setBreakdownOpen(false); load(); if (j?.id) openJob(j.id); }} />}
     </Deck>
   );
 }

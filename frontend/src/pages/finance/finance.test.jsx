@@ -184,7 +184,7 @@ const PAYLOADS = {
 };
 
 vi.mock('../../api/client.js', () => ({
-  api: { get: vi.fn(async (url) => ({ data: { data: PAYLOADS[url] ?? dashboard } })), post: vi.fn() },
+  api: { get: vi.fn(async (url) => ({ data: { data: PAYLOADS[url] ?? dashboard } })), post: vi.fn(), put: vi.fn(async (url, body) => ({ data: { data: body } })) },
   getActingCompany: () => null,
 }));
 vi.mock('../../context/AuthContext.jsx', () => ({ useAuth: () => ({ user: { role: 'FINANCE_MANAGER', id: 'u1' } }) }));
@@ -364,6 +364,27 @@ describe('Finance module', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Close month' }));
     expect(await screen.findByText('Expenses awaiting approval')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Close anyway' })).toBeInTheDocument();
+  });
+
+  it('picks the invoice design, saves it and previews a sample', async () => {
+    const { api } = await import('../../api/client.js');
+    const open = vi.spyOn(window, 'open').mockReturnValue(null);
+    globalThis.URL.createObjectURL = vi.fn(() => 'blob:sample');
+    globalThis.URL.revokeObjectURL = vi.fn();
+    show(<FinanceSettings />);
+    await waitFor(() => expect(screen.getByLabelText('Default invoice tax')).toHaveValue(18));
+    const airy = screen.getByRole('button', { name: 'Use the Airy invoice design' });
+    const ribbon = screen.getByRole('button', { name: 'Use the Ribbon invoice design' });
+    expect(airy).toHaveAttribute('aria-pressed', 'true'); // Airy unless chosen
+    fireEvent.click(ribbon);
+    expect(ribbon).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByText('You have unsaved changes')).toBeInTheDocument();
+    fireEvent.click(screen.getAllByRole('button', { name: 'Save changes' })[0]);
+    await waitFor(() => expect(api.put).toHaveBeenCalledWith('/finance/settings', expect.objectContaining({ invoiceDesign: 'RIBBON' }), expect.anything()));
+    fireEvent.click(screen.getAllByRole('button', { name: 'Preview PDF' })[1]);
+    await waitFor(() => expect(api.get).toHaveBeenCalledWith('/finance/settings/invoice-preview', expect.objectContaining({ params: { design: 'RIBBON' }, responseType: 'blob' })));
+    await waitFor(() => expect(open).toHaveBeenCalledWith('blob:sample', '_blank'));
+    open.mockRestore();
   });
 
   it('will not offer reconciliation while items are outstanding', () => {

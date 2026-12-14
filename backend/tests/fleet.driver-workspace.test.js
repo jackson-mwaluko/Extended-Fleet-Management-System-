@@ -21,7 +21,8 @@ import { mandatoryEffectivePermissionsForRole } from '../src/services/fleet/role
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const schema = fs.readFileSync(path.resolve(here, '../prisma/schema.prisma'), 'utf8');
-const migration = fs.readFileSync(path.resolve(here, '../prisma/migrations/20260819000000_driver_fleet_workspace/migration.sql'), 'utf8');
+// The earlier migrations, including driver_fleet_workspace, were squashed into this baseline.
+const migration = fs.readFileSync(path.resolve(here, '../prisma/migrations/20261031000000_initial_baseline/migration.sql'), 'utf8');
 
 describe('driver authentication and operational role bundles', () => {
   it('normalizes a Tanzania truck registration into a login username', () => {
@@ -50,7 +51,10 @@ describe('driver authentication and operational role bundles', () => {
     expect(FLEET_ROLE_BUNDLES.TRANSPORT_COORDINATOR).toEqual(expect.arrayContaining([
       'fleet.driver.assign', 'fleet.driver.password.reset', 'fleet.tc.trip.update_on_behalf',
     ]));
-    for (const permission of ['fleet.cargo.view', 'fleet.cargo.loading.all', 'fleet.cargo.offloading.all']) {
+    // Coordinators run cargo on their own trucks (limited to their trucks on the server,
+    // services/fleet/coordinatorTrucks.js); closing, rates, master data and imports stay with managers.
+    expect(FLEET_ROLE_BUNDLES.TRANSPORT_COORDINATOR).toEqual(expect.arrayContaining(['fleet.cargo.view', 'fleet.cargo.allocate', 'fleet.cargo.loading.all', 'fleet.cargo.transit', 'fleet.cargo.offloading.all']));
+    for (const permission of ['fleet.cargo.close', 'fleet.cargo.rate.override', 'fleet.cargo.master', 'fleet.cargo.import']) {
       expect(FLEET_ROLE_BUNDLES.TRANSPORT_COORDINATOR).not.toContain(permission);
     }
     expect(FLEET_ROLE_BUNDLES.TRANSPORT_MANAGER).toEqual(expect.arrayContaining([

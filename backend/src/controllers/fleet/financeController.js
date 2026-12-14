@@ -11,6 +11,7 @@ import { resolveDriverProfileId } from '../../services/fleet/dailyUpdate.service
 import { assertCoordinatorTruck, isCoordinator } from '../../services/fleet/coordinatorTrucks.js';
 import { payTripMileage, tripMileageStatus } from '../../services/finance/tripMileage.service.js';
 import { lockTrips } from '../../services/finance/billing.service.js';
+import { MILEAGE_RELEASE_ROLES, onMileageReleased } from '../../services/fleet/tripStart.service.js';
 import { activeTemporaryAssignmentsForCoordinator, activeOutgoingAssignmentsForCoordinator, canCoordinatorOperateVehicle } from '../../services/fleet/responsibility.service.js';
 
 
@@ -274,6 +275,38 @@ export const expenseCategories = asyncHandler(async (req, res) => {
   res.json({ success: true, data: req.query.all === 'true' ? all : all.filter((c) => c.isActive) });
 });
 
+const NOT_SPENT = ['REJECTED', 'CANCELLED'];
+
+/**
+ * What the trip's plan still has for this category: its planned charges (not
+ * the contingency buffer) less what was already asked on the trip. Null when
+ * the plan has nothing for it (an additional, unplanned expense) or it is in
+ * another currency.
+ */
+export async function planLeft(tripId, fields, excludeId = null) {
+  if (!tripId) return null;
+  // Information for the approvers only: it never stops an expense being recorded.
+  try { return await readPlanLeft(tripId, fields, excludeId); } catch { return null; }
+}
+
+async function readPlanLeft(tripId, fields, excludeId) {
+  const sameCategory = fields.categoryCode
+    ? { OR: [{ categoryCode: fields.categoryCode }, { categoryCode: null, category: fields.category }] }
+    : { category: fields.category };
+  const planned = await prisma.tripPlannedCharge.findMany({ where: { tripId, source: { not: 'CONTINGENCY' }, ...sameCategory }, select: { plannedAmount: true, currency: true } });
+  if (!planned.length) return null;
+  const ccy = String(fields.currency || 'TZS').toUpperCase();
+  if (planned.some((c) => String(c.currency || 'TZS').toUpperCase() !== ccy)) return null;
+  const spent = await prisma.tripExpense.aggregate({
+    where: { tripId, status: { notIn: NOT_SPENT }, currency: ccy, ...sameCategory, ...(excludeId ? { id: { not: excludeId } } : {}) },
+    _sum: { amount: true },
+  });
+  const total = planned.reduce((sum, c) => sum + Number(c.plannedAmount), 0);
+  return Math.max(0, Math.round((total - Number(spent._sum.amount || 0)) * 100) / 100);
+}
+
+const truthy = (v) => v === true || v === 'true' || v === 1 || v === '1';
+
 export const createExpense = asyncHandler(async (req, res) => {
   const b = { ...req.body };
   let companyId = b.companyId || req.actingCompanyId;
@@ -296,6 +329,8 @@ export const createExpense = asyncHandler(async (req, res) => {
   // A planned charge paid at its planned amount was approved with the route:
   // it posts straight as paid. Paid differently, it goes for approval as usual.
   const asPlanned = !!charge && paysPlannedCharge(charge, fields);
+  // Beyond the plan (or an emergency on the road): kept on the expense so the approvers see it.
+  const plannedAmount = charge ? null : await planLeft(trip?.id, fields);
   const data = {
     companyId,
     tripId: trip?.id || null,
@@ -305,6 +340,8 @@ export const createExpense = asyncHandler(async (req, res) => {
     routeId: trip?.routeId || null,
     ...fields,
     ...(charge ? { routeChargeId: charge.id } : {}),
+    isEmergency: !asPlanned && truthy(b.isEmergency),
+    plannedAmount,
     status: asPlanned ? 'PAID' : initialStatus(b),
     createdById: req.user.id,
   };
@@ -648,6 +685,11 @@ export const payTripMileageNow = asyncHandler(async (req, res) => {
   if (['CANCELLED', 'DRAFT', 'DECLINED'].includes(trip.status)) throw ApiError.badRequest('Mileage is paid once the trip is under way');
   const kinds = (Array.isArray(req.body.kinds) && req.body.kinds.length ? req.body.kinds : ['ONGOING_MILEAGE']).map(String);
   if (kinds.some((k) => !MILEAGE_KINDS.includes(k))) throw ApiError.badRequest('Choose outbound and/or return mileage');
+  // Before the truck leaves, the outbound mileage is Finance's to release (the journey waits on it).
+  const beforeDeparture = ['AWAITING_APPROVAL', 'OFFERED_TO_DRIVER', 'ACCEPTED', 'PRE_TRIP_INSPECTION', 'READY_FOR_LOADING', 'ALLOCATED', 'LOADING', 'LOADED'].includes(trip.status);
+  if (beforeDeparture && kinds.includes('ONGOING_MILEAGE') && !MILEAGE_RELEASE_ROLES.includes(req.user?.role)) {
+    throw ApiError.forbidden('Outbound mileage is released by Finance before the truck leaves. Ask Finance to release it.');
+  }
   const paymentMethod = String(req.body.paymentMethod || 'CASH').toUpperCase();
   if (!EXPENSE_PAYMENT_METHODS.includes(paymentMethod)) throw ApiError.badRequest(`Payment method must be one of ${EXPENSE_PAYMENT_METHODS.join(', ')}`);
   const paidOn = req.body.paidOn ? new Date(req.body.paidOn) : new Date();
@@ -655,6 +697,7 @@ export const payTripMileageNow = asyncHandler(async (req, res) => {
   const result = await payTripMileage(trip.id, { kinds, paymentMethod, paidOn, note: String(req.body.note || '').trim(), actor: req.user });
   if (!result.paid.length) throw ApiError.badRequest(result.skipped[0]?.reason || 'Nothing to pay');
   await logActivity({ userId: req.user.id, action: 'MILEAGE_PAID', entity: 'Trip', entityId: trip.id, metadata: { paid: result.paid, paymentMethod, paidOn }, ipAddress: req.ip });
+  if (result.paid.some((p) => p.kind === 'ONGOING_MILEAGE')) await onMileageReleased(trip.id, req.user);
   const { legs } = await tripMileageStatus(trip.id);
   res.json({ success: true, data: { ...result, legs } });
 });

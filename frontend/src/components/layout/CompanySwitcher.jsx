@@ -25,7 +25,7 @@ export default function CompanySwitcher() {
 
   useEffect(() => {
     if (!canSwitch) return;
-    api.get('/companies', { _silent: true })
+    api.get('/companies', { params: { view: 'switcher' }, _silent: true })
       .then(({ data }) => {
         const all = data.data || [];
         const allowedIds = user?.allCompanies || user?.role === 'SUPER_ADMIN'

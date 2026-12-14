@@ -151,7 +151,7 @@ class ChainTrail extends ConsumerWidget {
   }
 }
 
-/// One expense in the chain, with Approve / Return / Reject when it is this
+/// One trip expense or payment request in the chain, with Approve / Return / Reject when it is this
 /// user's turn. Returns true when a decision was made.
 Future<bool> showChainCase(BuildContext context, Json item) async {
   final done = await showActionSheet<bool>(context, title: fmtMoney(item.number('amount'), item.str('currency')), builder: (_) => _ChainCase(item: item));
@@ -169,6 +169,9 @@ class _ChainCase extends ConsumerWidget {
     final id = item.str('id') ?? '';
     final left = item.list('levels').where((l) => l['done'] != true).map((l) => l.str('label')).whereType<String>().join(' → ');
     final category = (item.str('category') ?? '').replaceAll('_', ' ').toLowerCase();
+    // A purchase requisition shows like a payment request (a numbered document, not a trip expense).
+    final payment = isPaymentItem(item) || isPurchaseItem(item);
+    final actionPath = item.str('actionPath');
     Future<void> decided(Future<void> Function() action) async {
       await action();
       ref.invalidate(chainInboxProvider);
@@ -197,7 +200,7 @@ class _ChainCase extends ConsumerWidget {
           width: 44,
           height: 44,
           decoration: BoxDecoration(color: Accents.amber.withValues(alpha: .14), borderRadius: BorderRadius.circular(14)),
-          child: const Icon(Iconsax.receipt_2, color: Accents.amber, size: 22),
+          child: Icon(payment ? Iconsax.money_send : Iconsax.receipt_2, color: Accents.amber, size: 22),
         ),
         const SizedBox(width: 12),
         Expanded(
@@ -208,13 +211,29 @@ class _ChainCase extends ConsumerWidget {
           ]),
         ),
       ]),
+      if (payment && item['isEmergency'] == true) ...[
+        const SizedBox(height: 12),
+        AlertStrip(tone: AlertTone.warning, icon: Iconsax.flash, message: tr('Emergency request: an emergency approver may approve it ahead of the remaining levels.')),
+      ],
       if (item['canAct'] == true && item['actsAsEmergency'] == true) ...[
         const SizedBox(height: 12),
         AlertStrip(tone: AlertTone.warning, icon: Iconsax.flash, message: tr('You are approving as an emergency approver.')),
       ],
       const SizedBox(height: 14),
+      if (payment) ...[
+        Row(children: [
+          Expanded(child: tile(Iconsax.building, tr('Pay to'), item.str('payee') ?? '—', item.str('number'))),
+          const SizedBox(width: 10),
+          Expanded(child: tile(Iconsax.document_text, tr('For'), item.obj('source')?.str('label') ?? item.str('justification') ?? paymentDepartmentLabel(item) ?? '—', item.date('dueDate') != null ? '${tr('Due')} ${fmtDate(item.date('dueDate'), lang: tr.lang)}' : paymentDepartmentLabel(item))),
+        ]),
+        if ((item.str('justification') ?? '').isNotEmpty) ...[
+          const SizedBox(height: 10),
+          tile(Iconsax.message_text, tr('Why'), item.str('justification')!),
+        ],
+        const SizedBox(height: 10),
+      ],
       Row(children: [
-        Expanded(child: tile(Iconsax.routing, tr('Trip'), item.str('tripNumber') ?? '—')),
+        Expanded(child: payment ? tile(Iconsax.wallet_money, tr('Department'), paymentDepartmentLabel(item) ?? '—', category.isEmpty ? null : category) : tile(Iconsax.routing, tr('Trip'), item.str('tripNumber') ?? '—')),
         const SizedBox(width: 10),
         Expanded(child: tile(Iconsax.profile_circle, tr('Recorded by'), item.obj('createdBy')?.str('name') ?? '—', fmtDateTime(item.date('createdAt'), lang: tr.lang))),
       ]),
@@ -232,8 +251,8 @@ class _ChainCase extends ConsumerWidget {
         const SizedBox(height: 14),
         DecisionButtons(
           rejectLabel: tr('Return'),
-          onApprove: () => decided(() => approveChainItem(api, id)),
-          onReject: (reason) => decided(() => returnChainItem(api, id, reason)),
+          onApprove: () => decided(() => approveChainItem(api, id, payment: payment, actionPath: actionPath)),
+          onReject: (reason) => decided(() => returnChainItem(api, id, reason, payment: payment, actionPath: actionPath)),
         ),
         TextButton.icon(
           style: TextButton.styleFrom(foregroundColor: Theme.of(context).colorScheme.error),
@@ -241,7 +260,7 @@ class _ChainCase extends ConsumerWidget {
             final reason = await askText(context, title: tr('Why is it rejected?'), confirm: tr('Reject'));
             if (reason == null || reason.trim().isEmpty) return;
             try {
-              await decided(() => rejectChainItem(api, id, reason.trim()));
+              await decided(() => rejectChainItem(api, id, reason.trim(), payment: payment, actionPath: actionPath));
             } catch (e) {
               if (context.mounted) showMessage(context, e.toString(), error: true);
             }

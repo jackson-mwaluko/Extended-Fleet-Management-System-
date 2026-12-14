@@ -102,6 +102,17 @@ export const listQualityNcrs = asyncHandler(async (req, res) => {
   res.json({ success: true, data: rows });
 });
 
+// A SHEQ record that needs a repair on a truck opens a workshop request (phase 4).
+// The record is saved either way; a failure here comes back as workshopError.
+async function toWorkshop(kind, id, body, user) {
+  if (!body?.sendToWorkshop) return {};
+  try {
+    const { sheqWorkshopRequest } = await import('../../services/workshop/integrations.service.js');
+    const out = await sheqWorkshopRequest(kind, id, { vehicleId: body.vehicleId || null, operationalImpact: body.operationalImpact || undefined }, user);
+    return { workshopJob: { id: out.job.id, jobNumber: out.job.jobNumber, status: out.job.status, created: out.created } };
+  } catch (err) { return { workshopError: err.message }; }
+}
+
 export const createQualityNcr = asyncHandler(async (req, res) => {
   const companyId = await writeCompany(req);
   if (!String(req.body.nonconformity || '').trim()) throw ApiError.badRequest('nonconformity is required');
@@ -118,7 +129,8 @@ export const createQualityNcr = asyncHandler(async (req, res) => {
   } });
   if (row.assignedToId) await notify({ userId: row.assignedToId, type: 'SHEQ', title: `Quality NCR ${row.ncrNumber}`, message: 'A quality non-conformity has been assigned to you.', link: '/sheq/quality' }).catch(() => {});
   await logActivity({ userId: req.user.id, action: 'SHEQ_QUALITY_CREATE', entity: 'SheqQualityNcr', entityId: row.id, metadata: { type: row.type }, ipAddress: req.ip });
-  res.status(201).json({ success: true, data: row });
+  const workshop = await toWorkshop('NCR', row.id, req.body, req.user);
+  res.status(201).json({ success: true, data: { ...row, ...workshop } });
 });
 
 export const updateQualityNcr = asyncHandler(async (req, res) => {

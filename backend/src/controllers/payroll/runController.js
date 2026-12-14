@@ -52,10 +52,45 @@ export const setPeriodClosed = asyncHandler(async (req, res) => {
   await logActivity({ userId: req.user.id, action: 'UPDATE', entity: 'PayrollPeriod', entityId: period.id, metadata: { isClosed: req.body.isClosed } });
   res.json({ success: true, data: updated });
 });
+const PERIOD_FREQUENCIES = ['MONTHLY', 'WEEKLY', 'BIWEEKLY', 'DAILY', 'PER_TRIP', 'CUSTOM'];
+const periodDate = (v, label) => {
+  if (v == null || v === '') return null;
+  const d = new Date(v);
+  if (Number.isNaN(d.getTime())) throw ApiError.badRequest(`${label} is not a valid date`);
+  return d;
+};
+
+/**
+ * Only the period's own fields are taken (an unknown field used to reach the database
+ * as an error). A monthly period may be given as { year, month }: its code, name and
+ * dates are filled in from them.
+ */
+export function periodInput(b = {}) {
+  const frequency = String(b.frequency || 'MONTHLY').toUpperCase();
+  if (!PERIOD_FREQUENCIES.includes(frequency)) throw ApiError.badRequest(`Frequency must be one of ${PERIOD_FREQUENCIES.join(', ')}`);
+  let periodCode = b.periodCode ? String(b.periodCode).trim() : null;
+  let startDate = periodDate(b.startDate, 'Start date');
+  let endDate = periodDate(b.endDate, 'End date');
+  if (!periodCode && b.year != null && b.month != null) {
+    const year = Number(b.year); const month = Number(b.month);
+    if (!Number.isInteger(year) || year < 2000 || year > 2100 || !Number.isInteger(month) || month < 1 || month > 12) throw ApiError.badRequest('Year and month are not valid');
+    periodCode = `${year}-${String(month).padStart(2, '0')}`;
+    startDate = startDate || new Date(Date.UTC(year, month - 1, 1));
+    endDate = endDate || new Date(Date.UTC(year, month, 0, 23, 59, 59));
+  }
+  if (!periodCode) throw ApiError.badRequest('Give the period code (e.g. 2027-01), or the year and month');
+  if (!startDate || !endDate) throw ApiError.badRequest('Give the start and end dates');
+  if (endDate < startDate) throw ApiError.badRequest('The end date is before the start date');
+  const name = String(b.name || '').trim() || `Payroll ${periodCode}`;
+  return { name: name.slice(0, 120), frequency, periodCode: periodCode.slice(0, 20), startDate, endDate, payDate: periodDate(b.payDate, 'Pay date') };
+}
+
 export const createPeriod = asyncHandler(async (req, res) => {
   const companyId = req.actingCompanyId || req.body.companyId;
+  if (!companyId) throw ApiError.badRequest('Choose the company');
   if (!(await canAccessPayrollCompany(req.user, companyId))) throw ApiError.forbidden('Company not accessible');
-  const p = await prisma.payrollPeriod.create({ data: { ...req.body, companyId, startDate: new Date(req.body.startDate), endDate: new Date(req.body.endDate), payDate: req.body.payDate ? new Date(req.body.payDate) : null, createdById: req.user.id } });
+  const p = await prisma.payrollPeriod.create({ data: { ...periodInput(req.body), companyId, createdById: req.user.id } })
+    .catch((e) => { if (e.code === 'P2002') throw ApiError.conflict('A payroll period with this code and frequency already exists'); throw e; });
   res.status(201).json({ success: true, data: p });
 });
 

@@ -22,7 +22,7 @@ import { notify } from '../notification.service.js';
 import {
   IDLE_STATUSES, LOSS_ACTIONS, LOSS_CAUSES, RECALCULABLE_STATUSES,
 } from './constants.js';
-import { getFuelSettings } from './settings.service.js';
+import { getFuelOperationalSettings, getFuelSettings } from './settings.service.js';
 
 const n = (v) => (v == null || v === '' ? null : Number(v));
 const pos = (v) => (Number(v) > 0 ? Number(v) : null);
@@ -146,7 +146,7 @@ export async function tripLossInputs(tripId, settingsOverride = null) {
     prisma.postTripInspection.findUnique({ where: { tripId }, select: { items: { where: { answerType: 'FUEL_LITRES' }, select: { value: true } } } }).catch(() => null),
     prisma.tripStatusHistory.findMany({ where: { tripId }, select: { toStatus: true, createdAt: true } }),
     prisma.fuelProfile.findMany({ where: { companyId: trip.companyId, isActive: true } }),
-    settingsOverride ? Promise.resolve(settingsOverride) : getFuelSettings(trip.companyId),
+    settingsOverride ?? getFuelOperationalSettings(trip.companyId),
   ]);
   const operation = route?.isCrossBorder || trip.complianceOperation === 'TRANSIT' || route?.complianceOperation === 'TRANSIT' ? 'TRANSIT' : 'LOCAL';
   const profile = resolveFuelProfile(profiles, { vehicleId: trip.vehicleId, routeId: trip.routeId, operation, loadState: 'LOADED', fuelType: vehicle?.fuelType });
@@ -257,7 +257,7 @@ export async function detectForTrip(tripId, { userId = null, detectedBy = 'AUTO_
 
 /** Check finished trips of the last `days` days that have fuel on them. */
 export async function detectRecent(companyId, { days = 30, userId = null } = {}) {
-  const settings = await getFuelSettings(companyId);
+  const settings = await getFuelOperationalSettings(companyId);
   const since = new Date(Date.now() - days * 864e5);
   const trips = await prisma.trip.findMany({
     where: {
@@ -326,7 +326,6 @@ export async function applyLossAction(caseId, action, b, user) {
   const note = b.note ? String(b.note).trim().slice(0, 2000) : null;
   const now = new Date();
   const data = {};
-  const settings = await getFuelSettings(c.companyId);
   let autoTo = null;
   switch (action) {
     case 'REVIEW':
@@ -361,6 +360,7 @@ export async function applyLossAction(caseId, action, b, user) {
       Object.assign(data, { approvedById: user.id, approvedAt: now });
       break;
     case 'SEND_TO_HR': {
+      const settings = await getFuelSettings(c.companyId);
       const threshold = settings.approvalThresholdAmount;
       if (threshold != null && Number(c.excessAmount) >= threshold && !c.approvedAt) throw ApiError.badRequest(`Cases of ${threshold} or more need management approval before HR`);
       if (!(Number(c.excessAmount) > 0)) throw ApiError.badRequest('There is no amount to recover');
@@ -409,6 +409,10 @@ export async function applyLossAction(caseId, action, b, user) {
   const res = await prisma.fuelLossCase.updateMany({ where: { id: c.id, status: c.status }, data: { ...data, status: to } });
   if (res.count !== 1) throw ApiError.conflict('Someone else has just changed this case; reload it');
   await prisma.fuelLossCaseEvent.create({ data: { caseId: c.id, action, fromStatus: c.status, toStatus: to, note: action === 'EXPLAIN' ? 'Driver explanation added' : autoTo ? [note, `Into payroll recovery automatically: ${data.recoveryAmount} ${c.currency || ''} over ${data.instalments} month(s) from ${data.startPeriod}`.replace(/\s+/g, ' ')].filter(Boolean).join(' · ') : note, userId: user.id } });
+  if (action === 'TO_WORKSHOP') {
+    // A mechanical cause gets a real job card (idempotent on the case number).
+    await import('../workshop/integrations.service.js').then((m) => m.fuelLossToWorkshop(c, user)).catch(() => null);
+  }
   if (autoTo === 'RECOVERING') {
     const uid = await driverUserId(c);
     if (uid) {
@@ -492,7 +496,7 @@ export function checkTripFuelLater(tripId) {
     try {
       const t = await prisma.trip.findUnique({ where: { id: tripId }, select: { companyId: true } });
       if (!t) return;
-      const settings = await getFuelSettings(t.companyId);
+      const settings = await getFuelOperationalSettings(t.companyId);
       if (!settings.autoDetectOnClose) return;
       await detectForTrip(tripId, { settings });
     } catch (err) {

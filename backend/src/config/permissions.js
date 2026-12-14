@@ -96,12 +96,14 @@ export const PERMISSION_ROLES = {
   // HR-stage handling to HR officers/admins; config & adjustments to admins.
   'leave.self.view': ['EMPLOYEE', 'DRIVER', 'TRANSPORT_COORDINATOR', 'TRANSPORT_MANAGER', 'OPERATIONS_MANAGER', 'SHEQ_OFFICER', 'SHEQ_MANAGER', 'WORKSHOP_MANAGER', 'DEPARTMENT_MANAGER', 'ICT_TECHNICIAN', 'ICT_ADMIN', 'HR_MANAGER', 'FINANCE_MANAGER', 'FINANCE_OFFICER', 'FINANCE_ASSISTANT', 'GENERAL_MANAGER', 'TREASURY', 'GCFO', 'GCEO'],
   'leave.self.apply': ['EMPLOYEE', 'DRIVER', 'TRANSPORT_COORDINATOR', 'TRANSPORT_MANAGER', 'OPERATIONS_MANAGER', 'SHEQ_OFFICER', 'SHEQ_MANAGER', 'WORKSHOP_MANAGER', 'DEPARTMENT_MANAGER', 'ICT_TECHNICIAN', 'ICT_ADMIN', 'HR_MANAGER', 'FINANCE_MANAGER', 'FINANCE_OFFICER', 'FINANCE_ASSISTANT', 'GENERAL_MANAGER', 'TREASURY', 'GCFO', 'GCEO'],
-  'leave.team.view': ['DEPARTMENT_MANAGER', 'ICT_TECHNICIAN', 'ICT_ADMIN'],
+  // The HR stage belongs to HR (HR_MANAGER), with ICT_ADMIN as system administrator, as for
+  // every other HR permission. It used to be held by ICT_TECHNICIAN from before the HR role existed.
+  'leave.team.view': ['DEPARTMENT_MANAGER', 'ICT_TECHNICIAN', 'ICT_ADMIN', 'HR_MANAGER'],
   'leave.team.approve': ['DEPARTMENT_MANAGER', 'ICT_ADMIN'],
-  'leave.hr.manage': ['ICT_TECHNICIAN', 'ICT_ADMIN'],
-  'leave.policy.manage': ['ICT_ADMIN'],
-  'leave.balance.adjust': ['ICT_ADMIN'],
-  'leave.report.view': ['DEPARTMENT_MANAGER', 'ICT_TECHNICIAN', 'ICT_ADMIN'],
+  'leave.hr.manage': ['HR_MANAGER', 'ICT_ADMIN'],
+  'leave.policy.manage': ['ICT_ADMIN', 'HR_MANAGER'],
+  'leave.balance.adjust': ['ICT_ADMIN', 'HR_MANAGER'],
+  'leave.report.view': ['DEPARTMENT_MANAGER', 'ICT_TECHNICIAN', 'ICT_ADMIN', 'HR_MANAGER'],
 
   // Salary Advance & Employee Loan (Module 18). SUPER_ADMIN is implicit.
   'advance.self.apply': ['EMPLOYEE', 'DRIVER', 'TRANSPORT_COORDINATOR', 'TRANSPORT_MANAGER', 'OPERATIONS_MANAGER', 'SHEQ_OFFICER', 'SHEQ_MANAGER', 'WORKSHOP_MANAGER', 'DEPARTMENT_MANAGER', 'ICT_TECHNICIAN', 'ICT_ADMIN', 'HR_MANAGER', 'FINANCE_MANAGER', 'FINANCE_OFFICER', 'FINANCE_ASSISTANT', 'GENERAL_MANAGER', 'TREASURY', 'GCFO', 'GCEO'],

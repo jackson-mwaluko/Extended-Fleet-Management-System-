@@ -7,6 +7,18 @@ import { ROLE_RANK } from '../middleware/rbac.js';
 import { ticketScopeWhere, resolveWriteCompanyId } from '../utils/companyScope.js';
 import { nextReportNumber, slaTargets } from '../services/sheq/report.service.js';
 import { assertCompanyUser, assertCompanyRecord } from '../services/sheq/referenceValidation.service.js';
+import { getReport, transitionReport, addComment as addReportComment } from './sheq/reportController.js';
+
+/*
+ * Tickets raised through this legacy API are created as unified issues (ServiceReport,
+ * SR- numbers). When an id is not an old-style ticket, the legacy detail, status and
+ * comment routes hand over to the unified issue so a ticket created here can be used here.
+ */
+async function unifiedIctIssue(id) {
+  const report = await prisma.serviceReport.findUnique({ where: { id }, select: { id: true, serviceArea: true, responsibleArea: true } }).catch(() => null);
+  return report && (report.serviceArea === 'ICT' || report.responsibleArea === 'ICT') ? report : null;
+}
+const LEGACY_TO_ISSUE_STATUS = { ON_HOLD: 'WAITING_EXTERNAL', PENDING: 'WAITING_REPORTER' };
 
 const ticketInclude = {
   requester: { select: { id: true, firstName: true, lastName: true, email: true } },
@@ -100,7 +112,7 @@ export const myQueue = asyncHandler(async (req, res) => {
 });
 
 // GET /api/tickets/:id
-export const getTicket = asyncHandler(async (req, res) => {
+export const getTicket = asyncHandler(async (req, res, next) => {
   const isIctStaff = ROLE_RANK[req.user.role] >= ROLE_RANK.ICT_TECHNICIAN;
   const ticket = await prisma.ticket.findFirst({
     where: await scopedTicketWhere(req, req.params.id),
@@ -111,7 +123,10 @@ export const getTicket = asyncHandler(async (req, res) => {
       attachments: true,
     },
   });
-  if (!ticket) throw ApiError.notFound('ICT issue not found');
+  if (!ticket) {
+    if (await unifiedIctIssue(req.params.id)) return getReport(req, res, next);
+    throw ApiError.notFound('ICT issue not found');
+  }
   // Non-staff may only view their own tickets.
   if (!isIctStaff && ticket.requesterId !== req.user.id) {
     throw ApiError.notFound('ICT issue not found');
@@ -202,9 +217,15 @@ export const createTicket = asyncHandler(async (req, res) => {
 });
 
 // PATCH /api/tickets/:id  — update fields & track history
-export const updateTicket = asyncHandler(async (req, res) => {
+export const updateTicket = asyncHandler(async (req, res, next) => {
   const existing = await prisma.ticket.findFirst({ where: await scopedTicketWhere(req, req.params.id) });
-  if (!existing) throw ApiError.notFound('ICT issue not found');
+  if (!existing) {
+    if (!(await unifiedIctIssue(req.params.id))) throw ApiError.notFound('ICT issue not found');
+    // A unified issue: a status change moves the issue; other edits are made on the issue itself.
+    if (!req.body?.status) throw ApiError.badRequest(`This issue is managed in Issues: change its assignee or details at /issues/${req.params.id}`);
+    req.body = { toStatus: LEGACY_TO_ISSUE_STATUS[req.body.status] || req.body.status, reason: req.body.reason || req.body.comment || null };
+    return transitionReport(req, res, next);
+  }
 
   const { status, priority, assigneeId, category, subject, description } = req.body;
   const historyRows = [];
@@ -284,11 +305,14 @@ export const updateTicket = asyncHandler(async (req, res) => {
 });
 
 // POST /api/tickets/:id/comments
-export const addComment = asyncHandler(async (req, res) => {
+export const addComment = asyncHandler(async (req, res, next) => {
   const { body, isInternal } = req.body;
   const isIctStaff = ROLE_RANK[req.user.role] >= ROLE_RANK.ICT_TECHNICIAN;
   const ticket = await prisma.ticket.findFirst({ where: await scopedTicketWhere(req, req.params.id) });
-  if (!ticket) throw ApiError.notFound('ICT issue not found');
+  if (!ticket) {
+    if (await unifiedIctIssue(req.params.id)) return addReportComment(req, res, next);
+    throw ApiError.notFound('ICT issue not found');
+  }
   if (!isIctStaff && ticket.requesterId !== req.user.id) throw ApiError.notFound('ICT issue not found');
 
   const comment = await prisma.ticketComment.create({

@@ -15,6 +15,7 @@ import { resolveDriverProfileId } from '../../services/fleet/dailyUpdate.service
 import { loadTripPlan, saveTripPlan, tripReportData } from '../../services/fleet/tripPlan.service.js';
 import { listSubRoutes, recordSubRoute } from '../../services/fleet/subRoute.service.js';
 import { sendBrandedReport } from './reportController.js';
+import { outboundMileage, tripBudget } from '../../services/fleet/tripStart.service.js';
 import { loadBrand, fetchLogo } from '../../utils/companyBrand.js';
 
 async function tripFor(req, { write = false } = {}) {
@@ -34,9 +35,28 @@ async function tripFor(req, { write = false } = {}) {
   return trip;
 }
 
+/**
+ * What the trip is planned to cost (and, for Operations, earn), and whether the
+ * driver's outbound mileage is released. A driver sees the costs on the road,
+ * not the revenue or profit.
+ */
+async function budgetFor(trip, user) {
+  const [b, m] = await Promise.all([tripBudget(trip.id).catch(() => null), outboundMileage(trip.id).catch(() => null)]);
+  if (!b) return null;
+  const { trip: _t, ...figures } = b;
+  const mileage = m ? { amount: m.leg?.amount ?? 0, state: m.leg?.state || null, needed: m.needed, released: m.released } : null;
+  figures.loadedTonnes = _t.loadedTonnes == null ? null : Number(_t.loadedTonnes);
+  if (String(user?.role || '').toUpperCase() === 'DRIVER') {
+    const { revenue, revenueSource, profit, marginPct, ...costs } = figures;
+    return { ...costs, mileage };
+  }
+  return { ...figures, mileage };
+}
+
 export const getTripPlan = asyncHandler(async (req, res) => {
   const trip = await tripFor(req);
-  res.json({ success: true, data: await loadTripPlan(trip) });
+  const [plan, budget] = await Promise.all([loadTripPlan(trip), budgetFor(trip, req.user)]);
+  res.json({ success: true, data: { ...plan, budget } });
 });
 
 export const updateTripPlan = asyncHandler(async (req, res) => {
@@ -44,7 +64,8 @@ export const updateTripPlan = asyncHandler(async (req, res) => {
   await saveTripPlan(trip, req.body, req.user.id);
   await logActivity({ userId: req.user.id, action: 'UPDATE', entity: 'TripPlan', entityId: trip.id, metadata: { parts: Object.keys(req.body || {}) }, ipAddress: req.ip }).catch(() => {});
   const fresh = await prisma.trip.findUnique({ where: { id: trip.id } });
-  res.json({ success: true, data: await loadTripPlan(fresh) });
+  const [plan, budget] = await Promise.all([loadTripPlan(fresh), budgetFor(fresh, req.user)]);
+  res.json({ success: true, data: { ...plan, budget } });
 });
 
 export const getSubRoutes = asyncHandler(async (req, res) => {

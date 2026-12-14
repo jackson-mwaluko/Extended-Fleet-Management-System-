@@ -2,6 +2,7 @@
  * The Trip Plan for one trip: what it is allowed and expected to meet on the
  * way, beside how it is actually going.
  *
+ *   Expected budget     cost, revenue and profit worked out before it leaves
  *   Route & allowance   distance, overstay and warning days, notes
  *   Days per stage      loading → waiting to depart → to border → border → to offloading → offloading → return
  *   Refuel stops        where it fuels and how many litres
@@ -32,6 +33,7 @@ import DescriptionIcon from '@mui/icons-material/DescriptionOutlined';
 import TableChartIcon from '@mui/icons-material/TableChartOutlined';
 import AltRouteIcon from '@mui/icons-material/AltRouteOutlined';
 import SubRouteDialog from './SubRouteDialog.jsx';
+import TripBudgetPanel from './TripBudgetPanel.jsx';
 import { api } from '../../api/client.js';
 import { useToast } from '../../context/ToastContext.jsx';
 import { blobErrorMessage, downloadBlob } from '../../utils/downloadBlob.js';
@@ -164,6 +166,8 @@ export default function TripPlanDialog({ tripId, open, onClose, canEdit = true }
         {form && (
           <Stack spacing={1.75}>
             {!data.plan.saved && <Alert severity="info" sx={{ borderRadius: '12px' }}>This plan comes from the route. Change anything for this trip and save; the route itself stays as it is.</Alert>}
+
+            <TripBudgetPanel budget={data.budget} tonnes={data.budget?.loadedTonnes ?? null} />
 
             {/* ── Route and allowance ── */}
             <Section icon={RouteIcon} color="#4f46e5" title="Route and allowance" sub={data.route ? `Route ${data.route.name}${data.route.distanceKm ? ` · ${data.route.distanceKm} km` : ''}` : 'Custom route'}>

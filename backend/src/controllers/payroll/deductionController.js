@@ -98,7 +98,9 @@ export const stopAssignment = asyncHandler(async (req, res) => {
 // ── Driver fines ─────────────────────────────────────────────────────────────
 // A fine is never taken from pay automatically. HR chooses, fine by fine, to
 // recover a driver-responsible fine through payroll as an instalment plan.
-const RECOVERABLE_FINE = { responsibleParty: 'DRIVER', status: { not: 'CANCELLED' }, approvalStatus: { notIn: ['DRAFT', 'REJECTED'] } };
+// Only a fine that has passed its manager and final review may be taken from pay.
+export const FINE_APPROVED = ['GM_APPROVED', 'SENT_TO_TREASURY', 'PAID'];
+const RECOVERABLE_FINE = { responsibleParty: 'DRIVER', status: { not: 'CANCELLED' }, approvalStatus: { in: FINE_APPROVED } };
 
 /** Driver fines that could be recovered, with any plan already raised for them. */
 export const listRecoverableFines = asyncHandler(async (req, res) => {
@@ -125,7 +127,8 @@ export const recoverFine = asyncHandler(async (req, res) => {
   const fine = await prisma.fine.findUnique({ where: { id: req.params.fineId } });
   if (!fine || !(await canAccessPayrollCompany(req.user, fine.companyId))) throw ApiError.notFound('Fine not found');
   if (fine.responsibleParty !== 'DRIVER') throw ApiError.badRequest('Only a fine the driver is responsible for can be recovered from pay');
-  if (fine.status === 'CANCELLED' || ['DRAFT', 'REJECTED'].includes(fine.approvalStatus)) throw ApiError.badRequest('This fine is cancelled, rejected or not yet submitted');
+  if (fine.status === 'CANCELLED' || fine.approvalStatus === 'REJECTED') throw ApiError.badRequest('This fine is cancelled or rejected');
+  if (!FINE_APPROVED.includes(fine.approvalStatus)) throw ApiError.badRequest('This fine has not been fully approved yet: it needs the manager and the final review before it can be recovered from pay');
   if (String(fine.currency || 'TZS').toUpperCase() !== 'TZS') throw ApiError.badRequest(`The fine is in ${fine.currency}; payroll recovers TZS only`);
   const driver = fine.driverId ? await prisma.driverProfile.findUnique({ where: { id: fine.driverId }, select: { employeeId: true } }) : null;
   if (!driver?.employeeId) throw ApiError.badRequest('The driver on this fine is not linked to an employee');

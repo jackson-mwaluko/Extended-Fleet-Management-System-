@@ -22,6 +22,14 @@ import { syncRecentMileage } from './finance/tripMileage.service.js';
 import { computeMissingGps } from './finance/gpsDistance.service.js';
 import { runStationAlerts } from './fuel/stationAlerts.service.js';
 import { claimTick } from './jobLease.js';
+import { runPaymentRequestSweep } from './payments/paymentRequest.service.js';
+import { runPurchaseSweep } from './procurement/procurement.service.js';
+import { runFuelAbnormalSweep, runWorkshopEtaSweep, runStageEscalationSweep } from './workshop/integrations.service.js';
+import { runIctRenewalSweep } from './ict/renewals.service.js';
+import { runInsuranceSweep } from './insurance/insurance.service.js';
+import { runClaimsSweep } from './insurance/claims.service.js';
+import { runDocumentAlerts } from './fleet/documentAlerts.service.js';
+import { runStoresReorderAlerts } from './stores/stores.service.js';
 
 /*
  * cron.schedule with two guards:
@@ -92,6 +100,19 @@ export function startScheduler() {
     catch (e) { logger.error({ err: e.message }, 'Booking sweep failed'); }
   });
 
+  // Daily 07:10 — Operations and HR: documents blocking dispatch, itemised with
+  // who each renewal waits on; long-expired ones escalated to management.
+  every('10 7 * * *', async () => {
+    try { logger.info({ result: await runDocumentAlerts() }, 'document alerts complete'); }
+    catch (e) { logger.error({ err: e.message }, 'document alerts failed'); }
+  });
+
+  // Daily 07:20 — Stores: items at or below their reorder level, to Workshop and the store keepers.
+  every('20 7 * * *', async () => {
+    try { logger.info({ result: await runStoresReorderAlerts() }, 'stores reorder alerts complete'); }
+    catch (e) { logger.error({ err: e.message }, 'stores reorder alerts failed'); }
+  });
+
   // Daily 07:00 — full sweep of alerts and reminders.
   every('0 7 * * *', async () => {
     try { logger.info({ result: await runAllChecks() }, 'daily checks complete'); }
@@ -137,6 +158,51 @@ export function startScheduler() {
   every('*/15 * * * *', async () => {
     try { await Promise.all([runSlaCheck(), runCriticalNotificationEscalation(), runOperationalExceptionSweep()]); }
     catch (e) { logger.error({ err: e.message }, 'SLA/critical acknowledgement check failed'); }
+  });
+
+  // Hourly — payment requests: escalate approvals waiting past the chain's limit, chase overdue payments.
+  every('5 * * * *', async () => {
+    try { logger.info({ result: await runPaymentRequestSweep() }, 'payment request sweep complete'); }
+    catch (e) { logger.error({ err: e.message }, 'payment request sweep failed'); }
+  });
+
+  // Hourly — purchase requisitions: escalate approvals waiting past the purchase chain's limit.
+  every('10 * * * *', async () => {
+    try { logger.info({ result: await runPurchaseSweep() }, 'purchase requisition sweep complete'); }
+    catch (e) { logger.error({ err: e.message }, 'purchase requisition sweep failed'); }
+  });
+
+  // Hourly — workshop: job cards past their stage limit (Workshop → job card settings) are escalated.
+  every('25 * * * *', async () => {
+    try { logger.info({ result: await runStageEscalationSweep() }, 'workshop stage escalation sweep complete'); }
+    catch (e) { logger.error({ err: e.message }, 'workshop stage escalation sweep failed'); }
+  });
+
+  // Daily 06:50 — ICT: raise the renewal payment request of auto-renewing subscriptions due soon.
+  every('50 6 * * *', async () => {
+    try { logger.info({ result: await runIctRenewalSweep() }, 'ICT renewal sweep complete'); }
+    catch (e) { logger.error({ err: e.message }, 'ICT renewal sweep failed'); }
+  });
+
+  // Daily 07:10 — workshop: job cards past their expected-ready date, to the workshop and Operations.
+  every('10 7 * * *', async () => {
+    try { logger.info({ result: await runWorkshopEtaSweep() }, 'workshop ETA sweep complete'); }
+    catch (e) { logger.error({ err: e.message }, 'workshop ETA sweep failed'); }
+  });
+
+  // Daily 06:40 — fuel: tell the workshop and fleet managers about trucks using far more fuel than the fleet.
+  every('40 6 * * *', async () => {
+    try { logger.info({ result: await runFuelAbnormalSweep() }, 'fuel abnormal-use sweep complete'); }
+    catch (e) { logger.error({ err: e.message }, 'fuel abnormal-use sweep failed'); }
+  });
+
+  // Daily 06:20 — insurance: expire ended policies, remind about expiry and instalments to request,
+  // and chase claims that have not moved.
+  every('20 6 * * *', async () => {
+    try { logger.info({ result: await runInsuranceSweep() }, 'insurance sweep complete'); }
+    catch (e) { logger.error({ err: e.message }, 'insurance sweep failed'); }
+    try { logger.info({ result: await runClaimsSweep() }, 'insurance claims sweep complete'); }
+    catch (e) { logger.error({ err: e.message }, 'insurance claims sweep failed'); }
   });
 
   // Every minute — SHEQ acknowledgement and resolution reminders/escalations.

@@ -1,11 +1,12 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-const db = vi.hoisted(() => ({ expenses: new Map(), history: [] }));
+const db = vi.hoisted(() => ({ expenses: new Map(), history: [], planned: [] }));
 
 vi.mock('../src/config/prisma.js', () => ({
   default: {
     trip: { findFirst: vi.fn(async ({ where }) => (where.id === 't1' ? { id: 't1', vehicleId: 'v1', driverId: 'd1', routeId: 'r1' } : null)) },
     expenseCategoryConfig: { findMany: vi.fn(async () => []) },
+    tripPlannedCharge: { findMany: vi.fn(async ({ where }) => db.planned.filter((c) => c.tripId === where.tripId && where.OR.some((o) => o.categoryCode === c.categoryCode))) },
     tripExpense: {
       findUnique: vi.fn(async ({ where }) => db.expenses.get(where.id) || null),
       findFirst: vi.fn(async ({ where }) => {
@@ -15,6 +16,7 @@ vi.mock('../src/config/prisma.js', () => ({
       }),
       create: vi.fn(async ({ data }) => { const row = { id: `e${db.expenses.size + 1}`, createdAt: new Date(), ...data }; db.expenses.set(row.id, row); return row; }),
       update: vi.fn(async ({ where, data }) => { const row = { ...db.expenses.get(where.id), ...data }; db.expenses.set(where.id, row); return row; }),
+      aggregate: vi.fn(async ({ where }) => ({ _sum: { amount: [...db.expenses.values()].filter((e) => e.tripId === where.tripId && !where.status.notIn.includes(e.status) && where.OR.some((o) => o.categoryCode === e.categoryCode)).reduce((s, e) => s + Number(e.amount), 0) } })),
       // Status changes are conditional (only if the status is still what was read).
       updateMany: vi.fn(async ({ where, data }) => {
         const row = db.expenses.get(where.id);
@@ -48,7 +50,7 @@ const run = (handler, req) => new Promise((resolve) => {
 });
 const tm = (id = 'u1') => ({ id, role: 'TRANSPORT_MANAGER', companyId: 'cA' });
 
-beforeEach(() => { db.expenses.clear(); db.history.length = 0; });
+beforeEach(() => { db.expenses.clear(); db.history.length = 0; db.planned = []; });
 
 describe('trip expenses (extended)', () => {
   it('records the configurable category, links trip truck/driver/route and writes history', async () => {
@@ -57,6 +59,20 @@ describe('trip expenses (extended)', () => {
     expect(body.data).toMatchObject({ category: 'OTHER', categoryCode: 'LASHING', vehicleId: 'v1', driverId: 'd1', routeId: 'r1', paymentMethod: 'CASH', status: 'SUBMITTED', payee: 'Port gang' });
     expect(db.history).toEqual([expect.objectContaining({ action: 'CREATE', toStatus: 'SUBMITTED' })]);
     expect(chain.onSubmitted).toHaveBeenCalledWith(expect.objectContaining({ id: body.data.id }), 'u1');
+  });
+
+  it('keeps what the plan had left for the category, and the emergency flag, for the approvers', async () => {
+    db.planned = [{ tripId: 't1', categoryCode: 'TOLL', plannedAmount: 30000, currency: 'TZS' }];
+    const first = await run(fleet.createExpense, { user: tm(), body: { tripId: 't1', categoryCode: 'TOLL', amount: 20000, submit: true } });
+    if (first.error) throw first.error;
+    expect(first.body.data).toMatchObject({ plannedAmount: 30000, isEmergency: false });
+    const second = await run(fleet.createExpense, { user: tm(), body: { tripId: 't1', categoryCode: 'TOLL', amount: 25000, expenseDate: '2026-11-21', submit: true, isEmergency: true } });
+    if (second.error) throw second.error;
+    expect(second.body.data).toMatchObject({ plannedAmount: 10000, isEmergency: true });
+    // Nothing planned for it: an additional expense, no plan figure.
+    const extra = await run(fleet.createExpense, { user: tm(), body: { tripId: 't1', categoryCode: 'LASHING', amount: 90000, submit: true } });
+    if (extra.error) throw extra.error;
+    expect(extra.body.data.plannedAmount).toBeNull();
   });
 
   it('refuses a duplicate of the same trip, category, amount and day', async () => {
