@@ -27,6 +27,7 @@ import * as payroll from '../controllers/finance/payrollController.js';
 import * as stm from '../controllers/finance/statementsController.js';
 import * as mileage from '../controllers/finance/mileageController.js';
 import * as payreq from '../controllers/paymentRequestsController.js';
+import * as cashfc from '../controllers/finance/cashForecastController.js';
 import { MILEAGE_RELEASE_ROLES } from '../services/fleet/tripStart.service.js';
 import { docUpload } from '../controllers/filesController.js';
 
@@ -68,6 +69,10 @@ router.get('/routes', COSTING, CACHED, reports.routeProfitability);
 router.get('/payment-requests', VIEW, payreq.queue);
 router.get('/payment-requests/summary', VIEW, payreq.summary);
 router.get('/payment-requests/forecast', VIEW, payreq.forecast);
+// 13-week rolling cash forecast; Finance officers and above add manual entries.
+router.get('/cash-forecast', VIEW, cashfc.getCashForecast);
+router.post('/cash-forecast/entries', VERIFY, cashfc.addCashForecastEntry);
+router.delete('/cash-forecast/entries/:id', VERIFY, cashfc.deleteCashForecastEntry);
 router.get('/payment-requests/:id', VIEW, payreq.financeDetail);
 router.post('/payment-requests/:id/schedule', VERIFY, payreq.schedule);
 router.post('/payment-requests/:id/pay', RECORD, payreq.pay);

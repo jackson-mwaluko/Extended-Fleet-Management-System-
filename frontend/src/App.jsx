@@ -188,6 +188,7 @@ const FinanceCustomerLedger = lazyWithRetry(() => import('./pages/finance/Ledger
 const FinanceVendorLedger = lazyWithRetry(() => import('./pages/finance/Ledgers.jsx').then((m) => ({ default: m.VendorLedger })));
 const FinanceBankRec = lazyWithRetry(() => import('./pages/finance/BankReconciliation.jsx'));
 const FinancePaymentRequests = lazyWithRetry(() => import('./pages/finance/PaymentRequests.jsx'));
+const FinanceCashForecast = lazyWithRetry(() => import('./pages/finance/CashForecast.jsx'));
 const Driver360 = lazyWithRetry(() => import('./pages/fleet/Driver360.jsx'));
 const DriverProfile = lazyWithRetry(() => import('./pages/fleet/DriverProfile.jsx'));
 const FleetQrDetails = lazyWithRetry(() => import('./pages/fleet/FleetQrDetails.jsx'));
@@ -357,6 +358,7 @@ export default function App() {
         <Route path="finance/receivables" element={<FinanceAccess><FinanceReceivables /></FinanceAccess>} />
         <Route path="finance/payables" element={<FinanceAccess><FinancePayables /></FinanceAccess>} />
         <Route path="finance/payment-requests" element={<FinanceAccess><FinancePaymentRequests /></FinanceAccess>} />
+        <Route path="finance/cash-forecast" element={<FinanceAccess><FinanceCashForecast /></FinanceAccess>} />
         <Route path="finance/expenses" element={<FinanceAccess><FinanceExpenses /></FinanceAccess>} />
         <Route path="finance/cash" element={<FinanceAccess><FinanceCash /></FinanceAccess>} />
         <Route path="finance/transactions" element={<FinanceAccess><FinanceTransactions /></FinanceAccess>} />

@@ -396,6 +396,7 @@ export const NAV = [
       { label: 'Insurance Policies', path: '/compliance/insurance', icon: FactCheckIcon, roles: FINANCE_VIEW_ROLES },
       { label: 'Expenses', path: '/finance/expenses', icon: PaymentsIcon, roles: FINANCE_VIEW_ROLES },
       { label: 'Cash & Bank', path: '/finance/cash', icon: SavingsIcon, roles: FINANCE_VIEW_ROLES },
+      { label: 'Cash Forecast', path: '/finance/cash-forecast', icon: QueryStatsIcon, roles: FINANCE_VIEW_ROLES },
       { label: 'All Transactions', path: '/finance/transactions', icon: TransactionsIcon, roles: FINANCE_VIEW_ROLES },
     ]},
     { section: 'Accounting', items: [

@@ -49,7 +49,7 @@ export function payrollMonths(items, { now, until }) {
 }
 
 /** Unpaid net pay and statutory liabilities of locked payroll, as forecast items. */
-async function payrollItems(companyWhere) {
+export async function payrollItems(companyWhere) {
   const runs = await prisma.payrollRun.findMany({
     where: { ...companyWhere, status: { in: UNPAID_PAYROLL_RUN } },
     select: { id: true, periodId: true, status: true, totalNet: true, currency: true },
