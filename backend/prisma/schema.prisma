@@ -12219,3 +12219,48 @@ model ComponentEvent {
   @@index([vehicleId, createdAt])
   @@index([jobId])
 }
+
+// ── Finance: versioned annual budgets ────────────────────────────────────────
+// One company, one calendar year, many versions. A version is prepared as a
+// DRAFT, SUBMITTED for approval, and APPROVED by someone other than the
+// submitter; approving it SUPERSEDES the year's previously approved version.
+model FinBudget {
+  id              String    @id @default(cuid())
+  companyId       String
+  fiscalYear      Int
+  version         Int
+  name            String
+  status          String    @default("DRAFT") // DRAFT | SUBMITTED | APPROVED | SUPERSEDED
+  currency        String    @default("TZS")
+  ownerId         String?
+  assumptions     String?
+  basedOnId       String?
+  submittedAt     DateTime?
+  submittedById   String?
+  approvedAt      DateTime?
+  approvedById    String?
+  rejectedAt      DateTime?
+  rejectedById    String?
+  rejectionReason String?
+  supersededAt    DateTime?
+  createdById     String?
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+  lines           FinBudgetLine[]
+
+  @@unique([companyId, fiscalYear, version])
+  @@index([companyId, fiscalYear, status])
+}
+
+model FinBudgetLine {
+  id         String    @id @default(cuid())
+  budgetId   String
+  budget     FinBudget @relation(fields: [budgetId], references: [id], onDelete: Cascade)
+  accountKey String // a P&L posting key, e.g. REVENUE, COST:FUEL, PAYROLL_EXPENSE
+  month      Int // 1-12
+  amount     Decimal   @db.Decimal(16, 2)
+  note       String?
+
+  @@unique([budgetId, accountKey, month])
+  @@index([budgetId])
+}

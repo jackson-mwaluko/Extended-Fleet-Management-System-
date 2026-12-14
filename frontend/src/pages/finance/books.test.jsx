@@ -253,7 +253,7 @@ describe('business overview', () => {
 
   it('lists the accounting pages in the Finance menu', () => {
     const items = NAV.find((g) => g.group === 'Finance').children.find((s) => s.section === 'Accounting').items.map((i) => i.label);
-    expect(items).toEqual(['Business Overview', 'Financial Statements', 'Manual Journals', 'Customer Ledger', 'Vendor Ledger', 'Bank Reconciliation']);
+    expect(items).toEqual(['Business Overview', 'Financial Statements', 'Budgets', 'Manual Journals', 'Customer Ledger', 'Vendor Ledger', 'Bank Reconciliation']);
   });
 });
 

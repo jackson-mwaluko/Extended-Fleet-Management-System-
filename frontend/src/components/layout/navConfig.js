@@ -402,6 +402,7 @@ export const NAV = [
     { section: 'Accounting', items: [
       { label: 'Business Overview', path: '/finance/overview', icon: InsightsIcon, roles: FINANCE_VIEW_ROLES },
       { label: 'Financial Statements', path: '/finance/statements', icon: SummarizeIcon, roles: FINANCE_VIEW_ROLES },
+      { label: 'Budgets', path: '/finance/budgets', icon: AccountBalanceIcon, roles: FINANCE_VIEW_ROLES },
       { label: 'Manual Journals', path: '/finance/journals', icon: AccountTreeIcon, roles: FINANCE_VIEW_ROLES },
       { label: 'Customer Ledger', path: '/finance/ledgers/customers', icon: PeopleAltIcon, roles: FINANCE_VIEW_ROLES },
       { label: 'Vendor Ledger', path: '/finance/ledgers/vendors', icon: StorefrontIcon, roles: FINANCE_VIEW_ROLES },

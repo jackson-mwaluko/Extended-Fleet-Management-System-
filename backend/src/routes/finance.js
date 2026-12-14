@@ -28,6 +28,7 @@ import * as stm from '../controllers/finance/statementsController.js';
 import * as mileage from '../controllers/finance/mileageController.js';
 import * as payreq from '../controllers/paymentRequestsController.js';
 import * as cashfc from '../controllers/finance/cashForecastController.js';
+import * as budgets from '../controllers/finance/budgetsController.js';
 import { MILEAGE_RELEASE_ROLES } from '../services/fleet/tripStart.service.js';
 import { docUpload } from '../controllers/filesController.js';
 
@@ -73,6 +74,15 @@ router.get('/payment-requests/forecast', VIEW, payreq.forecast);
 router.get('/cash-forecast', VIEW, cashfc.getCashForecast);
 router.post('/cash-forecast/entries', VERIFY, cashfc.addCashForecastEntry);
 router.delete('/cash-forecast/entries/:id', VERIFY, cashfc.deleteCashForecastEntry);
+// Versioned annual budgets: officers and above prepare, approvers approve (never their own).
+router.get('/budgets', VIEW, budgets.listBudgets);
+router.post('/budgets', VERIFY, budgets.postBudget);
+router.get('/budgets/:id', VIEW, budgets.getBudget);
+router.put('/budgets/:id', VERIFY, budgets.putBudget);
+router.delete('/budgets/:id', VERIFY, budgets.removeBudget);
+router.post('/budgets/:id/submit', VERIFY, budgets.transition('SUBMIT'));
+router.post('/budgets/:id/approve', APPROVE, budgets.transition('APPROVE'));
+router.post('/budgets/:id/reject', APPROVE, budgets.transition('REJECT'));
 router.get('/payment-requests/:id', VIEW, payreq.financeDetail);
 router.post('/payment-requests/:id/schedule', VERIFY, payreq.schedule);
 router.post('/payment-requests/:id/pay', RECORD, payreq.pay);
