@@ -217,11 +217,13 @@ export async function createBudget({ companyId, fiscalYear, name, assumptions, o
   const year = Number(fiscalYear);
   if (!yearOk(year)) throw ApiError.badRequest('Choose a year');
   let lines = [];
+  let copiedInputs = null;
   if (start === 'COPY') {
     if (!basedOnId) throw ApiError.badRequest('Choose the version to copy');
     const src = await loadBudget(basedOnId);
     if (src.companyId !== companyId) throw ApiError.notFound('Budget not found');
     lines = src.lines.map((l) => ({ accountKey: l.accountKey, month: l.month, amount: Number(l.amount), note: l.note }));
+    copiedInputs = src.builderInputs || null;
   } else if (start === 'ACTUALS') {
     const uplift = Number(upliftPct || 0);
     if (!Number.isFinite(uplift) || uplift < -100 || uplift > 500) throw ApiError.badRequest('The change must be between -100% and 500%');
@@ -244,6 +246,7 @@ export async function createBudget({ companyId, fiscalYear, name, assumptions, o
         companyId, fiscalYear: year, version, currency, name: String(name || '').trim() || `${year} budget v${version}`,
         assumptions: assumptions ? String(assumptions).slice(0, 4000) : null, ownerId: ownerId || user.id,
         basedOnId: start === 'COPY' ? basedOnId : null, createdById: user.id,
+        ...(copiedInputs ? { builderInputs: copiedInputs } : {}),
       },
     });
     if (lines.length) await tx.finBudgetLine.createMany({ data: cleanLines(lines).map((l) => ({ ...l, budgetId: b.id })) });

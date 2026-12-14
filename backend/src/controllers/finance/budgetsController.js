@@ -12,6 +12,7 @@ import { financeScope, writeCompany } from '../../services/finance/guards.js';
 import {
   annualByAccount, budgetAccounts, budgetVsActual, createBudget, deleteBudget, loadBudget, transitionBudget, updateBudget,
 } from '../../services/finance/budgets.service.js';
+import { applyBuild, cachedBaseline, calculateBudget, cleanDrivers, defaultDrivers, diffAgainst } from '../../services/finance/budgetBuilder.service.js';
 
 async function owned(req) {
   const b = await loadBudget(String(req.params.id));
@@ -100,4 +101,44 @@ export const removeBudget = asyncHandler(async (req, res) => {
   await deleteBudget(b);
   await log(req, 'BUDGET_DELETE', b);
   res.json({ success: true });
+});
+
+// ── Budget Builder ─────────────────────────────────────────────────────────
+
+/** The company and year the builder works on: a draft's, or the acting company and a year. */
+async function builderScope(req, src) {
+  if (src.budgetId) {
+    const b = await loadBudget(String(src.budgetId));
+    if (!(await canAccessCompany(req.user, b.companyId))) throw ApiError.notFound('Budget not found');
+    return { companyId: b.companyId, year: b.fiscalYear, budget: b };
+  }
+  const year = Number(src.year);
+  if (!Number.isInteger(year) || year < 2000 || year > 2100) throw ApiError.badRequest('Choose a year');
+  return { companyId: await writeCompany(req, src.companyId), year, budget: null };
+}
+
+/** GET /finance/budgets/builder/start?year=|budgetId=&refresh=1 — baseline and starting drivers. */
+export const builderStart = asyncHandler(async (req, res) => {
+  const { companyId, year, budget } = await builderScope(req, req.query);
+  const baseline = await cachedBaseline(companyId, year, { refresh: req.query.refresh === '1' });
+  const saved = budget?.builderInputs || null;
+  res.json({ success: true, data: { baseline, drivers: saved || defaultDrivers(baseline), savedDrivers: !!saved, builtAt: budget?.builtAt || null } });
+});
+
+/** POST /finance/budgets/builder/calculate — the budget the drivers give, against the draft's lines. */
+export const builderCalculate = asyncHandler(async (req, res) => {
+  const body = req.body || {};
+  const { companyId, year, budget } = await builderScope(req, body);
+  const drivers = cleanDrivers(body.drivers);
+  const calc = calculateBudget(await cachedBaseline(companyId, year), drivers);
+  res.json({ success: true, data: { ...calc, diff: diffAgainst(calc.rows, budget?.lines || []) } });
+});
+
+/** POST /finance/budgets/:id/build — apply chosen accounts to the draft. */
+export const builderApply = asyncHandler(async (req, res) => {
+  const b = await owned(req);
+  const body = req.body || {};
+  const out = await applyBuild(b, { drivers: body.drivers, accounts: Array.isArray(body.accounts) ? body.accounts : null, baseUpdatedAt: body.baseUpdatedAt }, req.user);
+  await log(req, 'BUDGET_BUILD', b, { accounts: out.applied, lines: out.lines, routes: (body.drivers?.routes || []).filter((r) => r.include).length });
+  res.json({ success: true, data: out });
 });

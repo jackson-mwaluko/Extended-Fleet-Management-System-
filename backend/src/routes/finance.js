@@ -77,6 +77,10 @@ router.delete('/cash-forecast/entries/:id', VERIFY, cashfc.deleteCashForecastEnt
 // Versioned annual budgets: officers and above prepare, approvers approve (never their own).
 router.get('/budgets', VIEW, budgets.listBudgets);
 router.post('/budgets', VERIFY, budgets.postBudget);
+// Budget Builder (before /budgets/:id so 'builder' is not read as an id).
+router.get('/budgets/builder/start', VERIFY, budgets.builderStart);
+router.post('/budgets/builder/calculate', VERIFY, budgets.builderCalculate);
+router.post('/budgets/:id/build', VERIFY, budgets.builderApply);
 router.get('/budgets/:id', VIEW, budgets.getBudget);
 router.put('/budgets/:id', VERIFY, budgets.putBudget);
 router.delete('/budgets/:id', VERIFY, budgets.removeBudget);

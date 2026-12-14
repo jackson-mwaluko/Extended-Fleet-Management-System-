@@ -14,12 +14,14 @@ import CopyIcon from '@mui/icons-material/ContentCopyRounded';
 import FillIcon from '@mui/icons-material/EastRounded';
 import DeleteIcon from '@mui/icons-material/DeleteOutlineRounded';
 import NoteIcon from '@mui/icons-material/StickyNote2Outlined';
+import BuildIcon from '@mui/icons-material/AutoGraphRounded';
 import { api } from '../../api/client.js';
 import { useApiData } from '../../api/useApiData.js';
 import { useAuth } from '../../context/AuthContext.jsx';
 import { useToast } from '../../context/ToastContext.jsx';
 import { ModernTable, PageHeader, Panel, SegmentTabs, actionButtonSx } from './modernUi.jsx';
 import { fmt, fmtDate } from './_ui.jsx';
+import BudgetBuilder from './BudgetBuilder.jsx';
 
 // Same lists as the API (services/finance/constants.js).
 const PREPARE_ROLES = ['SUPER_ADMIN', 'FINANCE_MANAGER', 'FINANCE_OFFICER', 'TREASURY', 'GCFO'];
@@ -281,6 +283,7 @@ export default function Budgets() {
   const [busy, setBusy] = useState(false);
   const [creating, setCreating] = useState(false);
   const [rejecting, setRejecting] = useState(false);
+  const [building, setBuilding] = useState(false);
   useEffect(() => { if (b) { setGrid(gridFromLines(b.lines)); setNotes(notesFromLines(b.lines)); setAssumptions(b.assumptions || ''); } }, [b]);
   const editable = canPrepare && b?.status === 'DRAFT';
   const dirty = useMemo(() => !!b && (JSON.stringify(linesFromGrid(grid, notes)) !== JSON.stringify(linesFromGrid(gridFromLines(b.lines), notesFromLines(b.lines))) || assumptions !== (b.assumptions || '')), [grid, notes, assumptions, b]);
@@ -336,6 +339,7 @@ export default function Budgets() {
           action={(
             <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap" useFlexGap>
               <StatusChip status={b.status} />
+              {editable && <Button size="small" startIcon={<BuildIcon />} onClick={() => setBuilding(true)} disabled={busy || dirty}>Build from FleetOps data</Button>}
               {editable && <Button size="small" onClick={save} disabled={busy || !dirty}>Save</Button>}
               {editable && <Button size="small" variant="contained" onClick={submit} disabled={busy}>Submit for approval</Button>}
               {editable && <Button size="small" color="error" onClick={remove} disabled={busy}>Delete</Button>}
@@ -361,6 +365,7 @@ export default function Budgets() {
       )}
       <NewVersionDialog open={creating} onClose={() => setCreating(false)} year={year} versions={versions} copyOf={pick} onDone={(id) => { setCreating(false); if (id) setSelectedId(id); list.refresh(); }} />
       <RejectDialog open={rejecting} onClose={() => setRejecting(false)} onSend={reject} />
+      {b && editable && <BudgetBuilder open={building} onClose={() => setBuilding(false)} budget={b} accounts={accounts} onApplied={() => { setBuilding(false); setView('plan'); refreshAll(); }} />}
     </Box>
   );
 }
