@@ -37,6 +37,9 @@ export const MANAGER_HOME_DASHBOARD = {
   PROCUREMENT_MANAGER: '/stores',
   PROCUREMENT_OFFICER: '/stores',
   PROCUREMENT_TRAINEE: '/stores',
+  FUEL_MANAGER: '/fuel',
+  FUEL_OFFICER: '/fuel',
+  FUEL_ASSISTANT: '/fuel',
 };
 
 export function useNavigationExperience() {

@@ -6,6 +6,8 @@ import { notify } from '../../services/notification.service.js';
 import { buildListWorkbook, firstCompanyName, sendWorkbook } from '../../utils/exporter.js';
 import * as svc from '../../services/advance/advance.service.js';
 import * as privacy from '../../services/advance/salaryPrivacy.service.js';
+import { ADVANCE_STAGE_PERMISSION, canDecideAdvanceStage, teamWhere } from '../../services/leaveApprover.service.js';
+import { roleHasPermission } from '../../config/permissions.js';
 
 const ok = (res, data, meta) => res.json({ success: true, data, ...(meta ? { meta } : {}) });
 const num = (v) => (v == null ? 0 : Number(v));
@@ -110,6 +112,10 @@ export const employeeLimits = {
 export const getRequest = asyncHandler(async (req, res) => {
   const r = await prisma.salaryAdvanceRequest.findUnique({ where: { id: req.params.id }, include: requestInclude });
   if (!r) throw ApiError.notFound('Request not found');
+  // Pay details: the employee, the reviewers and Treasury, or the employee's own manager.
+  const mine = r.employee?.userId === req.user.id;
+  const reviewer = [...Object.values(ADVANCE_STAGE_PERMISSION), 'advance.disburse'].some((p) => roleHasPermission(req.user.role, p));
+  if (!mine && !reviewer && !(await canDecideAdvanceStage(req.user, 'MANAGER', r.employee))) throw ApiError.notFound('Request not found');
   ok(res, r);
 });
 
@@ -151,12 +157,22 @@ const STAGE_STATUS = { MANAGER: 'PENDING_MANAGER', HR: 'PENDING_HR', FINANCE: 'P
 export const queue = asyncHandler(async (req, res) => {
   const stage = (req.query.stage || 'MANAGER').toUpperCase();
   const status = STAGE_STATUS[stage];
+  if (!status) throw ApiError.badRequest('Unknown stage');
   const where = { status, ...(companyOf(req) ? { companyId: companyOf(req) } : {}) };
+  // A stage's queue is for its approvers: the role's permission, or (Manager step) the employee's line manager.
+  if (!roleHasPermission(req.user.role, ADVANCE_STAGE_PERMISSION[stage])) {
+    if (stage !== 'MANAGER') return ok(res, []);
+    where.employee = teamWhere(req.user.id);
+  }
+  where.NOT = { employee: { userId: req.user.id } };
   ok(res, await prisma.salaryAdvanceRequest.findMany({ where, include: requestInclude, orderBy: { submittedAt: 'asc' } }));
 });
 
 export const decide = asyncHandler(async (req, res) => {
   const { stage, decision, comment } = req.body;
+  const found = await prisma.salaryAdvanceRequest.findUnique({ where: { id: req.params.id }, select: { employee: { select: { id: true } } } });
+  if (!found) throw ApiError.notFound('Request not found');
+  if (!(await canDecideAdvanceStage(req.user, String(stage || '').toUpperCase(), found.employee))) throw ApiError.forbidden('You do not approve this step of the advance');
   const result = await svc.decideAdvance(req.params.id, stage, req.user.id, decision, comment);
   await logActivity({ userId: req.user.id, action: `ADVANCE_${decision}`, entity: 'SalaryAdvanceRequest', entityId: req.params.id, metadata: { stage } });
   const r = await prisma.salaryAdvanceRequest.findUnique({ where: { id: req.params.id }, include: { employee: { select: { userId: true } } } });

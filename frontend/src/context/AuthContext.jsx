@@ -1,4 +1,5 @@
 import { createContext, useContext, useEffect, useState, useCallback } from 'react';
+import { uiUser } from '../utils/roleLadder.js';
 import { api, setAccessToken, requestRefresh, saveRefreshToken, clearRefreshToken, applyDefaultActingCompany, setActingCompany, syncActingCompanyFocus } from '../api/client.js';
 import { clearFleetPermissionCache } from '../utils/fleetPermissions.js';
 import { clearApiCache } from '../api/useApiData.js';
@@ -58,7 +59,7 @@ export function AuthProvider({ children }) {
         setAccessToken(token);
         const me = await api.get('/auth/me', { _silent: true });
         applyDefaultActingCompany(me.data.data);
-        setUser(me.data.data);
+        setUser(uiUser(me.data.data));
         prefetchPriorityRoutes(me.data.data?.role);
         // Restore the usable session as soon as its identity is known. Company
         // validation and module visibility can settle in the background.
@@ -93,14 +94,14 @@ export function AuthProvider({ children }) {
     const focusRequest = syncActingCompanyFocus();
     const moduleRequest = refreshModuleVisibility();
     setProfileReady(false);
-    setUser(signedInUser);
+    setUser(uiUser(signedInUser));
     prefetchPriorityRoutes(signedInUser?.role);
     void api.get('/auth/me', { _silent: true })
       .then((me) => {
         const completeUser = me.data?.data;
         if (!completeUser) return;
         applyDefaultActingCompany(completeUser);
-        setUser(completeUser);
+        setUser(uiUser(completeUser));
       })
       .catch(() => {}) // protected APIs remain the source of enforcement
       .finally(() => setProfileReady(true));
@@ -135,7 +136,7 @@ export function AuthProvider({ children }) {
     try {
       const { data } = await api.get('/auth/me');
       clearFleetPermissionCache();
-      setUser(data.data);
+      setUser(uiUser(data.data));
       await refreshModuleVisibility();
       return data.data;
     } catch {

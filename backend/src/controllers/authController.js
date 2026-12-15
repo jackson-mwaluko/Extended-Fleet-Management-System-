@@ -1,4 +1,6 @@
 import crypto from 'node:crypto';
+import { ROLE_LABELS, baseRoleOf, roleLevel } from '../config/roleLadder.js';
+import { withAdvanceReview, withLeaveApproval } from '../services/leaveApprover.service.js';
 import { assertMayGrantRole } from '../services/access/userAdmin.js';
 import { canChooseCurrencyFrom, currencyRateExpired } from '../utils/displayCurrency.js';
 import { getModuleVisibility } from '../services/moduleVisibility.service.js';
@@ -292,7 +294,7 @@ export const me = asyncHandler(async (req, res) => {
     // the database is remote (~145ms per round trip), so running any of them in
     // sequence is directly felt at sign-in. One wave, not three.
     // Dynamic RBAC (Phase 1): unified permission set, company access, authorities.
-    const [fleetPermissions, permsSet, companyAccess, authorities, modules, keptStores] = await Promise.all([
+    const [fleetPermissions, permsSet, companyAccess, authorities, modules, keptStores, hrPermissions] = await Promise.all([
       fleetPermissionsForUser(user),
       resolveUserPermissions(user.id, req.actingCompanyId || user.companyId),
       resolveCompanyAccess(user.id),
@@ -300,10 +302,14 @@ export const me = asyncHandler(async (req, res) => {
       getModuleVisibility(user.companyId || null).catch(() => ({})),
       // Store keepers (of any role) get Stores & Procurement in their menu.
       prisma.storeWarehouse.count({ where: { keeperId: user.id, isActive: true } }).catch(() => 0),
+      // Line managers of any role approve their team's leave.
+      withLeaveApproval(user, permissionsForRole(user.role)).then((p) => withAdvanceReview(user, p)),
     ]);
     return {
       ...publicUser(user),
-      hrPermissions: permissionsForRole(user.role), fleetPermissions,
+      hrPermissions, fleetPermissions,
+      // The role ladder: the department role menus and homes follow, and the level.
+      baseRole: baseRoleOf(user.role), roleLevel: roleLevel(user.role).level, roleDepartment: roleLevel(user.role).department, roleLabel: ROLE_LABELS[user.role] || null,
       permissions: [...permsSet],
       companyAccess,
       authorities: authorities.map((a) => ({ companyId: a.companyId, authorityType: a.authorityType, status: a.assignmentStatus, effectiveFrom: a.effectiveFrom, effectiveTo: a.effectiveTo })),

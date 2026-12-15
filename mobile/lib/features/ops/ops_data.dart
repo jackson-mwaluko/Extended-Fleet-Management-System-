@@ -6,6 +6,8 @@ import '../../core/resource.dart';
 import '../../core/session.dart';
 import '../../core/sync.dart';
 import '../approvals/approvals_data.dart';
+import '../hr/hr_data.dart';
+import '../leave/leave_data.dart';
 import 'package:image_picker/image_picker.dart';
 
 /// GET /fleet/my-fleet — TCs see their own trucks (plus accepted handovers);
@@ -80,7 +82,7 @@ bool rowNeedsAttention(Json row) {
 
 // ── Approvals inbox ─────────────────────────────────────────────────────────
 
-enum ApprovalKind { trip, fuel, expense, payment, mileage, fine, logbook, overstay, handover }
+enum ApprovalKind { trip, fuel, expense, payment, mileage, fine, logbook, overstay, handover, leave, advance }
 
 class ApprovalItem {
   ApprovalItem({
@@ -348,6 +350,40 @@ final approvalsProvider = FutureProvider.autoDispose<List<ApprovalItem>>((ref) a
             rejectLabel: 'Decline',
             approve: ({litres}) => api.post('/fleet/handovers/invites/${invite.str('id')}/respond', {'decision': 'ACCEPT'}),
             reject: (reason) => api.post('/fleet/handovers/invites/${invite.str('id')}/respond', {'decision': 'DECLINE', 'responseNote': reason}),
+          ));
+        }
+      }
+    }),
+    // Leave from the people who report to this manager (any role can be a line manager).
+    source(session.leaveApprove, () async {
+      for (final r in asJsonList(await api.get('/leave/approvals', cache: false))) {
+        items.add(ApprovalItem(
+          kind: ApprovalKind.leave,
+          id: 'leave:${r.str('id')}',
+          title: '${leaveEmployeeName(r)} · ${r.number('totalDays')?.toString().replaceFirst(RegExp(r'\.0$'), '') ?? '—'} days',
+          subtitle: join([r.obj('leaveType')?.str('name'), '${r.str('startDate')?.substring(0, 10) ?? ''} → ${r.str('endDate')?.substring(0, 10) ?? ''}', r.str('reason')]),
+          status: r.str('status'),
+          at: r.date('submittedAt'),
+          approve: ({litres}) => api.post('/leave/requests/${r.str('id')}/approve', const {}),
+          reject: (reason) => api.post('/leave/requests/${r.str('id')}/reject', {'comment': reason}),
+        ));
+      }
+    }),
+    // Salary advances at a step this person decides (the Manager step for line managers).
+    source(session.advanceReview, () async {
+      for (final stage in session.advanceReviewStages) {
+        for (final r in asJsonList(await api.get('/advances/queue', query: {'stage': stage}, cache: false))) {
+          final row = {...r, '_stage': stage};
+          items.add(ApprovalItem(
+            kind: ApprovalKind.advance,
+            id: 'advance:${r.str('id')}:$stage',
+            title: 'Salary advance · ${employeeName(r.obj('employee'))}',
+            subtitle: join([r.str('reason'), r.number('numberOfInstallments') == null ? null : '${r.number('numberOfInstallments')!.round()} instalments']),
+            amount: r.number('approvedAmount') ?? r.number('requestedAmount'),
+            status: r.str('status'),
+            at: r.date('submittedAt'),
+            approve: ({litres}) => decideAdvance(api, row, 'APPROVED', null),
+            reject: (reason) => decideAdvance(api, row, 'REJECTED', reason),
           ));
         }
       }

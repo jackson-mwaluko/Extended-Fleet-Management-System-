@@ -6,6 +6,7 @@
 // every active user in those roles; grants can still extend their access.
 
 import { EXECUTIVE_ACCESS, PERMISSIONS } from './accessModel.js';
+import { LADDER_ROLES, limitPermissions } from './roleLadder.js';
 
 export const FLEET_PERMISSIONS = [
   { key: 'fleet.fuel.view', category: 'Fuel', description: 'View fuel requests and consumption without allocating or approving' },
@@ -288,6 +289,8 @@ export const FLEET_ROLE_BUNDLES = {
     'fleet.fuel.prep', 'fleet.fuel.station.manage', 'fleet.fuel.price.manage', 'fleet.fuel.loss.open', 'fleet.fuel.loss.decide', 'fleet.fuel.settings', 'fleet.fuel.route.manage',
     'fleet.vehicle.view', 'fleet.trip.view', 'fleet.route.view', 'fleet.booking.view', 'fleet.logbook.view', 'fleet.logbook.verify', 'fleet.report.view', 'fleet.report.export',
   ],
+  // Fuel Assistant: the day-to-day work only — preparing fuel and recording fills. No approvals, allocation, prices or loss decisions.
+  FUEL_ASSISTANT: ['fleet.dashboard.view', 'fleet.fuel.view', 'fleet.fuel.prep', 'fleet.fuel.issue', 'fleet.vehicle.view', 'fleet.trip.view', 'fleet.route.view', 'fleet.booking.view'],
   // HR: receives confirmed fuel loss cases and records their recovery.
   HR_MANAGER: ['fleet.fuel.recovery.manage'],
   // Tracking Officer: verifies/corrects telematics-driven violations. No trip edit.
@@ -366,6 +369,13 @@ export const FLEET_ROLE_BUNDLES = {
 };
 
 // Some Fleet workspaces are part of the job itself, not optional add-on access.
+// The role ladder: each new level gets its department role's Fleet bundle, limited
+// (no decisions for Officers built on a Manager and for Assistants; views and
+// requests only for Interns).
+for (const [role, { base, restriction }] of Object.entries(LADDER_ROLES)) {
+  if (FLEET_ROLE_BUNDLES[base] && !FLEET_ROLE_BUNDLES[role]) FLEET_ROLE_BUNDLES[role] = limitPermissions(FLEET_ROLE_BUNDLES[base], restriction);
+}
+
 // Existing TC/Driver accounts may pre-date newer FleetAccessGrant rows, so these
 // two operational roles always inherit their baseline bundle. Explicit grants can
 // still add access outside the baseline; row-level Fleet scoping remains enforced.
@@ -379,6 +389,10 @@ export const FLEET_MANDATORY_ROLE_BUNDLES = new Set([
   // Finance leadership's Financials workspace must follow the matrix directly,
   // including accounts created before the permission existed.
   'FINANCE_MANAGER',
+  // The fuel team's roles are their Fuel module work.
+  'FUEL_MANAGER', 'FUEL_OFFICER', 'FUEL_ASSISTANT',
+  // Ladder roles whose department role always has its bundle.
+  ...Object.entries(LADDER_ROLES).filter(([, l]) => ['TRANSPORT_COORDINATOR', 'FUEL_OFFICER', 'FUEL_ASSISTANT', 'FUEL_MANAGER', 'FINANCE_MANAGER'].includes(l.base)).map(([role]) => role),
 ]);
 
 export const mandatoryFleetPermissionsForRole = (role) => (

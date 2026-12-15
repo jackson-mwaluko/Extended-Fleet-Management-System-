@@ -130,6 +130,8 @@ export const NAV = [
       // managers reach approvals, whatever their sidebar focus.
       { label: 'My Leave', path: '/leave/my', icon: BeachAccessIcon, hrPerm: 'leave.self.view' },
       { label: 'Leave Approvals', path: '/leave/approvals', icon: FactCheckIcon, hrAnyPerm: ['leave.team.approve', 'leave.hr.manage'] },
+      // Salary advances at a step this person decides (line managers take the Manager step).
+      { label: 'Advance Approvals', path: '/advances/approvals', icon: FactCheckIcon, hrAnyPerm: ['advance.team.review', 'advance.hr.review', 'advance.finance.review', 'advance.final.approve', 'advance.disburse'] },
       // Trip expenses on their approval chain (who approved, who is next). Not for drivers.
       { label: 'Expense Approvals', path: '/approvals', icon: FactCheckIcon, hideForRoles: ['DRIVER'] },
       { label: 'Team Calendar', path: '/leave/calendar', icon: CalendarMonthIcon, hrPerm: 'leave.team.view' },

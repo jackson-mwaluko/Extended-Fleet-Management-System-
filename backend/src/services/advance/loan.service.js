@@ -1,6 +1,7 @@
 import prisma from '../../config/prisma.js';
 import { generateSchedule } from './amortization.service.js';
 import { MAX_TERM, termLabel } from './terms.js';
+import { buildLoanStages, loanSteps } from '../approvals/hrChains.service.js';
 
 const num = (v) => (v == null ? 0 : Number(v));
 const LOAN_STAGES = ['MANAGER', 'FINANCE', 'FINAL'];
@@ -44,7 +45,8 @@ export async function submitLoan(loanId) {
   const loan = await prisma.employeeLoan.findUnique({ where: { id: loanId } });
   if (!loan) throw Object.assign(new Error('Loan not found'), { status: 404 });
   await prisma.loanApproval.deleteMany({ where: { loanId } });
-  await prisma.loanApproval.createMany({ data: LOAN_STAGES.map((stage, i) => ({ companyId: loan.companyId, loanId, stage, sequence: i })) });
+  const stages = buildLoanStages(await loanSteps(loan.companyId));
+  await prisma.loanApproval.createMany({ data: stages.map((stage, i) => ({ companyId: loan.companyId, loanId, stage, sequence: i })) });
   return prisma.employeeLoan.update({ where: { id: loanId }, data: { status: 'PENDING_APPROVAL', submittedAt: new Date() } });
 }
 
@@ -54,6 +56,9 @@ export async function decideLoan(loanId, stage, userId, decision, comment) {
   const current = loan.approvals.find((a) => a.stage === stage);
   if (!current) throw Object.assign(new Error('Stage not in this loan'), { status: 400 });
   if (current.decision === 'APPROVED') throw Object.assign(new Error('Stage already approved'), { status: 400 });
+  // Steps are decided in order: an earlier step still waiting blocks this one.
+  const waiting = loan.approvals.find((a) => a.sequence < current.sequence && a.decision !== 'APPROVED');
+  if (waiting) throw Object.assign(new Error(`This loan is waiting for the ${waiting.stage.toLowerCase()} step first.`), { status: 409 });
   const applicant = await prisma.employee.findUnique({ where: { id: loan.employeeId }, select: { userId: true } });
   if (applicant?.userId === userId) throw Object.assign(new Error('You cannot approve your own loan.'), { status: 403 });
 

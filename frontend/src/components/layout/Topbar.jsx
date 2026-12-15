@@ -327,7 +327,7 @@ export default function Topbar({ onMenuClick, onToggleCollapse, collapsed, drawe
               <Avatar src={user?.avatarUrl || undefined} sx={{ width: 38, height: 38, bgcolor: 'primary.main', fontSize: 14, fontWeight: 700 }}>{initials}</Avatar>
               <Box sx={{ minWidth: 0 }}>
                 <Typography variant="subtitle2" noWrap>{user?.firstName} {user?.lastName}</Typography>
-                <Typography variant="caption" color="text.secondary">{fleetDriverText(lang, ROLE_LABELS[user?.role] || String(user?.role || 'User').replace(/_/g, ' '))}</Typography>
+                <Typography variant="caption" color="text.secondary">{fleetDriverText(lang, user?.roleLabel || ROLE_LABELS[user?.role] || String(user?.role || 'User').replace(/_/g, ' '))}</Typography>
               </Box>
             </Stack>
           </Box>

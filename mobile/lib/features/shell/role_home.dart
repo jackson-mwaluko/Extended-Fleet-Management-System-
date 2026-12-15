@@ -42,6 +42,7 @@ import '../hr/hr_home_tab.dart';
 import '../hr/hr_people_tab.dart';
 import '../leave/leave_data.dart';
 import '../procurement/procurement_data.dart';
+import '../procurement/procurement_home.dart';
 import '../procurement/procurement_screens.dart';
 import '../procurement/receiving_screens.dart';
 
@@ -197,11 +198,13 @@ class RoleHome extends ConsumerWidget {
           me,
         ],
       Persona.procurement => [
+          RoleTab(label: tr('Procurement'), icon: Iconsax.home_2, builder: (_) => const ProcurementHomeTab()),
           RoleTab(label: tr('Queue'), icon: Iconsax.box, builder: (_) => const PurchaseQueueScreen(asTab: true)),
           if (session.goodsReceiving) RoleTab(label: tr('Receive'), icon: Iconsax.box_tick, builder: (_) => const GoodsReceivingScreen(asTab: true)),
           // The Procurement Manager can sit on purchase approval chains.
           if (session.role == 'PROCUREMENT_MANAGER') approvals else RoleTab(label: tr('Requests'), icon: Iconsax.shopping_cart, builder: (_) => const MyPurchaseRequestsScreen(asTab: true)),
-          issues,
+          // Five tabs at most: Issues stays reachable from Me when Receive is shown.
+          if (!session.goodsReceiving) issues,
           me,
         ],
       Persona.general => [

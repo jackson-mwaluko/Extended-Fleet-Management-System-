@@ -268,10 +268,10 @@ export default function ClockDialog({ open, type, onClose, onDone }) {
         {problem && <Alert severity="error" sx={{ mb: 2, borderRadius: '12px', fontSize: TYPE.body }}>{problem}</Alert>}
 
         {(step === 'camera' || step === 'review' || step === 'sending') && (
-          <Box sx={{ position: 'relative', borderRadius: '16px', overflow: 'hidden', bgcolor: '#0f172a', aspectRatio: '4 / 3' }}>
+          <Box sx={{ position: 'relative', borderRadius: '16px', overflow: 'hidden', bgcolor: '#0f172a', aspectRatio: '4 / 3', '& > video, & > img': { position: 'absolute', inset: 0, width: '100%', height: '100%', objectFit: 'contain' } }}>
             {step === 'camera' ? (
               <>
-                <Box component="video" ref={video} muted playsInline autoPlay data-testid="clock-video" sx={{ width: '100%', height: '100%', objectFit: 'cover', transform: 'scaleX(-1)' }} />
+                <Box component="video" ref={video} muted playsInline autoPlay data-testid="clock-video" sx={{ transform: 'scaleX(-1)' }} />
                 <Box aria-hidden sx={{ position: 'absolute', left: '50%', top: '50%', width: '52%', height: '78%', transform: 'translate(-50%, -50%)', borderRadius: '50%', border: `3px dashed ${ring}`, transition: 'border-color .2s' }} />
                 {!passed && nextStep && (
                   <Box sx={{ position: 'absolute', left: 12, right: 12, bottom: 12, p: 1.25, borderRadius: '12px', bgcolor: 'rgba(15,23,42,.72)', color: '#fff', textAlign: 'center' }}>
@@ -281,7 +281,7 @@ export default function ClockDialog({ open, type, onClose, onDone }) {
                   </Box>
                 )}
               </>
-            ) : <Box component="img" src={shot?.url} alt="Your selfie" sx={{ width: '100%', height: '100%', objectFit: 'cover' }} />}
+            ) : <Box component="img" src={shot?.url} alt="Your selfie" />}
             {step === 'sending' && <Box sx={{ position: 'absolute', inset: 0, display: 'grid', placeItems: 'center', bgcolor: 'rgba(15,23,42,.45)' }}><CircularProgress sx={{ color: '#fff' }} /></Box>}
           </Box>
         )}

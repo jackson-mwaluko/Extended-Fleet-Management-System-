@@ -52,8 +52,8 @@ export default function PunchProofDialog({ record, onClose }) {
               <Box sx={{ display: 'grid', gap: 2, gridTemplateColumns: { xs: '1fr', sm: '1fr 1fr' } }}>
                 {punches.map((p) => (
                   <Box key={p.id} sx={{ p: 1.5, borderRadius: '14px', border: '1px solid', borderColor: (t) => alpha(t.palette.text.primary, 0.08) }}>
-                    <Box sx={{ aspectRatio: '4 / 3', borderRadius: '10px', overflow: 'hidden', mb: 1, display: 'grid', placeItems: 'center', bgcolor: (t) => alpha(t.palette.text.primary, 0.05) }}>
-                      {photos[p.id] ? <Box component="img" src={photos[p.id]} alt={`${LABEL[p.type]} selfie`} sx={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+                    <Box sx={{ position: 'relative', aspectRatio: '4 / 3', borderRadius: '10px', overflow: 'hidden', mb: 1, display: 'grid', placeItems: 'center', bgcolor: (t) => alpha(t.palette.text.primary, 0.05) }}>
+                      {photos[p.id] ? <Box component="img" src={photos[p.id]} alt={`${LABEL[p.type]} selfie`} sx={{ position: 'absolute', inset: 0, width: '100%', height: '100%', objectFit: 'contain' }} />
                         : p.hasSelfie ? <CircularProgress size={24} />
                           : <Stack alignItems="center" sx={{ color: 'text.secondary' }}><NoPhotoIcon /><Typography sx={{ fontSize: TYPE.small }}>No selfie</Typography></Stack>}
                     </Box>

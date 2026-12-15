@@ -1,7 +1,7 @@
 import { useEffect, useState, useCallback, useMemo } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import {
-  Box, Card, Button, Stack, TextField, InputAdornment, DialogContent, MenuItem, Chip, IconButton, Switch, Typography, Alert, Grid, Divider, Tooltip, Table, TableHead, TableBody, TableRow, TableCell, useTheme, Select, OutlinedInput, Checkbox, ListItemText, InputLabel, FormControl, Avatar, CardActionArea, ToggleButton, ToggleButtonGroup, Tabs, Tab, Pagination,
+  Box, Card, Button, Stack, TextField, InputAdornment, DialogContent, MenuItem, ListSubheader, Chip, IconButton, Switch, Typography, Alert, Grid, Divider, Tooltip, Table, TableHead, TableBody, TableRow, TableCell, useTheme, Select, OutlinedInput, Checkbox, ListItemText, InputLabel, FormControl, Avatar, CardActionArea, ToggleButton, ToggleButtonGroup, Tabs, Tab, Pagination,
 } from '@mui/material';
 import { Dialog, DialogTitle, DialogActions } from '../components/common/ModernDialog.jsx';
 import LocalShippingIcon from '@mui/icons-material/LocalShippingOutlined';
@@ -24,6 +24,7 @@ import BadgeIcon from '@mui/icons-material/BadgeOutlined';
 import LockIcon from '@mui/icons-material/LockOutlined';
 import BusinessIcon from '@mui/icons-material/BusinessOutlined';
 import { api } from '../api/client.js';
+import { ROLE_GROUPS, roleLabel, roleLevel } from '../utils/roleLadder.js';
 import ImportExportBar from '../components/common/ImportExportBar.jsx';
 import ReservePoolAdmin from '../components/users/ReservePoolAdmin.jsx';
 import { Deck, Hero, StatusPill } from '../components/dashboard/commandUi.jsx';
@@ -37,33 +38,13 @@ import LockResetIcon from '@mui/icons-material/LockResetOutlined';
 import VisibilityOutlinedIcon from '@mui/icons-material/VisibilityOutlined';
 import BoltIcon from '@mui/icons-material/BoltOutlined';
 
-const ROLES = [
-  { value: 'EMPLOYEE', label: 'Employee', color: 'default' },
-  { value: 'DRIVER', label: 'Driver', color: 'warning' },
-  { value: 'TRANSPORT_COORDINATOR', label: 'Transport Coordinator', color: 'info' },
-  { value: 'TRANSPORT_MANAGER', label: 'Transport Manager', color: 'primary' },
-  { value: 'OPERATIONS_MANAGER', label: 'Operations Manager', color: 'secondary' },
-  { value: 'SHEQ_OFFICER', label: 'SHEQ Officer', color: 'success' },
-  { value: 'SHEQ_MANAGER', label: 'SHEQ Manager', color: 'success' },
-  { value: 'COMPLIANCE_OFFICER', label: 'Compliance Officer', color: 'warning' },
-  { value: 'COMPLIANCE_MANAGER', label: 'Compliance Manager', color: 'warning' },
-  { value: 'WORKSHOP_MANAGER', label: 'Workshop Manager', color: 'secondary' },
-  { value: 'DEPARTMENT_MANAGER', label: 'Department Manager', color: 'info' },
-  { value: 'PROCUREMENT_MANAGER', label: 'Procurement Manager', color: 'secondary' },
-  { value: 'PROCUREMENT_OFFICER', label: 'Procurement Officer', color: 'info' },
-  { value: 'PROCUREMENT_TRAINEE', label: 'Procurement Trainee (Intern)', color: 'default' },
-  { value: 'ICT_TECHNICIAN', label: 'ICT Technician', color: 'primary' },
-  { value: 'ICT_ADMIN', label: 'ICT Administrator', color: 'secondary' },
-  { value: 'HR_MANAGER', label: 'HR Manager', color: 'success' },
-  { value: 'FINANCE_MANAGER', label: 'Finance Manager', color: 'warning' },
-  { value: 'FINANCE_OFFICER', label: 'Finance Officer', color: 'info' },
-  { value: 'FINANCE_ASSISTANT', label: 'Finance Assistant', color: 'info' },
-  { value: 'GENERAL_MANAGER', label: 'General Manager', color: 'info' },
-  { value: 'TREASURY', label: 'Treasury', color: 'primary' },
-  { value: 'GCFO', label: 'Group CFO', color: 'warning' },
-  { value: 'GCEO', label: 'Group CEO', color: 'error' },
-  { value: 'SUPER_ADMIN', label: 'Super Admin', color: 'error' },
-];
+// Every role, grouped as the picker shows them (utils/roleLadder.js): leadership,
+// then each department from Manager to Intern, then everyone else. Colour by level.
+const LEVEL_COLOR = { EXECUTIVE: 'error', MANAGER: 'secondary', OFFICER: 'info', ASSISTANT: 'success', INTERN: 'default' };
+const ROLES = ROLE_GROUPS.flatMap((g) => g.roles.map((value) => ({
+  value, label: roleLabel(value), group: g.label,
+  color: value === 'DRIVER' ? 'warning' : LEVEL_COLOR[roleLevel(value).level] || 'default',
+})));
 const roleMeta = (v) => ROLES.find((r) => r.value === v) || { label: v, color: 'default' };
 
 // What each role can see / do — shown live in the dialog and in the reference.
@@ -120,6 +101,18 @@ const ROLE_INFO = {
     sees: 'Stores & Procurement: the request queue, requests for quotation, purchasing and goods received, read-only where money is committed.',
     adds: 'Record what suppliers quoted (prices, terms, warranty) and attach quotations and proformas, and comment on requests. Cannot take or assign requests, recommend a supplier, raise orders or receive goods.',
   },
+  FUEL_MANAGER: {
+    sees: 'The Fuel module: fuel preparation for booked trucks, loaded trucks with no fuel, on-route refuelling, stations and prices, requests, costs, efficiency, fuel loss cases and settings.',
+    adds: 'Everything a Fuel Officer does, plus approving fuel, managing stations and prices, deciding fuel loss cases and changing fuel settings.',
+  },
+  FUEL_OFFICER: {
+    sees: 'The Fuel module: fuel preparation, loaded trucks with no fuel, on-route refuelling, stations, requests and fuel loss cases.',
+    adds: 'Allocate and issue fuel, prepare fuel for booked trucks, plan refuelling routes, reconcile fuel transactions and open fuel loss cases.',
+  },
+  FUEL_ASSISTANT: {
+    sees: 'The Fuel module: fuel preparation for booked trucks, requests and the trucks, trips and routes behind them.',
+    adds: 'Prepare fuel for booked trucks and record fills. Cannot allocate or approve fuel, change stations or prices, or decide fuel loss cases.',
+  },
   DEPARTMENT_MANAGER: {
     sees: 'Everything an Employee sees, plus Risk & Safety, SHEQ dashboards/registers, Workshop, Audit & Compliance, the Activity Log, and team-level Leave / Payroll / Attendance views.',
     adds: 'Approve leave and advances for their team, manage SHEQ reports and investigations, and provide read-only oversight of audit + activity.',
@@ -164,7 +157,18 @@ const ROLE_INFO = {
   },
 };
 // Never let an unlisted role crash the page — fall back to a neutral description.
-const roleInfo = (v) => ROLE_INFO[v] || { sees: '—', adds: '—' };
+const LEVEL_INFO = {
+  OFFICER: (d) => ({ sees: `Everything the ${d} Manager sees.`, adds: `The day-to-day ${d} work. Approving, deciding, deleting and settings stay with the ${d} Manager.` }),
+  ASSISTANT: (d) => ({ sees: `The ${d} pages an Officer uses.`, adds: `Helps with the ${d} work: records and updates. Never approves, decides, deletes or changes settings.` }),
+  INTERN: (d) => ({ sees: `The ${d} pages, to learn the work.`, adds: 'Adds notes, comments, documents and photos, and their own requests as staff. Changes nothing else.' }),
+  MANAGER: (d) => ({ sees: `All of ${d}.`, adds: `Runs ${d}, including its decisions.` }),
+};
+const roleInfo = (v) => {
+  if (ROLE_INFO[v]) return ROLE_INFO[v];
+  const { department, level } = roleLevel(v);
+  const dept = ROLE_GROUPS.find((g) => g.roles.includes(v))?.label;
+  return department && LEVEL_INFO[level] ? LEVEL_INFO[level](dept) : { sees: '—', adds: '—' };
+};
 
 // Permissions matrix rows (capability × min role required).
 const CAPABILITIES = [
@@ -180,7 +184,7 @@ const CAPABILITIES = [
   { label: 'Manage organization structure', min: 'ICT_ADMIN' },
   { label: 'User management (create, assign roles)', min: 'ICT_ADMIN' },
 ];
-const RANK = { WORKSHOP_MANAGER: 4, EMPLOYEE: 1, DRIVER: 1, DEPARTMENT_MANAGER: 2, PROCUREMENT_MANAGER: 2, PROCUREMENT_OFFICER: 2, PROCUREMENT_TRAINEE: 1, SHEQ_OFFICER: 2, COMPLIANCE_OFFICER: 2, ICT_TECHNICIAN: 3, TREASURY: 3, TRANSPORT_COORDINATOR: 1, HR_MANAGER: 4, FINANCE_MANAGER: 4, FINANCE_OFFICER: 3, FINANCE_ASSISTANT: 3, GENERAL_MANAGER: 4, SHEQ_MANAGER: 4, COMPLIANCE_MANAGER: 4, ICT_ADMIN: 4, TRANSPORT_MANAGER: 1, OPERATIONS_MANAGER: 1, GCFO: 5, GCEO: 5, SUPER_ADMIN: 6 };
+const RANK = { TRACKING_OFFICER: 1, TRACKING_MANAGER: 2, TRACKING_ASSISTANT: 1, TRACKING_INTERN: 1, TRANSPORT_ASSISTANT: 1, TRANSPORT_INTERN: 1, FUEL_INTERN: 1, WORKSHOP_OFFICER: 2, WORKSHOP_ASSISTANT: 1, WORKSHOP_INTERN: 1, PROCUREMENT_ASSISTANT: 1, SHEQ_ASSISTANT: 1, SHEQ_INTERN: 1, COMPLIANCE_ASSISTANT: 1, COMPLIANCE_INTERN: 1, FINANCE_INTERN: 1, TREASURY_MANAGER: 3, TREASURY_ASSISTANT: 2, TREASURY_INTERN: 1, HR_OFFICER: 2, HR_ASSISTANT: 1, HR_INTERN: 1, ICT_ASSISTANT: 2, ICT_INTERN: 1, WORKSHOP_MANAGER: 4, EMPLOYEE: 1, DRIVER: 1, DEPARTMENT_MANAGER: 2, PROCUREMENT_MANAGER: 2, PROCUREMENT_OFFICER: 2, PROCUREMENT_TRAINEE: 1, FUEL_MANAGER: 2, FUEL_OFFICER: 2, FUEL_ASSISTANT: 1, SHEQ_OFFICER: 2, COMPLIANCE_OFFICER: 2, ICT_TECHNICIAN: 3, TREASURY: 3, TRANSPORT_COORDINATOR: 1, HR_MANAGER: 4, FINANCE_MANAGER: 4, FINANCE_OFFICER: 3, FINANCE_ASSISTANT: 3, GENERAL_MANAGER: 4, SHEQ_MANAGER: 4, COMPLIANCE_MANAGER: 4, ICT_ADMIN: 4, TRANSPORT_MANAGER: 1, OPERATIONS_MANAGER: 1, GCFO: 5, GCEO: 5, SUPER_ADMIN: 6 };
 
 const USER_TABS = [
   { value: 'staff', label: 'Staff', icon: PeopleIcon },
@@ -622,7 +626,10 @@ export default function Users() {
           {tab === 'staff' && (
             <TextField select size="small" label="Role" value={roleFilter} onChange={(e) => setRoleFilter(e.target.value)} sx={{ minWidth: 200 }}>
               <MenuItem value="">All staff roles</MenuItem>
-              {ROLES.filter((r) => r.value !== 'DRIVER').map((r) => <MenuItem key={r.value} value={r.value}>{r.label}</MenuItem>)}
+              {ROLES.filter((r) => r.value !== 'DRIVER').flatMap((r, i, list) => [
+                ...(i === 0 || list[i - 1].group !== r.group ? [<ListSubheader key={`g-${r.group}`}>{r.group}</ListSubheader>] : []),
+                <MenuItem key={r.value} value={r.value} sx={{ pl: 3 }}>{r.label}</MenuItem>,
+              ])}
             </TextField>
           )}
           <ToggleButtonGroup size="small" exclusive value={view} onChange={(_e, v) => v && setView(v)}>
@@ -802,11 +809,12 @@ export default function Users() {
                   }}
                   disabled={dialog === 'edit' && form.id === me?.id}
                   helperText={dialog === 'edit' && form.id === me?.id ? 'You cannot change your own role' : undefined}>
-                  {ROLES.filter((r) => r.value !== 'SUPER_ADMIN' || me?.role === 'SUPER_ADMIN' || form.role === 'SUPER_ADMIN').map((r) => (
-                    <MenuItem key={r.value} value={r.value} disabled={r.value === 'SUPER_ADMIN' && me?.role !== 'SUPER_ADMIN'}>
+                  {ROLES.filter((r) => r.value !== 'SUPER_ADMIN' || me?.role === 'SUPER_ADMIN' || form.role === 'SUPER_ADMIN').flatMap((r, i, list) => [
+                    ...(i === 0 || list[i - 1].group !== r.group ? [<ListSubheader key={`g-${r.group}`} sx={{ fontWeight: 900, lineHeight: '32px', bgcolor: 'background.paper' }}>{r.group}</ListSubheader>] : []),
+                    <MenuItem key={r.value} value={r.value} disabled={r.value === 'SUPER_ADMIN' && me?.role !== 'SUPER_ADMIN'} sx={{ pl: 3 }}>
                       <Chip size="small" color={r.color} label={r.label} sx={{ height: 22, fontSize: 11.5, fontWeight: 800, borderRadius: '8px' }} />
-                    </MenuItem>
-                  ))}
+                    </MenuItem>,
+                  ])}
                 </TextField>
                 {form.role === 'DRIVER' && (
                   <TextField select label="Driver pool" fullWidth size="small" value={form.driverPool || 'regular'}

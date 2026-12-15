@@ -4,7 +4,7 @@ import { ThemeProvider } from '@mui/material';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { buildTheme } from '../../theme/theme.js';
 
-const http = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn() }));
+const http = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), delete: vi.fn() }));
 vi.mock('../../api/client.js', () => ({ api: http, getActingCompany: () => null }));
 vi.mock('../../context/AuthContext.jsx', () => ({ useAuth: () => ({ user: { firstName: 'Asha', role: 'SUPER_ADMIN' } }) }));
 
@@ -25,7 +25,7 @@ const sources = [
   { n: 2, tool: 'receivables', page: 'Receivables', period: 'as of today', link: '/finance/receivables' },
 ];
 const statusFor = (module) => ({
-  finance: { enabled: true, module: 'finance', moduleLabel: 'Finance', reports: ['Finance overview', 'Receivables'], suggestions: ['Which customers are most overdue?'] },
+  finance: { enabled: true, module: 'finance', moduleLabel: 'Finance', reports: ['Finance overview', 'Receivables'], suggestions: ['Which customers are most overdue?'], quickQuestions: [{ id: 'fin-overdue-customers', question: 'Which customers are most overdue?' }] },
   fuel: { enabled: true, dailyLimit: 5, usedToday: 1, module: 'fuel', moduleLabel: 'Fuel', reports: ['Fuel · Losses'], suggestions: ['Summarise the open fuel losses and what evidence is missing'] },
 }[module] || { enabled: false, module: null, reports: [], suggestions: [] });
 
@@ -84,6 +84,45 @@ describe('AI assistant', () => {
     go('/fuel');
     expect(await screen.findByText('Hi Asha, what would you like to know about Fuel?')).toBeInTheDocument();
     expect(screen.queryByText('Finance answer.')).not.toBeInTheDocument();
+  });
+
+  it('answers a suggested question instantly, without the AI, and keeps the quick questions at hand', async () => {
+    http.post.mockResolvedValue({ data: { data: { answer: 'Customers owe TZS 5,000,000; overdue TZS 1,200,000.', sources: [{ n: 1, tool: 'receivables', page: 'Receivables', link: '/finance/receivables' }], caveats: [], quick: true } } });
+    show();
+    fireEvent.click(await screen.findByRole('button', { name: 'Ask AI' }));
+    expect(screen.getByText('Instant answers · no AI used')).toBeInTheDocument();
+    fireEvent.click(screen.getByText('Which customers are most overdue?'));
+    await waitFor(() => expect(http.post).toHaveBeenCalledWith('/ai/assistant/ask', expect.objectContaining({ question: 'Which customers are most overdue?', quickId: 'fin-overdue-customers' }), { _silent: true }));
+    expect(await screen.findByText('Instant answer · no AI used')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Ask AI for more detail' })).toBeInTheDocument();
+    // The quick questions stay one tap away during the conversation.
+    fireEvent.click(screen.getByRole('button', { name: 'Which customers are most overdue?' }));
+    await waitFor(() => expect(http.post).toHaveBeenCalledTimes(2));
+    expect(http.post.mock.calls[1][1]).toMatchObject({ quickId: 'fin-overdue-customers' });
+    // "Ask AI for more detail" sends the same question to the AI.
+    fireEvent.click(screen.getAllByRole('button', { name: 'Ask AI for more detail' })[0]);
+    await waitFor(() => expect(http.post).toHaveBeenCalledTimes(3));
+    expect(http.post.mock.calls[2][1]).toMatchObject({ question: 'Which customers are most overdue?', forceAi: true });
+    expect(http.post.mock.calls[2][1]).not.toHaveProperty('quickId');
+  });
+
+  it('opens a saved conversation from History and keeps asking in it; marks reused answers', async () => {
+    http.get.mockImplementation(async (url, opts) => {
+      if (url === '/ai/assistant/conversations') return { data: { data: [{ id: 'c1', title: 'How much revenue this month?', updatedAt: '2026-12-16T08:00:00Z', questions: 1 }] } };
+      if (url === '/ai/assistant/conversations/c1') return { data: { data: { id: 'c1', messages: [{ role: 'user', content: 'How much revenue this month?' }, { role: 'assistant', content: 'Revenue was 1,000.', sources: [], caveats: [], source: 'CACHED' }] } } };
+      return { data: { data: statusFor(opts.params.module) } };
+    });
+    http.post.mockResolvedValueOnce({ data: { data: { answer: 'Up 10% on November.', sources: [], caveats: [], conversationId: 'c1' } } });
+    show();
+    fireEvent.click(await screen.findByRole('button', { name: 'Ask AI' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Chat history' }));
+    fireEvent.click(await screen.findByText('How much revenue this month?'));
+    expect(await screen.findByText('Revenue was 1,000.')).toBeInTheDocument();
+    expect(screen.getByText('Answered before · no AI used')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Ask AI again' })).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText('Question'), { target: { value: 'And against last month?' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+    await waitFor(() => expect(http.post).toHaveBeenCalledWith('/ai/assistant/ask', expect.objectContaining({ conversationId: 'c1', history: [{ role: 'user', content: 'How much revenue this month?' }, { role: 'assistant', content: 'Revenue was 1,000.' }] }), { _silent: true }));
   });
 
   it('shows the server message with a retry', async () => {

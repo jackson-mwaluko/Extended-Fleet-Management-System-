@@ -6,6 +6,7 @@ import 'package:fleetops_mobile/features/approvals/approvals_data.dart';
 import 'package:fleetops_mobile/features/notifications/notification_links.dart';
 import 'package:fleetops_mobile/features/notifications/notifications.dart';
 import 'package:fleetops_mobile/features/procurement/procurement_data.dart';
+import 'package:fleetops_mobile/features/procurement/procurement_home.dart';
 import 'package:fleetops_mobile/features/procurement/procurement_screens.dart';
 import 'package:fleetops_mobile/features/procurement/receiving_screens.dart';
 import 'package:fleetops_mobile/features/shell/role_home.dart';
@@ -328,6 +329,26 @@ void main() {
     expect(_session(api, role: 'PROCUREMENT_TRAINEE').procurementQueue, isTrue);
     // With Stores & Procurement switched off they fall back to the general home.
     expect(personaFor(_session(api, role: 'PROCUREMENT_OFFICER', modules: {'stores': false})), Persona.general);
+  });
+
+  test('the procurement dashboard: open requests by stage, late, unassigned, departments and value', () {
+    final s = procurementSummary([
+      {'tracker': _tracker(stage: 'APPROVAL'), 'departmentLabel': 'Workshop', 'estimatedTotal': 100, 'currency': 'TZS'},
+      {'tracker': _tracker(stage: 'SOURCING', delayed: true), 'departmentLabel': 'Workshop', 'estimatedTotal': 50, 'currency': 'TZS', 'officerId': 'u1'},
+      {'tracker': _tracker(stage: 'DELIVERY'), 'departmentLabel': 'ICT', 'estimatedTotal': 9, 'currency': 'USD', 'officerId': 'u2'},
+      {'tracker': _tracker(stage: 'DONE'), 'departmentLabel': 'ICT', 'estimatedTotal': 999},
+    ]);
+    expect(s.byStage, {'APPROVAL': 1, 'SOURCING': 1, 'DELIVERY': 1, 'HANDOVER': 0});
+    expect((s.open, s.late, s.unassigned, s.done), (3, 1, 1, 1));
+    expect(s.byDepartment, [('Workshop', 2), ('ICT', 1)]);
+    expect((s.currency, s.openValue), ('TZS', 150));
+    expect(procurementSummary(const []).currency, isNull);
+  });
+
+  testWidgets('the procurement dashboard shows the stages and what is late', (tester) async {
+    await _pump(tester, const ProcurementHomeTab());
+    expect(find.text('Awaiting approval'), findsOneWidget);
+    expect(find.text('Needs attention'), findsOneWidget);
   });
 
   testWidgets('the queue works as a home tab, with its title and no back bar', (tester) async {

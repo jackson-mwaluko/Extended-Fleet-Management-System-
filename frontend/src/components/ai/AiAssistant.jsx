@@ -22,10 +22,14 @@ import {
 import { alpha, keyframes, useTheme } from '@mui/material/styles';
 import CloseIcon from '@mui/icons-material/CloseRounded';
 import SparkIcon from '@mui/icons-material/AutoAwesomeRounded';
+import BoltIcon from '@mui/icons-material/BoltRounded';
 import SendIcon from '@mui/icons-material/ArrowUpwardRounded';
 import ExpandIcon from '@mui/icons-material/OpenInFullRounded';
 import ShrinkIcon from '@mui/icons-material/CloseFullscreenRounded';
 import NewChatIcon from '@mui/icons-material/AddCommentOutlined';
+import HistoryIcon from '@mui/icons-material/HistoryRounded';
+import DeleteIcon from '@mui/icons-material/DeleteOutlineRounded';
+import ReplayIcon from '@mui/icons-material/ReplayRounded';
 import CopyIcon from '@mui/icons-material/ContentCopyRounded';
 import ArrowIcon from '@mui/icons-material/ArrowForwardRounded';
 import WarningIcon from '@mui/icons-material/ReportProblemOutlined';
@@ -192,7 +196,7 @@ function Orb({ size = 28, glow = false }) {
   );
 }
 
-function Answer({ msg, onOpen }) {
+function Answer({ msg, onOpen, onDeeper, busy }) {
   const [copied, setCopied] = useState(false);
   const copy = async () => {
     try { await navigator.clipboard.writeText(msg.content); setCopied(true); setTimeout(() => setCopied(false), 1500); } catch { /* clipboard blocked */ }
@@ -214,6 +218,28 @@ function Answer({ msg, onOpen }) {
                 <Typography sx={{ fontSize: TYPE.small, color: 'text.secondary' }}>{c}</Typography>
               </Stack>
             ))}
+          </Stack>
+        )}
+        {msg.cached && (
+          <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap" useFlexGap sx={{ mt: 0.75 }}>
+            <Chip size="small" icon={<ReplayIcon sx={{ fontSize: '14px !important' }} />} label="Answered before · no AI used"
+              sx={{ height: 24, fontSize: TYPE.tiny, fontWeight: 700, bgcolor: (t) => alpha(t.palette.info.main, 0.1), color: 'info.dark' }} />
+            {onDeeper && msg.question && (
+              <Button size="small" disabled={busy} startIcon={<SparkIcon sx={{ fontSize: 16 }} />} onClick={() => onDeeper(msg.question)} sx={{ textTransform: 'none', fontWeight: 700, borderRadius: '9px' }}>
+                Ask AI again
+              </Button>
+            )}
+          </Stack>
+        )}
+        {msg.quick && (
+          <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap" useFlexGap sx={{ mt: 0.75 }}>
+            <Chip size="small" icon={<BoltIcon sx={{ fontSize: '14px !important' }} />} label="Instant answer · no AI used"
+              sx={{ height: 24, fontSize: TYPE.tiny, fontWeight: 700, bgcolor: (t) => alpha(t.palette.success.main, 0.1), color: 'success.dark' }} />
+            {onDeeper && msg.question && (
+              <Button size="small" disabled={busy} startIcon={<SparkIcon sx={{ fontSize: 16 }} />} onClick={() => onDeeper(msg.question)} sx={{ textTransform: 'none', fontWeight: 700, borderRadius: '9px' }}>
+                Ask AI for more detail
+              </Button>
+            )}
           </Stack>
         )}
         <Stack direction="row" spacing={0.75} alignItems="center" flexWrap="wrap" useFlexGap sx={{ mt: 1.25 }}>
@@ -288,6 +314,9 @@ export default function AiAssistant() {
   const [files, setFiles] = useState([]);
   const [dragging, setDragging] = useState(false);
   const [convos, setConvos] = useState({});
+  // Saved conversations: the open one's id per module, and the History list.
+  const [convIds, setConvIds] = useState({});
+  const [history, setHistory] = useState(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(null);
   const [showReports, setShowReports] = useState(false);
@@ -326,7 +355,34 @@ export default function AiAssistant() {
     } catch (e) { setError({ message: e.message }); }
   };
 
-  const ask = async (text = question) => {
+  const openHistory = async () => {
+    if (history) { setHistory(null); return; }
+    setHistory({ loading: true, rows: [] });
+    try {
+      const { data } = await api.get('/ai/assistant/conversations', { params: { module }, _silent: true });
+      setHistory({ loading: false, rows: data.data || [] });
+    } catch { setHistory({ loading: false, rows: [], error: true }); }
+  };
+  const openConversation = async (id) => {
+    try {
+      const { data } = await api.get(`/ai/assistant/conversations/${id}`, { _silent: true });
+      const ms = data.data.messages || [];
+      setMessages(() => ms.map((m, i) => (m.role === 'user'
+        ? { role: 'user', content: m.content, files: (m.files || []).map((f) => ({ name: f.name, type: f.type })) }
+        : { role: 'assistant', content: m.content, sources: m.sources || [], caveats: m.caveats || [], quick: m.source === 'QUICK', cached: m.source === 'CACHED', question: ms[i - 1]?.content })));
+      setConvIds((c) => ({ ...c, [module]: id }));
+      setHistory(null); setError(null);
+    } catch { setError({ message: 'Could not open that conversation' }); }
+  };
+  const removeConversation = async (id) => {
+    try {
+      await api.delete(`/ai/assistant/conversations/${id}`, { _silent: true });
+      setHistory((h) => ({ ...h, rows: h.rows.filter((r) => r.id !== id) }));
+      if (convIds[module] === id) { setMessages(() => []); setConvIds((c) => ({ ...c, [module]: null })); }
+    } catch { setError({ message: 'Could not delete that conversation' }); }
+  };
+
+  const ask = async (text = question, { forceAi = false, quickId = null } = {}) => {
     const attached = files;
     const q = String(text || '').trim() || (attached.length ? 'What does this show, and how does it compare with our records?' : '');
     if (!q || busy) return;
@@ -334,11 +390,14 @@ export default function AiAssistant() {
     setMessages((ms) => [...ms, { role: 'user', content: q, files: attached.map(({ name, type, size, preview }) => ({ name, type, size, preview })) }]);
     setQuestion(''); setFiles([]); setBusy(true); setError(null);
     try {
-      const body = { question: q, history, module };
+      // Simple questions get an instant answer from the reports; "Ask AI for more detail" sends it to Claude.
+      const body = { question: q, history, module, ...(convIds[module] ? { conversationId: convIds[module] } : {}), ...(forceAi ? { forceAi: true } : {}), ...(quickId && !forceAi ? { quickId } : {}) };
       if (attached.length) body.attachments = attached.map(({ name, type, data }) => ({ name, type, data }));
       const { data } = await api.post('/ai/assistant/ask', body, { _silent: true });
-      setMessages((ms) => [...ms, { role: 'assistant', content: data.data.answer, sources: data.data.sources || [], caveats: data.data.caveats || [] }]);
-      setStatuses((all) => (all[module] ? { ...all, [module]: { ...all[module], usedToday: (all[module].usedToday || 0) + 1 } } : all));
+      setMessages((ms) => [...ms, { role: 'assistant', content: data.data.answer, sources: data.data.sources || [], caveats: data.data.caveats || [], quick: !!data.data.quick, cached: !!data.data.cached, question: q }]);
+      if (data.data.conversationId) setConvIds((c) => ({ ...c, [module]: data.data.conversationId }));
+      // Instant and reused answers do not use the daily AI questions.
+      if (!data.data.quick && !data.data.cached) setStatuses((all) => (all[module] ? { ...all, [module]: { ...all[module], usedToday: (all[module].usedToday || 0) + 1 } } : all));
     } catch (e) {
       setError({ message: errText(e, 'Could not get an answer'), question: q });
       setFiles(attached);
@@ -355,6 +414,16 @@ export default function AiAssistant() {
     window.addEventListener('keydown', onKey);
     return () => { window.removeEventListener(OPEN_EVENT, onOpen); window.removeEventListener('keydown', onKey); };
   }, []);
+
+  // While the floating button shows, pages keep room at the bottom so it never
+  // covers the last button on a page (e.g. Save settings). DashboardLayout reads it.
+  const fabShown = !!status && !open;
+  useEffect(() => {
+    const root = document.documentElement;
+    if (fabShown) root.style.setProperty('--ai-fab-space', '80px');
+    else root.style.removeProperty('--ai-fab-space');
+    return () => root.style.removeProperty('--ai-fab-space');
+  }, [fabShown]);
 
   if (!status) return null;
   const openSource = (link) => { if (phone || wide) setOpen(false); navigate(link); };
@@ -414,14 +483,33 @@ export default function AiAssistant() {
                 )}
               </Stack>
             </Box>
-            {messages.length > 0 && <HeaderButton title="New conversation" label="New conversation" disabled={busy} onClick={() => { setMessages(() => []); setError(null); setFiles([]); }}><NewChatIcon sx={{ fontSize: 19 }} /></HeaderButton>}
+            <HeaderButton title="History" label="Chat history" disabled={busy} onClick={openHistory}><HistoryIcon sx={{ fontSize: 19 }} /></HeaderButton>
+            {messages.length > 0 && <HeaderButton title="New conversation" label="New conversation" disabled={busy} onClick={() => { setMessages(() => []); setConvIds((c) => ({ ...c, [module]: null })); setHistory(null); setError(null); setFiles([]); }}><NewChatIcon sx={{ fontSize: 19 }} /></HeaderButton>}
             {!phone && <HeaderButton title={wide ? 'Smaller' : 'Wider'} label={wide ? 'Smaller window' : 'Wider window'} onClick={() => setWide((w) => !w)}>{wide ? <ShrinkIcon sx={{ fontSize: 18 }} /> : <ExpandIcon sx={{ fontSize: 18 }} />}</HeaderButton>}
             <HeaderButton title="Close (Ctrl+J)" label="Close assistant" onClick={() => setOpen(false)}><CloseIcon sx={{ fontSize: 20 }} /></HeaderButton>
           </Stack>
 
           {/* Conversation */}
           <Box sx={{ flex: 1, overflowY: 'auto', px: { xs: 2, sm: 2.5 }, py: 2.5 }}>
-            {messages.length === 0 && (
+            {history && (
+              <Stack spacing={1} sx={{ maxWidth: 680, mx: 'auto' }}>
+                <Typography sx={{ fontSize: TYPE.section, fontWeight: 850 }}>Your conversations here</Typography>
+                {history.loading && <Typography color="text.secondary">Loading…</Typography>}
+                {!history.loading && !history.rows.length && <Typography color="text.secondary">{history.error ? 'Could not load your conversations.' : 'No saved conversations yet.'}</Typography>}
+                {history.rows.map((c) => (
+                  <Stack key={c.id} direction="row" alignItems="center" spacing={1} sx={{ p: 1.25, borderRadius: '12px', border: 1, borderColor: 'divider', bgcolor: convIds[module] === c.id ? alpha(p.main, 0.06) : 'background.paper' }}>
+                    <ButtonBase onClick={() => openConversation(c.id)} sx={{ flex: 1, minWidth: 0, justifyContent: 'flex-start', textAlign: 'left', borderRadius: '8px' }}>
+                      <Box sx={{ minWidth: 0 }}>
+                        <Typography noWrap sx={{ fontSize: TYPE.body, fontWeight: 700 }}>{c.title}</Typography>
+                        <Typography sx={{ fontSize: TYPE.small, color: 'text.secondary' }}>{new Date(c.updatedAt).toLocaleString()} · {c.questions} question{c.questions === 1 ? '' : 's'}</Typography>
+                      </Box>
+                    </ButtonBase>
+                    <IconButton size="small" aria-label={`Delete ${c.title}`} onClick={() => removeConversation(c.id)}><DeleteIcon sx={{ fontSize: 18 }} /></IconButton>
+                  </Stack>
+                ))}
+              </Stack>
+            )}
+            {!history && messages.length === 0 && (
               <Stack spacing={2.5} sx={{ maxWidth: 680, mx: 'auto', pt: wide ? 3 : 0.5 }}>
                 <Stack spacing={1.5} alignItems={wide ? 'center' : 'flex-start'} textAlign={wide ? 'center' : 'left'}>
                   <Orb size={56} glow />
@@ -432,11 +520,18 @@ export default function AiAssistant() {
                     </Typography>
                   </Box>
                 </Stack>
+                {/* The suggested questions are answered instantly by FleetOps itself; typed questions go to the AI. */}
+                {(status.quickQuestions || []).length > 0 && (
+                  <Stack direction="row" spacing={0.75} alignItems="center" sx={{ color: 'success.dark' }}>
+                    <BoltIcon sx={{ fontSize: 16 }} />
+                    <Typography sx={{ fontSize: TYPE.small, fontWeight: 700 }}>Instant answers · no AI used</Typography>
+                  </Stack>
+                )}
                 <Box sx={{ display: 'grid', gap: 1, gridTemplateColumns: { xs: '1fr', sm: wide ? '1fr 1fr' : '1fr' } }}>
-                  {(status.suggestions || []).map((x, i) => {
+                  {(status.quickQuestions || (status.suggestions || []).map((question) => ({ question }))).map(({ id, question: x }, i) => {
                     const Icon = SUGGESTION_ICONS[i % SUGGESTION_ICONS.length];
                     return (
-                      <ButtonBase key={x} onClick={() => ask(x)}
+                      <ButtonBase key={x} onClick={() => ask(x, { quickId: id })}
                         sx={{ justifyContent: 'flex-start', textAlign: 'left', gap: 1.25, p: 1.25, borderRadius: '14px', border: 1, borderColor: alpha(theme.palette.text.primary, 0.09), bgcolor: 'background.paper', transition: 'all .15s ease', '& .go': { opacity: 0, transform: 'translateX(-4px)', transition: 'all .15s ease' }, '&:hover': { borderColor: alpha(p.main, 0.5), bgcolor: alpha(p.main, 0.04), transform: 'translateY(-1px)', boxShadow: `0 6px 18px ${alpha(p.main, 0.12)}`, '& .go': { opacity: 1, transform: 'none' } } }}>
                         <Box sx={{ width: 34, height: 34, borderRadius: '10px', display: 'grid', placeItems: 'center', flexShrink: 0, color: 'primary.main', bgcolor: alpha(p.main, 0.10) }}><Icon sx={{ fontSize: 18 }} /></Box>
                         <Typography sx={{ flex: 1, fontSize: TYPE.body, fontWeight: 650, lineHeight: 1.35 }}>{x}</Typography>
@@ -457,8 +552,8 @@ export default function AiAssistant() {
                 </Box>
               </Stack>
             )}
-            <Stack spacing={2.75} sx={{ maxWidth: 760, mx: 'auto' }}>
-              {messages.map((m, i) => (m.role === 'user' ? <Question key={i} msg={m} /> : <Answer key={i} msg={m} onOpen={openSource} />))}
+            <Stack spacing={2.75} sx={{ maxWidth: 760, mx: 'auto', display: history ? 'none' : 'flex' }}>
+              {messages.map((m, i) => (m.role === 'user' ? <Question key={i} msg={m} /> : <Answer key={i} msg={m} onOpen={openSource} busy={busy} onDeeper={status.quickOnly ? null : (q) => ask(q, { forceAi: true })} />))}
               {busy && <Thinking label={`Reading ${where} reports…`} />}
               {error && (
                 <Alert severity="error" sx={{ borderRadius: '12px' }} action={error.question ? <Button color="inherit" size="small" onClick={() => ask(error.question)}>Retry</Button> : null}>{error.message}</Alert>
@@ -469,6 +564,16 @@ export default function AiAssistant() {
 
           {/* Composer */}
           <Box sx={{ px: { xs: 1.5, sm: 2.25 }, pt: 1.25, pb: 1.5 }}>
+            {/* Quick questions stay one tap away during a conversation: answered by FleetOps, free. */}
+            {!history && messages.length > 0 && (status.quickQuestions || []).length > 0 && (
+              <Stack direction="row" spacing={0.75} alignItems="center" sx={{ maxWidth: 760, mx: 'auto', mb: 1, overflowX: 'auto', pb: 0.25, '&::-webkit-scrollbar': { height: 4 } }}>
+                <BoltIcon titleAccess="Instant answers, no AI used" sx={{ fontSize: 16, color: 'success.main', flexShrink: 0 }} />
+                {status.quickQuestions.map((q) => (
+                  <Chip key={q.id} size="small" variant="outlined" label={q.question} disabled={busy} onClick={() => ask(q.question, { quickId: q.id })}
+                    sx={{ flexShrink: 0, height: 28, fontSize: TYPE.small, fontWeight: 650, borderRadius: '9px', borderColor: 'divider', '&:hover': { borderColor: 'success.main' } }} />
+                ))}
+              </Stack>
+            )}
             <Box sx={{ maxWidth: 760, mx: 'auto', borderRadius: '20px', border: 1, borderColor: alpha(theme.palette.text.primary, 0.12), bgcolor: 'background.paper', boxShadow: `0 6px 24px ${alpha(theme.palette.common.black, 0.06)}`, transition: 'border-color .15s, box-shadow .15s', '&:focus-within': { borderColor: p.main, boxShadow: `0 0 0 4px ${alpha(p.main, 0.12)}` } }}>
               {files.length > 0 && (
                 <Stack direction="row" spacing={1} sx={{ px: 1.5, pt: 1.25, overflowX: 'auto' }}>

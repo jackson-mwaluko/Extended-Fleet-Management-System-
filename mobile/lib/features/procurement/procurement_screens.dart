@@ -61,8 +61,8 @@ class PurchaseDots extends ConsumerWidget {
   }
 }
 
-class _RequestCard extends ConsumerWidget {
-  const _RequestCard({required this.row, required this.onChanged, this.showDepartment = true});
+class PurchaseRequestCard extends ConsumerWidget {
+  const PurchaseRequestCard({super.key, required this.row, required this.onChanged, this.showDepartment = true});
   final Json row;
   final Future<void> Function() onChanged;
   final bool showDepartment;
@@ -149,7 +149,7 @@ class _MyPurchaseRequestsScreenState extends ConsumerState<MyPurchaseRequestsScr
                 EmptyView(title: rows.isEmpty ? tr('No purchase requests yet') : tr('Nothing here'), subtitle: rows.isEmpty ? tr('Use New request to ask Procurement to buy something.') : null, icon: Iconsax.shopping_cart)
               else
                 for (final (i, r) in shown.indexed)
-                  Padding(padding: const EdgeInsets.only(bottom: 8), child: _RequestCard(row: r, onChanged: refresh, showDepartment: false).animateIn(i)),
+                  Padding(padding: const EdgeInsets.only(bottom: 8), child: PurchaseRequestCard(row: r, onChanged: refresh, showDepartment: false).animateIn(i)),
             ]);
           },
         ),
@@ -160,15 +160,18 @@ class _MyPurchaseRequestsScreenState extends ConsumerState<MyPurchaseRequestsScr
 
 /// Procurement's queue: every department's requests, for buyers and Stores.
 class PurchaseQueueScreen extends ConsumerStatefulWidget {
-  const PurchaseQueueScreen({super.key, this.asTab = false});
+  const PurchaseQueueScreen({super.key, this.asTab = false, this.initialFilter = 'open'});
   final bool asTab;
+
+  /// open, late, unassigned, done, all, or a stage (APPROVAL, SOURCING, DELIVERY, HANDOVER).
+  final String initialFilter;
 
   @override
   ConsumerState<PurchaseQueueScreen> createState() => _PurchaseQueueScreenState();
 }
 
 class _PurchaseQueueScreenState extends ConsumerState<PurchaseQueueScreen> {
-  String _filter = 'open';
+  late String _filter = widget.initialFilter;
 
   @override
   Widget build(BuildContext context) {
@@ -193,21 +196,26 @@ class _PurchaseQueueScreenState extends ConsumerState<PurchaseQueueScreen> {
                   'late' => r.obj('tracker')?['delayed'] == true,
                   'unassigned' => purchaseOpen(r) && r.str('officerId') == null,
                   'done' => !purchaseOpen(r),
-                  _ => true,
+                  'all' => true,
+                  final stage => r.obj('tracker')?.str('stage') == stage,
                 }).toList();
+            final stageFilter = const {'open', 'late', 'unassigned', 'done', 'all'}.contains(_filter) ? null : _filter;
             return ListView(padding: const EdgeInsets.fromLTRB(16, 8, 16, 40), children: [
               FilterPills<String>(
-                options: const ['open', 'late', 'unassigned', 'done', 'all'],
+                options: [?stageFilter, 'open', 'late', 'unassigned', 'done', 'all'],
                 value: _filter,
-                label: (k) => tr(const {'open': 'Open', 'late': 'Late', 'unassigned': 'Not assigned', 'done': 'Finished', 'all': 'All'}[k]!),
-                counts: {'open': c['open']!, 'late': c['late']!, 'unassigned': unassigned, 'done': rows.length - c['open']!, 'all': rows.length},
+                label: (k) => tr(const {'open': 'Open', 'late': 'Late', 'unassigned': 'Not assigned', 'done': 'Finished', 'all': 'All'}[k] ?? purchaseStageLabels[k] ?? k),
+                counts: {
+                  'open': c['open']!, 'late': c['late']!, 'unassigned': unassigned, 'done': rows.length - c['open']!, 'all': rows.length,
+                  ?stageFilter: shown.length,
+                },
                 onChanged: (v) => setState(() => _filter = v),
               ),
               const SizedBox(height: 12),
               if (shown.isEmpty)
                 EmptyView(title: tr('No requests here'), icon: Iconsax.box)
               else
-                for (final (i, r) in shown.indexed) Padding(padding: const EdgeInsets.only(bottom: 8), child: _RequestCard(row: r, onChanged: refresh).animateIn(i)),
+                for (final (i, r) in shown.indexed) Padding(padding: const EdgeInsets.only(bottom: 8), child: PurchaseRequestCard(row: r, onChanged: refresh).animateIn(i)),
             ]);
           },
         ),

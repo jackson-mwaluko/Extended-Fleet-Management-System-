@@ -27,6 +27,8 @@ import { pretty } from '../fleet/_shared.js';
 import { SheqCaseActionMenu, SheqCaseTabs, SheqFormDialog, SheqInvestigationStatusSelect, SheqWorkflowStepSelect, ROOT_CAUSE_CATEGORIES } from './_ui.jsx';
 import { cleanSheqIssueDescription, sheqCaseHeadline, sheqCategoryShort } from '../../utils/sheqCaseDisplay.js';
 import { PurchasesForRecord } from '../procurement/RequestParts.jsx';
+import IncidentReportDialog, { IncidentReportsList } from '../../components/sheq/IncidentReportDialog.jsx';
+import ArticleIcon from '@mui/icons-material/ArticleOutlined';
 
 // The reported truck in 3D; downloads only when the tab is opened.
 const TruckTwinWorkspace = lazy(() => import('../../components/fleet/TruckTwinWorkspace.jsx'));
@@ -59,6 +61,15 @@ export default function SheqCaseDetail() {
   const [workshopOpen, setWorkshopOpen] = useState(false);
   const { user } = useAuth();
   const canHold = ['SUPER_ADMIN', 'SHEQ_MANAGER', 'SHEQ_OFFICER', 'GENERAL_MANAGER', 'GCEO'].includes(user?.role);
+  // Incident reports: SHEQ issues a PDF / Word report for the case and shares it.
+  const canReport = ['SUPER_ADMIN', 'SHEQ_MANAGER', 'SHEQ_OFFICER', 'DEPARTMENT_MANAGER', 'GENERAL_MANAGER', 'GCEO'].includes(user?.role);
+  const [reportOpen, setReportOpen] = useState(false);
+  const [incidentReports, setIncidentReports] = useState([]);
+  const loadIncidentReports = useCallback(() => {
+    if (!canReport) return;
+    api.get(`/sheq/reports/${id}/incident-report`, { _silent: true }).then((res) => setIncidentReports(res.data.data?.issued || [])).catch(() => setIncidentReports([]));
+  }, [id, canReport]);
+  useEffect(() => { loadIncidentReports(); }, [loadIncidentReports]);
   const [holdOpen, setHoldOpen] = useState(false);
   const [holdForm, setHoldForm] = useState({ reason: '', includeTrailer: true, includeDriver: false });
   const [holdBusy, setHoldBusy] = useState(false);
@@ -277,6 +288,7 @@ export default function SheqCaseDetail() {
           )}
           <Typography variant="overline" color="text.secondary" fontWeight={800}>Case controls</Typography>
           <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap sx={{ mt: 0.5 }}>
+            {canReport && <Button size="small" variant="contained" color="secondary" disableElevation startIcon={<ArticleIcon />} onClick={() => setReportOpen(true)}>Incident report</Button>}
             {report.status === 'SUBMITTED' && <Button size="small" variant="contained" onClick={acknowledgeCase}>Acknowledge</Button>}
             {!report.assignedToId && !['CLOSED', 'CANCELLED'].includes(report.status) && <Button size="small" variant="outlined" onClick={doTake}>Take ownership</Button>}
             {!caseData?.investigation && !['RESOLVED', 'CLOSED', 'CANCELLED'].includes(report.status) && <Button size="small" variant="outlined" color="secondary" onClick={startInvestigation}>Start investigation</Button>}
@@ -288,6 +300,13 @@ export default function SheqCaseDetail() {
               </Button>
             )}
           </Stack>
+          {!!incidentReports.length && (
+            <Box sx={{ mt: 1.5 }}>
+              <Typography variant="overline" color="text.secondary" fontWeight={800}>Incident reports</Typography>
+              <IncidentReportsList reportId={id} reports={incidentReports} onChanged={loadIncidentReports} />
+            </Box>
+          )}
+          {canReport && <IncidentReportDialog open={reportOpen} reportId={id} onClose={() => { setReportOpen(false); load(); }} onIssued={loadIncidentReports} />}
           {!!(CASE_NEXT[report.status] || []).length && (
             <Box sx={{ mt: 1, maxWidth: 420 }}>
               <SheqWorkflowStepSelect currentStatus={report.status} nextSteps={CASE_NEXT[report.status]} onAdvance={advanceCase} label="Next workflow status" confirmLabel="Update case" />

@@ -1,3 +1,4 @@
+import { LADDER_ROLES, baseRoleOf, limitPermissions, restrictionOf } from './roleLadder.js';
 /*
  * HR permission catalog.
  * ----------------------
@@ -138,6 +139,8 @@ const PERMISSION_KEYS = new Set(HR_PERMISSIONS.map((p) => p.key));
 export function roleHasPermission(role, permission) {
   if (!role || !permission) return false;
   if (role === 'SUPER_ADMIN') return true;
+  // Ladder roles (Assistants, Interns …): their department role's permission, unless it decides something.
+  if (LADDER_ROLES[role]) return roleHasPermission(baseRoleOf(role), permission) && limitPermissions([permission], restrictionOf(role)).length > 0;
   if (!PERMISSION_KEYS.has(permission)) return false;
   return (PERMISSION_ROLES[permission] || []).includes(role);
 }

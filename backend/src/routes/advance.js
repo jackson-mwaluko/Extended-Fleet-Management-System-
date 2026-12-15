@@ -1,4 +1,5 @@
 import { Router } from 'express';
+import { requireAdvanceReviewer } from '../services/leaveApprover.service.js';
 import { authenticate } from '../middleware/auth.js';
 import { requirePermission, requireAnyPermission } from '../middleware/permission.js';
 import { permissionsForRole } from '../config/permissions.js';
@@ -34,8 +35,8 @@ router.post('/:id/cancel', requirePermission('advance.self.apply'), ctrl.cancelR
 router.post('/:id/documents', requirePermission('advance.self.apply'), ctrl.addDocument);
 
 /* Approver queues + decisions */
-router.get('/queue', requireAnyPermission('advance.team.review', 'advance.hr.review', 'advance.finance.review', 'advance.final.approve'), ctrl.queue);
-router.post('/:id/decide', requireAnyPermission('advance.team.review', 'advance.hr.review', 'advance.finance.review', 'advance.final.approve'), ctrl.decide);
+router.get('/queue', requireAdvanceReviewer, ctrl.queue);
+router.post('/:id/decide', requireAdvanceReviewer, ctrl.decide);
 router.post('/:id/disburse', requirePermission('advance.disburse'), ctrl.disburse);
 router.post('/:id/repay', requirePermission('loan.repayment.manage'), ctrl.repay);
 

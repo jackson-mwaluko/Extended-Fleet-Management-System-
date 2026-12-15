@@ -21,7 +21,7 @@ const PRESETS = ['#6366f1', '#4f46e5', '#2563eb', '#0891b2', '#0d9488', '#16a34a
 const ROLES = [
   ['DRIVER', 'Driver'], ['TRANSPORT_COORDINATOR', 'Transport Coordinator'], ['TRANSPORT_MANAGER', 'Transport Manager'], ['OPERATIONS_MANAGER', 'Operations Manager'],
   ['COMPLIANCE_OFFICER', 'Compliance Officer'], ['COMPLIANCE_MANAGER', 'Compliance Manager'], ['WORKSHOP_MANAGER', 'Workshop Manager'], ['SHEQ_OFFICER', 'SHEQ Officer'],
-  ['SHEQ_MANAGER', 'SHEQ Manager'], ['PROCUREMENT_MANAGER', 'Procurement Manager'], ['PROCUREMENT_OFFICER', 'Procurement Officer'], ['PROCUREMENT_TRAINEE', 'Procurement Trainee'], ['HR_MANAGER', 'HR Manager'], ['FINANCE_MANAGER', 'Finance Manager'], ['GENERAL_MANAGER', 'General Manager'],
+  ['SHEQ_MANAGER', 'SHEQ Manager'], ['PROCUREMENT_MANAGER', 'Procurement Manager'], ['PROCUREMENT_OFFICER', 'Procurement Officer'], ['PROCUREMENT_TRAINEE', 'Procurement Trainee'], ['FUEL_MANAGER', 'Fuel Manager'], ['FUEL_OFFICER', 'Fuel Officer'], ['FUEL_ASSISTANT', 'Fuel Assistant'], ['HR_MANAGER', 'HR Manager'], ['FINANCE_MANAGER', 'Finance Manager'], ['GENERAL_MANAGER', 'General Manager'],
   ['GCEO', 'Group CEO'], ['GCFO', 'Group CFO'], ['ICT_ADMIN', 'ICT Administrator'], ['SUPER_ADMIN', 'Super Admin'], ['EMPLOYEE', 'Employee'],
 ];
 

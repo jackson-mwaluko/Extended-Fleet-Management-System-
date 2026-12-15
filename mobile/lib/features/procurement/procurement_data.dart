@@ -196,3 +196,57 @@ String inspectionOf(List<DeliveryLine> lines) {
 
 const inspectionLabels = {'ACCEPTED': 'Accepted', 'PARTIAL': 'Part rejected', 'REJECTED': 'Rejected'};
 Color inspectionColor(String? s) => switch (s) { 'ACCEPTED' => Accents.green, 'PARTIAL' => Accents.amber, 'REJECTED' => Accents.red, _ => Accents.slate };
+
+/* ── The procurement dashboard (computed from the queue) ──────────────── */
+
+class ProcurementSummary {
+  const ProcurementSummary({required this.byStage, required this.open, required this.late, required this.unassigned, required this.done, required this.byDepartment, required this.openValue, required this.currency});
+
+  /// Open requests at each stage: APPROVAL, SOURCING, DELIVERY, HANDOVER.
+  final Map<String, int> byStage;
+  final int open;
+  final int late;
+  final int unassigned;
+  final int done;
+
+  /// Open requests per department, most first.
+  final List<(String, int)> byDepartment;
+
+  /// Estimated value of the open requests in [currency], the currency most of them use.
+  final double openValue;
+  final String? currency;
+}
+
+/// The figures behind the procurement dashboard (pure).
+ProcurementSummary procurementSummary(List<Json> rows) {
+  final byStage = {for (final s in const ['APPROVAL', 'SOURCING', 'DELIVERY', 'HANDOVER']) s: 0};
+  final departments = <String, int>{};
+  final values = <String, double>{};
+  final perCurrency = <String, int>{};
+  var late = 0, unassigned = 0, done = 0;
+  for (final r in rows) {
+    final t = r.obj('tracker');
+    final stage = t?.str('stage');
+    if (stage == 'DONE') done++;
+    if (!purchaseOpen(r)) continue;
+    byStage[stage!] = byStage[stage]! + 1;
+    if (t?['delayed'] == true) late++;
+    if (r.str('officerId') == null) unassigned++;
+    final dept = r.str('departmentLabel') ?? '—';
+    departments[dept] = (departments[dept] ?? 0) + 1;
+    final cur = r.str('currency') ?? 'TZS';
+    values[cur] = (values[cur] ?? 0) + (r.number('estimatedTotal') ?? 0).toDouble();
+    perCurrency[cur] = (perCurrency[cur] ?? 0) + 1;
+  }
+  final currency = perCurrency.isEmpty ? null : (perCurrency.entries.toList()..sort((a, b) => b.value.compareTo(a.value))).first.key;
+  return ProcurementSummary(
+    byStage: byStage,
+    open: byStage.values.fold(0, (a, b) => a + b),
+    late: late,
+    unassigned: unassigned,
+    done: done,
+    byDepartment: (departments.entries.map((e) => (e.key, e.value)).toList()..sort((a, b) => b.$2.compareTo(a.$2))),
+    openValue: currency == null ? 0 : values[currency]!,
+    currency: currency,
+  );
+}

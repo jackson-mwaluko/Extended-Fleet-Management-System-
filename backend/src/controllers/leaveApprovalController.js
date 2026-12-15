@@ -8,7 +8,7 @@ import { roleHasPermission } from '../config/permissions.js';
 import { computeNextStatus, statusForStage, isSelfApproval } from '../services/leaveWorkflow.service.js';
 import { notifyPendingApprover } from '../services/leaveNotify.service.js';
 import { recomputeBalance, leaveYearOf } from '../services/leaveBalance.service.js';
-import { leaveRequestScopeWhere } from '../utils/leaveScope.js';
+import { leaveCompanyScopeWhere, leaveRequestScopeWhere } from '../utils/leaveScope.js';
 import { requestInclude } from './leaveRequestController.js';
 import { syncDriverLeaveSoon } from '../services/hr/leaveFleetSync.service.js';
 import { createLeaveHandoverDraft } from '../services/fleet/handover.service.js';
@@ -28,6 +28,8 @@ async function canActOnApproval(user, approval, request) {
   }
   // HR stage → any HR-permission holder.
   if (approval.stage === 'HR' && roleHasPermission(user.role, 'leave.hr.manage')) return true;
+  // Manager step with nobody to send it to (no line manager or department head) → HR.
+  if (approval.stage === 'MANAGER' && !approval.approverId && roleHasPermission(user.role, 'leave.hr.manage')) return true;
   // Final stage with no designated approver → admins.
   if (approval.stage === 'FINAL_APPROVAL' && !approval.approverId && ROLE_RANK[user.role] >= ROLE_RANK.ICT_ADMIN) return true;
   // Admin acting as the configured alternative approver (covers self-manager cases).
@@ -44,7 +46,10 @@ async function loadCurrentApproval(requestId) {
 
 // GET /api/leave/approvals  — the caller's pending approval queue
 export const myApprovals = asyncHandler(async (req, res) => {
-  const scope = await leaveRequestScopeWhere(req.user, req.actingCompanyId);
+  // Company only: being the step's approver is what lets someone see a request.
+  // (The old role scope hid every team request from line managers who are not
+  // Department Managers, e.g. a Transport or Finance Manager.)
+  const scope = await leaveCompanyScopeWhere(req.user, req.actingCompanyId);
   const isHr = roleHasPermission(req.user.role, 'leave.hr.manage');
   // Delegators this user currently stands in for.
   const delegations = await prisma.leaveDelegation.findMany({
@@ -55,7 +60,11 @@ export const myApprovals = asyncHandler(async (req, res) => {
 
   const approverConds = [{ approverId: req.user.id }];
   if (delegatorIds.length) approverConds.push({ approverId: { in: delegatorIds } });
-  if (isHr) approverConds.push({ stage: 'HR', approverId: null });
+  if (isHr) {
+    approverConds.push({ stage: 'HR', approverId: null });
+    // Steps nobody was assigned to: no line manager, or no designated final approver.
+    approverConds.push({ stage: 'MANAGER', approverId: null }, { stage: 'FINAL_APPROVAL', approverId: null });
+  }
 
   const where = {
     AND: [
@@ -76,7 +85,7 @@ export const myDecisions = asyncHandler(async (req, res) => {
   const from = req.query.from ? new Date(req.query.from) : new Date(now.getFullYear(), now.getMonth(), 1);
   const to = req.query.to ? new Date(req.query.to) : now;
   if (Number.isNaN(from.getTime()) || Number.isNaN(to.getTime()) || from > to) throw ApiError.badRequest('Choose a valid period.');
-  const scope = await leaveRequestScopeWhere(req.user, req.actingCompanyId);
+  const scope = await leaveCompanyScopeWhere(req.user, req.actingCompanyId);
   const mine = { decidedById: req.user.id, decidedAt: { gte: from, lte: to }, status: { in: ['APPROVED', 'REJECTED', 'RETURNED'] } };
   const items = await prisma.leaveRequest.findMany({
     where: { AND: [{ deletedAt: null }, scope, { approvals: { some: mine } }] },

@@ -8,6 +8,10 @@ const db = vi.hoisted(() => ({
   setting: { findUnique: vi.fn(async () => null) },
   route: { findMany: vi.fn(async () => []) },
   trip: { groupBy: vi.fn(async () => []) },
+  // The assistant's memory: kept answers and saved conversations.
+  aiAnswerCache: { findUnique: vi.fn(async () => null), update: vi.fn(async () => ({})), upsert: vi.fn(async () => ({})), deleteMany: vi.fn(async () => ({ count: 0 })) },
+  aiConversation: { findFirst: vi.fn(async () => null), create: vi.fn(async () => ({ id: 'conv-1' })), update: vi.fn(async () => ({})) },
+  aiChatMessage: { createMany: vi.fn(async () => ({ count: 2 })) },
 }));
 vi.mock('../src/config/prisma.js', () => ({ default: db, prisma: db }));
 const logs = vi.hoisted(() => ({ logActivity: vi.fn(async () => {}) }));
@@ -208,7 +212,8 @@ describe('module scope', () => {
     expect(r.body.data).toMatchObject({ enabled: false, module: null, reports: [] });
     await ctrl.assistantStatus({ ...req('SUPER_ADMIN'), query: { module: 'finance' } }, r, (e) => { throw e; });
     expect(r.body.data).toMatchObject({ enabled: true, module: 'finance', moduleLabel: 'Finance' });
-    expect(r.body.data.suggestions[0]).toBe('How did this year compare with last year, and why?');
+    expect(r.body.data.suggestions[0]).toBe('What is our profit this month?');
+    expect(r.body.data.quickQuestions[0]).toEqual({ id: 'fin-profit', question: 'What is our profit this month?' });
   });
 });
 
@@ -342,12 +347,38 @@ describe('controller', () => {
   it('audits each question with tools, sources and tokens', async () => {
     create.mockResolvedValueOnce(toolTurn(['payables', {}])).mockResolvedValueOnce(text('We owe nothing overdue [1].'));
     const r = res();
-    await ctrl.assistantAsk({ ...req(), body: { question: 'What do we owe?', history: [] } }, r, (e) => { throw e; });
+    await ctrl.assistantAsk({ ...req(), body: { question: 'What do we owe, and why?', history: [] } }, r, (e) => { throw e; });
     expect(r.body.data).toMatchObject({ answer: 'We owe nothing overdue [1].', sources: [{ n: 1, link: '/finance/payables' }] });
     expect(logs.logActivity).toHaveBeenCalledWith(expect.objectContaining({
       userId: 'u1', action: 'AI_ASSISTANT_ASK',
-      metadata: expect.objectContaining({ companyId: 'c1', question: 'What do we owe?', toolCalls: [{ tool: 'payables', input: {}, source: 1 }], usage: { input: 150, output: 30 } }),
+      metadata: expect.objectContaining({ companyId: 'c1', question: 'What do we owe, and why?', toolCalls: [{ tool: 'payables', input: {}, source: 1 }], usage: { input: 150, output: 30 } }),
     }));
+  });
+
+  it('saves the conversation, keeps a first answer, and reuses it for the same question without the AI', async () => {
+    create.mockClear();
+    create.mockResolvedValueOnce(text('Revenue was 1,000 [1].'));
+    const first = res();
+    await ctrl.assistantAsk({ ...req(), body: { question: 'How much revenue this month?', history: [] } }, first, (e) => { throw e; });
+    expect(first.body.data).toMatchObject({ answer: 'Revenue was 1,000 [1].', conversationId: 'conv-1' });
+    expect(db.aiChatMessage.createMany.mock.calls[0][0].data.map((m) => m.role)).toEqual(['user', 'assistant']);
+    const kept = db.aiAnswerCache.upsert.mock.calls[0][0];
+    expect(kept.create).toMatchObject({ answer: 'Revenue was 1,000 [1].', question: 'How much revenue this month?' });
+
+    // The same question again (any capitals or question mark): the kept answer, no AI call.
+    db.aiAnswerCache.findUnique.mockResolvedValueOnce({ answer: 'Revenue was 1,000 [1].', sources: [{ n: 1 }], caveats: [], createdAt: new Date(), expiresAt: new Date(Date.now() + 3600_000) });
+    const again = res();
+    await ctrl.assistantAsk({ ...req(), body: { question: 'how much revenue this month', history: [] } }, again, (e) => { throw e; });
+    expect(again.body.data).toMatchObject({ answer: 'Revenue was 1,000 [1].', cached: true });
+    expect(db.aiAnswerCache.findUnique.mock.calls.at(-1)[0].where.key).toBe(kept.where.key);
+    expect(create).toHaveBeenCalledTimes(1);
+    expect(logs.logActivity).toHaveBeenLastCalledWith(expect.objectContaining({ action: 'AI_REUSED_ANSWER' }));
+
+    // A follow-up in a conversation is never reused.
+    db.aiAnswerCache.findUnique.mockClear();
+    create.mockResolvedValueOnce(text('Up 10%.'));
+    await ctrl.assistantAsk({ ...req(), body: { question: 'And last month?', history: [{ role: 'user', content: 'q' }, { role: 'assistant', content: 'a' }], conversationId: 'conv-1' } }, res(), (e) => { throw e; });
+    expect(db.aiAnswerCache.findUnique).not.toHaveBeenCalled();
   });
 
   it('reports whether it is on, the reports the user can use, and matching example questions', async () => {
@@ -355,10 +386,11 @@ describe('controller', () => {
     await ctrl.assistantStatus({ ...req('TRANSPORT_MANAGER'), query: {} }, r, (e) => { throw e; });
     expect(r.body.data.enabled).toBe(true);
     expect(r.body.data.reports).toEqual(['Route profitability', 'Truck profitability', 'Fuel · Routes', 'Fuel · Efficiency', 'Fuel · Route fuel advice', 'Fuel · Prices']);
-    expect(r.body.data.suggestions).toEqual(['Which routes lost margin this year, and what should we review?', 'Which trucks are losing money?', 'Which trucks use the most fuel per 100 km this year?', 'On our busiest route, where should trucks buy fuel to pay least?', 'Which routes have refuel stops without a fuel price?', 'Where is diesel cheapest right now?']);
+    // The suggested questions are FleetOps' own quick questions, for the reports this user can read.
+    expect(r.body.data.suggestions).toEqual(['Which routes lost money this year?', 'Which trucks are losing money?', 'Which trucks use the most fuel per 100 km this year?', 'On our busiest route, where should trucks buy fuel to pay least?', 'Which routes have refuel stops without a fuel price?', 'Where is diesel cheapest right now?']);
     const off = res();
     await ctrl.assistantStatus({ ...req('DRIVER'), query: {} }, off, (e) => { throw e; });
-    expect(off.body.data).toEqual({ enabled: false, offReason: null, dailyLimit: null, usedToday: 0, module: 'overview', moduleLabel: 'the whole business', reports: [], suggestions: [] });
+    expect(off.body.data).toEqual({ enabled: false, offReason: null, dailyLimit: null, usedToday: 0, module: 'overview', moduleLabel: 'the whole business', reports: [], quickQuestions: [], suggestions: [], quickOnly: false });
     expect(r.body.data).toMatchObject({ dailyLimit: 20, usedToday: 0, offReason: null });
   });
 });

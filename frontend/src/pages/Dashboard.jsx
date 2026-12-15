@@ -17,6 +17,7 @@ const DriverWorkspace = lazyWithRetry(() => import('./fleet/DriverWorkspace.jsx'
 const IctDashboard = lazyWithRetry(() => import('./ict/IctDashboard.jsx'));
 const SheqHomeDashboard = lazyWithRetry(() => import('./SheqHomeDashboard.jsx'));
 const WorkshopHomeDashboard = lazyWithRetry(() => import('./WorkshopHomeDashboard.jsx'));
+const FuelModule = lazyWithRetry(() => import('./fuel/FuelModule.jsx'));
 const StoresHome = lazyWithRetry(() => import('./workshop/Stores.jsx'));
 const TcHomeDashboard = lazyWithRetry(() => import('./TcHomeDashboard.jsx'));
 const FleetDashboard = lazyWithRetry(() => import('./fleet/FleetDashboard.jsx'));
@@ -61,10 +62,13 @@ export default function Dashboard({ forceIct = false }) {
   else if (!forceIct && user?.role === 'WORKSHOP_MANAGER') Page = WorkshopHomeDashboard;
   // The procurement team's home is the Stores & Procurement dashboard.
   else if (!forceIct && ['PROCUREMENT_MANAGER', 'PROCUREMENT_OFFICER', 'PROCUREMENT_TRAINEE'].includes(user?.role)) Page = StoresHome;
+  // The fuel team's home is the Fuel module.
+  else if (!forceIct && ['FUEL_MANAGER', 'FUEL_OFFICER', 'FUEL_ASSISTANT'].includes(user?.role)) Page = FuelModule;
   if (forceIct) Page = IctDashboard;
 
   // Pending approvals (trip expenses): a small card that opens the Approvals page. Hidden when empty.
-  const showApprovals = !forceIct && user && user.role !== 'DRIVER';
+  // The Super Admin dashboard counts approvals under Task & Alerts → Pending Actions instead.
+  const showApprovals = !forceIct && user && user.role !== 'DRIVER' && Page !== SuperAdminDashboard;
   return (
     <Suspense fallback={<RouteFallback />}>
       {showApprovals && <DashboardApprovals />}

@@ -4,6 +4,7 @@ import { requirePermission, requireAnyPermission } from '../middleware/permissio
 import { validateZod } from '../middleware/validate.js';
 import * as LV from '../validators/leaveSchemas.js';
 import { permissionsForRole } from '../config/permissions.js';
+import { requireLeaveApprover, withLeaveApproval } from '../services/leaveApprover.service.js';
 
 import * as config from '../controllers/leaveConfigController.js';
 import * as requests from '../controllers/leaveRequestController.js';
@@ -17,8 +18,12 @@ const router = Router();
 router.use(authenticate);
 
 /* Effective leave permissions for the caller (UI gating). */
-router.get('/permissions/me', (req, res) =>
-  res.json({ success: true, data: { role: req.user.role, permissions: permissionsForRole(req.user.role).filter((p) => p.startsWith('leave.')) } }));
+router.get('/permissions/me', async (req, res, next) => {
+  try {
+    const permissions = await withLeaveApproval(req.user, permissionsForRole(req.user.role));
+    res.json({ success: true, data: { role: req.user.role, permissions: permissions.filter((p) => p.startsWith('leave.')) } });
+  } catch (e) { next(e); }
+});
 
 /* ── Leave types ───────────────────────────────────── */
 router.get('/type-icons', requirePermission('leave.self.view'), config.getTypeIcons);
@@ -57,7 +62,7 @@ router.delete('/holidays/:id', requirePermission('leave.policy.manage'), config.
 
 /* ── Delegations (approvers delegate their authority) ─ */
 router.get('/delegations', requirePermission('leave.self.view'), config.delegations.list);
-router.post('/delegations', requireAnyPermission('leave.team.approve', 'leave.hr.manage'), validateZod(LV.delegationSchema), config.delegations.create);
+router.post('/delegations', requireLeaveApprover, validateZod(LV.delegationSchema), config.delegations.create);
 router.delete('/delegations/:id', requirePermission('leave.self.view'), config.delegations.remove);
 
 /* ── Balances, adjustments & entitlements ──────────── */
@@ -70,8 +75,8 @@ router.post('/entitlements', requirePermission('leave.hr.manage'), balances.upse
 router.get('/calendar', requirePermission('leave.self.view'), teamCalendar);
 
 /* ── Approvals ─────────────────────────────────────── */
-router.get('/approvals', requireAnyPermission('leave.team.approve', 'leave.hr.manage'), approvals.myApprovals);
-router.get('/approvals/history', requireAnyPermission('leave.team.approve', 'leave.hr.manage'), approvals.myDecisions);
+router.get('/approvals', requireLeaveApprover, approvals.myApprovals);
+router.get('/approvals/history', requireLeaveApprover, approvals.myDecisions);
 router.post('/approvals/escalate-overdue', requirePermission('leave.hr.manage'), approvals.escalateOverdue);
 
 /* ── Reports (specific routes before generic list) ─── */
@@ -100,9 +105,9 @@ router.post('/requests/:id/submit', requirePermission('leave.self.apply'), reque
 router.post('/requests/:id/cancel', requirePermission('leave.self.apply'), validateZod(LV.cancelSchema), requests.cancelRequest);
 
 /* Decisions & recall (approvers) */
-router.post('/requests/:id/approve', requireAnyPermission('leave.team.approve', 'leave.hr.manage'), validateZod(LV.decisionSchema), approvals.approveRequest);
-router.post('/requests/:id/reject', requireAnyPermission('leave.team.approve', 'leave.hr.manage'), validateZod(LV.decisionSchema), approvals.rejectRequest);
-router.post('/requests/:id/return', requireAnyPermission('leave.team.approve', 'leave.hr.manage'), validateZod(LV.decisionSchema), approvals.returnRequest);
+router.post('/requests/:id/approve', requireLeaveApprover, validateZod(LV.decisionSchema), approvals.approveRequest);
+router.post('/requests/:id/reject', requireLeaveApprover, validateZod(LV.decisionSchema), approvals.rejectRequest);
+router.post('/requests/:id/return', requireLeaveApprover, validateZod(LV.decisionSchema), approvals.returnRequest);
 router.post('/requests/:id/recall', requireAnyPermission('leave.team.approve', 'leave.hr.manage'), validateZod(LV.recallSchema), approvals.recallRequest);
 
 export default router;

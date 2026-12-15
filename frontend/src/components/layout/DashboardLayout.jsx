@@ -87,7 +87,7 @@ export default function DashboardLayout() {
         }}
       >
         <Toolbar />
-        <Box sx={{ p: { xs: 2, md: 3 }, width: '100%', maxWidth: (t) => t.fleetops?.layout?.contentMaxWidth || 1760, mx: 'auto' }}>
+        <Box sx={{ p: { xs: 2, md: 3 }, pb: { xs: 'calc(16px + var(--ai-fab-space, 0px))', md: 'calc(24px + var(--ai-fab-space, 0px))' }, width: '100%', maxWidth: (t) => t.fleetops?.layout?.contentMaxWidth || 1760, mx: 'auto' }}>
           <MaintenanceBanner />
           {!blockedByModules && <RelatedPages />}
           {waitingForModules ? (

@@ -1,4 +1,5 @@
 import '../sheq/case_fleet_panel.dart';
+import '../sheq/incident_report.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:iconsax_flutter/iconsax_flutter.dart';
@@ -85,6 +86,11 @@ class _IssueBody extends ConsumerWidget {
       if (issue.str('relatedVehicleId') != null && (sheqFleetRoles.contains(session.role) || issue['dispatchHold'] == true || issue.list('workshopJobs').isNotEmpty)) ...[
         const SizedBox(height: 12),
         CaseFleetPanel(issue: issue).animateIn(i++),
+      ],
+      // SHEQ: the incident report (PDF / Word) for an accident or reported issue.
+      if (session.incidentReports && issue.str('id') != null) ...[
+        const SizedBox(height: 12),
+        IncidentReportsCard(reportId: issue.str('id')!).animateIn(i++),
       ],
       if (canManage && !const {'TRANSFERRED', 'CANCELLED'}.contains(status)) ...[
         SectionHeader(tr('Update this issue')),

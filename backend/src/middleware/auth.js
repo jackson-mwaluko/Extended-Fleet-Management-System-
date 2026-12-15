@@ -1,4 +1,5 @@
 import { verifyAccessToken } from '../utils/jwt.js';
+import { LADDER_ROLES, baseRoleOf, ladderRefusal } from '../config/roleLadder.js';
 import ApiError from '../utils/ApiError.js';
 import prisma from '../config/prisma.js';
 import asyncHandler from '../utils/asyncHandler.js';
@@ -51,6 +52,15 @@ export const authenticate = asyncHandler(async (req, _res, next) => {
   if (!user || !user.isActive) throw ApiError.unauthorized('Account not found or inactive');
 
   req.user = { ...user };
+  // Assistants, Interns and the other ladder roles act as their department's
+  // existing role; what they may not do (decisions, or anything but notes for
+  // Interns) is refused here, once, for every route.
+  if (LADDER_ROLES[user.role]) {
+    req.user.actualRole = user.role;
+    req.user.role = baseRoleOf(user.role);
+    const refusal = ladderRefusal(user.role, req.method, req.originalUrl || req.url);
+    if (refusal) throw ApiError.forbidden(refusal);
+  }
 
   // Maintenance mode: only Super Admin keeps working; everyone else gets the
   // maintenance screen (clients recognise details.code === 'MAINTENANCE').

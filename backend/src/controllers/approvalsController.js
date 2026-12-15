@@ -11,6 +11,7 @@ import { approvePurchaseRequisition, purchaseInbox, purchaseStates, returnPurcha
 import { approveAward, awardInbox, awardStates, returnAward } from '../services/procurement/award.service.js';
 import { OPERATIONAL_ROLES, operationalLevels, saveOperationalLevels } from '../services/approvals/operational.service.js';
 import { PAYROLL_APPROVAL_FIELDS, savePayrollConfiguration } from './payroll/accessConfigController.js';
+import { getHrChains, saveHrChains } from '../services/approvals/hrChains.service.js';
 
 // Who sees every purchase requisition waiting for approval, not only their own turn.
 const PURCHASE_OVERSIGHT = ['SUPER_ADMIN', 'GCEO', 'GCFO', 'GENERAL_MANAGER', 'FINANCE_MANAGER', 'WORKSHOP_MANAGER', 'PROCUREMENT_MANAGER'];
@@ -35,11 +36,12 @@ export const getChains = asyncHandler(async (req, res) => {
   const purchase = await chainWithSource(companyId, { kind: 'purchase' });
   const catChains = await Promise.all(Object.keys(PURCHASE_CATEGORIES).map((c) => chainWithSource(companyId, { kind: 'purchase', department: c })));
   const purchaseCategories = Object.fromEntries(Object.keys(PURCHASE_CATEGORIES).map((c, i) => [c, catChains[i].source === 'department' ? catChains[i].chain : null]));
-  const [payroll, operational] = await Promise.all([
+  const [payroll, operational, hr] = await Promise.all([
     prisma.payrollConfiguration.findUnique({ where: { companyId }, select: Object.fromEntries(PAYROLL_APPROVAL_FIELDS.map((field) => [field, true])) }),
     Promise.all(Object.keys(OPERATIONAL_ROLES).map(async (kind) => [kind, await operationalLevels(prisma, companyId, kind)])),
+    getHrChains(companyId),
   ]);
-  res.json({ success: true, data: { companyId, expense: chain, payment: payment.chain, paymentDepartments: departments, departmentLabels: PAYMENT_DEPARTMENTS, purchase: purchase.chain, purchaseCategories, purchaseCategoryLabels: PURCHASE_CATEGORIES, ictPurchaseDefault: DEFAULT_ICT_PURCHASE_CHAIN, roles: LEVEL_ROLES, payroll, operational: Object.fromEntries(operational), operationalRoles: OPERATIONAL_ROLES, companies } });
+  res.json({ success: true, data: { companyId, expense: chain, payment: payment.chain, paymentDepartments: departments, departmentLabels: PAYMENT_DEPARTMENTS, purchase: purchase.chain, purchaseCategories, purchaseCategoryLabels: PURCHASE_CATEGORIES, ictPurchaseDefault: DEFAULT_ICT_PURCHASE_CHAIN, roles: LEVEL_ROLES, payroll, operational: Object.fromEntries(operational), operationalRoles: OPERATIONAL_ROLES, hr, companies } });
 });
 
 /**
@@ -51,7 +53,7 @@ export const putChains = asyncHandler(async (req, res) => {
   const companyId = companyOf(req);
   const b = req.body || {};
   const out = {};
-  if (b.payroll !== undefined || b.operational !== undefined) {
+  if (b.payroll !== undefined || b.operational !== undefined || b.hr !== undefined) {
     const company = companyId && await prisma.company.findFirst({ where: { id: companyId, deletedAt: null }, select: { id: true } });
     if (!company) throw ApiError.notFound('Company not found');
   }
@@ -60,6 +62,8 @@ export const putChains = asyncHandler(async (req, res) => {
     const config = await savePayrollConfiguration(companyId, b.payroll, req.user, PAYROLL_APPROVAL_FIELDS);
     out.payroll = Object.fromEntries(PAYROLL_APPROVAL_FIELDS.map((field) => [field, config[field]]));
   }
+  // HR: leave, salary advance, loan, overtime and attendance correction steps.
+  if (b.hr !== undefined) out.hr = await saveHrChains(companyId, b.hr, req.user);
   if (b.operational !== undefined) {
     if (!b.operational || typeof b.operational !== 'object' || Array.isArray(b.operational)) throw ApiError.badRequest('Choose a workflow approval chain');
     out.operational = {};

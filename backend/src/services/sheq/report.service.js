@@ -13,6 +13,7 @@ const NUMBER_SOURCES = {
   COACH: ['sheqDriverCoaching', 'coachingNumber'], MTA: ['sheqMeetingAction', 'actionNumber'], MTG: ['sheqSafetyMeeting', 'meetingNumber'],
   CTR: ['sheqContractorProfile', 'contractorCode'], TRN: ['sheqTrainingCourse', 'courseCode'],
   PPE: ['sheqPpeStockItem', 'itemCode'], EMG: ['sheqEmergencyEquipment', 'equipmentNumber'],
+  IR: ['sheqIncidentReport', 'number'],
 };
 
 export async function nextSheqNumber(prefix = 'SR') {

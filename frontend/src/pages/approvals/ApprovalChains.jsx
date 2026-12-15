@@ -57,7 +57,7 @@ const TABS = [
   { key: 'COMPLIANCE', label: 'Compliance', what: 'Compliance payment requests (licence, permit and certificate renewals)', department: true },
   { key: 'INSURANCE', label: 'Insurance', what: 'Insurance payment requests (premiums and renewals)', department: true },
   { key: 'purchase', label: 'Purchases', what: 'Workshop & Stores purchase requisitions (before a purchase order is raised)' },
-  { key: 'payroll', label: 'Payroll' },
+  { key: 'payroll', label: 'HR' },
   { key: 'workshop', label: 'Workshop' },
   { key: 'stores', label: 'Stores' },
   { key: 'ict', label: 'ICT' },
@@ -89,6 +89,86 @@ const PAYROLL_FINAL = {
   GCFO_THEN_GCEO: 'Group CFO then Group CEO', BOTH_REQUIRED: 'Group CFO and Group CEO, in either order',
 };
 const PAYROLL_REVIEWS = { requireHrReview: 'HR review', requireFinanceReview: 'Finance review', requireGeneralManagerReview: 'General Manager review' };
+// HR approvals: Payroll has its own editor; the others switch their review steps on and off.
+const HR_WORKFLOWS = [
+  ['payroll', 'Payroll', 'payroll runs, before they are locked and paid'],
+  ['leave', 'Leave', 'leave requests, per leave policy'],
+  ['advance', 'Salary advances', 'salary advance requests'],
+  ['loan', 'Loans', 'employee loans'],
+  ['overtime', 'Overtime', 'overtime requests'],
+  ['correction', 'Attendance corrections', 'requests to correct an attendance day'],
+];
+const HR_STEPS = {
+  leave: [['requiresManagerApproval', 'Line manager'], ['requiresHrApproval', 'HR'], ['requiresFinalApproval', 'Final approver']],
+  advance: [['requireManager', 'Line manager'], ['requireHr', 'HR'], ['requireFinance', 'Finance']],
+  loan: [['requireManager', 'Line manager'], ['requireFinance', 'Finance']],
+  overtime: [['requireOvertimeManager', 'Manager'], ['requireOvertimeHr', 'HR']],
+  correction: [['requireCorrectionSupervisor', 'Supervisor'], ['requireCorrectionHr', 'HR']],
+};
+const hrFinal = (kind, value) => (kind === 'advance'
+  ? `Group CFO${value?.gceoThreshold ? `, or Group CEO above ${fmt(value.gceoThreshold)}` : ''}`
+  : kind === 'loan' ? 'Final approver' : null);
+const hrPath = (kind, value) => {
+  const steps = HR_STEPS[kind].filter(([key]) => value?.[key]).map(([, label]) => label);
+  const final = hrFinal(kind, value);
+  return [...steps, ...(final ? [final] : [])].join(' → ') || 'Approved on submission';
+};
+
+function StepSwitches({ kind, value, onChange }) {
+  return (
+    <Stack direction={{ xs: 'column', md: 'row' }} spacing={1}>
+      {HR_STEPS[kind].map(([key, label]) => (
+        <FormControlLabel key={key} control={<Switch checked={!!value[key]} onChange={(event) => onChange({ ...value, [key]: event.target.checked })} />} label={label} />
+      ))}
+    </Stack>
+  );
+}
+
+/** Leave, salary advances, loans, overtime and attendance corrections: which review steps each passes through. */
+function HrStepsEditor({ kind, value, onChange }) {
+  const label = HR_WORKFLOWS.find(([key]) => key === kind)[1];
+  if (kind === 'leave') {
+    if (!value.length) return <Alert severity="info">No leave policies yet. Set them up under Leave → Setup.</Alert>;
+    return (
+      <Card variant="outlined" sx={{ p: 2, borderRadius: '12px' }}>
+        <Stack spacing={1.5}>
+          <Typography fontWeight={850}>Leave approval steps, per leave policy</Typography>
+          {value.map((policy, i) => (
+            <Box key={policy.id} sx={{ p: 1.25, borderRadius: '10px', bgcolor: 'action.hover' }}>
+              <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap">
+                <Typography fontWeight={800}>{policy.name}</Typography>
+                {policy.leaveType && policy.leaveType !== policy.name && <Typography variant="body2" color="text.secondary">{policy.leaveType}</Typography>}
+                {policy.shared && <Chip size="small" label="Shared by all companies" />}
+              </Stack>
+              <StepSwitches kind="leave" value={policy} onChange={(next) => onChange(value.map((p, j) => (j === i ? next : p)))} />
+              <Typography variant="body2" color="text.secondary">{hrPath('leave', policy)}</Typography>
+            </Box>
+          ))}
+          <Typography variant="caption" color="text.secondary">The final approver of each policy is chosen in Leave → Setup. A request with no steps is approved when it is sent.</Typography>
+        </Stack>
+      </Card>
+    );
+  }
+  if (!value) {
+    return <Alert severity="info">{kind === 'advance' ? 'No salary advance policy yet. Set one up under HR & Payroll → Salary advances.' : 'No attendance policy yet. Set one up under Attendance → Setup.'}</Alert>;
+  }
+  return (
+    <Card variant="outlined" sx={{ p: 2, borderRadius: '12px' }}>
+      <Stack spacing={1.5}>
+        <Typography fontWeight={850}>{`${label} approval steps`}</Typography>
+        <StepSwitches kind={kind} value={value} onChange={onChange} />
+        <Typography variant="body2" color="text.secondary">{hrPath(kind, value)}</Typography>
+        {value.source === 'shared' && <Alert severity="info">This company uses the policy shared by all companies. Saving gives this company its own copy; the others keep theirs.</Alert>}
+        <Typography variant="caption" color="text.secondary">
+          {kind === 'overtime' || kind === 'correction' ? 'At least one step is needed. ' : ''}
+          {kind === 'advance' || kind === 'loan' ? 'Final approval always stays. ' : ''}
+          Requests already waiting keep the steps they were sent with.
+        </Typography>
+      </Stack>
+    </Card>
+  );
+}
+
 const EXTRA_ROLES = { SUPER_ADMIN: 'Super Admin', SHEQ_OFFICER: 'SHEQ Officer', ICT_TECHNICIAN: 'ICT Technician' };
 
 function PayrollEditor({ config, onChange }) {
@@ -234,6 +314,7 @@ export default function ApprovalChains() {
   // Purchases: the shared purchase chain, or one purchase category's own chain.
   const [purchaseScope, setPurchaseScope] = useState('ALL');
   const [workflowKey, setWorkflowKey] = useState(null);
+  const [hrWorkflow, setHrWorkflow] = useState('payroll');
   useEffect(() => {
     if (!res.data?.expense || (res.data.companyId && res.data.companyId !== companyId)) return;
     const d = res.data;
@@ -242,6 +323,7 @@ export default function ApprovalChains() {
       purchase: copy(d.purchase),
       ictPurchaseDefault: copy(d.ictPurchaseDefault), ICT: copy(d.paymentDepartments?.ICT),
       payroll: { ...PAYROLL_DEFAULTS, ...d.payroll },
+      hr: copy(d.hr) || {},
       ...d.operational,
       ...Object.fromEntries(Object.entries(d.purchaseCategories || {}).map(([c, v]) => [`P:${c}`, copy(v)])),
     });
@@ -260,7 +342,10 @@ export default function ApprovalChains() {
     : workflows ? workflows.find((choice) => choice.key === workflowKey) || workflows[0]
       : { ...TABS.find((t) => t.key === tab), parent: 'payment', parentLabel: 'Payment requests' };
   const draftKey = current.key;
-  const chain = drafts?.[draftKey] || null;
+  // HR workflows other than Payroll edit their own steps (drafts.hr[workflow]).
+  const hrSteps = tab === 'payroll' && hrWorkflow !== 'payroll';
+  const hrValue = hrSteps ? drafts?.hr?.[hrWorkflow] : undefined;
+  const chain = hrSteps ? (hrWorkflow === 'leave' ? (hrValue?.length ? hrValue : null) : hrValue || null) : drafts?.[draftKey] || null;
   const operationalRoles = Object.fromEntries((res.data?.operationalRoles?.[draftKey] || []).map((role) => [role, roles[role] || EXTRA_ROLES[role] || role]));
   const setChain = (fn) => setDrafts((d) => ({ ...d, [draftKey]: typeof fn === 'function' ? fn(d[draftKey]) : fn }));
   const clean = (c) => (c ? { ...c, bands: c.bands.map((b, i) => ({ ...b, upTo: i === c.bands.length - 1 ? null : Number(b.upTo) })) } : null);
@@ -268,6 +353,14 @@ export default function ApprovalChains() {
   const save = async (override) => {
     setSaving(true);
     try {
+      if (hrSteps) {
+        const pickSteps = (v) => Object.fromEntries(HR_STEPS[hrWorkflow].map(([key]) => [key, !!v[key]]));
+        const payload = hrWorkflow === 'leave' ? Object.fromEntries(chain.map((p) => [p.id, pickSteps(p)])) : pickSteps(chain);
+        const { data } = await api.put('/approvals/chains', { companyId, hr: { [hrWorkflow]: payload } }, { _silent: true });
+        if (data?.data?.hr) setDrafts((d) => ({ ...d, hr: copy(data.data.hr) }));
+        toast.success('Approval steps saved');
+        return;
+      }
       const value = override !== undefined ? override : current.operational || tab === 'payroll' ? chain : clean(chain);
       const body = draftKey.startsWith('P:') ? { companyId, purchaseCategories: { [draftKey.slice(2)]: value } }
         : current.operational ? { companyId, operational: { [draftKey]: value } }
@@ -310,8 +403,15 @@ export default function ApprovalChains() {
           {workflows?.length > 1 && <TextField select size="small" label="Workflow" value={draftKey} onChange={(e) => setWorkflowKey(e.target.value)} sx={{ maxWidth: 340 }}>
             {workflows.map((workflow) => <MenuItem key={workflow.key} value={workflow.key}>{workflow.label}</MenuItem>)}
           </TextField>}
+          {tab === 'payroll' && (
+            <TextField select size="small" label="Workflow" value={hrWorkflow} onChange={(e) => setHrWorkflow(e.target.value)} sx={{ maxWidth: 340 }}>
+              {HR_WORKFLOWS.map(([key, label]) => <MenuItem key={key} value={key}>{label}</MenuItem>)}
+            </TextField>
+          )}
+          {tab === 'payroll' && <Typography variant="body2" color="text.secondary">{`These steps approve ${HR_WORKFLOWS.find(([key]) => key === hrWorkflow)[2]}.`}</Typography>}
           {current.what && <Typography variant="body2" color="text.secondary">{`This chain approves ${current.what}.`}</Typography>}
-          {tab === 'payroll' && chain && <PayrollEditor config={chain} onChange={setChain} />}
+          {tab === 'payroll' && hrWorkflow === 'payroll' && chain && <PayrollEditor config={chain} onChange={setChain} />}
+          {hrSteps && <HrStepsEditor kind={hrWorkflow} value={hrValue ?? (hrWorkflow === 'leave' ? [] : null)} onChange={(next) => setDrafts((d) => ({ ...d, hr: { ...d.hr, [hrWorkflow]: next } }))} />}
           {current.operational && !chain && <Alert severity="info" action={<Button color="inherit" size="small" onClick={() => setChain([blankLevel()])} sx={{ textTransform: 'none' }}>Set approval chain</Button>}>{current.fallback}</Alert>}
           {current.operational && chain && <>
             <OperationalEditor levels={chain} setLevels={setChain} roles={operationalRoles} people={people.filter((person) => operationalRoles[person.role])} />

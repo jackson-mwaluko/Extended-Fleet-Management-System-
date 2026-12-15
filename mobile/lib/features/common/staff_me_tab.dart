@@ -15,6 +15,7 @@ import '../admin/users_screen.dart';
 import '../auth/change_password_screen.dart';
 import 'colours_screen.dart';
 import 'currency_setting.dart';
+import '../fx/exchange_rates_screen.dart';
 import 'notes_screen.dart';
 import 'profile_widgets.dart';
 import 'sync_status.dart';
@@ -196,6 +197,13 @@ class StaffMeTab extends ConsumerWidget {
             ),
             SettingsRow(icon: Iconsax.note_2, color: Accents.amber, title: tr('Notes & reminders'), subtitle: tr('Your notes, to-dos and reminders'), onTap: () => open(const NotesScreen())),
             if (user['canChooseCurrency'] == true) const CurrencySettingRow(),
+            if (session.fxOn)
+              SettingsRow(
+                icon: Iconsax.money_change, color: Accents.green,
+                title: tr('Exchange rates'),
+                subtitle: tr('The company rates Finance converts every currency with'),
+                onTap: () => open(const ExchangeRatesScreen()),
+              ),
           ]),
 
           SettingsGroup(title: tr('Appearance'), index: g++, children: [

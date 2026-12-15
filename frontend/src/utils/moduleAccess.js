@@ -107,7 +107,7 @@ function baseFocusModules(user) {
   // costing / truck profitability (read-only). Not SHEQ, not Compliance.
   if (['TRANSPORT_MANAGER', 'OPERATIONS_MANAGER'].includes(role)) return new Set(['fleet', 'fuel', 'workshop', 'stores', 'finance']);
   if (['TRANSPORT_COORDINATOR', 'DRIVER'].includes(role)) return new Set(['fleet', 'fuel']);
-  if (['FUEL_MANAGER', 'FUEL_OFFICER'].includes(role)) return new Set(['fuel', 'fleet']);
+  if (['FUEL_MANAGER', 'FUEL_OFFICER', 'FUEL_ASSISTANT'].includes(role)) return new Set(['fuel', 'fleet']);
   // SHEQ raises PPE requisitions in Stores.
   if (['SHEQ_MANAGER', 'SHEQ_OFFICER'].includes(role)) return new Set(['sheq', 'stores']);
   if (role === 'WORKSHOP_MANAGER') return new Set(['workshop', 'stores']);
@@ -143,6 +143,8 @@ export const ROLE_FOCUS_SELF_SERVICE_PATHS = new Set([
   '/leave/my', '/leave/approvals', '/leave/calendar', '/attendance',
   // Own payslips, salary advances and loans.
   '/payroll/payslips', '/advances', '/loans',
+  // Line managers and reviewers decide salary advances.
+  '/advances/approvals',
   // Settings: everyone has General & Appearance (text size…); admin tabs are role-gated inside.
   '/settings',
   // Every department asks Procurement to buy things and follows its requests.

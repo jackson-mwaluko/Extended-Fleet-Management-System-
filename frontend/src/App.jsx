@@ -82,6 +82,7 @@ const SheqDashboard = lazyWithRetry(() => import('./pages/sheq/SheqDashboard.jsx
 const SheqRegisters = lazyWithRetry(() => import('./pages/sheq/SheqRegisters.jsx'));
 const SheqDesk = lazyWithRetry(() => import('./pages/sheq/SheqDesk.jsx'));
 const SheqCaseDetail = lazyWithRetry(() => import('./pages/sheq/SheqCaseDetail.jsx'));
+const IncidentReportView = lazyWithRetry(() => import('./pages/sheq/IncidentReportView.jsx'));
 const SheqFleetSafety = lazyWithRetry(() => import('./pages/sheq/SheqFleetSafety.jsx'));
 const ShipmentPreTripInspection = lazyWithRetry(() => import('./pages/sheq/ShipmentPreTripInspection.jsx'));
 const SheqChecklists = lazyWithRetry(() => import('./pages/sheq/SheqChecklists.jsx'));
@@ -500,6 +501,8 @@ export default function App() {
         <Route path="sheq" element={adminDashboard(<SheqDashboard />)} />
         <Route path="sheq/desk" element={<SheqDesk />} />
         <Route path="sheq/cases/:id" element={<SheqCaseDetail />} />
+        {/* A shared incident report: outside /sheq so the people it was shared with can open it. */}
+        <Route path="incident-reports/:id" element={<IncidentReportView />} />
         <Route path="sheq/fleet-safety" element={<SheqFleetSafety />} />
         <Route path="sheq/fleet-safety/shipments/:shipmentId" element={<ShipmentPreTripInspection />} />
         <Route path="sheq/checklists" element={<SheqChecklists />} />

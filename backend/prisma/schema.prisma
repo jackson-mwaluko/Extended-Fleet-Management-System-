@@ -48,6 +48,34 @@ enum Role {
   PROCUREMENT_MANAGER
   PROCUREMENT_OFFICER
   PROCUREMENT_TRAINEE
+  // Fuel team (Fuel module): manager, officer, assistant.
+  FUEL_MANAGER
+  FUEL_OFFICER
+  FUEL_ASSISTANT
+  // The role ladder (config/roleLadder.js): every department has Manager, Officer, Assistant and Intern.
+  FUEL_INTERN
+  TRANSPORT_ASSISTANT
+  TRANSPORT_INTERN
+  TRACKING_MANAGER
+  TRACKING_ASSISTANT
+  TRACKING_INTERN
+  WORKSHOP_OFFICER
+  WORKSHOP_ASSISTANT
+  WORKSHOP_INTERN
+  PROCUREMENT_ASSISTANT
+  SHEQ_ASSISTANT
+  SHEQ_INTERN
+  COMPLIANCE_ASSISTANT
+  COMPLIANCE_INTERN
+  FINANCE_INTERN
+  TREASURY_MANAGER
+  TREASURY_ASSISTANT
+  TREASURY_INTERN
+  HR_OFFICER
+  HR_ASSISTANT
+  HR_INTERN
+  ICT_ASSISTANT
+  ICT_INTERN
 }
 
 enum TicketCategory {
@@ -8613,6 +8641,30 @@ enum CorrectiveActionStatus {
   CLOSED
 }
 
+// An incident report SHEQ issued for a case (PDF / Word): the narrative it was
+// issued with, the photos chosen, and who it was shared with. The case's own
+// facts are read live when the file is made.
+model SheqIncidentReport {
+  id             String   @id @default(cuid())
+  number         String   @unique
+  companyId      String
+  reportId       String // ServiceReport.id
+  title          String
+  summary        String?
+  nextSteps      String?
+  additionalInfo String?
+  answers        Json? // answers to the questions asked before issuing
+  details        Json? // the incident report form: categories, consequence, causes, measures, reviewer …
+  photoIds       String[] // ServiceReportAttachment ids, in order
+  sharedWithIds  String[] // User ids it was shared with
+  generatedById  String?
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  @@index([reportId])
+  @@index([companyId, createdAt])
+}
+
 model SheqInvestigation {
   id                  String               @id @default(cuid())
   investigationNumber String               @unique
@@ -12523,4 +12575,52 @@ model FinBudgetLine {
 
   @@unique([budgetId, accountKey, month])
   @@index([budgetId])
+}
+
+// ── AI assistant: saved conversations and answers to reuse ──────────────────
+// A person's conversation with the assistant in one module.
+model AiConversation {
+  id        String          @id @default(cuid())
+  userId    String
+  companyId String?
+  module    String
+  title     String
+  createdAt DateTime        @default(now())
+  updatedAt DateTime        @updatedAt
+  messages  AiChatMessage[]
+
+  @@index([userId, module, updatedAt])
+}
+
+model AiChatMessage {
+  id             String         @id @default(cuid())
+  conversationId String
+  conversation   AiConversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  role           String // user | assistant
+  content        String
+  sources        Json?
+  caveats        Json?
+  files          Json? // names and types of attached files (the files are not kept)
+  source         String? // assistant answers: AI | QUICK | CACHED
+  createdAt      DateTime       @default(now())
+
+  @@index([conversationId, createdAt])
+}
+
+// An AI answer kept for a few hours, so the same question from someone with
+// the same access is answered again without calling the AI.
+model AiAnswerCache {
+  id        String   @id @default(cuid())
+  key       String   @unique
+  module    String
+  question  String
+  answer    String
+  sources   Json?
+  caveats   Json?
+  model     String?
+  hits      Int      @default(0)
+  createdAt DateTime @default(now())
+  expiresAt DateTime
+
+  @@index([expiresAt])
 }

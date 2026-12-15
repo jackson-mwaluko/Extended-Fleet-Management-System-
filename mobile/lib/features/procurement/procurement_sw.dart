@@ -1,5 +1,17 @@
 /// Swahili for the procurement screens. Merged into the app's strings in core/i18n.dart.
 const procurementSw = <String, String>{
+  'open requests': 'maombi yaliyo wazi',
+  'open value': 'thamani iliyo wazi',
+  'Awaiting approval': 'Yanasubiri idhini',
+  'To source and order': 'Ya kutafuta na kuagiza',
+  'Awaiting delivery': 'Yanasubiri kufikishwa',
+  'To hand over': 'Ya kukabidhi',
+  'Orders awaiting goods': 'Oda zinazosubiri bidhaa',
+  'Waiting for my approval': 'Yanasubiri idhini yangu',
+  'Nothing is late. Every open request is on time.': 'Hakuna kilichochelewa. Kila ombi lililo wazi liko kwa wakati.',
+  'Open requests by department': 'Maombi yaliyo wazi kwa idara',
+  'Report a problem or follow your issues': 'Ripoti tatizo au fuatilia masuala yako',
+  'requests finished so far': 'maombi yamekamilika hadi sasa',
   'Procurement': 'Ununuzi',
   'My purchase requests': 'Maombi yangu ya ununuzi',
   'Ask Procurement to buy something and follow it to handover': 'Omba Ununuzi wakununulie kitu na ufuatilie hadi ukabidhiwe',

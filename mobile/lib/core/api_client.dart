@@ -249,6 +249,10 @@ class ApiClient {
 
   Future<dynamic> put(String path, [Object? body]) => _send(() => _dio.put(path, data: body));
 
+  /// A POST that may take long to answer (the AI assistant reads several reports).
+  Future<dynamic> postSlow(String path, Object? body, {Duration timeout = const Duration(minutes: 3)}) =>
+      _send(() => _dio.post(path, data: body, options: Options(receiveTimeout: timeout, sendTimeout: const Duration(minutes: 2))));
+
   Future<dynamic> delete(String path) => _send(() => _dio.delete(path));
 
   /// Downloads a file (PDF, Excel…) as raw bytes with the user's session.

@@ -1,5 +1,6 @@
 import prisma from '../../config/prisma.js';
 import { LEGACY_ROLE_MAP, ROLES, PERMISSIONS } from '../../config/accessModel.js';
+import { baseRoleOf, restrictionOf } from '../../config/roleLadder.js';
 import { cached, invalidate, TTL } from '../../utils/ttlCache.js';
 import { effectiveRoleBundle } from '../fleet/roleBundle.service.js';
 
@@ -58,6 +59,9 @@ async function computeUserPermissions(userId, companyId = null) {
 
   const user = await prisma.user.findUnique({ where: { id: userId }, select: { role: true, isActive: true } });
   if (!user || !user.isActive) return new Set();
+  // Ladder roles: the department role's permissions, limited at the end.
+  const restriction = restrictionOf(user.role);
+  user.role = baseRoleOf(user.role);
 
   const userRoles = (await prisma.userRole.findMany({ where: { userId, isActive: true } })).filter((r) => inWindow(r) && scopeOk(r));
   const roleIds = [...new Set(userRoles.map((r) => r.roleId))];
@@ -120,7 +124,7 @@ async function computeUserPermissions(userId, companyId = null) {
     for (const o of overrides) if (o.effect === 'DENY' && byId[o.permissionId]) granted.delete(byId[o.permissionId]);
   }
 
-  return granted;
+  return restriction ? new Set(limitPermissions([...granted], restriction)) : granted;
 }
 
 export function permHas(permSet, code) {

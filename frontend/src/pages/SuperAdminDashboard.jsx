@@ -440,13 +440,22 @@ function TenantsTable({ rows, onOpen }) {
 
 function TasksAndAlerts({ alerts, onNavigate }) {
   const d = useDeck();
+  // Pending Actions: approvals (the Approvals page's inbox) and trips waiting for approval or a driver.
+  const { data: inbox } = useApiData('/approvals/inbox');
+  const mine = inbox?.mine?.length || 0;
+  const withOthers = inbox?.others?.length || 0;
+  const trips = alerts.pendingActions ?? 0;
   const rows = [
     {
       icon: WarningIcon, tone: 'error', value: alerts.openAlerts ?? 0, label: 'Open Alerts',
       hint: `${alerts.emergencies ?? 0} emergencies · ${alerts.safetyBlocked ?? 0} safety blocks · ${alerts.delayedJourneys ?? 0} delayed`,
       to: '/fleet/operations-control-tower',
     },
-    { icon: AssignmentIcon, tone: 'warning', value: alerts.pendingActions ?? 0, label: 'Pending Actions', hint: 'Trips awaiting approval or a driver', to: '/fleet/trips' },
+    {
+      icon: AssignmentIcon, tone: 'warning', value: mine + withOthers + trips, label: 'Pending Actions',
+      hint: `${mine} approvals waiting for you · ${withOthers} with others · ${trips} trips awaiting approval or a driver`,
+      to: mine + withOthers ? '/approvals' : '/fleet/trips',
+    },
     { icon: MonitorHeartIcon, tone: 'info', value: alerts.openTickets ?? '—', label: 'System Issues', hint: 'Open ICT tickets', to: '/ict/issues' },
   ];
   return (

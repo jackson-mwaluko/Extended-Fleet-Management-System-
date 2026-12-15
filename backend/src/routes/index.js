@@ -25,6 +25,7 @@ import * as currencyPreference from '../controllers/currencyPreferenceController
 import * as tablePreference from '../controllers/tablePreferenceController.js';
 import * as sheq from '../controllers/sheq/reportController.js';
 import * as sheqCase from '../controllers/sheq/investigationController.js';
+import * as incidentReports from '../controllers/sheq/incidentReportController.js';
 import * as sheqRisk from '../controllers/sheq/riskController.js';
 import * as sheqDash from '../controllers/sheq/dashboardController.js';
 import * as sheqFleet from '../controllers/sheq/fleetLinkController.js';
@@ -247,6 +248,14 @@ sheqRouter.post('/reports/:id/dispatch-hold', authorize('SUPER_ADMIN', 'SHEQ_MAN
 sheqRouter.get('/reports/:id/context', sheqOpsAccess, sheqFleetSafety.caseContext);
 // Phase 2 — investigation, root cause, CAPA (management-gated).
 sheqRouter.get('/reports/:id/case', sheqManage, sheqCase.getCase);
+// Incident reports: prepare (missing facts, photos), AI draft, issue, download, share.
+sheqRouter.get('/reports/:id/incident-report', sheqManage, incidentReports.prepare);
+sheqRouter.post('/reports/:id/incident-report/draft', sheqManage, incidentReports.draft);
+sheqRouter.post('/reports/:id/incident-reports', sheqManage, incidentReports.issue);
+sheqRouter.get('/incident-reports/people', sheqManage, incidentReports.people);
+sheqRouter.get('/incident-reports/:irId', incidentReports.getIssued);
+sheqRouter.get('/incident-reports/:irId/file', incidentReports.file);
+sheqRouter.post('/incident-reports/:irId/share', sheqManage, incidentReports.share);
 sheqRouter.post('/reports/:id/investigation', sheqManage, sheqCase.createInvestigation);
 sheqRouter.post('/reports/:id/root-causes', sheqManage, sheqCase.addRootCause);
 sheqRouter.post('/reports/:id/actions', sheqManage, sheqCase.createAction);

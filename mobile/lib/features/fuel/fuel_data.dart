@@ -35,7 +35,7 @@ extension FuelAccess on Session {
 
   /// Fuel Manager / Fuel Officer: fuel is their daily work, so they get the
   /// fuel tabs as their home.
-  bool get fuelDesk => role == 'FUEL_MANAGER' || role == 'FUEL_OFFICER' || can('fleet.fuel.prep') || can('fleet.fuel.loss.decide');
+  bool get fuelDesk => role == 'FUEL_MANAGER' || role == 'FUEL_OFFICER' || role == 'FUEL_ASSISTANT' || can('fleet.fuel.prep') || can('fleet.fuel.loss.decide');
 
   /// May change a route's total fuel and refuel points (fuel team or route managers).
   bool get fuelRoutesEdit => can('fleet.fuel.route.manage') || can('fleet.route.manage');

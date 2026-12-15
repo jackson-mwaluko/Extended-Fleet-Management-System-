@@ -87,6 +87,10 @@ export const ROLES = [
   { code: 'PROCUREMENT_MANAGER', name: 'Procurement Manager', category: 'OPERATIONAL', system: false, hr: false, authority: false, perms: ['self.profile.view'] },
   { code: 'PROCUREMENT_OFFICER', name: 'Procurement Officer', category: 'OPERATIONAL', system: false, hr: true, authority: false, perms: ['self.profile.view'] },
   { code: 'PROCUREMENT_TRAINEE', name: 'Procurement Trainee (Intern)', category: 'OPERATIONAL', system: false, hr: true, authority: false, perms: ['self.profile.view'] },
+  // Fuel team: what each does in the Fuel module comes from its fleet bundle (config/fleetPermissions.js).
+  { code: 'FUEL_MANAGER', name: 'Fuel Manager', category: 'OPERATIONAL', system: false, hr: false, authority: false, perms: ['self.profile.view', 'fleet.dashboard.view'] },
+  { code: 'FUEL_OFFICER', name: 'Fuel Officer', category: 'OPERATIONAL', system: false, hr: true, authority: false, perms: ['self.profile.view', 'fleet.dashboard.view'] },
+  { code: 'FUEL_ASSISTANT', name: 'Fuel Assistant', category: 'OPERATIONAL', system: false, hr: true, authority: false, perms: ['self.profile.view', 'fleet.dashboard.view'] },
   { code: 'DEPARTMENT_MANAGER', name: 'Department Manager', category: 'OPERATIONAL', system: false, hr: false, authority: false, perms: ['self.profile.view', 'hr.dashboard.view'] },
   { code: 'EXECUTIVE_VIEWER', name: 'Executive Read-only Viewer', category: 'OPERATIONAL', system: false, hr: false, authority: false, perms: ['self.profile.view', 'hr.dashboard.view', 'hr.employee.view', 'ict.dashboard.view', 'ict.ticket.view', 'ict.asset.view', 'finance.dashboard.view', 'treasury.dashboard.view', 'fleet.dashboard.view', 'fleet.driver.view', 'sheq.dashboard.view', 'sheq.case.view', 'sheq.fleet_safety.view', 'system.audit.view'] },
   // AUTHORITY (grant approval power via AuthorityAssignment, not module access)

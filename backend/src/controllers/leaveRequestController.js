@@ -10,7 +10,8 @@ import { leaveRequestScopeWhere, rangesOverlap, startsInThePast, PAST_LEAVE_MESS
 import { calculateLeave } from '../services/leaveCalc.service.js';
 import { resolvePolicy, checkStaticEligibility } from '../services/leavePolicy.service.js';
 import { recomputeBalance, leaveYearOf } from '../services/leaveBalance.service.js';
-import { buildApprovalChain, statusForStage, managerApproverUserId, activeDelegateUserId } from '../services/leaveWorkflow.service.js';
+import { buildApprovalChain, statusForStage, activeDelegateUserId } from '../services/leaveWorkflow.service.js';
+import { managerStepApprover } from '../services/leaveApprover.service.js';
 import { notifyPendingApprover } from '../services/leaveNotify.service.js';
 import { createLeaveHandoverDraft } from '../services/fleet/handover.service.js';
 import { syncDriverLeaveSoon } from '../services/hr/leaveFleetSync.service.js';
@@ -76,7 +77,8 @@ async function runSubmission(tx, request, employee, policy) {
   }
 
   // Resolve the manager approver (with self-approval / delegation handling).
-  const managerUser = await managerApproverUserId(employee);
+  // The line manager, else the head of the employee's department.
+  const managerUser = await managerStepApprover(employee);
   const delegate = managerUser ? await activeDelegateUserId(managerUser, { companyId: employee.companyId, leaveTypeId: request.leaveTypeId, departmentId: employee.departmentId }) : null;
 
   const dueHours = policy?.approvalSlaHours || null;

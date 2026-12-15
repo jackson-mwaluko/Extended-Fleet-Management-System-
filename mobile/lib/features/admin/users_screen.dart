@@ -1,4 +1,5 @@
 import 'dart:async';
+import '../../core/role_ladder.dart';
 import 'dart:math';
 
 import 'package:flutter/material.dart';
@@ -15,11 +16,8 @@ import '../../widgets/common.dart';
 import '../../widgets/ui.dart';
 
 /// Every role in the system (Role enum in backend/prisma/schema.prisma).
-const allRoles = [
-  'SUPER_ADMIN', 'GCEO', 'GCFO', 'GENERAL_MANAGER', 'OPERATIONS_MANAGER', 'TRANSPORT_MANAGER', 'TRANSPORT_COORDINATOR',
-  'DRIVER', 'TRACKING_OFFICER', 'SHEQ_MANAGER', 'SHEQ_OFFICER', 'COMPLIANCE_MANAGER', 'COMPLIANCE_OFFICER', 'WORKSHOP_MANAGER', 'DEPARTMENT_MANAGER',
-  'FINANCE_MANAGER', 'FINANCE_OFFICER', 'FINANCE_ASSISTANT', 'TREASURY', 'HR_MANAGER', 'ICT_ADMIN', 'ICT_TECHNICIAN', 'EMPLOYEE',
-];
+/// Every role, in the ladder's picker order (core/role_ladder.dart).
+final allRoles = allRoleCodes;
 
 enum _Kind { all, staff, drivers }
 
@@ -262,7 +260,12 @@ class _UserSheetState extends ConsumerState<_UserSheet> {
           initialValue: allRoles.contains(_user.str('role')) ? _user.str('role') : null,
           isExpanded: true,
           decoration: InputDecoration(labelText: tr('Role'), prefixIcon: const Icon(Iconsax.user_tag)),
-          items: [for (final r in allRoles) DropdownMenuItem(value: r, child: Text(tr.code(r)))],
+          items: [
+            for (final (group, roles) in roleGroups) ...[
+              DropdownMenuItem<String>(enabled: false, value: '#$group', child: Text(tr(group), style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 12))),
+              for (final r in roles) DropdownMenuItem(value: r, child: Padding(padding: const EdgeInsets.only(left: 12), child: Text(tr.code(r)))),
+            ],
+          ],
           onChanged: me ? null : (r) => r == null || r == _user.str('role') ? null : _patch({'role': r}, '${tr('Role')}: ${tr.code(r)}'),
         ),
         const SizedBox(height: 10),

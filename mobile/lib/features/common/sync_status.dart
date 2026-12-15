@@ -11,6 +11,7 @@ import '../../core/sync.dart';
 import '../../core/theme.dart';
 import '../../widgets/common.dart';
 import '../../widgets/ui.dart';
+import '../ai/ai_screen.dart';
 import '../chat/chat_data.dart';
 import '../chat/chats_tab.dart';
 import '../notifications/notifications.dart';
@@ -203,8 +204,11 @@ class AlertsBell extends ConsumerWidget {
         child: const Icon(Iconsax.notification),
       ),
     );
-    if (RoleShell.hasTab(context, (t) => t.badge == chatUnreadProvider)) return bell;
-    return Row(mainAxisSize: MainAxisSize.min, children: [ChatsButton(onHero: onHero), if (onHero) const SizedBox(width: 8), bell]);
+    final gap = onHero ? const SizedBox(width: 8) : const SizedBox.shrink();
+    // Ask AI sits beside the bell on every home; it hides itself where the assistant is off.
+    final ai = AskAiButton(onHero: onHero);
+    if (RoleShell.hasTab(context, (t) => t.badge == chatUnreadProvider)) return Row(mainAxisSize: MainAxisSize.min, children: [ai, gap, bell]);
+    return Row(mainAxisSize: MainAxisSize.min, children: [ai, gap, ChatsButton(onHero: onHero), gap, bell]);
   }
 }
 

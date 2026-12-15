@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'role_ladder.dart';
 
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -12,6 +13,8 @@ import '../features/hr/hr_sw.dart';
 import '../features/hr/self_service_sw.dart';
 import '../features/leave/leave_sw.dart';
 import '../features/procurement/procurement_sw.dart';
+import '../features/ai/ai_sw.dart';
+import '../features/sheq/incident_report_sw.dart';
 
 /// English/Swahili copy for the driver app.
 ///
@@ -41,6 +44,9 @@ class Strings {
         ...leaveSw,
         // Procurement screens (purchase requests, the queue, supplier choices).
         ...procurementSw,
+        // The AI assistant and exchange rates.
+        ...aiFxSw,
+        ...incidentReportSw,
         ...attendanceSw,
         ..._mobileSw,
         ..._staffSw,
@@ -70,6 +76,8 @@ class Tr {
   String code(String? value) {
     if (value == null || value.isEmpty) return '—';
     if (isSw && _strings._codes[value] != null) return _strings._codes[value]!;
+    // Role names follow the ladder (Manager, Officer, Assistant, Intern).
+    if (roleLabels[value] case final label?) return label;
     return prettyCode(value);
   }
 }

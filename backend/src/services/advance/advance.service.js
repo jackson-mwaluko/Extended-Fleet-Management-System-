@@ -148,6 +148,9 @@ export async function decideAdvance(requestId, stage, userId, decision, comment)
   const current = req.approvals.find((a) => a.stage === stage);
   if (!current) throw Object.assign(new Error('Stage not in this request'), { status: 400 });
   if (current.decision === 'APPROVED') throw Object.assign(new Error('Stage already approved'), { status: 400 });
+  // Steps are decided in order: an earlier step still waiting blocks this one.
+  const waiting = req.approvals.find((a) => a.sequence < current.sequence && a.decision !== 'APPROVED');
+  if (waiting) throw Object.assign(new Error(`This advance is waiting for the ${waiting.stage.toLowerCase()} step first.`), { status: 409 });
   // Separation of duties: the applicant cannot approve their own request.
   const applicantUser = await prisma.employee.findUnique({ where: { id: req.employeeId }, select: { userId: true } });
   if (applicantUser?.userId === userId) throw Object.assign(new Error('You cannot approve your own advance.'), { status: 403 });

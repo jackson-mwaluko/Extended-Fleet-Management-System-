@@ -26,6 +26,7 @@ import '../fuel/fuel_boards.dart';
 import '../fuel/fuel_loss.dart';
 import '../fuel/fuel_stations.dart';
 import '../leave/leave_screens.dart';
+import '../sheq/incident_report.dart';
 import '../finance/journals_screen.dart';
 import '../finance/invoices_screen.dart';
 import '../ops/approvals_tab.dart';
@@ -157,6 +158,12 @@ bool openNotificationLink(BuildContext context, String? link, {required String r
   }
   if (path == '/stores/requests' && procurementQueueRoles.contains(role)) {
     push(const PurchaseQueueScreen());
+    return true;
+  }
+  // A SHEQ incident report shared with this person.
+  final incident = RegExp(r'^/incident-reports/([^/?#]+)').firstMatch(path);
+  if (incident != null) {
+    push(IncidentReportViewScreen(id: incident.group(1)!));
     return true;
   }
   // Leave (in-app HR): approvals for approvers, otherwise my leave.

@@ -1,4 +1,5 @@
 import 'package:flutter/foundation.dart';
+import 'role_ladder.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'api_client.dart';
@@ -25,7 +26,13 @@ class Session extends ChangeNotifier {
   /// Signed in from the phone's saved profile because the server was unreachable.
   bool openedOffline = false;
 
-  String get role => user?.str('role') ?? '';
+  /// The role the app works with: for the new ladder levels (Assistants,
+  /// Interns …) their department role, so homes and menus follow it; the
+  /// server refuses what the level may not do.
+  String get role => workingRole(actualRole, baseRole: user?.str('baseRole'));
+
+  /// The user's own role (their title).
+  String get actualRole => user?.str('role') ?? '';
   bool get isDriver => role == 'DRIVER';
 
   /// Whether a module (finance, fx, fleet …) is switched on for this user's

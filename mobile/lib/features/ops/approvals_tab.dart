@@ -199,6 +199,8 @@ String _kindLabel(ApprovalKind k) => switch (k) {
       ApprovalKind.logbook => 'Logbook',
       ApprovalKind.overstay => 'Delays',
       ApprovalKind.handover => 'Handovers',
+      ApprovalKind.leave => 'Leave',
+      ApprovalKind.advance => 'Advances',
     };
 
 (IconData, Color) _kindStyle(ApprovalKind k) => switch (k) {
@@ -211,6 +213,8 @@ String _kindLabel(ApprovalKind k) => switch (k) {
       ApprovalKind.logbook => (Iconsax.book, Accents.teal),
       ApprovalKind.overstay => (Iconsax.timer_1, Accents.amber),
       ApprovalKind.handover => (Iconsax.convert_card, Accents.slate),
+      ApprovalKind.leave => (Iconsax.calendar_1, Accents.blue),
+      ApprovalKind.advance => (Iconsax.money_tick, Accents.green),
     };
 
 class _ApprovalCard extends ConsumerWidget {
