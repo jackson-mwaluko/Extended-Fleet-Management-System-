@@ -8,16 +8,16 @@ import { env } from '../config/env.js';
  * the backing store without touching controllers.
  *
  * - When Supabase is configured (SUPABASE_URL + SUPABASE_SERVICE_KEY), files are
- *   uploaded to the bucket that matches their MEDIA TYPE (see BUCKETS below).
- * - Otherwise it falls back to the local uploads/ directory so the app keeps
- *   working out of the box (and in dev) with zero config.
+ *   uploaded to the bucket that matches their media type. Missing buckets are
+ *   created on demand.
+ * - With both settings blank, uploads use the local uploads/ directory.
  *
- * The public URL returned is what gets stored on the record (e.g. asset.imageUrl).
+ * Public uploads return a URL to store on the record (e.g. asset.imageUrl).
  * For Supabase, that's the object's public URL; for local, it's an /api/... path
  * served by our own routes.
  */
 
-// media type -> Supabase bucket name. Create these buckets in your project.
+// Public media type -> bucket name.
 export const BUCKETS = {
   'asset-image': 'asset-image',
   'asset-document': 'asset-document',
@@ -28,11 +28,15 @@ export const BUCKETS = {
   'company-logo': 'company-logo',
   // Fleet: dedicated bucket for truck/trailer photos shown on the public QR page.
   'truck-image': 'truck-image',
+  'driver-image': 'driver-image',
   'fleet-document': 'fleet-document',
   // Fleet: evidence photos/scans attached to a traffic fine.
   'fine-evidence': 'fine-evidence',
   'other-files': 'other-files',
 };
+
+// Confidential uploads are served only through permission-checked endpoints.
+export const PRIVATE_BUCKETS = new Set(['hr-document', 'fuel-contract']);
 
 const supaEnabled = () => !!(env.supabase?.url && env.supabase?.serviceKey);
 
@@ -47,6 +51,61 @@ async function getClient() {
   return _client;
 }
 
+function errorCode(error) {
+  return String(error?.statusCode ?? error?.status ?? '');
+}
+
+function missingBucket(error) {
+  const code = errorCode(error);
+  return code === 'NoSuchBucket' || (code === '404' && /^bucket not found\.?$/i.test(error.message));
+}
+
+async function prepareBucket(client, bucket) {
+  const isPublic = !PRIVATE_BUCKETS.has(bucket);
+  let { data, error } = await client.storage.getBucket(bucket);
+  if (['404', 'NoSuchBucket'].includes(errorCode(error))) {
+    const { error: createError } = await client.storage.createBucket(bucket, { public: isPublic });
+    if (!createError) return;
+    if (!['409', 'BucketAlreadyExists', 'ResourceAlreadyExists'].includes(errorCode(createError))) {
+      throw new Error(`Could not create Supabase bucket ${bucket}: ${createError.message}`);
+    }
+    // An upload on another app instance created it first. Check its visibility.
+    ({ data, error } = await client.storage.getBucket(bucket));
+  }
+  if (error) throw new Error(`Could not check Supabase bucket ${bucket}: ${error.message}`);
+  if (data?.public !== isPublic) {
+    throw new Error(`Supabase bucket ${bucket} must be ${isPublic ? 'public' : 'private'}`);
+  }
+}
+
+const bucketChecks = new Map();
+
+function ensureBucket(client, bucket) {
+  const pending = bucketChecks.get(bucket);
+  if (pending) return pending;
+  const check = prepareBucket(client, bucket).finally(() => bucketChecks.delete(bucket));
+  bucketChecks.set(bucket, check);
+  return check;
+}
+
+/** Upload a named object with the same bucket checks used by API uploads. */
+export async function uploadToSupabase(bucket, objectPath, buffer, options) {
+  if (!supaEnabled()) throw new Error('Set both SUPABASE_URL and SUPABASE_SERVICE_KEY for Supabase uploads');
+  const client = await getClient();
+  const storage = client.storage.from(bucket);
+  await ensureBucket(client, bucket);
+  let { error } = await storage.upload(objectPath, buffer, options);
+  // A bucket deleted after the check can be restored without retrying other upload errors.
+  if (missingBucket(error)) {
+    await ensureBucket(client, bucket);
+    ({ error } = await storage.upload(objectPath, buffer, options));
+  }
+  if (error) throw new Error(`Supabase upload failed (${bucket}): ${error.message}`);
+  const key = `${bucket}/${objectPath}`;
+  if (PRIVATE_BUCKETS.has(bucket)) return { key, storage: 'supabase' };
+  return { url: storage.getPublicUrl(objectPath).data.publicUrl, key, storage: 'supabase' };
+}
+
 function safeName(originalName) {
   const ext = path.extname(originalName || '').toLowerCase().replace(/[^.a-z0-9]/g, '');
   const stamp = Date.now();
@@ -54,72 +113,32 @@ function safeName(originalName) {
   return `${stamp}-${rand}${ext}`;
 }
 
-/**
- * Store a file buffer under the bucket for the given media type.
- * @param {Object} p
- * @param {'asset-image'|'asset-document'|'user-avatar'|'ticket-image'|'ticket-document'|'qr-code'|'other-files'} p.mediaType
- * @param {Buffer} p.buffer
- * @param {string} p.originalName
- * @param {string} [p.mimeType]
- * @returns {Promise<{ url: string, key: string, storage: 'supabase'|'local' }>}
- */
-export async function storeFile({ mediaType, buffer, originalName, mimeType }) {
-  const bucket = BUCKETS[mediaType] || BUCKETS['other-files'];
+async function storeUpload(bucket, { buffer, originalName, mimeType }) {
   const filename = safeName(originalName);
-
-  if (supaEnabled()) {
-    const client = await getClient();
-    const objectPath = filename; // flat within the bucket; bucket already segments by type
-    const { error } = await client.storage.from(bucket).upload(objectPath, buffer, {
+  if (env.supabase?.url || env.supabase?.serviceKey) {
+    return uploadToSupabase(bucket, filename, buffer, {
       contentType: mimeType || 'application/octet-stream',
       upsert: false,
     });
-    if (error) throw new Error(`Supabase upload failed (${bucket}): ${error.message}`);
-    const { data } = client.storage.from(bucket).getPublicUrl(objectPath);
-    return { url: data.publicUrl, key: `${bucket}/${objectPath}`, storage: 'supabase' };
-  }
-
-  // ── Local fallback ──
-  const LOCAL_ROOT = env.uploadDir || 'uploads';
-  const dir = path.join(LOCAL_ROOT, bucket);
-  fs.mkdirSync(dir, { recursive: true });
-  fs.writeFileSync(path.join(dir, filename), buffer);
-  // Served by our own route (see routes: /api/files/:bucket/:filename)
-  return { url: `/api/files/${bucket}/${filename}`, key: `${bucket}/${filename}`, storage: 'local' };
-}
-
-// ── Private files ────────────────────────────────────────────────────────────
-// Confidential records (HR contracts, IDs, payslips) never get a public URL.
-// They live in a private bucket and are read back only through an
-// authenticated, permission-checked endpoint (see readPrivateFile).
-export const PRIVATE_BUCKETS = new Set(['hr-document', 'fuel-contract']);
-
-const ensuredBuckets = new Set();
-async function ensurePrivateBucket(client, bucket) {
-  if (ensuredBuckets.has(bucket)) return;
-  const { error } = await client.storage.createBucket(bucket, { public: false });
-  if (error && !/exist/i.test(error.message || '')) throw new Error(`Could not prepare private bucket ${bucket}: ${error.message}`);
-  ensuredBuckets.add(bucket);
-}
-
-/** Store a confidential file. Returns only the key: there is deliberately no URL. */
-export async function storePrivateFile({ bucket = 'hr-document', buffer, originalName, mimeType }) {
-  if (!PRIVATE_BUCKETS.has(bucket)) throw new Error(`${bucket} is not a private bucket`);
-  const filename = safeName(originalName);
-  if (supaEnabled()) {
-    const client = await getClient();
-    await ensurePrivateBucket(client, bucket);
-    const { error } = await client.storage.from(bucket).upload(filename, buffer, {
-      contentType: mimeType || 'application/octet-stream',
-      upsert: false,
-    });
-    if (error) throw new Error(`Supabase upload failed (${bucket}): ${error.message}`);
-    return { key: `${bucket}/${filename}`, storage: 'supabase' };
   }
   const dir = path.join(env.uploadDir || 'uploads', bucket);
   fs.mkdirSync(dir, { recursive: true });
   fs.writeFileSync(path.join(dir, filename), buffer);
-  return { key: `${bucket}/${filename}`, storage: 'local' };
+  const key = `${bucket}/${filename}`;
+  if (PRIVATE_BUCKETS.has(bucket)) return { key, storage: 'local' };
+  return { url: `/api/files/${key}`, key, storage: 'local' };
+}
+
+/** Store a public upload in the bucket assigned to its media type. */
+export async function storeFile({ mediaType, ...file }) {
+  const bucket = Object.hasOwn(BUCKETS, mediaType) ? BUCKETS[mediaType] : BUCKETS['other-files'];
+  return storeUpload(bucket, file);
+}
+
+/** Store a confidential file and return its key. */
+export async function storePrivateFile({ bucket = 'hr-document', ...file }) {
+  if (!PRIVATE_BUCKETS.has(bucket)) throw new Error(`${bucket} is not a private bucket`);
+  return storeUpload(bucket, file);
 }
 
 /** Read a confidential file back as a Buffer. Callers must check access first. */

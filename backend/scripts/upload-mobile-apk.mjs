@@ -19,9 +19,9 @@ import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
-import { createClient } from '@supabase/supabase-js';
 import { env } from '../src/config/env.js';
 import { APP_BUCKET, apkCandidates, findApk } from '../src/controllers/mobileAppController.js';
+import { uploadToSupabase } from '../src/services/storage.service.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const pubspec = path.resolve(here, '../../mobile/pubspec.yaml');
@@ -50,40 +50,24 @@ const manifest = {
   sha1: crypto.createHash('sha1').update(body).digest('hex'),
 };
 
-const client = createClient(env.supabase.url, env.supabase.serviceKey, { auth: { persistSession: false } });
-
-// A public bucket: phones download the app without signing in.
-const { data: buckets, error: listError } = await client.storage.listBuckets();
-if (listError) { console.error(`Could not list buckets: ${listError.message}`); process.exit(1); }
-if (!buckets.some((b) => b.name === APP_BUCKET)) {
-  const { error } = await client.storage.createBucket(APP_BUCKET, { public: true });
-  if (error) { console.error(`Could not create bucket "${APP_BUCKET}": ${error.message}`); process.exit(1); }
-  console.log(`Created public bucket "${APP_BUCKET}"`);
-}
-
 console.log(`Uploading ${path.basename(apk.file)} (${(body.length / 1048576).toFixed(1)} MB) as FleetOps ${manifest.version}+${manifest.build ?? '?'}…`);
-const up = await client.storage.from(APP_BUCKET).upload('FleetOps.apk', body, {
+const { url } = await uploadToSupabase(APP_BUCKET, 'FleetOps.apk', body, {
   contentType: 'application/vnd.android.package-archive',
   cacheControl: '300',
   upsert: true,
 });
-if (up.error) { console.error(`APK upload failed: ${up.error.message}`); process.exit(1); }
-
-const meta = await client.storage.from(APP_BUCKET).upload('FleetOps.json', Buffer.from(JSON.stringify(manifest, null, 2)), {
+await uploadToSupabase(APP_BUCKET, 'FleetOps.json', Buffer.from(JSON.stringify(manifest, null, 2)), {
   contentType: 'application/json',
   cacheControl: '60',
   upsert: true,
 });
-if (meta.error) { console.error(`Manifest upload failed: ${meta.error.message}`); process.exit(1); }
-
 // Read it back from the public address, as the live server will.
-const { data } = client.storage.from(APP_BUCKET).getPublicUrl('FleetOps.apk');
-const check = await fetch(data.publicUrl, { method: 'HEAD' });
+const check = await fetch(url, { method: 'HEAD' });
 const size = Number(check.headers.get('content-length'));
 if (!check.ok || size !== body.length) {
   console.error(`Uploaded, but the public copy does not match (HTTP ${check.status}, ${size} bytes). Check the bucket is public.`);
   process.exit(1);
 }
 console.log(`Done. sha1 ${manifest.sha1}`);
-console.log(`Public file: ${data.publicUrl}`);
+console.log(`Public file: ${url}`);
 console.log('The live site serves it at /api/public/app/android/apk (it reads FleetOps.json, cached for a minute).');

@@ -14,8 +14,8 @@
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
-import { createClient } from '@supabase/supabase-js';
 import { env } from '../src/config/env.js';
+import { uploadToSupabase } from '../src/services/storage.service.js';
 
 const BUCKET = 'fleet-models';
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -30,26 +30,12 @@ if (!fs.existsSync(file)) {
   process.exit(1);
 }
 
-const client = createClient(env.supabase.url, env.supabase.serviceKey, { auth: { persistSession: false } });
-
-// A public bucket: the website fetches the model without signing in.
-const { data: buckets, error: listError } = await client.storage.listBuckets();
-if (listError) { console.error(`Could not list buckets: ${listError.message}`); process.exit(1); }
-if (!buckets.some((b) => b.name === BUCKET)) {
-  const { error } = await client.storage.createBucket(BUCKET, { public: true });
-  if (error) { console.error(`Could not create bucket "${BUCKET}": ${error.message}`); process.exit(1); }
-  console.log(`Created public bucket "${BUCKET}"`);
-}
-
 const body = fs.readFileSync(file);
-const { error } = await client.storage.from(BUCKET).upload('fleet-truck.glb', body, {
+const { url } = await uploadToSupabase(BUCKET, 'fleet-truck.glb', body, {
   contentType: 'model/gltf-binary',
   cacheControl: '86400',
   upsert: true,
 });
-if (error) { console.error(`Upload failed: ${error.message}`); process.exit(1); }
-
-const { data } = client.storage.from(BUCKET).getPublicUrl('fleet-truck.glb');
 console.log(`Uploaded ${(body.length / 1048576).toFixed(1)} MB`);
 console.log('\nPut this in the frontend environment (frontend/.env, and your build settings), then rebuild:\n');
-console.log(`VITE_TRUCK_MODEL_URL=${data.publicUrl}\n`);
+console.log(`VITE_TRUCK_MODEL_URL=${url}\n`);
